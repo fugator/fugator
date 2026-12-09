@@ -8,7 +8,7 @@ needs:
 ---
 # Islands und Zustellung
 
-Eine Island rechnet in ihrem eigenen Takt, und zwei Islands schicken einander Nachrichten. Dieses Kapitel enthält davon die Zustellung zwischen zwei Islands auf dem Raster der Show-Zeit, als kleinen Automaten: wann ein Tick liegt, welche Sendezeit eine Nachricht trägt, welcher Tick des Empfängers sie liest und in welcher Reihenfolge. Es ist der erste Punkt des Einstiegs, der am 04.12.2026 entschieden wurde (`brainstorming/formal.md` Abschnitt 12); der Automat soll dabei die Tick-Ordnung klären (Abschnitt 10 dort).
+Eine Island rechnet in ihrem eigenen Takt, und zwei Islands schicken einander Nachrichten. Dieses Kapitel enthält davon die Zustellung zwischen zwei Islands auf dem Raster der Show-Zeit, als kleinen Automaten: wann ein Tick liegt, welche Sendezeit eine Nachricht trägt, wann sie abgeht, welcher Tick des Empfängers sie liest und in welcher Reihenfolge. Es ist der erste Punkt des Einstiegs, der am 04.12.2026 entschieden wurde (`brainstorming/formal.md` Abschnitt 12); der Automat soll dabei die Tick-Ordnung klären (Abschnitt 10 dort).
 
 Ein Programm in Fuga kommt hier noch nicht vor: Wie man eine Island und eine Nachricht schreibt, enthält das Modell noch nicht (Kasten `island-syntax` unten). Was eine Island rechnet, sieht der Automat nur von außen, als Zahl der Nachrichten, die jeder ihrer Ticks an die andere Island sendet. Die Beispiele sind deshalb Sitzungen in Python.
 
@@ -43,6 +43,25 @@ class Island:
 
 ## Die Nachricht
 
+Eine Nachricht trägt die Island und den Tick, die sie senden, eine Nummer, die sie von den anderen Nachrichten desselben Ticks unterscheidet, und ihre Sendezeit. In den Beispielen steht `a0` für die erste Nachricht von Tick 0 der Island a und `a0.1` für die zweite; die Sendezeit zeigt diese Kurzform nicht.
+
+```python
+@dataclass(frozen=True)
+class Message:
+    sender: str            # the island that sends it
+    tick: int              # the tick that sends it
+    n: int                 # tells the messages of one tick apart; says nothing about their order
+    sent: int              # the send time
+
+    def __repr__(self):
+        return f'{self.sender}{self.tick}' + (f'.{self.n}' if self.n else '')
+```
+
+```pycon
+>>> Message('a', 0, 0, 0), Message('a', 0, 1, 0), Message('b', 12, 0, 25401600000)
+(a0, a0.1, b12)
+```
+
 ![[ISLAND-02]]
 
 ## Die Zustellung
@@ -51,7 +70,7 @@ class Island:
 
 ## Zwei Islands nebeneinander
 
-Der Automat hält von jeder der beiden Islands fest, wie viele ihrer Ticks begonnen haben, ob der zuletzt begonnene noch rechnet, und welche Nachrichten ihr zugestellt, aber noch von keinem Tick gelesen sind, jede mit dem Tick, der sie lesen wird. Am Anfang hat keine Island einen Tick begonnen. Ein Schritt ist der Beginn oder das Ende eines Ticks einer Island; was zwischen Beginn und Ende geschieht, sieht der Automat nicht.
+Der Automat hält von jeder der beiden Islands fest, wie viele ihrer Ticks begonnen haben, ob der zuletzt begonnene noch rechnet, und welche Nachrichten ihr zugestellt, aber noch von keinem Tick gelesen sind, jede mit dem Tick, der sie lesen wird. Am Anfang hat keine Island einen Tick begonnen. Ein Schritt ist der Beginn oder das Ende eines Ticks einer Island. Was dazwischen geschieht, sieht die andere Island nicht: Ein Tick liest bei seinem Beginn ([[ISLAND-05]]), und was er sendet, geht bei seinem Ende ab ([[ISLAND-07]]).
 
 ```python
 @dataclass(frozen=True)
@@ -61,9 +80,23 @@ class Side:
     inbox: tuple = ()      # (tick, message) for every message delivered to the island that no tick has read yet
 ```
 
+Die Beispiele spielen die Schritte vom Anfang an in einer Folge durch, die sie selbst wählen: `play(islands, order)` lässt bei `0` die erste Island ihren nächsten Schritt tun, bei `1` die zweite, und gibt zurück, was bei jedem Schritt geschah. Beim Beginn eines Ticks ist das, was er liest; beim Ende, was er sendet, jede Nachricht mit dem Tick des Empfängers, der sie lesen wird.
+
+```python
+def play(islands, order):
+    """From the start, the islands take their steps in the given order; what happened at each step."""
+    sides, steps = (Side(), Side()), []
+    for i in order:
+        happened, sides = take_turn(islands, sides, i)
+        steps.append(happened)
+    return steps
+```
+
 ![[ISLAND-04]]
 
 ![[ISLAND-05]]
+
+![[ISLAND-07]]
 
 ## Die Reihenfolge
 
