@@ -5,11 +5,10 @@
 # run is started again: the merge commit GitHub makes at a push (GITHUB_SHA) stays the same in every
 # re-run, and so does the main in it. recheck.yml starts failed runs again once main passes again.
 #
-# To keep the cost low (2026-12-09: a run of a pull request cost about $0.16, one on main $0.13):
+# To keep the cost low (2026-12-09: a run of a pull request cost about $0.17, one on main $0.13):
 # everything runs on Linux; check and the self-test with the oldest Python the tools support, mutation
 # and risk with the newest; drafts are not checked; a newer push cancels the run of the same pull
-# request; main runs check only, since the pull request ran the rest against the same main. Linux and
-# Windows with both Pythons: all-platforms.yml.
+# request; no job runs longer than 20 minutes. Linux and Windows with both Pythons: all-platforms.yml.
 name: spec
 
 on:
@@ -34,6 +33,7 @@ jobs:
   check:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       # The same two steps begin every job (YAML anchors), so that every job checks the same thing.
       - &checkout
@@ -54,12 +54,12 @@ jobs:
         with:
           python-version: "3.10"
       - run: python model/spec.py check
-      - if: github.event_name == 'pull_request'
-        run: python model/selftest.py
+      - run: python model/selftest.py
 
   mutation:
-    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - *checkout
       - *merge-main
@@ -71,6 +71,7 @@ jobs:
   risk:
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - *checkout
       - *merge-main
