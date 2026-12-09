@@ -4,8 +4,6 @@ id: EVERY-02
 title: "Wann der Körper läuft"
 status: proposed
 source: "kern 7 Nr. 9 (E14)"
-decisions:
-  - "[[ADR-0029]]"
 ---
 # EVERY-02 Wann der Körper läuft
 
