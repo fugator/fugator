@@ -11,6 +11,7 @@ It also counts how the small world divides into the three verdicts, and at which
 open question the third verdict stops.
 """
 import itertools
+import re
 
 SIZE = 6            # nodes per program; 6 gives about 70 000 programs
 TICKS = 4
@@ -56,7 +57,8 @@ def all_programs(api):
 
 
 def renamed(text):
-    return text.replace('x', 'p').replace('y', 'q')     # holds while no form or operator in the patterns contains x or y
+    """The same program with the names x and y renamed to p and q; a word that only contains x or y keeps its name."""
+    return re.sub(r'[^\s()\[\]{}]+', lambda word: {'x': 'p', 'y': 'q'}.get(word.group(), word.group()), text)
 
 
 def verdict(api, text):
