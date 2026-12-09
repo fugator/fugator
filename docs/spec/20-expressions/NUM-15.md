@@ -11,7 +11,7 @@ implementation: "divide und remainder in 20-expressions geben bei einem Teiler n
 
 > Ist bei `/` oder `mod` mit zwei `Int` der Teiler null, ist das Ergebnis 0.
 
-Die Rechnung scheitert nicht; dazu kommt eine Warnung zur Laufzeit ([[NUM-16]]).
+Die Rechnung scheitert nicht; dazu kommt eine Warnung zur Laufzeit ([[NUM-16]]). Für die Engine heißt das: WGSL ergibt bei `i32` für `e1 / 0` die geteilte Zahl, und ein Teiler, der schon beim Erzeugen des Shaders als null feststeht, macht dieses Erzeugen zum Fehler. Die 0 und dieser Fall sind also Sache der Engine, nicht von WGSL.
 
 ```fuga clean value=0
 (/ 7 0)

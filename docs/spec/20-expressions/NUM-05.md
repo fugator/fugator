@@ -50,6 +50,15 @@ Das gilt auch, wenn der Zustand dazwischen neu beginnt: Im zweiten Tick beginnt 
       7)))
 ```
 
+Was ein `prev` gelesen hat, merkt sich das Modell nur für den Tick, in dem es gelesen wurde. Ein Programm, das danach läuft, sieht es nicht, auch wenn sein `let` an derselben Stelle steht und denselben Namen bindet:
+
+```pycon
+>>> run_program(read('(let [b (prev a 0) a 1] b)'), 1)
+[0]
+>>> run_program(read('(let [a 0.5] a)'), 1)
+[0.5]
+```
+
 Einen Zweig, der nie läuft, sieht das Modell dabei nicht: `(if true 1 0.5)` ergibt im Modell 1, wie es nach [[IF-01]] auch `(if true 1 false)` falsch durchlässt.
 
 ## Modell
