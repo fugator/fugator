@@ -23,6 +23,8 @@ Mehrere Ausdrücke auf oberster Ebene sind ein Körper ([[LET-05]]): Alle vor de
 (+ 1 1)
 ```
 
+Eine Definition auf oberster Ebene gehört nicht zu diesen Ausdrücken ([[ADR-0023]]). Der Code unten zählt sie noch mit; bis zu `tick` kommt aber noch keine, denn an jedem `defop` hält der Prüfer an ([[52-defop]]), und jede andere Definition ist für ihn ein Operator, den er nicht kennt.
+
 ## Modell
 
 ```python
