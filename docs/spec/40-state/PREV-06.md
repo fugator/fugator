@@ -2,7 +2,7 @@
 type: rule
 id: PREV-06
 title: "Startwert"
-status: proposed
+status: decided
 source: "kern 4.2 Nr. 1 (E6)"
 diagnostic: E-REIN-05
 implementation: "faul ist er in `eval_prev` (PREV-02)"
