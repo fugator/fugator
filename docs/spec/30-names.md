@@ -53,6 +53,8 @@ def scan_let(node, scope, owner, facts):
 
 ![[LET-04]]
 
+![[NR-31]]
+
 ## Kreise
 
 ![[CYCLE-01]]

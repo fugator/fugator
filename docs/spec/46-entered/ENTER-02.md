@@ -3,13 +3,13 @@ type: rule
 id: ENTER-02
 title: "Kontext"
 status: proposed
-source: "kern 4.4 Nr. 1 (E7); `match`, der Element-Körper, Operatoren und Delegates stehen als Kästen im Kapitel"
+source: "kern 4.4 Nr. 1 (E7); `match`, der Element-Körper und Operatoren stehen als Kästen im Kapitel"
 ---
 # ENTER-02 Kontext
 
 > Kontext ist der nächste umgebende Zweig von `if` oder `match` oder der Element-Körper; für einen Operator die Aufrufstelle; für einen Delegate der Ort, an dem er steht.
 
-Von diesen Kontexten kennt das Modell die Zweige von `if`; die übrigen stehen als Kästen im Kapitel. Steht `(entered?)` in keinem Zweig, ist sein Kontext die oberste Ebene ([[ENTER-03]]). `let` und `prev` bilden keinen Kontext. Was `reset-when` und `every-when` für `(entered?)` bedeuten, sagt kern 4.4 Nr. 3, und dort hält das Modell noch an (Kästen `reset-entry` und `slower-entry`).
+Von diesen Kontexten kennt das Modell die Zweige von `if`. Liest ein `fn` `(entered?)`, hält es an (Kasten `context` in [[50-fn]]); die übrigen Kontexte stehen als Kästen im Kapitel. Steht `(entered?)` in keinem Zweig, ist sein Kontext die oberste Ebene ([[ENTER-03]]). `let` und `prev` bilden keinen Kontext. Was `reset-when` und `every-when` für `(entered?)` bedeuten, sagt kern 4.4 Nr. 3, und dort hält das Modell noch an (Kästen `reset-entry` und `slower-entry`).
 
 Es zählt der nächste Zweig. Im Beispiel läuft der äußere Zweig in jedem Tick, der innere nicht im zweiten:
 

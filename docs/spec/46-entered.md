@@ -21,7 +21,7 @@ needs:
 
 Der Prüfer schreibt jedes `(entered?)` auf; [[ENTER-04]] liest daraus. Er hält an, wo der Satz, der den Wert bestimmt, noch nicht im Modell steht: im Körper eines `reset-when` und eines `every-when` (Kästen `reset-entry` und `slower-entry` unten). Mit Argumenten ist der Aufruf nicht bestimmt (Kasten `signatures`), auch in einem Zweig, der nie läuft.
 
-Bindet ein `let` oder ein Parameter den Namen `entered?`, ist sein Aufruf der Aufruf dieses Werts, wie am Kopf jedes Aufrufs ([[20-expressions]]); ist der Wert keine Funktion, ist das Programm nicht bestimmt (Kasten `signatures`). Ein solcher Aufruf ist kein `(entered?)`, und der Prüfer schreibt ihn nicht auf. Ob ein Aufruf, der im selben `let` vor der Bindung steht, den eingebauten Wert meint, fragt [[NR-31]]. Die Argumente liest der Prüfer in jedem Fall wie bei jedem Aufruf.
+Bindet ein `let` oder ein Parameter den Namen `entered?`, ist sein Aufruf der Aufruf dieses Werts, wie am Kopf jedes Aufrufs ([[20-expressions]]); ist der Wert keine Funktion, ist das Programm nicht bestimmt (Kasten `signatures`). Ein solcher Aufruf ist kein `(entered?)`, und der Prüfer schreibt ihn nicht auf. Ob `entered?` den eingebauten Wert meint, wo ein `let` denselben Namen bindet, die Bindung dort aber noch nicht sichtbar ist, fragt [[NR-31]]; der Prüfer hält dort an wie bei jedem eingebauten Namen ([[20-expressions]]). Die Argumente liest der Prüfer in jedem Fall wie bei jedem Aufruf. Wo die Beispiele dazu einen Wert ergeben, rufen sie einen `fn` auf ([[50-fn]]).
 
 Das Bit eines Kontexts ist eine Zelle (E16 Regel 6: "`entered?` ist eine Zelle"). Sie trägt den Ort des Zweigs, dessen Eintritt sie festhält, und einen Namen, den kein Name in Fuga haben kann. Dieser Ort liegt im umgebenden Kontext, dem das Bit gehört ([[ENTER-04]]); die oberste Ebene hat den leeren Ort.
 
@@ -33,9 +33,7 @@ TOP = ()                # the place of the top level, around every other place
 @scanner('entered?')
 def scan_entered(node, scope, owner, facts):
     head = resolve(node.items[0], scope, owner, False)
-    if head.how == 'forward':
-        leave_open(facts, 'NR-31', f'entered? in Zeile {node.line} steht vor der Bindung dieses Namens')
-    elif head.binding is not None:           # a let or a parameter binds the name: a call of its value, as at every head
+    if head.binding is not None:             # a let or a parameter binds the name: a call of its value, as at every head
         facts.uses.append(head)
         facts.note('called', head)
     elif len(node.items) > 1:
@@ -74,8 +72,6 @@ Weil der Prüfer einen solchen Aufruf nicht aufschreibt, hält das Modell auch i
   (reset-when false (entered?)))
 ```
 
-![[NR-31]]
-
 ```fuga finding=W-ZUSTAND-03@1 open=signatures
 (entered? (prev 1 0))
 ```
@@ -103,6 +99,8 @@ Weil der Prüfer einen solchen Aufruf nicht aufschreibt, hält das Modell auch i
 ![[NR-19]]
 
 ![[ENTER-05]]
+
+![[NR-32]]
 
 ## Wozu
 
@@ -159,9 +157,6 @@ In der Bedingung steht `(entered?)` nicht im Körper; es liest den Kontext, in d
   (entered?))
 (frisch)
 ```
-
-> [!missing] delegate-entry
-> Für einen Delegate ist der Kontext der Ort, an dem er steht, nicht der, an dem er aufgerufen wird (kern 4.4 Nr. 1, kern 3 Nr. 4). In einem eigenen Zweig ist `(entered?)` dort nicht erlaubt ([[ENTER-05]]), aber welchen Code der Prüfer dann meldet, ist nicht entschieden: kern 9.1 nennt keinen, die Probe F50 erwartet E-REIN-04, und [[FN-02]] gibt für Zustand in einem `fn` E-REIN-01. Das Modell hält deshalb an, wo `(entered?)` in einem eigenen Zweig eines `fn` steht ([[50-fn]]); liest ein `fn` es außerhalb eines eigenen Zweigs, hält es beim Kasten `context` in [[50-fn]] an. Beispiele stehen bei ENTER-05.
 
 > [!missing] texel-entry
 > In einem eigenen Zweig eines Texel-Operators ist `(entered?)` nicht erlaubt ([[ENTER-05]]). Das Modell kennt weder Raster noch Lifting.
