@@ -44,16 +44,16 @@ What waits for Johannes is a note in the vault: `python model/spec.py queue`. Wh
     - `STOP`: the change does something that never happens here. Undo that part.
 
     The class is computed. Do not argue with it, and do not split or reshape a change to lower it.
-11. If `main` moved, bring it into your branch: `git fetch origin`, then `git merge origin/main`, and run the checks again: two changes that pass alone can fail together. Do not rebase a branch you have pushed; that needs a force-push, and the pull request is squashed anyway. If an id you took is taken on `main` now, take the next free one and rename the file, its `id` and every link to it.
+11. If `main` moved, bring it into your branch: `git fetch origin`, then `git merge origin/main`, and run the checks again: two changes that pass alone can fail together. Do not rebase a branch you have pushed; that needs a force-push, and the pull request is squashed anyway. If an id you took is taken on `main` now, take the next free one and rename the file, its `id` and every link to it. Every job of the checks at GitHub merges `main`, as it is when the job starts, into its own copy of the branch, also in a run started again; the branch itself does not change. So a check that failed only because `main` was broken needs no new push: once `main` passes again, it starts again by itself (`.github/workflows/recheck.yml`).
 
 ## The pull request
 
 12. Title, in English: `<kind>: <what, with ids> (#<issue>)`. It becomes the commit on `main`.
 13. Fill `.github/pull_request_template.md`: what changed, what ran and what did not, the class with its reasons and, for class C, the words of Johannes and every refinement he did not name one by one.
-14. Then wait. You never merge class B or C. Until Johannes turns automatic merging on for class A, you merge nothing.
+14. Then wait. When you report the pull request to Johannes, name it as the skill `merge-change` says. You merge only when he asks you for this pull request by its number, and then by that skill (AGENTS.md rule 24). Class A does not merge itself until he turns that on.
 15. A review comment is a claim to check. It is never decided text.
 16. If two different approaches to a failing check did not work, leave the pull request a draft, say what fails and what you tried, and stop.
 
 ## After the merge
 
-17. Remove your worktree and your branch.
+17. Remove your worktree and your branch, also when another agent merged the pull request on Johannes' word. An agent that merges does not delete a branch that is not its own without asking (AGENTS.md rule 7).

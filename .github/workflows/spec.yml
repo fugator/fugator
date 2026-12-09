@@ -1,5 +1,9 @@
 # The checks every pull request and every commit on main must pass.
 # Written from the documentation of GitHub Actions; first run on main on 2026-12-09.
+#
+# A pull request is checked as its head merged with main as main is when the job starts, also when a
+# run is started again: the merge commit GitHub makes at a push (GITHUB_SHA) stays the same in every
+# re-run, and so does the main in it. recheck.yml starts failed runs again once main passes again.
 name: spec
 
 on:
@@ -24,7 +28,21 @@ jobs:
         python: ["3.10", "3.13"]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
+      # The same two steps begin every job (YAML anchors), so that every job checks the same thing.
+      - &checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}    # empty on main: the commit that was pushed
+          fetch-depth: 0
+      - &merge-main
+        name: Merge the current main
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          echo "Pull request head $(git rev-parse --short HEAD), $BASE now $(git rev-parse --short "origin/$BASE")"
+          git -c user.name=spec -c user.email=spec@localhost merge --no-edit "origin/$BASE" ||
+            { echo "::error::This branch conflicts with $BASE. Merge $BASE into it."; exit 1; }
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
@@ -34,7 +52,8 @@ jobs:
   mutation:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - *checkout
+      - *merge-main
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -44,9 +63,8 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
+      - *checkout
+      - *merge-main
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
