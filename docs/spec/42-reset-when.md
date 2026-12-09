@@ -53,10 +53,12 @@ Was kern 4.3 außerdem nennt, erreicht das Modell noch nicht, weil ihm die Forme
 
 ### Ein `every-when` im Körper
 
-Ein `every-when` im Körper hat Lauf-Zustand ([[EVERY-03]]). Im Tick des Resets ist seine Aktivierung die erste, und sein Körper läuft ([[EVERY-06]]). Hier ist `c` in jedem Tick wahr:
+Ein `every-when` im Körper hat Lauf-Zustand ([[EVERY-03]]). Im Tick des Resets ist seine Aktivierung die erste, und sein Körper läuft ([[EVERY-06]]). Hier löst der Reset im zweiten Tick aus, und der Körper läuft dort, obwohl `c` nie wahr ist:
 
-```fuga clean value=1,1,1
-(reset-when true (every-when true 1))
+```fuga clean value=1,2,2
+(let [t (+ (prev t 0) 1)]
+  (reset-when (= t 2)
+    (every-when false t)))
 ```
 
 ## Der Körper läuft immer

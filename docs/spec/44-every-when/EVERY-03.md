@@ -4,6 +4,8 @@ id: EVERY-03
 title: "Der Lauf-Zustand"
 status: proposed
 source: "E14 in `korpus/befunde.md` (Entscheidungen Gruppe NB, 30.11.2026)"
+decisions:
+  - "[[ADR-0029]]"
 diagnostic: E-REIN-05
 ---
 # EVERY-03 Der Lauf-Zustand
