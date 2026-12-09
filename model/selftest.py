@@ -659,8 +659,13 @@ def pattern_removed(root):
 
 
 def stop_removed(root):
-    # in model code, where the call stands indented inside a function; not in an example that shows the call
-    sub(one(root, having=r"^[ ]+open_question\('NR-\d\d'"), r"^([ ]+)open_question\(('NR-\d\d')", r"\g<1>(lambda *words: None)(\g<2>")
+    # in model code, where the call stands indented inside a function; not in an example that shows the call, and not
+    # in a decision, whose code runs only with --with
+    stops = [path for path in notes(root, having=r"^[ ]+open_question\('NR-\d\d'")
+             if not re.search(r'^type: decision\s*$', path.read_text(encoding='utf-8'), re.M)]
+    if not stops:
+        raise NotApplicable('no note outside the decisions with a stop at an open question')
+    sub(stops[0], r"^([ ]+)open_question\(('NR-\d\d')", r"\g<1>(lambda *words: None)(\g<2>")
 
 
 RISKS = [
