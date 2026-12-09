@@ -17,11 +17,11 @@ What every vault holds is taken from the vault, the first note that fits (the fi
 diagnostic, the first sealed decision, …), so the defects keep working while the specification
 grows. What a vault holds only for a while, the self-test brings along as its FIXTURE: a proposal
 with code, a rule that waits for a decision, an interpretation, an open question and a box the
-code stops at. It plants the fixture into every copy, so the unchanged copy shows that check
-accepts it. What only the running model shows (its verdicts on the small programs, a stop they
-reach, the delivery between islands) still comes from the model. The copies live in the
-temporary folder of the system and are removed afterwards; nothing is written into the
-repository. Standard library only.
+code stops at, and an example the checker leaves open at that question. It plants the fixture
+into every copy, so the unchanged copy shows that check accepts it. What only the running model
+shows (its verdicts on the small programs, a stop they reach, the delivery between islands) still
+comes from the model. The copies live in the temporary folder of the system and are removed
+afterwards; nothing is written into the repository. Standard library only.
 """
 import sys
 
@@ -75,6 +75,7 @@ title: "Selbsttest"
 status: draft
 needs:
   - "[[00-foundations]]"
+  - "[[20-expressions]]"
 ---
 # Selbsttest
 
@@ -137,6 +138,12 @@ Traceback (most recent call last):
 NotModelled: selftest: nur im Selbsttest
 {FENCE}
 
+Ein Programm mit dem Kopf `selftest` lässt schon der Prüfer an der Frage NR-98 offen:
+
+{FENCE}fuga clean open=NR-98
+(selftest)
+{FENCE}
+
 ## Modell
 
 {FENCE}python
@@ -146,6 +153,11 @@ def stop_at_question():
 
 def stop_at_box():
     not_modelled('selftest', 'nur im Selbsttest')
+
+
+@scanner('selftest')
+def leave_open_at_question(node, scope, owner, facts):
+    leave_open(facts, 'NR-98', 'nur im Selbsttest')
 {FENCE}
 ''',
     'docs/spec/99-selftest/NR-98.md': '''---
@@ -536,8 +548,11 @@ DEFECTS = [
     ('a rule that raises an error', rule_raises, ['CRASH'], False),
     ('model code no example reaches', line_unreached, ['UNREACHED'], False),
     ('a forbidden import', forbidden_import, ["import 'os' is not allowed"], False),
-    ('a question deleted while the code stops at it', question_deleted, ['without a note or box'], False),
-    ('a box for a missing part removed', box_removed, ['without a note or box'], False),
+    ('a question deleted while the code stops at it', question_deleted, ["open_question('NR-98') without a note or box"], False),
+    ('a question deleted while the checker leaves a program open at it', question_deleted,
+     ["leave_open('NR-98') without a note or box"], False),
+    ('a question deleted while an example names it under open=', question_deleted, ['open=NR-98 without a note or box'], False),
+    ('a box for a missing part removed', box_removed, ["not_modelled('selftest') without a note or box"], False),
     ('a guarantee without function', guarantee_without_function, ['no function with @guarantee'], False),
     ('the conventions page forgets a status', conventions_forget, ['does not name `dropped`'], False),
     ('a skill folder without SKILL.md', skill_without_file, ['a skill without SKILL.md'], False),
