@@ -2,7 +2,7 @@
 type: rule
 id: PREV-02
 title: "Kontext"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0002]]"
 source: "kern 4.1 Nr. 2 (E5); die übrigen Fälle des Satzes (Parameter, `for-each`, Muster) kommen mit ihren Formen"

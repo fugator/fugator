@@ -2,8 +2,9 @@
 type: rule
 id: CYCLE-02
 title: "Der Kreis geht vor"
-status: interpretation
-source: "nur der Fehlerkorpus (F01 erwartet allein E-KAUSAL-01, F02 allein E-NAME-01); in `kern.md` steht dazu nichts"
+status: decided
+decisions:
+  - "[[ADR-0012]]"
 implementation: "in LET-03"
 ---
 # CYCLE-02 Der Kreis geht vor

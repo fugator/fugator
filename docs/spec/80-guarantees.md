@@ -7,6 +7,7 @@ needs:
   - "[[00-foundations]]"
   - "[[10-reading]]"
   - "[[20-expressions]]"
+  - "[[60-islands]]"
 ---
 # Zusagen und Annahmen
 
@@ -23,3 +24,5 @@ Eine Annahme ist ein Satz über das, was außerhalb der Regeln liegt: fremder Co
 ## Zusagen
 
 ![[ZS-10]]
+
+![[ZS-19]]

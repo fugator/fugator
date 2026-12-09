@@ -4,7 +4,7 @@ title: "Vereinbarungen"
 ---
 # Vereinbarungen
 
-Stand: Vorschlag vom 04.12.2026 ([[ADR-0001]], [[ADR-0006]], [[ADR-0007]], [[ADR-0008]]), nicht entschieden. Die Notizen der Spezifikation sind ein erster Ausschnitt an `let`, `if` und `prev`; ihr Inhalt ist nicht abgenommen.
+Stand: [[ADR-0001]], [[ADR-0006]], [[ADR-0007]] und [[ADR-0008]] sind am 09.12.2026 entschieden. Wo diese Seite mehr sagt als die Sätze dieser Entscheidungen, ändert sie sich als Regel der Arbeit (Klasse B). Die Notizen der Spezifikation sind ein erster Ausschnitt an `let`, `if` und `prev`; ihr Inhalt ist nicht abgenommen.
 
 ## Der Grundsatz
 
@@ -154,7 +154,7 @@ Der Prüfer und das Modell sagen zu jedem Programm eines von dreien: Befund, kei
 | Art | Wo | Was sie zeigt |
 | --- | --- | --- |
 | Beispiel | im Block der Notiz | Diese Regel hält an diesem Fall. Das Beispiel wird mit dem Satz entschieden |
-| Treiber | `model/drivers/` | Prüfer, Modell und Zusagen halten an allen kleinen Programmen oder Abläufen |
+| Treiber | `model/drivers/` | Prüfer, Modell und Zusagen halten an allen kleinen Programmen, am Korpus oder an Abläufen |
 | Gegenprobe | `model/mutation.py`, `model/selftest.py` | Die Beispiele sind scharf genug, und das Werkzeug meldet, was es melden soll |
 
 Jede Prüfung hat damit ihren Ort: Was eine Regel festhält, steht bei der Regel. Was über viele Fälle geht, ist ein Treiber. Was die Prüfungen prüft, ist eine Gegenprobe.
@@ -216,7 +216,7 @@ Außerhalb von Obsidian gibt `python model/spec.py register` dieselbe Liste aus.
 6. Jede entschiedene Entscheidung ist versiegelt, und ihr Text ist unverändert.
 7. Jede Zeile des Modells wird von einem Beispiel erreicht.
 8. Zu jedem "nicht bestimmt" im Code gibt es eine Frage oder einen Kasten.
-9. Die Treiber unter `model/drivers/` laufen: alle kleinen Programme durch Prüfer und Modell, jede Zusage an jedem Fall. Eine Zusage, der kein Treiber einen Fall vorlegt, ist ein Fehler.
+9. Die Treiber unter `model/drivers/` laufen: alle kleinen Programme durch Prüfer und Modell, jede Zusage an jedem Fall. Eine Zusage, der kein Treiber einen Fall vorlegt, ist ein Fehler. Der Korpus unter `brainstorming/` läuft mit: Ein Programm bekommt keinen Fehler, ein Fehlerfall bekommt seinen Code oder "nicht bestimmt" ([[ADR-0010]]).
 10. Diese Seite nennt jede Art, jeden Stand und jede verlangte Eigenschaft, die das Werkzeug kennt.
 11. `AGENTS.md` und die Skills: Jeder Skill ist dort genannt, jeder genannte Pfad und Befehl existiert, und jeder Ordner hat seine Zeile in der Karte.
 12. Was nur ein Werkzeug liest, trägt keine eigenen Regeln: `CLAUDE.md` besteht aus der einen Zeile, die `AGENTS.md` einbindet; jede Datei unter `.claude/agents/` nennt ein bekanntes Modell und nur Skills, die es gibt, und steht in `AGENTS.md`; eine zweite Kopie der Skills weicht nicht ab.
@@ -226,7 +226,7 @@ Außerhalb von Obsidian gibt `python model/spec.py register` dieselbe Liste aus.
 
 `python model/selftest.py` (etwa eine Minute): baut in eine Kopie des Ordners je einen Mangel ein und sieht nach, ob `check` ihn meldet, und macht je eine Änderung und sieht nach, ob `risk` ihr die richtige Klasse gibt.
 
-`python model/spec.py risk --base origin/main`: die Klasse einer Änderung und ihre Gründe, dazu, wie viele Urteile über die kleinen Programme neu gegeben, geändert oder zurückgenommen sind.
+`python model/spec.py risk --base origin/main`: die Klasse einer Änderung und ihre Gründe, dazu, wie viele Urteile über die kleinen Programme und den Korpus neu gegeben, geändert oder zurückgenommen sind.
 
 `python model/spec.py gaps`: was der Spezifikation noch fehlt.
 

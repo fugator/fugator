@@ -2,7 +2,7 @@
 type: rule
 id: CYCLE-01
 title: "Ein Kreis läuft durch `prev`"
-status: proposed
+status: decided
 source: "kern 4.1 Nr. 5 (E1, F01)"
 diagnostic: E-KAUSAL-01
 ---

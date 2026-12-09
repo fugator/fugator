@@ -2,7 +2,7 @@
 type: rule
 id: PREV-04
 title: "Eine Zelle pro Name"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0002]]"
 source: "kern 4.1 Nr. 3 (E5, F13)"
