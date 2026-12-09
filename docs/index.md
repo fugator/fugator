@@ -41,7 +41,7 @@ Nie gelaufen sind: `check` unter Windows, der Vault in Obsidian, ein Skill in de
 
 ## Was gilt
 
-Die Spezifikation in Lesereihenfolge: [[00-foundations]], [[10-reading]], [[20-expressions]], [[30-names]], [[35-if]], [[40-state]], [[80-guarantees]], [[90-program]].
+Die Spezifikation in Lesereihenfolge: [[00-foundations]], [[10-reading]], [[20-expressions]], [[30-names]], [[35-if]], [[40-state]], [[42-reset-when]], [[80-guarantees]], [[90-program]].
 
 ![[rules.base#All]]
 
