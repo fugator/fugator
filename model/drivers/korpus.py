@@ -59,7 +59,7 @@ def run(api):
             kind, detail = verdict(api, text)
             findings = api.check_text(text)[0]
         except Exception as e:                           # noqa: BLE001
-            found.append(f'{name}: {type(e).__name__}: {e}')
+            found.append(f'{name}: the model crashes on a file of the corpus: {type(e).__name__}: {e}')
             continue
         if expected is None:
             programs[kind] += 1

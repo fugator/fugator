@@ -64,10 +64,11 @@ def scan(node, scope, owner, facts):
         facts.uses.append(resolve(node, scope, owner, False))
     elif is_call(node) and node.items[0].text in SCANNERS:
         SCANNERS[node.items[0].text](node, scope, owner, facts)
-    elif is_call(node):
+    elif is_call(node) and is_name(node.items[0]):
+        text = node.items[0].text
         head = resolve(node.items[0], scope, owner, False)    # the head of a call is a name like any other
-        if head.binding is None and head.name not in OPERATORS:
-            leave_open(facts, 'library', f'Operator {head.name} in Zeile {node.line}')
+        if text not in OPERATORS and (head.binding is None or head.name != text):
+            leave_open(facts, 'library', f'Operator {text} in Zeile {node.line}')
             return                                       # what stands under a head the model does not know is not read
         facts.uses.append(head)
         for item in node.items[1:]:
@@ -200,6 +201,29 @@ Was außerhalb steht, prüft er weiter:
   (prev (smooth a) 0))
 ```
 
+Ein Kopf, den ein `let` bindet, ist bekannt, auch wenn er erst später gebunden wird:
+
+```fuga finding=E-NAME-01@1
+(let [a (b 1)
+      b 2]
+  a)
+```
+
+Ob ein unbekannter Kopf sein Argument braucht, weiß das Modell nicht. Ein Kreis durch ihn ist deshalb nicht bestimmt:
+
+```fuga clean open=library
+(let [a (foo a)]
+  a)
+```
+
+Ein Feldpfad am Kopf ist kein Name, den ein `let` bindet, auch wenn sein erster Teil gebunden ist:
+
+```fuga clean open=library
+(let [p 1
+      a (p.f a)]
+  a)
+```
+
 > [!missing] signatures
 > Das Modell prüft weder Typen noch die Zahl der Argumente. Wo ein Wert die falsche Art hat oder ein Argument fehlt, ist das Programm nicht bestimmt statt falsch. Bekannter Mangel: Liegt der Fehler in einem Zweig, der nicht läuft, bemerkt das Modell ihn nicht (siehe IF-01).
 
@@ -230,6 +254,12 @@ Auch hier liest der Prüfer beide Zweige:
 
 ```fuga clean open=values
 (if (< 1 2) 1 [2])
+```
+
+Eine Klammer ohne Namen am Kopf liest er ebenso wenig:
+
+```fuga clean open=values
+(1 2)
 ```
 
 ## Der Tick

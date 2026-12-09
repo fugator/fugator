@@ -353,6 +353,15 @@ def error_everywhere(root):
     after_def(one(root, 'rule', r'^@rule\('), 'rule', "    yield Finding('E-SELFTEST-01', 1, 'selftest')\n")
 
 
+def other_code(root):
+    sub(one(root, 'rule', r"Finding\('E-KAUSAL-01'"), r"Finding\('E-KAUSAL-01'", "Finding('E-KAUSAL-09'")
+
+
+def corpus_crashes(root):
+    sub(one(root, 'chapter', r'^def scan\('), r'^(def scan\([^\n]*\n    """[^\n]*"""\n)',
+        lambda m: m.group(1) + "    if is_call(node) and node.items[0].text == 'module':\n        raise KeyError('selftest')\n")
+
+
 DEFECTS = [
     ('the unchanged copy', unchanged, ['Result: ok'], True),
     ('a rule without title', no_title, ['has no property title'], False),
@@ -409,6 +418,8 @@ DEFECTS = [
     ('a driver that puts no case before the guarantees', driver_skips_guarantees, ['no driver put a case before it'], True),
     ('a guarantee that does not hold', guarantee_fails, ['FOUND'], True),
     ('a rule that finds an error in every program', error_everywhere, ['a program of the corpus gets an error'], True),
+    ('a rule that gives an error case of the corpus another code', other_code, ['an error case of the corpus expects'], True),
+    ('the model crashes on a file of the corpus', corpus_crashes, ['crashes on a file of the corpus'], True),
 ]
 
 
