@@ -679,7 +679,8 @@ RISKS = [
 # ---- command lines spec.py once read wrong: (what, the command and the words after it, a line the answer must hold) ----
 
 CALLS = [
-    ('a word that begins with a minus and is no switch, after one that is', ['seal', '-v', '-x'], '-x: there is no such note'),
+    ('a word that begins with a minus and is no switch, after switches with and without a value', ['seal', '-v', '--ticks', '2', '-x'],
+     '-x: there is no such note'),
 ]
 
 
