@@ -2,7 +2,7 @@
 type: rule
 id: TICK-02
 title: "Zellen wechseln am Ende"
-status: proposed
+status: decided
 source: "kern 4.1 Nr. 8, Nachtrag NE Schritt 1"
 implementation: "in `tick` (TICK-01): Was ein Tick schreibt, liegt in `fresh` und kommt erst am Ende zu den Zellen"
 ---

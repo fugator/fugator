@@ -2,8 +2,9 @@
 type: rule
 id: FORM-01
 title: "Schreibweise"
-status: interpretation
-source: "kern 2 (dort stehen die Schreibweisen; dass alles andere ein Fehler ist, steht nicht da)"
+status: decided
+decisions:
+  - "[[ADR-0014]]"
 diagnostic: E-FORM-03
 ---
 # FORM-01 Schreibweise
