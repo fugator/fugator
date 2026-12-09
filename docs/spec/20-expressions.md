@@ -64,9 +64,16 @@ def scan(node, scope, owner, facts):
         facts.uses.append(resolve(node, scope, owner, False))
     elif is_call(node) and node.items[0].text in SCANNERS:
         SCANNERS[node.items[0].text](node, scope, owner, facts)
-    elif isinstance(node, Seq):
-        for item in node.items:                          # the head of a call is a name like any other
+    elif is_call(node):
+        head = resolve(node.items[0], scope, owner, False)    # the head of a call is a name like any other
+        if head.binding is None and head.name not in OPERATORS:
+            leave_open(facts, 'library', f'Operator {head.name} in Zeile {node.line}')
+            return                                       # what stands under a head the model does not know is not read
+        facts.uses.append(head)
+        for item in node.items[1:]:
             scan(item, scope, owner, facts)
+    elif isinstance(node, Seq):
+        leave_open(facts, 'values', f'Klammer {node.open} in Zeile {node.line}')
 
 
 def resolve(atom, scope, owner, in_prev):
@@ -158,7 +165,7 @@ def apply_operator(head, args):
 ```
 
 > [!missing] library
-> Der Korpus benutzt 558 verschiedene Köpfe (`abgleich.md` Abschnitt 1). Das Modell kennt die Formen seiner Kapitel und diese sechs Operatoren. Ein Programm, das etwas anderes benutzt, ist nicht bestimmt.
+> Der Korpus benutzt 558 verschiedene Köpfe (`abgleich.md` Abschnitt 1). Das Modell kennt die Formen seiner Kapitel und diese sechs Operatoren. Ein Programm, das etwas anderes benutzt, ist nicht bestimmt. Unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts, auch keinen Namen ([[ADR-0010]]).
 
 ```fuga clean open=library
 (smooth 3)
@@ -166,6 +173,31 @@ def apply_operator(head, args):
 
 ```fuga clean open=library
 (+ tempo 1)
+```
+
+Nicht bestimmt ist das Programm auch, wenn der unbekannte Kopf in einem Zweig steht, der nie läuft: Der Prüfer liest beide Zweige.
+
+```fuga clean open=library
+(if (< 1 2) 1 (smooth 3))
+```
+
+Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Programmen des Korpus nennt das zweite `strokes` einen Port, und `p` in `fn` ist ein Parameter:
+
+```fuga clean open=library
+(let [strokes (port world strokes)]
+  strokes)
+```
+
+```fuga clean open=library
+(let [p (iterate 0 20 (fn [p i] (+ p 1)))]
+  p)
+```
+
+Was außerhalb steht, prüft er weiter:
+
+```fuga finding=W-ZUSTAND-03@2 open=library
+(let [a 3]
+  (prev (smooth a) 0))
 ```
 
 > [!missing] signatures
@@ -180,7 +212,7 @@ def apply_operator(head, args):
 ```
 
 > [!missing] values
-> Strings, Keywords, Vektoren, Maps, Records und Feldpfade kommen mit den Kapiteln ihrer Formen.
+> Strings, Keywords, Vektoren, Maps, Records und Feldpfade kommen mit den Kapiteln ihrer Formen. Was in einem Vektor, einer Map oder einer Klammer ohne Namen am Kopf steht, liest der Prüfer bis dahin nicht ([[ADR-0010]]).
 
 ```fuga clean open=values
 [1 2]
@@ -188,6 +220,16 @@ def apply_operator(head, args):
 
 ```fuga clean open=values
 (let [p 1] p.px)
+```
+
+```fuga clean open=values
+"ein String"
+```
+
+Auch hier liest der Prüfer beide Zweige:
+
+```fuga clean open=values
+(if (< 1 2) 1 [2])
 ```
 
 ## Der Tick
@@ -235,7 +277,6 @@ def evaluate(node, env, run):
             not_modelled('functions', f'Aufruf des gebundenen Namens {head}')
         if head in OPERATORS:
             return apply_operator(head, [evaluate(a, env, run) for a in node.items[1:]])
-        not_modelled('library', f'Operator {head}')
     not_modelled('values', f'Zeile {node.line}')
 ```
 
