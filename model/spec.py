@@ -1271,16 +1271,18 @@ def cmd_risk(args):
 
 def main(argv):
     cmd = argv[1] if len(argv) > 1 and not argv[1].startswith('-') else 'check'
+    valued = ('--vault', '--drivers', '--sources', '--with', '--ticks', '--base')     # each takes the word after it
+    switches = valued + ('--no-verdicts', '--no-drivers', '-v')                     # only these: a program may begin with -
 
     def option(name, default):
         return argv[argv.index(name) + 1] if name in argv else default
 
     vault = option('--vault', 'docs')
-    taken = {i + 1 for i, a in enumerate(argv) if a in ('--vault', '--drivers', '--sources', '--with', '--ticks', '--base')}
+    taken = {i + 1 for i, a in enumerate(argv) if a in valued}
     args = {'vault': vault, 'drivers': option('--drivers', str(Path(__file__).resolve().parent / 'drivers')),
             'sources': option('--sources', str(Path(vault) / 'brainstorming')),
             'with': [argv[i + 1] for i, a in enumerate(argv) if a == '--with'],
-            'names': [a for i, a in enumerate(argv) if i >= 2 and i not in taken and (a == '-' or not a.startswith('-'))],
+            'names': [a for i, a in enumerate(argv) if i >= 2 and i not in taken and a not in switches],
             'ticks': option('--ticks', '4'), 'base': option('--base', ''), 'no_verdicts': '--no-verdicts' in argv,
             'no_drivers': '--no-drivers' in argv, 'verbose': '-v' in argv}
     commands = {'check': cmd_check, 'queue': cmd_queue, 'register': cmd_register, 'sources': cmd_sources, 'seal': cmd_seal,
