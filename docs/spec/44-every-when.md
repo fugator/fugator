@@ -118,12 +118,12 @@ Wirkungen im Körper geschehen nur, wenn er läuft (kern 7 Nr. 9). Nach E14 gibt
 
 `(every n k)` steht für `(every-when (pulse-every n) k)` (kern 1.2). Umschreibungen löst das Modell noch nicht auf (Kasten `rewrites` in [[40-state]]), und `pulse-every` gehört der Bibliothek.
 
-Der Prüfer liest `n` und `k` trotzdem, wie sie nach der Umschreibung stünden: als Ausdrücke an dieser Stelle. Was er dort findet, meldet er, etwa den Hinweis zu einem `prev` ohne Namen ([[PREV-05]]) oder einen Vorwärtsverweis in `(let [a (every 2 b) b 1] a)`; bestimmt ist das Programm trotzdem nicht.
+Der Prüfer liest trotzdem `k`, wie es nach der Umschreibung stünde: als Körper an dieser Stelle. Was er dort findet, meldet er, etwa den Hinweis zu einem `prev` ohne Namen ([[PREV-05]]) oder einen Vorwärtsverweis in `(let [a (every 2 b) b 1] a)`; bestimmt ist das Programm trotzdem nicht. `n` stünde im Aufruf von `pulse-every`, und unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts ([[ADR-0010]]).
 
 ```python
 @scanner('every')
 def scan_every(node, scope, owner, facts):
-    for e in node.items[1:]:
+    for e in node.items[2:]:
         scan(e, scope, owner, facts)
     leave_open(facts, 'rewrites', f'every in Zeile {node.line}')
 ```
@@ -136,8 +136,10 @@ def scan_every(node, scope, owner, facts):
 (every 2 (prev (+ 1 1) 0))
 ```
 
-```fuga finding=W-ZUSTAND-03@1 open=rewrites
-(every (prev (+ 1 1) 2) 1)
+```fuga clean open=rewrites
+(let [a (every b 1)
+      b 2]
+  a)
 ```
 
 ### `(entered?)`

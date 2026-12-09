@@ -58,12 +58,12 @@ Fällt der Puls auf einen Lauf, sieht ihn der Körper:
 Die Form braucht ihre Bedingung bei jeder Aktivierung, auch bei der ersten, und den Körper nur, wenn er läuft ([[IF-02]]). Im ersten Beispiel ist die Bedingung nicht bestimmt; im zweiten wäre es der Körper ab dem zweiten Tick, aber dann läuft er nicht mehr:
 
 ```fuga clean open=library
-(every-when (smooth 3) 1)
+(every-when tempo 1)
 ```
 
 ```fuga clean value=1,1,1
 (let [t (+ (prev t 0) 1)]
-  (every-when false (if (< t 2) t (+ 2147483647 t))))
+  (every-when false (if (< t 2) t tempo)))
 ```
 
 ```fuga clean open=signatures

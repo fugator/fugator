@@ -51,10 +51,9 @@ Was kern 4.3 außerdem nennt, erreicht das Modell noch nicht, weil ihm die Forme
 (reset-when true (delay 1 3))
 ```
 
-> [!missing] run-state
-> Ein `every-when` im Körper. E14 sagt dazu: „Der Lauf-Zustand gehört zum umgebenden Kontext; `reset-when` außen lässt den Körper im nächsten Tick laufen.“ Weder kern 4.3 noch kern 7 Nr. 9 nehmen den Satz auf. Das Modell kennt `every-when` noch nicht; wer es hineinbringt, nimmt diesen Fall auf, als Regel oder als Frage.
+Ein `every-when` im Körper hat Lauf-Zustand ([[EVERY-03]]). Ob sein Körper nach einem Reset im selben Tick läuft oder erst im nächsten, ist die Frage [[NR-18]]. Das Modell hält dort an, auch wo beide Antworten dasselbe ergeben, wie hier, weil `c` in jedem Tick wahr ist:
 
-```fuga clean open=library
+```fuga clean open=NR-18
 (reset-when true (every-when true 1))
 ```
 
