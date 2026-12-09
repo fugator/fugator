@@ -1,5 +1,5 @@
 # The checks every pull request and every commit on main must pass.
-# Written from the documentation of GitHub Actions; it has not run yet.
+# Written from the documentation of GitHub Actions; first run on main on 2026-12-09.
 name: spec
 
 on:
