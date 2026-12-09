@@ -74,6 +74,8 @@ Ein Kreis durch `every-when` ist ein Kreis ([[CYCLE-01]]). Die Form hält zwar e
 
 ![[EVERY-05]]
 
+![[EVERY-06]]
+
 ![[NR-18]]
 
 ![[EVERY-04]]
