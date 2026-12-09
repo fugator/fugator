@@ -5,10 +5,10 @@
 # run is started again: the merge commit GitHub makes at a push (GITHUB_SHA) stays the same in every
 # re-run, and so does the main in it. recheck.yml starts failed runs again once main passes again.
 #
-# To keep the cost low (2026-12-09: a run of a pull request cost about $0.17, one on main $0.13):
-# everything runs on Linux; check and the self-test with the oldest Python the tools support, mutation
-# and risk with the newest; drafts are not checked; a newer push cancels the run of the same pull
-# request; no job runs longer than 20 minutes. Linux and Windows with both Pythons: all-platforms.yml.
+# So that an error under Windows shows before the merge and a run stays short: check and the self-test
+# run on Linux with the oldest Python the tools support and on Windows with the newest, mutation and
+# risk on Linux with the newest; drafts are not checked; a newer push cancels the run of the same pull
+# request; no job runs longer than 20 minutes. All four pairs of system and Python: all-platforms.yml.
 name: spec
 
 on:
@@ -32,7 +32,13 @@ defaults:
 jobs:
   check:
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, python: "3.10"}
+          - {os: windows-latest, python: "3.13"}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       # The same two steps begin every job (YAML anchors), so that every job checks the same thing.
@@ -52,7 +58,7 @@ jobs:
             { echo "::error::This branch conflicts with $BASE. Merge $BASE into it."; exit 1; }
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.10"
+          python-version: ${{ matrix.python }}
       - run: python model/spec.py check
       - run: python model/selftest.py
 

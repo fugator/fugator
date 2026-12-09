@@ -1,5 +1,5 @@
 # check and the self-test on Linux and Windows, with the oldest and the newest Python the tools support.
-# spec.yml runs on Linux only, to keep the cost low; this runs when a push to main changes the tools
+# spec.yml checks two of these four pairs; this checks all four when a push to main changes the tools
 # under model/ (or this file), and by hand: Actions, all-platforms, Run workflow, on any branch.
 name: all-platforms
 

@@ -1,5 +1,5 @@
 # Starts the failed checks of open pull requests again once main passes again. Drafts are not
-# checked at all (spec.yml), and only the failed jobs of a run start again, to keep the cost low.
+# checked at all (spec.yml), and only the failed jobs of a run start again, to keep the queue short.
 # spec.yml merges main as it is when a job starts into every pull request it checks, also in a run
 # started again, so a check that failed only because main was broken can pass without a new push.
 # GitHub starts workflow_run and workflow_dispatch only from the workflow file on the default branch.
