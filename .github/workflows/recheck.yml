@@ -13,7 +13,8 @@ on:
 
 permissions:
   actions: write          # start a run again
-  pull-requests: read     # list the open pull requests
+  contents: read
+  pull-requests: read     # list the open pull requests, drafts included
 
 defaults:
   run:
@@ -47,7 +48,7 @@ jobs:
         env:
           REPAIRED: ${{ github.event.workflow_run.created_at || '9999' }}
         run: |
-          pulls=$(gh api "repos/$REPO/pulls?state=open&per_page=100" --jq '.[] | select(.draft | not) | "\(.number) \(.head.sha)"')
+          pulls=$(gh api "repos/$REPO/pulls?state=open&per_page=100" --jq '.[] | "\(.number) \(.head.sha)"')
           started=0
           while read -r number sha; do
             [ -n "$sha" ] || continue
