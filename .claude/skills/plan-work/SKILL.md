@@ -4,7 +4,7 @@ description: Turn what the Fugator specification still lacks into issues a worke
 ---
 # Plan the work
 
-You plan. You write no rule and you decide nothing. What you produce is a list of orders. The issue is the interface between the one who plans and the one who works: whoever takes it needs nothing from your conversation.
+You plan. You write no rule and you decide nothing. What you produce is a list of orders. If Johannes asks you to merge a pull request, you do it by the skill `merge-change`, and the merge is his. The issue is the interface between the one who plans and the one who works: whoever takes it needs nothing from your conversation.
 
 ## Read
 
@@ -43,11 +43,11 @@ Each issue says:
 ## Confirm, then create
 
 7. Show Johannes the list as a table: order, kind, weight, source, ids, done when. Say what you left out and why. Wait for his word; he sets the order.
-8. Create the issues he confirmed with the forms under `.github/ISSUE_TEMPLATE/` (`gh issue create`). Change nothing in the repository yourself.
+8. Create the issues he confirmed with the forms under `.github/ISSUE_TEMPLATE/` (`gh issue create`). Change nothing in the repository yourself; the one exception is a merge he asks you for, with what the skill `merge-change` does for it.
 
 ## Hand out
 
 9. One worker per issue, each in a worktree of its own, at most three at a time until Johannes says otherwise. Start with the issues nothing depends on.
 10. Which model takes which weight is not written here. It stands in the definitions of the tool; for Claude Code those are the files under `.claude/agents/`. In Claude Code, hand an issue to the subagent `worker` and name the issue number; ask for the stronger model when the weight is heavy. Without subagents, each issue is a session of its own that starts with the skill `work-on-issue`.
 11. When a worker reports a pull request, hand it to the `reviewer` before Johannes sees it. No one reviews a change it wrote.
-12. Report to Johannes per issue: the pull request, its class, the first line of the review, and what he should look at first. Class B and C wait for him. You merge nothing.
+12. Report to Johannes per issue: the pull request, its class, the first line of the review, and what he should look at first, and name the pull request as the skill `merge-change` says. Class B and C wait for him. You merge only a pull request he asks you for by its number.
