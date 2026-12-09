@@ -2,7 +2,7 @@
 type: rule
 id: LET-01
 title: "Schreibweise"
-status: proposed
+status: decided
 source: "kern 2 Nr. 1 (W10)"
 ---
 # LET-01 Schreibweise
