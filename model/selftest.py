@@ -349,6 +349,27 @@ def guarantee_fails(root):
     after_def(one(root, 'guarantee', r'^@guarantee\('), 'guarantee', '    return False\n')
 
 
+def error_everywhere(root):
+    after_def(one(root, 'rule', r'^@rule\('), 'rule', "    yield Finding('E-SELFTEST-01', 1, 'selftest')\n")
+
+
+def other_code(root):
+    sub(one(root, 'rule', r"Finding\('E-KAUSAL-01'"), r"Finding\('E-KAUSAL-01'", "Finding('E-KAUSAL-09'")
+
+
+def corpus_crashes(root):
+    sub(one(root, 'chapter', r'^def scan\('), r'^(def scan\([^\n]*\n    """[^\n]*"""\n)',
+        lambda m: m.group(1) + "    if is_call(node) and node.items[0].text == 'module':\n        raise KeyError('selftest')\n")
+
+
+def islands_driver_skips_guarantees(root):
+    sub(root / 'model' / 'drivers' / 'islands.py', r"about == 'reading'", "about == 'readings'")
+
+
+def same_tick_delivery(root):
+    sub(one(root, 'rule', r'^def deliver\('), r'<= sent', '< sent')
+
+
 DEFECTS = [
     ('the unchanged copy', unchanged, ['Result: ok'], True),
     ('a rule without title', no_title, ['has no property title'], False),
@@ -404,6 +425,12 @@ DEFECTS = [
     ('the notice forgets where a skill came from', notice_forgets, ['does not name the commit'], False),
     ('a driver that puts no case before the guarantees', driver_skips_guarantees, ['no driver put a case before it'], True),
     ('a guarantee that does not hold', guarantee_fails, ['FOUND'], True),
+    ('a rule that finds an error in every program', error_everywhere, ['a program of the corpus gets an error'], True),
+    ('a rule that gives an error case of the corpus another code', other_code, ['an error case of the corpus expects'], True),
+    ('the model crashes on a file of the corpus', corpus_crashes, ['crashes on a file of the corpus'], True),
+    ('a driver that puts no case before the guarantees about readings', islands_driver_skips_guarantees,
+     ['no driver put a case before it'], True),
+    ('a delivery to the tick of the receiver at the send time', same_tick_delivery, ['ZS-19 does not hold'], True),
 ]
 
 
@@ -523,6 +550,7 @@ RISKS = [
     ('a verdict the model already gave changes', None, operator_changed, 'B', True),
     ('a chapter takes a pattern away from the small programs', None, pattern_removed, 'B', True),
     ('the stop at an open question is removed', None, stop_removed, 'C', True),
+    ('the delivery between islands changes', None, same_tick_delivery, 'B', True),
 ]
 
 

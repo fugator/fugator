@@ -27,9 +27,8 @@ Was wartet und in der Tabelle oben fehlt, weil es noch keine Notiz ist:
 | NF Schritt 3, zweiter Teil (Rechnen neben dem Tick): vorgelegt am 03.12.2026, nicht entschieden | `brainstorming/nf-abschluss.md` Abschnitt 6 |
 | die offenen Gruppen NG bis NM und die einzelnen Punkte | `brainstorming/kern.md` 10.3 |
 | das Vorgehen: Gruppen schließen, Spezifikation v0.3, Blueprint v5, Schlussprüfung | `brainstorming/abgleich.md` Abschnitt 0 |
-| Formalisieren: offene Punkte; der Automat für die Zustellung zwischen zwei Islands ist nicht gebaut | `brainstorming/formal.md` Abschnitte 9, 11 und 12 |
+| Formalisieren: offene Punkte; der Automat für die Zustellung zwischen zwei Islands steht in [[60-islands]], gezählt ist noch nicht, was er und der Interpreter gefunden haben (Abschnitt 12, Punkt 3) | `brainstorming/formal.md` Abschnitte 9, 11 und 12 |
 | Aufbau und Arbeitsweise: 28 Punkte; [[ADR-0001]], [[ADR-0006]], [[ADR-0007]] und [[ADR-0008]] sind vorgelegt | `brainstorming/aufbau.md` Abschnitt 8 |
-| ein Befund aus der Probe am Korpus: Das Modell urteilt unter Formen, die es nicht kennt | `brainstorming/aufbau.md` 13.6 |
 
 Nie gelaufen sind: `check` unter Windows, der Vault in Obsidian, ein Skill in den Händen eines frischen Agenten und die Prüfung bei GitHub (`brainstorming/aufbau.md` 12.5 und 13.4).
 
@@ -41,7 +40,7 @@ Nie gelaufen sind: `check` unter Windows, der Vault in Obsidian, ein Skill in de
 
 ## Was gilt
 
-Die Spezifikation in Lesereihenfolge: [[00-foundations]], [[10-reading]], [[20-expressions]], [[30-names]], [[35-if]], [[40-state]], [[42-reset-when]], [[44-every-when]], [[80-guarantees]], [[90-program]].
+Die Spezifikation in Lesereihenfolge: [[00-foundations]], [[10-reading]], [[20-expressions]], [[30-names]], [[35-if]], [[40-state]], [[42-reset-when]], [[44-every-when]], [[60-islands]], [[80-guarantees]], [[90-program]].
 
 ![[rules.base#All]]
 
