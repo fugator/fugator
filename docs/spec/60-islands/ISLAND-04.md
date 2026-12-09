@@ -9,36 +9,27 @@ source: "korpus/befunde.md E15"
 
 > Islands rechnen parallel.
 
-Der Satz steht in E15 zwischen "Kein Lesen im selben Tick zwischen Islands" und "Verzögerung summiert sich pro Station". Im Automaten heißt er: Jede der beiden Islands kann jederzeit ihren nächsten Schritt tun, gleich was die andere gerade tut, und ein Tick der einen Island kann beginnen und enden, während ein Tick der anderen rechnet. Wer "parallel" als "abwechselnd" liest oder einen Tick als einen einzigen Schritt, lässt Abläufe weg, die es gibt.
+Der Satz schließt in E15 eine Reihe ab, nach "Kein Lesen im selben Tick zwischen Islands" und "Verzögerung summiert sich pro Station". Im Automaten heißt er: Jede der beiden Islands kann jederzeit ihren nächsten Schritt tun, gleich was die andere gerade tut, und ein Tick der einen Island kann beginnen und enden, während ein Tick der anderen rechnet. Wer "parallel" als "abwechselnd" liest oder einen Tick als einen einzigen Schritt, lässt Abläufe weg, die es gibt.
+
+Beide Islands dürfen den nächsten Schritt tun, und b beginnt und beendet zwei Ticks, während a Tick 0 rechnet (gezeigt ist nur, wer welchen Tick beginnt oder beendet):
 
 ```pycon
 >>> a, b = Island('a', 60, (1,)), Island('b', 120)
->>> start = (Side(), Side())
 >>> turns((a, b))
 (0, 1)
->>> happened, sides = take_turn((a, b), start, 0)
->>> happened, sides
-(('a', 0, 'begins', ()), (Side(begun=1, busy=True, inbox=()), Side(begun=0, busy=False, inbox=())))
->>> take_turn((a, b), sides, 0)
-(('a', 0, 'ends', ((1, Message(sender='a', tick=0, n=0, sent=0)),)),
- (Side(begun=1, busy=False, inbox=()), Side(begun=0, busy=False, inbox=((1, Message(sender='a', tick=0, n=0, sent=0)),))))
+>>> [step[:3] for step in play((a, b), (0, 1, 1, 1, 1, 0))]
+[('a', 0, 'begins'), ('b', 0, 'begins'), ('b', 0, 'ends'), ('b', 1, 'begins'), ('b', 1, 'ends'), ('a', 0, 'ends')]
 ```
 
-Endet der Tick 0 von a erst, nachdem b seine Ticks 0 und 1 gerechnet hat, liest b Tick 2 die Nachricht, nicht b Tick 1. Welcher Tick sie liest, hängt also davon ab, wie die Schritte der beiden Islands ineinandergreifen; darum schreibt kern 7 Nr. 6 ihn ins Journal (Kasten `journal`).
+Ebenso rechnet a einen ganzen Tick, während b Tick 0 rechnet:
 
 ```pycon
 >>> a, b = Island('a', 60, (1,)), Island('b', 120)
->>> happened, sides = take_turn((a, b), (Side(), Side()), 0)
->>> for _ in range(4):
-...     happened, sides = take_turn((a, b), sides, 1)
-...     print(happened)
-('b', 0, 'begins', ())
-('b', 0, 'ends', ())
-('b', 1, 'begins', ())
-('b', 1, 'ends', ())
->>> take_turn((a, b), sides, 0)[0]
-('a', 0, 'ends', ((2, Message(sender='a', tick=0, n=0, sent=0)),))
+>>> [step[:3] for step in play((a, b), (1, 0, 0, 1))]
+[('b', 0, 'begins'), ('a', 0, 'begins'), ('a', 0, 'ends'), ('b', 0, 'ends')]
 ```
+
+Was daraus für die Zustellung folgt, sagen [[ISLAND-05]] und [[ISLAND-07]].
 
 ## Modell
 
