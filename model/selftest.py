@@ -4,13 +4,19 @@ then make one change at a time and see whether risk gives it the right class.
 
 A check that never fails shows nothing. Every defect below is something `spec.py check` exists
 to find. The self-test fails when check stays silent about one of them, when it complains about
-the unchanged copy, or when `spec.py risk` puts a change into the wrong class.
+the unchanged copy, when `spec.py risk` puts a change into the wrong class, or when a defect or
+a change cannot be built because the copy lacks what it needs: a skipped case checks nothing.
 
     python model/selftest.py [--sources DIR] [--jobs N] [--only WORD] [-v]
 
-The defects are chosen from whatever the vault holds (the first rule with a diagnostic, the
-first sealed decision, …), so they keep working while the specification grows. The copies live
-in the temporary folder of the system and are removed afterwards; nothing is written into the
+What every vault holds is taken from the vault, the first note that fits (the first rule with a
+diagnostic, the first sealed decision, …), so the defects keep working while the specification
+grows. What a vault holds only for a while, the self-test brings along as its FIXTURE: a proposal
+with code, a rule that waits for a decision, an interpretation, an open question and a box the
+code stops at. It plants the fixture into every copy, so the unchanged copy shows that check
+accepts it. What only the running model shows (its verdicts on the small programs, a stop they
+reach, the delivery between islands) still comes from the model. The copies live in the
+temporary folder of the system and are removed afterwards; nothing is written into the
 repository. Standard library only.
 """
 import sys
@@ -33,17 +39,132 @@ FENCE = '`' * 3
 
 
 class NotApplicable(Exception):
-    """The vault holds nothing this defect could be built into."""
+    """The copy holds nothing this defect could be built into."""
+
+
+# ---- the fixture: what a vault holds only for a while, planted into every copy ----------------------
+
+FIXTURE = {
+    'docs/decisions/ADR-9999.md': f'''---
+type: decision
+id: ADR-9999
+title: "Ein Vorschlag, den nur der Selbsttest kennt"
+status: proposed
+date: 2026-12-09
+area: tooling
+---
+# ADR-9999 Ein Vorschlag, den nur der Selbsttest kennt
+
+`model/selftest.py` legt diese Notiz in jede seiner Kopien des Vaults; im Repository steht sie nicht. Solange ein Vorschlag nicht entschieden ist, trägt er seinen Code selbst.
+
+## Vorschlag
+
+> Diese Regel legt nur der Selbsttest an.
+
+{FENCE}python
+PROPOSED = 1
+{FENCE}
+''',
+    'docs/spec/99-selftest.md': '''---
+type: chapter
+title: "Selbsttest"
+status: draft
+needs:
+  - "[[00-foundations]]"
+---
+# Selbsttest
+
+`model/selftest.py` legt dieses Kapitel mit seinen Notizen in jede seiner Kopien des Vaults; im Repository steht es nicht. Es hält, was ein Vault nur eine Zeit lang hat: was auf eine Entscheidung wartet, und einen Teil, der dem Modell fehlt.
+
+> [!missing] selftest
+> Ein Teil, der nur im Selbsttest fehlt.
+
+![[SELFTEST-01]]
+
+![[SELFTEST-02]]
+
+![[NR-98]]
+''',
+    'docs/spec/99-selftest/SELFTEST-01.md': f'''---
+type: rule
+id: SELFTEST-01
+title: "Eine Regel, die wartet"
+status: proposed
+decisions:
+  - "[[ADR-9999]]"
+---
+# SELFTEST-01 Eine Regel, die wartet
+
+> Diese Regel legt nur der Selbsttest an.
+
+{FENCE}fuga clean value=1
+1
+{FENCE}
+
+## Modell
+
+{FENCE}python
+@rule('SELFTEST-01')
+def selftest_rule(facts):
+    return []
+{FENCE}
+''',
+    'docs/spec/99-selftest/SELFTEST-02.md': f'''---
+type: rule
+id: SELFTEST-02
+title: "Eine Auslegung, die wartet"
+status: interpretation
+source: "model/selftest.py"
+---
+# SELFTEST-02 Eine Auslegung, die wartet
+
+> Diese Auslegung kennt nur der Selbsttest.
+
+Der Code bleibt an der Frage NR-98 und am Kasten `selftest` stehen:
+
+{FENCE}pycon
+>>> stop_at_question()
+Traceback (most recent call last):
+    ...
+Unspecified: NR-98: nur im Selbsttest
+>>> stop_at_box()
+Traceback (most recent call last):
+    ...
+NotModelled: selftest: nur im Selbsttest
+{FENCE}
+
+## Modell
+
+{FENCE}python
+def stop_at_question():
+    open_question('NR-98', 'nur im Selbsttest')
+
+
+def stop_at_box():
+    not_modelled('selftest', 'nur im Selbsttest')
+{FENCE}
+''',
+    'docs/spec/99-selftest/NR-98.md': '''---
+type: question
+id: NR-98
+title: "Eine Frage, die nur der Selbsttest stellt"
+status: open
+---
+# NR-98 Eine Frage, die nur der Selbsttest stellt
+
+> Was der Selbsttest fragt, beantwortet keine Entscheidung.
+''',
+}
 
 
 # ---- helpers the defects use ----------------------------------------------------------------
 
 def notes(root, kind=None, having=None):
-    """Paths of the notes of a type, optionally only those whose text matches a pattern."""
+    """Paths of the notes of a type the repository holds, optionally only those whose text matches a pattern; never the fixture."""
     out = []
     for path in sorted((root / 'docs').rglob('*.md')):
         parts = path.relative_to(root / 'docs').parts
-        if any(p in HISTORY or p.startswith(('.', '_')) for p in parts):
+        if any(p in HISTORY or p.startswith(('.', '_')) for p in parts) or path.relative_to(root).as_posix() in FIXTURE:
             continue
         text = path.read_text(encoding='utf-8')
         if kind and not re.search(rf'^type: {kind}\s*$', text, re.M):
@@ -59,6 +180,11 @@ def one(root, kind=None, having=None):
     if not found:
         raise NotApplicable(f'no {kind or "note"} with {having!r}' if having else f'no {kind}')
     return found[0]
+
+
+def planted(root, name):
+    """A note of the fixture."""
+    return root / next(rel for rel in FIXTURE if Path(rel).stem == name)
 
 
 def sub(path, pattern, repl, count=1):
@@ -165,7 +291,7 @@ def superseded_but_named(root):
 
 
 def code_in_decided(root):
-    sub(one(root, 'decision', rf'^{FENCE}python'), r'^status: \w+', 'status: decided')
+    sub(planted(root, 'ADR-9999'), r'^status: \w+', 'status: decided')
 
 
 def sealed_text_changed(root):
@@ -177,7 +303,7 @@ def not_sealed(root):
 
 
 def sealed_too_early(root):
-    sub(one(root, 'decision', r'^status: proposed'), r'^status: proposed\n', 'status: proposed\nseal: "sha256-0123456789abcdef"\n')
+    sub(planted(root, 'ADR-9999'), r'^status: proposed\n', 'status: proposed\nseal: "sha256-0123456789abcdef"\n')
 
 
 def value_wrong(root):
@@ -213,7 +339,7 @@ def wording_changed(root):
 
 
 def interpretation_as_decided(root):
-    sub(one(root, 'rule', r'^status: interpretation'), r'^status: interpretation', 'status: proposed')
+    sub(planted(root, 'SELFTEST-02'), r'^status: interpretation', 'status: proposed')
 
 
 def source_cites_nothing(root):
@@ -237,17 +363,11 @@ def forbidden_import(root):
 
 
 def question_deleted(root):
-    for note in notes(root, having=r"(open_question\(|leave_open\(\w+, )'NR-\d\d'"):
-        ident = re.search(r"(?:open_question\(|leave_open\(\w+, )'(NR-\d\d)'", note.read_text(encoding='utf-8')).group(1)
-        for question in notes(root, 'question'):
-            if question.stem == ident:
-                question.unlink()
-                return
-    raise NotApplicable('no question the code stops at')
+    planted(root, 'NR-98').unlink()
 
 
 def box_removed(root):
-    sub(one(root, 'chapter', r'^> \[!missing\]'), r'^> \[!missing\][^\n]*\n(?:>[^\n]*\n)*', '')
+    sub(planted(root, '99-selftest'), r'^> \[!missing\][^\n]*\n(?:>[^\n]*\n)*', '')
 
 
 def guarantee_without_function(root):
@@ -402,7 +522,7 @@ DEFECTS = [
     ('a rule that raises an error', rule_raises, ['CRASH'], False),
     ('model code no example reaches', line_unreached, ['UNREACHED'], False),
     ('a forbidden import', forbidden_import, ["import 'os' is not allowed"], False),
-    ('a question deleted while the code stops at it', question_deleted, ['without a note or box', 'there is no such note'], False),
+    ('a question deleted while the code stops at it', question_deleted, ['without a note or box'], False),
     ('a box for a missing part removed', box_removed, ['without a note or box'], False),
     ('a guarantee without function', guarantee_without_function, ['no function with @guarantee'], False),
     ('the conventions page forgets a status', conventions_forget, ['does not name `dropped`'], False),
@@ -437,11 +557,7 @@ DEFECTS = [
 # ---- changes and the class risk must give them: (what, done on both sides first, the change, class, compare verdicts?) ----
 
 def decide_a_rule(root):
-    sub(one(root, 'rule', rf'^status: proposed\n(?:[^\n]*\n)*?{FENCE}fuga[^\n]*value='), r'^status: proposed', 'status: decided')
-
-
-def decided_rule(root):
-    return one(root, 'rule', r'^status: decided')
+    sub(planted(root, 'SELFTEST-01'), r'^status: proposed', 'status: decided')
 
 
 def new_question(root):
@@ -454,27 +570,23 @@ def new_question(root):
 
 
 def code_of_proposed(root):
-    after_def(one(root, 'rule', r'^status: proposed\n(?:[^\n]*\n)*?@rule\('), 'rule', '    pass\n')
-
-
-def proposed_becomes_decided(root):
-    sub(one(root, 'rule', r'^status: proposed'), r'^status: proposed', 'status: decided')
+    after_def(planted(root, 'SELFTEST-01'), 'rule', '    pass\n')
 
 
 def example_of_decided(root):
-    sub(decided_rule(root), rf'^({FENCE}fuga[^\n]*value=\S+)', r'\g<1>9')
+    sub(planted(root, 'SELFTEST-01'), rf'^({FENCE}fuga[^\n]*value=\S+)', r'\g<1>9')
 
 
 def one_more_example(root):
-    append(decided_rule(root), f'\n{FENCE}fuga clean\n(+ 1 1)\n{FENCE}')
+    append(planted(root, 'SELFTEST-01'), f'\n{FENCE}fuga clean\n(+ 1 1)\n{FENCE}')
 
 
 def wording_of_decided(root):
-    sub(decided_rule(root), r'^(> [^\n]*)', r'\g<1> Immer.')
+    sub(planted(root, 'SELFTEST-01'), r'^(> [^\n]*)', r'\g<1> Immer.')
 
 
 def code_of_decided(root):
-    append(decided_rule(root), f'\n{FENCE}python\nUNUSED = 1\n{FENCE}')
+    append(planted(root, 'SELFTEST-01'), f'\n{FENCE}python\nUNUSED = 1\n{FENCE}')
 
 
 def note_removed(root):
@@ -506,14 +618,8 @@ def operator_changed(root):
     sub(one(root, 'chapter', r"whole\(a, '\+'\) \+ whole\(b, '\+'\)"), r"whole\(a, '\+'\) \+ whole\(b, '\+'\)", "whole(a, '+') - whole(b, '+')")
 
 
-def proposed_moves(root):
-    rule = one(root, 'rule', r'^status: proposed')
-    other = next(d for d in sorted((root / 'docs' / 'spec').iterdir()) if d.is_dir() and d != rule.parent)
-    shutil.move(str(rule), str(other / rule.name))
-
-
-def decided_moves(root):
-    rule = decided_rule(root)
+def rule_moves(root):
+    rule = planted(root, 'SELFTEST-01')
     other = next(d for d in sorted((root / 'docs' / 'spec').iterdir()) if d.is_dir() and d != rule.parent)
     shutil.move(str(rule), str(other / rule.name))
 
@@ -531,7 +637,7 @@ RISKS = [
     ('nothing changes', None, unchanged, 'A', True),
     ('a new open question', None, new_question, 'A', False),
     ('the code of a proposed rule changes', None, code_of_proposed, 'A', False),
-    ('a proposed rule becomes decided', None, proposed_becomes_decided, 'C', False),
+    ('a proposed rule becomes decided', None, decide_a_rule, 'C', False),
     ('an example of a decided rule changes', decide_a_rule, example_of_decided, 'C', False),
     ('the wording of a decided rule changes', decide_a_rule, wording_of_decided, 'C', False),
     ('a decided rule gets one more example', decide_a_rule, one_more_example, 'A', False),
@@ -545,8 +651,8 @@ RISKS = [
     ('the PRD changes', None, prd_changed, 'C', False),
     ('a new file in the history', None, history_grew, 'A', False),
     ('a file of the history disappears', history_grew, None, 'STOP', False),
-    ('a proposed rule moves to another chapter', None, proposed_moves, 'A', False),
-    ('a decided rule moves to another chapter', decide_a_rule, decided_moves, 'C', False),
+    ('a proposed rule moves to another chapter', None, rule_moves, 'A', False),
+    ('a decided rule moves to another chapter', decide_a_rule, rule_moves, 'C', False),
     ('a verdict the model already gave changes', None, operator_changed, 'B', True),
     ('a chapter takes a pattern away from the small programs', None, pattern_removed, 'B', True),
     ('the stop at an open question is removed', None, stop_removed, 'C', True),
@@ -568,7 +674,7 @@ def clear(path):
 
 
 def fresh(work, history=True):
-    """Bring the copy back to the state of the repository; the history folders are copied only once, or left out."""
+    """Bring the copy back to the state of the repository and plant the fixture; the history folders are copied only once, or left out."""
     for name in ('AGENTS.md', 'README.md', 'CLAUDE.md', 'CLAUDE.local.md', 'THIRD-PARTY.md', '.gitattributes', '.gitignore',
                  '.agents', '.claude', '.github', 'model'):
         clear(work / name)
@@ -589,6 +695,9 @@ def fresh(work, history=True):
             shutil.copytree(child, work / 'docs' / child.name, symlinks=True)
         else:
             shutil.copy(child, work / 'docs' / child.name)
+    for rel, text in FIXTURE.items():
+        (work / rel).parent.mkdir(parents=True, exist_ok=True)
+        (work / rel).write_text(text, encoding='utf-8')
 
 
 def main(argv):
@@ -609,7 +718,7 @@ def main(argv):
         try:
             build(work)
         except NotApplicable as reason:
-            return name, 'skipped', str(reason)
+            return name, 'SKIPPED', str(reason)
         cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), 'check', '--vault', str(work / 'docs')]
         cmd += ['--drivers', str(work / 'model' / 'drivers')] if drivers else ['--no-drivers']
         cmd += ['--sources', sources] if sources else []
@@ -637,7 +746,7 @@ def main(argv):
             if change:
                 change(head)
         except NotApplicable as reason:
-            return name, 'skipped', str(reason)
+            return name, 'SKIPPED', str(reason)
         cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), 'risk', '--base', str(base), '--vault', str(head / 'docs')]
         out = subprocess.run(cmd + ([] if compare else ['--no-verdicts']), capture_output=True, text=True, encoding='utf-8', errors='replace')
         text = out.stdout + out.stderr
@@ -665,12 +774,13 @@ def main(argv):
             print(f"{'classed' if verdict == 'reported' else verdict:9} {name}")
             for line in detail.split('\n'):
                 print(f'            {line[:200]}')
-    tally = {v: sum(1 for _, verdict, _ in results if verdict == v) for v in ('reported', 'MISSED', 'skipped')}
-    print(f"Self-test of check: {len(results)} defects, {tally['reported']} reported, {tally['MISSED']} missed, {tally['skipped']} skipped")
+    tally = {v: sum(1 for _, verdict, _ in results if verdict == v) for v in ('reported', 'MISSED', 'SKIPPED')}
+    print(f"Self-test of check: {len(results)} defects, {tally['reported']} reported, {tally['MISSED']} missed, {tally['SKIPPED']} skipped")
     right = sum(1 for _, verdict, _ in classes if verdict == 'reported')
     wrong = sum(1 for _, verdict, _ in classes if verdict == 'MISSED')
-    print(f'Self-test of risk: {len(classes)} changes, {right} in the right class, {wrong} in the wrong one, {len(classes) - right - wrong} skipped')
-    ok = tally['MISSED'] == 0 and wrong == 0
+    skipped = len(classes) - right - wrong
+    print(f'Self-test of risk: {len(classes)} changes, {right} in the right class, {wrong} in the wrong one, {skipped} skipped')
+    ok = tally['MISSED'] == 0 and tally['SKIPPED'] == 0 and wrong == 0 and skipped == 0
     print('Result: ' + ('ok' if ok else 'NOT ok'))
     return 0 if ok else 1
 
