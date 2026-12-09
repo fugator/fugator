@@ -16,7 +16,7 @@ Der Einstieg in den Vault. Diese Seite und die Kapitel sind von Hand geführte K
 
 ## Stand
 
-Stand vom 09.12.2026, zum Wechsel in das Repository ([[ADR-0009]]). Der Abschnitt ist von Hand geführt und wird kürzer, sobald die offenen Punkte Notizen sind.
+Stand vom 09.12.2026, nach dem Wechsel in das Repository ([[ADR-0009]]) und den Entscheidungen zur Arbeitsweise. Der Abschnitt ist von Hand geführt und wird kürzer, sobald die offenen Punkte Notizen sind.
 
 Entschieden ist mehr, als im Vault steht. Der Bestand steht in `brainstorming/kern.md`, ausführlich in `brainstorming/nd-abschluss.md`, `ne-abschluss.md` und `nf-abschluss.md`. Im Vault stehen davon 13 von 110 nummerierten Sätzen; die Zahl von heute nennt `python model/spec.py gaps`.
 
@@ -28,10 +28,10 @@ Was wartet und in der Tabelle oben fehlt, weil es noch keine Notiz ist:
 | die offenen Gruppen NG bis NM und die einzelnen Punkte | `brainstorming/kern.md` 10.3 |
 | das Vorgehen: Gruppen schließen, Spezifikation v0.3, Blueprint v5, Schlussprüfung | `brainstorming/abgleich.md` Abschnitt 0 |
 | Formalisieren: offene Punkte; der Automat für die Zustellung zwischen zwei Islands ist nicht gebaut | `brainstorming/formal.md` Abschnitte 9, 11 und 12 |
-| Aufbau und Arbeitsweise: [[ADR-0001]], [[ADR-0006]], [[ADR-0007]] und [[ADR-0008]] sind am 09.12.2026 entschieden; Punkt 28 wartet weiter | `brainstorming/aufbau.md` Abschnitt 8 |
+| Aufbau und Arbeitsweise: [[ADR-0001]], [[ADR-0006]], [[ADR-0007]] und [[ADR-0008]] sind am 09.12.2026 entschieden. Es warten weiter Punkt 28 und die Frage aus Punkt 7, ob die alten Kennungen `ZS`, `AN`, `NR` und die Codes der Meldungen englische Namen bekommen | `brainstorming/aufbau.md` Abschnitt 8; [[ADR-0001]] unter "Folgen" |
 | zwei Befunde aus der Probe am Korpus: Das Modell urteilt unter Formen, die es nicht kennt; `run` stürzt bei einem langen Programmtext ab | `brainstorming/aufbau.md` 13.6 |
 
-Seit dem 09.12.2026 gelaufen sind die Prüfung bei GitHub, mit `check` unter Windows und Linux, und die Skills `record-decision` und `review-change` in den Händen frischer Agenten (#10 bis #13). Nie gelaufen ist der Vault in Obsidian, soweit bekannt (`brainstorming/aufbau.md` 12.5 und 13.4).
+Seit dem 09.12.2026 gelaufen sind die Prüfung bei GitHub, mit `check` und `selftest.py` unter Windows und Linux und mit `mutation.py` unter Linux, der Skill `record-decision` (#10 bis #13) und der Skill `review-change` in den Händen frischer Agenten, die die Änderung nicht geschrieben hatten. Nie gelaufen sind, soweit bekannt, der Vault in Obsidian (`brainstorming/aufbau.md` 12.5 und 13.4) und `mutation.py` unter Windows. Nicht erprobt ist, ob ein Arbeiter mit dem kleineren Modell eine Regel schreibt, die hält ([[ADR-0008]] unter "Entscheidung").
 
 Ältere Texte, auf die Notizen verweisen: `brainstorming/blueprint-v4.md`, `brainstorming/spec-v0.2.md` und `brainstorming/agents-draft-0.1.md`. Die Recherchen stehen unter `research/`, die Machbarkeitsprobe unter `brainstorming/probe/`.
 
