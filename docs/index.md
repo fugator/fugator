@@ -27,11 +27,11 @@ Was wartet und in der Tabelle oben fehlt, weil es noch keine Notiz ist:
 | NF Schritt 3, zweiter Teil (Rechnen neben dem Tick): vorgelegt am 03.12.2026, nicht entschieden | `brainstorming/nf-abschluss.md` Abschnitt 6 |
 | die offenen Gruppen NG bis NM und die einzelnen Punkte | `brainstorming/kern.md` 10.3 |
 | das Vorgehen: Gruppen schließen, Spezifikation v0.3, Blueprint v5, Schlussprüfung | `brainstorming/abgleich.md` Abschnitt 0 |
-| Formalisieren: offene Punkte; der Automat für die Zustellung zwischen zwei Islands ist nicht gebaut | `brainstorming/formal.md` Abschnitte 9, 11 und 12 |
+| Formalisieren: offene Punkte; der Automat für die Zustellung zwischen zwei Islands steht in [[60-islands]], gezählt ist noch nicht, was er und der Interpreter gefunden haben (Abschnitt 12, Punkt 3) | `brainstorming/formal.md` Abschnitte 9, 11 und 12 |
 | Aufbau und Arbeitsweise: [[ADR-0001]], [[ADR-0006]], [[ADR-0007]] und [[ADR-0008]] sind am 09.12.2026 entschieden. Es warten weiter Punkt 28 und die Frage aus Punkt 7, ob die alten Kennungen `ZS`, `AN`, `NR` und die Codes der Meldungen englische Namen bekommen | `brainstorming/aufbau.md` Abschnitt 8; [[ADR-0001]] unter "Folgen" |
-| zwei Befunde aus der Probe am Korpus: Das Modell urteilt unter Formen, die es nicht kennt; `run` stürzt bei einem langen Programmtext ab | `brainstorming/aufbau.md` 13.6 |
+| ein Befund aus der Probe am Korpus: Das Modell urteilt unter Formen, die es nicht kennt | `brainstorming/aufbau.md` 13.6 |
 
-Seit dem 09.12.2026 gelaufen sind die Prüfung bei GitHub, mit `check` und `selftest.py` unter Windows und Linux und mit `mutation.py` unter Linux, der Skill `record-decision` (#10 bis #13) und der Skill `review-change` in den Händen frischer Agenten, die die Änderung nicht geschrieben hatten. Nie gelaufen sind, soweit bekannt, der Vault in Obsidian (`brainstorming/aufbau.md` 12.5 und 13.4) und `mutation.py` unter Windows. Nicht erprobt ist, ob ein Arbeiter mit dem kleineren Modell eine Regel schreibt, die hält ([[ADR-0008]] unter "Entscheidung").
+Seit dem 09.12.2026 gelaufen sind die Prüfung bei GitHub, mit `check` und `selftest.py` unter Windows und Linux und mit `mutation.py` unter Linux, der Skill `record-decision` (#10 bis #13) und der Skill `review-change` in den Händen frischer Agenten, die die Änderung nicht geschrieben hatten. Nie gelaufen sind, soweit bekannt, der Vault in Obsidian (`brainstorming/aufbau.md` 12.5 und 13.4) und `mutation.py` unter Windows. Nicht erprobt ist, soweit bekannt, ob ein Arbeiter mit dem kleineren Modell eine Regel schreibt, die hält ([[ADR-0008]] unter "Entscheidung").
 
 Ältere Texte, auf die Notizen verweisen: `brainstorming/blueprint-v4.md`, `brainstorming/spec-v0.2.md` und `brainstorming/agents-draft-0.1.md`. Die Recherchen stehen unter `research/`, die Machbarkeitsprobe unter `brainstorming/probe/`.
 
@@ -41,7 +41,7 @@ Seit dem 09.12.2026 gelaufen sind die Prüfung bei GitHub, mit `check` und `self
 
 ## Was gilt
 
-Die Spezifikation in Lesereihenfolge: [[00-foundations]], [[10-reading]], [[20-expressions]], [[30-names]], [[35-if]], [[40-state]], [[80-guarantees]], [[90-program]].
+Die Spezifikation in Lesereihenfolge: [[00-foundations]], [[10-reading]], [[20-expressions]], [[30-names]], [[35-if]], [[40-state]], [[60-islands]], [[80-guarantees]], [[90-program]].
 
 ![[rules.base#All]]
 

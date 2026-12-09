@@ -349,6 +349,14 @@ def guarantee_fails(root):
     after_def(one(root, 'guarantee', r'^@guarantee\('), 'guarantee', '    return False\n')
 
 
+def islands_driver_skips_guarantees(root):
+    sub(root / 'model' / 'drivers' / 'islands.py', r"about == 'reading'", "about == 'readings'")
+
+
+def same_tick_delivery(root):
+    sub(one(root, 'rule', r'^def deliver\('), r'<= sent', '< sent')
+
+
 DEFECTS = [
     ('the unchanged copy', unchanged, ['Result: ok'], True),
     ('a rule without title', no_title, ['has no property title'], False),
@@ -404,6 +412,9 @@ DEFECTS = [
     ('the notice forgets where a skill came from', notice_forgets, ['does not name the commit'], False),
     ('a driver that puts no case before the guarantees', driver_skips_guarantees, ['no driver put a case before it'], True),
     ('a guarantee that does not hold', guarantee_fails, ['FOUND'], True),
+    ('a driver that puts no case before the guarantees about readings', islands_driver_skips_guarantees,
+     ['no driver put a case before it'], True),
+    ('a delivery to the tick of the receiver at the send time', same_tick_delivery, ['ZS-19 does not hold'], True),
 ]
 
 
@@ -523,6 +534,7 @@ RISKS = [
     ('a verdict the model already gave changes', None, operator_changed, 'B', True),
     ('a chapter takes a pattern away from the small programs', None, pattern_removed, 'B', True),
     ('the stop at an open question is removed', None, stop_removed, 'C', True),
+    ('the delivery between islands changes', None, same_tick_delivery, 'B', True),
 ]
 
 

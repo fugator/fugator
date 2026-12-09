@@ -2,7 +2,7 @@
 type: rule
 id: PREV-03
 title: "Läuft mit seinem Kontext"
-status: proposed
+status: decided
 source: "kern 4.1 Nr. 6 (E1, E5)"
 implementation: "kein eigener Code. Es folgt aus PREV-02 und IF-02: Ein Zweig, der nicht läuft, schreibt nichts, und die Zellen behalten, was sie halten"
 ---

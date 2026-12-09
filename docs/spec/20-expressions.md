@@ -196,11 +196,19 @@ Ein Tick ist eine Funktion: Aus dem Programm und dem, was die Zellen halten, wer
 
 In welcher Reihenfolge ein Tick rechnet, ist in diesem Ausschnitt nicht zu beobachten, weil Zellen erst am Ende wechseln (TICK-02) und nichts hier eine Wirkung hat. Das Modell geht in Textreihenfolge.
 
+Zustand kann in einem Teil des Programms neu beginnen; welche Form das tut und wann, sagt ihr Kapitel (`reset-when`). Eine Zelle liegt in einem Teil, wenn ihr Ort darin liegt. Nach einem solchen Tick hält sie nur, was der Tick in sie geschrieben hat.
+
 ```python
 @dataclass
 class Run:
     cells: dict           # what the cells hold from earlier ticks; never changed during a tick
     fresh: dict           # what they hold once this tick has ended
+    anew: list = field(default_factory=list)      # the paths of the parts whose state begins anew in this tick
+
+
+def lies_in(place, part):
+    """Does the place lie in the part of the program at this path?"""
+    return place[:len(part)] == part
 
 
 @dataclass

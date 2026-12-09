@@ -2,7 +2,7 @@
 type: rule
 id: PREV-05
 title: "Ohne Namen"
-status: proposed
+status: decided
 source: "kern 4.1 Nr. 7 (E1, W04)"
 diagnostic: W-ZUSTAND-03
 ---
@@ -19,6 +19,12 @@ diagnostic: W-ZUSTAND-03
 (let [a 3
       b (* a 2)]
   (prev b 0))
+```
+
+Auch ein Literal ist ein Ausdruck ohne Namen:
+
+```fuga finding=W-ZUSTAND-03@1
+(prev 1 0)
 ```
 
 ## Modell
