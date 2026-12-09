@@ -11,7 +11,7 @@ decisions:
 
 > In einem eigenen Zweig eines Startwerts ist `(entered?)` nicht erlaubt.
 
-Der Satz beantwortet [[NR-19]]. Ein eigener Zweig mit `(entered?)` zählt zu dem, worin eine Zelle entsteht (kern 3 Nr. 1), und ein Startwert hat keinen eigenen Zustand ([[PREV-06]]). Der Prüfer meldet es mit derselben Meldung wie ein `prev` oder ein `every-when` im Startwert ([[EVERY-03]]):
+Der Satz beantwortet [[NR-19]]. Ein eigener Zweig mit `(entered?)` zählt zu dem, worin eine Zelle entsteht (kern 3 Nr. 1), und ein Startwert hat keinen eigenen Zustand ([[PREV-06]]). Der Prüfer meldet es mit demselben Code wie ein `prev` ([[PREV-06]]) oder ein `every-when` ([[EVERY-03]]) im Startwert:
 
 ```fuga finding=E-REIN-05@2
 (let [a false]
@@ -30,7 +30,7 @@ Ebenso im anderen Zweig, und in einem Zweig, der nie läuft:
   (prev a (if false (entered?) false)))
 ```
 
-In einem eigenen Zweig liegt auch die Bedingung eines `if`, das selbst in einem solchen Zweig steht, und ebenso ein Zweig in einem Zweig:
+Ein eigener Zweig ist jeder Zweig eines `if`, das im Startwert steht. In ihm liegt auch die Bedingung eines `if`, das selbst darin steht, und ebenso ein Zweig in einem Zweig:
 
 ```fuga finding=E-REIN-05@3
 (let [a 0]
@@ -44,7 +44,14 @@ In einem eigenen Zweig liegt auch die Bedingung eines `if`, das selbst in einem 
   (prev a (if true (if true (entered?) false) false)))
 ```
 
-Repariert: Außerhalb jedes Zweigs im Startwert, auch in der Bedingung eines `if`, das in keinem Zweig des Startwerts steht, liest `(entered?)` den Kontext, in dem das `prev` steht ([[ENTER-04]]):
+Das gilt auch für ein `if` in einer Bedingung: Sein Zweig ist ein eigener Zweig des Startwerts, obwohl das äußere `if` in keinem steht:
+
+```fuga finding=E-REIN-05@2
+(let [a 0]
+  (prev a (if (if true (entered?) false) 1 2)))
+```
+
+Repariert: Wo `(entered?)` in keinem solchen Zweig steht, direkt im Startwert oder als Bedingung des `if`, das der Startwert ist, liest es den Kontext, in dem das `prev` steht ([[ENTER-04]]):
 
 ```fuga clean value=true,false,false
 (let [a false]
@@ -67,6 +74,10 @@ Erlaubt bleibt ein Zweig, der nicht im Startwert liegt: um das `prev` herum, ode
 ```fuga clean value=false,true,false
 (let [a (if true (entered?) false)]
   (prev a false))
+```
+
+```fuga finding=W-ZUSTAND-03@1 value=false,true,false
+(prev (if true (entered?) false) false)
 ```
 
 Zweige eines `match` und Element-Körper kennt das Modell noch nicht (Kästen `match-entry` und `element-entry` in [[46-entered]]).

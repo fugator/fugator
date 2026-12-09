@@ -19,7 +19,7 @@ needs:
 
 ## Was der Prüfer an `(entered?)` aufschreibt
 
-Der Prüfer schreibt jedes `(entered?)` auf; [[ENTER-04]] liest daraus. Er hält an, wo der Satz, der den Wert bestimmt, noch nicht im Modell steht: im Körper eines `reset-when` und eines `every-when` (Kästen `reset-entry` und `slower-entry` unten). Mit Argumenten ist der Aufruf nicht bestimmt (Kasten `signatures`), auch in einem Zweig, der nie läuft.
+Der Prüfer schreibt jedes `(entered?)` auf; [[ENTER-09]] liest daraus. Er hält an, wo der Satz, der den Wert bestimmt, noch nicht im Modell steht: im Körper eines `reset-when` und eines `every-when` (Kästen `reset-entry` und `slower-entry` unten). Mit Argumenten ist der Aufruf nicht bestimmt (Kasten `signatures`), auch in einem Zweig, der nie läuft.
 
 Bindet ein `let` den Namen `entered?`, ist jeder Aufruf dieses Namens nicht bestimmt (Kasten `functions` in [[20-expressions]]), auch einer, der vor der Bindung steht, und einer in einem Zweig, der nie läuft. Ob eine Bindung, die im selben `let` erst später kommt, den eingebauten Wert schon verdeckt, sagt [[LET-06]] nicht: Der Satz spricht vom äußeren Namen, und den eingebauten Wert bindet kein `let`. Die Argumente liest der Prüfer in jedem Fall wie bei jedem Aufruf.
 
