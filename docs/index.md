@@ -29,7 +29,6 @@ Was wartet und in der Tabelle oben fehlt, weil es noch keine Notiz ist:
 | das Vorgehen: Gruppen schließen, Spezifikation v0.3, Blueprint v5, Schlussprüfung | `brainstorming/abgleich.md` Abschnitt 0 |
 | Formalisieren: offene Punkte; der Automat für die Zustellung zwischen zwei Islands steht in [[60-islands]], gezählt ist noch nicht, was er und der Interpreter gefunden haben (Abschnitt 12, Punkt 3) | `brainstorming/formal.md` Abschnitte 9, 11 und 12 |
 | Aufbau und Arbeitsweise: 28 Punkte; [[ADR-0001]], [[ADR-0006]], [[ADR-0007]] und [[ADR-0008]] sind vorgelegt | `brainstorming/aufbau.md` Abschnitt 8 |
-| ein Befund aus der Probe am Korpus: Das Modell urteilt unter Formen, die es nicht kennt | `brainstorming/aufbau.md` 13.6 |
 
 Nie gelaufen sind: `check` unter Windows, der Vault in Obsidian, ein Skill in den Händen eines frischen Agenten und die Prüfung bei GitHub (`brainstorming/aufbau.md` 12.5 und 13.4).
 

@@ -43,7 +43,7 @@ Die Meldung `E-READ-01` ist neu; im Fehlerkorpus steht sie noch nicht.
 "ohne Ende
 ```
 
-```fuga clean
+```fuga clean open=values
 (+ 1 2) [1 2] {:a 1} (f "ein \" im String")
 ```
 
