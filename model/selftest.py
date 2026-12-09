@@ -27,6 +27,7 @@ import sys
 
 sys.dont_write_bytecode = True
 
+import json                                          # noqa: E402
 import os                                            # noqa: E402
 import re                                            # noqa: E402
 import shutil                                        # noqa: E402
@@ -658,14 +659,31 @@ def pattern_removed(root):
     sub(one(root, 'chapter', rf'^{FENCE}small\n'), rf'^({FENCE}small\n(?:[^\n]*\n)*?)\([^\n]*\n({FENCE})', r'\g<1>\g<2>')
 
 
+STOP = r"^[ ]+open_question\('(NR-\d\d)'"
+
+
+def reached(root):
+    """The open questions at which small programs stop, as the model of the copy says."""
+    cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), 'verdicts', '--vault', str(root / 'docs'),
+           '--drivers', str(root / 'model' / 'drivers')]
+    out = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
+    return {verdict[1] for driver, _, verdict in map(json.loads, out.stdout.splitlines())
+            if driver == 'small.py' and verdict[0] == 'open'}
+
+
 def stop_removed(root):
     # in model code, the Python in the notes of docs/spec/, where the call stands indented inside a function; not in an
-    # example that shows the call, and not in the code of a proposal, which runs only with --with
-    stops = [path for path in notes(root, having=r"^[ ]+open_question\('NR-\d\d'")
-             if path.relative_to(root / 'docs').parts[0] == 'spec']
-    if not stops:
-        raise NotApplicable('no note under docs/spec/ with a stop at an open question')
-    sub(stops[0], r"^([ ]+)open_question\(('NR-\d\d')", r"\g<1>(lambda *words: None)(\g<2>")
+    # example that shows the call, and not in the code of a proposal, which runs only with --with. And a stop small
+    # programs reach: risk compares what the drivers say, so it cannot see a stop that only examples reach
+    questions = reached(root)
+    for path in notes(root, having=STOP):
+        if path.relative_to(root / 'docs').parts[0] != 'spec':
+            continue
+        for question in re.findall(STOP, path.read_text(encoding='utf-8'), re.M):
+            if question in questions:
+                sub(path, rf"^([ ]+)open_question\(('{question}')", r"\g<1>(lambda *words: None)(\g<2>")
+                return
+    raise NotApplicable('no note under docs/spec/ with a stop at an open question that small programs reach')
 
 
 RISKS = [
