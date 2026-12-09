@@ -2,7 +2,7 @@
 type: rule
 id: LET-03
 title: "Vorwärtsverweise"
-status: proposed
+status: decided
 source: "kern 4.1 Nr. 4 (E1, E5, F02)"
 diagnostic: E-NAME-01
 ---

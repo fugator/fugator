@@ -22,7 +22,8 @@ def tick(trees, cells):
     value = None
     for tree in trees:
         value = evaluate(tree, Env({}, {}), run)
-    return value, {**cells, **run.fresh}
+    kept = {cell: v for cell, v in cells.items() if not any(lies_in(cell[0], part) for part in run.anew)}
+    return value, {**kept, **run.fresh}                  # a cell is (place, name)
 
 
 def run_program(trees, ticks):

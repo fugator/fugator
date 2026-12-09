@@ -2,7 +2,7 @@
 type: rule
 id: PREV-01
 title: "Voriger Wert"
-status: proposed
+status: decided
 source: "kern 4.1 Nr. 1 (E1, E5)"
 diagnostic: E-ZUSTAND-02
 ---

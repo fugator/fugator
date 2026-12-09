@@ -2,7 +2,7 @@
 type: rule
 id: LET-04
 title: "Verdecken"
-status: proposed
+status: decided
 source: "kern 2 Nr. 1 (W10, E5)"
 diagnostic: E-NAME-03
 ---
@@ -30,6 +30,12 @@ Liegt der innere Name schon vor dem `prev`, ist nichts mehrdeutig:
 (let [x 1]
   (let [x (+ x 2)]
     x))
+```
+
+Mehrdeutig ist der Verweis auch dann, wenn der äußere Name dort selbst noch nicht gebunden ist:
+
+```fuga finding=E-NAME-03@1
+(let [x (let [x (prev x 1)] 1)] 1)
 ```
 
 ## Modell
