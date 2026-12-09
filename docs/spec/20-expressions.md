@@ -71,6 +71,7 @@ def scan(node, scope, owner, facts):
             leave_open(facts, 'library', f'Operator {text} in Zeile {node.line}')
             return                                       # what stands under a head the model does not know is not read
         facts.uses.append(head)
+        facts.note('called', head)
         for item in node.items[1:]:
             scan(item, scope, owner, facts)
     elif is_number(node):
@@ -362,6 +363,13 @@ Wahrheitswerte sind keine Zahlen; was `+` und `<` mit ihnen tun, sagen die Signa
 (< true 1)
 ```
 
+Die falsche Art hat auch der Wert eines Namens am Kopf eines Aufrufs, der keine Funktion ist:
+
+```fuga clean open=signatures
+(let [+ 1]
+  (+ 2 3))
+```
+
 > [!missing] values
 > Strings, Keywords, Vektoren, Maps, Records und Feldpfade kommen mit den Kapiteln ihrer Formen. Was in einem Vektor, einer Map oder einer Klammer ohne Namen am Kopf steht, liest der Prüfer bis dahin nicht ([[ADR-0010]]).
 
@@ -405,7 +413,7 @@ Ein Tick ist eine Funktion: Aus dem Programm und dem, was die Zellen halten, wer
 
 In welcher Reihenfolge ein Tick rechnet, ist in diesem Ausschnitt nicht zu beobachten, weil Zellen erst am Ende wechseln (TICK-02) und nichts hier eine Wirkung hat. Das Modell geht in Textreihenfolge.
 
-Zustand kann in einem Teil des Programms neu beginnen; welche Form das tut und wann, sagt ihr Kapitel (`reset-when`). Eine Zelle liegt in einem Teil, wenn ihr Ort darin liegt. Nach einem solchen Tick hält sie nur, was der Tick in sie geschrieben hat.
+Zustand kann in einem Teil des Programms neu beginnen; welche Form das tut und wann, sagt ihr Kapitel (`reset-when`). Eine Zelle liegt in einem Teil, wenn ihr Ort darin liegt. Nach einem solchen Tick hält sie nur, was der Tick in sie geschrieben hat. Welche Arten von Argumenten ein `fn` in diesem Tick bekommen hat, merkt sich der Tick für [[FN-06]]; das ist kein Zustand und keine Zelle.
 
 ```python
 @dataclass
@@ -414,6 +422,7 @@ class Run:
     fresh: dict           # what they hold once this tick has ended
     anew: list = field(default_factory=list)      # the paths of the parts whose state begins anew in this tick
     reads: list = field(default_factory=list)     # (cell, value) for each prev that read a cell in this tick
+    shapes: dict = field(default_factory=dict)    # path of a fn -> the kinds of the arguments it got in this tick
 
 
 def lies_in(place, part):
@@ -450,25 +459,16 @@ def evaluate(node, env, run):
         if head in FORMS:
             return FORMS[head](node, env, run)
         if head in env.places:
-            not_modelled('functions', f'Aufruf des gebundenen Namens {head}')
+            value = evaluate(node.items[0], env, run)
+            if not callable(value):
+                not_modelled('signatures', f'{head} in Zeile {node.line} ist keine Funktion')
+            return value([evaluate(a, env, run) for a in node.items[1:]], run)
         if head in OPERATORS:
             return apply_operator(head, [evaluate(a, env, run) for a in node.items[1:]])
     not_modelled('values', f'Zeile {node.line}')
 ```
 
-> [!missing] functions
-> `fn` und der Aufruf eines Funktionswerts fehlen. Der Kopf eines Aufrufs ist ein Name wie jeder andere: Bindet ein `let` ihn, ist der Aufruf nicht bestimmt, auch wenn ein Operator so heißt.
-
-```fuga clean open=functions
-(let [+ 1]
-  (+ 2 3))
-```
-
-```fuga finding=E-NAME-01@1
-(let [a (b 1)
-      b 2]
-  a)
-```
+Der Kopf eines Aufrufs ist ein Name wie jeder andere: Bindet ein `let` oder ein Parameter ihn, wird sein Wert aufgerufen, auch wenn ein Operator so heißt. Was das Aufrufen heißt, sagt das Kapitel der Form, die den Wert liefert ([[50-fn]]); ist der Wert keine Funktion, ist das Programm nicht bestimmt (Kasten `signatures`).
 
 ## Kleine Programme
 

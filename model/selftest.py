@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """selftest.py: build one defect at a time into a copy of the repository and see whether check reports it;
-then make one change at a time and see whether risk gives it the right class.
+then make one change at a time and see whether risk gives it the right class; last, give spec.py
+the command lines it once read wrong.
 
 A check that never fails shows nothing. Every defect below is something `spec.py check` exists
 to find. The self-test fails when check stays silent about one of them, when it complains about
-the unchanged copy, when `spec.py risk` puts a change into the wrong class, or when a defect or
-a change cannot be built because the copy lacks what it needs: a skipped case checks nothing.
+the unchanged copy, when `spec.py risk` puts a change into the wrong class, when the answer to
+one of those command lines lacks the line it must hold, or when a defect or a change cannot be
+built because the copy lacks what it needs: a skipped case checks nothing. The command lines read
+the vault of the repository itself, and the line an answer must hold rests on no rule of Fuga:
+the rules may change, the reading of a command line must not.
 
     python model/selftest.py [--sources DIR] [--jobs N] [--only WORD] [-v]
 
@@ -687,6 +691,14 @@ RISKS = [
 ]
 
 
+# ---- command lines spec.py once read wrong: (what, the command and the words after it, a line the answer must hold) ----
+
+CALLS = [
+    ('a word that begins with a minus and is no switch, after switches with and without a value', ['seal', '-v', '--ticks', '2', '-x'],
+     '-x: there is no such note'),
+]
+
+
 # ---- running them ------------------------------------------------------------------------------
 
 def clear(path):
@@ -782,12 +794,23 @@ def main(argv):
             return name, 'reported', f'Class: {got}'
         return name, 'MISSED', f'expected class {expect}, got {got}\n' + text.strip()[-900:]
 
+    def answered(call):
+        name, words, line = call
+        cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), words[0], '--vault', str(REPO / 'docs'), *words[1:]]
+        out = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        text = out.stdout + out.stderr
+        if line in text.split('\n'):
+            return name, 'reported', line
+        return name, 'MISSED', f'expected the line {line!r}\n' + text.strip()[-900:]
+
     chosen = [d for d in DEFECTS if only in d[0]]
     risks = [r for r in RISKS if only in r[0]]
+    calls = [c for c in CALLS if only in c[0]]
     try:
         with ThreadPoolExecutor(int(option('--jobs', '6'))) as pool:
             results = list(pool.map(trial, chosen))
             classes = list(pool.map(classed, risks))
+            answers = list(pool.map(answered, calls))
     finally:
         for root in roots:
             clear(root)
@@ -801,13 +824,20 @@ def main(argv):
             print(f"{'classed' if verdict == 'reported' else verdict:9} {name}")
             for line in detail.split('\n'):
                 print(f'            {line[:200]}')
+    for name, verdict, detail in answers:
+        if verdict != 'reported' or verbose:
+            print(f"{'answered' if verdict == 'reported' else verdict:9} {name}")
+            for line in detail.split('\n'):
+                print(f'            {line[:200]}')
     tally = {v: sum(1 for _, verdict, _ in results if verdict == v) for v in ('reported', 'MISSED', 'SKIPPED')}
     print(f"Self-test of check: {len(results)} defects, {tally['reported']} reported, {tally['MISSED']} missed, {tally['SKIPPED']} skipped")
     right = sum(1 for _, verdict, _ in classes if verdict == 'reported')
     wrong = sum(1 for _, verdict, _ in classes if verdict == 'MISSED')
     skipped = len(classes) - right - wrong
     print(f'Self-test of risk: {len(classes)} changes, {right} in the right class, {wrong} in the wrong one, {skipped} skipped')
-    ok = tally['MISSED'] == 0 and tally['SKIPPED'] == 0 and wrong == 0 and skipped == 0
+    heard = sum(1 for _, verdict, _ in answers if verdict == 'reported')
+    print(f'Self-test of the command line: {len(answers)} calls, {heard} answered as they must, {len(answers) - heard} not')
+    ok = tally['MISSED'] == 0 and tally['SKIPPED'] == 0 and wrong == 0 and skipped == 0 and heard == len(answers)
     print('Result: ' + ('ok' if ok else 'NOT ok'))
     return 0 if ok else 1
 
