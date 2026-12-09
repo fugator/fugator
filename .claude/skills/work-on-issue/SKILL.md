@@ -44,7 +44,7 @@ What waits for Johannes is a note in the vault: `python model/spec.py queue`. Wh
     - `STOP`: the change does something that never happens here. Undo that part.
 
     The class is computed. Do not argue with it, and do not split or reshape a change to lower it.
-11. If `main` moved, bring it into your branch: `git fetch origin`, then `git merge origin/main`, and run the checks again: two changes that pass alone can fail together. Do not rebase a branch you have pushed; that needs a force-push, and the pull request is squashed anyway. If an id you took is taken on `main` now, take the next free one and rename the file, its `id` and every link to it. The checks at GitHub do this merge themselves: every job merges `main` as it is when the job starts, also in a run started again. A check that failed only because `main` was broken starts again by itself once `main` passes again (`.github/workflows/recheck.yml`); it needs no new push.
+11. If `main` moved, bring it into your branch: `git fetch origin`, then `git merge origin/main`, and run the checks again: two changes that pass alone can fail together. Do not rebase a branch you have pushed; that needs a force-push, and the pull request is squashed anyway. If an id you took is taken on `main` now, take the next free one and rename the file, its `id` and every link to it. Every job of the checks at GitHub merges `main`, as it is when the job starts, into its own copy of the branch, also in a run started again; the branch itself does not change. So a check that failed only because `main` was broken needs no new push: once `main` passes again, it starts again by itself (`.github/workflows/recheck.yml`).
 
 ## The pull request
 
