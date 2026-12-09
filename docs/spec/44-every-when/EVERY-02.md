@@ -37,6 +37,24 @@ Beim ersten Mal läuft der Körper, auch wenn `c` falsch ist. Danach hält die F
   (every-when an t))
 ```
 
+Kurze Pulse zwischen zwei Läufen sind innen nicht sichtbar (E14). Im Beispiel läuft der Körper in den Ticks 1, 2 und 4, und `puls` ist nur im dritten Tick wahr:
+
+```fuga clean value=false,false,false,false,false
+(let [t (+ (prev t 0) 1)
+      an (not (prev an true))
+      puls (= t 3)]
+  (every-when an puls))
+```
+
+Fällt der Puls auf einen Lauf, sieht ihn der Körper:
+
+```fuga clean value=false,false,false,true,true
+(let [t (+ (prev t 0) 1)
+      an (not (prev an true))
+      puls (= t 4)]
+  (every-when an puls))
+```
+
 Die Form braucht ihre Bedingung bei jeder Aktivierung, auch bei der ersten, und den Körper nur, wenn er läuft ([[IF-02]]). Im ersten Beispiel ist die Bedingung nicht bestimmt; im zweiten wäre es der Körper ab dem zweiten Tick, aber dann läuft er nicht mehr:
 
 ```fuga clean open=library
@@ -54,7 +72,7 @@ Die Form braucht ihre Bedingung bei jeder Aktivierung, auch bei der ersten, und 
 
 ## Modell
 
-Der gehaltene Wert liegt in einer Zelle am Ort der Form; E16 Regel 1 zählt ihn zu den Zellen. Ist die Zelle leer, ist es die erste Aktivierung.
+Der gehaltene Wert liegt in einer Zelle am Ort der Form; E16 Regel 1 zählt ihn zu den Zellen. Ist die Zelle leer, ist es die erste Aktivierung ([[EVERY-05]]).
 
 ```python
 @form('every-when')

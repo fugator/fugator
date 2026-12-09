@@ -68,27 +68,13 @@ Ein Kreis durch `every-when` ist ein Kreis ([[CYCLE-01]]). Die Form hält zwar e
 
 ![[EVERY-02]]
 
-Kurze Pulse zwischen zwei Läufen sind innen nicht sichtbar (E14). Im Beispiel läuft der Körper in den Ticks 1, 2 und 4, und `puls` ist nur im dritten Tick wahr:
-
-```fuga clean value=false,false,false,false,false
-(let [t (+ (prev t 0) 1)
-      an (not (prev an true))
-      puls (= t 3)]
-  (every-when an puls))
-```
-
-Fällt der Puls auf einen Lauf, sieht ihn der Körper:
-
-```fuga clean value=false,false,false,true,true
-(let [t (+ (prev t 0) 1)
-      an (not (prev an true))
-      puls (= t 4)]
-  (every-when an puls))
-```
-
 ## Zustand
 
 ![[EVERY-03]]
+
+![[EVERY-05]]
+
+![[NR-18]]
 
 ![[EVERY-04]]
 
@@ -122,7 +108,7 @@ Zum Lesen über die Grenze gibt E14 noch einen Hinweis, wenn `history` oder `del
 
 ### Wirkungen
 
-Wirkungen im Körper geschehen nur, wenn er läuft (kern 7 Nr. 9). Nach E14 gibt `output` im Körper einen Hinweis, und auf oberster Ebene fallen in den übrigen Ticks die Passes weg. Das Modell kennt keine Wirkung (Kasten `effects` in [[30-names]]): Ein `every-when` mit mehr als einem Ausdruck im Körper ist nicht bestimmt.
+Wirkungen im Körper geschehen nur, wenn er läuft (kern 7 Nr. 9). Nach E14 gibt `output` im Körper einen Hinweis, und auf oberster Ebene fallen in den übrigen Ticks die Passes weg. Das Modell kennt keine Wirkung (Kasten `effects` in [[30-names]]): Läuft ein `every-when` mit mehr als einem Ausdruck im Körper, ist das Programm nicht bestimmt, wie bei `let`.
 
 ```fuga clean open=effects
 (every-when true 1 2)
@@ -132,15 +118,27 @@ Wirkungen im Körper geschehen nur, wenn er läuft (kern 7 Nr. 9). Nach E14 gibt
 
 `(every n k)` steht für `(every-when (pulse-every n) k)` (kern 1.2). Umschreibungen löst das Modell noch nicht auf (Kasten `rewrites` in [[40-state]]), und `pulse-every` gehört der Bibliothek.
 
+Der Prüfer liest `n` und `k` trotzdem, wie sie nach der Umschreibung stünden: als Ausdrücke an dieser Stelle. Was er dort findet, meldet er, etwa den Hinweis zu einem `prev` ohne Namen ([[PREV-05]]) oder einen Vorwärtsverweis in `(let [a (every 2 b) b 1] a)`; bestimmt ist das Programm trotzdem nicht.
+
 ```python
 @scanner('every')
 def scan_every(node, scope, owner, facts):
+    for e in node.items[1:]:
+        scan(e, scope, owner, facts)
     leave_open(facts, 'rewrites', f'every in Zeile {node.line}')
 ```
 
 ```fuga clean open=rewrites
 (every 2 1)
 ```
+
+```fuga finding=W-ZUSTAND-03@1 open=rewrites
+(every 2 (prev (+ 1 1) 0))
+```
+
+### `(entered?)`
+
+In einem `every-when` ist `(entered?)` durchsichtig und gehalten bis zum nächsten Lauf (E14); in einem langsameren Kontext gilt der Eintritt bis zur nächsten Aktivierung des Lesers (kern 4.4 Nr. 3). Das Modell kennt `(entered?)` noch nicht; ein Programm, das es benutzt, ist nicht bestimmt (Kasten `library`).
 
 ## Kleine Programme
 

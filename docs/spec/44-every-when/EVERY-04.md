@@ -27,3 +27,11 @@ Ein `prev` auf einen Namen von außen liest den vorigen äußeren Tick, nicht de
       an (not (prev an true))]
   (every-when an (prev t 0)))
 ```
+
+Ein `prev` über einem Ausdruck ohne Namen hat seine Zelle am Ort des `prev` (E5), hier also im Körper: Sie ist langsam. Im vierten Tick liest es den Wert aus Tick 2, dem vorigen Lauf, und nicht den aus Tick 3 wie im Beispiel davor:
+
+```fuga finding=W-ZUSTAND-03@3 value=0,1,1,2,2
+(let [t (+ (prev t 0) 1)
+      an (not (prev an true))]
+  (every-when an (prev (+ t 0) 0)))
+```

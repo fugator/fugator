@@ -8,25 +8,11 @@ diagnostic: E-REIN-05
 ---
 # EVERY-03 Der Lauf-Zustand
 
-> Der Lauf-Zustand gehört zum umgebenden Kontext.
+> Der Lauf-Zustand gehört zum umgebenden Kontext;
 
-Der Lauf-Zustand ist, was die Form von einem Tick in den nächsten mitnimmt: ob der Körper schon lief, welchen Wert er zuletzt ergab und, sobald das Modell Zeit kennt, wie viel Zeit seitdem verging (Kasten `tick-dt`). Er ist Zustand wie eine Zelle: E16 Regel 1 nennt den gehaltenen Wert von `every-when` eine Zelle, und kern 3 Nr. 1 zählt `every-when` zu dem, worin eine Zelle entsteht. Der Satz sagt, wem dieser Zustand gehört: dem Kontext, in dem die Form steht. Mit ihm lebt er, und mit ihm friert er ein ([[PREV-03]]).
+So beginnt der Satz in E14. Sein zweiter Teil, "`reset-when` außen lässt den Körper im nächsten Tick laufen", spricht über das Zusammenspiel mit `reset-when`; er steht als Frage in [[NR-18]].
 
-Ein Zweig, der pausiert, behält den Lauf-Zustand seines `every-when`. Kehrt der Zweig zurück, ist das keine erste Aktivierung: Der Körper läuft erst wieder, wenn `c` wahr ist. Im Beispiel läuft der Zweig in jedem zweiten Tick; der Körper läuft beim ersten Mal (Tick 2) und danach nicht mehr:
-
-```fuga clean value=0,2,0,2,0
-(let [t (+ (prev t 0) 1)
-      an (not (prev an true))]
-  (if an (every-when false t) 0))
-```
-
-Ist `c` wahr, läuft der Körper in jedem Tick, in dem der Zweig läuft, und in keinem anderen:
-
-```fuga clean value=0,2,0,4,0
-(let [t (+ (prev t 0) 1)
-      an (not (prev an true))]
-  (if an (every-when true t) 0))
-```
+Der Lauf-Zustand ist, was die Form von einem Tick in den nächsten mitnimmt: ob der Körper schon lief, welchen Wert er zuletzt ergab und, sobald das Modell Zeit kennt, wie viel Zeit seitdem verging (Kasten `tick-dt`). Er ist Zustand wie eine Zelle: E16 Regel 1 nennt den gehaltenen Wert von `every-when` eine Zelle, und kern 3 Nr. 1 zählt `every-when` zu dem, worin eine Zelle entsteht. Der Satz sagt, wem dieser Zustand gehört: dem Kontext, in dem die Form steht. Mit ihm lebt er, und mit ihm friert er ein ([[PREV-03]]). Was das für einen Zweig heißt, der zurückkehrt, sagt [[EVERY-05]].
 
 Jedes `every-when` hat seinen eigenen Lauf-Zustand, an seinem Ort, wie ein `prev` ohne Namen ([[PREV-02]]):
 
@@ -35,7 +21,7 @@ Jedes `every-when` hat seinen eigenen Lauf-Zustand, an seinem Ort, wie ein `prev
   (+ (every-when false t) (every-when true t)))
 ```
 
-Weil der Lauf-Zustand Zustand ist, darf er nicht im Startwert eines `prev` stehen; der Startwert ist ein fauler Ausdruck ohne eigenen Zustand ([[PREV-06]]):
+Ein Startwert ist ein fauler Ausdruck ohne eigenen Zustand ([[PREV-06]]) und damit kein Kontext, dem ein Lauf-Zustand gehören könnte. Ein `every-when` darin ist deshalb ein Fehler, mit derselben Meldung, die PREV-06 für ein `prev` im Startwert gibt:
 
 ```fuga finding=E-REIN-05@2
 (let [a 1]
