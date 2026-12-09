@@ -3,7 +3,7 @@ type: rule
 id: ISLAND-02
 title: "Die Sendezeit"
 status: interpretation
-source: "E15: \"Die Sendezeit einer Island im Bildtakt ist der Zeitpunkt des Rechnens.\" Für das Raster sagt es kein entschiedener Text."
+source: "E15: \"Die Sendezeit einer Island im Bildtakt ist der Zeitpunkt des Rechnens.\" Für das Raster sagt es kein entschiedener Text; NF Abschnitt 6 Punkt 2 (vorgelegt, nicht entschieden) sagt es für jede Island im Raster."
 ---
 # ISLAND-02 Die Sendezeit
 
@@ -11,12 +11,14 @@ source: "E15: \"Die Sendezeit einer Island im Bildtakt ist der Zeitpunkt des Rec
 
 Eine Auslegung. Entschieden ist die Sendezeit nur für den Bildtakt (E15, oben in `source`); für das Raster nennt keine Entscheidung sie. Die Zeit des Ticks ist die Show-Zeit, für die er rechnet ([[ISLAND-01]]), und das Nächstliegende. v0.2 kannte daneben eine Sendezeit als Datenfeld (`:at`), "etwa um einen Beat innerhalb des Frames zu platzieren"; das ist nicht entschieden und gehört zur Schreibweise (Kasten `island-syntax`).
 
-Die Sendezeit ist die Zeit des sendenden Ticks, nicht die des nächsten und nicht der Augenblick, in dem der Tick fertig wird:
+Dasselbe sagt der Vorschlag zu NF Schritt 3, zweiter Teil (`brainstorming/nf-abschluss.md` Abschnitt 6, Punkt 2; vorgelegt am 03.12.2026, nicht entschieden). Er sagt es von der Arbeits-Island und zählt es zu dem, was "aus Regeln, die schon gelten" folgt: "Sendezeit ist die Zeit ihres Ticks, wie bei jeder Island im Raster (E15 nennt eigens nur den Bildtakt)." Über diese Auslegung lässt sich deshalb zusammen mit jenem Vorschlag entscheiden.
+
+Die Sendezeit ist die Zeit des sendenden Ticks, nicht die des nächsten und nicht der Augenblick, in dem der Tick fertig wird und die Nachricht abgeht ([[ISLAND-07]]):
 
 ```pycon
 >>> a = Island('a', 165, (1,) * 7)
->>> message(a, 6, 0)
-Message(sender='a', tick=6, n=0, sent=9236945454)
+>>> message(a, 6, 0), message(a, 6, 0).sent
+(a6, 9236945454)
 >>> [message(a, k, 0).sent for k in range(3)]
 [0, 1539490909, 3078981818]
 ```
@@ -25,6 +27,8 @@ Zwei Nachrichten desselben Ticks tragen dieselbe Sendezeit. `n` unterscheidet si
 
 ```pycon
 >>> a = Island('a', 120, (2,))
+>>> message(a, 0, 0), message(a, 0, 1)
+(a0, a0.1)
 >>> message(a, 0, 0) == message(a, 0, 1), message(a, 0, 0).sent == message(a, 0, 1).sent
 (False, True)
 ```
@@ -32,14 +36,6 @@ Zwei Nachrichten desselben Ticks tragen dieselbe Sendezeit. `n` unterscheidet si
 ## Modell
 
 ```python
-@dataclass(frozen=True)
-class Message:
-    sender: str            # the island that sends it
-    tick: int              # the tick that sends it
-    n: int                 # tells the messages of one tick apart; says nothing about their order
-    sent: int              # the send time
-
-
 def message(island, k, n):
     return Message(island.name, k, n, tick_time(island.rate, k))
 ```
