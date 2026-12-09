@@ -1,0 +1,95 @@
+---
+type: rule
+id: ENTER-09
+title: "Kein eigener Zweig mit `(entered?)` im Startwert"
+status: proposed
+diagnostic: E-REIN-05
+decisions:
+  - "[[ADR-0027]]"
+---
+# ENTER-09 Kein eigener Zweig mit `(entered?)` im Startwert
+
+> In einem eigenen Zweig eines Startwerts ist `(entered?)` nicht erlaubt.
+
+Der Satz beantwortet [[NR-19]]. Ein eigener Zweig mit `(entered?)` zählt zu dem, worin eine Zelle entsteht (kern 3 Nr. 1), und ein Startwert hat keinen eigenen Zustand ([[PREV-06]]). Der Prüfer meldet es mit derselben Meldung wie ein `prev` oder ein `every-when` im Startwert ([[EVERY-03]]):
+
+```fuga finding=E-REIN-05@2
+(let [a false]
+  (prev a (if true (entered?) false)))
+```
+
+Ebenso im anderen Zweig, und in einem Zweig, der nie läuft:
+
+```fuga finding=E-REIN-05@2
+(let [a false]
+  (prev a (if false true (entered?))))
+```
+
+```fuga finding=E-REIN-05@2
+(let [a false]
+  (prev a (if false (entered?) false)))
+```
+
+In einem eigenen Zweig liegt auch die Bedingung eines `if`, das selbst in einem solchen Zweig steht, und ebenso ein Zweig in einem Zweig:
+
+```fuga finding=E-REIN-05@3
+(let [a 0]
+  (prev a (+ 1 (if true
+                   (if (entered?) 1 2)
+                   3))))
+```
+
+```fuga finding=E-REIN-05@2
+(let [a false]
+  (prev a (if true (if true (entered?) false) false)))
+```
+
+Repariert: Außerhalb jedes Zweigs im Startwert, auch in der Bedingung eines `if`, das in keinem Zweig des Startwerts steht, liest `(entered?)` den Kontext, in dem das `prev` steht ([[ENTER-04]]):
+
+```fuga clean value=true,false,false
+(let [a false]
+  (prev a (entered?)))
+```
+
+```fuga clean value=1,0,0
+(let [a 0]
+  (prev a (if (entered?) 1 2)))
+```
+
+Erlaubt bleibt ein Zweig, der nicht im Startwert liegt: um das `prev` herum, oder im Ausdruck, auf den das `prev` zurückblickt:
+
+```fuga clean value=true,false,false
+(if true
+    (let [a false] (prev a (entered?)))
+    false)
+```
+
+```fuga clean value=false,true,false
+(let [a (if true (entered?) false)]
+  (prev a false))
+```
+
+Zweige eines `match` und Element-Körper kennt das Modell noch nicht (Kästen `match-entry` und `element-entry` in [[46-entered]]).
+
+## Modell
+
+Der Prüfer geht vom Startwert jedes `prev` zum `(entered?)` hinunter. Führt der Weg in einen Zweig eines `if`, steht `(entered?)` in einem eigenen Zweig des Startwerts.
+
+```python
+def branch_between(start, node):
+    """Does the way from this expression down to the node go into a branch of an if?"""
+    here = start
+    for k in node.path[len(start.path):]:
+        if is_call(here) and here.items[0].text == 'if' and k >= 2:
+            return True
+        here = here.items[k]
+    return False
+
+
+@rule('ENTER-09')
+def own_branch_in_start(facts):
+    prevs = facts.notes.get('prevs', [])
+    for node in facts.notes.get('entered', []):
+        if any(in_start_of(node.path, p) and branch_between(p.start, node) for p in prevs):
+            yield Finding('E-REIN-05', node.line, 'der Startwert hat eigenen Zustand: das Bit eines eigenen Zweigs mit (entered?)')
+```

@@ -10,7 +10,7 @@ implementation: "noch keine: Das Modell kennt weder `fn` noch Texel-Operatoren, 
 
 > In einem eigenen Zweig eines Delegates oder Texel-Operators ist `(entered?)` nicht erlaubt.
 
-Ein Delegate definiert keinen Zustand (kern 3 Nr. 4), und ein Texel-Operator muss beim Lifting rein sein (kern 9.1). Ein eigener Zweig mit `(entered?)` zählt zu dem, worin eine Zelle entsteht (kern 3 Nr. 1), und kern 9.1 verlangt für ihn in beiden Fällen "rein". Steht `(entered?)` dagegen außerhalb jedes eigenen Zweigs, liest es den Kontext, an dem der Delegate steht ([[ENTER-02]]), und ist erlaubt. Ob ein eigener Zweig mit `(entered?)` auch im Startwert eines `prev` verboten ist, fragt [[NR-19]].
+Ein Delegate definiert keinen Zustand (kern 3 Nr. 4), und ein Texel-Operator muss beim Lifting rein sein (kern 9.1). Ein eigener Zweig mit `(entered?)` zählt zu dem, worin eine Zelle entsteht (kern 3 Nr. 1), und kern 9.1 verlangt für ihn in beiden Fällen "rein". Steht `(entered?)` dagegen außerhalb jedes eigenen Zweigs, liest es den Kontext, an dem der Delegate steht ([[ENTER-02]]), und ist erlaubt. Im Startwert eines `prev` ist ein eigener Zweig mit `(entered?)` ebenso nicht erlaubt ([[ENTER-09]]).
 
 Eine Meldung nennt kern 9.1 dafür noch nicht ("fehlt"); die Probe `F50-entered-im-delegate.fuga` erwartet E-REIN-04. Das Modell kennt `fn` nicht, und beide Programme sind nicht bestimmt (Kasten `library` in [[20-expressions]]). Das erste verstößt gegen den Satz, das zweite liest nur den Kontext, an dem der Delegate steht:
 
