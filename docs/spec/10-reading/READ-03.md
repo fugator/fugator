@@ -3,11 +3,13 @@ type: rule
 id: READ-03
 title: "Arten von Blättern"
 status: interpretation
-source: "v0.2 Syntax, Tabelle Lexik (Keyword); v0.2 Typen, Inferenz (\"sonst sind sie `Float` bzw. `Int`\"); alles Übrige nur aus dem Gebrauch im Korpus"
+source: "v0.2 Syntax, Tabelle Lexik (Keyword); alles Übrige nur aus dem Gebrauch im Korpus"
 ---
 # READ-03 Arten von Blättern
 
-> Ein Blatt, das mit `:` beginnt, ist ein Keyword. Ein Blatt in Anführungszeichen ist ein String. Ein Blatt aus Ziffern, mit höchstens einem Punkt dazwischen und höchstens einem Minus davor, ist eine Zahl: ohne Punkt `Int`, mit Punkt `Float`. `true` und `false` sind die beiden Werte von `Bool`. Jedes andere Blatt ist ein Name.
+> Ein Blatt, das mit `:` beginnt, ist ein Keyword. Ein Blatt in Anführungszeichen ist ein String. Ein Blatt aus Ziffern, mit höchstens einem Punkt dazwischen und höchstens einem Minus davor, ist eine Zahl. `true` und `false` sind die beiden Werte von `Bool`. Jedes andere Blatt ist ein Name.
+
+Welchen Typ eine Zahl hat, sagen [[NUM-08]] und [[NUM-09]].
 
 ```pycon
 >>> [is_number(Atom(t, 1)) for t in ('12', '-3', '0.5', '-0.5', '1.', '.5', '2/60', '08:00', '-', 'x1')]

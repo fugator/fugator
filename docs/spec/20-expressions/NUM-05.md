@@ -1,0 +1,64 @@
+---
+type: rule
+id: NUM-05
+title: "Int, wo ein Float erwartet wird"
+status: proposed
+decisions:
+  - "[[ADR-0017]]"
+---
+# NUM-05 `Int`, wo ein `Float` erwartet wird
+
+> Ein `Int`, wo ein `Float` erwartet wird, ist ein Fehler.
+
+Ein `Int` mischt sich nicht mit einem `Float`. In `(+ n 0.5)` wird für `n` ein `Float` erwartet ([[NUM-07]]); ist `n` ein `Int`, ist das ein Fehler. Ob `n` hier ein `Int` ist, hängt daran, ob ein erwarteter Typ durch ein `let` zurückwirkt; nach v0.2 nicht, dann sind beide Programme Fehler. Das Modell kennt die Typen noch nicht und hält an, statt zu rechnen (Kasten `signatures` in [[20-expressions]]).
+
+```fuga clean open=signatures
+(let [n 1]
+  (+ n 0.5))
+```
+
+```fuga clean open=signatures
+(let [n 1]
+  (< n 0.5))
+```
+
+Den Typ einer Zelle bestimmt ihr Startwert (`kern.md` 3 Nr. 7). Hier ist der Startwert 0.5, und die Zelle soll eine 1 halten; ob die 1 nach [[NUM-08]] ein `Float` ist oder das Programm ein Fehler, sagen die Typen. Weil das Modell keine Typen kennt, hält es an, wo eine Zelle einmal einen `Int` und einmal einen `Float` hält: Am Ende jedes Ticks vergleicht es jede Zelle mit dem, was sie davor hielt und was ein `prev` in diesem Tick aus ihr gelesen hat ([[TICK-01]], [[PREV-02]]). Der Prüfer warnt hier außerdem nach [[PREV-05]]; ohne diese Regel ergäbe das Programm 0.5, 1, 1, 1.
+
+```fuga finding=W-ZUSTAND-03 open=signatures ticks=1
+(prev 1 0.5)
+```
+
+Ebenso hält es an, wo ein Name oder der Wert des Programms von einem Tick zum nächsten zwischen `Int` und `Float` wechselt; ein Name eines `let` hat eine Zelle wie ein `prev` ([[LET-05]]). Nach [[IF-01]] haben beide Zweige eines `if` denselben Typ; ob die `1` dann ein `Float` ist oder das Programm ein Fehler, sagen die Typen.
+
+```fuga clean open=signatures ticks=2
+(let [c (not (prev c true))
+      v (if c 1 0.5)]
+  7)
+```
+
+```fuga clean open=signatures ticks=2
+(let [c (not (prev c true))]
+  (if c 1 0.5))
+```
+
+Das gilt auch, wenn der Zustand dazwischen neu beginnt: Im zweiten Tick beginnt hier der Teil im `reset-when` neu, und `v` hält dort einen `Float`, wo es im ersten Tick einen `Int` hielt.
+
+```fuga clean open=signatures ticks=2
+(let [t (+ (prev t 0) 1)]
+  (reset-when (= t 2)
+    (let [v (if (= t 1) 1 0.5)]
+      7)))
+```
+
+Einen Zweig, der nie läuft, sieht das Modell dabei nicht: `(if true 1 0.5)` ergibt im Modell 1, wie es nach [[IF-01]] auch `(if true 1 false)` falsch durchlässt.
+
+## Modell
+
+Das ersetzt die Prüfung der Typen nur zum Teil und fällt weg, sobald das Modell Typen kennt. `one_kind` dient auch [[NUM-06]]: Ohne Typen sieht das Modell nicht, welcher der beiden Werte erwartet war.
+
+```python
+def one_kind(values, what):
+    """What holds an Int at one time and a Float at another is not determined: which of them was expected, the types say."""
+    if {int, float} <= {type(v) for v in values}:
+        not_modelled('signatures', f'{what} ist einmal ein Int, einmal ein Float')
+```

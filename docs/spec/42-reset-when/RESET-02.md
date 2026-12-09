@@ -76,7 +76,7 @@ def eval_reset_when(node, env, run):
         not_modelled('effects', f'reset-when in Zeile {node.line} mit {len(body)} Ausdrücken im Körper')
     if truth(evaluate(condition, env, run), 'reset-when'):
         run.anew.append(body[0].path)
-        run = Run({cell: v for cell, v in run.cells.items() if not lies_in(cell[0], body[0].path)}, run.fresh, run.anew)
+        run = Run({cell: v for cell, v in run.cells.items() if not lies_in(cell[0], body[0].path)}, run.fresh, run.anew, run.reads)
     return evaluate(body[0], env, run)
 
 

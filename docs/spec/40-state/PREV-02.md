@@ -5,6 +5,7 @@ title: "Kontext"
 status: decided
 decisions:
   - "[[ADR-0002]]"
+  - "[[ADR-0017]]"
 source: "kern 4.1 Nr. 2 (E5); die übrigen Fälle des Satzes (Parameter, `for-each`, Muster) kommen mit ihren Formen"
 ---
 # PREV-02 Kontext
@@ -30,6 +31,8 @@ Zwei `let` an verschiedenen Orten haben zwei Zellen, auch wenn Name und Text gle
 
 ## Modell
 
+Was ein `prev` gibt, merkt sich der Tick, damit er am Ende prüfen kann, ob die Zelle die Art ihrer Zahl wechselt ([[TICK-01]], [[NUM-05]]).
+
 ```python
 def cell_of(node, env):
     """The cell a prev reads: (place, name); without a name the cell belongs to the prev itself."""
@@ -45,7 +48,7 @@ def eval_prev(node, env, run):
     cell = cell_of(node, env)
     if cell[1] is None:                                   # no name: this prev keeps the value itself
         run.fresh[cell] = evaluate(target, env, run)
-    if cell in run.cells:
-        return run.cells[cell]
-    return evaluate(start, env, run)
+    value = run.cells[cell] if cell in run.cells else evaluate(start, env, run)
+    run.reads.append((cell, value))
+    return value
 ```
