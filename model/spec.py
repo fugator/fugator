@@ -1042,7 +1042,7 @@ def cmd_run(args):
         print('run needs one program: a file, - for standard input, or the text itself')
         return 2
     given = args['names'][0]
-    text = sys.stdin.read() if given == '-' else Path(given).read_text(encoding='utf-8') if Path(given).is_file() else given
+    text = sys.stdin.read() if given == '-' else Path(given).read_text(encoding='utf-8') if names_a_file(given) else given
     spec = Spec(args['vault'], args['with']).load()
     for path, line, problem in spec.problems:
         print(f'ERROR {Path(path).name}:{line}: {problem}')
@@ -1061,6 +1061,15 @@ def cmd_run(args):
     except spec.ns['Unspecified'] as stop:
         print(f'not determined  {stop}')
     return 0
+
+
+def names_a_file(given):
+    """Whether a word of the command line names a file. The text of a program may be longer than a file name
+    can be or hold characters no file name may hold; then the system refuses to look, and it names no file."""
+    try:
+        return Path(given).is_file()
+    except (OSError, ValueError):
+        return False
 
 
 def cmd_gaps(args):
