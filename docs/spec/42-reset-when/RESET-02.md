@@ -4,6 +4,8 @@ id: RESET-02
 title: "Neubeginn"
 status: proposed
 source: "kern 4.3 (E4); die Fälle in Operatoren, `for-each` und nativem Code stehen als Kästen im Kapitel"
+decisions:
+  - "[[ADR-0028]]"
 ---
 # RESET-02 Neubeginn
 
@@ -60,7 +62,7 @@ Zustand außerhalb des Körpers läuft weiter, auch der in der Bedingung:
     n))
 ```
 
-Ein `prev` im Körper, das auf einen Namen außerhalb zurückblickt, liest eine Zelle außerhalb des Körpers. Ob der Reset es trotzdem erreicht, sagt der Text nicht ([[NR-17]]).
+Ein `prev` im Körper, das auf einen Namen außerhalb zurückblickt, liest eine Zelle außerhalb des Körpers; die erreicht der Neubeginn nicht ([[RESET-04]]).
 
 Die Fälle nach "auch" kann das Modell nicht zeigen; für sie stehen im Kapitel drei Kästen.
 
@@ -78,17 +80,4 @@ def eval_reset_when(node, env, run):
         run.anew.append(body[0].path)
         run = Run({cell: v for cell, v in run.cells.items() if not lies_in(cell[0], body[0].path)}, run.fresh, run.anew)
     return evaluate(body[0], env, run)
-
-
-@rule('RESET-02')
-def prev_from_outside(facts):
-    """Where the model stops: a prev in the body that looks back at a name bound outside it (NR-17)."""
-    for node in facts.notes.get('resets', []):
-        body = node.items[2:]
-        for p in facts.notes.get('prevs', []):
-            if not any(lies_in(p.place, part.path) for part in body) or p.target is None or p.target.binding is None:
-                continue
-            if not any(lies_in(p.target.binding.place, part.path) for part in body):
-                open_question('NR-17', f'(prev {p.target.name} …) in Zeile {p.line} blickt aus dem Körper eines reset-when auf einen Namen außerhalb')
-    return []
 ```
