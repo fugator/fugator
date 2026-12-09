@@ -14,6 +14,8 @@ needs:
 
 ![[LET-01]]
 
+![[NR-30]]
+
 ## Was der Prüfer an einem `let` aufschreibt
 
 Für jedes `let` hält der Prüfer fest, welche Namen es bindet und wie viele davon dort, wo er gerade liest, schon ihren Wert haben. Die Regeln dieses Kapitels lesen daraus.
@@ -32,6 +34,9 @@ def scan_let(node, scope, owner, facts):
         facts.malformed.append((node.line, 'let ist nicht als (let [name ausdruck …] körper) geschrieben'))
         return
     names, exprs, body = parts
+    if any(is_blank(n) for n in names):
+        leave_open(facts, 'NR-30', f'_ an der Stelle eines Namens im let in Zeile {node.line}')
+        return
     frame = Frame([Binding(n.text, n.line, node.path, i) for i, n in enumerate(names)])
     facts.bindings.extend(frame.bindings)
     facts.note('lets', frame)

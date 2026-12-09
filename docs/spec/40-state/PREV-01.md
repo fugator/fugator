@@ -63,7 +63,7 @@ def scan_prev(node, scope, owner, facts):
         leave_open(facts, 'rewrites', f'prev mit Optionen in Zeile {node.line}')
         return
     target = None
-    if is_name(items[1]):
+    if is_name(items[1]) or is_field_path(items[1]):     # as a bare name or a field path (LET-03)
         target = resolve(items[1], scope, owner, True)
         facts.uses.append(target)
     else:

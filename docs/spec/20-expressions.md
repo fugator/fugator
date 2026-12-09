@@ -60,11 +60,11 @@ LOOKUPS = []              # functions(name, scope, in_prev) -> (binding, how) or
 
 def scan(node, scope, owner, facts):
     """Walk one expression; forms note names their own way."""
-    if is_name(node):
+    if is_name(node) or is_field_path(node):             # a field path uses the name before its first point
         facts.uses.append(resolve(node, scope, owner, False))
     elif is_call(node) and node.items[0].text in SCANNERS:
         SCANNERS[node.items[0].text](node, scope, owner, facts)
-    elif is_call(node) and is_name(node.items[0]):
+    elif is_call(node) and (is_name(node.items[0]) or is_field_path(node.items[0])):
         text = node.items[0].text
         head = resolve(node.items[0], scope, owner, False)    # the head of a call is a name like any other
         if text not in OPERATORS and (head.binding is None or head.name != text):
@@ -77,6 +77,10 @@ def scan(node, scope, owner, facts):
     elif is_number(node):
         literal_in_range(node, facts)
         literal_finite(node, facts)
+    elif is_blank(node):
+        leave_open(facts, 'holes', f'_ in Zeile {node.line}')
+    elif begins_with_digit(node):
+        leave_open(facts, 'NR-29', f'Blatt {node.text} in Zeile {node.line}')
     elif isinstance(node, Seq):
         leave_open(facts, 'values', f'Klammer {node.open} in Zeile {node.line}')
 
@@ -397,6 +401,27 @@ Eine Klammer ohne Namen am Kopf liest er ebenso wenig:
 (1 2)
 ```
 
+Auch `_` am Kopf ist kein Name ([[READ-08]]):
+
+```fuga clean open=values
+(_ 1)
+```
+
+> [!missing] holes
+> "`_` ist ein Loch, wo ein Ausdruck oder das Feld einer Deklaration stehen müsste", und "Ein Loch hat nie einen Wert und folgt damit den Regeln für fehlende Werte" (`kern.md` 2 Nr. 13). Diese Regeln kennt das Modell noch nicht. Wo `_` als Ausdruck steht, ist das Programm nicht bestimmt, auch in einem Zweig, der nie läuft. Was `_` an der Stelle eines Namens heißt, fragt [[NR-30]].
+
+```fuga clean open=holes
+_
+```
+
+```fuga clean open=holes
+(+ 1 _)
+```
+
+```fuga clean open=holes
+(if false _ 1)
+```
+
 > [!missing] non-finite
 > Unendlich und NaN. Nach `ne-abschluss.md` 6.5 sind sie im Tick gewöhnliche Werte, keine Zelle nimmt sie an, und ein nicht endlicher Startwert als Literal ist bei eingeschaltetem Schutz ein Fehler. Das Modell rechnet nur mit endlichen Zahlen und kennt den Schutz nicht: Ergibt eine Rechnung mit `Float` Unendlich oder NaN oder steht im Text ein Literal, das zu Unendlich gerundet wird, ist das Programm nicht bestimmt.
 
@@ -453,7 +478,7 @@ def evaluate(node, env, run):
         if node.text in env.values:
             return env.values[node.text]
         assert node.text not in env.places, f'{node.text} is read before it has a value; the checker must reject this'
-        not_modelled('values' if '.' in node.text else 'library', f'Name {node.text}')
+        not_modelled('library', f'Name {node.text}')
     if is_call(node):
         head = node.items[0].text
         if head in FORMS:
