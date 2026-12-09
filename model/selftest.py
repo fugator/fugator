@@ -659,12 +659,12 @@ def pattern_removed(root):
 
 
 def stop_removed(root):
-    # in model code, where the call stands indented inside a function; not in an example that shows the call, and not
-    # in a decision, whose code runs only with --with
+    # in model code, the Python in the notes of docs/spec/, where the call stands indented inside a function; not in an
+    # example that shows the call, and not in the code of a proposal, which runs only with --with
     stops = [path for path in notes(root, having=r"^[ ]+open_question\('NR-\d\d'")
-             if not re.search(r'^type: decision\s*$', path.read_text(encoding='utf-8'), re.M)]
+             if path.relative_to(root / 'docs').parts[0] == 'spec']
     if not stops:
-        raise NotApplicable('no note outside the decisions with a stop at an open question')
+        raise NotApplicable('no note under docs/spec/ with a stop at an open question')
     sub(stops[0], r"^([ ]+)open_question\(('NR-\d\d')", r"\g<1>(lambda *words: None)(\g<2>")
 
 
