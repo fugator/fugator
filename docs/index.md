@@ -28,10 +28,10 @@ Was wartet und in der Tabelle oben fehlt, weil es noch keine Notiz ist:
 | die offenen Gruppen NG bis NM und die einzelnen Punkte | `brainstorming/kern.md` 10.3 |
 | das Vorgehen: Gruppen schließen, Spezifikation v0.3, Blueprint v5, Schlussprüfung | `brainstorming/abgleich.md` Abschnitt 0 |
 | Formalisieren: offene Punkte; der Automat für die Zustellung zwischen zwei Islands ist nicht gebaut | `brainstorming/formal.md` Abschnitte 9, 11 und 12 |
-| Aufbau und Arbeitsweise: 28 Punkte; [[ADR-0001]], [[ADR-0006]], [[ADR-0007]] und [[ADR-0008]] sind vorgelegt | `brainstorming/aufbau.md` Abschnitt 8 |
+| Aufbau und Arbeitsweise: [[ADR-0001]], [[ADR-0006]], [[ADR-0007]] und [[ADR-0008]] sind am 09.12.2026 entschieden; Punkt 28 wartet weiter | `brainstorming/aufbau.md` Abschnitt 8 |
 | zwei Befunde aus der Probe am Korpus: Das Modell urteilt unter Formen, die es nicht kennt; `run` stürzt bei einem langen Programmtext ab | `brainstorming/aufbau.md` 13.6 |
 
-Nie gelaufen sind: `check` unter Windows, der Vault in Obsidian, ein Skill in den Händen eines frischen Agenten und die Prüfung bei GitHub (`brainstorming/aufbau.md` 12.5 und 13.4).
+Seit dem 09.12.2026 gelaufen sind die Prüfung bei GitHub, mit `check` unter Windows und Linux, und die Skills `record-decision` und `review-change` in den Händen frischer Agenten (#10 bis #13). Nie gelaufen ist der Vault in Obsidian, soweit bekannt (`brainstorming/aufbau.md` 12.5 und 13.4).
 
 Ältere Texte, auf die Notizen verweisen: `brainstorming/blueprint-v4.md`, `brainstorming/spec-v0.2.md` und `brainstorming/agents-draft-0.1.md`. Die Recherchen stehen unter `research/`, die Machbarkeitsprobe unter `brainstorming/probe/`.
 

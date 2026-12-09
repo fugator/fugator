@@ -4,7 +4,7 @@ title: "Vereinbarungen"
 ---
 # Vereinbarungen
 
-Stand: Vorschlag vom 04.12.2026 ([[ADR-0001]], [[ADR-0006]], [[ADR-0007]], [[ADR-0008]]), nicht entschieden. Die Notizen der Spezifikation sind ein erster Ausschnitt an `let`, `if` und `prev`; ihr Inhalt ist nicht abgenommen.
+Stand: Die Grundsätze dieser Seite sind am 09.12.2026 entschieden ([[ADR-0001]], [[ADR-0006]], [[ADR-0007]], [[ADR-0008]]); ihre Einzelheiten ändern sich als Regeln der Arbeit (Klasse B). Die Notizen der Spezifikation sind ein erster Ausschnitt an `let`, `if` und `prev`; ihr Inhalt ist nicht abgenommen.
 
 ## Der Grundsatz
 
