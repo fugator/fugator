@@ -6,6 +6,8 @@ status: decided
 source: "kern 4.2 Nr. 1 (E6)"
 diagnostic: E-REIN-05
 implementation: "faul ist er in `eval_prev` (PREV-02)"
+decisions:
+  - "[[ADR-0005]]"
 ---
 # PREV-06 Startwert
 
@@ -28,6 +30,19 @@ Auch eine Zelle mit Namen ist eigener Zustand, wenn der Name im Startwert selbst
 (let [a 1]
   (prev a (let [b 2]
             (prev b 0))))
+```
+
+Ein `prev` auf einen Namen, der außerhalb des Startwerts gebunden ist, liest nur dessen Zelle ([[ADR-0005]]):
+
+```fuga clean value=0,1
+(let [a 1
+      b 2]
+  (prev a (prev b 0)))
+```
+
+```fuga open=library
+(let [a 1]
+  (prev a (prev tempo 0)))
 ```
 
 Ein `prev` im Ausdruck, auf den ein anderes zurückblickt, steht nicht im Startwert:
@@ -66,6 +81,4 @@ def state_in_start(facts):
             not_modelled('library', f'Name {inner.target.name}')
         elif any(in_start_of(inner.target.binding.place, outer) for outer in around):
             yield Finding('E-REIN-05', inner.line, f"der Startwert hat eigenen Zustand: die Zelle von '{inner.target.name}' liegt in ihm")
-        else:
-            open_question('NR-11', f'prev auf den Namen {inner.target.name} in einem Startwert, Zeile {inner.line}')
 ```
