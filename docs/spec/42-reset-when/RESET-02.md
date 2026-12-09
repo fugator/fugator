@@ -4,8 +4,6 @@ id: RESET-02
 title: "Neubeginn"
 status: proposed
 source: "kern 4.3 (E4); die Fälle in Operatoren, `for-each` und nativem Code stehen als Kästen im Kapitel"
-decisions:
-  - "[[ADR-0028]]"
 ---
 # RESET-02 Neubeginn
 
