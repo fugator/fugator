@@ -24,7 +24,7 @@ Die erste Aktivierung muss nicht im ersten Tick liegen. Hier läuft der Zweig ab
   (if (< t 3) false (entered?)))
 ```
 
-Läuft ein Zweig nach einer Pause wieder, war er bei der vorigen Aktivierung des umgebenden Kontexts nicht aktiv, und es ist wieder eine erste Aktivierung. Im Beispiel läuft der Zweig im dritten Tick nicht:
+Läuft ein Zweig nach einer Pause wieder, war er bei der vorigen Aktivierung des umgebenden Kontexts nicht aktiv, und es ist wieder ein Eintritt. Ein `every-when` im Zweig beginnt dabei nicht von vorn ([[EVERY-05]]). Im Beispiel läuft der Zweig im dritten Tick nicht:
 
 ```fuga clean value=true,false,false,true
 (let [t (+ (prev t 0) 1)
@@ -52,7 +52,8 @@ Im Tick fest heißt: Wer den Wert zweimal liest, bekommt zweimal dasselbe, auch 
 Das Bit eines Kontexts hält, ob er bei der vorigen Aktivierung des umgebenden Kontexts aktiv war ([[ENTER-04]]). `(entered?)` liest es aus den Zellen, also aus den Ticks davor ([[TICK-02]]); fehlt es, ist es die erste Aktivierung überhaupt.
 
 ```python
-def entered(node, run):
+@form('entered?')
+def eval_entered(node, env, run):
     top_level_runs(run)
     return run.cells.get((context_of(node, run), ENTRY)) is not True
 ```

@@ -15,13 +15,13 @@ needs:
 ---
 # Eintritt: `(entered?)`
 
-`(entered?)` sagt, ob ein Teil des Programms gerade zu laufen beginnt (E7). Es ist keine Form, sondern ein eingebauter Wert (kern 1.3), geschrieben als Aufruf ohne Argument. Das Kapitel bringt ihn für die Zweige von `if` und für die oberste Ebene ins Modell (kern 4.4 Nr. 1, 4 und 5). Was er in den übrigen Kontexten bedeutet, was ein `reset-when` oder ein langsamerer Kontext an ihm ändert und was ein Swap als Eintritt zählt, enthält das Modell noch nicht; das steht in den Kästen am Ende.
+`(entered?)` sagt, ob ein Teil des Programms gerade zu laufen beginnt (E7). Es ist keine Form, sondern ein eingebauter Wert (kern 1.3), geschrieben als Aufruf ohne Argument; dass es sich im Modell mit `@form` einträgt, sagt nur, wie ein solcher Aufruf ausgewertet wird. Das Kapitel bringt `(entered?)` für die Zweige von `if` und für die oberste Ebene ins Modell (kern 4.4 Nr. 1, 4 und 5). Was es in den übrigen Kontexten bedeutet, was ein `reset-when` oder ein langsamerer Kontext an ihm ändert und was ein Swap als Eintritt zählt, enthält das Modell noch nicht; das steht in den Kästen am Ende.
 
 ## Was der Prüfer an `(entered?)` aufschreibt
 
-Der Prüfer schreibt jedes `(entered?)` auf; [[ENTER-04]] liest daraus. Er hält an, wo der Satz, der den Wert bestimmt, noch nicht im Modell steht: im Körper eines `reset-when` und eines `every-when` (Kästen `reset-entry` und `slower-entry` unten).
+Der Prüfer schreibt jedes `(entered?)` auf; [[ENTER-04]] liest daraus. Er hält an, wo der Satz, der den Wert bestimmt, noch nicht im Modell steht: im Körper eines `reset-when` und eines `every-when` (Kästen `reset-entry` und `slower-entry` unten). Mit Argumenten ist der Aufruf nicht bestimmt (Kasten `signatures`), auch in einem Zweig, der nie läuft.
 
-Der Kopf eines Aufrufs ist ein Name wie jeder andere ([[20-expressions]]). Bindet ein `let` den Namen `entered?`, ruft der Aufruf dessen Wert auf; der Prüfer liest ihn wie jeden solchen Aufruf, und das Modell hält beim Auswerten an (Kasten `functions`). Mit Argumenten ist der Aufruf nicht bestimmt (Kasten `signatures`). Sonst ist sein Wert der aus [[ENTER-01]].
+Bindet ein `let` den Namen `entered?`, ist jeder Aufruf dieses Namens nicht bestimmt (Kasten `functions` in [[20-expressions]]), auch einer, der vor der Bindung steht, und einer in einem Zweig, der nie läuft. Ob eine Bindung, die im selben `let` erst später kommt, den eingebauten Wert schon verdeckt, sagt [[LET-06]] nicht: Der Satz spricht vom äußeren Namen, und den eingebauten Wert bindet kein `let`. Die Argumente liest der Prüfer in jedem Fall wie bei jedem Aufruf.
 
 Das Bit eines Kontexts ist eine Zelle (E16 Regel 6: "`entered?` ist eine Zelle"). Sie trägt den Ort des Zweigs, dessen Eintritt sie festhält, und einen Namen, den kein Name in Fuga haben kann. Dieser Ort liegt im umgebenden Kontext, dem das Bit gehört ([[ENTER-04]]); die oberste Ebene hat den leeren Ort.
 
@@ -32,9 +32,10 @@ TOP = ()                # the place of the top level, around every other place
 
 @scanner('entered?')
 def scan_entered(node, scope, owner, facts):
-    head = resolve(node.items[0], scope, owner, False)
-    if head.binding is not None:
-        facts.uses.append(head)
+    if any(b.name == 'entered?' for frame in scope for b in frame.bindings):
+        leave_open(facts, 'functions', f'Aufruf des gebundenen Namens entered? in Zeile {node.line}')
+    elif len(node.items) > 1:
+        leave_open(facts, 'signatures', f'entered? mit Argumenten in Zeile {node.line}')
     else:
         facts.note('entered', node)
         for form in facts.notes.get('resets', []):
@@ -45,15 +46,6 @@ def scan_entered(node, scope, owner, facts):
                 leave_open(facts, 'slower-entry', f'(entered?) in Zeile {node.line} im Körper eines every-when')
     for item in node.items[1:]:
         scan(item, scope, owner, facts)
-
-
-@form('entered?')
-def eval_entered(node, env, run):
-    if 'entered?' in env.places:
-        not_modelled('functions', f'Aufruf des gebundenen Namens entered? in Zeile {node.line}')
-    if len(node.items) > 1:
-        not_modelled('signatures', f'entered? mit Argumenten in Zeile {node.line}')
-    return entered(node, run)
 ```
 
 ```fuga clean open=functions
@@ -61,7 +53,7 @@ def eval_entered(node, env, run):
   (entered?))
 ```
 
-```fuga finding=E-NAME-01@1
+```fuga clean open=functions
 (let [a (entered?)
       entered? true]
   a)
@@ -69,6 +61,10 @@ def eval_entered(node, env, run):
 
 ```fuga finding=W-ZUSTAND-03@1 open=signatures
 (entered? (prev 1 0))
+```
+
+```fuga clean open=signatures
+(if true 1 (entered? 5))
 ```
 
 ## Der Wert
