@@ -4,6 +4,8 @@ id: READ-01
 title: "Klammern"
 status: interpretation
 source: "v0.2 Syntax, Tabelle Lexik; der zweite Satz steht dort nicht"
+decisions:
+  - "[[ADR-0010]]"
 diagnostic: E-READ-01
 implementation: "die Meldung entsteht in `check_text` (Kapitel 90)"
 ---
