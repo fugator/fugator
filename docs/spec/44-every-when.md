@@ -136,6 +136,10 @@ def scan_every(node, scope, owner, facts):
 (every 2 (prev (+ 1 1) 0))
 ```
 
+```fuga finding=W-ZUSTAND-03@1 open=rewrites
+(every (prev (+ 1 1) 2) 1)
+```
+
 ### `(entered?)`
 
 In einem `every-when` ist `(entered?)` durchsichtig und gehalten bis zum nächsten Lauf (E14); in einem langsameren Kontext gilt der Eintritt bis zur nächsten Aktivierung des Lesers (kern 4.4 Nr. 3). Das Modell kennt `(entered?)` noch nicht; ein Programm, das es benutzt, ist nicht bestimmt (Kasten `library`).

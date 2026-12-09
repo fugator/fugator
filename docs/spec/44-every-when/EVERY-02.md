@@ -63,7 +63,7 @@ Die Form braucht ihre Bedingung bei jeder Aktivierung, auch bei der ersten, und 
 
 ```fuga clean value=1,1,1
 (let [t (+ (prev t 0) 1)]
-  (every-when false (if (< t 2) t (smooth 3))))
+  (every-when false (if (< t 2) t (+ 2147483647 t))))
 ```
 
 ```fuga clean open=signatures
