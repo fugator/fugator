@@ -2,7 +2,7 @@
 type: rule
 id: LET-05
 title: "Wert"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0003]]"
 source: "kern 2 Nr. 12 (K4)"

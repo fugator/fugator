@@ -1,0 +1,60 @@
+---
+type: rule
+id: RESET-01
+title: "Schreibweise"
+status: proposed
+source: "kern 4.3 (E4)"
+---
+# RESET-01 Schreibweise
+
+> `(reset-when c körper)`
+
+Ein Körper ist eine Folge von Ausdrücken ([[LET-05]]). Ein `reset-when` hat also eine Bedingung und mindestens einen Ausdruck; alles andere ist ein Fehler ([[FORM-01]]).
+
+```fuga finding=E-FORM-03@2
+(+ 1 2)
+(reset-when true)
+```
+
+```fuga finding=E-FORM-03@1
+(reset-when)
+```
+
+```fuga clean value=1
+(reset-when true 1)
+```
+
+Ein Körper aus mehreren Ausdrücken ist erlaubt. Alle vor dem letzten sind Wirkungen, und die kennt das Modell noch nicht:
+
+```fuga clean open=effects
+(reset-when true 1 2)
+```
+
+Der Prüfer liest die Bedingung und den Körper:
+
+```fuga finding=E-NAME-01@1
+(let [a (reset-when b 1)
+      b true]
+  a)
+```
+
+```fuga finding=E-NAME-01@1
+(let [a (reset-when true b)
+      b 2]
+  a)
+```
+
+## Modell
+
+Der Prüfer schreibt jedes richtig geschriebene `reset-when` auf; [[RESET-02]] liest daraus.
+
+```python
+@scanner('reset-when')
+def scan_reset_when(node, scope, owner, facts):
+    if len(node.items) < 3:
+        facts.malformed.append((node.line, 'reset-when ist nicht als (reset-when c körper) geschrieben'))
+    else:
+        facts.note('resets', node)
+    for item in node.items[1:]:
+        scan(item, scope, owner, facts)
+```

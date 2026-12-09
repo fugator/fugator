@@ -2,7 +2,7 @@
 type: rule
 id: LET-02
 title: "Einmal gebunden"
-status: proposed
+status: decided
 source: "kern 2 Nr. 1 (W10)"
 diagnostic: E-NAME-02
 ---

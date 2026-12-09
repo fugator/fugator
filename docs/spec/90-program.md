@@ -78,8 +78,8 @@ def run_text(text, ticks):
 Traceback (most recent call last):
     ...
 Rejected: E-KAUSAL-01
->>> run_text('(let [a 1 b 2] (prev a (prev b 0)))', 1)
+>>> run_text('(* 65536 65536)', 1)
 Traceback (most recent call last):
     ...
-Unspecified: NR-11: prev auf den Namen b in einem Startwert, Zeile 1
+Unspecified: NR-15: * verlässt 32 Bit
 ```
