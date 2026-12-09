@@ -165,9 +165,11 @@ def apply_operator(head, args):
 (= 3 3)
 ```
 
-Zwei Fragen zu den Operatoren liegen noch hinter [[NR-15]]: wie `Int` teilt und was zwei `Float` beim Vergleichen ergeben. Das Modell kennt `/` und das Format von `Float` noch nicht und hält vorher an. Der Vorschlag [[ADR-0017]] zu NR-15 lässt beide offen.
+Drei Fragen zu den Operatoren liegen noch hinter [[NR-15]]: wohin `Int` beim Teilen rundet, was es durch null ergibt und was zwei `Float` beim Vergleichen ergeben. Das Modell kennt `/` und das Format von `Float` noch nicht und hält vorher an. Der Vorschlag [[ADR-0017]] zu NR-15 lässt alle drei offen.
 
 ![[NR-24]]
+
+![[NR-27]]
 
 ![[NR-25]]
 
