@@ -224,7 +224,7 @@ Außerhalb von Obsidian gibt `python model/spec.py register` dieselbe Liste aus.
 
 `python model/mutation.py` (etwa eine Minute): ändert am Modell jeweils eine Kleinigkeit und sieht nach, ob ein Beispiel es bemerkt.
 
-`python model/selftest.py` (etwa eine Minute): baut in eine Kopie des Ordners je einen Mangel ein und sieht nach, ob `check` ihn meldet, und macht je eine Änderung und sieht nach, ob `risk` ihr die richtige Klasse gibt.
+`python model/selftest.py` (etwa eine Minute): baut in eine Kopie des Ordners je einen Mangel ein und sieht nach, ob `check` ihn meldet, und macht je eine Änderung und sieht nach, ob `risk` ihr die richtige Klasse gibt. Zuletzt ruft der Selbsttest `spec.py` mit Befehlszeilen auf, die das Werkzeug einmal falsch gelesen hat, und sieht nach, ob jede Antwort die Zeile enthält, die sie enthalten muss.
 
 `python model/spec.py risk --base origin/main`: die Klasse einer Änderung und ihre Gründe, dazu, wie viele Urteile über die kleinen Programme und den Korpus neu gegeben, geändert oder zurückgenommen sind.
 

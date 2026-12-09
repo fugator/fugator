@@ -7,7 +7,9 @@ A check that never fails shows nothing. Every defect below is something `spec.py
 to find. The self-test fails when check stays silent about one of them, when it complains about
 the unchanged copy, when `spec.py risk` puts a change into the wrong class, when the answer to
 one of those command lines lacks the line it must hold, or when a defect or a change cannot be
-built because the copy lacks what it needs: a skipped case checks nothing.
+built because the copy lacks what it needs: a skipped case checks nothing. The command lines read
+the vault of the repository itself, and the line an answer must hold rests on no rule of Fuga:
+the rules may change, the reading of a command line must not.
 
     python model/selftest.py [--sources DIR] [--jobs N] [--only WORD] [-v]
 
@@ -17,9 +19,9 @@ grows. What a vault holds only for a while, the self-test brings along as its FI
 with code, a rule that waits for a decision, an interpretation, an open question and a box the
 code stops at. It plants the fixture into every copy, so the unchanged copy shows that check
 accepts it. What only the running model shows (its verdicts on the small programs, a stop they
-reach, the delivery between islands) still comes from the model. The command lines read the
-vault of the repository itself. The copies live in the temporary folder of the system and are
-removed afterwards; nothing is written into the repository. Standard library only.
+reach, the delivery between islands) still comes from the model. The copies live in the
+temporary folder of the system and are removed afterwards; nothing is written into the
+repository. Standard library only.
 """
 import sys
 
@@ -677,7 +679,7 @@ RISKS = [
 # ---- command lines spec.py once read wrong: (what, the command and the words after it, a line the answer must hold) ----
 
 CALLS = [
-    ('a program that begins with a minus, after a switch that takes a value', ['run', '--ticks', '2', '-1'], 'values   -1, -1'),
+    ('a word that begins with a minus and is no switch, after one that is', ['seal', '-v', '-x'], '-x: there is no such note'),
 ]
 
 

@@ -79,7 +79,8 @@ nothing to disk.
   specification still lacks; issues are cut from it.
 - `python model/spec.py run PROGRAM`: what checker and model say to one program.
 - `python model/mutation.py`: would an example notice if the model were wrong in one place? A minute.
-- `python model/selftest.py`: do `check` and `risk` still report what they must? Run after changing `model/`.
+- `python model/selftest.py`: do `check` and `risk` still report what they must, and does
+  `spec.py` still read the command lines it once read wrong? Run after changing `model/`.
 - `python model/spec.py risk --base origin/main`: the class of your change, and why.
 
 15. Start a session with `check` and `queue`.
