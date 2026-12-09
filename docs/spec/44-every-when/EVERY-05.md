@@ -8,9 +8,9 @@ implementation: "in EVERY-02: Erste Aktivierung heißt dort leere Zelle, und die
 ---
 # EVERY-05 Rückkehr in einen Zweig
 
-> Kehrt ein Zweig zurück, ist das für ein `every-when` in ihm keine erste Aktivierung.
+> Die Rückkehr eines Zweigs macht die Aktivierung eines `every-when` in ihm nicht zur ersten.
 
-Der Körper läuft nach der Rückkehr erst wieder, wenn `c` wahr ist. Im Beispiel läuft der Zweig in jedem zweiten Tick; der Körper läuft beim ersten Mal (Tick 2) und danach nicht mehr:
+Zur ersten wird eine Aktivierung nur, wenn der Lauf-Zustand fehlt: beim ersten Mal und nach einem Reset, auch einem, der den Zweig traf, während er eingefroren war (Beispiel in [[NR-18]]). Sonst läuft der Körper nach der Rückkehr erst wieder, wenn `c` wahr ist. Im Beispiel läuft der Zweig in jedem zweiten Tick; der Körper läuft beim ersten Mal (Tick 2) und danach nicht mehr:
 
 ```fuga clean value=0,2,0,2,0
 (let [t (+ (prev t 0) 1)
