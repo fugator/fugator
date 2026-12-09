@@ -1,0 +1,11 @@
+;; Gutfall G01-key-mit-stehendem
+;; ERWARTET: nichts
+;; SINN:     W05 gilt nicht, wenn im Koerper etwas je Element stehen bleibt (kern 9.3, NF Schritt 3).
+(module gut.g01)
+(use core)
+
+(defrecord Karte (id Int) (titel String))
+
+(let [karten (prev karten (list Karte))
+      saetze (for-each [k karten :key k.id] (format "Karte {}" k.titel))]
+  (output main (draw-text saetze)))

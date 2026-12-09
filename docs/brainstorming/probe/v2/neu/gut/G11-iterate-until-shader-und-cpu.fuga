@@ -1,0 +1,11 @@
+;; Gutfall G11-iterate-until-shader-und-cpu
+;; ERWARTET: nichts
+;; SINN:     iterate-until im fn von generate ist eine Schleife im Shader, auf der CPU eine gewoehnliche Schleife (kern 6.3 Nr. 2).
+(module gut.g11)
+(use core)
+
+(let [x   2.0
+      g   (iterate-until x (fn [g i] (* 0.5 g)) (fn [g] (< g 0.1)) :max 8)
+      pic (generate (rel 1.0)
+            (fn [p] (iterate-until p.uv.x (fn [h i] (* 0.5 h)) (fn [h] (< h 0.1)) :max 8)))]
+  (output main (* pic g)))

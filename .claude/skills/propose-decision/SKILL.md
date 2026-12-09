@@ -1,0 +1,26 @@
+---
+name: propose-decision
+description: Prepare a decision for Johannes as a decision record with context, proposed sentences, examples, counter-position and evidence from the model. Use when a question needs an answer, a rule should change, or an interpretation should become decided text.
+---
+# Propose a decision
+
+A proposal is a decision note with `status: draft`, later `proposed`. It carries its own examples and, where the model changes, the changed code. The tool shows what the proposal would change before anyone decides.
+
+## Steps
+
+1. **Start with what the files say.** Quote the sentences in force character for character, with their place (rule, decision, or section of an old file). If they contradict each other, say that first.
+2. **Create the note** `docs/decisions/ADR-<nnnn>.md` from `docs/_templates/decision.md`: the next free number, `status: draft`, `area`, and under `changes` and `answers` the links to the rules and questions it touches.
+3. **Write the proposed sentences** as one quote under "Vorschlag". One root per decision; small consequences may follow as a list. Every sentence must be able to stand in a rule word for word.
+4. **Write the examples** from the sentences, before any code: for each clause a program that violates it and its repair, and one program that stays allowed.
+5. **Change the model inside the note,** if it changes: `python` blocks that register under the same id as the rule they replace, for example `@rule('PREV-06')`.
+6. **Run** `python model/spec.py check --with ADR-<nnnn>`. Note which examples flip and how the verdicts over the small programs shift, compared with a run without `--with`. Try single programs with `python model/spec.py run PROGRAM --with ADR-<nnnn>`.
+7. **Play it through on real material:** the programs of the corpus in `docs/brainstorming/korpus/` that the sentences touch. Say what you checked and what you did not.
+8. **Write the counter-position:** the strongest alternative and what it would cost. Under "Zusagen", name the guarantees the proposal can affect and why they still hold.
+9. **Have it challenged** (skill `challenge`), best by an agent that did not write it.
+10. **Set** `status: proposed` and present it to Johannes: one decision at a time, roots and real conflicts singly, small consequences as a list. Then wait.
+
+## Do not
+
+- write the outcome into rules, chapters or other files before Johannes has decided;
+- set `status: decided`;
+- put two roots into one decision.

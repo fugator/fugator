@@ -1,0 +1,15 @@
+;; Gutfall G14-cpu-pool-in-exact
+;; ERWARTET: nichts
+;; SINN:     Ein Pool mit :domain :cpu darf in einer :exact-Island stehen, ein Feld vom Typ Id tragen und gefaltet werden (kern 9.2, 5.3 Nr. 4).
+(module gut.g14)
+(use core)
+
+(defrecord Teilchen (id Id) (pos Vec2))
+
+(defisland welt :tick 60 :replicate :exact
+  :out [(summe Float :init 0.0)]
+  (let [ps (prev ps (pool Teilchen :capacity 100 :domain :cpu))
+        s  (fold 0.0 ps (fn [acc p] (+ acc p.pos.x)))]
+    (send s -> summe)))
+
+(output main (fill (rel 1.0) (port welt summe)))

@@ -1,0 +1,8 @@
+;; Fehlerkorpus F10-iterate-until-ohne-max
+;; ERWARTET: Fehler E-SCHLEIFE-01
+;; MELDUNG:  iterate-until ohne :max. Die Obergrenze ist Pflicht.
+(module fehler.f10)
+(use core)
+
+(defop wurzel [(x Float)] -> Float
+  (iterate-until x (fn [g i] (* 0.5 (+ g (/ x g)))) (fn [g] (< (abs (- (* g g) x)) 0.0001))))

@@ -1,0 +1,12 @@
+;; Fehlerkorpus W08-readback-latest-repliziert
+;; ERWARTET: Hinweis W-HINWEIS-04
+;; MELDUNG:  readback ohne :delay in einer replizierten :visual-Island. :delay k haelt den Zeitpunkt auf allen Rechnern gleich.
+(module fehler.w08)
+(use core)
+
+(defisland bild :tick :display :replicate :visual
+  :out [(hell Float :init 0.5)]
+  (let [pic (fill (rel 1.0) 0.5)]
+    (send (readback (mean pic :else 0.0) 0.5) -> hell)))
+
+(output main (fill (rel 1.0) (port bild hell)))

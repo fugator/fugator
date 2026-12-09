@@ -1,0 +1,50 @@
+;; Korpus 20b: Hot-Swap, Fassung nachher
+;; Zweck: dieselbe Show nach acht Aenderungen. Zu jeder steht, was mit dem Zustand geschehen soll.
+;; Form:   nach Gruppe 1.
+(module korpus.hotswap)
+(use core input)
+
+;; AENDERUNG 1: Feld dazu. Die 50 Dots im prev haben kein hue.
+;; BEFUND N20.1: Migration braucht einen Standardwert pro neuem Feld (:default) oder eine
+;;               Funktion alt -> neu. Ohne beides: Zustand zuruecksetzen und melden.
+(defrecord Dot (id Int) (pos Vec2) (heat Float) (hue Float :default 0.0))
+(Control tempo :default 1.0 :range [0 4])
+
+;; AENDERUNG 2: Operator umbenannt (glow -> halo). Der Pfad zum prev g aendert sich.
+;; BEFUND N20.2: Umbenennen im Text sieht aus wie Loeschen plus Neuanlegen. Der Editor kennt die ID,
+;;               ein LLM, das Text schreibt, nicht. Vorschlag: (defop halo :was glow …) als Hinweis,
+;;               den der Printer nach dem Swap wieder entfernt, oder Umbenennen nur ueber MCP.
+(defop halo [(x Float)] -> Float
+  ;; AENDERUNG 3: Konstante im Koerper geaendert (0.95 -> 0.9). Zustand bleibt. Unstrittig.
+  (let [g (max x (* 0.9 (prev g 0.0)))] g))
+
+;; AENDERUNG 4: Code in einen neuen Operator herausgezogen (move-dots).
+;; BEFUND N20.3: Herausziehen aendert den Pfad jedes prev darin. Hier steckt keins im Koerper,
+;;               also bleibt alles. Laege das prev dots im neuen Operator, waere der Zustand weg.
+;;               Die Identitaet "Scope und Name" bricht bei jeder Umstrukturierung.
+(defop move-dots [(ds (List Dot)) (dt Float) (speed Float)] -> (List Dot)
+  (for-each [d ds] (with d :pos (+ d.pos (* dt speed (curl-noise d.pos))))))
+
+(let [dt    (seconds tick-dt)
+      ;; AENDERUNG 5: Startwert geaendert (50 -> 80 Dots).
+      ;; BEFUND N20.4: der Startwert wirkt nur bei Entstehung. Wer live den Startwert aendert,
+      ;;               erwartet aber eine Wirkung. Es braucht "diesen Zustand neu starten" als
+      ;;               Aktion im Editor und ueber MCP, und einen Hinweis nach dem Swap.
+      ;; AENDERUNG 6: Name geaendert (dots -> punkte). Gleiche Frage wie N20.2, jetzt fuer prev.
+      punkte (|> (prev punkte (for-each [i (range 80)] (Dot :id i :pos (random2 i) :heat 0.0 :hue 0.0)))
+                 (move-dots dt (control tempo)))
+      level (halo (rms (port ohr mic)))
+      ;; AENDERUNG 7: Typ des Zustands geaendert (Texture Color -> Texture Float).
+      ;; BEFUND N20.5: unvertraeglicher Typ: zuruecksetzen und melden. Vertraeglich waere eine
+      ;;               Umrechnung, wenn eine Wandlung existiert (Color -> Float als Helligkeit)?
+      ;;               Vorschlag: nie stillschweigend wandeln.
+      trail (|> (prev trail (fill (rel 1.0) 0.0))
+                (* 0.96)
+                (+ (luma (draw-points punkte :size 3.0))))]
+  ;; AENDERUNG 8: Programm hat einen Fehler (Tippfehler, Typfehler).
+  ;; BEFUND N20.6: der Swap ist alles oder nichts. Bei einem Fehler laeuft die alte Fassung weiter.
+  ;;               Offen: Swap an einer Tick-Grenze, bei mehreren Islands an derselben Show-Zeit,
+  ;;               Shader werden vorher im Hintergrund uebersetzt.
+  ;; BEFUND N20.7: nach jedem Swap braucht es einen Bericht: welcher Zustand blieb, welcher wurde
+  ;;               migriert, welcher zurueckgesetzt, und warum.
+  (output main (gradient-map :fire (* trail (+ 0.5 level)))))

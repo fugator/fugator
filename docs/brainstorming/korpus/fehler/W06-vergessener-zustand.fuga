@@ -1,0 +1,10 @@
+;; Fehlerkorpus W06-vergessener-zustand
+;; ERWARTET: Warnung W-ZUSTAND-04
+;; MELDUNG:  'gesendet' haengt an (prev strokes …), gesendet wird aber der Zwischenwert 'drawn'. Die Kommandos wirken nur einen Tick.
+(module fehler.w06)
+(use core)
+
+(defisland world :tick 120 :in [(pen (Events PenEvent)) (cmd (Events CanvasCmd))] :out [(strokes (List Stroke))]
+  (let [drawn   (fold (prev drawn (list Stroke)) pen add-stroke)
+        strokes (fold drawn cmd apply-cmd)]
+    (send strokes -> strokes)))

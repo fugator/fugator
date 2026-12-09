@@ -1,0 +1,15 @@
+;; Fehlerkorpus F30-events-ueber-operator-im-every-when
+;; ERWARTET: Fehler E-TAKT-01
+;; MELDUNG:  Aufruf von 'schlaege' im Koerper eines every-when; 'schlaege' liest Events. Sammle sie aussen mit gather.
+(module fehler.f30)
+(use core)
+
+(defisland ohr :tick 120
+  :out [(beat (Events Float)) (pegel Float :init 0.0)]
+  (send 0.0 -> pegel))
+
+(defop schlaege [] -> Int
+  (count (port ohr beat)))
+
+(let [n (every-when (> (port ohr pegel) 0.5) (schlaege))]
+  (output main (fill (rel 1.0) n)))

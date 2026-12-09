@@ -1,0 +1,32 @@
+---
+type: rule
+id: LET-01
+title: "Schreibweise"
+status: proposed
+source: "kern 2 Nr. 1 (W10)"
+---
+# LET-01 Schreibweise
+
+> `(let [name ausdruck …] körper)`.
+
+```pycon
+>>> names, exprs, body = let_parts(read('(let [a 1 b 2] a)')[0])
+>>> [n.text for n in names], [text_of(e) for e in exprs], [text_of(e) for e in body]
+(['a', 'b'], ['1', '2'], ['a'])
+>>> [let_parts(tree) for tree in read('(let [a] a) (let [a 1]) (let (a 1) a) (let {a 1} a) (let [1 a] a) (let a 1)')]
+[None, None, None, None, None, None]
+```
+
+## Modell
+
+```python
+def let_parts(node):
+    """Names, their expressions and the body of a let; None if it is not written as one."""
+    items = node.items
+    if len(items) < 3 or not (isinstance(items[1], Seq) and items[1].open == '['):
+        return None
+    pairs = items[1].items
+    if len(pairs) % 2 or not all(is_name(n) for n in pairs[0::2]):
+        return None
+    return pairs[0::2], pairs[1::2], items[2:]
+```

@@ -1,0 +1,16 @@
+(module abend.lib.pinsel)
+(use core)
+(use abend.welt)
+
+;; BEFUND P.13: die Bibliothek braucht den Typ Stroke aus abend.welt und holt damit die Island world
+;;              mit herein. Typen sollten in einem eigenen Modul ohne Islands liegen (abend.typen).
+;;              Regel-Kandidat: ein Modul mit Island darf nur vom Wurzelmodul und von Szenen benutzt werden.
+(defop zeichne-striche [(strokes (List Stroke)) :wobble (wobble Float) :hue (hue Float) :dissolve (dissolve Float)]
+    -> (Texture Color)
+  ;; BEFUND P.14: benannte Parameter in der Signatur. Bisher sind :schluessel nur beim Aufruf
+  ;;              vorgekommen. Reihenfolge, Standardwerte, Pflicht?
+  (let [t (seconds now)]
+    (draw-strokes strokes
+      :grow   (fn [s]     (smoothstep 0 0.4 (- t (seconds s.born))))
+      :offset (fn [s p u] (* wobble (noise2 (+ (* p 0.01) t))))
+      :color  (fn [s]     (|> s.color (shift-hue hue) (fade (- 1 dissolve)))))))

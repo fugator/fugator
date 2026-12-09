@@ -1,0 +1,58 @@
+;; Korpus 26: Schwarm mit Nachbarsuche
+;; Zweck: 20000 Elemente, jedes liest seine Nachbarn.
+;; Trifft: GPU-Sammlung mit festen Plaetzen, Nachbarn als begrenzte Folge, fold im Element-Koerper,
+;;         Doppel-Buffer, CPU-Liste im GPU-Koerper.
+;; Form:   nach Gruppe 1 und Vorschlag Gruppe 2 (Entscheidung 3 noch offen).
+(module korpus.schwarm)
+(use core input)
+
+(defrecord Boid (pos Vec2) (vel Vec2))
+(defrecord Feind (pos Vec2) (radius Float))
+
+(Control sicht    :default 0.05 :range [0.01 0.2])
+(Control trennung :default 1.5  :range [0 4])
+(Control zusammen :default 1.0  :range [0 4])
+
+(Touch screen :device :default)
+
+(let [dt     (seconds tick-dt)
+      feinde (for-each [t (port screen touches)] (Feind :pos t.pos :radius 0.15))
+
+      old    (prev boids (pool Boid :capacity 20000 :init (fn [i] (Boid :pos (random2 i)
+                                                                         :vel (* 0.1 (unit-circle (random i)))))))
+      ;; BEFUND N26.1: die Nachbarsuche braucht eine Hilfsstruktur (Gitter, sortiert). Das ist ein
+      ;;               nativer Operator mit mehreren Passes. Sein Ergebnis ist ein Wert, den der
+      ;;               Element-Koerper liest.
+      grid   (spatial-grid old (fn [b] b.pos) :cell (control sicht))
+
+      boids  (for-each [b old]
+               ;; BEFUND N26.2: nb ist eine Folge wechselnder Laenge auf der GPU. Sie existiert nie als
+               ;;               Speicher, nur als Schleife. Erlaubt sind darauf fold und Aggregate,
+               ;;               nichts, was eine Liste aufbaut. Braucht einen eigenen Typ (Seq T :max n).
+               (let [nb    (neighbours grid b.pos (control sicht) :max 32)
+                     ;; BEFUND N26.3: Aggregat mit Projektion. (mean nb (fn [o] o.pos)) oder
+                     ;;               (mean (for-each [o nb] o.pos))? Das zweite baut eine Liste auf.
+                     ;; BEFUND N26.4: leere Folge: mean ist dann nicht definiert. Pflicht-Ersatzwert.
+                     mitte (mean nb (fn [o] o.pos) :empty b.pos)
+                     kurs  (mean nb (fn [o] o.vel) :empty b.vel)
+                     weg   (fold (vec2 0 0) nb
+                             (fn [a o] (let [d (- b.pos o.pos)]
+                                         (+ a (/ d (max 0.0001 (dot d d)))))))
+                     ;; CPU-Liste im GPU-Koerper (wie V4): Obergrenze noetig
+                     flucht (fold (vec2 0 0) (bounded feinde 10)
+                              (fn [a f] (let [d (- b.pos f.pos)]
+                                          (+ a (* (smoothstep f.radius 0.0 (length d)) (normalize d))))))
+                     acc   (+ (* (control zusammen) (- mitte b.pos))
+                              (* 0.5 (- kurs b.vel))
+                              (* (control trennung) 0.0005 weg)
+                              (* 3.0 flucht))
+                     vel   (limit-length (+ b.vel (* dt acc)) 0.4)]
+                 (Boid :pos (wrap01 (+ b.pos (* dt vel))) :vel vel)))]
+  ;; BEFUND N26.5: jedes Element liest die alten Werte der anderen. In-place geht nicht, der
+  ;;               Compiler nimmt zwei Buffer. Das folgt aus E1 Regel 3 und ist hier richtig sichtbar.
+  ;; BEFUND N26.6: der Startwert einer Sammlung ist ein Delegate pro Platz (:init (fn [i] …)).
+  ;;               Das ist eine dritte Art Startwert neben "Wert" und "bei Neubelegung".
+  (output main
+    (|> (draw-instances boids :mesh (triangle 0.006)
+          :position (fn [b v] (+ b.pos (rotate v.pos (angle-of b.vel)))))
+        (trails 0.9))))

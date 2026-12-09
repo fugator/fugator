@@ -1,0 +1,15 @@
+(module abend.controls)
+(use core show)
+
+;; BEFUND P.5: alle Controls an einem Ort oder bei der Szene, die sie benutzt? Hier zentral, weil
+;;             Presets, Cues und Pult sie alle brauchen. Dann sind es globale Variablen der Show.
+;;             Liegen sie bei der Szene, heissen sie malen.wobble und sturm.wobble: Namen mit Modul.
+(defenum Szene (Malen) (Sturm) (Finale))
+(Control szene       :default (Malen))
+(Control wobble      :default 0.0 :range [0 1] :slew 0.2)
+(Control hue         :default 0.0 :range [0 1])
+(Control dissolve    :default 0.0 :range [0 1])
+(Control brush-color :default (rgb 1 1 1) :owner :painter)
+(Control sturm-kraft :default 0.5 :range [0 1])
+;; BEFUND P.6: sichtbar oder privat. Ein Control, das nur eine Szene intern braucht, soll im Pult
+;;             nicht auftauchen und von aussen nicht setzbar sein (:private).

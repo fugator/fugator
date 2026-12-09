@@ -1,0 +1,29 @@
+;; Korpus 07: Szenenwechsel auf zwei Projektoren mit Edge-Blend
+;; Zweck: mehrere Szenen, weicher Uebergang, eine Flaeche aus zwei Ausgaengen.
+;; Trifft: xfade ueber Enum, defop mit Zustand als Szene, Surface, Enum-Control.
+(module korpus.szenen)
+(use core stage show)
+(use korpus.partikel korpus.raymarch)
+
+(Venue Halle
+  (Output links  :display 1)
+  (Output rechts :display 2)
+  (Surface wand :outputs [links rechts]
+    :blend (EdgeBlend :overlap 0.15 :gamma 2.2)))
+
+(defenum Scene (Malen) (Partikel) (Shader))
+(Control scene :default (Malen))
+
+(defop malen-szene [] -> (Texture Color)
+  (|> (port world strokes) (draw-strokes) (paper-grain 0.15)))
+
+(let [pic (xfade (control scene) :time 3.0 :inactive :freeze
+            ((Malen)    (malen-szene))
+            ((Partikel) (partikel-szene))
+            ((Shader)   (raymarch-szene)))]
+  (output wand pic))
+
+(Cues Ablauf
+  (Cue 1 "Malen"    :set {scene (Malen)})
+  (Cue 2 "Partikel" :set {scene (Partikel)})
+  (Cue 3 "Shader"   :set {scene (Shader)}))

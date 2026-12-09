@@ -1,0 +1,9 @@
+;; Fehlerkorpus F06-groessen-ungleich
+;; ERWARTET: Fehler E-GROESSE-01
+;; MELDUNG:  Groessen ungleich: (rel 1.0) und (rel 0.5). Vorschlag: (resize b (size-of a)).
+(module fehler.f06)
+(use core)
+
+(let [a (fill (rel 1.0) 0.5)
+      b (fill (rel 0.5) 0.5)]
+  (output main (+ a b)))

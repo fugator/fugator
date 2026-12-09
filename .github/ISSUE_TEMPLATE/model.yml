@@ -1,0 +1,22 @@
+name: Model
+description: "Bring a new form, chapter or driver into the executable model"
+title: "model: "
+labels: ["kind:model"]
+body:
+  - type: markdown
+    attributes:
+      value: "Skill `extend-model`. Usual class A; a verdict that changes makes it B. An issue is an order: it says what to do and when it is done. It never holds decided text; decided text lives in notes."
+  - type: textarea
+    id: what
+    attributes:
+      label: "Which part"
+      description: "The part of the language or of the runtime, the chapter number it gets, and what it leaves out for now"
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      value: "`python model/spec.py check` and `python model/mutation.py` print `Result: ok`, every guarantee has a driver, and the pull request says how the small programs now divide into the three verdicts."
+    validations:
+      required: true

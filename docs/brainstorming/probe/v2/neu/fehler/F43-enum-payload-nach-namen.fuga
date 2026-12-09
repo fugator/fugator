@@ -1,0 +1,10 @@
+;; Fehlerkorpus F43-enum-payload-nach-namen
+;; ERWARTET: Fehler E-AUFRUF-02
+;; MELDUNG:  Payload von Branch nach Namen. Der Payload eines Enum-Falls ist positionell: (Branch 1.0 0.2).
+(module fehler.f43)
+(use core)
+
+(defenum Tree (Leaf) (Branch (len Float) (turn Float)))
+
+(let [t (Branch :len 1.0 :turn 0.2)]
+  (output main (fill (rel 1.0) 0.0)))

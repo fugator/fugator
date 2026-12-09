@@ -1,0 +1,134 @@
+;; Korpus 15: Lebenszyklus eines Strichs
+;; Zweck: jeder Strich durchlaeuft nass -> trocknend -> trocken -> verblassend und verschwindet dann.
+;;        Beim Trockenwerden klingt ein Ton. Nasse Striche schimmern.
+;; Trifft: Zustandsautomat als Programm (nicht als Deklaration), ein Automat pro Element,
+;;         Zeit im Zustand, Aktion beim Eintritt, Lebensdauer haengt am Zustand, Zustand im match-Zweig.
+;; Form:   schon nach Gruppe 1 (prev, fold, merge, filter, for-each :key).
+(module korpus.strich-leben)
+(use core input stage)
+
+(defenum Phase
+  (Wet)
+  (Drying (since Time))
+  (Dry)
+  (Fading (since Time)))
+
+(defrecord Stroke (id StrokeId) (curve Curve) (width Float) (color Color) (phase Phase))
+
+(defenum PenEvent
+  (Began    (id StrokeId) (width Float) (color Color))
+  (Extended (id StrokeId) (points (List Vec2)))
+  (Ended    (id StrokeId)))
+(defenum CanvasCmd (Clear) (Erase (id StrokeId)))
+(defenum Input (FromPen PenEvent) (FromCmd CanvasCmd))
+(defenum StrokeNote (Dried (id StrokeId)))
+
+(Control dry-time  :default 3.0 :range [0 20])
+(Control fade-time :default 1.5 :range [0 10])
+
+;; Ein Schritt des Automaten: reine Funktion alter Zustand -> neuer Zustand (Mealy).
+;; BEFUND S2: die Zeit im Zustand muss von Hand im Payload mitlaufen (since).
+;; BEFUND S7: step-phase wird unten in Delegates aufgerufen. Dass ein defop rein ist,
+;;            muss der Compiler ableiten (kein prev, kein send, kein nativer Zustand).
+(defop step-phase [(p Phase) (released Bool) (erase Bool)] -> Phase
+  (match p
+    ((Wet)        (if released (Drying now) p))
+    ((Drying t0)  (if erase (Fading now)
+                    (if (> (- now t0) (seconds (control dry-time))) (Dry) p)))
+    ((Dry)        (if erase (Fading now) p))
+    ((Fading _)   p)))
+
+(defop faded-out? [(p Phase)] -> Bool
+  (match p
+    ((Fading t0) (> (- now t0) (seconds (control fade-time))))
+    (_ false)))
+
+(defop on-stroke [(xs (List Stroke)) (id StrokeId) (f (Fn [Stroke] Stroke))] -> (List Stroke)
+  (update-where xs (fn [s] (= s.id id)) f))
+
+(defisland welt :tick 120
+  :in  [(pen (Events PenEvent)  :from tablet)
+        (cmd (Events CanvasCmd) :from ui)]
+  :out [(strokes (List Stroke))
+        (notes   (Events StrokeNote))]
+
+  (let [input   (merge (for-each [e pen] (FromPen e))
+                       (for-each [c cmd] (FromCmd c)))
+
+        ;; 1. Ereignisse der Reihe nach: Striche anlegen, verlaengern, Uebergaenge anstossen
+        touched (fold (prev strokes (list Stroke)) input
+                  (fn [acc in]
+                    (match in
+                      ((FromPen (Began id w c))
+                       (append acc (Stroke :id id :curve (curve) :width w :color c :phase (Wet))))
+                      ((FromPen (Extended id pts))
+                       (on-stroke acc id (fn [s] (with s :curve (extend s.curve pts)))))
+                      ((FromPen (Ended id))
+                       (on-stroke acc id (fn [s] (with s :phase (step-phase s.phase true false)))))
+                      ((FromCmd (Erase id))
+                       (on-stroke acc id (fn [s] (with s :phase (step-phase s.phase false true)))))
+                      ((FromCmd (Clear))
+                       ;; for-each im Delegate ist erlaubt, solange der Koerper rein ist
+                       (for-each [s acc] (with s :phase (step-phase s.phase false true)))))))
+
+        ;; 2. Zeit: jeder Strich macht einen Schritt ohne Ereignis
+        ;; BEFUND S4: Uebergaenge aus Ereignissen (fold) und aus Zeit (for-each) stehen an zwei
+        ;;            Stellen. Ein Strich kann in einem Tick zwei Schritte machen.
+        aged    (for-each [s touched] (with s :phase (step-phase s.phase false false)))
+
+        ;; 3. Die Lebensdauer haengt am Zustand. Deshalb liegt die Phase als Feld im Element
+        ;;    (Liste im prev) und nicht als prev im Element-Koerper.
+        strokes (filter aged (fn [s] (not (faded-out? s.phase))))]
+
+    (send strokes -> strokes)
+
+    ;; Aktion beim Eintritt in Dry
+    ;; BEFUND S3: der Eintritt wird getrennt vom Uebergang erkannt (Flanke ueber prev).
+    ;;            prev braucht dafuer einen Namen (Regel 4), also das let. Wunsch: (entered? ph Dry).
+    ;; BEFUND S7: Enum-Fall pruefen ohne match, hier (is ph Dry).
+    (for-each [s strokes :key s.id]
+      (let [ph s.phase]
+        (when (and (is ph Dry) (not (is (prev ph (Wet)) Dry)))
+          (send (Dried s.id) -> notes))))))
+
+;; Bild (nach E12)
+;; Was pro Strich gilt (Naesse, Deckkraft), wird auf der CPU in Felder fester Groesse gerechnet und
+;; geht in EINEN Zeichenvorgang. Die Naesse landet als zweites Ergebnis in einem Hilfsraster,
+;; shimmer liest sie pro Pixel. Vorher: eine bildschirmgrosse Textur pro Strich (W03).
+(defrecord Gezeichnet (curve Curve) (width Float) (color Color) (wet Float) (alpha Float))
+(defrecord Lage (color Color) (wet Float))
+
+(let [strokes (port welt strokes)
+      ;; Phase ist ein Enum mit Payload und im GPU-Delegate nicht lesbar: hier auf der CPU aufloesen.
+      sicht   (for-each [s strokes]
+                (Gezeichnet :curve s.curve :width s.width :color s.color
+                  :wet   (match s.phase
+                           ((Wet)       1.0)
+                           ((Drying t0) (- 1.0 (progress t0 (control dry-time))))
+                           (_           0.0))
+                  :alpha (match s.phase
+                           ((Fading t0) (- 1.0 (progress t0 (control fade-time))))
+                           (_           1.0))))
+      ;; BEFUND S10: draw-strokes verlangt "einen Record mit einem Feld curve". Das ist eine
+      ;;             Anforderung an die Gestalt des Records, kein fester Typ. Interface (HasCurve)
+      ;;             oder ein fester Huellen-Typ (Drawn :curve … :data …)?
+      g       (draw-strokes sicht
+                :fragment (fn [f s] (Lage :color (fade s.color s.alpha) :wet s.wet)))]
+  (output main (|> (shimmer g.color :amount g.wet) (paper-grain 0.15))))
+
+;; BEFUND S6: die Deklaration StateMachine aus Korpus 03 ist ein Einzelstueck und steuert Presets.
+;;            Ein Automat pro Element geht damit nicht. Idee ohne neue Form: der Verbraucher
+;;            (run Machine input) ist ein Operator mit Zustand und darf im for-each mit :key stehen.
+;;            Er liefert Zustand, Zeit im Zustand und "gerade eingetreten". Dann entfallen S2 und S3:
+;;
+;; (StateMachine StrokeLife :input StrokeIn :initial wet
+;;   (Transition :from wet    :to drying :when (fn [i] i.released))
+;;   (Transition :from drying :to dry    :after dry-time)
+;;   (Transition :from [drying dry] :to fading :when (fn [i] i.erase))
+;;   (Transition :from fading :to :done  :after fade-time))
+;;
+;; (for-each [s strokes :key s.id]
+;;   (let [m (run StrokeLife (StrokeIn :released … :erase …))]     ; m.state m.since m.entered
+;;     (when (and m.entered (= m.state :dry)) (send (Dried s.id) -> notes))))
+;;
+;; Offen dabei: :done muesste das Element aus der Liste nehmen, die Liste liegt aber ausserhalb.

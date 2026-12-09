@@ -1,0 +1,14 @@
+;; Fehlerkorpus F45-exact-ueber-operator
+;; ERWARTET: Fehler E-EXAKT-01
+;; MELDUNG:  Aufruf von 'helligkeit' in der :exact-Island 'welt' erreicht readback. Moeglich: :visual.
+(module fehler.f45)
+(use core)
+
+(defop helligkeit [(pic (Texture Color))] -> Float
+  (readback (mean pic :else 0.0) 0.0))
+
+(defisland welt :tick 120 :replicate :exact
+  :out [(h Float :init 0.0)]
+  (send (helligkeit (texture kamera)) -> h))
+
+(output main (fill (rel 1.0) (port welt h)))

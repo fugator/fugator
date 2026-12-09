@@ -1,0 +1,31 @@
+filters:
+  and:
+    - 'type == "rule"'
+    - not:
+        - 'file.inFolder("_templates")'
+properties:
+  file.name:
+    displayName: id
+  file.folder:
+    displayName: chapter
+views:
+  - type: table
+    name: All
+    groupBy:
+      property: file.folder
+      direction: ASC
+    order:
+      - file.name
+      - note.title
+      - note.status
+      - note.diagnostic
+      - note.decisions
+  - type: table
+    name: Interpretations
+    filters:
+      and:
+        - 'status == "interpretation"'
+    order:
+      - file.name
+      - note.title
+      - file.folder

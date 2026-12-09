@@ -1,0 +1,23 @@
+{
+  "obsidian-skills": {
+    "source": "https://github.com/obsidianmd/obsidian-skills",
+    "from": "plugins/obsidian/skills",
+    "commit": "9c9560a870fd490b0e1a847f2c8401a50e2d931d",
+    "version": "1.2.3",
+    "license": "MIT",
+    "copyright": "Copyright (c) 2026 Steph Ango (@kepano)",
+    "taken": "2026-12-04",
+    "skills": {
+      "obsidian-bases": {
+        "SKILL.md": "sha256-7a1659e2c00e7b74c8767002213dd977967ddd30dd15a7f33b693e783a4546e9",
+        "references/FUNCTIONS_REFERENCE.md": "sha256-208fd63aead9bca1975626fea52605e6ab9434dc0529d923feb36b18b8877d3b"
+      },
+      "obsidian-markdown": {
+        "SKILL.md": "sha256-f1c4ff5257d3f9743af797d755cabeef129f553704d5ff67ebf1239f9569f081",
+        "references/CALLOUTS.md": "sha256-9912ec2e3f8711f65b8ceb82cc19cbffc5e6f8ccf2ab627e18926c522c383d8b",
+        "references/EMBEDS.md": "sha256-63b6205507e28fb58cf200bc348a2b139e50ae739743e2e6316732148973cb7a",
+        "references/PROPERTIES.md": "sha256-f2d01b096a1c981a675e86b6a8c46bab271b278497646d465467b8120043b87c"
+      }
+    }
+  }
+}

@@ -1,0 +1,8 @@
+;; Fehlerkorpus W03-textur-pro-element
+;; ERWARTET: Warnung W-KOSTEN-01
+;; MELDUNG:  Im for-each ueber eine Liste entsteht eine Textur pro Element. Nimm einen Zeichen-Operator mit Delegate.
+(module fehler.w03)
+(use core)
+
+(let [layers (for-each [s (port world strokes)] (|> (draw-stroke s) (blur 2.0)))]
+  (output main (stack layers)))

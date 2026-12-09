@@ -1,0 +1,9 @@
+;; Fehlerkorpus F11-zustand-geliftet
+;; ERWARTET: Fehler E-LIFT-02
+;; MELDUNG:  Operator 'hysterese' hat Zustand und wird nicht ueber Texturen geliftet. Mach ihn generisch oder arbeite mit prev auf der Textur.
+(module fehler.f11)
+(use core)
+
+(defop hysterese [(x Float) (lo Float) (hi Float)] -> Bool
+  (let [on (if (> x hi) true (if (< x lo) false (prev on false)))] on))
+(output main (select (hysterese (noise2 :scale 3.0) 0.4 0.6) (fill (rel 1.0) 1.0) (fill (rel 1.0) 0.0)))

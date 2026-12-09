@@ -1,0 +1,8 @@
+;; Fehlerkorpus F19-rekursion-mit-zustand
+;; ERWARTET: Fehler E-REKURSION-01
+;; MELDUNG:  Operator 'echo' ruft sich selbst auf und enthaelt prev. Rekursion ist nur fuer reine Operatoren erlaubt.
+(module fehler.f19)
+(use core)
+
+(defop echo [(x Float) (n Int)] -> Float
+  (if (= n 0) x (+ x (* 0.5 (echo (prev x 0.0) (- n 1))))))

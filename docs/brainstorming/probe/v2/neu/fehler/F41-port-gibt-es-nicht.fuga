@@ -1,0 +1,11 @@
+;; Fehlerkorpus F41-port-gibt-es-nicht
+;; ERWARTET: Fehler E-PORT-03
+;; MELDUNG:  Island 'welt' hat keinen Ausgang 'zahlen'. Es gibt: zahl.
+(module fehler.f41)
+(use core)
+
+(defisland welt :tick 120
+  :out [(zahl Float :init 0.0)]
+  (send 1.0 -> zahl))
+
+(output main (fill (rel 1.0) (port welt zahlen)))

@@ -1,0 +1,19 @@
+;; Wurzelmodul der Show
+(module abend.show)
+(use core stage show)
+(use abend.controls abend.welt abend.klang abend.licht abend.ablauf abend.pult)
+(use abend.szenen.malen abend.szenen.sturm abend.szenen.finale)
+
+;; BEFUND P.2: das Venue kommt nicht ueber use, sondern ueber die Projektdatei oder die Kommandozeile
+;;             (--venue tour). Das Programm benutzt Namen (wand, julia), die jedes Venue liefern muss.
+;;             Das ist eine Schnittstelle: (requires-venue (Output julia) (Surface wand)).
+(requires-venue (Output julia :role :performer) (Surface wand) (Fixture par))
+
+;; BEFUND P.3: nur das Wurzelmodul hat einen Koerper auf oberster Ebene (die implizite Island main).
+;;             Alle anderen Module duerfen nur definieren. Sonst gaebe es mehrere main.
+(let [pic (xfade (control szene) :time 3.0 :inactive :freeze
+            ((Malen)  (malen))
+            ((Sturm)  (sturm))
+            ((Finale) (finale)))]
+  (output wand  pic)
+  (output julia (over pic (pen-overlay huion))))

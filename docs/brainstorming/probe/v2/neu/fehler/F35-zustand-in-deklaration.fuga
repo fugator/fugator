@@ -1,0 +1,10 @@
+;; Fehlerkorpus F35-zustand-in-deklaration
+;; ERWARTET: Fehler E-REIN-03
+;; MELDUNG:  Operator smooth mit Zustand in der Deklaration Venue. Ausdruecke in Deklarationen sind rein. Rechne den Wert in einer Island und gib ihn ueber ein Control.
+(module fehler.f35)
+(use core)
+
+(Venue Studio
+  (Output wand :display 1 :gain (smooth (control helligkeit) 0.2)))
+
+(output wand (fill (rel 1.0) 0.5))

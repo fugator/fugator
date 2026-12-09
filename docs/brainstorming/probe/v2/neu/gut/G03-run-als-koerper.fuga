@@ -1,0 +1,10 @@
+;; Gutfall G03-run-als-koerper
+;; ERWARTET: nichts
+;; SINN:     Der Koerper einer Deklaration mit eigener Island darf Zustand haben (kern 9.1, NF Schritt 1).
+(module gut.g03)
+(use core)
+
+(Test glaettung-naehert-sich
+  :ticks 120 :tick-rate 60
+  :run    (smooth 1.0 0.2)
+  :expect (fn [trace] (> (last trace) 0.99)))

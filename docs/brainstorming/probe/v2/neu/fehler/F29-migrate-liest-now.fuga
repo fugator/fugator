@@ -1,0 +1,12 @@
+;; Fehlerkorpus F29-migrate-liest-now
+;; ERWARTET: Fehler E-FREI-01
+;; MELDUNG:  Migrate liest now. Migrate ist umgebungsfrei: Es rechnet nur aus dem alten Wert.
+(module fehler.f29)
+(use core)
+
+(defrecord Stroke (id Int) (born Float))
+
+(Migrate Stroke :from 1 (fn [alt] (Stroke :id alt.id :born now)))
+
+(let [s (prev s (list Stroke))]
+  (output main (fill (rel 1.0) 0.0)))

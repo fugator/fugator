@@ -1,0 +1,13 @@
+;; Fehlerkorpus F27-typ-op
+;; ERWARTET: Fehler E-TYP-03
+;; MELDUNG:  Typ Op gibt es nicht. Ein Funktionsparameter hat den Typ (Fn [A] B) und ist rein; Zustand je Element schreibt das Programm mit for-each … :key.
+(module fehler.f27)
+(use core)
+
+(defrecord Voice (freq Float))
+
+(defop je-stimme [(voices (List Voice)) (synth (Op [Voice] Float))] -> Float
+  (sum (for-each [v voices] (synth v))))
+
+(let [vs (list Voice)]
+  (output main (fill (rel 1.0) (je-stimme vs (fn [v] v.freq)))))

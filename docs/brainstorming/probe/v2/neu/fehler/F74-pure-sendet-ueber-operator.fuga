@@ -1,0 +1,14 @@
+;; Fehlerkorpus F74-pure-sendet-ueber-operator
+;; ERWARTET: Fehler E-REIN-06
+;; MELDUNG:  Operator 'pruefe' sagt :pure zu, ruft aber 'melde' auf, und das sendet.
+(module fehler.f74)
+(use core)
+
+(defop melde [(x Float)] -> Float
+  (do (send (Warn "geprueft") -> pult) x))
+
+(defop pruefe [(x Float)] -> Float
+  :pure
+  (melde x))
+
+(output main (fill (rel 1.0) (pruefe 1.0)))

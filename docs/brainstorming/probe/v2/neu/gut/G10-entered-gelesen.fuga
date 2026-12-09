@@ -1,0 +1,12 @@
+;; Gutfall G10-entered-gelesen
+;; ERWARTET: nichts
+;; SINN:     Ein Operator, der (entered?) nur in einer Bedingung liest, hat keinen Zustand (kern 3 Nr. 1 und Nr. 8) und darf im fn stehen.
+(module gut.g10)
+(use core)
+
+(defop frisch [(x Float)] -> Float
+  (if (entered?) 0.0 x))
+
+(let [xs (list 1.0 2.0)
+      s  (fold 0.0 xs (fn [acc x] (+ acc (frisch x))))]
+  (output main (fill (rel 1.0) s)))

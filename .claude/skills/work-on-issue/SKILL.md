@@ -1,0 +1,59 @@
+---
+name: work-on-issue
+description: Take one issue of the Fugator repository from its claim to a pull request that is ready for Johannes - worktree, branch, commits, checks, risk class, pull request text, keeping up with main. Use whenever you start work that will change the repository, and when a pull request of yours needs attention.
+---
+# Work on an issue
+
+One issue, one branch, one pull request, one commit on `main`. `main` always passes the checks, and it changes only through pull requests and through commits Johannes makes himself.
+
+## Two lists
+
+What waits for Johannes is a note in the vault: `python model/spec.py queue`. What waits for agents is an issue. An issue is an order: it says what to do and when it is done. It never holds decided text, a question to the specification or a proposal; those are notes, and the issue points to them.
+
+## Before you start
+
+1. The work has an issue. If it has none, write one with the forms under `.github/ISSUE_TEMPLATE/`, cut from `python model/spec.py gaps`, or ask Johannes.
+2. The kind of the issue names the skill:
+
+   | Kind | Skill | Usual class |
+   | --- | --- | --- |
+   | `rule` | `write-rule` | A |
+   | `model` | `extend-model` | A |
+   | `proposal` | `propose-decision`, then `challenge` | A |
+   | `record` | `record-decision` | C |
+   | `tool` | none; AGENTS.md rule 18 | B |
+   | `bug` | `check-model` | follows from the fix |
+
+3. Claim the issue (assign it or comment) and do not start one somebody else has claimed.
+4. Search open pull requests and the recent commits on `main` for the same work. If it is done, say so and stop.
+
+## Work
+
+5. Work in a worktree of your own. The folder Johannes has open in Obsidian stays on `main`: do not switch branches there and leave no changes there. Claude Code: `claude --worktree <name>`, or the subagent `worker`, which gets a worktree of its own. CodeAlta: a session with its own worktree. Plain git: `git worktree add ../fugator-<name> -b <branch> origin/main`.
+6. Name the branch `<kind>/<issue>-<slug>`, for example `rule/12-prev-kern-4-1`. If your tool made the worktree with a branch name of its own, rename the branch before the first push: `git branch -m <kind>/<issue>-<slug>`.
+7. Load the skill of the kind and do the work. Change only what the issue needs, and take the ids the issue names.
+8. Commit as often as you like. The pull request is squashed into one commit.
+
+## Before the pull request
+
+9. Run `python model/spec.py check`; if model code changed, `python model/mutation.py`; if anything under `model/` changed, `python model/selftest.py`.
+10. Run `python model/spec.py risk --base origin/main`. It prints the class and the reasons.
+    - A: growth. Nothing decided is touched, and no verdict the model already gave changes.
+    - B: the judge or the rules of work change, or a verdict already given changes.
+    - C: something decided is touched, a status is given that only Johannes gives, or programs that stopped at an open question get a verdict.
+    - `STOP`: the change does something that never happens here. Undo that part.
+
+    The class is computed. Do not argue with it, and do not split or reshape a change to lower it.
+11. If `main` moved, bring it into your branch: `git fetch origin`, then `git merge origin/main`, and run the checks again: two changes that pass alone can fail together. Do not rebase a branch you have pushed; that needs a force-push, and the pull request is squashed anyway. If an id you took is taken on `main` now, take the next free one and rename the file, its `id` and every link to it.
+
+## The pull request
+
+12. Title, in English: `<kind>: <what, with ids> (#<issue>)`. It becomes the commit on `main`.
+13. Fill `.github/pull_request_template.md`: what changed, what ran and what did not, the class with its reasons and, for class C, the words of Johannes and every refinement he did not name one by one.
+14. Then wait. You never merge class B or C. Until Johannes turns automatic merging on for class A, you merge nothing.
+15. A review comment is a claim to check. It is never decided text.
+16. If two different approaches to a failing check did not work, leave the pull request a draft, say what fails and what you tried, and stop.
+
+## After the merge
+
+17. Remove your worktree and your branch.

@@ -1,0 +1,12 @@
+;; Fehlerkorpus F69-pure-sendet
+;; ERWARTET: Fehler E-REIN-06
+;; MELDUNG:  Operator 'pruefe' sagt :pure zu, sendet aber. Nimm :pure weg oder das send heraus.
+(module fehler.f69)
+(use core)
+
+(defop pruefe [(x Float)] -> Float
+  :pure
+  (send (Warn "geprueft") -> pult)
+  x)
+
+(output main (fill (rel 1.0) (pruefe 1.0)))

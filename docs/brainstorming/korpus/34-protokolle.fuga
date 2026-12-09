@@ -1,0 +1,56 @@
+;; Korpus 34: Protokolle
+;; Zweck: OSC hinein und hinaus, JSON ueber HTTP, Bild ueber NDI hinein und hinaus.
+;; Trifft: Nachrichten ohne festen Typ, Muster auf Adressen, Abfrage mit Antwort, Geheimnisse, Raten.
+;; Form:   nach Gruppe 1.
+(module korpus.protokolle)
+(use core input net show)
+
+(OscIn  pult-osc :port 9000)
+(OscOut qlab     :address "10.0.0.5" :port 53000 :rate 30)        ; hoechstens 30 Nachrichten pro Sekunde
+(Http   wetter   :url "https://api.example.org/now?key={key}" :every 600.0
+                 :secrets {key (secret :wetter-key)})
+(TextureIn  gast  :protocol :ndi :source "REGIE (Kamera 2)")
+(TextureOut sende :protocol :ndi :name "Fugator Programm")
+
+(defrecord Wetter (temp Float) (wind Float))
+(defenum Befehl (Blob (id Int) (pos Vec2)) (Szene (name String)) (Unbekannt (adresse String)))
+
+;; BEFUND N34.1: OSC-Nachrichten haben eine Adresse als String und Argumente ohne festen Typ.
+;;               Zwei Wege: (a) match auf Strings mit Platzhaltern, (b) Routen als Deklaration,
+;;               die getypte Werte liefern. (b) ist pruefbar und passt zu "Daten statt Code".
+(OscRoutes pult-osc -> Befehl
+  (Route "/blob/{id:int}/pos" [Float Float] (fn [id x y] (Blob id (vec2 x y))))
+  (Route "/szene"             [String]      (fn [name]   (Szene name)))
+  :else (fn [adresse] (Unbekannt adresse)))
+
+(defisland welt :tick 60
+  :in  [(befehle (Events Befehl) :from pult-osc)
+        (antwort (Events (Result Wetter)) :from wetter)]       ; BEFUND N34.2: Http liefert Events von Result
+  :out [(blobs (List Blob2)) (wetter Wetter)]
+
+  (let [blobs (fold (prev blobs (list Blob2)) befehle
+                (fn [bs b]
+                  (match b
+                    ((Blob id pos) (upsert bs (fn [x] (= x.id id)) (Blob2 :id id :pos pos)))
+                    (_ bs))))
+        w     (fold (prev w (Wetter :temp 15.0 :wind 0.0)) antwort
+                (fn [last r] (match r ((Ok v) v) ((Err _) last))))]
+    (send blobs -> blobs)
+    (send w -> wetter)
+    ;; BEFUND N34.3: Nachricht nach aussen als Effekt. Bei 60 Ticks und :rate 30 muss etwas
+    ;;               wegfallen: aelteste, neueste, oder zusammenfassen pro Adresse?
+    (for-each [b blobs]
+      (send (osc "/fugator/blob" b.id b.pos.x b.pos.y) -> qlab))
+    ;; BEFUND N34.4: (Szene name) soll einen Cue ausloesen. String -> Cue ist erst zur Laufzeit
+    ;;               pruefbar. Unbekannter Name: Fehlerstatus.
+    (for-each [b befehle]
+      (match b ((Szene name) (send (Go Main :cue-named name) -> show)) (_ (nothing))))))
+
+(let [g (texture gast)                                 ; BEFUND N34.5: NDI hinein ist ein Stream wie die Kamera,
+      p (|> (draw-blobs (port welt blobs)) (over g))]   ;               mit eigener Groesse und eigenem Takt.
+  (output main p)
+  (output sende p))                                     ; BEFUND N34.6: Ausgang ohne Bildschirm: wer gibt den Takt?
+;; BEFUND N34.7: Geheimnisse stehen nicht im Programm und nicht im Journal. (secret …) liest aus einem
+;;               Speicher des Hosts. Die URL mit Schluessel darf in keiner Meldung erscheinen.
+;; BEFUND N34.8: in einer :exact-Island stehen alle Eingaben von aussen im Journal. Das Replay
+;;               fragt das Netz nicht noch einmal.

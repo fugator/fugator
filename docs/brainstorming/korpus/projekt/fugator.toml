@@ -1,0 +1,14 @@
+# BEFUND P.1: braucht ein Projekt eine Datei ausserhalb der Sprache? Hier ja: Wurzelmodul, Venue-Wahl
+#             und Bibliotheken mit Version muessen bekannt sein, bevor etwas gelesen wird.
+[project]
+name = "kopffarben-abend"
+root = "show.fuga"
+default-venue = "studio"
+
+[venues]
+studio = "venue-studio.fuga"
+tour   = "venue-tour.fuga"
+
+[dependencies]
+fugator-core = "0.3"
+fugator-light = "0.3"

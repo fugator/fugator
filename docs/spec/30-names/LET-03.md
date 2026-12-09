@@ -1,0 +1,73 @@
+---
+type: rule
+id: LET-03
+title: "Vorwärtsverweise"
+status: proposed
+source: "kern 4.1 Nr. 4 (E1, E5, F02)"
+diagnostic: E-NAME-01
+---
+# LET-03 Vorwärtsverweise
+
+> Vorwärtsverweise gibt es nur in `prev`, als bloßer Name oder Feldpfad, auf einen Namen im selben oder einem umgebenden `let`.
+
+```fuga finding=E-NAME-01@1
+(let [w (* cur 2)
+      cur 5]
+  w)
+```
+
+```fuga clean value=10
+(let [cur 5
+      w (* cur 2)]
+  w)
+```
+
+```fuga finding=E-NAME-01@3
+(let [a 1
+      b 2
+      c (+ d 1)
+      d 4]
+  c)
+```
+
+Der Verweis kann in einem inneren `let` stehen und einen Namen des äußeren meinen:
+
+```fuga finding=E-NAME-01@2
+(let [w (let [h 1]
+          (+ h cur))
+      cur 5]
+  w)
+```
+
+## Modell
+
+```python
+def lookup_let(name, scope, in_prev):
+    """(binding, how) for a name, or None if no let in sight binds it."""
+    later = None
+    for depth in range(len(scope) - 1, -1, -1):
+        frame = scope[depth]
+        for b in frame.bindings:
+            if b.name != name:
+                continue
+            if b.index < frame.ready:
+                return b, 'ready'
+            if in_prev:                                    # prev may look at a name that comes later
+                further_out = any(o.name == name for f in scope[:depth] for o in f.bindings)
+                return b, 'ambiguous' if further_out else 'forward'
+            later = later or b
+    return (later, 'forward') if later else None
+
+
+LOOKUPS.append(lookup_let)
+
+
+@rule('LET-03')
+def forward_outside_prev(facts):
+    on_circle = {id(b) for circle in circles(facts) for b in circle}
+    for use in facts.uses:
+        if use.how == 'forward' and not use.in_prev:
+            if use.owner is not None and id(use.owner) in on_circle and id(use.binding) in on_circle:
+                continue                                   # the circle is reported instead (CYCLE-02)
+            yield Finding('E-NAME-01', use.line, f"Name '{use.name}' wird vor seiner Definition benutzt; das geht nur in prev")
+```

@@ -1,0 +1,35 @@
+;; Korpus 10: Video und Timeline nach Timecode
+;; Zweck: ein festes Stueck von 3:20, Video-Clips, Keyframes auf Controls, Marker loesen Cues aus.
+;; Trifft: Media, Timeline mit Spurarten, Timecode, Zeit-Literale, Lesen einer Spur in der Island.
+(module korpus.video)
+(use core time show)
+(use korpus.licht)
+
+(AudioIn line-in :device :default :channels 1 :rate 48000)
+(Timecode tc :source :ltc :input line-in :fps 25 :on-loss :freewheel :then :pause)
+
+(Media intro :file "assets/intro.hap")
+(Media loop  :file "assets/loop.hap" :loop true)
+
+(Control title-opacity :default 0.0 :range [0 1])
+(Control grade         :default 0.0 :range [0 1])
+
+(Timeline Stueck :clock tc :length 00:03:20:00
+  (Track bild :kind :media
+    (Clip intro :at 00:00:00:00)
+    (Clip loop  :at 00:00:45:00 :until 00:03:00:00 :fade-in 2.0))
+  (Track title-opacity
+    (Key 00:00:10:00 0.0)
+    (Key 00:00:12:00 1.0 :ease :out)
+    (Key 00:00:20:00 0.0))
+  (Track grade
+    (Key 00:00:00:00 0.0)
+    (Key 00:03:00:00 1.0))
+  (Marker 00:00:45:00 "Loop beginnt" :do [(Go Licht)])
+  (Marker 00:03:00:00 "Ende"         :do [(Go Licht :cue 1)]))
+
+(let [v (track Stueck bild)]                         ; Textur der Medienspur
+  (output main
+    (|> v
+        (color-grade :amount (control grade) :lut "assets/film.cube")
+        (over (text "Fugator" :size 0.1 :opacity (control title-opacity))))))

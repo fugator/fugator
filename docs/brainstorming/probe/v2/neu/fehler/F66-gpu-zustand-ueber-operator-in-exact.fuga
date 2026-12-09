@@ -1,0 +1,16 @@
+;; Fehlerkorpus F66-gpu-zustand-ueber-operator-in-exact
+;; ERWARTET: Fehler E-EXAKT-01
+;; MELDUNG:  Aufruf von 'nachbild' in der :exact-Island 'welt' erreicht GPU-Zustand in 'nachbild'.
+(module fehler.f66)
+(use core)
+
+(defop nachbild [(pic (Texture Color))] -> (Texture Color)
+  (let [fb (mix (prev fb pic) pic 0.1)]
+    fb))
+
+(defisland welt :tick 120 :replicate :exact
+  :out [(n Int :init 0)]
+  (let [b (nachbild (texture kamera))]
+    (send 1 -> n)))
+
+(output main (fill (rel 1.0) (port welt n)))

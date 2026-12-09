@@ -1,0 +1,32 @@
+;; Korpus 04: Audio-reaktiv
+;; Zweck: zwei Islands mit verschiedenen Takten, Events und Werte dazwischen.
+;; Trifft: Takt aus Blockgroesse, Events, when mit Effekt, prev und fold ueber Events, Arrays fester Groesse.
+;; Form:   nach Gruppe 1.
+(module korpus.audio)
+(use core input)
+
+(AudioIn line-in :device :default :channels 1 :rate 48000)
+
+(defrecord Beat (strength Float))
+
+(defisland ohr :tick (block 512 :of 48000)
+  :in  [(mic (Block Float 512) :from line-in)]
+  :out [(beat (Events Beat)) (level Float) (bands (Array Float 8))]
+
+  (let [spec  (fft mic :size 1024)
+        onset (onset-detect spec :threshold 1.5)]
+    (send (rms mic) -> level)
+    (send (band-energies spec 8) -> bands)
+    (when onset.hit
+      (send (Beat :strength onset.strength) -> beat))))
+
+;; implizite Island main
+(let [dt    (seconds tick-dt)
+      bands (port ohr bands)                       ; letzter Wert
+      beats (port ohr beat)                        ; alle Events seit dem letzten Tick
+      kick  (fold (* (prev kick 0.0) (exp (* -6.0 dt))) beats     ; abklingen, dann Schlaege
+              (fn [v b] (max v b.strength)))]
+  (output main
+    (|> (bars bands :smooth 0.2)
+        (zoom (+ 1.0 (* 0.1 kick)))
+        (flash (* 0.4 kick)))))

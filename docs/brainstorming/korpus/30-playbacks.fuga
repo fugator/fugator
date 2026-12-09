@@ -1,0 +1,59 @@
+;; Korpus 30: Mehrere Playbacks und Eingriff von Hand
+;; Zweck: zwei Cue-Listen laufen zugleich, ein Effekt liegt darueber, der Operator greift ein,
+;;        parkt einen Wert und baut einen Cue im Blindmodus um.
+;; Trifft: Arbitration mit Prioritaeten, Fader pro Playback, :live, :park, Freigeben, Blind, Cue speichern.
+;; Form:   nach Gruppe 1. Prueft die entschiedene Arbitration (eine Regel, benannte Prioritaeten).
+(module korpus.playbacks)
+(use core stage show)
+(use korpus.licht)
+
+(Control wobble :default 0.0 :range [0 1])
+(Control farbe  :default (rgb 1 1 1))
+(Control helle  :default 1.0 :range [0 1] :combine :max)     ; hoechster Wert gewinnt bei Gleichstand
+
+(Cues Haupt
+  (Cue 1 "Ruhe"  :set {wobble 0.0 farbe (rgb 0.9 0.9 1.0) helle 0.6} :fade 3)
+  (Cue 2 "Sturm" :set {wobble 0.8 farbe (rgb 1.0 0.6 0.3) helle 1.0} :fade 8))
+
+(Cues Akzent
+  (Cue 1 "Blitz"  :set {helle 1.0} :fade 0 :then-release 0.4)
+  (Cue 2 "Dunkel" :set {helle 0.1} :fade 2))
+
+;; BEFUND N30.1: Playback ist eine eigene Deklaration: welche Liste, welche Prioritaet, welcher Fader.
+;;               Der Fader skaliert den Beitrag. Bei helle ist das klar (Wert mal Fader). Bei farbe
+;;               und bei Enums ist "halber Beitrag" nicht definiert: Mischen mit dem, was darunter
+;;               liegt, oder hart schalten bei 50 %?
+(Playback pb1 :runs Haupt  :priority 100 :fader (midi-cc 10))
+(Playback pb2 :runs Akzent :priority 200 :fader (midi-cc 11))
+
+(Modulator atem :target helle :mode :relative :shape :sine :rate 0.2 :depth 0.1 :priority 200)
+;; BEFUND N30.2: relative Beitraege zaehlen ab der Prioritaet des Gewinners. Der Modulator mit 200
+;;               wirkt also auf Akzent, aber auch, wenn Haupt (100) gewinnt? Nach der Regel: ja,
+;;               weil 200 >= 100. Ist das gemeint?
+
+(Bindings Pult
+  (Bind (midi-cc 1)   wobble :as :live)                ; Hand uebersteuert alles unter 900
+  ;; BEFUND N30.3: Freigeben. Solange der Regler :live haelt, wirkt kein Cue auf wobble. Wie gibt
+  ;;               der Operator frei? Taste, Zeitablauf, oder "Regler erreicht den Wert darunter"?
+  (Bind (key :r)      (Release wobble :fade 2.0))
+  (Bind (key :p)      (Park helle))                    ; aktuellen Wert festhalten (950)
+  (Bind (key :u)      (Unpark helle))
+  (Bind (key :b)      (Blind :toggle))
+  (Bind (key :s)      (Store Haupt :cue :current))     ; Zustand in den Cue schreiben
+  (Bind (key :space)  (Go Haupt)))
+
+;; BEFUND N30.4: Blind heisst: Aenderungen wirken auf eine zweite, unsichtbare Auswertung derselben
+;;               Controls, die Buehne sieht nichts. Das ist eine zweite Arbitration und eine Vorschau,
+;;               die das Programm mit den Blind-Werten rechnet. Kostet das doppelte Bild.
+;; BEFUND N30.5: Store schreibt in eine Deklaration zurueck, also in die Quelldatei. Wer schreibt?
+;;               Der Host ueber den Printer, als Aenderung mit ID, die im Journal steht. Ein
+;;               laufendes LLM-Edit an derselben Datei muss damit zurechtkommen.
+;; BEFUND N30.6: Tracking. Springt man zu Cue 2, ohne Cue 1 gespielt zu haben: gelten die Werte aus
+;;               Cue 1, die Cue 2 nicht setzt? Am Lichtpult ja. Braucht eine Einstellung pro Liste.
+;; BEFUND N30.7: der Operator will sehen, WER gerade einen Wert bestimmt (Cue, Hand, Park, Limit).
+;;               Die Arbitration muss das Ergebnis mit Herkunft liefern.
+
+(let [pic (|> (flow-field :speed (+ 0.2 (control wobble)))
+              (tint (control farbe))
+              (* (control helle)))]
+  (output main pic))

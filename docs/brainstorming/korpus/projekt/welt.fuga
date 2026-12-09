@@ -1,0 +1,27 @@
+(module abend.welt)
+(use core input)
+(use abend.controls)
+
+(defrecord Stroke (id StrokeId) (curve (Curve PenSample)) (color Color) (width Float) (born ShowTime))
+(defenum CanvasCmd (Clear) (Erase (id StrokeId)))
+(defenum Input (FromPen PenEvent) (FromCmd CanvasCmd))
+
+;; BEFUND P.7: eine Island in einem Modul. Wer das Modul benutzt, bekommt die Island genau einmal,
+;;             auch wenn drei Module es benutzen. Module sind keine Vorlagen (K11).
+;; BEFUND P.8: huion steht im Venue, nicht hier. Die Island nennt ein Geraet, das sie nicht kennt.
+;;             Gleiche Schnittstellen-Frage wie P.2.
+(defisland world :tick 120 :replicate :exact
+  :in  [(pen (Events PenEvent) :from huion)
+        (cmd (Events CanvasCmd))]
+  :out [(strokes (List Stroke))]
+  (let [input   (merge (for-each [e pen] (FromPen e)) (for-each [c cmd] (FromCmd c)))
+        strokes (fold (prev strokes (list Stroke)) input
+                  (fn [acc in]
+                    (match in
+                      ((FromPen (Committed s))
+                       (append acc (Stroke :id s.id :curve s.curve :width s.width
+                                           :color (control brush-color) :born now)))
+                      ((FromCmd (Clear))    (list Stroke))
+                      ((FromCmd (Erase id)) (remove-where acc (fn [s] (= s.id id))))
+                      (_ acc))))]
+    (send strokes -> strokes)))

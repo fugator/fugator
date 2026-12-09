@@ -1,0 +1,19 @@
+(module abend.tests.szenen)
+(use core test)
+(use abend.szenen.malen abend.szenen.sturm abend.welt abend.controls)
+
+;; BEFUND P.20: eine Szene testen heisst: Controls setzen, Ports fuettern, Bilder vergleichen.
+;;              Der Test braucht ein Venue (hier keins) und Ersatz fuer Geraete und fuer die Island
+;;              world. Islands muessen im Test ersetzbar sein (:with).
+(Test malen-zeigt-striche
+  :ticks 60 :tick-rate 60 :size [640 360]
+  :with  {(port world strokes) (fixture "tests/drei-striche.strokes")}
+  :set   {wobble 0.0 hue 0.0 dissolve 0.0}
+  :run   (fn [] (malen))
+  :expect (golden "tests/golden/malen.png" :tolerance 0.01))
+
+(Test sturm-bleibt-im-bild
+  :ticks 600 :tick-rate 60
+  :with  {(port world strokes) (list Stroke) (port ohr beat) (events-every 0.5 (Beat :strength 1.0))}
+  :run   (fn [] (mean (luma (sturm))))                ; BEFUND P.21: :run ist ein fn, enthaelt aber Zustand (D4).
+  :expect (fn [trace] (all (for-each [v trace] (and (>= v 0.0) (< v 1.0))))))

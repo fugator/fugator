@@ -1,0 +1,63 @@
+;; Korpus 23: Auswege aus der Sprache
+;; Zweck: ein Operator in WGSL, ein nativer Operator in Rust, einer als WASM-Plugin.
+;; Trifft: Signatur zwischen Fuga und fremdem Code, Reinheit und Zustand deklarieren, was die
+;;         Pruefungen dann noch koennen.
+;; Form:   nach Gruppe 1 und Vorschlag Gruppe 2. Die Formen hier sind neu und geraten.
+(module korpus.auswege)
+(use core)
+
+;; ---- (1) Texel-Operator in WGSL: laeuft pro Pixel, wird geliftet wie ein Fuga-Operator ------
+;; BEFUND N23.1: der Kern hat keine Form fuer fremden Code. Hier als Koerper-Art von defop
+;;               (:wgsl "…"). Die Signatur bleibt Fuga, der Koerper ist ein WGSL-Ausdruck oder
+;;               eine Funktion mit festem Namen.
+(defop oklab-mix [(a Color) (b Color) (t Float)] -> Color
+  :wgsl "
+    fn body(a: vec4f, b: vec4f, t: f32) -> vec4f {
+      return from_oklab(mix(to_oklab(a), to_oklab(b), t));
+    }")
+;; BEFUND N23.2: to_oklab und from_oklab muessen irgendwoher kommen: WGSL-Bibliothek einbinden
+;;               (:include "assets/oklab.wgsl"). Namensraum und doppelte Definitionen sind offen.
+;; BEFUND N23.3: fuer einen WGSL-Operator gibt es keine CPU-Referenz. Das Orakel "CPU gegen GPU"
+;;               entfaellt. Entweder zweite Fassung in Fuga (:reference) oder nur Golden Images.
+
+;; ---- (2) Textur-Operator in WGSL: ganzer Pass mit Nachbarzugriff ----------------------------
+(defop kuwahara [(src (Texture Color)) (radius Int)] -> (Texture Color)
+  :wgsl-pass "assets/kuwahara.wgsl"
+  :size (size-of src))
+;; BEFUND N23.4: hier schreibt der Autor einen ganzen Pass. Der Compiler kann nichts verschmelzen
+;;               und nicht pruefen, ob der Shader rein ist. Bindungen (Sampler, Uniforms) folgen
+;;               aus der Signatur; die Namen im Shader muessen dazu passen. Fehler erst beim Laden.
+
+;; ---- (3) Nativer Operator in Rust, rein ---------------------------------------------------
+;; BEFUND N23.5: eigene Form defnative oder defop mit :native? Sie braucht: Crate und Symbol,
+;;               rein oder mit Zustand, deterministisch oder nicht (fuer :exact), Thread, Kosten.
+(defnative fft-real [(x (Block Float 1024))] -> (Array Complex 513)
+  :crate "fugator-dsp" :symbol "fft_real"
+  :pure true :deterministic true)
+
+;; ---- (4) Nativer Operator mit undurchsichtigem Zustand -----------------------------------
+;; BEFUND N23.6: die Schnittstelle aus E1 (anlegen, zuruecksetzen, freigeben, Snapshot,
+;;               wiederherstellen) ist ein Rust-Trait. Kann ein Operator keinen Snapshot,
+;;               muss das in der Deklaration stehen, und check verbietet ihn in :exact-Islands.
+(defnative lbm-step [(obstacles (Texture Float)) (inflow Vec2)] -> (Texture Vec2)
+  :crate "fugator-fluid" :symbol "Lbm2d"
+  :state :opaque :snapshot false :reset true
+  :domain :gpu)
+
+;; ---- (5) WASM-Plugin ---------------------------------------------------------------------
+;; BEFUND N23.7: WASM ist portabel und eingesperrt, aber ohne GPU und langsamer. Wofuer genau?
+;;               Fuer Operatoren von Dritten, die man nicht als Rust-Crate einbauen will.
+;;               Rechte (Netz, Dateien) muessen in der Deklaration stehen.
+(defnative barcode [(img (Image Gray8))] -> (List Detection)
+  :wasm "plugins/barcode.wasm" :export "detect"
+  :pure true :deterministic true :capabilities [])
+
+(let [a   (flow-field :speed 0.3)
+      b   (gradient-map (noise2 :scale 4.0) :ocean)
+      ;; Lifting ueber den WGSL-Operator: zwei Texturen und ein Skalar
+      mixd (oklab-mix a b 0.5)
+      flow (lbm-step (luma a) (vec2 0.1 0.0))
+      ;; BEFUND N23.8: Image ist ein CPU-Bild. to-cpu ist ein Readback mit Verzoegerung.
+      codes (barcode (to-gray8 (readback-image mixd :scale 0.25)))]
+  (output main (|> mixd (kuwahara 4) (displace flow 0.02)
+                   (hud (format "Codes: {}" (length codes))))))

@@ -1,0 +1,63 @@
+;; Korpus 29: Springen in der Zeit
+;; Zweck: ein Stueck auf einer Timeline, in dem geprobt wird: zurueck auf 0:30, vor auf 2:10.
+;;        Das Bild bei 2:10 soll jedes Mal gleich aussehen.
+;; Trifft: Zeitachse gegen Zustand (prev), Timecode-Spruenge, was eine Island beim Sprung tut.
+;; Form:   nach Gruppe 1.
+(module korpus.springen)
+(use core time show)
+
+(Timecode tc :source :ltc :fps 25 :on-loss :freewheel)
+(Media film :file "assets/film.hap")
+
+(Control wind  :default 0.0 :range [0 1])
+(Control dicht :default 0.0 :range [0 1])
+
+(Timeline Stueck :clock tc :length 00:03:20:00
+  (Track bild :kind :media (Clip film :at 00:00:00:00))
+  (Track wind  (Key 00:00:00:00 0.0) (Key 00:02:00:00 1.0))
+  (Track dicht (Key 00:00:30:00 0.0) (Key 00:01:00:00 1.0))
+  (Marker 00:02:00:00 "Sturm" :do [(Go Licht :cue 4)]))
+
+;; Vier Arten Inhalt, und was beim Sprung mit ihnen geschieht:
+
+(let [t     (seconds (time-of Stueck))                 ; Zeit des Stuecks, springt mit
+
+      ;; (1) Funktion der Zeit: ohne Zustand, springt von selbst richtig.
+      wolken (generate (rel 1.0) (fn [p] (fbm (vec3 (* 3.0 p.uv) (* 0.1 t)))))
+
+      ;; (2) Spuren der Timeline: Controls sind Funktionen der Zeit. Unstrittig.
+      ;; (3) Video: der Decoder sucht selbst (nativer Zustand mit eigener Sprung-Faehigkeit).
+      film-bild (track Stueck bild)
+
+      ;; (4) Simulation mit Zustand: Partikel, die vom Wind getrieben werden.
+      ;; BEFUND N29.1: nach einem Sprung von 0:30 auf 2:10 hat ps den Zustand von 0:30. Richtig waere
+      ;;               der Zustand, den 100 Sekunden Simulation ergeben haetten.
+      ;;               Vier Antworten, waehlbar pro Island oder Region:
+      ;;                 :continue  weiterlaufen (falsch, aber billig)
+      ;;                 :reset     neu beginnen
+      ;;                 :preroll s  neu beginnen bei Zielzeit minus s und unsichtbar vorspulen
+      ;;                 :replay    naechsten Snapshot laden und bis zur Zielzeit nachrechnen
+      ;; BEFUND N29.2: :preroll und :replay verlangen, dass die Laufzeit Ticks schneller als Echtzeit
+      ;;               mit zurueckgestellter Zeit rechnen kann. Fuer :exact-Islands gibt es das als
+      ;;               Replay schon. Fuer GPU-Islands heisst es: viele Ticks in einem Bild.
+      ps    (on-seek Stueck :preroll 4.0
+              (|> (prev ps (pool Particle :capacity 50000 :init (fn [i] (start-particle i))))
+                  (for-each [p] (advance p (control wind) (seconds tick-dt)))))
+
+      ;; (5) Rueckkopplung im Bild
+      spur  (on-seek Stueck :reset
+              (let [x (|> (prev x (fill (rel 1.0) (rgb 0 0 0))) (* 0.97)
+                          (+ (draw-points ps :size 2.0)))] x))]
+
+  ;; BEFUND N29.3: tick-dt beim Sprung. Rueckwaerts waere es negativ, vorwaerts 100 Sekunden.
+  ;;               Regel noetig: tick-dt ist immer die Tick-Laenge; die Zeit des Stuecks ist ein
+  ;;               eigener Wert, und "gesprungen" ist ein Ereignis (jumped? Stueck).
+  ;; BEFUND N29.4: Marker beim Sprung. Springt man ueber "Sturm" hinweg, muss Licht-Cue 4 trotzdem
+  ;;               gelten (wie Tracking am Lichtpult), aber Marker mit einmaliger Wirkung
+  ;;               (Ton abspielen, Projektor einschalten) duerfen nicht ausgeloest werden.
+  ;;               Marker brauchen eine Art: :state oder :trigger.
+  ;; BEFUND N29.5: Automaten (Korpus 16) und Prozesse (Korpus 21) beim Sprung: ihr Zustand haengt an
+  ;;               der Geschichte. Nur :replay stimmt immer. Deshalb: was mit der Timeline springen
+  ;;               soll, sollte eine Funktion der Zeit sein oder in einer :exact-Island liegen.
+  ;; BEFUND N29.6: gleiches Problem bei "Gehe zu Cue 12" ohne Timeline.
+  (output main (|> film-bild (over (* wolken (control dicht))) (add spur))))

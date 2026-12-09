@@ -1,0 +1,8 @@
+;; Fehlerkorpus F37-scheitern-im-gpu-koerper
+;; ERWARTET: Fehler E-GPU-05
+;; MELDUNG:  'div!' kann scheitern und steht in einem GPU-Koerper. Dort scheitert nichts. Nimm die Fassung ohne ! und begrenze den Wert.
+(module fehler.f37)
+(use core)
+
+(let [pic (generate (rel 1.0) (fn [p] (div! 1.0 p.uv.x)))]
+  (output main pic))

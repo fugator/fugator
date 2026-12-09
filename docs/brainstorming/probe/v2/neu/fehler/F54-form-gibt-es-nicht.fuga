@@ -1,0 +1,9 @@
+;; Fehlerkorpus F54-form-gibt-es-nicht
+;; ERWARTET: Fehler E-FORM-01
+;; MELDUNG:  reduce gibt es nicht mehr. Ersatz: fold oder ein Aggregat.
+(module fehler.f54)
+(use core)
+
+(let [xs (list 1.0 2.0 3.0)
+      s  (reduce + 0.0 xs)]
+  (output main (fill (rel 1.0) s)))

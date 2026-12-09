@@ -1,0 +1,24 @@
+filters:
+  and:
+    - or:
+        - 'status == "proposed"'
+        - 'status == "interpretation"'
+        - 'status == "open"'
+    - not:
+        - 'file.inFolder("_templates")'
+properties:
+  file.name:
+    displayName: id
+  file.folder:
+    displayName: folder
+views:
+  - type: table
+    name: Queue
+    groupBy:
+      property: note.type
+      direction: ASC
+    order:
+      - file.name
+      - note.title
+      - note.status
+      - file.folder

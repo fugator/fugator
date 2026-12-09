@@ -1,0 +1,21 @@
+;; Korpus 20a: Hot-Swap, Fassung vorher
+;; Zweck: zusammen mit 20b ein Paar. Dieses Programm laeuft, 20b wird im Betrieb eingespielt.
+;; Trifft: was mit Zustand geschieht, wenn sich das Programm aendert.
+;; Form:   nach Gruppe 1.
+(module korpus.hotswap)
+(use core input)
+
+(defrecord Dot (id Int) (pos Vec2) (heat Float))
+(Control tempo :default 1.0 :range [0 4])
+
+(defop glow [(x Float)] -> Float
+  (let [g (max x (* 0.95 (prev g 0.0)))] g))
+
+(let [dt    (seconds tick-dt)
+      dots  (|> (prev dots (for-each [i (range 50)] (Dot :id i :pos (random2 i) :heat 0.0)))
+                (for-each [d] (with d :pos (+ d.pos (* dt (control tempo) (curl-noise d.pos))))))
+      level (glow (rms (port ohr mic)))
+      trail (|> (prev trail (fill (rel 1.0) (rgb 0 0 0)))
+                (* 0.96)
+                (+ (draw-points dots :size 3.0)))]
+  (output main (* trail (+ 0.5 level))))

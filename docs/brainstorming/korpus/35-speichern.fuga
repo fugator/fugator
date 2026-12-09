@@ -1,0 +1,48 @@
+;; Korpus 35: Speichern und Laden
+;; Zweck: Julias Bild beim Beenden sichern und beim Start wieder laden, einen Besucherzaehler ueber
+;;        Neustarts fuehren, ein Standbild und das ganze Stueck als Video ausgeben.
+;; Trifft: Dateien schreiben als Effekt, Startwert aus einer Datei, haltbare Controls, Ausloeser,
+;;         Rechnen ohne Echtzeit.
+;; Form:   nach Gruppe 1.
+(module korpus.speichern)
+(use core show files)
+(use kopffarben.painting)
+
+(Control besucher :default 0 :persist true)            ; BEFUND N35.1: haltbares Control: wo liegt der Wert?
+(Trigger sichern)                                      ; BEFUND N35.2: Ausloeser ist kein Control mit Wert,
+(Trigger foto)                                         ;               sondern ein Ereignis (siehe G10).
+
+(defisland archiv :tick 10
+  :in  [(strokes (List Stroke) :from world)
+        (jetzt   (Events Unit) :from sichern)]
+  ;; BEFUND N35.3: Datei schreiben ist ein Effekt nach aussen. Er dauert und kann scheitern.
+  ;;               Er darf den Tick nicht aufhalten: der Host schreibt, das Ergebnis kommt als Event zurueck.
+  (for-each [_ jetzt]
+    (send (WriteFile "data/letztes-bild.strokes" (encode strokes)) -> files))
+  ;; BEFUND N35.4: encode braucht ein Format. Dasselbe wie im Journal (postcard) ist nicht lesbar und
+  ;;               haengt am Record. Fuer Daten, die Jahre halten sollen: Fuga-Text. Und beim Laden
+  ;;               einer alten Datei stellt sich die Frage der Migration wie beim Hot-Swap (N20.1).
+  (for-each [r (port files results)]
+    (match r ((Err e) (send (Warn e.text) -> pult)) (_ (nothing)))))
+
+;; Laden beim Start
+;; BEFUND N35.5: der Startwert eines prev kommt aus einer Datei. Der Startwert wird bei Entstehung
+;;               ausgewertet, und Lesen ist kein reiner Ausdruck. Vorschlag: der Host laedt die Datei
+;;               VOR dem ersten Tick (Deklaration Stored), die Island sieht einen festen Wert.
+(Stored letztes-bild :file "data/letztes-bild.strokes" :type (List Stroke) :else (list Stroke))
+
+;; (in der Welt-Island aus Korpus 01 stuende dann:)
+;;   strokes (fold (prev strokes (stored letztes-bild)) input …)
+
+(let [pic (port painting canvas)]
+  ;; BEFUND N35.6: Bild speichern heisst Readback, also spaeter. Der Dateiname mit Datum braucht die
+  ;;               Uhrzeit der Wand, nicht die Show-Zeit: ein Wert von aussen, der ins Journal muss.
+  (for-each [_ (port foto fired)]
+    (send (WriteImage (format "out/{}.png" (wall-clock-text)) pic) -> files))
+  (output main pic))
+
+;; BEFUND N35.7: das ganze Stueck als Video ist kein Programm, sondern ein Kommando:
+;;                 fugator render show.fuga --timeline Stueck --fps 50 --out stueck.mov
+;;               Bedingungen: alle Zeit kommt aus der Show-Zeit, Geraete werden durch ein Journal
+;;               ersetzt, Audio-Islands rechnen mit, Readback wartet, statt zu spaet zu liefern.
+;;               Das ist derselbe Mechanismus wie :preroll in Korpus 29.

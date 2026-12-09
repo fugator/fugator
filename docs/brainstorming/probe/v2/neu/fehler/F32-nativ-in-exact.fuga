@@ -1,0 +1,15 @@
+;; Fehlerkorpus F32-nativ-in-exact
+;; ERWARTET: Fehler E-EXAKT-02
+;; MELDUNG:  Nativer Operator 'rausche' weist sich nicht als deterministisch aus und laeuft in der :exact-Island 'welt'.
+(module fehler.f32)
+(use core)
+
+(defnative rausche [(x Float)] -> Float
+  :crate "fugator-test" :symbol "rausche"
+  :pure true)
+
+(defisland welt :tick 120 :replicate :exact
+  :out [(wert Float :init 0.0)]
+  (send (rausche 1.0) -> wert))
+
+(output main (fill (rel 1.0) (port welt wert)))

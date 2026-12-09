@@ -1,0 +1,14 @@
+;; Gutfall G12-rekursion-rein-und-pure
+;; ERWARTET: nichts
+;; SINN:     Ein reiner Operator darf sich selbst aufrufen (kern 3 Nr. 6); :pure haelt, wenn auch das Aufgerufene rein ist.
+(module gut.g12)
+(use core)
+
+(defop hoch [(x Float) (n Int)] -> Float
+  (if (= n 0) 1.0 (* x (hoch x (- n 1)))))
+
+(defop quadrat [(x Float)] -> Float
+  :pure
+  (hoch x 2))
+
+(output main (fill (rel 1.0) (quadrat 0.5)))

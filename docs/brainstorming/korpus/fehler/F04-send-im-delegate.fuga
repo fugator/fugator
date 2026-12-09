@@ -1,0 +1,9 @@
+;; Fehlerkorpus F04-send-im-delegate
+;; ERWARTET: Fehler E-REIN-02
+;; MELDUNG:  send in einem Delegate (fn). Effekte pro Element gehoeren in ein for-each.
+(module fehler.f04)
+(use core)
+
+(defisland a :tick 60 :in [(e (Events Float))] :out [(o (Events Float))]
+  (let [s (fold 0.0 e (fn [acc x] (do (send x -> o) (+ acc x))))]
+    (send s -> o)))

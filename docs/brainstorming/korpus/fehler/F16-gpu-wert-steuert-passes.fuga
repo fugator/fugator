@@ -1,0 +1,10 @@
+;; Fehlerkorpus F16-gpu-wert-steuert-passes
+;; ERWARTET: Fehler E-GPU-02
+;; MELDUNG:  Die Schrittzahl von iterate ueber Texturen haengt an einem GPU-Wert. Die Zahl der Passes muss auf der CPU feststehen. Nimm readback oder eine feste Zahl.
+(module fehler.f16)
+(use core)
+
+(let [a (noise2 :scale 4.0)
+      n (round (* 8.0 (mean a)))
+      b (iterate a n (fn [t i] (blur t 1.0)))]
+  (output main b))

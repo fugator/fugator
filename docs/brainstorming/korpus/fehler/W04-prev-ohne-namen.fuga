@@ -1,0 +1,8 @@
+;; Fehlerkorpus W04-prev-ohne-namen
+;; ERWARTET: Warnung W-ZUSTAND-03
+;; MELDUNG:  prev ueber einem Ausdruck ohne Namen. Der Zustand ueberlebt Umbauten des Programms nicht. Gib dem Ausdruck einen Namen.
+(module fehler.w04)
+(use core)
+
+(let [dx (- (control pos) (prev (control pos) 0.0))]
+  (output main (fill (rel 1.0) dx)))

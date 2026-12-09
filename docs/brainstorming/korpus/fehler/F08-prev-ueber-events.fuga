@@ -1,0 +1,8 @@
+;; Fehlerkorpus F08-prev-ueber-events
+;; ERWARTET: Fehler E-ZUSTAND-01
+;; MELDUNG:  Zustand im Koerper eines for-each ueber Events. Events leben einen Tick. Sammle sie mit fold in eine Liste im prev.
+(module fehler.f08)
+(use core)
+
+(defisland a :tick 60 :in [(noten (Events Note))] :out [(o Float)]
+  (send (sum (for-each [n noten :key n.note] (smooth n.vel 0.1))) -> o))

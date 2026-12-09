@@ -1,0 +1,10 @@
+;; Fehlerkorpus W01-zustand-in-mehreren-zweigen
+;; ERWARTET: Warnung W-ZUSTAND-01
+;; MELDUNG:  Derselbe Operator mit Zustand (shimmer) steht in zwei Zweigen. Das sind zwei Instanzen; beim Wechsel springt der Wert. Zieh ihn vor das match.
+(module fehler.w01)
+(use core)
+
+(let [x (match (control modus)
+          ((Ruhe) (shimmer (noise2 :scale 2.0) 1.0))
+          ((Wild) (shimmer (noise2 :scale 2.0) 0.3)))]
+  (output main x))

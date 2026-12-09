@@ -1,0 +1,20 @@
+;; Gutfall G15-eingang-mit-startwert
+;; ERWARTET: nichts
+;; SINN:     Ein Eingang im Kopf einer Island: :init am Eingang, :init am Port der Quelle, oder Events (kern 7 Nr. 7).
+(module gut.g15)
+(use core)
+
+(defisland quelle :tick 120
+  :out [(zahl Float) (fest Float :init 0.0) (schlag (Events Float))]
+  (send 1.0 -> zahl)
+  (send 2.0 -> fest)
+  (send 3.0 -> schlag))
+
+(defisland leser :tick 60
+  :in  [(zahl   Float :from quelle :init 0.0)
+        (fest   Float :from quelle)
+        (schlag (Events Float) :from quelle)]
+  :out [(summe Float :init 0.0)]
+  (send (+ zahl fest (fold 0.0 schlag (fn [a e] (+ a e)))) -> summe))
+
+(output main (fill (rel 1.0) (port leser summe)))

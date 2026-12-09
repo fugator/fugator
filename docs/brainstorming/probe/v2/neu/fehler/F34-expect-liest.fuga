@@ -1,0 +1,13 @@
+;; Fehlerkorpus F34-expect-liest
+;; ERWARTET: Fehler E-FREI-01
+;; MELDUNG:  Der Delegate in Test :expect liest (control schwelle). Er ist umgebungsfrei.
+(module fehler.f34)
+(use core)
+
+(defop doppelt [(x Float)] -> Float
+  (* x 2.0))
+
+(Test doppelt-verdoppelt
+  :ticks 1
+  :run    (doppelt 2.0)
+  :expect (fn [trace] (> (last trace) (control schwelle))))

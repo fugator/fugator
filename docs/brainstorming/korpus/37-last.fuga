@@ -1,0 +1,40 @@
+;; Korpus 37: Lastgrenze
+;; Zweck: das Bild darf nie ruckeln. Wird es zu teuer, sinkt die Qualitaet. Medien werden vorgeladen.
+;; Trifft: Zeitmessung als Eingabe, Groesse als Laufzeitwert, Schrittzahl nach Budget,
+;;         Ressourcen, die noch nicht da sind.
+;; Form:   nach Gruppe 1 und Vorschlag Gruppe 2.
+(module korpus.last)
+(use core show)
+(use korpus.raymarch)
+
+(Media intro :file "assets/intro.hap")
+(Media finale :file "assets/finale.hap" :preload :on-cue)    ; erst laden, wenn Cue 3 naeher kommt
+(Asset stadt :file "assets/stadt.glb" :preload :at-start)
+
+;; BEFUND N37.1: die Frame-Zeit ist ein Messwert von aussen und nicht reproduzierbar. Als Control,
+;;               das dem System gehoert, steht sie im Journal, und ein Replay sieht dieselben Werte.
+(Budget bild :target 8.3 :unit :ms
+  :quality (Control qualitaet :default 1.0 :range [0.4 1.0] :owner :system)
+  :down (Step -0.1 :after-frames 3)
+  :up   (Step  0.05 :after 2.0))
+
+(let [q    (control qualitaet)
+      ;; BEFUND N37.2: die Groesse haengt an einem Laufzeitwert. (rel (* q 1.0)) ist dann kein festes
+      ;;               Symbol mehr. Die Groessenpruefung muss "gleiches Symbol q" erkennen.
+      ;;               Jede Aenderung legt alle Zwischentexturen neu an: Ruckler genau dann, wenn man
+      ;;               sie vermeiden will. Besser feste Stufen (:steps [0.5 0.75 1.0]) mit Vorrat.
+      size (rel (snap q [0.5 0.75 1.0]))
+      ;; Schrittzahl nach Qualitaet: CPU-Wert, also erlaubt
+      pic  (raymarch-bild size :max-steps (round (mix 32.0 96.0 q)))
+      ;; BEFUND N37.3: Ressource noch nicht geladen. (ready? finale) als Wert; bis dahin Ersatz.
+      ;;               Ohne diese Abfrage: Fehlerstatus wie in Korpus 19 oder warten?
+      film (if (ready? finale) (play finale) (fill size (rgb 0 0 0)))]
+  ;; BEFUND N37.4: was tut eine Island, die ihren Tick nicht schafft? Auslassen, langsamer werden
+  ;;               oder Qualitaet senken. Eine Audio-Island darf nie auslassen, eine :exact-Island
+  ;;               darf nicht langsamer werden als ihre Kopien. Einstellung pro Island (:on-overrun).
+  ;; BEFUND N37.5: Shader uebersetzen dauert. Beim Hot-Swap und beim ersten Zeigen einer Szene
+  ;;               gibt es sonst einen Haenger. Alle Shader eines Programms vor dem Start und vor
+  ;;               dem Swap im Hintergrund uebersetzen; fuer Szenen in inaktiven Zweigen auch.
+  ;; BEFUND N37.6: Speicher. Eingefrorene Zweige halten Texturen (E3). Ein Budget fuer VRAM und
+  ;;               eine Anzeige, wer wie viel haelt, gehoeren zu explain.
+  (output main (upscale (over pic film) (rel 1.0) :filter :bicubic)))

@@ -1,0 +1,8 @@
+;; Fehlerkorpus F55-startwert-mit-zustand
+;; ERWARTET: Fehler E-REIN-05
+;; MELDUNG:  Operator mit Zustand (smooth) im Startwert eines prev. Der Startwert ist rein; Lesen ist erlaubt.
+(module fehler.f55)
+(use core)
+
+(let [x (prev x (smooth (control ziel) 0.2))]
+  (output main (fill (rel 1.0) x)))

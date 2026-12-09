@@ -1,0 +1,14 @@
+;; Gutfall G05-events-aussen-gesammelt
+;; ERWARTET: nichts
+;; SINN:     Events werden aussen gesammelt, der every-when-Koerper liest nur die Liste (kern 7 Nr. 9).
+(module gut.g05)
+(use core)
+
+(defisland ohr :tick 120
+  :out [(beat (Events Float)) (pegel Float :init 0.0)]
+  (send 0.0 -> pegel))
+
+(let [c         (> (port ohr pegel) 0.5)
+      gesammelt (gather c (port ohr beat))
+      n         (every-when c (count gesammelt))]
+  (output main (fill (rel 1.0) n)))

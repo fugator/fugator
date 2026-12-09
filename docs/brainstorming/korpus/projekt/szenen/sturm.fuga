@@ -1,0 +1,18 @@
+(module abend.szenen.sturm)
+(use core)
+(use abend.controls abend.welt abend.klang abend.lib.pinsel abend.lib.fx)
+
+(defrecord Flocke (pos Vec2) (vel Vec2) (age Float))
+
+(defop sturm [] -> (Texture Color)
+  (let [dt (seconds tick-dt)
+        k  (kick)
+        ps (|> (prev ps (pool Flocke :capacity 30000 :init (fn [i] (start-flocke i))))
+               (for-each [p] (with p :pos (+ p.pos (* dt p.vel (+ 1.0 (* 3.0 k))))
+                                     :vel (+ p.vel (* dt (control sturm-kraft) (curl-noise p.pos))))))]
+    ;; BEFUND P.11: sturm zeichnet die Striche noch einmal. Zwei Szenen, die waehrend xfade beide
+    ;;              laufen, zeichnen dieselben Striche doppelt. Gemeinsames gehoert vor den xfade.
+    (|> (port world strokes)
+        (zeichne-striche :wobble 0.8 :hue (control hue) :dissolve (control dissolve))
+        (add (draw-points ps :size 2.0))
+        (nachleuchten 0.9))))

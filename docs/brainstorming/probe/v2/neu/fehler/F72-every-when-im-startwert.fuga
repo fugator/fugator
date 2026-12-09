@@ -1,0 +1,8 @@
+;; Fehlerkorpus F72-every-when-im-startwert
+;; ERWARTET: Fehler E-REIN-05
+;; MELDUNG:  every-when im Startwert eines prev. Das ist eine Zelle; der Startwert hat keinen eigenen Zustand.
+(module fehler.f72)
+(use core)
+
+(let [a (prev a (every-when (pulse-every 4) (control ziel)))]
+  (output main (fill (rel 1.0) a)))

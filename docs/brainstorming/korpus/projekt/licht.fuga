@@ -1,0 +1,11 @@
+(module abend.licht)
+(use core stage show sel)
+(use abend.klang)
+
+(Group front (Sel par :index (range 0 6)))
+(Group back  (Sel par :index (range 6 12)))
+(Clock takt :source :tap :default-bpm 120)
+
+(Modulator puls :target par.dimmer :mode :relative :clock takt :shape :saw :rate (beats 1) :depth 0.3)
+;; BEFUND P.16: par.dimmer entsteht aus dem Profil im Venue. Dieses Modul kennt das Venue nicht.
+;;              Der Typ von par muss aus (requires-venue (Fixture par)) folgen, mit Angabe des Profils.

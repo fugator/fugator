@@ -1,0 +1,62 @@
+;; Korpus 21: Ablauf als Skript
+;; Zweck: "blende den Titel ein, warte, dann beides zugleich, warte auf den Schlag, dreimal blitzen".
+;; Trifft: defprocess, wait, parallel, wait-for, repeat, try mit Zeitlimit, switch, lifecycle, defsignal.
+;; Form:   nach Gruppe 1. Die Umschreibungen stehen bisher nur als Namen fest; ihre Bedeutung ist hier geraten.
+(module korpus.ablauf)
+(use core show)
+(use korpus.audio korpus.licht)
+
+(Control title :default 0.0 :range [0 1])
+(Control grade :default 0.0 :range [0 1])
+(Control blitz :default 0.0 :range [0 1])
+(defenum Modus (Ruhe) (Wild))
+(Control modus :default (Ruhe))
+
+(defsignal start-intro)                 ; BEFUND N21.1: ist ein Signal etwas anderes als ein Port mit Events?
+
+;; BEFUND N21.2: ein Prozess ist eine Folge von Schritten ueber viele Ticks. Die Umschreibung ist
+;;               ein Automat mit Schrittzaehler und Zeitzaehler im prev. Lokale Namen muessen
+;;               ueber wait hinweg leben, also auch ins prev.
+;; BEFUND N21.3: ein Prozess schreibt auf Controls. Nach der Regel "Engines steuern nur Controls"
+;;               ist er eine Quelle mit Prioritaet wie ein Playback. Wo steht die Prioritaet?
+(defprocess intro [] :priority 200
+  (fade title :to 1.0 :in 2.0)
+  (wait 3.0)
+  (parallel                                           ; beide, weiter wenn beide fertig sind
+    (fade title :to 0.0 :in 1.0)
+    (fade grade :to 1.0 :in 4.0))
+  ;; BEFUND N21.4: Warten auf ein Ereignis mit Zeitlimit. try faengt hier ein Zeitlimit,
+  ;;               in Korpus 19 einen Fehlerstatus. Ist das dieselbe Form?
+  (try (wait-for (port ohr beat) :timeout 5.0)
+    :else (emit (Warn "kein Schlag, weiter ohne")))
+  (repeat 3
+    (set blitz 1.0)
+    (fade blitz :to 0.0 :in 0.2)
+    (wait (beats 1 :clock takt)))                    ; BEFUND N21.5: warten in Takten, nicht Sekunden
+  (do (Go Licht :cue 2)))
+
+;; BEFUND N21.6: Starten, Abbrechen, Anhalten. Start ueber Cue oder Signal. Abbruch, wenn die
+;;               Szene verlassen wird (reset-when). Pause der Show (Korpus 16) muss die wait-Zeit
+;;               anhalten: folgt aus der Einfrier-Regel, wenn der Prozess im Zweig Show laeuft.
+;; BEFUND N21.7: was geschieht mit den Controls, wenn der Prozess endet oder abgebrochen wird?
+;;               Wert halten oder Beitrag freigeben (mit Ausblendzeit)?
+(Cues Ablauf
+  (Cue 1 "Intro" :start [intro])
+  (Cue 2 "Stopp" :stop  [intro]))
+
+(let [pic (flow-field :speed 0.4)
+      ;; switch: Auswahl ohne Ueberblendung. BEFUND N21.8: switch ist match auf einem Wert.
+      ;;         Braucht es die Form, wenn match dasselbe kann?
+      look (switch (control modus)
+             ((Ruhe) (|> pic (blur 3.0)))
+             ((Wild) (|> pic (glitch 0.7))))
+      ;; lifecycle: etwas beim Eintritt und Austritt tun.
+      ;; BEFUND N21.9: Eintritt und Austritt wovon? Vom umgebenden Zweig (Aktivierung) oder von
+      ;;               der Existenz? Braucht eine Bindung an den Kontext.
+      _    (lifecycle
+             :enter (emit (Info "Szene beginnt"))
+             :exit  (emit (Info "Szene endet")))]
+  (output main (|> look
+                   (color-grade :amount (control grade))
+                   (over (text "Fugator" :size 0.1 :opacity (control title)))
+                   (flash (control blitz)))))

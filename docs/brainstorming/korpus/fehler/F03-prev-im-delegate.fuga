@@ -1,0 +1,9 @@
+;; Fehlerkorpus F03-prev-im-delegate
+;; ERWARTET: Fehler E-REIN-01
+;; MELDUNG:  prev in einem Delegate (fn). Delegates sind rein. Zustand gehoert vor den Aufruf oder in ein for-each.
+(module fehler.f03)
+(use core)
+
+(let [xs (list 1.0 2.0 3.0)
+      s  (fold 0.0 xs (fn [acc x] (+ acc (prev x 0.0))))]
+  (output main (fill (rel 1.0) s)))

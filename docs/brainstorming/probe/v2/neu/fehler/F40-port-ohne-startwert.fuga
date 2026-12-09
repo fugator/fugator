@@ -1,0 +1,11 @@
+;; Fehlerkorpus F40-port-ohne-startwert
+;; ERWARTET: Fehler E-PORT-02
+;; MELDUNG:  (port welt zahl) hat vor der ersten Nachricht keinen Wert. Schreib :init am Leser oder am Port.
+(module fehler.f40)
+(use core)
+
+(defisland welt :tick 120
+  :out [(zahl Float)]
+  (send 1.0 -> zahl))
+
+(output main (fill (rel 1.0) (port welt zahl)))

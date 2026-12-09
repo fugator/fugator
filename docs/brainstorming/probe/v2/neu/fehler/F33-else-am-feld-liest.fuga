@@ -1,0 +1,10 @@
+;; Fehlerkorpus F33-else-am-feld-liest
+;; ERWARTET: Fehler E-FREI-01
+;; MELDUNG:  :else an einem Feld liest (control breite). Es ist umgebungsfrei, weil es beim Swap und beim Laden gebraucht wird.
+(module fehler.f33)
+(use core)
+
+(defrecord Stroke (id Int) (width Float :else (control breite)))
+
+(let [s (prev s (list Stroke))]
+  (output main (fill (rel 1.0) 0.0)))

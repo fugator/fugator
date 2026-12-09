@@ -1,0 +1,8 @@
+;; Fehlerkorpus F09-if-ueber-textur
+;; ERWARTET: Fehler E-LIFT-01
+;; MELDUNG:  Bedingung von if ist eine Textur. if wird nicht geliftet. Nimm (select maske a b) oder generate.
+(module fehler.f09)
+(use core)
+
+(let [a (noise2 :scale 4.0)]
+  (output main (if (> a 0.5) (fill (rel 1.0) 1.0) (fill (rel 1.0) 0.0))))

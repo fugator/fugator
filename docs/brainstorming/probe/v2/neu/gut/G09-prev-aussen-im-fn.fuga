@@ -1,0 +1,11 @@
+;; Gutfall G09-prev-aussen-im-fn
+;; ERWARTET: nichts
+;; SINN:     prev auf einen aeusseren Namen ist im fn erlaubt (kern 3 Nr. 4); Lesen im Startwert auch (4.2 Nr. 1).
+(module gut.g09)
+(use core)
+
+(let [x  (control ziel)
+      xs (list 1.0 2.0 3.0)
+      s  (fold 0.0 xs (fn [acc v] (+ acc (* v (prev x 0.0)))))
+      a  (prev a (control ziel))]
+  (output main (fill (rel 1.0) (+ s a))))

@@ -1,0 +1,9 @@
+;; Fehlerkorpus F52-schrittzahl-ohne-max
+;; ERWARTET: Fehler E-SCHLEIFE-02
+;; MELDUNG:  iterate ueber Raster: Die Schrittzahl ist kein Literal, und :max fehlt.
+(module fehler.f52)
+(use core)
+
+(let [n   (control schritte)
+      pic (iterate (noise2 :scale 3.0) n (fn [t] (blur t 1.0)))]
+  (output main pic))

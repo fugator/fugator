@@ -1,0 +1,16 @@
+;; Fehlerkorpus F70-eingang-ohne-startwert
+;; ERWARTET: Fehler E-PORT-02
+;; MELDUNG:  Eingang 'zahl' der Island 'leser' aus 'welt' hat vor der ersten Nachricht keinen Wert. Schreib :init am Eingang oder am Port.
+(module fehler.f70)
+(use core)
+
+(defisland welt :tick 120
+  :out [(zahl Float)]
+  (send 1.0 -> zahl))
+
+(defisland leser :tick 60
+  :in  [(zahl Float :from welt)]
+  :out [(doppelt Float :init 0.0)]
+  (send (* zahl 2.0) -> doppelt))
+
+(output main (fill (rel 1.0) (port leser doppelt)))

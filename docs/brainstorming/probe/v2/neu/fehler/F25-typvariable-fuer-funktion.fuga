@@ -1,0 +1,11 @@
+;; Fehlerkorpus F25-typvariable-fuer-funktion
+;; ERWARTET: Fehler E-FUNKTION-03
+;; MELDUNG:  Parameter 'x' von behalte hat den Typ t. Eine Typvariable steht nie fuer eine Funktion. Schreib den Funktionstyp in die Signatur.
+(module fehler.f25)
+(use core)
+
+(defop behalte [(x t)] -> t
+  x)
+
+(let [f (behalte (fn [a] (* a 2.0)))]
+  (output main (fill (rel 1.0) 0.5)))

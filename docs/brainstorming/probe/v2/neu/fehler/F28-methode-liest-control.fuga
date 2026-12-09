@@ -1,0 +1,14 @@
+;; Fehlerkorpus F28-methode-liest-control
+;; ERWARTET: Fehler E-FREI-01
+;; MELDUNG:  Die Methode lerp liest (control traegheit). Methoden von Interfaces sind umgebungsfrei. Gib den Wert als Argument.
+(module fehler.f28)
+(use core)
+
+(definterface Lerp [t]
+  (lerp [(a t) (b t) (w Float)] -> t))
+
+(instance Lerp Float
+  (lerp [a b w] (+ a (* (- b a) (* w (control traegheit))))))
+
+(let [x (lerp 0.0 1.0 0.5)]
+  (output main (fill (rel 1.0) x)))

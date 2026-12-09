@@ -1,0 +1,42 @@
+;; Korpus 02: Partikel auf der GPU
+;; Zweck: viele Elemente mit Zustand, Geburt und Tod, alles auf der GPU.
+;; Trifft: prev mit Pool, for-each, filter, append, count, Zufall, Record-Update.
+;; Form:   nach Gruppe 1.
+(module korpus.partikel)
+(use core)
+
+(defrecord Particle (pos Vec2) (vel Vec2) (age Float) (life Float))
+
+(Control rate    :default 200.0 :range [0 5000])   ; Partikel pro Sekunde
+(Control gravity :default (vec2 0 -0.3))
+(Control swirl   :default 0.5 :range [0 2])
+
+(let [dt  (seconds tick-dt)
+
+      ;; neue Partikel dieses Ticks; Anzahl haengt von einem Control ab
+      new (for-each [i (range (spawn-count (control rate) dt) :max 4096)]
+            (let [r (random3 i)]
+              (Particle :pos  (vec2 0 0)
+                        :vel  (* (unit-circle r.x) (mix 0.2 0.6 r.y))
+                        :age  0.0
+                        :life (mix 1.0 4.0 r.z))))
+
+      ;; der Zustand ist die ganze Liste (Liste im prev), nicht ein prev pro Element
+      ps  (|> (prev ps (pool Particle :capacity 100000 :domain :gpu))
+              (for-each [p]
+                (let [f (+ (control gravity)
+                           (* (control swirl) (curl-noise p.pos)))]
+                  (with p :pos (+ p.pos (* p.vel dt))
+                          :vel (+ p.vel (* f dt))
+                          :age (+ p.age dt))))
+              (filter (fn [p] (< p.age p.life)))
+              (append new))
+
+      n   (count ps)]                              ; GpuValue Int
+
+  (output main
+    (|> ps
+        (draw-points :size  (fn [p] (* 4.0 (- 1.0 (/ p.age p.life))))
+                     :color (fn [p] (gradient-map :fire (/ p.age p.life))))
+        (bloom 0.6)
+        (hud (format "Partikel: {}" (readback n))))))

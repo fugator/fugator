@@ -1,0 +1,12 @@
+;; Fehlerkorpus F60-send-im-gpu-koerper
+;; ERWARTET: Fehler E-GPU-12
+;; MELDUNG:  send pro Element im GPU-Koerper. Hol eine Zahl ueber readback und sende sie auf der CPU.
+(module fehler.f60)
+(use core)
+
+(defrecord Teilchen (pos Vec2))
+
+(defisland welt :tick 60
+  :out [(treffer (Events Float))]
+  (let [ps (prev ps (pool Teilchen :capacity 100))]
+    (for-each [p ps] (send p.pos.x -> treffer))))

@@ -1,0 +1,8 @@
+;; Fehlerkorpus F77-string-im-gpu-koerper
+;; ERWARTET: Fehler E-GPU-04
+;; MELDUNG:  format baut in einem GPU-Koerper einen String. Strings gibt es nur auf der CPU.
+(module fehler.f77)
+(use core)
+
+(let [pic (generate (rel 1.0) (fn [p] (count (format "{}" p.uv.x))))]
+  (output main pic))

@@ -1,0 +1,9 @@
+;; Fehlerkorpus F62-aggregat-ohne-else
+;; ERWARTET: Fehler E-SAMMLUNG-01
+;; MELDUNG:  mean ohne :else. Ueber eine leere Sammlung hat mean keinen Wert.
+(module fehler.f62)
+(use core)
+
+(let [xs (list 1.0 2.0)
+      m  (mean xs)]
+  (output main (fill (rel 1.0) m)))

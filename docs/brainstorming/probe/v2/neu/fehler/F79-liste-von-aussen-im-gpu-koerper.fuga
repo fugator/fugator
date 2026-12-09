@@ -1,0 +1,13 @@
+;; Fehlerkorpus F79-liste-von-aussen-im-gpu-koerper
+;; ERWARTET: Fehler E-GPU-04
+;; MELDUNG:  Liste 'quellen' von aussen in einem GPU-Koerper gelesen. Dort gibt es keine Listen wechselnder Laenge. Nimm (bounded quellen n).
+(module fehler.f79)
+(use core)
+
+(defrecord Quelle (pos Vec2) (kraft Float))
+
+(let [quellen (prev quellen (list Quelle))
+      pic     (generate (rel 1.0)
+                (fn [p] (fold 0.0 quellen
+                          (fn [a q] (+ a (* q.kraft (smoothstep 0.2 0.0 (distance p.uv q.pos))))))))]
+  (output main pic))

@@ -1,0 +1,10 @@
+;; Fehlerkorpus F49-vorwaerts-mehrdeutig
+;; ERWARTET: Fehler E-NAME-03
+;; MELDUNG:  (prev x …) meint den spaeteren Namen im selben let; aussen gibt es denselben Namen. Benenne einen von beiden um.
+(module fehler.f49)
+(use core)
+
+(let [x 1.0]
+  (let [y (prev x 0.0)
+        x (+ y 1.0)]
+    (output main (fill (rel 1.0) x))))

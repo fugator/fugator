@@ -1,0 +1,10 @@
+;; Fehlerkorpus F07-exact-auf-gpu
+;; ERWARTET: Fehler E-EXAKT-01
+;; MELDUNG:  Island 'welt' ist :exact, haelt aber Zustand auf der GPU (prev fb). Moeglich: :visual oder :authoritative.
+(module fehler.f07)
+(use core)
+
+(defisland welt :tick 60 :replicate :exact
+  :out [(bild (Texture Color))]
+  (let [fb (|> (prev fb (fill (rel 1.0) (rgb 0 0 0))) (blur 2.0))]
+    (send fb -> bild)))

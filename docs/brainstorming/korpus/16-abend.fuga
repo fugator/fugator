@@ -1,0 +1,162 @@
+;; Korpus 16: Ablauf eines Abends (hierarchische und parallele Automaten)
+;; Zweck: Betrieb mit Aus / Standby / Show / Pause / Notfall. In der Show drei Akte.
+;;        Pause haelt die Show an und setzt sie an derselben Stelle fort (History).
+;;        Notfall geht von ueberall. Parallel dazu ein Automat fuer das Saallicht.
+;;        Der Ton laeuft in einer anderen Island und meldet zurueck, wenn er fertig ist.
+;; Trifft: Hierarchie, History, Uebergang "von ueberall" mit Prioritaet, Zeit im Zustand mit Pause,
+;;         parallele Automaten, Abstimmung zwischen Automaten, Reset einer ganzen Region.
+;; Form:   nach Gruppe 1 (prev, fold, merge, for-each :key).
+(module korpus.abend)
+(use core stage show)
+
+(defenum OpCmd (Go) (Anhalten) (Weiter) (Stop) (Alarm) (Entwarnung) (Putz))
+;; BEFUND H8: (Pause) als Fall in OpCmd und in Betrieb waere ein Namenskonflikt. Deshalb (Anhalten).
+
+;; ---- Hierarchie: der innere Automat steckt im Payload des aeusseren ----------------------
+(defenum Akt (Intro) (Malen) (Finale))
+(defrecord Lauf (akt Akt) (t Duration))            ; wo die Show steht, Zeit im Akt
+(defenum Betrieb
+  (Aus)
+  (Standby)
+  (Show  (lauf Lauf))
+  (Pause (lauf Lauf))                              ; BEFUND H3: History von Hand mitgefuehrt
+  (Notfall))
+
+(defop next-akt [(l Lauf)] -> Betrieb
+  (match l.akt
+    ((Intro)  (Show (Lauf :akt (Malen)  :t (seconds 0.0))))
+    ((Malen)  (Show (Lauf :akt (Finale) :t (seconds 0.0))))
+    ((Finale) (Standby))))
+
+;; Uebergaenge aus Kommandos. Die Reihenfolge der match ist die Prioritaet:
+;; erst "von ueberall", dann aussen, dann innen.                              (BEFUND H1)
+(defop on-cmd [(b Betrieb) (c OpCmd)] -> Betrieb
+  (match c
+    ((Alarm) (Notfall))
+    (_ (match b
+         ((Aus)     (match c ((Go) (Standby)) (_ b)))
+         ((Standby) (match c ((Go)   (Show (Lauf :akt (Intro) :t (seconds 0.0))))
+                             ((Stop) (Aus))
+                             (_ b)))
+         ((Show l)  (match c ((Go)       (next-akt l))      ; innerer Uebergang
+                             ((Anhalten) (Pause l))
+                             ((Stop)     (Standby))
+                             (_ b)))
+         ((Pause l) (match c ((Weiter) (Show l))            ; zurueck an dieselbe Stelle
+                             ((Stop)   (Standby))
+                             (_ b)))
+         ((Notfall) (match c ((Entwarnung) (Standby)) (_ b)))))))
+
+;; Uebergaenge aus Zeit und aus der Rueckmeldung des Tons.
+;; BEFUND H3: die Zeit im Akt ist ein Zaehler und kein Zeitpunkt. Nur so haelt die Pause sie an.
+;;            Das (since Time) aus Korpus 15 liefe in der Pause weiter.
+(defop on-time [(b Betrieb) (dt Duration) (ton-fertig Bool)] -> Betrieb
+  (match b
+    ((Show l)
+     (let [l2 (with l :t (+ l.t dt))]
+       (match l.akt
+         ((Intro)  (if (> l2.t (seconds 20.0)) (next-akt l2) (Show l2)))
+         ((Malen)  (Show l2))
+         ((Finale) (if ton-fertig (next-akt l2) (Show l2))))))
+    (_ b)))
+
+;; ---- parallel: Saallicht -------------------------------------------------------------------
+(defenum Saal (Auto) (Putzlicht))
+
+(defisland ablauf :tick 60
+  :in  [(op         (Events OpCmd) :from pult)
+        (ton-fertig Bool           :from klang)]     ; Kreis ueber zwei Islands: immer >= 1 Tick
+  :out [(betrieb Betrieb)
+        (saal-level Float)]
+
+  (let [betrieb (|> (prev betrieb (Aus))
+                    (fold op on-cmd)
+                    (on-time tick-dt ton-fertig))
+
+        ;; Parallel heisst hier nur: ein zweites prev daneben.                     (BEFUND H2)
+        ;; BEFUND H7: der Waechter liest betrieb am Ende des Ticks, nicht zum Zeitpunkt des
+        ;;            Kommandos. Exakt waere nur ein fold ueber beide Zustaende zusammen.
+        saal    (fold (prev saal (Auto)) op
+                  (fn [s c]
+                    (match c
+                      ((Putz) (if (is betrieb Show) s                  ; in der Show gesperrt
+                                (match s ((Auto) (Putzlicht)) ((Putzlicht) (Auto)))))
+                      (_ s))))
+
+        level   (match saal
+                  ((Putzlicht) 1.0)
+                  ((Auto) (match betrieb
+                            ((Show _)  0.0)
+                            ((Pause _) 0.3)
+                            ((Notfall) 1.0)
+                            (_         0.8))))]
+
+    (send betrieb -> betrieb)
+    (send (smooth level 0.05) -> saal-level)))
+
+;; ---- Taetigkeiten: was in den Zustaenden laeuft --------------------------------------------
+;; Jeder Akt hat eigenen Zustand (Animation, Partikel). Inaktive Zweige frieren ein.
+(defop akt-bild [(akt Akt)] -> (Texture Color)
+  (match akt
+    ((Intro)  (intro-anim))
+    ((Malen)  (malen-szene))
+    ((Finale) (finale-anim))))
+
+(let [b       (port ablauf betrieb)
+      akt     (match b ((Show l) l.akt) ((Pause l) l.akt) (_ (Intro)))
+      laeuft  (is b Show)
+      frisch  (and laeuft (is (prev b (Aus)) Standby))        ; aus Standby: von vorn
+
+      ;; BEFUND H5: reset-when setzt alle prev im Koerper zurueck, auch die in aufgerufenen
+      ;;            Operatoren (akt-bild, intro-anim ...). Das ist ein Mechanismus im Compiler.
+      ;; BEFUND H6: "laeuft nur wenn aktiv, sonst letzter Wert" ist if + prev. Die Pause zeigt
+      ;;            so das eingefrorene Bild derselben Instanz. Wunsch: (hold-when laeuft …).
+      show    (reset-when frisch
+                (let [v (if laeuft (akt-bild akt) (prev v (blank (rel 1.0))))]
+                  v))
+
+      pic     (match b
+                ((Show _)  show)
+                ((Pause _) (|> show (dim 0.4) (over (text "Pause" :size 0.08))))
+                ((Notfall) (fill (rel 1.0) (rgb 1 1 1)))
+                (_         (fill (rel 1.0) (rgb 0 0 0))))]
+  (output main pic))
+
+;; BEFUND H4: es gibt zwei Stile, und jeder loest die Haelfte.
+;;   Uebergaenge als reine Funktion im fold: richtige Reihenfolge der Kommandos im Tick,
+;;     aber History und Zeit im Zustand von Hand im Payload.
+;;   Taetigkeiten in Zweigen: History und angehaltene Zeit geschenkt (Einfrieren),
+;;     aber ein fold pro Ebene saehe dasselbe Kommando doppelt (Go: Standby -> Show -> naechster Akt).
+;;   Deshalb oben: ein fold fuer alle Ebenen, Taetigkeiten im match darueber.
+
+;; ---- WUNSCHFORM als Deklaration (BEFUND H9) -------------------------------------------------
+;; Hierarchie durch geschachtelte State, History als Attribut, parallel durch mehrere
+;; StateMachine, Abstimmung ueber (in Maschine zustand). Ein eigenes Parallel braucht es nicht.
+;;
+;; (StateMachine Abend :input Pult :initial aus
+;;   (State aus)
+;;   (State standby)
+;;   (State show :initial intro :history :deep
+;;     (State intro)
+;;     (State malen)
+;;     (State finale)
+;;     (Transition :from intro  :to malen   :after 20)
+;;     (Transition :from intro  :to malen   :when (fn [p] p.go))
+;;     (Transition :from malen  :to finale  :when (fn [p] p.go))
+;;     (Transition :from finale :to :exit   :when (fn [p] p.ton-fertig)))
+;;   (State pause)
+;;   (State notfall)
+;;   (Transition :from :any    :to notfall :when (fn [p] p.alarm) :priority :high)
+;;   (Transition :from notfall :to standby :when (fn [p] p.entwarnung))
+;;   (Transition :from aus     :to standby :when (fn [p] p.go))
+;;   (Transition :from standby :to show    :when (fn [p] p.go) :enter :reset)
+;;   (Transition :from show    :to pause   :when (fn [p] p.anhalten))
+;;   (Transition :from pause   :to show    :when (fn [p] p.weiter))      ; History: weiter wo es war
+;;   (Transition :from [show pause] :to standby :when (fn [p] p.stop)))
+;;
+;; (StateMachine Saallicht :input Pult :initial auto
+;;   (State auto) (State putz)
+;;   (Transition :from auto :to putz :when (fn [p] (and p.putz (not (in Abend show)))))
+;;   (Transition :from putz :to auto :when (fn [p] p.putz)))
+;;
+;; Offen: :input ist hier ein Record aus Bool pro Tick. Kommandos sind aber Events mit Reihenfolge.

@@ -1,0 +1,15 @@
+;; Fehlerkorpus F39-nativ-pro-element-gpu
+;; ERWARTET: Fehler E-GPU-07
+;; MELDUNG:  Nativer Operator 'schubse' je Element in einem GPU-Koerper. Nimm einen Operator ueber die ganze Sammlung.
+(module fehler.f39)
+(use core)
+
+(defrecord Teilchen (pos Vec2))
+
+(defnative schubse [(p Vec2)] -> Vec2
+  :crate "fugator-test" :symbol "schubse"
+  :pure true :deterministic true)
+
+(let [ps (for-each [t (prev ps (pool Teilchen :capacity 1000 :init (fn [i] (Teilchen :pos (vec2 0.0 0.0)))))]
+           (Teilchen :pos (schubse t.pos)))]
+  (output main (draw-points ps :size 2.0)))

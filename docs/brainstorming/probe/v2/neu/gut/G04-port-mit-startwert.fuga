@@ -1,0 +1,13 @@
+;; Gutfall G04-port-mit-startwert
+;; ERWARTET: nichts
+;; SINN:     Ein Wert-Port mit :init am Leser oder am Port (kern 7 Nr. 7).
+(module gut.g04)
+(use core)
+
+(defisland welt :tick 120
+  :out [(zahl Float) (name String :init "leer")]
+  (send 1.0 -> zahl))
+
+(let [z (port welt zahl :init 0.0)
+      n (port welt name)]
+  (output main (fill (rel 1.0) z)))

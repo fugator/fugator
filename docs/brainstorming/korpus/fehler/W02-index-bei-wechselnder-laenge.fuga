@@ -1,0 +1,8 @@
+;; Fehlerkorpus W02-index-bei-wechselnder-laenge
+;; ERWARTET: Warnung W-ZUSTAND-02
+;; MELDUNG:  Zustand im for-each ohne :key ueber eine Liste wechselnder Laenge. Der Zustand haengt am Index.
+(module fehler.w02)
+(use core)
+
+(let [xs (for-each [b (port kinect bodies)] (smooth b.pos 0.2))]
+  (output main (draw-points xs :size 4.0)))

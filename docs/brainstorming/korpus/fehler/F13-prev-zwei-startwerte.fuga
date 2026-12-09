@@ -1,0 +1,8 @@
+;; Fehlerkorpus F13-prev-zwei-startwerte
+;; ERWARTET: Hinweis W-HINWEIS-02
+;; MELDUNG:  Zwei (prev lvl …) mit verschiedenen Startwerten (0.0 und 1.0). Es ist dieselbe Zelle; erlaubt, aber meist ein Versehen.
+(module fehler.f13)
+(use core)
+
+(defop huelle [(gate Bool)] -> Float
+  (let [lvl (if gate (min 1.0 (+ (prev lvl 0.0) 0.01)) (max 0.0 (- (prev lvl 1.0) 0.01)))] lvl))

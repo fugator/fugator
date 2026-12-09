@@ -1,0 +1,49 @@
+;; Korpus 05: Raymarching
+;; Zweck: ein Shader ganz in Fuga, der nach WGSL uebersetzt wird.
+;; Trifft: defop in Fuga, innere Schleife mit iterate-until, fn als Argument, Pixel-Domaene.
+;; Form:   nach Gruppe 1.
+(module korpus.raymarch)
+(use core)
+
+(defop sd-sphere [(p Vec3) (r Float)] -> Float
+  (- (length p) r))
+
+(defop sd-plane [(p Vec3) (h Float)] -> Float
+  (- p.y h))
+
+(defop smin [(a Float) (b Float) (k Float)] -> Float
+  (let [h (clamp (+ 0.5 (/ (* 0.5 (- b a)) k)) 0.0 1.0)]
+    (- (mix b a h) (* k h (- 1.0 h)))))
+
+(defop scene [(p Vec3) (t Float)] -> Float
+  (smin (sd-sphere (- p (vec3 (sin t) 0.0 0.0)) 0.5)
+        (sd-plane p -0.6)
+        0.3))
+
+(defrecord March (dist Float) (steps Int) (hit Bool))
+
+(defop march [(ro Vec3) (rd Vec3) (t Float)] -> March
+  (iterate-until (March :dist 0.0 :steps 0 :hit false)
+    (fn [m i]
+      (let [d (scene (+ ro (* rd m.dist)) t)]
+        (March :dist (+ m.dist d) :steps (+ i 1) :hit (< d 0.001))))
+    (fn [m] (or m.hit (> m.dist 20.0)))
+    :max 96))
+
+(defop normal-at [(p Vec3) (t Float)] -> Vec3
+  (normalize (gradient (fn [q] (scene q t)) p 0.001)))
+
+(Control cam-angle :default 0.0 :range [0 6.283])
+
+(let [t   (seconds now)
+      cam (orbit-camera :angle (control cam-angle) :distance 3.0 :fov 50.0)]
+  (output main
+    (generate (rel 1.0)
+      (fn [px]
+        (let [ray (camera-ray cam px.uv)
+              m   (march ray.origin ray.dir t)]
+          (if m.hit
+            (let [p (+ ray.origin (* ray.dir m.dist))
+                  n (normal-at p t)]
+              (shade-lambert n (vec3 0.5 0.8 0.3) (rgb 0.9 0.6 0.4)))
+            (sky ray.dir)))))))

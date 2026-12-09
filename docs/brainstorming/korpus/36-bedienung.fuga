@@ -1,0 +1,61 @@
+;; Korpus 36: Bedienung im Bild und Schrift
+;; Zweck: Besucher schieben Karten mit dem Finger, tippen einen Namen ein, der Text wird gesetzt.
+;; Trifft: Beruehrungen mit ID, Treffer im Bild, Geste als Automat, Texteingabe, Textsatz.
+;; Form:   nach Gruppe 1.
+(module korpus.bedienung)
+(use core input text)
+
+(Touch    tisch :device :default :output main)          ; BEFUND N36.1: Beruehrung gehoert zu einem Ausgang.
+(Keyboard tasten :device :default)                      ;               Koordinaten muessen durch Warp zurueck.
+(Font     schrift :file "assets/Inter.ttf")
+
+(defrecord Karte (id Int) (pos Vec2) (size Vec2) (titel String) (halter (Option Int)))
+(defenum Tipp (Zeichen (c String)) (Loeschen) (Fertig))
+
+(defisland tisch-welt :tick 120
+  :in  [(finger (List TouchPoint) :from tisch)          ; Wert: alle Finger, die gerade aufliegen
+        (unten  (Events TouchPoint) :from tisch :on :down)
+        (tipp   (Events Tipp) :from tasten)]
+  :out [(karten (List Karte)) (name String)]
+
+  (let [;; (1) Finger greift Karte: Treffer gegen CPU-Geometrie
+        ;; BEFUND N36.2: Treffer gegen etwas, das nur auf der GPU existiert (Partikel, Shader), geht
+        ;;               nur ueber ein ID-Bild mit Readback, also spaet. Fuer Bedienung zu langsam?
+        gegriffen (fold (prev karten (start-karten)) unten
+                    (fn [ks t]
+                      (match (find-last ks (fn [k] (and (inside t.pos k.pos k.size) (is-none k.halter))))
+                        ((Some k) (update-where ks (fn [x] (= x.id k.id)) (fn [x] (with x :halter (Some t.id)))))
+                        ((None)   ks))))
+        ;; (2) Karte folgt ihrem Finger, losgelassen wenn der Finger fehlt
+        ;; BEFUND N36.3: hier wird eine Liste (Karten) gegen eine zweite (Finger) ueber eine ID
+        ;;               verbunden. Das ist ein Join. find pro Karte ist n*m.
+        karten (for-each [k gegriffen]
+                 (match k.halter
+                   ((Some fid) (match (find finger (fn [f] (= f.id fid)))
+                                 ((Some f) (with k :pos (+ k.pos f.delta)))
+                                 ((None)   (with k :halter (None)))))
+                   ((None) k)))
+        ;; (3) Texteingabe
+        ;; BEFUND N36.4: Strings wachsen Zeichen fuer Zeichen. Umlaute, Emoji, Eingabemethoden
+        ;;               (IME): "ein Zeichen" ist kein Byte und kein Codepunkt.
+        name   (fold (prev name "") tipp
+                 (fn [s t]
+                   (match t
+                     ((Zeichen c) (if (< (graphemes s) 24) (str s c) s))
+                     ((Loeschen)  (drop-last-grapheme s))
+                     ((Fertig)    s))))]
+    (send karten -> karten)
+    (send name -> name)))
+
+(let [karten (port tisch-welt karten)
+      name   (port tisch-welt name)
+      ;; BEFUND N36.5: Textsatz ist teuer und haengt nur am String und an der Breite. Ergebnis ist
+      ;;               ein Wert wechselnder Groesse (Glyphen mit Lage), wie Curve bei den Strichen.
+      ;;               Er darf nur bei Aenderung neu gerechnet werden (N25.1, N31.9).
+      gruss  (layout (format "Willkommen, {}" name) :font schrift :size 0.06 :width 0.8 :align :center)]
+  (output main
+    (|> (draw-cards karten
+          :title (fn [k] (layout k.titel :font schrift :size 0.03 :width k.size.x)))   ; BEFUND N36.6: layout im
+        (over (draw-text gruss :at (vec2 0.5 0.1))))))                                 ;   Slot: CPU-Delegate, nicht GPU.
+;; BEFUND N36.7: Zwei-Finger-Gesten (Drehen, Zoomen) sind ein Automat pro Karte ueber zwei Finger.
+;;               Dafuer waere eine Bibliothek noetig; von Hand wie oben wird es schnell falsch.

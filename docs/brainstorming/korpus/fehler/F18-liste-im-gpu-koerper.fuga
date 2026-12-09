@@ -1,0 +1,15 @@
+;; Fehlerkorpus F18-liste-im-gpu-koerper
+;; ERWARTET: Fehler E-GPU-04
+;; MELDUNG:  Eine Folge (Seq) soll in einem Record-Feld gespeichert werden. Im Koerper auf der GPU kann nichts angelegt werden. Nimm fold oder ein Aggregat.
+(module fehler.f18)
+(use core)
+
+(defrecord Boid  (pos Vec2) (vel Vec2))
+(defrecord Boid2 (pos Vec2) (freunde (List Vec2)))
+
+(let [old  (prev bs (pool Boid :capacity 1000 :domain :gpu))
+      grid (spatial-grid old (fn [b] b.pos) :cell 0.1)
+      bs   (for-each [b old]
+             (let [nb (neighbours grid b.pos 0.1 :max 16)]
+               (Boid2 :pos b.pos :freunde (for-each [o nb] o.pos))))]
+  (output main (draw-points bs :size 2.0)))

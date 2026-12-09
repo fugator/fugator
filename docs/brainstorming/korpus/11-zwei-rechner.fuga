@@ -1,0 +1,27 @@
+;; Korpus 11: dieselbe Show auf zwei Rechnern
+;; Zweck: pruefen, ob sich nur die Venue aendert, wenn aus einem Rechner drei werden.
+;; Trifft: Machine, Platzierung, Replikation, SyncGroup, Zustand auf der GPU ueber Rechner.
+(module korpus.cluster)
+(use core stage show)
+(use korpus.partikel)
+
+(Venue Saal
+  (Machine regie  :kind :server  :address "10.0.0.1")
+  (Machine links  :kind :viewer  :address "10.0.0.11")
+  (Machine rechts :kind :viewer  :address "10.0.0.12")
+  (Output l :on links  :display 1)
+  (Output r :on rechts :display 1)
+  (Surface wand :outputs [l r] :blend (EdgeBlend :overlap 0.15 :gamma 2.2))
+  (SyncGroup wand-sync :outputs [l r] :delay 2/60))
+
+;; Logik: einmal, bitgleich, auf dem Server
+(defisland show :tick 60 :replicate :exact :placement :server
+  :out [(szene Int)]
+  (send (control szene-nr) -> szene))
+
+;; Bild: auf jedem Viewer, Zustand auf der GPU, deshalb nur :visual
+(defisland bild :tick :display :replicate :visual :placement :each-viewer
+  :reanchor {:every 10.0 :from :server}
+  (output wand (partikel-szene)))
+
+(Control szene-nr :default 0 :range [0 3])

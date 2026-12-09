@@ -1,0 +1,13 @@
+;; Fehlerkorpus F46-interpolated-im-delegate
+;; ERWARTET: Fehler E-REIN-01
+;; MELDUNG:  (port welt pos :read :interpolated) in einem Delegate (fn). Lesen mit Zustand zaehlt als Zustand. Lies vor dem Aufruf.
+(module fehler.f46)
+(use core)
+
+(defisland welt :tick 30
+  :out [(pos Float :init 0.0)]
+  (send 0.5 -> pos))
+
+(let [xs (list 1.0 2.0 3.0)
+      ys (filter xs (fn [x] (> x (port welt pos :read :interpolated))))]
+  (output main (fill (rel 1.0) (count ys))))

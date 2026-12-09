@@ -1,0 +1,47 @@
+;; Korpus 22: Eigene Zahlentypen (Geometrische Algebra, 3D-PGA)
+;; Zweck: Motoren als eigener Typ, auf CPU und GPU, mit * als geometrischem Produkt.
+;; Trifft: Interfaces mit mehreren Typen, Operatoren ueberladen, Record als Element einer GPU-Sammlung,
+;;         Record im Shader, viel erzeugter Code.
+;; Form:   nach Gruppe 1 und Vorschlag Gruppe 2.
+(module korpus.pga)
+(use core)
+
+(defrecord Motor (s Float) (e23 Float) (e31 Float) (e12 Float)
+                 (e01 Float) (e02 Float) (e03 Float) (e0123 Float))
+(defrecord Bivector (e23 Float) (e31 Float) (e12 Float) (e01 Float) (e02 Float) (e03 Float))
+(defrecord Point (e032 Float) (e013 Float) (e021 Float) (e123 Float))
+
+;; BEFUND N22.1: * fuer eigene Typen. Ist * ein Interface (Mul)? Dann braucht es mehrere Typen
+;;               und einen Ergebnistyp, der aus den Argumenten folgt: Motor*Motor -> Motor,
+;;               Float*Bivector -> Bivector. Mit dem Vorwaerts-Typcheck geht das, weil die
+;;               Argumente bekannt sind. Aber: zwei Instanzen fuer (Motor, Motor) darf es nicht geben.
+(definterface Mul [a b -> c]
+  (* [(x a) (y b)] -> c))
+
+;; BEFUND N22.2: das Produkt zweier Motoren hat 48 Terme. Niemand schreibt das von Hand richtig.
+;;               Es gibt keine Makros in Fuga. Wege: (a) erzeugte Datei aus einem Werkzeug,
+;;               (b) nativer Operator, (c) Auswertung zur Uebersetzungszeit aus einer Tabelle.
+;;               Hier (a): pga-gen.fuga wird erzeugt und eingebunden.
+(use korpus.pga-gen)          ; instance Mul Motor Motor, Mul Float Bivector, exp, log, reverse, sandwich
+
+(instance Lerp Motor                                   ; fuer smooth: normiertes Mischen
+  (lerp [a b w] (normalize (+ (* (- 1.0 w) a) (* w b)))))
+;; BEFUND N22.3: + und * mit Float brauchen ebenfalls Instanzen. (derive Add Scale Motor) feldweise?
+
+(defrecord Body (pose Motor) (rate Bivector))
+
+(Control dreh :default 0.5 :range [0 4])
+
+(let [dt     (seconds tick-dt)
+      ;; BEFUND N22.4: Body hat 14 Floats und liegt in einer GPU-Sammlung. Das geht (feste Groesse).
+      ;;               Als Texel-Typ ginge es nicht: eine Textur aus Motoren waeren zwei RGBA-Texturen.
+      ;;               Die Regel "Record als Texel wird Record aus Texturen" traefe hier 8 Texturen.
+      bodies (|> (prev bodies (pool Body :capacity 4096 :init (fn [i] (start-body i))))
+                 (for-each [b]
+                   (with b :pose (normalize (* (exp (* (* -0.5 dt (control dreh)) b.rate)) b.pose)))))]
+  (output main
+    ;; BEFUND N22.5: sandwich im Vertex-Delegate: der eigene Typ und seine Instanzen muessen nach
+    ;;               WGSL uebersetzt werden. Der erzeugte Code muss dafuer GPU-faehig sein
+    ;;               (keine Listen, keine Rekursion). check muss das pro Operator sagen koennen.
+    (draw-instances bodies :mesh (arrow)
+      :position (fn [b v] (to-vec3 (sandwich b.pose (point v.pos)))))))

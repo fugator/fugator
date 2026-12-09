@@ -1,0 +1,87 @@
+;; Korpus 18: Klang erzeugen
+;; Zweck: MIDI-Noten -> Stimmen -> Oszillator, Huellkurve, Filter -> Audio-Ausgang.
+;; Trifft: Island im Sample-Takt, prev pro Sample, gekoppelte prev, Stimmen mit :key, Events mit Sample-Genauigkeit.
+;; Form:   nach Gruppe 1.
+(module korpus.klang)
+(use core input audio)
+
+(MidiIn   keys :device "Keystation")
+(AudioOut out  :device :default :channels 2 :rate 48000)
+
+(Control cutoff :default 1200.0 :range [50 12000])
+(Control reso   :default 0.3    :range [0 0.95])
+
+(defenum NoteEvent (On (note Int) (vel Float)) (Off (note Int)))
+(defrecord Voice (note Int) (vel Float) (gate Bool) (off-for Int))
+
+;; BEFUND N18.1: Filter und Oszillator brauchen den vorigen Ausgangswert pro Sample. generate ueber
+;;               einen Block geht nicht (Delegate rein). Loesung hier: die Island tickt mit 48000,
+;;               ausgefuehrt wird in Bloecken (:block 256). prev heisst dann "voriges Sample".
+;;               Offen: Zustellung von Nachrichten im Block, Kosten des Referenz-Interpreters.
+(defop saw [(freq Float)] -> Float
+  (let [ph (fract (+ (prev ph 0.0) (/ freq tick-rate)))]
+    (- (* 2.0 ph) 1.0)))
+
+;; BEFUND N18.2: FEHLER IN E1 REGEL 1. Steht (prev lvl 0.0) in beiden Zweigen des if, gehoert jedes
+;;               prev nach der Regel zu seinem Zweig und friert mit ihm ein. Beim Wechsel von Anstieg
+;;               auf Abfall begaenne der Abfall beim alten Wert des Abfall-Zweigs, nicht beim
+;;               aktuellen Pegel. Gemeint ist immer "lvl im vorigen Tick".
+;;               Vorschlag: prev gehoert zum Kontext, in dem der NAME definiert ist, nicht zu dem,
+;;               in dem prev steht. Dann sind beide (prev lvl …) dieselbe Zelle, und Einfrieren
+;;               entsteht weiterhin fuer alles, was im Zweig definiert ist. So ist es unten geschrieben.
+(defop adsr [(gate Bool) (attack Float) (release Float)] -> Float
+  (let [dt  (/ 1.0 tick-rate)
+        lvl (if gate
+              (min 1.0 (+ (prev lvl 0.0) (/ dt attack)))
+              (max 0.0 (- (prev lvl 0.0) (/ dt release))))]
+    lvl))
+
+;; Zustandsvariables Filter: zwei gekoppelte prev, beide mit Vorwaertsverweis
+(defop svf-lowpass [(x Float) (fc Float) (q Float)] -> Float
+  (let [g    (tan (* pi (/ fc tick-rate)))
+        k    (- 2.0 (* 2.0 q))
+        ic1  (prev ic1n 0.0)
+        ic2  (prev ic2n 0.0)
+        v1   (/ (+ ic1 (* g (- x ic2))) (+ 1.0 (* g (+ g k))))
+        v2   (+ ic2 (* g v1))
+        ic1n (- (* 2.0 v1) ic1)
+        ic2n (- (* 2.0 v2) ic2)]
+    v2))
+
+(defisland synth :tick 48000 :block 256
+  :in  [(notes (Events NoteEvent) :from keys)]
+  :out [(audio Stereo :to out)
+        (pegel Float)]
+
+  (let [release 0.4
+        ;; BEFUND N18.3: dieselbe Note zweimal: remove + append behaelt den Schluessel, die Huellkurve
+        ;;               laeuft weiter statt neu zu beginnen. Stimmen brauchen eine eigene ID aus
+        ;;               einem Zaehler. Der Zaehler muesste im fold-Wert mitlaufen (Record aus Liste und Zaehler).
+        held   (fold (prev voices (list Voice)) notes
+                 (fn [vs e]
+                   (match e
+                     ((On n v) (append (remove-where vs (fn [x] (= x.note n)))
+                                       (Voice :note n :vel v :gate true :off-for 0)))
+                     ((Off n)  (update-where vs (fn [x] (= x.note n))
+                                             (fn [x] (with x :gate false)))))))
+        ;; BEFUND N18.4: diese Liste wird 48000-mal pro Sekunde neu gebaut, und :key heisst ein
+        ;;               Hash-Zugriff pro Stimme und Sample. Der Compiler muss erkennen, dass sich
+        ;;               die Menge der Schluessel nur bei Events aendert.
+        voices (|> held
+                   (for-each [v] (if v.gate v (with v :off-for (+ v.off-for 1))))
+                   (filter (fn [v] (< v.off-for (* release tick-rate)))))
+        ;; BEFUND N18.5: (control cutoff) aendert sich im Bildtakt. Ohne smooth gibt es Knackser.
+        ;;               Soll ein Control in einer Audio-Island von selbst geglaettet ankommen?
+        fc     (smooth (control cutoff) 0.02)
+        mix    (sum (for-each [v voices :key v.note]
+                      (* v.vel
+                         (adsr v.gate 0.01 release)
+                         (svf-lowpass (saw (midi->hz v.note)) fc (control reso)))))]
+    (send (stereo mix mix) -> audio)
+    ;; BEFUND N18.6: ein langsamerer Kontext in der Island fehlt: Pegel alle 256 Samples messen
+    ;;               oder eine FFT alle 512. Vorschlag (every n koerper): Aktivierung jedes n-te Mal,
+    ;;               dazwischen haelt der Wert. Passt zur Regel Existenz und Aktivierung.
+    ;; KORREKTUR nach NB: history muss AUSSEN stehen. Im every liefe es nur jedes 256. Mal und
+    ;;            saehe nur jedes 256. Sample.
+    (let [verlauf (history mix 256)]
+      (send (every 256 (rms-of verlauf)) -> pegel))))

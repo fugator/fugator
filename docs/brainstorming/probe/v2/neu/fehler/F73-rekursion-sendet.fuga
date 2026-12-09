@@ -1,0 +1,10 @@
+;; Fehlerkorpus F73-rekursion-sendet
+;; ERWARTET: Fehler E-REKURSION-01
+;; MELDUNG:  Operator 'zaehle' ruft sich selbst auf und sendet. Rekursion ist nur fuer reine Operatoren erlaubt.
+(module fehler.f73)
+(use core)
+
+(defop zaehle [(n Int)] -> Int
+  (if (= n 0) 0 (do (send (Warn "Schritt") -> pult) (+ 1 (zaehle (- n 1))))))
+
+(output main (fill (rel 1.0) (zaehle 3)))

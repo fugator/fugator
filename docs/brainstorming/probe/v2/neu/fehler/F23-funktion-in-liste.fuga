@@ -1,0 +1,8 @@
+;; Fehlerkorpus F23-funktion-in-liste
+;; ERWARTET: Fehler E-FUNKTION-02
+;; MELDUNG:  Eine Funktion als Element einer Liste. Funktionen sind Programm, keine Daten. Nimm ein Enum und match.
+(module fehler.f23)
+(use core)
+
+(let [formen (list (fn [x] x) (fn [x] (* x x)))]
+  (output main (fill (rel 1.0) 0.5)))

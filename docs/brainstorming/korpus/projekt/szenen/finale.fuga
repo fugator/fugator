@@ -1,0 +1,11 @@
+(module abend.szenen.finale)
+(use core)
+(use abend.controls abend.welt abend.lib.pinsel abend.lib.fx)
+
+(defop finale [] -> (Texture Color)
+  ;; BEFUND P.12: now ist die Show-Zeit. Die Szene will "Zeit seit Eintritt". Das ist ein prev im
+  ;;              Zweig, das beim Eintritt neu beginnt: (since-enter), setzt :on-enter :reset voraus.
+  (let [t (since-enter)]
+    (|> (port world strokes)
+        (zeichne-striche :wobble 0.2 :hue (* 0.05 t) :dissolve (smoothstep 20.0 60.0 t))
+        (nachleuchten 0.97))))

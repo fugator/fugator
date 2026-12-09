@@ -1,0 +1,9 @@
+;; Fehlerkorpus F21-name-doppelt
+;; ERWARTET: Fehler E-NAME-02
+;; MELDUNG:  Name 'a' wird im selben let zweimal gebunden. Gib dem zweiten einen eigenen Namen.
+(module fehler.f21)
+(use core)
+
+(let [a 1.0
+      a 2.0]
+  (output main (fill (rel 1.0) a)))

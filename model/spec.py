@@ -1,0 +1,1287 @@
+#!/usr/bin/env python3
+"""spec.py: load the Fuga specification from the notes of the vault and check it.
+
+The vault (docs/) is the source. A note is a Markdown file with properties in its
+front matter. The property `type` says what kind of note it is:
+
+    chapter     a map: prose, scaffolding code and, in reading order, embeds (![[LET-02]])
+                of the notes that belong to it; `needs` links the chapters whose names it uses
+    rule        one rule in one file: the wording as a quote, then examples and code;
+                `status` is proposed (the wording stands in decided text, the note waits for Johannes),
+                decided, interpretation (no decided text says it) or dropped
+    question    something the text does not answer; the model stops there
+    guarantee   a statement about all programs or runs, with `assumptions` and `grade`
+    assumption  a statement about the world outside the rules
+    decision    a decision record; `status` is draft, proposed, decided, rejected or superseded;
+                while it is draft or proposed it may carry changed code and its examples (--with);
+                once decided it carries a `seal` over its text
+    term, page  further notes; only their properties and links are checked
+
+Fenced blocks in chapters and in the notes a chapter embeds:
+
+    ```python   model code; a chapter and the notes it embeds form one module, each
+                file compiled under its own name and with its own line numbers
+    ```pycon    a Python session, run as a doctest
+    ```fuga     a Fuga program; the info string says what is expected:
+                clean (no finding), finding=CODE[@LINE][,CODE…], value=V[,V] (one per tick),
+                open=ID (the model must answer "not determined" with this question),
+                ticks=N (how long to run when value does not say it)
+    ```small    patterns of small programs the chapter hands to the drivers, one per line;
+                {} stands for an expression
+
+A box `> [!missing] word` in a chapter names a part of the language the model does not
+contain yet; what follows it, up to the next box, embed or heading, belongs to it.
+
+    python model/spec.py check    [--vault DIR] [--with NOTE ...] [--sources DIR] [--no-drivers] [-v]
+    python model/spec.py queue    [--vault DIR]         what waits for a decision
+    python model/spec.py register [--vault DIR]         every rule, question, guarantee and assumption
+    python model/spec.py sources  [--vault DIR] [--sources DIR]
+    python model/spec.py seal     [--vault DIR] NOTE    the seal over the text of a decision
+    python model/spec.py vendor   [--vault DIR]         record the sums of the skills taken from others
+    python model/spec.py run      [--vault DIR] [--ticks N] [--with NOTE ...] PROGRAM
+                                  what checker and model say to one program; PROGRAM is a file,
+                                  `-` for standard input, or the program text itself
+    python model/spec.py gaps     [--vault DIR] [--sources DIR]   what the specification still lacks
+    python model/spec.py risk     --base REF [--vault DIR] [--no-verdicts]
+                                  the class of a change (A, B or C) against a git ref or a folder:
+                                  what it touches that is decided, and which verdicts it changes
+
+Run from the repository root. Standard library only; Python 3.10 or newer.
+Nothing is written to disk.
+"""
+import sys
+
+sys.dont_write_bytecode = True
+
+import ast            # noqa: E402
+import dis            # noqa: E402
+import doctest        # noqa: E402
+import hashlib        # noqa: E402
+import io             # noqa: E402
+import json           # noqa: E402
+import re             # noqa: E402
+import runpy          # noqa: E402
+import subprocess     # noqa: E402
+import tarfile        # noqa: E402
+import tempfile       # noqa: E402
+import types          # noqa: E402
+from dataclasses import dataclass, field    # noqa: E402
+from pathlib import Path                    # noqa: E402
+
+LEFT_OUT = ('brainstorming', 'research', '_templates', '.obsidian', '.trash')
+KINDS = {'rule': 'rules', 'interpretation': 'interpretations', 'guarantee': 'guarantees', 'assumption': 'assumptions',
+         'open': 'open questions', 'missing': 'missing parts'}
+BOX = re.compile(r'^> \[!missing\]\s+(\S+)\s*(.*)$')
+FENCE = re.compile(r'^```(\w*)[ \t]*(.*)$')
+EMBED = re.compile(r'^!\[\[([^\]|#]+)(#[^\]|]*)?\]\]\s*$')
+LINK = re.compile(r'\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]')
+SHAPES = {'rule': r'[A-Z]+-\d\d', 'question': r'NR-\d\d', 'guarantee': r'ZS-\d\d', 'assumption': r'AN-\d\d', 'decision': r'ADR-\d{4}'}
+STATUS = {'rule': ('proposed', 'decided', 'interpretation', 'dropped'), 'question': ('open', 'answered'),
+          'guarantee': ('proposed', 'decided'), 'assumption': ('proposed', 'decided'),
+          'decision': ('draft', 'proposed', 'decided', 'rejected', 'superseded'), 'chapter': ('draft', 'accepted')}
+NEEDED = {'chapter': ('title', 'status', 'needs'), 'rule': ('id', 'title', 'status'), 'question': ('id', 'title', 'status'),
+          'guarantee': ('id', 'title', 'status', 'assumptions', 'grade'), 'assumption': ('id', 'title', 'status'),
+          'decision': ('id', 'title', 'status', 'date', 'area'), 'term': ('in_code',), 'page': ('title',)}
+HOMED = ('rule', 'question', 'guarantee', 'assumption')       # embedded by one chapter, and lying in its folder
+WAITING = ('proposed', 'interpretation', 'open')              # a status that waits for a decision
+SEALED = ('decided', 'rejected', 'superseded')                # a decision whose text no longer changes
+ALLOWED_IMPORTS = {'dataclasses', 'typing', 'math', 'struct', 'itertools', 'functools'}
+REFERENCES = {'open_question': ('open', 0), 'not_modelled': ('missing', 0), 'leave_open': (None, 1),
+              'rule': ('rule', 0), 'guarantee': ('guarantee', 0)}
+ATTRIBUTES = {'clean', 'finding', 'value', 'open', 'ticks'}
+COMMANDS = ('check', 'queue', 'register', 'sources', 'seal', 'run', 'gaps', 'risk', 'verdicts', 'vendor')
+
+# ---- what a change may touch: the classes of `risk` ---------------------------------------------------------
+TRACKED = ('docs', 'model', '.claude', '.github', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'THIRD-PARTY.md', '.gitattributes', '.gitignore')
+HISTORY = ('docs/brainstorming/', 'docs/research/')            # never removed
+JUDGE = ('model/', '.claude/', '.github/', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'THIRD-PARTY.md', '.gitattributes', '.gitignore',
+         'docs/conventions.md', 'docs/index.md', 'docs/_views/', 'docs/_templates/')    # class B
+OWNED = ('docs/product/', 'docs/glossary/')                    # class C: what the product is for, and its words
+FINAL = ('decided', 'rejected', 'superseded', 'answered', 'accepted', 'dropped')    # a status only Johannes gives
+ORDER = ('A', 'B', 'C', 'STOP')
+
+
+@dataclass
+class Block:
+    lang: str
+    attrs: str
+    line: int             # line of the first content line (1-based)
+    text: str
+    note: object
+    owner: object = None  # the Entry this block belongs to, or None (scaffolding)
+
+    def want(self):
+        return dict(a.partition('=')[::2] for a in self.attrs.split())
+
+
+@dataclass
+class Entry:
+    kind: str             # rule | interpretation | guarantee | assumption | open | missing
+    ident: str
+    title: str
+    line: int
+    note: object
+    wording: str = ''
+    blocks: list = field(default_factory=list)
+
+    def get(self, key):
+        return self.note.meta.get(key) if self.kind != 'missing' else None
+
+
+@dataclass
+class Note:
+    path: Path
+    name: str
+    meta: dict
+    lines: list
+    start: int = 0                                 # index of the line that closes the front matter
+    blocks: list = field(default_factory=list)
+    boxes: list = field(default_factory=list)      # the [!missing] boxes in this note
+    embeds: list = field(default_factory=list)     # (line, name of the embedded note)
+    links: list = field(default_factory=list)      # (line, name of the linked note or file)
+    wording: str = ''
+    entry: object = None                           # for rule, question, guarantee, assumption
+    home: object = None                            # the chapter that embeds this note
+    module: object = None                          # for chapters and decisions loaded with --with
+
+    @property
+    def type(self):
+        return self.meta.get('type', '')
+
+    @property
+    def status(self):
+        return self.meta.get('status', '')
+
+
+# ---- reading a note ---------------------------------------------------------------------
+
+def unquote(value):
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
+        value = value[1:-1]
+        return value.replace('\\"', '"').replace('\\\\', '\\') if '\\' in value else value
+    return value
+
+
+def parse_meta(lines):
+    """Front matter as Obsidian writes it: 'key: value', inline lists [a, b] and lists of '- item' lines."""
+    meta, end, key = {}, 0, None
+    if not lines or lines[0].strip() != '---':
+        return meta, 0
+    for end in range(1, len(lines)):
+        line = lines[end]
+        if line.strip() == '---':
+            break
+        item = re.match(r'^\s+-\s+(.*)$', line)
+        if item and key is not None:
+            if not isinstance(meta[key], list):
+                meta[key] = []
+            meta[key].append(unquote(item.group(1)))
+            continue
+        pair = re.match(r'^([A-Za-z_][\w-]*):\s*(.*)$', line)
+        if pair:
+            key, value = pair.group(1), pair.group(2).strip()
+            if value.startswith('[') and value.endswith(']') and not value.startswith('[['):
+                meta[key] = [unquote(v) for v in value[1:-1].split(',') if v.strip()]
+            else:
+                meta[key] = unquote(value)
+    return meta, end
+
+
+def kind_of(note):
+    if note.type == 'rule':
+        return 'interpretation' if note.status == 'interpretation' else 'rule'
+    return {'question': 'open', 'guarantee': 'guarantee', 'assumption': 'assumption'}.get(note.type)
+
+
+def parse_note(path, text=None):
+    lines = (path.read_text(encoding='utf-8') if text is None else text).split('\n')
+    meta, start = parse_meta(lines)
+    note = Note(path, path.stem, meta, lines, start)
+    if kind_of(note):
+        note.entry = Entry(kind_of(note), meta.get('id', note.name), meta.get('title', ''), 1, note)
+    for n in range(1, start):                            # links in the properties
+        note.links += [(n + 1, m.group(1).strip()) for m in LINK.finditer(lines[n])]
+    owner, quote, i = note.entry, [], start + 1 if start else 0
+    while i < len(lines):
+        line = lines[i]
+        m = FENCE.match(line)
+        if m:
+            j = i + 1
+            while j < len(lines) and lines[j].strip() != '```':
+                j += 1
+            block = Block(m.group(1), m.group(2).strip(), i + 2, '\n'.join(lines[i + 1:j]), note, owner)
+            note.blocks.append(block)
+            if owner is not None:
+                owner.blocks.append(block)
+            i = j + 1
+            continue
+        embed = EMBED.match(line)
+        if embed:
+            target = embed.group(1).strip()
+            if '.' not in target:                        # a note; ![[x.base]] and pictures are only links
+                note.embeds.append((i + 1, target))
+            owner = note.entry
+        note.links += [(i + 1, m.group(1).strip()) for m in LINK.finditer(re.sub(r'`[^`]*`', '', line))]    # not inside `code`
+        if line.startswith('#'):
+            owner = note.entry
+        box = BOX.match(line)
+        if box:
+            owner = Entry('missing', box.group(1), box.group(2).strip(), i + 1, note)
+            note.boxes.append(owner)
+            i += 1
+            while i < len(lines) and lines[i].startswith('>'):
+                owner.wording = (owner.wording + ' ' + lines[i][1:].strip()).strip()
+                i += 1
+            continue
+        if line.startswith('>') and not note.wording and not line.startswith('> [!'):
+            while i < len(lines) and lines[i].startswith('>'):
+                quote.append(lines[i][1:].strip())
+                i += 1
+            note.wording = ' '.join(q for q in quote if q)
+            continue
+        i += 1
+    if note.entry is not None:
+        note.entry.wording = note.wording
+    return note
+
+
+def python_tree(note):
+    """The python blocks of a note as one syntax tree, with the line numbers of the note."""
+    out = [''] * len(note.lines)
+    for b in note.blocks:
+        if b.lang == 'python':
+            for k, text in enumerate(b.text.split('\n')):
+                out[b.line - 1 + k] = text
+    return ast.parse('\n'.join(out), str(note.path))
+
+
+def links_of(value):
+    """The names of the notes a property links to."""
+    values = value if isinstance(value, list) else [value] if value else []
+    return [m.group(1).strip() for v in values for m in LINK.finditer(str(v))]
+
+
+def seal_of(note):
+    """A short hash over the text below the properties; spaces at line ends and the kind of line end do not count."""
+    body = '\n'.join(line.rstrip() for line in note.lines[note.start + 1:]).strip('\n')
+    return 'sha256-' + hashlib.sha256(body.encode('utf-8')).hexdigest()[:16]
+
+
+# ---- the specification as a whole -------------------------------------------------------
+
+class Spec:
+    def __init__(self, vault, overlays=()):
+        self.vault = Path(vault)
+        self.problems = []           # (path, line, text)
+        self.notes = {}
+        for path in sorted(self.vault.rglob('*.md')):
+            if any(part in LEFT_OUT for part in path.relative_to(self.vault).parts):
+                continue
+            note = parse_note(path)
+            if note.name in self.notes:
+                self.problems.append((path, 1, f'the name {note.name} exists already: {self.notes[note.name].path}'))
+                continue
+            self.notes[note.name] = note
+        self.files = {p.name for p in self.vault.rglob('*') if p.is_file()}
+        self.chapters = sorted((n for n in self.notes.values() if n.type == 'chapter'), key=lambda n: n.name)
+        self.overlays = []
+        for name in overlays:
+            note = self.notes.get(Path(name).stem)
+            if note is None:
+                self.problems.append((self.vault, 0, f'--with: there is no note {name}'))
+            else:
+                self.overlays.append(note)
+        self.executable = {}         # path -> lines that hold code
+        self.executed = {}           # path -> lines that ran
+        self.ns = {}                 # all public names of all chapters
+        self.references = []         # (note, line, function, ident)
+        self.loaded = []             # notes whose code and examples take part, in order
+        self.cases = {}              # guarantee id -> [cases seen, cases that failed]
+
+    # ---- loading ----
+    def needed(self, ch, seen=None):
+        seen = [] if seen is None else seen
+        for n in links_of(ch.meta.get('needs')):
+            dep = self.notes.get(n)
+            if dep is None or dep.type != 'chapter':
+                self.problems.append((ch.path, 1, f"needs: there is no chapter '{n}'"))
+            elif dep not in seen:
+                self.needed(dep, seen)
+                seen.append(dep)
+        return seen
+
+    def units(self, ch):
+        """The pieces of code of a chapter in the order they run: (note, first line, last line)."""
+        out, start = [], 1
+        for line, target in ch.embeds:
+            note = self.notes.get(target)
+            if note is None:
+                self.problems.append((ch.path, line, f'embeds {target}; there is no such note'))
+                continue
+            if note.embeds:
+                self.problems.append((note.path, note.embeds[0][0], 'an embedded note does not embed notes itself'))
+            if note.home is not None and note.home is not ch:
+                self.problems.append((ch.path, line, f'{target} is already embedded in {note.home.name}'))
+                continue
+            if note.home is ch and note in self.loaded:
+                self.problems.append((ch.path, line, f'{target} is embedded twice in this chapter'))
+                continue
+            note.home = ch
+            self.loaded.append(note)
+            out += [(ch, start, line - 1), (note, 1, len(note.lines))]
+            start = line + 1
+        return out + [(ch, start, len(ch.lines))]
+
+    def run_units(self, mod, units):
+        trees = {}
+        for note, first, last in units:
+            try:
+                tree = trees.get(note.name) or trees.setdefault(note.name, python_tree(note))
+                body = [s for s in tree.body if first <= s.lineno <= last]
+                if not body:
+                    continue
+                code = compile(ast.Module(body, []), str(note.path), 'exec')
+                self.executable.setdefault(str(note.path), set()).update(code_lines(code))
+                exec(code, mod.__dict__)
+            except Exception as e:                       # noqa: BLE001 (any failure is a finding)
+                line = getattr(e, 'lineno', None) or tb_line(e, note.path)
+                self.problems.append((note.path, line, f'does not load: {type(e).__name__}: {e}'))
+
+    def load(self):
+        for ch in self.chapters:
+            deps = self.needed(ch)
+            for dep in deps:
+                if self.chapters.index(dep) >= self.chapters.index(ch):
+                    self.problems.append((ch.path, 1, f"needs: '{dep.name}' does not come before this chapter"))
+            mod = self.module_for(ch)
+            for dep in deps:
+                if dep.module is not None:
+                    mod.__dict__.update({k: v for k, v in dep.module.__dict__.items() if not k.startswith('_')})
+            self.loaded.append(ch)
+            self.run_units(mod, self.units(ch))
+            self.ns.update({k: v for k, v in mod.__dict__.items() if not k.startswith('_')})
+        for note in self.overlays:                       # a proposal sees everything and comes last
+            mod = self.module_for(note)
+            mod.__dict__.update(self.ns)
+            self.loaded.append(note)
+            self.run_units(mod, [(note, 1, len(note.lines))])
+            self.ns.update({k: v for k, v in mod.__dict__.items() if not k.startswith('_')})
+        for note in self.loaded:
+            for b in note.blocks:
+                if b.lang == 'python':
+                    self.lint_block(note, b)
+        return self
+
+    def module_for(self, note):
+        mod = types.ModuleType('fuga_spec_' + re.sub(r'\W', '_', note.name))
+        mod.__file__ = str(note.path)
+        sys.modules[mod.__name__] = mod                  # dataclasses look their module up here
+        note.module = mod
+        return mod
+
+    def lint_block(self, note, b):
+        try:
+            tree = ast.parse(b.text)
+        except SyntaxError as e:
+            self.problems.append((note.path, b.line + (e.lineno or 1) - 1, f'the block is not valid Python on its own: {e.msg}'))
+            return
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or '']
+                for n in names:
+                    if n.split('.')[0] not in ALLOWED_IMPORTS:
+                        self.problems.append((note.path, b.line + node.lineno - 1, f"import '{n}' is not allowed in the model"))
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in REFERENCES:
+                pos = REFERENCES[node.func.id][1]
+                if len(node.args) > pos and isinstance(node.args[pos], ast.Constant):
+                    self.references.append((note, b.line + node.lineno - 1, node.func.id, node.args[pos].value))
+
+    # ---- examples ----
+    def run_examples(self):
+        results = []                                     # (note, block, verdict, detail)
+        for note in self.loaded:
+            for b in note.blocks:
+                if b.lang == 'pycon':
+                    results.append((note, b) + self.run_doctest(note, b))
+                elif b.lang == 'fuga':
+                    results.append((note, b) + self.run_fuga(b))
+        return results
+
+    def run_doctest(self, note, b):
+        mod = (note.home or note).module
+        test = doctest.DocTestParser().get_doctest(b.text, dict(mod.__dict__), note.name, str(note.path), b.line - 1)
+        out = io.StringIO()
+        runner = doctest.DocTestRunner(checker=Checker(), verbose=False, optionflags=doctest.ELLIPSIS | doctest.NORMALIZE_WHITESPACE)
+        runner.run(test, out=out.write, clear_globs=False)
+        return ('FAIL', out.getvalue().strip()) if runner.failures else ('ok', '')
+
+    def run_fuga(self, b):
+        want = b.want()
+        if not want:
+            return 'no expectation', ''
+        if set(want) - ATTRIBUTES:
+            return 'FAIL', f'unknown attribute {sorted(set(want) - ATTRIBUTES)}'
+        if 'check_text' not in self.ns or 'run_text' not in self.ns:
+            return 'FAIL', 'no chapter defines check_text and run_text'
+        try:
+            findings, open_ = self.ns['check_text'](b.text)
+        except Exception as e:                           # noqa: BLE001
+            return 'CRASH', f'check_text: {type(e).__name__}: {e} ({tb_where(e)})'
+        codes = sorted(f.code for f in findings)
+        wrong = []
+        if 'clean' in want and codes:
+            wrong.append(f'expected no finding, got {codes}')
+        if 'finding' in want:
+            expected = sorted(want['finding'].split(','))
+            got = sorted(f'{f.code}@{f.line}' if any(x.startswith(f.code + '@') for x in expected) else f.code for f in findings)
+            if got != expected:
+                wrong.append(f"expected {','.join(expected)}, got {','.join(got) or 'no finding'}")
+        questions = [q.split(':')[0] for q in open_]
+        values = None
+        if not wrong and ('value' in want or 'open' in want):
+            expected = want['value'].split(',') if 'value' in want else []
+            ticks = int(want.get('ticks', len(expected) or 1))
+            try:
+                values = [self.ns['show_value'](v) for v in self.ns['run_text'](b.text, ticks)]
+            except self.ns['Unspecified'] as e:
+                questions.append(e.question)
+            except Exception as e:                       # noqa: BLE001
+                return 'CRASH', f'run_text: {type(e).__name__}: {e} ({tb_where(e)})'
+            if 'open' not in want and values is not None and values != expected:
+                wrong.append(f"expected the values {','.join(expected)}, got {','.join(values)}")
+        if 'open' in want:
+            if want['open'] not in questions:
+                wrong.append(f"expected not determined because of {want['open']}, got {questions or 'a verdict'}")
+        elif questions:
+            wrong.append(f'not determined: {open_ or questions}')
+        return ('FAIL', '; '.join(wrong)) if wrong else ('ok', '')
+
+    # ---- the notes of the vault ----
+    def entries(self):
+        for note in self.notes.values():
+            if note.entry is not None:
+                yield note.entry
+            yield from note.boxes
+
+    def check_vault(self):
+        """Properties, names and links of every note; what a note of its type must have."""
+        embedded = {}
+        for ch in self.chapters:
+            for line, target in ch.embeds:
+                embedded.setdefault(target, []).append(ch)
+        for note in self.notes.values():
+            kind, where = note.type, note.path
+            if not kind:
+                self.problems.append((where, 1, 'has no property type'))
+                continue
+            if kind not in NEEDED:
+                self.problems.append((where, 1, f'there is no type {kind}'))
+                continue
+            for key in NEEDED[kind]:
+                if key not in note.meta:
+                    self.problems.append((where, 1, f'has no property {key}'))
+            if kind in SHAPES:
+                if note.meta.get('id') != note.name:
+                    self.problems.append((where, 1, f"id {note.meta.get('id')} is not the file name"))
+                if not re.fullmatch(SHAPES[kind], note.name):
+                    self.problems.append((where, 1, f'the name does not have the form {SHAPES[kind]}'))
+            if kind in STATUS and note.status not in STATUS[kind]:
+                self.problems.append((where, 1, f"a {kind} has no status {note.status}; possible: {', '.join(STATUS[kind])}"))
+            for line, target in note.links:
+                if target not in self.notes and target not in self.files:
+                    self.problems.append((where, line, f'the link [[{target}]] has no target'))
+            if kind in HOMED and note.status != 'dropped':
+                homes = embedded.get(note.name, [])
+                if len(homes) != 1:
+                    self.problems.append((where, 1, f'is embedded in {len(homes)} chapters instead of one'))
+                elif note.path.parent != homes[0].path.parent / homes[0].name:
+                    self.problems.append((where, 1, f'does not lie in the folder of its chapter {homes[0].name}'))
+            if kind == 'decision':
+                self.check_decision(note)
+        for note in self.notes.values():
+            for target in links_of(note.meta.get('decisions')):
+                other = self.notes.get(target)
+                if other is not None and other.status in ('superseded', 'rejected') and note.status != 'dropped':
+                    self.problems.append((note.path, 1, f'still names {target} under decisions, which is {other.status}'))
+        self.check_conventions()
+        return {t for n in self.overlays for t in links_of(n.meta.get('changes'))}
+
+    def check_decision(self, note):
+        where = note.path
+        for target in links_of(note.meta.get('superseded_by')):
+            other = self.notes.get(target)
+            if other is not None and note.name not in links_of(other.meta.get('supersedes')):
+                self.problems.append((where, 1, f'superseded_by {target}, but {target} does not name this decision under supersedes'))
+        if note.status == 'superseded' and not note.meta.get('superseded_by'):
+            self.problems.append((where, 1, 'superseded, but superseded_by is missing'))
+        if any(b.lang == 'python' for b in note.blocks) and note.status not in ('draft', 'proposed'):
+            self.problems.append((where, 1, 'code stands only in a decision that is draft or proposed; after that it moves into the rules'))
+        seal = note.meta.get('seal')
+        if note.status in SEALED and not seal:
+            self.problems.append((where, 1, f'is {note.status} but not sealed; `python model/spec.py seal {note.name}` prints the seal'))
+        elif note.status in SEALED and seal != seal_of(note):
+            self.problems.append((where, 1, f'its text was changed after it was sealed (the seal says {seal}, the text gives {seal_of(note)})'))
+        elif note.status not in SEALED and seal:
+            self.problems.append((where, 1, f'carries a seal but is {note.status}'))
+
+    def check_conventions(self):
+        """The page that describes the vault names every type, status and required property the tool knows."""
+        page = self.notes.get('conventions')
+        if page is None:
+            return
+        text = '\n'.join(page.lines)
+        words = set(NEEDED) | {s for group in STATUS.values() for s in group} | {k for group in NEEDED.values() for k in group}
+        for word in sorted(words):
+            if f'`{word}`' not in text:
+                self.problems.append((page.path, 1, f'does not name `{word}`, which the tool knows'))
+
+    def waiting(self):
+        """What waits for a decision: (status, type, name, title)."""
+        return sorted((n.status, n.type, n.name, n.meta.get('title', '')) for n in self.notes.values() if n.status in WAITING)
+
+    def register(self):
+        """Rows (entry, notes); notes say what a rule, question, guarantee or assumption still lacks."""
+        rows = []
+        known = {(e.kind, e.ident) for e in self.entries()}
+        referenced = {(REFERENCES[fn][0], ident) for _, _, fn, ident in self.references}
+        seen = {}
+        for e in self.entries():
+            notes = []
+            if e.kind == 'missing':
+                if e.ident in seen:
+                    notes.append(f'the name stands already in {seen[e.ident]}')
+                seen[e.ident] = f'{e.note.path.name}:{e.line}'
+            if e.kind in ('open', 'missing'):
+                if not e.wording and not (e.kind == 'open' and len(e.note.lines) > 8):
+                    notes.append('no text')
+                rows.append((e, notes))
+                continue
+            if e.note.status == 'dropped':
+                continue
+            if not e.wording:
+                notes.append('no wording')
+            if not e.get('source') and not e.get('decisions'):
+                notes.append('neither source nor decisions')
+            if e.kind == 'assumption':
+                rows.append((e, notes))
+                continue
+            has_code = any(b.lang == 'python' for b in e.blocks)
+            if not has_code and not e.get('implementation'):
+                notes.append('neither code nor implementation')
+            if not [b for b in e.blocks if b.lang == 'pycon' or (b.lang == 'fuga' and b.attrs)]:
+                notes.append('no example')
+            if e.get('diagnostic'):
+                code = e.get('diagnostic').split()[0]
+                wants = [b.want() for b in e.blocks if b.lang == 'fuga']
+                if not any(code in [x.split('@')[0] for x in w.get('finding', '').split(',')] for w in wants):
+                    notes.append(f'no example that triggers {code}')
+                if not any('clean' in w for w in wants):
+                    notes.append('no example that stays clean')
+                if ('rule', e.ident) not in referenced and not e.get('implementation'):
+                    notes.append('no function with @rule for it')
+            if e.kind == 'guarantee' and ('guarantee', e.ident) not in referenced:
+                notes.append('no function with @guarantee for it')
+            rows.append((e, notes))
+        for note, line, fn, ident in self.references:
+            kind = REFERENCES[fn][0]
+            kinds = {'rule': ('rule', 'interpretation'), None: ('open', 'missing')}.get(kind, (kind,))
+            if not any((k, ident) in known for k in kinds):
+                self.problems.append((note.path, line, f"{fn}('{ident}') without a note or box {ident}"))
+        for note in self.loaded:
+            for b in note.blocks:
+                ident = b.want().get('open') if b.lang == 'fuga' else None
+                if ident and ('open', ident) not in known and ('missing', ident) not in known:
+                    self.problems.append((note.path, b.line, f'open={ident} without a note or box'))
+        return rows
+
+    def wording(self, folder):
+        """Decided sentences whose wording does not stand word for word in their source: (rows, number checked).
+
+        A source "kern 4.1 Nr. 5" is looked up in that numbered sentence of kern.md; otherwise the
+        decisions the note links to; otherwise all Markdown files under the folder."""
+        files = sorted(Path(folder).rglob('*.md')) if Path(folder).is_dir() else []
+        if not files:
+            return None, 0
+        flat = ' '.join(' '.join(f.read_text(encoding='utf-8').split()) for f in files)
+        items = kern_items(Path(folder) / 'kern.md')
+        rows, checked = [], 0
+        for e in self.entries():
+            if e.kind in ('open', 'missing') or e.note.status not in ('decided', 'proposed'):
+                continue
+            checked += 1
+            source = e.get('source') or ''
+            cited = [(sec, int(nr)) for sec, nr in re.findall(r'kern (\d+(?:\.\d+)?) Nr\. (\d+)', source)]
+            decisions = [self.notes[t] for t in links_of(e.get('decisions')) if t in self.notes]
+            if cited:
+                where = ' '.join(items.get(key, '') for key in cited)
+            elif decisions and not source:
+                where = ' '.join(' '.join(' '.join(d.lines).split()) for d in decisions)
+            else:
+                where = flat
+            sentences = re.split(r'(?<=[.;])\s+(?=[A-ZÄÖÜ`(])', e.wording)
+            own = [s for s in sentences if ' '.join(s.split()).rstrip('.;') not in where]
+            if own:
+                rows.append((e, own))
+        return rows, checked
+
+    def uncovered(self, replaced=()):
+        rows = []
+        for note in self.loaded:
+            missing = self.executable.get(str(note.path), set()) - self.executed.get(str(note.path), set())
+            for b in note.blocks:
+                lines = sorted(n for n in missing if b.line <= n < b.line + len(b.text.split('\n')))
+                if b.lang == 'python' and lines and note.name not in replaced:
+                    rows.append((note, b.owner.ident if b.owner else 'scaffolding', lines))
+        return rows
+
+    def small(self):
+        """The patterns of small programs the chapters hand to the drivers, in the order of loading."""
+        return [line.strip() for note in self.loaded for b in note.blocks if b.lang == 'small' for line in b.text.split('\n') if line.strip()]
+
+    def run_drivers(self, folder):
+        """Drivers put cases before the guarantees; every guarantee is counted on the way."""
+        api = types.SimpleNamespace(**self.ns, SMALL=self.small())
+        guarantees = dict(self.ns.get('GUARANTEES', {}))
+
+        def counted(ident, holds):
+            def check(*case):
+                self.cases[ident][0] += 1
+                result = holds(*case)
+                if not result:
+                    self.cases[ident][1] += 1
+                return result
+            return check
+
+        for ident, (about, holds) in guarantees.items():
+            self.cases[ident] = [0, 0]
+            guarantees[ident] = (about, counted(ident, holds))
+        api.GUARANTEES = guarantees
+        for path in sorted(Path(folder).glob('*.py')):
+            try:
+                driver = runpy.run_path(str(path))
+                for verdict, text in driver['run'](api):
+                    yield path.name, verdict, text
+            except Exception as e:                       # noqa: BLE001
+                yield path.name, 'CRASH', f'{type(e).__name__}: {e} ({tb_where(e)})'
+
+
+class Checker(doctest.OutputChecker):
+    """Exceptions of the chapters print without the name of the chapter's module."""
+
+    def check_output(self, want, got, optionflags):
+        return super().check_output(want, re.sub(r'\bfuga_spec_\w+\.', '', got), optionflags)
+
+
+def kern_items(path):
+    """The numbered sentences of kern.md: (section, number) -> text."""
+    items, section = {}, ''
+    if not path.is_file():
+        return items
+    for line in path.read_text(encoding='utf-8').split('\n'):
+        h = re.match(r'^#{2,3} (\d+(?:\.\d+)?) ', line)
+        if h:
+            section = h.group(1)
+        n = re.match(r'^(\d+)\. ', line)
+        if n and section:
+            items[(section, int(n.group(1)))] = ' '.join(line.split())
+    return items
+
+
+def code_lines(code):
+    lines = {line for _, line in dis.findlinestarts(code) if line}
+    for const in code.co_consts:
+        if isinstance(const, types.CodeType):
+            lines |= code_lines(const)
+    return lines
+
+
+def tb_line(e, path):
+    tb, line = e.__traceback__, 0
+    while tb is not None:
+        if tb.tb_frame.f_code.co_filename == str(path):
+            line = tb.tb_lineno
+        tb = tb.tb_next
+    return line
+
+
+def tb_where(e):
+    tb, where = e.__traceback__, '?'
+    while tb is not None:
+        name = tb.tb_frame.f_code.co_filename
+        if name.endswith('.md') or name.endswith('.py'):
+            where = f'{Path(name).name}:{tb.tb_lineno}'
+        tb = tb.tb_next
+    return where
+
+
+def traced(spec, fn):
+    """Run fn and note which lines of the notes executed."""
+    names = {str(n.path) for n in spec.notes.values()}
+
+    def local(frame, event, arg):
+        if event == 'line':
+            spec.executed.setdefault(frame.f_code.co_filename, set()).add(frame.f_lineno)
+        return local
+
+    def tracer(frame, event, arg):
+        return local if frame.f_code.co_filename in names else None
+
+    old = sys.gettrace()
+    sys.settrace(tracer)
+    try:
+        return fn()
+    finally:
+        sys.settrace(old)
+
+
+def checked(vault, overlays=()):
+    spec = Spec(vault, overlays)
+    results = traced(spec, lambda: (spec.load(), spec.run_examples())[1])
+    return spec, results
+
+
+# ---- the instructions for agents ----------------------------------------------------------
+
+SKILL_NAME = r'[a-z0-9]+(?:-[a-z0-9]+)*'
+MODELS = ('sonnet', 'opus', 'haiku', 'fable', 'inherit')       # what a role definition may name
+VENDORED = '.claude/skills/vendored.json'                      # what was taken from others: source, state, licence, a sum per file
+
+
+def sum_of(path):
+    """The sum of one file as it lies in git, that is with plain line ends."""
+    return 'sha256-' + hashlib.sha256(path.read_bytes().replace(b'\r\n', b'\n')).hexdigest()
+
+
+def vendored(root):
+    """(packages, problems): what vendored.json records; ({}, []) when there is no such file."""
+    path = Path(root) / VENDORED
+    if not path.is_file():
+        return {}, []
+    try:
+        return json.loads(path.read_text(encoding='utf-8')), []
+    except ValueError as error:
+        return {}, [(path, 0, f'is not JSON: {error}')]
+
+
+def check_vendored(root, skills):
+    """Skills taken from others are copies: every file has the sum that was recorded, none is added or
+    missing, and THIRD-PARTY.md names where each came from. Returns (names of those skills, problems)."""
+    packages, problems = vendored(root)
+    foreign = set()
+    notice = Path(root) / 'THIRD-PARTY.md'
+    told = notice.read_text(encoding='utf-8') if notice.is_file() else ''
+    for package, entry in packages.items():
+        for skill, sums in entry.get('skills', {}).items():
+            foreign.add(skill)
+            folder = skills / skill
+            there = {p.relative_to(folder).as_posix(): p for p in folder.rglob('*') if p.is_file()} if folder.is_dir() else {}
+            for rel in sorted(set(sums) | set(there)):
+                if rel not in there:
+                    problems.append((folder, 0, f'lacks {rel}, which vendored.json records'))
+                elif rel not in sums:
+                    problems.append((there[rel], 0, 'is a file vendored.json does not record; a skill taken from others is not edited here'))
+                elif sum_of(there[rel]) != sums[rel]:
+                    problems.append((there[rel], 0, 'differs from what vendored.json records; a skill taken from others is not edited here: '
+                                                    'change it at its source, copy it again and run python model/spec.py vendor'))
+        for key in ('source', 'commit', 'license'):
+            if not entry.get(key) or str(entry[key]) not in told:
+                problems.append((notice, 0, f'does not name the {key} of {package} as vendored.json records it'))
+    return foreign, problems
+
+
+def check_agents(root, vault):
+    """AGENTS.md, the skills and the role definitions: every skill is named, every path and command they
+    name exists, every folder of the repository has its line in the map, and what only one tool reads
+    holds no rules of its own. Returns (skill names, problems) or None."""
+    agents, skills, roles = root / 'AGENTS.md', root / '.claude' / 'skills', root / '.claude' / 'agents'
+    if not agents.is_file():
+        return None
+    problems, names = [], []
+    text = agents.read_text(encoding='utf-8')
+    for folder in sorted(p for p in skills.glob('*') if p.is_dir()) if skills.is_dir() else []:
+        skill = folder / 'SKILL.md'
+        if not skill.is_file():
+            problems.append((folder, 0, 'a skill without SKILL.md'))
+            continue
+        meta, _ = parse_meta(skill.read_text(encoding='utf-8').split('\n'))
+        names.append(folder.name)
+        if not re.fullmatch(SKILL_NAME, folder.name) or len(folder.name) > 64:
+            problems.append((skill, 1, 'the name must be lower-case letters, digits and single hyphens, at most 64 characters'))
+        if meta.get('name') != folder.name:
+            problems.append((skill, 1, f"name {meta.get('name')} is not the name of the folder"))
+        if not meta.get('description') or len(meta['description']) > 1024:
+            problems.append((skill, 1, 'needs a description of at most 1024 characters'))
+        if f'| `{folder.name}` |' not in text:
+            problems.append((agents, 0, f'does not list the skill {folder.name}'))
+    for name in re.findall(r'^\| `(' + SKILL_NAME + r')` \|', text, re.M):
+        if name not in names:
+            problems.append((agents, 0, f'lists the skill {name}; there is no such folder'))
+    foreign, more = check_vendored(root, skills)
+    problems += more
+    defs = sorted(roles.glob('*.md')) if roles.is_dir() else []
+    for path in defs:
+        meta, _ = parse_meta(path.read_text(encoding='utf-8').split('\n'))
+        if meta.get('name') != path.stem:
+            problems.append((path, 1, f"name {meta.get('name')} is not the name of the file"))
+        if not meta.get('description'):
+            problems.append((path, 1, 'needs a description'))
+        if meta.get('model') not in MODELS:
+            problems.append((path, 1, f"model {meta.get('model')} is none of {', '.join(MODELS)}"))
+        preloaded = meta.get('skills', [])
+        for skill in preloaded if isinstance(preloaded, list) else [preloaded]:
+            if skill not in names:
+                problems.append((path, 1, f'preloads the skill {skill}; there is no such skill'))
+        if f'`.claude/agents/{path.name}`' not in text:
+            problems.append((agents, 0, f'does not name the role definition .claude/agents/{path.name}'))
+    for path in [agents] + [skills / n / 'SKILL.md' for n in names if n not in foreign] + defs:    # what others wrote names paths of its own
+        for n, line in enumerate(path.read_text(encoding='utf-8').split('\n'), 1):
+            for quoted in re.findall(r'`([^`]+)`', line):
+                words = quoted.split()
+                for k, word in enumerate(words):
+                    if not word.startswith(('docs/', 'model/', '.claude/', '.github/')) or any(c in word for c in '<>*…'):
+                        continue
+                    if not (root / word).exists():
+                        problems.append((path, n, f'names {word}; that does not exist'))
+                    elif word == 'model/spec.py' and k + 1 < len(words) and re.fullmatch(r'[a-z]+', words[k + 1]) and words[k + 1] not in COMMANDS:
+                        problems.append((path, n, f'names the command {words[k + 1]}; spec.py has no such command'))
+    folders = [p for p in root.iterdir() if p.is_dir() and (not p.name.startswith('.') or p.name in ('.claude', '.github')) and p.name != '__pycache__']
+    folders += [p for p in (root / '.claude').iterdir() if p.is_dir() and p.name != 'worktrees'] if (root / '.claude').is_dir() else []
+    folders += [p for p in Path(vault).iterdir() if p.is_dir() and not p.name.startswith('.')]
+    for folder in sorted(folders):
+        rel = folder.relative_to(root).as_posix()
+        if not re.search('`' + re.escape(rel) + r'/[^`\s]*`', text):
+            problems.append((agents, 0, f'the map does not say what belongs in {rel}/'))
+    claude = root / 'CLAUDE.md'
+    lines = [line.strip() for line in claude.read_text(encoding='utf-8').split('\n') if line.strip()] if claude.is_file() else None
+    if lines is None:
+        problems.append((claude, 0, 'is missing; write one line, @AGENTS.md: without it Claude Code skips AGENTS.md as soon as any CLAUDE.md lies in a folder above'))
+    elif lines != ['@AGENTS.md']:
+        problems.append((claude, 0, 'may hold one line only, @AGENTS.md; what agents must know stands in AGENTS.md'))
+    if (root / '.claude' / 'CLAUDE.md').is_file():
+        problems.append((root / '.claude' / 'CLAUDE.md', 0, 'is a second instruction file; keep the one line in CLAUDE.md at the root'))
+    settings = root / '.claude' / 'settings.json'
+    if settings.is_file():
+        try:
+            json.loads(settings.read_text(encoding='utf-8'))
+        except ValueError as error:
+            problems.append((settings, 0, f'is not JSON: {error}'))
+    mirror = root / '.agents' / 'skills'
+    if mirror.exists() and mirror.resolve() != skills.resolve():
+        ours = {p.relative_to(skills).as_posix(): p.read_bytes() for p in skills.rglob('*') if p.is_file()}
+        theirs = {p.relative_to(mirror).as_posix(): p.read_bytes() for p in mirror.rglob('*') if p.is_file()}
+        if ours != theirs:
+            problems.append((mirror, 0, 'is a copy of .claude/skills that differs from it; make it a link or copy again'))
+    return names, problems
+
+
+# ---- commands ---------------------------------------------------------------------------
+
+def print_waiting(spec):
+    rows = spec.waiting()
+    print(f'Waiting for a decision: {len(rows)}')
+    for status, kind, name, title in rows:
+        print(f'  {status:14} {kind:10} {name:10} {title}')
+
+
+def cmd_check(args):
+    spec, results = checked(args['vault'], args['with'])
+    replaced = spec.check_vault()
+    rows = spec.register()
+    ok = True
+    count_types = {}
+    for note in spec.notes.values():
+        count_types[note.type] = count_types.get(note.type, 0) + 1
+    print(f"Vault: {len(spec.notes)} notes (" + ', '.join(f'{n} {t or "without type"}' for t, n in sorted(count_types.items())) + ')')
+    count = {k: sum(1 for e, _ in rows if e.kind == k) for k in KINDS}
+    print('Specification: ' + ', '.join(f'{count[k]} {label if count[k] != 1 else label[:-1]}' for k, label in KINDS.items()))
+    print_waiting(spec)
+    for path, line, text in spec.problems:
+        ok = False
+        print(f'  ERROR {Path(path).name}:{line}: {text}')
+    tally = {}
+    for note, b, verdict, detail in results:
+        tally[verdict] = tally.get(verdict, 0) + 1
+        if verdict != 'ok' or args['verbose']:
+            print(f"  {verdict:8} {note.path.name}:{b.line} [{b.owner.ident if b.owner else '-'}] {detail}")
+        ok = ok and verdict in ('ok', 'no expectation')
+    print('Examples: ' + ', '.join(f'{n} {v}' for v, n in sorted(tally.items())))
+    for e, notes in rows:
+        for n in notes:
+            ok = False
+            print(f'  LACKS {e.note.path.name}:{e.line} {e.ident}: {n}')
+    own, total = spec.wording(args['sources'])
+    if own is None:
+        print(f"Wording: not checked, there is no {args['sources']} here")
+    else:
+        print(f'Wording: {total - len(own)} of {total} sentences that name a source stand in it word for word')
+        for e, sentences in own:
+            ok = False
+            print(f"  WORDING {e.note.path.name} {e.ident}: not in the source like this: {' | '.join(sentences)}")
+    with_source = [e for e, _ in rows if e.kind == 'rule']
+    print(f"Decisions: {sum(1 for e in with_source if e.get('decisions'))} of {len(with_source)} rules name a decision in the vault; "
+          'the others only their old source')
+    sealed = [n for n in spec.notes.values() if n.type == 'decision' and n.status in SEALED]
+    print(f"Seals: {sum(1 for n in sealed if n.meta.get('seal') == seal_of(n))} of {len(sealed)} decided decisions are sealed and unchanged")
+    holes = spec.uncovered(replaced)
+    total = sum(len(v) for v in spec.executable.values())
+    print(f'Code: {total} lines, {sum(len(l) for _, _, l in holes)} of them reached by no example')
+    for note, ident, lines in holes:
+        ok = False
+        print(f"  UNREACHED {note.path.name} [{ident}] line {', '.join(map(str, lines))}")
+    if not args['no_drivers']:
+        for name, verdict, text in spec.run_drivers(args['drivers']):
+            ok = ok and verdict not in ('FOUND', 'CRASH')
+            print(f'  {verdict:8} {name}: {text}')
+        for ident, (seen, failed) in sorted(spec.cases.items()):
+            if seen == 0:
+                ok = False
+                print(f'  FAIL     guarantee {ident}: no driver put a case before it')
+            else:
+                ok = ok and failed == 0
+                print(f"  {'ok' if failed == 0 else 'FOUND':8} guarantee {ident}: {seen} cases, {failed} violated")
+    agents = check_agents(Path(args['vault']).resolve().parent, Path(args['vault']).resolve())
+    if agents is not None:
+        names, problems = agents
+        root = Path(args['vault']).resolve().parent
+        print(f"Agents: AGENTS.md and {len(names)} skills ({', '.join(names)})")
+        for path, line, text in problems:
+            ok = False
+            where = Path(path).relative_to(root).as_posix() if Path(path).is_relative_to(root) else Path(path).name
+            print(f'  ERROR {where}:{line}: {text}')
+    if args['with']:
+        base, base_results = checked(args['vault'])
+        before = {(str(note.path), b.line): v for note, b, v, _ in base_results}
+        print('What the loaded decisions change:')
+        changed = 0
+        for note, b, verdict, detail in results:
+            old = before.get((str(note.path), b.line))
+            if old is not None and old != verdict:
+                changed += 1
+                print(f'  {note.path.name}:{b.line} [{b.owner.ident if b.owner else "-"}] before {old}, now {verdict}: {detail.splitlines()[0] if detail else ""}')
+        print(f'  {changed} examples flip')
+    print('Result: ' + ('ok' if ok else 'NOT ok'))
+    return 0 if ok else 1
+
+
+def cmd_queue(args):
+    print_waiting(Spec(args['vault']))
+    return 0
+
+
+def cmd_register(args):
+    spec, _ = checked(args['vault'], args['with'])
+    print('| id | kind | title | chapter | source | decisions | diagnostic |')
+    print('| --- | --- | --- | --- | --- | --- | --- |')
+    for e, _ in spec.register():
+        home = e.note.home.name if e.note.home else e.note.name
+        decisions = ', '.join(links_of(e.get('decisions')))
+        print(f"| {e.ident} | {e.kind} | {e.title} | {home} | {e.get('source') or ''} | {decisions} | {e.get('diagnostic') or ''} |")
+    return 0
+
+
+def cmd_sources(args):
+    """Which numbered sentences of kern.md are cited by a rule."""
+    spec = Spec(args['vault'])
+    items = kern_items(Path(args['sources']) / 'kern.md')
+    cited = {}
+    for e in spec.entries():
+        for sec, nr in re.findall(r'kern (\d+(?:\.\d+)?) Nr\. (\d+)', e.get('source') or ''):
+            cited.setdefault((sec, int(nr)), []).append(e.ident)
+    for key in sorted(cited):
+        if key not in items:
+            print(f'  ERROR there is no source kern {key[0]} Nr. {key[1]} ({cited[key]})')
+    sections = sorted({s for s, _ in items}, key=lambda s: [int(p) for p in s.split('.')])
+    print('| section | sentences | with a rule | without a rule |')
+    print('| --- | --- | --- | --- |')
+    for s in sections:
+        nrs = sorted(n for sec, n in items if sec == s)
+        have = [n for n in nrs if (s, n) in cited]
+        rest = [n for n in nrs if (s, n) not in cited]
+        print(f"| {s} | {len(nrs)} | {len(have)} | {', '.join(map(str, rest)) if have else 'all'} |")
+    print(f'{len([k for k in items if k in cited])} of {len(items)} numbered sentences have a rule.')
+    return 0
+
+
+def cmd_seal(args):
+    spec = Spec(args['vault'])
+    names = args['names'] or [n.name for n in spec.notes.values() if n.type == 'decision' and n.status in SEALED]
+    for name in names:
+        note = spec.notes.get(Path(name).stem)
+        if note is None:
+            print(f'{name}: there is no such note')
+            return 1
+        state = {None: 'not sealed yet', seal_of(note): 'sealed, unchanged'}.get(note.meta.get('seal'), 'CHANGED since it was sealed')
+        print(f'{note.name}  seal: {seal_of(note)}  ({state})')
+    return 0
+
+
+def cmd_vendor(args):
+    """Record the sums of the skills taken from others as they lie here now; run it after copying a newer state."""
+    root = Path(args['vault']).resolve().parent
+    packages, problems = vendored(root)
+    if problems or not packages:
+        print(problems[0][2] if problems else f'there is no {VENDORED}')
+        return 1
+    changed = 0
+    for package, entry in packages.items():
+        for skill in sorted(entry.get('skills', {})):
+            folder = root / '.claude' / 'skills' / skill
+            sums = {p.relative_to(folder).as_posix(): sum_of(p) for p in sorted(folder.rglob('*')) if p.is_file()}
+            changed += sums != entry['skills'][skill]
+            entry['skills'][skill] = sums
+            print(f'{skill}: {len(sums)} files from {package}')
+    (root / VENDORED).write_text(json.dumps(packages, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+    print(f'{changed} skills recorded anew; say in THIRD-PARTY.md and in vendored.json which state of the source this is')
+    return 0
+
+
+def cmd_run(args):
+    """What the checker and the model say to one program: findings, then values per tick or the question it stops at."""
+    if len(args['names']) != 1:
+        print('run needs one program: a file, - for standard input, or the text itself')
+        return 2
+    given = args['names'][0]
+    text = sys.stdin.read() if given == '-' else Path(given).read_text(encoding='utf-8') if Path(given).is_file() else given
+    spec = Spec(args['vault'], args['with']).load()
+    for path, line, problem in spec.problems:
+        print(f'ERROR {Path(path).name}:{line}: {problem}')
+    if spec.problems:
+        return 1
+    findings, undetermined = spec.ns['check_text'](text)
+    for f in findings:
+        print(f'finding  {f.code} line {f.line}: {f.text}')
+    for question in undetermined:
+        print(f'not determined  {question}')
+    if undetermined or any(spec.ns['is_error'](f) for f in findings):
+        return 0
+    try:
+        values = spec.ns['run_text'](text, int(args['ticks']))
+        print('values   ' + ', '.join(spec.ns['show_value'](v) for v in values))
+    except spec.ns['Unspecified'] as stop:
+        print(f'not determined  {stop}')
+    return 0
+
+
+def cmd_gaps(args):
+    """What the specification still lacks; the list work for agents is cut from."""
+    spec = Spec(args['vault'])
+    items = kern_items(Path(args['sources']) / 'kern.md')
+    cited = {(sec, int(nr)) for e in spec.entries() for sec, nr in re.findall(r'kern (\d+(?:\.\d+)?) Nr\. (\d+)', e.get('source') or '')}
+    rules = [e for e in spec.entries() if e.kind == 'rule' and e.note.status != 'dropped']
+    old = [e.ident for e in rules if not e.get('decisions')]
+    boxes = [f'{b.ident} ({n.name})' for n in spec.notes.values() for b in n.boxes]
+    print('Gaps: what the specification still lacks')
+    if items:
+        print(f'  {len(set(items) - cited)} of {len(items)} numbered sentences of kern.md have no rule yet (python model/spec.py sources)')
+    print(f"  {len(boxes)} parts of the language the model leaves out: {', '.join(boxes)}")
+    print(f"  {len(old)} of {len(rules)} rules rest on an old file, not on a decision in the vault: {', '.join(old)}")
+    print(f"  {sum(1 for n in spec.chapters if n.status != 'accepted')} of {len(spec.chapters)} chapters are not accepted")
+    print_waiting(spec)
+    return 0
+
+
+def cmd_verdicts(args):
+    """For `risk`: what the model says to every case of every driver that offers them, one JSON line each."""
+    spec = Spec(args['vault']).load()
+    for path, line, problem in spec.problems:
+        print(f'ERROR {Path(path).name}:{line}: {problem}', file=sys.stderr)
+    if spec.problems:
+        return 1
+    api = types.SimpleNamespace(**spec.ns, SMALL=spec.small())
+    for path in sorted(Path(args['drivers']).glob('*.py')):
+        driver = runpy.run_path(str(path))
+        for case, verdict in driver['verdicts'](api) if 'verdicts' in driver else ():
+            print(json.dumps([path.name, case, verdict], ensure_ascii=False))
+    return 0
+
+
+def tree_of(root):
+    """Every tracked file under a root: path -> content with plain line ends."""
+    files = {}
+    for name in TRACKED:
+        top = Path(root) / name
+        for path in [top] if top.is_file() else sorted(p for p in top.rglob('*') if p.is_file()) if top.is_dir() else []:
+            parts = path.relative_to(root).parts
+            if any(part in ('__pycache__', '.obsidian', '.trash') for part in parts):
+                continue
+            if parts[:2] == ('.claude', 'worktrees') or parts[-1] == 'settings.local.json':    # one person's checkouts and settings
+                continue
+            files['/'.join(parts)] = path.read_bytes().replace(b'\r\n', b'\n')
+    return files
+
+
+def base_tree(ref, root):
+    """The tracked files as they were: in a folder, or at the commit where HEAD left the git ref."""
+    if Path(ref).is_dir():
+        return tree_of(ref), str(ref)
+
+    def git(*words):
+        return subprocess.run(['git', '-C', str(root), *words], capture_output=True, check=True).stdout
+
+    base = git('merge-base', ref, 'HEAD').decode().strip()
+    files = {}
+    with tarfile.open(fileobj=io.BytesIO(git('archive', '--format=tar', base))) as tar:
+        for member in tar:
+            if member.isfile() and (member.name in TRACKED or member.name.split('/')[0] in TRACKED):
+                files[member.name] = tar.extractfile(member).read().replace(b'\r\n', b'\n')
+    return files, f'{ref} ({base[:10]})'
+
+
+def note_class(old, new):
+    """The class of a change to a note of the specification or to a decision."""
+    if old is None:
+        return ('C', f'a new note that is already {new.status}') if new.status in FINAL else ('A', f'new, {new.status or new.type}')
+    if new is None:
+        if old.meta.get('id'):
+            return 'STOP', 'a note is never removed; give it the status dropped or rejected'
+        return ('C' if old.status in FINAL else 'B'), 'a chapter or page was removed or renamed'
+    if (old.type, old.meta.get('id')) != (new.type, new.meta.get('id')):
+        return 'STOP', 'the type or the id of a note changed'
+    if old.status != new.status and (old.status in FINAL or new.status in FINAL):
+        return 'C', f'status {old.status} -> {new.status}'
+    if old.type == 'decision' and old.status in SEALED:
+        if seal_of(old) != seal_of(new) or old.meta.get('seal') != new.meta.get('seal'):
+            return 'STOP', 'the text or the seal of a decided decision changed'
+        return 'C', 'the properties of a decided decision changed'
+    if old.status not in FINAL:
+        return 'A', f'{old.status or old.type}, not decided'
+    if old.type == 'chapter':
+        return 'B', 'an accepted chapter changed'
+    if old.type == 'question':
+        return 'C', 'an answered question changed'
+    if old.wording != new.wording:
+        return 'C', 'the wording of a decided note changed'
+    for key in ('decisions', 'source', 'diagnostic', 'assumptions', 'grade'):
+        if old.meta.get(key) != new.meta.get(key):
+            return 'C', f'{key} of a decided note changed'
+
+    def examples(note):
+        return {(b.lang, ' '.join(b.attrs.split()), b.text.strip()) for b in note.blocks if b.lang in ('fuga', 'pycon')}
+
+    lost = examples(old) - examples(new)
+    if lost:
+        return 'C', f'{len(lost)} example(s) of a decided note changed or were removed'
+    return 'A', 'code, explanation or further examples of a decided note'
+
+
+def path_class(rel, old, new):
+    """(class, reason) for one changed file; old or new is None when the file is new or gone."""
+    if rel.startswith(HISTORY):
+        if new is None:
+            return 'STOP', 'the history is never removed'
+        return ('A', 'a new working file') if old is None else ('B', 'an existing file of the history changed')
+    if any(rel == j or (j.endswith('/') and rel.startswith(j)) for j in JUDGE):
+        return 'B', 'the judge and the rules of work'
+    if rel.startswith(OWNED):
+        return 'C', 'what the product is for and its terms'
+    if rel.startswith(('docs/spec/', 'docs/decisions/')) and rel.endswith('.md'):
+        return note_class(*(None if text is None else parse_note(Path(rel), text.decode('utf-8')) for text in (old, new)))
+    return 'B', 'a path the classes do not know'
+
+
+def fingerprint(vault, drivers):
+    """What the model under a vault says to every case of the drivers, or None if it cannot say."""
+    out = subprocess.run([sys.executable, '-I', __file__, 'verdicts', '--vault', str(vault), '--drivers', str(drivers)],
+                         capture_output=True, text=True, encoding='utf-8')
+    if out.returncode != 0:
+        return None
+    return {(driver, case): verdict for driver, case, verdict in map(json.loads, out.stdout.splitlines())}
+
+
+def cmd_risk(args):
+    """The class of the change between a base and the files here.
+
+    A: growth. Nothing decided is touched, and no verdict the model already gave changes; programs the
+       model did not contain yet may get a verdict.
+    B: the judge and the rules of work change, or a verdict already given changes.
+    C: something decided is touched, a status is given that only Johannes gives, or a program that
+       stopped at an open question gets a verdict.
+    STOP: something that never happens: history or a note removed, the text of a decided decision changed."""
+    root = Path(args['vault']).resolve().parent
+    if not args['base']:
+        print('risk needs --base: a git ref such as origin/main, or a folder')
+        return 2
+    old, name = base_tree(args['base'], root)
+    new = tree_of(root)
+    def ident(rel, files):
+        found_id = re.search(rb'^id: (\S+)\s*$', files[rel], re.M) if rel.startswith(('docs/spec/', 'docs/decisions/')) else None
+        return found_id.group(1) if found_id else None
+
+    arrived = {ident(rel, new): rel for rel in new if rel not in old and ident(rel, new)}
+    found = []
+    for rel in sorted(set(old) | set(new)):
+        if old.get(rel) == new.get(rel):
+            continue
+        if rel not in new and ident(rel, old) in arrived:                # the same id lives on under another path
+            status = parse_note(Path(rel), old[rel].decode('utf-8')).status
+            found.append(('C' if status in FINAL else 'A', f'moved to {arrived[ident(rel, old)]}', rel))
+            continue
+        found.append(path_class(rel, old.get(rel), new.get(rel)) + (rel,))
+    lines = []
+    if not args['no_verdicts']:
+        with tempfile.TemporaryDirectory(prefix='fugator-base-') as tmp:
+            for rel, content in old.items():
+                if rel.startswith(('docs/', 'model/')) and not rel.startswith(HISTORY):
+                    (Path(tmp) / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (Path(tmp) / rel).write_bytes(content)
+            drivers = root / 'model' / 'drivers'
+            before, after = fingerprint(Path(tmp) / 'docs', drivers), fingerprint(root / 'docs', drivers)
+        if before is None or after is None:
+            found.append(('B', 'the model does not load on one side, so verdicts cannot be compared', 'model'))
+        else:
+            questions = {Path(rel).stem for rel, text in old.items()
+                         if rel.startswith('docs/spec/') and rel.endswith('.md') and re.search(rb'^type: question\s*$', text, re.M)}
+            given = {case: v for case, v in before.items() if v[0] != 'open'}
+            changed = [case for case, v in given.items() if after.get(case, ['open'])[0] != 'open' and after[case] != v]
+            withdrawn = [case for case in given if after.get(case, ['open'])[0] == 'open']
+            new_given = [case for case, v in after.items() if v[0] != 'open' and case not in given]
+            answered = [case for case in new_given if before.get(case, ['open', ''])[1] in questions]
+            lines.append(f'Verdicts: {len(after)} cases; {len(new_given)} newly given, {len(changed)} changed, {len(withdrawn)} withdrawn')
+            for case in (answered + changed + withdrawn)[:5]:
+                lines.append(f'  {case[1]}: before {json.dumps(before.get(case, ["open"]), ensure_ascii=False)}, now {json.dumps(after.get(case, ["open"]), ensure_ascii=False)}')
+            if answered:
+                stops = sorted({before[case][1] for case in answered})
+                found.append(('C', f"{len(answered)} programs that stopped at an open question ({', '.join(stops)}) now get a verdict; "
+                                   'a question is answered by a decision', 'model'))
+            if changed or withdrawn:
+                found.append(('B', f'{len(changed) + len(withdrawn)} verdicts the model already gave change', 'model'))
+    worst = max((c for c, _, _ in found), key=ORDER.index, default='A')
+    print(f'Risk against {name}: {len(found)} findings')
+    for cls, reason, rel in sorted(found, key=lambda f: (-ORDER.index(f[0]), f[2])):
+        if cls != 'A' or args['verbose']:
+            print(f'  {cls:4} {rel}: {reason}')
+    quiet = sum(1 for c, _, _ in found if c == 'A')
+    if quiet and not args['verbose']:
+        print(f'  A    {quiet} changes that touch nothing decided (-v lists them)')
+    for line in lines:
+        print(line)
+    print(f'Class: {worst}')
+    return 1 if worst == 'STOP' else 0
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 and not argv[1].startswith('-') else 'check'
+
+    def option(name, default):
+        return argv[argv.index(name) + 1] if name in argv else default
+
+    vault = option('--vault', 'docs')
+    taken = {i + 1 for i, a in enumerate(argv) if a in ('--vault', '--drivers', '--sources', '--with', '--ticks', '--base')}
+    args = {'vault': vault, 'drivers': option('--drivers', str(Path(__file__).resolve().parent / 'drivers')),
+            'sources': option('--sources', str(Path(vault) / 'brainstorming')),
+            'with': [argv[i + 1] for i, a in enumerate(argv) if a == '--with'],
+            'names': [a for i, a in enumerate(argv) if i >= 2 and i not in taken and (a == '-' or not a.startswith('-'))],
+            'ticks': option('--ticks', '4'), 'base': option('--base', ''), 'no_verdicts': '--no-verdicts' in argv,
+            'no_drivers': '--no-drivers' in argv, 'verbose': '-v' in argv}
+    commands = {'check': cmd_check, 'queue': cmd_queue, 'register': cmd_register, 'sources': cmd_sources, 'seal': cmd_seal,
+                'run': cmd_run, 'gaps': cmd_gaps, 'risk': cmd_risk, 'verdicts': cmd_verdicts, 'vendor': cmd_vendor}
+    if cmd not in commands:
+        print(__doc__)
+        return 2
+    return commands[cmd](args)
+
+
+if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')    # a Windows console may not be UTF-8
+    sys.exit(main(sys.argv))

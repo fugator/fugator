@@ -1,0 +1,13 @@
+;; Fehlerkorpus F80-events-von-aussen-im-gpu-koerper
+;; ERWARTET: Fehler E-GPU-04
+;; MELDUNG:  Events 'schlaege' von aussen in einem GPU-Koerper gelesen. Zaehle oder falte sie davor auf der CPU.
+(module fehler.f80)
+(use core)
+
+(defisland ohr :tick 120
+  :out [(beat (Events Float))]
+  (send 1.0 -> beat))
+
+(let [schlaege (port ohr beat)
+      pic      (generate (rel 1.0) (fn [p] (* p.uv.x (count schlaege))))]
+  (output main pic))

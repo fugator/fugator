@@ -1,0 +1,38 @@
+;; Korpus 09: Licht ueber DMX
+;; Zweck: Scheinwerfer als Population, Gruppen, Verlaeufe ueber die Gruppe, Chase im Takt,
+;;        dazu Farben aus dem Bild auf die Lampen.
+;; Trifft: Controls pro Element, Selektion, Spread, Modulator, Island schreibt auf Controls.
+(module korpus.licht)
+(use core stage show sel)
+
+(Venue Buehne
+  (DmxOut artnet :protocol :art-net :universe 0)
+  (Fixture par  :profile "generic-rgbw.gdtf" :count 12 :address 1
+                :layout (Line :from (vec3 -3 4 0) :to (vec3 3 4 0)))
+  (Fixture spot :profile "movinghead.gdtf"  :count 4  :address 101
+                :layout (Line :from (vec3 -2 5 2) :to (vec3 2 5 2)))
+  (Output main :display 1))
+
+;; BEFUND: das Profil erzeugt die Controls par.dimmer, par.color, spot.pan, spot.tilt ...
+(Group front (Sel par :index (range 0 6)))
+(Group back  (Sel par :index (range 6 12)))
+
+(Clock takt :source :tap :default-bpm 120)
+
+(Modulator chase :target par.dimmer :mode :relative :clock takt
+  :shape :saw :rate (beats 1) :depth 0.5
+  :phase (Spread :by :index :amount 1.0))
+
+(Cues Licht
+  (Cue 1 "Warm"  :set {par.color (rgb 1.0 0.7 0.4)  par.dimmer 0.8} :fade 3)
+  (Cue 2 "Welle" :set {front.dimmer (Spread :by :x :from 0.2 :to 1.0)
+                       back.dimmer  0.1} :fade 2)
+  (Cue 3 "Chase" :start [chase])
+  (Cue 4 "Bild"  :start [bild-auf-lampen] :fade 1))
+
+;; BEFUND: hier schreibt eine Island auf Controls, statt sie nur zu lesen
+(let [pic    (|> (flow-field :speed 0.5) (gradient-map :sunset))
+      farben (sample-at pic (project-to-screen (positions spot)))]   ; GPU -> CPU
+  (output main pic)
+  (Source bild-auf-lampen :priority 150
+    (drive spot.color farben)))

@@ -1,0 +1,51 @@
+;; Korpus 28: LED-Raum in U-Form
+;; Zweck: drei LED-Waende, eine 3D-Szene richtig fuer einen Blickpunkt, dazu ein LED-Band ueber DMX.
+;; Trifft: Ausgaenge mit Lage im Raum, Schleife ueber Teile des Venue, Kamera pro Wand,
+;;         Pixel einer Textur auf Lampen, Helligkeitsgrenze.
+;; Form:   nach Gruppe 1 und Vorschlag Gruppe 2.
+(module korpus.ledraum)
+(use core scene stage input)
+(use korpus.szene3d)
+
+(Venue Raum
+  (LedWall links  :pixels [768 432] :size [3.0 1.6875] :pose (Pose :pos (vec3 -1.5 1.2 0.0) :yaw 90.0)
+                  :via (Processor a :port 1))
+  (LedWall mitte  :pixels [768 432] :size [3.0 1.6875] :pose (Pose :pos (vec3 0.0 1.2 -1.5) :yaw 0.0)
+                  :via (Processor a :port 2))
+  (LedWall rechts :pixels [768 432] :size [3.0 1.6875] :pose (Pose :pos (vec3 1.5 1.2 0.0) :yaw -90.0)
+                  :via (Processor b :port 1))
+  (DmxOut  artnet :protocol :art-net :universe 4)
+  (LedStrip kante :count 300 :out artnet :address 1
+                  :path (Polyline [(vec3 -1.5 0.3 1.5) (vec3 -1.5 0.3 -1.5) (vec3 1.5 0.3 -1.5) (vec3 1.5 0.3 1.5)]))
+  ;; BEFUND N28.1: Helligkeit und Strom begrenzen ist Sicherheit, nicht Gestaltung. Gehoert an den
+  ;;               Ausgang und darf vom Programm nicht umgangen werden.
+  :limit (PowerLimit :max-nits 600 :max-white 0.6))
+
+(Tracker kopf :api :azure-kinect)
+(Control blick :default (vec3 0.0 1.6 1.0))             ; Ersatz, wenn niemand erkannt wird
+
+(let [auge  (or-else (first (for-each [b (port kopf bodies)] b.head)) (control blick))
+      auge2 (smooth auge 0.15)
+      szene (garten-szene)                               ; Scene-Wert aus einem anderen Modul
+
+      ;; BEFUND N28.2: Schleife ueber die Teile einer Deklaration. (walls Raum) liest das Venue als
+      ;;               Daten. Jede Deklaration muesste so lesbar sein (Reflexion), und die Liste ist
+      ;;               zur Uebersetzungszeit fest.
+      ;; BEFUND N28.3: output im for-each: ein Effekt pro Wand. Drei Renderings derselben Szene mit
+      ;;               drei Kameras. Schatten werden dreimal gerechnet, wenn render das nicht teilt.
+      _     (for-each [w (walls Raum)]
+              (let [cam (off-axis-camera auge2 w.pose w.size)]
+                (output w (tonemap (.color (render (with szene :camera cam) (pixels-of w))) :aces))))
+
+      ;; LED-Band: Farben aus dem Bild der mittleren Wand
+      ;; BEFUND N28.4: Textur -> 300 Farben -> DMX heisst Readback jedes Bild, mit Verzoegerung von
+      ;;               ein bis drei Bildern. Wand und Band laufen sichtbar auseinander, ausser die
+      ;;               Wand wird um dieselbe Zeit verzoegert. Braucht :align.
+      band  (readback (sample-along (surface-texture mitte) (project-path kante mitte) 300)
+                      (array-of 300 (rgb 0 0 0)))]
+  ;; BEFUND N28.5: (output w …) mit w als Wert aus einer Liste; sonst ist das Ziel von output ein Name.
+  ;; BEFUND N28.6: Farbe pro Wand (verschiedene Chargen): Kalibrierung gehoert ans Venue.
+  ;;               Bild-Sync der Prozessoren (Genlock) ebenfalls.
+  ;; BEFUND N28.7: nur EIN Blickpunkt ist richtig. Bei mehreren Besuchern braucht es eine Regel,
+  ;;               wem das Bild folgt. Das ist ein Zustandsautomat (Korpus 15/16).
+  (output kante band))

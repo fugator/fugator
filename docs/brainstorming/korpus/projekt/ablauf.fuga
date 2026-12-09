@@ -1,0 +1,17 @@
+(module abend.ablauf)
+(use core show)
+(use abend.controls abend.licht abend.welt)
+
+(Presets Looks
+  (Preset ruhe   {wobble 0.0 hue 0.0 dissolve 0.0})
+  (Preset sturm  {wobble 0.8 hue 0.1 dissolve 0.0 sturm-kraft 0.8})
+  (Preset ende   {wobble 0.3 hue 0.0 dissolve 1.0}))
+
+(Cues Main
+  (Cue 1 "Einlass"   :recall ruhe  :set {szene (Malen)})
+  (Cue 2 "Sturm"     :recall sturm :set {szene (Sturm)}  :fade 8 :start [puls])
+  (Cue 3 "Finale"    :set {szene (Finale)} :fade 5 :stop [puls])
+  (Cue 4 "Aufloesen" :recall ende :fade 20 :then [(Send world cmd (Clear))]))
+;; BEFUND P.17: Cue 2 setzt sturm-kraft ueber das Preset und szene ueber :set. Zwei Wege fuer dasselbe.
+;; BEFUND P.18: ein Preset und ein Enum-Fall heissen beide sturm/Sturm, ein Operator auch.
+;;              Drei Namensraeume (Presets, Enum-Faelle, Operatoren) oder einer?

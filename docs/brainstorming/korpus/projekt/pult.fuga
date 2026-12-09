@@ -1,0 +1,15 @@
+(module abend.pult)
+(use core show ui)
+(use abend.controls abend.ablauf)
+
+(Bindings Desk
+  (Bind (midi-cc 1)   wobble :as :live)
+  (Bind (midi-cc 2)   hue    :as :live)
+  (Bind (key :space)  (Go Main))
+  (Bind (key :escape) (Panic)))
+
+(Panel Operator
+  (Row (Fader wobble) (Fader hue) (Fader dissolve))
+  (Row (CueList Main) (Button "Leinwand leeren" :do [(Send world cmd (Clear))] :confirm true)))
+;; BEFUND P.19: (Send world cmd (Clear)) nennt die Island world, die dieses Modul nicht benutzt
+;;              (kein use abend.welt). Verweise in Aktionen muessen genauso aufgeloest werden wie im Code.

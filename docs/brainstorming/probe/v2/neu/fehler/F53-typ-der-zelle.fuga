@@ -1,0 +1,12 @@
+;; Fehlerkorpus F53-typ-der-zelle
+;; ERWARTET: Fehler E-TYP-05
+;; MELDUNG:  Zelle 'bs' hat den Typ Pool von Boid (Startwert), der neue Wert ist Pool von Boid2.
+(module fehler.f53)
+(use core)
+
+(defrecord Boid  (pos Vec2))
+(defrecord Boid2 (pos Vec2) (alter Float))
+
+(let [old (prev bs (pool Boid :capacity 1000))
+      bs  (for-each [b old] (Boid2 :pos b.pos :alter 0.0))]
+  (output main (draw-points bs :size 2.0)))

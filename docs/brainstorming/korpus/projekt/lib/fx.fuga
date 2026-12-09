@@ -1,0 +1,9 @@
+(module abend.lib.fx)
+(use core)
+
+(defop nachleuchten [(src (Texture Color)) (halt Float)] -> (Texture Color)
+  (let [x (max src (* halt (prev x (fill (size-of src) (rgb 0 0 0)))))] x))
+
+;; BEFUND P.15: privater Helfer. Ohne Sichtbarkeit ist jeder Operator eines Moduls oeffentlich und
+;;              taucht in der Suche des Editors und im Vorschlag des LLM auf. (defop- …) oder :private.
+(defop- weich-kante [(x Float)] -> Float (smoothstep 0.0 0.1 x))

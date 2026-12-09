@@ -1,0 +1,11 @@
+;; Fehlerkorpus F38-rekursion-im-gpu-koerper
+;; ERWARTET: Fehler E-GPU-06
+;; MELDUNG:  Rekursiver Operator 'potenz' in einem GPU-Koerper. Nimm iterate.
+(module fehler.f38)
+(use core)
+
+(defop potenz [(x Float) (n Float)] -> Float
+  (if (< n 1.0) 1.0 (* x (potenz x (- n 1.0)))))
+
+(let [pic (generate (rel 1.0) (fn [p] (potenz p.uv.x 3.0)))]
+  (output main pic))

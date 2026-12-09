@@ -1,0 +1,9 @@
+;; Fehlerkorpus F22-funktion-aus-zweig
+;; ERWARTET: Fehler E-FUNKTION-01
+;; MELDUNG:  if liefert eine Funktion. Eine Form liefert nie eine Funktion. Zieh die Bedingung in den fn.
+(module fehler.f22)
+(use core)
+
+(let [w    (control weich)
+      form (if (> w 0.5) (fn [x] (* x x)) (fn [x] x))]
+  (output main (fill (rel 1.0) (form 0.5))))

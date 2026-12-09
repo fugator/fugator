@@ -1,0 +1,9 @@
+;; Fehlerkorpus F01-kreis-ohne-prev
+;; ERWARTET: Fehler E-KAUSAL-01
+;; MELDUNG:  Kreis ohne prev: a -> b -> a. Vorschlag: an einer Stelle (prev …) einsetzen.
+(module fehler.f01)
+(use core)
+
+(let [a (+ b 1.0)
+      b (* a 0.5)]
+  (output main (fill (rel 1.0) a)))

@@ -1,0 +1,9 @@
+;; Fehlerkorpus F47-try-hold-im-delegate
+;; ERWARTET: Fehler E-REIN-01
+;; MELDUNG:  try … :hold in einem Delegate (fn). :hold ist eine Zelle. Nimm :else.
+(module fehler.f47)
+(use core)
+
+(let [xs (list 1.0 2.0 3.0)
+      s  (fold 0.0 xs (fn [acc x] (+ acc (try (at! xs 5) :hold 0.0))))]
+  (output main (fill (rel 1.0) s)))

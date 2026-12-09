@@ -1,0 +1,8 @@
+;; Fehlerkorpus F81-liste-anlegen-im-gpu-koerper
+;; ERWARTET: Fehler E-GPU-04
+;; MELDUNG:  list legt in einem GPU-Koerper eine Liste an. Dort kann nichts angelegt werden. Nimm einen Vektor oder rechne ohne Liste.
+(module fehler.f81)
+(use core)
+
+(let [pic (generate (rel 1.0) (fn [p] (sum (list p.uv.x p.uv.y))))]
+  (output main pic))

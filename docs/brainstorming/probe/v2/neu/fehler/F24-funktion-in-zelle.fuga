@@ -1,0 +1,9 @@
+;; Fehlerkorpus F24-funktion-in-zelle
+;; ERWARTET: Fehler E-FUNKTION-02
+;; MELDUNG:  Eine Funktion in einer Zelle (prev f …). Funktionen sind Programm, keine Daten.
+(module fehler.f24)
+(use core)
+
+(let [f (fn [x] (* x 0.5))
+      g (prev f (fn [x] x))]
+  (output main (fill (rel 1.0) (g 1.0))))

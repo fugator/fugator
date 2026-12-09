@@ -1,0 +1,65 @@
+;; Korpus 25: 3D-Szene
+;; Zweck: geladenes Modell, 500 Instanzen, Kamera, Sonne mit Schatten, eigenes Material,
+;;        Verformung im Vertex-Shader, Tiefe fuer einen Nebel danach.
+;; Trifft: Szene als Daten, Zeichen-Operator mit Delegate-Slots, Instanzen aus Liste und aus GPU-Sammlung,
+;;         Ergebnis als Record aus Texturen.
+;; Form:   nach Gruppe 1 und Vorschlag Gruppe 2.
+(module korpus.szene3d)
+(use core scene)
+
+(Asset statue :file "assets/statue.glb")
+
+(Control wind   :default 0.3 :range [0 2])
+(Control nebel  :default 0.2 :range [0 1])
+(Control kamera :default 0.0 :range [0 6.283])
+
+(defrecord Halm (pos Vec3) (hoehe Float) (phase Float))
+
+(let [t     (seconds now)
+      cam   (orbit-camera :angle (control kamera) :distance 12.0 :fov 40.0)
+      sun   (DirectionalLight :dir (vec3 -0.4 -1.0 -0.3) :color (rgb 1.0 0.95 0.9) :strength 4.0
+                              :shadow (ShadowMap :size 2048))
+
+      ;; Instanzen aus einer CPU-Liste: jedes Bild hochladen?
+      ;; BEFUND N25.1: die Liste aendert sich nie. Der Compiler muss das sehen (keine Abhaengigkeit
+      ;;               von Zeit oder Controls) und nur einmal hochladen.
+      figuren (for-each [i (range 24)]
+                (Instance :transform (translate (ring-pos i 24 6.0)) :tint (hue (/ i 24.0))))
+
+      ;; Instanzen aus einer GPU-Sammlung
+      gras   (pool Halm :capacity 50000 :init (fn [i] (halm-zufall i)))
+
+      ;; BEFUND N25.2: die Szene ist ein Record-Wert, kein Graph aus Nodes. render verbraucht ihn.
+      ;;               Material und Verformung sind Delegates in Slots:
+      ;;                 :deform  (Fn [Vertex Instanz] Vertex)   laeuft im Vertex-Shader
+      ;;                 :surface (Fn [Surface] Pbr)             laeuft im Fragment-Shader
+      ;;               Beide muessen GPU-faehig sein.
+      scene  (Scene :camera cam :lights [sun] :ambient (rgb 0.05 0.06 0.08)
+               :items
+               [(Item :mesh (mesh-of statue) :instances figuren
+                      :material (Pbr :base (rgb 0.8 0.8 0.8) :rough 0.4 :metal 0.0))
+                (Item :mesh (plane 40.0)
+                      :material (Pbr :base (rgb 0.15 0.2 0.1) :rough 0.9))
+                (Item :mesh (blade) :instances gras
+                      ;; BEFUND N25.3: h ist ein Element der GPU-Sammlung, v ein Vertex. Der Typ des
+                      ;;               Slots haengt vom Typ der Instanzen ab (Halm oder Instance).
+                      :deform  (fn [v h]
+                                 (let [sway (* (control wind) v.pos.y v.pos.y
+                                               (sin (+ (* 2.0 t) h.phase)))]
+                                   (with v :pos (+ h.pos (* v.pos (vec3 1.0 h.hoehe 1.0))
+                                                   (vec3 sway 0.0 0.0)))))
+                      :surface (fn [s] (Pbr :base (mix (rgb 0.1 0.3 0.05) (rgb 0.5 0.6 0.2) s.uv.y)
+                                            :rough 0.8)))])
+
+      ;; BEFUND N25.4: render liefert einen Record aus Texturen (color, depth, normal). Schatten
+      ;;               und weitere Passes stecken im Operator. explain muss sie trotzdem zeigen.
+      g      (render scene (rel 1.0))
+      ;; Nebel aus der Tiefe: Lifting ueber zwei Texturen und ein Control
+      fog    (- 1.0 (exp (* -1.0 (control nebel) g.depth)))
+      pic    (mix g.color (rgb 0.6 0.65 0.7) fog)]
+  ;; BEFUND N25.5: nicht geprueft und vermutlich noetig: Skelett-Animation, Hierarchie von
+  ;;               Transformationen (Baum), durchsichtige Flaechen mit Sortierung, mehrere Kameras
+  ;;               auf dieselbe Szene, Auswahl per Klick.
+  ;; BEFUND N25.6: v.pos.y ist ein Feldzugriff ueber zwei Stufen. Geht das ueberall (Korpus 15
+  ;;               brauchte ein let fuer s.phase)?
+  (output main (tonemap pic :aces)))

@@ -1,0 +1,22 @@
+Closes #
+
+## What changed
+
+<!-- The ids of the rules, questions and decisions, one line each. -->
+
+## What ran
+
+<!-- The last line of each. Say what did not run; never report a check that did not run as passed. -->
+
+- [ ] `python model/spec.py check`
+- [ ] `python model/mutation.py` (if model code changed)
+- [ ] `python model/selftest.py` (if `model/` changed)
+
+## Class
+
+<!-- The output of `python model/spec.py risk --base origin/main`. The class is computed; do not argue with it. -->
+
+## For Johannes
+
+<!-- Class C: his words with the date, and every refinement he did not name one by one.
+     Class A and B: what he should look at first, in one or two lines. -->

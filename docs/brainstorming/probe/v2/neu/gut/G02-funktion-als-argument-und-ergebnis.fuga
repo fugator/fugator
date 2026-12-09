@@ -1,0 +1,15 @@
+;; Gutfall G02-funktion-als-argument-und-ergebnis
+;; ERWARTET: nichts
+;; SINN:     Ein Funktionswert darf Argument und Ergebnis eines Operators sein und an einem Namen stehen (kern 3 Nr. 4).
+(module gut.g02)
+(use core)
+
+(defop zweimal [(f (Fn [Float] Float)) (x Float)] -> Float
+  (f (f x)))
+
+(defop skaliere [(k Float)] -> (Fn [Float] Float)
+  (fn [x] (* x k)))
+
+(let [g (skaliere 2.0)
+      y (zweimal g 1.0)]
+  (output main (fill (rel 1.0) y)))

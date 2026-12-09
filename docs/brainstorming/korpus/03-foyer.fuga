@@ -1,0 +1,57 @@
+;; Korpus 03: Installation im Foyer
+;; Zweck: laeuft Monate unbeaufsichtigt, reagiert auf Besucher, folgt Oeffnungszeiten.
+;; Trifft: Schedule, StateMachine mit Bedingungen, Tracking, for-each :key mit prev im Koerper, retain.
+;; Form:   nach Gruppe 1.
+(module korpus.foyer)
+(use core input stage show)
+
+(Venue Foyer (Output wand :display 1))
+
+(Tracker kinect :api :azure-kinect :filter (OneEuro :cutoff 2.0))   ; liefert (List Body)
+
+(Control ruhe-licht :default 0.2 :range [0 1])
+(Control tempo      :default 0.3 :range [0 2])
+
+(Presets Stimmung
+  (Preset schwarz {ruhe-licht 0.0 tempo 0.0})
+  (Preset ruhe    {ruhe-licht 0.2 tempo 0.3})
+  (Preset locken  {ruhe-licht 0.6 tempo 1.0})
+  (Preset spiel   {ruhe-licht 0.1 tempo 1.4}))
+
+(Schedule Betrieb
+  (Rule :days [:mon :tue :wed :thu :fri] :from 08:00 :to 20:00 :value :open)
+  (Rule :days [:sat :sun]                :from 10:00 :to 18:00 :value :open)
+  (Exception 2026-12-24 :value :closed)
+  :else :closed)
+
+(defrecord Lage (betrieb Keyword) (people Int))
+
+(StateMachine Modus :input Lage :initial off
+  (State off     :recall schwarz)
+  (State idle    :recall ruhe)
+  (State attract :recall locken)
+  (State active  :recall spiel)
+  (Transition :from :any            :to off     :when (fn [l] (= l.betrieb :closed)) :fade 5)
+  (Transition :from off             :to idle    :when (fn [l] (= l.betrieb :open))   :fade 5)
+  (Transition :from idle            :to attract :after 60)
+  (Transition :from attract         :to idle    :after 20)
+  (Transition :from [idle attract]  :to active  :when (fn [l] (> l.people 0))        :fade 1)
+  (Transition :from active          :to idle    :when (fn [l] (= l.people 0)) :hold 10 :fade 4))
+
+(defisland welt :tick 60
+  :in [(bodies (List Body) :from kinect)]
+
+  ;; BEFUND: eine Deklaration mit Eingaengen muss in einer Island verdrahtet werden
+  (run Modus (Lage :betrieb (current Betrieb) :people (length bodies)))
+
+  ;; retain fuehrt verschwundene Besucher noch 2 s weiter (Liste im prev, in Fuga geschrieben).
+  ;; Es liefert (List (Retained Body)) mit .value und .alive.
+  (let [seen  (retain bodies :key (fn [b] b.id) :for 2.0)
+        blobs (for-each [r seen :key r.value.id]
+                (let [glow (approach (prev glow 0.0) (if r.alive 1.0 0.0)
+                                     (* 2.0 (seconds tick-dt)))]
+                  (Blob :pos r.value.pos :glow glow)))]
+    (output wand
+      (|> (flow-field :speed (control tempo))
+          (light-up (control ruhe-licht))
+          (add (draw-blobs blobs))))))

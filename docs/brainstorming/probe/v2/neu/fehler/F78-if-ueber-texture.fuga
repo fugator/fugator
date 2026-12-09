@@ -1,0 +1,10 @@
+;; Fehlerkorpus F78-if-ueber-texture
+;; ERWARTET: Fehler E-LIFT-01
+;; MELDUNG:  Bedingung von if ist ein Raster ((texture live)). if wird nicht geliftet. Nimm (select maske a b) oder generate.
+(module fehler.f78)
+(use core)
+
+(Stream live :from cam :latency :low)
+
+(let [bild (texture live)]
+  (output main (if (> bild 0.5) (fill (rel 1.0) 1.0) (fill (rel 1.0) 0.0))))

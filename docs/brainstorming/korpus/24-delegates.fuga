@@ -1,0 +1,52 @@
+;; Korpus 24: Eigene Operatoren mit Delegates
+;; Zweck: Operatoren hoeherer Ordnung, wie sie eine Bibliothek braucht.
+;; Trifft: Fn als Parameter, Delegate mit Zustand, Funktionen als Werte, Abschluss ueber Controls,
+;;         dasselbe Delegate auf CPU und GPU.
+;; Form:   nach Gruppe 1 und Vorschlag Gruppe 2.
+(module korpus.delegates)
+(use core)
+
+;; (1) reines Delegate: Rueckkopplung als Operator
+(defop feedback [(start t) (step (Fn [t] t))] -> t
+  (let [x (step (prev x start))] x))
+
+;; (2) Formfunktion, auf CPU und GPU benutzt
+(defop ease [(x Float) (shape (Fn [Float] Float))] -> Float
+  (shape (clamp x 0.0 1.0)))
+
+;; (3) Delegate MIT Zustand.
+;; BEFUND N24.1: Fn ist rein. Soll der uebergebene Schritt selbst Zustand haben (ein Synth pro
+;;               Stimme, eine Szene pro Kachel), braucht es einen zweiten Typ: Op. Ein Op-Wert ist
+;;               ein Operator, der an der Aufrufstelle im Koerper instanziert wird. Er darf nur
+;;               dort aufgerufen werden, wo Zustand erlaubt ist (nicht in fold, nicht in generate).
+(defop per-voice [(voices (List Voice)) (synth (Op [Voice] Float))] -> Float
+  (sum (for-each [v voices :key v.note] (synth v))))
+
+;; (4) Operator gibt eine Funktion zurueck
+;; BEFUND N24.2: Funktionen als Rueckgabewert und in Records sind erlaubt, solange sie rein sind.
+;;               Die Funktion schliesst k ein. Auf der GPU wird k zum Uniform.
+(defop bump [(k Float)] -> (Fn [Float] Float)
+  (fn [x] (/ (* x (+ 1.0 k)) (+ (* x k) 1.0))))
+
+;; (5) Kacheln: Delegate liefert eine Textur pro Kachel
+;; BEFUND N24.3: n*n Texturen, dann zusammensetzen. Teuer und wie in Korpus 15 "Textur pro Element".
+;;               Als ein Pass ginge es nur, wenn cell ein Pixel-Delegate waere: (Fn [Int Int Pixel] Color).
+(defop tiles [(n Int) (cell (Fn [Int Int] (Texture Color)))] -> (Texture Color)
+  (atlas n n (for-each [i (range (* n n))] (cell (mod i n) (/ i n)))))
+
+(Control weich :default 2.0 :range [0 8])
+(Control trail :default 0.95 :range [0.5 0.999])
+
+(let [shape (bump (control weich))                   ; Funktion als Wert im let
+      t     (fract (* 0.2 (seconds now)))
+      ;; BEFUND N24.4: der Abschluss liest (control trail) und src. Beide sind im Tick fest, also rein.
+      ;;               Im Graph ist das ein Draht von aussen in den fn-Rahmen (G7).
+      src   (draw-circle (vec2 (ease t shape) 0.5) 0.02)
+      fb    (feedback (fill (rel 1.0) (rgb 0 0 0))
+              (fn [x] (+ (* x (control trail)) src)))
+      ;; dieselbe Funktion im Pixel-Delegate: laeuft auf der GPU
+      vign  (generate (rel 1.0) (fn [p] (shape (- 1.0 (distance p.uv (vec2 0.5 0.5))))))
+      ;; BEFUND N24.5: ein benannter Operator als Delegate, ohne fn darum: (per-voice vs saw-voice).
+      ;;               Und teilweise angewendet: (tiles 4 (partial muster 0.3))?
+      grid  (tiles 4 (fn [x y] (gradient-map (noise2 :scale (+ 2.0 x) :seed y) :sunset)))]
+  (output main (* (over grid fb) vign)))

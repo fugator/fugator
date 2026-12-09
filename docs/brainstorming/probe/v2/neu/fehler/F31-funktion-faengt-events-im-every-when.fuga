@@ -1,0 +1,14 @@
+;; Fehlerkorpus F31-funktion-faengt-events-im-every-when
+;; ERWARTET: Fehler E-TAKT-01
+;; MELDUNG:  Funktion 'zaehle' von aussen faengt Events ein und wird im Koerper eines every-when aufgerufen. Sammle sie aussen mit gather.
+(module fehler.f31)
+(use core)
+
+(defisland ohr :tick 120
+  :out [(beat (Events Float)) (pegel Float :init 0.0)]
+  (send 0.0 -> pegel))
+
+(let [beats  (port ohr beat)
+      zaehle (fn [] (count beats))
+      n      (every-when (> (port ohr pegel) 0.5) (zaehle))]
+  (output main (fill (rel 1.0) n)))

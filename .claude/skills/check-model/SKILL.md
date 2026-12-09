@@ -1,0 +1,61 @@
+---
+name: check-model
+description: Run the checks of the Fuga specification and read their report (vault, examples, wording, seals, coverage, drivers, guarantees, mutation, self-test). Use at the start of a session, before reporting any change as done, and whenever a check prints a line that is not ok.
+---
+# Check the model
+
+Run everything from the repository root. The tools need Python 3.10 or newer and no packages, and they write nothing to disk.
+
+| Command | Time | What it answers |
+| --- | --- | --- |
+| `python model/spec.py check` | seconds | Is the vault consistent, does every example hold, does every guarantee hold on all small programs? |
+| `python model/spec.py queue` | instant | What waits for a decision by Johannes? |
+| `python model/spec.py gaps` | instant | What does the specification still lack? Issues are cut from this list |
+| `python model/spec.py risk --base origin/main` | seconds | Which class is my change, and why? Compares with the commit where the branch left `main`; a folder works as base too |
+| `python model/spec.py run PROGRAM` | instant | What do checker and model say to this one program? `PROGRAM` is a file, `-` for standard input, or the text itself; `--ticks N` sets the length |
+| `python model/spec.py check --with ADR-<nnnn>` | seconds | What would this proposal change? Examples that flip are listed at the end |
+| `python model/mutation.py` | a minute | Would an example notice if the model were wrong in one place? `--only NOTE` for one note |
+| `python model/selftest.py` | a minute | Do `check` and `risk` still report what they must? Run it after every change under `model/` |
+
+`Result: ok` in the last line is the only passing result. Report what you ran and what you did not run.
+
+## The three verdicts
+
+To every program the checker and the model say one of three things: a finding, no finding, or "not determined" together with the question or the missing part it stops at. "Not determined" is a correct answer. It becomes wrong only when it is replaced by a guess.
+
+## Reading `check`
+
+| Line starts with | Meaning | What to do |
+| --- | --- | --- |
+| `ERROR file:line` | the vault is inconsistent: a property, a link, an embed, a seal, code that does not load | fix the note; the text says what is wrong |
+| `FAIL` | an example does not hold | find out which side misreads the sentence, the example or the code. Never edit the example only to make it pass |
+| `CRASH` | checker or model raised an error on an example | the model has a hole: fix the code and keep the example |
+| `LACKS` | a rule has no wording, origin, code or examples; a diagnostic has no example that triggers it or none that stays clean | supply it (skill `write-rule`) |
+| `WORDING` | a decided sentence does not stand word for word in its source | restore the wording, or the note is an interpretation and gets `status: interpretation` |
+| `UNREACHED` | no example reaches these lines of the model | add the example that reaches them, or delete the lines |
+| `FOUND` | a driver found a program that breaks the checker, the model or a guarantee | reduce it to the smallest program, add that as an example to the rule it belongs to, then fix |
+| `FAIL guarantee` | no driver puts a case before a guarantee | extend a driver in `model/drivers/` (skill `extend-model`) |
+
+A changed seal is never repaired by sealing again. Restore the text of the decision.
+
+## Reading `mutation`
+
+`SURVIVED file:line what` means the model was changed in that place and no example noticed. One of three things is true:
+
+1. An example is missing. Write it from the wording of the rule the line serves.
+2. The line decides something no sentence says. That is an interpretation or a question (skills `write-rule`, `open-question`).
+3. The change makes no difference. Simplify the code until it does.
+
+Do not make a survivor disappear by rewriting the line so that the tool no longer changes it.
+
+## Reading `risk`
+
+`Class: A`, `B` or `C` in the last line is computed from what the change touches and from the verdicts of the model on every small program before and after.
+
+- `Verdicts: … newly given` is growth: programs the model did not contain yet now have a verdict. If they stopped at an open question before, it is class C: a question is answered by a decision, never by code.
+- `changed` or `withdrawn` means the model now says something else to a program it had already judged. That is never class A. Say in the pull request which rule or decision makes it right.
+- `STOP` is not a class. The change removes a note or a file of the history, or alters the text of a decided decision. Undo that part.
+
+## Reading `queue`
+
+Everything whose `status` is `proposed`, `interpretation` or `open` waits for Johannes. This list is the most important part of any report: it is where the model had to give an answer the text does not give, or could not give one.

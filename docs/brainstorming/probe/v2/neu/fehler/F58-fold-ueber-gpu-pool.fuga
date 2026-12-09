@@ -1,0 +1,11 @@
+;; Fehlerkorpus F58-fold-ueber-gpu-pool
+;; ERWARTET: Fehler E-GPU-09
+;; MELDUNG:  fold ueber einen GPU-Pool. Nimm ein Aggregat, oder :domain :cpu.
+(module fehler.f58)
+(use core)
+
+(defrecord Teilchen (pos Vec2))
+
+(let [ps (prev ps (pool Teilchen :capacity 1000))
+      s  (fold 0.0 ps (fn [acc p] (+ acc p.pos.x)))]
+  (output main (fill (rel 1.0) s)))

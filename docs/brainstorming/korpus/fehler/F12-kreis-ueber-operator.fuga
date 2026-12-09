@@ -1,0 +1,11 @@
+;; Fehlerkorpus F12-kreis-ueber-operator
+;; ERWARTET: Fehler E-KAUSAL-02
+;; MELDUNG:  Kreis ueber die Operatoren 'traege' und 'antrieb'. Dass 'traege' intern verzoegert, zaehlt nicht. Setze (prev …) an den Kreis.
+(module fehler.f12)
+(use core)
+
+(defop traege [(x Float)] -> Float (let [y (lerp (prev y 0.0) x 0.1)] (prev y 0.0)))
+(defop antrieb [(x Float)] -> Float (- 1.0 x))
+(let [a (traege b)
+      b (antrieb a)]
+  (output main (fill (rel 1.0) a)))

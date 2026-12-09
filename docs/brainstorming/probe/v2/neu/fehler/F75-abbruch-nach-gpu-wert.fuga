@@ -1,0 +1,9 @@
+;; Fehlerkorpus F75-abbruch-nach-gpu-wert
+;; ERWARTET: Fehler E-GPU-02
+;; MELDUNG:  Der Abbruch von iterate-until ueber Raster haengt an GPU-Daten. Die Zahl der Passes muss auf der CPU feststehen. Nimm readback oder eine feste Zahl.
+(module fehler.f75)
+(use core)
+
+(let [a (noise2 :scale 4.0)
+      b (iterate-until a (fn [t i] (blur t 1.0)) (fn [t] (< (mean t :else 0.0) 0.1)) :max 8)]
+  (output main b))

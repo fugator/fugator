@@ -1,0 +1,19 @@
+(module abend.klang)
+(use core input)
+
+(defrecord Beat (strength Float))
+
+(defisland ohr :tick (block 512 :of 48000)
+  :in  [(mic (Block Float 512) :from line-in)]
+  :out [(beat (Events Beat)) (level Float)]
+  (let [onset (onset-detect (fft mic :size 1024) :threshold 1.5)]
+    (send (rms mic) -> level)
+    (when onset.hit (send (Beat :strength onset.strength) -> beat))))
+
+;; BEFUND P.9: ein Operator, der einen Port einer Island dieses Moduls liest. Er ist nicht rein
+;;             (haengt an der Island) und hat Zustand. Wer ihn aufruft, bekommt einen impliziten
+;;             Eingang in seine Island. Zwei Aufrufer in derselben Island: zwei Zustaende, ein Port.
+(defop kick [] -> Float
+  (let [k (fold (* (prev k 0.0) (exp (* -6.0 (seconds tick-dt)))) (port ohr beat)
+            (fn [v b] (max v b.strength)))]
+    k))

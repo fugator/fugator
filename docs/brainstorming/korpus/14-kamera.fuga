@@ -1,0 +1,19 @@
+;; Korpus 14: Live-Kamera mit Verzoegerungsspur
+;; Zweck: Kamerabild freistellen und mit sich selbst von vor einer Sekunde mischen.
+;; Trifft: Stream, Textur aus einem Stream, Verlauf mit Tiefe.
+(module korpus.kamera)
+(use core input)
+
+(Camera cam :device 0 :format (VideoFormat :size [1920 1080] :fps 30))
+
+(Stream live :from cam :latency :low :on-late :repeat-frame
+  (Stage :undistort :profile "assets/cam.calib")
+  (Stage :to-gpu))
+
+(Control echo :default 0.5 :range [0 1])
+
+(let [now-pic (texture live)
+      keyed   (chroma-key now-pic :color (rgb 0 1 0) :softness 0.1)
+      past    (history keyed :depth 30)              ; Ring aus 30 Frames
+      old     (at past 29)]
+  (output main (mix keyed old (control echo))))

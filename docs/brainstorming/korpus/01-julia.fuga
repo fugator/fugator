@@ -1,0 +1,81 @@
+;; Korpus 01: Projection Painting (Julias Show)
+;; Zweck: Stift -> Kurven -> Leinwand als Daten -> Bild auf Stiftdisplay und Wand.
+;; Trifft: defisland, Ports, prev, merge, fold, match, fn-Slots, Deklarationen.
+;; Form:   nach Gruppe 1.
+(module kopffarben.painting)
+(use core input stage show)
+
+;; ---------- Daten ----------
+(defrecord PenSample (pos Vec2) (pressure Float) (tilt Vec2))
+(defrecord Stroke
+  (id StrokeId) (curve (Curve PenSample)) (color Color) (width Float) (born ShowTime))
+(defenum CanvasCmd (Clear) (Erase (id StrokeId)))
+(defenum Input (FromPen PenEvent) (FromCmd CanvasCmd))   ; (Pen …) ist schon die Deklaration, siehe H8
+
+;; ---------- Ort und Geraete (verbraucht der Host) ----------
+(Venue Studio
+  (Output julia :display "Huion"     :role :performer)
+  (Output wall  :display "Projektor" :warp "wall.warp"))
+
+(Pen huion :api :windows-ink
+  :filter (OneEuro :cutoff 1.2)
+  :fit    (FitCurve :tolerance 0.5))
+
+;; ---------- Controls ----------
+(Control wobble      :default 0.0 :range [0 1] :slew 0.2)
+(Control hue         :default 0.0 :range [0 1])
+(Control dissolve    :default 0.0 :range [0 1])
+(Control brush-color :default (rgb 1 1 1) :owner :painter)
+
+;; ---------- Welt: die Leinwand als Daten ----------
+(defisland world :tick 120 :replicate :exact
+  :in  [(pen (Events PenEvent) :from huion)
+        (cmd (Events CanvasCmd))]
+  :out [(strokes (List Stroke))]
+
+  ;; Stift und Kommandos in der Zustellordnung des Ticks, dann ein fold.
+  ;; Es gibt nur einen Namen fuer die Leinwand: strokes (neu) und (prev strokes …) (alt).
+  (let [input   (merge (for-each [e pen] (FromPen e))
+                       (for-each [c cmd] (FromCmd c)))
+        strokes (fold (prev strokes (list Stroke)) input
+                  (fn [acc in]
+                    (match in
+                      ((FromPen (Committed s))
+                       (append acc (Stroke :id s.id :curve s.curve :width s.width
+                                           :color (control brush-color) :born now)))
+                      ((FromCmd (Clear))    (list Stroke))
+                      ((FromCmd (Erase id)) (remove-where acc (fn [s] (= s.id id))))
+                      (_ acc))))]
+    (send strokes -> strokes)))
+
+;; ---------- Bild: implizite Island main, Takt des Displays ----------
+(let [strokes (port world strokes)
+      t       (seconds now)
+      canvas  (|> strokes
+                  (draw-strokes
+                    :grow   (fn [s]     (smoothstep 0 0.4 (- t (seconds s.born))))
+                    :offset (fn [s p u] (* (control wobble) (noise2 (+ (* p 0.01) t))))
+                    :color  (fn [s]     (|> s.color
+                                            (shift-hue (control hue))
+                                            (fade (- 1 (control dissolve))))))
+                  (paper-grain 0.15))]
+  (output wall  canvas)
+  (output julia (over canvas (pen-overlay huion))))
+
+;; ---------- Show ----------
+(Presets Looks
+  (Preset calm   {wobble 0.0  hue 0.0  dissolve 0.0})
+  (Preset storm  {wobble 0.8  hue 0.1  dissolve 0.0})
+  (Preset vanish {wobble 0.3  hue 0.0  dissolve 1.0}))
+
+(Cues Main
+  (Cue 1 "Einlass"  :recall calm)
+  (Cue 2 "Sturm"    :recall storm  :fade 8)
+  (Cue 3 "Aufloesen" :recall vanish :fade 20
+                     :then [(Send world cmd (Clear))]))
+
+(Bindings Desk
+  (Bind (midi-cc 1)   wobble)
+  (Bind (midi-cc 2)   hue)
+  (Bind (key :space)  (Go Main))
+  (Bind (key :escape) (Panic)))

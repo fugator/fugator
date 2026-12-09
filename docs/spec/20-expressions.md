@@ -1,0 +1,266 @@
+---
+type: chapter
+title: "Ausdrücke und der Tick"
+status: draft
+date: 2026-12-04
+needs:
+  - "[[00-foundations]]"
+  - "[[10-reading]]"
+---
+# Ausdrücke und der Tick
+
+Das Gerüst, in das die Kapitel der einzelnen Formen sich einhängen: wie der Prüfer durch den Baum geht und wie ein Tick einen Ausdruck auswertet. Die Formen selbst stehen in ihren Kapiteln.
+
+## Was der Prüfer sammelt
+
+Der Prüfer geht einmal durch den Baum und schreibt auf, was die Regeln brauchen: welche Namen gebunden werden und wo ein Name benutzt wird. Jede Regel ist dann eine kleine Funktion über diesen Aufzeichnungen.
+
+```python
+from dataclasses import field
+
+
+@dataclass(eq=False)
+class Binding:
+    name: str
+    line: int
+    place: tuple          # the path of the form that binds the name
+    index: int            # position among the names of that form
+
+
+@dataclass(eq=False)
+class Use:
+    name: str
+    line: int
+    binding: object       # the Binding the name means; None if the model does not know the name
+    how: str              # 'ready': bound before; 'forward': bound later in the same form;
+                          # 'ambiguous': a later name of the same form and a name further out both fit
+    in_prev: bool         # the name is what a prev looks back at
+    owner: object         # the Binding whose expression contains the use, or None
+
+
+@dataclass
+class Facts:
+    bindings: list = field(default_factory=list)
+    uses: list = field(default_factory=list)
+    malformed: list = field(default_factory=list)       # (line, text)
+    undetermined: list = field(default_factory=list)    # third verdicts the walk itself reaches
+    notes: dict = field(default_factory=dict)           # what single chapters collect for their rules
+
+    def note(self, key, entry):
+        self.notes.setdefault(key, []).append(entry)
+
+
+def leave_open(facts, question, what):
+    facts.undetermined.append(f'{question}: {what}')
+```
+
+```python
+LOOKUPS = []              # functions(name, scope, in_prev) -> (binding, how) or None
+
+
+def scan(node, scope, owner, facts):
+    """Walk one expression; forms note names their own way."""
+    if is_name(node):
+        facts.uses.append(resolve(node, scope, owner, False))
+    elif is_call(node) and node.items[0].text in SCANNERS:
+        SCANNERS[node.items[0].text](node, scope, owner, facts)
+    elif isinstance(node, Seq):
+        for item in node.items:                          # the head of a call is a name like any other
+            scan(item, scope, owner, facts)
+
+
+def resolve(atom, scope, owner, in_prev):
+    """Which binding a name means; the binding forms say how (chapter 30)."""
+    name = atom.text.split('.')[0]
+    for lookup in LOOKUPS:
+        found = lookup(name, scope, in_prev)
+        if found is not None:
+            return Use(name, atom.line, found[0], found[1], in_prev, owner)
+    return Use(name, atom.line, None, 'ready', in_prev, owner)
+
+
+def gather(trees):
+    facts = Facts()
+    for tree in trees:
+        scan(tree, (), None, facts)
+    return facts
+```
+
+![[FORM-01]]
+
+## Werte
+
+Dieses Kapitel kennt drei Arten von Werten: `Int`, `Float` und `Bool`.
+
+```python
+def number_of(atom):
+    return float(atom.text) if '.' in atom.text else int(atom.text)
+
+
+def show_value(value):
+    if isinstance(value, bool):
+        return 'true' if value else 'false'
+    return str(value)
+```
+
+![[NR-15]]
+
+## Operatoren
+
+Die Operatoren gehören der Bibliothek, nicht dem Kern. Damit Beispiele rechnen können, stehen hier sechs Operatoren, jeder mit der Zahl seiner Argumente. Sie sind Gerüst und keine Regel.
+
+```python
+OPERATORS = {
+    '+': (2, lambda a, b: whole(whole(a, '+') + whole(b, '+'), '+')),
+    '-': (2, lambda a, b: whole(whole(a, '-') - whole(b, '-'), '-')),
+    '*': (2, lambda a, b: whole(whole(a, '*') * whole(b, '*'), '*')),
+    '<': (2, lambda a, b: whole(a, '<') < whole(b, '<')),
+    '=': (2, lambda a, b: whole(a, '=') == whole(b, '=')),
+    'not': (1, lambda a: not truth(a, 'not')),
+}
+
+
+def truth(value, what):
+    if not isinstance(value, bool):
+        not_modelled('signatures', f'{what} mit {show_value(value)}')
+    return value
+
+
+def apply_operator(head, args):
+    count, fn = OPERATORS[head]
+    if len(args) != count:
+        not_modelled('signatures', f'{head} mit {len(args)} Argumenten')
+    return fn(*args)
+```
+
+```fuga clean value=7,7
+(+ 3 (* 2 2))
+```
+
+```fuga clean value=1
+(- 3 2)
+```
+
+```fuga clean value=true
+(< 1 2)
+```
+
+```fuga clean value=false
+(< 2 2)
+```
+
+```fuga clean value=true
+(not (= (- 5 2) 4))
+```
+
+```fuga clean value=true
+(= 3 3)
+```
+
+> [!missing] library
+> Der Korpus benutzt 558 verschiedene Köpfe (`abgleich.md` Abschnitt 1). Das Modell kennt die Formen seiner Kapitel und diese sechs Operatoren. Ein Programm, das etwas anderes benutzt, ist nicht bestimmt.
+
+```fuga clean open=library
+(smooth 3)
+```
+
+```fuga clean open=library
+(+ tempo 1)
+```
+
+> [!missing] signatures
+> Das Modell prüft weder Typen noch die Zahl der Argumente. Wo ein Wert die falsche Art hat oder ein Argument fehlt, ist das Programm nicht bestimmt statt falsch. Bekannter Mangel: Liegt der Fehler in einem Zweig, der nicht läuft, bemerkt das Modell ihn nicht (siehe IF-01).
+
+```fuga clean open=signatures
+(+ 1)
+```
+
+```fuga clean open=signatures
+(not 3)
+```
+
+> [!missing] values
+> Strings, Keywords, Vektoren, Maps, Records und Feldpfade kommen mit den Kapiteln ihrer Formen.
+
+```fuga clean open=values
+[1 2]
+```
+
+```fuga clean open=values
+(let [p 1] p.px)
+```
+
+## Der Tick
+
+Ein Tick ist eine Funktion: Aus dem Programm und dem, was die Zellen halten, werden ein Wert und das, was die Zellen danach halten. Beobachtet wird in diesem Ausschnitt der Wert des letzten Ausdrucks; sobald das Modell Wirkungen kennt, wird stattdessen beobachtet, was der Tick sendet und ausgibt.
+
+In welcher Reihenfolge ein Tick rechnet, ist in diesem Ausschnitt nicht zu beobachten, weil Zellen erst am Ende wechseln (TICK-02) und nichts hier eine Wirkung hat. Das Modell geht in Textreihenfolge.
+
+```python
+@dataclass
+class Run:
+    cells: dict           # what the cells hold from earlier ticks; never changed during a tick
+    fresh: dict           # what they hold once this tick has ended
+
+
+@dataclass
+class Env:
+    values: dict          # name -> value, for names that have their value at this point
+    places: dict          # name -> path of the form that binds it; also names that come later in the same let
+```
+
+![[TICK-01]]
+
+![[TICK-02]]
+
+## Auswerten
+
+```python
+def evaluate(node, env, run):
+    """The value of one expression in one tick."""
+    if is_number(node):
+        return number_of(node)
+    if is_bool(node):
+        return node.text == 'true'
+    if is_name(node):
+        if node.text in env.values:
+            return env.values[node.text]
+        assert node.text not in env.places, f'{node.text} is read before it has a value; the checker must reject this'
+        not_modelled('values' if '.' in node.text else 'library', f'Name {node.text}')
+    if is_call(node):
+        head = node.items[0].text
+        if head in FORMS:
+            return FORMS[head](node, env, run)
+        if head in env.places:
+            not_modelled('functions', f'Aufruf des gebundenen Namens {head}')
+        if head in OPERATORS:
+            return apply_operator(head, [evaluate(a, env, run) for a in node.items[1:]])
+        not_modelled('library', f'Operator {head}')
+    not_modelled('values', f'Zeile {node.line}')
+```
+
+> [!missing] functions
+> `fn` und der Aufruf eines Funktionswerts fehlen. Der Kopf eines Aufrufs ist ein Name wie jeder andere: Bindet ein `let` ihn, ist der Aufruf nicht bestimmt, auch wenn ein Operator so heißt.
+
+```fuga clean open=functions
+(let [+ 1]
+  (+ 2 3))
+```
+
+```fuga finding=E-NAME-01@1
+(let [a (b 1)
+      b 2]
+  a)
+```
+
+## Kleine Programme
+
+Was dieses Kapitel den kleinen Programmen des Treibers beisteuert (`{}` steht für einen Ausdruck):
+
+```small
+1
+true
+(not {})
+(+ {} {})
+(< {} {})
+```

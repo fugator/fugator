@@ -1,0 +1,8 @@
+;; Fehlerkorpus F51-prev-ohne-startwert
+;; ERWARTET: Fehler E-ZUSTAND-02
+;; MELDUNG:  (prev x) ohne Startwert. Der Startwert bestimmt den Typ der Zelle und gilt beim ersten Mal.
+(module fehler.f51)
+(use core)
+
+(let [x (+ (prev x) 1.0)]
+  (output main (fill (rel 1.0) x)))

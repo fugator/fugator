@@ -1,0 +1,9 @@
+;; Fehlerkorpus F02-vorwaerts-ausserhalb-prev
+;; ERWARTET: Fehler E-NAME-01
+;; MELDUNG:  Name 'cur' wird vor seiner Definition benutzt. Das ist nur innerhalb von prev erlaubt.
+(module fehler.f02)
+(use core)
+
+(let [w   (* cur 0.5)
+      cur (lerp (prev cur 0.0) 1.0 0.1)]
+  (output main (fill (rel 1.0) w)))

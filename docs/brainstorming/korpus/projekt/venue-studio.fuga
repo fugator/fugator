@@ -1,0 +1,12 @@
+(module abend.venue.studio)
+(use core stage input)
+
+(Venue Studio
+  (Output julia :display "Huion" :role :performer)
+  (Output wall  :display "Monitor 2")
+  (Surface wand :outputs [wall])
+  (Pen huion :api :windows-ink :filter (OneEuro :cutoff 1.2) :fit (FitCurve :tolerance 0.5))
+  (AudioIn line-in :device :default :channels 1 :rate 48000)
+  ;; BEFUND P.4: im Studio gibt es keine Lampen. par muss trotzdem existieren, sonst bricht licht.fuga.
+  ;;             Ein Ersatz-Geraet (:simulated) mit Anzeige im Editor.
+  (Fixture par :profile "generic-rgbw.gdtf" :count 12 :simulated true))

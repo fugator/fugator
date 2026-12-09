@@ -1,0 +1,8 @@
+;; Fehlerkorpus W05-key-ohne-zustand
+;; ERWARTET: Hinweis W-HINWEIS-01
+;; MELDUNG:  :key ist ueberfluessig: der Koerper hat keinen Zustand.
+(module fehler.w05)
+(use core)
+
+(let [xs (for-each [b (port kinect bodies) :key b.id] b.pos)]
+  (output main (draw-points xs :size 4.0)))

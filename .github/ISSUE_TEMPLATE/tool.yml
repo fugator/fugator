@@ -1,0 +1,22 @@
+name: Tool
+description: "Change the checks, the drivers, the skills, the rules for agents or the workflow"
+title: "tool: "
+labels: ["kind:tool"]
+body:
+  - type: markdown
+    attributes:
+      value: "No skill: AGENTS.md rule 18. Class B: Johannes approves. An issue is an order: it says what to do and when it is done. It never holds decided text; decided text lives in notes."
+  - type: textarea
+    id: what
+    attributes:
+      label: "What should be checked or changed"
+      description: "What goes wrong today without it, and the defect `model/selftest.py` will build in to show the new check works"
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      value: "`python model/selftest.py` prints `Result: ok` with the new defect, and `python model/spec.py check` prints `Result: ok`."
+    validations:
+      required: true

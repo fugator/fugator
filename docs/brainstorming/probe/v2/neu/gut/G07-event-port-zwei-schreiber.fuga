@@ -1,0 +1,8 @@
+;; Gutfall G07-event-port-zwei-schreiber
+;; ERWARTET: nichts
+;; SINN:     Ein Event-Port darf mehrere Schreiber haben (kern 7 Nr. 7).
+(module gut.g07)
+(use core)
+
+(defisland a :tick 60 :out [(ton (Events Float) :to mix)] (send 0.5 -> ton))
+(defisland b :tick 60 :out [(ton (Events Float) :to mix)] (send 0.7 -> ton))

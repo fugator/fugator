@@ -1,0 +1,47 @@
+;; Korpus 32: Auswertung auf der GPU
+;; Zweck: Histogramm anzeigen, Belichtung selbst regeln, hellste Punkte finden, Entscheidung auf der CPU.
+;; Trifft: Werte, die auf der GPU bleiben, Aggregate ueber Texturen, Operator mit Zustand auf GPU-Wert,
+;;         Readback mit Verzoegerung.
+;; Form:   nach Gruppe 1 und Vorschlag Gruppe 2 (Entscheidung 2 noch offen).
+(module korpus.scopes)
+(use core input show)
+
+(Camera cam :device 0 :format (VideoFormat :size [1920 1080] :fps 30))
+(Stream live :from cam :latency :low)
+
+(let [bild  (texture live)
+      lum   (luma bild)
+
+      ;; (1) Aggregat ueber eine Textur: bleibt auf der GPU
+      mittel (mean lum)                                 ; (GpuValue Float)
+
+      ;; (2) Operator mit Zustand auf einem GPU-Wert
+      ;; BEFUND N32.1: smooth ist generisch ueber Lerp. Damit das geht, braucht (GpuValue Float) eine
+      ;;               Lerp-Instanz, und das prev darin bleibt auf der GPU. Ein GPU-Wert verhaelt sich
+      ;;               wie eine Textur der Groesse 1. Sollte es derselbe Begriff sein?
+      ruhig (smooth mittel 0.5)
+      ;; (3) Lifting mit GPU-Wert als Skalar: Belichtung ohne Readback
+      belichtet (* bild (/ 0.18 (max ruhig 0.001)))
+
+      ;; (4) Histogramm: ein Array auf der GPU, direkt gezeichnet
+      ;; BEFUND N32.2: histogram ist kein generate und kein Aggregat mit festem Baum: jeder Pixel
+      ;;               schreibt in ein Fach (scatter). Nativer Operator. Ergebnis (GpuValue (Array Int 256)).
+      hist  (histogram lum 256)
+      scope (draw-bars hist :height 0.2)
+
+      ;; (5) Entscheidung auf der CPU: ist es seit 10 s dunkel?
+      ;; BEFUND N32.3: readback liefert den Wert spaeter, und wie viel spaeter, ist nicht fest.
+      ;;               Es verhaelt sich wie prev mit unbekannter Verzoegerung von mindestens einem
+      ;;               Tick, braucht also einen Startwert. Erlaubt nur in Islands, die nicht :exact sind.
+      dunkel (< (readback mittel 0.5) 0.05)
+      lange  (> (time-true dunkel) 10.0)
+
+      ;; (6) die 8 hellsten Stellen, fuer Lampen
+      ;; BEFUND N32.4: top-k ist eine Liste fester Laenge von der GPU. Mit Readback wird daraus eine
+      ;;               CPU-Liste. Ohne Readback koennte ein GPU-Koerper sie lesen (wie Nachbarn in 26).
+      spitzen (readback (top-k lum 8) (array-of 8 (Peak :pos (vec2 0 0) :value 0.0)))]
+
+  (when (rising lange)
+    (send (Go Ablauf :cue 1) -> show))                  ; BEFUND N32.5: Show-Befehl aus einer Island senden
+
+  (output main (over belichtet scope)))

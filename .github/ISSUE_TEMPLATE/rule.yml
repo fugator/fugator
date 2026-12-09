@@ -1,0 +1,22 @@
+name: Rule
+description: "Bring decided sentences into the specification as rules, or change the examples or the code of a rule"
+title: "rule: "
+labels: ["kind:rule"]
+body:
+  - type: markdown
+    attributes:
+      value: "Skill `write-rule`. New rules land as `proposed` and wait in the queue; usual class A. An issue is an order: it says what to do and when it is done. It never holds decided text; decided text lives in notes."
+  - type: textarea
+    id: what
+    attributes:
+      label: "Which sentences"
+      description: "Where they stand (for example kern 4.1 Nr. 2 to 9, or a decision) and the chapter they belong to"
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      value: "`python model/spec.py check` and `python model/mutation.py` print `Result: ok`, and `python model/spec.py sources` shows the sentences covered."
+    validations:
+      required: true

@@ -1,0 +1,10 @@
+;; Fehlerkorpus F76-pool-record-wechselnder-groesse
+;; ERWARTET: Fehler E-SAMMLUNG-02
+;; MELDUNG:  Feld spur wechselnder Groesse im Element eines Pools (Teilchen). Ein Pool traegt Records fester Groesse. Nimm eine Liste, oder halte die Spur in einem zweiten Pool.
+(module fehler.f76)
+(use core)
+
+(defrecord Teilchen (pos Vec2) (spur (List Vec2)))
+
+(let [ps (prev ps (pool Teilchen :capacity 1000))]
+  (output main (draw-points ps :size 2.0)))

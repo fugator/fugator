@@ -1,0 +1,11 @@
+(module abend.szenen.malen)
+(use core)
+(use abend.controls abend.welt abend.lib.pinsel)
+
+;; BEFUND P.10: eine Szene ist ein Operator ohne Eingaenge mit Zustand. Sie liest Ports und Controls
+;;              aus der Umgebung. Ihre Signatur () -> Texture verraet davon nichts. Fuer den Leser
+;;              und fuer explain muss sichtbar sein, was ein Operator von aussen liest.
+(defop malen [] -> (Texture Color)
+  (|> (port world strokes)
+      (zeichne-striche :wobble (control wobble) :hue (control hue) :dissolve (control dissolve))
+      (paper-grain 0.15)))

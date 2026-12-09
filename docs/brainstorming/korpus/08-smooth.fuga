@@ -1,0 +1,29 @@
+;; Korpus 08: Bibliothek mit Generics und Interface
+;; Zweck: ein generischer Operator mit Zustand, wie ihn die Bibliothek hundertfach braucht.
+;; Trifft: definterface, instance, Generics an defop, prev in defop, Test.
+;; Form:   nach Gruppe 1.
+(module korpus.smooth)
+(use core)
+
+(definterface Lerp [t]
+  (lerp [(a t) (b t) (w Float)] -> t))
+
+(instance Lerp Float
+  (lerp [a b w] (+ a (* (- b a) w))))
+
+(instance Lerp Vec2
+  (lerp [a b w] (+ a (* (- b a) w))))
+
+(defrecord Look (wobble Float) (pos Vec2))
+(derive Lerp Look)                                   ; feldweise
+
+(defop smooth [(target t) (time Float)] -> t
+  :where [(Lerp t)]
+  (let [w   (- 1.0 (exp (/ (- (seconds tick-dt)) time)))
+        cur (lerp (prev cur target) target w)]        ; Startwert target: kein Sprung am Anfang
+    cur))
+
+(Test smooth-naehert-sich
+  :ticks 120 :tick-rate 60
+  :run    (fn [] (smooth 1.0 0.2))
+  :expect (fn [trace] (and (increasing trace) (> (last trace) 0.99))))

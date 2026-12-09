@@ -1,0 +1,54 @@
+;; Korpus 38: Cluster mit Ausfall
+;; Zweck: drei Rechner, zwei zeigen je eine Haelfte, einer steht bereit. Faellt einer aus,
+;;        uebernimmt der dritte. Alle starten gemeinsam und zeigen im selben Bild dasselbe.
+;; Trifft: wer rechnet welche Island, main pro Rechner, Geraete an einem Rechner, Uebernahme, Swap im Cluster.
+;; Form:   nach Gruppe 1. Die Cluster-Formen sind geraten (L5 ist kaum festgelegt).
+(module korpus.ausfall)
+(use core stage cluster)
+(use kopffarben.painting)
+
+(Cluster Halle
+  (Node a :address "10.0.0.11" :role :server)
+  (Node b :address "10.0.0.12")
+  (Node c :address "10.0.0.13" :role :standby :takes-over [a b])
+  :clock (Ptp :domain 0)
+  :start :together
+  :swap  :same-tick)                                   ; BEFUND N38.1: Hot-Swap gilt auf allen Rechnern am selben Tick
+
+(Venue Halle-Buehne
+  (Output links  :display 1 :on a)
+  (Output rechts :display 1 :on b)
+  (Surface wand :outputs [links rechts] :blend (EdgeBlend :overlap 0.15))
+  ;; BEFUND N38.2: das Tablett haengt an Rechner a. Faellt a aus, ist der Stift weg, egal wer
+  ;;               uebernimmt. Geraete brauchen :on, und check muss sagen, was ein Ausfall kostet.
+  (Pen huion :api :windows-ink :on a))
+
+;; BEFUND N38.3: die Welt ist :exact und laeuft auf allen dreien mit, gefuettert vom Journal des Servers.
+;;               Faellt der Server aus, muss ein anderer Server werden, ohne dass zwei es zugleich sind.
+(defisland world :tick 120 :replicate :exact :runs-on :all
+  :in  [(pen (Events PenEvent) :from huion)]
+  :out [(strokes (List Stroke))]
+  (let [strokes (fold (prev strokes (list Stroke)) pen add-stroke)]
+    (send strokes -> strokes)))
+
+;; BEFUND N38.4: die implizite Island main gibt es im Cluster pro Rechner. Jede rechnet das ganze
+;;               Bild oder nur ihren Ausschnitt? Hier ausdruecklich: eine Island pro Rechner,
+;;               :visual, mit dem Ausschnitt ihres Ausgangs.
+(defisland bild :tick :display :replicate :visual :runs-on :each-output
+  (let [strokes (port world strokes)
+        ;; BEFUND N38.5: Rueckkopplung im Bild (:visual) ist auf jedem Rechner eigener Zustand. An der
+        ;;               Naht zwischen links und rechts passt er nur, wenn beide dasselbe rechnen.
+        ;;               Zufall und Zeit muessen aus der Show-Zeit kommen, nie aus dem Rechner.
+        spur    (let [x (|> (prev x (fill (pixels-of wand) (rgb 0 0 0))) (* 0.95)
+                            (+ (draw-strokes strokes)))] x)]
+    ;; BEFUND N38.6: nach der Uebernahme hat Rechner c keine Spur. :visual-Zustand ist weg, ausser
+    ;;               er wird regelmaessig nachgezogen (:reanchor). Wie oft, und was kostet eine
+    ;;               4K-Textur ueber das Netz?
+    (output wand spur)))
+
+;; BEFUND N38.7: Nachzuegler. Ein Rechner, der spaeter startet oder neu startet, braucht einen
+;;               Snapshot der :exact-Islands und das Journal seither.
+;; BEFUND N38.8: Dateien. Medien und Programm muessen auf allen Rechnern in derselben Fassung liegen.
+;;               Pruefsummen beim Start, sonst startet der Cluster nicht.
+;; BEFUND N38.9: der Operator verbindet sich mit dem Cluster, nicht mit einem Rechner. Editor und MCP
+;;               sprechen mit dem Server; faellt er aus, muss die Verbindung umziehen.

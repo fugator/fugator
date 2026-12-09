@@ -1,0 +1,39 @@
+;; Korpus 27: Bloom ueber eine Pyramide
+;; Zweck: eine Kette von Texturen, jede halb so gross, dann wieder hinauf.
+;; Trifft: Schleife mit wechselnden Groessen, Liste aus Texturen, symbolische Groessenpruefung,
+;;         Werte ueber 1.0 in Zwischentexturen.
+;; Form:   nach Gruppe 1 und Vorschlag Gruppe 2.
+(module korpus.bloom)
+(use core)
+
+(Control schwelle :default 1.0 :range [0 4])
+(Control staerke  :default 0.3 :range [0 2])
+(Control stufen   :default 6   :range [1 8])
+
+(defop bloom [(src (Texture Color)) (threshold Float) (levels Int)] -> (Texture Color)
+  (let [;; Lifting, und Werte ueber 1.0 bleiben erhalten (Float-Formate)
+        hell  (max (- src threshold) 0.0)
+
+        ;; BEFUND N27.1: iterate liefert nur das Ende. Hier werden alle Zwischenstufen gebraucht.
+        ;;               Dafuer fehlt ein Operator: scan (wie iterate, liefert die Liste aller Stufen).
+        ;;               Als fold mit append ginge es auch, liest sich aber schlecht.
+        ;; BEFUND N27.2: jede Stufe hat eine andere Groesse. iterate ueber Texturen ist dann kein
+        ;;               Ping-Pong. Der Typ ist gleich, die Groesse nicht: zulaessig, weil Groesse
+        ;;               nicht im Typ steht.
+        runter (scan hell levels (fn [t i] (downsample t)))        ; (List (Texture Color))
+
+        ;; hinauf: jede Stufe auf die Groesse der naechsten bringen und addieren
+        ;; BEFUND N27.3: (+ t (upsample acc (size-of t))) besteht die Groessenpruefung nur, wenn sie
+        ;;               (size-of t) als Symbol versteht. Fuer Elemente einer Liste gibt es kein
+        ;;               Symbol pro Element. Hier muss die Pruefung zur Laufzeit geschehen.
+        hinauf (fold (last! runter) (reverse (drop-last runter 1))
+                 (fn [acc t] (+ t (upsample acc (size-of t)))))]
+    (+ src (upsample hinauf (size-of src)))))
+
+(let [pic (|> (flow-field :speed 0.4) (gradient-map :fire) (* 3.0))
+      ;; BEFUND N27.4: levels kommt aus einem Control. Die Zahl der Passes aendert sich zur Laufzeit.
+      ;;               Erlaubt, weil der Wert auf der CPU liegt. Jede Aenderung legt Texturen an
+      ;;               oder gibt sie frei: Ruckler moeglich.
+      ;; BEFUND N27.5: ungerade Groessen: (downsample) von 1921 Pixeln. Rundungsregel festlegen.
+      out (mix pic (bloom pic (control schwelle) (control stufen)) (control staerke))]
+  (output main (tonemap out :aces)))

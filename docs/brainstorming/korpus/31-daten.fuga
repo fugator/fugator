@@ -1,0 +1,67 @@
+;; Korpus 31: Datenstrukturen
+;; Zweck: ein Baum, der rekursiv waechst, dazu Zaehlen, Gruppieren und Sortieren von Besuchern.
+;; Trifft: rekursive Typen, Rekursion, Map, Option, Sortieren, Gruppieren, Strings.
+;; Form:   nach Gruppe 1.
+(module korpus.daten)
+(use core)
+
+;; ---- Baum (L-System-artig) -----------------------------------------------------------------
+;; BEFUND N31.1: rekursiver Typ. Geht nur ueber eine Liste (kids), nie direkt als Feld.
+(defenum Tree
+  (Leaf)
+  (Branch (len Float) (turn Float) (kids (List Tree))))
+
+(defrecord Segment (a Vec2) (b Vec2) (depth Int))
+
+;; BEFUND N31.2: Rekursion. Erlaubt fuer reine Operatoren auf der CPU. Nie auf der GPU, nie mit prev
+;;               (sonst unbegrenzt viele Instanzen). Abbruch kann check nicht beweisen: Tiefengrenze
+;;               zur Laufzeit mit Fehlerstatus.
+(defop grow [(depth Int) (seed Int)] -> Tree
+  (if (= depth 0)
+    (Leaf)
+    (Branch :len (mix 0.5 1.0 (random seed)) :turn (mix -0.6 0.6 (random (+ seed 1)))
+            :kids (for-each [i (range 3)] (grow (- depth 1) (hash seed i))))))
+
+;; BEFUND N31.3: for-each liefert hier eine Liste von Listen. Es fehlt flatten oder ein
+;;               for-each, das Listen zusammenfuegt (:concat).
+(defop segments [(t Tree) (at Vec2) (dir Float) (depth Int)] -> (List Segment)
+  (match t
+    ((Leaf) (list Segment))
+    ((Branch len turn kids)
+     (let [d2  (+ dir turn)
+           end (+ at (* len 0.1 (vec2 (sin d2) (cos d2))))]
+       (append (list (Segment :a at :b end :depth depth))
+               (flatten (for-each [k kids :index i]
+                          (segments k end (+ d2 (* 0.5 (- i 1))) (+ depth 1)))))))))
+
+;; ---- Besucher zaehlen ----------------------------------------------------------------------
+(defrecord Besuch (name String) (zone String) (dauer Float))
+(derive Eq Hash Besuch)                                ; BEFUND N31.4: Eq, Hash, Ord ableiten
+
+(defop top-zonen [(bs (List Besuch)) (n Int)] -> (List String)
+  ;; BEFUND N31.5: Map. Die Reihenfolge beim Durchlaufen muss festgelegt sein (Einfuege- oder
+  ;;               Schluesselordnung), sonst ist das Ergebnis nicht reproduzierbar.
+  ;; BEFUND N31.6: {} ist schon das Literal fuer "Control -> Wert" in Presets. Ist das dieselbe Map?
+  (let [gruppen (group-by bs (fn [b] b.zone))                       ; (Map String (List Besuch))
+        summen  (for-each [[zone liste] (entries gruppen)]          ; BEFUND N31.7: Paare zerlegen im Binder
+                  (pair zone (sum (for-each [b liste] b.dauer))))
+        sortiert (sort-by summen (fn [p] (- (second p))))]          ; stabil
+    (for-each [p (take sortiert n)] (first p))))
+
+(defop gruss [(namen (Map String String)) (id String)] -> String
+  ;; BEFUND N31.8: Option. get liefert (Option String); ohne match oder or-else kein Zugriff.
+  (match (get namen id)
+    ((Some n) (format "Hallo {}" (upper (trim n))))
+    ((None)   "Hallo")))
+
+(Control tiefe :default 5 :range [1 7])
+(Control saat  :default 1 :range [0 999])
+
+(let [;; BEFUND N31.9: der Baum haengt nur an zwei Controls. Er darf nur neu gebaut werden, wenn sie
+      ;;               sich aendern. Das ist dieselbe Frage wie N25.1: Berechnung nur bei Aenderung.
+      baum (grow (control tiefe) (control saat))
+      segs (segments baum (vec2 0.5 0.0) 0.0 0)
+      zonen (top-zonen (port foyer besuche) 3)]
+  (output main
+    (|> (draw-lines segs :width (fn [s] (/ 4.0 (+ 1.0 s.depth))))
+        (hud (join zonen ", ")))))

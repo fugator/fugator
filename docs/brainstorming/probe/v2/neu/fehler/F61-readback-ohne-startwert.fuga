@@ -1,0 +1,9 @@
+;; Fehlerkorpus F61-readback-ohne-startwert
+;; ERWARTET: Fehler E-GPU-13
+;; MELDUNG:  readback ohne Startwert. Bis der erste Wert zurueck ist, gilt der Startwert.
+(module fehler.f61)
+(use core)
+
+(let [pic (noise2 :scale 2.0)
+      h   (readback (mean pic :else 0.0))]
+  (output main (fill (rel 1.0) h)))

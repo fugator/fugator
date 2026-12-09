@@ -1,0 +1,22 @@
+;; Korpus 06: Reaktions-Diffusion (Gray-Scott)
+;; Zweck: Zustand pro Pixel, Nachbarschaft, mehrere Schritte pro Tick.
+;; Trifft: prev mit Texturen, Lifting ueber Texturen, gather, iterate als Passes.
+;; Form:   nach Gruppe 1.
+(module korpus.reaktion)
+(use core)
+
+(Control feed :default 0.037 :range [0.01 0.08])
+(Control kill :default 0.060 :range [0.04 0.07])
+
+(defrecord AB (a (Texture Float)) (b (Texture Float)))
+
+(defop gray-scott [(s AB) (f Float) (k Float) (dt Float)] -> AB
+  (let [r (* s.a s.b s.b)]                                  ; Lifting: pixelweise
+    (AB :a (+ s.a (* dt (- (* 1.0 (laplace s.a)) r (* -1.0 f (- 1.0 s.a)))))
+        :b (+ s.b (* dt (+ (* 0.5 (laplace s.b)) r (* -1.0 (+ f k) s.b)))))))
+
+(let [seed (generate (rel 0.5) (fn [p] (step 0.48 (noise2 (* p.uv 8.0)))))
+      ab   (iterate (prev ab (AB :a (fill (rel 0.5) 1.0) :b seed)) 8      ; 8 Schritte pro Tick
+             (fn [s i] (gray-scott s (control feed) (control kill) 1.0)))]
+  (output main
+    (|> ab.b (gradient-map :ocean) (upscale (rel 1.0) :filter :bicubic))))

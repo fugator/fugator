@@ -1,0 +1,10 @@
+# One kind of line end in the repository and in every checkout, also on Windows.
+* text=auto eol=lf
+*.md   text eol=lf
+*.py   text eol=lf
+*.base text eol=lf
+*.yml  text eol=lf
+*.fuga text eol=lf
+*.png  binary
+*.jpg  binary
+*.pdf  binary

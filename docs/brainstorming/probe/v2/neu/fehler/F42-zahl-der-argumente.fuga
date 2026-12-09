@@ -1,0 +1,10 @@
+;; Fehlerkorpus F42-zahl-der-argumente
+;; ERWARTET: Fehler E-AUFRUF-01
+;; MELDUNG:  'mische' hat 2 positionelle Parameter. Positionelle Argumente stehen zuerst und vollstaendig.
+(module fehler.f42)
+(use core)
+
+(defop mische [(a Float) (b Float) :gewicht (gewicht Float :default 0.5)] -> Float
+  (+ (* a (- 1.0 gewicht)) (* b gewicht)))
+
+(output main (fill (rel 1.0) (mische 0.2 :gewicht 0.3)))

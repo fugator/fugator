@@ -1,0 +1,8 @@
+;; Fehlerkorpus F15-float-als-schluessel
+;; ERWARTET: Fehler E-TYP-02
+;; MELDUNG:  Schluessel vom Typ Float. Erlaubt sind Ganzzahl, String, ID und Enum.
+(module fehler.f15)
+(use core)
+
+(let [xs (for-each [b (port kinect bodies) :key b.pos.x] (smooth b.pos 0.2))]
+  (output main (draw-points xs :size 4.0)))

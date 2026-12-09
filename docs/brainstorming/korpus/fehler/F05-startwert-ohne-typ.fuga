@@ -1,0 +1,8 @@
+;; Fehlerkorpus F05-startwert-ohne-typ
+;; ERWARTET: Fehler E-TYP-01
+;; MELDUNG:  Der Startwert (list) hat keinen Elementtyp. Schreibe (list Stroke).
+(module fehler.f05)
+(use core)
+
+(let [strokes (append (prev strokes (list)) (neuer-strich))]
+  (output main (draw-strokes strokes)))

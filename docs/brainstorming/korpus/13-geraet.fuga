@@ -1,0 +1,40 @@
+;; Korpus 13: ein eigenes Geraet ohne Rust
+;; Zweck: einen Projektor ueber ein Textprotokoll (PJLink) schalten und ueberwachen.
+;; Trifft: Actor in Fuga, Handler als reine Funktion, Effekte als Daten, Strings, Timer, Supervision.
+(module korpus.geraet)
+(use core show)
+
+(defrecord Lamp (on Bool) (hours Int) (online Bool))
+
+(defenum LampMsg
+  (PowerOn) (PowerOff) (Poll)
+  (Line (text String))          ; Zeile vom Geraet
+  (Lost))                       ; Verbindung weg
+
+(Actor beamer
+  :transport (Tcp :address "10.0.0.20" :port 4352 :framing :line)
+  :restart   (Backoff :min 1.0 :max 30.0)
+  :init      (Lamp :on false :hours 0 :online false)
+  :every     {5.0 (Poll)}
+  :handle
+    (fn [lamp msg]
+      (match msg
+        ((PowerOn)  (Step lamp [(Write "%1POWR 1\r")]))
+        ((PowerOff) (Step lamp [(Write "%1POWR 0\r")]))
+        ((Poll)     (Step lamp [(Write "%1POWR ?\r") (Write "%1LAMP ?\r")]))
+        ((Lost)     (Step (with lamp :online false) []))
+        ((Line text)
+         (match (parse-pjlink text)
+           ((Power on)   (Step (with lamp :on on :online true) []))
+           ((Hours h)    (Step (with lamp :hours h)
+                               (if (> h 3000) [(Warn "Lampe tauschen")] [])))
+           (_            (Step lamp [])))))))
+
+(Cues Technik
+  (Cue 1 "Projektor an"  :do [(Send beamer (PowerOn))])
+  (Cue 9 "Projektor aus" :do [(Send beamer (PowerOff))]))
+
+(let [lamp (state-of beamer)]                        ; Zustand des Actors lesen
+  (output main
+    (|> (fill (rel 1.0) (rgb 0 0 0))
+        (hud (if lamp.online (format "Lampe: {} h" lamp.hours) "Projektor offline")))))

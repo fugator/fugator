@@ -1,0 +1,14 @@
+;; Gutfall G16-liste-ueber-bounded-im-gpu-koerper
+;; ERWARTET: nichts
+;; SINN:     Eine CPU-Liste ist im GPU-Koerper ueber (bounded liste n) lesbar; neighbours liefert dort eine Seq (E11, kern 5.1).
+(module gut.g16)
+(use core)
+
+(defrecord Quelle (pos Vec2) (kraft Float))
+
+(let [quellen (prev quellen (list Quelle))
+      n       (count quellen)
+      pic     (generate (rel 1.0)
+                (fn [p] (fold 0.0 (bounded quellen 8)
+                          (fn [a q] (+ a (* q.kraft (smoothstep 0.2 0.0 (distance p.uv q.pos))))))))]
+  (output main (* pic n)))

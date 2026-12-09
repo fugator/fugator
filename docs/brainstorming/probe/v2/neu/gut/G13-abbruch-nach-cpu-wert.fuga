@@ -1,0 +1,9 @@
+;; Gutfall G13-abbruch-nach-cpu-wert
+;; ERWARTET: nichts
+;; SINN:     Der Abbruch eines iterate-until ueber Raster darf an einem CPU-Wert haengen (kern 6.3 Nr. 1 und 2).
+(module gut.g13)
+(use core)
+
+(let [a (noise2 :scale 4.0)
+      b (iterate-until a (fn [t i] (blur t 1.0)) (fn [t] (> (control genug) 0.5)) :max 8)]
+  (output main b))

@@ -1,0 +1,41 @@
+;; Korpus 39: Projektor einmessen
+;; Zweck: Muster zeigen, mit der Kamera aufnehmen, daraus die Verzerrung rechnen und im Venue ablegen.
+;; Trifft: Ablauf ueber viele Bilder, Kamera und Ausgang im selben Programm, schwere native Rechnung,
+;;         Ergebnis zurueck in eine Deklaration.
+;; Form:   nach Gruppe 1.
+(module korpus.kalibrierung)
+(use core input stage)
+
+(Venue Studio
+  (Output wall :display "Projektor" :warp (stored-warp "wall.warp")))
+(Camera cam :device 0 :format (VideoFormat :size [1920 1080] :fps 30))
+(Stream live :from cam :latency :low)
+
+(Trigger messen)
+
+;; BEFUND N39.1: das ist ein Werkzeug, keine Show. Es laeuft als Prozess (Korpus 21): Muster zeigen,
+;;               warten bis die Kamera es sicher gesehen hat, Bild festhalten, naechstes Muster.
+;;               "Warten bis gesehen" haengt an der Verzoegerung von Projektor und Kamera.
+(defprocess einmessen []
+  (let [bilder (collect [i (range 20)]                  ; BEFUND N39.2: Schleife im Prozess, die Werte sammelt
+                 (set muster-nr i)
+                 (wait-frames 6)
+                 (grab (texture live)))]                ; BEFUND N39.3: grab haelt eine Textur ueber Ticks fest
+    ;; BEFUND N39.4: die Rechnung dauert Sekunden. Sie darf keinen Tick blockieren: nativer Operator,
+    ;;               der im Hintergrund laeuft und sein Ergebnis als Event liefert (wie Http in 34).
+    (let [warp (await (solve-structured-light bilder :pattern :gray-code))]
+      (match warp
+        ;; BEFUND N39.5: das Ergebnis gehoert ins Venue, also in eine Datei neben dem Programm.
+        ;;               Wie Store in Korpus 30: der Host schreibt, und das Venue liest neu.
+        ((Ok w)  (do (send (WriteFile "wall.warp" (encode w)) -> files)
+                     (emit (Info "Einmessen fertig"))))
+        ((Err e) (emit (Warn e.text)))))))
+
+(Control muster-nr :default -1 :range [-1 19])
+
+(Cues Werkzeug (Cue 1 "Einmessen" :start [einmessen]))
+
+(let [nr (control muster-nr)]
+  ;; BEFUND N39.6: waehrend des Einmessens muss der Ausgang OHNE Warp zeigen. Das Programm muss
+  ;;               also eine Stufe des Ausgangs umgehen koennen (:raw).
+  (output wall (if (>= nr 0) (gray-code-pattern nr (pixels-of wall)) (testbild "bereit")) :raw (>= nr 0)))

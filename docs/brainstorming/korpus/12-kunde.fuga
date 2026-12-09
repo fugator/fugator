@@ -1,0 +1,31 @@
+;; Korpus 12: Bedienung und Inhalte fuer den Kunden
+;; Zweck: der Betreiber einer Installation schaltet Stimmungen, stellt Helligkeit, tauscht Logo und Text.
+;; Trifft: Ui als Daten, Content, Rollen und Rechte, Lesen von Inhalten in der Island.
+(module korpus.kunde)
+(use core show view)
+(use korpus.foyer)
+
+(Role betreiber :rights [:operate :content])
+
+(Content logo        :type Image  :default "assets/logo.png" :max-size [2048 2048])
+(Content begruessung :type String :default "Willkommen"      :max-length 60)
+
+(Control helligkeit :default 0.8 :range [0.2 1.0] :owner betreiber)
+
+(Ui Tablet :for betreiber :title "Foyer"
+  (Page "Betrieb"
+    (Status Modus)
+    (Slider helligkeit :label "Helligkeit")
+    (Buttons :label "Stimmung"
+      (Button "Ruhe"   :do [(Force Modus idle)])
+      (Button "Locken" :do [(Force Modus attract)]))
+    (Button "Aus bis morgen" :do [(Override Betrieb :closed :until :next-rule)] :confirm true))
+  (Page "Inhalte"
+    (Upload logo        :label "Logo")
+    (TextField begruessung :label "Begruessung")))
+
+(let [bild (|> (flow-field :speed 0.3)
+               (over (image (content logo) :fit :contain :at (vec2 0.5 0.3)))
+               (over (text (content begruessung) :size 0.08 :at (vec2 0.5 0.7)))
+               (multiply (control helligkeit)))]
+  (output wand bild))

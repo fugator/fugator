@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+
+# Obsidian: the layout of one person's windows is not shared; the settings of the vault are.
+docs/.obsidian/workspace*.json
+docs/.obsidian/cache
+docs/.trash/
+
+# Claude Code: skills, role definitions and settings are shared; checkouts and personal settings are not.
+.claude/worktrees/
+.claude/settings.local.json
+CLAUDE.local.md
+
+# What another tool keeps for itself: links and checkouts, never content.
+.agents/
+.alta/
+.cursor/

@@ -1,0 +1,10 @@
+;; Fehlerkorpus F26-funktionen-vergleichen
+;; ERWARTET: Fehler E-FUNKTION-04
+;; MELDUNG:  Funktionen lassen sich nicht vergleichen. Vergleiche ihre Ergebnisse.
+(module fehler.f26)
+(use core)
+
+(let [f      (fn [x] x)
+      g      (fn [x] x)
+      gleich (= f g)]
+  (output main (fill (rel 1.0) (if gleich 1.0 0.0))))

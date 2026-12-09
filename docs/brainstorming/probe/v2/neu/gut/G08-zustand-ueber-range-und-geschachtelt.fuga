@@ -1,0 +1,12 @@
+;; Gutfall G08-zustand-ueber-range-und-geschachtelt
+;; ERWARTET: nichts
+;; SINN:     Zustand im for-each ueber (range n) haengt am Index und warnt nicht; ein for-each im Koerper bleibt je Element stehen (kern 4.5 Nr. 3, 9.3).
+(module gut.g08)
+(use core)
+
+(defrecord Karte (id Int) (punkte (List Float)))
+
+(let [stufen (for-each [i (range 8)] (smooth (control ziel) 0.2))
+      karten (prev karten (list Karte))
+      summen (for-each [k karten :key k.id] (for-each [p k.punkte] (* p 2.0)))]
+  (output main (fill (rel 1.0) (count stufen))))

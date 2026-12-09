@@ -1,0 +1,11 @@
+;; Fehlerkorpus F65-readback-in-exact
+;; ERWARTET: Fehler E-EXAKT-01
+;; MELDUNG:  readback in der :exact-Island 'welt'. Was vom Bild zurueckkommt, ist nicht auf jedem Rechner gleich.
+(module fehler.f65)
+(use core)
+
+(defisland welt :tick 120 :replicate :exact
+  :out [(h Float :init 0.0)]
+  (send (readback (mean (texture kamera) :else 0.0) 0.0) -> h))
+
+(output main (fill (rel 1.0) (port welt h)))

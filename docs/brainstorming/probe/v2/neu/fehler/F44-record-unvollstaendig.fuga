@@ -1,0 +1,10 @@
+;; Fehlerkorpus F44-record-unvollstaendig
+;; ERWARTET: Fehler E-TYP-04
+;; MELDUNG:  Record Dot ist unvollstaendig: pos fehlt. Ein Record wird vollstaendig gebaut; :default gibt es an Feldern nicht.
+(module fehler.f44)
+(use core)
+
+(defrecord Dot (id Int) (pos Vec2))
+
+(let [d (Dot :id 1)]
+  (output main (draw-points (list d) :size 4.0)))

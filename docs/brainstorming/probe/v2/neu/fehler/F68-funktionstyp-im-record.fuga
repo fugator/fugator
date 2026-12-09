@@ -1,0 +1,10 @@
+;; Fehlerkorpus F68-funktionstyp-im-record
+;; ERWARTET: Fehler E-FUNKTION-02
+;; MELDUNG:  Funktionstyp (Fn [Float] Float) in einem Feld von Pinsel. Funktionstypen stehen nur in Signaturen und in Feldern von Deklarationen.
+(module fehler.f68)
+(use core)
+
+(defrecord Pinsel (breite Float) (form (Fn [Float] Float)))
+
+(let [b 2.0]
+  (output main (fill (rel 1.0) b)))

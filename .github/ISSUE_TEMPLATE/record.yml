@@ -1,0 +1,22 @@
+name: Record
+description: "Carry out a decision Johannes has made"
+title: "record: "
+labels: ["kind:record"]
+body:
+  - type: markdown
+    attributes:
+      value: "Skill `record-decision`. Class C: only Johannes merges it, and his merge is the decision. An issue is an order: it says what to do and when it is done. It never holds decided text; decided text lives in notes."
+  - type: textarea
+    id: what
+    attributes:
+      label: "Which decision"
+      description: "The decision note (ADR-…) and the words of Johannes with the date; say which points he named"
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      value: "The rules carry the decided wording and examples, the decision is sealed, and `python model/spec.py check` and `python model/mutation.py` print `Result: ok`."
+    validations:
+      required: true

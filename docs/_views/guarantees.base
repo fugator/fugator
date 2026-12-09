@@ -1,0 +1,17 @@
+filters:
+  and:
+    - 'type == "guarantee"'
+    - not:
+        - 'file.inFolder("_templates")'
+properties:
+  file.name:
+    displayName: id
+views:
+  - type: table
+    name: Guarantees
+    order:
+      - file.name
+      - note.title
+      - note.status
+      - note.grade
+      - note.assumptions

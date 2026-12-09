@@ -1,0 +1,12 @@
+;; Fehlerkorpus F71-send-im-startwert
+;; ERWARTET: Fehler E-REIN-05
+;; MELDUNG:  send im Startwert eines prev. Der Startwert ist rein; er wird nur gerechnet, wenn ein Leser keinen vorigen Wert findet.
+(module fehler.f71)
+(use core)
+
+(defisland welt :tick 60
+  :out [(zahl Float :init 0.0) (start (Events Float))]
+  (let [a (prev a (do (send 1.0 -> start) 0.0))]
+    (send (+ a 1.0) -> zahl)))
+
+(output main (fill (rel 1.0) (port welt zahl)))

@@ -1,0 +1,9 @@
+;; Fehlerkorpus F17-shared-im-gpu-delegate
+;; ERWARTET: Fehler E-GPU-03
+;; MELDUNG:  Feld 'curve' hat wechselnde Groesse und ist im GPU-Delegate nicht lesbar. Lesbar sind id, color, width, born.
+(module fehler.f17)
+(use core)
+
+(output main
+  (draw-strokes (port world strokes)
+    :color (fn [s] (if (> (length-of s.curve) 100.0) (rgb 1 0 0) s.color))))

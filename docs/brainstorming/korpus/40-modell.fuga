@@ -1,0 +1,35 @@
+;; Korpus 40: Modell mit Verzoegerung
+;; Zweck: ein Segmentierungs-Modell stellt Personen im Kamerabild frei. Es braucht 40 bis 80 ms.
+;; Trifft: Ergebnis, das spaeter kommt als sein Eingang, Zuordnung ueber Zeitstempel, Ausfall.
+;; Form:   nach Gruppe 1 und Vorschlag Gruppe 2.
+(module korpus.modell)
+(use core input)
+
+(Camera cam :device 0 :format (VideoFormat :size [1280 720] :fps 30))
+
+(Stream live :from cam :latency :low
+  (Stage :to-gpu))
+
+;; BEFUND N40.1: das Modell ist eine Stufe eines Streams, kein Operator im Tick. Es laeuft in seinem
+;;               eigenen Takt und liefert Bilder mit dem Zeitstempel ihres Eingangs.
+(Stream maske :from live :on-late :drop
+  (Stage :model "assets/person-seg.onnx" :device :gpu :input [256 256]))
+
+(Control echo :default 0.6 :range [0 1])
+
+(let [;; BEFUND N40.2: das aktuelle Kamerabild und die neueste Maske gehoeren nicht zum selben
+      ;;               Augenblick. Entweder das Bild verzoegern, bis es zur Maske passt (richtig,
+      ;;               aber spaeter), oder die alte Maske auf das neue Bild legen (schnell, aber
+      ;;               Raender schleifen nach). Braucht eine Form: (aligned live maske).
+      paar  (aligned live maske :wait 0.1)             ; Record aus .a und .b mit gleichem Zeitstempel
+      ;; BEFUND N40.3: Groessen: Maske 256x256, Bild 1280x720. Die strenge Groessenregel verlangt
+      ;;               hier ein ausdrueckliches resize. Richtig so.
+      m     (resize (texture paar.b) (size-of (texture paar.a)) :filter :linear)
+      frei  (* (texture paar.a) (smoothstep 0.4 0.6 m))
+      ;; BEFUND N40.4: faellt das Modell aus oder wird zu langsam, steht die Maske. ok? und Alter
+      ;;               des letzten Bildes muessen lesbar sein (wie N19.3).
+      alt   (> (age maske) 0.5)
+      spur  (let [x (max frei (* (control echo) (prev x (fill (size-of frei) (rgb 0 0 0)))))] x)]
+  ;; BEFUND N40.5: ein Modell ist nie reproduzierbar ueber Rechner hinweg. Im Cluster muss sein
+  ;;               Ergebnis von einem Rechner kommen und verteilt werden, oder es bleibt :visual.
+  (output main (if alt (texture live) spur)))

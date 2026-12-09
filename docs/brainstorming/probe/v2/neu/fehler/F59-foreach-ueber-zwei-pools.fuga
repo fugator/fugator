@@ -1,0 +1,12 @@
+;; Fehlerkorpus F59-foreach-ueber-zwei-pools
+;; ERWARTET: Fehler E-GPU-10
+;; MELDUNG:  for-each ueber zwei Pools. Lies den zweiten ueber (prev p.feld start) oder fuehre beide in einem.
+(module fehler.f59)
+(use core)
+
+(defrecord Teilchen (pos Vec2))
+
+(let [a (prev a (pool Teilchen :capacity 100))
+      b (prev b (pool Teilchen :capacity 100))
+      c (for-each [p a q b] (Teilchen :pos (+ p.pos q.pos)))]
+  (output main (draw-points c :size 2.0)))

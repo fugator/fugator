@@ -1,0 +1,11 @@
+;; Fehlerkorpus F48-angabe-const
+;; ERWARTET: Fehler E-FORM-01
+;; MELDUNG:  Die Angabe :const gibt es nicht. Was sich nicht aendert, bleibt von selbst stehen; gebacken wird beim Export.
+(module fehler.f48)
+(use core)
+
+(defop tabelle [] -> (List Float)
+  :const true
+  (for-each [i (range 256)] (sin i)))
+
+(output main (fill (rel 1.0) (count (tabelle))))

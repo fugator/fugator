@@ -1,0 +1,60 @@
+;; Korpus 19: Fehler und Ersatz
+;; Zweck: die Show laeuft weiter, wenn eine Datei fehlt, die Kamera ausfaellt, ein Shader NaN
+;;        erzeugt oder Daten von aussen kaputt sind.
+;; Trifft: Fehlerstatus, try, Ersatzwerte, Fehler als Werte (Result), Fehler sichtbar machen.
+;; Form:   nach Gruppe 1. Die Fehler-Formen sind geraten; der Mechanismus hatte bisher kein Programm.
+(module korpus.fehler)
+(use core input show)
+
+(Media  film :file "assets/film.hap")
+(Camera cam  :device 0 :format (VideoFormat :size [1920 1080] :fps 30))
+(Stream live :from cam :latency :low :on-late :repeat-frame)
+(WebSocket wetter :url "wss://example.org/wetter" :reconnect (Backoff :min 1.0 :max 60.0))
+
+(defrecord Wetter (temp Float) (wind Float))
+
+;; BEFUND N19.1: es gibt zwei Arten Fehler. (a) Fehler als Wert: parse-json liefert (Result Wetter),
+;;               man muss ihn mit match behandeln. (b) Fehlerstatus: ein Operator kann nicht liefern
+;;               (Datei fehlt, Geraet weg). Die Grenze muss klar sein: (a) fuer Daten von aussen,
+;;               (b) fuer Ressourcen. Sonst entstehen zwei parallele Stile.
+
+(let [;; (1) Datei fehlt. BEFUND N19.2: check kann das vor dem Start melden. Zur Laufzeit (Datei wird
+      ;;     geloescht, Platte voll) braucht es trotzdem try.
+      bild  (try (play film) :else (testbild "Film fehlt"))
+
+      ;; (2) Kamera faellt aus und kommt wieder.
+      ;; BEFUND N19.3: der Status eines Geraets muss als Wert lesbar sein (ok? live), und der Ersatz
+      ;;     darf nicht flackern. Dafuer braucht es Entprellen: erst nach 0.5 s umschalten.
+      ok    (debounce (ok? live) 0.5)
+      kamera (if ok (texture live) (freeze-last (texture live)))
+
+      ;; (3) NaN in einer Rueckkopplung vergiftet das prev fuer immer.
+      ;; BEFUND N19.4: reset-when braucht eine Bedingung auf der CPU. "Enthaelt die Textur NaN" ist
+      ;;     ein Wert auf der GPU. Reparatur muss pro Pixel auf der GPU geschehen (select), oder
+      ;;     reset-when muss GPU-Bedingungen annehmen und dann pro Pixel wirken.
+      fb    (let [x (|> (prev fb (fill (rel 1.0) (rgb 0 0 0)))
+                        (blur 2.0) (* 0.97) (+ kamera))]
+              (select (is-nan x) (rgb 0 0 0) x))
+
+      ;; (4) Daten von aussen. Result als Wert.
+      w     (fold (prev w (Wetter :temp 15.0 :wind 0.0)) (port wetter text)
+              (fn [last s]
+                (match (parse-json s Wetter)
+                  ((Ok v)  v)
+                  ((Err _) last))))                    ; BEFUND N19.5: der Fehler geht hier still verloren.
+
+      ;; (5) Zugriff ausserhalb.
+      ;; BEFUND N19.6: (at liste 5) bei drei Elementen: Option, Fehlerstatus oder Randwert?
+      ;;     Vorschlag: at liefert Option, at! setzt den Fehlerstatus.
+      erste (or-else (at (port world strokes) 0) (leerer-strich))]
+
+  ;; BEFUND N19.7: was fliesst, wenn ein Operator ohne try scheitert? Letzter guter Wert,
+  ;;     Standardwert des Typs oder der ganze Tick faellt aus? Und: sind die send dieses Ticks
+  ;;     dann schon hinaus? Vorschlag: der Tick ist eine Transaktion. Scheitert er, gilt der
+  ;;     vorige Zustand weiter und nichts wird gesendet.
+  ;; BEFUND N19.8: Fehler muessen irgendwo ankommen: als Events (port system errors) fuer HUD,
+  ;;     Protokoll und fuer eine StateMachine, die in den Notbetrieb geht.
+  (for-each [e (port system errors)]
+    (send (Warn (format "{}: {}" e.where e.text)) -> pult))
+
+  (output main (|> (over bild fb) (color-temp (map-range w.temp -10.0 35.0 9000.0 3000.0)))))

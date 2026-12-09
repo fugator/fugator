@@ -1,0 +1,22 @@
+name: Bug
+description: "The model, the checker or a check says something wrong"
+title: "bug: "
+labels: ["kind:bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Skill `check-model`. The class follows from what the fix touches. An issue is an order: it says what to do and when it is done. It never holds decided text; decided text lives in notes."
+  - type: textarea
+    id: what
+    attributes:
+      label: "The smallest program"
+      description: "The program, what the sentence says must happen (with its id), and what `python model/spec.py run` says instead"
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      value: "The program is an example of the rule it belongs to, and `python model/spec.py check` and `python model/mutation.py` print `Result: ok`."
+    validations:
+      required: true

@@ -1,0 +1,12 @@
+;; Fehlerkorpus F56-pure-verletzt
+;; ERWARTET: Fehler E-REIN-06
+;; MELDUNG:  Operator 'traege' sagt :pure zu, hat aber Zustand. Nimm :pure weg oder den Zustand heraus.
+(module fehler.f56)
+(use core)
+
+(defop traege [(x Float)] -> Float
+  :pure
+  (let [y (+ (* (prev y 0.0) 0.9) (* x 0.1))]
+    y))
+
+(output main (fill (rel 1.0) (traege 1.0)))

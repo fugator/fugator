@@ -1,0 +1,22 @@
+name: Proposal
+description: "Prepare a decision for Johannes - an answer to a question, a change to a rule, an interpretation to settle"
+title: "proposal: "
+labels: ["kind:proposal"]
+body:
+  - type: markdown
+    attributes:
+      value: "Skills `propose-decision` and `challenge`. The proposal lands on `main` as a note with `status: proposed`; class A. An issue is an order: it says what to do and when it is done. It never holds decided text; decided text lives in notes."
+  - type: textarea
+    id: what
+    attributes:
+      label: "Which question or wish"
+      description: "The question note (NR-…), the interpretation or the wish, and what is known so far"
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      value: "The decision note is `proposed` on `main`, it was challenged, and the output of `python model/spec.py check --with ADR-<nnnn>` is in the pull request."
+    validations:
+      required: true

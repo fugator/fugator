@@ -1,0 +1,8 @@
+;; Fehlerkorpus F20-zwei-schreiber
+;; ERWARTET: Fehler E-PORT-01
+;; MELDUNG:  Zwei Islands senden auf denselben Wert-Port 'pegel'. Ein Wert-Port hat genau einen Schreiber. Fuer mehrere Quellen: Events oder ein Control.
+(module fehler.f20)
+(use core)
+
+(defisland a :tick 60 :out [(pegel Float :to mix)] (send 0.5 -> pegel))
+(defisland b :tick 60 :out [(pegel Float :to mix)] (send 0.7 -> pegel))

@@ -1,0 +1,9 @@
+;; Fehlerkorpus F14-key-auf-gpu
+;; ERWARTET: Fehler E-GPU-01
+;; MELDUNG:  :key an einem for-each ueber eine GPU-Sammlung. Dort gilt der Platz.
+(module fehler.f14)
+(use core)
+
+(let [ps (for-each [p (prev ps (pool Particle :capacity 1000 :init start)) :key p.id]
+           (with p :age (+ p.age (smooth p.heat 0.1))))]
+  (output main (draw-points ps :size 2.0)))

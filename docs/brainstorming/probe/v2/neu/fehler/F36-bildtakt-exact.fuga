@@ -1,0 +1,11 @@
+;; Fehlerkorpus F36-bildtakt-exact
+;; ERWARTET: Fehler E-TAKT-02
+;; MELDUNG:  Island 'bild' laeuft im Bildtakt und ist :exact. Im Bildtakt ist keine Island exakt. Nimm :visual oder ein Raster.
+(module fehler.f36)
+(use core)
+
+(defisland bild :tick :display :replicate :exact
+  :out [(wert Float :init 0.0)]
+  (send 1.0 -> wert))
+
+(output main (fill (rel 1.0) (port bild wert)))

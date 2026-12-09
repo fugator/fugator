@@ -1,0 +1,9 @@
+;; Fehlerkorpus F50-entered-im-delegate
+;; ERWARTET: Fehler E-REIN-04
+;; MELDUNG:  (entered?) in einem eigenen Zweig eines Delegates. Das Bit ist Zustand des Zweigs; ein Delegate hat keinen.
+(module fehler.f50)
+(use core)
+
+(let [xs (list 1.0 2.0)
+      s  (fold 0.0 xs (fn [acc x] (if (> x 1.5) (if (entered?) (+ acc 10.0) (+ acc x)) acc)))]
+  (output main (fill (rel 1.0) s)))

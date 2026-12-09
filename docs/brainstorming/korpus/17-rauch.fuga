@@ -1,0 +1,100 @@
+;; Korpus 17: Rauch im Raum (Volumen)
+;; Zweck: ein 3D-Feld aus Dichte und Geschwindigkeit, das Haende als Quellen hat,
+;;        und ein Raymarch durch die Dichte.
+;; Trifft: Volumen als Wert auf einem 3D-Raster, generate in 3D, Lifting ueber Volumen,
+;;         prev auf einem Record aus Volumen, iterate als Passes, CPU-Liste im GPU-Delegate.
+;; Form:   nach Gruppe 1 und nach dem Vorschlag zu Gruppe 2, Entscheidung 1 (Pixel-Record, texel).
+(module korpus.rauch)
+(use core input)
+
+(Tracker haende :api :azure-kinect :filter (OneEuro :cutoff 2.0))    ; liefert (List Body)
+
+(Control auftrieb  :default 1.5 :range [0 5])
+(Control zerfall   :default 0.3 :range [0 2])
+(Control cam-angle :default 0.0 :range [0 6.283])
+
+(defrecord Fluid   (vel (Volume Vec3)) (dens (Volume Float)))
+(defrecord Emitter (pos Vec3) (radius Float) (amount Float))
+(defrecord Smoke   (t Float) (trans Float) (light Color))
+
+;; BEFUND V1: generate bekommt eine 3D-Groesse, das Delegate dann einen Voxel statt eines Pixels
+;;            (v.px ist IVec3, v.uvw ist Vec3). Die Dimension haengt am Typ der Groesse.
+
+;; Semi-Lagrange: den Wert von dort holen, wo er herkommt
+(defop advect [(q (Volume t)) (vel (Volume Vec3)) (dt Float)] -> (Volume t)
+  :where [(Lerp t)]                                   ; sample filtert trilinear, braucht Lerp
+  (generate (size-of q)
+    (fn [v] (sample q (- v.uvw (* dt (texel vel v.px)))))))
+
+;; ein Jacobi-Schritt fuer den Druck: sechs Nachbarn
+;; BEFUND V2: texel ausserhalb liefert den Randwert. Fuer Waende braucht die Geschwindigkeit
+;;            aber null am Rand. Die Randregel muss pro Feld waehlbar sein.
+(defop jacobi [(p (Volume Float)) (div (Volume Float))] -> (Volume Float)
+  (generate (size-of p)
+    (fn [v]
+      (/ (- (+ (texel p (+ v.px (ivec3 1 0 0))) (texel p (- v.px (ivec3 1 0 0)))
+               (texel p (+ v.px (ivec3 0 1 0))) (texel p (- v.px (ivec3 0 1 0)))
+               (texel p (+ v.px (ivec3 0 0 1))) (texel p (- v.px (ivec3 0 0 1))))
+            (texel div v.px))
+         6.0))))
+
+;; Geschwindigkeit divergenzfrei machen
+;; BEFUND V3: 20 Schritte ueber ein Volumen sind 20 Passes. Bei 96^3 unkritisch, bei 256^3 nicht.
+;;            explain muss Passes und Speicher zeigen.
+(defop project [(vel (Volume Vec3))] -> (Volume Vec3)
+  (let [div (divergence vel)
+        p   (iterate (fill (size-of vel) 0.0) 20
+              (fn [p i] (jacobi p div)))]
+    (- vel (gradient p))))                            ; Lifting ueber Volumen
+
+;; Quellen einzeichnen
+;; BEFUND V4: fold ueber eine CPU-Liste in einem GPU-Delegate. Die Liste muss dafuer als kleines
+;;            Array mit Obergrenze auf die GPU, und Emitter darf nur Felder fester Groesse haben.
+;;            Gilt genauso in 2D (Metaballs, Lichter).
+(defop splat [(dens (Volume Float)) (es (List Emitter :max 8))] -> (Volume Float)
+  (generate (size-of dens)
+    (fn [v]
+      (fold (texel dens v.px) es
+        (fn [d e]
+          (+ d (* e.amount (smoothstep e.radius 0.0 (distance v.uvw e.pos)))))))))
+
+(let [dt     (seconds tick-dt)
+      size   (vox 96 96 96)                            ; BEFUND V5: keine (rel …)-Groesse fuer Volumen
+      bodies (port haende bodies)
+      es     (for-each [b bodies]
+               (Emitter :pos (to-unit-cube b.hand-right) :radius 0.08 :amount 4.0))
+
+      ;; Der Zustand ist ein Record aus zwei Volumen in einem prev.
+      fluid  (let [old  (prev fluid (Fluid :vel  (fill size (vec3 0 0 0))
+                                           :dens (fill size 0.0)))
+                   vel1 (advect old.vel old.vel dt)
+                   ;; Lifting gemischt: Vec3 * Float * (Volume Float) -> (Volume Vec3)
+                   vel2 (+ vel1 (* (vec3 0 1 0) (* (control auftrieb) dt) old.dens))
+                   vel3 (project vel2)
+                   d1   (advect old.dens vel3 dt)
+                   d2   (* (splat d1 es) (exp (* (- (control zerfall)) dt)))]
+               (Fluid :vel vel3 :dens d2))
+
+      ;; Bild: Raymarch durch die Dichte. Ein 2D-generate liest ein 3D-Volumen.
+      cam    (orbit-camera :angle (control cam-angle) :distance 2.5 :fov 45.0)
+      pic    (generate (rel 1.0)
+               (fn [p]
+                 (let [ray (camera-ray cam p.uv)
+                       hit (ray-box ray (vec3 0 0 0) (vec3 1 1 1))      ; .near und .far
+                       m   (iterate-until (Smoke :t hit.near :trans 1.0 :light (rgb 0 0 0))
+                             (fn [s i]
+                               (let [pos (+ ray.origin (* ray.dir s.t))
+                                     d   (sample fluid.dens pos)
+                                     a   (- 1.0 (exp (* -8.0 d 0.02)))]
+                                 (Smoke :t     (+ s.t 0.02)
+                                        :trans (* s.trans (- 1.0 a))
+                                        :light (+ s.light (* s.trans a (rgb 1.0 0.9 0.8))))))
+                             (fn [s] (or (> s.t hit.far) (< s.trans 0.01)))
+                             :max 128)]
+                   (+ m.light (* m.trans (sky ray.dir))))))]
+  (output main pic))
+
+;; BEFUND V6: Ein Record aus zwei Volumen in einem Pass geht in 3D nicht als Render-Pass
+;;            (mehrere 3D-Ziele), nur als Compute-Pass. Das ist Sache des Compilers, aendert
+;;            aber, was "ein Pass" kostet.
+;; BEFUND V7: Scheiben und Stapel fehlen: (slice vol :z 0.5) -> Texture, Volumen aus Texturen.

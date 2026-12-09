@@ -1,0 +1,11 @@
+;; Fehlerkorpus W07-funktion-liest-kontext
+;; ERWARTET: Hinweis W-HINWEIS-03
+;; MELDUNG:  Funktion 'schritt' liest tick-dt dort, wo sie steht, und wird im Koerper eines every-when aufgerufen. Dort ist tick-dt die Summe. Schreib den fn in den Koerper oder gib die Zeit als Argument.
+(module fehler.w07)
+(use core)
+
+(let [v       (control tempo)
+      c       (> (control takt) 0.5)
+      schritt (fn [p] (+ p (* v (seconds tick-dt))))
+      pos     (every-when c (schritt (prev pos 0.0)))]
+  (output main (fill (rel 1.0) pos)))

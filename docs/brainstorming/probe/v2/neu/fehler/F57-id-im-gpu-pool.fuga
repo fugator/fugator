@@ -1,0 +1,10 @@
+;; Fehlerkorpus F57-id-im-gpu-pool
+;; ERWARTET: Fehler E-GPU-08
+;; MELDUNG:  Feld id vom Typ Id im Element eines GPU-Pools. Auf der GPU ist die Identitaet Platz plus Generation. Moeglich: :domain :cpu.
+(module fehler.f57)
+(use core)
+
+(defrecord Teilchen (id Id) (pos Vec2))
+
+(let [ps (prev ps (pool Teilchen :capacity 1000))]
+  (output main (draw-points ps :size 2.0)))

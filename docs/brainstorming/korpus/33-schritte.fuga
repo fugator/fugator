@@ -1,0 +1,50 @@
+;; Korpus 33: Feste Simulationsschritte
+;; Zweck: ein Seil aus 40 Punkten, das mit 240 Hz gerechnet und mit 60 Hz gezeichnet wird.
+;; Trifft: Verlet mit zwei Schritten Vergangenheit, Schleife mit Aenderung an einer Liste,
+;;         zwei Takte, Zwischenwerte beim Lesen.
+;; Form:   nach Gruppe 1.
+(module korpus.schritte)
+(use core input)
+
+(Touch screen :device :default)
+(Control steif :default 0.9 :range [0 1])
+
+(defisland physik :tick 240
+  :in  [(touches (List TouchPoint) :from screen)]
+  :out [(seil (Array Vec2 40))]
+
+  (let [dt    (seconds tick-dt)
+        start (for-each [i (range 40)] (vec2 0.5 (- 0.9 (* 0.02 i))))
+        ;; BEFUND N33.1: zwei Schritte zurueck. (prev (prev pos …) …) waere ein prev ueber einem
+        ;;               namenlosen Ausdruck (Warnung nach Regel 4). Mit Namen geht es sauber.
+        alt   (prev pos start)
+        aelter (prev alt start)
+        ;; Verlet: neue Lage aus den beiden alten
+        frei  (for-each [p alt q aelter :index i]
+                (if (= i 0) p (+ p (- p q) (* dt dt (vec2 0.0 -9.81)))))
+        ;; BEFUND N33.2: Abstaende einhalten heisst: der Reihe nach ueber die Glieder, jedes aendert
+        ;;               zwei Nachbarn in derselben Liste. Das ist fold ueber Indizes mit set-at.
+        ;;               Ohne In-place-Optimierung waere das 39 Kopien pro Durchlauf.
+        fest  (iterate frei 8
+                (fn [ps k]
+                  (fold ps (range 39)
+                    (fn [xs i]
+                      (let [a (at! xs i) b (at! xs (+ i 1))
+                            d (- b a)
+                            f (* 0.5 (control steif) (- 1.0 (/ 0.02 (max 0.0001 (length d)))))]
+                        (|> xs
+                            (set-at i       (if (= i 0) a (+ a (* f d))))
+                            (set-at (+ i 1) (- b (* f d)))))))))
+        ;; Finger zieht das Ende
+        pos   (match (first touches)
+                ((Some t) (set-at fest 39 t.pos))
+                ((None)   fest))]
+    (send pos -> seil)))
+
+;; Bild mit 60 Hz
+(let [;; BEFUND N33.3: beim Lesen eines schnelleren Ports gibt es drei sinnvolle Werte: den letzten,
+      ;;               alle seit dem letzten Tick, oder den zeitlich passenden Zwischenwert.
+      ;;               Umgekehrt (langsamer Sender, schneller Leser) braucht es Zwischenwerte aus
+      ;;               den letzten zwei, sonst ruckelt es. Das gehoert zu den Lese-Formen (K22).
+      seil (port physik seil :read :latest)]
+  (output main (draw-polyline seil :width 4.0 :smooth true)))

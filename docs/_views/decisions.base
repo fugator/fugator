@@ -1,0 +1,36 @@
+filters:
+  and:
+    - 'type == "decision"'
+    - not:
+        - 'file.inFolder("_templates")'
+properties:
+  file.name:
+    displayName: id
+views:
+  - type: table
+    name: All
+    order:
+      - file.name
+      - note.title
+      - note.status
+      - note.date
+      - note.area
+  - type: table
+    name: Proposed
+    filters:
+      and:
+        - 'status == "proposed"'
+    order:
+      - file.name
+      - note.title
+      - note.date
+  - type: table
+    name: By area
+    groupBy:
+      property: note.area
+      direction: ASC
+    order:
+      - file.name
+      - note.title
+      - note.status
+      - note.date

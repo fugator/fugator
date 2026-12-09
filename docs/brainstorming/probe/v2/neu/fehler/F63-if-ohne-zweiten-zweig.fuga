@@ -1,0 +1,8 @@
+;; Fehlerkorpus F63-if-ohne-zweiten-zweig
+;; ERWARTET: Fehler E-FORM-02
+;; MELDUNG:  if mit 1 statt zwei Zweigen. Fuer Wirkungen gibt es when.
+(module fehler.f63)
+(use core)
+
+(let [x (if (> (control a) 0.5) 1.0)]
+  (output main (fill (rel 1.0) x)))
