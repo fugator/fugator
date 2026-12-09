@@ -370,6 +370,16 @@ def same_tick_delivery(root):
     sub(one(root, 'rule', r'^def deliver\('), r'<= sent', '< sent')
 
 
+def islands_driver_crashes(root):
+    # take_turn looks for the other island where there is none: the model fails on the first step of every pair
+    sub(one(root, 'rule', r'^def take_turn\('), r'sides\[1 - i\]', 'sides[2 - i]')
+
+
+def islands_stop_removed(root):
+    # both stops at NR-16 in the order of reading; the automaton of two islands reaches the second one
+    sub(one(root, 'rule', r'^def in_order\('), r"^([ ]+)open_question\(('NR-16')", r"\g<1>(lambda *words: None)(\g<2>", count=0)
+
+
 DEFECTS = [
     ('the unchanged copy', unchanged, ['Result: ok'], True),
     ('a rule without title', no_title, ['has no property title'], False),
@@ -431,6 +441,7 @@ DEFECTS = [
     ('a driver that puts no case before the guarantees about readings', islands_driver_skips_guarantees,
      ['no driver put a case before it'], True),
     ('a delivery to the tick of the receiver at the send time', same_tick_delivery, ['ZS-19 does not hold'], True),
+    ('a step of the islands on which the model fails', islands_driver_crashes, ['IndexError with'], True),
 ]
 
 
@@ -551,6 +562,7 @@ RISKS = [
     ('a chapter takes a pattern away from the small programs', None, pattern_removed, 'B', True),
     ('the stop at an open question is removed', None, stop_removed, 'C', True),
     ('the delivery between islands changes', None, same_tick_delivery, 'B', True),
+    ('the stop at an open question between islands is removed', None, islands_stop_removed, 'C', True),
 ]
 
 

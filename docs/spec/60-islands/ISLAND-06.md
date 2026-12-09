@@ -15,12 +15,9 @@ b rechnet im Takt 50 und hat Tick 0 begonnen, während a im Takt 120 die Ticks 0
 
 ```pycon
 >>> a, b = Island('a', 120, (1, 1, 1)), Island('b', 50)
->>> sides = (Side(), Side())
->>> for i in (1, 0, 0, 0, 0, 0, 0, 1):
-...     sides = take_turn((a, b), sides, i)[1]
->>> take_turn((a, b), sides, 1)[0]
-('b', 1, 'begins', (Message(sender='a', tick=0, n=0, sent=0), Message(sender='a', tick=1, n=0, sent=2116800000),
-                    Message(sender='a', tick=2, n=0, sent=4233600000)))
+>>> steps = play((a, b), (1, 0, 0, 0, 0, 0, 0, 1, 1))
+>>> steps[-1], [m.sent for m in steps[-1][3]]
+(('b', 1, 'begins', (a0, a1, a2)), [0, 2116800000, 4233600000])
 ```
 
 Die Reihenfolge kommt von der Sendezeit, nicht von der Folge, in der die Nachrichten ankamen:
