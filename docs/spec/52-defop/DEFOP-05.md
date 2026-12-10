@@ -57,6 +57,27 @@ Den Befund gibt hier [[CYCLE-01]], nicht diese Regel, und seine Meldung nennt ke
 ([], [Finding(code='E-KAUSAL-01', line=2, text='Kreis ohne prev: a -> b -> a')])
 ```
 
+Liegt der Kreis ganz im Argument, fließt das Ergebnis des Aufrufs nicht in ihn zurück. Er läuft nicht über die Grenze des Operators, und es ist einer nach [[CYCLE-01]], auf oberster Ebene wie im Wert eines Namens, der nicht zum Kreis gehört:
+
+```fuga finding=E-KAUSAL-01@2
+(defop weiter [(x Int)] -> Int (+ x 1))
+(weiter (let [c (+ c 1)] c))
+```
+
+```fuga finding=E-KAUSAL-01@2
+(defop weiter [(x Int)] -> Int (+ x 1))
+(let [a (weiter (let [c (+ c 1)] c))]
+  a)
+```
+
+Auch hier gibt [[CYCLE-01]] den Befund:
+
+```pycon
+>>> facts = gather(read('(defop weiter [(x Int)] -> Int (+ x 1))\n(weiter (let [c (+ c 1)] c))'))
+>>> list(circle_across(facts)), list(circle_without_prev(facts))
+([], [Finding(code='E-KAUSAL-01', line=2, text='Kreis ohne prev: c -> c')])
+```
+
 Läuft ein Kreis zugleich durch das Argument eines Aufrufs und daneben, hier mit `b` im Argument von `weiter` und im `+`, urteilt diese Regel, und die Meldung nennt den Operator. Die Wege eines Kreises trennt das Modell nicht:
 
 ```fuga finding=E-KAUSAL-01@2
@@ -66,34 +87,38 @@ Läuft ein Kreis zugleich durch das Argument eines Aufrufs und daneben, hier mit
   a)
 ```
 
-Die Meldung nennt die Operatoren, durch deren Argument der Kreis läuft, jeden einmal und in der Reihenfolge ihrer Aufrufe, und sie sagt mit den Worten der Regel, dass ein `prev` im Operator nicht zählt ([[ADR-0039]]). Oben läuft der Kreis zweimal durch `weiter`; mit zwei Operatoren, wie im Fall F12 des Fehlerkorpus, nennt sie beide:
+Die Meldung nennt die Operatoren, durch deren Argument der Kreis läuft, jeden einmal und in der Reihenfolge, in der ihre Aufrufe im Text beginnen, und sie sagt mit den Worten der Regel, dass ein `prev` im Operator nicht zählt ([[ADR-0039]]). Oben läuft der Kreis zweimal durch `weiter`. Mit zwei Operatoren, wie im Fall F12 des Fehlerkorpus, nennt sie beide, einen äußeren Aufruf vor einem inneren:
 
 ```pycon
 >>> list(circle_across(gather(read('(defop weiter [(x Int)] -> Int (+ x 1))\n(let [a (weiter b)\n      b (weiter a)]\n  a)'))))
 [Finding(code='E-KAUSAL-01', line=2, text='Kreis ohne prev über weiter: a -> b -> a; dass ein Operator innen verzögert, zählt nicht')]
 >>> list(circle_across(gather(read('(defop traege [(x Int)] -> Int (prev x 0))\n(defop antrieb [(x Int)] -> Int (* x 2))\n(let [a (traege b)\n      b (antrieb a)]\n  a)'))))
 [Finding(code='E-KAUSAL-01', line=3, text='Kreis ohne prev über traege, antrieb: a -> b -> a; dass ein Operator innen verzögert, zählt nicht')]
+>>> list(circle_across(gather(read('(defop traege [(x Int)] -> Int (prev x 0))\n(defop weiter [(x Int)] -> Int (+ x 1))\n(let [a (weiter (traege b))\n      b (+ a 1)]\n  a)'))))
+[Finding(code='E-KAUSAL-01', line=3, text='Kreis ohne prev über weiter, traege: a -> b -> a; dass ein Operator innen verzögert, zählt nicht')]
 ```
 
 ## Modell
 
-Über einen Kreis, der durch das Argument eines Aufrufs läuft, urteilt diese Regel statt [[CYCLE-01]] ([[30-names]], `ELSEWHERE`), mit demselben Code.
+Über einen Kreis, der durch das Argument eines Aufrufs läuft, urteilt diese Regel statt [[CYCLE-01]] ([[30-names]], `ELSEWHERE`), mit demselben Code. Das Ergebnis des Aufrufs gehört wieder zum Kreis, wenn der Aufruf im Wert eines Namens des Kreises steht.
 
 ```python
 def crossed(group, facts):
-    """The defops through whose arguments the circle runs, each once, in the order of their calls."""
+    """The defops a circle runs through, each once, in the order their calls begin in the text."""
     members = {id(b) for b in group}
+    defops = {id(call) for call, _ in operator_calls(facts)}
     names = []
-    for call, _ in operator_calls(facts):
-        if any(id(use.owner) in members and id(use.binding) in members and not use.in_prev
-               and any(lies_in(use.path, a.path) for a in call.items[1:]) for use in facts.uses):
+    for call, head in facts.notes.get('calls', []):
+        if id(call) in defops and id(head.owner) in members and any(       # the result flows back into the circle
+                id(use.owner) in members and id(use.binding) in members and not use.in_prev
+                and any(lies_in(use.path, a.path) for a in call.items[1:]) for use in facts.uses):
             if call.items[0].text not in names:
                 names.append(call.items[0].text)
     return names
 
 
 def across(group, facts):
-    """Does the circle run through the arguments of a call of a defop?"""
+    """Does the circle run through the argument of a call of a defop whose result flows back into it?"""
     return bool(crossed(group, facts))
 
 
