@@ -1,0 +1,48 @@
+---
+type: rule
+id: PURE-21
+title: "Wo umgebungsfrei verlangt ist: E-FREI-01"
+status: proposed
+decisions:
+  - "[[ADR-0042]]"
+implementation: "noch keine: Das Modell kennt Methoden, `Migrate`, `:else` an Feldern, `Stored` und `Test` nicht (Kästen `methods` und `pure-places` in [[53-purity]])"
+---
+# PURE-21 Wo umgebungsfrei verlangt ist: E-FREI-01
+
+> Wo umgebungsfrei verlangt ist, in Methoden, `Migrate`, `:else` an Feldern und an `Stored` und in Delegates von `Test … :expect`: E-FREI-01, für Gelesenes, Zustand und Wirkung (F28, F29, F33, F34).
+
+Der vierte Punkt der Liste zu P1 ([[ADR-0042]]). Umgebungsfrei ist, was rein ist und nichts liest (kern 3 Nr. 1, Nachtrag vom 03.12.2026); die Orte stehen in `kern.md` 9.1. Ein Code gilt hier für alles, was die Stelle verbietet, auch für Zustand und Wirkung. Für Methoden sagen [[PURE-22]] und [[PURE-23]] mehr.
+
+F29 aus der Probe ohne seine Kopfzeilen: `Migrate` liest `now`, und der Satz verlangt E-FREI-01 in Zeile 3. Das Modell kennt `Migrate` nicht:
+
+```fuga open=library
+(defrecord Stroke (id Int) (born Float))
+
+(Migrate Stroke :from 1 (fn [alt] (Stroke :id alt.id :born now)))
+
+(let [s (prev s (list Stroke))]
+  (output main (fill (rel 1.0) 0.0)))
+```
+
+Mit Zustand statt Gelesenem ist es derselbe Code, hier in Zeile 3:
+
+```fuga open=library
+(defrecord Stroke (id Int) (born Float))
+
+(Migrate Stroke :from 1 (fn [alt] (Stroke :id alt.id :born (smooth 1.0 0.1))))
+
+(let [s (prev s (list Stroke))]
+  (output main (fill (rel 1.0) 0.0)))
+```
+
+F34 aus der Probe ohne seine Kopfzeilen: Der Delegate in `:expect` liest ein Control, und der Satz verlangt E-FREI-01 in Zeile 7:
+
+```fuga open=library
+(defop doppelt [(x Float)] -> Float
+  (* x 2.0))
+
+(Test doppelt-verdoppelt
+  :ticks 1
+  :run    (doppelt 2.0)
+  :expect (fn [trace] (> (last trace) (control schwelle))))
+```
