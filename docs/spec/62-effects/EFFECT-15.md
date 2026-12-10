@@ -11,7 +11,7 @@ implementation: "noch keine: Das Modell kennt keine Wirkung (Kasten `library` in
 
 > Die Wirkungen eines Operators stehen an der Stelle seines Aufrufs, nach denen seiner Argumente.
 
-Aus P5 ([[ADR-0041]]), als Satz N11: "die Argumente eines Aufrufs vor den Wirkungen im Operator, und diese an der Stelle des Aufrufs in ihrer eigenen Textreihenfolge". Ein Operator, der eine Wirkung enthält, ist selbst eine ([[EFFECT-01]]); seine Wirkungen stehen in der Folge des Ticks dort, wo er aufgerufen wird, nicht dort, wo er definiert ist.
+Aus P5 ([[ADR-0041]]), als Satz N11: "die Argumente eines Aufrufs vor den Wirkungen im Operator, und diese an der Stelle des Aufrufs in ihrer eigenen Textreihenfolge". Der Aufruf eines Operators, der eine Wirkung enthält, ist selbst eine ([[EFFECT-01]]); die Wirkungen im Operator stehen in der Folge des Ticks dort, wo er aufgerufen wird, nicht dort, wo er definiert ist.
 
 In `(zeige (melde 1))` ist `(melde 1)` das Argument von `zeige`. Nach dem Satz meldet der Tick erst "melde", dann "zeige". Das Modell hält heute an den beiden `defop` an ([[NR-23]]):
 

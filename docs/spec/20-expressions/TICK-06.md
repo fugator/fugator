@@ -20,7 +20,7 @@ Das Beispiel von [[TICK-01]]: `(+ 0 1)` ist ein `Int` vor dem letzten Ausdruck, 
 (+ 1 1)
 ```
 
-Eine Wirkung vor dem letzten Ausdruck ist erlaubt. Nach dem Satz sendet `main` in jedem Tick 1 an `p`, und sein Wert ist 2; das Modell hält heute an `send` an:
+`(send 1 -> p)` hat den Typ `Unit` ([[LET-12]]) und darf deshalb vor dem letzten Ausdruck stehen. Nach dem Satz sendet `main` in jedem Tick 1 an `p`, und sein Wert ist 2; das Modell hält heute an `send` an:
 
 ```fuga clean open=library
 (send 1 -> p)
