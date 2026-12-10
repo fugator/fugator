@@ -49,7 +49,7 @@ Im Tick fest heißt: Wer den Wert zweimal liest, bekommt zweimal dasselbe, auch 
 
 ## Modell
 
-Das Bit eines Kontexts hält, ob er bei der vorigen Aktivierung des umgebenden Kontexts aktiv war ([[ENTER-04]]). `(entered?)` liest es aus den Zellen, also aus den Ticks davor ([[TICK-02]]); fehlt es, ist es die erste Aktivierung überhaupt. Bindet ein `let` oder ein Parameter den Namen `entered?`, wird statt dessen sein Wert aufgerufen ([[46-entered]]).
+Das Bit eines Kontexts hält, ob er bei der vorigen Aktivierung des umgebenden Kontexts aktiv war ([[ENTER-04]]). `(entered?)` liest es aus den Zellen, also aus den Ticks davor ([[TICK-02]]); fehlt es, ist es die erste Aktivierung überhaupt. Im Körper eines `every-when` liest es statt dessen, ob der Kontext seit dem vorigen Lauf des Körpers eintrat ([[ENTER-08]]). Bindet ein `let` oder ein Parameter den Namen `entered?`, wird statt dessen sein Wert aufgerufen ([[46-entered]]).
 
 ```python
 @form('entered?')
@@ -60,5 +60,9 @@ def eval_entered(node, env, run):
             not_modelled('signatures', f'entered? in Zeile {node.line} ist keine Funktion')
         return value([evaluate(a, env, run) for a in node.items[1:]], run)
     top_level_runs(run)
-    return run.cells.get((context_of(node, run), ENTRY)) is not True
+    context = context_of(node, run)
+    body = slower(node, context, run)
+    if body is not None:
+        return held(context, body, run)
+    return run.cells.get((context, ENTRY)) is not True
 ```

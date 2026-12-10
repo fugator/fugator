@@ -68,6 +68,14 @@ Ein Kreis durch `every-when` ist ein Kreis ([[CYCLE-01]]). Die Form hält zwar e
 
 ![[EVERY-02]]
 
+## Wer wissen muss, dass der Körper läuft
+
+Bevor der Körper läuft, sagt das `every-when` jeder Funktion in `RUNNING`, dass er läuft. Spätere Kapitel halten darüber Zustand: Im Körper ist `(entered?)` durchsichtig und gehalten bis zum nächsten Lauf (E14), und was ein Lauf dabei sieht, sagt [[ENTER-08]] in [[46-entered]]. In der Bedingung liest `(entered?)` den Kontext, in dem die Form steht.
+
+```python
+RUNNING = []      # functions(node, run), told that the body of an every-when runs, before it runs
+```
+
 ## Zustand
 
 ![[EVERY-03]]
@@ -143,10 +151,6 @@ def scan_every(node, scope, owner, facts):
       b 2]
   a)
 ```
-
-### `(entered?)`
-
-In einem `every-when` ist `(entered?)` durchsichtig und gehalten bis zum nächsten Lauf (E14); in einem langsameren Kontext gilt der Eintritt bis zur nächsten Aktivierung des Lesers (kern 4.4 Nr. 3). `(entered?)` steht in [[46-entered]]. Im Körper eines `every-when` enthält das Modell diesen Satz noch nicht und hält an (Kasten `slower-entry`); in der Bedingung liest `(entered?)` den Kontext, in dem die Form steht.
 
 ## Kleine Programme
 

@@ -15,11 +15,11 @@ needs:
 ---
 # Eintritt: `(entered?)`
 
-`(entered?)` sagt, ob ein Teil des Programms gerade zu laufen beginnt (E7). Es ist keine Form, sondern ein eingebauter Wert (kern 1.3), geschrieben als Aufruf ohne Argument; dass es sich im Modell mit `@form` einträgt, sagt nur, wie ein solcher Aufruf ausgewertet wird. Das Kapitel bringt `(entered?)` für die Zweige von `if` und für die oberste Ebene ins Modell (kern 4.4 Nr. 1, 4 und 5). Was es in den übrigen Kontexten bedeutet, was ein `reset-when` oder ein langsamerer Kontext an ihm ändert und was ein Swap als Eintritt zählt, enthält das Modell noch nicht; das steht in den Kästen am Ende.
+`(entered?)` sagt, ob ein Teil des Programms gerade zu laufen beginnt (E7). Es ist keine Form, sondern ein eingebauter Wert (kern 1.3), geschrieben als Aufruf ohne Argument; dass es sich im Modell mit `@form` einträgt, sagt nur, wie ein solcher Aufruf ausgewertet wird. Das Kapitel bringt `(entered?)` für die Zweige von `if` und für die oberste Ebene ins Modell, auch im Körper eines `reset-when` und eines `every-when` (kern 4.4 Nr. 1, 3, 4 und 5). Was es in den übrigen Kontexten bedeutet und was ein Swap als Eintritt zählt, enthält das Modell noch nicht; das steht in den Kästen am Ende.
 
 ## Was der Prüfer an `(entered?)` aufschreibt
 
-Der Prüfer schreibt jedes `(entered?)` auf; [[ENTER-04]] liest daraus. Er hält an, wo der Satz, der den Wert bestimmt, noch nicht im Modell steht: im Körper eines `reset-when` und eines `every-when` (Kästen `reset-entry` und `slower-entry` unten). Mit Argumenten ist der Aufruf nicht bestimmt (Kasten `signatures`), auch in einem Zweig, der nie läuft.
+Der Prüfer schreibt jedes `(entered?)` auf; [[ENTER-04]] und [[ENTER-08]] lesen daraus. Mit Argumenten ist der Aufruf nicht bestimmt (Kasten `signatures`), auch in einem Zweig, der nie läuft.
 
 Bindet ein `let` oder ein Parameter den Namen `entered?`, ist sein Aufruf der Aufruf dieses Werts, wie am Kopf jedes Aufrufs ([[20-expressions]]); ist der Wert keine Funktion, ist das Programm nicht bestimmt (Kasten `signatures`). Ein solcher Aufruf ist kein `(entered?)`, und der Prüfer schreibt ihn nicht auf. Ob `entered?` den eingebauten Wert meint, wo ein `let` denselben Namen bindet, die Bindung dort aber noch nicht sichtbar ist, fragt [[NR-31]]; bis zur Antwort liest der Prüfer ein solches Programm zweimal, wie bei jedem eingebauten Namen ([[30-names]]). Die Argumente liest der Prüfer in jedem Fall wie bei jedem Aufruf. Wo die Beispiele dazu einen Wert ergeben, rufen sie einen `fn` auf ([[50-fn]]).
 
@@ -40,12 +40,6 @@ def scan_entered(node, scope, owner, facts):
         leave_open(facts, 'signatures', f'entered? mit Argumenten in Zeile {node.line}')
     else:
         facts.note('entered', node)
-        for form in facts.notes.get('resets', []):
-            if any(lies_in(node.path, e.path) for e in form.items[2:]):
-                leave_open(facts, 'reset-entry', f'(entered?) in Zeile {node.line} im Körper eines reset-when')
-        for form in facts.notes.get('every-whens', []):
-            if any(lies_in(node.path, e.path) for e in form.items[2:]):
-                leave_open(facts, 'slower-entry', f'(entered?) in Zeile {node.line} im Körper eines every-when')
     for item in node.items[1:]:
         scan(item, scope, owner, facts)
 ```
@@ -65,7 +59,7 @@ def scan_entered(node, scope, owner, facts):
   (entered?))
 ```
 
-Weil der Prüfer einen solchen Aufruf nicht aufschreibt, hält das Modell auch im Körper eines `reset-when` nicht an:
+Auch im Körper eines `reset-when` ist ein solcher Aufruf kein `(entered?)`:
 
 ```fuga clean value=5,5
 (let [entered? (fn [] 5)]
@@ -101,6 +95,20 @@ Weil der Prüfer einen solchen Aufruf nicht aufschreibt, hält das Modell auch i
 ![[ENTER-05]]
 
 ![[NR-32]]
+
+## `reset-when` und langsamere Kontexte
+
+Ein `reset-when` und ein `every-when` sind keine Kontexte ([[ENTER-02]]). Ein Reset um einen Kontext lässt ihn neu eintreten, einer in ihm ändert nichts, und im Körper eines `every-when` gilt ein Eintritt bis zum nächsten Lauf (kern 4.4 Nr. 3).
+
+![[ENTER-06]]
+
+![[ENTER-07]]
+
+![[ENTER-08]]
+
+![[ENTER-10]]
+
+![[NR-20]]
 
 ## Wozu
 
@@ -168,34 +176,6 @@ In der Bedingung steht `(entered?)` nicht im Körper; es liest den Kontext, in d
 
 > [!missing] resume-entry
 > Nach `:resume` ist `(entered?)` auf oberster Ebene nicht wahr (kern 4.4 Nr. 4). Das Modell kennt weder `:resume` noch Snapshots; jeder Lauf beginnt mit leeren Zellen.
-
-### `reset-when` und langsamere Kontexte
-
-> [!missing] reset-entry
-> Ein `reset-when` um einen Kontext löscht dessen Vorgeschichte; innerhalb ist es durchsichtig (kern 4.4 Nr. 3). Das Modell enthält den Satz noch nicht: Steht `(entered?)` im Körper eines `reset-when`, ist das Programm nicht bestimmt, auch wo der Satz es bestimmt.
-
-```fuga clean open=reset-entry
-(reset-when false (entered?))
-```
-
-```fuga clean open=reset-entry
-(reset-when true
-  (if true (entered?) false))
-```
-
-> [!missing] slower-entry
-> In einem langsameren Kontext gilt der Eintritt bis zur nächsten Aktivierung des Lesers (kern 4.4 Nr. 3); für `every-when` sagt E14: "`(entered?)` ist durchsichtig und gehalten bis zum nächsten Lauf". Das Modell enthält den Satz noch nicht: Steht `(entered?)` im Körper eines `every-when`, ist das Programm nicht bestimmt.
-
-```fuga clean open=slower-entry
-(every-when true (entered?))
-```
-
-```fuga clean open=slower-entry
-(every-when false
-  (if true (entered?) false))
-```
-
-In der Bedingung eines `reset-when` oder `every-when` rechnet das Modell, wie die Beispiele unter "Wozu" zeigen.
 
 ### Fehlende Werte
 
