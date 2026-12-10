@@ -95,7 +95,7 @@ def gather(trees):
     return facts
 ```
 
-Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operatoren und Werte, die kern 1.3 aufzählt, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Bindet ein `let` denselben Namen, verdeckt die Bindung ihn im ganzen `let` ([[LET-08]]).
+Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operatoren und Werte, die kern 1.3 beim Namen nennt, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Bindet ein `let` denselben Namen, verdeckt die Bindung ihn im ganzen `let` ([[LET-08]]).
 
 ![[FORM-01]]
 

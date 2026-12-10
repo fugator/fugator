@@ -5,13 +5,13 @@ title: "Verdeckt im ganzen `let`"
 status: proposed
 decisions:
   - "[[ADR-0031]]"
-implementation: "in `lookup_let` ([[LET-03]]) und am Kopf jedes Aufrufs ([[20-expressions]]): Was ein Name ohne Bindung meint, steht in keiner Bindung des Programms, also findet die Suche die Bindung des `let` überall darin; bindet ein `let` den Namen einer Form, hält das Modell an ([[NR-38]])"
+implementation: "in `lookup_let` ([[LET-03]]) und am Kopf jedes Aufrufs ([[20-expressions]]): Was ein Name ohne Bindung meint, steht in keiner Bindung des Programms, also findet die Suche die Bindung des `let` überall darin; bindet ein `let` oder `fn` einen Namen, der wie eine Form heißt, hält das Modell an ([[NR-38]])"
 ---
 # LET-08 Verdeckt im ganzen `let`
 
 > Eine Bindung verdeckt im ganzen `let`, was derselbe Name ohne Bindung meint.
 
-Ohne Bindung meint ein Name etwas, wenn er eingebaut ist oder aus der Bibliothek kommt: die Operatoren und Werte aus kern 1.3, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Ob auch der Name einer Form dazugehört, fragt [[NR-38]]. Der Satz beantwortet [[NR-31]]. Vor seiner Bindung im selben `let` ist ein solcher Name damit kein äußerer Name im Sinn von [[LET-06]], sondern ein Vorwärtsverweis, und den gibt es nur in `prev` ([[LET-03]]):
+Ohne Bindung meint ein Name etwas, wenn er eingebaut ist oder aus der Bibliothek kommt: die Operatoren und Werte, die kern 1.3 beim Namen nennt, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Ob auch der Name einer Form dazugehört, fragt [[NR-38]]. Der Satz beantwortet [[NR-31]]. Vor seiner Bindung im selben `let` ist ein solcher Name damit kein äußerer Name im Sinn von [[LET-06]], sondern ein Vorwärtsverweis, und den gibt es nur in `prev` ([[LET-03]]):
 
 ```fuga finding=E-NAME-01@1
 (let [a (not true)
@@ -24,6 +24,14 @@ Ebenso für einen Wert aus kern 1.3:
 ```fuga finding=E-NAME-01@1
 (let [a now
       now 5]
+  a)
+```
+
+Ebenso für einen Namen der Bibliothek, hier einen aus kern 4.4 Nr. 6:
+
+```fuga finding=E-NAME-01@1
+(let [a (rising true)
+      rising (fn [x] x)]
   a)
 ```
 
@@ -76,6 +84,14 @@ Ein `prev` darf auf die Bindung nach vorn blicken, auch auf die eigene. Ein Zäh
   a)
 ```
 
+Verdeckt wird nur im `let`, das bindet. Außerhalb eines inneren `let`, das `not` bindet, meint `not` weiter den eingebauten Operator:
+
+```fuga clean value=false
+(let [a (not true)
+      b (let [not (fn [x] x)] (not true))]
+  a)
+```
+
 Der Satz spricht nur davon, was der Name ohne Bindung meint. Bindet das Programm ihn weiter außen, ist diese Bindung der äußere Name, und vor der inneren Bindung gilt sie ([[LET-06]]):
 
 ```fuga clean value=11,11
@@ -83,12 +99,4 @@ Der Satz spricht nur davon, was der Name ohne Bindung meint. Bindet das Programm
   (let [a (entered?)
         entered? (fn [] 6)]
     (+ a (entered?))))
-```
-
-Ebenso für einen Namen der Bibliothek, hier einen aus kern 4.4 Nr. 6:
-
-```fuga finding=E-NAME-01@1
-(let [a (rising true)
-      rising (fn [x] x)]
-  a)
 ```

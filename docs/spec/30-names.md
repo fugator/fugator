@@ -61,7 +61,7 @@ def scan_let(node, scope, owner, facts):
 
 ![[NR-38]]
 
-Bindet ein `let` oder ein `fn` den Namen einer Form, hält der Prüfer an und liest darin nichts weiter. Als Formen zählen die aus kern 1.1, mit `catch` und `frame`, und die Köpfe der Umschreibungen aus kern 1.2:
+Bindet ein `let` oder ein `fn` einen Namen, der wie eine Form heißt, hält der Prüfer an und liest darin nichts weiter. Als Namen von Formen zählen die Formen aus kern 1.1 mit `catch` und `frame`, die Köpfe der Umschreibungen aus kern 1.2 und `try` aus dem Nachtrag zu kern 1.1:
 
 ```python
 FORM_NAMES = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface', 'instance', 'defisland',
