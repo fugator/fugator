@@ -50,6 +50,27 @@ Das gilt auch, wenn der Zustand dazwischen neu beginnt: Im zweiten Tick beginnt 
       7)))
 ```
 
+Den Vergleich mit dem vorigen Tick braucht das Modell trotzdem, denn die Probe sieht die Art eines Zweigs nicht, wo sie an etwas anderem anhält als an den Signaturen ([[IF-01]]). In den nächsten zwei Programmen teilt sie in beiden Ticks durch 0.0 (Kasten `non-finite`): Im ersten Tick läuft der erste Zweig und gibt einen `Int`, im zweiten läuft der zweite und gibt einen `Float`. Erst am Ende des zweiten Ticks sieht das Modell, dass `v` einmal einen `Int` und einmal einen `Float` hielt:
+
+```fuga clean open=signatures ticks=2
+(let [s (+ (prev s 0.0) 1.0)
+      v (if (< s 1.5)
+          (if (< (/ 1.0 (- s 2.0)) 5.0) 1 2)
+          (/ 1.0 (- s 1.0)))]
+  7)
+```
+
+Ebenso, wenn `v` im zweiten Tick in einem `reset-when` neu beginnt:
+
+```fuga clean open=signatures ticks=2
+(let [s (+ (prev s 0.0) 1.0)]
+  (reset-when (< 1.5 s)
+    (let [v (if (< s 1.5)
+              (if (< (/ 1.0 (- s 2.0)) 5.0) 1 2)
+              (/ 1.0 (- s 1.0)))]
+      7)))
+```
+
 Was ein `prev` gelesen hat, merkt sich das Modell nur für den Tick, in dem es gelesen wurde. Ein Programm, das danach läuft, sieht es nicht, auch wenn sein `let` an derselben Stelle steht und denselben Namen bindet:
 
 ```pycon
@@ -59,7 +80,7 @@ Was ein `prev` gelesen hat, merkt sich das Modell nur für den Tick, in dem es g
 [0.5]
 ```
 
-Ohne `if` wechselt hier der Wert des Programms: Er ist im ersten Tick der Startwert 0.5, im zweiten `true` und ab dem dritten 1. Keine Zelle hält dabei in einem Tick einen `Int` und einen `Float`; das Modell hält an, weil der Wert des Programms einmal ein `Float` und einmal ein `Int` ist:
+Ohne `if` wechselt hier der Wert des Programms: Er ist im ersten Tick der Startwert 0.5, im zweiten `true` und ab dem dritten 1. Keine Zelle hält dabei in einem Tick einen `Int` und einen `Float`; das Modell hält an, weil der Wert des Programms einmal ein `Float` und einmal ein `Int` ist. Dorthin kommt das Programm nur, weil das Modell `Bool` nicht mitzählt (Kasten `signatures`): Nach [[PREV-07]] ist die Zelle von `(prev x true)` ein `Bool`, und dass sie eine 1 bekommt, bemerkt es nicht:
 
 ```fuga clean open=signatures ticks=3
 (let [x 1
