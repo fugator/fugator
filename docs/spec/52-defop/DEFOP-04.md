@@ -20,7 +20,7 @@ source: "kern 4.1 Nr. 6 (E1, E5)"
 
 Liefe sein Zustand weiter, während der Zweig ruht, gäbe der dritte Tick 3 statt 2.
 
-"Derselbe Operator mit Zustand in mehreren Zweigen sind mehrere Instanzen; `check` warnt" (kern 4.5 Nr. 5; im Fehlerkorpus `W-ZUSTAND-01`). Den Hinweis gibt das Modell nicht; es hält an (Kasten `instances` in [[52-defop]]):
+"Derselbe Operator mit Zustand in mehreren Zweigen sind mehrere Instanzen; `check` warnt" (kern 4.5 Nr. 5; im Fehlerkorpus `W-ZUSTAND-01`). Die Warnung gibt das Modell nicht; es hält an (Kasten `instances` in [[52-defop]]):
 
 ```fuga clean open=instances
 (defop zaehler [] -> Int

@@ -46,6 +46,15 @@ Ein Kreis, der neben dem Aufruf entlangläuft, ist einer nach [[CYCLE-01]]. Hier
   a)
 ```
 
+Schließt derselbe Kreis auch neben dem Aufruf, hier über `b` im `+`, hält das Modell ebenfalls an, obwohl er dann nach jeder Antwort auf [[NR-37]] einer nach [[CYCLE-01]] ist. Die Wege eines Kreises trennt das Modell nicht; den Befund gibt es hier nicht:
+
+```fuga clean open=NR-37
+(defop weiter [(x Int)] -> Int (+ x 1))
+(let [a (+ b (weiter b))
+      b (+ a 1)]
+  a)
+```
+
 ## Modell
 
 Über einen Kreis, der durch das Argument eines Aufrufs läuft, urteilt diese Regel statt [[CYCLE-01]] ([[30-names]], `ELSEWHERE`).
