@@ -50,9 +50,10 @@ Do not make a survivor disappear by rewriting the line so that the tool no longe
 
 ## Reading `risk`
 
-`Class: A`, `B` or `C` in the last line is computed from what the change touches and from the verdicts of the model on every small program before and after.
+`Class: A`, `B` or `C` in the last line is computed from what the change touches and from the verdicts of the model on every small program and on every program of a `fuga` block of the specification, before and after; a program of an example is judged by both models (ADR-0033).
 
 - `Verdicts: … newly given` is growth: programs the model did not contain yet now have a verdict. If they stopped at an open question before, it is class C: a question is answered by a decision, never by code.
+- `inputs of sessions that stopped at an open question … now give a result or a fault of the program` is class C too: a question is answered by a decision, never by code.
 - `changed` or `withdrawn` means the model now says something else to a program it had already judged. That is never class A. Say in the pull request which rule or decision makes it right.
 - `STOP` is not a class. The change removes a note or a file of the history, or alters the text of a decided decision. Undo that part.
 

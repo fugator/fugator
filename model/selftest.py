@@ -19,8 +19,8 @@ grows. What a vault holds only for a while, the self-test brings along as its FI
 with code, a rule that waits for a decision, an interpretation, an open question and a box the
 code stops at, and an example the checker leaves open at that question. It plants the fixture
 into every copy, so the unchanged copy shows that check accepts it. What only the running model
-shows (its verdicts on the small programs, a stop they reach, the delivery between islands) still
-comes from the model. The copies live in the temporary folder of the system and are removed
+shows (its verdicts on the small programs, a stop they reach, the delivery between islands, a code
+a finding carries) still comes from the model. The copies live in the temporary folder of the system and are removed
 afterwards; nothing is written into the repository. Standard library only.
 """
 import sys
@@ -645,8 +645,26 @@ def history_grew(root):
     (root / 'docs' / 'research' / 'selftest-note.md').write_text('Notiz.\n', encoding='utf-8')
 
 
-def operator_changed(root):
-    sub(one(root, 'chapter', r"whole\(a, '\+'\) \+ whole\(b, '\+'\)"), r"whole\(a, '\+'\) \+ whole\(b, '\+'\)", "whole(a, '+') - whole(b, '+')")
+def code_renamed(root):
+    # a finding gets another code: a verdict changes, and no program or input moves between a stop and a verdict, which
+    # a change of an operator can do through an example that stops at NR-15 (ADR-0033)
+    sub(one(root, 'rule', r"Finding\('E-NAME-02'"), r"Finding\('E-NAME-02'", "Finding('E-NAME-09'")
+
+
+def checker_answers(root):
+    # where an example stopped at an open question, the checker reports a finding: the program gets a verdict (ADR-0033, 1)
+    sub(planted(root, 'SELFTEST-02'), r"leave_open\(facts, 'NR-98', 'nur im Selbsttest'\)", "facts.malformed.append((node.line, 'nur im Selbsttest'))")
+
+
+def checker_answers_unseen(root):
+    # the same, and the example is gone; the model after the change still judges it (ADR-0033, 2)
+    checker_answers(root)
+    drop_blocks(planted(root, 'SELFTEST-02'), r'fuga clean open=NR-98')
+
+
+def session_answered(root):
+    # an input of a session that stopped at an open question gives a result (ADR-0033, 3)
+    sub(planted(root, 'SELFTEST-02'), r"^(    )open_question\('NR-98'", r"\g<1>(lambda *words: None)('NR-98'")
 
 
 def rule_moves(root):
@@ -677,8 +695,8 @@ def reached(root):
 def stop_removed(root):
     # in model code, the Python in the notes of docs/spec/, where the call stands indented inside a function; not in an
     # example that shows the call, and not in the code of a proposal, which runs only with --with. And a question small
-    # programs stop at, which no leave_open of the checker names, so that they stop at it in evaluation: risk compares
-    # only what the drivers say and cannot see a stop that only examples reach (whether it should is issue #89).
+    # programs stop at, which no leave_open of the checker names, so that they stop at it in evaluation: this case keeps
+    # to what the drivers say; a stop that only examples reach has cases of its own (ADR-0033).
     # Every stop at that question in the note goes, as a note may stop at it twice.
     left = {q for path in notes(root, having=LEFT_OPEN) for q in re.findall(LEFT_OPEN, path.read_text(encoding='utf-8'))}
     questions = reached(root) - left
@@ -712,9 +730,13 @@ RISKS = [
     ('a file of the history disappears', history_grew, None, 'STOP', False),
     ('a proposed rule moves to another chapter', None, rule_moves, 'A', False),
     ('a decided rule moves to another chapter', decide_a_rule, rule_moves, 'C', False),
-    ('a verdict the model already gave changes', None, operator_changed, 'B', True),
+    ('a verdict the model already gave changes', None, code_renamed, 'B', True),
     ('a chapter takes a pattern away from the small programs', None, pattern_removed, 'B', True),
     ('the stop at an open question is removed', None, stop_removed, 'C', True),
+    ('the checker gives a verdict where an example stopped at an open question', None, checker_answers, 'C', True),
+    ('the checker gives a verdict where an example stopped at an open question, and the example is gone', None,
+     checker_answers_unseen, 'C', True),
+    ('an input of a session that stopped at an open question gives a result', None, session_answered, 'C', True),
     ('the delivery between islands changes', None, same_tick_delivery, 'B', True),
     ('the stop at an open question between islands is removed', None, islands_stop_removed, 'C', True),
 ]

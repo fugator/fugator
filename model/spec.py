@@ -54,6 +54,7 @@ import sys
 sys.dont_write_bytecode = True
 
 import ast            # noqa: E402
+import contextlib     # noqa: E402
 import dis            # noqa: E402
 import doctest        # noqa: E402
 import hashlib        # noqa: E402
@@ -1090,8 +1091,53 @@ def cmd_gaps(args):
     return 0
 
 
+def examples_of(spec):
+    """The blocks fuga and pycon that `check` runs without --with: those of the chapters and of the notes they embed."""
+    for ch in spec.chapters:
+        for note in [ch] + [spec.notes[name] for _, name in ch.embeds if name in spec.notes]:
+            yield from (b for b in note.blocks if b.lang in ('fuga', 'pycon'))
+
+
+def example_verdict(ns, text, ticks):
+    """What the model says to the program of an example, in the form of the verdicts of the drivers."""
+    try:
+        findings, undetermined = ns['check_text'](text)
+        codes = [f.code for f in findings]
+        if any(ns['is_error'](f) for f in findings):
+            return ['error', codes]
+        if undetermined:
+            return ['open', undetermined[0].split(':')[0]]
+        return ['determined', [codes, [ns['show_value'](v) for v in ns['run_program'](ns['read'](text), ticks)]]]
+    except ns['Unspecified'] as stop:
+        return ['open', stop.question]
+    except Exception as e:                               # noqa: BLE001 (a crash is a verdict too, as in the drivers)
+        return ['crash', f'{type(e).__name__}: {e}']
+
+
+def session_outcomes(spec, name, text):
+    """What each input of a session says under this model, run after the inputs before it as `check` runs them: a result,
+    a fault of the program (Rejected, ReadError), a stop at a question or a box (open), or another error of Python."""
+    note = spec.notes.get(name)
+    home = None if note is None else note.home or note
+    globs = dict(home.module.__dict__ if home is not None and home.module is not None else spec.ns)
+    faults = tuple(spec.ns[n] for n in ('Rejected', 'ReadError') if n in spec.ns)
+    out = []
+    for example in doctest.DocTestParser().get_examples(text):
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                exec(compile(example.source, '<pycon>', 'single'), globs)
+            out.append(['result'])
+        except spec.ns.get('Unspecified', ()) as stop:
+            out.append(['open', stop.question])
+        except Exception as e:                           # noqa: BLE001
+            out.append(['fault' if isinstance(e, faults) else 'error', type(e).__name__])
+    return out
+
+
 def cmd_verdicts(args):
-    """For `risk`: what the model says to every case of every driver that offers them, one JSON line each."""
+    """For `risk`: what the model says to every case of every driver that offers them, to every program of an example and
+    to every input of a session, one JSON line each (ADR-0033). The examples are those `check` runs here and, with
+    --examples-of, in that vault too; a program runs as many ticks as its longest example asks, at least four."""
     spec = Spec(args['vault']).load()
     for path, line, problem in spec.problems:
         print(f'ERROR {Path(path).name}:{line}: {problem}', file=sys.stderr)
@@ -1102,6 +1148,21 @@ def cmd_verdicts(args):
         driver = runpy.run_path(str(path))
         for case, verdict in driver['verdicts'](api) if 'verdicts' in driver else ():
             print(json.dumps([path.name, case, verdict], ensure_ascii=False))
+    programs, sessions = {}, set()
+    for vault in [spec] + ([Spec(args['examples_of'])] if args['examples_of'] else []):
+        for b in examples_of(vault):
+            if b.lang == 'fuga':
+                want = b.want()
+                asked = want['ticks'] if want.get('ticks', '').isdecimal() else len(want['value'].split(',')) if 'value' in want else 0
+                programs[b.text] = max(programs.get(b.text, 4), int(asked))
+            else:
+                sessions.add((b.note.name, b.text))
+    for text, ticks in sorted(programs.items()):
+        print(json.dumps(['examples', text, example_verdict(spec.ns, text, ticks)], ensure_ascii=False))
+    for name, text in sorted(sessions):
+        sources = [e.source.rstrip('\n') for e in doctest.DocTestParser().get_examples(text)]
+        for k, outcome in enumerate(session_outcomes(spec, name, text)):
+            print(json.dumps(['sessions', '\n'.join([name] + sources[:k + 1]), outcome], ensure_ascii=False))
     return 0
 
 
@@ -1189,10 +1250,11 @@ def path_class(rel, old, new):
     return 'B', 'a path the classes do not know'
 
 
-def fingerprint(vault, drivers):
-    """What the model under a vault says to every case of the drivers, or None if it cannot say."""
-    out = subprocess.run([sys.executable, '-I', __file__, 'verdicts', '--vault', str(vault), '--drivers', str(drivers)],
-                         capture_output=True, text=True, encoding='utf-8')
+def fingerprint(vault, drivers, other):
+    """What the model under a vault says to every case of the drivers, to the programs of the examples and to the inputs
+    of the sessions of both vaults, or None if it cannot say."""
+    out = subprocess.run([sys.executable, '-I', __file__, 'verdicts', '--vault', str(vault), '--drivers', str(drivers),
+                          '--examples-of', str(other)], capture_output=True, text=True, encoding='utf-8')
     if out.returncode != 0:
         return None
     return {(driver, case): verdict for driver, case, verdict in map(json.loads, out.stdout.splitlines())}
@@ -1201,11 +1263,15 @@ def fingerprint(vault, drivers):
 def cmd_risk(args):
     """The class of the change between a base and the files here.
 
+    Verdicts count for the cases of the drivers, each side judging its own, and for every program of an example that
+    `check` runs on either side, judged by the model before and by the model after (ADR-0033).
+
     A: growth. Nothing decided is touched, and no verdict the model already gave changes; programs the
-       model did not contain yet may get a verdict.
+       model did not contain yet, or that stopped at a box, may get a verdict.
     B: the judge and the rules of work change, or a verdict already given changes.
-    C: something decided is touched, a status is given that only Johannes gives, or a program that
-       stopped at an open question gets a verdict.
+    C: something decided is touched, a status is given that only Johannes gives, a program that
+       stopped at an open question gets a verdict, or an input of a session that stopped at an open
+       question gets a result or a fault of the program.
     STOP: something that never happens: history or a note removed, the text of a decided decision changed."""
     root = Path(args['vault']).resolve().parent
     if not args['base']:
@@ -1235,24 +1301,42 @@ def cmd_risk(args):
                     (Path(tmp) / rel).parent.mkdir(parents=True, exist_ok=True)
                     (Path(tmp) / rel).write_bytes(content)
             drivers = root / 'model' / 'drivers'
-            before, after = fingerprint(Path(tmp) / 'docs', drivers), fingerprint(root / 'docs', drivers)
+            before = fingerprint(Path(tmp) / 'docs', drivers, root / 'docs')
+            after = fingerprint(root / 'docs', drivers, Path(tmp) / 'docs')
         if before is None or after is None:
             found.append(('B', 'the model does not load on one side, so verdicts cannot be compared', 'model'))
         else:
             questions = {Path(rel).stem for rel, text in old.items()
                          if rel.startswith('docs/spec/') and rel.endswith('.md') and re.search(rb'^type: question\s*$', text, re.M)}
+            inputs = {case: v for case, v in before.items() if case[0] == 'sessions'}      # sentence 3: only their stops count
+            before = {case: v for case, v in before.items() if case[0] != 'sessions'}
             given = {case: v for case, v in before.items() if v[0] != 'open'}
             changed = [case for case, v in given.items() if after.get(case, ['open'])[0] != 'open' and after[case] != v]
             withdrawn = [case for case in given if after.get(case, ['open'])[0] == 'open']
-            new_given = [case for case, v in after.items() if v[0] != 'open' and case not in given]
+            new_given = [case for case, v in after.items() if case[0] != 'sessions' and v[0] != 'open' and case not in given]
             answered = [case for case in new_given if before.get(case, ['open', ''])[1] in questions]
-            lines.append(f'Verdicts: {len(after)} cases; {len(new_given)} newly given, {len(changed)} changed, {len(withdrawn)} withdrawn')
-            for case in (answered + changed + withdrawn)[:5]:
-                lines.append(f'  {case[1]}: before {json.dumps(before.get(case, ["open"]), ensure_ascii=False)}, now {json.dumps(after.get(case, ["open"]), ensure_ascii=False)}')
+            told = [case for case, v in inputs.items() if v[0] == 'open' and v[1] in questions
+                    and after.get(case, ['open'])[0] in ('result', 'fault')]
+            examples = sum(1 for case in after if case[0] == 'examples')
+            cases = sum(1 for case in after if case[0] not in ('examples', 'sessions'))
+            lines.append(f'Verdicts: {cases} cases of the drivers, {examples} programs of examples, {len(inputs)} inputs of sessions; '
+                         f'{len(new_given)} newly given, {len(changed)} changed, {len(withdrawn)} withdrawn')
+            for case in (answered + told + changed + withdrawn)[:5]:
+                if case[0] == 'sessions':
+                    note, *so_far = case[1].split('\n')               # its note, then its inputs up to this one
+                    shown = f'{note}: {so_far[-1]}'
+                else:
+                    shown = ' '.join(str(case[1]).split())
+                lines.append(f'  {shown}: before {json.dumps(inputs.get(case, before.get(case, ["open"])), ensure_ascii=False)}, '
+                             f'now {json.dumps(after.get(case, ["open"]), ensure_ascii=False)}')
             if answered:
                 stops = sorted({before[case][1] for case in answered})
                 found.append(('C', f"{len(answered)} programs that stopped at an open question ({', '.join(stops)}) now get a verdict; "
                                    'a question is answered by a decision', 'model'))
+            if told:
+                stops = sorted({inputs[case][1] for case in told})
+                found.append(('C', f"{len(told)} inputs of sessions that stopped at an open question ({', '.join(stops)}) now give a "
+                                   'result or a fault of the program; a question is answered by a decision', 'model'))
             if changed or withdrawn:
                 found.append(('B', f'{len(changed) + len(withdrawn)} verdicts the model already gave change', 'model'))
     worst = max((c for c, _, _ in found), key=ORDER.index, default='A')
@@ -1271,7 +1355,7 @@ def cmd_risk(args):
 
 def main(argv):
     cmd = argv[1] if len(argv) > 1 and not argv[1].startswith('-') else 'check'
-    valued = ('--vault', '--drivers', '--sources', '--with', '--ticks', '--base')     # each takes the word after it
+    valued = ('--vault', '--drivers', '--sources', '--with', '--ticks', '--base', '--examples-of')    # each takes the word after it
     switches = valued + ('--no-verdicts', '--no-drivers', '-v')                     # only these: a program may begin with -
 
     def option(name, default):
@@ -1283,7 +1367,8 @@ def main(argv):
             'sources': option('--sources', str(Path(vault) / 'brainstorming')),
             'with': [argv[i + 1] for i, a in enumerate(argv) if a == '--with'],
             'names': [a for i, a in enumerate(argv) if i >= 2 and i not in taken and a not in switches],
-            'ticks': option('--ticks', '4'), 'base': option('--base', ''), 'no_verdicts': '--no-verdicts' in argv,
+            'ticks': option('--ticks', '4'), 'base': option('--base', ''), 'examples_of': option('--examples-of', ''),
+            'no_verdicts': '--no-verdicts' in argv,
             'no_drivers': '--no-drivers' in argv, 'verbose': '-v' in argv}
     commands = {'check': cmd_check, 'queue': cmd_queue, 'register': cmd_register, 'sources': cmd_sources, 'seal': cmd_seal,
                 'run': cmd_run, 'gaps': cmd_gaps, 'risk': cmd_risk, 'verdicts': cmd_verdicts, 'vendor': cmd_vendor}
