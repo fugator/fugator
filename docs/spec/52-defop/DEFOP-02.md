@@ -160,11 +160,30 @@ DEFINED.append(define_operators)
 
 Wo der Prüfer am Namen eines `defop` anhält: wo der Name noch eine andere Bedeutung hat, auch wo er großgeschrieben ist oder mit `def` beginnt ([[NR-36]]), wo er vor seiner Definition oder im Körper eines anderen `defop` steht ([[NR-34]]), wo der Körper ihn selbst benutzt (`recursion`), wo er nicht am Kopf eines Aufrufs steht (`function-values`), wo ein Aufruf zu viele oder zu wenige Argumente hat und wo niemand ihn aufruft (`signatures`).
 
+Welche Namen ohne Bindung gelten, braucht der Prüfer für ein `let` nicht mehr, seit eine Bindung im ganzen `let` verdeckt, was der Name ohne sie meint ([[LET-08]]). Für den Namen eines `defop` führt diese Regel sie selbst: die eingebauten Namen, die kern 1.3 und kern 2 Nr. 4 nennen, die Namen der Bibliothek aus kern 4.4 Nr. 6, die Operatoren und was das Modell als Form kennt.
+
 ```python
+KERN_NAMES = {              # kern 1.3 and its Nachtrag, and kern 2 Nr. 4, by name; the program names the Controls and declares Stored (kern 4.2 Nr. 3)
+    'fold', 'iterate', 'iterate-until', 'iterate-all', 'filter', 'merge', 'append', 'range', 'bounded',
+    'neighbours', 'pool', 'with',
+    'sum', 'mean', 'count', 'any', 'all', 'min-of', 'max-of',
+    'generate', 'texel', 'sample', 'select', 'readback', 'draw', 'mips',
+    'entered?', 'stored', 'delay', 'history',
+    'now', 'tick-dt', 'tick-rate',
+    'event-id', 'new-id', 'id-of', 'random', 'hash',
+    'send', 'output', 'Save',
+    'rel',
+    'Ok', 'Err', 'Some', 'None',
+}
+LIBRARY_NAMES = {           # the names of the library that kern 4.4 Nr. 6 lists; the six operators belong to it too
+    'first?', 'age', 'rising', 'falling', 'changed?', 'became?', 'time-true', 'added', 'removed',
+}
+
+
 @rule('DEFOP-02')
 def operator_names(facts):
     """Where the model stops at a name a defop defines."""
-    held = BUILT_IN | LIBRARY | set(OPERATORS) | set(FORMS) | set(SCANNERS) | set(DEFINITIONS)
+    held = KERN_NAMES | LIBRARY_NAMES | set(OPERATORS) | set(FORMS) | set(SCANNERS) | set(DEFINITIONS)
     defops = facts.notes.get('defops', [])
     for node, b in defops:
         if (b.name in held or b.name[:1].isupper() or b.name.startswith('def')     # kern 1.4
