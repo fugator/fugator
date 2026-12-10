@@ -4,7 +4,7 @@ id: ENTER-05
 title: "Nicht in Delegates und Texel-Operatoren"
 status: proposed
 source: "kern 4.4 Nr. 5 (E7)"
-implementation: "noch keine: Welchen Code der Befund hat, fragt [[NR-32]]. Bis dahin hält das Modell an, wo ein `fn` `(entered?)` enthält (`entered_in_body` in [[50-fn]]), und es kennt keine Texel-Operatoren (Kasten `texel-entry` in [[46-entered]])"
+implementation: "für einen `fn` in [[FN-02]], mit E-REIN-01 ([[ADR-0032]]); Texel-Operatoren kennt das Modell nicht (Kasten `texel-entry` in [[46-entered]])"
 ---
 # ENTER-05 Nicht in Delegates und Texel-Operatoren
 
@@ -12,9 +12,9 @@ implementation: "noch keine: Welchen Code der Befund hat, fragt [[NR-32]]. Bis d
 
 Ein Delegate definiert keinen Zustand (kern 3 Nr. 4), und ein Texel-Operator muss beim Lifting rein sein (kern 9.1). Ein eigener Zweig mit `(entered?)` zählt zu dem, worin eine Zelle entsteht (kern 3 Nr. 1), und kern 9.1 verlangt für ihn in beiden Fällen "rein". Steht `(entered?)` dagegen außerhalb jedes eigenen Zweigs, liest es den Kontext, an dem der Delegate steht ([[ENTER-02]]), und ist erlaubt. Ob ein eigener Zweig mit `(entered?)` auch im Startwert eines `prev` verboten ist, fragt [[NR-19]].
 
-Welchen Code der Befund dafür hat, fragt [[NR-32]]. Das erste Programm verstößt gegen den Satz, und das Modell hält bei dieser Frage an. Das zweite liest nur den Kontext, an dem der Delegate steht, und ist erlaubt; das Modell hält trotzdem an, denn den Hinweis zu einer Funktion, die in einem anderen Kontext aufgerufen wird, als sie steht, gibt das Modell nicht (Kasten `context` in [[50-fn]]):
+Für einen `fn` meldet der Prüfer den Befund mit E-REIN-01, wie jeden anderen eigenen Zustand ([[FN-02]], [[ADR-0032]]). Das erste Programm verstößt gegen den Satz. Das zweite liest nur den Kontext, an dem der Delegate steht, und ist erlaubt; das Modell hält trotzdem an, denn den Hinweis zu einer Funktion, die in einem anderen Kontext aufgerufen wird, als sie steht, gibt das Modell nicht (Kasten `context` in [[50-fn]]):
 
-```fuga clean open=NR-32
+```fuga finding=E-REIN-01@1
 (let [f (fn [] (if true (entered?) false))]
   (f))
 ```
