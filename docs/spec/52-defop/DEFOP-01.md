@@ -16,7 +16,7 @@ Ein `defop` hat einen Namen, einen Vektor von Parametern, jeden mit seinem Typ, 
 (f 1)
 ```
 
-Ohne Pfeil, ohne Typ des Ergebnisses und ohne Körper ist er nicht so geschrieben. Damit `main` einen Ausdruck hat ([[NR-33]]), steht unter jedem dieser Programme eine `1`:
+Ohne Pfeil, ohne Typ des Ergebnisses und ohne Körper ist er nicht so geschrieben:
 
 ```fuga finding=E-FORM-03@1
 (defop f [(x Int)] Int x)

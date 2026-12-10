@@ -188,7 +188,7 @@ def in_body(defop, places, facts):
 
 ## Kleine Programme
 
-Was dieses Kapitel den kleinen Programmen des Treibers beisteuert. Ein `defop` mit einem Körper, den der Treiber füllt, ginge nicht: Der Treiber setzt jedes Programm mit einem Fehler auch in ein `let` und erwartet dort denselben Befund, und dort käme `E-FORM-04` dazu ([[DEFOP-06]]). Allein auf oberster Ebene hält ein `defop` bei [[NR-33]] an, an jeder anderen Stelle ist er ein Fehler. Seinen Aufruf erreichen die kleinen Programme nicht, denn jedes ist eine einzige Form.
+Was dieses Kapitel den kleinen Programmen des Treibers beisteuert. Ein `defop` mit einem Körper, den der Treiber füllt, ginge nicht: Der Treiber setzt jedes Programm mit einem Fehler auch in ein `let` und erwartet dort denselben Befund, und dort käme `E-FORM-04` dazu ([[DEFOP-06]]). Allein auf oberster Ebene lässt ein `defop` die Island `main` leer ([[TICK-04]]), und das Modell hält an, weil niemand ihn aufruft ([[DEFOP-02]]); an jeder anderen Stelle ist er ein Fehler. Seinen Aufruf erreichen die kleinen Programme nicht, denn jedes ist eine einzige Form.
 
 ```small
 (defop f [(x Int)] -> Int x)
