@@ -150,7 +150,7 @@ def in_body(defop, places, facts):
 ## Was das Modell noch nicht enthält
 
 > [!missing] parameters
-> Benannte Parameter, ihre Vorgabewerte und Operatoren mit beliebig vielen Argumenten am Ende (kern 10.2 Nr. 1 bis 6): `:wobble (wobble Float :default 0.0)`. Der Prüfer hält an jedem `defop` an, in dessen Parametervektor ein Keyword steht oder ein Eintrag mehr hat als Namen und Typ. Ebenso `defop-` aus der offenen Gruppe NH (kern 10.3); an ihm hält er an wie an jedem Operator, den er nicht kennt (`library`).
+> Benannte Parameter, ihre Vorgabewerte und Operatoren mit beliebig vielen Argumenten am Ende (kern 10.2 Nr. 1 bis 6): `:wobble (wobble Float :default 0.0)`. Der Prüfer hält an jedem `defop` an, in dessen Parametervektor ein Keyword steht oder ein Eintrag mehr hat als Namen und Typ.
 
 ```fuga clean open=parameters
 (defop f [(x Int) :k (k Int)] -> Int x)
@@ -178,6 +178,13 @@ def in_body(defop, places, facts):
 
 > [!missing] instances
 > "Derselbe Operator mit Zustand in mehreren Zweigen sind mehrere Instanzen; `check` warnt (S5, W01)." (kern 4.5 Nr. 5; im Fehlerkorpus `W-ZUSTAND-01`) Mehrere Instanzen hat das Modell schon ([[DEFOP-03]]); den Hinweis gibt es nicht. Es hält an, wo ein `defop`, der Zustand haben kann, an mehr als einer Stelle aufgerufen wird und eine davon in einem Zweig steht ([[DEFOP-04]]).
+
+`defop-`, `defnative` und `defprocess` sind keine Formen des Modells: `defop-` gehört zur Sichtbarkeit in der offenen Gruppe NH, `defnative` ist die Gruppe NJ, und Abläufe wie `defprocess` im Korpus gehören zu NI (kern 10.3). An ihnen hält der Prüfer an wie an jedem Kopf, den er nicht kennt (Kasten `library` in [[20-expressions]]), und den Namen, den sie definieren, kennt er nicht:
+
+```fuga clean open=library
+(defop- weich [(x Int)] -> Int x)
+(weich 1)
+```
 
 ## Kleine Programme
 
