@@ -57,7 +57,7 @@ Den Befund gibt hier [[CYCLE-01]], nicht diese Regel, und seine Meldung nennt ke
 ([], [Finding(code='E-KAUSAL-01', line=2, text='Kreis ohne prev: a -> b -> a')])
 ```
 
-Schließt derselbe Kreis auch neben dem Aufruf, hier über `b` im `+`, ist es ein Befund wie jeder andere. Die Wege eines Kreises trennt das Modell nicht; die Meldung nennt den Operator auch hier:
+Läuft ein Kreis zugleich durch das Argument eines Aufrufs und daneben, hier mit `b` im Argument von `weiter` und im `+`, urteilt diese Regel, und die Meldung nennt den Operator. Die Wege eines Kreises trennt das Modell nicht:
 
 ```fuga finding=E-KAUSAL-01@2
 (defop weiter [(x Int)] -> Int (+ x 1))
