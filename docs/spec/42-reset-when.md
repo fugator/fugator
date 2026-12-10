@@ -26,15 +26,6 @@ Die Umschreibungen `:on-enter :reset` und `:inactive :reset` aus kern 1.2 stehen
 
 Was kern 4.3 außerdem nennt, erreicht das Modell noch nicht, weil ihm die Formen dafür fehlen. Es hält vorher an, meist bei `library`, und das Wort eines Kastens steht deshalb noch in keinem Code. Jedes Beispiel ändert sein Urteil, sobald seine Form ins Modell kommt; dann ist sein Kasten aufzulösen.
 
-> [!missing] operator-state
-> Zustand in aufgerufenen Operatoren. Das Modell kennt nur die Operatoren aus [[20-expressions]], alle ohne Zustand. Den Aufruf eines anderen Operators beurteilt es schon heute nicht (`library`), und an jedem `defop` hält der Prüfer an ([[52-defop]]).
-
-```fuga clean open=library
-(defop counter [] -> Int
-  (let [n (+ (prev n 0) 1)] n))
-(reset-when true (counter))
-```
-
 > [!missing] element-state
 > Zustand in den Instanzen eines `for-each`. Das Modell kennt `for-each` noch nicht.
 
