@@ -27,6 +27,8 @@ Eine Definition auf oberster Ebene gehört nicht zu diesen Ausdrücken ([[TICK-0
 
 ## Modell
 
+Weil das Modell keine Typen kennt, prüft es am Ende jedes Ticks, ob eine Zelle die Art ihrer Zahl wechselt: was sie davor hielt, was ein `prev` in diesem Tick aus ihr gelesen hat und was sie jetzt hält, auch wenn der Zustand dort neu begann ([[NUM-05]]). Ebenso prüft es den Wert des Programms über alle Ticks.
+
 ```python
 def tick(trees, cells):
     main = expressions(trees)
@@ -39,7 +41,11 @@ def tick(trees, cells):
     for tree in main:
         value = evaluate(tree, env, run)
     kept = {cell: v for cell, v in cells.items() if not any(lies_in(cell[0], part) for part in run.anew)}
-    return value, {**kept, **run.fresh}                  # a cell is (place, name)
+    after = {**kept, **run.fresh}                        # a cell is (place, name)
+    for cell, now in after.items():
+        before = [cells[cell]] if cell in cells else []
+        one_kind(before + [v for c, v in run.reads if c == cell] + [now], 'eine Zelle')
+    return value, after
 
 
 def run_program(trees, ticks):
@@ -47,5 +53,6 @@ def run_program(trees, ticks):
     for _ in range(ticks):
         value, cells = tick(trees, cells)
         values.append(value)
+    one_kind(values, 'der Wert des Programms')
     return values
 ```
