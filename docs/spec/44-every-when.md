@@ -80,6 +80,10 @@ Ein Kreis durch `every-when` ist ein Kreis ([[CYCLE-01]]). Die Form hält zwar e
 
 ![[EVERY-04]]
 
+## Ein `reset-when` im Körper
+
+![[NR-50]]
+
 ## Was das Modell noch nicht enthält
 
 ### Zeit

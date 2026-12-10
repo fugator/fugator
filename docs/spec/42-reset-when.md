@@ -52,6 +52,10 @@ Ein `every-when` im Körper hat Lauf-Zustand ([[EVERY-03]]). Im Tick des Resets 
     (every-when false t)))
 ```
 
+### Ein Takt im Körper
+
+![[NR-49]]
+
 ## Der Körper läuft immer
 
 ![[RESET-03]]
