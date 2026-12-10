@@ -28,7 +28,7 @@ Den Typ einer Zelle bestimmt ihr Startwert allein (`kern.md` 3 Nr. 7, [[PREV-07]
 (prev 1 0.5)
 ```
 
-Ebenso hält es an, wo ein Name oder der Wert des Programms von einem Tick zum nächsten zwischen `Int` und `Float` wechselt; ein Name eines `let` hat eine Zelle wie ein `prev` ([[LET-05]]). Nach [[IF-01]] haben beide Zweige eines `if` denselben Typ, und nach [[TYPE-04]] ist die `1` dann ein `Float`: `(if c 1 0.5)` ist ein `Float`.
+Ebenso hält es an, wo ein Name oder der Wert des Programms von einem Tick zum nächsten zwischen `Int` und `Float` wechselt; ein Name eines `let` hat eine Zelle wie ein `prev` ([[LET-05]]). Nach [[IF-01]] haben beide Zweige eines `if` denselben Typ, und nach [[TYPE-04]] ist die `1` dann ein `Float`: `(if c 1 0.5)` ist ein `Float`. In den folgenden drei Programmen hält das Modell schon im ersten Tick an, weil es den Zweig, der nicht läuft, probeweise mitrechnet ([[IF-01]]); ohne diese Probe hielte es im zweiten Tick an.
 
 ```fuga clean open=signatures ticks=2
 (let [c (not (prev c true))
@@ -41,7 +41,7 @@ Ebenso hält es an, wo ein Name oder der Wert des Programms von einem Tick zum n
   (if c 1 0.5))
 ```
 
-Das gilt auch, wenn der Zustand dazwischen neu beginnt: Im zweiten Tick beginnt hier der Teil im `reset-when` neu, und `v` hält dort einen `Float`, wo es im ersten Tick einen `Int` hielt.
+Das gilt auch, wenn der Zustand dazwischen neu beginnt: Im zweiten Tick beginnt hier der Teil im `reset-when` neu, und `v` hielte dort einen `Float`, wo es im ersten Tick einen `Int` hielt.
 
 ```fuga clean open=signatures ticks=2
 (let [t (+ (prev t 0) 1)]
@@ -59,7 +59,13 @@ Was ein `prev` gelesen hat, merkt sich das Modell nur für den Tick, in dem es g
 [0.5]
 ```
 
-Einen Zweig, der nie läuft, sieht das Modell dabei nicht: `(if true 1 0.5)` ergibt im Modell 1, wie es nach [[IF-01]] auch `(if true 1 false)` falsch durchlässt.
+Ohne `if` wechselt hier der Wert des Programms: Er ist im ersten Tick der Startwert 0.5, im zweiten `true` und ab dem dritten 1. Keine Zelle hält dabei in einem Tick einen `Int` und einen `Float`; das Modell hält an, weil der Wert des Programms einmal ein `Float` und einmal ein `Int` ist:
+
+```fuga clean open=signatures ticks=3
+(let [x 1
+      y (prev x true)]
+  (prev y 0.5))
+```
 
 ## Modell
 

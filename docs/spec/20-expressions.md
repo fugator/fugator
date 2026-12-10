@@ -364,7 +364,7 @@ Ebenso, wenn den ersten Teil ein Parameter eines `fn` bindet ([[ADR-0010]], Satz
 ```
 
 > [!missing] signatures
-> Das Modell prüft weder Typen noch die Zahl der Argumente. Wo ein Wert die falsche Art hat oder ein Argument fehlt, ist das Programm nicht bestimmt statt falsch. Ebenso, wo sich ein `Int` und ein `Float` begegnen oder eine Zelle, ein Name oder der Wert des Programms zwischen ihnen wechselt ([[NUM-05]], [[NUM-06]]), und bei einem Literal ohne Punkt außerhalb des Bereichs von `Int` ([[NUM-12]]). Bekannter Mangel: Liegt der Fehler in einem Zweig, der nicht läuft, bemerkt das Modell ihn nicht (siehe IF-01).
+> Das Modell prüft weder Typen noch die Zahl der Argumente. Wo ein Wert die falsche Art hat oder ein Argument fehlt, ist das Programm nicht bestimmt statt falsch. Ebenso, wo sich ein `Int` und ein `Float` begegnen oder eine Zelle, ein Name oder der Wert des Programms zwischen ihnen wechselt ([[NUM-05]], [[NUM-06]]), und bei einem Literal ohne Punkt außerhalb des Bereichs von `Int` ([[NUM-12]]). Einen Zweig eines `if`, der nicht läuft, rechnet das Modell probeweise mit und hält an, wo die Probe eine andere Art hat oder an den Signaturen scheitert ([[IF-01]]). Bekannter Mangel: Hält die Probe an etwas anderem an, etwa an einem freien Namen, sieht das Modell die Art des Zweigs nicht und gibt den Wert des Zweigs, der läuft ([[IF-02]]).
 
 ```fuga clean open=signatures
 (+ 1)
