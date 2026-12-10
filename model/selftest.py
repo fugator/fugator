@@ -645,6 +645,12 @@ def history_grew(root):
     (root / 'docs' / 'research' / 'selftest-note.md').write_text('Notiz.\n', encoding='utf-8')
 
 
+def without_drivers(root):
+    # the cases of the examples need no drivers: without them risk judges only examples and sessions, in seconds
+    for path in (root / 'model' / 'drivers').glob('*.py'):
+        path.unlink()
+
+
 def code_renamed(root):
     # a finding gets another code: a verdict changes, and no program or input moves between a stop and a verdict, which
     # a change of an operator can do through an example that stops at NR-15 (ADR-0033)
@@ -662,9 +668,40 @@ def checker_answers_unseen(root):
     drop_blocks(planted(root, 'SELFTEST-02'), r'fuga clean open=NR-98')
 
 
+def no_example_at_question(root):
+    without_drivers(root)
+    drop_blocks(planted(root, 'SELFTEST-02'), r'fuga clean open=NR-98')
+
+
+def checker_answers_new_example(root):
+    # the same, shown only by an example the change brings; the model before the change judges it too (ADR-0033, 2)
+    checker_answers(root)
+    append(planted(root, 'SELFTEST-02'), f'\n{FENCE}fuga\n(selftest)\n{FENCE}')
+
+
 def session_answered(root):
     # an input of a session that stopped at an open question gives a result (ADR-0033, 3)
     sub(planted(root, 'SELFTEST-02'), r"^(    )open_question\('NR-98'", r"\g<1>(lambda *words: None)('NR-98'")
+
+
+STOP_INPUT = r'^>>> stop_at_question\(\)\nTraceback[^\n]*\n    \.\.\.\nUnspecified: NR-98[^\n]*\n'
+
+
+def session_answered_unseen(root):
+    # the same, and the input is gone; the model after the change still runs it (ADR-0033, 3)
+    session_answered(root)
+    sub(planted(root, 'SELFTEST-02'), STOP_INPUT, '')
+
+
+def no_input_at_question(root):
+    without_drivers(root)
+    sub(planted(root, 'SELFTEST-02'), STOP_INPUT, '')
+
+
+def session_answered_new_input(root):
+    # the same, shown only by a session the change brings; the model before the change runs it too (ADR-0033, 2 and 3)
+    session_answered(root)
+    append(planted(root, 'SELFTEST-02'), f'\n{FENCE}pycon\n>>> stop_at_question()\n{FENCE}')
 
 
 def rule_moves(root):
@@ -730,13 +767,19 @@ RISKS = [
     ('a file of the history disappears', history_grew, None, 'STOP', False),
     ('a proposed rule moves to another chapter', None, rule_moves, 'A', False),
     ('a decided rule moves to another chapter', decide_a_rule, rule_moves, 'C', False),
-    ('a verdict the model already gave changes', None, code_renamed, 'B', True),
+    ('a verdict the model already gave changes', without_drivers, code_renamed, 'B', True),
     ('a chapter takes a pattern away from the small programs', None, pattern_removed, 'B', True),
     ('the stop at an open question is removed', None, stop_removed, 'C', True),
-    ('the checker gives a verdict where an example stopped at an open question', None, checker_answers, 'C', True),
-    ('the checker gives a verdict where an example stopped at an open question, and the example is gone', None,
+    ('the checker gives a verdict where an example stopped at an open question', without_drivers, checker_answers, 'C', True),
+    ('the checker gives a verdict where an example stopped at an open question, and the example is gone', without_drivers,
      checker_answers_unseen, 'C', True),
-    ('an input of a session that stopped at an open question gives a result', None, session_answered, 'C', True),
+    ('the checker gives a verdict where the model before stopped at an open question, shown only by a new example',
+     no_example_at_question, checker_answers_new_example, 'C', True),
+    ('an input of a session that stopped at an open question gives a result', without_drivers, session_answered, 'C', True),
+    ('an input of a session that stopped at an open question gives a result, and the input is gone', without_drivers,
+     session_answered_unseen, 'C', True),
+    ('an input that only a new session holds gives a result where the model before stopped at an open question',
+     no_input_at_question, session_answered_new_input, 'C', True),
     ('the delivery between islands changes', None, same_tick_delivery, 'B', True),
     ('the stop at an open question between islands is removed', None, islands_stop_removed, 'C', True),
 ]

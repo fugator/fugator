@@ -17,8 +17,8 @@ What waits for Johannes is a note in the vault: `python model/spec.py queue`. Wh
 
    | Kind | Skill | Usual class |
    | --- | --- | --- |
-   | `rule` | `write-rule` | A; B if the model says something else than before to a program of an example, a new one too |
-   | `model` | `extend-model` | A; B if the model says something else than before to a program of an example, a new one too |
+   | `rule` | `write-rule` | A; B if a verdict of the model before on a program of an example, a new one too, changes or goes away |
+   | `model` | `extend-model` | A; B if a verdict of the model before on a program of an example, a new one too, changes or goes away |
    | `proposal` | `propose-decision`, then `challenge` | A |
    | `record` | `record-decision` | C |
    | `tool` | none; AGENTS.md rule 18 | B |

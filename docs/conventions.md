@@ -177,8 +177,8 @@ Zwei Listen, eine je Seite. Was auf Johannes wartet, steht als Notiz im Vault un
 
 | Art des Issues | Skill | Übliche Klasse |
 | --- | --- | --- |
-| `rule` | `write-rule` | A; B, wenn das Modell zu einem Programm eines Beispiels, auch eines neuen, etwas anderes sagt als vorher |
-| `model` | `extend-model` | A; B, wenn das Modell zu einem Programm eines Beispiels, auch eines neuen, etwas anderes sagt als vorher |
+| `rule` | `write-rule` | A; B, wenn sich ein Urteil des Modells von vorher über ein Programm eines Beispiels, auch eines neuen, ändert oder wegfällt |
+| `model` | `extend-model` | A; B, wenn sich ein Urteil des Modells von vorher über ein Programm eines Beispiels, auch eines neuen, ändert oder wegfällt |
 | `proposal` | `propose-decision`, dann `challenge` | A |
 | `record` | `record-decision` | C |
 | `tool` | keiner; `AGENTS.md` Regel 18 | B |
