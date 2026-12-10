@@ -665,6 +665,10 @@ def pattern_removed(root):
     sub(one(root, 'chapter', rf'^{FENCE}small\n'), rf'^({FENCE}small\n(?:[^\n]*\n)*?)\([^\n]*\n({FENCE})', r'\g<1>\g<2>')
 
 
+def top_removed(root):
+    drop_blocks(one(root, 'chapter', rf'^{FENCE}small top\n'), 'small top')
+
+
 STOP = r"^[ ]+open_question\('(NR-\d\d)'"
 LEFT_OPEN = r"leave_open\(facts, '(NR-\d\d)'"
 
@@ -720,6 +724,7 @@ RISKS = [
     ('a decided rule moves to another chapter', decide_a_rule, rule_moves, 'C', False),
     ('a verdict the model already gave changes', None, operator_changed, 'B', True),
     ('a chapter takes a pattern away from the small programs', None, pattern_removed, 'B', True),
+    ('a chapter takes its definition away from the small programs', None, top_removed, 'B', True),
     ('the stop at an open question is removed', None, stop_removed, 'C', True),
     ('the delivery between islands changes', None, same_tick_delivery, 'B', True),
     ('the stop at an open question between islands is removed', None, islands_stop_removed, 'C', True),

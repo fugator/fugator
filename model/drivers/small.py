@@ -17,7 +17,7 @@ open question the third verdict stops.
 import itertools
 import re
 
-SIZE = 6            # nodes per program; 6 gives about 70 000 programs
+SIZE = 6            # nodes per program
 TICKS = 4
 
 
