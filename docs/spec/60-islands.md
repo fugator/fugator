@@ -43,14 +43,14 @@ class Island:
 
 ## Die Nachricht
 
-Eine Nachricht trägt die Island und den Tick, die sie senden, eine Nummer, die sie von den anderen Nachrichten desselben Ticks unterscheidet, und ihre Sendezeit. In den Beispielen steht `a0` für die erste Nachricht von Tick 0 der Island a und `a0.1` für die zweite; die Sendezeit zeigt diese Kurzform nicht.
+Eine Nachricht trägt die Island und den Tick, die sie senden, eine Nummer, die die Nachrichten desselben Ticks in der Folge zählt, in der er sie sendet ([[EFFECT-17]]), und ihre Sendezeit. In den Beispielen steht `a0` für die erste Nachricht von Tick 0 der Island a und `a0.1` für die zweite; die Sendezeit zeigt diese Kurzform nicht.
 
 ```python
 @dataclass(frozen=True)
 class Message:
     sender: str            # the island that sends it
     tick: int              # the tick that sends it
-    n: int                 # tells the messages of one tick apart; says nothing about their order
+    n: int                 # counts the messages of one tick in the order in which the tick sends them
     sent: int              # the send time
 
     def __repr__(self):
@@ -100,11 +100,15 @@ def play(islands, order):
 
 ## Die Reihenfolge
 
-Liest ein Tick mehr als eine Nachricht, kommt es auf ihre Reihenfolge an: `:latest` liest den letzten Wert vor dem eigenen Tick, `:all` eine Liste, ein Event-Port Events "mit Position in der Tick-Ordnung" (E2). Was die Tick-Ordnung ist, sagt kein entschiedener Text (`brainstorming/formal.md` Abschnitt 10).
+Liest ein Tick mehr als eine Nachricht, kommt es auf ihre Reihenfolge an: `:latest` liest den letzten Wert vor dem eigenen Tick, `:all` eine Liste, ein Event-Port Events "mit Position in der Tick-Ordnung" (E2). Was die Tick-Ordnung ist, sagte lange kein entschiedener Text (`brainstorming/formal.md` Abschnitt 10). Seit dem 10.12.2026 sagt es [[ISLAND-08]] ([[ADR-0041]]), bis auf die feste Kennung, nach der die Islands geordnet werden ([[NR-46]]).
 
 ![[ISLAND-06]]
 
+![[ISLAND-08]]
+
 ![[NR-16]]
+
+![[NR-46]]
 
 ## Was das Modell weglässt
 
