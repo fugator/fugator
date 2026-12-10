@@ -5,24 +5,143 @@ status: draft
 date: 2026-12-09
 needs:
   - "[[00-foundations]]"
+  - "[[10-reading]]"
   - "[[20-expressions]]"
+  - "[[30-names]]"
+  - "[[35-if]]"
+  - "[[40-state]]"
+  - "[[42-reset-when]]"
+  - "[[44-every-when]]"
+  - "[[46-entered]]"
+  - "[[50-fn]]"
 ---
 # `defop`
 
-"Es gibt eine Definitionsform für Operatoren, `defop`." (kern 3 Nr. 1) kern 2 Nr. 2 gibt ihre Schreibweise: `(defop name [(p Typ) …] -> Typ körper)`. In der Tabelle der Kernformen steht `defop` bei den Definitionen (kern 1.1).
+"Es gibt eine Definitionsform für Operatoren, `defop`." (kern 3 Nr. 1) Das Kapitel bringt den Teil ins Modell, der sich heute rechnen lässt: einen `defop` auf oberster Ebene mit positionellen Parametern, seinen Aufruf und den Zustand in seinem Körper, eine Instanz je Aufrufstelle. Eine Definition auf oberster Ebene gehört nicht zu den Ausdrücken der Island `main` ([[TICK-03]]), und ein `defop` steht nur dort ([[DEFOP-06]]). Was ein `defop` sonst kann und was der Compiler an ihm ableitet, steht in den Kästen am Ende.
 
-Das Kapitel ist noch eine Karte. Eine Definition auf oberster Ebene gehört nicht zu den Ausdrücken der Island `main` ([[ADR-0023]]), und ein `defop` steht nur dort ([[ADR-0024]]). Was ein `defop` definiert, liest das Modell noch nicht. Seine Schreibweise nennt das Kapitel noch in keiner Regel, und der Prüfer prüft sie nicht ([[FORM-01]]); sein Name bleibt für den Prüfer ein Operator, den er nicht kennt.
+## Die Form
 
-## Wo ein `defop` steht
+![[DEFOP-01]]
 
-Der Prüfer kennt `defop` als Form und hält an jedem beim Kasten `definitions` an, wo er auch steht. Auf oberster Ebene fehlt dem Modell, was er definiert ([[NR-23]]); anderswo ist er ein Fehler, dessen Befund dem Modell noch fehlt ([[NR-28]]).
+![[DEFOP-06]]
+
+## Was der Prüfer an einem `defop` aufschreibt
+
+Jeder `defop` auf oberster Ebene definiert einen Namen. Der Prüfer legt diese Namen um jede Form der obersten Ebene, auch um die Definitionen selbst; kein `let` bindet sie, deshalb übergeht `lookup_let` sie. Ein Name, den ein `defop` definiert, meint für den Prüfer überall diesen `defop`. Bindet ein `let` oder ein Parameter denselben Namen, fragt [[NR-36]], was gilt, und das Modell hält an; so entsteht kein Befund aus einer Lesart, die erst die Antwort wählt.
+
+```python
+@dataclass
+class TopLevel(Frame):
+    defined: list = field(default_factory=list)     # one Binding per defop on the top level; its place is the defop
+
+
+def top_level(trees):
+    """The names the defops on the top level define, around every tree."""
+    frame = TopLevel([])
+    for tree in trees:
+        if is_call(tree) and tree.items[0].text == 'defop' and defop_parts(tree) is not None:
+            frame.defined.append(Binding(tree.items[1].text, tree.line, tree.path, None))    # its only name, in no vector
+    return (frame,) if frame.defined else ()
+
+
+AROUND.append(top_level)
+
+
+def lookup_defop(name, scope, in_prev):
+    """(binding, how) for a name a defop on the top level defines, or None."""
+    for frame in scope:
+        if isinstance(frame, TopLevel):
+            for b in frame.defined:
+                if b.name == name:
+                    return b, 'ready'
+    return None
+
+
+LOOKUPS.insert(0, lookup_defop)    # before lookup_let: a let or a parameter of the same name makes the model stop (NR-36)
+```
+
+Der Prüfer liest den Körper eines `defop` auf oberster Ebene mit den Parametern als innerster Ebene, alle von Anfang an mit Wert. Um den Körper liegt nur die oberste Ebene, nicht der Ort eines Aufrufs. Was in einem `defop` steht, der nicht auf oberster Ebene steht, liest er nicht ([[DEFOP-06]]).
 
 ```python
 @scanner('defop')
 def scan_defop(node, scope, owner, facts):
-    """What a defop defines, and the finding for one that is not on the top level, the model does not have yet."""
-    leave_open(facts, 'definitions', f'was defop aus Zeile {node.line} definiert')
+    if len(node.path) > 1:
+        facts.note('nested-defops', node)
+        return
+    parts = defop_parts(node)
+    if parts is None:
+        facts.malformed.append((node.line, 'defop ist nicht als (defop name [(p Typ) …] -> Typ körper) geschrieben'))
+        return
+    name, params, result, body = parts
+    binding = next(b for frame in scope if isinstance(frame, TopLevel) for b in frame.defined if b.place == node.path)
+    facts.bindings.append(binding)
+    facts.note('defops', (node, binding))
+    if any(is_keyword(p) or len(p.items) != 2 for p in params):
+        leave_open(facts, 'parameters', f'defop {name.text} in Zeile {node.line} hat benannte Parameter oder Vorgaben')
+        return
+    if any(is_keyword(e) for e in body):
+        leave_open(facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben')
+        return
+    frame = Frame([Binding(p.items[0].text, p.line, node.path, i) for i, p in enumerate(params)], len(params))
+    facts.bindings.extend(frame.bindings)
+    if len({b.name for b in frame.bindings}) < len(frame.bindings):
+        leave_open(facts, 'NR-35', f'defop {name.text} in Zeile {node.line} hat zwei Parameter mit demselben Namen')
+    for e in body:
+        scan(e, scope + (frame,), None, facts)
 ```
+
+![[NR-35]]
+
+Für die Regeln unten sammelt der Prüfer die Aufrufe eines `defop` und die Orte im Programm, an denen eine Zelle entsteht oder der Kontext gelesen wird: `prev`, `every-when` und `(entered?)`. Ob ein solcher Ort im Körper eines `defop` liegt, fragt er auch durch die Aufrufe im Körper hindurch.
+
+```python
+def operator_calls(facts):
+    """The calls of a defop on the top level: (call, the defop)."""
+    defops = {id(b): node for node, b in facts.notes.get('defops', [])}
+    return [(call, defops[id(head.binding)]) for call, head in facts.notes.get('calls', []) if id(head.binding) in defops]
+
+
+def state_places(facts):
+    """Where a cell arises or the context is read (kern 3 Nr. 1, 4.4 Nr. 1)."""
+    return ([p.place for p in facts.notes.get('prevs', [])] + [n.path for n in facts.notes.get('every-whens', [])]
+            + [n.path for n in facts.notes.get('entered', [])])
+
+
+def in_body(defop, places, facts):
+    """Does one of these places lie in the body of the defop or in the body of a defop it calls?"""
+    todo, seen = [defop], set()
+    while todo:
+        node = todo.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        if any(lies_in(place, node.path) for place in places):
+            return True
+        todo += [callee for call, callee in operator_calls(facts) if lies_in(call.path, node.path)]
+    return False
+```
+
+## Der Name und der Aufruf
+
+![[DEFOP-02]]
+
+![[NR-34]]
+
+![[NR-36]]
+
+## Eine Instanz je Aufrufstelle
+
+![[DEFOP-03]]
+
+![[DEFOP-04]]
+
+## Ein Kreis über einen Aufruf
+
+![[DEFOP-05]]
+
+![[NR-37]]
+
+## Die beantworteten Fragen
 
 ![[NR-23]]
 
@@ -30,11 +149,40 @@ def scan_defop(node, scope, owner, facts):
 
 ## Was das Modell noch nicht enthält
 
-> [!missing] definitions
-> Was ein `defop` definiert: Parameter und Körper, seinen Aufruf mit einer Instanz je Aufrufstelle (kern 4.1 Nr. 2), was der Compiler an ihm ableitet (kern 3 Nr. 1), die Zusagen `:pure` und `:gpu` (kern 3 Nr. 2), Typen und `:where`. Ebenso `defop-` aus der offenen Gruppe NH (kern 10.3); an ihm hält der Prüfer wie an jedem Operator an, den er nicht kennt (`library`). Dazu der Befund für einen `defop`, der nicht auf oberster Ebene steht ([[ADR-0024]]); einen Code dafür hat der Fehlerkorpus noch nicht. Und dass `tick` eine Definition überspringt ([[ADR-0023]], [[TICK-01]]): Solange der Prüfer an jedem `defop` anhält und jede andere Definition für ihn ein Operator ist, den er nicht kennt, erreicht keine Definition `tick`.
+> [!missing] parameters
+> Benannte Parameter, ihre Vorgabewerte und Operatoren mit beliebig vielen Argumenten am Ende (kern 10.2 Nr. 1 bis 6): `:wobble (wobble Float :default 0.0)`. Der Prüfer hält an jedem `defop` an, in dessen Parametervektor ein Keyword steht oder ein Eintrag mehr hat als Namen und Typ. Ebenso `defop-` aus der offenen Gruppe NH (kern 10.3); an ihm hält er an wie an jedem Operator, den er nicht kennt (`library`).
+
+```fuga clean open=parameters
+(defop f [(x Int) :k (k Int)] -> Int x)
+(f 1)
+```
+
+> [!missing] options
+> Die Angaben `:where [(Lerp t)]`, `:pure` und `:gpu` nach dem Typ des Ergebnisses (kern 2 Nr. 2, kern 3 Nr. 2), dazu Typvariablen. Ob der Körper eine Zusage einhält, prüft das Modell nicht; es hält an jedem `defop` mit einer Angabe an.
+
+```fuga clean open=options
+(defop f [(x Int)] -> Int :pure x)
+(f 1)
+```
+
+> [!missing] recursion
+> "Rekursion ist nur reinen Operatoren auf der CPU erlaubt; die Tiefe ist zur Laufzeit begrenzt, eine erreichte Grenze ist ein Fehlerstatus" (kern 3 Nr. 6, F19). Das Modell hält an, wo der Körper eines `defop` dessen eigenen Namen benutzt.
+
+```fuga clean open=recursion
+(defop f [(x Int)] -> Int (f x))
+(f 1)
+```
+
+> [!missing] derived
+> Was der Compiler an einem Operator ableitet (kern 3 Nr. 1 und 8): ob er Zustand hat, ob er rein und ob er umgebungsfrei ist und was er liest. Das Modell leitet es nicht ab. Es hält an, wo es darauf ankäme, ob ein Operator Zustand hat: wo ein `defop`, in dessen Körper `prev`, `every-when` oder `(entered?)` steht, auch in einem Operator, den er aufruft, in einem `fn` oder im Startwert eines `prev` aufgerufen wird ([[DEFOP-03]]). Ein Startwert darf keinen Operator mit Zustand aufrufen (kern 4.2 Nr. 1: "Quellen sind erlaubt, Operatoren mit Zustand nicht"), und ein `fn` definiert keinen Zustand (kern 3 Nr. 4). Welchen Code ein solcher Aufruf hat und ob ein `fn` einen Operator mit Zustand aufrufen darf, beurteilt das Modell erst, wenn es ableitet, ob ein Operator Zustand hat.
+
+> [!missing] instances
+> "Derselbe Operator mit Zustand in mehreren Zweigen sind mehrere Instanzen; `check` warnt (S5, W01)." (kern 4.5 Nr. 5; im Fehlerkorpus `W-ZUSTAND-01`) Mehrere Instanzen hat das Modell schon ([[DEFOP-03]]); den Hinweis gibt es nicht. Es hält an, wo ein `defop`, der Zustand haben kann, an mehr als einer Stelle aufgerufen wird und eine davon in einem Zweig steht ([[DEFOP-04]]).
 
 ## Kleine Programme
 
+Was dieses Kapitel den kleinen Programmen des Treibers beisteuert. Ein `defop` mit einem Körper, den der Treiber füllt, ginge nicht: Der Treiber setzt jedes Programm mit einem Fehler auch in ein `let` und erwartet dort denselben Befund, und dort käme `E-FORM-04` dazu ([[DEFOP-06]]). Allein auf oberster Ebene hält ein `defop` bei [[NR-33]] an, an jeder anderen Stelle ist er ein Fehler. Seinen Aufruf erreichen die kleinen Programme nicht, denn jedes ist eine einzige Form.
+
 ```small
-(defop f [(x Int)] -> Int {})
+(defop f [(x Int)] -> Int x)
 ```

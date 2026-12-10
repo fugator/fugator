@@ -149,15 +149,6 @@ In der Bedingung steht `(entered?)` nicht im Körper; es liest den Kontext, in d
   (entered?))
 ```
 
-> [!missing] operator-entry
-> Für einen Operator ist der Kontext die Aufrufstelle (kern 4.4 Nr. 1): `(entered?)` im Körper sagt, ob der Aufruf eintritt. Ein eigener Zweig mit `(entered?)` gibt dem Operator Zustand (kern 3 Nr. 1). Das Modell kennt kein `defop`.
-
-```fuga clean open=library
-(defop frisch [] -> Bool
-  (entered?))
-(frisch)
-```
-
 > [!missing] texel-entry
 > In einem eigenen Zweig eines Texel-Operators ist `(entered?)` nicht erlaubt ([[ENTER-05]]). Das Modell kennt weder Raster noch Lifting.
 

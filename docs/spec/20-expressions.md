@@ -36,6 +36,7 @@ class Use:
                           # 'ambiguous': a later name of the same form and a name further out both fit
     in_prev: bool         # the name is what a prev looks back at
     owner: object         # the Binding whose expression contains the use, or None
+    path: tuple = ()      # where the name stands
 
 
 @dataclass
@@ -45,6 +46,7 @@ class Facts:
     malformed: list = field(default_factory=list)       # (line, text)
     undetermined: list = field(default_factory=list)    # third verdicts the walk itself reaches
     notes: dict = field(default_factory=dict)           # what single chapters collect for their rules
+    top: list = field(default_factory=list)             # the trees on the top level, as the reader gave them
 
     def note(self, key, entry):
         self.notes.setdefault(key, []).append(entry)
@@ -58,6 +60,7 @@ def leave_open(facts, question, what):
 LOOKUPS = []              # functions(name, scope, in_prev) -> (binding, how) or None
 READINGS = []             # functions(facts) -> what binds names around the program in another reading
                           # that an open question leaves, or None (chapters 30 and 90)
+AROUND = []               # functions(trees) -> frames the top level puts around every tree (chapter 52)
 
 
 def scan(node, scope, owner, facts):
@@ -74,6 +77,7 @@ def scan(node, scope, owner, facts):
             return                                       # what stands under a head the model does not know is not read
         facts.uses.append(head)
         facts.note('called', head)
+        facts.note('calls', (node, head))
         for item in node.items[1:]:
             scan(item, scope, owner, facts)
     elif isinstance(node, Seq):
@@ -87,12 +91,14 @@ def resolve(atom, scope, owner, in_prev):
         found = lookup(name, scope, in_prev)
         if found is not None:
             binding = found[0] if found[0].place is not None else None    # what no form of the program binds
-            return Use(name, atom.line, binding, found[1], in_prev, owner)
-    return Use(name, atom.line, None, 'ready', in_prev, owner)
+            return Use(name, atom.line, binding, found[1], in_prev, owner, atom.path)
+    return Use(name, atom.line, None, 'ready', in_prev, owner, atom.path)
 
 
 def gather(trees, around=()):
-    facts = Facts()
+    facts = Facts(top=list(trees))
+    for top in AROUND:
+        around = top(trees) + around
     for tree in trees:
         scan(tree, around, None, facts)
     return facts
@@ -328,9 +334,29 @@ def lies_in(place, part):
 class Env:
     values: dict          # name -> value, for names that have their value at this point
     places: dict          # name -> path of the form that binds it; also names that come later in the same let
+
+
+DEFINED = []              # functions(trees, env) that give the names the definitions on the top level define (chapter 52)
+```
+
+Ein Teil des Programms kann an mehreren Stellen rechnen: der Körper eines `defop` an jeder Stelle, die ihn aufruft ([[52-defop]]). Jede solche Instanz liegt an einem eigenen Ort, und ihre Zellen liegen in ihr. Ihr Ort ist der Ort der Stelle, dann `AT`, dann der Ort, an dem der Teil geschrieben steht. Was am geschriebenen Programm hängt und nicht an der Instanz, fragt nach dem geschriebenen Ort ([[FN-06]]).
+
+```python
+AT = 'at'                 # no child has this way: an instance lies at the place of its call, then AT, then its written place
+
+
+def written(path):
+    """The place as it is written: in an instance, what comes after the last AT."""
+    while AT in path:
+        path = path[path.index(AT) + 1:]
+    return path
 ```
 
 ![[TICK-01]]
+
+![[TICK-03]]
+
+![[NR-33]]
 
 ![[TICK-02]]
 
@@ -356,13 +382,13 @@ def evaluate(node, env, run):
             value = evaluate(node.items[0], env, run)
             if not callable(value):
                 not_modelled('signatures', f'{head} in Zeile {node.line} ist keine Funktion')
-            return value([evaluate(a, env, run) for a in node.items[1:]], run)
+            return value([evaluate(a, env, run) for a in node.items[1:]], run, node)
         if head in OPERATORS:
             return apply_operator(head, [evaluate(a, env, run) for a in node.items[1:]])
     not_modelled('values', f'Zeile {node.line}')
 ```
 
-Der Kopf eines Aufrufs ist ein Name wie jeder andere: Bindet ein `let` oder ein Parameter ihn, wird sein Wert aufgerufen, auch wenn ein Operator so heißt. Was das Aufrufen heißt, sagt das Kapitel der Form, die den Wert liefert ([[50-fn]]); ist der Wert keine Funktion, ist das Programm nicht bestimmt (Kasten `signatures`).
+Der Kopf eines Aufrufs ist ein Name wie jeder andere: Bindet ein `let` oder ein Parameter ihn, wird sein Wert aufgerufen, auch wenn ein Operator so heißt. Ebenso der Name, den ein `defop` definiert ([[52-defop]]). Was das Aufrufen heißt, sagt das Kapitel der Form, die den Wert liefert ([[50-fn]], [[52-defop]]); ist der Wert keine Funktion, ist das Programm nicht bestimmt (Kasten `signatures`). Der Wert bekommt die Argumente, den Tick und den Aufruf selbst, denn an dessen Ort legt ein Operator seine Instanz.
 
 ## Kleine Programme
 
