@@ -35,11 +35,11 @@ Ein Startwert hat keinen eigenen Zustand ([[PREV-06]]). Er darf `(entered?)` tro
   (prev a (+ 1 (if (entered?) 1 2))))
 ```
 
-Steht `(entered?)` in einem eigenen Zweig des Startwerts, sagt der Text nicht, ob das erlaubt ist ([[NR-19]]).
+Steht `(entered?)` in einem eigenen Zweig des Startwerts, ist das ein Fehler ([[ENTER-09]]).
 
 ## Modell
 
-Ein `if` läuft in seinem Kontext und schreibt dabei das Bit jedes seiner Zweige: wahr für den, der läuft, falsch für den anderen. Läuft der umgebende Kontext nicht, läuft das `if` nicht, und die Bits halten, was sie halten. Wo der Kontext eines `(entered?)` ein Zweig im Startwert eines `prev` ist, hält das Modell an.
+Ein `if` läuft in seinem Kontext und schreibt dabei das Bit jedes seiner Zweige: wahr für den, der läuft, falsch für den anderen. Läuft der umgebende Kontext nicht, läuft das `if` nicht, und die Bits halten, was sie halten.
 
 ```python
 def note_branches(node, branch, run):
@@ -48,23 +48,4 @@ def note_branches(node, branch, run):
 
 
 BRANCHING.append(note_branches)
-
-
-def branch_between(start, node):
-    """Does the way from this expression down to the node go into a branch of an if?"""
-    here = start
-    for k in node.path[len(start.path):]:
-        if is_call(here) and here.items[0].text == 'if' and k >= 2:
-            return True
-        here = here.items[k]
-    return False
-
-
-@rule('ENTER-04')
-def own_branch_in_start(facts):
-    for node in facts.notes.get('entered', []):
-        for p in facts.notes.get('prevs', []):
-            if in_start_of(node.path, p) and branch_between(p.start, node):
-                open_question('NR-19', f'(entered?) in Zeile {node.line} steht in einem eigenen Zweig des Startwerts von prev in Zeile {p.line}')
-    return []
 ```
