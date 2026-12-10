@@ -11,7 +11,7 @@ implementation: "one_kind in NUM-05; ohne Typen sieht das Modell nicht, welcher 
 
 > Ein `Float`, wo ein `Int` erwartet wird, ist ein Fehler.
 
-Hier liest `(prev a 0)` die Zelle von `a`: Ihr Startwert ist 0, ihr Wert 1.5. Ob das ein Fehler ist oder die 0 nach [[NUM-08]] ein `Float`, sagen die Typen. Das Modell hält schon im ersten Tick an, gleich ob die Zelle vor oder nach dem Lesen geschrieben wird:
+Hier liest `(prev a 0)` die Zelle von `a`: Ihr Startwert ist 0, ihr Wert 1.5. Die 0 wird kein `Float`, weil `a` einer ist: Den Typ der Zelle bestimmt der Startwert allein, und als Startwert ist die 0 ein `Int` ([[PREV-07]], [[PREV-08]]). Das Programm ist ein Fehler; ob nach diesem Satz, weil an `a` der Typ der Zelle erwartet wird, fragt [[NR-45]]. Das Modell hält schon im ersten Tick an, gleich ob die Zelle vor oder nach dem Lesen geschrieben wird:
 
 ```fuga clean open=signatures ticks=1
 (let [a 1.5
