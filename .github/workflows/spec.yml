@@ -8,8 +8,9 @@
 # So that an error under Windows shows before the merge and a run stays short: check and the self-test
 # run on Linux with Python 3.10, the oldest the tools support, and on Windows with 3.13, mutation and
 # risk on Linux with 3.13; drafts are not checked; a newer push cancels the run of the same pull
-# request; every job may run 20 minutes, since the self-test runs the drivers in its copies over the
-# small programs up to 4 nodes only (ADR-0045). All four pairs of system and Python: all-platforms.yml.
+# request; every job may run 20 minutes, since the self-test runs the drivers in its copies only over
+# the small programs up to the number of nodes selftest.py names (ADR-0045). All four pairs of system
+# and Python: all-platforms.yml.
 name: spec
 
 on:

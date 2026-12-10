@@ -21,10 +21,10 @@ code stops at, and an example the checker leaves open at that question. It plant
 into every copy, so the unchanged copy shows that check accepts it. What only the running model
 shows (its verdicts on the small programs, the delivery between islands) still comes from the
 model; a stop the small programs reach is planted by the case that removes it. In every copy the
-small programs go up to SIZE nodes only, the fewest at which every case still shows what it must;
-`check` itself runs them all, as many nodes as model/drivers/small.py names. The copies live in
-the temporary folder of the system and are removed afterwards; nothing is written into the
-repository. Standard library only.
+small programs go up to SIZE nodes only, never more than model/drivers/small.py names: enough for
+every case to show what it must, and a case that needs more is reported as missed. `check` itself
+runs them all, as many nodes as small.py names. The copies live in the temporary folder of the
+system and are removed afterwards; nothing is written into the repository. Standard library only.
 """
 import sys
 
@@ -216,8 +216,9 @@ def sub(path, pattern, repl, count=1):
 
 
 def small_world(root):
-    """The small programs of the copy go up to SIZE nodes; a case that needs more is reported as missed."""
-    sub(root / 'model' / 'drivers' / 'small.py', r'^SIZE = \d+', f'SIZE = {SIZE}')
+    """The small programs of the copy go up to SIZE nodes, or fewer where its small.py names fewer: then a
+    small.py that names fewer nodes than a case needs still fails the self-test."""
+    sub(root / 'model' / 'drivers' / 'small.py', r'^SIZE = (\d+)', lambda m: f'SIZE = {min(SIZE, int(m.group(1)))}')
 
 
 def append(path, text):
