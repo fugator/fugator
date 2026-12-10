@@ -18,15 +18,14 @@ Aus F3, Antwort A ([[ADR-0036]]). Zwei Werte eines Enums sind gleich, wenn sie d
 (= (Kreis 1.0) (Kreis 2.0))
 ```
 
-Hier ist der Payload der Record `Dot`, der ohne `(derive Eq Dot)` kein `=` hat ([[IFACE-01]]); das ist ein Fehler:
+Zwei verschiedene Fälle sind verschieden, auch wenn einer keinen Payload hat; der Wert ist `false`:
 
 ```fuga clean open=library
-(defrecord Dot (id Int))
-(defenum Spur (Bei Dot) (Nirgends))
-(= (Bei (Dot :id 1)) (Bei (Dot :id 1)))
+(defenum Form (Kreis (r Float)) (Punkt))
+(= (Kreis 1.0) (Punkt))
 ```
 
-Mit `(derive Eq Dot)` hat jeder Payload `=`, und der Wert ist `true`:
+Hier ist der Payload der Record `Dot`. Mit `(derive Eq Dot)` hat jeder Payload `=` ([[IFACE-01]]), und der Wert ist `true`:
 
 ```fuga clean open=library
 (defrecord Dot (id Int))
@@ -34,3 +33,5 @@ Mit `(derive Eq Dot)` hat jeder Payload `=`, und der Wert ist `true`:
 (defenum Spur (Bei Dot) (Nirgends))
 (= (Bei (Dot :id 1)) (Bei (Dot :id 1)))
 ```
+
+Was gilt, wenn ein Payload kein `=` hat, wie `Dot` ohne `(derive Eq Dot)`, sagt der Satz nicht; das fragt [[NR-44]].

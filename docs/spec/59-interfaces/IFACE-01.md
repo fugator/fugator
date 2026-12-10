@@ -23,6 +23,22 @@ Zwei `Bool` vergleichen ebenso von selbst, und der Wert ist `false`. Das Modell 
 (= true false)
 ```
 
+Strings und Keywords ebenso; beide Werte sind `true`. Das Modell kennt weder Strings noch Keywords als Werte und hält schon dort an:
+
+```fuga clean open=values
+(= "a" "a")
+```
+
+```fuga clean open=values
+(= :a :a)
+```
+
+Eine `Id` hat kein Literal; sie kommt etwa aus `id-of`, ist nach `kern.md` 4.6 Nr. 1 "vergleichbar, als Schlüssel erlaubt" und hängt nur an den Argumenten (Nr. 2). Der Wert ist `true`; das Modell kennt `id-of` nicht:
+
+```fuga clean open=library
+(= (id-of 1) (id-of 1))
+```
+
 Ein Enum vergleicht von selbst; der Wert ist `true`:
 
 ```fuga clean open=library

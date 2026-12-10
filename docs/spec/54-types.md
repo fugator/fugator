@@ -29,6 +29,8 @@ Das Kapitel ist noch eine Karte. Das Modell prüft keine Typen (Kasten `signatur
 
 ![[TYPE-05]]
 
+![[NR-45]]
+
 ## Löcher
 
 ![[TYPE-06]]
@@ -36,6 +38,8 @@ Das Kapitel ist noch eine Karte. Das Modell prüft keine Typen (Kasten `signatur
 ![[TYPE-07]]
 
 ## An der Stelle eines Typs
+
+„Typparameter“ (F5 und P1 in [[ADR-0036]]) und „Typvariable“ (Z10, `kern.md` 3 Nr. 5) meinen dasselbe: einen kleingeschriebenen Namen an der Stelle eines Typs in der Signatur eines `defop` oder Interfaces, wie `t` in `(definterface Lerp [t] …)`.
 
 ![[TYPE-08]]
 

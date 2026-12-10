@@ -10,7 +10,7 @@ decisions:
 
 > Ein `Int`, wo ein `Float` erwartet wird, ist ein Fehler.
 
-Ein `Int` mischt sich nicht mit einem `Float`. In `(+ n 0.5)` wird für `n` ein `Float` erwartet ([[NUM-07]]); ist `n` ein `Int`, ist das ein Fehler. Ob `n` hier ein `Int` ist, hängt daran, ob ein erwarteter Typ durch ein `let` zurückwirkt; nach v0.2 nicht, dann sind beide Programme Fehler. Das Modell kennt die Typen noch nicht und hält an, statt zu rechnen (Kasten `signatures` in [[20-expressions]]).
+Ein `Int` mischt sich nicht mit einem `Float`. In `(+ n 0.5)` wird für `n` ein `Float` erwartet ([[NUM-07]]); ist `n` ein `Int`, ist das ein Fehler. Hier ist `n` aber kein `Int`: Nach [[TYPE-02]] legen sein Ausdruck und jeder Gebrauch den Typ eines Namens zusammen fest, `n` ist ein `Float`, und die beiden Programme ergeben 1.5 und `false`. Ein Fehler nach diesem Satz ist dagegen `(+ (prev x 0) 0.5)`, denn die Zelle ist ein `Int` ([[PREV-07]], [[PREV-08]]). Das Modell kennt die Typen noch nicht und hält an, statt zu rechnen (Kasten `signatures` in [[20-expressions]]).
 
 ```fuga clean open=signatures
 (let [n 1]
@@ -22,13 +22,13 @@ Ein `Int` mischt sich nicht mit einem `Float`. In `(+ n 0.5)` wird für `n` ein 
   (< n 0.5))
 ```
 
-Den Typ einer Zelle bestimmt ihr Startwert (`kern.md` 3 Nr. 7). Hier ist der Startwert 0.5, und die Zelle soll eine 1 halten; ob die 1 nach [[NUM-08]] ein `Float` ist oder das Programm ein Fehler, sagen die Typen. Weil das Modell keine Typen kennt, hält es an, wo eine Zelle einmal einen `Int` und einmal einen `Float` hält: Am Ende jedes Ticks vergleicht es jede Zelle mit dem, was sie davor hielt und was ein `prev` in diesem Tick aus ihr gelesen hat ([[TICK-01]], [[PREV-02]]). Der Prüfer warnt hier außerdem nach [[PREV-05]]; ohne diese Regel ergäbe das Programm 0.5, 1, 1, 1.
+Den Typ einer Zelle bestimmt ihr Startwert allein (`kern.md` 3 Nr. 7, [[PREV-07]]). Hier ist der Startwert 0.5, und die Zelle soll eine 1 halten; ob die 1 nach [[NUM-08]] ein `Float` ist oder das Programm ein Fehler, fragt [[NR-45]]. Weil das Modell keine Typen kennt, hält es an, wo eine Zelle einmal einen `Int` und einmal einen `Float` hält: Am Ende jedes Ticks vergleicht es jede Zelle mit dem, was sie davor hielt und was ein `prev` in diesem Tick aus ihr gelesen hat ([[TICK-01]], [[PREV-02]]). Der Prüfer warnt hier außerdem nach [[PREV-05]]; ohne diese Regel ergäbe das Programm 0.5, 1, 1, 1.
 
 ```fuga finding=W-ZUSTAND-03 open=signatures ticks=1
 (prev 1 0.5)
 ```
 
-Ebenso hält es an, wo ein Name oder der Wert des Programms von einem Tick zum nächsten zwischen `Int` und `Float` wechselt; ein Name eines `let` hat eine Zelle wie ein `prev` ([[LET-05]]). Nach [[IF-01]] haben beide Zweige eines `if` denselben Typ; ob die `1` dann ein `Float` ist oder das Programm ein Fehler, sagen die Typen.
+Ebenso hält es an, wo ein Name oder der Wert des Programms von einem Tick zum nächsten zwischen `Int` und `Float` wechselt; ein Name eines `let` hat eine Zelle wie ein `prev` ([[LET-05]]). Nach [[IF-01]] haben beide Zweige eines `if` denselben Typ, und nach [[TYPE-04]] ist die `1` dann ein `Float`: `(if c 1 0.5)` ist ein `Float`.
 
 ```fuga clean open=signatures ticks=2
 (let [c (not (prev c true))

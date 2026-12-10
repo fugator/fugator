@@ -27,7 +27,7 @@ Sind beide Literale ohne Punkt, löst keines diesen Satz aus; nichts erwartet ei
 (+ 1 2)
 ```
 
-Hier erwartet `0.5` für `n` einen `Float`. Ob `n` ein `Int` ist, hängt daran, ob ein erwarteter Typ durch ein `let` zurückwirkt; nach v0.2 nicht, dann ist das ein Fehler nach [[NUM-05]]. Das sagen die Typen, und sie sind nicht entschieden. Das Modell sieht einer Zahl nicht an, ob sie aus einem Literal kommt, und hält an, wo ein `Int` und ein `Float` sich begegnen.
+Hier erwartet `0.5` für `n` einen `Float`. Nach [[TYPE-02]] legt dieser Gebrauch den Typ von `n` mit fest: `n` ist ein `Float`, und das Produkt ist 1.0. Das Modell sieht einer Zahl nicht an, ob sie aus einem Literal kommt, und hält an, wo ein `Int` und ein `Float` sich begegnen.
 
 ```fuga clean open=signatures
 (let [n 2]

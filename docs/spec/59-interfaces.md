@@ -19,6 +19,8 @@ Das Kapitel ist noch eine Karte: Das Modell kennt weder Interfaces noch Instanze
 
 ![[IFACE-02]]
 
+![[NR-44]]
+
 ## `:where`
 
 ![[IFACE-03]]
@@ -34,4 +36,4 @@ Das Kapitel ist noch eine Karte: Das Modell kennt weder Interfaces noch Instanze
 ## Was das Modell noch nicht enthält
 
 > [!missing] interfaces
-> `definterface`, `instance` und `derive`, `:where` an einem `defop` und welche Instanz ein Aufruf findet. Unter diesen Formen hält der Prüfer an wie an jedem Operator, den er nicht kennt (`library`). `=` rechnet das Modell nur zwischen zwei Zahlen gleicher Art; zwischen anderen Werten hält es bei `signatures` an. Die Menge der Interfaces für `derive`, `derive` für Enums, `Ord` und `Hash` gehören zu NM (K5).
+> `definterface`, `instance` und `derive`, `:where` an einem `defop` und welche Instanz ein Aufruf findet. Unter diesen Formen hält der Prüfer an wie an jedem Operator, den er nicht kennt (`library`). `=` rechnet das Modell nur zwischen zwei Zahlen gleicher Art; zwischen anderen Werten hält es an, bei `Bool` mit `signatures`, bei Strings und Keywords schon mit `values`. Die Menge der Interfaces für `derive`, `derive` für Enums, `Ord` und `Hash` gehören zu NM (K5).

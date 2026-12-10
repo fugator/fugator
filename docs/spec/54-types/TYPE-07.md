@@ -11,7 +11,7 @@ implementation: "noch keine: Das Modell prüft keine Typen (Kasten `signatures` 
 
 > Wo kein Typ erwartet wird, prüft das Modell nicht weiter, was vom Loch abhängt.
 
-Bestätigt als Z9 ([[ADR-0036]]), nach `ne-abschluss.md` 6.1a F3: "wo keiner erwartet wird, ist der Typ unbekannt, und was davon abhängt, wird nicht weiter geprüft und meldet keine Folgefehler". Hier erwartet nichts einen Typ für `p`. Ob `p` ein Feld `farbe` hat, prüft das Modell deshalb nicht, und das Programm ist gültig, ohne Wert:
+Bestätigt als Z9 ([[ADR-0036]]), nach `ne-abschluss.md` 6.1a F3: "wo keiner erwartet wird, ist der Typ unbekannt, und was davon abhängt, wird nicht weiter geprüft und meldet keine Folgefehler". "Das Modell" meint in diesem Satz den Prüfer, also was Fugator beim Übersetzen prüft, wie F3 es sagt; das ausführbare Modell sagt, was dabei herauskommen muss. Hier erwartet nichts einen Typ für `p`. Ob `p` ein Feld `farbe` hat, wird deshalb nicht geprüft, und das Programm ist gültig, ohne Wert:
 
 ```fuga clean open=library
 (let [p _]
