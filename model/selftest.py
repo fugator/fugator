@@ -512,9 +512,15 @@ def islands_driver_crashes(root):
     sub(one(root, 'rule', r'^def take_turn\('), r'sides\[1 - i\]', 'sides[2 - i]')
 
 
+def islands_stop_planted(root):
+    # a stop the automaton of two islands reaches: two messages that one tick sends carry the same send time. The order
+    # of reading has no stop it reaches of its own since NR-16 was answered, so the case plants one at the fixture's question
+    sub(one(root, 'rule', r'^def in_order\('), r'^([ ]+)(return tuple\(sorted\(messages)',
+        r"\g<1>if len({m.sent for m in messages}) < len(messages):\n\g<1>    open_question('NR-98', 'nur im Selbsttest')\n\g<1>\g<2>")
+
+
 def islands_stop_removed(root):
-    # both stops at NR-16 in the order of reading; the automaton of two islands reaches the second one
-    sub(one(root, 'rule', r'^def in_order\('), r"^([ ]+)open_question\(('NR-16')", r"\g<1>(lambda *words: None)(\g<2>", count=0)
+    sub(one(root, 'rule', r'^def in_order\('), r"^([ ]+)open_question\(('NR-98')", r"\g<1>(lambda *words: None)(\g<2>", count=0)
 
 
 DEFECTS = [
@@ -698,7 +704,7 @@ RISKS = [
     ('a chapter takes a pattern away from the small programs', None, pattern_removed, 'B', True),
     ('the stop at an open question is removed', stop_planted, stop_removed, 'C', True),
     ('the delivery between islands changes', None, same_tick_delivery, 'B', True),
-    ('the stop at an open question between islands is removed', None, islands_stop_removed, 'C', True),
+    ('the stop at an open question between islands is removed', islands_stop_planted, islands_stop_removed, 'C', True),
 ]
 
 
