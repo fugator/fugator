@@ -45,7 +45,13 @@ Den Namen eines `defop`, auch des eigenen:
 (f 1)
 ```
 
-Nur im Körper; außerhalb meint der Name weiter den `defop`:
+Nur im Körper; außerhalb meint der Name weiter den `defop`, beim Parameter eines anderen `defop` wie bei dem eines `fn`:
+
+```fuga clean value=3
+(defop f [] -> Int 1)
+(defop g [(f Int)] -> Int f)
+(+ (g 2) (f))
+```
 
 ```fuga clean value=6
 (defop f [] -> Int 1)

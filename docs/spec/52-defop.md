@@ -40,7 +40,8 @@ def top_level(trees):
     frame = TopLevel([])
     for tree in trees:
         if is_call(tree) and tree.items[0].text == 'defop' and defop_parts(tree) is not None:
-            frame.defined.append(Binding(tree.items[1].text, tree.line, tree.path, None))    # its only name, in no vector
+            name = tree.items[1]
+            frame.defined.append(Binding(name.text, name.line, tree.path, None))    # its only name, in no vector; the binding stands at the name
     return (frame,) if frame.defined else ()
 
 

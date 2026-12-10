@@ -11,11 +11,18 @@ implementation: "am Kopf jedes Aufrufs ([[20-expressions]]): Nur die siebzehn Ke
 
 > Die Köpfe der Umschreibungen aus kern 1.2, `try` und `frame` sind Namen wie die der Bibliothek: Eine Bindung verdeckt sie.
 
-Die Köpfe aus kern 1.2 sind `when`, `hold-when`, `every`, `xfade`, `derive` und die Pipe `|>` (K2). `try` kam mit dem Nachtrag vom 02.12.2026 zu kern 1.1, und `frame` führt kern 1.1 getrennt. Keiner von ihnen gehört zu den siebzehn Kernformen ([[LET-10]]). Ein Zähler darf deshalb `frame` heißen:
+Die Köpfe aus kern 1.2 sind `when`, `hold-when`, `every`, `xfade`, `derive` und die Pipe `|>` (K2). `prev` gehört nicht dazu, obwohl kern 1.2 auch `(prev x start :reset c)` führt: Diese Schreibweise bringt keinen eigenen Kopf, ihr Kopf ist die Kernform `prev` ([[LET-10]]). `try` kam mit dem Nachtrag vom 02.12.2026 zu kern 1.1, und `frame` führt kern 1.1 getrennt. Keiner von ihnen gehört zu den siebzehn Kernformen ([[LET-10]]). Ein Zähler darf deshalb `frame` heißen:
 
 ```fuga clean value=1,2,3
 (let [frame (+ (prev frame 0) 1)]
   frame)
+```
+
+`prev` dagegen bindet kein Programm:
+
+```fuga finding=E-NAME-04@1
+(let [prev 1]
+  prev)
 ```
 
 Am Kopf eines Aufrufs meint der Name die Bindung, nicht die Umschreibung:
