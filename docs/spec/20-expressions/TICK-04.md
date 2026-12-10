@@ -11,7 +11,7 @@ implementation: "kein eigener Code. Es folgt aus `tick` (TICK-01): Ohne Ausdruck
 
 > Steht auf oberster Ebene des Wurzelmoduls kein Ausdruck, ist die Island `main` leer: Sie rechnet nichts und hat keinen Zustand, und das ist kein Fehler.
 
-Ohne eine einzige Form hat ein Programm keinen Ausdruck, auch wenn es einen Kommentar enthält ([[READ-02]]). Der Prüfer meldet nichts, und das Modell ist bestimmt:
+Ohne eine einzige Form hat ein Programm keinen Ausdruck, ob es leer ist oder nur einen Kommentar enthält ([[READ-02]]). Der Prüfer meldet nichts, und das Modell ist bestimmt:
 
 ```fuga clean
 ; nur ein Kommentar
@@ -26,6 +26,8 @@ Ebenso, wenn auf oberster Ebene nur Definitionen stehen ([[TICK-03]]). Hier meld
 Im Modell hat ein Tick von `main` ohne Ausdruck keinen Wert; `tick` gibt dafür `None` zurück, einen Wert, den Fuga nicht kennt. Zellen entstehen keine, auch nicht, wenn im Körper einer Definition ein `prev` steht, denn den Körper rechnet nur ein Aufruf ([[DEFOP-03]]):
 
 ```pycon
+>>> tick(read(''), {})
+(None, {})
 >>> tick(read('; nur ein Kommentar'), {})
 (None, {})
 >>> tick(read('(defop f [(x Int)] -> Int (prev x 0))'), {})
