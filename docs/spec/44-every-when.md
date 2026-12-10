@@ -104,7 +104,7 @@ In der Bedingung ist `tick-dt` die Zeit des Kontexts, in dem die Form steht, ein
 ### Events
 
 > [!missing] events
-> Events direkt im Körper zu lesen ist ein Fehler, auch über einen aufgerufenen Operator, der Events liest, und über eine Funktion von außen, die Events liest oder einfängt und im Körper aufgerufen wird (kern 7 Nr. 9 mit dem Nachtrag vom 03.12.2026). Das Modell kennt keine Events und keine Ports, dazu weder `defop` noch `fn` (Kasten `functions` in [[20-expressions]]). Was Events liefert, ist ein Operator der Bibliothek; ein Programm, das ihn benutzt, ist deshalb nicht bestimmt (Kasten `library`).
+> Events direkt im Körper zu lesen ist ein Fehler, auch über einen aufgerufenen Operator, der Events liest, und über eine Funktion von außen, die Events liest oder einfängt und im Körper aufgerufen wird (kern 7 Nr. 9 mit dem Nachtrag vom 03.12.2026). Das Modell kennt keine Events, keine Ports und kein `defop`; einen `fn`, der Events liest oder einfängt, gibt es in ihm deshalb nicht. Was Events liefert, ist ein Operator der Bibliothek; ein Programm, das ihn benutzt, ist deshalb nicht bestimmt (Kasten `library`).
 
 Zum Lesen über die Grenze gibt E14 noch einen Hinweis, wenn `history` oder `delay` im Körper auf einem äußeren Namen steht. Beide gehören der Bibliothek; auch hier ist das Programm nicht bestimmt.
 
