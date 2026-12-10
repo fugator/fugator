@@ -301,7 +301,9 @@ def report(root, *lines):
     after_def(one(root, 'rule', r'^@rule\('), 'rule', ''.join(f"    yield Finding('{CODE}', {n}, 'selftest')\n" for n in lines))
 
 
-# ---- the defects: (what is wrong, how to build it in, what check must say, run the drivers?) --------
+# ---- the defects: (what is wrong, how to build it in, what check must say, which drivers run) ---------
+# True runs all drivers, False none, the file name of a driver that driver alone. A defect of the corpus need not wait
+# minutes for the small programs; without them the guarantees fail for want of a case, so for it only its line counts.
 
 def unchanged(root):
     pass
@@ -734,11 +736,11 @@ DEFECTS = [
     ('a rule that gives an error case of the corpus another code', other_code, ['an error case of the corpus expects'], True),
     ('the model crashes on a file of the corpus', corpus_crashes, ['crashes on a file of the corpus'], True),
     ('an error a decision expects does not come', expected_error_missing,
-     [f'FOUND    korpus.py: {PROGRAM}: {DECISION} expects {CODE} in line 1 from {RULE}; it gets no error'], True),
+     [f'FOUND    korpus.py: {PROGRAM}: {DECISION} expects {CODE} in line 1 from {RULE}; it gets no error'], 'korpus.py'),
     ('an error a decision expects comes in another line', expected_error_elsewhere,
-     [f'FOUND    korpus.py: {PROGRAM}: {DECISION} expects {CODE} in line 2 from {RULE}; it gets {CODE} in line 1'], True),
+     [f'FOUND    korpus.py: {PROGRAM}: {DECISION} expects {CODE} in line 2 from {RULE}; it gets {CODE} in line 1'], 'korpus.py'),
     ('a file with expected errors gets one more', expected_error_and_another,
-     [f'FOUND    korpus.py: {PROGRAM}: {DECISION} expects {CODE} in line 1 from {RULE}; it gets {CODE} in line 1, {CODE} in line 2'], True),
+     [f'FOUND    korpus.py: {PROGRAM}: {DECISION} expects {CODE} in line 1 from {RULE}; it gets {CODE} in line 1, {CODE} in line 2'], 'korpus.py'),
     ('an entry under expects without the form', entry_without_form, [f'expects "{PROGRAM} {CODE} [[{RULE}]]", which is neither'], False),
     ('an entry under expects with a file spelled otherwise', entry_spelled_otherwise,
      [f'expects something of ./{PROGRAM}, which is no file of the corpus'], False),
@@ -753,17 +755,17 @@ DEFECTS = [
     ('entries under expects with none and a code for the same rule, the code from another decision and a defect there',
      entry_none_beside_a_code_elsewhere, [f'expects of {PROGRAM} from {RULE} no error, and another entry expects an error'], False),
     ('an entry under expects of a decision that is only proposed', entry_of_a_proposal,
-     [f'FOUND    korpus.py: {PROGRAM}: a program of the corpus gets an error: {CODE} in line 1'], True),
+     [f'FOUND    korpus.py: {PROGRAM}: a program of the corpus gets an error: {CODE} in line 1'], 'korpus.py'),
     ('an entry under expects of a decision that is superseded', entry_of_a_superseded_decision,
-     [f'FOUND    korpus.py: {PROGRAM}: a program of the corpus gets an error: {CODE} in line 1'], True),
+     [f'FOUND    korpus.py: {PROGRAM}: a program of the corpus gets an error: {CODE} in line 1'], 'korpus.py'),
     ('an error a decision expects comes in another line, after twelve other files found', expected_error_after_twelve,
-     [f'FOUND    korpus.py: {LAST}: {DECISION} expects {CODE} in line 2 from {RULE}; it gets {CODE} in line 1'], True),
+     [f'FOUND    korpus.py: {LAST}: {DECISION} expects {CODE} in line 2 from {RULE}; it gets {CODE} in line 1'], 'korpus.py'),
     ('the model crashes on a file of the corpus with what a decision expects', corpus_crashes_with_entries,
-     [f'FOUND    korpus.py: {PROGRAM}: {DECISION} expects {CODE} in line 1 from {RULE}; the model crashes on a file of the corpus'], True),
+     [f'FOUND    korpus.py: {PROGRAM}: {DECISION} expects {CODE} in line 1 from {RULE}; the model crashes on a file of the corpus'], 'korpus.py'),
     ('a hint file with the error a decision expects, not determined in the rest', expected_error_in_an_open_hint_file,
-     [f'ok       korpus.py: {HINTED}: {DECISION} expects {CODE} in line 1 from {RULE}; it gets {CODE} in line 1'], True),
+     [f'ok       korpus.py: {HINTED}: {DECISION} expects {CODE} in line 1 from {RULE}; it gets {CODE} in line 1'], 'korpus.py'),
     ('a hint file with the error a decision expects, neither with its hint nor not determined', expected_error_in_a_hint_file,
-     [f', and neither {HINT} nor "not determined"'], True),
+     [f', and neither {HINT} nor "not determined"'], 'korpus.py'),
     ('a driver that puts no case before the guarantees about readings', islands_driver_skips_guarantees,
      ['no driver put a case before it'], True),
     ('a delivery to the tick of the receiver at the send time', same_tick_delivery, ['ZS-19 does not hold'], True),
@@ -961,6 +963,10 @@ def main(argv):
             build(work)
         except NotApplicable as reason:
             return name, 'SKIPPED', str(reason)
+        if isinstance(drivers, str):
+            for other in (work / 'model' / 'drivers').glob('*.py'):
+                if other.name != drivers:
+                    other.unlink()
         cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), 'check', '--vault', str(work / 'docs')]
         cmd += ['--drivers', str(work / 'model' / 'drivers')] if drivers else ['--no-drivers']
         cmd += ['--sources', sources] if sources else []
