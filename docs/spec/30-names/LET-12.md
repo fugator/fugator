@@ -36,7 +36,7 @@ Ohne das erste `a` hat der Körper einen Ausdruck, und der Wert ist 2:
   a)
 ```
 
-Ein Aufruf von `melde` ist eine Wirkung, weil `melde` ein `emit` enthält ([[EFFECT-01]]), liefert aber ein `Int`. Nach dem Satz ist er vor dem letzten Ausdruck ein Fehler in Zeile 5, obwohl er eine Wirkung ist. Das Modell hält heute am `defop` (Kasten `definitions` in [[52-defop]]) und am Aufruf von `melde` an:
+Ein Aufruf von `melde` ist eine Wirkung, weil `melde` ein `emit` enthält ([[EFFECT-01]]), liefert aber ein `Int`. Nach dem Satz ist er vor dem letzten Ausdruck ein Fehler in Zeile 5, obwohl er eine Wirkung ist. Das Modell hält heute an `emit` im Körper von `melde` an:
 
 ```fuga clean open=library
 (defop melde [(x Int)] -> Int
