@@ -11,7 +11,7 @@ implementation: "noch keine: Das Modell kennt keine Deklarationen (Kasten `libra
 
 > Ausdrücke und Delegates in Deklarationen, außer dem Körper einer Deklaration mit eigener Island (`Test … :run`): E-REIN-03 (F35).
 
-Der dritte Punkt der Liste zu P1 ([[ADR-0042]]). `kern.md` 1.4: „Die Daten der Show-Deklarationen sind Werte, Ausdrücke und Delegates darin sind Programm (W8 Regel 3) und müssen rein sein“, mit der Ausnahme „der Körper einer Deklaration, die ihn in einer eigenen Island laufen lässt (`Test … :run`; Schreibweise an NM)“. Lesen bleibt erlaubt ([[FN-25]]); wo eine Deklaration umgebungsfrei sein muss, gilt [[PURE-21]].
+Der dritte Punkt der Liste zu P1 ([[ADR-0042]]). `kern.md` 1.4: „Die Daten der Show-Deklarationen sind Werte, Ausdrücke und Delegates darin sind Programm (W8 Regel 3) und müssen rein sein“, mit der Ausnahme „der Körper einer Deklaration, die ihn in einer eigenen Island laufen lässt (`Test … :run`; Schreibweise an NM)“. Lesen bleibt erlaubt ([[FN-25]]), außer wo der Host die Deklaration außerhalb eines Ticks auswertet: Dort verlangt `kern.md` 9.1 sie umgebungsfrei, und welchen Code ein Verstoß dort hat, fragt [[NR-47]].
 
 F35 aus der Probe ohne seine Kopfzeilen: Der Satz verlangt E-REIN-03 am Aufruf von `smooth` in Zeile 2. Das Modell kennt Deklarationen nicht:
 

@@ -11,7 +11,7 @@ implementation: "noch keine: Das Modell hält an jeder Rekursion an (Kasten `rec
 
 > Mit Zustand oder Wirkung, auch über einen Aufruf, ist er E-REKURSION-01.
 
-Der dritte Satz von Z12 ([[ADR-0042]]); „er“ ist ein rekursiver Operator ([[PURE-25]]). Der Code steht für Zustand in `kern.md` 9.1 (F19); F73 der Probe gibt ihn auch für eine Wirkung. Wo er steht, sagt [[PURE-24]]; über einen Aufruf steht er am Aufruf ([[PURE-10]]). Dass ein rekursiver Operator, der `(entered?)` liest, Zustand hat, sobald sein rekursiver Aufruf in einem Zweig steht, zeigt [[DEFOP-18]].
+Der dritte Satz von Z12 ([[ADR-0042]]); „er“ ist ein rekursiver Operator ([[PURE-25]]). Der Code steht für Zustand in `kern.md` 9.1 (F19); F73 der Probe gibt ihn auch für eine Wirkung. Wo er steht, sagt [[PURE-24]]; über einen Aufruf steht er am Aufruf ([[PURE-10]]).
 
 Mit Zustand verlangt der Satz E-REKURSION-01 an der Zelle in Zeile 3. Das Modell hält an jeder Rekursion an:
 
@@ -21,6 +21,13 @@ Mit Zustand verlangt der Satz E-REKURSION-01 an der Zelle in Zeile 3. Das Modell
       (prev n 0)
       (+ 1 (zaehle (- n 1)))))
 (zaehle 3)
+```
+
+Ein rekursiver Operator, der `(entered?)` liest, hat Zustand, sobald sein rekursiver Aufruf in einem Zweig steht (Z5, [[DEFOP-18]]); auch hier verlangt der Satz E-REKURSION-01:
+
+```fuga open=recursion
+(defop g [(n Int)] -> Int (+ (if (entered?) 1 0) (if (< n 1) 0 (g (- n 1)))))
+(g 2)
 ```
 
 Über einen Aufruf von `zaehler`, der Zustand hat, am Aufruf in Zeile 2. Das Modell hält schon an, weil `tiefer` einen anderen Operator aufruft ([[NR-34]]):

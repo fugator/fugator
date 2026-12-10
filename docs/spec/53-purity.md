@@ -43,7 +43,11 @@ Das Kapitel ist noch eine Karte. Das Modell leitet nicht ab, ob ein Operator Zus
 
 `kern.md` 9.1 zählt die Stellen auf. Die Regeln für den Startwert eines `prev` stehen in [[40-state]], die für einen `fn` in [[50-fn]], die für `:pure`, umgebungsfreie Stellen und Rekursion weiter unten. Hier stehen die übrigen Stellen und was über einen Aufruf gilt.
 
+![[PURE-35]]
+
 ![[PURE-13]]
+
+![[NR-47]]
 
 ![[PURE-11]]
 
@@ -52,6 +56,10 @@ Das Kapitel ist noch eine Karte. Das Modell leitet nicht ab, ob ein Operator Zus
 ![[PURE-08]]
 
 ![[PURE-09]]
+
+![[PURE-33]]
+
+![[PURE-34]]
 
 ![[PURE-10]]
 

@@ -35,4 +35,18 @@ In der Bedingung eines `if` steht `(entered?)` in keinem eigenen Zweig (kern 4.4
   (f))
 ```
 
-`for-each` und nativer Zustand sind nicht im Modell (Kasten `library` in [[20-expressions]]).
+Ebenso ein `for-each` mit Zustand im Körper und nativer Zustand: [[FN-13]] verlangt E-REIN-01 am Aufruf in Zeile 2 und in Zeile 4. `defnative` steht hier in der Schreibweise aus `23-auswege`, die noch nicht entschieden ist (NJ). Das Modell kennt `for-each` und `defnative` nicht (Kasten `library` in [[20-expressions]]):
+
+```fuga open=library
+(defop verzoegere [(xs (List Int))] -> (List Int) (for-each [x xs] (prev x 0)))
+(let [f (fn [] (verzoegere (list 1 2)))]
+  (f))
+```
+
+```fuga open=library
+(defnative zaehle-nativ [] -> Int
+  :crate "zaehler" :symbol "Zaehler"
+  :state :opaque)
+(let [f (fn [] (zaehle-nativ))]
+  (f))
+```

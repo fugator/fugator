@@ -11,7 +11,7 @@ implementation: "noch keine: Das Modell leitet nicht ab, ob ein Operator Zustand
 
 > Kommt der Zustand über einen Aufruf, steht der Befund am Aufruf und nennt den Weg, wie nf-abschluss 4 Punkt 8 es für eingeschränktes Lesen sagt: „Der Fehler steht am Aufruf und nennt den Weg.“
 
-Der zweite Satz der Empfehlung zu P2 ([[ADR-0042]]). Direkt steht der Befund in der Zeile der Zelle, wie [[PREV-06]] und [[FN-02]] es halten; die Empfehlung sagt „So überall, wo Reinheit verlangt ist“. `nf-abschluss.md` Abschnitt 4 Punkt 8 gibt ein Beispiel für den Weg: „`a` ruft `kick` auf; `kick` liest Events von `(port ohr beat)`“. Für Wirkungen und Gelesenes gilt dasselbe, denn über einen Aufruf gilt derselbe Code wie direkt ([[PURE-08]]).
+Der zweite Satz der Empfehlung zu P2 ([[ADR-0042]]). Direkt steht der Befund in der Zeile der Zelle ([[PURE-34]]). `nf-abschluss.md` Abschnitt 4 Punkt 8 gibt ein Beispiel für den Weg: „`a` ruft `kick` auf; `kick` liest Events von `(port ohr beat)`“. Der Satz nennt den Zustand. Für eine Wirkung und für Gelesenes sagt die Übersicht der kleinen Fragen dasselbe für die Zeile, mit ihrer Empfehlung zu P2: „wo die Zelle, die Wirkung oder das Gelesene entsteht, oder am Aufruf, der dorthin führt“. Dass der Fehler dann den Weg nennt, sagt `nf-abschluss.md` Abschnitt 4 Punkt 8 für Gelesenes.
 
 Direkt steht E-REIN-01 in der Zeile der Zelle:
 

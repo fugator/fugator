@@ -11,7 +11,7 @@ implementation: "noch keine: Das Modell kennt keine Wirkungen (Kasten `effects` 
 
 > Welche Formen Wirkungen sind, hat das Paket „Wirkungen“ entschieden (P3 dort); wo Reinheit verlangt ist, ist jede verboten, auch über einen Aufruf.
 
-Der zweite Satz von Z9 ([[ADR-0042]]). Die Liste der Wirkungen steht im Eintrag dieses Pakets (ADR-0041), der noch nicht auf `main` liegt. Welchen Code der Befund hat, sagt die Stelle ([[PURE-08]]): im `fn` E-REIN-02, im Startwert E-REIN-05 ([[PREV-10]]), unter `:pure` E-REIN-06 ([[PURE-19]]), in einem rekursiven Operator E-REKURSION-01 ([[PURE-27]]).
+Der zweite Satz von Z9 ([[ADR-0042]]). Die Liste der Wirkungen steht in [[EFFECT-01]], aus P3 von [[ADR-0041]]. Welchen Code der Befund hat, sagt die Stelle ([[PURE-08]]): im `fn` E-REIN-02, im Startwert E-REIN-05 ([[PREV-10]]), unter `:pure` E-REIN-06 ([[PURE-19]]), in einem rekursiven Operator E-REKURSION-01 ([[PURE-27]]).
 
 Im `fn` verlangt der Satz E-REIN-02 am `emit` in Zeile 1. Das Modell kennt `emit` nicht:
 

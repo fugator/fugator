@@ -21,3 +21,12 @@ Mit `zaehler` aus [[FN-13]] verlangt der Satz E-REIN-05 und E-REIN-01 am Aufruf 
 (let [ps (prev ps (pool Punkt :capacity 4 :init (fn [i] (Punkt :x (zaehler)))))]
   ps)
 ```
+
+Auch ohne `prev` ist `:init` der Startwert jedes Platzes (kern 4.2 Nr. 2), und der Satz verlangt dieselben beiden Codes in Zeile 3:
+
+```fuga open=library
+(defrecord Punkt (x Int))
+(defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))
+(let [ps (pool Punkt :capacity 4 :init (fn [i] (Punkt :x (zaehler))))]
+  ps)
+```

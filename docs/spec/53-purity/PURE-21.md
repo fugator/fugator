@@ -24,7 +24,7 @@ F29 aus der Probe ohne seine Kopfzeilen: `Migrate` liest `now`, und der Satz ver
   (output main (fill (rel 1.0) 0.0)))
 ```
 
-Mit Zustand statt Gelesenem ist es derselbe Code, hier in Zeile 3:
+Mit Zustand statt Gelesenem ist es derselbe Code für die Stelle, hier in Zeile 3. Weil der Delegate ein `fn` ist, bekommt er dazu E-REIN-01 am Aufruf von `smooth` ([[FN-13]]), wie jede Stelle in einer anderen ihren Befund bekommt ([[PURE-09]]); ebenso ein Delegate von `Test … :expect`, der Zustand hat. Das Modell kennt `Migrate` nicht:
 
 ```fuga open=library
 (defrecord Stroke (id Int) (born Float))

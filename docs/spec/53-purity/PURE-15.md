@@ -20,3 +20,17 @@ Z15 ([[ADR-0042]]). `kern.md` 3 Nr. 8: „Hat Zustand, sendet und liest hängen 
 (let [f (fn [] (wende (fn [] 1)))]
   (f))
 ```
+
+`mische` ist generisch und hat für jede Instanz von `Lerp` dieselben Eigenschaften, hier keinen Zustand: Ein `fn` darf ihn aufrufen, und das ergibt 2.0. Das Modell kennt Interfaces nicht und hält an jedem `defop` mit einer Angabe an:
+
+```fuga clean open=options
+(definterface Lerp [t]
+  (lerp [(a t) (b t) (w Float)] -> t))
+(instance Lerp Float
+  (lerp [a b w] (+ a (* (- b a) w))))
+(defop mische [(a t) (b t)] -> t
+  :where [(Lerp t)]
+  (lerp a b 0.5))
+(let [f (fn [] (mische 1.0 3.0))]
+  (f))
+```

@@ -33,3 +33,11 @@ Weil `frisch` keinen Zustand hat, darf ein `fn` ihn aufrufen ([[FN-11]]); das Mo
 (let [f (fn [] (frisch))]
   (f))
 ```
+
+In seinem eigenen Element-Körper gilt der Satz nicht: Liest `e` dort `(entered?)`, ist das Bit Zustand von `e` ([[PURE-01]]), und ein `fn`, der `e` aufruft, ist E-REIN-01 am Aufruf in Zeile 2 ([[FN-13]]). Das Modell kennt `for-each` nicht (Kasten `library` in [[20-expressions]]):
+
+```fuga open=library
+(defop e [(xs (List Int))] -> (List Bool) (for-each [x xs] (entered?)))
+(let [f (fn [] (e (list 1 2)))]
+  (f))
+```
