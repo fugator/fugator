@@ -4,12 +4,23 @@
 # A pull request is checked as its head merged with main as main is when the job starts, also when a
 # run is started again: the merge commit GitHub makes at a push (GITHUB_SHA) stays the same in every
 # re-run, and so does the main in it. recheck.yml starts failed runs again once main passes again.
+#
+# So that an error under Windows shows before the merge and a run stays short: check and the self-test
+# run on Linux with Python 3.10, the oldest the tools support, and on Windows with 3.13, mutation and
+# risk on Linux with 3.13; drafts are not checked; a newer push cancels the run of the same pull
+# request; check may run 40 minutes, since the self-test runs the drivers over every small program in
+# several cases, the other jobs 20. All four pairs of system and Python: all-platforms.yml.
 name: spec
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+
+concurrency:
+  group: spec-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -21,12 +32,15 @@ defaults:
 
 jobs:
   check:
+    if: ${{ !github.event.pull_request.draft }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-        python: ["3.10", "3.13"]
+        include:
+          - {os: ubuntu-latest, python: "3.10"}
+          - {os: windows-latest, python: "3.13"}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     steps:
       # The same two steps begin every job (YAML anchors), so that every job checks the same thing.
       - &checkout
@@ -50,7 +64,9 @@ jobs:
       - run: python model/selftest.py
 
   mutation:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - *checkout
       - *merge-main
@@ -60,8 +76,9 @@ jobs:
       - run: python model/mutation.py
 
   risk:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - *checkout
       - *merge-main

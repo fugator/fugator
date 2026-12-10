@@ -19,9 +19,10 @@ grows. What a vault holds only for a while, the self-test brings along as its FI
 with code, a rule that waits for a decision, an interpretation, an open question and a box the
 code stops at, and an example the checker leaves open at that question. It plants the fixture
 into every copy, so the unchanged copy shows that check accepts it. What only the running model
-shows (its verdicts on the small programs, a stop they reach, the delivery between islands) still
-comes from the model. The copies live in the temporary folder of the system and are removed
-afterwards; nothing is written into the repository. Standard library only.
+shows (its verdicts on the small programs, the delivery between islands) still comes from the
+model; a stop the small programs reach is planted by the case that removes it. The copies live in
+the temporary folder of the system and are removed afterwards; nothing is written into the
+repository. Standard library only.
 """
 import sys
 
@@ -658,9 +659,19 @@ def pattern_removed(root):
     sub(one(root, 'chapter', rf'^{FENCE}small\n'), rf'^({FENCE}small\n(?:[^\n]*\n)*?)\([^\n]*\n({FENCE})', r'\g<1>\g<2>')
 
 
+PLUS = r"(arithmetic\('\+', lambda a, b: )a \+ b\)"
+PLUS_STOPS = r"(arithmetic\('\+', lambda a, b: )open_question\('NR-98', 'nur im Selbsttest'\)\)"
+
+
+def stop_planted(root):
+    # a stop the small programs reach in evaluation: + of two numbers of one kind stops at the fixture's question. A vault
+    # holds such a stop only for a while (the last one, at NR-15, went with ADR-0017), so the case plants its own, into
+    # both copies
+    sub(one(root, 'chapter', PLUS), PLUS, r"\g<1>open_question('NR-98', 'nur im Selbsttest'))")
+
+
 def stop_removed(root):
-    # in model code, where the call stands indented inside a function; not in an example that shows the call
-    sub(one(root, having=r"^[ ]+open_question\('NR-\d\d'"), r"^([ ]+)open_question\(('NR-\d\d')", r"\g<1>(lambda *words: None)(\g<2>")
+    sub(one(root, 'chapter', PLUS_STOPS), PLUS_STOPS, r'\g<1>a + b)')
 
 
 RISKS = [
@@ -685,7 +696,7 @@ RISKS = [
     ('a decided rule moves to another chapter', decide_a_rule, rule_moves, 'C', False),
     ('a verdict the model already gave changes', None, operator_changed, 'B', True),
     ('a chapter takes a pattern away from the small programs', None, pattern_removed, 'B', True),
-    ('the stop at an open question is removed', None, stop_removed, 'C', True),
+    ('the stop at an open question is removed', stop_planted, stop_removed, 'C', True),
     ('the delivery between islands changes', None, same_tick_delivery, 'B', True),
     ('the stop at an open question between islands is removed', None, islands_stop_removed, 'C', True),
 ]

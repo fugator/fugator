@@ -110,6 +110,8 @@ def gather(trees):
     return facts
 ```
 
+Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operatoren und Werte, die kern 1.3 beim Namen nennt, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Bindet ein `let` denselben Namen, verdeckt die Bindung ihn im ganzen `let` ([[LET-08]]).
+
 ![[FORM-01]]
 
 ## Werte
@@ -339,6 +341,8 @@ Ein Kopf, den ein `let` bindet, ist bekannt, auch wenn er erst später gebunden 
   a)
 ```
 
+Das gilt auch, wo der Kopf ein Name der Bibliothek ist: Die Bindung verdeckt ihn im ganzen `let` ([[LET-08]]), und `(let [a (smooth 1) smooth (fn [x] x)] a)` bekommt E-NAME-01.
+
 Ob ein unbekannter Kopf sein Argument braucht, weiß das Modell nicht. Ein Kreis durch ihn ist deshalb nicht bestimmt:
 
 ```fuga clean open=library
@@ -352,6 +356,13 @@ Ein Feldpfad am Kopf ist kein Name, den ein `let` bindet, auch wenn sein erster 
 (let [p 1
       a (p.f a)]
   a)
+```
+
+Ebenso, wenn den ersten Teil ein Parameter eines `fn` bindet ([[ADR-0010]], Satz 2):
+
+```fuga clean open=library
+(let [f (fn [p] (p.x 1))]
+  (f 2))
 ```
 
 > [!missing] signatures

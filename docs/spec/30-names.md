@@ -37,6 +37,8 @@ def scan_let(node, scope, owner, facts):
     if any(is_blank(n) for n in names):
         leave_open(facts, 'NR-30', f'_ an der Stelle eines Namens im let in Zeile {node.line}')
         return
+    if binds_form(node, names, facts):
+        return                                           # NR-38, below
     frame = Frame([Binding(n.text, n.line, node.path, i) for i, n in enumerate(names)])
     facts.bindings.extend(frame.bindings)
     facts.note('lets', frame)
@@ -59,6 +61,28 @@ def scan_let(node, scope, owner, facts):
 ![[LET-07]]
 
 ![[LET-04]]
+
+![[LET-08]]
+
+![[NR-31]]
+
+![[NR-38]]
+
+Bindet ein `let` oder ein `fn` einen Namen, der wie eine Form heißt, hält der Prüfer an und liest darin nichts weiter. Als Namen von Formen zählen die Formen aus kern 1.1 mit `catch` und `frame`, die Köpfe der Umschreibungen aus kern 1.2 und `try` aus dem Nachtrag zu kern 1.1:
+
+```python
+FORM_NAMES = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface', 'instance', 'defisland',
+              'fn', 'let', 'if', 'match', 'for-each', 'prev', 'reset-when', 'every-when', 'catch', 'frame',
+              'when', 'hold-when', 'every', 'xfade', 'derive', '|>', 'try')
+
+
+def binds_form(node, names, facts):
+    """Where the model stops: a let or fn that binds the name of a form (NR-38)."""
+    bound = [n for n in names if n.text in FORM_NAMES]
+    for n in bound:
+        leave_open(facts, 'NR-38', f'{node.items[0].text} in Zeile {node.line} bindet {n.text}, den Namen einer Form')
+    return len(bound) > 0
+```
 
 ## Kreise
 

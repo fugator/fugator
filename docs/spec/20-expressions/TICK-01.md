@@ -5,7 +5,7 @@ title: "Oberste Ebene"
 status: decided
 source: "kern 7 Nr. 3 (E13)"
 decisions:
-  - "[[ADR-0017]]"
+  - "[[ADR-0023]]"
 ---
 # TICK-01 Oberste Ebene
 
@@ -24,6 +24,8 @@ Mehrere Ausdrücke auf oberster Ebene sind ein Körper ([[LET-05]]): Alle vor de
 (+ 0 1)
 (+ 1 1)
 ```
+
+Eine Definition auf oberster Ebene gehört nicht zu diesen Ausdrücken ([[ADR-0023]]). Der Code unten zählt sie noch mit; bis zu `tick` kommt aber noch keine, denn an jedem `defop` hält der Prüfer an ([[52-defop]]), und jede andere Definition ist für ihn ein Operator, den er nicht kennt.
 
 ## Modell
 
