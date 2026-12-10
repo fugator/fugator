@@ -14,7 +14,7 @@ needs:
 
 `reset-when` lässt Zustand neu beginnen. Was ein `prev` danach liest, sagt [[PREV-01]]: beim ersten Mal und nach einem Reset den Startwert. Dieses Kapitel sagt, wann ein Reset geschieht und welchen Zustand er trifft.
 
-Die Umschreibungen `:on-enter :reset` und `:inactive :reset` aus kern 1.2 stehen für `(reset-when (entered?) k)`. Sie bleiben beim Kasten `rewrites` in [[40-state]]; `(entered?)` kommt mit seinem eigenen Kapitel.
+Die Umschreibungen `:on-enter :reset` und `:inactive :reset` aus kern 1.2 stehen für `(reset-when (entered?) k)`. Sie bleiben beim Kasten `rewrites` in [[40-state]]; die ausgeschriebene Form rechnet das Modell ([[46-entered]]).
 
 ## Die Form
 
