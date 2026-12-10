@@ -23,6 +23,17 @@ Im Beispiel pausiert der Zweig im dritten Tick und tritt im vierten wieder ein. 
       0))
 ```
 
+Der Eintritt gilt für den Leser, nicht für den Kontext: Zwei `(entered?)` im selben Kontext können im selben Tick Verschiedenes ergeben. Im Beispiel tritt der Zweig im dritten Tick wieder ein. Der Körper läuft erst im vierten und sieht den Eintritt dann noch; das `(entered?)` neben dem `every-when` sieht ihn im vierten Tick nicht mehr. Wäre der Wert für alle Leser im Kontext derselbe, ergäbe sich im vierten Tick 0 oder 11:
+
+```fuga clean value=11,9,11,1,1,1
+(let [t (+ (prev t 0) 1)
+      an (not (= t 2))]
+  (if an
+      (+ (every-when (= t 4) (if (entered?) 1 0))
+         (if (entered?) 10 0))
+      9))
+```
+
 Auf oberster Ebene gibt es nur den Eintritt im ersten Tick ([[ENTER-03]]), und nur der erste Lauf sieht ihn:
 
 ```fuga clean value=true,false,false

@@ -98,7 +98,7 @@ Auch im Körper eines `reset-when` ist ein solcher Aufruf kein `(entered?)`:
 
 ## `reset-when` und langsamere Kontexte
 
-Ein `reset-when` und ein `every-when` sind keine Kontexte ([[ENTER-02]]). Ein Reset um einen Kontext lässt ihn neu eintreten, einer in ihm ändert nichts, und im Körper eines `every-when` gilt ein Eintritt bis zum nächsten Lauf (kern 4.4 Nr. 3).
+Ein `reset-when` und ein `every-when` sind keine Kontexte im Sinn von [[ENTER-02]]; den Körper eines `every-when` nennt kern 4.4 Nr. 3 aber einen langsameren Kontext. Ein Reset um einen Kontext lässt ihn neu eintreten, einer in ihm ändert nichts, und im langsameren Kontext gilt ein Eintritt "bis zur nächsten Aktivierung des Lesers" (kern 4.4 Nr. 3), nach E14 "bis zum nächsten Lauf". Ob beides für einen Startwert dasselbe heißt, fragt [[NR-20]].
 
 ![[ENTER-06]]
 
