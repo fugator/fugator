@@ -59,12 +59,15 @@ def leave_open(facts, question, what):
 ```python
 LOOKUPS = []              # functions(name, scope, in_prev) -> (binding, how) or None
 AROUND = []               # functions(trees) -> frames the top level puts around every tree (chapter 52)
+CLAIMS = []               # functions(node, scope) -> True where a later chapter has the walk not read a call (chapter 52)
 
 
 def scan(node, scope, owner, facts):
     """Walk one expression; forms note names their own way."""
     if is_name(node):
         facts.uses.append(resolve(node, scope, owner, False))
+    elif is_call(node) and any(claim(node, scope) for claim in CLAIMS):
+        return                                           # a later chapter keeps this call from being read
     elif is_call(node) and node.items[0].text in SCANNERS:
         SCANNERS[node.items[0].text](node, scope, owner, facts)
     elif is_call(node) and is_name(node.items[0]):
