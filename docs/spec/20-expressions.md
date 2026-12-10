@@ -98,10 +98,10 @@ def gather(trees, around=()):
     return facts
 ```
 
-Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operatoren und Werte, die kern 1.3 aufzählt, und die Namen der Bibliothek. Von der Bibliothek kennt das Modell nur die sechs Operatoren unten. Was ein solcher Name meint, wo ein `let` denselben Namen erst später bindet, fragt [[NR-31]].
+Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operatoren und Werte, die kern 1.3 aufzählt, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Als Namen der Bibliothek kennt das Modell nur die, die kern 4.4 Nr. 6 aufzählt, und die sechs Operatoren unten; rechnen kann es von ihnen nur mit den Operatoren. Was ein solcher Name meint, wo ein `let` denselben Namen erst später bindet, fragt [[NR-31]].
 
 ```python
-BUILT_IN = {                # kern 1.3 and its Nachtrag, by name; the program names the Controls and declares Stored (kern 4.2 Nr. 3)
+BUILT_IN = {                # kern 1.3 and its Nachtrag, and kern 2 Nr. 4, by name; the program names the Controls and declares Stored (kern 4.2 Nr. 3)
     'fold', 'iterate', 'iterate-until', 'iterate-all', 'filter', 'merge', 'append', 'range', 'bounded',
     'neighbours', 'pool', 'with',
     'sum', 'mean', 'count', 'any', 'all', 'min-of', 'max-of',
@@ -111,6 +111,10 @@ BUILT_IN = {                # kern 1.3 and its Nachtrag, by name; the program na
     'event-id', 'new-id', 'id-of', 'random', 'hash',
     'send', 'output', 'Save',
     'rel',
+    'Ok', 'Err', 'Some', 'None',
+}
+LIBRARY = {                 # the names of the library that kern 4.4 Nr. 6 lists; the operators below belong to it too
+    'first?', 'age', 'rising', 'falling', 'changed?', 'became?', 'time-true', 'added', 'removed',
 }
 ```
 
@@ -229,7 +233,7 @@ Ein Kopf, den ein `let` bindet, ist bekannt, auch wenn er erst später gebunden 
   a)
 ```
 
-Dass ein Name der Bibliothek ohne Bindung gilt, sieht das Modell nur an den sechs Operatoren. Einen anderen Namen liest es, als bände ihn nur das Programm, und gibt ihm das Urteil, das die dritte Antwort auf [[NR-31]] gäbe: `(let [a (smooth 1) smooth (fn [x] x)] a)` bekommt E-NAME-01, auch wenn `smooth` ein Name der Bibliothek ist.
+Dass ein Name der Bibliothek ohne Bindung gilt, sieht das Modell nur an den sechs Operatoren und an den Namen aus kern 4.4 Nr. 6. Einen anderen Namen der Bibliothek liest es, als bände ihn nur das Programm, und gibt ihm das Urteil, das die dritte Antwort auf [[NR-31]] gäbe: `(let [a (smooth 1) smooth (fn [x] x)] a)` bekommt E-NAME-01, auch wenn `smooth` ein Name der Bibliothek ist.
 
 Ob ein unbekannter Kopf sein Argument braucht, weiß das Modell nicht. Ein Kreis durch ihn ist deshalb nicht bestimmt:
 
