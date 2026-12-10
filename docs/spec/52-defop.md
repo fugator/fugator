@@ -166,6 +166,67 @@ def in_body(defop, places, facts):
 
 ![[NR-37]]
 
+## Zwei Fallen eines Cues
+
+Zwei Fragen an `reset-when` und `every-when` sind offen, [[NR-49]] und [[NR-50]]. Bis zur Antwort hält das Modell an beiden an. Dafür folgt es den Aufrufen eines `defop` und muss wissen, welcher Name einen `defop` nennt; beides weiß es erst in diesem Kapitel, wenn der Gang fertig ist (`AFTER` in [[20-expressions]]).
+
+An [[NR-49]] hält es, wo ein `every-when` im Körper eines `reset-when` in seiner Bedingung Zustand dieses Körpers haben kann: ein `prev` ohne Namen oder ein `every-when` in ihr, den Aufruf eines Operators, der Zustand haben kann ([[DEFOP-03]], Kasten `derived`), oder einen Namen, den der Körper bindet. Steht das `every-when` in einem Operator, den der Körper aufruft, zählt jeder Name, den dieser Operator bindet, auch ein Parameter; woher das Argument kommt, verfolgt das Modell nicht.
+
+An [[NR-50]] hält es, wo die Bedingung eines `reset-when` im Körper eines `every-when` einen Namen lesen kann, der außerhalb dieses Körpers gebunden ist: selbst, über einen Namen, den der Körper bindet, oder über den Namen einer Funktion. Der Name eines `defop` zählt nicht. Steht das `reset-when` in einem Operator, den der Körper aufruft, zählt jeder Parameter dieses Operators als Name von außerhalb.
+
+```python
+def beat(when, inside, facts):
+    """Can the condition of this every-when hold state of these places (NR-49)?"""
+    c = when.items[1].path
+    return (any(lies_in(p.place, c) for p in facts.notes.get('prevs', []) if p.target is None)
+            or any(lies_in(w.path, c) for w in facts.notes.get('every-whens', []))
+            or any(lies_in(call.path, c) and in_body(defop, state_places(facts), facts) for call, defop in operator_calls(facts))
+            or any(lies_in(u.path, c) and u.binding is not None and any(lies_in(u.binding.place, p) for p in inside)
+                   for u in facts.uses))
+
+
+def from_outside(uses, inside, facts):
+    """Do these uses read a name bound outside these places, themselves or through names bound inside them (NR-50)?"""
+    names = [own for node, own in facts.notes.get('defops', [])]
+    todo, seen = [u.binding for u in uses if u.binding is not None and u.binding not in names], []
+    while todo:
+        b = todo.pop()
+        if b in seen:
+            continue
+        seen.append(b)
+        if not any(lies_in(b.place, p) for p in inside):
+            return True
+        todo += [u.binding for u in facts.uses if u.owner is b and u.binding is not None and u.binding not in names]
+    return False
+
+
+def cue_of(reset, facts):
+    """The uses in the condition of a reset-when."""
+    return [u for u in facts.uses if lies_in(u.path, reset.items[1].path)]
+
+
+def traps_of_a_cue(facts):
+    """Where the model stops: the two traps of a cue (NR-49, NR-50)."""
+    resets, whens = facts.notes.get('resets', []), facts.notes.get('every-whens', [])
+    defops, calls = [node for node, own in facts.notes.get('defops', [])], operator_calls(facts)
+    beating = [w.path for w in whens for d in defops if lies_in(w.path, d.path) and beat(w, [d.path], facts)]
+    cued = [r.path for r in resets for d in defops
+            if lies_in(r.path, d.path) and from_outside(cue_of(r, facts), [e.path for e in defop_parts(d)[3]], facts)]
+    for r in resets:
+        for e in r.items[2:]:
+            if (any(lies_in(w.path, e.path) and beat(w, [e.path], facts) for w in whens)
+                    or any(lies_in(call.path, e.path) and in_body(defop, beating, facts) for call, defop in calls)):
+                leave_open(facts, 'NR-49', f'ein every-when im Körper des reset-when in Zeile {r.line} kann in seiner Bedingung Zustand dieses Körpers haben')
+    for w in whens:
+        body = [e.path for e in w.items[2:]]
+        if (any(lies_in(r.path, p) and from_outside(cue_of(r, facts), body, facts) for r in resets for p in body)
+                or any(lies_in(call.path, p) and in_body(defop, cued, facts) for call, defop in calls for p in body)):
+            leave_open(facts, 'NR-50', f'die Bedingung eines reset-when im Körper des every-when in Zeile {w.line} kann einen Namen von außerhalb lesen')
+
+
+AFTER.append(traps_of_a_cue)
+```
+
 ## Die beantworteten Fragen
 
 ![[NR-23]]

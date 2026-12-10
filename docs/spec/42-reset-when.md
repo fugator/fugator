@@ -56,7 +56,7 @@ Ein `every-when` im Körper hat Lauf-Zustand ([[EVERY-03]]). Im Tick des Resets 
 
 ![[NR-49]]
 
-Bis zur Antwort hält das Modell an, wo im Körper eines `reset-when` Zustand in der Bedingung eines `every-when` liegt. Den Code trägt [[DEFOP-03]], weil er dafür die Aufrufe eines `defop` verfolgt.
+Bis zur Antwort hält das Modell an, wo ein `every-when` im Körper eines `reset-when` Zustand dieses Körpers in seiner Bedingung haben kann. Den Code trägt [[52-defop]], weil er dafür den Aufrufen eines `defop` folgt.
 
 ## Der Körper läuft immer
 

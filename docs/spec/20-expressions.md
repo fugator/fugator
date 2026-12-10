@@ -56,10 +56,13 @@ def leave_open(facts, question, what):
     facts.undetermined.append(f'{question}: {what}')
 ```
 
+Spätere Kapitel hängen sich an vier Stellen ein: wie ein Name gefunden wird (`LOOKUPS`), was die oberste Ebene um jeden Baum legt (`AROUND`), welchen Aufruf der Gang nicht liest (`CLAIMS`) und was sich den ganzen Gang ansieht, wenn er fertig ist (`AFTER`).
+
 ```python
 LOOKUPS = []              # functions(name, scope, in_prev) -> (binding, how) or None
 AROUND = []               # functions(trees) -> frames the top level puts around every tree (chapter 52)
 CLAIMS = []               # functions(node, scope) -> True where a later chapter has the walk not read a call (chapter 52)
+AFTER = []                # functions(facts) that look at the whole walk once it is done (chapter 52)
 
 
 def scan(node, scope, owner, facts):
@@ -105,6 +108,8 @@ def gather(trees):
         around = top(trees) + around
     for tree in trees:
         scan(tree, around, None, facts)
+    for after in AFTER:
+        after(facts)
     return facts
 ```
 

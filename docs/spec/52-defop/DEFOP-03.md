@@ -90,11 +90,9 @@ Liest der Körper `(entered?)`, hält das Modell an, wo der Aufruf im Körper ei
 (every-when true (frisch))
 ```
 
-An zwei offenen Fragen hält das Modell auch durch einen Aufruf hindurch an; die Beispiele stehen bei den Fragen. Liegt im Körper eines `reset-when` Zustand in der Bedingung eines `every-when`, auch in einem Operator, den der Körper aufruft, hält es an [[NR-49]]. Diesen Halt trägt die Regel ganz, auch wo kein Aufruf im Spiel ist, weil sie die Aufrufe dafür ohnehin verfolgt. Ruft der Körper eines `every-when` einen Operator auf, in dem ein `reset-when` auf einen Parameter zurücksetzt, hält es an [[NR-50]]; was ohne Aufruf geschieht, prüft [[44-every-when]].
-
 ## Modell
 
-Die Instanz ist der `defop`, an den Ort seines Aufrufs gelegt ([[20-expressions]], `AT`). Jede Zelle in ihrem Körper liegt deshalb in ihr, die eines Parameters an ihrem Ort. `beating` und `cued` sammeln die Orte, an denen die zwei Fragen oben anhalten.
+Die Instanz ist der `defop`, an den Ort seines Aufrufs gelegt ([[20-expressions]], `AT`). Jede Zelle in ihrem Körper liegt deshalb in ihr, die eines Parameters an ihrem Ort.
 
 ```python
 def instance(definition, call):
@@ -112,35 +110,14 @@ def parameters(inst, args, env, run):
     return inner
 
 
-def beating(facts):
-    """The every-whens with state in their condition: a cell, a run, or a call of an operator that can have state (NR-49)."""
-    cells = [p.place if p.target is None or p.target.binding is None else p.target.binding.place for p in facts.notes.get('prevs', [])]
-    whens = facts.notes.get('every-whens', [])
-    return [w for w in whens
-            if any(lies_in(place, w.items[1].path) for place in cells + [v.path for v in whens])
-            or any(lies_in(call.path, w.items[1].path) and in_body(defop, state_places(facts), facts)
-                   for call, defop in operator_calls(facts))]
-
-
-def cued(facts):
-    """The places of the reset-whens whose condition reads a parameter of a defop (NR-50)."""
-    defops = facts.notes.get('defops', [])
-    places = [node.path for node, own in defops]
-    names = [own for node, own in defops]
-    return [r.path for r in facts.notes.get('resets', [])
-            if any(lies_in(u.path, r.items[1].path) and u.binding is not None and u.binding.place in places
-                   and u.binding not in names for u in facts.uses)]
-
-
 @rule('DEFOP-03')
 def instance_context(facts):
-    """Where the model stops: a call in a context the model does not carry for an instance, or at an open question about it."""
+    """Where the model stops: a call in a context the model does not carry for an instance."""
     fns = [node for node, owner in facts.notes.get('fns', [])]
     prevs = facts.notes.get('prevs', [])
     resets = [e for node in facts.notes.get('resets', []) for e in node.items[2:]]
     slower = [e for node in facts.notes.get('every-whens', []) for e in node.items[2:]]
     entered = [n.path for n in facts.notes.get('entered', [])]
-    beats, cues = beating(facts), cued(facts)
     for call, defop in operator_calls(facts):
         name = defop.items[1].text
         if in_body(defop, state_places(facts), facts):
@@ -151,12 +128,5 @@ def instance_context(facts):
                 not_modelled('reset-entry', f'{name} in Zeile {call.line} liest (entered?) im Körper eines reset-when')
             if any(lies_in(call.path, e.path) for e in slower):
                 not_modelled('slower-entry', f'{name} in Zeile {call.line} liest (entered?) im Körper eines every-when')
-        if any(lies_in(call.path, e.path) for e in resets) and in_body(defop, [w.path for w in beats], facts):
-            open_question('NR-49', f'{name} in Zeile {call.line} zählt im Körper eines reset-when einen Schlag für ein every-when')
-        if any(lies_in(call.path, e.path) for e in slower) and in_body(defop, cues, facts):
-            open_question('NR-50', f'{name} in Zeile {call.line} setzt im Körper eines every-when auf einen Parameter zurück')
-    for w in beats:
-        if any(lies_in(w.path, e.path) for e in resets):
-            open_question('NR-49', f'die Bedingung des every-when in Zeile {w.line} zählt einen Schlag im Körper eines reset-when')
     return []
 ```

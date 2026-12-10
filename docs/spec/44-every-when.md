@@ -20,7 +20,7 @@ Ein langsamerer Kontext (E14): `(every-when c körper)` rechnet seinen Körper n
 
 ## Was der Prüfer an einem `every-when` aufschreibt
 
-Der Prüfer liest Bedingung und Körper wie jeden anderen Ausdruck an dieser Stelle und merkt sich die Form für [[EVERY-03]]. Liest der Körper die Zeit, bleibt das Programm nicht bestimmt (Kasten `tick-dt` unten). Liest die Bedingung eines `reset-when` im Körper einen Namen von außerhalb, hält das Modell an einer offenen Frage an (`cue_from_outside` unten bei [[NR-50]]).
+Der Prüfer liest Bedingung und Körper wie jeden anderen Ausdruck an dieser Stelle und merkt sich die Form für [[EVERY-03]]. Liest der Körper die Zeit, bleibt das Programm nicht bestimmt (Kasten `tick-dt` unten).
 
 ```python
 @scanner('every-when')
@@ -32,13 +32,12 @@ def scan_every_when(node, scope, owner, facts):
     condition, body = parts
     facts.note('every-whens', node)
     scan(condition, scope, owner, facts)
-    before, resets = len(facts.uses), len(facts.notes.get('resets', []))
+    before = len(facts.uses)
     for e in body:
         scan(e, scope, owner, facts)
     for use in facts.uses[before:]:
         if use.binding is None and use.name in ('tick-dt', 'tick-rate'):
             leave_open(facts, 'tick-dt', f'{use.name} im Körper von every-when, Zeile {use.line}')
-    cue_from_outside(node, facts.notes.get('resets', [])[resets:], facts.uses[before:], facts)
 ```
 
 ```fuga finding=E-NAME-01@1
@@ -85,18 +84,7 @@ Ein Kreis durch `every-when` ist ein Kreis ([[CYCLE-01]]). Die Form hält zwar e
 
 ![[NR-50]]
 
-Bis zur Antwort hält das Modell an, wo die Bedingung eines `reset-when` im Körper einen Namen liest, der außerhalb des Körpers gebunden ist. Der Kopf eines Aufrufs zählt nicht als ein solcher Name. Steht das `reset-when` in einem `defop`, den der Körper aufruft, hält [[DEFOP-03]] an.
-
-```python
-def cue_from_outside(node, resets, uses, facts):
-    """Where the model stops: the condition of a reset-when in the body of this every-when reads a name bound outside the body (NR-50)."""
-    heads = [id(h) for h in facts.notes.get('called', [])]
-    for form in resets:
-        for use in uses:
-            if (lies_in(use.path, form.items[1].path) and use.binding is not None and id(use) not in heads
-                    and not any(lies_in(use.binding.place, e.path) for e in node.items[2:])):
-                leave_open(facts, 'NR-50', f'die Bedingung des reset-when in Zeile {form.line} liest {use.name} von außerhalb des every-when in Zeile {node.line}')
-```
+Bis zur Antwort hält das Modell an, wo die Bedingung eines `reset-when` im Körper einen Namen von außerhalb des Körpers lesen kann. Den Code trägt [[52-defop]], weil er dafür den Aufrufen eines `defop` folgt.
 
 ## Was das Modell noch nicht enthält
 
