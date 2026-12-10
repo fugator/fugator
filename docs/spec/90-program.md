@@ -18,7 +18,7 @@ Die zwei Eingänge, die das Werkzeug und die Treiber benutzen. Dieses Kapitel en
 
 ## Prüfen
 
-Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an denen der Prüfer nicht weiterkam. Lässt eine offene Frage ein Programm auf zwei Arten lesen ([[NR-31]]), liest der Prüfer es auf beide. Er behält nur die Befunde, die beide Lesarten haben; die Fragen sind die der ersten, und zu ihnen gehört dann die offene.
+Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an denen der Prüfer nicht weiterkam. Lässt eine offene Frage ein Programm auf zwei Arten lesen ([[NR-31]]), liest der Prüfer es auf beide. Er behält nur die Befunde, die beide Lesarten gleich haben, mit Code, Zeile und Satz. Die Fragen sind die der ersten Lesart, und zu ihnen gehört dann die offene.
 
 ```python
 def check(trees):
@@ -26,8 +26,8 @@ def check(trees):
     others = [around for around in (reading(facts) for reading in READINGS) if around is not None]
     findings, undetermined = judge(facts)
     for around in others:
-        both = {(f.code, f.line) for f in judge(gather(trees, around))[0]}
-        findings = [f for f in findings if (f.code, f.line) in both]
+        more = judge(gather(trees, around))[0]
+        findings = [f for f in findings if f in more]
     return sorted(findings, key=lambda f: (f.line, f.code)), undetermined
 
 
@@ -65,6 +65,13 @@ Was in beiden Lesarten falsch ist, meldet der Prüfer, auch wo die Frage offen b
 ```pycon
 >>> check_text('(let [a 1 a 2]\n  (let [b (+ (prev count 0) 1)\n        count 3]\n    b))')
 ([Finding(code='E-NAME-02', line=1, text=...)], ['NR-31: count in Zeile 2 gilt ohne Bindung, und die Bindung desselben Namens ist dort noch nicht sichtbar'])
+```
+
+Einen Befund, den nur eine Lesart hat, meldet er nicht, auch wenn die andere in derselben Zeile einen mit demselben Code hat. Hier steht `x` in beiden Lesarten vor seiner Bindung, `not` nur in der ersten:
+
+```pycon
+>>> check_text('(let [a (not x) not false x true] a)')
+([Finding(code='E-NAME-01', line=1, text="Name 'x' wird vor seiner Definition benutzt; das geht nur in prev")], ['NR-31: not in Zeile 1 gilt ohne Bindung, und die Bindung desselben Namens ist dort noch nicht sichtbar'])
 ```
 
 ## Laufen lassen
