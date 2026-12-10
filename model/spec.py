@@ -86,7 +86,7 @@ HOMED = ('rule', 'question', 'guarantee', 'assumption')       # embedded by one 
 WAITING = ('proposed', 'interpretation', 'open')              # a status that waits for a decision
 SEALED = ('decided', 'rejected', 'superseded')                # a decision whose text no longer changes
 CORPUS = ('korpus', 'probe/v2/neu')                          # the folders of the corpus under brainstorming/ (ADR-0010 sentence 3)
-EXPECTS = re.compile(r'^(\S+) (?:none|(E-[A-Z]+-\d+)@([1-9]\d*)) \[\[([^\]|#]+)\]\]$')   # an entry under expects (ADR-0037 sentence 2)
+EXPECTS = re.compile(r'^(\S+) (?:none|(E-[A-Z]+-\d+)@([1-9]\d*)) \[\[([^\]|#\s]+)\]\]$')   # an entry under expects (ADR-0037 sentence 2)
 ALLOWED_IMPORTS = {'dataclasses', 'typing', 'math', 'struct', 'itertools', 'functools'}
 REFERENCES = {'open_question': ('open', 0), 'not_modelled': ('missing', 0), 'leave_open': (None, 1),
               'rule': ('rule', 0), 'guarantee': ('guarantee', 0)}
@@ -549,7 +549,7 @@ class Spec:
                     out.append((note, None, None, None, None,
                                 f'expects "{value}", which is neither "<file> <E-CODE>@<line> [[<rule>]]" nor "<file> none [[<rule>]]"'))
                     continue
-                file, code, line, link = m.group(1), m.group(2), int(m.group(3)) if m.group(3) else None, m.group(4).strip()
+                file, code, line, link = m.group(1), m.group(2), int(m.group(3)) if m.group(3) else None, m.group(4)
                 rule, defect = self.notes.get(link), ''
                 if file not in names:
                     defect = f'expects something of {file}, which is no file of the corpus as the corpus driver names it'
@@ -558,12 +558,18 @@ class Spec:
                 elif code and code != rule.meta.get('diagnostic'):
                     defect = f'expects {code} from {link}, whose diagnostic is {rule.meta.get("diagnostic") or "none"}'
                 out.append((note, file, code, line, link, defect))
-        kinds = {}
+        kinds = {}                                       # none and a code for one file and rule: every entry with the form counts
         for note, file, code, line, link, defect in out:
-            if not defect and file:
+            if file:
                 kinds.setdefault((file, link), set()).add(code is None)
-        return [e[:5] + (e[5] or (f'expects of {e[1]} from {e[4]} no error, and another entry expects an error'
-                                  if e[1] and len(kinds[(e[1], e[4])]) == 2 else ''),) for e in out]
+
+        def against(note, file, code, line, link, defect):
+            if defect or not file or len(kinds[(file, link)]) < 2:
+                return defect
+            if code is None:
+                return f'expects of {file} from {link} no error, and another entry expects an error'
+            return f'expects {code} in line {line} of {file} from {link}, and another entry expects no error'
+        return [e[:5] + (against(*e),) for e in out]
 
     def expectations(self):
         """ADR-0037 sentence 4: file -> the entries that are no defect, as (code, line, rule, decision)."""

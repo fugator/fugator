@@ -233,13 +233,28 @@ def after_def(path, decorator, body):
     sub(path, rf'^(@{decorator}\([^\n]*\n(?:@[^\n]*\n)*def \w+\((\w+)[^\n]*:\n)', lambda m: m.group(1) + body.format(m.group(2)))
 
 
+def programs(root):
+    """The programs of the corpus under korpus/, as the corpus driver names and orders them."""
+    home = root / 'docs' / 'brainstorming'
+    return [path.relative_to(home).as_posix() for path in sorted((home / 'korpus').rglob('*.fuga'))
+            if ';; ERWARTET:' not in path.read_text(encoding='utf-8')]
+
+
 def first_program(root):
     """The first program of the corpus, as the corpus driver names it."""
+    for name in programs(root):
+        return name
+    raise NotApplicable('no program in the corpus')
+
+
+def first_hint(root):
+    """The first file under korpus/ whose line ;; ERWARTET: names a hint, and that hint."""
     home = root / 'docs' / 'brainstorming'
     for path in sorted((home / 'korpus').rglob('*.fuga')):
-        if ';; ERWARTET:' not in path.read_text(encoding='utf-8'):
-            return path.relative_to(home).as_posix()
-    raise NotApplicable('no program in the corpus')
+        hint = re.search(r'^;; ERWARTET: \w+ (W-[A-Z]+-\d+)', path.read_text(encoding='utf-8'), re.M)
+        if hint:
+            return path.relative_to(home).as_posix(), hint.group(1)
+    raise NotApplicable('no file of the corpus expects a hint')
 
 
 def expecting(root):
@@ -258,13 +273,19 @@ try:
     DECISION, RULE, CODE, PROGRAM = expecting(REPO)
 except NotApplicable:
     DECISION = RULE = CODE = PROGRAM = '?'
+try:
+    HINTED, HINT = first_hint(REPO)
+except NotApplicable:
+    HINTED = HINT = '?'
+LAST = (programs(REPO) or ['?'])[-1]
 
 
-def expect(root, *entries, decision=None):
-    """Entries under expects of a decision of the copy, the one expecting() finds unless named."""
-    expecting(root)
-    path = root / 'docs' / 'decisions' / f'{decision or DECISION}.md'
-    sub(path, r'^(status: \w+\s*\n)', lambda m: m.group(1) + 'expects:\n' + ''.join(f'  - "{e}"\n' for e in entries))
+def expect(root, *entries):
+    """Entries under expects of the decision that expecting() found in the repository (the copy of a risk case has no corpus)."""
+    if DECISION == '?':
+        raise NotApplicable('no rule with a diagnostic that names a decided decision')
+    sub(root / 'docs' / 'decisions' / f'{DECISION}.md', r'^(status: \w+\s*\n)',
+        lambda m: m.group(1) + 'expects:\n' + ''.join(f'  - "{e}"\n' for e in entries))
 
 
 def report(root, *lines):
@@ -579,6 +600,33 @@ def entry_of_a_proposal(root):
     report(root, 1)
 
 
+def entry_of_a_superseded_decision(root):
+    # the entry would hold if the decision were still decided; once superseded it counts no more
+    expect(root, f'{PROGRAM} {CODE}@1 [[{RULE}]]')
+    sub(root / 'docs' / 'decisions' / f'{DECISION}.md', r'^status: decided', 'status: superseded')
+    report(root, 1)
+
+
+def expected_error_after_twelve(root):
+    # every program gets an error, so far more than twelve lines are found before the last program, which carries the entry
+    expect(root, f'{LAST} {CODE}@2 [[{RULE}]]')
+    report(root, 1)
+
+
+def corpus_crashes_with_entries(root):
+    expect(root, f'{PROGRAM} {CODE}@1 [[{RULE}]]')
+    corpus_crashes(root)
+
+
+def expected_error_in_a_hint_file(root):
+    # the expected error comes, but the checker leaves nothing open and gives no hint: the hint of the file is missing
+    first_hint(root)
+    expect(root, f'{HINTED} {CODE}@1 [[{RULE}]]')
+    report(root, 1)
+    sub(one(root, 'chapter', r'^def check_text\('), r'^    return check\(trees\)$',
+        "    return [f for f in check(trees)[0] if not f.code.startswith('W-')], []")
+
+
 def islands_driver_skips_guarantees(root):
     sub(root / 'model' / 'drivers' / 'islands.py', r"about == 'reading'", "about == 'readings'")
 
@@ -671,10 +719,20 @@ DEFECTS = [
      [f'from SELFTEST-01, which is no rule that names {DECISION} under decisions'], False),
     ('an entry under expects with a code that is not the diagnostic', entry_with_another_code,
      [f'expects E-SELFTEST-01 from {RULE}, whose diagnostic is {CODE}'], False),
-    ('entries under expects with none and a code for the same rule', entry_none_beside_code,
+    ('entries under expects with none and a code for the same rule, at the none', entry_none_beside_code,
      [f'expects of {PROGRAM} from {RULE} no error, and another entry expects an error'], False),
+    ('entries under expects with none and a code for the same rule, at the code', entry_none_beside_code,
+     [f'expects {CODE} in line 1 of {PROGRAM} from {RULE}, and another entry expects no error'], False),
     ('an entry under expects of a decision that is only proposed', entry_of_a_proposal,
      [f'FOUND    korpus.py: {PROGRAM}: a program of the corpus gets an error: {CODE} in line 1'], True),
+    ('an entry under expects of a decision that is superseded', entry_of_a_superseded_decision,
+     [f'FOUND    korpus.py: {PROGRAM}: a program of the corpus gets an error: {CODE} in line 1'], True),
+    ('an error a decision expects comes in another line, after twelve other files found', expected_error_after_twelve,
+     [f'FOUND    korpus.py: {LAST}: {DECISION} expects {CODE} in line 2 from {RULE}; it gets {CODE} in line 1'], True),
+    ('the model crashes on a file of the corpus with what a decision expects', corpus_crashes_with_entries,
+     [f'FOUND    korpus.py: {PROGRAM}: {DECISION} expects {CODE} in line 1 from {RULE}; the model crashes on a file of the corpus'], True),
+    ('a hint file with the error a decision expects, neither with its hint nor not determined', expected_error_in_a_hint_file,
+     [f', and neither {HINT} nor "not determined"'], True),
     ('a driver that puts no case before the guarantees about readings', islands_driver_skips_guarantees,
      ['no driver put a case before it'], True),
     ('a delivery to the tick of the receiver at the send time', same_tick_delivery, ['ZS-19 does not hold'], True),
@@ -686,6 +744,11 @@ DEFECTS = [
 
 def decide_a_rule(root):
     sub(planted(root, 'SELFTEST-01'), r'^status: proposed', 'status: decided')
+
+
+def decided_decision_expects(root):
+    # a property outside the seal (ADR-0037): the seal does not see it, risk must
+    expect(root, f'{PROGRAM} {CODE}@1 [[{RULE}]]')
 
 
 def new_question(root):
@@ -814,6 +877,7 @@ RISKS = [
     ('the stop at an open question is removed', None, stop_removed, 'C', True),
     ('the delivery between islands changes', None, same_tick_delivery, 'B', True),
     ('the stop at an open question between islands is removed', None, islands_stop_removed, 'C', True),
+    ('a decided decision gets an entry under expects', None, decided_decision_expects, 'C', False),
 ]
 
 
