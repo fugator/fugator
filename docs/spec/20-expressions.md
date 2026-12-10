@@ -189,6 +189,14 @@ def apply_operator(head, args):
 (= 3 3)
 ```
 
+Drei Fragen zu den Operatoren liegen noch hinter [[NR-15]]: wohin `Int` beim Teilen rundet, was es durch null ergibt und was zwei `Float` beim Vergleichen ergeben. Das Modell kennt `/` und das Format von `Float` noch nicht und hält vorher an. Der Vorschlag [[ADR-0017]] zu NR-15 lässt alle drei offen.
+
+![[NR-24]]
+
+![[NR-27]]
+
+![[NR-25]]
+
 > [!missing] library
 > Der Korpus benutzt 558 verschiedene Köpfe (`abgleich.md` Abschnitt 1). Das Modell kennt die Formen seiner Kapitel und diese sechs Operatoren. Ein Programm, das etwas anderes benutzt, ist nicht bestimmt. Unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts, auch keinen Namen ([[ADR-0010]]).
 
