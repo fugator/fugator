@@ -62,15 +62,13 @@ Ein `reset-when` im Kontext ändert daran nichts ([[ENTER-07]]). Im Beispiel tri
       0))
 ```
 
-Liegt zwischen dem `every-when` und `(entered?)` ein Zweig, ist er der Kontext, und der Satz gilt nicht für ihn; wann dessen Bit sich ändert, sagt [[ENTER-10]]. Steht `(entered?)` im Körper in einem Startwert, den nicht jeder Lauf rechnet, sagt der Text nicht, ob der Lauf oder das Rechnen des Startwerts die Aktivierung des Lesers ist ([[NR-20]]).
+Liegt zwischen dem `every-when` und `(entered?)` ein Zweig, ist er der Kontext, und der Satz gilt nicht für ihn; wann dessen Bit sich ändert, sagt [[ENTER-10]]. Auch für `(entered?)` in einem Startwert im Körper, den nicht jeder Lauf rechnet, gilt der Eintritt bis zum nächsten Lauf ([[ENTER-11]]).
 
 ## Modell
 
 Jeder Zweig schreibt jeden seiner Eintritte in eine Zelle neben seinem Bit, einen Eintrag für jeden. Bevor der Körper eines `every-when` läuft ([[44-every-when]]), merkt er sich in einer Zelle am Ort seines Kontexts, was in dieser Liste steht. `(entered?)` im Körper sieht einen Eintritt, wenn die Liste jetzt eine andere ist als beim vorigen Lauf ([[ENTER-01]]); fehlt die Zelle, ist es der erste Lauf. Beide Zellen liegen am Ort des Kontexts: Ein Reset um den Kontext löscht sie mit seinem Bit ([[ENTER-06]]), einer im Kontext nicht ([[ENTER-07]]). Die oberste Ebene schreibt keine Liste, denn sie tritt nur im ersten Tick ein.
 
 Der innerste Körper um ein `(entered?)` ist der, der gerade läuft und dessen Zelle am Ort des Kontexts der Tick schon geschrieben hat. Die Bedingung eines `every-when` rechnet, bevor er die Zelle schreibt, und liest den Kontext wie jeder Ausdruck außerhalb des Körpers.
-
-Wo `(entered?)` in einem Startwert im Körper eines `every-when` steht, ohne einen Zweig dazwischen, hält das Modell an.
 
 ```python
 ENTRIES = '(entries)'     # the name of the cell in which a branch lists its entries, one item each; no name in Fuga looks like it
@@ -106,15 +104,4 @@ def slower(node, context, run):
 def held(context, body, run):
     """Has the context had an entry since the previous run of this body?"""
     return run.cells.get((context, (ENTRY, body))) != entries(context, run)
-
-
-@rule('ENTER-08')
-def entered_in_slower_start(facts):
-    for node in facts.notes.get('entered', []):
-        for form in facts.notes.get('every-whens', []):
-            if any(lies_in(node.path, e.path) for e in form.items[2:]) and not branch_between(form, node):
-                for p in facts.notes.get('prevs', []):
-                    if in_start_of(node.path, p) and lies_in(p.place, form.path):
-                        open_question('NR-20', f'(entered?) in Zeile {node.line} steht in einem Startwert im Körper des every-when in Zeile {form.line}')
-    return []
 ```
