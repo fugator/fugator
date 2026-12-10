@@ -25,9 +25,9 @@ Ein Aufruf ist ein Ausdruck wie jeder andere und darf überall stehen, wo einer 
   (quadrat y))
 ```
 
-Der nächste Satz von kern 3 Nr. 1 setzt voraus, dass ein Operator einen anderen aufruft ("oder wenn er einen Operator mit Zustand aufruft"); ob das auch einer sein kann, den ein `defop` definiert, sagt er nicht. Wo der Name eines `defop` gilt, "vor seiner Definition und in anderen Definitionen", nennt [[ADR-0023]] offen ([[NR-34]]). Das Modell hält deshalb an, wo der Körper eines `defop` den Namen eines anderen benutzt, auch wenn der andere davor steht:
+Der nächste Satz von kern 3 Nr. 1 setzt voraus, dass ein Operator einen anderen aufruft ("oder wenn er einen Operator mit Zustand aufruft"). Das kann auch einer sein, den ein `defop` definiert, denn dessen Name gilt im ganzen Programm, auch im Körper eines anderen `defop` ([[DEFOP-07]]):
 
-```fuga clean open=NR-34
+```fuga clean value=2
 (defop eins [] -> Int 1)
 (defop zwei [] -> Int (+ (eins) (eins)))
 (zwei)
@@ -112,7 +112,7 @@ Ein Körper aus mehreren Ausdrücken ist eine Folge ([[LET-05]]); Wirkungen kenn
 (f 1)
 ```
 
-Wo der Name eines `defop` noch eine andere Bedeutung hat, fragt [[NR-36]]; ruft der Körper den eigenen Namen auf, hält das Modell beim Kasten `recursion` an ([[52-defop]]).
+Was gilt, wo der Name eines `defop` noch eine andere Bedeutung hat, sagen [[LET-10]], [[DEFOP-08]], [[DEFOP-09]], [[DEFOP-11]] und [[DEFOP-13]]. Ruft ein `defop` sich selbst auf, auch über einen anderen, hält das Modell beim Kasten `recursion` an ([[52-defop]]).
 
 ## Modell
 
@@ -158,55 +158,26 @@ def define_operators(trees, env):
 DEFINED.append(define_operators)
 ```
 
-Wo der Prüfer am Namen eines `defop` anhält: wo der Name noch eine andere Bedeutung hat, auch wo er großgeschrieben ist oder mit `def` beginnt ([[NR-36]]), wo er vor seiner Definition oder im Körper eines anderen `defop` steht ([[NR-34]]), wo der Körper ihn selbst benutzt (`recursion`), wo er nicht am Kopf eines Aufrufs steht (`function-values`), wo ein Aufruf zu viele oder zu wenige Argumente hat und wo niemand ihn aufruft (`signatures`).
-
-Welche Namen ohne Bindung gelten, braucht der Prüfer für ein `let` nicht mehr, seit eine Bindung im ganzen `let` verdeckt, was der Name ohne sie meint ([[LET-08]]). Für den Namen eines `defop` führt diese Regel sie selbst: die eingebauten Namen, die kern 1.3 und kern 2 Nr. 4 nennen, die Namen der Bibliothek aus kern 4.4 Nr. 6, die Operatoren, die Namen der Formen ([[30-names]]) und was das Modell als Form kennt.
+Wo der Prüfer am Namen eines `defop` anhält: wo er nicht am Kopf eines Aufrufs steht (`function-values`), wo der `defop` sich selbst aufruft, auch über einen anderen (`recursion`), wo ein Aufruf zu viele oder zu wenige Argumente hat und wo niemand den `defop` aufruft (`signatures`). Gefragt wird dabei nach dem Namen: Heißen zwei `defop` gleich, ist das ein Fehler ([[DEFOP-11]]), und welchen der beiden ein Aufruf meint, ändert an dem Urteil nichts.
 
 ```python
-KERN_NAMES = {              # kern 1.3 and its Nachtrag, and kern 2 Nr. 4, by name; the program names the Controls and declares Stored (kern 4.2 Nr. 3)
-    'fold', 'iterate', 'iterate-until', 'iterate-all', 'filter', 'merge', 'append', 'range', 'bounded',
-    'neighbours', 'pool', 'with',
-    'sum', 'mean', 'count', 'any', 'all', 'min-of', 'max-of',
-    'generate', 'texel', 'sample', 'select', 'readback', 'draw', 'mips',
-    'entered?', 'stored', 'delay', 'history',
-    'now', 'tick-dt', 'tick-rate',
-    'event-id', 'new-id', 'id-of', 'random', 'hash',
-    'send', 'output', 'Save',
-    'rel',
-    'Ok', 'Err', 'Some', 'None',
-}
-LIBRARY_NAMES = {           # the names of the library that kern 4.4 Nr. 6 lists; the six operators belong to it too
-    'first?', 'age', 'rising', 'falling', 'changed?', 'became?', 'time-true', 'added', 'removed',
-}
-
-
 @rule('DEFOP-02')
 def operator_names(facts):
     """Where the model stops at a name a defop defines."""
-    held = KERN_NAMES | LIBRARY_NAMES | set(OPERATORS) | set(FORM_NAMES) | set(FORMS) | set(SCANNERS) | set(DEFINITIONS)
     defops = facts.notes.get('defops', [])
-    for node, b in defops:
-        if (b.name in held or b.name[:1].isupper() or b.name.startswith('def')     # kern 1.4
-                or any(o.name == b.name for o in facts.bindings if o is not b)):
-            open_question('NR-36', f'{b.name} aus Zeile {b.line} hat noch eine andere Bedeutung')
     heads = {id(use) for use in facts.notes.get('called', [])}
     for use in facts.uses:
         for node, b in defops:
-            if use.binding is not b:
-                continue
-            if use.path[0] == b.place[0]:
-                not_modelled('recursion', f'der Körper von {b.name} aus Zeile {b.line} benutzt {b.name}')
-            if use.path[0] < b.place[0]:
-                open_question('NR-34', f'{b.name} in Zeile {use.line} steht vor seiner Definition in Zeile {b.line}')
-            if is_call(facts.top[use.path[0]]) and facts.top[use.path[0]].items[0].text == 'defop':
-                open_question('NR-34', f'{b.name} in Zeile {use.line} steht im Körper eines anderen defop')
-            if id(use) not in heads:
+            if use.binding is b and id(use) not in heads:
                 not_modelled('function-values', f'{b.name} in Zeile {use.line} steht nicht am Kopf eines Aufrufs')
+    for node, b in defops:
+        if in_body(node, [call.path for call, callee in operator_calls(facts) if callee is node], facts):
+            not_modelled('recursion', f'{b.name} aus Zeile {b.line} ruft sich selbst auf')
     for call, defop in operator_calls(facts):
         if len(call.items[1:]) != len(defop_parts(defop)[1]):
             not_modelled('signatures', f'{text_of(call)} in Zeile {call.line} passt nicht zu den Parametern')
     for node, b in defops:
-        if not any(use.binding is b for use in facts.uses):
+        if not any(use.binding is o for use in facts.uses for _, o in defops if o.name == b.name):
             not_modelled('signatures', f'niemand ruft {b.name} aus Zeile {b.line} auf; den Körper rechnet das Modell nie')
     return []
 ```

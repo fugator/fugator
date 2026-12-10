@@ -27,7 +27,7 @@ needs:
 
 ## Was der Prüfer an einem `defop` aufschreibt
 
-Jeder `defop` auf oberster Ebene definiert einen Namen. Der Prüfer legt diese Namen um jede Form der obersten Ebene, auch um die Definitionen selbst; kein `let` bindet sie, deshalb übergeht `lookup_let` sie. Ein Name, den ein `defop` definiert, meint für den Prüfer überall diesen `defop`. Bindet ein `let` oder ein Parameter denselben Namen, fragt [[NR-36]], was gilt, und das Modell hält an; so entsteht kein Befund aus einer Lesart, die erst die Antwort wählt. Heißt der `defop` wie eine Form, liest der Prüfer einen Aufruf mit diesem Kopf gar nicht, weder als Form noch als Aufruf des `defop`; das Modell hält schon am Namen des `defop` an ([[NR-36]]).
+Jeder `defop` auf oberster Ebene definiert einen Namen, der im ganzen Programm gilt, auch vor seiner Definition ([[DEFOP-07]]). Der Prüfer legt diese Namen um jede Form der obersten Ebene, auch um die Definitionen selbst; kein `let` bindet sie, deshalb übergeht `lookup_let` sie. Bindet ein `let` oder ein Parameter denselben Namen, verdeckt die Bindung den `defop` ([[DEFOP-09]], [[DEFOP-13]]); deshalb sucht `lookup_defop` erst nach `lookup_let`. Heißt ein `defop` wie ein eingebauter Name, ein Name der Bibliothek oder der Kopf einer Umschreibung, meint der Name überall den `defop` ([[DEFOP-08]]); heißt er wie eine Kernform, ist das ein Fehler ([[LET-10]]).
 
 ```python
 @dataclass
@@ -57,22 +57,12 @@ def lookup_defop(name, scope, in_prev):
     return None
 
 
-LOOKUPS.insert(0, lookup_defop)    # before lookup_let: a let or a parameter of the same name makes the model stop (NR-36)
-
-
-def form_and_defop(node, scope):
-    """Is the head of the call a form and the name of a defop on the top level? Then the call is not read."""
-    head = node.items[0].text
-    defined = {b.name for frame in scope if isinstance(frame, TopLevel) for b in frame.defined}
-    return (head in FORM_NAMES or head in SCANNERS) and head in defined
-
-
-CLAIMS.append(form_and_defop)
+LOOKUPS.append(lookup_defop)       # after lookup_let: a let or a parameter of the same name hides the defop
 ```
 
-Der Prüfer liest den Körper eines `defop` auf oberster Ebene mit den Parametern als innerster Ebene, alle von Anfang an mit Wert. Um den Körper liegt nur die oberste Ebene, nicht der Ort eines Aufrufs. Heißt ein Parameter wie eine Form, hält er an wie bei einem `let` oder `fn` ([[NR-38]]) und liest den Körper nicht:
+Der Prüfer liest den Körper eines `defop` auf oberster Ebene mit den Parametern als innerster Ebene, alle von Anfang an mit Wert. Um den Körper liegt nur die oberste Ebene, nicht der Ort eines Aufrufs. Heißt ein Parameter wie eine der siebzehn Kernformen, meldet der Prüfer `E-NAME-04` ([[LET-10]]):
 
-```fuga clean open=NR-38
+```fuga finding=E-NAME-04@1
 (defop f [(if Int)] -> Int if)
 (f 1)
 ```
@@ -105,17 +95,13 @@ def scan_defop(node, scope, owner, facts):
     if any(is_keyword(e) for e in body):
         leave_open(facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben')
         return
-    if binds_form(node, [p.items[0] for p in params], facts):
-        return                                           # NR-38
     frame = Frame([Binding(p.items[0].text, p.line, node.path, i) for i, p in enumerate(params)], len(params))
     facts.bindings.extend(frame.bindings)
-    if len({b.name for b in frame.bindings}) < len(frame.bindings):
-        leave_open(facts, 'NR-35', f'defop {name.text} in Zeile {node.line} hat zwei Parameter mit demselben Namen')
     for e in body:
         scan(e, scope + (frame,), None, facts)
 ```
 
-![[NR-35]]
+![[DEFOP-10]]
 
 Für die Regeln unten sammelt der Prüfer die Aufrufe eines `defop` und die Orte im Programm, an denen eine Zelle entsteht oder der Kontext gelesen wird: `prev`, `every-when` und `(entered?)`. Ob ein solcher Ort im Körper eines `defop` liegt, fragt er auch durch die Aufrufe im Körper hindurch.
 
@@ -150,9 +136,21 @@ def in_body(defop, places, facts):
 
 ![[DEFOP-02]]
 
-![[NR-34]]
+![[DEFOP-07]]
 
-![[NR-36]]
+![[DEFOP-08]]
+
+![[DEFOP-11]]
+
+![[DEFOP-12]]
+
+## Parameter und `let` im Körper
+
+![[DEFOP-13]]
+
+![[DEFOP-09]]
+
+![[DEFOP-14]]
 
 ## Eine Instanz je Aufrufstelle
 
@@ -171,6 +169,12 @@ def in_body(defop, places, facts):
 ![[NR-23]]
 
 ![[NR-28]]
+
+![[NR-34]]
+
+![[NR-35]]
+
+![[NR-36]]
 
 ## Was das Modell noch nicht enthält
 
@@ -191,11 +195,17 @@ def in_body(defop, places, facts):
 ```
 
 > [!missing] recursion
-> "Rekursion ist nur reinen Operatoren auf der CPU erlaubt; die Tiefe ist zur Laufzeit begrenzt, eine erreichte Grenze ist ein Fehlerstatus" (kern 3 Nr. 6, F19). Das Modell hält an, wo der Körper eines `defop` dessen eigenen Namen benutzt.
+> "Rekursion ist nur reinen Operatoren auf der CPU erlaubt; die Tiefe ist zur Laufzeit begrenzt, eine erreichte Grenze ist ein Fehlerstatus" (kern 3 Nr. 6, F19). Das Modell hält an, wo ein `defop` sich selbst aufruft, auch über einen anderen `defop`: Zwei, die einander aufrufen, sind Rekursion nach kern 3 Nr. 6 ([[ADR-0040]]).
 
 ```fuga clean open=recursion
 (defop f [(x Int)] -> Int (f x))
 (f 1)
+```
+
+```fuga clean open=recursion
+(defop ping [(n Int)] -> Int (if (< n 1) 0 (pong (- n 1))))
+(defop pong [(n Int)] -> Int (ping n))
+(ping 3)
 ```
 
 > [!missing] derived
