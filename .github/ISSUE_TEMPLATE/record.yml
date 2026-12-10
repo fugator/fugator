@@ -5,7 +5,7 @@ labels: ["kind:record"]
 body:
   - type: markdown
     attributes:
-      value: "Skill `record-decision`. Class C: only Johannes merges it, himself or through an agent he asks by the number of the pull request (ADR-0015) or with `merge all` for a merge list it stands on (ADR-0034), by the skill `merge-change`, and that merge is the decision. An issue is an order: it says what to do and when it is done. It never holds decided text; decided text lives in notes."
+      value: "Skill `record-decision`. Class C: only Johannes merges it, himself or through an agent he asks by the number of the pull request (ADR-0015) or with `merge all` for the open merge list it stands on (ADR-0034), by the skill `merge-change`, and that merge is the decision. An issue is an order: it says what to do and when it is done. It never holds decided text; decided text lives in notes."
   - type: textarea
     id: what
     attributes:
