@@ -367,6 +367,13 @@ Ein Feldpfad am Kopf ist kein Name, den ein `let` bindet, auch wenn sein erster 
   a)
 ```
 
+Ebenso, wenn den ersten Teil ein Parameter eines `fn` bindet ([[ADR-0010]], Satz 2):
+
+```fuga clean open=library
+(let [f (fn [p] (p.x 1))]
+  (f 2))
+```
+
 > [!missing] signatures
 > Das Modell prüft weder Typen noch die Zahl der Argumente. Wo ein Wert die falsche Art hat oder ein Argument fehlt, ist das Programm nicht bestimmt statt falsch. Ebenso, wo sich ein `Int` und ein `Float` begegnen oder eine Zelle, ein Name oder der Wert des Programms zwischen ihnen wechselt ([[NUM-05]], [[NUM-06]]), und bei einem Literal ohne Punkt außerhalb des Bereichs von `Int` ([[NUM-12]]). Bekannter Mangel: Liegt der Fehler in einem Zweig, der nicht läuft, bemerkt das Modell ihn nicht (siehe IF-01).
 
