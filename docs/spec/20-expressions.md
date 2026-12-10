@@ -437,7 +437,7 @@ Auch `_` am Kopf ist kein Name ([[READ-08]]):
 ```
 
 > [!missing] holes
-> "`_` ist ein Loch, wo ein Ausdruck oder das Feld einer Deklaration stehen müsste", und "Ein Loch hat nie einen Wert und folgt damit den Regeln für fehlende Werte" (`kern.md` 2 Nr. 13). Diese Regeln kennt das Modell noch nicht. Wo `_` als Ausdruck steht, ist das Programm nicht bestimmt, auch in einem Zweig, der nie läuft. Was `_` an der Stelle eines Namens heißt, fragt [[NR-30]].
+> "`_` ist ein Loch, wo ein Ausdruck oder das Feld einer Deklaration stehen müsste", und "Ein Loch hat nie einen Wert und folgt damit den Regeln für fehlende Werte" (`kern.md` 2 Nr. 13). Diese Regeln kennt das Modell noch nicht. Wo `_` als Ausdruck steht, ist das Programm nicht bestimmt, auch in einem Zweig, der nie läuft. Was `_` an der Stelle eines Namens heißt, fragen [[NR-30]] und, im `defop`, [[NR-48]].
 
 ```fuga clean open=holes
 _

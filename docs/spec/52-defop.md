@@ -70,7 +70,7 @@ def form_and_defop(node, scope):
 CLAIMS.append(form_and_defop)
 ```
 
-Der Prüfer liest den Körper eines `defop` auf oberster Ebene mit den Parametern als innerster Ebene, alle von Anfang an mit Wert. Um den Körper liegt nur die oberste Ebene, nicht der Ort eines Aufrufs. Steht `_` an der Stelle des Namens oder eines Parameters, hält er an wie bei einem `let` oder `fn` ([[NR-30]]) und liest den Körper nicht. Heißt ein Parameter wie eine Form, hält er ebenso an ([[NR-38]]):
+Der Prüfer liest den Körper eines `defop` auf oberster Ebene mit den Parametern als innerster Ebene, alle von Anfang an mit Wert. Um den Körper liegt nur die oberste Ebene, nicht der Ort eines Aufrufs. Steht `_` an der Stelle des Namens oder eines Parameters, hält er an ([[NR-48]], unten) und liest den Körper nicht; den `defop` merkt er sich vorher, damit seine Aufrufe Aufrufe eines Operators bleiben. Heißt ein Parameter wie eine Form, hält er an wie bei einem `let` oder `fn` ([[NR-38]]) und liest den Körper nicht:
 
 ```fuga clean open=NR-38
 (defop f [(if Int)] -> Int if)
@@ -106,7 +106,7 @@ def scan_defop(node, scope, owner, facts):
         leave_open(facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben')
         return
     if is_blank(name) or any(is_blank(p.items[0]) for p in params):
-        leave_open(facts, 'NR-30', f'_ an der Stelle eines Namens im defop in Zeile {node.line}')
+        leave_open(facts, 'NR-48', f'_ an der Stelle eines Namens im defop in Zeile {node.line}')
         return
     if binds_form(node, [p.items[0] for p in params], facts):
         return                                           # NR-38
@@ -119,6 +119,8 @@ def scan_defop(node, scope, owner, facts):
 ```
 
 ![[NR-35]]
+
+![[NR-48]]
 
 Für die Regeln unten sammelt der Prüfer die Aufrufe eines `defop` und die Orte im Programm, an denen eine Zelle entsteht oder der Kontext gelesen wird: `prev`, `every-when` und `(entered?)`. Ob ein solcher Ort im Körper eines `defop` liegt, fragt er auch durch die Aufrufe im Körper hindurch.
 

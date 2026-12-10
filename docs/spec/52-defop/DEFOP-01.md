@@ -74,6 +74,8 @@ Jeder Parameter steht mit seinem Typ in einer Klammer:
 1
 ```
 
+Ob `_` an der Stelle des Namens oder eines Parameters ein Fehler ist, fragt [[NR-48]]; der Prüfer hält dort an.
+
 Die Auslassungspunkte lassen mehrere Parameter zu und auch keinen, wie bei `malen-szene` in `korpus/07-szenen.fuga`:
 
 ```fuga clean value=1
@@ -110,7 +112,7 @@ Mit dem Typ allein ist dasselbe Programm bestimmt:
 
 ```python
 def defop_parts(node):
-    """Name, parameters, result type and body of a defop; None if it is not written as one. _ in place of a name is NR-30."""
+    """Name, parameters, result type and body of a defop; None if it is not written as one. _ in place of a name is NR-48."""
     items = node.items
     if len(items) < 6 or not (is_name(items[1]) or is_blank(items[1])) or not (isinstance(items[2], Seq) and items[2].open == '['):
         return None
