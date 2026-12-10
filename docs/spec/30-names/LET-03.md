@@ -30,7 +30,7 @@ diagnostic: E-NAME-01
   c)
 ```
 
-Ein Feldpfad verweist auf den Namen vor seinem ersten Punkt. Nach vorn darf auch er nur in `prev` zeigen; ausrechnen kann das Modell ihn noch nicht (Kasten `values` in [[20-expressions]]):
+Worauf ein Feldpfad verweist, sagt [[LET-07]]. Nach vorn darf auch er nur in `prev` zeigen; ausrechnen kann das Modell ihn noch nicht (Kasten `values` in [[20-expressions]]):
 
 ```fuga finding=E-NAME-01@1
 (let [a p.x

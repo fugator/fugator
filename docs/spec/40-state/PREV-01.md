@@ -25,6 +25,14 @@ diagnostic: E-ZUSTAND-02
   (prev a 0))
 ```
 
+Der fehlende Startwert ist ein Fehler, worauf `prev` auch zurückblickt, selbst über einem Loch `_` (Kasten `holes` in [[20-expressions]]). Weil der Prüfer am Loch zugleich anhält, zeigt das die Regel für sich:
+
+```pycon
+>>> facts = gather(read('(prev _)'))
+>>> [f.code for f in prev_without_start(facts)], facts.undetermined
+(['E-ZUSTAND-02'], ['holes: _ in Zeile 1'])
+```
+
 Der Prüfer liest auch, was in einem `prev` steht. Nur der bloße Name darf nach vorn zeigen; in einem Ausdruck und im Startwert gilt LET-03:
 
 ```fuga finding=E-NAME-01@1,W-ZUSTAND-03@1
@@ -51,6 +59,7 @@ class PrevNote:
     place: tuple
     target: object        # the Use if prev looks back at a name, else None
     start: object         # the start expression as written, or None
+    unclear: bool         # at _ or a field path with no name before its first point: whether that is a name is open
 
 
 @scanner('prev')
@@ -62,13 +71,14 @@ def scan_prev(node, scope, owner, facts):
     if len(items) > 3:
         leave_open(facts, 'rewrites', f'prev mit Optionen in Zeile {node.line}')
         return
-    target = None
-    if is_name(items[1]) or is_field_path(items[1]):     # as a bare name or a field path (LET-03)
+    target, unclear = None, False
+    if is_name(items[1]) or begins_with_name(items[1]):  # as a bare name or a field path (LET-03, LET-07)
         target = resolve(items[1], scope, owner, True)
         facts.uses.append(target)
     else:
         scan(items[1], scope, owner, facts)
-    facts.note('prevs', PrevNote(node.line, node.path, target, items[2] if len(items) == 3 else None))
+        unclear = is_blank(items[1]) or is_field_path(items[1])
+    facts.note('prevs', PrevNote(node.line, node.path, target, items[2] if len(items) == 3 else None, unclear))
     for start in items[2:]:
         scan(start, scope, owner, facts)
 

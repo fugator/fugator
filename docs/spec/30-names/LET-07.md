@@ -1,0 +1,47 @@
+---
+type: rule
+id: LET-07
+title: "Feldpfad"
+status: proposed
+decisions:
+  - "[[ADR-0030]]"
+implementation: "`begins_with_name` und `resolve` in [[20-expressions]], weil schon `scan` dort ihn braucht"
+---
+# LET-07 Feldpfad
+
+> Ein Feldpfad verweist auf den Namen vor seinem ersten Punkt.
+
+So zeigt `s.phase` in `(prev s.phase (Wet))` aus [[ADR-0002]] auf `s`, und `r.value.id` zeigt auf `r`. `-.5` beginnt mit dem Namen `-` und zeigt auf ihn; eine Zahl ist es nicht ([[READ-06]]). Vor dem ersten Punkt von `.5`, `_.x` und `true.x` steht kein Name ([[READ-07]], [[READ-08]]):
+
+```pycon
+>>> [begins_with_name(Atom(t, 1)) for t in ('s.phase', 'r.value.id', 'a.', '-.5', '.5', '_.x', 'true.x', 's')]
+[True, True, True, True, False, False, False, False]
+```
+
+Nach vorn darf ein Feldpfad wie ein bloßer Name nur in `prev` zeigen ([[LET-03]]):
+
+```fuga finding=E-NAME-01@1
+(let [a r.value.id
+      r 1]
+  a)
+```
+
+```fuga clean open=values
+(let [a (prev s.phase 0)
+      s 1]
+  a)
+```
+
+Ausrechnen kann das Modell einen Feldpfad noch nicht (Kasten `values` in [[20-expressions]]). Ein Feldpfad, vor dessen erstem Punkt kein Name steht, verweist auf keinen Namen; was er ist, sagt erst das Kapitel der Feldpfade. Bis dahin hält der Prüfer bei ihm an, auch in einem Zweig, der nie läuft:
+
+```fuga clean open=values
+(if false .5 1)
+```
+
+```fuga clean open=values
+(if false _.x 1)
+```
+
+```fuga clean open=values
+(if false (+ 1 true.x) 2)
+```

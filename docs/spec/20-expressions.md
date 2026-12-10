@@ -60,8 +60,10 @@ LOOKUPS = []              # functions(name, scope, in_prev) -> (binding, how) or
 
 def scan(node, scope, owner, facts):
     """Walk one expression; forms note names their own way."""
-    if is_name(node) or is_field_path(node):             # a field path uses the name before its first point
+    if is_name(node) or begins_with_name(node):          # a field path refers to the name before its first point (LET-07)
         facts.uses.append(resolve(node, scope, owner, False))
+    elif is_field_path(node):                            # one with no name before its first point, such as .5
+        leave_open(facts, 'values', f'Feldpfad {node.text} in Zeile {node.line}')
     elif is_call(node) and node.items[0].text in SCANNERS:
         SCANNERS[node.items[0].text](node, scope, owner, facts)
     elif is_call(node) and (is_name(node.items[0]) or is_field_path(node.items[0])):
@@ -85,9 +87,15 @@ def scan(node, scope, owner, facts):
         leave_open(facts, 'values', f'Klammer {node.open} in Zeile {node.line}')
 
 
+def begins_with_name(node):
+    """A field path whose part before its first point is a name (LET-07)."""
+    return (is_field_path(node) and not node.text.startswith('.')
+            and is_name(Atom(node.text.split('.')[0], node.line)))
+
+
 def resolve(atom, scope, owner, in_prev):
     """Which binding a name means; the binding forms say how (chapter 30)."""
-    name = atom.text.split('.')[0]
+    name = atom.text.split('.')[0]                   # of a field path, the name before its first point (LET-07)
     for lookup in LOOKUPS:
         found = lookup(name, scope, in_prev)
         if found is not None:

@@ -30,7 +30,7 @@ Ein `let` bindet nur Namen ([[LET-01]]), einen Feldpfad nicht:
   p.px)
 ```
 
-Wie der Prüfer einen Feldpfad liest, zeigen [[LET-03]] und die Kästen `library` und `values` in [[20-expressions]].
+Worauf ein Feldpfad verweist, sagt [[LET-07]]; wie der Prüfer ihn liest, zeigen [[LET-03]] und die Kästen `library` und `values` in [[20-expressions]].
 
 ## Modell
 

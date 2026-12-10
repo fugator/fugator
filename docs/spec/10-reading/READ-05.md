@@ -47,7 +47,8 @@ def string_end(text, i, line):
     j = i + 1
     while j < len(text) and text[j] != '"':
         if text[j] == '\\':
-            open_question('NR-29', f'\\ in einem String in Zeile {line}')
+            at = line + text.count('\n', i, j)              # the line of the backslash, not of the string's start
+            open_question('NR-29', f'\\ in einem String in Zeile {at}')
         j += 1
     if j >= len(text):
         raise ReadError(line, 'String wird nicht geschlossen')
