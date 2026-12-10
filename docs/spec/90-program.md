@@ -78,8 +78,8 @@ def run_text(text, ticks):
 Traceback (most recent call last):
     ...
 Rejected: E-KAUSAL-01
->>> run_text('(* 65536 65536)', 1)
+>>> run_text('(smooth 3)', 1)
 Traceback (most recent call last):
     ...
-Unspecified: NR-15: * verlässt 32 Bit
+Unspecified: library: Operator smooth in Zeile 1
 ```
