@@ -51,6 +51,23 @@ Als Argument, als Ausdruck eines Namens und im Körper eines anderen `defop`:
 (f 1)
 ```
 
+Ebenso im Körper eines `fn`, im Körper eines `every-when` und in der Bedingung eines `if`:
+
+```fuga finding=E-FORM-04@2
+(let [g (fn [x]
+          (defop f [(y Int)] -> Int y))]
+  (g 1))
+```
+
+```fuga finding=E-FORM-04@2
+(every-when true
+  (defop f [(x Int)] -> Int x))
+```
+
+```fuga finding=E-FORM-04@1
+(if (defop f [(x Int)] -> Int x) 1 2)
+```
+
 Auf oberster Ebene ist er in Ordnung:
 
 ```fuga clean value=1
