@@ -14,6 +14,10 @@ needs:
 
 ![[LET-01]]
 
+![[LET-13]]
+
+![[LET-14]]
+
 ![[NR-30]]
 
 ## Was der Prüfer an einem `let` aufschreibt
@@ -100,8 +104,10 @@ ELSEWHERE = []    # functions(group, facts) -> True where a later rule judges th
 
 ![[LET-05]]
 
+![[LET-12]]
+
 > [!missing] effects
-> Das Modell kennt keine Wirkung und keinen Typ `Unit`. Ein Körper mit mehr als einem Ausdruck ist deshalb nicht bestimmt.
+> Das Modell kennt keine Wirkung und keinen Typ `Unit`. Ein Körper mit mehr als einem Ausdruck ist deshalb nicht bestimmt; was für ihn gilt, sagen [[LET-12]] und das Kapitel [[62-effects]].
 
 ```fuga clean open=effects
 (let [a 2] a a)
