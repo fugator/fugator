@@ -280,12 +280,20 @@ except NotApplicable:
 LAST = (programs(REPO) or ['?'])[-1]
 
 
-def expect(root, *entries):
-    """Entries under expects of the decision that expecting() found in the repository (the copy of a risk case has no corpus)."""
+def expect(root, *entries, decision=None):
+    """Entries under expects of a decision, the one expecting() found in the repository unless named (a risk case's copy has no corpus)."""
     if DECISION == '?':
         raise NotApplicable('no rule with a diagnostic that names a decided decision')
-    sub(root / 'docs' / 'decisions' / f'{DECISION}.md', r'^(status: \w+\s*\n)',
+    sub(root / 'docs' / 'decisions' / f'{decision or DECISION}.md', r'^(status: \w+\s*\n)',
         lambda m: m.group(1) + 'expects:\n' + ''.join(f'  - "{e}"\n' for e in entries))
+
+
+def other_decided(root):
+    """A decided decision other than the one expecting() found."""
+    for path in sorted((root / 'docs' / 'decisions').glob('ADR-*.md')):
+        if path.stem != DECISION and re.search(r'^status: decided\s*$', path.read_text(encoding='utf-8'), re.M):
+            return path.stem
+    raise NotApplicable('no second decided decision')
 
 
 def report(root, *lines):
@@ -593,6 +601,12 @@ def entry_none_beside_code(root):
     expect(root, f'{PROGRAM} {CODE}@1 [[{RULE}]]', f'{PROGRAM} none [[{RULE}]]')
 
 
+def entry_none_beside_a_code_elsewhere(root):
+    # the code comes from another decided decision, and is a defect of its own there: the none counts against it all the same
+    expect(root, f'{PROGRAM} none [[{RULE}]]')
+    expect(root, f'{PROGRAM} {CODE}@1 [[{RULE}]]', decision=other_decided(root))
+
+
 def entry_of_a_proposal(root):
     # the entry would hold if the decision were decided; as a proposal it counts for nothing
     expect(root, f'{PROGRAM} {CODE}@1 [[{RULE}]]')
@@ -616,6 +630,13 @@ def expected_error_after_twelve(root):
 def corpus_crashes_with_entries(root):
     expect(root, f'{PROGRAM} {CODE}@1 [[{RULE}]]')
     corpus_crashes(root)
+
+
+def expected_error_in_an_open_hint_file(root):
+    # every file gets the error in line 1; the hint file carries the entry, and the checker leaves the rest of it open: met
+    first_hint(root)
+    expect(root, f'{HINTED} {CODE}@1 [[{RULE}]]')
+    report(root, 1)
 
 
 def expected_error_in_a_hint_file(root):
@@ -723,6 +744,8 @@ DEFECTS = [
      [f'expects of {PROGRAM} from {RULE} no error, and another entry expects an error'], False),
     ('entries under expects with none and a code for the same rule, at the code', entry_none_beside_code,
      [f'expects {CODE} in line 1 of {PROGRAM} from {RULE}, and another entry expects no error'], False),
+    ('entries under expects with none and a code for the same rule, the code from another decision and a defect there',
+     entry_none_beside_a_code_elsewhere, [f'expects of {PROGRAM} from {RULE} no error, and another entry expects an error'], False),
     ('an entry under expects of a decision that is only proposed', entry_of_a_proposal,
      [f'FOUND    korpus.py: {PROGRAM}: a program of the corpus gets an error: {CODE} in line 1'], True),
     ('an entry under expects of a decision that is superseded', entry_of_a_superseded_decision,
@@ -731,6 +754,8 @@ DEFECTS = [
      [f'FOUND    korpus.py: {LAST}: {DECISION} expects {CODE} in line 2 from {RULE}; it gets {CODE} in line 1'], True),
     ('the model crashes on a file of the corpus with what a decision expects', corpus_crashes_with_entries,
      [f'FOUND    korpus.py: {PROGRAM}: {DECISION} expects {CODE} in line 1 from {RULE}; the model crashes on a file of the corpus'], True),
+    ('a hint file with the error a decision expects, not determined in the rest', expected_error_in_an_open_hint_file,
+     [f'ok       korpus.py: {HINTED}: {DECISION} expects {CODE} in line 1 from {RULE}; it gets {CODE} in line 1'], True),
     ('a hint file with the error a decision expects, neither with its hint nor not determined', expected_error_in_a_hint_file,
      [f', and neither {HINT} nor "not determined"'], True),
     ('a driver that puts no case before the guarantees about readings', islands_driver_skips_guarantees,
