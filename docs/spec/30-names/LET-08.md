@@ -5,17 +5,25 @@ title: "Verdeckt im ganzen `let`"
 status: proposed
 decisions:
   - "[[ADR-0031]]"
-implementation: "in `lookup_let` ([[LET-03]]) und am Kopf jedes Aufrufs ([[20-expressions]]): Was ein Name ohne Bindung meint, steht in keiner Bindung des Programms, also findet die Suche die Bindung des `let` überall darin"
+implementation: "in `lookup_let` ([[LET-03]]) und am Kopf jedes Aufrufs ([[20-expressions]]): Was ein Name ohne Bindung meint, steht in keiner Bindung des Programms, also findet die Suche die Bindung des `let` überall darin; bindet ein `let` den Namen einer Form, hält das Modell an ([[NR-38]])"
 ---
 # LET-08 Verdeckt im ganzen `let`
 
 > Eine Bindung verdeckt im ganzen `let`, was derselbe Name ohne Bindung meint.
 
-Ohne Bindung meint ein Name etwas, wenn er eingebaut ist oder aus der Bibliothek kommt: die Operatoren und Werte aus kern 1.3, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Der Satz beantwortet [[NR-31]]. Vor seiner Bindung im selben `let` ist ein solcher Name damit kein äußerer Name im Sinn von [[LET-06]], sondern ein Verweis nach vorn, und den gibt es nur in `prev` ([[LET-03]]):
+Ohne Bindung meint ein Name etwas, wenn er eingebaut ist oder aus der Bibliothek kommt: die Operatoren und Werte aus kern 1.3, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Ob auch der Name einer Form dazugehört, fragt [[NR-38]]. Der Satz beantwortet [[NR-31]]. Vor seiner Bindung im selben `let` ist ein solcher Name damit kein äußerer Name im Sinn von [[LET-06]], sondern ein Vorwärtsverweis, und den gibt es nur in `prev` ([[LET-03]]):
 
 ```fuga finding=E-NAME-01@1
 (let [a (not true)
       not false]
+  a)
+```
+
+Ebenso für einen Wert aus kern 1.3:
+
+```fuga finding=E-NAME-01@1
+(let [a now
+      now 5]
   a)
 ```
 
@@ -27,13 +35,21 @@ Bindet das `let` einen anderen Namen, meint `not` den eingebauten Operator:
   a)
 ```
 
-Im ganzen `let` heißt auch: in einem `let`, das in einer früheren Bindung steht, und im Ausdruck der Bindung selbst. Dort ist der Name ein Kreis, und der Prüfer meldet den Kreis ([[CYCLE-02]]):
+Im ganzen `let` heißt auch: in einem `let` oder `fn` in einer früheren Bindung,
 
 ```fuga finding=E-NAME-01@1
 (let [a (let [b (entered?)] b)
       entered? true]
   a)
 ```
+
+```fuga finding=E-NAME-01@1
+(let [f (fn [x] (not x))
+      not (fn [x] x)]
+  (f true))
+```
+
+und im Ausdruck der Bindung selbst. Dort ist der Name ein Kreis, und der Prüfer meldet den Kreis ([[CYCLE-02]]):
 
 ```fuga finding=E-KAUSAL-01@1
 (let [not (fn [x] (not x))]
