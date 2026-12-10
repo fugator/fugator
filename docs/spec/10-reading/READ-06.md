@@ -31,7 +31,7 @@ Führende Nullen ändern nichts:
 -0.5
 ```
 
-`0` bis `9` sind Ziffern. Ob auch andere Zeichen Ziffern sind, die Unicode als Ziffer führt, etwa `²` oder `١٢`, fragt [[NR-51]]. Wo die Art eines Blattes von der Antwort abhängt, hält schon das Lesen an (`leaf`); die Beispiele stehen bei der Frage.
+`0` bis `9` sind Ziffern. Ob auch andere Zeichen Ziffern sind, die Unicode als Ziffer führt, etwa `²` oder `١٢`, fragt [[NR-51]]. Wo die Art eines Blattes von der Antwort abhängt, hält das Lesen an, sobald der ganze Text gelesen ist (`ask_digits`); die Beispiele stehen bei der Frage.
 
 ## Modell
 
@@ -52,14 +52,33 @@ def of_digits(text):
     return text != '' and all(c in DIGITS for c in text)
 
 
-def leaf(text, line):
-    """A leaf as the reader gives it. Whether a character Unicode calls a digit, other than 0 to 9, is one, asks
-    NR-51; where the kind of the leaf depends on the answer, reading stops."""
-    if not text.isascii():                                                    # only then can it hold one
-        widest = Atom(''.join('0' if c.isdigit() else c for c in text), line)    # every such character a digit
-        if kinds_by_digits(Atom(text, line)) != kinds_by_digits(widest):
-            open_question('NR-51', f'Blatt {text} in Zeile {line}')
-    return Atom(text, line)
+def ask_digits(text, trees):
+    """Whether a character Unicode calls a digit, other than 0 to 9, is one, asks NR-51. Where the kind of a leaf
+    depends on the answer, reading stops, but only once the whole text is read, so that a wrong bracket is found."""
+    if text.isascii():                                   # no character of it is a digit but 0 to 9
+        return
+    for node in leaves(trees):
+        if kinds_by_digits(node) != kinds_by_digits(widest(node)):
+            open_question('NR-51', f'Blatt {node.text} in Zeile {node.line}')
+
+
+def leaves(trees):
+    for node in trees:
+        if isinstance(node, Seq):
+            yield from leaves(node.items)
+        else:
+            yield node
+
+
+def widest(node):
+    """The leaf with every character that may be a digit written as 0."""
+    return Atom(''.join('0' if may_be_digit(c) else c for c in node.text), node.line)
+
+
+def may_be_digit(c):
+    """What Unicode calls a digit, and every character beyond ASCII this Python cannot print, among them each one
+    its Unicode tables do not know yet: an older Python must not take a newer digit for a letter."""
+    return c.isdigit() or not (c.isascii() or c.isprintable())
 
 
 def kinds_by_digits(node):

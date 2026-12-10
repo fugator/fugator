@@ -63,12 +63,14 @@ def read(text):
             i += 1
         else:
             j = string_end(text, i, line) if c == '"' else atom_end(text, i)
-            (stack[-1][1] if stack else top).append(leaf(text[i:j], line))
+            (stack[-1][1] if stack else top).append(Atom(text[i:j], line))
             line += text.count('\n', i, j)
             i = j
     if stack:
         raise ReadError(stack[-1][2], f'{stack[-1][0]} wird nicht geschlossen')
-    return tuple(placed(tree, (k,)) for k, tree in enumerate(top))
+    trees = tuple(placed(tree, (k,)) for k, tree in enumerate(top))
+    ask_digits(text, trees)                              # NR-51 (READ-06), once the whole text is read
+    return trees
 
 
 def atom_end(text, i):
