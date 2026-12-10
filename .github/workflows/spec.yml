@@ -8,8 +8,8 @@
 # So that an error under Windows shows before the merge and a run stays short: check and the self-test
 # run on Linux with Python 3.10, the oldest the tools support, and on Windows with 3.13, mutation and
 # risk on Linux with 3.13; drafts are not checked; a newer push cancels the run of the same pull
-# request; check may run 40 minutes, since the self-test runs the drivers over every small program in
-# several cases, the other jobs 20. All four pairs of system and Python: all-platforms.yml.
+# request; every job may run 20 minutes, since the self-test runs the drivers in its copies over the
+# small programs up to 4 nodes only (ADR-0045). All four pairs of system and Python: all-platforms.yml.
 name: spec
 
 on:
@@ -40,7 +40,7 @@ jobs:
           - {os: ubuntu-latest, python: "3.10"}
           - {os: windows-latest, python: "3.13"}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
       # The same two steps begin every job (YAML anchors), so that every job checks the same thing.
       - &checkout
