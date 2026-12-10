@@ -27,6 +27,7 @@ import sys
 
 sys.dont_write_bytecode = True
 
+import json                                          # noqa: E402
 import os                                            # noqa: E402
 import re                                            # noqa: E402
 import shutil                                        # noqa: E402
@@ -658,9 +659,37 @@ def pattern_removed(root):
     sub(one(root, 'chapter', rf'^{FENCE}small\n'), rf'^({FENCE}small\n(?:[^\n]*\n)*?)\([^\n]*\n({FENCE})', r'\g<1>\g<2>')
 
 
+STOP = r"^[ ]+open_question\('(NR-\d\d)'"
+LEFT_OPEN = r"leave_open\(facts, '(NR-\d\d)'"
+
+
+def reached(root):
+    """The open questions at which small programs stop, as the model of the copy says; by any stop, also the checker's."""
+    cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), 'verdicts', '--vault', str(root / 'docs'),
+           '--drivers', str(root / 'model' / 'drivers')]
+    out = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
+    if out.returncode:
+        raise NotApplicable(f'spec.py verdicts failed on the copy: {out.stderr.strip()[-300:]}')
+    return {verdict[1] for driver, _, verdict in map(json.loads, out.stdout.splitlines())
+            if driver == 'small.py' and verdict[0] == 'open'}
+
+
 def stop_removed(root):
-    # in model code, where the call stands indented inside a function; not in an example that shows the call
-    sub(one(root, having=r"^[ ]+open_question\('NR-\d\d'"), r"^([ ]+)open_question\(('NR-\d\d')", r"\g<1>(lambda *words: None)(\g<2>")
+    # in model code, the Python in the notes of docs/spec/, where the call stands indented inside a function; not in an
+    # example that shows the call, and not in the code of a proposal, which runs only with --with. And a question small
+    # programs stop at, which no leave_open of the checker names, so that they stop at it in evaluation: risk compares
+    # only what the drivers say and cannot see a stop that only examples reach (whether it should is issue #89).
+    # Every stop at that question in the note goes, as a note may stop at it twice.
+    left = {q for path in notes(root, having=LEFT_OPEN) for q in re.findall(LEFT_OPEN, path.read_text(encoding='utf-8'))}
+    questions = reached(root) - left
+    for path in notes(root, having=STOP):
+        if path.relative_to(root / 'docs').parts[0] != 'spec':
+            continue
+        for question in re.findall(STOP, path.read_text(encoding='utf-8'), re.M):
+            if question in questions:
+                sub(path, rf"^([ ]+)open_question\(('{question}')", r"\g<1>(lambda *words: None)(\g<2>", count=0)
+                return
+    raise NotApplicable('no note under docs/spec/ with a stop at an open question that small programs reach in evaluation')
 
 
 RISKS = [
