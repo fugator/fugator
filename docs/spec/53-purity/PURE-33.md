@@ -11,7 +11,7 @@ implementation: "noch keine: Das Modell kennt `:pure` nicht (Kasten `options` in
 
 > Ebenso ein `fn` unter `:pure`, in einer Methode oder in einem rekursiven Operator.
 
-Der zweite Satz im achten Punkt der Liste zu P1 ([[ADR-0042]]). „Ebenso“ zeigt auf den ersten Satz, [[PURE-09]]: Liegt eine Stelle in einer anderen, bekommt jede ihren Befund. Hat ein `fn` eigenen Zustand, bekommt er E-REIN-01 ([[FN-02]]), und die Stelle, in der er liegt, bekommt ihren eigenen Code ([[PURE-08]]): unter `:pure` E-REIN-06 ([[PURE-19]]), in einer Methode E-FREI-01 ([[PURE-21]]), in einem rekursiven Operator E-REKURSION-01 ([[PURE-27]]). Wo die Befunde stehen, sagen [[PURE-34]] und [[PURE-10]].
+Der zweite Satz im achten Punkt der Liste zu P1 ([[ADR-0042]]). „Ebenso“ zeigt auf den ersten Satz, [[PURE-09]]: „Liegt eine Stelle in einer anderen, bekommt jede ihren Befund, wie ADR-0032 (Folgen) es für einen `fn` im Startwert festhält: E-REIN-05 und E-REIN-01.“ Hat ein `fn` eigenen Zustand, bekommt er E-REIN-01 ([[FN-02]]), und die Stelle, in der er liegt, bekommt ihren eigenen Code ([[PURE-08]]): unter `:pure` E-REIN-06 ([[PURE-19]]), in einer Methode E-FREI-01 ([[PURE-21]]), in einem rekursiven Operator E-REKURSION-01 ([[PURE-27]]). Wo die Befunde stehen, sagen [[PURE-34]] und [[PURE-10]].
 
 Unter `:pure` verlangt der Satz E-REIN-06 für den Körper und E-REIN-01 für den `fn`, beide in Zeile 2. Das Modell hält an jedem `defop` mit einer Angabe an:
 
