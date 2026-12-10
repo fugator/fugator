@@ -81,6 +81,9 @@ def scan(node, scope, owner, facts):
         facts.note('calls', (node, head))
         for item in node.items[1:]:
             scan(item, scope, owner, facts)
+    elif is_number(node):
+        literal_in_range(node, facts)
+        literal_finite(node, facts)
     elif isinstance(node, Seq):
         leave_open(facts, 'values', f'Klammer {node.open} in Zeile {node.line}')
 
@@ -111,11 +114,37 @@ Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operato
 
 ## Werte
 
-Dieses Kapitel kennt drei Arten von Werten: `Int`, `Float` und `Bool`.
+Dieses Kapitel kennt drei Arten von Werten: `Int`, `Float` und `Bool`. Wie breit `Int` ist, welches Format `Float` hat und welchen Typ ein Zahlliteral hat, sagen die Regeln unten ([[ADR-0017]]).
 
 ```python
+import functools
+
+
+def digits(text):
+    """The number a row of digits stands for; int() refuses rows of more than 4300 digits."""
+    return functools.reduce(lambda n, d: 10 * n + int(d), text, 0)
+
+
+def integer(text):
+    """The value of a literal without a point."""
+    return -digits(text[1:]) if text.startswith('-') else digits(text)
+
+
+def exact(text):
+    """The value of a literal with a point as a fraction: (numerator >= 0, denominator, negative)."""
+    whole_part, fraction = text.lstrip('-').split('.')
+    return digits(whole_part + fraction), 10 ** len(fraction), text.startswith('-')
+
+
 def number_of(atom):
-    return float(atom.text) if '.' in atom.text else int(atom.text)
+    """Without a point an Int (NUM-08), with a point a Float (NUM-09) of the nearest value (NUM-10)."""
+    if '.' not in atom.text:
+        return integer(atom.text)
+    return rounded(*exact(atom.text), f'Literal {atom.text}')
+
+
+def is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def show_value(value):
@@ -124,19 +153,79 @@ def show_value(value):
     return str(value)
 ```
 
+![[NUM-01]]
+
+![[NUM-02]]
+
+![[NUM-08]]
+
+![[NUM-09]]
+
+![[NUM-10]]
+
+![[NUM-12]]
+
+Ein `Int` und ein `Float` mischen sich nie:
+
+![[NUM-05]]
+
+![[NUM-06]]
+
 ![[NR-15]]
 
 ## Operatoren
 
-Die Operatoren gehören der Bibliothek, nicht dem Kern. Damit Beispiele rechnen können, stehen hier sechs Operatoren, jeder mit der Zahl seiner Argumente. Sie sind Gerüst und keine Regel.
+Die Operatoren gehören der Bibliothek, nicht dem Kern. Damit Beispiele rechnen können, stehen hier acht Operatoren, jeder mit der Zahl seiner Argumente. Sie sind Gerüst und keine Regel; wie sie mit Zahlen rechnen, sagen die Regeln nach den Beispielen. Mit zwei `Int` rechnen `+`, `-`, `*` und `/` und laufen um ([[NUM-03]]); `/` rundet dabei zur Null hin ([[NUM-13]]), `mod` gibt den Rest ([[NUM-14]]), und durch null ergeben beide 0 ([[NUM-15]]). Mit zwei `Float` runden `+`, `-`, `*` und `/` ([[NUM-11]]), und `=` und `<` vergleichen nach IEEE 754 ([[NUM-17]], [[NUM-18]]). Begegnen sich ein `Int` und ein `Float`, hält das Modell an ([[NUM-07]]).
 
 ```python
+def arithmetic(head, operation):
+    """+, - and * with two numbers of one kind; for anything else the signatures are missing."""
+    def apply(a, b):
+        if is_int(a) and is_int(b):
+            return wrap(operation(a, b))
+        if isinstance(a, float) and isinstance(b, float):
+            return float_result(operation(a, b), f'{head} mit {a} und {b}')
+        not_modelled('signatures', f'{head} mit {show_value(a)} und {show_value(b)}')
+    return 2, apply
+
+
+def divide(a, b):
+    """/ like the others; for two Int toward zero (NUM-13), by zero 0 (NUM-15)."""
+    if is_int(a) and is_int(b):
+        if b == 0:
+            return 0
+        return wrap(toward_zero(a, b))
+    if isinstance(a, float) and isinstance(b, float):
+        if b == 0:
+            not_modelled('non-finite', f'/ mit {a} und {b}')
+        return float_result(a / b, f'/ mit {a} und {b}')
+    not_modelled('signatures', f'/ mit {show_value(a)} und {show_value(b)}')
+
+
+def remainder(a, b):
+    """mod with two Int (NUM-14), by zero 0 (NUM-15); for anything else the signatures are missing."""
+    if is_int(a) and is_int(b):
+        return 0 if b == 0 else rest(a, b)
+    not_modelled('signatures', f'mod mit {show_value(a)} und {show_value(b)}')
+
+
+def comparison(head, test):
+    """< and = with two numbers of one kind; for two Float as IEEE 754 says (NUM-17, NUM-18)."""
+    def apply(a, b):
+        if (is_int(a) and is_int(b)) or (isinstance(a, float) and isinstance(b, float)):
+            return test(a, b)
+        not_modelled('signatures', f'{head} mit {show_value(a)} und {show_value(b)}')
+    return 2, apply
+
+
 OPERATORS = {
-    '+': (2, lambda a, b: whole(whole(a, '+') + whole(b, '+'), '+')),
-    '-': (2, lambda a, b: whole(whole(a, '-') - whole(b, '-'), '-')),
-    '*': (2, lambda a, b: whole(whole(a, '*') * whole(b, '*'), '*')),
-    '<': (2, lambda a, b: whole(a, '<') < whole(b, '<')),
-    '=': (2, lambda a, b: whole(a, '=') == whole(b, '=')),
+    '+': arithmetic('+', lambda a, b: a + b),
+    '-': arithmetic('-', lambda a, b: a - b),
+    '*': arithmetic('*', lambda a, b: a * b),
+    '/': (2, divide),
+    'mod': (2, remainder),
+    '<': comparison('<', lambda a, b: a < b),
+    '=': comparison('=', lambda a, b: a == b),
     'not': (1, lambda a: not truth(a, 'not')),
 }
 
@@ -178,7 +267,27 @@ def apply_operator(head, args):
 (= 3 3)
 ```
 
-Drei Fragen zu den Operatoren liegen noch hinter [[NR-15]]: wohin `Int` beim Teilen rundet, was es durch null ergibt und was zwei `Float` beim Vergleichen ergeben. Das Modell kennt `/` und das Format von `Float` noch nicht und hält vorher an. Der Vorschlag [[ADR-0017]] zu NR-15 lässt alle drei offen.
+![[NUM-07]]
+
+![[NUM-03]]
+
+![[NUM-04]]
+
+![[NUM-11]]
+
+Wie eine Division mit `Int` rundet, die nicht aufgeht, was `/` und `mod` durch null ergeben und was `=` und `<` mit zwei `Float` ergeben, sagen die folgenden Regeln. Sie beantworten drei Fragen, die [[ADR-0017]] offen ließ.
+
+![[NUM-13]]
+
+![[NUM-14]]
+
+![[NUM-15]]
+
+![[NUM-16]]
+
+![[NUM-17]]
+
+![[NUM-18]]
 
 ![[NR-24]]
 
@@ -187,7 +296,7 @@ Drei Fragen zu den Operatoren liegen noch hinter [[NR-15]]: wohin `Int` beim Tei
 ![[NR-25]]
 
 > [!missing] library
-> Der Korpus benutzt 558 verschiedene Köpfe (`abgleich.md` Abschnitt 1). Das Modell kennt die Formen seiner Kapitel und diese sechs Operatoren. Ein Programm, das etwas anderes benutzt, ist nicht bestimmt. Unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts, auch keinen Namen ([[ADR-0010]]).
+> Der Korpus benutzt 558 verschiedene Köpfe (`abgleich.md` Abschnitt 1). Das Modell kennt die Formen seiner Kapitel und diese acht Operatoren. Ein Programm, das etwas anderes benutzt, ist nicht bestimmt. Unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts, auch keinen Namen ([[ADR-0010]]).
 
 ```fuga clean open=library
 (smooth 3)
@@ -255,7 +364,7 @@ Ebenso, wenn den ersten Teil ein Parameter eines `fn` bindet ([[ADR-0010]], Satz
 ```
 
 > [!missing] signatures
-> Das Modell prüft weder Typen noch die Zahl der Argumente. Wo ein Wert die falsche Art hat oder ein Argument fehlt, ist das Programm nicht bestimmt statt falsch. Bekannter Mangel: Liegt der Fehler in einem Zweig, der nicht läuft, bemerkt das Modell ihn nicht (siehe IF-01).
+> Das Modell prüft weder Typen noch die Zahl der Argumente. Wo ein Wert die falsche Art hat oder ein Argument fehlt, ist das Programm nicht bestimmt statt falsch. Ebenso, wo sich ein `Int` und ein `Float` begegnen oder eine Zelle, ein Name oder der Wert des Programms zwischen ihnen wechselt ([[NUM-05]], [[NUM-06]]), und bei einem Literal ohne Punkt außerhalb des Bereichs von `Int` ([[NUM-12]]). Bekannter Mangel: Liegt der Fehler in einem Zweig, der nicht läuft, bemerkt das Modell ihn nicht (siehe IF-01).
 
 ```fuga clean open=signatures
 (+ 1)
@@ -263,6 +372,16 @@ Ebenso, wenn den ersten Teil ein Parameter eines `fn` bindet ([[ADR-0010]], Satz
 
 ```fuga clean open=signatures
 (not 3)
+```
+
+Wahrheitswerte sind keine Zahlen; was `+` und `<` mit ihnen tun, sagen die Signaturen der Bibliothek.
+
+```fuga clean open=signatures
+(+ true 1)
+```
+
+```fuga clean open=signatures
+(< true 1)
 ```
 
 Die falsche Art hat auch der Wert eines Namens am Kopf eines Aufrufs, der keine Funktion ist:
@@ -299,6 +418,16 @@ Eine Klammer ohne Namen am Kopf liest er ebenso wenig:
 (1 2)
 ```
 
+> [!missing] non-finite
+> Unendlich und NaN. Nach `ne-abschluss.md` 6.5 sind sie im Tick gewöhnliche Werte, keine Zelle nimmt sie an, und ein nicht endlicher Startwert als Literal ist bei eingeschaltetem Schutz ein Fehler. Das Modell rechnet nur mit endlichen Zahlen und kennt den Schutz nicht: Ergibt eine Rechnung mit `Float` Unendlich oder NaN oder steht im Text ein Literal, das zu Unendlich gerundet wird, ist das Programm nicht bestimmt.
+
+```fuga clean open=non-finite
+(* 340282346638528859811704183484516925440.0 2.0)
+```
+
+> [!missing] warnings
+> Meldungen zur Laufzeit (`ne-abschluss.md` 9 Nr. 3). Das Modell gibt Werte aus, aber keine Meldungen; die Warnungen nach [[NUM-04]] und [[NUM-16]] zeigt es nicht.
+
 ## Der Tick
 
 Ein Tick ist eine Funktion: Aus dem Programm und dem, was die Zellen halten, werden ein Wert und das, was die Zellen danach halten. Beobachtet wird in diesem Ausschnitt der Wert des letzten Ausdrucks; sobald das Modell Wirkungen kennt, wird stattdessen beobachtet, was der Tick sendet und ausgibt.
@@ -313,6 +442,7 @@ class Run:
     cells: dict           # what the cells hold from earlier ticks; never changed during a tick
     fresh: dict           # what they hold once this tick has ended
     anew: list = field(default_factory=list)      # the paths of the parts whose state begins anew in this tick
+    reads: list = field(default_factory=list)     # (cell, value) for each prev that read a cell in this tick
     shapes: dict = field(default_factory=dict)    # path of a fn -> the kinds of the arguments it got in this tick
 
 
@@ -389,6 +519,7 @@ Was dieses Kapitel den kleinen Programmen des Treibers beisteuert (`{}` steht f�
 
 ```small
 1
+0.5
 true
 (not {})
 (+ {} {})
