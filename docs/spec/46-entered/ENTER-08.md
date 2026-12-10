@@ -62,7 +62,9 @@ Ein `reset-when` im Kontext ändert daran nichts ([[ENTER-07]]). Im Beispiel tri
       0))
 ```
 
-Liegt zwischen dem `every-when` und `(entered?)` ein Zweig, ist er der Kontext, und der Satz gilt nicht für ihn; wann dessen Bit sich ändert, sagt [[ENTER-10]]. Auch für `(entered?)` in einem Startwert im Körper, den nicht jeder Lauf rechnet, gilt der Eintritt bis zum nächsten Lauf ([[ENTER-11]]).
+Liegt zwischen dem `every-when` und `(entered?)` ein Zweig, ist er der Kontext, und der Satz gilt nicht für ihn; wann dessen Bit sich ändert, sagt [[ENTER-10]].
+
+Ein Startwert im Körper rechnet nicht bei jedem Lauf ([[PREV-01]]). Was `(entered?)` in ihm liest, sagt [[ENTER-11]].
 
 ## Modell
 
