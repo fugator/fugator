@@ -56,6 +56,7 @@ def leave_open(facts, question, what):
 
 ```python
 LOOKUPS = []              # functions(name, scope, in_prev) -> (binding, how) or None
+AFTER_WALK = []           # functions(facts), called once the walk is done; one may stop the whole check
 
 
 def scan(node, scope, owner, facts):
@@ -92,26 +93,24 @@ def gather(trees):
     facts = Facts()
     for tree in trees:
         scan(tree, (), None, facts)
-    kept = []
-    for use in facts.uses:
-        if use.how == 'forward' and (use.name in BUILT_IN or use.name in OPERATORS):
-            leave_open(facts, 'NR-31', f'{use.name} in Zeile {use.line} ist eingebaut, und die Bindung desselben Namens ist dort noch nicht sichtbar')
-        else:
-            kept.append(use)
-    facts.uses = kept
+    for after in AFTER_WALK:
+        after(facts)
     return facts
 ```
 
-kern 1.3 zählt die eingebauten Operatoren und Werte auf; dazu kommen für das Modell die sechs Operatoren unten, die es an Stelle der Bibliothek kennt. Steht ein solcher Name, wo ein `let` denselben Namen bindet, die Bindung aber noch nicht sichtbar ist ([[LET-06]]), ist offen, was er meint ([[NR-31]]). Der Prüfer hält dort an, wenn er den Baum gelesen hat.
+Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operatoren und Werte, die kern 1.3 aufzählt, und die Namen der Bibliothek. Von der Bibliothek kennt das Modell nur die sechs Operatoren unten. Was ein solcher Name meint, wo ein `let` denselben Namen erst später bindet, fragt [[NR-31]].
 
 ```python
-BUILT_IN = {                # kern 1.3, by name; the Controls are named by the program
+BUILT_IN = {                # kern 1.3 and its Nachtrag, by name; the Controls are named by the program
     'fold', 'iterate', 'iterate-until', 'iterate-all', 'filter', 'merge', 'append', 'range', 'bounded',
     'neighbours', 'pool', 'with',
     'sum', 'mean', 'count', 'any', 'all', 'min-of', 'max-of',
     'generate', 'texel', 'sample', 'select', 'readback', 'draw', 'mips',
     'entered?', 'stored', 'delay', 'history',
     'now', 'tick-dt', 'tick-rate',
+    'event-id', 'new-id', 'id-of', 'random', 'hash',
+    'send', 'output', 'Save',
+    'rel',
 }
 ```
 

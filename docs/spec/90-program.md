@@ -18,11 +18,14 @@ Die zwei Eingänge, die das Werkzeug und die Treiber benutzen. Dieses Kapitel en
 
 ## Prüfen
 
-Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an denen der Prüfer nicht weiterkam.
+Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an denen der Prüfer nicht weiterkam. Kommt er schon beim Lesen der Namen nicht weiter ([[NR-31]]), urteilt keine Regel, und das Urteil ist nur diese Frage.
 
 ```python
 def check(trees):
-    facts = gather(trees)
+    try:
+        facts = gather(trees)
+    except Unspecified as stop:          # the walk cannot say what a name means, so no rule can judge
+        return [], [str(stop)]
     findings, undetermined = [], list(facts.undetermined)
     for fn in RULES.values():
         try:

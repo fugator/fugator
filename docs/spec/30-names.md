@@ -53,6 +53,19 @@ def scan_let(node, scope, owner, facts):
 
 ![[LET-04]]
 
+Ob ein Name, der gilt, ohne dass das Programm ihn bindet ([[20-expressions]]), ein äußerer Name im Sinn von [[LET-06]] ist, fragt [[NR-31]]. Steht ein solcher Name, wo ein `let` denselben Namen bindet, die Bindung aber noch nicht sichtbar ist, weiß der Prüfer nicht, welche Bindung der Name meint, und keine Regel kann seine Aufzeichnungen beurteilen. Er hält dort für das ganze Programm an:
+
+```python
+def built_in_before_binding(facts):
+    """Where the model stops: a name that holds without a binding, while a binding of the same name is not yet visible."""
+    for use in facts.uses:
+        if use.how == 'forward' and (use.name in BUILT_IN or use.name in OPERATORS):
+            open_question('NR-31', f'{use.name} in Zeile {use.line} gilt ohne Bindung, und die Bindung desselben Namens ist dort noch nicht sichtbar')
+
+
+AFTER_WALK.append(built_in_before_binding)
+```
+
 ![[NR-31]]
 
 ## Kreise
