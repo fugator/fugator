@@ -11,7 +11,7 @@ needs:
 
 Woher ein Ausdruck seinen Typ bekommt, wo ein Typ erwartet wird und was an der Stelle eines Typs stehen darf. Die Sätze stehen in [[ADR-0036]]; welchen Typ eine Zahl hat, sagt [[ADR-0017]] ([[NUM-05]] bis [[NUM-09]]).
 
-Das Kapitel ist noch eine Karte. Das Modell prüft keine Typen (Kasten `signatures` in [[20-expressions]]) und kennt weder `defop` noch eigene Typen; die Regeln hier haben deshalb noch keinen Code. Ihre Beispiele halten fest, wo das Modell heute anhält, und ihr Text sagt, was der Satz verlangt. Wo das Modell schon rechnet, stehen die Werte da.
+Das Kapitel ist noch eine Karte. Das Modell prüft keine Typen (Kasten `signatures` in [[20-expressions]]) und kennt keine eigenen Typen; die Regeln hier haben deshalb noch keinen Code. `defop` kennt es seit [[52-defop]]: An einer Signatur hält es an, wo ihm ein Typ unbekannt ist oder ein Wert nicht zum Typ passt (`signatures`), an benannten Parametern (`parameters`) und an Angaben wie `:where` (`options`). Ihre Beispiele halten fest, wo das Modell heute anhält, und ihr Text sagt, was der Satz verlangt. Wo das Modell schon rechnet, stehen die Werte da.
 
 ## Woher ein Typ kommt
 

@@ -5,7 +5,7 @@ title: "Unbekannte Typen"
 status: proposed
 decisions:
   - "[[ADR-0036]]"
-implementation: "noch keine: Das Modell kennt weder `defop` noch Records und Enums"
+implementation: "noch keine: Das Modell kennt weder Records noch Enums und hält an einem Typ in der Signatur eines `defop` an, den es nicht kennt (`signatures`)"
 ---
 # TYPE-09 Unbekannte Typen
 
@@ -13,7 +13,7 @@ implementation: "noch keine: Das Modell kennt weder `defop` noch Records und Enu
 
 Bestätigt als Z10 ([[ADR-0036]]). Den zweiten Satz von P3 trägt diese Regel mit: "Ebenso ein kleingeschriebener Typ in einem Feld, etwa `(defrecord Box (v t))`: Dort gibt es keine Typvariable `t` (Z10)." Ein Tippfehler im Typ ist ein Fehler:
 
-```fuga clean open=library
+```fuga clean open=signatures
 (defop halb [(x Flaot)] -> Float
   (/ x 2.0))
 (halb 1.0)

@@ -5,7 +5,7 @@ title: "`:where` ist Pflicht"
 status: proposed
 decisions:
   - "[[ADR-0036]]"
-implementation: "noch keine: Das Modell kennt weder `defop` noch Interfaces (Kasten `interfaces` in [[59-interfaces]])"
+implementation: "noch keine: Das Modell kennt keine Interfaces (Kasten `interfaces` in [[59-interfaces]]) und hält an jedem `defop` mit `:where` an (Kasten `options` in [[52-defop]])"
 ---
 # IFACE-03 `:where` ist Pflicht
 
@@ -23,7 +23,7 @@ Aus F5, Antwort A ([[ADR-0036]]). `smooth` aus `08-smooth` ruft `lerp` für sein
 
 So steht es in `08-smooth`, und es ist gültig:
 
-```fuga clean open=library
+```fuga clean open=options
 (defop smooth [(target t) (time Float)] -> t
   :where [(Lerp t)]
   (let [w   (- 1.0 (exp (/ (- (seconds tick-dt)) time)))
@@ -34,7 +34,7 @@ So steht es in `08-smooth`, und es ist gültig:
 
 Über einen Aufruf: `glatt` ruft `smooth` für seinen Typparameter auf und braucht damit `(Lerp t)` ebenso. Ohne `:where` ist auch `glatt` ein Fehler an seiner Definition:
 
-```fuga clean open=library
+```fuga clean open=options
 (defop smooth [(target t) (time Float)] -> t
   :where [(Lerp t)]
   (let [w   (- 1.0 (exp (/ (- (seconds tick-dt)) time)))
@@ -47,7 +47,7 @@ So steht es in `08-smooth`, und es ist gültig:
 
 Braucht ein generischer Operator kein Interface, braucht er kein `:where`; `(gleich 2.0)` ergibt 2.0:
 
-```fuga clean open=library
+```fuga clean open=signatures
 (defop gleich [(x t)] -> t
   x)
 (gleich 2.0)

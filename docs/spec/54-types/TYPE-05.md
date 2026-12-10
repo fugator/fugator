@@ -5,7 +5,7 @@ title: "Wo ein Typ erwartet wird"
 status: proposed
 decisions:
   - "[[ADR-0036]]"
-implementation: "noch keine: Das Modell prüft keine Typen (Kasten `signatures` in [[20-expressions]]) und kennt weder `defop` noch Records, Enums oder Interfaces"
+implementation: "noch keine: Das Modell prüft keine Typen (Kasten `signatures` in [[20-expressions]]) und kennt weder Records noch Enums oder Interfaces; an einem `defop` hält es an, wo ein Wert nicht zum Typ seiner Signatur passt"
 ---
 # TYPE-05 Wo ein Typ erwartet wird
 
@@ -15,7 +15,7 @@ Bestätigt als Z7 ([[ADR-0036]]). "Satz 7" ist der von [[ADR-0017]], als Regel [
 
 Am Parameter eines `defop`: Die `1` ist 1.0, das Ergebnis 2.0.
 
-```fuga clean open=library
+```fuga clean open=signatures
 (defop doppelt [(x Float)] -> Float
   (* x 2.0))
 (doppelt 1)
@@ -23,7 +23,7 @@ Am Parameter eines `defop`: Die `1` ist 1.0, das Ergebnis 2.0.
 
 Am Ergebnis eines `defop`: Der Körper `1` ist 1.0.
 
-```fuga clean open=library
+```fuga clean open=signatures
 (defop eins [(x Float)] -> Float
   1)
 (eins 0.5)
