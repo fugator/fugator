@@ -4,7 +4,7 @@ title: "Vereinbarungen"
 ---
 # Vereinbarungen
 
-Stand: [[ADR-0001]], [[ADR-0006]], [[ADR-0007]], [[ADR-0008]] und [[ADR-0015]] sind am 09.12.2026 entschieden. Wo diese Seite mehr sagt als die Sätze dieser Entscheidungen, ändert sie sich als Regel der Arbeit (Klasse B). Die Notizen der Spezifikation sind ein erster Ausschnitt an `let`, `if` und `prev`; ihr Inhalt ist nicht abgenommen.
+Stand: [[ADR-0001]], [[ADR-0006]], [[ADR-0007]], [[ADR-0008]] und [[ADR-0015]] sind am 09.12.2026 entschieden, [[ADR-0034]] am 10.12.2026. Wo diese Seite mehr sagt als die Sätze dieser Entscheidungen, ändert sie sich als Regel der Arbeit (Klasse B). Die Notizen der Spezifikation sind ein erster Ausschnitt an `let`, `if` und `prev`; ihr Inhalt ist nicht abgenommen.
 
 ## Der Grundsatz
 
@@ -164,7 +164,7 @@ Jede Prüfung hat damit ihren Ort: Was eine Regel festhält, steht bei der Regel
 1. Eine Frage oder ein Wunsch. Die Frage ist eine Notiz (`status: open`); das Modell bleibt dort stehen.
 2. Ein Entwurf: eine Notiz unter `decisions/` mit `status: draft`. Sie trägt den Kontext mit dem Wortlaut der bisherigen Dateien, die vorgeschlagenen Sätze als Zitat, die Beispiele, die Gegenposition und, wo sie das Modell ändert, den geänderten Code. `python model/spec.py check --with ADR-0005` zeigt, welche Beispiele kippen und wie sich die Urteile über alle kleinen Programme verschieben.
 3. Vorgelegt (`status: proposed`): Sie erscheint in der Liste dessen, was wartet.
-4. Entschieden: Johannes sagt es, und ein Agent trägt es ein: seine Worte mit Datum in der Notiz, `status: decided`, der Code zieht in die Regeln, die Regeln nennen die Entscheidung, die Frage wird `answered`. Zuletzt bekommt die Entscheidung ihr Siegel. Sobald es git gibt, ist das ein Pull Request der Klasse C, und Johannes' Merge ist die Entscheidung, auch wenn ein Agent ihn auf sein Verlangen ausführt ([[ADR-0015]]).
+4. Entschieden: Johannes sagt es, und ein Agent trägt es ein: seine Worte mit Datum in der Notiz, `status: decided`, der Code zieht in die Regeln, die Regeln nennen die Entscheidung, die Frage wird `answered`. Zuletzt bekommt die Entscheidung ihr Siegel. Sobald es git gibt, ist das ein Pull Request der Klasse C, und Johannes' Merge ist die Entscheidung, auch wenn ein Agent ihn auf sein Verlangen ausführt ([[ADR-0015]], [[ADR-0034]]).
 5. Später anders entschieden: Ändert eine neue Entscheidung nur einen Teil einer früheren, bleibt die frühere `decided`; welche ihrer Sätze noch gelten, zeigen die Regeln, die sie nennen. Erst wenn keine Regel sie mehr nennt, bekommt sie `status: superseded` und `superseded_by`, und die neue nennt sie unter `supersedes`. Ihr Text bleibt in jedem Fall.
 
 Eine Gruppe ist geschlossen, wenn ihre Regeln im Kapitel stehen und die Prüfungen in Ordnung sind.
@@ -196,7 +196,7 @@ Die Klasse einer Änderung berechnet `python model/spec.py risk --base origin/ma
 | B | das Werkzeug und die Regeln der Arbeit (`model/`, `AGENTS.md`, Skills, `.github/`, diese Seite, Vorlagen, Tabellen); jede Änderung, nach der das Modell zu einem Programm etwas anderes sagt als vorher | Johannes gibt frei und merged selbst oder durch einen Agenten auf sein Verlangen |
 | C | Entschiedenes: Wortlaut oder Beispiel einer entschiedenen Regel; ein Stand, den nur Johannes vergibt (`decided`, `rejected`, `superseded`, `answered`, `accepted`, `dropped`); PRD und Glossar; jedes Programm, das an einer offenen Frage stehen blieb und jetzt ein Urteil bekommt | nur Johannes, selbst oder durch einen Agenten auf sein Verlangen; dieser Merge ist die Entscheidung |
 
-Wann und wie ein Agent auf Johannes' Verlangen merged, sagen [[ADR-0015]] und der Skill `merge-change`.
+Wann und wie ein Agent auf Johannes' Verlangen merged, auf "merge PR n" für einen Pull Request oder auf „merge all“ für eine Merge-Liste, sagen [[ADR-0015]], [[ADR-0034]] und der Skill `merge-change`.
 
 Angehalten wird, was nie geschieht: Eine Notiz mit Kennung oder eine Datei unter `brainstorming/` und `research/` verschwindet, die Kennung einer Notiz ändert sich, der Text einer entschiedenen Entscheidung ändert sich. Zieht eine Notiz in einen anderen Ordner, bleibt ihre Kennung, und sie gilt als umgezogen.
 
