@@ -63,7 +63,7 @@ def read(text):
             i += 1
         else:
             j = string_end(text, i, line) if c == '"' else atom_end(text, i)
-            (stack[-1][1] if stack else top).append(Atom(text[i:j], line))
+            (stack[-1][1] if stack else top).append(leaf(text[i:j], line))
             line += text.count('\n', i, j)
             i = j
     if stack:
