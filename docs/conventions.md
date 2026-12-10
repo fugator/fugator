@@ -107,7 +107,7 @@ Alle Notizen: `type`. Dazu je Art:
 | `implementation` | wo der Code steht, wenn nicht in der Notiz, oder woraus die Regel folgt | Regel |
 | `assumptions`, `grade` | worauf die Zusage ruht und wie weit sie belegt ist | Zusage |
 | `date`, `area` | Tag der Entscheidung; `language`, `engine`, `tooling` oder `process` | Entscheidung |
-| `changes`, `answers` | Regeln, die sie ändert; Fragen, die sie beantwortet | Entscheidung |
+| `changes`, `answers` | Notizen der Spezifikation, die sie anlegt oder ändert, auch solche, deren Satz nicht auf ihr ruht; Fragen, die sie beantwortet | Entscheidung |
 | `supersedes`, `superseded_by` | die Entscheidung davor und die danach | Entscheidung |
 | `seal` | Prüfsumme über den Text einer entschiedenen Entscheidung | Entscheidung |
 | `formerly` | frühere Arbeitskennungen (`E5`, `K4`) | Entscheidung |
