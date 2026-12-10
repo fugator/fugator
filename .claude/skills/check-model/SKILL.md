@@ -15,7 +15,7 @@ Run everything from the repository root. The tools need Python 3.10 or newer and
 | `python model/spec.py run PROGRAM` | instant | What do checker and model say to this one program? `PROGRAM` is a file, `-` for standard input, or the text itself; `--ticks N` sets the length |
 | `python model/spec.py check --with ADR-<nnnn>` | minutes | What would this proposal change? Examples that flip are listed at the end |
 | `python model/mutation.py` | minutes | Would an example notice if the model were wrong in one place? `--only NOTE` for one note |
-| `python model/selftest.py` | minutes | Do `check` and `risk` still report what they must, and does `spec.py` still read the command lines it once read wrong? Run it after every change under `model/` |
+| `python model/selftest.py` | minutes, several times as long as `check` | Do `check` and `risk` still report what they must, and does `spec.py` still read the command lines it once read wrong? Run it after every change under `model/` |
 
 `check`, `check --with`, `risk` and the self-test run every small program through checker and model; almost all of their time goes there, and it grows with the number of small programs. Give each run the time it needs: a run cut off did not run.
 
