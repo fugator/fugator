@@ -58,6 +58,8 @@ Ein `every-when` im Körper hat Lauf-Zustand ([[EVERY-03]]). Im Tick des Resets 
 
 ## Was zum Körper gehört
 
+![[RESET-04]]
+
 ![[NR-17]]
 
 ## Kleine Programme

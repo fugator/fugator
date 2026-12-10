@@ -107,7 +107,7 @@ Alle Notizen: `type`. Dazu je Art:
 | `implementation` | wo der Code steht, wenn nicht in der Notiz, oder woraus die Regel folgt | Regel |
 | `assumptions`, `grade` | worauf die Zusage ruht und wie weit sie belegt ist | Zusage |
 | `date`, `area` | Tag der Entscheidung; `language`, `engine`, `tooling` oder `process` | Entscheidung |
-| `changes`, `answers` | Regeln, die sie ändert; Fragen, die sie beantwortet | Entscheidung |
+| `changes`, `answers` | jede Notiz der Spezifikation, die sie anlegt oder ändert, Kapitel eingeschlossen, auch eine, deren Satz nicht auf ihr ruht; die Fragen, die sie beantwortet (nur unter `answers`) | Entscheidung |
 | `supersedes`, `superseded_by` | die Entscheidung davor und die danach | Entscheidung |
 | `seal` | Prüfsumme über den Text einer entschiedenen Entscheidung | Entscheidung |
 | `formerly` | frühere Arbeitskennungen (`E5`, `K4`) | Entscheidung |
@@ -165,7 +165,7 @@ Jede Prüfung hat damit ihren Ort: Was eine Regel festhält, steht bei der Regel
 1. Eine Frage oder ein Wunsch. Die Frage ist eine Notiz (`status: open`); das Modell bleibt dort stehen.
 2. Ein Entwurf: eine Notiz unter `decisions/` mit `status: draft`. Sie trägt den Kontext mit dem Wortlaut der bisherigen Dateien, die vorgeschlagenen Sätze als Zitat, die Beispiele, die Gegenposition und, wo sie das Modell ändert, den geänderten Code. `python model/spec.py check --with ADR-0005` zeigt, welche Beispiele kippen und wie sich die Urteile über alle kleinen Programme verschieben.
 3. Vorgelegt (`status: proposed`): Sie erscheint in der Liste dessen, was wartet.
-4. Entschieden: Johannes sagt es, und ein Agent trägt es ein: seine Worte mit Datum in der Notiz, `status: decided`, der Code zieht in die Regeln, die Regeln nennen die Entscheidung, die Frage wird `answered`. Zuletzt bekommt die Entscheidung ihr Siegel. Sobald es git gibt, ist das ein Pull Request der Klasse C, und Johannes' Merge ist die Entscheidung, auch wenn ein Agent ihn auf sein Verlangen ausführt ([[ADR-0015]]).
+4. Entschieden: Johannes sagt es, und ein Agent trägt es ein: seine Worte mit Datum in der Notiz, `status: decided`, der Code zieht in die Regeln, die Regeln, deren Satz auf ihr ruht, nennen die Entscheidung, die Frage wird `answered` und steht unter `answers`, jede andere Notiz, die sie anlegt oder ändert, unter `changes`. Zuletzt bekommt die Entscheidung ihr Siegel. Sobald es git gibt, ist das ein Pull Request der Klasse C, und Johannes' Merge ist die Entscheidung, auch wenn ein Agent ihn auf sein Verlangen ausführt ([[ADR-0015]]).
 5. Später anders entschieden: Ändert eine neue Entscheidung nur einen Teil einer früheren, bleibt die frühere `decided`; welche ihrer Sätze noch gelten, zeigen die Regeln, die sie nennen. Erst wenn keine Regel sie mehr nennt, bekommt sie `status: superseded` und `superseded_by`, und die neue nennt sie unter `supersedes`. Ihr Text bleibt in jedem Fall.
 
 Eine Gruppe ist geschlossen, wenn ihre Regeln im Kapitel stehen und die Prüfungen in Ordnung sind.
