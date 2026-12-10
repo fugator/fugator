@@ -85,6 +85,8 @@ NEEDED = {'chapter': ('title', 'status', 'needs'), 'rule': ('id', 'title', 'stat
 HOMED = ('rule', 'question', 'guarantee', 'assumption')       # embedded by one chapter, and lying in its folder
 WAITING = ('proposed', 'interpretation', 'open')              # a status that waits for a decision
 SEALED = ('decided', 'rejected', 'superseded')                # a decision whose text no longer changes
+CORPUS = ('korpus', 'probe/v2/neu')                          # the folders of the corpus under brainstorming/ (ADR-0010 sentence 3)
+EXPECTS = re.compile(r'^(\S+) (?:none|(E-[A-Z]+-\d+)@([1-9]\d*)) \[\[([^\]|#]+)\]\]$')   # an entry under expects (ADR-0037 sentence 2)
 ALLOWED_IMPORTS = {'dataclasses', 'typing', 'math', 'struct', 'itertools', 'functools'}
 REFERENCES = {'open_question': ('open', 0), 'not_modelled': ('missing', 0), 'leave_open': (None, 1),
               'rule': ('rule', 0), 'guarantee': ('guarantee', 0)}
@@ -256,10 +258,14 @@ def python_tree(note):
     return ast.parse('\n'.join(out), str(note.path))
 
 
+def listed(value):
+    """A property as a list of its values."""
+    return value if isinstance(value, list) else [value] if value else []
+
+
 def links_of(value):
     """The names of the notes a property links to."""
-    values = value if isinstance(value, list) else [value] if value else []
-    return [m.group(1).strip() for v in values for m in LINK.finditer(str(v))]
+    return [m.group(1).strip() for v in listed(value) for m in LINK.finditer(str(v))]
 
 
 def seal_of(note):
@@ -504,6 +510,9 @@ class Spec:
                 other = self.notes.get(target)
                 if other is not None and other.status in ('superseded', 'rejected') and note.status != 'dropped':
                     self.problems.append((note.path, 1, f'still names {target} under decisions, which is {other.status}'))
+        for entry in self.expected():
+            if entry[5]:
+                self.problems.append((entry[0].path, 1, entry[5]))
         self.check_conventions()
         return {t for n in self.overlays for t in links_of(n.meta.get('changes'))}
 
@@ -524,6 +533,45 @@ class Spec:
             self.problems.append((where, 1, f'its text was changed after it was sealed (the seal says {seal}, the text gives {seal_of(note)})'))
         elif note.status not in SEALED and seal:
             self.problems.append((where, 1, f'carries a seal but is {note.status}'))
+
+    def expected(self):
+        """ADR-0037 sentences 1 to 3: every entry under expects of a decided decision, as
+        (decision, file, code, line, rule, defect); code and line are None for none, defect is '' when it is none."""
+        home = self.vault / 'brainstorming'
+        names = {p.relative_to(home).as_posix() for folder in CORPUS for p in (home / folder).rglob('*.fuga')}
+        out = []
+        for note in self.notes.values():
+            if note.type != 'decision' or note.status != 'decided':
+                continue
+            for value in listed(note.meta.get('expects')):
+                m = EXPECTS.match(str(value))
+                if not m:
+                    out.append((note, None, None, None, None,
+                                f'expects "{value}", which is neither "<file> <E-CODE>@<line> [[<rule>]]" nor "<file> none [[<rule>]]"'))
+                    continue
+                file, code, line, link = m.group(1), m.group(2), int(m.group(3)) if m.group(3) else None, m.group(4).strip()
+                rule, defect = self.notes.get(link), ''
+                if file not in names:
+                    defect = f'expects something of {file}, which is no file of the corpus as the corpus driver names it'
+                elif rule is None or rule.type != 'rule' or note.name not in links_of(rule.meta.get('decisions')):
+                    defect = f'expects something of {file} from {link}, which is no rule that names {note.name} under decisions'
+                elif code and code != rule.meta.get('diagnostic'):
+                    defect = f'expects {code} from {link}, whose diagnostic is {rule.meta.get("diagnostic") or "none"}'
+                out.append((note, file, code, line, link, defect))
+        kinds = {}
+        for note, file, code, line, link, defect in out:
+            if not defect and file:
+                kinds.setdefault((file, link), set()).add(code is None)
+        return [e[:5] + (e[5] or (f'expects of {e[1]} from {e[4]} no error, and another entry expects an error'
+                                  if e[1] and len(kinds[(e[1], e[4])]) == 2 else ''),) for e in out]
+
+    def expectations(self):
+        """ADR-0037 sentence 4: file -> the entries that are no defect, as (code, line, rule, decision)."""
+        out = {}
+        for note, file, code, line, link, defect in self.expected():
+            if not defect:
+                out.setdefault(file, []).append((code, line, link, note.name))
+        return out
 
     def check_conventions(self):
         """The page that describes the vault names every type, status and required property the tool knows."""
@@ -641,7 +689,7 @@ class Spec:
 
     def run_drivers(self, folder):
         """Drivers put cases before the guarantees; every guarantee is counted on the way."""
-        api = types.SimpleNamespace(**self.ns, SMALL=self.small())
+        api = types.SimpleNamespace(**self.ns, SMALL=self.small(), CORPUS=CORPUS, EXPECTS=self.expectations())
         guarantees = dict(self.ns.get('GUARANTEES', {}))
 
         def counted(ident, holds):
@@ -1097,7 +1145,7 @@ def cmd_verdicts(args):
         print(f'ERROR {Path(path).name}:{line}: {problem}', file=sys.stderr)
     if spec.problems:
         return 1
-    api = types.SimpleNamespace(**spec.ns, SMALL=spec.small())
+    api = types.SimpleNamespace(**spec.ns, SMALL=spec.small(), CORPUS=CORPUS)
     for path in sorted(Path(args['drivers']).glob('*.py')):
         driver = runpy.run_path(str(path))
         for case, verdict in driver['verdicts'](api) if 'verdicts' in driver else ():

@@ -110,6 +110,7 @@ Alle Notizen: `type`. Dazu je Art:
 | `changes`, `answers` | jede Notiz der Spezifikation, die sie anlegt oder ändert, Kapitel eingeschlossen, auch eine, deren Satz nicht auf ihr ruht; die Fragen, die sie beantwortet (nur unter `answers`) | Entscheidung |
 | `supersedes`, `superseded_by` | die Entscheidung davor und die danach | Entscheidung |
 | `seal` | Prüfsumme über den Text einer entschiedenen Entscheidung | Entscheidung |
+| `expects` | Fehler, die eine Regel, die auf ihr ruht, in einer Datei des Korpus verlangt: `<Datei> <Code>@<Zeile> [[<Regel>]]`, oder `<Datei> none [[<Regel>]]`, wenn sie dort keinen verlangt ([[ADR-0037]]) | Entscheidung |
 | `formerly` | frühere Arbeitskennungen (`E5`, `K4`) | Entscheidung |
 | `needs` | die Kapitel, deren Namen dieses benutzt | Kapitel |
 | `in_code` | der englische Name im Modell | Begriff |
@@ -218,7 +219,7 @@ Außerhalb von Obsidian gibt `python model/spec.py register` dieselbe Liste aus.
 6. Jede entschiedene Entscheidung ist versiegelt, und ihr Text ist unverändert.
 7. Jede Zeile des Modells wird von einem Beispiel erreicht.
 8. Zu jedem "nicht bestimmt" im Code gibt es eine Frage oder einen Kasten.
-9. Die Treiber unter `model/drivers/` laufen: alle kleinen Programme durch Prüfer und Modell, jede Zusage an jedem Fall. Eine Zusage, der kein Treiber einen Fall vorlegt, ist ein Fehler. Der Korpus unter `brainstorming/` läuft mit: Ein Programm bekommt keinen Fehler, ein Fehlerfall bekommt seinen Code oder "nicht bestimmt" ([[ADR-0010]]).
+9. Die Treiber unter `model/drivers/` laufen: alle kleinen Programme durch Prüfer und Modell, jede Zusage an jedem Fall. Eine Zusage, der kein Treiber einen Fall vorlegt, ist ein Fehler. Der Korpus unter `brainstorming/` läuft mit: Ein Programm bekommt keinen Fehler, ein Fehlerfall bekommt seinen Code oder "nicht bestimmt" ([[ADR-0010]]). Eine Datei, zu der entschiedene Entscheidungen unter `expects` Fehler erwarten, bekommt genau diese, und der Bericht nennt jeden Eintrag; ein Eintrag ohne die Form, ohne seine Datei, mit einer Regel, die die Entscheidung nicht nennt, mit einem anderen Code als ihrem `diagnostic` oder mit `none` neben einem Code zu derselben Datei und Regel ist ein Mangel ([[ADR-0037]]).
 10. Diese Seite nennt jede Art, jeden Stand und jede verlangte Eigenschaft, die das Werkzeug kennt.
 11. `AGENTS.md` und die Skills: Jeder Skill ist dort genannt, jeder genannte Pfad und Befehl existiert, und jeder Ordner hat seine Zeile in der Karte.
 12. Was nur ein Werkzeug liest, trägt keine eigenen Regeln: `CLAUDE.md` besteht aus der einen Zeile, die `AGENTS.md` einbindet; jede Datei unter `.claude/agents/` nennt ein bekanntes Modell und nur Skills, die es gibt, und steht in `AGENTS.md`; eine zweite Kopie der Skills weicht nicht ab.

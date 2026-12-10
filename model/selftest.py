@@ -233,6 +233,45 @@ def after_def(path, decorator, body):
     sub(path, rf'^(@{decorator}\([^\n]*\n(?:@[^\n]*\n)*def \w+\((\w+)[^\n]*:\n)', lambda m: m.group(1) + body.format(m.group(2)))
 
 
+def first_program(root):
+    """The first program of the corpus, as the corpus driver names it."""
+    home = root / 'docs' / 'brainstorming'
+    for path in sorted((home / 'korpus').rglob('*.fuga')):
+        if ';; ERWARTET:' not in path.read_text(encoding='utf-8'):
+            return path.relative_to(home).as_posix()
+    raise NotApplicable('no program in the corpus')
+
+
+def expecting(root):
+    """What an entry under expects needs (ADR-0037): a decided decision, a rule with a diagnostic that names it, its code, a program."""
+    for path in notes(root, 'rule', r'^diagnostic: E-'):
+        text = path.read_text(encoding='utf-8')
+        named = re.search(r'^decisions:\n((?:  - [^\n]*\n)+)', text, re.M)
+        for name in re.findall(r'\[\[(ADR-\d+)\]\]', named.group(1) if named else ''):
+            decision = root / 'docs' / 'decisions' / f'{name}.md'
+            if decision.is_file() and re.search(r'^status: decided\s*$', decision.read_text(encoding='utf-8'), re.M):
+                return name, path.stem, re.search(r'^diagnostic: (E-\S+)', text, re.M).group(1), first_program(root)
+    raise NotApplicable('no rule with a diagnostic that names a decided decision')
+
+
+try:
+    DECISION, RULE, CODE, PROGRAM = expecting(REPO)
+except NotApplicable:
+    DECISION = RULE = CODE = PROGRAM = '?'
+
+
+def expect(root, *entries, decision=None):
+    """Entries under expects of a decision of the copy, the one expecting() finds unless named."""
+    expecting(root)
+    path = root / 'docs' / 'decisions' / f'{decision or DECISION}.md'
+    sub(path, r'^(status: \w+\s*\n)', lambda m: m.group(1) + 'expects:\n' + ''.join(f'  - "{e}"\n' for e in entries))
+
+
+def report(root, *lines):
+    """The first rule with code reports CODE in these lines of every program."""
+    after_def(one(root, 'rule', r'^@rule\('), 'rule', ''.join(f"    yield Finding('{CODE}', {n}, 'selftest')\n" for n in lines))
+
+
 # ---- the defects: (what is wrong, how to build it in, what check must say, run the drivers?) --------
 
 def unchanged(root):
@@ -499,6 +538,47 @@ def corpus_crashes(root):
         lambda m: m.group(1) + "    if is_call(node) and node.items[0].text == 'module':\n        raise KeyError('selftest')\n")
 
 
+def expected_error_missing(root):
+    expect(root, f'{PROGRAM} {CODE}@1 [[{RULE}]]')
+
+
+def expected_error_elsewhere(root):
+    expect(root, f'{PROGRAM} {CODE}@2 [[{RULE}]]')
+    report(root, 1)
+
+
+def expected_error_and_another(root):
+    expect(root, f'{PROGRAM} {CODE}@1 [[{RULE}]]')
+    report(root, 1, 2)
+
+
+def entry_without_form(root):
+    expect(root, f'{PROGRAM} {CODE} [[{RULE}]]')
+
+
+def entry_spelled_otherwise(root):
+    expect(root, f'./{PROGRAM} {CODE}@1 [[{RULE}]]')
+
+
+def entry_of_another_rule(root):
+    expect(root, f'{PROGRAM} {CODE}@1 [[SELFTEST-01]]')
+
+
+def entry_with_another_code(root):
+    expect(root, f'{PROGRAM} E-SELFTEST-01@1 [[{RULE}]]')
+
+
+def entry_none_beside_code(root):
+    expect(root, f'{PROGRAM} {CODE}@1 [[{RULE}]]', f'{PROGRAM} none [[{RULE}]]')
+
+
+def entry_of_a_proposal(root):
+    # the entry would hold if the decision were decided; as a proposal it counts for nothing
+    expect(root, f'{PROGRAM} {CODE}@1 [[{RULE}]]')
+    sub(root / 'docs' / 'decisions' / f'{DECISION}.md', r'^status: decided', 'status: proposed')
+    report(root, 1)
+
+
 def islands_driver_skips_guarantees(root):
     sub(root / 'model' / 'drivers' / 'islands.py', r"about == 'reading'", "about == 'readings'")
 
@@ -578,6 +658,23 @@ DEFECTS = [
     ('a rule that finds an error in every program', error_everywhere, ['a program of the corpus gets an error'], True),
     ('a rule that gives an error case of the corpus another code', other_code, ['an error case of the corpus expects'], True),
     ('the model crashes on a file of the corpus', corpus_crashes, ['crashes on a file of the corpus'], True),
+    ('an error a decision expects does not come', expected_error_missing,
+     [f'FOUND    korpus.py: {PROGRAM}: {DECISION} expects {CODE} in line 1 from {RULE}; it gets no error'], True),
+    ('an error a decision expects comes in another line', expected_error_elsewhere,
+     [f'FOUND    korpus.py: {PROGRAM}: {DECISION} expects {CODE} in line 2 from {RULE}; it gets {CODE} in line 1'], True),
+    ('a file with expected errors gets one more', expected_error_and_another,
+     [f'FOUND    korpus.py: {PROGRAM}: {DECISION} expects {CODE} in line 1 from {RULE}; it gets {CODE} in line 1, {CODE} in line 2'], True),
+    ('an entry under expects without the form', entry_without_form, [f'expects "{PROGRAM} {CODE} [[{RULE}]]", which is neither'], False),
+    ('an entry under expects with a file spelled otherwise', entry_spelled_otherwise,
+     [f'expects something of ./{PROGRAM}, which is no file of the corpus'], False),
+    ('an entry under expects with a rule that does not name the decision', entry_of_another_rule,
+     [f'from SELFTEST-01, which is no rule that names {DECISION} under decisions'], False),
+    ('an entry under expects with a code that is not the diagnostic', entry_with_another_code,
+     [f'expects E-SELFTEST-01 from {RULE}, whose diagnostic is {CODE}'], False),
+    ('entries under expects with none and a code for the same rule', entry_none_beside_code,
+     [f'expects of {PROGRAM} from {RULE} no error, and another entry expects an error'], False),
+    ('an entry under expects of a decision that is only proposed', entry_of_a_proposal,
+     [f'FOUND    korpus.py: {PROGRAM}: a program of the corpus gets an error: {CODE} in line 1'], True),
     ('a driver that puts no case before the guarantees about readings', islands_driver_skips_guarantees,
      ['no driver put a case before it'], True),
     ('a delivery to the tick of the receiver at the send time', same_tick_delivery, ['ZS-19 does not hold'], True),
