@@ -28,6 +28,9 @@ Fenced blocks in chapters and in the notes a chapter embeds:
                 ticks=N (how long to run when value does not say it)
     ```small    patterns of small programs the chapter hands to the drivers, one per line;
                 {} stands for an expression
+    ```small top
+                a definition the drivers put on the top level before the expression, in the first
+                line; the lines after it are patterns only that expression uses
 
 A box `> [!missing] word` in a chapter names a part of the language the model does not
 contain yet; what follows it, up to the next box, embed or heading, belongs to it.
@@ -637,11 +640,17 @@ class Spec:
 
     def small(self):
         """The patterns of small programs the chapters hand to the drivers, in the order of loading."""
-        return [line.strip() for note in self.loaded for b in note.blocks if b.lang == 'small' for line in b.text.split('\n') if line.strip()]
+        return [line.strip() for note in self.loaded for b in note.blocks if b.lang == 'small' and b.attrs != 'top'
+                for line in b.text.split('\n') if line.strip()]
+
+    def small_top(self):
+        """Per block marked top: the definition, then the patterns only the expression after it uses."""
+        return [[line.strip() for line in b.text.split('\n') if line.strip()]
+                for note in self.loaded for b in note.blocks if b.lang == 'small' and b.attrs == 'top']
 
     def run_drivers(self, folder):
         """Drivers put cases before the guarantees; every guarantee is counted on the way."""
-        api = types.SimpleNamespace(**self.ns, SMALL=self.small())
+        api = types.SimpleNamespace(**self.ns, SMALL=self.small(), SMALL_TOP=self.small_top())
         guarantees = dict(self.ns.get('GUARANTEES', {}))
 
         def counted(ident, holds):
@@ -1097,7 +1106,7 @@ def cmd_verdicts(args):
         print(f'ERROR {Path(path).name}:{line}: {problem}', file=sys.stderr)
     if spec.problems:
         return 1
-    api = types.SimpleNamespace(**spec.ns, SMALL=spec.small())
+    api = types.SimpleNamespace(**spec.ns, SMALL=spec.small(), SMALL_TOP=spec.small_top())
     for path in sorted(Path(args['drivers']).glob('*.py')):
         driver = runpy.run_path(str(path))
         for case, verdict in driver['verdicts'](api) if 'verdicts' in driver else ():

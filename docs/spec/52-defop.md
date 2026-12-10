@@ -188,8 +188,9 @@ def in_body(defop, places, facts):
 
 ## Kleine Programme
 
-Was dieses Kapitel den kleinen Programmen des Treibers beisteuert. Ein `defop` mit einem Körper, den der Treiber füllt, ginge nicht: Der Treiber setzt jedes Programm mit einem Fehler auch in ein `let` und erwartet dort denselben Befund, und dort käme `E-FORM-04` dazu ([[DEFOP-06]]). Allein auf oberster Ebene hält ein `defop` bei [[NR-33]] an, an jeder anderen Stelle ist er ein Fehler. Seinen Aufruf erreichen die kleinen Programme nicht, denn jedes ist eine einzige Form.
+Was dieses Kapitel den kleinen Programmen des Treibers beisteuert. Ein `defop` steht nur auf oberster Ebene ([[DEFOP-06]]), und der Wert eines Programms kommt aus dem Ausdruck danach ([[TICK-03]]). Der Treiber stellt den `defop` deshalb vor einen Ausdruck, der ihn aufruft: In der ersten Zeile steht der `defop`, dessen Körper der Treiber füllt, in der zweiten der Aufruf, ein Muster, das nur dieser Ausdruck benutzt, mindestens einmal. In das `let`, in das der Treiber jedes Programm noch einmal setzt, kommt nur der Ausdruck. So entsteht etwa `(defop f [(x Int)] -> Int (prev x 1)) (f (f 1))` mit zwei Aufrufstellen. Einen `defop` an einer anderen Stelle als auf oberster Ebene bauen die kleinen Programme nicht; ihn zeigen die Beispiele von [[DEFOP-06]].
 
-```small
-(defop f [(x Int)] -> Int x)
+```small top
+(defop f [(x Int)] -> Int {})
+(f {})
 ```
