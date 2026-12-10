@@ -4,6 +4,9 @@ Not a rule and not part of the specification: a driver. It looks for programs
   * on which the checker itself fails,
   * which the checker lets through and the model cannot run,
   * on which a guarantee about a single tick fails (the functions registered with @guarantee(…, 'tick')),
+  * on which a guarantee about whole programs fails (the functions registered with @guarantee(…, 'program')):
+    each program with an error or values hands it its expression and a function that judges the program
+    with another expression in that place,
   * whose verdict or values depend on the names of the bindings,
   * whose verdict or values change when their expression is wrapped in a let that binds an unused name.
 
@@ -99,6 +102,11 @@ def verdict(api, text):
         return 'open', stop.question
 
 
+def judging(api, definition, expression, seen):
+    """What judges the program with another expression in the place of this one; this one is judged already."""
+    return lambda other: seen if other == expression else verdict(api, joined(definition, other))
+
+
 def verdicts(api):
     """Every program with its verdict; `risk` compares these between two states of the model."""
     for definition, expression in all_programs(api):
@@ -133,6 +141,13 @@ def run(api):
                     found.append(f'{name} differs: {text} gives {detail}, {other} gives {verdict(api, other)[1]}')
             except Exception as e:                   # noqa: BLE001
                 found.append(f'{type(e).__name__} at {other}: {e}')
+        judge = judging(api, definition, expression, (kind, detail))
+        for ident, (about, holds) in api.GUARANTEES.items():
+            try:
+                if about == 'program' and not holds(expression, judge):
+                    found.append(f'{ident} does not hold: {text}')
+            except Exception as e:                   # noqa: BLE001
+                found.append(f'{type(e).__name__} in {ident} at {text}: {e}')
         if kind == 'determined':
             trees, cells = api.read(text), {}
             for _ in range(TICKS):
