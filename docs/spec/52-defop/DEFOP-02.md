@@ -175,7 +175,7 @@ KERN_NAMES = {              # kern 1.3 and its Nachtrag, and kern 2 Nr. 4, by na
     'rel',
     'Ok', 'Err', 'Some', 'None',
 }
-LIBRARY_NAMES = {           # the names of the library that kern 4.4 Nr. 6 lists; the six operators belong to it too
+LIBRARY_NAMES = {           # the names of the library that kern 4.4 Nr. 6 lists; the operators of chapter 20 belong to it too
     'first?', 'age', 'rising', 'falling', 'changed?', 'became?', 'time-true', 'added', 'removed',
 }
 

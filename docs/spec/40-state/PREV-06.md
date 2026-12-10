@@ -52,12 +52,20 @@ Ein `prev` im Ausdruck, auf den ein anderes zurückblickt, steht nicht im Startw
   (prev (prev (* a 1) 0) 0))
 ```
 
-Der Startwert im nächsten Beispiel wäre für sich nicht bestimmt (NR-15). Er wird nie berechnet, weil die Zelle beim ersten Lesen schon einen Wert hält:
+Der Startwert im nächsten Beispiel wird nie berechnet, weil die Zelle beim ersten Lesen schon einen Wert hält; berechnet ergäbe er 0 ([[NUM-03]]):
 
 ```fuga clean value=0,5,0
 (let [an (not (prev an true))
       a 5]
   (if an (prev a (* 65536 65536)) 0))
+```
+
+Ebenso hier, wo der Startwert für sich nicht bestimmt wäre, weil das Modell mit Unendlich nicht rechnet ([[NUM-11]]):
+
+```fuga clean value=0.0,5.0,0.0
+(let [an (not (prev an true))
+      a 5.0]
+  (if an (prev a (/ 1.0 0.0)) 0.0))
 ```
 
 ## Modell

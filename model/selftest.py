@@ -19,15 +19,15 @@ grows. What a vault holds only for a while, the self-test brings along as its FI
 with code, a rule that waits for a decision, an interpretation, an open question and a box the
 code stops at, and an example the checker leaves open at that question. It plants the fixture
 into every copy, so the unchanged copy shows that check accepts it. What only the running model
-shows (its verdicts on the small programs, a stop they reach, the delivery between islands) still
-comes from the model. The copies live in the temporary folder of the system and are removed
-afterwards; nothing is written into the repository. Standard library only.
+shows (its verdicts on the small programs, the delivery between islands) still comes from the
+model; a stop the small programs reach is planted by the case that removes it. The copies live in
+the temporary folder of the system and are removed afterwards; nothing is written into the
+repository. Standard library only.
 """
 import sys
 
 sys.dont_write_bytecode = True
 
-import json                                          # noqa: E402
 import os                                            # noqa: E402
 import re                                            # noqa: E402
 import shutil                                        # noqa: E402
@@ -652,7 +652,7 @@ def history_grew(root):
 
 
 def operator_changed(root):
-    sub(one(root, 'chapter', r"whole\(a, '\+'\) \+ whole\(b, '\+'\)"), r"whole\(a, '\+'\) \+ whole\(b, '\+'\)", "whole(a, '+') - whole(b, '+')")
+    sub(one(root, 'chapter', r"arithmetic\('\+', lambda a, b: a \+ b\)"), r"arithmetic\('\+', lambda a, b: a \+ b\)", "arithmetic('+', lambda a, b: a - b)")
 
 
 def rule_moves(root):
@@ -669,37 +669,19 @@ def top_removed(root):
     drop_blocks(one(root, 'chapter', rf'^{FENCE}small top\n'), 'small top')
 
 
-STOP = r"^[ ]+open_question\('(NR-\d\d)'"
-LEFT_OPEN = r"leave_open\(facts, '(NR-\d\d)'"
+PLUS = r"(arithmetic\('\+', lambda a, b: )a \+ b\)"
+PLUS_STOPS = r"(arithmetic\('\+', lambda a, b: )open_question\('NR-98', 'nur im Selbsttest'\)\)"
 
 
-def reached(root):
-    """The open questions at which small programs stop, as the model of the copy says; by any stop, also the checker's."""
-    cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), 'verdicts', '--vault', str(root / 'docs'),
-           '--drivers', str(root / 'model' / 'drivers')]
-    out = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
-    if out.returncode:
-        raise NotApplicable(f'spec.py verdicts failed on the copy: {out.stderr.strip()[-300:]}')
-    return {verdict[1] for driver, _, verdict in map(json.loads, out.stdout.splitlines())
-            if driver == 'small.py' and verdict[0] == 'open'}
+def stop_planted(root):
+    # a stop the small programs reach in evaluation: + of two numbers of one kind stops at the fixture's question. A vault
+    # holds such a stop only for a while (the last one, at NR-15, went with ADR-0017), so the case plants its own, into
+    # both copies
+    sub(one(root, 'chapter', PLUS), PLUS, r"\g<1>open_question('NR-98', 'nur im Selbsttest'))")
 
 
 def stop_removed(root):
-    # in model code, the Python in the notes of docs/spec/, where the call stands indented inside a function; not in an
-    # example that shows the call, and not in the code of a proposal, which runs only with --with. And a question small
-    # programs stop at, which no leave_open of the checker names, so that they stop at it in evaluation: risk compares
-    # only what the drivers say and cannot see a stop that only examples reach (whether it should is issue #89).
-    # Every stop at that question in the note goes, as a note may stop at it twice.
-    left = {q for path in notes(root, having=LEFT_OPEN) for q in re.findall(LEFT_OPEN, path.read_text(encoding='utf-8'))}
-    questions = reached(root) - left
-    for path in notes(root, having=STOP):
-        if path.relative_to(root / 'docs').parts[0] != 'spec':
-            continue
-        for question in re.findall(STOP, path.read_text(encoding='utf-8'), re.M):
-            if question in questions:
-                sub(path, rf"^([ ]+)open_question\(('{question}')", r"\g<1>(lambda *words: None)(\g<2>", count=0)
-                return
-    raise NotApplicable('no note under docs/spec/ with a stop at an open question that small programs reach in evaluation')
+    sub(one(root, 'chapter', PLUS_STOPS), PLUS_STOPS, r'\g<1>a + b)')
 
 
 RISKS = [
@@ -725,7 +707,7 @@ RISKS = [
     ('a verdict the model already gave changes', None, operator_changed, 'B', True),
     ('a chapter takes a pattern away from the small programs', None, pattern_removed, 'B', True),
     ('a chapter takes its definition away from the small programs', None, top_removed, 'B', True),
-    ('the stop at an open question is removed', None, stop_removed, 'C', True),
+    ('the stop at an open question is removed', stop_planted, stop_removed, 'C', True),
     ('the delivery between islands changes', None, same_tick_delivery, 'B', True),
     ('the stop at an open question between islands is removed', None, islands_stop_removed, 'C', True),
 ]
