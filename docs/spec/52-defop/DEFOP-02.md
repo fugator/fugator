@@ -158,7 +158,7 @@ def define_operators(trees, env):
 DEFINED.append(define_operators)
 ```
 
-Wo der Prüfer am Namen eines `defop` anhält: wo der Name noch eine andere Bedeutung hat ([[NR-36]]), wo er vor seiner Definition oder im Körper eines anderen `defop` steht ([[NR-34]]), wo der Körper ihn selbst benutzt (`recursion`), wo er nicht am Kopf eines Aufrufs steht (`function-values`), wo ein Aufruf zu viele oder zu wenige Argumente hat und wo niemand ihn aufruft (`signatures`).
+Wo der Prüfer am Namen eines `defop` anhält: wo der Name noch eine andere Bedeutung hat, auch wo er großgeschrieben ist oder mit `def` beginnt ([[NR-36]]), wo er vor seiner Definition oder im Körper eines anderen `defop` steht ([[NR-34]]), wo der Körper ihn selbst benutzt (`recursion`), wo er nicht am Kopf eines Aufrufs steht (`function-values`), wo ein Aufruf zu viele oder zu wenige Argumente hat und wo niemand ihn aufruft (`signatures`).
 
 ```python
 @rule('DEFOP-02')
@@ -167,7 +167,8 @@ def operator_names(facts):
     held = BUILT_IN | LIBRARY | set(OPERATORS) | set(FORMS) | set(SCANNERS) | set(DEFINITIONS)
     defops = facts.notes.get('defops', [])
     for node, b in defops:
-        if b.name in held or any(o.name == b.name for o in facts.bindings if o is not b):
+        if (b.name in held or b.name[:1].isupper() or b.name.startswith('def')     # kern 1.4
+                or any(o.name == b.name for o in facts.bindings if o is not b)):
             open_question('NR-36', f'{b.name} aus Zeile {b.line} hat noch eine andere Bedeutung')
     heads = {id(use) for use in facts.notes.get('called', [])}
     for use in facts.uses:
