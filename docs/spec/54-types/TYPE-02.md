@@ -1,0 +1,45 @@
+---
+type: rule
+id: TYPE-02
+title: "Ein Typ für alle Gebräuche"
+status: proposed
+decisions:
+  - "[[ADR-0036]]"
+implementation: "noch keine: Das Modell prüft keine Typen (Kasten `signatures` in [[20-expressions]])"
+---
+# TYPE-02 Ein Typ für alle Gebräuche
+
+> Ein Name hat einen Typ für alle seine Gebräuche, und sein Ausdruck und jeder Gebrauch legen ihn zusammen fest (Hindley-Milner, `let` monomorph).
+
+Der Satz ist aus Antwort B zu F1 ([[ADR-0036]]). Die Empfehlung sagt dasselbe für das `let`: "Ein `let` wird als Ganzes geprüft. Jeder Name darin hat genau einen Typ, und den legen sein Ausdruck und jeder Gebrauch im selben `let` zusammen fest. Generisch ist nur `defop`." Monomorph heißt: ein Typ für den Namen, nicht einer je Gebrauch. Was gilt, wenn zwei Gebräuche verschiedene Typen brauchen, sagen [[TYPE-03]] und, für einen gebundenen `fn`, [[FN-10]]. Die eine Stelle, an die ein Gebrauch nicht zurückwirkt, ist der Startwert eines `prev` ([[PREV-07]]).
+
+Einen Wert zu benennen ändert seinen Typ nicht: `(let [r 1] (rgb r 0 0))` ist dasselbe Programm wie `(rgb 1 0 0)`, und `r` wird 1.0. Das Modell kennt `rgb` nicht:
+
+```fuga clean open=library
+(let [r 1]
+  (rgb r 0 0))
+```
+
+Hier legt der Gebrauch in `(+ n 0.5)` fest, dass `n` ein `Float` ist; das Ergebnis ist 1.5. Das Modell prüft keine Typen und hält an:
+
+```fuga clean open=signatures
+(let [n 1]
+  (+ n 0.5))
+```
+
+Der Gebrauch wirkt auch an eine ferne Stelle zurück. Die Zeile `g` macht `n` zum `Float` und damit `(/ n 2)` zu einer Division mit `Float`; `h` ist 1.5:
+
+```fuga clean open=signatures
+(let [n 3
+      h (/ n 2)
+      g (+ n 0.5)]
+  h)
+```
+
+Ohne die Zeile `g` ist `n` ein `Int`, und `h` ist 1:
+
+```fuga clean value=1
+(let [n 3
+      h (/ n 2)]
+  h)
+```
