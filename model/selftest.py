@@ -20,8 +20,8 @@ with code, a rule that waits for a decision, an interpretation, an open question
 code stops at, and an example the checker leaves open at that question. It plants the fixture
 into every copy, so the unchanged copy shows that check accepts it. What only the running model
 shows (its verdicts on the small programs, a stop they reach, the delivery between islands, a code
-a finding carries) still comes from the model. The copies live in the temporary folder of the system and are removed
-afterwards; nothing is written into the repository. Standard library only.
+a finding carries) still comes from the model. The copies live in the temporary folder of the
+system and are removed afterwards; nothing is written into the repository. Standard library only.
 """
 import sys
 
