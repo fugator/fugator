@@ -1,4 +1,5 @@
-# Starts failed checks of open pull requests again once main passes again.
+# Starts the failed checks of open pull requests again once main passes again. Drafts are not
+# checked at all (spec.yml), and only the failed jobs of a run start again, to keep the queue short.
 # spec.yml merges main as it is when a job starts into every pull request it checks, also in a run
 # started again, so a check that failed only because main was broken can pass without a new push.
 # GitHub starts workflow_run and workflow_dispatch only from the workflow file on the default branch.
@@ -9,12 +10,12 @@ on:
     workflows: [spec]
     types: [completed]
     branches: [main]
-  workflow_dispatch:    # by hand ("Run workflow"): every failed run of an open pull request, whatever main did
+  workflow_dispatch:    # by hand ("Run workflow"): every failed run of an open pull request that is not a draft, whatever main did
 
 permissions:
   actions: write          # start a run again
   contents: read
-  pull-requests: read     # list the open pull requests, drafts included
+  pull-requests: read     # list the open pull requests
 
 defaults:
   run:
@@ -26,6 +27,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
@@ -41,14 +43,14 @@ jobs:
           echo "Run $NUMBER on main passed; the run on main before it: ${before:-none}"
           if [ "$before" = success ]; then echo "again=no" >> "$GITHUB_OUTPUT"; else echo "again=yes" >> "$GITHUB_OUTPUT"; fi
 
-      # Only the latest run of each pull request, only if it failed, and only if it started before the
-      # push that repaired main: a run that started later already merged the repaired main.
-      - name: Start the failed runs of open pull requests again
+      # Only pull requests that are not drafts, only the latest run of each, only if it failed, and only if
+      # it started before the push that repaired main: a run that started later already merged that main.
+      - name: Start the failed jobs of open pull requests again
         if: github.event_name == 'workflow_dispatch' || steps.before.outputs.again == 'yes'
         env:
           REPAIRED: ${{ github.event.workflow_run.created_at || '9999' }}
         run: |
-          pulls=$(gh api "repos/$REPO/pulls?state=open&per_page=100" --jq '.[] | "\(.number) \(.head.sha)"')
+          pulls=$(gh api "repos/$REPO/pulls?state=open&per_page=100" --jq '.[] | select(.draft | not) | "\(.number) \(.head.sha)"')
           started=0
           while read -r number sha; do
             [ -n "$sha" ] || continue
@@ -56,8 +58,8 @@ jobs:
               --jq "[.workflow_runs[]] | max_by(.run_number)
                     | select(.status == \"completed\" and .conclusion == \"failure\" and .run_started_at < \"$REPAIRED\") | .id")
             [ -n "$run" ] || continue
-            if gh api -X POST "repos/$REPO/actions/runs/$run/rerun" --silent; then
-              echo "#$number: run $run started again" | tee -a "$GITHUB_STEP_SUMMARY"
+            if gh api -X POST "repos/$REPO/actions/runs/$run/rerun-failed-jobs" --silent; then
+              echo "#$number: the failed jobs of run $run started again" | tee -a "$GITHUB_STEP_SUMMARY"
               started=$((started + 1))
             else
               echo "::warning::#$number: run $run could not be started again"

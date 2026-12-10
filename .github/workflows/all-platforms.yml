@@ -1,0 +1,36 @@
+# check and the self-test on Linux and Windows, with Python 3.10, the oldest the tools support, and 3.13.
+# spec.yml checks two of these four pairs; this checks all four when a push to main changes the tools
+# under model/ (or this file), and by hand: Actions, all-platforms, Run workflow, on any branch.
+name: all-platforms
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "model/**"
+      - ".github/workflows/all-platforms.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.10", "3.13"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40    # as check in spec.yml
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python model/spec.py check
+      - run: python model/selftest.py
