@@ -15,6 +15,8 @@ decisions:
 ```pycon
 >>> [is_name(Atom(t, 1)) for t in ('x1', '-', '-x', 'entered?', '|>', 'p.px', '.5')]
 [True, True, True, True, True, False, False]
+>>> [is_name(Atom(t, 1)) for t in ('2/60', '-3', ':tick', ':a', ':', 'true', '"a"')]
+[False, False, False, False, False, False, False]
 >>> [is_field_path(Atom(t, 1)) for t in ('p.px', 'r.value.id', '.5', '-.5', 'a.')]
 [True, True, True, True, True]
 >>> [is_field_path(Atom(t, 1)) for t in ('p', '0.5', ':a.b', '"a.b"', '_', '1.2.3')]

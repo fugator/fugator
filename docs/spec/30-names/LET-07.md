@@ -2,16 +2,15 @@
 type: rule
 id: LET-07
 title: "Feldpfad"
-status: proposed
-decisions:
-  - "[[ADR-0030]]"
+status: interpretation
+source: "Auslegung von kern 4.1 Nr. 4 (LET-03), \"als bloßer Name oder Feldpfad, auf einen Namen\", nach dem Beispiel `(prev s.phase (Wet))` in E5 (ADR-0002); als Verfeinerung in ADR-0030 aufgeschrieben, die Johannes nicht genannt hat"
 implementation: "`begins_with_name` und `resolve` in [[20-expressions]], weil schon `scan` dort ihn braucht"
 ---
 # LET-07 Feldpfad
 
 > Ein Feldpfad verweist auf den Namen vor seinem ersten Punkt.
 
-So zeigt `s.phase` in `(prev s.phase (Wet))` aus [[ADR-0002]] auf `s`, und `r.value.id` zeigt auf `r`. `-.5` beginnt mit dem Namen `-` und zeigt auf ihn; eine Zahl ist es nicht ([[READ-06]]). Vor dem ersten Punkt von `.5`, `_.x` und `true.x` steht kein Name ([[READ-07]], [[READ-08]]):
+[[LET-03]] sagt, dass ein Feldpfad auf einen Namen verweist, aber nicht, auf welchen; wörtlich steht der Satz in keinem entschiedenen Text. So zeigt `s.phase` in `(prev s.phase (Wet))` aus [[ADR-0002]] auf `s`, und `r.value.id` zeigt auf `r`. `-.5` beginnt mit dem Namen `-` und zeigt auf ihn; eine Zahl ist es nicht ([[READ-06]]). Vor dem ersten Punkt von `.5`, `_.x` und `true.x` steht kein Name ([[READ-07]], [[READ-08]]):
 
 ```pycon
 >>> [begins_with_name(Atom(t, 1)) for t in ('s.phase', 'r.value.id', 'a.', '-.5', '.5', '_.x', 'true.x', 's')]

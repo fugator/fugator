@@ -17,8 +17,8 @@ Der String reicht vom einen Anführungszeichen bis zum nächsten. Was dazwischen
 ```pycon
 >>> [is_string(Atom(t, 1)) for t in ('"a"', '""', 'a', ':a')]
 [True, True, False, False]
->>> [text_of(t) for t in read('"" "a" "v w" "(" "a;b" x')]
-['""', '"a"', '"v w"', '"("', '"a;b"', 'x']
+>>> [text_of(t) for t in read('"" "a" "ab" "v w" "(" "a;b" x')]
+['""', '"a"', '"ab"', '"v w"', '"("', '"a;b"', 'x']
 ```
 
 Fehlt das zweite Anführungszeichen, ist das der Fehler `E-READ-01`:
