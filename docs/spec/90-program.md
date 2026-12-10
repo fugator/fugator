@@ -18,21 +18,27 @@ Die zwei Eingänge, die das Werkzeug und die Treiber benutzen. Dieses Kapitel en
 
 ## Prüfen
 
-Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an denen der Prüfer nicht weiterkam. Kommt er schon beim Lesen der Namen nicht weiter ([[NR-31]]), urteilt keine Regel, und das Urteil ist nur diese Frage.
+Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an denen der Prüfer nicht weiterkam. Lässt eine offene Frage ein Programm auf zwei Arten lesen ([[NR-31]]), liest der Prüfer es auf beide. Er behält nur die Befunde, die beide Lesarten haben; die Fragen sind die der ersten, und zu ihnen gehört dann die offene.
 
 ```python
 def check(trees):
-    try:
-        facts = gather(trees)
-    except Unspecified as stop:          # the walk cannot say what a name means, so no rule can judge
-        return [], [str(stop)]
+    facts = gather(trees)
+    others = [around for around in (reading(facts) for reading in READINGS) if around is not None]
+    findings, undetermined = judge(facts)
+    for around in others:
+        both = {(f.code, f.line) for f in judge(gather(trees, around))[0]}
+        findings = [f for f in findings if (f.code, f.line) in both]
+    return sorted(findings, key=lambda f: (f.line, f.code)), undetermined
+
+
+def judge(facts):
     findings, undetermined = [], list(facts.undetermined)
     for fn in RULES.values():
         try:
             findings.extend(fn(facts))
         except Unspecified as stop:
             undetermined.append(str(stop))
-    return sorted(findings, key=lambda f: (f.line, f.code)), undetermined
+    return findings, undetermined
 
 
 def check_text(text):
@@ -52,6 +58,13 @@ def check_text(text):
 ([Finding(code='E-READ-01', line=1, text='[ aus Zeile 1 endet mit )')], [])
 >>> check_text('(+ 1\n {:a 2')
 ([Finding(code='E-READ-01', line=2, text='{ wird nicht geschlossen')], [])
+```
+
+Was in beiden Lesarten falsch ist, meldet der Prüfer, auch wo die Frage offen bleibt. Hier bindet das äußere `let` den Namen `a` zweimal ([[LET-02]]); ob das `prev` mehrdeutig ist, fragt [[NR-31]]:
+
+```pycon
+>>> check_text('(let [a 1 a 2]\n  (let [b (+ (prev count 0) 1)\n        count 3]\n    b))')
+([Finding(code='E-NAME-02', line=1, text=...)], ['NR-31: count in Zeile 2 gilt ohne Bindung, und die Bindung desselben Namens ist dort noch nicht sichtbar'])
 ```
 
 ## Laufen lassen
