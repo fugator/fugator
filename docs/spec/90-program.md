@@ -18,27 +18,18 @@ Die zwei Eingänge, die das Werkzeug und die Treiber benutzen. Dieses Kapitel en
 
 ## Prüfen
 
-Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an denen der Prüfer nicht weiterkam. Lässt eine offene Frage ein Programm auf zwei Arten lesen ([[NR-31]]), liest der Prüfer es auf beide. Er behält nur die Befunde, die beide Lesarten gleich haben, mit Code, Zeile und Satz. Die Fragen sind die der ersten Lesart, und zu ihnen gehört dann die offene.
+Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an denen der Prüfer nicht weiterkam.
 
 ```python
 def check(trees):
     facts = gather(trees)
-    others = [around for around in (reading(facts) for reading in READINGS) if around is not None]
-    findings, undetermined = judge(facts)
-    for around in others:
-        more = judge(gather(trees, around))[0]
-        findings = [f for f in findings if f in more]
-    return sorted(findings, key=lambda f: (f.line, f.code)), undetermined
-
-
-def judge(facts):
     findings, undetermined = [], list(facts.undetermined)
     for fn in RULES.values():
         try:
             findings.extend(fn(facts))
         except Unspecified as stop:
             undetermined.append(str(stop))
-    return findings, undetermined
+    return sorted(findings, key=lambda f: (f.line, f.code)), undetermined
 
 
 def check_text(text):
@@ -58,20 +49,6 @@ def check_text(text):
 ([Finding(code='E-READ-01', line=1, text='[ aus Zeile 1 endet mit )')], [])
 >>> check_text('(+ 1\n {:a 2')
 ([Finding(code='E-READ-01', line=2, text='{ wird nicht geschlossen')], [])
-```
-
-Was in beiden Lesarten falsch ist, meldet der Prüfer, auch wo die Frage offen bleibt. Hier bindet das äußere `let` den Namen `a` zweimal ([[LET-02]]); ob das `prev` mehrdeutig ist, fragt [[NR-31]]:
-
-```pycon
->>> check_text('(let [a 1 a 2]\n  (let [b (+ (prev count 0) 1)\n        count 3]\n    b))')
-([Finding(code='E-NAME-02', line=1, text=...)], ['NR-31: count in Zeile 2 gilt ohne Bindung, und die Bindung desselben Namens ist dort noch nicht sichtbar'])
-```
-
-Einen Befund, den nur eine Lesart hat, meldet er nicht, auch wenn die andere in derselben Zeile einen mit demselben Code hat. Hier steht `x` in beiden Lesarten vor seiner Bindung, `not` nur in der ersten:
-
-```pycon
->>> check_text('(let [a (not x) not false x true] a)')
-([Finding(code='E-NAME-01', line=1, text="Name 'x' wird vor seiner Definition benutzt; das geht nur in prev")], ['NR-31: not in Zeile 1 gilt ohne Bindung, und die Bindung desselben Namens ist dort noch nicht sichtbar'])
 ```
 
 ## Laufen lassen
