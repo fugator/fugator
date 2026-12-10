@@ -4,8 +4,6 @@ id: TICK-01
 title: "Oberste Ebene"
 status: decided
 source: "kern 7 Nr. 3 (E13)"
-decisions:
-  - "[[ADR-0023]]"
 ---
 # TICK-01 Oberste Ebene
 
