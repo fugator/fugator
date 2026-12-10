@@ -23,7 +23,7 @@ from dataclasses import field
 class Binding:
     name: str
     line: int
-    place: tuple          # the path of the form that binds the name
+    place: tuple          # the path of the form that binds the name; None if no form of the program does (chapter 30)
     index: int            # position among the names of that form
 
 
@@ -56,6 +56,8 @@ def leave_open(facts, question, what):
 
 ```python
 LOOKUPS = []              # functions(name, scope, in_prev) -> (binding, how) or None
+READINGS = []             # functions(facts) -> what binds names around the program in another reading
+                          # that an open question leaves, or None (chapters 30 and 90)
 
 
 def scan(node, scope, owner, facts):
@@ -84,15 +86,36 @@ def resolve(atom, scope, owner, in_prev):
     for lookup in LOOKUPS:
         found = lookup(name, scope, in_prev)
         if found is not None:
-            return Use(name, atom.line, found[0], found[1], in_prev, owner)
+            binding = found[0] if found[0].place is not None else None    # what no form of the program binds
+            return Use(name, atom.line, binding, found[1], in_prev, owner)
     return Use(name, atom.line, None, 'ready', in_prev, owner)
 
 
-def gather(trees):
+def gather(trees, around=()):
     facts = Facts()
     for tree in trees:
-        scan(tree, (), None, facts)
+        scan(tree, around, None, facts)
     return facts
+```
+
+Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operatoren und Werte, die kern 1.3 aufzählt, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Als Namen der Bibliothek kennt das Modell nur die, die kern 4.4 Nr. 6 aufzählt, und die sechs Operatoren unten; rechnen kann es von ihnen nur mit den Operatoren. Was ein solcher Name meint, wo ein `let` denselben Namen erst später bindet, fragt [[NR-31]].
+
+```python
+BUILT_IN = {                # kern 1.3 and its Nachtrag, and kern 2 Nr. 4, by name; the program names the Controls and declares Stored (kern 4.2 Nr. 3)
+    'fold', 'iterate', 'iterate-until', 'iterate-all', 'filter', 'merge', 'append', 'range', 'bounded',
+    'neighbours', 'pool', 'with',
+    'sum', 'mean', 'count', 'any', 'all', 'min-of', 'max-of',
+    'generate', 'texel', 'sample', 'select', 'readback', 'draw', 'mips',
+    'entered?', 'stored', 'delay', 'history',
+    'now', 'tick-dt', 'tick-rate',
+    'event-id', 'new-id', 'id-of', 'random', 'hash',
+    'send', 'output', 'Save',
+    'rel',
+    'Ok', 'Err', 'Some', 'None',
+}
+LIBRARY = {                 # the names of the library that kern 4.4 Nr. 6 lists; the operators below belong to it too
+    'first?', 'age', 'rising', 'falling', 'changed?', 'became?', 'time-true', 'added', 'removed',
+}
 ```
 
 ![[FORM-01]]
@@ -217,6 +240,8 @@ Ein Kopf, den ein `let` bindet, ist bekannt, auch wenn er erst später gebunden 
       b 2]
   a)
 ```
+
+Dass ein Name der Bibliothek ohne Bindung gilt, sieht das Modell nur an den sechs Operatoren und an den Namen aus kern 4.4 Nr. 6. Einen anderen Namen der Bibliothek liest es, als bände ihn nur das Programm, und gibt ihm das Urteil, das die dritte Antwort auf [[NR-31]] gäbe: `(let [a (smooth 1) smooth (fn [x] x)] a)` bekommt E-NAME-01, auch wenn `smooth` ein Name der Bibliothek ist.
 
 Ob ein unbekannter Kopf sein Argument braucht, weiß das Modell nicht. Ein Kreis durch ihn ist deshalb nicht bestimmt:
 
