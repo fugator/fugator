@@ -83,6 +83,12 @@ def binds_form(node, names, facts):
 
 ## Kreise
 
+Über einen Kreis, der durch den Aufruf eines `defop` läuft, urteilt [[DEFOP-05]] statt [[CYCLE-01]]. Dafür trägt das spätere Kapitel eine Funktion in `ELSEWHERE` ein; sie sagt, ob eine andere Regel über diesen Kreis urteilt.
+
+```python
+ELSEWHERE = []    # functions(group, facts) -> True where a later rule judges this circle (chapter 52)
+```
+
 ![[CYCLE-01]]
 
 ![[CYCLE-02]]

@@ -58,7 +58,7 @@ def eval_entered(node, env, run):
         value = evaluate(node.items[0], env, run)
         if not callable(value):
             not_modelled('signatures', f'entered? in Zeile {node.line} ist keine Funktion')
-        return value([evaluate(a, env, run) for a in node.items[1:]], run)
+        return value([evaluate(a, env, run) for a in node.items[1:]], run, node)
     top_level_runs(run)
     return run.cells.get((context_of(node, run), ENTRY)) is not True
 ```
