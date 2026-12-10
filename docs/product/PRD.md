@@ -25,14 +25,14 @@ Geschrieben sind sieben, je eine Seite:
 | Seite | Szenario | Thema aus der Liste oben |
 | --- | --- | --- |
 | [[SZ-01]] | Cues und Takt: eine Show-Minute mit Cues, Takt und einer Taste, die erst auf der nächsten Eins wirkt | |
-| [[SZ-02]] | Klang treibt Bild: der Ton in seiner eigenen Insel, das Bild folgt der Hüllkurve | |
+| [[SZ-02]] | Klang treibt Bild: der Ton in seiner eigenen Island, das Bild folgt der Hüllkurve | |
 | [[SZ-03]] | Partikel: Teilchen und Halos, die mit den Besuchern entstehen und vergehen | |
 | [[SZ-04]] | Rückkopplung: ein Bild, das sein voriges Bild weiterträgt | |
 | [[SZ-05]] | Ausfall, Springen und Neustart | Ausfall, Springen, Neustart |
 | [[SZ-06]] | Live ändern: fünf Änderungen vor Publikum, jede ein Swap | Live ändern wie `20a`/`20b` |
 | [[SZ-07]] | Ein Abend: Pult, drei Akte, Pause, Notfall und Saallicht | ein Abend (Automat aus Korpus 16) |
 
-Jede Seite hat Lage, Ablauf, Programm und Kern. Lage und Ablauf sagen, was die Show erwartet. Programm und Kern sind Fuga; ihre Blöcke tragen keine Angaben und werden nicht geprüft. Die Werte daneben gab `python model/spec.py run`; bis ein Treiber die Szenarien durchspielt, rechnet sie niemand nach. Die Programme sind neu geschrieben, nur SZ-07 übernimmt den Automaten aus Korpus 16. Noch ohne Seite sind die Programme `20a`/`20b` selbst und die Änderungsaufgaben A1 bis A6 (`brainstorming/korpus/aenderungen`).
+Jede Seite hat Lage, Ablauf und Programm, dazu was `python model/spec.py run` zum ganzen Programm sagt und was es an kleinen Programmen rechnet. Lage und Ablauf sagen, was die Show erwartet. Die Blöcke mit Fuga tragen keine Angaben und werden nicht geprüft; die Werte daneben gab `run`, und bis ein Treiber die Szenarien durchspielt, rechnet sie niemand nach. Die Programme sind neu geschrieben, nur SZ-07 übernimmt den Automaten aus Korpus 16. Noch ohne Seite sind die Programme `20a`/`20b` selbst und die Änderungsaufgaben A1 bis A6 (`brainstorming/korpus/aenderungen`).
 
 ## Woran es gemessen wird
 
