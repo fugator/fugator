@@ -10,7 +10,7 @@ implementation: "für einen `fn` in [[FN-02]], mit E-REIN-01 ([[ADR-0032]]); Tex
 
 > In einem eigenen Zweig eines Delegates oder Texel-Operators ist `(entered?)` nicht erlaubt.
 
-Ein Delegate definiert keinen Zustand (kern 3 Nr. 4), und ein Texel-Operator muss beim Lifting rein sein (kern 9.1). Ein eigener Zweig mit `(entered?)` zählt zu dem, worin eine Zelle entsteht (kern 3 Nr. 1), und kern 9.1 verlangt für ihn in beiden Fällen "rein". Steht `(entered?)` dagegen außerhalb jedes eigenen Zweigs, liest es den Kontext, an dem der Delegate steht ([[ENTER-02]]), und ist erlaubt. Ob ein eigener Zweig mit `(entered?)` auch im Startwert eines `prev` verboten ist, fragt [[NR-19]].
+Ein Delegate definiert keinen Zustand (kern 3 Nr. 4), und ein Texel-Operator muss beim Lifting rein sein (kern 9.1). Ein eigener Zweig mit `(entered?)` zählt zu dem, worin eine Zelle entsteht (kern 3 Nr. 1), und kern 9.1 verlangt für ihn in beiden Fällen "rein". Steht `(entered?)` dagegen außerhalb jedes eigenen Zweigs, liest es den Kontext, an dem der Delegate steht ([[ENTER-02]]), und ist erlaubt. Im Startwert eines `prev` ist ein eigener Zweig mit `(entered?)` ebenso nicht erlaubt ([[ENTER-09]]).
 
 Für einen `fn` meldet der Prüfer den Befund mit E-REIN-01, wie jeden anderen eigenen Zustand ([[FN-02]], [[ADR-0032]]). Das erste Programm verstößt gegen den Satz. Das zweite liest nur den Kontext, an dem der Delegate steht, und ist erlaubt; das Modell hält trotzdem an, denn den Hinweis zu einer Funktion, die in einem anderen Kontext aufgerufen wird, als sie steht, gibt das Modell nicht (Kasten `context` in [[50-fn]]):
 
