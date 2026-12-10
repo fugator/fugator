@@ -26,7 +26,13 @@ Im Körper eines `let`, auch wenn er dort einen Namen einfangen sollte:
   (defop mal-a [(x Int)] -> Int (* x a)))
 ```
 
-Einen Namen definiert ein solcher `defop` nicht. Ein Aufruf von `mal-a` daneben riefe einen Operator, den das Modell nicht kennt (Kasten `library` in [[20-expressions]]).
+Einen Namen definiert ein solcher `defop` nicht. Ein Aufruf von `mal-a` daneben, wie im Beispiel von [[ADR-0024]], ruft einen Operator, den das Modell nicht kennt (Kasten `library` in [[20-expressions]]). Der Prüfer meldet denselben Fehler und hält dort zusätzlich an:
+
+```pycon
+>>> facts = gather(read('(let [a 2]\n  (defop mal-a [(x Int)] -> Int (* x a))\n  (mal-a 21))'))
+>>> list(defop_elsewhere(facts)), [u.split(':')[0] for u in facts.undetermined]
+([Finding(code='E-FORM-04', line=2, text='ein defop steht nur auf oberster Ebene')], ['library'])
+```
 
 Als Argument, als Ausdruck eines Namens und im Körper eines anderen `defop`:
 

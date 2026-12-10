@@ -86,7 +86,25 @@ Die Auslassungspunkte lassen mehrere Parameter zu und auch keinen, wie bei `male
 (minus 5 3)
 ```
 
-Das Ergebnis hat keinen Namen: Nach dem Pfeil steht nur sein Typ, und der Wert des Körpers ist das Ergebnis. Mehrere Ergebnisse sind ein Record; Records kennt das Modell noch nicht (Kasten `values` in [[20-expressions]]). Typen prüft es nur, soweit es sie kennt ([[DEFOP-02]]). Benannte Parameter, Vorgaben und Angaben wie `:pure` liest der Prüfer noch nicht und hält dort an (Kästen `parameters` und `options` in [[52-defop]]).
+Das Ergebnis hat keinen Namen: Nach dem Pfeil steht nur sein Typ, und der Wert des Körpers ist das Ergebnis. Mehrere Ergebnisse sind ein Record; Records kennt das Modell noch nicht (Kasten `values` in [[20-expressions]]). Typen prüft es nur, soweit es sie kennt ([[DEFOP-02]]). Ein Ergebnis mit Namen sähe aus wie ein Typ mit Argument, und mehrere Ergebnisse in einem Vektor wie ein Typ, den das Modell nicht kennt. Ob dort ein Fehler steht, hängt an den Typen; das Modell hält an (Kasten `signatures` in [[20-expressions]]):
+
+```fuga clean open=signatures
+(defop f [(x Int)] -> (r Int) x)
+(f 1)
+```
+
+```fuga clean open=signatures
+(defop f [(x Int)] -> [Int Int] x)
+(f 1)
+```
+
+Mit dem Typ allein ist dasselbe Programm bestimmt:
+
+```fuga clean value=1
+(defop f [(x Int)] -> Int x)
+(f 1)
+```
+ Benannte Parameter, Vorgaben und Angaben wie `:pure` liest der Prüfer noch nicht und hält dort an (Kästen `parameters` und `options` in [[52-defop]]).
 
 ## Modell
 

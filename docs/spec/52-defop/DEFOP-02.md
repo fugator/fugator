@@ -25,9 +25,9 @@ Ein Aufruf ist ein Ausdruck wie jeder andere und darf überall stehen, wo einer 
   (quadrat y))
 ```
 
-Ein Operator ruft auch andere Operatoren auf; kern 3 Nr. 1 spricht im nächsten Satz davon ("oder wenn er einen Operator mit Zustand aufruft"). Steht der aufgerufene davor, gilt sein Name im Körper des späteren. Ob er auch gilt, wo er erst später definiert wird, fragt [[NR-34]].
+Der nächste Satz von kern 3 Nr. 1 setzt voraus, dass ein Operator einen anderen aufruft ("oder wenn er einen Operator mit Zustand aufruft"); ob das auch einer sein kann, den ein `defop` definiert, sagt er nicht. Wo der Name eines `defop` gilt, "vor seiner Definition und in anderen Definitionen", nennt [[ADR-0023]] offen ([[NR-34]]). Das Modell hält deshalb an, wo der Körper eines `defop` den Namen eines anderen benutzt, auch wenn der andere davor steht:
 
-```fuga clean value=2
+```fuga clean open=NR-34
 (defop eins [] -> Int 1)
 (defop zwei [] -> Int (+ (eins) (eins)))
 (zwei)
@@ -158,7 +158,7 @@ def define_operators(trees, env):
 DEFINED.append(define_operators)
 ```
 
-Wo der Prüfer am Namen eines `defop` anhält: wo der Name noch eine andere Bedeutung hat ([[NR-36]]), wo er vor seiner Definition steht ([[NR-34]]), wo der Körper ihn selbst benutzt (`recursion`), wo er nicht am Kopf eines Aufrufs steht (`function-values`), wo ein Aufruf zu viele oder zu wenige Argumente hat und wo niemand ihn aufruft (`signatures`).
+Wo der Prüfer am Namen eines `defop` anhält: wo der Name noch eine andere Bedeutung hat, auch wo er großgeschrieben ist oder mit `def` beginnt ([[NR-36]]), wo er vor seiner Definition oder im Körper eines anderen `defop` steht ([[NR-34]]), wo der Körper ihn selbst benutzt (`recursion`), wo er nicht am Kopf eines Aufrufs steht (`function-values`), wo ein Aufruf zu viele oder zu wenige Argumente hat und wo niemand ihn aufruft (`signatures`).
 
 ```python
 @rule('DEFOP-02')
@@ -167,7 +167,8 @@ def operator_names(facts):
     held = BUILT_IN | LIBRARY | set(OPERATORS) | set(FORMS) | set(SCANNERS) | set(DEFINITIONS)
     defops = facts.notes.get('defops', [])
     for node, b in defops:
-        if b.name in held or any(o.name == b.name for o in facts.bindings if o is not b):
+        if (b.name in held or b.name[:1].isupper() or b.name.startswith('def')     # kern 1.4
+                or any(o.name == b.name for o in facts.bindings if o is not b)):
             open_question('NR-36', f'{b.name} aus Zeile {b.line} hat noch eine andere Bedeutung')
     heads = {id(use) for use in facts.notes.get('called', [])}
     for use in facts.uses:
@@ -178,6 +179,8 @@ def operator_names(facts):
                 not_modelled('recursion', f'der Körper von {b.name} aus Zeile {b.line} benutzt {b.name}')
             if use.path[0] < b.place[0]:
                 open_question('NR-34', f'{b.name} in Zeile {use.line} steht vor seiner Definition in Zeile {b.line}')
+            if is_call(facts.top[use.path[0]]) and facts.top[use.path[0]].items[0].text == 'defop':
+                open_question('NR-34', f'{b.name} in Zeile {use.line} steht im Körper eines anderen defop')
             if id(use) not in heads:
                 not_modelled('function-values', f'{b.name} in Zeile {use.line} steht nicht am Kopf eines Aufrufs')
     for call, defop in operator_calls(facts):
