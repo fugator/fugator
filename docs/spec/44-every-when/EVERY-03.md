@@ -10,7 +10,7 @@ diagnostic: E-REIN-05
 
 > Der Lauf-Zustand gehört zum umgebenden Kontext;
 
-So beginnt der Satz in E14. Sein zweiter Teil, "`reset-when` außen lässt den Körper im nächsten Tick laufen", spricht über das Zusammenspiel mit `reset-when`; er steht als Frage in [[NR-18]].
+So beginnt der Satz in E14. Sein zweiter Teil, "`reset-when` außen lässt den Körper im nächsten Tick laufen", spricht über das Zusammenspiel mit `reset-when`. Er war die Frage [[NR-18]]; an seine Stelle tritt [[EVERY-06]] ([[ADR-0029]]), nach dem der Körper schon im Tick des Resets läuft.
 
 Der Lauf-Zustand ist, was die Form von einem Tick in den nächsten mitnimmt: ob der Körper schon lief, welchen Wert er zuletzt ergab und, sobald das Modell Zeit kennt, wie viel Zeit seitdem verging (Kasten `tick-dt`). Er ist Zustand wie eine Zelle: E16 Regel 1 nennt den gehaltenen Wert von `every-when` eine Zelle, und kern 3 Nr. 1 zählt `every-when` zu dem, worin eine Zelle entsteht. Der Satz sagt, wem dieser Zustand gehört: dem Kontext, in dem die Form steht. Mit ihm lebt er, und mit ihm friert er ein ([[PREV-03]]). Was das für einen Zweig heißt, der zurückkehrt, sagt [[EVERY-05]].
 

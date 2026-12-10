@@ -14,7 +14,7 @@ needs:
 
 `reset-when` lässt Zustand neu beginnen. Was ein `prev` danach liest, sagt [[PREV-01]]: beim ersten Mal und nach einem Reset den Startwert. Dieses Kapitel sagt, wann ein Reset geschieht und welchen Zustand er trifft.
 
-Die Umschreibungen `:on-enter :reset` und `:inactive :reset` aus kern 1.2 stehen für `(reset-when (entered?) k)`. Sie bleiben beim Kasten `rewrites` in [[40-state]]; `(entered?)` kommt mit seinem eigenen Kapitel.
+Die Umschreibungen `:on-enter :reset` und `:inactive :reset` aus kern 1.2 stehen für `(reset-when (entered?) k)`. Sie bleiben beim Kasten `rewrites` in [[40-state]]; die ausgeschriebene Form rechnet das Modell ([[46-entered]]).
 
 ## Die Form
 
@@ -53,10 +53,12 @@ Was kern 4.3 außerdem nennt, erreicht das Modell noch nicht, weil ihm die Forme
 
 ### Ein `every-when` im Körper
 
-Ein `every-when` im Körper hat Lauf-Zustand ([[EVERY-03]]). Ob sein Körper nach einem Reset im selben Tick läuft oder erst im nächsten, ist die Frage [[NR-18]]. Das Modell hält dort an, auch wo beide Antworten dasselbe ergeben, wie hier, weil `c` in jedem Tick wahr ist:
+Ein `every-when` im Körper hat Lauf-Zustand ([[EVERY-03]]). Im Tick des Resets ist seine Aktivierung die erste, und sein Körper läuft ([[EVERY-06]]). Hier löst der Reset im zweiten Tick aus, und der Körper läuft dort, obwohl `c` nie wahr ist:
 
-```fuga clean open=NR-18
-(reset-when true (every-when true 1))
+```fuga clean value=1,2,2
+(let [t (+ (prev t 0) 1)]
+  (reset-when (= t 2)
+    (every-when false t)))
 ```
 
 ## Der Körper läuft immer
@@ -64,6 +66,8 @@ Ein `every-when` im Körper hat Lauf-Zustand ([[EVERY-03]]). Ob sein Körper nac
 ![[RESET-03]]
 
 ## Was zum Körper gehört
+
+![[RESET-04]]
 
 ![[NR-17]]
 
