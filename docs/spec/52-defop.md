@@ -70,7 +70,7 @@ def form_and_defop(node, scope):
 CLAIMS.append(form_and_defop)
 ```
 
-Der Prüfer liest den Körper eines `defop` auf oberster Ebene mit den Parametern als innerster Ebene, alle von Anfang an mit Wert. Um den Körper liegt nur die oberste Ebene, nicht der Ort eines Aufrufs. Heißt ein Parameter wie eine Form, hält er an wie bei einem `let` oder `fn` ([[NR-38]]) und liest den Körper nicht:
+Der Prüfer liest den Körper eines `defop` auf oberster Ebene mit den Parametern als innerster Ebene, alle von Anfang an mit Wert. Um den Körper liegt nur die oberste Ebene, nicht der Ort eines Aufrufs. Steht `_` an der Stelle des Namens oder eines Parameters, hält er an wie bei einem `let` oder `fn` ([[NR-30]]) und liest den Körper nicht. Heißt ein Parameter wie eine Form, hält er ebenso an ([[NR-38]]):
 
 ```fuga clean open=NR-38
 (defop f [(if Int)] -> Int if)
@@ -104,6 +104,9 @@ def scan_defop(node, scope, owner, facts):
         return
     if any(is_keyword(e) for e in body):
         leave_open(facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben')
+        return
+    if is_blank(name) or any(is_blank(p.items[0]) for p in params):
+        leave_open(facts, 'NR-30', f'_ an der Stelle eines Namens im defop in Zeile {node.line}')
         return
     if binds_form(node, [p.items[0] for p in params], facts):
         return                                           # NR-38
