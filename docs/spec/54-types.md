@@ -1,0 +1,50 @@
+---
+type: chapter
+title: "Typen"
+status: draft
+date: 2026-12-10
+needs:
+  - "[[00-foundations]]"
+  - "[[20-expressions]]"
+---
+# Typen
+
+Woher ein Ausdruck seinen Typ bekommt, wo ein Typ erwartet wird und was an der Stelle eines Typs stehen darf. Die Sätze stehen in [[ADR-0036]]; welchen Typ eine Zahl hat, sagt [[ADR-0017]] ([[NUM-05]] bis [[NUM-09]]).
+
+Das Kapitel ist noch eine Karte. Das Modell prüft keine Typen (Kasten `signatures` in [[20-expressions]]) und kennt weder `defop` noch eigene Typen; die Regeln hier haben deshalb noch keinen Code. Ihre Beispiele halten fest, wo das Modell heute anhält, und ihr Text sagt, was der Satz verlangt. Wo das Modell schon rechnet, stehen die Werte da.
+
+## Woher ein Typ kommt
+
+![[TYPE-01]]
+
+![[TYPE-02]]
+
+![[TYPE-03]]
+
+![[TYPE-04]]
+
+![[NR-39]]
+
+## Wo ein Typ erwartet wird
+
+![[TYPE-05]]
+
+## Löcher
+
+![[TYPE-06]]
+
+![[TYPE-07]]
+
+## An der Stelle eines Typs
+
+![[TYPE-08]]
+
+![[TYPE-09]]
+
+![[TYPE-10]]
+
+![[TYPE-11]]
+
+## Die Signatur eines `defop`
+
+![[TYPE-12]]
