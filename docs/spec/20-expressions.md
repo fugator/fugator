@@ -435,7 +435,7 @@ Eine Klammer ohne Namen am Kopf liest er ebenso wenig:
 
 ## Der Tick
 
-Ein Tick ist eine Funktion: Aus dem Programm und dem, was die Zellen halten, werden ein Wert und das, was die Zellen danach halten. Beobachtet wird in diesem Ausschnitt der Wert des letzten Ausdrucks; sobald das Modell Wirkungen kennt, wird stattdessen beobachtet, was der Tick sendet und ausgibt.
+Ein Tick ist eine Funktion: Aus dem Programm und dem, was die Zellen halten, werden ein Wert und das, was die Zellen danach halten. Beobachtet wird in diesem Ausschnitt der Wert des letzten Ausdrucks. Sobald das Modell Wirkungen kennt, bleibt er als Blick beobachtet, und die Folge der Wirkungen je Tick kommt dazu (P1 in [[ADR-0041]]; [[62-effects]]).
 
 In welcher Reihenfolge ein Tick rechnet, ist in diesem Ausschnitt nicht zu beobachten, weil Zellen erst am Ende wechseln (TICK-02) und nichts hier eine Wirkung hat. Das Modell geht in Textreihenfolge.
 
@@ -485,6 +485,10 @@ def written(path):
 ![[NR-33]]
 
 ![[TICK-02]]
+
+![[TICK-05]]
+
+![[TICK-06]]
 
 ## Auswerten
 
