@@ -23,7 +23,7 @@ from dataclasses import field
 class Binding:
     name: str
     line: int
-    place: tuple          # the path of the form that binds the name
+    place: tuple          # the path of the form that binds the name; None if no form of the program does (chapter 30)
     index: int            # position among the names of that form
 
 
@@ -56,6 +56,8 @@ def leave_open(facts, question, what):
 
 ```python
 LOOKUPS = []              # functions(name, scope, in_prev) -> (binding, how) or None
+READINGS = []             # functions(facts) -> what binds names around the program in another reading
+                          # that an open question leaves, or None (chapters 30 and 90)
 
 
 def scan(node, scope, owner, facts):
@@ -71,6 +73,7 @@ def scan(node, scope, owner, facts):
             leave_open(facts, 'library', f'Operator {text} in Zeile {node.line}')
             return                                       # what stands under a head the model does not know is not read
         facts.uses.append(head)
+        facts.note('called', head)
         for item in node.items[1:]:
             scan(item, scope, owner, facts)
     elif isinstance(node, Seq):
@@ -83,15 +86,36 @@ def resolve(atom, scope, owner, in_prev):
     for lookup in LOOKUPS:
         found = lookup(name, scope, in_prev)
         if found is not None:
-            return Use(name, atom.line, found[0], found[1], in_prev, owner)
+            binding = found[0] if found[0].place is not None else None    # what no form of the program binds
+            return Use(name, atom.line, binding, found[1], in_prev, owner)
     return Use(name, atom.line, None, 'ready', in_prev, owner)
 
 
-def gather(trees):
+def gather(trees, around=()):
     facts = Facts()
     for tree in trees:
-        scan(tree, (), None, facts)
+        scan(tree, around, None, facts)
     return facts
+```
+
+Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operatoren und Werte, die kern 1.3 aufzählt, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Als Namen der Bibliothek kennt das Modell nur die, die kern 4.4 Nr. 6 aufzählt, und die sechs Operatoren unten; rechnen kann es von ihnen nur mit den Operatoren. Was ein solcher Name meint, wo ein `let` denselben Namen erst später bindet, fragt [[NR-31]].
+
+```python
+BUILT_IN = {                # kern 1.3 and its Nachtrag, and kern 2 Nr. 4, by name; the program names the Controls and declares Stored (kern 4.2 Nr. 3)
+    'fold', 'iterate', 'iterate-until', 'iterate-all', 'filter', 'merge', 'append', 'range', 'bounded',
+    'neighbours', 'pool', 'with',
+    'sum', 'mean', 'count', 'any', 'all', 'min-of', 'max-of',
+    'generate', 'texel', 'sample', 'select', 'readback', 'draw', 'mips',
+    'entered?', 'stored', 'delay', 'history',
+    'now', 'tick-dt', 'tick-rate',
+    'event-id', 'new-id', 'id-of', 'random', 'hash',
+    'send', 'output', 'Save',
+    'rel',
+    'Ok', 'Err', 'Some', 'None',
+}
+LIBRARY = {                 # the names of the library that kern 4.4 Nr. 6 lists; the operators below belong to it too
+    'first?', 'age', 'rising', 'falling', 'changed?', 'became?', 'time-true', 'added', 'removed',
+}
 ```
 
 ![[FORM-01]]
@@ -209,6 +233,8 @@ Ein Kopf, den ein `let` bindet, ist bekannt, auch wenn er erst später gebunden 
   a)
 ```
 
+Dass ein Name der Bibliothek ohne Bindung gilt, sieht das Modell nur an den sechs Operatoren und an den Namen aus kern 4.4 Nr. 6. Einen anderen Namen der Bibliothek liest es, als bände ihn nur das Programm, und gibt ihm das Urteil, das die dritte Antwort auf [[NR-31]] gäbe: `(let [a (smooth 1) smooth (fn [x] x)] a)` bekommt E-NAME-01, auch wenn `smooth` ein Name der Bibliothek ist.
+
 Ob ein unbekannter Kopf sein Argument braucht, weiß das Modell nicht. Ein Kreis durch ihn ist deshalb nicht bestimmt:
 
 ```fuga clean open=library
@@ -224,6 +250,13 @@ Ein Feldpfad am Kopf ist kein Name, den ein `let` bindet, auch wenn sein erster 
   a)
 ```
 
+Ebenso, wenn den ersten Teil ein Parameter eines `fn` bindet ([[ADR-0010]], Satz 2):
+
+```fuga clean open=library
+(let [f (fn [p] (p.x 1))]
+  (f 2))
+```
+
 > [!missing] signatures
 > Das Modell prüft weder Typen noch die Zahl der Argumente. Wo ein Wert die falsche Art hat oder ein Argument fehlt, ist das Programm nicht bestimmt statt falsch. Bekannter Mangel: Liegt der Fehler in einem Zweig, der nicht läuft, bemerkt das Modell ihn nicht (siehe IF-01).
 
@@ -233,6 +266,13 @@ Ein Feldpfad am Kopf ist kein Name, den ein `let` bindet, auch wenn sein erster 
 
 ```fuga clean open=signatures
 (not 3)
+```
+
+Die falsche Art hat auch der Wert eines Namens am Kopf eines Aufrufs, der keine Funktion ist:
+
+```fuga clean open=signatures
+(let [+ 1]
+  (+ 2 3))
 ```
 
 > [!missing] values
@@ -268,7 +308,7 @@ Ein Tick ist eine Funktion: Aus dem Programm und dem, was die Zellen halten, wer
 
 In welcher Reihenfolge ein Tick rechnet, ist in diesem Ausschnitt nicht zu beobachten, weil Zellen erst am Ende wechseln (TICK-02) und nichts hier eine Wirkung hat. Das Modell geht in Textreihenfolge.
 
-Zustand kann in einem Teil des Programms neu beginnen; welche Form das tut und wann, sagt ihr Kapitel (`reset-when`). Eine Zelle liegt in einem Teil, wenn ihr Ort darin liegt. Nach einem solchen Tick hält sie nur, was der Tick in sie geschrieben hat.
+Zustand kann in einem Teil des Programms neu beginnen; welche Form das tut und wann, sagt ihr Kapitel (`reset-when`). Eine Zelle liegt in einem Teil, wenn ihr Ort darin liegt. Nach einem solchen Tick hält sie nur, was der Tick in sie geschrieben hat. Welche Arten von Argumenten ein `fn` in diesem Tick bekommen hat, merkt sich der Tick für [[FN-06]]; das ist kein Zustand und keine Zelle.
 
 ```python
 @dataclass
@@ -276,6 +316,7 @@ class Run:
     cells: dict           # what the cells hold from earlier ticks; never changed during a tick
     fresh: dict           # what they hold once this tick has ended
     anew: list = field(default_factory=list)      # the paths of the parts whose state begins anew in this tick
+    shapes: dict = field(default_factory=dict)    # path of a fn -> the kinds of the arguments it got in this tick
 
 
 def lies_in(place, part):
@@ -312,25 +353,16 @@ def evaluate(node, env, run):
         if head in FORMS:
             return FORMS[head](node, env, run)
         if head in env.places:
-            not_modelled('functions', f'Aufruf des gebundenen Namens {head}')
+            value = evaluate(node.items[0], env, run)
+            if not callable(value):
+                not_modelled('signatures', f'{head} in Zeile {node.line} ist keine Funktion')
+            return value([evaluate(a, env, run) for a in node.items[1:]], run)
         if head in OPERATORS:
             return apply_operator(head, [evaluate(a, env, run) for a in node.items[1:]])
     not_modelled('values', f'Zeile {node.line}')
 ```
 
-> [!missing] functions
-> `fn` und der Aufruf eines Funktionswerts fehlen. Der Kopf eines Aufrufs ist ein Name wie jeder andere: Bindet ein `let` ihn, ist der Aufruf nicht bestimmt, auch wenn ein Operator so heißt.
-
-```fuga clean open=functions
-(let [+ 1]
-  (+ 2 3))
-```
-
-```fuga finding=E-NAME-01@1
-(let [a (b 1)
-      b 2]
-  a)
-```
+Der Kopf eines Aufrufs ist ein Name wie jeder andere: Bindet ein `let` oder ein Parameter ihn, wird sein Wert aufgerufen, auch wenn ein Operator so heißt. Was das Aufrufen heißt, sagt das Kapitel der Form, die den Wert liefert ([[50-fn]]); ist der Wert keine Funktion, ist das Programm nicht bestimmt (Kasten `signatures`).
 
 ## Kleine Programme
 
