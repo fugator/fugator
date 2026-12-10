@@ -5,7 +5,6 @@ title: "Kontext"
 status: decided
 decisions:
   - "[[ADR-0002]]"
-  - "[[ADR-0017]]"
 source: "kern 4.1 Nr. 2 (E5); die übrigen Fälle des Satzes (Parameter, `for-each`, Muster) kommen mit ihren Formen"
 ---
 # PREV-02 Kontext
