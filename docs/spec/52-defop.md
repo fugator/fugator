@@ -27,7 +27,7 @@ needs:
 
 ## Was der Prüfer an einem `defop` aufschreibt
 
-Jeder `defop` auf oberster Ebene definiert einen Namen. Der Prüfer legt diese Namen um jede Form der obersten Ebene, auch um die Definitionen selbst; kein `let` bindet sie, deshalb übergeht `lookup_let` sie. Ein Name, den ein `defop` definiert, meint für den Prüfer überall diesen `defop`. Bindet ein `let` oder ein Parameter denselben Namen, fragt [[NR-36]], was gilt, und das Modell hält an; so entsteht kein Befund aus einer Lesart, die erst die Antwort wählt.
+Jeder `defop` auf oberster Ebene definiert einen Namen. Der Prüfer legt diese Namen um jede Form der obersten Ebene, auch um die Definitionen selbst; kein `let` bindet sie, deshalb übergeht `lookup_let` sie. Ein Name, den ein `defop` definiert, meint für den Prüfer überall diesen `defop`. Bindet ein `let` oder ein Parameter denselben Namen, fragt [[NR-36]], was gilt, und das Modell hält an; so entsteht kein Befund aus einer Lesart, die erst die Antwort wählt. Heißt der `defop` wie eine Form, liest der Prüfer einen Aufruf mit diesem Kopf gar nicht, weder als Form noch als Aufruf des `defop`; das Modell hält schon am Namen des `defop` an ([[NR-36]]).
 
 ```python
 @dataclass
@@ -58,9 +58,32 @@ def lookup_defop(name, scope, in_prev):
 
 
 LOOKUPS.insert(0, lookup_defop)    # before lookup_let: a let or a parameter of the same name makes the model stop (NR-36)
+
+
+def form_and_defop(node, scope):
+    """Is the head of the call a form and the name of a defop on the top level? Then the call is not read."""
+    head = node.items[0].text
+    defined = {b.name for frame in scope if isinstance(frame, TopLevel) for b in frame.defined}
+    return (head in FORM_NAMES or head in SCANNERS) and head in defined
+
+
+CLAIMS.append(form_and_defop)
 ```
 
-Der Prüfer liest den Körper eines `defop` auf oberster Ebene mit den Parametern als innerster Ebene, alle von Anfang an mit Wert. Um den Körper liegt nur die oberste Ebene, nicht der Ort eines Aufrufs. Was in einem `defop` steht, der nicht auf oberster Ebene steht, liest er nicht ([[DEFOP-06]]).
+Der Prüfer liest den Körper eines `defop` auf oberster Ebene mit den Parametern als innerster Ebene, alle von Anfang an mit Wert. Um den Körper liegt nur die oberste Ebene, nicht der Ort eines Aufrufs. Heißt ein Parameter wie eine Form, hält er an wie bei einem `let` oder `fn` ([[NR-38]]) und liest den Körper nicht:
+
+```fuga clean open=NR-38
+(defop f [(if Int)] -> Int if)
+(f 1)
+```
+
+Mit einem anderen Namen ist das Programm bestimmt:
+
+```fuga clean value=1
+(defop f [(wenn Int)] -> Int wenn)
+(f 1)
+```
+ Was in einem `defop` steht, der nicht auf oberster Ebene steht, liest er nicht ([[DEFOP-06]]).
 
 ```python
 @scanner('defop')
@@ -82,6 +105,8 @@ def scan_defop(node, scope, owner, facts):
     if any(is_keyword(e) for e in body):
         leave_open(facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben')
         return
+    if binds_form(node, [p.items[0] for p in params], facts):
+        return                                           # NR-38
     frame = Frame([Binding(p.items[0].text, p.line, node.path, i) for i, p in enumerate(params)], len(params))
     facts.bindings.extend(frame.bindings)
     if len({b.name for b in frame.bindings}) < len(frame.bindings):
