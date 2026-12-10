@@ -5,7 +5,7 @@ title: "Wohin ein Operator sendet"
 status: proposed
 decisions:
   - "[[ADR-0041]]"
-implementation: "noch keine: Das Modell kennt weder Wirkungen noch `defop`, Deklarationen und Islands im Programmtext (Kasten `library` in [[20-expressions]])"
+implementation: "noch keine: Das Modell kennt keine Wirkung (Kasten `library` in [[20-expressions]]) und liest nichts in einem `defop` (Kasten `definitions` in [[52-defop]])"
 ---
 # EFFECT-07 Wohin ein Operator sendet
 

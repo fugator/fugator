@@ -11,7 +11,7 @@ implementation: "noch keine: `tick` in [[TICK-01]] hält an mehr als einem Ausdr
 
 > Mehrere Ausdrücke von `main` sind ein Körper; für sie gilt LET-05 wie für jeden Körper.
 
-Bestätigt als Z1 ([[ADR-0041]]), aus [[TICK-01]] mit [[LET-05]]; der Text unter [[TICK-01]] sagt es schon. Der Wert von `main` ist der seines letzten Ausdrucks, und alle davor haben den Typ `Unit` ([[LET-12]]). Welche Ausdrücke auf oberster Ebene zu `main` gehören, sagt für Deklarationen [[TICK-05]] und für Definitionen ADR-0023.
+Bestätigt als Z1 ([[ADR-0041]]), aus [[TICK-01]] mit [[LET-05]]; der Text unter [[TICK-01]] sagt es schon. Der Wert von `main` ist der seines letzten Ausdrucks, und alle davor haben den Typ `Unit` ([[LET-12]]). Welche Ausdrücke auf oberster Ebene zu `main` gehören, sagt für Deklarationen [[TICK-05]] und für Definitionen ADR-0023, die Antwort auf [[NR-23]].
 
 Das Beispiel von [[TICK-01]]: `(+ 0 1)` ist ein `Int` vor dem letzten Ausdruck, nach [[LET-12]] ein Fehler in Zeile 1. Das Modell hält heute an den zwei Ausdrücken an:
 
