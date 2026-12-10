@@ -36,6 +36,8 @@ def scan_let(node, scope, owner, facts):
         facts.malformed.append((node.line, 'let ist nicht als (let [name ausdruck …] körper) geschrieben'))
         return
     names, exprs, body = parts
+    if binds_form(node, names, facts):
+        return                                           # NR-38, below
     frame = Frame([Binding(n.text, n.line, node.path, i) for i, n in enumerate(names)])
     facts.bindings.extend(frame.bindings)
     facts.note('lets', frame)
@@ -57,26 +59,27 @@ def scan_let(node, scope, owner, facts):
 
 ![[LET-04]]
 
-Ob ein Name, der gilt, ohne dass das Programm ihn bindet ([[20-expressions]]), ein äußerer Name im Sinn von [[LET-06]] ist, fragt [[NR-31]]. Die Antwort ändert ein Urteil nur, wo ein solcher Name steht, bevor ein `let` denselben Namen bindet, und weiter außen noch keine Bindung desselben Namens sichtbar ist; bei einem `prev` darf weiter außen gar keine stehen. Dort liest der Prüfer das Programm ein zweites Mal, als bände ein `let` um das ganze Programm jeden solchen Namen. Die erste Lesart ist die von Antwort 3 der Frage, die zweite die von Antwort 1. Ein Befund gilt, wenn beide Lesarten ihn gleich haben ([[90-program]]), und die Frage bleibt offen:
-
-```python
-def built_in_around(facts):
-    """NR-31: where a name that holds without a binding stands before its binding in a let, read it also as bound around the program."""
-    held = BUILT_IN | LIBRARY | set(OPERATORS)
-    before = [use for use in facts.uses if use.how == 'forward' and use.name in held]
-    for use in before:
-        leave_open(facts, 'NR-31', f'{use.name} in Zeile {use.line} gilt ohne Bindung, und die Bindung desselben Namens ist dort noch nicht sichtbar')
-    if not before:
-        return None
-    return (Frame([Binding(name, None, None, i) for i, name in enumerate(sorted(held))], len(held)),)
-
-
-READINGS.append(built_in_around)
-```
-
-Unter einem Kopf, den das Modell nicht kennt, liest der Prüfer in der zweiten Lesart nichts ([[ADR-0010]]). Einen Fehler darunter meldet er dann nicht, auch wenn er unter jeder Antwort gälte, etwa `E-NAME-02` in `(let [a (count (let [b 1 b 2] b)) count 5] a)`.
+![[LET-08]]
 
 ![[NR-31]]
+
+![[NR-38]]
+
+Bindet ein `let` oder ein `fn` einen Namen, der wie eine Form heißt, hält der Prüfer an und liest darin nichts weiter. Als Namen von Formen zählen die Formen aus kern 1.1 mit `catch` und `frame`, die Köpfe der Umschreibungen aus kern 1.2 und `try` aus dem Nachtrag zu kern 1.1:
+
+```python
+FORM_NAMES = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface', 'instance', 'defisland',
+              'fn', 'let', 'if', 'match', 'for-each', 'prev', 'reset-when', 'every-when', 'catch', 'frame',
+              'when', 'hold-when', 'every', 'xfade', 'derive', '|>', 'try')
+
+
+def binds_form(node, names, facts):
+    """Where the model stops: a let or fn that binds the name of a form (NR-38)."""
+    bound = [n for n in names if n.text in FORM_NAMES]
+    for n in bound:
+        leave_open(facts, 'NR-38', f'{node.items[0].text} in Zeile {node.line} bindet {n.text}, den Namen einer Form')
+    return len(bound) > 0
+```
 
 ## Kreise
 
