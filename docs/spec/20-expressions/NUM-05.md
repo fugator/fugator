@@ -71,6 +71,15 @@ Ebenso, wenn `v` im zweiten Tick in einem `reset-when` neu beginnt:
       7)))
 ```
 
+Ebenso prüft das Modell den Wert des Programms über alle Ticks. Hier teilt die Probe wieder in beiden Ticks durch 0.0, und keine Zelle wechselt ihre Art; der Wert des Programms ist im ersten Tick der `Int` 1 und im zweiten der `Float` 1.0:
+
+```fuga clean open=signatures ticks=2
+(let [s (+ (prev s 0.0) 1.0)]
+  (if (< s 1.5)
+    (if (< (/ 1.0 (- s 2.0)) 5.0) 1 2)
+    (/ 1.0 (- s 1.0))))
+```
+
 Was ein `prev` gelesen hat, merkt sich das Modell nur für den Tick, in dem es gelesen wurde. Ein Programm, das danach läuft, sieht es nicht, auch wenn sein `let` an derselben Stelle steht und denselben Namen bindet:
 
 ```pycon
@@ -78,14 +87,6 @@ Was ein `prev` gelesen hat, merkt sich das Modell nur für den Tick, in dem es g
 [0]
 >>> run_program(read('(let [a 0.5] a)'), 1)
 [0.5]
-```
-
-Ohne `if` wechselt hier der Wert des Programms: Er ist im ersten Tick der Startwert 0.5, im zweiten `true` und ab dem dritten 1. Keine Zelle hält dabei in einem Tick einen `Int` und einen `Float`; das Modell hält an, weil der Wert des Programms einmal ein `Float` und einmal ein `Int` ist. Dorthin kommt das Programm nur, weil das Modell `Bool` nicht mitzählt (Kasten `signatures`): Nach [[PREV-07]] ist die Zelle von `(prev x true)` ein `Bool`, und dass sie eine 1 bekommt, bemerkt es nicht:
-
-```fuga clean open=signatures ticks=3
-(let [x 1
-      y (prev x true)]
-  (prev y 0.5))
 ```
 
 ## Modell
