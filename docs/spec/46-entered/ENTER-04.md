@@ -39,7 +39,7 @@ Steht `(entered?)` in einem eigenen Zweig des Startwerts, sagt der Text nicht, o
 
 ## Modell
 
-Ein `if` läuft in seinem Kontext und schreibt dabei das Bit jedes seiner Zweige: wahr für den, der läuft, falsch für den anderen. Läuft der umgebende Kontext nicht, läuft das `if` nicht, und die Bits halten, was sie halten. Wo der Kontext eines `(entered?)` ein Zweig im Startwert eines `prev` ist, hält das Modell an.
+Ein `if` läuft in seinem Kontext und schreibt dabei das Bit jedes seiner Zweige: wahr für den, der läuft, falsch für den anderen. Läuft der umgebende Kontext nicht, läuft das `if` nicht, und die Bits halten, was sie halten; im Körper eines `every-when` ebenso, solange der Körper nicht läuft ([[ENTER-10]]). Wo der Kontext eines `(entered?)` ein Zweig im Startwert eines `prev` ist, hält das Modell an.
 
 ```python
 def note_branches(node, branch, run):
