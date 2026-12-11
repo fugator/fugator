@@ -74,8 +74,9 @@ Types of notes, properties, blocks and the life of a decision are described in
 13. A proposal names the guarantees it can affect and why they still hold.
 14. Present decisions to Johannes one at a time; roots and real conflicts singly, small
     consequences as a list. Say explicitly which refinements you recorded that he did not name.
-    In a topic package, only roots, conflicts and what is in doubt get a card; every other point
-    is decided by his merge of the package's pull request, which names each one (ADR-0047).
+    In a topic package, only roots, conflicts, what is in doubt and what Johannes asks a card for
+    get a card; every other point is decided by his merge of the package's pull request, which
+    names each one (ADR-0047).
 
 ## Checks
 

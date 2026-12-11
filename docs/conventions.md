@@ -60,7 +60,7 @@ Einstellungen in Obsidian: Wikilinks an, neue Verweise mit kürzestem Pfad, Verw
 | eine Prüfung über viele Programme oder Abläufe | `model/drivers/` | Python |
 | laden, prüfen, berichten | `model/` | Python |
 | Gedanken, die noch kein Vorschlag sind | `brainstorming/` | frei; dort steht nie eine Entscheidung |
-| was ein Themenpaket vorschlägt | `brainstorming/packages/` | ein Dokument je Paket; nach der ersten Karte kommt nur an seinem Ende etwas dazu ([[ADR-0043]]) |
+| was ein Themenpaket vorschlägt | `brainstorming/packages/` | ein Dokument je Paket; nach der ersten Frage an Johannes kommt nur an seinem Ende etwas dazu ([[ADR-0043]]) |
 | wie Agenten arbeiten | `AGENTS.md`, `.claude/skills/` | englisch |
 | welches Modell welche Rolle spielt | `.claude/agents/` | englisch; nie in einem Skill, einem Auftrag oder einer Notiz |
 | ein Auftrag an einen Agenten | Issue bei GitHub | englisch; nie entschiedener Text |
@@ -172,7 +172,7 @@ Jede Prüfung hat damit ihren Ort: Was eine Regel festhält, steht bei der Regel
 4. Entschieden: Johannes sagt es, und ein Agent trägt es ein: seine Worte mit Datum in der Notiz, `status: decided`, der Code zieht in die Regeln, die Regeln, deren Satz auf ihr ruht, nennen die Entscheidung, die Frage wird `answered` und steht unter `answers`, jede andere Notiz, die sie anlegt oder ändert, unter `changes`. Zuletzt bekommt die Entscheidung ihr Siegel. Sobald es git gibt, ist das ein Pull Request der Klasse C, und Johannes' Merge ist die Entscheidung, auch wenn ein Agent ihn auf sein Verlangen ausführt ([[ADR-0015]]).
 5. Später anders entschieden: Ändert eine neue Entscheidung nur einen Teil einer früheren, bleibt die frühere `decided`; welche ihrer Sätze noch gelten, zeigen die Regeln, die sie nennen. Erst wenn keine Regel sie mehr nennt, bekommt sie `status: superseded` und `superseded_by`, und die neue nennt sie unter `supersedes`. Ihr Text bleibt in jedem Fall.
 
-Ein Themenpaket geht anders ([[ADR-0043]], [[ADR-0047]]): Fragen zu einem Teil der Sprache, die Johannes zusammen entscheidet. Sein Dokument liegt unter `brainstorming/packages/` im Zweig seines Pull Requests, bevor die erste Karte kommt, und zeigt jeden Satz, den es vorschlägt, mit Beispielen. Eine Karte bekommen nur die Wurzelfragen, die Konflikte ([[ADR-0047]] Satz 1) und, was zweifelhaft ist. Nach den Karten bringt der eine Pull Request die Entscheidung, die Regeln mit ihren Beispielen und den Code; mit Johannes' Merge ist das Paket entschieden, und die Regeln, die seine Entscheidung zitiert, sind `decided`. Wie, sagt der Skill `run-package`.
+Ein Themenpaket geht anders ([[ADR-0043]], [[ADR-0047]]): Fragen zu einem Teil der Sprache, die Johannes zusammen entscheidet. Eine Karte heißt dabei eine Frage mit Antworten, die Johannes im Chat wählt, nicht die Karte eines Kapitels. Das Dokument des Pakets liegt unter `brainstorming/packages/` im Zweig seines Pull Requests, bevor die erste Karte kommt, und zeigt jeden Satz, den es vorschlägt, mit Beispielen. Eine Karte bekommen nur die Wurzelfragen, die Konflikte ([[ADR-0047]] Satz 1), was zweifelhaft ist, und jeder Punkt, für den Johannes eine verlangt. Nach den Karten bringt der eine Pull Request die Entscheidung, die Regeln mit ihren Beispielen und den Code; mit Johannes' Merge ist das Paket entschieden, und die Regeln, die seine Entscheidung zitiert, sind `decided`. Wie, sagt der Skill `run-package`.
 
 Eine Gruppe ist geschlossen, wenn ihre Regeln im Kapitel stehen und die Prüfungen in Ordnung sind.
 

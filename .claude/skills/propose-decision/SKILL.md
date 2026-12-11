@@ -17,7 +17,7 @@ A proposal is a decision note with `status: draft`, later `proposed`. It carries
 7. **Play it through on real material:** the programs of the corpus in `docs/brainstorming/korpus/` that the sentences touch. Say what you checked and what you did not.
 8. **Write the counter-position:** the strongest alternative and what it would cost. Under "Zusagen", name the guarantees the proposal can affect and why they still hold.
 9. **Have it challenged** (skill `challenge`), best by an agent that did not write it.
-10. **Set** `status: proposed` and present it to Johannes: one decision at a time, roots and real conflicts singly, small consequences as a list. Then wait. In a topic package only roots, conflicts and what is in doubt get a card, and his merge of the package's pull request decides the rest, which it names point by point (ADR-0047, skill `run-package`).
+10. **Set** `status: proposed` and present it to Johannes: one decision at a time, roots and real conflicts singly, small consequences as a list. Then wait. In a topic package only roots, conflicts, what is in doubt and what he asks a card for get a card, and his merge of the package's pull request decides the rest, which it names point by point (ADR-0047, skill `run-package`).
 
 ## Do not
 

@@ -63,6 +63,7 @@ date: 2026-12-09
 area: tooling
 errata:
   - "2026-12-11, ADR-9999 Ein Vorschlag, den nur der Selbsttest kennt: statt „in jede seiner Kopien“ lies „in jede Kopie“"
+  - "2026-12-11, ADR-9999 Ein Vorschlag, den nur der Selbsttest kennt: statt „den nur der Selbsttest kennt“ lies „den nur er kennt“"
 ---
 # ADR-9999 Ein Vorschlag, den nur der Selbsttest kennt
 
@@ -466,6 +467,10 @@ def errata_in_one_line(root):
     sub(planted(root, 'ADR-9999'), r'^errata:\n  - ("[^\n]*)', r'errata: [\g<1>]')
 
 
+def erratum_not_indented(root):
+    sub(planted(root, 'ADR-9999'), r'^  - ("2026-12-11, ADR-9999)', r'- \g<1>')
+
+
 def erratum_heading_missing(root):
     sub(planted(root, 'ADR-9999'), r'^(errata:\n  - "2026-12-11, )[^:\n]*', r'\g<1>Begründung')
 
@@ -760,14 +765,15 @@ DEFECTS = [
      ['WORDING SELFTEST-01.md SELFTEST-01: not in the source like this: Diesen Satz'], False),
     ('an entry under errata without the form', erratum_without_form, ['errata entry "Tippfehler" is not'], False),
     ('entries under errata in one line', errata_in_one_line, ['errata stand as a list with one entry per line'], False),
+    ('an entry under errata at the indentation of its key', erratum_not_indented, ['is no indented entry of the list'], False),
     ('an entry under errata whose heading the decision does not have', erratum_heading_missing,
      ['the heading Begründung stands 0 times in the decision'], False),
     ('an entry under errata whose heading stands twice', erratum_heading_twice,
      ['the heading ADR-9999 Ein Vorschlag, den nur der Selbsttest kennt stands 2 times in the decision'], False),
     ('an entry under errata whose text does not stand below its heading', erratum_text_missing,
-     ['„in alle seine Kopien“ stands 0 times below the heading'], False),
+     ['„in alle seine Kopien“ stands 0 times from the heading'], False),
     ('an entry under errata whose text stands twice below its heading', erratum_text_twice,
-     ['„in jede seiner Kopien“ stands 2 times below the heading'], False),
+     ['„in jede seiner Kopien“ stands 2 times from the heading'], False),
     ('a syntax error in model code', syntax_error, ['not valid Python', 'does not load'], False),
     ('a rule that raises an error', rule_raises, ['CRASH'], False),
     ('model code no example reaches', line_unreached, ['UNREACHED'], False),
@@ -930,6 +936,26 @@ def one_more_erratum(root):
     sub(marked(root), r'^(errata:\n(?:  - [^\n]*\n)*)', lambda m: m.group(1) + '  - "2026-12-11, Kontext: statt „c“ lies „d“"\n')
 
 
+def move_aside(path):
+    """Move a note into a folder beside it; its new path."""
+    target = path.parent / 'moved' / path.name
+    target.parent.mkdir(exist_ok=True)
+    shutil.move(str(path), str(target))
+    return target
+
+
+def decision_moves(root):
+    move_aside(one(root, 'decision', r'^seal:'))
+
+
+def decision_moves_and_text_changes(root):
+    append(move_aside(one(root, 'decision', r'^seal:')), 'Nachtrag.')
+
+
+def decision_moves_and_erratum_changes(root):
+    sub(move_aside(marked(root)), r'lies „b“', 'lies „c“')
+
+
 def package_changed(root):
     sub(root / 'docs' / 'brainstorming' / 'packages' / 'selftest.md', r'in jede seiner Kopien', 'in jede Kopie')
 
@@ -1001,6 +1027,9 @@ RISKS = [
     ('an entry under errata of a decided decision changes', with_erratum, erratum_changed, 'STOP', False),
     ('an entry under errata of a decided decision goes', with_erratum, erratum_gone, 'STOP', False),
     ('a decided decision gets one more entry under errata', with_erratum, one_more_erratum, 'C', False),
+    ('a decided decision moves to another folder', None, decision_moves, 'C', False),
+    ('a decided decision moves and its text changes', None, decision_moves_and_text_changes, 'STOP', False),
+    ('a decided decision moves and an entry under errata changes', with_erratum, decision_moves_and_erratum_changes, 'STOP', False),
     ('the document of a topic package changes in its middle', None, package_changed, 'STOP', False),
     ('the document of a topic package grows at its end', None, package_grew, 'B', False),
 ]

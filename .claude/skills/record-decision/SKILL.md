@@ -32,7 +32,7 @@ Rules that the pull request of a topic package brings and its decision quotes ne
 
 A typo or a wrong reference in the text of a sealed decision is corrected by an entry under its property `errata`; its text and its seal stay as they are (ADR-0044).
 
-- Each entry is a line of its own in the list `errata`: `"<date>, <section>: statt „<stands>“ lies „<right>“"`, the date written as `2026-12-11`. `<section>` is the text of the last heading before the place; `<stands>` is the text of the place as it stands there, every link without its double brackets, and long enough to stand only once up to the next heading.
+- Each entry is a line of its own, indented under the key `errata`: `  - "<date>, <section>: statt „<stands>“ lies „<right>“"`, the date written as `2026-12-11`. `<section>` is the text of the last heading before the place, or of the heading the place is in; `<stands>` is the text of the place as it stands there, every link without its double brackets, and long enough to stand only once from that heading, its own text included, to the next heading.
 - No entry corrects Johannes' words, a decided sentence or an example, and none changes what the decision lays down: that takes a new decision.
 - An entry stays. If it is wrong, a further entry at the end of the list corrects it; of entries whose places overlap, only the last in the list holds.
 - Entries come with an issue of the kind `record`, in a pull request that changes nothing else and names every entry in its section "For Johannes". They hold with his merge, which he asks for by the number of that pull request alone; it never stands on a merge list.

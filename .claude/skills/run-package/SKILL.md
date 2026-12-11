@@ -15,7 +15,7 @@ A topic package, a package for short, is the questions of one part of the langua
 
 ## The cards
 
-5. One question per card and one card at a time, roots and conflicts singly (AGENTS.md rule 14): the question, two to four answers with one sentence each on what follows, and a recommendation. Johannes reads the document before the cards; point him to it.
+5. One question per card and one card at a time, roots and conflicts singly (AGENTS.md rule 14): the question, two to four answers with one sentence each on what follows, and a recommendation. Johannes reads the document before the cards; point him to it. He may read it where GitHub shows the file, or in a reading view such as a Claude Doc that carries the same text and the same addenda; what holds is the file (ADR-0043, "Folgen").
 6. From the first card on, the document only grows at its end: an addendum with date and time (UTC) that says what it adds or changes. What stands there stays, also after the merge (sentence 5). A point that gets a card later gets an addendum with the reason and with examples under each answer before its card comes (sentence 4; ADR-0047 sentence 3).
 7. Write each choice down at once in the text of the pull request: his answer as he chose it, with date and time, and the last addendum that stood in the document when he chose, or that none stood.
 

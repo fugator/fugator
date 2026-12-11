@@ -275,13 +275,14 @@ def links_of(value):
 
 
 def sections(note):
-    """(the text of a heading, the text below it up to the next heading) for each heading outside a block."""
+    """(the text of a heading, that text and the text below it up to the next heading) for each heading outside a block."""
     out, block = [], False
     for line in note.lines[note.start + 1:]:
         if block or FENCE.match(line):
             block = not (block and line.strip() == '```')
         elif line.startswith('#'):
-            out.append((line.lstrip('#').strip(), []))
+            title = line.lstrip('#').strip()
+            out.append((title, [title]))
             continue
         if out:
             out[-1][1].append(line)
@@ -302,6 +303,8 @@ def errata_problems(note):
         item = re.match(r'^\s+-\s+(.*?)\s*$', line)
         if inside and item:
             items.append((n + 1, item.group(1)))
+        elif inside and line.strip():
+            out.append((n + 1, f'errata: the line {line.strip()} is no indented entry of the list (ADR-0044 sentence 2)'))
     found = sections(note)
 
     def plain(text):
@@ -321,7 +324,7 @@ def errata_problems(note):
         while at >= 0:
             count, at = count + 1, text.find(part, at + 1)
         if count != 1:
-            out.append((n, f'errata entry {value}: „{m.group(3)}“ stands {count} times below the heading {m.group(2)}, not once'))
+            out.append((n, f'errata entry {value}: „{m.group(3)}“ stands {count} times from the heading {m.group(2)} to the next, not once'))
     return out
 
 
@@ -1351,8 +1354,11 @@ def cmd_risk(args):
         if old.get(rel) == new.get(rel):
             continue
         if rel not in new and ident(rel, old) in arrived:                # the same id lives on under another path
-            status = parse_note(Path(rel), old[rel].decode('utf-8')).status
-            found.append(('C' if status in FINAL else 'A', f'moved to {arrived[ident(rel, old)]}', rel))
+            there = arrived[ident(rel, old)]
+            was, now = parse_note(Path(rel), old[rel].decode('utf-8')), parse_note(Path(there), new[there].decode('utf-8'))
+            moved, changed = 'C' if was.status in FINAL else 'A', note_class(was, now)    # a move hides no stop
+            found.append((changed[0], f'moved to {there}; {changed[1]}', rel) if ORDER.index(changed[0]) > ORDER.index(moved)
+                         else (moved, f'moved to {there}', rel))
             continue
         found.append(path_class(rel, old.get(rel), new.get(rel)) + (rel,))
     lines = []
