@@ -260,10 +260,15 @@ def programs(root):
 
 
 def first_program(root):
-    """The first program of the corpus, as the corpus driver names it."""
+    """The first program of the corpus, as the corpus driver names it, that no entry under expects names (ADR-0037)."""
+    named = set()
+    for path in (root / 'docs' / 'decisions').glob('ADR-*.md'):
+        block = re.search(r'^expects:\n((?:  - [^\n]*\n)+)', path.read_text(encoding='utf-8'), re.M)
+        named.update(re.findall(r'^  - "(\S+)', block.group(1), re.M) if block else ())
     for name in programs(root):
-        return name
-    raise NotApplicable('no program in the corpus')
+        if name not in named:
+            return name
+    raise NotApplicable('no program in the corpus that no entry under expects names')
 
 
 def first_hint(root):
