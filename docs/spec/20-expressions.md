@@ -97,7 +97,7 @@ def scan(node, scope, owner, facts):
         literal_finite(node, facts)
     elif is_blank(node):
         leave_open(facts, 'holes', f'_ in Zeile {node.line}')
-    elif begins_with_digit(node):
+    elif begins_with_digit(node) or begins_with_other_digit(node):
         leave_open(facts, 'NR-29', f'Blatt {node.text} in Zeile {node.line}')
     elif isinstance(node, Seq):
         leave_open(facts, 'values', f'Klammer {node.open} in Zeile {node.line}')

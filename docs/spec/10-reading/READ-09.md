@@ -10,7 +10,7 @@ decisions:
 
 > Jedes andere Blatt ist ein Name, wenn es keinen Punkt enthält, und sonst ein Feldpfad.
 
-"Jedes andere Blatt" heißt: keines, das [[READ-03]], [[READ-05]], [[READ-06]], [[READ-07]] oder [[READ-08]] einordnen. Danach ist auch `.5` ein Feldpfad.
+"Jedes andere Blatt" heißt: keines, das [[READ-03]], [[READ-05]], [[READ-06]], [[READ-07]], [[READ-08]] oder [[READ-13]] einordnen. Danach ist auch `.5` ein Feldpfad.
 
 ```pycon
 >>> [is_name(Atom(t, 1)) for t in ('x1', '-', '-x', 'entered?', '|>', 'p.px', '.5')]
@@ -38,9 +38,9 @@ Worauf ein Feldpfad verweist, sagt [[LET-07]]; wie der Prüfer ihn liest, zeigen
 
 ```python
 def is_other_leaf(node):
-    """A leaf that READ-03 and READ-05 to READ-08 leave over."""
-    return isinstance(node, Atom) and not (is_keyword(node) or is_string(node) or is_bool(node)
-                                           or is_blank(node) or begins_with_digit(node))
+    """A leaf that READ-03, READ-05 to READ-08 and READ-13 leave over."""
+    return isinstance(node, Atom) and not (is_keyword(node) or is_string(node) or is_bool(node) or is_blank(node)
+                                           or begins_with_digit(node) or begins_with_other_digit(node))
 
 
 def is_name(node):
