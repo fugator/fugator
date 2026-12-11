@@ -69,7 +69,7 @@ def read(text):
     if stack:
         raise ReadError(stack[-1][2], f'{stack[-1][0]} wird nicht geschlossen')
     trees = tuple(placed(tree, (k,)) for k, tree in enumerate(top))
-    ask_digits(text, trees)                              # NR-51 (READ-06), once the whole text is read
+    know_digits(text, trees)                             # box unicode (READ-13), once the whole text is read
     return trees
 
 
