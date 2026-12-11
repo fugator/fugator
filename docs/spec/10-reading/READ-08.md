@@ -26,7 +26,7 @@ Ein `let` bindet nur Namen ([[LET-01]]):
   2)
 ```
 
-Wo `_` als Ausdruck steht, hält das Modell an (Kasten `holes` in [[20-expressions]]); was `_` an der Stelle eines Namens heißt, fragt [[NR-30]]. Was ein Blatt wie `08:00` ist, fragt [[NR-29]].
+Wo `_` als Ausdruck steht, hält das Modell an (Kasten `holes` in [[20-expressions]]); an der Stelle eines Namens im `let` und im `fn` bindet `_` nichts ([[LET-09]]). Was ein Blatt wie `08:00` ist, fragt [[NR-43]].
 
 ## Modell
 
