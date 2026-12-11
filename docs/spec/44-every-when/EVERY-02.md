@@ -82,9 +82,7 @@ def eval_every_when(node, env, run):
     runs = truth(evaluate(condition, env, run), 'every-when')
     if not runs and cell in run.cells:
         return run.cells[cell]
-    if len(body) > 1:
-        not_modelled('effects', f'every-when in Zeile {node.line} mit {len(body)} Ausdrücken im Körper')
-    value = evaluate(body[0], env, run)
+    value = evaluate_body(body, env, run)
     run.fresh[cell] = value
     return value
 ```

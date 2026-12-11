@@ -5,7 +5,7 @@ title: "Wo Reinheit verlangt ist, ist jede Wirkung verboten"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "noch keine: Das Modell kennt keine Wirkungen (Kasten `effects` in [[30-names]]); an `send` und `emit` hält es an wie an jedem Kopf, den es nicht kennt (Kasten `library` in [[20-expressions]])"
+implementation: "noch keine: Das Modell kennt `send`, `emit` und `output` ([[62-effects]]), meldet sie aber nicht als unrein; an ihren Zielen hält es an"
 ---
 # PURE-06 Wo Reinheit verlangt ist, ist jede Wirkung verboten
 
