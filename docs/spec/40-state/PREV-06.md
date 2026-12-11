@@ -45,6 +45,13 @@ Ein `prev` auf einen Namen, der außerhalb des Startwerts gebunden ist, liest nu
   (prev a (prev tempo 0)))
 ```
 
+Über einem Loch `_` weiß das Modell nicht, ob das innere `prev` auf einen Namen zurückblickt ([[PREV-05]]):
+
+```fuga clean open=holes
+(let [a 1]
+  (prev a (prev _ 0)))
+```
+
 Ein `prev` im Ausdruck, auf den ein anderes zurückblickt, steht nicht im Startwert:
 
 ```fuga finding=W-ZUSTAND-03@2,W-ZUSTAND-03@2 value=0,0,3
@@ -81,7 +88,7 @@ def state_in_start(facts):
     prevs = facts.notes.get('prevs', [])
     for inner in prevs:
         around = [outer for outer in prevs if in_start_of(inner.place, outer)]
-        if not around:
+        if not around or inner.unclear:
             continue
         if inner.target is None:
             yield Finding('E-REIN-05', inner.line, 'der Startwert hat eigenen Zustand: prev über einem Ausdruck ohne Namen')

@@ -5,12 +5,12 @@ labels: ["kind:record"]
 body:
   - type: markdown
     attributes:
-      value: "Skill `record-decision`. Class C: only Johannes merges it, himself or through an agent he asks by the number of the pull request (ADR-0015, skill `merge-change`), and that merge is the decision. An issue is an order: it says what to do and when it is done. It never holds decided text; decided text lives in notes."
+      value: "Skill `record-decision`. Class C: only Johannes merges it, himself or through an agent he asks by the number of the pull request (ADR-0015) or with `merge all` for the open merge list it stands on (ADR-0034), by the skill `merge-change`, and that merge is the decision. Instead of a decision, a record may bring entries under `errata` of sealed decisions (ADR-0044): its pull request changes nothing else and never stands on a merge list. An issue is an order: it says what to do and when it is done. It never holds decided text; decided text lives in notes."
   - type: textarea
     id: what
     attributes:
       label: "Which decision"
-      description: "The decision note (ADR-…) and the words of Johannes with the date; say which points he named"
+      description: "The decision note (ADR-…) and the words of Johannes with the date; say which points he named. For errata: the decisions and the places to correct"
     validations:
       required: true
   - type: textarea

@@ -12,7 +12,7 @@ Aus dem Text wird ein Baum. Mehr tut dieses Kapitel nicht: Es kennt keine Form u
 
 ## Der Baum
 
-Ein Blatt ist ein Stück Text ohne Leerraum und Klammern. Ein Knoten ist eine Klammer mit ihrem Inhalt. Beide kennen ihre Zeile und ihren Ort.
+Ein Blatt ist ein Stück Text ohne Leerraum und Klammern; nur ein String ([[READ-05]]) darf beides enthalten, denn er reicht von Anführungszeichen zu Anführungszeichen. Ein Knoten ist eine Klammer mit ihrem Inhalt. Beide kennen ihre Zeile und ihren Ort.
 
 Der Ort ist der Weg von der Wurzel: die Nummern der Kinder, durch die man zum Knoten kommt. Innerhalb einer Fassung des Programms ist das die Identität eines Kontexts. Wie Kontexte über Fassungen hinweg zugeordnet werden, regelt der Swap (E16) und steht nicht hier.
 
@@ -56,12 +56,43 @@ def text_of(node):
 
 ![[READ-01]]
 
+![[READ-04]]
+
 ![[READ-02]]
 
 ## Blätter
 
 ![[READ-03]]
 
+![[READ-05]]
+
+![[READ-10]]
+
+![[READ-12]]
+
+![[READ-06]]
+
+![[READ-07]]
+
+![[READ-08]]
+
+![[READ-13]]
+
+![[READ-14]]
+
+![[READ-15]]
+
+![[READ-09]]
+
 ![[READ-11]]
 
 ![[NR-14]]
+
+![[NR-29]]
+
+![[NR-43]]
+
+![[NR-51]]
+
+> [!missing] unicode
+> Welche Zeichen Unicode als Ziffer führt ([[READ-13]], [[READ-15]]), weiß das Modell nur aus den Tabellen seines Python, und die kennen nur eine Fassung von Unicode. Beginnt ein Blatt, auch nach einem Minus, mit einem Zeichen jenseits von ASCII, das dieses Python nicht drucken kann, kann es ein Zeichen sein, das erst eine neuere Fassung als Ziffer führt; dort ist das Programm nicht bestimmt. Ohne die Tabellen unterscheidet das Modell ein solches Zeichen nicht von Steuer-, Format- und privaten Zeichen, die Unicode nie als Ziffer führt, und hält auch an ihnen an.

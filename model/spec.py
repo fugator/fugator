@@ -14,7 +14,8 @@ front matter. The property `type` says what kind of note it is:
     assumption  a statement about the world outside the rules
     decision    a decision record; `status` is draft, proposed, decided, rejected or superseded;
                 while it is draft or proposed it may carry changed code and its examples (--with);
-                once decided it carries a `seal` over its text
+                once decided it carries a `seal` over its text; a typo or a wrong reference in that
+                text is corrected by entries under `errata`, outside the seal (ADR-0044)
     term, page  further notes; only their properties and links are checked
 
 Fenced blocks in chapters and in the notes a chapter embeds:
@@ -57,6 +58,7 @@ import sys
 sys.dont_write_bytecode = True
 
 import ast            # noqa: E402
+import contextlib     # noqa: E402
 import dis            # noqa: E402
 import doctest        # noqa: E402
 import hashlib        # noqa: E402
@@ -90,6 +92,7 @@ WAITING = ('proposed', 'interpretation', 'open')              # a status that wa
 SEALED = ('decided', 'rejected', 'superseded')                # a decision whose text no longer changes
 CORPUS = ('korpus', 'probe/v2/neu')                          # the folders of the corpus under brainstorming/ (ADR-0010 sentence 3)
 EXPECTS = re.compile(r'^(\S+) (?:none|(E-[A-Z]+-\d+)@([1-9]\d*)) \[\[([^\]|#\s]+)\]\]$')   # an entry under expects (ADR-0037 sentence 2)
+ERRATUM = re.compile(r'^(\d{4}-\d\d-\d\d), (.+?): statt „(.+?)“ lies „(.*)“$')   # an entry under errata (ADR-0044 sentence 2)
 ALLOWED_IMPORTS = {'dataclasses', 'typing', 'math', 'struct', 'itertools', 'functools'}
 REFERENCES = {'open_question': ('open', 0), 'not_modelled': ('missing', 0), 'leave_open': (None, 1),
               'rule': ('rule', 0), 'guarantee': ('guarantee', 0)}
@@ -99,6 +102,7 @@ COMMANDS = ('check', 'queue', 'register', 'sources', 'seal', 'run', 'gaps', 'ris
 # ---- what a change may touch: the classes of `risk` ---------------------------------------------------------
 TRACKED = ('docs', 'model', '.claude', '.github', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'THIRD-PARTY.md', '.gitattributes', '.gitignore')
 HISTORY = ('docs/brainstorming/', 'docs/research/')            # never removed
+PACKAGES = 'docs/brainstorming/packages/'                      # the documents of topic packages: on main they only grow at their end (ADR-0043)
 JUDGE = ('model/', '.claude/', '.github/', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'THIRD-PARTY.md', '.gitattributes', '.gitignore',
          'docs/conventions.md', 'docs/index.md', 'docs/_views/', 'docs/_templates/')    # class B
 OWNED = ('docs/product/', 'docs/glossary/')                    # class C: what the product is for, and its words
@@ -269,6 +273,60 @@ def listed(value):
 def links_of(value):
     """The names of the notes a property links to."""
     return [m.group(1).strip() for v in listed(value) for m in LINK.finditer(str(v))]
+
+
+def sections(note):
+    """(the text of a heading, that text and the text below it up to the next heading) for each heading outside a block."""
+    out, block = [], False
+    for line in note.lines[note.start + 1:]:
+        if block or FENCE.match(line):
+            block = not (block and line.strip() == '```')
+        elif line.startswith('#'):
+            title = line.lstrip('#').strip()
+            out.append((title, [title]))
+            continue
+        if out:
+            out[-1][1].append(line)
+    return [(title, '\n'.join(lines)) for title, lines in out]
+
+
+def errata_problems(note):
+    """ADR-0044 sentences 2 and 6: (line, problem) for each entry under errata that is wrong."""
+    out, items, inside = [], [], False
+    for n in range(1, note.start):
+        line = note.lines[n]
+        pair = re.match(r'^([A-Za-z_][\w-]*):\s*(.*)$', line)
+        if pair:
+            inside = pair.group(1) == 'errata'
+            if inside and pair.group(2).strip() not in ('', '[]'):
+                out.append((n + 1, 'errata stand as a list with one entry per line (ADR-0044 sentence 2)'))
+            continue
+        item = re.match(r'^\s+-\s+(.*?)\s*$', line)
+        if inside and item:
+            items.append((n + 1, item.group(1)))
+        elif inside and line.strip():
+            out.append((n + 1, f'errata: the line {line.strip()} is no indented entry of the list (ADR-0044 sentence 2)'))
+    found = sections(note)
+
+    def plain(text):
+        return ' '.join(text.replace('[[', '').replace(']]', '').split())
+
+    for n, value in items:
+        m = ERRATUM.match(unquote(value)) if len(value) > 1 and value[0] == value[-1] == '"' else None
+        if not m:
+            out.append((n, f'errata entry {value} is not "<date>, <section>: statt „<stands>“ lies „<right>“" (ADR-0044 sentence 2)'))
+            continue
+        bodies = [body for title, body in found if title == m.group(2)]
+        if len(bodies) != 1:
+            out.append((n, f'errata entry {value}: the heading {m.group(2)} stands {len(bodies)} times in the decision, not once'))
+            continue
+        text, part = plain(bodies[0]), ' '.join(m.group(3).split())
+        count, at = 0, text.find(part)
+        while at >= 0:
+            count, at = count + 1, text.find(part, at + 1)
+        if count != 1:
+            out.append((n, f'errata entry {value}: „{m.group(3)}“ stands {count} times from the heading {m.group(2)} to the next, not once'))
+    return out
 
 
 def seal_of(note):
@@ -536,6 +594,8 @@ class Spec:
             self.problems.append((where, 1, f'its text was changed after it was sealed (the seal says {seal}, the text gives {seal_of(note)})'))
         elif note.status not in SEALED and seal:
             self.problems.append((where, 1, f'carries a seal but is {note.status}'))
+        for line, problem in errata_problems(note):
+            self.problems.append((where, line, problem))
 
     def expected(self):
         """ADR-0037 sentences 1 to 3: every entry under expects of a decided decision, as
@@ -656,8 +716,10 @@ class Spec:
         """Decided sentences whose wording does not stand word for word in their source: (rows, number checked).
 
         A source "kern 4.1 Nr. 5" is looked up in that numbered sentence of kern.md; otherwise the
-        decisions the note links to; otherwise all Markdown files under the folder."""
-        files = sorted(Path(folder).rglob('*.md')) if Path(folder).is_dir() else []
+        decisions the note links to; otherwise all Markdown files under the folder but the documents
+        of topic packages under packages/ (ADR-0043 sentence 10)."""
+        home = Path(folder)
+        files = sorted(f for f in home.rglob('*.md') if f.relative_to(home).parts[0] != 'packages') if home.is_dir() else []
         if not files:
             return None, 0
         flat = ' '.join(' '.join(f.read_text(encoding='utf-8').split()) for f in files)
@@ -1161,8 +1223,53 @@ def cmd_gaps(args):
     return 0
 
 
+def examples_of(spec):
+    """The blocks fuga and pycon that `check` runs without --with: those of the chapters and of the notes they embed."""
+    for ch in spec.chapters:
+        for note in [ch] + [spec.notes[name] for _, name in ch.embeds if name in spec.notes]:
+            yield from (b for b in note.blocks if b.lang in ('fuga', 'pycon'))
+
+
+def example_verdict(ns, text, ticks):
+    """What the model says to the program of an example, in the form of the verdicts of the drivers."""
+    try:
+        findings, undetermined = ns['check_text'](text)
+        codes = [f.code for f in findings]
+        if any(ns['is_error'](f) for f in findings):
+            return ['error', codes]
+        if undetermined:
+            return ['open', undetermined[0].split(':')[0]]
+        return ['determined', [codes, [ns['show_value'](v) for v in ns['run_program'](ns['read'](text), ticks)]]]
+    except ns['Unspecified'] as stop:
+        return ['open', stop.question]
+    except Exception as e:                               # noqa: BLE001 (a crash is a verdict too, as in the drivers)
+        return ['crash', f'{type(e).__name__}: {e}']
+
+
+def session_outcomes(spec, name, text):
+    """What each input of a session says under this model, run after the inputs before it as `check` runs them: a result,
+    a fault of the program (Rejected, ReadError), a stop at a question or a box (open), or another error of Python."""
+    note = spec.notes.get(name)
+    home = None if note is None else note.home or note
+    globs = dict(home.module.__dict__ if home is not None and home.module is not None else spec.ns)
+    faults = tuple(spec.ns[n] for n in ('Rejected', 'ReadError') if n in spec.ns)
+    out = []
+    for example in doctest.DocTestParser().get_examples(text):
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                exec(compile(example.source, '<pycon>', 'single'), globs)
+            out.append(['result'])
+        except spec.ns.get('Unspecified', ()) as stop:
+            out.append(['open', stop.question])
+        except Exception as e:                           # noqa: BLE001
+            out.append(['fault' if isinstance(e, faults) else 'error', type(e).__name__])
+    return out
+
+
 def cmd_verdicts(args):
-    """For `risk`: what the model says to every case of every driver that offers them, one JSON line each."""
+    """For `risk`: what the model says to every case of every driver that offers them, to every program of an example and
+    to every input of a session, one JSON line each (ADR-0033). The examples are those `check` runs here and, with
+    --examples-of, in that vault too; a program runs as many ticks as its longest example asks, at least four."""
     spec = Spec(args['vault']).load()
     for path, line, problem in spec.problems:
         print(f'ERROR {Path(path).name}:{line}: {problem}', file=sys.stderr)
@@ -1173,6 +1280,21 @@ def cmd_verdicts(args):
         driver = runpy.run_path(str(path))
         for case, verdict in driver['verdicts'](api) if 'verdicts' in driver else ():
             print(json.dumps([path.name, case, verdict], ensure_ascii=False))
+    programs, sessions = {}, set()
+    for vault in [spec] + ([Spec(args['examples_of'])] if args['examples_of'] else []):
+        for b in examples_of(vault):
+            if b.lang == 'fuga':
+                want = b.want()
+                asked = want['ticks'] if want.get('ticks', '').isdecimal() else len(want['value'].split(',')) if 'value' in want else 0
+                programs[b.text] = max(programs.get(b.text, 4), int(asked))
+            else:
+                sessions.add((b.note.name, b.text))
+    for text, ticks in sorted(programs.items()):
+        print(json.dumps(['examples', text, example_verdict(spec.ns, text, ticks)], ensure_ascii=False))
+    for name, text in sorted(sessions):
+        sources = [e.source.rstrip('\n') for e in doctest.DocTestParser().get_examples(text)]
+        for k, outcome in enumerate(session_outcomes(spec, name, text)):
+            print(json.dumps(['sessions', '\n'.join([name] + sources[:k + 1]), outcome], ensure_ascii=False))
     return 0
 
 
@@ -1218,11 +1340,14 @@ def note_class(old, new):
         return ('C' if old.status in FINAL else 'B'), 'a chapter or page was removed or renamed'
     if (old.type, old.meta.get('id')) != (new.type, new.meta.get('id')):
         return 'STOP', 'the type or the id of a note changed'
+    was = listed(old.meta.get('errata'))
+    if listed(new.meta.get('errata'))[:len(was)] != was:
+        return 'STOP', 'an entry under errata changed or went; entries only come at the end of the list (ADR-0044 sentence 6)'
+    if old.type == 'decision' and old.status in SEALED and (seal_of(old) != seal_of(new) or old.meta.get('seal') != new.meta.get('seal')):
+        return 'STOP', 'the text or the seal of a decided decision changed'      # also when its status changes with it
     if old.status != new.status and (old.status in FINAL or new.status in FINAL):
         return 'C', f'status {old.status} -> {new.status}'
     if old.type == 'decision' and old.status in SEALED:
-        if seal_of(old) != seal_of(new) or old.meta.get('seal') != new.meta.get('seal'):
-            return 'STOP', 'the text or the seal of a decided decision changed'
         return 'C', 'the properties of a decided decision changed'
     if old.status not in FINAL:
         return 'A', f'{old.status or old.type}, not decided'
@@ -1250,6 +1375,8 @@ def path_class(rel, old, new):
     if rel.startswith(HISTORY):
         if new is None:
             return 'STOP', 'the history is never removed'
+        if old is not None and rel.startswith(PACKAGES) and not new.startswith(old):
+            return 'STOP', 'the document of a topic package changed other than by text at its end (ADR-0043 sentence 10)'
         return ('A', 'a new working file') if old is None else ('B', 'an existing file of the history changed')
     if any(rel == j or (j.endswith('/') and rel.startswith(j)) for j in JUDGE):
         return 'B', 'the judge and the rules of work'
@@ -1260,10 +1387,11 @@ def path_class(rel, old, new):
     return 'B', 'a path the classes do not know'
 
 
-def fingerprint(vault, drivers):
-    """What the model under a vault says to every case of the drivers, or None if it cannot say."""
-    out = subprocess.run([sys.executable, '-I', __file__, 'verdicts', '--vault', str(vault), '--drivers', str(drivers)],
-                         capture_output=True, text=True, encoding='utf-8')
+def fingerprint(vault, drivers, other):
+    """What the model under a vault says to every case of the drivers, to the programs of the examples and to the inputs
+    of the sessions of both vaults, or None if it cannot say."""
+    out = subprocess.run([sys.executable, '-I', __file__, 'verdicts', '--vault', str(vault), '--drivers', str(drivers),
+                          '--examples-of', str(other)], capture_output=True, text=True, encoding='utf-8')
     if out.returncode != 0:
         return None
     return {(driver, case): verdict for driver, case, verdict in map(json.loads, out.stdout.splitlines())}
@@ -1272,12 +1400,17 @@ def fingerprint(vault, drivers):
 def cmd_risk(args):
     """The class of the change between a base and the files here.
 
+    Verdicts count for the cases of the drivers, each side judging its own, and for every program of an example that
+    `check` runs on either side, judged by the model before and by the model after (ADR-0033).
+
     A: growth. Nothing decided is touched, and no verdict the model already gave changes; programs the
-       model did not contain yet may get a verdict.
+       model did not contain yet, or that stopped at a box, may get a verdict.
     B: the judge and the rules of work change, or a verdict already given changes.
-    C: something decided is touched, a status is given that only Johannes gives, or a program that
-       stopped at an open question gets a verdict.
-    STOP: something that never happens: history or a note removed, the text of a decided decision changed."""
+    C: something decided is touched, a status is given that only Johannes gives, a program that
+       stopped at an open question gets a verdict, or an input of a session that stopped at an open
+       question gets a result or a fault of the program.
+    STOP: something that never happens: history or a note removed, the text of a decided decision changed,
+          the document of a topic package changed other than at its end, an entry under errata changed or removed."""
     root = Path(args['vault']).resolve().parent
     if not args['base']:
         print('risk needs --base: a git ref such as origin/main, or a folder')
@@ -1294,8 +1427,11 @@ def cmd_risk(args):
         if old.get(rel) == new.get(rel):
             continue
         if rel not in new and ident(rel, old) in arrived:                # the same id lives on under another path
-            status = parse_note(Path(rel), old[rel].decode('utf-8')).status
-            found.append(('C' if status in FINAL else 'A', f'moved to {arrived[ident(rel, old)]}', rel))
+            there = arrived[ident(rel, old)]
+            was, now = parse_note(Path(rel), old[rel].decode('utf-8')), parse_note(Path(there), new[there].decode('utf-8'))
+            moved, changed = 'C' if was.status in FINAL else 'A', note_class(was, now)    # a move hides no stop
+            found.append((changed[0], f'moved to {there}; {changed[1]}', rel) if ORDER.index(changed[0]) > ORDER.index(moved)
+                         else (moved, f'moved to {there}', rel))
             continue
         found.append(path_class(rel, old.get(rel), new.get(rel)) + (rel,))
     lines = []
@@ -1306,24 +1442,42 @@ def cmd_risk(args):
                     (Path(tmp) / rel).parent.mkdir(parents=True, exist_ok=True)
                     (Path(tmp) / rel).write_bytes(content)
             drivers = root / 'model' / 'drivers'
-            before, after = fingerprint(Path(tmp) / 'docs', drivers), fingerprint(root / 'docs', drivers)
+            before = fingerprint(Path(tmp) / 'docs', drivers, root / 'docs')
+            after = fingerprint(root / 'docs', drivers, Path(tmp) / 'docs')
         if before is None or after is None:
             found.append(('B', 'the model does not load on one side, so verdicts cannot be compared', 'model'))
         else:
             questions = {Path(rel).stem for rel, text in old.items()
                          if rel.startswith('docs/spec/') and rel.endswith('.md') and re.search(rb'^type: question\s*$', text, re.M)}
+            inputs = {case: v for case, v in before.items() if case[0] == 'sessions'}      # sentence 3: only their stops count
+            before = {case: v for case, v in before.items() if case[0] != 'sessions'}
             given = {case: v for case, v in before.items() if v[0] != 'open'}
             changed = [case for case, v in given.items() if after.get(case, ['open'])[0] != 'open' and after[case] != v]
             withdrawn = [case for case in given if after.get(case, ['open'])[0] == 'open']
-            new_given = [case for case, v in after.items() if v[0] != 'open' and case not in given]
+            new_given = [case for case, v in after.items() if case[0] != 'sessions' and v[0] != 'open' and case not in given]
             answered = [case for case in new_given if before.get(case, ['open', ''])[1] in questions]
-            lines.append(f'Verdicts: {len(after)} cases; {len(new_given)} newly given, {len(changed)} changed, {len(withdrawn)} withdrawn')
-            for case in (answered + changed + withdrawn)[:5]:
-                lines.append(f'  {case[1]}: before {json.dumps(before.get(case, ["open"]), ensure_ascii=False)}, now {json.dumps(after.get(case, ["open"]), ensure_ascii=False)}')
+            told = [case for case, v in inputs.items() if v[0] == 'open' and v[1] in questions
+                    and after.get(case, ['open'])[0] in ('result', 'fault')]
+            examples = sum(1 for case in after if case[0] == 'examples')
+            cases = sum(1 for case in after if case[0] not in ('examples', 'sessions'))
+            lines.append(f'Verdicts: {cases} cases of the drivers, {examples} programs of examples, {len(inputs)} inputs of sessions; '
+                         f'{len(new_given)} newly given, {len(changed)} changed, {len(withdrawn)} withdrawn')
+            for case in (answered + told + changed + withdrawn)[:5]:
+                if case[0] == 'sessions':
+                    note, *so_far = case[1].split('\n')               # its note, then its inputs up to this one
+                    shown = f'{note}: {so_far[-1]}'
+                else:
+                    shown = ' '.join(str(case[1]).split())
+                lines.append(f'  {shown}: before {json.dumps(inputs.get(case, before.get(case, ["open"])), ensure_ascii=False)}, '
+                             f'now {json.dumps(after.get(case, ["open"]), ensure_ascii=False)}')
             if answered:
                 stops = sorted({before[case][1] for case in answered})
                 found.append(('C', f"{len(answered)} programs that stopped at an open question ({', '.join(stops)}) now get a verdict; "
                                    'a question is answered by a decision', 'model'))
+            if told:
+                stops = sorted({inputs[case][1] for case in told})
+                found.append(('C', f"{len(told)} inputs of sessions that stopped at an open question ({', '.join(stops)}) now give a "
+                                   'result or a fault of the program; a question is answered by a decision', 'model'))
             if changed or withdrawn:
                 found.append(('B', f'{len(changed) + len(withdrawn)} verdicts the model already gave change', 'model'))
     worst = max((c for c, _, _ in found), key=ORDER.index, default='A')
@@ -1342,7 +1496,7 @@ def cmd_risk(args):
 
 def main(argv):
     cmd = argv[1] if len(argv) > 1 and not argv[1].startswith('-') else 'check'
-    valued = ('--vault', '--drivers', '--sources', '--with', '--ticks', '--base')     # each takes the word after it
+    valued = ('--vault', '--drivers', '--sources', '--with', '--ticks', '--base', '--examples-of')    # each takes the word after it
     switches = valued + ('--no-verdicts', '--no-drivers', '-v')                     # only these: a program may begin with -
 
     def option(name, default):
@@ -1354,7 +1508,8 @@ def main(argv):
             'sources': option('--sources', str(Path(vault) / 'brainstorming')),
             'with': [argv[i + 1] for i, a in enumerate(argv) if a == '--with'],
             'names': [a for i, a in enumerate(argv) if i >= 2 and i not in taken and a not in switches],
-            'ticks': option('--ticks', '4'), 'base': option('--base', ''), 'no_verdicts': '--no-verdicts' in argv,
+            'ticks': option('--ticks', '4'), 'base': option('--base', ''), 'examples_of': option('--examples-of', ''),
+            'no_verdicts': '--no-verdicts' in argv,
             'no_drivers': '--no-drivers' in argv, 'verbose': '-v' in argv}
     commands = {'check': cmd_check, 'queue': cmd_queue, 'register': cmd_register, 'sources': cmd_sources, 'seal': cmd_seal,
                 'run': cmd_run, 'gaps': cmd_gaps, 'risk': cmd_risk, 'verdicts': cmd_verdicts, 'vendor': cmd_vendor}

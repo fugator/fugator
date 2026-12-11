@@ -2,16 +2,15 @@
 type: rule
 id: READ-01
 title: "Klammern"
-status: interpretation
-source: "v0.2 Syntax, Tabelle Lexik; der zweite Satz steht dort nicht"
-diagnostic: E-READ-01
-implementation: "die Meldung entsteht in `check_text` (Kapitel 90)"
+status: proposed
+decisions:
+  - "[[ADR-0030]]"
 ---
 # READ-01 Klammern
 
-> Ein Aufruf steht in `( … )`, ein Vektor in `[ … ]`, eine Map in `{ … }`. Jede Klammer wird von ihrer eigenen Art geschlossen.
+> Ein Aufruf steht in `( … )`, ein Vektor in `[ … ]`, eine Map in `{ … }`.
 
-Die Meldung `E-READ-01` ist neu; im Fehlerkorpus steht sie noch nicht.
+Wie eine Klammer geschlossen wird, sagt [[READ-04]], was ein String ist, [[READ-05]].
 
 ```pycon
 >>> [text_of(tree) for tree in read('(a [b  1])  {:k "v w"}')]
@@ -21,30 +20,19 @@ Die Meldung `E-READ-01` ist neu; im Fehlerkorpus steht sie noch nicht.
 ((0,), (0, 1), (0, 1, 1))
 >>> [(text_of(t), t.line) for t in read('a\n(b\n c)\n"x\ny" d')]
 [('a', 1), ('(b c)', 2), ('"x\ny"', 4), ('d', 5)]
->>> [text_of(t) for t in read(r'"" "a" "ab" "\"" "\\" x')]
-['""', '"a"', '"ab"', '"\\""', '"\\\\"', 'x']
 ```
 
-```fuga finding=E-READ-01@1
-(let [a 1) a]
+`is_call` sagt, ob am Kopf einer runden Klammer ein Blatt steht. Nur dann sucht der Prüfer dort eine Form, einen Operator oder einen gebundenen Namen ([[ADR-0010]], Satz 2):
+
+```pycon
+>>> [is_call(t) for t in read('(f 1) [f 1] () ((f) 1) f')]
+[True, False, False, False, False]
 ```
 
-```fuga finding=E-READ-01@2
-(+ 1 2)
-(+ 1 2
-```
-
-```fuga finding=E-READ-01@1
-(+ 1 2))
-```
-
-```fuga finding=E-READ-01@2
-(+ 1 2)
-"ohne Ende
-```
+Was in einem Vektor oder einer Map steht, liest der Prüfer noch nicht ([[ADR-0010]], Kasten `values` in [[20-expressions]]):
 
 ```fuga clean open=values
-(+ 1 2) [1 2] {:a 1} (f "ein \" im String")
+(+ 1 2) [1 2] {:a 1}
 ```
 
 ## Modell
@@ -80,7 +68,9 @@ def read(text):
             i = j
     if stack:
         raise ReadError(stack[-1][2], f'{stack[-1][0]} wird nicht geschlossen')
-    return tuple(placed(tree, (k,)) for k, tree in enumerate(top))
+    trees = tuple(placed(tree, (k,)) for k, tree in enumerate(top))
+    know_digits(text, trees)                             # box unicode (READ-13), once the whole text is read
+    return trees
 
 
 def atom_end(text, i):
@@ -89,11 +79,6 @@ def atom_end(text, i):
     return i
 
 
-def string_end(text, i, line):
-    j = i + 1
-    while j < len(text) and text[j] != '"':
-        j += 2 if text[j] == '\\' else 1
-    if j >= len(text):
-        raise ReadError(line, 'String wird nicht geschlossen')
-    return j + 1
+def is_call(node):
+    return isinstance(node, Seq) and node.open == '(' and len(node.items) > 0 and isinstance(node.items[0], Atom)
 ```
