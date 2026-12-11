@@ -30,6 +30,20 @@ Aus F1, Antwort A ([[ADR-0056]]), als Satz N4. Was die Angaben eines Eingangs be
 (port b m)
 ```
 
+Jede Richtung hat ihre Angaben: `:from` steht nur an einem Eingang, `:to` nur an einem Ausgang:
+
+```fuga finding=E-FORM-03@2
+(defisland b :tick 60 :out [(m Int :init 0)] (send 1 -> m))
+(defisland a :tick 60 :out [(n Int :init 0 :from b)] (send 1 -> n))
+(port a n)
+```
+
+```fuga finding=E-FORM-03@2
+(defisland b :tick 60 :out [(m Int :init 0)] (send 1 -> m))
+(defisland a :tick 60 :in [(m Int :from b :to b)] :out [(n Int :init 0)] (send m -> n))
+(port a n)
+```
+
 Ein Eintrag ist eine Klammer mit Name und Typ; ein Name allein ist keiner:
 
 ```fuga finding=E-FORM-03@1

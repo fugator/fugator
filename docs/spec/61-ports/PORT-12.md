@@ -29,6 +29,26 @@ Mit `:all` kommen beide an, in der Folge des Sendens. `fold` schreibt sie als Zi
 (fold 0.0 (port b p :read :all) (fn [s x] (+ (* s 10.0) x)))
 ```
 
+Die dritte Zeile von F9: zwei `when`, beide wahr. `:latest` liest den zweiten Wert, 0.0; `:all` liest in jedem Tick von `a` 1.0, dann 0.0, und `main` bekommt in Tick 1 die von zwei Ticks:
+
+```fuga clean value=5.0,0.0,0.0
+(defisland a :tick 120 :out [(p Float :init 5.0)]
+  (let [hoch true
+        tief true]
+    (when hoch (send 1.0 -> p))
+    (when tief (send 0.0 -> p))))
+(port a p)
+```
+
+```fuga clean value=0.0,1010.0,1010.0
+(defisland a :tick 120 :out [(p Float :init 5.0)]
+  (let [hoch true
+        tief true]
+    (when hoch (send 1.0 -> p))
+    (when tief (send 0.0 -> p))))
+(fold 0.0 (port a p :read :all) (fn [s x] (+ (* s 10.0) x)))
+```
+
 Ein `if` sendet nur einen der beiden Werte (die zweite Zeile von F9):
 
 ```fuga clean value=0.0,1.0,0.0

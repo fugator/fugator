@@ -134,6 +134,7 @@ def scan_defisland(node, scope, owner, facts):
     facts.bindings.extend(frame.bindings)
     for b, e in zip(frame.bindings, inputs):
         facts.note('inputs', (b, e))
+    facts.note('bodies', list(head.body))                # a sequence (LET-05, LET-12)
     for e in head.body:
         scan(e, scope + (frame,), None, facts)
 ```

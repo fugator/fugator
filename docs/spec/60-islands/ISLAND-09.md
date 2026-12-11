@@ -30,6 +30,21 @@ In der Folge, in der alle Köpfe in Korpus, Probe und Szenarien stehen, ist es d
 (port a n)
 ```
 
+Der Körper ist eine Folge nach [[LET-05]] (F1 Folge 4): Vor dem letzten Ausdruck steht, was den Typ `Unit` hat. Zwei `send` hintereinander sind gültig, und `main` liest das zweite ([[PORT-12]]); eine Zahl davor meldet der Prüfer mit `E-TYP-08` ([[LET-12]]):
+
+```fuga clean value=0,2,2
+(defisland a :tick 120 :out [(n Int :init 0)]
+  (send 1 -> n)
+  (send 2 -> n))
+(port a n)
+```
+
+```fuga finding=E-TYP-08@2
+(defisland a :tick 120 :out [(n Int :init 0)]
+  1
+  (send 1 -> n))
+```
+
 Steht vorn kein Name, fehlt einem Schlüsselwort sein Wert oder fehlt nach dem Kopf der Körper, ist es keine Island, und der Prüfer meldet `E-FORM-03` ([[FORM-01]]):
 
 ```fuga finding=E-FORM-03@1

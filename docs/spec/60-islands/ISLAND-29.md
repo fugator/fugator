@@ -21,4 +21,18 @@ Die Island `a` mit 50 Hz sendet in jedem Tick `tick-rate`; `main` liest in Tick 
 (port a r)
 ```
 
-`tick-rate` im ersten Tick bei `:tick 48000 :block 256` ist 48000.0, bei `:tick (block 512 :of 48000)` 93.75 ([[ISLAND-21]]), im Bildtakt ohne Bildschirm 60.0 ([[ISLAND-23]]).
+Die Beispiele des Dokuments: `tick-rate` im ersten Tick bei `:tick 120` ist 120.0, bei `:tick 48000 :block 256` 48000.0. Der Startwert von `r0` liest es in Tick 0, und die Island sendet es danach in jedem Tick:
+
+```fuga clean value=0.0,120.0,120.0
+(defisland a :tick 120 :out [(r Float :init 0.0)]
+  (let [r0 (prev r0 tick-rate)] (send r0 -> r)))
+(port a r)
+```
+
+```fuga clean value=0.0,48000.0,48000.0
+(defisland klang :tick 48000 :block 256 :out [(r Float :init 0.0)]
+  (let [r0 (prev r0 tick-rate)] (send r0 -> r)))
+(port klang r)
+```
+
+Bei `:tick (block 512 :of 48000)` ist es 93.75 ([[ISLAND-21]]), im Bildtakt ohne Bildschirm 60.0 ([[ISLAND-23]]).
