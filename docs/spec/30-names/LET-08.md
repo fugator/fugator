@@ -5,13 +5,13 @@ title: "Verdeckt im ganzen `let`"
 status: proposed
 decisions:
   - "[[ADR-0031]]"
-implementation: "in `lookup_let` ([[LET-03]]) und am Kopf jedes Aufrufs ([[20-expressions]]): Was ein Name ohne Bindung meint, steht in keiner Bindung des Programms, also findet die Suche die Bindung des `let` überall darin; bindet ein `let` oder `fn` einen Namen, der wie eine Form heißt, hält das Modell an ([[NR-38]])"
+implementation: "in `lookup_let` ([[LET-03]]) und am Kopf jedes Aufrufs ([[20-expressions]]): Was ein Name ohne Bindung meint, steht in keiner Bindung des Programms, also findet die Suche die Bindung des `let` überall darin; nur die Namen der siebzehn Kernformen meinen am Kopf eines Aufrufs immer die Form ([[LET-10]])"
 ---
 # LET-08 Verdeckt im ganzen `let`
 
 > Eine Bindung verdeckt im ganzen `let`, was derselbe Name ohne Bindung meint.
 
-Ohne Bindung meint ein Name etwas, wenn er eingebaut ist oder aus der Bibliothek kommt: die Operatoren und Werte, die kern 1.3 beim Namen nennt, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Ob auch der Name einer Form dazugehört, fragt [[NR-38]]. Der Satz beantwortet [[NR-31]]. Vor seiner Bindung im selben `let` ist ein solcher Name damit kein äußerer Name im Sinn von [[LET-06]], sondern ein Vorwärtsverweis, und den gibt es nur in `prev` ([[LET-03]]):
+Ohne Bindung meint ein Name etwas, wenn er eingebaut ist oder aus der Bibliothek kommt: die Operatoren und Werte, die kern 1.3 beim Namen nennt, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Dazu gehören auch die Köpfe der Umschreibungen, `try` und `frame` ([[LET-11]]), nicht aber die Namen der siebzehn Kernformen; die bindet kein Programm ([[LET-10]]). Der Satz beantwortet [[NR-31]]. Vor seiner Bindung im selben `let` ist ein solcher Name damit kein äußerer Name im Sinn von [[LET-06]], sondern ein Vorwärtsverweis, und den gibt es nur in `prev` ([[LET-03]]):
 
 ```fuga finding=E-NAME-01@1
 (let [a (not true)
