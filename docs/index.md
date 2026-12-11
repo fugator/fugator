@@ -40,7 +40,7 @@ Seit dem 09.12.2026 gelaufen sind die Prüfung bei GitHub, mit `check` und `self
 
 ## Was gilt
 
-Die Spezifikation in Lesereihenfolge: [[00-foundations]], [[10-reading]], [[20-expressions]], [[30-names]], [[35-if]], [[40-state]], [[42-reset-when]], [[44-every-when]], [[46-entered]], [[50-fn]], [[52-defop]], [[53-purity]], [[54-types]], [[56-records]], [[58-match]], [[59-interfaces]], [[60-islands]], [[62-effects]], [[80-guarantees]], [[90-program]].
+Die Spezifikation in Lesereihenfolge: [[00-foundations]], [[10-reading]], [[20-expressions]], [[30-names]], [[35-if]], [[40-state]], [[42-reset-when]], [[44-every-when]], [[46-entered]], [[48-for-each]], [[50-fn]], [[52-defop]], [[53-purity]], [[54-types]], [[56-records]], [[58-match]], [[59-interfaces]], [[60-islands]], [[62-effects]], [[64-collections]], [[80-guarantees]], [[90-program]].
 
 ![[rules.base#All]]
 

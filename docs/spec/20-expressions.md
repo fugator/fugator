@@ -63,6 +63,7 @@ LOOKUPS = []              # functions(name, scope, in_prev) -> (binding, how) or
 WAITING = []              # functions(name, scope) -> True if a call of the name, where nothing binds it and it names no core form, waits for a question (chapter 52)
 AROUND = []               # functions(trees) -> frames the top level puts around every tree (chapter 52)
 AFTER = []                # functions(facts) that look at the whole walk once it is done (chapter 52)
+BRACKETS = {}             # opening bracket -> (scanner, evaluator) of a bracket without a head that is a value (chapter 64)
 CORE_FORMS = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface', 'instance', 'defisland',
               'fn', 'let', 'if', 'match', 'for-each', 'prev', 'reset-when', 'every-when', 'catch')    # kern 1.1
 
@@ -99,6 +100,8 @@ def scan(node, scope, owner, facts):
         leave_open(facts, 'holes', f'_ in Zeile {node.line}')
     elif begins_with_digit(node):
         leave_open(facts, 'NR-29', f'Blatt {node.text} in Zeile {node.line}')
+    elif isinstance(node, Seq) and node.open in BRACKETS:
+        BRACKETS[node.open][0](node, scope, owner, facts)
     elif isinstance(node, Seq):
         leave_open(facts, 'values', f'Klammer {node.open} in Zeile {node.line}')
 
@@ -558,6 +561,8 @@ def evaluate(node, env, run):
             return value([evaluate(a, env, run) for a in node.items[1:]], run, node)
         if head in OPERATORS:
             return apply_operator(head, [evaluate(a, env, run) for a in node.items[1:]])
+    if isinstance(node, Seq) and node.open in BRACKETS:
+        return BRACKETS[node.open][1](node, env, run)
     not_modelled('values', f'Zeile {node.line}')
 ```
 
