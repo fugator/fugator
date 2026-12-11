@@ -416,6 +416,10 @@ def value_wrong(root):
     sub(one(root, 'rule', rf'^{FENCE}fuga[^\n]*value='), rf'^({FENCE}fuga[^\n]*value=\S+)', r'\g<1>9')
 
 
+def effects_wrong(root):
+    sub(one(root, 'rule', rf'^{FENCE}fuga[^\n]*effects='), rf'^({FENCE}fuga[^\n]*effects=)\S+', r'\g<1>9->p')
+
+
 def line_wrong(root):
     sub(one(root, 'rule', rf'^{FENCE}fuga[^\n]*finding=[\w-]+@\d'), rf'^({FENCE}fuga[^\n]*finding=[\w-]+@)(\d+)', lambda m: m.group(1) + str(int(m.group(2)) + 7))
 
@@ -778,6 +782,7 @@ DEFECTS = [
     ('a decided decision without seal', not_sealed, ['but not sealed'], False),
     ('a seal on a proposal', sealed_too_early, ['carries a seal but is'], False),
     ('a wrong value expected', value_wrong, ['FAIL'], False),
+    ('a wrong effect expected', effects_wrong, ['FAIL'], False),
     ('a finding expected in the wrong line', line_wrong, ['FAIL'], False),
     ('an unknown attribute on an example', unknown_attribute, ['unknown attribute'], False),
     ('no example triggers the diagnostic', no_trigger, ['no example that triggers'], False),

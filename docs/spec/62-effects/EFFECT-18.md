@@ -28,9 +28,9 @@ Rechnet man den Tick ohne den Prüfer, sieht man die Wirkung nur, wenn die Bedin
 [((), [])]
 ```
 
-Weil `(when c k)` den Typ `Unit` hat, darf es vor dem letzten Ausdruck eines Körpers stehen ([[LET-12]]); der Wert ist 2:
+Weil `(when c k)` den Typ `Unit` hat, darf es vor dem letzten Ausdruck eines Körpers stehen ([[LET-12]]). Der Wert ist 2; mit `an` falsch läuft `(nothing)`, und kein Tick hat eine Wirkung:
 
-```fuga clean value=2,2
+```fuga clean value=2,2 effects=-,-
 (let [an false]
   (when an (nothing))
   2)

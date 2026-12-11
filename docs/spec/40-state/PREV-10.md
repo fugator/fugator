@@ -20,7 +20,7 @@ Wie in F72 ist der Lauf-Zustand eines `every-when` eigener Zustand ([[EVERY-03]]
   a)
 ```
 
-F71 ohne seine Kopfzeilen: Der Satz verlangt E-REIN-05 am `send` in Zeile 3. Das Modell kennt `send` nicht:
+F71 ohne seine Kopfzeilen: Der Satz verlangt E-REIN-05 am `send` in Zeile 3. Das Modell kennt `defisland` nicht und liest nichts darunter (Kasten `library` in [[20-expressions]]):
 
 ```fuga open=library
 (defisland welt :tick 60
