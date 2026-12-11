@@ -8,7 +8,7 @@ decisions:
 ---
 # READ-12 Ziffern
 
-> Nur `0` bis `9` sind Ziffern.
+> Nur 0 bis 9 sind Ziffern.
 
 Das sind die Ziffern, von denen [[READ-06]] und [[READ-08]] sprechen. Andere Zeichen, die Unicode als Ziffer führt, sind keine: die Ziffern anderer Schriften (`١٢` arabisch-indisch, `१२` Devanagari), breite (`１２`), hochgestellte (`²`) und eingekreiste (`①`). Ein Blatt, das mit einem von ihnen beginnt, ist nach [[READ-13]] trotzdem kein Name.
 
@@ -21,7 +21,7 @@ Das sind die Ziffern, von denen [[READ-06]] und [[READ-08]] sprechen. Andere Zei
 [True, False, False, False, False, False]
 ```
 
-Ein Blatt, in dem auf eine Ziffer eine andere Ziffer von Unicode folgt, ist keine Zahl. Es beginnt mit einer Ziffer und ist daher auch kein Name ([[READ-08]]), sondern ein Blatt wie `08:00`; dort hält das Modell an ([[NR-29]]):
+Ein Blatt, in dem auf eine Ziffer ein anderes Zeichen folgt, das Unicode als Ziffer führt, ist keine Zahl. Es beginnt mit einer Ziffer und ist daher auch kein Name ([[READ-08]]), sondern ein Blatt wie `08:00`; dort hält das Modell an ([[NR-29]]):
 
 ```fuga clean open=NR-29
 (+ 1 1٢)

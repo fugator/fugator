@@ -13,8 +13,8 @@ decisions:
 Als Ziffer führt Unicode ein Zeichen, dessen Numeric_Type Decimal oder Digit ist: die Ziffern anderer Schriften (`١٢`, `१२`), breite (`１２`), hochgestellte (`²`) und eingekreiste (`①`). Zahlzeichen wie `½` und `Ⅻ` führt es nicht als Ziffer. Ein solches Blatt ist keine Zahl ([[READ-12]]) und kein Name, also ein Blatt wie `08:00`; was es ist, fragt [[NR-29]].
 
 ```pycon
->>> [is_name(Atom(t, 1)) for t in ('١٢', '²', '१२', '１２', '①', '-١', '1٢', '2³¹')]
-[False, False, False, False, False, False, False, False]
+>>> [is_name(Atom(t, 1)) for t in ('١٢', '²', '१२', '１２', '①', '-١', '²x', '١a', '-²x')]
+[False, False, False, False, False, False, False, False, False]
 >>> [is_name(Atom(t, 1)) for t in ('x²', 'x١', 'π', '½', 'Ⅻ', '-x²')]
 [True, True, True, True, True, True]
 ```
@@ -23,6 +23,10 @@ Ein `let` bindet nur Namen ([[LET-01]]):
 
 ```fuga finding=E-FORM-03@1
 (let [١٢ 3] ١٢)
+```
+
+```fuga finding=E-FORM-03@1
+(let [²x 1] ²x)
 ```
 
 ```fuga clean value=3
@@ -40,7 +44,7 @@ Als Ausdruck hält ein solches Blatt das Modell an, auch in einem Zweig, der nie
 ```
 
 ```fuga clean open=NR-29
-(if false 2³¹ 1)
+(if false ² 1)
 ```
 
 ```fuga clean open=NR-29
@@ -52,12 +56,12 @@ Einen Fehler, den der Prüfer ohne das Blatt fände, findet er auch so: `(let [a
 Welche Zeichen Unicode als Ziffer führt, weiß das Modell aus den Tabellen seines Python, und die kennen nur eine Fassung von Unicode. Beginnt ein Blatt mit einem Zeichen jenseits von ASCII, das dieses Python nicht drucken kann, hält das Modell an, sobald der ganze Text gelesen ist (Kasten `unicode` in [[10-reading]]):
 
 ```pycon
->>> read('(f )')
+>>> read('(f \ue000)')
 Traceback (most recent call last):
     ...
 NotModelled: unicode: Zeichen U+E000 am Anfang eines Blattes in Zeile 1
->>> [text_of(t) for t in read('(f x)')]
-['(f x)']
+>>> [text_of(t) for t in read('(f x\ue000)')]
+['(f x\ue000)']
 ```
 
 ## Modell
