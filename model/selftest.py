@@ -19,12 +19,12 @@ grows. What a vault holds only for a while, the self-test brings along as its FI
 with code, a rule that waits for a decision, an interpretation, an open question and a box the
 code stops at, an example the checker leaves open at that question, an entry under errata and
 the document of a topic package. It plants the fixture into every copy, so the unchanged copy
-shows that check accepts it. What only the running model
-shows (its verdicts on the small programs, the delivery between islands) still comes from the
-model; a stop the small programs reach is planted by the case that removes it. In every copy the
-small programs go up to SIZE nodes only, never more than model/drivers/small.py names: enough for
-every case to show what it must, and a case that needs more is reported as missed. `check` itself
-runs them all, as many nodes as small.py names. The copies live in the temporary folder of the
+shows that check accepts it. What only the running model shows (its verdicts on the small
+programs, the delivery between islands, a code a finding carries) still comes from the model; a
+stop the small programs reach is planted by the case that removes it. In every copy the small
+programs go up to SIZE nodes only, never more than model/drivers/small.py names: enough for every
+case to show what it must, and a case that needs more is reported as missed. `check` itself runs
+them all, as many nodes as small.py names. The copies live in the temporary folder of the
 system and are removed afterwards; nothing is written into the repository. Standard library only.
 """
 import sys
@@ -944,6 +944,65 @@ def history_grew(root):
     (root / 'docs' / 'research' / 'selftest-note.md').write_text('Notiz.\n', encoding='utf-8')
 
 
+def without_drivers(root):
+    # the cases of the examples need no drivers: without them risk judges only examples and sessions, in seconds
+    for path in (root / 'model' / 'drivers').glob('*.py'):
+        path.unlink()
+
+
+def code_renamed(root):
+    # a finding gets another code: the verdict on an example changes, and no program or input moves between a stop and a
+    # verdict (ADR-0033)
+    sub(one(root, 'rule', r"Finding\('E-NAME-02'"), r"Finding\('E-NAME-02'", "Finding('E-NAME-09'")
+
+
+def checker_answers(root):
+    # where an example stopped at an open question, the checker reports a finding: the program gets a verdict (ADR-0033, 1)
+    sub(planted(root, 'SELFTEST-02'), r"leave_open\(facts, 'NR-98', 'nur im Selbsttest'\)", "facts.malformed.append((node.line, 'nur im Selbsttest'))")
+
+
+def checker_answers_unseen(root):
+    # the same, and the example is gone; the model after the change still judges it (ADR-0033, 2)
+    checker_answers(root)
+    drop_blocks(planted(root, 'SELFTEST-02'), r'fuga clean open=NR-98')
+
+
+def no_example_at_question(root):
+    without_drivers(root)
+    drop_blocks(planted(root, 'SELFTEST-02'), r'fuga clean open=NR-98')
+
+
+def checker_answers_new_example(root):
+    # the same, shown only by an example the change brings; the model before the change judges it too (ADR-0033, 2)
+    checker_answers(root)
+    append(planted(root, 'SELFTEST-02'), f'\n{FENCE}fuga\n(selftest)\n{FENCE}')
+
+
+def session_answered(root):
+    # an input of a session that stopped at an open question gives a result (ADR-0033, 3)
+    sub(planted(root, 'SELFTEST-02'), r"^(    )open_question\('NR-98'", r"\g<1>(lambda *words: None)('NR-98'")
+
+
+STOP_INPUT = r'^>>> stop_at_question\(\)\nTraceback[^\n]*\n    \.\.\.\nUnspecified: NR-98[^\n]*\n'
+
+
+def session_answered_unseen(root):
+    # the same, and the input is gone; the model after the change still runs it (ADR-0033, 3)
+    session_answered(root)
+    sub(planted(root, 'SELFTEST-02'), STOP_INPUT, '')
+
+
+def no_input_at_question(root):
+    without_drivers(root)
+    sub(planted(root, 'SELFTEST-02'), STOP_INPUT, '')
+
+
+def session_answered_new_input(root):
+    # the same, shown only by a session the change brings; the model before the change runs it too (ADR-0033, 2 and 3)
+    session_answered(root)
+    append(planted(root, 'SELFTEST-02'), f'\n{FENCE}pycon\n>>> stop_at_question()\n{FENCE}')
+
+
 ERRATUM = '"2026-12-11, Kontext: statt „a“ lies „b“"'
 
 
@@ -1061,9 +1120,20 @@ RISKS = [
     ('a proposed rule moves to another chapter', None, rule_moves, 'A', False),
     ('a decided rule moves to another chapter', decide_a_rule, rule_moves, 'C', False),
     ('a verdict the model already gave changes', None, operator_changed, 'B', True),
+    ('a verdict the model already gave on an example changes', without_drivers, code_renamed, 'B', True),
     ('a chapter takes a pattern away from the small programs', None, pattern_removed, 'B', True),
     ('a chapter takes its definition away from the small programs', None, top_removed, 'B', True),
     ('the stop at an open question is removed', stop_planted, stop_removed, 'C', True),
+    ('the checker gives a verdict where an example stopped at an open question', without_drivers, checker_answers, 'C', True),
+    ('the checker gives a verdict where an example stopped at an open question, and the example is gone', without_drivers,
+     checker_answers_unseen, 'C', True),
+    ('the checker gives a verdict where the model before stopped at an open question, shown only by a new example',
+     no_example_at_question, checker_answers_new_example, 'C', True),
+    ('an input of a session that stopped at an open question gives a result', without_drivers, session_answered, 'C', True),
+    ('an input of a session that stopped at an open question gives a result, and the input is gone', without_drivers,
+     session_answered_unseen, 'C', True),
+    ('an input that only a new session holds gives a result where the model before stopped at an open question',
+     no_input_at_question, session_answered_new_input, 'C', True),
     ('the delivery between islands changes', None, same_tick_delivery, 'B', True),
     ('the stop at an open question between islands is removed', islands_stop_planted, islands_stop_removed, 'C', True),
     ('a decided decision gets an entry under expects', None, decided_decision_expects, 'C', False),
