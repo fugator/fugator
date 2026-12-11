@@ -31,4 +31,4 @@ Wo nichts einen `Float` erwartet, ist es ein `Int`:
 1
 ```
 
-Ob ein erwarteter Typ in eine Rechnung hineinwirkt, wie in `(rgb (+ 1 2) 0 0)`, und wo sonst ein Typ erwartet wird, etwa am Parameter einer Funktion oder an der Zelle eines `prev`, sagen die Typen. Sie sind nicht entschieden; v0.2 lässt sie nur vorwärts fließen.
+Dass ein erwarteter Typ in eine Rechnung hineinwirkt, wie in `(rgb (+ 1 2) 0 0)`, sagt [[TYPE-01]]; wo sonst ein Typ erwartet wird, etwa am Parameter einer Funktion, [[TYPE-05]]. In den Startwert eines `prev` wirkt keine Erwartung ([[PREV-07]]); ob der Typ der Zelle an dem erwartet wird, was in sie kommt, fragt [[NR-45]].
