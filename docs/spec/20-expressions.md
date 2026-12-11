@@ -59,20 +59,23 @@ def leave_open(facts, question, what):
 ```python
 LOOKUPS = []              # functions(name, scope, in_prev) -> (binding, how) or None
 AROUND = []               # functions(trees) -> frames the top level puts around every tree (chapter 52)
-CLAIMS = []               # functions(node, scope) -> True where a later chapter has the walk not read a call (chapter 52)
+CORE_FORMS = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface', 'instance', 'defisland',
+              'fn', 'let', 'if', 'match', 'for-each', 'prev', 'reset-when', 'every-when', 'catch')    # kern 1.1
 
 
 def scan(node, scope, owner, facts):
     """Walk one expression; forms note names their own way."""
     if is_name(node):
         facts.uses.append(resolve(node, scope, owner, False))
-    elif is_call(node) and any(claim(node, scope) for claim in CLAIMS):
-        return                                           # a later chapter keeps this call from being read
-    elif is_call(node) and node.items[0].text in SCANNERS:
-        SCANNERS[node.items[0].text](node, scope, owner, facts)
     elif is_call(node) and is_name(node.items[0]):
         text = node.items[0].text
         head = resolve(node.items[0], scope, owner, False)    # the head of a call is a name like any other
+        if text in CORE_FORMS and text not in SCANNERS:
+            leave_open(facts, 'library', f'Form {text} in Zeile {node.line}')
+            return                                       # what stands under a form the model does not know is not read
+        if text in CORE_FORMS or (text in SCANNERS and head.binding is None):
+            SCANNERS[text](node, scope, owner, facts)    # a core form always; any other form only where no binding hides it
+            return
         if text not in OPERATORS and (head.binding is None or head.name != text):
             leave_open(facts, 'library', f'Operator {text} in Zeile {node.line}')
             return                                       # what stands under a head the model does not know is not read
@@ -109,6 +112,8 @@ def gather(trees):
 ```
 
 Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operatoren und Werte, die kern 1.3 beim Namen nennt, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Bindet ein `let` denselben Namen, verdeckt die Bindung ihn im ganzen `let` ([[LET-08]]).
+
+Am Kopf eines Aufrufs meint der Name einer der siebzehn Kernformen aus kern 1.1 immer die Form, denn kein Programm darf ihn binden ([[LET-10]]). Kennt das Modell die Form nicht, liest der Prüfer nichts darunter (Kasten `library`). Jeder andere Kopf ist ein Name wie jeder andere, auch der Kopf einer Umschreibung wie `every` und ein eingebauter Name wie `entered?`, die das Modell als Form liest: Verdeckt ihn eine Bindung in Sicht, ist der Aufruf der Aufruf ihres Werts ([[LET-08]], [[LET-11]]).
 
 ![[FORM-01]]
 
@@ -477,6 +482,8 @@ def written(path):
 
 ![[TICK-03]]
 
+![[TICK-04]]
+
 ![[NR-33]]
 
 ![[TICK-02]]
@@ -501,7 +508,7 @@ def evaluate(node, env, run):
         not_modelled('values' if '.' in node.text else 'library', f'Name {node.text}')
     if is_call(node):
         head = node.items[0].text
-        if head in FORMS:
+        if head in FORMS and (head in CORE_FORMS or head not in env.places):
             return FORMS[head](node, env, run)
         if head in env.places:
             value = evaluate(node.items[0], env, run)
@@ -513,7 +520,7 @@ def evaluate(node, env, run):
     not_modelled('values', f'Zeile {node.line}')
 ```
 
-Der Kopf eines Aufrufs ist ein Name wie jeder andere: Bindet ein `let` oder ein Parameter ihn, wird sein Wert aufgerufen, auch wenn ein Operator so heißt. Ebenso der Name, den ein `defop` definiert ([[52-defop]]). Was das Aufrufen heißt, sagt das Kapitel der Form, die den Wert liefert ([[50-fn]], [[52-defop]]); ist der Wert keine Funktion, ist das Programm nicht bestimmt (Kasten `signatures`). Der Wert bekommt die Argumente, den Tick und den Aufruf selbst, denn an dessen Ort legt ein Operator seine Instanz.
+Der Kopf eines Aufrufs ist ein Name wie jeder andere: Bindet ein `let` oder ein Parameter ihn, wird sein Wert aufgerufen, auch wenn ein Operator oder eine Form des Modells so heißt, die keine Kernform ist ([[LET-10]]). Ebenso der Name, den ein `defop` definiert ([[52-defop]]). Was das Aufrufen heißt, sagt das Kapitel der Form, die den Wert liefert ([[50-fn]], [[52-defop]]); ist der Wert keine Funktion, ist das Programm nicht bestimmt (Kasten `signatures`). Der Wert bekommt die Argumente, den Tick und den Aufruf selbst, denn an dessen Ort legt ein Operator seine Instanz.
 
 ## Kleine Programme
 
