@@ -210,7 +210,7 @@ Außerhalb von Obsidian gibt `python model/spec.py register` dieselbe Liste aus.
 
 ## Was geprüft wird
 
-`python model/spec.py check` (Sekunden):
+`python model/spec.py check` (Minuten, fast alle für die kleinen Programme):
 
 1. Jede Notiz hat ihre Eigenschaften; die Kennung ist der Dateiname; jeder Verweis hat ein Ziel.
 2. Jede Regel, Frage, Zusage und Annahme ist in genau einem Kapitel eingebettet und liegt in dessen Ordner; jedes Kapitel lädt und benutzt nur, was es unter `needs` nennt.
@@ -226,9 +226,9 @@ Außerhalb von Obsidian gibt `python model/spec.py register` dieselbe Liste aus.
 12. Was nur ein Werkzeug liest, trägt keine eigenen Regeln: `CLAUDE.md` besteht aus der einen Zeile, die `AGENTS.md` einbindet; jede Datei unter `.claude/agents/` nennt ein bekanntes Modell und nur Skills, die es gibt, und steht in `AGENTS.md`; eine zweite Kopie der Skills weicht nicht ab.
 13. Was von anderen stammt, ist unverändert: Jede Datei eines übernommenen Skills hat die Prüfsumme, die `.claude/skills/vendored.json` nennt, keine fehlt und keine ist dazugekommen, und `THIRD-PARTY.md` nennt Quelle, Stand und Lizenz.
 
-`python model/mutation.py` (etwa eine Minute): ändert am Modell jeweils eine Kleinigkeit und sieht nach, ob ein Beispiel es bemerkt.
+`python model/mutation.py` (Minuten): ändert am Modell jeweils eine Kleinigkeit und sieht nach, ob ein Beispiel es bemerkt.
 
-`python model/selftest.py` (etwa eine Minute): baut in eine Kopie des Ordners je einen Mangel ein und sieht nach, ob `check` ihn meldet, und macht je eine Änderung und sieht nach, ob `risk` ihr die richtige Klasse gibt. Zuletzt ruft der Selbsttest `spec.py` mit Befehlszeilen auf, die das Werkzeug einmal falsch gelesen hat, und sieht nach, ob jede Antwort die Zeile enthält, die sie enthalten muss.
+`python model/selftest.py` (etwa eine Minute, weniger als `check`, denn in seinen Kopien rechnet er die kleinen Programme nur bis zu der Zahl von Knoten, die er nennt): baut in eine Kopie des Ordners je einen Mangel ein und sieht nach, ob `check` ihn meldet, und macht je eine Änderung und sieht nach, ob `risk` ihr die richtige Klasse gibt. Zuletzt ruft der Selbsttest `spec.py` mit Befehlszeilen auf, die das Werkzeug einmal falsch gelesen hat, und sieht nach, ob jede Antwort die Zeile enthält, die sie enthalten muss.
 
 `python model/spec.py risk --base origin/main`: die Klasse einer Änderung und ihre Gründe, dazu, wie viele Urteile über die kleinen Programme und den Korpus neu gegeben, geändert oder zurückgenommen sind.
 
