@@ -3,7 +3,7 @@ type: rule
 id: PORT-28
 title: "Keine Glättung"
 status: decided
-source: "E15 (kern 7 Nr. 8)"
+source: "korpus/befunde.md E15"
 decisions:
   - "[[ADR-0056]]"
 implementation: "kein eigener Code: `show` sendet den Wert des Faders, wie er ist (`show_sends` in [[PORT-24]]); `smooth` gehört zur Bibliothek"

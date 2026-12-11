@@ -3,7 +3,7 @@ type: rule
 id: ISLAND-18
 title: "Zustand liegt in einer Island"
 status: decided
-source: "W5 Regel 2 (kern 7 Nr. 1)"
+source: "korpus/befunde.md W5 Regel 2"
 decisions:
   - "[[ADR-0056]]"
 implementation: "`run_islands` in [[61-ports]] rechnet jeden Tick einer Island mit ihren Zellen; was auf oberster Ebene steht, rechnet mit den Zellen von `main`"
@@ -12,7 +12,7 @@ implementation: "`run_islands` in [[61-ports]] rechnet jeden Tick einer Island m
 
 > Zustand, den ein Programm führt, liegt immer in einer Island (die eingebaute Island `show` eingeschlossen).
 
-Wortgleich aus W5 Regel 2, wie [[ADR-0056]] unter Z1 ihn zitiert. Ein `prev` auf oberster Ebene liegt in `main` ([[TICK-01]]) und zählt deren Ticks; ein `prev` im Körper einer Island liegt in dieser Island und zählt ihre:
+Wortgleich aus W5 Regel 2 (kern 7 Nr. 1), wie [[ADR-0056]] unter Z1 ihn zitiert. Ein `prev` auf oberster Ebene liegt in `main` ([[TICK-01]]) und zählt deren Ticks; ein `prev` im Körper einer Island liegt in dieser Island und zählt ihre:
 
 ```fuga clean value=1,2,3
 (let [n (+ (prev n 0) 1)]

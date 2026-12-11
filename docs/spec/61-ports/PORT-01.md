@@ -36,6 +36,12 @@ Ein Eintrag ist eine Klammer mit Name und Typ; ein Name allein ist keiner:
 (defisland a :tick 120 :out [n] 1)
 ```
 
+Die Einträge stehen in eckigen Klammern, auch ein einzelner:
+
+```fuga finding=E-FORM-03@1
+(defisland a :tick 120 :out (n Int :init 0) (send 1 -> n))
+```
+
 `:to` an einem Ausgang und `:on` an einem Eingang halten am Kasten `sources`:
 
 ```fuga clean open=sources

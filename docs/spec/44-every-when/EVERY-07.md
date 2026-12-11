@@ -3,7 +3,7 @@ type: rule
 id: EVERY-07
 title: "Die Zeit im Körper"
 status: decided
-source: "E14 (kern 7 Nr. 9)"
+source: "korpus/befunde.md E14"
 decisions:
   - "[[ADR-0056]]"
 ---

@@ -3,7 +3,7 @@ type: rule
 id: ISLAND-20
 title: "Zwei Arten Takt"
 status: decided
-source: "E13 (kern 7 Nr. 2)"
+source: "korpus/befunde.md E13"
 decisions:
   - "[[ADR-0056]]"
 ---

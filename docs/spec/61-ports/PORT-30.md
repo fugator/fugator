@@ -11,14 +11,14 @@ diagnostic: E-PORT-02
 
 > Hat ein Control keinen `:default`, gilt vor der ersten Nachricht aus `show` dasselbe wie an einem Wert-Port.
 
-Aus F6, Folge 2 ([[ADR-0056]]), als Satz N15: Ohne `:init` am Leser ist es `E-PORT-02` ([[PORT-07]]). Ob `:default` Pflicht ist, entscheidet NK. Was `show` für ein Control ohne `:default` sendet, solange das Pult nichts gibt, kennt das Modell nicht (Kasten `library`).
+Aus F6, Folge 2 ([[ADR-0056]]), als Satz N15: Ohne `:init` am Leser ist es `E-PORT-02` ([[PORT-07]]). Ob `:default` Pflicht ist, entscheidet NK. Mit `:init` am Leser ist es gültig. Was `show` für ein Control ohne `:default` sendet, solange das Pult nichts gibt, kennt das Modell nicht, und sein Lauf hält dort an (Kasten `sources` in [[61-ports]]).
 
 ```fuga finding=E-PORT-02@2
 (Control c)
 (control c)
 ```
 
-```fuga clean
+```fuga clean open=sources
 (Control c)
 (control c :init 0.5)
 ```

@@ -34,6 +34,13 @@ In einer Island im Block-Takt:
 (defisland fx :tick (block 512 :of 48000) :out [(m Int :init 0)] (send (count (port takt e :offset 0)) -> m))
 ```
 
+An einem Eingang im Kopf einer Island auf dem Raster:
+
+```fuga finding=E-FORM-03@2
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(defisland fx :tick 120 :in [(e (Events Int) :from takt :offset 0)] :out [(m Int :init 0)] (send (count e) -> m))
+```
+
 Eine negative Zahl:
 
 ```fuga finding=E-FORM-03@2

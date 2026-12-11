@@ -3,7 +3,7 @@ type: rule
 id: PORT-24
 title: "Die Island show"
 status: decided
-source: "E15 (kern 7 Nr. 8)"
+source: "korpus/befunde.md E15"
 decisions:
   - "[[ADR-0056]]"
 ---

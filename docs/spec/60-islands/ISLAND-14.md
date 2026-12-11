@@ -26,6 +26,13 @@ Aus F1 ([[ADR-0056]]), Satz N7. Der Code ist der aus [[FORM-01]]: "Jede Kernform
 (defisland a :out [(n Int :init 0)] (send 1 -> n))
 ```
 
+Jedes Schlüsselwort einmal, `:tick` dabei, und `:replicate :exact` gehört zum Kopf ([[ISLAND-13]]):
+
+```fuga clean value=0,1,1
+(defisland a :tick 120 :replicate :exact :out [(n Int :init 0)] (send 1 -> n))
+(port a n)
+```
+
 ## Modell
 
 Der Prüfer legt einen falsch geschriebenen Kopf zu den Formen, die [[FORM-01]] meldet, und liest von der Island nichts weiter.

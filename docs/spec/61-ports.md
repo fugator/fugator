@@ -58,6 +58,12 @@ def scan_control(node, scope, owner, facts):
     scan_read(node, scope, owner, facts, 1, 'control-reads')
 ```
 
+Steht ein Leser nicht so da, sagt die Signatur von `port`, was gilt, und die kennt das Modell nicht (Kasten `signatures` in [[20-expressions]]):
+
+```fuga open=signatures
+(port a)
+```
+
 Von einer Deklaration `(Control name angaben…)` liest das Modell den Namen und `:default` ([[PORT-29]]); den Ausdruck hinter `:default` liest der Prüfer auf oberster Ebene.
 
 ```python
@@ -70,6 +76,12 @@ def scan_control_declaration(node, scope, owner, facts):
     facts.note('controls', node)
     if option(parts[1], ':default') is not None:
         scan(option(parts[1], ':default'), scope, owner, facts)
+```
+
+Eine Deklaration, die nicht so dasteht oder nicht auf oberster Ebene steht, kennt das Modell nicht (Kasten `library`):
+
+```fuga open=library
+(Control c :default)
 ```
 
 Wo das Modell anhält, weil es eine Quelle, eine Angabe oder einen Typ nicht kennt, legt es fest, wenn der Gang fertig ist: Eine Quelle, die keine Island des Programms ist, und `:to` und `:on` halten am Kasten `sources` unten; eine Island, die falsch geschrieben ist, ist eine Island des Programms, und der Prüfer meldet sie ([[ISLAND-14]], [[PORT-01]]), `:read :interpolated` und jede Angabe einer Deklaration `Control` außer `:default` am Kasten `library` in [[20-expressions]]. Eine Angabe, die zweimal steht, eine, die ein Leser nicht kennt, eine Lese-Art, die es nicht gibt, und ein `:offset`, das keine Zahl ist, sagt die Signatur von `port`, und die kennt das Modell nicht (Kasten `signatures` in [[20-expressions]]).
@@ -134,6 +146,34 @@ def reading_stops(facts):
 
 
 AFTER.append(reading_stops)
+```
+
+Eine Lese-Art, die es nicht gibt, eine Angabe zum zweiten Mal und ein `:offset`, das keine Zahl ist:
+
+```fuga open=signatures
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(port a n :read :manchmal)
+```
+
+```fuga open=signatures
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(port a n :init 1 :init 2)
+```
+
+```fuga open=signatures
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(defisland klang :tick 48000 :block 256 :out [(m Int :init 0)] (send (count (port takt e :offset viel)) -> m))
+```
+
+An `control` kennt das Modell nur `:init` und `:read`, und ein Control ohne Deklaration ist eine Quelle von außen:
+
+```fuga open=library
+(Control c :default 0.5)
+(control c :offset 1)
+```
+
+```fuga open=sources
+(control c)
 ```
 
 Ein Leser liest den Ausgang einer Island. Für die Regeln unten findet der Prüfer zu jedem Leser den Eintrag, den er liest, und zu jedem Namen, was an seiner Stelle steht.
@@ -236,6 +276,17 @@ Hier kann `files` aus dem Modul `core show` kommen:
   (send 1.0 -> files))
 ```
 
+Ein `send` ohne `->` und eines an eine Deklaration, hier das Gerät `qlab` aus 34-protokolle:
+
+```fuga open=signatures
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 n))
+```
+
+```fuga open=sources
+(OscOut qlab :address "10.0.0.5" :port 53000)
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1.0 -> qlab))
+```
+
 ![[PORT-13]]
 
 ![[PORT-14]]
@@ -333,6 +384,16 @@ def events_in_every_when(facts):
             yield Finding('E-TAKT-01', w.line, 'im Körper eines every-when liest der Tick Events; sammle sie außen')
         elif None in found:
             not_modelled('signatures', f'ob der Körper des every-when in Zeile {w.line} Events liest')
+```
+
+`f` rechnet Events zu einer Zahl, aber das sieht der Prüfer der Form des Aufrufs `(f es)` nicht an:
+
+```fuga open=signatures
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(let [f (fn [x] (count x))
+      es (port takt e)
+      n (f es)]
+  (every-when true n))
 ```
 
 ## Der Lauf der Islands

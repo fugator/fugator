@@ -3,7 +3,7 @@ type: rule
 id: PORT-10
 title: "Mehrere Schreiber"
 status: decided
-source: "E15 (kern 7 Nr. 7)"
+source: "korpus/befunde.md E15"
 decisions:
   - "[[ADR-0056]]"
 implementation: "kein eigener Code: An einen Ausgang sendet nur seine Island; mehrere Schreiber gibt es nur über `:to`, und dort hält das Modell am Kasten `sources` in [[61-ports]]"

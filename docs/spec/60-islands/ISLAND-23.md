@@ -18,7 +18,12 @@ Aus Z15 ([[ADR-0056]]), mit E13 ("ohne Bildschirm fester Takt 60") und [[ISLAND-
 (port a r)
 ```
 
-Mit Bildschirm ist ein Tick ein gezeigtes Bild (E13), und seine Zeit hängt an der Anzeige; das enthält das Modell nicht (Kasten `display-clock`).
+Mit Bildschirm ist ein Tick ein gezeigtes Bild (E13), und seine Zeit hängt an der Anzeige; das enthält das Modell nicht (Kasten `display-clock`). Eine Island im Bildtakt mit `:replicate :exact` rechnet das Modell nicht: Mit Bildschirm hätte sie keinen festen Takt (Kasten `offline`):
+
+```fuga clean open=offline
+(defisland a :tick :display :replicate :exact :out [(n Int :init 0)] (send 1 -> n))
+(port a n)
+```
 
 ## Modell
 

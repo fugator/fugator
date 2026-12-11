@@ -3,7 +3,7 @@ type: rule
 id: PORT-25
 title: "Ein Control lesen"
 status: decided
-source: "E15 (kern 7 Nr. 8)"
+source: "korpus/befunde.md E15"
 decisions:
   - "[[ADR-0056]]"
 implementation: "`eval_control` in [[PORT-26]]: Ein Control liest wie ein Port mit `:latest`; `:read :interpolated` hält am Kasten `library` (`how_read` in [[61-ports]])"

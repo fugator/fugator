@@ -3,7 +3,7 @@ type: rule
 id: PORT-03
 title: "Zwei Lese-Arten"
 status: decided
-source: "E15 (kern 7 Nr. 7)"
+source: "korpus/befunde.md E15"
 decisions:
   - "[[ADR-0056]]"
 implementation: "`read_port` in [[PORT-04]]; `:read :interpolated` hält am Kasten `library` (`how_read` in [[61-ports]])"

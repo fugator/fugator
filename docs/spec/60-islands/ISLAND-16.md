@@ -18,6 +18,14 @@ Aus P1 ([[ADR-0056]]), Satz N24, mit dem Code eines doppelten Namens im `let` ([
 (defisland a :tick 120 :out [(m Int :init 0)] (send 2 -> m))
 ```
 
+Mit zwei Namen sind es zwei Islands, und ihre Ausgänge dürfen gleich heißen. `main` liest in Tick 1 die Nachricht von `a` aus Tick 0 und die von `b` aus Tick 1:
+
+```fuga clean value=0,3,3
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(defisland b :tick 120 :out [(n Int :init 0)] (send 2 -> n))
+(+ (port a n) (port b n))
+```
+
 ## Modell
 
 ```python

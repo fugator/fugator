@@ -3,7 +3,7 @@ type: rule
 id: EVERY-09
 title: "Events im Körper"
 status: decided
-source: "E14 (kern 7 Nr. 9)"
+source: "korpus/befunde.md E14"
 decisions:
   - "[[ADR-0056]]"
 diagnostic: E-TAKT-01

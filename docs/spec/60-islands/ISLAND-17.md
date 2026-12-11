@@ -17,6 +17,13 @@ Aus P1 ([[ADR-0056]]), Satz N26, wie `defop` ([[DEFOP-06]]). Eine Island ist ein
 (let [x 1] (defisland a :tick 60 :out [(n Int :init 0)] (send x -> n)))
 ```
 
+Auf oberster Ebene ist sie gültig:
+
+```fuga clean value=0,1,1
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(port a n)
+```
+
 ## Modell
 
 Der Prüfer liest von einem `defisland`, das nicht auf oberster Ebene steht, nichts weiter.

@@ -30,6 +30,20 @@ In der Folge, in der alle Köpfe in Korpus, Probe und Szenarien stehen, ist es d
 (port a n)
 ```
 
+Steht vorn kein Name, fehlt einem Schlüsselwort sein Wert oder fehlt nach dem Kopf der Körper, ist es keine Island, und der Prüfer meldet `E-FORM-03` ([[FORM-01]]):
+
+```fuga finding=E-FORM-03@1
+(defisland 5 :tick 120 1)
+```
+
+```fuga finding=E-FORM-03@1
+(defisland a :tick)
+```
+
+```fuga finding=E-FORM-03@1
+(defisland a :tick 120)
+```
+
 ## Modell
 
 Ein Kopf ist gültig geschrieben, wenn nach dem Namen Paare stehen und danach der Körper mit mindestens einem Ausdruck, wie bei jeder Form mit Körper. Ob jedes Schlüsselwort höchstens einmal steht und `:tick` dabei ist, prüft `words_fault`; was sonst am Kopf falsch sein kann, [[ISLAND-14]].
