@@ -1,0 +1,40 @@
+---
+type: rule
+id: PREV-10
+title: "Ein Code für den Startwert"
+status: proposed
+decisions:
+  - "[[ADR-0042]]"
+implementation: "noch keine eigene: Eigenen Zustand im Startwert meldet das Modell schon ([[PREV-06]]); Wirkungen kennt es nicht (Kasten `effects` in [[30-names]]), und ob ein Operator Zustand hat, leitet es nicht ab (Kasten `derived` in [[52-defop]])"
+---
+# PREV-10 Ein Code für den Startwert
+
+> Startwert eines `prev`: E-REIN-05, auch für einen Operator mit Zustand und für eine Wirkung (Probe F55, F71, F72).
+
+Der erste Punkt der Liste zu P1 ([[ADR-0042]]): ein Code je Stelle, für den Startwert E-REIN-05, gleich ob dort eigener Zustand entsteht ([[PREV-06]]), ein Operator mit Zustand aufgerufen wird ([[PREV-09]]) oder eine Wirkung steht. Rein heißt ohne Zustand und ohne Wirkung ([[PURE-05]]); welche Formen Wirkungen sind, sagt [[PURE-06]]. F55, F71 und F72 sind Fälle der Probe unter `probe/v2/neu/fehler/`.
+
+Wie in F72 ist der Lauf-Zustand eines `every-when` eigener Zustand ([[EVERY-03]]), und das meldet das Modell schon:
+
+```fuga finding=E-REIN-05@1
+(let [a (prev a (every-when true 1))]
+  a)
+```
+
+F71 ohne seine Kopfzeilen: Der Satz verlangt E-REIN-05 am `send` in Zeile 3. Das Modell kennt `send` nicht:
+
+```fuga open=library
+(defisland welt :tick 60
+  :out [(zahl Float :init 0.0) (start (Events Float))]
+  (let [a (prev a (do (send 1.0 -> start) 0.0))]
+    (send (+ a 1.0) -> zahl)))
+
+(output main (fill (rel 1.0) (port welt zahl)))
+```
+
+Über einen Aufruf gilt derselbe Code ([[PURE-08]]); mit `warne` aus [[FN-14]] verlangt der Satz E-REIN-05 am Aufruf in Zeile 2:
+
+```fuga open=library
+(defop warne [(text String)] -> Unit (emit (Warn text)))
+(let [a (prev a (do (warne "neu") 0))]
+  a)
+```
