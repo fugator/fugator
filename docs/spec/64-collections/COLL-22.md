@@ -44,14 +44,14 @@ Ebenso, wenn die Elemente von `ys` einen anderen Typ haben als die von `xs`, auc
 
 ## Modell
 
-Ob `append` eine `Seq` als Ziel nimmt, ist offen ([[NR-71]]). Das Modell hält dort an: der Prüfer, wo der Text die `Seq` zeigt (Abschnitt „Was der Text über eine Sammlung zeigt“ in [[64-collections]]), und das Rechnen, wo sie ankommt.
+Was `append` an einer `Seq` als Ziel tut, ist offen ([[NR-71]]). Das Modell hält dort an: der Prüfer, wo der Text zeigt, dass eine `Seq` das Ziel sein kann, auch nur in einem Zweig eines `if` oder in einem Aufruf einer Funktion (Abschnitt „Was der Text über eine Sammlung zeigt“ in [[64-collections]]), und das Rechnen, wo sie ankommt.
 
 ```python
 @rule('COLL-22')
 def append_to_seq(facts):
     for node in facts.notes.get('operations', []):
         args = call_parts(node)[0]
-        if node.items[0].text == 'append' and args and collection_kind(args[0], facts) == 'seq':
+        if node.items[0].text == 'append' and args and 'seq' in kinds_of(args[0], facts, calls=True):
             open_question('NR-71', f'append in Zeile {node.line} an eine Seq')
     return []
 
