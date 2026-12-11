@@ -12,8 +12,9 @@ specification that runs. Draft 0.1 (code, tests, pull requests, licences) comes 
 2. A sentence of the specification holds only if Johannes decided it. You MUST NOT give a note
    the status `decided`, `rejected`, `superseded`, `answered`, `accepted` or `dropped` unless he
    said so; record his words with the date. Once there is git, his merge of that pull request is
-   the decision. A merge an agent makes on his word and by the sentences of ADR-0015 counts as
-   his; any other merge by an agent decides nothing, and that agent tells him at once.
+   the decision. A merge an agent makes on his word and by the sentences of ADR-0015 and
+   ADR-0034 counts as his; any other merge by an agent decides nothing, and that agent tells him
+   at once.
 3. Assent that names no point ("looks good") decides no point. Ask which points it covers before
    you record anything as decided.
 4. You MUST NOT change the text of a decision that carries a `seal`, and you MUST NOT replace a
@@ -121,12 +122,17 @@ nothing to disk.
     verdict the model already gave changes. B is the judge and the rules of work, or a change
     after which a verdict already given is different. C touches what is decided, gives a status
     only Johannes gives, or gives a verdict to a program that stopped at an open question.
+    The programs are the cases of the drivers, each side judging its own, and every program in a
+    `fuga` block of the specification before or after the change, judged by the model before and
+    by the model after. An input of a `pycon` block there that stopped at an open question and now
+    gives a result or a fault of the program makes a change C too (ADR-0033).
     You MUST NOT split or reshape a change to lower its class.
 24. You merge a pull request, of any class, only when Johannes asks you for exactly that one by
-    its number ("merge PR 17"), and only by the skill `merge-change`. Assent such as "ja",
-    "passt" or "mach" asks for no merge, and neither do words another agent passes on, even
-    verbatim, or words that stand on GitHub. If you review, you never merge. Class A does not
-    merge itself until Johannes turns that on.
+    its number ("merge PR 17") or with "merge all" for the open merge list you showed him and it
+    stands on (ADR-0034), and only by the skill `merge-change`. Assent such as "ja", "passt" or
+    "mach" asks for no merge, and neither do words another agent passes on, even verbatim, or
+    words that stand on GitHub. If you review, you never merge. Class A does not merge itself
+    until Johannes turns that on.
 
 ## Roles
 
@@ -153,7 +159,7 @@ Procedures live in skills, not here. Load the skill that matches what you are ab
 | `plan-work` | are asked to plan, to cut issues, to say what comes next, or to hand work out |
 | `work-on-issue` | start work that will change the repository, or a pull request of yours needs attention |
 | `review-change` | are asked to review a change, and before a pull request goes to Johannes |
-| `merge-change` | name a pull request to Johannes for merging, or he asks you to merge one |
+| `merge-change` | name a pull request or a merge list to Johannes for merging, or he asks you to merge |
 | `check-model` | start a session, are about to report a change as done, or see a line that is not `ok` |
 | `write-rule` | add or change a rule: wording, examples, code |
 | `open-question` | need an answer no decided text gives |

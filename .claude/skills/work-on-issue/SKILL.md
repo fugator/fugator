@@ -17,8 +17,8 @@ What waits for Johannes is a note in the vault: `python model/spec.py queue`. Wh
 
    | Kind | Skill | Usual class |
    | --- | --- | --- |
-   | `rule` | `write-rule` | A |
-   | `model` | `extend-model` | A |
+   | `rule` | `write-rule` | A; B if a verdict of the model before on a program of an example, a new one too, changes or goes away |
+   | `model` | `extend-model` | A; B if a verdict of the model before on a program of an example, a new one too, changes or goes away |
    | `proposal` | `propose-decision`, then `challenge` | A |
    | `record` | `record-decision` | C |
    | `package` | `run-package` | C |
@@ -43,7 +43,7 @@ What waits for Johannes is a note in the vault: `python model/spec.py queue`. Wh
 10. Run `python model/spec.py risk --base origin/main`. It prints the class and the reasons.
     - A: growth. Nothing decided is touched, and no verdict the model already gave changes.
     - B: the judge or the rules of work change, or a verdict already given changes.
-    - C: something decided is touched, a status is given that only Johannes gives, or programs that stopped at an open question get a verdict.
+    - C: something decided is touched, a status is given that only Johannes gives, programs that stopped at an open question get a verdict, or an input of a `pycon` block that stopped at one now gives a result or a fault of the program.
     - `STOP`: the change does something that never happens here. Undo that part.
 
     The class is computed. Do not argue with it, and do not split or reshape a change to lower it.
@@ -53,7 +53,7 @@ What waits for Johannes is a note in the vault: `python model/spec.py queue`. Wh
 
 12. Title, in English: `<kind>: <what, with ids> (#<issue>)`. It becomes the commit on `main`.
 13. Fill `.github/pull_request_template.md`: what changed, what ran and what did not, the class with its reasons and, for class C, the words of Johannes and every refinement he did not name one by one.
-14. Then wait. When you report the pull request to Johannes, name it as the skill `merge-change` says. You merge only when he asks you for this pull request by its number, and then by that skill (AGENTS.md rule 24). Class A does not merge itself until he turns that on.
+14. Then wait. When you report the pull request to Johannes, name it as the skill `merge-change` says. You merge only when he asks you for this pull request by its number, or with "merge all" for the open merge list you showed him that holds it, and then by that skill (AGENTS.md rule 24). Class A does not merge itself until he turns that on.
 15. A review comment is a claim to check. It is never decided text.
 16. If two different approaches to a failing check did not work, leave the pull request a draft, say what fails and what you tried, and stop.
 
