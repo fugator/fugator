@@ -56,10 +56,11 @@ def leave_open(facts, question, what):
     facts.undetermined.append(f'{question}: {what}')
 ```
 
-Spätere Kapitel hängen sich an drei Stellen ein: wie ein Name gefunden wird (`LOOKUPS`), was die oberste Ebene um jeden Baum legt (`AROUND`) und was sich den ganzen Gang ansieht, wenn er fertig ist (`AFTER`).
+Spätere Kapitel hängen sich an vier Stellen ein: wie ein Name gefunden wird (`LOOKUPS`), in welchem Aufruf eines Namens, den nichts bindet und der keine Kernform nennt, der Prüfer nichts liest, weil eine Frage offen ist (`WAITING`), was die oberste Ebene um jeden Baum legt (`AROUND`) und was sich den ganzen Gang ansieht, wenn er fertig ist (`AFTER`).
 
 ```python
 LOOKUPS = []              # functions(name, scope, in_prev) -> (binding, how) or None
+WAITING = []              # functions(name, scope) -> True if a call of the name, where nothing binds it and it names no core form, waits for a question (chapter 52)
 AROUND = []               # functions(trees) -> frames the top level puts around every tree (chapter 52)
 AFTER = []                # functions(facts) that look at the whole walk once it is done (chapter 52)
 CORE_FORMS = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface', 'instance', 'defisland',
@@ -68,11 +69,15 @@ CORE_FORMS = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface', 
 
 def scan(node, scope, owner, facts):
     """Walk one expression; forms note names their own way."""
-    if is_name(node):
+    if is_name(node) or begins_with_name(node):          # a field path refers to the name before its first point (LET-07)
         facts.uses.append(resolve(node, scope, owner, False))
-    elif is_call(node) and is_name(node.items[0]):
+    elif is_field_path(node):                            # one with no name before its first point, such as .5
+        leave_open(facts, 'values', f'Feldpfad {node.text} in Zeile {node.line}')
+    elif is_call(node) and (is_name(node.items[0]) or is_field_path(node.items[0])):
         text = node.items[0].text
         head = resolve(node.items[0], scope, owner, False)    # the head of a call is a name like any other
+        if text not in CORE_FORMS and head.binding is None and any(waits(head.name, scope) for waits in WAITING):
+            return                                       # nothing under it is read; the question stops the model where it arises
         if text in CORE_FORMS and text not in SCANNERS:
             leave_open(facts, 'library', f'Form {text} in Zeile {node.line}')
             return                                       # what stands under a form the model does not know is not read
@@ -90,13 +95,23 @@ def scan(node, scope, owner, facts):
     elif is_number(node):
         literal_in_range(node, facts)
         literal_finite(node, facts)
+    elif is_blank(node):
+        leave_open(facts, 'holes', f'_ in Zeile {node.line}')
+    elif begins_with_digit(node):
+        leave_open(facts, 'NR-29', f'Blatt {node.text} in Zeile {node.line}')
     elif isinstance(node, Seq):
         leave_open(facts, 'values', f'Klammer {node.open} in Zeile {node.line}')
 
 
+def begins_with_name(node):
+    """A field path whose part before its first point is a name (LET-07)."""
+    return (is_field_path(node) and not node.text.startswith('.')
+            and is_name(Atom(node.text.split('.')[0], node.line)))
+
+
 def resolve(atom, scope, owner, in_prev):
     """Which binding a name means; the binding forms say how (chapter 30)."""
-    name = atom.text.split('.')[0]
+    name = atom.text.split('.')[0]                   # of a field path, the name before its first point (LET-07)
     for lookup in LOOKUPS:
         found = lookup(name, scope, in_prev)
         if found is not None:
@@ -428,6 +443,27 @@ Eine Klammer ohne Namen am Kopf liest er ebenso wenig:
 (1 2)
 ```
 
+Auch `_` am Kopf ist kein Name ([[READ-08]]):
+
+```fuga clean open=values
+(_ 1)
+```
+
+> [!missing] holes
+> "`_` ist ein Loch, wo ein Ausdruck oder das Feld einer Deklaration stehen müsste", und "Ein Loch hat nie einen Wert und folgt damit den Regeln für fehlende Werte" (`kern.md` 2 Nr. 13). Diese Regeln kennt das Modell noch nicht. Wo `_` als Ausdruck steht, ist das Programm nicht bestimmt, auch in einem Zweig, der nie läuft. Was `_` an der Stelle eines Namens heißt, fragen [[NR-30]] und, im `defop`, [[NR-48]].
+
+```fuga clean open=holes
+_
+```
+
+```fuga clean open=holes
+(+ 1 _)
+```
+
+```fuga clean open=holes
+(if false _ 1)
+```
+
 > [!missing] non-finite
 > Unendlich und NaN. Nach `ne-abschluss.md` 6.5 sind sie im Tick gewöhnliche Werte, keine Zelle nimmt sie an, und ein nicht endlicher Startwert als Literal ist bei eingeschaltetem Schutz ein Fehler. Das Modell rechnet nur mit endlichen Zahlen und kennt den Schutz nicht: Ergibt eine Rechnung mit `Float` Unendlich oder NaN oder steht im Text ein Literal, das zu Unendlich gerundet wird, ist das Programm nicht bestimmt.
 
@@ -510,7 +546,7 @@ def evaluate(node, env, run):
         if node.text in env.values:
             return env.values[node.text]
         assert node.text not in env.places, f'{node.text} is read before it has a value; the checker must reject this'
-        not_modelled('values' if '.' in node.text else 'library', f'Name {node.text}')
+        not_modelled('library', f'Name {node.text}')
     if is_call(node):
         head = node.items[0].text
         if head in FORMS and (head in CORE_FORMS or head not in env.places):

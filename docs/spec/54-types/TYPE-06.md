@@ -17,13 +17,13 @@ Bestätigt als Z9 ([[ADR-0036]]). kern 2 Nr. 13 sagt vom Loch: "es ist keine Ker
 (rgb _ 0 0)
 ```
 
-```fuga clean open=library
+```fuga clean open=holes
 (let [x _]
   (+ x 0.5))
 ```
 
 Auch als Bedingung eines `if` passt ein Loch, obwohl dort ein `Bool` stehen muss ([[IF-04]]); das Programm ist gültig und hat keinen Wert:
 
-```fuga clean open=library
+```fuga clean open=holes
 (if _ 1 2)
 ```
