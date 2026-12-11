@@ -403,6 +403,13 @@ AFTER.append(effect_where_no_effect)
   a)
 ```
 
+Ebenso ein `output` im Körper eines `fn`:
+
+```fuga clean open=effect-purity
+(let [f (fn [x] (output main x))]
+  (f 1))
+```
+
 Im Körper eines Operators, den ein `fn` aufruft, hält das Modell am Ziel an, hier an `system` und am `emit`; im Körper eines `let` auf oberster Ebene darf die Wirkung stehen:
 
 ```pycon
