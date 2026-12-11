@@ -45,13 +45,13 @@ Welche Werte ein Pool trägt, sagt [[COLL-15]]. Liefert der Körper über einem 
 ```python
 def result_of(node, first, rows, results):
     """The result has the kind of the first collection; over a pool the same places are filled."""
+    values = items(results, f'das Ergebnis des for-each in Zeile {node.line}')
     if not isinstance(first, Pool):
-        return items(results, f'das Ergebnis des for-each in Zeile {node.line}')
-    kinds = {type(v) for v in results}
-    if len(kinds) > 1 or not kinds <= {int, float, bool}:
+        return values
+    if values.kind not in (int, float, bool, None):
         not_modelled('signatures', f'das Ergebnis des for-each in Zeile {node.line} über einen Pool')
     places = list(first.places)
     for row, value in zip(rows, results):
         places[row[0][0]] = value
-    return pool_of(kinds.pop() if kinds else None)(tuple(places), first.generations, first.filled, first.ring)
+    return pool_of(values.kind)(tuple(places), first.fills, first.filled, first.ring)
 ```

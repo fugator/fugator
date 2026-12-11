@@ -60,9 +60,9 @@ EMPTY = Empty()
 class Pool:
     """A pool: a fixed number of places, each with a value or empty."""
     places: tuple         # per place its value, or EMPTY
-    generations: tuple    # per place how often it was filled
+    fills: tuple          # each place each time it was filled, in that order; how often a place was filled is its generation
     filled: tuple         # the filled places in the order they were filled, the oldest first
-    ring: bool = False    # :overflow :ring
+    ring: bool            # :overflow :ring
 
     kind = None
 

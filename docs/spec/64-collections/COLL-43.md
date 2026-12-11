@@ -40,7 +40,7 @@ def steps(node, n, env, run):
     options = call_parts(node)[1]
     limit = evaluate(options[':max'], env, run) if ':max' in options else None
     if not is_int(n) or (limit is not None and not is_int(limit)):
-        not_modelled('signatures', f'{node.items[0].text} in Zeile {node.line} mit {show_value(n)} Schritten')
+        not_modelled('signatures', f'die Schrittzahl {show_value(n)} in Zeile {node.line}')
     if limit is not None and limit < 0:
         open_question('NR-61', f':max {limit} in Zeile {node.line}')
     return max(n, 0) if limit is None else min(max(n, 0), limit)

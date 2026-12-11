@@ -24,6 +24,12 @@ N22 ([[ADR-0052]], P9). Angaben von Deklarationen und Definitionen regelt der Sa
 (list 1 2 3)
 ```
 
+Die Elemente sind Ausdrücke wie die Argumente von `list`; ein `prev` über einem Ausdruck ohne Namen bekommt auch dort den Hinweis aus [[PREV-05]]:
+
+```fuga finding=W-ZUSTAND-03@1 value=[0],[3]
+[(prev (+ 1 2) 0)]
+```
+
 Eine leere Liste trägt ihren Typ: `(list Int)` ist eine leere Liste aus `Int`, wie im Startwert von [[PREV-08]]:
 
 ```fuga clean value=0

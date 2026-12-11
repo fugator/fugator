@@ -56,10 +56,10 @@ def eval_pool(node, env, run):
         open_question('NR-61', f'Pool mit :capacity {size} in Zeile {node.line}')
     ring = ':overflow' in options
     if ':init' not in options:
-        return pool_of(kind)((EMPTY,) * size, (0,) * size, (), ring)
+        return pool_of(kind)((EMPTY,) * size, (), (), ring)
     init = evaluate(options[':init'], env, run)
     values = tuple(call(init, [i], run, node) for i in range(size))
     if any(type(v) is not kind for v in values):
         not_modelled('signatures', f':init des Pools in Zeile {node.line} gibt einen Wert anderer Art')
-    return pool_of(kind)(values, (1,) * size, tuple(range(size)), ring)
+    return pool_of(kind)(values, tuple(range(size)), tuple(range(size)), ring)
 ```

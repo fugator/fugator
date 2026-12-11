@@ -16,7 +16,12 @@ Das Kapitel bringt die Regeln des Pakets Sammlungen ([[ADR-0052]]) zu den eingeb
 
 Die eingebauten Operatoren über Sammlungen gehören zur Bibliothek ([[COLL-01]]); das Modell kennt sie, wie es die eingebauten Operatoren aus [[20-expressions]] kennt. Ein Aufruf hat seine Argumente, dann seine Angaben paarweise, jede ein Keyword mit ihrem Wert. Die Tabelle nennt für jeden Operator die Zahl seiner Argumente, seine Angaben und an welchen Stellen ein Delegate steht. Ein Delegate ist ein Argument, das der Operator aufruft: ein `fn` oder der Name eines `defop`. Der Prüfer meldet die Delegates, damit für sie gilt, was [[FN-05]] für Delegates sagt; für `:init` an einem Pool ebenso, und `:init` schreibt er dazu eigens auf ([[PURE-12]]).
 
-`(list Int)` ist eine leere Liste aus `Int`, so wie [[PREV-08]] einen leeren Startwert mit seinem Typ schreibt; ein Typ an dieser Stelle und am Kopf eines Pools ist kein Name, den der Prüfer auflöst. Das Modell kennt die Typen `Int`, `Float` und `Bool`.
+`(list Int)` ist eine leere Liste aus `Int`, so wie [[PREV-08]] einen leeren Startwert mit seinem Typ schreibt; am Kopf eines Pools steht ebenso ein Typ. Das Modell kennt die Typen `Int`, `Float` und `Bool`. Bindet ein `let` einen dieser Namen, meint er dort den Wert der Bindung, nicht den Typ ([[LET-08]]); was dann am Kopf eines Pools steht, sagen die Signaturen, und das Modell hält an:
+
+```fuga clean open=signatures
+(let [Int 3]
+  (count (pool Int :capacity 2 :domain :cpu)))
+```
 
 ```python
 OPERATIONS = {            # head: (number of arguments, None for any; the options it takes; positions of its delegates)
@@ -53,9 +58,14 @@ def call_parts(node):
     return args, {w.text: v for w, v in zip(words, rest[1::2])}
 
 
-def type_name(node, scope, owner):
+def bound_here(atom, facts):
+    """Does a binding in sight give the name at this place its meaning?"""
+    return any(u.path == atom.path and u.binding is not None for u in facts.uses)
+
+
+def type_named(node, facts):
     """Int, Float or Bool where nothing binds the name: the types the model knows."""
-    return is_name(node) and node.text in KINDS and resolve(node, scope, owner, False).binding is None
+    return is_name(node) and node.text in KINDS and not bound_here(node, facts)
 
 
 def scan_operation(node, scope, owner, facts):
@@ -72,16 +82,12 @@ def scan_operation(node, scope, owner, facts):
         facts.note('inits', options[':init'])
     if with_delegate(node):
         facts.note('delegates', args[1].path)            # the error is E-SAMMLUNG-07, not a function value
-    typed = head == 'pool' or (head == 'list' and len(args) == 1 and type_name(args[0], scope, owner))
-    if head == 'pool' and not (args and type_name(args[0], scope, owner)):
+    for a in args + [v for v in options.values() if not is_keyword(v)]:
+        scan(a, scope, owner, facts)
+    if head == 'pool' and not (args and type_named(args[0], facts)):
         leave_open(facts, 'signatures', f'der Typ des Pools in Zeile {node.line}')
     if head == 'pool' and not (':domain' in options and options[':domain'].text == ':cpu'):
         leave_open(facts, 'gpu-pools', f'Pool ohne :domain :cpu in Zeile {node.line}')
-    for a in args[1:] if typed else args:
-        scan(a, scope, owner, facts)
-    for value in options.values():
-        if not is_keyword(value):
-            scan(value, scope, owner, facts)
 
 
 for head in OPERATIONS:
@@ -90,8 +96,7 @@ for head in OPERATIONS:
 
 def scan_vector(node, scope, owner, facts):
     facts.note('vectors', node)
-    typed = len(node.items) == 1 and type_name(node.items[0], scope, owner)
-    for item in () if typed else node.items:
+    for item in node.items:
         scan(item, scope, owner, facts)
 
 
@@ -159,9 +164,11 @@ def bound_expression(node, facts):
     return None
 
 
-def hidden(node, facts):
-    """Does a binding hide the head of this call?"""
-    return any(u.path == node.items[0].path and u.binding is not None for u in facts.uses)
+def built_in(node, facts):
+    """The operation a call calls, where no binding hides its name; None for anything else."""
+    if is_call(node) and not bound_here(node.items[0], facts):
+        return node.items[0].text
+    return None
 
 
 def collection_kind(node, facts, seen=()):
@@ -174,9 +181,10 @@ def collection_kind(node, facts, seen=()):
     if is_name(node):
         e = bound_expression(node, facts)
         return None if e is None else collection_kind(e, facts, seen)
-    if not is_call(node) or hidden(node, facts):
+    head = built_in(node, facts)
+    if head is None:
         return None
-    head, args = node.items[0].text, node.items[1:]
+    args = node.items[1:]
     if head in ('list', 'iterate-all'):
         return 'list'
     if head in ('range', 'bounded'):
@@ -192,11 +200,12 @@ def collection_kind(node, facts, seen=()):
     if head == 'prev' and len(args) == 2:
         kind = collection_kind(args[1], facts, seen)
         return 'list' if kind == 'seq' else kind
-    if head == 'if' and len(args) == 3:
+    if head == 'if':
         kinds = {collection_kind(b, facts, seen) for b in args[1:]}
         return kinds.pop() if len(kinds) == 1 else None
-    if head == 'let' and let_parts(node) is not None:
-        return collection_kind(let_parts(node)[2][-1], facts, seen)
+    if head == 'let':
+        parts = let_parts(node)
+        return None if parts is None else collection_kind(parts[2][-1], facts, seen)
     return None
 
 
@@ -206,18 +215,24 @@ def fixed_length(node, facts, seen=()):
         return None
     seen += (node.path,)
     if isinstance(node, Seq) and node.open == '[':
-        return 0 if len(node.items) == 1 and is_name(node.items[0]) and node.items[0].text in KINDS else len(node.items)
+        return written_length(node.items, facts)
     if is_name(node):
         e = bound_expression(node, facts)
         return None if e is None else fixed_length(e, facts, seen)
-    if not is_call(node) or hidden(node, facts):
+    head = built_in(node, facts)
+    if head is None:
         return None
-    head, args = node.items[0].text, node.items[1:]
+    args = node.items[1:]
     if head == 'list':
-        return 0 if len(args) == 1 and is_name(args[0]) and args[0].text in KINDS else len(args)
+        return written_length(args, facts)
     if head == 'range' and len(args) == 1 and is_number(args[0]) and '.' not in args[0].text:
         return max(integer(args[0].text), 0)
     return None
+
+
+def written_length(items, facts):
+    """How many elements a list has that is written out: (list Int) and [Int] have none."""
+    return 0 if len(items) == 1 and type_named(items[0], facts) else len(items)
 
 
 def kinds_in(node, facts):
@@ -242,6 +257,31 @@ Ein Name, der vor seiner Bindung steht, und ein Name, der sich ohne `prev` selbs
 
 ```fuga finding=E-KAUSAL-01@1
 (let [xs xs] (for-each [x xs] x))
+```
+
+Ein `let` im Körper eines `for-each` zeigt, was es bindet, wie jedes andere:
+
+```fuga clean value=[[0|0]|[0|0]],[[5|6]|[5|6]]
+(for-each [i (range 2)]
+  (let [xs [5 6]]
+    (for-each [x xs] (prev x 0))))
+```
+
+An einem Parameter zeigen erst die Typen, was für eine Sammlung es ist, ebenso an einem `if`, dessen Zweige verschiedene Arten zeigen, und am Aufruf eines Namens, den ein `let` bindet, auch wenn er `range` heißt ([[LET-08]]):
+
+```fuga clean open=signatures
+(defop f [(xs (List Int))] -> (List Int) (for-each [x xs] (prev x 0)))
+(f [1 2])
+```
+
+```fuga clean open=signatures
+(let [t (+ (prev t -1) 1)]
+  (for-each [x (if (< t 1) (append (pool Int :capacity 2 :domain :cpu) [5]) [5 6])] (prev x 0)))
+```
+
+```fuga clean open=signatures
+(let [range (fn [n] [1 2 3])]
+  (for-each [i (range 2)] (prev i 0)))
 ```
 
 ![[COLL-13]]
@@ -360,16 +400,20 @@ def state_in_init(facts):
 
 ![[NR-54]]
 
-Was im Körper eines `for-each` Zustand hat, sagt [[ADR-0042]] Z1: eine Zelle, also ein `prev` im Körper auf einen Namen, den der `for-each` oder sein Körper bindet, ein `every-when`, `(entered?)` in einem eigenen Zweig und ein Operator mit Zustand. Ob ein Operator Zustand hat, leitet der Compiler ab; das Modell nicht (Kasten `derived` in [[52-defop]]). Ob `(entered?)`, das das Bit des Elements selbst liest, Zustand im Körper ist, ist offen ([[NR-57]]).
+Was im Körper eines `for-each` Zustand hat, sagt [[ADR-0042]] Z1: eine Zelle, also ein `prev` im Körper auf einen Namen, den der `for-each` oder sein Körper bindet, ein `every-when`, `(entered?)` in einem eigenen Zweig und ein Operator mit Zustand. Ein `prev` über einem Ausdruck ohne Namen ist eine Zelle am Ort des `prev` ([[PREV-02]]), also im Körper; ein `prev` auf einen Namen von außerhalb liest dessen Zelle, wie im `fn` ([[FN-02]]). Ob ein Operator Zustand hat, leitet der Compiler ab; das Modell nicht (Kasten `derived` in [[52-defop]]). Ob `(entered?)`, das das Bit des Elements selbst liest, Zustand im Körper ist, ist offen ([[NR-57]]).
 
 ```python
+def own_cell(p, node):
+    """A prev over an expression without a name, or on a name bound in this node, makes a cell of its own, as in a fn (FN-02)."""
+    return p.target is None or (p.target.binding is not None and lies_in(p.target.binding.place, node.path))
+
+
 def has_state(node, facts):
     """Does a cell arise in the body of this for-each? Where the model does not know, it stops."""
     body = each_parts(node)[2]
     for p in facts.notes.get('prevs', []):
-        if any(lies_in(p.place, b.path) for b in body):
-            if p.target is None or p.target.binding is None or lies_in(p.target.binding.place, node.path):
-                return True
+        if any(lies_in(p.place, b.path) for b in body) and own_cell(p, node):
+            return True
     if any(lies_in(n.path, b.path) for n in facts.notes.get('every-whens', []) for b in body):
         return True
     entered = [(b, e) for e in facts.notes.get('entered', []) for b in body if lies_in(e.path, b.path)]

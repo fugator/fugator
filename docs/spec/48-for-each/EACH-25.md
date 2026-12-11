@@ -44,7 +44,7 @@ def key_of(node, row, first, options, env, run):
     """The key of an element: over a pool its place and generation, else the value of :key, without :key the index."""
     position = row[0][0]
     if isinstance(first, Pool):
-        return (position, first.generations[position])
+        return (position, first.fills.count(position))
     if ':key' not in options:
         return position
     return a_key(evaluate(options[':key'], bound(node, row, env, None, run), run), node)
