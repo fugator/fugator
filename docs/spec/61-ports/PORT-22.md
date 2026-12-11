@@ -11,7 +11,7 @@ diagnostic: E-FREI-01
 
 > Ein `:init` im Kopf einer Island ist umgebungsfrei; was dort liest, Zustand hat oder wirkt, meldet der Prüfer mit `E-FREI-01`.
 
-Aus P4 ([[ADR-0056]]), als Satz N30. Der Kopf gehört zu keinem Tick, und ein `:init` dort gilt, bevor ein Leser rechnet. [[ADR-0042]] verlangt Umgebungsfreiheit an Stellen dieser Art („Wo umgebungsfrei verlangt ist, in Methoden, `Migrate`, `:else` an Feldern und an `Stored` und in Delegates von `Test … :expect`: E-FREI-01“); der Kopf einer Island steht dort nicht, das ist die Lesart. Ein `:init` am Leser gilt dagegen wie der Startwert eines `prev`: rein, Lesen erlaubt (kern 9.1).
+Aus P4 ([[ADR-0056]]), als Satz N30. Der Kopf gehört zu keinem Tick, und ein `:init` dort gilt, bevor ein Leser rechnet. [[ADR-0042]] verlangt Umgebungsfreiheit an Stellen dieser Art („Wo umgebungsfrei verlangt ist, in Methoden, `Migrate`, `:else` an Feldern und an `Stored` und in Delegates von `Test … :expect`: E-FREI-01“); der Kopf einer Island steht dort nicht, das ist die Lesart. Ein `:init` am Leser gilt dagegen wie der Startwert eines `prev`: rein, Lesen erlaubt (kern 9.1). Welchen Code ein Verstoß dort hat, sagt kein Satz; das Modell hält dort an (Kasten `init-purity` in [[61-ports]]).
 
 Das Beispiel des Dokuments: Das `:init` liest ein Control.
 
@@ -25,6 +25,12 @@ Zustand:
 
 ```fuga finding=E-FREI-01@1
 (defisland a :tick 120 :out [(n Float :init (let [x (+ (prev x 0.0) 1.0)] x))] (send 1.0 -> n))
+```
+
+Auch `tick-rate` liest, an jedem Ort ([[ISLAND-30]]):
+
+```fuga finding=E-FREI-01@1
+(defisland a :tick 120 :out [(n Float :init tick-rate)] (send 1.0 -> n))
 ```
 
 Rechnen ist erlaubt:
@@ -47,11 +53,22 @@ Am Leser darf ein `:init` lesen; `main` liest in Tick 0 das Control `start` (P4)
 Was liest, Zustand hat oder wirkt, sucht der Prüfer im `:init` selbst und in den Operatoren, die es aufruft (`in_body` in [[52-defop]]): `port`, `control`, `send`, `emit`, die Namen `tick-rate`, `tick-dt` und `now` und die Orte, an denen eine Zelle entsteht oder der Kontext gelesen wird.
 
 ```python
+def effect_places(facts):
+    """Where the program acts: send and emit."""
+    return [n.path for t in facts.top for n in inside(t) if is_call(n) and n.items[0].text in ('send', 'emit')]
+
+
 def environment_places(facts):
     """Where the program reads, has state or acts (kern 3 Nr. 8)."""
-    forms = [n.path for t in facts.top for n in inside(t) if is_call(n) and n.items[0].text in ('port', 'control', 'send', 'emit')]
+    reads = [n.path for t in facts.top for n in inside(t) if is_call(n) and n.items[0].text in ('port', 'control')]
     names = [u.path for u in facts.uses if u.binding is None and u.name in ('tick-rate',) + TIME]
-    return forms + names + state_places(facts)
+    return reads + names + state_places(facts) + effect_places(facts)
+
+
+def found_in(node, places, facts):
+    """Does one of the places lie in the node or in the body of an operator it calls (in_body in 52-defop)?"""
+    return any(lies_in(p, node.path) for p in places) or any(
+        lies_in(call.path, node.path) and in_body(defop, places, facts) for call, defop in operator_calls(facts))
 
 
 @rule('PORT-22')
@@ -61,8 +78,6 @@ def init_not_free(facts):
         head = island_head(node)
         for e in entries(head, ':in') + entries(head, ':out'):
             init = e.get(':init')
-            if init is not None and (any(lies_in(p, init.path) for p in places)
-                                     or any(lies_in(call.path, init.path) and in_body(defop, places, facts)
-                                            for call, defop in operator_calls(facts))):
+            if init is not None and found_in(init, places, facts):
                 yield Finding('E-FREI-01', e.node.line, f'das :init von {e.name.text} der Island {head.name.text} ist nicht umgebungsfrei')
 ```

@@ -30,6 +30,34 @@ Die beiden Programme geben dieselben Werte; im ersten steht `:read :all` am Eing
 (port b m)
 ```
 
+Auch ohne `:offset` liest ein Eingang Events an eine Island im Sample-Takt wie `port`, eine Blocklänge später ([[ISLAND-33]]); das Programm gibt dieselben Werte wie das erste dort, in dem `klang` mit `port` liest:
+
+```fuga clean value=-1,657,1457,2257
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(defisland klang :tick 48000 :block 256 :in [(e (Events Int) :from takt)] :out [(m Int :init -1)]
+  (let [s (+ (prev s -1) 1)]
+    (if (< 0 (count e)) (send s -> m) (nothing))))
+(port klang m)
+```
+
+Der Name eines Eingangs ist im Körper ein Name wie einer, den ein `let` bindet. Ein `prev` liest seine Zelle, und die gehört der Island, nicht dem Körper eines `reset-when` darin ([[PREV-02]], [[RESET-04]]). In Tick 0 von `b` gibt `(prev n -9)` den Startwert, in Tick 1 den Wert von `n` in Tick 0, die −1 aus dem `:init` von `a`, und in Tick 2 die 0, die `a` in Tick 0 gesendet hat, obwohl das `reset-when` in jedem Tick neu beginnt. `main` liest jeweils einen Tick später:
+
+```fuga clean value=-5,-9,-1,0
+(defisland a :tick 60 :out [(n Int :init -1)]
+  (let [k (+ (prev k -1) 1)] (send k -> n)))
+(defisland b :tick 60 :in [(n Int :from a)] :out [(m Int :init -5)]
+  (reset-when true (send (prev n -9) -> m)))
+(port b m)
+```
+
+Darum heißt ein Eingang auch nicht wie eine Kernform ([[LET-10]]):
+
+```fuga finding=E-NAME-04@2
+(defisland a :tick 60 :out [(if Int :init 0)] (send 1 -> if))
+(defisland b :tick 60 :in [(if Int :from a)] :out [(m Int :init 0)] (send 1 -> m))
+(port b m)
+```
+
 ## Modell
 
 ```python

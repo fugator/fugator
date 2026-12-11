@@ -32,5 +32,15 @@ tick-dt
 ```python
 def period(clock, k):
     """The show time since the previous tick of the island; in its first tick the time until its second."""
-    return clock.time(k) - clock.time(k - 1) if k > 0 else clock.time(1) - clock.time(0)
+    j = max(k, 1)
+    return clock.time(j) - clock.time(j - 1)
+```
+
+Bei 13 Hz liegen die Ticks nicht gleich weit auseinander, denn 13 teilt 254.016.000.000 nicht ([[ISLAND-01]]). `tick-dt` folgt dem Raster, und im ersten Tick gilt die erste Periode ([[ISLAND-29]]):
+
+```pycon
+>>> [Clock(13).time(k) for k in range(4)]
+[0, 19539692307, 39079384615, 58619076923]
+>>> [period(Clock(13), k) for k in range(4)]
+[19539692307, 19539692307, 19539692308, 19539692308]
 ```

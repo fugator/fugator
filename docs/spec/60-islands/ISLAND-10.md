@@ -26,6 +26,12 @@ Aus F1 ([[ADR-0056]]), Satz N2, mit F1 Folge 1: Hinter `:tick` steht kein Ausdru
 (defisland a :tick 0 :out [(n Int :init 0)] (send 1 -> n))
 ```
 
+Die kleinste ist 1. Eine Periode von einer Sekunde liegt über `:max-dt`, und dazu gibt der Prüfer einen Hinweis ([[ISLAND-31]]):
+
+```fuga finding=W-HINWEIS-09@1
+(defisland a :tick 1 1)
+```
+
 Im Bildtakt rechnet eine Island im Modell wie `main` mit festem Takt 60 ([[ISLAND-23]]); `main` liest ihre Nachricht aus Tick 0 in seinem Tick 1, die aus Tick 1 in Tick 2:
 
 ```fuga clean value=0,1,1

@@ -171,8 +171,8 @@ class Clock:
         return self.time(k - k % self.block)
 
     def after(self, t):
-        """How many ticks lie at time t or before: the first tick whose time lies after t."""
-        k = 0
+        """How many ticks lie at time t or before: the first tick whose time lies after t. Tick 0 lies at 0, before every t."""
+        k = 1
         while self.time(k) <= t:
             k += 1
         return k

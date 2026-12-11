@@ -42,6 +42,12 @@ Die Einträge stehen in eckigen Klammern, auch ein einzelner:
 (defisland a :tick 120 :out (n Int :init 0) (send 1 -> n))
 ```
 
+Runde Klammern um die Einträge sind kein Vektor:
+
+```fuga finding=E-FORM-03@1
+(defisland a :tick 120 :out ((n Int :init 0)) (send 1 -> n))
+```
+
 `:to` an einem Ausgang und `:on` an einem Eingang halten am Kasten `sources`:
 
 ```fuga clean open=sources

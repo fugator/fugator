@@ -95,10 +95,14 @@ Ein deklariertes Ziel ist kein Port von `main`. Das Modell hält schon an seiner
 ['library', 'library', 'sources', 'main-ports']
 ```
 
-Ein `send`, das nicht so geschrieben ist, liest der Prüfer nicht. Fehlt `->`, hält das Modell an; steht dahinter kein Name, ist es `E-FORM-03` ([[PORT-13]]):
+Ein `send`, das nicht so geschrieben ist, liest der Prüfer nicht. Fehlt `->` oder steht hinter dem Ziel noch etwas, hält das Modell an; steht dahinter kein Name, ist es `E-FORM-03` ([[PORT-13]]):
 
 ```fuga clean open=signatures
 (send 1 p)
+```
+
+```fuga clean open=signatures
+(send 1 -> p q)
 ```
 
 ```fuga finding=E-FORM-03@1

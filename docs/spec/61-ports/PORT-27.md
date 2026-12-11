@@ -21,6 +21,15 @@ Die Island `c` rechnet mit 50 Hz. Der Fader springt in Tick 5 von `show` (41,667
 [0.800000011920929, 0.800000011920929, 0.800000011920929, 0.30000001192092896]
 ```
 
+Tick 6 von `show` liegt bei 50 ms, zur selben Zeit wie Tick 1 einer Island mit 20 Hz. Eine Nachricht liest erst ein Tick nach ihrer Sendezeit ([[ISLAND-03]]), also liest `d` den neuen Wert in Tick 2 (100 ms):
+
+```pycon
+>>> text = '''(Control helligkeit :default 0.8)
+... (defisland d :tick 20 (control helligkeit))'''
+>>> island_values(text, 'd', 3, faders={'helligkeit': {6: 0.3}})
+[0.800000011920929, 0.800000011920929, 0.30000001192092896]
+```
+
 ## Modell
 
 ```python

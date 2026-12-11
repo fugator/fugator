@@ -44,6 +44,13 @@ Steht vorn kein Name, fehlt einem Schlüsselwort sein Wert oder fehlt nach dem K
 (defisland a :tick 120)
 ```
 
+Auch so ist `a` eine Island des Programms. Wer von ihr liest, liest nicht von einer Quelle außerhalb, und das Modell hält dort nicht am Kasten `sources` ([[61-ports]]):
+
+```fuga finding=E-FORM-03@1
+(defisland a)
+(port a n)
+```
+
 ## Modell
 
 Ein Kopf ist gültig geschrieben, wenn nach dem Namen Paare stehen und danach der Körper mit mindestens einem Ausdruck, wie bei jeder Form mit Körper. Ob jedes Schlüsselwort höchstens einmal steht und `:tick` dabei ist, prüft `words_fault`; was sonst am Kopf falsch sein kann, [[ISLAND-14]].
@@ -62,25 +69,26 @@ class Head:
 
 def island_head(node):
     """The head and the body of a defisland; None where it is not a name, then pairs, then a body."""
-    items, pairs, i = node.items, [], 2
-    if len(items) < 2 or not is_name(items[1]):
+    rest = list(node.items[1:])
+    if not rest or not is_name(rest[0]):
         return None
-    while i < len(items) and is_keyword(items[i]):
-        if i + 1 == len(items):
+    name, rest, pairs = rest[0], rest[1:], []
+    while rest and is_keyword(rest[0]):
+        if len(rest) == 1:
             return None
-        pairs.append((items[i], items[i + 1]))
-        i += 2
-    if i == len(items):
+        pairs.append((rest[0], rest[1]))
+        rest = rest[2:]
+    if not rest:
         return None
-    return Head(items[1], tuple(pairs), tuple(items[i:]))
+    return Head(name, tuple(pairs), tuple(rest))
 
 
 def words_fault(head):
     """A keyword that stands twice, or :tick missing."""
     words = [key.text for key, value in head.pairs]
-    twice = [w for w in words if words.count(w) > 1]
+    twice = next((w for w in words if words.count(w) > 1), None)
     if twice:
-        return f'{twice[0]} steht zweimal im Kopf der Island {head.name.text}'
+        return f'{twice} steht zweimal im Kopf der Island {head.name.text}'
     if ':tick' not in words:
         return f'der Kopf der Island {head.name.text} hat kein :tick'
     return None

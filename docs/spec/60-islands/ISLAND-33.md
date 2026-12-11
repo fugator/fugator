@@ -38,6 +38,26 @@ SZ-02 erwartet für eine Taste bei Sample 1000 (20,833 ms): "Ton setzt im selben
 1257
 ```
 
+Ein ganzes Programm: `takt` sendet in jedem Tick ein Event an `klang`, und `klang` sendet die Nummer des Samples, das eines liest. Ohne Angabe liest Sample 657 das Event aus Tick 1 (Sample 400), Sample 1457 das aus Tick 3 (1200) und Sample 2257 das aus Tick 5 (2000). `main` liest in Tick 1 (Sample 800), was Block 2 (ab Sample 512) gesendet hat, in Tick 2 (Sample 1600) Block 5 (ab 1280), in Tick 3 (Sample 2400) Block 8 (ab 2048):
+
+```fuga clean value=-1,657,1457,2257
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(defisland klang :tick 48000 :block 256 :out [(m Int :init -1)]
+  (let [s (+ (prev s -1) 1)]
+    (if (< 0 (count (port takt e))) (send s -> m) (nothing))))
+(port klang m)
+```
+
+Mit `:offset 0` an einem Eingang im Kopf ([[PORT-20]]) kommt jedes Event mit dem ersten Sample des ersten Blocks an, der bei seiner Sendezeit noch nicht begonnen hat, und `main` liest 512, 1280 und 2048:
+
+```fuga clean value=-1,512,1280,2048
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(defisland klang :tick 48000 :block 256 :in [(e (Events Int) :from takt :offset 0)] :out [(m Int :init -1)]
+  (let [s (+ (prev s -1) 1)]
+    (if (< 0 (count e)) (send s -> m) (nothing))))
+(port klang m)
+```
+
 ## Modell
 
 ```python

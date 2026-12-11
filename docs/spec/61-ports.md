@@ -41,7 +41,7 @@ def option(pairs, word):
 def scan_read(node, scope, owner, facts, count, key):
     parts = read_parts(node, count)
     if parts is None:
-        leave_open(facts, 'signatures', f'{node.items[0].text} in Zeile {node.line} ist nicht als Lesen eines Ports geschrieben')
+        leave_open(facts, 'signatures', f'Zeile {node.line}: das Lesen ist nicht als (port q n angaben…) oder (control c angaben…) geschrieben')
         return
     facts.note(key, node)
     if option(parts[1], ':init') is not None:
@@ -64,13 +64,28 @@ Steht ein Leser nicht so da, sagt die Signatur von `port`, was gilt, und die ken
 (port a)
 ```
 
-Von einer Deklaration `(Control name angaben…)` liest das Modell den Namen und `:default` ([[PORT-29]]); den Ausdruck hinter `:default` liest der Prüfer auf oberster Ebene.
+Ein Leser mit zwei Angaben; vor der ersten Nachricht liest er sein `:init`:
+
+```fuga clean value=7,1,1
+(defisland a :tick 30 :out [(n Int)] (send 1 -> n))
+(port a n :read :latest :init 7)
+```
+
+Das `:init` liest der Prüfer, wo der Leser steht, hier im Wert des Namens, an den das `let` den Leser bindet. Das ist ein Kreis ohne `prev` ([[CYCLE-01]]):
+
+```fuga finding=E-KAUSAL-01@2
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(let [v (port a n :init v)]
+  v)
+```
+
+Von einer Deklaration `(Control name angaben…)` liest das Modell den Namen und `:default` ([[PORT-29]]); den Ausdruck hinter `:default` liest der Prüfer auf oberster Ebene. Liest er, hat er Zustand oder wirkt er, hält das Modell an (Kasten `init-purity` unten).
 
 ```python
 @scanner('Control')
 def scan_control_declaration(node, scope, owner, facts):
     parts = read_parts(node, 1)
-    if parts is None or len(node.path) > 1:
+    if parts is None or len(node.path) != 1:
         leave_open(facts, 'library', f'Control in Zeile {node.line}')
         return
     facts.note('controls', node)
@@ -142,7 +157,7 @@ def reading_stops(facts):
             leave_open(facts, 'sources', f'(control {c.text}) in Zeile {node.line} ohne Deklaration')
     for node in facts.notes.get('controls', []):
         if any(key.text != ':default' for key, value in read_parts(node, 1)[1]):
-            leave_open(facts, 'library', f'Angaben der Deklaration {node.items[1].text} in Zeile {node.line}')
+            leave_open(facts, 'library', f'Angaben einer Deklaration Control in Zeile {node.line}')
 
 
 AFTER.append(reading_stops)
@@ -384,6 +399,44 @@ def events_in_every_when(facts):
   (every-when true n))
 ```
 
+Ein Name steht für Events, wenn gibt, woran das `let` ihn bindet: ein `if`, dessen Zweige Events geben, oder ein `let`, dessen Wert Events sind:
+
+```fuga finding=E-TAKT-01@3
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(let [es (if true (port takt e) (port takt e))]
+  (every-when true (count es)))
+```
+
+```fuga finding=E-TAKT-01@3
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(let [es (let [k 1] (port takt e))]
+  (every-when true (count es)))
+```
+
+Ein `if`, dessen Zweige keine Events geben, gibt keine, auch wenn ein Zweig einen Namen liest, den nichts bindet; ein Operator gibt Events nur, wenn sein Typ es sagt. Gelesen werden die Events hier außerhalb des `every-when`:
+
+```fuga clean value=60.0,60.0,60.0
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(defisland zaehler :tick 60 :out [(n Int :init 0)] (send (count (port takt e)) -> n))
+(let [x (if true tick-rate 1.0)]
+  (every-when true x))
+```
+
+```fuga clean value=1,3,3
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(defop f [] -> Int 1)
+(+ (count (port takt e)) (every-when true (f)))
+```
+
+Die Typen der Parameter liest der Prüfer nicht (Kasten `signatures`). Ob `x` Events trägt, weiß er also nicht, auch nicht in einem Zweig eines `if`:
+
+```fuga clean open=signatures
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(defop g [(x Int)] -> Int
+  (let [y (if true x 0)] (every-when true y)))
+(+ (count (port takt e)) (g 1))
+```
+
 ## Der Lauf der Islands
 
 Eine Nachricht, wie der Lauf sie trägt, hat außer Sender, Tick, Nummer und Sendezeit ([[60-islands]]) einen Port, einen Wert und den Augenblick, in dem sie abgeht: Im Modell ist das der Beginn des Ticks, der sie sendet.
@@ -419,13 +472,13 @@ class Islands:
         return self.arrivals[key]
 ```
 
-Ein Tick einer Island ist für `tick` ([[TICK-01]]) ein `Turn`: welche Island ihn rechnet, ihre Uhr, `tick-dt` in diesem Tick und was sie liest. Zu Beginn gibt er dem Körper die Namen der Eingänge ([[PORT-20]]). Rechnet `main` allein, wie die Treiber es tun, hat sie keinen Eingang und bekommt keine Nachricht.
+Ein Tick einer Island ist für `tick` ([[TICK-01]]) ein `Turn`: welche Island ihn rechnet, ihre Uhr, `tick-dt` in diesem Tick und was sie liest. Zu Beginn gibt er dem Körper die Namen der Eingänge ([[PORT-20]]). Rechnet `main` allein, wie die Treiber es tun, hat sie keinen Eingang und bekommt keine Nachricht; ihre Ticks zählt dann niemand, und ihr `tick-dt` ist in jedem Tick die Periode der Anzeige ([[ISLAND-23]]).
 
 ```python
 @dataclass
 class Turn:
     name: str
-    k: int                # the number of the tick
+    k: int                # the number of the tick; None for main alone
     clock: object
     dt: int               # tick-dt of the island in this tick
     body: object = None   # what it computes; None: the expressions on the top level
@@ -434,13 +487,18 @@ class Turn:
 
     def enter(self, env, run):
         for e in entries(self.head, ':in') if self.head else ():
-            place = self.head.name.path[:-1]              # the defisland, where its inputs are bound
+            place = self.head.name.path                   # the cell of an input belongs to its island (PREV-02)
             env.values[e.name.text] = read_entry(self, e, env, run)
             env.places[e.name.text] = place
             run.fresh[(place, e.name.text)] = env.values[e.name.text]
 
 
-ALONE.append(Turn('main', 0, DISPLAY, tick_dt_of(DISPLAY, 0, False)))
+ALONE.append(Turn('main', None, DISPLAY, DISPLAY.time(1)))
+```
+
+```pycon
+>>> tick(read('tick-rate'), {})[0]
+60.0
 ```
 
 Die Islands laufen in der Zeit der Show: Zu jeder Zeit, zu der ein Tick einer Island beginnt, beginnen alle Ticks, die dann beginnen; dann rechnen sie, die Ticks eines Blocks nacheinander, und was sie senden, geht ab ([[60-islands]]). Jede Island rechnet mit ihren eigenen Zellen ([[ISLAND-19]]). `run_islands` gibt, was die Island mit dem Namen `name` in ihren ersten Ticks rechnet, je Tick ihren Wert und ihre Wirkungen: von `main` den Wert des Programms, von jeder anderen Island den Wert ihres Körpers. Was eine Island an ihre Ausgänge sendet, geht als Nachricht ab; `main` hat keine Ausgänge, die das Modell kennt (Kasten `main-ports` in [[62-effects]]).
@@ -534,4 +592,62 @@ Im Körper selbst, auch unter `when` und im Körper eines `for-each`, darf das `
 (defisland takt :tick 120 :out [(e Int :init 0)]
   (for-each [x [1 2]] (send x -> e)))
 (port takt e)
+```
+
+> [!missing] init-purity
+> Ein `:init` am Leser gilt wie der Startwert eines `prev`: rein, Lesen erlaubt (P4 in [[ADR-0056]]); welchen Code ein Verstoß dort hat, sagt kein Satz. Der `:default` eines `Control` ist ein Ausdruck in einer Deklaration und rein ([[PURE-13]]); ob der Host ihn außerhalb eines Ticks auswertet, wo auch Lesen verboten wäre und [[NR-47]] den Code offen lässt, sagt ebenfalls keiner. Das Modell meldet an beiden Stellen nichts. Es hält an, wo im `:init` eines Lesers eine Zelle entsteht, der Kontext gelesen wird oder eine Wirkung steht, und wo der `:default` eines `Control` liest, Zustand hat oder wirkt, auch über einen Operator, den sie aufrufen.
+
+```python
+def init_stops(facts):
+    """Where the model stops: state or an effect in the :init of a reader; reading, state or an effect in a :default."""
+    pure = state_places(facts) + effect_places(facts)
+    reads = [(n, 2) for n in facts.notes.get('port-reads', [])] + [(n, 1) for n in facts.notes.get('control-reads', [])]
+    for node, count in reads:
+        init = option(read_parts(node, count)[1], ':init')
+        if init is not None and found_in(init, pure, facts):
+            leave_open(facts, 'init-purity', f'das :init des Lesers in Zeile {node.line}')
+    free = environment_places(facts)
+    for node in facts.notes.get('controls', []):
+        default = option(read_parts(node, 1)[1], ':default')
+        if default is not None and found_in(default, free, facts):
+            leave_open(facts, 'init-purity', f'der :default des Control in Zeile {node.line}')
+
+
+AFTER.append(init_stops)
+```
+
+Zustand im `:init` eines Lesers:
+
+```fuga clean open=init-purity
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(port a n :init (let [x (+ (prev x 0) 1)] x))
+```
+
+Eine Wirkung dort, auch im Körper einer Island an ihren eigenen Ausgang:
+
+```fuga clean open=init-purity
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(defisland b :tick 60 :out [(m Int :init 0)]
+  (send (port a n :init (do (send 2 -> m) 0)) -> m))
+(port b m)
+```
+
+Zustand und Lesen im `:default`:
+
+```fuga clean open=init-purity
+(Control c :default (let [x (+ (prev x 0.0) 1.0)] x))
+(control c)
+```
+
+```fuga clean open=init-purity
+(Control d :default 0.5)
+(Control c :default (control d))
+(control c)
+```
+
+Rechnen ist dort erlaubt:
+
+```fuga clean value=0.75,0.75,0.75
+(Control c :default (+ 0.5 0.25))
+(control c)
 ```

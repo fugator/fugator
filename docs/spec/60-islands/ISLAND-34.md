@@ -24,6 +24,13 @@ Wortgleich aus kern 7 Nr. 12, wie [[ADR-0056]] unter Z1 ihn zitiert. N1 ist der 
 {'a': ('tick-rate',), 'b': ('in n',), 'main': ('port b m',)}
 ```
 
+Die Angaben eines Lesers ändern nicht, welchen Port er liest:
+
+```pycon
+>>> tick_inputs(read('(defisland a :tick 120 :out [(n Float)] (send 1.0 -> n))\n(port a n :init 0.5)'))
+{'a': (), 'main': ('port a n',)}
+```
+
 ## Modell
 
 `tick_inputs` sagt für jede Island des Programms, was ihre Ticks lesen: die Eingänge in ihrem Kopf und, was ihr Körper und die Operatoren und Funktionen, die er aufruft, mit `port`, `control` und `tick-rate` lesen (`reached` in [[52-defop]]). Was das Modell im Programm nicht kennt, kann es nicht aufzählen; dort hält es an. Eine Deklaration auf oberster Ebene gehört nicht zu `main` ([[TICK-05]]).

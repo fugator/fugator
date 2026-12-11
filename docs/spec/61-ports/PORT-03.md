@@ -42,3 +42,11 @@ Die Island `a` zählt ihre Ticks mit 120 Hz und sendet die Zahl (F2). `main` rec
 (defisland a :tick 120 :out [(n Float :init 0.0)] (send 1.0 -> n))
 (port a n :read :interpolated)
 ```
+
+Ebenso an einem Eingang im Kopf ([[PORT-20]]):
+
+```fuga clean open=library
+(defisland a :tick 60 :out [(n Float :init 0.0)] (send 1.0 -> n))
+(defisland b :tick 60 :in [(n Float :from a :read :interpolated)] :out [(m Float :init 0.0)] (send n -> m))
+(port b m)
+```
