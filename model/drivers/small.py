@@ -6,7 +6,7 @@ Not a rule and not part of the specification: a driver. It looks for programs
   * on which a guarantee about a single tick fails (the functions registered with @guarantee(…, 'tick')),
   * on which a guarantee about whole programs fails (the functions registered with @guarantee(…, 'program')):
     each program with an error or values hands it its expression and a function that judges the program
-    with another expression in that place,
+    with another expression in that place, in the shape chapter 80-guarantees names,
   * whose verdict or values depend on the names of the bindings,
   * whose verdict or values change when their expression is wrapped in a let that binds an unused name.
 
@@ -17,6 +17,7 @@ in the lines after it, the patterns only that expression uses.
 It also counts how the small world divides into the three verdicts, and at which
 open question the third verdict stops.
 """
+import functools
 import itertools
 import re
 
@@ -102,9 +103,24 @@ def verdict(api, text):
         return 'open', stop.question
 
 
-def judging(api, definition, expression, seen):
-    """What judges the program with another expression in the place of this one; this one is judged already."""
-    return lambda other: seen if other == expression else verdict(api, joined(definition, other))
+def judged(api, text):
+    """What a guarantee about whole programs is told of a program (chapter 80-guarantees): the codes of its findings,
+    or None where the checker stops, and its values, or None where it has an error or the model stops running it."""
+    findings, undetermined = api.check_text(text)
+    if undetermined:
+        return None, None
+    codes = tuple(f.code for f in findings)
+    if any(api.is_error(f) for f in findings):
+        return codes, None
+    try:
+        return codes, tuple(api.run_program(api.read(text), TICKS))
+    except api.Unspecified:
+        return codes, None
+
+
+def judging(api, definition):
+    """What judges the program with this or another expression after the definition, each one once."""
+    return functools.cache(lambda expression: judged(api, joined(definition, expression)))
 
 
 def verdicts(api):
@@ -141,7 +157,7 @@ def run(api):
                     found.append(f'{name} differs: {text} gives {detail}, {other} gives {verdict(api, other)[1]}')
             except Exception as e:                   # noqa: BLE001
                 found.append(f'{type(e).__name__} at {other}: {e}')
-        judge = judging(api, definition, expression, (kind, detail))
+        judge = judging(api, definition)
         for ident, (about, holds) in api.GUARANTEES.items():
             try:
                 if about == 'program' and not holds(expression, judge):

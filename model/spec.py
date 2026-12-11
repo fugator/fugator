@@ -306,7 +306,7 @@ class Spec:
         self.ns = {}                 # all public names of all chapters
         self.references = []         # (note, line, function, ident)
         self.loaded = []             # notes whose code and examples take part, in order
-        self.cases = {}              # guarantee id -> [cases seen, cases that failed]
+        self.cases = {}              # guarantee id -> [cases seen, cases that failed, cases not compared]
 
     # ---- loading ----
     def needed(self, ch, seen=None):
@@ -712,13 +712,16 @@ class Spec:
             def check(*case):
                 self.cases[ident][0] += 1
                 result = holds(*case)
+                if result is None:                   # not compared: no violation, counted apart
+                    self.cases[ident][2] += 1
+                    return True
                 if not result:
                     self.cases[ident][1] += 1
                 return result
             return check
 
         for ident, (about, holds) in guarantees.items():
-            self.cases[ident] = [0, 0]
+            self.cases[ident] = [0, 0, 0]
             guarantees[ident] = (about, counted(ident, holds))
         api.GUARANTEES = guarantees
         for path in sorted(Path(folder).glob('*.py')):
@@ -997,13 +1000,17 @@ def cmd_check(args):
         for name, verdict, text in spec.run_drivers(args['drivers']):
             ok = ok and verdict not in ('FOUND', 'CRASH')
             print(f'  {verdict:8} {name}: {text}')
-        for ident, (seen, failed) in sorted(spec.cases.items()):
+        for ident, (seen, failed, apart) in sorted(spec.cases.items()):
             if seen == 0:
                 ok = False
                 print(f'  FAIL     guarantee {ident}: no driver put a case before it')
+            elif apart == seen:
+                ok = False
+                print(f'  FAIL     guarantee {ident}: {seen} cases, none compared')
             else:
                 ok = ok and failed == 0
-                print(f"  {'ok' if failed == 0 else 'FOUND':8} guarantee {ident}: {seen} cases, {failed} violated")
+                uncompared = f', {apart} not compared' if apart else ''
+                print(f"  {'ok' if failed == 0 else 'FOUND':8} guarantee {ident}: {seen} cases{uncompared}, {failed} violated")
     agents = check_agents(Path(args['vault']).resolve().parent, Path(args['vault']).resolve())
     if agents is not None:
         names, problems = agents
