@@ -21,8 +21,11 @@ What waits for Johannes is a note in the vault: `python model/spec.py queue`. Wh
    | `model` | `extend-model` | A |
    | `proposal` | `propose-decision`, then `challenge` | A |
    | `record` | `record-decision` | C |
+   | `package` | `run-package` | C |
    | `tool` | none; AGENTS.md rule 18 | B |
    | `bug` | `check-model` | follows from the fix |
+
+   An issue of the kind `record` may bring entries under `errata` of sealed decisions instead of a decision (ADR-0044); its pull request changes nothing else.
 
 3. Claim the issue (assign it or comment) and do not start one somebody else has claimed.
 4. Search open pull requests and the recent commits on `main` for the same work. If it is done, say so and stop.

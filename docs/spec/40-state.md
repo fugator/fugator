@@ -28,6 +28,8 @@ needs:
   (prev a 0 1))
 ```
 
+![[REWRITE-01]]
+
 ## Die Zelle
 
 ![[PREV-02]]
@@ -41,6 +43,14 @@ needs:
 ## Der Startwert
 
 ![[PREV-06]]
+
+![[PREV-09]]
+
+![[PREV-10]]
+
+![[PREV-07]]
+
+![[PREV-08]]
 
 ![[NR-11]]
 

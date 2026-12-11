@@ -4,7 +4,7 @@ title: "Vereinbarungen"
 ---
 # Vereinbarungen
 
-Stand: [[ADR-0001]], [[ADR-0006]], [[ADR-0007]], [[ADR-0008]] und [[ADR-0015]] sind am 09.12.2026 entschieden, [[ADR-0034]] am 10.12.2026. Wo diese Seite mehr sagt als die Sätze dieser Entscheidungen, ändert sie sich als Regel der Arbeit (Klasse B). Die Notizen der Spezifikation sind ein erster Ausschnitt an `let`, `if` und `prev`; ihr Inhalt ist nicht abgenommen.
+Stand: [[ADR-0001]], [[ADR-0006]], [[ADR-0007]], [[ADR-0008]] und [[ADR-0015]] sind am 09.12.2026 entschieden, [[ADR-0034]] am 10.12.2026, [[ADR-0043]], [[ADR-0044]] und [[ADR-0047]] am 11.12.2026. Wo diese Seite mehr sagt als die Sätze dieser Entscheidungen, ändert sie sich als Regel der Arbeit (Klasse B). Die Notizen der Spezifikation sind ein erster Ausschnitt an `let`, `if` und `prev`; ihr Inhalt ist nicht abgenommen.
 
 ## Der Grundsatz
 
@@ -29,6 +29,7 @@ docs/                  der Vault: Obsidian öffnet diesen Ordner
   spec/                was gilt: Kapitel und, je Kapitel ein Ordner, seine Notizen
   glossary/            ein Begriff je Datei
   brainstorming/       die Arbeitsdateien bis hierher; Quelle des Wortlauts, solange der Übergang läuft
+    packages/          die Dokumente der Themenpakete; keine Quelle des Wortlauts
   research/            was wir über andere herausgefunden haben
   _views/              Tabellen, die sich aus den Eigenschaften füllen
   _templates/          Vorlagen je Art von Notiz
@@ -59,6 +60,7 @@ Einstellungen in Obsidian: Wikilinks an, neue Verweise mit kürzestem Pfad, Verw
 | eine Prüfung über viele Programme oder Abläufe | `model/drivers/` | Python |
 | laden, prüfen, berichten | `model/` | Python |
 | Gedanken, die noch kein Vorschlag sind | `brainstorming/` | frei; dort steht nie eine Entscheidung |
+| was ein Themenpaket vorschlägt | `brainstorming/packages/` | ein Dokument je Paket; nach der ersten Karte kommt nur an seinem Ende etwas dazu ([[ADR-0043]]) |
 | wie Agenten arbeiten | `AGENTS.md`, `.claude/skills/` | englisch |
 | welches Modell welche Rolle spielt | `.claude/agents/` | englisch; nie in einem Skill, einem Auftrag oder einer Notiz |
 | ein Auftrag an einen Agenten | Issue bei GitHub | englisch; nie entschiedener Text |
@@ -81,7 +83,7 @@ Noch ohne Ordner: ganze Programme (der Korpus), die Architektur der Engine (Blue
 Eine Regel ist ein Satz, den man einzeln ändern, belegen und verletzen kann. Sie hat drei Stände vor dem Wegfall:
 
 - `proposed`: Ihr Wortlaut steht in entschiedenem Text, aber Johannes hat die Notiz mit ihrem Zuschnitt und ihren Beispielen noch nicht gesehen. So kommt jeder Satz aus den alten Dateien an.
-- `decided`: Johannes hat die Notiz gesehen und ihr zugestimmt. Ab dann ändern sich ihr Wortlaut und ihre Beispiele nur durch eine Entscheidung; weitere Beispiele dürfen dazukommen.
+- `decided`: Johannes hat die Notiz gesehen und ihr zugestimmt. Bringt sie der Pull Request eines Themenpakets, dessen Entscheidung sie zitiert, ist sie es mit seinem Merge dieses Pull Requests ([[ADR-0043]]). Ab dann ändern sich ihr Wortlaut und ihre Beispiele nur durch eine Entscheidung; weitere Beispiele dürfen dazukommen.
 - `interpretation`: eine Auslegung. Der Code brauchte sie, und in keiner Entscheidung steht sie; sie gilt im Modell, bis über sie entschieden ist.
 
 Auf eine Entscheidung wartet alles, dessen `status` `proposed`, `interpretation` oder `open` ist. Diese Liste zeigt `_views/queue.base` und druckt `python model/spec.py queue`.
@@ -110,6 +112,8 @@ Alle Notizen: `type`. Dazu je Art:
 | `changes`, `answers` | jede Notiz der Spezifikation, die sie anlegt oder ändert, Kapitel eingeschlossen, auch eine, deren Satz nicht auf ihr ruht; die Fragen, die sie beantwortet (nur unter `answers`) | Entscheidung |
 | `supersedes`, `superseded_by` | die Entscheidung davor und die danach | Entscheidung |
 | `seal` | Prüfsumme über den Text einer entschiedenen Entscheidung | Entscheidung |
+| `errata` | Berichtigungen eines Tippfehlers oder eines falschen Verweises im Text einer versiegelten Entscheidung, ein Eintrag je Zeile: `"<Datum>, <Abschnitt>: statt „<steht>“ lies „<richtig>“"` ([[ADR-0044]]) | Entscheidung |
+| `expects` | an einer entschiedenen Entscheidung: dass eine Regel, deren `decisions` sie nennen, in einer Datei des Korpus einen Fehler mit Code und Zeile verlangt, `<Datei> <Code>@<Zeile> [[<Regel>]]`, oder dort keinen, `<Datei> none [[<Regel>]]`; an einer anderen Entscheidung zählen die Einträge nicht ([[ADR-0037]]) | Entscheidung |
 | `formerly` | frühere Arbeitskennungen (`E5`, `K4`) | Entscheidung |
 | `needs` | die Kapitel, deren Namen dieses benutzt | Kapitel |
 | `in_code` | der englische Name im Modell | Begriff |
@@ -118,7 +122,7 @@ Alle Notizen: `type`. Dazu je Art:
 
 In einer Regel ist das erste Zitat (`> …`) ihr Wortlaut. In einer Entscheidung stehen die entschiedenen Sätze als Zitat unter "Entscheidung". Alles andere ist Erläuterung. Der Wortlaut einer entschiedenen Regel steht wörtlich in ihrer Quelle; was dort nicht steht, ist eine Auslegung.
 
-Eine entschiedene Entscheidung trägt ein Siegel: `python model/spec.py seal ADR-0004` druckt die Prüfsumme über ihren Text, und sie steht in der Eigenschaft `seal`. Jeder Lauf rechnet nach. Wer den Text später ändert, bekommt eine Meldung; geändert wird eine Entscheidung nur durch eine neue, die sie ablöst.
+Eine entschiedene Entscheidung trägt ein Siegel: `python model/spec.py seal ADR-0004` druckt die Prüfsumme über ihren Text, und sie steht in der Eigenschaft `seal`. Jeder Lauf rechnet nach. Wer den Text später ändert, bekommt eine Meldung; geändert wird eine Entscheidung nur durch eine neue, die sie ablöst. Einen Tippfehler oder einen falschen Verweis in ihrem Text berichtigt ein Eintrag unter `errata`, außerhalb des Siegels; was sie festlegt, ändert er nicht, und Johannes entscheidet ihn mit dem Merge seines Pull Requests ([[ADR-0044]]).
 
 ## Kapitel, Gerüst und Regel
 
@@ -138,6 +142,7 @@ Ein Kasten `> [!missing] word` im Kapitel nennt einen Teil der Sprache, den das 
 | ` ```pycon ` | eine Python-Sitzung; sie wird ausgeführt und mit dem verglichen, was dasteht |
 | ` ```fuga ` | ein Programm. Die Kopfzeile sagt, was erwartet wird; ohne Erwartung ist es nur Anschauung |
 | ` ```small ` | Muster kleiner Programme, die ein Kapitel dem Treiber beisteuert, eines je Zeile; `{}` steht für einen Ausdruck. Eine neue Form braucht so keine Änderung am Treiber |
+| ` ```small top ` | in der ersten Zeile eine Definition, die der Treiber auf oberster Ebene vor den Ausdruck stellt; die Zeilen danach sind Muster, die nur dieser Ausdruck benutzt, mindestens eines davon |
 
 | Angabe am `fuga`-Block | Bedeutung |
 | --- | --- |
@@ -167,6 +172,8 @@ Jede Prüfung hat damit ihren Ort: Was eine Regel festhält, steht bei der Regel
 4. Entschieden: Johannes sagt es, und ein Agent trägt es ein: seine Worte mit Datum in der Notiz, `status: decided`, der Code zieht in die Regeln, die Regeln, deren Satz auf ihr ruht, nennen die Entscheidung, die Frage wird `answered` und steht unter `answers`, jede andere Notiz, die sie anlegt oder ändert, unter `changes`. Zuletzt bekommt die Entscheidung ihr Siegel. Sobald es git gibt, ist das ein Pull Request der Klasse C, und Johannes' Merge ist die Entscheidung, auch wenn ein Agent ihn auf sein Verlangen ausführt ([[ADR-0015]], [[ADR-0034]]).
 5. Später anders entschieden: Ändert eine neue Entscheidung nur einen Teil einer früheren, bleibt die frühere `decided`; welche ihrer Sätze noch gelten, zeigen die Regeln, die sie nennen. Erst wenn keine Regel sie mehr nennt, bekommt sie `status: superseded` und `superseded_by`, und die neue nennt sie unter `supersedes`. Ihr Text bleibt in jedem Fall.
 
+Ein Themenpaket geht anders ([[ADR-0043]], [[ADR-0047]]): Fragen zu einem Teil der Sprache, die Johannes zusammen entscheidet. Eine Karte heißt dabei eine Frage mit Antworten, die Johannes im Chat wählt, nicht die Karte eines Kapitels. Das Dokument des Pakets liegt unter `brainstorming/packages/` im Zweig seines Pull Requests, bevor die erste Karte kommt, und zeigt jeden Satz, den es vorschlägt, mit Beispielen. Eine Karte bekommen nur die Wurzelfragen, die Konflikte ([[ADR-0047]] Satz 1), was zweifelhaft ist, und jeder Punkt, für den Johannes eine verlangt. Nach den Karten bringt der eine Pull Request die Entscheidung, die Regeln mit ihren Beispielen und den Code; mit Johannes' Merge ist das Paket entschieden, und die Regeln, die seine Entscheidung zitiert, sind `decided`. Wie, sagt der Skill `run-package`.
+
 Eine Gruppe ist geschlossen, wenn ihre Regeln im Kapitel stehen und die Prüfungen in Ordnung sind.
 
 ## Git: Auftrag, Zweig, Änderung
@@ -181,12 +188,13 @@ Zwei Listen, eine je Seite. Was auf Johannes wartet, steht als Notiz im Vault un
 | `model` | `extend-model` | A |
 | `proposal` | `propose-decision`, dann `challenge` | A |
 | `record` | `record-decision` | C |
+| `package` | `run-package` | C |
 | `tool` | keiner; `AGENTS.md` Regel 18 | B |
 | `bug` | `check-model` | folgt aus dem, was die Behebung berührt |
 
 `main` besteht immer die Prüfungen. Ein Issue, ein Zweig (`<kind>/<issue>-<slug>`), ein Pull Request, ein Commit auf `main`; weitere langlebige Zweige gibt es nicht. Jeder Agent arbeitet in einem eigenen Worktree. Der Ordner, den Obsidian geöffnet hat, bleibt auf `main`.
 
-Ein Vorschlag liegt als Notiz mit `status: proposed` auf `main`. Dort liest Johannes ihn in Obsidian, und er ändert nichts, was gilt: Sein Code läuft nur mit `--with`.
+Ein Vorschlag liegt als Notiz mit `status: proposed` auf `main`. Dort liest Johannes ihn in Obsidian, und er ändert nichts, was gilt: Sein Code läuft nur mit `--with`. Ein Themenpaket ist die Ausnahme: Sein Dokument wartet im Zweig seines Pull Requests ([[ADR-0043]]). Ein Issue der Art `record` kann statt einer Entscheidung Einträge unter `errata` bringen; sein Pull Request ändert dann nichts anderes ([[ADR-0044]]).
 
 Die Klasse einer Änderung berechnet `python model/spec.py risk --base origin/main`:
 
@@ -198,7 +206,7 @@ Die Klasse einer Änderung berechnet `python model/spec.py risk --base origin/ma
 
 Wann und wie ein Agent auf Johannes' Verlangen merged, auf "merge PR n" für einen Pull Request oder auf „merge all“ für eine Merge-Liste, sagen [[ADR-0015]], [[ADR-0034]] und der Skill `merge-change`.
 
-Angehalten wird, was nie geschieht: Eine Notiz mit Kennung oder eine Datei unter `brainstorming/` und `research/` verschwindet, die Kennung einer Notiz ändert sich, der Text einer entschiedenen Entscheidung ändert sich. Zieht eine Notiz in einen anderen Ordner, bleibt ihre Kennung, und sie gilt als umgezogen.
+Angehalten wird, was nie geschieht: Eine Notiz mit Kennung oder eine Datei unter `brainstorming/` und `research/` verschwindet, die Art oder die Kennung einer Notiz ändert sich, der Text oder das Siegel einer entschiedenen Entscheidung ändert sich, auch wenn sich im selben Zug ihr Stand ändert, ein Dokument unter `brainstorming/packages/` ändert sich anders, als dass an seinem Ende Text dazukommt ([[ADR-0043]]), die Liste `errata` ändert sich anders, als dass an ihrem Ende Einträge dazukommen ([[ADR-0044]]). Zieht eine Notiz in einen anderen Ordner, bleibt ihre Kennung, und sie gilt als umgezogen; was ohne Umzug angehalten wird, wird es auch beim Umzug.
 
 ## Übersichten
 
@@ -208,25 +216,25 @@ Außerhalb von Obsidian gibt `python model/spec.py register` dieselbe Liste aus.
 
 ## Was geprüft wird
 
-`python model/spec.py check` (Sekunden):
+`python model/spec.py check` (Minuten, fast alle für die kleinen Programme):
 
 1. Jede Notiz hat ihre Eigenschaften; die Kennung ist der Dateiname; jeder Verweis hat ein Ziel.
 2. Jede Regel, Frage, Zusage und Annahme ist in genau einem Kapitel eingebettet und liegt in dessen Ordner; jedes Kapitel lädt und benutzt nur, was es unter `needs` nennt.
 3. Jedes Beispiel hält.
 4. Jede Regel hat Wortlaut, Quelle oder Entscheidung, Code oder `implementation` und Beispiele; zu einer Meldung ein Beispiel, das sie auslöst, und eines ohne Befund.
-5. Der Wortlaut jedes entschiedenen Satzes steht wörtlich in seiner Quelle.
-6. Jede entschiedene Entscheidung ist versiegelt, und ihr Text ist unverändert.
+5. Der Wortlaut jedes entschiedenen Satzes steht wörtlich in seiner Quelle; die Dokumente unter `brainstorming/packages/` sind keine Quelle ([[ADR-0043]]).
+6. Jede entschiedene Entscheidung ist versiegelt, und ihr Text ist unverändert. Jeder Eintrag unter `errata` hat die Form, die [[ADR-0044]] Satz 2 nennt, seine Überschrift steht genau einmal in der Entscheidung, und was er berichtigt, steht von ihr bis zur nächsten Überschrift genau einmal.
 7. Jede Zeile des Modells wird von einem Beispiel erreicht.
 8. Zu jedem "nicht bestimmt" im Code gibt es eine Frage oder einen Kasten.
-9. Die Treiber unter `model/drivers/` laufen: alle kleinen Programme durch Prüfer und Modell, jede Zusage an jedem Fall. Eine Zusage, der kein Treiber einen Fall vorlegt, ist ein Fehler. Der Korpus unter `brainstorming/` läuft mit: Ein Programm bekommt keinen Fehler, ein Fehlerfall bekommt seinen Code oder "nicht bestimmt" ([[ADR-0010]]).
+9. Die Treiber unter `model/drivers/` laufen: alle kleinen Programme durch Prüfer und Modell, jede Zusage an jedem Fall. Eine Zusage, der kein Treiber einen Fall vorlegt, ist ein Fehler. Der Korpus unter `brainstorming/` läuft mit: Ein Programm bekommt keinen Fehler, ein Fehlerfall bekommt seinen Code oder "nicht bestimmt" ([[ADR-0010]]). Eine Datei, zu der Einträge entschiedener Entscheidungen unter `expects` stehen, die kein Mangel sind, bekommt als Fehler genau die Paare aus Code und Zeile, die diese Einträge nennen, und keinen, wenn alle `none` sagen; das gilt auch für einen Fehlerfall, und der Bericht nennt jeden dieser Einträge. Ein Eintrag ohne die Form, ohne seine Datei, mit einer Regel, die die Entscheidung nicht nennt, oder mit einem anderen Code als ihrem `diagnostic` ist ein Mangel, ebenso beide von zwei Einträgen zu derselben Datei und Regel, von denen einer `none` sagt und der andere einen Code nennt ([[ADR-0037]]).
 10. Diese Seite nennt jede Art, jeden Stand und jede verlangte Eigenschaft, die das Werkzeug kennt.
 11. `AGENTS.md` und die Skills: Jeder Skill ist dort genannt, jeder genannte Pfad und Befehl existiert, und jeder Ordner hat seine Zeile in der Karte.
 12. Was nur ein Werkzeug liest, trägt keine eigenen Regeln: `CLAUDE.md` besteht aus der einen Zeile, die `AGENTS.md` einbindet; jede Datei unter `.claude/agents/` nennt ein bekanntes Modell und nur Skills, die es gibt, und steht in `AGENTS.md`; eine zweite Kopie der Skills weicht nicht ab.
 13. Was von anderen stammt, ist unverändert: Jede Datei eines übernommenen Skills hat die Prüfsumme, die `.claude/skills/vendored.json` nennt, keine fehlt und keine ist dazugekommen, und `THIRD-PARTY.md` nennt Quelle, Stand und Lizenz.
 
-`python model/mutation.py` (etwa eine Minute): ändert am Modell jeweils eine Kleinigkeit und sieht nach, ob ein Beispiel es bemerkt.
+`python model/mutation.py` (Minuten): ändert am Modell jeweils eine Kleinigkeit und sieht nach, ob ein Beispiel es bemerkt.
 
-`python model/selftest.py` (etwa eine Minute): baut in eine Kopie des Ordners je einen Mangel ein und sieht nach, ob `check` ihn meldet, und macht je eine Änderung und sieht nach, ob `risk` ihr die richtige Klasse gibt. Zuletzt ruft der Selbsttest `spec.py` mit Befehlszeilen auf, die das Werkzeug einmal falsch gelesen hat, und sieht nach, ob jede Antwort die Zeile enthält, die sie enthalten muss.
+`python model/selftest.py` (etwa eine Minute, weniger als `check`, denn in seinen Kopien rechnet er die kleinen Programme nur bis zu der Zahl von Knoten, die er nennt): baut in eine Kopie des Ordners je einen Mangel ein und sieht nach, ob `check` ihn meldet, und macht je eine Änderung und sieht nach, ob `risk` ihr die richtige Klasse gibt. Zuletzt ruft der Selbsttest `spec.py` mit Befehlszeilen auf, die das Werkzeug einmal falsch gelesen hat, und sieht nach, ob jede Antwort die Zeile enthält, die sie enthalten muss.
 
 `python model/spec.py risk --base origin/main`: die Klasse einer Änderung und ihre Gründe, dazu, wie viele Urteile über die kleinen Programme und den Korpus neu gegeben, geändert oder zurückgenommen sind.
 

@@ -67,6 +67,8 @@ def circles(facts):
 @rule('CYCLE-01')
 def circle_without_prev(facts):
     for group in circles(facts):
+        if any(judged(group, facts) for judged in ELSEWHERE):
+            continue
         names = ' -> '.join(b.name for b in group)
         yield Finding('E-KAUSAL-01', min(b.line for b in group), f'Kreis ohne prev: {names} -> {group[0].name}')
 ```
