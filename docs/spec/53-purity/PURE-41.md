@@ -10,7 +10,7 @@ implementation: "kein eigener Code: Als Zusage kennt der Prüfer nur `:pure` ([[
 
 > Es bleibt bei diesen zwei Zusagen.
 
-Der Nachtrag vom 03.12.2026 zu `kern.md` 3 Nr. 2 (NF Schritt 2); „diese zwei“ sind `:pure` und `:gpu` ([[PURE-40]]). `kern.md` 2 Nr. 2 nennt als Angaben am `defop` außerdem `:where`, das keine Zusage ist; was ein anderes Wort an dieser Stelle ist, sagt der Satz nicht.
+Der Nachtrag vom 03.12.2026 zu `kern.md` 3 Nr. 2 (NF Schritt 2); „diese zwei“ sind `:pure` und `:gpu` ([[PURE-40]]). `kern.md` 2 Nr. 2 nennt als Angaben am `defop` außerdem `:where`, das keine Zusage ist. Ein anderes Wort an dieser Stelle ist keine Angabe, die [[DEFOP-01]] nennt.
 
 Eine Zusage `:umgebungsfrei` gibt es nicht ([[PURE-42]]). Das Modell hält an jedem Wort an, das es an dieser Stelle nicht kennt:
 

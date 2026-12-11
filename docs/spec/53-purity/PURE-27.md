@@ -42,6 +42,14 @@ Endet die Rekursion nie, steht der rekursive Aufruf in keinem Zweig, und das Mod
 (f 1)
 ```
 
+Sagt ein rekursiver Operator `:pure` zu, liegt sein Körper unter `:pure` und in einem rekursiven Operator, und jede der beiden Stellen bekommt ihren Befund ([[PURE-09]]): E-REIN-06 und E-REKURSION-01, beide an der Zelle in Zeile 2:
+
+```fuga finding=E-REIN-06@2,E-REKURSION-01@2
+(defop f [(x Int)] -> Int :pure
+  (+ (prev x 0) (f x)))
+(f 1)
+```
+
 Über einen Aufruf von `zaehler`, der Zustand hat, am Aufruf in Zeile 2:
 
 ```pycon
