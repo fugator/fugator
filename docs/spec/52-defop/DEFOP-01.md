@@ -16,62 +16,52 @@ Ein `defop` hat einen Namen, einen Vektor von Parametern, jeden mit seinem Typ, 
 (f 1)
 ```
 
-Ohne Pfeil, ohne Typ des Ergebnisses und ohne Körper ist er nicht so geschrieben. Damit `main` einen Ausdruck hat ([[NR-33]]), steht unter jedem dieser Programme eine `1`:
+Ohne Pfeil, ohne Typ des Ergebnisses und ohne Körper ist er nicht so geschrieben:
 
 ```fuga finding=E-FORM-03@1
 (defop f [(x Int)] Int x)
-1
 ```
 
 ```fuga finding=E-FORM-03@1
 (defop f [(x Int)] -> x)
-1
 ```
 
 ```fuga finding=E-FORM-03@1
 (defop f [(x Int)] -> Int)
-1
 ```
 
 Ein anderes Zeichen an der Stelle des Pfeils ist keiner:
 
 ```fuga finding=E-FORM-03@1
 (defop f [(x Int)] => Int x)
-1
 ```
 
 Ebenso mit einem Namen, der keiner ist, und mit Parametern außerhalb eines Vektors:
 
 ```fuga finding=E-FORM-03@1
 (defop 3 [(x Int)] -> Int x)
-1
 ```
 
 ```fuga finding=E-FORM-03@1
 (defop f x -> Int x)
-1
 ```
 
 ```fuga finding=E-FORM-03@1
 (defop f ((x Int)) -> Int x)
-1
 ```
 
 Jeder Parameter steht mit seinem Typ in einer Klammer:
 
 ```fuga finding=E-FORM-03@1
 (defop f [x] -> Int x)
-1
 ```
 
 ```fuga finding=E-FORM-03@1
 (defop f [(x)] -> Int x)
-1
 ```
 
 ```fuga finding=E-FORM-03@1
 (defop f [(3 Int)] -> Int 3)
-1
 ```
 
 Die Auslassungspunkte lassen mehrere Parameter zu und auch keinen, wie bei `malen-szene` in `korpus/07-szenen.fuga`:
