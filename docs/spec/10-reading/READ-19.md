@@ -5,8 +5,7 @@ title: "Ein U+000D allein"
 status: proposed
 decisions:
   - "[[ADR-0051]]"
-diagnostic: E-READ-01
-implementation: "die Prüfung steht in `read` ([[READ-01]]) und `string_end` ([[READ-05]]), die Meldung entsteht in `check_text` (Kapitel 90)"
+implementation: "die Prüfung steht in `read` ([[READ-01]]) und `string_end` ([[READ-05]]), die Meldung `E-READ-01` entsteht in `check_text` (Kapitel 90)"
 ---
 # READ-19 Ein U+000D allein
 
@@ -14,7 +13,7 @@ implementation: "die Prüfung steht in `read` ([[READ-01]]) und `string_end` ([[
 
 Ein U+000D vor einem U+000A gehört zum Zeilenumbruch, wie unter Windows ([[READ-16]]). Jedes andere U+000D ist ein Fehler: zwischen Blättern, in einem Kommentar, in einem String und am Ende des Textes. Der Prüfer meldet ihn als `E-READ-01` in der Zeile des U+000D, gezählt an den U+000A davor, und wie bei anderem Leerraum ([[READ-17]]) nur den ersten Fehler, auf den das Lesen trifft: Eine falsche Klammer davor meldet er; eine Klammer und einen String, die nie schließen, findet das Lesen erst am Ende des Textes, also nach dem U+000D; und in einem String kommt das U+000D vor einem Backslash in einer späteren Zeile, nach dem eine Folge steht, die [[READ-10]] nicht erlaubt. Einen Wagenrücklauf in einem String schreibt man als `\r` ([[READ-10]]). Was die Frage war und was die anderen Antworten gekostet hätten, steht in [[NR-63]].
 
-Die Notizen dieser Ablage liest das Modell mit den Zeilenenden, die Python daraus macht; ein U+000D allein erreicht das Lesen nur über `run` und die Blöcke `pycon`. Darum stehen die Beispiele hier als `pycon`, mit der Zeile und dem Text des Fehlers:
+Die Notizen dieser Ablage liest das Modell mit den Zeilenenden, die Python daraus macht, und ebenso eine Datei, die `python model/spec.py run` bekommt; ein U+000D allein erreicht das Lesen nur über die Blöcke `pycon` und über `run` mit dem Programm als Argument oder auf der Standardeingabe. Darum stehen die Beispiele hier als `pycon`, mit der Zeile und dem Text des Fehlers. Aus demselben Grund nennt diese Regel ihren Code nicht unter `diagnostic`: Dafür verlangt `check` ein Beispiel als Block `fuga`, das ihn auslöst, und ein solcher Block kann kein U+000D allein enthalten. Dass der Prüfer jeden Fehler beim Lesen als `E-READ-01` meldet, zeigt Kapitel 90 an `check_text`.
 
 ```pycon
 >>> def reading_error(text):
