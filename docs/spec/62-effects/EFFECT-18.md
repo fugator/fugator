@@ -117,9 +117,9 @@ Die Bedingung liest der Prüfer wie jeden anderen Ausdruck, hier ein `prev` ohne
 (when (prev (not true) true) (nothing))
 ```
 
-Weil `k` ein Zweig ist, liest ein `(entered?)` darin das Bit dieses Zweigs ([[ENTER-02]], [[ENTER-04]]): Es ist wahr im ersten Tick, in dem `k` läuft. Hier läuft `k` ab dem zweiten Tick. Das Modell hält am Ziel `p` an; die Sitzung rechnet ohne den Prüfer:
+Weil `k` ein Zweig ist, liest ein `(entered?)` darin das Bit dieses Zweigs ([[ENTER-02]], [[ENTER-04]]): Es ist wahr, wenn `k` läuft und im Tick davor nicht lief. Hier läuft `k` im zweiten und im vierten Tick, und beide Male ist `(entered?)` wahr. Das Modell hält am Ziel `p` an; die Sitzung rechnet ohne den Prüfer:
 
 ```pycon
->>> run_ticks(read('(let [t (+ (prev t 0) 1)]\n  (when (< 1 t) (send (entered?) -> p))\n  t)'), 4)
-[(1, []), (2, [('p', True, 2)]), (3, [('p', False, 2)]), (4, [('p', False, 2)])]
+>>> run_ticks(read('(let [t (+ (prev t 0) 1)]\n  (when (= (mod t 2) 0) (send (entered?) -> p))\n  t)'), 4)
+[(1, []), (2, [('p', True, 2)]), (3, []), (4, [('p', True, 2)])]
 ```
