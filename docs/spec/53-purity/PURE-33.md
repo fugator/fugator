@@ -32,7 +32,7 @@ In einer Methode verlangt er E-FREI-01 in der Instanz und E-REIN-01 für den `fn
 (glatt 1)
 ```
 
-In einem rekursiven Operator: Der `fn` ruft `zaehler` auf, der Zustand hat, und der Satz verlangt E-REIN-01 für den `fn` am Aufruf `(zaehler)` in Zeile 3 ([[FN-13]]) und E-REKURSION-01 für `r`. Das Modell hält an, weil es nicht ableitet, ob ein Operator Zustand hat, und weil `r` einen anderen Operator aufruft ([[NR-34]]):
+In einem rekursiven Operator: Der `fn` ruft `zaehler` auf, der Zustand hat, und der Satz verlangt E-REIN-01 für den `fn` am Aufruf `(zaehler)` in Zeile 3 ([[FN-13]]) und E-REKURSION-01 für `r`. Das Modell hält an, weil es nicht ableitet, ob ein Operator Zustand hat, und an der Rekursion von `r` (Kästen `derived` und `recursion` in [[52-defop]]):
 
 ```fuga open=derived
 (defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))

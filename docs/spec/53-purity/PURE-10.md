@@ -31,7 +31,7 @@ Direkt steht E-REIN-01 in der Zeile der Zelle:
   (f))
 ```
 
-Über zwei Aufrufe steht er am ersten, `(stufe)` in Zeile 3, und nennt `stufe`, `zaehler` und die Zelle. Das Modell hält an, auch weil ein `defop` einen anderen aufruft ([[NR-34]]):
+Über zwei Aufrufe steht er am ersten, `(stufe)` in Zeile 3, und nennt `stufe`, `zaehler` und die Zelle. Das Modell hält an (Kasten `derived` in [[52-defop]]):
 
 ```fuga open=derived
 (defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))

@@ -5,7 +5,7 @@ title: "Das Bit über einen Aufruf in einem eigenen Zweig"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "noch keine: Das Modell leitet nicht ab, was ein Operator liest, und hält an, wo ein Startwert einen defop aufruft, der Zustand haben kann (Kasten `derived` in [[52-defop]]), und wo ein defop einen anderen aufruft ([[NR-34]])"
+implementation: "noch keine: Das Modell leitet nicht ab, was ein Operator liest, und hält an, wo ein Startwert einen defop aufruft, der Zustand haben kann (Kasten `derived` in [[52-defop]])"
 ---
 # DEFOP-18 Das Bit über einen Aufruf in einem eigenen Zweig
 
@@ -36,7 +36,7 @@ Außerhalb eines eigenen Zweigs darf ein Startwert `frisch` aufrufen; das Modell
   a)
 ```
 
-Im `defop` hat `d` dann Zustand, und ein `fn`, der `d` aufruft, ist E-REIN-01 am Aufruf `(d c)` in Zeile 3 ([[FN-13]]). Das Modell hält an, auch weil ein `defop` einen anderen aufruft ([[NR-34]]):
+Im `defop` hat `d` dann Zustand, und ein `fn`, der `d` aufruft, ist E-REIN-01 am Aufruf `(d c)` in Zeile 3 ([[FN-13]]). Das Modell hält an (Kasten `derived` in [[52-defop]]):
 
 ```fuga open=derived
 (defop frisch [] -> Bool (entered?))

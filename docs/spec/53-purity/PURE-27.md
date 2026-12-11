@@ -30,9 +30,9 @@ Ein rekursiver Operator, der `(entered?)` liest, hat Zustand, sobald sein rekurs
 (g 2)
 ```
 
-Über einen Aufruf von `zaehler`, der Zustand hat, am Aufruf in Zeile 2. Das Modell hält schon an, weil `tiefer` einen anderen Operator aufruft ([[NR-34]]):
+Über einen Aufruf von `zaehler`, der Zustand hat, am Aufruf in Zeile 2. Das Modell hält an jeder Rekursion an:
 
-```fuga open=NR-34
+```fuga open=recursion
 (defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))
 (defop tiefer [(n Int)] -> Int (if (< n 1) (zaehler) (tiefer (- n 1))))
 (tiefer 2)
