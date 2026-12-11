@@ -47,6 +47,7 @@ Ob ein Operator Zustand hat, leitet der Prüfer in [[52-defop]] ab ([[DEFOP-19]]
 def stateful_call_in_start(facts):
     prevs = facts.notes.get('prevs', [])
     for call, cell, read in derived(facts):
-        if cell is not None and any(in_start_of(call.path, p) for p in prevs):
-            yield Finding('E-REIN-05', call.line, f'der Startwert ruft einen Operator mit Zustand auf: {cell}')
+        if cell is not None:
+            yield from once(facts, [p for p in prevs if in_start_of(call.path, p)], call.line, 'E-REIN-05',
+                            f'der Startwert ruft einen Operator mit Zustand auf: {cell}')
 ```

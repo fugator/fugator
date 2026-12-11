@@ -90,11 +90,17 @@ Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufste
 
 ![[PURE-09]]
 
+![[PURE-56]]
+
+![[NR-71]]
+
 ![[PURE-33]]
 
 ![[PURE-34]]
 
 ![[PURE-10]]
+
+![[PURE-57]]
 
 ## `:pure`
 

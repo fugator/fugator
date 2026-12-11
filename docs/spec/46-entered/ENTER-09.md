@@ -101,6 +101,6 @@ def branch_between(start, node):
 def own_branch_in_start(facts):
     prevs = facts.notes.get('prevs', [])
     for node in facts.notes.get('entered', []):
-        if any(in_start_of(node.path, p) and branch_between(p.start, node) for p in prevs):
-            yield Finding('E-REIN-05', node.line, 'der Startwert hat eigenen Zustand: das Bit eines eigenen Zweigs mit (entered?)')
+        yield from once(facts, [p for p in prevs if in_start_of(node.path, p) and branch_between(p.start, node)], node.line,
+                        'E-REIN-05', 'der Startwert hat eigenen Zustand: das Bit eines eigenen Zweigs mit (entered?)')
 ```

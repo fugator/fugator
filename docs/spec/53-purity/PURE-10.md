@@ -39,17 +39,11 @@ Direkt steht E-REIN-01 in der Zeile der Zelle:
   (f))
 ```
 
-Ein Aufruf bekommt nur einen Befund, auch wenn er auf zwei Wegen zu Zustand führt. Hier hat `fz` eine Zelle und liest `(entered?)` an seinem Aufruf, und der Aufruf steht in einem eigenen Zweig von `g`. `g` sagt `:pure` zu ([[PURE-19]]); E-REIN-06 steht einmal am Aufruf in Zeile 2 und nennt den Weg zur Zelle:
-
-```fuga finding=E-REIN-06@2
-(defop fz [(x Int)] -> Bool (< (prev x 0) (if (entered?) 1 0)))
-(defop g [(c Bool)] -> Bool :pure (if c (fz 1) false))
-(g true)
-```
+Wie viele Befunde ein Aufruf bekommt, der auf mehr als einem Weg zu Zustand führt, sagt der Satz nicht; das Modell gibt ihm einen ([[PURE-57]]).
 
 ## Modell
 
-Im `fn` und im Startwert setzen [[FN-12]], [[FN-13]], [[PREV-09]] und [[DEFOP-18]] den Befund an den Aufruf, mit dem Weg, den der Prüfer ableitet ([[DEFOP-19]], [[DEFOP-17]]). Für den Körper eines Operators, unter `:pure` ([[PURE-19]]) und bei Rekursion ([[PURE-27]]), sammelt der Prüfer die Stellen hier: jede Zelle im Körper und jeden Aufruf im Körper, der zu einer Zelle anderswo führt. Ein Weg, der über den Operator selbst zurückführt, zählt nicht; was er dort fände, steht schon an einer Zelle oder an einem Aufruf des Körpers. Jeder Aufruf steht einmal da: Führt er zu einer Zelle, mit dem Weg dorthin, sonst als das Bit eines eigenen Zweigs ([[DEFOP-18]]). Ebenso steht er im `fn` ([[FN-12]], [[FN-13]]) und im Startwert ([[PREV-09]]) nur einmal da.
+Im `fn` und im Startwert setzen [[FN-12]], [[FN-13]], [[PREV-09]] und [[DEFOP-18]] den Befund an den Aufruf, mit dem Weg, den der Prüfer ableitet ([[DEFOP-19]], [[DEFOP-17]]). Für den Körper eines Operators, unter `:pure` ([[PURE-19]]) und bei Rekursion ([[PURE-27]]), sammelt der Prüfer die Stellen hier: jede Zelle im Körper und jeden Aufruf im Körper, der zu einer Zelle anderswo führt. Ein Weg, der über den Operator selbst zurückführt, zählt nicht; was er dort fände, steht schon an einer Zelle oder an einem Aufruf des Körpers. Jeder Aufruf steht einmal da ([[PURE-57]]): Führt er zu einer Zelle, mit dem Weg dorthin, sonst als das Bit eines eigenen Zweigs ([[DEFOP-18]]). Ebenso steht er im `fn` ([[FN-12]], [[FN-13]]) und im Startwert ([[PREV-09]]) nur einmal da.
 
 ```python
 def sites_of_state(defop, facts):

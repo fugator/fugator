@@ -92,20 +92,28 @@ Mit einem anderen Namen ist das Programm bestimmt:
 ```
  Was in einem `defop` steht, der nicht auf oberster Ebene steht, liest er nicht ([[DEFOP-06]]).
 
-Zwischen dem Typ des Ergebnisses und dem Körper können Angaben stehen (kern 2 Nr. 2: „Angaben: `:where [(Lerp t)]`, `:pure`, `:gpu`“). Das Modell kennt von ihnen nur die, die ein späteres Kapitel nennt: `:pure` ([[PURE-16]]). Steht ein anderes Keyword im Körper oder folgt den Angaben kein Ausdruck, hält der Prüfer an (Kasten `options` unten) und liest den Körper nicht.
+Zwischen dem Typ des Ergebnisses und dem Körper können Angaben stehen (kern 2 Nr. 2: „Angaben: `:where [(Lerp t)]`, `:pure`, `:gpu`“). Als mögliche Angaben nimmt der Prüfer die Keywords vor dem ersten Ausdruck, der keines ist. Das Modell kennt von den Angaben nur die, die ein späteres Kapitel nennt: `:pure` ([[PURE-16]]). An `:where` und `:gpu` hält der Prüfer an (Kasten `options` unten). Wo ein anderes Keyword dort steht, eines zweimal oder kein Ausdruck folgt, ist offen, was es ist ([[NR-70]]), und er hält dort an. Den Körper liest er dann nicht.
 
 ```python
 OPTIONS = []              # the options the model knows: words with no value between the result type and the body (chapter 53)
+LISTED = (':where', ':pure', ':gpu')      # the options kern 2 Nr. 2 names
+
+
+def leading_keywords(body):
+    """The keywords in front of the first expression of the body that is none."""
+    k = 0
+    while k < len(body) and is_keyword(body[k]):
+        k += 1
+    return body[:k]
 
 
 def split_options(body):
-    """(the options, the body after them); None where a keyword the model does not know stands, or no body follows."""
-    k = 0
-    while k < len(body) and is_keyword(body[k]) and body[k].text in OPTIONS and body[k].text not in [o.text for o in body[:k]]:
-        k += 1
-    if k == len(body) or any(is_keyword(e) for e in body[k:]):
+    """(the options, the body after them); None where the checker stops at them: an option the model does not know,
+    a word twice, or no expression after them."""
+    words = [o.text for o in leading_keywords(body)]
+    if len(words) == len(body) or len(set(words)) < len(words) or any(w not in OPTIONS for w in words):
         return None
-    return body[:k], body[k:]
+    return body[:len(words)], body[len(words):]
 
 
 def options_of(defop):
@@ -135,13 +143,19 @@ def scan_defop(node, scope, owner, facts):
         leave_open(facts, 'parameters', f'defop {name.text} in Zeile {node.line} hat benannte Parameter oder Vorgaben')
         return
     if split_options(body) is None:
-        leave_open(facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben, die das Modell nicht kennt')
+        words = [o.text for o in leading_keywords(body)]
+        if any(w in LISTED and w not in OPTIONS for w in words):
+            leave_open(facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben, die das Modell nicht kennt')
+        else:
+            leave_open(facts, 'NR-70', f'{" ".join(words)} nach dem Ergebnistyp von {name.text} in Zeile {node.line}')
         return
     frame = Frame([Binding(p.items[0].text, p.line, node.path, i) for i, p in enumerate(params)], len(params))
     facts.bindings.extend(frame.bindings)
     for e in split_options(body)[1]:
         scan(e, scope + (frame,), None, facts)
 ```
+
+![[NR-70]]
 
 ![[DEFOP-10]]
 
@@ -327,15 +341,10 @@ AFTER.append(traps_of_a_cue)
 ```
 
 > [!missing] options
-> Die Angaben `:where [(Lerp t)]` und `:gpu` nach dem Typ des Ergebnisses (kern 2 Nr. 2, kern 3 Nr. 2), dazu Typvariablen. Das Modell kennt nur `:pure` ([[PURE-16]] bis [[PURE-20]]). Es hält an jedem `defop` an, in dessen Körper ein anderes Keyword steht, auch ein zweites `:pure`, und an einem, dem nach den Angaben kein Ausdruck folgt; seinen Körper liest es dann nicht.
+> Die Angaben `:where [(Lerp t)]` und `:gpu` nach dem Typ des Ergebnisses (kern 2 Nr. 2, kern 3 Nr. 2), dazu Typvariablen. Das Modell kennt nur `:pure` ([[PURE-16]] bis [[PURE-20]]). Es hält an jedem `defop` an, vor dessen Körper `:where` oder `:gpu` steht, und liest seinen Körper dann nicht. Was ein anderes Keyword an dieser Stelle ist, fragt [[NR-70]].
 
 ```fuga clean open=options
 (defop f [(x Int)] -> Int :gpu x)
-(f 1)
-```
-
-```fuga clean open=options
-(defop f [(x Int)] -> Int :pure :pure x)
 (f 1)
 ```
 

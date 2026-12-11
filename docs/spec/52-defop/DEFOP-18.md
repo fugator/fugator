@@ -61,6 +61,14 @@ Ebenso in einem Element-Körper: Ruft der Startwert `frisch` im Körper eines `f
   a)
 ```
 
+Ein Operator, der nichts liest, gibt kein Bit, auch in einem eigenen Zweig eines Startwerts. Hier ruft der Startwert `doppelt` im ersten Zweig auf und ergibt 2:
+
+```fuga clean value=2,2,2,2
+(defop doppelt [(x Int)] -> Int (* x 2))
+(let [a (prev a (if true (doppelt 1) 0))]
+  a)
+```
+
 ## Modell
 
 Ein Aufruf in einem eigenen Zweig des `defop` von einem Operator, der an seiner Aufrufstelle liest ([[DEFOP-17]]), ist eine Zelle des `defop` ([[DEFOP-19]]); ein eigener Zweig ist einer, in den der Weg vom `defop` zum Aufruf führt, auch der eines `fn` im Körper. Im Startwert meldet der Prüfer E-REIN-05 am Aufruf, wie [[ENTER-09]] am `(entered?)` selbst. Hat der aufgerufene Operator Zustand, meldet [[PREV-09]] den Aufruf schon, mit demselben Code.
@@ -81,6 +89,7 @@ def bits_of_calls(defop, facts):
 def reading_call_in_branch_of_start(facts):
     prevs = facts.notes.get('prevs', [])
     for call, cell, read in derived(facts):
-        if read is not None and cell is None and any(in_start_of(call.path, p) and branch_between(p.start, call) for p in prevs):
-            yield Finding('E-REIN-05', call.line, f'der Startwert hat eigenen Zustand: das Bit eines eigenen Zweigs, über {read}')
+        if read is not None and cell is None:
+            yield from once(facts, [p for p in prevs if in_start_of(call.path, p) and branch_between(p.start, call)], call.line,
+                            'E-REIN-05', f'der Startwert hat eigenen Zustand: das Bit eines eigenen Zweigs, über {read}')
 ```

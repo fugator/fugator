@@ -42,13 +42,7 @@ Endet die Rekursion nie, steht der rekursive Aufruf in keinem Zweig, und das Mod
 (f 1)
 ```
 
-Sagt ein rekursiver Operator `:pure` zu, ist sein Körper zwei Stellen zugleich: einer unter `:pure` ([[PURE-19]]) und der eines rekursiven Operators. Jede Stelle hat ihren Code ([[PURE-35]]), und jede der beiden Regeln meldet für sich, E-REIN-06 und E-REKURSION-01, beide an der Zelle in Zeile 2. Dass zwei Stellen am selben Körper beide melden, sagt kein Satz eigens; [[PURE-09]] sagt es für eine Stelle, die in einer anderen liegt:
-
-```fuga finding=E-REIN-06@2,E-REKURSION-01@2
-(defop f [(x Int)] -> Int :pure
-  (+ (prev x 0) (f x)))
-(f 1)
-```
+Sagt ein rekursiver Operator `:pure` zu, ist sein Körper zwei Stellen zugleich, und jede bekommt ihren Befund ([[PURE-56]]): E-REIN-06 nach [[PURE-19]] und E-REKURSION-01 nach diesem Satz.
 
 Über einen Aufruf von `zaehler`, der Zustand hat, am Aufruf in Zeile 2:
 
@@ -60,15 +54,7 @@ Sagt ein rekursiver Operator `:pure` zu, ist sein Körper zwei Stellen zugleich:
 [('E-REKURSION-01', 2)]
 ```
 
-Führt der Aufruf auf zwei Wegen zu Zustand, weil `fz` eine Zelle hat und an seinem Aufruf `(entered?)` liest und der Aufruf in einem eigenen Zweig steht, steht E-REKURSION-01 trotzdem nur einmal am Aufruf, in Zeile 2 ([[PURE-10]]):
-
-```pycon
->>> facts = gather(read('''(defop fz [(x Int)] -> Bool (< (prev x 0) (if (entered?) 1 0)))
-... (defop g [(c Bool)] -> Bool (if c (fz 1) (g c)))
-... (g true)'''))
->>> [(f.code, f.line) for f in state_in_recursion(facts)]
-[('E-REKURSION-01', 2)]
-```
+Führt ein Aufruf auf mehr als einem Weg zu Zustand, steht E-REKURSION-01 dort nur einmal ([[PURE-57]]).
 
 Ohne Zustand gibt es keinen Befund, auch wenn `hoch` einen Operator ohne Zustand aufruft:
 

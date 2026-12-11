@@ -34,3 +34,11 @@ Ebenso die Bezugsgröße der Island über `(rel k)`:
 (defop breite [] -> Float (rel 1.0))
 (breite)
 ```
+
+Ebenso ein Control: `hell` liest `helligkeit`. Das Modell kennt `Control` und `control` nicht:
+
+```fuga clean open=library
+(Control helligkeit :default 0.5 :range [0 1])
+(defop hell [] -> Float (* 2.0 (control helligkeit)))
+(hell)
+```

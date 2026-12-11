@@ -5,7 +5,7 @@ title: "Liegt eine Stelle in einer anderen, bekommt jede ihren Befund"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "keine eigene: Jede Stelle hat ihre Regel, und jede meldet für sich ([[FN-02]], [[FN-12]], [[FN-13]], [[PREV-06]], [[PREV-09]], [[DEFOP-18]], [[PURE-19]], [[PURE-27]]); Methoden kennt das Modell nicht ([[PURE-33]])"
+implementation: "keine eigene: Jede Stelle hat ihre Regel, und jede meldet für sich ([[FN-02]], [[FN-12]], [[FN-13]], [[PREV-06]], [[PREV-09]], [[DEFOP-18]], [[PURE-19]], [[PURE-27]]); Methoden kennt das Modell nicht ([[PURE-33]]). Liegen zwei Stellen derselben Art ineinander, hält es an der Frage [[NR-71]] an"
 ---
 # PURE-09 Liegt eine Stelle in einer anderen, bekommt jede ihren Befund
 
@@ -19,3 +19,5 @@ Ein `fn` im Startwert legt eine Zelle auf seinen Parameter an: Der Startwert bek
 (let [a (prev a (let [f (fn [x] (prev x 0))] (f 1)))]
   a)
 ```
+
+Ob auch zwei Stellen derselben Art, ein `fn` in einem `fn` oder ein Startwert in einem Startwert, je ihren Befund bekommen, fragt [[NR-71]].
