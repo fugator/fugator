@@ -224,4 +224,9 @@ def in_body(defop, places, facts):
 
 ## Kleine Programme
 
-Dieses Kapitel steuert den kleinen Programmen des Treibers noch nichts bei. Jedes von ihnen ist eine einzige Form: Steht ein `defop` darin in einer anderen Form, ist er ein Fehler ([[DEFOP-06]]), und steht er allein, ruft ihn niemand. Ein Programm aus einer Definition und einem Ausdruck, der sie aufruft, baut der Treiber nicht.
+Was dieses Kapitel den kleinen Programmen des Treibers beisteuert. Ein `defop` steht nur auf oberster Ebene ([[DEFOP-06]]) und gehört dort nicht zu den Ausdrücken von `main` ([[TICK-03]]). Der Treiber stellt ihn deshalb vor einen Ausdruck, der ihn aufruft: In der ersten Zeile des Blocks steht der `defop`, dessen Körper der Treiber füllt, in der zweiten der Aufruf, ein Muster, das nur der Ausdruck danach benutzt, mindestens einmal. Setzt der Treiber ein Programm noch einmal in ein `let`, kommt nur dieser Ausdruck hinein. So entsteht etwa `(defop f [(x Int)] -> Int (prev x 1)) (f (f 1))` mit zwei Aufrufstellen. Einen `defop` an einer anderen Stelle als auf oberster Ebene bauen die kleinen Programme nicht; ihn zeigen die Beispiele von [[DEFOP-06]].
+
+```small top
+(defop f [(x Int)] -> Int {})
+(f {})
+```
