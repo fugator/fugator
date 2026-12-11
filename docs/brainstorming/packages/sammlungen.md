@@ -771,3 +771,7 @@ Jeder Satz wird eine Regel und sagt nur, was die Empfehlung sagt; so zitiert ihn
 | N24 | P11 | Die eingebauten Operatoren über Sammlungen gehören zur Bibliothek und nehmen die Arten, die kern 5 und E11 ihnen nennen. | die Tabelle unter P11; das Interface bleibt NJ (NR-41); eigene Karte (P11) | `(count ps)` mit einem CPU-Pool, belegt 0 und 2, ergibt 2 |
 | N25 | P12 | Ist ein Pool mit `:overflow :ring` voll, ersetzt ein neues Element das, dessen Platz am längsten belegt ist. | die Ordnung des Belegens: `:init` nach Platz, dann jedes `append` nach seinen Elementen | das Beispiel unter P12: Nach Tick 6 bleiben g, h und i |
 | N26 | P13 | Ein `:key` an einem `for-each` über eine `Seq` ist `E-SAMMLUNG-06`. | Vorschlag: über die Liste laufen, aus der die Folge kommt; eigene Karte (P13) | `(for-each [b (bounded bodies 8) :key b.id] b)` ist `E-SAMMLUNG-06` |
+
+## Nachtrag vom 11.12.2026, 12:45 UTC
+
+Die Entscheidung dieses Pakets heißt ADR-0052, nicht ADR-0051, wie es „Was danach passiert“ und die Karte zu P11 sagen: Die Nummer ADR-0051 war schon für die Antwort auf NR-53 (Punkt und Leerraum) vergeben. Am Inhalt ändert das nichts. Der Nachtrag kam nach der letzten Karte; unter ihm stand keine Wahl.
