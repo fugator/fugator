@@ -122,6 +122,10 @@ nothing to disk.
     verdict the model already gave changes. B is the judge and the rules of work, or a change
     after which a verdict already given is different. C touches what is decided, gives a status
     only Johannes gives, or gives a verdict to a program that stopped at an open question.
+    The programs are the cases of the drivers, each side judging its own, and every program in a
+    `fuga` block of the specification before or after the change, judged by the model before and
+    by the model after. An input of a `pycon` block there that stopped at an open question and now
+    gives a result or a fault of the program makes a change C too (ADR-0033).
     You MUST NOT split or reshape a change to lower its class.
 24. You merge a pull request, of any class, only when Johannes asks you for exactly that one by
     its number ("merge PR 17") or with "merge all" for the open merge list you showed him and it
