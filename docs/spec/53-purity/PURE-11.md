@@ -5,7 +5,7 @@ title: "Delegates eingebauter Operatoren bekommen die Codes des fn"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "noch keine: Das Modell kennt `draw`, `filter`, `fold` und `iterate` nicht (Kasten `library` in [[20-expressions]]); für den Ort steht der Kasten `pure-places` in [[53-purity]]"
+implementation: "kein eigener Code für `filter`, `fold` und `iterate`: Ihre Delegates sind `fn`, und [[FN-02]] gibt jedem `fn` die Codes. `draw` kennt das Modell nicht (Kasten `library` in [[20-expressions]]); für den Ort steht der Kasten `pure-places` in [[53-purity]]"
 ---
 # PURE-11 Delegates eingebauter Operatoren bekommen die Codes des `fn`
 
@@ -13,17 +13,28 @@ implementation: "noch keine: Das Modell kennt `draw`, `filter`, `fold` und `iter
 
 Der erste Satz im sechsten Punkt der Liste zu P1 ([[ADR-0042]]). `kern.md` 9.1 nennt für jeden Delegate „kein eigener Zustand, kein `send`“ mit E-REIN-01 und E-REIN-02, und 5.3 Nr. 1: „Der Delegate ist rein“. Für `(entered?)` in einem eigenen Zweig eines Delegates erwartet F50 der Probe noch E-REIN-04; [[ADR-0032]] hat für den `fn` E-REIN-01 entschieden, und dieser Satz gibt dem Delegate von `fold` dieselben Codes.
 
-Im Delegate von `fold` verlangt der Satz E-REIN-01 in Zeile 2. Das Modell kennt `fold` nicht:
+Im Delegate von `fold` verlangt der Satz E-REIN-01 in Zeile 2, und das Modell meldet es:
 
-```fuga open=library
+```fuga finding=E-REIN-01@2
 (let [xs (list 1 2 3)]
   (fold 0 xs (fn [acc x] (+ acc (prev x 0)))))
 ```
 
 F50 aus der Probe ohne seine Kopfzeilen; der Satz verlangt E-REIN-01 in Zeile 2:
 
-```fuga open=library
+```fuga
 (let [xs (list 1.0 2.0)
       s  (fold 0.0 xs (fn [acc x] (if (> x 1.5) (if (entered?) (+ acc 10.0) (+ acc x)) acc)))]
   (output main (fill (rel 1.0) s)))
+```
+
+Das Modell meldet E-REIN-01 in Zeile 2. `>` und `output` kennt es nicht (Kasten `library` in [[20-expressions]]), und an ihnen hält es dazu an; ein Beispiel der Sprache kann nicht beides zugleich erwarten, darum hier der Prüfer selbst mit der Regel aus [[FN-02]]:
+
+```pycon
+>>> f50 = '''(let [xs (list 1.0 2.0)
+...       s  (fold 0.0 xs (fn [acc x] (if (> x 1.5) (if (entered?) (+ acc 10.0) (+ acc x)) acc)))]
+...   (output main (fill (rel 1.0) s)))'''
+>>> facts = gather(read(f50))
+>>> [(f.code, f.line) for f in RULES['FN-02'](facts)], [u.split(':')[0] for u in facts.undetermined]
+([('E-REIN-01', 2)], ['library', 'library'])
 ```

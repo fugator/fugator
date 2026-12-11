@@ -14,7 +14,7 @@ Das Kapitel bringt die Regeln des Pakets Sammlungen ([[ADR-0052]]) zu den eingeb
 
 ## Aufrufe
 
-Die eingebauten Operatoren über Sammlungen gehören zur Bibliothek ([[COLL-01]]); das Modell kennt sie, wie es die eingebauten Operatoren aus [[20-expressions]] kennt. Ein Aufruf hat seine Argumente, dann seine Angaben paarweise, jede ein Keyword mit ihrem Wert. Die Tabelle nennt für jeden Operator die Zahl seiner Argumente, seine Angaben und an welchen Stellen ein Delegate steht. Ein Delegate ist ein Argument, das der Operator aufruft: ein `fn` oder der Name eines `defop`. Der Prüfer meldet die Delegates, damit für sie gilt, was [[FN-05]] für Delegates sagt; für `:init` an einem Pool ebenso.
+Die eingebauten Operatoren über Sammlungen gehören zur Bibliothek ([[COLL-01]]); das Modell kennt sie, wie es die eingebauten Operatoren aus [[20-expressions]] kennt. Ein Aufruf hat seine Argumente, dann seine Angaben paarweise, jede ein Keyword mit ihrem Wert. Die Tabelle nennt für jeden Operator die Zahl seiner Argumente, seine Angaben und an welchen Stellen ein Delegate steht. Ein Delegate ist ein Argument, das der Operator aufruft: ein `fn` oder der Name eines `defop`. Der Prüfer meldet die Delegates, damit für sie gilt, was [[FN-05]] für Delegates sagt; für `:init` an einem Pool ebenso, und `:init` schreibt er dazu eigens auf ([[PURE-12]]).
 
 `(list Int)` ist eine leere Liste aus `Int`, so wie [[PREV-08]] einen leeren Startwert mit seinem Typ schreibt; ein Typ an dieser Stelle und am Kopf eines Pools ist kein Name, den der Prüfer auflöst. Das Modell kennt die Typen `Int`, `Float` und `Bool`.
 
@@ -69,6 +69,7 @@ def scan_operation(node, scope, owner, facts):
     facts.notes.setdefault('delegates', []).extend(args[i].path for i in OPERATIONS[head][2] if i < len(args))
     if ':init' in options:
         facts.note('delegates', options[':init'].path)
+        facts.note('inits', options[':init'])
     if with_delegate(node):
         facts.note('delegates', args[1].path)            # the error is E-SAMMLUNG-07, not a function value
     typed = head == 'pool' or (head == 'list' and len(args) == 1 and type_name(args[0], scope, owner))
@@ -264,6 +265,20 @@ Ein Name, der vor seiner Bindung steht, und ein Name, der sich ohne `prev` selbs
 ![[COLL-21]]
 
 ![[NR-62]]
+
+`:init` ist der Startwert jedes Platzes (kern 4.2 Nr. 2) und bekommt deshalb zu E-REIN-01 aus [[FN-02]] auch E-REIN-05 ([[PURE-12]]):
+
+```python
+from dataclasses import replace
+
+
+@rule('PURE-12')
+def state_in_init(facts):
+    inits = facts.notes.get('inits', [])
+    fns = [(f, owner) for f, owner in facts.notes.get('fns', []) if any(lies_in(f.path, i.path) for i in inits)]
+    for f in state_in_fn(replace(facts, notes={**facts.notes, 'fns': fns})):
+        yield Finding('E-REIN-05', f.line, ':init ist der Startwert jedes Platzes und hat keinen eigenen Zustand')
+```
 
 ## `append`
 
