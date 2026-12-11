@@ -28,6 +28,8 @@ needs:
   (prev a 0 1))
 ```
 
+![[REWRITE-01]]
+
 ## Die Zelle
 
 ![[PREV-02]]
