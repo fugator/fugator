@@ -20,9 +20,9 @@ Im `fn` verlangt der Satz E-REIN-02 am `emit` in Zeile 1. Das Modell kennt `emit
   (f "zu laut"))
 ```
 
-Über einen Aufruf unter `:pure`, wie F74 der Probe: Der Satz verlangt E-REIN-06 am Aufruf `(warne …)` in Zeile 2. Das Modell hält an jedem `defop` mit einer Angabe an:
+Über einen Aufruf unter `:pure`, wie F74 der Probe: Der Satz verlangt E-REIN-06 am Aufruf `(warne …)` in Zeile 2. Das Modell kennt `emit` und `do` nicht:
 
-```fuga open=options
+```fuga open=library
 (defop warne [(text String)] -> Unit (emit (Warn text)))
 (defop pruefe [(x Int)] -> Int :pure (do (warne "geprueft") x))
 (pruefe 1)

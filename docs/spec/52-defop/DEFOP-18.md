@@ -3,9 +3,9 @@ type: rule
 id: DEFOP-18
 title: "Das Bit über einen Aufruf in einem eigenen Zweig"
 status: proposed
+diagnostic: E-REIN-05
 decisions:
   - "[[ADR-0042]]"
-implementation: "noch keine: Das Modell leitet nicht ab, was ein Operator liest, und hält an, wo ein Startwert einen defop aufruft, der Zustand haben kann (Kasten `derived` in [[52-defop]])"
 ---
 # DEFOP-18 Das Bit über einen Aufruf in einem eigenen Zweig
 
@@ -13,43 +13,44 @@ implementation: "noch keine: Das Modell leitet nicht ab, was ein Operator liest,
 
 Der erste Satz von Z5 ([[ADR-0042]]). „Ein solcher Operator“ ist einer, der `(entered?)` nur liest, wie `frisch` aus [[DEFOP-17]]; er liest an seiner Aufrufstelle, und in einem eigenen Zweig ist das Bit Zustand des Zweigs (kern 4.4 Nr. 1 und Nr. 5). Für `(entered?)` direkt in einem eigenen Zweig eines Startwerts gilt dasselbe schon ([[ENTER-09]]). Steht ein `fn` dazwischen, gilt [[FN-12]].
 
-Im Startwert verlangt der Satz E-REIN-05 am Aufruf `(frisch)` in Zeile 2. Das Modell hält an:
+Im Startwert verlangt der Satz E-REIN-05 am Aufruf `(frisch)` in Zeile 2:
 
-```fuga open=derived
+```fuga finding=E-REIN-05@2
 (defop frisch [] -> Bool (entered?))
 (let [a (prev a (if true (frisch) false))]
   a)
 ```
 
-Mit `(entered?)` statt `frisch` meldet das Modell es schon:
+Mit `(entered?)` statt `frisch` ebenso:
 
 ```fuga finding=E-REIN-05@1
 (let [a (prev a (if true (entered?) false))]
   a)
 ```
 
-Außerhalb eines eigenen Zweigs darf ein Startwert `frisch` aufrufen; das Modell hält an, weil es nicht ableitet, dass `frisch` keinen Zustand hat:
+Außerhalb eines eigenen Zweigs darf ein Startwert `frisch` aufrufen. Der Startwert rechnet im ersten Tick auf oberster Ebene, und `frisch` liest dort true:
 
-```fuga clean open=derived
+```fuga clean value=true,true,true
 (defop frisch [] -> Bool (entered?))
 (let [a (prev a (frisch))]
   a)
 ```
 
-Im `defop` hat `d` dann Zustand, und ein `fn`, der `d` aufruft, ist E-REIN-01 am Aufruf `(d c)` in Zeile 3 ([[FN-13]]). Das Modell hält an (Kasten `derived` in [[52-defop]]):
+Im `defop` hat `d` dann Zustand, und ein `fn`, der `d` aufruft, ist E-REIN-01 am Aufruf `(d c)` in Zeile 3 ([[FN-13]]):
 
-```fuga open=derived
+```fuga finding=E-REIN-01@3
 (defop frisch [] -> Bool (entered?))
 (defop d [(c Bool)] -> Bool (if c (frisch) false))
 (let [f (fn [c] (d c))]
   (f true))
 ```
 
-Darum hat ein rekursiver Operator, der `(entered?)` liest, Zustand, sobald sein rekursiver Aufruf in einem Zweig steht, wie Z5 weiter sagt: Hier verlangt [[PURE-27]] E-REKURSION-01. Das Modell hält an jeder Rekursion an:
+Darum hat ein rekursiver Operator, der `(entered?)` liest, Zustand, sobald sein rekursiver Aufruf in einem Zweig steht, wie Z5 weiter sagt: Hier ist der Aufruf `(g (- n 1))` in Zeile 1 eine Zelle von `g`, und [[PURE-27]] verlangt E-REKURSION-01 an ihm. Weil `g` damit Zustand hat und an zwei Stellen aufgerufen wird, eine davon in einem Zweig, hält das Modell außerdem an (Kasten `instances`, [[DEFOP-04]]); das Beispiel steht deshalb als Python-Sitzung:
 
-```fuga open=recursion
-(defop g [(n Int)] -> Int (+ (if (entered?) 1 0) (if (< n 1) 0 (g (- n 1)))))
-(g 2)
+```pycon
+>>> facts = gather(read('(defop g [(n Int)] -> Int (+ (if (entered?) 1 0) (if (< n 1) 0 (g (- n 1)))))\n(g 2)'))
+>>> own_cells(facts.top[0], facts)
+[(1, 'g liest (entered?) in einem eigenen Zweig')]
 ```
 
 Ebenso in einem Element-Körper: Ruft der Startwert `frisch` im Körper eines `for-each` auf, verlangt der Satz E-REIN-05 am Aufruf `(frisch)` in Zeile 2. Das Modell kennt `for-each` nicht (Kasten `library` in [[20-expressions]]):
@@ -58,4 +59,23 @@ Ebenso in einem Element-Körper: Ruft der Startwert `frisch` im Körper eines `f
 (defop frisch [] -> Bool (entered?))
 (let [a (prev a (for-each [x (list 1 2)] (frisch)))]
   a)
+```
+
+## Modell
+
+Ein Aufruf in einem eigenen Zweig des `defop` von einem Operator, der an seiner Aufrufstelle liest ([[DEFOP-17]]), ist eine Zelle des `defop` ([[DEFOP-19]]); ein eigener Zweig ist einer, in den der Weg vom `defop` zum Aufruf führt, auch der eines `fn` im Körper. Im Startwert meldet der Prüfer E-REIN-05 am Aufruf, wie [[ENTER-09]] am `(entered?)` selbst. Hat der aufgerufene Operator Zustand, meldet [[PREV-09]] den Aufruf schon, mit demselben Code.
+
+```python
+def bits_of_calls(defop, facts):
+    """Calls in an own branch of the defop of an operator that reads (entered?) at its call: (line, what)."""
+    return [(call.line, f'{callee.items[1].text} liest (entered?) in einem eigenen Zweig') for call, callee in operator_calls(facts)
+            if lies_in(call.path, defop.path) and branch_between(defop, call) and reads_at_call(callee, facts) is not None]
+
+
+@rule('DEFOP-18')
+def reading_call_in_branch_of_start(facts):
+    prevs = facts.notes.get('prevs', [])
+    for call, cell, read in derived(facts):
+        if read is not None and cell is None and any(in_start_of(call.path, p) and branch_between(p.start, call) for p in prevs):
+            yield Finding('E-REIN-05', call.line, f'der Startwert hat eigenen Zustand: das Bit eines eigenen Zweigs, über {read}')
 ```

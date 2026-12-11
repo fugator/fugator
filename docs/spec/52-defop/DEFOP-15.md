@@ -5,7 +5,7 @@ title: "Ein prev ohne Namen ist eine Zelle des Operators"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "kein eigener Code für die Zelle: Sie entsteht je Aufruf wie jede Zelle im Körper ([[PREV-02]], [[DEFOP-03]]). Dass der Operator damit Zustand hat, leitet das Modell nicht ab (Kasten `derived` in [[52-defop]])"
+implementation: "kein eigener Code: Die Zelle entsteht je Aufruf wie jede Zelle im Körper ([[PREV-02]], [[DEFOP-03]]), und dass der Operator damit Zustand hat, leitet [[DEFOP-19]] ab"
 ---
 # DEFOP-15 Ein `prev` ohne Namen ist eine Zelle des Operators
 
@@ -27,9 +27,9 @@ Zwei Aufrufe haben zwei Zellen: 0 und 0, dann 2 und 11.
 (+ (f 1) (f 10))
 ```
 
-Weil `f` Zustand hat, darf ihn kein `fn` aufrufen: Der Satz von [[FN-13]] verlangt E-REIN-01 am Aufruf `(f 1)` in Zeile 2. Das Modell hält an:
+Weil `f` Zustand hat, darf ihn kein `fn` aufrufen: Der Satz von [[FN-13]] verlangt E-REIN-01 am Aufruf `(f 1)` in Zeile 2, und den Hinweis zum `prev` gibt es weiter:
 
-```fuga open=derived
+```fuga finding=E-REIN-01@2,W-ZUSTAND-03@1
 (defop f [(x Int)] -> Int (prev (+ x 1) 0))
 (let [g (fn [] (f 1))]
   (g))

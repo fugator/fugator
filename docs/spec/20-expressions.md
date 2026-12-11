@@ -56,15 +56,21 @@ def leave_open(facts, question, what):
     facts.undetermined.append(f'{question}: {what}')
 ```
 
-Spätere Kapitel hängen sich an vier Stellen ein: wie ein Name gefunden wird (`LOOKUPS`), in welchem Aufruf eines Namens, den nichts bindet und der keine Kernform nennt, der Prüfer nichts liest, weil eine Frage offen ist (`WAITING`), was die oberste Ebene um jeden Baum legt (`AROUND`) und was sich den ganzen Gang ansieht, wenn er fertig ist (`AFTER`).
+Spätere Kapitel hängen sich an fünf Stellen ein: wie ein Name gefunden wird (`LOOKUPS`), in welchem Aufruf eines Namens, den nichts bindet und der keine Kernform nennt, der Prüfer nichts liest, weil eine Frage offen ist (`WAITING`), was die oberste Ebene um jeden Baum legt (`AROUND`), was sich den ganzen Gang ansieht, wenn er fertig ist (`AFTER`), und was der Prüfer an jedem Aufruf eines Operators ableitet, den das Programm definiert (`DERIVED`): ob der Operator Zustand hat und ob er an der Stelle des Aufrufs liest, jeweils mit dem Weg dorthin ([[DEFOP-19]], [[DEFOP-17]]). Die Regeln über Startwert und `fn` stehen in früheren Kapiteln als die Operatoren und fragen deshalb hier.
 
 ```python
 LOOKUPS = []              # functions(name, scope, in_prev) -> (binding, how) or None
 WAITING = []              # functions(name, scope) -> True if a call of the name, where nothing binds it and it names no core form, waits for a question (chapter 52)
 AROUND = []               # functions(trees) -> frames the top level puts around every tree (chapter 52)
 AFTER = []                # functions(facts) that look at the whole walk once it is done (chapter 52)
+DERIVED = []              # functions(facts) -> (call, way to a cell, way to what it reads at the call) for each call of an operator the program defines; a way is a text, None where there is none (chapter 52)
 CORE_FORMS = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface', 'instance', 'defisland',
               'fn', 'let', 'if', 'match', 'for-each', 'prev', 'reset-when', 'every-when', 'catch')    # kern 1.1
+
+
+def derived(facts):
+    """(call, way to a cell, way to what it reads) for each call of an operator the program defines."""
+    return [entry for derive in DERIVED for entry in derive(facts)]
 
 
 def scan(node, scope, owner, facts):

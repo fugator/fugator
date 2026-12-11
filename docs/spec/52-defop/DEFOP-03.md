@@ -44,25 +44,23 @@ Ebenso das Bit eines eigenen Zweigs ([[ENTER-02]]): Im ersten Aufruf läuft der 
   (+ (eintritt true) (* 10 (eintritt (< 1 t)))))
 ```
 
-Wo die Aufrufstelle in einem Kontext steht, den das Modell für einen Operator noch nicht trägt, hält es an. Ob ein Operator Zustand hat, leitet der Compiler ab (kern 3 Nr. 1); das Modell leitet es nicht ab (Kasten `derived` in [[52-defop]]). Steht in seinem Körper `prev`, `every-when` oder `(entered?)`, hält es an, wo er in einem `fn` oder im Startwert eines `prev` aufgerufen wird:
+Eine Instanz mit Zustand hat keinen Platz in einem `fn` und im Startwert eines `prev`: Ein `fn` definiert keinen Zustand, und ein Startwert darf keinen Operator mit Zustand aufrufen. Ob ein Operator Zustand hat, leitet der Prüfer ab ([[DEFOP-19]]), und er meldet den Aufruf ([[FN-13]], [[PREV-09]]), auch durch einen anderen Operator hindurch:
 
-```fuga clean open=derived
+```fuga finding=E-REIN-01@3
 (defop zaehler [] -> Int
   (let [n (+ (prev n 0) 1)] n))
 (let [f (fn [] (zaehler))]
   (f))
 ```
 
-```fuga clean open=derived
+```fuga finding=E-REIN-05@3
 (defop zaehler [] -> Int
   (let [n (+ (prev n 0) 1)] n))
 (let [a (prev a (zaehler))]
   a)
 ```
 
-Auch durch einen anderen Operator hindurch:
-
-```fuga clean open=derived
+```fuga finding=E-REIN-01@4
 (defop zaehler [] -> Int
   (let [n (+ (prev n 0) 1)] n))
 (defop weiter [] -> Int (+ (zaehler) 1))
@@ -70,7 +68,7 @@ Auch durch einen anderen Operator hindurch:
   (f))
 ```
 
-Ohne solche Formen im Körper rechnet das Modell:
+Ohne Zustand rechnet das Modell die Instanz auch dort:
 
 ```fuga clean value=6
 (defop doppelt [(x Int)] -> Int (* x 2))
@@ -78,7 +76,7 @@ Ohne solche Formen im Körper rechnet das Modell:
   (f 3))
 ```
 
-Liest der Körper `(entered?)`, hält das Modell an, wo der Aufruf im Körper eines `reset-when` oder eines `every-when` steht, wie an einem `(entered?)`, das selbst dort steht ([[46-entered]], Kästen `reset-entry` und `slower-entry`):
+Wo die Aufrufstelle in einem Kontext steht, den das Modell für einen Operator noch nicht trägt, hält es an. Liest der Körper `(entered?)`, hält das Modell an, wo der Aufruf im Körper eines `reset-when` oder eines `every-when` steht, wie an einem `(entered?)`, das selbst dort steht ([[46-entered]], Kästen `reset-entry` und `slower-entry`):
 
 ```fuga clean open=reset-entry
 (defop frisch [] -> Bool (entered?))
@@ -113,16 +111,11 @@ def parameters(inst, args, env, run):
 @rule('DEFOP-03')
 def instance_context(facts):
     """Where the model stops: a call in a context the model does not carry for an instance."""
-    fns = [node for node, owner in facts.notes.get('fns', [])]
-    prevs = facts.notes.get('prevs', [])
     resets = [e for node in facts.notes.get('resets', []) for e in node.items[2:]]
     slower = [e for node in facts.notes.get('every-whens', []) for e in node.items[2:]]
     entered = [n.path for n in facts.notes.get('entered', [])]
     for call, defop in operator_calls(facts):
         name = defop.items[1].text
-        if in_body(defop, state_places(facts), facts):
-            if any(lies_in(call.path, f.path) for f in fns) or any(in_start_of(call.path, p) for p in prevs):
-                not_modelled('derived', f'{name} in Zeile {call.line} kann Zustand haben und steht in einem fn oder einem Startwert')
         if in_body(defop, entered, facts):
             if any(lies_in(call.path, e.path) for e in resets):
                 not_modelled('reset-entry', f'{name} in Zeile {call.line} liest (entered?) im Körper eines reset-when')

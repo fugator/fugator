@@ -5,7 +5,7 @@ title: "Über einen Aufruf derselbe Code"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "noch keine: Direkt meldet das Modell im `fn` und im Startwert schon ([[FN-02]], [[PREV-06]]); über einen Aufruf leitet es nicht ab, ob ein Operator Zustand hat (Kasten `derived` in [[52-defop]])"
+implementation: "direkt im `fn` [[FN-02]], im Startwert [[PREV-06]], unter `:pure` [[PURE-19]], bei Rekursion [[PURE-27]]; über einen Aufruf im `fn` [[FN-13]] und [[FN-12]], im Startwert [[PREV-09]] und [[DEFOP-18]], unter `:pure` und bei Rekursion dieselben Regeln mit [[PURE-10]]"
 ---
 # PURE-08 Über einen Aufruf derselbe Code
 
@@ -20,9 +20,9 @@ Direkt im `fn` meldet das Modell den Lauf-Zustand eines `every-when` mit E-REIN-
   (f true))
 ```
 
-Über den Aufruf von `halte` verlangt der Satz denselben Code, E-REIN-01, am Aufruf in Zeile 2. Das Modell hält an:
+Über den Aufruf von `halte` verlangt der Satz denselben Code, E-REIN-01, am Aufruf in Zeile 2:
 
-```fuga open=derived
+```fuga finding=E-REIN-01@2
 (defop halte [(c Bool)] -> Int (every-when c 1))
 (let [f (fn [c] (halte c))]
   (f true))
@@ -30,8 +30,16 @@ Direkt im `fn` meldet das Modell den Lauf-Zustand eines `every-when` mit E-REIN-
 
 Ebenso im Startwert: direkt E-REIN-05 ([[PREV-10]]), über den Aufruf auch E-REIN-05, hier in Zeile 2:
 
-```fuga open=derived
+```fuga finding=E-REIN-05@2
 (defop halte [(c Bool)] -> Int (every-when c 1))
 (let [a (prev a (halte true))]
   a)
+```
+
+Und unter `:pure`: direkt E-REIN-06, über den Aufruf auch, hier am Aufruf `(halte true)` in Zeile 2 ([[PURE-19]]):
+
+```fuga finding=E-REIN-06@2
+(defop halte [(c Bool)] -> Int (every-when c 1))
+(defop p [] -> Int :pure (halte true))
+(p)
 ```

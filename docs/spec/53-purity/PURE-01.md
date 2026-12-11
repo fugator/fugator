@@ -5,7 +5,7 @@ title: "Was eine Zelle anlegt"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "noch keine: Im `fn` und im Startwert meldet das Modell `prev`, `every-when` und `(entered?)` in einem eigenen Zweig schon ([[FN-02]], [[PREV-06]], [[ENTER-09]]); ob ein Operator Zustand hat, leitet es nicht ab (Kasten `derived` in [[52-defop]])"
+implementation: "im `fn` [[FN-02]], im Startwert [[PREV-06]], [[EVERY-03]] und [[ENTER-09]], im Körper eines Operators [[DEFOP-19]]; `for-each` und nativen Zustand kennt das Modell nicht (Kasten `library` in [[20-expressions]])"
 ---
 # PURE-01 Was eine Zelle anlegt
 
@@ -13,23 +13,23 @@ implementation: "noch keine: Im `fn` und im Startwert meldet das Modell `prev`, 
 
 Der erste Satz von Z1 ([[ADR-0042]]). Er nennt die Zellen aus `kern.md` 3 Nr. 1: „Er hat Zustand, wenn in seinem Körper eine Zelle entsteht (`prev` auf eigene Namen, `every-when`, `(entered?)` in einem eigenen Zweig, `for-each` mit Zustand im Körper, nativer Zustand) oder wenn er einen Operator mit Zustand aufruft.“ Ein `prev` auf einen Namen von außen liest dessen Zelle, die dort entsteht, wo der Name definiert ist ([[FN-02]], [[DEFOP-16]]).
 
-Jeder dieser Operatoren hat Zustand, und ein `fn` darf ihn nicht aufrufen: Der Satz von [[FN-13]] verlangt jeweils E-REIN-01 am Aufruf in Zeile 2. Das Modell hält an:
+Jeder dieser Operatoren hat Zustand, und ein `fn` darf ihn nicht aufrufen: Der Satz von [[FN-13]] verlangt jeweils E-REIN-01 am Aufruf in Zeile 2.
 
-```fuga open=derived
+```fuga finding=E-REIN-01@2
 (defop halte [(c Bool) (x Int)] -> Int (every-when c x))
 (let [f (fn [] (halte true 1))]
   (f))
 ```
 
-```fuga open=derived
+```fuga finding=E-REIN-01@2
 (defop d [(c Bool)] -> Bool (if c (entered?) false))
 (let [f (fn [] (d true))]
   (f))
 ```
 
-In der Bedingung eines `if` steht `(entered?)` in keinem eigenen Zweig (kern 4.4 Nr. 1); `e` hat keinen Zustand, und der `fn` darf ihn aufrufen:
+In der Bedingung eines `if` steht `(entered?)` in keinem eigenen Zweig (kern 4.4 Nr. 1); `e` hat keinen Zustand, und der `fn` darf ihn aufrufen. `e` liest dort, wo der `fn` steht, auf oberster Ebene:
 
-```fuga clean open=derived
+```fuga clean value=1,0,0
 (defop e [(x Int)] -> Int (if (entered?) x 0))
 (let [f (fn [] (e 1))]
   (f))

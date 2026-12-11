@@ -17,7 +17,7 @@ needs:
 ---
 # `defop`
 
-"Es gibt eine Definitionsform für Operatoren, `defop`." (kern 3 Nr. 1) Das Kapitel bringt den Teil ins Modell, der sich heute rechnen lässt: einen `defop` auf oberster Ebene mit positionellen Parametern, seinen Aufruf und den Zustand in seinem Körper, eine Instanz je Aufrufstelle. Eine Definition auf oberster Ebene gehört nicht zu den Ausdrücken der Island `main` ([[TICK-03]]), und ein `defop` steht nur dort ([[DEFOP-06]]). Was ein `defop` sonst kann und was der Compiler an ihm ableitet, steht in den Kästen am Ende.
+"Es gibt eine Definitionsform für Operatoren, `defop`." (kern 3 Nr. 1) Das Kapitel bringt den Teil ins Modell, der sich heute rechnen lässt: einen `defop` auf oberster Ebene mit positionellen Parametern, seinen Aufruf und den Zustand in seinem Körper, eine Instanz je Aufrufstelle. Eine Definition auf oberster Ebene gehört nicht zu den Ausdrücken der Island `main` ([[TICK-03]]), und ein `defop` steht nur dort ([[DEFOP-06]]). Was der Compiler an einem Operator ableitet, ob er Zustand hat und was er liest, steht unter „Wann ein Operator Zustand hat“; was ein `defop` sonst kann, steht in den Kästen am Ende.
 
 ## Die Form
 
@@ -92,6 +92,28 @@ Mit einem anderen Namen ist das Programm bestimmt:
 ```
  Was in einem `defop` steht, der nicht auf oberster Ebene steht, liest er nicht ([[DEFOP-06]]).
 
+Zwischen dem Typ des Ergebnisses und dem Körper können Angaben stehen (kern 2 Nr. 2: „Angaben: `:where [(Lerp t)]`, `:pure`, `:gpu`“). Das Modell kennt von ihnen nur die, die ein späteres Kapitel nennt: `:pure` ([[PURE-16]]). Steht ein anderes Keyword im Körper oder folgt den Angaben kein Ausdruck, hält der Prüfer an (Kasten `options` unten) und liest den Körper nicht.
+
+```python
+OPTIONS = []              # the options the model knows: words with no value between the result type and the body (chapter 53)
+
+
+def split_options(body):
+    """(the options, the body after them); None where a keyword the model does not know stands, or no body follows."""
+    k = 0
+    while k < len(body) and is_keyword(body[k]) and body[k].text in OPTIONS and body[k].text not in [o.text for o in body[:k]]:
+        k += 1
+    if k == len(body) or any(is_keyword(e) for e in body[k:]):
+        return None
+    return body[:k], body[k:]
+
+
+def options_of(defop):
+    """The words of the options of a defop on the top level; none where the checker stops at them."""
+    split = split_options(defop_parts(defop)[3])
+    return [] if split is None else [o.text for o in split[0]]
+```
+
 ```python
 @scanner('defop')
 def scan_defop(node, scope, owner, facts):
@@ -112,12 +134,12 @@ def scan_defop(node, scope, owner, facts):
     if any(is_keyword(p) or len(p.items) != 2 for p in params):
         leave_open(facts, 'parameters', f'defop {name.text} in Zeile {node.line} hat benannte Parameter oder Vorgaben')
         return
-    if any(is_keyword(e) for e in body):
-        leave_open(facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben')
+    if split_options(body) is None:
+        leave_open(facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben, die das Modell nicht kennt')
         return
     frame = Frame([Binding(p.items[0].text, p.line, node.path, i) for i, p in enumerate(params)], len(params))
     facts.bindings.extend(frame.bindings)
-    for e in body:
+    for e in split_options(body)[1]:
         scan(e, scope + (frame,), None, facts)
 ```
 
@@ -156,6 +178,12 @@ def in_body(defop, places, facts):
 
 ## Der Name und der Aufruf
 
+Bevor eine Instanz rechnet, fragt der Operator die späteren Kapitel, ob das Modell anhalten muss ([[DEFOP-02]]); [[53-purity]] zählt dort die Tiefe der Rekursion.
+
+```python
+CALLING = []              # functions(instance, env) asked before an instance of a defop computes (chapter 53)
+```
+
 ![[DEFOP-02]]
 
 ![[DEFOP-07]]
@@ -182,6 +210,10 @@ def in_body(defop, places, facts):
 
 ## Wann ein Operator Zustand hat
 
+Ob ein Operator Zustand hat und was er an der Stelle seines Aufrufs liest, leitet der Prüfer am Text ab, durch die Aufrufe im Körper hindurch ([[DEFOP-19]], [[DEFOP-17]]). An jedem Aufruf gibt er beides mit dem Weg dorthin an die Regeln weiter, die es brauchen (`DERIVED` in [[20-expressions]]): an den `fn` ([[FN-12]], [[FN-13]], [[FN-17]]), an den Startwert ([[PREV-09]], [[DEFOP-18]]) und an [[53-purity]].
+
+![[DEFOP-19]]
+
 ![[DEFOP-15]]
 
 ![[DEFOP-16]]
@@ -200,7 +232,7 @@ def in_body(defop, places, facts):
 
 Zwei Fragen an `reset-when` und `every-when` sind offen, [[NR-49]] und [[NR-50]]. Bis zur Antwort hält das Modell an beiden an. Dafür folgt es den Aufrufen eines `defop` und einer Funktion und muss wissen, welcher Name einen `defop` nennt; beides weiß es erst in diesem Kapitel, wenn der Gang fertig ist (`AFTER` in [[20-expressions]]).
 
-An [[NR-49]] hält es, wo ein `every-when` im Körper eines `reset-when` in seiner Bedingung Zustand dieses Körpers haben kann: ein `prev` ohne Namen oder ein `every-when` in ihr, den Aufruf eines Operators, der Zustand haben kann ([[DEFOP-03]], Kasten `derived`), oder einen Namen, den der Körper bindet. Steht das `every-when` in einem Operator, den der Körper aufruft, zählt jeder Name, den dieser Operator bindet, auch ein Parameter; woher das Argument kommt, verfolgt das Modell nicht.
+An [[NR-49]] hält es, wo ein `every-when` im Körper eines `reset-when` in seiner Bedingung Zustand dieses Körpers haben kann: ein `prev` ohne Namen oder ein `every-when` in ihr, den Aufruf eines Operators, in dessen Körper, auch durch seine Aufrufe hindurch, ein `prev`, ein `every-when` oder ein `(entered?)` steht, oder einen Namen, den der Körper bindet. Ob der Operator Zustand hat ([[DEFOP-19]]), fragt das Modell dabei nicht; bis zur Antwort hält es auch an einem an, der nur liest. Steht das `every-when` in einem Operator, den der Körper aufruft, zählt jeder Name, den dieser Operator bindet, auch ein Parameter; woher das Argument kommt, verfolgt das Modell nicht.
 
 An [[NR-50]] hält es, wo die Bedingung eines `reset-when` im Körper eines `every-when` einen Namen lesen kann, der außerhalb dieses Körpers gebunden ist: selbst, über einen Namen, den der Körper bindet, oder über den Namen einer Funktion. Der Name eines `defop` zählt nicht. Zum Körper gehören auch die Operatoren, die er aufruft, und die Funktionen, deren Namen er liest; was sie binden, ist im Körper gebunden. Ein Parameter eines Operators oder einer Funktion zählt als Name von außerhalb.
 
@@ -291,32 +323,20 @@ AFTER.append(traps_of_a_cue)
 ```
 
 > [!missing] options
-> Die Angaben `:where [(Lerp t)]`, `:pure` und `:gpu` nach dem Typ des Ergebnisses (kern 2 Nr. 2, kern 3 Nr. 2), dazu Typvariablen. Ob der Körper eine Zusage einhält, prüft das Modell nicht; es hält an jedem `defop` mit einer Angabe an. Was `:pure` zusagt, sagen [[PURE-16]] bis [[PURE-20]].
+> Die Angaben `:where [(Lerp t)]` und `:gpu` nach dem Typ des Ergebnisses (kern 2 Nr. 2, kern 3 Nr. 2), dazu Typvariablen. Das Modell kennt nur `:pure` ([[PURE-16]] bis [[PURE-20]]). Es hält an jedem `defop` an, in dessen Körper ein anderes Keyword steht, auch ein zweites `:pure`, und an einem, dem nach den Angaben kein Ausdruck folgt; seinen Körper liest es dann nicht.
 
 ```fuga clean open=options
-(defop f [(x Int)] -> Int :pure x)
+(defop f [(x Int)] -> Int :gpu x)
 (f 1)
 ```
 
-> [!missing] recursion
-> "Rekursion ist nur reinen Operatoren auf der CPU erlaubt; die Tiefe ist zur Laufzeit begrenzt, eine erreichte Grenze ist ein Fehlerstatus" (kern 3 Nr. 6, F19). Das Modell hält an, wo ein `defop` sich selbst aufruft, auch über einen anderen `defop`: Zwei, die einander aufrufen, sind Rekursion nach kern 3 Nr. 6 ([[ADR-0040]]). Was als rekursiv zählt und was dann gilt, sagen [[PURE-24]] bis [[PURE-32]].
-
-```fuga clean open=recursion
-(defop f [(x Int)] -> Int (f x))
+```fuga clean open=options
+(defop f [(x Int)] -> Int :pure :pure x)
 (f 1)
 ```
-
-```fuga clean open=recursion
-(defop ping [(n Int)] -> Int (if (< n 1) 0 (pong (- n 1))))
-(defop pong [(n Int)] -> Int (ping n))
-(ping 3)
-```
-
-> [!missing] derived
-> Was der Compiler an einem Operator ableitet (kern 3 Nr. 1 und 8): ob er Zustand hat, ob er rein und ob er umgebungsfrei ist und was er liest. Das Modell leitet es nicht ab. Es hält an, wo es darauf ankäme, ob ein Operator Zustand hat: wo ein `defop`, in dessen Körper `prev`, `every-when` oder `(entered?)` steht, auch in einem Operator, den er aufruft, in einem `fn` oder im Startwert eines `prev` aufgerufen wird ([[DEFOP-03]]). Ein Startwert darf keinen Operator mit Zustand aufrufen (kern 4.2 Nr. 1: "Quellen sind erlaubt, Operatoren mit Zustand nicht"), und ein `fn` definiert keinen Zustand (kern 3 Nr. 4). Welchen Code ein solcher Aufruf hat und ob ein `fn` einen Operator mit Zustand aufrufen darf, beurteilt das Modell erst, wenn es ableitet, ob ein Operator Zustand hat. Was es dann verlangt, sagen [[DEFOP-15]] bis [[DEFOP-18]], [[FN-13]], [[PREV-09]] und das Kapitel [[53-purity]].
 
 > [!missing] instances
-> "Derselbe Operator mit Zustand in mehreren Zweigen sind mehrere Instanzen; `check` warnt (S5, W01)." (kern 4.5 Nr. 5; im Fehlerkorpus `W-ZUSTAND-01`) Mehrere Instanzen hat das Modell schon ([[DEFOP-03]]); die Warnung gibt es nicht. Es hält an, wo ein `defop`, der Zustand haben kann, an mehr als einer Stelle aufgerufen wird und eine davon in einem Zweig steht ([[DEFOP-04]]).
+> "Derselbe Operator mit Zustand in mehreren Zweigen sind mehrere Instanzen; `check` warnt (S5, W01)." (kern 4.5 Nr. 5; im Fehlerkorpus `W-ZUSTAND-01`) Mehrere Instanzen hat das Modell schon ([[DEFOP-03]]); die Warnung gibt es nicht. Es hält an, wo ein `defop`, der Zustand hat ([[DEFOP-19]]), an mehr als einer Stelle aufgerufen wird und eine davon in einem Zweig steht ([[DEFOP-04]]).
 
 `defop-`, `defnative` und `defprocess` sind keine Formen des Modells: `defop-` gehört zur Sichtbarkeit in der offenen Gruppe NH, `defnative` ist die Gruppe NJ, und Abläufe wie `defprocess` im Korpus gehören zu NI (kern 10.3). An ihnen hält der Prüfer an wie an jedem Kopf, den er nicht kennt (Kasten `library` in [[20-expressions]]), und den Namen, den sie definieren, kennt er nicht:
 

@@ -112,11 +112,11 @@ Ein Körper aus mehreren Ausdrücken ist eine Folge ([[LET-05]]); Wirkungen kenn
 (f 1)
 ```
 
-Was gilt, wo der Name eines `defop` noch eine andere Bedeutung hat, sagen [[LET-10]], [[DEFOP-08]], [[DEFOP-09]], [[DEFOP-11]] und [[DEFOP-13]]. Ruft ein `defop` sich selbst auf, auch über einen anderen, hält das Modell beim Kasten `recursion` an ([[52-defop]]).
+Was gilt, wo der Name eines `defop` noch eine andere Bedeutung hat, sagen [[LET-10]], [[DEFOP-08]], [[DEFOP-09]], [[DEFOP-11]] und [[DEFOP-13]]. Ruft ein `defop` sich selbst auf, auch über einen anderen, ist er rekursiv; was dann gilt, sagen [[PURE-25]] bis [[PURE-32]] in [[53-purity]].
 
 ## Modell
 
-Jeder `defop` auf oberster Ebene gibt seinem Namen einen Wert, bevor der Tick rechnet ([[TICK-01]]): einen Operator. Er kennt die Operatoren auf oberster Ebene, nicht den Ort seines Aufrufs. Wo er rechnet, sagt [[DEFOP-03]].
+Jeder `defop` auf oberster Ebene gibt seinem Namen einen Wert, bevor der Tick rechnet ([[TICK-01]]): einen Operator. Er kennt die Operatoren auf oberster Ebene, nicht den Ort seines Aufrufs. Wo er rechnet, sagt [[DEFOP-03]]. Gerechnet wird der Körper nach den Angaben ([[52-defop]]); bevor eine Instanz rechnet, fragt der Operator die späteren Kapitel, ob das Modell anhalten muss (`CALLING` in [[52-defop]]): [[53-purity]] zählt dort die Tiefe der Rekursion.
 
 ```python
 KINDS = {'Int': int, 'Float': float, 'Bool': bool}
@@ -136,7 +136,10 @@ class Operator:
 
     def __call__(self, args, run, call):
         inst = instance(self.node, call)
-        name, params, result, body = defop_parts(inst)
+        name, params, result, written = defop_parts(inst)
+        body = split_options(written)[1]
+        for before in CALLING:
+            before(inst, self.env)
         for p, a in zip(params, args):                  # the number of arguments the checker has seen (operator_names)
             if not of_kind(a, p.items[1]):
                 not_modelled('signatures', f'{name.text} bekommt {show_value(a)} statt {text_of(p.items[1])}')
@@ -158,7 +161,7 @@ def define_operators(trees, env):
 DEFINED.append(define_operators)
 ```
 
-Wo der Prüfer am Namen eines `defop` anhält: wo er nicht am Kopf eines Aufrufs steht (`function-values`), wo der `defop` sich selbst aufruft, auch über einen anderen (`recursion`), wo ein Aufruf zu viele oder zu wenige Argumente hat und wo niemand den `defop` aufruft (`signatures`). Gefragt wird dabei nach dem Namen: Heißen zwei `defop` gleich, ist das ein Fehler ([[DEFOP-11]]), und welchen der beiden ein Aufruf meint, ändert an dem Urteil nichts.
+Wo der Prüfer am Namen eines `defop` anhält: wo er nicht am Kopf eines Aufrufs steht (`function-values`), wo ein Aufruf zu viele oder zu wenige Argumente hat und wo niemand den `defop` aufruft (`signatures`). Gefragt wird dabei nach dem Namen: Heißen zwei `defop` gleich, ist das ein Fehler ([[DEFOP-11]]), und welchen der beiden ein Aufruf meint, ändert an dem Urteil nichts.
 
 ```python
 @rule('DEFOP-02')
@@ -170,9 +173,6 @@ def operator_names(facts):
         for node, b in defops:
             if use.binding is b and id(use) not in heads:
                 not_modelled('function-values', f'{b.name} in Zeile {use.line} steht nicht am Kopf eines Aufrufs')
-    for node, b in defops:
-        if in_body(node, [call.path for call, callee in operator_calls(facts) if callee is node], facts):
-            not_modelled('recursion', f'{b.name} aus Zeile {b.line} ruft sich selbst auf')
     for call, defop in operator_calls(facts):
         if len(call.items[1:]) != len(defop_parts(defop)[1]):
             not_modelled('signatures', f'{text_of(call)} in Zeile {call.line} passt nicht zu den Parametern')

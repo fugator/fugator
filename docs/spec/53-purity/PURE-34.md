@@ -5,7 +5,7 @@ title: "Wo Reinheit verlangt ist, steht der Befund, wo er entsteht"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "für den `fn` und den Startwert schon im Modell ([[FN-02]], [[PREV-06]]); an den anderen Stellen noch nicht (Kästen `options` in [[52-defop]], `methods` und `pure-places` in [[53-purity]], `library` in [[20-expressions]])"
+implementation: "für den `fn`, den Startwert, `:pure` und Rekursion im Modell ([[FN-02]], [[PREV-06]], [[PURE-10]]); an den anderen Stellen noch nicht (Kästen `methods` und `pure-places` in [[53-purity]], `library` in [[20-expressions]])"
 ---
 # PURE-34 Wo Reinheit verlangt ist, steht der Befund, wo er entsteht
 
@@ -40,9 +40,9 @@ Eine Wirkung im Startwert: Der Satz verlangt E-REIN-05 am `emit` in Zeile 2. Das
   a)
 ```
 
-Unter `:pure` verlangt er E-REIN-06 in Zeile 3, an der Zelle, nicht am Kopf in Zeile 1. Das Modell hält an jedem `defop` mit einer Angabe an:
+Unter `:pure` verlangt er E-REIN-06 in Zeile 3, an der Zelle, nicht am Kopf in Zeile 1:
 
-```fuga open=options
+```fuga finding=E-REIN-06@3
 (defop p [(x Int)] -> Int :pure
   (+ x
      (prev x 0)))

@@ -5,7 +5,6 @@ title: "Über einen Aufruf steht der Befund am Aufruf"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "noch keine: Das Modell leitet nicht ab, ob ein Operator Zustand hat (Kasten `derived` in [[52-defop]]); direkt steht der Befund schon in der Zeile der Zelle ([[FN-02]], [[PREV-06]])"
 ---
 # PURE-10 Über einen Aufruf steht der Befund am Aufruf
 
@@ -21,9 +20,9 @@ Direkt steht E-REIN-01 in der Zeile der Zelle:
   (f 1))
 ```
 
-Über einen Aufruf verlangt der Satz E-REIN-01 in Zeile 4 am Aufruf `(zaehler)`, nicht in Zeile 2 an der Zelle, und der Satz der Meldung nennt `zaehler` und die Zelle in Zeile 2. Das Modell hält an:
+Über einen Aufruf verlangt der Satz E-REIN-01 in Zeile 4 am Aufruf `(zaehler)`, nicht in Zeile 2 an der Zelle, und der Satz der Meldung nennt `zaehler` und die Zelle in Zeile 2:
 
-```fuga open=derived
+```fuga finding=E-REIN-01@4
 (defop zaehler [] -> Int
   (let [n (+ (prev n 0) 1)]
     n))
@@ -31,11 +30,27 @@ Direkt steht E-REIN-01 in der Zeile der Zelle:
   (f))
 ```
 
-Über zwei Aufrufe steht er am ersten, `(stufe)` in Zeile 3, und nennt `stufe`, `zaehler` und die Zelle. Das Modell hält an (Kasten `derived` in [[52-defop]]):
+Über zwei Aufrufe steht er am ersten, `(stufe)` in Zeile 3, und nennt `stufe`, `zaehler` und die Zelle:
 
-```fuga open=derived
+```fuga finding=E-REIN-01@3
 (defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))
 (defop stufe [] -> Int (* 2 (zaehler)))
 (let [f (fn [] (stufe))]
   (f))
+```
+
+## Modell
+
+Im `fn` und im Startwert setzen [[FN-12]], [[FN-13]], [[PREV-09]] und [[DEFOP-18]] den Befund an den Aufruf, mit dem Weg, den der Prüfer ableitet ([[DEFOP-19]], [[DEFOP-17]]). Für den Körper eines Operators, unter `:pure` ([[PURE-19]]) und bei Rekursion ([[PURE-27]]), sammelt der Prüfer die Stellen hier: jede Zelle im Körper und jeden Aufruf im Körper, der zu einer Zelle anderswo führt. Ein Weg, der über den Operator selbst zurückführt, zählt nicht; was er dort fände, steht schon an einer Zelle oder an einem Aufruf des Körpers.
+
+```python
+def sites_of_state(defop, facts):
+    """Where a finding about the state of the defop stands: (line, what), at each cell in its body and each call that leads to a cell."""
+    sites = [(line, f'{what} in Zeile {line}') for line, what in own_cells(defop, facts)]
+    for call, callee in operator_calls(facts):
+        if lies_in(call.path, defop.path):
+            way = way_to_cell(callee, facts, (id(defop),))
+            if way is not None:
+                sites.append((call.line, way))
+    return sites
 ```

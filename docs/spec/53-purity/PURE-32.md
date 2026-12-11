@@ -5,7 +5,7 @@ title: "Ein wiederholter Tick rechnet mit derselben Grenze"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "noch keine: Das Modell hält an jeder Rekursion an (Kasten `recursion` in [[52-defop]])"
+implementation: "noch keine: Die Grenze hat im Modell keine Zahl (Kasten `depth` in [[53-purity]])"
 ---
 # PURE-32 Ein wiederholter Tick rechnet mit derselben Grenze
 
@@ -13,9 +13,9 @@ implementation: "noch keine: Das Modell hält an jeder Rekursion an (Kasten `rec
 
 Der vierte Satz der Empfehlung zu P3 ([[ADR-0042]]). Die Zahl ist die Grenze der Tiefe ([[PURE-30]]); [[ZS-10]] sagt, dass ein Tick, noch einmal gerechnet, dasselbe ergibt. Eine Grenze, die am Rechner hängt, etwa an der Größe des Stapels, wäre auf einer Kopie oder im Replay eine andere; so sagt es die Empfehlung zu P3 gegen die anderen Antworten.
 
-Liegt die Grenze unter 100 000, ergibt das in jedem Tick -1, und ein wiederholter Tick ebenso. Das Modell hält an jeder Rekursion an:
+Liegt die Grenze unter 100 000, ergibt das in jedem Tick -1, und ein wiederholter Tick ebenso. Das Modell kennt `try` nicht (Kasten `library` in [[20-expressions]]):
 
-```fuga clean open=recursion
+```fuga clean open=library
 (defop tief [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))
 (try (tief 100000) :else -1)
 ```

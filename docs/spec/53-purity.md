@@ -5,13 +5,22 @@ status: draft
 date: 2026-12-10
 needs:
   - "[[00-foundations]]"
+  - "[[10-reading]]"
   - "[[20-expressions]]"
+  - "[[30-names]]"
+  - "[[35-if]]"
+  - "[[40-state]]"
+  - "[[42-reset-when]]"
+  - "[[44-every-when]]"
+  - "[[46-entered]]"
+  - "[[50-fn]]"
+  - "[[52-defop]]"
 ---
 # Reinheit
 
 Was Zustand hat, was rein ist, wo Reinheit verlangt ist und welchen Code ein Befund dort hat, was `:pure` zusagt, wo umgebungsfrei verlangt ist und wann ein Operator rekursiv sein darf. Die Sätze stehen in `kern.md` 3 und 9.1 und in [[ADR-0042]]. Was ein `fn` liest und wann `check` den Hinweis gibt, steht in [[50-fn]], wann ein Operator Zustand hat, in [[52-defop]], was im Startwert eines `prev` gilt, in [[40-state]].
 
-Das Kapitel ist noch eine Karte. Das Modell leitet nicht ab, ob ein Operator Zustand hat (Kasten `derived` in [[52-defop]]), kennt `:pure` nicht (Kasten `options`), hält an jeder Rekursion an (Kasten `recursion`) und kennt weder Methoden noch die meisten Stellen, an denen Reinheit verlangt ist; die Regeln hier haben deshalb noch keinen Code. Ihre Beispiele halten fest, wo das Modell heute anhält, und ihr Text sagt, was der Satz verlangt. Wo das Modell schon rechnet, stehen die Werte und Befunde da.
+Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufstelle liest ([[DEFOP-19]], [[DEFOP-17]]), prüft `:pure` am Körper ([[PURE-19]]) und meldet Rekursion mit Zustand ([[PURE-27]]); reine Rekursion rechnet es bis vier Aufrufe tief (Kasten `depth` unten). Es kennt noch keine Wirkungen, keine Methoden und die meisten Stellen nicht, an denen Reinheit verlangt ist; dort halten die Beispiele fest, wo es anhält, und der Text sagt, was der Satz verlangt. Ein Beispiel mit einem Befund und einem Halt zugleich steht als Python-Sitzung, die die Regel selbst fragt.
 
 ## Was Zustand hat
 
@@ -25,17 +34,41 @@ Das Kapitel ist noch eine Karte. Das Modell leitet nicht ab, ob ein Operator Zus
 
 ![[PURE-07]]
 
-## Rein
+## Rein und umgebungsfrei
+
+![[PURE-36]]
 
 ![[PURE-05]]
 
 ![[PURE-06]]
+
+![[PURE-37]]
+
+![[PURE-38]]
+
+![[PURE-39]]
+
+## Lesen
+
+![[PURE-49]]
+
+![[PURE-50]]
+
+![[PURE-51]]
+
+![[PURE-52]]
+
+![[PURE-53]]
+
+![[PURE-54]]
 
 ## Namen im Operator
 
 ![[PURE-14]]
 
 ## Funktions- und Typargumente
+
+![[PURE-55]]
 
 ![[PURE-15]]
 
@@ -65,6 +98,10 @@ Das Kapitel ist noch eine Karte. Das Modell leitet nicht ab, ob ein Operator Zus
 
 ## `:pure`
 
+![[PURE-40]]
+
+![[PURE-41]]
+
 ![[PURE-16]]
 
 ![[PURE-17]]
@@ -75,15 +112,25 @@ Das Kapitel ist noch eine Karte. Das Modell leitet nicht ab, ob ein Operator Zus
 
 ![[PURE-20]]
 
+![[PURE-43]]
+
 ## Umgebungsfrei
 
+![[PURE-42]]
+
 ![[PURE-21]]
+
+![[PURE-44]]
+
+![[PURE-45]]
 
 ![[PURE-22]]
 
 ![[PURE-23]]
 
 ## Rekursion
+
+![[PURE-46]]
 
 ![[PURE-25]]
 
@@ -97,6 +144,8 @@ Das Kapitel ist noch eine Karte. Das Modell leitet nicht ab, ob ein Operator Zus
 
 ## Die Grenze der Tiefe
 
+![[PURE-47]]
+
 ![[PURE-29]]
 
 ![[PURE-30]]
@@ -105,10 +154,26 @@ Das Kapitel ist noch eine Karte. Das Modell leitet nicht ab, ob ein Operator Zus
 
 ![[PURE-32]]
 
+![[PURE-48]]
+
 ## Was das Modell noch nicht enthält
 
 > [!missing] methods
 > Methoden von Interfaces und ihre Instanzen. Eine Methode ist umgebungsfrei (`kern.md` 3 Nr. 3, Nachtrag vom 03.12.2026; [[PURE-22]], [[PURE-23]]), und ein Fehler in ihr steht in der Instanz ([[PURE-24]]). Das Modell kennt weder Interfaces noch Instanzen; sie kommen mit den Interfaces aus „Werte und Typen“ ([[ADR-0036]], Kasten `interfaces` in [[59-interfaces]]).
+
+> [!missing] depth
+> Die Grenze der Tiefe ([[PURE-29]] bis [[PURE-32]]): eine großzügige Vorgabe, die die Island ändern kann. Wie das Wort an der Island heißt und wo die Zahl steht, kommt mit den anderen Grenzen; bis dahin hat sie im Modell keine Schreibweise ([[ADR-0042]], Folgen). Das Modell rechnet Rekursion bis vier Aufrufe tief, denn so viele braucht `(hoch 3)` = 8 ([[PURE-26]]), und hält beim fünften Aufruf eines Operators an, der in einem Kreis liegt ([[PURE-30]], [[PURE-31]]). Ein Operator, der sich ohne Ende selbst aufruft, und zwei, die einander aufrufen:
+
+```fuga clean open=depth
+(defop f [(x Int)] -> Int (f x))
+(f 1)
+```
+
+```fuga clean open=depth
+(defop ping [(n Int)] -> Int (if (< n 1) 0 (pong (- n 1))))
+(defop pong [(n Int)] -> Int (ping n))
+(ping 3)
+```
 
 > [!missing] pure-places
 > Stellen, an denen Reinheit oder Umgebungsfreiheit verlangt ist und die das Modell nicht kennt: Slots von `draw` und die Delegates von `filter`, `fold` und `iterate` ([[PURE-11]]), `:init` einer Sammlung ([[PURE-12]]), Ausdrücke und Delegates in Deklarationen ([[PURE-13]]), `Migrate`, `:else` an Feldern und an `Stored` und Delegates von `Test … :expect` ([[PURE-21]]). Bis sie im Modell sind, hält es an ihren Köpfen an wie an jedem, den es nicht kennt (Kasten `library` in [[20-expressions]]). Kommen Deklarationen ins Modell, hält es an [[NR-47]] an, wo eine Deklaration, die der Host außerhalb eines Ticks auswertet, etwas liest, Zustand oder eine Wirkung hat, bis die Frage beantwortet ist.

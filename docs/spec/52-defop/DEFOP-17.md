@@ -5,7 +5,6 @@ title: "Ein Operator, der (entered?) nur liest, hat keinen Zustand"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "kein eigener Code für den Wert: Der Körper liest an der Aufrufstelle, weil jeder Aufruf eine eigene Instanz ist ([[DEFOP-03]], [[ENTER-01]]). Dass der Operator keinen Zustand hat, leitet das Modell nicht ab (Kasten `derived` in [[52-defop]])"
 ---
 # DEFOP-17 Ein Operator, der `(entered?)` nur liest, hat keinen Zustand
 
@@ -26,9 +25,9 @@ Das Modell rechnet beide Werte schon:
   (if (< 1 t) (frisch) false))
 ```
 
-Weil `frisch` keinen Zustand hat, darf ein `fn` ihn aufrufen ([[FN-11]]); das Modell hält dort an, weil es nicht ableitet, ob ein Operator Zustand hat:
+Weil `frisch` keinen Zustand hat, darf ein `fn` ihn aufrufen ([[FN-11]]). Der `fn` steht auf oberster Ebene, und dort liest `frisch`:
 
-```fuga clean open=derived
+```fuga clean value=true,false,false,false
 (defop frisch [] -> Bool (entered?))
 (let [f (fn [] (frisch))]
   (f))
@@ -40,4 +39,25 @@ In seinem eigenen Element-Körper gilt der Satz nicht: Liest `e` dort `(entered?
 (defop e [(xs (List Int))] -> (List Bool) (for-each [x xs] (entered?)))
 (let [f (fn [] (e (list 1 2)))]
   (f))
+```
+
+## Modell
+
+Der Wert braucht keinen eigenen Code: Der Körper liest an der Aufrufstelle, weil jeder Aufruf eine eigene Instanz ist ([[DEFOP-03]], [[ENTER-01]]). Dass der Operator keinen Zustand hat, folgt aus [[DEFOP-19]], denn `(entered?)` außerhalb eines eigenen Zweigs legt keine Zelle an. Was er an der Aufrufstelle liest, leitet der Prüfer ab, auch durch die Aufrufe in seinem Körper, die in keinem eigenen Zweig stehen ([[PURE-51]]); der Weg dorthin nennt die Operatoren und das `(entered?)`. Steht der Aufruf in einem eigenen Zweig, gilt [[DEFOP-18]].
+
+```python
+def reads_at_call(defop, facts, seen=()):
+    """The way from the defop to an (entered?) it reads at its call, as a text; None if there is none."""
+    if id(defop) in seen:
+        return None
+    name = defop.items[1].text
+    for e in facts.notes.get('entered', []):
+        if lies_in(e.path, defop.path) and not branch_between(defop, e):
+            return f'{name}: (entered?) in Zeile {e.line}'
+    for call, callee in operator_calls(facts):
+        if lies_in(call.path, defop.path) and not branch_between(defop, call):
+            rest = reads_at_call(callee, facts, seen + (id(defop),))
+            if rest is not None:
+                return f'{name}, {rest}'
+    return None
 ```

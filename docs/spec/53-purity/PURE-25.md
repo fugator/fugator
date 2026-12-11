@@ -5,7 +5,6 @@ title: "Was rekursiv ist"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "noch keine: Das Modell hält an, wo ein `defop` sich selbst aufruft, auch über einen anderen (Kasten `recursion` in [[52-defop]]), und am bloßen Namen eines Operators (Kasten `function-values` in [[50-fn]])"
 ---
 # PURE-25 Was rekursiv ist
 
@@ -15,14 +14,14 @@ Der erste Satz von Z12 ([[ADR-0042]]), als Lesart vorgelegt und so bestätigt: `
 
 Alle vier Operatoren sind rekursiv und rein, also erlaubt. Als Aufruf:
 
-```fuga clean open=recursion
+```fuga clean value=8
 (defop hoch [(n Int)] -> Int (if (< n 1) 1 (* 2 (hoch (- n 1)))))
 (hoch 3)
 ```
 
 In einem `fn`:
 
-```fuga clean open=recursion
+```fuga clean value=0
 (defop r [(n Int)] -> Int
   (let [f (fn [m] (r m))]
     (if (< n 1) 0 (f (- n 1)))))
@@ -38,10 +37,42 @@ Als Funktionswert; hier hält das Modell schon am bloßen Namen `r` an (Kasten `
 (r 2)
 ```
 
-In einem Kreis von Aufrufen:
+In einem Kreis von Aufrufen. `(gerade 4)` ergibt true; das Modell rechnet aber nur vier Aufrufe tief und hält beim fünften an (Kasten `depth` in [[53-purity]], [[PURE-30]]):
 
-```fuga clean open=recursion
+```fuga clean open=depth
 (defop gerade [(n Int)] -> Bool (if (< n 1) true (ungerade (- n 1))))
 (defop ungerade [(n Int)] -> Bool (if (< n 1) false (gerade (- n 1))))
 (gerade 4)
+```
+
+`(gerade 2)` braucht drei Aufrufe:
+
+```fuga clean value=true
+(defop gerade [(n Int)] -> Bool (if (< n 1) true (ungerade (- n 1))))
+(defop ungerade [(n Int)] -> Bool (if (< n 1) false (gerade (- n 1))))
+(gerade 2)
+```
+
+## Modell
+
+Der Prüfer sucht im Körper eines `defop` die Aufrufe, die zu ihm zurückführen, direkt oder über andere Operatoren; auch ein Aufruf in einem `fn` im Körper zählt. Den bloßen Namen eines Operators als Funktionswert kennt das Modell nicht ([[DEFOP-02]]). `gerade` und `ungerade` sind rekursiv, je über den Aufruf des anderen; `vier` ruft `hoch` auf, liegt aber in keinem Kreis:
+
+```python
+def recursive_calls(defop, facts):
+    """The calls in the body of the defop that lead back to it, directly or through other defops."""
+    def leads_back(callee, seen):
+        if callee is defop:
+            return True
+        return id(callee) not in seen and any(leads_back(c, seen + (id(callee),)) for call, c in operator_calls(facts)
+                                              if lies_in(call.path, callee.path))
+    return [call for call, callee in operator_calls(facts) if lies_in(call.path, defop.path) and leads_back(callee, ())]
+```
+
+```pycon
+>>> facts = gather(read('''(defop gerade [(n Int)] -> Bool (if (< n 1) true (ungerade (- n 1))))
+... (defop ungerade [(n Int)] -> Bool (if (< n 1) false (gerade (- n 1))))
+... (defop hoch [(n Int)] -> Int (if (< n 1) 1 (* 2 (hoch (- n 1)))))
+... (defop vier [] -> Int (hoch 2))'''))
+>>> [(b.name, [call.line for call in recursive_calls(node, facts)]) for node, b in facts.notes['defops']]
+[('gerade', [1]), ('ungerade', [2]), ('hoch', [3]), ('vier', [])]
 ```

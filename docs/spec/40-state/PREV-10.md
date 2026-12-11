@@ -5,7 +5,7 @@ title: "Ein Code für den Startwert"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "noch keine eigene: Eigenen Zustand im Startwert meldet das Modell schon ([[PREV-06]]); Wirkungen kennt es nicht (Kasten `effects` in [[30-names]]), und ob ein Operator Zustand hat, leitet es nicht ab (Kasten `derived` in [[52-defop]])"
+implementation: "keine eigene: Eigenen Zustand im Startwert meldet [[PREV-06]], einen Operator mit Zustand [[PREV-09]]; Wirkungen kennt das Modell nicht (Kasten `effects` in [[30-names]])"
 ---
 # PREV-10 Ein Code für den Startwert
 

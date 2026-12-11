@@ -5,7 +5,7 @@ title: "Liegt eine Stelle in einer anderen, bekommt jede ihren Befund"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "für einen `fn` im Startwert schon im Modell: [[FN-02]] und [[PREV-06]] melden jeder für sich. An den anderen Stellen noch nicht ([[PURE-33]])"
+implementation: "keine eigene: Jede Stelle hat ihre Regel, und jede meldet für sich ([[FN-02]], [[FN-12]], [[FN-13]], [[PREV-06]], [[PREV-09]], [[DEFOP-18]], [[PURE-19]], [[PURE-27]]); Methoden kennt das Modell nicht ([[PURE-33]])"
 ---
 # PURE-09 Liegt eine Stelle in einer anderen, bekommt jede ihren Befund
 
