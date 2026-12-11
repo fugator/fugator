@@ -100,7 +100,7 @@ def each_parts(node):
     for a, b in zip(vector[0::2], vector[1::2]):
         if is_keyword(a) and a.text in OPTIONS and a.text not in options:
             options[a.text] = b
-        elif is_name(a) or is_blank(a):
+        elif is_name(a) or is_blank(a) or isinstance(a, Seq):
             pairs.append((a, b))
         else:
             return None
@@ -122,6 +122,9 @@ def scan_for_each(node, scope, owner, facts):
         return
     pairs, options, body = parts
     names = binders(pairs, options)
+    if any(isinstance(n, Seq) for n in names):
+        leave_open(facts, 'destructuring', f'ein Binder, der zerlegt, im for-each in Zeile {node.line}')
+        return
     if any(is_blank(n) for n in names):
         leave_open(facts, 'NR-30', f'_ an der Stelle eines Namens im for-each in Zeile {node.line}')
         return

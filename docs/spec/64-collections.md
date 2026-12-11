@@ -379,17 +379,25 @@ def operation_signatures(facts):
     return []
 
 
+def over_collection(node, facts):
+    """Is what an aggregate takes a collection? A raster is none (kern 5.1); where the text does not show it, the model stops."""
+    if collection_kind(call_parts(node)[0][0], facts) is None:
+        not_modelled('rasters', f'{node.items[0].text} in Zeile {node.line} über etwas, das keine Sammlung sein muss')
+    return True
+
+
 @rule('COLL-07')
 def aggregate_with_delegate(facts):
     for node in facts.notes.get('operations', []):
-        if with_delegate(node):
+        if with_delegate(node) and over_collection(node, facts):
             yield Finding('E-SAMMLUNG-07', node.line, f'{node.items[0].text} nimmt genau eine Sammlung und keinen Delegate')
 
 
 @rule('COLL-01')
 def aggregate_without_else(facts):
     for node in facts.notes.get('operations', []):
-        if node.items[0].text in ('mean', 'min-of', 'max-of') and ':else' not in call_parts(node)[1]:
+        if (node.items[0].text in ('mean', 'min-of', 'max-of') and ':else' not in call_parts(node)[1]
+                and call_parts(node)[0] and over_collection(node, facts)):
             yield Finding('E-SAMMLUNG-01', node.line, f'{node.items[0].text} braucht :else für eine leere Sammlung')
 
 
@@ -441,10 +449,11 @@ def collection_kind(node, facts, seen=()):
     head, args = node.items[0].text, node.items[1:]
     if head in ('list', 'iterate-all'):
         return 'list'
-    if head in ('range', 'bounded'):
+    if head in ('range', 'bounded', 'neighbours'):
         return 'seq'
     if head == 'pool':
-        return 'pool'
+        parts = call_parts(node)
+        return 'pool' if parts and ':domain' in parts[1] and text_of(parts[1][':domain']) == ':cpu' else 'gpu-pool'
     if head == 'for-each' and each_parts(node) is not None:
         return collection_kind(each_parts(node)[0][0][1], facts, seen)
     if head in ('filter', 'append') and args:
@@ -514,7 +523,7 @@ def two_pools(facts):
 def pool_beside(facts):
     for node in facts.notes.get('for-eachs', []):
         kinds = kinds_in(node, facts)
-        if len(kinds) > 1 and 'pool' in known(node, kinds) and any(k != 'pool' for k in kinds):
+        if len(kinds) > 1 and 'pool' in known(node, kinds) and any(k in ('list', 'seq') for k in kinds):
             yield Finding('E-SAMMLUNG-05', node.line, 'neben einem Pool steht eine Liste oder Seq')
 
 
@@ -529,8 +538,8 @@ def key_at_seq(facts):
 def lengths_differ(facts):
     for node in facts.notes.get('for-eachs', []):
         collections = [c for name, c in each_parts(node)[0]]
-        if len(collections) < 2 or ':wrap' in each_parts(node)[1]:
-            continue
+        if len(collections) < 2 or ':wrap' in each_parts(node)[1] or {'pool', 'gpu-pool'} & set(kinds_in(node, facts)):
+            continue                                     # beside a pool nothing may stand (COLL-…)
         lengths = [fixed_length(c, facts) for c in collections]
         if None in lengths:
             open_question('NR-54', f'die Länge einer Sammlung des for-each in Zeile {node.line}')
@@ -575,9 +584,9 @@ def has_state(node, facts):
 @rule('COLL-INDEX')
 def index_with_state(facts):
     for node in facts.notes.get('for-eachs', []):
-        if ':key' in each_parts(node)[1] or known(node, kinds_in(node, facts))[0] == 'pool':
+        if ':key' in each_parts(node)[1] or None not in [fixed_length(c, facts) for name, c in each_parts(node)[0]]:
             continue
-        if None in [fixed_length(c, facts) for name, c in each_parts(node)[0]] and has_state(node, facts):
+        if has_state(node, facts) and known(node, kinds_in(node, facts))[0] != 'pool':
             open_question('NR-54', f'die Länge der Sammlung des for-each in Zeile {node.line}')
     return []
 
