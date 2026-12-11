@@ -39,6 +39,13 @@ Ein `every-when` ([[EVERY-03]]) und `(entered?)` in einem eigenen Zweig ([[ENTER
 (port a n :init (if true (if (entered?) 1 2) 0))
 ```
 
+Wo `(entered?)` in keinem eigenen Zweig des `:init` steht, liest es wie im Startwert den Kontext, in dem der Leser steht ([[ENTER-09]]), hier den von `main`: In Tick 0 ist `(entered?)` wahr, danach liest `main` die Nachrichten von `a`:
+
+```fuga clean value=true,false,false
+(defisland a :tick 60 :out [(n Bool)] (send false -> n))
+(port a n :init (entered?))
+```
+
 Am Leser eines Control ebenso, hier am `prev` in Zeile 2:
 
 ```fuga finding=E-REIN-05@2
@@ -74,6 +81,14 @@ Ein Operator mit Zustand: Der Satz verlangt `E-REIN-05` am Aufruf `(zaehler)` in
 (defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))
 (defisland a :tick 60 :out [(n Int)] (send 1 -> n))
 (port a n :init (zaehler))
+```
+
+Einen Operator ohne Zustand darf ein `:init` am Leser aufrufen wie ein Startwert ([[PREV-09]]), und das Modell rechnet ihn:
+
+```fuga clean value=5,1,1
+(defop fuenf [] -> Int 5)
+(defisland a :tick 60 :out [(n Int)] (send 1 -> n))
+(port a n :init (fuenf))
 ```
 
 Eine Wirkung: Der Satz verlangt `E-REIN-05` am inneren `send` in Zeile 3, auch wenn es an den eigenen Ausgang der Island geht. Das Modell meldet keine Wirkung als unrein und hält an ihr an (Kasten `effect-purity` in [[62-effects]]):
