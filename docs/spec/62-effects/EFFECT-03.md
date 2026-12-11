@@ -34,6 +34,20 @@ Weil `(nothing)` den Typ `Unit` hat, darf es vor dem letzten Ausdruck eines Kör
   1)
 ```
 
+Eine Zelle hat den Typ ihres Startwerts ([[PREV-07]]). Hier ist er ein `Int`, und `x` ist `Unit`; das ist unter jeder Antwort von [[NR-45]] ein Fehler. Den findet der Prüfer erst, wenn er Typen kennt. Bis dahin hält das Modell an, wo eine Zelle oder der Wert des Programms einmal `Unit` ist und einmal nicht ([[NUM-05]], Kasten `signatures` in [[20-expressions]]), statt 1, 1, 1 zu ergeben:
+
+```fuga clean open=signatures
+(let [x (nothing)
+      y (prev x 0)]
+  1)
+```
+
+Ebenso, wo der Wert des Programms erst 0 ist und dann `()`:
+
+```fuga finding=W-ZUSTAND-03@1 open=signatures
+(prev (nothing) 0)
+```
+
 ## Modell
 
 `(nothing)` hat den Wert `UNIT` und legt keine Wirkung ab. Wie die Köpfe der Umschreibungen ist `nothing` ein Name, den eine Bindung verdeckt ([[LET-08]], [[LET-11]]). Mit einem Argument ist es ein Aufruf, den das Modell nicht bestimmt (Kasten `signatures` in [[20-expressions]]).

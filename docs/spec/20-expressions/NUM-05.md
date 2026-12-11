@@ -91,11 +91,13 @@ Was ein `prev` gelesen hat, merkt sich das Modell nur für den Tick, in dem es g
 
 ## Modell
 
-Das ersetzt die Prüfung der Typen nur zum Teil und fällt weg, sobald das Modell Typen kennt. `one_kind` dient auch [[NUM-06]]: Ohne Typen sieht das Modell nicht, welcher der beiden Werte erwartet war.
+Das ersetzt die Prüfung der Typen nur zum Teil und fällt weg, sobald das Modell Typen kennt. `one_kind` dient auch [[NUM-06]]: Ohne Typen sieht das Modell nicht, welcher der beiden Werte erwartet war. Ebenso hält es an, wo eine Zelle oder der Wert des Programms einmal `Unit` ist und einmal nicht (Kasten `signatures` in [[20-expressions]], [[EFFECT-03]]).
 
 ```python
 def one_kind(values, what):
     """What holds an Int at one time and a Float at another is not determined: which of them was expected, the types say."""
     if {int, float} <= {type(v) for v in values}:
         not_modelled('signatures', f'{what} ist einmal ein Int, einmal ein Float')
+    if len({isinstance(v, Unit) for v in values}) > 1:
+        not_modelled('signatures', f'{what} ist einmal Unit, einmal ein anderer Wert')
 ```

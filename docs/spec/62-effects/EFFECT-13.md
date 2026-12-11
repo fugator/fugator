@@ -5,7 +5,7 @@ title: "Blick und Probelauf führen nichts aus"
 status: proposed
 decisions:
   - "[[ADR-0041]]"
-implementation: "kein eigener Code: `run_ticks` ([[TICK-01]]) gibt die Wirkungen eines Ticks als Daten zurück und führt keine aus; ein Beispiel blickt mit `value=` auf den Wert. Einen Probelauf kennt das Modell nicht"
+implementation: "für den Blick kein eigener Code: `run_ticks` ([[TICK-01]]) gibt die Wirkungen eines Ticks als Daten zurück und führt keine aus; ein Beispiel blickt mit `value=` auf den Wert. Für den Probelauf noch keine: Einen Probelauf kennt das Modell nicht (Kasten `dry-run` in [[62-effects]])"
 ---
 # EFFECT-13 Blick und Probelauf führen nichts aus
 

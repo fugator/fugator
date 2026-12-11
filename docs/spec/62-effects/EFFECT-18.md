@@ -64,7 +64,7 @@ Weil `when` für ein `if` steht, ist `k` ein Zweig. `(entered?)` in einem eigene
 
 ## Modell
 
-`when` ist keine der siebzehn Kernformen ([[LET-10]]); wie die anderen Köpfe aus kern 1.2 verdeckt eine Bindung ihn ([[LET-11]]). Sonst rechnet das Modell `(when c k)` wie das `if`, für das es steht: Es rechnet `c`, sagt den Funktionen in `BRANCHING` ([[35-if]]), ob `k` läuft, und rechnet `k` nur dann. Den anderen Zweig, `(nothing)`, schreibt es nicht hin: Er hat den Wert `UNIT`, und was die Umschreibung einsetzt, verdeckt keine Bindung ([[REWRITE-01]]). Wie beim `if` probt es `k`, wenn es nicht läuft ([[IF-01]]); die Probe legt keine Wirkung ab, weil sie mit einem eigenen Tick rechnet. Für [[ENTER-09]] merkt sich der Prüfer die Form; dort zählt `k` als Zweig. Ein `when` ohne genau eine Bedingung und einen Zweig liest der Prüfer, bestimmt es aber nicht (Kasten `signatures`).
+`when` ist keine der siebzehn Kernformen ([[LET-10]]); wie die anderen Köpfe aus kern 1.2 verdeckt eine Bindung ihn ([[LET-11]]). Sonst rechnet das Modell `(when c k)` wie das `if`, für das es steht: Es rechnet `c`, sagt den Funktionen in `BRANCHING` ([[35-if]]), ob `k` läuft, und rechnet `k` nur dann. Den anderen Zweig, `(nothing)`, schreibt es nicht hin: Er hat den Wert `UNIT`, und was die Umschreibung einsetzt, verdeckt keine Bindung ([[REWRITE-01]]). Wie beim `if` probt es `k`, wenn es nicht läuft ([[IF-01]]); die Probe legt keine Wirkung ab, weil sie mit einem eigenen Tick rechnet. Für [[ENTER-09]] merkt sich der Prüfer die Form und trägt in `BRANCHES` ein, dass `k` dort als Zweig zählt; ein `when`, den eine Bindung verdeckt, ist ein Aufruf und kein Zweig. Ein `when` ohne genau eine Bedingung und einen Zweig liest der Prüfer, bestimmt es aber nicht (Kasten `signatures`).
 
 ```python
 @scanner('when')
@@ -92,11 +92,18 @@ def eval_when(node, env, run):
     return value
 
 
+def when_branches(node, facts):
+    """Is this call a when the scanner read? Its effect is then a branch (ENTER-09)."""
+    return any(w is node for w in facts.notes.get('whens', []))
+
+
+BRANCHES.append(when_branches)
+
+
 def when_where_no_effect(facts):
     """A when in the body of a fn or in the start value of a prev waits for NR-66."""
-    fns = [node.path for node, _ in facts.notes.get('fns', [])]
     for node in facts.notes.get('whens', []):
-        if any(lies_in(node.path, f) for f in fns) or any(in_start_of(node.path, p) for p in facts.notes.get('prevs', [])):
+        if no_effect_may_stand(node, facts):
             leave_open(facts, 'NR-66', f'when in Zeile {node.line} steht, wo keine Wirkung stehen darf')
 
 
