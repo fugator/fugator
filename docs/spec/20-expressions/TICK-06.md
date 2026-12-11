@@ -2,7 +2,7 @@
 type: rule
 id: TICK-06
 title: "Die Ausdrücke von main sind ein Körper"
-status: decided
+status: proposed
 decisions:
   - "[[ADR-0041]]"
 implementation: "kein eigener Code: `tick` ([[TICK-01]]) rechnet die Ausdrücke von `main` als Körper (`evaluate_body`), und [[LET-12]] prüft sie wie jeden Körper"

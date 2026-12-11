@@ -2,7 +2,7 @@
 type: rule
 id: EFFECT-12
 title: "Eine Wirkung ohne Wert bleibt aus"
-status: decided
+status: proposed
 decisions:
   - "[[ADR-0041]]"
 implementation: "noch keine: Fehlende Werte kennt das Modell nicht (Kasten `holes` in [[20-expressions]]), `raise` auch nicht (Kasten `library`)"

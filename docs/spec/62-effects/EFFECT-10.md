@@ -2,7 +2,7 @@
 type: rule
 id: EFFECT-10
 title: "Ein verspäteter Tick"
-status: decided
+status: proposed
 decisions:
   - "[[ADR-0041]]"
 implementation: "noch keine: Das Modell kennt keinen Rückstand (Kasten `overrun` in [[60-islands]]) und keine Ausgabe (Kasten `outputs` in [[62-effects]])"

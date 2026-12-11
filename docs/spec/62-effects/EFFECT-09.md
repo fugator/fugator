@@ -2,7 +2,7 @@
 type: rule
 id: EFFECT-09
 title: "Wann eine Wirkung geschieht"
-status: decided
+status: proposed
 decisions:
   - "[[ADR-0041]]"
 implementation: "kein eigener Code: Der Tick rechnet nur den Zweig, der läuft ([[IF-02]], [[EFFECT-18]]), und den Körper eines `every-when` nur, wenn er läuft ([[EVERY-02]]); `send` legt seine Wirkung in jedem Tick ab, in dem es gerechnet wird ([[62-effects]])"

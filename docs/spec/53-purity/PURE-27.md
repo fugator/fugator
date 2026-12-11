@@ -38,7 +38,7 @@ Ein rekursiver Operator, der `(entered?)` liest, hat Zustand, sobald sein rekurs
 (tiefer 2)
 ```
 
-Mit einer Wirkung über einen Aufruf, wie F73 mit `warne` aus [[FN-14]], am Aufruf in Zeile 3. Eine Wirkung meldet das Modell noch nicht als unrein; es hält an `Warn` an, das es nicht kennt (Kasten `library` in [[20-expressions]]), und am Ziel `system` (Kasten `builtin-targets` in [[62-effects]]):
+Mit einer Wirkung über einen Aufruf, wie F73 mit `warne` aus [[FN-14]], am Aufruf in Zeile 3. Eine Wirkung meldet das Modell noch nicht als unrein; es hält an `Warn` an, das es nicht kennt (Kasten `library` in [[20-expressions]]), und am `emit` ([[62-effects]]):
 
 ```fuga open=library
 (defop warne [(text String)] -> Unit (emit (Warn text)))

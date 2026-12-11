@@ -26,6 +26,13 @@ Im Zweig eines `if` sendet das Programm nach dem Satz in jedem Tick 1 an `p`, un
   0)
 ```
 
+Rechnet man den Tick ohne den Prüfer, sieht man die Wirkung des ersten Ausdrucks und den Wert des zweiten:
+
+```pycon
+>>> run_ticks(read('(if true\n  (do (send 1 -> p) 1)\n  0)'), 1)
+[(1, [('p', 1, 2)])]
+```
+
 Mit `(nothing)` statt des `send` ist es bestimmt:
 
 ```fuga clean value=1,1

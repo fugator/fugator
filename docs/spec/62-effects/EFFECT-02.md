@@ -2,7 +2,7 @@
 type: rule
 id: EFFECT-02
 title: "emit"
-status: decided
+status: proposed
 decisions:
   - "[[ADR-0041]]"
 ---
@@ -33,7 +33,7 @@ Rechnet man den Tick ohne den Prüfer, legen beide dieselbe Wirkung ab:
 
 ## Modell
 
-`emit` steht für ein `send` an `system`: Der Prüfer liest `m` wie den Wert eines `send`, und der Tick legt die Wirkung mit dem Ziel `system` ab. Wie `send` ist `emit` ein Name, den eine Bindung verdeckt ([[LET-08]]). Ein `emit` ohne genau ein Argument liest der Prüfer, bestimmt es aber nicht (Kasten `signatures` in [[20-expressions]]).
+`emit` steht für ein `send` an `system`: Der Prüfer liest `m` wie den Wert eines `send`, und der Tick legt die Wirkung mit dem Ziel `system` ab. Wie `send` ist `emit` ein Name, den eine Bindung verdeckt ([[LET-08]]). Ein `emit` ohne genau ein Argument liest der Prüfer, bestimmt es aber nicht (Kasten `signatures` in [[20-expressions]]). Wo `check` bei einem `emit` einen Hinweis gibt, weiß das Modell nicht; an jedem `emit` hält es deshalb auch dort an (Kasten `emit-hint` in [[62-effects]]).
 
 ```python
 @scanner('emit')
@@ -42,6 +42,7 @@ def scan_emit(node, scope, owner, facts):
         leave_open(facts, 'signatures', f'emit in Zeile {node.line} hat nicht genau ein Argument')
     for item in node.items[1:]:
         scan(item, scope, owner, facts)
+    leave_open(facts, 'emit-hint', f'emit in Zeile {node.line}')
     stop_at_target(node, 'system', facts)
 
 
