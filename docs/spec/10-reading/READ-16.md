@@ -11,7 +11,7 @@ implementation: "in `read` und `atom_end` ([[READ-01]])"
 
 > Nur Leerzeichen, Tab und Zeilenumbruch trennen Blätter.
 
-Zum Zeilenumbruch gehört außer U+000A auch U+000D: Unter Windows steht es vor jedem U+000A, und es trennt auch allein. Was mit anderem Leerraum ist, sagt [[READ-17]]. In einem String trennt nichts ([[READ-05]]), und ein Kommentar reicht bis zum Ende der Zeile ([[READ-02]]).
+Zum Zeilenumbruch gehört außer U+000A auch ein U+000D davor, wie unter Windows. Was ein U+000D ist, dem kein U+000A folgt, fragt [[NR-63]]. Was mit anderem Leerraum ist, sagt [[READ-17]]. In einem String trennt nichts ([[READ-05]]), und ein Kommentar reicht bis zum Ende der Zeile ([[READ-02]]).
 
 ```fuga clean value=3
 (+ 1
@@ -19,6 +19,6 @@ Zum Zeilenumbruch gehört außer U+000A auch U+000D: Unter Windows steht es vor 
 ```
 
 ```pycon
->>> [text_of(t) for t in read('(a\tb)\r\n(c)\rd')]
+>>> [text_of(t) for t in read('(a\tb)\r\n(c)\nd')]
 ['(a b)', '(c)', 'd']
 ```

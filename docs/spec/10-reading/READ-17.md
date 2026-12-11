@@ -32,6 +32,19 @@ Steht ein Fehler der Klammern davor, meldet der Prüfer ihn. Das U+00A0 steht hi
 (+ 1 2)
 ```
 
+Der erste Fehler ist der, auf den das Lesen zuerst trifft. Eine Klammer, die nie schließt, findet es erst am Ende des Textes; im nächsten Beispiel meldet der Prüfer darum das U+00A0 in Zeile 2, nicht die offene Klammer aus Zeile 1:
+
+```fuga finding=E-READ-01@2
+(+ 1 2
+(+ 3 4)
+```
+
+Ein Fehler beim Lesen kommt vor allem, was der Prüfer danach mit den Bäumen tut, auch vor einem Halt an einem Blatt wie `1٫5`. Zwischen `1` und `1٫5` steht ein U+00A0:
+
+```fuga finding=E-READ-01@1
+(+ 1 1٫5)
+```
+
 In einem String und in einem Kommentar ist es kein Fehler; dort steht wieder ein U+00A0:
 
 ```fuga clean value=1
