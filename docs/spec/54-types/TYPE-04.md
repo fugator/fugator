@@ -11,7 +11,7 @@ implementation: "noch keine: Das Modell prüft keine Typen (Kasten `signatures` 
 
 > Die Zweige eines `if` oder `match` bekommen ihren Typ mit dem Ausdruck: `(if c 1 0.5)` ist ein `Float`.
 
-Eine Folge von F1 B, bestätigt als Z13 ([[ADR-0036]]); [[IF-01]] verlangt zwei Zweige gleichen Typs. In `(if true 1 0.5)` ist die `1` deshalb ein `Float`, und der Wert ist 1.0. Das Modell kennt keine Typen und gibt dort heute 1 aus; das ändert erst der Bau. Steht das `if` in einer Rechnung mit einem `Float`, hält das Modell an; verlangt ist 1.5:
+Eine Folge von F1 B, bestätigt als Z13 ([[ADR-0036]]); [[IF-01]] verlangt zwei Zweige gleichen Typs. In `(if true 1 0.5)` ist die `1` deshalb ein `Float`, und der Wert ist 1.0. Das Modell kennt keine Typen; es sieht aber, dass die Zweige verschiedene Arten haben, und hält an ([[IF-01]]). Ebenso, wo das `if` in einer Rechnung mit einem `Float` steht; verlangt ist 1.5:
 
 ```fuga clean open=signatures
 (+ (if true 1 0.5) 0.5)
