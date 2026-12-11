@@ -53,7 +53,7 @@ Als Ausdruck hält ein solches Blatt das Modell an, auch in einem Zweig, der nie
 
 Einen Fehler, den der Prüfer ohne das Blatt fände, findet er auch so: `(let [a 1 a 2] ١٢)` gibt `E-NAME-02`, und an `١٢` selbst hält er bei [[NR-29]] an, wie an `08:00`.
 
-Welche Zeichen Unicode als Ziffer führt, weiß das Modell aus den Tabellen seines Python, und die kennen nur eine Fassung von Unicode. Beginnt ein Blatt mit einem Zeichen jenseits von ASCII, das dieses Python nicht drucken kann, hält das Modell an, sobald der ganze Text gelesen ist (Kasten `unicode` in [[10-reading]]):
+Welche Zeichen Unicode als Ziffer führt, weiß das Modell aus den Tabellen seines Python, und die kennen nur eine Fassung von Unicode. Welche Fassung gilt, sagt der Satz nicht; das Modell nimmt an, dass sie mindestens so neu ist wie die seines Python. Beginnt ein Blatt mit einem Zeichen jenseits von ASCII, das dieses Python nicht drucken kann, hält das Modell an, sobald der ganze Text gelesen ist (Kasten `unicode` in [[10-reading]]):
 
 ```pycon
 >>> read('(f \ue000)')
