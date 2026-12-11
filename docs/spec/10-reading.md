@@ -12,7 +12,7 @@ Aus dem Text wird ein Baum. Mehr tut dieses Kapitel nicht: Es kennt keine Form u
 
 ## Der Baum
 
-Ein Blatt ist ein Stück Text ohne Leerraum und Klammern; nur ein String ([[READ-05]]) darf beides enthalten, denn er reicht von Anführungszeichen zu Anführungszeichen. Welcher Leerraum außer Leerzeichen, Tab und Zeilenumbruch Blätter trennt, fragt [[NR-53]]. Ein Knoten ist eine Klammer mit ihrem Inhalt. Beide kennen ihre Zeile und ihren Ort.
+Ein Blatt ist ein Stück Text ohne Leerraum und Klammern; nur ein String ([[READ-05]]) darf beides enthalten, denn er reicht von Anführungszeichen zu Anführungszeichen. Welcher Leerraum Blätter trennt, sagen [[READ-16]] und [[READ-17]]. Ein Knoten ist eine Klammer mit ihrem Inhalt. Beide kennen ihre Zeile und ihren Ort.
 
 Der Ort ist der Weg von der Wurzel: die Nummern der Kinder, durch die man zum Knoten kommt. Innerhalb einer Fassung des Programms ist das die Identität eines Kontexts. Wie Kontexte über Fassungen hinweg zugeordnet werden, regelt der Swap (E16) und steht nicht hier.
 
@@ -60,6 +60,10 @@ def text_of(node):
 
 ![[READ-02]]
 
+![[READ-16]]
+
+![[READ-17]]
+
 ## Blätter
 
 ![[READ-03]]
@@ -67,6 +71,8 @@ def text_of(node):
 ![[READ-05]]
 
 ![[READ-12]]
+
+![[READ-18]]
 
 ![[READ-06]]
 

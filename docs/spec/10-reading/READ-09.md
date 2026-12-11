@@ -10,7 +10,7 @@ decisions:
 
 > Jedes andere Blatt ist ein Name, wenn es keinen Punkt enthält, und sonst ein Feldpfad.
 
-"Jedes andere Blatt" heißt: keines, das [[READ-03]], [[READ-05]], [[READ-06]], [[READ-07]], [[READ-08]] oder [[READ-13]] einordnen. Danach ist auch `.5` ein Feldpfad. Ob auch `٫` ein Punkt ist, fragt [[NR-53]]; an `p٫x` hält das Lesen bis dahin an.
+"Jedes andere Blatt" heißt: keines, das [[READ-03]], [[READ-05]], [[READ-06]], [[READ-07]], [[READ-08]] oder [[READ-13]] einordnen. Danach ist auch `.5` ein Feldpfad. Ein Punkt ist nur `.` ([[READ-18]]); `p٫x` ist ein Name.
 
 ```pycon
 >>> [is_name(Atom(t, 1)) for t in ('x1', '-', '-x', 'entered?', '|>', 'p.px', '.5')]
