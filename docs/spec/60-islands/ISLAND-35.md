@@ -1,0 +1,36 @@
+---
+type: rule
+id: ISLAND-35
+title: "Der Prüfer nennt die Eingänge des Ticks"
+status: decided
+decisions:
+  - "[[ADR-0056]]"
+---
+# ISLAND-35 Der Prüfer nennt die Eingänge des Ticks
+
+> Der Prüfer nennt je Island ihre Eingänge des Ticks, wie NE 8.1 Punkt 3 sie aufzählt: „was von anderen Islands gelesen wurde; Werte und Status von Geräten und Quellen; Events; angekommene `readback`; `now`, `tick-dt`, Show-Zeit“, auch was die Operatoren lesen, die sie aufruft.
+
+Aus Z18 von [[ADR-0056]], mit kern 7 Nr. 12 ([[ISLAND-34]]) und NE 8.1 Punkt 3 (`brainstorming/ne-abschluss.md`, Zeile 1522). Im Modell nennt `tick_inputs` sie je Island, nach dem Alphabet und jeden einmal: einen Eingang im Kopf als `in` mit seinem Namen, ein Lesen mit `port` mit Island und Ausgang, ein Control mit seinem Namen ([[PORT-26]]), dazu `tick-rate` und `tick-dt`. Geräte und Quellen hält es am Kasten `sources`, `readback`, `now` und die Show-Zeit am Kasten `library`; was ein Operator der Bibliothek liest, kennt es nicht und hält dort am Kasten `library`.
+
+`a` liest ein Control und `tick-rate`, `main` den Ausgang von `a`, `b` liest nichts:
+
+```pycon
+>>> text = '''(Control helligkeit :default 0.8)
+... (defisland a :tick 120 :out [(n Float :init 0.0)] (send (* (control helligkeit) tick-rate) -> n))
+... (defisland b :tick 60 :out [(m Int :init 0)] (send 1 -> m))
+... (port a n)'''
+>>> tick_inputs(read(text))
+{'a': ('control helligkeit', 'tick-rate'), 'b': (), 'main': ('port a n',)}
+```
+
+Ruft eine Island einen Operator der Bibliothek, weiß das Modell nicht, was er liest:
+
+```pycon
+>>> tick_inputs(read('''(defisland a :tick 120 :out [(n Float :init 0.0)] (send (smooth 1.0 0.02) -> n))
+... (port a n)'''))
+Traceback (most recent call last):
+    ...
+Unspecified: library: Operator smooth in Zeile 1
+```
+
+In [[SZ-02]] nennt der Prüfer nach Z18 für `klang` den Eingang `noten`, das Control `cutoff` und `tick-rate` (gelesen in `huelle`, das `klang` aufruft), für `main` die Ports `pegel` und `anschlag` von `klang`, das Control `helligkeit` und `tick-dt`. Das Modell hält dort am Kasten `library`, weil das Programm mit `module` beginnt.

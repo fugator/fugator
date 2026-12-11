@@ -1,0 +1,19 @@
+---
+type: rule
+id: ISLAND-16
+title: "Zwei Islands mit demselben Namen"
+status: decided
+decisions:
+  - "[[ADR-0056]]"
+diagnostic: E-NAME-02
+---
+# ISLAND-16 Zwei Islands mit demselben Namen
+
+> Zwei Islands mit demselben Namen meldet der Prüfer mit `E-NAME-02`.
+
+Aus P1 ([[ADR-0056]]), Satz N24, mit dem Code eines doppelten Namens im `let` ([[LET-02]]). Der Prüfer meldet die zweite.
+
+```fuga finding=E-NAME-02@2
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(defisland a :tick 120 :out [(m Int :init 0)] (send 2 -> m))
+```

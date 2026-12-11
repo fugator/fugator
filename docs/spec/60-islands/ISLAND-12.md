@@ -1,0 +1,33 @@
+---
+type: rule
+id: ISLAND-12
+title: "Weitere Angaben am Kopf"
+status: decided
+decisions:
+  - "[[ADR-0056]]"
+---
+# ISLAND-12 Weitere Angaben am Kopf
+
+> Eine Island kennt außerdem `:replicate`, `:max-dt`, `:on-overrun`, `:max-catchup`, `:nan-guard`, `:resume`, `:phase`, `:runs-on`, `:placement` und `:reanchor`; was sie bewirken, sagen andere Pakete.
+
+Aus F1 ([[ADR-0056]]), Satz N5. Entschiedener Text nennt an einer Island `:max-dt` (E13, kern 7 Nr. 4), `:on-overrun` (E13, kern 7 Nr. 5), `:max-catchup` (Nachtrag in kern 7 Nr. 5), "`:resume true` an der Island" (kern 4.2 Nr. 4), "`:nan-guard false` an der Island" (NE 6.5 Punkt 5) und `:phase` "an festen Takten" (E15). `:replicate`, `:runs-on`, `:placement` und `:reanchor` stehen im Korpus und stammen aus v0.2. Was `:replicate :exact` bewirkt, sagt [[ISLAND-13]]; alles andere gehört zu anderen Paketen, und das Modell hält dort an einem Kasten: `:replicate` mit einem anderen Wert, `:runs-on`, `:placement` und `:reanchor` am Kasten `cluster` (mehrere Rechner, NL), `:on-overrun` und `:max-catchup` am Kasten `overrun` in [[60-islands]], `:nan-guard` am Kasten `non-finite` in [[20-expressions]], `:resume` am Kasten `journal` und `:phase` am Kasten `phase` in [[60-islands]]. Ein geschriebenes `:max-dt` hält am Kasten `time-values`, weil sein Wert eine Zeit ist; ohne Angabe gilt 100 ms ([[ISLAND-28]]). Das Modell hält an, gleich was hinter dem Wort steht.
+
+```fuga clean open=cluster
+(defisland a :tick 60 :runs-on :all :out [(n Int :init 0)] (send 1 -> n))
+```
+
+```fuga clean open=overrun
+(defisland a :tick 60 :on-overrun :skip :out [(n Int :init 0)] (send 1 -> n))
+```
+
+```fuga clean open=non-finite
+(defisland a :tick 60 :nan-guard false :out [(n Int :init 0)] (send 1 -> n))
+```
+
+```fuga clean open=journal
+(defisland a :tick 60 :resume true :out [(n Int :init 0)] (send 1 -> n))
+```
+
+```fuga clean open=time-values
+(defisland a :tick 60 :max-dt 50 :out [(n Int :init 0)] (send 1 -> n))
+```
