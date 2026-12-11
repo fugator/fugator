@@ -5,13 +5,13 @@ title: "Nach der Island des Senders und der Folge des Sendens"
 status: proposed
 decisions:
   - "[[ADR-0041]]"
-implementation: "`in_order` in [[ISLAND-06]]: nach der Sendezeit, die Nachrichten eines Ticks nach ihrer Nummer; an Nachrichten von mehr als einer Island hält es an ([[NR-46]])"
+implementation: "`in_order` in [[ISLAND-06]]: nach dem Namen der Island ([[ISLAND-25]]), dann nach der Sendezeit, die Nachrichten eines Ticks nach ihrer Nummer"
 ---
 # ISLAND-08 Nach der Island des Senders und der Folge des Sendens
 
 > Ein Tick liest seine Nachrichten nach der Island des Senders geordnet und die einer Island in der Folge des Sendens.
 
-Aus P4 ([[ADR-0041]]), als Satz N9: Antwort 1 von [[NR-16]]. Die Folge des Sendens einer Island ist für Nachrichten aus verschiedenen Ticks die ihrer Sendezeit ([[ISLAND-02]], [[ISLAND-06]]) und für die Nachrichten eines Ticks die Folge seiner Wirkungen ([[EFFECT-14]]). Im Automaten von [[60-islands]] zählt die Nummer `n` die Nachrichten eines Ticks in dieser Folge ([[EFFECT-17]]); der Automat sieht von einem Tick nur die Nachrichten, die er an die andere Island sendet. Welche feste Kennung die Islands ordnet, fragt [[NR-46]]; dort hält das Modell an.
+Aus P4 ([[ADR-0041]]), als Satz N9: Antwort 1 von [[NR-16]]. Die Folge des Sendens einer Island ist für Nachrichten aus verschiedenen Ticks die ihrer Sendezeit ([[ISLAND-02]], [[ISLAND-06]]) und für die Nachrichten eines Ticks die Folge seiner Wirkungen ([[EFFECT-14]]). Im Automaten von [[60-islands]] zählt die Nummer `n` die Nachrichten eines Ticks in dieser Folge ([[EFFECT-17]]); der Automat sieht von einem Tick nur die Nachrichten, die er an die andere Island sendet. Welche feste Kennung die Islands ordnet, fragte [[NR-46]]; [[ADR-0056]] antwortet: ihr Name ([[ISLAND-25]]).
 
 Sendet a in Tick 0 zwei Nachrichten, gehen beide zugleich ab ([[ISLAND-07]]) und erreichen b Tick 1. Der liest sie in der Folge, in der a sie gesendet hat:
 
