@@ -5,7 +5,7 @@ title: "for-each und filter über eine Seq liefern wieder eine"
 status: decided
 decisions:
   - "[[ADR-0052]]"
-implementation: "`result_of` in [[EACH-03]] und `eval_filter` in [[COLL-33]] geben die `Seq` weiter, `collection_kind` in [[64-collections]] ihre Art; `fold` und die Aggregate geben einen Wert"
+implementation: "folgt aus `collection_kind` in [[64-collections]]: Der Prüfer gibt die Art über `for-each` und `filter` weiter; `fold` und die Aggregate geben einen Wert"
 ---
 # COLL-09 `for-each` und `filter` über eine `Seq` liefern wieder eine
 

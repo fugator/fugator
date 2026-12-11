@@ -40,5 +40,5 @@ def eval_bounded(node, env, run):
         not_modelled('signatures', f'bounded mit {show_value(xs)} und {show_value(n)} in Zeile {node.line}')
     if n < 0:
         open_question('NR-61', f'bounded mit {n} in Zeile {node.line}')
-    return as_seq(type(xs)(xs[:n]))
+    return type(xs)(xs[:n])
 ```

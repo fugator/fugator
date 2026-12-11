@@ -40,14 +40,14 @@ Welche Werte ein Pool trägt, sagt [[COLL-15]]. Liefert der Körper über einem 
 
 ## Modell
 
-Über eine `Seq` ist das Ergebnis wieder eine ([[COLL-09]]). Über einen Pool trägt das Ergebnis die Werte des Körpers an den Plätzen der Elemente und behält Generationen und die Ordnung des Belegens. Das Modell kennt Pools aus `Int`, `Float` und `Bool` ([[COLL-15]]); liefert der Körper anderes, hält es an.
+Über einen Pool trägt das Ergebnis die Werte des Körpers an den Plätzen der Elemente und behält Generationen und die Ordnung des Belegens. Das Modell kennt Pools aus `Int`, `Float` und `Bool` ([[COLL-15]]); liefert der Körper anderes, hält es an.
 
 ```python
 def result_of(node, first, rows, results):
     """The result has the kind of the first collection; over a pool the same places are filled."""
     values = items(results, f'das Ergebnis des for-each in Zeile {node.line}')
     if not isinstance(first, Pool):
-        return as_seq(values, first.seq)
+        return values
     if values.kind not in (int, float, bool, None):
         not_modelled('signatures', f'das Ergebnis des for-each in Zeile {node.line} über einen Pool')
     places = list(first.places)

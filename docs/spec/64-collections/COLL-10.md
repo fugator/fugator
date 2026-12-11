@@ -34,5 +34,5 @@ def eval_range(node, env, run):
     n = evaluate(call_parts(node)[0][0], env, run)
     if not is_int(n):
         not_modelled('signatures', f'range mit {show_value(n)} in Zeile {node.line}')
-    return as_seq(list_of(int)(range(max(n, 0))))
+    return list_of(int)(range(max(n, 0)))
 ```
