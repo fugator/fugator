@@ -108,7 +108,7 @@ Das Kapitel ist noch eine Karte. Das Modell leitet nicht ab, ob ein Operator Zus
 ## Was das Modell noch nicht enthält
 
 > [!missing] methods
-> Methoden von Interfaces und ihre Instanzen. Eine Methode ist umgebungsfrei (`kern.md` 3 Nr. 3, Nachtrag vom 03.12.2026; [[PURE-22]], [[PURE-23]]), und ein Fehler in ihr steht in der Instanz ([[PURE-24]]). Das Modell kennt weder Interfaces noch Instanzen; sie kommen mit den Interfaces aus „Werte und Typen“ (ADR-0036).
+> Methoden von Interfaces und ihre Instanzen. Eine Methode ist umgebungsfrei (`kern.md` 3 Nr. 3, Nachtrag vom 03.12.2026; [[PURE-22]], [[PURE-23]]), und ein Fehler in ihr steht in der Instanz ([[PURE-24]]). Das Modell kennt weder Interfaces noch Instanzen; sie kommen mit den Interfaces aus „Werte und Typen“ ([[ADR-0036]], Kasten `interfaces` in [[59-interfaces]]).
 
 > [!missing] pure-places
 > Stellen, an denen Reinheit oder Umgebungsfreiheit verlangt ist und die das Modell nicht kennt: Slots von `draw` und die Delegates von `filter`, `fold` und `iterate` ([[PURE-11]]), `:init` einer Sammlung ([[PURE-12]]), Ausdrücke und Delegates in Deklarationen ([[PURE-13]]), `Migrate`, `:else` an Feldern und an `Stored` und Delegates von `Test … :expect` ([[PURE-21]]). Bis sie im Modell sind, hält es an ihren Köpfen an wie an jedem, den es nicht kennt (Kasten `library` in [[20-expressions]]). Kommen Deklarationen ins Modell, hält es an [[NR-47]] an, wo eine Deklaration, die der Host außerhalb eines Ticks auswertet, etwas liest, Zustand oder eine Wirkung hat, bis die Frage beantwortet ist.
