@@ -10,7 +10,13 @@ needs:
 ---
 # Sammlungen und Schleifen
 
+Das Kapitel bringt die Regeln des Pakets Sammlungen ([[ADR-0052]]) zu den eingebauten Operatoren über Sammlungen (kern 5.1 und 5.3): wie Listen, Folgen und Pools entstehen, was `append`, `filter`, `fold`, die `iterate`-Formen und die Aggregate rechnen, und was der Prüfer an einem `for-each` sieht, wofür er wissen muss, was für eine Sammlung dort steht. Wie ein `for-each` läuft, steht in [[48-for-each]]; wie die Werte im Modell aussehen, dort unter „Sammlungen als Werte“.
+
 ## Aufrufe
+
+Die eingebauten Operatoren über Sammlungen gehören zur Bibliothek ([[COLL-01]]); das Modell kennt sie, wie es die eingebauten Operatoren aus [[20-expressions]] kennt. Ein Aufruf hat seine Argumente, dann seine Angaben paarweise, jede ein Keyword mit ihrem Wert. Die Tabelle nennt für jeden Operator die Zahl seiner Argumente, seine Angaben und an welchen Stellen ein Delegate steht. Ein Delegate ist ein Argument, das der Operator aufruft: ein `fn` oder der Name eines `defop`. Der Prüfer meldet die Delegates, damit für sie gilt, was [[FN-05]] für Delegates sagt; für `:init` an einem Pool ebenso.
+
+`(list Int)` ist eine leere Liste aus `Int`, so wie [[PREV-08]] einen leeren Startwert mit seinem Typ schreibt; ein Typ an dieser Stelle und am Kopf eines Pools ist kein Name, den der Prüfer auflöst. Das Modell kennt die Typen `Int`, `Float` und `Bool`.
 
 ```python
 OPERATIONS = {            # head: (number of arguments, None for any; the options it takes; positions of its delegates)
@@ -48,7 +54,7 @@ def call_parts(node):
 
 
 def type_name(node, scope, owner):
-    """Int, Float or Bool where nothing binds the name: the kinds of values the model knows."""
+    """Int, Float or Bool where nothing binds the name: the types the model knows."""
     return is_name(node) and node.text in KINDS and resolve(node, scope, owner, False).binding is None
 
 
@@ -96,319 +102,43 @@ def call(f, args, run, node):
 
 
 def elements(collection, node):
+    """The values of a collection in its order: of a pool those of its filled places."""
     return [v for i, v in members(collection, node)]
 ```
 
-## Listen
-
-```python
-def make_list(args, env, run, node):
-    """(list a b c) and [a b c]: the values in their order; (list Int) is an empty list of Int."""
-    if len(args) == 1 and is_name(args[0]) and args[0].text in KINDS and args[0].text not in env.places:
-        return list_of(KINDS[args[0].text])(())
-    return items([evaluate(a, env, run) for a in args], f'die Liste in Zeile {node.line}')
-
-
-@form('list')
-def eval_list(node, env, run):
-    return make_list(call_parts(node)[0], env, run, node)
-
-
-def eval_vector(node, env, run):
-    return make_list(node.items, env, run, node)
-
-
-BRACKETS['['] = (scan_vector, eval_vector)
-
-
-@rule('COLL-EMPTY')
-def empty_list(facts):
-    """A list without a type: at the start of a prev PREV-08 says it, elsewhere nothing does (NR-39)."""
-    starts = [p.start.path for p in facts.notes.get('prevs', []) if p.start is not None]
-    empty = [n for n in facts.notes.get('vectors', []) if not n.items]
-    empty += [n for n in facts.notes.get('operations', []) if n.items[0].text == 'list' and len(n.items) == 1]
-    for node in empty:
-        if node.path in starts:
-            not_modelled('signatures', f'leerer Startwert ohne Typ in Zeile {node.line}')
-        open_question('NR-39', f'leere Liste ohne Typ in Zeile {node.line}')
-    return []
-```
-
-## Folgen
-
-```python
-@form('range')
-def eval_range(node, env, run):
-    n = evaluate(call_parts(node)[0][0], env, run)
-    if not is_int(n):
-        not_modelled('signatures', f'range mit {show_value(n)} in Zeile {node.line}')
-    return list_of(int)(range(max(n, 0)))
-
-
-@form('bounded')
-def eval_bounded(node, env, run):
-    xs, n = [evaluate(a, env, run) for a in call_parts(node)[0]]
-    if not isinstance(xs, Items) or not is_int(n):
-        not_modelled('signatures', f'bounded mit {show_value(xs)} und {show_value(n)} in Zeile {node.line}')
-    if n < 0:
-        open_question('NR-61', f'bounded mit {n} in Zeile {node.line}')
-    return type(xs)(xs[:n])
-```
-
-## Pools
-
-```python
-@form('pool')
-def eval_pool(node, env, run):
-    args, options = call_parts(node)
-    kind = KINDS[args[0].text]
-    size = evaluate(options[':capacity'], env, run)
-    if not is_int(size) or size < 0:
-        not_modelled('signatures', f'Pool mit :capacity {show_value(size)} in Zeile {node.line}')
-    ring = ':overflow' in options
-    if ':init' not in options:
-        return pool_of(kind)((EMPTY,) * size, (0,) * size, (), ring)
-    init = evaluate(options[':init'], env, run)
-    values = tuple(call(init, [i], run, node) for i in range(size))
-    if any(type(v) is not kind for v in values):
-        not_modelled('signatures', f':init des Pools in Zeile {node.line} gibt einen Wert anderer Art')
-    return pool_of(kind)(values, (1,) * size, tuple(range(size)), ring)
-
-
-def filled(pool, news, node):
-    """append into a pool: each new element into the lowest empty place, in their order; the generation there rises."""
-    places, generations, order = list(pool.places), list(pool.generations), list(pool.filled)
-    for v in news:
-        if type(v) is not pool.kind:
-            not_modelled('signatures', f'append in Zeile {node.line}: {show_value(v)} in einen Pool anderer Art')
-        free = [i for i, p in enumerate(places) if p is EMPTY]
-        if free:
-            i = free[0]
-        elif pool.ring and order:
-            i = order.pop(0)                             # the place filled longest ago
-        else:
-            continue                                     # full: the new element is dropped, and the runtime warns
-        places[i], generations[i] = v, generations[i] + 1
-        order.append(i)
-    return type(pool)(tuple(places), tuple(generations), tuple(order), pool.ring)
-
-
-@form('append')
-def eval_append(node, env, run):
-    xs, ys = [evaluate(a, env, run) for a in call_parts(node)[0]]
-    if not isinstance(ys, (Items, Pool)):
-        not_modelled('signatures', f'append in Zeile {node.line} bekommt {show_value(ys)} statt einer Sammlung')
-    news = elements(ys, node)
-    if isinstance(xs, Pool):
-        return filled(xs, news, node)
-    if not isinstance(xs, Items):
-        not_modelled('signatures', f'append in Zeile {node.line} an {show_value(xs)}')
-    return items(list(xs) + news, f'append in Zeile {node.line}', xs.kind, ys.kind)
-```
-
-## Operatoren mit Delegate
-
-```python
-def folded(start, xs, step):
-    """fold: step with the value so far and each element in its order, beginning with start."""
-    value = start
-    for x in xs:
-        value = step(value, x)
-    return value
-
-
-@form('fold')
-def eval_fold(node, env, run):
-    start, xs, f = [evaluate(a, env, run) for a in call_parts(node)[0]]
-    return folded(start, elements(xs, node), lambda a, x: call(f, [a, x], run, node))
-
-
-@form('filter')
-def eval_filter(node, env, run):
-    xs, keep = [evaluate(a, env, run) for a in call_parts(node)[0]]
-
-    def step(kept, m):
-        return kept + [m] if truth(call(keep, [m[1]], run, node), f'der Delegate von filter in Zeile {node.line}') else kept
-    kept = folded([], members(xs, node), step)
-    if isinstance(xs, Pool):
-        places = [i for i, v in kept]
-        return type(xs)(tuple(v if i in places else EMPTY for i, v in enumerate(xs.places)), xs.generations,
-                        tuple(i for i in xs.filled if i in places), xs.ring)
-    return type(xs)(v for i, v in kept)
-
-
-def steps(node, n, env, run):
-    """How many steps: below zero like zero, beyond :max only :max."""
-    options = call_parts(node)[1]
-    limit = evaluate(options[':max'], env, run) if ':max' in options else None
-    if not is_int(n) or (limit is not None and not is_int(limit)):
-        not_modelled('signatures', f'{node.items[0].text} in Zeile {node.line} mit {show_value(n)} Schritten')
-    if limit is not None and limit < 0:
-        open_question('NR-61', f':max {limit} in Zeile {node.line}')
-    return max(n, 0) if limit is None else min(max(n, 0), limit)
-
-
-@form('iterate')
-def eval_iterate(node, env, run):
-    start, n, f = [evaluate(a, env, run) for a in call_parts(node)[0]]
-    return folded(start, range(steps(node, n, env, run)), lambda s, i: call(f, [s, i], run, node))
-
-
-@form('iterate-all')
-def eval_iterate_all(node, env, run):
-    start, n, f = [evaluate(a, env, run) for a in call_parts(node)[0]]
-    stages = [start]
-    for i in range(steps(node, n, env, run)):
-        stages.append(call(f, [stages[-1], i], run, node))
-    return items(stages, f'iterate-all in Zeile {node.line}')
-
-
-@form('iterate-until')
-def eval_iterate_until(node, env, run):
-    value, f, done = [evaluate(a, env, run) for a in call_parts(node)[0]]
-    limit = evaluate(call_parts(node)[1][':max'], env, run)
-    if not is_int(limit):
-        not_modelled('signatures', f'iterate-until in Zeile {node.line} mit :max {show_value(limit)}')
-    if limit < 0:
-        open_question('NR-61', f':max {limit} in Zeile {node.line}')
-    for i in range(limit):
-        if truth(call(done, [value], run, node), f'die Bedingung von iterate-until in Zeile {node.line}'):
-            return value
-        value = call(f, [value, i], run, node)
-    return value
-```
-
-## Aggregate
-
-```python
-def tree(values, combine):
-    """Neighbours in pairs, level by level; a last one left over goes up a level unchanged."""
-    while len(values) > 1:
-        values = [combine(values[i], values[i + 1]) if i + 1 < len(values) else values[i] for i in range(0, len(values), 2)]
-    return values[0]
-
-
-def aggregated(node, env, run):
-    """The collection of an aggregate and, where it has one, the value of :else, computed in every tick."""
-    xs = evaluate(call_parts(node)[0][0], env, run)
-    if not isinstance(xs, (Items, Pool)):
-        not_modelled('signatures', f'{node.items[0].text} in Zeile {node.line} bekommt {show_value(xs)} statt einer Sammlung')
-    options = call_parts(node)[1]
-    return elements(xs, node), xs.kind, (evaluate(options[':else'], env, run) if ':else' in options else None)
-
-
-@form('sum')
-def eval_sum(node, env, run):
-    vs, kind, _ = aggregated(node, env, run)
-    if vs:
-        return tree(vs, lambda a, b: apply_operator('+', [a, b]))
-    if kind not in (int, float):
-        not_modelled('signatures', f'sum in Zeile {node.line} über eine leere Sammlung ohne Zahlen')
-    return kind(0)
-
-
-@form('count')
-def eval_count(node, env, run):
-    return len(aggregated(node, env, run)[0])
-
-
-@form('any')
-def eval_any(node, env, run):
-    return any([truth(v, f'any in Zeile {node.line}') for v in aggregated(node, env, run)[0]])
-
-
-@form('all')
-def eval_all(node, env, run):
-    return all([truth(v, f'all in Zeile {node.line}') for v in aggregated(node, env, run)[0]])
-
-
-@form('mean')
-def eval_mean(node, env, run):
-    vs, kind, otherwise = aggregated(node, env, run)
-    if not vs:
-        return otherwise
-    total = tree(vs, lambda a, b: apply_operator('+', [a, b]))
-    return apply_operator('/', [total, type(total)(len(vs)) if isinstance(total, (int, float)) else len(vs)])
-
-
-def extreme(node, env, run, better):
-    vs, kind, otherwise = aggregated(node, env, run)
-
-    def pick(a, b):
-        if apply_operator('<', [b, a]) if better == 'min' else apply_operator('<', [a, b]):
-            return b
-        if not apply_operator('<', [a, b] if better == 'min' else [b, a]) and show_value(a) != show_value(b):
-            open_question('NR-55', f'{show_value(a)} und {show_value(b)} in Zeile {node.line}')
-        return a
-    return tree(vs, pick) if vs else otherwise
-
-
-@form('min-of')
-def eval_min_of(node, env, run):
-    return extreme(node, env, run, 'min')
-
-
-@form('max-of')
-def eval_max_of(node, env, run):
-    return extreme(node, env, run, 'max')
-```
-
-## Was der Prüfer an den Aufrufen sieht
-
-```python
-def with_delegate(node):
-    """An aggregate called with a fn after its collection."""
-    args = call_parts(node)[0]
-    return (node.items[0].text in AGGREGATES and len(args) == 2 and is_call(args[1])
-            and args[1].items[0].text == 'fn')
-
-
-@rule('COLL-SIGNATURES')
-def operation_signatures(facts):
-    for node in facts.notes.get('operations', []):
-        head = node.items[0].text
-        count, words, delegates = OPERATIONS[head]
-        args, options = call_parts(node)
-        if count is not None and len(args) != count and not with_delegate(node):
-            not_modelled('signatures', f'{head} in Zeile {node.line} mit {len(args)} Argumenten')
-        for word, value in options.items():
-            if word not in words:
-                not_modelled('signatures', f'die Angabe {word} an {head} in Zeile {node.line}')
-        if head == 'pool' and (':capacity' not in options or (':overflow' in options and options[':overflow'].text != ':ring')):
-            not_modelled('signatures', f'pool in Zeile {node.line}')
-    return []
-
-
-def over_collection(node, facts):
-    """Is what an aggregate takes a collection? A raster is none (kern 5.1); where the text does not show it, the model stops."""
-    if collection_kind(call_parts(node)[0][0], facts) is None:
-        not_modelled('rasters', f'{node.items[0].text} in Zeile {node.line} über etwas, das keine Sammlung sein muss')
-    return True
-
-
-@rule('COLL-07')
-def aggregate_with_delegate(facts):
-    for node in facts.notes.get('operations', []):
-        if with_delegate(node) and over_collection(node, facts):
-            yield Finding('E-SAMMLUNG-07', node.line, f'{node.items[0].text} nimmt genau eine Sammlung und keinen Delegate')
-
-
-@rule('COLL-01')
-def aggregate_without_else(facts):
-    for node in facts.notes.get('operations', []):
-        if (node.items[0].text in ('mean', 'min-of', 'max-of') and ':else' not in call_parts(node)[1]
-                and call_parts(node)[0] and over_collection(node, facts)):
-            yield Finding('E-SAMMLUNG-01', node.line, f'{node.items[0].text} braucht :else für eine leere Sammlung')
-
-
-@rule('COLL-MAX')
-def until_without_max(facts):
-    for node in facts.notes.get('operations', []):
-        if node.items[0].text == 'iterate-until' and ':max' not in call_parts(node)[1]:
-            yield Finding('E-SCHLEIFE-01', node.line, 'iterate-until braucht :max')
-```
-
-## Was ein Ausdruck ist, soweit der Text es zeigt
+![[COLL-01]]
+
+## Über Sammlungen wird nicht geliftet
+
+![[COLL-02]]
+
+![[COLL-03]]
+
+![[COLL-04]]
+
+## Listen und Folgen
+
+![[COLL-05]]
+
+![[COLL-06]]
+
+![[COLL-07]]
+
+![[COLL-08]]
+
+![[COLL-09]]
+
+![[COLL-10]]
+
+![[COLL-11]]
+
+![[COLL-12]]
+
+![[NR-61]]
+
+## Was der Text über eine Sammlung zeigt
+
+Für einige Regeln muss der Prüfer wissen, was für eine Sammlung an einer Stelle steht und wie lang sie ist, bevor das Programm läuft. Er sieht es nur, wo der Text es zeigt: an einer Liste in eckigen Klammern oder aus `list` oder `iterate-all`, an `range` und `bounded`, die eine `Seq` liefern ([[COLL-06]]), an einem Pool, an einem Namen, den ein `let` an so etwas bindet, und an `for-each`, `filter`, `append`, `prev`, `if` und `let`, die die Art weitergeben ([[EACH-03]], [[COLL-08]], [[COLL-09]]). Wo erst die Typen zeigen, was für eine Sammlung es ist, etwa an einem Parameter, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Eine Länge kennt der Prüfer nur, wo der Text sie hinschreibt: an einer Liste und an `range` mit einer Zahl.
 
 ```python
 def node_at(facts, path):
@@ -420,13 +150,12 @@ def node_at(facts, path):
 
 def bound_expression(node, facts):
     """The expression a let binds to the name at this node; None where a let does not bind it."""
-    use = next((u for u in facts.uses if u.path == node.path), None)
-    if use is None or use.binding is None:
-        return None
-    owner = node_at(facts, use.binding.place)
-    if not (is_call(owner) and owner.items[0].text == 'let'):
-        return None
-    return let_parts(owner)[1][use.binding.index]
+    for use in facts.uses:
+        if use.path == node.path and use.binding is not None:
+            owner = node_at(facts, use.binding.place)
+            if is_call(owner) and owner.items[0].text == 'let':
+                return let_parts(owner)[1][use.binding.index]
+    return None
 
 
 def hidden(node, facts):
@@ -435,7 +164,7 @@ def hidden(node, facts):
 
 
 def collection_kind(node, facts, seen=()):
-    """'list', 'seq' or 'pool' where the text shows what the collection is; None where it does not."""
+    """'list', 'seq', 'pool' or 'gpu-pool' where the text shows what the collection is; None where it does not."""
     if node.path in seen:
         return None
     seen += (node.path,)
@@ -449,7 +178,7 @@ def collection_kind(node, facts, seen=()):
     head, args = node.items[0].text, node.items[1:]
     if head in ('list', 'iterate-all'):
         return 'list'
-    if head in ('range', 'bounded', 'neighbours'):
+    if head in ('range', 'bounded'):
         return 'seq'
     if head == 'pool':
         parts = call_parts(node)
@@ -488,136 +217,189 @@ def fixed_length(node, facts, seen=()):
     if head == 'range' and len(args) == 1 and is_number(args[0]) and '.' not in args[0].text:
         return max(integer(args[0].text), 0)
     return None
-```
 
-## Pools, Folgen und Schlüssel im `for-each`
 
-```python
 def kinds_in(node, facts):
     """The kinds of the collections of a for-each, as far as the text shows them."""
     return [collection_kind(c, facts) for name, c in each_parts(node)[0]]
 
 
 def known(node, kinds):
+    """The kinds, where the text shows each; where it does not, the types decide, and the model stops."""
     if None in kinds:
         not_modelled('signatures', f'die Art einer Sammlung des for-each in Zeile {node.line}')
     return kinds
-
-
-@rule('COLL-POOLKEY')
-def key_at_pool(facts):
-    for node in facts.notes.get('for-eachs', []):
-        if ':key' in each_parts(node)[1] and 'pool' in known(node, kinds_in(node, facts)):
-            yield Finding('E-SAMMLUNG-03', node.line, ':key an einem for-each über einen Pool mit :domain :cpu')
-
-
-@rule('COLL-TWOPOOLS')
-def two_pools(facts):
-    for node in facts.notes.get('for-eachs', []):
-        kinds = kinds_in(node, facts)
-        if len(kinds) > 1 and known(node, kinds).count('pool') > 1:
-            yield Finding('E-SAMMLUNG-04', node.line, 'for-each über zwei Pools mit :domain :cpu')
-
-
-@rule('COLL-BESIDE')
-def pool_beside(facts):
-    for node in facts.notes.get('for-eachs', []):
-        kinds = kinds_in(node, facts)
-        if len(kinds) > 1 and 'pool' in known(node, kinds) and any(k in ('list', 'seq') for k in kinds):
-            yield Finding('E-SAMMLUNG-05', node.line, 'neben einem Pool steht eine Liste oder Seq')
-
-
-@rule('COLL-SEQKEY')
-def key_at_seq(facts):
-    for node in facts.notes.get('for-eachs', []):
-        if ':key' in each_parts(node)[1] and 'seq' in known(node, kinds_in(node, facts)):
-            yield Finding('E-SAMMLUNG-06', node.line, ':key an einem for-each über eine Seq')
-
-
-@rule('COLL-LENGTHS')
-def lengths_differ(facts):
-    for node in facts.notes.get('for-eachs', []):
-        collections = [c for name, c in each_parts(node)[0]]
-        if len(collections) < 2 or ':wrap' in each_parts(node)[1] or {'pool', 'gpu-pool'} & set(kinds_in(node, facts)):
-            continue                                     # beside a pool nothing may stand (COLL-…)
-        lengths = [fixed_length(c, facts) for c in collections]
-        if None in lengths:
-            open_question('NR-54', f'die Länge einer Sammlung des for-each in Zeile {node.line}')
-        if len(set(lengths)) > 1:
-            yield Finding('W-HINWEIS-05', node.line, f'die Sammlungen haben die Längen {lengths}; ohne :wrap läuft der for-each bis zur kürzesten')
 ```
 
-## Zustand im Körper
+Ein Name, der vor seiner Bindung steht, und ein Name, der sich ohne `prev` selbst liest, sind Fehler ([[LET-03]], [[CYCLE-01]]); dort zeigt der Text keine Sammlung, und der Prüfer folgt dem Namen nur einmal:
+
+```fuga finding=E-NAME-01@1
+(let [n (for-each [x ys] x)
+      ys [1 2]]
+  n)
+```
+
+```fuga finding=E-KAUSAL-01@1
+(let [xs xs] (for-each [x xs] x))
+```
+
+![[COLL-13]]
+
+## Pools
+
+![[COLL-14]]
+
+![[COLL-15]]
+
+![[COLL-16]]
+
+![[COLL-17]]
+
+![[COLL-18]]
+
+![[COLL-19]]
+
+![[COLL-20]]
+
+![[COLL-21]]
+
+![[NR-62]]
+
+## `append`
+
+![[COLL-22]]
+
+![[COLL-23]]
+
+![[COLL-24]]
+
+![[COLL-25]]
+
+![[COLL-26]]
+
+![[COLL-27]]
+
+## Operatoren mit Delegate
+
+![[COLL-28]]
+
+![[COLL-29]]
+
+![[COLL-30]]
+
+![[COLL-31]]
+
+![[COLL-32]]
+
+![[COLL-33]]
+
+![[COLL-34]]
+
+![[COLL-35]]
+
+![[COLL-36]]
+
+![[COLL-37]]
+
+![[COLL-38]]
+
+![[COLL-39]]
+
+![[COLL-40]]
+
+![[COLL-41]]
+
+![[COLL-42]]
+
+![[COLL-43]]
+
+![[COLL-44]]
+
+![[COLL-45]]
+
+## Aggregate
+
+![[COLL-46]]
+
+![[COLL-47]]
+
+![[COLL-48]]
+
+![[COLL-49]]
+
+![[COLL-50]]
+
+![[COLL-51]]
+
+![[COLL-52]]
+
+![[COLL-53]]
+
+![[COLL-59]]
+
+![[NR-55]]
+
+## Was der Prüfer an einem `for-each` sieht
+
+![[COLL-54]]
+
+![[NR-54]]
+
+Was im Körper eines `for-each` Zustand hat, sagt [[ADR-0042]] Z1: eine Zelle, also ein `prev` im Körper auf einen Namen, den der `for-each` oder sein Körper bindet, ein `every-when`, `(entered?)` in einem eigenen Zweig und ein Operator mit Zustand. Ob ein Operator Zustand hat, leitet der Compiler ab; das Modell nicht (Kasten `derived` in [[52-defop]]). Ob `(entered?)`, das das Bit des Elements selbst liest, Zustand im Körper ist, ist offen ([[NR-57]]).
 
 ```python
-def innermost_context(start, node):
-    """Walking from start down to node: 'branch' if the last context passed is a branch of an if, 'element' if the body of a for-each."""
-    here, last = start, None
-    for k in node.path[len(start.path):]:
-        if is_call(here) and here.items[0].text in ('if', 'for-each') and k >= 2:
-            last = 'branch' if here.items[0].text == 'if' else 'element'
-        here = here.items[k]
-    return last
-
-
 def has_state(node, facts):
-    """Does a cell arise in the body of this for-each (kern 3 Nr. 1)? Where the model does not know, it stops."""
+    """Does a cell arise in the body of this for-each? Where the model does not know, it stops."""
     body = each_parts(node)[2]
-    inside = [b for b in body]
     for p in facts.notes.get('prevs', []):
-        if any(lies_in(p.place, b.path) for b in inside):
+        if any(lies_in(p.place, b.path) for b in body):
             if p.target is None or p.target.binding is None or lies_in(p.target.binding.place, node.path):
                 return True
-    if any(lies_in(n.path, b.path) for n in facts.notes.get('every-whens', []) for b in inside):
+    if any(lies_in(n.path, b.path) for n in facts.notes.get('every-whens', []) for b in body):
         return True
-    entered = [(b, e) for e in facts.notes.get('entered', []) for b in inside if lies_in(e.path, b.path)]
+    entered = [(b, e) for e in facts.notes.get('entered', []) for b in body if lies_in(e.path, b.path)]
     if any(innermost_context(b, e) == 'branch' for b, e in entered):
         return True
     for b, e in entered:
         open_question('NR-57', f'(entered?) in Zeile {e.line} liest das Element des for-each in Zeile {node.line}')
     for call_, defop in operator_calls(facts):
-        if any(lies_in(call_.path, b.path) for b in inside) and in_body(defop, state_places(facts), facts):
+        if any(lies_in(call_.path, b.path) for b in body) and in_body(defop, state_places(facts), facts):
             not_modelled('derived', f'{defop.items[1].text} in Zeile {call_.line} kann Zustand haben')
     return False
+```
 
+![[COLL-55]]
 
-@rule('COLL-INDEX')
-def index_with_state(facts):
-    for node in facts.notes.get('for-eachs', []):
-        if ':key' in each_parts(node)[1] or None not in [fixed_length(c, facts) for name, c in each_parts(node)[0]]:
-            continue
-        if has_state(node, facts) and known(node, kinds_in(node, facts))[0] != 'pool':
-            open_question('NR-54', f'die Länge der Sammlung des for-each in Zeile {node.line}')
-    return []
+![[COLL-56]]
 
+![[COLL-57]]
 
-@rule('COLL-KEYHINT')
-def key_without_state(facts):
-    for node in facts.notes.get('for-eachs', []):
-        if ':key' in each_parts(node)[1] and not has_state(node, facts):
-            not_modelled('derived', f'ob im Körper des for-each in Zeile {node.line} etwas je Element stehen bleibt (klein)')
-    return []
+![[NR-57]]
 
+![[COLL-58]]
 
-@rule('COLL-KEYPURE')
-def state_in_key(facts):
-    for node in facts.notes.get('for-eachs', []):
-        key = each_parts(node)[1].get(':key')
-        if key is None:
-            continue
-        for p in facts.notes.get('prevs', []):
-            if lies_in(p.place, key.path) and (p.target is None or p.target.binding is None
-                                               or lies_in(p.target.binding.place, node.path)):
-                yield Finding('E-REIN-01', p.line, 'Zustand im Ausdruck hinter :key')
-        for n in facts.notes.get('every-whens', []):
-            if lies_in(n.path, key.path):
-                yield Finding('E-REIN-01', n.line, 'Zustand im Ausdruck hinter :key: every-when')
-        for e in facts.notes.get('entered', []):
-            if lies_in(e.path, key.path) and branch_between(key, e):
-                yield Finding('E-REIN-01', e.line, 'Zustand im Ausdruck hinter :key: (entered?) in einem eigenen Zweig')
-        for call_, defop in operator_calls(facts):
-            if lies_in(call_.path, key.path) and in_body(defop, state_places(facts), facts):
-                not_modelled('derived', f'{defop.items[1].text} in Zeile {call_.line} hinter :key kann Zustand haben')
+## Was das Modell noch nicht enthält
+
+> [!missing] gpu-pools
+> Ein Pool liegt auf der GPU, außer er trägt `:domain :cpu` (kern 5.1, W7). Was auf der GPU gilt und was dort nicht geht, gehört zum Paket Raster und GPU (kern 6 und 9.2), ebenso Zustand über einer `Seq` auf der GPU. Das Modell kennt nur Pools mit `:domain :cpu`; an jedem anderen hält es an.
+
+```fuga clean open=gpu-pools
+(count (pool Float :capacity 8))
+```
+
+> [!missing] rasters
+> Ein Raster ist keine Sammlung (kern 5.1, E9): Raster werden geliftet und nie durchlaufen, Sammlungen werden durchlaufen und nie geliftet (W4). Aggregate über Raster gehören zum Paket Raster und GPU. Das Modell kennt keine Raster; wo es darauf ankommt, ob ein Aggregat eine Sammlung bekommt, und der Text das nicht zeigt, hält es an.
+
+```fuga clean open=rasters
+(let [f (fn [xs] (mean xs (fn [x] x) :else 0))]
+  (f [1 2]))
+```
+
+> [!missing] smallness
+> „Klein“ ist eine abgeleitete Eigenschaft (kern 7 Nr. 15, kern 9.4): Für kleine Rechnungen ist nichts zugesagt, und was nicht klein ist, bleibt stehen, solange sich keiner seiner Eingänge ändert (kern 7 Nr. 14). Daran hängt, ob im Körper eines `for-each` etwas je Element stehen bleibt und `:key` ohne Zustand im Körper deshalb keinen Hinweis gibt ([[COLL-56]]). Das Modell leitet „klein“ nicht ab; es hält an, wo `:key` ohne Zustand im Körper steht, wie Z4 von [[ADR-0052]] es sagt.
+
+```fuga clean open=smallness
+(for-each [x [1 2] :key x] (+ x 1))
 ```
 
 ## Kleine Programme

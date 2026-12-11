@@ -14,7 +14,13 @@ needs:
 ---
 # `for-each` und Zustand pro Element
 
+Das Kapitel bringt die Regeln des Pakets Sammlungen ([[ADR-0052]]) zu `for-each` (kern 4.5 und 5.2): was ein `for-each` liefert, wie er über mehrere Sammlungen läuft, welcher Zustand zu welchem Element gehört und was ein Schlüssel daran ändert. Was die eingebauten Operatoren über Sammlungen rechnen und was der Prüfer an einem `for-each` sonst sieht, steht in [[64-collections]].
+
 ## Sammlungen als Werte
+
+Eine Liste ist im Modell ein Tupel ihrer Elemente, ein Pool ein Tupel seiner Plätze, jeder mit einem Wert oder leer, dazu je Platz die Generation und die Reihenfolge, in der die Plätze belegt wurden. Eine `Seq` ist für den Typ eine Liste ([[COLL-06]]); das Modell hält sie als Liste. Events kennt das Modell nicht: Sie kommen aus Ports, und die kennt es noch nicht (Kasten `ports` in [[60-islands]]). In den Beispielen steht eine Liste als `[1|2|3]`, weil ein Leerzeichen dort die Ticks trennt, ein Pool als `<1|_|3>`, mit `_` für einen leeren Platz.
+
+Die Art der Elemente rechnet das Modell nur, wo es sie sieht: Eine Liste aus Zahlen einer Art ist eine Liste dieser Art, eine Liste aus `Int` und `Float` hat Elemente verschiedener Art, und was dann gilt, sagen die Typen, die das Modell nicht prüft (Kasten `signatures` in [[20-expressions]]).
 
 ```python
 class Items(tuple):
@@ -72,18 +78,13 @@ def pool_of(kind):
     if kind not in POOLS:
         POOLS[kind] = type('Pool', (Pool,), {'kind': kind})
     return POOLS[kind]
-
-
-def members(collection, node):
-    """(position, value) of each element of a collection in its order; of a pool its filled places."""
-    if isinstance(collection, Pool):
-        return [(i, v) for i, v in enumerate(collection.places) if v is not EMPTY]
-    if isinstance(collection, Items):
-        return list(enumerate(collection))
-    not_modelled('signatures', f'{show_value(collection)} in Zeile {node.line} ist keine Sammlung')
 ```
 
 ## Die Form
+
+Ein `for-each` hat genau diese Schreibweise ([[FORM-01]]): `(for-each [name sammlung … :index name :key ausdruck :wrap true] körper)`. Im Vektor stehen Paare: mindestens ein Name mit seiner Sammlung und die Angaben `:index`, `:key` und `:wrap`, jede höchstens einmal; hinter `:index` steht ein Name. Was anders geschrieben ist, meldet der Prüfer mit `E-FORM-03`. Der Körper ist wie jeder Körper eine Folge von Ausdrücken (kern 2 Nr. 12). Mehr als einen Ausdruck gibt es dort nur mit Wirkungen, und die kennt das Modell nicht (Kasten `effects` in [[30-names]]); hinter `:wrap` kennt es nur `true` (Kasten `signatures` in [[20-expressions]]). In beiden Fällen hält es an.
+
+Die Sammlungen liest der Prüfer, wo der `for-each` steht. Die Namen gelten im Körper und im Ausdruck hinter `:key`: je Sammlung ihr Element, hinter `:index` der Index. Ein Binder, der zerlegt, hält das Modell an (Kasten `destructuring` unten), ebenso `_` an der Stelle eines Namens ([[NR-30]]) und zwei gleiche Namen ([[NR-56]]).
 
 ```python
 OPTIONS = (':index', ':key', ':wrap')
@@ -140,107 +141,111 @@ def scan_for_each(node, scope, owner, facts):
         scan(e, scope + (frame,), owner, facts)
     if ':wrap' in options and text_of(options[':wrap']) != 'true':
         leave_open(facts, 'signatures', f':wrap {text_of(options[":wrap"])} in Zeile {node.line}')
-
-
-@rule('EACH-WRAP')
-def wrap_alone(facts):
-    for node in facts.notes.get('for-eachs', []):
-        pairs, options, body = each_parts(node)
-        if ':wrap' in options and len(pairs) == 1:
-            yield Finding('W-HINWEIS-06', node.line, ':wrap bei nur einer Sammlung')
 ```
 
-## Ein Lauf
+![[NR-56]]
 
-```python
-EACH = 'each'             # the step from a for-each to one of its elements: (EACH, key, rank)
+![[EACH-01]]
 
+![[EACH-02]]
 
-def element(node, key, rank):
-    """The place of an element: the for-each, then its key and its rank among the elements with that key."""
-    return node.path + ((EACH, key, rank),)
+![[EACH-03]]
 
+![[EACH-04]]
 
-def rows_of(node, collections, options):
-    """For each element the (position, value) it takes from each collection: up to the shortest."""
-    lists = [members(c, node) for c in collections]
-    if ':wrap' in options and len(lists) > 1:
-        return wrapped(lists)
-    return [list(row) for row in zip(*lists)]
+## Reihenfolge und mehrere Sammlungen
 
+![[EACH-05]]
 
-def wrapped(lists):
-    """With :wrap true the first gives the length and the others are read in a circle; one empty, all empty."""
-    if not all(lists):
-        return []
-    return [[l[i % len(l)] for l in lists] for i in range(len(lists[0]))]
+![[EACH-06]]
 
+![[EACH-07]]
 
-def bound(node, row, env, place, run):
-    """The names of one element: each binder its element, the index its position in the first collection."""
-    pairs, options, body = each_parts(node)
-    inner = Env(dict(env.values), dict(env.places))
-    for n, v in zip(binders(pairs, options), [v for i, v in row] + [row[0][0]]):
-        inner.values[n.text] = v
-        if place is not None:
-            inner.places[n.text] = place
-            run.fresh[(place, n.text)] = v
-    return inner
+![[EACH-08]]
 
+![[EACH-09]]
 
-def key_of(node, row, first, options, env, run):
-    """The key of an element: in a pool its place and generation, else the value of :key, else its index."""
-    if isinstance(first, Pool):
-        return row[0][0], first.generations[row[0][0]]
-    if ':key' not in options:
-        return row[0][0]
-    key = evaluate(options[':key'], bound(node, row, env, None, run), run)
-    if not is_int(key):
-        not_modelled('signatures', f'der Schlüssel {show_value(key)} am for-each in Zeile {node.line}')
-    return key
+![[EACH-10]]
 
+![[EACH-11]]
 
-def ended(node, present, run):
-    """Elements a run of the for-each does not have: their state ends."""
-    depth = len(node.path) + 1
-    for place, name in run.cells:
-        here = place[:depth]
-        if (len(place) >= depth and here[:-1] == node.path and isinstance(here[-1], tuple)
-                and here[-1][0] == EACH and here not in present and here not in run.anew):
-            run.anew.append(here)
+Den Hinweis bei zwei bekannten, verschiedenen Längen gibt [[COLL-54]]; er braucht, was [[64-collections]] über die Länge einer Sammlung weiß.
 
+## Zustand pro Element
 
-def result_of(node, first, rows, results):
-    """The result has the kind of the first collection; over a pool the same places are filled."""
-    if not isinstance(first, Pool):
-        return items(results, f'das Ergebnis des for-each in Zeile {node.line}')
-    kinds = {type(v) for v in results}
-    if len(kinds) > 1 or not kinds <= {int, float, bool}:
-        not_modelled('signatures', f'das Ergebnis des for-each in Zeile {node.line} über einen Pool')
-    places = list(first.places)
-    for row, value in zip(rows, results):
-        places[row[0][0]] = value
-    return pool_of(kinds.pop() if kinds else None)(tuple(places), first.generations, first.filled, first.ring)
+Jedes Element hat seinen Ort: den Ort des `for-each`, dahinter seinen Schlüssel und seinen Rang unter den Elementen mit diesem Schlüssel. Der Körper liegt für jedes Element unter dessen Ort, wie der Körper eines `defop` unter dem Ort seines Aufrufs ([[DEFOP-03]]); was dort Zustand hat, hat ihn je Element.
 
+![[EACH-12]]
 
-@form('for-each')
-def eval_for_each(node, env, run):
-    pairs, options, body = each_parts(node)
-    if len(body) > 1:
-        not_modelled('effects', f'for-each in Zeile {node.line} mit {len(body)} Ausdrücken im Körper')
-    collections = [evaluate(c, env, run) for name, c in pairs]
-    rows = rows_of(node, collections, options)
-    present, keys, results = [], [], []
-    for row in rows:
-        key = key_of(node, row, collections[0], options, env, run)
-        place = element(node, key, keys.count(key))
-        keys.append(key)
-        present.append(place)
-        inner = bound(node, row, env, place, run)
-        run.fresh[(place, ENTRY)] = True
-        results.append(evaluate(placed(body[0], place + (AT,) + body[0].path), inner, run))
-    ended(node, present, run)
-    return result_of(node, collections[0], rows, results)
+![[EACH-13]]
+
+![[EACH-14]]
+
+![[EACH-15]]
+
+![[EACH-16]]
+
+![[EACH-17]]
+
+![[EACH-18]]
+
+![[EACH-19]]
+
+## Schlüssel
+
+![[EACH-20]]
+
+![[EACH-21]]
+
+![[EACH-22]]
+
+![[EACH-23]]
+
+![[EACH-24]]
+
+![[EACH-25]]
+
+![[EACH-26]]
+
+![[EACH-27]]
+
+![[EACH-28]]
+
+![[EACH-29]]
+
+Den Hinweis zu `:key` ohne Zustand im Körper, die Warnung ohne `:key` und was hinter `:key` stehen darf, prüft der Prüfer mit dem, was [[64-collections]] über Sammlungen und Zustand weiß ([[COLL-55]] bis [[COLL-58]]).
+
+## Events
+
+![[EACH-30]]
+
+![[EACH-31]]
+
+![[EACH-32]]
+
+![[EACH-33]]
+
+## Mehrere Instanzen
+
+![[EACH-34]]
+
+## Wenn ein Wert fehlt
+
+![[EACH-35]]
+
+![[EACH-36]]
+
+![[EACH-37]]
+
+![[EACH-38]]
+
+## Was das Modell noch nicht enthält
+
+> [!missing] destructuring
+> Ein Binder, der zerlegt, wie `[[zone liste] (entries gruppen)]` in `31-daten` (N31.7), gehört nicht zu diesem Paket (NH). Das Modell hält an einem Binder des `for-each`, der kein Name ist.
+
+```fuga clean open=destructuring
+(for-each [[a b] [1 2]] a)
 ```
 
 ## Kleine Programme

@@ -348,7 +348,7 @@ Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Pro
 ```
 
 ```fuga clean open=library
-(let [p (iterate 0 20 (fn [p i] (+ p 1)))]
+(let [p (generate (rel 1.0) (fn [p] (fbm p)))]
   p)
 ```
 
@@ -420,10 +420,10 @@ Die falsche Art hat auch der Wert eines Namens am Kopf eines Aufrufs, der keine 
 ```
 
 > [!missing] values
-> Strings, Keywords, Vektoren, Maps, Records und Feldpfade kommen mit den Kapiteln ihrer Formen. Was in einem Vektor, einer Map oder einer Klammer ohne Namen am Kopf steht, liest der Prüfer bis dahin nicht ([[ADR-0010]]).
+> Strings, Keywords, Maps, Records und Feldpfade kommen mit den Kapiteln ihrer Formen; ein Vektor ist eine Liste ([[COLL-05]]). Was in einer Map oder einer Klammer ohne Namen am Kopf steht, liest der Prüfer bis dahin nicht ([[ADR-0010]]).
 
 ```fuga clean open=values
-[1 2]
+{:a 1}
 ```
 
 ```fuga clean open=values
@@ -437,7 +437,7 @@ Die falsche Art hat auch der Wert eines Namens am Kopf eines Aufrufs, der keine 
 Auch hier liest der Prüfer beide Zweige:
 
 ```fuga clean open=values
-(if (< 1 2) 1 [2])
+(if (< 1 2) 1 {:a 2})
 ```
 
 Eine Klammer ohne Namen am Kopf liest er ebenso wenig:

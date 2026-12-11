@@ -1,0 +1,49 @@
+---
+type: rule
+id: EACH-13
+title: "Ein Name im Körper hat das Element als Kontext"
+status: decided
+decisions:
+  - "[[ADR-0052]]"
+---
+# EACH-13 Ein Name im Körper hat das Element als Kontext
+
+> Ein Name im Körper hat das Element als Kontext: Ein `prev` im Körper gehört zum Element, auch auf den Binder, `(prev s start)` ist, was dasselbe Element im vorigen Lauf war; ein Name außerhalb ist für alle Elemente derselbe.
+
+Der erste Satz von Z6 ([[ADR-0052]]), aus kern 4.1 Nr. 2: „Name im Körper eines `for-each`, die Element-Instanz“. Ein `prev` auf den Binder liefert, was das Element im vorigen Lauf war:
+
+```fuga clean value=[0|0|0],[1|2|3]
+(for-each [x [1 2 3]] (prev x 0))
+```
+
+Mit einem Schlüssel ist es dasselbe Element, auch wenn es an anderer Stelle steht. Hier tauschen die beiden Elemente in Tick 2 die Plätze, und `(prev i 9)` liefert den Index, den dasselbe Element im vorigen Lauf hatte:
+
+```fuga clean value=[9|9],[1|0],[0|1]
+(let [t (+ (prev t -1) 1)]
+  (for-each [x (if (< t 1) [5 7] [7 5]) :key x :index i]
+    (prev i 9)))
+```
+
+Ein Name von außerhalb ist für alle Elemente derselbe:
+
+```fuga clean value=[1|1],[2|2],[3|3]
+(let [a (+ (prev a 0) 1)]
+  (for-each [x [1 2]] a))
+```
+
+## Modell
+
+Jeder Binder ist für sein Element eine Zelle am Ort des Elements: Sie hält, was er in diesem Lauf bindet, und ein `prev` auf ihn liest, was sie vom vorigen Lauf hält. Der Index ist die Position in der ersten Sammlung ([[EACH-08]], [[EACH-09]]). Den Ausdruck hinter `:key` rechnet der Prüfer mit denselben Namen, aber ohne Ort ([[EACH-25]]).
+
+```python
+def bound(node, row, env, place, run):
+    """The names of one element: each binder its element, the index its position in the first collection."""
+    pairs, options, body = each_parts(node)
+    inner = Env(dict(env.values), dict(env.places))
+    for n, v in zip(binders(pairs, options), [v for i, v in row] + [row[0][0]]):
+        inner.values[n.text] = v
+        if place is not None:
+            inner.places[n.text] = place
+            run.fresh[(place, n.text)] = v
+    return inner
+```
