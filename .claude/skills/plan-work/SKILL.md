@@ -14,14 +14,15 @@ You plan. You write no rule and you decide nothing. What you produce is a list o
 
 ## Cut
 
-One issue is one pull request that Johannes can read in about fifteen minutes.
+One issue is one pull request that Johannes can read in about fifteen minutes. A `package` is larger: Johannes reads its document before the cards and its section "For Johannes" before the merge, and a review with fresh context reads the whole diff (ADR-0043).
 
 | Kind | One issue is | Weight |
 | --- | --- | --- |
 | `rule` | the sentences of one numbered paragraph of an old file, at most five | light; heavy when a sentence reaches into another chapter |
 | `model` | one form, or the skeleton of one chapter | heavy |
 | `proposal` | one open question | heavy |
-| `record` | one decision Johannes has spoken | heavy |
+| `record` | one decision Johannes has spoken, or entries under `errata` of sealed decisions (ADR-0044) | heavy |
+| `package` | the questions of one part of the language that Johannes decides together, with their rules and code (ADR-0043) | heavy |
 | `tool` | one check with its defect for the self-test | heavy |
 | `bug` | one line that is not `ok` | as the fix needs |
 
@@ -38,7 +39,7 @@ Each issue says:
 
 4. What others need comes first: the skeleton of a chapter before its rules, the question before the proposal, the proposal before the record.
 5. Prefer work that completes a chapter over work that starts one: Johannes accepts chapter by chapter.
-6. A `record` issue exists only after Johannes has spoken the decision. Quote his words with the date in the issue.
+6. A `record` issue exists only after Johannes has spoken the decision. Quote his words with the date in the issue. A `record` issue that brings entries under `errata` needs no spoken decision: its pull request changes nothing else, and his merge of it decides the entries (ADR-0044 sentence 5).
 
 ## Confirm, then create
 
