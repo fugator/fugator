@@ -49,6 +49,7 @@ def string_end(text, i, line):
         if text[j] == '\\':
             j = escape_end(text, j, line + text.count('\n', i, j))     # READ-10; the line of the backslash
         else:
+            no_lone_cr(text, j, line + text.count('\n', i, j))         # READ-19
             j += 1
     if j >= len(text):
         raise ReadError(line, 'String wird nicht geschlossen')
