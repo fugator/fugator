@@ -206,7 +206,7 @@ Die Klasse einer Änderung berechnet `python model/spec.py risk --base origin/ma
 
 Wann und wie ein Agent auf Johannes' Verlangen merged, sagen [[ADR-0015]] und der Skill `merge-change`.
 
-Angehalten wird, was nie geschieht: Eine Notiz mit Kennung oder eine Datei unter `brainstorming/` und `research/` verschwindet, die Kennung einer Notiz ändert sich, der Text einer entschiedenen Entscheidung ändert sich, ein Dokument unter `brainstorming/packages/` ändert sich anders, als dass an seinem Ende Text dazukommt ([[ADR-0043]]), die Liste `errata` ändert sich anders, als dass an ihrem Ende Einträge dazukommen ([[ADR-0044]]). Zieht eine Notiz in einen anderen Ordner, bleibt ihre Kennung, und sie gilt als umgezogen.
+Angehalten wird, was nie geschieht: Eine Notiz mit Kennung oder eine Datei unter `brainstorming/` und `research/` verschwindet, die Art oder die Kennung einer Notiz ändert sich, der Text oder das Siegel einer entschiedenen Entscheidung ändert sich, auch wenn sich im selben Zug ihr Stand ändert, ein Dokument unter `brainstorming/packages/` ändert sich anders, als dass an seinem Ende Text dazukommt ([[ADR-0043]]), die Liste `errata` ändert sich anders, als dass an ihrem Ende Einträge dazukommen ([[ADR-0044]]). Zieht eine Notiz in einen anderen Ordner, bleibt ihre Kennung, und sie gilt als umgezogen; was ohne Umzug angehalten wird, wird es auch beim Umzug.
 
 ## Übersichten
 
