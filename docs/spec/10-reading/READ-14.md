@@ -10,13 +10,15 @@ implementation: "kein eigener Code: `is_number` (READ-06), `begins_with_digit` (
 
 > Als Minus vor einer Zahl und am Anfang eines Blattes zählt nur das Zeichen `-`.
 
-Unicode kennt weitere Minuszeichen: das Minuszeichen U+2212, mit dem [[ADR-0017]] in der Prosa `−2147483648` schreibt, das kleine (U+FE63) und das breite (U+FF0D). Keines davon ist hier ein Minus. Ein Blatt, das mit einem von ihnen beginnt, ist keine Zahl ([[READ-06]]), und wenn danach eine Ziffer folgt, auch kein Blatt nach [[READ-08]] oder [[READ-13]], sondern ein Name ([[READ-09]]). Der Korpus schreibt jedes Minus als `-`.
+Unicode kennt weitere Minuszeichen: das Minuszeichen U+2212, mit dem [[ADR-0017]] in der Prosa `−2147483648` schreibt, das kleine (U+FE63) und das breite (U+FF0D). Keines davon ist hier ein Minus. Ein Blatt, das mit einem von ihnen beginnt, ist also keine Zahl ([[READ-06]]), und [[READ-08]] und [[READ-13]] halten es nicht von den Namen fern. Es ist wie jedes andere Blatt ein Name oder, mit einem Punkt, ein Feldpfad ([[READ-09]]): `−3` ist ein Name, `−3.5` ein Feldpfad. Der Korpus schreibt jedes Minus als `-`.
 
 ```pycon
 >>> [is_number(Atom(t, 1)) for t in ('-3', '−3', '﹣3', '－3')]
 [True, False, False, False]
 >>> [is_name(Atom(t, 1)) for t in ('−3', '−١', '－3')]
 [True, True, True]
+>>> is_field_path(Atom('−3.5', 1))
+True
 >>> [is_name(Atom(t, 1)) for t in ('-3', '-١')]
 [False, False]
 ```

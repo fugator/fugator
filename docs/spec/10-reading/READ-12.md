@@ -10,7 +10,7 @@ decisions:
 
 > Nur 0 bis 9 sind Ziffern.
 
-Das sind die Ziffern, von denen [[READ-06]] und [[READ-08]] sprechen. Andere Zeichen, die Unicode als Ziffer führt, sind keine: die Ziffern anderer Schriften (`١٢` arabisch-indisch, `१२` Devanagari), breite (`１２`), hochgestellte (`²`) und eingekreiste (`①`). Ein Blatt, das mit einem von ihnen beginnt, ist nach [[READ-13]] trotzdem kein Name.
+Das sind die Ziffern, von denen [[READ-06]] und [[READ-08]] sprechen. Andere Zeichen, die Unicode als Ziffer führt, sind keine: weder die Zeichen anderer Schriften für 0 bis 9 (`١٢` arabisch-indisch, `१२` Devanagari) noch die breiten (`１２`), hochgestellten (`²`) und eingekreisten (`①`) Formen. Ein Blatt, das mit einem von ihnen beginnt, ist nach [[READ-13]] trotzdem kein Name.
 
 ```pycon
 >>> [of_digits(t) for t in ('0', '0123456789', '007')]

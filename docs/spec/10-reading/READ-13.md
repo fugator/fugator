@@ -1,16 +1,16 @@
 ---
 type: rule
 id: READ-13
-title: "Andere Ziffern"
+title: "Was Unicode sonst als Ziffer führt"
 status: proposed
 decisions:
   - "[[ADR-0050]]"
 ---
-# READ-13 Andere Ziffern
+# READ-13 Was Unicode sonst als Ziffer führt
 
 > Ein Blatt, das mit einem anderen Zeichen, das Unicode als Ziffer führt, oder mit einem Minus und einem solchen Zeichen beginnt, ist auch kein Name.
 
-Als Ziffer führt Unicode ein Zeichen, dessen Numeric_Type Decimal oder Digit ist: die Ziffern anderer Schriften (`١٢`, `१२`), breite (`１２`), hochgestellte (`²`) und eingekreiste (`①`). Zahlzeichen wie `½` und `Ⅻ` führt es nicht als Ziffer. Ein solches Blatt ist keine Zahl ([[READ-12]]) und kein Name, also ein Blatt wie `08:00`; was es ist, fragt [[NR-29]].
+Als Ziffer führt Unicode ein Zeichen, dessen Numeric_Type Decimal oder Digit ist: die Zeichen anderer Schriften für 0 bis 9 (`١٢` arabisch-indisch, `१२` Devanagari) und die breiten (`１２`), hochgestellten (`²`) und eingekreisten (`①`) Formen. Zahlzeichen wie `½` und `Ⅻ` führt es nicht als Ziffer. Welche Fassung von Unicode gilt, legt [[READ-15]] aus. Ein solches Blatt ist keine Zahl ([[READ-12]]) und kein Name, also ein Blatt wie `08:00`; was es ist, fragt [[NR-29]].
 
 ```pycon
 >>> [is_name(Atom(t, 1)) for t in ('١٢', '²', '१२', '１２', '①', '-١', '²x', '١a', '-²x')]
@@ -27,6 +27,10 @@ Ein `let` bindet nur Namen ([[LET-01]]):
 
 ```fuga finding=E-FORM-03@1
 (let [²x 1] ²x)
+```
+
+```fuga finding=E-FORM-03@1
+(let [-١ 3] -١)
 ```
 
 ```fuga clean value=3
@@ -53,10 +57,14 @@ Als Ausdruck hält ein solches Blatt das Modell an, auch in einem Zweig, der nie
 
 Einen Fehler, den der Prüfer ohne das Blatt fände, findet er auch so: `(let [a 1 a 2] ١٢)` gibt `E-NAME-02`, und an `١٢` selbst hält er bei [[NR-29]] an, wie an `08:00`.
 
-Welche Zeichen Unicode als Ziffer führt, weiß das Modell aus den Tabellen seines Python, und die kennen nur eine Fassung von Unicode. Welche Fassung gilt, sagt der Satz nicht; das Modell nimmt an, dass sie mindestens so neu ist wie die seines Python. Beginnt ein Blatt mit einem Zeichen jenseits von ASCII, das dieses Python nicht drucken kann, hält das Modell an, sobald der ganze Text gelesen ist (Kasten `unicode` in [[10-reading]]):
+Welche Zeichen Unicode als Ziffer führt, weiß das Modell aus den Tabellen seines Python, und die kennen nur eine Fassung von Unicode ([[READ-15]]). Beginnt ein Blatt mit einem Zeichen jenseits von ASCII, das dieses Python nicht drucken kann, auch nach einem Minus, hält das Modell an, sobald der ganze Text gelesen ist (Kasten `unicode` in [[10-reading]]):
 
 ```pycon
 >>> read('(f \ue000)')
+Traceback (most recent call last):
+    ...
+NotModelled: unicode: Zeichen U+E000 am Anfang eines Blattes in Zeile 1
+>>> read('(f -\ue000)')
 Traceback (most recent call last):
     ...
 NotModelled: unicode: Zeichen U+E000 am Anfang eines Blattes in Zeile 1

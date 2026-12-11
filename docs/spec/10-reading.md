@@ -78,6 +78,8 @@ def text_of(node):
 
 ![[READ-14]]
 
+![[READ-15]]
+
 ![[READ-09]]
 
 ![[NR-14]]
@@ -87,4 +89,4 @@ def text_of(node):
 ![[NR-51]]
 
 > [!missing] unicode
-> Welche Zeichen Unicode als Ziffer führt ([[READ-13]]), weiß das Modell nur aus den Tabellen seines Python, und die kennen nur eine Fassung von Unicode. Beginnt ein Blatt mit einem Zeichen jenseits von ASCII, das dieses Python nicht drucken kann, kann es eine Ziffer sein, die erst eine neuere Fassung kennt; dort ist das Programm nicht bestimmt. Ohne die Tabellen unterscheidet das Modell ein solches Zeichen nicht von Steuer-, Format- und privaten Zeichen, die nie Ziffern sind, und hält auch an ihnen an.
+> Welche Zeichen Unicode als Ziffer führt ([[READ-13]], [[READ-15]]), weiß das Modell nur aus den Tabellen seines Python, und die kennen nur eine Fassung von Unicode. Beginnt ein Blatt, auch nach einem Minus, mit einem Zeichen jenseits von ASCII, das dieses Python nicht drucken kann, kann es ein Zeichen sein, das erst eine neuere Fassung als Ziffer führt; dort ist das Programm nicht bestimmt. Ohne die Tabellen unterscheidet das Modell ein solches Zeichen nicht von Steuer-, Format- und privaten Zeichen, die Unicode nie als Ziffer führt, und hält auch an ihnen an.
