@@ -32,7 +32,7 @@ Wer die Definition zu den Ausdrücken zählte, fände zwei, und der vordere wär
 (f 2)
 ```
 
-Steht auf oberster Ebene kein Ausdruck, hat `main` keinen. Was es dann rechnet, fragt [[NR-33]], und dort hält das Modell an.
+Steht auf oberster Ebene kein Ausdruck, hat `main` keinen und ist leer ([[TICK-04]]).
 
 ## Modell
 
@@ -43,12 +43,4 @@ DEFINITIONS = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface',
 def expressions(trees):
     """The forms on the top level that form the island main: all but the definitions."""
     return [tree for tree in trees if not (is_call(tree) and tree.items[0].text in DEFINITIONS)]
-
-
-@rule('TICK-03')
-def without_expression(facts):
-    """Where the model stops: a top level without any expression (NR-33)."""
-    if not expressions(facts.top):
-        open_question('NR-33', 'auf oberster Ebene steht kein Ausdruck')
-    return []
 ```
