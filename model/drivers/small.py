@@ -5,7 +5,11 @@ Not a rule and not part of the specification: a driver. It looks for programs
   * which the checker lets through and the model cannot run,
   * on which a guarantee about a single tick fails (the functions registered with @guarantee(…, 'tick')),
   * whose verdict or values depend on the names of the bindings,
-  * whose verdict or values change when they are wrapped in a let that binds an unused name.
+  * whose verdict or values change when their expression is wrapped in a let that binds an unused name.
+
+A program is an expression, or a definition on the top level and after it an expression that uses
+what the definition brings: a block marked `small top` gives the definition in its first line and,
+in the lines after it, the patterns only that expression uses.
 
 It also counts how the small world divides into the three verdicts, and at which
 open question the third verdict stops.
@@ -13,7 +17,7 @@ open question the third verdict stops.
 import itertools
 import re
 
-SIZE = 6            # nodes per program; 6 gives about 70 000 programs
+SIZE = 6            # nodes per program
 TICKS = 4
 
 
@@ -28,32 +32,52 @@ def compositions(total, parts):
             yield (first,) + rest
 
 
+def shaped(pattern, size, fill):
+    """The pattern with every {} filled, exactly this size: the pattern counts one, each {} what fills it."""
+    pieces = pattern.split('{}')
+    if len(pieces) == 1:
+        if size == 1:
+            yield pattern
+        return
+    for sizes in compositions(size - 1, len(pieces) - 1):
+        for parts in itertools.product(*(fill(n) for n in sizes)):
+            yield ''.join(a + b for a, b in zip(pieces, parts + ('',)))
+
+
 def programs(patterns, size, cache):
-    """All programs of exactly this size. A pattern counts one; each {} counts what fills it."""
+    """All expressions of exactly this size."""
     if size not in cache:
-        out = []
-        for pattern in patterns:
-            pieces = pattern.split('{}')
-            if len(pieces) == 1:
-                out += [pattern] if size == 1 else []
-                continue
-            for sizes in compositions(size - 1, len(pieces) - 1):
-                for fill in itertools.product(*(programs(patterns, n, cache) for n in sizes)):
-                    out.append(''.join(a + b for a, b in zip(pieces, fill + ('',))))
-        cache[size] = out
+        cache[size] = [text for pattern in patterns for text in shaped(pattern, size, lambda n: programs(patterns, n, cache))]
     return cache[size]
 
 
 def all_programs(api):
-    """Every program up to SIZE, each once: (prev x e) arises from two patterns and would count twice.
+    """Every program up to SIZE, each once, as (definition, expression); the definition is '' where there is none.
 
-    The patterns come from the chapters (their blocks marked small), so a new form needs no change here."""
+    Each once: (prev x e) arises from two patterns and would count twice. The patterns come from the chapters
+    (their blocks marked small), so a new form needs no change here. The expression after a definition uses one
+    of the patterns the definition brings, at least once; else the definition would stand there for nothing."""
     seen, cache = set(), {}
     for size in range(1, SIZE + 1):
         for text in programs(api.SMALL, size, cache):
             if text not in seen:
                 seen.add(text)
-                yield text
+                yield '', text
+    for definition, *after in api.SMALL_TOP:
+        using = {}
+        for size in range(1, SIZE + 1):
+            for first in range(1, size):
+                plain = set(programs(api.SMALL, size - first, cache))
+                for head in shaped(definition, first, lambda n: programs(api.SMALL, n, cache)):
+                    for text in programs(api.SMALL + after, size - first, using):
+                        if text not in plain and (head, text) not in seen:
+                            seen.add((head, text))
+                            yield head, text
+
+
+def joined(definition, expression):
+    """The program as text: the definition first, on the same line."""
+    return f'{definition} {expression}' if definition else expression
 
 
 def renamed(text):
@@ -77,7 +101,8 @@ def verdict(api, text):
 
 def verdicts(api):
     """Every program with its verdict; `risk` compares these between two states of the model."""
-    for text in all_programs(api):
+    for definition, expression in all_programs(api):
+        text = joined(definition, expression)
         try:
             yield text, verdict(api, text)
         except Exception as e:                           # noqa: BLE001
@@ -88,9 +113,11 @@ def run(api):
     counts = {'error': 0, 'determined': 0}
     questions, found = {}, []
 
-    total = 0
-    for text in all_programs(api):
+    total = defined = 0
+    for definition, expression in all_programs(api):
+        text = joined(definition, expression)
         total += 1
+        defined += bool(definition)
         try:
             kind, detail = verdict(api, text)
         except Exception as e:                       # noqa: BLE001
@@ -100,7 +127,7 @@ def run(api):
             questions[detail] = questions.get(detail, 0) + 1
             continue
         counts[kind] += 1
-        for name, other in (('renamed', renamed(text)), ('wrapped', f'(let [z 1] {text})')):
+        for name, other in (('renamed', renamed(text)), ('wrapped', joined(definition, f'(let [z 1] {expression})'))):
             try:
                 if verdict(api, other) != (kind, detail):
                     found.append(f'{name} differs: {text} gives {detail}, {other} gives {verdict(api, other)[1]}')
@@ -113,8 +140,9 @@ def run(api):
                     if about == 'tick' and not holds(trees, cells):
                         found.append(f'{ident} does not hold: {text} with the cells {cells}')
                 cells = api.tick(trees, cells)[1]
-    yield 'ok', (f'{total} programs up to {SIZE} nodes, {TICKS} ticks each: {counts["error"]} with an error, '
-                 f'{counts["determined"]} determined, {sum(questions.values())} not determined')
+    yield 'ok', (f'{total} programs up to {SIZE} nodes, {defined} of them a definition and an expression that uses it, '
+                 f'{TICKS} ticks each: {counts["error"]} with an error, {counts["determined"]} determined, '
+                 f'{sum(questions.values())} not determined')
     yield 'ok', 'not determined because of: ' + ', '.join(f'{q} {n}' for q, n in sorted(questions.items(), key=lambda kv: -kv[1]))
     for text in found[:12]:
         yield 'FOUND', text

@@ -565,6 +565,11 @@ def guarantee_fails(root):
     after_def(one(root, 'guarantee', r'^@guarantee\('), 'guarantee', '    return False\n')
 
 
+def guarantee_fails_after_definition(root):
+    # only where more than one form stands on the top level: among the small programs, a definition before its expression
+    after_def(one(root, 'guarantee', r"^@guarantee\('[A-Z]+-\d\d', 'tick'\)"), 'guarantee', '    if len({0}) > 1:\n        return False\n')
+
+
 def error_everywhere(root):
     after_def(one(root, 'rule', r'^@rule\('), 'rule', "    yield Finding('E-SELFTEST-01', 1, 'selftest')\n")
 
@@ -741,6 +746,7 @@ DEFECTS = [
     ('the notice forgets where a skill came from', notice_forgets, ['does not name the commit'], False),
     ('a driver that puts no case before the guarantees', driver_skips_guarantees, ['no driver put a case before it'], True),
     ('a guarantee that does not hold', guarantee_fails, ['FOUND'], True),
+    ('a guarantee that fails only where a definition stands before the expression', guarantee_fails_after_definition, ['FOUND'], True),
     ('a rule that finds an error in every program', error_everywhere, ['a program of the corpus gets an error'], True),
     ('a rule that gives an error case of the corpus another code', other_code, ['an error case of the corpus expects'], True),
     ('the model crashes on a file of the corpus', corpus_crashes, ['crashes on a file of the corpus'], True),
@@ -861,6 +867,10 @@ def pattern_removed(root):
     sub(one(root, 'chapter', rf'^{FENCE}small\n'), rf'^({FENCE}small\n(?:[^\n]*\n)*?)\([^\n]*\n({FENCE})', r'\g<1>\g<2>')
 
 
+def top_removed(root):
+    drop_blocks(one(root, 'chapter', rf'^{FENCE}small top\n'), 'small top')
+
+
 PLUS = r"(arithmetic\('\+', lambda a, b: )a \+ b\)"
 PLUS_STOPS = r"(arithmetic\('\+', lambda a, b: )open_question\('NR-98', 'nur im Selbsttest'\)\)"
 
@@ -898,6 +908,7 @@ RISKS = [
     ('a decided rule moves to another chapter', decide_a_rule, rule_moves, 'C', False),
     ('a verdict the model already gave changes', None, operator_changed, 'B', True),
     ('a chapter takes a pattern away from the small programs', None, pattern_removed, 'B', True),
+    ('a chapter takes its definition away from the small programs', None, top_removed, 'B', True),
     ('the stop at an open question is removed', stop_planted, stop_removed, 'C', True),
     ('the delivery between islands changes', None, same_tick_delivery, 'B', True),
     ('the stop at an open question between islands is removed', islands_stop_planted, islands_stop_removed, 'C', True),
