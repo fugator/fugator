@@ -101,3 +101,14 @@ def derive(facts):
 
 DERIVED.append(derive)
 ```
+
+Der Weg zur Zelle nennt die Operatoren, durch die er geht, und die Zelle. Ein `prev` auf einen Namen, den das Programm nicht bindet, wie `tick-dt`, oder auf den Namen eines Operators ist kein `prev` auf einen eigenen Namen; an solchen Namen hält das Modell beim Prüfen an (Kästen `library` in [[20-expressions]] und `function-values` in [[50-fn]]):
+
+```pycon
+>>> facts = gather(read('(defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))\n(defop weiter [] -> Int (zaehler))\n(weiter)'))
+>>> way_to_cell(facts.top[1], facts)
+'weiter, zaehler: prev in Zeile 1'
+>>> facts = gather(read('(defop p [] -> Float (prev tick-dt 0.0))\n(defop q [] -> Int (prev q 0))\n(+ (p) (q))'))
+>>> own_cells(facts.top[0], facts), own_cells(facts.top[1], facts)
+([], [])
+```
