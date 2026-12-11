@@ -57,6 +57,28 @@ Trägt der Port der Quelle ein `:init`, ist der Eingang gültig. `leser` sendet 
 (port leser doppelt)
 ```
 
+Ein Eingang ohne `:from` bekommt nur, was Aktionen der Show an ihn senden (F1 Folge 3); einen Port einer Quelle, der ein `:init` tragen könnte, hat er nicht. Ein Wert-Eingang ohne `:from` braucht deshalb ein `:init` am Eingang (F5 Folge 3). Was die Show sendet, kennt das Modell nicht (Kasten `sources` in [[61-ports]]); den Befund in Zeile 1 meldet der Prüfer trotzdem, neben dem Halt:
+
+```pycon
+>>> text = '(defisland a :tick 60 :in [(x Int)] :out [(n Int :init 0)] (send x -> n))\n(port a n)'
+>>> [(f.code, f.line) for f in no_start_value(gather(read(text)))]
+[('E-PORT-02', 1)]
+>>> [q.split(':')[0] for q in gather(read(text)).undetermined]
+['sources']
+```
+
+Mit einem `:init` am Eingang ist er gültig, und ein Eingang mit Events braucht keines (F5 Folge 1):
+
+```fuga clean open=sources
+(defisland a :tick 60 :in [(x Int :init 0)] :out [(n Int :init 0)] (send x -> n))
+(port a n)
+```
+
+```fuga clean open=sources
+(defisland a :tick 60 :in [(e (Events Int))] :out [(n Int :init 0)] (send (count e) -> n))
+(port a n)
+```
+
 Im Korpus trägt kein Wert-Port und kein Leser ein `:init`; `brainstorming/formal.md` zählt 14 Stellen (Zeile 200), dazu kommen Stellen in [[SZ-02]], [[SZ-05]] und [[SZ-07]] (F5).
 
 ## Modell
@@ -71,7 +93,7 @@ def no_start_value(facts):
         if entry is not None and not is_events(entry) and not all_read(pairs) and None is option(pairs, ':init') is entry.get(':init'):
             yield Finding('E-PORT-02', node.line, f'(port {q.text} {n.text}) hat vor der ersten Nachricht keinen Startwert')
     for b, e in facts.notes.get('inputs', []):
-        entry = output_of(heads, text_of(e.get(':from')), e.name.text) if e.get(':from') is not None else None
+        entry = e if e.get(':from') is None else output_of(heads, text_of(e.get(':from')), e.name.text)
         if entry is not None and not is_events(entry) and not all_read(e.options) and None is e.get(':init') is entry.get(':init'):
             yield Finding('E-PORT-02', e.node.line, f'der Eingang {e.name.text} hat vor der ersten Nachricht keinen Startwert')
 ```

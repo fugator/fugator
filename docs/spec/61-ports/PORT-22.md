@@ -11,7 +11,7 @@ diagnostic: E-FREI-01
 
 > Ein `:init` im Kopf einer Island ist umgebungsfrei; was dort liest, Zustand hat oder wirkt, meldet der Prüfer mit `E-FREI-01`.
 
-Aus P4 ([[ADR-0056]]), als Satz N30. Der Kopf gehört zu keinem Tick, und ein `:init` dort gilt, bevor ein Leser rechnet. [[ADR-0042]] verlangt Umgebungsfreiheit an Stellen dieser Art („Wo umgebungsfrei verlangt ist, in Methoden, `Migrate`, `:else` an Feldern und an `Stored` und in Delegates von `Test … :expect`: E-FREI-01“); der Kopf einer Island steht dort nicht, das ist die Lesart. Ein `:init` am Leser gilt dagegen wie der Startwert eines `prev`: rein, Lesen erlaubt (kern 9.1). Welchen Code ein Verstoß dort hat, sagt kein Satz; das Modell hält dort an (Kasten `init-purity` in [[61-ports]]).
+Aus P4 ([[ADR-0056]]), als Satz N30. Der Kopf gehört zu keinem Tick, und ein `:init` dort gilt, bevor ein Leser rechnet. [[ADR-0042]] verlangt Umgebungsfreiheit an Stellen dieser Art („Wo umgebungsfrei verlangt ist, in Methoden, `Migrate`, `:else` an Feldern und an `Stored` und in Delegates von `Test … :expect`: E-FREI-01“); der Kopf einer Island steht dort nicht, das ist die Lesart. Ein `:init` am Leser gilt dagegen wie der Startwert eines `prev`, mit dessen Code `E-REIN-05` ([[PORT-31]]).
 
 Das Beispiel des Dokuments: Das `:init` liest ein Control.
 

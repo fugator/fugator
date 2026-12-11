@@ -5,7 +5,7 @@ title: "Wo Reinheit verlangt ist, ist jede Wirkung verboten"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "noch keine: Das Modell kennt `send`, `emit` und `output` ([[62-effects]]), meldet sie aber nicht als unrein; im Körper eines `fn`, im Startwert eines `prev`, hinter `:key` und in einem Delegate hält es an ihnen an (Kasten `effect-purity` dort), über einen Aufruf an ihren Zielen"
+implementation: "noch keine: Das Modell kennt `send`, `emit` und `output` ([[62-effects]]), meldet sie aber nicht als unrein; im Körper eines `fn`, im Startwert eines `prev`, im `:init` eines Lesers, hinter `:key` und in einem Delegate hält es an ihnen an (Kasten `effect-purity` dort), über einen Aufruf an ihren Zielen"
 ---
 # PURE-06 Wo Reinheit verlangt ist, ist jede Wirkung verboten
 

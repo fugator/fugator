@@ -79,7 +79,7 @@ Das `:init` liest der Prüfer, wo der Leser steht, hier im Wert des Namens, an d
   v)
 ```
 
-Von einer Deklaration `(Control name angaben…)` liest das Modell den Namen und `:default` ([[PORT-29]]); den Ausdruck hinter `:default` liest der Prüfer auf oberster Ebene. Liest er, hat er Zustand oder wirkt er, hält das Modell an (Kasten `init-purity` unten).
+Von einer Deklaration `(Control name angaben…)` liest das Modell den Namen und `:default` ([[PORT-29]]); den Ausdruck hinter `:default` liest der Prüfer auf oberster Ebene. Liest er, hat er Zustand oder wirkt er, hält das Modell an der Frage [[NR-73]] an (`default_stops` unten).
 
 ```python
 @scanner('Control')
@@ -242,9 +242,11 @@ def inside(node):
 
 ![[PORT-22]]
 
+![[PORT-31]]
+
 ## Senden
 
-`send` ist eine Wirkung; wie das Modell sie liest und ablegt, sagt [[62-effects]] ([[ADR-0041]]): Hinter dem Wert stehen `->` und der Name eines Ziels ([[PORT-13]]). Steht das `send` im Körper einer Island, auch in einem `fn`, der dort steht, prüft der Prüfer das Ziel mit `island_target`. Ein eigener Ausgang ist ein Ziel; was der Tick an ihn sendet, geht als Nachricht an die Leser des Ports, in der Folge des Sendens. An `show` und `system` und an einer Deklaration hält das Modell an, an einem Namen, der beides ist, bei [[NR-58]]; jeder andere Name ist kein Ziel ([[PORT-15]]). Holt das Programm mit `use` Namen aus anderen Modulen, kann ein Ziel auch von dort kommen; welche Namen `use` bringt, kennt das Modell nicht (kern 2 Nr. 7), und es hält an einem solchen Namen am Kasten `sources` an. Wo keine Wirkung stehen darf, im Körper eines `fn` ([[FN-02]]), im Startwert eines `prev` ([[PREV-10]]), hinter `:key` ([[COLL-58]]) und in einem Delegate ([[COLL-30]]), meldet das Modell ein `send` nicht als unrein ([[PURE-06]]); es hält dort an (Kasten `effect-purity` in [[62-effects]]), auch an einem `send` an den eigenen Ausgang.
+`send` ist eine Wirkung; wie das Modell sie liest und ablegt, sagt [[62-effects]] ([[ADR-0041]]): Hinter dem Wert stehen `->` und der Name eines Ziels ([[PORT-13]]). Steht das `send` im Körper einer Island, auch in einem `fn`, der dort steht, prüft der Prüfer das Ziel mit `island_target`. Ein eigener Ausgang ist ein Ziel; was der Tick an ihn sendet, geht als Nachricht an die Leser des Ports, in der Folge des Sendens. An `show` und `system` und an einer Deklaration hält das Modell an, an einem Namen, der beides ist, bei [[NR-58]]; jeder andere Name ist kein Ziel ([[PORT-15]]). Holt das Programm mit `use` Namen aus anderen Modulen, kann ein Ziel auch von dort kommen; welche Namen `use` bringt, kennt das Modell nicht (kern 2 Nr. 7), und es hält an einem solchen Namen am Kasten `sources` an. Wo keine Wirkung stehen darf, im Körper eines `fn` ([[FN-02]]), im Startwert eines `prev` ([[PREV-10]]), im `:init` eines Lesers ([[PORT-31]]), hinter `:key` ([[COLL-58]]) und in einem Delegate ([[COLL-30]]), meldet das Modell ein `send` nicht als unrein ([[PURE-06]]); es hält dort an (Kasten `effect-purity` in [[62-effects]]), auch an einem `send` an den eigenen Ausgang.
 
 ```python
 def island_of(scope):
@@ -314,6 +316,23 @@ Ein `send` an eine Deklaration, hier das Gerät `qlab` aus 34-protokolle:
 ![[PORT-26]]
 
 ![[PORT-29]]
+
+Wer den `:default` auswertet, ein Tick oder der Host außerhalb eines Ticks, sagt kein Satz ([[NR-73]]). Wo er liest, Zustand hat oder wirkt, auch über einen Operator, den er aufruft, hält das Modell an; einen `:default`, der nur rechnet, rechnet es im Tick des Lesers wie ein `:init` ([[PORT-26]]).
+
+```python
+def default_stops(facts):
+    """Where the model stops: a :default that reads, has state or acts (NR-73)."""
+    places = environment_places(facts)
+    for node in facts.notes.get('controls', []):
+        default = option(read_parts(node, 1)[1], ':default')
+        if default is not None and found_in(default, places, facts):
+            leave_open(facts, 'NR-73', f'der :default des Control in Zeile {node.line}')
+
+
+AFTER.append(default_stops)
+```
+
+![[NR-73]]
 
 ![[PORT-30]]
 
@@ -550,61 +569,3 @@ SCHEDULE.append(run_islands)
 
 > [!missing] sources
 > Quellen, die keine Island des Programms sind (kern 7 Nr. 7, NG): Geräte, Deklarationen und Islands anderer Module. Dazu `:to` an einem Ausgang, `:on` an einem Eingang, ein Eingang ohne `:from`, `(port show c)`, `(control c)` ohne Deklaration, ein Ziel, das eine Deklaration ist, und ein Ziel, das von `use` kommen kann. Was ein Programm von ihnen liest und was es an sie sendet, kennt das Modell nicht; es hält dort an. Dazu ein Control ohne `:default`, solange niemand seinen Fader bewegt hat: Was `show` dann sendet, kommt von außen.
-
-> [!missing] init-purity
-> Ein `:init` am Leser gilt wie der Startwert eines `prev`: rein, Lesen erlaubt (P4 in [[ADR-0056]]); welchen Code ein Verstoß dort hat, sagt kein Satz. Der `:default` eines `Control` ist ein Ausdruck in einer Deklaration und rein ([[PURE-13]]); ob der Host ihn außerhalb eines Ticks auswertet, wo auch Lesen verboten wäre und [[NR-47]] den Code offen lässt, sagt ebenfalls keiner. Das Modell meldet an beiden Stellen nichts. Es hält an, wo im `:init` eines Lesers eine Zelle entsteht, der Kontext gelesen wird oder eine Wirkung steht, und wo der `:default` eines `Control` liest, Zustand hat oder wirkt, auch über einen Operator, den sie aufrufen.
-
-```python
-def init_stops(facts):
-    """Where the model stops: state or an effect in the :init of a reader; reading, state or an effect in a :default."""
-    pure = state_places(facts) + effect_places(facts)
-    reads = [(n, 2) for n in facts.notes.get('port-reads', [])] + [(n, 1) for n in facts.notes.get('control-reads', [])]
-    for node, count in reads:
-        init = option(read_parts(node, count)[1], ':init')
-        if init is not None and found_in(init, pure, facts):
-            leave_open(facts, 'init-purity', f'das :init des Lesers in Zeile {node.line}')
-    free = environment_places(facts)
-    for node in facts.notes.get('controls', []):
-        default = option(read_parts(node, 1)[1], ':default')
-        if default is not None and found_in(default, free, facts):
-            leave_open(facts, 'init-purity', f'der :default des Control in Zeile {node.line}')
-
-
-AFTER.append(init_stops)
-```
-
-Zustand im `:init` eines Lesers:
-
-```fuga clean open=init-purity
-(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
-(port a n :init (let [x (+ (prev x 0) 1)] x))
-```
-
-Eine Wirkung dort, auch im Körper einer Island an ihren eigenen Ausgang:
-
-```fuga clean open=init-purity
-(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
-(defisland b :tick 60 :out [(m Int :init 0)]
-  (send (port a n :init (do (send 2 -> m) 0)) -> m))
-(port b m)
-```
-
-Zustand und Lesen im `:default`:
-
-```fuga clean open=init-purity
-(Control c :default (let [x (+ (prev x 0.0) 1.0)] x))
-(control c)
-```
-
-```fuga clean open=init-purity
-(Control d :default 0.5)
-(Control c :default (control d))
-(control c)
-```
-
-Rechnen ist dort erlaubt:
-
-```fuga clean value=0.75,0.75,0.75
-(Control c :default (+ 0.5 0.25))
-(control c)
-```
