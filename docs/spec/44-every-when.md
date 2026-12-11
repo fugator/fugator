@@ -80,6 +80,12 @@ Ein Kreis durch `every-when` ist ein Kreis ([[CYCLE-01]]). Die Form hält zwar e
 
 ![[EVERY-04]]
 
+## Ein `reset-when` im Körper
+
+![[NR-50]]
+
+Bis zur Antwort hält das Modell an, wo die Bedingung eines `reset-when` im Körper einen Namen von außerhalb des Körpers lesen kann. Den Code trägt [[52-defop]], weil er dafür den Aufrufen eines `defop` folgt.
+
 ## Was das Modell noch nicht enthält
 
 ### Zeit
@@ -143,6 +149,10 @@ def scan_every(node, scope, owner, facts):
       b 2]
   a)
 ```
+
+Was `pulse-every` zählt und ob es damit Zustand hat, ist offen:
+
+![[NR-52]]
 
 ### `(entered?)`
 
