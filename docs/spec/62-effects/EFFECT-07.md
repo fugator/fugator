@@ -57,3 +57,10 @@ def operator_targets(facts):
             open_question('NR-65', f'ein Operator sendet in Zeile {node.line} an {target}')
     return []
 ```
+
+Ein `send` auf oberster Ebene geht diese Regel nichts an, auch wenn sein Ziel nicht deklariert ist; dort hält das Modell an `main-ports` an. Der Operator `gehe` sendet an die Deklaration `pult`, und die Regel meldet nichts:
+
+```pycon
+>>> operator_targets(gather(read('(Osc pult)\n(defop gehe [(x Int)] -> Unit\n  (send x -> pult))\n(send 1 -> p)\n(gehe 1)')))
+[]
+```

@@ -77,6 +77,16 @@ Rechnet man den Tick ohne den Prüfer, sieht man, was das Modell ablegt: Wirkung
 ['1->p', 'true->q']
 ```
 
+Ein deklariertes Ziel hält das Modell nicht als Port von `main` an, sondern schon an seiner Deklaration, die es nicht kennt. Hier ist `pult` deklariert und `p` nicht; `(Pause)` deklariert keinen Namen, und `Osc` ist der Kopf der Deklaration, nicht ihr Name:
+
+```pycon
+>>> facts = gather(read('(Pause)\n(Osc pult)\n(send 1 -> pult)\n(send 2 -> p)'))
+>>> [declared(t, facts) for t in ('pult', 'p', 'Osc')]
+[True, False, False]
+>>> [q.split(':')[0] for q in facts.undetermined]
+['library', 'library', 'main-ports']
+```
+
 Ein `send`, das nicht so geschrieben ist, liest der Prüfer nicht:
 
 ```fuga clean open=island-syntax
@@ -149,7 +159,7 @@ Die Wirkungen eines Ticks einer Island bilden eine Folge (P6 in [[ADR-0041]]). B
 
 ## Was sicher `Unit` ist
 
-[[LET-12]] braucht von jedem Ausdruck vor dem letzten eines Körpers, ob er sicher den Typ `Unit` hat, sicher einen anderen, oder ob der Prüfer es nicht sagen kann. Was die Formen dieses und der früheren Kapitel dazu sagen, trägt dieses Kapitel ein: `(nothing)`, `send`, `emit`, `output` und `when` sind `Unit` ([[EFFECT-03]], [[EFFECT-18]], [[EFFECT-19]]); ein `fn` ist eine Funktion und `(entered?)` ein `Bool`. Ein `if` hat den Typ seiner Zweige, wenn beide ihn sicher haben ([[IF-01]]), ein `reset-when` und ein `every-when` den ihres letzten Ausdrucks. Bei einem `prev` sagt der Prüfer es nicht: Ob die Zelle den Typ ihres Startwerts hat, wenn der Name einen anderen hat, fragt [[NR-45]]. Ein Aufruf hat den Typ, den der aufgerufene `defop` nennt, und der Aufruf eines `fn`, den ein `let` bindet, den des letzten Ausdrucks seines Körpers; ein Parameter eines `defop` hat den Typ, den er nennt. Von Typen sagt das Modell nur, was es von `Int`, `Float`, `Bool` und `Unit` weiß ([[DEFOP-02]]).
+[[LET-12]] braucht von jedem Ausdruck vor dem letzten eines Körpers, ob er sicher den Typ `Unit` hat, sicher einen anderen, oder ob der Prüfer es nicht sagen kann. Was die Formen dieses und der früheren Kapitel dazu sagen, trägt dieses Kapitel ein: `(nothing)`, `send`, `emit`, `output` und `when` sind `Unit` ([[EFFECT-03]], [[EFFECT-18]], [[EFFECT-19]]); ein `fn` ist eine Funktion und `(entered?)` ein `Bool`. Ein `if` hat den Typ seiner Zweige, wenn beide ihn sicher haben ([[IF-01]]), ein `do`, ein `reset-when` und ein `every-when` den ihres letzten Ausdrucks ([[LET-14]]). Bei einem `prev` sagt der Prüfer es nicht: Ob die Zelle den Typ ihres Startwerts hat, wenn der Name einen anderen hat, fragt [[NR-45]]. Ein Aufruf hat den Typ, den der aufgerufene `defop` nennt, und der Aufruf eines `fn`, den ein `let` bindet, den des letzten Ausdrucks seines Körpers; ein Parameter eines `defop` hat den Typ, den er nennt. Von Typen sagt das Modell nur, was es von `Int`, `Float`, `Bool` und `Unit` weiß ([[DEFOP-02]]).
 
 ```python
 def kind_of_type(typ):
@@ -189,6 +199,8 @@ def unit_kind_of_forms(node, facts, seen):
         return 'unit'
     if head in ('fn', 'entered?'):
         return 'other'
+    if head == 'do' and len(node.items) > 1:
+        return unit_kind(node.items[-1], facts, seen)
     if head == 'if' and len(node.items) == 4:
         kinds = {unit_kind(b, facts, seen) for b in node.items[2:]}
         return kinds.pop() if len(kinds) == 1 else 'unknown'
@@ -206,6 +218,40 @@ UNIT_KINDS.append(unit_kind_of_forms)
   (if true 1 2)
   (every-when true 1)
   (when true (nothing)))
+```
+
+Ein `do` hat den Typ seines letzten Ausdrucks, hier `Int` in Zeile 2 und `Unit` in Zeile 3:
+
+```fuga finding=E-TYP-08@2
+(let [a 1]
+  (do 2)
+  (do (nothing))
+  a)
+```
+
+Haben die Zweige eines `if` verschiedene Typen, sagt der Prüfer den Typ des `if` nicht; das ist ein Fehler nach [[IF-01]], den das Modell nicht prüft (Kasten `signatures`):
+
+```fuga clean open=signatures
+(let [a 1]
+  (if true (nothing) 2)
+  a)
+```
+
+Ein `every-when` hat den Typ seines letzten Ausdrucks, hier `Unit`. Der Fehler steht in seinem Körper, in Zeile 2 an der `2`, nicht am `every-when`:
+
+```fuga finding=E-TYP-08@2
+(let [a 1]
+  (every-when true 2 (nothing))
+  a)
+```
+
+Ruft ein `defop` einen seiner Parameter auf, sagt der Prüfer den Typ des Aufrufs nicht: Von einem Typ wie `(Fn [Int] Unit)` weiß das Modell nichts ([[DEFOP-02]]). Die Regel aus [[LET-12]] hält dort an:
+
+```pycon
+>>> list(unit_before_last(gather(read('(defop h [(g (Fn [Int] Unit))] -> Unit\n  (g 1)\n  (nothing))'))))
+Traceback (most recent call last):
+    ...
+NotModelled: signatures: ob (g 1) in Zeile 2 den Typ Unit hat
 ```
 
 Ruft ein Ausdruck vor dem letzten etwas auf, dessen Kopf kein Name ist, sagt der Prüfer den Typ nicht, und das Programm ist nicht bestimmt; das Modell hält dort auch an, weil es solche Aufrufe noch nicht kennt (Kasten `values` in [[20-expressions]]):

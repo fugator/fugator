@@ -110,3 +110,16 @@ AFTER.append(when_where_no_effect)
 ```fuga clean open=signatures
 (when true (nothing) (nothing))
 ```
+
+Die Bedingung liest der Prüfer wie jeden anderen Ausdruck, hier ein `prev` ohne Namen ([[PREV-05]]). Im ersten Tick ist sie wahr, danach falsch; der Wert ist beide Male `()`:
+
+```fuga finding=W-ZUSTAND-03@1 value=(),()
+(when (prev (not true) true) (nothing))
+```
+
+Weil `k` ein Zweig ist, liest ein `(entered?)` darin das Bit dieses Zweigs ([[ENTER-02]], [[ENTER-04]]): Es ist wahr im ersten Tick, in dem `k` läuft. Hier läuft `k` ab dem zweiten Tick. Das Modell hält am Ziel `p` an; die Sitzung rechnet ohne den Prüfer:
+
+```pycon
+>>> run_ticks(read('(let [t (+ (prev t 0) 1)]\n  (when (< 1 t) (send (entered?) -> p))\n  t)'), 4)
+[(1, []), (2, [('p', True, 2)]), (3, [('p', False, 2)]), (4, [('p', False, 2)])]
+```

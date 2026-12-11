@@ -59,3 +59,9 @@ def eval_nothing(node, env, run):
 ```fuga clean open=signatures
 (nothing 1)
 ```
+
+Was im Argument steht, liest der Prüfer trotzdem, hier ein `prev` ohne Namen ([[PREV-05]]):
+
+```fuga finding=W-ZUSTAND-03@1 open=signatures
+(nothing (prev (+ 1 1) 0))
+```

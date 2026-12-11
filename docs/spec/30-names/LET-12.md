@@ -125,6 +125,23 @@ Ein `let` hat den Typ seines letzten Ausdrucks. Vor dem letzten Ausdruck eines K
   a)
 ```
 
+Auch in einem inneren `let` hat ein Name den Typ seines Ausdrucks: `b` ist ein `Int` vor dem letzten Ausdruck, ein Fehler in Zeile 3. Dass `a` an `(nothing)` gebunden ist, ändert daran nichts:
+
+```fuga finding=E-TYP-08@3
+(let [a (nothing)]
+  (let [b 2]
+    b
+    a))
+```
+
+Der Aufruf eines Operators aus [[20-expressions]] hat einen anderen Typ als `Unit`, auch wenn ein Argument ein Name ist, den ein `let` bindet; ein Fehler in Zeile 2:
+
+```fuga finding=E-TYP-08@2
+(let [a 1]
+  (+ a 1)
+  a)
+```
+
 Endet es mit `(nothing)`, hat es den Typ `Unit` und darf dort stehen; der Wert ist 1:
 
 ```fuga clean value=1,1
