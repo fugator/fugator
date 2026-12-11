@@ -10,7 +10,7 @@ decisions:
 
 > Ein Aufruf steht in `( … )`, ein Vektor in `[ … ]`, eine Map in `{ … }`.
 
-Wie eine Klammer geschlossen wird, sagt [[READ-04]], was ein String ist, [[READ-05]].
+Wie eine Klammer geschlossen wird, sagt [[READ-04]], was ein String ist, [[READ-05]]. Welcher Leerraum außer Leerzeichen, Tab und Zeilenumbruch Blätter trennt, fragt [[NR-53]]; an jedem anderen hält das Lesen außerhalb von Strings und Kommentaren an. Die Beispiele stehen bei der Frage.
 
 ```pycon
 >>> [text_of(tree) for tree in read('(a [b  1])  {:k "v w"}')]
@@ -47,6 +47,8 @@ def read(text):
             line += 1
             i += 1
         elif c.isspace():
+            if c not in ' \t\r':                         # NR-53: other whitespace, where reading meets it
+                open_question('NR-53', f'Zeichen U+{ord(c):04X} in Zeile {line}')
             i += 1
         elif c == ';':
             i = comment_end(text, i)
@@ -70,6 +72,7 @@ def read(text):
         raise ReadError(stack[-1][2], f'{stack[-1][0]} wird nicht geschlossen')
     trees = tuple(placed(tree, (k,)) for k, tree in enumerate(top))
     know_digits(text, trees)                             # box unicode (READ-13), once the whole text is read
+    ask_point(trees)                                     # NR-53 (READ-06, READ-09), once the whole text is read
     return trees
 
 
