@@ -32,7 +32,7 @@ Der erste Satz von Z13 ([[ADR-0052]]). Die 0 von `sum` hat den Typ der Elemente:
 (all (list Bool))
 ```
 
-Was `sum` über eine leere Sammlung ergibt, deren Elemente keine Zahlen sind, sagen die Typen, und das Modell hält an:
+Was `sum` über eine leere Sammlung ergibt, deren Elemente keine Zahlen sind, sagen die Typen, und das Modell hält an (Abschnitt „Aggregate“ in [[64-collections]]):
 
 ```fuga clean open=signatures
 (sum (list Bool))

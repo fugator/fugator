@@ -5,7 +5,7 @@ title: "Wo eine Seq gespeichert wird"
 status: decided
 decisions:
   - "[[ADR-0052]]"
-implementation: "folgt aus dem Gerüst: Eine `Seq` ist im Modell eine Liste, auch in einer Zelle; dass sie dort keine Folge mehr ist, liest der Prüfer am `prev` (`collection_kind` in [[64-collections]])"
+implementation: "`stored` unten, über `STORING` in [[40-state]] aus `eval_prev` in [[PREV-02]] gerufen; der Prüfer liest es am `prev` (`collection_kind` in [[64-collections]])"
 ---
 # COLL-08 Wo eine `Seq` gespeichert wird
 
@@ -26,3 +26,16 @@ Darum darf ein `for-each` über die gespeicherte Liste einen `:key` tragen, übe
 ```
 
 `send` und Felder kennt das Modell nicht (Kasten `effects` in [[30-names]], Kasten `records` in [[56-records]]).
+
+## Modell
+
+Was ein `prev` gibt, ist gespeichert ([[PREV-02]]):
+
+```python
+def stored(value):
+    """What a prev gives: a Seq there is a list."""
+    return as_seq(value, False) if isinstance(value, Items) else value
+
+
+STORING.append(stored)
+```

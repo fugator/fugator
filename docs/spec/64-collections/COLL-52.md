@@ -41,9 +41,5 @@ def tree(values, combine):
 @form('sum')
 def eval_sum(node, env, run):
     vs, kind, _ = aggregated(node, env, run)
-    if vs:
-        return tree(vs, lambda a, b: apply_operator('+', [a, b]))
-    if kind not in (int, float):
-        not_modelled('signatures', f'sum in Zeile {node.line} über eine leere Sammlung ohne Zahlen')
-    return kind(0)
+    return tree(vs, lambda a, b: apply_operator('+', [a, b])) if vs else kind(0)
 ```

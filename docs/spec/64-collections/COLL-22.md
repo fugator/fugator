@@ -44,14 +44,26 @@ Ebenso, wenn die Elemente von `ys` einen anderen Typ haben als die von `xs`, auc
 
 ## Modell
 
+Ob `append` eine `Seq` als Ziel nimmt, ist offen ([[NR-71]]). Das Modell hält dort an: der Prüfer, wo der Text die `Seq` zeigt (Abschnitt „Was der Text über eine Sammlung zeigt“ in [[64-collections]]), und das Rechnen, wo sie ankommt.
+
 ```python
+@rule('COLL-22')
+def append_to_seq(facts):
+    for node in facts.notes.get('operations', []):
+        args = call_parts(node)[0]
+        if node.items[0].text == 'append' and args and collection_kind(args[0], facts) == 'seq':
+            open_question('NR-71', f'append in Zeile {node.line} an eine Seq')
+    return []
+
+
 @form('append')
 def eval_append(node, env, run):
     xs, ys = [evaluate(a, env, run) for a in call_parts(node)[0]]
     news = elements(ys, node)
     if isinstance(xs, Pool):
         return filled(xs, news, node)
-    if not isinstance(xs, Items):
-        not_modelled('signatures', f'append in Zeile {node.line} an {show_value(xs)}')
-    return items(list(xs) + news, f'append in Zeile {node.line}', xs.kind, ys.kind)
+    values = elements(xs, node)
+    if xs.seq:
+        open_question('NR-71', f'append in Zeile {node.line} an eine Seq')
+    return items(values + news, f'append in Zeile {node.line}', xs.kind, ys.kind)
 ```

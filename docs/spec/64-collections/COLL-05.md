@@ -57,7 +57,7 @@ Was eine Liste aus `Int` und `Float` ist, sagen die Typen, und das Modell hält 
 
 ## Modell
 
-`[a b c]` und `(list a b c)` rechnen dasselbe. Wo eine leere Liste keinen Typ trägt, hält das Modell an: am Startwert eines `prev` mit dem Kasten `signatures`, anderswo an [[NR-39]].
+`[a b c]` und `(list a b c)` rechnen dasselbe. Wo eine leere Liste keinen Typ trägt, hält das Modell an: am Startwert eines `prev` mit dem Kasten `signatures`, anderswo an [[NR-39]]. Anderswo bekommt sie ihren Typ aus dem Gebrauch, wie jeder Ausdruck nach [[ADR-0036]] F1 (P9 im Dokument des Pakets). Ob der Gebrauch ihn festlegt, sieht das Modell nicht, weil es die Typen nicht kennt; es hält daher an [[NR-39]] an, auch wo der Gebrauch den Typ festlegt, etwa in `(append [] [1])`.
 
 ```python
 def make_list(args, env, run, node):

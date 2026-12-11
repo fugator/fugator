@@ -31,5 +31,8 @@ def aggregated(node, env, run):
     """The elements of the collection of an aggregate, their kind and the value of :else, computed in every tick."""
     xs = evaluate(call_parts(node)[0][0], env, run)
     options = call_parts(node)[1]
-    return elements(xs, node), xs.kind, (evaluate(options[':else'], env, run) if ':else' in options else None)
+    otherwise = evaluate(options[':else'], env, run) if ':else' in options else None
+    values = elements(xs, node)
+    fitting(node, xs.kind, otherwise)
+    return values, xs.kind, otherwise
 ```

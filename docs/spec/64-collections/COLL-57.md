@@ -30,6 +30,8 @@ Wann eine Länge beim Übersetzen feststeht, sagt der Text nicht ([[NR-54]]). Da
   (for-each [x (if (< t 1) [5] [5 6])] (prev x 0)))
 ```
 
+Hier wechselt die Länge von Tick zu Tick; sie steht also unter jeder Antwort auf [[NR-54]] nicht fest, und die Warnung käme unter jeder. Sehen kann das Modell den Wechsel aber erst beim Rechnen, und die Warnung gibt der Prüfer, der nur den Text liest. Welche Längen er ohne Lauf kennt, sagt nach der zweiten Antwort erst die Liste dessen, was der Compiler ausrechnet. Darum hält das Modell an, wo der Text die Länge nicht hinschreibt, und `W-ZUSTAND-02` zeigt es erst, wenn [[NR-54]] beantwortet ist.
+
 Ohne Zustand im Körper gibt es keine Warnung:
 
 ```fuga clean value=[10],[10|12]

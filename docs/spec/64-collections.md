@@ -324,6 +324,8 @@ def state_in_init(facts):
 
 ![[COLL-22]]
 
+![[NR-71]]
+
 ![[COLL-23]]
 
 ![[COLL-24]]
@@ -393,6 +395,35 @@ def state_in_init(facts):
 ![[COLL-59]]
 
 ![[NR-55]]
+
+Mit welchen Elementen ein Aggregat rechnet, sagen die Typen, die das Modell nicht prüft. Es rechnet `sum`, `mean`, `min-of` und `max-of` nur über Zahlen, `any` und `all` nur über `Bool` und `count` über alles, und `:else` nur mit einem Wert der Art der Elemente ([[COLL-49]]). Wo die Elemente oder `:else` nicht dazu passen, hält es an, auch wenn es an einem einzigen Element oder an einer leeren Sammlung nichts zu rechnen hätte:
+
+```python
+TAKES = {'sum': (int, float), 'mean': (int, float), 'min-of': (int, float), 'max-of': (int, float), 'any': (bool,), 'all': (bool,)}
+
+
+def fitting(node, kind, otherwise):
+    """Elements of a kind the aggregate computes with, and :else of the same kind; elsewhere the types decide."""
+    head = node.items[0].text
+    if head in TAKES and (kind not in TAKES[head] or otherwise is not None and type(otherwise) is not kind):
+        not_modelled('signatures', f'{head} in Zeile {node.line} über Elemente oder mit einem :else, mit denen das Modell es nicht rechnet')
+```
+
+```fuga clean open=signatures
+(sum [true])
+```
+
+```fuga clean open=signatures
+(all (list Int))
+```
+
+```fuga clean open=signatures
+(mean [1.0 2.0] :else 0)
+```
+
+```fuga clean value=1
+(count [true])
+```
 
 ## Was der Prüfer an einem `for-each` sieht
 
