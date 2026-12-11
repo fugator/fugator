@@ -2,8 +2,9 @@
 type: rule
 id: READ-02
 title: "Kommentar"
-status: interpretation
-source: "v0.2 Syntax, Tabelle Lexik (dort nur das Zeichen und ein Beispiel)"
+status: proposed
+decisions:
+  - "[[ADR-0030]]"
 ---
 # READ-02 Kommentar
 
