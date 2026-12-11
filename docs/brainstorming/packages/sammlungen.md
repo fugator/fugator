@@ -8,44 +8,45 @@ Paket Sammlungen, [Issue #151](https://github.com/fugator/fugator/issues/151). S
 
 **Stand.** Auf `main` bei 610e1d2 meldet `python model/spec.py check` „Result: ok“. Das Modell kennt noch keine Sammlung. Zu `(for-each [x (list 1 2 3)] (* x 2))` sagt `spec.py run` „not determined library: Form for-each“, zu `[1 2 3]` als Wert „not determined values: Klammer [“, und ebenso hält es an `fold`, `sum`, `iterate`, `append` und `range`. Von den 14 nummerierten Sätzen in 4.5, 5.2 und 5.3 hat noch keiner eine Regel (`spec.py sources`). Zum `for-each` stehen als `proposed` auf `main`: EFFECT-05 (Körper vom Typ `Unit`) und EFFECT-16 (Reihenfolge der Wirkungen) aus ADR-0041, LET-10 (vergebene Namen) aus ADR-0040 und PREV-08 (leerer Startwert) aus ADR-0036.
 
-**So liest du es.** F1 bis F4 sind Wurzelfragen: Ihre Antwort trägt viele Regeln. Die kleinen Fragen P1 bis P13, die Folgerungen Z1 bis Z15 und der Wortlaut N1 bis N26 bekommen nur dann eine eigene Karte, wenn die Empfehlung entschiedenen Text ändert, verengt oder eine Ausnahme von ihm macht, wenn entschiedene Texte einander widersprechen, oder wenn das zweifelhaft ist (ADR-0047 Satz 1 und 2). Welche das sind, sagt der nächste Abschnitt, „Einteilung“: siebzehn Karten, je eine Frage. Zu jeder Frage mit Karte stehen hier die Antworten mit Beispielen und ihrem Ergebnis unter jeder Antwort. Was keine Karte bekommt, entscheidest du mit dem Merge des Pull Requests dieses Pakets; die Entscheidung und „For Johannes“ nennen dann jeden dieser Punkte einzeln mit den Regeln, in die er eingeht (ADR-0047 Satz 4). Weil das Modell an jedem `for-each` anhält, habe ich die Werte von Hand aus den Sätzen gerechnet; nur die Summen in P7 rechnet `spec.py` schon. Was ich lese, ohne dass ein Satz es sagt, heißt „Lesart“.
+**So liest du es.** F1 bis F4 sind Wurzelfragen: Ihre Antwort trägt viele Regeln. Die kleinen Fragen P1 bis P13, die Folgerungen Z1 bis Z15 und der Wortlaut N1 bis N26 bekommen nur dann eine eigene Karte, wenn die Empfehlung entschiedenen Text ändert, verengt oder eine Ausnahme von ihm macht, wenn entschiedene Texte einander widersprechen, oder wenn das zweifelhaft ist (ADR-0047 Satz 1 und 2). Welche das sind, sagt der nächste Abschnitt, „Einteilung“: zwanzig Karten, je eine Frage. Zu jeder Frage mit Karte stehen hier die Antworten mit Beispielen und ihrem Ergebnis unter jeder Antwort. Was keine Karte bekommt, entscheidest du mit dem Merge des Pull Requests dieses Pakets; die Entscheidung und „For Johannes“ nennen dann jeden dieser Punkte einzeln mit den Regeln, in die er eingeht (ADR-0047 Satz 4). Weil das Modell an jedem `for-each` anhält, habe ich die Werte von Hand aus den Sätzen gerechnet; nur die Summen in P7 rechnet `spec.py` schon. Was ich lese, ohne dass ein Satz es sagt, heißt „Lesart“.
 
 **Zusagen.** Jede empfohlene Antwort hängt nur an dem, was im Tick feststeht: an den Elementen, ihrer Reihenfolge, ihren Schlüsseln und Positionen. Damit hält ZS-10 (Noch einmal gleich), und P7 legt fest, was ZS-10 für `sum` und `mean` auf das Bit braucht. ZS-19 (Nie im selben Tick) berührt das Paket nicht. Die fünf Gesetze ZS-20 bis ZS-24 (ADR-0049, `proposed`) sprechen über `every-when`, `reset-when`, einen Namen für den ganzen Ausdruck, `if` und `prev`; das Paket ändert keine dieser Formen. Ob sie auch über Programme mit `for-each` halten, zeigt der Bau, sobald das Modell `for-each` rechnet. Keine Antwort ändert eine versiegelte Entscheidung. Wo eine Antwort Programme des Korpus zum Fehler macht, führt die Entscheidung sie nach ADR-0037 als erwartete Befunde; das geht auf `main` schon (F12 bei ADR-0039). ADR-0036 (Werte und Typen), ADR-0040 (Namen) und ADR-0042 (Reinheit), auf die sich das Paket stützt, sind entschieden; die Records von ADR-0036 und ADR-0040 sind auf `main`, der von ADR-0042 ist PR 128.
 
 ## Einteilung: welche Punkte eine Karte bekommen
 
-Eine eigene Karte bekommen die Wurzelfragen und die Konflikte: Punkte, an denen entschiedene Texte einander widersprechen, ohne dass entschiedener Text sagt, welcher gilt, oder an denen die Empfehlung entschiedenen Text ändert, verengt oder eine Ausnahme von ihm macht. Im Zweifel bekommt ein Punkt eine Karte, ebenso, wenn du es verlangst (ADR-0047 Satz 1 und 2). Bevor die erste Karte kam, hat ein Review mit frischem Kontext jeden Punkt gegen den entschiedenen Text gehalten (siehe „Belege“). Die Karten kommen in der Reihenfolge der Tabelle, eine nach der anderen; was zusammengehört, folgt aufeinander.
+Eine eigene Karte bekommen die Wurzelfragen und die Konflikte: Punkte, an denen entschiedene Texte einander widersprechen, ohne dass entschiedener Text sagt, welcher gilt, oder an denen die Empfehlung entschiedenen Text ändert, verengt oder eine Ausnahme von ihm macht. Im Zweifel bekommt ein Punkt eine Karte, ebenso, wenn du es verlangst (ADR-0047 Satz 1 und 2). Bevor die erste Karte kam, hat ein Review mit frischem Kontext jeden Punkt gegen den entschiedenen Text gehalten (siehe „Belege“). Die Karten kommen in der Reihenfolge der Tabelle, eine nach der anderen; was zusammengehört, folgt aufeinander. Das Review fand P6, P10 und Z2 zweifelhaft und P4 nach dem Wortlaut der Befunde anders gelagert, als die erste Fassung der Einteilung sagte; so stehen sie jetzt hier.
 
 | Karte | Punkt | Art | entschiedener Text, den er berührt |
 | --- | --- | --- | --- |
 | 1 | F1 Art des Ergebnisses eines `for-each` | Wurzel: trägt N1, N2, P4, die Zeile Events in P11 und Z7 | kern 5.2 Nr. 1 nennt die Art nur über Pool und `Seq` (Nr. 4 und 5) |
 | 2 | N2 `merge` über Events jeder Herkunft | Konflikt: erweitert, was `merge` nimmt | kern 5.1 und E2: „`merge` führt Ports in dieser Ordnung zusammen“ |
-| 3 | F2 doppelte Schlüssel | Wurzel: trägt N3, Z6 und die Folgen für `(entered?)` | kern 4.5 Nr. 3: „Bei doppelten Schlüsseln bekommt das erste Element den Zustand, dazu ein Fehlerstatus“ |
-| 4 | N3 der Rang bei `new-id` und beim Swap | Konflikt: ändert, was E8 gibt | E8: „`(new-id salz…)` aus Session, logischer Island, Aufrufstelle samt Element-Schlüssel, Tick und Salz“ |
-| 5 | F3 `Seq` als Typ | Wurzel: trägt N4, P13 und Z10 | kern 5.1 führt `Seq` als eigene Art; E11 |
-| 6 | P13 `:key` über einer `Seq` | Konflikt: verengt kern 5.2 Nr. 2 | kern 5.2 Nr. 2: „Angaben: `:index i`, `:key ausdruck`, `:wrap true`.“ Nur Nr. 4 nimmt den Pool aus; Nr. 5: „Zustand im Körper hängt am Index“ |
-| 7 | F4 `append` | Wurzel: trägt N5, N6, P12, Z9 und vier erwartete Befunde | E11: „`append` (Liste, `Seq` oder Pool) füllt den niedrigsten freien Platz zuerst“ |
-| 8 | P1 Teil 1 `iterate-until` an `:max` ohne Warnung | Konflikt: Ausnahme von NE 5.2b Folge 1 | NE 5.2b Folge 1: „ist eine Grenze erreicht und das Ergebnis festgelegt, ist es eine Warnung zur Laufzeit, und das Programm rechnet weiter.“ |
-| 9 | P1 Teil 3 Schrittzahl unter null | Zweifel: Ob das eine Grenze im Sinn von Folge 1 ist, sagt kein Text. | NE 5.2b Folge 1, wie oben |
-| 10 | P1 Teil 4 `:max` an `iterate` auf der CPU | Zweifel: Ob E10 nur für Shader und Raster spricht, sagt kein Text. | E10: „Schrittzahl darf ein CPU-Wert sein; ist sie kein Literal, ist `:max` Pflicht.“ |
-| 11 | P2 Index für den Delegate von `iterate-until` und `iterate-all` | Zweifel: ob das kern 5.3 Nr. 1 erweitert | kern 5.3 Nr. 1 und E2: „`iterate` (mit Index)“, bei `iterate-until` kein Index; E10 nennt `iterate-all` „wie `iterate`“ |
-| 12 | P3 `:key` und zwei Pools am CPU-Pool | Konflikt: E11 gegen E3 und kern 9.2 | E11: „kein `:key`“, „Kein `for-each` über zwei Pools“; E3: „GPU: … kein `:key`“; kern 9.2, Ausweg zu `E-GPU-01`: „Platz und Generation, oder `:domain :cpu`“ |
-| 13 | P4 Pool oder Events neben einer zweiten Sammlung | Konflikt: verengt kern 5.2 Nr. 2 | kern 5.2 Nr. 2: „Mehrere Sammlungen laufen bis zur kürzesten Länge.“ |
-| 14 | P5 Enum als Schlüssel | Konflikt: verengt kern 4.5 Nr. 3 | kern 4.5 Nr. 3: „Schlüssel sind Ganzzahl, String, `Id` oder Enum.“ E3: „Schlüssel: Ganzzahl, String, ID, Enum.“ |
-| 15 | P8 was ein Pool trägt | Konflikt: weitet kern 5.1 und E11 | E11 und kern 5.1: „Records fester Größe“ |
-| 16 | P11 Operatoren über mehrere Arten | Konflikt: kern 5 und E11 gegen K1 Regel 4 | K1 Regel 4: „Ein Name hat eine Signatur; Überladung nach Typ geht nur über Interfaces.“ |
-| 17 | Z5 jeder Zustand über Events | Zweifel: E3 nennt `prev`, kern 4.5 Nr. 4 „Zustand“ | E3: „`prev` im `for-each` über `(Events T)` ist ein Fehler.“ kern 4.5 Nr. 4: „Zustand im Körper eines `for-each` über Events ist ein Fehler“; die Vorrede von kern: „bei Abweichung gilt er“ |
+| 3 | P4 Pool oder Events neben einer zweiten Sammlung | Zweifel: Die Empfehlung folgt E2 und W4 Regel 5, die nach der Vorrede von kern gelten; ob „Listen“ dort Events ausschließt, sagt kein Satz. | kern 5.2 Nr. 2: „Mehrere Sammlungen laufen bis zur kürzesten Länge.“ E2: „mehrere Listen mit kürzester Länge“; W4 Regel 5: „Ohne `:wrap` bleibt es bei der kürzesten Länge. Gilt für Listen und `Seq` auf der CPU; über Pools bleibt E11.“ |
+| 4 | F2 doppelte Schlüssel | Wurzel: trägt N3, Z6 und die Folgen für `(entered?)`; verengt unter A kern 4.5 Nr. 2 | kern 4.5 Nr. 3: „Bei doppelten Schlüsseln bekommt das erste Element den Zustand, dazu ein Fehlerstatus“; Nr. 2: „Zustand im Element-Körper lebt, solange der Schlüssel bei einer Aktivierung des `for-each` vorkommt“ |
+| 5 | N3 der Rang bei `new-id` und beim Swap | Konflikt: ändert, was E8 gibt | E8: „`(new-id salz…)` aus Session, logischer Island, Aufrufstelle samt Element-Schlüssel, Tick und Salz“ |
+| 6 | P5 Enum als Schlüssel | Konflikt: verengt kern 4.5 Nr. 3 | kern 4.5 Nr. 3: „Schlüssel sind Ganzzahl, String, `Id` oder Enum.“ E3: „Schlüssel: Ganzzahl, String, ID, Enum.“ |
+| 7 | P6 was hinter `:key` stehen darf | Zweifel: ob „rein“ kern 5.2 Nr. 2 verengt | kern 5.2 Nr. 2: „Angaben: `:index i`, `:key ausdruck`, `:wrap true`.“ kern 9.1 nennt `:key` nicht. |
+| 8 | Z2 die Warnung ohne `:key` | Zweifel: ob „wechselnde Länge“ als „beim Übersetzen nicht fest“ den Satz verengt | kern 4.5 Nr. 3 und E3: „Ohne `:key` gilt der Index, mit Warnung bei wechselnder Länge“ |
+| 9 | Z5 jeder Zustand über Events | Zweifel: E3 nennt `prev`, kern 4.5 Nr. 4 „Zustand“ | E3: „`prev` im `for-each` über `(Events T)` ist ein Fehler.“ kern 4.5 Nr. 4: „Zustand im Körper eines `for-each` über Events ist ein Fehler“; die Vorrede von kern: „bei Abweichung gilt er“ |
+| 10 | F3 `Seq` als Typ | Wurzel: trägt N4, P13 und Z10 | kern 5.1 führt `Seq` als eigene Art; E11 |
+| 11 | P13 `:key` über einer `Seq` | Konflikt: verengt kern 5.2 Nr. 2 | kern 5.2 Nr. 2: „Angaben: `:index i`, `:key ausdruck`, `:wrap true`.“ Nur Nr. 4 nimmt den Pool aus; Nr. 5: „Zustand im Körper hängt am Index“ |
+| 12 | F4 `append` | Wurzel: trägt N5, N6, P12, Z9 und vier erwartete Befunde | E11: „`append` (Liste, `Seq` oder Pool) füllt den niedrigsten freien Platz zuerst“ |
+| 13 | P3 `:key` und zwei Pools am CPU-Pool | Konflikt: E11 gegen E3 und kern 9.2 | E11: „kein `:key`“, „Kein `for-each` über zwei Pools“; E3: „GPU: … kein `:key`“; kern 9.2, Ausweg zu `E-GPU-01`: „Platz und Generation, oder `:domain :cpu`“ |
+| 14 | P8 was ein Pool trägt | Konflikt: weitet kern 5.1 und E11 | E11 und kern 5.1: „Records fester Größe“ |
+| 15 | P1 Teil 1 `iterate-until` an `:max` ohne Warnung | Konflikt: Ausnahme von NE 5.2b Folge 1 | NE 5.2b Folge 1: „ist eine Grenze erreicht und das Ergebnis festgelegt, ist es eine Warnung zur Laufzeit, und das Programm rechnet weiter.“ |
+| 16 | P1 Teil 3 Schrittzahl unter null | Zweifel: Ob das eine Grenze im Sinn von Folge 1 ist, sagt kein Text. | NE 5.2b Folge 1, wie oben |
+| 17 | P1 Teil 4 `:max` an `iterate` auf der CPU | Zweifel: Ob E10 nur für Shader und Raster spricht, sagt kein Text. | E10: „Schrittzahl darf ein CPU-Wert sein; ist sie kein Literal, ist `:max` Pflicht.“ |
+| 18 | P2 Index für den Schritt-Delegate von `iterate-until` und `iterate-all` | Zweifel: ob das kern 5.3 Nr. 1 erweitert | kern 5.3 Nr. 1 und E2: „`iterate` (mit Index)“, bei `iterate-until` kein Index; E10 nennt `iterate-all` „wie `iterate`“ |
+| 19 | P10 die Reihenfolge der Argumente von `fold` | Zweifel: Der einzige entschiedene Text, der `fold` schreibt, setzt die Sammlung vorn. | `nf-abschluss.md` Zeilen 429 und 477: `(fold xs 0.0 f)` |
+| 20 | P11 Operatoren über mehrere Arten | Konflikt: kern 5 und E11 gegen K1 Regel 4 | K1 Regel 4: „Ein Name hat eine Signatur; Überladung nach Typ geht nur über Interfaces.“ |
 
 Ohne Karte bleiben die Punkte, bei denen die Prüfung keinen entschiedenen Text fand, den sie ändern oder verengen, und keinen Widerspruch. Du entscheidest sie mit dem Merge; die Entscheidung und „For Johannes“ nennen jeden einzeln mit den Regeln, in die er eingeht (ADR-0047 Satz 4):
 
 - P1 Teil 2 (`iterate` über `:max` hinaus mit Warnung): folgt NE 5.2b Folge 1.
 - P1 Teil 5 (`(range n)` ist 0 bis n − 1): E11 nennt nur die Quelle `(range n)`.
-- P6 (`:key` rein): Kein Satz sagt, was hinter `:key` stehen darf; kern 9.1 nennt `:key` nicht unter den Stellen, an denen Reinheit verlangt ist. Dass `:key` lesen darf, bleibt, wie kern 10.3 es für NM vormerkt.
 - P7 (der Baum): E2 verlangt eine feste Reihenfolge im Baum und nennt keine.
 - P9 (`[a b c]` als Liste): READ-01 liest die Klammer; was sie als Wert bedeutet, sagt kein Satz.
-- P10 (`(fold start xs f)`): Kein Satz nennt die Reihenfolge; `nf-abschluss.md` schreibt zweimal `(fold xs 0.0 f)` als Beispiel einer anderen Regel.
 - P12 (`:overflow :ring`): E11 nennt die Angabe nur.
-- Z1 bis Z4 und Z6 bis Z15: Sie folgen aus entschiedenem Text oder sind die einzige Lesart, die ich finde. Bei Z15 sagt die Vorrede von kern, welcher Text gilt, wo kern und die Befunde verschieden lauten.
+- Z1, Z3, Z4 und Z6 bis Z15: Sie folgen aus entschiedenem Text oder sind die einzige Lesart, die ich finde. Bei Z15 sagt die Vorrede von kern, welcher Text gilt, wo kern und die Befunde verschieden lauten.
 - Der Wortlaut N1 und N4 bis N26: Er sagt, was die Antworten sagen, zu denen er gehört.
 
 ## Was schon gilt
@@ -161,7 +162,7 @@ Gilt nur, wenn du F1 mit A beantwortest. kern 5.1 sagt nach E2: „`merge` führ
 
 **Empfehlung A:** Jedes weitere Element mit demselben Schlüssel hat einen eigenen Zustand nach seinem Rang unter den Gleichen: das erste den des Schlüssels, wie entschieden, das zweite den des zweiten mit diesem Schlüssel, und so fort. Die Warnung zur Laufzeit bleibt.
 
-**Warum es offen ist.** kern 4.5 Nr. 3: „Bei doppelten Schlüsseln bekommt das erste Element den Zustand, dazu ein Fehlerstatus (Nachtrag vom 02.12.2026, NE: eine Warnung zur Laufzeit; das Programm rechnet weiter).“ Was die anderen Elemente rechnen, sagt kein Satz. Weil das Programm weiterrechnet, braucht jedes einen Wert, und wenn der Körper sendet, eine Antwort darauf, wie oft.
+**Warum es offen ist.** kern 4.5 Nr. 3: „Bei doppelten Schlüsseln bekommt das erste Element den Zustand, dazu ein Fehlerstatus (Nachtrag vom 02.12.2026, NE: eine Warnung zur Laufzeit; das Programm rechnet weiter).“ Was die anderen Elemente rechnen, sagt kein Satz. Weil das Programm weiterrechnet, braucht jedes einen Wert, und wenn der Körper sendet, eine Antwort darauf, wie oft. Unter A endet der Zustand des zweiten Gleichen, sobald es nur noch ein Element mit dem Schlüssel gibt, obwohl der Schlüssel noch vorkommt; das verengt kern 4.5 Nr. 2 („Zustand im Element-Körper lebt, solange der Schlüssel bei einer Aktivierung des `for-each` vorkommt“) für doppelte Schlüssel.
 
 **Antworten.**
 
@@ -227,8 +228,8 @@ Gilt nur, wenn du F2 mit A beantwortest. E8 bildet `(new-id salz…)` „aus Ses
 
 | Programm | A | B |
 | --- | --- | --- |
-| `(for-each [s strokes :key s.id] (new-id "strich"))` | drei verschiedene Ids | zwei verschiedene: Das zweite und das dritte Element bekommen dieselbe |
-| der Zähler aus F2, nach Tick 3 ein Swap, der den Körper ändert und `:key` lässt | Tick 4: `[4 4 4]` | Tick 4: Strich 1 zählt 4; was die beiden mit der Id 2 bekommen, sagt ND |
+| `(for-each [s strokes :key s.id] (let [id (prev id (new-id "strich"))] id))`: eine Id je Element, beim Entstehen gebildet | drei verschiedene Ids | zwei verschiedene: Das zweite und das dritte Element bekommen dieselbe |
+| der Zähler aus F2; nach Tick 3 ein Swap, der den Körper zu `(let [n (+ (prev n 0) 1)] (* 10 n))` ändert und `:key` lässt | Tick 4: `[40 40 40]` | Tick 4: Strich 1 gibt 40; was die beiden mit der Id 2 bekommen, sagt ND |
 
 ### F3 Ist `Seq` ein eigener Typ?
 
@@ -287,7 +288,7 @@ Unter jeder Antwort gilt dasselbe für `(prev xs (range 4))`: Die Zelle hält di
 
 | Aufruf | A | B | C |
 | --- | --- | --- | --- |
-| `(append (list 1 2) (list 3 4))` | `[1 2 3 4]` | Fehler: erwartet `Int`, bekommt `(List Int)` | `[1 2 3 4]` |
+| `(append (list 1 2) (list 3 4))` | `[1 2 3 4]` | Fehler `E-TYP-06`: erwartet `Int`, bekommt `(List Int)`, mit dem Vorschlag `for-each` (kern 5.2 Nr. 3) | `[1 2 3 4]` |
 | `(append (list 1 2) 3)` | Fehler `E-TYP-07` (Element statt Sammlung), mit dem Vorschlag `(list 3)` | `[1 2 3]` | `[1 2 3]` |
 | Pool mit vier Plätzen, belegt 0 (a) und 2 (b); `(append ps neu)` mit `neu` = x, y, z | Plätze a, x, b, y; z verfällt, und die Runtime warnt | Fehler; `(concat ps neu)` ergibt dasselbe wie A | wie A |
 
@@ -303,20 +304,20 @@ Unter jeder Antwort gilt dasselbe für `(prev xs (range 4))`: Die Zelle hält di
 
 ## Kleine Fragen
 
-Jede dieser Fragen hat eine Antwort, die ich empfehle. Eine eigene Karte bekommen nur die, die die Einteilung nennt: P1 Teile 1, 3 und 4, P2, P3, P4, P5, P8, P11 und P13; bei ihnen stehen die Antworten mit Beispielen unter jeder Antwort. Die übrigen, P1 Teile 2 und 5, P6, P7, P9, P10 und P12, entscheidest du mit dem Merge; willst du eine davon auf einer Karte, bekommt sie eine (ADR-0047 Satz 2).
+Jede dieser Fragen hat eine Antwort, die ich empfehle. Eine eigene Karte bekommen nur die, die die Einteilung nennt: P1 Teile 1, 3 und 4, P2, P3, P4, P5, P6, P8, P10, P11 und P13; bei ihnen stehen die Antworten mit Beispielen unter jeder Antwort. Die übrigen, P1 Teile 2 und 5, P7, P9 und P12, entscheidest du mit dem Merge; willst du eine davon auf einer Karte, bekommt sie eine (ADR-0047 Satz 2).
 
 | Nr | Frage | Empfehlung | Karte |
 | --- | --- | --- | --- |
 | P1 | Was gilt an den Grenzen der Schleifen? | an `:max` von `iterate-until` die Stufe nach `:max` Schritten, ohne Warnung; `iterate` über `:max` hinaus mit Warnung; unter null wie null; auf der CPU ist `:max` an `iterate` freiwillig; `(range n)` ist 0 bis n−1 | Teile 1, 3 und 4 |
-| P2 | Wo beginnt der Index? | bei 0; der Delegate von `iterate` und `iterate-until` bekommt Wert und Index | ja |
+| P2 | Wo beginnt der Index? | bei 0; der Schritt-Delegate von `iterate`, `iterate-until` und `iterate-all` bekommt Wert und Index | ja |
 | P3 | Gehen `:key` oder zwei Pools an einem Pool auf der CPU? | nein, wie E11; eigene Codes am CPU-Pool | ja |
 | P4 | Darf ein Pool oder Events neben einer zweiten Sammlung stehen? | nein; Listen und `Seq` dürfen nebeneinander stehen | ja |
 | P5 | Wann ist ein Enum ein Schlüssel? | wenn jeder Payload ein Schlüssel ist | ja |
-| P6 | Was darf hinter `:key` stehen? | ein reiner Ausdruck | nein |
+| P6 | Was darf hinter `:key` stehen? | ein reiner Ausdruck | ja |
 | P7 | Welcher Baum gilt für `sum` und `mean`? | Nachbarn paarweise, Stufe für Stufe | nein |
 | P8 | Was trägt ein Pool? | Werte fester Größe, nicht nur Records; auf der CPU auch `Id` | ja |
 | P9 | Was ist `[a b c]` in einem Ausdruck? | eine Liste | nein |
-| P10 | In welcher Reihenfolge stehen die Argumente von `fold`? | `(fold start xs f)`, wie im Korpus | nein |
+| P10 | In welcher Reihenfolge stehen die Argumente von `fold`? | `(fold start xs f)`, wie im Korpus | ja |
 | P11 | Wie passen Operatoren über mehrere Arten zu K1 Regel 4? | sie gehören zur Bibliothek, wie die Rechnungen mit Vektoren; das Interface dazu bleibt bei NJ | ja |
 | P12 | Was tut `:overflow :ring`? | es ersetzt das am längsten belegte Element | nein |
 | P13 | Darf über einer `Seq` ein `:key` stehen? | nein: der Zustand hängt dort am Index (kern 5.2 Nr. 5); das verengt Nr. 2 | ja |
@@ -348,12 +349,13 @@ Jede dieser Fragen hat eine Antwort, die ich empfehle. Eine eigene Karte bekomme
 
 - **A** (Empfehlung) Sie zählt wie null, ohne Warnung.
 - **B** Sie zählt wie null, und die Runtime warnt, weil eine Grenze erreicht und das Ergebnis festgelegt ist (NE 5.2b Folge 1).
+- **C** Der Ausdruck scheitert: Er hat in diesem Tick keinen Wert (NE 5.2b Regel 1). Im GPU-Körper, wo nichts scheitern kann (Folge 3), klärt es Raster und GPU.
 
-| Programm | A | B |
-| --- | --- | --- |
-| `(iterate 1 n (fn [s i] (* s 2)) :max 8)` mit n = −2 | 1 | 1, mit Warnung |
-| `(range k)` mit k = −1 | leer | leer, mit Warnung |
-| `(for-each [i (range (- n 1))] i)` mit n = 0 | leer | leer, mit Warnung in jedem Tick, in dem n = 0 ist |
+| Programm | A | B | C |
+| --- | --- | --- | --- |
+| `(iterate 1 n (fn [s i] (* s 2)) :max 8)` mit n = −2 | 1 | 1, mit Warnung | kein Wert |
+| `(range k)` mit k = −1 | leer | leer, mit Warnung | kein Wert |
+| `(for-each [i (range (- n 1))] i)` mit n = 0 | leer | leer, mit Warnung in jedem Tick, in dem n = 0 ist | kein Wert: Die Sammlung fehlt, kein Element läuft (NE 5.2b Regel 4) |
 
 *Teil 4: `:max` an `iterate` auf der CPU.*
 
@@ -369,14 +371,14 @@ Jede dieser Fragen hat eine Antwort, die ich empfehle. Eine eigene Karte bekomme
 
 ### P2 Wo der Index beginnt
 
-**Empfehlung.** `:index` eines `for-each` zählt ab 0; über einen Pool ist er die Platznummer, ebenfalls ab 0. Der Delegate von `iterate`, `iterate-until` und `iterate-all` bekommt den Wert und den Index, und der Index ist die Zahl der Schritte davor: 0 im ersten Schritt.
+**Empfehlung.** `:index` eines `for-each` zählt ab 0; über einen Pool ist er die Platznummer, ebenfalls ab 0. Der Schritt-Delegate von `iterate`, `iterate-until` und `iterate-all` bekommt den Wert und den Index, und der Index ist die Zahl der Schritte davor: 0 im ersten Schritt. Die Bedingung von `iterate-until` bekommt nur den Wert, wie in allen Aufrufen des Korpus (`(fn [m] …)`, F10 `(fn [g] …)`).
 
 **Warum.** E2 nennt den Index nur bei `iterate`. Alle sieben Aufrufe von `iterate-until` in Korpus und Probe schreiben den Delegate mit zwei Parametern, `(fn [m i] …)`, und `05-raymarch` zählt mit `:steps (+ i 1)`; `33-schritte` erkennt das erste Glied an `(= i 0)`. F52 der Probe schreibt `(fn [t] …)` und bekäme neben `E-SCHLEIFE-02` einen zweiten Fehler; der Treiber des Korpus nimmt einen Fehlerfall an, solange sein Code unter den Funden ist.
 
-**Karte zu P2** (Zweifel an kern 5.3 Nr. 1). Dass der Index eines `for-each` bei 0 beginnt, ist nicht zweifelhaft; die Karte fragt nur nach dem Delegate.
+**Karte zu P2** (Zweifel an kern 5.3 Nr. 1). Dass der Index eines `for-each` bei 0 beginnt, ist nicht zweifelhaft; die Karte fragt nur nach dem Schritt-Delegate.
 
-- **A** (Empfehlung) Die Delegates von `iterate`, `iterate-until` und `iterate-all` bekommen den Wert und die Zahl der Schritte davor.
-- **B** Nur `iterate` und `iterate-all` geben einen Index, wie kern 5.3 Nr. 1 „(mit Index)“ bei `iterate` schreibt und E10 `iterate-all` „wie `iterate`“ nennt; der Delegate von `iterate-until` bekommt nur den Wert.
+- **A** (Empfehlung) Der Schritt-Delegate von `iterate`, `iterate-until` und `iterate-all` bekommt den Wert und die Zahl der Schritte davor; die Bedingung von `iterate-until` bekommt nur den Wert.
+- **B** Nur `iterate` und `iterate-all` geben einen Index, wie kern 5.3 Nr. 1 „(mit Index)“ bei `iterate` schreibt und E10 `iterate-all` „wie `iterate`“ nennt; der Schritt-Delegate von `iterate-until` bekommt nur den Wert, wie seine Bedingung.
 
 | Programm | A | B |
 | --- | --- | --- |
@@ -413,16 +415,16 @@ Mit `(defrecord Teilchen (id Int) (pos Vec2))`; `ps` und `qs` sind Pools mit `:d
 
 **Empfehlung.** Ein Pool und Events stehen in einem `for-each` allein. Listen und `Seq` dürfen nebeneinander stehen, auch gemischt. Sonst ist es ein Fehler, `E-SAMMLUNG-05`, mit dem Vorschlag `:index` oder `(prev p.feld start)`.
 
-**Warum.** Was das dritte Element einer Liste mit dem dritten Event eines Ports oder dem dritten belegten Platz eines Pools zu tun hat, sagt kein Satz. W4 Regel 5 nennt `:wrap` nur für „Listen und `Seq` auf der CPU; über Pools bleibt E11“, und E11 verbietet zwei Pools. Im Korpus mischt kein `for-each`: 61 haben eine Sammlung, `33-schritte` hat zwei Listen und F59 zwei Pools. Die Empfehlung verengt kern 5.2 Nr. 2 („Mehrere Sammlungen laufen bis zur kürzesten Länge.“); darum bekommt P4 eine Karte.
+**Warum.** Was das dritte Element einer Liste mit dem dritten Event eines Ports oder dem dritten belegten Platz eines Pools zu tun hat, sagt kein Satz. W4 Regel 5 nennt `:wrap` nur für „Listen und `Seq` auf der CPU; über Pools bleibt E11“, und E11 verbietet zwei Pools. Im Korpus mischt kein `for-each`: 61 haben eine Sammlung, `33-schritte` hat zwei Listen und F59 zwei Pools. kern 5.2 Nr. 2 sagt „Mehrere Sammlungen laufen bis zur kürzesten Länge.“ Der Wortlaut der Befunde, der nach der Vorrede von kern bei einer Abweichung gilt, ist enger: „mehrere Listen mit kürzester Länge“ (E2) und zu `:wrap` „Ohne `:wrap` bleibt es bei der kürzesten Länge. Gilt für Listen und `Seq` auf der CPU; über Pools bleibt E11.“ (W4 Regel 5). Nach ihm folgt die Empfehlung entschiedenem Text, und B weitet ihn. Ob „Listen“ dort Events ausschließt, sagt kein Satz; darum bekommt P4 eine Karte, als Zweifel.
 
 **Beispiel.** `(for-each [e pen i (range 3)] …)` mit `pen` vom Typ `(Events PenEvent)` ist ein Fehler; gemeint ist meist `(for-each [e pen :index i] …)`. `(for-each [x xs i (range 3)] …)` ist gültig und läuft bis zur kürzeren Länge.
 
 **Gegenposition.** Mit F1 A ließe sich mischen, die erste Sammlung bestimmt die Art; Events daneben würden nach ihrer Zählung gepaart. Ob das jemand braucht, zeigt der Korpus nicht.
 
-**Karte zu P4** (Konflikt: verengt kern 5.2 Nr. 2).
+**Karte zu P4** (Zweifel: kern 5.2 Nr. 2 sagt „Sammlungen“, E2 „Listen“).
 
 - **A** (Empfehlung) Ein Pool und Events stehen in einem `for-each` allein; Listen und `Seq` dürfen nebeneinander stehen. Sonst `E-SAMMLUNG-05`, mit dem Vorschlag `:index` oder `(prev p.feld start)`.
-- **B** Jede Mischung geht, wie kern 5.2 Nr. 2 es für mehrere Sammlungen sagt: Gepaart wird nach der Reihenfolge, Events nach Position, ein Pool nach belegten Plätzen, bis zur kürzesten Länge; die Art des Ergebnisses bestimmt die erste Sammlung (F1). Zwei Pools bleiben ein Fehler (E11).
+- **B** Jede Mischung geht, wie kern 5.2 Nr. 2 es für mehrere Sammlungen sagt; das weitet E2, das „mehrere Listen“ sagt: Gepaart wird nach der Reihenfolge, Events nach Position, ein Pool nach belegten Plätzen, bis zur kürzesten Länge; die Art des Ergebnisses bestimmt die erste Sammlung (F1). Zwei Pools bleiben ein Fehler (E11).
 
 `pen` hat den Typ `(Events PenEvent)` und in diesem Tick fünf Events:
 
@@ -463,6 +465,19 @@ Mit `(defenum Farbe (Rot) (Blau))`, `(defenum Ziel (Wand (nr Int)) (Boden))` und
 **Warum.** Der Schlüssel bestimmt, welcher Zustand zu welchem Element gehört. Zustand im Schlüssel bräuchte selbst einen Schlüssel, und kein Satz sagt, wem er gehört. Die Codes sind die der Delegates von `filter`, `fold` und `iterate`, die nach ADR-0042 P1 die Codes des `fn` bekommen; auch `:key` wird je Element gerechnet. Ein `:key`, das etwas aus der Umgebung liest, hat kern 10.3 für NM vorgemerkt, mit dem Vorschlag eines Hinweises von `check`; das bleibt dort.
 
 **Beispiel.** Neben `(defop zaehle [] -> Int (let [n (+ (prev n 0) 1)] n))` ist `(for-each [s strokes :key (zaehle)] …)` ein Fehler `E-REIN-01`. `(for-each [s strokes :key (+ s.id versatz)] …)` mit `versatz` aus dem umgebenden `let` ist gültig.
+
+**Karte zu P6** (Zweifel: verengt kern 5.2 Nr. 2). kern 5.2 Nr. 2 nennt „`:key ausdruck`“ ohne Einschränkung, und kern 9.1 führt `:key` nicht unter den Stellen, an denen Reinheit verlangt ist. Ob die Empfehlung den Satz verengt oder nur füllt, was er offenlässt, ist zweifelhaft; darum bekommt P6 eine Karte.
+
+- **A** (Empfehlung) Der Ausdruck hinter `:key` ist rein: Zustand dort ist `E-REIN-01`, eine Wirkung `E-REIN-02`; lesen darf er.
+- **B** Hinter `:key` darf jeder Ausdruck stehen. Er wird je Element gerechnet wie der Körper; sein Zustand hängt am Index, weil er seinen eigenen Schlüssel erst liefert, und seine Wirkungen folgen der Reihenfolge der Elemente.
+
+Neben `(defop zaehle [] -> Int (let [n (+ (prev n 0) 1)] n))`, mit drei Strichen in `strokes`:
+
+| Programm | A | B |
+| --- | --- | --- |
+| `(for-each [s strokes :key (zaehle)] s)` | `E-REIN-01` | gültig; in Tick 1 haben alle drei den Schlüssel 1, in Tick 2 alle den Schlüssel 2: doppelte Schlüssel in jedem Tick, und die Runtime warnt |
+| `(for-each [s strokes :key (do (send s.id -> log) s.id)] s)` | `E-REIN-02` | gültig; `log` bekommt in jedem Tick die drei Ids in der Reihenfolge der Striche |
+| `(for-each [s strokes :key (+ s.id versatz)] s)` mit `versatz` aus dem umgebenden `let` | gültig | gültig |
 
 ### P7 Der Baum bei `sum` und `mean`
 
@@ -519,6 +534,17 @@ Mit `(defenum Farbe (Rot) (Blau))`, `(defenum Ziel (Wand (nr Int)) (Boden))` und
 
 **Gegenposition.** Erst die Sammlung, wie bei `filter`: Dann liest sich `(|> xs (filter f) (fold 0 g))` in einem Zug. Die 32 Aufrufe änderten sich.
 
+**Karte zu P10** (Zweifel). Kein Satz nennt die Reihenfolge der Argumente. Der einzige entschiedene Text, der `fold` schreibt, setzt die Sammlung vorn: `nf-abschluss.md`, Zeile 429, „Ohne Regel bliebe `(fold xs 0.0 f)` stehen“, und Zeile 477, „`(let [f (fn [a x] (+ a (* x (control gain))))] (fold xs 0.0 f))`“. Beide Stellen sprechen über eine andere Regel (Z3 dort); ob sie die Reihenfolge festlegen, ist zweifelhaft, darum bekommt P10 eine Karte.
+
+- **A** (Empfehlung) `(fold start xs f)`, wie alle 32 Aufrufe in Korpus und Probe.
+- **B** `(fold xs start f)`, wie `nf-abschluss.md` schreibt; dann nehmen `filter` und `fold` die Sammlung zuerst. Die 32 Aufrufe bleiben im Korpus (ADR-0017) und werden zu Fehlern, die die Entscheidung als erwartet führt (ADR-0037).
+
+| Programm | A | B |
+| --- | --- | --- |
+| `(fold 10 (list 1 2) (fn [a x] (- a x)))` | 7 | Fehler: `10` steht, wo die Sammlung stehen muss (`E-TYP-07`) |
+| `(fold (list 1 2) 10 (fn [a x] (- a x)))` | Fehler: `10` steht, wo die Sammlung stehen muss (`E-TYP-07`) | 7 |
+| `16-abend`: `(|> (prev betrieb (Aus)) (fold op on-cmd) …)` | Der Zustand fließt als Startwert in den `fold`. | Typfehler: Der Zustand steht, wo die Sammlung stehen muss. |
+
 ### P11 Ein Name über mehrere Arten
 
 **Empfehlung.** Die eingebauten Operatoren über Sammlungen gehören zur Bibliothek, wie ADR-0036 P1 es für die Rechnungen mit Vektoren sagt (`(* v 2.0)`, W4), und nehmen die Arten, die kern 5 und E11 ihnen nennen. Bis NJ sagt, wie ein Interface sie trägt, kennt das Modell sie als Tabelle (Lesart). `for-each` ist eine Kernform und gehört nicht dazu; was es über jede Art liefert, sagen F1 und kern 5.2.
@@ -538,7 +564,7 @@ Mit `(defenum Farbe (Rot) (Blau))`, `(defenum Ziel (Wand (nr Int)) (Boden))` und
 **Karte zu P11** (Konflikt: kern 5 und E11 gegen K1 Regel 4).
 
 - **A** (Empfehlung) Die Operatoren nehmen die Arten, die kern 5 und E11 ihnen nennen, wie die Tabelle oben sagt. Sie gehören zur Bibliothek, wie die Rechnungen mit Vektoren (ADR-0036 P1), und das Modell kennt sie als Tabelle, bis NJ sagt, wie ein Interface sie trägt (NR-41). Die Entscheidung nennt das eine Ausnahme von K1 Regel 4 für die Bibliothek.
-- **B** K1 Regel 4 gilt: Jeder dieser Operatoren nimmt nur Listen und, unter F3 A, `Seq`. Über einen Pool und über Events geht nur `for-each`.
+- **B** K1 Regel 4 gilt: Jeder dieser Operatoren nimmt nur Listen und, unter F3 A, `Seq`. Über einen Pool und über Events geht nur `for-each`. Das ändert auch E11, das `filter` und `fold` über einen Pool nennt („`filter` leert Plätze“, „`fold` über einen Pool nur auf der CPU“).
 - **C** Das Modell rechnet sie über Listen und `Seq` und hält über einem Pool und über Events am Kasten `interfaces`, bis NJ entscheidet.
 
 | Programm | A | B | C |
@@ -581,7 +607,7 @@ Mit `(defenum Farbe (Rot) (Blau))`, `(defenum Ziel (Wand (nr Int)) (Boden))` und
 
 ## Folgerungen zum Bestätigen
 
-Diese Sätze folgen aus entschiedenem Text oder sind die einzige Lesart, die ich finde; wo es eine Lesart ist, steht es dabei. Sie werden Regeln mit Beispielen; die Beispiele stehen unter der Tabelle. Eine eigene Karte bekommt nur Z5, weil zweifelhaft ist, ob es E3 erweitert; die übrigen entscheidest du mit dem Merge.
+Diese Sätze folgen aus entschiedenem Text oder sind die einzige Lesart, die ich finde; wo es eine Lesart ist, steht es dabei. Sie werden Regeln mit Beispielen; die Beispiele stehen unter der Tabelle. Eigene Karten bekommen Z2 und Z5, weil zweifelhaft ist, ob Z2 kern 4.5 Nr. 3 verengt und ob Z5 E3 erweitert; die übrigen entscheidest du mit dem Merge.
 
 | Nr | Satz | Grund |
 | --- | --- | --- |
@@ -597,9 +623,24 @@ Diese Sätze folgen aus entschiedenem Text oder sind die einzige Lesart, die ich
 | Z10 | Eine `Seq` wird erst gespeichert, wo sie in einem `prev`, einem `send` oder einem Feld landet. `for-each` und `filter` über sie liefern wieder eine, `fold` und Aggregate verbrauchen sie. `(bounded xs n)` schneidet nach n Elementen ab, und die Runtime warnt. So baut `(mean (for-each [o nb] o.pos) :else b.pos)` keine Liste. | kern 5.1, 5.2 Nr. 5, E11, NE 5.2b Folge 1, Befund N26.3 |
 | Z11 | Die Delegates von `filter`, `fold`, `iterate`, `iterate-until` und `iterate-all` bekommen die Codes des `fn`, `E-REIN-01` und `E-REIN-02`. `iterate-until` prüft zuerst: Erfüllt schon der Startwert die Bedingung, ist er das Ergebnis. Ohne `:max` ist es `E-SCHLEIFE-01` (F10). `iterate-all` liefert eine Liste der n+1 Stufen samt Startwert. Was an `iterate` ohne `:max` gilt, sagt P1 (4). | kern 5.3 Nr. 1, 9.1, E2, E10, ADR-0042 P1 |
 | Z12 | `fold` und `iterate-until` sind die Grundoperatoren. Im Modell sind `filter` und `iterate` über `fold` geschrieben, `iterate` als `fold` über `(range n)`. | kern 5.3 Nr. 2, E2 („im Referenz-Interpreter als `fold` definiert“) |
-| Z13 | Über eine leere Sammlung ergeben `sum` und `count` 0, `any` falsch und `all` wahr; diese vier haben kein `:else`. `mean`, `min-of` und `max-of` brauchen `:else` (`E-SAMMLUNG-01`, F62); sein Wert gilt, wenn die Sammlung leer ist. `:else` ist ein Argument und wird in jedem Tick gerechnet: Fehlt sein Wert, fehlt der des Aggregats, auch über eine Sammlung, die nicht leer ist; einen Fehler fängt es nicht. Ein Aggregat mit Delegate ist `E-SAMMLUNG-07`. `26-schwarm` schreibt noch `(mean nb (fn [o] o.pos) :empty b.pos)`, in Zeile 36 und 37, mit Delegate und dem alten Namen; die Entscheidung führt dort `E-SAMMLUNG-07` und `E-SAMMLUNG-01` als erwartet (ADR-0037). Der Code für die unbekannte Angabe `:empty` kommt mit den Signaturen. | kern 5.3 Nr. 3, E2, E9 Regel 16, E11 (mit N11), kern 1.1, NE 5.2b Regel 2 und 7, kern 10.4; die Werte über leere Sammlungen sind Lesart |
+| Z13 | Über eine leere Sammlung ergeben `sum` und `count` 0, `any` falsch und `all` wahr; diese vier haben kein `:else`. `mean`, `min-of` und `max-of` brauchen `:else` (`E-SAMMLUNG-01`, F62); sein Wert gilt, wenn die Sammlung leer ist. `:else` ist ein Argument und wird in jedem Tick gerechnet: Fehlt sein Wert, fehlt der des Aggregats, auch über eine Sammlung, die nicht leer ist; einen Fehler fängt es nicht. Ein Aggregat mit Delegate ist `E-SAMMLUNG-07`. `26-schwarm` schreibt noch `(mean nb (fn [o] o.pos) :empty b.pos)`, in Zeile 36 und 37, mit Delegate und dem alten Namen; die Entscheidung führt dort `E-SAMMLUNG-07` und `E-SAMMLUNG-01` als erwartet (ADR-0037). Der Code für die unbekannte Angabe `:empty` kommt mit den Signaturen. | kern 5.3 Nr. 3, E2, E9 Regel 16, E11 (mit N11), kern 1.1, NE 5.2b Regel 2 und 7, kern 10.4; die Werte über leere Sammlungen und dass die vier kein `:else` haben, sind Lesart: N11 (`nd-abschluss.md`) nennt `:else` an einem „Aggregat über eine leere Sammlung“, ohne zu sagen, an welchen |
 | Z14 | „`for-each` braucht seine Sammlung. Fehlt sie, läuft kein Element, und alle Elemente bleiben bestehen: Das ist Pause, nicht das Ende der Instanz (E14 meint mit dem fehlenden Schlüssel eine vorhandene Sammlung ohne ihn). Fehlt das Ergebnis des Körpers für ein Element, fehlt das Ergebnis des `for-each`; die Zellen der anderen Elemente laufen weiter. Fehlt ein Durchlauf eines `fold`, fehlt der `fold`.“ Und: „Für `(entered?)` zählt ein Tick nicht, in dem ein Zweig oder ein Element nur deshalb nicht lief, weil ein Wert fehlte: Läuft danach dasselbe weiter, gibt es keinen Eintritt (Ergänzung zu E7).“ | NE 5.2b Regel 4 und 5, wörtlich; Regel 5 steht für Zweige schon als Kasten `missing-value-entry` in `46-entered` |
-| Z15 | Wortgleich werden Regeln, je mit Beispielen: kern 4.5 Nr. 1 bis 5, 5.2 Nr. 1 bis 5, 5.3 Nr. 1 bis 4 und NE 5.2b Regel 4. Wo kern anders lautet als `befunde.md`, wird der Wortlaut dort die Regel: bei 4.5 Nr. 1 mit „(überall)“ aus E3, bei 4.5 Nr. 4 „`prev` im `for-each` über `(Events T)` ist ein Fehler“ aus E3 (was darüber hinaus gilt, sagt Z5), bei 5.3 Nr. 4 mit „(Liste, `Seq` oder Pool)“ und „(Zahl verspätet im Fehlerstatus)“ aus E11, gelesen nach F4 und NE 5.2b Folge 1. Für einen Körper vom Typ `Unit` gilt statt 5.2 Nr. 1, 4 und 5 schon EFFECT-05 (ADR-0041); EFFECT-16 bleibt, wie es ist. Die Regeln kommen mit dem Pull Request dieses Pakets und sind mit deinem Merge `decided` (ADR-0043 Satz 8); was das Modell noch nicht zeigen kann (GPU-Pools, Raster, `neighbours`), steht an einem Kasten. | kern, Vorrede: „Der Wortlaut der Entscheidungen bleibt in `korpus/befunde.md`; bei Abweichung gilt er.“ AGENTS.md Regeln 8 bis 10; wie Z11 bei Werte und Typen und Z16 bei Reinheit |
+| Z15 | Wortgleich werden Regeln, je mit Beispielen: kern 4.5 Nr. 1 bis 5, 5.2 Nr. 1 bis 5, 5.3 Nr. 1 bis 4 und NE 5.2b Regel 4 und 5. Wo kern anders lautet als `befunde.md`, wird der Wortlaut dort die Regel: bei 4.5 Nr. 1 mit „(überall)“ aus E3, bei 4.5 Nr. 4 „`prev` im `for-each` über `(Events T)` ist ein Fehler“ aus E3 (was darüber hinaus gilt, sagt Z5), bei 5.2 Nr. 2 mit „mehrere Listen mit kürzester Länge“ aus E2 (dazu P4), bei 5.3 Nr. 2 mit „im Referenz-Interpreter als `fold` definiert“ aus E2 (Z12), bei 5.3 Nr. 4 mit „(Liste, `Seq` oder Pool)“ und „(Zahl verspätet im Fehlerstatus)“ aus E11, gelesen nach F4 und NE 5.2b Folge 1. Für einen Körper vom Typ `Unit` gilt statt 5.2 Nr. 1, 4 und 5 schon EFFECT-05 (ADR-0041); EFFECT-16 bleibt, wie es ist. Die Regeln kommen mit dem Pull Request dieses Pakets und sind mit deinem Merge `decided` (ADR-0043 Satz 8); was das Modell noch nicht zeigen kann (GPU-Pools, Raster, `neighbours`), steht an einem Kasten. | kern, Vorrede: „Der Wortlaut der Entscheidungen bleibt in `korpus/befunde.md`; bei Abweichung gilt er.“ AGENTS.md Regeln 8 bis 10; wie Z11 bei Werte und Typen und Z16 bei Reinheit |
+
+### Z2 Die Warnung ohne `:key` (eigene Karte)
+
+kern 4.5 Nr. 3: „Ohne `:key` gilt der Index, mit Warnung bei wechselnder Länge (E3, F15, W02).“ E3: „Ohne `:key` gilt der Index, mit Warnung bei wechselnder Länge.“ Z2 liest „wechselnde Länge“ als „Länge beim Übersetzen nicht fest“, so wie der Fall W02 die Warnung von `check` erwartet. Ob das den Satz verengt oder nur liest, ist zweifelhaft; darum bekommt Z2 eine Karte.
+
+- **A** (Empfehlung) `check` warnt mit `W-ZUSTAND-02`, wenn der Körper Zustand hat und die Länge der Sammlung beim Übersetzen nicht feststeht; über einen Pool nicht, weil dort der Platz gilt.
+- **B** Die Runtime warnt in jedem Tick, in dem sich die Länge gegen den vorigen Lauf geändert hat; `check` warnt nicht. W02 bekäme seine Warnung nicht mehr.
+- **C** Beides: `check` wie A, und die Runtime wie B.
+
+| Programm | A | B | C |
+| --- | --- | --- | --- |
+| `(for-each [x xs] (prev x 0))`, `xs` aus einem Port, in jedem Tick drei Elemente | `W-ZUSTAND-02` von `check` | keine Warnung | `W-ZUSTAND-02` von `check` |
+| dasselbe, in Tick 5 vier Elemente | `W-ZUSTAND-02` von `check`; zur Laufzeit nichts | eine Warnung zur Laufzeit in Tick 5 | beides |
+| `(for-each [i (range 8)] (prev i 0))` (G08) | keine Warnung | keine Warnung | keine Warnung |
+| W02: `(for-each [b (port kinect bodies)] (smooth b.pos 0.2))` | `W-ZUSTAND-02`, wie W02 erwartet | `check` meldet nichts; W02 bekommt seinen Code nicht | `W-ZUSTAND-02` |
 
 ### Z5 Zustand über Events (eigene Karte)
 
@@ -627,11 +668,11 @@ Von Hand aus den Sätzen gerechnet, wie die übrigen Werte.
 | Z4 | `(for-each [s strokes :key s.id] (* s.w 2.0))` | `W-HINWEIS-01` (W05); mit einem `prev` im Körper nicht |
 | Z6 | `(let [a (+ (prev a 0) 1)] (for-each [x (list 1 2)] a))` in Tick 2 | `[2 2]`: Der Name außerhalb ist für alle Elemente derselbe |
 | Z6 | `(for-each [s strokes :key s.id] (prev s.x 0.0))` | je Strich sein `x` aus dem vorigen Lauf; für einen neuen Strich 0.0, und `(entered?)` ist für ihn wahr |
-| Z7 | `(for-each [i (range 5) c (list 1 2) :wrap true] c)` | `[1 2 1 2 1]`; ohne `:wrap` `[1 2]` |
+| Z7 | `(for-each [i (range 5) c (list 1 2) :wrap true] c)` | `[1 2 1 2 1]`; ohne `:wrap` `[1 2]`, und `check` gibt `W-HINWEIS-05` |
 | Z7 | `(for-each [x (list 1 2 3) y (list 1 2)] (+ x y))` | `[2 4]`, und `check` gibt `W-HINWEIS-05` |
 | Z7 | `(for-each [x xs :wrap true] x)` | `W-HINWEIS-06` |
 | Z8 | `(sin (list 0.0 1.0))` | `E-TYP-06`, mit dem Vorschlag `(for-each [x (list 0.0 1.0)] (sin x))` |
-| Z9 | Pool mit vier Plätzen, belegt 0 (`age` 1.0) und 2 (`age` 2.5): `(count ps)`; `(for-each [p ps :index i] i)`; `(filter ps (fn [p] (> p.age 2.0)))` | 2; ein Pool mit 0 an Platz 0 und 2 an Platz 2; Platz 0 wird leer, Platz 2 bleibt, nichts rückt nach |
+| Z9 | Pool mit vier Plätzen, belegt 0 (`age` 1.0) und 2 (`age` 2.5): `(count ps)`; `(for-each [p ps :index i] i)`; `(filter ps (fn [p] (> p.age 2.0)))` | 2; ein Pool mit 0 an Platz 0 und 2 an Platz 2 (unter P8 A; unter P8 B `E-SAMMLUNG-02`); Platz 0 wird leer, Platz 2 bleibt, nichts rückt nach |
 | Z9 | `(pool Teilchen :capacity 3 :init (fn [i] (Teilchen :id i :pos (vec2 0.0 0.0))))` | drei belegte Plätze mit den Ids 0, 1 und 2; ohne `:init` ein leerer Pool |
 | Z10 | `(bounded (list 1 2 3) 2)`; `(bounded (list 1 2 3) 5)` | `[1 2]`, und die Runtime warnt; `[1 2 3]` ohne Warnung |
 | Z10 | `(prev xs (range 4))` | Die Zelle hält die Liste `[0 1 2 3]`. |
@@ -645,7 +686,7 @@ Von Hand aus den Sätzen gerechnet, wie die übrigen Werte.
 | Z13 | `(mean nb (fn [o] o.pos) :else b.pos)` | `E-SAMMLUNG-07` |
 | Z14 | der Zähler aus Z1; `strokes` hat in Tick 4 keinen Wert | für Strich 7: 3 in Tick 3, kein Wert in Tick 4, 4 in Tick 5; in Tick 5 ist `(entered?)` nicht wahr |
 | Z14 | Der Körper scheitert in einem Tick für ein Element. | Der `for-each` hat in diesem Tick keinen Wert; die Zähler der anderen Elemente laufen weiter. |
-| Z15 | die Sätze aus kern und NE, wortgleich | Ihre Beispiele sind die der Zeilen, die sie auslegen: 4.5 Nr. 1 und 2 bei Z1 und Z6, Nr. 3 bei Z2, Z3 und F2, Nr. 4 bei Z5; 5.2 Nr. 1 bei N1, Nr. 2 bei Z7, Nr. 3 bei Z8, Nr. 4 bei Z9, Nr. 5 bei Z10 und P13; 5.3 Nr. 1 bei Z11 und N7 bis N13, Nr. 2 bei Z12, Nr. 3 bei Z13, N19 und N20, Nr. 4 bei Z9, N5 und N25; NE 5.2b Regel 4 bei Z14. Zu 4.5 Nr. 5: `(for-each [x xs] (if (> x 0.0) (smooth x 0.1) (smooth x 0.1)))` gibt `W-ZUSTAND-01`. |
+| Z15 | die Sätze aus kern und NE, wortgleich | Ihre Beispiele sind die der Zeilen, die sie auslegen: 4.5 Nr. 1 und 2 bei Z1 und Z6, Nr. 3 bei Z2, Z3 und F2, Nr. 4 bei Z5; 5.2 Nr. 1 bei N1, Nr. 2 bei Z7, Nr. 3 bei Z8, Nr. 4 bei Z9, Nr. 5 bei Z10 und P13; 5.3 Nr. 1 bei Z11 und N7 bis N13, Nr. 2 bei Z12, Nr. 3 bei Z13, N19 und N20, Nr. 4 bei Z9, N5 und N25; NE 5.2b Regel 4 und 5 bei Z14. Zu 4.5 Nr. 5: `(for-each [x xs] (if (> x 0.0) (smooth x 0.1) (smooth x 0.1)))` gibt `W-ZUSTAND-01`. |
 
 Neu sind diese Codes; die Zahlen schlage ich vor, damit Beispiele sie nennen können. `W-HINWEIS-04` ist schon vergeben (Probe W08), darum beginnen die neuen Hinweise bei `-05`.
 
@@ -655,7 +696,7 @@ Neu sind diese Codes; die Zahlen schlage ich vor, damit Beispiele sie nennen kö
 | `E-SAMMLUNG-04` | `for-each` über zwei Pools der CPU | P3 |
 | `E-SAMMLUNG-05` | ein Pool oder Events neben einer zweiten Sammlung | P4 |
 | `E-SAMMLUNG-06` | `:key` über einer `Seq` | P13 |
-| `E-SAMMLUNG-07` | ein Aggregat mit Delegate | Z13 |
+| `E-SAMMLUNG-07` | ein Aggregat mit Delegate; die Probe meldet das noch unter `E-SAMMLUNG-01`, das für F62 (`mean` ohne `:else`) bleibt | Z13 |
 | `E-TYP-06` | Sammlung statt Element | Z8 |
 | `E-TYP-07` | Element statt Sammlung | F4 |
 | `W-HINWEIS-05` | zwei bekannte, verschiedene Längen ohne `:wrap` | Z7 |
@@ -692,6 +733,7 @@ Neu sind diese Codes; die Zahlen schlage ich vor, damit Beispiele sie nennen kö
 - `spec.py run` auf `main` 610e1d2: `(for-each [x (list 1 2 3)] (* x 2))` ergibt „not determined library: Form for-each“; `(sum (list 1.0 2.0))`, `(iterate 1 3 (fn [s i] (* s 2)))`, `(append (list 1 2) (list 3 4))`, `(range 3)` und `(fold 0 [1 2 3] (fn [a x] (+ a x)))` ergeben „not determined library: Operator …“; `[1 2 3]` ergibt „not determined values: Klammer [“. Die drei Rechnungen aus P7 rechnet es: 0.0, 2.0 und 1.0.
 - `spec.py check` auf 610e1d2: „Result: ok“, 832 Beispiele ok, Wortlaut 154 von 154, Siegel 40 von 40; Korpus: 72 Programme nicht bestimmt, von 88 Fehlerfällen 8 mit ihrem Code und 80 nicht bestimmt, F12 mit dem, was ADR-0039 erwartet. `spec.py sources`: 22 von 110 nummerierten Sätzen haben eine Regel, aus 4.5, 5.2 und 5.3 keiner. Die erste Fassung dieses Dokuments war an 67f9c04 geprüft; seitdem kamen die Records von ADR-0036, ADR-0037 und ADR-0040 auf `main` und die Entscheidungen ADR-0043 bis ADR-0049. Geändert hat das hier die Verweise auf Regeln und Records.
 - Gegenprobe: Ein Agent mit frischem Blick hat die erste Fassung gelesen und 24 Einwände gebracht; diese Fassung hat sie eingearbeitet. Dadurch geändert: die Empfehlung zu P1 (1) und (4), F4 als zwei Lesarten, P3 mit E3, P8 mit `Id`, die Zählung in P9, die Tabelle in P11, die Ordnung in P12, Z5, Z11, Z13, Z14 im Wortlaut und Z15 mit den Unterschieden zwischen kern und `befunde.md`. Neu sind P13 und die Codes `E-TYP-07`, `E-SAMMLUNG-06` und `-07`; die Hinweise heißen jetzt `W-HINWEIS-05` und `-06`.
+- Review der Einteilung vor der ersten Karte (ADR-0047 Satz 3): Ein Agent mit frischem Kontext hat am 11.12.2026 gegen 12:15 UTC jeden Punkt dieses Dokuments an c66083c gegen den entschiedenen Text gehalten und 16 Einwände gebracht, 7 davon zwingend. Eingearbeitet: P6, P10 und Z2 bekommen eine Karte (zwanzig statt siebzehn); P4 nennt den Wortlaut von E2 und W4 Regel 5 und ist ein Zweifel; F2 nennt kern 4.5 Nr. 2; der Index geht an den Schritt-Delegate, nicht an die Bedingung von `iterate-until` (P2, N13); N16 nimmt zwei Pools aus; fehlende Hinweise in Z7 und N3; eine dritte Antwort zu P1 Teil 3; P11 B nennt E11; F4 B nennt `E-TYP-06`; Z9 nennt P8; Z13 als Lesart; Z15 mit E2 bei 5.2 Nr. 2 und 5.3 Nr. 2 und mit NE 5.2b Regel 5; `E-SAMMLUNG-07` sagt, was es von `E-SAMMLUNG-01` trennt.
 
 ## Was danach passiert
 
@@ -715,17 +757,17 @@ Jeder Satz wird eine Regel und sagt nur, was die Empfehlung sagt; so zitiert ihn
 | N10 | P1 | Auf der CPU ist `:max` an `iterate` freiwillig, auch wenn die Schrittzahl kein Literal ist. | eigene Karte (P1 Teil 4) | `(iterate 1 (count xs) (fn [s i] (* s 2)))` mit `xs` = `[7 7 7]` ergibt 8 |
 | N11 | P1 | `(range n)` liefert die ganzen Zahlen von 0 bis n − 1 in aufsteigender Folge. | aufsteigend | `(range 3)` ist `[0 1 2]`, `(range 0)` ist leer |
 | N12 | P2 | Der Index eines `for-each` beginnt bei 0. | auch die Platznummer eines Pools; zu P2, dessen Karte nur nach den Delegates fragt | `(for-each [x (list 5 6 7) :index i] i)` ergibt `[0 1 2]` |
-| N13 | P2 | Der Delegate von `iterate`, `iterate-until` und `iterate-all` bekommt den Wert und die Zahl der Schritte davor. | eigene Karte (P2) | `(iterate 1 3 (fn [s i] (+ s i)))` ergibt 4 |
+| N13 | P2 | Der Schritt-Delegate von `iterate`, `iterate-until` und `iterate-all` bekommt den Wert und die Zahl der Schritte davor; die Bedingung von `iterate-until` bekommt nur den Wert. | eigene Karte (P2) | `(iterate 1 3 (fn [s i] (+ s i)))` ergibt 4 |
 | N14 | P3 | `:key` an einem `for-each` über einen Pool mit `:domain :cpu` ist `E-SAMMLUNG-03`. | der Ausweg in kern 9.2 nennt nur noch Platz und Generation; eigene Karte (P3) | `(for-each [p ps :key p.id] p)` mit einem CPU-Pool `ps` ist `E-SAMMLUNG-03` |
 | N15 | P3 | Ein `for-each` über zwei Pools mit `:domain :cpu` ist `E-SAMMLUNG-04`. | eigene Karte (P3) | `(for-each [p ps q qs] p)` mit zwei CPU-Pools ist `E-SAMMLUNG-04` |
-| N16 | P4 | Steht in einem `for-each` neben einem Pool oder Events eine zweite Sammlung, ist es `E-SAMMLUNG-05`. | Listen und `Seq` dürfen nebeneinander stehen; Vorschlag `:index` oder `(prev p.feld start)`; eigene Karte (P4) | `(for-each [e pen i (range 3)] i)` mit Events `pen` ist `E-SAMMLUNG-05` |
+| N16 | P4 | Steht in einem `for-each` neben Events eine zweite Sammlung oder neben einem Pool eine Liste oder `Seq`, ist es `E-SAMMLUNG-05`. | Listen und `Seq` dürfen nebeneinander stehen; Vorschlag `:index` oder `(prev p.feld start)`; eigene Karte (P4) | `(for-each [e pen i (range 3)] i)` mit Events `pen` ist `E-SAMMLUNG-05` |
 | N17 | P5 | Ein Enum ist ein Schlüssel, wenn jeder Payload jedes seiner Fälle ein Schlüssel ist. | eigene Karte (P5) | `:key x.ziel` mit `(defenum Ziel (Wand (nr Int)) (Boden))` ist gültig, `:key x.ton` mit `(defenum Ton (Hz (f Float)))` ist `E-TYP-02` |
-| N18 | P6 | Zustand im Ausdruck hinter `:key` ist `E-REIN-01`, eine Wirkung dort `E-REIN-02`. | Lesen bleibt erlaubt | neben `(defop zaehle [] -> Int (let [n (+ (prev n 0) 1)] n))` ist `(for-each [s strokes :key (zaehle)] s)` `E-REIN-01`, `(for-each [s strokes :key (do (send s.id -> log) s.id)] s)` ist `E-REIN-02`, `:key (+ s.id versatz)` ist gültig |
+| N18 | P6 | Zustand im Ausdruck hinter `:key` ist `E-REIN-01`, eine Wirkung dort `E-REIN-02`. | Lesen bleibt erlaubt; eigene Karte (P6) | neben `(defop zaehle [] -> Int (let [n (+ (prev n 0) 1)] n))` ist `(for-each [s strokes :key (zaehle)] s)` `E-REIN-01`, `(for-each [s strokes :key (do (send s.id -> log) s.id)] s)` ist `E-REIN-02`, `:key (+ s.id versatz)` ist gültig |
 | N19 | P7 | `sum` und `mean` addieren Nachbarn paarweise, Stufe für Stufe, und ein übriges letztes Element geht unverändert eine Stufe höher. | `min-of` und `max-of` vergleichen im selben Baum | `(sum (list 100000000.0 1.0 -100000000.0 1.0))` ergibt 0.0; `(sum (list 1 2 3))` ergibt 6 |
 | N20 | P7 | `mean` teilt diese Summe durch die Zahl der Elemente. | über `Int` zur Null hin gerundet (NUM-13) | `(mean (list 1 2) :else 0)` ergibt 1, `(mean (list 1.0 2.0) :else 0.0)` ergibt 1.5 |
 | N21 | P8 | Ein Pool trägt Werte fester Größe: im GPU-Pool Texel-Typen und Records daraus, im CPU-Pool auch `Id`. | ein `for-each` mit einer Zahl im Körper ergibt einen Pool von Zahlen; eigene Karte (P8) | `(sum (for-each [p ps] p.age))` über einen Pool, belegt 0 mit `age` 1.0 und 2 mit 2.5, ergibt 3.5 |
 | N22 | P9 | In einem Ausdruck ist `[a b c]` die Liste `(list a b c)`. | Angaben von Deklarationen und Definitionen regelt der Satz nicht | `(count [1 2 3])` ergibt 3; `(prev xs [])` ist `E-TYP-01` |
-| N23 | P10 | `(fold start xs f)` ruft `f` mit dem Wert bisher und jedem Element von `xs` in dessen Reihenfolge, beginnend mit `start`. |  | `(fold 10 (list 1 2) (fn [a x] (- a x)))` ergibt 7, gerechnet als `(- (- 10 1) 2)` |
+| N23 | P10 | `(fold start xs f)` ruft `f` mit dem Wert bisher und jedem Element von `xs` in dessen Reihenfolge, beginnend mit `start`. | eigene Karte (P10) | `(fold 10 (list 1 2) (fn [a x] (- a x)))` ergibt 7, gerechnet als `(- (- 10 1) 2)` |
 | N24 | P11 | Die eingebauten Operatoren über Sammlungen gehören zur Bibliothek und nehmen die Arten, die kern 5 und E11 ihnen nennen. | die Tabelle unter P11; das Interface bleibt NJ (NR-41); eigene Karte (P11) | `(count ps)` mit einem CPU-Pool, belegt 0 und 2, ergibt 2 |
 | N25 | P12 | Ist ein Pool mit `:overflow :ring` voll, ersetzt ein neues Element das, dessen Platz am längsten belegt ist. | die Ordnung des Belegens: `:init` nach Platz, dann jedes `append` nach seinen Elementen | das Beispiel unter P12: Nach Tick 6 bleiben g, h und i |
 | N26 | P13 | Ein `:key` an einem `for-each` über eine `Seq` ist `E-SAMMLUNG-06`. | Vorschlag: über die Liste laufen, aus der die Folge kommt; eigene Karte (P13) | `(for-each [b (bounded bodies 8) :key b.id] b)` ist `E-SAMMLUNG-06` |
