@@ -389,7 +389,7 @@ Ebenso, wenn den ersten Teil ein Parameter eines `fn` bindet ([[ADR-0010]], Satz
 ```
 
 > [!missing] signatures
-> Das Modell prüft weder Typen noch die Zahl der Argumente. Wo ein Wert die falsche Art hat oder ein Argument fehlt, ist das Programm nicht bestimmt statt falsch. Ebenso, wo sich ein `Int` und ein `Float` begegnen oder eine Zelle, ein Name oder der Wert des Programms zwischen ihnen wechselt ([[NUM-05]], [[NUM-06]]), und bei einem Literal ohne Punkt außerhalb des Bereichs von `Int` ([[NUM-12]]). Einen Zweig eines `if`, der nicht läuft, rechnet das Modell probeweise mit und hält an, wo die Probe eine andere Art hat oder an den Signaturen scheitert ([[IF-01]]). Bekannte Mängel: Wechselt eine Zelle, ein Name oder der Wert des Programms zwischen einem `Bool` und einer Zahl, bemerkt das Modell es nicht: `(let [x 1 y (prev x true)] y)` ergibt true, 1, 1, 1. Bei einer Zelle oder einem Namen vergleicht es nur mit dem vorigen Tick und übersieht so auch einen `Float` und einen `Int`, zwischen denen ein `Bool` steht: `(let [x 1 y (prev x true) v (prev y 0.5)] 7)` ergibt 7. Hält die Probe eines Zweigs an etwas anderem an als an den Signaturen, etwa an einem freien Namen, gibt das Modell den Wert des Zweigs, der läuft ([[IF-02]], [[ADR-0046]]). Und weil der Tick von der Probe nichts behält außer den Arten der `fn`, gibt es auch einen Wert, wo sich der Fehler im Zweig erst am Ende des Ticks zeigte: `(if true 1 (let [a 1.5 b (prev a 0)] b))` ergibt 1 ([[NUM-06]]).
+> Das Modell prüft weder Typen noch die Zahl der Argumente. Wo ein Wert die falsche Art hat oder ein Argument fehlt, ist das Programm nicht bestimmt statt falsch. Ebenso, wo sich ein `Int` und ein `Float` begegnen ([[NUM-05]], [[NUM-06]]), wo eine Zelle, ein Name oder der Wert des Programms zwischen `Bool`, `Int` und `Float` wechselt ([[NUM-05]]), und bei einem Literal ohne Punkt außerhalb des Bereichs von `Int` ([[NUM-12]]). Einen Zweig eines `if`, der nicht läuft, rechnet das Modell probeweise mit und hält an, wo die Probe eine andere Art hat oder an den Signaturen scheitert ([[IF-01]]). Bekannte Mängel: Hält die Probe eines Zweigs an etwas anderem an als an den Signaturen, etwa an einem freien Namen, gibt das Modell den Wert des Zweigs, der läuft ([[IF-02]], [[ADR-0046]]). Und weil der Tick von der Probe nichts behält außer den Arten der `fn`, gibt es auch einen Wert, wo sich der Fehler im Zweig erst am Ende des Ticks zeigte: `(if true 1 (let [a 1.5 b (prev a 0)] b))` ergibt 1 ([[NUM-06]]).
 
 ```fuga clean open=signatures
 (+ 1)
@@ -407,6 +407,28 @@ Wahrheitswerte sind keine Zahlen; was `+` und `<` mit ihnen tun, sagen die Signa
 
 ```fuga clean open=signatures
 (< true 1)
+```
+
+Ebenso hält das Modell an, wo eine Zelle, ein Name oder der Wert des Programms einmal ein `Bool` und einmal eine Zahl ist ([[NUM-05]]). Die Zelle von `(prev x true)` ist nach [[PREV-07]] ein `Bool`, und `x` ist an eine Zahl gebunden. Das ist unter beiden Antworten, die [[NR-45]] nennt, ein Fehler: Nach A müsste `x` ein `Bool` sein, nach B kommt eine Zahl in eine Zelle vom Typ `Bool`. Den Fehler findet der Prüfer erst, wenn er Typen kennt; bis dahin sind die Programme nicht bestimmt, statt true, 1, 1, 1 und true, 0.5, 0.5, 0.5 zu ergeben:
+
+```fuga clean open=signatures
+(let [x 1
+      y (prev x true)]
+  y)
+```
+
+```fuga clean open=signatures
+(let [x 0.5
+      y (prev x true)]
+  y)
+```
+
+Das gilt auch, wo der Wert des Programms die Art nicht wechselt, sondern nur eine Zelle:
+
+```fuga clean open=signatures ticks=1
+(let [x 1
+      y (prev x true)]
+  7)
 ```
 
 Die falsche Art hat auch der Wert eines Namens am Kopf eines Aufrufs, der keine Funktion ist:
