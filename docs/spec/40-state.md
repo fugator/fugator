@@ -32,6 +32,12 @@ needs:
 
 ## Die Zelle
 
+Was ein `prev` gibt, ist gespeichert. Was sich an einem Wert dabei ändert, sagen spätere Kapitel ([[COLL-08]]):
+
+```python
+STORING = []      # functions(value) -> the value as a prev gives it back, stored (chapter 64)
+```
+
 ![[PREV-02]]
 
 ![[PREV-03]]

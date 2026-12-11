@@ -36,14 +36,14 @@ Eine leere Liste trägt ihren Typ: `(list Int)` ist eine leere Liste aus `Int`, 
 (count (list Int))
 ```
 
-Ohne Typ legt nichts fest, welchen Typ die Elemente einer leeren Liste haben. Im Startwert eines `prev` verlangt [[PREV-08]] den Typ, und das Dokument gab `E-TYP-01`. Das Modell kennt die Codes der Typen nicht und hält an:
+Ohne Typ bekommt eine leere Liste ihren Typ aus dem Gebrauch, wie jeder Ausdruck (P9 im Dokument des Pakets, nach [[ADR-0036]] F1). Im Startwert eines `prev` reicht das nicht: Dort verlangt [[PREV-08]] den Typ, und das Dokument gab `E-TYP-01`. Das Modell kennt die Codes der Typen nicht und hält an:
 
 ```fuga clean open=signatures
 (let [xs (prev xs [])]
   xs)
 ```
 
-Anderswo ist offen, was gilt ([[NR-39]]):
+Legt auch der Gebrauch den Typ nicht fest, ist offen, was gilt ([[NR-39]]):
 
 ```fuga clean open=NR-39
 (count [])
@@ -57,7 +57,7 @@ Was eine Liste aus `Int` und `Float` ist, sagen die Typen, und das Modell hält 
 
 ## Modell
 
-`[a b c]` und `(list a b c)` rechnen dasselbe. Wo eine leere Liste keinen Typ trägt, hält das Modell an: am Startwert eines `prev` mit dem Kasten `signatures`, anderswo an [[NR-39]].
+`[a b c]` und `(list a b c)` rechnen dasselbe. Wo eine leere Liste keinen Typ trägt, hält das Modell an: am Startwert eines `prev` mit dem Kasten `signatures`, anderswo an [[NR-39]]. Ob der Gebrauch den Typ festlegt, sieht das Modell nicht, weil es die Typen nicht kennt. Es nennt darum [[NR-39]] auch dort, wo der Gebrauch den Typ festlegt und das Urteil nur an den Typen hängt (Kasten `signatures`), etwa in `(append [] [1])`.
 
 ```python
 def make_list(args, env, run, node):
@@ -81,7 +81,7 @@ BRACKETS['['] = (scan_vector, eval_vector)
 
 @rule('COLL-05')
 def empty_list(facts):
-    """A list without a type: at the start of a prev PREV-08 asks for it, elsewhere nothing says what holds (NR-39)."""
+    """A list without a type: at the start of a prev PREV-08 asks for it; elsewhere its use may fix it, which the model does not see, or nothing does (NR-39)."""
     starts = [p.start.path for p in facts.notes.get('prevs', []) if p.start is not None]
     empty = [n for n in facts.notes.get('vectors', []) if not n.items]
     empty += [n for n in facts.notes.get('operations', []) if n.items[0].text == 'list' and len(n.items) == 1]

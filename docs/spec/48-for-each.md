@@ -18,7 +18,7 @@ Das Kapitel bringt die Regeln des Pakets Sammlungen ([[ADR-0052]]) zu `for-each`
 
 ## Sammlungen als Werte
 
-Eine Liste ist im Modell ein Tupel ihrer Elemente, ein Pool ein Tupel seiner Plätze, jeder mit einem Wert oder leer, dazu je Platz die Generation und die Reihenfolge, in der die Plätze belegt wurden. Eine `Seq` ist für den Typ eine Liste ([[COLL-06]]); das Modell hält sie als Liste. Events sind im Modell wie eine Liste: die Werte in der Folge, in der ein Tick sie liest ([[PORT-05]]). Dass die Sammlung eines `for-each` Events sind, sieht der Prüfer nicht, und dort hält er an (Kasten `signatures` in [[20-expressions]]). In den Beispielen steht eine Liste als `[1|2|3]`, weil ein Leerzeichen dort die Ticks trennt, ein Pool als `<1|_|3>`, mit `_` für einen leeren Platz.
+Eine Liste ist im Modell ein Tupel ihrer Elemente, ein Pool ein Tupel seiner Plätze, jeder mit einem Wert oder leer, dazu je Platz die Generation und die Reihenfolge, in der die Plätze belegt wurden. Eine `Seq` ist für den Typ eine Liste ([[COLL-06]]); das Modell hält sie als Liste, die sich merkt, dass sie eine `Seq` ist, bis ein `prev` sie speichert ([[COLL-08]]). Events sind im Modell wie eine Liste: die Werte in der Folge, in der ein Tick sie liest ([[PORT-05]]). Dass die Sammlung eines `for-each` Events sind, sieht der Prüfer nicht, und dort hält er an (Kasten `signatures` in [[20-expressions]]). In den Beispielen steht eine Liste als `[1|2|3]`, weil ein Leerzeichen dort die Ticks trennt, ein Pool als `<1|_|3>`, mit `_` für einen leeren Platz.
 
 Die Art der Elemente rechnet das Modell nur, wo es sie sieht: Eine Liste aus Zahlen einer Art ist eine Liste dieser Art, eine Liste aus `Int` und `Float` hat Elemente verschiedener Art, und was dann gilt, sagen die Typen, die das Modell nicht prüft (Kasten `signatures` in [[20-expressions]]).
 
@@ -26,9 +26,17 @@ Die Art der Elemente rechnet das Modell nur, wo es sie sieht: Eine Liste aus Zah
 class Items(tuple):
     """A list: its elements in their order."""
     kind = None           # the kind of its elements; None where the model does not see it
+    seq = False           # a Seq: a list for the type, not stored (COLL-06)
 
     def __str__(self):
         return '[' + '|'.join(show_value(v) for v in self) + ']'
+
+
+def as_seq(xs, seq=True):
+    """The same list as a Seq, or with seq=False as a list that is stored."""
+    ys = type(xs)(xs)
+    ys.seq = seq
+    return ys
 
 
 LISTS = {}
