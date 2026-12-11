@@ -184,8 +184,8 @@ Zwei Listen, eine je Seite. Was auf Johannes wartet, steht als Notiz im Vault un
 
 | Art des Issues | Skill | Übliche Klasse |
 | --- | --- | --- |
-| `rule` | `write-rule` | A |
-| `model` | `extend-model` | A |
+| `rule` | `write-rule` | A; B, wenn sich ein Urteil des Modells von vorher über ein Programm eines Beispiels, auch eines neuen, ändert oder wegfällt |
+| `model` | `extend-model` | A; B, wenn sich ein Urteil des Modells von vorher über ein Programm eines Beispiels, auch eines neuen, ändert oder wegfällt |
 | `proposal` | `propose-decision`, dann `challenge` | A |
 | `record` | `record-decision` | C |
 | `package` | `run-package` | C |
@@ -202,7 +202,9 @@ Die Klasse einer Änderung berechnet `python model/spec.py risk --base origin/ma
 | --- | --- | --- |
 | A | Wachstum: neue Notizen, die warten (`proposed`, `interpretation`, `open`, `draft`); Änderungen an Notizen, die nicht entschieden sind; Code, Erläuterung und weitere Beispiele entschiedener Regeln. Kein Urteil, das das Modell schon gab, ändert sich | zuerst Johannes, selbst oder durch einen Agenten auf sein Verlangen; später von selbst, wenn die Prüfungen halten |
 | B | das Werkzeug und die Regeln der Arbeit (`model/`, `AGENTS.md`, Skills, `.github/`, diese Seite, Vorlagen, Tabellen); jede Änderung, nach der das Modell zu einem Programm etwas anderes sagt als vorher | Johannes gibt frei und merged selbst oder durch einen Agenten auf sein Verlangen |
-| C | Entschiedenes: Wortlaut oder Beispiel einer entschiedenen Regel; ein Stand, den nur Johannes vergibt (`decided`, `rejected`, `superseded`, `answered`, `accepted`, `dropped`); PRD und Glossar; jedes Programm, das an einer offenen Frage stehen blieb und jetzt ein Urteil bekommt | nur Johannes, selbst oder durch einen Agenten auf sein Verlangen; dieser Merge ist die Entscheidung |
+| C | Entschiedenes: Wortlaut oder Beispiel einer entschiedenen Regel; ein Stand, den nur Johannes vergibt (`decided`, `rejected`, `superseded`, `answered`, `accepted`, `dropped`); PRD und Glossar; jedes Programm, das an einer offenen Frage stehen blieb und jetzt ein Urteil bekommt; jede Eingabe einer Sitzung `pycon`, die an einer offenen Frage anhielt und jetzt ein Ergebnis gibt oder einen Fehler des Programms meldet | nur Johannes, selbst oder durch einen Agenten auf sein Verlangen; dieser Merge ist die Entscheidung |
+
+Welche Programme zählen, sagt [[ADR-0033]]: neben den Fällen der Treiber, die jede Seite mit ihrem eigenen Modell beurteilt, jedes Programm, das vor oder nach der Änderung in einem Block `fuga` einer Notiz der Spezifikation steht, beurteilt mit dem Modell von vorher und mit dem Modell von nachher. Hält eine Eingabe eines Blocks `pycon` einer solchen Notiz mit dem Modell von vorher an einer offenen Frage an, und gibt ihr das Modell von nachher ein Ergebnis oder meldet es einen Fehler des Programms, ist die Änderung C.
 
 Wann und wie ein Agent auf Johannes' Verlangen merged, auf "merge PR n" für einen Pull Request oder auf „merge all“ für eine Merge-Liste, sagen [[ADR-0015]], [[ADR-0034]] und der Skill `merge-change`.
 
@@ -236,7 +238,7 @@ Außerhalb von Obsidian gibt `python model/spec.py register` dieselbe Liste aus.
 
 `python model/selftest.py` (etwa eine Minute, weniger als `check`, denn in seinen Kopien rechnet er die kleinen Programme nur bis zu der Zahl von Knoten, die er nennt): baut in eine Kopie des Ordners je einen Mangel ein und sieht nach, ob `check` ihn meldet, und macht je eine Änderung und sieht nach, ob `risk` ihr die richtige Klasse gibt. Zuletzt ruft der Selbsttest `spec.py` mit Befehlszeilen auf, die das Werkzeug einmal falsch gelesen hat, und sieht nach, ob jede Antwort die Zeile enthält, die sie enthalten muss.
 
-`python model/spec.py risk --base origin/main`: die Klasse einer Änderung und ihre Gründe, dazu, wie viele Urteile über die kleinen Programme und den Korpus neu gegeben, geändert oder zurückgenommen sind.
+`python model/spec.py risk --base origin/main`: die Klasse einer Änderung und ihre Gründe, dazu, wie viele Urteile über die kleinen Programme, den Korpus und die Programme der Beispiele neu gegeben, geändert oder zurückgenommen sind ([[ADR-0033]]).
 
 `python model/spec.py gaps`: was der Spezifikation noch fehlt.
 
