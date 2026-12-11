@@ -56,9 +56,12 @@ def leave_open(facts, question, what):
     facts.undetermined.append(f'{question}: {what}')
 ```
 
+Spätere Kapitel hängen sich an drei Stellen ein: wie ein Name gefunden wird (`LOOKUPS`), was die oberste Ebene um jeden Baum legt (`AROUND`) und was sich den ganzen Gang ansieht, wenn er fertig ist (`AFTER`).
+
 ```python
 LOOKUPS = []              # functions(name, scope, in_prev) -> (binding, how) or None
 AROUND = []               # functions(trees) -> frames the top level puts around every tree (chapter 52)
+AFTER = []                # functions(facts) that look at the whole walk once it is done (chapter 52)
 CORE_FORMS = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface', 'instance', 'defisland',
               'fn', 'let', 'if', 'match', 'for-each', 'prev', 'reset-when', 'every-when', 'catch')    # kern 1.1
 
@@ -108,6 +111,8 @@ def gather(trees):
         around = top(trees) + around
     for tree in trees:
         scan(tree, around, None, facts)
+    for after in AFTER:
+        after(facts)
     return facts
 ```
 
