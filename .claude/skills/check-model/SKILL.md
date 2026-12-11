@@ -8,14 +8,16 @@ Run everything from the repository root. The tools need Python 3.10 or newer and
 
 | Command | Time | What it answers |
 | --- | --- | --- |
-| `python model/spec.py check` | seconds | Is the vault consistent, does every example hold, does every guarantee hold on all small programs? |
+| `python model/spec.py check` | minutes | Is the vault consistent, does every example hold, does every guarantee hold on all small programs? |
 | `python model/spec.py queue` | instant | What waits for a decision by Johannes? |
 | `python model/spec.py gaps` | instant | What does the specification still lack? Issues are cut from this list |
-| `python model/spec.py risk --base origin/main` | seconds | Which class is my change, and why? Compares with the commit where the branch left `main`; a folder works as base too |
+| `python model/spec.py risk --base origin/main` | minutes | Which class is my change, and why? Compares with the commit where the branch left `main`; a folder works as base too |
 | `python model/spec.py run PROGRAM` | instant | What do checker and model say to this one program? `PROGRAM` is a file, `-` for standard input, or the text itself; `--ticks N` sets the length |
-| `python model/spec.py check --with ADR-<nnnn>` | seconds | What would this proposal change? Examples that flip are listed at the end |
-| `python model/mutation.py` | a minute | Would an example notice if the model were wrong in one place? `--only NOTE` for one note |
-| `python model/selftest.py` | a minute | Do `check` and `risk` still report what they must, and does `spec.py` still read the command lines it once read wrong? Run it after every change under `model/` |
+| `python model/spec.py check --with ADR-<nnnn>` | minutes | What would this proposal change? Examples that flip are listed at the end |
+| `python model/mutation.py` | minutes | Would an example notice if the model were wrong in one place? `--only NOTE` for one note |
+| `python model/selftest.py` | about a minute, less than `check` | Do `check` and `risk` still report what they must, and does `spec.py` still read the command lines it once read wrong? Run it after every change under `model/` |
+
+`check`, `check --with` and `risk` run every small program through checker and model; almost all of their time goes there, and it grows with the number of small programs. The self-test runs, in its copies, only the small programs up to the number of nodes `model/selftest.py` names (ADR-0045). Give each run the time it needs: a run cut off did not run.
 
 `Result: ok` in the last line is the only passing result. Report what you ran and what you did not run.
 
