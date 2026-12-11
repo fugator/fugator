@@ -394,6 +394,28 @@ Wahrheitswerte sind keine Zahlen; was `+` und `<` mit ihnen tun, sagen die Signa
 (< true 1)
 ```
 
+Ebenso hält das Modell an, wo eine Zelle, ein Name oder der Wert des Programms einmal ein `Bool` und einmal eine Zahl ist ([[NUM-05]]). Die Zelle von `(prev x true)` ist nach [[PREV-07]] ein `Bool`, und `x` ist an eine Zahl gebunden. Das ist unter beiden Antworten, die [[NR-45]] nennt, ein Fehler: Nach A müsste `x` ein `Bool` sein, nach B kommt eine Zahl in eine Zelle vom Typ `Bool`. Den Fehler findet der Prüfer erst, wenn er Typen kennt; bis dahin sind die Programme nicht bestimmt, statt true, 1, 1, 1 und true, 0.5, 0.5, 0.5 zu ergeben:
+
+```fuga clean open=signatures
+(let [x 1
+      y (prev x true)]
+  y)
+```
+
+```fuga clean open=signatures
+(let [x 0.5
+      y (prev x true)]
+  y)
+```
+
+Das gilt auch, wo der Wert des Programms die Art nicht wechselt, sondern nur eine Zelle:
+
+```fuga clean open=signatures ticks=1
+(let [x 1
+      y (prev x true)]
+  7)
+```
+
 Die falsche Art hat auch der Wert eines Namens am Kopf eines Aufrufs, der keine Funktion ist:
 
 ```fuga clean open=signatures
