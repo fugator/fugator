@@ -1,0 +1,424 @@
+---
+type: chapter
+title: "Sammlungen und Schleifen"
+status: draft
+date: 2026-12-11
+needs:
+  - "[[48-for-each]]"
+  - "[[50-fn]]"
+  - "[[52-defop]]"
+---
+# Sammlungen und Schleifen
+
+Das Kapitel bringt die Regeln des Pakets Sammlungen ([[ADR-0052]]) zu den eingebauten Operatoren über Sammlungen (kern 5.1 und 5.3): wie Listen, Folgen und Pools entstehen, was `append`, `filter`, `fold`, die `iterate`-Formen und die Aggregate rechnen, und was der Prüfer an einem `for-each` sieht, wofür er wissen muss, was für eine Sammlung dort steht. Wie ein `for-each` läuft, steht in [[48-for-each]]; wie die Werte im Modell aussehen, dort unter „Sammlungen als Werte“.
+
+## Aufrufe
+
+Die eingebauten Operatoren über Sammlungen gehören zur Bibliothek ([[COLL-01]]); das Modell kennt sie, wie es die eingebauten Operatoren aus [[20-expressions]] kennt. Ein Aufruf hat seine Argumente, dann seine Angaben paarweise, jede ein Keyword mit ihrem Wert. Die Tabelle nennt für jeden Operator die Zahl seiner Argumente, seine Angaben und an welchen Stellen ein Delegate steht. Ein Delegate ist ein Argument, das der Operator aufruft: ein `fn` oder der Name eines `defop`. Der Prüfer meldet die Delegates, damit für sie gilt, was [[FN-05]] für Delegates sagt; für `:init` an einem Pool ebenso, und `:init` schreibt er dazu eigens auf ([[PURE-12]]).
+
+`(list Int)` ist eine leere Liste aus `Int`, so wie [[PREV-08]] einen leeren Startwert mit seinem Typ schreibt; ein Typ an dieser Stelle und am Kopf eines Pools ist kein Name, den der Prüfer auflöst. Das Modell kennt die Typen `Int`, `Float` und `Bool`.
+
+```python
+OPERATIONS = {            # head: (number of arguments, None for any; the options it takes; positions of its delegates)
+    'list': (None, (), ()),
+    'range': (1, (), ()),
+    'bounded': (2, (), ()),
+    'pool': (1, (':capacity', ':init', ':domain', ':overflow'), ()),
+    'append': (2, (), ()),
+    'filter': (2, (), (1,)),
+    'fold': (3, (), (2,)),
+    'iterate': (3, (':max',), (2,)),
+    'iterate-until': (3, (':max',), (1, 2)),
+    'iterate-all': (3, (':max',), (2,)),
+    'sum': (1, (), ()),
+    'count': (1, (), ()),
+    'any': (1, (), ()),
+    'all': (1, (), ()),
+    'mean': (1, (':else',), ()),
+    'min-of': (1, (':else',), ()),
+    'max-of': (1, (':else',), ()),
+}
+AGGREGATES = ('sum', 'count', 'any', 'all', 'mean', 'min-of', 'max-of')
+
+
+def call_parts(node):
+    """The arguments of a call up to its first keyword, then its options by name; None where that does not work out."""
+    rest = list(node.items[1:])
+    args = []
+    while rest and not is_keyword(rest[0]):
+        args.append(rest.pop(0))
+    words = rest[0::2]
+    if len(rest) % 2 or not all(is_keyword(w) for w in words) or len({w.text for w in words}) != len(words):
+        return None
+    return args, {w.text: v for w, v in zip(words, rest[1::2])}
+
+
+def type_name(node, scope, owner):
+    """Int, Float or Bool where nothing binds the name: the types the model knows."""
+    return is_name(node) and node.text in KINDS and resolve(node, scope, owner, False).binding is None
+
+
+def scan_operation(node, scope, owner, facts):
+    head = node.items[0].text
+    parts = call_parts(node)
+    if parts is None:
+        leave_open(facts, 'signatures', f'{head} in Zeile {node.line} mit einer Angabe ohne Wert oder zweimal')
+        return
+    args, options = parts
+    facts.note('operations', node)
+    facts.notes.setdefault('delegates', []).extend(args[i].path for i in OPERATIONS[head][2] if i < len(args))
+    if ':init' in options:
+        facts.note('delegates', options[':init'].path)
+        facts.note('inits', options[':init'])
+    if with_delegate(node):
+        facts.note('delegates', args[1].path)            # the error is E-SAMMLUNG-07, not a function value
+    typed = head == 'pool' or (head == 'list' and len(args) == 1 and type_name(args[0], scope, owner))
+    if head == 'pool' and not (args and type_name(args[0], scope, owner)):
+        leave_open(facts, 'signatures', f'der Typ des Pools in Zeile {node.line}')
+    if head == 'pool' and not (':domain' in options and options[':domain'].text == ':cpu'):
+        leave_open(facts, 'gpu-pools', f'Pool ohne :domain :cpu in Zeile {node.line}')
+    for a in args[1:] if typed else args:
+        scan(a, scope, owner, facts)
+    for value in options.values():
+        if not is_keyword(value):
+            scan(value, scope, owner, facts)
+
+
+for head in OPERATIONS:
+    SCANNERS[head] = scan_operation
+
+
+def scan_vector(node, scope, owner, facts):
+    facts.note('vectors', node)
+    typed = len(node.items) == 1 and type_name(node.items[0], scope, owner)
+    for item in () if typed else node.items:
+        scan(item, scope, owner, facts)
+
+
+def call(f, args, run, node):
+    """Call a delegate: a fn or a defop takes the arguments like a call of its name."""
+    if not callable(f):
+        not_modelled('signatures', f'{show_value(f)} in Zeile {node.line} ist keine Funktion')
+    return f(list(args), run, node)
+
+
+def elements(collection, node):
+    """The values of a collection in its order: of a pool those of its filled places."""
+    return [v for i, v in members(collection, node)]
+```
+
+![[COLL-01]]
+
+## Über Sammlungen wird nicht geliftet
+
+![[COLL-02]]
+
+![[COLL-03]]
+
+![[COLL-04]]
+
+## Listen und Folgen
+
+![[COLL-05]]
+
+![[COLL-06]]
+
+![[COLL-07]]
+
+![[COLL-08]]
+
+![[COLL-09]]
+
+![[COLL-10]]
+
+![[COLL-11]]
+
+![[COLL-12]]
+
+![[NR-61]]
+
+## Was der Text über eine Sammlung zeigt
+
+Für einige Regeln muss der Prüfer wissen, was für eine Sammlung an einer Stelle steht und wie lang sie ist, bevor das Programm läuft. Er sieht es nur, wo der Text es zeigt: an einer Liste in eckigen Klammern oder aus `list` oder `iterate-all`, an `range` und `bounded`, die eine `Seq` liefern ([[COLL-06]]), an einem Pool, an einem Namen, den ein `let` an so etwas bindet, und an `for-each`, `filter`, `append`, `prev`, `if` und `let`, die die Art weitergeben ([[EACH-03]], [[COLL-08]], [[COLL-09]]). Wo erst die Typen zeigen, was für eine Sammlung es ist, etwa an einem Parameter, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Eine Länge kennt der Prüfer nur, wo der Text sie hinschreibt: an einer Liste und an `range` mit einer Zahl.
+
+```python
+def node_at(facts, path):
+    node = facts.top[path[0]]
+    for k in path[1:]:
+        node = node.items[k]
+    return node
+
+
+def bound_expression(node, facts):
+    """The expression a let binds to the name at this node; None where a let does not bind it."""
+    for use in facts.uses:
+        if use.path == node.path and use.binding is not None:
+            owner = node_at(facts, use.binding.place)
+            if is_call(owner) and owner.items[0].text == 'let':
+                return let_parts(owner)[1][use.binding.index]
+    return None
+
+
+def hidden(node, facts):
+    """Does a binding hide the head of this call?"""
+    return any(u.path == node.items[0].path and u.binding is not None for u in facts.uses)
+
+
+def collection_kind(node, facts, seen=()):
+    """'list', 'seq', 'pool' or 'gpu-pool' where the text shows what the collection is; None where it does not."""
+    if node.path in seen:
+        return None
+    seen += (node.path,)
+    if isinstance(node, Seq) and node.open == '[':
+        return 'list'
+    if is_name(node):
+        e = bound_expression(node, facts)
+        return None if e is None else collection_kind(e, facts, seen)
+    if not is_call(node) or hidden(node, facts):
+        return None
+    head, args = node.items[0].text, node.items[1:]
+    if head in ('list', 'iterate-all'):
+        return 'list'
+    if head in ('range', 'bounded'):
+        return 'seq'
+    if head == 'pool':
+        parts = call_parts(node)
+        return 'pool' if parts and ':domain' in parts[1] and text_of(parts[1][':domain']) == ':cpu' else 'gpu-pool'
+    if head == 'for-each' and each_parts(node) is not None:
+        return collection_kind(each_parts(node)[0][0][1], facts, seen)
+    if head in ('filter', 'append') and args:
+        kind = collection_kind(args[0], facts, seen)
+        return None if head == 'append' and kind == 'seq' else kind
+    if head == 'prev' and len(args) == 2:
+        kind = collection_kind(args[1], facts, seen)
+        return 'list' if kind == 'seq' else kind
+    if head == 'if' and len(args) == 3:
+        kinds = {collection_kind(b, facts, seen) for b in args[1:]}
+        return kinds.pop() if len(kinds) == 1 else None
+    if head == 'let' and let_parts(node) is not None:
+        return collection_kind(let_parts(node)[2][-1], facts, seen)
+    return None
+
+
+def fixed_length(node, facts, seen=()):
+    """The length of a collection where the text writes it down; None where it does not."""
+    if node.path in seen:
+        return None
+    seen += (node.path,)
+    if isinstance(node, Seq) and node.open == '[':
+        return 0 if len(node.items) == 1 and is_name(node.items[0]) and node.items[0].text in KINDS else len(node.items)
+    if is_name(node):
+        e = bound_expression(node, facts)
+        return None if e is None else fixed_length(e, facts, seen)
+    if not is_call(node) or hidden(node, facts):
+        return None
+    head, args = node.items[0].text, node.items[1:]
+    if head == 'list':
+        return 0 if len(args) == 1 and is_name(args[0]) and args[0].text in KINDS else len(args)
+    if head == 'range' and len(args) == 1 and is_number(args[0]) and '.' not in args[0].text:
+        return max(integer(args[0].text), 0)
+    return None
+
+
+def kinds_in(node, facts):
+    """The kinds of the collections of a for-each, as far as the text shows them."""
+    return [collection_kind(c, facts) for name, c in each_parts(node)[0]]
+
+
+def known(node, kinds):
+    """The kinds, where the text shows each; where it does not, the types decide, and the model stops."""
+    if None in kinds:
+        not_modelled('signatures', f'die Art einer Sammlung des for-each in Zeile {node.line}')
+    return kinds
+```
+
+Ein Name, der vor seiner Bindung steht, und ein Name, der sich ohne `prev` selbst liest, sind Fehler ([[LET-03]], [[CYCLE-01]]); dort zeigt der Text keine Sammlung, und der Prüfer folgt dem Namen nur einmal:
+
+```fuga finding=E-NAME-01@1
+(let [n (for-each [x ys] x)
+      ys [1 2]]
+  n)
+```
+
+```fuga finding=E-KAUSAL-01@1
+(let [xs xs] (for-each [x xs] x))
+```
+
+![[COLL-13]]
+
+## Pools
+
+![[COLL-14]]
+
+![[COLL-15]]
+
+![[COLL-16]]
+
+![[COLL-17]]
+
+![[COLL-18]]
+
+![[COLL-19]]
+
+![[COLL-20]]
+
+![[COLL-21]]
+
+![[NR-62]]
+
+`:init` ist der Startwert jedes Platzes (kern 4.2 Nr. 2) und bekommt deshalb zu E-REIN-01 aus [[FN-02]] auch E-REIN-05 ([[PURE-12]]):
+
+```python
+from dataclasses import replace
+
+
+@rule('PURE-12')
+def state_in_init(facts):
+    inits = facts.notes.get('inits', [])
+    fns = [(f, owner) for f, owner in facts.notes.get('fns', []) if any(lies_in(f.path, i.path) for i in inits)]
+    for f in state_in_fn(replace(facts, notes={**facts.notes, 'fns': fns})):
+        yield Finding('E-REIN-05', f.line, ':init ist der Startwert jedes Platzes und hat keinen eigenen Zustand')
+```
+
+## `append`
+
+![[COLL-22]]
+
+![[COLL-23]]
+
+![[COLL-24]]
+
+![[COLL-25]]
+
+![[COLL-26]]
+
+![[COLL-27]]
+
+## Operatoren mit Delegate
+
+![[COLL-28]]
+
+![[COLL-29]]
+
+![[COLL-30]]
+
+![[COLL-31]]
+
+![[COLL-32]]
+
+![[COLL-33]]
+
+![[COLL-34]]
+
+![[COLL-35]]
+
+![[COLL-36]]
+
+![[COLL-37]]
+
+![[COLL-38]]
+
+![[COLL-39]]
+
+![[COLL-40]]
+
+![[COLL-41]]
+
+![[COLL-42]]
+
+![[COLL-43]]
+
+![[COLL-44]]
+
+![[COLL-45]]
+
+## Aggregate
+
+![[COLL-46]]
+
+![[COLL-47]]
+
+![[COLL-48]]
+
+![[COLL-49]]
+
+![[COLL-50]]
+
+![[COLL-51]]
+
+![[COLL-52]]
+
+![[COLL-53]]
+
+![[COLL-59]]
+
+![[NR-55]]
+
+## Was der Prüfer an einem `for-each` sieht
+
+![[COLL-54]]
+
+![[NR-54]]
+
+Was im Körper eines `for-each` Zustand hat, sagt [[ADR-0042]] Z1: eine Zelle, also ein `prev` im Körper auf einen Namen, den der `for-each` oder sein Körper bindet, ein `every-when`, `(entered?)` in einem eigenen Zweig und ein Operator mit Zustand. Ob ein Operator Zustand hat, leitet der Compiler ab; das Modell nicht (Kasten `derived` in [[52-defop]]). Ob `(entered?)`, das das Bit des Elements selbst liest, Zustand im Körper ist, ist offen ([[NR-57]]).
+
+```python
+def has_state(node, facts):
+    """Does a cell arise in the body of this for-each? Where the model does not know, it stops."""
+    body = each_parts(node)[2]
+    for p in facts.notes.get('prevs', []):
+        if any(lies_in(p.place, b.path) for b in body):
+            if p.target is None or p.target.binding is None or lies_in(p.target.binding.place, node.path):
+                return True
+    if any(lies_in(n.path, b.path) for n in facts.notes.get('every-whens', []) for b in body):
+        return True
+    entered = [(b, e) for e in facts.notes.get('entered', []) for b in body if lies_in(e.path, b.path)]
+    if any(innermost_context(b, e) == 'branch' for b, e in entered):
+        return True
+    for b, e in entered:
+        open_question('NR-57', f'(entered?) in Zeile {e.line} liest das Element des for-each in Zeile {node.line}')
+    for call_, defop in operator_calls(facts):
+        if any(lies_in(call_.path, b.path) for b in body) and in_body(defop, state_places(facts), facts):
+            not_modelled('derived', f'{defop.items[1].text} in Zeile {call_.line} kann Zustand haben')
+    return False
+```
+
+![[COLL-55]]
+
+![[COLL-56]]
+
+![[COLL-57]]
+
+![[NR-57]]
+
+![[COLL-58]]
+
+## Was das Modell noch nicht enthält
+
+> [!missing] gpu-pools
+> Ein Pool liegt auf der GPU, außer er trägt `:domain :cpu` (kern 5.1, W7). Was auf der GPU gilt und was dort nicht geht, gehört zum Paket Raster und GPU (kern 6 und 9.2), ebenso Zustand über einer `Seq` auf der GPU. Das Modell kennt nur Pools mit `:domain :cpu`; an jedem anderen hält es an.
+
+```fuga clean open=gpu-pools
+(count (pool Float :capacity 8))
+```
+
+> [!missing] rasters
+> Ein Raster ist keine Sammlung (kern 5.1, E9): Raster werden geliftet und nie durchlaufen, Sammlungen werden durchlaufen und nie geliftet (W4). Aggregate über Raster gehören zum Paket Raster und GPU. Das Modell kennt keine Raster; wo es darauf ankommt, ob ein Aggregat eine Sammlung bekommt, und der Text das nicht zeigt, hält es an.
+
+```fuga clean open=rasters
+(let [f (fn [xs] (mean xs (fn [x] x) :else 0))]
+  (f [1 2]))
+```
+
+> [!missing] smallness
+> „Klein“ ist eine abgeleitete Eigenschaft (kern 7 Nr. 15, kern 9.4): Für kleine Rechnungen ist nichts zugesagt, und was nicht klein ist, bleibt stehen, solange sich keiner seiner Eingänge ändert (kern 7 Nr. 14). Daran hängt, ob im Körper eines `for-each` etwas je Element stehen bleibt und `:key` ohne Zustand im Körper deshalb keinen Hinweis gibt ([[COLL-56]]). Das Modell leitet „klein“ nicht ab; es hält an, wo `:key` ohne Zustand im Körper steht, wie Z4 von [[ADR-0052]] es sagt.
+
+```fuga clean open=smallness
+(for-each [x [1 2] :key x] (+ x 1))
+```
+
+## Kleine Programme
+
+```small
+(list {} {})
+```
