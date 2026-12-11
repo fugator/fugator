@@ -333,6 +333,18 @@ Wo der Prüfer den Typ nicht sieht, ist das Programm nicht bestimmt: beim Parame
 (send 0.5 -> show)
 ```
 
+> [!missing] emit-hint
+> Der Hinweis bei `emit` aus NE Abschnitt 9 Punkt 6 (`brainstorming/ne-abschluss.md`, entschieden am 03.12.2026): "`check` gibt einen Hinweis bei `emit` an einem Ort, der in jedem Tick läuft: Dafür gibt es das Ansehen und `hud`." Welche Orte in jedem Tick laufen und welchen Code der Hinweis hat, sagt das Modell nicht. An jedem `emit` hält es hier an, auch in einem Zweig, der nicht in jedem Tick läuft.
+
+```fuga clean open=emit-hint
+(emit 1)
+```
+
+```fuga clean open=emit-hint
+(let [an false]
+  (when an (emit 1)))
+```
+
 > [!missing] outputs
 > `output`: was ein Programm ausgibt und wohin (kern 1.3: "Wirkungen: `send`, `output`, `Save`"). Das Modell kennt keine Ausgabe. Der Prüfer liest, was ausgegeben wird, aber nicht den Namen der Ausgabe, und hält an.
 

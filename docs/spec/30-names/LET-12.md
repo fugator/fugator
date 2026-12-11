@@ -44,14 +44,14 @@ Ohne das erste `a` hat der Körper einen Ausdruck, und der Wert ist 2:
   a)
 ```
 
-Ein Aufruf von `melde` ist eine Wirkung, weil `melde` ein `emit` enthält ([[EFFECT-01]]), liefert aber ein `Int`. Nach dem Satz ist er vor dem letzten Ausdruck ein Fehler in Zeile 5, obwohl er eine Wirkung ist. Den Fehler meldet der Prüfer; zugleich hält er an `Warn` an, das er nicht kennt, und an `system` (Kasten `builtin-targets` in [[62-effects]]). Das Beispiel steht deshalb als Python-Sitzung mit der Regel unten:
+Ein Aufruf von `melde` ist eine Wirkung, weil `melde` ein `emit` enthält ([[EFFECT-01]]), liefert aber ein `Int`. Nach dem Satz ist er vor dem letzten Ausdruck ein Fehler in Zeile 5, obwohl er eine Wirkung ist. Den Fehler meldet der Prüfer; zugleich hält er an `Warn` an, das er nicht kennt, am `emit` und an `system` (Kästen `emit-hint` und `builtin-targets` in [[62-effects]]). Das Beispiel steht deshalb als Python-Sitzung mit der Regel unten:
 
 ```pycon
 >>> facts = gather(read('(defop melde [(x Int)] -> Int\n  (emit (Warn "melde"))\n  x)\n(let [a 2]\n  (melde 1)\n  a)'))
 >>> [(f.code, f.line) for f in unit_before_last(facts)]
 [('E-TYP-08', 5)]
 >>> [q.split(':')[0] for q in facts.undetermined]
-['library', 'builtin-targets']
+['library', 'emit-hint', 'builtin-targets']
 ```
 
 ## Modell

@@ -25,7 +25,7 @@ Im Startwert ist es E-REIN-05, ob eine eigene Zelle ihn verletzt, das Bit eines 
   a)
 ```
 
-Für die Wirkung verlangt der Satz denselben Code in Zeile 1. Eine Wirkung meldet das Modell noch nicht als unrein; es hält an `Warn` an, das es nicht kennt, und am Ziel `system` (Kasten `builtin-targets` in [[62-effects]]):
+Für die Wirkung verlangt der Satz denselben Code in Zeile 1. Eine Wirkung meldet das Modell noch nicht als unrein; es hält an `Warn` an, das es nicht kennt (Kasten `library` in [[20-expressions]]), und am `emit` ([[62-effects]]):
 
 ```fuga open=library
 (let [a (prev a (do (emit (Warn "start")) 0))]

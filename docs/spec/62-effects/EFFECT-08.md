@@ -2,7 +2,7 @@
 type: rule
 id: EFFECT-08
 title: "Eine Wirkung ist eine Wurzel"
-status: decided
+status: proposed
 decisions:
   - "[[ADR-0041]]"
 implementation: "kein eigener Code: `eval_let` ([[LET-05]]) rechnet jede Bindung, auch die an `_`, und `send` legt seine Wirkung ab, sobald es gerechnet wird ([[62-effects]])"

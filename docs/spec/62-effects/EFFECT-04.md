@@ -2,7 +2,7 @@
 type: rule
 id: EFFECT-04
 title: "Unit in anderen Typen"
-status: decided
+status: proposed
 decisions:
   - "[[ADR-0041]]"
 implementation: "noch keine: Typen kennt das Modell nur als `Int`, `Float`, `Bool` und `Unit` und hält an jedem anderen an, auch an einem, in dem `Unit` steht ([[DEFOP-02]], Kasten `signatures` in [[20-expressions]]); eine Island im Programmtext kennt es nicht (Kasten `library` in [[20-expressions]], `island-syntax` in [[60-islands]])"

@@ -961,6 +961,21 @@ def code_renamed(root):
     sub(one(root, 'rule', r"Finding\('E-NAME-02'"), r"Finding\('E-NAME-02'", "Finding('E-NAME-09'")
 
 
+SENDS = r"^(\s+)leave_open\(facts, 'main-ports'"
+
+
+def sends_determined(root):
+    # no example has a determined program with an effect yet: the copy lets every send to a port of main through, and
+    # judges examples only
+    without_drivers(root)
+    sub(one(root, 'chapter', SENDS), SENDS, r"\g<1>(lambda *words: None)(facts, 'main-ports'")
+
+
+def effect_target_changed(root):
+    # only the effects of a determined example change, never its values: a verdict already given changes (ADR-0057, 4)
+    sub(one(root, 'chapter', r'^def eval_send\('), r'node\.items\[3\]\.text, evaluate', "node.items[3].text + 'x', evaluate")
+
+
 def checker_answers(root):
     # where an example stopped at an open question, the checker reports a finding: the program gets a verdict (ADR-0033, 1)
     sub(planted(root, 'SELFTEST-02'), r"leave_open\(facts, 'NR-98', 'nur im Selbsttest'\)", "facts.malformed.append((node.line, 'nur im Selbsttest'))")
@@ -1126,6 +1141,7 @@ RISKS = [
     ('a decided rule moves to another chapter', decide_a_rule, rule_moves, 'C', False),
     ('a verdict the model already gave changes', None, operator_changed, 'B', True),
     ('a verdict the model already gave on an example changes', without_drivers, code_renamed, 'B', True),
+    ('only the effects of a determined example change', sends_determined, effect_target_changed, 'B', True),
     ('a chapter takes a pattern away from the small programs', None, pattern_removed, 'B', True),
     ('a chapter takes its definition away from the small programs', None, top_removed, 'B', True),
     ('the stop at an open question is removed', stop_planted, stop_removed, 'C', True),
