@@ -12,12 +12,17 @@ implementation: "noch keine: Das Modell kennt Funktionen als Argument nicht (Kas
 
 Der letzte Satz von `kern.md` 3 Nr. 8. Z15 von [[ADR-0042]] wiederholt seinen ersten Teil und sagt, was daraus folgt ([[PURE-15]]). `kern.md` 9.4 führt die abgeleiteten Eigenschaften auf, darunter hat Zustand, sendet, liest und kann scheitern.
 
-`wende` ruft seinen Funktionsparameter auf. Was die übergebene Funktion hat, sendet oder liest, bekommt `wende` nicht: Er bleibt ohne Zustand, und ein `fn` darf ihn aufrufen. Hier ergibt das 3. Das Modell kennt eine Funktion als Argument nicht (Kasten `function-values` in [[50-fn]]):
+`wende` ruft seinen Funktionsparameter auf. Was die übergebene Funktion hat, sendet oder liest, bekommt `wende` nicht. Hier hat sie eigenen Zustand: `z` legt eine Zelle auf seinem Parameter an und ist damit E-REIN-01 ([[FN-02]]). `wende` bleibt trotzdem ohne Zustand, und der `fn` `h` darf ihn aufrufen: In Zeile 3 steht kein Befund ([[FN-13]]). Eine Funktion als Argument kennt das Modell nicht; dort hält es am Kasten `function-values` in [[50-fn]] an:
 
-```fuga clean open=function-values
-(defop wende [(g (Fn [Int] Int)) (x Int)] -> Int (g x))
-(let [h (fn [] (wende (fn [y] (+ y 1)) 2))]
-  (h))
+```pycon
+>>> facts = gather(read('''(defop wende [(g (Fn [Int] Int)) (x Int)] -> Int (g x))
+... (let [z (fn [y] (prev y 0))
+...       h (fn [] (wende z 2))]
+...   (h))'''))
+>>> [(x.code, x.line) for x in state_in_fn(facts)], [(x.code, x.line) for x in stateful_call_in_fn(facts)]
+([('E-REIN-01', 2)], [])
+>>> list(function_values(facts))
+Traceback (most recent call last):
+    ...
+NotModelled: function-values: z in Zeile 3 hält eine Funktion und steht nicht am Kopf eines Aufrufs
 ```
-
-Hat die übergebene Funktion selbst eigenen Zustand, ist sie E-REIN-01 ([[FN-02]]); `wende` bekommt davon trotzdem keinen Zustand.

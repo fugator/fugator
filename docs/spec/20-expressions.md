@@ -44,7 +44,7 @@ class Facts:
     bindings: list = field(default_factory=list)
     uses: list = field(default_factory=list)
     malformed: list = field(default_factory=list)       # (line, text)
-    undetermined: list = field(default_factory=list)    # third verdicts the walk itself reaches
+    undetermined: list = field(default_factory=list)    # third verdicts the walk reaches, and those a rule leaves open beside its finding
     notes: dict = field(default_factory=dict)           # what single chapters collect for their rules
     top: list = field(default_factory=list)             # the trees on the top level, as the reader gave them
 

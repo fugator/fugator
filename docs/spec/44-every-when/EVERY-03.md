@@ -52,6 +52,6 @@ Außerhalb des Startwerts ist dasselbe erlaubt, auch im Ausdruck, auf den ein `p
 def every_when_in_start(facts):
     prevs = facts.notes.get('prevs', [])
     for node in facts.notes.get('every-whens', []):
-        if any(in_start_of(node.path, outer) for outer in prevs):
-            yield Finding('E-REIN-05', node.line, 'der Startwert hat eigenen Zustand: den Lauf-Zustand eines every-when')
+        yield from once(facts, [p for p in prevs if in_start_of(node.path, p)], node.line, 'E-REIN-05',
+                        'der Startwert hat eigenen Zustand: den Lauf-Zustand eines every-when')
 ```

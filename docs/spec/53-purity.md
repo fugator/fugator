@@ -92,7 +92,7 @@ Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufste
 
 ![[PURE-56]]
 
-![[NR-71]]
+![[NR-72]]
 
 ![[PURE-33]]
 
