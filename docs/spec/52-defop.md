@@ -27,25 +27,41 @@ needs:
 
 ## Was der Prüfer an einem `defop` aufschreibt
 
-Jeder `defop` auf oberster Ebene definiert einen Namen, der im ganzen Programm gilt, auch vor seiner Definition ([[DEFOP-07]]). Der Prüfer legt diese Namen um jede Form der obersten Ebene, auch um die Definitionen selbst; kein `let` bindet sie, deshalb übergeht `lookup_let` sie. Bindet ein `let` oder ein Parameter denselben Namen, verdeckt die Bindung den `defop` ([[DEFOP-09]], [[DEFOP-13]]); deshalb sucht `lookup_defop` erst nach `lookup_let`. Heißt ein `defop` wie ein eingebauter Name, ein Name der Bibliothek oder der Kopf einer Umschreibung, meint der Name überall den `defop` ([[DEFOP-08]]); heißt er wie eine Kernform, ist das ein Fehler ([[LET-10]]).
+Jeder `defop` auf oberster Ebene definiert einen Namen, der im ganzen Programm gilt, auch vor seiner Definition ([[DEFOP-07]]). Der Prüfer legt diese Namen um jede Form der obersten Ebene, auch um die Definitionen selbst; kein `let` bindet sie, deshalb übergeht `lookup_let` sie. Bindet ein `let` oder ein Parameter denselben Namen, verdeckt die Bindung den `defop` ([[DEFOP-09]], [[DEFOP-13]]); deshalb sucht `lookup_defop` erst nach `lookup_let`. Heißt ein `defop` wie ein eingebauter Name, ein Name der Bibliothek oder der Kopf einer Umschreibung, meint der Name überall den `defop` ([[DEFOP-08]]); heißt er wie eine Kernform, ist das ein Fehler ([[LET-10]]). Ein `defop` mit `_` an der Stelle seines Namens oder eines Parameters definiert keinen Namen, bis [[NR-48]] beantwortet ist; in einem Aufruf seines Namens, den nichts bindet und kein anderer `defop` definiert, liest der Prüfer nichts, außer der Name nennt eine Kernform.
 
 ```python
 @dataclass
 class TopLevel(Frame):
     defined: list = field(default_factory=list)     # one Binding per defop on the top level; its place is the defop
+    waiting: list = field(default_factory=list)     # the names of the defops with _ in place of a name (NR-48)
+
+
+def blank_name(parts):
+    """Does _ stand in place of the name of the defop or of a parameter? Then the model stops (NR-48)."""
+    name, params, result, body = parts
+    return is_blank(name) or any(not is_keyword(p) and is_blank(p.items[0]) for p in params)
 
 
 def top_level(trees):
-    """The names the defops on the top level define, around every tree."""
+    """The names the defops on the top level define, around every tree, and the names that wait for NR-48."""
     frame = TopLevel([])
     for tree in trees:
         if is_call(tree) and tree.items[0].text == 'defop' and defop_parts(tree) is not None:
             name = tree.items[1]
-            frame.defined.append(Binding(name.text, name.line, tree.path, None))    # its only name, in no vector; the binding stands at the name
-    return (frame,) if frame.defined else ()
+            if blank_name(defop_parts(tree)):
+                frame.waiting.append(name.text)          # it defines no name until NR-48 is answered
+            else:
+                frame.defined.append(Binding(name.text, name.line, tree.path, None))    # its only name, in no vector; the binding stands at the name
+    return (frame,) if frame.defined or frame.waiting else ()
+
+
+def waits_for_nr48(name, scope):
+    """Is the name one that only a defop with _ in place of a name would define?"""
+    return any(isinstance(frame, TopLevel) and name in frame.waiting for frame in scope)
 
 
 AROUND.append(top_level)
+WAITING.append(waits_for_nr48)     # asked only where no let, no parameter and no other defop names it, and it names no core form
 
 
 def lookup_defop(name, scope, in_prev):
@@ -61,7 +77,7 @@ def lookup_defop(name, scope, in_prev):
 LOOKUPS.append(lookup_defop)       # after lookup_let: a let or a parameter of the same name hides the defop
 ```
 
-Der Prüfer liest den Körper eines `defop` auf oberster Ebene mit den Parametern als innerster Ebene, alle von Anfang an mit Wert. Um den Körper liegt nur die oberste Ebene, nicht der Ort eines Aufrufs. Heißt ein Parameter wie eine der siebzehn Kernformen, meldet der Prüfer `E-NAME-04` ([[LET-10]]):
+Der Prüfer liest den Körper eines `defop` auf oberster Ebene mit den Parametern als innerster Ebene, alle von Anfang an mit Wert. Um den Körper liegt nur die oberste Ebene, nicht der Ort eines Aufrufs. Steht `_` an der Stelle des Namens oder eines Parameters, hält er an ([[NR-48]], unten) und liest nichts von diesem `defop`, auch seinen Namen nicht, und nichts in einem Aufruf dieses Namens, wenn er keine Kernform nennt. Heißt ein Parameter wie eine der siebzehn Kernformen, meldet der Prüfer `E-NAME-04` ([[LET-10]]):
 
 ```fuga finding=E-NAME-04@1
 (defop f [(if Int)] -> Int if)
@@ -86,6 +102,9 @@ def scan_defop(node, scope, owner, facts):
     if parts is None:
         facts.malformed.append((node.line, 'defop ist nicht als (defop name [(p Typ) …] -> Typ körper) geschrieben'))
         return
+    if blank_name(parts):
+        leave_open(facts, 'NR-48', f'_ an der Stelle eines Namens im defop in Zeile {node.line}')
+        return                                           # nothing of it is read, and top_level does not define its name
     name, params, result, body = parts
     binding = next(b for frame in scope if isinstance(frame, TopLevel) for b in frame.defined if b.place == node.path)
     facts.bindings.append(binding)
@@ -103,6 +122,8 @@ def scan_defop(node, scope, owner, facts):
 ```
 
 ![[DEFOP-10]]
+
+![[NR-48]]
 
 Für die Regeln unten sammelt der Prüfer die Aufrufe eines `defop` und die Orte im Programm, an denen eine Zelle entsteht oder der Kontext gelesen wird: `prev`, `every-when` und `(entered?)`. Ob ein solcher Ort im Körper eines `defop` liegt, fragt er auch durch die Aufrufe im Körper hindurch.
 
