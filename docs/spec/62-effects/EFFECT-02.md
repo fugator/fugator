@@ -42,6 +42,7 @@ def scan_emit(node, scope, owner, facts):
         leave_open(facts, 'signatures', f'emit in Zeile {node.line} hat nicht genau ein Argument')
     for item in node.items[1:]:
         scan(item, scope, owner, facts)
+    facts.note('effects', node)
     leave_open(facts, 'emit-hint', f'emit in Zeile {node.line}')
     stop_at_target(node, 'system', facts)
 

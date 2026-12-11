@@ -84,14 +84,17 @@ Zweige eines `match` kennt das Modell noch nicht (Kasten `match-entry` in [[46-e
 
 ## Modell
 
-Der Prüfer geht vom Startwert jedes `prev` zum `(entered?)` hinunter. Führt der Weg in einen Zweig eines `if`, steht `(entered?)` in einem eigenen Zweig des Startwerts. Der zweite Teil eines `when` ist ein solcher Zweig, denn `(when c k)` ist `(if c k (nothing))` ([[EFFECT-18]]); ein `when`, den eine Bindung verdeckt, ist ein Aufruf und kein Zweig, darum fragt der Prüfer, ob der Scanner ihn als `when` gelesen hat.
+Der Prüfer geht vom Startwert jedes `prev` zum `(entered?)` hinunter. Führt der Weg in einen Zweig eines `if`, steht `(entered?)` in einem eigenen Zweig des Startwerts. Eine Form eines späteren Kapitels, deren Teile ab dem dritten Zweige sind, trägt ihr Kapitel in `BRANCHES` ein, so das `when` ([[EFFECT-18]]).
 
 ```python
+BRANCHES = []    # functions(node, facts) -> True where a call of a later chapter's form has branches from its third item on (chapter 62)
+
+
 def branch_between(start, node, facts):
-    """Does the way from this expression down to the node go into a branch of an if or a when?"""
+    """Does the way from this expression down to the node go into a branch of an if, or of a form in BRANCHES?"""
     here = start
     for k in node.path[len(start.path):]:
-        if is_call(here) and k >= 2 and (here.items[0].text == 'if' or any(w is here for w in facts.notes.get('whens', []))):
+        if is_call(here) and k >= 2 and (here.items[0].text == 'if' or any(branches(here, facts) for branches in BRANCHES)):
             return True
         here = here.items[k]
     return False

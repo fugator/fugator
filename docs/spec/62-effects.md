@@ -8,6 +8,7 @@ needs:
   - "[[30-names]]"
   - "[[35-if]]"
   - "[[44-every-when]]"
+  - "[[46-entered]]"
   - "[[50-fn]]"
   - "[[52-defop]]"
   - "[[60-islands]]"
@@ -17,7 +18,7 @@ needs:
 
 Was eine Wirkung ist, wann sie geschieht und in welcher Folge. Ein Körper ist eine Folge von Ausdrücken; sein Wert ist der des letzten, und alle davor sind Wirkungen ([[LET-05]], [[LET-12]]). Was das für `main` heißt, sagen [[TICK-05]] und [[TICK-06]]; wie ein Tick die Nachrichten anderer Islands liest, sagt [[ISLAND-08]]. Die Sätze stehen in [[ADR-0041]].
 
-Das Modell kennt den Typ `Unit` ([[20-expressions]]), `(nothing)`, `when`, `do`, `send`, `emit` und `output`. Ein Tick legt seine Wirkungen in der Folge ab, in der er sie rechnet, und gibt sie neben seinem Wert zurück ([[TICK-01]]). Wohin eine Wirkung geht, weiß es noch nicht: An jedem Ziel eines `send` hält es an, an `output` ebenso (die Kästen unten). Ein Programm mit einer Wirkung ist deshalb noch nicht bestimmt; was ein Tick davon rechnet, zeigen Sitzungen mit `run_ticks`. Dass eine Wirkung verboten ist, wo Reinheit verlangt ist ([[PURE-06]]), meldet der Prüfer noch nicht; weil das Modell an jedem Ziel anhält, bekommt ein solches Programm trotzdem kein Urteil. `for-each` kommt mit dem Paket Sammlungen ins Modell; was [[EFFECT-05]] und [[EFFECT-16]] für ihn verlangen, steht hier noch ohne Code.
+Das Modell kennt den Typ `Unit` ([[20-expressions]]), `(nothing)`, `when`, `do`, `send`, `emit` und `output`. Ein Tick legt seine Wirkungen in der Folge ab, in der er sie rechnet, und gibt sie neben seinem Wert zurück ([[TICK-01]]). Wohin eine Wirkung geht, weiß es noch nicht: An jedem Ziel eines `send` hält es an, an `output` ebenso (die Kästen unten). Ein Programm mit einer Wirkung ist deshalb noch nicht bestimmt; was ein Tick davon rechnet, zeigen Sitzungen mit `run_ticks`. Dass eine Wirkung verboten ist, wo Reinheit verlangt ist ([[PURE-06]]), meldet der Prüfer noch nicht. Im Körper eines `fn`, im Startwert eines `prev`, hinter `:key` und in einem Delegate hält das Modell an jeder Wirkung an (Kasten `effect-purity`), über den Aufruf eines Operators an ihrem Ziel; ein solches Programm bekommt so kein Urteil. Den Körper eines `for-each` rechnet es in der Folge seiner Elemente ([[48-for-each]]) und legt seine Wirkungen in dieser Folge ab ([[EFFECT-16]]); was [[LET-12]] von einem `for-each` wissen muss, kennt es nicht ([[EFFECT-05]]).
 
 ## Wie das Modell eine Wirkung ablegt
 
@@ -61,6 +62,7 @@ def scan_send(node, scope, owner, facts):
         return
     scan(node.items[1], scope, owner, facts)
     facts.note('sends', (node, node.items[3].text))
+    facts.note('effects', node)
     stop_at_target(node, node.items[3].text, facts, scope)
 
 
@@ -366,6 +368,7 @@ Für [[EFFECT-11]] merkt sich der Prüfer jedes `output`.
 @scanner('output')
 def scan_output(node, scope, owner, facts):
     facts.note('outputs', node)
+    facts.note('effects', node)
     for item in node.items[2:]:
         scan(item, scope, owner, facts)
     leave_open(facts, 'outputs', f'output in Zeile {node.line}')
@@ -380,3 +383,76 @@ Den Wert liest der Prüfer wie jeden Ausdruck, hier ein `prev` ohne Namen ([[PRE
 ```fuga finding=W-ZUSTAND-03@1 open=outputs
 (output bild (prev (+ 1 1) 0))
 ```
+
+> [!missing] effect-purity
+> Eine Wirkung, wo Reinheit verlangt ist ([[PURE-06]]): im Körper eines `fn` und in einem Delegate `E-REIN-02` ([[FN-02]], [[COLL-30]]), hinter `:key` `E-REIN-02` ([[COLL-58]]), im Startwert eines `prev` `E-REIN-05` ([[PREV-10]]). Das Modell meldet keine Wirkung als unrein. An jedem `send`, `emit` und `output` an diesen Stellen hält es hier an, im Körper einer Island auch an einem `send` an den eigenen Ausgang; ein `when` dort wartet auf [[NR-66]]. Steht die Wirkung in einem Operator, den der `fn` oder der Startwert aufruft, hält es an ihrem Ziel an ([[EFFECT-07]], [[NR-65]] und die Kästen oben).
+
+```python
+def no_effect_may_stand(node, facts):
+    """Does the node lie where no effect may stand (PURE-06): in the body of a fn, in a delegate, behind :key, in a start value?"""
+    places = [f.path for f, _ in facts.notes.get('fns', [])] + facts.notes.get('delegates', [])
+    places += [each_parts(e)[1][':key'].path for e in facts.notes.get('for-eachs', []) if ':key' in each_parts(e)[1]]
+    return (any(lies_in(node.path, place) for place in places)
+            or any(in_start_of(node.path, p) for p in facts.notes.get('prevs', [])))
+
+
+def effect_where_no_effect(facts):
+    for node in facts.notes.get('effects', []):
+        if no_effect_may_stand(node, facts):
+            leave_open(facts, 'effect-purity', f'{node.items[0].text} in Zeile {node.line} steht, wo keine Wirkung stehen darf')
+
+
+AFTER.append(effect_where_no_effect)
+```
+
+[[FN-02]] verlangt `E-REIN-02` am `send` in Zeile 1, [[PREV-10]] `E-REIN-05` am `emit` in Zeile 1:
+
+```fuga clean open=effect-purity
+(let [f (fn [x] (send x -> p))]
+  (f 1))
+```
+
+```fuga clean open=effect-purity
+(let [a (prev a (do (emit 1) 0))]
+  a)
+```
+
+Ebenso ein `output` im Körper eines `fn`:
+
+```fuga clean open=effect-purity
+(let [f (fn [x] (output main x))]
+  (f 1))
+```
+
+Hinter `:key` verlangt [[COLL-58]] `E-REIN-02` am `send` in Zeile 1, im Delegate [[COLL-30]] `E-REIN-02` am `send` in Zeile 1, auch wenn der Delegate kein `fn` ist:
+
+```fuga clean open=effect-purity
+(for-each [x [1 2] :key (do (send x -> p) x)]
+  x)
+```
+
+```fuga clean open=effect-purity
+(fold [1 2] 0 (do (send 1 -> p) +))
+```
+
+Im Körper einer Island ist der eigene Ausgang ein Ziel ([[PORT-13]]); im `fn` verlangt [[FN-02]] trotzdem `E-REIN-02` am `send` in Zeile 2:
+
+```fuga clean open=effect-purity
+(defisland takt :tick 120 :out [(e Int :init 0)]
+  (let [f (fn [x] (send x -> e))]
+    (f 1)))
+```
+
+Im Körper eines Operators, den ein `fn` aufruft, hält das Modell am Ziel an, hier an `system` und am `emit`; im Körper eines `let` auf oberster Ebene darf die Wirkung stehen:
+
+```pycon
+>>> facts = gather(read('(defop warne [(x Int)] -> Unit (emit x))\n(let [f (fn [x] (warne x))]\n  (output main 1)\n  (f 1))'))
+>>> [q.split(':')[0] for q in facts.undetermined]
+['emit-hint', 'builtin-targets', 'outputs']
+```
+
+> [!missing] effect-ids
+> Die Kennung einer Wirkung nach außen ([[EFFECT-17]]): Die Runtime gibt jeder Wirkung eine Kennung, deren Nummer ihre Stelle in der Folge der Wirkungen ihres Ticks ist. Kennungen kennt das Modell nicht; die Folge gibt `run_ticks` zurück ([[TICK-01]]).
+
+> [!missing] dry-run
+> Ein Probelauf ([[EFFECT-13]]): Er rechnet ein Programm, ohne dass eine seiner Wirkungen hinausgeht und ohne den Zustand des laufenden Programms zu schreiben. Das Modell kennt keinen Probelauf; was ein Tick an Wirkungen ablegt, gibt `run_ticks` als Daten zurück und führt nichts aus.

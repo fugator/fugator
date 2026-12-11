@@ -62,7 +62,7 @@ Ein Operator mit Zustand außerhalb des Ausdrucks zählt nicht:
   (for-each [x [1 2] :key x] (+ (prev x 0) n)))
 ```
 
-Eine Wirkung hinter `:key` wäre `E-REIN-02`; als unrein meldet das Modell keine Wirkung ([[PURE-06]]). Es hält am Ziel an ([[62-effects]]), im Körper einer Island an der Stelle (Kasten `effect-purity` in [[61-ports]]).
+Eine Wirkung hinter `:key` wäre `E-REIN-02`; als unrein meldet das Modell keine Wirkung ([[PURE-06]]). Es hält an ihr an (Kasten `effect-purity` in [[62-effects]]).
 
 ## Modell
 
