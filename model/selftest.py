@@ -20,9 +20,11 @@ with code, a rule that waits for a decision, an interpretation, an open question
 code stops at, and an example the checker leaves open at that question. It plants the fixture
 into every copy, so the unchanged copy shows that check accepts it. What only the running model
 shows (its verdicts on the small programs, the delivery between islands) still comes from the
-model; a stop the small programs reach is planted by the case that removes it. The copies live in
-the temporary folder of the system and are removed afterwards; nothing is written into the
-repository. Standard library only.
+model; a stop the small programs reach is planted by the case that removes it. In every copy the
+small programs go up to SIZE nodes only, never more than model/drivers/small.py names: enough for
+every case to show what it must, and a case that needs more is reported as missed. `check` itself
+runs them all, as many nodes as small.py names. The copies live in the temporary folder of the
+system and are removed afterwards; nothing is written into the repository. Standard library only.
 """
 import sys
 
@@ -41,6 +43,7 @@ from pathlib import Path                             # noqa: E402
 REPO = Path(__file__).resolve().parent.parent
 HISTORY = ('brainstorming', 'research')              # never changed by a defect, copied once per worker
 FENCE = '`' * 3
+SIZE = 4                                             # nodes of the small programs in every copy (ADR-0045)
 
 
 class NotApplicable(Exception):
@@ -212,6 +215,12 @@ def sub(path, pattern, repl, count=1):
     path.write_text(new, encoding='utf-8')
 
 
+def small_world(root):
+    """The small programs of the copy go up to SIZE nodes, or fewer where its small.py names fewer: then a
+    small.py that names fewer nodes than a case needs still fails the self-test."""
+    sub(root / 'model' / 'drivers' / 'small.py', r'^SIZE = (\d+)', lambda m: f'SIZE = {min(SIZE, int(m.group(1)))}')
+
+
 def append(path, text):
     path.write_text(path.read_text(encoding='utf-8').rstrip('\n') + '\n' + text + '\n', encoding='utf-8')
 
@@ -233,7 +242,77 @@ def after_def(path, decorator, body):
     sub(path, rf'^(@{decorator}\([^\n]*\n(?:@[^\n]*\n)*def \w+\((\w+)[^\n]*:\n)', lambda m: m.group(1) + body.format(m.group(2)))
 
 
-# ---- the defects: (what is wrong, how to build it in, what check must say, run the drivers?) --------
+def programs(root):
+    """The programs of the corpus under korpus/, as the corpus driver names and orders them."""
+    home = root / 'docs' / 'brainstorming'
+    return [path.relative_to(home).as_posix() for path in sorted((home / 'korpus').rglob('*.fuga'))
+            if ';; ERWARTET:' not in path.read_text(encoding='utf-8')]
+
+
+def first_program(root):
+    """The first program of the corpus, as the corpus driver names it."""
+    for name in programs(root):
+        return name
+    raise NotApplicable('no program in the corpus')
+
+
+def first_hint(root):
+    """The first file under korpus/ whose line ;; ERWARTET: names a hint, and that hint."""
+    home = root / 'docs' / 'brainstorming'
+    for path in sorted((home / 'korpus').rglob('*.fuga')):
+        hint = re.search(r'^;; ERWARTET: \w+ (W-[A-Z]+-\d+)', path.read_text(encoding='utf-8'), re.M)
+        if hint:
+            return path.relative_to(home).as_posix(), hint.group(1)
+    raise NotApplicable('no file of the corpus expects a hint')
+
+
+def expecting(root):
+    """What an entry under expects needs (ADR-0037): a decided decision, a rule with a diagnostic that names it, its code, a program."""
+    for path in notes(root, 'rule', r'^diagnostic: E-'):
+        text = path.read_text(encoding='utf-8')
+        named = re.search(r'^decisions:\n((?:  - [^\n]*\n)+)', text, re.M)
+        for name in re.findall(r'\[\[(ADR-\d+)\]\]', named.group(1) if named else ''):
+            decision = root / 'docs' / 'decisions' / f'{name}.md'
+            if decision.is_file() and re.search(r'^status: decided\s*$', decision.read_text(encoding='utf-8'), re.M):
+                return name, path.stem, re.search(r'^diagnostic: (E-\S+)', text, re.M).group(1), first_program(root)
+    raise NotApplicable('no rule with a diagnostic that names a decided decision')
+
+
+try:
+    DECISION, RULE, CODE, PROGRAM = expecting(REPO)
+except NotApplicable:
+    DECISION = RULE = CODE = PROGRAM = '?'
+try:
+    HINTED, HINT = first_hint(REPO)
+except NotApplicable:
+    HINTED = HINT = '?'
+LAST = (programs(REPO) or ['?'])[-1]
+
+
+def expect(root, *entries, decision=None):
+    """Entries under expects of a decision, the one expecting() found in the repository unless named (a risk case's copy has no corpus)."""
+    if DECISION == '?':
+        raise NotApplicable('no rule with a diagnostic that names a decided decision')
+    sub(root / 'docs' / 'decisions' / f'{decision or DECISION}.md', r'^(status: \w+\s*\n)',
+        lambda m: m.group(1) + 'expects:\n' + ''.join(f'  - "{e}"\n' for e in entries))
+
+
+def other_decided(root):
+    """A decided decision other than the one expecting() found."""
+    for path in sorted((root / 'docs' / 'decisions').glob('ADR-*.md')):
+        if path.stem != DECISION and re.search(r'^status: decided\s*$', path.read_text(encoding='utf-8'), re.M):
+            return path.stem
+    raise NotApplicable('no second decided decision')
+
+
+def report(root, *lines):
+    """The first rule with code reports CODE in these lines of every program."""
+    after_def(one(root, 'rule', r'^@rule\('), 'rule', ''.join(f"    yield Finding('{CODE}', {n}, 'selftest')\n" for n in lines))
+
+
+# ---- the defects: (what is wrong, how to build it in, what check must say, which drivers run) ---------
+# True runs all drivers, False none, the file name of a driver that driver alone. A defect of the corpus need not wait
+# minutes for the small programs; without them the guarantees fail for want of a case, so for it only its line counts.
 
 def unchanged(root):
     pass
@@ -499,6 +578,87 @@ def corpus_crashes(root):
         lambda m: m.group(1) + "    if is_call(node) and node.items[0].text == 'module':\n        raise KeyError('selftest')\n")
 
 
+def expected_error_missing(root):
+    expect(root, f'{PROGRAM} {CODE}@1 [[{RULE}]]')
+
+
+def expected_error_elsewhere(root):
+    expect(root, f'{PROGRAM} {CODE}@2 [[{RULE}]]')
+    report(root, 1)
+
+
+def expected_error_and_another(root):
+    expect(root, f'{PROGRAM} {CODE}@1 [[{RULE}]]')
+    report(root, 1, 2)
+
+
+def entry_without_form(root):
+    expect(root, f'{PROGRAM} {CODE} [[{RULE}]]')
+
+
+def entry_spelled_otherwise(root):
+    expect(root, f'./{PROGRAM} {CODE}@1 [[{RULE}]]')
+
+
+def entry_of_another_rule(root):
+    expect(root, f'{PROGRAM} {CODE}@1 [[SELFTEST-01]]')
+
+
+def entry_with_another_code(root):
+    expect(root, f'{PROGRAM} E-SELFTEST-01@1 [[{RULE}]]')
+
+
+def entry_none_beside_code(root):
+    expect(root, f'{PROGRAM} {CODE}@1 [[{RULE}]]', f'{PROGRAM} none [[{RULE}]]')
+
+
+def entry_none_beside_a_code_elsewhere(root):
+    # the code comes from another decided decision, and is a defect of its own there: the none counts against it all the same
+    expect(root, f'{PROGRAM} none [[{RULE}]]')
+    expect(root, f'{PROGRAM} {CODE}@1 [[{RULE}]]', decision=other_decided(root))
+
+
+def entry_of_a_proposal(root):
+    # the entry would hold if the decision were decided; as a proposal it counts for nothing
+    expect(root, f'{PROGRAM} {CODE}@1 [[{RULE}]]')
+    sub(root / 'docs' / 'decisions' / f'{DECISION}.md', r'^status: decided', 'status: proposed')
+    report(root, 1)
+
+
+def entry_of_a_superseded_decision(root):
+    # the entry would hold if the decision were still decided; once superseded it counts no more
+    expect(root, f'{PROGRAM} {CODE}@1 [[{RULE}]]')
+    sub(root / 'docs' / 'decisions' / f'{DECISION}.md', r'^status: decided', 'status: superseded')
+    report(root, 1)
+
+
+def expected_error_after_twelve(root):
+    # every program gets an error, so far more than twelve lines are found before the last program, which carries the entry
+    expect(root, f'{LAST} {CODE}@2 [[{RULE}]]')
+    report(root, 1)
+
+
+def corpus_crashes_with_entries(root):
+    expect(root, f'{PROGRAM} {CODE}@1 [[{RULE}]]')
+    corpus_crashes(root)
+
+
+def expected_error_in_an_open_hint_file(root):
+    # every file gets the error in line 1; the hint file carries the entry, and the checker leaves the rest of it open: met
+    first_hint(root)
+    expect(root, f'{HINTED} {CODE}@1 [[{RULE}]]')
+    report(root, 1)
+
+
+def expected_error_in_a_hint_file(root):
+    # the expected error comes, but the checker leaves nothing open and gives no hint: the hint of the file is missing
+    first_hint(root)
+    expect(root, f'{HINTED} {CODE}@1 [[{RULE}]]')
+    report(root, 1)
+    sub(one(root, 'chapter', r'^def check_text\('), r'^    return check\(trees\)$',
+        "    return [f for f in check(trees)[0] if not f.code.startswith('W-')], []")
+
+
 def islands_driver_skips_guarantees(root):
     sub(root / 'model' / 'drivers' / 'islands.py', r"about == 'reading'", "about == 'readings'")
 
@@ -584,6 +744,37 @@ DEFECTS = [
     ('a rule that finds an error in every program', error_everywhere, ['a program of the corpus gets an error'], True),
     ('a rule that gives an error case of the corpus another code', other_code, ['an error case of the corpus expects'], True),
     ('the model crashes on a file of the corpus', corpus_crashes, ['crashes on a file of the corpus'], True),
+    ('an error a decision expects does not come', expected_error_missing,
+     [f'FOUND    korpus.py: {PROGRAM}: {DECISION} expects {CODE} in line 1 from {RULE}; it gets no error'], 'korpus.py'),
+    ('an error a decision expects comes in another line', expected_error_elsewhere,
+     [f'FOUND    korpus.py: {PROGRAM}: {DECISION} expects {CODE} in line 2 from {RULE}; it gets {CODE} in line 1'], 'korpus.py'),
+    ('a file with expected errors gets one more', expected_error_and_another,
+     [f'FOUND    korpus.py: {PROGRAM}: {DECISION} expects {CODE} in line 1 from {RULE}; it gets {CODE} in line 1, {CODE} in line 2'], 'korpus.py'),
+    ('an entry under expects without the form', entry_without_form, [f'expects "{PROGRAM} {CODE} [[{RULE}]]", which is neither'], False),
+    ('an entry under expects with a file spelled otherwise', entry_spelled_otherwise,
+     [f'expects something of ./{PROGRAM}, which is no file of the corpus'], False),
+    ('an entry under expects with a rule that does not name the decision', entry_of_another_rule,
+     [f'from SELFTEST-01, which is no rule that names {DECISION} under decisions'], False),
+    ('an entry under expects with a code that is not the diagnostic', entry_with_another_code,
+     [f'expects E-SELFTEST-01 from {RULE}, whose diagnostic is {CODE}'], False),
+    ('entries under expects with none and a code for the same rule, at the none', entry_none_beside_code,
+     [f'expects of {PROGRAM} from {RULE} no error, and another entry expects an error'], False),
+    ('entries under expects with none and a code for the same rule, at the code', entry_none_beside_code,
+     [f'expects {CODE} in line 1 of {PROGRAM} from {RULE}, and another entry expects no error'], False),
+    ('entries under expects with none and a code for the same rule, the code from another decision and a defect there',
+     entry_none_beside_a_code_elsewhere, [f'expects of {PROGRAM} from {RULE} no error, and another entry expects an error'], False),
+    ('an entry under expects of a decision that is only proposed', entry_of_a_proposal,
+     [f'FOUND    korpus.py: {PROGRAM}: a program of the corpus gets an error: {CODE} in line 1'], 'korpus.py'),
+    ('an entry under expects of a decision that is superseded', entry_of_a_superseded_decision,
+     [f'FOUND    korpus.py: {PROGRAM}: a program of the corpus gets an error: {CODE} in line 1'], 'korpus.py'),
+    ('an error a decision expects comes in another line, after twelve other files found', expected_error_after_twelve,
+     [f'FOUND    korpus.py: {LAST}: {DECISION} expects {CODE} in line 2 from {RULE}; it gets {CODE} in line 1'], 'korpus.py'),
+    ('the model crashes on a file of the corpus with what a decision expects', corpus_crashes_with_entries,
+     [f'FOUND    korpus.py: {PROGRAM}: {DECISION} expects {CODE} in line 1 from {RULE}; the model crashes on a file of the corpus'], 'korpus.py'),
+    ('a hint file with the error a decision expects, not determined in the rest', expected_error_in_an_open_hint_file,
+     [f'ok       korpus.py: {HINTED}: {DECISION} expects {CODE} in line 1 from {RULE}; it gets {CODE} in line 1'], 'korpus.py'),
+    ('a hint file with the error a decision expects, neither with its hint nor not determined', expected_error_in_a_hint_file,
+     [f', and neither {HINT} nor "not determined"'], 'korpus.py'),
     ('a driver that puts no case before the guarantees about readings', islands_driver_skips_guarantees,
      ['no driver put a case before it'], True),
     ('a delivery to the tick of the receiver at the send time', same_tick_delivery, ['ZS-19 does not hold'], True),
@@ -595,6 +786,11 @@ DEFECTS = [
 
 def decide_a_rule(root):
     sub(planted(root, 'SELFTEST-01'), r'^status: proposed', 'status: decided')
+
+
+def decided_decision_expects(root):
+    # a property outside the seal (ADR-0037): the seal does not see it, risk must
+    expect(root, f'{PROGRAM} {CODE}@1 [[{RULE}]]')
 
 
 def new_question(root):
@@ -705,6 +901,7 @@ RISKS = [
     ('the stop at an open question is removed', stop_planted, stop_removed, 'C', True),
     ('the delivery between islands changes', None, same_tick_delivery, 'B', True),
     ('the stop at an open question between islands is removed', islands_stop_planted, islands_stop_removed, 'C', True),
+    ('a decided decision gets an entry under expects', None, decided_decision_expects, 'C', False),
 ]
 
 
@@ -772,9 +969,14 @@ def main(argv):
         work = local.work
         fresh(work)
         try:
+            small_world(work)
             build(work)
         except NotApplicable as reason:
             return name, 'SKIPPED', str(reason)
+        if isinstance(drivers, str):
+            for other in (work / 'model' / 'drivers').glob('*.py'):
+                if other.name != drivers:
+                    other.unlink()
         cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), 'check', '--vault', str(work / 'docs')]
         cmd += ['--drivers', str(work / 'model' / 'drivers')] if drivers else ['--no-drivers']
         cmd += ['--sources', sources] if sources else []
@@ -795,6 +997,8 @@ def main(argv):
         fresh(base, history=False)                       # two copies without the history: a risk case never touches the real one
         fresh(head, history=False)
         try:
+            small_world(base)
+            small_world(head)
             if both:
                 both(base)
                 if change:
