@@ -21,9 +21,9 @@ Das sind die Ziffern, von denen [[READ-06]] und [[READ-08]] sprechen. Andere Zei
 [True, False, False, False, False, False]
 ```
 
-Ein Blatt, in dem auf eine Ziffer ein anderes Zeichen folgt, das Unicode als Ziffer führt, ist keine Zahl. Es beginnt mit einer Ziffer und ist daher auch kein Name ([[READ-08]]), sondern ein Blatt wie `08:00`; dort hält das Modell an ([[NR-29]]):
+Ein Blatt, in dem auf eine Ziffer ein anderes Zeichen folgt, das Unicode als Ziffer führt, ist keine Zahl. Es beginnt mit einer Ziffer und ist daher auch kein Name ([[READ-08]]), sondern ein Blatt wie `08:00`; dort hält das Modell an ([[NR-43]]):
 
-```fuga clean open=NR-29
+```fuga clean open=NR-43
 (+ 1 1٢)
 ```
 

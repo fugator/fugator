@@ -70,6 +70,8 @@ def text_of(node):
 
 ![[READ-05]]
 
+![[READ-10]]
+
 ![[READ-12]]
 
 ![[READ-18]]
@@ -93,6 +95,8 @@ def text_of(node):
 ![[NR-14]]
 
 ![[NR-29]]
+
+![[NR-43]]
 
 ![[NR-51]]
 
