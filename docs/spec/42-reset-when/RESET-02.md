@@ -3,7 +3,7 @@ type: rule
 id: RESET-02
 title: "Neubeginn"
 status: proposed
-source: "kern 4.3 (E4); die Fälle in Operatoren, `for-each` und nativem Code stehen als Kästen im Kapitel"
+source: "kern 4.3 (E4); die Fälle in `for-each` und nativem Code stehen als Kästen im Kapitel"
 ---
 # RESET-02 Neubeginn
 
@@ -62,7 +62,16 @@ Zustand außerhalb des Körpers läuft weiter, auch der in der Bedingung:
 
 Ein `prev` im Körper, das auf einen Namen außerhalb zurückblickt, liest eine Zelle außerhalb des Körpers; die erreicht der Neubeginn nicht ([[RESET-04]]).
 
-Die Fälle nach "auch" kann das Modell nicht zeigen; für sie stehen im Kapitel drei Kästen.
+Auch Zustand in einem aufgerufenen Operator beginnt neu, denn sein Körper liegt an der Aufrufstelle ([[DEFOP-03]]), hier im Körper des `reset-when`:
+
+```fuga clean value=1,2,1,2,3
+(defop zaehler [] -> Int
+  (let [n (+ (prev n 0) 1)] n))
+(let [t (+ (prev t 0) 1)]
+  (reset-when (= t 3) (zaehler)))
+```
+
+Die übrigen Fälle nach "auch", die Instanzen eines `for-each` und native Operatoren, kann das Modell nicht zeigen; für sie stehen im Kapitel zwei Kästen.
 
 ## Modell
 
@@ -76,6 +85,6 @@ def eval_reset_when(node, env, run):
         not_modelled('effects', f'reset-when in Zeile {node.line} mit {len(body)} Ausdrücken im Körper')
     if truth(evaluate(condition, env, run), 'reset-when'):
         run.anew.append(body[0].path)
-        run = Run({cell: v for cell, v in run.cells.items() if not lies_in(cell[0], body[0].path)}, run.fresh, run.anew, run.shapes)
+        run = Run({cell: v for cell, v in run.cells.items() if not lies_in(cell[0], body[0].path)}, run.fresh, run.anew, run.reads, run.shapes)
     return evaluate(body[0], env, run)
 ```

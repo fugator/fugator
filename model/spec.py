@@ -14,7 +14,8 @@ front matter. The property `type` says what kind of note it is:
     assumption  a statement about the world outside the rules
     decision    a decision record; `status` is draft, proposed, decided, rejected or superseded;
                 while it is draft or proposed it may carry changed code and its examples (--with);
-                once decided it carries a `seal` over its text
+                once decided it carries a `seal` over its text; a typo or a wrong reference in that
+                text is corrected by entries under `errata`, outside the seal (ADR-0044)
     term, page  further notes; only their properties and links are checked
 
 Fenced blocks in chapters and in the notes a chapter embeds:
@@ -28,6 +29,9 @@ Fenced blocks in chapters and in the notes a chapter embeds:
                 ticks=N (how long to run when value does not say it)
     ```small    patterns of small programs the chapter hands to the drivers, one per line;
                 {} stands for an expression
+    ```small top
+                a definition the drivers put on the top level before the expression, in the first
+                line; the lines after it are patterns only that expression uses
 
 A box `> [!missing] word` in a chapter names a part of the language the model does not
 contain yet; what follows it, up to the next box, embed or heading, belongs to it.
@@ -86,6 +90,9 @@ NEEDED = {'chapter': ('title', 'status', 'needs'), 'rule': ('id', 'title', 'stat
 HOMED = ('rule', 'question', 'guarantee', 'assumption')       # embedded by one chapter, and lying in its folder
 WAITING = ('proposed', 'interpretation', 'open')              # a status that waits for a decision
 SEALED = ('decided', 'rejected', 'superseded')                # a decision whose text no longer changes
+CORPUS = ('korpus', 'probe/v2/neu')                          # the folders of the corpus under brainstorming/ (ADR-0010 sentence 3)
+EXPECTS = re.compile(r'^(\S+) (?:none|(E-[A-Z]+-\d+)@([1-9]\d*)) \[\[([^\]|#\s]+)\]\]$')   # an entry under expects (ADR-0037 sentence 2)
+ERRATUM = re.compile(r'^(\d{4}-\d\d-\d\d), (.+?): statt „(.+?)“ lies „(.*)“$')   # an entry under errata (ADR-0044 sentence 2)
 ALLOWED_IMPORTS = {'dataclasses', 'typing', 'math', 'struct', 'itertools', 'functools'}
 REFERENCES = {'open_question': ('open', 0), 'not_modelled': ('missing', 0), 'leave_open': (None, 1),
               'rule': ('rule', 0), 'guarantee': ('guarantee', 0)}
@@ -95,6 +102,7 @@ COMMANDS = ('check', 'queue', 'register', 'sources', 'seal', 'run', 'gaps', 'ris
 # ---- what a change may touch: the classes of `risk` ---------------------------------------------------------
 TRACKED = ('docs', 'model', '.claude', '.github', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'THIRD-PARTY.md', '.gitattributes', '.gitignore')
 HISTORY = ('docs/brainstorming/', 'docs/research/')            # never removed
+PACKAGES = 'docs/brainstorming/packages/'                      # the documents of topic packages: on main they only grow at their end (ADR-0043)
 JUDGE = ('model/', '.claude/', '.github/', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'THIRD-PARTY.md', '.gitattributes', '.gitignore',
          'docs/conventions.md', 'docs/index.md', 'docs/_views/', 'docs/_templates/')    # class B
 OWNED = ('docs/product/', 'docs/glossary/')                    # class C: what the product is for, and its words
@@ -257,10 +265,68 @@ def python_tree(note):
     return ast.parse('\n'.join(out), str(note.path))
 
 
+def listed(value):
+    """A property as a list of its values."""
+    return value if isinstance(value, list) else [value] if value else []
+
+
 def links_of(value):
     """The names of the notes a property links to."""
-    values = value if isinstance(value, list) else [value] if value else []
-    return [m.group(1).strip() for v in values for m in LINK.finditer(str(v))]
+    return [m.group(1).strip() for v in listed(value) for m in LINK.finditer(str(v))]
+
+
+def sections(note):
+    """(the text of a heading, that text and the text below it up to the next heading) for each heading outside a block."""
+    out, block = [], False
+    for line in note.lines[note.start + 1:]:
+        if block or FENCE.match(line):
+            block = not (block and line.strip() == '```')
+        elif line.startswith('#'):
+            title = line.lstrip('#').strip()
+            out.append((title, [title]))
+            continue
+        if out:
+            out[-1][1].append(line)
+    return [(title, '\n'.join(lines)) for title, lines in out]
+
+
+def errata_problems(note):
+    """ADR-0044 sentences 2 and 6: (line, problem) for each entry under errata that is wrong."""
+    out, items, inside = [], [], False
+    for n in range(1, note.start):
+        line = note.lines[n]
+        pair = re.match(r'^([A-Za-z_][\w-]*):\s*(.*)$', line)
+        if pair:
+            inside = pair.group(1) == 'errata'
+            if inside and pair.group(2).strip() not in ('', '[]'):
+                out.append((n + 1, 'errata stand as a list with one entry per line (ADR-0044 sentence 2)'))
+            continue
+        item = re.match(r'^\s+-\s+(.*?)\s*$', line)
+        if inside and item:
+            items.append((n + 1, item.group(1)))
+        elif inside and line.strip():
+            out.append((n + 1, f'errata: the line {line.strip()} is no indented entry of the list (ADR-0044 sentence 2)'))
+    found = sections(note)
+
+    def plain(text):
+        return ' '.join(text.replace('[[', '').replace(']]', '').split())
+
+    for n, value in items:
+        m = ERRATUM.match(unquote(value)) if len(value) > 1 and value[0] == value[-1] == '"' else None
+        if not m:
+            out.append((n, f'errata entry {value} is not "<date>, <section>: statt „<stands>“ lies „<right>“" (ADR-0044 sentence 2)'))
+            continue
+        bodies = [body for title, body in found if title == m.group(2)]
+        if len(bodies) != 1:
+            out.append((n, f'errata entry {value}: the heading {m.group(2)} stands {len(bodies)} times in the decision, not once'))
+            continue
+        text, part = plain(bodies[0]), ' '.join(m.group(3).split())
+        count, at = 0, text.find(part)
+        while at >= 0:
+            count, at = count + 1, text.find(part, at + 1)
+        if count != 1:
+            out.append((n, f'errata entry {value}: „{m.group(3)}“ stands {count} times from the heading {m.group(2)} to the next, not once'))
+    return out
 
 
 def seal_of(note):
@@ -298,7 +364,7 @@ class Spec:
         self.ns = {}                 # all public names of all chapters
         self.references = []         # (note, line, function, ident)
         self.loaded = []             # notes whose code and examples take part, in order
-        self.cases = {}              # guarantee id -> [cases seen, cases that failed]
+        self.cases = {}              # guarantee id -> [cases seen, cases that failed, cases not compared]
 
     # ---- loading ----
     def needed(self, ch, seen=None):
@@ -505,6 +571,9 @@ class Spec:
                 other = self.notes.get(target)
                 if other is not None and other.status in ('superseded', 'rejected') and note.status != 'dropped':
                     self.problems.append((note.path, 1, f'still names {target} under decisions, which is {other.status}'))
+        for entry in self.expected():
+            if entry[5]:
+                self.problems.append((entry[0].path, 1, entry[5]))
         self.check_conventions()
         return {t for n in self.overlays for t in links_of(n.meta.get('changes'))}
 
@@ -525,6 +594,53 @@ class Spec:
             self.problems.append((where, 1, f'its text was changed after it was sealed (the seal says {seal}, the text gives {seal_of(note)})'))
         elif note.status not in SEALED and seal:
             self.problems.append((where, 1, f'carries a seal but is {note.status}'))
+        for line, problem in errata_problems(note):
+            self.problems.append((where, line, problem))
+
+    def expected(self):
+        """ADR-0037 sentences 1 to 3: every entry under expects of a decided decision, as
+        (decision, file, code, line, rule, defect); code and line are None for none, defect is '' when it is none."""
+        home = self.vault / 'brainstorming'
+        names = {p.relative_to(home).as_posix() for folder in CORPUS for p in (home / folder).rglob('*.fuga')}
+        out = []
+        for note in self.notes.values():
+            if note.type != 'decision' or note.status != 'decided':
+                continue
+            for value in listed(note.meta.get('expects')):
+                m = EXPECTS.match(str(value))
+                if not m:
+                    out.append((note, None, None, None, None,
+                                f'expects "{value}", which is neither "<file> <E-CODE>@<line> [[<rule>]]" nor "<file> none [[<rule>]]"'))
+                    continue
+                file, code, line, link = m.group(1), m.group(2), int(m.group(3)) if m.group(3) else None, m.group(4)
+                rule, defect = self.notes.get(link), ''
+                if file not in names:
+                    defect = f'expects something of {file}, which is no file of the corpus as the corpus driver names it'
+                elif rule is None or rule.type != 'rule' or note.name not in links_of(rule.meta.get('decisions')):
+                    defect = f'expects something of {file} from {link}, which is no rule that names {note.name} under decisions'
+                elif code and code != rule.meta.get('diagnostic'):
+                    defect = f'expects {code} from {link}, whose diagnostic is {rule.meta.get("diagnostic") or "none"}'
+                out.append((note, file, code, line, link, defect))
+        kinds = {}                                       # none and a code for one file and rule: every entry with the form counts
+        for note, file, code, line, link, defect in out:
+            if file:
+                kinds.setdefault((file, link), set()).add(code is None)
+
+        def against(note, file, code, line, link, defect):
+            if defect or not file or len(kinds[(file, link)]) < 2:
+                return defect
+            if code is None:
+                return f'expects of {file} from {link} no error, and another entry expects an error'
+            return f'expects {code} in line {line} of {file} from {link}, and another entry expects no error'
+        return [e[:5] + (against(*e),) for e in out]
+
+    def expectations(self):
+        """ADR-0037 sentence 4: file -> the entries that are no defect, as (code, line, rule, decision)."""
+        out = {}
+        for note, file, code, line, link, defect in self.expected():
+            if not defect:
+                out.setdefault(file, []).append((code, line, link, note.name))
+        return out
 
     def check_conventions(self):
         """The page that describes the vault names every type, status and required property the tool knows."""
@@ -600,8 +716,10 @@ class Spec:
         """Decided sentences whose wording does not stand word for word in their source: (rows, number checked).
 
         A source "kern 4.1 Nr. 5" is looked up in that numbered sentence of kern.md; otherwise the
-        decisions the note links to; otherwise all Markdown files under the folder."""
-        files = sorted(Path(folder).rglob('*.md')) if Path(folder).is_dir() else []
+        decisions the note links to; otherwise all Markdown files under the folder but the documents
+        of topic packages under packages/ (ADR-0043 sentence 10)."""
+        home = Path(folder)
+        files = sorted(f for f in home.rglob('*.md') if f.relative_to(home).parts[0] != 'packages') if home.is_dir() else []
         if not files:
             return None, 0
         flat = ' '.join(' '.join(f.read_text(encoding='utf-8').split()) for f in files)
@@ -638,25 +756,35 @@ class Spec:
 
     def small(self):
         """The patterns of small programs the chapters hand to the drivers, in the order of loading."""
-        return [line.strip() for note in self.loaded for b in note.blocks if b.lang == 'small' for line in b.text.split('\n') if line.strip()]
+        return [line.strip() for note in self.loaded for b in note.blocks if b.lang == 'small' and b.attrs != 'top'
+                for line in b.text.split('\n') if line.strip()]
+
+    def small_top(self):
+        """Per block marked top: the definition, then the patterns only the expression after it uses."""
+        return [[line.strip() for line in b.text.split('\n') if line.strip()]
+                for note in self.loaded for b in note.blocks if b.lang == 'small' and b.attrs == 'top']
 
     def run_drivers(self, folder):
         """Drivers put cases before the guarantees; every guarantee is counted on the way."""
-        api = types.SimpleNamespace(**self.ns, SMALL=self.small())
+        api = types.SimpleNamespace(**self.ns, SMALL=self.small(), SMALL_TOP=self.small_top(), CORPUS=CORPUS,
+                                    EXPECTS=self.expectations())
         guarantees = dict(self.ns.get('GUARANTEES', {}))
 
-        def counted(ident, holds):
+        def counted(ident, about, holds):
             def check(*case):
                 self.cases[ident][0] += 1
                 result = holds(*case)
+                if result is None and about == 'program':  # not compared: no violation, counted apart
+                    self.cases[ident][2] += 1
+                    return True
                 if not result:
                     self.cases[ident][1] += 1
                 return result
             return check
 
         for ident, (about, holds) in guarantees.items():
-            self.cases[ident] = [0, 0]
-            guarantees[ident] = (about, counted(ident, holds))
+            self.cases[ident] = [0, 0, 0]
+            guarantees[ident] = (about, counted(ident, about, holds))
         api.GUARANTEES = guarantees
         for path in sorted(Path(folder).glob('*.py')):
             try:
@@ -934,13 +1062,17 @@ def cmd_check(args):
         for name, verdict, text in spec.run_drivers(args['drivers']):
             ok = ok and verdict not in ('FOUND', 'CRASH')
             print(f'  {verdict:8} {name}: {text}')
-        for ident, (seen, failed) in sorted(spec.cases.items()):
+        for ident, (seen, failed, apart) in sorted(spec.cases.items()):
             if seen == 0:
                 ok = False
                 print(f'  FAIL     guarantee {ident}: no driver put a case before it')
+            elif apart == seen:
+                ok = False
+                print(f'  FAIL     guarantee {ident}: {seen} cases, none compared')
             else:
                 ok = ok and failed == 0
-                print(f"  {'ok' if failed == 0 else 'FOUND':8} guarantee {ident}: {seen} cases, {failed} violated")
+                uncompared = f', {apart} not compared' if apart else ''
+                print(f"  {'ok' if failed == 0 else 'FOUND':8} guarantee {ident}: {seen} cases{uncompared}, {failed} violated")
     agents = check_agents(Path(args['vault']).resolve().parent, Path(args['vault']).resolve())
     if agents is not None:
         names, problems = agents
@@ -1143,7 +1275,7 @@ def cmd_verdicts(args):
         print(f'ERROR {Path(path).name}:{line}: {problem}', file=sys.stderr)
     if spec.problems:
         return 1
-    api = types.SimpleNamespace(**spec.ns, SMALL=spec.small())
+    api = types.SimpleNamespace(**spec.ns, SMALL=spec.small(), SMALL_TOP=spec.small_top(), CORPUS=CORPUS)
     for path in sorted(Path(args['drivers']).glob('*.py')):
         driver = runpy.run_path(str(path))
         for case, verdict in driver['verdicts'](api) if 'verdicts' in driver else ():
@@ -1208,11 +1340,14 @@ def note_class(old, new):
         return ('C' if old.status in FINAL else 'B'), 'a chapter or page was removed or renamed'
     if (old.type, old.meta.get('id')) != (new.type, new.meta.get('id')):
         return 'STOP', 'the type or the id of a note changed'
+    was = listed(old.meta.get('errata'))
+    if listed(new.meta.get('errata'))[:len(was)] != was:
+        return 'STOP', 'an entry under errata changed or went; entries only come at the end of the list (ADR-0044 sentence 6)'
+    if old.type == 'decision' and old.status in SEALED and (seal_of(old) != seal_of(new) or old.meta.get('seal') != new.meta.get('seal')):
+        return 'STOP', 'the text or the seal of a decided decision changed'      # also when its status changes with it
     if old.status != new.status and (old.status in FINAL or new.status in FINAL):
         return 'C', f'status {old.status} -> {new.status}'
     if old.type == 'decision' and old.status in SEALED:
-        if seal_of(old) != seal_of(new) or old.meta.get('seal') != new.meta.get('seal'):
-            return 'STOP', 'the text or the seal of a decided decision changed'
         return 'C', 'the properties of a decided decision changed'
     if old.status not in FINAL:
         return 'A', f'{old.status or old.type}, not decided'
@@ -1240,6 +1375,8 @@ def path_class(rel, old, new):
     if rel.startswith(HISTORY):
         if new is None:
             return 'STOP', 'the history is never removed'
+        if old is not None and rel.startswith(PACKAGES) and not new.startswith(old):
+            return 'STOP', 'the document of a topic package changed other than by text at its end (ADR-0043 sentence 10)'
         return ('A', 'a new working file') if old is None else ('B', 'an existing file of the history changed')
     if any(rel == j or (j.endswith('/') and rel.startswith(j)) for j in JUDGE):
         return 'B', 'the judge and the rules of work'
@@ -1272,7 +1409,8 @@ def cmd_risk(args):
     C: something decided is touched, a status is given that only Johannes gives, a program that
        stopped at an open question gets a verdict, or an input of a session that stopped at an open
        question gets a result or a fault of the program.
-    STOP: something that never happens: history or a note removed, the text of a decided decision changed."""
+    STOP: something that never happens: history or a note removed, the text of a decided decision changed,
+          the document of a topic package changed other than at its end, an entry under errata changed or removed."""
     root = Path(args['vault']).resolve().parent
     if not args['base']:
         print('risk needs --base: a git ref such as origin/main, or a folder')
@@ -1289,8 +1427,11 @@ def cmd_risk(args):
         if old.get(rel) == new.get(rel):
             continue
         if rel not in new and ident(rel, old) in arrived:                # the same id lives on under another path
-            status = parse_note(Path(rel), old[rel].decode('utf-8')).status
-            found.append(('C' if status in FINAL else 'A', f'moved to {arrived[ident(rel, old)]}', rel))
+            there = arrived[ident(rel, old)]
+            was, now = parse_note(Path(rel), old[rel].decode('utf-8')), parse_note(Path(there), new[there].decode('utf-8'))
+            moved, changed = 'C' if was.status in FINAL else 'A', note_class(was, now)    # a move hides no stop
+            found.append((changed[0], f'moved to {there}; {changed[1]}', rel) if ORDER.index(changed[0]) > ORDER.index(moved)
+                         else (moved, f'moved to {there}', rel))
             continue
         found.append(path_class(rel, old.get(rel), new.get(rel)) + (rel,))
     lines = []

@@ -1,0 +1,38 @@
+---
+type: rule
+id: PURE-05
+title: "Rein heißt ohne Zustand und ohne Wirkung"
+status: proposed
+decisions:
+  - "[[ADR-0042]]"
+implementation: "noch keine: Das Modell leitet nicht ab, ob ein Operator Zustand hat (Kasten `derived` in [[52-defop]]), und kennt keine Wirkungen (Kasten `effects` in [[30-names]])"
+---
+# PURE-05 Rein heißt ohne Zustand und ohne Wirkung
+
+> Rein heißt ohne Zustand und ohne Wirkung.
+
+Der erste Satz von Z9 ([[ADR-0042]]). `kern.md` 3 Nr. 1 sagt „Rein ist er ohne Zustand und ohne `send`“, und 9.4 rechnet zu „sendet“ „`send` und die anderen Wirkungen“. Lesen macht nicht unrein (kern 3 Nr. 1, Nachtrag vom 03.12.2026). Welche Formen Wirkungen sind, sagt [[PURE-06]].
+
+`doppelt` ist rein, und ein `fn` darf ihn aufrufen; das Modell rechnet es:
+
+```fuga clean value=6
+(defop doppelt [(x Int)] -> Int (* x 2))
+(let [f (fn [y] (doppelt y))]
+  (f 3))
+```
+
+`frisch` liest nur und ist rein ([[DEFOP-17]]); das Modell hält an, weil es das nicht ableitet:
+
+```fuga clean open=derived
+(defop frisch [] -> Bool (entered?))
+(let [f (fn [] (frisch))]
+  (f))
+```
+
+`halte` hat Zustand und ist nicht rein; der Satz von [[FN-13]] verlangt E-REIN-01 am Aufruf in Zeile 2:
+
+```fuga open=derived
+(defop halte [(c Bool)] -> Int (every-when c 1))
+(let [f (fn [] (halte true))]
+  (f))
+```

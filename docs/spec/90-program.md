@@ -37,6 +37,8 @@ def check_text(text):
         trees = read(text)
     except ReadError as stop:
         return [Finding('E-READ-01', stop.line, str(stop))], []
+    except Unspecified as stop:                           # reading itself stops at an open question
+        return [], [str(stop)]
     return check(trees)
 ```
 
@@ -78,8 +80,8 @@ def run_text(text, ticks):
 Traceback (most recent call last):
     ...
 Rejected: E-KAUSAL-01
->>> run_text('(* 65536 65536)', 1)
+>>> run_text('(smooth 3)', 1)
 Traceback (most recent call last):
     ...
-Unspecified: NR-15: * verlässt 32 Bit
+Unspecified: library: Operator smooth in Zeile 1
 ```

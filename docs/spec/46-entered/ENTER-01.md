@@ -49,16 +49,11 @@ Im Tick fest heißt: Wer den Wert zweimal liest, bekommt zweimal dasselbe, auch 
 
 ## Modell
 
-Das Bit eines Kontexts hält, ob er bei der vorigen Aktivierung des umgebenden Kontexts aktiv war ([[ENTER-04]]). `(entered?)` liest es aus den Zellen, also aus den Ticks davor ([[TICK-02]]); fehlt es, ist es die erste Aktivierung überhaupt. Bindet ein `let` oder ein Parameter den Namen `entered?`, wird statt dessen sein Wert aufgerufen ([[46-entered]]).
+Das Bit eines Kontexts hält, ob er bei der vorigen Aktivierung des umgebenden Kontexts aktiv war ([[ENTER-04]]). `(entered?)` liest es aus den Zellen, also aus den Ticks davor ([[TICK-02]]); fehlt es, ist es die erste Aktivierung überhaupt. Bindet ein `let` oder ein Parameter den Namen `entered?`, wird statt dessen sein Wert aufgerufen ([[20-expressions]]).
 
 ```python
 @form('entered?')
 def eval_entered(node, env, run):
-    if 'entered?' in env.places:             # a let or a parameter binds the name: its value is called (chapter 20)
-        value = evaluate(node.items[0], env, run)
-        if not callable(value):
-            not_modelled('signatures', f'entered? in Zeile {node.line} ist keine Funktion')
-        return value([evaluate(a, env, run) for a in node.items[1:]], run)
     top_level_runs(run)
     return run.cells.get((context_of(node, run), ENTRY)) is not True
 ```

@@ -21,7 +21,7 @@ needs:
 
 Der Prüfer schreibt jedes `(entered?)` auf; [[ENTER-09]] liest daraus. Er hält an, wo der Satz, der den Wert bestimmt, noch nicht im Modell steht: im Körper eines `reset-when` und eines `every-when` (Kästen `reset-entry` und `slower-entry` unten). Mit Argumenten ist der Aufruf nicht bestimmt (Kasten `signatures`), auch in einem Zweig, der nie läuft.
 
-Bindet ein `let` oder ein Parameter den Namen `entered?`, ist sein Aufruf der Aufruf dieses Werts, wie am Kopf jedes Aufrufs ([[20-expressions]]); ist der Wert keine Funktion, ist das Programm nicht bestimmt (Kasten `signatures`). Ein solcher Aufruf ist kein `(entered?)`, und der Prüfer schreibt ihn nicht auf. Bindet ein `let` den Namen `entered?`, verdeckt die Bindung den eingebauten Wert im ganzen `let`, auch vor ihr ([[LET-08]]). Die Argumente liest der Prüfer in jedem Fall wie bei jedem Aufruf. Wo die Beispiele dazu einen Wert ergeben, rufen sie einen `fn` auf ([[50-fn]]).
+Bindet ein `let` oder ein Parameter den Namen `entered?` oder heißt ein `defop` so ([[DEFOP-08]]), ist sein Aufruf der Aufruf dieses Werts, wie am Kopf jedes Aufrufs ([[20-expressions]]); ist der Wert keine Funktion, ist das Programm nicht bestimmt (Kasten `signatures`). Ein solcher Aufruf ist kein `(entered?)`, und der Prüfer schreibt ihn nicht auf. Bindet ein `let` den Namen `entered?`, verdeckt die Bindung den eingebauten Wert im ganzen `let`, auch vor ihr ([[LET-08]]). Die Argumente liest der Prüfer in jedem Fall wie bei jedem Aufruf. Wo die Beispiele dazu einen Wert ergeben, rufen sie einen `fn` auf ([[50-fn]]).
 
 Das Bit eines Kontexts ist eine Zelle (E16 Regel 6: "`entered?` ist eine Zelle"). Sie trägt den Ort des Zweigs, dessen Eintritt sie festhält, und einen Namen, den kein Name in Fuga haben kann. Dieser Ort liegt im umgebenden Kontext, dem das Bit gehört ([[ENTER-04]]); die oberste Ebene hat den leeren Ort.
 
@@ -32,11 +32,7 @@ TOP = ()                # the place of the top level, around every other place
 
 @scanner('entered?')
 def scan_entered(node, scope, owner, facts):
-    head = resolve(node.items[0], scope, owner, False)
-    if head.binding is not None:             # a let or a parameter binds the name: a call of its value, as at every head
-        facts.uses.append(head)
-        facts.note('called', head)
-    elif len(node.items) > 1:
+    if len(node.items) > 1:
         leave_open(facts, 'signatures', f'entered? mit Argumenten in Zeile {node.line}')
     else:
         facts.note('entered', node)
@@ -149,15 +145,6 @@ In der Bedingung steht `(entered?)` nicht im Körper; es liest den Kontext, in d
 ```fuga clean open=library
 (for-each [p [1 2 3]]
   (entered?))
-```
-
-> [!missing] operator-entry
-> Für einen Operator ist der Kontext die Aufrufstelle (kern 4.4 Nr. 1): `(entered?)` im Körper sagt, ob der Aufruf eintritt. Ein eigener Zweig mit `(entered?)` gibt dem Operator Zustand (kern 3 Nr. 1). Das Modell kennt kein `defop`.
-
-```fuga clean open=library
-(defop frisch [] -> Bool
-  (entered?))
-(frisch)
 ```
 
 > [!missing] texel-entry
