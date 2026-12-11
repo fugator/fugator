@@ -33,7 +33,7 @@ Zwei `_` im selben `let` binden nichts zweimal; [[LET-02]] („Jeder Name wird i
   3)
 ```
 
-Ein `fn` mit `_` als Parameter bekommt das Argument an dieser Stelle und liest es nicht; die Argumente der anderen Parameter bleiben an ihrer Stelle:
+Ein `fn` mit `_` als Parameter bekommt das Argument an dieser Position und liest es nicht; die Argumente der anderen Parameter bleiben an ihrer Position:
 
 ```fuga clean value=1
 (let [f (fn [_] 1)]
@@ -64,7 +64,7 @@ Dass ein Aufruf das Argument an `_` weglassen darf, sagt der Satz nicht. Fehlt e
   (f))
 ```
 
-Den Ausdruck an `_` liest der Prüfer wie jeden anderen und meldet, was er dort findet: kern 7 Nr. 13 spricht nach [[ADR-0019]] nur vom Rechnen ([[IF-03]]). Hier steht dort ein Kreis ohne `prev` ([[CYCLE-01]]), dann keiner mehr:
+Den Ausdruck an `_` liest der Prüfer wie jeden anderen und meldet, was er dort findet: kern 7 Nr. 13 spricht nach [[ADR-0019]] nur vom Rechnen ([[IF-03]], [[LET-16]]). Hier steht dort ein Kreis ohne `prev` ([[CYCLE-01]]), dann keiner mehr:
 
 ```fuga finding=E-KAUSAL-01@1
 (let [_ (let [x x] x)]
@@ -76,7 +76,7 @@ Den Ausdruck an `_` liest der Prüfer wie jeden anderen und meldet, was er dort 
   2)
 ```
 
-Er gehört zu keiner Bindung, sieht aber die Namen des `let` wie der Ausdruck einer Bindung an seiner Stelle: die davor mit Wert, die danach nur in `prev` ([[LET-03]]):
+Er gehört zu keiner Bindung, sieht aber die Namen des `let` wie der Ausdruck einer Bindung an derselben Position: die davor mit Wert, die danach nur in `prev` ([[LET-03]]):
 
 ```fuga finding=E-NAME-01@1
 (let [_ a
@@ -90,7 +90,7 @@ Er gehört zu keiner Bindung, sieht aber die Namen des `let` wie der Ausdruck ei
   a)
 ```
 
-Auch `_` hat seine Stelle im `let`. Der Name danach sieht in seinem Ausdruck noch den äußeren Namen und hat im Körper seinen eigenen Wert ([[LET-04]]):
+Auch `_` zählt in der Reihenfolge des `let` mit. Der Name danach sieht in seinem Ausdruck noch den äußeren Namen und hat im Körper seinen eigenen Wert ([[LET-04]]):
 
 ```fuga clean value=2
 (let [x 1]
@@ -99,4 +99,4 @@ Auch `_` hat seine Stelle im `let`. Der Name danach sieht in seinem Ausdruck noc
     x))
 ```
 
-Der nächste Satz von P6, „Ob der Ausdruck gerechnet wird, sagt kern 7 Nr. 13.“, wird keine eigene Regel: Er verweist nur, und ein Programm kann ihn nicht verletzen. Das Modell rechnet den Ausdruck an `_` wie den jeder Bindung, auch wenn niemand ihn braucht; für kern 7 Nr. 13 hat es noch keine Regel. Den Satz zu `for-each` trägt [[LET-15]]. Wie die Stelle einer Zelle unter `_` heißt, fragt [[NR-42]]; in `defop` fragt [[NR-48]], was `_` dort heißt.
+Ob der Ausdruck an `_` gerechnet wird, sagt der nächste Satz von P6 ([[LET-16]]); den Satz zu `for-each` trägt [[LET-15]]. Wie die Stelle einer Zelle unter `_` heißt, fragt [[NR-42]]; in `defop` fragt [[NR-48]], was `_` dort heißt.

@@ -20,6 +20,8 @@ needs:
 
 ![[LET-09]]
 
+![[LET-16]]
+
 ![[LET-15]]
 
 ![[NR-30]]
@@ -28,7 +30,7 @@ needs:
 
 ## Was der Prüfer an einem `let` aufschreibt
 
-Für jedes `let` hält der Prüfer fest, welche Namen es bindet und bis zu welcher Stelle sie dort, wo er gerade liest, schon ihren Wert haben. Die Regeln dieses Kapitels lesen daraus. An `_` bindet das `let` nichts ([[LET-09]]); den Ausdruck dort liest der Prüfer wie jeden anderen, aber er gehört zu keiner Bindung.
+Für jedes `let` hält der Prüfer fest, welche Namen es bindet und bis zu welcher Position sie dort, wo er gerade liest, schon ihren Wert haben. Die Regeln dieses Kapitels lesen daraus. An `_` bindet das `let` nichts ([[LET-09]]); den Ausdruck dort liest der Prüfer wie jeden anderen, aber er gehört zu keiner Bindung.
 
 ```python
 @dataclass
