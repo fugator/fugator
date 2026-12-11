@@ -24,3 +24,13 @@ Wortgleich aus E13, wie [[ADR-0056]] unter Z1 ihn zitiert. Auf dem Raster ist da
 ```fuga clean open=time-values
 tick-dt
 ```
+
+## Modell
+
+`tick-dt` misst das Modell in Einheiten der Show-Zeit ([[ISLAND-01]]). Im ersten Tick gibt es keinen vorigen; dort gilt [[ISLAND-29]].
+
+```python
+def period(clock, k):
+    """The show time since the previous tick of the island; in its first tick the time until its second."""
+    return clock.time(k) - clock.time(k - 1) if k > 0 else clock.time(1) - clock.time(0)
+```

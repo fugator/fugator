@@ -32,3 +32,19 @@ Die Island `show` sendet in Tick 1 (8,333 ms, Sample 400). Block 1 (Samples 256 
   (send n -> m))
 (port klang m)
 ```
+
+## Modell
+
+`arrival` sagt für jede Uhr, welcher Tick eine Nachricht liest. Wann ein Tick einer Island im Sample-Takt begonnen hat, sagt ihre Uhr: wenn sein Block begonnen hat ([[ISLAND-22]]). Auf dem Raster ist es [[ISLAND-03]] mit den Ticks, die nach [[ISLAND-05]] als gerechnet zählen.
+
+```python
+def begun_samples(rate, block, t):
+    """How many samples of an island on the sample clock have begun at time t: those of every block that has begun."""
+    return Clock(rate, block=block).begun(t)
+
+
+def arrival(clock, sent, leaves, offset=0):
+    """The tick of a receiver on this clock that reads a message sent at `sent` that leaves at `leaves`: the first after
+    its send time that has not begun when it leaves; events to the sample clock offset samples later (ISLAND-33)."""
+    return clock.first(sent + tick_time(clock.rate, offset), clock.begun(leaves))
+```

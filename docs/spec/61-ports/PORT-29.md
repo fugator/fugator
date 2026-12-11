@@ -5,6 +5,7 @@ title: "Ein Control vor der ersten Nachricht"
 status: decided
 decisions:
   - "[[ADR-0056]]"
+implementation: "`eval_control` in [[PORT-26]]: vor der ersten Nachricht `start_value` ([[PORT-09]]) mit dem `:default` der Deklaration an der Stelle des Startwerts am Port; jede andere Angabe der Deklaration hält am Kasten `library` (`reading_stops` in [[61-ports]])"
 ---
 # PORT-29 Ein Control vor der ersten Nachricht
 
@@ -18,11 +19,11 @@ Das Beispiel der Karte: Der Fader steht beim Start auf 0.3. `main` liest in Tick
 >>> text = '''(Control helligkeit :default 0.8)
 ... (control helligkeit)'''
 >>> island_values(text, 'main', 2, faders={'helligkeit': {0: 0.3}})
-[0.8, 0.3]
+[0.800000011920929, 0.30000001192092896]
 >>> text = '''(Control helligkeit :default 0.8)
 ... (defisland licht :tick 120 (control helligkeit))'''
 >>> island_values(text, 'licht', 3, faders={'helligkeit': {0: 0.3}})
-[0.8, 0.3, 0.3]
+[0.800000011920929, 0.30000001192092896, 0.30000001192092896]
 ```
 
 Ein `:init` am Leser geht dem `:default` vor:
@@ -31,7 +32,7 @@ Ein `:init` am Leser geht dem `:default` vor:
 >>> text = '''(Control helligkeit :default 0.8)
 ... (control helligkeit :init 0.5)'''
 >>> island_values(text, 'main', 2, faders={'helligkeit': {0: 0.3}})
-[0.5, 0.3]
+[0.5, 0.30000001192092896]
 ```
 
 ```fuga clean open=library

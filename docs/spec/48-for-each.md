@@ -18,7 +18,7 @@ Das Kapitel bringt die Regeln des Pakets Sammlungen ([[ADR-0052]]) zu `for-each`
 
 ## Sammlungen als Werte
 
-Eine Liste ist im Modell ein Tupel ihrer Elemente, ein Pool ein Tupel seiner Plätze, jeder mit einem Wert oder leer, dazu je Platz die Generation und die Reihenfolge, in der die Plätze belegt wurden. Eine `Seq` ist für den Typ eine Liste ([[COLL-06]]); das Modell hält sie als Liste. Events kennt das Modell nicht: Sie kommen aus Ports, und die kennt es noch nicht (Kasten `ports` in [[60-islands]]). In den Beispielen steht eine Liste als `[1|2|3]`, weil ein Leerzeichen dort die Ticks trennt, ein Pool als `<1|_|3>`, mit `_` für einen leeren Platz.
+Eine Liste ist im Modell ein Tupel ihrer Elemente, ein Pool ein Tupel seiner Plätze, jeder mit einem Wert oder leer, dazu je Platz die Generation und die Reihenfolge, in der die Plätze belegt wurden. Eine `Seq` ist für den Typ eine Liste ([[COLL-06]]); das Modell hält sie als Liste. Events sind im Modell wie eine Liste: die Werte in der Folge, in der ein Tick sie liest ([[PORT-05]]). Dass die Sammlung eines `for-each` Events sind, sieht der Prüfer nicht, und dort hält er an (Kasten `signatures` in [[20-expressions]]). In den Beispielen steht eine Liste als `[1|2|3]`, weil ein Leerzeichen dort die Ticks trennt, ein Pool als `<1|_|3>`, mit `_` für einen leeren Platz.
 
 Die Art der Elemente rechnet das Modell nur, wo es sie sieht: Eine Liste aus Zahlen einer Art ist eine Liste dieser Art, eine Liste aus `Int` und `Float` hat Elemente verschiedener Art, und was dann gilt, sagen die Typen, die das Modell nicht prüft (Kasten `signatures` in [[20-expressions]]).
 

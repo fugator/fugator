@@ -6,6 +6,7 @@ status: decided
 source: "kern 7 Nr. 7"
 decisions:
   - "[[ADR-0056]]"
+implementation: "`start_value` in [[PORT-09]]; den Fehler meldet [[PORT-07]]"
 ---
 # PORT-06 Startwert
 

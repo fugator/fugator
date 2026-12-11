@@ -6,6 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0056]]"
 diagnostic: E-FORM-03
+implementation: "der Scanner von `defisland` in [[60-islands]] legt mit `head_fault` ([[ISLAND-14]]) einen falsch geschriebenen Kopf zu den Formen, die [[FORM-01]] mit `E-FORM-03` meldet"
 ---
 # ISLAND-11 `:block` nur an einem Takt als Zahl
 
@@ -30,4 +31,17 @@ Mit einer Zahl hinter `:tick` ist es gültig. Die Island sendet in jedem Sample 
 ```fuga clean value=0,1,1
 (defisland klang :tick 48000 :block 256 :out [(n Int :init 0)] (send 1 -> n))
 (port klang n)
+```
+
+## Modell
+
+```python
+def block_fault(head):
+    """:block without a positive whole number, or at an island whose :tick is not a number."""
+    block = head.get(':block')
+    if block is None:
+        return None
+    if not positive(block) or clock_written(head.get(':tick'))[0] != 'raster':
+        return f':block {text_of(block)} an der Island {head.name.text}'
+    return None
 ```

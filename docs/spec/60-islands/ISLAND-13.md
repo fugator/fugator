@@ -33,3 +33,19 @@ Jeder andere Wert hinter `:replicate`, etwa `:visual` aus `11-zwei-rechner` und 
 ```fuga clean open=cluster
 (defisland a :tick 60 :replicate :visual :out [(n Int :init 0)] (send 1 -> n))
 ```
+
+## Modell
+
+Jeder andere Wert von `:replicate` gehört zu mehreren Rechnern und hält am Kasten `cluster`.
+
+```python
+def is_exact(head):
+    replicate = head.get(':replicate')
+    return replicate is not None and is_keyword(replicate) and replicate.text == ':exact'
+
+
+def replicate_elsewhere(head, facts):
+    replicate = head.get(':replicate')
+    if replicate is not None and not is_exact(head):
+        leave_open(facts, 'cluster', f':replicate {text_of(replicate)} an der Island {head.name.text}')
+```

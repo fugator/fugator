@@ -19,3 +19,9 @@ Aus Z15 ([[ADR-0056]]), mit E13 ("ohne Bildschirm fester Takt 60") und [[ISLAND-
 ```
 
 Mit Bildschirm ist ein Tick ein gezeigtes Bild (E13), und seine Zeit hängt an der Anzeige; das enthält das Modell nicht (Kasten `display-clock`).
+
+## Modell
+
+```python
+DISPLAY = Clock(60)       # the display clock without a screen; main runs on it too (TICK-01)
+```

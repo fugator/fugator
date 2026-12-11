@@ -5,12 +5,13 @@ title: "Die Zeit nach einer Pause"
 status: decided
 decisions:
   - "[[ADR-0056]]"
+implementation: "kein eigener Code: Ein Zweig, der nicht rechnet, aktiviert kein `every-when` in ihm, und `waited` in [[EVERY-07]] zählt dort nichts dazu; läuft er wieder, gibt `tick_dt` ihm das `tick-dt` um ihn herum"
 ---
 # EVERY-13 Die Zeit nach einer Pause
 
 > In einem Zweig, der pausiert, steht die Zeit: Läuft er wieder, ist `tick-dt` dort das äußere `tick-dt` dieses Ticks.
 
-Aus Z14 ([[ADR-0056]]), mit kern 7 Nr. 10 („die Zeit steht“) und E14 ([[EVERY-12]]). `tick-dt` als Wert kennt das Modell nicht (Kasten `time-values`); `tick-rate` rechnet es. Der Kasten `tick-dt`, an dem das Modell bis dahin anhielt, gibt es nicht mehr.
+Aus Z14 ([[ADR-0056]]), mit kern 7 Nr. 10 („die Zeit steht“) und E14 ([[EVERY-12]]). `tick-dt` als Wert kennt das Modell nicht (Kasten `time-values` in [[60-islands]]); `tick-rate` rechnet es.
 
 Der Zweig läuft in Tick 4 wieder und liest dort 60.0, nicht die Summe seit Tick 1:
 

@@ -6,6 +6,7 @@ status: decided
 source: "W5 Regel 2 (kern 7 Nr. 1)"
 decisions:
   - "[[ADR-0056]]"
+implementation: "`run_islands` in [[61-ports]] rechnet jeden Tick einer Island mit ihren Zellen; was auf oberster Ebene steht, rechnet mit den Zellen von `main`"
 ---
 # ISLAND-18 Zustand liegt in einer Island
 

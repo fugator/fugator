@@ -23,9 +23,9 @@ Satz N1 zu F1, Antwort A ([[ADR-0052]]): „Art der ersten Sammlung“. Über ei
   (< p 15))
 ```
 
-Über Events sind es wieder Events, an den Positionen der Elemente. Events kommen aus Ports, und die kennt das Modell nicht (Kasten `ports` in [[60-islands]]); es hält schon an `port` an:
+Über Events sind es wieder Events, an den Positionen der Elemente. Events kommen aus Ports ([[61-ports]]). Hier liest das Programm den Port des Geräts `stift`, keiner Island des Programms, und dort hält das Modell an (Kasten `sources` in [[61-ports]]):
 
-```fuga clean open=library
+```fuga clean open=sources
 (let [pen (port stift pen)]
   (for-each [e pen] 1))
 ```

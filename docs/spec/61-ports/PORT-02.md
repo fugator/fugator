@@ -31,3 +31,17 @@ Der Eingang `x` und der Ausgang `x` von `b`: `(+ x 10)` liest den Eingang, `-> x
 (defisland b :tick 60 :in [(x Int :from a :init 0)] :out [(x Int :init 0)] (send (+ x 10) -> x))
 (port b x)
 ```
+
+## Modell
+
+```python
+@rule('PORT-02')
+def entries_twice(facts):
+    for node in facts.notes.get('islands', []):
+        head = island_head(node)
+        for side in (':in', ':out'):
+            names = [e.name.text for e in entries(head, side)]
+            for i, e in enumerate(entries(head, side)):
+                if e.name.text in names[:i]:
+                    yield Finding('E-NAME-02', e.node.line, f'{e.name.text} steht zweimal unter {side} der Island {head.name.text}')
+```

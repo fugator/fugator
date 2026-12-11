@@ -5,6 +5,7 @@ title: "Die Island im Sample-Takt"
 status: decided
 decisions:
   - "[[ADR-0056]]"
+implementation: "die Uhr mit `block` in [[60-islands]] (`clock_of` in [[ISLAND-20]]): Die Ticks eines Blocks beginnen zusammen, und `run_islands` in [[61-ports]] rechnet sie nacheinander, wenn der Block beginnt"
 ---
 # ISLAND-22 Die Island im Sample-Takt
 

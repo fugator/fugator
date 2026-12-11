@@ -17,3 +17,16 @@ Aus P1 ([[ADR-0056]]), Satz N24, mit dem Code eines doppelten Namens im `let` ([
 (defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
 (defisland a :tick 120 :out [(m Int :init 0)] (send 2 -> m))
 ```
+
+## Modell
+
+```python
+@rule('ISLAND-16')
+def islands_twice(facts):
+    seen = set()
+    for node in facts.notes.get('islands', []):
+        name = node.items[1].text
+        if name in seen:
+            yield Finding('E-NAME-02', node.line, f"Island '{name}' ist weiter oben schon definiert")
+        seen.add(name)
+```

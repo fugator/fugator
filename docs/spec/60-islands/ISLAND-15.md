@@ -26,3 +26,13 @@ Auch `show` ist eine eingebaute Island (kern 7 Nr. 8). `11-zwei-rechner` schreib
 ```fuga clean open=cluster
 (defisland show :tick 60 :out [(n Int :init 0)] (send 1 -> n))
 ```
+
+## Modell
+
+```python
+@rule('ISLAND-15')
+def island_named_main(facts):
+    for node in facts.notes.get('islands', []):
+        if node.items[1].text in ('main', 'system'):
+            yield Finding('E-NAME-05', node.line, f'eine Island heißt nicht {node.items[1].text}')
+```

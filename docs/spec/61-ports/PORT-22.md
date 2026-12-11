@@ -41,3 +41,28 @@ Am Leser darf ein `:init` lesen; `main` liest in Tick 0 das Control `start` (P4)
 (defisland a :tick 120 :out [(n Float)] (send 1.0 -> n))
 (port a n :init (control start))
 ```
+
+## Modell
+
+Was liest, Zustand hat oder wirkt, sucht der Prüfer im `:init` selbst und in den Operatoren, die es aufruft (`in_body` in [[52-defop]]): `port`, `control`, `send`, `emit`, die Namen `tick-rate`, `tick-dt` und `now` und die Orte, an denen eine Zelle entsteht oder der Kontext gelesen wird.
+
+```python
+def environment_places(facts):
+    """Where the program reads, has state or acts (kern 3 Nr. 8)."""
+    forms = [n.path for t in facts.top for n in inside(t) if is_call(n) and n.items[0].text in ('port', 'control', 'send', 'emit')]
+    names = [u.path for u in facts.uses if u.binding is None and u.name in ('tick-rate',) + TIME]
+    return forms + names + state_places(facts)
+
+
+@rule('PORT-22')
+def init_not_free(facts):
+    places = environment_places(facts)
+    for node in facts.notes.get('islands', []):
+        head = island_head(node)
+        for e in entries(head, ':in') + entries(head, ':out'):
+            init = e.get(':init')
+            if init is not None and (any(lies_in(p, init.path) for p in places)
+                                     or any(lies_in(call.path, init.path) and in_body(defop, places, facts)
+                                            for call, defop in operator_calls(facts))):
+                yield Finding('E-FREI-01', e.node.line, f'das :init von {e.name.text} der Island {head.name.text} ist nicht umgebungsfrei')
+```

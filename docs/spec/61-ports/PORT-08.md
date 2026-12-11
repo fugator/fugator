@@ -5,6 +5,7 @@ title: "Quellen brauchen keinen Startwert"
 status: decided
 decisions:
   - "[[ADR-0056]]"
+implementation: "[[PORT-07]] meldet `E-PORT-02` nur an Ports von Islands des Programms; an jeder anderen Quelle hält das Modell am Kasten `sources` (`reading_stops` in [[61-ports]])"
 ---
 # PORT-08 Quellen brauchen keinen Startwert
 

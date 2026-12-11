@@ -58,3 +58,20 @@ Trägt der Port der Quelle ein `:init`, ist der Eingang gültig. `leser` sendet 
 ```
 
 Im Korpus trägt kein Wert-Port und kein Leser ein `:init`; `brainstorming/formal.md` zählt 14 Stellen (Zeile 200), dazu kommen Stellen in [[SZ-02]], [[SZ-05]] und [[SZ-07]] (F5).
+
+## Modell
+
+```python
+@rule('PORT-07')
+def no_start_value(facts):
+    heads = island_heads(facts.top)
+    for node in facts.notes.get('port-reads', []):
+        (q, n), pairs = read_parts(node, 2)
+        entry = output_of(heads, q.text, n.text)
+        if entry is not None and not is_events(entry) and not all_read(pairs) and None is option(pairs, ':init') is entry.get(':init'):
+            yield Finding('E-PORT-02', node.line, f'(port {q.text} {n.text}) hat vor der ersten Nachricht keinen Startwert')
+    for b, e in facts.notes.get('inputs', []):
+        entry = output_of(heads, text_of(e.get(':from')), e.name.text) if e.get(':from') is not None else None
+        if entry is not None and not is_events(entry) and not all_read(e.options) and None is e.get(':init') is entry.get(':init'):
+            yield Finding('E-PORT-02', e.node.line, f'der Eingang {e.name.text} hat vor der ersten Nachricht keinen Startwert')
+```

@@ -5,6 +5,7 @@ title: "Mehrmals an denselben Wert-Port"
 status: decided
 decisions:
   - "[[ADR-0056]]"
+implementation: "kein eigener Code: Die Nachrichten eines Ticks tragen ihre Nummer in der Folge des Sendens (`compute` in [[61-ports]]), und `read_port` ([[PORT-04]]) liest die letzte in der Folge von [[ISLAND-08]]"
 ---
 # PORT-12 Mehrmals an denselben Wert-Port
 

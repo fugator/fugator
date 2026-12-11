@@ -18,12 +18,23 @@ Das Beispiel des Dokuments: Ändert sich der Fader in Tick 5 von `show` (41,667 
 >>> text = '''(Control helligkeit :default 0.8)
 ... (control helligkeit)'''
 >>> island_values(text, 'main', 4, faders={'helligkeit': {5: 0.3}})
-[0.8, 0.8, 0.8, 0.3]
+[0.800000011920929, 0.800000011920929, 0.800000011920929, 0.30000001192092896]
 ```
 
 Ohne Fader liest `main` immer den `:default`:
 
-```fuga clean value=0.8,0.8,0.8
+```fuga clean value=0.800000011920929,0.800000011920929,0.800000011920929
 (Control helligkeit :default 0.8)
 (control helligkeit)
+```
+
+## Modell
+
+```python
+@form('control')
+def eval_control(node, env, run):
+    (c,), pairs = read_parts(node, 1)
+    declared = next(d for d in run.island.islands.controls if d.items[1].text == c.text)
+    default = option(read_parts(declared, 1)[1], ':default')
+    return read_port(run.island, 'show', c.text, None, 0, lambda: start_value(option(pairs, ':init'), default, env, run))
 ```

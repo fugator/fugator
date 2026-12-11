@@ -35,3 +35,22 @@ Mit 30 Hz kommt nicht in jedem Tick von `main` ein Event an; dann liest er keine
   (let [k (+ (prev k -1) 1)] (send k -> e)))
 (count (port licht e))
 ```
+
+## Modell
+
+Events sind im Modell wie eine Liste ([[48-for-each]]): die Werte in der Folge, in der der Tick sie liest.
+
+```python
+class Events(Items):
+    """The events a tick reads from one port, in the order of ISLAND-08."""
+
+
+EVENTS = {}
+
+
+def events_of(kind):
+    """The class of the events whose values are of this kind."""
+    if kind not in EVENTS:
+        EVENTS[kind] = type('Events', (Events,), {'kind': kind})
+    return EVENTS[kind]
+```

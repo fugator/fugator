@@ -5,6 +5,7 @@ title: "Der Prüfer nennt die Eingänge des Ticks"
 status: decided
 decisions:
   - "[[ADR-0056]]"
+implementation: "`tick_inputs` in [[ISLAND-34]]"
 ---
 # ISLAND-35 Der Prüfer nennt die Eingänge des Ticks
 

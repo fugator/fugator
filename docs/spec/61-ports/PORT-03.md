@@ -6,6 +6,7 @@ status: decided
 source: "E15 (kern 7 Nr. 7)"
 decisions:
   - "[[ADR-0056]]"
+implementation: "`read_port` in [[PORT-04]]; `:read :interpolated` hält am Kasten `library` (`how_read` in [[61-ports]])"
 ---
 # PORT-03 Zwei Lese-Arten
 

@@ -29,14 +29,22 @@ Eine Definition auf oberster Ebene gehört nicht zu diesen Ausdrücken ([[TICK-0
 
 Weil das Modell keine Typen kennt, prüft es am Ende jedes Ticks, ob eine Zelle die Art ihrer Zahl wechselt: was sie davor hielt, was ein `prev` in diesem Tick aus ihr gelesen hat und was sie jetzt hält, auch wenn der Zustand dort neu begann ([[NUM-05]]). Ebenso prüft es den Wert des Programms über alle Ticks.
 
+`main` rechnet neben den anderen Islands des Programms, und wann welche Island einen Tick rechnet, sagt [[61-ports]]; `tick` rechnet einen Tick einer von ihnen. Ihr Körper sind die Ausdrücke, die sie rechnet, und zu Beginn gibt sie ihm die Namen ihrer Eingänge ([[PORT-20]]). Rechnet `tick` ohne Island, ist es ein Tick von `main`, das allein läuft, wie die Treiber es rechnen: mit seinem Takt ([[ISLAND-23]]), ohne Eingang und ohne zugestellte Nachricht.
+
 ```python
-def tick(trees, cells):
-    main = expressions(trees)
+ALONE = []                # what a tick of main reads when it runs alone, as the drivers run it: its clock, no message (61-ports)
+SCHEDULE = []             # how the islands of a program run side by side: function(trees, island, ticks) -> its values (61-ports)
+
+
+def tick(trees, cells, island=None):
+    island = island or ALONE[0]
+    main = expressions(trees) if island.body is None else island.body
     if len(main) > 1:
         not_modelled('effects', f'{len(main)} Ausdrücke auf oberster Ebene')
-    run, env = Run(cells, {}), Env({}, {})
+    run, env = Run(cells, {}, island=island), Env({}, {})
     for define in DEFINED:
         define(trees, env)
+    island.enter(env, run)                               # the names of its inputs (PORT-20)
     value = None
     for tree in main:
         value = evaluate(tree, env, run)
@@ -49,10 +57,7 @@ def tick(trees, cells):
 
 
 def run_program(trees, ticks):
-    cells, values = {}, []
-    for _ in range(ticks):
-        value, cells = tick(trees, cells)
-        values.append(value)
+    values = SCHEDULE[0](trees, 'main', ticks)
     one_kind(values, 'der Wert des Programms')
     return values
 ```

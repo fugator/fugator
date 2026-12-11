@@ -5,6 +5,7 @@ title: "Kein Name verdeckt ein Ziel"
 status: decided
 decisions:
   - "[[ADR-0056]]"
+implementation: "kein eigener Code: Das Ziel hinter `->` liest der Prüfer nicht als Namen, und `eval_send` sendet an den Ausgang dieses Namens (beide in [[61-ports]])"
 ---
 # PORT-14 Kein Name verdeckt ein Ziel
 

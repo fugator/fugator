@@ -6,6 +6,7 @@ status: decided
 source: "E15 (kern 7 Nr. 8)"
 decisions:
   - "[[ADR-0056]]"
+implementation: "`eval_control` in [[PORT-26]]: Ein Control liest wie ein Port mit `:latest`; `:read :interpolated` hält am Kasten `library` (`how_read` in [[61-ports]])"
 ---
 # PORT-25 Ein Control lesen
 
@@ -19,7 +20,7 @@ Der Fader steht beim Start auf 0.3, und `show` gibt das von ihrem Tick 0 an weit
 >>> text = '''(Control helligkeit :default 0.8)
 ... (control helligkeit)'''
 >>> island_values(text, 'main', 3, faders={'helligkeit': {0: 0.3}})
-[0.8, 0.3, 0.3]
+[0.800000011920929, 0.30000001192092896, 0.30000001192092896]
 ```
 
 ```fuga clean open=library

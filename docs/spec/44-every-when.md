@@ -12,7 +12,7 @@ needs:
 ---
 # `every-when`
 
-Ein langsamerer Kontext (E14): `(every-when c körper)` rechnet seinen Körper nur in manchen Ticks und hält dazwischen dessen Wert. Das Kapitel bringt die Form ins Modell, mit ihrem Lauf und ihrem Zustand. Was an ihr Zeit, Events oder Wirkungen braucht, enthält das Modell noch nicht; das steht in den Kästen am Ende.
+Ein langsamerer Kontext (E14): `(every-when c körper)` rechnet seinen Körper nur in manchen Ticks und hält dazwischen dessen Wert. Das Kapitel bringt die Form ins Modell, mit ihrem Lauf, ihrem Zustand, der Zeit in ihrem Körper und dem Verbot, dort Events zu lesen. Was an ihr Wirkungen braucht, steht am Ende.
 
 ## Die Form
 
@@ -20,7 +20,7 @@ Ein langsamerer Kontext (E14): `(every-when c körper)` rechnet seinen Körper n
 
 ## Was der Prüfer an einem `every-when` aufschreibt
 
-Der Prüfer liest Bedingung und Körper wie jeden anderen Ausdruck an dieser Stelle und merkt sich die Form für [[EVERY-03]]. Liest der Körper die Zeit, bleibt das Programm nicht bestimmt (Kasten `tick-dt` unten).
+Der Prüfer liest Bedingung und Körper wie jeden anderen Ausdruck an dieser Stelle und merkt sich die Form für [[EVERY-03]] und [[EVERY-11]].
 
 ```python
 @scanner('every-when')
@@ -32,12 +32,8 @@ def scan_every_when(node, scope, owner, facts):
     condition, body = parts
     facts.note('every-whens', node)
     scan(condition, scope, owner, facts)
-    before = len(facts.uses)
     for e in body:
         scan(e, scope, owner, facts)
-    for use in facts.uses[before:]:
-        if use.binding is None and use.name in ('tick-dt', 'tick-rate'):
-            leave_open(facts, 'tick-dt', f'{use.name} im Körper von every-when, Zeile {use.line}')
 ```
 
 ```fuga finding=E-NAME-01@1
@@ -80,6 +76,32 @@ Ein Kreis durch `every-when` ist ein Kreis ([[CYCLE-01]]). Die Form hält zwar e
 
 ![[EVERY-04]]
 
+## Die Zeit im Körper
+
+Ein `every-when` ist ein langsamerer Kontext: Läuft sein Körper nur in manchen Ticks, ist ein Schritt dort länger als ein Tick außen (E14).
+
+![[EVERY-07]]
+
+![[EVERY-08]]
+
+Anders als ein Zweig eines `if`, der nicht rechnet:
+
+![[EVERY-12]]
+
+![[EVERY-13]]
+
+## Events im Körper
+
+Events gibt es nur im Tick, in dem sie ankommen ([[PORT-05]]). Ein Körper, der nur in manchen Ticks läuft, sähe die Events der Ticks dazwischen nie.
+
+![[EVERY-09]]
+
+![[EVERY-10]]
+
+![[EVERY-11]]
+
+Zum Lesen über die Grenze gibt E14 noch einen Hinweis, wenn `history` oder `delay` im Körper auf einem äußeren Namen steht. Beide gehören der Bibliothek (Kasten `library` in [[20-expressions]]).
+
 ## Ein `reset-when` im Körper
 
 ![[NR-50]]
@@ -87,32 +109,6 @@ Ein Kreis durch `every-when` ist ein Kreis ([[CYCLE-01]]). Die Form hält zwar e
 Bis zur Antwort hält das Modell an, wo die Bedingung eines `reset-when` im Körper einen Namen von außerhalb des Körpers lesen kann. Den Code trägt [[52-defop]], weil er dafür den Aufrufen eines `defop` folgt.
 
 ## Was das Modell noch nicht enthält
-
-### Zeit
-
-> [!missing] tick-dt
-> `tick-dt` im Körper ist die Summe seit dem letzten Lauf (kern 7 Nr. 9), `tick-rate` ihr Kehrwert (E14). Das Modell kennt keine Zeit. Liest der Körper einen der beiden Namen und bindet ihn kein `let`, ist das Programm nicht bestimmt.
-
-```fuga clean open=tick-dt
-(every-when true tick-dt)
-```
-
-```fuga clean open=tick-dt
-(every-when true (+ tick-rate 1))
-```
-
-In der Bedingung ist `tick-dt` die Zeit des Kontexts, in dem die Form steht, ein Wert der Bibliothek wie außerhalb:
-
-```fuga clean open=library
-(every-when (< tick-dt 1) 1)
-```
-
-### Events
-
-> [!missing] events
-> Events direkt im Körper zu lesen ist ein Fehler, auch über einen aufgerufenen Operator, der Events liest, und über eine Funktion von außen, die Events liest oder einfängt und im Körper aufgerufen wird (kern 7 Nr. 9 mit dem Nachtrag vom 03.12.2026). Das Modell kennt keine Events, keine Ports und kein `defop`; einen `fn`, der Events liest oder einfängt, gibt es in ihm deshalb nicht. Was Events liefert, ist ein Operator der Bibliothek; ein Programm, das ihn benutzt, ist deshalb nicht bestimmt (Kasten `library`).
-
-Zum Lesen über die Grenze gibt E14 noch einen Hinweis, wenn `history` oder `delay` im Körper auf einem äußeren Namen steht. Beide gehören der Bibliothek; auch hier ist das Programm nicht bestimmt.
 
 ### Wirkungen
 

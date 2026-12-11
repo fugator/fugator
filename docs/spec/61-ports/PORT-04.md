@@ -12,7 +12,7 @@ decisions:
 
 Aus Z4 ([[ADR-0056]]). E15 sagt „letzter Wert vor dem eigenen Tick“ und „ein Eintrag pro `send` seit dem vorigen eigenen Tick“ ([[PORT-03]]); welche Nachrichten einem Tick zugestellt sind, sagt [[ISLAND-03]], in welcher Folge [[ISLAND-08]]. E13: „Die Bedeutung von Wert-Ports bleibt "letzter Wert vor dem Tick des Empfängers".“
 
-Das Beispiel des Dokuments: `a` aus F2 und `c` mit 50 Hz. `island_values` gibt den Wert des Körpers einer Island in ihren ersten Ticks ([[60-islands]]). Tick 1 von `c` (20 ms) liest die Nachrichten der Ticks 0, 1 und 2 von `a`, Tick 2 (40 ms) die der Ticks 3 und 4:
+Das Beispiel des Dokuments: `a` aus F2 und `c` mit 50 Hz. `island_values` gibt den Wert des Körpers einer Island in ihren ersten Ticks ([[61-ports]]). Tick 1 von `c` (20 ms) liest die Nachrichten der Ticks 0, 1 und 2 von `a`, Tick 2 (40 ms) die der Ticks 3 und 4:
 
 ```pycon
 >>> a = '''(defisland a :tick 120 :out [(n Int :init -1)]
@@ -30,4 +30,38 @@ Ist einem Tick keine Nachricht zugestellt, liest `:latest`, was es zuletzt geles
 (defisland b :tick 30 :out [(n Int :init -1)]
   (let [k (+ (prev k -1) 1)] (send k -> n)))
 (port b n)
+```
+
+## Modell
+
+`read_port` liest einen Port einer Island oder ein Control aus `show`. Die Nachrichten, die schon gesendet sind, liegen im Lauf der Islands ([[61-ports]]); welcher Tick eine liest, sagt `arrival` ([[ISLAND-32]]). Was einem Tick zugestellt ist, liest er in der Folge von [[ISLAND-08]]. Mit `:latest` ist es die letzte Nachricht, die diesem Tick oder einem früheren zugestellt ist: Was ein Tick zuletzt gelesen hat, ist das, was ihm oder einem Tick vor ihm zuletzt zugestellt wurde.
+
+```python
+def in_order_letters(letters):
+    order = in_order(tuple(l.message for l in letters))
+    return sorted(letters, key=lambda l: order.index(l.message))
+
+
+def read_port(turn, sender, port, every, offset, start):
+    """What a tick reads from a port: every message delivered to it as events, or the last one delivered to it or an
+    earlier tick; before the first, the start value."""
+    letters = [l for l in turn.islands.letters if l.message.sender == sender and l.port == port]
+    if every is not None:
+        return every([l.value for l in in_order_letters(letters) if turn.islands.arrival(l, turn, offset) == turn.k])
+    seen = [l for l in letters if turn.islands.arrival(l, turn, 0) <= turn.k]
+    return in_order_letters(seen)[-1].value if seen else start()
+```
+
+`(port q n)` liest den Ausgang `n` der Island `q`: einen Event-Port und mit `:read :all` als Events seiner Art ([[PORT-05]], [[PORT-17]]), sonst mit `:latest`. Events an eine Island im Sample-Takt gehen um ihren Offset später ([[ISLAND-33]]).
+
+```python
+@form('port')
+def eval_port(node, env, run):
+    (q, n), pairs = read_parts(node, 2)
+    turn = run.island
+    entry = output_of(turn.islands.heads, q.text, n.text)
+    every = events_of(port_kind(entry)) if is_events(entry) or all_read(pairs) else None
+    offset = offset_of(turn.head, option(pairs, ':offset')) if is_events(entry) else 0
+    return read_port(turn, q.text, n.text, every, offset,
+                     lambda: of_port(entry, start_value(option(pairs, ':init'), entry.get(':init'), env, run), 'Startwert'))
 ```

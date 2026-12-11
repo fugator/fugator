@@ -37,3 +37,14 @@ SZ-02 erwartet für eine Taste bei Sample 1000 (20,833 ms): "Ton setzt im selben
 >>> deliver(48000, 1000 * SAMPLE + 256 * SAMPLE, begun_samples(48000, 256, 1000 * SAMPLE))
 1257
 ```
+
+## Modell
+
+```python
+def offset_of(head, written):
+    """How many samples later events go to the island with this head: on the sample clock what :offset says, without it
+    one block; elsewhere none."""
+    if head is None or head.get(':block') is None:
+        return 0
+    return integer(written.text) if written is not None else integer(head.get(':block').text)
+```

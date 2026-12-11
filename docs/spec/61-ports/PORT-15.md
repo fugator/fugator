@@ -31,3 +31,12 @@ Aus F7, Antwort A ([[ADR-0056]]), als Satz N18; der Code ist neu. Ein Eingang is
   (send 1.0 -> p))
 (port w p)
 ```
+
+## Modell
+
+```python
+@rule('PORT-15')
+def unknown_target(facts):
+    for node in facts.notes.get('unknown-targets', []):
+        yield Finding('E-PORT-04', node.line, f'das Ziel {node.items[3].text} gibt es nicht')
+```

@@ -6,6 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0056]]"
 diagnostic: E-FORM-03
+implementation: "`entries` und der Scanner von `defisland` in [[60-islands]] legen einen Eintrag, der nicht so geschrieben ist, zu den Formen, die [[FORM-01]] mit `E-FORM-03` meldet"
 ---
 # PORT-01 Die Einträge unter :in und :out
 

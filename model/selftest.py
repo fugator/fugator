@@ -738,6 +738,15 @@ def islands_driver_skips_guarantees(root):
     sub(root / 'model' / 'drivers' / 'islands.py', r"about == 'reading'", "about == 'readings'")
 
 
+def islands_driver_skips_begin(root):
+    sub(root / 'model' / 'drivers' / 'islands.py', r"about == 'begin'", "about == 'begins'")
+
+
+def delivery_dropped(root):
+    # a tick that begins reads only the first message delivered to it; the others are gone
+    sub(one(root, 'rule', r'^def begin_tick\('), r'^(    reading = .*)$', r'\g<1>[:1]')
+
+
 def same_tick_delivery(root):
     sub(one(root, 'rule', r'^def deliver\('), r'<= sent', '< sent')
 
@@ -874,6 +883,9 @@ DEFECTS = [
      [f', and neither {HINT} nor "not determined"'], 'korpus.py'),
     ('a driver that puts no case before the guarantees about readings', islands_driver_skips_guarantees,
      ['no driver put a case before it'], True),
+    ('a driver that puts no case before the guarantees about the beginning of a tick', islands_driver_skips_begin,
+     ['no driver put a case before it'], True),
+    ('a tick that drops a message delivered to it', delivery_dropped, ['ZS-25 does not hold'], 'islands.py'),
     ('a delivery to the tick of the receiver at the send time', same_tick_delivery, ['ZS-19 does not hold'], True),
     ('a step of the islands on which the model fails', islands_driver_crashes, ['IndexError with'], True),
 ]

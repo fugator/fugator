@@ -31,3 +31,18 @@ Aus F1 ([[ADR-0056]]), Satz N5. Entschiedener Text nennt an einer Island `:max-d
 ```fuga clean open=time-values
 (defisland a :tick 60 :max-dt 50 :out [(n Int :init 0)] (send 1 -> n))
 ```
+
+## Modell
+
+Jedes dieser Wörter hält am Kasten des Pakets, das sagt, was es bewirkt; `:replicate` sagt [[ISLAND-13]].
+
+```python
+ELSEWHERE = {':max-dt': 'time-values', ':on-overrun': 'overrun', ':max-catchup': 'overrun', ':nan-guard': 'non-finite',
+             ':resume': 'journal', ':phase': 'phase', ':runs-on': 'cluster', ':placement': 'cluster', ':reanchor': 'cluster'}
+
+
+def words_elsewhere(head, facts):
+    for key, value in head.pairs:
+        if key.text in ELSEWHERE:
+            leave_open(facts, ELSEWHERE[key.text], f'{key.text} an der Island {head.name.text} in Zeile {key.line}')
+```

@@ -6,6 +6,7 @@ status: decided
 source: "E15 (kern 7 Nr. 6)"
 decisions:
   - "[[ADR-0056]]"
+implementation: "kein eigener Code: Jede Island liest nach [[ISLAND-03]] und sendet weiter, was sie gelesen hat; `run_islands` in [[61-ports]] rechnet die Kette"
 ---
 # ISLAND-26 Die Verzögerung summiert sich
 

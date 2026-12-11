@@ -34,3 +34,15 @@ Der Fall F41 der Probe, ohne `module`, `use`, `output` und `fill`; die Probe mel
 ```fuga clean open=sources
 (port kinect bodies)
 ```
+
+## Modell
+
+```python
+@rule('PORT-18')
+def no_such_output(facts):
+    heads = island_heads(facts.top)
+    for node in facts.notes.get('port-reads', []):
+        (q, n), pairs = read_parts(node, 2)
+        if q.text in heads and q.text != 'show' and output_of(heads, q.text, n.text) is None:
+            yield Finding('E-PORT-03', node.line, f'die Island {q.text} hat keinen Ausgang {n.text}')
+```

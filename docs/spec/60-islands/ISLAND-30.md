@@ -21,3 +21,15 @@ Bei `:tick 165` ist die Periode 1.539.490.909 Einheiten und in jedem elften Tick
 ```
 
 Mit 120 Hz geht der Takt auf, und `tick-rate` ist 120.0 ([[ISLAND-27]]).
+
+## Modell
+
+Den Namen `tick-rate` liest das Modell, wo ihn kein `let` und kein Parameter bindet, als Kehrwert des `tick-dt` an seinem Ort ([[EVERY-07]]).
+
+```python
+def tick_rate(node, run):
+    return SECOND / tick_dt(node.path, run)
+
+
+NAMES['tick-rate'] = tick_rate
+```

@@ -19,3 +19,11 @@ Aus Z7 ([[ADR-0056]]), eine Lesart. E13 sagt: "ein Tick ist ein Block als Wert",
 ```
 
 Was ein Block als Wert ist, gehört zu den Typen (K20); das Modell kennt ihn nicht (Kasten `values` in [[20-expressions]]).
+
+## Modell
+
+```python
+def block_clock(n, f):
+    """Tick k of an island on the block clock lies where sample k·n of f samples per second would lie."""
+    return Clock(f, step=n)
+```

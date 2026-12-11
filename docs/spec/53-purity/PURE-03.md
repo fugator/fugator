@@ -5,7 +5,7 @@ title: "Lesen mit Zustand zählt als Zustand"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "noch keine: Das Modell kennt Ports, `:read :interpolated` und `readback` nicht (Kästen `ports` in [[60-islands]] und `library` in [[20-expressions]])"
+implementation: "noch keine: Das Modell kennt `:read :interpolated` und `readback` nicht (Kasten `library` in [[20-expressions]]; für `:read :interpolated` hält es in [[61-ports]] dort an)"
 ---
 # PURE-03 Lesen mit Zustand zählt als Zustand
 

@@ -5,6 +5,7 @@ title: "Islands nach ihrem Namen geordnet"
 status: decided
 decisions:
   - "[[ADR-0056]]"
+implementation: "`in_order` in [[ISLAND-06]] ordnet nach dem Namen der Island, in der Folge seiner Codepunkte"
 ---
 # ISLAND-25 Islands nach ihrem Namen geordnet
 

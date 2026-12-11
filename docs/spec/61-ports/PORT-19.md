@@ -36,3 +36,15 @@ Hieße der Eingang `fix`, hätte `quelle` keinen Ausgang dieses Namens:
 (defisland klang :tick 60 :in [(noten (Events Int) :from tasten)] :out [(m Int :init 0)]
   (send 1 -> m))
 ```
+
+## Modell
+
+```python
+@rule('PORT-19')
+def input_without_output(facts):
+    heads = island_heads(facts.top)
+    for b, e in facts.notes.get('inputs', []):
+        source = text_of(e.get(':from')) if e.get(':from') is not None else None
+        if source in heads and source != 'show' and output_of(heads, source, e.name.text) is None:
+            yield Finding('E-PORT-03', e.node.line, f'die Island {source} hat keinen Ausgang {e.name.text}')
+```

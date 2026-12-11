@@ -5,18 +5,243 @@ status: draft
 date: 2026-12-09
 needs:
   - "[[00-foundations]]"
+  - "[[10-reading]]"
+  - "[[20-expressions]]"
+  - "[[30-names]]"
+  - "[[44-every-when]]"
+  - "[[48-for-each]]"
+  - "[[52-defop]]"
 ---
 # Islands und Zustellung
 
-Eine Island rechnet in ihrem eigenen Takt, und zwei Islands schicken einander Nachrichten. Dieses Kapitel enthält davon die Zustellung zwischen zwei Islands auf dem Raster der Show-Zeit, als kleinen Automaten: wann ein Tick liegt, welche Sendezeit eine Nachricht trägt, wann sie abgeht, welcher Tick des Empfängers sie liest und in welcher Reihenfolge. Es ist der erste Punkt des Einstiegs, der am 04.12.2026 entschieden wurde (`brainstorming/formal.md` Abschnitt 12); der Automat soll dabei die Tick-Ordnung klären (Abschnitt 10 dort).
+Eine Island rechnet in ihrem eigenen Takt, und Islands schicken einander Nachrichten (kern 7). Dieses Kapitel enthält, wie man eine Island schreibt, ihren Takt, `tick-dt` und `tick-rate` und die Zustellung zwischen Islands: wann ein Tick liegt, welche Sendezeit eine Nachricht trägt, wann sie abgeht, welcher Tick des Empfängers sie liest und in welcher Reihenfolge. Die Sätze stehen in [[ADR-0056]]. Wie eine Island ihre Ports liest und beschreibt und wie die Islands eines Programms nebeneinander laufen, steht in [[61-ports]].
 
-Ein Programm in Fuga kommt hier noch nicht vor: Wie man eine Island und eine Nachricht schreibt, enthält das Modell noch nicht (Kasten `island-syntax` unten). Was eine Island rechnet, sieht der Automat nur von außen, als Zahl der Nachrichten, die jeder ihrer Ticks an die andere Island sendet. Die Beispiele sind deshalb Sitzungen in Python.
+Im Modell rechnet jeder Tick ohne Dauer zu seiner Zeit: Er beginnt, liest, was ihm zugestellt ist, rechnet, und was er sendet, geht im selben Augenblick ab. Was in einem Augenblick beginnt, hat begonnen, bevor etwas abgeht, das in diesem Augenblick gerechnet wird. Wie lange ein Tick wirklich dauert, lässt das Modell offen (Kasten `overrun` unten); der Automat am Ende des Kapitels zeigt, was jede Dauer ändern kann.
 
-Der Treiber `model/drivers/islands.py` geht für einige Paare von Islands jeden Zustand durch, den der Automat erreicht, bis kein neuer mehr kommt (KR22 in `brainstorming/formal.md` 13.5), und legt jede Lesung der Zusage [[ZS-19]] vor. Weil der Takt ohne Ende weiterläuft, begrenzt der Treiber die Show-Zeit: Jede Island rechnet die Ticks, die vor dieser Grenze liegen.
+Der Treiber `model/drivers/islands.py` geht für einige Paare von Islands jeden Zustand dieses Automaten durch, bis kein neuer mehr kommt (KR22 in `brainstorming/formal.md` 13.5), und legt jede Lesung den Zusagen [[ZS-19]] und [[ZS-25]] vor. Weil der Takt ohne Ende weiterläuft, begrenzt der Treiber die Show-Zeit: Jede Island rechnet die Ticks, die vor dieser Grenze liegen.
 
-## Eine Island im Modell
+## Eine Island im Programm
 
-Eine Island hat einen Namen, einen Takt auf dem Raster (Ticks je Sekunde) und für ihre ersten Ticks die Zahl der Nachrichten, die jeder davon an die andere Island sendet. Alle späteren Ticks senden nichts.
+Eine Island schreibt man `(defisland name kopf… körper…)`: nach dem Namen der Kopf aus Schlüsselwörtern und ihren Werten, dann der Körper. Der Körper ist wie jeder Körper eine Folge von Ausdrücken (kern 2 Nr. 12), und er rechnet in jedem Tick der Island, wie die Ausdrücke auf oberster Ebene in jedem Tick von `main` ([[TICK-01]]).
+
+![[ISLAND-09]]
+
+![[ISLAND-14]]
+
+![[ISLAND-10]]
+
+![[ISLAND-11]]
+
+![[ISLAND-12]]
+
+![[ISLAND-13]]
+
+### Was der Prüfer an einer Island aufschreibt
+
+Unter `:in` und `:out` stehen die Ports der Island, ein Eintrag je Port ([[PORT-01]]). Der Prüfer liest einen Eintrag als Name, Typ und Paare aus Schlüsselwort und Wert. Was nicht so geschrieben ist, eine Angabe, die die Richtung nicht kennt, und `:read` oder `:init` an Events ([[PORT-21]]) legt er zu den Formen, die [[FORM-01]] mit `E-FORM-03` meldet.
+
+```python
+@dataclass(frozen=True)
+class Entry:
+    """An entry under :in or :out as it is written: (name Type keyword value …)."""
+    node: object
+    name: object
+    type: object
+    options: tuple        # (keyword, value)
+
+    def get(self, word):
+        return next((value for key, value in self.options if key.text == word), None)
+
+
+WORDS = {':in': (':from', ':init', ':read', ':offset', ':on'), ':out': (':init', ':to')}    # PORT-01
+
+
+def is_events(entry):
+    return is_call(entry.type) and entry.type.items[0].text == 'Events'
+
+
+def entry_of(node, words):
+    """The entry, or None if it is not a name, a type and pairs of a keyword this direction knows and a value."""
+    if not (is_call(node) and is_name(node.items[0]) and len(node.items) >= 2 and len(node.items) % 2 == 0):
+        return None
+    pairs = tuple(zip(node.items[2::2], node.items[3::2]))
+    if not all(is_keyword(key) and key.text in words for key, value in pairs):
+        return None
+    return Entry(node, node.items[0], node.items[1], pairs)
+
+
+def entries(head, side):
+    """The entries under :in or :out of a head; None if one of them is not written as one."""
+    vector = head.get(side)
+    if vector is None:
+        return ()
+    if not (isinstance(vector, Seq) and vector.open == '['):
+        return None
+    found = tuple(entry_of(item, WORDS[side]) for item in vector.items)
+    if None in found or any(is_events(e) and (e.get(':read') or e.get(':init')) for e in found):
+        return None
+    return found
+```
+
+Den Körper liest der Prüfer mit den Eingängen als innerster Ebene, alle von Anfang an mit Wert: Ein Eingang steht im Körper für das, was er liest ([[PORT-20]]). Um den Körper liegt die oberste Ebene wie um jede ihrer Formen; einen `let` von außen gibt es nicht, denn eine Island steht nur auf oberster Ebene ([[ISLAND-17]]). Ein `:init` im Kopf liest der Prüfer auf oberster Ebene; was es lesen darf, sagt [[PORT-22]].
+
+```python
+@dataclass
+class Inputs(Frame):
+    island: object = None     # the head of the island whose body this is
+
+
+def island_heads(trees):
+    """The heads of the islands written on the top level, by name; of two with the same name the first (ISLAND-16)."""
+    heads = {}
+    for tree in trees:
+        if is_call(tree) and tree.items[0].text == 'defisland':
+            head = island_head(tree)
+            if head is not None and head_fault(head) is None and None not in (entries(head, ':in'), entries(head, ':out')):
+                heads.setdefault(head.name.text, head)
+    return heads
+
+
+def written_islands(trees):
+    """The names of the islands written on the top level, also of those not written as one."""
+    return [t.items[1].text for t in trees if is_call(t) and t.items[0].text == 'defisland' and len(t.items) > 1 and is_name(t.items[1])]
+
+
+@scanner('defisland')
+def scan_defisland(node, scope, owner, facts):
+    if len(node.path) > 1:
+        facts.note('nested-islands', node)
+        return
+    head = island_head(node)
+    fault = 'defisland ist nicht als (defisland name :tick … körper) geschrieben' if head is None else head_fault(head)
+    if fault is None and None in (entries(head, ':in'), entries(head, ':out')):
+        fault = f'ein Eintrag unter :in oder :out der Island {head.name.text} ist nicht als (name Typ angaben…) geschrieben'
+    if fault is not None:
+        facts.malformed.append((node.line, fault))
+        return
+    facts.note('islands', node)
+    words_elsewhere(head, facts)
+    replicate_elsewhere(head, facts)
+    if head.name.text == 'show':
+        leave_open(facts, 'cluster', f'eine Island mit dem Namen show in Zeile {node.line}')
+    if is_exact(head) and clock_written(head.get(':tick')) == ('display',):
+        leave_open(facts, 'offline', f'die Island {head.name.text} im Bildtakt mit :replicate :exact')
+    for entry in entries(head, ':in') + entries(head, ':out'):
+        if entry.get(':init') is not None:
+            scan(entry.get(':init'), scope, None, facts)
+    inputs = entries(head, ':in')
+    frame = Inputs([Binding(e.name.text, e.name.line, node.path, i) for i, e in enumerate(inputs)], len(inputs), head)
+    facts.bindings.extend(frame.bindings)
+    for b, e in zip(frame.bindings, inputs):
+        facts.note('inputs', (b, e))
+    for e in head.body:
+        scan(e, scope + (frame,), None, facts)
+```
+
+![[ISLAND-15]]
+
+![[ISLAND-16]]
+
+![[ISLAND-17]]
+
+## Zustand in einer Island
+
+![[ISLAND-18]]
+
+![[ISLAND-19]]
+
+## Der Takt
+
+![[ISLAND-01]]
+
+Den Takt einer Island beschreibt im Modell eine Uhr: wann ihr Tick k liegt und wann er beginnt. Auf dem Raster liegt Tick k bei ⌊k·254.016.000.000/f⌋ und beginnt dort. Im Block-Takt ist ein Tick ein Block von n Samples ([[ISLAND-21]]); im Sample-Takt beginnen die Ticks eines Blocks zusammen ([[ISLAND-22]]). `after(t)` zählt die Ticks, deren Zeit bei t oder davor liegt, und ist damit der erste Tick nach t.
+
+```python
+@dataclass(frozen=True)
+class Clock:
+    """Where the ticks of an island lie in show time, and when they begin."""
+    rate: int              # ticks per second; on the block clock samples per second
+    step: int = 1          # samples per tick on the block clock, else 1
+    block: int = 1         # on the sample clock, the ticks of a block, which begin together; else 1
+
+    def time(self, k):
+        return tick_time(self.rate, k * self.step)
+
+    def begins(self, k):
+        return self.time(k - k % self.block)
+
+    def after(self, t):
+        """How many ticks lie at time t or before: the first tick whose time lies after t."""
+        k = 0
+        while self.time(k) <= t:
+            k += 1
+        return k
+
+    def begun(self, t):
+        """How many ticks have begun at time t: every tick of each block whose first tick lies at t or before."""
+        return -(-self.after(t) // self.block) * self.block
+
+    def first(self, sent, computed):
+        """The first tick from `computed` on whose time lies after `sent` (ISLAND-03 on this clock)."""
+        k = computed
+        while self.time(k) <= sent:
+            k += 1
+        return k
+```
+
+```pycon
+>>> raster, samples = Clock(120), Clock(48000, block=256)
+>>> [raster.after(raster.time(k)) for k in range(4)], raster.after(raster.time(1) - 1)
+([1, 2, 3, 4], 1)
+>>> samples.begins(300), samples.begun(samples.time(300)), samples.begun(samples.time(511)), samples.begun(samples.time(512))
+(1354752000, 512, 512, 768)
+```
+
+![[ISLAND-20]]
+
+![[ISLAND-21]]
+
+![[ISLAND-22]]
+
+![[ISLAND-23]]
+
+## `tick-dt` und `tick-rate`
+
+`tick-dt` misst das Modell in Einheiten der Show-Zeit ([[ISLAND-01]]). Wie es im Körper eines `every-when` wird, steht in [[EVERY-07]].
+
+![[ISLAND-27]]
+
+![[ISLAND-29]]
+
+![[ISLAND-28]]
+
+![[ISLAND-31]]
+
+![[ISLAND-30]]
+
+`tick-dt` als Wert, `now` und die Show-Zeit kennt das Modell nicht (Kasten `time-values` unten); `tick-rate` kennt es. Was ein `fn` liest, liest er dort, wo er steht, nicht dort, wo er aufgerufen wird (kern 3 Nr. 4); das hält das Modell ein, denn `tick-dt` hängt am Ort ([[EVERY-07]]). Den Hinweis, den `check` gibt, wenn ein `fn` an einem anderen Ort aufgerufen wird, als er steht, gibt es nicht; es hält an jedem `fn` an, der `tick-rate` liest (Kasten `context` in [[50-fn]]).
+
+```python
+TIME = ('tick-dt', 'now')
+
+
+def time_values(facts):
+    """Where the model stops: tick-dt, now and the show time as values, and a fn that reads tick-rate."""
+    free = [u for u in facts.uses if u.binding is None]
+    for u in free:
+        if u.name in TIME:
+            leave_open(facts, 'time-values', f'{u.name} in Zeile {u.line}')
+    for node, owner in facts.notes.get('fns', []):
+        if any(u.name == 'tick-rate' and lies_in(u.path, node.path) for u in free):
+            leave_open(facts, 'context', f'der fn in Zeile {node.line} liest tick-rate')
+
+
+AFTER.append(time_values)
+```
+
+## Eine Island im Automaten
+
+Der Automat sieht eine Island von außen: Er kennt ihren Namen, ihren Takt auf dem Raster und für ihre ersten Ticks die Zahl der Nachrichten, die jeder davon an die andere Island sendet. Alle späteren Ticks senden nichts.
 
 ```python
 from dataclasses import replace
@@ -36,10 +261,6 @@ class Island:
 >>> [Island('a', 120, (2, 0, 1)).count(k) for k in range(5)]
 [2, 0, 1, 0, 0]
 ```
-
-## Der Takt
-
-![[ISLAND-01]]
 
 ## Die Nachricht
 
@@ -64,13 +285,21 @@ class Message:
 
 ![[ISLAND-02]]
 
+![[ISLAND-24]]
+
 ## Die Zustellung
 
 ![[ISLAND-03]]
 
+![[ISLAND-32]]
+
+![[ISLAND-33]]
+
+![[ISLAND-26]]
+
 ## Zwei Islands nebeneinander
 
-Der Automat hält von jeder der beiden Islands fest, wie viele ihrer Ticks begonnen haben, ob der zuletzt begonnene noch rechnet, und welche Nachrichten ihr zugestellt, aber noch von keinem Tick gelesen sind, jede mit dem Tick, der sie lesen wird. Am Anfang hat keine Island einen Tick begonnen. Ein Schritt ist der Beginn oder das Ende eines Ticks einer Island. Was dazwischen geschieht, sieht die andere Island nicht: Ein Tick liest bei seinem Beginn ([[ISLAND-05]]), und was er sendet, geht bei seinem Ende ab ([[ISLAND-07]]).
+Der Automat hält von jeder der beiden Islands fest, wie viele ihrer Ticks begonnen haben, ob der zuletzt begonnene noch rechnet, und welche Nachrichten ihr zugestellt, aber noch von keinem Tick gelesen sind, jede mit dem Tick, der sie lesen wird. Am Anfang hat keine Island einen Tick begonnen. Ein Schritt ist der Beginn oder das Ende eines Ticks einer Island. Was dazwischen geschieht, sieht die andere Island nicht: Ein Tick liest bei seinem Beginn ([[ISLAND-05]]), und was er sendet, geht bei seinem Ende ab ([[ISLAND-07]]). Anders als im Lauf eines Programms ([[61-ports]]) dauert ein Tick hier beliebig lang.
 
 ```python
 @dataclass(frozen=True)
@@ -100,35 +329,43 @@ def play(islands, order):
 
 ## Die Reihenfolge
 
-Liest ein Tick mehr als eine Nachricht, kommt es auf ihre Reihenfolge an: `:latest` liest den letzten Wert vor dem eigenen Tick, `:all` eine Liste, ein Event-Port Events "mit Position in der Tick-Ordnung" (E2). Was die Tick-Ordnung ist, sagte lange kein entschiedener Text (`brainstorming/formal.md` Abschnitt 10). Seit dem 10.12.2026 sagt es [[ISLAND-08]] ([[ADR-0041]]), bis auf die feste Kennung, nach der die Islands geordnet werden ([[NR-46]]).
+Liest ein Tick mehr als eine Nachricht, kommt es auf ihre Reihenfolge an: `:latest` liest den letzten Wert vor dem eigenen Tick, `:all` eine Liste, ein Event-Port Events "mit Position in der Tick-Ordnung" (E2). Was die Tick-Ordnung ist, sagte lange kein entschiedener Text (`brainstorming/formal.md` Abschnitt 10). Seit dem 10.12.2026 sagt es [[ISLAND-08]] ([[ADR-0041]]), und seit [[ADR-0056]] auch, nach welcher festen Kennung die Islands geordnet werden: nach ihrem Namen ([[ISLAND-25]]).
 
 ![[ISLAND-06]]
 
 ![[ISLAND-08]]
 
+![[ISLAND-25]]
+
 ![[NR-16]]
 
 ![[NR-46]]
 
+## Was eine Island liest
+
+![[ISLAND-34]]
+
+![[ISLAND-35]]
+
 ## Was das Modell weglässt
 
-> [!missing] island-syntax
-> Die Schreibweise von Islands und Nachrichten: `defisland`, `:tick`, `send` und die Deklaration von Ports. Im Modell beschreibt `Island(name, rate, sends)` eine Island von außen.
-
 > [!missing] display-clock
-> Der Bildtakt (`:tick :display`, kern 7 Nr. 2 und 3). Seine Ticks liegen nicht auf dem Raster, und die Sendezeit einer Island im Bildtakt ist der Zeitpunkt des Rechnens (E15). Auch die Island `main` rechnet im Bildtakt ([[TICK-01]]).
-
-> [!missing] block-clock
-> Die Ausführung in Blöcken (`:tick 48000 :block 256`) und die Island im Block-Takt (kern 7 Nr. 2, E13): Zwischen Islands bestimmt die Blockgröße, wann Nachrichten ankommen. Dazu Events an eine Klang-Island mit `:offset`.
+> Der Bildtakt mit einem Bildschirm (`:tick :display`, kern 7 Nr. 2 und 3): Seine Ticks liegen nicht auf dem Raster, sondern dort, wo der Bildschirm ein Bild verlangt. Ohne Bildschirm rechnet eine Island im Bildtakt mit festem Takt 60 ([[ISLAND-23]]), und nur so rechnet das Modell sie, auch `main` ([[TICK-01]]).
 
 > [!missing] journal
-> `:exact` und das Journal (kern 7 Nr. 5 und 6): In `:exact`-Islands steht der Tick der Zustellung im Journal, für eine nicht exakte Island als Nummer des sendenden Ticks (NE 8.2). Der Automat zeigt, welche Ticks möglich sind; welcher es in einem Lauf war, hielte das Journal fest.
+> `:exact` und das Journal (kern 7 Nr. 5 und 6): In `:exact`-Islands steht der Tick der Zustellung im Journal, für eine nicht exakte Island als Nummer des sendenden Ticks (NE 8.2). Dazu `:resume`. Der Automat zeigt, welche Ticks möglich sind; welcher es in einem Lauf war, hielte das Journal fest.
 
 > [!missing] overrun
-> Rückstand und Überlast (kern 7 Nr. 5, `brainstorming/ne-abschluss.md` 6.6): `:on-overrun`, `:max-catchup`, ausgelassene Ticks und Hänger. Im Automaten rechnet jede Island jeden ihrer Ticks, und wie lange ein Tick dauert, lässt er offen.
-
-> [!missing] ports
-> Ports (kern 7 Nr. 7 und 8): Wert-Ports mit `:latest` und `:all`, Startwerte (`:init`), Event-Ports mit mehreren Schreibern, Controls aus der Island `show`. Im Automaten kommt jede Nachricht an einem einzigen Eingang der Island an.
+> Rückstand und Überlast (kern 7 Nr. 5, `brainstorming/ne-abschluss.md` 6.6): `:on-overrun`, `:max-catchup`, ausgelassene Ticks und Hänger. Im Lauf eines Programms rechnet jeder Tick ohne Dauer; im Automaten rechnet jede Island jeden ihrer Ticks, und wie lange ein Tick dauert, lässt er offen.
 
 > [!missing] phase
 > `:phase` an festen Takten, das die Verzögerung zwischen Islands verkleinert (E15).
+
+> [!missing] cluster
+> Wo eine Island läuft und wie oft (kern 7 Nr. 5, NL): `:runs-on`, `:placement`, `:reanchor` und `:replicate` mit einem anderen Wert als `:exact`. Dazu eine Island mit dem Namen `show`, den die eingebaute Island trägt ([[PORT-24]]); was dann gilt, sagt die Gruppe NL.
+
+> [!missing] offline
+> Eine Island im Bildtakt mit `:replicate :exact`: Ohne Bildschirm hat sie einen festen Takt ([[ISLAND-23]]), mit einem nicht. Was beim Rechnen ohne Echtzeit gilt, sagt die Gruppe NI.
+
+> [!missing] time-values
+> `tick-dt` als Wert, `now`, die Show-Zeit und `:max-dt` mit einem anderen Wert als 100 ms (kern 7 Nr. 9, NM). Das Modell rechnet mit `tick-dt` nur, um `tick-rate` zu geben ([[ISLAND-30]]), und hält an, wo ein Programm `tick-dt` oder `now` liest.

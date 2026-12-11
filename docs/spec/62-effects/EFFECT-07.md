@@ -5,7 +5,7 @@ title: "Wohin ein Operator sendet"
 status: proposed
 decisions:
   - "[[ADR-0041]]"
-implementation: "noch keine: Das Modell kennt keine Wirkung (Kasten `library` in [[20-expressions]])"
+implementation: "noch keine: Ein `send` im Körper eines `defop` kennt das Modell nicht (Kasten `library` in [[20-expressions]]); im Körper einer Island prüft es das Ziel ([[PORT-15]])"
 ---
 # EFFECT-07 Wohin ein Operator sendet
 
@@ -41,7 +41,7 @@ Aus F4, Antwort A ([[ADR-0041]]), als Satz N4. Dass ein Operator senden kann, se
 
 Die Island sendet selbst an ihren Port; das ist gültig:
 
-```fuga clean open=library
+```fuga clean
 (defisland ohr :tick 60 :out [(level Float)]
   (send 0.5 -> level))
 ```

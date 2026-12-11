@@ -5,6 +5,7 @@ title: "Die Sendezeit im Bildtakt"
 status: decided
 decisions:
   - "[[ADR-0056]]"
+implementation: "kein eigener Code: Im Modell rechnet jeder Tick ohne Dauer zu seiner Zeit ([[60-islands]]); die Sendezeit ist die Zeit des Ticks auf der Uhr der Island, auch im Bildtakt mit festem Takt 60 ([[ISLAND-23]])"
 ---
 # ISLAND-24 Die Sendezeit im Bildtakt
 

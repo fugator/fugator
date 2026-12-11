@@ -23,3 +23,40 @@ Wortgleich aus kern 7 Nr. 12, wie [[ADR-0056]] unter Z1 ihn zitiert. N1 ist der 
 >>> tick_inputs(read(text))
 {'a': ('tick-rate',), 'b': ('in n',), 'main': ('port b m',)}
 ```
+
+## Modell
+
+`tick_inputs` sagt für jede Island des Programms, was ihre Ticks lesen: die Eingänge in ihrem Kopf und, was ihr Körper und die Operatoren und Funktionen, die er aufruft, mit `port`, `control` und `tick-rate` lesen (`reached` in [[52-defop]]). Was das Modell im Programm nicht kennt, kann es nicht aufzählen; dort hält es an. Eine Deklaration auf oberster Ebene gehört nicht zu `main` ([[TICK-05]]).
+
+```python
+def declaration(tree):
+    """A declaration: a form on the top level whose head begins with a capital letter (kern 1.4)."""
+    return is_call(tree) and tree.items[0].text[:1].isupper()
+
+
+def island_bodies(trees, facts):
+    """Where each island of the program computes, by name: main its expressions, every other island its body."""
+    bodies = {'main': [tree.path for tree in expressions(trees) if not declaration(tree)]}
+    for node in facts.notes.get('islands', []):
+        bodies.setdefault(node.items[1].text, [e.path for e in island_head(node).body])
+    return bodies
+
+
+def tick_inputs(trees):
+    """The inputs of a tick of each island, by its name (ISLAND-34, ISLAND-35)."""
+    facts = gather(trees)
+    if facts.undetermined:
+        question, _, what = facts.undetermined[0].partition(': ')
+        raise Unspecified(question, what)
+    heads = {node.items[1].text: island_head(node) for node in facts.notes.get('islands', [])}
+    reads = ([(n, 'port ' + ' '.join(i.text for i in n.items[1:3])) for n in facts.notes.get('port-reads', [])]
+             + [(n, 'control ' + n.items[1].text) for n in facts.notes.get('control-reads', [])]
+             + [(u, u.name) for u in facts.uses if u.binding is None and u.name == 'tick-rate'])
+    found = {}
+    for name, paths in sorted(island_bodies(trees, facts).items()):
+        places = reached(paths, facts)
+        named = {'in ' + e.name.text for e in (entries(heads[name], ':in') if name in heads else ())}
+        named |= {what for node, what in reads if any(lies_in(node.path, p) for p in places)}
+        found[name] = tuple(sorted(named))
+    return found
+```

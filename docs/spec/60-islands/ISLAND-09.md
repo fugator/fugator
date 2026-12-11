@@ -6,6 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0056]]"
 diagnostic: E-FORM-03
+implementation: "der Scanner von `defisland` in [[60-islands]] legt mit `head_fault` ([[ISLAND-14]]) einen falsch geschriebenen Kopf zu den Formen, die [[FORM-01]] mit `E-FORM-03` meldet"
 ---
 # ISLAND-09 Der Kopf einer Island
 
@@ -27,4 +28,46 @@ In der Folge, in der alle Köpfe in Korpus, Probe und Szenarien stehen, ist es d
 (defisland a :tick 120 :out [(n Int :init 0)]
   (send 1 -> n))
 (port a n)
+```
+
+## Modell
+
+Ein Kopf ist gültig geschrieben, wenn nach dem Namen Paare stehen und danach der Körper mit mindestens einem Ausdruck, wie bei jeder Form mit Körper. Ob jedes Schlüsselwort höchstens einmal steht und `:tick` dabei ist, prüft `words_fault`; was sonst am Kopf falsch sein kann, [[ISLAND-14]].
+
+```python
+@dataclass(frozen=True)
+class Head:
+    """A defisland as it is written: its name, its pairs in their order and its body."""
+    name: object
+    pairs: tuple          # (keyword, value)
+    body: tuple
+
+    def get(self, word):
+        return next((value for key, value in self.pairs if key.text == word), None)
+
+
+def island_head(node):
+    """The head and the body of a defisland; None where it is not a name, then pairs, then a body."""
+    items, pairs, i = node.items, [], 2
+    if len(items) < 2 or not is_name(items[1]):
+        return None
+    while i < len(items) and is_keyword(items[i]):
+        if i + 1 == len(items):
+            return None
+        pairs.append((items[i], items[i + 1]))
+        i += 2
+    if i == len(items):
+        return None
+    return Head(items[1], tuple(pairs), tuple(items[i:]))
+
+
+def words_fault(head):
+    """A keyword that stands twice, or :tick missing."""
+    words = [key.text for key, value in head.pairs]
+    twice = [w for w in words if words.count(w) > 1]
+    if twice:
+        return f'{twice[0]} steht zweimal im Kopf der Island {head.name.text}'
+    if ':tick' not in words:
+        return f'der Kopf der Island {head.name.text} hat kein :tick'
+    return None
 ```

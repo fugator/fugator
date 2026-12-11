@@ -42,3 +42,15 @@ Mit dem Startwert am Port allein sendet `b` in Tick 0 den Wert −1:
 (defisland b :tick 60 :in [(n Int :from a)] :out [(m Int :init 0)] (send n -> m))
 (port b m)
 ```
+
+## Modell
+
+```python
+def start_value(reader, port, env, run):
+    """What a reader reads before the first message: the :init at the reader, else the one at the port; the one at
+    the port does not depend on where it is read (PORT-22)."""
+    if reader is not None:
+        return evaluate(reader, env, run)
+    assert port is not None, 'a read without a start value; the checker must reject this'
+    return evaluate(port, Env({}, {}), Run({}, {}, island=run.island))
+```

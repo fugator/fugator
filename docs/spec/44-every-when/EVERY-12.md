@@ -6,6 +6,7 @@ status: decided
 source: "E14 (kern 7 Nr. 10)"
 decisions:
   - "[[ADR-0056]]"
+implementation: "kein eigener Code: `tick_dt` in [[EVERY-07]] ändert die Zeit nur im Körper eines `every-when`; in einem Zweig eines `if` gilt das `tick-dt` um das `if` herum. `match`, `hold-when` und `every` kennt das Modell nicht"
 ---
 # EVERY-12 Pause und gröbere Schritte
 

@@ -7,6 +7,7 @@ source: "kern 7 Nr. 9, Nachtrag vom 03.12.2026"
 decisions:
   - "[[ADR-0056]]"
 diagnostic: E-TAKT-01
+implementation: "`events_in_every_when` in [[61-ports]]: ein Leser von Events oder ein Name, der für Events steht, im Körper, in einem Operator, den er aufruft, oder in einer Funktion, deren Namen er liest"
 ---
 # EVERY-10 Events durch Operatoren und Funktionen
 

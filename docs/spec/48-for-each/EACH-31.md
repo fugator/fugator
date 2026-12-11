@@ -5,21 +5,21 @@ title: "Ein prev über Events ist E-ZUSTAND-01, auch in einem aufgerufenen Opera
 status: decided
 decisions:
   - "[[ADR-0052]]"
-implementation: "noch keine: Events kommen aus Ports, und die kennt das Modell nicht (Kasten `ports` in [[60-islands]])"
+implementation: "noch keine: Dass die Sammlung eines `for-each` Events sind, sieht der Prüfer nicht, und dort hält das Modell an (Kasten `signatures` in [[20-expressions]])"
 ---
 # EACH-31 Ein `prev` über Events ist `E-ZUSTAND-01`, auch in einem aufgerufenen Operator
 
 > Ein `prev` im Körper eines `for-each` über Events ist `E-ZUSTAND-01`, auch in einem Operator, den der Körper aufruft, wie `smooth` in F08, und auch mit `:key`.
 
-Der erste Satz von Z5 ([[ADR-0052]]), zur Karte Z5, Antwort A: „jeder Zustand ist ein Fehler“. Ein `:key` ändert nichts daran, und ein Operator mit `prev` im Körper ebenso wenig. Das Modell hält am Port an:
+Der erste Satz von Z5 ([[ADR-0052]]), zur Karte Z5, Antwort A: „jeder Zustand ist ein Fehler“. Ein `:key` ändert nichts daran, und ein Operator mit `prev` im Körper ebenso wenig. Das Modell hält am Port an, denn `stift` ist ein Gerät und keine Island des Programms (Kasten `sources` in [[61-ports]]):
 
-```fuga clean open=library
+```fuga clean open=sources
 (defop zaehle [] -> Int (let [n (+ (prev n 0) 1)] n))
 (let [pen (port stift pen)]
   (for-each [e pen] (zaehle)))
 ```
 
-```fuga clean open=library
+```fuga clean open=sources
 (let [pen (port stift pen)]
   (for-each [e pen :key (event-id e)] (prev e 0)))
 ```

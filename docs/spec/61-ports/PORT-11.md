@@ -5,7 +5,7 @@ title: "Schreiber eines Wert-Ports"
 status: decided
 decisions:
   - "[[ADR-0056]]"
-implementation: "noch keine: Zwei Schreiber gibt es nur über :to, und dort hält das Modell am Kasten sources"
+implementation: "noch keine: Zwei Schreiber gibt es nur über `:to`, und dort hält das Modell am Kasten `sources` in [[61-ports]]"
 ---
 # PORT-11 Schreiber eines Wert-Ports
 

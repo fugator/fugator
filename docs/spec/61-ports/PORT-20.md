@@ -29,3 +29,15 @@ Die beiden Programme geben dieselben Werte; im ersten steht `:read :all` am Eing
   (send (count (port a n :read :all)) -> m))
 (port b m)
 ```
+
+## Modell
+
+```python
+def read_entry(turn, e, env, run):
+    """What an input reads in this tick: what (port q n) with the same options would read."""
+    entry = output_of(turn.islands.heads, e.get(':from').text, e.name.text)
+    every = events_of(port_kind(entry)) if is_events(entry) or all_read(e.options) else None
+    offset = offset_of(turn.head, e.get(':offset')) if is_events(entry) else 0
+    return read_port(turn, e.get(':from').text, e.name.text, every, offset,
+                     lambda: of_port(entry, start_value(e.get(':init'), entry.get(':init'), env, run), 'Startwert'))
+```

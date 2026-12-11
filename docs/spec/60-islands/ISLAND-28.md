@@ -28,3 +28,14 @@ Exakt sendet sie 5.0:
   (send tick-rate -> r))
 (port langsam r)
 ```
+
+## Modell
+
+```python
+MAX_DT = SECOND // 10     # 100 ms
+
+
+def tick_dt_of(clock, k, exact):
+    """tick-dt in tick k of an island: its period, outside :exact at most :max-dt."""
+    return period(clock, k) if exact else min(period(clock, k), MAX_DT)
+```

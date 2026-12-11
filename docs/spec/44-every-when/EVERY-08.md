@@ -5,6 +5,7 @@ title: "Die Zeit beim ersten Lauf"
 status: decided
 decisions:
   - "[[ADR-0056]]"
+implementation: "kein eigener Code: Beim ersten Lauf ist die Zelle der Summe leer, und `waited` in [[EVERY-07]] zählt nur das äußere `tick-dt` dieses Ticks"
 ---
 # EVERY-08 Die Zeit beim ersten Lauf
 

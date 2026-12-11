@@ -37,3 +37,18 @@ Am Ausgang:
 (defisland welt :tick 120 :out [(e (Events Int))] (send 1 -> e))
 (count (port welt e))
 ```
+
+## Modell
+
+Am Eintrag im Kopf legt der Prüfer `:read` und `:init` an Events zu den Formen, die nicht so geschrieben sind (`entries` in [[60-islands]]); am Leser meldet er sie hier.
+
+```python
+@rule('PORT-21')
+def options_at_events(facts):
+    heads = island_heads(facts.top)
+    for node in facts.notes.get('port-reads', []):
+        (q, n), pairs = read_parts(node, 2)
+        entry = output_of(heads, q.text, n.text)
+        if entry is not None and is_events(entry) and (option(pairs, ':read') or option(pairs, ':init')):
+            yield Finding('E-FORM-03', node.line, f':read und :init stehen nur an Wert-Ports, nicht an (port {q.text} {n.text})')
+```

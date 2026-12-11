@@ -6,7 +6,7 @@ status: decided
 source: "E15 (kern 7 Nr. 7)"
 decisions:
   - "[[ADR-0056]]"
-implementation: "[[60-islands]]: Mehrere Schreiber gibt es nur über :to; dort hält das Modell am Kasten sources"
+implementation: "kein eigener Code: An einen Ausgang sendet nur seine Island; mehrere Schreiber gibt es nur über `:to`, und dort hält das Modell am Kasten `sources` in [[61-ports]]"
 ---
 # PORT-10 Mehrere Schreiber
 

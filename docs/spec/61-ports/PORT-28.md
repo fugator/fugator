@@ -6,6 +6,7 @@ status: decided
 source: "E15 (kern 7 Nr. 8)"
 decisions:
   - "[[ADR-0056]]"
+implementation: "kein eigener Code: `show` sendet den Wert des Faders, wie er ist (`show_sends` in [[PORT-24]]); `smooth` gehört zur Bibliothek"
 ---
 # PORT-28 Keine Glättung
 
@@ -19,7 +20,7 @@ Der Fader springt von 0.8 auf 0.3, und `main` liest 0.3 ohne Zwischenwert:
 >>> text = '''(Control helligkeit :default 0.8)
 ... (control helligkeit)'''
 >>> island_values(text, 'main', 3, faders={'helligkeit': {1: 0.3}})
-[0.8, 0.3, 0.3]
+[0.800000011920929, 0.30000001192092896, 0.30000001192092896]
 ```
 
 ```fuga clean open=library

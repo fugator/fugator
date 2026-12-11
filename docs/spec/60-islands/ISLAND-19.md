@@ -5,6 +5,7 @@ title: "Jede Island hat ihren eigenen Zustand"
 status: decided
 decisions:
   - "[[ADR-0056]]"
+implementation: "`run_islands` in [[61-ports]] hält für jede Island ihre eigenen Zellen"
 ---
 # ISLAND-19 Jede Island hat ihren eigenen Zustand
 
