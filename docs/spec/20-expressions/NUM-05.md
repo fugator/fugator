@@ -28,7 +28,7 @@ Den Typ einer Zelle bestimmt ihr Startwert allein (`kern.md` 3 Nr. 7, [[PREV-07]
 (prev 1 0.5)
 ```
 
-Ebenso hält es an, wo ein Name oder der Wert des Programms von einem Tick zum nächsten zwischen `Int` und `Float` wechselt; ein Name eines `let` hat eine Zelle wie ein `prev` ([[LET-05]]). Nach [[IF-01]] haben beide Zweige eines `if` denselben Typ, und nach [[TYPE-04]] ist die `1` dann ein `Float`: `(if c 1 0.5)` ist ein `Float`.
+Ebenso hält es an, wo ein Name oder der Wert des Programms von einem Tick zum nächsten zwischen `Int` und `Float` wechselt; ein Name eines `let` hat eine Zelle wie ein `prev` ([[LET-05]]). Nach [[IF-01]] haben beide Zweige eines `if` denselben Typ, und nach [[TYPE-04]] ist die `1` dann ein `Float`: `(if c 1 0.5)` ist ein `Float`. In den folgenden drei Programmen hält das Modell schon im ersten Tick an, weil es den Zweig, der nicht läuft, probeweise mitrechnet ([[IF-01]]); ohne diese Probe hielte es im zweiten Tick an.
 
 ```fuga clean open=signatures ticks=2
 (let [c (not (prev c true))
@@ -41,13 +41,43 @@ Ebenso hält es an, wo ein Name oder der Wert des Programms von einem Tick zum n
   (if c 1 0.5))
 ```
 
-Das gilt auch, wenn der Zustand dazwischen neu beginnt: Im zweiten Tick beginnt hier der Teil im `reset-when` neu, und `v` hält dort einen `Float`, wo es im ersten Tick einen `Int` hielt.
+Das gilt auch, wenn der Zustand dazwischen neu beginnt: Im zweiten Tick beginnt hier der Teil im `reset-when` neu, und `v` hielte dort einen `Float`, wo es im ersten Tick einen `Int` hielt.
 
 ```fuga clean open=signatures ticks=2
 (let [t (+ (prev t 0) 1)]
   (reset-when (= t 2)
     (let [v (if (= t 1) 1 0.5)]
       7)))
+```
+
+Den Vergleich mit dem vorigen Tick braucht das Modell trotzdem, denn die Probe sieht die Art eines Zweigs nicht, wo sie an etwas anderem anhält als an den Signaturen ([[IF-01]]). In den nächsten zwei Programmen teilt sie in beiden Ticks durch 0.0 (Kasten `non-finite`): Im ersten Tick läuft der erste Zweig und gibt einen `Int`, im zweiten läuft der zweite und gibt einen `Float`. Erst am Ende des zweiten Ticks sieht das Modell, dass `v` einmal einen `Int` und einmal einen `Float` hielt:
+
+```fuga clean open=signatures ticks=2
+(let [s (+ (prev s 0.0) 1.0)
+      v (if (< s 1.5)
+          (if (< (/ 1.0 (- s 2.0)) 5.0) 1 2)
+          (/ 1.0 (- s 1.0)))]
+  7)
+```
+
+Ebenso, wenn `v` im zweiten Tick in einem `reset-when` neu beginnt:
+
+```fuga clean open=signatures ticks=2
+(let [s (+ (prev s 0.0) 1.0)]
+  (reset-when (< 1.5 s)
+    (let [v (if (< s 1.5)
+              (if (< (/ 1.0 (- s 2.0)) 5.0) 1 2)
+              (/ 1.0 (- s 1.0)))]
+      7)))
+```
+
+Ebenso prüft das Modell den Wert des Programms über alle Ticks. Hier teilt die Probe wieder in beiden Ticks durch 0.0, und keine Zelle wechselt ihre Art; der Wert des Programms ist im ersten Tick der `Int` 1 und im zweiten der `Float` 1.0:
+
+```fuga clean open=signatures ticks=2
+(let [s (+ (prev s 0.0) 1.0)]
+  (if (< s 1.5)
+    (if (< (/ 1.0 (- s 2.0)) 5.0) 1 2)
+    (/ 1.0 (- s 1.0))))
 ```
 
 Was ein `prev` gelesen hat, merkt sich das Modell nur für den Tick, in dem es gelesen wurde. Ein Programm, das danach läuft, sieht es nicht, auch wenn sein `let` an derselben Stelle steht und denselben Namen bindet:
@@ -58,8 +88,6 @@ Was ein `prev` gelesen hat, merkt sich das Modell nur für den Tick, in dem es g
 >>> run_program(read('(let [a 0.5] a)'), 1)
 [0.5]
 ```
-
-Einen Zweig, der nie läuft, sieht das Modell dabei nicht: `(if true 1 0.5)` ergibt im Modell 1, wie es nach [[IF-01]] auch `(if true 1 false)` falsch durchlässt.
 
 ## Modell
 

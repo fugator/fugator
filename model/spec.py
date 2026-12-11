@@ -28,6 +28,9 @@ Fenced blocks in chapters and in the notes a chapter embeds:
                 ticks=N (how long to run when value does not say it)
     ```small    patterns of small programs the chapter hands to the drivers, one per line;
                 {} stands for an expression
+    ```small top
+                a definition the drivers put on the top level before the expression, in the first
+                line; the lines after it are patterns only that expression uses
 
 A box `> [!missing] word` in a chapter names a part of the language the model does not
 contain yet; what follows it, up to the next box, embed or heading, belongs to it.
@@ -303,7 +306,7 @@ class Spec:
         self.ns = {}                 # all public names of all chapters
         self.references = []         # (note, line, function, ident)
         self.loaded = []             # notes whose code and examples take part, in order
-        self.cases = {}              # guarantee id -> [cases seen, cases that failed]
+        self.cases = {}              # guarantee id -> [cases seen, cases that failed, cases not compared]
 
     # ---- loading ----
     def needed(self, ch, seen=None):
@@ -691,25 +694,35 @@ class Spec:
 
     def small(self):
         """The patterns of small programs the chapters hand to the drivers, in the order of loading."""
-        return [line.strip() for note in self.loaded for b in note.blocks if b.lang == 'small' for line in b.text.split('\n') if line.strip()]
+        return [line.strip() for note in self.loaded for b in note.blocks if b.lang == 'small' and b.attrs != 'top'
+                for line in b.text.split('\n') if line.strip()]
+
+    def small_top(self):
+        """Per block marked top: the definition, then the patterns only the expression after it uses."""
+        return [[line.strip() for line in b.text.split('\n') if line.strip()]
+                for note in self.loaded for b in note.blocks if b.lang == 'small' and b.attrs == 'top']
 
     def run_drivers(self, folder):
         """Drivers put cases before the guarantees; every guarantee is counted on the way."""
-        api = types.SimpleNamespace(**self.ns, SMALL=self.small(), CORPUS=CORPUS, EXPECTS=self.expectations())
+        api = types.SimpleNamespace(**self.ns, SMALL=self.small(), SMALL_TOP=self.small_top(), CORPUS=CORPUS,
+                                    EXPECTS=self.expectations())
         guarantees = dict(self.ns.get('GUARANTEES', {}))
 
-        def counted(ident, holds):
+        def counted(ident, about, holds):
             def check(*case):
                 self.cases[ident][0] += 1
                 result = holds(*case)
+                if result is None and about == 'program':  # not compared: no violation, counted apart
+                    self.cases[ident][2] += 1
+                    return True
                 if not result:
                     self.cases[ident][1] += 1
                 return result
             return check
 
         for ident, (about, holds) in guarantees.items():
-            self.cases[ident] = [0, 0]
-            guarantees[ident] = (about, counted(ident, holds))
+            self.cases[ident] = [0, 0, 0]
+            guarantees[ident] = (about, counted(ident, about, holds))
         api.GUARANTEES = guarantees
         for path in sorted(Path(folder).glob('*.py')):
             try:
@@ -987,13 +1000,17 @@ def cmd_check(args):
         for name, verdict, text in spec.run_drivers(args['drivers']):
             ok = ok and verdict not in ('FOUND', 'CRASH')
             print(f'  {verdict:8} {name}: {text}')
-        for ident, (seen, failed) in sorted(spec.cases.items()):
+        for ident, (seen, failed, apart) in sorted(spec.cases.items()):
             if seen == 0:
                 ok = False
                 print(f'  FAIL     guarantee {ident}: no driver put a case before it')
+            elif apart == seen:
+                ok = False
+                print(f'  FAIL     guarantee {ident}: {seen} cases, none compared')
             else:
                 ok = ok and failed == 0
-                print(f"  {'ok' if failed == 0 else 'FOUND':8} guarantee {ident}: {seen} cases, {failed} violated")
+                uncompared = f', {apart} not compared' if apart else ''
+                print(f"  {'ok' if failed == 0 else 'FOUND':8} guarantee {ident}: {seen} cases{uncompared}, {failed} violated")
     agents = check_agents(Path(args['vault']).resolve().parent, Path(args['vault']).resolve())
     if agents is not None:
         names, problems = agents
@@ -1151,7 +1168,7 @@ def cmd_verdicts(args):
         print(f'ERROR {Path(path).name}:{line}: {problem}', file=sys.stderr)
     if spec.problems:
         return 1
-    api = types.SimpleNamespace(**spec.ns, SMALL=spec.small(), CORPUS=CORPUS)
+    api = types.SimpleNamespace(**spec.ns, SMALL=spec.small(), SMALL_TOP=spec.small_top(), CORPUS=CORPUS)
     for path in sorted(Path(args['drivers']).glob('*.py')):
         driver = runpy.run_path(str(path))
         for case, verdict in driver['verdicts'](api) if 'verdicts' in driver else ():
