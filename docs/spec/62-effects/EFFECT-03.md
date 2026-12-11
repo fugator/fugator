@@ -26,9 +26,9 @@ Rechnet man den Tick ohne den Prüfer, sieht man: Der Wert ist `()`, und eine Wi
 [((), []), ((), [])]
 ```
 
-Weil `(nothing)` den Typ `Unit` hat, darf es vor dem letzten Ausdruck eines Körpers stehen ([[LET-12]]); der Wert ist 1:
+Weil `(nothing)` den Typ `Unit` hat, darf es vor dem letzten Ausdruck eines Körpers stehen ([[LET-12]]). Der Wert ist 1, und weil `(nothing)` nichts tut, hat kein Tick eine Wirkung:
 
-```fuga clean value=1,1
+```fuga clean value=1,1 effects=-,-
 (let []
   (nothing)
   1)
@@ -58,4 +58,10 @@ def eval_nothing(node, env, run):
 
 ```fuga clean open=signatures
 (nothing 1)
+```
+
+Was im Argument steht, liest der Prüfer trotzdem, hier ein `prev` ohne Namen ([[PREV-05]]):
+
+```fuga finding=W-ZUSTAND-03@1 open=signatures
+(nothing (prev (+ 1 1) 0))
 ```
