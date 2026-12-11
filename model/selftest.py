@@ -944,6 +944,16 @@ def move_aside(path):
     return target
 
 
+def superseded_and_changed(root):
+    decision = one(root, 'decision', r'^status: decided\s*$')
+    sub(decision, r'^status: decided', 'status: superseded')
+    append(decision, 'Nachtrag.')
+
+
+def question_moves_as_rule(root):
+    sub(move_aside(one(root, 'question', r'^status: open')), r'^type: question', 'type: rule')
+
+
 def decision_moves(root):
     move_aside(one(root, 'decision', r'^seal:'))
 
@@ -1030,6 +1040,8 @@ RISKS = [
     ('a decided decision moves to another folder', None, decision_moves, 'C', False),
     ('a decided decision moves and its text changes', None, decision_moves_and_text_changes, 'STOP', False),
     ('a decided decision moves and an entry under errata changes', with_erratum, decision_moves_and_erratum_changes, 'STOP', False),
+    ('a decided decision becomes superseded and its text changes', None, superseded_and_changed, 'STOP', False),
+    ('an open question moves and becomes a rule', None, question_moves_as_rule, 'STOP', False),
     ('the document of a topic package changes in its middle', None, package_changed, 'STOP', False),
     ('the document of a topic package grows at its end', None, package_grew, 'B', False),
 ]

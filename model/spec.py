@@ -1275,11 +1275,11 @@ def note_class(old, new):
     was = listed(old.meta.get('errata'))
     if listed(new.meta.get('errata'))[:len(was)] != was:
         return 'STOP', 'an entry under errata changed or went; entries only come at the end of the list (ADR-0044 sentence 6)'
+    if old.type == 'decision' and old.status in SEALED and (seal_of(old) != seal_of(new) or old.meta.get('seal') != new.meta.get('seal')):
+        return 'STOP', 'the text or the seal of a decided decision changed'      # also when its status changes with it
     if old.status != new.status and (old.status in FINAL or new.status in FINAL):
         return 'C', f'status {old.status} -> {new.status}'
     if old.type == 'decision' and old.status in SEALED:
-        if seal_of(old) != seal_of(new) or old.meta.get('seal') != new.meta.get('seal'):
-            return 'STOP', 'the text or the seal of a decided decision changed'
         return 'C', 'the properties of a decided decision changed'
     if old.status not in FINAL:
         return 'A', f'{old.status or old.type}, not decided'
