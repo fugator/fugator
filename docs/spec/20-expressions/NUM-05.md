@@ -22,7 +22,7 @@ Ein `Int` mischt sich nicht mit einem `Float`. In `(+ n 0.5)` wird für `n` ein 
   (< n 0.5))
 ```
 
-Den Typ einer Zelle bestimmt ihr Startwert allein (`kern.md` 3 Nr. 7, [[PREV-07]]). Hier ist der Startwert 0.5, und die Zelle soll eine 1 halten; ob die 1 nach [[NUM-08]] ein `Float` ist oder das Programm ein Fehler, fragt [[NR-45]]. Weil das Modell keine Typen kennt, hält es an, wo eine Zelle einmal einen `Int` und einmal einen `Float` hält: Am Ende jedes Ticks vergleicht es jede Zelle mit dem, was sie davor hielt und was ein `prev` in diesem Tick aus ihr gelesen hat ([[TICK-01]], [[PREV-02]]). Der Prüfer warnt hier außerdem nach [[PREV-05]]; ohne diese Regel ergäbe das Programm 0.5, 1, 1, 1.
+Den Typ einer Zelle bestimmt ihr Startwert allein (`kern.md` 3 Nr. 7, [[PREV-07]]). Hier ist der Startwert 0.5, und die Zelle soll eine 1 halten; ob die 1 nach [[NUM-08]] ein `Float` ist oder das Programm ein Fehler, fragt [[NR-45]]. Weil das Modell keine Typen kennt, hält es an, wo eine Zelle einmal einen `Int` und einmal einen `Float` hält, und ebenso bei einem `Bool` und einer Zahl (Kasten `signatures` in [[20-expressions]]): Am Ende jedes Ticks vergleicht es jede Zelle mit dem, was sie davor hielt und was ein `prev` in diesem Tick aus ihr gelesen hat ([[TICK-01]], [[PREV-02]]). Der Prüfer warnt hier außerdem nach [[PREV-05]]; ohne diese Regel ergäbe das Programm 0.5, 1, 1, 1.
 
 ```fuga finding=W-ZUSTAND-03 open=signatures ticks=1
 (prev 1 0.5)
@@ -91,13 +91,17 @@ Was ein `prev` gelesen hat, merkt sich das Modell nur für den Tick, in dem es g
 
 ## Modell
 
-Das ersetzt die Prüfung der Typen nur zum Teil und fällt weg, sobald das Modell Typen kennt. `one_kind` dient auch [[NUM-06]]: Ohne Typen sieht das Modell nicht, welcher der beiden Werte erwartet war. Ebenso hält es an, wo eine Zelle oder der Wert des Programms einmal `Unit` ist und einmal nicht (Kasten `signatures` in [[20-expressions]], [[EFFECT-03]]).
+Das ersetzt die Prüfung der Typen nur zum Teil und fällt weg, sobald das Modell Typen kennt. `one_kind` dient auch [[NUM-06]]: Ohne Typen sieht das Modell nicht, welcher der beiden Werte erwartet war. Es unterscheidet die Arten von Werten, die [[20-expressions]] kennt: `Bool`, `Int` und `Float` nach `KIND_NAMES`, `Unit` gegen jeden anderen Wert. Dass es so auch bei einem `Bool` und einer Zahl anhält, zeigt der Kasten `signatures` dort, bei `Unit` und einem anderen Wert zeigen es die Beispiele von [[EFFECT-03]]. Eine Funktion steht im Modell nur als Ausdruck eines Namens im `let` und dieser Name nur am Kopf eines Aufrufs (Kasten `function-values` in [[50-fn]]); so hält keine Zelle einmal eine Funktion und einmal etwas anderes.
 
 ```python
+KIND_NAMES = {bool: 'Bool', int: 'Int', float: 'Float'}
+
+
 def one_kind(values, what):
-    """What holds an Int at one time and a Float at another is not determined: which of them was expected, the types say."""
-    if {int, float} <= {type(v) for v in values}:
-        not_modelled('signatures', f'{what} ist einmal ein Int, einmal ein Float')
+    """What holds a value of one kind at one time and of another at another time is not determined: which of them was expected, the types say."""
+    kinds = sorted({KIND_NAMES[type(v)] for v in values if type(v) in KIND_NAMES})
+    if len(kinds) > 1:
+        not_modelled('signatures', f'{what} ist einmal ein ' + ', einmal ein '.join(kinds))
     if len({isinstance(v, Unit) for v in values}) > 1:
         not_modelled('signatures', f'{what} ist einmal Unit, einmal ein anderer Wert')
 ```
