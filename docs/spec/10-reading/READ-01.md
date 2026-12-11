@@ -10,7 +10,7 @@ decisions:
 
 > Ein Aufruf steht in `( … )`, ein Vektor in `[ … ]`, eine Map in `{ … }`.
 
-Wie eine Klammer geschlossen wird, sagt [[READ-04]], was ein String ist, [[READ-05]].
+Wie eine Klammer geschlossen wird, sagt [[READ-04]], was ein String ist, [[READ-05]]. Welcher Leerraum Blätter trennt, sagen [[READ-16]] und [[READ-17]]; ein U+000D, dem kein U+000A folgt, ist überall ein Fehler beim Lesen ([[READ-19]]).
 
 ```pycon
 >>> [text_of(tree) for tree in read('(a [b  1])  {:k "v w"}')]
@@ -51,9 +51,15 @@ def read(text):
             line += 1
             i += 1
         elif c.isspace():
+            no_lone_cr(text, i, line)                      # READ-19
+            if c not in ' \t\r':                         # READ-16, READ-17
+                raise ReadError(line, f'Zeichen U+{ord(c):04X} ist Leerraum, der keine Blätter trennt')
             i += 1
         elif c == ';':
-            i = comment_end(text, i)
+            j = comment_end(text, i)
+            for k in range(i, j):
+                no_lone_cr(text, k, line)                  # READ-19
+            i = j
         elif c in CLOSING:
             stack.append((c, [], line))
             i += 1
