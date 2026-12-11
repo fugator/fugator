@@ -37,6 +37,44 @@ Ohne Zustand im Körper gibt es keine Warnung:
   (for-each [x (if (< t 1) [5] [5 6])] (* x 2)))
 ```
 
+Zustand im Körper ist, was [[ADR-0042]] Z1 so nennt. Ein `prev` über einem Ausdruck ohne Namen hat seinen Kontext am Ort des `prev` ([[PREV-02]]) und ist eine Zelle im Körper, ebenso der gehaltene Wert eines `every-when` und `(entered?)` in einem eigenen Zweig; an allen dreien hält das Modell an derselben Frage an:
+
+```fuga finding=W-ZUSTAND-03@2 open=NR-54
+(let [t (+ (prev t -1) 1)]
+  (for-each [x (if (< t 1) [5] [5 6])] (prev (* x 2) 0)))
+```
+
+```fuga clean open=NR-54
+(let [t (+ (prev t -1) 1)]
+  (for-each [x (if (< t 1) [5] [5 6])] (every-when true x)))
+```
+
+```fuga clean open=NR-54
+(let [t (+ (prev t -1) 1)]
+  (for-each [x (if (< t 1) [5] [5 6])] (if (< x 6) (not (entered?)) false)))
+```
+
+Ein `prev` auf einen Namen von außerhalb liest dessen Zelle und ist kein Zustand im Körper, so wie ein `fn` `prev` auf äußere Namen lesen darf ([[FN-02]]):
+
+```fuga clean value=[4],[5|6],[6|7],[7|8]
+(let [t (+ (prev t -1) 1)]
+  (for-each [x (if (< t 1) [5] [5 6])] (+ x (prev t -1))))
+```
+
+Ein Operator mit Zustand im Körper ist Zustand dort; ob er Zustand hat, leitet das Modell nicht ab (Kasten `derived` in [[52-defop]]). Außerhalb des Körpers zählt er nicht:
+
+```fuga clean open=derived
+(defop zaehle [] -> Int (let [n (+ (prev n 0) 1)] n))
+(let [t (+ (prev t -1) 1)]
+  (for-each [x (if (< t 1) [5] [5 6])] (+ x (zaehle))))
+```
+
+```fuga clean value=[5],[10|12],[15|18],[20|24]
+(defop zaehle [] -> Int (let [n (+ (prev n 0) 1)] n))
+(let [t (zaehle)]
+  (for-each [x (if (< t 2) [5] [5 6])] (* x t)))
+```
+
 ## Modell
 
 ```python

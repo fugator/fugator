@@ -36,14 +36,18 @@ Ein Element an der Stelle von `ys` ist ein Fehler ([[COLL-27]]). Was `append` an
 (append 1 [2])
 ```
 
+Ebenso, wenn die Elemente von `ys` einen anderen Typ haben als die von `xs`, auch an einer leeren Liste mit ihrem Typ:
+
+```fuga clean open=signatures
+(append (list Int) [1.5])
+```
+
 ## Modell
 
 ```python
 @form('append')
 def eval_append(node, env, run):
     xs, ys = [evaluate(a, env, run) for a in call_parts(node)[0]]
-    if not isinstance(ys, (Items, Pool)):
-        not_modelled('signatures', f'append in Zeile {node.line} bekommt {show_value(ys)} statt einer Sammlung')
     news = elements(ys, node)
     if isinstance(xs, Pool):
         return filled(xs, news, node)

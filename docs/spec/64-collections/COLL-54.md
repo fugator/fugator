@@ -27,6 +27,16 @@ Mit `:wrap true` bestimmt die erste Sammlung die Länge, und es gibt keinen Hinw
 (for-each [x [1 2 3] y [10 20] :wrap true] (+ x y))
 ```
 
+Auch `(range 3)` schreibt seine Länge hin, und eine leere Liste mit ihrem Typ ([[COLL-05]]) hat die Länge 0:
+
+```fuga finding=W-HINWEIS-05@1 value=[5|7]
+(for-each [x [5 6] i (range 3)] (+ x i))
+```
+
+```fuga finding=W-HINWEIS-05@1 value=[]
+(for-each [x (list Int) y (list 5)] (+ x y))
+```
+
 Wann eine Länge beim Übersetzen bekannt ist, sagt der Text nicht ([[NR-54]]). Das Modell kennt sie, wo der Text sie hinschreibt (`fixed_length` in [[64-collections]]), und hält sonst an.
 
 ## Modell

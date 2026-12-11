@@ -46,7 +46,7 @@ Der Pool merkt sich, in welcher Reihenfolge seine Plätze belegt wurden; das bra
 ```python
 def filled(pool, news, node):
     """append into a pool: each new element into the lowest empty place, in their order; the generation there rises."""
-    places, generations, order = list(pool.places), list(pool.generations), list(pool.filled)
+    places, fills, order = list(pool.places), pool.fills, list(pool.filled)
     for v in news:
         if type(v) is not pool.kind:
             not_modelled('signatures', f'append in Zeile {node.line}: {show_value(v)} in einen Pool anderer Art')
@@ -57,7 +57,8 @@ def filled(pool, news, node):
             i = order.pop(0)                             # the place filled longest ago
         else:
             continue                                     # full: the new element is dropped, and the runtime warns
-        places[i], generations[i] = v, generations[i] + 1
+        places[i] = v
+        fills += (i,)
         order.append(i)
-    return type(pool)(tuple(places), tuple(generations), tuple(order), pool.ring)
+    return type(pool)(tuple(places), fills, tuple(order), pool.ring)
 ```

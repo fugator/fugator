@@ -30,8 +30,6 @@ Hat `:else` keinen Wert, hat das Aggregat keinen, auch über `[1 2]`. Scheitern 
 def aggregated(node, env, run):
     """The elements of the collection of an aggregate, their kind and the value of :else, computed in every tick."""
     xs = evaluate(call_parts(node)[0][0], env, run)
-    if not isinstance(xs, (Items, Pool)):
-        not_modelled('signatures', f'{node.items[0].text} in Zeile {node.line} bekommt {show_value(xs)} statt einer Sammlung')
     options = call_parts(node)[1]
     return elements(xs, node), xs.kind, (evaluate(options[':else'], env, run) if ':else' in options else None)
 ```

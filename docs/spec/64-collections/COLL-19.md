@@ -25,6 +25,13 @@ Ohne `:key` hält jeder belegte Platz seinen Zustand:
   (for-each [p ps] (prev p 0)))
 ```
 
+Der Satz nennt Pools mit `:domain :cpu`. Was `:key` über einem Pool auf der GPU ist, gehört zum Paket Raster und GPU (Kasten `gpu-pools` in [[64-collections]]):
+
+```fuga clean open=gpu-pools
+(let [ps (pool Int :capacity 4)]
+  (for-each [p ps :key p] (prev p 0)))
+```
+
 Steht der Pool nicht als erste Sammlung, ist offen, ob der Satz gilt ([[NR-62]]); einen Fehler hat der `for-each` dann ohnehin ([[COLL-20]], [[COLL-21]]).
 
 ## Modell

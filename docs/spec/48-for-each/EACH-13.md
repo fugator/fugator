@@ -16,6 +16,14 @@ Der erste Satz von Z6 ([[ADR-0052]]), aus kern 4.1 Nr. 2: „Name im Körper ein
 (for-each [x [1 2 3]] (prev x 0))
 ```
 
+Das gilt auch, wenn das `prev` im vorigen Lauf nicht gerechnet hat: Hier rechnet `(prev x 5)` erst ab Tick 1 und liefert dort 0, was das Element in Tick 0 war:
+
+```fuga clean value=[0],[0],[10],[20]
+(let [t (+ (prev t -1) 1)]
+  (for-each [x [(* t 10)]]
+    (if (< t 1) 0 (prev x 5))))
+```
+
 Mit einem Schlüssel ist es dasselbe Element, auch wenn es an anderer Stelle steht. Hier tauschen die beiden Elemente in Tick 2 die Plätze, und `(prev i 9)` liefert den Index, den dasselbe Element im vorigen Lauf hatte:
 
 ```fuga clean value=[9|9],[1|0],[0|1]
@@ -41,11 +49,10 @@ def bound(node, row, env, place, run):
     pairs, options, body = each_parts(node)
     inner = Env(dict(env.values), dict(env.places))
     for n, v in zip(binders(pairs, options), [v for i, v in row] + [row[0][0]]):
-        if is_blank(n):                                  # _ binds nothing (LET-15)
-            continue
-        inner.values[n.text] = v
-        if place is not None:
-            inner.places[n.text] = place
-            run.fresh[(place, n.text)] = v
+        if not is_blank(n):                              # _ binds nothing (LET-15)
+            inner.values[n.text] = v
+            if place is not None:
+                inner.places[n.text] = place
+                run.fresh[(place, n.text)] = v
     return inner
 ```

@@ -31,4 +31,10 @@ N9 ([[ADR-0052]], Karte zu P1 Teil 3). Das gilt für `iterate` und `iterate-all`
   (for-each [i (range (- n 1))] i))
 ```
 
+Auch für den Prüfer hat `(range -1)` die Länge 0; neben einer Liste mit einem Element gibt es darum den Hinweis aus [[COLL-54]]:
+
+```fuga finding=W-HINWEIS-05@1 value=[]
+(for-each [x [5] i (range -1)] x)
+```
+
 Für eine Grenze unter null, an `bounded`, an `:max` und an `:capacity`, sagt der Satz nichts ([[NR-61]]).

@@ -3,6 +3,7 @@ type: rule
 id: PURE-11
 title: "Delegates eingebauter Operatoren bekommen die Codes des fn"
 status: proposed
+diagnostic: E-REIN-01
 decisions:
   - "[[ADR-0042]]"
 implementation: "kein eigener Code für `filter`, `fold` und `iterate`: Ihre Delegates sind `fn`, und [[FN-02]] gibt jedem `fn` die Codes. `draw` kennt das Modell nicht (Kasten `library` in [[20-expressions]]); für den Ort steht der Kasten `pure-places` in [[53-purity]]"
@@ -18,6 +19,12 @@ Im Delegate von `fold` verlangt der Satz E-REIN-01 in Zeile 2, und das Modell me
 ```fuga finding=E-REIN-01@2
 (let [xs (list 1 2 3)]
   (fold 0 xs (fn [acc x] (+ acc (prev x 0)))))
+```
+
+Ein Delegate, der nur rechnet, bleibt sauber:
+
+```fuga clean value=6
+(fold 0 (list 1 2 3) (fn [acc x] (+ acc x)))
 ```
 
 F50 aus der Probe ohne seine Kopfzeilen; der Satz verlangt E-REIN-01 in Zeile 2:
@@ -38,3 +45,5 @@ Das Modell meldet E-REIN-01 in Zeile 2. `>` und `output` kennt es nicht (Kasten 
 >>> [(f.code, f.line) for f in RULES['FN-02'](facts)], [u.split(':')[0] for u in facts.undetermined]
 ([('E-REIN-01', 2)], ['library', 'library'])
 ```
+
+Seit das Modell `fold` kennt ([[ADR-0052]]), meldet der Treiber des Korpus diesen Fehler auch in der Datei der Probe, dort in Zeile 8. [[ADR-0042]] hält darum unter `expects` fest, dass F50 dort E-REIN-01 nach diesem Satz bekommt, wie [[ADR-0037]] es vorsieht.

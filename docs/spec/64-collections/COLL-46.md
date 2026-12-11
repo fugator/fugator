@@ -45,7 +45,7 @@ def with_delegate(node):
 def over_collection(node, facts):
     """Does the aggregate get a collection? A raster is none; where the text does not show it, the model stops."""
     if collection_kind(call_parts(node)[0][0], facts) is None:
-        not_modelled('rasters', f'{node.items[0].text} in Zeile {node.line} über etwas, das keine Sammlung sein muss')
+        not_modelled('rasters', f'ein Aggregat in Zeile {node.line} über etwas, das keine Sammlung sein muss')
     return True
 
 

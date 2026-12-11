@@ -32,7 +32,7 @@ Eine andere Angabe oder eine Angabe zweimal ist anders geschrieben als die Schre
 (for-each [x [5 6] :index i :index j] x)
 ```
 
-Ebenso ohne Körper, mit einem Namen ohne Sammlung, ganz ohne Sammlung und mit etwas anderem als einem Namen hinter `:index`:
+Ebenso ohne Körper, mit einem Namen ohne Sammlung, ganz ohne Sammlung, mit etwas anderem als einem Namen hinter `:index` und mit runden Klammern um die Paare:
 
 ```fuga finding=E-FORM-03@1
 (for-each [x [5 6]])
@@ -48,6 +48,10 @@ Ebenso ohne Körper, mit einem Namen ohne Sammlung, ganz ohne Sammlung und mit e
 
 ```fuga finding=E-FORM-03@1
 (for-each [x [5 6] :index 1] x)
+```
+
+```fuga finding=E-FORM-03@1
+(for-each (x [1 2]) x)
 ```
 
 Hinter `:wrap` nennt der Satz nur `true`. Was ein anderer Wert dort ist, sagen die Signaturen, und das Modell hält an (Kasten `signatures` in [[20-expressions]]):
