@@ -17,8 +17,9 @@ What every vault holds is taken from the vault, the first note that fits (the fi
 diagnostic, the first sealed decision, …), so the defects keep working while the specification
 grows. What a vault holds only for a while, the self-test brings along as its FIXTURE: a proposal
 with code, a rule that waits for a decision, an interpretation, an open question and a box the
-code stops at, and an example the checker leaves open at that question. It plants the fixture
-into every copy, so the unchanged copy shows that check accepts it. What only the running model
+code stops at, an example the checker leaves open at that question, an entry under errata and
+the document of a topic package. It plants the fixture into every copy, so the unchanged copy
+shows that check accepts it. What only the running model
 shows (its verdicts on the small programs, the delivery between islands) still comes from the
 model; a stop the small programs reach is planted by the case that removes it. The copies live in
 the temporary folder of the system and are removed afterwards; nothing is written into the
@@ -57,6 +58,8 @@ title: "Ein Vorschlag, den nur der Selbsttest kennt"
 status: proposed
 date: 2026-12-09
 area: tooling
+errata:
+  - "2026-12-11, ADR-9999 Ein Vorschlag, den nur der Selbsttest kennt: statt „in jede seiner Kopien“ lies „in jede Kopie“"
 ---
 # ADR-9999 Ein Vorschlag, den nur der Selbsttest kennt
 
@@ -160,6 +163,12 @@ def stop_at_box():
 def leave_open_at_question(node, scope, owner, facts):
     leave_open(facts, 'NR-98', 'nur im Selbsttest')
 {FENCE}
+''',
+    'docs/brainstorming/packages/selftest.md': '''# Ein Paket, das nur der Selbsttest kennt
+
+`model/selftest.py` legt dieses Dokument in jede seiner Kopien; im Repository steht es nicht.
+
+Diesen Satz schlägt nur ein Paket des Selbsttests vor.
 ''',
     'docs/spec/99-selftest/NR-98.md': '''---
 type: question
@@ -433,6 +442,37 @@ def source_cites_nothing(root):
     sub(one(root, 'rule', r'^source: "?kern [\d.]+ Nr\. \d+'), r'^(source: "?kern [\d.]+ Nr\. )\d+', r'\g<1>999')
 
 
+def wording_only_in_a_package(root):
+    # ADR-0043 sentence 10: the documents of topic packages are no source of wording
+    rule = planted(root, 'SELFTEST-01')
+    sub(rule, r'^> [^\n]*', '> Diesen Satz schlägt nur ein Paket des Selbsttests vor.')
+    sub(rule, r'^(status: \w+\n)', r'\g<1>source: "brainstorming/packages/selftest.md"\n')
+
+
+def erratum_without_form(root):
+    sub(planted(root, 'ADR-9999'), r'^(errata:\n  - )"[^\n]*', r'\g<1>"Tippfehler"')
+
+
+def errata_in_one_line(root):
+    sub(planted(root, 'ADR-9999'), r'^errata:\n  - ("[^\n]*)', r'errata: [\g<1>]')
+
+
+def erratum_heading_missing(root):
+    sub(planted(root, 'ADR-9999'), r'^(errata:\n  - "2026-12-11, )[^:\n]*', r'\g<1>Begründung')
+
+
+def erratum_heading_twice(root):
+    append(planted(root, 'ADR-9999'), '\n# ADR-9999 Ein Vorschlag, den nur der Selbsttest kennt\n\nNoch einmal.')
+
+
+def erratum_text_missing(root):
+    sub(planted(root, 'ADR-9999'), r'statt „in jede seiner Kopien“', 'statt „in alle seine Kopien“')
+
+
+def erratum_text_twice(root):
+    sub(planted(root, 'ADR-9999'), r'Solange ein Vorschlag', 'Auch in jede seiner Kopien. Solange ein Vorschlag')
+
+
 def syntax_error(root):
     sub(one(root, 'rule', r'^def \w+\('), r'^def (\w+)\(', r'def \g<1>((')
 
@@ -702,6 +742,18 @@ DEFECTS = [
     ('the wording of a rule no longer stands in its source', wording_changed, ['WORDING'], False),
     ('an interpretation passed off as decided text', interpretation_as_decided, ['WORDING'], False),
     ('a source that cites no sentence', source_cites_nothing, ['WORDING'], False),
+    ('the wording of a rule stands only in the document of a topic package', wording_only_in_a_package,
+     ['WORDING SELFTEST-01.md SELFTEST-01: not in the source like this: Diesen Satz'], False),
+    ('an entry under errata without the form', erratum_without_form, ['errata entry "Tippfehler" is not'], False),
+    ('entries under errata in one line', errata_in_one_line, ['errata stand as a list with one entry per line'], False),
+    ('an entry under errata whose heading the decision does not have', erratum_heading_missing,
+     ['the heading Begründung stands 0 times in the decision'], False),
+    ('an entry under errata whose heading stands twice', erratum_heading_twice,
+     ['the heading ADR-9999 Ein Vorschlag, den nur der Selbsttest kennt stands 2 times in the decision'], False),
+    ('an entry under errata whose text does not stand below its heading', erratum_text_missing,
+     ['„in alle seine Kopien“ stands 0 times below the heading'], False),
+    ('an entry under errata whose text stands twice below its heading', erratum_text_twice,
+     ['„in jede seiner Kopien“ stands 2 times below the heading'], False),
     ('a syntax error in model code', syntax_error, ['not valid Python', 'does not load'], False),
     ('a rule that raises an error', rule_raises, ['CRASH'], False),
     ('model code no example reaches', line_unreached, ['UNREACHED'], False),
@@ -838,6 +890,39 @@ def history_grew(root):
     (root / 'docs' / 'research' / 'selftest-note.md').write_text('Notiz.\n', encoding='utf-8')
 
 
+ERRATUM = '"2026-12-11, Kontext: statt „a“ lies „b“"'
+
+
+def with_erratum(root):
+    # a property outside the seal (ADR-0044): risk lets entries come only at the end of the list
+    unmarked = r'\A(?![\s\S]*^errata:)[\s\S]*^seal:'                 # a sealed decision without entries under errata
+    sub(one(root, 'decision', unmarked), r'^(status: \w+\s*\n)', lambda m: m.group(1) + f'errata:\n  - {ERRATUM}\n')
+
+
+def marked(root):
+    return one(root, 'decision', re.escape(ERRATUM))
+
+
+def erratum_changed(root):
+    sub(marked(root), r'lies „b“', 'lies „c“')
+
+
+def erratum_gone(root):
+    sub(marked(root), r'^errata:\n(?:  - [^\n]*\n)*', '')
+
+
+def one_more_erratum(root):
+    sub(marked(root), r'^(errata:\n(?:  - [^\n]*\n)*)', lambda m: m.group(1) + '  - "2026-12-11, Kontext: statt „c“ lies „d“"\n')
+
+
+def package_changed(root):
+    sub(root / 'docs' / 'brainstorming' / 'packages' / 'selftest.md', r'in jede seiner Kopien', 'in jede Kopie')
+
+
+def package_grew(root):
+    append(root / 'docs' / 'brainstorming' / 'packages' / 'selftest.md', '\nNachtrag vom 11.12.2026, 09:00 UTC: ein Satz mehr.')
+
+
 def operator_changed(root):
     sub(one(root, 'chapter', r"arithmetic\('\+', lambda a, b: a \+ b\)"), r"arithmetic\('\+', lambda a, b: a \+ b\)", "arithmetic('+', lambda a, b: a - b)")
 
@@ -893,6 +978,11 @@ RISKS = [
     ('the delivery between islands changes', None, same_tick_delivery, 'B', True),
     ('the stop at an open question between islands is removed', islands_stop_planted, islands_stop_removed, 'C', True),
     ('a decided decision gets an entry under expects', None, decided_decision_expects, 'C', False),
+    ('an entry under errata of a decided decision changes', with_erratum, erratum_changed, 'STOP', False),
+    ('an entry under errata of a decided decision goes', with_erratum, erratum_gone, 'STOP', False),
+    ('a decided decision gets one more entry under errata', with_erratum, one_more_erratum, 'C', False),
+    ('the document of a topic package changes in its middle', None, package_changed, 'STOP', False),
+    ('the document of a topic package grows at its end', None, package_grew, 'B', False),
 ]
 
 

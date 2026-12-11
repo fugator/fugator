@@ -1,6 +1,6 @@
 ---
 name: record-decision
-description: Carry out a decision Johannes has made on a proposed decision record - move sentences, examples and code into the rules, link them, and seal the record. Use after Johannes said yes or no to a specific proposal, or when a decision note is decided in Obsidian but still carries code or has no seal.
+description: Carry out a decision Johannes has made on a proposed decision record - move sentences, examples and code into the rules, link them, and seal the record; or correct a typo or a wrong reference in a sealed decision by an entry under errata. Use after Johannes said yes or no to a specific proposal, when a decision note is decided in Obsidian but still carries code or has no seal, and when a sealed decision has a typo or a wrong reference.
 ---
 # Record a decision
 
@@ -25,6 +25,18 @@ Set `status: rejected`, add his words with the date, and seal. Nothing moves int
 ## Proposed rules he has seen
 
 When Johannes has read proposed rules with their examples and agrees, set them to `status: decided`, with his words in the pull request. No decision note is needed for that: their wording was decided before. From then on their wording and their examples change only through a decision.
+
+Rules that the pull request of a topic package brings and its decision quotes need no such step: they are `decided` with his merge of that pull request (ADR-0043 sentence 8, skill `run-package`).
+
+## Errata
+
+A typo or a wrong reference in the text of a sealed decision is corrected by an entry under its property `errata`; its text and its seal stay as they are (ADR-0044).
+
+- Each entry is a line of its own in the list `errata`: `"<date>, <section>: statt „<stands>“ lies „<right>“"`, the date written as `2026-12-11`. `<section>` is the text of the last heading before the place; `<stands>` is the text of the place as it stands there, every link without its double brackets, and long enough to stand only once up to the next heading.
+- No entry corrects Johannes' words, a decided sentence or an example, and none changes what the decision lays down: that takes a new decision.
+- An entry stays. If it is wrong, a further entry at the end of the list corrects it; of entries whose places overlap, only the last in the list holds.
+- Entries come with an issue of the kind `record`, in a pull request that changes nothing else and names every entry in its section "For Johannes". They hold with his merge, which he asks for by the number of that pull request alone; it never stands on a merge list.
+- `check` reports an entry without this form, with a heading that does not stand exactly once, or whose `<stands>` does not stand exactly once up to the next heading; `risk` stops when the list changes other than by entries at its end.
 
 ## Never
 
