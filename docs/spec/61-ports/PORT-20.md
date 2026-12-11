@@ -67,5 +67,5 @@ def read_entry(turn, e, env, run):
     every = events_of(port_kind(entry)) if is_events(entry) or all_read(e.options) else None
     offset = offset_of(turn.head, e.get(':offset')) if is_events(entry) else 0
     return read_port(turn, e.get(':from').text, e.name.text, every, offset,
-                     lambda: of_port(entry, start_value(e.get(':init'), entry.get(':init'), env, run), 'Startwert'))
+                     lambda: of_port(entry, start_value(e.get(':init'), entry.get(':init'), env, run), 'Startwert'), e.node)
 ```

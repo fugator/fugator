@@ -46,11 +46,19 @@ Mit dem Startwert am Port allein sendet `b` in Tick 0 den Wert −1:
 ## Modell
 
 ```python
+def defined_env(trees):
+    """The names the definitions on the top level give, and no other name."""
+    env = Env({}, {})
+    for define in DEFINED:
+        define(trees, env)
+    return env
+
+
 def start_value(reader, port, env, run):
     """What a reader reads before the first message: the :init at the reader, else the one at the port; the one at
-    the port does not depend on where it is read (PORT-22)."""
+    the port does not depend on where it is read (PORT-22), but it may call an operator."""
     if reader is not None:
         return evaluate(reader, env, run)
     assert port is not None, 'a read without a start value; the checker must reject this'
-    return evaluate(port, Env({}, {}), Run({}, {}, island=run.island))
+    return evaluate(port, defined_env(run.island.islands.trees), Run({}, {}, island=run.island))
 ```

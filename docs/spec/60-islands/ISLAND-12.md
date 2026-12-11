@@ -32,6 +32,24 @@ Aus F1 ([[ADR-0056]]), Satz N5. Entschiedener Text nennt an einer Island `:max-d
 (defisland a :tick 60 :max-dt 50 :out [(n Int :init 0)] (send 1 -> n))
 ```
 
+Ebenso die übrigen vier Wörter, die Werte wie im Korpus (`:placement :server`, `:reanchor {:every 10.0 :from :server}`):
+
+```fuga clean open=overrun
+(defisland a :tick 60 :max-catchup 4 :out [(n Int :init 0)] (send 1 -> n))
+```
+
+```fuga clean open=phase
+(defisland a :tick 60 :phase 0.5 :out [(n Int :init 0)] (send 1 -> n))
+```
+
+```fuga clean open=cluster
+(defisland a :tick 60 :placement :server :out [(n Int :init 0)] (send 1 -> n))
+```
+
+```fuga clean open=cluster
+(defisland a :tick 60 :reanchor {:every 10.0 :from :server} :out [(n Int :init 0)] (send 1 -> n))
+```
+
 ## Modell
 
 Jedes dieser Wörter hält am Kasten des Pakets, das sagt, was es bewirkt; `:replicate` sagt [[ISLAND-13]].

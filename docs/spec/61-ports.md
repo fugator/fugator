@@ -99,7 +99,7 @@ Eine Deklaration, die nicht so dasteht oder nicht auf oberster Ebene steht, kenn
 (Control c :default)
 ```
 
-Wo das Modell anhält, weil es eine Quelle, eine Angabe oder einen Typ nicht kennt, legt es fest, wenn der Gang fertig ist: Eine Quelle, die keine Island des Programms ist, und `:to` und `:on` halten am Kasten `sources` unten; eine Island, die falsch geschrieben ist, ist eine Island des Programms, und der Prüfer meldet sie ([[ISLAND-14]], [[PORT-01]]), `:read :interpolated` und jede Angabe einer Deklaration `Control` außer `:default` am Kasten `library` in [[20-expressions]]. Eine Angabe, die zweimal steht, eine, die ein Leser nicht kennt, eine Lese-Art, die es nicht gibt, und ein `:offset`, das keine Zahl ist, sagt die Signatur von `port`, und die kennt das Modell nicht (Kasten `signatures` in [[20-expressions]]).
+Wo das Modell anhält, weil es eine Quelle, eine Angabe oder einen Typ nicht kennt, legt es fest, wenn der Gang fertig ist: Eine Quelle, die keine Island des Programms ist, und `:to` und `:on` halten am Kasten `sources` unten; eine Island, die falsch geschrieben ist, ist eine Island des Programms, und der Prüfer meldet sie ([[ISLAND-14]], [[PORT-01]]), `:read :interpolated` und jede Angabe einer Deklaration `Control` außer `:default` am Kasten `library` in [[20-expressions]]. Eine Angabe, die zweimal steht, eine, die ein Leser nicht kennt, eine Lese-Art, die es nicht gibt, und ein `:offset`, das keine Zahl ist, sagt die Signatur von `port`, und die kennt das Modell nicht (Kasten `signatures` in [[20-expressions]]). Ob ein Control `:read :all` kennt, fragt [[NR-75]]; dort hält das Modell an.
 
 ```python
 READS = (':read', ':init', ':offset')
@@ -153,6 +153,8 @@ def reading_stops(facts):
         if any(key.text not in (':init', ':read') for key, value in pairs) or twice(pairs):
             leave_open(facts, 'library', f'Angaben an control in Zeile {node.line}')
         how_read(pairs, facts, f'control in Zeile {node.line}')
+        if all_read(pairs):
+            leave_open(facts, 'NR-75', f':read :all an control in Zeile {node.line}')
         if c.text not in controls:
             leave_open(facts, 'sources', f'(control {c.text}) in Zeile {node.line} ohne Deklaration')
     for node in facts.notes.get('controls', []):
@@ -168,6 +170,11 @@ Eine Lese-Art, die es nicht gibt, eine Angabe zum zweiten Mal und ein `:offset`,
 ```fuga open=signatures
 (defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
 (port a n :read :manchmal)
+```
+
+```fuga open=signatures
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(port a n :read (+ 1 2))
 ```
 
 ```fuga open=signatures
@@ -244,6 +251,8 @@ def inside(node):
 
 ![[PORT-31]]
 
+![[NR-74]]
+
 ## Senden
 
 `send` ist eine Wirkung; wie das Modell sie liest und ablegt, sagt [[62-effects]] ([[ADR-0041]]): Hinter dem Wert stehen `->` und der Name eines Ziels ([[PORT-13]]). Steht das `send` im Körper einer Island, auch in einem `fn`, der dort steht, prüft der Prüfer das Ziel mit `island_target`. Ein eigener Ausgang ist ein Ziel; was der Tick an ihn sendet, geht als Nachricht an die Leser des Ports, in der Folge des Sendens. An `show` und `system` und an einer Deklaration hält das Modell an, an einem Namen, der beides ist, bei [[NR-58]]; jeder andere Name ist kein Ziel ([[PORT-15]]). Holt das Programm mit `use` Namen aus anderen Modulen, kann ein Ziel auch von dort kommen; welche Namen `use` bringt, kennt das Modell nicht (kern 2 Nr. 7), und es hält an einem solchen Namen am Kasten `sources` an. Wo keine Wirkung stehen darf, im Körper eines `fn` ([[FN-02]]), im Startwert eines `prev` ([[PREV-10]]), im `:init` eines Lesers ([[PORT-31]]), hinter `:key` ([[COLL-58]]) und in einem Delegate ([[COLL-30]]), meldet das Modell ein `send` nicht als unrein ([[PURE-06]]); es hält dort an (Kasten `effect-purity` in [[62-effects]]), auch an einem `send` an den eigenen Ausgang.
@@ -315,6 +324,8 @@ Ein `send` an eine Deklaration, hier das Gerät `qlab` aus 34-protokolle:
 
 ![[PORT-26]]
 
+![[NR-75]]
+
 ![[PORT-29]]
 
 Wer den `:default` auswertet, ein Tick oder der Host außerhalb eines Ticks, sagt kein Satz ([[NR-73]]). Wo er liest, Zustand hat oder wirkt, auch über einen Operator, den er aufruft, hält das Modell an; einen `:default`, der nur rechnet, rechnet es im Tick des Lesers wie ein `:init` ([[PORT-26]]).
@@ -345,7 +356,7 @@ Events im Körper eines `every-when` zu lesen ist ein Fehler ([[EVERY-09]] bis [
 ```python
 def all_read(pairs):
     how = option(pairs, ':read')
-    return how is not None and how.text == ':all'
+    return how is not None and is_keyword(how) and how.text == ':all'
 
 
 def events_read(node, heads):
@@ -468,7 +479,7 @@ class Letter:
     leaves: int           # when it leaves
 ```
 
-Was die Islands eines Programms teilen, während sie laufen: das Programm, die Köpfe der Islands, die Controls, was jeder Fader tut, und was bisher gesendet ist. Welcher Tick einer Island eine Nachricht liest, sagt ihre Uhr ([[ISLAND-32]], [[ISLAND-33]]); Events an eine Island im Sample-Takt gehen ohne `:offset` eine Blocklänge später ([[ISLAND-33]]).
+Was die Islands eines Programms teilen, während sie laufen: das Programm, die Köpfe der Islands, die Controls, was jeder Fader tut, was bisher gesendet ist und welchen Startwert jeder Leser beim ersten Lesen bekam ([[PORT-04]]). Welcher Tick einer Island eine Nachricht liest, sagt ihre Uhr ([[ISLAND-32]], [[ISLAND-33]]); Events an eine Island im Sample-Takt gehen ohne `:offset` eine Blocklänge später ([[ISLAND-33]]).
 
 ```python
 @dataclass
@@ -479,6 +490,7 @@ class Islands:
     faders: dict          # control -> {tick of show: value} from which on the fader stands there
     letters: list = field(default_factory=list)
     arrivals: dict = field(default_factory=dict)    # (letter, receiver, offset) -> the tick of the receiver that reads it
+    starts: dict = field(default_factory=dict)      # (island, reader) -> the start value the reader read first
 
     def clock(self, name):
         return DISPLAY if name == 'main' else SHOW if name == 'show' else clock_of(self.heads[name])

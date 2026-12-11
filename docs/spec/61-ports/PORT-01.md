@@ -44,6 +44,23 @@ Jede Richtung hat ihre Angaben: `:from` steht nur an einem Eingang, `:to` nur an
 (port a n)
 ```
 
+Ebenso `:read`, `:offset` und `:on`, die nur ein Eingang kennt, an einem Ausgang:
+
+```fuga finding=E-FORM-03@1
+(defisland a :tick 60 :out [(n Int :init 0 :read :all)] (send 1 -> n))
+(port a n)
+```
+
+```fuga finding=E-FORM-03@1
+(defisland a :tick 60 :out [(n Int :init 0 :offset 0)] (send 1 -> n))
+(port a n)
+```
+
+```fuga finding=E-FORM-03@1
+(defisland a :tick 60 :out [(n Int :init 0 :on :down)] (send 1 -> n))
+(port a n)
+```
+
 Ein Eintrag ist eine Klammer mit Name und Typ; ein Name allein ist keiner:
 
 ```fuga finding=E-FORM-03@1

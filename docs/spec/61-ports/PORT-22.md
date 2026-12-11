@@ -40,6 +40,22 @@ Rechnen ist erlaubt:
 (port a n)
 ```
 
+Auch ein Operator, der nur rechnet, ist umgebungsfrei, und das `:init` darf ihn aufrufen. `b` sendet in Tick 0 den Wert 7, und `main` liest davor den Startwert 2:
+
+```fuga clean value=2,7,7
+(defop g [(x Int)] -> Int (+ x 1))
+(defisland b :tick 60 :out [(m Int :init (g 1))] (send 7 -> m))
+(port b m)
+```
+
+Liest der Operator, liest das `:init`, das ihn aufruft:
+
+```fuga finding=E-FREI-01@2
+(defop r [] -> Float tick-rate)
+(defisland b :tick 60 :out [(m Float :init (r))] (send 7.0 -> m))
+(port b m)
+```
+
 Am Leser darf ein `:init` lesen; `main` liest in Tick 0 das Control `start` (P4):
 
 ```fuga clean value=0.5,1.0,1.0

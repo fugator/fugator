@@ -36,6 +36,6 @@ def show_sends(islands, k):
         if not moved and default is None:
             not_modelled('sources', f'der Fader von {name} hat noch keinen Wert')
         sent.append((name, number_of(Atom(repr(islands.faders[name][max(moved)]), declared.line)) if moved
-                     else evaluate(default, Env({}, {}), Run({}, {}, island=turn_of(islands, 'show', k, ())))))
+                     else evaluate(default, defined_env(islands.trees), Run({}, {}, island=turn_of(islands, 'show', k, ())))))
     return sent
 ```

@@ -36,5 +36,5 @@ def eval_control(node, env, run):
     (c,), pairs = read_parts(node, 1)
     declared = next(d for d in run.island.islands.controls if d.items[1].text == c.text)
     default = option(read_parts(declared, 1)[1], ':default')
-    return read_port(run.island, 'show', c.text, None, None, lambda: start_value(option(pairs, ':init'), default, env, run))
+    return read_port(run.island, 'show', c.text, None, None, lambda: start_value(option(pairs, ':init'), default, env, run), node)
 ```
