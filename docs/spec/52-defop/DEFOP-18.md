@@ -66,10 +66,15 @@ Ebenso in einem Element-Körper: Ruft der Startwert `frisch` im Körper eines `f
 Ein Aufruf in einem eigenen Zweig des `defop` von einem Operator, der an seiner Aufrufstelle liest ([[DEFOP-17]]), ist eine Zelle des `defop` ([[DEFOP-19]]); ein eigener Zweig ist einer, in den der Weg vom `defop` zum Aufruf führt, auch der eines `fn` im Körper. Im Startwert meldet der Prüfer E-REIN-05 am Aufruf, wie [[ENTER-09]] am `(entered?)` selbst. Hat der aufgerufene Operator Zustand, meldet [[PREV-09]] den Aufruf schon, mit demselben Code.
 
 ```python
+def bit_of_call(defop, call, callee, facts):
+    """Is the call the bit of an own branch of the defop: a call there of an operator that reads (entered?) at its call?"""
+    return lies_in(call.path, defop.path) and branch_between(defop, call) and reads_at_call(callee, facts) is not None
+
+
 def bits_of_calls(defop, facts):
     """Calls in an own branch of the defop of an operator that reads (entered?) at its call: (line, what)."""
     return [(call.line, f'{callee.items[1].text} liest (entered?) in einem eigenen Zweig') for call, callee in operator_calls(facts)
-            if lies_in(call.path, defop.path) and branch_between(defop, call) and reads_at_call(callee, facts) is not None]
+            if bit_of_call(defop, call, callee, facts)]
 
 
 @rule('DEFOP-18')

@@ -214,6 +214,10 @@ Ob ein Operator Zustand hat und was er an der Stelle seines Aufrufs liest, leite
 
 ![[DEFOP-19]]
 
+Ob ein `prev` auf einen Namen, den der Körper nicht bindet, eine Zelle des Operators ist, ist offen; dort hält das Modell an:
+
+![[NR-64]]
+
 ![[DEFOP-15]]
 
 ![[DEFOP-16]]

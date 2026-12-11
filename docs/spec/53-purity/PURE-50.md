@@ -20,7 +20,7 @@ Der Satz nach [[PURE-49]] in `kern.md` 3 Nr. 8; „davon“ ist, was ein Operato
 (if (nie) false (frisch))
 ```
 
-Eine Angabe dafür gibt es nicht. Das Modell hält an einem Wort an, das es an dieser Stelle nicht kennt (Kasten `options` in [[52-defop]]):
+Eine Angabe dafür gibt es nicht: Ein Wort wie `:liest` an dieser Stelle ist keine der Angaben aus `kern.md` 2 Nr. 2, und welchen Befund es bekommt, sagt der Satz nicht (wie in [[PURE-41]]). Das Modell hält an einem Wort an, das es an dieser Stelle nicht kennt (Kasten `options` in [[52-defop]]):
 
 ```fuga open=options
 (defop frisch [] -> Bool :liest (entered?))

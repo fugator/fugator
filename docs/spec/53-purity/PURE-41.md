@@ -12,7 +12,7 @@ implementation: "kein eigener Code: Als Zusage kennt der Prüfer nur `:pure` ([[
 
 Der Nachtrag vom 03.12.2026 zu `kern.md` 3 Nr. 2 (NF Schritt 2); „diese zwei“ sind `:pure` und `:gpu` ([[PURE-40]]). `kern.md` 2 Nr. 2 nennt als Angaben am `defop` außerdem `:where`, das keine Zusage ist. Ein anderes Wort an dieser Stelle ist keine Angabe, die [[DEFOP-01]] nennt.
 
-Eine Zusage `:umgebungsfrei` gibt es nicht ([[PURE-42]]). Das Modell hält an jedem Wort an, das es an dieser Stelle nicht kennt:
+Der Satz verlangt: Ein anderes Wort an dieser Stelle ist keine Zusage, und `check` prüft dafür nichts am Körper. Eine Zusage `:umgebungsfrei` gibt es nicht ([[PURE-42]]). Welchen Befund ein solches Wort bekommt, sagt der Satz nicht. Ist es eine Angabe, ist der `defop` nicht so geschrieben, wie sein Kapitel es nennt, und [[FORM-01]] gibt E-FORM-03. Ein Keyword kann aber auch ein Wert sein (`kern.md` 10.2 Nr. 2) und den Körper beginnen. Das Modell hält an jedem Wort an, das es an dieser Stelle nicht kennt:
 
 ```fuga open=options
 (defop doppelt [(x Int)] -> Int :umgebungsfrei (* x 2))

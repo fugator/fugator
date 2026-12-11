@@ -35,3 +35,17 @@ Auf der GPU ist sie nicht erlaubt; welchen Code das hat, sagt der Satz nicht. Da
 (defop hoch [(n Int)] -> Int :gpu (if (< n 1) 1 (* 2 (hoch (- n 1)))))
 (hoch 3)
 ```
+
+Die Tiefe ist zur Laufzeit begrenzt. Unter der Grenze rechnet das Modell; `(tief 3)` braucht vier Aufrufe im Kreis ([[PURE-30]]):
+
+```fuga clean value=3
+(defop tief [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))
+(tief 3)
+```
+
+Eine Rekursion ohne Ende erreicht die Grenze, und der Satz verlangt dort einen Fehler ([[PURE-47]]). Die Grenze hat im Modell noch keine Zahl, und es hält an (Kasten `depth` in [[53-purity]]):
+
+```fuga clean open=depth
+(defop f [(x Int)] -> Int (f x))
+(f 1)
+```

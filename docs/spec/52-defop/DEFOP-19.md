@@ -65,19 +65,30 @@ Ebenso, wenn er `(entered?)` nur liest ([[DEFOP-17]]); was dann gilt, wenn ein Z
 
 ## Modell
 
-Der Prüfer leitet es am Text ab, auch in Zweigen, die nie laufen ([[PURE-07]]), und durch die Aufrufe im Körper hindurch. Ein `prev` auf den Namen eines Operators ist keine Zelle, sondern ein Funktionswert in einer Zelle; dort hält das Modell an (Kasten `function-values` in [[50-fn]]). Der Weg zur Zelle nennt die Operatoren, durch die er geht, und die Zelle; einer, dessen Weg über einen Operator in `seen` ginge, zählt nicht. Was ein Operator an der Stelle seines Aufrufs liest, leitet [[DEFOP-17]] ab, und beides gibt der Prüfer an jedem Aufruf weiter (`DERIVED` in [[20-expressions]]).
+Der Prüfer leitet es am Text ab, auch in Zweigen, die nie laufen ([[PURE-07]]), und durch die Aufrufe im Körper hindurch. Ob ein `prev` auf einen Namen, den der Körper nicht bindet, eine Zelle des Operators ist, ist offen ([[NR-64]]): auf einen Namen, den das Programm nicht bindet, wie `tick-dt`, oder auf den Namen eines Operators. Dort hält der Prüfer an; als Zelle zählt er einen solchen `prev` nicht, und einen Befund, der an der Antwort hinge, gibt er nicht. Der Weg zur Zelle nennt die Operatoren, durch die er geht, und die Zelle; einer, dessen Weg über einen Operator in `seen` ginge, zählt nicht. Was ein Operator an der Stelle seines Aufrufs liest, leitet [[DEFOP-17]] ab, und beides gibt der Prüfer an jedem Aufruf weiter (`DERIVED` in [[20-expressions]]).
 
 ```python
-def own_cells(defop, facts):
-    """Where a cell arises in the body of the defop: (line, what)."""
+def foreign_prevs(defop, facts):
+    """The prevs in the body of the defop on a name the body does not bind: whether they are cells is open (NR-64)."""
     names = [b for node, b in facts.notes.get('defops', [])]
+    return [p for p in facts.notes.get('prevs', []) if lies_in(p.place, defop.path) and p.target is not None
+            and (p.target.binding is None or p.target.binding in names or not lies_in(p.target.binding.place, defop.path))]
+
+
+def cells_in_body(defop, facts):
+    """Where a cell arises in the body of the defop by a form there: (line, what)."""
+    foreign = foreign_prevs(defop, facts)
     cells = [(p.line, 'prev') for p in facts.notes.get('prevs', []) if lies_in(p.place, defop.path) and not p.unclear
-             and (p.target is None or (p.target.binding is not None and p.target.binding not in names
-                                       and lies_in(p.target.binding.place, defop.path)))]
+             and p not in foreign]
     cells += [(w.line, 'every-when') for w in facts.notes.get('every-whens', []) if lies_in(w.path, defop.path)]
     cells += [(e.line, '(entered?) in einem eigenen Zweig') for e in facts.notes.get('entered', [])
               if lies_in(e.path, defop.path) and branch_between(defop, e)]
-    return cells + bits_of_calls(defop, facts)
+    return cells
+
+
+def own_cells(defop, facts):
+    """Where a cell arises in the body of the defop: (line, what), the bits of its calls in own branches included."""
+    return cells_in_body(defop, facts) + bits_of_calls(defop, facts)
 
 
 def way_to_cell(defop, facts, seen=()):
@@ -99,16 +110,24 @@ def derive(facts):
     return [(call, way_to_cell(callee, facts), reads_at_call(callee, facts)) for call, callee in operator_calls(facts)]
 
 
+def foreign_cells(facts):
+    """Where the checker stops: a prev in the body of a defop on a name the body does not bind (NR-64)."""
+    for node, b in facts.notes.get('defops', []):
+        for p in foreign_prevs(node, facts):
+            leave_open(facts, 'NR-64', f'prev in Zeile {p.line} im Körper von {b.name} steht auf {p.target.name}, das der Körper nicht bindet')
+
+
 DERIVED.append(derive)
+AFTER.append(foreign_cells)
 ```
 
-Der Weg zur Zelle nennt die Operatoren, durch die er geht, und die Zelle. Ein `prev` auf einen Namen, den das Programm nicht bindet, wie `tick-dt`, oder auf den Namen eines Operators ist kein `prev` auf einen eigenen Namen; an solchen Namen hält das Modell beim Prüfen an (Kästen `library` in [[20-expressions]] und `function-values` in [[50-fn]]):
+Der Weg zur Zelle nennt die Operatoren, durch die er geht, und die Zelle. An einem `prev` auf `tick-dt` oder auf den Namen eines Operators hält der Prüfer an ([[NR-64]]):
 
 ```pycon
 >>> facts = gather(read('(defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))\n(defop weiter [] -> Int (zaehler))\n(weiter)'))
 >>> way_to_cell(facts.top[1], facts)
 'weiter, zaehler: prev in Zeile 1'
 >>> facts = gather(read('(defop p [] -> Float (prev tick-dt 0.0))\n(defop q [] -> Int (prev q 0))\n(+ (p) (q))'))
->>> own_cells(facts.top[0], facts), own_cells(facts.top[1], facts)
-([], [])
+>>> facts.undetermined
+['NR-64: prev in Zeile 1 im Körper von p steht auf tick-dt, das der Körper nicht bindet', 'NR-64: prev in Zeile 2 im Körper von q steht auf q, das der Körper nicht bindet']
 ```
