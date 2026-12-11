@@ -37,7 +37,7 @@ def check_text(text):
         trees = read(text)
     except ReadError as stop:
         return [Finding('E-READ-01', stop.line, str(stop))], []
-    except Unspecified as stop:                           # reading itself stops at an open question
+    except Unspecified as stop:                           # reading itself stops at an open question or a box
         return [], [str(stop)]
     return check(trees)
 ```
@@ -51,6 +51,8 @@ def check_text(text):
 ([Finding(code='E-READ-01', line=1, text='[ aus Zeile 1 endet mit )')], [])
 >>> check_text('(+ 1\n {:a 2')
 ([Finding(code='E-READ-01', line=2, text='{ wird nicht geschlossen')], [])
+>>> check_text('(f \ue000)')
+([], ['unicode: Zeichen U+E000 am Anfang eines Blattes in Zeile 1'])
 ```
 
 ## Laufen lassen

@@ -82,9 +82,9 @@ def pool_of(kind):
 
 ## Die Form
 
-Ein `for-each` hat genau diese Schreibweise ([[FORM-01]]): `(for-each [name sammlung … :index name :key ausdruck :wrap true] körper)`. Im Vektor stehen Paare: mindestens ein Name mit seiner Sammlung und die Angaben `:index`, `:key` und `:wrap`, jede höchstens einmal; hinter `:index` steht ein Name. Was anders geschrieben ist, meldet der Prüfer mit `E-FORM-03`. Der Körper ist wie jeder Körper eine Folge von Ausdrücken (kern 2 Nr. 12). Mehr als einen Ausdruck gibt es dort nur mit Wirkungen, und die kennt das Modell nicht (Kasten `effects` in [[30-names]]); hinter `:wrap` kennt es nur `true` (Kasten `signatures` in [[20-expressions]]). In beiden Fällen hält es an.
+Ein `for-each` hat genau diese Schreibweise ([[FORM-01]]): `(for-each [name sammlung … :index name :key ausdruck :wrap true] körper)`. Im Vektor stehen Paare: mindestens ein Name mit seiner Sammlung und die Angaben `:index`, `:key` und `:wrap`, jede höchstens einmal; hinter `:index` steht ein Name oder `_`. Was anders geschrieben ist, meldet der Prüfer mit `E-FORM-03`. Der Körper ist wie jeder Körper eine Folge von Ausdrücken (kern 2 Nr. 12). Mehr als einen Ausdruck gibt es dort nur mit Wirkungen, und die kennt das Modell nicht (Kasten `effects` in [[30-names]]); hinter `:wrap` kennt es nur `true` (Kasten `signatures` in [[20-expressions]]). In beiden Fällen hält es an.
 
-Die Sammlungen liest der Prüfer, wo der `for-each` steht. Die Namen gelten im Körper und im Ausdruck hinter `:key`: je Sammlung ihr Element, hinter `:index` der Index. Ein Binder, der zerlegt, hält das Modell an (Kasten `destructuring` unten), ebenso `_` an der Stelle eines Namens ([[NR-30]]) und zwei gleiche Namen ([[NR-56]]).
+Die Sammlungen liest der Prüfer, wo der `for-each` steht. Die Namen gelten im Körper und im Ausdruck hinter `:key`: je Sammlung ihr Element, hinter `:index` der Index. `_` an der Stelle eines Namens bindet nichts ([[LET-15]]). Ein Binder, der zerlegt, hält das Modell an (Kasten `destructuring` unten), ebenso zwei gleiche Namen ([[NR-56]]).
 
 ```python
 OPTIONS = (':index', ':key', ':wrap')
@@ -105,7 +105,7 @@ def each_parts(node):
             pairs.append((a, b))
         else:
             return None
-    if not pairs or (':index' in options and not is_name(options[':index'])):
+    if not pairs or (':index' in options and not (is_name(options[':index']) or is_blank(options[':index']))):
         return None
     return pairs, options, node.items[2:]
 
@@ -126,15 +126,13 @@ def scan_for_each(node, scope, owner, facts):
     if any(isinstance(n, Seq) for n in names):
         leave_open(facts, 'destructuring', f'ein Binder, der zerlegt, im for-each in Zeile {node.line}')
         return
-    if any(is_blank(n) for n in names):
-        leave_open(facts, 'NR-30', f'_ an der Stelle eines Namens im for-each in Zeile {node.line}')
-        return
-    if len({n.text for n in names}) < len(names):
+    named = [n for n in names if not is_blank(n)]       # _ binds nothing (LET-15)
+    if len({n.text for n in named}) < len(named):
         leave_open(facts, 'NR-56', f'zwei Namen gleich im for-each in Zeile {node.line}')
         return
     for name, collection in pairs:
         scan(collection, scope, owner, facts)
-    frame = Frame([Binding(n.text, n.line, node.path, i) for i, n in enumerate(names)], len(names))
+    frame = Frame([Binding(n.text, n.line, node.path, i) for i, n in enumerate(names) if not is_blank(n)], len(names))
     facts.bindings.extend(frame.bindings)
     facts.note('for-eachs', node)
     for e in ([options[':key']] if ':key' in options else []) + list(body):

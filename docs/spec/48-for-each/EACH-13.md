@@ -41,6 +41,8 @@ def bound(node, row, env, place, run):
     pairs, options, body = each_parts(node)
     inner = Env(dict(env.values), dict(env.places))
     for n, v in zip(binders(pairs, options), [v for i, v in row] + [row[0][0]]):
+        if is_blank(n):                                  # _ binds nothing (LET-15)
+            continue
         inner.values[n.text] = v
         if place is not None:
             inner.places[n.text] = place
