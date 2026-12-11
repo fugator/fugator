@@ -10,7 +10,7 @@ decisions:
 
 > Ein Aufruf steht in `( … )`, ein Vektor in `[ … ]`, eine Map in `{ … }`.
 
-Wie eine Klammer geschlossen wird, sagt [[READ-04]], was ein String ist, [[READ-05]]. Welcher Leerraum Blätter trennt, sagen [[READ-16]] und [[READ-17]]; was ein U+000D ist, dem kein U+000A folgt, fragt [[NR-63]], und dort hält das Lesen an.
+Wie eine Klammer geschlossen wird, sagt [[READ-04]], was ein String ist, [[READ-05]]. Welcher Leerraum Blätter trennt, sagen [[READ-16]] und [[READ-17]]; ein U+000D, dem kein U+000A folgt, ist überall ein Fehler beim Lesen ([[READ-19]]).
 
 ```pycon
 >>> [text_of(tree) for tree in read('(a [b  1])  {:k "v w"}')]
@@ -47,13 +47,14 @@ def read(text):
             line += 1
             i += 1
         elif c.isspace():
-            ask_lone_cr(text, i, i + 1, line)              # NR-63
+            no_lone_cr(text, i, line)                      # READ-19
             if c not in ' \t\r':                         # READ-16, READ-17
                 raise ReadError(line, f'Zeichen U+{ord(c):04X} ist Leerraum, der keine Blätter trennt')
             i += 1
         elif c == ';':
             j = comment_end(text, i)
-            ask_lone_cr(text, i, j, line)                  # NR-63
+            for k in range(i, j):
+                no_lone_cr(text, k, line)                  # READ-19
             i = j
         elif c in CLOSING:
             stack.append((c, [], line))
@@ -68,7 +69,6 @@ def read(text):
             i += 1
         else:
             j = string_end(text, i, line) if c == '"' else atom_end(text, i)
-            ask_lone_cr(text, i, j, line)                  # NR-63
             (stack[-1][1] if stack else top).append(Atom(text[i:j], line))
             line += text.count('\n', i, j)
             i = j
@@ -77,14 +77,6 @@ def read(text):
     trees = tuple(placed(tree, (k,)) for k, tree in enumerate(top))
     know_digits(text, trees)                             # box unicode (READ-13), once the whole text is read
     return trees
-
-
-def ask_lone_cr(text, i, j, line):
-    """NR-63: what a U+000D is that no U+000A follows; asked where reading meets one between i and j."""
-    for k in range(i, j):
-        if text[k] == '\r' and text[k + 1:k + 2] != '\n':
-            at = line + text.count('\n', i, k)
-            open_question('NR-63', f'U+000D ohne U+000A in Zeile {at}')
 
 
 def atom_end(text, i):
