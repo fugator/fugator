@@ -24,7 +24,7 @@ Der erste Satz von Z7 ([[ADR-0052]]). Über eine Liste nach dem Index:
   (fold (list Int) qs (fn [a q] (append a [q]))))
 ```
 
-Events kommen aus Ports ([[61-ports]]); dass die Sammlung eines `for-each` Events sind, sieht der Prüfer nicht, und er hält dort an (Kasten `signatures` in [[20-expressions]]). Wirkungen kennt das Modell nicht ([[EFFECT-16]]).
+Events kommen aus Ports ([[61-ports]]); dass die Sammlung eines `for-each` Events sind, sieht der Prüfer nicht, und er hält dort an (Kasten `signatures` in [[20-expressions]]). Die Wirkungen im Körper legt das Modell in dieser Folge ab ([[EFFECT-16]]); ein Beispiel steht in [[61-ports]] unter „Senden“.
 
 Steht dort keine Sammlung, sagen die Typen, was gilt, und das Modell hält an (Kasten `signatures` in [[20-expressions]]):
 

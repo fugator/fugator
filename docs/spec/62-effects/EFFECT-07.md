@@ -29,7 +29,7 @@ Aus F4, Antwort A ([[ADR-0041]]), als Satz N4. Dass ein Operator senden kann, se
 (gehe 3.0)
 ```
 
-`melde` sendet an `level`, einen Port der Island `ohr`, in der er aufgerufen wird. Nach dem Satz ist das ein Fehler. Welchen Code er hat und was für ein Ziel gilt, das weder eine Deklaration ist noch `show` oder `system`, fragt [[NR-65]]; dort hält das Modell an, bevor es nach der Island fragt, die es nicht kennt:
+`melde` sendet an `level`, einen Port der Island `ohr`, in der er aufgerufen wird. Nach dem Satz ist das ein Fehler. Welchen Code er hat und was für ein Ziel gilt, das weder eine Deklaration ist noch `show` oder `system`, fragt [[NR-65]]; dort hält das Modell an:
 
 ```fuga clean open=NR-65
 (defop melde [(x Float)] -> Unit
@@ -38,7 +38,7 @@ Aus F4, Antwort A ([[ADR-0041]]), als Satz N4. Dass ein Operator senden kann, se
   (melde 0.5))
 ```
 
-Die Island sendet selbst an ihren Port; das ist gültig. `defisland` kennt das Modell nicht (Kasten `library`):
+Die Island sendet selbst an ihren Port; das ist gültig, und der Prüfer meldet nichts ([[PORT-13]]):
 
 ```fuga clean
 (defisland ohr :tick 60 :out [(level Float)]
