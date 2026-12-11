@@ -170,11 +170,93 @@ def in_body(defop, places, facts):
 
 ![[DEFOP-04]]
 
+## Wann ein Operator Zustand hat
+
+![[DEFOP-15]]
+
+![[DEFOP-16]]
+
+![[DEFOP-17]]
+
+![[DEFOP-18]]
+
 ## Ein Kreis über einen Aufruf
 
 ![[DEFOP-05]]
 
 ![[NR-37]]
+
+## Zwei Fallen eines Cues
+
+Zwei Fragen an `reset-when` und `every-when` sind offen, [[NR-49]] und [[NR-50]]. Bis zur Antwort hält das Modell an beiden an. Dafür folgt es den Aufrufen eines `defop` und einer Funktion und muss wissen, welcher Name einen `defop` nennt; beides weiß es erst in diesem Kapitel, wenn der Gang fertig ist (`AFTER` in [[20-expressions]]).
+
+An [[NR-49]] hält es, wo ein `every-when` im Körper eines `reset-when` in seiner Bedingung Zustand dieses Körpers haben kann: ein `prev` ohne Namen oder ein `every-when` in ihr, den Aufruf eines Operators, der Zustand haben kann ([[DEFOP-03]], Kasten `derived`), oder einen Namen, den der Körper bindet. Steht das `every-when` in einem Operator, den der Körper aufruft, zählt jeder Name, den dieser Operator bindet, auch ein Parameter; woher das Argument kommt, verfolgt das Modell nicht.
+
+An [[NR-50]] hält es, wo die Bedingung eines `reset-when` im Körper eines `every-when` einen Namen lesen kann, der außerhalb dieses Körpers gebunden ist: selbst, über einen Namen, den der Körper bindet, oder über den Namen einer Funktion. Der Name eines `defop` zählt nicht. Zum Körper gehören auch die Operatoren, die er aufruft, und die Funktionen, deren Namen er liest; was sie binden, ist im Körper gebunden. Ein Parameter eines Operators oder einer Funktion zählt als Name von außerhalb.
+
+```python
+def beat(when, inside, facts):
+    """Can the condition of this every-when hold state of these places (NR-49)?"""
+    c = when.items[1].path
+    return (any(lies_in(p.place, c) for p in facts.notes.get('prevs', []) if p.target is None)
+            or any(lies_in(w.path, c) for w in facts.notes.get('every-whens', []))
+            or any(lies_in(call.path, c) and in_body(defop, state_places(facts), facts) for call, defop in operator_calls(facts))
+            or any(lies_in(u.path, c) and u.binding is not None and any(lies_in(u.binding.place, p) for p in inside)
+                   for u in facts.uses))
+
+
+def from_outside(uses, inside, facts):
+    """Do these uses read a parameter or a name bound outside these places, themselves or through names bound inside them (NR-50)?"""
+    names = [own for node, own in facts.notes.get('defops', [])]
+    params = [node.path for node, owner in facts.notes.get('fns', []) + facts.notes.get('defops', [])]
+    todo, seen = [u.binding for u in uses if u.binding is not None and u.binding not in names], []
+    while todo:
+        b = todo.pop()
+        if b in seen:
+            continue
+        seen.append(b)
+        if b.place in params or not any(lies_in(b.place, p) for p in inside):
+            return True
+        todo += [u.binding for u in facts.uses if u.owner is b and u.binding is not None and u.binding not in names]
+    return False
+
+
+def reached(places, facts):
+    """These places and the bodies of the defop they call and of the fn whose names they read, also through those (NR-50)."""
+    named = [(node, owner) for node, owner in facts.notes.get('fns', []) if owner is not None]
+    todo, seen = list(places), []
+    while todo:
+        p = todo.pop()
+        if p not in seen:
+            seen.append(p)
+            todo += [defop.path for call, defop in operator_calls(facts) if lies_in(call.path, p)]
+            todo += [node.path for node, owner in named for u in facts.uses if u.binding is owner and lies_in(u.path, p)]
+    return seen
+
+
+def cue_of(reset, facts):
+    """The uses in the condition of a reset-when."""
+    return [u for u in facts.uses if lies_in(u.path, reset.items[1].path)]
+
+
+def traps_of_a_cue(facts):
+    """Where the model stops: the two traps of a cue (NR-49, NR-50)."""
+    resets, whens = facts.notes.get('resets', []), facts.notes.get('every-whens', [])
+    defops, calls = [node for node, own in facts.notes.get('defops', [])], operator_calls(facts)
+    beating = [w.path for w in whens for d in defops if lies_in(w.path, d.path) and beat(w, [d.path], facts)]
+    for r in resets:
+        for e in r.items[2:]:
+            if (any(lies_in(w.path, e.path) and beat(w, [e.path], facts) for w in whens)
+                    or any(lies_in(call.path, e.path) and in_body(defop, beating, facts) for call, defop in calls)):
+                leave_open(facts, 'NR-49', f'ein every-when im Körper des reset-when in Zeile {r.line} kann in seiner Bedingung Zustand dieses Körpers haben')
+    for w in whens:
+        body = reached([e.path for e in w.items[2:]], facts)
+        if any(lies_in(r.path, p) and from_outside(cue_of(r, facts), body, facts) for r in resets for p in body):
+            leave_open(facts, 'NR-50', f'die Bedingung eines reset-when im Körper des every-when in Zeile {w.line} kann einen Namen von außerhalb lesen')
+
+
+AFTER.append(traps_of_a_cue)
+```
 
 ## Die beantworteten Fragen
 
@@ -199,7 +281,7 @@ def in_body(defop, places, facts):
 ```
 
 > [!missing] options
-> Die Angaben `:where [(Lerp t)]`, `:pure` und `:gpu` nach dem Typ des Ergebnisses (kern 2 Nr. 2, kern 3 Nr. 2), dazu Typvariablen. Ob der Körper eine Zusage einhält, prüft das Modell nicht; es hält an jedem `defop` mit einer Angabe an.
+> Die Angaben `:where [(Lerp t)]`, `:pure` und `:gpu` nach dem Typ des Ergebnisses (kern 2 Nr. 2, kern 3 Nr. 2), dazu Typvariablen. Ob der Körper eine Zusage einhält, prüft das Modell nicht; es hält an jedem `defop` mit einer Angabe an. Was `:pure` zusagt, sagen [[PURE-16]] bis [[PURE-20]].
 
 ```fuga clean open=options
 (defop f [(x Int)] -> Int :pure x)
@@ -207,7 +289,7 @@ def in_body(defop, places, facts):
 ```
 
 > [!missing] recursion
-> "Rekursion ist nur reinen Operatoren auf der CPU erlaubt; die Tiefe ist zur Laufzeit begrenzt, eine erreichte Grenze ist ein Fehlerstatus" (kern 3 Nr. 6, F19). Das Modell hält an, wo ein `defop` sich selbst aufruft, auch über einen anderen `defop`: Zwei, die einander aufrufen, sind Rekursion nach kern 3 Nr. 6 ([[ADR-0040]]).
+> "Rekursion ist nur reinen Operatoren auf der CPU erlaubt; die Tiefe ist zur Laufzeit begrenzt, eine erreichte Grenze ist ein Fehlerstatus" (kern 3 Nr. 6, F19). Das Modell hält an, wo ein `defop` sich selbst aufruft, auch über einen anderen `defop`: Zwei, die einander aufrufen, sind Rekursion nach kern 3 Nr. 6 ([[ADR-0040]]). Was als rekursiv zählt und was dann gilt, sagen [[PURE-24]] bis [[PURE-32]].
 
 ```fuga clean open=recursion
 (defop f [(x Int)] -> Int (f x))
@@ -221,7 +303,7 @@ def in_body(defop, places, facts):
 ```
 
 > [!missing] derived
-> Was der Compiler an einem Operator ableitet (kern 3 Nr. 1 und 8): ob er Zustand hat, ob er rein und ob er umgebungsfrei ist und was er liest. Das Modell leitet es nicht ab. Es hält an, wo es darauf ankäme, ob ein Operator Zustand hat: wo ein `defop`, in dessen Körper `prev`, `every-when` oder `(entered?)` steht, auch in einem Operator, den er aufruft, in einem `fn` oder im Startwert eines `prev` aufgerufen wird ([[DEFOP-03]]). Ein Startwert darf keinen Operator mit Zustand aufrufen (kern 4.2 Nr. 1: "Quellen sind erlaubt, Operatoren mit Zustand nicht"), und ein `fn` definiert keinen Zustand (kern 3 Nr. 4). Welchen Code ein solcher Aufruf hat und ob ein `fn` einen Operator mit Zustand aufrufen darf, beurteilt das Modell erst, wenn es ableitet, ob ein Operator Zustand hat.
+> Was der Compiler an einem Operator ableitet (kern 3 Nr. 1 und 8): ob er Zustand hat, ob er rein und ob er umgebungsfrei ist und was er liest. Das Modell leitet es nicht ab. Es hält an, wo es darauf ankäme, ob ein Operator Zustand hat: wo ein `defop`, in dessen Körper `prev`, `every-when` oder `(entered?)` steht, auch in einem Operator, den er aufruft, in einem `fn` oder im Startwert eines `prev` aufgerufen wird ([[DEFOP-03]]). Ein Startwert darf keinen Operator mit Zustand aufrufen (kern 4.2 Nr. 1: "Quellen sind erlaubt, Operatoren mit Zustand nicht"), und ein `fn` definiert keinen Zustand (kern 3 Nr. 4). Welchen Code ein solcher Aufruf hat und ob ein `fn` einen Operator mit Zustand aufrufen darf, beurteilt das Modell erst, wenn es ableitet, ob ein Operator Zustand hat. Was es dann verlangt, sagen [[DEFOP-15]] bis [[DEFOP-18]], [[FN-13]], [[PREV-09]] und das Kapitel [[53-purity]].
 
 > [!missing] instances
 > "Derselbe Operator mit Zustand in mehreren Zweigen sind mehrere Instanzen; `check` warnt (S5, W01)." (kern 4.5 Nr. 5; im Fehlerkorpus `W-ZUSTAND-01`) Mehrere Instanzen hat das Modell schon ([[DEFOP-03]]); die Warnung gibt es nicht. Es hält an, wo ein `defop`, der Zustand haben kann, an mehr als einer Stelle aufgerufen wird und eine davon in einem Zweig steht ([[DEFOP-04]]).
