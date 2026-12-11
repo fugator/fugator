@@ -229,7 +229,7 @@ def inside(node):
 
 ## Senden
 
-`send` ist eine Wirkung; wie das Modell sie liest und ablegt, sagt [[62-effects]] ([[ADR-0041]]): Hinter dem Wert stehen `->` und der Name eines Ziels ([[PORT-13]]). Steht das `send` im Körper einer Island, auch in einem `fn`, der dort steht, prüft der Prüfer das Ziel mit `island_target`. Ein eigener Ausgang ist ein Ziel; was der Tick an ihn sendet, geht als Nachricht an die Leser des Ports, in der Folge des Sendens. An `show` und `system` und an einer Deklaration hält das Modell an, an einem Namen, der beides ist, bei [[NR-58]]; jeder andere Name ist kein Ziel ([[PORT-15]]). Holt das Programm mit `use` Namen aus anderen Modulen, kann ein Ziel auch von dort kommen; welche Namen `use` bringt, kennt das Modell nicht (kern 2 Nr. 7), und es hält an einem solchen Namen am Kasten `sources` an.
+`send` ist eine Wirkung; wie das Modell sie liest und ablegt, sagt [[62-effects]] ([[ADR-0041]]): Hinter dem Wert stehen `->` und der Name eines Ziels ([[PORT-13]]). Steht das `send` im Körper einer Island, auch in einem `fn`, der dort steht, prüft der Prüfer das Ziel mit `island_target`. Ein eigener Ausgang ist ein Ziel; was der Tick an ihn sendet, geht als Nachricht an die Leser des Ports, in der Folge des Sendens. An `show` und `system` und an einer Deklaration hält das Modell an, an einem Namen, der beides ist, bei [[NR-58]]; jeder andere Name ist kein Ziel ([[PORT-15]]). Holt das Programm mit `use` Namen aus anderen Modulen, kann ein Ziel auch von dort kommen; welche Namen `use` bringt, kennt das Modell nicht (kern 2 Nr. 7), und es hält an einem solchen Namen am Kasten `sources` an. Wo keine Wirkung stehen darf, im Körper eines `fn` ([[FN-02]]), im Startwert eines `prev` ([[PREV-10]]), hinter `:key` ([[COLL-58]]) und in einem Delegate ([[COLL-30]]), meldet das Modell ein `send` nicht als unrein ([[PURE-06]]); es hält dort an (Kasten `effect-purity`).
 
 ```python
 def island_of(scope):
@@ -237,10 +237,19 @@ def island_of(scope):
     return next((frame.island for frame in reversed(scope) if isinstance(frame, Inputs)), None)
 
 
+def no_effect_here(node, facts):
+    """Does the node stand where no effect may stand: in a fn, a start value, behind :key, in a delegate?"""
+    places = [f.path for f, _ in facts.notes.get('fns', [])] + [p.place + (2,) for p in facts.notes.get('prevs', [])]
+    places += [each_parts(e)[1][':key'].path for e in facts.notes.get('for-eachs', []) if ':key' in each_parts(e)[1]]
+    return any(lies_in(node.path, place) for place in places + facts.notes.get('delegates', []))
+
+
 def island_target(node, target, head, facts):
     """A target in the body of an island: an own output, show or system, a declaration, a name from use, or none."""
     outputs = [e.name.text for e in entries(head, ':out')]
     declared = any(is_declaration(t) and len(t.items) > 1 and text_of(t.items[1]) == target for t in facts.top)
+    if no_effect_here(node, facts):
+        leave_open(facts, 'effect-purity', f'send an {target} in Zeile {node.line}, wo keine Wirkung stehen darf')
     if target in ('show', 'system'):
         leave_open(facts, 'builtin-targets', f'send an {target} in Zeile {node.line}')
     elif declared:
@@ -484,3 +493,45 @@ SCHEDULE.append(run_islands)
 
 > [!missing] sources
 > Quellen, die keine Island des Programms sind (kern 7 Nr. 7, NG): Geräte, Deklarationen und Islands anderer Module. Dazu `:to` an einem Ausgang, `:on` an einem Eingang, ein Eingang ohne `:from`, `(port show c)`, `(control c)` ohne Deklaration, ein Ziel, das eine Deklaration ist, und ein Ziel, das von `use` kommen kann. Was ein Programm von ihnen liest und was es an sie sendet, kennt das Modell nicht; es hält dort an. Dazu ein Control ohne `:default`, solange niemand seinen Fader bewegt hat: Was `show` dann sendet, kommt von außen.
+
+> [!missing] effect-purity
+> Eine Wirkung, wo Reinheit verlangt ist ([[PURE-06]]): im Körper eines `fn` und in einem Delegate `E-REIN-02` ([[FN-02]], [[COLL-30]]), hinter `:key` `E-REIN-02` ([[COLL-58]]), im Startwert eines `prev` `E-REIN-05` ([[PREV-10]]). Das Modell meldet keine Wirkung als unrein. Auf oberster Ebene hält es schon am Ziel an ([[62-effects]]); im Körper einer Island hält es an jedem `send` an diesen Stellen hier an, auch an einem an den eigenen Ausgang.
+
+Im `fn` verlangt [[FN-02]] `E-REIN-02` am `send` in Zeile 2:
+
+```fuga open=effect-purity
+(defisland takt :tick 120 :out [(e Int :init 0)]
+  (let [f (fn [x] (send x -> e))]
+    (f 1)))
+```
+
+Im Startwert verlangt [[PREV-10]] `E-REIN-05` am `send` in Zeile 2:
+
+```fuga open=effect-purity
+(defisland takt :tick 120 :out [(e Int :init 0)]
+  (let [a (prev a (do (send 1 -> e) 0))]
+    a))
+```
+
+Hinter `:key` verlangt [[COLL-58]] `E-REIN-02` am `send` in Zeile 2:
+
+```fuga open=effect-purity
+(defisland takt :tick 120 :out [(e Int :init 0)]
+  (for-each [x [1 2] :key (do (send x -> e) x)]
+    x))
+```
+
+Im Delegate verlangt [[COLL-30]] `E-REIN-02` am `send` in Zeile 2, auch wenn der Delegate kein `fn` ist:
+
+```fuga open=effect-purity
+(defisland takt :tick 120 :out [(e Int :init 0)]
+  (fold [1 2] 0 (do (send 1 -> e) +)))
+```
+
+Im Körper selbst, auch unter `when` und im Körper eines `for-each`, darf das `send` stehen; das Modell rechnet es ([[EFFECT-16]]):
+
+```fuga clean value=0,2,2
+(defisland takt :tick 120 :out [(e Int :init 0)]
+  (for-each [x [1 2]] (send x -> e)))
+(port takt e)
+```

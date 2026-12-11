@@ -25,4 +25,4 @@ Darum darf ein `for-each` über die gespeicherte Liste einen `:key` tragen, übe
   (for-each [x xs :key x] (prev x 9)))
 ```
 
-`send` und Felder kennt das Modell nicht (Kasten `effects` in [[30-names]], Kasten `records` in [[56-records]]).
+Felder kennt das Modell nicht (Kasten `records` in [[56-records]]); an einem `send` hält es am Ziel an ([[62-effects]]).
