@@ -90,4 +90,13 @@ Er gehört zu keiner Bindung, sieht aber die Namen des `let` wie der Ausdruck ei
   a)
 ```
 
+Auch `_` hat seine Stelle im `let`. Der Name danach sieht in seinem Ausdruck noch den äußeren Namen und hat im Körper seinen eigenen Wert ([[LET-04]]):
+
+```fuga clean value=2
+(let [x 1]
+  (let [_ 0
+        x (+ x 1)]
+    x))
+```
+
 Der nächste Satz von P6, „Ob der Ausdruck gerechnet wird, sagt kern 7 Nr. 13.“, wird keine eigene Regel: Er verweist nur, und ein Programm kann ihn nicht verletzen. Das Modell rechnet den Ausdruck an `_` wie den jeder Bindung, auch wenn niemand ihn braucht; für kern 7 Nr. 13 hat es noch keine Regel. Den Satz zu `for-each` trägt [[LET-15]]. Wie die Stelle einer Zelle unter `_` heißt, fragt [[NR-42]]; in `defop` fragt [[NR-48]], was `_` dort heißt.
