@@ -144,7 +144,7 @@ def elements(collection, node):
 
 ## Was der Text über eine Sammlung zeigt
 
-Für einige Regeln muss der Prüfer wissen, was für eine Sammlung an einer Stelle steht und wie lang sie ist, bevor das Programm läuft. Er sieht es nur, wo der Text es zeigt: an einer Liste in eckigen Klammern oder aus `list` oder `iterate-all`, an `range` und `bounded`, die eine `Seq` liefern ([[COLL-06]]), an einem Pool, an einem Namen, den ein `let` an so etwas bindet, und an `for-each`, `filter`, `append`, `prev`, `if` und `let`, die die Art weitergeben ([[EACH-03]], [[COLL-08]], [[COLL-09]]). Ein `if` kann zwei Arten haben, eine je Zweig; eine Art hat die Sammlung dort nur, wenn beide Zweige dieselbe zeigen. Wo erst die Typen zeigen, was für eine Sammlung es ist, etwa an einem Parameter, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Nur wo er fragt, ob das Ziel eines `append` eine `Seq` sein kann ([[NR-71]]), sieht er an einem Parameter eines `fn`, das ein `let` an einen Namen bindet, was die Aufrufe dieses Namens im Text ihm geben. Eine Länge kennt der Prüfer nur, wo der Text sie hinschreibt: an einer Liste und an `range` mit einer Zahl.
+Für einige Regeln muss der Prüfer wissen, was für eine Sammlung an einer Stelle steht und wie lang sie ist, bevor das Programm läuft. Er sieht es nur, wo der Text es zeigt: an einer Liste in eckigen Klammern oder aus `list` oder `iterate-all`, an `range` und `bounded`, die eine `Seq` liefern ([[COLL-06]]), an einem Pool, an einem Namen, den ein `let` an so etwas bindet, und an `for-each`, `filter`, `append`, `prev`, `if` und `let`, die die Art weitergeben ([[EACH-03]], [[COLL-08]], [[COLL-09]]). Ein `if` kann zwei Arten haben, eine je Zweig; eine Art hat die Sammlung dort nur, wenn beide Zweige dieselbe zeigen. Wo erst die Typen zeigen, was für eine Sammlung es ist, etwa an einem Parameter, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Eine Länge kennt der Prüfer nur, wo der Text sie hinschreibt: an einer Liste und an `range` mit einer Zahl.
 
 ```python
 def node_at(facts, path):
@@ -171,9 +171,8 @@ def built_in(node, facts):
     return None
 
 
-def kinds_of(node, facts, seen=(), calls=False):
-    """The kinds a collection here may have, 'list', 'seq', 'pool' or 'gpu-pool', as far as the text shows them; None where it does not.
-    With calls, a parameter may have the kinds of what the calls in the text give it."""
+def kinds_of(node, facts, seen=()):
+    """The kinds a collection here may have, 'list', 'seq', 'pool' or 'gpu-pool', as far as the text shows them; None where it does not."""
     if node.path in seen:
         return {None}
     seen += (node.path,)
@@ -181,10 +180,7 @@ def kinds_of(node, facts, seen=(), calls=False):
         return {'list'}
     if is_name(node):
         e = bound_expression(node, facts)
-        if e is not None:
-            return kinds_of(e, facts, seen, calls)
-        given = passed(node, facts) if calls else []
-        return set().union(*(kinds_of(a, facts, seen, calls) for a in given)) or {None}
+        return {None} if e is None else kinds_of(e, facts, seen)
     head = built_in(node, facts)
     if head is None:
         return {None}
@@ -197,28 +193,17 @@ def kinds_of(node, facts, seen=(), calls=False):
         parts = call_parts(node)
         return {'pool' if parts and ':domain' in parts[1] and text_of(parts[1][':domain']) == ':cpu' else 'gpu-pool'}
     if head == 'for-each' and each_parts(node) is not None:
-        return kinds_of(each_parts(node)[0][0][1], facts, seen, calls)
+        return kinds_of(each_parts(node)[0][0][1], facts, seen)
     if head in ('filter', 'append') and args:
-        return {None if head == 'append' and k == 'seq' else k for k in kinds_of(args[0], facts, seen, calls)}
+        return {None if head == 'append' and k == 'seq' else k for k in kinds_of(args[0], facts, seen)}
     if head == 'prev' and len(args) == 2:
-        return {'list' if k == 'seq' else k for k in kinds_of(args[1], facts, seen, calls)}
+        return {'list' if k == 'seq' else k for k in kinds_of(args[1], facts, seen)}
     if head == 'if':
-        return set().union(*(kinds_of(b, facts, seen, calls) for b in args[1:]))
+        return set().union(*(kinds_of(b, facts, seen) for b in args[1:]))
     if head == 'let':
         parts = let_parts(node)
-        return {None} if parts is None else kinds_of(parts[2][-1], facts, seen, calls)
+        return {None} if parts is None else kinds_of(parts[2][-1], facts, seen)
     return {None}
-
-
-def passed(node, facts):
-    """What the calls of a name in the text give the parameter at this node, where a let binds a fn to that name."""
-    given = []
-    for use in facts.uses:
-        if use.path == node.path and use.binding is not None:
-            fn, i = node_at(facts, use.binding.place), use.binding.index
-            given += [a for call, _ in facts.notes.get('calls', []) if bound_expression(call.items[0], facts) is fn
-                      for a in call.items[1:][i:i + 1]]
-    return given
 
 
 def collection_kind(node, facts):

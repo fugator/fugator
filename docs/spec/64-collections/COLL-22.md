@@ -44,15 +44,18 @@ Ebenso, wenn die Elemente von `ys` einen anderen Typ haben als die von `xs`, auc
 
 ## Modell
 
-Was `append` an einer `Seq` als Ziel tut, ist offen ([[NR-71]]). Das Modell hält dort an: der Prüfer, wo der Text zeigt, dass eine `Seq` das Ziel sein kann, auch nur in einem Zweig eines `if` oder in einem Aufruf einer Funktion (Abschnitt „Was der Text über eine Sammlung zeigt“ in [[64-collections]]), und das Rechnen, wo sie ankommt.
+Was `append` an einer `Seq` als Ziel tut, ist offen ([[NR-71]]), und der Prüfer hält überall an, wo eine `Seq` das Ziel sein kann. Er hält an, wo der Text zeigt, dass sie es sein kann, auch nur in einem Zweig eines `if` (Abschnitt „Was der Text über eine Sammlung zeigt“ in [[64-collections]]). Wo er nicht sieht, was für eine Sammlung das Ziel ist, etwa an einem Parameter, am Zustand eines `fold` oder am Binder eines `for-each`, hält er an, sobald das Programm irgendwo mit `range` oder `bounded` eine `Seq` bildet, denn im Modell entsteht eine nur an ihnen und über einer `Seq` ([[COLL-09]]). Damit hält er auch an, wo keine `Seq` das Ziel erreicht.
 
 ```python
 @rule('COLL-22')
 def append_to_seq(facts):
-    for node in facts.notes.get('operations', []):
+    operations = facts.notes.get('operations', [])
+    seqs = [n for n in operations if n.items[0].text in ('range', 'bounded')]
+    for node in operations:
         args = call_parts(node)[0]
-        if node.items[0].text == 'append' and args and 'seq' in kinds_of(args[0], facts, calls=True):
-            open_question('NR-71', f'append in Zeile {node.line} an eine Seq')
+        kinds = kinds_of(args[0], facts) if node.items[0].text == 'append' and args else set()
+        if 'seq' in kinds or None in kinds and seqs:
+            open_question('NR-71', f'append in Zeile {node.line}: das Ziel kann eine Seq sein')
     return []
 
 
@@ -62,8 +65,7 @@ def eval_append(node, env, run):
     news = elements(ys, node)
     if isinstance(xs, Pool):
         return filled(xs, news, node)
-    values = elements(xs, node)
-    if xs.seq:
-        open_question('NR-71', f'append in Zeile {node.line} an eine Seq')
-    return items(values + news, f'append in Zeile {node.line}', xs.kind, ys.kind)
+    if not isinstance(xs, Items):
+        not_modelled('signatures', f'append in Zeile {node.line} an {show_value(xs)}')
+    return items(list(xs) + news, f'append in Zeile {node.line}', xs.kind, ys.kind)
 ```

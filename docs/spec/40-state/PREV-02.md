@@ -30,7 +30,7 @@ Zwei `let` an verschiedenen Orten haben zwei Zellen, auch wenn Name und Text gle
 
 ## Modell
 
-Was ein `prev` gibt, ist gespeichert (`STORING` in [[40-state]]), und der Tick merkt es sich, damit er am Ende prüfen kann, ob die Zelle die Art ihrer Zahl wechselt ([[TICK-01]], [[NUM-05]]).
+Was ein `prev` gibt, merkt sich der Tick, damit er am Ende prüfen kann, ob die Zelle die Art ihrer Zahl wechselt ([[TICK-01]], [[NUM-05]]).
 
 ```python
 def cell_of(node, env):
@@ -48,8 +48,6 @@ def eval_prev(node, env, run):
     if cell[1] is None:                                   # no name: this prev keeps the value itself
         run.fresh[cell] = evaluate(target, env, run)
     value = run.cells[cell] if cell in run.cells else evaluate(start, env, run)
-    for keep in STORING:
-        value = keep(value)
     run.reads.append((cell, value))
     return value
 ```
