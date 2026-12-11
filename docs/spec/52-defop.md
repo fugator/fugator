@@ -27,7 +27,7 @@ needs:
 
 ## Was der Prüfer an einem `defop` aufschreibt
 
-Jeder `defop` auf oberster Ebene definiert einen Namen, der im ganzen Programm gilt, auch vor seiner Definition ([[DEFOP-07]]). Der Prüfer legt diese Namen um jede Form der obersten Ebene, auch um die Definitionen selbst; kein `let` bindet sie, deshalb übergeht `lookup_let` sie. Bindet ein `let` oder ein Parameter denselben Namen, verdeckt die Bindung den `defop` ([[DEFOP-09]], [[DEFOP-13]]); deshalb sucht `lookup_defop` erst nach `lookup_let`. Heißt ein `defop` wie ein eingebauter Name, ein Name der Bibliothek oder der Kopf einer Umschreibung, meint der Name überall den `defop` ([[DEFOP-08]]); heißt er wie eine Kernform, ist das ein Fehler ([[LET-10]]). Ein `defop` mit `_` an der Stelle seines Namens oder eines Parameters definiert keinen Namen, bis [[NR-48]] beantwortet ist; in einem Aufruf seines Namens, den nichts bindet und kein anderer `defop` definiert, liest der Prüfer nichts.
+Jeder `defop` auf oberster Ebene definiert einen Namen, der im ganzen Programm gilt, auch vor seiner Definition ([[DEFOP-07]]). Der Prüfer legt diese Namen um jede Form der obersten Ebene, auch um die Definitionen selbst; kein `let` bindet sie, deshalb übergeht `lookup_let` sie. Bindet ein `let` oder ein Parameter denselben Namen, verdeckt die Bindung den `defop` ([[DEFOP-09]], [[DEFOP-13]]); deshalb sucht `lookup_defop` erst nach `lookup_let`. Heißt ein `defop` wie ein eingebauter Name, ein Name der Bibliothek oder der Kopf einer Umschreibung, meint der Name überall den `defop` ([[DEFOP-08]]); heißt er wie eine Kernform, ist das ein Fehler ([[LET-10]]). Ein `defop` mit `_` an der Stelle seines Namens oder eines Parameters definiert keinen Namen, bis [[NR-48]] beantwortet ist; in einem Aufruf seines Namens, den nichts bindet und kein anderer `defop` definiert, liest der Prüfer nichts, außer der Name nennt eine Kernform.
 
 ```python
 @dataclass
@@ -61,7 +61,7 @@ def waits_for_nr48(name, scope):
 
 
 AROUND.append(top_level)
-WAITING.append(waits_for_nr48)     # called only where no let, no parameter and no other defop names it
+WAITING.append(waits_for_nr48)     # asked only where no let, no parameter and no other defop names it, and it names no core form
 
 
 def lookup_defop(name, scope, in_prev):
@@ -77,7 +77,7 @@ def lookup_defop(name, scope, in_prev):
 LOOKUPS.append(lookup_defop)       # after lookup_let: a let or a parameter of the same name hides the defop
 ```
 
-Der Prüfer liest den Körper eines `defop` auf oberster Ebene mit den Parametern als innerster Ebene, alle von Anfang an mit Wert. Um den Körper liegt nur die oberste Ebene, nicht der Ort eines Aufrufs. Steht `_` an der Stelle des Namens oder eines Parameters, hält er an ([[NR-48]], unten) und liest nichts von diesem `defop`, auch seinen Namen nicht, und nichts in einem Aufruf dieses Namens. Heißt ein Parameter wie eine der siebzehn Kernformen, meldet der Prüfer `E-NAME-04` ([[LET-10]]):
+Der Prüfer liest den Körper eines `defop` auf oberster Ebene mit den Parametern als innerster Ebene, alle von Anfang an mit Wert. Um den Körper liegt nur die oberste Ebene, nicht der Ort eines Aufrufs. Steht `_` an der Stelle des Namens oder eines Parameters, hält er an ([[NR-48]], unten) und liest nichts von diesem `defop`, auch seinen Namen nicht, und nichts in einem Aufruf dieses Namens, wenn er keine Kernform nennt. Heißt ein Parameter wie eine der siebzehn Kernformen, meldet der Prüfer `E-NAME-04` ([[LET-10]]):
 
 ```fuga finding=E-NAME-04@1
 (defop f [(if Int)] -> Int if)

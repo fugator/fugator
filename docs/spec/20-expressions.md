@@ -56,11 +56,11 @@ def leave_open(facts, question, what):
     facts.undetermined.append(f'{question}: {what}')
 ```
 
-Spätere Kapitel hängen sich an vier Stellen ein: wie ein Name gefunden wird (`LOOKUPS`), in welchem Aufruf eines Namens, den nichts bindet, der Prüfer nichts liest, weil eine Frage offen ist (`WAITING`), was die oberste Ebene um jeden Baum legt (`AROUND`) und was sich den ganzen Gang ansieht, wenn er fertig ist (`AFTER`).
+Spätere Kapitel hängen sich an vier Stellen ein: wie ein Name gefunden wird (`LOOKUPS`), in welchem Aufruf eines Namens, den nichts bindet und der keine Kernform nennt, der Prüfer nichts liest, weil eine Frage offen ist (`WAITING`), was die oberste Ebene um jeden Baum legt (`AROUND`) und was sich den ganzen Gang ansieht, wenn er fertig ist (`AFTER`).
 
 ```python
 LOOKUPS = []              # functions(name, scope, in_prev) -> (binding, how) or None
-WAITING = []              # functions(name, scope) -> True if a call of the name, where nothing binds it, waits for a question (chapter 52)
+WAITING = []              # functions(name, scope) -> True if a call of the name, where nothing binds it and it names no core form, waits for a question (chapter 52)
 AROUND = []               # functions(trees) -> frames the top level puts around every tree (chapter 52)
 AFTER = []                # functions(facts) that look at the whole walk once it is done (chapter 52)
 CORE_FORMS = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface', 'instance', 'defisland',
@@ -76,7 +76,7 @@ def scan(node, scope, owner, facts):
     elif is_call(node) and (is_name(node.items[0]) or is_field_path(node.items[0])):
         text = node.items[0].text
         head = resolve(node.items[0], scope, owner, False)    # the head of a call is a name like any other
-        if head.binding is None and any(waits(head.name, scope) for waits in WAITING):
+        if text not in CORE_FORMS and head.binding is None and any(waits(head.name, scope) for waits in WAITING):
             return                                       # nothing under it is read; the question stops the model where it arises
         if text in CORE_FORMS and text not in SCANNERS:
             leave_open(facts, 'library', f'Form {text} in Zeile {node.line}')
