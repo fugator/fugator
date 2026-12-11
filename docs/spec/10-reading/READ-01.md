@@ -68,7 +68,9 @@ def read(text):
             i = j
     if stack:
         raise ReadError(stack[-1][2], f'{stack[-1][0]} wird nicht geschlossen')
-    return tuple(placed(tree, (k,)) for k, tree in enumerate(top))
+    trees = tuple(placed(tree, (k,)) for k, tree in enumerate(top))
+    ask_digits(text, trees)                              # NR-51 (READ-06), once the whole text is read
+    return trees
 
 
 def atom_end(text, i):
