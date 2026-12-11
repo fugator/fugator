@@ -5,7 +5,7 @@ title: "Ob der Ausdruck an `_` gerechnet wird"
 status: proposed
 decisions:
   - "[[ADR-0036]]"
-implementation: "noch keine: Das Modell rechnet jeden Ausdruck eines `let` ([[LET-05]]), auch den an `_`, und für kern 7 Nr. 13 hat es noch keine Regel"
+implementation: "noch keine: Das Modell rechnet jeden Ausdruck eines `let` ([[LET-05]]), auch den an `_`; von kern 7 Nr. 13 trägt bisher nur [[IF-02]] einen Satz, den über Zweige"
 ---
 # LET-16 Ob der Ausdruck an `_` gerechnet wird
 

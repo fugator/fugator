@@ -37,7 +37,7 @@ def check_text(text):
         trees = read(text)
     except ReadError as stop:
         return [Finding('E-READ-01', stop.line, str(stop))], []
-    except Unspecified as stop:                           # reading itself stops at an open question
+    except Unspecified as stop:                           # reading itself stops at an open question or a box
         return [], [str(stop)]
     return check(trees)
 ```
