@@ -159,6 +159,16 @@ def in_body(defop, places, facts):
 
 ![[DEFOP-04]]
 
+## Wann ein Operator Zustand hat
+
+![[DEFOP-15]]
+
+![[DEFOP-16]]
+
+![[DEFOP-17]]
+
+![[DEFOP-18]]
+
 ## Ein Kreis über einen Aufruf
 
 ![[DEFOP-05]]
@@ -188,7 +198,7 @@ def in_body(defop, places, facts):
 ```
 
 > [!missing] options
-> Die Angaben `:where [(Lerp t)]`, `:pure` und `:gpu` nach dem Typ des Ergebnisses (kern 2 Nr. 2, kern 3 Nr. 2), dazu Typvariablen. Ob der Körper eine Zusage einhält, prüft das Modell nicht; es hält an jedem `defop` mit einer Angabe an.
+> Die Angaben `:where [(Lerp t)]`, `:pure` und `:gpu` nach dem Typ des Ergebnisses (kern 2 Nr. 2, kern 3 Nr. 2), dazu Typvariablen. Ob der Körper eine Zusage einhält, prüft das Modell nicht; es hält an jedem `defop` mit einer Angabe an. Was `:pure` zusagt, sagen [[PURE-16]] bis [[PURE-20]].
 
 ```fuga clean open=options
 (defop f [(x Int)] -> Int :pure x)
@@ -196,7 +206,7 @@ def in_body(defop, places, facts):
 ```
 
 > [!missing] recursion
-> "Rekursion ist nur reinen Operatoren auf der CPU erlaubt; die Tiefe ist zur Laufzeit begrenzt, eine erreichte Grenze ist ein Fehlerstatus" (kern 3 Nr. 6, F19). Das Modell hält an, wo ein `defop` sich selbst aufruft, auch über einen anderen `defop`: Zwei, die einander aufrufen, sind Rekursion nach kern 3 Nr. 6 ([[ADR-0040]]).
+> "Rekursion ist nur reinen Operatoren auf der CPU erlaubt; die Tiefe ist zur Laufzeit begrenzt, eine erreichte Grenze ist ein Fehlerstatus" (kern 3 Nr. 6, F19). Das Modell hält an, wo ein `defop` sich selbst aufruft, auch über einen anderen `defop`: Zwei, die einander aufrufen, sind Rekursion nach kern 3 Nr. 6 ([[ADR-0040]]). Was als rekursiv zählt und was dann gilt, sagen [[PURE-24]] bis [[PURE-32]].
 
 ```fuga clean open=recursion
 (defop f [(x Int)] -> Int (f x))
@@ -210,7 +220,7 @@ def in_body(defop, places, facts):
 ```
 
 > [!missing] derived
-> Was der Compiler an einem Operator ableitet (kern 3 Nr. 1 und 8): ob er Zustand hat, ob er rein und ob er umgebungsfrei ist und was er liest. Das Modell leitet es nicht ab. Es hält an, wo es darauf ankäme, ob ein Operator Zustand hat: wo ein `defop`, in dessen Körper `prev`, `every-when` oder `(entered?)` steht, auch in einem Operator, den er aufruft, in einem `fn` oder im Startwert eines `prev` aufgerufen wird ([[DEFOP-03]]). Ein Startwert darf keinen Operator mit Zustand aufrufen (kern 4.2 Nr. 1: "Quellen sind erlaubt, Operatoren mit Zustand nicht"), und ein `fn` definiert keinen Zustand (kern 3 Nr. 4). Welchen Code ein solcher Aufruf hat und ob ein `fn` einen Operator mit Zustand aufrufen darf, beurteilt das Modell erst, wenn es ableitet, ob ein Operator Zustand hat.
+> Was der Compiler an einem Operator ableitet (kern 3 Nr. 1 und 8): ob er Zustand hat, ob er rein und ob er umgebungsfrei ist und was er liest. Das Modell leitet es nicht ab. Es hält an, wo es darauf ankäme, ob ein Operator Zustand hat: wo ein `defop`, in dessen Körper `prev`, `every-when` oder `(entered?)` steht, auch in einem Operator, den er aufruft, in einem `fn` oder im Startwert eines `prev` aufgerufen wird ([[DEFOP-03]]). Ein Startwert darf keinen Operator mit Zustand aufrufen (kern 4.2 Nr. 1: "Quellen sind erlaubt, Operatoren mit Zustand nicht"), und ein `fn` definiert keinen Zustand (kern 3 Nr. 4). Welchen Code ein solcher Aufruf hat und ob ein `fn` einen Operator mit Zustand aufrufen darf, beurteilt das Modell erst, wenn es ableitet, ob ein Operator Zustand hat. Was es dann verlangt, sagen [[DEFOP-15]] bis [[DEFOP-18]], [[FN-13]], [[PREV-09]] und das Kapitel [[53-purity]].
 
 > [!missing] instances
 > "Derselbe Operator mit Zustand in mehreren Zweigen sind mehrere Instanzen; `check` warnt (S5, W01)." (kern 4.5 Nr. 5; im Fehlerkorpus `W-ZUSTAND-01`) Mehrere Instanzen hat das Modell schon ([[DEFOP-03]]); die Warnung gibt es nicht. Es hält an, wo ein `defop`, der Zustand haben kann, an mehr als einer Stelle aufgerufen wird und eine davon in einem Zweig steht ([[DEFOP-04]]).
