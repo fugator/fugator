@@ -26,7 +26,7 @@ Ein `let` bindet nur Namen ([[LET-01]]):
   2)
 ```
 
-Wo `_` als Ausdruck steht, hält das Modell an (Kasten `holes` in [[20-expressions]]); was `_` an der Stelle eines Namens heißt, fragt [[NR-30]]. Was ein Blatt wie `08:00` ist, fragt [[NR-29]].
+Wo `_` als Ausdruck steht, hält das Modell an (Kasten `holes` in [[20-expressions]]); was `_` an der Stelle eines Namens heißt, fragt [[NR-30]]. Was ein Blatt wie `08:00` ist, fragt [[NR-29]]. Welche Zeichen Ziffern sind, sagt [[READ-12]]; ein Blatt, das mit einem anderen Zeichen beginnt, das Unicode als Ziffer führt, ist nach [[READ-13]] auch kein Name.
 
 ## Modell
 
@@ -37,5 +37,5 @@ def is_blank(node):
 
 def begins_with_digit(node):
     """A leaf that begins with a digit, or with a minus and a digit; every number does."""
-    return isinstance(node, Atom) and node.text.removeprefix('-')[:1].isdigit()
+    return isinstance(node, Atom) and of_digits(node.text.removeprefix('-')[:1])
 ```

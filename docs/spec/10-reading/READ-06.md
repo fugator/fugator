@@ -31,6 +31,8 @@ Führende Nullen ändern nichts:
 -0.5
 ```
 
+Welche Zeichen Ziffern sind, sagt [[READ-12]]: nur `0` bis `9`. `١٢` und `²` sind also keine Zahlen, und nach [[READ-13]] sind sie auch keine Namen.
+
 ## Modell
 
 ```python
@@ -39,5 +41,5 @@ def is_number(node):
         return False
     digits = node.text[1:] if node.text.startswith('-') else node.text
     whole, dot, fraction = digits.partition('.')
-    return whole.isdigit() and (fraction.isdigit() if dot else True)
+    return of_digits(whole) and (of_digits(fraction) if dot else True)
 ```
