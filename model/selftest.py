@@ -581,6 +581,15 @@ def program_guarantee_never_compares(root):
     after_def(one(root, 'guarantee', r"^@guarantee\('ZS-\d\d', 'program'\)"), 'guarantee', '    return None\n')
 
 
+def tick_guarantee_answers_none(root):
+    # only a guarantee about whole programs leaves a case uncompared; for any other, None is a violation
+    after_def(one(root, 'guarantee', r"^@guarantee\('[A-Z]+-\d\d', 'tick'\)"), 'guarantee', '    return None\n')
+
+
+def reading_guarantee_answers_none(root):
+    after_def(one(root, 'guarantee', r"^@guarantee\('[A-Z]+-\d\d', 'reading'\)"), 'guarantee', '    return None\n')
+
+
 def guarantee_fails_after_definition(root):
     # only where more than one form stands on the top level: among the small programs, a definition before its expression
     after_def(one(root, 'guarantee', r"^@guarantee\('[A-Z]+-\d\d', 'tick'\)"), 'guarantee', '    if len({0}) > 1:\n        return False\n')
@@ -768,6 +777,8 @@ DEFECTS = [
     ('a guarantee about whole programs that raises', program_guarantee_raises, ['LookupError in ZS-'], 'small.py'),
     ('a guarantee about whole programs that compares none of its cases', program_guarantee_never_compares,
      ['none compared'], 'small.py'),
+    ('a guarantee about a single tick that answers None', tick_guarantee_answers_none, ['FOUND    guarantee'], 'small.py'),
+    ('a guarantee about a reading that answers None', reading_guarantee_answers_none, ['FOUND    guarantee'], 'islands.py'),
     ('a guarantee that fails only where a definition stands before the expression', guarantee_fails_after_definition, ['FOUND'], True),
     ('a rule that finds an error in every program', error_everywhere, ['a program of the corpus gets an error'], True),
     ('a rule that gives an error case of the corpus another code', other_code, ['an error case of the corpus expects'], True),

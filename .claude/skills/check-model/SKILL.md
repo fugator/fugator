@@ -36,7 +36,7 @@ To every program the checker and the model say one of three things: a finding, n
 | `FOUND` | a driver found a program that breaks the checker, the model or a guarantee | reduce it to the smallest program, add that as an example to the rule it belongs to, then fix |
 | `FAIL guarantee` | no driver puts a case before a guarantee, or a guarantee compared none of its cases (`none compared`) | extend a driver in `model/drivers/` (skill `extend-model`); for `none compared`, find out why the model never tells what to compare or why the sentence says nothing about these programs |
 
-A guarantee about whole programs counts apart the cases it did not compare (`N not compared`): there its sentence says nothing, or the model does not tell what there is to compare. They are not violations, and the grade of the guarantee speaks only of the cases it compared.
+A guarantee about whole programs counts apart the cases it did not compare (`N not compared`): there its sentence says nothing, or the model does not tell what there is to compare. They are not violations, and the grade of the guarantee speaks only of the cases it compared. A guarantee of any other kind that answers `None` is violated.
 
 A changed seal is never repaired by sealing again. Restore the text of the decision.
 

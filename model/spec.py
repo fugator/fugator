@@ -708,11 +708,11 @@ class Spec:
                                     EXPECTS=self.expectations())
         guarantees = dict(self.ns.get('GUARANTEES', {}))
 
-        def counted(ident, holds):
+        def counted(ident, about, holds):
             def check(*case):
                 self.cases[ident][0] += 1
                 result = holds(*case)
-                if result is None:                   # not compared: no violation, counted apart
+                if result is None and about == 'program':  # not compared: no violation, counted apart
                     self.cases[ident][2] += 1
                     return True
                 if not result:
@@ -722,7 +722,7 @@ class Spec:
 
         for ident, (about, holds) in guarantees.items():
             self.cases[ident] = [0, 0, 0]
-            guarantees[ident] = (about, counted(ident, holds))
+            guarantees[ident] = (about, counted(ident, about, holds))
         api.GUARANTEES = guarantees
         for path in sorted(Path(folder).glob('*.py')):
             try:
