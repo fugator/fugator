@@ -1,0 +1,37 @@
+---
+type: rule
+id: PORT-05
+title: "Was ein Event-Port liest"
+status: decided
+decisions:
+  - "[[ADR-0056]]"
+---
+# PORT-05 Was ein Event-Port liest
+
+> Ein Event-Port liest die Events, die diesem Tick zugestellt sind, in der Folge von ISLAND-08; ist ihm keines zugestellt, liest er keine.
+
+Aus Z12 ([[ADR-0056]]), mit E2 („Events leben einen Tick, mit Position in der Tick-Ordnung“), E15 („Event-Ports wie in E2“) und [[ISLAND-03]].
+
+`licht` aus F4 sendet in jedem Tick ein Event. `main` zählt in Tick 1 die Events der Ticks 0 und 1, in Tick 2 die der Ticks 2 und 3:
+
+```fuga clean value=0,2,2
+(defisland licht :tick 120 :out [(e (Events Int))]
+  (let [k (+ (prev k -1) 1)] (send k -> e)))
+(count (port licht e))
+```
+
+In der Folge von [[ISLAND-08]]: `fold` schreibt die Nummern der Ticks als Ziffern hintereinander, 0 und 1, dann 2 und 3, dann 4 und 5:
+
+```fuga clean value=0,1,23,45
+(defisland licht :tick 120 :out [(e (Events Int))]
+  (let [k (+ (prev k -1) 1)] (send k -> e)))
+(fold 0 (port licht e) (fn [s x] (+ (* s 10) x)))
+```
+
+Mit 30 Hz kommt nicht in jedem Tick von `main` ein Event an; dann liest er keines, nicht das vorige:
+
+```fuga clean value=0,1,0,1,0
+(defisland licht :tick 30 :out [(e (Events Int))]
+  (let [k (+ (prev k -1) 1)] (send k -> e)))
+(count (port licht e))
+```

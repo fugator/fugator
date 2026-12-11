@@ -1,0 +1,29 @@
+---
+type: rule
+id: PORT-08
+title: "Quellen brauchen keinen Startwert"
+status: decided
+decisions:
+  - "[[ADR-0056]]"
+---
+# PORT-08 Quellen brauchen keinen Startwert
+
+> `E-PORT-02` gilt nicht für Ports von Deklarationen und Geräten.
+
+Aus F5, Antwort A ([[ADR-0056]]), als Satz N12; er beantwortet NR9 aus `brainstorming/formal.md` mit Nein. Deklarationen und Geräte sind Quellen: „Eine Quelle liefert immer einen Wert, nämlich den letzten, sonst ihren Ersatz (`:else` an der Deklaration oder am Lesen), sonst den neutralen ihres Typs (durchsichtiges Bild, Stille, keine Events).“ (NE1 Punkt 2). Was eine Quelle liefert, hält im Modell am Kasten `sources`: Ein Name, der keine Island des Programms ist, kann ein Gerät, eine Deklaration oder eine Island aus einem anderen Modul sein ([[PORT-18]]).
+
+`36-bedienung` liest das Gerät `tisch` über einen Eingang ohne `:init`. Der Prüfer meldet nichts, und das Modell hält an der Quelle:
+
+```fuga clean open=sources
+(defisland bedienung :tick 60
+  :in  [(finger (List Int) :from tisch)]
+  :out [(m Int :init 0)]
+  (send 1 -> m))
+(port bedienung m)
+```
+
+Ebenso mit `port`:
+
+```fuga clean open=sources
+(port tisch finger)
+```

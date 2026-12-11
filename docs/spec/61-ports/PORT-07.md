@@ -1,0 +1,60 @@
+---
+type: rule
+id: PORT-07
+title: "Ohne Startwert: E-PORT-02"
+status: decided
+decisions:
+  - "[[ADR-0056]]"
+diagnostic: E-PORT-02
+---
+# PORT-07 Ohne Startwert: E-PORT-02
+
+> Liest ein Programm einen Wert-Port einer Island mit `:latest`, und steht weder am Leser noch am Port ein `:init`, meldet der Prüfer `E-PORT-02`, ebenso an einem Eingang im Kopf, wenn weder er noch der Port seiner Quelle ein `:init` trägt.
+
+Aus F5, Antwort A ([[ADR-0056]]), als Satz N11. `:all` braucht kein `:init`: Vor der ersten Nachricht liest es keine Events. Die Beispiele sind die Fälle F40 und F70 der Probe ohne `module`, `use`, `output` und `fill`, an denen das Modell am Kasten `library` hielte.
+
+F40: `main` liest `(port welt zahl)`, und `zahl` hat kein `:init`:
+
+```fuga finding=E-PORT-02@4
+(defisland welt :tick 120
+  :out [(zahl Float)]
+  (send 1.0 -> zahl))
+(port welt zahl)
+```
+
+Mit `:read :all` ist dasselbe Programm gültig und zählt in Tick 0 keine Events:
+
+```fuga clean value=0,2,2
+(defisland welt :tick 120
+  :out [(zahl Float)]
+  (send 1.0 -> zahl))
+(count (port welt zahl :read :all))
+```
+
+F70: Der Eingang `zahl` von `leser` hat kein `:init`, der Port `zahl` von `welt` auch nicht:
+
+```fuga finding=E-PORT-02@5
+(defisland welt :tick 120
+  :out [(zahl Float)]
+  (send 1.0 -> zahl))
+(defisland leser :tick 60
+  :in  [(zahl Float :from welt)]
+  :out [(doppelt Float :init 0.0)]
+  (send (* zahl 2.0) -> doppelt))
+(port leser doppelt)
+```
+
+Trägt der Port der Quelle ein `:init`, ist der Eingang gültig. `leser` sendet in Tick 0 das Doppelte des Startwerts, 0.0, und in Tick 1 das Doppelte von 1.0:
+
+```fuga clean value=0.0,0.0,2.0
+(defisland welt :tick 120
+  :out [(zahl Float :init 0.0)]
+  (send 1.0 -> zahl))
+(defisland leser :tick 60
+  :in  [(zahl Float :from welt)]
+  :out [(doppelt Float :init 0.0)]
+  (send (* zahl 2.0) -> doppelt))
+(port leser doppelt)
+```
+
+Im Korpus trägt kein Wert-Port und kein Leser ein `:init`; `brainstorming/formal.md` zählt 14 Stellen (Zeile 200), dazu kommen Stellen in [[SZ-02]], [[SZ-05]] und [[SZ-07]] (F5).

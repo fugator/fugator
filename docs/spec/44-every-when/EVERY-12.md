@@ -1,0 +1,26 @@
+---
+type: rule
+id: EVERY-12
+title: "Pause und gröbere Schritte"
+status: decided
+source: "E14 (kern 7 Nr. 10)"
+decisions:
+  - "[[ADR-0056]]"
+---
+# EVERY-12 Pause und gröbere Schritte
+
+> `if`/`match`/`hold-when` sind Pause (Zeit steht); `every-when`/`every` sind gröbere Schritte (Zeit läuft als Summe weiter)
+
+Wortgleich aus E14, wie [[ADR-0056]] es unter Z1 zitiert (kern 7 Nr. 10), soweit es `tick-dt` betrifft. Was nach einer Pause gilt, sagt [[EVERY-13]], was in einem `every-when` gilt, [[EVERY-07]]. `hold-when` und `every` gehören der Bibliothek (Kasten `library`).
+
+Das Beispiel aus Z14 in `main` mit 60 Hz: Der Zweig des `if` läuft in den Ticks 0, 1, 4 und 5 und liest dort 60.0; der Körper des `every-when` läuft in denselben Ticks und liest in Tick 4 die Summe der Ticks 2, 3 und 4:
+
+```fuga clean value=60.0,60.0,0.0,0.0,60.0,60.0,0.0,0.0
+(let [t (+ (prev t -1) 1)]
+  (if (< (mod t 4) 2) tick-rate 0.0))
+```
+
+```fuga clean value=60.0,60.0,60.0,60.0,20.0,60.0,60.0,60.0
+(let [t (+ (prev t -1) 1)]
+  (every-when (< (mod t 4) 2) tick-rate))
+```

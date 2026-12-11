@@ -1,0 +1,38 @@
+---
+type: rule
+id: PORT-12
+title: "Mehrmals an denselben Wert-Port"
+status: decided
+decisions:
+  - "[[ADR-0056]]"
+---
+# PORT-12 Mehrmals an denselben Wert-Port
+
+> Sendet ein Tick mehrmals an denselben Wert-Port, liest `:latest` den letzten Wert in der Folge des Sendens.
+
+Aus F9, Antwort A ([[ADR-0056]]), als Satz N21; `:all` liest jeden, in dieser Folge ([[PORT-04]]). Die Folge des Sendens ist die der Wirkungen ([[EFFECT-14]]). Im Dokument stehen die beiden `send` als zwei Ausdrücke des Körpers ([[LET-05]]); hier bindet das erste `send` ein `_`, wie im Beispiel von [[ADR-0041]] zur Folge der Wirkungen.
+
+`a` sendet in jedem Tick 1.0, dann 2.0; `main` liest 2.0:
+
+```fuga clean value=0.0,2.0,2.0
+(defisland a :tick 120 :out [(p Float :init 0.0)]
+  (let [_ (send 1.0 -> p)] (send 2.0 -> p)))
+(port a p)
+```
+
+Mit `:all` kommen beide an, in der Folge des Sendens. `fold` schreibt sie als Ziffern hintereinander; `b` rechnet mit 60 Hz, so liest jeder Tick von `main` genau einen Tick von `b`:
+
+```fuga clean value=0.0,12.0,12.0
+(defisland b :tick 60 :out [(p Float :init 0.0)]
+  (let [_ (send 1.0 -> p)] (send 2.0 -> p)))
+(fold 0.0 (port b p :read :all) (fn [s x] (+ (* s 10.0) x)))
+```
+
+Ein `if` sendet nur einen der beiden Werte (die zweite Zeile von F9):
+
+```fuga clean value=0.0,1.0,0.0
+(defisland c :tick 60 :out [(p Float :init 0.0)]
+  (let [k (+ (prev k -1) 1)]
+    (if (< k 1) (send 1.0 -> p) (send 0.0 -> p))))
+(port c p)
+```

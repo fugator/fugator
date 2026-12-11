@@ -1,0 +1,44 @@
+---
+type: rule
+id: PORT-09
+title: "Startwert am Leser vor Startwert am Port"
+status: decided
+decisions:
+  - "[[ADR-0056]]"
+---
+# PORT-09 Startwert am Leser vor Startwert am Port
+
+> Steht am Leser und am Port ein `:init`, gilt das am Leser.
+
+Aus F5, Folge 4 ([[ADR-0056]]), als Satz N13. Im Dokument liest `(port welt name :init "neu")` in G04 in Tick 0 "neu", nicht "leer". Strings kennt das Modell nicht (Kasten `values` in [[20-expressions]]):
+
+```fuga clean open=values
+(defisland welt :tick 120 :out [(zahl Float) (name String :init "leer")] (send 1.0 -> zahl))
+(port welt name :init "neu")
+```
+
+Mit Zahlen:
+
+```fuga clean value=7,1,3
+(defisland a :tick 120 :out [(n Int :init -1)]
+  (let [k (+ (prev k -1) 1)] (send k -> n)))
+(port a n :init 7)
+```
+
+Ein Eingang im Kopf liest wie `port` ([[PORT-20]]); auch dort gilt sein eigenes `:init`. `b` sendet in Tick 0 den Wert 7:
+
+```fuga clean value=0,7,1
+(defisland a :tick 120 :out [(n Int :init -1)]
+  (let [k (+ (prev k -1) 1)] (send k -> n)))
+(defisland b :tick 60 :in [(n Int :from a :init 7)] :out [(m Int :init 0)] (send n -> m))
+(port b m)
+```
+
+Mit dem Startwert am Port allein sendet `b` in Tick 0 den Wert −1:
+
+```fuga clean value=0,-1,1
+(defisland a :tick 120 :out [(n Int :init -1)]
+  (let [k (+ (prev k -1) 1)] (send k -> n)))
+(defisland b :tick 60 :in [(n Int :from a)] :out [(m Int :init 0)] (send n -> m))
+(port b m)
+```

@@ -1,0 +1,47 @@
+---
+type: rule
+id: PORT-01
+title: "Die Einträge unter :in und :out"
+status: decided
+decisions:
+  - "[[ADR-0056]]"
+diagnostic: E-FORM-03
+---
+# PORT-01 Die Einträge unter :in und :out
+
+> Unter `:in` und `:out` steht ein Vektor von Einträgen `(name Typ angaben…)`; ein Eingang kennt die Angaben `:from`, `:init`, `:read`, `:offset` und `:on`, ein Ausgang `:init` und `:to`.
+
+Aus F1, Antwort A ([[ADR-0056]]), als Satz N4. Was die Angaben eines Eingangs bedeuten, sagen [[PORT-19]] und [[PORT-20]]: Er liest wie `port`, mit `:init` ([[PORT-06]]), `:read` ([[PORT-03]]) und `:offset` ([[ISLAND-33]]). `:on` und `:to` gehören zu Geräten und Deklarationen; dort hält das Modell am Kasten `sources`. Steht unter `:in` oder `:out` etwas anderes als ein solcher Eintrag, oder an einem Eintrag eine andere Angabe, meldet der Prüfer `E-FORM-03` ([[FORM-01]]).
+
+`b` liest den Ausgang `n` von `a` mit allen Angaben, die das Modell rechnet. Tick 0 von `b` hat noch keine Nachricht und liest den Startwert 5; `main` liest in Tick 1, was `b` in Tick 0 sendet:
+
+```fuga clean value=0,5,1
+(defisland a :tick 120 :out [(n Int :init 0)] (send 1 -> n))
+(defisland b :tick 60 :in [(n Int :from a :init 5 :read :latest)] :out [(m Int :init 0)] (send n -> m))
+(port b m)
+```
+
+`:farbe` ist keine Angabe eines Eingangs (das Beispiel des Dokuments):
+
+```fuga finding=E-FORM-03@2
+(defisland a :tick 120 :out [(n Int :init 0)] (send 1 -> n))
+(defisland b :tick 60 :in [(n Int :from a :farbe 3)] :out [(m Int :init 0)] (send 1 -> m))
+(port b m)
+```
+
+Ein Eintrag ist eine Klammer mit Name und Typ; ein Name allein ist keiner:
+
+```fuga finding=E-FORM-03@1
+(defisland a :tick 120 :out [n] 1)
+```
+
+`:to` an einem Ausgang und `:on` an einem Eingang halten am Kasten `sources`:
+
+```fuga clean open=sources
+(defisland a :tick 60 :out [(pegel Float :init 0.0 :to boxen)] (send 0.5 -> pegel))
+```
+
+```fuga clean open=sources
+(defisland a :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(defisland b :tick 60 :in [(e (Events Int) :from a :on :down)] :out [(m Int :init 0)] (send 1 -> m))
+```
