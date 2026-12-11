@@ -24,9 +24,9 @@ Hier hat `main` genau einen Ausdruck, `(verdoppeln 21)`, und ergibt in jedem Tic
 (f 1)
 ```
 
-Wer die Definition zu den Ausdrücken zählte, fände zwei, und der vordere wäre eine Wirkung ([[LET-05]]). Zwei Ausdrücke neben einer Definition sind dagegen zwei; Wirkungen kennt das Modell nicht (Kasten `effects` in [[30-names]]):
+Wer die Definition zu den Ausdrücken zählte, fände zwei, und der vordere wäre eine Wirkung ([[LET-05]]). Zwei Ausdrücke neben einer Definition sind dagegen zwei, und der vordere, `(f 1)`, ist ein `Int` vor dem letzten Ausdruck, also ein Fehler ([[LET-12]]):
 
-```fuga open=effects
+```fuga finding=E-TYP-08@2
 (defop f [(x Int)] -> Int x)
 (f 1)
 (f 2)
@@ -41,6 +41,6 @@ DEFINITIONS = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface',
 
 
 def expressions(trees):
-    """The forms on the top level that form the island main: all but the definitions."""
-    return [tree for tree in trees if not (is_call(tree) and tree.items[0].text in DEFINITIONS)]
+    """The forms on the top level that form the island main: all but the definitions and the declarations (TICK-05)."""
+    return [tree for tree in trees if not (is_call(tree) and tree.items[0].text in DEFINITIONS) and not is_declaration(tree)]
 ```

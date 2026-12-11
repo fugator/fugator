@@ -83,9 +83,7 @@ def eval_every_when(node, env, run):
     waited(node, run, runs)                              # what tick-dt is in the body (EVERY-07)
     if not runs:
         return run.cells[cell]
-    if len(body) > 1:
-        not_modelled('effects', f'every-when in Zeile {node.line} mit {len(body)} Ausdrücken im Körper')
-    value = evaluate(body[0], env, run)
+    value = evaluate_body(body, env, run)
     run.fresh[cell] = value
     return value
 ```

@@ -82,7 +82,7 @@ def state_in_key(facts):
             if lies_in(n.path, key.path):
                 yield Finding('E-REIN-01', n.line, 'Zustand im Ausdruck hinter :key: every-when')
         for e in facts.notes.get('entered', []):
-            if lies_in(e.path, key.path) and branch_between(key, e):
+            if lies_in(e.path, key.path) and branch_between(key, e, facts):
                 yield Finding('E-REIN-01', e.line, 'Zustand im Ausdruck hinter :key: (entered?) in einem eigenen Zweig')
         for call_, defop in operator_calls(facts):
             if lies_in(call_.path, key.path) and in_body(defop, state_places(facts), facts):

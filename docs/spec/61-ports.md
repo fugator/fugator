@@ -229,7 +229,7 @@ def inside(node):
 
 ## Senden
 
-`send` ist eine Wirkung, und Wirkungen bringt [[62-effects]] ins Modell ([[ADR-0041]]). Bis dahin liest das Modell `send` nur im Körper einer Island, auch in einem `fn`, der dort steht: Hinter dem Wert stehen `->` und der Name eines Ziels ([[PORT-13]]). Ein eigener Ausgang ist ein Ziel; was der Tick an ihn sendet, hält er in der Folge des Sendens fest. An `show` und `system` und an einer Deklaration hält das Modell an, an einem Namen, der beides ist, bei [[NR-58]]; jeder andere Name ist kein Ziel ([[PORT-15]]). Holt das Programm mit `use` Namen aus anderen Modulen, kann ein Ziel auch von dort kommen; welche Namen `use` bringt, kennt das Modell nicht (kern 2 Nr. 7), und es hält an einem solchen Namen am Kasten `sources` an. Ein `send` an anderer Stelle hält am Kasten `library`.
+`send` ist eine Wirkung; wie das Modell sie liest und ablegt, sagt [[62-effects]] ([[ADR-0041]]): Hinter dem Wert stehen `->` und der Name eines Ziels ([[PORT-13]]). Steht das `send` im Körper einer Island, auch in einem `fn`, der dort steht, prüft der Prüfer das Ziel mit `island_target`. Ein eigener Ausgang ist ein Ziel; was der Tick an ihn sendet, geht als Nachricht an die Leser des Ports, in der Folge des Sendens. An `show` und `system` und an einer Deklaration hält das Modell an, an einem Namen, der beides ist, bei [[NR-58]]; jeder andere Name ist kein Ziel ([[PORT-15]]). Holt das Programm mit `use` Namen aus anderen Modulen, kann ein Ziel auch von dort kommen; welche Namen `use` bringt, kennt das Modell nicht (kern 2 Nr. 7), und es hält an einem solchen Namen am Kasten `sources` an.
 
 ```python
 def island_of(scope):
@@ -237,35 +237,18 @@ def island_of(scope):
     return next((frame.island for frame in reversed(scope) if isinstance(frame, Inputs)), None)
 
 
-@scanner('send')
-def scan_send(node, scope, owner, facts):
-    head = island_of(scope)
-    if head is None:
-        leave_open(facts, 'library', f'Operator send in Zeile {node.line}')
-        return
-    if len(node.items) != 4 or node.items[2].text != '->':
-        leave_open(facts, 'signatures', f'send in Zeile {node.line} ist nicht als (send wert -> ziel) geschrieben')
-        return
-    target = node.items[3]
-    if not is_name(target):
-        facts.malformed.append((node.line, f'hinter -> steht {text_of(target)}, kein Name eines Ziels'))
-        return
+def island_target(node, target, head, facts):
+    """A target in the body of an island: an own output, show or system, a declaration, a name from use, or none."""
     outputs = [e.name.text for e in entries(head, ':out')]
-    declared = [t.items[1].text for t in facts.top if declaration(t) and len(t.items) > 1 and is_name(t.items[1])]
-    if target.text in ('show', 'system'):
-        leave_open(facts, 'builtin-targets', f'send an {target.text} in Zeile {node.line}')
-    elif target.text in declared:
-        leave_open(facts, 'NR-58' if target.text in outputs else 'sources', f'send an {target.text} in Zeile {node.line}')
-    elif target.text not in outputs and any(is_call(t) and t.items[0].text == 'use' for t in facts.top):
-        leave_open(facts, 'sources', f'send an {target.text} in Zeile {node.line}, vielleicht aus einem anderen Modul')
-    elif target.text not in outputs:
+    declared = any(is_declaration(t) and len(t.items) > 1 and text_of(t.items[1]) == target for t in facts.top)
+    if target in ('show', 'system'):
+        leave_open(facts, 'builtin-targets', f'send an {target} in Zeile {node.line}')
+    elif declared:
+        leave_open(facts, 'NR-58' if target in outputs else 'sources', f'send an {target} in Zeile {node.line}')
+    elif target not in outputs and any(is_call(t) and t.items[0].text == 'use' for t in facts.top):
+        leave_open(facts, 'sources', f'send an {target} in Zeile {node.line}, vielleicht aus einem anderen Modul')
+    elif target not in outputs:
         facts.note('unknown-targets', node)
-    scan(node.items[1], scope, owner, facts)
-
-
-@form('send')
-def eval_send(node, env, run):
-    run.effects.append((node.items[3].text, evaluate(node.items[1], env, run), node.line))
 ```
 
 Hier kann `files` aus dem Modul `core show` kommen:
@@ -276,11 +259,7 @@ Hier kann `files` aus dem Modul `core show` kommen:
   (send 1.0 -> files))
 ```
 
-Ein `send` ohne `->` und eines an eine Deklaration, hier das Gerät `qlab` aus 34-protokolle:
-
-```fuga open=signatures
-(defisland a :tick 60 :out [(n Int :init 0)] (send 1 n))
-```
+Ein `send` an eine Deklaration, hier das Gerät `qlab` aus 34-protokolle:
 
 ```fuga open=sources
 (OscOut qlab :address "10.0.0.5" :port 53000)
@@ -431,7 +410,7 @@ class Islands:
         return self.arrivals[key]
 ```
 
-Ein Tick einer Island ist für `tick` ([[TICK-01]]) ein `Turn`: welche Island ihn rechnet, ihre Uhr, `tick-dt` in diesem Tick und was sie liest. Zu Beginn gibt er dem Körper die Namen der Eingänge ([[PORT-20]]) und behält den Tick, wie er rechnet, um danach zu sehen, was er gesendet hat. Rechnet `main` allein, wie die Treiber es tun, hat sie keinen Eingang und bekommt keine Nachricht.
+Ein Tick einer Island ist für `tick` ([[TICK-01]]) ein `Turn`: welche Island ihn rechnet, ihre Uhr, `tick-dt` in diesem Tick und was sie liest. Zu Beginn gibt er dem Körper die Namen der Eingänge ([[PORT-20]]). Rechnet `main` allein, wie die Treiber es tun, hat sie keinen Eingang und bekommt keine Nachricht.
 
 ```python
 @dataclass
@@ -443,10 +422,8 @@ class Turn:
     body: object = None   # what it computes; None: the expressions on the top level
     head: object = None   # the head of its defisland; None for main
     islands: object = None
-    run: object = None    # the tick as it computes: what it sends (run.effects)
 
     def enter(self, env, run):
-        self.run = run
         for e in entries(self.head, ':in') if self.head else ():
             place = self.head.name.path[:-1]              # the defisland, where its inputs are bound
             env.values[e.name.text] = read_entry(self, e, env, run)
@@ -457,7 +434,7 @@ class Turn:
 ALONE.append(Turn('main', 0, DISPLAY, tick_dt_of(DISPLAY, 0, False)))
 ```
 
-Die Islands laufen in der Zeit der Show: Zu jeder Zeit, zu der ein Tick einer Island beginnt, beginnen alle Ticks, die dann beginnen; dann rechnen sie, die Ticks eines Blocks nacheinander, und was sie senden, geht ab ([[60-islands]]). Jede Island rechnet mit ihren eigenen Zellen ([[ISLAND-19]]). `run_islands` gibt die Werte, die die Island mit dem Namen `name` in ihren ersten Ticks hat: von `main` den Wert des Programms, von jeder anderen Island den Wert ihres Körpers.
+Die Islands laufen in der Zeit der Show: Zu jeder Zeit, zu der ein Tick einer Island beginnt, beginnen alle Ticks, die dann beginnen; dann rechnen sie, die Ticks eines Blocks nacheinander, und was sie senden, geht ab ([[60-islands]]). Jede Island rechnet mit ihren eigenen Zellen ([[ISLAND-19]]). `run_islands` gibt, was die Island mit dem Namen `name` in ihren ersten Ticks rechnet, je Tick ihren Wert und ihre Wirkungen: von `main` den Wert des Programms, von jeder anderen Island den Wert ihres Körpers. Was eine Island an ihre Ausgänge sendet, geht als Nachricht ab; `main` hat keine Ausgänge, die das Modell kennt (Kasten `main-ports` in [[62-effects]]).
 
 ```python
 def turn_of(islands, name, k, body):
@@ -466,38 +443,38 @@ def turn_of(islands, name, k, body):
 
 
 def compute(islands, name, k, cells):
-    """Tick k of the island: its value and its cells afterwards; what it sends leaves now."""
+    """Tick k of the island: its value, its cells afterwards and its effects; what it sends to its outputs leaves now."""
     clock = islands.clock(name)
     if name == 'show':
-        value, sent = None, show_sends(islands, k)
+        value, effects, sent = None, [], show_sends(islands, k)
     else:
-        body = [t for t in expressions(islands.trees) if not declaration(t)] if name == 'main' else islands.heads[name].body
-        turn = turn_of(islands, name, k, body)
-        value, cells = tick(islands.trees, cells, turn)
-        sent = [(port, of_port(output_of(islands.heads, name, port), v, f'{name} sendet')) for port, v, line in turn.run.effects]
+        head = islands.heads.get(name)
+        value, cells, effects = tick(islands.trees, cells, turn_of(islands, name, k, head.body if head else None))
+        outputs = {e.name.text: e for e in entries(head, ':out')} if head else {}
+        sent = [(port, of_port(outputs[port], v, f'{name} sendet')) for port, v, line in effects if port in outputs]
     for n, (port, v) in enumerate(sent):
         islands.letters.append(Letter(Message(name, k, n, clock.time(k)), port, v, clock.begins(k)))
-    return value, cells
+    return value, cells, effects
 
 
 def run_islands(trees, name, ticks, faders=None):
     islands = Islands(trees, island_heads(trees), [t for t in trees if is_call(t) and t.items[0].text == 'Control'], faders or {})
     names = ['main'] + list(islands.heads) + (['show'] if islands.controls else [])
     assert name in names, f'there is no island {name}'
-    cells, done, values = {n: {} for n in names}, {n: 0 for n in names}, []
-    while len(values) < ticks:
+    cells, done, seen = {n: {} for n in names}, {n: 0 for n in names}, []
+    while len(seen) < ticks:
         now = min(islands.clock(n).begins(done[n]) for n in names)
         for n in sorted(names):
             while islands.clock(n).begins(done[n]) == now:
-                value, cells[n] = compute(islands, n, done[n], cells[n])
-                values += [value] if n == name else []
+                value, cells[n], effects = compute(islands, n, done[n], cells[n])
+                seen += [(value, effects)] if n == name else []
                 done[n] += 1
-    return values[:ticks]
+    return seen[:ticks]
 
 
 def island_values(text, name, ticks, faders=None):
     """The values of the first ticks of one island, with the faders of show; the program is not checked."""
-    return run_islands(read(text), name, ticks, faders)
+    return [value for value, _ in run_islands(read(text), name, ticks, faders)]
 
 
 SCHEDULE.append(run_islands)

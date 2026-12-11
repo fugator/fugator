@@ -30,7 +30,7 @@ needs:
 
 ## Was der Prüfer an einem `let` aufschreibt
 
-Für jedes `let` hält der Prüfer fest, welche Namen es bindet und bis zu welcher Position sie dort, wo er gerade liest, schon ihren Wert haben. Die Regeln dieses Kapitels lesen daraus. An `_` bindet das `let` nichts ([[LET-09]]); den Ausdruck dort liest der Prüfer wie jeden anderen, aber er gehört zu keiner Bindung.
+Für jedes `let` hält der Prüfer fest, welche Namen es bindet und bis zu welcher Position sie dort, wo er gerade liest, schon ihren Wert haben. Die Regeln dieses Kapitels lesen daraus. An `_` bindet das `let` nichts ([[LET-09]]); den Ausdruck dort liest der Prüfer wie jeden anderen, aber er gehört zu keiner Bindung. Den Körper merkt er sich, wie den jeder Form mit einem Körper, für [[LET-12]].
 
 ```python
 @dataclass
@@ -49,6 +49,7 @@ def scan_let(node, scope, owner, facts):
     frame = Frame([Binding(n.text, n.line, node.path, i) for i, n in enumerate(names) if not is_blank(n)])
     facts.bindings.extend(frame.bindings)
     facts.note('lets', frame)
+    facts.note('bodies', list(body))
     inner = scope + (frame,)
     for i, e in enumerate(exprs):
         scan(e, inner, next((b for b in frame.bindings if b.index == i), None), facts)    # at _ no binding owns it
@@ -99,12 +100,7 @@ ELSEWHERE = []    # functions(group, facts) -> True where a later rule judges th
 
 ![[LET-12]]
 
-> [!missing] effects
-> Das Modell kennt keine Wirkung und keinen Typ `Unit`. Ein Körper mit mehr als einem Ausdruck ist deshalb nicht bestimmt; was für ihn gilt, sagen [[LET-12]] und das Kapitel [[62-effects]].
-
-```fuga clean open=effects
-(let [a 2] a a)
-```
+Was eine Wirkung ist und in welcher Folge die Wirkungen eines Körpers geschehen, sagt das Kapitel [[62-effects]].
 
 ## Kleine Programme
 

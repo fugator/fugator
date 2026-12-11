@@ -31,6 +31,7 @@ def scan_every_when(node, scope, owner, facts):
         return
     condition, body = parts
     facts.note('every-whens', node)
+    facts.note('bodies', list(body))
     scan(condition, scope, owner, facts)
     for e in body:
         scan(e, scope, owner, facts)
@@ -112,21 +113,26 @@ Bis zur Antwort hält das Modell an, wo die Bedingung eines `reset-when` im Kör
 
 ### Wirkungen
 
-Wirkungen im Körper geschehen nur, wenn er läuft (kern 7 Nr. 9). Nach E14 gibt `output` im Körper einen Hinweis, und auf oberster Ebene fallen in den übrigen Ticks die Passes weg. Das Modell kennt keine Wirkung (Kasten `effects` in [[30-names]]): Läuft ein `every-when` mit mehr als einem Ausdruck im Körper, ist das Programm nicht bestimmt, wie bei `let`.
+Wirkungen im Körper geschehen nur, wenn er läuft (kern 7 Nr. 9, [[EFFECT-09]]). Nach E14 gibt `output` im Körper einen Hinweis ([[EFFECT-11]]), und auf oberster Ebene fallen in den übrigen Ticks die Passes weg. Der Körper ist eine Folge wie bei `let`: Vor seinem letzten Ausdruck steht nur, was den Typ `Unit` hat ([[LET-12]]). Hier ist `1` ein Fehler in Zeile 1:
 
-```fuga clean open=effects
+```fuga finding=E-TYP-08@1
 (every-when true 1 2)
+```
+
+```fuga clean value=2,2
+(every-when true (nothing) 2)
 ```
 
 ### `(every n k)`
 
 `(every n k)` steht für `(every-when (pulse-every n) k)` (kern 1.2). Umschreibungen löst das Modell noch nicht auf (Kasten `rewrites` in [[40-state]]), und `pulse-every` gehört der Bibliothek.
 
-Der Prüfer liest trotzdem `k`, wie es nach der Umschreibung stünde: als Körper an dieser Stelle. Was er dort findet, meldet er, etwa den Hinweis zu einem `prev` ohne Namen ([[PREV-05]]) oder einen Vorwärtsverweis in `(let [a (every 2 b) b 1] a)`; bestimmt ist das Programm trotzdem nicht. `n` stünde im Aufruf von `pulse-every`, und unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts ([[ADR-0010]]).
+Der Prüfer liest trotzdem `k`, wie es nach der Umschreibung stünde: als Körper an dieser Stelle. Was er dort findet, meldet er, etwa den Hinweis zu einem `prev` ohne Namen ([[PREV-05]]) oder einen Vorwärtsverweis in `(let [a (every 2 b) b 1] a)`; bestimmt ist das Programm trotzdem nicht. `n` stünde im Aufruf von `pulse-every`, und unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts ([[ADR-0010]]). Für [[EFFECT-11]] merkt er sich die Form.
 
 ```python
 @scanner('every')
 def scan_every(node, scope, owner, facts):
+    facts.note('everys', node)
     for e in node.items[2:]:
         scan(e, scope, owner, facts)
     leave_open(facts, 'rewrites', f'every in Zeile {node.line}')

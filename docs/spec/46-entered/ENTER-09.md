@@ -84,14 +84,14 @@ Zweige eines `match` kennt das Modell noch nicht (Kasten `match-entry` in [[46-e
 
 ## Modell
 
-Der Prüfer geht vom Startwert jedes `prev` zum `(entered?)` hinunter. Führt der Weg in einen Zweig eines `if`, steht `(entered?)` in einem eigenen Zweig des Startwerts.
+Der Prüfer geht vom Startwert jedes `prev` zum `(entered?)` hinunter. Führt der Weg in einen Zweig eines `if`, steht `(entered?)` in einem eigenen Zweig des Startwerts. Der zweite Teil eines `when` ist ein solcher Zweig, denn `(when c k)` ist `(if c k (nothing))` ([[EFFECT-18]]); ein `when`, den eine Bindung verdeckt, ist ein Aufruf und kein Zweig, darum fragt der Prüfer, ob der Scanner ihn als `when` gelesen hat.
 
 ```python
-def branch_between(start, node):
-    """Does the way from this expression down to the node go into a branch of an if?"""
+def branch_between(start, node, facts):
+    """Does the way from this expression down to the node go into a branch of an if or a when?"""
     here = start
     for k in node.path[len(start.path):]:
-        if is_call(here) and here.items[0].text == 'if' and k >= 2:
+        if is_call(here) and k >= 2 and (here.items[0].text == 'if' or any(w is here for w in facts.notes.get('whens', []))):
             return True
         here = here.items[k]
     return False
@@ -101,6 +101,6 @@ def branch_between(start, node):
 def own_branch_in_start(facts):
     prevs = facts.notes.get('prevs', [])
     for node in facts.notes.get('entered', []):
-        if any(in_start_of(node.path, p) and branch_between(p.start, node) for p in prevs):
+        if any(in_start_of(node.path, p) and branch_between(p.start, node, facts) for p in prevs):
             yield Finding('E-REIN-05', node.line, 'der Startwert hat eigenen Zustand: das Bit eines eigenen Zweigs mit (entered?)')
 ```

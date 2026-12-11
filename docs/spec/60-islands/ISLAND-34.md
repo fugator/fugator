@@ -29,14 +29,9 @@ Wortgleich aus kern 7 Nr. 12, wie [[ADR-0056]] unter Z1 ihn zitiert. N1 ist der 
 `tick_inputs` sagt für jede Island des Programms, was ihre Ticks lesen: die Eingänge in ihrem Kopf und, was ihr Körper und die Operatoren und Funktionen, die er aufruft, mit `port`, `control` und `tick-rate` lesen (`reached` in [[52-defop]]). Was das Modell im Programm nicht kennt, kann es nicht aufzählen; dort hält es an. Eine Deklaration auf oberster Ebene gehört nicht zu `main` ([[TICK-05]]).
 
 ```python
-def declaration(tree):
-    """A declaration: a form on the top level whose head begins with a capital letter (kern 1.4)."""
-    return is_call(tree) and tree.items[0].text[:1].isupper()
-
-
 def island_bodies(trees, facts):
     """Where each island of the program computes, by name: main its expressions, every other island its body."""
-    bodies = {'main': [tree.path for tree in expressions(trees) if not declaration(tree)]}
+    bodies = {'main': [tree.path for tree in expressions(trees)]}
     for node in facts.notes.get('islands', []):
         bodies.setdefault(node.items[1].text, [e.path for e in island_head(node).body])
     return bodies
