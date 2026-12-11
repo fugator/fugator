@@ -20,9 +20,11 @@ with code, a rule that waits for a decision, an interpretation, an open question
 code stops at, and an example the checker leaves open at that question. It plants the fixture
 into every copy, so the unchanged copy shows that check accepts it. What only the running model
 shows (its verdicts on the small programs, the delivery between islands) still comes from the
-model; a stop the small programs reach is planted by the case that removes it. The copies live in
-the temporary folder of the system and are removed afterwards; nothing is written into the
-repository. Standard library only.
+model; a stop the small programs reach is planted by the case that removes it. In every copy the
+small programs go up to SIZE nodes only, never more than model/drivers/small.py names: enough for
+every case to show what it must, and a case that needs more is reported as missed. `check` itself
+runs them all, as many nodes as small.py names. The copies live in the temporary folder of the
+system and are removed afterwards; nothing is written into the repository. Standard library only.
 """
 import sys
 
@@ -41,6 +43,7 @@ from pathlib import Path                             # noqa: E402
 REPO = Path(__file__).resolve().parent.parent
 HISTORY = ('brainstorming', 'research')              # never changed by a defect, copied once per worker
 FENCE = '`' * 3
+SIZE = 4                                             # nodes of the small programs in every copy (ADR-0045)
 
 
 class NotApplicable(Exception):
@@ -210,6 +213,12 @@ def sub(path, pattern, repl, count=1):
     if not done:
         raise NotApplicable(f'{path.name} has no {pattern!r}')
     path.write_text(new, encoding='utf-8')
+
+
+def small_world(root):
+    """The small programs of the copy go up to SIZE nodes, or fewer where its small.py names fewer: then a
+    small.py that names fewer nodes than a case needs still fails the self-test."""
+    sub(root / 'model' / 'drivers' / 'small.py', r'^SIZE = (\d+)', lambda m: f'SIZE = {min(SIZE, int(m.group(1)))}')
 
 
 def append(path, text):
@@ -556,6 +565,11 @@ def guarantee_fails(root):
     after_def(one(root, 'guarantee', r'^@guarantee\('), 'guarantee', '    return False\n')
 
 
+def guarantee_fails_after_definition(root):
+    # only where more than one form stands on the top level: among the small programs, a definition before its expression
+    after_def(one(root, 'guarantee', r"^@guarantee\('[A-Z]+-\d\d', 'tick'\)"), 'guarantee', '    if len({0}) > 1:\n        return False\n')
+
+
 def error_everywhere(root):
     after_def(one(root, 'rule', r'^@rule\('), 'rule', "    yield Finding('E-SELFTEST-01', 1, 'selftest')\n")
 
@@ -732,6 +746,7 @@ DEFECTS = [
     ('the notice forgets where a skill came from', notice_forgets, ['does not name the commit'], False),
     ('a driver that puts no case before the guarantees', driver_skips_guarantees, ['no driver put a case before it'], True),
     ('a guarantee that does not hold', guarantee_fails, ['FOUND'], True),
+    ('a guarantee that fails only where a definition stands before the expression', guarantee_fails_after_definition, ['FOUND'], True),
     ('a rule that finds an error in every program', error_everywhere, ['a program of the corpus gets an error'], True),
     ('a rule that gives an error case of the corpus another code', other_code, ['an error case of the corpus expects'], True),
     ('the model crashes on a file of the corpus', corpus_crashes, ['crashes on a file of the corpus'], True),
@@ -852,6 +867,10 @@ def pattern_removed(root):
     sub(one(root, 'chapter', rf'^{FENCE}small\n'), rf'^({FENCE}small\n(?:[^\n]*\n)*?)\([^\n]*\n({FENCE})', r'\g<1>\g<2>')
 
 
+def top_removed(root):
+    drop_blocks(one(root, 'chapter', rf'^{FENCE}small top\n'), 'small top')
+
+
 PLUS = r"(arithmetic\('\+', lambda a, b: )a \+ b\)"
 PLUS_STOPS = r"(arithmetic\('\+', lambda a, b: )open_question\('NR-98', 'nur im Selbsttest'\)\)"
 
@@ -889,6 +908,7 @@ RISKS = [
     ('a decided rule moves to another chapter', decide_a_rule, rule_moves, 'C', False),
     ('a verdict the model already gave changes', None, operator_changed, 'B', True),
     ('a chapter takes a pattern away from the small programs', None, pattern_removed, 'B', True),
+    ('a chapter takes its definition away from the small programs', None, top_removed, 'B', True),
     ('the stop at an open question is removed', stop_planted, stop_removed, 'C', True),
     ('the delivery between islands changes', None, same_tick_delivery, 'B', True),
     ('the stop at an open question between islands is removed', islands_stop_planted, islands_stop_removed, 'C', True),
@@ -960,6 +980,7 @@ def main(argv):
         work = local.work
         fresh(work)
         try:
+            small_world(work)
             build(work)
         except NotApplicable as reason:
             return name, 'SKIPPED', str(reason)
@@ -987,6 +1008,8 @@ def main(argv):
         fresh(base, history=False)                       # two copies without the history: a risk case never touches the real one
         fresh(head, history=False)
         try:
+            small_world(base)
+            small_world(head)
             if both:
                 both(base)
                 if change:

@@ -139,6 +139,7 @@ Ein Kasten `> [!missing] word` im Kapitel nennt einen Teil der Sprache, den das 
 | ` ```pycon ` | eine Python-Sitzung; sie wird ausgeführt und mit dem verglichen, was dasteht |
 | ` ```fuga ` | ein Programm. Die Kopfzeile sagt, was erwartet wird; ohne Erwartung ist es nur Anschauung |
 | ` ```small ` | Muster kleiner Programme, die ein Kapitel dem Treiber beisteuert, eines je Zeile; `{}` steht für einen Ausdruck. Eine neue Form braucht so keine Änderung am Treiber |
+| ` ```small top ` | in der ersten Zeile eine Definition, die der Treiber auf oberster Ebene vor den Ausdruck stellt; die Zeilen danach sind Muster, die nur dieser Ausdruck benutzt, mindestens eines davon |
 
 | Angabe am `fuga`-Block | Bedeutung |
 | --- | --- |
