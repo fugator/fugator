@@ -98,7 +98,7 @@ def scan(node, scope, owner, facts):
     elif is_blank(node):
         leave_open(facts, 'holes', f'_ in Zeile {node.line}')
     elif begins_with_digit(node) or begins_with_other_digit(node):
-        leave_open(facts, 'NR-29', f'Blatt {node.text} in Zeile {node.line}')
+        leave_open(facts, 'NR-43', f'Blatt {node.text} in Zeile {node.line}')
     elif isinstance(node, Seq):
         leave_open(facts, 'values', f'Klammer {node.open} in Zeile {node.line}')
 
@@ -450,7 +450,7 @@ Auch `_` am Kopf ist kein Name ([[READ-08]]):
 ```
 
 > [!missing] holes
-> "`_` ist ein Loch, wo ein Ausdruck oder das Feld einer Deklaration stehen müsste", und "Ein Loch hat nie einen Wert und folgt damit den Regeln für fehlende Werte" (`kern.md` 2 Nr. 13). Diese Regeln kennt das Modell noch nicht. Wo `_` als Ausdruck steht, ist das Programm nicht bestimmt, auch in einem Zweig, der nie läuft. Was `_` an der Stelle eines Namens heißt, fragen [[NR-30]] und, im `defop`, [[NR-48]].
+> "`_` ist ein Loch, wo ein Ausdruck oder das Feld einer Deklaration stehen müsste", und "Ein Loch hat nie einen Wert und folgt damit den Regeln für fehlende Werte" (`kern.md` 2 Nr. 13). Diese Regeln kennt das Modell noch nicht. Wo `_` als Ausdruck steht, ist das Programm nicht bestimmt, auch in einem Zweig, der nie läuft. An der Stelle eines Namens im `let` und im `fn` bindet `_` nichts ([[LET-09]]); was es im `defop` heißt, fragt [[NR-48]].
 
 ```fuga clean open=holes
 _

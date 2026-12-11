@@ -34,7 +34,7 @@ Der Prüfer liest einen String als ein Blatt und liest danach weiter; ausrechnen
 (if false "ein String" 1)
 ```
 
-Was ein Backslash in einem String heißt, fragt [[NR-29]]; dort hält das Modell an.
+Was ein Backslash in einem String heißt, sagt [[READ-10]].
 
 ## Modell
 
@@ -47,9 +47,9 @@ def string_end(text, i, line):
     j = i + 1
     while j < len(text) and text[j] != '"':
         if text[j] == '\\':
-            at = line + text.count('\n', i, j)              # the line of the backslash, not of the string's start
-            open_question('NR-29', f'\\ in einem String in Zeile {at}')
-        j += 1
+            j = escape_end(text, j, line + text.count('\n', i, j))     # READ-10; the line of the backslash
+        else:
+            j += 1
     if j >= len(text):
         raise ReadError(line, 'String wird nicht geschlossen')
     return j + 1
