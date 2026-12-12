@@ -3,9 +3,9 @@ type: rule
 id: PREV-09
 title: "Kein Operator mit Zustand im Startwert"
 status: proposed
+diagnostic: E-REIN-05
 decisions:
   - "[[ADR-0042]]"
-implementation: "noch keine: Das Modell leitet nicht ab, ob ein Operator Zustand hat, und hält an, wo ein Startwert einen defop aufruft, der Zustand haben kann (Kasten `derived` in [[52-defop]])"
 ---
 # PREV-09 Kein Operator mit Zustand im Startwert
 
@@ -13,9 +13,9 @@ implementation: "noch keine: Das Modell leitet nicht ab, ob ein Operator Zustand
 
 Der erste Satz von Z8 ([[ADR-0042]]); der zweite sagt, dass die Regel neben [[PREV-06]] steht. `kern.md` 4.2 Nr. 1 sagt: „Quellen sind erlaubt, Operatoren mit Zustand nicht (E6).“ Der Code ist der von [[PREV-06]], denn ein Code gilt je Stelle ([[PREV-10]]), und der Befund steht am Aufruf ([[PURE-10]]).
 
-Mit `(defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))` verlangt der Satz hier E-REIN-05 am Aufruf `(zaehler)` in Zeile 2. Das Modell hält an:
+Mit `(defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))` verlangt der Satz hier E-REIN-05 am Aufruf `(zaehler)` in Zeile 2:
 
-```fuga open=derived
+```fuga finding=E-REIN-05@2
 (defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))
 (let [a (+ (prev a (zaehler)) 1)]
   a)
@@ -27,4 +27,27 @@ Einen Operator ohne Zustand darf ein Startwert aufrufen, und das Modell rechnet 
 (defop d [(c Bool)] -> Int (if c 1 2))
 (let [a (+ (prev a (d true)) 1)]
   a)
+```
+
+Auch durch einen anderen Operator hindurch, hier am Aufruf `(stufe)` in Zeile 3, und in einem Zweig des Startwerts, der nie läuft ([[PURE-07]]):
+
+```fuga finding=E-REIN-05@3
+(defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))
+(defop stufe [] -> Int (* 2 (zaehler)))
+(let [a (prev a (if false (stufe) 0))]
+  a)
+```
+
+## Modell
+
+Ob ein Operator Zustand hat, leitet der Prüfer in [[52-defop]] ab ([[DEFOP-19]]) und gibt es mit dem Weg zur Zelle an jedem Aufruf weiter (`DERIVED` in [[20-expressions]]). Der Befund steht am Aufruf und nennt den Weg ([[PURE-10]]).
+
+```python
+@rule('PREV-09')
+def stateful_call_in_start(facts):
+    prevs = facts.notes.get('prevs', [])
+    for call, cell, read in derived(facts):
+        if cell is not None:
+            yield from once(facts, [p for p in prevs if in_start_of(call.path, p)], call.line, 'E-REIN-05',
+                            f'der Startwert ruft einen Operator mit Zustand auf: {cell}')
 ```

@@ -5,7 +5,7 @@ title: "Ein Code je Stelle"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "für den Startwert schon im Modell: [[PREV-06]] und [[ENTER-09]] melden eine eigene Zelle und das Bit eines eigenen Zweigs mit E-REIN-05; eine Wirkung im Startwert meldet es noch nicht und hält an ihr an (Kasten `effect-purity` in [[62-effects]])"
+implementation: "für den Startwert ([[PREV-06]], [[ENTER-09]], [[PREV-09]], [[DEFOP-18]]), den `fn` ([[FN-02]], [[FN-12]], [[FN-13]]), `:pure` ([[PURE-19]]) und Rekursion ([[PURE-27]]) je ein Code, gleich ob eine eigene Zelle, das Bit eines eigenen Zweigs oder ein Aufruf dorthin; eine Wirkung an diesen Stellen meldet es noch nicht und hält an ihr an (Kasten `effect-purity` in [[62-effects]])"
 ---
 # PURE-35 Ein Code je Stelle
 

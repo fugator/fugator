@@ -96,7 +96,7 @@ Mit dem Typ allein ist dasselbe Programm bestimmt:
 (defop f [(x Int)] -> Int x)
 (f 1)
 ```
- Benannte Parameter, Vorgaben und Angaben wie `:pure` liest der Prüfer noch nicht und hält dort an (Kästen `parameters` und `options` in [[52-defop]]).
+ Benannte Parameter und Vorgaben liest der Prüfer noch nicht, von den Angaben nur `:pure` ([[PURE-16]]); an den anderen hält er an (Kästen `parameters` und `options` in [[52-defop]]).
 
 ## Modell
 

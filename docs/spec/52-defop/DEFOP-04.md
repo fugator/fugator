@@ -37,18 +37,26 @@ Ohne Zustand gibt es nichts zu warnen, und das Modell rechnet:
   (if an (doppelt 1) (doppelt 2)))
 ```
 
+Ebenso, wenn der Operator `(entered?)` nur liest ([[DEFOP-17]]): Jeder Aufruf liest das Bit seines Zweigs, und jeder Zweig tritt bei jedem Lauf neu ein:
+
+```fuga clean value=true,true,true
+(defop frisch [] -> Bool (entered?))
+(let [an (not (prev an false))]
+  (if an (frisch) (frisch)))
+```
+
 ## Modell
 
-Dass der Zustand einfriert, folgt aus [[DEFOP-03]] und [[IF-02]]: Die Instanz liegt an der Aufrufstelle im Zweig, und ein Zweig, der nicht läuft, schreibt nichts. Eigener Code ist nur die Stelle, an der das Modell anhält. Ob ein Operator Zustand hat, leitet es nicht ab ([[DEFOP-03]]); es hält an, wo `prev`, `every-when` oder `(entered?)` in seinem Körper steht, er an mehr als einer Stelle aufgerufen wird und eine davon in einem Zweig steht.
+Dass der Zustand einfriert, folgt aus [[DEFOP-03]] und [[IF-02]]: Die Instanz liegt an der Aufrufstelle im Zweig, und ein Zweig, der nicht läuft, schreibt nichts. Eigener Code ist nur die Stelle, an der das Modell anhält: wo ein Operator Zustand hat ([[DEFOP-19]]), an mehr als einer Stelle aufgerufen wird und eine davon in einem Zweig steht.
 
 ```python
 @rule('DEFOP-04')
 def several_branches(facts):
-    """Where the model stops: a defop that can have state, called at several places, one of them in a branch."""
+    """Where the model stops: a defop that has state, called at several places, one of them in a branch."""
     calls = operator_calls(facts)
     for call, defop in calls:
         sites = [c for c, d in calls if d is defop]
-        if len(sites) > 1 and in_body(defop, state_places(facts), facts) and any(branch_between(facts.top[c.path[0]], c, facts) for c in sites):
-            not_modelled('instances', f'{defop.items[1].text} kann Zustand haben und wird an {len(sites)} Stellen aufgerufen, eine davon in einem Zweig')
+        if len(sites) > 1 and way_to_cell(defop, facts) is not None and any(branch_between(facts.top[c.path[0]], c, facts) for c in sites):
+            not_modelled('instances', f'{defop.items[1].text} hat Zustand und wird an {len(sites)} Stellen aufgerufen, eine davon in einem Zweig')
     return []
 ```

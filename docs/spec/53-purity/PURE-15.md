@@ -21,7 +21,7 @@ Z15 ([[ADR-0042]]). `kern.md` 3 Nr. 8: „Hat Zustand, sendet und liest hängen 
   (f))
 ```
 
-`mische` ist generisch und hat für jede Instanz von `Lerp` dieselben Eigenschaften, hier keinen Zustand: Ein `fn` darf ihn aufrufen, und das ergibt 2.0. Das Modell kennt Interfaces nicht und hält an jedem `defop` mit einer Angabe an:
+`mische` ist generisch und hat für jede Instanz von `Lerp` dieselben Eigenschaften, hier keinen Zustand: Ein `fn` darf ihn aufrufen, und das ergibt 2.0. Das Modell kennt Interfaces nicht und hält an `:where` an (Kasten `options` in [[52-defop]]):
 
 ```fuga clean open=options
 (definterface Lerp [t]

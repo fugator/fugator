@@ -5,7 +5,7 @@ title: "Rein heißt ohne Zustand und ohne Wirkung"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "noch keine: Das Modell leitet nicht ab, ob ein Operator Zustand hat (Kasten `derived` in [[52-defop]]), und meldet Wirkungen noch nicht als unrein; im Körper eines `fn` und im Startwert eines `prev` hält es an ihnen an (Kasten `effect-purity` in [[62-effects]]), über einen Aufruf an ihren Zielen"
+implementation: "für den Zustand kein eigener Code: Ob ein Operator Zustand hat, leitet [[DEFOP-19]] ab. Wirkungen meldet das Modell noch nicht als unrein; im Körper eines `fn`, im Startwert eines `prev` und in einem Operator unter `:pure` oder mit Rekursion hält es an ihnen an (Kasten `effect-purity` in [[62-effects]]), über einen Aufruf an ihren Zielen"
 ---
 # PURE-05 Rein heißt ohne Zustand und ohne Wirkung
 
@@ -21,9 +21,9 @@ Der erste Satz von Z9 ([[ADR-0042]]). `kern.md` 3 Nr. 1 sagt „Rein ist er ohne
   (f 3))
 ```
 
-`frisch` liest nur und ist rein ([[DEFOP-17]]); das Modell hält an, weil es das nicht ableitet:
+`frisch` liest nur und ist rein ([[DEFOP-17]]), und ein `fn` darf ihn aufrufen:
 
-```fuga clean open=derived
+```fuga clean value=true,false,false,false
 (defop frisch [] -> Bool (entered?))
 (let [f (fn [] (frisch))]
   (f))
@@ -31,7 +31,7 @@ Der erste Satz von Z9 ([[ADR-0042]]). `kern.md` 3 Nr. 1 sagt „Rein ist er ohne
 
 `halte` hat Zustand und ist nicht rein; der Satz von [[FN-13]] verlangt E-REIN-01 am Aufruf in Zeile 2:
 
-```fuga open=derived
+```fuga finding=E-REIN-01@2
 (defop halte [(c Bool)] -> Int (every-when c 1))
 (let [f (fn [] (halte true))]
   (f))

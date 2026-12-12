@@ -18,18 +18,18 @@ Die zwei Eingänge, die das Werkzeug und die Treiber benutzen. Dieses Kapitel en
 
 ## Prüfen
 
-Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an denen der Prüfer nicht weiterkam.
+Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an denen der Prüfer nicht weiterkam. An einer Frage hält er beim Gang an, in einer Regel, die dann keinen Befund mehr gibt, oder in einer Regel, die ihren Befund gibt und offen lässt, ob noch einer dazukommt ([[NR-72]]).
 
 ```python
 def check(trees):
     facts = gather(trees)
-    findings, undetermined = [], list(facts.undetermined)
+    findings, raised = [], []
     for fn in RULES.values():
         try:
             findings.extend(fn(facts))
         except Unspecified as stop:
-            undetermined.append(str(stop))
-    return sorted(findings, key=lambda f: (f.line, f.code)), undetermined
+            raised.append(str(stop))
+    return sorted(findings, key=lambda f: (f.line, f.code)), list(facts.undetermined) + raised
 
 
 def check_text(text):
@@ -53,6 +53,13 @@ def check_text(text):
 ([Finding(code='E-READ-01', line=2, text='{ wird nicht geschlossen')], [])
 >>> check_text('(f \ue000)')
 ([], ['unicode: Zeichen U+E000 am Anfang eines Blattes in Zeile 1'])
+```
+
+Eine Regel kann ihren Befund geben und offen lassen, ob noch einer dazukommt. Dann stehen beide im Urteil, hier für einen Startwert in einem Startwert ([[PREV-06]], [[NR-72]]):
+
+```pycon
+>>> check_text('(let [a (prev a (let [b (prev b (let [c (prev c 0)] c))] b))] a)')
+([Finding(code='E-REIN-05', line=1, text="der Startwert hat eigenen Zustand: die Zelle von 'b' liegt in ihm"), Finding(code='E-REIN-05', line=1, text="der Startwert hat eigenen Zustand: die Zelle von 'c' liegt in ihm")], ['NR-72: Zeile 1 liegt in 2 Stellen derselben Art, eine in der anderen'])
 ```
 
 ## Laufen lassen

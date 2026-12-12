@@ -11,13 +11,14 @@ needs:
   - "[[46-entered]]"
   - "[[50-fn]]"
   - "[[52-defop]]"
+  - "[[53-purity]]"
   - "[[60-islands]]"
 ---
 # Wirkungen
 
 Was eine Wirkung ist, wann sie geschieht und in welcher Folge. Ein Körper ist eine Folge von Ausdrücken; sein Wert ist der des letzten, und alle davor sind Wirkungen ([[LET-05]], [[LET-12]]). Was das für `main` heißt, sagen [[TICK-05]] und [[TICK-06]]; wie ein Tick die Nachrichten anderer Islands liest, sagt [[ISLAND-08]]. Die Sätze stehen in [[ADR-0041]].
 
-Das Modell kennt den Typ `Unit` ([[20-expressions]]), `(nothing)`, `when`, `do`, `send`, `emit` und `output`. Ein Tick legt seine Wirkungen in der Folge ab, in der er sie rechnet, und gibt sie neben seinem Wert zurück ([[TICK-01]]). Wohin eine Wirkung geht, weiß es noch nicht: An jedem Ziel eines `send` hält es an, an `output` ebenso (die Kästen unten). Ein Programm mit einer Wirkung ist deshalb noch nicht bestimmt; was ein Tick davon rechnet, zeigen Sitzungen mit `run_ticks`. Dass eine Wirkung verboten ist, wo Reinheit verlangt ist ([[PURE-06]]), meldet der Prüfer noch nicht. Im Körper eines `fn` und im Startwert eines `prev` hält das Modell an jeder Wirkung an (Kasten `effect-purity`), über den Aufruf eines Operators an ihrem Ziel; ein solches Programm bekommt so kein Urteil. `for-each` kommt mit dem Paket Sammlungen ins Modell; was [[EFFECT-05]] und [[EFFECT-16]] für ihn verlangen, steht hier noch ohne Code.
+Das Modell kennt den Typ `Unit` ([[20-expressions]]), `(nothing)`, `when`, `do`, `send`, `emit` und `output`. Ein Tick legt seine Wirkungen in der Folge ab, in der er sie rechnet, und gibt sie neben seinem Wert zurück ([[TICK-01]]). Wohin eine Wirkung geht, weiß es noch nicht: An jedem Ziel eines `send` hält es an, an `output` ebenso (die Kästen unten). Ein Programm mit einer Wirkung ist deshalb noch nicht bestimmt; was ein Tick davon rechnet, zeigen Sitzungen mit `run_ticks`. Dass eine Wirkung verboten ist, wo Reinheit verlangt ist ([[PURE-06]]), meldet der Prüfer noch nicht. Im Körper eines `fn`, im Startwert eines `prev` und im Körper eines Operators, der `:pure` zusagt oder sich selbst aufruft, hält das Modell an jeder Wirkung an (Kasten `effect-purity`), über den Aufruf eines Operators an ihrem Ziel; ein solches Programm bekommt so kein Urteil. `for-each` kommt mit dem Paket Sammlungen ins Modell; was [[EFFECT-05]] und [[EFFECT-16]] für ihn verlangen, steht hier noch ohne Code.
 
 ## Wie das Modell eine Wirkung ablegt
 
@@ -373,13 +374,16 @@ Den Wert liest der Prüfer wie jeden Ausdruck, hier ein `prev` ohne Namen ([[PRE
 ```
 
 > [!missing] effect-purity
-> Eine Wirkung, wo Reinheit verlangt ist ([[PURE-06]]): im Körper eines `fn` `E-REIN-02` ([[FN-02]]), im Startwert eines `prev` `E-REIN-05` ([[PREV-10]]). Das Modell meldet keine Wirkung als unrein. An jedem `send`, `emit` und `output` an diesen Stellen hält es hier an, ein `when` dort wartet auf [[NR-66]]. Steht die Wirkung in einem Operator, den der `fn` oder der Startwert aufruft, hält es an ihrem Ziel an ([[EFFECT-07]], [[NR-65]] und die Kästen oben).
+> Eine Wirkung, wo Reinheit verlangt ist ([[PURE-06]]): im Körper eines `fn` `E-REIN-02` ([[FN-02]]), im Startwert eines `prev` `E-REIN-05` ([[PREV-10]]), im Körper eines Operators unter `:pure` `E-REIN-06` ([[PURE-19]]), in einem rekursiven Operator `E-REKURSION-01` ([[PURE-27]]). Das Modell meldet keine Wirkung als unrein. An jedem `send`, `emit` und `output` an diesen Stellen hält es hier an, ein `when` dort wartet auf [[NR-66]]. Steht die Wirkung in einem Operator, den eine dieser Stellen aufruft, hält es an ihrem Ziel an ([[EFFECT-07]], [[NR-65]] und die Kästen oben).
 
 ```python
 def no_effect_may_stand(node, facts):
-    """Does the node lie in the body of a fn or in the start value of a prev, where no effect may stand (PURE-06)?"""
+    """Does the node lie in the body of a fn, in the start value of a prev, or in a defop that promises :pure or calls
+    itself (chapter 53), where no effect may stand (PURE-06)?"""
     return (any(lies_in(node.path, f.path) for f, _ in facts.notes.get('fns', []))
-            or any(in_start_of(node.path, p) for p in facts.notes.get('prevs', [])))
+            or any(in_start_of(node.path, p) for p in facts.notes.get('prevs', []))
+            or any(lies_in(node.path, d.path) and (':pure' in options_of(d) or recursive_calls(d, facts))
+                   for d, _ in facts.notes.get('defops', [])))
 
 
 def effect_where_no_effect(facts):
@@ -408,6 +412,18 @@ Ebenso ein `output` im Körper eines `fn`:
 ```fuga clean open=effect-purity
 (let [f (fn [x] (output main x))]
   (f 1))
+```
+
+Ebenso im Körper eines Operators, der `:pure` zusagt ([[PURE-19]] verlangt `E-REIN-06` am `send` in Zeile 1), und eines Operators, der sich selbst aufruft ([[PURE-27]] verlangt `E-REKURSION-01` am `send` in Zeile 1):
+
+```fuga clean open=effect-purity
+(defop p [(x Int)] -> Int :pure (do (send x -> show) x))
+(p 1)
+```
+
+```fuga clean open=effect-purity
+(defop r [(n Int)] -> Int (if (< n 1) 0 (do (send n -> show) (r (- n 1)))))
+(r 2)
 ```
 
 Im Körper eines Operators, den ein `fn` aufruft, hält das Modell am Ziel an, hier an `system` und am `emit`; im Körper eines `let` auf oberster Ebene darf die Wirkung stehen:
