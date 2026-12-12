@@ -26,3 +26,10 @@ Rechnet man den Tick ohne den Prüfer, liegen die Wirkungen in der Folge der Ele
 >>> run_ticks(read('(for-each [x [3 1 2]]\n  (send x -> p))'), 1)
 [((), [('p', 3, 2), ('p', 1, 2), ('p', 2, 2)])]
 ```
+
+Der Körper läuft für jedes Element einmal, Ausdruck für Ausdruck ([[EACH-02]], [[LET-05]]). Mit zwei Wirkungen je Element liegen darum erst die beiden des ersten Elements, dann die des zweiten:
+
+```pycon
+>>> run_ticks(read('(for-each [x [1 2]]\n  (send x -> p)\n  (send (* x 10) -> q))'), 1)
+[((), [('p', 1, 2), ('q', 10, 3), ('p', 2, 2), ('q', 20, 3)])]
+```

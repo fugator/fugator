@@ -60,7 +60,17 @@ Der Wert des `for-each` ist dann der einzige Wert von `Unit`, im Beispiel `()`:
 (for-each [x [1 2]] (nothing))
 ```
 
-Über einer leeren Sammlung läuft der Körper nie. Dass er nicht den Typ `Unit` hat, sieht das Modell dann nur an einer Zahl, einem Wahrheitswert oder einer Liste, die dasteht, am Aufruf eines Operators und an einem Element, dessen Art seine Sammlung zeigt:
+Ebenso über eine `Seq` und über einen Pool, wo sonst kern 5.2 Nr. 5 und Nr. 4 gälten:
+
+```fuga clean value=()
+(for-each [i (range 2)] (nothing))
+```
+
+```fuga clean value=()
+(for-each [p (pool Int :capacity 2 :domain :cpu :init (fn [i] i))] (nothing))
+```
+
+Über einer leeren Sammlung läuft der Körper nie. Dass er nicht den Typ `Unit` hat, sieht das Modell dann nur an einer Zahl, einem Wahrheitswert oder einer Liste, die dasteht, am Aufruf eines der Operatoren aus [[20-expressions]] und an einem Element, dessen Art seine Sammlung zeigt:
 
 ```fuga clean value=[]
 (for-each [x (list Int)] 0)

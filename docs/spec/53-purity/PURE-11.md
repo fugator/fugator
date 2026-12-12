@@ -35,7 +35,7 @@ F50 aus der Probe ohne seine Kopfzeilen; der Satz verlangt E-REIN-01 in Zeile 2:
   (output main (fill (rel 1.0) s)))
 ```
 
-Das Modell meldet E-REIN-01 in Zeile 2. `>` kennt es nicht (Kasten `library` in [[20-expressions]]), `output` auch nicht (Kasten `outputs` in [[62-effects]]), und an ihnen hält es dazu an; ein Beispiel der Sprache kann nicht beides zugleich erwarten, darum hier der Prüfer selbst mit der Regel aus [[FN-02]]:
+Das Modell meldet E-REIN-01 in Zeile 2. `>` und `fill` kennt es nicht (Kasten `library` in [[20-expressions]]), `output` auch nicht (Kasten `outputs` in [[62-effects]]), und an ihnen hält es dazu an; ein Beispiel der Sprache kann nicht beides zugleich erwarten, darum hier der Prüfer selbst mit der Regel aus [[FN-02]]:
 
 ```pycon
 >>> f50 = '''(let [xs (list 1.0 2.0)

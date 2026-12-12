@@ -42,7 +42,7 @@ Welche Werte ein Pool trägt, sagt [[COLL-15]]. Liefert der Körper über einem 
 
 Über einen Pool trägt das Ergebnis die Werte des Körpers an den Plätzen der Elemente und behält Generationen und die Ordnung des Belegens. Das Modell kennt Pools aus `Int`, `Float` und `Bool` ([[COLL-15]]); liefert der Körper anderes, hält es an.
 
-Hat der Körper den Typ `Unit`, ist der Wert des `for-each` `Unit` ([[EFFECT-05]]). Ob er ihn hat, zeigen die Werte des Körpers. Läuft der Körper nie, wie über einer leeren Sammlung, sieht das Modell nur an einer Zahl, einem Wahrheitswert oder einer Liste, die dasteht, am Aufruf eines Operators und an einem Element, dessen Art seine Sammlung zeigt, dass er den Typ nicht hat, und hält sonst an (Kasten `signatures` in [[20-expressions]]).
+Hat der Körper den Typ `Unit`, ist der Wert des `for-each` `Unit` ([[EFFECT-05]]). Ob er ihn hat, zeigen die Werte des Körpers. Läuft der Körper nie, wie über einer leeren Sammlung, sieht das Modell nur an einer Zahl, einem Wahrheitswert oder einer Liste, die dasteht, am Aufruf eines der Operatoren aus [[20-expressions]] und an einem Element, dessen Art seine Sammlung zeigt, dass er den Typ nicht hat, und hält sonst an (Kasten `signatures` in [[20-expressions]]).
 
 Hier steht im Körper ein Wahrheitswert, eine Liste und ein Element, dessen Art seine Sammlung zeigt:
 
@@ -107,7 +107,7 @@ def element_kinds(node, collections):
 
 
 def surely_not_unit(e, kinds, env):
-    """Is the expression surely not of the type Unit, though it never runs? A number, a truth value or a list written out is not, nor a call of an operator, nor an element of a collection whose elements are of a known kind."""
+    """Is the expression surely not of the type Unit, though it never runs? A number, a truth value or a list written out is not, nor a call of one of the operators of chapter 20, nor an element of a collection whose elements are of a known kind."""
     if is_number(e) or is_bool(e) or isinstance(e, Seq) and e.open == '[':
         return True
     if is_name(e):

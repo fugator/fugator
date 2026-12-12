@@ -22,10 +22,18 @@ Eine Liste ist im Modell ein Tupel ihrer Elemente, ein Pool ein Tupel seiner Pl�
 
 Die Art der Elemente rechnet das Modell nur, wo es sie sieht: Eine Liste aus Zahlen einer Art ist eine Liste dieser Art, eine Liste aus `Int` und `Float` hat Elemente verschiedener Art, und was dann gilt, sagen die Typen, die das Modell nicht prüft (Kasten `signatures` in [[20-expressions]]).
 
-Elemente vom Typ `Unit` hat eine Liste im Modell nicht. Ob es sie geben kann, sagen die Typen; das Modell hält dort an, wie an Elementen verschiedener Art:
+Eine Liste oder einen Pool mit Elementen vom Typ `Unit` hält das Modell nicht, obwohl `Unit` wie jeder Typ in einem anderen stehen darf ([[EFFECT-04]]). Es hält an ihnen an, wie an jedem Typ, in dem `Unit` steht (Kasten `signatures` in [[20-expressions]]):
 
 ```fuga clean open=signatures
 [(nothing)]
+```
+
+```fuga clean open=signatures
+(list Unit)
+```
+
+```fuga clean open=signatures
+(pool Unit :capacity 2 :domain :cpu)
 ```
 
 ```python
@@ -41,7 +49,9 @@ LISTS = {}
 
 
 def list_of(kind):
-    """The class of the lists whose elements are of this kind: a list of Int and a list of Float differ in kind."""
+    """The class of the lists whose elements are of this kind: a list of Int and a list of Float differ in kind. A list of Unit the model does not hold."""
+    if kind is Unit:
+        not_modelled('signatures', 'eine Liste mit Elementen vom Typ Unit')
     if kind not in LISTS:
         LISTS[kind] = type('Items', (Items,), {'kind': kind})
     return LISTS[kind]
@@ -50,8 +60,8 @@ def list_of(kind):
 def items(values, what, *kinds):
     """A list of these values; where they differ in kind, the types decide, and the model does not know them."""
     found = {type(v) for v in values} | {k for k in kinds if k is not None}
-    if len(found) > 1 or Unit in found:
-        not_modelled('signatures', f'{what} hat Elemente verschiedener Art oder vom Typ Unit')
+    if len(found) > 1:
+        not_modelled('signatures', f'{what} hat Elemente verschiedener Art')
     return list_of(found.pop() if found else None)(values)
 
 
@@ -80,7 +90,9 @@ POOLS = {}
 
 
 def pool_of(kind):
-    """The class of the pools whose values are of this kind."""
+    """The class of the pools whose values are of this kind. A pool of Unit the model does not hold."""
+    if kind is Unit:
+        not_modelled('signatures', 'ein Pool mit Werten vom Typ Unit')
     if kind not in POOLS:
         POOLS[kind] = type('Pool', (Pool,), {'kind': kind})
     return POOLS[kind]
