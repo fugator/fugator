@@ -417,12 +417,12 @@ Ebenso ein `output` im Körper eines `fn`:
 Ebenso im Körper eines Operators, der `:pure` zusagt ([[PURE-19]] verlangt `E-REIN-06` am `send` in Zeile 1), und eines Operators, der sich selbst aufruft ([[PURE-27]] verlangt `E-REKURSION-01` am `send` in Zeile 1):
 
 ```fuga clean open=effect-purity
-(defop p [(x Int)] -> Int :pure (do (send x -> pult) x))
+(defop p [(x Int)] -> Int :pure (do (send x -> show) x))
 (p 1)
 ```
 
 ```fuga clean open=effect-purity
-(defop r [(n Int)] -> Int (if (< n 1) 0 (do (send n -> pult) (r (- n 1)))))
+(defop r [(n Int)] -> Int (if (< n 1) 0 (do (send n -> show) (r (- n 1)))))
 (r 2)
 ```
 

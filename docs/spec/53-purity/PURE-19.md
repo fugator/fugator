@@ -13,7 +13,7 @@ decisions:
 
 Der zweite Punkt der Liste zu P1 ([[ADR-0042]]): ein Code für die Stelle, gleich ob dort Zustand entsteht (F56), eine Wirkung steht (F69) oder ein Operator aufgerufen wird, der eine hat (F74). F69 und F74 senden an `pult`, ohne es zu deklarieren; ihr Fall steht hier mit `warne` aus [[FN-14]].
 
-F56 aus der Probe ohne seine Kopfzeilen: Der Satz verlangt E-REIN-06 in Zeile 3. Das Modell meldet ihn und hält an `output` an (Kasten `library` in [[20-expressions]]); ein Beispiel mit Befund und Halt zugleich steht als Python-Sitzung:
+F56 aus der Probe ohne seine Kopfzeilen: Der Satz verlangt E-REIN-06 in Zeile 3. Das Modell meldet ihn und hält an `fill` an (Kasten `library` in [[20-expressions]]), an `output` ebenso (Kasten `outputs` in [[62-effects]]); ein Beispiel mit Befund und Halt zugleich steht als Python-Sitzung:
 
 ```pycon
 >>> facts = gather(read('''(defop traege [(x Float)] -> Float
