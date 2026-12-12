@@ -9,6 +9,7 @@ needs:
   - "[[35-if]]"
   - "[[44-every-when]]"
   - "[[46-entered]]"
+  - "[[48-for-each]]"
   - "[[50-fn]]"
   - "[[52-defop]]"
   - "[[60-islands]]"
@@ -18,7 +19,7 @@ needs:
 
 Was eine Wirkung ist, wann sie geschieht und in welcher Folge. Ein Körper ist eine Folge von Ausdrücken; sein Wert ist der des letzten, und alle davor sind Wirkungen ([[LET-05]], [[LET-12]]). Was das für `main` heißt, sagen [[TICK-05]] und [[TICK-06]]; wie ein Tick die Nachrichten anderer Islands liest, sagt [[ISLAND-08]]. Die Sätze stehen in [[ADR-0041]].
 
-Das Modell kennt den Typ `Unit` ([[20-expressions]]), `(nothing)`, `when`, `do`, `send`, `emit` und `output`. Ein Tick legt seine Wirkungen in der Folge ab, in der er sie rechnet, und gibt sie neben seinem Wert zurück ([[TICK-01]]). Wohin eine Wirkung geht, weiß es noch nicht: An jedem Ziel eines `send` hält es an, an `output` ebenso (die Kästen unten). Ein Programm mit einer Wirkung ist deshalb noch nicht bestimmt; was ein Tick davon rechnet, zeigen Sitzungen mit `run_ticks`. Dass eine Wirkung verboten ist, wo Reinheit verlangt ist ([[PURE-06]]), meldet der Prüfer noch nicht. Im Körper eines `fn`, im Startwert eines `prev`, im `:init` eines Lesers, hinter `:key` und in einem Delegate hält das Modell an jeder Wirkung an (Kasten `effect-purity`), über den Aufruf eines Operators an ihrem Ziel; ein solches Programm bekommt so kein Urteil. Den Körper eines `for-each` rechnet es in der Folge seiner Elemente ([[48-for-each]]) und legt seine Wirkungen in dieser Folge ab ([[EFFECT-16]]); was [[LET-12]] von einem `for-each` wissen muss, kennt es nicht ([[EFFECT-05]]).
+Das Modell kennt den Typ `Unit` ([[20-expressions]]), `(nothing)`, `when`, `do`, `send`, `emit` und `output`. Ein Tick legt seine Wirkungen in der Folge ab, in der er sie rechnet, und gibt sie neben seinem Wert zurück ([[TICK-01]]). Wohin eine Wirkung geht, weiß es noch nicht: An jedem Ziel eines `send` hält es an, an `output` ebenso (die Kästen unten). Ein Programm mit einer Wirkung ist deshalb noch nicht bestimmt; was ein Tick davon rechnet, zeigen Sitzungen mit `run_ticks`. Dass eine Wirkung verboten ist, wo Reinheit verlangt ist ([[PURE-06]]), meldet der Prüfer noch nicht. Im Körper eines `fn`, im Startwert eines `prev`, im `:init` eines Lesers, hinter `:key` und in einem Delegate hält das Modell an jeder Wirkung an (Kasten `effect-purity`), über den Aufruf eines Operators an ihrem Ziel; ein solches Programm bekommt so kein Urteil. Den Körper eines `for-each` rechnet es Element für Element und legt seine Wirkungen in dieser Folge ab ([[EFFECT-16]]); hat der Körper den Typ `Unit`, hat ihn auch der `for-each` ([[EFFECT-05]]).
 
 ## Wie das Modell eine Wirkung ablegt
 

@@ -616,7 +616,7 @@ Der Kopf eines Aufrufs ist ein Name wie jeder andere: Bindet ein `let` oder ein 
 
 Ein Name, den nichts bindet, gehört der Bibliothek, außer die Sprache gibt ihm selbst einen Wert; die Namen, deren Wert das Modell kennt, stehen in `NAMES` (`tick-rate`, [[ISLAND-30]]).
 
-Ein Körper rechnet seine Ausdrücke in ihrer Folge, und sein Wert ist der des letzten ([[LET-05]]); so rechnen ihn `let`, `fn`, `defop`, `reset-when`, `every-when`, `do` und die Ausdrücke von `main` ([[TICK-06]]). Dass alle vor dem letzten den Typ `Unit` haben, prüft der Prüfer, bevor gerechnet wird ([[LET-12]]).
+Ein Körper rechnet seine Ausdrücke in ihrer Folge, und sein Wert ist der des letzten ([[LET-05]]); so rechnen ihn `let`, `fn`, `defop`, `reset-when`, `every-when`, `do`, `for-each` für jedes Element ([[EACH-02]]) und die Ausdrücke von `main` ([[TICK-06]]). Dass alle vor dem letzten den Typ `Unit` haben, prüft der Prüfer, bevor gerechnet wird ([[LET-12]]).
 
 ## Kleine Programme
 

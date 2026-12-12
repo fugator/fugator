@@ -35,10 +35,17 @@ Ein Körper nimmt mehrere Ausdrücke; vor dem letzten steht nur, was den Typ `Un
 (for-each [x [1 2]] 1 (* x 2))
 ```
 
-Ebenso ist hier das erste `x` ein `Int`. Den Typ eines Elements sieht der Prüfer nicht; das Modell hält an (Kasten `signatures` in [[20-expressions]]):
+Ebenso ist hier das erste `x` ein `Int`; das sieht der Prüfer an den Elementen von `[1 2]` ([[64-collections]]):
+
+```fuga finding=E-TYP-08@1
+(for-each [x [1 2]] x (* x 2))
+```
+
+Steht dort ein Name, sieht er den Typ eines Elements nicht, und das Modell hält an (Kasten `signatures` in [[20-expressions]]):
 
 ```fuga clean open=signatures
-(for-each [x [1 2]] x (* x 2))
+(let [xs [1 2]]
+  (for-each [x xs] x (* x 2)))
 ```
 
 `(nothing)` hat den Typ `Unit`, und der Wert pro Element ist der des letzten Ausdrucks:
@@ -67,5 +74,5 @@ def eval_for_each(node, env, run):
         entering(place, run)
         results.append(evaluate_body([placed(e, place + (AT,) + e.path) for e in body], inner, run))
     ended(node, places, run)
-    return result_of(node, collections[0], rows, results)
+    return result_of(node, collections[0], rows, results, unit_body(node, body[-1], collections, results, env))
 ```

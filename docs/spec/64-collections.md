@@ -16,7 +16,7 @@ Das Kapitel bringt die Regeln des Pakets Sammlungen ([[ADR-0052]]) zu den eingeb
 
 Die eingebauten Operatoren über Sammlungen gehören zur Bibliothek ([[COLL-01]]); das Modell kennt sie, wie es die eingebauten Operatoren aus [[20-expressions]] kennt. Ein Aufruf hat seine Argumente, dann seine Angaben paarweise, jede ein Keyword mit ihrem Wert. Die Tabelle nennt für jeden Operator die Zahl seiner Argumente, seine Angaben und an welchen Stellen ein Delegate steht. Ein Delegate ist ein Argument, das der Operator aufruft: ein `fn` oder der Name eines `defop`. Der Prüfer meldet die Delegates, damit für sie gilt, was [[FN-05]] für Delegates sagt; für `:init` an einem Pool ebenso, und `:init` schreibt er dazu eigens auf ([[PURE-12]]).
 
-`(list Int)` ist eine leere Liste aus `Int`, so wie [[PREV-08]] einen leeren Startwert mit seinem Typ schreibt; am Kopf eines Pools steht ebenso ein Typ. Das Modell kennt die Typen `Int`, `Float` und `Bool`. Bindet ein `let` einen dieser Namen, meint er dort den Wert der Bindung, nicht den Typ ([[LET-08]]); was dann am Kopf eines Pools steht, sagen die Signaturen, und das Modell hält an:
+`(list Int)` ist eine leere Liste aus `Int`, so wie [[PREV-08]] einen leeren Startwert mit seinem Typ schreibt; am Kopf eines Pools steht ebenso ein Typ. Das Modell kennt die Typen `Int`, `Float`, `Bool` und `Unit` ([[DEFOP-02]]); eine Liste und einen Pool vom Typ `Unit` hält es nicht ([[48-for-each]]). Bindet ein `let` einen dieser Namen, meint er dort den Wert der Bindung, nicht den Typ ([[LET-08]]); was dann am Kopf eines Pools steht, sagen die Signaturen, und das Modell hält an:
 
 ```fuga clean open=signatures
 (let [Int 3]
@@ -64,7 +64,7 @@ def bound_here(atom, facts):
 
 
 def type_named(node, facts):
-    """Int, Float or Bool where nothing binds the name: the types the model knows."""
+    """A type the model knows (DEFOP-02) where nothing binds the name."""
     return is_name(node) and node.text in KINDS and not bound_here(node, facts)
 
 
@@ -144,16 +144,9 @@ def elements(collection, node):
 
 ## Was der Text über eine Sammlung zeigt
 
-Für einige Regeln muss der Prüfer wissen, was für eine Sammlung an einer Stelle steht und wie lang sie ist, bevor das Programm läuft. Er sieht es nur, wo der Text es zeigt: an einer Liste in eckigen Klammern oder aus `list` oder `iterate-all`, an `range` und `bounded`, die eine `Seq` liefern ([[COLL-06]]), an einem Pool, an einem Namen, den ein `let` an so etwas bindet, und an `for-each`, `filter`, `append`, `prev`, `if` und `let`, die die Art weitergeben ([[EACH-03]], [[COLL-08]], [[COLL-09]]). Ein `if` kann zwei Arten haben, eine je Zweig; eine Art hat die Sammlung dort nur, wenn beide Zweige dieselbe zeigen. Wo erst die Typen zeigen, was für eine Sammlung es ist, etwa an einem Parameter, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Am Ziel eines `append` hält es dort nur an, wenn das Programm irgendwo mit `range` oder `bounded` eine `Seq` bildet, und nennt [[NR-71]]; sonst rechnet es mit dem Wert, der ankommt ([[COLL-22]]). Eine Länge kennt der Prüfer nur, wo der Text sie hinschreibt: an einer Liste und an `range` mit einer Zahl.
+Für einige Regeln muss der Prüfer wissen, was für eine Sammlung an einer Stelle steht und wie lang sie ist, bevor das Programm läuft. Er sieht es nur, wo der Text es zeigt: an einer Liste in eckigen Klammern oder aus `list` oder `iterate-all`, an `range` und `bounded`, die eine `Seq` liefern ([[COLL-06]]), an einem Pool, an einem Namen, den ein `let` an so etwas bindet, und an `for-each`, `filter`, `append`, `prev`, `if` und `let`, die die Art weitergeben ([[EACH-03]], [[COLL-08]], [[COLL-09]]). Ein `for-each` gibt die Art seiner ersten Sammlung nur weiter, wo der Prüfer sieht, dass sein Körper nicht den Typ `Unit` hat ([[LET-12]]); sonst ist er keine Sammlung, oder der Prüfer weiß es nicht ([[EFFECT-05]]). Den Typ eines Namens, den ein `for-each` an die Elemente seiner Sammlung bindet, sieht er an einer `range`, deren Elemente ganze Zahlen sind ([[COLL-10]]), und an einer Liste in eckigen Klammern, wenn alle ihre Elemente denselben zeigen. Ein `if` kann zwei Arten haben, eine je Zweig; eine Art hat die Sammlung dort nur, wenn beide Zweige dieselbe zeigen. Wo erst die Typen zeigen, was für eine Sammlung es ist, etwa an einem Parameter, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Am Ziel eines `append` hält es dort nur an, wenn das Programm irgendwo mit `range` oder `bounded` eine `Seq` bildet, und nennt [[NR-71]]; sonst rechnet es mit dem Wert, der ankommt ([[COLL-22]]). Eine Länge kennt der Prüfer nur, wo der Text sie hinschreibt: an einer Liste und an `range` mit einer Zahl.
 
 ```python
-def node_at(facts, path):
-    node = facts.top[path[0]]
-    for k in path[1:]:
-        node = node.items[k]
-    return node
-
-
 def bound_expression(node, facts):
     """The expression a let binds to the name at this node; None where a let does not bind it."""
     for use in facts.uses:
@@ -193,6 +186,8 @@ def kinds_of(node, facts, seen=()):
         parts = call_parts(node)
         return {'pool' if parts and ':domain' in parts[1] and text_of(parts[1][':domain']) == ':cpu' else 'gpu-pool'}
     if head == 'for-each' and each_parts(node) is not None:
+        if unit_kind(each_parts(node)[2][-1], facts) != 'other':
+            return {None}                                # a collection only where its body surely is not Unit (EACH-03, EFFECT-05)
         return kinds_of(each_parts(node)[0][0][1], facts, seen)
     if head in ('filter', 'append') and args:
         return {None if head == 'append' and k == 'seq' else k for k in kinds_of(args[0], facts, seen)}
@@ -210,6 +205,22 @@ def collection_kind(node, facts):
     """The one kind a collection here has, where the text shows it; None where it does not."""
     kinds = kinds_of(node, facts)
     return kinds.pop() if len(kinds) == 1 else None
+
+
+def unit_kind_of_element(node, facts, seen):
+    """A name a for-each binds to the elements of a range is an Int (COLL-10); to the elements of a list in brackets, it has the type they have."""
+    binding = binding_at(node, facts) if is_name(node) else None
+    form = None if binding is None else node_at(facts, binding.place)
+    if form is None or form.items[0].text != 'for-each' or binding.index >= len(each_parts(form)[0]):
+        return None
+    collection = each_parts(form)[0][binding.index][1]
+    if built_in(collection, facts) == 'range':
+        return 'other'
+    kinds = {unit_kind(e, facts, seen) for e in collection.items} if isinstance(collection, Seq) and collection.open == '[' else set()
+    return kinds.pop() if len(kinds) == 1 else None
+
+
+UNIT_KINDS.append(unit_kind_of_element)
 
 
 def fixed_length(node, facts, seen=()):
@@ -285,6 +296,19 @@ An einem Parameter zeigen erst die Typen, was für eine Sammlung es ist, ebenso 
 ```fuga clean open=signatures
 (let [range (fn [n] [1 2 3])]
   (for-each [i (range 2)] (prev i 0)))
+```
+
+Ein `for-each`, dessen Körper den Typ `Unit` hat, hat ihn selbst ([[EFFECT-05]]) und ist keine Sammlung. Ein `for-each` über ihn läuft über keine Sammlung, und was dann gilt, sagen die Typen ([[EACH-05]]); hier sähe der Prüfer sonst einen `:key` über einer `Seq`:
+
+```fuga clean open=signatures
+(for-each [y (for-each [x (range 3)] (nothing)) :key y]
+  (prev y 0))
+```
+
+Am Element einer `range` sieht er, dass es nicht den Typ `Unit` hat, und meldet es vor dem letzten Ausdruck eines Körpers ([[LET-12]]):
+
+```fuga finding=E-TYP-08@1
+(for-each [i (range 2)] i (nothing))
 ```
 
 ![[COLL-13]]
