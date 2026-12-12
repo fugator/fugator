@@ -75,10 +75,12 @@ Die Art des Index zeigt keine Sammlung, und ein Name, den das Programm bindet, i
 
 ```python
 def result_of(node, first, rows, results, unit):
-    """The result has the kind of the first collection; over a pool the same places are filled. Has the body the type Unit, the for-each has it too (EFFECT-05)."""
+    """The result has the kind of the first collection: over events events, over a pool the same places are filled. Has the body the type Unit, the for-each has it too (EFFECT-05)."""
     if unit:
         return UNIT
     values = items(results, f'das Ergebnis des for-each in Zeile {node.line}')
+    if isinstance(first, Events):
+        return events_of(values.kind)(values)
     if not isinstance(first, Pool):
         return values
     if values.kind not in (int, float, bool, None):

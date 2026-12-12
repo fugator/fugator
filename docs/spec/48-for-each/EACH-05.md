@@ -43,10 +43,11 @@ Steht dort keine Sammlung, sagen die Typen, was gilt, und das Modell hält an (K
 
 ```python
 def members(collection, node):
-    """(position, value) of each element of a collection in its order: of a list by index, of a pool its filled places by place."""
+    """(position, value) of each element of a collection in its order: of a list by index, of a pool its filled places by place,
+    of events by their position in the tick."""
     if isinstance(collection, Pool):
         return [(i, v) for i, v in enumerate(collection.places) if v is not EMPTY]
-    if isinstance(collection, Items):
+    if isinstance(collection, (Items, Events)):
         return list(enumerate(collection))
     not_modelled('signatures', f'{show_value(collection)} in Zeile {node.line} ist keine Sammlung')
 ```

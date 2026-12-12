@@ -227,6 +227,54 @@ def inside(node):
 
 ![[PORT-05]]
 
+Events sind eine Sammlung, aber keine Liste ([[48-for-each]]). `count`, `fold` und die anderen Aggregate nehmen sie wie jede Sammlung (kern 5.3, [[COLL-34]]), und `append` hängt ihre Elemente an eine Liste an ([[COLL-22]]):
+
+```fuga clean value=[5],[5|1|1],[5|1|1]
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(append [5] (port takt e))
+```
+
+Was sonst mit Events geschieht, entscheiden die Typen, die das Modell nicht kennt, und es hält an (Kasten `signatures` in [[20-expressions]]): als Ziel von `append`, das [[COLL-23]] nur für Liste, `Seq` und Pool nennt, auch wo ein `for-each` über Events wieder Events gibt ([[EACH-03]]), in `filter` und `bounded`, als Element einer Liste und in einem `prev`, das sie in einen späteren Tick trüge ([[PORT-05]]):
+
+```fuga clean open=signatures
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(append (port takt e) [7])
+```
+
+```fuga clean open=signatures
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(append (for-each [x (port takt e)] (+ x 1)) [7])
+```
+
+```fuga clean open=signatures
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(filter (port takt e) (fn [x] (< 0 x)))
+```
+
+```fuga clean open=signatures
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(bounded (port takt e) 1)
+```
+
+```fuga clean open=signatures
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(count (list (port takt e) (port takt e)))
+```
+
+```fuga clean open=signatures ticks=2
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(let [es (port takt e)]
+  (count (prev es (list Int))))
+```
+
+Ein `prev` über die Zahl der Events ist bestimmt:
+
+```fuga clean value=0,0,2
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(let [n (count (port takt e))]
+  (prev n 0))
+```
+
 ![[PORT-06]]
 
 ![[PORT-09]]
@@ -244,6 +292,8 @@ def inside(node):
 ![[PORT-20]]
 
 ![[PORT-16]]
+
+![[NR-76]]
 
 ![[PORT-23]]
 

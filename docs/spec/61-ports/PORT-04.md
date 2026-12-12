@@ -55,6 +55,7 @@ def held_start(turn, reader, value):
 def read_port(turn, sender, port, every, offset, start, reader):
     """What a tick reads from a port: every message delivered to it as events, or the last one delivered to it or an
     earlier tick; before the first, the start value of the reader."""
+    own_output(turn, sender, port, reader)
     letters = [l for l in turn.islands.letters if l.message.sender == sender and l.port == port]
     if every is not None:
         return every([l.value for l in in_order_letters(letters) if turn.islands.arrival(l, turn, offset) == turn.k])

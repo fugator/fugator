@@ -11,7 +11,7 @@ implementation: "`tick_inputs` in [[ISLAND-34]]"
 
 > Der Prüfer nennt je Island ihre Eingänge des Ticks, wie NE 8.1 Punkt 3 sie aufzählt: „was von anderen Islands gelesen wurde; Werte und Status von Geräten und Quellen; Events; angekommene `readback`; `now`, `tick-dt`, Show-Zeit“, auch was die Operatoren lesen, die sie aufruft.
 
-Aus Z18 von [[ADR-0056]], mit kern 7 Nr. 12 ([[ISLAND-34]]) und NE 8.1 Punkt 3 (`brainstorming/ne-abschluss.md`, Zeile 1522). Im Modell nennt `tick_inputs` sie je Island, nach dem Alphabet und jeden einmal: einen Eingang im Kopf als `in` mit seinem Namen, ein Lesen mit `port` mit Island und Ausgang, ein Control mit seinem Namen ([[PORT-26]]), dazu `tick-rate` und `tick-dt`. Geräte und Quellen hält es am Kasten `sources`, `readback` am Kasten `library`, `now` und die Show-Zeit als Wert am Kasten `time-values`; was ein Operator der Bibliothek liest, kennt es nicht und hält dort am Kasten `library`.
+Aus Z18 von [[ADR-0056]], mit kern 7 Nr. 12 ([[ISLAND-34]]) und NE 8.1 Punkt 3 (`brainstorming/ne-abschluss.md`, Zeile 1522). Im Modell nennt `tick_inputs` sie je Island, nach dem Alphabet und jeden einmal: einen Eingang im Kopf als `in` mit seinem Namen, ein Lesen mit `port` mit Island und Ausgang, ein Control mit seinem Namen ([[PORT-26]]), dazu `tick-rate`. Geräte und Quellen hält es am Kasten `sources`, `readback` am Kasten `library`, `tick-dt`, `now` und die Show-Zeit als Wert am Kasten `time-values`; was ein Operator der Bibliothek liest, kennt es nicht und hält dort am Kasten `library`.
 
 `a` liest ein Control und `tick-rate`, `main` den Ausgang von `a`, `b` liest nichts:
 

@@ -38,19 +38,8 @@ Mit 30 Hz kommt nicht in jedem Tick von `main` ein Event an; dann liest er keine
 
 ## Modell
 
-Events sind im Modell wie eine Liste ([[48-for-each]]): die Werte in der Folge, in der der Tick sie liest.
+Events sind im Modell eine Sammlung, aber keine Liste ([[48-for-each]]): die Werte in der Folge, in der der Tick sie liest. Ein `prev`, das Events eines früheren Ticks läse, hält an (`CARRIED` in [[TICK-01]]); was es dann gibt, sagen die Typen, die das Modell nicht kennt (Kasten `signatures` in [[20-expressions]]), denn Events „leben einen Tick“ (E2), und was ein `prev` über sie gibt, sagt kein Satz. Was das Modell sonst mit Events tut, steht in [[61-ports]] unter „Lesen“.
 
 ```python
-class Events(Items):
-    """The events a tick reads from one port, in the order of ISLAND-08."""
-
-
-EVENTS = {}
-
-
-def events_of(kind):
-    """The class of the events whose values are of this kind."""
-    if kind not in EVENTS:
-        EVENTS[kind] = type('Events', (Events,), {'kind': kind})
-    return EVENTS[kind]
+CARRIED.append(lambda value: isinstance(value, Events))
 ```
