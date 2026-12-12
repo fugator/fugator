@@ -32,7 +32,7 @@ Im Startwert steht E-REIN-05 in Zeile 4, nicht am `prev` in Zeile 2:
   a)
 ```
 
-Eine Wirkung im Startwert: Der Satz verlangt E-REIN-05 am `emit` in Zeile 2. Das Modell kennt `do` und `emit` nicht:
+Eine Wirkung im Startwert: Der Satz verlangt E-REIN-05 am `emit` in Zeile 2. Eine Wirkung meldet das Modell noch nicht als unrein; es hält an `Warn` an, das es nicht kennt (Kasten `library` in [[20-expressions]]), und am `emit` dort (Kasten `effect-purity` in [[62-effects]]):
 
 ```fuga open=library
 (let [a (prev a

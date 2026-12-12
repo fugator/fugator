@@ -91,7 +91,7 @@ Was ein `prev` gelesen hat, merkt sich das Modell nur für den Tick, in dem es g
 
 ## Modell
 
-Das ersetzt die Prüfung der Typen nur zum Teil und fällt weg, sobald das Modell Typen kennt. `one_kind` dient auch [[NUM-06]]: Ohne Typen sieht das Modell nicht, welcher der beiden Werte erwartet war. Es unterscheidet die drei Arten von Werten, die [[20-expressions]] kennt; dass es so auch bei einem `Bool` und einer Zahl anhält, zeigt der Kasten `signatures` dort. Eine Funktion steht im Modell nur als Ausdruck eines Namens im `let` und dieser Name nur am Kopf eines Aufrufs (Kasten `function-values` in [[50-fn]]); so hält keine Zelle einmal eine Funktion und einmal etwas anderes.
+Das ersetzt die Prüfung der Typen nur zum Teil und fällt weg, sobald das Modell Typen kennt. `one_kind` dient auch [[NUM-06]]: Ohne Typen sieht das Modell nicht, welcher der beiden Werte erwartet war. Es unterscheidet die Arten von Werten, die [[20-expressions]] kennt: `Bool`, `Int` und `Float` nach `KIND_NAMES`, `Unit` gegen jeden anderen Wert. Dass es so auch bei einem `Bool` und einer Zahl anhält, zeigt der Kasten `signatures` dort, bei `Unit` und einem anderen Wert zeigen es die Beispiele von [[EFFECT-03]]. Eine Funktion steht im Modell nur als Ausdruck eines Namens im `let` und dieser Name nur am Kopf eines Aufrufs (Kasten `function-values` in [[50-fn]]); so hält keine Zelle einmal eine Funktion und einmal etwas anderes.
 
 ```python
 KIND_NAMES = {bool: 'Bool', int: 'Int', float: 'Float'}
@@ -102,4 +102,6 @@ def one_kind(values, what):
     kinds = sorted({KIND_NAMES[type(v)] for v in values if type(v) in KIND_NAMES})
     if len(kinds) > 1:
         not_modelled('signatures', f'{what} ist einmal ein ' + ', einmal ein '.join(kinds))
+    if len({isinstance(v, Unit) for v in values}) > 1:
+        not_modelled('signatures', f'{what} ist einmal Unit, einmal ein anderer Wert')
 ```
