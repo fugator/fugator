@@ -311,6 +311,13 @@ Am Element einer `range` sieht er, dass es nicht den Typ `Unit` hat, und meldet 
 (for-each [i (range 2)] i (nothing))
 ```
 
+Wo er den Typ des letzten Ausdrucks nicht kennt, etwa an einem `prev` ([[NR-45]]), sieht er dort auch keine Sammlung, und das Modell hält an, auch wo der Typ unter jeder Antwort derselbe ist. Hier ist der innere `for-each` eine `Seq`, und der `:key` darüber wäre `E-SAMMLUNG-06` ([[COLL-13]]):
+
+```fuga clean open=signatures
+(for-each [y (for-each [x (range 2)] (prev x 0)) :key y]
+  (prev y 0))
+```
+
 ![[COLL-13]]
 
 ## Pools
