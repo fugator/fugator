@@ -35,9 +35,9 @@ In der Bedingung eines `if` steht `(entered?)` in keinem eigenen Zweig (kern 4.4
   (f))
 ```
 
-Ebenso ein `for-each` mit Zustand im Körper und nativer Zustand: [[FN-13]] verlangt E-REIN-01 am Aufruf in Zeile 2 und in Zeile 4. `defnative` steht hier in der Schreibweise aus `23-auswege`, die noch nicht entschieden ist (NJ). Das Modell kennt `for-each` und `defnative` nicht (Kasten `library` in [[20-expressions]]):
+Ebenso ein `for-each` mit Zustand im Körper und nativer Zustand: [[FN-13]] verlangt E-REIN-01 am Aufruf in Zeile 2 und in Zeile 4. `defnative` steht hier in der Schreibweise aus `23-auswege`, die noch nicht entschieden ist (NJ). Das Modell leitet nicht ab, ob `verzoegere` Zustand hat, und hält an (Kasten `derived` in [[52-defop]]); `defnative` kennt es nicht (Kasten `library` in [[20-expressions]]):
 
-```fuga open=library
+```fuga open=derived
 (defop verzoegere [(xs (List Int))] -> (List Int) (for-each [x xs] (prev x 0)))
 (let [f (fn [] (verzoegere (list 1 2)))]
   (f))

@@ -1,0 +1,58 @@
+---
+type: rule
+id: COLL-54
+title: "Hinweis bei zwei bekannten, verschiedenen Längen"
+status: decided
+diagnostic: W-HINWEIS-05
+decisions:
+  - "[[ADR-0052]]"
+---
+# COLL-54 Hinweis bei zwei bekannten, verschiedenen Längen
+
+> `check` gibt einen Hinweis, wenn zwei Längen beim Übersetzen bekannt und verschieden sind (`W-HINWEIS-05`).
+
+Der erste Teil des dritten Satzes von Z7 ([[ADR-0052]]), aus W4 Regel 6. Z7 sagt beide Hinweise in einem Satz; die Regeln trennen ihn, weil jeder Hinweis für sich gegeben wird. Den zweiten Teil sagt [[EACH-11]]. Ohne `:wrap` läuft der `for-each` bis zur kürzesten Sammlung ([[EACH-06]]):
+
+```fuga finding=W-HINWEIS-05@1 value=[11|22]
+(for-each [x [1 2] y [10 20 30]] (+ x y))
+```
+
+```fuga clean value=[11|22]
+(for-each [x [1 2] y [10 20]] (+ x y))
+```
+
+Mit `:wrap true` bestimmt die erste Sammlung die Länge, und es gibt keinen Hinweis ([[EACH-07]]):
+
+```fuga clean value=[11|22|13]
+(for-each [x [1 2 3] y [10 20] :wrap true] (+ x y))
+```
+
+Auch `(range 3)` schreibt seine Länge hin, und eine leere Liste mit ihrem Typ ([[COLL-05]]) hat die Länge 0:
+
+```fuga finding=W-HINWEIS-05@1 value=[5|7]
+(for-each [x [5 6] i (range 3)] (+ x i))
+```
+
+```fuga finding=W-HINWEIS-05@1 value=[]
+(for-each [x (list Int) y (list 5)] (+ x y))
+```
+
+Wann eine Länge beim Übersetzen bekannt ist, sagt der Text nicht ([[NR-54]]). Das Modell kennt sie, wo der Text sie hinschreibt (`fixed_length` in [[64-collections]]), und hält sonst an.
+
+## Modell
+
+Neben einem Pool steht keine zweite Sammlung ([[COLL-20]], [[COLL-21]]); dort gibt es keinen Hinweis.
+
+```python
+@rule('COLL-54')
+def lengths_differ(facts):
+    for node in facts.notes.get('for-eachs', []):
+        pairs, options, body = each_parts(node)
+        if len(pairs) < 2 or ':wrap' in options or {'pool', 'gpu-pool'} & set(kinds_in(node, facts)):
+            continue
+        lengths = [fixed_length(c, facts) for name, c in pairs]
+        if None in lengths:
+            open_question('NR-54', f'die Länge einer Sammlung des for-each in Zeile {node.line}')
+        if len(set(lengths)) > 1:
+            yield Finding('W-HINWEIS-05', node.line, f'die Sammlungen haben die Längen {lengths}; ohne :wrap läuft der for-each bis zur kürzesten')
+```
