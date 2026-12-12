@@ -29,10 +29,16 @@ Wie eine Klammer geschlossen wird, sagt [[READ-04]], was ein String ist, [[READ-
 [True, False, False, False, False]
 ```
 
-Was in einem Vektor oder einer Map steht, liest der Prüfer noch nicht ([[ADR-0010]], Kasten `values` in [[20-expressions]]):
+Ein Vektor ist eine Liste ([[COLL-05]]):
+
+```fuga clean value=[1|2]
+[1 2]
+```
+
+Was in einer Map steht, liest der Prüfer noch nicht ([[ADR-0010]], Kasten `values` in [[20-expressions]]):
 
 ```fuga clean open=values
-(+ 1 2) [1 2] {:a 1}
+{:a 1}
 ```
 
 ## Modell

@@ -32,7 +32,5 @@ def eval_let(node, env, run):
         if not is_blank(n):
             inner.values[n.text] = value
             run.fresh[(node.path, n.text)] = value
-    if len(body) > 1:
-        not_modelled('effects', f'let in Zeile {node.line} mit {len(body)} Ausdrücken im Körper')
-    return evaluate(body[0], inner, run)
+    return evaluate_body(body, inner, run)
 ```

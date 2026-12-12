@@ -28,4 +28,4 @@ Ein Delegate, der nur rechnet, ist rein:
 (filter [1 2] (fn [x] (< 1 x)))
 ```
 
-Eine Wirkung im Delegate wäre `E-REIN-02`; Wirkungen kennt das Modell nicht (Kasten `effects` in [[30-names]]). Was ein Delegate an seinem Ort liest, sagen [[FN-17]] bis [[FN-26]] und [[PURE-11]].
+Eine Wirkung im Delegate wäre `E-REIN-02`; als unrein meldet das Modell keine Wirkung ([[PURE-06]]). Es hält an ihr an, wie an jeder Wirkung im Körper eines `fn` (Kasten `effect-purity` in [[62-effects]]). Was ein Delegate an seinem Ort liest, sagen [[FN-17]] bis [[FN-26]] und [[PURE-11]].

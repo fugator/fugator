@@ -42,9 +42,13 @@ Welche Werte ein Pool trägt, sagt [[COLL-15]]. Liefert der Körper über einem 
 
 Über einen Pool trägt das Ergebnis die Werte des Körpers an den Plätzen der Elemente und behält Generationen und die Ordnung des Belegens. Das Modell kennt Pools aus `Int`, `Float` und `Bool` ([[COLL-15]]); liefert der Körper anderes, hält es an.
 
+Hat der Körper den Typ `Unit`, ist der Wert des `for-each` `Unit` ([[EFFECT-05]]). Ob er ihn hat, zeigen die Werte des Körpers. Läuft der Körper nie, wie über einer leeren Sammlung, sieht das Modell nur an einer Zahl, einem Wahrheitswert oder einer Liste, die dasteht, am Aufruf eines Operators und an einem Element, dessen Art seine Sammlung zeigt, dass er den Typ nicht hat, und hält sonst an (Kasten `signatures` in [[20-expressions]]).
+
 ```python
-def result_of(node, first, rows, results):
-    """The result has the kind of the first collection; over a pool the same places are filled."""
+def result_of(node, first, rows, results, unit):
+    """The result has the kind of the first collection; over a pool the same places are filled. Has the body the type Unit, the for-each has it too (EFFECT-05)."""
+    if unit:
+        return UNIT
     values = items(results, f'das Ergebnis des for-each in Zeile {node.line}')
     if not isinstance(first, Pool):
         return values
@@ -54,4 +58,27 @@ def result_of(node, first, rows, results):
     for row, value in zip(rows, results):
         places[row[0][0]] = value
     return pool_of(values.kind)(tuple(places), first.fills, first.filled, first.ring)
+
+
+def unit_body(node, last, collections, results, env):
+    """Has the body the type Unit? Where it ran, its values show it; where it never ran, the model sees only where it surely has not, and stops elsewhere."""
+    if results:
+        return all(r is UNIT for r in results)
+    if not surely_not_unit(last, element_kinds(node, collections), env):
+        not_modelled('signatures', f'ob der Körper des for-each in Zeile {node.line} den Typ Unit hat; er läuft nie')
+    return False
+
+
+def element_kinds(node, collections):
+    """The kind of what each name of the for-each binds, as far as its collection shows it."""
+    return {name.text: getattr(c, 'kind', None) for (name, _), c in zip(each_parts(node)[0], collections) if is_name(name)}
+
+
+def surely_not_unit(e, kinds, env):
+    """Is the expression surely not of the type Unit, though it never runs? A number, a truth value or a list written out is not, nor a call of an operator, nor an element of a collection whose elements are of a known kind."""
+    if is_number(e) or is_bool(e) or isinstance(e, Seq) and e.open == '[':
+        return True
+    if is_name(e):
+        return kinds.get(e.text) not in (None, Unit)
+    return is_call(e) and e.items[0].text in OPERATORS and e.items[0].text not in env.places
 ```

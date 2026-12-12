@@ -24,7 +24,7 @@ Der erste Satz von Z7 ([[ADR-0052]]). Über eine Liste nach dem Index:
   (fold (list Int) qs (fn [a q] (append a [q]))))
 ```
 
-Events kennt das Modell nicht (Kasten `ports` in [[60-islands]]), Wirkungen auch nicht ([[EFFECT-16]]).
+Events kennt das Modell nicht (Kasten `ports` in [[60-islands]]). Die Wirkungen im Körper legt es in dieser Reihenfolge ab ([[EFFECT-16]]).
 
 Steht dort keine Sammlung, sagen die Typen, was gilt, und das Modell hält an (Kasten `signatures` in [[20-expressions]]):
 

@@ -29,24 +29,34 @@ Der zweite Satz von kern 5.2 Nr. 1, wörtlich ([[ADR-0052]], Z15). Der Körper l
 (for-each [x (list Int)] (* x 2))
 ```
 
-Ein Körper nimmt mehrere Ausdrücke; vor dem letzten steht nur, was den Typ `Unit` hat ([[LET-12]]). Hier ist das erste `x` ein `Int` und nach [[LET-12]] ein Fehler. Das Modell kennt keinen Typ `Unit` und hält an einem Körper mit mehr als einem Ausdruck an (Kasten `effects` in [[30-names]]):
+Ein Körper nimmt mehrere Ausdrücke; vor dem letzten steht nur, was den Typ `Unit` hat ([[LET-12]]). Hier ist die `1` ein `Int` und nach [[LET-12]] ein Fehler:
 
-```fuga clean open=effects
+```fuga finding=E-TYP-08@1
+(for-each [x [1 2]] 1 (* x 2))
+```
+
+Ebenso ist hier das erste `x` ein `Int`. Den Typ eines Elements sieht der Prüfer nicht; das Modell hält an (Kasten `signatures` in [[20-expressions]]):
+
+```fuga clean open=signatures
 (for-each [x [1 2]] x (* x 2))
+```
+
+`(nothing)` hat den Typ `Unit`, und der Wert pro Element ist der des letzten Ausdrucks:
+
+```fuga clean value=[2|4]
+(for-each [x [1 2]] (nothing) (* x 2))
 ```
 
 Welche Art das Ergebnis hat, sagt [[EACH-03]]; hat der Körper den Typ `Unit`, gilt [[EFFECT-05]].
 
 ## Modell
 
-Der `for-each` rechnet seine Sammlungen und daraus die Zeilen: je Element, was es aus jeder Sammlung nimmt ([[EACH-06]]). Dann bekommt jedes Element seinen Schlüssel ([[EACH-25]]) und seinen Ort ([[EACH-12]], [[EACH-28]]). Für jedes Element bindet er die Namen ([[EACH-13]]), schreibt das Bit des Elements ([[EACH-14]]) und rechnet den Körper unter dem Ort des Elements. Was in diesem Lauf fehlt, endet ([[EACH-16]]).
+Der `for-each` rechnet seine Sammlungen und daraus die Zeilen: je Element, was es aus jeder Sammlung nimmt ([[EACH-06]]). Dann bekommt jedes Element seinen Schlüssel ([[EACH-25]]) und seinen Ort ([[EACH-12]], [[EACH-28]]). Für jedes Element bindet er die Namen ([[EACH-13]]), schreibt das Bit des Elements ([[EACH-14]]) und rechnet den Körper unter dem Ort des Elements, Ausdruck für Ausdruck ([[LET-05]]). Was in diesem Lauf fehlt, endet ([[EACH-16]]).
 
 ```python
 @form('for-each')
 def eval_for_each(node, env, run):
     pairs, options, body = each_parts(node)
-    if len(body) > 1:
-        not_modelled('effects', f'for-each in Zeile {node.line} mit {len(body)} Ausdrücken im Körper')
     collections = [evaluate(c, env, run) for name, c in pairs]
     rows = rows_of(node, collections, options)
     keys = [key_of(node, row, collections[0], options, env, run) for row in rows]
@@ -55,7 +65,7 @@ def eval_for_each(node, env, run):
     for row, place in zip(rows, places):
         inner = bound(node, row, env, place, run)
         entering(place, run)
-        results.append(evaluate(placed(body[0], place + (AT,) + body[0].path), inner, run))
+        results.append(evaluate_body([placed(e, place + (AT,) + e.path) for e in body], inner, run))
     ended(node, places, run)
-    return result_of(node, collections[0], rows, results)
+    return result_of(node, collections[0], rows, results, unit_body(node, body[-1], collections, results, env))
 ```

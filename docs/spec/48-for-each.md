@@ -22,6 +22,12 @@ Eine Liste ist im Modell ein Tupel ihrer Elemente, ein Pool ein Tupel seiner Pl�
 
 Die Art der Elemente rechnet das Modell nur, wo es sie sieht: Eine Liste aus Zahlen einer Art ist eine Liste dieser Art, eine Liste aus `Int` und `Float` hat Elemente verschiedener Art, und was dann gilt, sagen die Typen, die das Modell nicht prüft (Kasten `signatures` in [[20-expressions]]).
 
+Elemente vom Typ `Unit` hat eine Liste im Modell nicht. Ob es sie geben kann, sagen die Typen; das Modell hält dort an, wie an Elementen verschiedener Art:
+
+```fuga clean open=signatures
+[(nothing)]
+```
+
 ```python
 class Items(tuple):
     """A list: its elements in their order."""
@@ -44,8 +50,8 @@ def list_of(kind):
 def items(values, what, *kinds):
     """A list of these values; where they differ in kind, the types decide, and the model does not know them."""
     found = {type(v) for v in values} | {k for k in kinds if k is not None}
-    if len(found) > 1:
-        not_modelled('signatures', f'{what} hat Elemente verschiedener Art')
+    if len(found) > 1 or Unit in found:
+        not_modelled('signatures', f'{what} hat Elemente verschiedener Art oder vom Typ Unit')
     return list_of(found.pop() if found else None)(values)
 
 
@@ -82,7 +88,7 @@ def pool_of(kind):
 
 ## Die Form
 
-Ein `for-each` hat genau diese Schreibweise ([[FORM-01]]): `(for-each [name sammlung … :index name :key ausdruck :wrap true] körper)`. Im Vektor stehen Paare: mindestens ein Name mit seiner Sammlung und die Angaben `:index`, `:key` und `:wrap`, jede höchstens einmal; hinter `:index` steht ein Name oder `_`. Was anders geschrieben ist, meldet der Prüfer mit `E-FORM-03`. Der Körper ist wie jeder Körper eine Folge von Ausdrücken (kern 2 Nr. 12). Mehr als einen Ausdruck gibt es dort nur mit Wirkungen, und die kennt das Modell nicht (Kasten `effects` in [[30-names]]); hinter `:wrap` kennt es nur `true` (Kasten `signatures` in [[20-expressions]]). In beiden Fällen hält es an.
+Ein `for-each` hat genau diese Schreibweise ([[FORM-01]]): `(for-each [name sammlung … :index name :key ausdruck :wrap true] körper)`. Im Vektor stehen Paare: mindestens ein Name mit seiner Sammlung und die Angaben `:index`, `:key` und `:wrap`, jede höchstens einmal; hinter `:index` steht ein Name oder `_`. Was anders geschrieben ist, meldet der Prüfer mit `E-FORM-03`. Der Körper ist wie jeder Körper eine Folge von Ausdrücken (kern 2 Nr. 12); vor dem letzten steht nur, was den Typ `Unit` hat ([[LET-12]]). Hinter `:wrap` kennt das Modell nur `true` und hält sonst an (Kasten `signatures` in [[20-expressions]]).
 
 Die Sammlungen liest der Prüfer, wo der `for-each` steht. Die Namen gelten im Körper und im Ausdruck hinter `:key`: je Sammlung ihr Element, hinter `:index` der Index. `_` an der Stelle eines Namens bindet nichts ([[LET-15]]). Ein Binder, der zerlegt, hält das Modell an (Kasten `destructuring` unten), ebenso zwei gleiche Namen ([[NR-56]]).
 
@@ -135,6 +141,7 @@ def scan_for_each(node, scope, owner, facts):
     frame = Frame([Binding(n.text, n.line, node.path, i) for i, n in enumerate(names) if not is_blank(n)], len(names))
     facts.bindings.extend(frame.bindings)
     facts.note('for-eachs', node)
+    facts.note('bodies', list(body))
     for e in ([options[':key']] if ':key' in options else []) + list(body):
         scan(e, scope + (frame,), owner, facts)
     if ':wrap' in options and text_of(options[':wrap']) != 'true':

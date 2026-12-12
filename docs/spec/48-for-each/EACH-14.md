@@ -73,7 +73,7 @@ def innermost_context(start, node):
 def element_bit_in_start(facts):
     for node in facts.notes.get('entered', []):
         for p in facts.notes.get('prevs', []):
-            if in_start_of(node.path, p) and not branch_between(p.start, node) and innermost_context(p.start, node) == 'element':
+            if in_start_of(node.path, p) and not branch_between(p.start, node, facts) and innermost_context(p.start, node) == 'element':
                 open_question('NR-57', f'(entered?) in Zeile {node.line} liest das Bit eines Elements im Startwert')
     return []
 ```
