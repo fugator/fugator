@@ -64,7 +64,15 @@ Ein Operator mit Zustand: Der Satz verlangt `E-FREI-01` in Zeile 2. Ob ein Opera
 (port a n)
 ```
 
-Liest derselbe Operator auch, ist das `:init` nicht umgebungsfrei, ob er Zustand hat oder nicht:
+`(entered?)` liest den Kontext des Aufrufs (kern 3 Nr. 8: „am Kontext des Aufrufs `tick-dt`, `tick-rate`, `(entered?)`“); ein Operator, der es liest, liest auch im `:init`, ob er Zustand hat oder nicht:
+
+```fuga finding=E-FREI-01@2
+(defop frisch [] -> Bool (entered?))
+(defisland a :tick 60 :out [(n Bool :init (frisch))] (send true -> n))
+(port a n)
+```
+
+Liest der Operator mit Zustand auch, ist das `:init` ebenso nicht umgebungsfrei:
 
 ```fuga finding=E-FREI-01@2
 (defop zaehler [] -> Float (let [n (+ (prev n 0.0) tick-rate)] n))
@@ -91,9 +99,10 @@ def effect_places(facts):
 
 
 def read_places(facts):
-    """Where the program reads (kern 3 Nr. 8)."""
+    """Where the program reads (kern 3 Nr. 8): ports, controls, the time and the context of the call."""
     reads = [n.path for t in facts.top for n in inside(t) if is_call(n) and n.items[0].text in ('port', 'control')]
-    return reads + [u.path for u in facts.uses if u.binding is None and u.name in ('tick-rate',) + TIME]
+    context = [n.path for n in facts.notes.get('entered', [])]
+    return reads + context + [u.path for u in facts.uses if u.binding is None and u.name in ('tick-rate',) + TIME]
 
 
 def environment_places(facts):
