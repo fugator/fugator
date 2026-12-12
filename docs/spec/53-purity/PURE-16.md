@@ -24,7 +24,7 @@ Der Körper beginnt nach `:pure`. Hat er mehr als einen Ausdruck, steht vor dem 
 (f 1)
 ```
 
-So steht es im Korpus, in F56 der Probe: `:pure` in einer eigenen Zeile vor dem Körper. Der Prüfer liest es als Angabe und den `let` danach als Körper. Weil der Körper Zustand hat, meldet er E-REIN-06 ([[PURE-19]]), und an `fill` hält er an (Kasten `library` in [[20-expressions]]), an `output` ebenso (Kasten `outputs` in [[62-effects]]); ein Beispiel mit Befund und Halt zugleich steht als Python-Sitzung:
+So steht es im Korpus, in F56 der Probe: `:pure` in einer eigenen Zeile vor dem Körper. Der Prüfer liest es als Angabe und den `let` danach als Körper. Weil der Körper Zustand hat, meldet er E-REIN-06 ([[PURE-19]]), und an `fill` hält er an (Kasten `library` in [[20-expressions]]), an `output` (Kasten `outputs` in [[62-effects]]) und daran, dass er keinen Aufruf von `traege` findet, denn den in `fill` liest er nicht (Kasten `signatures`, [[DEFOP-02]]); ein Beispiel mit Befund und Halt zugleich steht als Python-Sitzung:
 
 ```pycon
 >>> traege = read('''(defop traege [(x Float)] -> Float

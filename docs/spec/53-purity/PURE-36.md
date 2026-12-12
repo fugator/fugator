@@ -28,7 +28,7 @@ Der dritte Satz von `kern.md` 3 Nr. 1; „er“ ist ein Operator. [[PURE-05]] sa
 (p)
 ```
 
-`melde` sendet und ist nicht rein; der Satz verlangt auch hier E-REIN-06 in Zeile 2. Eine Wirkung meldet das Modell noch nicht als unrein. Über den Aufruf hält es an ihrem Ziel an, hier an `show`, das ein Operator ansprechen darf ([[EFFECT-07]]) und das das Modell nicht kennt (Kasten `builtin-targets` in [[62-effects]]):
+`melde` sendet und ist nicht rein; der Satz verlangt auch hier E-REIN-06 in Zeile 2. Eine Wirkung meldet das Modell noch nicht als unrein. Über den Aufruf hält es an ihrem Ziel an, hier an `show`, das ein Operator ansprechen darf ([[EFFECT-07]]) und von dem das Modell nicht kennt, was es annimmt (Kasten `builtin-targets` in [[62-effects]]):
 
 ```fuga open=builtin-targets
 (defop melde [(x Int)] -> Int (do (send x -> show) x))
