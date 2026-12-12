@@ -76,7 +76,7 @@ Ein Aufruf in einem eigenen Zweig des `defop` von einem Operator, der an seiner 
 ```python
 def bit_of_call(defop, call, callee, facts):
     """Is the call the bit of an own branch of the defop: a call there of an operator that reads (entered?) at its call?"""
-    return lies_in(call.path, defop.path) and branch_between(defop, call) and reads_at_call(callee, facts) is not None
+    return lies_in(call.path, defop.path) and branch_between(defop, call, facts) and reads_at_call(callee, facts) is not None
 
 
 def bits_of_calls(defop, facts):
@@ -90,6 +90,6 @@ def reading_call_in_branch_of_start(facts):
     prevs = facts.notes.get('prevs', [])
     for call, cell, read in derived(facts):
         if read is not None and cell is None:
-            yield from once(facts, [p for p in prevs if in_start_of(call.path, p) and branch_between(p.start, call)], call.line,
+            yield from once(facts, [p for p in prevs if in_start_of(call.path, p) and branch_between(p.start, call, facts)], call.line,
                             'E-REIN-05', f'der Startwert hat eigenen Zustand: das Bit eines eigenen Zweigs, über {read}')
 ```

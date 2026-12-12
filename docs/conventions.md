@@ -149,8 +149,9 @@ Ein Kasten `> [!missing] word` im Kapitel nennt einen Teil der Sprache, den das 
 | `clean` | der Prüfer meldet nichts |
 | `finding=E-NAME-02@2` | genau diese Befunde, mit `@` auch die Zeile; mehrere mit Komma |
 | `value=1,2,3` | der Wert in jedem der ersten Ticks |
+| `effects=1->p;2->q,-` | die Wirkungen in jedem der ersten Ticks, in ihrer Folge: Wert und Ziel, durch `;` getrennt, `-` für einen Tick ohne Wirkung ([[ADR-0057]]) |
 | `open=NR-15` | das Modell sagt "nicht bestimmt" und nennt diese Frage oder diesen fehlenden Teil |
-| `ticks=3` | wie lange gerechnet wird, wenn `value` es nicht sagt |
+| `ticks=3` | wie lange gerechnet wird, wenn weder `value` noch `effects` es sagt |
 
 Der Prüfer und das Modell sagen zu jedem Programm eines von dreien: Befund, kein Befund, nicht bestimmt. Raten ist verboten.
 

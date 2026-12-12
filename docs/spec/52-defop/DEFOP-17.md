@@ -52,10 +52,10 @@ def reads_at_call(defop, facts, seen=()):
         return None
     name = defop.items[1].text
     for e in facts.notes.get('entered', []):
-        if lies_in(e.path, defop.path) and not branch_between(defop, e):
+        if lies_in(e.path, defop.path) and not branch_between(defop, e, facts):
             return f'{name}: (entered?) in Zeile {e.line}'
     for call, callee in operator_calls(facts):
-        if lies_in(call.path, defop.path) and not branch_between(defop, call):
+        if lies_in(call.path, defop.path) and not branch_between(defop, call, facts):
             rest = reads_at_call(callee, facts, seen + (id(defop),))
             if rest is not None:
                 return f'{name}, {rest}'

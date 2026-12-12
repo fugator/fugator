@@ -64,7 +64,7 @@ Ohne Zustand gibt es keinen Befund, auch wenn `hoch` einen Operator ohne Zustand
 (hoch 3)
 ```
 
-Mit einer Wirkung über einen Aufruf, wie F73 mit `warne` aus [[FN-14]], am Aufruf in Zeile 3. Das Modell kennt `emit` noch nicht (Kasten `library` in [[20-expressions]]):
+Mit einer Wirkung über einen Aufruf, wie F73 mit `warne` aus [[FN-14]], am Aufruf in Zeile 3. Eine Wirkung meldet das Modell noch nicht als unrein; es hält an `Warn` an, das es nicht kennt (Kasten `library` in [[20-expressions]]), und am `emit` ([[62-effects]]):
 
 ```fuga open=library
 (defop warne [(text String)] -> Unit (emit (Warn text)))
@@ -75,7 +75,7 @@ Mit einer Wirkung über einen Aufruf, wie F73 mit `warne` aus [[FN-14]], am Aufr
 
 ## Modell
 
-Der Prüfer fragt jeden rekursiven `defop` ([[PURE-25]]) nach den Stellen in seinem Körper, an denen Zustand entsteht oder ein Aufruf dorthin führt ([[PURE-10]]); an jeder steht E-REKURSION-01, und der Satz der Meldung nennt den Aufruf, der zurückführt ([[PURE-24]]). Ein Weg, der über den Operator selbst zurückführt, ist keine Stelle: Den rekursiven Aufruf meldet der Prüfer nur, wo er selbst die Zelle ist, wie bei `g`. Wirkungen kennt das Modell noch nicht.
+Der Prüfer fragt jeden rekursiven `defop` ([[PURE-25]]) nach den Stellen in seinem Körper, an denen Zustand entsteht oder ein Aufruf dorthin führt ([[PURE-10]]); an jeder steht E-REKURSION-01, und der Satz der Meldung nennt den Aufruf, der zurückführt ([[PURE-24]]). Ein Weg, der über den Operator selbst zurückführt, ist keine Stelle: Den rekursiven Aufruf meldet der Prüfer nur, wo er selbst die Zelle ist, wie bei `g`. Wirkungen meldet das Modell noch nicht als unrein; steht eine selbst im Körper eines rekursiven Operators, hält es an ihr an (Kasten `effect-purity` in [[62-effects]]).
 
 ```python
 @rule('PURE-27')

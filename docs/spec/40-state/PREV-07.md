@@ -5,7 +5,7 @@ title: "Der Startwert allein"
 status: proposed
 decisions:
   - "[[ADR-0036]]"
-implementation: "noch keine: Das Modell prüft keine Typen und hält an, wo sich ein `Int` und ein `Float` begegnen (Kasten `signatures` in [[20-expressions]])"
+implementation: "noch keine: Das Modell prüft keine Typen und hält an, wo sich ein `Int` und ein `Float` begegnen oder eine Zelle zwischen `Bool`, `Int` und `Float` wechselt (Kasten `signatures` in [[20-expressions]])"
 ---
 # PREV-07 Der Startwert allein
 

@@ -64,7 +64,7 @@ Eine Regel kann ihren Befund geben und offen lassen, ob noch einer dazukommt. Da
 
 ## Laufen lassen
 
-Gerechnet wird nur, was der Prüfer ohne Fehler durchlässt und wozu er ein Urteil hat.
+Gerechnet wird nur, was der Prüfer ohne Fehler durchlässt und wozu er ein Urteil hat. Von jedem Tick sieht das Werkzeug den Wert von `main` und die Folge seiner Wirkungen (P1 in [[ADR-0041]]); ein Beispiel nennt sie mit `value=` und `effects=` ([[ADR-0057]]).
 
 ```python
 class Rejected(Exception):
@@ -79,12 +79,12 @@ def run_text(text, ticks):
     if undetermined:
         question, _, what = undetermined[0].partition(': ')
         raise Unspecified(question, what)
-    return run_program(read(text), ticks)
+    return run_ticks(read(text), ticks)
 ```
 
 ```pycon
 >>> run_text('(let [n (+ (prev n 0) 1)] n)', 4)
-[1, 2, 3, 4]
+[(1, []), (2, []), (3, []), (4, [])]
 >>> run_text('(let [a (+ a 1)] a)', 1)
 Traceback (most recent call last):
     ...

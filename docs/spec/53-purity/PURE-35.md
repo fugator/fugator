@@ -5,7 +5,7 @@ title: "Ein Code je Stelle"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "für den Startwert ([[PREV-06]], [[ENTER-09]], [[PREV-09]], [[DEFOP-18]]), den `fn` ([[FN-02]], [[FN-12]], [[FN-13]]), `:pure` ([[PURE-19]]) und Rekursion ([[PURE-27]]) je ein Code, gleich ob eine eigene Zelle, das Bit eines eigenen Zweigs oder ein Aufruf dorthin; Wirkungen kennt das Modell nicht (Kasten `library` in [[20-expressions]])"
+implementation: "für den Startwert ([[PREV-06]], [[ENTER-09]], [[PREV-09]], [[DEFOP-18]]), den `fn` ([[FN-02]], [[FN-12]], [[FN-13]]), `:pure` ([[PURE-19]]) und Rekursion ([[PURE-27]]) je ein Code, gleich ob eine eigene Zelle, das Bit eines eigenen Zweigs oder ein Aufruf dorthin; eine Wirkung an diesen Stellen meldet es noch nicht und hält an ihr an (Kasten `effect-purity` in [[62-effects]])"
 ---
 # PURE-35 Ein Code je Stelle
 
@@ -25,7 +25,7 @@ Im Startwert ist es E-REIN-05, ob eine eigene Zelle ihn verletzt, das Bit eines 
   a)
 ```
 
-Für die Wirkung verlangt der Satz denselben Code in Zeile 1. Das Modell kennt `do` und `emit` nicht:
+Für die Wirkung verlangt der Satz denselben Code in Zeile 1. Eine Wirkung meldet das Modell noch nicht als unrein; es hält an `Warn` an, das es nicht kennt (Kasten `library` in [[20-expressions]]), und am `emit` dort (Kasten `effect-purity` in [[62-effects]]):
 
 ```fuga open=library
 (let [a (prev a (do (emit (Warn "start")) 0))]

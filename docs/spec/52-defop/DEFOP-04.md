@@ -56,7 +56,7 @@ def several_branches(facts):
     calls = operator_calls(facts)
     for call, defop in calls:
         sites = [c for c, d in calls if d is defop]
-        if len(sites) > 1 and way_to_cell(defop, facts) is not None and any(branch_between(facts.top[c.path[0]], c) for c in sites):
+        if len(sites) > 1 and way_to_cell(defop, facts) is not None and any(branch_between(facts.top[c.path[0]], c, facts) for c in sites):
             not_modelled('instances', f'{defop.items[1].text} hat Zustand und wird an {len(sites)} Stellen aufgerufen, eine davon in einem Zweig')
     return []
 ```

@@ -82,7 +82,7 @@ def cells_in_body(defop, facts):
              and p not in foreign]
     cells += [(w.line, 'every-when') for w in facts.notes.get('every-whens', []) if lies_in(w.path, defop.path)]
     cells += [(e.line, '(entered?) in einem eigenen Zweig') for e in facts.notes.get('entered', [])
-              if lies_in(e.path, defop.path) and branch_between(defop, e)]
+              if lies_in(e.path, defop.path) and branch_between(defop, e, facts)]
     return cells
 
 

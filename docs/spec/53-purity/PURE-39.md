@@ -4,7 +4,7 @@ id: PURE-39
 title: "Rein und umgebungsfrei leitet der Compiler ab"
 status: proposed
 source: "kern 3 Nr. 1 (Nachtrag vom 03.12.2026, NF Schritt 2)"
-implementation: "[[DEFOP-19]] leitet ab, ob ein Operator Zustand hat, [[DEFOP-17]], was er an seiner Aufrufstelle liest; Wirkungen kennt das Modell nicht (Kasten `effects` in [[30-names]])"
+implementation: "[[DEFOP-19]] leitet ab, ob ein Operator Zustand hat, [[DEFOP-17]], was er an seiner Aufrufstelle liest; Wirkungen meldet das Modell noch nicht als unrein (Kasten `effect-purity` in [[62-effects]])"
 ---
 # PURE-39 Rein und umgebungsfrei leitet der Compiler ab
 

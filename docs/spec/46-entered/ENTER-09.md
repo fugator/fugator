@@ -84,14 +84,17 @@ Zweige eines `match` und Element-Körper kennt das Modell noch nicht (Kästen `m
 
 ## Modell
 
-Der Prüfer geht vom Startwert jedes `prev` zum `(entered?)` hinunter. Führt der Weg in einen Zweig eines `if`, steht `(entered?)` in einem eigenen Zweig des Startwerts.
+Der Prüfer geht vom Startwert jedes `prev` zum `(entered?)` hinunter. Führt der Weg in einen Zweig eines `if`, steht `(entered?)` in einem eigenen Zweig des Startwerts. Eine Form eines späteren Kapitels, deren Teile ab dem dritten Zweige sind, trägt ihr Kapitel in `BRANCHES` ein, so das `when` ([[EFFECT-18]]).
 
 ```python
-def branch_between(start, node):
-    """Does the way from this expression down to the node go into a branch of an if?"""
+BRANCHES = []    # functions(node, facts) -> True where a call of a later chapter's form has branches from its third item on (chapter 62)
+
+
+def branch_between(start, node, facts):
+    """Does the way from this expression down to the node go into a branch of an if, or of a form in BRANCHES?"""
     here = start
     for k in node.path[len(start.path):]:
-        if is_call(here) and here.items[0].text == 'if' and k >= 2:
+        if is_call(here) and k >= 2 and (here.items[0].text == 'if' or any(branches(here, facts) for branches in BRANCHES)):
             return True
         here = here.items[k]
     return False
@@ -101,6 +104,6 @@ def branch_between(start, node):
 def own_branch_in_start(facts):
     prevs = facts.notes.get('prevs', [])
     for node in facts.notes.get('entered', []):
-        yield from once(facts, [p for p in prevs if in_start_of(node.path, p) and branch_between(p.start, node)], node.line,
+        yield from once(facts, [p for p in prevs if in_start_of(node.path, p) and branch_between(p.start, node, facts)], node.line,
                         'E-REIN-05', 'der Startwert hat eigenen Zustand: das Bit eines eigenen Zweigs mit (entered?)')
 ```

@@ -44,7 +44,7 @@ Liest der Körper nur, hat er keinen Zustand, und es gibt keinen Befund ([[PURE-
 (frisch)
 ```
 
-Wie F74: Der Satz verlangt E-REIN-06 am Aufruf `(warne …)` in Zeile 4. Das Modell kennt `emit` und `do` nicht (Kasten `library` in [[20-expressions]]):
+Wie F74: Der Satz verlangt E-REIN-06 am Aufruf `(warne …)` in Zeile 4. Eine Wirkung meldet das Modell noch nicht als unrein; es hält an `Warn` an, das es nicht kennt (Kasten `library` in [[20-expressions]]). Steht eine Wirkung selbst im Körper unter `:pure`, hält es an ihr an (Kasten `effect-purity` in [[62-effects]]):
 
 ```fuga open=library
 (defop warne [(text String)] -> Unit (emit (Warn text)))
@@ -56,7 +56,7 @@ Wie F74: Der Satz verlangt E-REIN-06 am Aufruf `(warne …)` in Zeile 4. Das Mod
 
 ## Modell
 
-Der Prüfer fragt jeden `defop`, der `:pure` zusagt, nach den Stellen in seinem Körper, an denen Zustand entsteht oder ein Aufruf dorthin führt ([[PURE-10]]); an jeder steht E-REIN-06. Wirkungen kennt das Modell noch nicht: An `emit` und `send` hält es an wie an jedem Kopf, den es nicht kennt.
+Der Prüfer fragt jeden `defop`, der `:pure` zusagt, nach den Stellen in seinem Körper, an denen Zustand entsteht oder ein Aufruf dorthin führt ([[PURE-10]]); an jeder steht E-REIN-06. Wirkungen meldet das Modell noch nicht als unrein: An einer Wirkung im Körper hält es an (Kasten `effect-purity` in [[62-effects]]), über einen Aufruf an ihrem Ziel.
 
 ```python
 @rule('PURE-19')

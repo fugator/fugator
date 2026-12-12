@@ -105,10 +105,15 @@ Der bloße Name eines Operators, anders als am Kopf eines Aufrufs, ist ein Funkt
   (g 1))
 ```
 
-Ein Körper aus mehreren Ausdrücken ist eine Folge ([[LET-05]]); Wirkungen kennt das Modell nicht (Kasten `effects` in [[30-names]]):
+Ein Körper aus mehreren Ausdrücken ist eine Folge ([[LET-05]]), und vor dem letzten steht nur, was den Typ `Unit` hat ([[LET-12]]). Den Typ eines Parameters nennt der `defop`: `x` ist ein `Int`, vor dem letzten Ausdruck ein Fehler in Zeile 1:
 
-```fuga clean open=effects
+```fuga finding=E-TYP-08@1
 (defop f [(x Int)] -> Int x x)
+(f 1)
+```
+
+```fuga clean value=1
+(defop f [(x Int)] -> Int (nothing) x)
 (f 1)
 ```
 
@@ -119,11 +124,11 @@ Was gilt, wo der Name eines `defop` noch eine andere Bedeutung hat, sagen [[LET-
 Jeder `defop` auf oberster Ebene gibt seinem Namen einen Wert, bevor der Tick rechnet ([[TICK-01]]): einen Operator. Er kennt die Operatoren auf oberster Ebene, nicht den Ort seines Aufrufs. Wo er rechnet, sagt [[DEFOP-03]]. Gerechnet wird der Körper nach den Angaben ([[52-defop]]); bevor eine Instanz rechnet, fragt der Operator die späteren Kapitel, ob das Modell anhalten muss (`CALLING` in [[52-defop]]): [[53-purity]] zählt dort die Tiefe der Rekursion.
 
 ```python
-KINDS = {'Int': int, 'Float': float, 'Bool': bool}
+KINDS = {'Int': int, 'Float': float, 'Bool': bool, 'Unit': Unit}
 
 
 def of_kind(value, typ):
-    """Has the value this type? The model knows the values of Int, Float and Bool only."""
+    """Has the value this type? The model knows the values of Int, Float, Bool and Unit only."""
     if not (is_name(typ) and typ.text in KINDS):
         not_modelled('signatures', f'Typ {text_of(typ)}')
     return type(value) is KINDS[typ.text]
@@ -143,9 +148,7 @@ class Operator:
         for p, a in zip(params, args):                  # the number of arguments the checker has seen (operator_names)
             if not of_kind(a, p.items[1]):
                 not_modelled('signatures', f'{name.text} bekommt {show_value(a)} statt {text_of(p.items[1])}')
-        if len(body) > 1:
-            not_modelled('effects', f'defop {name.text} in Zeile {self.node.line} mit {len(body)} Ausdrücken im Körper')
-        value = evaluate(body[0], parameters(inst, args, self.env, run), run)
+        value = evaluate_body(body, parameters(inst, args, self.env, run), run)
         if not of_kind(value, result):
             not_modelled('signatures', f'{name.text} gibt {show_value(value)} statt {text_of(result)}')
         return value

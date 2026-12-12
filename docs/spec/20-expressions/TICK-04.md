@@ -23,15 +23,15 @@ Ebenso, wenn auf oberster Ebene nur Definitionen stehen ([[TICK-03]]). Hier meld
 (defop f [(x Int)] -> Int x)
 ```
 
-Im Modell hat ein Tick von `main` ohne Ausdruck keinen Wert; `tick` gibt dafür `None` zurück, einen Wert, den Fuga nicht kennt. Zellen entstehen keine, auch nicht, wenn im Körper einer Definition ein `prev` steht, denn den Körper rechnet nur ein Aufruf ([[DEFOP-03]]):
+Im Modell hat ein Tick von `main` ohne Ausdruck keinen Wert; `tick` gibt dafür `None` zurück, einen Wert, den Fuga nicht kennt. Zellen und Wirkungen entstehen keine, auch nicht, wenn im Körper einer Definition ein `prev` steht, denn den Körper rechnet nur ein Aufruf ([[DEFOP-03]]):
 
 ```pycon
 >>> tick(read(''), {})
-(None, {})
+(None, {}, [])
 >>> tick(read('; nur ein Kommentar'), {})
-(None, {})
+(None, {}, [])
 >>> tick(read('(defop f [(x Int)] -> Int (prev x 0))'), {})
-(None, {})
+(None, {}, [])
 >>> run_program(read('(defop f [(x Int)] -> Int (prev x 0))'), 3)
 [None, None, None]
 ```

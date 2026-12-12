@@ -4,7 +4,7 @@ id: PURE-36
 title: "Rein ist ein Operator ohne Zustand und ohne send"
 status: proposed
 source: "kern 3 Nr. 1"
-implementation: "kein eigener Code: Ob ein Operator Zustand hat, leitet [[DEFOP-19]] ab; `send` kennt das Modell nicht (Kasten `library` in [[20-expressions]])"
+implementation: "kein eigener Code: Ob ein Operator Zustand hat, leitet [[DEFOP-19]] ab; Wirkungen meldet das Modell noch nicht als unrein (Kasten `effect-purity` in [[62-effects]])"
 ---
 # PURE-36 Rein ist ein Operator ohne Zustand und ohne `send`
 
@@ -28,10 +28,10 @@ Der dritte Satz von `kern.md` 3 Nr. 1; „er“ ist ein Operator. [[PURE-05]] sa
 (p)
 ```
 
-`melde` sendet und ist nicht rein; der Satz verlangt auch hier E-REIN-06 in Zeile 2. Das Modell kennt `do` und `send` nicht:
+`melde` sendet und ist nicht rein; der Satz verlangt auch hier E-REIN-06 in Zeile 2. Eine Wirkung meldet das Modell noch nicht als unrein. Über den Aufruf hält es an ihrem Ziel an: `pult` ist nichts, was das Programm deklariert ([[NR-65]]):
 
-```fuga open=library
-(defop melde [(x Int)] -> Int (do (send pult x) x))
+```fuga open=NR-65
+(defop melde [(x Int)] -> Int (do (send x -> pult) x))
 (defop p [(x Int)] -> Int :pure (melde x))
 (p 3)
 ```

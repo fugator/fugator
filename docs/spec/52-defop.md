@@ -151,6 +151,7 @@ def scan_defop(node, scope, owner, facts):
         return
     frame = Frame([Binding(p.items[0].text, p.line, node.path, i) for i, p in enumerate(params)], len(params))
     facts.bindings.extend(frame.bindings)
+    facts.note('bodies', list(split_options(body)[1]))
     for e in split_options(body)[1]:
         scan(e, scope + (frame,), None, facts)
 ```

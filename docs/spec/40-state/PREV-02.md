@@ -30,7 +30,7 @@ Zwei `let` an verschiedenen Orten haben zwei Zellen, auch wenn Name und Text gle
 
 ## Modell
 
-Was ein `prev` gibt, merkt sich der Tick, damit er am Ende prüfen kann, ob die Zelle die Art ihrer Zahl wechselt ([[TICK-01]], [[NUM-05]]).
+Was ein `prev` gibt, merkt sich der Tick, damit er am Ende prüfen kann, ob die Zelle die Art ihres Werts wechselt ([[TICK-01]], [[NUM-05]]).
 
 ```python
 def cell_of(node, env):
