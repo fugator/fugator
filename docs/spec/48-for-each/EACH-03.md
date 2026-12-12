@@ -44,6 +44,35 @@ Welche Werte ein Pool trägt, sagt [[COLL-15]]. Liefert der Körper über einem 
 
 Hat der Körper den Typ `Unit`, ist der Wert des `for-each` `Unit` ([[EFFECT-05]]). Ob er ihn hat, zeigen die Werte des Körpers. Läuft der Körper nie, wie über einer leeren Sammlung, sieht das Modell nur an einer Zahl, einem Wahrheitswert oder einer Liste, die dasteht, am Aufruf eines Operators und an einem Element, dessen Art seine Sammlung zeigt, dass er den Typ nicht hat, und hält sonst an (Kasten `signatures` in [[20-expressions]]).
 
+Hier steht im Körper ein Wahrheitswert, eine Liste und ein Element, dessen Art seine Sammlung zeigt:
+
+```fuga clean value=[]
+(for-each [x (list Int)] true)
+```
+
+```fuga clean value=[]
+(for-each [x (list Int)] [x])
+```
+
+```fuga clean value=[]
+(for-each [x (list Int)] x)
+```
+
+Die Art des Index zeigt keine Sammlung, und ein Name, den das Programm bindet, ist kein Operator, auch wenn er so heißt ([[LET-10]]); hier ist `+` eine Funktion, die nichts liefert, dort das Element:
+
+```fuga clean open=signatures
+(for-each [x (list Int) :index i] i)
+```
+
+```fuga clean open=signatures
+(let [+ (fn [a b] (nothing))]
+  (for-each [x (list Int)] (+ 1 2)))
+```
+
+```fuga clean open=signatures
+(for-each [+ (list Int)] (+ 1 2))
+```
+
 ```python
 def result_of(node, first, rows, results, unit):
     """The result has the kind of the first collection; over a pool the same places are filled. Has the body the type Unit, the for-each has it too (EFFECT-05)."""
@@ -70,8 +99,11 @@ def unit_body(node, last, collections, results, env):
 
 
 def element_kinds(node, collections):
-    """The kind of what each name of the for-each binds, as far as its collection shows it."""
-    return {name.text: getattr(c, 'kind', None) for (name, _), c in zip(each_parts(node)[0], collections) if is_name(name)}
+    """The names the for-each binds, each with the kind of its elements where its collection shows it, else None."""
+    pairs, options, body = each_parts(node)
+    kinds = {n.text: None for n in binders(pairs, options) if is_name(n)}
+    kinds.update({name.text: getattr(c, 'kind', None) for (name, _), c in zip(pairs, collections) if is_name(name)})
+    return kinds
 
 
 def surely_not_unit(e, kinds, env):
@@ -79,6 +111,6 @@ def surely_not_unit(e, kinds, env):
     if is_number(e) or is_bool(e) or isinstance(e, Seq) and e.open == '[':
         return True
     if is_name(e):
-        return kinds.get(e.text) not in (None, Unit)
-    return is_call(e) and e.items[0].text in OPERATORS and e.items[0].text not in env.places
+        return kinds.get(e.text) is not None
+    return is_call(e) and e.items[0].text in OPERATORS and e.items[0].text not in env.places and e.items[0].text not in kinds
 ```
