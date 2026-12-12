@@ -260,10 +260,15 @@ def programs(root):
 
 
 def first_program(root):
-    """The first program of the corpus, as the corpus driver names it."""
+    """The first program of the corpus, as the corpus driver names it, that no entry under expects names (ADR-0037)."""
+    named = set()
+    for path in (root / 'docs' / 'decisions').glob('ADR-*.md'):
+        block = re.search(r'^expects:\n((?:  - [^\n]*\n)+)', path.read_text(encoding='utf-8'), re.M)
+        named.update(re.findall(r'^  - "(\S+)', block.group(1), re.M) if block else ())
     for name in programs(root):
-        return name
-    raise NotApplicable('no program in the corpus')
+        if name not in named:
+            return name
+    raise NotApplicable('no program in the corpus that no entry under expects names')
 
 
 def first_hint(root):
@@ -742,6 +747,15 @@ def islands_driver_skips_guarantees(root):
     sub(root / 'model' / 'drivers' / 'islands.py', r"about == 'reading'", "about == 'readings'")
 
 
+def islands_driver_skips_begin(root):
+    sub(root / 'model' / 'drivers' / 'islands.py', r"about == 'begin'", "about == 'begins'")
+
+
+def delivery_dropped(root):
+    # a tick that begins reads only the first message delivered to it; the others are gone
+    sub(one(root, 'rule', r'^def begin_tick\('), r'^(    reading = .*)$', r'\g<1>[:1]')
+
+
 def same_tick_delivery(root):
     sub(one(root, 'rule', r'^def deliver\('), r'<= sent', '< sent')
 
@@ -879,6 +893,9 @@ DEFECTS = [
      [f', and neither {HINT} nor "not determined"'], 'korpus.py'),
     ('a driver that puts no case before the guarantees about readings', islands_driver_skips_guarantees,
      ['no driver put a case before it'], True),
+    ('a driver that puts no case before the guarantees about the beginning of a tick', islands_driver_skips_begin,
+     ['no driver put a case before it'], True),
+    ('a tick that drops a message delivered to it', delivery_dropped, ['ZS-25 does not hold'], 'islands.py'),
     ('a delivery to the tick of the receiver at the send time', same_tick_delivery, ['ZS-19 does not hold'], True),
     ('a step of the islands on which the model fails', islands_driver_crashes, ['IndexError with'], True),
 ]

@@ -1,0 +1,48 @@
+---
+type: rule
+id: COLL-21
+title: "Ein Pool und Events stehen im for-each allein"
+status: decided
+diagnostic: E-SAMMLUNG-05
+decisions:
+  - "[[ADR-0052]]"
+---
+# COLL-21 Ein Pool und Events stehen im `for-each` allein
+
+> Steht in einem `for-each` neben Events eine zweite Sammlung oder neben einem Pool eine Liste oder `Seq`, ist es `E-SAMMLUNG-05`.
+
+N16 ([[ADR-0052]], Karte zu P4). Der Vorschlag ist `:index` oder `(prev p.feld start)`:
+
+```fuga finding=E-SAMMLUNG-05@2
+(let [ps (append (pool Int :capacity 4 :domain :cpu) [7 9])]
+  (for-each [p ps i (range 2)] (+ p i)))
+```
+
+```fuga clean value=<7|10|_|_>
+(let [ps (append (pool Int :capacity 4 :domain :cpu) [7 9])]
+  (for-each [p ps :index i] (+ p i)))
+```
+
+Listen und `Seq` dürfen nebeneinander stehen:
+
+```fuga clean value=[0|6]
+(for-each [x [5 6] i (range 2)] (* x i))
+```
+
+Für `(for-each [e pen i (range 3)] i)` mit Events `pen` gab das Dokument `E-SAMMLUNG-05`. Das Modell hält am Port an, denn `stift` ist ein Gerät und keine Island des Programms (Kasten `sources` in [[61-ports]]):
+
+```fuga clean open=sources
+(let [pen (port stift druck)]
+  (for-each [e pen i (range 3)] i))
+```
+
+## Modell
+
+```python
+@rule('COLL-21')
+def pool_beside(facts):
+    for node in facts.notes.get('for-eachs', []):
+        kinds = kinds_in(node, facts)
+        if len(kinds) > 1 and 'pool' in known(node, kinds) and any(k in ('list', 'seq') for k in kinds):
+            yield Finding('E-SAMMLUNG-05', node.line, 'neben einem Pool steht eine Liste oder Seq; :index oder (prev p.feld start) statt dessen')
+```

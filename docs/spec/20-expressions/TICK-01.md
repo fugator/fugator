@@ -27,14 +27,27 @@ Eine Definition auf oberster Ebene gehört nicht zu diesen Ausdrücken ([[TICK-0
 
 ## Modell
 
-Weil das Modell keine Typen kennt, prüft es am Ende jedes Ticks, ob eine Zelle die Art ihres Werts wechselt: was sie davor hielt, was ein `prev` in diesem Tick aus ihr gelesen hat und was sie jetzt hält, auch wenn der Zustand dort neu begann ([[NUM-05]]). Ebenso prüft es den Wert des Programms über alle Ticks. Außer dem Wert und den Zellen gibt ein Tick seine Wirkungen zurück, in ihrer Folge ([[EFFECT-14]]); `run_ticks` sammelt beides je Tick.
+Weil das Modell keine Typen kennt, prüft es am Ende jedes Ticks, ob eine Zelle die Art ihres Werts wechselt: was sie davor hielt, was ein `prev` in diesem Tick aus ihr gelesen hat und was sie jetzt hält, auch wenn der Zustand dort neu begann ([[NUM-05]]). Ebenso prüft es den Wert des Programms über alle Ticks. Was ein `prev` nicht aus einem früheren Tick lesen darf, ohne dass das Modell anhält, nennen die Haken in `CARRIED`: Events ([[PORT-05]]). Außer dem Wert und den Zellen gibt ein Tick seine Wirkungen zurück, in ihrer Folge ([[EFFECT-14]]); `run_ticks` sammelt beides je Tick von `main`.
+
+`main` rechnet neben den anderen Islands des Programms, und wann welche Island einen Tick rechnet, sagt [[61-ports]]; `tick` rechnet einen Tick einer von ihnen. Ihr Körper sind die Ausdrücke, die sie rechnet, und zu Beginn gibt sie ihm die Namen ihrer Eingänge ([[PORT-20]]). Rechnet `tick` ohne Island, ist es ein Tick von `main`, das allein läuft, wie die Treiber es rechnen: mit seinem Takt ([[ISLAND-23]]), ohne Eingang und ohne zugestellte Nachricht.
 
 ```python
-def tick(trees, cells):
-    run, env = Run(cells, {}), Env({}, {})
+ALONE = []                # what a tick of main reads when it runs alone, as the drivers run it: its clock, no message (61-ports)
+SCHEDULE = []             # how the islands of a program run side by side: function(trees, island, ticks) -> what each tick of it gives (61-ports)
+CARRIED = []              # what a prev may not read from an earlier tick: function(value) -> True where the model stops (61-ports: events)
+
+
+def tick(trees, cells, island=None):
+    island = island or ALONE[0]
+    run, env = Run(cells, {}, island=island), Env({}, {})
     for define in DEFINED:
         define(trees, env)
-    value = evaluate_body(expressions(trees), env, run)  # the expressions of main are a body (TICK-06)
+    island.enter(env, run)                               # the names of its inputs (PORT-20)
+    body = expressions(trees) if island.body is None else island.body
+    value = evaluate_body(body, env, run)                # the expressions of main, or the body of an island, are a body (TICK-06)
+    for cell, read in run.reads:
+        if cells.get(cell) is read and any(carried(read) for carried in CARRIED):
+            not_modelled('signatures', f'ein prev liest {show_value(read)} aus einem früheren Tick')
     kept = {cell: v for cell, v in cells.items() if not any(lies_in(cell[0], part) for part in run.anew)}
     after = {**kept, **run.fresh}                        # a cell is (place, name)
     for cell, now in after.items():
@@ -44,11 +57,8 @@ def tick(trees, cells):
 
 
 def run_ticks(trees, ticks):
-    """What each tick gives: the value of main and its effects (P1 in ADR-0041)."""
-    cells, seen = {}, []
-    for _ in range(ticks):
-        value, cells, effects = tick(trees, cells)
-        seen.append((value, effects))
+    """What each tick of main gives: its value and its effects (P1 in ADR-0041), next to the other islands (61-ports)."""
+    seen = SCHEDULE[0](trees, 'main', ticks)
     one_kind([value for value, _ in seen], 'der Wert des Programms')
     return seen
 

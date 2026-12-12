@@ -5,6 +5,8 @@ automaton of the chapter 60-islands breadth first until no new state comes (form
 from every state, every island the model lets take a turn takes it. A tick begins only if its time
 lies within the first 1/HORIZON second of show time; a tick that began also ends. It looks for
   * readings on which a guarantee about readings fails (the functions registered with @guarantee(…, 'reading')),
+  * beginnings of a tick on which a guarantee about what lay there, what it read and what it left fails
+    (@guarantee(…, 'begin')),
   * steps on which the model fails,
 and it counts the states, the steps that stop at an open question, and for every message the ticks
 of the receiver that can read it.
@@ -47,9 +49,12 @@ def explore(api, pair):
             if kind == 'begins':
                 readings += 1
                 read.setdefault((name, k), set()).add(tuple((m.sender, m.tick, m.n) for m in messages))
+                lay, left = (tuple(m for _, m in side.inbox) for side in (sides[i], after[i]))
                 for ident, (about, holds) in api.GUARANTEES.items():
                     if about == 'reading' and not holds(islands[i], k, messages):
                         found.append(f'{ident} does not hold: with {describe(pair)}, {name} tick {k} reads {messages}')
+                    if about == 'begin' and not holds(islands[i], k, lay, messages, left):
+                        found.append(f'{ident} does not hold: with {describe(pair)}, {name} tick {k} finds {lay}, reads {messages} and leaves {left}')
             else:
                 for j, m in messages:
                     targets.setdefault((m.sender, m.tick, m.n), set()).add(j)

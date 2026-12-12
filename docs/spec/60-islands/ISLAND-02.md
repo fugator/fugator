@@ -2,16 +2,17 @@
 type: rule
 id: ISLAND-02
 title: "Die Sendezeit"
-status: interpretation
-source: "E15: \"Die Sendezeit einer Island im Bildtakt ist der Zeitpunkt des Rechnens.\" Für das Raster sagt es kein entschiedener Text; NF Abschnitt 6 Punkt 2 (vorgelegt, nicht entschieden) sagt es für jede Island im Raster."
+status: decided
+decisions:
+  - "[[ADR-0056]]"
 ---
 # ISLAND-02 Die Sendezeit
 
 > Eine Nachricht aus einer Island auf dem Raster trägt als Sendezeit die Zeit des Ticks, der sie sendet.
 
-Eine Auslegung. Entschieden ist die Sendezeit nur für den Bildtakt (E15, oben in `source`); für das Raster nennt keine Entscheidung sie. Die Zeit des Ticks ist die Show-Zeit, für die er rechnet ([[ISLAND-01]]), und das Nächstliegende. v0.2 kannte daneben eine Sendezeit als Datenfeld (`:at`), "etwa um einen Beat innerhalb des Frames zu platzieren"; das ist nicht entschieden und gehört zur Schreibweise (Kasten `island-syntax`).
+Entschieden durch [[ADR-0056]] (F2, Antwort A, Satz N8), so wie der Satz bis dahin als Auslegung stand; in einer Island im Sample-Takt ist der Tick ein Sample ([[ISLAND-22]]). Entschieden war die Sendezeit vorher nur für den Bildtakt (E15: "Die Sendezeit einer Island im Bildtakt ist der Zeitpunkt des Rechnens."); für das Raster nannte keine Entscheidung sie. Die Zeit des Ticks ist die Show-Zeit, für die er rechnet ([[ISLAND-01]]), und das Nächstliegende. v0.2 kannte daneben eine Sendezeit als Datenfeld (`:at`), "etwa um einen Beat innerhalb des Frames zu platzieren"; das ist nicht entschieden, und `send` kennt keine solche Angabe ([[PORT-13]]).
 
-Dasselbe sagt der Vorschlag zu NF Schritt 3, zweiter Teil (`brainstorming/nf-abschluss.md` Abschnitt 6, Punkt 2; vorgelegt am 03.12.2026, nicht entschieden). Er sagt es von der Arbeits-Island und zählt es zu dem, was "aus Regeln, die schon gelten" folgt: "Sendezeit ist die Zeit ihres Ticks, wie bei jeder Island im Raster (E15 nennt eigens nur den Bildtakt)." Über diese Auslegung lässt sich deshalb zusammen mit jenem Vorschlag entscheiden.
+Dasselbe sagt der Vorschlag zu NF Schritt 3, zweiter Teil (`brainstorming/nf-abschluss.md` Abschnitt 6, Punkt 2; vorgelegt am 03.12.2026, nicht entschieden). Er sagt es von der Arbeits-Island und zählt es zu dem, was "aus Regeln, die schon gelten" folgt: "Sendezeit ist die Zeit ihres Ticks, wie bei jeder Island im Raster (E15 nennt eigens nur den Bildtakt)." Die Karte zu F2 hat es für jede Island auf dem Raster entschieden.
 
 Die Sendezeit ist die Zeit des sendenden Ticks, nicht die des nächsten und nicht der Augenblick, in dem der Tick fertig wird und die Nachricht abgeht ([[ISLAND-07]]):
 

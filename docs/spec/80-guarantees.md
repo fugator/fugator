@@ -27,6 +27,8 @@ Eine Annahme ist ein Satz über das, was außerhalb der Regeln liegt: fremder Co
 
 ![[ZS-19]]
 
+![[ZS-25]]
+
 ## Zusagen über ganze Programme
 
 Manche Zusagen vergleichen zwei Programme: eines, das ein Ausdruck `p` ist, und eines, in dem eine Form um `p` steht. Solche Zusagen sprechen über ganze Programme (`'program'`, [[ADR-0048]]). Ihre Funktion bekommt `p` und eine Funktion, die ein Programm beurteilt, in dem `p` oder ein anderer Ausdruck an dieser Stelle steht; eine Definition vor `p` bleibt davor stehen. Ein Urteil ist ein Paar: die Codes der Befunde des Prüfers, oder `None`, wo er anhält, und die Werte der ersten vier Ticks, oder `None`, wo das Programm einen Fehler hat oder das Modell beim Rechnen anhält. Der Treiber `small.py` legt diesen Zusagen jedes kleine Programm vor, das einen Fehler oder Werte bekommt.

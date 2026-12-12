@@ -2,16 +2,17 @@
 type: rule
 id: ISLAND-05
 title: "Gerechnet ab dem Beginn"
-status: interpretation
-source: "kern 7 Nr. 6 (\"der noch nicht gerechnet ist\"), gelesen mit den \"Eingängen des Ticks\" aus N1 (kern 7 Nummer 12); NF Abschnitt 6 Punkt 2 (vorgelegt, nicht entschieden): \"Während ein Tick läuft, stehen seine Eingänge fest.\""
+status: decided
+decisions:
+  - "[[ADR-0056]]"
 ---
 # ISLAND-05 Gerechnet ab dem Beginn
 
 > Ein Tick gilt für die Zustellung als gerechnet, sobald er begonnen hat.
 
-Eine Auslegung. [[ISLAND-03]] stellt an den ersten Tick zu, "der noch nicht gerechnet ist"; wann ein Tick als gerechnet gilt, der gerade rechnet, sagt kein Text. Die Frage entsteht erst, weil Islands parallel rechnen ([[ISLAND-04]]). Ein Tick liest die "Eingänge des Ticks" (N1, kern 7 Nummer 12), und [[ZS-10]] ruht darauf, dass sein Argument steht, die Eingänge eingeschlossen. Was kommt, während er rechnet, kann er nicht mehr lesen; es geht an den nächsten Tick. Die andere Lesart, gerechnet sei erst ein fertiger Tick, gäbe einer Nachricht einen Tick, dessen Eingänge schon feststehen.
+Entschieden durch [[ADR-0056]] (Z2), so wie der Satz bis dahin als Auslegung stand. [[ISLAND-03]] stellt an den ersten Tick zu, "der noch nicht gerechnet ist"; wann ein Tick als gerechnet gilt, der gerade rechnet, sagt kein Text. Die Frage entsteht erst, weil Islands parallel rechnen ([[ISLAND-04]]). Ein Tick liest die "Eingänge des Ticks" (N1, kern 7 Nummer 12), und [[ZS-10]] ruht darauf, dass sein Argument steht, die Eingänge eingeschlossen. Was kommt, während er rechnet, kann er nicht mehr lesen; es geht an den nächsten Tick. Die andere Lesart, gerechnet sei erst ein fertiger Tick, gäbe einer Nachricht einen Tick, dessen Eingänge schon feststehen.
 
-Die Voraussetzung, von der diese Auslegung ausgeht, steht im Vorschlag zu NF Schritt 3, zweiter Teil (`brainstorming/nf-abschluss.md` Abschnitt 6, Punkt 2; vorgelegt am 03.12.2026, nicht entschieden), unter dem, was dort "aus Regeln, die schon gelten" folgt: "Während ein Tick läuft, stehen seine Eingänge fest." Über diese Auslegung lässt sich deshalb zusammen mit jenem Vorschlag entscheiden.
+Die Voraussetzung, von der der Satz ausgeht, steht im Vorschlag zu NF Schritt 3, zweiter Teil (`brainstorming/nf-abschluss.md` Abschnitt 6, Punkt 2; vorgelegt am 03.12.2026, nicht entschieden), unter dem, was dort "aus Regeln, die schon gelten" folgt: "Während ein Tick läuft, stehen seine Eingänge fest." Die beiden anderen Lesarten widersprechen entschiedenem Text (Z2): "fertig" verlöre eine Nachricht, die ankommt, während ein Tick rechnet, der seine Eingänge schon gelesen hat (NE 6.6 Punkt 3: "Kein Eingang geht dabei verloren"); "warten" hielte den Empfänger auf (Punkt 10: "Eine Island hält keine andere auf.").
 
 Gerechnet sind von einer Island so viele Ticks, wie begonnen haben, gleich ob der letzte davon noch rechnet:
 
