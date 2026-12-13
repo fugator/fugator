@@ -1418,8 +1418,8 @@ def engine_class(rel, old, new):
     if rel.startswith(COMPARISON):
         return 'B', 'the comparison of the engine with the model (ADR-0060 sentence 4)'
     *folders, name = rel.split('/')
-    if name.endswith('.md') or (name.endswith('.rs') and ENGINE_CODE & set(folders)):
-        return 'A', 'code or text of the engine (ADR-0060 sentence 2)'
+    if name == 'README.md' or (name.endswith('.rs') and ENGINE_CODE & set(folders)):
+        return 'A', 'code or a README of the engine (ADR-0060 sentence 2)'
     return 'B', 'what the engine is judged against or built from (ADR-0060 sentence 4)'
 
 
@@ -1448,9 +1448,9 @@ def cmd_risk(args):
     STOP: something that never happens: history or a note removed, the text of a decided decision changed,
           the document of a topic package changed other than at its end, an entry under errata changed or removed.
 
-    Under engine/ (ADR-0060), Rust code in a folder src, tests, benches or examples and Markdown are A, outside the comparison
-    with the model under engine/conformance/; so is a change after which the list of reasons to stop only lacks lines. Every
-    other change there is B. What Cargo builds into engine/target/ is not seen."""
+    Under engine/ (ADR-0060), Rust code in a folder src, tests, benches or examples and a README.md are A, outside the
+    comparison with the model under engine/conformance/; so is a change after which the list of reasons to stop only lacks
+    lines. Every other change there is B. What Cargo builds into engine/target/ is not seen."""
     root = Path(args['vault']).resolve().parent
     if not args['base']:
         print('risk needs --base: a git ref such as origin/main, or a folder')

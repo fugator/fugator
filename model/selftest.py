@@ -1135,8 +1135,13 @@ ENGINE_FILES = {                                     # an engine as its first pu
 }
 
 
+def no_engine(root):
+    clear(root / 'engine')
+
+
 def engine_world(root):
-    # the repository may hold no engine yet, so the case brings its own, into both copies
+    # the cases bring an engine of their own, so that they hold whatever engine the repository holds, or none
+    clear(root / 'engine')
     for rel, text in ENGINE_FILES.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(text, encoding='utf-8')
@@ -1147,12 +1152,23 @@ def engine_code_changed(root):
 
 
 def engine_test_added(root):
-    (root / 'engine' / 'tests').mkdir()
+    (root / 'engine' / 'tests').mkdir(exist_ok=True)
     (root / 'engine' / 'tests' / 'reading.rs').write_text('#[test]\nfn twice() {}\n', encoding='utf-8')
 
 
 def engine_text_changed(root):
     append(root / 'engine' / 'README.md', 'How to build it.')
+
+
+def engine_crate_deeper(root):
+    # the code of a crate in a folder of its own, its src one level deeper
+    (root / 'engine' / 'read' / 'src').mkdir(parents=True, exist_ok=True)
+    (root / 'engine' / 'read' / 'src' / 'lib.rs').write_text('pub fn read() {}\n', encoding='utf-8')
+
+
+def engine_instructions(root):
+    # Markdown, but no README: instructions for agents are rules of work, wherever they lie
+    (root / 'engine' / 'AGENTS.md').write_text('# Rules for agents in the engine\n', encoding='utf-8')
 
 
 def engine_build_script(root):
@@ -1184,6 +1200,10 @@ def engine_stop_added(root):
     append(root / 'engine' / 'conformance' / 'stops.txt', 'smooth #202')
 
 
+def engine_stop_moved(root):
+    (root / 'engine' / 'conformance' / 'stops.txt').write_text('for-each #201\nevery-when #200\n', encoding='utf-8')
+
+
 def engine_stop_changed(root):
     (root / 'engine' / 'conformance' / 'stops.txt').write_text('every-when #203\nfor-each #201\n', encoding='utf-8')
 
@@ -1194,7 +1214,7 @@ def engine_stops_gone(root):
 
 def engine_built(root):
     # what cargo build leaves behind: git does not see it, and neither does risk
-    (root / 'engine' / 'target' / 'debug').mkdir(parents=True)
+    (root / 'engine' / 'target' / 'debug').mkdir(parents=True, exist_ok=True)
     (root / 'engine' / 'target' / 'debug' / 'fugator').write_bytes(b'\x7fELF')
 
 
@@ -1247,17 +1267,20 @@ RISKS = [
     ('an open question moves and becomes a rule', None, question_moves_as_rule, 'STOP', False),
     ('the document of a topic package changes in its middle', None, package_changed, 'STOP', False),
     ('the document of a topic package grows at its end', None, package_grew, 'B', False),
-    ('the engine comes, with its comparison and its list of reasons to stop', None, engine_world, 'B', False),
+    ('the engine comes, with its comparison and its list of reasons to stop', no_engine, engine_world, 'B', False),
     ('the code of the engine changes', engine_world, engine_code_changed, 'A', False),
     ('the engine gets a test', engine_world, engine_test_added, 'A', False),
-    ('the text of the engine changes', engine_world, engine_text_changed, 'A', False),
+    ('the engine gets a crate whose code lies deeper', engine_world, engine_crate_deeper, 'A', False),
+    ('the README of the engine changes', engine_world, engine_text_changed, 'A', False),
+    ('the engine gets instructions for agents', engine_world, engine_instructions, 'B', False),
     ('the engine gets a build script', engine_world, engine_build_script, 'B', False),
     ('a crate comes into the engine', engine_world, engine_crate_added, 'B', False),
     ('the commit the engine is judged against moves', engine_world, engine_commit_moves, 'B', False),
     ('the comparison of the engine with the model changes', engine_world, engine_comparison_changed, 'B', False),
-    ('the text of the comparison of the engine changes', engine_world, engine_comparison_text, 'B', False),
+    ('the README of the comparison of the engine changes', engine_world, engine_comparison_text, 'B', False),
     ('the engine stops for one reason less', engine_world, engine_stop_gone, 'A', False),
     ('the engine stops for one reason more', engine_world, engine_stop_added, 'B', False),
+    ('a reason the engine stops for moves in its list', engine_world, engine_stop_moved, 'B', False),
     ('a reason the engine stops for changes', engine_world, engine_stop_changed, 'B', False),
     ('the list of reasons the engine stops for disappears', engine_world, engine_stops_gone, 'B', False),
     ('Cargo builds the engine', engine_world, engine_built, 'A', False),
