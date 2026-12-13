@@ -2,9 +2,11 @@
 
 The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119 and RFC 8174.
 
-Draft 0.2, for the time before there is engine code. Fugator is an engine for GPU live coding
-(Rust, wgpu); Fuga is its language. Until the engine starts, this repository is the design: a
-specification that runs. Draft 0.1 (code, tests, pull requests, licences) comes back then.
+Draft 0.3, from the first step of the engine on. Fugator is an engine for GPU live coding
+(Rust, wgpu); Fuga is its language. This repository holds the design, a specification that runs,
+and the engine, which begins as a reference on the CPU that the model judges (ADR-0053 to
+ADR-0055). Draft 0.1 (`docs/brainstorming/agents-draft-0.1.md`) stays the source for the rules
+the larger engine will need.
 
 ## Authority
 
@@ -37,7 +39,9 @@ specification that runs. Draft 0.1 (code, tests, pull requests, licences) comes 
 What says something about Fuga or Fugator lives in the vault `docs/`. What only runs and checks
 the specification lives in `model/` and says nothing about Fuga: if everything under `model/`
 were rewritten, the specification would be the same. The model therefore has two halves: its
-text is the Python in the notes of `docs/spec/`, its machinery is `model/`.
+text is the Python in the notes of `docs/spec/`, its machinery is `model/`. The engine in
+`engine/` runs Fuga and says nothing about Fuga or Fugator either: if everything under `engine/`
+were rewritten, the vault would be the same (ADR-0055).
 
 | Path | What belongs there | Language |
 | --- | --- | --- |
@@ -49,6 +53,7 @@ text is the Python in the notes of `docs/spec/`, its machinery is `model/`.
 | `docs/brainstorming/`, `docs/research/` | history and unfinished thinking; never a decision. Under `docs/brainstorming/packages/<name>.md`, the documents of topic packages | German |
 | `model/` | `spec.py` (load, check, report), `mutation.py`, `selftest.py` | English |
 | `model/drivers/` | checks over many programs or runs | English |
+| `engine/` | the engine: its Rust code and tests, the commit of `main` whose model judges it, and its comparison with that model; `engine/README.md` says what is there | English |
 | `.claude/skills/` | procedures for agents, one folder each, in the open Agent Skills format | English |
 | `.claude/agents/` | which model plays which role in Claude Code: one short file per role, no procedure | English |
 | `.github/` | the forms for issues, the template for pull requests, the checks that run on each | English |
@@ -151,6 +156,35 @@ conversation that cut it. So each role can be a session, a model or a tool of it
 
 25. Which model plays which role stands only in the definitions of the tool, never in a skill, an
     issue or a note. No one reviews a change it wrote.
+
+## Changing the engine
+
+The engine begins as a program in Rust that reads, checks and runs Fuga tick by tick on the CPU,
+without a window and without a GPU (ADR-0053). The model judges it (ADR-0054): where the model
+gives values or reports an error, the engine says the same, to the bit, or stops for a reason
+that stands in its list with the number of an issue; where the model is not determined, the
+engine gives no value, no effect and no finding the model does not give. Its work comes as
+issues of the kind `engine` (ADR-0059).
+
+26. Engine code follows the rules of `docs/spec/` as far as the model runs them (ADR-0053
+    sentence 2, ADR-0054 sentence 4). You MUST NOT build into it what only the code of the model
+    says because no rule states it (ADR-0054 sentence 5). Where the engine stops although the
+    model gives values or reports an error, the reason stands in its list with the number of an
+    issue (ADR-0054 sentence 6); where no rule says what the model does, that issue is a question
+    (rule 5) or a fault of the model.
+27. A crate that does not lie in this repository MUST NOT enter the engine without a decision of
+    Johannes (ADR-0059 sentence 2); before the first one, a list of allowed licences is decided
+    (ADR-0053).
+28. Engine code MUST NOT use `unsafe` (ADR-0059 sentence 3). You SHOULD NOT silence a warning
+    with `allow` or by changing the configuration of a lint; change the code, or say in the pull
+    request why you cannot.
+29. You MUST NOT delete, weaken, ignore or skip a test of the engine or a case of its comparison
+    with the model to make a check pass (ADR-0059 sentence 4). A pull request that removes a test
+    for another reason, such as removing the code it tests, names every test it removes and why.
+30. Nothing under `engine/` states as an expectation what a Fuga program gives (ADR-0055
+    sentence 2): values, findings and effects come from the model, through the comparison. Tests
+    of the engine SHOULD check relations (no abort, the same bits twice, a value of the right
+    kind) and name the rules they rest on by id.
 
 ## Skills
 
