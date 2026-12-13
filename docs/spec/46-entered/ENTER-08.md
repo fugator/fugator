@@ -62,11 +62,11 @@ Ein `reset-when` im Kontext ändert daran nichts ([[ENTER-07]]). Im Beispiel tri
       0))
 ```
 
-Auch der Körper eines Elements von `for-each` ist ein Kontext ([[EACH-14]]). Ein Element, das dazukommt, tritt ein, und ein `every-when` in ihm läuft dort zum ersten Mal und sieht den Eintritt; das Element, das schon da war, tritt nicht ein:
+Auch der Körper eines Elements von `for-each` ist ein Kontext ([[EACH-14]]). Ein Element, das dazukommt, tritt ein, und ein `every-when` in ihm läuft dort zum ersten Mal und sieht den Eintritt; ein Element, das bleibt, tritt nicht ein. Im Beispiel fehlt das Element mit dem Schlüssel 2 im zweiten Tick und kommt im dritten wieder: Es tritt wieder ein, und mit seinem Zustand beginnt auch das `every-when` in ihm von vorn ([[EACH-16]]):
 
-```fuga clean value=[true],[false|true],[false|false]
+```fuga clean value=[true|true],[false],[false|true],[false|false]
 (let [t (+ (prev t -1) 1)]
-  (for-each [x (if (< t 1) [1] [1 2]) :key x]
+  (for-each [x (if (= t 1) [1] [1 2]) :key x]
     (every-when true (entered?))))
 ```
 

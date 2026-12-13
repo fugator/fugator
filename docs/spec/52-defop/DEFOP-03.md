@@ -90,7 +90,7 @@ Liest der Körper `(entered?)`, liest es den Kontext um den Aufruf, auch wo der 
 (every-when true (frisch))
 ```
 
-Steht das `(entered?)` im Körper des `defop` in einem Startwert und der Aufruf im Körper eines `every-when`, hält das Modell an, wie an einem solchen `(entered?)` direkt im Körper ([[NR-20]]):
+Steht das `(entered?)` im Körper des `defop` in einem Startwert und der Aufruf im Körper eines `every-when`, hält das Modell an ([[NR-20]]). Es prüft dabei nicht, ob ein Zweig dazwischen liegt, dessen Bit `(entered?)` dann läse; an einem `(entered?)`, das selbst im Körper steht, hält es in diesem Fall nicht an ([[ENTER-08]]):
 
 ```fuga clean open=NR-20
 (defop frisch [] -> Bool
