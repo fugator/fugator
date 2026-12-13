@@ -4,7 +4,7 @@ title: "Vereinbarungen"
 ---
 # Vereinbarungen
 
-Stand: [[ADR-0001]], [[ADR-0006]], [[ADR-0007]], [[ADR-0008]] und [[ADR-0015]] sind am 09.12.2026 entschieden, [[ADR-0034]] am 10.12.2026, [[ADR-0043]], [[ADR-0044]] und [[ADR-0047]] am 11.12.2026. Wo diese Seite mehr sagt als die Sätze dieser Entscheidungen, ändert sie sich als Regel der Arbeit (Klasse B). Die Notizen der Spezifikation sind ein erster Ausschnitt an `let`, `if` und `prev`; ihr Inhalt ist nicht abgenommen.
+Stand: [[ADR-0001]], [[ADR-0006]], [[ADR-0007]], [[ADR-0008]] und [[ADR-0015]] sind am 09.12.2026 entschieden, [[ADR-0034]] am 10.12.2026, [[ADR-0043]], [[ADR-0044]] und [[ADR-0047]] am 11.12.2026, [[ADR-0059]] am 13.12.2026. Wo diese Seite mehr sagt als die Sätze dieser Entscheidungen, ändert sie sich als Regel der Arbeit (Klasse B). Die Notizen der Spezifikation sind ein erster Ausschnitt an `let`, `if` und `prev`; ihr Inhalt ist nicht abgenommen.
 
 ## Der Grundsatz
 
