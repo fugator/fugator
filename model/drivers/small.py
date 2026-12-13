@@ -15,8 +15,9 @@ what the definition brings: a block marked `small top` gives the definition in i
 in the lines after it, the patterns only that expression uses.
 
 It also counts how the small world divides into the three verdicts, and at which
-open question the third verdict stops. The programs are split over the cores, each share
-examined in a process of its own (api.spread); what it reports does not depend on how many.
+open question the third verdict stops. In `check` and in `risk` the programs are split over
+the cores, each share in a process of its own (api.spread); what it reports does not depend
+on how many.
 """
 import functools
 import itertools
@@ -124,14 +125,24 @@ def judging(api, definition):
     return functools.cache(lambda expression: judged(api, joined(definition, expression)))
 
 
-def verdicts(api):
-    """Every program with its verdict; `risk` compares these between two states of the model."""
-    for definition, expression in all_programs(api):
+def judge(api, programs):
+    """Each of these programs, given as (definition, expression), with its verdict."""
+    out = []
+    for definition, expression in programs:
         text = joined(definition, expression)
         try:
-            yield text, verdict(api, text)
+            out.append((text, verdict(api, text)))
         except Exception as e:                           # noqa: BLE001
-            yield text, ('crash', f'{type(e).__name__}: {e}')
+            out.append((text, ('crash', f'{type(e).__name__}: {e}')))
+    return out
+
+
+def verdicts(api):
+    """Every program with its verdict, in the order of all_programs, the programs split over the cores (api.spread);
+    `risk` compares these between two states of the model."""
+    shares = api.spread(judge, list(all_programs(api)))
+    for row in itertools.zip_longest(*shares):
+        yield from (pair for pair in row if pair is not None)
 
 
 def examine(api, programs):

@@ -73,7 +73,7 @@ import subprocess     # noqa: E402
 import tarfile        # noqa: E402
 import tempfile       # noqa: E402
 import types          # noqa: E402
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor    # noqa: E402
+from concurrent.futures import ProcessPoolExecutor    # noqa: E402
 from dataclasses import dataclass, field    # noqa: E402
 from pathlib import Path                    # noqa: E402
 
@@ -808,13 +808,14 @@ class Spec:
 
     def spread(self, path, api, part, items):
         """api.spread(part, items) of the driver at this path: part, a function at the top of that driver, works on
-        the items split over the cores, each share in a process of its own, and what each share returns comes back, in
-        the order of the shares. Every process is started the way Windows starts one, on every system, so it loads the
-        vault itself (driver_part); the cases of the guarantees it counts are added to those counted here."""
+        the items split over the cores, the k-th share holding every n-th item from the k-th on, each share in a process
+        of its own. What each share returns comes back as JSON gives it back, in the order of the shares, and so does it
+        with one core, where part runs here. Every process is started the way Windows starts one, on every system, so it
+        loads the vault itself (driver_part); the cases of the guarantees it counts are added to those counted here."""
         cores = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1
         n = min(cores, len(items))
         if n <= 1:
-            return [part(api, items)]
+            return [json.loads(json.dumps(part(api, items)))]
         overlays = [note.name for note in self.overlays]
         with ProcessPoolExecutor(n, mp_context=multiprocessing.get_context('spawn')) as pool:
             done = list(pool.map(driver_part, [str(self.vault)] * n, [overlays] * n, [path] * n, [part.__name__] * n,
@@ -823,14 +824,15 @@ class Spec:
             for ident, counts in cases.items():
                 if ident in self.cases:
                     self.cases[ident] = [a + b for a, b in zip(self.cases[ident], counts)]
-        return [result for result, _ in done]
+        return [json.loads(result) for result, _ in done]
 
 
 def driver_part(vault, overlays, path, name, items):
     """One share of the work of a driver, in a process of its own (Spec.spread): the vault loaded again, the same
-    decisions on top, the function of the driver by its name, and the cases of the guarantees counted on the way."""
+    decisions on top, the function of the driver by its name, what it returns as JSON, and the cases of the guarantees
+    counted on the way."""
     spec = Spec(vault, overlays).load()
-    return runpy.run_path(path)[name](spec.api(), items), spec.cases
+    return json.dumps(runpy.run_path(path)[name](spec.api(), items)), spec.cases
 
 
 class Checker(doctest.OutputChecker):
@@ -1323,8 +1325,9 @@ def cmd_verdicts(args):
         print(f'ERROR {Path(path).name}:{line}: {problem}', file=sys.stderr)
     if spec.problems:
         return 1
-    api = types.SimpleNamespace(**spec.ns, SMALL=spec.small(), SMALL_TOP=spec.small_top(), CORPUS=CORPUS)
+    api = spec.api()
     for path in sorted(Path(args['drivers']).glob('*.py')):
+        api.spread = functools.partial(spec.spread, str(path), api)
         driver = runpy.run_path(str(path))
         for case, verdict in driver['verdicts'](api) if 'verdicts' in driver else ():
             print(json.dumps([path.name, case, verdict], ensure_ascii=False))
@@ -1490,9 +1493,8 @@ def cmd_risk(args):
                     (Path(tmp) / rel).parent.mkdir(parents=True, exist_ok=True)
                     (Path(tmp) / rel).write_bytes(content)
             drivers = root / 'model' / 'drivers'
-            with ThreadPoolExecutor(2) as pool:                 # both sides at the same time, each in a process of its own
-                before, after = pool.map(lambda sides: fingerprint(*sides), [(Path(tmp) / 'docs', drivers, root / 'docs'),
-                                                                             (root / 'docs', drivers, Path(tmp) / 'docs')])
+            before = fingerprint(Path(tmp) / 'docs', drivers, root / 'docs')
+            after = fingerprint(root / 'docs', drivers, Path(tmp) / 'docs')
         if before is None or after is None:
             found.append(('B', 'the model does not load on one side, so verdicts cannot be compared', 'model'))
         else:
