@@ -15,7 +15,7 @@ needs:
 ---
 # Eintritt: `(entered?)`
 
-`(entered?)` sagt, ob ein Teil des Programms gerade zu laufen beginnt (E7). Es ist keine Form, sondern ein eingebauter Wert (kern 1.3), geschrieben als Aufruf ohne Argument; dass es sich im Modell mit `@form` einträgt, sagt nur, wie ein solcher Aufruf ausgewertet wird. Das Kapitel bringt `(entered?)` für die Zweige von `if` und für die oberste Ebene ins Modell (kern 4.4 Nr. 1, 4 und 5). Was es in den übrigen Kontexten bedeutet, was ein `reset-when` oder ein langsamerer Kontext an ihm ändert und was ein Swap als Eintritt zählt, enthält das Modell noch nicht; das steht in den Kästen am Ende.
+`(entered?)` sagt, ob ein Teil des Programms gerade zu laufen beginnt (E7). Es ist keine Form, sondern ein eingebauter Wert (kern 1.3), geschrieben als Aufruf ohne Argument; dass es sich im Modell mit `@form` einträgt, sagt nur, wie ein solcher Aufruf ausgewertet wird. Das Kapitel bringt `(entered?)` für die Zweige von `if` und für die oberste Ebene ins Modell (kern 4.4 Nr. 1, 4 und 5); den Körper eines Elements von `for-each` bringt [[48-for-each]] dazu ([[EACH-14]]). Was es in den übrigen Kontexten bedeutet, was ein `reset-when` oder ein langsamerer Kontext an ihm ändert und was ein Swap als Eintritt zählt, enthält das Modell noch nicht; das steht in den Kästen am Ende.
 
 ## Was der Prüfer an `(entered?)` aufschreibt
 
@@ -139,14 +139,6 @@ In der Bedingung steht `(entered?)` nicht im Körper; es liest den Kontext, in d
     (_ false)))
 ```
 
-> [!missing] element-entry
-> Der Körper eines Elements von `for-each` ist ein Kontext (kern 4.4 Nr. 1); ein neuer Schlüssel oder Index ist ein Eintritt, auf der GPU eine neue Generation des Platzes (kern 4.4 Nr. 2). Das Modell kennt `for-each` noch nicht.
-
-```fuga clean open=library
-(for-each [p [1 2 3]]
-  (entered?))
-```
-
 > [!missing] texel-entry
 > In einem eigenen Zweig eines Texel-Operators ist `(entered?)` nicht erlaubt ([[ENTER-05]]). Das Modell kennt weder Raster noch Lifting.
 
@@ -189,7 +181,7 @@ In der Bedingung eines `reset-when` oder `every-when` rechnet das Modell, wie di
 ### Fehlende Werte
 
 > [!missing] missing-value-entry
-> Ein Tick, in dem ein Zweig nur deshalb nicht lief, weil ein Wert fehlte, zählt für `(entered?)` nicht: Läuft danach derselbe Zweig weiter, gibt es keinen Eintritt (`ne-abschluss.md` 5.2b Regel 5). Das Modell kennt keinen Ausdruck ohne Wert; wo einer scheitern könnte, hält es vorher an.
+> Ein Tick, in dem ein Zweig nur deshalb nicht lief, weil ein Wert fehlte, zählt für `(entered?)` nicht: Läuft danach derselbe Zweig weiter, gibt es keinen Eintritt (`ne-abschluss.md` 5.2b Regel 5); für ein Element eines `for-each` sagt es [[EACH-38]]. Das Modell kennt keinen Ausdruck ohne Wert; wo einer scheitern könnte, hält es vorher an.
 
 ## Kleine Programme
 
