@@ -38,6 +38,8 @@ model/                 lässt die Spezifikation laufen
   mutation.py          Gegenprobe: Sind die Beispiele scharf genug?
   selftest.py          Gegenprobe: Meldet das Werkzeug, was es melden soll?
   drivers/             Prüfungen über viele Programme oder Abläufe
+engine/                die Engine: Code in Rust, ihre Tests und ihr Vergleich mit dem Modell; sagt nichts über Fuga
+  README.md            was hier liegt
 ```
 
 Einstellungen in Obsidian: Wikilinks an, neue Verweise mit kürzestem Pfad, Verweise beim Umbenennen nachziehen, Vorlagen aus `_templates`. Gebraucht werden nur mitgelieferte Funktionen (Eigenschaften, Einbetten, Rückverweise, Bases, Vorlagen), keine Plugins aus der Community.
@@ -59,13 +61,14 @@ Einstellungen in Obsidian: Wikilinks an, neue Verweise mit kürzestem Pfad, Verw
 | Code, der den Regeln zuträgt | im Kapitel | Block `python` (Gerüst) |
 | eine Prüfung über viele Programme oder Abläufe | `model/drivers/` | Python |
 | laden, prüfen, berichten | `model/` | Python |
+| Code der Engine, ihre Tests und ihr Vergleich mit dem Modell | `engine/` | Rust, englisch; nie ein Satz über Fuga ([[ADR-0055]]) |
 | Gedanken, die noch kein Vorschlag sind | `brainstorming/` | frei; dort steht nie eine Entscheidung |
 | was ein Themenpaket vorschlägt | `brainstorming/packages/` | ein Dokument je Paket; nach der ersten Karte kommt nur an seinem Ende etwas dazu ([[ADR-0043]]) |
 | wie Agenten arbeiten | `AGENTS.md`, `.claude/skills/` | englisch |
 | welches Modell welche Rolle spielt | `.claude/agents/` | englisch; nie in einem Skill, einem Auftrag oder einer Notiz |
 | ein Auftrag an einen Agenten | Issue bei GitHub | englisch; nie entschiedener Text |
 
-Noch ohne Ordner: ganze Programme (der Korpus), die Architektur der Engine (Blueprint v5) und das Handbuch. Gehört eine Frage zu einem Teil der Sprache, der noch kein Kapitel hat, entsteht das Kapitel als Karte mit einem Kasten `[!missing]`.
+Noch ohne Ordner: ganze Programme (der Korpus), Blueprint v5 mit der Architektur der Engine über das Rückgrat hinaus, das [[ADR-0053]] Satz 5 festlegt, und das Handbuch. Gehört eine Frage zu einem Teil der Sprache, der noch kein Kapitel hat, entsteht das Kapitel als Karte mit einem Kasten `[!missing]`.
 
 ## Eine Notiz je Sache
 
@@ -190,6 +193,7 @@ Zwei Listen, eine je Seite. Was auf Johannes wartet, steht als Notiz im Vault un
 | `proposal` | `propose-decision`, dann `challenge` | A |
 | `record` | `record-decision` | C |
 | `package` | `run-package` | C |
+| `engine` | keiner; `AGENTS.md` Regeln 26 bis 30 | A; B, wenn sich ändert, woran die Engine gemessen wird oder woraus sie gebaut wird |
 | `tool` | keiner; `AGENTS.md` Regel 18 | B |
 | `bug` | `check-model` | folgt aus dem, was die Behebung berührt |
 
