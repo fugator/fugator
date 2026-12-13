@@ -38,7 +38,7 @@ Mit 30 Hz kommt nicht in jedem Tick von `main` ein Event an; dann liest er keine
 
 ## Modell
 
-Events sind im Modell eine Sammlung, aber keine Liste ([[48-for-each]]): die Werte in der Folge, in der der Tick sie liest. Ein `prev`, das Events eines früheren Ticks läse, hält an [[NR-86]] an (`CARRIED` in [[TICK-01]]): Events „leben einen Tick“ (E2), und was ein `prev` über sie gibt, sagt kein Satz. Was das Modell sonst mit Events tut, steht in [[61-ports]] unter „Lesen“.
+Events sind im Modell eine Sammlung, aber keine Liste ([[48-for-each]]): die Werte in der Folge, in der der Tick sie liest. Ein `prev` über Events hält an [[NR-86]] an: Events „leben einen Tick“ (E2), und was ein `prev` über sie gibt, sagt kein entschiedener Text eindeutig. Sieht das Modell schon der Form des Ziels an, dass es Events sind (`has_events` in [[61-ports]]), hält es beim Prüfen an, auch wo das `prev` nie rechnet; sonst, sobald ein `prev` Events aus einem früheren Tick liest (`CARRIED` in [[TICK-01]]). Sieht es keines von beiden, gibt es einen Wert: etwa wo das Ziel eines `prev` der Wert eines Aufrufs `(f es)` ist und das `prev` im Zweig eines `if` steht, der nicht läuft; diesen Zweig rechnet das Modell nur probeweise, und was die Probe liest, behält der Tick nicht (Kasten `signatures` in [[20-expressions]]). Was das Modell sonst mit Events tut, steht in [[61-ports]] unter „Lesen“.
 
 ```python
 def carried_events(value):
@@ -47,5 +47,13 @@ def carried_events(value):
         open_question('NR-86', f'ein prev liest die Events {show_value(value)} aus einem früheren Tick')
 
 
+def carried_stops(facts):
+    """NR-86: a prev over what the form shows to be events, also where the prev never runs."""
+    for p in facts.notes.get('prevs', []):
+        if has_events(tree_at(facts, p.place).items[1], facts, island_heads(facts.top)) is True:
+            leave_open(facts, 'NR-86', f'das prev in Zeile {p.line} trüge Events in einen späteren Tick')
+
+
 CARRIED.append(carried_events)
+AFTER.append(carried_stops)
 ```

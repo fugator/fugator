@@ -512,7 +512,7 @@ def has_state(node, facts):
 ```
 
 > [!missing] rasters
-> Ein Raster ist keine Sammlung (kern 5.1, E9): Raster werden geliftet und nie durchlaufen, Sammlungen werden durchlaufen und nie geliftet (W4). Aggregate über Raster gehören zum Paket Raster und GPU. Das Modell kennt keine Raster; wo es darauf ankommt, ob ein Aggregat eine Sammlung bekommt, und der Text das nicht zeigt, hält es an.
+> Ein Raster ist keine Sammlung (kern 5.1, E9): Raster werden geliftet und nie durchlaufen, Sammlungen werden durchlaufen und nie geliftet (W4). Aggregate über Raster gehören zum Paket Raster und GPU. Das Modell kennt keine Raster; wo es darauf ankommt, ob ein Aggregat eine Sammlung bekommt, und der Text das nicht zeigt, hält es an. Ebenso hält es an `:size` am Kopf einer Island an, das nach E9 Regel 12 ihre Bezugsgröße für `(rel k)` nennt ([[ISLAND-12]]).
 
 ```fuga clean open=rasters
 (let [f (fn [xs] (mean xs (fn [x] x) :else 0))]
