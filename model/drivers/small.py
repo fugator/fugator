@@ -133,36 +133,19 @@ def verdicts(api):
             yield text, ('crash', f'{type(e).__name__}: {e}')
 
 
-
-
-# ---- PROBE ONLY (issue #169): run the programs over several processes where fork exists; not for merging ----------
-import os as _os
-import time as _time
-import multiprocessing as _mp
-
-
-def _cases_of(api):
-    """The counters of check (spec.cases), reached through the wrappers it put around the guarantees."""
-    for _, wrapper in api.GUARANTEES.values():
-        for cell in wrapper.__closure__ or ():
-            obj = cell.cell_contents
-            if isinstance(getattr(obj, 'cases', None), dict):
-                return obj.cases
-    return {}
-
-
-def _examine(api, items):
+def run(api):
     counts = {'error': 0, 'determined': 0}
     questions, found = {}, []
+
     total = defined = 0
-    for index, (definition, expression) in items:
+    for definition, expression in all_programs(api):
         text = joined(definition, expression)
         total += 1
         defined += bool(definition)
         try:
             kind, detail = verdict(api, text)
         except Exception as e:                       # noqa: BLE001
-            found.append((index, f'{type(e).__name__} at {text}: {e}'))
+            found.append(f'{type(e).__name__} at {text}: {e}')
             continue
         if kind == 'open':
             questions[detail] = questions.get(detail, 0) + 1
@@ -171,82 +154,23 @@ def _examine(api, items):
         for name, other in (('renamed', renamed(text)), ('wrapped', joined(definition, f'(let [z 1] {expression})'))):
             try:
                 if verdict(api, other) != (kind, detail):
-                    found.append((index, f'{name} differs: {text} gives {detail}, {other} gives {verdict(api, other)[1]}'))
+                    found.append(f'{name} differs: {text} gives {detail}, {other} gives {verdict(api, other)[1]}')
             except Exception as e:                   # noqa: BLE001
-                found.append((index, f'{type(e).__name__} at {other}: {e}'))
+                found.append(f'{type(e).__name__} at {other}: {e}')
         judge = judging(api, definition)
         for ident, (about, holds) in api.GUARANTEES.items():
             try:
                 if about == 'program' and not holds(expression, judge):
-                    found.append((index, f'{ident} does not hold: {text}'))
+                    found.append(f'{ident} does not hold: {text}')
             except Exception as e:                   # noqa: BLE001
-                found.append((index, f'{type(e).__name__} in {ident} at {text}: {e}'))
+                found.append(f'{type(e).__name__} in {ident} at {text}: {e}')
         if kind == 'determined':
             trees, cells = api.read(text), {}
             for _ in range(TICKS):
                 for ident, (about, holds) in api.GUARANTEES.items():
                     if about == 'tick' and not holds(trees, cells):
-                        found.append((index, f'{ident} does not hold: {text} with the cells {cells}'))
+                        found.append(f'{ident} does not hold: {text} with the cells {cells}')
                 cells = api.tick(trees, cells)[1]
-    return counts, questions, found, total, defined
-
-
-_SHARED = {}
-
-
-def _part(k):
-    api, items, n = _SHARED['api'], _SHARED['items'], _SHARED['n']
-    before = {i: list(v) for i, v in _cases_of(api).items()}
-    result = _examine(api, items[k::n])
-    after = _cases_of(api)
-    return result, {i: [a - b for a, b in zip(after[i], before.get(i, [0, 0, 0]))] for i in after}
-
-
-def _spread(api, items, n):
-    """Forked processes inherit the model; nothing but the results is pickled."""
-    _SHARED.update(api=api, items=items, n=n)
-    ctx = _mp.get_context('fork')
-    pipes, procs = [], []
-    for k in range(n):
-        here, there = ctx.Pipe(duplex=False)
-        proc = ctx.Process(target=lambda k=k, there=there: (there.send(_part(k)), there.close()))
-        proc.start()
-        pipes.append(here)
-        procs.append(proc)
-    out = [here.recv() for here in pipes]
-    for proc in procs:
-        proc.join()
-    return out
-
-
-def run(api):
-    items = list(enumerate(all_programs(api)))
-    fork = 'fork' in _mp.get_all_start_methods()
-    n = (_os.cpu_count() or 1) if fork else 1
-    if fork and SIZE >= 6:                            # how much several processes bring on this machine, on a sample
-        sample = items[:40000]
-        t = _time.perf_counter(); _spread(api, sample, 1); one = _time.perf_counter() - t
-        t = _time.perf_counter(); _spread(api, sample, n); many = _time.perf_counter() - t
-        yield 'ok', f'PROBE {len(sample)} programs: 1 process {one:.1f} s, {n} processes {many:.1f} s (cpu_count {_os.cpu_count()})'
-    t = _time.perf_counter()
-    parts = _spread(api, items, n) if n > 1 else [(_examine(api, items), {})]
-    counts = {'error': 0, 'determined': 0}
-    questions, found = {}, []
-    total = defined = 0
-    cases = _cases_of(api)
-    for (c, q, f, tot, d), delta in parts:
-        for key in counts:
-            counts[key] += c[key]
-        for key, v in q.items():
-            questions[key] = questions.get(key, 0) + v
-        found += f
-        total += tot
-        defined += d
-        for ident, v in delta.items():
-            cases[ident] = [a + b for a, b in zip(cases.get(ident, [0, 0, 0]), v)]
-    found = [text for _, text in sorted(found, key=lambda x: x[0])]
-    if n > 1:
-        yield 'ok', f'PROBE all programs with {n} processes: {_time.perf_counter() - t:.1f} s'
     yield 'ok', (f'{total} programs up to {SIZE} nodes, {defined} of them a definition and an expression that uses it, '
                  f'{TICKS} ticks each: {counts["error"]} with an error, {counts["determined"]} determined, '
                  f'{sum(questions.values())} not determined')
