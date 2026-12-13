@@ -548,6 +548,10 @@ def path_does_not_exist(root):
     append(root / 'AGENTS.md', 'See `docs/nowhere/file.md`.')
 
 
+def engine_path_does_not_exist(root):
+    append(root / 'AGENTS.md', 'See `engine/nowhere/file.rs`.')
+
+
 def command_does_not_exist(root):
     append(root / 'AGENTS.md', 'Run `python model/spec.py frobnicate`.')
 
@@ -820,6 +824,7 @@ DEFECTS = [
     ('a listed skill without folder', skill_listed_only, ['there is no such folder'], False),
     ('a skill whose name is not its folder', skill_name_differs, ['is not the name of the folder'], False),
     ('AGENTS.md names a path that does not exist', path_does_not_exist, ['names docs/nowhere/file.md'], False),
+    ('AGENTS.md names a path under engine/ that does not exist', engine_path_does_not_exist, ['names engine/nowhere/file.rs'], False),
     ('AGENTS.md names a command that does not exist', command_does_not_exist, ['names the command frobnicate'], False),
     ('a folder the map does not mention', folder_not_in_map, ['what belongs in docs/misc/'], False),
     ('a CLAUDE.md with text of its own', claude_md_own_text, ['may hold one line only'], False),
@@ -1119,6 +1124,80 @@ def stop_removed(root):
     sub(one(root, 'chapter', PLUS_STOPS), PLUS_STOPS, r'\g<1>a + b)')
 
 
+ENGINE_FILES = {                                     # an engine as its first pull request might bring it (ADR-0060 sentence 1)
+    'engine/README.md': '# engine\n',
+    'engine/Cargo.toml': '[workspace]\nmembers = ["conformance"]\n',
+    'engine/spec-commit': '057af43\n',
+    'engine/src/lib.rs': 'pub fn tick() {}\n',
+    'engine/conformance/src/main.rs': 'fn main() {}\n',
+    'engine/conformance/README.md': '# conformance\n',
+    'engine/conformance/stops.txt': 'every-when #200\nfor-each #201\n',
+}
+
+
+def engine_world(root):
+    # the repository may hold no engine yet, so the case brings its own, into both copies
+    for rel, text in ENGINE_FILES.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding='utf-8')
+
+
+def engine_code_changed(root):
+    append(root / 'engine' / 'src' / 'lib.rs', 'pub fn read() {}')
+
+
+def engine_test_added(root):
+    (root / 'engine' / 'tests').mkdir()
+    (root / 'engine' / 'tests' / 'reading.rs').write_text('#[test]\nfn twice() {}\n', encoding='utf-8')
+
+
+def engine_text_changed(root):
+    append(root / 'engine' / 'README.md', 'How to build it.')
+
+
+def engine_build_script(root):
+    # Rust, but outside the folders of the code of a crate: Cargo runs it before the build
+    (root / 'engine' / 'build.rs').write_text('fn main() {}\n', encoding='utf-8')
+
+
+def engine_crate_added(root):
+    append(root / 'engine' / 'Cargo.toml', '[workspace.dependencies]\nlibm = "0.2"')
+
+
+def engine_commit_moves(root):
+    (root / 'engine' / 'spec-commit').write_text('a189f6f\n', encoding='utf-8')
+
+
+def engine_comparison_changed(root):
+    append(root / 'engine' / 'conformance' / 'src' / 'main.rs', '// the effects too')
+
+
+def engine_comparison_text(root):
+    append(root / 'engine' / 'conformance' / 'README.md', 'How to run it.')
+
+
+def engine_stop_gone(root):
+    (root / 'engine' / 'conformance' / 'stops.txt').write_text('for-each #201\n', encoding='utf-8')
+
+
+def engine_stop_added(root):
+    append(root / 'engine' / 'conformance' / 'stops.txt', 'smooth #202')
+
+
+def engine_stop_changed(root):
+    (root / 'engine' / 'conformance' / 'stops.txt').write_text('every-when #203\nfor-each #201\n', encoding='utf-8')
+
+
+def engine_stops_gone(root):
+    (root / 'engine' / 'conformance' / 'stops.txt').unlink()
+
+
+def engine_built(root):
+    # what cargo build leaves behind: git does not see it, and neither does risk
+    (root / 'engine' / 'target' / 'debug').mkdir(parents=True)
+    (root / 'engine' / 'target' / 'debug' / 'fugator').write_bytes(b'\x7fELF')
+
+
 RISKS = [
     ('nothing changes', None, unchanged, 'A', True),
     ('a new open question', None, new_question, 'A', False),
@@ -1168,6 +1247,20 @@ RISKS = [
     ('an open question moves and becomes a rule', None, question_moves_as_rule, 'STOP', False),
     ('the document of a topic package changes in its middle', None, package_changed, 'STOP', False),
     ('the document of a topic package grows at its end', None, package_grew, 'B', False),
+    ('the engine comes, with its comparison and its list of reasons to stop', None, engine_world, 'B', False),
+    ('the code of the engine changes', engine_world, engine_code_changed, 'A', False),
+    ('the engine gets a test', engine_world, engine_test_added, 'A', False),
+    ('the text of the engine changes', engine_world, engine_text_changed, 'A', False),
+    ('the engine gets a build script', engine_world, engine_build_script, 'B', False),
+    ('a crate comes into the engine', engine_world, engine_crate_added, 'B', False),
+    ('the commit the engine is judged against moves', engine_world, engine_commit_moves, 'B', False),
+    ('the comparison of the engine with the model changes', engine_world, engine_comparison_changed, 'B', False),
+    ('the text of the comparison of the engine changes', engine_world, engine_comparison_text, 'B', False),
+    ('the engine stops for one reason less', engine_world, engine_stop_gone, 'A', False),
+    ('the engine stops for one reason more', engine_world, engine_stop_added, 'B', False),
+    ('a reason the engine stops for changes', engine_world, engine_stop_changed, 'B', False),
+    ('the list of reasons the engine stops for disappears', engine_world, engine_stops_gone, 'B', False),
+    ('Cargo builds the engine', engine_world, engine_built, 'A', False),
 ]
 
 
@@ -1195,7 +1288,7 @@ def clear(path):
 def fresh(work, history=True):
     """Bring the copy back to the state of the repository and plant the fixture; the history folders are copied only once, or left out."""
     for name in ('AGENTS.md', 'README.md', 'CLAUDE.md', 'CLAUDE.local.md', 'THIRD-PARTY.md', '.gitattributes', '.gitignore',
-                 '.agents', '.claude', '.github', 'model'):
+                 '.agents', '.claude', '.github', 'model', 'engine'):
         clear(work / name)
     for name in ('AGENTS.md', 'CLAUDE.md', 'README.md', 'THIRD-PARTY.md', '.gitattributes', '.gitignore'):
         if (REPO / name).is_file():
@@ -1203,6 +1296,8 @@ def fresh(work, history=True):
     for name in ('.claude', '.github', 'model'):
         if (REPO / name).is_dir():
             shutil.copytree(REPO / name, work / name, ignore=shutil.ignore_patterns('__pycache__', 'worktrees', 'settings.local.json'))
+    if (REPO / 'engine').is_dir():                   # without what Cargo built
+        shutil.copytree(REPO / 'engine', work / 'engine', ignore=lambda folder, names: ['target'] if Path(folder) == REPO / 'engine' else [])
     (work / 'docs').mkdir(exist_ok=True)
     for child in (work / 'docs').iterdir():
         if child.name not in HISTORY or not history:
