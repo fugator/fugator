@@ -52,9 +52,9 @@ Darum hat ein rekursiver Operator, der `(entered?)` liest, Zustand, sobald sein 
 (g 2)
 ```
 
-Ebenso in einem Element-Körper: Ruft der Startwert `frisch` im Körper eines `for-each` auf, verlangt der Satz E-REIN-05 am Aufruf `(frisch)` in Zeile 2. Das Modell kennt `for-each` nicht (Kasten `library` in [[20-expressions]]):
+Ebenso in einem Element-Körper: Ruft der Startwert `frisch` im Körper eines `for-each` auf, verlangt der Satz E-REIN-05 am Aufruf `(frisch)` in Zeile 2. Das Modell hält an (Kasten `derived` in [[52-defop]]):
 
-```fuga open=library
+```fuga open=derived
 (defop frisch [] -> Bool (entered?))
 (let [a (prev a (for-each [x (list 1 2)] (frisch)))]
   a)

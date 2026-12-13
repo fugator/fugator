@@ -63,6 +63,7 @@ LOOKUPS = []              # functions(name, scope, in_prev) -> (binding, how) or
 WAITING = []              # functions(name, scope) -> True if a call of the name, where nothing binds it and it names no core form, waits for a question (chapter 52)
 AROUND = []               # functions(trees) -> frames the top level puts around every tree (chapter 52)
 AFTER = []                # functions(facts) that look at the whole walk once it is done (chapter 52)
+BRACKETS = {}             # opening bracket -> (scanner, evaluator) of a bracket without a head that is a value (chapter 64)
 CORE_FORMS = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface', 'instance', 'defisland',
               'fn', 'let', 'if', 'match', 'for-each', 'prev', 'reset-when', 'every-when', 'catch')    # kern 1.1
 
@@ -99,6 +100,8 @@ def scan(node, scope, owner, facts):
         leave_open(facts, 'holes', f'_ in Zeile {node.line}')
     elif begins_with_digit(node) or begins_with_other_digit(node):
         leave_open(facts, 'NR-43', f'Blatt {node.text} in Zeile {node.line}')
+    elif isinstance(node, Seq) and node.open in BRACKETS:
+        BRACKETS[node.open][0](node, scope, owner, facts)
     elif isinstance(node, Seq):
         leave_open(facts, 'values', f'Klammer {node.open} in Zeile {node.line}')
 
@@ -355,7 +358,7 @@ Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Pro
 ```
 
 ```fuga clean open=library
-(let [p (iterate 0 20 (fn [p i] (+ p 1)))]
+(let [p (generate (rel 1.0) (fn [p] (fbm p)))]
   p)
 ```
 
@@ -449,10 +452,10 @@ Die falsche Art hat auch der Wert eines Namens am Kopf eines Aufrufs, der keine 
 ```
 
 > [!missing] values
-> Strings, Keywords, Vektoren, Maps, Records und Feldpfade kommen mit den Kapiteln ihrer Formen. Was in einem Vektor, einer Map oder einer Klammer ohne Namen am Kopf steht, liest der Prüfer bis dahin nicht ([[ADR-0010]]).
+> Strings, Keywords, Maps, Records und Feldpfade kommen mit den Kapiteln ihrer Formen; ein Vektor ist eine Liste ([[COLL-05]]). Was in einer Map oder einer Klammer ohne Namen am Kopf steht, liest der Prüfer bis dahin nicht ([[ADR-0010]]).
 
 ```fuga clean open=values
-[1 2]
+{:a 1}
 ```
 
 ```fuga clean open=values
@@ -466,7 +469,7 @@ Die falsche Art hat auch der Wert eines Namens am Kopf eines Aufrufs, der keine 
 Auch hier liest der Prüfer beide Zweige:
 
 ```fuga clean open=values
-(if (< 1 2) 1 [2])
+(if (< 1 2) 1 {:a 2})
 ```
 
 Eine Klammer ohne Namen am Kopf liest er ebenso wenig:
@@ -591,6 +594,8 @@ def evaluate(node, env, run):
             return value([evaluate(a, env, run) for a in node.items[1:]], run, node)
         if head in OPERATORS:
             return apply_operator(head, [evaluate(a, env, run) for a in node.items[1:]])
+    if isinstance(node, Seq) and node.open in BRACKETS:
+        return BRACKETS[node.open][1](node, env, run)
     not_modelled('values', f'Zeile {node.line}')
 
 
@@ -604,7 +609,7 @@ def evaluate_body(body, env, run):
 
 Der Kopf eines Aufrufs ist ein Name wie jeder andere: Bindet ein `let` oder ein Parameter ihn, wird sein Wert aufgerufen, auch wenn ein Operator oder eine Form des Modells so heißt, die keine Kernform ist ([[LET-10]]). Ebenso der Name, den ein `defop` definiert ([[52-defop]]). Was das Aufrufen heißt, sagt das Kapitel der Form, die den Wert liefert ([[50-fn]], [[52-defop]]); ist der Wert keine Funktion, ist das Programm nicht bestimmt (Kasten `signatures`). Der Wert bekommt die Argumente, den Tick und den Aufruf selbst, denn an dessen Ort legt ein Operator seine Instanz.
 
-Ein Körper rechnet seine Ausdrücke in ihrer Folge, und sein Wert ist der des letzten ([[LET-05]]); so rechnen ihn `let`, `fn`, `defop`, `reset-when`, `every-when`, `do` und die Ausdrücke von `main` ([[TICK-06]]). Dass alle vor dem letzten den Typ `Unit` haben, prüft der Prüfer, bevor gerechnet wird ([[LET-12]]).
+Ein Körper rechnet seine Ausdrücke in ihrer Folge, und sein Wert ist der des letzten ([[LET-05]]); so rechnen ihn `let`, `fn`, `defop`, `reset-when`, `every-when`, `do`, `for-each` für jedes Element ([[EACH-02]]) und die Ausdrücke von `main` ([[TICK-06]]). Dass alle vor dem letzten den Typ `Unit` haben, prüft der Prüfer, bevor gerechnet wird ([[LET-12]]).
 
 ## Kleine Programme
 
