@@ -4,10 +4,11 @@ The engine of Fugator, in Rust. There is no code here yet.
 
 Its first step reads, checks and runs a Fuga program tick by tick on the CPU, without a window and
 without a GPU ([ADR-0053](../docs/decisions/ADR-0053.md)). The model of the specification judges
-it: to every program it gives what the model gives, to the bit, or it stops for a reason that its
-list names with the number of an issue ([ADR-0054](../docs/decisions/ADR-0054.md)).
+it ([ADR-0054](../docs/decisions/ADR-0054.md)): where the model gives values or reports an error,
+the engine says the same, to the bit, or stops for a reason that its list names with the number
+of an issue; where the model is not determined, the engine gives no value either.
 
-Nothing in this folder says what Fuga is; that stands in the vault `docs/`
+Nothing in this folder says anything about Fuga or Fugator; that stands in the vault `docs/`
 ([ADR-0055](../docs/decisions/ADR-0055.md)). The rules for the code here are `AGENTS.md` rules 26
 to 30, and its work comes as issues of the kind `engine`.
 

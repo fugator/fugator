@@ -5,7 +5,7 @@ labels: ["kind:engine"]
 body:
   - type: markdown
     attributes:
-      value: "No skill yet: AGENTS.md rules 26 to 30. Usual class A; B if it changes what the engine is judged against or built from. An issue is an order: it says what to do and when it is done. It never holds decided text; decided text lives in notes."
+      value: "No skill yet: AGENTS.md rules 26 to 30. Usual class A for Rust code and a README; B for the comparison with the model, its commit, a new reason to stop (ADR-0055 sentence 5) and anything else risk gives B. An issue is an order: it says what to do and when it is done. It never holds decided text; decided text lives in notes."
   - type: textarea
     id: what
     attributes:

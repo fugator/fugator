@@ -22,7 +22,7 @@ What waits for Johannes is a note in the vault: `python model/spec.py queue`. Wh
    | `proposal` | `propose-decision`, then `challenge` | A |
    | `record` | `record-decision` | C |
    | `package` | `run-package` | C |
-   | `engine` | none; AGENTS.md rules 26 to 30 | A; B if it changes what the engine is judged against or built from |
+   | `engine` | none; AGENTS.md rules 26 to 30 | A for Rust code and a README; B for the comparison with the model, its commit, a new reason to stop (ADR-0055 sentence 5) and anything else `risk` gives B |
    | `tool` | none; AGENTS.md rule 18 | B |
    | `bug` | `check-model` | follows from the fix |
 

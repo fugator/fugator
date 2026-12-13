@@ -40,8 +40,8 @@ What says something about Fuga or Fugator lives in the vault `docs/`. What only 
 the specification lives in `model/` and says nothing about Fuga: if everything under `model/`
 were rewritten, the specification would be the same. The model therefore has two halves: its
 text is the Python in the notes of `docs/spec/`, its machinery is `model/`. The engine in
-`engine/` runs Fuga and says nothing about it either: if everything under `engine/` were
-rewritten, the vault would be the same (ADR-0055).
+`engine/` runs Fuga and says nothing about Fuga or Fugator either: if everything under `engine/`
+were rewritten, the vault would be the same (ADR-0055).
 
 | Path | What belongs there | Language |
 | --- | --- | --- |
@@ -157,9 +157,11 @@ conversation that cut it. So each role can be a session, a model or a tool of it
 ## Changing the engine
 
 The engine begins as a program in Rust that reads, checks and runs Fuga tick by tick on the CPU,
-without a window and without a GPU (ADR-0053). To every program it says what the model says, to
-the bit, or it stops for a reason that stands in its list with the number of an issue (ADR-0054).
-Its work comes as issues of the kind `engine` (ADR-0059).
+without a window and without a GPU (ADR-0053). The model judges it (ADR-0054): where the model
+gives values or reports an error, the engine says the same, to the bit, or stops for a reason
+that stands in its list with the number of an issue; where the model is not determined, the
+engine gives no value, no effect and no finding the model does not give. Its work comes as
+issues of the kind `engine` (ADR-0059).
 
 26. Engine code follows the rules of `docs/spec/` as far as the model runs them (ADR-0053
     sentence 2, ADR-0054 sentence 4). You MUST NOT build into it what only the code of the model
@@ -168,14 +170,14 @@ Its work comes as issues of the kind `engine` (ADR-0059).
     issue (ADR-0054 sentence 6); where no rule says what the model does, that issue is a question
     (rule 5) or a fault of the model.
 27. A crate that does not lie in this repository MUST NOT enter the engine without a decision of
-    Johannes (ADR-0059 sentence 2). With it, `THIRD-PARTY.md` names its source, version and
-    licence.
+    Johannes (ADR-0059 sentence 2); before the first one, a list of allowed licences is decided
+    (ADR-0053).
 28. Engine code MUST NOT use `unsafe` (ADR-0059 sentence 3). You SHOULD NOT silence a warning
     with `allow` or by changing the configuration of a lint; change the code, or say in the pull
     request why you cannot.
 29. You MUST NOT delete, weaken, ignore or skip a test of the engine or a case of its comparison
-    with the model to make a check pass (ADR-0059 sentence 4). Removing a test for another reason
-    is a pull request of its own that names every test it removes.
+    with the model to make a check pass (ADR-0059 sentence 4). A pull request that removes a test
+    for another reason, such as removing the code it tests, names every test it removes and why.
 30. Nothing under `engine/` states as an expectation what a Fuga program gives (ADR-0055
     sentence 2): values, findings and effects come from the model, through the comparison. Tests
     of the engine SHOULD check relations (no abort, the same bits twice, a value of the right

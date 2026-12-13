@@ -38,7 +38,7 @@ model/                 lässt die Spezifikation laufen
   mutation.py          Gegenprobe: Sind die Beispiele scharf genug?
   selftest.py          Gegenprobe: Meldet das Werkzeug, was es melden soll?
   drivers/             Prüfungen über viele Programme oder Abläufe
-engine/                die Engine: Code in Rust, ihre Tests und ihr Vergleich mit dem Modell; sagt nichts über Fuga
+engine/                die Engine: Code in Rust, ihre Tests und ihr Vergleich mit dem Modell; sagt nichts über Fuga oder Fugator
   README.md            was hier liegt
 ```
 
@@ -61,7 +61,7 @@ Einstellungen in Obsidian: Wikilinks an, neue Verweise mit kürzestem Pfad, Verw
 | Code, der den Regeln zuträgt | im Kapitel | Block `python` (Gerüst) |
 | eine Prüfung über viele Programme oder Abläufe | `model/drivers/` | Python |
 | laden, prüfen, berichten | `model/` | Python |
-| Code der Engine, ihre Tests und ihr Vergleich mit dem Modell | `engine/` | Rust, englisch; nie ein Satz über Fuga ([[ADR-0055]]) |
+| Code der Engine, ihre Tests und ihr Vergleich mit dem Modell | `engine/` | Rust, englisch; nie ein Satz über Fuga oder Fugator ([[ADR-0055]]) |
 | Gedanken, die noch kein Vorschlag sind | `brainstorming/` | frei; dort steht nie eine Entscheidung |
 | was ein Themenpaket vorschlägt | `brainstorming/packages/` | ein Dokument je Paket; nach der ersten Karte kommt nur an seinem Ende etwas dazu ([[ADR-0043]]) |
 | wie Agenten arbeiten | `AGENTS.md`, `.claude/skills/` | englisch |
@@ -193,7 +193,7 @@ Zwei Listen, eine je Seite. Was auf Johannes wartet, steht als Notiz im Vault un
 | `proposal` | `propose-decision`, dann `challenge` | A |
 | `record` | `record-decision` | C |
 | `package` | `run-package` | C |
-| `engine` | keiner; `AGENTS.md` Regeln 26 bis 30 | A; B, wenn sich ändert, woran die Engine gemessen wird oder woraus sie gebaut wird |
+| `engine` | keiner; `AGENTS.md` Regeln 26 bis 30 | A für Code in Rust und eine `README.md`; B für den Vergleich mit dem Modell, seinen Commit, einen neuen Grund zum Halten ([[ADR-0055]] Satz 5) und was `risk` dort sonst B gibt |
 | `tool` | keiner; `AGENTS.md` Regel 18 | B |
 | `bug` | `check-model` | folgt aus dem, was die Behebung berührt |
 
