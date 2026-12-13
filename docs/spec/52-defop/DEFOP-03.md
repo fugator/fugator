@@ -76,15 +76,24 @@ Ohne Zustand rechnet das Modell die Instanz auch dort:
   (f 3))
 ```
 
-Wo die Aufrufstelle in einem Kontext steht, den das Modell für einen Operator noch nicht trägt, hält es an. Liest der Körper `(entered?)`, hält das Modell an, wo der Aufruf im Körper eines `reset-when` oder eines `every-when` steht, wie an einem `(entered?)`, das selbst dort steht ([[46-entered]], Kästen `reset-entry` und `slower-entry`):
+Liest der Körper `(entered?)`, liest es den Kontext um den Aufruf, auch wo der Aufruf im Körper eines `reset-when` oder eines `every-when` steht, wie ein `(entered?)`, das selbst dort steht ([[ENTER-07]], [[ENTER-08]]):
 
-```fuga clean open=reset-entry
+```fuga clean value=true,false,false
 (defop frisch [] -> Bool (entered?))
 (reset-when true (frisch))
 ```
 
-```fuga clean open=slower-entry
+```fuga clean value=true,false,false
 (defop frisch [] -> Bool (entered?))
+(every-when true (frisch))
+```
+
+Steht das `(entered?)` im Körper des `defop` in einem Startwert und der Aufruf im Körper eines `every-when`, hält das Modell an ([[NR-20]]). Es prüft dabei nicht, ob ein Zweig dazwischen liegt, dessen Bit `(entered?)` dann läse; an einem `(entered?)`, das selbst im Körper steht, hält es in diesem Fall nicht an ([[ENTER-08]]):
+
+```fuga clean open=NR-20
+(defop frisch [] -> Bool
+  (let [e false]
+    (prev e (entered?))))
 (every-when true (frisch))
 ```
 
@@ -111,15 +120,12 @@ def parameters(inst, args, env, run):
 @rule('DEFOP-03')
 def instance_context(facts):
     """Where the model stops: a call in a context the model does not carry for an instance."""
-    resets = [e for node in facts.notes.get('resets', []) for e in node.items[2:]]
+    prevs = facts.notes.get('prevs', [])
     slower = [e for node in facts.notes.get('every-whens', []) for e in node.items[2:]]
-    entered = [n.path for n in facts.notes.get('entered', [])]
+    started = [n.path for n in facts.notes.get('entered', []) if any(in_start_of(n.path, p) for p in prevs)]
     for call, defop in operator_calls(facts):
         name = defop.items[1].text
-        if in_body(defop, entered, facts):
-            if any(lies_in(call.path, e.path) for e in resets):
-                not_modelled('reset-entry', f'{name} in Zeile {call.line} liest (entered?) im Körper eines reset-when')
-            if any(lies_in(call.path, e.path) for e in slower):
-                not_modelled('slower-entry', f'{name} in Zeile {call.line} liest (entered?) im Körper eines every-when')
+        if in_body(defop, started, facts) and any(lies_in(call.path, e.path) for e in slower):
+            open_question('NR-20', f'{name} in Zeile {call.line} liest (entered?) in einem Startwert und steht im Körper eines every-when')
     return []
 ```
