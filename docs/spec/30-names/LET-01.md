@@ -21,12 +21,12 @@ source: "kern 2 Nr. 1 (W10)"
 
 ```python
 def let_parts(node):
-    """Names, their expressions and the body of a let; None if it is not written as one."""
+    """Names, their expressions and the body of a let; None if it is not written as one. _ in place of a name binds nothing (LET-09)."""
     items = node.items
     if len(items) < 3 or not (isinstance(items[1], Seq) and items[1].open == '['):
         return None
     pairs = items[1].items
-    if len(pairs) % 2 or not all(is_name(n) for n in pairs[0::2]):
+    if len(pairs) % 2 or not all(is_name(n) or is_blank(n) for n in pairs[0::2]):
         return None
     return pairs[0::2], pairs[1::2], items[2:]
 ```

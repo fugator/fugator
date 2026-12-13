@@ -13,7 +13,7 @@ diagnostic: E-FORM-03
 
 Die Meldung `E-FORM-03` ist neu; im Fehlerkorpus steht sie noch nicht.
 
-```fuga finding=E-FORM-03@2
+```fuga finding=E-FORM-03@2,E-TYP-08@1
 (+ 1 2)
 (let a 1)
 ```

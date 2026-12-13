@@ -27,12 +27,24 @@ Auch ein Literal ist ein Ausdruck ohne Namen:
 (prev 1 0)
 ```
 
+Ein Loch `_` steht, wo ein Ausdruck stehen müsste (`kern.md` 2 Nr. 13), und das kann auch ein Name sein. Ob dort ein Ausdruck ohne Namen steht, sagen erst die Regeln für Löcher, die das Modell noch nicht kennt (Kasten `holes` in [[20-expressions]]); ebenso bei einem Feldpfad, vor dessen erstem Punkt kein Name steht ([[LET-07]]). Der Prüfer warnt dort nicht, und das Programm ist nicht bestimmt:
+
+```fuga clean open=holes
+(let [x (prev _ 0)]
+  x)
+```
+
+```fuga clean open=values
+(let [x (prev .5 0)]
+  x)
+```
+
 ## Modell
 
 ```python
 @rule('PREV-05')
 def prev_without_name(facts):
     for p in facts.notes.get('prevs', []):
-        if p.target is None:
+        if p.target is None and not p.unclear:
             yield Finding('W-ZUSTAND-03', p.line, 'prev über einem Ausdruck ohne Namen')
 ```

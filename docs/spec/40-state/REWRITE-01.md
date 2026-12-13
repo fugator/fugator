@@ -1,0 +1,24 @@
+---
+type: rule
+id: REWRITE-01
+title: "Was eine Umschreibung einsetzt"
+status: proposed
+decisions:
+  - "[[ADR-0040]]"
+implementation: "noch keine: Das Modell löst keine Umschreibung auf (Kasten `rewrites`) und setzt deshalb keinen Namen ein"
+---
+# REWRITE-01 Was eine Umschreibung einsetzt
+
+> Ein Name, den eine Umschreibung einsetzt, meint immer den Operator des Kerns oder der Bibliothek, auch wo das Programm denselben Namen bindet oder definiert.
+
+`(when c k)` steht für `(if c k (nothing))`, `(every n k)` für `(every-when (pulse-every n) k)` (kern 1.2). In `(let [nothing 5] (when c k))` meint `(nothing)` deshalb nicht die Bindung, und ein `defop` namens `pulse-every` ändert kein `every` im Programm. Eine Umschreibung "hat keine eigene Bedeutung; sie steht für Kernformen und Operatoren" (kern 1.2), nicht für Namen des Programms.
+
+Ein Name, den die Umschreibung einsetzt, ist deshalb auch kein Vorwärtsverweis auf eine spätere Bindung desselben Namens. Das Modell hält an der Umschreibung an, meldet aber nichts:
+
+```fuga clean open=rewrites
+(let [a (every 2 1)
+      pulse-every 5]
+  a)
+```
+
+Der Kopf einer Umschreibung selbst ist ein Name wie die der Bibliothek ([[LET-11]]).

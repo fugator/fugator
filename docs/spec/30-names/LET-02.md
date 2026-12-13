@@ -28,6 +28,6 @@ diagnostic: E-NAME-02
 def bound_twice(facts):
     for frame in facts.notes.get('lets', []):
         for b in frame.bindings:
-            if any(earlier.name == b.name for earlier in frame.bindings[:b.index]):
+            if any(earlier.name == b.name and earlier.index < b.index for earlier in frame.bindings):
                 yield Finding('E-NAME-02', b.line, f"Name '{b.name}' wird im selben let zweimal gebunden")
 ```

@@ -26,24 +26,6 @@ Die Umschreibungen `:on-enter :reset` und `:inactive :reset` aus kern 1.2 stehen
 
 Was kern 4.3 außerdem nennt, erreicht das Modell noch nicht, weil ihm die Formen dafür fehlen. Es hält vorher an, meist bei `library`, und das Wort eines Kastens steht deshalb noch in keinem Code. Jedes Beispiel ändert sein Urteil, sobald seine Form ins Modell kommt; dann ist sein Kasten aufzulösen.
 
-> [!missing] operator-state
-> Zustand in aufgerufenen Operatoren. Das Modell kennt kein `defop` und nur die sechs Operatoren aus [[20-expressions]], alle ohne Zustand. Den Aufruf eines anderen Operators beurteilt es schon heute nicht (`library`), ebenso das `defop` selbst.
-
-```fuga clean open=library
-(defop counter [] -> Int
-  (let [n (+ (prev n 0) 1)] n))
-(reset-when true (counter))
-```
-
-> [!missing] element-state
-> Zustand in den Instanzen eines `for-each`. Das Modell kennt `for-each` noch nicht.
-
-```fuga clean open=library
-(reset-when true
-  (for-each [p [1 2 3]]
-    (let [n (+ (prev n 0) p)] n)))
-```
-
 > [!missing] native-state
 > Zustand in nativen Operatoren, über ihre Schnittstelle (kern 4.1 Nr. 9: anlegen, zurücksetzen, freigeben, Snapshot, wiederherstellen). Das Modell kennt keinen nativen Operator.
 
@@ -61,11 +43,19 @@ Ein `every-when` im Körper hat Lauf-Zustand ([[EVERY-03]]). Im Tick des Resets 
     (every-when false t)))
 ```
 
+### Ein gezählter Schlag im Körper
+
+![[NR-49]]
+
+Bis zur Antwort hält das Modell an, wo ein `every-when` im Körper eines `reset-when` Zustand dieses Körpers in seiner Bedingung haben kann. Den Code trägt [[52-defop]], weil er dafür den Aufrufen eines `defop` folgt.
+
 ## Der Körper läuft immer
 
 ![[RESET-03]]
 
 ## Was zum Körper gehört
+
+![[RESET-04]]
 
 ![[NR-17]]
 

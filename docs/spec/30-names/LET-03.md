@@ -30,6 +30,20 @@ diagnostic: E-NAME-01
   c)
 ```
 
+Worauf ein Feldpfad verweist, sagt [[LET-07]]. Nach vorn darf auch er nur in `prev` zeigen; ausrechnen kann das Modell ihn noch nicht (Kasten `values` in [[20-expressions]]):
+
+```fuga finding=E-NAME-01@1
+(let [a p.x
+      p 1]
+  a)
+```
+
+```fuga clean open=values
+(let [a (prev p.x 0)
+      p 1]
+  a)
+```
+
 Der Verweis kann in einem inneren `let` stehen und einen Namen des äußeren meinen:
 
 ```fuga finding=E-NAME-01@2

@@ -9,7 +9,7 @@ source: "kern 7 Nr. 9 (E14)"
 
 > `(every-when c körper)`
 
-`c` ist die Bedingung. Der Körper ist wie bei `let` eine Folge von Ausdrücken ([[LET-05]]); mehr als einen kennt das Modell noch nicht (Kasten `effects` in [[30-names]]). Jede andere Gestalt ist ein Fehler ([[FORM-01]]).
+`c` ist die Bedingung. Der Körper ist wie bei `let` eine Folge von Ausdrücken ([[LET-05]], [[LET-12]]). Jede andere Gestalt ist ein Fehler ([[FORM-01]]).
 
 ```pycon
 >>> condition, body = every_when_parts(read('(every-when (< 1 2) 3)')[0])
@@ -21,7 +21,7 @@ source: "kern 7 Nr. 9 (E14)"
 [None, None]
 ```
 
-```fuga finding=E-FORM-03@2
+```fuga finding=E-FORM-03@2,E-TYP-08@1
 (+ 1 2)
 (every-when true)
 ```

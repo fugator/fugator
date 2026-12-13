@@ -8,14 +8,16 @@ Run everything from the repository root. The tools need Python 3.10 or newer and
 
 | Command | Time | What it answers |
 | --- | --- | --- |
-| `python model/spec.py check` | seconds | Is the vault consistent, does every example hold, does every guarantee hold on all small programs? |
+| `python model/spec.py check` | minutes | Is the vault consistent, does every example hold, does every guarantee hold on all small programs? |
 | `python model/spec.py queue` | instant | What waits for a decision by Johannes? |
 | `python model/spec.py gaps` | instant | What does the specification still lack? Issues are cut from this list |
-| `python model/spec.py risk --base origin/main` | seconds | Which class is my change, and why? Compares with the commit where the branch left `main`; a folder works as base too |
+| `python model/spec.py risk --base origin/main` | minutes | Which class is my change, and why? Compares with the commit where the branch left `main`; a folder works as base too |
 | `python model/spec.py run PROGRAM` | instant | What do checker and model say to this one program? `PROGRAM` is a file, `-` for standard input, or the text itself; `--ticks N` sets the length |
-| `python model/spec.py check --with ADR-<nnnn>` | seconds | What would this proposal change? Examples that flip are listed at the end |
-| `python model/mutation.py` | a minute | Would an example notice if the model were wrong in one place? `--only NOTE` for one note |
-| `python model/selftest.py` | a minute | Do `check` and `risk` still report what they must, and does `spec.py` still read the command lines it once read wrong? Run it after every change under `model/` |
+| `python model/spec.py check --with ADR-<nnnn>` | minutes | What would this proposal change? Examples that flip are listed at the end |
+| `python model/mutation.py` | minutes | Would an example notice if the model were wrong in one place? `--only NOTE` for one note |
+| `python model/selftest.py` | about a minute, less than `check` | Do `check` and `risk` still report what they must, and does `spec.py` still read the command lines it once read wrong? Run it after every change under `model/` |
+
+`check`, `check --with` and `risk` run every small program through checker and model; almost all of their time goes there, and it grows with the number of small programs. The self-test runs, in its copies, only the small programs up to the number of nodes `model/selftest.py` names (ADR-0045). Give each run the time it needs: a run cut off did not run.
 
 `Result: ok` in the last line is the only passing result. Report what you ran and what you did not run.
 
@@ -34,7 +36,9 @@ To every program the checker and the model say one of three things: a finding, n
 | `WORDING` | a decided sentence does not stand word for word in its source | restore the wording, or the note is an interpretation and gets `status: interpretation` |
 | `UNREACHED` | no example reaches these lines of the model | add the example that reaches them, or delete the lines |
 | `FOUND` | a driver found a program that breaks the checker, the model or a guarantee | reduce it to the smallest program, add that as an example to the rule it belongs to, then fix |
-| `FAIL guarantee` | no driver puts a case before a guarantee | extend a driver in `model/drivers/` (skill `extend-model`) |
+| `FAIL guarantee` | no driver puts a case before a guarantee, or a guarantee compared none of its cases (`none compared`) | extend a driver in `model/drivers/` (skill `extend-model`); for `none compared`, find out why the model never tells what to compare or why the sentence says nothing about these programs |
+
+A guarantee about whole programs counts apart the cases it did not compare (`N not compared`): there its sentence says nothing, or the model does not tell what there is to compare. They are not violations, and the grade of the guarantee speaks only of the cases it compared. A guarantee of any other kind that answers `None` is violated.
 
 A changed seal is never repaired by sealing again. Restore the text of the decision.
 
@@ -50,9 +54,10 @@ Do not make a survivor disappear by rewriting the line so that the tool no longe
 
 ## Reading `risk`
 
-`Class: A`, `B` or `C` in the last line is computed from what the change touches and from the verdicts of the model on every small program before and after.
+`Class: A`, `B` or `C` in the last line is computed from what the change touches and from the verdicts of the model on every small program and on every program of a `fuga` block of the specification, before and after; a program of an example is judged by both models (ADR-0033).
 
 - `Verdicts: … newly given` is growth: programs the model did not contain yet now have a verdict. If they stopped at an open question before, it is class C: a question is answered by a decision, never by code.
+- `inputs of sessions that stopped at an open question … now give a result or a fault of the program` is class C too: a question is answered by a decision, never by code.
 - `changed` or `withdrawn` means the model now says something else to a program it had already judged. That is never class A. Say in the pull request which rule or decision makes it right.
 - `STOP` is not a class. The change removes a note or a file of the history, or alters the text of a decided decision. Undo that part.
 

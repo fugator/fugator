@@ -3,7 +3,7 @@ type: rule
 id: RESET-02
 title: "Neubeginn"
 status: proposed
-source: "kern 4.3 (E4); die Fälle in Operatoren, `for-each` und nativem Code stehen als Kästen im Kapitel"
+source: "kern 4.3 (E4); der Fall in nativem Code steht als Kasten im Kapitel"
 ---
 # RESET-02 Neubeginn
 
@@ -60,9 +60,27 @@ Zustand außerhalb des Körpers läuft weiter, auch der in der Bedingung:
     n))
 ```
 
-Ein `prev` im Körper, das auf einen Namen außerhalb zurückblickt, liest eine Zelle außerhalb des Körpers. Ob der Reset es trotzdem erreicht, sagt der Text nicht ([[NR-17]]).
+Ein `prev` im Körper, das auf einen Namen außerhalb zurückblickt, liest eine Zelle außerhalb des Körpers; die erreicht der Neubeginn nicht ([[RESET-04]]).
 
-Die Fälle nach "auch" kann das Modell nicht zeigen; für sie stehen im Kapitel drei Kästen.
+Auch Zustand in einem aufgerufenen Operator beginnt neu, denn sein Körper liegt an der Aufrufstelle ([[DEFOP-03]]), hier im Körper des `reset-when`:
+
+```fuga clean value=1,2,1,2,3
+(defop zaehler [] -> Int
+  (let [n (+ (prev n 0) 1)] n))
+(let [t (+ (prev t 0) 1)]
+  (reset-when (= t 3) (zaehler)))
+```
+
+Auch Zustand in den Instanzen eines `for-each` beginnt neu, denn jedes Element hat seinen Ort im `for-each` ([[EACH-12]]), hier im Körper des `reset-when`:
+
+```fuga clean value=[1|2],[2|4],[1|2],[2|4]
+(let [t (+ (prev t 0) 1)]
+  (reset-when (= t 3)
+    (for-each [p [1 2]]
+      (let [n (+ (prev n 0) p)] n))))
+```
+
+Den letzten Fall nach "auch", native Operatoren, kann das Modell nicht zeigen; für ihn steht im Kapitel ein Kasten.
 
 ## Modell
 
@@ -72,23 +90,16 @@ Im Tick mit `c` wahr sieht der Körper keinen vorigen Wert seiner Zellen, und am
 @form('reset-when')
 def eval_reset_when(node, env, run):
     condition, body = node.items[1], node.items[2:]
-    if len(body) > 1:
-        not_modelled('effects', f'reset-when in Zeile {node.line} mit {len(body)} Ausdrücken im Körper')
     if truth(evaluate(condition, env, run), 'reset-when'):
-        run.anew.append(body[0].path)
-        run = Run({cell: v for cell, v in run.cells.items() if not lies_in(cell[0], body[0].path)}, run.fresh, run.anew, run.shapes)
-    return evaluate(body[0], env, run)
+        run.anew.extend(e.path for e in body)
+        run = Run({cell: v for cell, v in run.cells.items() if not any(lies_in(cell[0], e.path) for e in body)},
+                  run.fresh, run.anew, run.reads, run.shapes, run.effects)
+    return evaluate_body(body, env, run)
+```
 
+Der Körper kann mehrere Ausdrücke haben ([[LET-05]]); neu beginnt der Zustand in allen. Hier sendet der erste Ausdruck den Zähler, der zweite gibt den Wert. Das Modell hält am Ziel `p` an (Kasten `main-ports` in [[62-effects]]); die Sitzung rechnet ohne den Prüfer, und im dritten Tick beginnt der Zähler wieder bei 1:
 
-@rule('RESET-02')
-def prev_from_outside(facts):
-    """Where the model stops: a prev in the body that looks back at a name bound outside it (NR-17)."""
-    for node in facts.notes.get('resets', []):
-        body = node.items[2:]
-        for p in facts.notes.get('prevs', []):
-            if not any(lies_in(p.place, part.path) for part in body) or p.target is None or p.target.binding is None:
-                continue
-            if not any(lies_in(p.target.binding.place, part.path) for part in body):
-                open_question('NR-17', f'(prev {p.target.name} …) in Zeile {p.line} blickt aus dem Körper eines reset-when auf einen Namen außerhalb')
-    return []
+```pycon
+>>> run_ticks(read('(let [t (+ (prev t 0) 1)]\n  (reset-when (= t 3)\n    (let [n (+ (prev n 0) 1)] (send n -> p))\n    t))'), 4)
+[(1, [('p', 1, 3)]), (2, [('p', 2, 3)]), (3, [('p', 1, 3)]), (4, [('p', 2, 3)])]
 ```
