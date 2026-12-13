@@ -339,6 +339,10 @@ Wie eine Division mit `Int` rundet, die nicht aufgeht, was `/` und `mod` durch n
 
 ![[NR-25]]
 
+Was `sin`, `exp` und die anderen Funktionen der Bibliothek auf der CPU ergeben, sagt keine dieser Regeln:
+
+![[NR-77]]
+
 > [!missing] library
 > Der Korpus benutzt 558 verschiedene Köpfe (`abgleich.md` Abschnitt 1). Das Modell kennt die Formen seiner Kapitel und diese acht Operatoren. Ein Programm, das etwas anderes benutzt, ist nicht bestimmt. Unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts, auch keinen Namen ([[ADR-0010]]).
 
