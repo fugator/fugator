@@ -261,7 +261,7 @@ Was sonst mit Events geschieht, entscheiden die Typen, die das Modell nicht kenn
 (count (list (port takt e) (port takt e)))
 ```
 
-Was ein `prev` über Events gibt, sagt kein entschiedener Text eindeutig, und das Modell hält dort an ([[PORT-05]]):
+Was ein `prev` über Events gibt, sagt kein entschiedener Text eindeutig, und wo das Modell es sieht, hält es dort an ([[PORT-05]]):
 
 ![[NR-86]]
 
