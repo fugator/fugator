@@ -5,7 +5,7 @@ title: "Ein Code für den Startwert"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "noch keine eigene: Eigenen Zustand im Startwert meldet das Modell schon ([[PREV-06]]); Wirkungen kennt es nicht (Kasten `effects` in [[30-names]]), und ob ein Operator Zustand hat, leitet es nicht ab (Kasten `derived` in [[52-defop]])"
+implementation: "noch keine eigene: Eigenen Zustand im Startwert meldet das Modell schon ([[PREV-06]]); eine Wirkung im Startwert meldet es noch nicht und hält an ihr an (Kasten `effect-purity` in [[62-effects]]), und ob ein Operator Zustand hat, leitet es nicht ab (Kasten `derived` in [[52-defop]])"
 ---
 # PREV-10 Ein Code für den Startwert
 
@@ -20,7 +20,7 @@ Wie in F72 ist der Lauf-Zustand eines `every-when` eigener Zustand ([[EVERY-03]]
   a)
 ```
 
-F71 ohne seine Kopfzeilen: Der Satz verlangt E-REIN-05 am `send` in Zeile 3. Das Modell kennt `send` nicht:
+F71 ohne seine Kopfzeilen: Der Satz verlangt E-REIN-05 am `send` in Zeile 3. Das Modell kennt `defisland` nicht und liest nichts darunter (Kasten `library` in [[20-expressions]]):
 
 ```fuga open=library
 (defisland welt :tick 60

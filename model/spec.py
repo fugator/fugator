@@ -96,7 +96,7 @@ ERRATUM = re.compile(r'^(\d{4}-\d\d-\d\d), (.+?): statt „(.+?)“ lies „(.*)
 ALLOWED_IMPORTS = {'dataclasses', 'typing', 'math', 'struct', 'itertools', 'functools'}
 REFERENCES = {'open_question': ('open', 0), 'not_modelled': ('missing', 0), 'leave_open': (None, 1),
               'rule': ('rule', 0), 'guarantee': ('guarantee', 0)}
-ATTRIBUTES = {'clean', 'finding', 'value', 'open', 'ticks'}
+ATTRIBUTES = {'clean', 'finding', 'value', 'effects', 'open', 'ticks'}
 COMMANDS = ('check', 'queue', 'register', 'sources', 'seal', 'run', 'gaps', 'risk', 'verdicts', 'vendor')
 
 # ---- what a change may touch: the classes of `risk` ---------------------------------------------------------
@@ -505,18 +505,19 @@ class Spec:
             if got != expected:
                 wrong.append(f"expected {','.join(expected)}, got {','.join(got) or 'no finding'}")
         questions = [q.split(':')[0] for q in open_]
-        values = None
-        if not wrong and ('value' in want or 'open' in want):
-            expected = want['value'].split(',') if 'value' in want else []
-            ticks = int(want.get('ticks', len(expected) or 1))
+        if not wrong and ({'value', 'effects', 'open'} & set(want)):
+            expected = {name: want[k].split(',') for k, name in (('value', 'values'), ('effects', 'effects')) if k in want}
+            ticks = int(want.get('ticks', max(map(len, expected.values()), default=1)))
             try:
-                values = [self.ns['show_value'](v) for v in self.ns['run_text'](b.text, ticks)]
+                seen = self.ns['run_text'](b.text, ticks)
+                got = {'values': [self.ns['show_value'](v) for v, _ in seen], 'effects': [shown_effects(self.ns, e) for _, e in seen]}
             except self.ns['Unspecified'] as e:
                 questions.append(e.question)
+                got = None
             except Exception as e:                       # noqa: BLE001
                 return 'CRASH', f'run_text: {type(e).__name__}: {e} ({tb_where(e)})'
-            if 'open' not in want and values is not None and values != expected:
-                wrong.append(f"expected the values {','.join(expected)}, got {','.join(values)}")
+            if 'open' not in want and got is not None:
+                wrong += [f"expected the {k} {','.join(v)}, got {','.join(got[k])}" for k, v in expected.items() if got[k] != v]
         if 'open' in want:
             if want['open'] not in questions:
                 wrong.append(f"expected not determined because of {want['open']}, got {questions or 'a verdict'}")
@@ -1189,11 +1190,18 @@ def cmd_run(args):
     if undetermined or any(spec.ns['is_error'](f) for f in findings):
         return 0
     try:
-        values = spec.ns['run_text'](text, int(args['ticks']))
-        print('values   ' + ', '.join(spec.ns['show_value'](v) for v in values))
+        seen = spec.ns['run_text'](text, int(args['ticks']))
+        print('values   ' + ', '.join(spec.ns['show_value'](v) for v, _ in seen))
+        if any(effects for _, effects in seen):
+            print('effects  ' + ', '.join(shown_effects(spec.ns, effects) for _, effects in seen))
     except spec.ns['Unspecified'] as stop:
         print(f'not determined  {stop}')
     return 0
+
+
+def shown_effects(ns, effects):
+    """The effects of one tick as an example names them under effects=: each as the vault shows it, ; between, - for none."""
+    return ';'.join(ns['show_effect'](e) for e in effects) or '-'
 
 
 def names_a_file(given):
@@ -1239,7 +1247,10 @@ def example_verdict(ns, text, ticks):
             return ['error', codes]
         if undetermined:
             return ['open', undetermined[0].split(':')[0]]
-        return ['determined', [codes, [ns['show_value'](v) for v in ns['run_program'](ns['read'](text), ticks)]]]
+        trees = ns['read'](text)
+        seen = ns['run_ticks'](trees, ticks) if 'run_ticks' in ns else [(v, []) for v in ns['run_program'](trees, ticks)]
+        verdict = [codes, [ns['show_value'](v) for v, _ in seen]]      # a vault without run_ticks has no effects
+        return ['determined', verdict + ([[shown_effects(ns, e) for _, e in seen]] if any(e for _, e in seen) else [])]
     except ns['Unspecified'] as stop:
         return ['open', stop.question]
     except Exception as e:                               # noqa: BLE001 (a crash is a verdict too, as in the drivers)
@@ -1285,7 +1296,7 @@ def cmd_verdicts(args):
         for b in examples_of(vault):
             if b.lang == 'fuga':
                 want = b.want()
-                asked = want['ticks'] if want.get('ticks', '').isdecimal() else len(want['value'].split(',')) if 'value' in want else 0
+                asked = want['ticks'] if want.get('ticks', '').isdecimal() else max([len(want[k].split(',')) for k in ('value', 'effects') if k in want], default=0)
                 programs[b.text] = max(programs.get(b.text, 4), int(asked))
             else:
                 sessions.add((b.note.name, b.text))

@@ -76,7 +76,17 @@ An irgendeiner Stelle heißt: auch als Parameter eines `fn` oder eines `defop` u
 (f 1)
 ```
 
-Ebenso die Namen, die `for-each` und `match` binden. Beide Formen kennt das Modell noch nicht; es hält dort an (Kasten `library` in [[20-expressions]]) und meldet nichts.
+Ebenso die Namen, die `for-each` bindet, vor einer Sammlung wie hinter `:index`:
+
+```fuga finding=E-NAME-04@1
+(for-each [prev [1 2]] prev)
+```
+
+```fuga finding=E-NAME-04@1
+(for-each [x [1 2] :index if] x)
+```
+
+Und die Namen, die `match` bindet; `match` kennt das Modell noch nicht, es hält dort an (Kasten `library` in [[20-expressions]]) und meldet nichts.
 
 Auch als Name eines `defop`. Dann steht der Befund am Namen, wie bei einem `let` und einem Parameter, auch wo der Name in der Zeile nach `(defop` steht; [[DEFOP-12]] meldet dagegen an der Definition. Am Kopf eines Aufrufs bleibt `if` die Form, und den `defop` ruft niemand auf; was der Prüfer dort sonst meldet und warum das Modell anhält, steht bei [[DEFOP-08]]:
 

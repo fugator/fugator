@@ -26,15 +26,6 @@ Die Umschreibungen `:on-enter :reset` und `:inactive :reset` aus kern 1.2 stehen
 
 Was kern 4.3 außerdem nennt, erreicht das Modell noch nicht, weil ihm die Formen dafür fehlen. Es hält vorher an, meist bei `library`, und das Wort eines Kastens steht deshalb noch in keinem Code. Jedes Beispiel ändert sein Urteil, sobald seine Form ins Modell kommt; dann ist sein Kasten aufzulösen.
 
-> [!missing] element-state
-> Zustand in den Instanzen eines `for-each`. Das Modell kennt `for-each` noch nicht.
-
-```fuga clean open=library
-(reset-when true
-  (for-each [p [1 2 3]]
-    (let [n (+ (prev n 0) p)] n)))
-```
-
 > [!missing] native-state
 > Zustand in nativen Operatoren, über ihre Schnittstelle (kern 4.1 Nr. 9: anlegen, zurücksetzen, freigeben, Snapshot, wiederherstellen). Das Modell kennt keinen nativen Operator.
 

@@ -5,7 +5,7 @@ title: "Rein heißt ohne Zustand und ohne Wirkung"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "noch keine: Das Modell leitet nicht ab, ob ein Operator Zustand hat (Kasten `derived` in [[52-defop]]), und kennt keine Wirkungen (Kasten `effects` in [[30-names]])"
+implementation: "noch keine: Das Modell leitet nicht ab, ob ein Operator Zustand hat (Kasten `derived` in [[52-defop]]), und meldet Wirkungen noch nicht als unrein; im Körper eines `fn` und im Startwert eines `prev` hält es an ihnen an (Kasten `effect-purity` in [[62-effects]]), über einen Aufruf an ihren Zielen"
 ---
 # PURE-05 Rein heißt ohne Zustand und ohne Wirkung
 

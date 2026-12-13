@@ -31,7 +31,7 @@ Führende Nullen ändern nichts:
 -0.5
 ```
 
-Welche Zeichen Ziffern sind, sagt [[READ-12]]: nur `0` bis `9`. `١٢` und `²` sind also keine Zahlen, und nach [[READ-13]] sind sie auch keine Namen.
+Welche Zeichen Ziffern sind, sagt [[READ-12]]: nur `0` bis `9`. `١٢` und `²` sind also keine Zahlen, und nach [[READ-13]] sind sie auch keine Namen. Welches Zeichen ein Punkt ist, sagt [[READ-18]]: nur `.`.
 
 ## Modell
 

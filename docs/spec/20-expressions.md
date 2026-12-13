@@ -63,6 +63,7 @@ LOOKUPS = []              # functions(name, scope, in_prev) -> (binding, how) or
 WAITING = []              # functions(name, scope) -> True if a call of the name, where nothing binds it and it names no core form, waits for a question (chapter 52)
 AROUND = []               # functions(trees) -> frames the top level puts around every tree (chapter 52)
 AFTER = []                # functions(facts) that look at the whole walk once it is done (chapter 52)
+BRACKETS = {}             # opening bracket -> (scanner, evaluator) of a bracket without a head that is a value (chapter 64)
 CORE_FORMS = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface', 'instance', 'defisland',
               'fn', 'let', 'if', 'match', 'for-each', 'prev', 'reset-when', 'every-when', 'catch')    # kern 1.1
 
@@ -98,7 +99,9 @@ def scan(node, scope, owner, facts):
     elif is_blank(node):
         leave_open(facts, 'holes', f'_ in Zeile {node.line}')
     elif begins_with_digit(node) or begins_with_other_digit(node):
-        leave_open(facts, 'NR-29', f'Blatt {node.text} in Zeile {node.line}')
+        leave_open(facts, 'NR-43', f'Blatt {node.text} in Zeile {node.line}')
+    elif isinstance(node, Seq) and node.open in BRACKETS:
+        BRACKETS[node.open][0](node, scope, owner, facts)
     elif isinstance(node, Seq):
         leave_open(facts, 'values', f'Klammer {node.open} in Zeile {node.line}')
 
@@ -139,7 +142,7 @@ Am Kopf eines Aufrufs meint der Name einer der siebzehn Kernformen aus kern 1.1 
 
 ## Werte
 
-Dieses Kapitel kennt drei Arten von Werten: `Int`, `Float` und `Bool`. Wie breit `Int` ist, welches Format `Float` hat und welchen Typ ein Zahlliteral hat, sagen die Regeln unten ([[ADR-0017]]).
+Dieses Kapitel kennt vier Arten von Werten: `Int`, `Float`, `Bool` und `Unit`. Wie breit `Int` ist, welches Format `Float` hat und welchen Typ ein Zahlliteral hat, sagen die Regeln unten ([[ADR-0017]]). `Unit` ist der Typ dessen, was nur wirkt ([[LET-05]]); er hat einen einzigen Wert, im Modell `UNIT`, den ein Beispiel `()` schreibt ([[62-effects]]).
 
 ```python
 import functools
@@ -176,6 +179,16 @@ def show_value(value):
     if isinstance(value, bool):
         return 'true' if value else 'false'
     return str(value)
+
+
+class Unit:
+    """The type of what only acts (LET-05). It has one value, UNIT."""
+
+    def __repr__(self):
+        return '()'
+
+
+UNIT = Unit()
 ```
 
 ![[NUM-01]]
@@ -345,7 +358,7 @@ Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Pro
 ```
 
 ```fuga clean open=library
-(let [p (iterate 0 20 (fn [p i] (+ p 1)))]
+(let [p (generate (rel 1.0) (fn [p] (fbm p)))]
   p)
 ```
 
@@ -389,7 +402,7 @@ Ebenso, wenn den ersten Teil ein Parameter eines `fn` bindet ([[ADR-0010]], Satz
 ```
 
 > [!missing] signatures
-> Das Modell prüft weder Typen noch die Zahl der Argumente. Wo ein Wert die falsche Art hat oder ein Argument fehlt, ist das Programm nicht bestimmt statt falsch. Ebenso, wo sich ein `Int` und ein `Float` begegnen oder eine Zelle, ein Name oder der Wert des Programms zwischen ihnen wechselt ([[NUM-05]], [[NUM-06]]), und bei einem Literal ohne Punkt außerhalb des Bereichs von `Int` ([[NUM-12]]). Einen Zweig eines `if`, der nicht läuft, rechnet das Modell probeweise mit und hält an, wo die Probe eine andere Art hat oder an den Signaturen scheitert ([[IF-01]]). Bekannte Mängel: Wechselt eine Zelle, ein Name oder der Wert des Programms zwischen einem `Bool` und einer Zahl, bemerkt das Modell es nicht: `(let [x 1 y (prev x true)] y)` ergibt true, 1, 1, 1. Bei einer Zelle oder einem Namen vergleicht es nur mit dem vorigen Tick und übersieht so auch einen `Float` und einen `Int`, zwischen denen ein `Bool` steht: `(let [x 1 y (prev x true) v (prev y 0.5)] 7)` ergibt 7. Hält die Probe eines Zweigs an etwas anderem an als an den Signaturen, etwa an einem freien Namen, gibt das Modell den Wert des Zweigs, der läuft ([[IF-02]], [[ADR-0046]]). Und weil der Tick von der Probe nichts behält außer den Arten der `fn`, gibt es auch einen Wert, wo sich der Fehler im Zweig erst am Ende des Ticks zeigte: `(if true 1 (let [a 1.5 b (prev a 0)] b))` ergibt 1 ([[NUM-06]]).
+> Das Modell prüft weder Typen noch die Zahl der Argumente. Wo ein Wert die falsche Art hat oder ein Argument fehlt, ist das Programm nicht bestimmt statt falsch. Ebenso, wo sich ein `Int` und ein `Float` begegnen ([[NUM-05]], [[NUM-06]]), wo eine Zelle, ein Name oder der Wert des Programms zwischen `Bool`, `Int` und `Float` wechselt ([[NUM-05]]), wo eine Zelle oder der Wert des Programms zwischen `Unit` und einer anderen Art wechselt ([[EFFECT-03]]), und bei einem Literal ohne Punkt außerhalb des Bereichs von `Int` ([[NUM-12]]). Einen Zweig eines `if`, der nicht läuft, rechnet das Modell probeweise mit und hält an, wo die Probe eine andere Art hat oder an den Signaturen scheitert ([[IF-01]]). Bekannte Mängel: Hält die Probe eines Zweigs an etwas anderem an als an den Signaturen, etwa an einem freien Namen, gibt das Modell den Wert des Zweigs, der läuft ([[IF-02]], [[ADR-0046]]). Und weil der Tick von der Probe nichts behält außer den Arten der `fn`, gibt es auch einen Wert, wo sich der Fehler im Zweig erst am Ende des Ticks zeigte: `(if true 1 (let [a 1.5 b (prev a 0)] b))` ergibt 1 ([[NUM-06]]).
 
 ```fuga clean open=signatures
 (+ 1)
@@ -409,6 +422,28 @@ Wahrheitswerte sind keine Zahlen; was `+` und `<` mit ihnen tun, sagen die Signa
 (< true 1)
 ```
 
+Ebenso hält das Modell an, wo eine Zelle, ein Name oder der Wert des Programms einmal ein `Bool` und einmal eine Zahl ist ([[NUM-05]]). Die Zelle von `(prev x true)` ist nach [[PREV-07]] ein `Bool`, und `x` ist an eine Zahl gebunden. Das ist unter beiden Antworten, die [[NR-45]] nennt, ein Fehler: Nach A müsste `x` ein `Bool` sein, nach B kommt eine Zahl in eine Zelle vom Typ `Bool`. Den Fehler findet der Prüfer erst, wenn er Typen kennt; bis dahin sind die Programme nicht bestimmt, statt true, 1, 1, 1 und true, 0.5, 0.5, 0.5 zu ergeben:
+
+```fuga clean open=signatures
+(let [x 1
+      y (prev x true)]
+  y)
+```
+
+```fuga clean open=signatures
+(let [x 0.5
+      y (prev x true)]
+  y)
+```
+
+Das gilt auch, wo der Wert des Programms die Art nicht wechselt, sondern nur eine Zelle:
+
+```fuga clean open=signatures ticks=1
+(let [x 1
+      y (prev x true)]
+  7)
+```
+
 Die falsche Art hat auch der Wert eines Namens am Kopf eines Aufrufs, der keine Funktion ist:
 
 ```fuga clean open=signatures
@@ -417,10 +452,10 @@ Die falsche Art hat auch der Wert eines Namens am Kopf eines Aufrufs, der keine 
 ```
 
 > [!missing] values
-> Strings, Keywords, Vektoren, Maps, Records und Feldpfade kommen mit den Kapiteln ihrer Formen. Was in einem Vektor, einer Map oder einer Klammer ohne Namen am Kopf steht, liest der Prüfer bis dahin nicht ([[ADR-0010]]).
+> Strings, Keywords, Maps, Records und Feldpfade kommen mit den Kapiteln ihrer Formen; ein Vektor ist eine Liste ([[COLL-05]]). Was in einer Map oder einer Klammer ohne Namen am Kopf steht, liest der Prüfer bis dahin nicht ([[ADR-0010]]).
 
 ```fuga clean open=values
-[1 2]
+{:a 1}
 ```
 
 ```fuga clean open=values
@@ -434,7 +469,7 @@ Die falsche Art hat auch der Wert eines Namens am Kopf eines Aufrufs, der keine 
 Auch hier liest der Prüfer beide Zweige:
 
 ```fuga clean open=values
-(if (< 1 2) 1 [2])
+(if (< 1 2) 1 {:a 2})
 ```
 
 Eine Klammer ohne Namen am Kopf liest er ebenso wenig:
@@ -450,7 +485,7 @@ Auch `_` am Kopf ist kein Name ([[READ-08]]):
 ```
 
 > [!missing] holes
-> "`_` ist ein Loch, wo ein Ausdruck oder das Feld einer Deklaration stehen müsste", und "Ein Loch hat nie einen Wert und folgt damit den Regeln für fehlende Werte" (`kern.md` 2 Nr. 13). Diese Regeln kennt das Modell noch nicht. Wo `_` als Ausdruck steht, ist das Programm nicht bestimmt, auch in einem Zweig, der nie läuft. Was `_` an der Stelle eines Namens heißt, fragen [[NR-30]] und, im `defop`, [[NR-48]].
+> "`_` ist ein Loch, wo ein Ausdruck oder das Feld einer Deklaration stehen müsste", und "Ein Loch hat nie einen Wert und folgt damit den Regeln für fehlende Werte" (`kern.md` 2 Nr. 13). Diese Regeln kennt das Modell noch nicht. Wo `_` als Ausdruck steht, ist das Programm nicht bestimmt, auch in einem Zweig, der nie läuft. An der Stelle eines Namens im `let` und im `fn` bindet `_` nichts ([[LET-09]]); was es im `defop` heißt, fragt [[NR-48]].
 
 ```fuga clean open=holes
 _
@@ -476,9 +511,9 @@ _
 
 ## Der Tick
 
-Ein Tick ist eine Funktion: Aus dem Programm und dem, was die Zellen halten, werden ein Wert und das, was die Zellen danach halten. Beobachtet wird in diesem Ausschnitt der Wert des letzten Ausdrucks. Sobald das Modell Wirkungen kennt, bleibt er als Blick beobachtet, und die Folge der Wirkungen je Tick kommt dazu (P1 in [[ADR-0041]]; [[62-effects]]).
+Ein Tick ist eine Funktion: Aus dem Programm und dem, was die Zellen halten, werden ein Wert, die Wirkungen des Ticks in ihrer Folge und das, was die Zellen danach halten. Beobachtet werden der Wert des letzten Ausdrucks von `main`, als Blick, und die Folge der Wirkungen je Tick (P1 in [[ADR-0041]]; [[62-effects]]).
 
-In welcher Reihenfolge ein Tick rechnet, ist in diesem Ausschnitt nicht zu beobachten, weil Zellen erst am Ende wechseln (TICK-02) und nichts hier eine Wirkung hat. Das Modell geht in Textreihenfolge.
+In welcher Reihenfolge ein Tick rechnet, ist nicht zu beobachten: Zellen wechseln erst am Ende (TICK-02), und die Wirkungen folgen ihrer Stelle im Text, gleich in welcher Reihenfolge gerechnet wird ([[EFFECT-14]]). Das Modell geht in Textreihenfolge und legt jede Wirkung ab, sobald es sie rechnet; so stehen sie in der Folge, die der Satz verlangt.
 
 Zustand kann in einem Teil des Programms neu beginnen; welche Form das tut und wann, sagt ihr Kapitel (`reset-when`). Eine Zelle liegt in einem Teil, wenn ihr Ort darin liegt. Nach einem solchen Tick hält sie nur, was der Tick in sie geschrieben hat. Welche Arten von Argumenten ein `fn` in diesem Tick bekommen hat, merkt sich der Tick für [[FN-06]]; das ist kein Zustand und keine Zelle.
 
@@ -490,6 +525,7 @@ class Run:
     anew: list = field(default_factory=list)      # the paths of the parts whose state begins anew in this tick
     reads: list = field(default_factory=list)     # (cell, value) for each prev that read a cell in this tick
     shapes: dict = field(default_factory=dict)    # path of a fn -> the kinds of the arguments it got in this tick
+    effects: list = field(default_factory=list)   # (target, value, line) for each effect of this tick, in their order (EFFECT-14)
 
 
 def lies_in(place, part):
@@ -558,10 +594,22 @@ def evaluate(node, env, run):
             return value([evaluate(a, env, run) for a in node.items[1:]], run, node)
         if head in OPERATORS:
             return apply_operator(head, [evaluate(a, env, run) for a in node.items[1:]])
+    if isinstance(node, Seq) and node.open in BRACKETS:
+        return BRACKETS[node.open][1](node, env, run)
     not_modelled('values', f'Zeile {node.line}')
+
+
+def evaluate_body(body, env, run):
+    """A body is a sequence of expressions; its value is that of the last (LET-05). That those before it are Unit, the checker sees to (LET-12)."""
+    value = None
+    for e in body:
+        value = evaluate(e, env, run)
+    return value
 ```
 
 Der Kopf eines Aufrufs ist ein Name wie jeder andere: Bindet ein `let` oder ein Parameter ihn, wird sein Wert aufgerufen, auch wenn ein Operator oder eine Form des Modells so heißt, die keine Kernform ist ([[LET-10]]). Ebenso der Name, den ein `defop` definiert ([[52-defop]]). Was das Aufrufen heißt, sagt das Kapitel der Form, die den Wert liefert ([[50-fn]], [[52-defop]]); ist der Wert keine Funktion, ist das Programm nicht bestimmt (Kasten `signatures`). Der Wert bekommt die Argumente, den Tick und den Aufruf selbst, denn an dessen Ort legt ein Operator seine Instanz.
+
+Ein Körper rechnet seine Ausdrücke in ihrer Folge, und sein Wert ist der des letzten ([[LET-05]]); so rechnen ihn `let`, `fn`, `defop`, `reset-when`, `every-when`, `do`, `for-each` für jedes Element ([[EACH-02]]) und die Ausdrücke von `main` ([[TICK-06]]). Dass alle vor dem letzten den Typ `Unit` haben, prüft der Prüfer, bevor gerechnet wird ([[LET-12]]).
 
 ## Kleine Programme
 

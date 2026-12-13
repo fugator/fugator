@@ -18,17 +18,25 @@ needs:
 
 ![[LET-14]]
 
+![[LET-09]]
+
+![[LET-16]]
+
+![[LET-15]]
+
 ![[NR-30]]
+
+![[NR-42]]
 
 ## Was der Prüfer an einem `let` aufschreibt
 
-Für jedes `let` hält der Prüfer fest, welche Namen es bindet und wie viele davon dort, wo er gerade liest, schon ihren Wert haben. Die Regeln dieses Kapitels lesen daraus.
+Für jedes `let` hält der Prüfer fest, welche Namen es bindet und bis zu welcher Position sie dort, wo er gerade liest, schon ihren Wert haben. Die Regeln dieses Kapitels lesen daraus. An `_` bindet das `let` nichts ([[LET-09]]); den Ausdruck dort liest der Prüfer wie jeden anderen, aber er gehört zu keiner Bindung. Den Körper merkt er sich, wie den jeder Form mit einem Körper, für [[LET-12]].
 
 ```python
 @dataclass
 class Frame:
     bindings: list
-    ready: int = 0        # how many of the bindings already have their value
+    ready: int = 0        # the names before this position already have their value
 
 
 @scanner('let')
@@ -38,16 +46,14 @@ def scan_let(node, scope, owner, facts):
         facts.malformed.append((node.line, 'let ist nicht als (let [name ausdruck …] körper) geschrieben'))
         return
     names, exprs, body = parts
-    if any(is_blank(n) for n in names):
-        leave_open(facts, 'NR-30', f'_ an der Stelle eines Namens im let in Zeile {node.line}')
-        return
-    frame = Frame([Binding(n.text, n.line, node.path, i) for i, n in enumerate(names)])
+    frame = Frame([Binding(n.text, n.line, node.path, i) for i, n in enumerate(names) if not is_blank(n)])
     facts.bindings.extend(frame.bindings)
     facts.note('lets', frame)
+    facts.note('bodies', list(body))
     inner = scope + (frame,)
-    for binding, e in zip(frame.bindings, exprs):
-        scan(e, inner, binding, facts)
-        frame.ready += 1
+    for i, e in enumerate(exprs):
+        scan(e, inner, next((b for b in frame.bindings if b.index == i), None), facts)    # at _ no binding owns it
+        frame.ready = i + 1
     for e in body:
         scan(e, inner, owner, facts)
 ```
@@ -94,12 +100,7 @@ ELSEWHERE = []    # functions(group, facts) -> True where a later rule judges th
 
 ![[LET-12]]
 
-> [!missing] effects
-> Das Modell kennt keine Wirkung und keinen Typ `Unit`. Ein Körper mit mehr als einem Ausdruck ist deshalb nicht bestimmt; was für ihn gilt, sagen [[LET-12]] und das Kapitel [[62-effects]].
-
-```fuga clean open=effects
-(let [a 2] a a)
-```
+Was eine Wirkung ist und in welcher Folge die Wirkungen eines Körpers geschehen, sagt das Kapitel [[62-effects]].
 
 ## Kleine Programme
 

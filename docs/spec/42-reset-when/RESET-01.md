@@ -11,7 +11,7 @@ source: "kern 4.3 (E4)"
 
 Ein Körper ist eine Folge von Ausdrücken ([[LET-05]]). Ein `reset-when` hat also eine Bedingung und mindestens einen Ausdruck; alles andere ist ein Fehler ([[FORM-01]]).
 
-```fuga finding=E-FORM-03@2
+```fuga finding=E-FORM-03@2,E-TYP-08@1
 (+ 1 2)
 (reset-when true)
 ```
@@ -24,10 +24,14 @@ Ein Körper ist eine Folge von Ausdrücken ([[LET-05]]). Ein `reset-when` hat al
 (reset-when true 1)
 ```
 
-Ein Körper aus mehreren Ausdrücken ist erlaubt. Alle vor dem letzten sind Wirkungen, und die kennt das Modell noch nicht:
+Ein Körper aus mehreren Ausdrücken ist erlaubt. Alle vor dem letzten sind Wirkungen und haben den Typ `Unit` ([[LET-05]], [[LET-12]]); `1` ist dort ein Fehler in Zeile 1:
 
-```fuga clean open=effects
+```fuga finding=E-TYP-08@1
 (reset-when true 1 2)
+```
+
+```fuga clean value=2
+(reset-when true (nothing) 2)
 ```
 
 Der Prüfer liest die Bedingung und den Körper:
@@ -55,6 +59,7 @@ def scan_reset_when(node, scope, owner, facts):
         facts.malformed.append((node.line, 'reset-when ist nicht als (reset-when c körper) geschrieben'))
     else:
         facts.note('resets', node)
+        facts.note('bodies', list(node.items[2:]))
     for item in node.items[1:]:
         scan(item, scope, owner, facts)
 ```

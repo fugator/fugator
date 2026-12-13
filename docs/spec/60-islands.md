@@ -113,7 +113,7 @@ Liest ein Tick mehr als eine Nachricht, kommt es auf ihre Reihenfolge an: `:late
 ## Was das Modell weglässt
 
 > [!missing] island-syntax
-> Die Schreibweise von Islands und Nachrichten: `defisland`, `:tick`, `send` und die Deklaration von Ports. Im Modell beschreibt `Island(name, rate, sends)` eine Island von außen.
+> Die Schreibweise von Islands und Nachrichten: `defisland`, `:tick`, ein `send`, das nicht als `(send wert -> ziel)` dasteht ([[62-effects]]), und die Deklaration von Ports. Im Modell beschreibt `Island(name, rate, sends)` eine Island von außen.
 
 > [!missing] display-clock
 > Der Bildtakt (`:tick :display`, kern 7 Nr. 2 und 3). Seine Ticks liegen nicht auf dem Raster, und die Sendezeit einer Island im Bildtakt ist der Zeitpunkt des Rechnens (E15). Auch die Island `main` rechnet im Bildtakt ([[TICK-01]]).

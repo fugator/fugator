@@ -82,9 +82,14 @@ def eval_every_when(node, env, run):
     runs = truth(evaluate(condition, env, run), 'every-when')
     if not runs and cell in run.cells:
         return run.cells[cell]
-    if len(body) > 1:
-        not_modelled('effects', f'every-when in Zeile {node.line} mit {len(body)} Ausdrücken im Körper')
-    value = evaluate(body[0], env, run)
+    value = evaluate_body(body, env, run)
     run.fresh[cell] = value
     return value
+```
+
+Hat der Körper mehrere Ausdrücke ([[LET-05]]), laufen alle nur, wenn er läuft: Im zweiten Tick sendet er nichts und hält den Wert 1. Das Modell hält am Ziel `p` an (Kasten `main-ports` in [[62-effects]]); die Sitzung rechnet ohne den Prüfer:
+
+```pycon
+>>> run_ticks(read('(let [n (+ (prev n 0) 1)]\n  (every-when (< 2 n)\n    (send n -> p)\n    n))'), 4)
+[(1, [('p', 1, 3)]), (1, []), (3, [('p', 3, 3)]), (4, [('p', 4, 3)])]
 ```

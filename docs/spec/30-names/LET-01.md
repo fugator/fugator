@@ -21,7 +21,7 @@ source: "kern 2 Nr. 1 (W10)"
 
 ```python
 def let_parts(node):
-    """Names, their expressions and the body of a let; None if it is not written as one. _ in place of a name is NR-30."""
+    """Names, their expressions and the body of a let; None if it is not written as one. _ in place of a name binds nothing (LET-09)."""
     items = node.items
     if len(items) < 3 or not (isinstance(items[1], Seq) and items[1].open == '['):
         return None
