@@ -82,7 +82,7 @@ Nativen Zustand kennt das Modell nicht (Kasten `library` in [[20-expressions]]);
 
 ## Modell
 
-Der Prüfer leitet es am Text ab, auch in Zweigen, die nie laufen ([[PURE-07]]), und durch die Aufrufe im Körper hindurch. Ob ein `prev` auf einen Namen, den der Körper nicht bindet, eine Zelle des Operators ist, ist offen ([[NR-64]]): auf einen Namen, den das Programm nicht bindet, wie `tick-dt`, oder auf den Namen eines Operators. Dort hält der Prüfer an; als Zelle zählt er einen solchen `prev` nicht, und einen Befund, der an der Antwort hinge, gibt er nicht. Der Weg zur Zelle nennt die Operatoren, durch die er geht, und die Zelle; einer, dessen Weg über einen Operator in `seen` ginge, zählt nicht. Liest ein `(entered?)` im Körper das Bit eines Elements, zählt der Prüfer es nicht als Zelle, denn ob es Zustand ist, ist offen ([[NR-57]]); ebenso einen Aufruf von einem Operator, der an seiner Aufrufstelle liest, in einem `fn`, der im Element-Körper steht, denn er liest dort, wo der `fn` steht ([[FN-12]], [[DEFOP-18]]); er gibt den Weg dorthin mit, wo der Operator keine Zelle hat, und wo ein Befund daran hinge, hält die Regel an ([[FN-13]], [[PREV-09]], [[DEFOP-04]], [[PURE-10]], [[64-collections]]). Was ein Operator an der Stelle seines Aufrufs liest, leitet [[DEFOP-17]] ab, und alles gibt der Prüfer an jedem Aufruf weiter (`DERIVED` in [[20-expressions]]).
+Der Prüfer leitet es am Text ab, auch in Zweigen, die nie laufen ([[PURE-07]]), und durch die Aufrufe im Körper hindurch. Ob ein `prev` auf einen Namen, den der Körper nicht bindet, eine Zelle des Operators ist, ist offen ([[NR-64]]): auf einen Namen, den das Programm nicht bindet, wie `tick-dt`, oder auf den Namen eines Operators. Dort hält der Prüfer an; als Zelle zählt er einen solchen `prev` nicht, und einen Befund, der an der Antwort hinge, gibt er nicht. Der Weg zur Zelle nennt die Operatoren, durch die er geht, und die Zelle; einer, dessen Weg über einen Operator in `seen` ginge, zählt nicht. Liest ein `(entered?)` im Körper das Bit eines Elements, zählt der Prüfer es nicht als Zelle, denn ob es Zustand ist, ist offen ([[NR-57]]); ebenso einen Aufruf von einem Operator, der an seiner Aufrufstelle liest, in einem `fn`, der im Element-Körper steht, und in keinem eigenen Zweig oder Element-Körper dieses `fn`, denn er liest dort, wo der `fn` steht ([[FN-11]], [[DEFOP-18]]); er gibt den Weg dorthin mit, wo der Operator keine Zelle hat, und wo ein Befund daran hinge, hält die Regel an ([[FN-13]], [[PREV-09]], [[DEFOP-04]], [[PURE-10]], [[64-collections]]). Was ein Operator an der Stelle seines Aufrufs liest, leitet [[DEFOP-17]] ab, und alles gibt der Prüfer an jedem Aufruf weiter (`DERIVED` in [[20-expressions]]).
 
 ```python
 def foreign_prevs(defop, facts):
@@ -110,10 +110,10 @@ def own_cells(defop, facts):
 
 def element_bits(defop, facts):
     """What in the body of the defop reads the bit of an element, in no own branch (NR-57): an (entered?) in an element body there, and a call
-    of an operator that reads (entered?) at its call, in a fn that stands in an element body there (FN-12)."""
+    of an operator that reads (entered?) at its call, in an element body there, that is no bit of the defop (bit_at in DEFOP-18)."""
     inside = [e for e in facts.notes.get('entered', []) if lies_in(e.path, defop.path)]
     inside += [call for call, callee in operator_calls(facts)
-               if lies_in(call.path, defop.path) and not element_without_fn(defop, call) and reads_at_call(callee, facts) is not None]
+               if lies_in(call.path, defop.path) and not bit_at(defop, call, facts) and reads_at_call(callee, facts) is not None]
     return [e for e in inside if not branch_between(defop, e, facts) and element_between(defop, e)]
 
 

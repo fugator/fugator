@@ -79,6 +79,13 @@ Liest `(entered?)` oder ein Aufruf von `frisch` im Ausdruck das Bit eines Elemen
 (for-each [x [1 2] :key (+ x (count (for-each [y [1 2]] (frisch))))] (prev x 0))
 ```
 
+Liegt dieser `for-each` in einem `fn` im Ausdruck, hat der `fn` Zustand ([[FN-12]]), und das ist Zustand im Ausdruck. Wie bei einem `prev` in einem `fn` dort gibt es zwei Befunde in Zeile 2, E-REIN-01 für den `fn` und E-REIN-01 für den Ausdruck:
+
+```fuga finding=E-REIN-01@2,E-REIN-01@2
+(defop frisch [] -> Bool (entered?))
+(for-each [x [1 2] :key (let [g (fn [] (count (for-each [y [1 2]] (frisch))))] (g))] (prev x 0))
+```
+
 Hätte ein Operator Zustand nur über das Bit eines Elements, ist offen, ob er Zustand hat ([[NR-57]]), und das Modell hält an:
 
 ```fuga clean open=NR-57
@@ -98,7 +105,7 @@ Eine Wirkung hinter `:key` wäre `E-REIN-02`; als unrein meldet das Modell keine
 
 ## Modell
 
-Zustand ist, was [[ADR-0042]] Z1 so nennt: ein `prev` auf einen Namen, den der `for-each` oder ein `let` in ihm bindet, oder über einem Ausdruck ohne Namen (`own_cell` in [[64-collections]]), ein `every-when`, `(entered?)` in einem eigenen Zweig und ein Operator mit Zustand. Ein Operator, der an der Stelle seines Aufrufs liest, zählt in einem eigenen Zweig wie `(entered?)` dort. Liest `(entered?)` oder ein solcher Aufruf im Ausdruck das Bit eines Elements, im Körper eines `for-each` darin, oder hätte ein Operator Zustand nur über das Bit eines Elements, hält der Prüfer an ([[NR-57]]): Ob ein `for-each` damit Zustand im Körper hat, sagt kein Satz, und für den Ausdruck hinter `:key` nennen ihn weder Z5 noch F1 aus [[ADR-0042]].
+Zustand ist, was [[ADR-0042]] Z1 so nennt: ein `prev` auf einen Namen, den der `for-each` oder ein `let` in ihm bindet, oder über einem Ausdruck ohne Namen (`own_cell` in [[64-collections]]), ein `every-when`, `(entered?)` in einem eigenen Zweig und ein Operator mit Zustand. Ein Operator, der an der Stelle seines Aufrufs liest, zählt in einem eigenen Zweig wie `(entered?)` dort. Liest `(entered?)` oder ein solcher Aufruf im Ausdruck das Bit eines Elements, im Körper eines `for-each` darin, oder hätte ein Operator Zustand nur über das Bit eines Elements, hält der Prüfer an ([[NR-57]]): Ob ein `for-each` damit Zustand im Körper hat, sagt kein Satz, und für den Ausdruck hinter `:key` nennen ihn weder Z5 noch F1 aus [[ADR-0042]]. Liegt der Element-Körper in einem `fn` im Ausdruck, entscheidet F1 für den `fn` ([[FN-12]]), und sein Zustand ist Zustand im Ausdruck, wie ein `prev` in einem `fn` dort.
 
 ```python
 @rule('COLL-58')
@@ -122,8 +129,8 @@ def state_in_key(facts):
             if lies_in(call_.path, key.path):
                 if cell is not None:
                     yield Finding('E-REIN-01', call_.line, f'Zustand im Ausdruck hinter :key: ein Operator mit Zustand, {cell}')
-                elif read is not None and branch_between(key, call_, facts):
-                    yield Finding('E-REIN-01', call_.line, f'Zustand im Ausdruck hinter :key: das Bit eines eigenen Zweigs, über {read}')
+                elif read is not None and (branch_between(key, call_, facts) or fn_with_bit(key, call_, facts)):
+                    yield Finding('E-REIN-01', call_.line, f'Zustand im Ausdruck hinter :key: das Bit eines eigenen Zweigs oder eines fn darin, über {read}')
                 elif read is not None and element_between(key, call_):
                     leave_open(facts, 'NR-57', f'({call_.items[0].text}) in Zeile {call_.line} hinter :key liest das Bit eines Elements, über {read}')
                 elif element is not None:

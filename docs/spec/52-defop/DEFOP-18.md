@@ -11,7 +11,7 @@ decisions:
 
 > Ruft ein Startwert oder ein `defop` einen solchen Operator selbst in einem eigenen Zweig oder Element-Körper auf, ohne `fn` dazwischen, wird das Bit sein Zustand: im Startwert E-REIN-05, im `defop` hat der Operator dann Zustand.
 
-Der erste Satz von Z5 ([[ADR-0042]]). „Ein solcher Operator“ ist einer, der `(entered?)` nur liest, wie `frisch` aus [[DEFOP-17]]; er liest an seiner Aufrufstelle, und in einem eigenen Zweig ist das Bit Zustand des Zweigs (kern 4.4 Nr. 1 und Nr. 5). Für `(entered?)` direkt in einem eigenen Zweig eines Startwerts gilt dasselbe schon ([[ENTER-09]]). Steht ein `fn` dazwischen, gilt [[FN-12]]: Liegt der Zweig oder Element-Körper im `fn`, hat der `fn` Zustand. Liegt er außerhalb, liest `frisch` dort, wo der `fn` steht ([[FN-11]]), wie ein `(entered?)` an dieser Stelle: in einem eigenen Zweig eines Startwerts E-REIN-05 ([[ENTER-09]]), in einem Element-Körper offen ([[NR-57]]).
+Der erste Satz von Z5 ([[ADR-0042]]). „Ein solcher Operator“ ist einer, der `(entered?)` nur liest, wie `frisch` aus [[DEFOP-17]]; er liest an seiner Aufrufstelle, und in einem eigenen Zweig ist das Bit Zustand des Zweigs (kern 4.4 Nr. 1 und Nr. 5). Für `(entered?)` direkt in einem eigenen Zweig eines Startwerts gilt dasselbe schon ([[ENTER-09]]). Steht ein `fn` dazwischen, entscheidet nach dem zweiten Satz von Z5 F1 ([[FN-12]]): Liegt der Zweig oder Element-Körper im `fn`, hat der `fn` Zustand, und ein Startwert um ihn bekommt dazu E-REIN-05, wie die Folgen unter F1 es sagen. Liegt er außerhalb, liest `frisch` dort, wo der `fn` steht ([[FN-11]]), wie ein `(entered?)` an dieser Stelle: in einem eigenen Zweig eines Startwerts E-REIN-05 ([[ENTER-09]]), in einem Element-Körper offen ([[NR-57]]).
 
 Im Startwert verlangt der Satz E-REIN-05 am Aufruf `(frisch)` in Zeile 2:
 
@@ -70,6 +70,14 @@ Ebenso in einem Element-Körper: Ruft der Startwert `frisch` im Körper eines `f
   a)
 ```
 
+Ebenso, wenn der Aufruf tiefer im Element-Körper steht, hier unter `not`:
+
+```fuga finding=E-REIN-05@2
+(defop frisch [] -> Bool (entered?))
+(let [a (prev a (for-each [x [1 2]] (not (frisch))))]
+  a)
+```
+
 Steht dazwischen ein `fn`, der im Element-Körper steht und `frisch` selbst außerhalb seiner Zweige aufruft, sagt der Satz es nicht. `frisch` liest dann dort, wo der `fn` steht ([[FN-11]]): das Bit des Elements, wie ein `(entered?)` an dieser Stelle. Ob das Zustand des Startwerts ist, ist offen ([[NR-57]], [[EACH-14]]), und das Modell hält an:
 
 ```fuga clean open=NR-57
@@ -83,6 +91,22 @@ Liegt der Element-Körper dagegen im `fn`, hat der `fn` Zustand ([[FN-12]]), und
 ```fuga finding=E-REIN-01@2,E-REIN-05@2
 (defop frisch [] -> Bool (entered?))
 (let [a (prev a (let [g (fn [] (for-each [x [1 2]] (frisch)))] (g)))]
+  a)
+```
+
+So auch, wenn im Element-Körper dieses `fn` noch ein `fn` steht: Für den äußeren `fn` steht der Aufruf in seinem Element-Körper ([[FN-12]]), und der Startwert um ihn bekommt E-REIN-05:
+
+```fuga finding=E-REIN-01@2,E-REIN-05@2
+(defop frisch [] -> Bool (entered?))
+(let [a (prev a (let [f (fn [] (for-each [x [1 2]] (let [g (fn [] (frisch))] (g))))] (f)))]
+  a)
+```
+
+Steht der `fn` in einem eigenen Zweig des Startwerts und ruft `frisch` außerhalb seiner Zweige auf, liest `frisch` dort, wo der `fn` steht, im Zweig, und das ist E-REIN-05 am Aufruf in Zeile 2, wie für `(entered?)` an dieser Stelle ([[ENTER-09]]):
+
+```fuga finding=E-REIN-05@2
+(defop frisch [] -> Bool (entered?))
+(let [a (prev a (if true (let [g (fn [] (frisch))] (g)) false))]
   a)
 ```
 
@@ -105,13 +129,28 @@ Ein Operator, der nichts liest, gibt kein Bit, auch in einem eigenen Zweig eines
 
 ## Modell
 
-Ein Aufruf in einem eigenen Zweig oder Element-Körper des `defop` von einem Operator, der an seiner Aufrufstelle liest ([[DEFOP-17]]), ist eine Zelle des `defop` ([[DEFOP-19]]); ein eigener Zweig oder Element-Körper ist einer, in den der Weg vom `defop` zum Aufruf führt ([[FN-12]]), auch der eines `fn` im Körper; nach einem Element-Körper darf der Weg in keinen `fn` mehr gehen. Geht er doch in einen, liest der Aufruf das Bit des Elements, wie ein `(entered?)` dort ([[DEFOP-19]], [[NR-57]]). Im Startwert meldet der Prüfer E-REIN-05 am Aufruf, in einem eigenen Zweig wie [[ENTER-09]] am `(entered?)` selbst; ob `(entered?)` selbst im Element-Körper eines Startwerts Zustand ist, ist offen ([[NR-57]], [[EACH-14]]), den Aufruf aber nennt der Satz. Steht zwischen dem Element-Körper und dem Aufruf ein `fn`, hält der Prüfer an derselben Frage an. Hat der aufgerufene Operator Zustand, meldet [[PREV-09]] den Aufruf schon, mit demselben Code.
+Ein Aufruf in einem eigenen Zweig oder Element-Körper des `defop` von einem Operator, der an seiner Aufrufstelle liest ([[DEFOP-17]]), ist eine Zelle des `defop` ([[DEFOP-19]]); ein eigener Zweig ist einer, in den der Weg vom `defop` zum Aufruf führt, auch durch einen `fn`; ein Element-Körper ist einer, in den der Weg führt und danach in keinen `fn` mehr (`element_without_fn`), oder einer, den ein `fn` im Körper selbst hat ([[FN-12]]). Steht der Aufruf in einem `fn`, der in einem Element-Körper steht, und in keinem eigenen Zweig oder Element-Körper dieses `fn`, liest er das Bit des Elements, wie ein `(entered?)` dort ([[DEFOP-19]], [[NR-57]]). Im Startwert meldet der Prüfer E-REIN-05 am Aufruf, in einem eigenen Zweig wie [[ENTER-09]] am `(entered?)` selbst; ob `(entered?)` selbst im Element-Körper eines Startwerts Zustand ist, ist offen ([[NR-57]], [[EACH-14]]), den Aufruf aber nennt der Satz. Steht zwischen dem Element-Körper und dem Aufruf ein `fn`, hält der Prüfer an derselben Frage an. Hat der aufgerufene Operator Zustand, meldet [[PREV-09]] den Aufruf schon, mit demselben Code.
 
 ```python
+def element_without_fn(start, node):
+    """Does the way from this expression down to the node go into the body of a for-each, and from there into no fn?"""
+    here, found = start, False
+    for k in node.path[len(start.path):]:
+        if is_call(here) and here.items[0].text in ('for-each', 'fn') and k >= 2:
+            found = here.items[0].text == 'for-each'
+        here = here.items[k]
+    return found
+
+
+def bit_at(place, call, facts):
+    """Is a call of an operator that reads (entered?) at its call the bit of this start value or defop: in an own branch of it, in an element
+    body of it with no fn after that body, or in an own branch or element body of a fn in it?"""
+    return branch_between(place, call, facts) or element_without_fn(place, call) or fn_with_bit(place, call, facts)
+
+
 def bit_of_call(defop, call, callee, facts):
-    """Is the call the bit of an own branch or element body of the defop: a call there of an operator that reads (entered?) at its call,
-    with no fn between the element body and the call?"""
-    return lies_in(call.path, defop.path) and (branch_between(defop, call, facts) or element_without_fn(defop, call)) and reads_at_call(callee, facts) is not None
+    """Is the call the bit of the defop: a call in its body of an operator that reads (entered?) at its call, at a place bit_at names?"""
+    return lies_in(call.path, defop.path) and bit_at(defop, call, facts) and reads_at_call(callee, facts) is not None
 
 
 def bits_of_calls(defop, facts):
@@ -126,7 +165,7 @@ def reading_call_in_branch_of_start(facts):
     for call, cell, read, element in derived(facts):
         if read is not None and cell is None:
             starts = [p for p in prevs if in_start_of(call.path, p)]
-            bits = [p for p in starts if branch_between(p.start, call, facts) or element_without_fn(p.start, call)]
+            bits = [p for p in starts if bit_at(p.start, call, facts)]
             yield from once(facts, bits, call.line, 'E-REIN-05', f'der Startwert hat eigenen Zustand: das Bit eines eigenen Zweigs oder Element-Körpers, über {read}')
             for p in starts:
                 if p not in bits and element_between(p.start, call):
