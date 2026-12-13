@@ -1,11 +1,12 @@
 # Fugator
 
 Fugator is an engine for GPU live coding, live patching, shows and installations (Rust, wgpu).
-Fuga is its language. This repository is, for now, the design: a specification that runs.
+Fuga is its language. This repository holds the design, a specification that runs, and the engine.
 
 - `docs/` is an Obsidian vault. Open the folder in Obsidian and start at `index`.
   The specification, the decisions and the product notes are written in German.
 - `model/` runs the specification: `python model/spec.py check` (Python 3.10 or newer, no packages).
+- `engine/` is the engine in Rust, judged by that model; there is no code there yet.
 - `AGENTS.md` says how coding agents work here; their procedures are in `.claude/skills/`.
 
 ## Try it
