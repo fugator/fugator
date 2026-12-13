@@ -15,7 +15,8 @@ what the definition brings: a block marked `small top` gives the definition in i
 in the lines after it, the patterns only that expression uses.
 
 It also counts how the small world divides into the three verdicts, and at which
-open question the third verdict stops.
+open question the third verdict stops. The programs are split over the cores, each share
+examined in a process of its own (api.spread); what it reports does not depend on how many.
 """
 import functools
 import itertools
@@ -133,19 +134,18 @@ def verdicts(api):
             yield text, ('crash', f'{type(e).__name__}: {e}')
 
 
-def run(api):
+def examine(api, programs):
+    """What run reports of these programs, each given as (its place among all programs, definition, expression): how
+    many have an error and how many are determined, at which question the others stop, and what was found, with the
+    place of its program."""
     counts = {'error': 0, 'determined': 0}
     questions, found = {}, []
-
-    total = defined = 0
-    for definition, expression in all_programs(api):
+    for index, definition, expression in programs:
         text = joined(definition, expression)
-        total += 1
-        defined += bool(definition)
         try:
             kind, detail = verdict(api, text)
         except Exception as e:                       # noqa: BLE001
-            found.append(f'{type(e).__name__} at {text}: {e}')
+            found.append((index, f'{type(e).__name__} at {text}: {e}'))
             continue
         if kind == 'open':
             questions[detail] = questions.get(detail, 0) + 1
@@ -154,27 +154,44 @@ def run(api):
         for name, other in (('renamed', renamed(text)), ('wrapped', joined(definition, f'(let [z 1] {expression})'))):
             try:
                 if verdict(api, other) != (kind, detail):
-                    found.append(f'{name} differs: {text} gives {detail}, {other} gives {verdict(api, other)[1]}')
+                    found.append((index, f'{name} differs: {text} gives {detail}, {other} gives {verdict(api, other)[1]}'))
             except Exception as e:                   # noqa: BLE001
-                found.append(f'{type(e).__name__} at {other}: {e}')
+                found.append((index, f'{type(e).__name__} at {other}: {e}'))
         judge = judging(api, definition)
         for ident, (about, holds) in api.GUARANTEES.items():
             try:
                 if about == 'program' and not holds(expression, judge):
-                    found.append(f'{ident} does not hold: {text}')
+                    found.append((index, f'{ident} does not hold: {text}'))
             except Exception as e:                   # noqa: BLE001
-                found.append(f'{type(e).__name__} in {ident} at {text}: {e}')
+                found.append((index, f'{type(e).__name__} in {ident} at {text}: {e}'))
         if kind == 'determined':
             trees, cells = api.read(text), {}
             for _ in range(TICKS):
                 for ident, (about, holds) in api.GUARANTEES.items():
                     if about == 'tick' and not holds(trees, cells):
-                        found.append(f'{ident} does not hold: {text} with the cells {cells}')
+                        found.append((index, f'{ident} does not hold: {text} with the cells {cells}'))
                 cells = api.tick(trees, cells)[1]
-    yield 'ok', (f'{total} programs up to {SIZE} nodes, {defined} of them a definition and an expression that uses it, '
+    return counts, questions, found
+
+
+def run(api):
+    """Every program examined, the programs split over the cores (api.spread); what it prints does not depend on how
+    many there are: what was found in the order of the programs, the questions by count and then by name."""
+    programs = [(index, definition, expression) for index, (definition, expression) in enumerate(all_programs(api))]
+    counts = {'error': 0, 'determined': 0}
+    questions, found = {}, []
+    for part_counts, part_questions, part_found in api.spread(examine, programs):
+        for kind, n in part_counts.items():
+            counts[kind] += n
+        for question, n in part_questions.items():
+            questions[question] = questions.get(question, 0) + n
+        found += part_found
+    found = [text for _, text in sorted(found, key=lambda place: place[0])]
+    defined = sum(1 for _, definition, _ in programs if definition)
+    yield 'ok', (f'{len(programs)} programs up to {SIZE} nodes, {defined} of them a definition and an expression that uses it, '
                  f'{TICKS} ticks each: {counts["error"]} with an error, {counts["determined"]} determined, '
                  f'{sum(questions.values())} not determined')
-    yield 'ok', 'not determined because of: ' + ', '.join(f'{q} {n}' for q, n in sorted(questions.items(), key=lambda kv: -kv[1]))
+    yield 'ok', 'not determined because of: ' + ', '.join(f'{q} {n}' for q, n in sorted(questions.items(), key=lambda kv: (-kv[1], kv[0])))
     for text in found[:12]:
         yield 'FOUND', text
     if len(found) > 12:

@@ -61,15 +61,19 @@ import ast            # noqa: E402
 import contextlib     # noqa: E402
 import dis            # noqa: E402
 import doctest        # noqa: E402
+import functools      # noqa: E402
 import hashlib        # noqa: E402
 import io             # noqa: E402
 import json           # noqa: E402
+import multiprocessing    # noqa: E402
+import os             # noqa: E402
 import re             # noqa: E402
 import runpy          # noqa: E402
 import subprocess     # noqa: E402
 import tarfile        # noqa: E402
 import tempfile       # noqa: E402
 import types          # noqa: E402
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor    # noqa: E402
 from dataclasses import dataclass, field    # noqa: E402
 from pathlib import Path                    # noqa: E402
 
@@ -765,8 +769,9 @@ class Spec:
         return [[line.strip() for line in b.text.split('\n') if line.strip()]
                 for note in self.loaded for b in note.blocks if b.lang == 'small' and b.attrs == 'top']
 
-    def run_drivers(self, folder):
-        """Drivers put cases before the guarantees; every guarantee is counted on the way."""
+    def api(self):
+        """What a driver is given: the public names of the model, the patterns of small programs, the corpus with what
+        is expected of it, and every guarantee, counted on the way."""
         api = types.SimpleNamespace(**self.ns, SMALL=self.small(), SMALL_TOP=self.small_top(), CORPUS=CORPUS,
                                     EXPECTS=self.expectations())
         guarantees = dict(self.ns.get('GUARANTEES', {}))
@@ -787,13 +792,45 @@ class Spec:
             self.cases[ident] = [0, 0, 0]
             guarantees[ident] = (about, counted(ident, about, holds))
         api.GUARANTEES = guarantees
+        return api
+
+    def run_drivers(self, folder):
+        """Drivers put cases before the guarantees; every guarantee is counted on the way."""
+        api = self.api()
         for path in sorted(Path(folder).glob('*.py')):
+            api.spread = functools.partial(self.spread, str(path), api)
             try:
                 driver = runpy.run_path(str(path))
                 for verdict, text in driver['run'](api):
                     yield path.name, verdict, text
             except Exception as e:                       # noqa: BLE001
                 yield path.name, 'CRASH', f'{type(e).__name__}: {e} ({tb_where(e)})'
+
+    def spread(self, path, api, part, items):
+        """api.spread(part, items) of the driver at this path: part, a function at the top of that driver, works on
+        the items split over the cores, each share in a process of its own, and what each share returns comes back, in
+        the order of the shares. Every process is started the way Windows starts one, on every system, so it loads the
+        vault itself (driver_part); the cases of the guarantees it counts are added to those counted here."""
+        cores = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1
+        n = min(cores, len(items))
+        if n <= 1:
+            return [part(api, items)]
+        overlays = [note.name for note in self.overlays]
+        with ProcessPoolExecutor(n, mp_context=multiprocessing.get_context('spawn')) as pool:
+            done = list(pool.map(driver_part, [str(self.vault)] * n, [overlays] * n, [path] * n, [part.__name__] * n,
+                                 [items[k::n] for k in range(n)]))
+        for _, cases in done:
+            for ident, counts in cases.items():
+                if ident in self.cases:
+                    self.cases[ident] = [a + b for a, b in zip(self.cases[ident], counts)]
+        return [result for result, _ in done]
+
+
+def driver_part(vault, overlays, path, name, items):
+    """One share of the work of a driver, in a process of its own (Spec.spread): the vault loaded again, the same
+    decisions on top, the function of the driver by its name, and the cases of the guarantees counted on the way."""
+    spec = Spec(vault, overlays).load()
+    return runpy.run_path(path)[name](spec.api(), items), spec.cases
 
 
 class Checker(doctest.OutputChecker):
@@ -1453,8 +1490,9 @@ def cmd_risk(args):
                     (Path(tmp) / rel).parent.mkdir(parents=True, exist_ok=True)
                     (Path(tmp) / rel).write_bytes(content)
             drivers = root / 'model' / 'drivers'
-            before = fingerprint(Path(tmp) / 'docs', drivers, root / 'docs')
-            after = fingerprint(root / 'docs', drivers, Path(tmp) / 'docs')
+            with ThreadPoolExecutor(2) as pool:                 # both sides at the same time, each in a process of its own
+                before, after = pool.map(lambda sides: fingerprint(*sides), [(Path(tmp) / 'docs', drivers, root / 'docs'),
+                                                                             (root / 'docs', drivers, Path(tmp) / 'docs')])
         if before is None or after is None:
             found.append(('B', 'the model does not load on one side, so verdicts cannot be compared', 'model'))
         else:
