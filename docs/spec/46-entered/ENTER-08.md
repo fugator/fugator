@@ -62,11 +62,19 @@ Ein `reset-when` im Kontext ändert daran nichts ([[ENTER-07]]). Im Beispiel tri
       0))
 ```
 
+Auch der Körper eines Elements von `for-each` ist ein Kontext ([[EACH-14]]). Ein Element, das dazukommt, tritt ein, und ein `every-when` in ihm läuft dort zum ersten Mal und sieht den Eintritt; das Element, das schon da war, tritt nicht ein:
+
+```fuga clean value=[true],[false|true],[false|false]
+(let [t (+ (prev t -1) 1)]
+  (for-each [x (if (< t 1) [1] [1 2]) :key x]
+    (every-when true (entered?))))
+```
+
 Liegt zwischen dem `every-when` und `(entered?)` ein Zweig, ist er der Kontext, und der Satz gilt nicht für ihn; wann dessen Bit sich ändert, sagt [[ENTER-10]]. Steht `(entered?)` im Körper in einem Startwert, den nicht jeder Lauf rechnet, sagt der Text nicht, ob der Lauf oder das Rechnen des Startwerts die Aktivierung des Lesers ist ([[NR-20]]).
 
 ## Modell
 
-Jeder Zweig schreibt jeden seiner Eintritte in eine Zelle neben seinem Bit, einen Eintrag für jeden. Bevor der Körper eines `every-when` läuft ([[44-every-when]]), merkt er sich in einer Zelle am Ort seines Kontexts, was in dieser Liste steht. `(entered?)` im Körper sieht einen Eintritt, wenn die Liste jetzt eine andere ist als beim vorigen Lauf ([[ENTER-01]]); fehlt die Zelle, ist es der erste Lauf. Beide Zellen liegen am Ort des Kontexts: Ein Reset um den Kontext löscht sie mit seinem Bit ([[ENTER-06]]), einer im Kontext nicht ([[ENTER-07]]). Die oberste Ebene schreibt keine Liste, denn sie tritt nur im ersten Tick ein.
+Jeder Zweig schreibt jeden seiner Eintritte in eine Zelle neben seinem Bit, einen Eintrag für jeden. Bevor der Körper eines `every-when` läuft ([[44-every-when]]), merkt er sich in einer Zelle am Ort seines Kontexts, was in dieser Liste steht. `(entered?)` im Körper sieht einen Eintritt, wenn die Liste jetzt eine andere ist als beim vorigen Lauf ([[ENTER-01]]); fehlt die Zelle, ist es der erste Lauf. Beide Zellen liegen am Ort des Kontexts: Ein Reset um den Kontext löscht sie mit seinem Bit ([[ENTER-06]]), einer im Kontext nicht ([[ENTER-07]]). Die oberste Ebene schreibt keine Liste, denn sie tritt nur im ersten Tick ein. Ein Element von `for-each` schreibt keine: Es tritt nur ein, wenn es neu ist, und dann haben auch die Zellen an seinem Ort neu begonnen ([[EACH-16]]), auch die, in der sich ein Körper die Liste gemerkt hat.
 
 Der innerste Körper um ein `(entered?)` ist der, der gerade läuft und dessen Zelle am Ort des Kontexts der Tick schon geschrieben hat. Die Bedingung eines `every-when` rechnet, bevor er die Zelle schreibt, und liest den Kontext wie jeder Ausdruck außerhalb des Körpers.
 
@@ -77,7 +85,7 @@ ENTRIES = '(entries)'     # the name of the cell in which a branch lists its ent
 
 
 def list_entry(node, branch, run):
-    if run.cells.get((branch.path, ENTRY)) is not True:
+    if branch is not None and run.cells.get((branch.path, ENTRY)) is not True:
         run.fresh[(branch.path, ENTRIES)] = run.cells.get((branch.path, ENTRIES), ()) + (branch.path,)
 
 
@@ -112,7 +120,7 @@ def held(context, body, run):
 def entered_in_slower_start(facts):
     for node in facts.notes.get('entered', []):
         for form in facts.notes.get('every-whens', []):
-            if any(lies_in(node.path, e.path) for e in form.items[2:]) and not branch_between(form, node):
+            if any(lies_in(node.path, e.path) for e in form.items[2:]) and not branch_between(form, node, facts):
                 for p in facts.notes.get('prevs', []):
                     if in_start_of(node.path, p) and lies_in(p.place, form.path):
                         open_question('NR-20', f'(entered?) in Zeile {node.line} steht in einem Startwert im Körper des every-when in Zeile {form.line}')

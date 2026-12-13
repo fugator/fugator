@@ -1,0 +1,26 @@
+---
+type: rule
+id: PURE-03
+title: "Lesen mit Zustand zählt als Zustand"
+status: proposed
+decisions:
+  - "[[ADR-0042]]"
+implementation: "noch keine: Das Modell kennt Ports, `:read :interpolated` und `readback` nicht (Kästen `ports` in [[60-islands]] und `library` in [[20-expressions]])"
+---
+# PURE-03 Lesen mit Zustand zählt als Zustand
+
+> `:read :interpolated` und `readback` zählen als Zustand.
+
+Der dritte Satz von Z1 ([[ADR-0042]]). `kern.md` 3 Nr. 8 sagt es für `:read :interpolated`, und `nf-abschluss.md` Abschnitt 4 Punkt 2 begründet es: „`:read :interpolated` ist ein Operator der Bibliothek mit Zustand über dem Lesen (E15) und zählt als Zustand.“ Für `readback` sagt `kern.md` 6.3 Nr. 4 (Nachtrag vom 02.12.2026): „`readback` ist Zustand“.
+
+F46 aus der Probe ohne seine Kopfzeilen: Im Delegate von `filter` verlangt der Satz E-REIN-01 in Zeile 6 ([[PURE-11]]). Das Modell kennt Islands als Form nicht:
+
+```fuga open=library
+(defisland welt :tick 30
+  :out [(pos Float :init 0.0)]
+  (send 0.5 -> pos))
+
+(let [xs (list 1.0 2.0 3.0)
+      ys (filter xs (fn [x] (> x (port welt pos :read :interpolated))))]
+  (output main (fill (rel 1.0) (count ys))))
+```

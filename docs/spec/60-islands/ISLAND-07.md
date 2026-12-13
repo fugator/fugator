@@ -2,14 +2,15 @@
 type: rule
 id: ISLAND-07
 title: "Abgang am Ende des Ticks"
-status: interpretation
-source: "N1 (nd-abschluss.md Block 1, entschieden): die Schrittfunktion ergibt \"neuer Zustand und Wirkungen\", die Runtime \"führt Wirkungen aus\"; dazu NE 6.6 Punkt 4 (\"nichts wird gesendet\") und NE 8.2 Punkt 2 (\"als Nummer des sendenden Ticks\"), beide entschieden. Den Satz selbst sagt keine Entscheidung."
+status: decided
+decisions:
+  - "[[ADR-0041]]"
 ---
 # ISLAND-07 Abgang am Ende des Ticks
 
 > Was ein Tick sendet, geht ab, wenn er fertig ist.
 
-Eine Auslegung, nahe an entschiedenem Text. N1 (`brainstorming/nd-abschluss.md` Block 1, entschieden am 01.12.2026) macht jede Island zu einer reinen Schrittfunktion: "aus Zustand, Eingängen des Ticks und Werten werden neuer Zustand und Wirkungen". Die Wirkungen sind also, was ein Tick ergibt, und ausgeführt werden sie nicht von ihm: "Die Runtime hält den Zustand, führt Wirkungen aus und schaltet um." So liest auch NE den Vertrag (`brainstorming/ne-abschluss.md` 5.2): "Wirkungen sind Daten, die die Schrittfunktion zurückgibt, und werden erst nach dem Tick ausgeführt." Ein `send` geht demnach nicht ab, solange sein Tick rechnet. Offen lässt N1, ob die Runtime die Nachrichten eines Ticks ausführt, sobald er fertig ist, oder erst später, und ob alle zugleich; das legt dieser Satz fest.
+Entschieden am 10.12.2026 durch [[ADR-0041]] (P7), so wie der Satz bis dahin als Auslegung stand. Er stützt sich auf entschiedenen Text, der ihn nicht selbst sagt. N1 (`brainstorming/nd-abschluss.md` Block 1, entschieden am 01.12.2026) macht jede Island zu einer reinen Schrittfunktion: "aus Zustand, Eingängen des Ticks und Werten werden neuer Zustand und Wirkungen". Die Wirkungen sind also, was ein Tick ergibt, und ausgeführt werden sie nicht von ihm: "Die Runtime hält den Zustand, führt Wirkungen aus und schaltet um." So liest auch NE den Vertrag (`brainstorming/ne-abschluss.md` 5.2): "Wirkungen sind Daten, die die Schrittfunktion zurückgibt, und werden erst nach dem Tick ausgeführt." Ein `send` geht demnach nicht ab, solange sein Tick rechnet. Offen lässt N1, ob die Runtime die Nachrichten eines Ticks ausführt, sobald er fertig ist, oder erst später, und ob alle zugleich; das legt dieser Satz fest.
 
 Es kommt darauf an, weil Islands parallel rechnen ([[ISLAND-04]]): Welcher Tick des Empfängers eine Nachricht liest, hängt davon ab, wie viele seiner Ticks schon als gerechnet gelten, wenn sie abgeht ([[ISLAND-03]], [[ISLAND-05]]). Für das Ende des Ticks, und für alle seine Nachrichten zugleich, sprechen außerdem diese Stellen in `brainstorming/ne-abschluss.md`:
 

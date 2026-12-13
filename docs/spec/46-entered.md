@@ -15,13 +15,13 @@ needs:
 ---
 # Eintritt: `(entered?)`
 
-`(entered?)` sagt, ob ein Teil des Programms gerade zu laufen beginnt (E7). Es ist keine Form, sondern ein eingebauter Wert (kern 1.3), geschrieben als Aufruf ohne Argument; dass es sich im Modell mit `@form` einträgt, sagt nur, wie ein solcher Aufruf ausgewertet wird. Das Kapitel bringt `(entered?)` für die Zweige von `if` und für die oberste Ebene ins Modell, auch im Körper eines `reset-when` und eines `every-when` (kern 4.4 Nr. 1, 3, 4 und 5). Was es in den übrigen Kontexten bedeutet und was ein Swap als Eintritt zählt, enthält das Modell noch nicht; das steht in den Kästen am Ende.
+`(entered?)` sagt, ob ein Teil des Programms gerade zu laufen beginnt (E7). Es ist keine Form, sondern ein eingebauter Wert (kern 1.3), geschrieben als Aufruf ohne Argument; dass es sich im Modell mit `@form` einträgt, sagt nur, wie ein solcher Aufruf ausgewertet wird. Das Kapitel bringt `(entered?)` für die Zweige von `if` und für die oberste Ebene ins Modell, auch im Körper eines `reset-when` und eines `every-when` (kern 4.4 Nr. 1, 3, 4 und 5); den Körper eines Elements von `for-each` bringt [[48-for-each]] dazu ([[EACH-14]]). Was es in den übrigen Kontexten bedeutet und was ein Swap als Eintritt zählt, enthält das Modell noch nicht; das steht in den Kästen am Ende.
 
 ## Was der Prüfer an `(entered?)` aufschreibt
 
-Der Prüfer schreibt jedes `(entered?)` auf; [[ENTER-04]] und [[ENTER-08]] lesen daraus. Mit Argumenten ist der Aufruf nicht bestimmt (Kasten `signatures`), auch in einem Zweig, der nie läuft.
+Der Prüfer schreibt jedes `(entered?)` auf; [[ENTER-08]], [[ENTER-09]] und Regeln späterer Kapitel lesen daraus. Mit Argumenten ist der Aufruf nicht bestimmt (Kasten `signatures`), auch in einem Zweig, der nie läuft.
 
-Bindet ein `let` oder ein Parameter den Namen `entered?`, ist sein Aufruf der Aufruf dieses Werts, wie am Kopf jedes Aufrufs ([[20-expressions]]); ist der Wert keine Funktion, ist das Programm nicht bestimmt (Kasten `signatures`). Ein solcher Aufruf ist kein `(entered?)`, und der Prüfer schreibt ihn nicht auf. Ob `entered?` den eingebauten Wert meint, wo ein `let` denselben Namen bindet, die Bindung dort aber noch nicht sichtbar ist, fragt [[NR-31]]; bis zur Antwort liest der Prüfer ein solches Programm zweimal, wie bei jedem eingebauten Namen ([[30-names]]). Die Argumente liest der Prüfer in jedem Fall wie bei jedem Aufruf. Wo die Beispiele dazu einen Wert ergeben, rufen sie einen `fn` auf ([[50-fn]]).
+Bindet ein `let` oder ein Parameter den Namen `entered?` oder heißt ein `defop` so ([[DEFOP-08]]), ist sein Aufruf der Aufruf dieses Werts, wie am Kopf jedes Aufrufs ([[20-expressions]]); ist der Wert keine Funktion, ist das Programm nicht bestimmt (Kasten `signatures`). Ein solcher Aufruf ist kein `(entered?)`, und der Prüfer schreibt ihn nicht auf. Bindet ein `let` den Namen `entered?`, verdeckt die Bindung den eingebauten Wert im ganzen `let`, auch vor ihr ([[LET-08]]). Die Argumente liest der Prüfer in jedem Fall wie bei jedem Aufruf. Wo die Beispiele dazu einen Wert ergeben, rufen sie einen `fn` auf ([[50-fn]]).
 
 Das Bit eines Kontexts ist eine Zelle (E16 Regel 6: "`entered?` ist eine Zelle"). Sie trägt den Ort des Zweigs, dessen Eintritt sie festhält, und einen Namen, den kein Name in Fuga haben kann. Dieser Ort liegt im umgebenden Kontext, dem das Bit gehört ([[ENTER-04]]); die oberste Ebene hat den leeren Ort.
 
@@ -32,11 +32,7 @@ TOP = ()                # the place of the top level, around every other place
 
 @scanner('entered?')
 def scan_entered(node, scope, owner, facts):
-    head = resolve(node.items[0], scope, owner, False)
-    if head.binding is not None:             # a let or a parameter binds the name: a call of its value, as at every head
-        facts.uses.append(head)
-        facts.note('called', head)
-    elif len(node.items) > 1:
+    if len(node.items) > 1:
         leave_open(facts, 'signatures', f'entered? mit Argumenten in Zeile {node.line}')
     else:
         facts.note('entered', node)
@@ -91,6 +87,8 @@ Auch im Körper eines `reset-when` ist ein solcher Aufruf kein `(entered?)`:
 ![[ENTER-04]]
 
 ![[NR-19]]
+
+![[ENTER-09]]
 
 ![[ENTER-05]]
 
@@ -149,23 +147,6 @@ In der Bedingung steht `(entered?)` nicht im Körper; es liest den Kontext, in d
     (_ false)))
 ```
 
-> [!missing] element-entry
-> Der Körper eines Elements von `for-each` ist ein Kontext (kern 4.4 Nr. 1); ein neuer Schlüssel oder Index ist ein Eintritt, auf der GPU eine neue Generation des Platzes (kern 4.4 Nr. 2). Das Modell kennt `for-each` noch nicht.
-
-```fuga clean open=library
-(for-each [p [1 2 3]]
-  (entered?))
-```
-
-> [!missing] operator-entry
-> Für einen Operator ist der Kontext die Aufrufstelle (kern 4.4 Nr. 1): `(entered?)` im Körper sagt, ob der Aufruf eintritt. Ein eigener Zweig mit `(entered?)` gibt dem Operator Zustand (kern 3 Nr. 1). Das Modell kennt kein `defop`.
-
-```fuga clean open=library
-(defop frisch [] -> Bool
-  (entered?))
-(frisch)
-```
-
 > [!missing] texel-entry
 > In einem eigenen Zweig eines Texel-Operators ist `(entered?)` nicht erlaubt ([[ENTER-05]]). Das Modell kennt weder Raster noch Lifting.
 
@@ -180,7 +161,7 @@ In der Bedingung steht `(entered?)` nicht im Körper; es liest den Kontext, in d
 ### Fehlende Werte
 
 > [!missing] missing-value-entry
-> Ein Tick, in dem ein Zweig nur deshalb nicht lief, weil ein Wert fehlte, zählt für `(entered?)` nicht: Läuft danach derselbe Zweig weiter, gibt es keinen Eintritt (`ne-abschluss.md` 5.2b Regel 5). Das Modell kennt keinen Ausdruck ohne Wert; wo einer scheitern könnte, hält es vorher an.
+> Ein Tick, in dem ein Zweig nur deshalb nicht lief, weil ein Wert fehlte, zählt für `(entered?)` nicht: Läuft danach derselbe Zweig weiter, gibt es keinen Eintritt (`ne-abschluss.md` 5.2b Regel 5); für ein Element eines `for-each` sagt es [[EACH-38]]. Das Modell kennt keinen Ausdruck ohne Wert; wo einer scheitern könnte, hält es vorher an.
 
 ## Kleine Programme
 

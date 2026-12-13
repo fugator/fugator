@@ -26,3 +26,91 @@ Eine Annahme ist ein Satz über das, was außerhalb der Regeln liegt: fremder Co
 ![[ZS-10]]
 
 ![[ZS-19]]
+
+## Zusagen über ganze Programme
+
+Manche Zusagen vergleichen zwei Programme: eines, das ein Ausdruck `p` ist, und eines, in dem eine Form um `p` steht. Solche Zusagen sprechen über ganze Programme (`'program'`, [[ADR-0048]]). Ihre Funktion bekommt `p` und eine Funktion, die ein Programm beurteilt, in dem `p` oder ein anderer Ausdruck an dieser Stelle steht; eine Definition vor `p` bleibt davor stehen. Ein Urteil ist ein Paar: die Codes der Befunde des Prüfers, oder `None`, wo er anhält, und die Werte der ersten vier Ticks, oder `None`, wo das Programm einen Fehler hat oder das Modell beim Rechnen anhält. Der Treiber `small.py` legt diesen Zusagen jedes kleine Programm vor, das einen Fehler oder Werte bekommt.
+
+Die Funktion gibt `True`, wo der Fall hält, `False`, wo er nicht hält, und `None`, wo sie nicht vergleicht: wo ihr Satz über `p` nichts sagt, oder wo das Modell nicht sagt, was zu vergleichen wäre. `check` zählt diese Fälle für sich. Eine Zusage, die keinen ihrer Fälle vergleicht, scheitert wie eine, der kein Treiber einen Fall vorlegt.
+
+Was "dieselben Werte und Fehler" heißt, schlägt [[ADR-0049]] vor: "Zwei Programme geben dieselben Werte und Fehler, wenn ihre Fehler dieselben Codes haben, gleich wie oft jeder vorkommt, und sie, wo keines einen Fehler hat, in jedem Tick denselben Wert geben; Befunde, die keine Fehler sind, zählen nicht." Fehler sind die Befunde, deren Code mit `E-` beginnt ([[00-foundations]]). `same` vergleicht erst die Fehler und nur, wo keines der beiden Programme einen hat, die Werte, auf das Bit wie bei [[ZS-10]]: `1`, `1.0` und `true` sind drei verschiedene Werte. Hält der Prüfer an einem der beiden Programme an, vergleicht `same` nicht, ebenso wenig, wo keines einen Fehler hat und das Modell eines der beiden nicht zu Ende rechnet. Hat aber eines einen Fehler und das andere keinen, unterscheiden sie sich, auch wenn das Modell das andere nicht zu Ende rechnet: Dessen Prüfer hat ohne Fehler und ohne Halt zu Ende gelesen.
+
+```python
+def same(seen, got):
+    """Whether two programs give the same values and errors; None where the model does not tell."""
+    (codes, values), (other_codes, other_values) = seen, got
+    if codes is None or other_codes is None:
+        return None
+    errors, other_errors = ({code for code in found if code.startswith('E-')} for found in (codes, other_codes))
+    if errors or other_errors:
+        return errors == other_errors
+    if values is None or other_values is None:
+        return None
+    return repr(values) == repr(other_values)
+```
+
+Derselbe Kreis, ob einmal oder zweimal gemeldet, und derselbe Zähler; Befunde, die keine Fehler sind, zählen weder neben einem Fehler noch neben Werten:
+
+```pycon
+>>> circle, counter = (('E-KAUSAL-01',), None), ((), (1, 2, 3, 4))
+>>> same(circle, (('E-KAUSAL-01', 'E-KAUSAL-01'), None)), same(counter, ((), (1, 2, 3, 4)))
+(True, True)
+>>> same(circle, (('E-KAUSAL-01', 'W-ZUSTAND-03'), None)), same(counter, (('W-ZUSTAND-03',), (1, 2, 3, 4)))
+(True, True)
+```
+
+Ein anderer Fehler, ein Fehler, der fehlt, obwohl das Modell das andere Programm nicht zu Ende rechnet, und ein Wert anderer Art sind Unterschiede:
+
+```pycon
+>>> circle, counter = (('E-KAUSAL-01',), None), ((), (1, 2, 3, 4))
+>>> same(circle, (('E-KAUSAL-02',), None)), same(circle, ((), None)), same(counter, ((), (1, 2, 3, 4.0)))
+(False, False, False)
+```
+
+Nicht verglichen wird, wo der Prüfer an einem der beiden anhält, und wo keines einen Fehler hat und das Modell eines nicht zu Ende rechnet:
+
+```pycon
+>>> circle, counter = (('E-KAUSAL-01',), None), ((), (1, 2, 3, 4))
+>>> same(circle, (None, None)), same((None, None), counter), same(counter, ((), None))
+(None, None, None)
+```
+
+Ob ein Name in `p` vorkommt, sagt ein Blatt von `p`, das so heißt. Ob `p` ein Ausdruck ist und keine Definition, sagt [[TICK-03]]; Deklarationen ([[TICK-05]]) kennt das Modell nicht, an ihnen hält es an. `wrapped` vergleicht `p` mit `p` in einer Form; hält der Prüfer schon an `p` an, gibt es nichts zu vergleichen, und die Form wird gar nicht erst beurteilt.
+
+```python
+def occurs(name, text):
+    """Whether a leaf of the program is this name."""
+    def leaves(node):
+        return (node.text,) if isinstance(node, Atom) else tuple(t for item in node.items for t in leaves(item))
+    return any(name in leaves(tree) for tree in read(text))
+
+
+def expression(text):
+    """Whether the program is an expression and no definition."""
+    return bool(expressions(read(text)))
+
+
+def wrapped(text, judge, form):
+    """Whether the program gives the same values and errors with its expression in the form; None where it is a
+    definition or the checker stops at it, and where same() does not tell."""
+    if not expression(text) or judge(text)[0] is None:
+        return None
+    return same(judge(text), judge(form.format(text)))
+```
+
+```pycon
+>>> occurs('w', '(let [w 1] w)'), occurs('w', '(let [x 1] (+ x 1))')
+(True, False)
+>>> expression('(+ 1 2)'), expression('(defop g [] -> Int 1)')
+(True, False)
+```
+
+![[ZS-20]]
+
+![[ZS-21]]
+
+![[ZS-22]]
+
+![[ZS-23]]
+
+![[ZS-24]]

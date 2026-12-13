@@ -1,0 +1,29 @@
+name: Package
+description: "Decide the questions of one part of the language together - one document, its cards, one pull request with decision, rules, examples and code"
+title: "package: "
+labels: ["kind:package"]
+body:
+  - type: markdown
+    attributes:
+      value: "Skill `run-package` (ADR-0043, ADR-0047). The document of the package lies under `docs/brainstorming/packages/` in the branch of the issue before Johannes gets its first card, and the one pull request brings the decision, the rules with their examples and the code. Class C: it merges only when Johannes asks for it by its number (skill `merge-change`), never on a merge list, and that merge is the decision. An issue is an order: it says what to do and when it is done. It never holds decided text; decided text lives in notes."
+  - type: textarea
+    id: what
+    attributes:
+      label: "Which part"
+      description: "The part of the language and its sources (sections of `kern.md`, open questions, decisions), and the document if one exists already"
+    validations:
+      required: true
+  - type: textarea
+    id: ids
+    attributes:
+      label: "Ids"
+      description: "What the package takes: the decision, chapters, prefixes of rules, codes of findings, ids of questions"
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      value: "Before the first card: the document under `docs/brainstorming/packages/` names every proposed sentence with examples and says which points get a card, and a review with fresh context has held every point against the decided text. After the cards: the pull request brings the sealed decision, the rules with their examples and the code; `python model/spec.py check` and `python model/mutation.py` print `Result: ok`."
+    validations:
+      required: true

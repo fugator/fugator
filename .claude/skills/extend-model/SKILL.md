@@ -16,7 +16,7 @@ The model says what must come out, not how. It is naive and slow on purpose, has
 | scaffolding: code that reads, collects and registers for the rules | a `python` block in the chapter file |
 | a part of the language the model leaves out | a box `> [!missing] word` in the chapter, `not_modelled('word', …)` in the code, an example with `open=word` |
 | a statement about all programs or runs | a note with `type: guarantee` in `docs/spec/80-guarantees/`, with a function under `@guarantee('<ID>', '<about>')` |
-| the small programs a form adds | a block marked `small` in the chapter |
+| the small programs a form adds | a block marked `small` in the chapter; for a definition, which stands only on the top level, a block marked `small top` |
 | a check over many programs or runs | a driver, `model/drivers/<name>.py`; changing one is class B |
 
 Scaffolding decides nothing on its own: whatever it does, a rule must say, and an example of that rule must notice when it changes.
@@ -28,7 +28,7 @@ Scaffolding decides nothing on its own: whatever it does, a rule must say, and a
 3. **Let a new form register itself:** `@form('head')` for its evaluation, `@scanner('head')` for the static walk. An earlier chapter must not learn about a later form.
 4. **Keep a tick a function:** from the program and what the cells hold to a value and what the cells hold afterwards. Cells change only at the end of a tick.
 5. **Write the rules,** one note each.
-6. **Hand the new form to the small programs.** Give the chapter a block marked `small` with the patterns the form adds, one per line; `{}` stands for an expression: `(if {} {} {})`. The driver `model/drivers/small.py` builds every program from the patterns of all chapters and needs no change. Taking a pattern away withdraws verdicts and is class B.
-7. **Put a case before every guarantee.** A driver is a Python file with `run(api)` that yields pairs `(verdict, text)` with the verdict `ok` or `FOUND`; `api` holds every public name of the model. Write a driver of its own only for runs that are not single programs. A guarantee no driver reaches fails the check.
+6. **Hand the new form to the small programs.** Give the chapter a block marked `small` with the patterns the form adds, one per line; `{}` stands for an expression: `(if {} {} {})`. The driver `model/drivers/small.py` builds every program from the patterns of all chapters and needs no change. A definition that stands only on the top level gets a block marked `small top` instead: its first line is the definition, with `{}` where the driver fills in, and the lines after it are the patterns only the expression after it uses, such as its call. The driver puts the definition before an expression that uses one of them and wraps only that expression in its `let`. Taking a pattern away withdraws verdicts and is class B.
+7. **Put a case before every guarantee.** A driver is a Python file with `run(api)` that yields pairs `(verdict, text)` with the verdict `ok` or `FOUND`; `api` holds every public name of the model. Write a driver of its own only for runs that are not single programs. A guarantee no driver reaches fails the check. A guarantee about whole programs (`'program'`) answers `None` where it does not compare; `check` counts those cases apart, and one that compares none of its cases fails the check too. For a guarantee of any other kind, `None` is a violation.
 8. **Check and mutate:** `python model/spec.py check`, then `python model/mutation.py`.
 9. **Report** what the chapter covers, what it leaves out, and how the small programs now divide into the three verdicts.

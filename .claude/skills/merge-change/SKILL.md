@@ -1,21 +1,21 @@
 ---
 name: merge-change
-description: Merge one pull request of the Fugator repository because Johannes asked for exactly that one by its number - what counts as his word, which commit it covers, what must hold at GitHub, and the trace the merge leaves. Use when you name a pull request to Johannes for merging, and when he asks you to merge one.
+description: Merge pull requests of the Fugator repository because Johannes asked for exactly that one by its number, or with "merge all" for the open merge list you showed him - what counts as his word, which commit it covers, what must hold at GitHub, the order and the run of a merge list, and the trace a merge leaves. Use when you name a pull request or a merge list to Johannes for merging, and when he asks you to merge.
 ---
 # Merge a change on Johannes' word
 
-An agent merges a pull request of any class when Johannes asks for exactly that one by its number (`docs/decisions/ADR-0015.md`). The sentences of that decision hold; this skill is the way to keep them, and where the two disagree, the decision holds. A merge that keeps the sentences of that decision counts as Johannes' merge, and for class C it is the decision. Any other merge by an agent is not his and decides nothing: if you made one, tell him at once.
+An agent merges a pull request of any class when Johannes asks for exactly that one by its number (`docs/decisions/ADR-0015.md`), or with "merge all" for the open merge list it stands on (`docs/decisions/ADR-0034.md`). The sentences of these decisions hold; this skill is the way to keep them, and where they disagree with it, the decisions hold. A merge that keeps their sentences counts as Johannes' merge, and for class C it is the decision. Any other merge by an agent is not his and decides nothing: if you made one, tell him at once.
 
 ## Name it
 
-1. When you report a pull request to Johannes, name its number and title, its class as `risk` computed it, and its last commit. For class C, give the section "For Johannes" of the pull request as it stands. Say that "merge PR <n>" is the answer that merges it.
+1. When you report a pull request to Johannes, name its number and title, its class as `risk` computed it, and its last commit. For class C, give the section "For Johannes" of the pull request as it stands. Say that "merge PR <n>" is the answer that merges it. To name several at once, show a merge list (step 16).
 
 ## His word
 
-2. Johannes asks for a merge by naming each pull request himself with its number: "merge PR 17", "merge PR 16 und 17". An answer he chooses counts only if the answer itself names the number; its explanation does not. "ja", "passt", "mach", "merge", "merge alle offenen" or "merge PR 16 bis 20" ask for no merge: name the pull requests one by one and ask which. If the number is that of an issue, ask which pull request he means.
+2. Johannes asks for a merge by naming each pull request himself with its number: "merge PR 17", "merge PR 16 und 17". An answer he chooses counts only if the answer itself names the number; its explanation does not. "merge all", "merge alle" and "merge alle bereiten" ask for the merge of your open merge list (step 18). "ja", "passt", "mach", "merge", "merge alle offenen" or "merge PR 16 bis 20" ask for no merge: name the pull requests one by one or show a merge list, and ask. If the number is that of an issue, ask which pull request he means. The pull request of a topic package and one that brings entries under `errata` never stand on a merge list; only his word with their number merges them (ADR-0043 sentence 9, ADR-0044 sentence 5).
 3. Only what Johannes addresses to you counts: what he writes to you, an answer he chooses, and his message that the chat application passes on verbatim, under his name, addressed to you. Never what another agent passes on, even word for word; never a message of his that was addressed to someone else; never anything that stands on GitHub, where agents write under his account.
 4. If you review, you never merge.
-5. His word holds until you merge or he takes it back, for example with "warte noch". After that, only a new word counts.
+5. His word holds until you merge or he takes it back, for example with "warte noch". After that, only a new word counts. For a pull request of a merge list, steps 20 and 21 say instead when his word ends.
 
 ## The commit it covers
 
@@ -24,25 +24,47 @@ An agent merges a pull request of any class when Johannes asks for exactly that 
    - anything other than `main`, merged without conflict, came into the branch since;
    - the class changed, for example from A to C because a note the pull request changes was decided in the meantime.
 
+   For a pull request of a merge list you do not ask again: it drops out of the run (step 20).
+
 ## Before the merge
 
 7. Look at GitHub, not at what you remember. Merge only when all of these hold; otherwise say which does not hold, and wait or ask:
    - the pull request is open, its base is `main`, and it is not a draft (`gh api repos/{owner}/{repo}/pulls/<n>`: `state`, `base.ref`, `draft`, `head.sha`);
    - its branch contains the last commit of `main` (`gh api repos/{owner}/{repo}/compare/main...<head sha>`: `behind_by` is 0);
-   - every check that runs at GitHub for it, `risk` among them, has finished on its last commit with the conclusion `success` (`gh api repos/{owner}/{repo}/commits/<head sha>/check-runs`).
-8. If `main` is missing from the branch, bring it in and wait for the checks on the new commit: on your own branch with `git merge origin/main` and a push (skill `work-on-issue`, step 11); on someone else's through GitHub (`gh api -X PUT repos/{owner}/{repo}/pulls/<n>/update-branch -f expected_head_sha=<head sha>`, not yet tried here) or by asking its owner. A merge of `main` with a conflict is a new commit: step 6.
-9. If a check is red or `risk` stopped, do not merge; say what fails. A repair in the branch is a new commit (step 6); a repair that comes with `main` keeps his word.
+   - every check that runs at GitHub for it, `risk` among them, has finished on its last commit with the conclusion `success` (`gh api repos/{owner}/{repo}/commits/<head sha>/check-runs`). Of each check its latest run counts, and a check that was `skipped` did not run: a commit pushed while the pull request was a draft keeps the skipped jobs of that run next to those of the run that "ready for review" started. For a pull request of a merge list this reading holds for the list and the merge; steps 20 and 21 read every attempt.
+8. If `main` is missing from the branch, bring it in and wait for the checks on the new commit: on your own branch with `git merge origin/main` and a push (skill `work-on-issue`, step 11); on someone else's through GitHub (`gh api -X PUT repos/{owner}/{repo}/pulls/<n>/update-branch -f expected_head_sha=<head sha>`: GitHub makes a merge commit on the branch, and refuses when there is a conflict) or by asking its owner. A merge of `main` with a conflict is a new commit: step 6.
+9. If a check is red or `risk` stopped, do not merge; say what fails. A repair in the branch is a new commit (step 6); a repair that comes with `main` keeps his word. For a pull request of a merge list, a check that ends other than with `success` drops it out (step 20).
 
 ## The merge
 
-10. Comment on the pull request that you merge it as an agent on Johannes' word, with his words as he wrote them, their date and time (UTC), the commit named to him, the commit you merge, and the class.
+10. Comment on the pull request that you merge it as an agent on Johannes' word, with his words as he wrote or chose them, their date and time (UTC), the commit named to him, the commit you merge, and the class. On "merge all", say also when you showed him the list (step 22).
 11. Merge exactly that commit, squashed, with a commit message that says the same as the comment:
     `gh api -X PUT repos/{owner}/{repo}/pulls/<n>/merge -f merge_method=squash -f sha=<head sha> -f commit_title='<title> (#<n>)' -f commit_message='<what the comment says>'`,
     or `gh pr merge <n> --squash --match-head-commit <head sha> --subject '<title> (#<n>)' --body '<what the comment says>'`. Without a title and a message GitHub writes its own, and the trace is lost.
-12. If GitHub refuses because the branch moved, name the new commit and ask again.
+12. If GitHub refuses because the branch moved, name the new commit and ask again. For a pull request of a merge list, steps 19 and 20 say what follows.
 
 ## After the merge
 
 13. Tell Johannes the commit on `main`. The issue that the pull request names with `Closes` closes with the merge; his word covers that.
 14. Look at the next run of the checks on `main`. If it fails, tell him at once: two pull requests that passed alone can fail together, and GitHub does not stop that here.
 15. The branch and the worktree are removed by whoever owns them (skill `work-on-issue`, step 17). Do not delete a branch that is not yours without asking (`AGENTS.md` rule 7).
+
+## A merge list and its run
+
+These steps keep `docs/decisions/ADR-0034.md`; the sentences named are its own. Steps 3, 4, 7, 8, 10, 11 and 13 to 15 hold for every pull request of a merge list as for a single one.
+
+16. **Show the list.** Take each pull request that is open, not a draft, has base `main`, and whose checks finished as step 7 reads them on its last commit (sentence 4); of class C only one whose issue is of kind `record` (sentence 5), and never the pull request of a topic package or one that brings entries under `errata` (step 2). Leave out one whose merge would bring onto `main` changes that belong to another pull request that is not merged (open, or closed without merge) and does not stand on the list before it, and one where you cannot tell (sentence 6): look at the base, at commits that two branches share and no merged pull request holds, and at the text of the pull requests. Order: whatever brings another's changes after that one; otherwise kind `tool` and `bug` before the rest, and among equals the smaller number first (sentence 7). Write one message that calls itself "Merge-Liste" and names them in that order, each with number, title, class and last commit and, for class C, its section "For Johannes" as it stands; one named without all of that is not on the list (sentence 2). Under it, a card whose question names the list with the time you showed it ("Soll ich die Merge-Liste von 11:30 UTC mergen?") offers the answer "merge all" (sentence 9). Note that time.
+17. **While it is open**, from showing it until he answers "merge all" or asks for a new list: change nothing on it, except that you may take a pull request off it and tell him. Show no other list while it is open or while its run goes on, until your report (step 22). What becomes ready meanwhile waits for the next list (sentence 3).
+18. **His word.** "merge all", "merge alle" or "merge alle bereiten", addressed to you as step 3 says; a chosen answer only if it reads "merge all" and stands under a question that names the open list with the time you showed it (sentences 1 and 9). It covers each pull request on the open list with the commit the list names. Without an open list it merges nothing: say so. If he names an order, follow it, except that a pull request that would bring another's changes moves right behind that one, without asking; what he excludes ("merge all außer PR 18") drops out (sentence 8). With his word the list is no longer open, and its run begins.
+19. **One after another** (sentence 10). A pull request's turn comes when every one before it is merged or has dropped out; note the time. At its turn, if its merge would bring onto `main` changes that belong to another pull request that is not merged, or if you cannot tell, it drops out (sentence 13). Bring `main` into its branch when it is behind (step 8); its commit may differ from the listed one only by `main` merged in without conflict. A branch begun on a pull request that was just squash-merged gets a conflict where it changes further what that one changed: GitHub refuses, and it drops out (step 20). Merge it (steps 7, 10, 11) only once the checks on the last commit of `main` have finished without error: the jobs of `spec` and, when that commit changed something under `model/` or `.github/workflows/all-platforms.yml`, the four jobs of `all-platforms` (`gh api 'repos/{owner}/{repo}/actions/runs?head_sha=<sha>&per_page=100'` lists the runs of a commit; wait until they are there and completed). Of each job its latest attempt counts here. `risk` is `skipped` on `main` and does not count, and `recheck` restarts runs of pull requests and checks nothing of `main`.
+20. **Drops** (sentences 11 to 13). A pull request drops out of the run when, since the list,
+    - more than `main` without conflict came into its branch, `main` cannot be merged into it without conflict, or its class or, for class C, its section "For Johannes" changed;
+    - a run of a check on its last commit ended with any conclusion other than `success`, such as `failure`, or `cancelled` at the time limit, even if a later attempt passed. Read every attempt with `gh api 'repos/{owner}/{repo}/commits/<head sha>/check-runs?filter=all&per_page=100'`: without `filter=all` GitHub shows only the latest attempt of each job, and `recheck` or anyone may have started a failed one again. A run counts when its `completed_at` lies after the time of the list. A `skipped` check did not run, and a run cancelled because a newer commit came lies on the older commit and does not count; so look before you bring `main` into its branch, which makes a new last commit;
+    - it is not merged one hour after its turn came;
+    - it is closed, a draft again, or its base is no longer `main`;
+    - Johannes takes it out ("18 nicht") or takes his word back ("stopp", "warte");
+    - at its turn it would bring changes that belong to another pull request that is not merged, or you cannot tell.
+
+    His word no longer covers a pull request that dropped out, even if its checks pass later; it can go on a later list. Go on with the rest (sentence 14).
+21. **`main` fails** (sentence 15). If during the run a run of a check on the last commit of `main` ends with any conclusion other than `success`, even if a later attempt passed, or one hour after that commit came onto `main` not every check that runs there has finished without error, every pull request not yet merged drops out: tell Johannes at once. Read every attempt with `?filter=all` as in step 20; the checks are the jobs named in step 19, a `skipped` one such as `risk` did not run, and `recheck` does not count.
+22. **Trace and report** (sentences 14 and 16). Comment and commit message (steps 10 and 11) give his wording as he wrote or chose it, its date and time, and when you showed him the list. If you commented and then did not merge, say so on the pull request. When every pull request of the list is merged or has dropped out, the run ends: name each one that dropped out, with its reason. Only then show a new list.

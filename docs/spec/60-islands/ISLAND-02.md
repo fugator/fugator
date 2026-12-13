@@ -23,7 +23,7 @@ Die Sendezeit ist die Zeit des sendenden Ticks, nicht die des nächsten und nich
 [0, 1539490909, 3078981818]
 ```
 
-Zwei Nachrichten desselben Ticks tragen dieselbe Sendezeit. `n` unterscheidet sie nur und sagt nichts über ihre Reihenfolge ([[NR-16]]):
+Zwei Nachrichten desselben Ticks tragen dieselbe Sendezeit. `n` unterscheidet sie und zählt sie in der Folge, in der der Tick sie sendet ([[EFFECT-17]]); in dieser Folge liest der Empfänger sie ([[ISLAND-08]]):
 
 ```pycon
 >>> a = Island('a', 120, (2,))
