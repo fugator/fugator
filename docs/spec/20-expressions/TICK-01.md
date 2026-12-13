@@ -34,7 +34,7 @@ Weil das Modell keine Typen kennt, prüft es am Ende jedes Ticks, ob eine Zelle 
 ```python
 ALONE = []                # what a tick of main reads when it runs alone, as the drivers run it: its clock, no message (61-ports)
 SCHEDULE = []             # how the islands of a program run side by side: function(trees, island, ticks) -> what each tick of it gives (61-ports)
-CARRIED = []              # what a prev may not read from an earlier tick: function(value) -> True where the model stops (61-ports: events)
+CARRIED = []              # what a prev may not read from an earlier tick: function(value) that stops the model there (61-ports: events)
 
 
 def tick(trees, cells, island=None):
@@ -46,8 +46,9 @@ def tick(trees, cells, island=None):
     body = expressions(trees) if island.body is None else island.body
     value = evaluate_body(body, env, run)                # the expressions of main, or the body of an island, are a body (TICK-06)
     for cell, read in run.reads:
-        if cells.get(cell) is read and any(carried(read) for carried in CARRIED):
-            not_modelled('signatures', f'ein prev liest {show_value(read)} aus einem früheren Tick')
+        if cells.get(cell) is read:
+            for carried in CARRIED:
+                carried(read)
     kept = {cell: v for cell, v in cells.items() if not any(lies_in(cell[0], part) for part in run.anew)}
     after = {**kept, **run.fresh}                        # a cell is (place, name)
     for cell, now in after.items():

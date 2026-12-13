@@ -5,7 +5,7 @@ title: "Den eigenen Ausgang lesen"
 status: decided
 decisions:
   - "[[ADR-0056]]"
-implementation: "kein eigener Code: Jede Nachricht geht an jede Island, auch an ihren Sender, und [[ISLAND-03]] stellt sie an einen späteren Tick zu (`read_port` in [[PORT-04]]); im Sample-Takt mit Blöcken hält `own_output` an [[NR-76]]"
+implementation: "`own_output`, das `read_port` in [[PORT-04]] zuerst aufruft, hält im Sample-Takt mit Blöcken an [[NR-76]] an; sonst geht jede Nachricht an jede Island, auch an ihren Sender, und [[ISLAND-03]] stellt sie an einen späteren Tick zu"
 ---
 # PORT-16 Den eigenen Ausgang lesen
 

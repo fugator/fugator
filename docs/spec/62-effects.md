@@ -434,7 +434,7 @@ Hinter `:key` verlangt [[COLL-58]] `E-REIN-02` am `send` in Zeile 1, im Delegate
 ```
 
 ```fuga clean open=effect-purity
-(fold [1 2] 0 (do (send 1 -> p) +))
+(fold 0 [1 2] (do (send 1 -> p) +))
 ```
 
 Im Körper einer Island ist der eigene Ausgang ein Ziel ([[PORT-13]]); im `fn` verlangt [[FN-02]] trotzdem `E-REIN-02` am `send` in Zeile 2:

@@ -38,8 +38,14 @@ Mit 30 Hz kommt nicht in jedem Tick von `main` ein Event an; dann liest er keine
 
 ## Modell
 
-Events sind im Modell eine Sammlung, aber keine Liste ([[48-for-each]]): die Werte in der Folge, in der der Tick sie liest. Ein `prev`, das Events eines früheren Ticks läse, hält an (`CARRIED` in [[TICK-01]]); was es dann gibt, sagen die Typen, die das Modell nicht kennt (Kasten `signatures` in [[20-expressions]]), denn Events „leben einen Tick“ (E2), und was ein `prev` über sie gibt, sagt kein Satz. Was das Modell sonst mit Events tut, steht in [[61-ports]] unter „Lesen“.
+Events sind im Modell eine Sammlung, aber keine Liste ([[48-for-each]]): die Werte in der Folge, in der der Tick sie liest. Ein `prev`, das Events eines früheren Ticks läse, hält an [[NR-86]] an (`CARRIED` in [[TICK-01]]): Events „leben einen Tick“ (E2), und was ein `prev` über sie gibt, sagt kein Satz. Was das Modell sonst mit Events tut, steht in [[61-ports]] unter „Lesen“.
 
 ```python
-CARRIED.append(lambda value: isinstance(value, Events))
+def carried_events(value):
+    """NR-86: a prev reads events of an earlier tick."""
+    if isinstance(value, Events):
+        open_question('NR-86', f'ein prev liest die Events {show_value(value)} aus einem früheren Tick')
+
+
+CARRIED.append(carried_events)
 ```

@@ -39,7 +39,7 @@ Der Prüfer legt einen falsch geschriebenen Kopf zu den Formen, die [[FORM-01]] 
 
 ```python
 ISLAND_WORDS = (':tick', ':block', ':in', ':out', ':replicate', ':max-dt', ':on-overrun', ':max-catchup', ':nan-guard',
-                ':resume', ':phase', ':runs-on', ':placement', ':reanchor')
+                ':resume', ':phase', ':size', ':runs-on', ':placement', ':reanchor')
 
 
 def head_fault(head):
