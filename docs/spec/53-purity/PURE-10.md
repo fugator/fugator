@@ -54,6 +54,20 @@ Liest `(entered?)` das Bit eines Elements, ist offen, ob das Zustand ist ([[NR-5
 (rein)
 ```
 
+Ruft der Körper `frisch` aus [[DEFOP-17]] selbst im Element-Körper auf, ist das Bit Zustand des Operators ([[DEFOP-18]]), und der Befund steht am Aufruf in Zeile 2. Steht dazwischen ein `fn`, liest `frisch` dort, wo der `fn` steht, das Bit des Elements, und das Modell hält an:
+
+```fuga finding=E-REIN-06@2
+(defop frisch [] -> Bool (entered?))
+(defop d [] -> (List Bool) :pure (for-each [x [1 2]] (frisch)))
+(d)
+```
+
+```fuga clean open=NR-57
+(defop frisch [] -> Bool (entered?))
+(defop d [] -> (List Bool) :pure (for-each [x [1 2]] (let [g (fn [] (frisch))] (g))))
+(d)
+```
+
 ## Modell
 
 Im `fn` und im Startwert setzen [[FN-12]], [[FN-13]], [[PREV-09]] und [[DEFOP-18]] den Befund an den Aufruf, mit dem Weg, den der Prüfer ableitet ([[DEFOP-19]], [[DEFOP-17]]). Für den Körper eines Operators, unter `:pure` ([[PURE-19]]) und bei Rekursion ([[PURE-27]]), sammelt der Prüfer die Stellen hier: jede Zelle im Körper und jeden Aufruf im Körper, der zu einer Zelle anderswo führt. Ein Weg, der über den Operator selbst zurückführt, zählt nicht; was er dort fände, steht schon an einer Zelle oder an einem Aufruf des Körpers. Jeder Aufruf steht einmal da ([[PURE-57]]): Führt er zu einer Zelle, mit dem Weg dorthin, sonst als das Bit eines eigenen Zweigs oder Element-Körpers ([[DEFOP-18]]). Ebenso steht er im `fn` ([[FN-12]], [[FN-13]]) und im Startwert ([[PREV-09]]) nur einmal da. Wo eine Stelle nur über das Bit eines Elements Zustand hätte, im Körper selbst oder über einen Aufruf, ist offen, ob sie eine ist ([[NR-57]]), und der Prüfer hält dort an.
@@ -72,6 +86,6 @@ def sites_of_state(defop, facts):
             elif way_to_element_bit(callee, facts, (id(defop),)) is not None:
                 leave_open(facts, 'NR-57', f'ob der Aufruf in Zeile {call.line} im Körper von {defop.items[1].text} Zustand hat: {way_to_element_bit(callee, facts, (id(defop),))}')
     for e in element_bits(defop, facts):
-        leave_open(facts, 'NR-57', f'(entered?) in Zeile {e.line} liest das Bit eines Elements im Körper von {defop.items[1].text}')
+        leave_open(facts, 'NR-57', f'({e.items[0].text}) in Zeile {e.line} liest das Bit eines Elements im Körper von {defop.items[1].text}')
     return sites
 ```

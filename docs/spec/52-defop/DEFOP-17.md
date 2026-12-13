@@ -10,7 +10,7 @@ decisions:
 
 > Ein Operator, der `(entered?)` außerhalb seiner eigenen Zweige und Element-Körper liest, hat keinen Zustand und liest an seiner Aufrufstelle: `(frisch)` ergibt true, false, false, false; in einem Zweig aufgerufen, wie in `(if (< 1 t) (frisch) false)`, false, true, false, false.
 
-Z4 ([[ADR-0042]]), mit `(defop frisch [] -> Bool (entered?))`. Lesen macht einen Operator nicht unrein (kern 3 Nr. 1, Nachtrag vom 03.12.2026), und für einen Operator ist der Kontext von `(entered?)` die Aufrufstelle (kern 4.4 Nr. 1). Ein Bit, das Zustand wäre, entsteht nur in einem eigenen Zweig ([[PURE-01]]); ruft ein Startwert oder ein `defop` `frisch` dort auf, sagt [[DEFOP-18]], wessen Zustand es wird.
+Z4 ([[ADR-0042]]), mit `(defop frisch [] -> Bool (entered?))`. Lesen macht einen Operator nicht unrein (kern 3 Nr. 1, Nachtrag vom 03.12.2026), und für einen Operator ist der Kontext von `(entered?)` die Aufrufstelle (kern 4.4 Nr. 1). Ein Bit, das Zustand wäre, entsteht nur in einem eigenen Zweig ([[PURE-01]]), und ob das Bit eines Elements Zustand ist, ist offen ([[NR-57]]); ruft ein Startwert oder ein `defop` `frisch` in einem eigenen Zweig oder Element-Körper auf, sagt [[DEFOP-18]], wessen Zustand es wird.
 
 Das Modell rechnet beide Werte schon:
 
