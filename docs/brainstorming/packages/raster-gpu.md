@@ -365,7 +365,7 @@ Unter B schreibt man `hell (readback (prev m 0.0) 0.5)`. Dann verzögern `prev` 
 
 ### P7 Größen und ihre Rundung
 
-**Empfehlung.** `(rel k)` ist die Bezugsgröße mal k in jeder Richtung, in binary32 gerechnet, abgerundet, mindestens 1; seine Dimension ist 2. `(vox x y z)` ist eine feste Größe in drei Dimensionen aus ganzen Zahlen; eine Seite unter 1 zählt wie 1, wie eine Schrittzahl unter null nach COLL-11 wie null zählt, und so hat jedes Raster mindestens einen Texel. `(size-of r)` ist die Größe von `r`. Eine feste Größe in zwei Dimensionen kennt kein entschiedener Text; die Frage NR-79 hält das fest, und das Modell hält dort.
+**Empfehlung.** `(rel k)` ist die Bezugsgröße mal k in jeder Richtung, in binary32 gerechnet, abgerundet, mindestens 1; seine Dimension ist 2. `(vox x y z)` ist eine feste Größe in drei Dimensionen aus ganzen Zahlen; eine Seite unter 1 zählt wie 1, wie eine Schrittzahl unter null nach COLL-11 wie null zählt, und so hat jedes Raster mindestens einen Texel. `(size-of r)` ist die Größe von `r`. Eine feste Größe in zwei Dimensionen kennt kein entschiedener Text, weder in einem Ausdruck noch hinter `:size` im Kopf einer Island; die Frage NR-79 hält das fest, und das Modell hält dort.
 
 **Warum.** E9 Regel 4 sagt für das Halbieren „rundet ab, mindestens eins“, N27.5 verlangte eine Regel für ungerade Größen, und für `(rel k)` sagt kein Text, wie gerundet wird. Dieselbe Regel für jede relative Größe macht `(rel 0.5)` gleich dem Halbieren.
 
@@ -645,7 +645,7 @@ Neue Fragen, an denen das Modell hält; NR-84 und NR-85 gehen zurück:
 | Frage | Kapitel | Inhalt | zu |
 | --- | --- | --- | --- |
 | NR-78 | 66-gpu | Was `readback` von einem Volumen oder einem Pool liefert | P13 |
-| NR-79 | 67-rasters | Wie man eine feste Größe in zwei Dimensionen schreibt; `[640 360]` ist in einem Ausdruck eine Liste (COLL-05) | P7 |
+| NR-79 | 67-rasters | Wie man eine feste Größe in zwei Dimensionen schreibt, in einem Ausdruck und hinter `:size` im Kopf einer Island; `[640 360]` ist in einem Ausdruck eine Liste (COLL-05), und die Schreibweise hinter `:size` lässt ADR-0056 diesem Paket (Pull Request 165) | P7, P4 |
 | NR-80 | 67-rasters | Was `:zero` bei einem Enum liest | P9 |
 | NR-81 | 66-gpu | Was `:scale` an `readback` rechnet | Z7 |
 | NR-82 | 67-rasters | Was `:resize` an einer Zelle annehmen kann; E17 Regel 10 nennt das Wort, aber keine Werte | Z12, Z1.33 |
