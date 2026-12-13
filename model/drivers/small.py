@@ -133,19 +133,19 @@ def verdicts(api):
             yield text, ('crash', f'{type(e).__name__}: {e}')
 
 
-def _examine(api, items):
-    """PROBE (#169): the loop of run over (index, (definition, expression)) items."""
+def run(api):
     counts = {'error': 0, 'determined': 0}
     questions, found = {}, []
+
     total = defined = 0
-    for index, (definition, expression) in items:
+    for definition, expression in all_programs(api):
         text = joined(definition, expression)
         total += 1
         defined += bool(definition)
         try:
             kind, detail = verdict(api, text)
         except Exception as e:                       # noqa: BLE001
-            found.append((index, f'{type(e).__name__} at {text}: {e}'))
+            found.append(f'{type(e).__name__} at {text}: {e}')
             continue
         if kind == 'open':
             questions[detail] = questions.get(detail, 0) + 1
@@ -154,90 +154,23 @@ def _examine(api, items):
         for name, other in (('renamed', renamed(text)), ('wrapped', joined(definition, f'(let [z 1] {expression})'))):
             try:
                 if verdict(api, other) != (kind, detail):
-                    found.append((index, f'{name} differs: {text} gives {detail}, {other} gives {verdict(api, other)[1]}'))
+                    found.append(f'{name} differs: {text} gives {detail}, {other} gives {verdict(api, other)[1]}')
             except Exception as e:                   # noqa: BLE001
-                found.append((index, f'{type(e).__name__} at {other}: {e}'))
+                found.append(f'{type(e).__name__} at {other}: {e}')
         judge = judging(api, definition)
         for ident, (about, holds) in api.GUARANTEES.items():
             try:
                 if about == 'program' and not holds(expression, judge):
-                    found.append((index, f'{ident} does not hold: {text}'))
+                    found.append(f'{ident} does not hold: {text}')
             except Exception as e:                   # noqa: BLE001
-                found.append((index, f'{type(e).__name__} in {ident} at {text}: {e}'))
+                found.append(f'{type(e).__name__} in {ident} at {text}: {e}')
         if kind == 'determined':
             trees, cells = api.read(text), {}
             for _ in range(TICKS):
                 for ident, (about, holds) in api.GUARANTEES.items():
                     if about == 'tick' and not holds(trees, cells):
-                        found.append((index, f'{ident} does not hold: {text} with the cells {cells}'))
+                        found.append(f'{ident} does not hold: {text} with the cells {cells}')
                 cells = api.tick(trees, cells)[1]
-    return counts, questions, found, total, defined
-
-
-# ---- PROBE ONLY (issue #169): spawned processes, the way Windows starts them; not for merging -------------------
-PROBE_FROM = 6                                       # the probe runs only where SIZE is at least this
-
-
-def _cases_of(api):
-    """The counters of check (spec.cases), reached through the wrappers it put around the guarantees."""
-    for _, wrapper in api.GUARANTEES.values():
-        for cell in wrapper.__closure__ or ():
-            obj = cell.cell_contents
-            if isinstance(getattr(obj, 'cases', None), dict):
-                return obj.cases
-    return {}
-
-
-def _spawned(n, limit):
-    import multiprocessing as mp
-    from pathlib import Path
-    import probe169
-    ctx = mp.get_context('spawn')
-    root = str(Path(__file__).resolve().parents[2])
-    pipes, procs = [], []
-    for k in range(n):
-        here, there = ctx.Pipe(duplex=False)
-        proc = ctx.Process(target=probe169.work, args=(k, n, root, limit, there))
-        proc.start()
-        pipes.append(here)
-        procs.append(proc)
-    out = [here.recv() for here in pipes]
-    for proc in procs:
-        proc.join()
-    return out
-
-
-def run(api):
-    import os
-    import time
-    if SIZE >= PROBE_FROM:
-        n = os.cpu_count() or 1
-        t = time.perf_counter(); one = _spawned(1, 40000); one_wall = time.perf_counter() - t
-        t = time.perf_counter(); many = _spawned(n, 40000); many_wall = time.perf_counter() - t
-        yield 'ok', (f'PROBE spawn, 40000 programs: 1 process {one_wall:.1f} s (load {one[0][2]:.1f} s), '
-                     f'{n} processes {many_wall:.1f} s (load up to {max(o[2] for o in many):.1f} s) (cpu_count {os.cpu_count()})')
-        t = time.perf_counter()
-        parts = _spawned(n, 0)
-        wall = time.perf_counter() - t
-        yield 'ok', f'PROBE spawn, all programs with {n} processes: {wall:.1f} s (load up to {max(o[2] for o in parts):.1f} s)'
-        cases = _cases_of(api)
-        counts = {'error': 0, 'determined': 0}
-        questions, found = {}, []
-        total = defined = 0
-        for (c, q, f, tot, d), part_cases, _, _ in parts:
-            for key in counts:
-                counts[key] += c[key]
-            for key, v in q.items():
-                questions[key] = questions.get(key, 0) + v
-            found += f
-            total += tot
-            defined += d
-            for ident, v in part_cases.items():
-                if ident in cases:
-                    cases[ident] = [a + b for a, b in zip(cases[ident], v)]
-    else:
-        counts, questions, found, total, defined = _examine(api, enumerate(all_programs(api)))
-    found = [text for _, text in sorted(found, key=lambda x: x[0])]
     yield 'ok', (f'{total} programs up to {SIZE} nodes, {defined} of them a definition and an expression that uses it, '
                  f'{TICKS} ticks each: {counts["error"]} with an error, {counts["determined"]} determined, '
                  f'{sum(questions.values())} not determined')
