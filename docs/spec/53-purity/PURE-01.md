@@ -5,7 +5,7 @@ title: "Was eine Zelle anlegt"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "im `fn` [[FN-02]], im Startwert [[PREV-06]], [[EVERY-03]] und [[ENTER-09]], im Körper eines Operators [[DEFOP-19]]; `for-each` und nativen Zustand kennt das Modell nicht (Kasten `library` in [[20-expressions]])"
+implementation: "im `fn` [[FN-02]], im Startwert [[PREV-06]], [[EVERY-03]] und [[ENTER-09]], im Körper eines Operators [[DEFOP-19]], im Körper eines `for-each` `has_state` in [[64-collections]]; nativen Zustand kennt das Modell nicht (Kasten `library` in [[20-expressions]])"
 ---
 # PURE-01 Was eine Zelle anlegt
 
@@ -35,13 +35,15 @@ In der Bedingung eines `if` steht `(entered?)` in keinem eigenen Zweig (kern 4.4
   (f))
 ```
 
-Ebenso ein `for-each` mit Zustand im Körper und nativer Zustand: [[FN-13]] verlangt E-REIN-01 am Aufruf in Zeile 2 und in Zeile 4. `defnative` steht hier in der Schreibweise aus `23-auswege`, die noch nicht entschieden ist (NJ). Das Modell kennt `for-each` und `defnative` nicht (Kasten `library` in [[20-expressions]]):
+Ebenso ein `for-each` mit Zustand im Körper und nativer Zustand: [[FN-13]] verlangt E-REIN-01 am Aufruf in Zeile 2 und in Zeile 4. Der `for-each` läuft hier über eine Liste im Operator; über einen Parameter hielte das Modell dazu an [[NR-54]] an, weil es nicht weiß, ob dessen Länge feststeht ([[COLL-57]]):
 
-```fuga open=library
-(defop verzoegere [(xs (List Int))] -> (List Int) (for-each [x xs] (prev x 0)))
-(let [f (fn [] (verzoegere (list 1 2)))]
+```fuga finding=E-REIN-01@2
+(defop verzoegere [] -> (List Int) (for-each [x [1 2]] (prev x 0)))
+(let [f (fn [] (verzoegere))]
   (f))
 ```
+
+`defnative` steht hier in der Schreibweise aus `23-auswege`, die noch nicht entschieden ist (NJ). Das Modell kennt es nicht (Kasten `library` in [[20-expressions]]):
 
 ```fuga open=library
 (defnative zaehle-nativ [] -> Int

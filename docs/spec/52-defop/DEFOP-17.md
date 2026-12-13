@@ -33,17 +33,31 @@ Weil `frisch` keinen Zustand hat, darf ein `fn` ihn aufrufen ([[FN-11]]). Der `f
   (f))
 ```
 
-In seinem eigenen Element-Körper gilt der Satz nicht: Liest `e` dort `(entered?)`, ist das Bit Zustand von `e` ([[PURE-01]]), und ein `fn`, der `e` aufruft, ist E-REIN-01 am Aufruf in Zeile 2 ([[FN-13]]). Das Modell kennt `for-each` nicht (Kasten `library` in [[20-expressions]]):
+In seinem eigenen Element-Körper gilt der Satz nicht: Liest `e` dort `(entered?)`, liest es das Bit des Elements ([[EACH-14]]) und nicht an seiner Aufrufstelle. Ein `fn`, der `e` in einem eigenen Zweig aufruft, bekommt darum kein E-REIN-01 nach [[FN-12]]. Ob das Bit des Elements Zustand von `e` ist, ist offen ([[NR-57]]); unter Antwort 1 hätte `e` Zustand, und jeder Aufruf im `fn` wäre E-REIN-01 ([[FN-13]]). Das Modell hält an:
 
-```fuga open=library
-(defop e [(xs (List Int))] -> (List Bool) (for-each [x xs] (entered?)))
-(let [f (fn [] (e (list 1 2)))]
-  (f))
+```fuga clean open=NR-57
+(defop e [] -> (List Bool) (for-each [x [1 2]] (entered?)))
+(let [f (fn [c] (if c (e) (e)))]
+  (f true))
+```
+
+Was ein Operator an seiner Aufrufstelle liest, leitet der Prüfer am Text ab; aus einem eigenen Zweig oder Element-Körper liest er dort nichts, ob direkt oder über einen Aufruf:
+
+```pycon
+>>> program = '''(defop frisch [] -> Bool (entered?))
+... (defop z [(c Bool)] -> Bool (if c (entered?) false))
+... (defop k [] -> (List Bool) (for-each [x [1 2]] (entered?)))
+... (defop zf [(c Bool)] -> Bool (if c (frisch) false))
+... (defop kf [] -> (List Bool) (for-each [x [1 2]] (frisch)))
+... (frisch)'''
+>>> facts = gather(read(program))
+>>> [reads_at_call(facts.top[i], facts) for i in range(5)]
+['frisch: (entered?) in Zeile 1', None, None, None, None]
 ```
 
 ## Modell
 
-Der Wert braucht keinen eigenen Code: Der Körper liest an der Aufrufstelle, weil jeder Aufruf eine eigene Instanz ist ([[DEFOP-03]], [[ENTER-01]]). Dass der Operator keinen Zustand hat, folgt aus [[DEFOP-19]], denn `(entered?)` außerhalb eines eigenen Zweigs legt keine Zelle an. Was er an der Aufrufstelle liest, leitet der Prüfer ab, auch durch die Aufrufe in seinem Körper, die in keinem eigenen Zweig stehen ([[PURE-51]]); der Weg dorthin nennt die Operatoren und das `(entered?)`. Steht der Aufruf in einem eigenen Zweig, gilt [[DEFOP-18]].
+Der Wert braucht keinen eigenen Code: Der Körper liest an der Aufrufstelle, weil jeder Aufruf eine eigene Instanz ist ([[DEFOP-03]], [[ENTER-01]]). Dass der Operator keinen Zustand hat, folgt aus [[DEFOP-19]], denn `(entered?)` außerhalb eines eigenen Zweigs legt keine Zelle an. Was er an der Aufrufstelle liest, leitet der Prüfer ab, auch durch die Aufrufe in seinem Körper, die in keinem eigenen Zweig und keinem Element-Körper stehen ([[PURE-51]], [[FN-12]]); der Weg dorthin nennt die Operatoren und das `(entered?)`. Steht der Aufruf in einem eigenen Zweig oder Element-Körper, gilt [[DEFOP-18]].
 
 ```python
 def reads_at_call(defop, facts, seen=()):
@@ -52,10 +66,10 @@ def reads_at_call(defop, facts, seen=()):
         return None
     name = defop.items[1].text
     for e in facts.notes.get('entered', []):
-        if lies_in(e.path, defop.path) and not branch_between(defop, e, facts):
+        if lies_in(e.path, defop.path) and not branch_between(defop, e, facts) and not element_between(defop, e):
             return f'{name}: (entered?) in Zeile {e.line}'
     for call, callee in operator_calls(facts):
-        if lies_in(call.path, defop.path) and not branch_between(defop, call, facts):
+        if lies_in(call.path, defop.path) and not branch_between(defop, call, facts) and not element_between(defop, call):
             rest = reads_at_call(callee, facts, seen + (id(defop),))
             if rest is not None:
                 return f'{name}, {rest}'

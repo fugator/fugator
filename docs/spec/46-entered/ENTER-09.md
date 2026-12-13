@@ -80,7 +80,7 @@ Erlaubt bleibt ein Zweig, der nicht im Startwert liegt: um das `prev` herum, ode
 (prev (if true (entered?) false) false)
 ```
 
-Zweige eines `match` und Element-Körper kennt das Modell noch nicht (Kästen `match-entry` und `element-entry` in [[46-entered]]).
+Zweige eines `match` kennt das Modell noch nicht (Kasten `match-entry` in [[46-entered]]). Ein Element-Körper ist kein Zweig eines `if`; ob das Bit eines Elements im Startwert eigener Zustand ist, ist offen ([[NR-57]], [[EACH-14]]).
 
 ## Modell
 

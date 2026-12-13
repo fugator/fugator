@@ -41,9 +41,22 @@ Direkt steht E-REIN-01 in der Zeile der Zelle:
 
 Wie viele Befunde ein Aufruf bekommt, der auf mehr als einem Weg zu Zustand führt, sagt der Satz nicht; das Modell gibt ihm einen ([[PURE-57]]).
 
+Liest `(entered?)` das Bit eines Elements, ist offen, ob das Zustand ist ([[NR-57]]), und damit, ob dort ein Befund steht. Unter `:pure` ([[PURE-19]]) hält das Modell daran an, im Körper selbst und über einen Aufruf:
+
+```fuga clean open=NR-57
+(defop neu [] -> (List Bool) :pure (for-each [x [1 2]] (entered?)))
+(neu)
+```
+
+```fuga clean open=NR-57
+(defop neu [] -> (List Bool) (for-each [x [1 2]] (entered?)))
+(defop rein [] -> (List Bool) :pure (neu))
+(rein)
+```
+
 ## Modell
 
-Im `fn` und im Startwert setzen [[FN-12]], [[FN-13]], [[PREV-09]] und [[DEFOP-18]] den Befund an den Aufruf, mit dem Weg, den der Prüfer ableitet ([[DEFOP-19]], [[DEFOP-17]]). Für den Körper eines Operators, unter `:pure` ([[PURE-19]]) und bei Rekursion ([[PURE-27]]), sammelt der Prüfer die Stellen hier: jede Zelle im Körper und jeden Aufruf im Körper, der zu einer Zelle anderswo führt. Ein Weg, der über den Operator selbst zurückführt, zählt nicht; was er dort fände, steht schon an einer Zelle oder an einem Aufruf des Körpers. Jeder Aufruf steht einmal da ([[PURE-57]]): Führt er zu einer Zelle, mit dem Weg dorthin, sonst als das Bit eines eigenen Zweigs ([[DEFOP-18]]). Ebenso steht er im `fn` ([[FN-12]], [[FN-13]]) und im Startwert ([[PREV-09]]) nur einmal da.
+Im `fn` und im Startwert setzen [[FN-12]], [[FN-13]], [[PREV-09]] und [[DEFOP-18]] den Befund an den Aufruf, mit dem Weg, den der Prüfer ableitet ([[DEFOP-19]], [[DEFOP-17]]). Für den Körper eines Operators, unter `:pure` ([[PURE-19]]) und bei Rekursion ([[PURE-27]]), sammelt der Prüfer die Stellen hier: jede Zelle im Körper und jeden Aufruf im Körper, der zu einer Zelle anderswo führt. Ein Weg, der über den Operator selbst zurückführt, zählt nicht; was er dort fände, steht schon an einer Zelle oder an einem Aufruf des Körpers. Jeder Aufruf steht einmal da ([[PURE-57]]): Führt er zu einer Zelle, mit dem Weg dorthin, sonst als das Bit eines eigenen Zweigs oder Element-Körpers ([[DEFOP-18]]). Ebenso steht er im `fn` ([[FN-12]], [[FN-13]]) und im Startwert ([[PREV-09]]) nur einmal da. Wo eine Stelle nur über das Bit eines Elements Zustand hätte, im Körper selbst oder über einen Aufruf, ist offen, ob sie eine ist ([[NR-57]]), und der Prüfer hält dort an.
 
 ```python
 def sites_of_state(defop, facts):
@@ -55,6 +68,10 @@ def sites_of_state(defop, facts):
             if way is not None:
                 sites.append((call.line, way))
             elif bit_of_call(defop, call, callee, facts):
-                sites.append((call.line, f'{callee.items[1].text} liest (entered?) in einem eigenen Zweig in Zeile {call.line}'))
+                sites.append((call.line, f'{callee.items[1].text} liest (entered?) in einem eigenen Zweig oder Element-Körper in Zeile {call.line}'))
+            elif way_to_element_bit(callee, facts, (id(defop),)) is not None:
+                leave_open(facts, 'NR-57', f'ob der Aufruf in Zeile {call.line} im Körper von {defop.items[1].text} Zustand hat: {way_to_element_bit(callee, facts, (id(defop),))}')
+    for e in element_bits(defop, facts):
+        leave_open(facts, 'NR-57', f'(entered?) in Zeile {e.line} liest das Bit eines Elements im Körper von {defop.items[1].text}')
     return sites
 ```
