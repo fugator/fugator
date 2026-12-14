@@ -33,7 +33,7 @@ Der Wortlaut ist Satz N15 aus [[ADR-0058]] (Karte 8 „A: Ja, Vorwärtsverweis i
   c)
 ```
 
-Worauf ein Feldpfad verweist, sagt [[LET-07]]. Nach vorn darf auch er nur in `prev` zeigen; ausrechnen kann das Modell ihn noch nicht (Kasten `values` in [[20-expressions]]):
+Worauf ein Feldpfad verweist, sagt [[LET-07]]. Nach vorn darf auch er nur in `prev` und `readback` zeigen; ausrechnen kann das Modell ihn noch nicht (Kasten `values` in [[20-expressions]]):
 
 ```fuga finding=E-NAME-01@1
 (let [a p.x

@@ -19,7 +19,7 @@ Der Satz aus E9 Regel 11, wörtlich ([[ADR-0058]], Z1.32). Im ersten Tick `[1.0 
   s)
 ```
 
-Die Umrechnung bei einer anderen Größe sagt [[RASTER-58]]. Ein Raster aus der Zelle merkt sich, dass es aus einer Zelle kommt; der Startwert nicht. Hat der Startwert eine andere Größe, scheitert der Ausdruck wie jeder mit zwei Größen ([[RASTER-24]]):
+Die Umrechnung bei einer anderen Größe sagt [[RASTER-58]], und wann sich die Größe in einer Zelle ändert, fragt [[NR-84]]. Ein Raster aus der Zelle merkt sich, dass es aus einer Zelle kommt; der Startwert nicht. Hat der Startwert eine andere Größe, scheitert der Ausdruck wie jeder mit zwei Größen ([[RASTER-24]]):
 
 ```fuga clean open=failure size=2x2
 (let [a (generate (rel 1.0) (fn [p] 1.0))

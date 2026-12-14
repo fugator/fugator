@@ -17,7 +17,7 @@ implementation: "`begins_with_name` und `resolve` in [[20-expressions]], weil sc
 [True, True, True, True, False, False, False, False]
 ```
 
-Nach vorn darf ein Feldpfad wie ein bloßer Name nur in `prev` zeigen ([[LET-03]]):
+Nach vorn darf ein Feldpfad wie ein bloßer Name nur in `prev` und `readback` zeigen ([[LET-03]]):
 
 ```fuga finding=E-NAME-01@1
 (let [a r.value.id

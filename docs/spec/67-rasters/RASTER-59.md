@@ -12,9 +12,14 @@ implementation: "resized in [[RASTER-58]]; :resize hält an [[NR-82]]."
 
 > Größe eines Rasters wird umgerechnet (`Color` und Daten linear, `Int` und `Bool` nächster Nachbar; `:resize` an der Zelle ändert das, auch auf Neubeginn).
 
-Der Satz aus E17 Regel 10, wörtlich ([[ADR-0058]], Z1.33). Die Beispiele stehen unter [[RASTER-58]]. Was `:resize` an der Zelle annehmen kann, fragt [[NR-82]].
+Der Satz aus E17 Regel 10, wörtlich ([[ADR-0058]], Z1.33). Die Beispiele stehen unter [[RASTER-58]]: Wie umgerechnet wird, zeigt die Funktion dort, `Int` mit dem nächsten Nachbarn; wann sich die Größe in einer Zelle ändert, fragt [[NR-84]], und was `:resize` an der Zelle annehmen kann, [[NR-82]].
 
-```fuga clean value=2x1[0;1],4x1[0;0;1;1] size=4x1
+```pycon
+>>> print(resized(Raster((2, 1), (0, 1)), (4, 1)))
+4x1[0;0;1;1]
+```
+
+```fuga clean open=NR-84 ticks=2 size=4x1
 (let [t (+ (prev t 0) 1)
       k (if (< t 2) 0.5 1.0)
       s (+ (prev s (generate (rel k) (fn [p] p.px.x))) (generate (rel k) (fn [p] 0)))]

@@ -15,7 +15,7 @@ Das Kapitel bringt die Regeln des Pakets Raster und GPU ([[ADR-0058]]) dazu, wo 
 
 Ein Raster ist im Modell seine Größe und seine Texel in Zeilenfolge ([[RASTER-55]]): in einer Zeile nach steigendem `x`, die Zeilen nach steigendem `y`, in einem Volumen die Schichten nach steigendem `z`. Ein Raster mit null Dimensionen, ein Wert auf der GPU, hat genau einen Texel. In den Beispielen steht vor den Texeln die Größe, Breite mal Höhe und, bei einem Volumen, Tiefe; zwischen zwei Texeln einer Zeile steht `;`, zwischen zwei Zeilen `|` und zwischen zwei Schichten `||`. Das Raster `[1.0 2.0 | 3.0 4.0]` aus dem Dokument des Pakets steht so als `2x2[1.0;2.0|3.0;4.0]`, ein Wert auf der GPU als `gpu[2.5]`, ein Pool auf der GPU als `gpu<1|_|3>` ([[48-for-each]]). Ein Leerzeichen trennt dort die Ticks; deshalb steht keines darin.
 
-Ein Raster, das ein `prev` aus einer Zelle liest, merkt sich das; was das ändert, sagt [[RASTER-58]].
+Ein Raster, das ein `prev` aus einer Zelle liest, merkt sich das: Trifft es auf ein Raster derselben Dimension und anderer Größe, ist offen, ob sich seine Größe in der Zelle geändert hat ([[NR-84]], [[RASTER-58]]).
 
 ```python
 from dataclasses import dataclass
@@ -27,7 +27,7 @@ class Raster:
     its texels in the order of the rows (RASTER-55)."""
     size: tuple
     texels: tuple
-    held: bool = False    # read from a cell: it takes the size of the raster it meets (RASTER-58)
+    held: bool = False    # read from a cell (RASTER-57); where it meets a raster of another size, the model stops (NR-84)
 
     def __str__(self):
         if not self.size:

@@ -12,7 +12,7 @@ decisions:
 
 > `sample` mit Filter auf `Int`, `Bool`, Enum
 
-Zeile 15 von kern 9.2 ([[ADR-0058]]), mit dem neuen Code `E-GPU-14`; der Ausweg ist `texel` oder `:filter :nearest`. `(sample maske (vec2 0.5 0.5))` mit dem Texel-Typ `Bool`; mit `:filter :nearest` geht es:
+Zeile 15 von kern 9.2 ([[ADR-0058]]), mit dem neuen Code `E-GPU-14`; der Ausweg ist `texel` oder `:filter :nearest`. `(sample maske (vec2 0.5 0.5))` mit dem Texel-Typ `Bool`; mit `:filter :nearest` geht es, hier an der Mitte des zweiten Texels, wo kein Gleichstand zwischen zwei Texeln entsteht ([[RASTER-61]]):
 
 ```fuga finding=E-GPU-14@2 size=2x1
 (let [maske (generate (rel 1.0) (fn [p] (< p.uv.x 0.5)))]
@@ -21,7 +21,7 @@ Zeile 15 von kern 9.2 ([[ADR-0058]]), mit dem neuen Code `E-GPU-14`; der Ausweg 
 
 ```fuga clean value=gpu[false] size=2x1
 (let [maske (generate (rel 1.0) (fn [p] (< p.uv.x 0.5)))]
-  (sample maske (vec2 0.5 0.5) :filter :nearest))
+  (sample maske (vec2 0.75 0.5) :filter :nearest))
 ```
 
 Der Prüfer sieht den Texel-Typ, wo der Text ihn zeigt: an einem Literal, einem Vergleich, `not`, `p.px` und `p.size`, durch Rechnungen, `select`, `if`, `let` und Namen hindurch, an einem Raster aus `generate` und an dem Startwert eines `prev`:

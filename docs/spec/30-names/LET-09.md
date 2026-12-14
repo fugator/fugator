@@ -76,7 +76,7 @@ Den Ausdruck an `_` liest der Prüfer wie jeden anderen und meldet, was er dort 
   2)
 ```
 
-Er gehört zu keiner Bindung, sieht aber die Namen des `let` wie der Ausdruck einer Bindung an derselben Position: die davor mit Wert, die danach nur in `prev` ([[LET-03]]):
+Er gehört zu keiner Bindung, sieht aber die Namen des `let` wie der Ausdruck einer Bindung an derselben Position: die davor mit Wert, die danach nur in `prev` und `readback` ([[LET-03]]):
 
 ```fuga finding=E-NAME-01@1
 (let [_ a

@@ -1047,6 +1047,12 @@ def sends_determined(root):
     sub(one(root, 'chapter', SENDS), SENDS, r"\g<1>(lambda *words: None)(facts, 'main-ports'")
 
 
+def size_turned(root):
+    # (rel k) reads the reference size the other way round: only examples that name size= judge differently, and risk
+    # sees it only if it judges each example at its size (ADR-0062, 3)
+    sub(one(root, 'rule', r'^def eval_rel\('), r'for n in run\.size\)', 'for n in reversed(run.size))')
+
+
 def effect_target_changed(root):
     # only the effects of a determined example change, never its values: a verdict already given changes (ADR-0057, 4)
     sub(one(root, 'chapter', r'^def eval_send\('), r'node\.items\[3\]\.text, evaluate', "node.items[3].text + 'x', evaluate")
@@ -1317,6 +1323,7 @@ RISKS = [
     ('a verdict the model already gave changes', None, operator_changed, 'B', True),
     ('a verdict the model already gave on an example changes', without_drivers, code_renamed, 'B', True),
     ('only the effects of a determined example change', sends_determined, effect_target_changed, 'B', True),
+    ('a verdict the model gives on an example only at its size changes', without_drivers, size_turned, 'B', True),
     ('a chapter takes a pattern away from the small programs', None, pattern_removed, 'B', True),
     ('a chapter takes its definition away from the small programs', None, top_removed, 'B', True),
     ('a chapter lowers the number of a block of small programs', None, number_lowered, 'B', True),

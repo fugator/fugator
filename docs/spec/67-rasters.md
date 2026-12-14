@@ -246,7 +246,7 @@ Ein `select` zeigt ein Raster, sobald seine Bedingung oder eine seiner Seiten ei
 
 ## Lifting
 
-Ein Texel-Operator, der Raster bekommt, rechnet Texel für Texel über ihre gemeinsame Größe ([[RASTER-30]]). Welche Größe das ist, wenn ein Raster aus einer Zelle eine andere hat, sagt [[RASTER-58]]; sind zwei andere verschieden, scheitert der Ausdruck ([[RASTER-24]]).
+Ein Texel-Operator, der Raster bekommt, rechnet Texel für Texel über ihre gemeinsame Größe ([[RASTER-30]]). Sind zwei verschieden, scheitert der Ausdruck ([[RASTER-24]]); hat eines davon eine Zelle gelesen, ist offen, ob sich seine Größe dort geändert hat ([[NR-84]]), und wie dann umgerechnet wird, sagt [[RASTER-58]].
 
 ```python
 def over_texels(args, compute, node=None):
@@ -256,8 +256,7 @@ def over_texels(args, compute, node=None):
     if not rasters:
         return compute(list(args))
     size = common_size(rasters, node)
-    sized = [resized(a, size) if isinstance(a, Raster) and a.size and a.size != size else a for a in args]
-    return Raster(size, tuple(compute([texel_of(a, k) for a in sized]) for k in range(math.prod(size))))
+    return Raster(size, tuple(compute([texel_of(a, k) for a in args]) for k in range(math.prod(size))))
 
 
 def texel_of(value, k):
@@ -429,6 +428,8 @@ SCANNERS['prev'] = resizing(SCANNERS['prev'])
 ```
 
 ![[NR-82]]
+
+![[NR-84]]
 
 ## Kleine Programme
 
