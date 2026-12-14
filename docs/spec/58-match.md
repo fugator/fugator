@@ -71,6 +71,23 @@ Der Wert hat den Typ der Fälle in den Mustern. Ein Fall eines anderen Typs und 
   (match d ((Dot x) x) (_ 0.0)))
 ```
 
+Was ein Name im Payload eines solchen Falls bekommt, kennt der Prüfer nicht; er prüft nicht weiter, was davon abhängt, wie bei einem Loch ([[TYPE-07]]):
+
+```fuga clean open=library
+(match (Some 1)
+  ((Some v) (+ v true))
+  (_ 0))
+```
+
+Ein Literal im Payload ist ein Literal im Muster ([[MATCH-01]]), auch an der ersten Stelle:
+
+```fuga finding=E-MUSTER-01@3
+(defenum Form (Kreis (r Float)) (Punkt))
+(match (Kreis 2.0)
+  ((Kreis 1.0) 1)
+  (_ 0))
+```
+
 ```python
 @typer('match')
 def type_match(node, t):
@@ -116,7 +133,7 @@ def pattern_type(pattern, got, place, names, t):
             payload = [ANY] * len(payload)
         if len(pattern.items) - 1 != len(payload):
             t.report('E-MUSTER-02', pattern.line, f'{case} hat {len(payload)} Teile im Payload')
-            payload = [ANY] * (len(pattern.items) - 1)
+            payload = [ANY] * len(pattern.items)          # zip takes as many as the pattern has parts
         for p, typ in zip(pattern.items[1:], payload):
             pattern_type(p, typ, place, names, t)
 
@@ -135,19 +152,52 @@ def exhaustive(rows, types, t, empty=()):
     if not types:
         return bool(rows)
     first = resolved(types[0])
-    wild = [row[1:] for row in rows if not is_call(row[0])]
+    wild = [row for row in rows if not is_call(row[0])]  # a name or _ first: it covers each part of each case too
     if not is_enum(first, t) or (rows and len(wild) == len(rows)):
-        return exhaustive(wild, types[1:], t, empty)
+        return exhaustive([row[1:] for row in wild], types[1:], t, empty)
     if not rows and first.name in empty:
         return False                                      # an enum that holds itself (TYPE-11)
     for case, payload in defined_in(t.facts).enums[first.name][1].items():
         n = len(payload)
         rows_here = [list(row[0].items[1:]) + row[1:] for row in rows if is_call(row[0]) and row[0].items[0].text == case
                      and len(row[0].items) - 1 == n]
-        rows_here += [[Atom('_', 0)] * n + rest for rest in wild]
+        rows_here += [[row[0]] * n + row[1:] for row in wild]
         if not exhaustive(rows_here, t.facts.notes['payloads'][case] + types[1:], t, empty + (() if rows else (first.name,))):
             return False
     return True
+```
+
+Steht ein Fall im Payload eines Falls, fragt der Prüfer Teil für Teil, ob jede Verbindung von Fällen einen Zweig hat; ein Name und `_` decken jeden Fall. Hier hat jede einen, und der Wert ist 1:
+
+```fuga clean value=1
+(defenum Farbe (Rot) (Gruen))
+(defenum Ding (Ball Farbe Farbe) (Leer))
+(match (Ball (Rot) (Gruen))
+  ((Ball (Rot) x) 1)
+  ((Ball (Gruen) (Rot)) 2)
+  ((Ball _ (Gruen)) 3)
+  ((Leer) 0))
+```
+
+Fehlt `(Ball (Gruen) (Gruen))`, fehlt ein Zweig ([[MATCH-06]]):
+
+```fuga clean open=holes
+(defenum Farbe (Rot) (Gruen))
+(defenum Ding (Ball Farbe Farbe) (Leer))
+(match (Ball (Rot) (Gruen))
+  ((Ball (Rot) x) 1)
+  ((Ball (Gruen) (Rot)) 2)
+  ((Leer) 0))
+```
+
+Ebenso, wo der erste Teil nur Namen hat und dem zweiten ein Fall fehlt:
+
+```fuga clean open=holes
+(defenum Farbe (Rot) (Gruen))
+(defenum Ding (Ball Farbe Farbe) (Leer))
+(match (Ball (Rot) (Rot))
+  ((Ball x (Rot)) 1)
+  ((Leer) 0))
 ```
 
 ![[MATCH-01]]
