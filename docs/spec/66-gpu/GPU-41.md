@@ -1,0 +1,56 @@
+---
+type: rule
+id: GPU-41
+title: "Strings, Maps und Listen wechselnder Länge im GPU-Körper"
+status: decided
+source: "kern 9.2"
+diagnostic: E-GPU-04
+decisions:
+  - "[[ADR-0058]]"
+---
+# GPU-41 Strings, Maps und Listen wechselnder Länge im GPU-Körper
+
+> Strings, Maps, Listen wechselnder Länge im GPU-Körper
+
+Zeile 16 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-04`; der Ausweg ist die CPU (F77, F79, F80). F79, die Liste `quellen` in `generate`; mit `(bounded quellen 8)` geht es ([[GPU-42]]):
+
+```fuga finding=E-GPU-04@2 size=2x1
+(let [quellen (filter [0.5 0.25 1.0] (fn [x] (< 0.0 x)))]
+  (generate (rel 1.0) (fn [p] (fold 0.0 quellen (fn [a q] (+ a q))))))
+```
+
+```fuga clean value=2x1[1.75;1.75] size=2x1
+(let [quellen (filter [0.5 0.25 1.0] (fn [x] (< 0.0 x)))]
+  (generate (rel 1.0) (fn [p] (fold 0.0 (bounded quellen 8) (fn [a q] (+ a q))))))
+```
+
+Ob eine Liste, deren Länge der Text zeigt, lesbar ist, fragt [[NR-54]]; dort hält das Modell an:
+
+```fuga clean open=NR-54 size=2x1
+(let [quellen [0.5 0.25 1.0]]
+  (generate (rel 1.0) (fn [p] (fold 0.0 quellen (fn [a q] (+ a q))))))
+```
+
+Strings und Maps kennt das Modell nicht (Kasten `values` in [[20-expressions]]).
+
+## Modell
+
+```python
+@rule('GPU-41')
+def list_on_the_gpu(facts):
+    """A list that a GPU body reads from outside, other than through bounded."""
+    bodies = gpu_bodies(facts)
+    bounded = {n.items[1].path for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded' and len(n.items) > 1}
+    lines = set()
+    for use in facts.uses:
+        atom = node_at(facts, use.path) if use.binding is not None and use.path not in bounded else None
+        if atom is None or not is_name(atom) or collection_kind(atom, facts) != 'list':
+            continue
+        for place, line in bodies:
+            if lies_in(use.path, place) and not lies_in(use.binding.place, place):
+                if fixed_length(atom, facts) is not None:
+                    open_question('NR-54', f'eine Liste fester Länge im GPU-Körper in Zeile {use.line}')
+                lines.add(use.line if line is None else line)
+    for line in sorted(lines):
+        yield Finding('E-GPU-04', line, 'eine Liste wechselnder Länge im GPU-Körper; (bounded liste n)')
+```

@@ -5,7 +5,7 @@ title: "Jedes Raster hält seine Texel im Format seines Typs"
 status: decided
 decisions:
   - "[[ADR-0058]]"
-implementation: ""float_result in [[NUM-11]] rundet jeden Texel vom Typ Float auf binary32, auch zwischen zwei Rechnungen; Color kennt das Modell nicht.""
+implementation: "float_result in [[NUM-11]] rundet jeden Texel vom Typ Float auf binary32, auch zwischen zwei Rechnungen; Color kennt das Modell nicht."
 ---
 # RASTER-51 Jedes Raster hält seine Texel im Format seines Typs
 

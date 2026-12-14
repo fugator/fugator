@@ -6,7 +6,7 @@ status: decided
 source: "E9 Regel 1"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""Raster in [[66-gpu]]: die Größe (), (B, H) oder (B, H, T) und die Texel.""
+implementation: "Raster in [[66-gpu]]: die Größe (), (B, H) oder (B, H, T) und die Texel."
 ---
 # RASTER-03 Ein Begriff für alle Dimensionen
 

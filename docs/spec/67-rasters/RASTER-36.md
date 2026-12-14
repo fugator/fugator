@@ -6,7 +6,7 @@ status: decided
 source: "E10, Grundsatz"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""eval_if in [[IF-02]] rechnet nur den Zweig, der gilt; eval_select in [[RASTER-35]] beide Seiten.""
+implementation: "eval_if in [[IF-02]] rechnet nur den Zweig, der gilt; eval_select in [[RASTER-35]] beide Seiten."
 ---
 # RASTER-36 Ein if auf oberster Ebene spart den Pass ein
 

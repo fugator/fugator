@@ -6,7 +6,7 @@ status: decided
 source: "E9 Regel 13"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""sizes_differ in [[RASTER-22]] und over_texels in [[67-rasters]].""
+implementation: "sizes_differ in [[RASTER-22]] und over_texels in [[67-rasters]]."
 ---
 # RASTER-26 Lifting verlangt gleiche Dimension
 

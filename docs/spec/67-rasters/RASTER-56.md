@@ -5,7 +5,7 @@ title: ":else auch über einem Raster"
 status: decided
 decisions:
   - "[[ADR-0058]]"
-implementation: ""aggregate_without_else in [[COLL-48]] mit shows_raster in [[66-gpu]].""
+implementation: "aggregate_without_else in [[COLL-48]] mit shows_raster in [[66-gpu]]."
 ---
 # RASTER-56 :else auch über einem Raster
 

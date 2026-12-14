@@ -1,0 +1,59 @@
+---
+type: rule
+id: GPU-27
+title: "Schrittzahl oder Abbruch nach einem GPU-Wert"
+status: decided
+source: "kern 9.2"
+diagnostic: E-GPU-02
+decisions:
+  - "[[ADR-0058]]"
+---
+# GPU-27 Schrittzahl oder Abbruch nach einem GPU-Wert
+
+> Schrittzahl oder Abbruch auf oberster Ebene nach einem GPU-Wert
+
+Zeile 2 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-02`; der Ausweg ist `readback` oder eine feste Zahl (F16, F75). Im Dokument steht `(round (* 8.0 (mean a :else 0.0)))` als Schrittzahl; `round` kennt das Modell nicht, `count` ebenso auf der GPU:
+
+```fuga finding=E-GPU-02@2 size=2x2
+(let [a (generate (rel 1.0) (fn [p] (+ (* 2.0 p.uv.x) (- (* 4.0 p.uv.y) 0.5))))]
+  (iterate a (count a) (fn [t i] (* t 0.5)) :max 8))
+```
+
+Ein Abbruch nach einem GPU-Wert ebenso ([[GPU-47]]), auch hinter `:max`:
+
+```fuga finding=E-GPU-02@2 size=2x2
+(let [a (generate (rel 1.0) (fn [p] (+ (* 2.0 p.uv.x) (- (* 4.0 p.uv.y) 0.5))))]
+  (iterate-until a (fn [t i] (* t 0.5)) (fn [t] (< (mean t :else 0.0) 0.1)) :max 8))
+```
+
+```fuga finding=E-GPU-02@2 size=2x2
+(let [a (generate (rel 1.0) (fn [p] (+ (* 2.0 p.uv.x) (- (* 4.0 p.uv.y) 0.5))))]
+  (iterate a 2 (fn [t i] (* t 0.5)) :max (count a)))
+```
+
+Mit `readback` erlaubt, einen Tick später: Im ersten Tick ist die Zahl der Schritte der Startwert 0, im zweiten die 4 aus dem ersten Tick:
+
+```fuga clean value=2x2[1.0;2.0|3.0;4.0],2x2[0.0625;0.125|0.1875;0.25] size=2x2
+(let [a (generate (rel 1.0) (fn [p] (+ (* 2.0 p.uv.x) (- (* 4.0 p.uv.y) 0.5))))]
+  (iterate a (readback (count a) 0) (fn [t i] (* t 0.5)) :max 8))
+```
+
+## Modell
+
+```python
+COUNTS = {'range': 0, 'iterate': 1, 'iterate-all': 1, 'bounded': 1}    # head: the position of its number of steps
+
+
+@rule('GPU-27')
+def count_on_the_gpu(facts):
+    """A number of steps, a :max or the condition of iterate-until that the text shows on the GPU, outside a GPU body."""
+    bodies = gpu_bodies(facts)
+    for node in facts.notes.get('operations', []):
+        head, (args, options) = node.items[0].text, call_parts(node)
+        at = [args[COUNTS[head]]] if head in COUNTS and len(args) > COUNTS[head] else []
+        if head == 'iterate-until' and len(args) == 3 and built_in(args[2], facts) == 'fn':
+            at.append(fn_parts(args[2])[1][-1])
+        at += [options[':max']] if ':max' in options else []
+        if any(shown(a, facts) is not None for a in at) and on_top(node, bodies):
+            yield Finding('E-GPU-02', node.line, 'eine Schrittzahl oder ein Abbruch liegt auf der CPU; ein Wert der GPU kommt nur über readback dorthin')
+```

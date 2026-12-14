@@ -6,7 +6,7 @@ status: decided
 source: "E17 Regel 10"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""resized in [[RASTER-58]]; einen Swap und eine Bezugsgröße, die sich im Lauf ändert, kennt das Modell nicht.""
+implementation: "resized in [[RASTER-58]]; einen Swap und eine Bezugsgröße, die sich im Lauf ändert, kennt das Modell nicht."
 ---
 # RASTER-60 Auch ohne Swap
 

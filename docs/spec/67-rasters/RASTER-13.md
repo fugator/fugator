@@ -5,7 +5,7 @@ title: "Die erste Zeile liegt oben"
 status: decided
 decisions:
   - "[[ADR-0058]]"
-implementation: ""Ausgänge kennt das Modell nicht (Kasten outputs in [[62-effects]]).""
+implementation: "Ausgänge kennt das Modell nicht (Kasten outputs in [[62-effects]])."
 ---
 # RASTER-13 Die erste Zeile liegt oben
 

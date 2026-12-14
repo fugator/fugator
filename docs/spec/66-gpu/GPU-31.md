@@ -1,0 +1,40 @@
+---
+type: rule
+id: GPU-31
+title: "Ein Operator mit Zustand geliftet"
+status: decided
+source: "kern 9.2"
+diagnostic: E-LIFT-02
+decisions:
+  - "[[ADR-0058]]"
+---
+# GPU-31 Ein Operator mit Zustand geliftet
+
+> Operator mit Zustand geliftet
+
+Zeile 6 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-LIFT-02`; der Ausweg ist `prev` auf dem Raster (F11). Im Dokument ist es `(hysterese (noise2 :scale 3.0) 0.4 0.6)`; hier hat `glatt` Zustand und bekommt ein Raster:
+
+```fuga finding=E-LIFT-02@3 size=2x1
+(defop glatt [(x Float)] -> Float (let [s (+ (prev s 0.0) x)] s))
+(let [a (generate (rel 1.0) (fn [p] 1.0))]
+  (glatt a))
+```
+
+Mit einem Wert der CPU geht es:
+
+```fuga clean value=1.0,2.0
+(defop glatt [(x Float)] -> Float (let [s (+ (prev s 0.0) x)] s))
+(glatt 1.0)
+```
+
+So auch `abdunkeln` aus [[ENTER-05]], wenn es ein Raster bekommt; das zeigt die Regel dort.
+
+## Modell
+
+```python
+@rule('GPU-31')
+def lifted_state(facts):
+    for call, defop in operator_calls(facts):
+        if any(shown(a, facts) in (2, 3) for a in call.items[1:]) and in_body(defop, state_places(facts), facts):
+            yield Finding('E-LIFT-02', call.line, 'ein Operator mit Zustand wird nicht geliftet; prev auf dem Raster')
+```

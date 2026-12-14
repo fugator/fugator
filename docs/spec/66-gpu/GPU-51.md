@@ -1,0 +1,56 @@
+---
+type: rule
+id: GPU-51
+title: "Was readback liefert"
+status: decided
+source: "E10, Readback"
+decisions:
+  - "[[ADR-0058]]"
+---
+# GPU-51 Was readback liefert
+
+> Typen: 0 Dimensionen → Wert, 1 → `Array`, Textur → `Image` (Hinweis auf Kosten, `:scale`).
+
+Der Satz aus E10, wörtlich ([[ADR-0058]], Z1.50). Ein Wert mit null Dimensionen kommt als Wert zurück, wie in [[GPU-49]]. Ein Raster mit einer Dimension bildet das Modell nicht; es kommt mit den Typen mit Größe. Eine Textur kommt als `Image`, einen Typ der Bibliothek, den das Modell nicht kennt (Kasten `library` in [[20-expressions]]); den Hinweis auf die Kosten gibt [[GPU-60]]:
+
+```fuga finding=W-HINWEIS-11@2 open=library size=2x1
+(let [a (generate (rel 1.0) (fn [p] 1.0))]
+  (readback a 0.0))
+```
+
+Was von einem Volumen oder einem Pool auf der GPU zurückkommt, nennt kein Text ([[NR-78]]). Ein Wert der CPU ist kein Wert auf der GPU; was dann gilt, sagen die Typen (Kasten `signatures` in [[20-expressions]]). Das Modell hält dort, beim Prüfen, wo der Text es zeigt, sonst beim Rechnen:
+
+```fuga clean open=signatures
+(readback 1.0 0.0)
+```
+
+```fuga open=library size=2x1
+(let [a (generate (rel 1.0) (fn [p] 1.0))
+      f (fn [] a)]
+  (readback (f) 0.0))
+```
+
+## Modell
+
+```python
+def back(value, node):
+    """What a readback gives for what g gave: the texel of a value with no dimension (GPU-51)."""
+    if isinstance(value, Raster) and not value.size:
+        return value.texels[0]
+    if isinstance(value, Raster) and len(value.size) == 2:
+        not_modelled('library', f'readback in Zeile {node.line} gibt ein Image')
+    if isinstance(value, Raster) or isinstance(value, Pool) and value.gpu:
+        open_question('NR-78', f'readback in Zeile {node.line} liest ein Volumen oder einen Pool zurück')
+    not_modelled('signatures', f'readback in Zeile {node.line} bekommt einen Wert der CPU, {show_value(value)}')
+
+
+@rule('GPU-51')
+def read_back_what_the_text_shows(facts):
+    for node in facts.notes.get('readbacks', []):
+        kind = shown(node.items[1], facts)
+        if kind == 2:
+            leave_open(facts, 'library', f'readback in Zeile {node.line} gibt ein Image')
+        elif kind in (3, 'pool'):
+            leave_open(facts, 'NR-78', f'readback in Zeile {node.line} liest ein Volumen oder einen Pool zurück')
+    return []
+```

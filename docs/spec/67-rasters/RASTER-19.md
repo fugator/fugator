@@ -6,7 +6,7 @@ status: decided
 source: "E9 Regel 4"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""eval_rel in [[RASTER-18]].""
+implementation: "eval_rel in [[RASTER-18]]."
 ---
 # RASTER-19 Halbieren rundet ab
 

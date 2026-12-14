@@ -6,7 +6,7 @@ status: decided
 source: "E12"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""rgba kennt das Modell nicht.""
+implementation: "rgba kennt das Modell nicht."
 ---
 # RASTER-53 Color ist linear und vormultipliziert
 

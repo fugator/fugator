@@ -5,7 +5,7 @@ title: "Der Raum von 0 bis 1"
 status: decided
 decisions:
   - "[[ADR-0058]]"
-implementation: ""middle in [[RASTER-11]] und sampled in [[RASTER-49]].""
+implementation: "middle in [[RASTER-11]] und sampled in [[RASTER-49]]."
 ---
 # RASTER-12 Der Raum von 0 bis 1
 

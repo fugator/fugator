@@ -5,7 +5,7 @@ title: "Die Bezugsgröße kommt aus :size, sonst vom ersten Ausgang"
 status: decided
 decisions:
   - "[[ADR-0058]]"
-implementation: ""Run.size in [[20-expressions]]; :size an einer Island hält am Kasten island-syntax, output am Kasten outputs.""
+implementation: "Run.size in [[20-expressions]]; :size an einer Island hält am Kasten island-syntax, output am Kasten outputs."
 ---
 # RASTER-16 Die Bezugsgröße kommt aus :size, sonst vom ersten Ausgang
 

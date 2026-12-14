@@ -5,7 +5,7 @@ title: "Ein Raster von Records ist ein Record aus Rastern"
 status: decided
 decisions:
   - "[[ADR-0058]]"
-implementation: ""Records kennt das Modell nicht (Kasten records in [[56-records]]).""
+implementation: "Records kennt das Modell nicht (Kasten records in [[56-records]])."
 ---
 # RASTER-08 Ein Raster von Records ist ein Record aus Rastern
 

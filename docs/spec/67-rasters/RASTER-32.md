@@ -6,7 +6,7 @@ status: decided
 source: "E9 Regel 7"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""Instanzen kennt das Modell nicht (Kasten interfaces in [[59-interfaces]]).""
+implementation: "Instanzen kennt das Modell nicht (Kasten interfaces in [[59-interfaces]])."
 ---
 # RASTER-32 Direkt passende Typen gehen vor
 

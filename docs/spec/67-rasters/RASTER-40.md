@@ -6,7 +6,7 @@ status: decided
 source: "E8"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""Der Körper eines for-each über einen Pool auf der GPU rechnet je Element ([[GPU-05]]); lifted_condition in [[GPU-30]] meldet dort nichts.""
+implementation: "Der Körper eines for-each über einen Pool auf der GPU rechnet je Element ([[GPU-05]]); lifted_condition in [[GPU-30]] meldet dort nichts."
 ---
 # RASTER-40 Im Körper über eine GPU-Sammlung der Wert des Elements
 

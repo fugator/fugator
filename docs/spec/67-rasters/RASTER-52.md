@@ -5,7 +5,7 @@ title: "In weniger Bits zur nächsten Zahl"
 status: decided
 decisions:
   - "[[ADR-0058]]"
-implementation: ""Formate mit weniger Bits als binary32 kennt das Modell nicht (Color, :format).""
+implementation: "Formate mit weniger Bits als binary32 kennt das Modell nicht (Color, :format)."
 ---
 # RASTER-52 In weniger Bits zur nächsten Zahl
 

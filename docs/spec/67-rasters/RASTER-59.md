@@ -6,7 +6,7 @@ status: decided
 source: "E17 Regel 10"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""resized in [[RASTER-58]]; :resize hält an [[NR-82]].""
+implementation: "resized in [[RASTER-58]]; :resize hält an [[NR-82]]."
 ---
 # RASTER-59 Wie die Größe umgerechnet wird
 

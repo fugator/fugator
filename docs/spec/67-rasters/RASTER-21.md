@@ -6,7 +6,7 @@ status: decided
 source: "E9 Regel 5"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""size_source in [[67-rasters]] und sizes_differ in [[RASTER-22]].""
+implementation: "size_source in [[67-rasters]] und sizes_differ in [[RASTER-22]]."
 ---
 # RASTER-21 Zwei Größen sind gleich, wenn sie derselbe Ausdruck sind
 

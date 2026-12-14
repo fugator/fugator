@@ -6,7 +6,7 @@ status: decided
 source: "E9 Regel 15"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""Ein Float ist im Modell binary32 ([[NUM-11]]), ein Int 32 Bit ([[NUM-03]]); Color und :format kennt das Modell nicht.""
+implementation: "Ein Float ist im Modell binary32 ([[NUM-11]]), ein Int 32 Bit ([[NUM-03]]); Color und :format kennt das Modell nicht."
 ---
 # RASTER-50 Formate nach Texel-Typ
 

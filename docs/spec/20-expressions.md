@@ -44,7 +44,7 @@ class Facts:
     bindings: list = field(default_factory=list)
     uses: list = field(default_factory=list)
     malformed: list = field(default_factory=list)       # (line, text)
-    undetermined: list = field(default_factory=list)    # third verdicts the walk itself reaches
+    undetermined: list = field(default_factory=list)    # third verdicts the walk reaches, and those a rule leaves open beside its finding
     notes: dict = field(default_factory=dict)           # what single chapters collect for their rules
     top: list = field(default_factory=list)             # the trees on the top level, as the reader gave them
     size: tuple = None                                  # the reference size of main, where the run names one (chapter 67)
@@ -57,16 +57,22 @@ def leave_open(facts, question, what):
     facts.undetermined.append(f'{question}: {what}')
 ```
 
-Spätere Kapitel hängen sich an vier Stellen ein: wie ein Name gefunden wird (`LOOKUPS`), in welchem Aufruf eines Namens, den nichts bindet und der keine Kernform nennt, der Prüfer nichts liest, weil eine Frage offen ist (`WAITING`), was die oberste Ebene um jeden Baum legt (`AROUND`) und was sich den ganzen Gang ansieht, wenn er fertig ist (`AFTER`).
+Spätere Kapitel hängen sich an sechs Stellen ein: wie ein Name gefunden wird (`LOOKUPS`), in welchem Aufruf eines Namens, den nichts bindet und der keine Kernform nennt, der Prüfer nichts liest, weil eine Frage offen ist (`WAITING`), was die oberste Ebene um jeden Baum legt (`AROUND`), was sich den ganzen Gang ansieht, wenn er fertig ist (`AFTER`), welche Klammer ohne Kopf ein Wert ist (`BRACKETS`, [[64-collections]]) und was der Prüfer an jedem Aufruf eines Operators ableitet, den das Programm definiert (`DERIVED`): ob der Operator Zustand hat, ob er an der Stelle des Aufrufs liest und ob er das Bit eines Elements liest, wo offen ist, ob es Zustand ist ([[NR-57]]), jeweils mit dem Weg dorthin ([[DEFOP-19]], [[DEFOP-17]]). Die Regeln über Startwert und `fn` stehen in früheren Kapiteln als die Operatoren und fragen deshalb hier.
 
 ```python
 LOOKUPS = []              # functions(name, scope, in_prev) -> (binding, how) or None
 WAITING = []              # functions(name, scope) -> True if a call of the name, where nothing binds it and it names no core form, waits for a question (chapter 52)
 AROUND = []               # functions(trees) -> frames the top level puts around every tree (chapter 52)
 AFTER = []                # functions(facts) that look at the whole walk once it is done (chapter 52)
+DERIVED = []              # functions(facts) -> (call, way to a cell, way to what it reads at the call, way to the bit of an element where it has no cell) for each call of an operator the program defines; a way is a text, None where there is none (chapter 52)
 BRACKETS = {}             # opening bracket -> (scanner, evaluator) of a bracket without a head that is a value (chapter 64)
 CORE_FORMS = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface', 'instance', 'defisland',
               'fn', 'let', 'if', 'match', 'for-each', 'prev', 'reset-when', 'every-when', 'catch')    # kern 1.1
+
+
+def derived(facts):
+    """(call, way to a cell, way to what it reads, way to the bit of an element) for each call of an operator the program defines."""
+    return [entry for derive in DERIVED for entry in derive(facts)]
 
 
 def scan(node, scope, owner, facts):
@@ -592,7 +598,9 @@ def evaluate(node, env, run):
         not_modelled('library', f'Name {node.text}')
     if begins_with_name(node):                           # a field path: the fields of the value of the name before its first point
         head, *names = node.text.split('.')
-        value = evaluate(Atom(head, node.line, node.path), env, run)
+        if head not in env.values:                       # a name after it, as in prev, or one the model does not know
+            not_modelled('values', f'Feldpfad {node.text} in Zeile {node.line}')
+        value = env.values[head]
         for name in names:
             value = field_of(value, name, node)
         return value

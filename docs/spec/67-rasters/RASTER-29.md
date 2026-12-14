@@ -6,7 +6,7 @@ status: decided
 source: "E9 Regel 7"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""over_texels in [[67-rasters]] rechnet wie generate über die gemeinsame Größe, mit dem Texel jedes Rasters an derselben Stelle.""
+implementation: "over_texels in [[67-rasters]] rechnet wie generate über die gemeinsame Größe, mit dem Texel jedes Rasters an derselben Stelle."
 ---
 # RASTER-29 Lifting ist Kurzschreibweise
 

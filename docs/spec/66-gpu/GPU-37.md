@@ -1,0 +1,52 @@
+---
+type: rule
+id: GPU-37
+title: "Rekursion im GPU-Körper"
+status: decided
+source: "kern 9.2"
+diagnostic: E-GPU-06
+decisions:
+  - "[[ADR-0058]]"
+---
+# GPU-37 Rekursion im GPU-Körper
+
+> Rekursion im GPU-Körper
+
+Zeile 12 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-06`; der Ausweg ist `iterate` (F38). Ein `defop`, der sich selbst aufruft, im Delegate von `generate`; der Fehler steht am Aufruf ([[GPU-23]]):
+
+```fuga finding=E-GPU-06@2 size=2x1
+(defop potenz [(x Float) (n Int)] -> Float (if (< n 1) 1.0 (* x (potenz x (- n 1)))))
+(generate (rel 1.0) (fn [p] (potenz p.uv.x 3)))
+```
+
+Ebenso, wo ein Aufruf über ein Raster den Operator liftet ([[RASTER-31]]):
+
+```fuga finding=E-GPU-06@3 size=2x1
+(defop potenz [(x Float) (n Int)] -> Float (if (< n 1) 1.0 (* x (potenz x (- n 1)))))
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (potenz a 3))
+```
+
+Auf der CPU rechnet derselbe Operator ([[PURE-26]]), und `iterate` geht auch im GPU-Körper:
+
+```fuga clean value=8.0
+(defop potenz [(x Float) (n Int)] -> Float (if (< n 1) 1.0 (* x (potenz x (- n 1)))))
+(potenz 2.0 3)
+```
+
+```fuga clean value=2x1[0.015625;0.421875] size=2x1
+(generate (rel 1.0) (fn [p] (iterate 1.0 3 (fn [a i] (* a p.uv.x)))))
+```
+
+## Modell
+
+Ob ein Operator sich selbst aufruft, auch über andere, sagt [[PURE-25]].
+
+```python
+@rule('GPU-37')
+def recursion_on_the_gpu(facts):
+    bodies = gpu_bodies(facts)
+    defops = [node for node, b in facts.notes.get('defops', []) if recursive_calls(node, facts)]
+    for line in sorted({line for node in defops for line in reported(node, bodies)}):
+        yield Finding('E-GPU-06', line, 'Rekursion im GPU-Körper; der Ausweg ist iterate')
+```

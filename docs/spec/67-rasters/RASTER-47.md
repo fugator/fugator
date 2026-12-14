@@ -6,7 +6,7 @@ status: decided
 source: "E9 Regel 14"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""sampled in [[RASTER-49]]; Mips kennt das Modell nicht.""
+implementation: "sampled in [[RASTER-49]]; Mips kennt das Modell nicht."
 ---
 # RASTER-47 sample filtert nur mischbare Typen
 

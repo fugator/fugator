@@ -6,7 +6,7 @@ status: decided
 source: "E8"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""eval_select in [[RASTER-35]]; finite kennt das Modell nicht.""
+implementation: "eval_select in [[RASTER-35]]; finite kennt das Modell nicht."
 ---
 # RASTER-37 Für Texturen select oder finite
 

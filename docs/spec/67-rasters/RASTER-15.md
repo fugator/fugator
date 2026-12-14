@@ -6,7 +6,7 @@ status: decided
 source: "E9 Regel 12"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""Run.size in [[20-expressions]]: die Bezugsgröße von main, wo der Lauf eine nennt ([[ADR-0062]]); ohne sie [[RASTER-17]].""
+implementation: "Run.size in [[20-expressions]]: die Bezugsgröße von main, wo der Lauf eine nennt ([[ADR-0062]]); ohne sie [[RASTER-17]]."
 ---
 # RASTER-15 Jede Island hat eine Bezugsgröße
 

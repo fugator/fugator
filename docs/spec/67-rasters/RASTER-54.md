@@ -6,7 +6,7 @@ status: decided
 source: "E9 Regel 16"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""over_raster in [[RASTER-33]] und shows_raster in [[66-gpu]].""
+implementation: "over_raster in [[RASTER-33]] und shows_raster in [[66-gpu]]."
 ---
 # RASTER-54 Die Aggregate
 

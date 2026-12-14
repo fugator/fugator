@@ -6,7 +6,7 @@ status: decided
 source: "E8"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""lifted_condition in [[GPU-30]] und [[RASTER-41]]; readback in [[GPU-49]].""
+implementation: "lifted_condition in [[GPU-30]] und [[RASTER-41]]; readback in [[GPU-49]]."
 ---
 # RASTER-39 Auf oberster Ebene ein Wert der CPU
 

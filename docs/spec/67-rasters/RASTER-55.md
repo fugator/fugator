@@ -5,7 +5,7 @@ title: "Aggregate nehmen die Texel Zeile für Zeile"
 status: decided
 decisions:
   - "[[ADR-0058]]"
-implementation: ""positions in [[RASTER-04]] ordnet die Texel; tree in [[COLL-52]] rechnet über die Folge.""
+implementation: "positions in [[RASTER-04]] ordnet die Texel; tree in [[COLL-52]] rechnet über die Folge."
 ---
 # RASTER-55 Aggregate nehmen die Texel Zeile für Zeile
 

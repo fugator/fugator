@@ -6,7 +6,7 @@ status: decided
 source: "E9 Regel 8"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""lifted_condition in [[GPU-30]].""
+implementation: "lifted_condition in [[GPU-30]]."
 ---
 # RASTER-34 Kein Lifting für if und match
 

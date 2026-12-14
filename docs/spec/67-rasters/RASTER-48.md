@@ -6,7 +6,7 @@ status: decided
 source: "E9 Regel 14"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""eval_texel in [[67-rasters]] und nearest_place in [[RASTER-61]]; ohne :filter :nearest ist es E-GPU-14 ([[GPU-40]]).""
+implementation: "eval_texel in [[67-rasters]] und nearest_place in [[RASTER-61]]; ohne :filter :nearest ist es E-GPU-14 ([[GPU-40]])."
 ---
 # RASTER-48 Int, Bool und Enums lesen texel oder :filter :nearest
 

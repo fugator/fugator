@@ -6,7 +6,7 @@ status: decided
 source: "E9 Regel 5"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""common_size in [[RASTER-24]].""
+implementation: "common_size in [[RASTER-24]]."
 ---
 # RASTER-23 Was erst zur Laufzeit feststeht, prüft die Laufzeit
 

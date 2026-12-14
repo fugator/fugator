@@ -228,6 +228,26 @@ def texel_of(value, k):
     return value.texels[k if value.size else 0]
 ```
 
+Der Delegate von `generate` ist ein GPU-Körper, ebenso der Körper eines Operators, den ein Aufruf über einen Wert der GPU liftet ([[GPU-05]]). Steht als Delegate ein Name, den ein `let` an einen `fn` bindet, ist dessen Körper der GPU-Körper.
+
+```python
+def delegate_of(node, facts):
+    """The fn a generate computes with: as written, or the fn a let binds to its name."""
+    d = node.items[2]
+    e = bound_expression(d, facts) if is_name(d) else None
+    return d if e is None else e
+
+
+def raster_bodies(facts):
+    """The delegates of generate, and the bodies of the defop a call lifts over a value on the GPU (GPU-05)."""
+    return ([(delegate_of(n, facts).path, None) for n in facts.notes.get('generate', []) if len(n.items) > 2]
+            + [(defop.path, call.line) for call, defop in operator_calls(facts)
+               if any(isinstance(shown(a, facts), int) for a in call.items[1:])])
+
+
+GPU_BODIES.append(raster_bodies)
+```
+
 ![[RASTER-29]]
 
 ![[RASTER-30]]

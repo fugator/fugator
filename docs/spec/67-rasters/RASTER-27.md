@@ -6,7 +6,7 @@ status: decided
 source: "E9 Regel 12"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""Ausgänge kennt das Modell nicht (Kasten outputs in [[62-effects]]).""
+implementation: "Ausgänge kennt das Modell nicht (Kasten outputs in [[62-effects]])."
 ---
 # RASTER-27 Umgerechnet wird nur am Ausgang
 

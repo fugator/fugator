@@ -6,7 +6,7 @@ status: decided
 source: "E9 Regel 2"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""Records kennt das Modell nicht (Kasten records in [[56-records]]).""
+implementation: "Records kennt das Modell nicht (Kasten records in [[56-records]])."
 ---
 # RASTER-07 Records als Texel
 

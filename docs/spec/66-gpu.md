@@ -148,6 +148,18 @@ def called_from(place, facts):
             + [(node.path, u.line) for node, owner in named for u in facts.uses if u.binding is owner and lies_in(u.path, place)])
 
 
+def calls_of(facts, wanted):
+    """Every call whose head, where no binding hides it, the function accepts, in the order of the text."""
+    found, todo = [], list(facts.top)
+    while todo:
+        node = todo.pop()
+        if isinstance(node, Seq):
+            todo += node.items
+            if built_in(node, facts) is not None and wanted(built_in(node, facts)):
+                found.append(node)
+    return sorted(found, key=lambda n: n.path)
+
+
 def reported(node, bodies):
     """The lines at which what stands at this node in a GPU body is reported: its own line, or the line of each call that reaches it."""
     return sorted({node.line if line is None else line for place, line in bodies if lies_in(node.path, place)})
@@ -270,6 +282,53 @@ Wie weit eine Rechnung auf der GPU von dieser Bedeutung abweichen darf, sagt die
 ![[GPU-48]]
 
 ## `readback`
+
+`(readback g start)` bringt einen Wert der GPU auf die CPU. Was nach `start` steht, sind seine Angaben: `:latest` allein, `:delay k` und `:scale s`. Auf `g` blickt es wie ein `prev` zurück: als bloßer Name oder Feldpfad auch nach vorn, und ein Kreis durch ein `readback` ist keiner ([[GPU-49]], [[LET-03]]). Für die Regeln über Zustand ist es ein `prev` über einem Ausdruck ohne Namen, mit seinem Startwert an derselben Stelle ([[GPU-54]], [[GPU-58]]); der Prüfer schreibt es deshalb auch so auf, mit seinem Kopf, damit [[PREV-01]] und [[PREV-05]] es auslassen. Eine Angabe, die keine dieser drei ist, oder `:latest` und `:delay` zusammen nennt kein Text; was dann gilt, sagen die Typen (Kasten `signatures` in [[20-expressions]]):
+
+```fuga clean open=signatures size=2x1
+(readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) 0.0 :offset 1)
+```
+
+```fuga clean open=signatures size=2x1
+(readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) 0.0 :latest :delay 2)
+```
+
+```python
+def readback_parts(node):
+    """(g, the start value or None, the options by name or None where they do not work out); :latest stands alone."""
+    rest = list(node.items[2:])
+    start = rest.pop(0) if rest and not is_keyword(rest[0]) else None
+    options = {}
+    while rest:
+        word = rest.pop(0)
+        if not is_keyword(word) or word.text in options or (word.text != ':latest' and not rest):
+            return node.items[1], start, None
+        options[word.text] = None if word.text == ':latest' else rest.pop(0)
+    if set(options) - {':latest', ':delay', ':scale'} or {':latest', ':delay'} <= set(options):
+        return node.items[1], start, None
+    return node.items[1], start, options
+
+
+@scanner('readback')
+def scan_readback(node, scope, owner, facts):
+    if len(node.items) < 2:
+        facts.malformed.append((node.line, 'readback ohne Wert'))
+        return
+    g, start, options = readback_parts(node)
+    if options is None:
+        leave_open(facts, 'signatures', f'readback in Zeile {node.line} mit einer Angabe, die kein Text nennt')
+    elif ':scale' in options:
+        leave_open(facts, 'NR-81', f'readback in Zeile {node.line} mit :scale')
+    if is_name(g) or begins_with_name(g):                # it looks back like a prev (GPU-49)
+        facts.uses.append(resolve(g, scope, owner, True))
+    else:
+        scan(g, scope, owner, facts)
+    facts.note('readbacks', node)
+    facts.note('prevs', PrevNote(node.line, node.path, None, start, False, 'readback'))    # state like a prev (GPU-54, GPU-58)
+    for item in node.items[2:]:
+        if not is_keyword(item):
+            scan(item, scope, owner, facts)
+```
 
 ![[GPU-49]]
 

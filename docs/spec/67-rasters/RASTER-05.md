@@ -6,7 +6,7 @@ status: decided
 source: "E9 Regel 10"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""over_texels in [[67-rasters]] rechnet jeden Ausdruck zu einem fertigen Raster; Passes kennt das Modell nicht.""
+implementation: "over_texels in [[67-rasters]] rechnet jeden Ausdruck zu einem fertigen Raster; Passes kennt das Modell nicht."
 ---
 # RASTER-05 Jeder Ausdruck bedeutet ein fertiges Raster
 

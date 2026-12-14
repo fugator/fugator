@@ -6,7 +6,7 @@ status: decided
 source: "E9 Regel 9"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""sizes_differ in [[RASTER-22]] und common_size in [[RASTER-24]].""
+implementation: "sizes_differ in [[RASTER-22]] und common_size in [[RASTER-24]]."
 ---
 # RASTER-25 Größen müssen gleich sein
 

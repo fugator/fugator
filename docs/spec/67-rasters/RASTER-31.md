@@ -37,19 +37,17 @@ Ein Operator mit Zustand ist `E-LIFT-02` ([[GPU-31]]). Einer mit einem Delegate 
 ## Modell
 
 ```python
-@dataclass
-class Lifted:
+class Lifted(Operator):
     """A defop that takes rasters as well: it computes texel by texel (Z2)."""
-    operator: object
 
     def __call__(self, args, run, call):
-        return over_texels(args, lambda values: self.operator(values, run, call), f'der Aufruf in Zeile {call.line}')
+        return over_texels(args, lambda values: Operator.__call__(self, values, run, call), f'der Aufruf in Zeile {call.line}')
 
 
 def lifted_operators(trees, env):
     for name, value in list(env.values.items()):
-        if isinstance(value, Operator):
-            env.values[name] = Lifted(value)
+        if type(value) is Operator:
+            env.values[name] = Lifted(value.node, value.env)
 
 
 DEFINED.append(lifted_operators)

@@ -5,7 +5,7 @@ title: "Der Speicher ändert keinen Wert"
 status: decided
 decisions:
   - "[[ADR-0058]]"
-implementation: ""Ein Raster ist im Modell nur seine Größe und seine Texel ([[66-gpu]]); Kanäle, Texturen, Kacheln und Puffer kennt es nicht.""
+implementation: "Ein Raster ist im Modell nur seine Größe und seine Texel ([[66-gpu]]); Kanäle, Texturen, Kacheln und Puffer kennt es nicht."
 ---
 # RASTER-06 Der Speicher ändert keinen Wert
 

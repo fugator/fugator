@@ -6,7 +6,7 @@ status: decided
 diagnostic: E-LIFT-01
 decisions:
   - "[[ADR-0058]]"
-implementation: ""lifted_condition in [[GPU-30]] prüft die Bedingung von if, when, every-when und reset-when.""
+implementation: "lifted_condition in [[GPU-30]] prüft die Bedingung von if, when, every-when und reset-when."
 ---
 # RASTER-41 Ein Raster als Bedingung von when, every-when und reset-when
 

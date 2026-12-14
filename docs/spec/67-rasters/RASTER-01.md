@@ -6,7 +6,7 @@ status: decided
 source: "E9, Vorsatz"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""members in [[48-for-each]] kennt kein Raster; was ein Aggregat über ein Raster rechnet, sagt [[RASTER-54]].""
+implementation: "members in [[48-for-each]] kennt kein Raster; was ein Aggregat über ein Raster rechnet, sagt [[RASTER-54]]."
 ---
 # RASTER-01 Eine Textur ist keine Sammlung
 

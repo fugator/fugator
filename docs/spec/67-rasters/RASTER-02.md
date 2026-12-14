@@ -6,7 +6,7 @@ status: decided
 source: "E9, Vorsatz"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""members in [[48-for-each]] kennt kein Raster; pro Texel rechnet das Lifting ([[RASTER-30]]).""
+implementation: "members in [[48-for-each]] kennt kein Raster; pro Texel rechnet das Lifting ([[RASTER-30]])."
 ---
 # RASTER-02 Kein for-each über Pixel
 

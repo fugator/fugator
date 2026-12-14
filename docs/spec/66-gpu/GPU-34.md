@@ -1,0 +1,35 @@
+---
+type: rule
+id: GPU-34
+title: "fold über einen GPU-Pool"
+status: decided
+source: "kern 9.2"
+diagnostic: E-GPU-09
+decisions:
+  - "[[ADR-0058]]"
+---
+# GPU-34 fold über einen GPU-Pool
+
+> `fold` über einen GPU-Pool
+
+Zeile 9 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-09`; der Ausweg ist ein Aggregat oder `:domain :cpu` (F58). Im Dokument liest der Delegate `p.pos.x`; hier hält der Pool Zahlen:
+
+```fuga finding=E-GPU-09@2
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.5))]
+  (fold 0.0 ps (fn [acc p] (+ acc p))))
+```
+
+```fuga clean value=gpu[3.0]
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.5))]
+  (sum (for-each [p ps] p)))
+```
+
+## Modell
+
+```python
+@rule('GPU-34')
+def fold_on_the_gpu(facts):
+    for node in facts.notes.get('operations', []):
+        if node.items[0].text == 'fold' and len(node.items) > 2 and collection_kind(node.items[2], facts) == 'gpu-pool':
+            yield Finding('E-GPU-09', node.line, 'fold über einen Pool auf der GPU; ein Aggregat oder :domain :cpu')
+```

@@ -6,7 +6,7 @@ status: decided
 source: "E8"
 decisions:
   - "[[ADR-0058]]"
-implementation: ""lifted_condition in [[GPU-30]].""
+implementation: "lifted_condition in [[GPU-30]]."
 ---
 # RASTER-38 Die Bedingung liegt auf der Ebene der Form
 
