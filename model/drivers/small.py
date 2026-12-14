@@ -17,7 +17,7 @@ in the lines after it, the patterns only that expression uses.
 It also counts how the small world divides into the three verdicts, and at which
 open question the third verdict stops. In `check` and in `risk` the programs are split over
 the cores, each share in a process of its own (api.spread); what it reports does not depend
-on how many.
+on how many, unless it crashes (run).
 """
 import functools
 import itertools
@@ -187,7 +187,8 @@ def examine(api, programs):
 
 def run(api):
     """Every program examined, the programs split over the cores (api.spread); what it prints does not depend on how
-    many there are: what was found in the order of the programs, the questions by count and then by name."""
+    many there are: what was found in the order of the programs, the questions by count and then by name. Only when
+    it crashes does it: each share stops at its own crash, so how many cases the guarantees saw before can differ."""
     programs = [(index, definition, expression) for index, (definition, expression) in enumerate(all_programs(api))]
     counts = {'error': 0, 'determined': 0}
     questions, found = {}, []
