@@ -27,6 +27,13 @@ Ebenso ein `prev` über einem Ausdruck ohne Namen, an dem [[PREV-05]] dazu warnt
 (port a n :init (prev (+ 1 1) 0))
 ```
 
+Über einem Loch `_` weiß das Modell nicht, ob das `prev` auf einen Namen zurückblickt ([[PREV-05]]), wie im Startwert ([[PREV-06]]):
+
+```fuga clean open=holes
+(defisland a :tick 60 :out [(n Int)] (send 1 -> n))
+(port a n :init (prev _ 0))
+```
+
 Ein `every-when` ([[EVERY-03]]) und `(entered?)` in einem eigenen Zweig ([[ENTER-09]]):
 
 ```fuga finding=E-REIN-05@2
@@ -98,7 +105,23 @@ Einen Operator ohne Zustand darf ein `:init` am Leser aufrufen wie ein Startwert
 (port a n :init (fuenf))
 ```
 
-Ein Operator, der `(entered?)` an seiner Aufrufstelle liest, hat keinen Zustand ([[DEFOP-17]]). Ruft ihn das `:init` in einem eigenen Zweig oder Element-Körper auf, ist das Bit dieses Zweigs Zustand des `:init`, wie im Startwert ([[DEFOP-18]]); der Satz verlangt `E-REIN-05` am Aufruf in Zeile 3:
+Auch in einem eigenen Zweig des `:init`, denn er liest nichts; [[DEFOP-18]] spricht nur von einem Operator, der `(entered?)` an seiner Aufrufstelle liest:
+
+```fuga clean value=5,1,1
+(defop fuenf [] -> Int 5)
+(defisland a :tick 60 :out [(n Int)] (send 1 -> n))
+(port a n :init (if true (fuenf) 0))
+```
+
+Ein Operator, der `(entered?)` an seiner Aufrufstelle liest, hat keinen Zustand ([[DEFOP-17]]). Ruft ihn das `:init` außerhalb seiner eigenen Zweige auf, liest er den Kontext des Lesers, wie `(entered?)` selbst:
+
+```fuga clean value=true,false,false
+(defop frisch [] -> Bool (entered?))
+(defisland a :tick 60 :out [(n Bool)] (send false -> n))
+(port a n :init (frisch))
+```
+
+Ruft ihn das `:init` in einem eigenen Zweig oder Element-Körper auf, ist das Bit dieses Zweigs Zustand des `:init`, wie im Startwert ([[DEFOP-18]]); der Satz verlangt `E-REIN-05` am Aufruf in Zeile 3:
 
 ```fuga finding=E-REIN-05@3
 (defop frisch [] -> Bool (entered?))
@@ -154,6 +177,15 @@ Ebenso, wo ein Leser im Startwert eines `prev` steht oder ein `prev` im `:init` 
 ... (let [b (prev b (port a n :init (zaehler)))] b)'''))
 >>> [(x.code, x.line) for x in state_in_reader_init(facts)], [(x.code, x.line) for x in stateful_call_in_start(facts)], facts.undetermined
 ([], [('E-REIN-05', 3)], ['NR-72: Zeile 3 liegt im :init eines Lesers und im Startwert eines prev, eines im anderen'])
+```
+
+Ebenso für eine Zelle, deren Name im inneren `:init` gebunden ist: Sie liegt im `:init` und im Startwert von `b`, und den Befund gibt [[PREV-06]]:
+
+```pycon
+>>> facts = gather(read('''(defisland a :tick 60 :out [(n Int)] (send 1 -> n))
+... (let [b (prev b (port a n :init (let [x (+ (prev x 0) 1)] x)))] b)'''))
+>>> [(x.code, x.line) for x in state_in_reader_init(facts)], [(x.code, x.line) for x in state_in_start(facts)], facts.undetermined
+([], [('E-REIN-05', 2)], ['NR-72: Zeile 2 liegt im :init eines Lesers und im Startwert eines prev, eines im anderen'])
 ```
 
 Eine Wirkung: Der Satz verlangt `E-REIN-05` am inneren `send` in Zeile 3, auch wenn es an den eigenen Ausgang der Island geht. Das Modell meldet keine Wirkung als unrein und hält an ihr an (Kasten `effect-purity` in [[62-effects]]):
