@@ -63,9 +63,9 @@ Ein `prev` auf einen Namen von außerhalb liest dessen Zelle und ist kein Zustan
   (for-each [x (if (< t 1) [5] [5 6])] (+ x (prev t -1))))
 ```
 
-Ein Operator mit Zustand im Körper ist Zustand dort; ob er Zustand hat, leitet das Modell nicht ab (Kasten `derived` in [[52-defop]]). Außerhalb des Körpers zählt er nicht:
+Ein Operator mit Zustand im Körper ist Zustand dort ([[DEFOP-19]]), und das Modell hält an [[NR-54]] an. Außerhalb des Körpers zählt er nicht:
 
-```fuga clean open=derived
+```fuga clean open=NR-54
 (defop zaehle [] -> Int (let [n (+ (prev n 0) 1)] n))
 (let [t (+ (prev t -1) 1)]
   (for-each [x (if (< t 1) [5] [5 6])] (+ x (zaehle))))

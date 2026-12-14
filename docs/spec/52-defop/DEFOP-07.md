@@ -50,4 +50,4 @@ Für die Namen eines `let` bleibt [[LET-03]], wie es ist, auch wenn ihr Wert ein
 
 Im ganzen Programm heißt auch: in jeder Island. Wie man eine Island schreibt, kennt das Modell noch nicht (Kasten `island-syntax` in [[60-islands]]); an `defisland` hält es beim Kasten `library` an ([[20-expressions]]).
 
-Zwei `defop`, die einander aufrufen, sind Rekursion nach kern 3 Nr. 6, also nur reinen Operatoren auf der CPU erlaubt; das Modell hält dort an (Kasten `recursion` in [[52-defop]]). Was andere Module sehen, bleibt bei NH (kern 10.3).
+Zwei `defop`, die einander aufrufen, sind Rekursion nach kern 3 Nr. 6, also nur reinen Operatoren auf der CPU erlaubt; was dann gilt, sagen [[PURE-25]] bis [[PURE-32]]. Was andere Module sehen, bleibt bei NH (kern 10.3).

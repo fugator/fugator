@@ -5,7 +5,7 @@ title: "An der Grenze der Tiefe scheitert der Aufruf"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "noch keine: Das Modell hält an jeder Rekursion an (Kasten `recursion` in [[52-defop]]) und kennt kein Scheitern und kein `try` (Kasten `failure` in [[50-fn]])"
+implementation: "noch keine: Die Grenze hat im Modell keine Zahl (Kasten `depth` in [[53-purity]]), und es kennt kein Scheitern und kein `try` (Kasten `failure` in [[50-fn]])"
 ---
 # PURE-29 An der Grenze der Tiefe scheitert der Aufruf
 
@@ -13,16 +13,16 @@ implementation: "noch keine: Das Modell hält an jeder Rekursion an (Kasten `rec
 
 Z13 ([[ADR-0042]]). `kern.md` 3 Nr. 6 mit dem Nachtrag vom 02.12.2026: „die Tiefe ist zur Laufzeit begrenzt“; eine erreichte Grenze „ist ein Fehler; der Ausdruck hat in diesem Tick keinen Wert“. Wer die Grenze festlegt, sagt [[PURE-30]].
 
-Der Satz verlangt -1, wenn die Grenze unter 100 000 liegt. Das Modell hält an jeder Rekursion an:
+Der Satz verlangt -1, wenn die Grenze unter 100 000 liegt. Das Modell kennt `try` nicht (Kasten `library` in [[20-expressions]]):
 
-```fuga clean open=recursion
+```fuga clean open=library
 (defop tief [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))
 (try (tief 100000) :else -1)
 ```
 
-Ohne `try` hat der Ausdruck in diesem Tick keinen Wert, und was ihn braucht, auch nicht:
+Ohne `try` hat der Ausdruck in diesem Tick keinen Wert, und was ihn braucht, auch nicht. Das Modell hält beim fünften Aufruf an ([[PURE-30]]):
 
-```fuga open=recursion
+```fuga open=depth
 (defop tief [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))
 (+ 1 (tief 100000))
 ```

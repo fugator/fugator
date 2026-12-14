@@ -5,7 +5,7 @@ title: "Eine Zelle, die ein fn im defop anlegt, gehört dem Operator"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "kein eigener Code für die Zelle: Ein `prev` im `fn` liest die Zelle des Namens, den er nennt ([[FN-02]]), und die Zelle eines Parameters entsteht je Aufruf ([[DEFOP-03]]). Dass der Operator damit Zustand hat, leitet das Modell nicht ab (Kasten `derived` in [[52-defop]])"
+implementation: "kein eigener Code: Ein `prev` im `fn` liest die Zelle des Namens, den er nennt ([[FN-02]]), die Zelle eines Parameters entsteht je Aufruf ([[DEFOP-03]]), und dass der Operator damit Zustand hat, leitet [[DEFOP-19]] ab"
 ---
 # DEFOP-16 Eine Zelle, die ein `fn` im `defop` anlegt, gehört dem Operator
 
@@ -23,9 +23,9 @@ Das Modell rechnet den Wert schon:
   (vorher t))
 ```
 
-Weil `vorher` Zustand hat, darf ihn kein `fn` aufrufen: Der Satz von [[FN-13]] verlangt E-REIN-01 am Aufruf `(vorher 1)` in Zeile 4. Das Modell hält an:
+Weil `vorher` Zustand hat, darf ihn kein `fn` aufrufen: Der Satz von [[FN-13]] verlangt E-REIN-01 am Aufruf `(vorher 1)` in Zeile 4. Der `fn` `g` dagegen blickt auf einen Namen des Operators und bekommt keinen Befund ([[FN-02]]):
 
-```fuga open=derived
+```fuga finding=E-REIN-01@4
 (defop vorher [(x Int)] -> Int
   (let [g (fn [y] (+ y (prev x 0)))]
     (g 0)))

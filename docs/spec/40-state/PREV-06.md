@@ -91,9 +91,10 @@ def state_in_start(facts):
         if not around or inner.unclear:
             continue
         if inner.target is None:
-            yield Finding('E-REIN-05', inner.line, 'der Startwert hat eigenen Zustand: prev über einem Ausdruck ohne Namen')
+            yield from once(facts, around, inner.line, 'E-REIN-05', 'der Startwert hat eigenen Zustand: prev über einem Ausdruck ohne Namen')
         elif inner.target.binding is None:
             not_modelled('library', f'Name {inner.target.name}')
-        elif any(in_start_of(inner.target.binding.place, outer) for outer in around):
-            yield Finding('E-REIN-05', inner.line, f"der Startwert hat eigenen Zustand: die Zelle von '{inner.target.name}' liegt in ihm")
+        else:
+            yield from once(facts, [outer for outer in around if in_start_of(inner.target.binding.place, outer)], inner.line,
+                            'E-REIN-05', f"der Startwert hat eigenen Zustand: die Zelle von '{inner.target.name}' liegt in ihm")
 ```

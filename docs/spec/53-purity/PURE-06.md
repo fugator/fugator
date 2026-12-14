@@ -5,7 +5,7 @@ title: "Wo Reinheit verlangt ist, ist jede Wirkung verboten"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "noch keine: Das Modell kennt `send`, `emit` und `output` ([[62-effects]]), meldet sie aber nicht als unrein; im Körper eines `fn` und im Startwert eines `prev` hält es an ihnen an (Kasten `effect-purity` dort), über einen Aufruf an ihren Zielen"
+implementation: "noch keine: Das Modell kennt `send`, `emit` und `output` ([[62-effects]]), meldet sie aber nicht als unrein; im Körper eines `fn`, im Startwert eines `prev` und in einem Operator unter `:pure` oder mit Rekursion hält es an ihnen an (Kasten `effect-purity` dort), über einen Aufruf an ihren Zielen"
 ---
 # PURE-06 Wo Reinheit verlangt ist, ist jede Wirkung verboten
 
@@ -20,9 +20,9 @@ Im `fn` verlangt der Satz E-REIN-02 am `emit` in Zeile 1. Eine Wirkung meldet da
   (f "zu laut"))
 ```
 
-Über einen Aufruf unter `:pure`, wie F74 der Probe: Der Satz verlangt E-REIN-06 am Aufruf `(warne …)` in Zeile 2. Das Modell hält an jedem `defop` mit einer Angabe an:
+Über einen Aufruf unter `:pure`, wie F74 der Probe: Der Satz verlangt E-REIN-06 am Aufruf `(warne …)` in Zeile 2. Auch hier hält das Modell an `Warn` an:
 
-```fuga open=options
+```fuga open=library
 (defop warne [(text String)] -> Unit (emit (Warn text)))
 (defop pruefe [(x Int)] -> Int :pure (do (warne "geprueft") x))
 (pruefe 1)
