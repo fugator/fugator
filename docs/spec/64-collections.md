@@ -116,7 +116,7 @@ def elements(collection, node):
     return [v for i, v in members(collection, node)]
 ```
 
-Die Typen der Operationen nimmt der Prüfer aus den Sätzen, die sie nennen ([[ADR-0063]], T4): ein Element hat einen Typ in einer Liste ([[COLL-05]]), `range` und `bounded` nehmen ein `Int` ([[COLL-10]], [[COLL-12]]), ein Pool trägt den Typ an seinem Kopf und Werte fester Größe ([[COLL-14]], [[COLL-15]]), `append` hängt eine Sammlung desselben Elementtyps an ([[COLL-22]], [[COLL-27]]), ein Delegate ist eine Funktion mit den Typen, die sein Operator ihm gibt, und `sum`, `mean`, `min-of` und `max-of` gehen über Zahlen, `any` und `all` über `Bool` ([[COLL-50]]). Passt ein Aufruf nicht zur Tabelle, ist es `E-AUFRUF-01` ([[DEFOP-34]]), außer wo [[COLL-42]], [[COLL-46]] und [[COLL-48]] einen anderen Code nennen.
+Die Typen der Operationen nimmt der Prüfer aus den Sätzen, die sie nennen ([[ADR-0063]], T4): ein Element hat einen Typ in einer Liste ([[COLL-05]]), `range` und `bounded` nehmen ein `Int` ([[COLL-10]], [[COLL-12]]), ein Pool trägt den Typ an seinem Kopf und Werte fester Größe, ohne Sammlung und ohne Funktion, auch nicht im Feld eines Records oder im Payload eines Enums ([[COLL-14]], [[COLL-15]]); welche Typen sonst Texel-Typen sind, sagt das Modell nicht; `append` hängt eine Sammlung desselben Elementtyps an ([[COLL-22]], [[COLL-27]]), ein Delegate ist eine Funktion mit den Typen, die sein Operator ihm gibt, und `sum`, `mean`, `min-of` und `max-of` gehen über Zahlen, `any` und `all` über `Bool` ([[COLL-50]]). Passt ein Aufruf nicht zur Tabelle, ist es `E-AUFRUF-01` ([[DEFOP-34]]), außer wo [[COLL-42]], [[COLL-46]] und [[COLL-48]] einen anderen Code nennen.
 
 ```python
 def element_type(collection, node, t):

@@ -17,6 +17,13 @@ Z6 ([[ADR-0063]]), nach `kern.md` 1.4 („der Kopf ist der Record-Typ“) und [[
 (Dot :id 1 :x 0.5)
 ```
 
+Ebenso, wenn der Kopf ein Fall ist:
+
+```fuga clean open=library
+(defenum Form (Kreis (r Float)) (Leer))
+(Kreis 1.0)
+```
+
 In einem `let` ist es ein Ausdruck von `main`, und der Wert ist 0.5:
 
 ```fuga clean value=0.5

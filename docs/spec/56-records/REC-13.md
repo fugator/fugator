@@ -31,7 +31,12 @@ Groß geschrieben ist beides gültig; der Wert ist 1.0:
 (let [p (Punkt :x 1.0)] p.x)
 ```
 
-Für ein Interface zeigt es [[59-interfaces]].
+Ein Interface, das klein heißt ([[59-interfaces]]):
+
+```fuga finding=E-NAME-04@1
+(definterface mischen [t] (mix [(a t) (b t)] -> t))
+1
+```
 
 ## Modell
 

@@ -41,6 +41,18 @@ Eine Liste hat keine feste Größe. Über einen Pool ist das Ergebnis eines `for
 (for-each [p (append (pool Int :capacity 2 :domain :cpu) [1])] [p p])
 ```
 
+Ein Record mit einer Liste im Feld ist kein Record aus Texel-Typen, und ein Enum mit einer Liste im Payload hat keine feste Größe; auch das ist `E-TYP-09`:
+
+```fuga finding=E-TYP-09@2
+(defrecord R (xs (List Int)))
+(count (append (pool R :capacity 2 :domain :cpu) [(R :xs (list 1))]))
+```
+
+```fuga finding=E-TYP-09@2
+(defenum E (A (List Int)) (B))
+(count (pool E :capacity 2 :domain :cpu))
+```
+
 Zum Satz der Karte zu P8 gab das Dokument `(pool Float :capacity 8)` als gültigen Pool auf der GPU. Pools auf der GPU kennt das Modell nicht:
 
 ```fuga clean open=gpu-pools

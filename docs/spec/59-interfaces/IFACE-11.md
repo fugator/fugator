@@ -43,6 +43,14 @@ Mit zwei Instanzen nimmt jeder Aufruf die für seinen Typ; der Wert ist 3.0:
 (+ (groesse 2.0) (groesse 3))
 ```
 
+Steht an `t` eine Liste aus Literalen ohne Punkt, ist ihr Typ `(List Int)`, sobald [[NUM-08]] die Literale zu `Int` macht, und der Aufruf nimmt die Instanz für diesen Typ; der Wert ist 2:
+
+```fuga clean value=2
+(definterface Zaehlen [t] (zaehlen [(a t)] -> Int))
+(instance Zaehlen (List Int) (zaehlen [a] 2))
+(zaehlen (list 1))
+```
+
 Eine Instanz für einen Record des Programms; der Wert ist 0.5:
 
 ```fuga clean value=0.5

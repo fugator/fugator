@@ -263,6 +263,33 @@ def declare_derives(t):
                 t.report('E-TYP-12', node.line, f'das Feld {f} von {name} hat kein =')
 
 
+def named_in_where(interface, whole, node, t):
+    """Whether the defop the node stands in names the interface for this type variable in its :where, as written."""
+    return any(lies_in(node.path, d.path) and any(i.text == interface and v.text == whole.name
+                                                  for i, v in where_parts(option_value(d, ':where')) or ())
+               for d, b in t.facts.notes.get('defops', []))
+
+
+def variable_equality(whole, node, t):
+    """= at a type variable: with (Eq t) in :where, Eq says what it does, and Eq belongs to the library (NM), where
+    declare_where stops; without it, which finding stands, NR-95 asks."""
+    if not is_variable(whole):
+        return None
+    if not named_in_where('Eq', whole, node, t):
+        leave_open(t.facts, 'NR-95', f'= am Typparameter {whole.name} in Zeile {node.line}')
+    return True
+
+
+def variable_order(whole, node, t):
+    """< at a type variable: with (Ord t) in :where, Ord says what it does (NM), where declare_where stops; without it,
+    NR-95 asks."""
+    if not is_variable(whole):
+        return False
+    if not named_in_where('Ord', whole, node, t):
+        leave_open(t.facts, 'NR-95', f'< am Typparameter {whole.name} in Zeile {node.line}')
+    return True
+
+
 def record_equality(whole, node, t):
     """A record has = after (derive Eq …) (IFACE-01)."""
     if not is_record(whole, t):
@@ -286,6 +313,8 @@ def where_holds(interface, typ, node, t):
                 if (lies_in(node.path, d.path) and (interface, whole.name) not in t.signatures[b].where
                         and (written is None or where_parts(written) is not None)):
                     t.report('E-TYP-13', d.line, f'{b.name} braucht ({interface} {whole.name}); schreibe :where [({interface} {whole.name})]')
+        elif open_vars(whole):
+            return False                                  # such as (List ?): which instance, once the literal is a type (NUM-08)
         elif whole != ANY and (interface, show_type(whole)) not in t.facts.notes['instance-of']:
             t.report('E-TYP-12', node.line, f'es gibt keine Instanz ({interface} {show_type(whole)})')
         return True
@@ -313,6 +342,8 @@ def define_instances(t):
 
 
 AFTER.append(where_written)
+EQUALITY.append(variable_equality)
+ORDER.append(variable_order)
 VALUED.append(':where')
 DECLARE.append(declare_interfaces)
 DECLARE.append(declare_where)
@@ -449,6 +480,8 @@ Ein `prev` auf `tick-dt`, das die Methode nicht bindet: Dort hält der Prüfer a
 ## `:where`
 
 ![[IFACE-03]]
+
+![[NR-95]]
 
 ## Was das Modell noch nicht enthält
 

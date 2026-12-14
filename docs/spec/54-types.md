@@ -32,7 +32,7 @@ class Con:
     args: tuple = ()
 
 
-INT, FLOAT, BOOL, STRING, KEYWORD, UNIT_TYPE = (Con(n) for n in ('Int', 'Float', 'Bool', 'String', 'Keyword', 'Unit'))
+INT, FLOAT, BOOL, STRING, KEYWORD, UNIT_TYPE, ID = (Con(n) for n in ('Int', 'Float', 'Bool', 'String', 'Keyword', 'Unit', 'Id'))
 ANY = Con('?')                # a hole, or what only the library knows: it fits every type and fixes none
 
 
@@ -208,7 +208,7 @@ def mismatch(want, got, code):
     return code
 ```
 
-Jeder Ausdruck bekommt seinen Typ, wie `scan` in [[20-expressions]] ihn liest: ein Zahlliteral ohne Punkt einen Typ, für den nur `Int` oder `Float` stehen kann ([[NUM-08]]), ein Name den Typ, den dieser Gebrauch braucht, eine Form oder eine Operation eines späteren Kapitels den, den ihr Eintrag in `TYPERS` sagt, ein Operator aus [[20-expressions]] den seiner Signatur ([[NUM-05]] bis [[NUM-09]], [[IF-04]]). Ein Name, den nichts bindet, hält das Modell an `library` an, in jedem Zweig ([[ADR-0063]], F4). Ob ein Typ `=` hat und welches Feld ein Typ hat, prüft der Prüfer erst, wenn er den Typ kennt (`later`).
+Jeder Ausdruck bekommt seinen Typ, wie `scan` in [[20-expressions]] ihn liest: ein Zahlliteral ohne Punkt einen Typ, für den nur `Int` oder `Float` stehen kann ([[NUM-08]]), ein Name den Typ, den dieser Gebrauch braucht, eine Form oder eine Operation eines späteren Kapitels den, den ihr Eintrag in `TYPERS` sagt, ein Operator aus [[20-expressions]] den seiner Signatur ([[NUM-05]] bis [[NUM-09]]; `not` nimmt einen `Bool`, wie das Dokument zu [[ADR-0063]] am Beispiel `(if true 1 (not 3))` von [[IF-03]] sagt). `=` und `<` vergleichen zwei Werte eines Typs; steht eine Sammlung neben einem Element, ist es `E-TYP-06` an der Sammlung ([[COLL-03]]). `<` vergleicht Zahlen ([[NUM-07]]); was es an einem anderen Typ tut, sagt `Ord` der Bibliothek, und dort hält das Modell an `library` an. An einem Typparameter fragt [[NR-95]], welcher Befund gilt, wenn `:where` weder `Eq` noch `Ord` für ihn nennt. Ein Name, den nichts bindet, hält das Modell an `library` an, in jedem Zweig ([[ADR-0063]], F4). Ob ein Typ `=` hat und welches Feld ein Typ hat, prüft der Prüfer erst, wenn er den Typ kennt (`later`).
 
 ```python
 TYPERS = {}               # head -> function(node, typing) giving the type of a form or of an operation of a later chapter
@@ -328,22 +328,23 @@ def of_call(node, t):
 
 
 def operator(head, node, args, t):
-    """The operators of chapter 20 (NUM-05 to NUM-09, IF-04): + - * / on two numbers of one type, mod on two Int,
-    < on two numbers, = on two values of one type that has =, not on a Bool."""
+    """The operators of chapter 20 (NUM-05 to NUM-09): + - * / on two numbers of one type, mod on two Int, < and =
+    on two values of one type, < on numbers and = where the type has it, not on a Bool (IF-03 in ADR-0063)."""
     if len(args) != OPERATORS[head][0]:
         leave_open(t.facts, 'library', f'{head} mit {len(args)} Argumenten in Zeile {node.line}')    # NM: variadic operators
         return ANY
     if head == 'not':
         t.expect(BOOL, args[0], node.line, 'not')
         return BOOL
-    if head == '=':
-        t.expect(args[0], args[1], node.line, '=')
-        equality(args[0], node, t)
+    if head in ('=', '<'):
+        first, second = sorted(args, key=lambda a: isinstance(resolved(a), Con) and resolved(a).name in ('List', 'Pool'))
+        if t.expect(first, second, node.line, head):          # a collection beside an element: E-TYP-06 (COLL-03)
+            (equality if head == '=' else ordering)(args[0], node, t)
         return BOOL
     number = INT if head == 'mod' else t.var(node.line, number=True)
     for a in args:
         t.expect(number, a, node.line, head)
-    return BOOL if head == '<' else number
+    return number
 
 
 EQUALITY = []             # functions(type, node, typing) -> True where the type has =, False where not, ONLY_LIBRARY where only the library knows, None for a type not theirs (chapters 56, 59)
@@ -353,7 +354,7 @@ ONLY_LIBRARY = 'library'
 def has_equality(whole, node, t):
     """Does a type have =? The types IFACE-01 names do, a function and Unit do not (N19), what a later chapter knows
     it says (EQUALITY); None where only the library knows, as at a list or a pool (NM)."""
-    if whole in (INT, FLOAT, BOOL, STRING, KEYWORD, ANY):
+    if whole in (INT, FLOAT, BOOL, STRING, KEYWORD, ID, ANY):
         return True
     for has in EQUALITY:
         answer = has(whole, node, t)
@@ -362,6 +363,22 @@ def has_equality(whole, node, t):
     if whole.name in ('List', 'Pool'):
         return None
     return False                                          # Fn, Unit (N19), a type variable without :where
+
+
+ORDER = []                # functions(type, node, typing) -> True where they answer what < does at the type (chapter 59)
+
+
+def ordering(typ, node, t):
+    """< compares two numbers (NUM-07); at another type the library's Ord says what it does (NM), at a type variable
+    chapter 59 (ORDER)."""
+    def check():
+        whole = seen(typ, t)
+        if isinstance(whole, Var):
+            return False
+        if whole not in (INT, FLOAT, ANY) and not any(answer(whole, node, t) for answer in ORDER):
+            leave_open(t.facts, 'library', f'< an {show_type(whole)} in Zeile {node.line}')
+        return True
+    t.soon(check)
 
 
 def equality(typ, node, t):
@@ -406,7 +423,7 @@ def typing(facts):
             step(t)
         main = t.main = body_type(expressions(facts.top), t)
         settle(t)
-        if has_function(main) and not t.found:
+        if has_function(main) and not t.found:          # an error already: wrong under each answer
             leave_open(facts, 'NR-93', 'der Wert von main ist eine Funktion')
         facts.notes['typing'] = t
     return facts.notes['typing']
@@ -520,6 +537,8 @@ def no_function(got, node, t, code='E-FUNKTION-01', what='gibt eine Funktion'):
     """What if, match and the other forms that choose a value give is no function (E-FUNKTION-01); a function is no
     element, no value in a cell and no payload (E-FUNKTION-02): the check waits until the type is known."""
     def check():
+        if isinstance(resolved(got), Var) and resolved(got).use:
+            return False                                  # a use of a name: its type is known once its uses meet (TYPE-02)
         whole = seen(got, t)
         if isinstance(whole, Var) or code != 'E-FUNKTION-01' and not has_function(whole) and open_vars(whole):
             return False
@@ -662,7 +681,7 @@ def type_for_each(node, t):
 
 
 def is_key(whole, t):
-    return whole in (INT, STRING, ANY) or any(k(whole, t) for k in KEYS)
+    return whole in (INT, STRING, ID, ANY) or any(k(whole, t) for k in KEYS)
 
 
 def key(got, node, t):
@@ -678,22 +697,57 @@ def key(got, node, t):
     t.soon(check)
 
 
+PARTS = []                # functions(type, typing) -> the types of its fields or payloads, None for a type not theirs (chapter 56)
+
+
+def unfixed(typ, t, met=()):
+    """A part of the type without a fixed size: a collection or a function, also in a field or a payload; None if
+    there is none. A type that holds itself has its finding already (TYPE-11)."""
+    typ = resolved(typ)
+    if not isinstance(typ, Con) or typ.name in met:
+        return None
+    if typ.name in ('List', 'Pool', 'Events', 'Fn'):
+        return typ
+    for parts in PARTS:
+        for part in parts(typ, t) or ():
+            found = unfixed(part, t, (*met, typ.name))
+            if found is not None:
+                return found
+    return None
+
+
 def fixed_size(typ, node, t):
-    """A pool carries values of a fixed size (COLL-15): no collection and no function."""
+    """A pool carries values of a fixed size (COLL-15): no collection and no function, also not in a field of a record
+    or a payload of an enum."""
     def check():
         whole = seen(typ, t)
         if isinstance(whole, Var):
             return False
-        if whole.name in ('List', 'Pool', 'Events', 'Fn'):
-            t.report('E-TYP-09', node.line, f'ein Pool trägt Werte fester Größe, nicht {show_type(whole)}')
+        part = unfixed(whole, t)
+        if part is not None:
+            t.report('E-TYP-09', node.line, f'ein Pool trägt Werte fester Größe, nicht {show_type(part)}')
         return True
     t.soon(check)
 ```
 
 An der Stelle eines Typs steht ein Typ, den entschiedener Text nennt, ein Typ, den das Programm definiert, oder in der Signatur eines `defop` oder Interfaces eine Typvariable ([[TYPE-08]], [[TYPE-09]]); bei jedem anderen großgeschriebenen Namen hält das Modell an `library` an. Ein `defop` ist generisch: Jeder Gebrauch bekommt frische Typen für seine Typvariablen ([[ADR-0063]], Z4). Für den Lauf gibt das Kapitel jedem Ausdruck seinen Typ mit (`TYPED` in [[20-expressions]]): Ein Zahlliteral ohne Punkt, dessen Typ `Float` ist, ist dann ein `Float`.
 
+
+Einer dieser Typen ist `Id` ([[IFACE-01]], [[COLL-15]], [[EACH-21]]); einen Wert davon gibt nur die Bibliothek, etwa `new-id`. Ein `Id` vergleicht von selbst, und es ist ein Schlüssel:
+
+```fuga clean value=2
+(defop gleich [(a Id) (b Id)] -> Bool
+  (= a b))
+2
+```
+
+```fuga clean open=smallness
+(defop zaehlen [(xs (List Id))] -> Int
+  (count (for-each [x xs :key x] 1)))
+2
+```
 ```python
-KNOWN = ('Int', 'Float', 'Bool', 'String', 'Keyword', 'Unit')
+KNOWN = ('Int', 'Float', 'Bool', 'String', 'Keyword', 'Unit', 'Id')
 TYPE_HEADS = ('List', 'Fn', 'Events', 'Op', 'Seq')     # the heads of types written with arguments that the model knows (T3)
 NAMED = []                # functions(name, typing) -> True where the program defines a type of this name (chapters 56, 59)
 

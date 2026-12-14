@@ -425,13 +425,21 @@ Ebenso, wenn den ersten Teil ein Parameter eines `fn` bindet ([[ADR-0010]], Satz
 
 ## Was die Typen an den Operatoren sagen
 
-Welchen Typ ein Ausdruck hat, bestimmt der Prüfer in [[54-types]], bevor gerechnet wird; wo ein Wert nicht den Typ hat, der an seiner Stelle erwartet wird, ist es `E-TYP-09` ([[TYPE-04]]), an einer Zelle `E-TYP-05` ([[PREV-12]]). Wie viele Argumente `+`, `-`, `*`, `/` und `<` nehmen, wenn es nicht zwei sind, sagen die Signaturen der Bibliothek (K1 Regel 3); dort hält das Modell an:
+Welchen Typ ein Ausdruck hat, bestimmt der Prüfer in [[54-types]], bevor gerechnet wird; wo ein Wert nicht den Typ hat, der an seiner Stelle erwartet wird, ist es `E-TYP-09` ([[TYPE-04]]), an einer Zelle `E-TYP-05` ([[PREV-12]]). Wie viele Argumente `+`, `-`, `*`, `/`, `=` und `<` nehmen, wenn es nicht zwei sind, und `not`, wenn es nicht eines ist, sagen die Signaturen der Bibliothek (K1 Regel 3); dort hält das Modell an:
 
 ```fuga clean open=library
 (+ 1)
 ```
 
-`not` nimmt einen `Bool` ([[IF-04]]):
+```fuga clean open=library
+(+ 1 2 3)
+```
+
+```fuga clean open=library
+(not true false)
+```
+
+`not` nimmt einen `Bool`; so gibt das Dokument zu [[ADR-0063]] das Beispiel `(if true 1 (not 3))` von [[IF-03]]:
 
 ```fuga finding=E-TYP-09@1
 (not 3)

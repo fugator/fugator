@@ -18,6 +18,13 @@ N3 zu F3, Antwort A ([[ADR-0063]]). Welche Typen der Bibliothek eine Größe bra
 (defop g [(xs (Array Float 8))] -> Float (f xs))
 ```
 
+Ob die Größe als ganze Zahl im Text steht, zeigt sich erst an einem Typ der Bibliothek, der eine braucht; das Modell kennt keinen und hält an `Array` an, auch wenn dort ein Name steht:
+
+```fuga clean open=library
+(defop f [(xs (Array Float n))] -> Float 1.0)
+1.0
+```
+
 Ein Typ, den das Modell kennt, braucht keine Größe; mit einer ist er kein Typ ([[TYPE-09]]):
 
 ```fuga finding=E-TYP-03@1

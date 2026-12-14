@@ -19,16 +19,18 @@ Bestätigt als Z4 ([[ADR-0036]]), nach K1 Regeln 2 und 7. Der zweite Satz von Z4
   d.x)
 ```
 
-Ein Feld, das `Dot` nicht hat, ist ein Fehler:
+Ein Feld, das `Dot` nicht hat, ist ein Fehler ([[REC-07]]):
 
-```fuga clean open=library
+```fuga finding=E-TYP-04@2
 (defrecord Dot (id Int) (x Float))
-(Dot :id 1 :x 0.5 :farbe 2)
+(let [d (Dot :id 1 :x 0.5 :farbe 2)]
+  d.x)
 ```
 
 Ein Feld zweimal ebenso:
 
-```fuga clean open=library
+```fuga finding=E-TYP-04@2
 (defrecord Dot (id Int) (x Float))
-(Dot :id 1 :id 2 :x 0.5)
+(let [d (Dot :id 1 :id 2 :x 0.5)]
+  d.x)
 ```

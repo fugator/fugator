@@ -63,7 +63,13 @@ def scan_match(node, scope, owner, facts):
 
 ## Muster
 
-Der Wert hat den Typ der Fälle in den Mustern. Ein Fall eines anderen Typs und ein Payload mit einer anderen Zahl von Teilen sind `E-MUSTER-02` ([[MATCH-04]], [[ENUM-05]]); ein einzelnes Wort, das wie ein Fall des Typs heißt, ist `E-MUSTER-03` ([[MATCH-05]]). Ein Fall, den das Programm nicht definiert, wie `Some` oder `Ok`, gehört zur Bibliothek (Z1.4), und dort hält der Prüfer an. Die Zweige bekommen ihren Typ zusammen ([[TYPE-04]]). Fehlt einem `match` ein Zweig für einen Fall, hält das Modell an (Kasten `holes`, [[MATCH-06]]).
+Der Wert hat den Typ der Fälle in den Mustern. Ein Fall eines anderen Typs und ein Payload mit einer anderen Zahl von Teilen sind `E-MUSTER-02` ([[MATCH-04]], [[ENUM-05]]); ein einzelnes Wort, das wie ein Fall des Typs heißt, ist `E-MUSTER-03` ([[MATCH-05]]). Ein Fall, den das Programm nicht definiert, wie `Some` oder `Ok`, gehört zur Bibliothek (Z1.4), und dort hält der Prüfer an; ebenso bei dem Namen eines Records, denn welche Fälle die Bibliothek hat, weiß das Modell nicht. Die Zweige bekommen ihren Typ zusammen ([[TYPE-04]]). Fehlt einem `match` ein Zweig für einen Fall, hält das Modell an (Kasten `holes`, [[MATCH-06]]). Ein Record im Muster:
+
+```fuga clean open=library
+(defrecord Dot (x Float))
+(let [d (Dot :x 0.5)]
+  (match d ((Dot x) x) (_ 0.0)))
+```
 
 ```python
 @typer('match')
@@ -102,7 +108,8 @@ def pattern_type(pattern, got, place, names, t):
         case = pattern.items[0].text
         enum = defined_in(t.facts).cases.get(case)
         if enum is None:
-            leave_open(t.facts, 'library', f'der Fall {case} in Zeile {pattern.line}')    # Some, None, Ok, Err (Z1.4)
+            # no case of the program: a case of the library (Some, None, Ok, Err, Z1.4) or none, also a record name
+            leave_open(t.facts, 'library', f'der Fall {case} in Zeile {pattern.line}')
             for p in pattern.items[1:]:
                 pattern_type(p, ANY, place, names, t)
             return
@@ -135,6 +142,8 @@ def exhaustive(rows, types, t):
     wild = [row[1:] for row in rows if not is_call(row[0])]
     if not is_enum(first, t):
         return exhaustive(wild, types[1:], t)
+    if holds_itself(first, t):
+        return True
     for case, payload in defined_in(t.facts).enums[first.name][1].items():
         n = len(payload)
         rows_here = [list(row[0].items[1:]) + row[1:] for row in rows if is_call(row[0]) and row[0].items[0].text == case

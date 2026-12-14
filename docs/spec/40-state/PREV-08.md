@@ -18,19 +18,19 @@ Aus F2, Antwort A ([[ADR-0036]]). Die Karte sagte dazu: "(prev x 0) ist eine Int
   (+ x 0.5))
 ```
 
-Ein leerer Startwert ohne Typ ist ein Fehler; der Fehlerkorpus meldet ihn mit F05: "Der Startwert (list) hat keinen Elementtyp. Schreibe (list Stroke)." Das gilt auch, wenn der Gebrauch den Elementtyp festlegen könnte, wie hier `append` mit einem `Stroke`:
+Ein leerer Startwert ohne Typ ist ein Fehler; der Fehlerkorpus meldet ihn mit F05: "Der Startwert (list) hat keinen Elementtyp. Schreibe (list Stroke)." Das gilt auch, wenn der Gebrauch den Elementtyp festlegen könnte, wie hier `append` mit einer Liste aus einem `Stroke` (`append` hängt eine Sammlung an, [[ADR-0052]]):
 
-```fuga finding=E-TYP-01@2,E-TYP-07@2
+```fuga finding=E-TYP-01@2
 (defrecord Stroke (x Float))
-(let [strokes (append (prev strokes (list)) (Stroke :x 0.5))]
+(let [strokes (append (prev strokes (list)) (list (Stroke :x 0.5)))]
   (count strokes))
 ```
 
 Mit dem Typ ist der Startwert gültig, und die Werte sind 1, 2, 3, 4:
 
-```fuga finding=E-TYP-07@2
+```fuga clean value=1,2,3,4
 (defrecord Stroke (x Float))
-(let [strokes (append (prev strokes (list Stroke)) (Stroke :x 0.5))]
+(let [strokes (append (prev strokes (list Stroke)) (list (Stroke :x 0.5)))]
   (count strokes))
 ```
 

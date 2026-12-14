@@ -24,7 +24,29 @@ Ein benannter Parameter ohne Vorgabe, der fehlt:
 (f 1.0)
 ```
 
-Mit ihm passt der Aufruf:
+Ein benannter Parameter zweimal, einer ohne Wert, ein Keyword, das kein Parameter ist, und ein positionelles Argument zu viel:
+
+```fuga finding=E-AUFRUF-01@2
+(defop f [(x Float) :k (k Float)] -> Float (+ x k))
+(f 1.0 :k 2.0 :k 3.0)
+```
+
+```fuga finding=E-AUFRUF-01@2
+(defop f [(x Float) :k (k Float)] -> Float (+ x k))
+(f 1.0 :k)
+```
+
+```fuga finding=E-AUFRUF-01@2
+(defop f [(x Float) :k (k Float)] -> Float (+ x k))
+(f 1.0 :k 2.0 :j 1.0)
+```
+
+```fuga finding=E-AUFRUF-01@2
+(defop f [(x Float) :k (k Float)] -> Float (+ x k))
+(f 1.0 2.0 :k 2.0)
+```
+
+Mit `:k`, einmal und mit Wert, passt der Aufruf:
 
 ```fuga clean value=3.0
 (defop f [(x Float) :k (k Float)] -> Float (+ x k))
