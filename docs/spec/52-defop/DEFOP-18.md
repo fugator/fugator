@@ -166,7 +166,7 @@ def reading_call_in_branch_of_start(facts):
         if read is not None and cell is None:
             starts = [p for p in prevs if in_start_of(call.path, p)]
             bits = [p for p in starts if bit_at(p.start, call, facts)]
-            yield from once(facts, bits, call.line, 'E-REIN-05', f'der Startwert hat eigenen Zustand: das Bit eines eigenen Zweigs oder Element-Körpers, über {read}')
+            yield from per_place(facts, bits, call.line, 'E-REIN-05', f'der Startwert hat eigenen Zustand: das Bit eines eigenen Zweigs oder Element-Körpers, über {read}')
             for p in starts:
                 if p not in bits and element_between(p.start, call):
                     leave_open(facts, 'NR-57', f'({call.items[0].text}) in Zeile {call.line} liest über einen fn das Bit eines Elements im Startwert in Zeile {p.line}')

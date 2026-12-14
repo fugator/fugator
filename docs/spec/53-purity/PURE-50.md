@@ -20,9 +20,9 @@ Der Satz nach [[PURE-49]] in `kern.md` 3 Nr. 8; „davon“ ist, was ein Operato
 (if (nie) false (frisch))
 ```
 
-Eine Angabe dafür gibt es nicht: Ein Wort wie `:liest` an dieser Stelle ist keine der Angaben aus `kern.md` 2 Nr. 2, und welchen Befund es bekommt, sagt der Satz nicht (wie in [[PURE-41]]). Was ein solches Wort ist, fragt [[NR-70]], und dort hält das Modell an:
+Eine Angabe dafür gibt es nicht: Ein Wort wie `:liest` an dieser Stelle ist keine der Angaben aus `kern.md` 2 Nr. 2, und welchen Befund es bekommt, sagt der Satz nicht (wie in [[PURE-41]]). Es ist E-FORM-03 ([[DEFOP-21]], [[ADR-0068]]):
 
-```fuga open=NR-70
+```fuga finding=E-FORM-03@1
 (defop frisch [] -> Bool :liest (entered?))
 (frisch)
 ```

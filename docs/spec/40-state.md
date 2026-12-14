@@ -54,16 +54,14 @@ needs:
 
 ![[NR-11]]
 
-Liegt ein Startwert in einem anderen und hat der innere eigenen Zustand, liegt dieser Zustand in beiden; ebenso bei einem `fn` in einem `fn` ([[50-fn]]). Ob dann jeder seinen Befund bekommt, fragt [[NR-72]]. Bis zur Antwort gibt der Prüfer den Befund einmal, denn so viel verlangt jede Antwort, und hält an. Die Regeln über Startwert und `fn` fragen dafür hier:
+Liegt ein Startwert in einem anderen und hat der innere eigenen Zustand, liegt dieser Zustand in beiden; ebenso bei einem `fn` in einem `fn` ([[50-fn]]). Dann bekommt jede Stelle ihren Befund ([[PURE-09]], [[ADR-0069]]). Wo es mehr als eine ist, nennt jeder Befund seine Stelle: die wievielte sie ist und die Zeile der Form, zu der sie gehört, des `fn` oder des `prev`, dessen Startwert sie ist. Die Regeln über Startwert und `fn` melden dafür hier:
 
 ```python
-def once(facts, places, line, code, text):
-    """The finding at this line, once, if it lies in one of the places; where it lies in more than one place of the
-    same kind, one in the other, whether each gets its own finding is open (NR-72)."""
-    if len(places) > 1:
-        leave_open(facts, 'NR-72', f'Zeile {line} liegt in {len(places)} Stellen derselben Art, eine in der anderen')
-    if places:
-        yield Finding(code, line, text)
+def per_place(facts, places, line, code, text):
+    """The finding at this line once for each place it lies in (PURE-09, ADR-0069); where there is more than one,
+    each finding names its place."""
+    for k, place in enumerate(places, 1):
+        yield Finding(code, line, text if len(places) == 1 else f'{text}; Stelle {k} von {len(places)}, an der Form in Zeile {place.line}')
 ```
 
 ## Kleine Programme
