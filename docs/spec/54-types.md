@@ -13,7 +13,7 @@ Woher ein Ausdruck seinen Typ bekommt, wo ein Typ erwartet wird und was an der S
 
 ## Wie das Modell Typen bestimmt
 
-Der Prüfer bestimmt die Typen eines Programms einmal, bevor es läuft, nach [[TYPE-01]] und [[TYPE-02]]: Innerhalb eines Ausdrucks werden sie gemeinsam bestimmt, und ein Name hat einen Typ für alle seine Gebräuche. Ein Typ, den noch nichts festlegt, ist eine Variable (`Var`); ein bekannter Typ hat einen Namen und Argumente (`Con`), etwa `(List Int)`. Zwei Typen werden eins (`unify`), oder sie passen nicht zueinander; dann gibt es einen Befund an der Stelle, an der ein Typ erwartet wird. Ein Loch und was nur die Bibliothek kennt, haben den Typ `ANY`: Er passt zu jedem und legt keinen fest ([[TYPE-06]], Kasten `library` in [[20-expressions]]).
+Der Prüfer bestimmt die Typen eines Programms einmal, bevor es läuft, nach [[TYPE-01]] und [[TYPE-02]]: Innerhalb eines Ausdrucks werden sie gemeinsam bestimmt, und ein Name hat einen Typ für alle seine Gebräuche. Ein Typ, den noch nichts festlegt, ist eine Variable (`Var`); ein bekannter Typ hat einen Namen und Argumente (`Con`), etwa `(List Int)`. Zwei Typen werden eins (`unify`), oder sie passen nicht zueinander; dann gibt es einen Befund an der Stelle, an der ein Typ erwartet wird. Je Code und Zeile meldet der Prüfer der Typen einen Befund: Was aus einem Fehler folgt, etwa der Typ der Zweige nach einem falschen `not` in `(if true 1 (not 3))`, steht in derselben Zeile und kommt nicht dazu ([[ADR-0063]]). Zwei Fehler gleicher Art in einer Zeile sind darum ein Befund. Ein Loch und was nur die Bibliothek kennt, haben den Typ `ANY`: Er passt zu jedem und legt keinen fest ([[TYPE-06]], Kasten `library` in [[20-expressions]]).
 
 ```python
 @dataclass(eq=False)
@@ -577,8 +577,6 @@ def type_prev(node, t):
         elif not v.use:                                   # what a name needs, its own type gives when the uses meet (TYPE-02)
             t.report('E-TYP-01', node.line, f'der Startwert {text_of(start)} hat keinen ganzen Typ')
             unify(v, ANY, t.trail)
-    if any(p.place == node.path for d, b in t.facts.notes.get('defops', []) for p in foreign_prevs(d, t.facts)):
-        return cell                                       # whether this prev has a cell at all is open (NR-64)
     if is_name(target):
         t.expect(cell, of_name(target, t, 'E-TYP-05'), node.line, 'was prev in die Zelle schreibt', 'E-TYP-05')
     else:
