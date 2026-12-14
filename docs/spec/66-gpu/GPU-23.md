@@ -3,7 +3,6 @@ type: rule
 id: GPU-23
 title: "Der Fehler steht am Aufruf und nennt den Weg"
 status: decided
-source: "kern 9.4"
 decisions:
   - "[[ADR-0058]]"
 implementation: "reported in [[66-gpu]]: was ein Aufruf in einem GPU-Körper erreicht, meldet der Prüfer an der Zeile des Aufrufs; den Weg nennt die Meldung."
@@ -12,7 +11,7 @@ implementation: "reported in [[66-gpu]]: was ein Aufruf in einem GPU-Körper err
 
 > Wo Lesen eingeschränkt ist, gilt: „der Fehler steht am Aufruf und nennt den Weg“, auch für „Listen, Strings und Events in einem GPU-Körper (9.2)“.
 
-Der Satz aus kern 9.4, wörtlich ([[ADR-0058]], Z1.62). Im Dokument liest `staerke` einen Port; Ports kennt das Modell nicht. Hier legt `summe` eine Liste an, und der Fehler steht am Aufruf in Zeile 2, nicht in Zeile 1:
+Die Zeile aus der Tabelle von kern 9.4, als Satz gefasst wie Z1.62 im Dokument, mit ihren Worten in Anführungszeichen ([[ADR-0058]]). Im Dokument liest `staerke` einen Port; Ports kennt das Modell nicht. Hier legt `summe` eine Liste an, und der Fehler steht am Aufruf in Zeile 2, nicht in Zeile 1:
 
 ```fuga finding=E-GPU-04@2 size=2x1
 (defop summe [(x Float)] -> Float (fold x [0.5 1.0] (fn [s q] (+ s q))))

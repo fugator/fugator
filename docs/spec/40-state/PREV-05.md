@@ -39,6 +39,8 @@ Ein Loch `_` steht, wo ein Ausdruck stehen müsste (`kern.md` 2 Nr. 13), und das
   x)
 ```
 
+Ein `readback` schreibt der Prüfer für die Regeln über Zustand wie ein `prev` über einem Ausdruck ohne Namen auf ([[GPU-54]]); gewarnt wird nur an einem `prev`.
+
 ## Modell
 
 ```python

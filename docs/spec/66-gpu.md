@@ -293,6 +293,18 @@ Wie weit eine Rechnung auf der GPU von dieser Bedeutung abweichen darf, sagt die
 (readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) 0.0 :latest :delay 2)
 ```
 
+Dasselbe gilt für `:delay` ohne Zahl dahinter:
+
+```fuga clean open=signatures size=2x1
+(readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) 0.0 :delay)
+```
+
+Ein `readback` ohne Wert hat nicht die Schreibweise seiner Form ([[FORM-01]]):
+
+```fuga finding=E-FORM-03@1
+(readback)
+```
+
 ```python
 def readback_parts(node):
     """(g, the start value or None, the options by name or None where they do not work out); :latest stands alone."""

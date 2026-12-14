@@ -424,6 +424,21 @@ def line_wrong(root):
     sub(one(root, 'rule', rf'^{FENCE}fuga[^\n]*finding=[\w-]+@\d'), rf'^({FENCE}fuga[^\n]*finding=[\w-]+@)(\d+)', lambda m: m.group(1) + str(int(m.group(2)) + 7))
 
 
+def size_wrong(root):
+    """An example whose value shows its size names another size (ADR-0062): check must pass the size to the model."""
+    sub(one(root, 'rule', rf'^{FENCE}fuga[^\n]*value=\d+x\d+\[[^\n]*size=\d+x\d+'),
+        rf'^({FENCE}fuga[^\n]*value=\d+x\d+\[[^\n]*size=\d+x)\d+', r'\g<1>9')
+
+
+def size_not_bxh(root):
+    sub(one(root, 'rule', rf'^{FENCE}fuga[^\n]*size=\d+x\d+'), rf'^({FENCE}fuga[^\n]*size=\d+)x(\d+)', r'\g<1>*\g<2>')
+
+
+def size_dropped_at_output(root):
+    """An example that writes main with output loses its size=: without it main has no reference size (ADR-0062), even with an output."""
+    sub(one(root, 'rule', rf'^{FENCE}fuga clean open=outputs size=\d+x\d+'), rf'^({FENCE}fuga clean open=outputs) size=\d+x\d+', r'\g<1>')
+
+
 def unknown_attribute(root):
     sub(one(root, 'rule', rf'^{FENCE}fuga clean'), rf'^{FENCE}fuga clean', f'{FENCE}fuga cleann')
 
@@ -789,6 +804,9 @@ DEFECTS = [
     ('a wrong effect expected', effects_wrong, ['FAIL'], False),
     ('a finding expected in the wrong line', line_wrong, ['FAIL'], False),
     ('an unknown attribute on an example', unknown_attribute, ['unknown attribute'], False),
+    ('an example names another size than its value shows', size_wrong, ['FAIL'], False),
+    ('a size not written as BxH', size_not_bxh, ['is not written as BxH'], False),
+    ('an example with output loses its size', size_dropped_at_output, ['FAIL'], False),
     ('no example triggers the diagnostic', no_trigger, ['no example that triggers'], False),
     ('no example stays clean', no_clean, ['no example that stays clean'], False),
     ('a rule with neither source nor decision', no_origin, ['neither source nor decisions'], False),

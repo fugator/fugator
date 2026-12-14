@@ -4,7 +4,7 @@ id: ENTER-05
 title: "Nicht in Delegates und Texel-Operatoren"
 status: proposed
 source: "kern 4.4 Nr. 5 (E7)"
-implementation: "für einen `fn` in [[FN-02]], mit E-REIN-01 ([[ADR-0032]]); Texel-Operatoren kennt das Modell nicht (Kasten `texel-entry` in [[46-entered]])"
+implementation: "für einen `fn` in [[FN-02]], mit E-REIN-01 ([[ADR-0032]]); für einen Texel-Operator lifted_state in [[GPU-31]], mit E-LIFT-02 ([[ADR-0058]])"
 ---
 # ENTER-05 Nicht in Delegates und Texel-Operatoren
 

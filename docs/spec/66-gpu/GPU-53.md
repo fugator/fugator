@@ -26,19 +26,16 @@ Ein `readback` hält in Zellen an seinem Ort, was `g` in den Ticks davor gab, je
 READBACK = 'readback'     # a cell of a readback: (place, READBACK) holds its start value, (place, (READBACK, k)) what g gave k ticks ago
 
 
-def delay_of(node, options):
-    """How many ticks back a readback reads: k under :delay k, else 1 (GPU-55, GPU-57)."""
-    if options is None:
-        not_modelled('signatures', f'readback in Zeile {node.line} mit einer Angabe, die kein Text nennt')
-    if ':scale' in options:
-        open_question('NR-81', f'readback in Zeile {node.line} mit :scale')
+def delay_of(options):
+    """How many ticks back a readback reads: k under :delay k, else 1 (GPU-55, GPU-57). At any other option the checker
+    has stopped already (scan_readback)."""
     return int(options[':delay'].text) if ':delay' in options else 1
 
 
 @form('readback')
 def eval_readback(node, env, run):
     g, start, options = readback_parts(node)
-    k = delay_of(node, options)
+    k = delay_of(options)
     first = cell_of(node, env)                            # the cell of the name g reads, or of the readback itself
     if first[1] is None:
         run.fresh[first] = evaluate(g, env, run)

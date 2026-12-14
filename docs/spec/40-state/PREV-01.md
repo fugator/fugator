@@ -50,7 +50,7 @@ Der Prüfer liest auch, was in einem `prev` steht. Nur der bloße Name darf nach
 
 ## Modell
 
-Der Prüfer schreibt zu jedem `prev` auf, worauf es zurückblickt, mit welchem Startwert und wo es steht.
+Der Prüfer schreibt zu jedem `prev` auf, worauf es zurückblickt, mit welchem Startwert und wo es steht. Ebenso schreibt er ein `readback` auf, mit seinem Kopf ([[GPU-54]]); ohne Startwert ist es nicht `E-ZUSTAND-02`, sondern `E-GPU-13` ([[GPU-49]]).
 
 ```python
 @dataclass(eq=False)

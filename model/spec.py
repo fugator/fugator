@@ -508,7 +508,7 @@ class Spec:
         size = size_of(want)
         if size is False:
             return 'FAIL', f"size={want['size']} is not written as BxH, such as size=4x2"
-        given = (size,) if size else ()                  # the size of the device of main, where the example names one (ADR-0062)
+        given = (size or (),)                            # the size of the device of main; () where the example names none (ADR-0062)
         try:
             findings, open_ = self.ns['check_text'](b.text, *given)
         except Exception as e:                           # noqa: BLE001
@@ -1318,9 +1318,9 @@ def size_of(want):
 
 
 def sized(fn, size):
-    """The size as an argument for a function of a model, where the example names one and the function takes it (ADR-0062)."""
+    """The size as an argument for a function of a model that takes it: the one the example names, () where it names none (ADR-0062)."""
     code = fn.__code__
-    return (size,) if size and 'size' in code.co_varnames[:code.co_argcount] else ()
+    return (size or (),) if 'size' in code.co_varnames[:code.co_argcount] else ()
 
 
 def example_verdict(ns, text, ticks, size=None):

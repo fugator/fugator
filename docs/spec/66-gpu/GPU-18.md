@@ -13,20 +13,20 @@ decisions:
 Satz N4 zu F2 ([[ADR-0058]]). Für `catch` sagt NE3 Nr. 3 nur „in einem GPU-Körper steht es nicht“; der Code für `catch` und `try` ist neu. Was scheitern kann, sind `raise` und die Formen mit `!` (kern 9.4); das Modell kennt keine von ihnen und hält an (Kasten `failure` in [[50-fn]], Kasten `library` in [[20-expressions]]):
 
 ```pycon
->>> findings, stops = check_text('(generate (rel 1.0) (fn [p] (raise 1.0)))', (2, 1))
->>> [(f.code, f.line) for f in findings], stops
+>>> facts = gather(read('(generate (rel 1.0) (fn [p] (raise 1.0)))'))
+>>> [(f.code, f.line) for f in RULES['GPU-18'](facts)], facts.undetermined
 ([('E-GPU-05', 1)], ['library: Operator raise in Zeile 1'])
 ```
 
 ```pycon
->>> findings, stops = check_text('(generate (rel 1.0) (fn [p] (try (div! 1.0 p.uv.x))))', (2, 1))
->>> [(f.code, f.line) for f in findings], stops
+>>> facts = gather(read('(generate (rel 1.0) (fn [p] (try (div! 1.0 p.uv.x))))'))
+>>> [(f.code, f.line) for f in RULES['GPU-18'](facts)], facts.undetermined
 ([('E-GPU-05', 1)], ['library: Operator try in Zeile 1'])
 ```
 
 ```pycon
->>> findings, stops = check_text('(generate (rel 1.0) (fn [p] (catch 1.0)))', (2, 1))
->>> [(f.code, f.line) for f in findings], stops
+>>> facts = gather(read('(generate (rel 1.0) (fn [p] (catch 1.0)))'))
+>>> [(f.code, f.line) for f in RULES['GPU-18'](facts)], facts.undetermined
 ([('E-GPU-05', 1)], ['library: Form catch in Zeile 1'])
 ```
 

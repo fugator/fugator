@@ -26,6 +26,13 @@ Zeile 13 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-10`; der Ausweg ist `(
   (for-each [p a q b] (+ p q)))
 ```
 
+Über einen Pool auf der GPU allein ist es kein Fehler:
+
+```fuga clean value=gpu<2.0|4.0>
+(let [a (append (pool Float :capacity 2) [1.0 2.0])]
+  (for-each [p a] (* p 2.0)))
+```
+
 Über zwei CPU-Pools ist es `E-SAMMLUNG-04` ([[COLL-20]]):
 
 ```fuga finding=E-SAMMLUNG-04@3

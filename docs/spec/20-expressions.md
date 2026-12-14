@@ -34,7 +34,7 @@ class Use:
     binding: object       # the Binding the name means; None if the model does not know the name
     how: str              # 'ready': bound before; 'forward': bound later in the same form;
                           # 'ambiguous': a later name of the same form and a name further out both fit
-    in_prev: bool         # the name is what a prev looks back at
+    in_prev: bool         # the name is what a prev or a readback looks back at (chapter 66)
     owner: object         # the Binding whose expression contains the use, or None
     path: tuple = ()      # where the name stands
 
@@ -368,7 +368,7 @@ Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Pro
   strokes)
 ```
 
-```fuga clean open=library
+```fuga clean open=library size=2x1
 (let [p (generate (rel 1.0) (fn [p] (fbm p)))]
   p)
 ```

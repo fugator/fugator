@@ -52,9 +52,7 @@ Treffen nur Raster aus Zellen aufeinander, die verschieden groß sind, gibt es k
 ```python
 def resized(r, size):
     """A raster from a cell at another size: each texel of the new size reads the old value at its place p.uv, a Float
-    with the filter, any other texel with :filter :nearest, both with :clamp."""
-    if len(size) != len(r.size):
-        not_modelled('failure', f'ein Raster aus einer Zelle mit {len(r.size)} statt {len(size)} Dimensionen')
+    with the filter, any other texel with :filter :nearest, both with :clamp. common_size has given the same dimensions."""
     places = [tuple(middle(i, n) for i, n in zip(px, size)) for px in positions(size)]
     if isinstance(r.texels[0], float):
         return Raster(size, tuple(sampled(r, uv, ':clamp') for uv in places))

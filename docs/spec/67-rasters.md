@@ -143,7 +143,11 @@ def eval_size_of(node, env, run):
 (size-of 3)
 ```
 
-Wie viele Dimensionen ein Raster hat und welche Größe es hat, sieht der Prüfer am Text, wo der Text die Größe als `(rel …)` oder `(vox …)` zeigt: an `generate` durch seine Größe, an einem Texel-Operator und an `select` durch ein Raster unter ihren Argumenten, an `size-of` durch sein Raster und durch Namen, die ein `let` bindet ([[RASTER-21]]). Anderswo, etwa an einem Raster aus einer Zelle, sieht er die Größe nicht; dort prüft die Laufzeit ([[RASTER-23]]).
+Wie viele Dimensionen ein Raster hat und welche Größe es hat, sieht der Prüfer am Text, wo der Text die Größe als `(rel …)` oder `(vox …)` zeigt: an `generate` durch seine Größe, an einem Texel-Operator und an `select` durch ein Raster unter ihren Argumenten, an `size-of` durch sein Raster und durch Namen, die ein `let` bindet ([[RASTER-21]]). Anderswo, etwa an einem Raster aus einer Zelle, sieht er die Größe nicht; dort prüft die Laufzeit ([[RASTER-23]]). Einem Namen folgt er dabei nur einmal, auch in einem Kreis, den [[CYCLE-01]] meldet:
+
+```fuga finding=E-KAUSAL-01@1 size=2x1
+(let [a (generate (size-of a) (fn [p] 1.0))] (+ a 1.0))
+```
 
 ```python
 def size_source(node, facts, seen=()):
@@ -355,5 +359,19 @@ Was `texel` und `sample` lesen, ist ein Wert auf der GPU; im Delegate von `gener
 ![[RASTER-59]]
 
 ![[RASTER-60]]
+
+Was `:resize` an der Zelle annimmt, ist offen ([[NR-82]]). Der Prüfer hält an jedem `prev`, hinter dessen Startwert `:resize` steht; ein `prev` mit anderen Angaben bleibt beim Kasten `rewrites` ([[40-state]]).
+
+```python
+def resizing(original):
+    def scan_prev(node, scope, owner, facts):
+        if any(is_keyword(item) and item.text == ':resize' for item in node.items[3:]):
+            leave_open(facts, 'NR-82', f'prev in Zeile {node.line} mit :resize')
+        original(node, scope, owner, facts)
+    return scan_prev
+
+
+SCANNERS['prev'] = resizing(SCANNERS['prev'])
+```
 
 ![[NR-82]]

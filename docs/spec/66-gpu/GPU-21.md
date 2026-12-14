@@ -22,7 +22,7 @@ Der Satz aus W7 Regel 4, wörtlich ([[ADR-0058]], Z1.11). `(defop kehr [(x Float
 Ohne `:gpu` steht an der Definition kein Fehler, aber jeder Aufruf in einem GPU-Körper ist `E-GPU-05` am Aufruf, weil „kann scheitern“ je Ausprägung gilt (kern 9.4):
 
 ```pycon
->>> findings, stops = check_text('(defop kehr [(x Float)] -> Float (div! 1.0 x))\n(generate (rel 1.0) (fn [p] (kehr p.uv.x)))', (2, 1))
->>> [(f.code, f.line) for f in findings], stops
+>>> facts = gather(read('(defop kehr [(x Float)] -> Float (div! 1.0 x))\n(generate (rel 1.0) (fn [p] (kehr p.uv.x)))'))
+>>> [(f.code, f.line) for f in RULES['GPU-18'](facts)], facts.undetermined
 ([('E-GPU-05', 2)], ['library: Operator div! in Zeile 1'])
 ```

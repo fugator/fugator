@@ -34,8 +34,8 @@ Ruft der Delegate einen Operator mit Zustand auf, hat er Zustand durch ihn; beid
 Eine Wirkung im Delegate meldet das Modell nicht als Zustand; es hält an ihr an wie an jeder Wirkung in einem `fn` (Kasten `effect-purity` in [[62-effects]]). Ein `send` dort ist schon `E-GPU-12` ([[GPU-36]]):
 
 ```pycon
->>> findings, stops = check_text('(generate (rel 1.0) (fn [p] (send 1 -> aus) 1.0))', (2, 1))
->>> [(f.code, f.line) for f in findings], stops
+>>> facts = gather(read('(generate (rel 1.0) (fn [p] (send 1 -> aus) 1.0))'))
+>>> [(f.code, f.line) for f in RULES['GPU-36'](facts)], facts.undetermined
 ([('E-GPU-12', 1)], ['main-ports: aus in Zeile 1', 'effect-purity: send in Zeile 1 steht, wo keine Wirkung stehen darf'])
 ```
 

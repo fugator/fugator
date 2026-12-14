@@ -34,8 +34,6 @@ def over_raster(original):
     """An aggregate that takes a raster as well: over its texels, as a list (RASTER-55), its value one on the GPU; over a
     pool on the GPU likewise (GPU-61). The collection is computed once."""
     def aggregate(node, env, run):
-        if len(node.items) < 2:
-            return original(node, env, run)
         value = evaluate(node.items[1], env, run)
         on_gpu = isinstance(value, Raster) and value.size or isinstance(value, Pool) and value.gpu
         if isinstance(value, Raster) and value.size:

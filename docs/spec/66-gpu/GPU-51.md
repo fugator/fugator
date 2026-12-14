@@ -30,6 +30,14 @@ Was von einem Volumen oder einem Pool auf der GPU zurückkommt, nennt kein Text 
   (readback (f) 0.0))
 ```
 
+Ebenso ein Volumen, das erst beim Rechnen kommt:
+
+```fuga open=NR-78 size=2x1
+(let [v (generate (vox 2 1 1) (fn [p] 1.0))
+      f (fn [] v)]
+  (readback (f) 0.0))
+```
+
 ## Modell
 
 ```python

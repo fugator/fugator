@@ -3,7 +3,6 @@ type: rule
 id: GPU-22
 title: "GPU-fähig je Ausprägung"
 status: decided
-source: "kern 9.4"
 decisions:
   - "[[ADR-0058]]"
 implementation: "gpu_bodies in [[66-gpu]] folgt den Aufrufen in einem GPU-Körper; :gpu hält am Kasten options ([[GPU-21]])."
@@ -12,7 +11,7 @@ implementation: "gpu_bodies in [[66-gpu]] folgt den Aufrufen in einem GPU-Körpe
 
 > Zeile „GPU-fähig“ von 9.4: abgeleitet aus „Körper in der Teilmenge für WGSL (W7)“, je Ausprägung, als Zusage am `defop` `:gpu`.
 
-Der Satz aus kern 9.4, wörtlich ([[ADR-0058]], Z1.60). `(zaehle 3)` ergibt auf der CPU 3.0; im Delegate von `generate` aufgerufen ist dieselbe Ausprägung `E-SCHLEIFE-02` am Aufruf ([[GPU-25]]):
+Die Zeile aus der Tabelle von kern 9.4, als Satz gefasst wie Z1.60 im Dokument, mit ihren Worten in Anführungszeichen ([[ADR-0058]]). `(zaehle 3)` ergibt auf der CPU 3.0; im Delegate von `generate` aufgerufen ist dieselbe Ausprägung `E-SCHLEIFE-02` am Aufruf ([[GPU-25]]):
 
 ```fuga clean value=3.0
 (defop zaehle [(n Int)] -> Float (fold 0.0 (range n) (fn [s i] (+ s 1.0))))

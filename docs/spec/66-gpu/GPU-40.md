@@ -31,9 +31,21 @@ Der Prüfer sieht den Texel-Typ, wo der Text ihn zeigt: an einem Literal, einem 
   (sample (select (< 0 b) b b) (vec2 0.5 0.5)))
 ```
 
+Ein Raster von `Bool` zeigt sich an seinem Literal:
+
+```fuga finding=E-GPU-14@1 size=2x1
+(sample (generate (rel 1.0) (fn [p] true)) (vec2 0.5 0.5))
+```
+
 ```fuga clean value=gpu[1.5] size=2x1
 (let [b (generate (rel 1.0) (fn [p] (+ (* 2.0 p.uv.x) 0.5)))]
   (sample b (vec2 0.5 0.5)))
+```
+
+Einem Namen folgt er dabei nur einmal; auch in einem Kreis, den [[CYCLE-01]] meldet, findet er den Typ an der anderen Seite:
+
+```fuga finding=E-GPU-14@1,E-KAUSAL-01@1 size=2x1
+(let [a (prev a b) b (+ a (generate (rel 1.0) (fn [p] 1)))] (sample a (vec2 0.5 0.5)))
 ```
 
 ## Modell
