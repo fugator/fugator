@@ -36,8 +36,8 @@ Kleiner wird es ebenso: Die eine Mitte von 1 × 1 liest bei 0.5, genau zwischen 
 Im Modell hat ein Lauf eine Bezugsgröße; eine andere Größe entsteht hier, weil `k` von 0.5 auf 1.0 wechselt. Ob sich damit die Größe des Rasters in der Zelle ändert, ist die offene Frage:
 
 ```fuga clean open=NR-84 ticks=2 size=4x1
-(let [t (+ (prev t 0) 1)
-      k (if (< t 2) 0.5 1.0)
+(let [ganz 1.0
+      k (prev ganz 0.5)
       s (+ (prev s (generate (rel k) (fn [p] (- (* 2.0 p.uv.x) 0.5)))) (generate (rel k) (fn [p] 0.0)))]
   s)
 ```
