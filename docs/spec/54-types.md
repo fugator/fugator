@@ -20,7 +20,7 @@ Der Prüfer bestimmt die Typen eines Programms einmal, bevor es läuft, nach [[T
 class Var:
     """A type that is not known yet."""
     line: int
-    number: bool = False      # only Int or Float may stand for it: a number literal without a point, an operand of + - * / <
+    number: bool              # only Int or Float may stand for it: a number literal without a point, an operand of + - * / <
     use: object = None        # for the type one use of a name needs, the Binding; it gets its meaning when the uses meet (TYPE-02)
     to: object = None         # the type it stands for, once known
 
@@ -78,23 +78,26 @@ def joined(a, b, trail):
     a, b = resolved(a), resolved(b)
     if a is b:
         return True
-    if isinstance(b, Var) and not isinstance(a, Var):
-        a, b = b, a
+    if (type(a), type(b)) == (Con, Var):
+        a, b = b, a                                       # the variable first
     if isinstance(a, Var):
-        if isinstance(b, Var) and a.number and not b.number:
-            trail.append((b, 'number', False))
-            b.number = True
+        if isinstance(b, Var) and a.number:
+            bind(b, 'number', True, trail)                # what a stands for may only be a number too (NUM-08)
         if occurs(a, b) or a.number and not isinstance(b, Var) and b not in (INT, FLOAT, ANY):
             return False
-        trail.append((a, 'to', None))
-        a.to = b
+        bind(a, 'to', b, trail)
         return True
     if a == ANY or b == ANY:
         for v in open_vars(b if a == ANY else a):       # what meets a hole or the library is fixed by nothing else
-            trail.append((v, 'to', None))
-            v.to = ANY
+            joined(v, ANY, trail)
         return True
     return a.name == b.name and len(a.args) == len(b.args) and all(joined(x, y, trail) for x, y in zip(a.args, b.args))
+
+
+def bind(v, slot, value, trail):
+    """Set one slot of a variable; the trail remembers what it held (undo)."""
+    trail.append((v, slot, getattr(v, slot)))
+    setattr(v, slot, value)
 
 
 def undo(trail, mark):
@@ -135,7 +138,6 @@ class Typing:
     """What the checker learns about the types of one program."""
     facts: object
     use_at: dict                                            # path -> the Use of the name there
-    vars: list = field(default_factory=list)                # every Var, in the order they arose
     own: dict = field(default_factory=dict)                 # binding -> the type its expression or its place gives it
     wanted: dict = field(default_factory=dict)              # binding -> [(the type a use needs, line, code)]
     schemes: dict = field(default_factory=dict)             # binding -> function(use) giving a fresh type of a defop at each use (Z4)
@@ -147,9 +149,9 @@ class Typing:
     later: list = field(default_factory=list)               # (ready, check): a check that waits until ready() says its type is known
     found: dict = field(default_factory=dict)               # (code, line) -> Finding, one per line and code
     trail: list = field(default_factory=list)
+    met: set = field(default_factory=set)                   # the bindings whose uses have met (in a start value)
     exempt: list = field(default_factory=list)              # paths of fn that nobody uses: what they leave open is no error (N1)
     bound: dict = field(default_factory=dict)               # (place, index) -> the Binding of a name there
-    met: set = field(default_factory=set)                   # the bindings whose uses have met (in a start value)
     codes: dict = field(default_factory=dict)               # path -> the code of a name that does not fit there, where it is not E-TYP-09
     main: object = None                                     # the type of the value of main
     besides: list = field(default_factory=list)             # ([node], line, what) where the types of these nodes must fit together
@@ -160,9 +162,7 @@ class Typing:
         return self.bound.get((place, index))
 
     def var(self, line, number=False, use=False):
-        v = Var(line, number, use)
-        self.vars.append(v)
-        return v
+        return Var(line, number, use)
 
     def report(self, code, line, text):
         self.found.setdefault((code, line), Finding(code, line, text))
@@ -221,7 +221,45 @@ def mismatch(want, got, code):
     return code
 ```
 
-Jeder Ausdruck bekommt seinen Typ, wie `scan` in [[20-expressions]] ihn liest: ein Zahlliteral ohne Punkt einen Typ, für den nur `Int` oder `Float` stehen kann ([[NUM-08]]), ein Name den Typ, den dieser Gebrauch braucht, eine Form oder eine Operation eines späteren Kapitels den, den ihr Eintrag in `TYPERS` sagt, ein Operator aus [[20-expressions]] den seiner Signatur ([[NUM-05]] bis [[NUM-09]]; `not` nimmt einen `Bool`, wie das Dokument zu [[ADR-0063]] am Beispiel `(if true 1 (not 3))` von [[IF-03]] sagt). `=` und `<` vergleichen zwei Werte eines Typs; steht eine Sammlung neben einem Element, ist es `E-TYP-06` an der Sammlung ([[COLL-03]]). `<` vergleicht Zahlen ([[NUM-07]]); an Funktionen ist es wie `=` `E-FUNKTION-04` ([[FN-27]]); was es an einem anderen Typ tut, etwa an `Bool`, an einer Liste oder einem Pool, sagt `Ord` der Bibliothek, und dort hält das Modell an `library` an. An einem Typparameter fragt [[NR-95]], welcher Befund gilt, wenn `:where` weder `Eq` noch `Ord` für ihn nennt. Ein Name, den nichts bindet, hält das Modell an `library` an, in jedem Zweig ([[ADR-0063]], F4). Ob ein Typ `=` hat und welches Feld ein Typ hat, prüft der Prüfer erst, wenn er den Typ kennt (`later`).
+Passen zwei Typen nicht zueinander, bleibt vom Versuch nichts: Was dabei schon eins geworden war, trennt der Prüfer wieder, und was in beiden noch offen ist, legt danach nichts anderes mehr fest (`give_up`). So folgt aus einem Fehler kein zweiter Befund in einer anderen Zeile; kein Satz sagt das, es ist eine Lesart ([[ADR-0063]]). Hier passt der `fn` nicht zu `(Fn [Float] Float)`, denn er gibt einen `Bool`. Dass `v` dabei schon `Float` geworden war, gilt nicht, und `(= v true)` in Zeile 3 bekommt keinen Befund:
+
+```fuga finding=E-TYP-09@2
+(defop zweimal [(f (Fn [Float] Float)) (x Float)] -> Float (f (f x)))
+(zweimal (fn [v] (if true false
+                   (= v true))) 1.0)
+```
+
+Der Befund nennt beide Typen; was offen ist, zeigt er als `?`:
+
+```pycon
+>>> facts = gather(read('(defop zweimal [(f (Fn [Float] Float)) (x Float)] -> Float (f (f x)))\n(zweimal (fn [v] (if true false (= v true))) 1.0)'))
+>>> [f.text for f in typing(facts).found.values()]
+['ein Argument von zweimal: erwartet (Fn [Float] Float), ist (Fn [?] Bool)']
+```
+
+Ein Typ enthält sich nicht selbst (`occurs`). `[x [x]]` verlangte von `x`, eine Liste von `x` zu sein; so passen die zwei Gebräuche von `x` nicht zusammen (`E-TYP-10`). Der erste macht `x` zu einer Liste, und `(f 1)` passt dazu nicht:
+
+```fuga finding=E-TYP-10@1,E-TYP-09@2
+(let [f (fn [x] (count [x [x]]))]
+  (f 1))
+```
+
+Jeder Ausdruck bekommt seinen Typ, wie `scan` in [[20-expressions]] ihn liest: ein Zahlliteral ohne Punkt einen Typ, für den nur `Int` oder `Float` stehen kann ([[NUM-08]]), ein Name den Typ, den dieser Gebrauch braucht, eine Form oder eine Operation eines späteren Kapitels den, den ihr Eintrag in `TYPERS` sagt, ein Operator aus [[20-expressions]] den seiner Signatur ([[NUM-05]] bis [[NUM-09]]; `not` nimmt einen `Bool`, wie das Dokument zu [[ADR-0063]] am Beispiel `(if true 1 (not 3))` von [[IF-03]] sagt). `=` und `<` vergleichen zwei Werte eines Typs; steht eine Sammlung neben einem Element, ist es `E-TYP-06` ([[COLL-03]]), in der Zeile des Operators oder, ist die Sammlung ein Name, an diesem Namen, wo seine Gebräuche sich treffen ([[TYPE-02]]). `<` vergleicht Zahlen ([[NUM-07]]); an Funktionen ist es wie `=` `E-FUNKTION-04` ([[FN-27]]); was es an einem anderen Typ tut, etwa an `Bool`, an einer Liste oder einem Pool, sagt `Ord` der Bibliothek, und dort hält das Modell an `library` an. An einem Typparameter fragt [[NR-95]], welcher Befund gilt, wenn `:where` weder `Eq` noch `Ord` für ihn nennt. Ein Name, den nichts bindet, hält das Modell an `library` an, in jedem Zweig ([[ADR-0063]], F4). Ob ein Typ `=` hat und welches Feld ein Typ hat, prüft der Prüfer erst, wenn er den Typ kennt (`later`).
+
+Trifft der Typ eines Zahlliterals auf einen, den noch nichts festlegt, kann auch für diesen nur `Int` oder `Float` stehen. Hier steht `y` im `if` neben der `1`, und `(g true)` passt nicht:
+
+```fuga finding=E-TYP-09@2
+(let [g (fn [y] (if true 1 y))]
+  (g true))
+```
+
+Steht die Liste als Name in einer anderen Zeile als der Operator, steht der Befund am Namen:
+
+```fuga finding=E-TYP-06@2
+(let [xs [1 2]]
+  (= xs
+     1))
+```
 
 ```python
 TYPERS = {}               # head -> function(node, typing) giving the type of a form or of an operation of a later chapter
@@ -260,7 +298,7 @@ def typed(node, t, code):
         return KEYWORD
     if is_name(node) or begins_with_name(node):
         return of_name(node, t, code)
-    if is_call(node) and (is_name(node.items[0]) or is_field_path(node.items[0])):
+    if is_call(node) and is_name(node.items[0]):
         return of_call(node, t)
     if isinstance(node, Seq) and node.open in BRACKETS and node.open in TYPERS:
         return TYPERS[node.open](node, t)
@@ -352,14 +390,9 @@ def operator(head, node, args, t):
         t.expect(BOOL, args[0], node.line, 'not')
         return BOOL
     if head in ('=', '<'):
-        many = [isinstance(k, Con) and k.name in ('List', 'Pool') for k in (seen(a, t) for a in args)]
-        if many[0] != many[1] and all(isinstance(seen(a, t), Con) for a in args):
-            t.report('E-TYP-06', node.line, f'{head}: eine Sammlung neben einem Element')    # COLL-03, also beside a name
-            t.give_up(*args)
-            return BOOL
         first, second = sorted(args, key=lambda a: isinstance(resolved(a), Con) and resolved(a).name in ('List', 'Pool'))
         if t.expect(first, second, node.line, head):          # a collection beside an element: E-TYP-06 (COLL-03)
-            (equality if head == '=' else ordering)(args[0], node, t)
+            (equality if head == '=' else ordering)(first, node, t)
         return BOOL
     number = INT if head == 'mod' else t.var(node.line, number=True)
     for a in args:
@@ -412,8 +445,14 @@ def equality(typ, node, t):
             leave_open(t.facts, 'library', f'= an {show_type(whole)} in Zeile {node.line}')
         elif not answer:
             t.report('E-TYP-12', node.line, f'{show_type(whole)} hat kein =')
-            t.give_up(whole)
     t.known(typ, check)
+```
+
+Ein Name, der vor seiner Bindung steht oder auf einem Kreis liegt, hat schon seinen Befund ([[LET-03]], [[CYCLE-01]]); sein Typ sagt nichts weiter, und kein Befund der Typen kommt dazu ([[ADR-0063]]). Hier verlangte `(if a 1 2)` von `a` einen `Bool`, obwohl `a` ein `Int` ist:
+
+```fuga finding=E-KAUSAL-01@1
+(let [a (count [b 1])
+      b (if a 1 2)] a)
 ```
 
 Ein Körper ist eine Folge von Ausdrücken, und jeder vor dem letzten hat den Typ `Unit` ([[LET-12]]). Am Ende treffen sich die Gebräuche jedes Namens mit seinem eigenen Typ ([[TYPE-02]]); passt einer nicht, steht der Befund an seiner Stelle, und passt er nur zum Ausdruck des Namens, nicht zu einem früheren Gebrauch, ist es `E-TYP-10` ([[TYPE-03]], [[FN-10]]). Ein Zahlliteral, dessen Typ dann noch offen ist, ist ein `Int` ([[NUM-08]]); was danach noch offen ist, ist `E-TYP-01` ([[TYPE-13]]).
@@ -457,7 +496,7 @@ def beside_unknown(t):
             continue
         shown = [next((s for s in (f(n, t.facts) for f in UNKNOWN) if s is not None), None) for n in nodes]
         rasters = [s if s is not None else (None, None) if is_raster(final_type(n, t)) else None for n, s in zip(nodes, shown)]
-        if any(r is not None for r in rasters) and not (len(set(rasters)) == 1 and None not in rasters[0]):
+        if any(r is not None for r in rasters) and not (len(set(rasters)) == 1 and all(None not in r for r in rasters)):
             leave_open(t.facts, 'raster-signatures', f'{what} in Zeile {line}: ein Raster neben einem Wert, dessen Typ dazu der Prüfer nicht sieht')
 
 
@@ -491,15 +530,10 @@ def settle(t):
             leave_open(t.facts, 'NR-92', f'Literal {node.text} in Zeile {node.line} ist ein Int außerhalb des Bereichs')    # NUM-12
     waiting(t)
     unused(t)
-    seen = set()
     for path, typ in t.types.items():
-        if any(lies_in(path, place) for place in t.exempt):
-            continue
-        for v in open_vars(typ):
-            if id(v) not in seen:
-                seen.add(id(v))
+        if not any(lies_in(path, place) for place in t.exempt):
+            for v in open_vars(typ):
                 t.report('E-TYP-01', v.line, 'nichts legt den Typ fest')
-                unify(v, ANY, t.trail)
 
 
 def waiting(t):
@@ -542,7 +576,109 @@ def unused(t):
     t.exempt += [node.path for node, owner in t.facts.notes.get('fns', []) if owner is not None and owner not in used]
 ```
 
+Den Vorschlag `defop` nennt der Befund, wo der Name an einen `fn` gebunden ist ([[FN-10]]):
+
+```pycon
+>>> facts = gather(read('(let [f (fn [x] x)]\n  (if (f true) (f 1) 2))'))
+>>> [f.text for f in typing(facts).found.values()]
+["'f' wird in Zeile 2 und in Zeile 2 mit zwei Typen gebraucht, Vorschlag: defop"]
+```
+
+Jeder weitere Gebrauch trifft auf den Typ der früheren, die passten; was der Gebrauch brachte, der nicht passte, gilt nicht. Hier hat `f` den Typ, den `(f 1)` ihm gibt, und `(f true)` wie `(f false)` bekommen einen Befund:
+
+```fuga finding=E-TYP-10@3,E-TYP-10@4
+(let [f (fn [x] x)
+      a (+ (f 1) 1)
+      b (if (f true) 1 2)
+      c (if (f false) 1 2)]
+  (+ a (+ b c)))
+```
+
+Was auf einen Typ wartet, prüft der Prüfer, sobald die Gebräuche sich getroffen haben, und bevor ein offenes Zahlliteral ein `Int` wird. Den Typ von `q` kennt er erst, wenn `(f (P :x 0.5))` auf `f` trifft; `q.x` ist ein `Float`, und so ist die `1` in `(+ q.x 1)` 1.0:
+
+```fuga clean value=1.5
+(defrecord P (x Float))
+(let [f (fn [q] (+ q.x 1))]
+  (f (P :x 0.5)))
+```
+
+Ebenso, wenn erst eine andere wartende Prüfung den Typ bekannt macht: Den Typ von `q` kennt er, wenn er `p.q` geprüft hat:
+
+```fuga clean value=1.5
+(defrecord Q (x Float))
+(defrecord P (q Q))
+(let [f (fn [q] (+ q.x 1))
+      g (fn [p] (f p.q))]
+  (g (P :q (Q :x 0.5))))
+```
+
+Was erst ein `Int` geworden ist, prüft er danach: Ein `Int` hat kein Feld `x` ([[REC-04]]):
+
+```fuga finding=E-TYP-11@2
+(let [n 1]
+  n.x)
+```
+
 Die Formen aus [[30-names]] bis [[50-fn]]: `let` und `do` haben den Typ ihres Körpers, `if` den seiner Zweige ([[TYPE-04]]), deren Bedingung ein `Bool` ist ([[IF-04]]); `prev` den seiner Zelle, die ihr Startwert allein festlegt ([[PREV-07]], [[PREV-08]]); ein `fn` ist eine Funktion; ein `for-each` gibt seinen Namen die Elemente seiner Sammlungen.
+
+Auch die Teile einer Form, die falsch geschrieben ist, bekommen ihre Typen:
+
+```fuga finding=E-FORM-02@1,E-TYP-09@1
+(if (+ 1 true)
+  1)
+```
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@1
+(entered? (+ 1 true))
+```
+
+Die Bedingung von `reset-when` und `every-when` ist ein `Bool` ([[RESET-01]], [[EVERY-01]]); der Befund steht an ihr:
+
+```fuga finding=E-TYP-09@1
+(reset-when 1
+  2)
+```
+
+Nach einem Befund an einer Funktion legt nichts mehr fest, was in ihr offen ist, wie nach jedem Befund: Kein `E-TYP-01` kommt für den Parameter des `fn` dazu, weder am `if` noch in der Zelle:
+
+```fuga finding=E-FUNKTION-01@2
+(let [f (fn [x] x)]
+  (if true f f))
+```
+
+```fuga finding=E-FUNKTION-02@1
+(let [c (prev c (fn [y] y))]
+  1)
+```
+
+Die Gebräuche eines Namens, den der Startwert bindet, treffen sich dort einmal; der Befund an ihnen steht dann, und kein zweiter folgt ihm:
+
+```fuga finding=E-FUNKTION-02@1,E-TYP-10@1
+(let [c (prev c (fn [y] (bounded y y)))]
+  1)
+```
+
+Hat der Startwert keinen ganzen Typ, steht der Befund am `prev`, nicht noch einmal am Startwert:
+
+```fuga finding=E-TYP-01@1
+(let [c (prev c
+           [])]
+  (count c))
+```
+
+Ebenso nach einem Schlüssel, der keiner ist ([[EACH-22]]):
+
+```fuga finding=E-TYP-02@1
+(for-each [x [1] :key []]
+  (prev x 0))
+```
+
+Ein `for-each` über Ereignisse gibt Ereignisse ([[EACH-03]]):
+
+```fuga clean value=1
+(defop f [(es (Events Int))] -> (Events Int) (for-each [e es] (+ e 1)))
+1
+```
 
 ```python
 @typer('let')
@@ -719,7 +855,7 @@ def type_for_each(node, t):
             t.expect(result, Con('Pool', (inner,)), node.line, 'das Ergebnis des for-each über einen Pool')
             fixed_size(whole, node, t)
         else:
-            unify(result, Con(first.name if first.name in ('List', 'Events') else 'List', (inner,)), t.trail)
+            unify(result, Con('Events' if first.name == 'Events' else 'List', (inner,)), t.trail)
     t.soon(check, ready)
     return no_function(result, node, t, 'E-FUNKTION-02', 'hat eine Funktion als Element')
 
@@ -841,11 +977,9 @@ def type_from(node, t, rigid=None):
 def substituted(typ, fresh):
     """The type with each type variable replaced by what fresh gives for it."""
     typ = resolved(typ)
-    if isinstance(typ, Con) and typ.name in fresh and not typ.args:
-        return fresh[typ.name]
-    if isinstance(typ, Con) and typ.args:
+    if typ.args:
         return Con(typ.name, tuple(substituted(a, fresh) for a in typ.args))
-    return typ
+    return fresh.get(typ.name, typ)
 
 
 @dataclass

@@ -114,7 +114,8 @@ def free_binder(vector, value):
         return None
     items, k = vector.items, 0
     while k < len(items):
-        if is_keyword(items[k]) or k + 1 < len(items) and not is_keyword(items[k + 1]):
+        following = items[k + 1:]
+        if is_keyword(items[k]) or following and not is_keyword(following[0]):
             k += 2
         else:
             return Seq('[', items[:k + 1] + (value,) + items[k + 1:], vector.line, vector.path)
@@ -123,7 +124,7 @@ def free_binder(vector, value):
 
 @scanner('|>')
 def scan_pipe(node, scope, owner, facts):
-    whole = piped(node, lambda e: e.items[0].text in KERN_FORMS and (e.items[0].text in CORE_FORMS or resolve(e.items[0], scope, owner, False).binding is None))
+    whole = piped(node, lambda e: e.items[0].text in KERN_FORMS and (e.items[0].text in CORE_FORMS or resolve(e.items[0], scope, owner).binding is None))
     if whole is None:
         facts.malformed.append((node.line, '|> ist nicht als (|> wert (f a …) …) aus Aufrufen und for-each geschrieben'))
         return
@@ -133,5 +134,5 @@ def scan_pipe(node, scope, owner, facts):
 
 @form('|>')
 def eval_pipe(node, env, run):
-    return evaluate(piped(node, lambda e: e.items[0].text in KERN_FORMS and (e.items[0].text in CORE_FORMS or e.items[0].text not in env.places)), env, run)
+    return evaluate(piped(node, lambda e: e.items[0].text in KERN_FORMS and e.items[0].text not in env.places), env, run)    # no program binds a core form (LET-10)
 ```

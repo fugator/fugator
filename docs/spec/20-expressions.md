@@ -86,12 +86,12 @@ def derived(facts):
 def scan(node, scope, owner, facts):
     """Walk one expression; forms note names their own way."""
     if is_name(node) or begins_with_name(node):          # a field path refers to the name before its first point (LET-07)
-        facts.uses.append(resolve(node, scope, owner, False))
+        facts.uses.append(resolve(node, scope, owner))
     elif is_field_path(node):                            # one with no name before its first point, such as .5
         leave_open(facts, 'values', f'Feldpfad {node.text} in Zeile {node.line}')
     elif is_call(node) and (is_name(node.items[0]) or is_field_path(node.items[0])):
         text = node.items[0].text
-        head = resolve(node.items[0], scope, owner, False)    # the head of a call is a name like any other
+        head = resolve(node.items[0], scope, owner)           # the head of a call is a name like any other
         if text not in CORE_FORMS and head.binding is None and any(waits(head.name, scope) for waits in WAITING):
             return                                       # nothing under it is read; the question stops the model where it arises
         if text in CORE_FORMS and text not in SCANNERS:
@@ -126,7 +126,7 @@ def begins_with_name(node):
             and is_name(Atom(node.text.split('.')[0], node.line)))
 
 
-def resolve(atom, scope, owner, in_prev):
+def resolve(atom, scope, owner, in_prev=False):
     """Which binding a name means; the binding forms say how (chapter 30)."""
     name = atom.text.split('.')[0]                   # of a field path, the name before its first point (LET-07)
     for lookup in LOOKUPS:

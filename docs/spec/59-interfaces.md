@@ -111,6 +111,42 @@ SCANNERS['derive'] = scan_derive
 
 ![[IFACE-06]]
 
+Ein Interface ohne Methode ist so geschrieben, und eine Instanz davon hat keine:
+
+```fuga clean value=1
+(definterface Leer [t])
+(instance Leer Int)
+1
+```
+
+Nennt `derive` mehrere Interfaces, kennt nur die Bibliothek, was es schreibt (NM). Steht dort etwas anderes als Namen, ist es nicht so geschrieben:
+
+```fuga clean open=library
+(defrecord Dot (id Int))
+(derive Eq Ord Dot)
+1
+```
+
+```fuga finding=E-FORM-03@2
+(defrecord Dot (id Int))
+(derive (Eq) Ord Dot)
+1
+```
+
+```fuga finding=E-FORM-03@2
+(defrecord Dot (id Int))
+(derive (Eq) Dot)
+1
+```
+
+Ebenso ein `:where`, dessen Eintrag nicht ein Interface und ein Typparameter ist:
+
+```fuga finding=E-FORM-03@2
+(definterface Mischen [a] (mischen [(x a) (y a)] -> a))
+(defop f [(x Int)] -> Int :where [(1 a)] x)
+1
+```
+
 ![[IFACE-07]]
 
 ## Namen
@@ -159,7 +195,14 @@ TYPE_NAMES.append(interface_names)
 
 ## Eigene Interfaces und Instanzen
 
-Der Prüfer nimmt die Signatur jeder Methode aus ihrem Interface: Ihr Typparameter ist eine Typvariable, und jede Methode verlangt für ihn eine Instanz ihres Interface, wie ein `:where` es verlangt ([[IFACE-11]]). Die Parameter einer Methode in einer Instanz haben die Typen, die das Interface für den Typ der Instanz sagt ([[IFACE-09]]). Ein Record hat `=` nach `(derive Eq …)` ([[IFACE-01]], [[IFACE-14]]); jedes andere Interface an `derive` kennt nur die Bibliothek ([[IFACE-07]]).
+Der Prüfer nimmt die Signatur jeder Methode aus ihrem Interface: Ihr Typparameter ist eine Typvariable, und jede Methode verlangt für ihn eine Instanz ihres Interface, wie ein `:where` es verlangt ([[IFACE-11]]). Die Parameter einer Methode in einer Instanz haben die Typen, die das Interface für den Typ der Instanz sagt ([[IFACE-09]]). Ein Record hat `=` nach `(derive Eq …)` ([[IFACE-01]], [[IFACE-14]]); jedes andere Interface an `derive` kennt nur die Bibliothek ([[IFACE-07]]). Ein Argument, das nicht zum Parameter einer Methode passt, hat seinen Befund an seiner Stelle, wie bei einem `defop`:
+
+```fuga finding=E-TYP-09@4
+(definterface Z [t] (z [(x t) (y Float)] -> Float))
+(instance Z Float (z [x y] y))
+(z 1.0
+   true)
+```
 
 ```python
 def interfaces_of(t):
@@ -197,9 +240,10 @@ def declare_where(t):
         for iface, var in where_parts(value) or ():
             if iface.text not in interfaces_of(t):
                 leave_open(t.facts, 'library', f'das Interface {iface.text} in Zeile {iface.line}')
+            elif var.text not in t.signatures[b].rigid:
+                leave_open(t.facts, 'NR-96', f':where nennt {var.text}, das kein Parameter und nicht das Ergebnis von {b.name} hat, in Zeile {var.line}')
             else:
                 t.signatures[b].where.append((iface.text, var.text))
-                t.signatures[b].rigid.setdefault(var.text, Con(var.text))
 
 
 def where_parts(value):
@@ -230,7 +274,7 @@ def declare_instances(t):
             continue
         key = (iface.text, show_type(type_from(typ_node, t)))
         if key in table:
-            t.report('E-TYP-14', node.line, f'({key[0]} {key[1]}) hat schon eine Instanz')
+            t.report('E-TYP-14', node.line, f'({" ".join(key)}) hat schon eine Instanz')
         else:
             table[key] = node
 
@@ -247,12 +291,11 @@ def declare_derives(t):
     for node, iface, typ in entries:
         if iface.text != 'Eq':
             leave_open(t.facts, 'library', f'derive {iface.text} in Zeile {node.line}')
-        elif typ == ANY or derived.get(typ.name) is node:
-            continue
-        elif is_record(typ, t) or has_equality(typ, node, t):
-            t.report('E-TYP-14', node.line, f'{show_type(typ)} hat schon ein =')
-        else:
-            leave_open(t.facts, 'library', f'derive Eq für {show_type(typ)} in Zeile {node.line}')
+        elif typ != ANY and derived.get(typ.name) is not node:
+            if is_record(typ, t) or has_equality(typ, node, t):
+                t.report('E-TYP-14', node.line, f'{show_type(typ)} hat schon ein =')
+            else:
+                leave_open(t.facts, 'library', f'derive Eq für {show_type(typ)} in Zeile {node.line}')
     for name, node in derived.items():
         for f, typ in t.facts.notes['fields'][name].items():
             answer = has_equality(resolved(typ), node, t)
@@ -327,12 +370,12 @@ def define_instances(t):
         iface, typ_node, methods = instance_parts(node)
         names = [m.items[0].text for m, params, body in methods]
         if sorted(names) != sorted(sigs):
-            t.report('E-TYP-16', node.line, f'die Instanz ({key[0]} {key[1]}) hat nicht jede Methode genau einmal')
+            t.report('E-TYP-16', node.line, f'die Instanz ({" ".join(key)}) hat nicht jede Methode genau einmal')
         fresh = {param: type_from(typ_node, t)}
         for m, params, body in methods:
             sig = sigs.get(m.items[0].text)
             if sig is None or len(params) != len(sig.positional) or not all(is_name(p) for p in params):
-                t.report('E-TYP-16', m.line, f'{m.items[0].text} passt nicht zum Interface {key[0]}')
+                t.report('E-TYP-16', m.line, f'{m.items[0].text} passt nicht zum Interface {iface.text}')
                 continue
             for i, p in enumerate(params):
                 t.own[t.binding(m.path, i)] = substituted(sig.positional[i], fresh)
@@ -411,12 +454,11 @@ class Method:
 
     def at(self, node):
         uses, table, sigs = instances_in(self.trees)
-        typ = type_at(node.path, sigs[self.interface][0], self.trees)
-        key = (self.interface, show_type(typ))
-        if '?' in key[1]:
+        typ = show_type(type_at(node.path, sigs[self.interface][0], self.trees))
+        if '?' in typ:
             not_modelled('raster-signatures', f'{self.name} in Zeile {node.line}: welche Instanz der Typ dort nimmt')
-        assert key in table, f'{self.name} in Zeile {node.line}: keine Instanz für {key[1]}; der Prüfer meldet E-TYP-12'
-        inst = table[key]
+        assert (self.interface, typ) in table, f'{self.name} in Zeile {node.line}: keine Instanz für {typ}; der Prüfer meldet E-TYP-12'
+        inst = table[(self.interface, typ)]
         return Bound(next(m for m, params, body in instance_parts(inst)[2] if m.items[0].text == self.name), self.env)
 
 
@@ -461,8 +503,10 @@ def not_free_of_environment(facts):
             sites = [(line, f'{what} in Zeile {line}') for line, what in cells_in_body(m, facts)]
             sites += [(e.line, f'(entered?) in Zeile {e.line}') for e in facts.notes.get('entered', [])
                       if lies_in(e.path, m.path) and not branch_between(m, e, facts)]
-            sites += [(call.line, cell or read or element) for call, cell, read, element in derived(facts)
-                      if lies_in(call.path, m.path) and (cell or read or element)]
+            for call, *found in derived(facts):
+                what = next((w for w in found if w), None)      # the cell, what it reads or the bit of an element
+                if what and lies_in(call.path, m.path):
+                    sites.append((call.line, what))
             for line, what in sites:
                 yield Finding('E-FREI-01', line, f'die Methode {m.items[0].text} der Instanz {interface.text} {text_of(typ)} ist nicht umgebungsfrei: {what}')
 ```
@@ -480,6 +524,8 @@ Ein `prev` auf `tick-dt`, das die Methode nicht bindet: Seine Zelle liegt nicht 
 ![[IFACE-03]]
 
 ![[NR-95]]
+
+![[NR-96]]
 
 ## Was das Modell noch nicht enthält
 

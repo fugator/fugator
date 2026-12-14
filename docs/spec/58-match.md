@@ -232,6 +232,16 @@ Ein Enum, das sich selbst enthält, ist schon ein Fehler ([[TYPE-11]]); fehlt se
 
 Der erste Zweig, dessen Muster zum Wert passt, gibt den Wert des `match` ([[MATCH-03]]); seine Namen haben dort die Werte, die das Muster aus dem Wert nimmt.
 
+Ein Name im Muster ist dort definiert, im Zweig; ein `prev` auf ihn liest, was er hatte, als der Zweig zuletzt lief ([[PREV-01]], [[PREV-02]]), auch wenn das `prev` selbst damals nicht gerechnet wurde:
+
+```fuga clean value=1,1,3
+(defenum Mag (Ja Int) (Nein))
+(let [c (+ (prev c 0) 1)]
+  (match (Ja c)
+    ((Ja n) (if (= n 2) (prev n 0) n))
+    (_ 0)))
+```
+
 ```python
 def matched(pattern, value):
     """The values a pattern binds, in the order of its names, if the value fits it; None if not."""
@@ -261,9 +271,11 @@ def eval_match(node, env, run):
     k, got = next((k, got) for k, got in fitting if got is not None)       # one fits: the checker saw to it (MATCH-06)
     pattern, expression = branches[k]
     inner = Env(dict(env.values), dict(env.places))
+    place = node.items[2 + k].path
     for name, w in zip(pattern_names(pattern), got):
         inner.values[name.text] = w
-        inner.places[name.text] = node.items[2 + k].path
+        inner.places[name.text] = place                  # a prev on the name reads its cell in this branch (PREV-02)
+        run.fresh[(place, name.text)] = w
     return evaluate(expression, inner, run)
 ```
 

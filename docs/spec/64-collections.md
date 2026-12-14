@@ -76,7 +76,7 @@ def written_as_type(node, scope, owner, facts):
         return node.items[0].text in TYPE_HEADS
     if not (is_name(node) and node.text[:1].isupper()):
         return False
-    b = resolve(node, scope, owner, False).binding
+    b = resolve(node, scope, owner).binding
     return b is None or node_at(facts, b.place).items[0].text == 'defrecord'
 
 

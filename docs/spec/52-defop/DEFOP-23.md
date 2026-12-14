@@ -26,4 +26,11 @@ Ein Keyword, das kein Parameter ist, ist `E-AUFRUF-01` ([[DEFOP-34]]):
 (wackeln 1.0 :zittern 0.5)
 ```
 
+Am benannten Parameter wird sein Typ erwartet wie an jedem anderen ([[TYPE-01]]):
+
+```fuga finding=E-TYP-09@2
+(defop wackeln [(x Float) :wobble (wobble Float)] -> Float (+ x wobble))
+(wackeln 1.0 :wobble true)
+```
+
 Dass Keyword und Name gleich sind, sagt [[TYPE-12]].
