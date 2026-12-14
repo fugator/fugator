@@ -28,7 +28,7 @@ Der Wert lässt sich festhalten wie jeder andere:
 
 ## Modell
 
-Die oberste Ebene läuft in jedem Tick. Ihr Bit hält fest, dass sie schon lief; jedes `(entered?)`, das ausgewertet wird, schreibt es. Ein `(entered?)` auf oberster Ebene wird, wenn überhaupt, schon im ersten Tick ausgewertet: Außerhalb jedes Zweigs rechnet alles in jedem Tick außer einem Startwert, und den rechnet ein Leser außerhalb jedes Zweigs nur im ersten Tick, weil die Zelle danach einen Wert hält ([[PREV-01]]). Im Körper eines `reset-when`, das sie leeren könnte, und im Körper eines `every-when` hält das Modell vorher an.
+Die oberste Ebene läuft in jedem Tick. Ihr Bit hält fest, dass sie schon lief; jedes `(entered?)`, das ausgewertet wird, schreibt es. Ein `(entered?)` auf oberster Ebene wird, wenn überhaupt, schon im ersten Tick ausgewertet: Außerhalb jedes Zweigs rechnet alles in jedem Tick außer einem Startwert und dem Körper eines `every-when`. Einen Startwert rechnet ein Leser außerhalb jedes Zweigs zum ersten Mal im ersten Tick ([[PREV-01]]), danach nur nach einem Reset ([[RESET-02]]), und der Körper eines `every-when` läuft dort zum ersten Mal im ersten Tick ([[EVERY-02]]). Ein Reset leert das Bit nie, denn der Ort der obersten Ebene liegt in keinem Körper ([[ENTER-07]]). Im Körper eines `every-when` liest `(entered?)` statt des Bits, was [[ENTER-08]] festhält.
 
 ```python
 def top_level_runs(run):
