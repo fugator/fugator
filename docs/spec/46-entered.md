@@ -19,7 +19,7 @@ needs:
 
 ## Was der Prüfer an `(entered?)` aufschreibt
 
-Der Prüfer schreibt jedes `(entered?)` auf; [[ENTER-08]], [[ENTER-09]] und Regeln späterer Kapitel lesen daraus. Mit Argumenten ist der Aufruf nicht bestimmt (Kasten `signatures`), auch in einem Zweig, der nie läuft.
+Der Prüfer schreibt jedes `(entered?)` auf; [[ENTER-09]] und Regeln späterer Kapitel lesen daraus. Mit Argumenten ist der Aufruf nicht bestimmt (Kasten `signatures`), auch in einem Zweig, der nie läuft.
 
 Bindet ein `let` oder ein Parameter den Namen `entered?` oder heißt ein `defop` so ([[DEFOP-08]]), ist sein Aufruf der Aufruf dieses Werts, wie am Kopf jedes Aufrufs ([[20-expressions]]); ist der Wert keine Funktion, ist das Programm nicht bestimmt (Kasten `signatures`). Ein solcher Aufruf ist kein `(entered?)`, und der Prüfer schreibt ihn nicht auf. Bindet ein `let` den Namen `entered?`, verdeckt die Bindung den eingebauten Wert im ganzen `let`, auch vor ihr ([[LET-08]]). Die Argumente liest der Prüfer in jedem Fall wie bei jedem Aufruf. Wo die Beispiele dazu einen Wert ergeben, rufen sie einen `fn` auf ([[50-fn]]).
 
@@ -96,7 +96,7 @@ Auch im Körper eines `reset-when` ist ein solcher Aufruf kein `(entered?)`:
 
 ## `reset-when` und langsamere Kontexte
 
-Ein `reset-when` und ein `every-when` sind keine Kontexte im Sinn von [[ENTER-02]]; den Körper eines `every-when` nennt kern 4.4 Nr. 3 aber einen langsameren Kontext. Ein Reset um einen Kontext lässt ihn neu eintreten, einer in ihm ändert nichts, und im langsameren Kontext gilt ein Eintritt "bis zur nächsten Aktivierung des Lesers" (kern 4.4 Nr. 3), nach E14 "bis zum nächsten Lauf". Ob beides für einen Startwert dasselbe heißt, fragt [[NR-20]].
+Ein `reset-when` und ein `every-when` sind keine Kontexte im Sinn von [[ENTER-02]]; den Körper eines `every-when` nennt kern 4.4 Nr. 3 aber einen langsameren Kontext. Ein Reset um einen Kontext lässt ihn neu eintreten, einer in ihm ändert nichts, und im langsameren Kontext gilt ein Eintritt "bis zur nächsten Aktivierung des Lesers" (kern 4.4 Nr. 3), nach E14 "bis zum nächsten Lauf". Für einen Startwert im Körper heißt beides dasselbe ([[ENTER-11]]).
 
 ![[ENTER-06]]
 
@@ -107,6 +107,8 @@ Ein `reset-when` und ein `every-when` sind keine Kontexte im Sinn von [[ENTER-02
 ![[ENTER-10]]
 
 ![[NR-20]]
+
+![[ENTER-11]]
 
 ## Wozu
 
