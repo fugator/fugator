@@ -796,3 +796,33 @@ Jeder Satz wird eine Regel und sagt nur, was die Empfehlung sagt; so zitiert ihn
 | N21 | P4 | Ist das erste Argument von `with` kein Record, ist es `E-TYP-09`. | | `(with 1 :x 2.0)` ist `E-TYP-09` |
 | N22 | P8 | Ein `defop` und eine Methode desselben Namens sind `E-NAME-02`. | | `(defop mischen [(x Float)] -> Float x)` neben `Mischen` ist `E-NAME-02` |
 | N23 | P15 | Ein Element, wo eine Sammlung erwartet wird, ist `E-TYP-07`. | | `(for-each [x 5] x)` und `(sum 5)` sind `E-TYP-07` |
+
+## Nachtrag vom 14.12.2026, 17:35 UTC
+
+**Neuer Punkt F5 mit Karte: drei Gesetze und ein `p`, das eine Funktion liefert.** Beim Bau fand der Treiber der kleinen Programme Programme, an denen drei Gesetze von ADR-0049 scheitern: ZS-20 (`every-when true`), ZS-21 (`reset-when false`) und ZS-23 (`if true p p`). Bei allen, die ich mir angesehen habe, liefert `p` eine Funktion. Z1.11 („Eine Form liefert nie eine Funktion, außer `let` und `fn`.“, kern 3 Nr. 4, Regel FN-29) macht dann `(every-when true p)`, `(reset-when false p)` und `(if true p p)` zu einem Fehler, `E-FUNKTION-01`, den `p` allein nicht hat. ADR-0049 sagt in Satz 2, 3 und 5, dass diese Programme dieselben Werte und Fehler geben wie `p`. Beides ist entschieden, und kein Text sagt, was gilt; ADR-0049 sagt selbst: „scheitert einer an einem Programm, stimmen zwei Regeln oder Kapitel nicht zusammen, oder der Satz ist falsch.“ Das ist ein Konflikt nach ADR-0047 Satz 1, und er bekommt eine Karte. Bis zu diesem Bau hielt das Modell an jeder Funktion als Wert am Kasten `function-values` an; darum fiel er nicht auf. Satz 4 (`(let [w p] w)`) trifft er nicht, weil `let` eine Funktion liefern darf, und Satz 6 nicht, weil er nur über `Int`, `Float` und `Bool` spricht.
+
+Was das Modell nach dem Bau sagt (`spec.py run`):
+
+| Programm | Ergebnis |
+| --- | --- |
+| `(fn [x] (+ x true))` | `E-TYP-09` in Zeile 1 |
+| `(every-when true (fn [x] (+ x true)))` | `E-FUNKTION-01` und `E-TYP-09` in Zeile 1 |
+| `(reset-when false (fn [x] (+ x true)))` | `E-FUNKTION-01` und `E-TYP-09` in Zeile 1 |
+| `(if true (fn [x] (+ x true)) (fn [x] (+ x true)))` | `E-FUNKTION-01` und `E-TYP-09` in Zeile 1 |
+| `(let [w (fn [x] (+ x true))] w)` | `E-TYP-09` in Zeile 1 |
+| `(fn [x] (* x 2.0))` | nicht bestimmt, NR-93 (eine Funktion als Wert von `main`) |
+| `(every-when true (fn [x] (* x 2.0)))` | `E-FUNKTION-01` in Zeile 1 |
+
+Das erste Programm hat einen Fehler, jede der drei Hüllen einen zweiten; daran scheitern Satz 2, 3 und 5 heute. Das sechste wird heute nicht verglichen, aber keine Antwort auf NR-93 hilft ihm: Darf `main` eine Funktion als Wert haben, hat `p` einen Wert und die Hülle einen Fehler; ist es ein Fehler, hat die Hülle `E-FUNKTION-01` dazu.
+
+**F5 Gelten die Gesetze für `every-when`, `reset-when` und `if` auch, wo `p` eine Funktion liefert?**
+
+- **A (empfohlen): Nein, ein solches `p` ist ausgenommen**, wie eine Definition. Satz 2, 3 und 5 von ADR-0049 bekommen den Zusatz „keine Funktion liefert“; ADR-0063 schränkt sie damit ein, ADR-0049 bleibt versiegelt, und seine anderen Sätze gelten unverändert. Die drei Sätze lauten dann:
+  - „Für jeden Ausdruck `p`, der weder Definition noch Deklaration ist, keine Funktion liefert und weder selbst noch über etwas, das er aufruft, Events liest oder `random` oder `new-id` aufruft, gibt `(every-when true p)` dieselben Werte und Fehler wie `p`.“
+  - „Für jeden Ausdruck `p`, der weder Definition noch Deklaration ist, keine Funktion liefert und weder selbst noch über etwas, das er aufruft, `random` oder `new-id` aufruft, gibt `(reset-when false p)` dieselben Werte und Fehler wie `p`.“
+  - „Für jeden Ausdruck `p`, der weder Definition noch Deklaration ist, keine Funktion liefert und weder selbst noch über etwas, das er aufruft, `random` oder `new-id` aufruft, gibt `(if true p p)` dieselben Werte und Fehler wie `p`.“
+
+  ZS-20, ZS-21 und ZS-23 nennen dann ADR-0063 unter `decisions`, und ihre Funktion vergleicht nicht, wo der Prüfer der Typen an `p` eine Funktion findet. Beispiele: `(fn [x] (+ x true))` und `(fn [x] (* x 2.0))` werden für die drei Gesetze nicht verglichen. `(let [f (fn [x] (* x 2.0))] (f 1.0))` liefert keine Funktion, sondern 2.0, und `(every-when true (let [f (fn [x] (* x 2.0))] (f 1.0)))` ergibt ebenso 2.0: Das Gesetz vergleicht und hält. FN-29 und der Fehlerfall F22 bleiben, wie sie sind. Grund: kern 3 Nr. 4 ist ein Satz der Sprache, die Gesetze sind Zusagen, die aus den Regeln folgen sollen, und ADR-0049 entstand, als das Modell an jeder Funktion als Wert anhielt.
+- **B: Offen lassen.** Die Sätze von ADR-0049 bleiben, wie sie sind; eine neue Frage hält fest, dass Satz 2, 3 und 5 und kern 3 Nr. 4 bei einem `p`, das eine Funktion liefert, nicht zusammenpassen. Bis sie beantwortet ist, vergleichen die drei Gesetze dort nicht. Im Modell ergibt das dieselben Urteile wie A, nur ist nichts entschieden, und die Frage wartet in der Queue.
+
+Eine dritte Antwort, kern 3 Nr. 4 für `every-when`, `reset-when` und `if` zu öffnen, biete ich nicht an: Für `if` widerspräche sie dem Fehlerfall F22, `(let [f (if true (fn [x] x) (fn [x] x))] (f 1))` mit `E-FUNKTION-01`, und ein `every-when` hält seinen Wert zwischen zwei Läufen wie eine Zelle, in der keine Funktion stehen darf (`E-FUNKTION-02`).
