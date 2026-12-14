@@ -784,8 +784,7 @@ class Spec:
                 where = ' '.join(' '.join(' '.join(d.lines).split()) for d in decisions)
             else:
                 where = flat
-            sentences = re.split(r'(?<=[.;])\s+(?=[A-ZÄÖÜ`(])', e.wording)
-            own = [s for s in sentences if ' '.join(s.split()).rstrip('.;') not in where]
+            own = unquoted(e.wording, where)
             if own:
                 rows.append((e, own))
         return rows, checked
@@ -917,6 +916,40 @@ def kern_items(path):
         if n and section:
             items[(section, int(n.group(1)))] = ' '.join(line.split())
     return items
+
+
+def unquoted(wording, where):
+    """The sentences of a wording that do not stand word for word in a text, up to white space and the point at their end."""
+    return [s for s in re.split(r'(?<=[.;])\s+(?=[A-ZÄÖÜ`(])', wording) if ' '.join(s.split()).rstrip('.;') not in where]
+
+
+def numbered_sources(text):
+    """The numbered rules of decided texts that a text names, as in E9 Regel 11, E9 Regeln 7 bis 9 und 13 or
+    ne-abschluss.md 5.2b Regel 4: {('E9', 11), ('ne-abschluss.md 5.2b', 4), ...}."""
+    found = set()
+    for source, numbers in re.findall(r'((?:[\w.\-]+ )?\d[\w.]*|\b[A-Z]+\d+) Regeln? (\d+(?:(?:, | und | bis )\d+)*)', text.replace('`', '')):
+        for part in re.split(r', | und ', numbers):
+            first, _, last = part.partition(' bis ')
+            found |= {(source, n) for n in range(int(first), int(last or first) + 1)}
+    return found
+
+
+def kern_rules(spec, items):
+    """Which rules each numbered sentence of kern.md has (ADR-0072): by name, where a source reads kern X Nr. N; through its
+    sources, where a rule names as its source a numbered rule of a decided text that the sentence names in its parentheses,
+    or where every sentence of a rule's wording stands in it word for word. Through its sources count only the notes whose
+    wording check reads: those with the status decided or proposed."""
+    named, through = {}, {}
+    for e in spec.entries():
+        for sec, nr in re.findall(r'kern (\d+(?:\.\d+)?) Nr\. (\d+)', e.get('source') or ''):
+            named.setdefault((sec, int(nr)), []).append(e.ident)
+    rules = [e for e in spec.entries() if e.kind not in ('open', 'missing') and e.note.status in ('decided', 'proposed')]
+    for key, text in items.items():
+        cited = numbered_sources(' '.join(re.findall(r'\(([^()]*)\)', text)))
+        for e in rules:
+            if cited & numbered_sources(e.get('source') or '') or e.wording and not unquoted(e.wording, text):
+                through.setdefault(key, []).append(e.ident)
+    return named, through
 
 
 def code_lines(code):
@@ -1221,25 +1254,26 @@ def cmd_register(args):
 
 
 def cmd_sources(args):
-    """Which numbered sentences of kern.md are cited by a rule."""
+    """Which numbered sentences of kern.md have a rule, by name or through the sources they name (ADR-0072)."""
     spec = Spec(args['vault'])
     items = kern_items(Path(args['sources']) / 'kern.md')
-    cited = {}
-    for e in spec.entries():
-        for sec, nr in re.findall(r'kern (\d+(?:\.\d+)?) Nr\. (\d+)', e.get('source') or ''):
-            cited.setdefault((sec, int(nr)), []).append(e.ident)
-    for key in sorted(cited):
+    named, through = kern_rules(spec, items)
+    for key in sorted(named):
         if key not in items:
-            print(f'  ERROR there is no source kern {key[0]} Nr. {key[1]} ({cited[key]})')
+            print(f'  ERROR there is no source kern {key[0]} Nr. {key[1]} ({named[key]})')
     sections = sorted({s for s, _ in items}, key=lambda s: [int(p) for p in s.split('.')])
-    print('| section | sentences | with a rule | without a rule |')
-    print('| --- | --- | --- | --- |')
+    print('| section | sentences | with a rule | through its sources | without a rule |')
+    print('| --- | --- | --- | --- | --- |')
     for s in sections:
         nrs = sorted(n for sec, n in items if sec == s)
-        have = [n for n in nrs if (s, n) in cited]
-        rest = [n for n in nrs if (s, n) not in cited]
-        print(f"| {s} | {len(nrs)} | {len(have)} | {', '.join(map(str, rest)) if have else 'all'} |")
-    print(f'{len([k for k in items if k in cited])} of {len(items)} numbered sentences have a rule.')
+        have = [n for n in nrs if (s, n) in named]
+        via = [n for n in nrs if (s, n) in through and (s, n) not in named]
+        rest = [n for n in nrs if (s, n) not in named and (s, n) not in through]
+        print(f"| {s} | {len(nrs)} | {len(have)} | {len(via)} | {', '.join(map(str, rest)) if have or via else 'all'} |")
+    have = [k for k in items if k in named]
+    via = [k for k in items if k in through and k not in named]
+    print(f'{len(have)} of {len(items)} numbered sentences have a rule, {len(via)} more through the sources they name; '
+          f'{len(items) - len(have) - len(via)} have none.')
     return 0
 
 
@@ -1323,7 +1357,7 @@ def cmd_gaps(args):
     """What the specification still lacks; the list work for agents is cut from."""
     spec = Spec(args['vault'])
     items = kern_items(Path(args['sources']) / 'kern.md')
-    cited = {(sec, int(nr)) for e in spec.entries() for sec, nr in re.findall(r'kern (\d+(?:\.\d+)?) Nr\. (\d+)', e.get('source') or '')}
+    cited = set().union(*kern_rules(spec, items))
     rules = [e for e in spec.entries() if e.kind == 'rule' and e.note.status != 'dropped']
     old = [e.ident for e in rules if not e.get('decisions')]
     boxes = [f'{b.ident} ({n.name})' for n in spec.notes.values() for b in n.boxes]
