@@ -57,7 +57,7 @@ def stateful_call_in_start(facts):
     for call, cell, read, element in derived(facts):
         starts = [p for p in prevs if in_start_of(call.path, p)]
         if cell is not None:
-            yield from once(facts, starts, call.line, 'E-REIN-05', f'der Startwert ruft einen Operator mit Zustand auf: {cell}')
+            yield from per_place(facts, starts, call.line, 'E-REIN-05', f'der Startwert ruft einen Operator mit Zustand auf: {cell}')
         elif element is not None and starts:
             leave_open(facts, 'NR-57', f'ob der Operator, den der Startwert in Zeile {call.line} aufruft, Zustand hat: {element}')
 ```
