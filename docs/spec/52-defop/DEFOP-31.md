@@ -56,6 +56,19 @@ Ein Glied ist ein Aufruf; ein bloßer Name oder ein Wert ist keiner, und eine Ke
 (|> 1)
 ```
 
+Ein Aufruf eines Namens, den das Modell nicht kennt, ist ein Glied wie jeder andere: Die Kette schreibt `(glatt 1 2)` aus, und dort hält das Modell an (Kasten `library` in [[20-expressions]]):
+
+```fuga clean open=library
+(|> 1 (glatt 2))
+```
+
+Fehlt dem `for-each` der Körper, schreibt die Kette `(for-each [x [1]])` aus; falsch geschrieben ist dieser `for-each`, und der Fehler steht in seiner Zeile 2:
+
+```fuga finding=E-FORM-03@2
+(|> [1]
+  (for-each [x]))
+```
+
 Die Kette rechnet, was sie ausschreibt, auch den Zustand: Hier zählt `prev` in jedem Tick um eins weiter, und die Werte sind 1, 2, 3:
 
 ```fuga clean value=1,2,3 ticks=3

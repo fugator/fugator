@@ -57,5 +57,5 @@ Was unter einer solchen Definition steht, liest der Prüfer nicht. Auf oberster 
 def type_definition_elsewhere(facts):
     """A definition of a type stands on the top level only (N15)."""
     for node in facts.notes.get('nested-definitions', []):
-        yield Finding('E-FORM-04', node.line, f'{node.items[0].text} steht nur auf oberster Ebene')
+        yield Finding('E-FORM-04', node.line, 'diese Definition steht nur auf oberster Ebene')
 ```

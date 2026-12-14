@@ -21,6 +21,21 @@ Z1.3 ([[ADR-0063]]). Jeder Fall steht in Klammern, mit seinem Payload oder ohne 
   ((Wild) 1))
 ```
 
+Ein Teil des Payloads, dessen erstes Wort klein beginnt, nennt sein Feld, wie `(id StrokeId)` im Satz; was nach dem ersten Buchstaben kommt, zählt nicht. Der Wert ist 2.5:
+
+```fuga clean value=2.5
+(defenum Form (Punkt (xAchse Float)) (Leer))
+(match (Punkt 2.5)
+  ((Punkt x) x)
+  ((Leer) 0.0))
+```
+
+Ein Fall ohne Klammern ist nicht so geschrieben, wie der Satz ihn zeigt, `E-FORM-03` ([[FORM-01]]), auch als erster:
+
+```fuga finding=E-FORM-03@1
+(defenum Modus Ruhe (Wild))
+```
+
 Ein Fall, der klein heißt, ist `E-NAME-04` ([[REC-13]]):
 
 ```fuga finding=E-NAME-04@1

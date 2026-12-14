@@ -86,7 +86,6 @@ def scan_instance(node, scope, owner, facts):
     for m, params, body in parts[2]:
         frame = Frame([Binding(p.text, p.line, m.path, i) for i, p in enumerate(params) if is_name(p)], len(params))
         facts.bindings.extend(frame.bindings)
-        facts.note('bodies', list(body))
         for e in body:
             scan(e, scope + (frame,), None, facts)
 
@@ -303,22 +302,21 @@ def where_holds(interface, typ, node, t):
     """What :where asks at a use (IFACE-03, N14): a type of its own needs an instance of the interface, else E-TYP-12;
     a type variable of the defop the use stands in needs that interface in its :where, else E-TYP-13 at the defop; a
     :where not written so has its finding already (IFACE-06)."""
+    def ready():
+        whole = seen(typ, t)                              # (List ?) waits: which instance, once the literal is a type (NUM-08)
+        return not isinstance(whole, Var) and (is_variable(whole) or not open_vars(whole))
+
     def check():
         whole = seen(typ, t)
-        if isinstance(whole, Var):
-            return False
         if is_variable(whole):
             for d, b in t.facts.notes.get('defops', []):
                 written = option_value(d, ':where')
                 if (lies_in(node.path, d.path) and (interface, whole.name) not in t.signatures[b].where
                         and (written is None or where_parts(written) is not None)):
                     t.report('E-TYP-13', d.line, f'{b.name} braucht ({interface} {whole.name}); schreibe :where [({interface} {whole.name})]')
-        elif open_vars(whole):
-            return False                                  # such as (List ?): which instance, once the literal is a type (NUM-08)
         elif whole != ANY and (interface, show_type(whole)) not in t.facts.notes['instance-of']:
             t.report('E-TYP-12', node.line, f'es gibt keine Instanz ({interface} {show_type(whole)})')
-        return True
-    t.soon(check)
+    t.soon(check, ready)
 
 
 def define_instances(t):

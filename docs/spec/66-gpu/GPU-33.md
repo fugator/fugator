@@ -80,7 +80,7 @@ def id_on_the_gpu(facts):
     for node in facts.notes.get('operations', []):
         if node.items[0].text == 'pool' and kinds_of(node, facts) == {'gpu-pool'}:
             whole = resolved(t.types[node.path])
-            element = resolved(whole.args[0]) if isinstance(whole, Con) and whole.name == 'Pool' else None
+            element = resolved(whole.args[0]) if whole.name == 'Pool' else None     # type_pool gives a Pool or ANY
             if element in (ID, UNIT_TYPE) or field_typed(element, UNIT_TYPE, t, ()):
                 leave_open(facts, 'texel-types', f'ein Pool aus {show_type(element)} auf der GPU in Zeile {node.line}')
             if field_typed(element, ID, t, ()):

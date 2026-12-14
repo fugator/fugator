@@ -38,4 +38,42 @@ Die Vorgabe heißt `:default`; eine andere Angabe am Parameter ist eine falsche 
 (f 1.0)
 ```
 
+Mehrere benannte Parameter stehen hintereinander, mit Vorgabe und ohne; der Wert ist 3.0:
+
+```fuga clean value=3.0
+(defop f [(x Float) :k (k Float) :m (m Float :default 1.0)] -> Float (+ x (+ k m)))
+(f 1.0 :k 1.0)
+```
+
+Ein Schlüsselwort ohne Klammer dahinter und ein Parameter mit drei Teilen ohne Schlüsselwort davor sind keine der beiden Schreibweisen, `E-FORM-03`:
+
+```fuga finding=E-FORM-03@1
+(defop f [(x Float) :k] -> Float x)
+(f 1.0)
+```
+
+```fuga finding=E-FORM-03@1
+(defop f [(x Float 1.0) (y Float)] -> Float y)
+(f 1.0 2.0)
+```
+
+Im Körper hat ein benannter Parameter seinen Typ, und die Vorgabe muss zu ihm passen ([[TYPE-04]]); beides ist hier nicht so, `E-TYP-09`:
+
+```fuga finding=E-TYP-09@1
+(defop f [(x Float) :k (k Int :default 1)] -> Float (+ x k))
+(f 1.0)
+```
+
+```fuga finding=E-TYP-09@1
+(defop f [(x Float) :k (k Float :default true)] -> Float (+ x k))
+(f 1.0)
+```
+
+Eine Vorgabe darf ein Funktionswert sein; der Wert ist 3.0:
+
+```fuga clean value=3.0
+(defop f [(x Float) :g (g (Fn [Float] Float) :default (fn [y] (* y 2.0)))] -> Float (g x))
+(f 1.5)
+```
+
 Was ohne Argument gilt, sagt [[DEFOP-33]].

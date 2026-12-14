@@ -50,7 +50,7 @@ def field_parts(node):
 
 
 def enum_parts(node):
-    """(name, cases) of a defenum, each case (name, payload), each part of a payload (field name or None, type);
+    """(name, cases) of a defenum, each case (name, payload), each part of a payload its type;
     None if it is not written as (defenum Name (Fall) (Fall (feld Typ)) (Fall Typ) …) (Z1.3, ENUM-01, TYPE-10)."""
     items = node.items[1:]
     if not items or not is_name(items[0]) or not all(is_call(c) for c in items[1:]):
@@ -59,10 +59,11 @@ def enum_parts(node):
 
 
 def payload_part(node):
-    """(id StrokeId) names its field; a type alone, such as PenEvent or (List Int), does not (ENUM-01)."""
+    """The type of a part: (id StrokeId) names its field, which only the text reads; a type alone, such as PenEvent or
+    (List Int), does not (ENUM-01)."""
     if is_call(node) and len(node.items) == 2 and node.items[0].text[:1].islower():
-        return node.items[0], node.items[1]
-    return None, node
+        return node.items[1]
+    return node
 
 
 @dataclass
@@ -122,10 +123,11 @@ def type_names(trees):
     for tree in trees:
         head = tree.items[0].text if is_call(tree) else None
         if head == 'defrecord' and record_parts(tree) is not None:
-            found.append(Binding(tree.items[1].text, tree.items[1].line, tree.path, None))
+            name = record_parts(tree)[0]
+            found.append(Binding(name.text, name.line, tree.path, None))
         if head == 'defenum' and enum_parts(tree) is not None:
             found += [Binding(c.text, c.line, tree.path, k) for k, (c, payload) in enumerate(enum_parts(tree)[1])]
-    return (TypeNames([], 0, found),) if found else ()
+    return (TypeNames([], defined=found),) if found else ()
 
 
 def lookup_type_name(name, scope, in_prev):
@@ -195,10 +197,10 @@ def declare_types(t):
     found = defined_in(t.facts)
     t.facts.notes['fields'] = {name: {f.text: type_from(typ, t) for f, typ, options in fields}
                                for name, (node, fields) in found.records.items()}
-    t.facts.notes['payloads'] = {case: [type_from(typ, t) for f, typ in found.enums[enum][1][case]]
+    t.facts.notes['payloads'] = {case: [type_from(typ, t) for typ in found.enums[enum][1][case]]
                                  for case, enum in found.cases.items()}
     for case, enum in found.cases.items():                # a payload is no field (ENUM-01): E-FUNKTION-02 (FN-27)
-        for (f, node), typ in zip(found.enums[enum][1][case], t.facts.notes['payloads'][case]):
+        for node, typ in zip(found.enums[enum][1][case], t.facts.notes['payloads'][case]):
             if has_function(typ):
                 t.report('E-FUNKTION-02', node.line, f'der Payload von {case} hat einen Funktionstyp')
     for b in t.facts.bindings:
@@ -222,7 +224,7 @@ def contains_itself(t):
     """A type holds itself only in a list (TYPE-11): otherwise E-TYP-15 at its definition."""
     found = defined_in(t.facts)
     holds = {name: {c for f, typ, options in fields for c in contained(typ, found)} for name, (node, fields) in found.records.items()}
-    holds.update({name: {c for payload in cases.values() for f, typ in payload for c in contained(typ, found)}
+    holds.update({name: {c for payload in cases.values() for typ in payload for c in contained(typ, found)}
                   for name, (node, cases) in found.enums.items()})
     for name, (node, parts) in list(found.records.items()) + list(found.enums.items()):
         seen_, todo = set(), list(holds[name])
@@ -266,7 +268,8 @@ def build_record(name, call, t):
         if not is_keyword(a):
             got = type_of(a, t)
             if given is not None:
-                t.expect(fields[args[k - 1].text[1:]], got, a.line, f'das Feld {args[k - 1].text[1:]} von {name}')
+                word = args[k - 1].text[1:]
+                t.expect(fields[word], got, a.line, f'das Feld {word} von {name}')
             else:
                 t.give_up(got)
     if given is None or len(given) != len(fields):
@@ -278,12 +281,13 @@ def build_record(name, call, t):
 
 def build_case(case, call, t):
     """The payload of a case is positional (Z1.24), each part with its type (TYPE-05); otherwise E-AUFRUF-02."""
-    payload, args = t.facts.notes['payloads'][case], [type_of(a, t) for a in call.items[1:]]
-    if len(args) != len(payload) or any(is_keyword(a) for a in call.items[1:]):
+    payload, parts = t.facts.notes['payloads'][case], call.items[1:]
+    args = [type_of(a, t) for a in parts]
+    if len(args) != len(payload) or any(is_keyword(a) for a in parts):
         t.report('E-AUFRUF-02', call.line, f'{case} hat {len(payload)} Teile im Payload, nach Position')
         t.give_up(*args)
     else:
-        for want, got, a in zip(payload, args, call.items[1:]):
+        for want, got, a in zip(payload, args, parts):
             t.expect(want, got, a.line, f'der Payload von {case}')
     return Con(defined_in(t.facts).cases[case])
 
@@ -427,22 +431,20 @@ def type_with(node, t):
 
     def check():
         whole = seen(got, t)
-        if isinstance(whole, Var):
-            return False
         if whole == ANY:
-            return True
+            return
         if not is_record(whole, t):
             t.report('E-TYP-09', node.line, f'with braucht einen Record, nicht {show_type(whole)}')
-            return True
+            return
         fields = t.facts.notes['fields'][whole.name]
         if pairs_of(args[1:], [':' + f for f in fields]) is None:
             t.report('E-TYP-04', node.line, f'with nennt jedes Feld von {whole.name} höchstens einmal, und nur seine Felder')
             t.give_up(*[typ for a, word, typ in values])
-            return True
+            return
         for a, word, typ in values:
-            t.expect(fields[word.text[1:]], typ, a.line, f'das Feld {word.text[1:]} von {whole.name}')
-        return True
-    t.soon(check)
+            name = word.text[1:]
+            t.expect(fields[name], typ, a.line, f'das Feld {name} von {whole.name}')
+    t.known(got, check)
     return got
 ```
 

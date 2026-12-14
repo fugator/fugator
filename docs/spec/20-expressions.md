@@ -178,13 +178,16 @@ def exact(text):
     return digits(whole_part + fraction), 10 ** len(fraction), text.startswith('-')
 
 
-def number_of(atom, floating=False):
-    """Without a point an Int, or a Float where one is expected (NUM-08); with a point a Float (NUM-09); a Float of the nearest value (NUM-10)."""
-    if '.' not in atom.text and not floating:
-        return integer(atom.text)
+def number_of(atom):
+    """Without a point an Int (NUM-08), with a point a Float (NUM-09) of the nearest value (NUM-10)."""
     if '.' not in atom.text:
-        return rounded(abs(integer(atom.text)), 1, atom.text.startswith('-'), f'Literal {atom.text}')
+        return integer(atom.text)
     return rounded(*exact(atom.text), f'Literal {atom.text}')
+
+
+def as_float(atom):
+    """A literal without a point where a Float is expected: a Float (NUM-08) of the nearest value (NUM-10)."""
+    return rounded(abs(integer(atom.text)), 1, atom.text.startswith('-'), f'Literal {atom.text}')
 
 
 def is_int(value):
@@ -647,7 +650,7 @@ def written(path):
 def evaluate(node, env, run):
     """The value of one expression in one tick."""
     if is_number(node):
-        return number_of(node, run.types.get(written(node.path)) == 'Float')
+        return as_float(node) if '.' not in node.text and run.types.get(written(node.path)) == 'Float' else number_of(node)
     if is_bool(node):
         return node.text == 'true'
     if is_string(node):
@@ -667,7 +670,6 @@ def evaluate(node, env, run):
             return value([evaluate(a, env, run) for a in node.items[1:]], run, node)
         if head in OPERATORS:
             return apply_operator(head, [evaluate(a, env, run) for a in node.items[1:]])
-    assert isinstance(node, Seq) and node.open in BRACKETS, f'{text_of(node)} has no value here; the checker must reject this or stop'
     return BRACKETS[node.open][1](node, env, run)
 
 

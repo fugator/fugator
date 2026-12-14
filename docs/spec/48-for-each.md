@@ -119,7 +119,6 @@ def scan_for_each(node, scope, owner, facts):
     frame = Frame([Binding(n.text, n.line, node.path, i) for i, n in enumerate(names) if not is_blank(n)], len(names))
     facts.bindings.extend(frame.bindings)
     facts.note('for-eachs', node)
-    facts.note('bodies', list(body))
     for e in ([options[':key']] if ':key' in options else []) + list(body):
         scan(e, scope + (frame,), owner, facts)
     if ':wrap' in options and text_of(options[':wrap']) != 'true':

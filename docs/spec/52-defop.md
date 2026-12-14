@@ -184,7 +184,6 @@ def scan_defop(node, scope, owner, facts):
         return
     frame = Frame([Binding(p.items[0].text, p.line, node.path, i) for i, p in enumerate(params) if not is_keyword(p)], len(params))
     facts.bindings.extend(frame.bindings)
-    facts.note('bodies', list(split_options(body)[1]))
     facts.note('defop-bodies', node)
     for word, p in param_parts(params)[1]:
         for default in p.items[3:]:
@@ -449,13 +448,11 @@ def stateful_name_as_value(facts):
 
 @rule('FN-16')
 def hint_at_bound_name(facts):
-    """W-HINWEIS-03 where the name a let binds to the bare name of a defop that reads at its call is called in another
-    context than the bare name stands (FN-16, FN-17)."""
+    """W-HINWEIS-03 where a name, whose expression in a let holds the bare name of a defop that reads at its call, is called
+    in another context than the bare name stands (FN-16, FN-17), as for a fn (hint_elsewhere)."""
     for use, defop in bare_operator_names(facts):
         what, owner = reads_at_call(defop, facts), use.owner
-        if what is None or owner is None or not is_call(node_at(facts, owner.place)) or node_at(facts, owner.place).items[0].text != 'let':
-            continue
-        if let_parts(node_at(facts, owner.place))[1][owner.index].path != use.path:
+        if what is None or owner is None:                # owner: the name of a let whose expression holds the bare name
             continue
         for call, head in facts.notes.get('calls', []):
             if head.binding is owner and any(not lies_in(use.path, k.path) for k in contexts_between(facts.top[call.path[0]], call, facts)):

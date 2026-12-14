@@ -28,6 +28,15 @@ Ein Feld, das `with` nicht nennt, behält seinen Wert; der Wert ist 1:
   e.id)
 ```
 
+Nennt `with` mehrere Felder, bekommt jedes seinen Wert, wie im Satz `(with p :pos … :age …)`; der Wert ist 2:
+
+```fuga clean value=2
+(defrecord Dot (id Int) (x Float))
+(let [d (Dot :id 1 :x 0.5)
+      e (with d :x 1.5 :id 2)]
+  e.id)
+```
+
 Der neue Wert hat den Typ des Felds ([[TYPE-05]]):
 
 ```fuga finding=E-TYP-09@3

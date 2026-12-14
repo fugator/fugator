@@ -400,13 +400,23 @@ def type_readback(node, t):
     if not any(n.path == node.path for n in t.facts.notes.get('readbacks', [])):
         return ANY
     start = readback_parts(node)[1]
-    t.give_up(*[type_of(a, t) for a in node.items[1:] if not is_keyword(a) and a is not start])
+    t.give_up(*[type_of(a, t) for a in node.items[1:] if a is not start])     # a keyword has the type Keyword (TYPE-19)
     if start is None:
         return ANY
     cell = type_of(start, t)
     for v in open_vars(cell):
         unify(v, INT if v.number else ANY, t.trail)
     return cell
+```
+
+Was `readback` liest, prüft der Prüfer wie jeden Ausdruck. Was im Typ des Startwerts offen bleibt, legt er nicht fest, denn der Wert der GPU könnte es tun, und den kennt er nicht; beim Rechnen hält das Modell an, weil der Wert eine andere Art hat als der Startwert ([[GPU-53]]):
+
+```fuga finding=E-TYP-09@1
+(readback (+ 1 true) 0.0)
+```
+
+```fuga clean open=raster-signatures size=2x1 ticks=2
+(readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) [] :latest)
 ```
 
 ![[GPU-49]]

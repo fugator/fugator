@@ -27,6 +27,14 @@ Eine Methode, die groß heißt, und eine, die mit `def` beginnt:
 (definterface Mischen [t] (defmisch [(a t) (b t)] -> t))
 ```
 
+Wie bei einem `defop` ([[DEFOP-12]]) zählt nur der erste Buchstabe; ein großer danach ist erlaubt, und der Wert ist 2.5:
+
+```fuga clean value=2.5
+(definterface Achse [t] (xWert [(a t)] -> t))
+(instance Achse Float (xWert [a] a))
+(xWert 2.5)
+```
+
 Der Name gilt vor seiner Definition; der Wert ist 1.5:
 
 ```fuga clean value=1.5

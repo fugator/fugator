@@ -28,6 +28,14 @@ Ebenso ein Konstruktor nach Position: Ein Record des Programms wird nach Feldnam
   d.x)
 ```
 
+Steht ein Wert vor dem ersten Feldnamen, gehört er zu keinem Feld; was in ihm offen ist, fragt der Prüfer dann nicht weiter, und `[]`, dessen Element nichts festlegt, bekommt keinen zweiten Befund:
+
+```fuga finding=E-TYP-04@2
+(defrecord Dot (id Int) (x Float))
+(let [d (Dot [] :id 1 :x 0.5)]
+  d.x)
+```
+
 Vollständig, in beliebiger Reihenfolge, ist der Wert 0.5:
 
 ```fuga clean value=0.5

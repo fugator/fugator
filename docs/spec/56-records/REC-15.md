@@ -39,8 +39,9 @@ def declared(facts):
     """At a declaration whose head is a record or a case of the program, the model stops (NK)."""
     found = defined_in(facts)
     for tree in facts.top:
-        if is_declaration(tree) and (tree.items[0].text in found.records or tree.items[0].text in found.cases):
-            leave_open(facts, 'library', f'die Deklaration {tree.items[0].text} in Zeile {tree.line}')
+        head = tree.items[0].text if is_declaration(tree) else None
+        if head in found.records or head in found.cases:
+            leave_open(facts, 'library', f'die Deklaration {head} in Zeile {tree.line}')
 
 
 AFTER.append(declared)

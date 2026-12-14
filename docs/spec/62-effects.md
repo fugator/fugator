@@ -211,6 +211,20 @@ def type_when_effect(node, t):
   (when true (nothing)))
 ```
 
+Die Bedingung eines `when` ist ein `Bool` wie die eines `if`; der Fehler steht in ihrer Zeile. Was `send` sendet und was `output` zeigt, prüft der Prüfer wie jeden anderen Ausdruck. Neben dem Fehler hält das Modell an den Zielen an:
+
+```pycon
+>>> facts = gather(read('(let [a 2]\n  (when\n    1\n    (send a -> p))\n  a)'))
+>>> list(typing(facts).found), facts.undetermined
+([('E-TYP-09', 3)], ['main-ports: p in Zeile 4'])
+>>> facts = gather(read('(let [a 2]\n  (send (+ a true) -> p)\n  a)'))
+>>> list(typing(facts).found), facts.undetermined
+([('E-TYP-09', 2)], ['main-ports: p in Zeile 2'])
+>>> facts = gather(read('(let [a 2]\n  (output main (+ a true))\n  a)'))
+>>> list(typing(facts).found), facts.undetermined
+([('E-TYP-09', 2)], ['outputs: output in Zeile 2'])
+```
+
 Ein `do` hat den Typ seines letzten Ausdrucks, hier `Int` in Zeile 2 und `Unit` in Zeile 3:
 
 ```fuga finding=E-TYP-08@2

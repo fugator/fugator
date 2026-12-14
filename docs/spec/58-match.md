@@ -86,7 +86,7 @@ def type_match(node, t):
         pattern_type(pattern, got, place, names, t)
         t.expect(result, type_of(expression, t), expression.line, 'die Zweige des match')
     t.unknown_beside([e for _, e in branches], node.line, 'die Zweige des match')
-    t.soon(lambda: covered(node, got, t))
+    t.known(got, lambda: covered(node, got, t))
     return no_function(result, node, t)
 
 
@@ -99,12 +99,9 @@ def pattern_type(pattern, got, place, names, t):
 
         def check():
             whole = seen(got, t)
-            if isinstance(whole, Var):
-                return False
             if is_enum(whole, t) and pattern.text in defined_in(t.facts).enums[whole.name][1]:
                 t.report('E-MUSTER-03', pattern.line, f'{pattern.text} ist ein Fall von {whole.name}: ({pattern.text})')
-            return True
-        t.soon(check)
+        t.known(got, check)
     elif is_call(pattern):
         case = pattern.items[0].text
         enum = defined_in(t.facts).cases.get(case)
@@ -127,14 +124,9 @@ def pattern_type(pattern, got, place, names, t):
 def covered(node, got, t):
     """Does a branch fit every value of the type? Where one is missing, the match has a hole (MATCH-06), and the
     model stops there."""
-    whole = seen(got, t)
-    if isinstance(whole, Var):
-        return False
-    if whole == ANY:
-        return True                                       # a value that depends on a hole is not checked further (TYPE-07)
-    if not exhaustive([[p] for p, e in match_parts(node)[1]], [whole], t):
+    whole = seen(got, t)                                  # a value that depends on a hole is not checked further (TYPE-07)
+    if whole != ANY and not exhaustive([[p] for p, e in match_parts(node)[1]], [whole], t):
         leave_open(t.facts, 'holes', f'dem match in Zeile {node.line} fehlt ein Zweig')
-    return True
 
 
 def exhaustive(rows, types, t, empty=()):

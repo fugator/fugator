@@ -28,6 +28,15 @@ N2 zu F2 ([[ADR-0063]]): Johannes wählte am 14.12.2026 um 14:12:39 UTC „A: Da
 (= (Nirgends) (Nirgends))
 ```
 
+Jeder Vergleich ist ein eigener Fehler, an seiner Stelle:
+
+```fuga finding=E-TYP-12@3,E-TYP-12@4
+(defrecord Dot (id Int))
+(defenum Spur (Bei Dot) (Nirgends))
+(let [a (= (Nirgends) (Nirgends))]
+  (= (Bei (Dot :id 1)) (Bei (Dot :id 1))))
+```
+
 Wer nicht vergleicht, darf das Enum frei gebrauchen; der Wert ist 7:
 
 ```fuga clean value=7

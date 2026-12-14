@@ -25,13 +25,14 @@ Die eingebauten Operatoren über Sammlungen gehören zur Bibliothek ([[COLL-01]]
 ```
 
 ```python
-OPERATIONS = {            # head: (number of arguments, None for any; the options it takes; positions of its delegates)
+OPERATIONS = {            # head: (number of arguments, None for any; the options it takes; positions of the delegates
+                          # that get the value so far as their first parameter, chapter 66)
     'list': (None, (), ()),
     'range': (1, (), ()),
     'bounded': (2, (), ()),
     'pool': (1, (':capacity', ':init', ':domain', ':overflow'), ()),
     'append': (2, (), ()),
-    'filter': (2, (), (1,)),
+    'filter': (2, (), ()),
     'fold': (3, (), (2,)),
     'iterate': (3, (':max',), (2,)),
     'iterate-until': (3, (':max',), (1, 2)),
@@ -132,7 +133,7 @@ def take(node, t, words=()):
         t.report('E-AUFRUF-01', node.line, f'{head} mit einer Angabe ohne Wert oder zweimal')
         return None
     args, options = parts
-    count, known, delegates = OPERATIONS[head]
+    count, known, _ = OPERATIONS[head]
     if with_delegate(node):                              # E-SAMMLUNG-07 (COLL-46); the delegate is no argument
         if any(w not in known for w in options):
             t.report('E-AUFRUF-01', node.line, f'{head} passt nicht zu seinen Parametern')
@@ -155,15 +156,11 @@ def delegate_by_type(got, node, t):
     """An aggregate with one argument after its collection: is it a function, a name bound to one or a function
     parameter, it is a delegate, E-SAMMLUNG-07 (COLL-47); else E-AUFRUF-01 (DEFOP-34)."""
     def check():
-        whole = seen(got, t)
-        if isinstance(whole, Var):
-            return False
-        if whole.name == 'Fn':
+        if seen(got, t).name == 'Fn':
             t.report('E-SAMMLUNG-07', node.line, f'{node.items[0].text} nimmt genau eine Sammlung und keinen Delegate; for-each davor')
         else:
             t.report('E-AUFRUF-01', node.line, f'{node.items[0].text} passt nicht zu seinen Parametern')
-        return True
-    t.soon(check)
+    t.known(got, check)
 
 
 def written_type_arg(node, t):
@@ -734,6 +731,19 @@ Direkt im Körper liest er das Bit des Elements, und das Modell hält an [[NR-57
 ```fuga clean open=texel-types
 (defenum Wert (Zahl Float) (Leer))
 (count (pool Wert :capacity 2 :domain :cpu))
+```
+
+Auch auf der GPU: Ein Enum mit Payload hält das Modell an, auch wenn ein Teil des Payloads `Id` ist; [[GPU-33]] nennt nur das Feld eines Records:
+
+```fuga clean open=texel-types
+(defenum Marke (Mit Id) (Ohne))
+(let [q (pool Marke :capacity 2)] 1)
+```
+
+Ist das, was an der Stelle des Typs steht, keiner, ist es `E-TYP-03`, auch für einen Pool auf der GPU:
+
+```fuga finding=E-TYP-03@1
+(let [q (pool 3 :capacity 2)] 1)
 ```
 
 Ein Enum ohne Payload und ein Record aus Zahlen, `Bool` und `Id` stehen im Pool:

@@ -49,8 +49,6 @@ def scan_raster_call(node, scope, owner, facts):
         leave_open(facts, 'raster-signatures', f'{head} in Zeile {node.line} mit anderen Argumenten oder Angaben')
         return
     facts.note(head, node)
-    if head == 'generate':
-        facts.note('delegates', parts[0][1].path)
     for a in parts[0] + [v for v in parts[1].values() if not is_keyword(v)]:
         scan(a, scope, owner, facts)
 
@@ -99,16 +97,15 @@ def texels_shown(node, facts, seen=()):
 def delegate_fn(node, facts):
     """The fn written as a delegate here, or the one a let binds to the name written here; None for anything else."""
     e = bound_expression(node, facts) if is_name(node) else node
-    return e if e is not None and built_in(e, facts) == 'fn' and fn_parts(e) is not None else None
+    return e if built_in(e, facts) == 'fn' and fn_parts(e) is not None else None     # built_in(None) is None
 
 
 def field_of_place(node, facts):
     """The kind of a field of the place a delegate of generate gets: Int at px and size, Float at uv and uvw; None elsewhere,
     also at a fn that a let binds, which may be called as well."""
     binding = next((use.binding for use in facts.uses if use.path == node.path), None)
-    f = None if binding is None or binding.index else node_at(facts, binding.place)
-    at = None if f is None or len(f.path) < 2 else node_at(facts, f.path[:-1])
-    if built_in(f, facts) == 'fn' and built_in(at, facts) == 'generate' and f.path[-1] == 2:
+    delegates = {g.items[2].path for g in facts.notes.get('generate', [])}     # each generate that scan read
+    if binding is not None and binding.index == 0 and binding.place in delegates and built_in(node_at(facts, binding.place), facts) == 'fn':
         return {'px': int, 'size': int, 'uv': float, 'uvw': float}.get(node.text.split('.')[1])
     return None
 
@@ -594,6 +591,31 @@ Wo der Text ein Raster neben einem anderen Wert zeigt, hält das Modell an, eben
   (if true (generate (rel 1.0) g) (generate (rel 1.0) (fn [p] 0.5))))
 ```
 
+Ebenso, wo der Delegate das Ergebnis eines Aufrufs ist: Welche Texel er gibt, zeigt der Text nicht:
+
+```fuga clean open=raster-signatures size=2x1
+(let [mache (fn [] (fn [p] 1.0))]
+  (if true (generate (rel 1.0) (mache)) (generate (rel 1.0) (fn [p] 1.0))))
+```
+
+Ein Name, den nichts bindet, hält das Modell an `library` an, auch als Delegate und vor einem Feld:
+
+```fuga clean open=library size=2x1
+(if true (generate (rel 1.0) h) (generate (rel 1.0) (fn [p] 1.0)))
+```
+
+```fuga clean open=library size=2x1
+(if true (generate (rel 1.0) (fn [p] 1.0)) (generate (rel 1.0) (fn [p] q.px)))
+```
+
+Ebenso, wo der Text kein Raster zeigt, der Wert am Ende aber den Typ eines Rasters hat, wie hier das Ergebnis eines `fn`:
+
+```fuga clean open=raster-signatures size=2x1
+(let [f (fn [k] (generate (rel 1.0) (fn [p] k)))
+      r (f 1.0)]
+  (if true r 1.0))
+```
+
 Zeigt er dort lauter Raster derselben Dimension mit Texeln derselben Art, rechnet es; neben einem Befund hält es an:
 
 ```fuga clean value=2x1[1.0;1.0] size=2x1
@@ -602,6 +624,34 @@ Zeigt er dort lauter Raster derselben Dimension mit Texeln derselben Art, rechne
 
 ```fuga clean value=2x1[0.25;0.75] size=2x1
 (if true (generate (rel 1.0) (fn [p] p.uv.x)) (generate (rel 1.0) (fn [p] 2.0)))
+```
+
+Den Wert bisher, den der Delegate einer Schleife bekommt, zeigt der Text wie ihren Startwert ([[66-gpu]]), bei `fold` wie bei `iterate`, `iterate-until` und `iterate-all`:
+
+```fuga clean value=2x1[3.0;3.0] size=2x1
+(fold (generate (rel 1.0) (fn [p] 0.0)) [1.0 2.0] (fn [acc x] (if true (+ acc x) acc)))
+```
+
+```fuga clean value=2x1[2.0;2.0] size=2x1
+(iterate (generate (rel 1.0) (fn [p] 0.0)) 2 (fn [r i] (if true (+ r 1.0) r)))
+```
+
+```fuga clean value=2x1[2.0;2.0] size=2x1
+(iterate-until (generate (rel 1.0) (fn [p] 0.0)) (fn [r i] (if true (+ r 1.0) r)) (fn [r] false) :max 2)
+```
+
+```fuga clean value=[2x1[0.0;0.0]|2x1[1.0;1.0]|2x1[2.0;2.0]] size=2x1
+(iterate-all (generate (rel 1.0) (fn [p] 0.0)) 2 (fn [r i] (if true (+ r 1.0) r)))
+```
+
+Das gilt auch für Raster mit drei Dimensionen und für ein `if`, das selbst zwei solche Raster wählt:
+
+```fuga clean value=2x1x1[1.0;1.0] size=2x1
+(if true (generate (vox 2 1 1) (fn [p] 1.0)) (generate (vox 2 1 1) (fn [p] 2.0)))
+```
+
+```fuga clean value=2x1[1.0;1.0] size=2x1
+(if true (if true (generate (rel 1.0) (fn [p] 1.0)) (generate (rel 1.0) (fn [p] 2.0))) (generate (rel 1.0) (fn [p] 3.0)))
 ```
 
 ```pycon
@@ -618,6 +668,23 @@ Beim Rechnen hält es an, wo ein Wert ankommt, den ein Typ verböte:
 
 ```fuga clean open=raster-signatures size=2x1
 (< (generate (rel 1.0) (fn [p] 1.0)) "a")
+```
+
+```fuga clean open=raster-signatures size=2x1
+(defop gleich [(x Float)] -> Float x)
+(gleich (generate (rel 1.0) (fn [p] 1)))
+```
+
+```fuga clean open=raster-signatures size=2x1
+(select (generate (rel 1.0) (fn [p] (< p.uv.x 0.5))) 1 2.0)
+```
+
+```fuga clean open=raster-signatures size=2x1
+(/ (generate (rel 1.0) (fn [p] 1)) 0.5)
+```
+
+```fuga clean open=raster-signatures size=2x1
+(mod (generate (rel 1.0) (fn [p] 1.5)) 2)
 ```
 
 ```fuga clean open=raster-signatures size=2x1
@@ -678,4 +745,8 @@ Wo die Werte passen, rechnet es:
 
 ```fuga clean value=2 size=2x1
 (count (append [(generate (rel 1.0) (fn [p] 1.0))] [(generate (rel 1.0) (fn [p] 2.0))]))
+```
+
+```fuga clean value=1 size=2x1
+(count (append [] [(generate (rel 1.0) (fn [p] 1.0))]))
 ```

@@ -144,7 +144,7 @@ class Typing:
     fns: set = field(default_factory=set)                   # the bindings of a let whose expression is a fn (FN-10)
     types: dict = field(default_factory=dict)               # path -> the type of the expression there
     literals: list = field(default_factory=list)            # (node, Var) for each number literal without a point
-    later: list = field(default_factory=list)               # functions() -> True once they could check what waits for a type
+    later: list = field(default_factory=list)               # (ready, check): a check that waits until ready() says its type is known
     found: dict = field(default_factory=dict)               # (code, line) -> Finding, one per line and code
     trail: list = field(default_factory=list)
     exempt: list = field(default_factory=list)              # paths of fn that nobody uses: what they leave open is no error (N1)
@@ -176,10 +176,16 @@ class Typing:
             return False
         return True
 
-    def soon(self, check):
-        """A check that needs a type: now, if the type is known, else once it is (settle)."""
-        if not check():
-            self.later.append(check)
+    def soon(self, check, ready):
+        """A check that needs a type: now, if ready says the type is known, else once it is (waiting)."""
+        if ready():
+            check()
+        else:
+            self.later.append((ready, check))
+
+    def known(self, typ, check):
+        """A check that needs this type: once it is no open variable (soon)."""
+        self.soon(check, lambda: not isinstance(seen(typ, self), Var))
 
     def unknown_beside(self, nodes, line, what):
         """The types of these nodes must fit together; whether one is a type the checker does not know, the end of the
@@ -304,18 +310,15 @@ def field_type_of(got, name, node, t):
 
     def check():
         whole = seen(got, t)
-        if isinstance(whole, Var):
-            return False
         for find in FIELD_TYPES:
             typ = find(whole, name, node, t)
             if typ is not None:
                 t.expect(typ, out, node.line, f'das Feld {name}')
-                return True
+                return
         if whole != ANY:
             t.report('E-TYP-11', node.line, f'{show_type(whole)} hat kein Feld {name}')
         unify(out, ANY, t.trail)
-        return True
-    t.soon(check)
+    t.known(got, check)
     return out
 
 
@@ -390,34 +393,27 @@ def ordering(typ, node, t):
     does (NM), at a type variable chapter 59 (ORDER)."""
     def check():
         whole = seen(typ, t)
-        if isinstance(whole, Var):
-            return False
         if whole.name == 'Fn':
             t.report('E-FUNKTION-04', node.line, 'Funktionen haben kein <')     # FN-27: functions are not compared
-            return True
-        if whole not in (INT, FLOAT, ANY) and not any(answer(whole, node, t) for answer in ORDER):
+        elif whole not in (INT, FLOAT, ANY) and not any(answer(whole, node, t) for answer in ORDER):
             leave_open(t.facts, 'library', f'< an {show_type(whole)} in Zeile {node.line}')
-        return True
-    t.soon(check)
+    t.known(typ, check)
 
 
 def equality(typ, node, t):
     """= needs a type that has = (IFACE-01): the type waits until it is known."""
     def check():
         whole = seen(typ, t)
-        if isinstance(whole, Var):
-            return False
         if whole.name == 'Fn':
             t.report('E-FUNKTION-04', node.line, 'Funktionen haben kein =')
-            return True
+            return
         answer = has_equality(whole, node, t)
         if answer is None:
             leave_open(t.facts, 'library', f'= an {show_type(whole)} in Zeile {node.line}')
         elif not answer:
             t.report('E-TYP-12', node.line, f'{show_type(whole)} hat kein =')
             t.give_up(whole)
-        return True
-    t.soon(check)
+    t.known(typ, check)
 ```
 
 Ein Körper ist eine Folge von Ausdrücken, und jeder vor dem letzten hat den Typ `Unit` ([[LET-12]]). Am Ende treffen sich die Gebräuche jedes Namens mit seinem eigenen Typ ([[TYPE-02]]); passt einer nicht, steht der Befund an seiner Stelle, und passt er nur zum Ausdruck des Namens, nicht zu einem früheren Gebrauch, ist es `E-TYP-10` ([[TYPE-03]], [[FN-10]]). Ein Zahlliteral, dessen Typ dann noch offen ist, ist ein `Int` ([[NUM-08]]); was danach noch offen ist, ist `E-TYP-01` ([[TYPE-13]]).
@@ -509,10 +505,14 @@ def settle(t):
 def waiting(t):
     """Run the checks that wait for a type until none of them gets further."""
     while True:
-        done = [check for check in t.later if check()]
+        done = []
+        for ready, check in t.later:
+            if ready():
+                check()
+                done.append((ready, check))
         if not done:
             return
-        t.later = [check for check in t.later if check not in done]
+        t.later = [waits for waits in t.later if waits not in done]
 
 
 def meet(b, t):
@@ -586,17 +586,17 @@ def type_if(node, t):
 def no_function(got, node, t, code='E-FUNKTION-01', what='gibt eine Funktion'):
     """What if, match and the other forms that choose a value give is no function (E-FUNKTION-01); a function is no
     element, no value in a cell and no payload (E-FUNKTION-02): the check waits until the type is known."""
-    def check():
-        if isinstance(resolved(got), Var) and resolved(got).use:
-            return False                                  # a use of a name: its type is known once its uses meet (TYPE-02)
+    def ready():
         whole = seen(got, t)
-        if isinstance(whole, Var) or code != 'E-FUNKTION-01' and not has_function(whole) and open_vars(whole):
-            return False
+        return (not (isinstance(resolved(got), Var) and resolved(got).use)    # a use of a name: known once its uses meet (TYPE-02)
+                and not isinstance(whole, Var) and (code == 'E-FUNKTION-01' or has_function(whole) or not open_vars(whole)))
+
+    def check():
+        whole = seen(got, t)
         if code == 'E-FUNKTION-01' and whole.name == 'Fn' or code != 'E-FUNKTION-01' and has_function(whole):
             t.report(code, node.line, f'{text_of(node.items[0])} {what}')
             t.give_up(whole)
-        return True
-    t.soon(check)
+    t.soon(check, ready)
     return got
 
 
@@ -673,17 +673,13 @@ def element_of(collection, node, t, out):
     collection is expected is E-TYP-07 (N23)."""
     def check():
         whole = seen(collection, t)
-        if isinstance(whole, Var):
-            return False
         if whole.name in ('List', 'Pool', 'Events'):
             unify(out, whole.args[0], t.trail)
-        elif whole != ANY:
+            return
+        if whole != ANY:
             t.report('E-TYP-07', node.line, f'{show_type(whole)} ist keine Sammlung')
-            t.give_up(out)
-        else:
-            t.give_up(out)
-        return True
-    t.soon(check)
+        t.give_up(out)
+    t.known(collection, check)
     return out
 
 
@@ -711,10 +707,12 @@ def type_for_each(node, t):
     inner = body_type(body, t)
     result = t.var(node.line)
 
+    def ready():
+        whole = seen(inner, t)
+        return not (isinstance(whole, Var) and not whole.number or isinstance(seen(kinds[0], t), Var))
+
     def check():
         whole, first = seen(inner, t), seen(kinds[0], t)
-        if isinstance(whole, Var) and not whole.number or isinstance(first, Var):
-            return False
         if whole == UNIT_TYPE:
             unify(result, UNIT_TYPE, t.trail)
         elif first.name == 'Pool':
@@ -722,8 +720,7 @@ def type_for_each(node, t):
             fixed_size(whole, node, t)
         else:
             unify(result, Con(first.name if first.name in ('List', 'Events') else 'List', (inner,)), t.trail)
-        return True
-    t.soon(check)
+    t.soon(check, ready)
     return no_function(result, node, t, 'E-FUNKTION-02', 'hat eine Funktion als Element')
 
 
@@ -735,13 +732,10 @@ def key(got, node, t):
     """Keys are Int, String, Id and enums whose payloads are keys (EACH-20, EACH-21, EACH-24); any other type is E-TYP-02 (EACH-22)."""
     def check():
         whole = seen(got, t)
-        if isinstance(whole, Var):
-            return False
         if not is_key(whole, t):
             t.report('E-TYP-02', node.line, f'{show_type(whole)} ist kein Schlüssel')
             t.give_up(whole)
-        return True
-    t.soon(check)
+    t.known(got, check)
 
 
 PARTS = []                # functions(type, typing) -> the types of its fields or payloads, None for a type not theirs (chapter 56)
@@ -787,17 +781,12 @@ def fixed_size(typ, node, t):
     or a payload of an enum. Which other types are texel types the model does not know (box texel-types)."""
     def check():
         whole = seen(typ, t)
-        if isinstance(whole, Var):
-            return False
         part = unfixed(whole, t)
         if part is not None:
             t.report('E-TYP-09', node.line, f'ein Pool trägt Werte fester Größe, nicht {show_type(part)}')
-        else:
-            part = unknown_in_pool(whole, t)
-            if part is not None:
-                leave_open(t.facts, 'texel-types', f'ein Pool aus {show_type(whole)} in Zeile {node.line}: {show_type(part)}')
-        return True
-    t.soon(check)
+        elif unknown_in_pool(whole, t) is not None:
+            leave_open(t.facts, 'texel-types', f'ein Pool aus {show_type(whole)} in Zeile {node.line}: {show_type(unknown_in_pool(whole, t))}')
+    t.known(typ, check)
 ```
 
 An der Stelle eines Typs steht ein Typ, den entschiedener Text nennt, ein Typ, den das Programm definiert, oder in der Signatur eines `defop` oder Interfaces eine Typvariable ([[TYPE-08]], [[TYPE-09]]); bei jedem anderen großgeschriebenen Namen hält das Modell an `library` an. Ein `defop` ist generisch: Jeder Gebrauch bekommt frische Typen für seine Typvariablen ([[ADR-0063]], Z4). Für den Lauf gibt das Kapitel jedem Ausdruck seinen Typ mit (`TYPED` in [[20-expressions]]): Ein Zahlliteral ohne Punkt, dessen Typ `Float` ist, ist dann ein `Float`.
@@ -879,13 +868,9 @@ def instantiate(sig, node, t):
     fresh = t.facts.notes.setdefault('instantiated', {})[node.path] = {name: t.var(node.line) for name in sig.rigid}
     for name, v in fresh.items():
         def check(v=v, name=name):
-            whole = seen(v, t)
-            if isinstance(whole, Var):
-                return False
-            if whole.name == 'Fn':
+            if seen(v, t).name == 'Fn':
                 t.report('E-FUNKTION-03', node.line, f'die Typvariable {name} von {sig.name} steht für eine Funktion')
-            return True
-        t.soon(check)
+        t.known(v, check)
     for interface, name in sig.where:
         for need in WHERE:
             need(interface, fresh[name], node, t)

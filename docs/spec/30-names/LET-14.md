@@ -58,7 +58,6 @@ Für den Körper eines `do` gilt, was für jeden Körper gilt: `(do 1 2)` steht 
 ```python
 @scanner('do')
 def scan_do(node, scope, owner, facts):
-    facts.note('bodies', list(node.items[1:]))
     for e in node.items[1:]:
         scan(e, scope, owner, facts)
 

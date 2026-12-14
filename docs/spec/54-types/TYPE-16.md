@@ -26,4 +26,13 @@ Und für einen `Float`; der Wert ist 1.5:
 (erstes 1.5)
 ```
 
+Eine Typvariable ist ein Name, der klein beginnt ([[TYPE-08]]); was danach kommt, zählt nicht. Hier heißt sie `eL`, auch in `:where` ([[IFACE-03]]), und der Wert ist 1.5:
+
+```fuga clean value=1.5
+(definterface Mischen [t] (mischen [(a t) (b t)] -> t))
+(instance Mischen Float (mischen [a b] (/ (+ a b) 2.0)))
+(defop beide [(a eL) (b eL)] -> eL :where [(Mischen eL)] (mischen a b))
+(beide 1.0 2.0)
+```
+
 Über Sammlungen wird dabei nicht geliftet ([[COLL-04]]).

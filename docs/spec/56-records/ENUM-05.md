@@ -28,6 +28,14 @@ Nach Position ist der Wert 1:
   1)
 ```
 
+Fehlt ein Teil, ist es ebenso `E-AUFRUF-02`, mit der Bedeutung, die der Code in der Probe hat ([[ADR-0063]]). Was der eine Teil ist, fragt der Prüfer dann nicht weiter, und `[]`, dessen Element nichts festlegt, bekommt keinen zweiten Befund:
+
+```fuga finding=E-AUFRUF-02@2
+(defenum Tree (Leaf) (Branch (len Float) (turn Float)))
+(let [t (Branch [])]
+  1)
+```
+
 Im Muster ebenso: `Kreis` hat einen Teil im Payload, das Muster zwei, und das ist `E-MUSTER-02` ([[MATCH-04]]):
 
 ```fuga finding=E-MUSTER-02@3
