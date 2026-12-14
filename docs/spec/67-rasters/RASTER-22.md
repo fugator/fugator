@@ -52,13 +52,28 @@ Auch an einem `defop`, das ein Raster bekommt ([[RASTER-31]]):
 (plus (generate (rel 1.0) (fn [p] 1.0)) (generate (rel 0.5) (fn [p] 1.0)))
 ```
 
+Die Größe eines Rasters, das ein Operator, ein `select` oder ein `defop` gibt, ist die Größe des Rasters, das in ihn eingeht:
+
+```fuga finding=E-GROESSE-01@1 size=2x1
+(+ (* 2.0 (generate (rel 0.5) (fn [p] 1.0))) (generate (rel 1.0) (fn [p] 1.0)))
+```
+
+```fuga finding=E-GROESSE-01@1 size=2x1
+(+ (select true (generate (rel 0.5) (fn [p] 1.0)) 0.0) (generate (rel 1.0) (fn [p] 1.0)))
+```
+
+```fuga finding=E-GROESSE-01@2 size=2x1
+(defop f [(x Float)] -> Float (* 2.0 x))
+(+ (f (generate (rel 0.5) (fn [p] 1.0))) (generate (rel 1.0) (fn [p] 1.0)))
+```
+
 ## Modell
 
 ```python
 @rule('RASTER-22')
 def sizes_differ(facts):
     for node in lifting_sites(facts):
-        args = [a for a in node.items[1:] if shown(a, facts) in (2, 3)]
+        args = [a for a in node.items[1:] if shows_raster(a, facts)]
         sources = [s for s in (size_source(a, facts) for a in args) if s is not None]
         if len({shown(a, facts) for a in args}) > 1 or any(different(s, t) for s in sources for t in sources):
             yield Finding('E-GROESSE-01', node.line, 'zwei Raster verschiedener Größe; umgerechnet wird nur am Ausgang')

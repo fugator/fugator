@@ -67,7 +67,13 @@ for head in CALLS:
 (sample (generate (rel 1.0) (fn [p] 1.0)) 0.5 :wrap true)
 ```
 
-Der Wert `p` hält die Lage seines Texels und die Größe des Rasters. Ein Feld von `p` als Ganzes, etwa `p.uv`, ist ein Vektor, ebenso, was `vec2`, `vec3` und `ivec3` bauen; Vektoren kennt das Modell nur als Lage, an der `texel` und `sample` lesen, und als ihre Richtungen `x`, `y` und `z`. Wo ein Vektor anders gebraucht wird, hält es an (Kasten `library` in [[20-expressions]]): Vektoren sind Typen der Bibliothek, wie `Color`.
+Der Wert einer Angabe ist ein Ausdruck wie ein Argument, und ein Name in ihm folgt den Regeln der Namen ([[30-names]]):
+
+```fuga finding=E-NAME-01@1
+(let [r (texel (generate (vox 1 1 1) (fn [p] 7)) (ivec3 0 0 0) :edge e) e :zero] r)
+```
+
+Der Wert `p` hält die Lage seines Texels und die Größe des Rasters. Ein Feld von `p` als Ganzes, etwa `p.uv`, ist ein Vektor, ebenso, was `vec2`, `vec3` und `ivec3` bauen; Vektoren kennt das Modell nur als Lage, an der `texel` und `sample` lesen, und als ihre Richtungen `x`, `y` und `z`. Wo ein Vektor anders gebraucht wird, hält es an (Kasten `library` in [[20-expressions]]): Vektoren sind Typen der Bibliothek, wie `Color`. Ein Vektor aus `vec2`, `vec3` oder `ivec3` muss dazu als Lage in `texel` oder `sample` stehen; sonst hält der Prüfer schon an ihm an.
 
 ```python
 @dataclass(frozen=True)
@@ -79,26 +85,45 @@ class Place:
 
 @dataclass(frozen=True)
 class Vector:
-    """A field of p as a whole, such as p.uv: its name and its components."""
-    name: str
+    """A place where texel and sample read: a field of p as a whole, such as p.uv, or what vec2, vec3 and ivec3 build."""
     components: tuple
 
     def __str__(self):
-        return '(' + ' '.join([self.name] + [show_value(c) for c in self.components]) + ')'
+        return '(' + ' '.join(show_value(c) for c in self.components) + ')'
 
 
 VECTORS = {'vec2': float, 'vec3': float, 'ivec3': int}    # the vectors the model knows as places: the kind of their directions
 
 
 def eval_position(node, env, run):
-    values = [evaluate(a, env, run) for a in node.items[1:]]
-    if any(type(v) is not VECTORS[node.items[0].text] for v in values):
-        not_modelled('signatures', f'{node.items[0].text} in Zeile {node.line} mit {", ".join(show_value(v) for v in values)}')
-    return Vector(node.items[0].text, tuple(values))
+    """Whether its directions are of the right kind, texel and sample see (RASTER-49)."""
+    return Vector(tuple(evaluate(a, env, run) for a in node.items[1:]))
+
+
+def vector_off_its_place(facts):
+    """A vector from vec2, vec3 or ivec3 that does not stand as the place of a texel or sample."""
+    for node in [n for head in VECTORS for n in facts.notes.get(head, [])]:
+        parent = node_at(facts, node.path[:-1]) if len(node.path) > 1 else None
+        if built_in(parent, facts) not in ('texel', 'sample') or node.path[-1] != 2:
+            leave_open(facts, 'library', f'ein Vektor in Zeile {node.line}, der nicht als Lage in texel oder sample steht')
 
 
 for head in VECTORS:
     FORMS[head] = eval_position
+AFTER.append(vector_off_its_place)
+```
+
+```fuga clean open=library
+(vec2 0.5 0.5)
+```
+
+```fuga clean open=library
+(+ 1.0 (vec2 0.5 0.5))
+```
+
+```fuga clean open=library size=2x1
+(let [v (vec2 0.5 0.5)]
+  (sample (generate (rel 1.0) (fn [p] 1.0)) v))
 ```
 
 ```fuga clean open=signatures
@@ -162,10 +187,10 @@ def size_source(node, facts, seen=()):
     args = node.items[1:] if is_call(node) else ()
     if head in ('rel', 'vox'):
         return node
-    if head in ('size-of', 'generate') and args:
-        return size_source(args[0], facts, seen)
+    if head in ('size-of', 'generate'):
+        return size_source(args[0], facts, seen) if args else None
     if head in OPERATORS or head == 'select' or any(c.path == node.path for c, _ in operator_calls(facts)):
-        return next((size_source(a, facts, seen) for a in args if shown(a, facts) in (2, 3)), None)
+        return next((size_source(a, facts, seen) for a in args if shows_raster(a, facts)), None)
     return None
 
 
@@ -177,6 +202,16 @@ def dims_of_size(node, facts, seen):
 
 GPU_FORMS['generate'] = lambda node, facts, seen: dims_of_size(node.items[1], facts, seen)
 GPU_FORMS['select'] = lambda node, facts, seen: widest([shown(a, facts, seen) for a in node.items[1:]])
+```
+
+Ein `select` zeigt ein Raster, sobald seine Bedingung oder eine seiner Seiten eines zeigt; als Bedingung eines `if` auf der Ebene seiner Form ist es dann ein Fehler ([[GPU-30]]):
+
+```fuga finding=E-LIFT-01@1 size=2x1
+(if (select true (generate (rel 1.0) (fn [p] true)) (generate (rel 1.0) (fn [p] false))) 1.0 2.0)
+```
+
+```fuga finding=E-LIFT-01@1 size=2x1
+(if (select (generate (rel 1.0) (fn [p] true)) true false) 1.0 2.0)
 ```
 
 ![[RASTER-15]]
@@ -232,7 +267,21 @@ def texel_of(value, k):
     return value.texels[k if value.size else 0]
 ```
 
-Der Delegate von `generate` ist ein GPU-Körper, ebenso der Körper eines Operators, den ein Aufruf über einen Wert der GPU liftet ([[GPU-05]]). Steht als Delegate ein Name, den ein `let` an einen `fn` bindet, ist dessen Körper der GPU-Körper.
+Der Delegate von `generate` ist ein GPU-Körper, ebenso der Körper eines Operators, den ein Aufruf über einen Wert der GPU liftet ([[GPU-05]]). Steht als Delegate ein Name, den ein `let` an einen `fn` bindet, ist dessen Körper der GPU-Körper; eine Liste, die er dort liest, hält an [[NR-54]] ([[GPU-41]]):
+
+```fuga clean open=NR-54 size=2x1
+(let [xs [1.0 2.0]
+      g (fn [p] (sum xs))]
+  (generate (rel 1.0) g))
+```
+
+Eine Bedingung in einem solchen Körper steht nicht auf der obersten Ebene und darf an einem Raster lesen ([[GPU-30]]); wie `if` über einem Wert der GPU rechnet, sagen die Typen:
+
+```fuga clean open=signatures size=2x1
+(let [a (generate (rel 1.0) (fn [p] 1.0))
+      g (fn [p] (if (< (sample a p.uv) 0.5) 1.0 2.0))]
+  (generate (rel 1.0) g))
+```
 
 ```python
 def delegate_of(node, facts):
@@ -288,7 +337,7 @@ GPU_BODIES.append(raster_bodies)
 @form('texel')
 def eval_texel(node, env, run):
     (r, at), options = [evaluate(a, env, run) for a in call_parts(node)[0]], call_parts(node)[1]
-    if not (isinstance(r, Raster) and isinstance(at, Vector) and len(at.components) == len(r.size) > 0
+    if not (isinstance(r, Raster) and isinstance(at, Vector) and len(at.components) == len(r.size)
             and all(is_int(i) for i in at.components)):
         not_modelled('signatures', f'texel in Zeile {node.line} an {show_value(at)}')
     return Raster((), (texel_at(r, at.components, edge_of(options, node)),))
@@ -360,12 +409,17 @@ Was `texel` und `sample` lesen, ist ein Wert auf der GPU; im Delegate von `gener
 
 ![[RASTER-60]]
 
-Was `:resize` an der Zelle annimmt, ist offen ([[NR-82]]). Der Prüfer hält an jedem `prev`, hinter dessen Startwert `:resize` steht; ein `prev` mit anderen Angaben bleibt beim Kasten `rewrites` ([[40-state]]).
+Was `:resize` an der Zelle annimmt, ist offen ([[NR-82]]). Der Prüfer hält an jedem `prev`, hinter dessen Startwert `:resize` steht; ein `prev` mit anderen Angaben bleibt beim Kasten `rewrites` ([[40-state]]):
+
+```fuga clean open=rewrites size=2x1
+(let [s (prev s (generate (rel 1.0) (fn [p] 1.0)) :reset)]
+  s)
+```
 
 ```python
 def resizing(original):
     def scan_prev(node, scope, owner, facts):
-        if any(is_keyword(item) and item.text == ':resize' for item in node.items[3:]):
+        if ':resize' in [text_of(item) for item in node.items[3:]]:
             leave_open(facts, 'NR-82', f'prev in Zeile {node.line} mit :resize')
         original(node, scope, owner, facts)
     return scan_prev

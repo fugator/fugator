@@ -60,13 +60,20 @@ Eine Lage, die nicht so viele Richtungen hat wie das Raster, und eine Lage aus `
   (generate (rel 1.0) (fn [p] (sample r p.px))))
 ```
 
+Über einem Raster von `Int` mischt `sample` nicht, auch wenn es nur einen Texel hat:
+
+```fuga clean open=signatures size=1x1
+(let [g (fn [p] 1)]
+  (sample (generate (rel 1.0) g) (vec2 0.5 0.5)))
+```
+
 ## Modell
 
 ```python
 @form('sample')
 def eval_sample(node, env, run):
     (r, at), options = [evaluate(a, env, run) for a in call_parts(node)[0]], call_parts(node)[1]
-    if not (isinstance(r, Raster) and isinstance(at, Vector) and len(at.components) == len(r.size) > 0
+    if not (isinstance(r, Raster) and isinstance(at, Vector) and len(at.components) == len(r.size)
             and all(isinstance(u, float) for u in at.components)):
         not_modelled('signatures', f'sample in Zeile {node.line} an {show_value(at)}')
     edge = edge_of(options, node)

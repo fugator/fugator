@@ -18,7 +18,7 @@ Ein Raster ist im Modell seine Größe und seine Texel in Zeilenfolge ([[RASTER-
 Ein Raster, das ein `prev` aus einer Zelle liest, merkt sich das; was das ändert, sagt [[RASTER-58]].
 
 ```python
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
@@ -27,7 +27,7 @@ class Raster:
     its texels in the order of the rows (RASTER-55)."""
     size: tuple
     texels: tuple
-    held: bool = field(default=False, compare=False)    # read from a cell: it takes the size of the raster it meets (RASTER-58)
+    held: bool = False    # read from a cell: it takes the size of the raster it meets (RASTER-58)
 
     def __str__(self):
         if not self.size:
@@ -55,6 +55,47 @@ def in_rows(texels, size):
 
 Für viele Regeln muss der Prüfer wissen, ob an einer Stelle ein Raster steht oder ein Pool auf der GPU, bevor das Programm läuft. Er sieht es, wo der Text es zeigt: an den Formen, die ein Raster liefern ([[67-rasters]]), an einem Pool ohne `:domain :cpu` und an `filter`, `append` und `for-each` über ihn ([[64-collections]]), an einem Aggregat über ein Raster oder einen Pool auf der GPU, an einem Texel-Operator, der ein Raster bekommt, an `prev` durch seinen Startwert, an einem `if`, dessen Zweige dasselbe zeigen, am Körper eines `let` und an einem Namen, den ein `let` an so etwas bindet. Einen Namen, den ein Delegate von `fold` oder einer `iterate`-Form an den bisherigen Wert bindet, sieht er wie den Startwert. Wo der Text es nicht zeigt, etwa an einem Parameter, meldet er nichts; kommt dort beim Rechnen ein Raster an, wo keines stehen darf, sagen die Typen, was gilt, und das Modell hält an (Kasten `signatures` in [[20-expressions]]).
 
+Die Beispiele zeigen es an einer Bedingung, die ein Raster ist ([[GPU-30]]): durch `prev`, durch ein `if`, dessen Zweige beide Raster derselben Dimension sind, durch den Körper eines `let`, durch `not` und durch einen Operator, den das Programm definiert:
+
+```fuga finding=E-LIFT-01@1 size=2x1
+(let [s (prev s (generate (rel 1.0) (fn [p] true)))] (if s 1.0 2.0))
+```
+
+```fuga finding=E-LIFT-01@1 size=2x1
+(if (if true (generate (rel 1.0) (fn [p] true)) (generate (rel 1.0) (fn [p] false))) 1.0 2.0)
+```
+
+```fuga finding=E-LIFT-01@1 size=2x1
+(if (let [a 1] (not (generate (rel 1.0) (fn [p] true)))) 1.0 2.0)
+```
+
+```fuga finding=E-LIFT-01@2 size=2x1
+(defop f [(x Bool)] -> Bool (not x))
+(if (f (generate (rel 1.0) (fn [p] true))) 1.0 2.0)
+```
+
+Zeigen die Zweige eines `if` Verschiedenes, sieht der Prüfer kein Raster; beim Rechnen ist die Bedingung dann ein Raster, und das Modell hält an:
+
+```fuga clean open=signatures size=2x1
+(if (if true (generate (rel 1.0) (fn [p] true)) (generate (vox 2 1 1) (fn [p] true))) 1.0 2.0)
+```
+
+Im Delegate von `iterate` zeigt der bisherige Wert, was der Startwert zeigt; der zweite Parameter, die Nummer des Schritts, zeigt nichts:
+
+```fuga finding=E-LIFT-01@1 size=2x1
+(iterate (generate (rel 1.0) (fn [p] true)) 2 (fn [t i] (if t t t)))
+```
+
+```fuga clean value=2x1[false;false] size=2x1
+(iterate (generate (rel 1.0) (fn [p] true)) 2 (fn [t i] (if (< i 1) (not t) t)))
+```
+
+Der Parameter eines `fn`, der in keiner Schleife steht, zeigt nichts:
+
+```fuga clean open=function-values
+(fn [t] (if t 1.0 2.0))
+```
+
 ```python
 GPU_FORMS = {}            # head -> function(node, facts, seen) giving what the text shows of the value of such a call (chapter 67)
 STEPPED = ('iterate', 'iterate-until', 'iterate-all', 'fold')    # their delegates get the value so far as their first parameter
@@ -79,11 +120,12 @@ def shown(node, facts, seen=()):
         return 0 if args and shown(args[0], facts, seen) is not None else None
     if head == 'prev' and len(args) == 2:
         return shown(args[1], facts, seen)
-    if head == 'if' and len(args) == 3:
+    if head == 'if':
         sides = {shown(b, facts, seen) for b in args[1:]}
         return sides.pop() if len(sides) == 1 else None
-    if head == 'let' and let_parts(node) is not None:
-        return shown(let_parts(node)[2][-1], facts, seen)
+    if head == 'let':
+        parts = let_parts(node)
+        return None if parts is None else shown(parts[2][-1], facts, seen)
     if head in OPERATORS or any(c.path == node.path for c, _ in operator_calls(facts)):
         return widest([shown(a, facts, seen) for a in args])
     return None
@@ -99,7 +141,7 @@ def shown_state(node, facts, seen):
     """A name that a delegate of a loop binds to the value so far shows what the start value of the loop shows."""
     binding = binding_at(node, facts)
     f = None if binding is None or binding.index else node_at(facts, binding.place)
-    if f is None or not (is_call(f) and f.items[0].text == 'fn') or len(f.path) < 2:
+    if built_in(f, facts) != 'fn' or len(f.path) < 2:
         return None
     loop = node_at(facts, f.path[:-1])
     head = built_in(loop, facts)
@@ -308,17 +350,17 @@ Ein `readback` ohne Wert hat nicht die Schreibweise seiner Form ([[FORM-01]]):
 ```python
 def readback_parts(node):
     """(g, the start value or None, the options by name or None where they do not work out); :latest stands alone."""
-    rest = list(node.items[2:])
+    g, rest = node.items[1], list(node.items[2:])
     start = rest.pop(0) if rest and not is_keyword(rest[0]) else None
     options = {}
     while rest:
         word = rest.pop(0)
         if not is_keyword(word) or word.text in options or (word.text != ':latest' and not rest):
-            return node.items[1], start, None
+            return g, start, None
         options[word.text] = None if word.text == ':latest' else rest.pop(0)
     if set(options) - {':latest', ':delay', ':scale'} or {':latest', ':delay'} <= set(options):
-        return node.items[1], start, None
-    return node.items[1], start, options
+        return g, start, None
+    return g, start, options
 
 
 @scanner('readback')

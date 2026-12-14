@@ -28,6 +28,23 @@ Zeile 5 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-LIFT-01`; der Ausweg ist `s
   (select (< 0.5 a) b c))
 ```
 
+Ebenso über ein Volumen; die Zweige dagegen dürfen Raster sein, wenn die Bedingung keines ist:
+
+```fuga finding=E-LIFT-01@1 size=2x1
+(if (generate (vox 2 1 1) (fn [p] true)) 1.0 2.0)
+```
+
+```fuga clean value=2x1[1.0;1.0] size=2x1
+(let [c true]
+  (if c (generate (rel 1.0) (fn [p] 1.0)) (generate (rel 1.0) (fn [p] 2.0))))
+```
+
+Was `sample` liest, ist ein Wert auf der GPU; als Bedingung auf oberster Ebene ist auch er `E-LIFT-01` ([[RASTER-39]]):
+
+```fuga finding=E-LIFT-01@1 size=2x1
+(if (< 0.5 (sample (generate (rel 1.0) (fn [p] 1.0)) (vec2 0.5 0.5))) 1.0 2.0)
+```
+
 Ein Wert auf der GPU als Bedingung ist es auf oberster Ebene ([[RASTER-39]]); im Körper eines `defop`, den ein Raster erreicht, ist dieselbe Bedingung ein Texel ([[RASTER-38]]):
 
 ```fuga clean value=2x2[1.0;1.0|2.0;2.0] size=2x2
@@ -49,7 +66,7 @@ def lifted_condition(facts):
     """A raster as the condition of if, when, every-when or reset-when; a value on the GPU only on the top level."""
     bodies = gpu_bodies(facts)
     for node in calls_of(facts, lambda head: head in CONDITIONS):
-        found = shown(node.items[1], facts) if len(node.items) > 1 else None
-        if found in (2, 3) or found == 0 and on_top(node, bodies):
-            yield Finding('E-LIFT-01', node.line, 'eine Bedingung liegt auf der Ebene ihrer Form; pro Texel wählt select')
+        for condition in node.items[1:2]:
+            if shows_raster(condition, facts) or shown(condition, facts) == 0 and on_top(node, bodies):
+                yield Finding('E-LIFT-01', node.line, 'eine Bedingung liegt auf der Ebene ihrer Form; pro Texel wählt select')
 ```

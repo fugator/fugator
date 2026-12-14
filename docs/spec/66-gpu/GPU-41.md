@@ -40,7 +40,7 @@ Strings und Maps kennt das Modell nicht (Kasten `values` in [[20-expressions]]).
 def list_on_the_gpu(facts):
     """A list that a GPU body reads from outside, other than through bounded."""
     bodies = gpu_bodies(facts)
-    bounded = {n.items[1].path for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded' and len(n.items) > 1}
+    bounded = {n.items[1].path for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded' if len(n.items) == 3}
     lines = set()
     for use in facts.uses:
         atom = node_at(facts, use.path) if use.binding is not None and use.path not in bounded else None

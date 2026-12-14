@@ -20,6 +20,12 @@ Satz N30 zu P11 ([[ADR-0058]]). Die Warnung kommt nach NE1: „ist eine Grenze e
 (range 2 :max 4)
 ```
 
+Mit `:max 0` liefert es keines:
+
+```fuga clean value=[]
+(range 10 :max 0)
+```
+
 `:max` ist eine ganze Zahl; was sonst gilt, sagen die Typen:
 
 ```fuga clean open=signatures
@@ -32,8 +38,8 @@ Satz N30 zu P11 ([[ADR-0058]]). Die Warnung kommt nach NE1: „ist eine Grenze e
 def capped(original):
     """range with :max: at most that many elements."""
     def evaluate_range(node, env, run):
-        args, options = call_parts(node)
-        xs = original(Seq(node.open, node.items[:1] + tuple(args), node.line, node.path), env, run)
+        options = call_parts(node)[1]
+        xs = original(node, env, run)
         if ':max' not in options:
             return xs
         m = evaluate(options[':max'], env, run)
@@ -43,6 +49,6 @@ def capped(original):
     return evaluate_range
 
 
-OPERATIONS['range'] = (1, (':max',), ())
+OPERATIONS['range'] = (OPERATIONS['range'][0], (':max',), OPERATIONS['range'][2])
 FORMS['range'] = capped(FORMS['range'])
 ```

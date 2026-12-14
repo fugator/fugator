@@ -51,9 +51,9 @@ def place_field(value, name):
     """The fields of p and the directions of a vector; None for every other value."""
     if isinstance(value, Place):
         if name in ('px', 'size'):
-            return Vector(name, getattr(value, name))
+            return Vector(getattr(value, name))
         if name == ('uv' if len(value.size) == 2 else 'uvw'):
-            return Vector(name, tuple(middle(i, n) for i, n in zip(value.px, value.size)))
+            return Vector(tuple(middle(i, n) for i, n in zip(value.px, value.size)))
         not_modelled('signatures', f'p hat kein Feld {name}')
     if isinstance(value, Vector):
         if name not in 'xyz'[:len(value.components)] or len(name) != 1:

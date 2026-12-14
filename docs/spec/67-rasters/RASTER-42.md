@@ -42,6 +42,12 @@ Was ein Texel ist, der in jeder Richtung liegt, zählt die Zeilenfolge ([[RASTER
   (texel w (ivec3 1 0 1)))
 ```
 
+Ein Volumen aus einem Texel liest außerhalb mit `:zero` die Null:
+
+```fuga clean value=gpu[0]
+(texel (generate (vox 1 1 1) (fn [p] 7)) (ivec3 1 0 0) :edge :zero)
+```
+
 ## Modell
 
 ```python

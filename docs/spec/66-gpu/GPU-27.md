@@ -19,6 +19,23 @@ Zeile 2 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-02`; der Ausweg ist `re
   (iterate a (count a) (fn [t i] (* t 0.5)) :max 8))
 ```
 
+Ebenso die Zahl von `range`, `bounded` und `iterate-all`:
+
+```fuga finding=E-GPU-02@2 size=2x2
+(let [a (generate (rel 1.0) (fn [p] 1.0))]
+  (range (count a)))
+```
+
+```fuga finding=E-GPU-02@2 size=2x2
+(let [a (generate (rel 1.0) (fn [p] 1.0))]
+  (bounded [1 2 3] (count a)))
+```
+
+```fuga finding=E-GPU-02@2 size=2x2
+(let [a (generate (rel 1.0) (fn [p] 1.0))]
+  (iterate-all a (count a) (fn [t i] (* t 0.5)) :max 8))
+```
+
 Ein Abbruch nach einem GPU-Wert ebenso ([[GPU-47]]), auch hinter `:max`:
 
 ```fuga finding=E-GPU-02@2 size=2x2

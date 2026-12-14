@@ -81,7 +81,6 @@ class Pool:
     ring: bool            # :overflow :ring
 
     kind = None
-    gpu = False           # a pool on the GPU (chapter 66)
 
     def __str__(self):
         return ('gpu' if self.gpu else '') + '<' + '|'.join('_' if v is EMPTY else show_value(v) for v in self.places) + '>'
@@ -91,7 +90,8 @@ POOLS = {}
 
 
 def pool_of(kind, gpu=False):
-    """The class of the pools whose values are of this kind, on the CPU or on the GPU. A pool of Unit the model does not hold."""
+    """The class of the pools whose values are of this kind, on the CPU or on the GPU (gpu, chapter 66). A pool of Unit the
+    model does not hold."""
     if kind is Unit:
         not_modelled('signatures', 'ein Pool mit Werten vom Typ Unit')
     if (kind, gpu) not in POOLS:

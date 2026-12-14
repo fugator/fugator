@@ -30,6 +30,6 @@ Zeile 9 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-09`; der Ausweg ist ein
 @rule('GPU-34')
 def fold_on_the_gpu(facts):
     for node in facts.notes.get('operations', []):
-        if node.items[0].text == 'fold' and len(node.items) > 2 and collection_kind(node.items[2], facts) == 'gpu-pool':
+        if node.items[0].text == 'fold' and len(node.items) == 4 and collection_kind(node.items[2], facts) == 'gpu-pool':
             yield Finding('E-GPU-09', node.line, 'fold über einen Pool auf der GPU; ein Aggregat oder :domain :cpu')
 ```

@@ -37,6 +37,15 @@ Kleiner wird es ebenso: Bei 2 × 1 liest die eine Mitte von 1 × 1 bei 0.5, gena
   s)
 ```
 
+Aus einem Texel wird jeder Texel der neuen Größe sein Wert:
+
+```fuga clean value=1x1[1.0],2x1[1.0;1.0] size=2x1
+(let [t (+ (prev t 0) 1)
+      k (if (< t 2) 0.5 1.0)
+      s (+ (prev s (generate (rel k) (fn [p] 1.0))) (generate (rel k) (fn [p] 0.0)))]
+  s)
+```
+
 Treffen nur Raster aus Zellen aufeinander, die verschieden groß sind, gibt es keine neue Größe, und der Ausdruck scheitert ([[RASTER-24]]):
 
 ```fuga clean open=failure ticks=2 size=4x1

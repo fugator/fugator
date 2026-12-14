@@ -45,6 +45,6 @@ def key_at_pool(facts):
         kinds = known(node, kinds_in(node, facts))
         if kinds[0] == 'pool':
             yield Finding('E-SAMMLUNG-03', node.line, ':key an einem for-each über einen Pool mit :domain :cpu; dort gelten Platz und Generation')
-        elif 'pool' in kinds or 'gpu-pool' in kinds[1:]:
+        elif 'pool' in kinds:
             open_question('NR-62', f'ein Pool steht nicht als erste Sammlung im for-each mit :key in Zeile {node.line}')
 ```

@@ -24,6 +24,12 @@ Ein Aggregat über eine Sammlung der CPU bleibt ein Wert der CPU:
 (sum [1 2])
 ```
 
+Bei 1 × 1 hat das Raster einen Texel, und die Summe ist sein Wert:
+
+```fuga clean value=gpu[1.0] size=1x1
+(sum (generate (rel 1.0) (fn [p] 1.0)))
+```
+
 ## Modell
 
 ```python

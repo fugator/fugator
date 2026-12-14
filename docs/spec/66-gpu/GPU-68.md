@@ -26,6 +26,13 @@ Ein Wert mit null Dimensionen je Element kostet keine Textur, auch wenn eine Tex
   (for-each [x [1.0 2.0]] (* m x)))
 ```
 
+Über einen Pool auf der GPU ist der Körper selbst ein GPU-Körper ([[GPU-05]]); dort gibt es die Warnung nicht. Was das Ergebnis eines solchen `for-each` ist, sagen die Typen:
+
+```fuga clean open=signatures size=2x1
+(for-each [x (append (pool Float :capacity 2) [1.0 2.0])]
+  (* x (sum (generate (rel 1.0) (fn [p] 1.0)))))
+```
+
 ## Modell
 
 ```python
@@ -41,7 +48,7 @@ def texture_per_element(facts):
                 part = todo.pop()
                 if isinstance(part, Seq):
                     todo += part.items
-                    if is_call(part) and shown(part, facts) in (2, 3):
+                    if is_call(part) and shows_raster(part, facts):
                         lines.add(part.line)
     for line in sorted(lines):
         yield Finding('W-KOSTEN-01', line, 'eine Textur je Element kostet')

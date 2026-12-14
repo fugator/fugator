@@ -38,6 +38,22 @@ Ebenso ein Volumen, das erst beim Rechnen kommt:
   (readback (f) 0.0))
 ```
 
+Zeigt der Text das Volumen oder den Pool, hält das Modell schon beim Prüfen an:
+
+```fuga clean open=NR-78
+(readback (generate (vox 2 1 1) (fn [p] 1.0)) 0.0)
+```
+
+```fuga clean open=NR-78
+(readback (pool Float :capacity 2) 0.0)
+```
+
+Auch wo der Lauf das `readback` nie erreicht:
+
+```fuga clean open=NR-78
+(if false (readback (generate (vox 2 1 1) (fn [p] 1.0)) 0.0) 0.0)
+```
+
 ## Modell
 
 ```python

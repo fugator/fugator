@@ -48,6 +48,29 @@ Einem Namen folgt er dabei nur einmal; auch in einem Kreis, den [[CYCLE-01]] mel
 (let [a (prev a b) b (+ a (generate (rel 1.0) (fn [p] 1)))] (sample a (vec2 0.5 0.5)))
 ```
 
+An einem `if` und einem Texel-Operator reicht ihm ein Zweig oder ein Argument, das den Typ zeigt; an einem `let` sieht er auf den Körper:
+
+```fuga finding=E-GPU-14@2 size=2x1
+(let [g (fn [p] 1)]
+  (sample (if true (generate (rel 1.0) (fn [p] 1)) (generate (rel 1.0) g)) (vec2 0.5 0.5)))
+```
+
+```fuga finding=E-GPU-14@2 size=2x1
+(let [g (fn [p] 1)]
+  (sample (+ (generate (rel 1.0) (fn [p] 1)) (generate (rel 1.0) g)) (vec2 0.5 0.5)))
+```
+
+```fuga finding=E-GPU-14@1 size=2x1
+(sample (let [a 1] (generate (rel 1.0) (fn [p] a))) (vec2 0.5 0.5))
+```
+
+Steht als Delegate ein Name, sieht er den Typ nicht; beim Rechnen hält das Modell dann an ([[RASTER-49]]):
+
+```fuga clean open=signatures size=2x1
+(let [g (fn [p] 1)]
+  (sample (generate (rel 1.0) g) (vec2 0.5 0.5)))
+```
+
 ## Modell
 
 ```python
@@ -82,8 +105,9 @@ def kind_shown(node, facts, seen=()):
         args = args[1:]
     if head == 'prev':
         args = args[1:]
-    if head == 'let' and let_parts(node) is not None:
-        args = let_parts(node)[2][-1:]
+    if head == 'let':
+        parts = let_parts(node)
+        args = () if parts is None else (parts[2][-1],)
     if head in OPERATORS or head in ('if', 'select', 'prev', 'let'):
         return next((k for k in (kind_shown(a, facts, seen) for a in args) if k is not None), None)
     return None
