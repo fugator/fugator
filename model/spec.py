@@ -100,12 +100,18 @@ ATTRIBUTES = {'clean', 'finding', 'value', 'effects', 'open', 'ticks'}
 COMMANDS = ('check', 'queue', 'register', 'sources', 'seal', 'run', 'gaps', 'risk', 'verdicts', 'vendor')
 
 # ---- what a change may touch: the classes of `risk` ---------------------------------------------------------
-TRACKED = ('docs', 'model', '.claude', '.github', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'THIRD-PARTY.md', '.gitattributes', '.gitignore')
+TRACKED = ('docs', 'model', 'engine', '.claude', '.github', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'THIRD-PARTY.md', '.gitattributes',
+           '.gitignore')
 HISTORY = ('docs/brainstorming/', 'docs/research/')            # never removed
 PACKAGES = 'docs/brainstorming/packages/'                      # the documents of topic packages: on main they only grow at their end (ADR-0043)
 JUDGE = ('model/', '.claude/', '.github/', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'THIRD-PARTY.md', '.gitattributes', '.gitignore',
          'docs/conventions.md', 'docs/index.md', 'docs/_views/', 'docs/_templates/')    # class B
 OWNED = ('docs/product/', 'docs/glossary/')                    # class C: what the product is for, and its words
+ENGINE = 'engine/'                                             # the engine, judged by the model (ADR-0060)
+COMPARISON = 'engine/conformance/'                             # its comparison with the model (ADR-0060 sentence 1)
+STOPS = 'engine/conformance/stops.txt'                         # the list of its reasons to stop, one line each (ADR-0054 sentence 6)
+ENGINE_CODE = {'src', 'tests', 'benches', 'examples'}          # the folders where Cargo looks for the Rust code of a crate
+BUILT = ('engine', 'target')                                   # what Cargo builds: risk does not see it, as git does not
 FINAL = ('decided', 'rejected', 'superseded', 'answered', 'accepted', 'dropped')    # a status only Johannes gives
 ORDER = ('A', 'B', 'C', 'STOP')
 
@@ -969,7 +975,7 @@ def check_agents(root, vault):
             for quoted in re.findall(r'`([^`]+)`', line):
                 words = quoted.split()
                 for k, word in enumerate(words):
-                    if not word.startswith(('docs/', 'model/', '.claude/', '.github/')) or any(c in word for c in '<>*…'):
+                    if not word.startswith(('docs/', 'model/', 'engine/', '.claude/', '.github/')) or any(c in word for c in '<>*…'):
                         continue
                     if not (root / word).exists():
                         problems.append((path, n, f'names {word}; that does not exist'))
@@ -1320,6 +1326,8 @@ def tree_of(root):
                 continue
             if parts[:2] == ('.claude', 'worktrees') or parts[-1] == 'settings.local.json':    # one person's checkouts and settings
                 continue
+            if parts[:2] == BUILT:
+                continue
             files['/'.join(parts)] = path.read_bytes().replace(b'\r\n', b'\n')
     return files
 
@@ -1393,9 +1401,26 @@ def path_class(rel, old, new):
         return 'B', 'the judge and the rules of work'
     if rel.startswith(OWNED):
         return 'C', 'what the product is for and its terms'
+    if rel.startswith(ENGINE):
+        return engine_class(rel, old, new)
     if rel.startswith(('docs/spec/', 'docs/decisions/')) and rel.endswith('.md'):
         return note_class(*(None if text is None else parse_note(Path(rel), text.decode('utf-8')) for text in (old, new)))
     return 'B', 'a path the classes do not know'
+
+
+def engine_class(rel, old, new):
+    """(class, reason) for one changed file under engine/ (ADR-0060)."""
+    if rel == STOPS and old is not None and new is not None:
+        left = iter(old.split(b'\n'))
+        if all(line in left for line in new.split(b'\n')):          # what stays, in its order: only lines went
+            return 'A', 'the engine stops for fewer reasons (ADR-0060 sentence 3)'
+        return 'B', 'the engine stops for a reason more or another (ADR-0060 sentence 4)'
+    if rel.startswith(COMPARISON):
+        return 'B', 'the comparison of the engine with the model (ADR-0060 sentence 4)'
+    *folders, name = rel.split('/')
+    if name == 'README.md' or (name.endswith('.rs') and ENGINE_CODE & set(folders)):
+        return 'A', 'code or a README of the engine (ADR-0060 sentence 2)'
+    return 'B', 'what the engine is judged against or built from (ADR-0060 sentence 4)'
 
 
 def fingerprint(vault, drivers, other):
@@ -1421,7 +1446,11 @@ def cmd_risk(args):
        stopped at an open question gets a verdict, or an input of a session that stopped at an open
        question gets a result or a fault of the program.
     STOP: something that never happens: history or a note removed, the text of a decided decision changed,
-          the document of a topic package changed other than at its end, an entry under errata changed or removed."""
+          the document of a topic package changed other than at its end, an entry under errata changed or removed.
+
+    Under engine/ (ADR-0060), Rust code in a folder src, tests, benches or examples and a README.md are A, outside the
+    comparison with the model under engine/conformance/; so is a change after which the list of reasons to stop only lacks
+    lines. Every other change there is B. What Cargo builds into engine/target/ is not seen."""
     root = Path(args['vault']).resolve().parent
     if not args['base']:
         print('risk needs --base: a git ref such as origin/main, or a folder')
