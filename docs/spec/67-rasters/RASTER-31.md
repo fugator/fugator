@@ -26,7 +26,7 @@ Ohne Raster ruft es sich wie jedes `defop`:
 (halb 3.0)
 ```
 
-Ein Operator mit Zustand ist `E-LIFT-02` ([[GPU-31]]). Einer mit einem Delegate als Parameter, einem Parameter vom Typ einer Funktion ([[FN-27]]), wird nicht geliftet und passt nicht zum Raster; welcher Befund dort gilt, sagen die Typen der Raster, und das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]). Ebenso bei jedem anderen Typ als `Int`, `Float` und `Bool` an einem Parameter oder am Ergebnis, etwa einem String, einem Record oder einem Enum: Ob er ein Texel-Typ ist, sagen die Typen der Raster:
+Ein Operator mit Zustand ist `E-LIFT-02` ([[GPU-31]]). Einer mit einem Delegate als Parameter, einem Parameter vom Typ einer Funktion ([[FN-27]]), wird nicht geliftet und passt nicht zum Raster; welcher Befund dort gilt, sagen die Typen der Raster, und das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]). Ebenso bei jedem anderen Typ als `Int`, `Float` und `Bool` an einem Parameter oder am Ergebnis, etwa einem String, einem Record oder einem Enum. Ein String ist kein Texel-Typ, aber welcher Befund dort gilt, sagen erst die Typen der Raster; ein Enum ohne Payload ist nach dem Satz einer, doch ein Raster aus Fällen oder aus Records kennt das Modell nicht, dort ist ein Texel eine Zahl oder ein `Bool` ([[RASTER-09]], [[NR-80]]):
 
 ```fuga clean open=raster-signatures size=2x2
 (defop wende [(x Float) (f (Fn [Float] Float))] -> Float (f x))

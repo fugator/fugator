@@ -49,7 +49,7 @@ Ein Pool auf der GPU, dessen Element selbst ein `Id` ist, trägt keinen Texel-Ty
 (count (pool Id :capacity 4))
 ```
 
-Ebenso `Unit`, das im Pool auf der CPU stehen darf wie in jedem Typ ([[EFFECT-04]]): Ein Texel ist eine Zahl oder ein `Bool` ([[RASTER-09]]), und ob `Unit` auf der GPU ein Texel-Typ ist, sagt kein Text:
+Ebenso `Unit`, das im Pool auf der CPU stehen darf wie in jedem Typ ([[EFFECT-04]]): Nach [[RASTER-31]] ist es kein Texel-Typ, denn es ist weder eine Zahl noch ein Enum; welchen Code das im Pool auf der GPU hat, sagt kein Text:
 
 ```fuga clean open=texel-types
 (count (pool Unit :capacity 2))

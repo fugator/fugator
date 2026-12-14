@@ -49,6 +49,7 @@ Mit `:init` sind die Plätze in ihrer Ordnung belegt; das ist die Ordnung des Be
 def eval_pool(node, env, run):
     options = call_parts(node)[1]
     size = evaluate(options[':capacity'], env, run)
+    one_kind(f':capacity in Zeile {node.line}', [size], ('Int',))   # the checker sees to an Int, but not at a raster (box raster-signatures in 67-rasters)
     if size < 0:
         open_question('NR-61', f'Pool mit :capacity {size} in Zeile {node.line}')
     ring = ':overflow' in options

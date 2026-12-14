@@ -349,7 +349,7 @@ def kinds_of(node, facts, seen=()):
         parts = call_parts(node)
         return {'pool' if parts and ':domain' in parts[1] and text_of(parts[1][':domain']) == ':cpu' else 'gpu-pool'}
     if head == 'for-each' and each_parts(node) is not None:
-        if resolved(typing(facts).types[each_parts(node)[2][-1].path]) in (UNIT_TYPE, ANY):
+        if resolved(typing(facts).types.get(each_parts(node)[2][-1].path, ANY)) in (UNIT_TYPE, ANY):
             return {None}                                # a collection only where its body is not Unit (EACH-03, EFFECT-05)
         return kinds_of(each_parts(node)[0][0][1], facts, seen)
     if head in ('filter', 'append') and args:

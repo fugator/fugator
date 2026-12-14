@@ -492,6 +492,8 @@ class Builder:
     fields: tuple         # the names of the fields of a record; None for a case
 
     def __call__(self, args, run, call):
+        for check in BUILDING:
+            check(self.name, args, call)
         if self.fields is None:
             return Case(self.name, tuple(args))
         given = {k.text[1:]: v for k, v in zip(args[::2], args[1::2])}

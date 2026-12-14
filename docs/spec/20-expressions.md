@@ -607,6 +607,7 @@ DEFINED = []              # functions(trees, env) that give the names the defini
 MEANINGS = []             # functions(value, node, called, run) -> what the value of a name means at the place where it stands; called: the name is the head of a call (chapters 52, 59)
 TYPED = []                # functions(trees) -> {written place: name of its type} (chapter 54)
 FIELDS = []               # functions(value, name) giving the field of that name of a value; None where they do not know it (chapters 56, 67)
+BUILDING = []             # functions(name, values, call) asked before a record or a case is built from these values (chapter 67)
 
 
 def types_of(trees):
@@ -661,6 +662,8 @@ def evaluate(node, env, run):
             return FORMS[head](node, env, run)
         if head.split('.')[0] in env.places:
             value = value_of_name(node.items[0], env, True, run)
+            if not callable(value):      # the checker sees to calls, but not where it does not know a type (box raster-signatures in 67-rasters)
+                not_modelled('raster-signatures', f'{head} in Zeile {node.line} ist keine Funktion')
             return value([evaluate(a, env, run) for a in node.items[1:]], run, node)
         if head in OPERATORS:
             return apply_operator(head, [evaluate(a, env, run) for a in node.items[1:]])

@@ -30,6 +30,7 @@ class Con:
     """A known type: its name and its arguments, such as (List Int) or (Fn [Int] Float)."""
     name: str
     args: tuple = ()
+    raster: bool = field(default=False, compare=False)    # ANY for a raster, whose type the checker does not know (chapter 67)
 
 
 INT, FLOAT, BOOL, STRING, KEYWORD, UNIT_TYPE, ID = (Con(n) for n in ('Int', 'Float', 'Bool', 'String', 'Keyword', 'Unit', 'Id'))
@@ -270,7 +271,7 @@ def of_name(node, t, code='E-TYP-09'):
         return ANY                # reported as E-NAME-01 or as a circle (LET-03, CYCLE-01); its type says nothing more
     if use.binding in t.own and resolved(t.own[use.binding]) == ANY:
         t.wanted.setdefault(use.binding, [])             # the name is used (unused)
-        return fields_of(node, ANY, t)    # depends on a hole or on what only the library knows (TYPE-07)
+        return fields_of(node, resolved(t.own[use.binding]), t)    # depends on a hole or on what only the library knows (TYPE-07)
     if use.binding in t.schemes:
         got = t.schemes[use.binding](node)
     else:
@@ -343,7 +344,7 @@ def operator(head, node, args, t):
         leave_open(t.facts, 'library', f'{head} mit {len(args)} Argumenten in Zeile {node.line}')    # NM: variadic operators
         return ANY
     if any(seen(a, t) == ANY for a in args):           # depends on a hole or on what only the library knows (TYPE-07)
-        return ANY
+        return next((seen(a, t) for a in args if is_raster(seen(a, t))), ANY)    # a raster stays one (RASTER-31)
     if head == 'not':
         t.expect(BOOL, args[0], node.line, 'not')
         return BOOL
@@ -432,7 +433,7 @@ def body_type(body, t, code='E-TYP-09'):
 NAMES = []                # functions(typing) that note the names of the types the program defines (chapters 56, 59)
 DECLARE = []              # functions(typing) that note the signatures, the fields and the cases the program defines
 DEFINE = []               # functions(typing) that type the bodies of the definitions on the top level
-UNKNOWN = []              # functions(node, facts) -> True where the text shows a raster, whose type the checker does not know (chapter 66)
+UNKNOWN = []              # functions(node, facts) -> what the text shows of a raster there, (dimensions, kind of its texels or None); None where it shows none (chapter 67)
 
 
 def typing(facts):
@@ -451,13 +452,29 @@ def typing(facts):
 
 
 def beside_unknown(t):
-    """A raster has a type the checker does not know (box raster-signatures in 67-rasters): where the text shows one
-    beside a value it does not show as one, and their types must fit together, the checker cannot say whether they
-    do, and the model stops. After a finding the program has its verdict."""
+    """A raster has a type the checker does not know (box raster-signatures in 67-rasters): where one stands among
+    values whose types must fit together, the checker cannot say whether they do, and the model stops, beside a
+    finding too, which it is sure of; unless all are rasters whose dimensions and texels the text shows alike. A raster
+    is what the text shows as one, or what has the type of one at the end."""
     for nodes, line, what in t.besides:
-        unknown = [any(f(n, t.facts) for f in UNKNOWN) for n in nodes]
-        if any(unknown) and not all(unknown) and not t.found:
-            leave_open(t.facts, 'raster-signatures', f'{what} in Zeile {line}: ein Raster neben einem anderen Wert')
+        if len(nodes) < 2:
+            continue
+        shown = [next((s for s in (f(n, t.facts) for f in UNKNOWN) if s is not None), None) for n in nodes]
+        rasters = [s if s is not None else (None, None) if is_raster(final_type(n, t)) else None for n, s in zip(nodes, shown)]
+        if any(r is not None for r in rasters) and not (len(set(rasters)) == 1 and None not in rasters[0]):
+            leave_open(t.facts, 'raster-signatures', f'{what} in Zeile {line}: ein Raster neben einem Wert, dessen Typ dazu der Prüfer nicht sieht')
+
+
+def final_type(node, t):
+    """The type of an expression once the uses have met; of a name, the type of the name itself (TYPE-02)."""
+    use = t.use_at.get(node.path)
+    if is_name(node) and '.' not in node.text and use is not None and use.binding in t.own:
+        return seen(t.own[use.binding], t)
+    return seen(t.types.get(node.path, ANY), t)
+
+
+def is_raster(typ):
+    return isinstance(typ, Con) and typ.raster
 
 
 def settle(t):

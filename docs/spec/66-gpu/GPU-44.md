@@ -26,7 +26,7 @@ Mit `:max 0` liefert es keines:
 (range 10 :max 0)
 ```
 
-`:max` ist eine Zahl von Elementen, ein `Int` wie an `iterate` ([[COLL-44]]); was sonst gilt, sagen die Typen ([[TYPE-04]], [[ADR-0063]] T4):
+`:max` ist eine Zahl von Elementen, ein `Int` wie an `iterate`, wo es Schritte zählt ([[COLL-43]]); seinen Typ nennt kein Satz, das ist eine Lesart ([[ADR-0063]]). Was sonst gilt, sagen die Typen ([[TYPE-04]], [[ADR-0063]] T4):
 
 ```fuga finding=E-TYP-09@1
 (range 2 :max 4.0)

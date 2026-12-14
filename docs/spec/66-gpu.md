@@ -139,6 +139,12 @@ def widest(found):
 
 def shown_state(node, facts, seen):
     """A name that a delegate of a loop binds to the value so far shows what the start value of the loop shows."""
+    start = loop_start(node, facts)
+    return None if start is None else shown(start, facts, seen)
+
+
+def loop_start(node, facts):
+    """The start value of the loop whose delegate binds this name to the value so far; None for any other name."""
     binding = next((use.binding for use in facts.uses if use.path == node.path), None)
     f = None if binding is None or binding.index else node_at(facts, binding.place)
     if built_in(f, facts) != 'fn' or len(f.path) < 2:
@@ -147,7 +153,7 @@ def shown_state(node, facts, seen):
     head = built_in(loop, facts)
     if head not in STEPPED or f.path[-1] - 1 not in OPERATIONS[head][2]:
         return None
-    return shown(loop.items[1], facts, seen)
+    return loop.items[1]
 
 
 def shows_raster(node, facts):
@@ -156,7 +162,6 @@ def shows_raster(node, facts):
 
 
 AGGREGATED.append(shows_raster)
-UNKNOWN.append(shows_raster)
 ```
 
 ## GPU-Körper
