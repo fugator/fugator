@@ -730,7 +730,6 @@ def fixed_size(typ, node, t):
 
 An der Stelle eines Typs steht ein Typ, den entschiedener Text nennt, ein Typ, den das Programm definiert, oder in der Signatur eines `defop` oder Interfaces eine Typvariable ([[TYPE-08]], [[TYPE-09]]); bei jedem anderen großgeschriebenen Namen hält das Modell an `library` an. Ein `defop` ist generisch: Jeder Gebrauch bekommt frische Typen für seine Typvariablen ([[ADR-0063]], Z4). Für den Lauf gibt das Kapitel jedem Ausdruck seinen Typ mit (`TYPED` in [[20-expressions]]): Ein Zahlliteral ohne Punkt, dessen Typ `Float` ist, ist dann ein `Float`.
 
-
 Einer dieser Typen ist `Id` ([[IFACE-01]], [[COLL-15]], [[EACH-21]]); einen Wert davon gibt nur die Bibliothek, etwa `new-id`. Ein `Id` vergleicht von selbst, und es ist ein Schlüssel:
 
 ```fuga clean value=2
