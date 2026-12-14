@@ -5,7 +5,7 @@ title: "Reine Rekursion ist erlaubt, auch wenn sie liest"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "noch keine: Das Modell hält an jeder Rekursion an (Kasten `recursion` in [[52-defop]])"
+implementation: "kein eigener Code: Reine Rekursion bekommt keinen Befund ([[PURE-27]]); das Modell rechnet sie bis vier Aufrufe tief ([[PURE-30]])"
 ---
 # PURE-26 Reine Rekursion ist erlaubt, auch wenn sie liest
 
@@ -13,16 +13,16 @@ implementation: "noch keine: Das Modell hält an jeder Rekursion an (Kasten `rec
 
 Der zweite Satz von Z12 ([[ADR-0042]]); „er“ ist ein rekursiver Operator ([[PURE-25]]). `kern.md` 3 Nr. 6: „Rekursion ist nur reinen Operatoren auf der CPU erlaubt“; rein heißt ohne Zustand und ohne Wirkung ([[PURE-05]]), Lesen ist erlaubt. G12 der Probe ruft `hoch` unter `:pure` auf.
 
-Der Satz verlangt 8. Das Modell hält an jeder Rekursion an:
+Der Satz verlangt 8:
 
-```fuga clean open=recursion
+```fuga clean value=8
 (defop hoch [(n Int)] -> Int (if (< n 1) 1 (* 2 (hoch (- n 1)))))
 (hoch 3)
 ```
 
-`schritte` liest `tick-dt` und ist rein, also erlaubt:
+`schritte` liest `tick-dt` und ist rein, also erlaubt. Das Modell kennt `tick-dt` nicht:
 
-```fuga clean open=recursion
+```fuga clean open=library
 (defop schritte [(n Int)] -> Float (if (< n 1) 0.0 (+ tick-dt (schritte (- n 1)))))
 (schritte 3)
 ```
