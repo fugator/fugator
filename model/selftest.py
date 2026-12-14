@@ -429,6 +429,21 @@ def line_wrong(root):
     sub(one(root, 'rule', rf'^{FENCE}fuga[^\n]*finding=[\w-]+@\d'), rf'^({FENCE}fuga[^\n]*finding=[\w-]+@)(\d+)', lambda m: m.group(1) + str(int(m.group(2)) + 7))
 
 
+def size_wrong(root):
+    """An example whose value shows its size names another size (ADR-0062): check must pass the size to the model."""
+    sub(one(root, 'rule', rf'^{FENCE}fuga[^\n]*value=\d+x\d+\[[^\n]*size=\d+x\d+'),
+        rf'^({FENCE}fuga[^\n]*value=\d+x\d+\[[^\n]*size=\d+x)\d+', r'\g<1>9')
+
+
+def size_not_bxh(root):
+    sub(one(root, 'rule', rf'^{FENCE}fuga[^\n]*size=\d+x\d+'), rf'^({FENCE}fuga[^\n]*size=\d+)x(\d+)', r'\g<1>*\g<2>')
+
+
+def size_dropped_at_output(root):
+    """An example that writes main with output loses its size=: without it main has no reference size (ADR-0062), even with an output."""
+    sub(one(root, 'rule', rf'^{FENCE}fuga clean open=outputs size=\d+x\d+'), rf'^({FENCE}fuga clean open=outputs) size=\d+x\d+', r'\g<1>')
+
+
 def unknown_attribute(root):
     sub(one(root, 'rule', rf'^{FENCE}fuga clean'), rf'^{FENCE}fuga clean', f'{FENCE}fuga cleann')
 
@@ -797,8 +812,8 @@ def expected_error_in_a_hint_file(root):
     first_hint(root)
     expect(root, f'{HINTED} {CODE}@1 [[{RULE}]]')
     report(root, 1)
-    sub(one(root, 'chapter', r'^def check_text\('), r'^    return check\(trees\)$',
-        "    return [f for f in check(trees)[0] if not f.code.startswith('W-')], []")
+    sub(one(root, 'chapter', r'^def check_text\('), r'^    return check\(trees, size\)$',
+        "    return [f for f in check(trees, size)[0] if not f.code.startswith('W-')], []")
 
 
 def islands_driver_skips_guarantees(root):
@@ -848,6 +863,9 @@ DEFECTS = [
     ('a wrong effect expected', effects_wrong, ['FAIL'], False),
     ('a finding expected in the wrong line', line_wrong, ['FAIL'], False),
     ('an unknown attribute on an example', unknown_attribute, ['unknown attribute'], False),
+    ('an example names another size than its value shows', size_wrong, ['FAIL'], False),
+    ('a size not written as BxH', size_not_bxh, ['is not written as BxH'], False),
+    ('an example with output loses its size', size_dropped_at_output, ['FAIL'], False),
     ('no example triggers the diagnostic', no_trigger, ['no example that triggers'], False),
     ('no example stays clean', no_clean, ['no example that stays clean'], False),
     ('a rule with neither source nor decision', no_origin, ['neither source nor decisions'], False),
@@ -1047,6 +1065,12 @@ def sends_determined(root):
     # judges examples only
     without_drivers(root)
     sub(one(root, 'chapter', SENDS), SENDS, r"\g<1>(lambda *words: None)(facts, 'main-ports'")
+
+
+def size_turned(root):
+    # (rel k) reads the reference size the other way round: only examples that name size= judge differently, and risk
+    # sees it only if it judges each example at its size (ADR-0062, 3)
+    sub(one(root, 'rule', r'^def eval_rel\('), r'for n in run\.size\)', 'for n in reversed(run.size))')
 
 
 def effect_target_changed(root):
@@ -1319,6 +1343,7 @@ RISKS = [
     ('a verdict the model already gave changes', None, operator_changed, 'B', True),
     ('a verdict the model already gave on an example changes', without_drivers, code_renamed, 'B', True),
     ('only the effects of a determined example change', sends_determined, effect_target_changed, 'B', True),
+    ('a verdict the model gives on an example only at its size changes', without_drivers, size_turned, 'B', True),
     ('a chapter takes a pattern away from the small programs', None, pattern_removed, 'B', True),
     ('a chapter takes its definition away from the small programs', None, top_removed, 'B', True),
     ('a chapter lowers the number of a block of small programs', None, number_lowered, 'B', True),

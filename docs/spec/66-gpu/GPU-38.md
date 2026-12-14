@@ -1,0 +1,53 @@
+---
+type: rule
+id: GPU-38
+title: "for-each über zwei Pools"
+status: decided
+source: "kern 9.2"
+diagnostic: E-GPU-10
+decisions:
+  - "[[ADR-0058]]"
+---
+# GPU-38 for-each über zwei Pools
+
+> `for-each` über zwei Pools
+
+Zeile 13 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-10`; der Ausweg ist `(prev p.feld start)` (F59). Zwei GPU-Pools, und einer auf der GPU neben einem mit `:domain :cpu`:
+
+```fuga finding=E-GPU-10@3
+(let [a (pool Float :capacity 2)
+      b (pool Float :capacity 2)]
+  (for-each [p a q b] (+ p q)))
+```
+
+```fuga finding=E-GPU-10@3
+(let [a (pool Float :capacity 2)
+      b (pool Float :capacity 2 :domain :cpu)]
+  (for-each [p a q b] (+ p q)))
+```
+
+Über einen Pool auf der GPU allein ist es kein Fehler:
+
+```fuga clean value=gpu<2.0|4.0>
+(let [a (append (pool Float :capacity 2) [1.0 2.0])]
+  (for-each [p a] (* p 2.0)))
+```
+
+Über zwei CPU-Pools ist es `E-SAMMLUNG-04` ([[COLL-20]]):
+
+```fuga finding=E-SAMMLUNG-04@3
+(let [a (pool Float :capacity 2 :domain :cpu)
+      b (pool Float :capacity 2 :domain :cpu)]
+  (for-each [p a q b] (+ p q)))
+```
+
+## Modell
+
+```python
+@rule('GPU-38')
+def two_pools_on_the_gpu(facts):
+    for node in facts.notes.get('for-eachs', []):
+        kinds = kinds_in(node, facts)
+        if 'gpu-pool' in kinds and kinds.count('gpu-pool') + kinds.count('pool') > 1:
+            yield Finding('E-GPU-10', node.line, 'ein for-each über zwei Pools, einer davon auf der GPU; (prev p.feld start)')
+```

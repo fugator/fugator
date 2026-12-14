@@ -34,7 +34,7 @@ class Use:
     binding: object       # the Binding the name means; None if the model does not know the name
     how: str              # 'ready': bound before; 'forward': bound later in the same form;
                           # 'ambiguous': a later name of the same form and a name further out both fit
-    in_prev: bool         # the name is what a prev looks back at
+    in_prev: bool         # the name is what a prev or a readback looks back at (chapter 66)
     owner: object         # the Binding whose expression contains the use, or None
     path: tuple = ()      # where the name stands
 
@@ -47,6 +47,7 @@ class Facts:
     undetermined: list = field(default_factory=list)    # third verdicts the walk reaches, and those a rule leaves open beside its finding
     notes: dict = field(default_factory=dict)           # what single chapters collect for their rules
     top: list = field(default_factory=list)             # the trees on the top level, as the reader gave them
+    size: tuple = None                                  # the reference size of main, where the run names one (chapter 67)
 
     def note(self, key, entry):
         self.notes.setdefault(key, []).append(entry)
@@ -367,7 +368,7 @@ Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Pro
   strokes)
 ```
 
-```fuga clean open=library
+```fuga clean open=library size=2x1
 (let [p (generate (rel 1.0) (fn [p] (fbm p)))]
   p)
 ```
@@ -536,6 +537,7 @@ class Run:
     reads: list = field(default_factory=list)     # (cell, value) for each prev that read a cell in this tick
     shapes: dict = field(default_factory=dict)    # path of a fn -> the kinds of the arguments it got in this tick
     effects: list = field(default_factory=list)   # (target, value, line) for each effect of this tick, in their order (EFFECT-14)
+    size: tuple = None                            # the reference size of main, where the run names one (chapter 67)
 
 
 def lies_in(place, part):
@@ -550,6 +552,7 @@ class Env:
 
 
 DEFINED = []              # functions(trees, env) that give the names the definitions on the top level define (chapter 52)
+FIELDS = []               # functions(value, name) giving the field of that name of a value; None where they do not know it (chapter 67)
 ```
 
 Ein Teil des Programms kann an mehreren Stellen rechnen: der Körper eines `defop` an jeder Stelle, die ihn aufruft ([[52-defop]]). Jede solche Instanz liegt an einem eigenen Ort, und ihre Zellen liegen in ihr. Ihr Ort ist der Ort der Stelle, dann `AT`, dann der Ort, an dem der Teil geschrieben steht. Was am geschriebenen Programm hängt und nicht an der Instanz, fragt nach dem geschriebenen Ort ([[FN-06]]).
@@ -593,6 +596,14 @@ def evaluate(node, env, run):
             return env.values[node.text]
         assert node.text not in env.places, f'{node.text} is read before it has a value; the checker must reject this'
         not_modelled('library', f'Name {node.text}')
+    if begins_with_name(node):                           # a field path: the fields of the value of the name before its first point
+        head, *names = node.text.split('.')
+        if head not in env.values:                       # a name after it, as in prev, or one the model does not know
+            not_modelled('values', f'Feldpfad {node.text} in Zeile {node.line}')
+        value = env.values[head]
+        for name in names:
+            value = field_of(value, name, node)
+        return value
     if is_call(node):
         head = node.items[0].text
         if head in FORMS and (head in CORE_FORMS or head not in env.places):
@@ -609,6 +620,15 @@ def evaluate(node, env, run):
     not_modelled('values', f'Zeile {node.line}')
 
 
+def field_of(value, name, node):
+    """The field of a value: what the chapter of its form says; where none says it, the model stops."""
+    for read in FIELDS:
+        found = read(value, name)
+        if found is not None:
+            return found
+    not_modelled('values', f'Feld {name} in Zeile {node.line}')
+
+
 def evaluate_body(body, env, run):
     """A body is a sequence of expressions; its value is that of the last (LET-05). That those before it are Unit, the checker sees to (LET-12)."""
     value = None
@@ -618,6 +638,12 @@ def evaluate_body(body, env, run):
 ```
 
 Der Kopf eines Aufrufs ist ein Name wie jeder andere: Bindet ein `let` oder ein Parameter ihn, wird sein Wert aufgerufen, auch wenn ein Operator oder eine Form des Modells so heißt, die keine Kernform ist ([[LET-10]]). Ebenso der Name, den ein `defop` definiert ([[52-defop]]). Was das Aufrufen heißt, sagt das Kapitel der Form, die den Wert liefert ([[50-fn]], [[52-defop]]); ist der Wert keine Funktion, ist das Programm nicht bestimmt (Kasten `signatures`). Der Wert bekommt die Argumente, den Tick und den Aufruf selbst, denn an dessen Ort legt ein Operator seine Instanz.
+
+Ein Feldpfad liest die Felder des Werts, den der Name vor seinem ersten Punkt hat ([[LET-07]]), eines nach dem anderen. Welche Felder ein Wert hat, sagt das Kapitel seiner Form, für das `p` des Delegates von `generate` etwa [[RASTER-10]]. Wo keines es sagt, hält das Modell an (Kasten `values`):
+
+```fuga clean open=values
+(let [a 1] a.x)
+```
 
 Ein Körper rechnet seine Ausdrücke in ihrer Folge, und sein Wert ist der des letzten ([[LET-05]]); so rechnen ihn `let`, `fn`, `defop`, `reset-when`, `every-when`, `do`, `for-each` für jedes Element ([[EACH-02]]) und die Ausdrücke von `main` ([[TICK-06]]). Dass alle vor dem letzten den Typ `Unit` haben, prüft der Prüfer, bevor gerechnet wird ([[LET-12]]).
 

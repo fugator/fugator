@@ -50,7 +50,7 @@ Der Prüfer liest auch, was in einem `prev` steht. Nur der bloße Name darf nach
 
 ## Modell
 
-Der Prüfer schreibt zu jedem `prev` auf, worauf es zurückblickt, mit welchem Startwert und wo es steht.
+Der Prüfer schreibt zu jedem `prev` auf, worauf es zurückblickt, mit welchem Startwert und wo es steht. Ebenso schreibt er ein `readback` auf, mit seinem Kopf ([[GPU-54]]); ohne Startwert ist es nicht `E-ZUSTAND-02`, sondern `E-GPU-13` ([[GPU-49]]).
 
 ```python
 @dataclass(eq=False)
@@ -60,6 +60,7 @@ class PrevNote:
     target: object        # the Use if prev looks back at a name, else None
     start: object         # the start expression as written, or None
     unclear: bool         # at _ or a field path with no name before its first point: whether that is a name is open
+    head: str = 'prev'    # the form: a readback is noted as a prev over an expression without a name (GPU-54)
 
 
 @scanner('prev')
@@ -86,6 +87,6 @@ def scan_prev(node, scope, owner, facts):
 @rule('PREV-01')
 def prev_without_start(facts):
     for p in facts.notes.get('prevs', []):
-        if p.start is None:
+        if p.start is None and p.head == 'prev':
             yield Finding('E-ZUSTAND-02', p.line, 'prev ohne Startwert')
 ```
