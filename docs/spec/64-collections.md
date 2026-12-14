@@ -339,7 +339,7 @@ Wo er den Typ des letzten Ausdrucks nicht kennt, etwa an einem `prev` ([[NR-45]]
 
 ![[NR-62]]
 
-`:init` ist der Startwert jedes Platzes (kern 4.2 Nr. 2) und bekommt deshalb zu E-REIN-01 aus [[FN-02]], [[FN-12]] und [[FN-13]] auch E-REIN-05 ([[PURE-12]]):
+`:init` ist der Startwert jedes Platzes (kern 4.2 Nr. 2) und bekommt deshalb zu E-REIN-01 aus [[FN-02]], [[FN-12]] und [[FN-13]] auch E-REIN-05 ([[PURE-12]]). Ein `:init` ist eine Stelle: Liegen in ihm `fn` ineinander, zählt für E-REIN-05 nur der äußerste, denn er umfasst die anderen; jeder `fn` bekommt sein E-REIN-01 ([[ADR-0069]]). Liegt ein `:init` in einem anderen, bekommt jeder sein E-REIN-05, mit derselben Meldung, wie [[COLL-58]] es für zwei `:key` ineinander tut:
 
 ```python
 from dataclasses import replace
@@ -347,11 +347,12 @@ from dataclasses import replace
 
 @rule('PURE-12')
 def state_in_init(facts):
-    inits = facts.notes.get('inits', [])
-    fns = [(f, owner) for f, owner in facts.notes.get('fns', []) if any(lies_in(f.path, i.path) for i in inits)]
-    only = replace(facts, notes={**facts.notes, 'fns': fns})
-    for f in [*state_in_fn(only), *reading_call_in_branch_of_fn(only), *stateful_call_in_fn(only)]:
-        yield Finding('E-REIN-05', f.line, ':init ist der Startwert jedes Platzes und hat keinen eigenen Zustand')
+    for i in facts.notes.get('inits', []):
+        inside = [(f, owner) for f, owner in facts.notes.get('fns', []) if lies_in(f.path, i.path)]
+        outer = [(f, owner) for f, owner in inside if not any(g is not f and lies_in(f.path, g.path) for g, _ in inside)]
+        only = replace(facts, notes={**facts.notes, 'fns': outer})
+        for f in [*state_in_fn(only), *reading_call_in_branch_of_fn(only), *stateful_call_in_fn(only)]:
+            yield Finding('E-REIN-05', f.line, ':init ist der Startwert jedes Platzes und hat keinen eigenen Zustand')
 ```
 
 ## `append`

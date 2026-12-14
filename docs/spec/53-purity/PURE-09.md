@@ -5,7 +5,8 @@ title: "Liegt eine Stelle in einer anderen, bekommt jede ihren Befund"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "keine eigene: Jede Stelle hat ihre Regel, und jede meldet für sich ([[FN-02]], [[FN-12]], [[FN-13]], [[PREV-06]], [[PREV-09]], [[EVERY-03]], [[ENTER-09]], [[DEFOP-18]], [[PURE-19]], [[PURE-27]]); Methoden kennt das Modell nicht ([[PURE-33]]). Liegen zwei Stellen derselben Art ineinander, hält es an der Frage [[NR-72]] an"
+  - "[[ADR-0069]]"
+implementation: "keine eigene: Jede Stelle hat ihre Regel, und jede meldet für sich ([[FN-02]], [[FN-12]], [[FN-13]], [[PREV-06]], [[PREV-09]], [[EVERY-03]], [[ENTER-09]], [[DEFOP-18]], [[PURE-19]], [[PURE-27]]); Methoden kennt das Modell nicht ([[PURE-33]]). Liegen zwei Stellen derselben Art ineinander, gibt jede Regel ihren Befund einmal je Stelle (`per_place` in [[40-state]], [[ADR-0069]])"
 ---
 # PURE-09 Liegt eine Stelle in einer anderen, bekommt jede ihren Befund
 
@@ -20,4 +21,11 @@ Ein `fn` im Startwert legt eine Zelle auf seinen Parameter an: Der Startwert bek
   a)
 ```
 
-Ob auch zwei Stellen derselben Art, ein `fn` in einem `fn` oder ein Startwert in einem Startwert, je ihren Befund bekommen, fragt [[NR-72]].
+Das gilt auch für zwei Stellen derselben Art, einen `fn` in einem `fn` oder einen Startwert in einem Startwert ([[ADR-0069]], [[NR-72]]). Die Zelle, die `g` auf seinem Parameter anlegt, liegt in `g` und in `f`, und jeder bekommt E-REIN-01:
+
+```fuga finding=E-REIN-01@2,E-REIN-01@2
+(let [f (fn []
+          (let [g (fn [y] (prev y 0))]
+            (g 1)))]
+  (f))
+```
