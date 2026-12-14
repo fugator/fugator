@@ -78,15 +78,24 @@ Ohne solche Formen im Körper rechnet das Modell:
   (f 3))
 ```
 
-Liest der Körper `(entered?)`, hält das Modell an, wo der Aufruf im Körper eines `reset-when` oder eines `every-when` steht, wie an einem `(entered?)`, das selbst dort steht ([[46-entered]], Kästen `reset-entry` und `slower-entry`):
+Liest der Körper `(entered?)`, liest es den Kontext um den Aufruf, auch wo der Aufruf im Körper eines `reset-when` oder eines `every-when` steht, wie ein `(entered?)`, das selbst dort steht ([[ENTER-07]], [[ENTER-08]]):
 
-```fuga clean open=reset-entry
+```fuga clean value=true,false,false
 (defop frisch [] -> Bool (entered?))
 (reset-when true (frisch))
 ```
 
-```fuga clean open=slower-entry
+```fuga clean value=true,false,false
 (defop frisch [] -> Bool (entered?))
+(every-when true (frisch))
+```
+
+Ebenso, wenn das `(entered?)` im Körper des `defop` in einem Startwert steht und der Aufruf im Körper eines `every-when` ([[ENTER-11]]):
+
+```fuga clean value=true,false,false
+(defop frisch [] -> Bool
+  (let [e false]
+    (prev e (entered?))))
 (every-when true (frisch))
 ```
 
@@ -115,18 +124,10 @@ def instance_context(facts):
     """Where the model stops: a call in a context the model does not carry for an instance."""
     fns = [node for node, owner in facts.notes.get('fns', [])]
     prevs = facts.notes.get('prevs', [])
-    resets = [e for node in facts.notes.get('resets', []) for e in node.items[2:]]
-    slower = [e for node in facts.notes.get('every-whens', []) for e in node.items[2:]]
-    entered = [n.path for n in facts.notes.get('entered', [])]
     for call, defop in operator_calls(facts):
         name = defop.items[1].text
         if in_body(defop, state_places(facts), facts):
             if any(lies_in(call.path, f.path) for f in fns) or any(in_start_of(call.path, p) for p in prevs):
                 not_modelled('derived', f'{name} in Zeile {call.line} kann Zustand haben und steht in einem fn oder einem Startwert')
-        if in_body(defop, entered, facts):
-            if any(lies_in(call.path, e.path) for e in resets):
-                not_modelled('reset-entry', f'{name} in Zeile {call.line} liest (entered?) im Körper eines reset-when')
-            if any(lies_in(call.path, e.path) for e in slower):
-                not_modelled('slower-entry', f'{name} in Zeile {call.line} liest (entered?) im Körper eines every-when')
     return []
 ```
