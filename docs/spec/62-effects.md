@@ -474,3 +474,12 @@ Im Körper eines Operators, den ein `fn` aufruft, hält das Modell am Ziel an, h
 
 > [!missing] dry-run
 > Ein Probelauf ([[EFFECT-13]]): Er rechnet ein Programm, ohne dass eine seiner Wirkungen hinausgeht und ohne den Zustand des laufenden Programms zu schreiben. Das Modell kennt keinen Probelauf; was ein Tick an Wirkungen ablegt, gibt `run_ticks` als Daten zurück und führt nichts aus.
+
+## Kleine Programme
+
+Was dieses Kapitel den kleinen Programmen des Treibers beisteuert, nach [[ADR-0061]] nur in Programmen bis 5 Knoten (`{}` steht für einen Ausdruck). `send`, `emit` und `output` bekommen noch keine Muster: Das Modell hält an jedem von ihnen an (Kästen `main-ports`, `emit-hint` und `outputs`).
+
+```small 5
+(nothing)
+(when {} {})
+```

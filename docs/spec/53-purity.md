@@ -193,9 +193,9 @@ Was dieses Kapitel den kleinen Programmen des Treibers beisteuert. Wie in [[52-d
 (f {})
 ```
 
-Den Körper füllt der Treiber nur aus den Mustern ohne Definition, ein Aufruf des `defop` entsteht darin also nie. Im zweiten Block ruft der Körper sich deshalb selbst auf, im zweiten Zweig eines `if` ([[PURE-25]]). So entstehen `(defop f [(x Int)] -> Int (if true 1 (f x))) (f 1)` mit dem Wert 1, `(defop f [(x Int)] -> Int (if (not true) 1 (f x))) (f 1)`, das an der Grenze der Tiefe anhält ([[PURE-30]]), und `(defop f [(x Int)] -> Int (if true (prev x 1) (f x))) (f 1)` mit E-REKURSION-01 ([[PURE-27]]):
+Den Körper füllt der Treiber nur aus den Mustern ohne Definition, ein Aufruf des `defop` entsteht darin also nie. Im zweiten Block ruft der Körper sich deshalb selbst auf, im zweiten Zweig eines `if` ([[PURE-25]]). So entstehen `(defop f [(x Int)] -> Int (if true 1 (f x))) (f 1)` mit dem Wert 1, `(defop f [(x Int)] -> Int (if (not true) 1 (f x))) (f 1)`, das an der Grenze der Tiefe anhält ([[PURE-30]]), und `(defop f [(x Int)] -> Int (if true (prev x 1) (f x))) (f 1)` mit E-REKURSION-01 ([[PURE-27]]). Die Programme dieses Blocks brauchen mindestens 5 Knoten; deshalb trägt er nach [[ADR-0061]] die Zahl 6, so viel, wie ein Block ohne Zahl erlaubt:
 
-```small top
+```small top 6
 (defop f [(x Int)] -> Int (if {} {} (f x)))
 (f {})
 ```
