@@ -677,6 +677,11 @@ def small_without_space(root):
     sub(one(root, 'chapter', rf'^{FENCE}small \d+\n'), rf'^{FENCE}small (\d+)\n', lambda m: f'{FENCE}small{m.group(1)}\n')
 
 
+def small_after_space(root):
+    # a space before small: spec.py reads a block without a language whose words are small 5 (ADR-0066)
+    sub(one(root, 'chapter', rf'^{FENCE}small \d+\n'), rf'^{FENCE}small (\d+)\n', lambda m: f'{FENCE} small {m.group(1)}\n')
+
+
 def share_lost(root):
     # the result of the last share goes missing on its way back to run (ADR-0065)
     sub(root / 'model' / 'drivers' / 'small.py', r'api\.spread\(examine, programs\)', 'api.spread(examine, programs)[:-1]')
@@ -889,7 +894,8 @@ DEFECTS = [
     ('a renamed program whose values Python calls equal and the model shows apart', floats_where_p_stands,
      ['renamed differs: (let [x 1] 1) gives'], 'small.py'),
     ('a block small with a number written without the space', small_without_space,
-     ['is read as a block of the language small'], False),
+     ['opens no block of the language small'], False),
+    ('a block small with a space before small', small_after_space, ['opens no block of the language small'], False),
     ('the result of a share of the small programs goes missing', share_lost, ['the verdicts do not add up: of'], 'small.py'),
     ('a rule that finds an error in every program', error_everywhere, ['a program of the corpus gets an error'], True),
     ('a rule that gives an error case of the corpus another code', other_code, ['an error case of the corpus expects'], True),

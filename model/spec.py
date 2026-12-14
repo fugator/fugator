@@ -34,8 +34,9 @@ Fenced blocks in chapters and in the notes a chapter embeds:
                 line; the lines after it are patterns only that expression uses
     ```small N, ```small top N
                 the same, but the drivers use its patterns only in programs of at most N nodes;
-                between small and the words after it stands a space: a block whose language begins
-                with small, in capitals or not, and is not small, such as ```small5, is reported (ADR-0066)
+                small stands right after the backticks and a space after it: a block whose first word
+                after the backticks begins with small, in capitals or not, and that is not read as a
+                block of the language small, such as ```small5 or ``` small 5, is reported (ADR-0066)
 
 A box `> [!missing] word` in a chapter names a part of the language the model does not
 contain yet; what follows it, up to the next box, embed or heading, belongs to it.
@@ -607,9 +608,12 @@ class Spec:
                 if b.lang == 'small' and small_shape(b) is None:
                     self.problems.append((note.path, b.line - 1, f'the block small {b.attrs.strip()} holds a word spec.py does not '
                                                                   'know; after small come only top and then a number of nodes'))
-                if b.lang.lower().startswith('small') and b.lang != 'small':
-                    self.problems.append((note.path, b.line - 1, f'the block {b.lang} is read as a block of the language {b.lang}, '
-                                                                  'not small; after small stands a space'))
+                first = b.lang or (b.attrs.split() or [''])[0]
+                if first.lower().startswith('small') and b.lang != 'small':
+                    shown = f'{b.lang} {b.attrs}'.strip() if b.lang else f' {b.attrs}'
+                    self.problems.append((note.path, b.line - 1, f'the fence ```{shown} opens no block of the language small: write '
+                                                                  'small in small letters right after the backticks, then a space '
+                                                                  'before its words, or give the block another language'))
         self.check_conventions()
         return {t for n in self.overlays for t in links_of(n.meta.get('changes'))}
 
