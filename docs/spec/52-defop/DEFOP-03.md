@@ -88,9 +88,9 @@ Liest der Körper `(entered?)`, liest es den Kontext um den Aufruf, auch wo der 
 (every-when true (frisch))
 ```
 
-Steht das `(entered?)` im Körper des `defop` in einem Startwert und der Aufruf im Körper eines `every-when`, hält das Modell an ([[NR-20]]). Es prüft dabei nicht, ob ein Zweig dazwischen liegt, dessen Bit `(entered?)` dann läse; an einem `(entered?)`, das selbst im Körper steht, hält es in diesem Fall nicht an ([[ENTER-08]]):
+Ebenso, wenn das `(entered?)` im Körper des `defop` in einem Startwert steht und der Aufruf im Körper eines `every-when` ([[ENTER-11]]):
 
-```fuga clean open=NR-20
+```fuga clean value=true,false,false
 (defop frisch [] -> Bool
   (let [e false]
     (prev e (entered?))))
@@ -115,17 +115,4 @@ def parameters(inst, args, env, run):
         inner.places[p.items[0].text] = inst.path
         run.fresh[(inst.path, p.items[0].text)] = a
     return inner
-
-
-@rule('DEFOP-03')
-def instance_context(facts):
-    """Where the model stops: a call in a context the model does not carry for an instance."""
-    prevs = facts.notes.get('prevs', [])
-    slower = [e for node in facts.notes.get('every-whens', []) for e in node.items[2:]]
-    started = [n.path for n in facts.notes.get('entered', []) if any(in_start_of(n.path, p) for p in prevs)]
-    for call, defop in operator_calls(facts):
-        name = defop.items[1].text
-        if in_body(defop, started, facts) and any(lies_in(call.path, e.path) for e in slower):
-            open_question('NR-20', f'{name} in Zeile {call.line} liest (entered?) in einem Startwert und steht im Körper eines every-when')
-    return []
 ```
