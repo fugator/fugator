@@ -6,6 +6,7 @@ status: decided
 diagnostic: E-TYP-09
 decisions:
   - "[[ADR-0052]]"
+  - "[[ADR-0063]]"
 implementation: "`eval_pool` in [[COLL-14]] und `pool_of` in [[48-for-each]]; den Befund findet `fixed_size` in [[54-types]], und [[TYPE-04]] gibt ihn"
 ---
 # COLL-15 Ein Pool trägt Werte fester Größe

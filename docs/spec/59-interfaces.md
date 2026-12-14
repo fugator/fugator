@@ -467,7 +467,7 @@ def not_free_of_environment(facts):
                 yield Finding('E-FREI-01', line, f'die Methode {m.items[0].text} der Instanz {interface.text} {text_of(typ)} ist nicht umgebungsfrei: {what}')
 ```
 
-Ein `prev` auf `tick-dt`, das die Methode nicht bindet: Seine Zelle liegt nicht in der Methode ([[DEFOP-20]]). An `tick-dt` außerhalb des Körpers eines `every-when` hält der Prüfer an (Kasten `library` in [[20-expressions]]):
+Ein `prev` auf `tick-dt`, das die Methode nicht bindet: Seine Zelle liegt nicht in der Methode. [[DEFOP-20]] spricht vom Körper eines Operators; dass eine Methode darin wie ein Operator gelesen wird, ist eine Lesart ([[ADR-0063]]). An `tick-dt` außerhalb des Körpers eines `every-when` hält der Prüfer an (Kasten `library` in [[20-expressions]]):
 
 ```fuga clean open=library
 (definterface Z [t] (z [(x t)] -> Float))

@@ -5,7 +5,7 @@ title: "Ein Float verlangt einen Float"
 status: proposed
 decisions:
   - "[[ADR-0017]]"
-implementation: "`operator` in [[54-types]]: Die Rechenzeichen und Vergleiche nehmen zwei Zahlen eines Typs"
+implementation: "`operator` in [[54-types]]: Die Rechenzeichen nehmen zwei Zahlen eines Typs, `=` und `<` zwei Werte eines Typs"
 ---
 # NUM-07 Ein `Float` verlangt einen `Float`
 

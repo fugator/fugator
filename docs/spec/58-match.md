@@ -134,22 +134,23 @@ def covered(node, got, t):
     return True
 
 
-def exhaustive(rows, types, t):
-    """Do the rows of patterns cover every value of the types, column by column?"""
+def exhaustive(rows, types, t, empty=()):
+    """Do the rows of patterns cover every value of the types, column by column? A column of names and _ covers every
+    value of its type; without rows, an enum met again on the way down has a value no row covers."""
     if not types:
         return bool(rows)
     first = resolved(types[0])
     wild = [row[1:] for row in rows if not is_call(row[0])]
-    if not is_enum(first, t):
-        return exhaustive(wild, types[1:], t)
-    if holds_itself(first, t):
-        return True
+    if not is_enum(first, t) or (rows and len(wild) == len(rows)):
+        return exhaustive(wild, types[1:], t, empty)
+    if not rows and first.name in empty:
+        return False                                      # an enum that holds itself (TYPE-11)
     for case, payload in defined_in(t.facts).enums[first.name][1].items():
         n = len(payload)
         rows_here = [list(row[0].items[1:]) + row[1:] for row in rows if is_call(row[0]) and row[0].items[0].text == case
                      and len(row[0].items) - 1 == n]
         rows_here += [[Atom('_', 0)] * n + rest for rest in wild]
-        if not exhaustive(rows_here, t.facts.notes['payloads'][case] + types[1:], t):
+        if not exhaustive(rows_here, t.facts.notes['payloads'][case] + types[1:], t, empty + (() if rows else (first.name,))):
             return False
     return True
 ```
@@ -173,6 +174,14 @@ def exhaustive(rows, types, t):
 ![[MATCH-07]]
 
 ![[MATCH-08]]
+
+Ein Enum, das sich selbst enthält, ist schon ein Fehler ([[TYPE-11]]); fehlt seinem `match` ein Fall, hält das Modell dort dennoch an, wie [[56-records]] sagt. Hier fehlt `(A (A x))`:
+
+```pycon
+>>> facts = gather(read('(defenum T (A T) (B))\n(defop f [(x T)] -> Int (match x ((A (B)) 2) ((B) 0)))\n(f (B))'))
+>>> [code for code, line in typing(facts).found], facts.undetermined
+(['E-TYP-15'], ['holes: dem match in Zeile 2 fehlt ein Zweig'])
+```
 
 ## Welcher Zweig gilt
 

@@ -116,7 +116,7 @@ def elements(collection, node):
     return [v for i, v in members(collection, node)]
 ```
 
-Die Typen der Operationen nimmt der Prüfer aus den Sätzen, die sie nennen ([[ADR-0063]], T4): ein Element hat einen Typ in einer Liste ([[COLL-05]]), `range` und `bounded` nehmen ein `Int` ([[COLL-10]], [[COLL-12]]), ein Pool trägt den Typ an seinem Kopf und Werte fester Größe, ohne Sammlung und ohne Funktion, auch nicht im Feld eines Records oder im Payload eines Enums ([[COLL-14]], [[COLL-15]]); welche Typen sonst Texel-Typen sind, sagt das Modell nicht; `append` hängt eine Sammlung desselben Elementtyps an ([[COLL-22]], [[COLL-27]]), ein Delegate ist eine Funktion mit den Typen, die sein Operator ihm gibt, und `sum`, `mean`, `min-of` und `max-of` gehen über Zahlen, `any` und `all` über `Bool` ([[COLL-50]]). Passt ein Aufruf nicht zur Tabelle, ist es `E-AUFRUF-01` ([[DEFOP-34]]), außer wo [[COLL-42]], [[COLL-46]] und [[COLL-48]] einen anderen Code nennen.
+Die Typen der Operationen nimmt der Prüfer aus den Sätzen, die sie nennen ([[ADR-0063]], T4): ein Element hat einen Typ in einer Liste ([[COLL-05]]), `range` und `bounded` nehmen ein `Int` ([[COLL-10]], [[COLL-12]]), ein Pool trägt den Typ an seinem Kopf und Werte fester Größe, ohne Sammlung und ohne Funktion, auch nicht im Feld eines Records oder im Payload eines Enums ([[COLL-14]], [[COLL-15]]); welche Typen sonst Texel-Typen sind, sagt das Modell nicht, und an einem anderen Typ als Zahlen, `Bool`, `Id`, `Unit` und Records daraus hält es dort an (Kasten `texel-types`); `append` hängt eine Sammlung desselben Elementtyps an ([[COLL-22]], [[COLL-27]]), ein Delegate ist eine Funktion mit den Typen, die sein Operator ihm gibt, und `sum`, `mean`, `min-of` und `max-of` gehen über Zahlen, `any` und `all` über `Bool` ([[COLL-50]]). Passt ein Aufruf nicht zur Tabelle, ist es `E-AUFRUF-01` ([[DEFOP-34]]), außer wo [[COLL-42]], [[COLL-46]] und [[COLL-48]] einen anderen Code nennen.
 
 ```python
 def element_type(collection, node, t):
@@ -719,6 +719,30 @@ Direkt im Körper liest er das Bit des Elements, und das Modell hält an [[NR-57
 
 ```fuga clean open=gpu-pools
 (count (pool Float :capacity 8))
+```
+
+> [!missing] texel-types
+> Ein Pool trägt im GPU-Pool Texel-Typen und Records daraus, im CPU-Pool auch `Id` ([[COLL-15]]). Welche Typen Texel-Typen sind, sagt das Paket Raster und GPU (kern 6). Das Modell kennt im Element eines Pools nur Zahlen, `Bool`, `Id`, `Unit`, das wie jeder Typ in einem anderen stehen darf ([[EFFECT-04]]), und Records daraus; an jedem anderen Typ dort, etwa einem `String`, einem Enum oder einem Record mit einem `String`, hält es an.
+
+```fuga clean open=texel-types
+(count (pool String :capacity 2 :domain :cpu))
+```
+
+```fuga clean open=texel-types
+(defrecord Name (text String))
+(count (pool Name :capacity 2 :domain :cpu))
+```
+
+```fuga clean open=texel-types
+(defenum Stufe (Leise) (Laut))
+(count (pool Stufe :capacity 2 :domain :cpu))
+```
+
+Ein Record aus Zahlen, `Bool` und `Id` steht im Pool:
+
+```fuga clean value=0
+(defrecord Teil (alter Float) (id Id) (an Bool))
+(count (pool Teil :capacity 2 :domain :cpu))
 ```
 
 > [!missing] rasters

@@ -13,7 +13,7 @@ Woher ein Ausdruck seinen Typ bekommt, wo ein Typ erwartet wird und was an der S
 
 ## Wie das Modell Typen bestimmt
 
-Der Prüfer bestimmt die Typen eines Programms einmal, bevor es läuft, nach [[TYPE-01]] und [[TYPE-02]]: Innerhalb eines Ausdrucks werden sie gemeinsam bestimmt, und ein Name hat einen Typ für alle seine Gebräuche. Ein Typ, den noch nichts festlegt, ist eine Variable (`Var`); ein bekannter Typ hat einen Namen und Argumente (`Con`), etwa `(List Int)`. Zwei Typen werden eins (`unify`), oder sie passen nicht zueinander; dann gibt es einen Befund an der Stelle, an der ein Typ erwartet wird. Je Code und Zeile meldet der Prüfer der Typen einen Befund: Was aus einem Fehler folgt, etwa der Typ der Zweige nach einem falschen `not` in `(if true 1 (not 3))`, steht in derselben Zeile und kommt nicht dazu ([[ADR-0063]]). Zwei Fehler gleicher Art in einer Zeile sind darum ein Befund. Ein Loch und was nur die Bibliothek kennt, haben den Typ `ANY`: Er passt zu jedem und legt keinen fest ([[TYPE-06]], Kasten `library` in [[20-expressions]]).
+Der Prüfer bestimmt die Typen eines Programms einmal, bevor es läuft, nach [[TYPE-01]] und [[TYPE-02]]: Innerhalb eines Ausdrucks werden sie gemeinsam bestimmt, und ein Name hat einen Typ für alle seine Gebräuche. Ein Typ, den noch nichts festlegt, ist eine Variable (`Var`); ein bekannter Typ hat einen Namen und Argumente (`Con`), etwa `(List Int)`. Zwei Typen werden eins (`unify`), oder sie passen nicht zueinander; dann gibt es einen Befund an der Stelle, an der ein Typ erwartet wird. Je Code und Zeile meldet der Prüfer der Typen einen Befund, auch wo in einer Zeile zwei Fehler gleicher Art stehen; kein Satz sagt das, es ist eine Lesart ([[ADR-0063]]). So kommt, was aus einem Fehler folgt, etwa der Typ der Zweige nach einem falschen `not` in `(if true 1 (not 3))`, nicht dazu, denn es steht in derselben Zeile. Das gilt nur für die Befunde des Prüfers der Typen; was andere Regeln melden, fasst er nicht zusammen. Ein Loch und was nur die Bibliothek kennt, haben den Typ `ANY`: Er passt zu jedem und legt keinen fest ([[TYPE-06]], Kasten `library` in [[20-expressions]]).
 
 ```python
 @dataclass(eq=False)
@@ -208,7 +208,7 @@ def mismatch(want, got, code):
     return code
 ```
 
-Jeder Ausdruck bekommt seinen Typ, wie `scan` in [[20-expressions]] ihn liest: ein Zahlliteral ohne Punkt einen Typ, für den nur `Int` oder `Float` stehen kann ([[NUM-08]]), ein Name den Typ, den dieser Gebrauch braucht, eine Form oder eine Operation eines späteren Kapitels den, den ihr Eintrag in `TYPERS` sagt, ein Operator aus [[20-expressions]] den seiner Signatur ([[NUM-05]] bis [[NUM-09]]; `not` nimmt einen `Bool`, wie das Dokument zu [[ADR-0063]] am Beispiel `(if true 1 (not 3))` von [[IF-03]] sagt). `=` und `<` vergleichen zwei Werte eines Typs; steht eine Sammlung neben einem Element, ist es `E-TYP-06` an der Sammlung ([[COLL-03]]). `<` vergleicht Zahlen ([[NUM-07]]); was es an einem anderen Typ tut, sagt `Ord` der Bibliothek, und dort hält das Modell an `library` an. An einem Typparameter fragt [[NR-95]], welcher Befund gilt, wenn `:where` weder `Eq` noch `Ord` für ihn nennt. Ein Name, den nichts bindet, hält das Modell an `library` an, in jedem Zweig ([[ADR-0063]], F4). Ob ein Typ `=` hat und welches Feld ein Typ hat, prüft der Prüfer erst, wenn er den Typ kennt (`later`).
+Jeder Ausdruck bekommt seinen Typ, wie `scan` in [[20-expressions]] ihn liest: ein Zahlliteral ohne Punkt einen Typ, für den nur `Int` oder `Float` stehen kann ([[NUM-08]]), ein Name den Typ, den dieser Gebrauch braucht, eine Form oder eine Operation eines späteren Kapitels den, den ihr Eintrag in `TYPERS` sagt, ein Operator aus [[20-expressions]] den seiner Signatur ([[NUM-05]] bis [[NUM-09]]; `not` nimmt einen `Bool`, wie das Dokument zu [[ADR-0063]] am Beispiel `(if true 1 (not 3))` von [[IF-03]] sagt). `=` und `<` vergleichen zwei Werte eines Typs; steht eine Sammlung neben einem Element, ist es `E-TYP-06` an der Sammlung ([[COLL-03]]). `<` vergleicht Zahlen ([[NUM-07]]); an Funktionen ist es wie `=` `E-FUNKTION-04` ([[FN-27]]); was es an einem anderen Typ tut, etwa an `Bool`, an einer Liste oder einem Pool, sagt `Ord` der Bibliothek, und dort hält das Modell an `library` an. An einem Typparameter fragt [[NR-95]], welcher Befund gilt, wenn `:where` weder `Eq` noch `Ord` für ihn nennt. Ein Name, den nichts bindet, hält das Modell an `library` an, in jedem Zweig ([[ADR-0063]], F4). Ob ein Typ `=` hat und welches Feld ein Typ hat, prüft der Prüfer erst, wenn er den Typ kennt (`later`).
 
 ```python
 TYPERS = {}               # head -> function(node, typing) giving the type of a form or of an operation of a later chapter
@@ -337,6 +337,11 @@ def operator(head, node, args, t):
         t.expect(BOOL, args[0], node.line, 'not')
         return BOOL
     if head in ('=', '<'):
+        many = [isinstance(k, Con) and k.name in ('List', 'Pool') for k in (seen(a, t) for a in args)]
+        if many[0] != many[1] and all(isinstance(seen(a, t), Con) for a in args):
+            t.report('E-TYP-06', node.line, f'{head}: eine Sammlung neben einem Element')    # COLL-03, also beside a name
+            t.give_up(*args)
+            return BOOL
         first, second = sorted(args, key=lambda a: isinstance(resolved(a), Con) and resolved(a).name in ('List', 'Pool'))
         if t.expect(first, second, node.line, head):          # a collection beside an element: E-TYP-06 (COLL-03)
             (equality if head == '=' else ordering)(args[0], node, t)
@@ -369,12 +374,15 @@ ORDER = []                # functions(type, node, typing) -> True where they ans
 
 
 def ordering(typ, node, t):
-    """< compares two numbers (NUM-07); at another type the library's Ord says what it does (NM), at a type variable
-    chapter 59 (ORDER)."""
+    """< compares two numbers (NUM-07), never two functions (FN-27); at another type the library's Ord says what it
+    does (NM), at a type variable chapter 59 (ORDER)."""
     def check():
         whole = seen(typ, t)
         if isinstance(whole, Var):
             return False
+        if whole.name == 'Fn':
+            t.report('E-FUNKTION-04', node.line, 'Funktionen haben kein <')     # FN-27: functions are not compared
+            return True
         if whole not in (INT, FLOAT, ANY) and not any(answer(whole, node, t) for answer in ORDER):
             leave_open(t.facts, 'library', f'< an {show_type(whole)} in Zeile {node.line}')
         return True
@@ -714,9 +722,28 @@ def unfixed(typ, t, met=()):
     return None
 
 
+POOLED = []               # functions(type, typing) -> True for a type a pool carries where it carries its parts (a record, chapter 56)
+
+
+def unknown_in_pool(typ, t, met=()):
+    """A part of a pool's element that the model does not know as a texel type or Id: no number, no Bool, no Id, no
+    Unit (EFFECT-04) and no record of them (COLL-15); None if there is none."""
+    typ = resolved(typ)
+    if not isinstance(typ, Con) or typ.name in met or typ in (INT, FLOAT, BOOL, ID, UNIT_TYPE):
+        return None
+    if not any(carried(typ, t) for carried in POOLED):
+        return typ
+    for parts in PARTS:
+        for part in parts(typ, t) or ():
+            found = unknown_in_pool(part, t, (*met, typ.name))
+            if found is not None:
+                return found
+    return None
+
+
 def fixed_size(typ, node, t):
     """A pool carries values of a fixed size (COLL-15): no collection and no function, also not in a field of a record
-    or a payload of an enum."""
+    or a payload of an enum. Which other types are texel types the model does not know (box texel-types)."""
     def check():
         whole = seen(typ, t)
         if isinstance(whole, Var):
@@ -724,6 +751,10 @@ def fixed_size(typ, node, t):
         part = unfixed(whole, t)
         if part is not None:
             t.report('E-TYP-09', node.line, f'ein Pool trägt Werte fester Größe, nicht {show_type(part)}')
+        else:
+            part = unknown_in_pool(whole, t)
+            if part is not None:
+                leave_open(t.facts, 'texel-types', f'ein Pool aus {show_type(whole)} in Zeile {node.line}: {show_type(part)}')
         return True
     t.soon(check)
 ```

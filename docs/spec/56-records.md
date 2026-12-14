@@ -233,13 +233,19 @@ def contains_itself(t):
                 todo += holds[other]
         if name in seen_:
             t.report('E-TYP-15', node.line, f'{name} enthält sich selbst, nicht nur in einer Liste')
-            t.facts.notes.setdefault('holds-itself', set()).add(name)
 
 
-def holds_itself(typ, t):
-    """A record or an enum that holds itself other than in a list (TYPE-11): its finding stands at its definition, and
-    whether it is a key, has = or is covered by the branches of a match is not asked of it."""
-    return typ.name in t.facts.notes.get('holds-itself', ())
+def asked_again(typ, t, what, answer):
+    """Whether an enum is a key or has = is asked of its parts; an enum that holds itself (TYPE-11) is asked again
+    while the first question runs, and there it does not count against itself (its other parts answer)."""
+    asking = t.facts.notes.setdefault('asking', set())
+    if (typ.name, what) in asking:
+        return True
+    asking.add((typ.name, what))
+    try:
+        return answer()
+    finally:
+        asking.discard((typ.name, what))
 
 
 def bare_name(name, use, t, what):
@@ -306,17 +312,17 @@ def enum_key(whole, t):
     """An enum is a key when every part of every payload is one (EACH-21, EACH-24)."""
     if not is_enum(whole, t):
         return None
-    return holds_itself(whole, t) or all(is_key(resolved(p), t) for p in enum_payloads(whole, t))
+    return asked_again(whole, t, 'key', lambda: all(is_key(resolved(p), t) for p in enum_payloads(whole, t)))
 
 
 def enum_equality(whole, node, t):
     """An enum has = when every part of every payload has it (IFACE-01, N2); None where only the library knows."""
     if not is_enum(whole, t):
         return None
-    if holds_itself(whole, t):
-        return True
-    answers = [has_equality(resolved(p), node, t) for p in enum_payloads(whole, t)]
-    return False if False in answers else ONLY_LIBRARY if None in answers else True
+    def answer():
+        answers = [has_equality(resolved(p), node, t) for p in enum_payloads(whole, t)]
+        return False if False in answers else ONLY_LIBRARY if None in answers else True
+    return asked_again(whole, t, '=', answer)
 
 
 NAMED.append(lambda name, t: name in defined_in(t.facts).records or name in defined_in(t.facts).enums)
@@ -325,11 +331,12 @@ DECLARE.append(contains_itself)
 FIELDS.append(field_type)
 KEYS.append(enum_key)
 EQUALITY.append(enum_equality)
+POOLED.append(is_record)
 PARTS.append(lambda typ, t: (list(t.facts.notes['fields'][typ.name].values()) if is_record(typ, t)
                              else enum_payloads(typ, t) if is_enum(typ, t) else None))
 ```
 
-Ein Typ, der sich selbst enthält, bekommt seinen Befund an der Definition ([[TYPE-11]]). Ob er ein Schlüssel ist, ein `=` hat oder ob die Zweige eines `match` ihn abdecken, fragt der Prüfer nicht mehr; das täte er sonst ohne Ende, und jeder weitere Befund folgte nur aus dem ersten:
+Ein Typ, der sich selbst enthält, bekommt seinen Befund an der Definition ([[TYPE-11]]). Ob er ein Schlüssel ist, ein `=` hat, in einem Pool feste Größe hat und ob die Zweige eines `match` ihn abdecken, fragt der Prüfer an seinen übrigen Teilen; wo er dabei wieder auf sich selbst trifft, zählt er nicht gegen sich, sonst fragte der Prüfer ohne Ende ([[ADR-0063]]). Hier hat `T` außer sich selbst keinen Teil, und es bleibt der eine Befund:
 
 ```fuga finding=E-TYP-15@1
 (defenum T (A T) (B))
@@ -341,10 +348,34 @@ Ein Typ, der sich selbst enthält, bekommt seinen Befund an der Definition ([[TY
 (for-each [x [(B)] :key x] (prev x x))
 ```
 
-Ebenso fragt er nicht, ob ein solcher Record in einem Pool feste Größe hat ([[COLL-15]]):
-
 ```fuga finding=E-TYP-15@1
 (defrecord R (r R))
+(count (pool R :capacity 2 :domain :cpu))
+```
+
+```fuga finding=E-TYP-15@1
+(defenum T (A T) (B))
+(match (B)
+  ((A (A x)) 1)
+  ((A (B)) 2)
+  ((B) 0))
+```
+
+Ein anderer Teil zählt wie bei jedem Typ: `D` hat kein `=` ([[IFACE-08]]), ein `Float` ist kein Schlüssel ([[EACH-24]]), und eine Liste hat keine feste Größe ([[COLL-15]]):
+
+```fuga finding=E-TYP-15@2,E-TYP-12@3
+(defrecord D (id Int))
+(defenum T (A T D) (B))
+(let [b (B)] (= b b))
+```
+
+```fuga finding=E-TYP-15@1,E-TYP-02@2
+(defenum T (A T Float) (B))
+(for-each [x [(B)] :key x] (prev x x))
+```
+
+```fuga finding=E-TYP-15@1,E-TYP-09@2
+(defrecord R (xs (List Int)) (r R))
 (count (pool R :capacity 2 :domain :cpu))
 ```
 
