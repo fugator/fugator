@@ -120,6 +120,6 @@ def options_fault(body):
 ```
 
 ```pycon
->>> [options_fault(read(t)[0].items[5:]) for t in ['(defop f [] -> Int :pur 1)', '(defop f [] -> Int\n  :pure\n  :pure 1)', '(defop f [] -> Int\n  :gpu :pure)', '(defop f [] -> Int :pure 1)']]
-[(1, ':pur ist keine der Angaben aus kern 2 Nr. 2'), (3, 'die Angabe :pure steht zweimal'), (2, 'nach den Angaben steht kein Körper'), None]
+>>> [options_fault(read(t)[0].items[5:]) for t in ['(defop f [] -> Int :pur 1)', '(defop f [] -> Int\n  :pure\n  :pure 1)', '(defop f [] -> Int\n  :gpu\n  :pure)', '(defop f [] -> Int :pure 1)']]
+[(1, ':pur ist keine der Angaben aus kern 2 Nr. 2'), (3, 'die Angabe :pure steht zweimal'), (3, 'nach den Angaben steht kein Körper'), None]
 ```
