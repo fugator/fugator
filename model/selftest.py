@@ -565,6 +565,20 @@ def folder_named_outside_map(root):
     append(root / 'AGENTS.md', 'See `docs/misc/`.')
 
 
+def folder_named_in_second_column(root):
+    (root / 'docs' / 'misc').mkdir()
+    sub(root / 'AGENTS.md', r'^(\| `docs/glossary/` \| )', r'\1`docs/misc/` holds the rest; ')
+
+
+def map_row_missing(root):
+    """The prose over the map and rule 30 still name `engine/`."""
+    sub(root / 'AGENTS.md', r'^\| `engine/` \|[^\n]*\n', '')
+
+
+def map_heading_renamed(root):
+    sub(root / 'AGENTS.md', r'^## Where things belong$', '## Where things go')
+
+
 def claude_md_own_text(root):
     append(root / 'CLAUDE.md', 'Always answer in French.')
 
@@ -833,6 +847,9 @@ DEFECTS = [
     ('AGENTS.md names a command that does not exist', command_does_not_exist, ['names the command frobnicate'], False),
     ('a folder the map does not mention', folder_not_in_map, ['what belongs in docs/misc/'], False),
     ('a folder AGENTS.md names only outside the map', folder_named_outside_map, ['what belongs in docs/misc/'], False),
+    ('a folder the map names only in its second column', folder_named_in_second_column, ['what belongs in docs/misc/'], False),
+    ('a row of the map is missing', map_row_missing, ['what belongs in engine/'], False),
+    ('the section of the map is missing', map_heading_renamed, ['has no section "Where things belong" with the map'], False),
     ('a CLAUDE.md with text of its own', claude_md_own_text, ['may hold one line only'], False),
     ('no CLAUDE.md', claude_md_missing, ['is missing; write one line'], False),
     ('a second copy of the skills that differs', skills_copy_differs, ['is a copy of .claude/skills that differs'], False),
