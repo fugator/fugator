@@ -84,12 +84,12 @@ def options_fault(body):
     """What makes the options in front of the body of a defop break its notation: an option kern 2 Nr. 2 does not name,
     an option twice, or no body after them; None if nothing does."""
     words = [o.text for o in leading_keywords(body)]
-    unknown = [w for w in words if w not in LISTED]
-    if unknown:
-        return f'{unknown[0]} ist keine Angabe'
-    twice = [w for w in words if words.count(w) > 1]
-    if twice:
-        return f'die Angabe {twice[0]} steht zweimal'
+    for w in words:
+        if w not in LISTED:
+            return f'{w} ist keine Angabe'
+    for w in words:
+        if words.count(w) > 1:
+            return f'die Angabe {w} steht zweimal'
     if len(words) == len(body):
         return 'nach den Angaben steht kein Körper'
     return None
