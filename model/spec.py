@@ -33,6 +33,8 @@ Fenced blocks in chapters and in the notes a chapter embeds:
     ```small top
                 a definition the drivers put on the top level before the expression, in the first
                 line; the lines after it are patterns only that expression uses
+    ```small N, ```small top N
+                the same, but the drivers use its patterns only in programs of at most N nodes
 
 A box `> [!missing] word` in a chapter names a part of the language the model does not
 contain yet; what follows it, up to the next box, embed or heading, belongs to it.
@@ -207,6 +209,17 @@ def parse_meta(lines):
             else:
                 meta[key] = unquote(value)
     return meta, end
+
+
+def small_shape(block):
+    """What the words after `small` say: (marked top, the number of nodes or None); None where a word is neither
+    `top`, first, nor a number of nodes, last (ADR-0061)."""
+    words = block.attrs.split()
+    top = words[:1] == ['top']
+    number = words[1:] if top else words
+    if len(number) > 1 or (number and not re.fullmatch('[1-9][0-9]*', number[0])):
+        return None
+    return top, int(number[0]) if number else None
 
 
 def kind_of(note):
@@ -593,6 +606,11 @@ class Spec:
         for entry in self.expected():
             if entry[5]:
                 self.problems.append((entry[0].path, 1, entry[5]))
+        for note in self.notes.values():
+            for b in note.blocks:
+                if b.lang == 'small' and small_shape(b) is None:
+                    self.problems.append((note.path, b.line - 1, f'the block small {b.attrs.strip()} holds a word spec.py does not '
+                                                                  'know; after small come only top and then a number of nodes'))
         self.check_conventions()
         return {t for n in self.overlays for t in links_of(n.meta.get('changes'))}
 
@@ -774,14 +792,17 @@ class Spec:
         return rows
 
     def small(self):
-        """The patterns of small programs the chapters hand to the drivers, in the order of loading."""
-        return [line.strip() for note in self.loaded for b in note.blocks if b.lang == 'small' and b.attrs != 'top'
-                for line in b.text.split('\n') if line.strip()]
+        """The patterns of small programs the chapters hand to the drivers, in the order of loading, each with the number
+        of its block, or None where the block names none (ADR-0061)."""
+        return [(line.strip(), shape[1]) for note in self.loaded for b in note.blocks if b.lang == 'small'
+                for shape in [small_shape(b)] if shape and not shape[0] for line in b.text.split('\n') if line.strip()]
 
     def small_top(self):
-        """Per block marked top: the definition, then the patterns only the expression after it uses."""
-        return [[line.strip() for line in b.text.split('\n') if line.strip()]
-                for note in self.loaded for b in note.blocks if b.lang == 'small' and b.attrs == 'top']
+        """Per block marked top: the number of the block or None, the definition, then the patterns only the expression
+        after it uses."""
+        return [[shape[1]] + [line.strip() for line in b.text.split('\n') if line.strip()]
+                for note in self.loaded for b in note.blocks if b.lang == 'small'
+                for shape in [small_shape(b)] if shape and shape[0]]
 
     def api(self):
         """What a driver is given: the public names of the model, the patterns of small programs, the corpus with what
@@ -1049,9 +1070,14 @@ def check_agents(root, vault):
     folders = [p for p in root.iterdir() if p.is_dir() and (not p.name.startswith('.') or p.name in ('.claude', '.github')) and p.name != '__pycache__']
     folders += [p for p in (root / '.claude').iterdir() if p.is_dir() and p.name != 'worktrees'] if (root / '.claude').is_dir() else []
     folders += [p for p in Path(vault).iterdir() if p.is_dir() and not p.name.startswith('.')]
+    found = re.search(r'^## Where things belong$(.*?)(?=^## |\Z)', text, re.M | re.S)  # the map is the table of this section
+    if not found:
+        problems.append((agents, 0, 'has no section "Where things belong" with the map'))
+    cells = re.findall(r'^\|([^|\n]*)\|', found.group(1), re.M) if found else []         # the first column of each row
+    mapped = [path for cell in cells for path in re.findall(r'`([^`\s]+)`', cell)]
     for folder in sorted(folders):
         rel = folder.relative_to(root).as_posix()
-        if not re.search('`' + re.escape(rel) + r'/[^`\s]*`', text):
+        if not any(path.startswith(rel + '/') for path in mapped):                       # a path named elsewhere is no line in the map
             problems.append((agents, 0, f'the map does not say what belongs in {rel}/'))
     claude = root / 'CLAUDE.md'
     lines = [line.strip() for line in claude.read_text(encoding='utf-8').split('\n') if line.strip()] if claude.is_file() else None

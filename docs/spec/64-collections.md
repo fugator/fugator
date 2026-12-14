@@ -540,3 +540,24 @@ Direkt im Körper liest er das Bit des Elements, und das Modell hält an [[NR-57
 ```small
 (list {} {})
 ```
+
+Die übrigen Formen dieses Kapitels stehen nach [[ADR-0061]] nur in Programmen bis 5 Knoten. Was eine Form verlangt, steht fest im Muster und zählt keinen Knoten: der Delegate als `fn` mit so vielen Parametern, wie der Operator ihm gibt; `:max` an `iterate-until`; `:else` an `mean`, `min-of` und `max-of` ([[COLL-48]]); `:capacity` und `:domain :cpu` am Pool, dessen Typ `Int` ist, denn an jedem Pool ohne `:domain :cpu` hält das Modell am Kasten `gpu-pools` an.
+
+```small 5
+(range {})
+(bounded {} {})
+(pool Int :capacity {} :domain :cpu)
+(append {} {})
+(filter {} (fn [x] {}))
+(fold {} {} (fn [x y] {}))
+(iterate {} {} (fn [x y] {}))
+(iterate-until {} (fn [x y] {}) (fn [x] {}) :max {})
+(iterate-all {} {} (fn [x y] {}))
+(sum {})
+(count {})
+(any {})
+(all {})
+(mean {} :else {})
+(min-of {} :else {})
+(max-of {} :else {})
+```
