@@ -220,24 +220,86 @@ class Clock:
 
 ![[ISLAND-30]]
 
-`tick-dt` als Wert, `now` und die Show-Zeit kennt das Modell nicht (Kasten `time-values` unten); `tick-rate` kennt es. Was ein `fn` liest, liest er dort, wo er steht, nicht dort, wo er aufgerufen wird (kern 3 Nr. 4); das hält das Modell ein, denn `tick-dt` hängt am Ort ([[EVERY-07]]). Den Hinweis, den `check` gibt, wenn ein `fn` an einem anderen Ort aufgerufen wird, als er steht, gibt es nicht; es hält an jedem `fn` an, der `tick-rate` liest (Kasten `context` in [[50-fn]]).
+`tick-dt` als Wert, `now` und die Show-Zeit kennt das Modell nicht (Kasten `time-values` unten); `tick-rate` kennt es. Was ein `fn` liest, liest er dort, wo er steht, nicht dort, wo er aufgerufen wird (kern 3 Nr. 4); das hält das Modell ein, denn `tick-dt` hängt am Ort ([[EVERY-07]]), und der Körper eines `fn` rechnet dort, wo er steht ([[FN-03]]).
 
 ```python
 TIME = ('tick-dt', 'now')
 
 
 def time_values(facts):
-    """Where the model stops: tick-dt, now and the show time as values, and a fn that reads tick-rate."""
-    free = [u for u in facts.uses if u.binding is None]
-    for u in free:
-        if u.name in TIME:
+    """Where the model stops: tick-dt, now and the show time as values."""
+    for u in facts.uses:
+        if u.binding is None and u.name in TIME:
             leave_open(facts, 'time-values', f'{u.name} in Zeile {u.line}')
-    for node, owner in facts.notes.get('fns', []):
-        if any(u.name == 'tick-rate' and lies_in(u.path, node.path) for u in free):
-            leave_open(facts, 'context', f'der fn in Zeile {node.line} liest tick-rate')
 
 
 AFTER.append(time_values)
+```
+
+### Der Hinweis zu `tick-dt` und `tick-rate`
+
+Wird ein `fn` im Körper eines `every-when` aufgerufen, in dem er nicht steht, gibt `check` den Hinweis `W-HINWEIS-03`, wenn er `tick-dt` oder `tick-rate` liest ([[FN-17]], [[FN-19]]), am Aufruf ([[FN-21]]). Er liest es dort, wo er steht, wenn es in seinem Körper außerhalb der Körper eines `every-when` darin steht, auch in einem `fn` darin, oder wenn er dort einen Operator aufruft, der es an seiner Aufrufstelle liest ([[FN-22]]); ein Operator liest es an seiner Aufrufstelle, wenn es in seinem Körper ebenso steht (kern 3 Nr. 8). Den Hinweis zu `(entered?)` gibt [[FN-17]]; wo er an einem Aufruf schon steht, kommt kein zweiter. Wie dort entscheidet der Text ([[FN-26]]), und Aufrufe sind die des Namens, an den ein `let` den `fn` bindet.
+
+```python
+def bodies_between(start, path):
+    """The bodies of an every-when the way from this expression down to the place goes into (FN-19)."""
+    here, found = start, []
+    for k in path[len(start.path):]:
+        if is_call(here) and here.items[0].text == 'every-when' and k >= 2:
+            found.append(here.items[k])
+        here = here.items[k]
+    return found
+
+
+def time_where_it_stands(part, facts, seen=()):
+    """The way to a tick-dt or tick-rate that this fn or defop reads where it stands, as a text; None if it reads none."""
+    for u in facts.uses:
+        if u.binding is None and u.name in ('tick-dt', 'tick-rate') and lies_in(u.path, part.path) and not bodies_between(part, u.path):
+            return f'{u.name} in Zeile {u.line}'
+    for call, callee in operator_calls(facts):
+        if lies_in(call.path, part.path) and not bodies_between(part, call.path) and id(callee) not in seen:
+            rest = time_where_it_stands(callee, facts, seen + (id(callee),))
+            if rest is not None:
+                return f'{callee.items[1].text}, {rest}'
+    return None
+
+
+@rule('FN-19')
+def hint_for_time(facts):
+    for fn, owner in facts.notes.get('fns', []):
+        what = time_where_it_stands(fn, facts)
+        if owner is None or what is None:
+            continue
+        for call, head in facts.notes.get('calls', []):
+            start = facts.top[call.path[0]]
+            hinted = reads_where_it_stands(fn, facts) is not None and any(not lies_in(fn.path, k.path) for k in contexts_between(start, call, facts))
+            if head.binding is owner and not hinted and any(not lies_in(fn.path, b.path) for b in bodies_between(start, call.path)):
+                yield hint(call, fn, what)
+```
+
+`an` ist in jedem zweiten Tick wahr. Ruft `f` einen Operator auf, der `tick-rate` liest, liest der Operator dort, wo `f` steht, und der Hinweis steht am Aufruf `(f)` in Zeile 4 ([[FN-22]]):
+
+```fuga finding=W-HINWEIS-03@4 value=60.0,60.0,60.0,60.0 ticks=4
+(defop takt [] -> Float tick-rate)
+(let [an (not (prev an true))
+      f (fn [] (takt))]
+  (every-when an (f)))
+```
+
+Liest `f` `tick-rate` im Körper eines eigenen `every-when`, liest er es dort und nicht, wo er steht; einen Hinweis gibt es nicht, nur den Befund, dass ein `fn` keinen Zustand definiert ([[FN-02]]):
+
+```fuga finding=E-REIN-01@2
+(let [an (not (prev an true))
+      f (fn [] (every-when true tick-rate))]
+  (every-when an (f)))
+```
+
+Liest `f` auch `(entered?)`, gibt [[FN-17]] den Hinweis am Aufruf schon, und es kommt kein zweiter. `f` liest das Bit der obersten Ebene, wahr nur im Tick 0:
+
+```fuga finding=W-HINWEIS-03@3 value=60.0,0.0,0.0,0.0 ticks=4
+(let [an (not (prev an true))
+      f (fn [] (if (entered?) tick-rate 0.0))]
+  (every-when an (f)))
 ```
 
 ## Eine Island im Automaten

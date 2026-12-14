@@ -5,7 +5,7 @@ title: ":init einer Sammlung bekommt beide Codes"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "`state_in_init` in [[64-collections]]: Was [[FN-02]] in einem `fn` in `:init` eines Pools meldet, bekommt dazu E-REIN-05 an derselben Stelle. Ein `fn`, der außerhalb von `:init` steht und dort nur genannt wird, bekommt wie ein `fn`, den ein Startwert aufruft, nur E-REIN-01."
+implementation: "`state_in_init` in [[64-collections]]: Was [[FN-02]], [[FN-12]] und [[FN-13]] in einem `fn` in `:init` eines Pools melden, bekommt dazu E-REIN-05 an derselben Stelle. Ein `fn`, der außerhalb von `:init` steht und dort nur genannt wird, bekommt wie ein `fn`, den ein Startwert aufruft, nur E-REIN-01."
 ---
 # PURE-12 `:init` einer Sammlung bekommt beide Codes
 
@@ -35,6 +35,20 @@ Mit einem Pool aus `Int` auf der CPU meldet das Modell beide Codes, hier an eine
 
 ```fuga finding=E-REIN-01@1,E-REIN-05@1
 (count (pool Int :capacity 2 :domain :cpu :init (fn [i] (prev i 0))))
+```
+
+Ebenso, wenn der `fn` einen Operator mit Zustand aufruft ([[FN-13]]), hier `zaehler` am Aufruf in Zeile 2:
+
+```fuga finding=E-REIN-01@2,E-REIN-05@2
+(defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))
+(count (pool Int :capacity 2 :domain :cpu :init (fn [i] (zaehler))))
+```
+
+oder einen Operator, der `(entered?)` liest, in einem eigenen Zweig ([[FN-12]]), hier `frisch` aus [[DEFOP-17]]:
+
+```fuga finding=E-REIN-01@2,E-REIN-05@2
+(defop frisch [] -> Bool (entered?))
+(count (pool Int :capacity 2 :domain :cpu :init (fn [i] (if (< i 1) (if (frisch) 1 0) 2))))
 ```
 
 Ohne Zustand im `fn` ist `:init` erlaubt:

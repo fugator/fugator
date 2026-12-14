@@ -56,9 +56,9 @@ Liest der Operator, liest das `:init`, das ihn aufruft:
 (port b m)
 ```
 
-Ein Operator mit Zustand: Der Satz verlangt `E-FREI-01` in Zeile 2. Ob ein Operator Zustand hat, leitet das Modell nicht ab; es hält an (Kasten `derived` in [[52-defop]]), wie am `:init` eines Lesers ([[PORT-31]]):
+Ein Operator mit Zustand ([[DEFOP-19]]): Der Satz verlangt `E-FREI-01` in Zeile 2:
 
-```fuga clean open=derived
+```fuga finding=E-FREI-01@2
 (defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))
 (defisland a :tick 60 :out [(n Int :init (zaehler))] (send 1 -> n))
 (port a n)
@@ -90,7 +90,7 @@ Am Leser darf ein `:init` lesen; `main` liest in Tick 0 das Control `start` (P4)
 
 ## Modell
 
-Was liest, Zustand hat oder wirkt, sucht der Prüfer im `:init` selbst und in den Operatoren, die es aufruft (`in_body` in [[52-defop]]): `port`, `control`, `send`, `emit`, die Namen `tick-rate`, `tick-dt` und `now` und die Orte, an denen eine Zelle entsteht oder der Kontext gelesen wird. Ob ein Operator Zustand hat, leitet das Modell nicht ab: Wo eine Zelle nur im Körper eines aufgerufenen Operators entstehen kann und das `:init` sonst nichts liest und nicht wirkt, hält es an (Kasten `derived` in [[52-defop]]).
+Was liest oder wirkt, sucht der Prüfer im `:init` selbst und in den Operatoren, die es aufruft (`in_body` in [[52-defop]]): `port`, `control`, `send`, `emit`, die Namen `tick-rate`, `tick-dt` und `now` und `(entered?)`. Zustand sucht er im `:init` selbst an den Orten, an denen eine Zelle entsteht, und an jedem Aufruf eines Operators, der nach [[DEFOP-19]] Zustand hat (`DERIVED` in [[20-expressions]]).
 
 ```python
 def effect_places(facts):
@@ -119,14 +119,13 @@ def found_in(node, places, facts):
 @rule('PORT-22')
 def init_not_free(facts):
     sure, cells = read_places(facts) + effect_places(facts), state_places(facts)
+    stateful = [call.path for call, cell, read, element in derived(facts) if cell is not None]
     for node in facts.notes.get('islands', []):
         head = island_head(node)
         for e in entries(head, ':in') + entries(head, ':out'):
             init = e.get(':init')
             if init is None:
                 continue
-            if found_in(init, sure, facts) or any(lies_in(p, init.path) for p in cells):
+            if found_in(init, sure, facts) or any(lies_in(p, init.path) for p in cells + stateful):
                 yield Finding('E-FREI-01', e.node.line, f'das :init von {e.name.text} der Island {head.name.text} ist nicht umgebungsfrei')
-            elif found_in(init, cells, facts):
-                not_modelled('derived', f'das :init von {e.name.text} der Island {head.name.text} ruft einen Operator auf, der Zustand haben kann')
 ```

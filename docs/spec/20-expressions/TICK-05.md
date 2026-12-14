@@ -12,7 +12,7 @@ decisions:
 
 Aus F3, Antwort A ([[ADR-0041]]), als Satz N3. [[TICK-01]] lässt die Ausdrücke auf oberster Ebene die Island `main` bilden, und nach kern 1.4 ist eine Deklaration "ein Ausdruck auf oberster Ebene mit großgeschriebenem Kopf". Zu `main` gehört sie trotzdem nicht, gleich wo sie steht: Code rechnet eine Deklaration nicht, er nennt sie beim Namen. Für Definitionen sagt [[ADR-0023]] dasselbe, die Antwort auf [[NR-23]]. Wo außer Definitionen nur Deklarationen stehen, ist `main` leer.
 
-`main` ist hier nur das `output`. Der `Control` davor ist kein Ausdruck von `main` und muss deshalb nicht den Typ `Unit` haben ([[LET-12]]). Das Modell kennt `Control` nicht und hält dort an wie an jedem Operator, den es nicht kennt (Kasten `library` in [[20-expressions]]), ebenso an `output` (Kasten `outputs` in [[62-effects]]):
+`main` ist hier nur das `output`. Der `Control` davor ist kein Ausdruck von `main` und muss deshalb nicht den Typ `Unit` haben ([[LET-12]]). Von einer Deklaration `Control` liest das Modell nur den Namen und `:default` ([[PORT-29]]); an `:range` hält es an (Kasten `library` in [[20-expressions]]), ebenso an `output` (Kasten `outputs` in [[62-effects]]):
 
 ```fuga clean open=library
 (Control helligkeit :default 0.5 :range [0 1])
