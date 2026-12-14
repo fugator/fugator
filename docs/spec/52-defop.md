@@ -253,13 +253,12 @@ Zwei Fragen an `reset-when` und `every-when` sind offen, [[NR-49]] und [[NR-50]]
 
 An [[NR-49]] hält es, wo ein `every-when` im Körper eines `reset-when` in seiner Bedingung Zustand dieses Körpers haben kann: ein `prev` ohne Namen oder ein `every-when` in ihr, den Aufruf eines Operators, in dessen Körper, auch durch seine Aufrufe hindurch, ein `prev`, ein `every-when` oder ein `(entered?)` steht, oder einen Namen, den der Körper bindet. Ob der Operator Zustand hat ([[DEFOP-19]]), fragt das Modell dabei nicht; bis zur Antwort hält es auch an einem an, der nur liest. Steht das `every-when` in einem Operator, den der Körper aufruft, zählt jeder Name, den dieser Operator bindet, auch ein Parameter; woher das Argument kommt, verfolgt das Modell nicht.
 
-Steht im Körper des Operators, auch durch seine Aufrufe hindurch, keine dieser Formen, hält es nicht an, auch wo er denselben Operator zweimal aufruft:
+Steht im Körper des Operators, auch durch seine Aufrufe hindurch, keine dieser Formen, hält es nicht an, auch wo er sich selbst aufruft:
 
 ```fuga clean value=1,1,1
-(defop eins [] -> Int 1)
-(defop gleich [] -> Bool (= (eins) (eins)))
+(defop zaehl [(n Int)] -> Int (if (< n 1) 0 (zaehl (- n 1))))
 (reset-when false
-  (every-when (gleich) 1))
+  (every-when (= (zaehl 2) 0) 1))
 ```
 
 An [[NR-50]] hält es, wo die Bedingung eines `reset-when` im Körper eines `every-when` einen Namen lesen kann, der außerhalb dieses Körpers gebunden ist: selbst, über einen Namen, den der Körper bindet, oder über den Namen einer Funktion. Der Name eines `defop` zählt nicht. Zum Körper gehören auch die Operatoren, die er aufruft, und die Funktionen, deren Namen er liest; was sie binden, ist im Körper gebunden. Ein Parameter eines Operators oder einer Funktion zählt als Name von außerhalb.
