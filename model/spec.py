@@ -784,8 +784,7 @@ class Spec:
                 where = ' '.join(' '.join(' '.join(d.lines).split()) for d in decisions)
             else:
                 where = flat
-            sentences = re.split(r'(?<=[.;])\s+(?=[A-ZÄÖÜ`(])', e.wording)
-            own = [s for s in sentences if ' '.join(s.split()).rstrip('.;') not in where]
+            own = unquoted(e.wording, where)
             if own:
                 rows.append((e, own))
         return rows, checked
@@ -919,20 +918,27 @@ def kern_items(path):
     return items
 
 
+def unquoted(wording, where):
+    """The sentences of a wording that do not stand word for word in a text, up to white space and the point at their end."""
+    return [s for s in re.split(r'(?<=[.;])\s+(?=[A-ZÄÖÜ`(])', wording) if ' '.join(s.split()).rstrip('.;') not in where]
+
+
 def numbered_sources(text):
-    """The rules of findings a text names with their numbers, as in E9 Regel 11 or E9 Regeln 7 bis 9 und 13: {('E9', 11), ...}."""
+    """The numbered rules of decided texts that a text names, as in E9 Regel 11, E9 Regeln 7 bis 9 und 13 or
+    ne-abschluss.md 5.2b Regel 4: {('E9', 11), ('ne-abschluss.md 5.2b', 4), ...}."""
     found = set()
-    for finding, numbers in re.findall(r'\b([A-Z]+\d+) Regeln? (\d+(?:(?:, | und | bis )\d+)*)', text):
+    for source, numbers in re.findall(r'((?:[\w.\-]+ )?\d[\w.]*|\b[A-Z]+\d+) Regeln? (\d+(?:(?:, | und | bis )\d+)*)', text.replace('`', '')):
         for part in re.split(r', | und ', numbers):
             first, _, last = part.partition(' bis ')
-            found |= {(finding, n) for n in range(int(first), int(last or first) + 1)}
+            found |= {(source, n) for n in range(int(first), int(last or first) + 1)}
     return found
 
 
 def kern_rules(spec, items):
     """Which rules each numbered sentence of kern.md has (ADR-0072): by name, where a source reads kern X Nr. N; through its
-    sources, where a rule names as its source a rule of a finding that the sentence names with its number in its parentheses,
-    or where every sentence of a rule's wording stands in it word for word."""
+    sources, where a rule names as its source a numbered rule of a decided text that the sentence names in its parentheses,
+    or where every sentence of a rule's wording stands in it word for word. Through its sources count only the notes whose
+    wording check reads: those with the status decided or proposed."""
     named, through = {}, {}
     for e in spec.entries():
         for sec, nr in re.findall(r'kern (\d+(?:\.\d+)?) Nr\. (\d+)', e.get('source') or ''):
@@ -941,8 +947,7 @@ def kern_rules(spec, items):
     for key, text in items.items():
         cited = numbered_sources(' '.join(re.findall(r'\(([^()]*)\)', text)))
         for e in rules:
-            sentences = re.split(r'(?<=[.;])\s+(?=[A-ZÄÖÜ`(])', e.wording or '')
-            if cited & numbered_sources(e.get('source') or '') or e.wording and all(' '.join(s.split()).rstrip('.;') in text for s in sentences):
+            if cited & numbered_sources(e.get('source') or '') or e.wording and not unquoted(e.wording, text):
                 through.setdefault(key, []).append(e.ident)
     return named, through
 

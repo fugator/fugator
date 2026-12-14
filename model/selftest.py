@@ -1396,22 +1396,31 @@ RISKS = [
 # command reads the vault of the repository) ----
 
 def kern_through_sources(root):
-    """A kern.md of three sentences for the sources it names (ADR-0072): the first names X9 Regeln 1 bis 3, and the rule
-    of the fixture names X9 Regel 2; the second holds the wording of that rule; the third names only X9 and X8 Regel 2."""
+    """A kern.md of five sentences for the sources they name (ADR-0072), and the rule of the fixture with the source
+    X9 Regel 2; x-abschluss.md 7.1b Regel 2; kern 99 Nr. 2. The first names X9 Regeln 1, 3 und 2; the second names
+    X9 Regel 2 and has the rule by name too; the third holds the wording of the interpretation of the fixture, names
+    X9 Regel 2 outside its parentheses and inside only X9 and X8 Regel 2; the fourth names x-abschluss.md 7.1b Regeln
+    1 bis 3; the fifth holds the wording of the rule. So the second counts by name, the first, fourth and fifth through
+    their sources, the third not at all."""
     folder = root / 'kern-selftest'
     clear(folder)
     folder.mkdir()
-    (folder / 'kern.md').write_text('## 99 Selbsttest\n\n1. Ein Satz, den nur der Selbsttest hat (X9 Regeln 1 bis 3).\n'
-                                    '2. Diese Regel legt nur der Selbsttest an. Mehr steht hier nicht.\n'
-                                    '3. Ein Satz ohne Regel (X9; X8 Regel 2).\n', encoding='utf-8')
-    sub(planted(root, 'SELFTEST-01'), r'^status: proposed$', 'status: proposed\nsource: "X9 Regel 2"')
-
+    (folder / 'kern.md').write_text('## 99 Selbsttest\n\n1. Ein Satz, den nur der Selbsttest hat (X9 Regeln 1, 3 und 2).\n'
+                                    '2. Ein Satz mit seiner Regel beim Namen (X9 Regel 2).\n'
+                                    '3. Diese Auslegung kennt nur der Selbsttest. Er nennt X9 Regel 2 hier (X9; X8 Regel 2).\n'
+                                    '4. Noch ein Satz (`x-abschluss.md` 7.1b Regeln 1 bis 3).\n'
+                                    '5. Diese Regel legt nur der Selbsttest an. Mehr steht hier nicht.\n', encoding='utf-8')
+    sub(planted(root, 'SELFTEST-01'), r'^status: proposed$',
+        'status: proposed\nsource: "X9 Regel 2; x-abschluss.md 7.1b Regel 2; kern 99 Nr. 2"')
 
 CALLS = [
     ('a word that begins with a minus and is no switch, after switches with and without a value', ['seal', '-v', '--ticks', '2', '-x'],
      '-x: there is no such note', None),
-    ('a kern sentence has a rule through the rule of a finding it names, or through the wording of a rule, never through a bare finding',
-     ['sources', '--sources', '{work}/kern-selftest'], '| 99 | 3 | 0 | 2 | 3 |', kern_through_sources),
+    ('sources counts a kern sentence once, through a numbered rule of a source it names in its parentheses or the wording of a '
+     'rule, never through a bare source or an interpretation', ['sources', '--sources', '{work}/kern-selftest'],
+     '| 99 | 5 | 1 | 3 | 3 |', kern_through_sources),
+    ('gaps counts a kern sentence without a rule only if it has none either way', ['gaps', '--sources', '{work}/kern-selftest'],
+     '  1 of 5 numbered sentences of kern.md have no rule yet (python model/spec.py sources)', kern_through_sources),
 ]
 
 
