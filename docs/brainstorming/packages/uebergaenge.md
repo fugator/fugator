@@ -39,7 +39,7 @@ Eine eigene Karte bekommen die Wurzelfragen, die Konflikte und die Zweifel (ADR-
 | 6 | NR-49 Ein gezählter Schlag im Körper eines `reset-when` | offene Frage; Antwort 3 änderte E4 | kern 4.3 ([[RESET-02]]); [[EVERY-06]] |
 | 7 | NR-50 Ein `reset-when` im Körper eines `every-when` | offene Frage; Antwort 3 änderte E14 und [[IF-02]] | E14: „Kurze Pulse zwischen zwei Läufen sind innen nicht sichtbar.“; kern 4.4 Nr. 3 |
 
-Ohne Karte bleiben P1 bis P4 und P6 bis P14, die Folgerungen und der übrige Wortlaut: Sie folgen entschiedenem Text, oder sie ergänzen ihn, wo keiner spricht, ohne etwas Entschiedenes zu ändern; wo das eine Lesart ist, steht es dabei. Wo kein Text spricht und auch keine Lesart trägt, halte ich an einer Frage an: NR-88 (was `n` in `(every n k)` sein darf) und NR-89 (was ein Name als ganzes Muster eines Zweigs von `xfade` bindet).
+Ohne Karte bleiben P1 bis P4 und P6 bis P14, die Folgerungen und der übrige Wortlaut: Sie folgen entschiedenem Text, oder sie ergänzen ihn, wo keiner spricht, ohne etwas Entschiedenes zu ändern; wo das eine Lesart ist, steht es dabei. Wo kein Text spricht und auch keine Lesart trägt, halte ich an einer Frage an: NR-88 (was `n` in `(every n k)` sein darf) und NR-91 (was ein Name als ganzes Muster eines Zweigs von `xfade` bindet).
 
 ## Was schon gilt
 
@@ -216,7 +216,7 @@ Alle ohne Karte außer P5 (Karte 3). Wo eine Antwort eine Lesart ist, steht es d
 | Nr | Frage | Empfehlung |
 | --- | --- | --- |
 | P1 | Wie wird das gewichtete Mittel bei mehr als zwei Zweigen gerechnet? | in der Folge der Zweige im Text, mit `lerp` und der Summe der Gewichte bis hierher (Lesart) |
-| P2 | Welche Zweige trifft ein Eintrag der Gewichte? | den ersten, dessen Muster seinen Wert trifft; das Gewicht eines Zweigs ist die Summe seiner Einträge; was ein Name als ganzes Muster bindet, fragt NR-89 |
+| P2 | Welche Zweige trifft ein Eintrag der Gewichte? | den ersten, dessen Muster seinen Wert trifft; das Gewicht eines Zweigs ist die Summe seiner Einträge; was ein Name als ganzes Muster bindet, fragt NR-91 |
 | P3 | Ein Fall ohne Zweig | ein Loch wie bei `match`: kein Wert, solange er ein Gewicht über 0 hat |
 | P4 | Was rechnet der Operator hinter `:time`? | Start mit Gewicht 1, Schritt `tick-dt` durch t, schon im Tick des Wechsels, zwischen 0 und 1, bei 0 weg, geteilt durch die Summe (zum Teil Lesart) |
 | P5 | Was speichert er: die Gewichte vor oder nach dem Teilen durch die Summe? | Karte 3; Empfehlung: vor dem Teilen |
@@ -240,11 +240,11 @@ Alle ohne Karte außer P5 (Karte 3). Wo eine Antwort eine Lesart ist, steht es d
 
 ### P2 Welche Zweige ein Eintrag trifft
 
-**Empfehlung.** Ein Eintrag der Gewichte gehört zum ersten Zweig, dessen Muster seinen Wert trifft, wie bei `match` ([[MATCH-03]]); das Gewicht eines Zweigs ist die Summe seiner Einträge, und ein Zweig ohne Eintrag läuft nicht. `_` als ganzes Muster trifft jeden Fall, den kein Zweig davor trifft. Was ein Name als ganzes Muster eines Zweigs bindet, fragt die neue Frage NR-89, und das Modell hält dort an.
+**Empfehlung.** Ein Eintrag der Gewichte gehört zum ersten Zweig, dessen Muster seinen Wert trifft, wie bei `match` ([[MATCH-03]]); das Gewicht eines Zweigs ist die Summe seiner Einträge, und ein Zweig ohne Eintrag läuft nicht. `_` als ganzes Muster trifft jeden Fall, den kein Zweig davor trifft. Was ein Name als ganzes Muster eines Zweigs bindet, fragt die neue Frage NR-91, und das Modell hält dort an.
 
 **Warum ohne Karte.** Die Muster sind die von `match` (kern 2 Nr. 5, W10); dass ein Zweig mehrere Fälle sammelt, folgt aus „ein `if` pro Zweig“. Bei `match` bindet ein Name den ganzen Wert, auch als ganzes Muster ([[MATCH-02]], aus ADR-0036, Karte F4 A); bei `xfade` laufen mehrere Einträge zugleich in einen Zweig, der nur einmal läuft, und welchen ihrer Werte der Name dann bände, sagt kein Text. Ein Fehler machte eine Ausnahme von MATCH-02; deshalb eine Frage statt einer Wahl.
 
-**Beispiel.** Mit `d` wie unter P1 und `(xfade d :time 1.0 ((A) 1.0) (_ 3.0))`: 1.0, 1.0, 1.5, 2.0, 2.3333332538604736, 3.0, 3.0. Im fünften Tick hat `_` die Gewichte von `(B)` und `(C)` zusammen. An `(xfade d :time 1.0 ((A) 1.0) (x 3.0))` hält das Modell an NR-89.
+**Beispiel.** Mit `d` wie unter P1 und `(xfade d :time 1.0 ((A) 1.0) (_ 3.0))`: 1.0, 1.0, 1.5, 2.0, 2.3333332538604736, 3.0, 3.0. Im fünften Tick hat `_` die Gewichte von `(B)` und `(C)` zusammen. An `(xfade d :time 1.0 ((A) 1.0) (x 3.0))` hält das Modell an NR-91.
 
 ### P3 Ein Fall ohne Zweig
 
@@ -415,7 +415,7 @@ Neue Fragen, an denen das Modell hält:
 | Frage | Kapitel | Inhalt | zu |
 | --- | --- | --- | --- |
 | NR-88 | 44-every-when | Was `n` in `(every n k)` und `(pulse-every n)` sein darf: ein Wert, der sich ändert, oder eine Zahl unter 1 | P11 |
-| NR-89 | 63-transitions | Was ein Name als ganzes Muster eines Zweigs von `xfade` bindet, wenn mehrere Einträge diesen Zweig treffen | P2 |
+| NR-91 | 63-transitions | Was ein Name als ganzes Muster eines Zweigs von `xfade` bindet, wenn mehrere Einträge diesen Zweig treffen | P2 |
 
 Neuer Kasten: `show-engine` in 63-transitions (Gewichte von Enum-Controls, Wirkungen in Zweigen, die zugleich laufen, alles, was W9 an NK gibt).
 
@@ -438,7 +438,7 @@ Neuer Kasten: `show-engine` in 63-transitions (Gewichte von Enum-Controls, Wirku
 
 | mit | was |
 | --- | --- |
-| Typen, Records und `match` (Pull Request 191) | Enums, Muster, [[MATCH-02]] bis [[MATCH-07]], `E-TYP-09`, `E-TYP-12`, `E-MUSTER-01` bis `E-MUSTER-03`; das Paket fragt NR-89, statt von [[MATCH-02]] abzuweichen. Typen gibt `Lerp` an NM (Karte 2) und hält, wo ein Programm einen Namen der Bibliothek noch einmal definiert (Kasten `type-names`); die eigenen `Lerp` in PURE-15, PURE-22 und TYPE-05 bleiben dort |
+| Typen, Records und `match` (Pull Request 191) | Enums, Muster, [[MATCH-02]] bis [[MATCH-07]], `E-TYP-09`, `E-TYP-12`, `E-MUSTER-01` bis `E-MUSTER-03`; das Paket fragt NR-91, statt von [[MATCH-02]] abzuweichen. Typen gibt `Lerp` an NM (Karte 2) und hält, wo ein Programm einen Namen der Bibliothek noch einmal definiert (Kasten `type-names`); die eigenen `Lerp` in PURE-15, PURE-22 und TYPE-05 bleiben dort |
 | Islands (Pull Request 165) | `:tick`, `tick-dt` und `tick-rate`, die Zeit in einer Pause und im Körper eines `every-when` (Z14 dort); Controls. Islands gibt `every`, `pulse-every` und `gather` an NM; dieses Paket nimmt `every` und `pulse-every` ohne `:phase`, wenn NR-52 eine Antwort hat |
 | Raster und GPU (Pull Request 181) | P14 ist der Satz, den Karte 2 dort verlangt; `xfade` über Raster hält an `library` |
 | Pull Request 192 | berührt das Paket nicht |
@@ -448,20 +448,20 @@ Neuer Kasten: `show-engine` in 63-transitions (Gewichte von Enum-Controls, Wirku
 
 ## Was der Bau rechnet
 
-Nach dem Bau rechnet das Modell jedes Beispiel dieses Dokuments mit `Float`, sobald Typen (191) und Islands (165) auf `main` sind; die Beispiele mit `:tick 4` laufen in einer Island. Nicht bestimmt bleiben: `xfade` über Raster, `Color` und Vektoren (`library`), Gewichte aus einem Control (`show-engine` und der Kasten der Controls), Wirkungen in zwei laufenden Zweigen (`show-engine`), derselbe Operator mit Zustand in zwei Zweigen (`instances`), `every` mit einem `n`, das keine Zahl im Text ist (NR-88), `:phase` (`library`), ein Name als ganzes Muster eines Zweigs (NR-89) und ein Fall ohne Zweig (P3; solche Beispiele lässt das Paket Typen am Kasten `holes` halten, und dort bleiben sie). Den Schritt von `:time` und die Zeit von `retain` rechnet das Modell aus der Zeit der Ticks, die das Paket Islands ihm gibt und aus der es `tick-rate` rechnet; `tick-dt` als Wert hält dort weiter am Kasten `time-values`. Und das Modell rechnet jede Bindung eines `let`, auch was vor einem `xfade` steht und nur ein Zweig liest, der nicht läuft; kern 7 Nr. 13 sagt dagegen: „Gerechnet wird nur, was in diesem Tick gebraucht wird“. Diese Lücke hat das Modell schon heute; die Regeln dieses Pakets nennen sie unter `implementation`, und das Paket baut sie nicht.
+Nach dem Bau rechnet das Modell jedes Beispiel dieses Dokuments mit `Float`, sobald Typen (191) und Islands (165) auf `main` sind; die Beispiele mit `:tick 4` laufen in einer Island. Nicht bestimmt bleiben: `xfade` über Raster, `Color` und Vektoren (`library`), Gewichte aus einem Control (`show-engine` und der Kasten der Controls), Wirkungen in zwei laufenden Zweigen (`show-engine`), derselbe Operator mit Zustand in zwei Zweigen (`instances`), `every` mit einem `n`, das keine Zahl im Text ist (NR-88), `:phase` (`library`), ein Name als ganzes Muster eines Zweigs (NR-91) und ein Fall ohne Zweig (P3; solche Beispiele lässt das Paket Typen am Kasten `holes` halten, und dort bleiben sie). Den Schritt von `:time` und die Zeit von `retain` rechnet das Modell aus der Zeit der Ticks, die das Paket Islands ihm gibt und aus der es `tick-rate` rechnet; `tick-dt` als Wert hält dort weiter am Kasten `time-values`. Und das Modell rechnet jede Bindung eines `let`, auch was vor einem `xfade` steht und nur ein Zweig liest, der nicht läuft; kern 7 Nr. 13 sagt dagegen: „Gerechnet wird nur, was in diesem Tick gebraucht wird“. Diese Lücke hat das Modell schon heute; die Regeln dieses Pakets nennen sie unter `implementation`, und das Paket baut sie nicht.
 
 ## Belege
 
 - Gelesen: `kern.md` 1.2, 1.5, 2 Nr. 5 und 6, 3 Nr. 1 und 3, 4.3, 4.4, 4.5, 7 Nr. 9, 10 und 13, 8, 9.3, 10.2 (K3) und 10.4 mit der Vorrede; `korpus/befunde.md` E3, E7, E14, W9 und die Tabelle der Befunde (K19, G13, P.11); `nd-abschluss.md` (Tabelle zu E16 und E20); `nf-abschluss.md` Abschnitt 3 (Befund 5, Nr. 7, durchgespielte Fälle), Abschnitt 5 (zu P.11 und N37.6) und Abschnitt 6; `formal.md` (Regeln ohne Fehlerfall); die Korpusprogramme `03-foyer`, `07-szenen`, `08-smooth`, `18-klang`, `projekt/show.fuga`, `projekt/szenen/sturm.fuga`; SZ-01 und SZ-03; [[NR-49]], [[NR-50]], [[NR-52]], [[EACH-19]], [[REWRITE-01]], [[LET-11]], 44-every-when und 52-defop (Kasten `instances`); ADR-0043, ADR-0047, ADR-0049 (ZS-20 bis ZS-24). Die Dokumente der Pakete Typen (Zweig `package/189-typen-records-match`), Islands (`package/161-islands`) und Raster und GPU (`package/178-raster-gpu`) zu `Lerp`, Controls, `tick-dt`, `every` und dem GPU-Körper.
 - WGSL, Text der Spezifikation in gpuweb/gpuweb, Zweig `main` bei e868a14 (`wgsl/index.bs`), gelesen am 14.12.2026: `mix` „Returns the linear blend of `e1` and `e2` (e.g. `e1 * (T(1) - e3) + e2 * e3`).“; in der Tabelle der Genauigkeit für `mix(x, y, z)`: „Inherited from `x * (1.0 - z) + y * z`“.
 - Mit `spec.py run` auf `main` bei 4d0ae06: `xfade` und `retain` halten an `library`, `every` an `rewrites`; die Formeln von F2 A und B für jede Zahl in den Tabellen, etwa `(+ (* (- 1.0 0.25) 0.7) (* 0.25 0.1))` 0.5499999523162842 und `(+ 0.7 (* (- 0.1 0.7) 0.25))` 0.550000011920929; die Blenden unter F1 und F2 als `if` mit den Gewichten 0.25, 0.5 und 0.75 ausgeschrieben, etwa 1.0, 1.0, 0.8125, 0.625, 0.4375, 0.25; die drei Zweige unter P1 und P5 (2.3333332538604736, unter B 2.3333334922790527, unter P5 B 3.444444417953491); `_` unter P2 (2.3333332538604736); 60 Ticks in der Sekunde (0.7499999403953552); Z1.15 (5.0); `:inactive` unter P7 an den ausgeschriebenen `if` mit `(reset-when (entered?) …)` (1.0, 2.0, 0.0, 0.0, 3.0, 4.0 und 1.0, 2.0, 0.0, 0.0, 1.0, 2.0). Die Gewichte je Tick mit einem Skript in binary32 (NumPy `float32`), das die Sätze unter P1, P4 und P5 nachbildet. Die Werte unter NR-52, NR-49 und NR-50 von Hand nach [[EVERY-02]], [[EVERY-06]], [[RESET-02]] und [[RESET-03]] und aus den Fragen selbst.
-- Die Reservierung der Nummern steht in der Planung des Projekts: ADR-0070, Kapitel 63-transitions mit dem Präfix FADE, RESET-05 an, EVERY-14 an, NR-88 an (NR-88 und NR-89), `W-HINWEIS-13` an; `E-TAKT-03` ist frei.
+- Die Reservierung der Nummern steht in der Planung des Projekts: ADR-0070, Kapitel 63-transitions mit dem Präfix FADE, RESET-05 an, EVERY-14 an, NR-88 und NR-91 (NR-89 und NR-90 hält das Paket Typen), `W-HINWEIS-13` an; `E-TAKT-03` ist frei.
 
 ## Was danach passiert
 
 Die Karten kommen erst, wenn du sagst, dass du bereit bist: sieben, eine nach der anderen in der Reihenfolge der Einteilung, jede mit einer Nachricht, die ihre Beispiele mit Werten nennt. Jede Wahl schreibe ich sofort mit Datum und Uhrzeit in den Text des Pull Requests. Ab der ersten Karte ändert sich an diesem Dokument nur noch sein Ende: Was eine Wahl anders macht als hier, steht in einem Nachtrag mit Datum und Uhrzeit.
 
-Gebaut wird, wenn Raster und GPU (181), Islands (165) und Typen (191) auf `main` sind. Dann bringt derselbe Pull Request alles Übrige (ADR-0043 Satz 6): die Entscheidung ADR-0070 mit deinen Antworten, jedem Satz, der eine Regel wird, und jedem Punkt ohne Karte; das Kapitel 63-transitions (`xfade`, der Operator hinter `:time`, `lerp` auf `Float`, `retain`) mit dem Kasten `show-engine`; in 42-reset-when die Regel zu NR-49 (RESET-05), in 44-every-when die zu NR-50 und `every` (ab EVERY-14) und die Frage NR-88; in 63-transitions die Frage NR-89; den Code im Modell; ein neues Beispiel für [[EACH-19]] und die Änderung an SZ-03 unter F3 A oder B. NR-49, NR-50 und NR-52 bekommen den Status `answered` mit deiner Antwort.
+Gebaut wird, wenn Raster und GPU (181), Islands (165) und Typen (191) auf `main` sind. Dann bringt derselbe Pull Request alles Übrige (ADR-0043 Satz 6): die Entscheidung ADR-0070 mit deinen Antworten, jedem Satz, der eine Regel wird, und jedem Punkt ohne Karte; das Kapitel 63-transitions (`xfade`, der Operator hinter `:time`, `lerp` auf `Float`, `retain`) mit dem Kasten `show-engine`; in 42-reset-when die Regel zu NR-49 (RESET-05), in 44-every-when die zu NR-50 und `every` (ab EVERY-14) und die Frage NR-88; in 63-transitions die Frage NR-91; den Code im Modell; ein neues Beispiel für [[EACH-19]] und die Änderung an SZ-03 unter F3 A oder B. NR-49, NR-50 und NR-52 bekommen den Status `answered` mit deiner Antwort.
 
 ## Wortlaut der neuen Sätze
 
