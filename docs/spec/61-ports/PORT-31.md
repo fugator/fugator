@@ -188,6 +188,34 @@ Ebenso für eine Zelle, deren Name im inneren `:init` gebunden ist: Sie liegt im
 ([], [('E-REIN-05', 2)], ['NR-72: Zeile 2 liegt im :init eines Lesers und im Startwert eines prev, eines im anderen'])
 ```
 
+Ebenso für den Lauf-Zustand eines `every-when` ([[EVERY-03]]), hier mit dem `prev` im `:init` des Lesers:
+
+```pycon
+>>> facts = gather(read('''(defisland a :tick 60 :out [(n Int)] (send 1 -> n))
+... (let [c 1] (port a n :init (prev c (every-when true 1))))'''))
+>>> [(x.code, x.line) for x in state_in_reader_init(facts)], [(x.code, x.line) for x in every_when_in_start(facts)], facts.undetermined
+([], [('E-REIN-05', 2)], ['NR-72: Zeile 2 liegt im :init eines Lesers und im Startwert eines prev, eines im anderen'])
+```
+
+für `(entered?)` in einem eigenen Zweig ([[ENTER-09]]):
+
+```pycon
+>>> facts = gather(read('''(defisland a :tick 60 :out [(n Int)] (send 1 -> n))
+... (let [b (prev b (port a n :init (if true (entered?) false)))] b)'''))
+>>> [(x.code, x.line) for x in state_in_reader_init(facts)], [(x.code, x.line) for x in own_branch_in_start(facts)], facts.undetermined
+([], [('E-REIN-05', 2)], ['NR-72: Zeile 2 liegt im :init eines Lesers und im Startwert eines prev, eines im anderen'])
+```
+
+und für das Bit eines Operators, den dort ein eigener Zweig aufruft ([[DEFOP-18]]):
+
+```pycon
+>>> facts = gather(read('''(defop frisch [] -> Bool (entered?))
+... (defisland a :tick 60 :out [(n Int)] (send 1 -> n))
+... (let [b (prev b (port a n :init (if true (frisch) false)))] b)'''))
+>>> [(x.code, x.line) for x in state_in_reader_init(facts)], [(x.code, x.line) for x in reading_call_in_branch_of_start(facts)], facts.undetermined
+([], [('E-REIN-05', 3)], ['NR-72: Zeile 3 liegt im :init eines Lesers und im Startwert eines prev, eines im anderen'])
+```
+
 Eine Wirkung: Der Satz verlangt `E-REIN-05` am inneren `send` in Zeile 3, auch wenn es an den eigenen Ausgang der Island geht. Das Modell meldet keine Wirkung als unrein und hält an ihr an (Kasten `effect-purity` in [[62-effects]]):
 
 ```fuga clean open=effect-purity
