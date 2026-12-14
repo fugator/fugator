@@ -112,3 +112,9 @@ y
 (let [x {}] {})
 (let [x {} y {}] {})
 ```
+
+`do` steht nach [[ADR-0061]] nur in Programmen bis 5 Knoten:
+
+```small 5
+(do {} {})
+```

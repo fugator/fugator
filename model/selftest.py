@@ -22,9 +22,10 @@ the document of a topic package. It plants the fixture into every copy, so the u
 shows that check accepts it. What only the running model shows (its verdicts on the small
 programs, the delivery between islands, a code a finding carries) still comes from the model; a
 stop the small programs reach is planted by the case that removes it. In every copy the small
-programs go up to SIZE nodes only, never more than model/drivers/small.py names: enough for every
+programs go up to SIZE nodes only, never more than model/drivers/small.py names, and those with a
+pattern of a block with a number up to NUMBERED nodes, never more than that number: enough for every
 case to show what it must, and a case that needs more is reported as missed. `check` itself runs
-them all, as many nodes as small.py names. The copies live in the temporary folder of the
+them all, as many nodes as small.py and the blocks name. The copies live in the temporary folder of the
 system and are removed afterwards; nothing is written into the repository. Standard library only.
 """
 import sys
@@ -45,6 +46,7 @@ REPO = Path(__file__).resolve().parent.parent
 HISTORY = ('brainstorming', 'research')              # never changed by a defect, copied once per worker
 FENCE = '`' * 3
 SIZE = 4                                             # nodes of the small programs in every copy (ADR-0045)
+NUMBERED = 3                                         # nodes of those with a pattern of a block with a number (ADR-0061)
 
 
 class NotApplicable(Exception):
@@ -227,8 +229,10 @@ def sub(path, pattern, repl, count=1):
 
 def small_world(root):
     """The small programs of the copy go up to SIZE nodes, or fewer where its small.py names fewer: then a
-    small.py that names fewer nodes than a case needs still fails the self-test."""
+    small.py that names fewer nodes than a case needs still fails the self-test. Those with a pattern of a block
+    with a number go up to NUMBERED nodes; small.py keeps them below the number of the block (ADR-0061)."""
     sub(root / 'model' / 'drivers' / 'small.py', r'^SIZE = (\d+)', lambda m: f'SIZE = {min(SIZE, int(m.group(1)))}')
+    sub(root / 'model' / 'drivers' / 'small.py', r'^NUMBERED = \w+', f'NUMBERED = {NUMBERED}')
 
 
 def append(path, text):
@@ -648,6 +652,26 @@ def guarantee_fails_after_definition(root):
     after_def(one(root, 'guarantee', r"^@guarantee\('[A-Z]+-\d\d', 'tick'\)"), 'guarantee', '    if len({0}) > 1:\n        return False\n')
 
 
+def small_word_unknown(root):
+    sub(one(root, 'chapter', rf'^{FENCE}small top\n'), rf'^{FENCE}small top\n', f'{FENCE}small top5\n')
+
+
+def pattern_without_program(root):
+    # a pattern with as many {} as the number of its block: it needs one node more than the block allows (ADR-0061)
+    sub(one(root, 'chapter', rf'^{FENCE}small \d+\n'), rf'^({FENCE}small (\d+)\n)',
+        lambda m: m.group(1) + '(selftest' + ' {}' * int(m.group(2)) + ')\n')
+
+
+def floats_where_p_stands(root):
+    # a program in which the name p stands gives its Int values as Floats. Python calls 1 and 1.0 equal and the model
+    # shows them apart, so only a comparison that asks both sees that the renamed program differs (ADR-0061)
+    sub(one(root, 'rule', r'^def run_program\('), r'^def run_program\((\w+), (\w+)\):\n',
+        lambda m: (f'def run_program({m.group(1)}, {m.group(2)}):\n'
+                   f'    return [float(v) if is_int(v) and "text=\'p\'" in repr({m.group(1)}) else v\n'
+                   f'            for v in run_program_as_given({m.group(1)}, {m.group(2)})]\n\n\n'
+                   f'def run_program_as_given({m.group(1)}, {m.group(2)}):\n'))
+
+
 def error_everywhere(root):
     after_def(one(root, 'rule', r'^@rule\('), 'rule', "    yield Finding('E-SELFTEST-01', 1, 'selftest')\n")
 
@@ -848,6 +872,12 @@ DEFECTS = [
     ('a guarantee about a single tick that answers None', tick_guarantee_answers_none, ['FOUND    guarantee'], 'small.py'),
     ('a guarantee about a reading that answers None', reading_guarantee_answers_none, ['FOUND    guarantee'], 'islands.py'),
     ('a guarantee that fails only where a definition stands before the expression', guarantee_fails_after_definition, ['FOUND'], True),
+    ('a block small with a word spec.py does not know', small_word_unknown, ['the block small top5 holds a word spec.py does not know'],
+     False),
+    ('a pattern that needs more nodes than its block allows', pattern_without_program, ['no program holds the pattern (selftest {}'],
+     'small.py'),
+    ('a renamed program whose values Python calls equal and the model shows apart', floats_where_p_stands,
+     ['renamed differs: (let [x 1] 1) gives'], 'small.py'),
     ('a rule that finds an error in every program', error_everywhere, ['a program of the corpus gets an error'], True),
     ('a rule that gives an error case of the corpus another code', other_code, ['an error case of the corpus expects'], True),
     ('the model crashes on a file of the corpus', corpus_crashes, ['crashes on a file of the corpus'], True),
@@ -1109,6 +1139,11 @@ def top_removed(root):
     drop_blocks(one(root, 'chapter', rf'^{FENCE}small top\n'), 'small top')
 
 
+def number_lowered(root):
+    # below NUMBERED, or the copies would not see it: the programs of more nodes with its patterns go (ADR-0061)
+    sub(one(root, 'chapter', rf'^{FENCE}small \d+\n'), rf'^{FENCE}small \d+\n', f'{FENCE}small {NUMBERED - 1}\n')
+
+
 PLUS = r"(arithmetic\('\+', lambda a, b: )a \+ b\)"
 PLUS_STOPS = r"(arithmetic\('\+', lambda a, b: )open_question\('NR-98', 'nur im Selbsttest'\)\)"
 
@@ -1243,6 +1278,7 @@ RISKS = [
     ('only the effects of a determined example change', sends_determined, effect_target_changed, 'B', True),
     ('a chapter takes a pattern away from the small programs', None, pattern_removed, 'B', True),
     ('a chapter takes its definition away from the small programs', None, top_removed, 'B', True),
+    ('a chapter lowers the number of a block of small programs', None, number_lowered, 'B', True),
     ('the stop at an open question is removed', stop_planted, stop_removed, 'C', True),
     ('the checker gives a verdict where an example stopped at an open question', without_drivers, checker_answers, 'C', True),
     ('the checker gives a verdict where an example stopped at an open question, and the example is gone', without_drivers,
