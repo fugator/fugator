@@ -560,6 +560,11 @@ def folder_not_in_map(root):
     (root / 'docs' / 'misc').mkdir()
 
 
+def folder_named_outside_map(root):
+    (root / 'docs' / 'misc').mkdir()
+    append(root / 'AGENTS.md', 'See `docs/misc/`.')
+
+
 def claude_md_own_text(root):
     append(root / 'CLAUDE.md', 'Always answer in French.')
 
@@ -827,6 +832,7 @@ DEFECTS = [
     ('AGENTS.md names a path under engine/ that does not exist', engine_path_does_not_exist, ['names engine/nowhere/file.rs'], False),
     ('AGENTS.md names a command that does not exist', command_does_not_exist, ['names the command frobnicate'], False),
     ('a folder the map does not mention', folder_not_in_map, ['what belongs in docs/misc/'], False),
+    ('a folder AGENTS.md names only outside the map', folder_named_outside_map, ['what belongs in docs/misc/'], False),
     ('a CLAUDE.md with text of its own', claude_md_own_text, ['may hold one line only'], False),
     ('no CLAUDE.md', claude_md_missing, ['is missing; write one line'], False),
     ('a second copy of the skills that differs', skills_copy_differs, ['is a copy of .claude/skills that differs'], False),

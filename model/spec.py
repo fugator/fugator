@@ -1043,9 +1043,14 @@ def check_agents(root, vault):
     folders = [p for p in root.iterdir() if p.is_dir() and (not p.name.startswith('.') or p.name in ('.claude', '.github')) and p.name != '__pycache__']
     folders += [p for p in (root / '.claude').iterdir() if p.is_dir() and p.name != 'worktrees'] if (root / '.claude').is_dir() else []
     folders += [p for p in Path(vault).iterdir() if p.is_dir() and not p.name.startswith('.')]
+    found = re.search(r'^## Where things belong$(.*?)(?=^## |\Z)', text, re.M | re.S)  # the map is the table of this section
+    if not found:
+        problems.append((agents, 0, 'has no section "Where things belong" with the map'))
+    cells = re.findall(r'^\|([^|\n]*)\|', found.group(1), re.M) if found else []         # the first column of each row
+    mapped = [path for cell in cells for path in re.findall(r'`([^`\s]+)`', cell)]
     for folder in sorted(folders):
         rel = folder.relative_to(root).as_posix()
-        if not re.search('`' + re.escape(rel) + r'/[^`\s]*`', text):
+        if not any(path.startswith(rel + '/') for path in mapped):                       # a path named elsewhere is no line in the map
             problems.append((agents, 0, f'the map does not say what belongs in {rel}/'))
     claude = root / 'CLAUDE.md'
     lines = [line.strip() for line in claude.read_text(encoding='utf-8').split('\n') if line.strip()] if claude.is_file() else None
