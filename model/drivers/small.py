@@ -10,7 +10,9 @@ Not a rule and not part of the specification: a driver. It looks for programs
   * whose verdict or values depend on the names of the bindings,
   * whose verdict or values change when their expression is wrapped in a let that binds an unused name;
     two values are the same only where Python says so and the model shows them alike (show_value),
-  * and patterns from which it builds no program.
+  * patterns from which it builds no program,
+  * and programs it listed that got no verdict, or more verdicts than programs, as when the result
+    of a share goes missing (ADR-0065).
 
 A program is an expression, or a definition on the top level and after it an expression that uses
 what the definition brings: a block marked `small top` gives the definition in its first line and,
@@ -189,8 +191,8 @@ def verdicts(api):
 def examine(api, programs):
     """What run reports of these programs, each given as (its place among all programs, definition, expression): how
     many have an error and how many are determined, at which question the others stop, and what was found, with the
-    place of its program."""
-    counts = {'error': 0, 'determined': 0}
+    place of its program; a program whose verdict raised counts as raised."""
+    counts = {'error': 0, 'determined': 0, 'raised': 0}
     questions, found = {}, []
     for index, definition, expression in programs:
         text = joined(definition, expression)
@@ -198,6 +200,7 @@ def examine(api, programs):
             kind, detail = verdict(api, text)
         except Exception as e:                       # noqa: BLE001
             found.append((index, f'{type(e).__name__} at {text}: {e}'))
+            counts['raised'] += 1
             continue
         if kind == 'open':
             questions[detail] = questions.get(detail, 0) + 1
@@ -234,7 +237,7 @@ def run(api):
     many there are: what was found in the order of the programs, the questions by count and then by name. Only when
     it crashes does it: each share stops at its own crash, so how many cases the guarantees saw before can differ."""
     programs = [(index, definition, expression) for index, (definition, expression) in enumerate(all_programs(api))]
-    counts = {'error': 0, 'determined': 0}
+    counts = {'error': 0, 'determined': 0, 'raised': 0}
     questions, found = {}, []
     for part_counts, part_questions, part_found in api.spread(examine, programs):
         for kind, n in part_counts.items():
@@ -252,6 +255,11 @@ def run(api):
     yield 'ok', 'not determined because of: ' + ', '.join(f'{q} {n}' for q, n in sorted(questions.items(), key=lambda kv: (-kv[1], kv[0])))
     for pattern, need, limit in without_program(api):
         yield 'FOUND', f'no program holds the pattern {pattern}: it needs {need} nodes, its block allows {limit}'
+    judged = sum(counts.values()) + sum(questions.values())
+    if judged != len(programs):
+        yield 'FOUND', (f'the verdicts do not add up: of {len(programs)} programs, {counts["error"]} have an error, '
+                        f'{counts["determined"]} are determined, {sum(questions.values())} not determined and {counts["raised"]} '
+                        f'raised, {judged} in all')
     for text in found[:12]:
         yield 'FOUND', text
     if len(found) > 12:
