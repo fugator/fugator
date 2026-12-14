@@ -225,7 +225,7 @@ CALLING = []              # functions(instance, env) asked before an instance of
 
 ## Wann ein Operator Zustand hat
 
-Ob ein Operator Zustand hat und was er an der Stelle seines Aufrufs liest, leitet der Prüfer am Text ab, durch die Aufrufe im Körper hindurch ([[DEFOP-19]], [[DEFOP-17]]). An jedem Aufruf gibt er beides mit dem Weg dorthin an die Regeln weiter, die es brauchen (`DERIVED` in [[20-expressions]]): an den `fn` ([[FN-12]], [[FN-13]], [[FN-17]]), an den Startwert ([[PREV-09]], [[DEFOP-18]]), an das `:init` eines Lesers ([[PORT-31]]) und im Kopf einer Island ([[PORT-22]]) und an [[53-purity]].
+Ob ein Operator Zustand hat und was er an der Stelle seines Aufrufs liest, leitet der Prüfer am Text ab, durch die Aufrufe im Körper hindurch ([[DEFOP-19]], [[DEFOP-17]]). An jedem Aufruf gibt er beides mit dem Weg dorthin an die Regeln weiter, die es brauchen (`DERIVED` in [[20-expressions]]): an den `fn` ([[FN-12]], [[FN-13]], [[FN-17]]), an den Startwert ([[PREV-09]], [[DEFOP-18]]), an das `:init` eines Lesers ([[PORT-31]]), an das im Kopf einer Island ([[PORT-22]]) und an [[53-purity]].
 
 Was ein Operator liest und ob er wirkt, sucht das Modell an diesen Stellen in seinem Körper und in den Operatoren, die er aufruft: im `:init` im Kopf einer Island, wo der Prüfer `E-FREI-01` meldet, wenn einer von ihnen liest, auch den Kontext mit `(entered?)`, oder wirkt ([[PORT-22]]), im `:default` eines `Control`, wo es an [[NR-73]] anhält, im Körper eines `every-when`, wo Events zu lesen `E-TAKT-01` ist ([[EVERY-11]]) und ein `output` an [[NR-67]] anhält ([[EFFECT-11]]), wo es bestimmt, welche Island einen Leser rechnet ([[ISLAND-34]], [[PORT-23]]), und in einem `fn`, der `tick-dt` oder `tick-rate` liest ([[FN-19]] in [[60-islands]]).
 

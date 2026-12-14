@@ -46,6 +46,13 @@ Wo `(entered?)` in keinem eigenen Zweig des `:init` steht, liest es wie im Start
 (port a n :init (entered?))
 ```
 
+Im Körper eines `for-each` liest `(entered?)` das Bit eines Elements ([[EACH-14]]). Ob das eigener Zustand des `:init` ist, ist offen wie im Startwert ([[NR-57]]), und das Modell hält an:
+
+```fuga clean open=NR-57
+(defisland a :tick 60 :out [(n Int)] (send 1 -> n))
+(port a n :init (count (for-each [x [1 2]] (entered?))))
+```
+
 Am Leser eines Control ebenso, hier am `prev` in Zeile 2:
 
 ```fuga finding=E-REIN-05@2
@@ -83,6 +90,44 @@ Ein Operator mit Zustand: Der Satz verlangt `E-REIN-05` am Aufruf `(zaehler)` in
 (port a n :init (zaehler))
 ```
 
+Einen Operator ohne Zustand darf ein `:init` am Leser aufrufen wie ein Startwert ([[PREV-09]]), und das Modell rechnet ihn:
+
+```fuga clean value=5,1,1
+(defop fuenf [] -> Int 5)
+(defisland a :tick 60 :out [(n Int)] (send 1 -> n))
+(port a n :init (fuenf))
+```
+
+Ein Operator, der `(entered?)` an seiner Aufrufstelle liest, hat keinen Zustand ([[DEFOP-17]]). Ruft ihn das `:init` in einem eigenen Zweig oder Element-Körper auf, ist das Bit dieses Zweigs Zustand des `:init`, wie im Startwert ([[DEFOP-18]]); der Satz verlangt `E-REIN-05` am Aufruf in Zeile 3:
+
+```fuga finding=E-REIN-05@3
+(defop frisch [] -> Bool (entered?))
+(defisland a :tick 60 :out [(n Bool)] (send false -> n))
+(port a n :init (if true (frisch) false))
+```
+
+```fuga finding=E-REIN-05@3
+(defop frisch [] -> Bool (entered?))
+(defisland a :tick 60 :out [(n Int)] (send 1 -> n))
+(port a n :init (count (for-each [x [1 2]] (frisch))))
+```
+
+Ebenso über einen `fn` im `:init`, der ihn in seinem eigenen Zweig aufruft; der `fn` bekommt dazu `E-REIN-01` ([[FN-12]]):
+
+```fuga finding=E-REIN-01@3,E-REIN-05@3
+(defop frisch [] -> Bool (entered?))
+(defisland a :tick 60 :out [(n Bool)] (send false -> n))
+(port a n :init (let [g (fn [] (if true (frisch) false))] (g)))
+```
+
+Steht dazwischen ein `fn` im Element-Körper, der `frisch` außerhalb seiner Zweige aufruft, liest `frisch` das Bit des Elements, wo der `fn` steht ([[FN-11]]). Ob das Zustand des `:init` ist, ist offen wie im Startwert ([[NR-57]], [[DEFOP-18]]), und das Modell hält an:
+
+```fuga clean open=NR-57
+(defop frisch [] -> Bool (entered?))
+(defisland a :tick 60 :out [(n Int)] (send 1 -> n))
+(port a n :init (count (for-each [x [1 2]] (let [g (fn [] (frisch))] (g)))))
+```
+
 Liest der Operator `(entered?)` im Körper eines `for-each`, ist offen, ob das Bit des Elements Zustand ist ([[NR-57]]), und das Modell hält an, wie im Startwert ([[PREV-09]]):
 
 ```fuga clean open=NR-57
@@ -101,12 +146,14 @@ Steht ein Leser im `:init` eines anderen, liegt der Zustand des inneren in beide
 ([('E-REIN-05', 3)], ['NR-72: Zeile 3 liegt in 2 Stellen derselben Art, eine in der anderen'])
 ```
 
-Einen Operator ohne Zustand darf ein `:init` am Leser aufrufen wie ein Startwert ([[PREV-09]]), und das Modell rechnet ihn:
+Ebenso, wo ein Leser im Startwert eines `prev` steht oder ein `prev` im `:init` eines Lesers: Den Befund gibt dann die Regel des Startwerts ([[PREV-09]]), und das Modell hält an [[NR-72]] an:
 
-```fuga clean value=5,1,1
-(defop fuenf [] -> Int 5)
-(defisland a :tick 60 :out [(n Int)] (send 1 -> n))
-(port a n :init (fuenf))
+```pycon
+>>> facts = gather(read('''(defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))
+... (defisland a :tick 60 :out [(n Int)] (send 1 -> n))
+... (let [b (prev b (port a n :init (zaehler)))] b)'''))
+>>> [(x.code, x.line) for x in state_in_reader_init(facts)], [(x.code, x.line) for x in stateful_call_in_start(facts)], facts.undetermined
+([], [('E-REIN-05', 3)], ['NR-72: Zeile 3 liegt im :init eines Lesers und im Startwert eines prev, eines im anderen'])
 ```
 
 Eine Wirkung: Der Satz verlangt `E-REIN-05` am inneren `send` in Zeile 3, auch wenn es an den eigenen Ausgang der Island geht. Das Modell meldet keine Wirkung als unrein und hält an ihr an (Kasten `effect-purity` in [[62-effects]]):
@@ -120,7 +167,7 @@ Eine Wirkung: Der Satz verlangt `E-REIN-05` am inneren `send` in Zeile 3, auch w
 
 ## Modell
 
-Das `:init` jedes Lesers ist für den Prüfer ein Startwert: Er sucht darin, was [[PREV-06]], [[EVERY-03]], [[ENTER-09]] und [[PREV-09]] im Startwert eines `prev` suchen; ob ein Operator Zustand hat, leitet [[DEFOP-19]] ab. Liegt die Stelle in zwei `:init`, eines im anderen, gibt er den Befund einmal und hält an [[NR-72]] an, wie bei einem Startwert in einem Startwert ([[40-state]]). Eine Wirkung dort findet der Kasten `effect-purity` in [[62-effects]].
+Das `:init` jedes Lesers ist für den Prüfer ein Startwert: Er sucht darin, was [[PREV-06]], [[EVERY-03]], [[ENTER-09]], [[EACH-14]], [[PREV-09]] und [[DEFOP-18]] im Startwert eines `prev` suchen; ob ein Operator Zustand hat, leitet [[DEFOP-19]] ab. Liegt die Stelle in zwei `:init`, eines im anderen, gibt er den Befund einmal und hält an [[NR-72]] an, wie bei einem Startwert in einem Startwert ([[40-state]]). Liegt sie in einem `:init` und in einem Startwert, gibt die Regel des Startwerts den Befund, und der Prüfer hält ebenso an [[NR-72]] an. Eine Wirkung dort findet der Kasten `effect-purity` in [[62-effects]].
 
 ```python
 def reader_inits(facts):
@@ -129,24 +176,50 @@ def reader_inits(facts):
     return [init for init in (option(read_parts(n, k)[1], ':init') for n, k in reads) if init is not None]
 
 
+def starts_of(place, facts):
+    """The prevs in whose start value the place lies (40-state)."""
+    return [p for p in facts.notes.get('prevs', []) if in_start_of(place, p)]
+
+
+def once_in_init(facts, inits, starts, line, code, text):
+    """The finding once where the place lies in the :init of a reader. Where it lies in a start value too, the rules of the start value
+    give it (40-state), and whether each gets its own is open (NR-72), as for a start value in a start value."""
+    if inits and starts:
+        leave_open(facts, 'NR-72', f'Zeile {line} liegt im :init eines Lesers und im Startwert eines prev, eines im anderen')
+    else:
+        yield from once(facts, inits, line, code, text)
+
+
 @rule('PORT-31')
 def state_in_reader_init(facts):
     inits = reader_inits(facts)
     for p in facts.notes.get('prevs', []):
-        own = [init for init in inits if lies_in(p.place, init.path)
-               and (p.target is None or p.target.binding is not None and lies_in(p.target.binding.place, init.path))]
-        if not p.unclear:
-            yield from once(facts, own, p.line, 'E-REIN-05', 'das :init des Lesers hat eigenen Zustand: eine Zelle liegt in ihm')
+        if p.unclear:
+            continue
+        mine = lambda place: p.target is None or p.target.binding is not None and lies_in(p.target.binding.place, place)
+        yield from once_in_init(facts, [i for i in inits if lies_in(p.place, i.path) and mine(i.path)],
+                                [q for q in starts_of(p.place, facts) if mine(q.place + (2,))], p.line,
+                                'E-REIN-05', 'das :init des Lesers hat eigenen Zustand: eine Zelle liegt in ihm')
     for node in facts.notes.get('every-whens', []):
-        yield from once(facts, [init for init in inits if lies_in(node.path, init.path)], node.line, 'E-REIN-05',
-                        'das :init des Lesers hat eigenen Zustand: den Lauf-Zustand eines every-when')
+        yield from once_in_init(facts, [i for i in inits if lies_in(node.path, i.path)], starts_of(node.path, facts), node.line,
+                                'E-REIN-05', 'das :init des Lesers hat eigenen Zustand: den Lauf-Zustand eines every-when')
     for node in facts.notes.get('entered', []):
-        yield from once(facts, [init for init in inits if lies_in(node.path, init.path) and branch_between(init, node, facts)], node.line,
-                        'E-REIN-05', 'das :init des Lesers hat eigenen Zustand: das Bit eines eigenen Zweigs mit (entered?)')
+        around = [i for i in inits if lies_in(node.path, i.path)]
+        yield from once_in_init(facts, [i for i in around if branch_between(i, node, facts)],
+                                [q for q in starts_of(node.path, facts) if branch_between(q.start, node, facts)], node.line,
+                                'E-REIN-05', 'das :init des Lesers hat eigenen Zustand: das Bit eines eigenen Zweigs mit (entered?)')
+        if any(not branch_between(i, node, facts) and innermost_context(i, node) == 'element' for i in around):
+            leave_open(facts, 'NR-57', f'(entered?) in Zeile {node.line} liest das Bit eines Elements im :init eines Lesers')
     for call, cell, read, element in derived(facts):
-        around = [init for init in inits if lies_in(call.path, init.path)]
+        around, starts = [i for i in inits if lies_in(call.path, i.path)], starts_of(call.path, facts)
         if cell is not None:
-            yield from once(facts, around, call.line, 'E-REIN-05', f'das :init des Lesers ruft einen Operator mit Zustand auf: {cell}')
+            yield from once_in_init(facts, around, starts, call.line, 'E-REIN-05', f'das :init des Lesers ruft einen Operator mit Zustand auf: {cell}')
         elif element is not None and around:
             leave_open(facts, 'NR-57', f'ob der Operator, den das :init des Lesers in Zeile {call.line} aufruft, Zustand hat: {element}')
+        if read is not None and cell is None:
+            bits = [i for i in around if bit_at(i, call, facts)]
+            yield from once_in_init(facts, bits, [q for q in starts if bit_at(q.start, call, facts)], call.line, 'E-REIN-05',
+                                    f'das :init des Lesers hat eigenen Zustand: das Bit eines eigenen Zweigs oder Element-Körpers, über {read}')
+            if any(all(i is not b for b in bits) and element_between(i, call) for i in around):
+                leave_open(facts, 'NR-57', f'({call.items[0].text}) in Zeile {call.line} liest über einen fn das Bit eines Elements im :init eines Lesers')
 ```

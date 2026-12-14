@@ -238,7 +238,7 @@ AFTER.append(time_values)
 
 ### Der Hinweis zu `tick-dt` und `tick-rate`
 
-Wird ein `fn` im Körper eines `every-when` aufgerufen, in dem er nicht steht, gibt `check` den Hinweis `W-HINWEIS-03`, wenn er `tick-dt` oder `tick-rate` liest ([[FN-17]], [[FN-19]]), am Aufruf ([[FN-21]]). Er liest es dort, wo er steht, wenn es in seinem Körper außerhalb der Körper eines `every-when` darin steht, auch in einem `fn` darin, oder wenn er dort einen Operator aufruft, der es an seiner Aufrufstelle liest ([[FN-22]]); ein Operator liest es an seiner Aufrufstelle, wenn es in seinem Körper ebenso steht (kern 3 Nr. 8). Den Hinweis zu `(entered?)` gibt [[FN-17]]; wo er an einem Aufruf schon steht, kommt kein zweiter. Wie dort entscheidet der Text ([[FN-26]]), und Aufrufe sind die des Namens, an den ein `let` den `fn` bindet.
+Wird ein `fn` im Körper eines `every-when` aufgerufen, in dem er nicht steht, gibt `check` den Hinweis `W-HINWEIS-03`, wenn er `tick-dt` oder `tick-rate` liest ([[FN-17]], [[FN-19]]), am Aufruf ([[FN-21]]). Er liest es dort, wo er steht, wenn es in seinem Körper außerhalb der Körper eines `every-when` darin steht, auch in einem `fn` darin, oder wenn er dort einen reinen Operator aufruft, der es an seiner Aufrufstelle liest ([[FN-22]]); rein ist ein Operator hier, wenn er keinen Zustand hat ([[DEFOP-19]]), wie in [[FN-17]]. Ein Operator liest es an seiner Aufrufstelle, wenn es in seinem Körper ebenso steht (kern 3 Nr. 8). Den Hinweis zu `(entered?)` gibt [[FN-17]]; wo er an einem Aufruf schon steht, kommt kein zweiter. Wie dort entscheidet der Text ([[FN-26]]), und Aufrufe sind die des Namens, an den ein `let` den `fn` bindet.
 
 ```python
 def bodies_between(start, path):
@@ -251,14 +251,15 @@ def bodies_between(start, path):
     return found
 
 
-def time_where_it_stands(part, facts, seen=()):
-    """The way to a tick-dt or tick-rate that this fn or defop reads where it stands, as a text; None if it reads none."""
+def time_where_it_stands(part, facts, pure, seen=()):
+    """The way to a tick-dt or tick-rate that this fn or defop reads where it stands, as a text; None if it reads none.
+    pure holds the calls of an operator without state (DEFOP-19)."""
     for u in facts.uses:
         if u.binding is None and u.name in ('tick-dt', 'tick-rate') and lies_in(u.path, part.path) and not bodies_between(part, u.path):
             return f'{u.name} in Zeile {u.line}'
     for call, callee in operator_calls(facts):
-        if lies_in(call.path, part.path) and not bodies_between(part, call.path) and id(callee) not in seen:
-            rest = time_where_it_stands(callee, facts, seen + (id(callee),))
+        if lies_in(call.path, part.path) and not bodies_between(part, call.path) and id(call) in pure and id(callee) not in seen:
+            rest = time_where_it_stands(callee, facts, pure, seen + (id(callee),))
             if rest is not None:
                 return f'{callee.items[1].text}, {rest}'
     return None
@@ -266,8 +267,10 @@ def time_where_it_stands(part, facts, seen=()):
 
 @rule('FN-19')
 def hint_for_time(facts):
-    for fn, owner in facts.notes.get('fns', []):
-        what = time_where_it_stands(fn, facts)
+    fns = facts.notes.get('fns', [])
+    pure = {id(call) for call, cell, read, element in derived(facts) if cell is None} if fns else set()
+    for fn, owner in fns:
+        what = time_where_it_stands(fn, facts, pure)
         if owner is None or what is None:
             continue
         for call, head in facts.notes.get('calls', []):
@@ -283,6 +286,15 @@ def hint_for_time(facts):
 (defop takt [] -> Float tick-rate)
 (let [an (not (prev an true))
       f (fn [] (takt))]
+  (every-when an (f)))
+```
+
+Hat der Operator Zustand, ist er nicht rein, und der Hinweis gilt nicht durch ihn; `f` darf ihn ohnehin nicht aufrufen ([[FN-13]]):
+
+```fuga finding=E-REIN-01@3
+(defop z [] -> Float (let [n (+ (prev n 0.0) tick-rate)] n))
+(let [an (not (prev an true))
+      f (fn [] (z))]
   (every-when an (f)))
 ```
 

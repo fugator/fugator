@@ -166,7 +166,7 @@ DERIVED.append(derive)
 AFTER.append(foreign_cells)
 ```
 
-Der Weg zur Zelle nennt die Operatoren, durch die er geht, und die Zelle. An einem `prev` auf `tick-dt` oder auf den Namen eines Operators hält der Prüfer an ([[NR-64]]):
+Der Weg zur Zelle nennt die Operatoren, durch die er geht, und die Zelle. An einem `prev` auf `tick-dt` oder auf den Namen eines Operators hält der Prüfer an ([[NR-64]]); am Wert von `tick-dt` hält das Modell außerdem an (Kasten `time-values` in [[60-islands]]):
 
 ```pycon
 >>> facts = gather(read('(defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))\n(defop weiter [] -> Int (zaehler))\n(weiter)'))

@@ -4,7 +4,7 @@ id: PURE-49
 title: "Was jeder Operator lesen darf"
 status: proposed
 source: "kern 3 Nr. 8 (NF Schritt 2, 03.12.2026)"
-implementation: "kein eigener Code: Von dem, was gelesen werden kann, kennt das Modell nur `(entered?)` ([[46-entered]]); die anderen Namen und Formen kennt es nicht (Kasten `library` in [[20-expressions]])"
+implementation: "kein eigener Code: Von dem, was gelesen werden kann, kennt das Modell `(entered?)` ([[46-entered]]), `tick-rate` ([[ISLAND-30]]), `port` ([[61-ports]]), `control` und den `:default` eines `Control` ([[PORT-29]]); `tick-dt` und `now` als Wert kennt es nicht (Kasten `time-values` in [[60-islands]]), die anderen Namen und Formen auch nicht (Kasten `library` in [[20-expressions]])"
 ---
 # PURE-49 Was jeder Operator lesen darf
 
