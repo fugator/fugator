@@ -156,6 +156,7 @@ Ein Kasten `> [!missing] word` im Kapitel nennt einen Teil der Sprache, den das 
 | `effects=1->p;2->q,-` | die Wirkungen in jedem der ersten Ticks, in ihrer Folge: Wert und Ziel, durch `;` getrennt, `-` für einen Tick ohne Wirkung ([[ADR-0057]]) |
 | `open=NR-15` | das Modell sagt "nicht bestimmt" und nennt diese Frage oder diesen fehlenden Teil |
 | `ticks=3` | wie lange gerechnet wird, wenn weder `value` noch `effects` es sagt |
+| `size=4x2` | die Bezugsgröße von `main`, Breite mal Höhe: die Größe des Geräts, auf das `main` schreibt; ohne die Angabe hat `main` keine ([[ADR-0062]]) |
 
 Der Prüfer und das Modell sagen zu jedem Programm eines von dreien: Befund, kein Befund, nicht bestimmt. Raten ist verboten.
 

@@ -32,7 +32,7 @@ Bekommt ein Aggregat eine Zahl statt einer Sammlung, sagen die Typen, was gilt, 
 
 ## Modell
 
-Ein Delegate ist für den Prüfer ein `fn` nach der Sammlung. Ein Raster ist keine Sammlung (kern 5.1). Aggregate über Raster gehören zum Paket Raster und GPU, und wo der Text nicht zeigt, dass ein Aggregat eine Sammlung bekommt, hält das Modell an (Kasten `rasters` in [[64-collections]]).
+Ein Delegate ist für den Prüfer ein `fn` nach der Sammlung. Ein Raster ist keine Sammlung (kern 5.1), aber ein Aggregat nimmt es ([[RASTER-54]]). Wo der Text weder eine Sammlung noch ein Raster zeigt, das ein Aggregat bekommt, sagen die Typen, was gilt, und das Modell hält an (Kasten `signatures` in [[20-expressions]]).
 
 ```python
 def with_delegate(node):
@@ -43,9 +43,10 @@ def with_delegate(node):
 
 
 def over_collection(node, facts):
-    """Does the aggregate get a collection? A raster is none; where the text does not show it, the model stops."""
-    if collection_kind(call_parts(node)[0][0], facts) is None:
-        not_modelled('rasters', f'ein Aggregat in Zeile {node.line} über etwas, das keine Sammlung sein muss')
+    """Does the aggregate get a collection or a raster? Where the text shows neither, the model stops."""
+    arg = call_parts(node)[0][0]
+    if collection_kind(arg, facts) is None and not any(takes(arg, facts) for takes in AGGREGATED):
+        not_modelled('signatures', f'ein Aggregat in Zeile {node.line} über etwas, das weder Sammlung noch Raster sein muss')
     return True
 
 
