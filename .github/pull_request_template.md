@@ -11,6 +11,7 @@ Closes #
 - [ ] `python model/spec.py check`
 - [ ] `python model/mutation.py` (if model code changed)
 - [ ] `python model/selftest.py` (if `model/` changed)
+- [ ] the checks of the engine (if `engine/` changed; AGENTS.md rules 26 to 30)
 
 ## Class
 

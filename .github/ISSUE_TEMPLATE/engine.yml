@@ -1,0 +1,22 @@
+name: Engine
+description: "Bring a part the model already runs into the engine, or build on its comparison with the model"
+title: "engine: "
+labels: ["kind:engine"]
+body:
+  - type: markdown
+    attributes:
+      value: "No skill yet: AGENTS.md rules 26 to 30. Usual class A for Rust code and a README; B for the comparison with the model, its commit, a new reason to stop (ADR-0055 sentence 5) and anything else risk gives B. An issue is an order: it says what to do and when it is done. It never holds decided text; decided text lives in notes."
+  - type: textarea
+    id: what
+    attributes:
+      label: "Which part"
+      description: "The rules it rests on, by id, as far as the model runs them, and the entries it removes from or adds to the list of reasons to stop, each with its issue"
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      value: "The checks of the engine pass on every platform, `python model/spec.py check` prints `Result: ok`, and the pull request names every entry of the list it removed or added."
+    validations:
+      required: true
