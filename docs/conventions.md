@@ -4,7 +4,7 @@ title: "Vereinbarungen"
 ---
 # Vereinbarungen
 
-Stand: [[ADR-0001]], [[ADR-0006]], [[ADR-0007]], [[ADR-0008]] und [[ADR-0015]] sind am 09.12.2026 entschieden, [[ADR-0034]] am 10.12.2026, [[ADR-0043]], [[ADR-0044]] und [[ADR-0047]] am 11.12.2026. Wo diese Seite mehr sagt als die Sätze dieser Entscheidungen, ändert sie sich als Regel der Arbeit (Klasse B). Die Notizen der Spezifikation sind ein erster Ausschnitt an `let`, `if` und `prev`; ihr Inhalt ist nicht abgenommen.
+Stand: [[ADR-0001]], [[ADR-0006]], [[ADR-0007]], [[ADR-0008]] und [[ADR-0015]] sind am 09.12.2026 entschieden, [[ADR-0034]] am 10.12.2026, [[ADR-0043]], [[ADR-0044]] und [[ADR-0047]] am 11.12.2026, [[ADR-0059]] am 13.12.2026. Wo diese Seite mehr sagt als die Sätze dieser Entscheidungen, ändert sie sich als Regel der Arbeit (Klasse B). Die Notizen der Spezifikation sind ein erster Ausschnitt an `let`, `if` und `prev`; ihr Inhalt ist nicht abgenommen.
 
 ## Der Grundsatz
 
@@ -38,6 +38,8 @@ model/                 lässt die Spezifikation laufen
   mutation.py          Gegenprobe: Sind die Beispiele scharf genug?
   selftest.py          Gegenprobe: Meldet das Werkzeug, was es melden soll?
   drivers/             Prüfungen über viele Programme oder Abläufe
+engine/                die Engine: Code in Rust, ihre Tests und ihr Vergleich mit dem Modell; sagt nichts über Fuga oder Fugator
+  README.md            was hier liegt
 ```
 
 Einstellungen in Obsidian: Wikilinks an, neue Verweise mit kürzestem Pfad, Verweise beim Umbenennen nachziehen, Vorlagen aus `_templates`. Gebraucht werden nur mitgelieferte Funktionen (Eigenschaften, Einbetten, Rückverweise, Bases, Vorlagen), keine Plugins aus der Community.
@@ -59,13 +61,14 @@ Einstellungen in Obsidian: Wikilinks an, neue Verweise mit kürzestem Pfad, Verw
 | Code, der den Regeln zuträgt | im Kapitel | Block `python` (Gerüst) |
 | eine Prüfung über viele Programme oder Abläufe | `model/drivers/` | Python |
 | laden, prüfen, berichten | `model/` | Python |
+| Code der Engine, ihre Tests und ihr Vergleich mit dem Modell | `engine/` | Rust, englisch; nie ein Satz über Fuga oder Fugator ([[ADR-0055]]) |
 | Gedanken, die noch kein Vorschlag sind | `brainstorming/` | frei; dort steht nie eine Entscheidung |
 | was ein Themenpaket vorschlägt | `brainstorming/packages/` | ein Dokument je Paket; nach der ersten Karte kommt nur an seinem Ende etwas dazu ([[ADR-0043]]) |
 | wie Agenten arbeiten | `AGENTS.md`, `.claude/skills/` | englisch |
 | welches Modell welche Rolle spielt | `.claude/agents/` | englisch; nie in einem Skill, einem Auftrag oder einer Notiz |
 | ein Auftrag an einen Agenten | Issue bei GitHub | englisch; nie entschiedener Text |
 
-Noch ohne Ordner: ganze Programme (der Korpus), die Architektur der Engine (Blueprint v5) und das Handbuch. Gehört eine Frage zu einem Teil der Sprache, der noch kein Kapitel hat, entsteht das Kapitel als Karte mit einem Kasten `[!missing]`.
+Noch ohne Ordner: ganze Programme (der Korpus), Blueprint v5 mit der Architektur der Engine über das Rückgrat hinaus, das [[ADR-0053]] Satz 5 festlegt, und das Handbuch. Gehört eine Frage zu einem Teil der Sprache, der noch kein Kapitel hat, entsteht das Kapitel als Karte mit einem Kasten `[!missing]`.
 
 ## Eine Notiz je Sache
 
@@ -190,6 +193,7 @@ Zwei Listen, eine je Seite. Was auf Johannes wartet, steht als Notiz im Vault un
 | `proposal` | `propose-decision`, dann `challenge` | A |
 | `record` | `record-decision` | C |
 | `package` | `run-package` | C |
+| `engine` | keiner; `AGENTS.md` Regeln 26 bis 30 | A für Code in Rust und eine `README.md`; B für den Vergleich mit dem Modell, seinen Commit, einen neuen Grund zum Halten ([[ADR-0055]] Satz 5) und was `risk` dort sonst B gibt |
 | `tool` | keiner; `AGENTS.md` Regel 18 | B |
 | `bug` | `check-model` | folgt aus dem, was die Behebung berührt |
 
@@ -201,8 +205,8 @@ Die Klasse einer Änderung berechnet `python model/spec.py risk --base origin/ma
 
 | Klasse | Was sie berührt | Wer merged |
 | --- | --- | --- |
-| A | Wachstum: neue Notizen, die warten (`proposed`, `interpretation`, `open`, `draft`); Änderungen an Notizen, die nicht entschieden sind; Code, Erläuterung und weitere Beispiele entschiedener Regeln. Kein Urteil, das das Modell schon gab, ändert sich | zuerst Johannes, selbst oder durch einen Agenten auf sein Verlangen; später von selbst, wenn die Prüfungen halten |
-| B | das Werkzeug und die Regeln der Arbeit (`model/`, `AGENTS.md`, Skills, `.github/`, diese Seite, Vorlagen, Tabellen); jede Änderung, nach der das Modell zu einem Programm etwas anderes sagt als vorher | Johannes gibt frei und merged selbst oder durch einen Agenten auf sein Verlangen |
+| A | Wachstum: neue Notizen, die warten (`proposed`, `interpretation`, `open`, `draft`); Änderungen an Notizen, die nicht entschieden sind; Code, Erläuterung und weitere Beispiele entschiedener Regeln; unter `engine/` Code in Rust in einem Ordner `src`, `tests`, `benches` oder `examples` und jede `README.md`, außerhalb von `engine/conformance/`, und eine Änderung der Liste der Gründe zum Halten, nach der in ihr nur Zeilen fehlen ([[ADR-0060]]). Kein Urteil, das das Modell schon gab, ändert sich | zuerst Johannes, selbst oder durch einen Agenten auf sein Verlangen; später von selbst, wenn die Prüfungen halten |
+| B | das Werkzeug und die Regeln der Arbeit (`model/`, `AGENTS.md`, Skills, `.github/`, diese Seite, Vorlagen, Tabellen); unter `engine/` alles andere, etwa der Vergleich mit dem Modell, der Commit, an dem die Engine gemessen wird, ein neuer oder geänderter Grund in der Liste, Anweisungen für Agenten und `Cargo.toml` ([[ADR-0060]]); jede Änderung, nach der das Modell zu einem Programm etwas anderes sagt als vorher | Johannes gibt frei und merged selbst oder durch einen Agenten auf sein Verlangen |
 | C | Entschiedenes: Wortlaut oder Beispiel einer entschiedenen Regel; ein Stand, den nur Johannes vergibt (`decided`, `rejected`, `superseded`, `answered`, `accepted`, `dropped`); PRD und Glossar; jedes Programm, das an einer offenen Frage stehen blieb und jetzt ein Urteil bekommt; jede Eingabe einer Sitzung `pycon`, die an einer offenen Frage anhielt und jetzt ein Ergebnis gibt oder einen Fehler des Programms meldet | nur Johannes, selbst oder durch einen Agenten auf sein Verlangen; dieser Merge ist die Entscheidung |
 
 Welche Programme zählen, sagt [[ADR-0033]]: neben den Fällen der Treiber, die jede Seite mit ihrem eigenen Modell beurteilt, jedes Programm, das vor oder nach der Änderung in einem Block `fuga` einer Notiz der Spezifikation steht, beurteilt mit dem Modell von vorher und mit dem Modell von nachher. Hält eine Eingabe eines Blocks `pycon` einer solchen Notiz mit dem Modell von vorher an einer offenen Frage an, und gibt ihr das Modell von nachher ein Ergebnis oder meldet es einen Fehler des Programms, ist die Änderung C.

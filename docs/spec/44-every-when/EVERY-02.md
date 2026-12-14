@@ -72,7 +72,7 @@ Die Form braucht ihre Bedingung bei jeder Aktivierung, auch bei der ersten, und 
 
 ## Modell
 
-Der gehaltene Wert liegt in einer Zelle am Ort der Form; E16 Regel 1 zählt ihn zu den Zellen. Ist die Zelle leer, ist es die erste Aktivierung ([[EVERY-05]]). Löst ein `reset-when` um die Form in diesem Tick aus, fehlt die Zelle ([[RESET-02]]), und der Körper läuft ([[EVERY-06]]). Die Zeit seit dem letzten Lauf hält eine zweite Zelle am selben Ort ([[EVERY-07]]).
+Der gehaltene Wert liegt in einer Zelle am Ort der Form; E16 Regel 1 zählt ihn zu den Zellen. Ist die Zelle leer, ist es die erste Aktivierung ([[EVERY-05]]). Löst ein `reset-when` um die Form in diesem Tick aus, fehlt die Zelle ([[RESET-02]]), und der Körper läuft ([[EVERY-06]]). Bevor er läuft, erfahren es die Funktionen in `RUNNING` ([[44-every-when]]). Die Zeit seit dem letzten Lauf hält eine zweite Zelle am selben Ort ([[EVERY-07]]).
 
 ```python
 @form('every-when')
@@ -83,6 +83,8 @@ def eval_every_when(node, env, run):
     waited(node, run, runs)                              # what tick-dt is in the body (EVERY-07)
     if not runs:
         return run.cells[cell]
+    for note in RUNNING:
+        note(node, run)
     value = evaluate_body(body, env, run)
     run.fresh[cell] = value
     return value
