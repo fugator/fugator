@@ -340,7 +340,7 @@ Wo er den Typ des letzten Ausdrucks nicht kennt, etwa an einem `prev` ([[NR-45]]
 
 ![[NR-62]]
 
-`:init` ist der Startwert jedes Platzes (kern 4.2 Nr. 2) und bekommt deshalb zu E-REIN-01 aus [[FN-02]] auch E-REIN-05 ([[PURE-12]]):
+`:init` ist der Startwert jedes Platzes (kern 4.2 Nr. 2) und bekommt deshalb zu E-REIN-01 aus [[FN-02]], [[FN-12]] und [[FN-13]] auch E-REIN-05 ([[PURE-12]]):
 
 ```python
 from dataclasses import replace
@@ -350,7 +350,8 @@ from dataclasses import replace
 def state_in_init(facts):
     inits = facts.notes.get('inits', [])
     fns = [(f, owner) for f, owner in facts.notes.get('fns', []) if any(lies_in(f.path, i.path) for i in inits)]
-    for f in state_in_fn(replace(facts, notes={**facts.notes, 'fns': fns})):
+    only = replace(facts, notes={**facts.notes, 'fns': fns})
+    for f in [*state_in_fn(only), *reading_call_in_branch_of_fn(only), *stateful_call_in_fn(only)]:
         yield Finding('E-REIN-05', f.line, ':init ist der Startwert jedes Platzes und hat keinen eigenen Zustand')
 ```
 
@@ -465,7 +466,7 @@ def fitting(node, kind, otherwise):
 
 ![[NR-54]]
 
-Was im Körper eines `for-each` Zustand hat, sagt [[ADR-0042]] Z1: eine Zelle, also ein `prev` im Körper auf einen Namen, den der `for-each` oder sein Körper bindet, ein `every-when`, `(entered?)` in einem eigenen Zweig und ein Operator mit Zustand. Ein `prev` über einem Ausdruck ohne Namen ist eine Zelle am Ort des `prev` ([[PREV-02]]), also im Körper; ein `prev` auf einen Namen von außerhalb liest dessen Zelle, wie im `fn` ([[FN-02]]). Ob ein Operator Zustand hat, leitet der Compiler ab; das Modell nicht (Kasten `derived` in [[52-defop]]). Ob `(entered?)`, das das Bit des Elements selbst liest, Zustand im Körper ist, ist offen ([[NR-57]]).
+Was im Körper eines `for-each` Zustand hat, sagt [[ADR-0042]] Z1: eine Zelle, also ein `prev` im Körper auf einen Namen, den der `for-each` oder sein Körper bindet, ein `every-when`, `(entered?)` in einem eigenen Zweig und ein Operator mit Zustand. Ein `prev` über einem Ausdruck ohne Namen ist eine Zelle am Ort des `prev` ([[PREV-02]]), also im Körper; ein `prev` auf einen Namen von außerhalb liest dessen Zelle, wie im `fn` ([[FN-02]]). Ob ein Operator Zustand hat und ob er an der Stelle seines Aufrufs liest, leitet der Prüfer ab ([[DEFOP-19]], [[DEFOP-17]]); ein Aufruf eines Operators, der dort liest, zählt wie `(entered?)` an der Stelle des Aufrufs. Ob `(entered?)`, das das Bit des Elements selbst liest, Zustand im Körper ist, ist offen ([[NR-57]]), ebenso, ob ein Operator Zustand hat, der ihn nur so hätte.
 
 ```python
 def own_cell(p, node):
@@ -481,15 +482,39 @@ def has_state(node, facts):
             return True
     if any(lies_in(n.path, b.path) for n in facts.notes.get('every-whens', []) for b in body):
         return True
-    entered = [(b, e) for e in facts.notes.get('entered', []) for b in body if lies_in(e.path, b.path)]
+    calls = [entry for entry in derived(facts) if any(lies_in(entry[0].path, b.path) for b in body)]
+    if any(cell is not None for call_, cell, read, element in calls):
+        return True
+    reading = facts.notes.get('entered', []) + [call_ for call_, cell, read, element in calls if read is not None]
+    entered = [(b, e) for e in reading for b in body if lies_in(e.path, b.path)]
     if any(innermost_context(b, e) == 'branch' for b, e in entered):
         return True
     for b, e in entered:
-        open_question('NR-57', f'(entered?) in Zeile {e.line} liest das Element des for-each in Zeile {node.line}')
-    for call_, defop in operator_calls(facts):
-        if any(lies_in(call_.path, b.path) for b in body) and in_body(defop, state_places(facts), facts):
-            not_modelled('derived', f'{defop.items[1].text} in Zeile {call_.line} kann Zustand haben')
+        open_question('NR-57', f'({e.items[0].text}) in Zeile {e.line} liest das Element des for-each in Zeile {node.line}')
+    for call_, cell, read, element in calls:
+        if element is not None:
+            open_question('NR-57', f'ob der Operator in Zeile {call_.line} im Körper des for-each in Zeile {node.line} Zustand hat: {element}')
     return False
+```
+
+Ein Operator, der an der Stelle seines Aufrufs liest, zählt wie `(entered?)` dort. In einem eigenen Zweig des Körpers ist sein Bit Zustand, und `:key` hat etwas, das je Element stehen bleibt ([[COLL-55]]):
+
+```fuga clean value=[true|false],[false|false]
+(defop frisch [] -> Bool (entered?))
+(for-each [x [1 2] :key x]
+  (if (< x 2) (frisch) false))
+```
+
+Direkt im Körper liest er das Bit des Elements, und das Modell hält an [[NR-57]] an, ebenso, wo ein Operator Zustand nur über das Bit eines Elements hätte:
+
+```fuga clean open=NR-57
+(defop frisch [] -> Bool (entered?))
+(for-each [x [1 2] :key x] (frisch))
+```
+
+```fuga clean open=NR-57
+(defop neu [] -> (List Bool) (for-each [y [1 2]] (entered?)))
+(for-each [x [1 2] :key x] (count (neu)))
 ```
 
 ![[COLL-55]]

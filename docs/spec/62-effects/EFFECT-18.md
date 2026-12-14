@@ -101,7 +101,7 @@ BRANCHES.append(when_branches)
 
 
 def when_where_no_effect(facts):
-    """A when in the body of a fn or in the start value of a prev waits for NR-66."""
+    """A when where no effect may stand (no_effect_may_stand in chapter 62) waits for NR-66."""
     for node in facts.notes.get('whens', []):
         if no_effect_may_stand(node, facts):
             leave_open(facts, 'NR-66', f'when in Zeile {node.line} steht, wo keine Wirkung stehen darf')
