@@ -61,15 +61,19 @@ import ast            # noqa: E402
 import contextlib     # noqa: E402
 import dis            # noqa: E402
 import doctest        # noqa: E402
+import functools      # noqa: E402
 import hashlib        # noqa: E402
 import io             # noqa: E402
 import json           # noqa: E402
+import multiprocessing    # noqa: E402
+import os             # noqa: E402
 import re             # noqa: E402
 import runpy          # noqa: E402
 import subprocess     # noqa: E402
 import tarfile        # noqa: E402
 import tempfile       # noqa: E402
 import types          # noqa: E402
+from concurrent.futures import ProcessPoolExecutor    # noqa: E402
 from dataclasses import dataclass, field    # noqa: E402
 from pathlib import Path                    # noqa: E402
 
@@ -357,6 +361,8 @@ class Spec:
                 continue
             self.notes[note.name] = note
         self.files = {p.name for p in self.vault.rglob('*') if p.is_file()}
+        self.digest = hashlib.sha256('\0'.join(f'{name}\0' + '\n'.join(note.lines)
+                                                for name, note in sorted(self.notes.items())).encode('utf-8')).hexdigest()
         self.chapters = sorted((n for n in self.notes.values() if n.type == 'chapter'), key=lambda n: n.name)
         self.overlays = []
         for name in overlays:
@@ -771,8 +777,9 @@ class Spec:
         return [[line.strip() for line in b.text.split('\n') if line.strip()]
                 for note in self.loaded for b in note.blocks if b.lang == 'small' and b.attrs == 'top']
 
-    def run_drivers(self, folder):
-        """Drivers put cases before the guarantees; every guarantee is counted on the way."""
+    def api(self):
+        """What a driver is given: the public names of the model, the patterns of small programs, the corpus with what
+        is expected of it, and every guarantee, counted on the way."""
         api = types.SimpleNamespace(**self.ns, SMALL=self.small(), SMALL_TOP=self.small_top(), CORPUS=CORPUS,
                                     EXPECTS=self.expectations())
         guarantees = dict(self.ns.get('GUARANTEES', {}))
@@ -793,13 +800,65 @@ class Spec:
             self.cases[ident] = [0, 0, 0]
             guarantees[ident] = (about, counted(ident, about, holds))
         api.GUARANTEES = guarantees
+        return api
+
+    def run_drivers(self, folder):
+        """Drivers put cases before the guarantees; every guarantee is counted on the way."""
+        api = self.api()
         for path in sorted(Path(folder).glob('*.py')):
+            api.spread = functools.partial(self.spread, str(path), api)
             try:
                 driver = runpy.run_path(str(path))
                 for verdict, text in driver['run'](api):
                     yield path.name, verdict, text
+            except ShareCrashed as e:                    # the line was written where it happened (driver_part)
+                yield path.name, 'CRASH', str(e)
             except Exception as e:                       # noqa: BLE001
                 yield path.name, 'CRASH', f'{type(e).__name__}: {e} ({tb_where(e)})'
+
+    def spread(self, path, api, part, items):
+        """api.spread(part, items) of the driver at this path: part, a function at the top of that driver, works on
+        the items split over the cores, the k-th share holding every n-th item from the k-th on, each share in a process
+        of its own. What each share returns comes back as JSON gives it back, in the order of the shares, and so does it
+        with one core, where part runs here. Every process is started the way Windows starts one, on every system, so it
+        loads the vault itself (driver_part); the cases of the guarantees it counts are added to those counted here, also
+        when it crashes. A crash is raised here with the line the process wrote about it; when more than one share
+        crashes, that of the first."""
+        cores = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1
+        n = min(cores, len(items), 61 if sys.platform == 'win32' else cores)    # Windows takes at most 61 processes
+        if n <= 1:
+            return [json.loads(json.dumps(part(api, items)))]
+        state = (self.digest, hashlib.sha256(Path(path).read_bytes()).hexdigest())
+        overlays = [note.name for note in self.overlays]
+        with ProcessPoolExecutor(n, mp_context=multiprocessing.get_context('spawn')) as pool:
+            done = list(pool.map(driver_part, [str(self.vault)] * n, [overlays] * n, [path] * n, [part.__name__] * n,
+                                 [items[k::n] for k in range(n)]))
+        if any(seen != state for _, _, _, seen in done):
+            raise RuntimeError('the notes or the driver changed while the drivers ran; run check again')
+        for _, cases, _, _ in done:
+            for ident, counts in cases.items():
+                self.cases[ident] = [a + b for a, b in zip(self.cases[ident], counts)]
+        crashed = [crash for _, _, crash, _ in done if crash]
+        if crashed:
+            raise ShareCrashed(crashed[0])
+        return [json.loads(result) for result, _, _, _ in done]
+
+
+class ShareCrashed(Exception):
+    """A share of a driver crashed in its own process; the text is the line that process wrote about it."""
+
+
+def driver_part(vault, overlays, path, name, items):
+    """One share of the work of a driver, in a process of its own (Spec.spread): the vault loaded again, the same
+    decisions on top, the function of the driver by its name. It sends back what that returns as JSON, the cases of the
+    guarantees counted on the way, the line of its crash or None, and what it read, so that a change is noticed."""
+    spec = Spec(vault, overlays)
+    seen = (spec.digest, hashlib.sha256(Path(path).read_bytes()).hexdigest())
+    try:
+        spec.load()
+        return json.dumps(runpy.run_path(path)[name](spec.api(), items)), spec.cases, None, seen
+    except Exception as e:                               # noqa: BLE001
+        return None, spec.cases, f'{type(e).__name__}: {e} ({tb_where(e)})', seen
 
 
 class Checker(doctest.OutputChecker):
@@ -1292,8 +1351,9 @@ def cmd_verdicts(args):
         print(f'ERROR {Path(path).name}:{line}: {problem}', file=sys.stderr)
     if spec.problems:
         return 1
-    api = types.SimpleNamespace(**spec.ns, SMALL=spec.small(), SMALL_TOP=spec.small_top(), CORPUS=CORPUS)
+    api = spec.api()
     for path in sorted(Path(args['drivers']).glob('*.py')):
+        api.spread = functools.partial(spec.spread, str(path), api)
         driver = runpy.run_path(str(path))
         for case, verdict in driver['verdicts'](api) if 'verdicts' in driver else ():
             print(json.dumps([path.name, case, verdict], ensure_ascii=False))
