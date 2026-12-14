@@ -20,6 +20,14 @@ Die Antwort auf [[NR-64]] ([[ADR-0067]]). Der Satz gilt für ein `prev` im Körp
   (f))
 ```
 
+Ebenso darf ein Startwert ihn aufrufen, und `:pure` schließt ihn nicht aus ([[PREV-09]], [[PURE-16]]):
+
+```fuga clean open=library
+(defop p [] -> Float :pure (prev tick-dt 0.0))
+(let [a (prev a (p))]
+  a)
+```
+
 Ebenso mit einem Control, das das Modell nicht kennt:
 
 ```fuga clean open=library

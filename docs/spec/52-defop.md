@@ -92,7 +92,7 @@ Mit einem anderen Namen ist das Programm bestimmt:
 ```
  Was in einem `defop` steht, der nicht auf oberster Ebene steht, liest er nicht ([[DEFOP-06]]).
 
-Zwischen dem Typ des Ergebnisses und dem Körper können Angaben stehen (kern 2 Nr. 2: „Angaben: `:where [(Lerp t)]`, `:pure`, `:gpu`“). Als mögliche Angaben nimmt der Prüfer die Keywords vor dem ersten Ausdruck, der keines ist. Das Modell kennt von den Angaben nur die, die ein späteres Kapitel nennt: `:pure` ([[PURE-16]]). An `:where` und `:gpu` hält der Prüfer an (Kasten `options` unten). Jedes Keyword dort ist eine Angabe ([[DEFOP-21]], [[ADR-0068]]). Steht dort ein anderes Keyword, eines zweimal oder folgt kein Ausdruck, ist der `defop` nicht so geschrieben, wie dieses Kapitel es nennt, und der Prüfer meldet `E-FORM-03` ([[FORM-01]]). Den Körper liest er dann nicht, ebenso wenig wie an `:where` und `:gpu`.
+Zwischen dem Typ des Ergebnisses und dem Körper können Angaben stehen (kern 2 Nr. 2: „Angaben: `:where [(Lerp t)]`, `:pure`, `:gpu`“). Als mögliche Angaben nimmt der Prüfer die Keywords vor dem ersten Ausdruck, der keines ist. Das Modell kennt von den Angaben nur die, die ein späteres Kapitel nennt: `:pure` ([[PURE-16]]). An `:where` und `:gpu` hält der Prüfer an (Kasten `options` unten). Jedes Keyword dort ist eine Angabe ([[DEFOP-21]], [[ADR-0068]]). Steht dort ein anderes Keyword, eines zweimal oder folgt kein Ausdruck, ist der `defop` nicht so geschrieben, wie dieses Kapitel es nennt, und der Prüfer meldet `E-FORM-03` in der Zeile dieser Angabe ([[FORM-01]]). Den Körper liest er dann nicht, ebenso wenig wie an `:where` und `:gpu`.
 
 ```python
 OPTIONS = []              # the options the model knows: words with no value between the result type and the body (chapter 53)
@@ -139,11 +139,12 @@ def scan_defop(node, scope, owner, facts):
     binding = next(b for frame in scope if isinstance(frame, TopLevel) for b in frame.defined if b.place == node.path)
     facts.bindings.append(binding)
     facts.note('defops', (node, binding))
+    if options_fault(body) is not None:
+        line, text = options_fault(body)
+        facts.malformed.append((line, f'defop {name.text}: {text}'))
+        return
     if any(is_keyword(p) or len(p.items) != 2 for p in params):
         leave_open(facts, 'parameters', f'defop {name.text} in Zeile {node.line} hat benannte Parameter oder Vorgaben')
-        return
-    if options_fault(body) is not None:
-        facts.malformed.append((node.line, f'defop {name.text}: {options_fault(body)}'))
         return
     if split_options(body) is None:
         leave_open(facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben, die das Modell nicht kennt')
