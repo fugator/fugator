@@ -1,0 +1,62 @@
+---
+type: rule
+id: DEFOP-20
+title: "`prev` auf einen Namen, den der Körper nicht bindet"
+status: proposed
+decisions:
+  - "[[ADR-0067]]"
+---
+# DEFOP-20 `prev` auf einen Namen, den der Körper nicht bindet
+
+> Eine Zelle je Name, dort wo er definiert ist, wie beim fn; der Operator liest nur und bleibt rein.
+
+Die Antwort auf [[NR-64]] ([[ADR-0067]]). Der Satz gilt für ein `prev` im Körper eines Operators auf einen Namen, den der Körper nicht bindet: einen Wert des Kontexts wie `tick-dt`, einen Namen aus der Show wie ein Control oder den Namen eines Operators. Die Zelle eines solchen `prev` liegt dort, wo der Name definiert ist, wie bei einem `prev` in einem `fn` auf einen äußeren Namen ([[DEFOP-16]]), und es bleibt eine Zelle je Name (kern 4.1 Nr. 3). Sie ist keine Zelle des Operators, und er hat durch sie keinen Zustand ([[DEFOP-19]]). Zwei Operatoren, die `(prev slider 0.0)` lesen, sehen also dasselbe.
+
+`p` hat keinen Zustand, und ein `fn` darf ihn aufrufen. Den Wert von `tick-dt` kennt das Modell nicht (Kasten `library` in [[20-expressions]]):
+
+```fuga clean open=library
+(defop p [] -> Float (prev tick-dt 0.0))
+(let [f (fn [] (p))]
+  (f))
+```
+
+Ebenso mit einem Control, das das Modell nicht kennt:
+
+```fuga clean open=library
+(defop delta [] -> Float (- slider (prev slider 0.0)))
+(let [f (fn [] (delta))]
+  (f))
+```
+
+Auf den Namen eines Operators legt `prev` keine Zelle des Operators an. Rekursiv ist `q` trotzdem, denn sein Körper benutzt seinen Namen; ohne Zustand ist das nicht E-REKURSION-01 ([[PURE-27]]). Dass der Name eines Operators dort nicht stehen darf (kern 3 Nr. 4), meldet das Modell noch nicht; es hält am Kasten `function-values` in [[50-fn]] an:
+
+```fuga clean open=function-values
+(defop q [] -> Int (prev q 0))
+(q)
+```
+
+Über einem Ausdruck ohne Namen bleibt es eine Zelle am Ort des `prev`, auch wenn der Ausdruck nur `tick-dt` liest ([[DEFOP-15]]); dann hat `p` Zustand:
+
+```pycon
+>>> facts = gather(read('(defop p [] -> Float (prev (+ tick-dt 0.0) 0.0))\n(let [f (fn [] (p))]\n  (f))'))
+>>> [(x.code, x.line) for x in stateful_call_in_fn(facts)]
+[('E-REIN-01', 2)]
+```
+
+## Modell
+
+Als Zelle des Operators zählt der Prüfer einen solchen `prev` nicht (`cells_in_body` in [[DEFOP-19]]); auch im Körper eines `fn` im Operator nicht. Wo die Zelle am Ort des Namens liegt, rechnet das Modell nicht: An `tick-dt`, an einem Control und an einem Namen, den das Programm nicht bindet, hält es vorher an (Kasten `library`), am Namen eines Operators als Wert ebenso (Kasten `function-values`).
+
+```python
+def foreign_prevs(defop, facts):
+    """The prevs in the body of the defop on a name the body does not bind: no cells of the defop; their cell lies where the name is defined."""
+    names = [b for node, b in facts.notes.get('defops', [])]
+    return [p for p in facts.notes.get('prevs', []) if lies_in(p.place, defop.path) and p.target is not None
+            and (p.target.binding is None or p.target.binding in names or not lies_in(p.target.binding.place, defop.path))]
+```
+
+```pycon
+>>> facts = gather(read('(defop p [] -> Float (prev tick-dt 0.0))\n(defop q [] -> Int (prev q 0))\n(defop r [(x Int)] -> Int (let [f (fn [] (prev tick-dt 0.0))] x))\n(+ (p) (q))'))
+>>> [len(foreign_prevs(d, facts)) for d in facts.top[:3]], [way_to_cell(d, facts) for d in facts.top[:3]], facts.undetermined
+([1, 1, 1], [None, None, None], [])
+```
