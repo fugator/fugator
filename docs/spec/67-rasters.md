@@ -277,6 +277,21 @@ def texel_of(value, k):
     if not isinstance(value, Raster):
         return value
     return value.texels[k if value.size else 0]
+
+
+def no_raster_among(original):
+    """append: a raster in a place of a pool, or beside a value of another kind in a list, has a type the checker did
+    not see (box raster-signatures)."""
+    def evaluate_append(node, env, run):
+        value = original(node, env, run)
+        items = [v for v in (value.places if isinstance(value, Pool) else value) if v is not EMPTY]
+        if any(isinstance(v, Raster) for v in items) and (isinstance(value, Pool) or not all(isinstance(v, Raster) for v in items)):
+            not_modelled('raster-signatures', f'append in Zeile {node.line}: ein Raster in einem Pool oder neben einem anderen Element')
+        return value
+    return evaluate_append
+
+
+FORMS['append'] = no_raster_among(FORMS['append'])
 ```
 
 Der Delegate von `generate` ist ein GPU-Körper, ebenso der Körper eines Operators, den ein Aufruf über einen Wert der GPU liftet ([[GPU-05]]). Steht als Delegate ein Name, den ein `let` an einen `fn` bindet, ist dessen Körper der GPU-Körper; eine Liste, die er dort liest, hält an [[NR-54]] ([[GPU-41]]):
@@ -460,4 +475,80 @@ Was dieses Kapitel den kleinen Programmen des Treibers beisteuert (`{}` steht f�
 ## Was das Modell noch nicht enthält
 
 > [!missing] raster-signatures
-> Die Typen der Raster, des Parameters `p` von `generate` und der Vektoren und die Signaturen der Formen dieses Kapitels und von [[66-gpu]], etwa `generate`, `rel`, `vox`, `texel`, `sample`, `select`, `size-of` und `readback`, kennt der Prüfer der Typen ([[54-types]]) nicht: Für ihn hat ein solcher Wert einen Typ, der zu jedem passt, und was davon abhängt, prüft er nicht weiter, wie bei einem Loch ([[TYPE-07]]). Wo ein Argument einer dieser Formen nicht passt, hält das Modell an. Ebenso, wo beim Rechnen ein Raster ankommt, wo der Text keines zeigt und der Typ es verböte: als Bedingung, die kein `Bool` ist ([[20-expressions]]), als Sammlung eines `for-each` oder eines Aggregats ([[EACH-05]], [[COLL-46]]), an einem Operator mit Delegate ([[RASTER-31]]) und an einer Methode, deren Instanz am Typ hängt ([[RASTER-32]]); und wo ein `for-each` über einen Pool Elemente gibt, deren Typ davon abhängt ([[EACH-03]]).
+> Die Typen der Raster, des Parameters `p` von `generate` und der Vektoren und die Signaturen der Formen dieses Kapitels und von [[66-gpu]], etwa `generate`, `rel`, `vox`, `texel`, `sample`, `select`, `size-of` und `readback`, kennt der Prüfer der Typen ([[54-types]]) nicht: Für ihn hat ein solcher Wert einen Typ, der zu jedem passt, und was davon abhängt, prüft er nicht weiter, wie bei einem Loch ([[TYPE-07]]); anders als an einem Loch rechnet das Programm weiter. Wo ein Argument einer dieser Formen nicht passt, hält das Modell an. Es hält auch an, wo es nicht sagen kann, ob ein Raster zu dem Typ passt, den ein anderer Wert dort haben muss: wo der Text ein Raster zeigt ([[66-gpu]]) und daneben einen Wert, den er nicht als Raster zeigt, in den Zweigen eines `if` oder eines `match`, unter den Elementen einer Liste und zwischen dem Startwert eines `prev` und dem, was es in die Zelle schreibt; und beim Rechnen, wo ein Wert ankommt, den ein Typ verböte: an einem Operator Werte verschiedener Art oder eine, auf der er nicht rechnet ([[20-expressions]]), als Bedingung etwas anderes als ein `Bool`, ein Feldpfad auf einen Wert ohne dieses Feld, ein Muster an einem Wert, der kein Fall ist ([[58-match]]), als Texel etwas anderes als eine Zahl oder ein `Bool` ([[RASTER-09]]), an einem `defop`, das es liftet, ein Texel, das nicht den Typ seines Parameters hat, und an einem, das es nicht liftet, ein Raster ([[RASTER-31]]), ein Raster in einem Pool oder neben einem anderen Element einer Liste nach `append`, ein `readback`, dessen Wert eine andere Art hat als sein Startwert ([[GPU-53]]), ein Raster als Sammlung eines `for-each` oder eines Aggregats ([[EACH-05]], [[COLL-46]]) und an einer Methode, deren Instanz am Typ hängt ([[RASTER-32]]); und wo ein `for-each` über einen Pool Elemente gibt, deren Typ davon abhängt ([[EACH-03]]).
+
+Wo der Text ein Raster neben einem anderen Wert zeigt, hält das Modell an:
+
+```fuga clean open=raster-signatures size=2x1
+(if true 2.0 (generate (rel 1.0) (fn [p] 1.0)))
+```
+
+```fuga clean open=raster-signatures size=2x1
+[(generate (rel 1.0) (fn [p] 1.0)) 1.0]
+```
+
+```fuga clean open=raster-signatures size=2x1
+(defenum Stufe (Hoch) (Tief))
+(match (Hoch) ((Hoch) (generate (rel 1.0) (fn [p] 1.0))) ((Tief) 2.0))
+```
+
+```fuga clean open=raster-signatures size=2x1
+(let [s (+ (prev s 0.0) (generate (rel 1.0) (fn [p] 1.0)))] s)
+```
+
+Zeigt er auf beiden Seiten ein Raster, rechnet es; nach einem Befund hat das Programm sein Urteil:
+
+```fuga clean value=2x1[1.0;1.0] size=2x1
+(if true (generate (rel 1.0) (fn [p] 1.0)) (generate (rel 1.0) (fn [p] 2.0)))
+```
+
+```fuga finding=E-TYP-09@1 size=2x1
+(if 1 2.0 (generate (rel 1.0) (fn [p] 1.0)))
+```
+
+Beim Rechnen hält es an, wo ein Wert ankommt, den ein Typ verböte:
+
+```fuga clean open=raster-signatures size=2x1
+(+ (generate (rel 1.0) (fn [p] 1)) 0.5)
+```
+
+```fuga clean open=raster-signatures size=2x1
+(< (generate (rel 1.0) (fn [p] 1.0)) "a")
+```
+
+```fuga clean open=raster-signatures size=2x1
+(not (generate (rel 1.0) (fn [p] 1.0)))
+```
+
+```fuga clean open=raster-signatures size=2x1
+(let [r (generate (rel 1.0) (fn [p] 1.0))]
+  r.x)
+```
+
+```fuga clean open=raster-signatures size=2x1
+(defenum Stufe (Hoch) (Tief))
+(let [r (generate (rel 1.0) (fn [p] 1.0))]
+  (generate (rel 1.0) (fn [p] (match (texel r p.px) ((Hoch) 1.0) ((Tief) 2.0)))))
+```
+
+```fuga clean open=raster-signatures size=2x1
+(append (pool Int :capacity 2) [(generate (rel 1.0) (fn [p] 1.0))])
+```
+
+```fuga clean open=raster-signatures size=2x1
+(append [1.0] [(generate (rel 1.0) (fn [p] 1.0))])
+```
+
+```fuga clean open=raster-signatures size=2x1 ticks=2
+(readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) true)
+```
+
+Wo die Werte passen, rechnet es:
+
+```fuga clean value=2x1[1.5;1.5] size=2x1
+(+ (generate (rel 1.0) (fn [p] 1.0)) 0.5)
+```
+
+```fuga clean value=2 size=2x1
+(count (append [(generate (rel 1.0) (fn [p] 1.0))] [(generate (rel 1.0) (fn [p] 2.0))]))
+```

@@ -78,7 +78,7 @@ def scan_when(node, scope, owner, facts):
 @form('when')
 def eval_when(node, env, run):
     condition, effect = node.items[1:]
-    runs = evaluate(condition, env, run)
+    runs = truth(evaluate(condition, env, run), f'when in Zeile {node.line}')
     for note in BRANCHING:
         note(node, effect if runs else None, run)
     return evaluate(effect, env, run) if runs else UNIT

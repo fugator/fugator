@@ -151,6 +151,7 @@ class Typing:
     met: set = field(default_factory=set)                   # the bindings whose uses have met (in a start value)
     codes: dict = field(default_factory=dict)               # path -> the code of a name that does not fit there, where it is not E-TYP-09
     main: object = None                                     # the type of the value of main
+    besides: list = field(default_factory=list)             # ([node], line, what) where the types of these nodes must fit together
 
     def binding(self, place, index):
         if not self.bound:
@@ -178,6 +179,11 @@ class Typing:
         """A check that needs a type: now, if the type is known, else once it is (settle)."""
         if not check():
             self.later.append(check)
+
+    def unknown_beside(self, nodes, line, what):
+        """The types of these nodes must fit together; whether one is a type the checker does not know, the end of the
+        typing asks (beside_unknown)."""
+        self.besides.append((nodes, line, what))
 
     def give_up(self, *types):
         """After a finding, what is still open in these types is fixed by nothing else: no second finding follows from it."""
@@ -263,6 +269,7 @@ def of_name(node, t, code='E-TYP-09'):
     if use.how == 'forward' and not use.in_prev or circled(use, t):
         return ANY                # reported as E-NAME-01 or as a circle (LET-03, CYCLE-01); its type says nothing more
     if use.binding in t.own and resolved(t.own[use.binding]) == ANY:
+        t.wanted.setdefault(use.binding, [])             # the name is used (unused)
         return fields_of(node, ANY, t)    # depends on a hole or on what only the library knows (TYPE-07)
     if use.binding in t.schemes:
         got = t.schemes[use.binding](node)
@@ -425,6 +432,7 @@ def body_type(body, t, code='E-TYP-09'):
 NAMES = []                # functions(typing) that note the names of the types the program defines (chapters 56, 59)
 DECLARE = []              # functions(typing) that note the signatures, the fields and the cases the program defines
 DEFINE = []               # functions(typing) that type the bodies of the definitions on the top level
+UNKNOWN = []              # functions(node, facts) -> True where the text shows a raster, whose type the checker does not know (chapter 66)
 
 
 def typing(facts):
@@ -438,7 +446,18 @@ def typing(facts):
         if has_function(main) and not t.found:          # an error already: wrong under each answer
             leave_open(facts, 'NR-93', 'der Wert von main ist eine Funktion')
         facts.notes['typing'] = t
+        beside_unknown(t)                               # what the text shows may ask for the types (chapter 66)
     return facts.notes['typing']
+
+
+def beside_unknown(t):
+    """A raster has a type the checker does not know (box raster-signatures in 67-rasters): where the text shows one
+    beside a value it does not show as one, and their types must fit together, the checker cannot say whether they
+    do, and the model stops. After a finding the program has its verdict."""
+    for nodes, line, what in t.besides:
+        unknown = [any(f(n, t.facts) for f in UNKNOWN) for n in nodes]
+        if any(unknown) and not all(unknown) and not t.found:
+            leave_open(t.facts, 'raster-signatures', f'{what} in Zeile {line}: ein Raster neben einem anderen Wert')
 
 
 def settle(t):
@@ -446,7 +465,8 @@ def settle(t):
     what is still open is E-TYP-01 (N1)."""
     waiting(t)
     for b in t.wanted:
-        t.own.setdefault(b, ANY)                          # a name of a form the checker does not type
+        if b not in t.own:
+            t.own[b] = ANY                                # a name of a form the checker does not type
     for b in list(t.own):
         if b not in t.met:
             meet(b, t)
@@ -540,8 +560,9 @@ def type_if(node, t):
         return ANY                                        # E-FORM-02 (IF-01)
     condition, then, otherwise = node.items[1:]
     t.expect(BOOL, type_of(condition, t), condition.line, 'die Bedingung des if')
-    got = type_of(then, t)
-    t.expect(got, type_of(otherwise, t), otherwise.line, 'die Zweige des if')
+    got, other = type_of(then, t), type_of(otherwise, t)
+    t.unknown_beside([then, otherwise], node.line, 'die Zweige des if')
+    t.expect(got, other, otherwise.line, 'die Zweige des if')
     return no_function(got, node, t)
 
 
@@ -589,10 +610,9 @@ def type_prev(node, t):
         elif not v.use:                                   # what a name needs, its own type gives when the uses meet (TYPE-02)
             t.report('E-TYP-01', node.line, f'der Startwert {text_of(start)} hat keinen ganzen Typ')
             unify(v, ANY, t.trail)
-    if is_name(target):
-        t.expect(cell, of_name(target, t, 'E-TYP-05'), node.line, 'was prev in die Zelle schreibt', 'E-TYP-05')
-    else:
-        t.expect(cell, type_of(target, t), node.line, 'was prev in die Zelle schreibt', 'E-TYP-05')
+    written = of_name(target, t, 'E-TYP-05') if is_name(target) else type_of(target, t)
+    t.unknown_beside([start, target], node.line, 'was prev in die Zelle schreibt')
+    t.expect(cell, written, node.line, 'was prev in die Zelle schreibt', 'E-TYP-05')
     return cell
 
 
@@ -984,6 +1004,12 @@ TYPINGS.append(lambda facts: list(typing(facts).found.values()))
 ![[TYPE-06]]
 
 ![[TYPE-07]]
+
+Ein Name, dessen Ausdruck so einen Typ hat, gibt ihn an jedem Gebrauch; gebraucht ist er trotzdem, und ein `fn` in seinem Ausdruck ist keiner, den niemand benutzt ([[FN-08]]). `(sum (fn [y] 1))` und `(let [n (sum (fn [y] 1))] n)` bekommen dieselben Befunde ([[ZS-22]]):
+
+```fuga finding=E-TYP-01@1,E-TYP-07@1
+(let [n (sum (fn [y] 1))] n)
+```
 
 ## An der Stelle eines Typs
 

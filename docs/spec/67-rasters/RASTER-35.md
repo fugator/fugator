@@ -44,5 +44,5 @@ def eval_select(node, env, run):
     c, a, b = [evaluate(x, env, run) for x in node.items[1:]]
     if not any(isinstance(x, Raster) for x in (c, a, b)):
         not_modelled('raster-signatures', f'select in Zeile {node.line} ohne Raster')
-    return over_texels((c, a, b), lambda t: t[1] if t[0] else t[2], 'select')
+    return over_texels((c, a, b), lambda t: texel_value(t[1] if truth(t[0], f'select in Zeile {node.line}') else t[2], node), 'select')
 ```

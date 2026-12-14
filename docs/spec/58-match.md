@@ -85,6 +85,7 @@ def type_match(node, t):
         names = iter(range(len(pattern_names(pattern))))
         pattern_type(pattern, got, place, names, t)
         t.expect(result, type_of(expression, t), expression.line, 'die Zweige des match')
+    t.unknown_beside([e for _, e in branches], node.line, 'die Zweige des match')
     t.soon(lambda: covered(node, got, t))
     return no_function(result, node, t)
 
@@ -196,6 +197,8 @@ def matched(pattern, value):
         return []
     if is_name(pattern):
         return [value]
+    if not isinstance(value, Case):
+        not_modelled('raster-signatures', f'das Muster {text_of(pattern)} an {show_value(value)}')   # the checker saw to the type, but not of a raster
     if pattern.items[0].text != value.name:
         return None
     out = []

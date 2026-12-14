@@ -187,6 +187,7 @@ def type_operation(node, t):
         return items_type(args, node, t)
     if head == 'range':
         t.expect(INT, args[0] or ANY, node.line, 'range')
+        t.expect(INT, options.get(':max', INT), node.line, ':max')
         return list_type(INT)
     if head == 'bounded':
         t.expect(INT, args[1] or ANY, node.line, 'die Grenze von bounded')
@@ -225,8 +226,9 @@ def type_operation(node, t):
 
 def items_type(args, node, t):
     """A list written out: its elements have one type (COLL-05), and a function is no element (FN-27)."""
-    e = t.var(node.line)
-    for a, item in zip(args, node.items[1:] if node.open == '(' else node.items):
+    e, items = t.var(node.line), node.items[1:] if node.open == '(' else node.items
+    t.unknown_beside(items, node.line, 'die Elemente der Liste')
+    for a, item in zip(args, items):
         t.expect(e, a, item.line, 'ein Element der Liste')
     no_function(list_type(e), node, t, 'E-FUNKTION-02', 'hat eine Funktion als Element')
     return list_type(e)
@@ -718,7 +720,7 @@ Direkt im Körper liest er das Bit des Elements, und das Modell hält an [[NR-57
 > Ob ein Pool auf der CPU oder auf der GPU liegt, sagt `:domain` an der Stelle, an der er entsteht (kern 5.1, W7); sein Typ sagt es nicht ([[54-types]]). Wo der Text an einer Stelle keinen Pool zeigt, der Typ aber einen, und das Programm Pools auf beiden Seiten macht oder keinen, hält das Modell an, wo die Regeln es wissen müssen.
 
 > [!missing] texel-types
-> Ein Pool trägt im GPU-Pool Texel-Typen und Records daraus, im CPU-Pool auch `Id` ([[COLL-15]]). Texel-Typen sind nach [[RASTER-31]] von fester Größe aus Zahlen und Enums ohne Payload. Das Modell kennt im Element eines Pools nur Zahlen, `Bool`, `Id`, `Unit`, das wie jeder Typ in einem anderen stehen darf ([[EFFECT-04]]), Enums ohne Payload und Records daraus; an jedem anderen Typ dort, etwa einem `String`, einem Enum mit Payload oder einem Record mit einem `String`, hält es an.
+> Ein Pool trägt im GPU-Pool Texel-Typen und Records daraus, im CPU-Pool auch `Id` ([[COLL-15]]). Texel-Typen sind nach [[RASTER-31]] von fester Größe aus Zahlen und Enums ohne Payload. Das Modell kennt im Element eines Pools nur Zahlen, `Bool`, `Id`, `Unit`, das wie jeder Typ in einem anderen stehen darf ([[EFFECT-04]]), Enums ohne Payload und Records daraus; an jedem anderen Typ dort, etwa einem `String`, einem Enum mit Payload oder einem Record mit einem `String`, hält es an. Im Pool auf der GPU ist ein Texel eine Zahl oder ein `Bool` ([[RASTER-09]]); dort hält es auch an `Id` als Element, dessen Feld [[GPU-33]] nennt, und an `Unit`, als Element und in einem Feld. Was fehlt, ist der Code: Ob ein solcher Typ dort ein Fehler ist und welcher, sagt kein Text.
 
 ```fuga clean open=texel-types
 (count (pool String :capacity 2 :domain :cpu))

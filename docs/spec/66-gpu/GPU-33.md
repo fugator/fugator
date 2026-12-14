@@ -7,7 +7,7 @@ source: "kern 9.2"
 diagnostic: E-GPU-08
 decisions:
   - "[[ADR-0058]]"
-implementation: "`id_on_the_gpu` in GPU-33 liest den Typ des Pools ([[54-types]]); an `Id` selbst im Pool auf der GPU hält es an (Kasten `texel-types` in [[64-collections]])."
+implementation: "`id_on_the_gpu` in GPU-33 liest den Typ des Pools ([[54-types]]); an `Id` selbst im Pool auf der GPU und an `Unit`, auch in einem Feld, hält es an (Kasten `texel-types` in [[64-collections]])."
 ---
 # GPU-33 Feld vom Typ Id im Element eines GPU-Pools
 
@@ -49,27 +49,48 @@ Ein Pool auf der GPU, dessen Element selbst ein `Id` ist, trägt keinen Texel-Ty
 (count (pool Id :capacity 4))
 ```
 
+Ebenso `Unit`, das im Pool auf der CPU stehen darf wie in jedem Typ ([[EFFECT-04]]): Ein Texel ist eine Zahl oder ein `Bool` ([[RASTER-09]]), und ob `Unit` auf der GPU ein Texel-Typ ist, sagt kein Text:
+
+```fuga clean open=texel-types
+(count (pool Unit :capacity 2))
+```
+
+```fuga clean open=texel-types
+(defrecord Teilchen (u Unit) (x Float))
+(count (pool Teilchen :capacity 2))
+```
+
+```fuga clean value=0
+(defrecord Teilchen (u Unit) (x Float))
+(count (pool Teilchen :capacity 2 :domain :cpu))
+```
+
+```fuga clean value=gpu[0]
+(count (pool Bool :capacity 2))
+```
+
 ## Modell
 
 ```python
 @rule('GPU-33')
 def id_on_the_gpu(facts):
-    """A field of type Id in the element of a pool on the GPU, also in a record that is a field of it."""
+    """A field of type Id in the element of a pool on the GPU, also in a record that is a field of it. An Id itself and
+    a Unit, also in a field, are no texel types the model knows (box texel-types)."""
     t = typing(facts)
     for node in facts.notes.get('operations', []):
         if node.items[0].text == 'pool' and kinds_of(node, facts) == {'gpu-pool'}:
             whole = resolved(t.types[node.path])
             element = resolved(whole.args[0]) if isinstance(whole, Con) and whole.name == 'Pool' else None
-            if element == ID:
-                leave_open(facts, 'texel-types', f'ein Pool aus Id auf der GPU in Zeile {node.line}')
-            elif id_field(element, t, ()):
+            if element in (ID, UNIT_TYPE) or field_typed(element, UNIT_TYPE, t, ()):
+                leave_open(facts, 'texel-types', f'ein Pool aus {show_type(element)} auf der GPU in Zeile {node.line}')
+            if field_typed(element, ID, t, ()):
                 yield Finding('E-GPU-08', node.line, 'ein Feld vom Typ Id im Element eines GPU-Pools; :domain :cpu')
 
 
-def id_field(typ, t, met):
-    """Has the record a field of type Id, also in a record in a field? A pool carries a record by its parts (POOLED)."""
+def field_typed(typ, wanted, t, met):
+    """Has the record a field of this type, also in a record in a field? A pool carries a record by its parts (POOLED)."""
     if not isinstance(typ, Con) or typ.name in met or not any(carried(typ, t) for carried in POOLED):
         return False
     fields = [resolved(f) for parts in PARTS for f in parts(typ, t) or ()]
-    return ID in fields or any(id_field(f, t, (*met, typ.name)) for f in fields)
+    return wanted in fields or any(field_typed(f, wanted, t, (*met, typ.name)) for f in fields)
 ```

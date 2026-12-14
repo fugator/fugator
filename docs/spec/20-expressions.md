@@ -261,9 +261,24 @@ Ein `Int` und ein `Float` mischen sich nie:
 Die Operatoren gehören der Bibliothek, nicht dem Kern. Damit Beispiele rechnen können, stehen hier acht Operatoren, jeder mit der Zahl seiner Argumente. Sie sind Gerüst und keine Regel; wie sie mit Zahlen rechnen, sagen die Regeln nach den Beispielen. Mit zwei `Int` rechnen `+`, `-`, `*` und `/` und laufen um ([[NUM-03]]); `/` rundet dabei zur Null hin ([[NUM-13]]), `mod` gibt den Rest ([[NUM-14]]), und durch null ergeben beide 0 ([[NUM-15]]). Mit zwei `Float` runden `+`, `-`, `*` und `/` ([[NUM-11]]), und `=` und `<` vergleichen nach IEEE 754 ([[NUM-17]], [[NUM-18]]). Begegnen sich ein `Int` und ein `Float`, hält das Modell an ([[NUM-07]]).
 
 ```python
+def kind(value):
+    """What the operators see of a value: Int, Float, Bool, or the class of anything else."""
+    return 'Bool' if isinstance(value, bool) else 'Int' if is_int(value) else 'Float' if isinstance(value, float) else type(value).__name__
+
+
+def one_kind(head, args, kinds=('Int', 'Float')):
+    """The checker gives every operator arguments of its types (54-types); the types of a raster and of a value on the
+    GPU it does not know (box raster-signatures in 67-rasters). There the model looks at the values: all of one of
+    these kinds, or for = of any one kind; otherwise it stops."""
+    seen = {kind(a) for a in args}
+    if len(seen) != 1 or kinds and not seen <= set(kinds):
+        not_modelled('raster-signatures', f'{head} mit ' + ' und '.join(show_value(a) for a in args))
+
+
 def arithmetic(head, operation):
     """+, - and * with two numbers of one type (NUM-05): two Int wrap (NUM-03), two Float round (NUM-11)."""
     def apply(a, b):
+        one_kind(head, (a, b))
         if is_int(a):
             return wrap(operation(a, b))
         return float_result(operation(a, b), f'{head} mit {a} und {b}')
@@ -272,6 +287,7 @@ def arithmetic(head, operation):
 
 def divide(a, b):
     """/ like the others; for two Int toward zero (NUM-13), by zero 0 (NUM-15)."""
+    one_kind('/', (a, b))
     if is_int(a):
         return 0 if b == 0 else wrap(toward_zero(a, b))
     if b == 0:
@@ -281,7 +297,15 @@ def divide(a, b):
 
 def remainder(a, b):
     """mod with two Int (NUM-14), by zero 0 (NUM-15)."""
+    one_kind('mod', (a, b), ('Int',))
     return 0 if b == 0 else rest(a, b)
+
+
+def comparison(head, test, kinds):
+    def apply(a, b):
+        one_kind(head, (a, b), kinds)
+        return test(a, b)
+    return 2, apply
 
 
 OPERATORS = {             # head: (number of arguments, what it computes); the checker gives each its types (54-types)
@@ -290,9 +314,9 @@ OPERATORS = {             # head: (number of arguments, what it computes); the c
     '*': arithmetic('*', lambda a, b: a * b),
     '/': (2, divide),
     'mod': (2, remainder),
-    '<': (2, lambda a, b: a < b),                  # for two Float as IEEE 754 says (NUM-17, NUM-18)
-    '=': (2, lambda a, b: a == b),
-    'not': (1, lambda a: not a),
+    '<': comparison('<', lambda a, b: a < b, ('Int', 'Float')),     # for two Float as IEEE 754 says (NUM-17, NUM-18)
+    '=': comparison('=', lambda a, b: a == b, ()),
+    'not': (1, lambda a: not truth(a, 'not')),
 }
 
 
@@ -657,9 +681,10 @@ def value_of_name(node, env, called, run):
 
 
 def field_of(value, name, node):
-    """The field of a value: what the chapter of its form says; that the value has it, the checker has seen to."""
+    """The field of a value: what the chapter of its form says."""
     found = [f for f in (read(value, name) for read in FIELDS) if f is not None]
-    assert found, f'{show_value(value)} has no field {name} in line {node.line}; the checker must reject this or stop'
+    if not found:          # the checker sees to the fields of every type it knows, but not of a raster (box raster-signatures in 67-rasters)
+        not_modelled('raster-signatures', f'{show_value(value)} hat kein Feld {name}, Zeile {node.line}')
     return found[0]
 
 

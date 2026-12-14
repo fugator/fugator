@@ -42,8 +42,8 @@ def texel_value(value, node):
     if isinstance(value, Raster) and not value.size:
         value = value.texels[0]
     if isinstance(value, Vector):
-        not_modelled('library', f'generate in Zeile {node.line} mit einem Vektor als Texel')
+        not_modelled('library', f'{node.items[0].text} in Zeile {node.line} mit einem Vektor als Texel')
     if not isinstance(value, (bool, int, float)):
-        not_modelled('raster-signatures', f'generate in Zeile {node.line} mit dem Texel {show_value(value)}')
+        not_modelled('raster-signatures', f'{node.items[0].text} in Zeile {node.line} mit dem Texel {show_value(value)}')
     return value
 ```

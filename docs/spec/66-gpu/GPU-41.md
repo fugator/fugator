@@ -52,6 +52,20 @@ Außerhalb des GPU-Körpers ist er erlaubt:
 
 Maps kennt das Modell nicht (Kasten `values` in [[20-expressions]]).
 
+Eine Liste, die der Text nicht als Liste zeigt, etwa der Payload eines Enums, den ein Muster im GPU-Körper bindet, hat dort eine Länge, die der Text nicht zeigt; ob ihre Länge beim Übersetzen feststeht, fragt [[NR-54]], und dort hält das Modell an. Über `bounded` geht es ([[GPU-42]]):
+
+```fuga clean open=NR-54 size=2x1
+(defenum V (Viele (List Float)) (Keins))
+(let [v (Viele [1.0 2.0])]
+  (generate (rel 1.0) (fn [p] (match v ((Viele xs) (sum xs)) ((Keins) 0.0)))))
+```
+
+```fuga clean value=2x1[3.0;3.0] size=2x1
+(defenum V (Viele (List Float)) (Keins))
+(let [v (Viele [1.0 2.0])]
+  (generate (rel 1.0) (fn [p] (match v ((Viele xs) (sum (bounded xs 4))) ((Keins) 0.0)))))
+```
+
 ## Modell
 
 ```python
@@ -61,9 +75,15 @@ def list_on_the_gpu(facts):
     bodies = gpu_bodies(facts)
     bounded = {n.items[1].path for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded' if len(n.items) == 3}
     lines = set()
+    t = typing(facts)
     for use in facts.uses:
         atom = node_at(facts, use.path) if use.binding is not None and use.path not in bounded else None
-        if atom is None or not is_name(atom) or collection_kind(atom, facts) != 'list':
+        if atom is None or not is_name(atom):
+            continue
+        if collection_kind(atom, facts) != 'list':
+            typ = seen(t.types.get(use.path, ANY), t)
+            if isinstance(typ, Con) and typ.name == 'List' and any(lies_in(use.path, place) for place, _ in bodies):
+                open_question('NR-54', f'eine Liste im GPU-Körper in Zeile {use.line}, deren Länge der Text nicht zeigt')
             continue
         for place, line in bodies:
             if lies_in(use.path, place) and not lies_in(use.binding.place, place):

@@ -40,7 +40,7 @@ def eval_iterate_until(node, env, run):
     if limit < 0:
         open_question('NR-61', f':max {limit} in Zeile {node.line}')
     for i in range(limit):
-        if call(done, [value], run, node):
+        if truth(call(done, [value], run, node), f'die Bedingung von iterate-until in Zeile {node.line}'):
             return value
         value = call(f, [value, i], run, node)
     return value

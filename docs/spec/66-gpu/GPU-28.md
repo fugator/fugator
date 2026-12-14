@@ -7,7 +7,7 @@ source: "kern 9.2"
 diagnostic: E-GPU-03
 decisions:
   - "[[ADR-0058]]"
-implementation: "`field_on_the_gpu` in GPU-28 liest den Typ jedes Feldpfads in einem GPU-Körper ([[54-types]]); Kurven kennt das Modell nicht (Kasten `library` in [[20-expressions]])."
+implementation: "`field_on_the_gpu` in GPU-28 liest den Typ jedes Feldpfads in einem GPU-Körper ([[54-types]]); unter `bounded` hält es an [[NR-85]]; Kurven kennt das Modell nicht (Kasten `library` in [[20-expressions]])."
 ---
 # GPU-28 Feld wechselnder Größe im GPU-Delegate
 
@@ -50,11 +50,16 @@ def field_on_the_gpu(facts):
     """A field path in a GPU body whose field holds a collection, also in a record in a field (COLL-15)."""
     t = typing(facts)
     bodies = gpu_bodies(facts)
+    bounded = {n.items[1].path for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded' if len(n.items) == 3}
     lines = set()
     for path, typ in t.types.items():
         node = node_at(facts, path)
         if is_field_path(node) and unfixed(typ, t, kinds=('List', 'Pool', 'Events')) is not None:
-            lines |= {node.line if line is None else line for place, line in bodies if lies_in(path, place)}
+            found = {node.line if line is None else line for place, line in bodies if lies_in(path, place)}
+            if found and path in bounded:
+                open_question('NR-85', f'ein Feld wechselnder Größe unter bounded im GPU-Körper in Zeile {node.line}')
+            else:
+                lines |= found
     for line in sorted(lines):
         yield Finding('E-GPU-03', line, 'ein Feld wechselnder Größe im GPU-Körper; Felder fester Größe')
 ```

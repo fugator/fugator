@@ -156,6 +156,7 @@ def shows_raster(node, facts):
 
 
 AGGREGATED.append(shows_raster)
+UNKNOWN.append(shows_raster)
 ```
 
 ## GPU-Körper
@@ -311,6 +312,8 @@ Wie weit eine Rechnung auf der GPU von dieser Bedeutung abweichen darf, sagt die
 
 ![[GPU-42]]
 
+![[NR-85]]
+
 ![[GPU-43]]
 
 ![[GPU-44]]
@@ -386,11 +389,19 @@ def scan_readback(node, scope, owner, facts):
 
 @typer('readback')
 def type_readback(node, t):
-    """The type of a readback: what it reads and its start value get theirs, and the readback has a type that fits
-    every type, for the checker does not know the type of a value on the GPU (box raster-signatures in 67-rasters)."""
-    if any(n.path == node.path for n in t.facts.notes.get('readbacks', [])):
-        t.give_up(*[type_of(a, t) for a in node.items[1:] if not is_keyword(a)])
-    return ANY
+    """The type of a readback: what it reads gets its type, which the checker does not know for a value on the GPU
+    (box raster-signatures in 67-rasters); the readback is a prev, and its start value alone gives it its type
+    (PREV-07). A number literal without a point there is an Int (PREV-08)."""
+    if not any(n.path == node.path for n in t.facts.notes.get('readbacks', [])):
+        return ANY
+    start = readback_parts(node)[1]
+    t.give_up(*[type_of(a, t) for a in node.items[1:] if not is_keyword(a) and a is not start])
+    if start is None:
+        return ANY
+    cell = type_of(start, t)
+    for v in open_vars(cell):
+        unify(v, INT if v.number else ANY, t.trail)
+    return cell
 ```
 
 ![[GPU-49]]
