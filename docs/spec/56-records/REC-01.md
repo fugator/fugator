@@ -2,7 +2,7 @@
 type: rule
 id: REC-01
 title: "Nach Feldnamen gebaut"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 implementation: "`build_record` in [[56-records]]; den Befund gibt [[REC-07]]"

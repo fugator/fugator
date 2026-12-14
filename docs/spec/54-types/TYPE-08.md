@@ -2,7 +2,7 @@
 type: rule
 id: TYPE-08
 title: "Kleingeschrieben ist eine Typvariable"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 implementation: "im Prüfer der Typen ([[54-types]]): Ein kleingeschriebener Name an der Stelle eines Typs in der Signatur eines `defop` oder einer Methode ist eine Typvariable, ein großgeschriebener, den das Programm nicht kennt, ein Typ der Bibliothek, an dem das Modell anhält"

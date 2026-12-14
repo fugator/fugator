@@ -2,7 +2,7 @@
 type: rule
 id: NUM-05
 title: "Int, wo ein Float erwartet wird"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0017]]"
 implementation: "`mismatch` in [[54-types]], der Befund in [[TYPE-04]], an einer Zelle in [[PREV-12]]"

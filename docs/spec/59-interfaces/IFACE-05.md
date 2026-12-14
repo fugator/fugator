@@ -2,7 +2,7 @@
 type: rule
 id: IFACE-05
 title: "Die zweite Instanz ist ein Fehler"
-status: proposed
+status: decided
 diagnostic: E-TYP-14
 decisions:
   - "[[ADR-0036]]"

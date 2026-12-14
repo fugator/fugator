@@ -2,7 +2,7 @@
 type: rule
 id: PREV-07
 title: "Der Startwert allein"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 implementation: "`type_prev` im Prüfer der Typen ([[54-types]]): Der Startwert gibt der Zelle ihren Typ, bevor ein Gebrauch ihn trifft"

@@ -2,7 +2,7 @@
 type: rule
 id: TYPE-01
 title: "Gemeinsam in einem Ausdruck"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 implementation: "`type_of` und `unify` im Prüfer der Typen ([[54-types]]): Ein Ausdruck bekommt seinen Typ mit den Typen, die seine Stelle erwartet"

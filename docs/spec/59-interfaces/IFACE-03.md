@@ -2,7 +2,7 @@
 type: rule
 id: IFACE-03
 title: "`:where` ist Pflicht"
-status: proposed
+status: decided
 diagnostic: E-TYP-13
 decisions:
   - "[[ADR-0036]]"

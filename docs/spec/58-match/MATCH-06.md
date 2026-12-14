@@ -2,7 +2,7 @@
 type: rule
 id: MATCH-06
 title: "Fehlende Fälle sind Löcher"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 implementation: "`covered` in [[58-match]]: der fehlende Zweig hält an (Kasten `holes` in [[20-expressions]])"

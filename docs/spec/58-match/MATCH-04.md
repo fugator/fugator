@@ -2,7 +2,7 @@
 type: rule
 id: MATCH-04
 title: "Ein Fall gehört zum Typ des Werts"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 diagnostic: E-MUSTER-02

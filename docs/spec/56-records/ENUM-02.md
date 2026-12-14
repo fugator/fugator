@@ -2,7 +2,7 @@
 type: rule
 id: ENUM-02
 title: "Ein Fall ohne Payload steht in Klammern"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 implementation: "`bare_name` in [[56-records]]; den Befund gibt [[ENUM-05]]"

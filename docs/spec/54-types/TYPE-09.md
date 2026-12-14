@@ -2,7 +2,7 @@
 type: rule
 id: TYPE-09
 title: "Unbekannte Typen"
-status: proposed
+status: decided
 diagnostic: E-TYP-03
 decisions:
   - "[[ADR-0036]]"

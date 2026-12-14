@@ -2,7 +2,7 @@
 type: rule
 id: NUM-07
 title: "Ein Float verlangt einen Float"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0017]]"
 implementation: "`operator` in [[54-types]]: Die Rechenzeichen nehmen zwei Zahlen eines Typs, `=` und `<` zwei Werte eines Typs"

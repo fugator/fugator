@@ -2,7 +2,7 @@
 type: rule
 id: IFACE-02
 title: "Ein Enum vergleicht Fall und Payload"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 implementation: "`enum_equality` in [[56-records]]; den Befund gibt [[IFACE-01]]"

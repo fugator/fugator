@@ -2,7 +2,7 @@
 type: rule
 id: TYPE-05
 title: "Wo ein Typ erwartet wird"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 implementation: "`call_with` und die Rechenzeichen im Prüfer der Typen ([[54-types]]), `build_record` und `build_case` in [[56-records]]: An jeder dieser Stellen wird der Typ erwartet, den die Signatur, das Feld oder der Payload nennt"

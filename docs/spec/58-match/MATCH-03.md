@@ -2,7 +2,7 @@
 type: rule
 id: MATCH-03
 title: "Geschachtelt, der erste passende Zweig gilt"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 implementation: "`matched` und `eval_match` in [[58-match]]"

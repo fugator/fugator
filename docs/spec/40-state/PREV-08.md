@@ -2,7 +2,7 @@
 type: rule
 id: PREV-08
 title: "Literal und leerer Startwert"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 implementation: "`type_prev` im Prüfer der Typen ([[54-types]]): Ein Zahlliteral ohne Punkt im Startwert ist ein `Int`; ein Startwert, dessen Typ nicht ganz feststeht, ist `E-TYP-01` ([[TYPE-13]])"

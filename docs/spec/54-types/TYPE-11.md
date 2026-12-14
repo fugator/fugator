@@ -2,7 +2,7 @@
 type: rule
 id: TYPE-11
 title: "Selbstbezug nur in einer Liste"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 diagnostic: E-TYP-15

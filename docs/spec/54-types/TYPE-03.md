@@ -2,7 +2,7 @@
 type: rule
 id: TYPE-03
 title: "Zwei Gebräuche, zwei Typen"
-status: proposed
+status: decided
 diagnostic: E-TYP-10
 decisions:
   - "[[ADR-0036]]"

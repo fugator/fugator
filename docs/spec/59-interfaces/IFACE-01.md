@@ -2,7 +2,7 @@
 type: rule
 id: IFACE-01
 title: "Wer `=` von selbst hat"
-status: proposed
+status: decided
 diagnostic: E-TYP-12
 decisions:
   - "[[ADR-0036]]"

@@ -2,7 +2,7 @@
 type: rule
 id: ENUM-01
 title: "Ein Payload ohne Feldnamen"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 implementation: "`payload_part` in [[56-records]]"

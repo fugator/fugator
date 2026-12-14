@@ -2,7 +2,7 @@
 type: rule
 id: MATCH-08
 title: "Kein Ausgang hängt davon ab"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 implementation: "`covered` in [[58-match]] hält an (Kasten `holes`); Ausgänge kennt das Modell nicht (Kasten `outputs` in [[62-effects]])"

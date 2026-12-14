@@ -2,7 +2,7 @@
 type: rule
 id: MATCH-05
 title: "Ein Wort, das wie ein Fall heißt"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 diagnostic: E-MUSTER-03

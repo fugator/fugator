@@ -2,7 +2,7 @@
 type: rule
 id: NUM-08
 title: "Literal ohne Punkt"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0017]]"
 implementation: "`typed` und `settle` in [[54-types]] geben jedem Literal ohne Punkt seinen Typ, `number_of` in [[20-expressions]] rechnet ihn"

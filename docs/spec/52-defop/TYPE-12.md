@@ -2,7 +2,7 @@
 type: rule
 id: TYPE-12
 title: "Keyword gleich Name"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 implementation: "`param_parts` in [[52-defop]]: Heißt das Keyword nicht wie der Name, sind die Parameter nicht geschrieben, wie [[FORM-01]] verlangt"

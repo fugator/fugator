@@ -2,7 +2,7 @@
 type: rule
 id: TYPE-04
 title: "Zweige mit dem Ausdruck"
-status: proposed
+status: decided
 diagnostic: E-TYP-09
 decisions:
   - "[[ADR-0036]]"

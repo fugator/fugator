@@ -2,7 +2,7 @@
 type: rule
 id: IFACE-04
 title: "Ein Typparameter"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 implementation: "`one_parameter` in [[59-interfaces]]; an mehr als einem hält der Prüfer an ([[NR-41]])"

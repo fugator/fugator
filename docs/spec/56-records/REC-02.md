@@ -2,7 +2,7 @@
 type: rule
 id: REC-02
 title: "Der Konstruktor ist vollständig"
-status: proposed
+status: decided
 diagnostic: E-TYP-04
 decisions:
   - "[[ADR-0036]]"

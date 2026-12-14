@@ -2,7 +2,7 @@
 type: rule
 id: TYPE-06
 title: "Ein Loch passt an jede Stelle"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 implementation: "`typed` im Prüfer der Typen ([[54-types]]): Ein Loch hat den Typ, den seine Stelle erwartet, und ein Name, der an ein Loch gebunden ist, ebenso"

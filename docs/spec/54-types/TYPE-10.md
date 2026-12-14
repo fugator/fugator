@@ -2,7 +2,7 @@
 type: rule
 id: TYPE-10
 title: "Keine eigenen Typparameter"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 implementation: "`record_parts` und `enum_parts` in [[56-records]]; den Befund gibt [[FORM-01]]"

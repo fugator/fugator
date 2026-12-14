@@ -2,7 +2,7 @@
 type: rule
 id: MATCH-02
 title: "Ein Name bindet"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 implementation: "`scan_match`, `pattern_type` und `eval_match` in [[58-match]]"

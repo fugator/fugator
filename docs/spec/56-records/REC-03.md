@@ -2,7 +2,7 @@
 type: rule
 id: REC-03
 title: "Ein Feld mit Funktionstyp"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
   - "[[ADR-0063]]"

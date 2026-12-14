@@ -2,7 +2,7 @@
 type: rule
 id: MATCH-07
 title: "Kein Wert bei einem fehlenden Fall"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 implementation: "`covered` und `eval_match` in [[58-match]] halten an (Kasten `holes` in [[20-expressions]])"

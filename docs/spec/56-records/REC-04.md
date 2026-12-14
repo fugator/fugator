@@ -2,7 +2,7 @@
 type: rule
 id: REC-04
 title: "Ein Feldpfad auf ein fehlendes Feld"
-status: proposed
+status: decided
 diagnostic: E-TYP-11
 decisions:
   - "[[ADR-0036]]"

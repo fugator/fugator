@@ -2,7 +2,7 @@
 type: rule
 id: TYPE-07
 title: "Was vom Loch abhängt"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 implementation: "`typed` im Prüfer der Typen ([[54-types]]): Was an einem Loch hängt, bekommt keinen Typ, der einen Befund gäbe"

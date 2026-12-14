@@ -2,7 +2,7 @@
 type: rule
 id: TYPE-02
 title: "Ein Typ für alle Gebräuche"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 implementation: "`of_name`, `meet` und `settle` im Prüfer der Typen ([[54-types]]): Jeder Gebrauch eines Namens braucht einen Typ, und alle treffen sich am Ende am Typ des Namens"
