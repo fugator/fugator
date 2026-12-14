@@ -57,7 +57,7 @@ Liegt im `:init` ein `fn` in einem `fn`, bekommt jeder `fn` sein E-REIN-01, der 
 (count (pool Int :capacity 2 :domain :cpu :init (fn [i] (let [g (fn [y] (prev y 0))] (g i)))))
 ```
 
-Liegt ein `:init` in einem anderen, sind es zwei Startwerte, und jeder bekommt E-REIN-05; die Meldung nennt die Zeile ihres `:init`:
+Liegt ein `:init` in einem anderen, sind es zwei Startwerte, und jeder bekommt E-REIN-05, mit derselben Meldung:
 
 ```fuga finding=E-REIN-01@3,E-REIN-01@3,E-REIN-05@3,E-REIN-05@3
 (count (pool Int :capacity 2 :domain :cpu :init

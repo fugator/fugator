@@ -354,7 +354,7 @@ AFTER.append(traps_of_a_cue)
 ```
 
 > [!missing] options
-> Die Angaben `:where [(Lerp t)]` und `:gpu` nach dem Typ des Ergebnisses (kern 2 Nr. 2, kern 3 Nr. 2), dazu Typvariablen. Das Modell kennt nur `:pure` ([[PURE-16]] bis [[PURE-20]]). Es hält an jedem `defop` an, vor dessen Körper `:where` oder `:gpu` steht, und liest seinen Körper dann nicht. Ein anderes Keyword an dieser Stelle ist `E-FORM-03` ([[DEFOP-21]]).
+> Die Angaben `:where [(Lerp t)]` und `:gpu` nach dem Typ des Ergebnisses (kern 2 Nr. 2, kern 3 Nr. 2), dazu Typvariablen. Das Modell kennt nur `:pure` ([[PURE-16]] bis [[PURE-20]]). Es hält an jedem `defop` an, vor dessen Körper `:where` oder `:gpu` steht, und liest seinen Körper dann nicht. Ein anderes Keyword an dieser Stelle ist `E-FORM-03` ([[DEFOP-21]]); hinter dem Wert von `:where` prüft das Modell das noch nicht, denn es hält vorher an.
 
 ```fuga clean open=options
 (defop f [(x Int)] -> Int :gpu x)

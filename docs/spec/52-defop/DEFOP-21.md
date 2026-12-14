@@ -65,6 +65,13 @@ Ein Körper, der ein Keyword ergeben soll, beginnt nicht mit ihm. Der Prüfer li
 (modus)
 ```
 
+Wer ein Keyword zurückgibt, schreibt es in einen Ausdruck, etwa in einen `let`; dann ist der `defop` so geschrieben. Keywords als Werte kennt das Modell noch nicht (Kasten `values` in [[20-expressions]]):
+
+```fuga clean open=values
+(defop modus [] -> Keyword (let [m :aces] m))
+(modus)
+```
+
 Steht vor dem Körper nur `:pure`, einmal, ist der `defop` so geschrieben, und das Modell rechnet:
 
 ```fuga clean value=6
