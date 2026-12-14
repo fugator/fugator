@@ -826,3 +826,7 @@ Das erste Programm hat einen Fehler, jede der drei Hüllen einen zweiten; daran 
 - **B: Offen lassen.** Die Sätze von ADR-0049 bleiben, wie sie sind; eine neue Frage hält fest, dass Satz 2, 3 und 5 und kern 3 Nr. 4 bei einem `p`, das eine Funktion liefert, nicht zusammenpassen. Bis sie beantwortet ist, vergleichen die drei Gesetze dort nicht. Im Modell ergibt das dieselben Urteile wie A, nur ist nichts entschieden, und die Frage wartet in der Queue.
 
 Eine dritte Antwort, kern 3 Nr. 4 für `every-when`, `reset-when` und `if` zu öffnen, biete ich nicht an: Für `if` widerspräche sie dem Fehlerfall F22, `(let [f (if true (fn [x] x) (fn [x] x))] (f 1))` mit `E-FUNKTION-01`, und ein `every-when` hält seinen Wert zwischen zwei Läufen wie eine Zelle, in der keine Funktion stehen darf (`E-FUNKTION-02`).
+
+## Nachtrag vom 14.12.2026, 17:58 UTC
+
+Die Überschrift des Nachtrags zu F5 nennt 17:35 UTC. Eingetragen wurde er mit Commit `3912fa9` um 17:28:24 UTC, die Karte 5 kam um 17:28:38 UTC, und Johannes wählte auf ihr um 17:58:31 UTC „A: Nein, ausgenommen“. Unter seiner Wahl stand also der Nachtrag zu F5, wie er oben steht. Dieser Nachtrag ändert sonst nichts; er kam nach der letzten Wahl.
