@@ -4,7 +4,7 @@ id: ENTER-05
 title: "Nicht in Delegates und Texel-Operatoren"
 status: proposed
 source: "kern 4.4 Nr. 5 (E7)"
-implementation: "für einen `fn` in [[FN-02]], mit E-REIN-01 ([[ADR-0032]]); Texel-Operatoren kennt das Modell nicht (Kasten `texel-entry` in [[46-entered]])"
+implementation: "für einen `fn` in [[FN-02]], mit E-REIN-01 ([[ADR-0032]]); für einen Texel-Operator lifted_state in [[GPU-31]], mit E-LIFT-02 ([[ADR-0058]])"
 ---
 # ENTER-05 Nicht in Delegates und Texel-Operatoren
 
@@ -24,9 +24,9 @@ Für einen `fn` meldet der Prüfer den Befund mit E-REIN-01, wie jeden anderen e
   (f))
 ```
 
-Ein Operator über `Float`, mit einem Raster aufgerufen, wird geliftet und ist dabei ein Texel-Operator (kern 6.2 Nr. 3). Auch das kennt das Modell nicht:
+Ein Operator über `Float`, mit einem Raster aufgerufen, wird geliftet und ist dabei ein Texel-Operator (kern 6.2 Nr. 3). Mit dem Bit eines eigenen Zweigs hat `abdunkeln` Zustand, und geliftet ist das `E-LIFT-02` am Aufruf (Z11 in [[ADR-0058]], [[GPU-31]]):
 
-```fuga clean open=library
+```fuga finding=E-LIFT-02@3 size=2x1
 (defop abdunkeln [(c Float)] -> Float
   (if (< c 0.5) (if (entered?) 0.0 c) c))
 (abdunkeln (generate (rel 1.0) (fn [p] 0.25)))

@@ -43,7 +43,7 @@ Ebenso, wo das Modell die Umschreibung kennt. Ohne Bindung ist `(every 2 3)` die
   (every 2 3))
 ```
 
-Wie einen Namen der Bibliothek verdeckt die Bindung den Namen im ganzen `let` ([[LET-08]]). Vor ihr ist er ein Vorwärtsverweis, und den gibt es nur in `prev` ([[LET-03]]):
+Wie einen Namen der Bibliothek verdeckt die Bindung den Namen im ganzen `let` ([[LET-08]]). Vor ihr ist er ein Vorwärtsverweis, und den gibt es nur in `prev` und `readback` ([[LET-03]]):
 
 ```fuga finding=E-NAME-01@1
 (let [a (every 2 3)
