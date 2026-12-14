@@ -21,8 +21,9 @@ Die zwei Eingänge, die das Werkzeug und die Treiber benutzen. Dieses Kapitel en
 Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an denen der Prüfer nicht weiterkam.
 
 ```python
-def check(trees):
+def check(trees, size=None):
     facts = gather(trees)
+    facts.size = size
     findings, undetermined = [], list(facts.undetermined)
     for fn in RULES.values():
         try:
@@ -32,14 +33,14 @@ def check(trees):
     return sorted(findings, key=lambda f: (f.line, f.code)), undetermined
 
 
-def check_text(text):
+def check_text(text, size=None):
     try:
         trees = read(text)
     except ReadError as stop:
         return [Finding('E-READ-01', stop.line, str(stop))], []
     except Unspecified as stop:                           # reading itself stops at an open question or a box
         return [], [str(stop)]
-    return check(trees)
+    return check(trees, size)
 ```
 
 ```pycon
@@ -64,15 +65,15 @@ class Rejected(Exception):
     """The checker reports an error; the program has no meaning."""
 
 
-def run_text(text, ticks):
-    findings, undetermined = check_text(text)
+def run_text(text, ticks, size=None):
+    findings, undetermined = check_text(text, size)
     errors = [f for f in findings if is_error(f)]
     if errors:
         raise Rejected(', '.join(f.code for f in errors))
     if undetermined:
         question, _, what = undetermined[0].partition(': ')
         raise Unspecified(question, what)
-    return run_ticks(read(text), ticks)
+    return run_ticks(read(text), ticks, size)
 ```
 
 ```pycon

@@ -44,6 +44,7 @@ OPERATIONS = {            # head: (number of arguments, None for any; the option
     'max-of': (1, (':else',), ()),
 }
 AGGREGATES = ('sum', 'count', 'any', 'all', 'mean', 'min-of', 'max-of')
+AGGREGATED = []           # functions(node, facts): does the text show here what an aggregate takes besides a collection? (chapter 66)
 
 
 def call_parts(node):
@@ -86,8 +87,6 @@ def scan_operation(node, scope, owner, facts):
         scan(a, scope, owner, facts)
     if head == 'pool' and not (args and type_named(args[0], facts)):
         leave_open(facts, 'signatures', f'der Typ des Pools in Zeile {node.line}')
-    if head == 'pool' and not (':domain' in options and options[':domain'].text == ':cpu'):
-        leave_open(facts, 'gpu-pools', f'Pool ohne :domain :cpu in Zeile {node.line}')
 
 
 for head in OPERATIONS:
@@ -503,21 +502,6 @@ def has_state(node, facts):
 ![[COLL-58]]
 
 ## Was das Modell noch nicht enthält
-
-> [!missing] gpu-pools
-> Ein Pool liegt auf der GPU, außer er trägt `:domain :cpu` (kern 5.1, W7). Was auf der GPU gilt und was dort nicht geht, gehört zum Paket Raster und GPU (kern 6 und 9.2), ebenso Zustand über einer `Seq` auf der GPU. Das Modell kennt nur Pools mit `:domain :cpu`; an jedem anderen hält es an.
-
-```fuga clean open=gpu-pools
-(count (pool Float :capacity 8))
-```
-
-> [!missing] rasters
-> Ein Raster ist keine Sammlung (kern 5.1, E9): Raster werden geliftet und nie durchlaufen, Sammlungen werden durchlaufen und nie geliftet (W4). Aggregate über Raster gehören zum Paket Raster und GPU. Das Modell kennt keine Raster; wo es darauf ankommt, ob ein Aggregat eine Sammlung bekommt, und der Text das nicht zeigt, hält es an.
-
-```fuga clean open=rasters
-(let [f (fn [xs] (mean xs (fn [x] x) :else 0))]
-  (f [1 2]))
-```
 
 > [!missing] smallness
 > „Klein“ ist eine abgeleitete Eigenschaft (kern 7 Nr. 15, kern 9.4): Für kleine Rechnungen ist nichts zugesagt, und was nicht klein ist, bleibt stehen, solange sich keiner seiner Eingänge ändert (kern 7 Nr. 14). Daran hängt, ob im Körper eines `for-each` etwas je Element stehen bleibt und `:key` ohne Zustand im Körper deshalb keinen Hinweis gibt ([[COLL-56]]). Das Modell leitet „klein“ nicht ab; es hält an, wo `:key` ohne Zustand im Körper steht, wie Z4 von [[ADR-0052]] es sagt.

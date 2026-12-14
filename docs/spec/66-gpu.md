@@ -1,0 +1,322 @@
+---
+type: chapter
+title: "Werte und Rechnungen auf der GPU"
+status: draft
+date: 2026-12-14
+needs:
+  - "[[62-effects]]"
+  - "[[64-collections]]"
+---
+# Werte und Rechnungen auf der GPU
+
+Das Kapitel bringt die Regeln des Pakets Raster und GPU ([[ADR-0058]]) dazu, wo ein Wert liegt und wo gerechnet wird (W7, kern 6.3, kern 9.2 und 9.4): welche Werte auf der GPU liegen, welche Stellen GPU-Körper sind, was dort nicht geht, wie Schleifen dort begrenzt sind und wie ein Wert mit `readback` zurück auf die CPU kommt. Was ein Raster ist, wie `generate` rechnet, wie geliftet wird und was Größen, Randregeln, Formate und `sample` sind, steht in [[67-rasters]].
+
+## Werte auf der GPU
+
+Ein Raster ist im Modell seine Größe und seine Texel in Zeilenfolge ([[RASTER-55]]): in einer Zeile nach steigendem `x`, die Zeilen nach steigendem `y`, in einem Volumen die Schichten nach steigendem `z`. Ein Raster mit null Dimensionen, ein Wert auf der GPU, hat genau einen Texel. In den Beispielen steht vor den Texeln die Größe, Breite mal Höhe und, bei einem Volumen, Tiefe; zwischen zwei Texeln einer Zeile steht `;`, zwischen zwei Zeilen `|` und zwischen zwei Schichten `||`. Das Raster `[1.0 2.0 | 3.0 4.0]` aus dem Dokument des Pakets steht so als `2x2[1.0;2.0|3.0;4.0]`, ein Wert auf der GPU als `gpu[2.5]`, ein Pool auf der GPU als `gpu<1|_|3>` ([[48-for-each]]). Ein Leerzeichen trennt dort die Ticks; deshalb steht keines darin.
+
+Ein Raster, das ein `prev` aus einer Zelle liest, merkt sich das; was das ändert, sagt [[RASTER-58]].
+
+```python
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class Raster:
+    """A raster: its size, () for a value on the GPU with no dimension, (w, h) for a texture, (w, h, d) for a volume;
+    its texels in the order of the rows (RASTER-55)."""
+    size: tuple
+    texels: tuple
+    held: bool = field(default=False, compare=False)    # read from a cell: it takes the size of the raster it meets (RASTER-58)
+
+    def __str__(self):
+        if not self.size:
+            return f'gpu[{show_value(self.texels[0])}]'
+        return 'x'.join(str(n) for n in self.size) + '[' + in_rows(self.texels, self.size) + ']'
+
+
+def in_rows(texels, size):
+    """The texels as the examples write them: ; between two of a row, | between two rows, || between two layers."""
+    if len(size) == 1:
+        return ';'.join(show_value(t) for t in texels)
+    step = len(texels) // size[-1]
+    return ('|' * (len(size) - 1)).join(in_rows(texels[i:i + step], size[:-1]) for i in range(0, len(texels), step))
+```
+
+![[GPU-01]]
+
+![[GPU-02]]
+
+![[GPU-03]]
+
+![[GPU-04]]
+
+## Was der Text über einen Wert auf der GPU zeigt
+
+Für viele Regeln muss der Prüfer wissen, ob an einer Stelle ein Raster steht oder ein Pool auf der GPU, bevor das Programm läuft. Er sieht es, wo der Text es zeigt: an den Formen, die ein Raster liefern ([[67-rasters]]), an einem Pool ohne `:domain :cpu` und an `filter`, `append` und `for-each` über ihn ([[64-collections]]), an einem Aggregat über ein Raster oder einen Pool auf der GPU, an einem Texel-Operator, der ein Raster bekommt, an `prev` durch seinen Startwert, an einem `if`, dessen Zweige dasselbe zeigen, am Körper eines `let` und an einem Namen, den ein `let` an so etwas bindet. Einen Namen, den ein Delegate von `fold` oder einer `iterate`-Form an den bisherigen Wert bindet, sieht er wie den Startwert. Wo der Text es nicht zeigt, etwa an einem Parameter, meldet er nichts; kommt dort beim Rechnen ein Raster an, wo keines stehen darf, sagen die Typen, was gilt, und das Modell hält an (Kasten `signatures` in [[20-expressions]]).
+
+```python
+GPU_FORMS = {}            # head -> function(node, facts, seen) giving what the text shows of the value of such a call (chapter 67)
+STEPPED = ('iterate', 'iterate-until', 'iterate-all', 'fold')    # their delegates get the value so far as their first parameter
+
+
+def shown(node, facts, seen=()):
+    """What the text shows of a value on the GPU: the number of its dimensions, 0, 2 or 3, for a raster; 'pool' for a
+    pool on the GPU; None for anything else and where the text does not show it."""
+    if node.path in seen:
+        return None
+    seen += (node.path,)
+    if is_name(node):
+        e = bound_expression(node, facts)
+        return shown_state(node, facts, seen) if e is None else shown(e, facts, seen)
+    head = built_in(node, facts)
+    args = node.items[1:] if is_call(node) else ()
+    if head in GPU_FORMS:
+        return GPU_FORMS[head](node, facts, seen)
+    if head in ('pool', 'filter', 'append', 'for-each'):
+        return 'pool' if collection_kind(node, facts) == 'gpu-pool' else None
+    if head in AGGREGATES:
+        return 0 if args and shown(args[0], facts, seen) is not None else None
+    if head == 'prev' and len(args) == 2:
+        return shown(args[1], facts, seen)
+    if head == 'if' and len(args) == 3:
+        sides = {shown(b, facts, seen) for b in args[1:]}
+        return sides.pop() if len(sides) == 1 else None
+    if head == 'let' and let_parts(node) is not None:
+        return shown(let_parts(node)[2][-1], facts, seen)
+    if head in OPERATORS or any(c.path == node.path for c, _ in operator_calls(facts)):
+        return widest([shown(a, facts, seen) for a in args])
+    return None
+
+
+def widest(found):
+    """Of what the arguments of a texel operator show, the raster with the most dimensions; a pool is not lifted."""
+    dims = [d for d in found if isinstance(d, int)]
+    return max(dims) if dims else None
+
+
+def shown_state(node, facts, seen):
+    """A name that a delegate of a loop binds to the value so far shows what the start value of the loop shows."""
+    binding = binding_at(node, facts)
+    f = None if binding is None or binding.index else node_at(facts, binding.place)
+    if f is None or not (is_call(f) and f.items[0].text == 'fn') or len(f.path) < 2:
+        return None
+    loop = node_at(facts, f.path[:-1])
+    head = built_in(loop, facts)
+    if head not in STEPPED or f.path[-1] - 1 not in OPERATIONS[head][2]:
+        return None
+    return shown(loop.items[1], facts, seen)
+
+
+def shows_raster(node, facts):
+    """Does the text show a texture or a volume here? An aggregate takes it as it takes a collection (RASTER-54)."""
+    return shown(node, facts) in (2, 3)
+
+
+AGGREGATED.append(shows_raster)
+```
+
+## GPU-Körper
+
+![[GPU-05]]
+
+Ein GPU-Körper rechnet, was in ihm steht, und was er aufruft: den Körper eines `defop` und eines `fn`, dessen Namen ein `let` bindet. Was dort nicht geht, meldet der Prüfer am Aufruf im GPU-Körper ([[GPU-23]], [[GPU-25]]); was im GPU-Körper selbst steht, an seiner Stelle. Der Prüfer sammelt deshalb zu jedem GPU-Körper die Körper, die er erreicht, jeden mit der Zeile des Aufrufs, über den er ihn erreicht.
+
+```python
+GPU_BODIES = []           # functions(facts) giving (the place of a GPU body, the line of a call to report at, or None) (chapter 67)
+
+
+def gpu_bodies(facts):
+    """The GPU bodies and what a call in one reaches: (the place of a body, the line of the call in a GPU body through
+    which it is reached, None in a GPU body itself)."""
+    found = [entry for hook in GPU_BODIES for entry in hook(facts)]
+    todo = list(found)
+    while todo:
+        place, line = todo.pop()
+        for callee, at in called_from(place, facts):
+            entry = (callee, line or at)
+            if entry not in found:
+                found.append(entry)
+                todo.append(entry)
+    return found
+
+
+def called_from(place, facts):
+    """The bodies a call at this place reaches, each with the line of the call: of a defop, and of a fn whose name a let binds."""
+    named = [(node, owner) for node, owner in facts.notes.get('fns', []) if owner is not None]
+    return ([(defop.path, call.line) for call, defop in operator_calls(facts) if lies_in(call.path, place)]
+            + [(node.path, u.line) for node, owner in named for u in facts.uses if u.binding is owner and lies_in(u.path, place)])
+
+
+def reported(node, bodies):
+    """The lines at which what stands at this node in a GPU body is reported: its own line, or the line of each call that reaches it."""
+    return sorted({node.line if line is None else line for place, line in bodies if lies_in(node.path, place)})
+
+
+def on_top(node, bodies):
+    """Does the node stand on the top level in the sense of the rules about the GPU, outside every GPU body (GPU-07)?"""
+    return not any(lies_in(node.path, place) for place, line in bodies if line is None)
+
+
+def pool_bodies(facts):
+    """The body of a for-each over a pool on the GPU is a GPU body (GPU-05)."""
+    return [(b.path, None) for node in facts.notes.get('for-eachs', [])
+            if kinds_in(node, facts)[0] == 'gpu-pool' for b in each_parts(node)[2]]
+
+
+GPU_BODIES.append(pool_bodies)
+```
+
+![[GPU-06]]
+
+![[GPU-07]]
+
+## Was der Compiler tut und was nie
+
+![[GPU-08]]
+
+![[GPU-09]]
+
+![[GPU-10]]
+
+![[GPU-11]]
+
+![[GPU-12]]
+
+![[GPU-13]]
+
+![[GPU-14]]
+
+![[GPU-15]]
+
+## Dieselbe Rechnung
+
+![[GPU-16]]
+
+Wie weit eine Rechnung auf der GPU von dieser Bedeutung abweichen darf, sagt die Annahme [[AN-03]] in [[80-guarantees]].
+
+![[GPU-17]]
+
+## Was in einem GPU-Körper nicht scheitert
+
+![[GPU-18]]
+
+![[GPU-19]]
+
+![[GPU-20]]
+
+## Die Zusage `:gpu` und der Weg durch Aufrufe
+
+![[GPU-21]]
+
+![[GPU-22]]
+
+![[GPU-23]]
+
+![[GPU-24]]
+
+![[GPU-25]]
+
+## Was auf der GPU nicht geht (kern 9.2)
+
+„Jede Zeile ist ein Fehler an der Stelle, die es verlangt, mit dem Ausweg in der Meldung (W7).“ Jede der sechzehn Zeilen ist eine Regel, mit dem Code, den das Dokument des Pakets ihr gibt; den Ausweg nennt die Meldung. Das Modell prüft Code und Zeile, den Text der Meldung nicht ([[GPU-10]]).
+
+![[GPU-26]]
+
+![[GPU-27]]
+
+![[GPU-28]]
+
+![[GPU-29]]
+
+![[GPU-30]]
+
+![[GPU-31]]
+
+![[GPU-32]]
+
+![[GPU-33]]
+
+![[GPU-34]]
+
+![[GPU-35]]
+
+![[GPU-36]]
+
+![[GPU-37]]
+
+![[GPU-38]]
+
+![[GPU-39]]
+
+![[GPU-40]]
+
+![[GPU-41]]
+
+## Schleifen
+
+![[GPU-42]]
+
+![[GPU-43]]
+
+![[GPU-44]]
+
+![[GPU-45]]
+
+![[GPU-46]]
+
+![[GPU-47]]
+
+![[GPU-48]]
+
+## `readback`
+
+![[GPU-49]]
+
+![[GPU-50]]
+
+![[GPU-51]]
+
+![[NR-78]]
+
+![[GPU-52]]
+
+![[GPU-53]]
+
+![[GPU-54]]
+
+![[GPU-55]]
+
+![[GPU-56]]
+
+![[GPU-57]]
+
+![[GPU-58]]
+
+![[GPU-59]]
+
+![[GPU-60]]
+
+![[NR-81]]
+
+## Pools auf der GPU
+
+![[GPU-61]]
+
+![[GPU-62]]
+
+![[GPU-63]]
+
+## `:exact`
+
+![[GPU-64]]
+
+![[GPU-65]]
+
+![[GPU-66]]
+
+## Meldungen
+
+![[GPU-67]]
+
+![[GPU-68]]

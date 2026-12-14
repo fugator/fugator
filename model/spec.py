@@ -26,7 +26,8 @@ Fenced blocks in chapters and in the notes a chapter embeds:
     ```fuga     a Fuga program; the info string says what is expected:
                 clean (no finding), finding=CODE[@LINE][,CODE…], value=V[,V] (one per tick),
                 open=ID (the model must answer "not determined" with this question),
-                ticks=N (how long to run when value does not say it)
+                ticks=N (how long to run when value does not say it),
+                size=BxH (the size of the device main writes to, ADR-0062)
     ```small    patterns of small programs the chapter hands to the drivers, one per line;
                 {} stands for an expression
     ```small top
@@ -100,7 +101,8 @@ ERRATUM = re.compile(r'^(\d{4}-\d\d-\d\d), (.+?): statt „(.+?)“ lies „(.*)
 ALLOWED_IMPORTS = {'dataclasses', 'typing', 'math', 'struct', 'itertools', 'functools'}
 REFERENCES = {'open_question': ('open', 0), 'not_modelled': ('missing', 0), 'leave_open': (None, 1),
               'rule': ('rule', 0), 'guarantee': ('guarantee', 0)}
-ATTRIBUTES = {'clean', 'finding', 'value', 'effects', 'open', 'ticks'}
+ATTRIBUTES = {'clean', 'finding', 'value', 'effects', 'open', 'ticks', 'size'}
+SIZE = re.compile(r'([1-9][0-9]*)x([1-9][0-9]*)')      # size=BxH: the size of the device main writes to (ADR-0062)
 COMMANDS = ('check', 'queue', 'register', 'sources', 'seal', 'run', 'gaps', 'risk', 'verdicts', 'vendor')
 
 # ---- what a change may touch: the classes of `risk` ---------------------------------------------------------
@@ -503,8 +505,12 @@ class Spec:
             return 'FAIL', f'unknown attribute {sorted(set(want) - ATTRIBUTES)}'
         if 'check_text' not in self.ns or 'run_text' not in self.ns:
             return 'FAIL', 'no chapter defines check_text and run_text'
+        size = size_of(want)
+        if size is False:
+            return 'FAIL', f"size={want['size']} is not written as BxH, such as size=4x2"
+        given = (size,) if size else ()                  # the size of the device of main, where the example names one (ADR-0062)
         try:
-            findings, open_ = self.ns['check_text'](b.text)
+            findings, open_ = self.ns['check_text'](b.text, *given)
         except Exception as e:                           # noqa: BLE001
             return 'CRASH', f'check_text: {type(e).__name__}: {e} ({tb_where(e)})'
         codes = sorted(f.code for f in findings)
@@ -521,7 +527,7 @@ class Spec:
             expected = {name: want[k].split(',') for k, name in (('value', 'values'), ('effects', 'effects')) if k in want}
             ticks = int(want.get('ticks', max(map(len, expected.values()), default=1)))
             try:
-                seen = self.ns['run_text'](b.text, ticks)
+                seen = self.ns['run_text'](b.text, ticks, *given)
                 got = {'values': [self.ns['show_value'](v) for v, _ in seen], 'effects': [shown_effects(self.ns, e) for _, e in seen]}
             except self.ns['Unspecified'] as e:
                 questions.append(e.question)
@@ -1303,17 +1309,31 @@ def examples_of(spec):
             yield from (b for b in note.blocks if b.lang in ('fuga', 'pycon'))
 
 
-def example_verdict(ns, text, ticks):
-    """What the model says to the program of an example, in the form of the verdicts of the drivers."""
+def size_of(want):
+    """The size an example names with size=BxH (ADR-0062): (B, H); None without the attribute; False where it is not written so."""
+    if 'size' not in want:
+        return None
+    found = SIZE.fullmatch(want['size'])
+    return (int(found.group(1)), int(found.group(2))) if found else False
+
+
+def sized(fn, size):
+    """The size as an argument for a function of a model, where the example names one and the function takes it (ADR-0062)."""
+    code = fn.__code__
+    return (size,) if size and 'size' in code.co_varnames[:code.co_argcount] else ()
+
+
+def example_verdict(ns, text, ticks, size=None):
+    """What the model says to the program of an example at the size it names, in the form of the verdicts of the drivers."""
     try:
-        findings, undetermined = ns['check_text'](text)
+        findings, undetermined = ns['check_text'](text, *sized(ns['check_text'], size))
         codes = [f.code for f in findings]
         if any(ns['is_error'](f) for f in findings):
             return ['error', codes]
         if undetermined:
             return ['open', undetermined[0].split(':')[0]]
         trees = ns['read'](text)
-        seen = ns['run_ticks'](trees, ticks) if 'run_ticks' in ns else [(v, []) for v in ns['run_program'](trees, ticks)]
+        seen = ns['run_ticks'](trees, ticks, *sized(ns['run_ticks'], size)) if 'run_ticks' in ns else [(v, []) for v in ns['run_program'](trees, ticks)]
         verdict = [codes, [ns['show_value'](v) for v, _ in seen]]      # a vault without run_ticks has no effects
         return ['determined', verdict + ([[shown_effects(ns, e) for _, e in seen]] if any(e for _, e in seen) else [])]
     except ns['Unspecified'] as stop:
@@ -1363,11 +1383,13 @@ def cmd_verdicts(args):
             if b.lang == 'fuga':
                 want = b.want()
                 asked = want['ticks'] if want.get('ticks', '').isdecimal() else max([len(want[k].split(',')) for k in ('value', 'effects') if k in want], default=0)
-                programs[b.text] = max(programs.get(b.text, 4), int(asked))
+                key = (b.text, size_of(want) or None)    # the same program at another size is another case (ADR-0062)
+                programs[key] = max(programs.get(key, 4), int(asked))
             else:
                 sessions.add((b.note.name, b.text))
-    for text, ticks in sorted(programs.items()):
-        print(json.dumps(['examples', text, example_verdict(spec.ns, text, ticks)], ensure_ascii=False))
+    for (text, size), ticks in sorted(programs.items(), key=lambda kv: (kv[0][0], kv[0][1] or ())):
+        case = text if size is None else f'size={size[0]}x{size[1]} {text}'
+        print(json.dumps(['examples', case, example_verdict(spec.ns, text, ticks, size)], ensure_ascii=False))
     for name, text in sorted(sessions):
         sources = [e.source.rstrip('\n') for e in doctest.DocTestParser().get_examples(text)]
         for k, outcome in enumerate(session_outcomes(spec, name, text)):

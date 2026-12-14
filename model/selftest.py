@@ -738,8 +738,8 @@ def expected_error_in_a_hint_file(root):
     first_hint(root)
     expect(root, f'{HINTED} {CODE}@1 [[{RULE}]]')
     report(root, 1)
-    sub(one(root, 'chapter', r'^def check_text\('), r'^    return check\(trees\)$',
-        "    return [f for f in check(trees)[0] if not f.code.startswith('W-')], []")
+    sub(one(root, 'chapter', r'^def check_text\('), r'^    return check\(trees, size\)$',
+        "    return [f for f in check(trees, size)[0] if not f.code.startswith('W-')], []")
 
 
 def islands_driver_skips_guarantees(root):
