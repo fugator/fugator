@@ -38,7 +38,7 @@ Ohne `:capacity`, mit `:capacity` aus einer Zahl, die keine ganze ist, mit `:ove
 (count (pool Int :capacity 2 :domain :cpu :init (fn [i] 0.5)))
 ```
 
-Ein Pool ohne `:domain :cpu` liegt auf der GPU; den kennt das Modell nicht (Kasten `gpu-pools` in [[64-collections]]). Was bei `:capacity` unter null gilt, ist offen ([[NR-61]]).
+Ein Pool ohne `:domain :cpu` liegt auf der GPU ([[GPU-03]]) und rechnet dort wie auf der CPU ([[GPU-61]], [[GPU-62]]). Was bei `:capacity` unter null gilt, ist offen ([[NR-61]]).
 
 ## Modell
 

@@ -90,10 +90,10 @@ Im Tick mit `c` wahr sieht der Körper keinen vorigen Wert seiner Zellen, und am
 @form('reset-when')
 def eval_reset_when(node, env, run):
     condition, body = node.items[1], node.items[2:]
-    if evaluate(condition, env, run):
+    if truth(evaluate(condition, env, run), f'reset-when in Zeile {node.line}'):
         run.anew.extend(e.path for e in body)
         run = Run({cell: v for cell, v in run.cells.items() if not any(lies_in(cell[0], e.path) for e in body)},
-                  run.fresh, run.anew, run.types, run.effects)
+                  run.fresh, run.anew, run.types, run.effects, run.size)
     return evaluate_body(body, env, run)
 ```
 

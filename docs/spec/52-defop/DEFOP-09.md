@@ -20,7 +20,7 @@ Wie bei einem Namen ohne Bindung ([[LET-08]]): Im `let`, das den Namen bindet, m
   (+ a b))
 ```
 
-Im ganzen `let` heißt: auch in den Bindungen vor der eigenen. Dort ist der Name ein Vorwärtsverweis, und den gibt es nur in `prev` ([[LET-03]]):
+Im ganzen `let` heißt: auch in den Bindungen vor der eigenen. Dort ist der Name ein Vorwärtsverweis, und den gibt es nur in `prev` und `readback` ([[LET-03]]):
 
 ```fuga finding=E-NAME-01@2
 (defop f [] -> Int 1)

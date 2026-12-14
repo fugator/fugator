@@ -45,13 +45,14 @@ OPERATIONS = {            # head: (number of arguments, None for any; the option
     'max-of': (1, (':else',), ()),
 }
 AGGREGATES = ('sum', 'count', 'any', 'all', 'mean', 'min-of', 'max-of')
+AGGREGATED = []           # functions(node, facts): does the text show here what an aggregate takes besides a collection? (chapter 66)
 
 
 def call_parts(node):
     """The arguments of a call up to its first keyword, then its options by name; None where that does not work out.
     An operation with any number of arguments has no named parameters, so there every keyword is a value (DEFOP-26)."""
     rest = list(node.items[1:])
-    if OPERATIONS[node.items[0].text][0] is None:
+    if node.items[0].text in OPERATIONS and OPERATIONS[node.items[0].text][0] is None:
         return rest, {}
     args = []
     while rest and not is_keyword(rest[0]):
@@ -92,8 +93,6 @@ def scan_operation(node, scope, owner, facts):
         args = args[1:]
     for a in args + [v for v in options.values() if not is_keyword(v)]:
         scan(a, scope, owner, facts)
-    if head == 'pool' and not (':domain' in options and options[':domain'].text == ':cpu'):
-        leave_open(facts, 'gpu-pools', f'Pool ohne :domain :cpu in Zeile {node.line}')
 
 
 for head in OPERATIONS:
@@ -116,7 +115,7 @@ def elements(collection, node):
     return [v for i, v in members(collection, node)]
 ```
 
-Die Typen der Operationen nimmt der Prüfer aus den Sätzen, die sie nennen ([[ADR-0063]], T4): ein Element hat einen Typ in einer Liste ([[COLL-05]]), `range` und `bounded` nehmen ein `Int` ([[COLL-10]], [[COLL-12]]), ein Pool trägt den Typ an seinem Kopf und Werte fester Größe, ohne Sammlung und ohne Funktion, auch nicht im Feld eines Records oder im Payload eines Enums ([[COLL-14]], [[COLL-15]]); welche Typen sonst Texel-Typen sind, sagt das Modell nicht, und an einem anderen Typ als Zahlen, `Bool`, `Id`, `Unit` und Records daraus hält es dort an (Kasten `texel-types`); `append` hängt eine Sammlung desselben Elementtyps an ([[COLL-22]], [[COLL-27]]), ein Delegate ist eine Funktion mit den Typen, die sein Operator ihm gibt, und `sum`, `mean`, `min-of` und `max-of` gehen über Zahlen, `any` und `all` über `Bool` ([[COLL-50]]). Passt ein Aufruf nicht zur Tabelle, ist es `E-AUFRUF-01` ([[DEFOP-34]]), außer wo [[COLL-42]], [[COLL-46]] und [[COLL-48]] einen anderen Code nennen.
+Die Typen der Operationen nimmt der Prüfer aus den Sätzen, die sie nennen ([[ADR-0063]], T4): ein Element hat einen Typ in einer Liste ([[COLL-05]]), `range` und `bounded` nehmen ein `Int` ([[COLL-10]], [[COLL-12]]), ein Pool trägt den Typ an seinem Kopf und Werte fester Größe, ohne Sammlung und ohne Funktion, auch nicht im Feld eines Records oder im Payload eines Enums ([[COLL-14]], [[COLL-15]]); Texel-Typen sind Zahlen und Enums ohne Payload ([[RASTER-31]]), und an einem anderen Typ als Zahlen, `Bool`, `Id`, `Unit`, Enums ohne Payload und Records daraus hält das Modell dort an (Kasten `texel-types`); `append` hängt eine Sammlung desselben Elementtyps an ([[COLL-22]], [[COLL-27]]), ein Delegate ist eine Funktion mit den Typen, die sein Operator ihm gibt, und `sum`, `mean`, `min-of` und `max-of` gehen über Zahlen, `any` und `all` über `Bool` ([[COLL-50]]). Passt ein Aufruf nicht zur Tabelle, ist es `E-AUFRUF-01` ([[DEFOP-34]]), außer wo [[COLL-42]], [[COLL-46]] und [[COLL-48]] einen anderen Code nennen.
 
 ```python
 def element_type(collection, node, t):
@@ -406,7 +405,7 @@ def known(node, kinds, facts):
 
 
 def kind_by_type(collection, node, facts):
-    """A pool where the type says Pool and every pool of the program lies on the CPU; a list where the type says List and
+    """A pool on the CPU or on the GPU where the type says Pool and every pool the program makes lies there; a list where the type says List and
     the program forms no Seq (COLL-06: a Seq has the type of a list) or the collection is read from a field, where a Seq
     is stored (COLL-08); otherwise the model stops. None where the
     collection has no type of a collection: there the checker has reported an error, or the model stopped earlier."""
@@ -415,9 +414,10 @@ def kind_by_type(collection, node, facts):
         return None
     operations = facts.notes.get('operations', [])
     if typ.name == 'Pool':
-        if any(n.items[0].text == 'pool' and kinds_of(n, facts) != {'pool'} for n in operations):
-            not_modelled('gpu-pools', f'die Sammlung des for-each in Zeile {node.line} kann ein Pool auf der GPU sein')
-        return 'pool'
+        domains = {kind for n in operations if n.items[0].text == 'pool' for kind in kinds_of(n, facts)}
+        if len(domains) != 1:
+            not_modelled('pool-domains', f'die Sammlung des for-each in Zeile {node.line} kann ein Pool auf der CPU oder der GPU sein')
+        return domains.pop()
     if typ.name == 'List':
         if not is_field_path(collection) and any(n.items[0].text in ('range', 'bounded') for n in operations):
             open_question('NR-89', f'die Sammlung des for-each in Zeile {node.line} kann eine Seq sein')
@@ -431,9 +431,9 @@ An einem `do` zeigt der Text keine Sammlung, der Typ aber einen Pool. Liegt jede
 (for-each [p (do (append (pool Int :capacity 2 :domain :cpu) [1 2])) :key p] (prev p 0))
 ```
 
-Liegt ein Pool des Programms nicht auf der CPU, kann es auch dieser sein, und das Modell hält an (Kasten `gpu-pools`):
+Liegt ein Pool des Programms auf der GPU, kann es auch dieser sein, und das Modell hält an (Kasten `pool-domains`):
 
-```fuga clean open=gpu-pools
+```fuga clean open=pool-domains
 (let [q (pool Int :capacity 2)]
   (for-each [p (do (append (pool Int :capacity 2 :domain :cpu) [1 2])) :key p] (prev p 0)))
 ```
@@ -714,15 +714,11 @@ Direkt im Körper liest er das Bit des Elements, und das Modell hält an [[NR-57
 
 ## Was das Modell noch nicht enthält
 
-> [!missing] gpu-pools
-> Ein Pool liegt auf der GPU, außer er trägt `:domain :cpu` (kern 5.1, W7). Was auf der GPU gilt und was dort nicht geht, gehört zum Paket Raster und GPU (kern 6 und 9.2), ebenso Zustand über einer `Seq` auf der GPU. Das Modell kennt nur Pools mit `:domain :cpu`; an jedem anderen hält es an.
-
-```fuga clean open=gpu-pools
-(count (pool Float :capacity 8))
-```
+> [!missing] pool-domains
+> Ob ein Pool auf der CPU oder auf der GPU liegt, sagt `:domain` an der Stelle, an der er entsteht (kern 5.1, W7); sein Typ sagt es nicht ([[54-types]]). Wo der Text an einer Stelle keinen Pool zeigt, der Typ aber einen, und das Programm Pools auf beiden Seiten macht oder keinen, hält das Modell an, wo die Regeln es wissen müssen.
 
 > [!missing] texel-types
-> Ein Pool trägt im GPU-Pool Texel-Typen und Records daraus, im CPU-Pool auch `Id` ([[COLL-15]]). Welche Typen Texel-Typen sind, sagt das Paket Raster und GPU (kern 6). Das Modell kennt im Element eines Pools nur Zahlen, `Bool`, `Id`, `Unit`, das wie jeder Typ in einem anderen stehen darf ([[EFFECT-04]]), und Records daraus; an jedem anderen Typ dort, etwa einem `String`, einem Enum oder einem Record mit einem `String`, hält es an.
+> Ein Pool trägt im GPU-Pool Texel-Typen und Records daraus, im CPU-Pool auch `Id` ([[COLL-15]]). Texel-Typen sind nach [[RASTER-31]] von fester Größe aus Zahlen und Enums ohne Payload. Das Modell kennt im Element eines Pools nur Zahlen, `Bool`, `Id`, `Unit`, das wie jeder Typ in einem anderen stehen darf ([[EFFECT-04]]), Enums ohne Payload und Records daraus; an jedem anderen Typ dort, etwa einem `String`, einem Enum mit Payload oder einem Record mit einem `String`, hält es an.
 
 ```fuga clean open=texel-types
 (count (pool String :capacity 2 :domain :cpu))
@@ -734,23 +730,20 @@ Direkt im Körper liest er das Bit des Elements, und das Modell hält an [[NR-57
 ```
 
 ```fuga clean open=texel-types
+(defenum Wert (Zahl Float) (Leer))
+(count (pool Wert :capacity 2 :domain :cpu))
+```
+
+Ein Enum ohne Payload und ein Record aus Zahlen, `Bool` und `Id` stehen im Pool:
+
+```fuga clean value=0
 (defenum Stufe (Leise) (Laut))
 (count (pool Stufe :capacity 2 :domain :cpu))
 ```
 
-Ein Record aus Zahlen, `Bool` und `Id` steht im Pool:
-
 ```fuga clean value=0
 (defrecord Teil (alter Float) (id Id) (an Bool))
 (count (pool Teil :capacity 2 :domain :cpu))
-```
-
-> [!missing] rasters
-> Ein Raster ist keine Sammlung (kern 5.1, E9): Raster werden geliftet und nie durchlaufen, Sammlungen werden durchlaufen und nie geliftet (W4). Aggregate über Raster gehören zum Paket Raster und GPU. Das Modell kennt keine Raster; wo es darauf ankommt, ob ein Aggregat eine Sammlung bekommt, und der Text das nicht zeigt, hält es an.
-
-```fuga clean open=rasters
-(let [f (fn [xs] (mean xs (fn [x] x) :else 0))]
-  (f [1 2]))
 ```
 
 > [!missing] smallness
@@ -766,7 +759,7 @@ Ein Record aus Zahlen, `Bool` und `Id` steht im Pool:
 (list {} {})
 ```
 
-Die übrigen Formen dieses Kapitels stehen nach [[ADR-0061]] nur in Programmen bis 5 Knoten. Was eine Form verlangt, steht fest im Muster und zählt keinen Knoten: der Delegate als `fn` mit so vielen Parametern, wie der Operator ihm gibt; `:max` an `iterate-until`; `:else` an `mean`, `min-of` und `max-of` ([[COLL-48]]); `:capacity` und `:domain :cpu` am Pool, dessen Typ `Int` ist, denn an jedem Pool ohne `:domain :cpu` hält das Modell am Kasten `gpu-pools` an.
+Die übrigen Formen dieses Kapitels stehen nach [[ADR-0061]] nur in Programmen bis 5 Knoten. Was eine Form verlangt, steht fest im Muster und zählt keinen Knoten: der Delegate als `fn` mit so vielen Parametern, wie der Operator ihm gibt; `:max` an `iterate-until`; `:else` an `mean`, `min-of` und `max-of` ([[COLL-48]]); `:capacity` und `:domain :cpu` am Pool, dessen Typ `Int` ist, denn ein Pool ohne `:domain :cpu` liegt auf der GPU ([[GPU-03]]).
 
 ```small 5
 (range {})

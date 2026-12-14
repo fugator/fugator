@@ -22,6 +22,8 @@ Eine Annahme ist ein Satz über das, was außerhalb der Regeln liegt: fremder Co
 
 ![[AN-02]]
 
+![[AN-03]]
+
 ## Zusagen
 
 ![[ZS-10]]

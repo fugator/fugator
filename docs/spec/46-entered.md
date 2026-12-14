@@ -171,9 +171,6 @@ Ein Literal ist kein Muster ([[MATCH-01]]); am `(entered?)` im Zweig hält das M
 ['match-entry']
 ```
 
-> [!missing] texel-entry
-> In einem eigenen Zweig eines Texel-Operators ist `(entered?)` nicht erlaubt ([[ENTER-05]]). Das Modell kennt weder Raster noch Lifting.
-
 ### Swap und `:resume`
 
 > [!missing] swap-entry

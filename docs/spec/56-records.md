@@ -328,10 +328,11 @@ def enum_equality(whole, node, t):
 NAMED.append(lambda name, t: name in defined_in(t.facts).records or name in defined_in(t.facts).enums)
 DECLARE.append(declare_types)
 DECLARE.append(contains_itself)
-FIELDS.append(field_type)
+FIELD_TYPES.append(field_type)
 KEYS.append(enum_key)
 EQUALITY.append(enum_equality)
 POOLED.append(is_record)
+POOLED.append(lambda typ, t: is_enum(typ, t) and not any(enum_payloads(typ, t)))     # a texel type (RASTER-31)
 PARTS.append(lambda typ, t: (list(t.facts.notes['fields'][typ.name].values()) if is_record(typ, t)
                              else enum_payloads(typ, t) if is_enum(typ, t) else None))
 ```
@@ -470,9 +471,6 @@ class Record:
     name: str
     fields: tuple         # (name, value) for each field
 
-    def field(self, name):
-        return dict(self.fields)[name]
-
     def __str__(self):
         return '(' + ' '.join([self.name] + [f':{f} {show_value(v)}' for f, v in self.fields]) + ')'
 
@@ -509,6 +507,7 @@ def define_types(trees, env):
 
 
 DEFINED.append(define_types)
+FIELDS.append(lambda value, name: dict(value.fields)[name] if isinstance(value, Record) else None)
 ```
 
 So zeigen sich die Werte:

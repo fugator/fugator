@@ -262,6 +262,8 @@ def of_name(node, t, code='E-TYP-09'):
         return ANY
     if use.how == 'forward' and not use.in_prev or circled(use, t):
         return ANY                # reported as E-NAME-01 or as a circle (LET-03, CYCLE-01); its type says nothing more
+    if use.binding in t.own and resolved(t.own[use.binding]) == ANY:
+        return fields_of(node, ANY, t)    # depends on a hole or on what only the library knows (TYPE-07)
     if use.binding in t.schemes:
         got = t.schemes[use.binding](node)
     else:
@@ -281,14 +283,14 @@ def circled(use, t):
 def fields_of(node, got, t):
     """After the name, the fields of a field path, one after the other."""
     for name in node.text.split('.')[1:]:
-        got = field_of(got, name, node, t)
+        got = field_type_of(got, name, node, t)
     return got
 
 
-FIELDS = []               # functions(type, name, node, typing) -> the type of the field, None where they do not know the type (chapter 56)
+FIELD_TYPES = []          # functions(type, name, node, typing) -> the type of the field, None where they do not know the type (chapter 56)
 
 
-def field_of(got, name, node, t):
+def field_type_of(got, name, node, t):
     """The field of a value: it waits until the type of the value is known."""
     out = t.var(node.line)
 
@@ -296,7 +298,7 @@ def field_of(got, name, node, t):
         whole = seen(got, t)
         if isinstance(whole, Var):
             return False
-        for find in FIELDS:
+        for find in FIELD_TYPES:
             typ = find(whole, name, node, t)
             if typ is not None:
                 t.expect(typ, out, node.line, f'das Feld {name}')
@@ -332,6 +334,8 @@ def operator(head, node, args, t):
     on two values of one type, < on numbers and = where the type has it, not on a Bool (IF-03 in ADR-0063)."""
     if len(args) != OPERATORS[head][0]:
         leave_open(t.facts, 'library', f'{head} mit {len(args)} Argumenten in Zeile {node.line}')    # NM: variadic operators
+        return ANY
+    if any(seen(a, t) == ANY for a in args):           # depends on a hole or on what only the library knows (TYPE-07)
         return ANY
     if head == 'not':
         t.expect(BOOL, args[0], node.line, 'not')
@@ -706,17 +710,17 @@ def key(got, node, t):
 PARTS = []                # functions(type, typing) -> the types of its fields or payloads, None for a type not theirs (chapter 56)
 
 
-def unfixed(typ, t, met=()):
+def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn')):
     """A part of the type without a fixed size: a collection or a function, also in a field or a payload; None if
     there is none. A type that holds itself has its finding already (TYPE-11)."""
     typ = resolved(typ)
     if not isinstance(typ, Con) or typ.name in met:
         return None
-    if typ.name in ('List', 'Pool', 'Events', 'Fn'):
+    if typ.name in kinds:
         return typ
     for parts in PARTS:
         for part in parts(typ, t) or ():
-            found = unfixed(part, t, (*met, typ.name))
+            found = unfixed(part, t, (*met, typ.name), kinds)
             if found is not None:
                 return found
     return None
@@ -729,7 +733,7 @@ def unknown_in_pool(typ, t, met=()):
     """A part of a pool's element that the model does not know as a texel type or Id: no number, no Bool, no Id, no
     Unit (EFFECT-04) and no record of them (COLL-15); None if there is none."""
     typ = resolved(typ)
-    if not isinstance(typ, Con) or typ.name in met or typ in (INT, FLOAT, BOOL, ID, UNIT_TYPE):
+    if not isinstance(typ, Con) or typ.name in met or typ in (INT, FLOAT, BOOL, ID, UNIT_TYPE, ANY):
         return None
     if not any(carried(typ, t) for carried in POOLED):
         return typ

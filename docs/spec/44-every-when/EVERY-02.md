@@ -79,7 +79,7 @@ Der gehaltene Wert liegt in einer Zelle am Ort der Form; E16 Regel 1 zählt ihn 
 def eval_every_when(node, env, run):
     condition, body = every_when_parts(node)
     cell = (node.path, None)
-    runs = evaluate(condition, env, run)
+    runs = truth(evaluate(condition, env, run), f'every-when in Zeile {node.line}')
     if not runs and cell in run.cells:
         return run.cells[cell]
     for note in RUNNING:

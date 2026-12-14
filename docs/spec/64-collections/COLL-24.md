@@ -58,5 +58,5 @@ def filled(pool, news, node):
         places[i] = v
         fills += (i,)
         order.append(i)
-    return Pool(tuple(places), fills, tuple(order), pool.ring)
+    return Pool(tuple(places), fills, tuple(order), pool.ring, pool.gpu)
 ```

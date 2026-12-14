@@ -35,7 +35,7 @@ def eval_filter(node, env, run):
     if isinstance(xs, Pool):
         places = [i for i, v in kept]
         return type(xs)(tuple(v if i in places else EMPTY for i, v in enumerate(xs.places)), xs.fills,
-                        tuple(i for i in xs.filled if i in places), xs.ring)
+                        tuple(i for i in xs.filled if i in places), xs.ring, xs.gpu)
     return type(xs)(v for i, v in kept)
 
 

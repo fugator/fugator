@@ -17,7 +17,7 @@ implementation: "`begins_with_name` und `resolve` in [[20-expressions]], weil sc
 [True, True, True, True, False, False, False, False]
 ```
 
-Nach vorn darf ein Feldpfad wie ein bloßer Name nur in `prev` zeigen ([[LET-03]]):
+Nach vorn darf ein Feldpfad wie ein bloßer Name nur in `prev` und `readback` zeigen ([[LET-03]]):
 
 ```fuga finding=E-NAME-01@1
 (let [a r.value.id
@@ -25,13 +25,15 @@ Nach vorn darf ein Feldpfad wie ein bloßer Name nur in `prev` zeigen ([[LET-03]
   a)
 ```
 
+In `prev` darf er nach vorn zeigen; hier ist `s` ein `Int` und hat kein Feld `phase` ([[REC-04]]):
+
 ```fuga finding=E-TYP-11@1
 (let [a (prev s.phase 0)
       s 1]
   a)
 ```
 
-Ausrechnen kann das Modell einen Feldpfad noch nicht (Kasten `values` in [[20-expressions]]). Ein Feldpfad, vor dessen erstem Punkt kein Name steht, verweist auf keinen Namen; was er ist, sagt erst das Kapitel der Feldpfade. Bis dahin hält der Prüfer bei ihm an, auch in einem Zweig, der nie läuft:
+Ein Feldpfad, vor dessen erstem Punkt kein Name steht, verweist auf keinen Namen; was er ist, sagt erst das Kapitel der Feldpfade. Bis dahin hält der Prüfer bei ihm an, auch in einem Zweig, der nie läuft:
 
 ```fuga clean open=values
 (if false .5 1)

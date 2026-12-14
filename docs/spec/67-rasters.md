@@ -1,0 +1,463 @@
+---
+type: chapter
+title: "Raster"
+status: draft
+date: 2026-12-14
+needs:
+  - "[[66-gpu]]"
+---
+# Raster
+
+Das Kapitel bringt die Regeln des Pakets Raster und GPU ([[ADR-0058]]) zu den Rastern (kern 6.1 und 6.2, E9, E10): was ein Raster ist, wie `generate` es rechnet, was `p` trägt, wie Größen entstehen und wann zwei gleich sind, wie Texel-Operatoren über Raster geliftet werden, wie `select`, `texel` und `sample` lesen, welche Formate Texel haben, wie Aggregate über Raster rechnen und was eine Zelle mit einem Raster tut, wenn sich seine Größe ändert. Wo ein Wert liegt, was ein GPU-Körper ist und was dort nicht geht, steht in [[66-gpu]]; wie ein Raster im Modell aussieht, dort unter „Werte auf der GPU“.
+
+## Raster als Werte
+
+![[RASTER-01]]
+
+![[RASTER-02]]
+
+![[RASTER-03]]
+
+![[RASTER-04]]
+
+![[RASTER-05]]
+
+![[RASTER-06]]
+
+![[RASTER-07]]
+
+![[RASTER-08]]
+
+## `generate` und `p`
+
+Die Formen dieses Kapitels haben eine feste Zahl von Argumenten und, wo sie welche haben, Angaben: `(generate größe delegate)`, `(rel k)`, `(vox x y z)`, `(size-of raster)`, `(select bedingung a b)`, `(texel raster lage :edge regel)` und `(sample raster lage :edge regel :filter :nearest)`; dazu die Lagen `(vec2 x y)`, `(vec3 x y z)` und `(ivec3 x y z)` ([[RASTER-12]]). Was anders geschrieben ist, sagen die Typen, und das Modell hält an. Der Prüfer merkt sich jeden dieser Aufrufe für die Regeln, und das zweite Argument von `generate` ist ein Delegate wie die Delegates der Operatoren über Sammlungen ([[FN-05]]).
+
+```python
+import itertools
+import math
+from dataclasses import dataclass, replace
+
+CALLS = {'generate': (2, ()), 'rel': (1, ()), 'vox': (3, ()), 'size-of': (1, ()), 'select': (3, ()),
+         'texel': (2, (':edge',)), 'sample': (2, (':edge', ':filter')),
+         'vec2': (2, ()), 'vec3': (3, ()), 'ivec3': (3, ())}    # head: (number of arguments, the options it takes)
+
+
+def scan_raster_call(node, scope, owner, facts):
+    head = node.items[0].text
+    parts = call_parts(node)
+    if parts is None or len(parts[0]) != CALLS[head][0] or set(parts[1]) - set(CALLS[head][1]):
+        leave_open(facts, 'raster-signatures', f'{head} in Zeile {node.line} mit anderen Argumenten oder Angaben')
+        return
+    facts.note(head, node)
+    if head == 'generate':
+        facts.note('delegates', parts[0][1].path)
+    for a in parts[0] + [v for v in parts[1].values() if not is_keyword(v)]:
+        scan(a, scope, owner, facts)
+
+
+for head in CALLS:
+    SCANNERS[head] = scan_raster_call
+
+
+def without_signature(node, t):
+    """The type of a form of this chapter: its arguments get theirs, what stays open in them, such as the type of p,
+    nothing fixes, and the form has a type that fits every type (box raster-signatures). A call that scan did not read
+    has nothing more to type."""
+    if any(n.path == node.path for n in t.facts.notes.get(node.items[0].text, [])):
+        t.give_up(*[type_of(a, t) for a in node.items[1:]])
+    return ANY
+
+
+for head in CALLS:
+    TYPERS[head] = without_signature
+```
+
+```fuga clean open=raster-signatures
+(rel 1.0 2.0)
+```
+
+```fuga clean open=raster-signatures
+(sample (generate (rel 1.0) (fn [p] 1.0)) 0.5 :wrap true)
+```
+
+Der Wert einer Angabe ist ein Ausdruck wie ein Argument, und ein Name in ihm folgt den Regeln der Namen ([[30-names]]):
+
+```fuga finding=E-NAME-01@1
+(let [r (texel (generate (vox 1 1 1) (fn [p] 7)) (ivec3 0 0 0) :edge e) e :zero] r)
+```
+
+Der Wert `p` hält die Lage seines Texels und die Größe des Rasters. Ein Feld von `p` als Ganzes, etwa `p.uv`, ist ein Vektor, ebenso, was `vec2`, `vec3` und `ivec3` bauen; Vektoren kennt das Modell nur als Lage, an der `texel` und `sample` lesen, und als ihre Richtungen `x`, `y` und `z`. Wo ein Vektor anders gebraucht wird, hält es an (Kasten `library` in [[20-expressions]]): Vektoren sind Typen der Bibliothek, wie `Color`. Ein Vektor aus `vec2`, `vec3` oder `ivec3` muss dazu als Lage in `texel` oder `sample` stehen; sonst hält der Prüfer schon an ihm an.
+
+```python
+@dataclass(frozen=True)
+class Place:
+    """p, what the delegate of generate gets for each texel: where the texel lies, and the size of the raster."""
+    px: tuple
+    size: tuple
+
+
+@dataclass(frozen=True)
+class Vector:
+    """A place where texel and sample read: a field of p as a whole, such as p.uv, or what vec2, vec3 and ivec3 build."""
+    components: tuple
+
+    def __str__(self):
+        return '(' + ' '.join(show_value(c) for c in self.components) + ')'
+
+
+VECTORS = {'vec2': float, 'vec3': float, 'ivec3': int}    # the vectors the model knows as places: the kind of their directions
+
+
+def eval_position(node, env, run):
+    """Whether its directions are of the right kind, texel and sample see (RASTER-49)."""
+    return Vector(tuple(evaluate(a, env, run) for a in node.items[1:]))
+
+
+def vector_off_its_place(facts):
+    """A vector from vec2, vec3 or ivec3 that does not stand as the place of a texel or sample."""
+    for node in [n for head in VECTORS for n in facts.notes.get(head, [])]:
+        parent = node_at(facts, node.path[:-1]) if len(node.path) > 1 else None
+        if built_in(parent, facts) not in ('texel', 'sample') or node.path[-1] != 2:
+            leave_open(facts, 'library', f'ein Vektor in Zeile {node.line}, der nicht als Lage in texel oder sample steht')
+
+
+for head in VECTORS:
+    FORMS[head] = eval_position
+AFTER.append(vector_off_its_place)
+```
+
+```fuga clean open=library
+(vec2 0.5 0.5)
+```
+
+```fuga clean open=library
+(+ 1.0 (vec2 0.5 0.5))
+```
+
+```fuga clean open=library size=2x1
+(let [v (vec2 0.5 0.5)]
+  (sample (generate (rel 1.0) (fn [p] 1.0)) v))
+```
+
+```fuga clean open=raster-signatures
+(texel (generate (vox 1 1 1) (fn [p] 1.0)) (ivec3 0 0 0.5))
+```
+
+![[RASTER-09]]
+
+![[RASTER-10]]
+
+![[RASTER-11]]
+
+![[RASTER-12]]
+
+![[RASTER-13]]
+
+![[RASTER-14]]
+
+## Größen
+
+Eine Größe ist im Modell die Zahl der Texel je Richtung. In den Beispielen steht sie wie vor einem Raster: `960x540`, ein Volumen `1x4x4`. `(size-of r)` ist die Größe des Rasters `r`.
+
+```python
+@dataclass(frozen=True)
+class Size:
+    """The value of (rel k), (vox x y z) and (size-of r): how many texels in each direction."""
+    dims: tuple
+
+    def __str__(self):
+        return 'x'.join(str(n) for n in self.dims)
+
+
+@form('size-of')
+def eval_size_of(node, env, run):
+    r = evaluate(node.items[1], env, run)
+    if not (isinstance(r, Raster) and r.size):
+        not_modelled('raster-signatures', f'size-of in Zeile {node.line} mit {show_value(r)}')
+    return Size(r.size)
+```
+
+```fuga clean open=raster-signatures
+(size-of 3)
+```
+
+Wie viele Dimensionen ein Raster hat und welche Größe es hat, sieht der Prüfer am Text, wo der Text die Größe als `(rel …)` oder `(vox …)` zeigt: an `generate` durch seine Größe, an einem Texel-Operator und an `select` durch ein Raster unter ihren Argumenten, an `size-of` durch sein Raster und durch Namen, die ein `let` bindet ([[RASTER-21]]). Anderswo, etwa an einem Raster aus einer Zelle, sieht er die Größe nicht; dort prüft die Laufzeit ([[RASTER-23]]). Einem Namen folgt er dabei nur einmal, auch in einem Kreis, den [[CYCLE-01]] meldet:
+
+```fuga finding=E-KAUSAL-01@1 size=2x1
+(let [a (generate (size-of a) (fn [p] 1.0))] (+ a 1.0))
+```
+
+```python
+def size_source(node, facts, seen=()):
+    """The (rel …) or (vox …) that a size or the size of a raster is, as far as the text shows it; None where it does not."""
+    if node.path in seen:
+        return None
+    seen += (node.path,)
+    if is_name(node):
+        e = bound_expression(node, facts)
+        return None if e is None else size_source(e, facts, seen)
+    head = built_in(node, facts)
+    args = node.items[1:] if is_call(node) else ()
+    if head in ('rel', 'vox'):
+        return node
+    if head in ('size-of', 'generate'):
+        return size_source(args[0], facts, seen) if args else None
+    if head in OPERATORS or head == 'select' or any(c.path == node.path for c, _ in operator_calls(facts)):
+        return next((size_source(a, facts, seen) for a in args if shows_raster(a, facts)), None)
+    return None
+
+
+def dims_of_size(node, facts, seen):
+    """A raster of (rel …) has two dimensions, one of (vox …) three (RASTER-04)."""
+    source = size_source(node, facts)
+    return None if source is None else {'rel': 2, 'vox': 3}[source.items[0].text]
+
+
+GPU_FORMS['generate'] = lambda node, facts, seen: dims_of_size(node.items[1], facts, seen)
+GPU_FORMS['select'] = lambda node, facts, seen: widest([shown(a, facts, seen) for a in node.items[1:]])
+```
+
+Ein `select` zeigt ein Raster, sobald seine Bedingung oder eine seiner Seiten eines zeigt; als Bedingung eines `if` auf der Ebene seiner Form ist es dann ein Fehler ([[GPU-30]]):
+
+```fuga finding=E-LIFT-01@1 size=2x1
+(if (select true (generate (rel 1.0) (fn [p] true)) (generate (rel 1.0) (fn [p] false))) 1.0 2.0)
+```
+
+```fuga finding=E-LIFT-01@1 size=2x1
+(if (select (generate (rel 1.0) (fn [p] true)) true false) 1.0 2.0)
+```
+
+![[RASTER-15]]
+
+![[RASTER-16]]
+
+![[RASTER-17]]
+
+![[RASTER-18]]
+
+![[RASTER-19]]
+
+![[RASTER-20]]
+
+![[RASTER-21]]
+
+![[RASTER-22]]
+
+![[RASTER-23]]
+
+![[RASTER-24]]
+
+![[RASTER-25]]
+
+![[RASTER-26]]
+
+![[RASTER-27]]
+
+![[RASTER-28]]
+
+![[NR-79]]
+
+## Lifting
+
+Ein Texel-Operator, der Raster bekommt, rechnet Texel für Texel über ihre gemeinsame Größe ([[RASTER-30]]). Sind zwei verschieden, scheitert der Ausdruck ([[RASTER-24]]); hat eines davon eine Zelle gelesen, ist offen, ob sich seine Größe dort geändert hat ([[NR-84]]), und wie dann umgerechnet wird, sagt [[RASTER-58]].
+
+```python
+def over_texels(args, compute, node=None):
+    """compute with these arguments; where some are rasters, for each texel of their common size, with the texel at the same
+    place of each raster, a value of the CPU and a raster with no dimension for every texel."""
+    rasters = [a for a in args if isinstance(a, Raster)]
+    if not rasters:
+        return compute(list(args))
+    size = common_size(rasters, node)
+    return Raster(size, tuple(compute([texel_of(a, k) for a in args]) for k in range(math.prod(size))))
+
+
+def texel_of(value, k):
+    """The k-th texel of a raster in the order of the rows; a raster with no dimension and a value of the CPU are the same for every texel."""
+    if not isinstance(value, Raster):
+        return value
+    return value.texels[k if value.size else 0]
+```
+
+Der Delegate von `generate` ist ein GPU-Körper, ebenso der Körper eines Operators, den ein Aufruf über einen Wert der GPU liftet ([[GPU-05]]). Steht als Delegate ein Name, den ein `let` an einen `fn` bindet, ist dessen Körper der GPU-Körper; eine Liste, die er dort liest, hält an [[NR-54]] ([[GPU-41]]):
+
+```fuga clean open=NR-54 size=2x1
+(let [xs [1.0 2.0]
+      g (fn [p] (sum xs))]
+  (generate (rel 1.0) g))
+```
+
+Eine Bedingung in einem solchen Körper steht nicht auf der obersten Ebene und darf an einem Raster lesen ([[GPU-30]]); wie `if` über einem Wert der GPU rechnet, sagen die Typen:
+
+```fuga clean open=raster-signatures size=2x1
+(let [a (generate (rel 1.0) (fn [p] 1.0))
+      g (fn [p] (if (< (sample a p.uv) 0.5) 1.0 2.0))]
+  (generate (rel 1.0) g))
+```
+
+```python
+def delegate_of(node, facts):
+    """The fn a generate computes with: as written, or the fn a let binds to its name."""
+    d = node.items[2]
+    e = bound_expression(d, facts) if is_name(d) else None
+    return d if e is None else e
+
+
+def raster_bodies(facts):
+    """The delegates of generate, and the bodies of the defop a call lifts over a value on the GPU (GPU-05)."""
+    return ([(delegate_of(n, facts).path, None) for n in facts.notes.get('generate', []) if len(n.items) > 2]
+            + [(defop.path, call.line) for call, defop in operator_calls(facts)
+               if any(isinstance(shown(a, facts), int) for a in call.items[1:])])
+
+
+GPU_BODIES.append(raster_bodies)
+```
+
+![[RASTER-29]]
+
+![[RASTER-30]]
+
+![[RASTER-31]]
+
+![[RASTER-32]]
+
+![[RASTER-33]]
+
+## Bedingungen
+
+![[RASTER-34]]
+
+![[RASTER-35]]
+
+![[RASTER-36]]
+
+![[RASTER-37]]
+
+![[RASTER-38]]
+
+![[RASTER-39]]
+
+![[RASTER-40]]
+
+![[RASTER-41]]
+
+## Lesen: `texel`, Randregeln und `sample`
+
+`(texel r lage)` liest den Texel an einer Lage, im Modell an `p.px`; `(sample r lage)` liest an einer Lage im Raum von 0 bis 1 ([[RASTER-12]]), im Modell an `p.uv` und `p.uvw`. Andere Lagen sind Vektoren der Bibliothek, und das Modell hält an ihnen an.
+
+```python
+@form('texel')
+def eval_texel(node, env, run):
+    (r, at), options = [evaluate(a, env, run) for a in call_parts(node)[0]], call_parts(node)[1]
+    if not (isinstance(r, Raster) and isinstance(at, Vector) and len(at.components) == len(r.size)
+            and all(is_int(i) for i in at.components)):
+        not_modelled('raster-signatures', f'texel in Zeile {node.line} an {show_value(at)}')
+    return Raster((), (texel_at(r, at.components, edge_of(options, node)),))
+
+
+EDGES = {}                # edge rule -> function(index, number of texels) giving the index read, None for the neutral value
+GPU_FORMS['texel'] = GPU_FORMS['sample'] = lambda node, facts, seen: 0
+```
+
+Was `texel` und `sample` lesen, ist ein Wert auf der GPU; im Delegate von `generate` ist er der Texel ([[RASTER-09]]). `texel` liest an einer Lage aus `Int`, so vielen Richtungen, wie das Raster hat, sonst sagen die Typen, was gilt:
+
+```fuga clean open=raster-signatures size=2x1
+(let [a (generate (rel 1.0) (fn [p] 1.0))]
+  (generate (rel 1.0) (fn [p] (texel a p.uv))))
+```
+
+```fuga clean open=raster-signatures
+(let [w (generate (vox 2 1 1) (fn [p] 1.0))]
+  (texel w (vec3 0.0 0.0 0.0)))
+```
+
+![[RASTER-42]]
+
+![[RASTER-43]]
+
+![[RASTER-44]]
+
+![[NR-80]]
+
+![[RASTER-45]]
+
+![[RASTER-46]]
+
+![[RASTER-47]]
+
+![[RASTER-48]]
+
+![[RASTER-49]]
+
+![[RASTER-61]]
+
+![[NR-83]]
+
+## Formate
+
+![[RASTER-50]]
+
+![[RASTER-51]]
+
+![[RASTER-52]]
+
+![[RASTER-53]]
+
+## Aggregate
+
+![[RASTER-54]]
+
+![[RASTER-55]]
+
+![[RASTER-56]]
+
+## Zustand pro Pixel
+
+![[RASTER-57]]
+
+![[RASTER-58]]
+
+![[RASTER-59]]
+
+![[RASTER-60]]
+
+Was `:resize` an der Zelle annimmt, ist offen ([[NR-82]]). Der Prüfer hält an jedem `prev`, hinter dessen Startwert `:resize` steht; ein `prev` mit anderen Angaben bleibt beim Kasten `rewrites` ([[40-state]]):
+
+```fuga clean open=rewrites size=2x1
+(let [s (prev s (generate (rel 1.0) (fn [p] 1.0)) :reset)]
+  s)
+```
+
+```python
+def resizing(original):
+    def scan_prev(node, scope, owner, facts):
+        if ':resize' in [text_of(item) for item in node.items[3:]]:
+            leave_open(facts, 'NR-82', f'prev in Zeile {node.line} mit :resize')
+        original(node, scope, owner, facts)
+    return scan_prev
+
+
+SCANNERS['prev'] = resizing(SCANNERS['prev'])
+```
+
+![[NR-82]]
+
+![[NR-84]]
+
+## Kleine Programme
+
+Was dieses Kapitel den kleinen Programmen des Treibers beisteuert (`{}` steht für einen Ausdruck), nach [[ADR-0061]] nur in Programmen bis 4 Knoten. Was eine Form verlangt, steht fest im Muster und zählt keinen Knoten: der Delegate als `fn` mit dem Parameter `x`, den der Treiber wie jeden Namen `x` umbenennt, und die übrigen Richtungen einer Größe und einer Lage. Der Treiber nennt keine Bezugsgröße; ein Raster aus `(rel k)` ist dort deshalb `E-GROESSE-02` ([[RASTER-17]]).
+
+```small 4
+(generate (vox {} 1 1) (fn [x] {}))
+(generate (rel {}) (fn [x] {}))
+(size-of {})
+(select {} {} {})
+(texel {} (ivec3 {} 0 0))
+(sample {} (vec3 {} 0.5 0.5))
+```
+
+## Was das Modell noch nicht enthält
+
+> [!missing] raster-signatures
+> Die Typen der Raster, des Parameters `p` von `generate` und der Vektoren und die Signaturen der Formen dieses Kapitels und von [[66-gpu]], etwa `generate`, `rel`, `vox`, `texel`, `sample`, `select`, `size-of` und `readback`, kennt der Prüfer der Typen ([[54-types]]) nicht: Für ihn hat ein solcher Wert einen Typ, der zu jedem passt, und was davon abhängt, prüft er nicht weiter, wie bei einem Loch ([[TYPE-07]]). Wo ein Argument einer dieser Formen nicht passt, hält das Modell an. Ebenso, wo beim Rechnen ein Raster ankommt, wo der Text keines zeigt und der Typ es verböte: als Bedingung, die kein `Bool` ist ([[20-expressions]]), als Sammlung eines `for-each` oder eines Aggregats ([[EACH-05]], [[COLL-46]]), an einem Operator mit Delegate ([[RASTER-31]]) und an einer Methode, deren Instanz am Typ hängt ([[RASTER-32]]); und wo ein `for-each` über einen Pool Elemente gibt, deren Typ davon abhängt ([[EACH-03]]).

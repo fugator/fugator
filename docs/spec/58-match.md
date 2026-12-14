@@ -129,6 +129,8 @@ def covered(node, got, t):
     whole = seen(got, t)
     if isinstance(whole, Var):
         return False
+    if whole == ANY:
+        return True                                       # a value that depends on a hole is not checked further (TYPE-07)
     if not exhaustive([[p] for p, e in match_parts(node)[1]], [whole], t):
         leave_open(t.facts, 'holes', f'dem match in Zeile {node.line} fehlt ein Zweig')
     return True

@@ -80,8 +80,10 @@ def result_of(node, first, rows, results, run):
         return UNIT
     if not isinstance(first, Pool):
         return Items(results)
+    if '?' in run.types[written(node.path)]:
+        not_modelled('raster-signatures', f'das Ergebnis des for-each in Zeile {node.line} über einen Pool: der Typ seiner Elemente')
     places = list(first.places)
     for row, value in zip(rows, results):
         places[row[0][0]] = value
-    return Pool(tuple(places), first.fills, first.filled, first.ring)
+    return Pool(tuple(places), first.fills, first.filled, first.ring, first.gpu)
 ```

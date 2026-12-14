@@ -415,6 +415,8 @@ class Method:
         uses, table, sigs = instances_in(self.trees)
         typ = type_at(node.path, sigs[self.interface][0], self.trees)
         key = (self.interface, show_type(typ))
+        if '?' in key[1]:
+            not_modelled('raster-signatures', f'{self.name} in Zeile {node.line}: welche Instanz der Typ dort nimmt')
         assert key in table, f'{self.name} in Zeile {node.line}: keine Instanz für {key[1]}; der Prüfer meldet E-TYP-12'
         inst = table[key]
         return Bound(next(m for m, params, body in instance_parts(inst)[2] if m.items[0].text == self.name), self.env)

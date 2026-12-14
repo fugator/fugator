@@ -44,5 +44,7 @@ def members(collection, node):
     """(position, value) of each element of a collection in its order: of a list by index, of a pool its filled places by place."""
     if isinstance(collection, Pool):
         return [(i, v) for i, v in enumerate(collection.places) if v is not EMPTY]
+    if not isinstance(collection, tuple):                # a raster, whose type the checker does not know (67-rasters)
+        not_modelled('raster-signatures', f'eine Sammlung in Zeile {node.line} ist ein Raster')
     return list(enumerate(collection))
 ```

@@ -7,7 +7,7 @@ diagnostic: E-TYP-09
 decisions:
   - "[[ADR-0052]]"
   - "[[ADR-0063]]"
-implementation: "`eval_pool` in [[COLL-14]] und `pool_of` in [[48-for-each]]; den Befund findet `fixed_size` in [[54-types]], und [[TYPE-04]] gibt ihn"
+implementation: "`eval_pool` in [[COLL-14]] und `Pool` in [[48-for-each]]; den Befund findet `fixed_size` in [[54-types]], und [[TYPE-04]] gibt ihn"
 ---
 # COLL-15 Ein Pool trägt Werte fester Größe
 
@@ -54,10 +54,10 @@ Ein Record mit einer Liste im Feld ist kein Record aus Texel-Typen, und ein Enum
 (count (pool E :capacity 2 :domain :cpu))
 ```
 
-Zum Satz der Karte zu P8 gab das Dokument `(pool Float :capacity 8)` als gültigen Pool auf der GPU. Pools auf der GPU kennt das Modell nicht:
+Zum Satz der Karte zu P8 gab das Dokument `(pool Float :capacity 8)` als gültigen Pool auf der GPU ([[GPU-03]]):
 
-```fuga clean open=gpu-pools
+```fuga clean value=gpu<_|_|_|_|_|_|_|_>
 (pool Float :capacity 8)
 ```
 
-`Id` und die Texel-Typen kennt das Modell nicht (Kasten `library` in [[20-expressions]], Kasten `gpu-pools` in [[64-collections]]).
+Ein Feld vom Typ `Id` im Element eines Pools auf der GPU ist `E-GPU-08` ([[GPU-33]]).

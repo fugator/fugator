@@ -1,0 +1,55 @@
+---
+type: rule
+id: GPU-68
+title: "Eine Textur pro Element bleibt erlaubt, mit Warnung"
+status: decided
+source: "E12"
+diagnostic: W-KOSTEN-01
+decisions:
+  - "[[ADR-0058]]"
+---
+# GPU-68 Eine Textur pro Element bleibt erlaubt, mit Warnung
+
+> Textur pro Element bleibt erlaubt, mit Warnung W03.
+
+Der Satz aus E12, wörtlich ([[ADR-0058]], Z1.59); W03 ist der Fall des Warnungskorpus, sein Code `W-KOSTEN-01`. Eine Textur je Element im Körper eines `for-each` über eine Liste, an der Stelle, die sie anlegt:
+
+```fuga finding=W-KOSTEN-01@2 value=[2x1[1.0;1.0]|2x1[2.0;2.0]] size=2x1
+(for-each [x [1.0 2.0]]
+  (generate (rel 1.0) (fn [p] x)))
+```
+
+Ein Wert mit null Dimensionen je Element kostet keine Textur, auch wenn eine Textur außerhalb ihn rechnet:
+
+```fuga clean value=[gpu[1.0]|gpu[2.0]] size=2x1
+(let [m (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0)]
+  (for-each [x [1.0 2.0]] (* m x)))
+```
+
+Über einen Pool auf der GPU ist der Körper selbst ein GPU-Körper ([[GPU-05]]); dort gibt es die Warnung nicht. Was das Ergebnis eines solchen `for-each` ist, sagen die Typen:
+
+```fuga clean open=raster-signatures size=2x1
+(for-each [x (append (pool Float :capacity 2) [1.0 2.0])]
+  (* x (sum (generate (rel 1.0) (fn [p] 1.0)))))
+```
+
+## Modell
+
+```python
+@rule('GPU-68')
+def texture_per_element(facts):
+    lines = set()
+    for node in facts.notes.get('for-eachs', []):
+        if 'gpu-pool' in kinds_in(node, facts):
+            continue
+        for body in each_parts(node)[2]:
+            todo = [body]
+            while todo:
+                part = todo.pop()
+                if isinstance(part, Seq):
+                    todo += part.items
+                    if is_call(part) and shows_raster(part, facts):
+                        lines.add(part.line)
+    for line in sorted(lines):
+        yield Finding('W-KOSTEN-01', line, 'eine Textur je Element kostet')
+```
