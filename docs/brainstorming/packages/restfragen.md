@@ -25,7 +25,7 @@ Paket Restfragen, [Issue #204](https://github.com/fugator/fugator/issues/204). S
 
 **Stand.** Jede der zwölf Fragen liegt als Notiz in `docs/spec/`, mit ihren Programmen, dem, was der Text sagt, und ihren Antworten; dieses Dokument wiederholt davon nur, was eine Entscheidung braucht, und nennt dazu die Sätze, die Regeln werden sollen. Das Modell hält an jeder Frage an: auf `main` bei bd16dcc an 70 Beispielen der Spezifikation (`open=NR-…`), davon 19 an [[NR-57]], 15 an [[NR-71]] und 12 an [[NR-43]]. Die Werte unten habe ich aus den Sätzen der Antworten gerechnet und, wo es ging, mit `spec.py run` an einem Stellvertreter nachgerechnet, einem Programm, das nach entschiedenen Regeln tut, was die Antwort sagt; welcher es jeweils war, steht im Abschnitt „Belege“. Code trägt noch keine Datei.
 
-**So liest du es.** Sechs Fragen bekommen eine Karte: [[NR-57]] ist ein Zweifel, an dessen Antwort viele Regeln außerhalb des Pakets hängen; an [[NR-47]], [[NR-71]] und [[NR-48]] verlangen zwei entschiedene Texte Verschiedenes, das sind Konflikte; [[NR-65]] und [[NR-43]] sind Zweifel. Die übrigen sechs beantwortet der Merge des Pull Requests dieses Pakets; die Entscheidung nennt jede einzeln mit ihren Regeln (ADR-0047 Satz 4). Der Abschnitt „Einteilung“ sagt zu jeder, warum.
+**So liest du es.** Sieben Fragen bekommen eine Karte: [[NR-57]] ist ein Zweifel, an dessen Antwort viele Regeln außerhalb des Pakets hängen; an [[NR-47]], [[NR-71]] und [[NR-48]] verlangen zwei entschiedene Texte Verschiedenes, das sind Konflikte; [[NR-65]], [[NR-43]] und [[NR-67]] sind Zweifel. Die übrigen fünf beantwortet der Merge des Pull Requests dieses Pakets; die Entscheidung nennt jede einzeln mit ihren Regeln (ADR-0047 Satz 4). Der Abschnitt „Einteilung“ sagt zu jeder, warum.
 
 **Zusagen.** [[ZS-10]] (Noch einmal gleich) hält unter jeder Empfehlung: Keine macht einen Wert von etwas abhängig, das nicht im Argument des Ticks steht; unter [[NR-55]] Antwort 1 entscheidet die feste Reihenfolge des Baums ([[COLL-52]]). Die Gesetze [[ZS-20]] bis [[ZS-23]] verlangen, dass ein umhülltes Programm „dieselben Werte und Fehler“ gibt wie `p`: Die Empfehlungen geben einem Programm `p` und dem umhüllten Programm dieselben Fehler, denn jeder hängt an einer Stelle im Text von `p`, nicht an der Hülle; ein Hinweis wie unter [[NR-67]] ist kein Fehler. [[ZS-24]] sagt, dass `prev` um einen Tick verschiebt, und gilt nur für Werte der Art `Int`, `Float` oder `Bool`; keine Empfehlung ändert, was `prev` mit ihnen tut. [[ZS-19]] und [[ZS-25]] berührt das Paket nicht. Keine Empfehlung ändert den Text einer versiegelten Entscheidung. Heute ist der Pull Request Klasse A, weil er nur dieses Dokument bringt; mit dem Bau wird er Klasse C.
 
@@ -37,12 +37,13 @@ Eine eigene Karte bekommen die Wurzelfragen, die Konflikte und, was zweifelhaft 
 | --- | --- | --- | --- |
 | 1 | [[NR-57]] `(entered?)` im Körper eines `for-each` | Zweifel: Ein entschiedener Satz trägt zwei Lesarten. Eine Wurzel dieses Pakets ist die Frage nicht, denn die Regeln, die an ihrer Antwort hängen, gehören anderen Paketen: [[COLL-55]] bis [[COLL-58]], [[EACH-31]], [[EACH-32]], [[PREV-06]] mit [[EACH-14]], [[FN-02]], [[DEFOP-18]], [[DEFOP-19]], dazu Beispiele der Pakete Islands und Typen. Weil das zweifelhaft ist, bekommt sie eine Karte (ADR-0047 Satz 2). | kern 4.4 Nr. 5: „Das Bit ist Zustand des umgebenden Kontexts.“; ADR-0042 Z1: „Zustand hat, was eine Zelle anlegt: `prev`, der gehaltene Wert eines `every-when`, ein `for-each` mit Zustand im Körper, `(entered?)` in einem eigenen Zweig, nativer Zustand.“ |
 | 2 | [[NR-47]] der Code, wo der Host außerhalb eines Ticks auswertet | Konflikt: Zwei Punkte der Liste zu P1 in [[ADR-0042]] treffen dieselbe Stelle mit verschiedenem Code, und kein entschiedener Text sagt, welcher gilt. Jede Antwort verengt einen der beiden. | ADR-0042, P1 Punkt 3 ([[PURE-13]]) und Punkt 4 ([[PURE-21]]); der erste Satz der Empfehlung zu P1 ([[PURE-35]]); `nf-abschluss.md` 4 Punkt 6 |
-| 3 | [[NR-71]] eine `Seq` als Ziel von `append` | Konflikt: Die Tabelle unter P11 gibt der `Seq` an `append` nur die Rolle des Angehängten; die Karte zu F3 und [[COLL-06]] geben ihr den Typ einer Liste, und am Typ allein ist sie dann ein Ziel wie jede Liste. [[ADR-0052]] nennt den Widerspruch selbst. | Karte zu P11 „A: ja, als Tabelle der Bibliothek“ ([[COLL-01]]); Karte zu F3 „A: kein eigener Typ, eine Liste“; [[COLL-06]] |
-| 4 | [[NR-48]] `_` an der Stelle eines Namens im `defop` | Konflikt: [[LET-09]] sagt „`_` bindet nichts“, ohne die Stelle einzuschränken; [[FORM-01]] verlangt für jede Kernform die Schreibweise ihres Kapitels, [[DEFOP-01]] hat dort Namen, und nach [[READ-08]] ist `_` kein Name. Die Empfehlung macht eine Ausnahme vom zweiten. | [[LET-09]] (P6 aus [[ADR-0036]]); [[FORM-01]]; [[READ-08]] ([[ADR-0030]]); [[DEFOP-01]] |
+| 3 | [[NR-71]] eine `Seq` als Ziel von `append` | Konflikt: Die Tabelle unter P11 gibt der `Seq` an `append` nur die Rolle des Angehängten; die Karte zu F3 und [[COLL-06]] geben ihr den Typ einer Liste, und am Typ allein ist sie dann ein Ziel wie jede Liste. [[ADR-0052]] nennt den Widerspruch selbst. | Karte zu P11 „A: ja, als Tabelle der Bibliothek“ ([[COLL-01]]); der Grund unter F4, den die Karte zu F4 entschieden hat: „an eine `Seq`, die nichts speichert, hängt man nichts an“; Karte zu F3 „A: kein eigener Typ, eine Liste“; [[COLL-06]] |
+| 4 | [[NR-48]] `_` an der Stelle eines Namens im `defop` | Konflikt: [[LET-09]] sagt „`_` bindet nichts“, ohne die Stelle einzuschränken; [[FORM-01]] verlangt für jede Kernform die Schreibweise ihres Kapitels, [[DEFOP-01]] hat dort Namen, und nach [[READ-08]] ist `_` kein Name. Die Empfehlung macht eine Ausnahme vom zweiten. | [[LET-09]] (P6 aus [[ADR-0036]]); [[FORM-01]] ([[ADR-0014]]); [[READ-08]] ([[ADR-0030]]); [[DEFOP-01]] (kern 2 Nr. 2) |
 | 5 | [[NR-65]] ein Ziel, das es für einen Operator nicht gibt | Zweifel: [[ADR-0041]] hält unter „Offen“ fest, ob `pult` ein Ziel ist wie `system`; die Empfehlung schließt das und liest [[EFFECT-07]] als vollständige Liste | ADR-0041 unter „Offen“: „ob `pult` ein Ziel ist wie `system` (F69, F73 und F74 der Probe, 19-fehler und 35-speichern im Korpus)“; [[EFFECT-07]] |
 | 6 | [[NR-43]] Blätter wie `08:00` | Zweifel: Die Frage selbst sagt, ihre Antwort gehöre zu den Deklarationen, die solche Blätter lesen, und bis dahin genüge es, dass das Modell anhält; ob dieses Paket jetzt einen Teil davon entscheidet, ist eine Wahl, und die vier Antworten bestimmen, was der Korpus an 24 Stellen schreiben darf | [[ADR-0030]] Satz 3 ([[READ-08]]), [[ADR-0050]] ([[READ-13]]) |
+| 7 | [[NR-67]] `output` in einem Operator, den ein `every-when` aufruft | Zweifel: Der Nachtrag vom 03.12.2026 zu kern 7 Nr. 9 dehnt den Fehler für Events ausdrücklich auf aufgerufene Operatoren aus und nennt `output` nicht; ob die Empfehlung nur ein Schweigen füllt oder eine Grenze verschiebt, die der Nachtrag gezogen hat, ist zweifelhaft | E14: „Effekte im Körper geschehen nur in Ticks, in denen er läuft; `output` dort gibt einen Hinweis.“ ([[EFFECT-11]]); kern 7 Nr. 9, Nachtrag vom 03.12.2026 |
 
-Ohne Karte bleiben sechs Fragen. Bei jeder sagt entschiedener Text schon, welche Lesart gilt, oder die Empfehlung ergänzt ihn, wo er schweigt, ohne etwas Entschiedenes zu ändern:
+Ohne Karte bleiben fünf Fragen. Bei jeder sagt entschiedener Text schon, welche Lesart gilt, oder die Empfehlung ergänzt ihn, wo er schweigt, ohne etwas Entschiedenes zu ändern:
 
 | Frage | Empfehlung | warum ohne Karte |
 | --- | --- | --- |
@@ -51,9 +52,8 @@ Ohne Karte bleiben sechs Fragen. Bei jeder sagt entschiedener Text schon, welche
 | [[NR-61]] | Antwort 1: wie null | Johannes hat dasselbe für die Schrittzahl auf der Karte zu P1 Teil 3 gewählt („A: wie null, ohne Warnung“, [[COLL-11]]); was bei null gilt, sagen [[COLL-12]], [[COLL-41]], [[COLL-43]] und [[COLL-14]] schon |
 | [[NR-62]] | Antwort 1: nur die erste Sammlung zählt | [[EACH-08]] (kern 5.2 Nr. 2, wörtlich): „`:index` und `:key` beziehen sich auf die erste.“ Entschiedener Text sagt also, worauf sich `:key` bezieht; [[COLL-13]] und [[COLL-19]] lesen sich damit |
 | [[NR-66]] | Antwort 1: der Code einer Wirkung an dieser Stelle | K4 ([[EFFECT-18]]) sagt, dass `when` „nur, wo Wirkungen stehen dürfen“ steht; ein `when` an einer anderen Stelle ist danach ein Fehler, und Antwort 1 und 2 geben ihm einen Code, Antwort 3 nicht. [[PURE-02]] („Umschreibungen zählen wie das, worauf sie umschreiben“) widerspricht dem nicht: Danach hat `(when c (nothing))` weder Zustand noch Wirkung, und der Fehler kommt aus K4, nicht aus einer Wirkung. Zwischen 1 und 2 entscheidet nur, welcher Code |
-| [[NR-67]] | Antwort 2: auch durch Aufrufe, der Hinweis am Aufruf | E14 sagt „Effekte im Körper geschehen nur in Ticks, in denen er läuft; `output` dort gibt einen Hinweis“. Ob „dort“ auch einen Operator meint, den der Körper aufruft, sagt der Text nicht; die Antwort füllt dieses Schweigen und ändert an [[EFFECT-11]] nichts. Wo der Hinweis steht, folgt dem, was [[PURE-10]] für Zustand sagt. Es geht nur um einen Hinweis, nicht um einen Wert oder einen Fehler |
 
-Ein Review mit frischem Kontext hat diese Einteilung geprüft, bevor die erste Karte kommt (ADR-0047 Satz 3); was es fand und wie es eingearbeitet ist, steht im Pull Request.
+Zwei Reviews mit frischem Kontext haben diese Einteilung geprüft, bevor die erste Karte kommt (ADR-0047 Satz 3); was sie fanden und wie es eingearbeitet ist, steht im Pull Request.
 
 ## Die Fragen mit Karte
 
@@ -79,7 +79,7 @@ Ein Review mit frischem Kontext hat diese Einteilung geprüft, bevor die erste K
 
 Die Zeilen 2 bis 4 hat das Modell mit `(if true (entered?) false)` an der Stelle von `(entered?)` nachgerechnet: Ein eigener Zweig ist nach Z1 Zustand, und es meldet genau diese Befunde. Antwort 2 in Zeile 2 hat es mit `(< x 2)` statt `(entered?)` nachgerechnet; das ergibt `[true|false]` in jedem Tick, also mit `(entered?)`, das im einzigen Lauf des Startwerts für beide Elemente wahr ist, `[true|true]`. Events kennt das Modell nicht (Kasten `library`); die letzte Zeile bleibt dort nicht bestimmt.
 
-**Die 19 Beispiele, die heute an NR-57 halten.** So urteilen sie unter den beiden Antworten; „nicht bestimmt“ unter Antwort 2 heißt, dass die Antwort nicht sagt, wo das Bit lebt. Die Befunde unter Antwort 1 hat das Modell an einem Stellvertreter nachgerechnet (`(if true (entered?) false)` an der Stelle von `(entered?)`, `(if true (g) false)` an der Stelle von `(g)`), bis auf die drei Zeilen mit „von Hand“.
+**Die 19 Beispiele, die heute an NR-57 halten.** So urteilen sie unter den beiden Antworten; „nicht bestimmt“ unter Antwort 2 heißt, dass die Antwort nicht sagt, wo das Bit lebt. Die Befunde unter Antwort 1 hat das Modell an einem Stellvertreter nachgerechnet: `(if true (entered?) false)` an der Stelle von `(entered?)`, und wo der Element-Körper einen `fn` ruft, der `frisch` ruft, das ganze `let` des `fn` in einem eigenen Zweig.
 
 | Beispiel | Programm, kurz | Antwort 1 | Antwort 2 |
 | --- | --- | --- | --- |
@@ -95,21 +95,21 @@ Die Zeilen 2 bis 4 hat das Modell mit `(if true (entered?) false)` an der Stelle
 | [[FN-02]] | ein `fn` mit `(for-each [x [1 2]] (entered?))` | `E-REIN-01` in Zeile 1 | nicht bestimmt |
 | [[FN-17]] | derselbe `fn`, in zwei Zweigen aufgerufen | `E-REIN-01` in Zeile 2 | nicht bestimmt |
 | [[DEFOP-04]] | `neu` in beiden Zweigen eines `if` | hält am Kasten `instances`: `neu` hat Zustand und wird in Zweigen aufgerufen | nicht bestimmt |
-| [[DEFOP-17]] | ein `fn` ruft einen solchen Operator `e` in beiden Zweigen auf | `E-REIN-01` in Zeile 2, an beiden Aufrufen | nicht bestimmt |
-| [[DEFOP-18]], erstes | Startwert: `for-each`, dessen Element-Körper einen `fn` ruft, der `frisch` ruft | von Hand: `E-REIN-05` in Zeile 2, dazu `W-HINWEIS-03` ([[FN-17]]) | `[true\|true]` in jedem Tick, dazu `W-HINWEIS-03` |
-| [[DEFOP-18]], zweites | derselbe Körper in einem Operator `d`, den ein `fn` ruft | von Hand: `E-REIN-01` in Zeile 3, dazu `W-HINWEIS-03` | nicht bestimmt |
+| [[DEFOP-17]] | ein `fn` ruft einen solchen Operator `e` in beiden Zweigen auf | `E-REIN-01` in Zeile 2, an beiden Aufrufen; dazu hält das Modell wie bei [[DEFOP-04]] am Kasten `instances` | nicht bestimmt |
+| [[DEFOP-18]], erstes | Startwert: `for-each`, dessen Element-Körper einen `fn` ruft, der `frisch` ruft | `E-REIN-05` in Zeile 2 | `[true\|true]` in jedem Tick |
+| [[DEFOP-18]], zweites | derselbe Körper in einem Operator `d`, den ein `fn` ruft | `E-REIN-01` in Zeile 3 | nicht bestimmt |
 | [[DEFOP-19]] | `neu` mit `count` über den `for-each`, aus einem `fn` gerufen | `E-REIN-01` in Zeile 2 | `2` in jedem Tick |
 | [[PURE-10]], erstes | `neu` mit `:pure` | `E-REIN-06` in Zeile 1 | nicht bestimmt |
 | [[PURE-10]], zweites | `rein` mit `:pure` ruft `neu` | `E-REIN-06` in Zeile 2 | nicht bestimmt |
-| [[PURE-10]], drittes | `d` mit `:pure`, Element-Körper ruft einen `fn`, der `frisch` ruft | von Hand: `E-REIN-06` in Zeile 2, dazu `W-HINWEIS-03` | nicht bestimmt |
+| [[PURE-10]], drittes | `d` mit `:pure`, Element-Körper ruft einen `fn`, der `frisch` ruft | `E-REIN-06` in Zeile 2 | nicht bestimmt |
 
-In den drei Zeilen „von Hand“ liest der Element-Körper das Bit über einen `fn` dazwischen ([[FN-11]]): `frisch` liest dort, wo der `fn` steht, also im Element-Körper. Das Modell gibt dort mit dem Stellvertreter `W-HINWEIS-03` und hält an NR-57; den Befund unter Antwort 1 sagt N1 mit „über einen Aufruf“.
+In den Zeilen [[DEFOP-18]] und [[PURE-10]], drittes, liest der Element-Körper das Bit über einen `fn` dazwischen ([[FN-11]]): `frisch` liest dort, wo der `fn` steht, also im Element-Körper. Den Befund unter Antwort 1 sagt dort N1 mit „über einen Aufruf“.
 
 **Neuer Satz.** N1, Regel EACH-39 in 48-for-each:
 
 > Ein Körper eines `for-each`, der das Bit des Elements liest, mit `(entered?)` oder über einen Aufruf, hat Zustand.
 
-„Über einen Aufruf“ heißt: über einen Operator, der `(entered?)` außerhalb seiner eigenen Zweige und Element-Körper liest und deshalb an der Aufrufstelle liest ([[DEFOP-17]]), auch über einen `fn` dazwischen ([[FN-11]], [[DEFOP-18]]). Beispiele dafür sind das erste Beispiel aus [[64-collections]] (`frisch` direkt im Element-Körper) und die drei Zeilen „von Hand“ (`frisch` über einen `fn`). Alles Weitere folgt aus Regeln, die schon gelten: [[COLL-55]] bis [[COLL-58]], [[EACH-31]], [[EACH-32]], [[PREV-06]], [[FN-02]], [[DEFOP-19]]. Unter Antwort 2 hieße der Satz: „Das Bit des Elements, das `(entered?)` im Körper eines `for-each` liest, ist kein Zustand im Körper.“
+„Über einen Aufruf“ heißt: über einen Operator, der `(entered?)` außerhalb seiner eigenen Zweige und Element-Körper liest und deshalb an der Aufrufstelle liest ([[DEFOP-17]]), auch über einen `fn` dazwischen ([[FN-11]], [[DEFOP-18]]). Beispiele dafür sind das erste Beispiel aus [[64-collections]] (`frisch` direkt im Element-Körper) und die drei Zeilen, in denen ein `fn` dazwischen steht (`frisch` über einen `fn`). Alles Weitere folgt aus Regeln, die schon gelten: [[COLL-55]] bis [[COLL-58]], [[EACH-31]], [[EACH-32]], [[PREV-06]], [[FN-02]], [[DEFOP-19]]. Unter Antwort 2 hieße der Satz: „Das Bit des Elements, das `(entered?)` im Körper eines `for-each` liest, ist kein Zustand im Körper.“
 
 **Was sich ändert.** Die 19 Beispiele oben bekommen ihr Urteil. Dazu kommen die Beispiele, die das Paket Islands (drei am `:init` eines Lesers, PORT-31 dort) und das Paket Typen (eines, FN-15 dort, ein Funktionswert) an NR-57 halten lassen; siehe „Überschneidungen“. Das Paket Raster und GPU hält kein Beispiel an NR-57 an: [[GPU-63]] fragt nur in einem GPU-Körper, und [[ADR-0058]] sagt dazu: „außerhalb hält die Frage nach dem Bit eines Elements ([[NR-57]]) so kein Programm an, das ohne das Paket einen Wert hatte.“
 
@@ -117,15 +117,17 @@ In den drei Zeilen „von Hand“ liest der Element-Körper das Bit über einen 
 
 **Die Frage.** kern 9.1 hat für Deklarationen eine Zeile mit zwei Forderungen: „Ausdrücke und Delegates in Deklarationen; ausgenommen der Körper einer Deklaration mit eigener Island (`Test … :run`, NF Schritt 1) | rein; umgebungsfrei, wo der Host außerhalb eines Ticks auswertet“. Die Liste zu P1 in [[ADR-0042]] gibt im dritten Punkt ([[PURE-13]]): „Ausdrücke und Delegates in Deklarationen, außer dem Körper einer Deklaration mit eigener Island (`Test … :run`): E-REIN-03 (F35).“ Im vierten ([[PURE-21]]): „Wo umgebungsfrei verlangt ist, in Methoden, `Migrate`, `:else` an Feldern und an `Stored` und in Delegates von `Test … :expect`: E-FREI-01, für Gelesenes, Zustand und Wirkung (F28, F29, F33, F34).“ Eine Deklaration, die der Host außerhalb eines Ticks auswertet, wie eine `Route` in `34-protokolle`, steht unter beiden Punkten. Und der erste Satz der Empfehlung zu P1 ([[PURE-35]]): „ein Code je Stelle, gleich ob Zustand, Wirkung oder Gelesenes.“
 
-Zwei weitere Texte sprechen für eine Lesart des vierten Punkts. Schritt 2 in `nf-abschluss.md`, am 03.12.2026 entschieden, nennt in Abschnitt 4 Punkt 6 unter „Wo umgebungsfrei verlangt ist“ als ersten Grund „Es läuft außerhalb eines Ticks“ und darunter neben `Migrate`, `:else` und `Test … :expect` auch „Ausdrücke und Delegates von Deklarationen, die der Host auswertet (Routen, Filter; W5 Regel 2)“; der vierte Punkt von P1 beginnt mit denselben Worten und nennt sie nicht. Und das Paket Islands (Pull Request 165) gibt dem `:init` im Kopf einer Island `E-FREI-01`, obwohl der vierte Punkt den Kopf nicht nennt: „Ein `:init` im Kopf einer Island ist umgebungsfrei; was dort liest, Zustand hat oder wirkt, meldet der Prüfer mit `E-FREI-01`.“ (PORT-22 dort, Satz N30), mit der Begründung: „der Kopf einer Island steht dort nicht, das ist die Lesart“. Es liest den vierten Punkt also als Stellen einer Art, nicht als abgeschlossene Liste.
+Zwei weitere Texte sprechen für eine Lesart des vierten Punkts. Schritt 2 in `nf-abschluss.md`, am 03.12.2026 entschieden, nennt in Abschnitt 4 Punkt 6 unter „Wo umgebungsfrei verlangt ist“ als ersten Grund „Es läuft außerhalb eines Ticks“ und darunter neben `Migrate`, `:else` und `Test … :expect` auch „Ausdrücke und Delegates von Deklarationen, die der Host auswertet (Routen, Filter; W5 Regel 2)“; der vierte Punkt von P1 beginnt mit denselben Worten und nennt sie nicht. Und das Paket Islands (Pull Request 165) gibt dem `:init` im Kopf einer Island `E-FREI-01`, obwohl der vierte Punkt den Kopf nicht nennt: „Ein `:init` im Kopf einer Island ist umgebungsfrei; was dort liest, Zustand hat oder wirkt, meldet der Prüfer mit `E-FREI-01`.“ (PORT-22 dort, Satz N30), mit der Begründung: „der Kopf einer Island steht dort nicht, das ist die Lesart“. Es liest den vierten Punkt also als Stellen einer Art, nicht als abgeschlossene Liste. Entschieden ist PORT-22 erst mit dem Merge von Pull Request 165; bis dahin ist es die Lesart eines Pakets, dessen Karten du schon beantwortet hast.
 
 **Antworten.**
 
-1. `E-FREI-01` für Gelesenes, Zustand und Wirkung, wie an den Stellen des vierten Punkts; `E-REIN-03` bleibt für Deklarationen, die eine Island auswertet. Das empfehle ich: kern 9.1 verlangt an diesen Deklarationen „umgebungsfrei“, der vierte Punkt gibt dort, „wo umgebungsfrei verlangt ist“, `E-FREI-01`, und `nf-abschluss.md` 4 Punkt 6 zählt sie ausdrücklich dazu. So liest auch das Paket Islands den vierten Punkt, und `E-FREI-01` heißt dann überall dasselbe: Hier wird außerhalb eines Ticks gerechnet. Kosten: Der dritte Punkt gilt für weniger Deklarationen, als sein Wortlaut sagt. Der Code eines Verstoßes hängt daran, wer eine Deklaration auswertet, und ändert sich, wenn NK oder NI das für eine Deklaration anders entscheiden; wer eine `Venue` auswertet, ist offen (NR6 in `formal.md`), und wertet der Host sie aus, gäbe F35, das der dritte Punkt als Beispiel für `E-REIN-03` nennt, `E-FREI-01`. Zustand und Wirkung in einer Route bekommen einen anderen Code als in der zweiten Probe, die dort `E-REIN-03` gibt.
+1. `E-FREI-01` für Gelesenes, Zustand und Wirkung, wie an den Stellen des vierten Punkts; `E-REIN-03` bleibt für Deklarationen, die eine Island auswertet. Das empfehle ich: kern 9.1 verlangt an diesen Deklarationen „umgebungsfrei“, der vierte Punkt gibt dort, „wo umgebungsfrei verlangt ist“, `E-FREI-01`, und `nf-abschluss.md` 4 Punkt 6 zählt sie ausdrücklich dazu. So liest auch das Paket Islands den vierten Punkt, und `E-FREI-01` heißt dann überall dasselbe: Hier ist umgebungsfrei verlangt, aus einem der beiden Gründe von `nf-abschluss.md` 4 Punkt 6 (es läuft außerhalb eines Ticks, oder wer es schreibt, kennt den Kontext nicht, wie bei Methoden). Kosten: Der dritte Punkt gilt für weniger Deklarationen, als sein Wortlaut sagt. Der Code eines Verstoßes hängt daran, wer eine Deklaration auswertet, und ändert sich, wenn NK oder NI das für eine Deklaration anders entscheiden; wer eine `Venue` auswertet, ist offen (NR6 in `formal.md`), und wertet der Host sie aus, gäbe F35, das der dritte Punkt als Beispiel für `E-REIN-03` nennt, `E-FREI-01`. Die Meldung der Probe zu F35 („Rechne den Wert in einer Island und gib ihn ueber ein Control.“) setzt allerdings voraus, dass eine `Venue` ein Control lesen darf, also nicht umgebungsfrei sein muss; so gelesen bliebe F35 auch unter Antwort 1 `E-REIN-03`. Zustand und Wirkung, die in einer solchen Deklaration außerhalb eines `fn` stehen, bekommen einen anderen Code als in der zweiten Probe, die dort `E-REIN-03` gibt.
 2. `E-REIN-03` für Zustand und Wirkung, `E-FREI-01` für Gelesenes. Kosten: Eine Stelle hätte zwei Codes, gegen [[PURE-35]].
 3. `E-REIN-03` für alles, auch für Gelesenes. Das schlug die Frage selbst vor: Es nimmt den dritten Punkt so, wie er dasteht, folgt [[PURE-35]] mit „Stelle“ im Sinn der Zeilen von 9.1, und der Code bleibt derselbe, wenn NK oder NI später entscheiden, wer eine Deklaration auswertet. Kosten: `E-REIN-03` meldet dann auch Gelesenes, das „rein“ erlaubt, und der Satz der Meldung muss sagen, dass diese Deklaration umgebungsfrei sein muss; `E-FREI-01` heißt nur noch die Stellen des vierten Punkts und das `:init` im Kopf einer Island, nicht jede, an der umgebungsfrei verlangt ist, und das Paket Islands läse den vierten Punkt anders als dieses.
 
-Ich weiche damit von der Empfehlung der Frage ab, weil seit ihr das Paket Islands den vierten Punkt als Stellen einer Art liest; unter Antwort 3 hieße derselbe Punkt in zwei Paketen Verschiedenes.
+Für Gelesenes in einer Route und für Zustand in ihrem Delegate weicht jede Antwort von der zweiten Probe ab: Sie meldet dort nichts oder nur den Befund des `fn` (`E-REIN-01`).
+
+Ich weiche von der Empfehlung der Frage ab, weil seit ihr das Paket Islands den vierten Punkt als Stellen einer Art liest; unter Antwort 3 hieße derselbe Punkt in zwei Paketen Verschiedenes. Fällt PORT-22 mit dem Merge von 165 anders aus, als es heute dasteht, prüfe ich diese Empfehlung vor der Karte noch einmal.
 
 **Beispiele.** Die Route aus `34-protokolle`; der Host wertet ihren Delegate aus, wenn eine Nachricht kommt. Die Programme stehen ausgeschrieben in [[NR-47]].
 
@@ -174,7 +176,7 @@ Die Werte unter Antwort 2 hat das Modell mit `[0 1 2]` statt `(range 3)` nachger
 
 > Eine `Seq` als Ziel von `append` ist `E-SAMMLUNG-08`.
 
-Unter Antwort 2 hieße er: „Als Ziel von `append` ist eine `Seq` eine Liste, und `append` liefert eine Liste.“; unter Antwort 3: „`append` mit einer `Seq` als Ziel liefert eine `Seq`.“ Unter beiden änderte der Bau die Zeile `append` der Tabelle unter P11, die das Dokument des Pakets Sammlungen hält, durch einen Nachtrag hier und eine Notiz an [[COLL-01]].
+Unter Antwort 2 hieße er: „Als Ziel von `append` ist eine `Seq` eine Liste, und `append` liefert eine Liste.“; unter Antwort 3: „`append` mit einer `Seq` als Ziel liefert eine `Seq`.“ Unter beiden ersetzte die Entscheidung ADR-0071 die Zeile `append` der Tabelle unter P11 und den Grund unter F4; was entschieden ist, ändert sich nur durch eine neue Entscheidung.
 
 ### NR-48 `_` an der Stelle eines Namens im `defop` (Karte 4)
 
@@ -184,7 +186,7 @@ Unter Antwort 2 hieße er: „Als Ziel von `append` ist eine `Seq` eine Liste, u
 
 1. `_` bindet nichts, auch im `defop`: Ein `defop` braucht das Argument an der Stelle eines Parameters `_` nicht, und ein `defop`, der `_` heißt, definiert keinen Namen. Das empfehle ich, wie die Frage selbst: `_` heißt dann an jeder Stelle eines Namens dasselbe, wie [[ADR-0036]] es für `let` und `fn` sagt. Kosten: Es macht eine Ausnahme von [[FORM-01]] mit [[DEFOP-01]], so wie [[LET-09]] sie für `let` und `fn` schon macht; und ein `defop`, den kein Aufruf erreichen kann, ist kein Fehler.
 2. An beiden Stellen `E-FORM-03`, wie jedes andere Blatt, das kein Name ist. Kosten: Ein Parameter, den der Körper nicht braucht, braucht einen Namen, anders als im `fn` nach [[LET-09]].
-3. Ein Parameter `_` bindet nichts wie im `fn`; ein `defop`, der `_` heißt, ist `E-FORM-03`, denn kein Aufruf kann ihn erreichen. Kosten: `_` heißt am Namen eines `defop` etwas anderes als an seinen Parametern und im `let`.
+3. Ein Parameter `_` bindet nichts wie im `fn`; ein `defop`, der `_` heißt, ist `E-FORM-03`, denn kein Aufruf kann ihn erreichen. Kosten: `_` heißt am Namen eines `defop` etwas anderes als an seinen Parametern und im `let`, und an den Parametern macht auch diese Antwort eine Ausnahme von [[FORM-01]] mit [[DEFOP-01]].
 
 **Beispiele.** Unter Antwort 2 ist `_` an beiden Stellen `E-FORM-03`, unter Antwort 3 nur am Namen des `defop`. Ist ein `defop` falsch geschrieben, prüft der Prüfer seinen Namen nicht weiter, wie heute bei `(defop if [(1x Int)] -> Int 1)`.
 
@@ -242,7 +244,7 @@ Der Satz braucht `E-PORT-04` aus dem Paket Islands; gebaut wird er erst, wenn Pu
 **Antworten.** Die ersten drei stehen in der Frage; die vierte ist ihr Schluss. Was unter Antwort 1 ein solches Blatt ist, das keine der vier Arten ist, wie `1e5`, sagt die Frage nicht; hier ist es `E-BLATT-01`, wie unter Antwort 2 und 3.
 
 1. Es sind eigene Literale (Uhrzeit, Datum, Timecode, Bruch) mit eigenem Typ, und jedes andere solche Blatt ist `E-BLATT-01`. Dann müssen Schreibweise, Typ und Bereich je Art festgelegt werden, mit den Rechnungen auf ihnen; das gehört zur Bibliothek (NM).
-2. Sie stehen nur, wo eine Deklaration sie liest, und sind sonst ein Fehler, `E-BLATT-01`. Was ein solches Blatt dort ist, sagt die Deklaration, wenn sie ins Modell kommt. Das empfehle ich: Es entscheidet jetzt nur, was der Prüfer in einem Ausdruck braucht, lässt den Korpus, wie er ist, und gibt den Deklarationen, was die Frage ihnen gibt.
+2. Sie stehen nur, wo eine Deklaration sie liest, und sind sonst ein Fehler, `E-BLATT-01`. Was ein solches Blatt dort ist, sagt die Deklaration, wenn sie ins Modell kommt. Das empfehle ich: Es entscheidet jetzt nur, was der Prüfer in einem Ausdruck braucht, lässt den Korpus, wie er ist, und gibt den Deklarationen, was die Frage ihnen gibt. Kosten, wie die Frage sagt: „Den Fehler kennt der Prüfer erst, wenn die Deklaration ins Modell kommt.“ Ob eine Deklaration ein solches Blatt an einer Stelle annimmt, weiß er bis dahin nicht.
 3. Sie sind überall ein Fehler, `E-BLATT-01`; der Korpus schreibt stattdessen einen Aufruf, etwa `(time 8 0)`. Das ändert 24 Stellen im Korpus.
 4. Offen lassen, bis die Deklarationen kommen, wie die Frage sagt. Das Modell hält weiter an jedem solchen Blatt an.
 
@@ -266,6 +268,35 @@ Das Modell kennt `Rule` und `Timeline` nicht und hält in den beiden letzten Zei
 > Ebenso ein Blatt, das mit einem anderen Zeichen, das Unicode als Ziffer führt, oder mit einem Minus und einem solchen Zeichen beginnt.
 
 Welche Deklaration welche Blätter liest, sagt ihr Kapitel; bis dahin hält das Modell an ihrem Kopf an. Unter Antwort 3 hieße der erste Satz „… und keine Zahl ist, ist `E-BLATT-01`.“; unter Antwort 1 käme statt der Sätze ein Kapitel der Literale in NM, mit dem Satz, dass jedes andere solche Blatt `E-BLATT-01` ist; unter Antwort 4 kein Satz.
+
+### NR-67 `output` in einem Operator, den ein `every-when` aufruft (Karte 7)
+
+**Die Frage.** [[EFFECT-11]] ([[ADR-0041]], Z4): „`output` im Körper eines `every-when` gibt einen Hinweis.“ Die Quelle ist E14: „Effekte im Körper geschehen nur in Ticks, in denen er läuft; `output` dort gibt einen Hinweis.“ Im ersten Teil des Satzes gehört dazu, was ein Aufruf im Körper tut; ob „dort“ im zweiten Teil auch einen Operator meint, den der Körper aufruft, sagt der Text nicht. E4 nennt beides eigens, wo es beides meint: „`(reset-when c körper)` setzt alle `prev` im Körper und in aufgerufenen Operatoren zurück“. Und für den Fehler beim Lesen von Events hat der Nachtrag vom 03.12.2026 zu kern 7 Nr. 9 (NF Schritt 2) es eigens gesagt: „Der Fehler gilt durch Operatoren hindurch (ein aufgerufener Operator, der Events liest) und für eine Funktion von außen, die Events liest oder einfängt und im Körper aufgerufen wird.“ Für `output` sagt der Nachtrag nichts. Kommt Zustand über einen Aufruf, steht der Befund am Aufruf und nennt den Weg ([[PURE-10]]), wie `nf-abschluss.md` 4 Punkt 8 es für eingeschränktes Lesen sagt. Der Code ist `W-HINWEIS-10`.
+
+Warum eine Karte: Man kann den Nachtrag so lesen, dass er zeigt, wie die Sätze von E14 durch Operatoren hindurch gemeint sind; dann füllt Antwort 2 nur aus, was für `output` noch nicht dasteht. Man kann ihn auch so lesen, dass er die Grenze nur für den Fehler verschoben hat und für den Hinweis nicht; dann gilt Antwort 1, und Antwort 2 dehnte [[EFFECT-11]] aus. Das ist zweifelhaft, also bekommt die Frage eine Karte (ADR-0047 Satz 2).
+
+**Antworten.**
+
+1. Nur im Text des Körpers: Ein `output` in einem aufgerufenen Operator gibt keinen Hinweis. Kosten: Wer das `output` in einen Operator zieht, verliert den Hinweis, obwohl in den übrigen Ticks dasselbe fehlt.
+2. Auch durch Aufrufe, am Aufruf: Der Hinweis steht am Aufruf im Körper und nennt den Weg. Das empfehle ich: Es behandelt den Hinweis so, wie der Nachtrag den Fehler behandelt und wie [[PURE-10]] den Zustand, und der Hinweis steht dort, wo der Körper geschrieben ist. Kosten: Der Prüfer muss für den Hinweis ableiten, ob ein Operator ausgibt.
+3. Auch durch Aufrufe, am `output`. Kosten: Derselbe Operator gibt den Hinweis an einer Stelle, die je nach Aufrufer stimmt oder nicht.
+
+Es geht nur um einen Hinweis, nicht um einen Wert oder einen Fehler.
+
+**Beispiele.** Ein Programm mit `output` bestimmt das Modell nicht (Kasten `outputs`); die Antwort entscheidet nur, ob und wo unter den Befunden der Hinweis steht.
+
+| Programm | Antwort 1 | Antwort 2 | Antwort 3 |
+| --- | --- | --- | --- |
+| `(defop zeige [] -> Unit` / `(output main 1))` / `(every-when true` / `(zeige))` | kein Hinweis | `W-HINWEIS-10` in Zeile 4, am Aufruf | `W-HINWEIS-10` in Zeile 2, am `output` |
+| dasselbe mit einem Operator `innen` dazwischen: `zeige` ruft `innen`, `innen` gibt aus | kein Hinweis | `W-HINWEIS-10` am Aufruf von `zeige` im Körper; der Satz der Meldung nennt `zeige` und `innen` | am `output` in `innen` |
+| `(defop zeige [] -> Unit` / `(output main 1))` / `(zeige)` | kein Hinweis, unter jeder Antwort | | |
+| `(every-when true` / `(output main 1))` | `W-HINWEIS-10` in Zeile 2, unter jeder Antwort ([[EFFECT-11]]) | | |
+
+**Neuer Satz.** N14, Regel EFFECT-22 in 62-effects:
+
+> Erreicht ein Aufruf im Körper eines `every-when` ein `output`, auch über weitere Aufrufe, steht der Hinweis am Aufruf und nennt den Weg.
+
+Unter Antwort 1 hieße er: „Ein `output` in einem Operator, den der Körper eines `every-when` aufruft, gibt keinen Hinweis.“; unter Antwort 3 stünde der Hinweis „am `output`“.
 
 ## Die Fragen ohne Karte
 
@@ -382,32 +413,11 @@ Das Modell meldet eine Wirkung an diesen Stellen noch nicht und hält an jedem `
 
 > Ein `when`, wo keine Wirkung stehen darf, meldet der Prüfer mit dem Code, den eine Wirkung dort hat.
 
-### NR-67 `output` in einem Operator, den ein `every-when` aufruft
-
-**Empfehlung.** Antwort 2 der Frage: auch durch Aufrufe; der Hinweis steht am Aufruf im Körper und nennt den Weg.
-
-**Was der Text sagt.** [[EFFECT-11]] ([[ADR-0041]], Z4): „`output` im Körper eines `every-when` gibt einen Hinweis.“ Die Quelle ist E14: „Effekte im Körper geschehen nur in Ticks, in denen er läuft; `output` dort gibt einen Hinweis.“ Im ersten Teil des Satzes gehört dazu, was ein Aufruf im Körper tut; ob „dort“ im zweiten Teil auch einen Operator meint, den der Körper aufruft, sagt der Text nicht. E4 nennt beides eigens, wo es beides meint: „`(reset-when c körper)` setzt alle `prev` im Körper und in aufgerufenen Operatoren zurück“. Die Antwort füllt also ein Schweigen und ändert an [[EFFECT-11]] nichts. Kommt Zustand über einen Aufruf, steht der Befund am Aufruf und nennt den Weg ([[PURE-10]]). Der Code ist `W-HINWEIS-10`.
-
-**Warum Antwort 2.** Wer das `output` in einen Operator zieht, verliert unter Antwort 1 den Hinweis, obwohl in den übrigen Ticks dasselbe fehlt; unter Antwort 3 gäbe derselbe Operator den Hinweis an einer Stelle, die je nach Aufrufer stimmt oder nicht. Antwort 2 folgt dem, wie das Modell Zustand im Körper findet, und der Hinweis steht dort, wo der Körper geschrieben ist.
-
-**Beispiele.** Ein Programm mit `output` bestimmt das Modell nicht (Kasten `outputs`); die Antwort entscheidet nur, ob und wo unter den Befunden der Hinweis steht.
-
-| Programm | Antwort 1 | Antwort 2 | Antwort 3 |
-| --- | --- | --- | --- |
-| `(defop zeige [] -> Unit` / `(output main 1))` / `(every-when true` / `(zeige))` | kein Hinweis | `W-HINWEIS-10` in Zeile 4, am Aufruf | `W-HINWEIS-10` in Zeile 2, am `output` |
-| dasselbe mit einem Operator `innen` dazwischen: `zeige` ruft `innen`, `innen` gibt aus | kein Hinweis | `W-HINWEIS-10` am Aufruf von `zeige` im Körper; der Satz der Meldung nennt `zeige` und `innen` | am `output` in `innen` |
-| `(defop zeige [] -> Unit` / `(output main 1))` / `(zeige)` | kein Hinweis, unter jeder Antwort | | |
-| `(every-when true` / `(output main 1))` | `W-HINWEIS-10` in Zeile 2, unter jeder Antwort ([[EFFECT-11]]) | | |
-
-**Neuer Satz.** N14, Regel EFFECT-22 in 62-effects:
-
-> Erreicht ein Aufruf im Körper eines `every-when` ein `output`, auch über weitere Aufrufe, steht der Hinweis am Aufruf und nennt den Weg.
-
 ## Neue Codes
 
 | Code | Wann | zu |
 | --- | --- | --- |
-| `E-BLATT-01` | ein Blatt wie `08:00`, wo keine Deklaration es liest | NR-43 Antworten 1 bis 3, N4, N5 |
+| `E-BLATT-01` | ein Blatt wie `08:00`: unter Antwort 2, wo keine Deklaration es liest; unter Antwort 3 überall; unter Antwort 1, wenn es keine der vier Arten ist | NR-43 Antworten 1 bis 3, N4, N5 |
 | `E-SAMMLUNG-08` | eine `Seq` als Ziel von `append` | NR-71 Antwort 1, N10 |
 | `E-PORT-04` | auch ein Operator, der an etwas sendet, das für ihn kein Ziel ist (der Code kommt aus dem Paket Islands) | NR-65 Antwort 1, N3 |
 
@@ -451,8 +461,8 @@ Nach dem Bau hält das Modell an keiner der zwölf Fragen mehr an. Nicht bestimm
 
 ## Belege
 
-- Gelesen: die zwölf Fragen in `docs/spec/`; [[ADR-0022]], [[ADR-0030]], [[ADR-0036]], [[ADR-0040]], [[ADR-0041]], [[ADR-0042]], [[ADR-0047]], [[ADR-0050]], [[ADR-0052]], [[ADR-0058]]; `kern.md` 2 Nr. 1, 4.4 Nr. 1 und 5, 5.2 Nr. 2, 5.3 Nr. 3, 9.1; `nf-abschluss.md` 4 Punkt 6; `formal.md` NR6; `korpus/befunde.md` E4, E14; die Dokumente und Regeln der Pakete Islands (PORT-15, PORT-22, PORT-31), Typen (NR-89) und Übergänge in ihren Zweigen (Stand 14.12.2026, 20:00 UTC).
-- Mit `spec.py run` auf `main` bei c997366 und noch einmal bei bd16dcc: Jede der zwölf Fragen hält an ihren Programmen an. Stellvertreter: für [[NR-57]] `(if true (entered?) false)` an der Stelle von `(entered?)` und `(if true (g) false)` an der Stelle von `(g)` (gibt die Befunde der Tabelle der 19 Beispiele; die drei Zeilen „von Hand“ geben `W-HINWEIS-03` und halten an NR-57) und `(< x 2)` für Antwort 2 (gibt `[true|false]` in jedem Tick); für [[NR-62]] `(for-each [x [5 6] i [0 1] :key x] (prev x 0))` (`[0|0]`, dann `[5|6]`); für [[NR-71]] `(append [0 1 2] [1])` und `(for-each [x (append [0 1 2] [5]) :key x] (prev x 0))` (`[0|0|0|0]`, dann `[0|1|2|5]`); für [[NR-61]] dieselben Programme mit 0 (`[]`, 1, `[1]`, 0, 0); für [[NR-48]] `(defop f [(a Int)] -> Int 1) (f 2)` und `(defop f [(a Int) (b Int)] -> Int 1) (f 1 2)` (beide 1), `(defop 1x [] -> Int 1) 1` und `(defop if [(1x Int)] -> Int 1)` (beide nur `E-FORM-03`), `(defop if [(a Int)] -> Int 1)` (`E-NAME-04`); für [[NR-56]] `(for-each [x [1 2] y [3 4]] y)` und `(for-each [_ [1 2] _ [3 4]] 0)`; für [[NR-55]] `(min-of [-0.0 1.0] :else 1.0)` (-0.0). `(let [f (fn [an] (if an (nothing) (nothing)))] (f true))` ergibt `()`, wie [[NR-66]] Antwort 3 es sagt. `(send 1 -> pult)` auf oberster Ebene hält an `main-ports`. `(if false 1.0 1)` hält heute am Kasten `signatures`; [[IF-01]] nennt `E-FORM-02`.
+- Gelesen: die zwölf Fragen in `docs/spec/`; [[ADR-0022]], [[ADR-0030]], [[ADR-0036]], [[ADR-0040]], [[ADR-0041]], [[ADR-0042]], [[ADR-0047]], [[ADR-0050]], [[ADR-0052]], [[ADR-0058]]; `kern.md` 2 Nr. 1, 4.4 Nr. 1 und 5, 5.2 Nr. 2, 5.3 Nr. 3, 7 Nr. 9 mit dem Nachtrag vom 03.12.2026, 9.1; die Meldung der Probe zu F35 (`probe/v2/neu/fehler/F35-zustand-in-deklaration.fuga`); `nf-abschluss.md` 4 Punkt 6; `formal.md` NR6; `korpus/befunde.md` E4, E14; die Dokumente und Regeln der Pakete Islands (PORT-15, PORT-22, PORT-31), Typen (NR-89) und Übergänge in ihren Zweigen (Stand 14.12.2026, 20:00 UTC).
+- Mit `spec.py run` auf `main` bei c997366 und noch einmal bei bd16dcc: Jede der zwölf Fragen hält an ihren Programmen an. Stellvertreter: für [[NR-57]] `(if true (entered?) false)` an der Stelle von `(entered?)` und, wo ein `fn` `frisch` ruft, das ganze `let` des `fn` in einem eigenen Zweig (gibt die Befunde der Tabelle der 19 Beispiele) und `(< x 2)` für Antwort 2 (gibt `[true|false]` in jedem Tick); für [[NR-62]] `(for-each [x [5 6] i [0 1] :key x] (prev x 0))` (`[0|0]`, dann `[5|6]`); für [[NR-71]] `(append [0 1 2] [1])` und `(for-each [x (append [0 1 2] [5]) :key x] (prev x 0))` (`[0|0|0|0]`, dann `[0|1|2|5]`); für [[NR-61]] dieselben Programme mit 0 (`[]`, 1, `[1]`, 0, 0); für [[NR-48]] `(defop f [(a Int)] -> Int 1) (f 2)` und `(defop f [(a Int) (b Int)] -> Int 1) (f 1 2)` (beide 1), `(defop 1x [] -> Int 1) 1` und `(defop if [(1x Int)] -> Int 1)` (beide nur `E-FORM-03`), `(defop if [(a Int)] -> Int 1)` (`E-NAME-04`); für [[NR-56]] `(for-each [x [1 2] y [3 4]] y)` und `(for-each [_ [1 2] _ [3 4]] 0)`; für [[NR-55]] `(min-of [-0.0 1.0] :else 1.0)` (-0.0). `(let [f (fn [an] (if an (nothing) (nothing)))] (f true))` ergibt `()`, wie [[NR-66]] Antwort 3 es sagt. `(send 1 -> pult)` auf oberster Ebene hält an `main-ports`. `(if false 1.0 1)` hält heute am Kasten `signatures`; [[IF-01]] nennt `E-FORM-02`.
 - WGSL, Text der Spezifikation in gpuweb/gpuweb, Zweig `main` (`wgsl/index.bs`), gelesen am 14.12.2026: `min` „Returns `e2` if `e2` is less than `e1`, and `e1` otherwise.“, `max` „Returns `e2` if `e1` is less than `e2`, and `e1` otherwise.“; zu den Nullen: „Negative zero and positive zero compare as equal.“
 - Gezählt mit `git grep` an bd16dcc (wie an c997366): 70 Beispiele mit `open=NR-…` für die zwölf Fragen (NR-43 12, NR-48 7, NR-55 2, NR-56 2, NR-57 19, NR-61 4, NR-62 1, NR-65 2, NR-66 4, NR-67 2, NR-71 15, NR-47 keines); im Zweig von Islands halten 22 an NR-57, in dem von Typen 20.
 - Korpus: Blätter wie `08:00` in `03-foyer`, `10-video`, `11-zwei-rechner` und `29-springen`, 24 Stellen, alle dort, wo eine Deklaration sie liest.
@@ -460,7 +470,7 @@ Nach dem Bau hält das Modell an keiner der zwölf Fragen mehr an. Nicht bestimm
 
 ## Was danach passiert
 
-Die Karten kommen erst, wenn du sagst, dass du bereit bist, nach den Karten der Übergänge: sechs, eine nach der anderen in der Reihenfolge der Einteilung, jede mit einer Nachricht, die ihre Beispiele mit Werten nennt. Jede Wahl schreibe ich sofort mit Datum und Uhrzeit in den Text des Pull Requests. Ab der ersten Karte ändert sich dieses Dokument nur noch durch Nachträge am Ende.
+Die Karten kommen erst, wenn du sagst, dass du bereit bist, nach den Karten der Übergänge: sieben, eine nach der anderen in der Reihenfolge der Einteilung, jede mit einer Nachricht, die ihre Beispiele mit Werten nennt. Jede Wahl schreibe ich sofort mit Datum und Uhrzeit in den Text des Pull Requests. Ab der ersten Karte ändert sich dieses Dokument nur noch durch Nachträge am Ende.
 
 Gebaut wird, wenn Islands (165) und Typen (191) auf `main` sind. Dann bringt derselbe Pull Request alles Übrige (ADR-0043 Satz 6): die Entscheidung ADR-0071 mit deinen Antworten, jedem Satz, der eine Regel wird, und jeder Frage ohne Karte; die Regeln mit ihren Beispielen; den Code im Modell; die zwölf Fragen als beantwortet. Davor prüft ein Review mit frischem Kontext den ganzen Pull Request. Gemergt wird nur auf dein „merge PR n“.
 
@@ -483,4 +493,4 @@ Jeder Satz wird eine Regel und sagt nur, was die Empfehlung sagt; so zitiert ihn
 | N11 | DEFOP-36 | NR-48, Karte 4 | Ein Parameter `_` eines `defop` bindet nichts, und der Operator braucht das Argument dort nicht. |
 | N12 | DEFOP-37 | NR-48, Karte 4 | Ein `defop`, der `_` heißt, definiert keinen Namen. |
 | N13 | EFFECT-21 | NR-66 | Ein `when`, wo keine Wirkung stehen darf, meldet der Prüfer mit dem Code, den eine Wirkung dort hat. |
-| N14 | EFFECT-22 | NR-67 | Erreicht ein Aufruf im Körper eines `every-when` ein `output`, auch über weitere Aufrufe, steht der Hinweis am Aufruf und nennt den Weg. |
+| N14 | EFFECT-22 | NR-67, Karte 7 | Erreicht ein Aufruf im Körper eines `every-when` ein `output`, auch über weitere Aufrufe, steht der Hinweis am Aufruf und nennt den Weg. |
