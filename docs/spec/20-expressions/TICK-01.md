@@ -27,7 +27,7 @@ Eine Definition auf oberster Ebene gehört nicht zu diesen Ausdrücken ([[TICK-0
 
 ## Modell
 
-Weil das Modell keine Typen kennt, prüft es am Ende jedes Ticks, ob eine Zelle die Art ihres Werts wechselt: was sie davor hielt, was ein `prev` in diesem Tick aus ihr gelesen hat und was sie jetzt hält, auch wenn der Zustand dort neu begann ([[NUM-05]]). Ebenso prüft es den Wert des Programms über alle Ticks. Was ein `prev` nicht aus einem früheren Tick lesen darf, ohne dass das Modell anhält, nennen die Haken in `CARRIED`: Events ([[PORT-05]]). Außer dem Wert und den Zellen gibt ein Tick seine Wirkungen zurück, in ihrer Folge ([[EFFECT-14]]); `run_ticks` sammelt beides je Tick von `main`.
+Weil das Modell keine Typen kennt, prüft es am Ende jedes Ticks, ob eine Zelle die Art ihres Werts wechselt: was sie davor hielt, was ein `prev` in diesem Tick aus ihr gelesen hat und was sie jetzt hält, auch wenn der Zustand dort neu begann ([[NUM-05]]). Ebenso prüft es den Wert des Programms über alle Ticks. Was ein `prev` nicht aus einem früheren Tick lesen darf, ohne dass das Modell anhält, nennen die Haken in `CARRIED`: Events ([[PORT-05]]). Außer dem Wert und den Zellen gibt ein Tick seine Wirkungen zurück, in ihrer Folge ([[EFFECT-14]]); `run_ticks` sammelt beides je Tick von `main`. Nennt der Lauf die Bezugsgröße von `main`, kennt jeder Tick von `main` sie, für `(rel k)` ([[RASTER-18]]); ein Beispiel nennt sie mit `size=` ([[ADR-0062]]).
 
 `main` rechnet neben den anderen Islands des Programms, und wann welche Island einen Tick rechnet, sagt [[61-ports]]; `tick` rechnet einen Tick einer von ihnen. Ihr Körper sind die Ausdrücke, die sie rechnet, und zu Beginn gibt sie ihm die Namen ihrer Eingänge ([[PORT-20]]). Rechnet `tick` ohne Island, ist es ein Tick von `main`, das allein läuft, wie die Treiber es rechnen: mit seinem Takt ([[ISLAND-23]]), ohne Eingang und ohne zugestellte Nachricht.
 
@@ -37,9 +37,9 @@ SCHEDULE = []             # how the islands of a program run side by side: funct
 CARRIED = []              # what a prev may not read from an earlier tick: function(value) that stops the model there (61-ports: events)
 
 
-def tick(trees, cells, island=None):
+def tick(trees, cells, island=None, size=None):
     island = island or ALONE[0]
-    run, env = Run(cells, {}, island=island), Env({}, {})
+    run, env = Run(cells, {}, island=island, size=size), Env({}, {})
     for define in DEFINED:
         define(trees, env)
     island.enter(env, run)                               # the names of its inputs (PORT-20)
@@ -57,9 +57,9 @@ def tick(trees, cells, island=None):
     return value, after, run.effects
 
 
-def run_ticks(trees, ticks):
-    """What each tick of main gives: its value and its effects (P1 in ADR-0041), next to the other islands (61-ports)."""
-    seen = SCHEDULE[0](trees, 'main', ticks)
+def run_ticks(trees, ticks, size=None):
+    """What each tick of main gives: its value and its effects (P1 in ADR-0041), next to the other islands (61-ports), at its reference size, if any."""
+    seen = SCHEDULE[0](trees, 'main', ticks, size=size)
     one_kind([value for value, _ in seen], 'der Wert des Programms')
     return seen
 

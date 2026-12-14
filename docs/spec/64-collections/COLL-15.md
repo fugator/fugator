@@ -25,10 +25,10 @@ N21 ([[ADR-0052]], Karte zu P8). Ein `for-each` mit einer Zahl im Körper ergibt
   (sum (for-each [p ps] p)))
 ```
 
-Zum Satz der Karte zu P8 gab das Dokument `(pool Float :capacity 8)` als gültigen Pool auf der GPU. Pools auf der GPU kennt das Modell nicht:
+Zum Satz der Karte zu P8 gab das Dokument `(pool Float :capacity 8)` als gültigen Pool auf der GPU ([[GPU-03]]):
 
-```fuga clean open=gpu-pools
+```fuga clean value=gpu<_|_|_|_|_|_|_|_>
 (pool Float :capacity 8)
 ```
 
-Records, `Id` und die Texel-Typen kennt das Modell nicht (Kasten `records` in [[56-records]], Kasten `gpu-pools` in [[64-collections]]).
+Records und `Id` kennt das Modell nicht (Kasten `records` in [[56-records]]); ein Feld vom Typ `Id` im Element eines Pools auf der GPU ist `E-GPU-08` ([[GPU-33]]).

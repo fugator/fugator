@@ -92,7 +92,7 @@ Mit einem anderen Namen ist das Programm bestimmt:
 ```
  Was in einem `defop` steht, der nicht auf oberster Ebene steht, liest er nicht ([[DEFOP-06]]).
 
-Zwischen dem Typ des Ergebnisses und dem Körper können Angaben stehen (kern 2 Nr. 2: „Angaben: `:where [(Lerp t)]`, `:pure`, `:gpu`“). Als mögliche Angaben nimmt der Prüfer die Keywords vor dem ersten Ausdruck, der keines ist. Das Modell kennt von den Angaben nur die, die ein späteres Kapitel nennt: `:pure` ([[PURE-16]]). An `:where` und `:gpu` hält der Prüfer an (Kasten `options` unten). Wo ein anderes Keyword dort steht, eines zweimal oder kein Ausdruck folgt, ist offen, was es ist ([[NR-70]]), und er hält dort an. Den Körper liest er dann nicht.
+Zwischen dem Typ des Ergebnisses und dem Körper können Angaben stehen (kern 2 Nr. 2: „Angaben: `:where [(Lerp t)]`, `:pure`, `:gpu`“). Als mögliche Angaben nimmt der Prüfer die Keywords vor dem ersten Ausdruck, der keines ist. Das Modell kennt von den Angaben nur die, die ein späteres Kapitel nennt: `:pure` ([[PURE-16]]). An `:where` und `:gpu` hält der Prüfer an (Kasten `options` unten). Jedes Keyword dort ist eine Angabe ([[DEFOP-21]], [[ADR-0068]]). Steht dort ein anderes Keyword, eines zweimal oder folgt kein Ausdruck, ist der `defop` nicht so geschrieben, wie dieses Kapitel es nennt, und der Prüfer meldet `E-FORM-03` in der Zeile dieser Angabe ([[FORM-01]]). Den Körper liest er dann nicht, ebenso wenig wie an `:where` und `:gpu`.
 
 ```python
 OPTIONS = []              # the options the model knows: words with no value between the result type and the body (chapter 53)
@@ -108,8 +108,8 @@ def leading_keywords(body):
 
 
 def split_options(body):
-    """(the options, the body after them); None where the checker stops at them: an option the model does not know,
-    a word twice, or no expression after them."""
+    """(the options, the body after them); None where the checker stops at them or they break the notation (DEFOP-21):
+    an option the model does not know, a word twice, or no expression after them."""
     words = [o.text for o in leading_keywords(body)]
     if len(words) == len(body) or len(set(words)) < len(words) or any(w not in OPTIONS for w in words):
         return None
@@ -139,15 +139,15 @@ def scan_defop(node, scope, owner, facts):
     binding = next(b for frame in scope if isinstance(frame, TopLevel) for b in frame.defined if b.place == node.path)
     facts.bindings.append(binding)
     facts.note('defops', (node, binding))
+    if options_fault(body) is not None:
+        line, text = options_fault(body)
+        facts.malformed.append((line, f'defop {name.text}: {text}'))
+        return
     if any(is_keyword(p) or len(p.items) != 2 for p in params):
         leave_open(facts, 'parameters', f'defop {name.text} in Zeile {node.line} hat benannte Parameter oder Vorgaben')
         return
     if split_options(body) is None:
-        words = [o.text for o in leading_keywords(body)]
-        if any(w in LISTED and w not in OPTIONS for w in words):
-            leave_open(facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben, die das Modell nicht kennt')
-        else:
-            leave_open(facts, 'NR-70', f'{" ".join(words)} nach dem Ergebnistyp von {name.text} in Zeile {node.line}')
+        leave_open(facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben, die das Modell nicht kennt')
         return
     frame = Frame([Binding(p.items[0].text, p.line, node.path, i) for i, p in enumerate(params)], len(params))
     facts.bindings.extend(frame.bindings)
@@ -155,6 +155,8 @@ def scan_defop(node, scope, owner, facts):
     for e in split_options(body)[1]:
         scan(e, scope + (frame,), None, facts)
 ```
+
+![[DEFOP-21]]
 
 ![[NR-70]]
 
@@ -231,7 +233,9 @@ Was ein Operator liest und ob er wirkt, sucht das Modell an diesen Stellen in se
 
 ![[DEFOP-19]]
 
-Ob ein `prev` auf einen Namen, den der Körper nicht bindet, eine Zelle des Operators ist, ist offen; dort hält das Modell an:
+![[DEFOP-20]]
+
+Ob ein `prev` auf einen Namen, den der Körper nicht bindet, eine Zelle des Operators ist, fragte:
 
 ![[NR-64]]
 
@@ -352,7 +356,7 @@ AFTER.append(traps_of_a_cue)
 ```
 
 > [!missing] options
-> Die Angaben `:where [(Lerp t)]` und `:gpu` nach dem Typ des Ergebnisses (kern 2 Nr. 2, kern 3 Nr. 2), dazu Typvariablen. Das Modell kennt nur `:pure` ([[PURE-16]] bis [[PURE-20]]). Es hält an jedem `defop` an, vor dessen Körper `:where` oder `:gpu` steht, und liest seinen Körper dann nicht. Was ein anderes Keyword an dieser Stelle ist, fragt [[NR-70]].
+> Die Angaben `:where [(Lerp t)]` und `:gpu` nach dem Typ des Ergebnisses (kern 2 Nr. 2, kern 3 Nr. 2), dazu Typvariablen. Das Modell kennt nur `:pure` ([[PURE-16]] bis [[PURE-20]]). Es hält an jedem `defop` an, vor dessen Körper `:where` oder `:gpu` steht, und liest seinen Körper dann nicht. Ein anderes Keyword an dieser Stelle ist `E-FORM-03` ([[DEFOP-21]]); hinter dem Wert von `:where` prüft das Modell das noch nicht, denn es hält vorher an.
 
 ```fuga clean open=options
 (defop f [(x Int)] -> Int :gpu x)

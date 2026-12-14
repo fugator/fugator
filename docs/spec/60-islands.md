@@ -227,13 +227,35 @@ TIME = ('tick-dt', 'now')
 
 
 def time_values(facts):
-    """Where the model stops: tick-dt, now and the show time as values."""
+    """Where the model stops: tick-dt, now and the show time as values, and a prev over tick-rate."""
     for u in facts.uses:
         if u.binding is None and u.name in TIME:
             leave_open(facts, 'time-values', f'{u.name} in Zeile {u.line}')
+    for p in facts.notes.get('prevs', []):
+        if p.target is not None and p.target.binding is None and p.target.name == 'tick-rate':
+            leave_open(facts, 'time-values', f'prev über tick-rate in Zeile {p.line}')
 
 
 AFTER.append(time_values)
+```
+
+Wo `tick-rate` definiert ist, kennt das Modell nicht: Dort liegt die Zelle eines `prev` über dem Namen ([[PREV-02]], [[ADR-0067]]), und wie für `tick-dt` braucht kern 4.1 Nr. 2 das noch. An einem `prev` über `tick-rate` hält das Modell deshalb an, auch im Körper eines Operators:
+
+```fuga clean open=time-values
+(let [t (+ (prev t 0) 1)]
+  (if (< t 3) 0.0 (prev tick-rate 0.0)))
+```
+
+```fuga clean open=time-values
+(defop vorher [] -> Float (prev tick-rate 0.0))
+(vorher)
+```
+
+Bindet ein `let` den Namen, liegt die Zelle dort:
+
+```fuga clean value=0.0,1.0,1.0
+(let [tick-rate 1.0]
+  (prev tick-rate 0.0))
 ```
 
 ### Der Hinweis zu `tick-dt` und `tick-rate`
@@ -443,4 +465,4 @@ Liest ein Tick mehr als eine Nachricht, kommt es auf ihre Reihenfolge an: `:late
 > Eine Island im Bildtakt mit `:replicate :exact`: Ohne Bildschirm hat sie einen festen Takt ([[ISLAND-23]]), mit einem nicht. Was beim Rechnen ohne Echtzeit gilt, sagt die Gruppe NI.
 
 > [!missing] time-values
-> `tick-dt` als Wert, `now`, die Show-Zeit und `:max-dt` mit einem anderen Wert als 100 ms (kern 7 Nr. 9, NM). Das Modell rechnet mit `tick-dt` nur, um `tick-rate` zu geben ([[ISLAND-30]]), und hält an, wo ein Programm `tick-dt` oder `now` liest.
+> `tick-dt` als Wert, `now`, die Show-Zeit und `:max-dt` mit einem anderen Wert als 100 ms (kern 7 Nr. 9, NM). Das Modell rechnet mit `tick-dt` nur, um `tick-rate` zu geben ([[ISLAND-30]]), und hält an, wo ein Programm `tick-dt` oder `now` liest, und an einem `prev` über `tick-rate`, dessen Zelle dort liegt, wo der Name definiert ist.

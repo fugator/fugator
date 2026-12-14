@@ -82,16 +82,9 @@ Nativen Zustand kennt das Modell nicht (Kasten `library` in [[20-expressions]]);
 
 ## Modell
 
-Der Prüfer leitet es am Text ab, auch in Zweigen, die nie laufen ([[PURE-07]]), und durch die Aufrufe im Körper hindurch. Ob ein `prev` auf einen Namen, den der Körper nicht bindet, eine Zelle des Operators ist, ist offen ([[NR-64]]): auf einen Namen, den das Programm nicht bindet, wie `tick-dt`, oder auf den Namen eines Operators. Dort hält der Prüfer an; als Zelle zählt er einen solchen `prev` nicht, und einen Befund, der an der Antwort hinge, gibt er nicht. Der Weg zur Zelle nennt die Operatoren, durch die er geht, und die Zelle; einer, dessen Weg über einen Operator in `seen` ginge, zählt nicht. Liest ein `(entered?)` im Körper das Bit eines Elements, zählt der Prüfer es nicht als Zelle, denn ob es Zustand ist, ist offen ([[NR-57]]); ebenso einen Aufruf von einem Operator, der an seiner Aufrufstelle liest, in einem `fn`, der im Element-Körper steht, und in keinem eigenen Zweig oder Element-Körper dieses `fn`, denn er liest dort, wo der `fn` steht ([[FN-11]], [[DEFOP-18]]); er gibt den Weg dorthin mit, wo der Operator keine Zelle hat, und wo ein Befund daran hinge, hält die Regel an ([[FN-13]], [[PREV-09]], [[DEFOP-04]], [[PURE-10]], [[64-collections]]). Was ein Operator an der Stelle seines Aufrufs liest, leitet [[DEFOP-17]] ab, und alles gibt der Prüfer an jedem Aufruf weiter (`DERIVED` in [[20-expressions]]).
+Der Prüfer leitet es am Text ab, auch in Zweigen, die nie laufen ([[PURE-07]]), und durch die Aufrufe im Körper hindurch. Ein `prev` auf einen Namen, den der Körper nicht bindet, wie `tick-dt` oder den Namen eines Operators, ist keine Zelle des Operators ([[DEFOP-20]]). Der Weg zur Zelle nennt die Operatoren, durch die er geht, und die Zelle; einer, dessen Weg über einen Operator in `seen` ginge, zählt nicht. Liest ein `(entered?)` im Körper das Bit eines Elements, zählt der Prüfer es nicht als Zelle, denn ob es Zustand ist, ist offen ([[NR-57]]); ebenso einen Aufruf von einem Operator, der an seiner Aufrufstelle liest, in einem `fn`, der im Element-Körper steht, und in keinem eigenen Zweig oder Element-Körper dieses `fn`, denn er liest dort, wo der `fn` steht ([[FN-11]], [[DEFOP-18]]); er gibt den Weg dorthin mit, wo der Operator keine Zelle hat, und wo ein Befund daran hinge, hält die Regel an ([[FN-13]], [[PREV-09]], [[DEFOP-04]], [[PURE-10]], [[64-collections]]). Was ein Operator an der Stelle seines Aufrufs liest, leitet [[DEFOP-17]] ab, und alles gibt der Prüfer an jedem Aufruf weiter (`DERIVED` in [[20-expressions]]).
 
 ```python
-def foreign_prevs(defop, facts):
-    """The prevs in the body of the defop on a name the body does not bind: whether they are cells is open (NR-64)."""
-    names = [b for node, b in facts.notes.get('defops', [])]
-    return [p for p in facts.notes.get('prevs', []) if lies_in(p.place, defop.path) and p.target is not None
-            and (p.target.binding is None or p.target.binding in names or not lies_in(p.target.binding.place, defop.path))]
-
-
 def cells_in_body(defop, facts):
     """Where a cell arises in the body of the defop by a form there: (line, what)."""
     foreign = foreign_prevs(defop, facts)
@@ -155,26 +148,15 @@ def derive(facts):
     return found
 
 
-def foreign_cells(facts):
-    """Where the checker stops: a prev in the body of a defop on a name the body does not bind (NR-64)."""
-    for node, b in facts.notes.get('defops', []):
-        for p in foreign_prevs(node, facts):
-            leave_open(facts, 'NR-64', f'prev in Zeile {p.line} im Körper von {b.name} steht auf {p.target.name}, das der Körper nicht bindet')
-
-
 DERIVED.append(derive)
-AFTER.append(foreign_cells)
 ```
 
-Der Weg zur Zelle nennt die Operatoren, durch die er geht, und die Zelle. An einem `prev` auf `tick-dt` oder auf den Namen eines Operators hält der Prüfer an ([[NR-64]]); am Wert von `tick-dt` hält das Modell außerdem an (Kasten `time-values` in [[60-islands]]):
+Der Weg zur Zelle nennt die Operatoren, durch die er geht, und die Zelle:
 
 ```pycon
 >>> facts = gather(read('(defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))\n(defop weiter [] -> Int (zaehler))\n(weiter)'))
 >>> way_to_cell(facts.top[1], facts)
 'weiter, zaehler: prev in Zeile 1'
->>> facts = gather(read('(defop p [] -> Float (prev tick-dt 0.0))\n(defop q [] -> Int (prev q 0))\n(+ (p) (q))'))
->>> facts.undetermined
-['NR-64: prev in Zeile 1 im Körper von p steht auf tick-dt, das der Körper nicht bindet', 'NR-64: prev in Zeile 2 im Körper von q steht auf q, das der Körper nicht bindet', 'time-values: tick-dt in Zeile 1']
 ```
 
 Der Weg zum Bit eines Elements geht ebenso durch die Aufrufe:

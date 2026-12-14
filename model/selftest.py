@@ -433,6 +433,21 @@ def line_wrong(root):
     sub(one(root, 'rule', rf'^{FENCE}fuga[^\n]*finding=[\w-]+@\d'), rf'^({FENCE}fuga[^\n]*finding=[\w-]+@)(\d+)', lambda m: m.group(1) + str(int(m.group(2)) + 7))
 
 
+def size_wrong(root):
+    """An example whose value shows its size names another size (ADR-0062): check must pass the size to the model."""
+    sub(one(root, 'rule', rf'^{FENCE}fuga[^\n]*value=\d+x\d+\[[^\n]*size=\d+x\d+'),
+        rf'^({FENCE}fuga[^\n]*value=\d+x\d+\[[^\n]*size=\d+x)\d+', r'\g<1>9')
+
+
+def size_not_bxh(root):
+    sub(one(root, 'rule', rf'^{FENCE}fuga[^\n]*size=\d+x\d+'), rf'^({FENCE}fuga[^\n]*size=\d+)x(\d+)', r'\g<1>*\g<2>')
+
+
+def size_dropped_at_output(root):
+    """An example that writes main with output loses its size=: without it main has no reference size (ADR-0062), even with an output."""
+    sub(one(root, 'rule', rf'^{FENCE}fuga clean open=outputs size=\d+x\d+'), rf'^({FENCE}fuga clean open=outputs) size=\d+x\d+', r'\g<1>')
+
+
 def unknown_attribute(root):
     sub(one(root, 'rule', rf'^{FENCE}fuga clean'), rf'^{FENCE}fuga clean', f'{FENCE}fuga cleann')
 
@@ -696,6 +711,21 @@ def floats_where_p_stands(root):
                    f'def run_program_as_given({m.group(1)}, {m.group(2)}):\n'))
 
 
+def small_without_space(root):
+    # a block small 5 written without the space: spec.py reads it as a block of the language small5 (ADR-0066)
+    sub(one(root, 'chapter', rf'^{FENCE}small \d+\n'), rf'^{FENCE}small (\d+)\n', lambda m: f'{FENCE}small{m.group(1)}\n')
+
+
+def small_after_space(root):
+    # a space before small: spec.py reads a block without a language whose words are small 5 (ADR-0066)
+    sub(one(root, 'chapter', rf'^{FENCE}small \d+\n'), rf'^{FENCE}small (\d+)\n', lambda m: f'{FENCE} small {m.group(1)}\n')
+
+
+def share_lost(root):
+    # the result of the last share goes missing on its way back to run (ADR-0065)
+    sub(root / 'model' / 'drivers' / 'small.py', r'api\.spread\(examine, programs\)', 'api.spread(examine, programs)[:-1]')
+
+
 def error_everywhere(root):
     after_def(one(root, 'rule', r'^@rule\('), 'rule', "    yield Finding('E-SELFTEST-01', 1, 'selftest')\n")
 
@@ -786,8 +816,8 @@ def expected_error_in_a_hint_file(root):
     first_hint(root)
     expect(root, f'{HINTED} {CODE}@1 [[{RULE}]]')
     report(root, 1)
-    sub(one(root, 'chapter', r'^def check_text\('), r'^    return check\(trees\)$',
-        "    return [f for f in check(trees)[0] if not f.code.startswith('W-')], []")
+    sub(one(root, 'chapter', r'^def check_text\('), r'^    return check\(trees, size\)$',
+        "    return [f for f in check(trees, size)[0] if not f.code.startswith('W-')], []")
 
 
 def islands_driver_skips_guarantees(root):
@@ -846,6 +876,9 @@ DEFECTS = [
     ('a wrong effect expected', effects_wrong, ['FAIL'], False),
     ('a finding expected in the wrong line', line_wrong, ['FAIL'], False),
     ('an unknown attribute on an example', unknown_attribute, ['unknown attribute'], False),
+    ('an example names another size than its value shows', size_wrong, ['FAIL'], False),
+    ('a size not written as BxH', size_not_bxh, ['is not written as BxH'], False),
+    ('an example with output loses its size', size_dropped_at_output, ['FAIL'], False),
     ('no example triggers the diagnostic', no_trigger, ['no example that triggers'], False),
     ('no example stays clean', no_clean, ['no example that stays clean'], False),
     ('a rule with neither source nor decision', no_origin, ['neither source nor decisions'], False),
@@ -915,6 +948,10 @@ DEFECTS = [
      'small.py'),
     ('a renamed program whose values Python calls equal and the model shows apart', floats_where_p_stands,
      ['renamed differs: (let [x 1] 1) gives'], 'small.py'),
+    ('a block small with a number written without the space', small_without_space,
+     ['opens no block of the language small'], False),
+    ('a block small with a space before small', small_after_space, ['opens no block of the language small'], False),
+    ('the result of a share of the small programs goes missing', share_lost, ['the verdicts do not add up: of'], 'small.py'),
     ('a rule that finds an error in every program', error_everywhere, ['a program of the corpus gets an error'], True),
     ('a rule that gives an error case of the corpus another code', other_code, ['an error case of the corpus expects'], True),
     ('the model crashes on a file of the corpus', corpus_crashes, ['crashes on a file of the corpus'], True),
@@ -1044,6 +1081,12 @@ def sends_determined(root):
     # judges examples only
     without_drivers(root)
     sub(one(root, 'chapter', SENDS), SENDS, r"\g<1>(lambda *words: None)(facts, 'main-ports'")
+
+
+def size_turned(root):
+    # (rel k) reads the reference size the other way round: only examples that name size= judge differently, and risk
+    # sees it only if it judges each example at its size (ADR-0062, 3)
+    sub(one(root, 'rule', r'^def eval_rel\('), r'for n in run\.size\)', 'for n in reversed(run.size))')
 
 
 def effect_target_changed(root):
@@ -1316,6 +1359,7 @@ RISKS = [
     ('a verdict the model already gave changes', None, operator_changed, 'B', True),
     ('a verdict the model already gave on an example changes', without_drivers, code_renamed, 'B', True),
     ('only the effects of a determined example change', sends_determined, effect_target_changed, 'B', True),
+    ('a verdict the model gives on an example only at its size changes', without_drivers, size_turned, 'B', True),
     ('a chapter takes a pattern away from the small programs', None, pattern_removed, 'B', True),
     ('a chapter takes its definition away from the small programs', None, top_removed, 'B', True),
     ('a chapter lowers the number of a block of small programs', None, number_lowered, 'B', True),

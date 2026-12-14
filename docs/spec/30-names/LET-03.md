@@ -3,12 +3,15 @@ type: rule
 id: LET-03
 title: "Vorwärtsverweise"
 status: decided
-source: "kern 4.1 Nr. 4 (E1, E5, F02)"
 diagnostic: E-NAME-01
+decisions:
+  - "[[ADR-0058]]"
 ---
 # LET-03 Vorwärtsverweise
 
-> Vorwärtsverweise gibt es nur in `prev`, als bloßer Name oder Feldpfad, auf einen Namen im selben oder einem umgebenden `let`.
+> Vorwärtsverweise gibt es nur in `prev` und `readback`, als bloßer Name oder Feldpfad, auf einen Namen im selben oder einem umgebenden `let`.
+
+Der Wortlaut ist Satz N15 aus [[ADR-0058]] (Karte 8 „A: Ja, Vorwärtsverweis in readback“). Davor stand hier der Satz aus kern 4.1 Nr. 4 (E1, E5, F02): „Vorwärtsverweise gibt es nur in `prev`, als bloßer Name oder Feldpfad, auf einen Namen im selben oder einem umgebenden `let`.“ `readback` zählt für die Kausalität wie `prev` ([[GPU-49]]); erst mit dem Vorwärtsverweis kann ein Kreis nur durch ein `readback` laufen.
 
 ```fuga finding=E-NAME-01@1
 (let [w (* cur 2)
@@ -30,7 +33,7 @@ diagnostic: E-NAME-01
   c)
 ```
 
-Worauf ein Feldpfad verweist, sagt [[LET-07]]. Nach vorn darf auch er nur in `prev` zeigen; ausrechnen kann das Modell ihn noch nicht (Kasten `values` in [[20-expressions]]):
+Worauf ein Feldpfad verweist, sagt [[LET-07]]. Nach vorn darf auch er nur in `prev` und `readback` zeigen; ausrechnen kann das Modell ihn noch nicht (Kasten `values` in [[20-expressions]]):
 
 ```fuga finding=E-NAME-01@1
 (let [a p.x
@@ -42,6 +45,14 @@ Worauf ein Feldpfad verweist, sagt [[LET-07]]. Nach vorn darf auch er nur in `pr
 (let [a (prev p.x 0)
       p 1]
   a)
+```
+
+In `readback` darf der Verweis nach vorn zeigen: `h` ist im ersten Tick der Startwert, danach der Mittelwert aus dem Tick davor ([[GPU-57]]):
+
+```fuga clean value=0.5,1.0 size=2x1
+(let [h (readback m 0.5)
+      m (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0)]
+  h)
 ```
 
 Der Verweis kann in einem inneren `let` stehen und einen Namen des äußeren meinen:
@@ -66,7 +77,7 @@ def lookup_let(name, scope, in_prev):
                 continue
             if b.index < frame.ready:
                 return b, 'ready'
-            if in_prev:                                    # prev may look at a name that comes later
+            if in_prev:                                    # prev and readback may look at a name that comes later
                 further_out = any(o.name == name for f in scope[:depth] for o in f.bindings)
                 return b, 'ambiguous' if further_out else 'forward'
             later = later or b
@@ -83,5 +94,5 @@ def forward_outside_prev(facts):
         if use.how == 'forward' and not use.in_prev:
             if use.owner is not None and id(use.owner) in on_circle and id(use.binding) in on_circle:
                 continue                                   # the circle is reported instead (CYCLE-02)
-            yield Finding('E-NAME-01', use.line, f"Name '{use.name}' wird vor seiner Definition benutzt; das geht nur in prev")
+            yield Finding('E-NAME-01', use.line, f"Name '{use.name}' wird vor seiner Definition benutzt; das geht nur in prev und readback")
 ```

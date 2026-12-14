@@ -579,14 +579,14 @@ def turn_of(islands, name, k, body):
     return Turn(name, k, clock, tick_dt_of(clock, k, head is not None and is_exact(head)), body, head, islands)
 
 
-def compute(islands, name, k, cells):
+def compute(islands, name, k, cells, size=None):
     """Tick k of the island: its value, its cells afterwards and its effects; what it sends to its outputs leaves now."""
     clock = islands.clock(name)
     if name == 'show':
         value, effects, sent = None, [], show_sends(islands, k)
     else:
         head = islands.heads.get(name)
-        value, cells, effects = tick(islands.trees, cells, turn_of(islands, name, k, head.body if head else None))
+        value, cells, effects = tick(islands.trees, cells, turn_of(islands, name, k, head.body if head else None), size)
         outputs = {e.name.text: e for e in entries(head, ':out')} if head else {}
         sent = [(port, of_port(outputs[port], v, f'{name} sendet')) for port, v, line in effects if port in outputs]
     for n, (port, v) in enumerate(sent):
@@ -594,7 +594,7 @@ def compute(islands, name, k, cells):
     return value, cells, effects
 
 
-def run_islands(trees, name, ticks, faders=None):
+def run_islands(trees, name, ticks, faders=None, size=None):
     islands = Islands(trees, island_heads(trees), [t for t in trees if is_call(t) and t.items[0].text == 'Control'], faders or {})
     names = ['main'] + list(islands.heads) + (['show'] if islands.controls else [])
     assert name in names, f'there is no island {name}'
@@ -603,7 +603,7 @@ def run_islands(trees, name, ticks, faders=None):
         now = min(islands.clock(n).begins(done[n]) for n in names)
         for n in sorted(names):
             while islands.clock(n).begins(done[n]) == now:
-                value, cells[n], effects = compute(islands, n, done[n], cells[n])
+                value, cells[n], effects = compute(islands, n, done[n], cells[n], size if n == 'main' else None)
                 seen += [(value, effects)] if n == name else []
                 done[n] += 1
     return seen[:ticks]

@@ -146,7 +146,7 @@ Ein Kasten `> [!missing] word` im Kapitel nennt einen Teil der Sprache, den das 
 | ` ```fuga ` | ein Programm. Die Kopfzeile sagt, was erwartet wird; ohne Erwartung ist es nur Anschauung |
 | ` ```small ` | Muster kleiner Programme, die ein Kapitel dem Treiber beisteuert, eines je Zeile; `{}` steht für einen Ausdruck. Eine neue Form braucht so keine Änderung am Treiber |
 | ` ```small top ` | in der ersten Zeile eine Definition, die der Treiber auf oberster Ebene vor den Ausdruck stellt; die Zeilen danach sind Muster, die nur dieser Ausdruck benutzt, mindestens eines davon |
-| ` ```small 5 `, ` ```small top 5 ` | wie ohne Zahl, aber der Treiber setzt die Muster des Blocks nur in Programme bis zu so vielen Knoten ([[ADR-0061]]); eine neue Form bekommt ihre Muster in einem solchen Block. Ein anderes Wort nach `small` meldet `check`, ebenso ein Muster, das mehr Knoten braucht, als sein Block erlaubt |
+| ` ```small 5 `, ` ```small top 5 ` | wie ohne Zahl, aber der Treiber setzt die Muster des Blocks nur in Programme bis zu so vielen Knoten ([[ADR-0061]]); eine neue Form bekommt ihre Muster in einem solchen Block. Ein anderes Wort nach `small` meldet `check`, ebenso ein Muster, das mehr Knoten braucht, als sein Block erlaubt, und einen Block, dessen erstes Wort nach den Backticks, groß oder klein geschrieben, mit `small` beginnt, den `spec.py` aber nicht als Block der Sprache `small` liest, etwa ` ```small5 ` oder ` ``` small 5 ` ([[ADR-0066]]) |
 
 | Angabe am `fuga`-Block | Bedeutung |
 | --- | --- |
@@ -156,6 +156,7 @@ Ein Kasten `> [!missing] word` im Kapitel nennt einen Teil der Sprache, den das 
 | `effects=1->p;2->q,-` | die Wirkungen in jedem der ersten Ticks, in ihrer Folge: Wert und Ziel, durch `;` getrennt, `-` für einen Tick ohne Wirkung ([[ADR-0057]]) |
 | `open=NR-15` | das Modell sagt "nicht bestimmt" und nennt diese Frage oder diesen fehlenden Teil |
 | `ticks=3` | wie lange gerechnet wird, wenn weder `value` noch `effects` es sagt |
+| `size=4x2` | die Bezugsgröße von `main`, Breite mal Höhe: die Größe des Geräts, auf das `main` schreibt; ohne die Angabe hat `main` keine ([[ADR-0062]]) |
 
 Der Prüfer und das Modell sagen zu jedem Programm eines von dreien: Befund, kein Befund, nicht bestimmt. Raten ist verboten.
 

@@ -88,7 +88,7 @@ def result_of(node, first, rows, results, unit):
     places = list(first.places)
     for row, value in zip(rows, results):
         places[row[0][0]] = value
-    return pool_of(values.kind)(tuple(places), first.fills, first.filled, first.ring)
+    return pool_of(values.kind, first.gpu)(tuple(places), first.fills, first.filled, first.ring)
 
 
 def unit_body(node, last, collections, results, env):

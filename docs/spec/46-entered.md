@@ -149,9 +149,6 @@ In der Bedingung steht `(entered?)` nicht im Körper; es liest den Kontext, in d
     (_ false)))
 ```
 
-> [!missing] texel-entry
-> In einem eigenen Zweig eines Texel-Operators ist `(entered?)` nicht erlaubt ([[ENTER-05]]). Das Modell kennt weder Raster noch Lifting.
-
 ### Swap und `:resume`
 
 > [!missing] swap-entry
