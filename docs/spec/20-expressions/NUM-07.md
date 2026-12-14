@@ -5,7 +5,7 @@ title: "Ein Float verlangt einen Float"
 status: proposed
 decisions:
   - "[[ADR-0017]]"
-implementation: "die Operatoren in 20-expressions rechnen mit zwei Zahlen derselben Art und halten sonst an"
+implementation: "`operator` in [[54-types]]: Die Rechenzeichen und Vergleiche nehmen zwei Zahlen eines Typs"
 ---
 # NUM-07 Ein `Float` verlangt einen `Float`
 
@@ -27,9 +27,9 @@ Sind beide Literale ohne Punkt, löst keines diesen Satz aus; nichts erwartet ei
 (+ 1 2)
 ```
 
-Hier erwartet `0.5` für `n` einen `Float`. Nach [[TYPE-02]] legt dieser Gebrauch den Typ von `n` mit fest: `n` ist ein `Float`, und das Produkt ist 1.0. Das Modell sieht einer Zahl nicht an, ob sie aus einem Literal kommt, und hält an, wo ein `Int` und ein `Float` sich begegnen.
+Hier erwartet `0.5` für `n` einen `Float`. Nach [[TYPE-02]] legt dieser Gebrauch den Typ von `n` mit fest: `n` ist ein `Float`, und das Produkt ist 1.0.
 
-```fuga clean open=signatures
+```fuga clean value=1.0
 (let [n 2]
   (* n 0.5))
 ```

@@ -164,9 +164,6 @@ Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufste
 
 ## Was das Modell noch nicht enthält
 
-> [!missing] methods
-> Methoden von Interfaces und ihre Instanzen. Eine Methode ist umgebungsfrei (`kern.md` 3 Nr. 3, Nachtrag vom 03.12.2026; [[PURE-22]], [[PURE-23]]), und ein Fehler in ihr steht in der Instanz ([[PURE-24]]). Das Modell kennt weder Interfaces noch Instanzen; sie kommen mit den Interfaces aus „Werte und Typen“ ([[ADR-0036]], Kasten `interfaces` in [[59-interfaces]]).
-
 > [!missing] depth
 > Die Grenze der Tiefe ([[PURE-29]] bis [[PURE-32]]): eine großzügige Vorgabe, die die Island ändern kann. Wie das Wort an der Island heißt und wo die Zahl steht, kommt mit den anderen Grenzen; bis dahin hat sie im Modell keine Schreibweise ([[ADR-0042]], Folgen). Das Modell rechnet Rekursion bis vier Aufrufe tief, denn so viele braucht `(hoch 3)` = 8 ([[PURE-26]]), und hält beim fünften Aufruf eines Operators an, der in einem Kreis liegt ([[PURE-30]], [[PURE-31]]). Ein Operator, der sich ohne Ende selbst aufruft, und zwei, die einander aufrufen:
 

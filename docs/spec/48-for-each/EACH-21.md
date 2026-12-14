@@ -18,9 +18,9 @@ Der erste Satz von Z3 ([[ADR-0052]]): kern 4.5 Nr. 3 ([[EACH-20]]) als abgeschlo
   (let [n (+ (prev n 0) 1)] n))
 ```
 
-Ein Enum ist ein Schlüssel, wenn seine Payloads Schlüssel sind ([[EACH-24]]); das Modell kennt `defenum` nicht (Kasten `enums` in [[56-records]]):
+Ein Enum ist ein Schlüssel, wenn seine Payloads Schlüssel sind ([[EACH-24]]):
 
-```fuga clean open=library
+```fuga clean value=[1|2],[2|4],[3|6],[4|8]
 (defenum Farbe (Rot) (Blau))
 (for-each [x [1 2] :key (if (< x 2) (Rot) (Blau))]
   (let [n (+ (prev n 0) x)] n))

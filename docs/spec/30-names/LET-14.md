@@ -53,13 +53,11 @@ Für den Körper eines `do` gilt, was für jeden Körper gilt: `(do 1 2)` steht 
 
 ## Modell
 
-`do` ist keine der siebzehn Kernformen ([[LET-10]]), und wie bei den Köpfen der Umschreibungen aus kern 1.2 ([[LET-11]]) verdeckt eine Bindung ihn ([[LET-08]]): Bindet ihn ein `let` oder ein Parameter, ist der Aufruf der Aufruf seines Werts. Sonst liest der Prüfer `(do a …)` als den Körper des `let`, für das es steht, und rechnet ihn wie dieses; ein `let` ohne Bindung bindet nichts und rechnet nur seinen Körper ([[LET-05]], [[LET-13]]). Einem `do` ohne Ausdruck fehlt ein Argument; wie überall, wo ein Argument fehlt, ist das Programm nicht bestimmt (Kasten `signatures` in [[20-expressions]]).
+`do` ist keine der siebzehn Kernformen ([[LET-10]]), und wie bei den Köpfen der Umschreibungen aus kern 1.2 ([[LET-11]]) verdeckt eine Bindung ihn ([[LET-08]]): Bindet ihn ein `let` oder ein Parameter, ist der Aufruf der Aufruf seines Werts. Sonst liest der Prüfer `(do a …)` als den Körper des `let`, für das es steht, und rechnet ihn wie dieses; ein `let` ohne Bindung bindet nichts und rechnet nur seinen Körper ([[LET-05]], [[LET-13]]). Einem `do` ohne Ausdruck fehlt ein Argument; wie überall, wo ein Argument fehlt, ist das `E-AUFRUF-01` ([[DEFOP-34]]).
 
 ```python
 @scanner('do')
 def scan_do(node, scope, owner, facts):
-    if len(node.items) < 2:
-        leave_open(facts, 'signatures', f'do ohne Ausdruck in Zeile {node.line}')
     facts.note('bodies', list(node.items[1:]))
     for e in node.items[1:]:
         scan(e, scope, owner, facts)
@@ -70,7 +68,7 @@ def eval_do(node, env, run):
     return evaluate_body(node.items[1:], env, run)
 ```
 
-```fuga clean open=signatures
+```fuga finding=E-AUFRUF-01@1
 (do)
 ```
 

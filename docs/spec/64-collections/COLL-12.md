@@ -26,7 +26,7 @@ Die Warnung der Runtime zeigt das Modell nicht (Kasten `warnings` in [[20-expres
 
 Was `bounded` mit einem `Float` macht, sagen die Typen, und das Modell hält an:
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@1
 (bounded [1 2 3] 1.5)
 ```
 
@@ -36,9 +36,7 @@ Was `bounded` mit einem `Float` macht, sagen die Typen, und das Modell hält an:
 @form('bounded')
 def eval_bounded(node, env, run):
     xs, n = [evaluate(a, env, run) for a in call_parts(node)[0]]
-    if not isinstance(xs, Items) or not is_int(n):
-        not_modelled('signatures', f'bounded mit {show_value(xs)} und {show_value(n)} in Zeile {node.line}')
     if n < 0:
         open_question('NR-61', f'bounded mit {n} in Zeile {node.line}')
-    return type(xs)(xs[:n])
+    return Items(xs[:n])
 ```

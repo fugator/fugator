@@ -5,7 +5,7 @@ title: "Nach Feldnamen gebaut"
 status: proposed
 decisions:
   - "[[ADR-0036]]"
-implementation: "noch keine: Das Modell kennt keine Records (Kasten `records` in [[56-records]])"
+implementation: "`build_record` in [[56-records]]; den Befund gibt [[REC-07]]"
 ---
 # REC-01 Nach Feldnamen gebaut
 
@@ -13,7 +13,7 @@ implementation: "noch keine: Das Modell kennt keine Records (Kasten `records` in
 
 Bestätigt als Z4 ([[ADR-0036]]), nach K1 Regeln 2 und 7. Der zweite Satz von Z4 bleibt ohne Regel: "Records der Bibliothek, die positionell gebaut werden, wie `(Step lamp [])`, gehören zu NK." Die Paare stehen in beliebiger Reihenfolge; der Wert ist 0.5:
 
-```fuga clean open=library
+```fuga clean value=0.5
 (defrecord Dot (id Int) (x Float))
 (let [d (Dot :x 0.5 :id 1)]
   d.x)

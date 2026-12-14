@@ -31,9 +31,9 @@ Events kennt das Modell nicht (Kasten `ports` in [[60-islands]]). Die Wirkungen 
 [((), [('r', 1, 3), ('r', 8, 3), ('r', 9, 3)])]
 ```
 
-Steht dort keine Sammlung, sagen die Typen, was gilt, und das Modell hält an (Kasten `signatures` in [[20-expressions]]):
+Steht dort keine Sammlung, ist das `E-TYP-07` ([[COLL-61]]):
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-07@1
 (for-each [x 5] x)
 ```
 
@@ -44,7 +44,5 @@ def members(collection, node):
     """(position, value) of each element of a collection in its order: of a list by index, of a pool its filled places by place."""
     if isinstance(collection, Pool):
         return [(i, v) for i, v in enumerate(collection.places) if v is not EMPTY]
-    if isinstance(collection, Items):
-        return list(enumerate(collection))
-    not_modelled('signatures', f'{show_value(collection)} in Zeile {node.line} ist keine Sammlung')
+    return list(enumerate(collection))
 ```

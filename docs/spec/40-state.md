@@ -16,7 +16,7 @@ needs:
 ![[PREV-01]]
 
 > [!missing] rewrites
-> `(prev x start :reset c)` und die anderen Umschreibungen aus kern 1.2 außer `when` ([[EFFECT-18]]) löst das Modell noch nicht auf.
+> `(prev x start :reset c)` und die anderen Umschreibungen aus kern 1.2 außer `when` ([[EFFECT-18]]), `derive` ([[IFACE-07]]) und `|>` ([[DEFOP-31]]) löst das Modell noch nicht auf.
 
 ```fuga open=rewrites
 (let [a 1]
@@ -48,9 +48,13 @@ needs:
 
 ![[PREV-10]]
 
+![[PREV-11]]
+
 ![[PREV-07]]
 
 ![[PREV-08]]
+
+![[PREV-12]]
 
 ![[NR-11]]
 

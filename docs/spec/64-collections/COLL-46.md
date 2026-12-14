@@ -22,17 +22,30 @@ Der erste Satz von kern 5.3 Nr. 3, wörtlich ([[ADR-0052]], Z15). Aggregate sind
 (mean (for-each [x [1 2]] (* x 2)) :else 0)
 ```
 
+Ebenso ein Name, an den ein `let` einen `fn` bindet; auch er ist ein Delegate:
+
+```fuga finding=E-SAMMLUNG-07@2
+(let [f (fn [x] (* x 2))]
+  (sum [1 2] f))
+```
+
+Ist das Argument nach der Sammlung keine Funktion, ist es kein Delegate; dann passt der Aufruf nicht zu den Parametern des Aggregats, `E-AUFRUF-01` ([[DEFOP-34]]):
+
+```fuga finding=E-AUFRUF-01@1
+(sum [1 2] 3)
+```
+
 Welcher Baum es ist, sagen [[COLL-52]] und [[COLL-59]].
 
-Bekommt ein Aggregat eine Zahl statt einer Sammlung, sagen die Typen, was gilt, und das Modell hält an:
+Bekommt ein Aggregat eine Zahl statt einer Sammlung, ist das `E-TYP-07` ([[COLL-61]]):
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-07@1
 (sum 5)
 ```
 
 ## Modell
 
-Ein Delegate ist für den Prüfer ein `fn` nach der Sammlung. Ein Raster ist keine Sammlung (kern 5.1). Aggregate über Raster gehören zum Paket Raster und GPU, und wo der Text nicht zeigt, dass ein Aggregat eine Sammlung bekommt, hält das Modell an (Kasten `rasters` in [[64-collections]]).
+Ein Delegate ist für den Prüfer ein `fn` nach der Sammlung; ebenso jedes andere Argument nach der Sammlung, dessen Typ eine Funktion ist, etwa ein Name, an den ein `let` einen `fn` bindet ([[54-types]], `delegate_by_type` in [[64-collections]]). Ein Raster ist keine Sammlung (kern 5.1). Aggregate über Raster gehören zum Paket Raster und GPU, und wo der Text nicht zeigt, dass ein Aggregat eine Sammlung bekommt, hält das Modell an (Kasten `rasters` in [[64-collections]]).
 
 ```python
 def with_delegate(node):
@@ -54,4 +67,5 @@ def aggregate_with_delegate(facts):
     for node in facts.notes.get('operations', []):
         if with_delegate(node) and over_collection(node, facts):
             yield Finding('E-SAMMLUNG-07', node.line, f'{node.items[0].text} nimmt genau eine Sammlung und keinen Delegate; for-each davor')
+    yield from typed_findings(facts, 'E-SAMMLUNG-07')
 ```

@@ -5,7 +5,7 @@ title: "Ein Name bindet"
 status: proposed
 decisions:
   - "[[ADR-0036]]"
-implementation: "noch keine: Das Modell kennt `match` nicht (Kasten `patterns` in [[58-match]])"
+implementation: "`scan_match`, `pattern_type` und `eval_match` in [[58-match]]"
 ---
 # MATCH-02 Ein Name bindet
 
@@ -13,7 +13,7 @@ implementation: "noch keine: Das Modell kennt `match` nicht (Kasten `patterns` i
 
 Aus F4, Antwort A ([[ADR-0036]]). Im Payload bindet `r` den Radius; der Wert ist 2.0:
 
-```fuga clean open=library
+```fuga clean value=2.0
 (defenum Form (Kreis (r Float)) (Punkt))
 (match (Kreis 2.0)
   ((Kreis r) r)
@@ -22,7 +22,7 @@ Aus F4, Antwort A ([[ADR-0036]]). Im Payload bindet `r` den Radius; der Wert ist
 
 Als ganzes Muster bindet `anders` den ganzen Wert, und der Zweig fängt jeden Fall, den kein Zweig davor fängt; der Wert ist 1.0:
 
-```fuga clean open=library
+```fuga clean value=1.0
 (defenum Form (Kreis (r Float)) (Punkt))
 (match (Kreis 2.0)
   ((Punkt) 0.0)

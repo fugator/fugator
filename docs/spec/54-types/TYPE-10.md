@@ -5,7 +5,7 @@ title: "Keine eigenen Typparameter"
 status: proposed
 decisions:
   - "[[ADR-0036]]"
-implementation: "noch keine: Das Modell kennt weder Records noch Enums"
+implementation: "`record_parts` und `enum_parts` in [[56-records]]; den Befund gibt [[FORM-01]]"
 ---
 # TYPE-10 Keine eigenen Typparameter
 
@@ -13,16 +13,16 @@ implementation: "noch keine: Das Modell kennt weder Records noch Enums"
 
 Aus P3 ([[ADR-0036]]). v0.2 erlaubte `(defrecord (Keyframe v) (t Float) (wert v))`; das ist ein Fehler, ebenso ein Enum mit Typparameter:
 
-```fuga clean open=library
+```fuga finding=E-FORM-03@1
 (defrecord (Keyframe v) (t Float) (wert v))
 ```
 
-```fuga clean open=library
+```fuga finding=E-FORM-03@1
 (defenum (Vielleicht v) (Nichts) (Etwas (wert v)))
 ```
 
 Generisch bleiben die Typen der Bibliothek, und sie dürfen in einem Feld stehen; P3 sagt: "Generisch sind die Typen der Bibliothek (`List`, `Option`, `Result` …) und `defop`." Das ist gültig:
 
-```fuga clean open=library
+```fuga clean
 (defrecord Strich (punkte (List Float)))
 ```

@@ -61,12 +61,12 @@ Die Form braucht ihre Bedingung bei jeder Aktivierung, auch bei der ersten, und 
 (every-when tempo 1)
 ```
 
-```fuga clean value=1,1,1
+```fuga clean open=library
 (let [t (+ (prev t 0) 1)]
   (every-when false (if (< t 2) t tempo)))
 ```
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@1
 (every-when 1 2)
 ```
 
@@ -79,7 +79,7 @@ Der gehaltene Wert liegt in einer Zelle am Ort der Form; E16 Regel 1 zählt ihn 
 def eval_every_when(node, env, run):
     condition, body = every_when_parts(node)
     cell = (node.path, None)
-    runs = truth(evaluate(condition, env, run), 'every-when')
+    runs = evaluate(condition, env, run)
     if not runs and cell in run.cells:
         return run.cells[cell]
     for note in RUNNING:

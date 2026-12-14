@@ -3,9 +3,9 @@ type: rule
 id: TYPE-09
 title: "Unbekannte Typen"
 status: proposed
+diagnostic: E-TYP-03
 decisions:
   - "[[ADR-0036]]"
-implementation: "noch keine: Das Modell kennt weder Records noch Enums und hält an einem Typ in der Signatur eines `defop` an, den es nicht kennt (`signatures`)"
 ---
 # TYPE-09 Unbekannte Typen
 
@@ -13,7 +13,7 @@ implementation: "noch keine: Das Modell kennt weder Records noch Enums und hält
 
 Bestätigt als Z10 ([[ADR-0036]]). Den zweiten Satz von P3 trägt diese Regel mit: "Ebenso ein kleingeschriebener Typ in einem Feld, etwa `(defrecord Box (v t))`: Dort gibt es keine Typvariable `t` (Z10)." Ein Tippfehler im Typ ist ein Fehler:
 
-```fuga clean open=signatures
+```fuga clean open=library
 (defop halb [(x Flaot)] -> Float
   (/ x 2.0))
 (halb 1.0)
@@ -21,16 +21,27 @@ Bestätigt als Z10 ([[ADR-0036]]). Den zweiten Satz von P3 trägt diese Regel mi
 
 In `defrecord` und `defenum` gibt es keine Typvariable ([[TYPE-10]]); ein kleingeschriebener Typ ist dort ein Fehler:
 
-```fuga clean open=library
+```fuga finding=E-TYP-03@1
 (defrecord Box (v t))
 ```
 
-```fuga clean open=library
+```fuga finding=E-TYP-03@1
 (defenum Kiste (Voll (v t)) (Leer))
 ```
 
 Mit einem Typ, den es gibt, ist dasselbe gültig:
 
-```fuga clean open=library
+```fuga clean
 (defrecord Box (v Float))
+```
+
+## Modell
+
+Den Befund findet der Prüfer der Typen ([[54-types]]); die Regel gibt ihn.
+
+```python
+@rule('TYPE-09')
+def unknown_type(facts):
+    """A type that is none: lowercase in defrecord and defenum, Op, Seq, a list type with a size."""
+    return typed_findings(facts, 'E-TYP-03')
 ```

@@ -20,7 +20,7 @@ N4 ([[ADR-0052]], F3). `(range 4)` hat den Typ `(List Int)`; ein `fn`, der eine 
 
 `(Seq …)` ist damit kein Typ. Für `(defop f [(xs (Seq Int))] -> Int (count xs))` gab das Dokument den Fehler eines unbekannten Typs ([[TYPE-09]]). Das Modell kennt nur die Typen `Int`, `Float` und `Bool` und hält am Typ des Parameters an:
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-03@1
 (defop f [(xs (Seq Int))] -> Int (count xs))
 (f (range 4))
 ```

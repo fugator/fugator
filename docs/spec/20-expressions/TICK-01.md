@@ -27,19 +27,16 @@ Eine Definition auf oberster Ebene gehört nicht zu diesen Ausdrücken ([[TICK-0
 
 ## Modell
 
-Weil das Modell keine Typen kennt, prüft es am Ende jedes Ticks, ob eine Zelle die Art ihres Werts wechselt: was sie davor hielt, was ein `prev` in diesem Tick aus ihr gelesen hat und was sie jetzt hält, auch wenn der Zustand dort neu begann ([[NUM-05]]). Ebenso prüft es den Wert des Programms über alle Ticks. Außer dem Wert und den Zellen gibt ein Tick seine Wirkungen zurück, in ihrer Folge ([[EFFECT-14]]); `run_ticks` sammelt beides je Tick.
+Jeder Tick bekommt die Typen mit, die der Prüfer gefunden hat (`types_of`, [[54-types]]); an ihnen sieht er, welches Zahlliteral ohne Punkt ein `Float` ist ([[NUM-08]]). Außer dem Wert und den Zellen gibt ein Tick seine Wirkungen zurück, in ihrer Folge ([[EFFECT-14]]); `run_ticks` sammelt beides je Tick.
 
 ```python
 def tick(trees, cells):
-    run, env = Run(cells, {}), Env({}, {})
+    run, env = Run(cells, {}, types=types_of(trees)), Env({}, {})
     for define in DEFINED:
         define(trees, env)
     value = evaluate_body(expressions(trees), env, run)  # the expressions of main are a body (TICK-06)
     kept = {cell: v for cell, v in cells.items() if not any(lies_in(cell[0], part) for part in run.anew)}
     after = {**kept, **run.fresh}                        # a cell is (place, name)
-    for cell, now in after.items():
-        before = [cells[cell]] if cell in cells else []
-        one_kind(before + [v for c, v in run.reads if c == cell] + [now], 'eine Zelle')
     return value, after, run.effects
 
 
@@ -49,7 +46,6 @@ def run_ticks(trees, ticks):
     for _ in range(ticks):
         value, cells, effects = tick(trees, cells)
         seen.append((value, effects))
-    one_kind([value for value, _ in seen], 'der Wert des Programms')
     return seen
 
 

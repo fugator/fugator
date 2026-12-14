@@ -41,7 +41,7 @@ Ein `prev` darf nach vorn blicken, auch auf die eigene Bindung. Ein Zähler darf
 
 Ohne den Aufruf zählt der Zähler nach dem Satz ebenso `1`, `2`, `3`. Einen `defop`, den niemand aufruft, rechnet das Modell aber nie, und es hält an ([[DEFOP-02]]):
 
-```fuga clean open=signatures
+```fuga clean value=1,2,3,4
 (defop takt [] -> Int 4)
 (let [takt (+ (prev takt 0) 1)]
   takt)

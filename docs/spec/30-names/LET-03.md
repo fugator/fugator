@@ -38,7 +38,7 @@ Worauf ein Feldpfad verweist, sagt [[LET-07]]. Nach vorn darf auch er nur in `pr
   a)
 ```
 
-```fuga clean open=values
+```fuga finding=E-TYP-11@1
 (let [a (prev p.x 0)
       p 1]
   a)

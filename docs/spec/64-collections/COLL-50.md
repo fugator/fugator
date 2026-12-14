@@ -34,7 +34,7 @@ Der erste Satz von Z13 ([[ADR-0052]]). Die 0 von `sum` hat den Typ der Elemente:
 
 Was `sum` über eine leere Sammlung ergibt, deren Elemente keine Zahlen sind, sagen die Typen, und das Modell hält an (Abschnitt „Aggregate“ in [[64-collections]]):
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@1
 (sum (list Bool))
 ```
 
@@ -50,7 +50,7 @@ Was `sum` über eine leere Sammlung ergibt, deren Elemente keine Zahlen sind, sa
 
 Ein `:else` an diesen vieren ist eine Angabe, die der Operator nicht nimmt; ihren Code bringen die Signaturen (Z13), und das Modell hält an:
 
-```fuga clean open=signatures
+```fuga finding=E-AUFRUF-01@1
 (sum [1 2] :else 0)
 ```
 
@@ -61,10 +61,10 @@ Was `sum` über eine leere Sammlung ergibt, steht in [[COLL-52]], was `count` er
 ```python
 @form('any')
 def eval_any(node, env, run):
-    return any([truth(v, f'any in Zeile {node.line}') for v in aggregated(node, env, run)[0]])
+    return any(aggregated(node, env, run)[0])
 
 
 @form('all')
 def eval_all(node, env, run):
-    return all([truth(v, f'all in Zeile {node.line}') for v in aggregated(node, env, run)[0]])
+    return all(aggregated(node, env, run)[0])
 ```

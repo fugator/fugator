@@ -25,7 +25,7 @@ Nach vorn darf ein Feldpfad wie ein bloßer Name nur in `prev` zeigen ([[LET-03]
   a)
 ```
 
-```fuga clean open=values
+```fuga finding=E-TYP-11@1
 (let [a (prev s.phase 0)
       s 1]
   a)
