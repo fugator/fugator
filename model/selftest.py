@@ -8,8 +8,9 @@ to find. The self-test fails when check stays silent about one of them, when it 
 the unchanged copy, when `spec.py risk` puts a change into the wrong class, when the answer to
 one of those command lines lacks the line it must hold, or when a defect or a change cannot be
 built because the copy lacks what it needs: a skipped case checks nothing. The command lines read
-the vault of the repository itself, and the line an answer must hold rests on no rule of Fuga:
-the rules may change, the reading of a command line must not.
+the vault of the repository itself, or a copy with what the case plants first, and the line an
+answer must hold rests on no rule of Fuga: the rules may change, the reading of a command line and
+what a report counts in what was planted must not.
 
     python model/selftest.py [--sources DIR] [--jobs N] [--only WORD] [-v]
 
@@ -1365,11 +1366,27 @@ RISKS = [
 ]
 
 
-# ---- command lines spec.py once read wrong: (what, the command and the words after it, a line the answer must hold) ----
+# ---- command lines spec.py once read wrong, and reports it gives: (what, the command and the words after it, a line the
+# answer must hold, and what to plant first into a copy, whose path stands for {work} in the words; without it, the
+# command reads the vault of the repository) ----
+
+def kern_through_sources(root):
+    """A kern.md of three sentences for the sources it names (ADR-0072): the first names X9 Regeln 1 bis 3, and the rule
+    of the fixture names X9 Regel 2; the second holds the wording of that rule; the third names only X9 and X8 Regel 2."""
+    folder = root / 'kern-selftest'
+    clear(folder)
+    folder.mkdir()
+    (folder / 'kern.md').write_text('## 99 Selbsttest\n\n1. Ein Satz, den nur der Selbsttest hat (X9 Regeln 1 bis 3).\n'
+                                    '2. Diese Regel legt nur der Selbsttest an. Mehr steht hier nicht.\n'
+                                    '3. Ein Satz ohne Regel (X9; X8 Regel 2).\n', encoding='utf-8')
+    sub(planted(root, 'SELFTEST-01'), r'^status: proposed$', 'status: proposed\nsource: "X9 Regel 2"')
+
 
 CALLS = [
     ('a word that begins with a minus and is no switch, after switches with and without a value', ['seal', '-v', '--ticks', '2', '-x'],
-     '-x: there is no such note'),
+     '-x: there is no such note', None),
+    ('a kern sentence has a rule through the rule of a finding it names, or through the wording of a rule, never through a bare finding',
+     ['sources', '--sources', '{work}/kern-selftest'], '| 99 | 3 | 0 | 2 | 3 |', kern_through_sources),
 ]
 
 
@@ -1478,8 +1495,20 @@ def main(argv):
         return name, 'MISSED', f'expected class {expect}, got {got}\n' + text.strip()[-900:]
 
     def answered(call):
-        name, words, line = call
-        cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), words[0], '--vault', str(REPO / 'docs'), *words[1:]]
+        name, words, line, build = call
+        work = REPO
+        if build:
+            if not hasattr(local, 'work'):
+                local.work = Path(tempfile.mkdtemp(prefix='fugator-selftest-'))
+                roots.append(local.work)
+            work = local.work
+            fresh(work)
+            try:
+                build(work)
+            except NotApplicable as reason:
+                return name, 'MISSED', f'cannot plant what the call needs: {reason}'
+        words = [word.replace('{work}', str(work)) for word in words]
+        cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), words[0], '--vault', str(work / 'docs'), *words[1:]]
         out = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
         text = out.stdout + out.stderr
         if line in text.split('\n'):

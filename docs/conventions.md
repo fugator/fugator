@@ -242,13 +242,13 @@ Außerhalb von Obsidian gibt `python model/spec.py register` dieselbe Liste aus.
 
 `python model/mutation.py` (Minuten): ändert am Modell jeweils eine Kleinigkeit und sieht nach, ob ein Beispiel es bemerkt.
 
-`python model/selftest.py` (etwa eine Minute, weniger als `check`, denn in seinen Kopien rechnet er die kleinen Programme nur bis zu der Zahl von Knoten, die er nennt): baut in eine Kopie des Ordners je einen Mangel ein und sieht nach, ob `check` ihn meldet, und macht je eine Änderung und sieht nach, ob `risk` ihr die richtige Klasse gibt. Zuletzt ruft der Selbsttest `spec.py` mit Befehlszeilen auf, die das Werkzeug einmal falsch gelesen hat, und sieht nach, ob jede Antwort die Zeile enthält, die sie enthalten muss.
+`python model/selftest.py` (etwa eine Minute, weniger als `check`, denn in seinen Kopien rechnet er die kleinen Programme nur bis zu der Zahl von Knoten, die er nennt): baut in eine Kopie des Ordners je einen Mangel ein und sieht nach, ob `check` ihn meldet, und macht je eine Änderung und sieht nach, ob `risk` ihr die richtige Klasse gibt. Zuletzt ruft der Selbsttest `spec.py` mit Befehlszeilen auf, die das Werkzeug einmal falsch gelesen hat, und mit Berichten, für die er vorher etwas in eine Kopie legt, und sieht nach, ob jede Antwort die Zeile enthält, die sie enthalten muss.
 
 `python model/spec.py risk --base origin/main`: die Klasse einer Änderung und ihre Gründe, dazu, wie viele Urteile über die kleinen Programme, den Korpus und die Programme der Beispiele neu gegeben, geändert oder zurückgenommen sind ([[ADR-0033]]).
 
 `python model/spec.py gaps`: was der Spezifikation noch fehlt.
 
-`python model/spec.py sources`: welche nummerierten Sätze von `brainstorming/kern.md` schon eine Regel haben.
+`python model/spec.py sources`: welche nummerierten Sätze von `brainstorming/kern.md` schon eine Regel haben, mit „kern X Nr. N“ als Quelle; in einer eigenen Spalte auch, welche weiteren eine über ihre Quellen haben: wo eine Regel eine Quelle mit Nummer nennt, die der Satz in seinen Klammern nennt, etwa „E9 Regel 11“, oder ihr Wortlaut wörtlich im Satz steht ([[ADR-0072]]). `gaps` zählt einen Satz nur ohne Regel, wenn er auf keinem der beiden Wege eine hat.
 
 ## Sprache
 
