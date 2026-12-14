@@ -429,3 +429,16 @@ SCANNERS['prev'] = resizing(SCANNERS['prev'])
 ```
 
 ![[NR-82]]
+
+## Kleine Programme
+
+Was dieses Kapitel den kleinen Programmen des Treibers beisteuert (`{}` steht für einen Ausdruck), nach [[ADR-0061]] nur in Programmen bis 4 Knoten. Was eine Form verlangt, steht fest im Muster und zählt keinen Knoten: der Delegate als `fn` mit dem Parameter `x`, den der Treiber wie jeden Namen `x` umbenennt, und die übrigen Richtungen einer Größe und einer Lage. Der Treiber nennt keine Bezugsgröße; ein Raster aus `(rel k)` ist dort deshalb `E-GROESSE-02` ([[RASTER-17]]).
+
+```small 4
+(generate (vox {} 1 1) (fn [x] {}))
+(generate (rel {}) (fn [x] {}))
+(size-of {})
+(select {} {} {})
+(texel {} (ivec3 {} 0 0))
+(sample {} (vec3 {} 0.5 0.5))
+```

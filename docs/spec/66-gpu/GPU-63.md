@@ -27,6 +27,12 @@ Folgerung Z9 ([[ADR-0058]]); [[COLL-07]] sagt: „Zustand im Körper hängt am I
     (fold 0 (for-each [i (range 4)] (let [n (+ (prev n 0) 1)] n)) (fn [s x] (+ s x)))))
 ```
 
+Außerhalb eines GPU-Körpers fragt die Regel nicht, ob der Körper Zustand hat; dort ist `(entered?)` im Körper wahr, wenn der Index neu ist ([[EACH-14]]):
+
+```fuga clean value=[true],[false]
+(for-each [x (range 1)] (entered?))
+```
+
 ## Modell
 
 ```python
@@ -34,7 +40,8 @@ Folgerung Z9 ([[ADR-0058]]); [[COLL-07]] sagt: „Zustand im Körper hängt am I
 def state_over_a_seq_on_the_gpu(facts):
     bodies = gpu_bodies(facts)
     for node in facts.notes.get('for-eachs', []):
-        if 'seq' in kinds_in(node, facts) and has_state(node, facts):
-            for line in reported(node, bodies):
+        lines = reported(node, bodies) if 'seq' in kinds_in(node, facts) else []
+        if lines and has_state(node, facts):
+            for line in lines:
                 yield Finding('E-GPU-15', line, 'Zustand im Körper eines for-each über eine Seq geht nur auf der CPU')
 ```

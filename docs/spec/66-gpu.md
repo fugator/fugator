@@ -433,3 +433,11 @@ def scan_readback(node, scope, owner, facts):
 ![[GPU-67]]
 
 ![[GPU-68]]
+
+## Kleine Programme
+
+Was dieses Kapitel den kleinen Programmen des Treibers beisteuert (`{}` steht für einen Ausdruck), nach [[ADR-0061]] nur in Programmen bis 4 Knoten:
+
+```small 4
+(readback {} {})
+```
