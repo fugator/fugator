@@ -5,6 +5,7 @@ title: "Int-Literal außerhalb des Bereichs"
 status: proposed
 decisions:
   - "[[ADR-0017]]"
+implementation: "`settle` in [[54-types]]"
 ---
 # NUM-12 `Int`-Literal außerhalb des Bereichs
 
@@ -16,25 +17,26 @@ Das kleinste `Int` lässt sich als Literal schreiben:
 -2147483648
 ```
 
-Bei einem Literal ohne Punkt hängt es an [[NUM-08]]: Wo ein `Float` erwartet wird, ist `2147483648` die Zahl 2147483648.0, sonst ein Fehler. Das Modell weiß nicht, was erwartet wird, und hält an (Kasten `signatures` in [[20-expressions]]), auch in einem Zweig, der nie läuft. Einen eigenen Fehlercode bekommt der Satz, sobald das Modell Typen kennt.
+Bei einem Literal ohne Punkt hängt es an [[NUM-08]]: Wo ein `Float` erwartet wird, ist `2147483648` die Zahl 2147483648.0:
 
-```fuga clean open=signatures
+```fuga clean value=2147483648.0
+(+ 2147483648 0.0)
+```
+
+Sonst ist es ein `Int` und nach dem Satz ein Fehler. Welchen Code er bekommt, sagt kein Text; das fragt [[NR-92]], und bis dahin hält das Modell an, auch in einem Zweig, der nie läuft:
+
+```fuga clean open=NR-92
 2147483648
 ```
 
-```fuga clean open=signatures
+```fuga clean open=NR-92
 -2147483649
 ```
 
-```fuga clean open=signatures
+```fuga clean open=NR-92
 (if false 2147483648 0)
 ```
 
 ## Modell
 
-```python
-def literal_in_range(node, facts):
-    """A literal without a point outside the range of Int; whether a Float is expected there, only the types know."""
-    if '.' not in node.text and not INT_MIN <= integer(node.text) <= INT_MAX:
-        leave_open(facts, 'signatures', f'Literal {node.text}: ob hier ein Float erwartet wird, sagen die Typen')
-```
+Welchen Typ das Literal hat, weiß erst der Prüfer der Typen ([[54-types]], `settle`); dort hält das Modell an einem `Int` außerhalb des Bereichs an.

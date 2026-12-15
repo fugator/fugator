@@ -11,7 +11,7 @@ implementation: "Ein Raster ist im Modell nur seine Größe und seine Texel ([[6
 
 > Wie ein Raster im Speicher liegt (Kanäle, Texturen, Kacheln, Puffer), ändert keinen Wert; `explain` zeigt es.
 
-Folgerung Z13 ([[ADR-0058]]), aus E9 Regel 2, E10 und kern 6.5. Dasselbe Raster in einer Textur mit vier Kanälen oder in zweien hat dieselben Werte; im Modell gibt es nur die Werte. Records als Texel kennt das Modell noch nicht; es hält schon an `defrecord` (Kasten `records` in [[56-records]]):
+Folgerung Z13 ([[ADR-0058]]), aus E9 Regel 2, E10 und kern 6.5. Dasselbe Raster in einer Textur mit vier Kanälen oder in zweien hat dieselben Werte; im Modell gibt es nur die Werte. Den Typ `Vec2` kennt das Modell nicht; es hält schon an `defrecord` (Kasten `library` in [[20-expressions]]), und ein Raster aus Records kennt es nicht (Kasten `raster-signatures` in [[67-rasters]]):
 
 ```fuga clean open=library size=2x1
 (defrecord Punkt (pos Vec2) (hell Float))

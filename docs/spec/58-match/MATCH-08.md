@@ -2,18 +2,18 @@
 type: rule
 id: MATCH-08
 title: "Kein Ausgang hängt davon ab"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
-implementation: "noch keine: Das Modell kennt `match` nicht (Kasten `patterns` in [[58-match]]) und weder Modi noch Ausgänge"
+implementation: "`covered` in [[58-match]] hält an (Kasten `holes`); Ausgänge kennt das Modell nicht (Kasten `outputs` in [[62-effects]])"
 ---
 # MATCH-08 Kein Ausgang hängt davon ab
 
 > Außer in `:develop` darf, wie bei jeder Baustelle, kein Ausgang davon abhängen.
 
-Bestätigt als Z12 ([[ADR-0036]]), nach `ne-abschluss.md` 6.1a F1 (b): "In `:develop` darf alles von einer Baustelle abhängen; was abhängt, wartet. In `:rehearsal`, `:show` und `:installation` darf kein Ausgang, keine Wirkung und kein Port von einer Baustelle abhängen". Hier hängt der Ausgang `main` an einem `match`, dem der Zweig für `(Aus)` fehlt. Läuft das Programm in `:develop`, ist das erlaubt; in `:rehearsal`, `:show` und `:installation` ist es ein Fehler. Das Modell kennt weder Modi noch Ausgänge und kein `match`:
+Bestätigt als Z12 ([[ADR-0036]]), nach `ne-abschluss.md` 6.1a F1 (b): "In `:develop` darf alles von einer Baustelle abhängen; was abhängt, wartet. In `:rehearsal`, `:show` und `:installation` darf kein Ausgang, keine Wirkung und kein Port von einer Baustelle abhängen". Hier hängt der Ausgang `main` an einem `match`, dem der Zweig für `(Aus)` fehlt. Läuft das Programm in `:develop`, ist das erlaubt; in `:rehearsal`, `:show` und `:installation` ist es ein Fehler. Das Modell kennt keine Modi und hält am Ausgang an (Kasten `outputs` in [[62-effects]]):
 
-```fuga clean open=library
+```fuga clean open=outputs
 (defenum Modus (Ruhe) (Wild) (Aus))
 (let [m (Ruhe)]
   (output main
@@ -24,7 +24,7 @@ Bestätigt als Z12 ([[ADR-0036]]), nach `ne-abschluss.md` 6.1a F1 (b): "In `:dev
 
 Mit dem Zweig für `(Aus)` ist das `match` keine Baustelle, und der Ausgang darf in jedem Modus daran hängen:
 
-```fuga clean open=library
+```fuga clean open=outputs
 (defenum Modus (Ruhe) (Wild) (Aus))
 (let [m (Ruhe)]
   (output main

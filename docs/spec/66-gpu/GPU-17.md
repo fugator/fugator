@@ -17,4 +17,4 @@ Satz N3 zu F2, Karte 2 „A: Alles, was nicht verboten ist“ ([[ADR-0058]]). Ei
 (generate (rel 1.0) (fn [p] (let [x (* p.uv.x 2.0)] (if (< x 1.0) x 1.0))))
 ```
 
-Im Dokument ergibt ein Enum mit Payload unter F2 `[0.25 0.0]`; Enums kennt das Modell nicht (Kasten `enums` in [[56-records]]).
+Im Dokument ergibt ein Enum mit Payload unter F2 `[0.25 0.0]`; ein Raster aus Fällen eines Enums kennt das Modell nicht (Kasten `raster-signatures` in [[67-rasters]]).

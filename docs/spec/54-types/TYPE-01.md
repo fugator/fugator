@@ -2,10 +2,10 @@
 type: rule
 id: TYPE-01
 title: "Gemeinsam in einem Ausdruck"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
-implementation: "noch keine: Das Modell prüft keine Typen (Kasten `signatures` in [[20-expressions]])"
+implementation: "`type_of` und `unify` im Prüfer der Typen ([[54-types]]): Ein Ausdruck bekommt seinen Typ mit den Typen, die seine Stelle erwartet"
 ---
 # TYPE-01 Gemeinsam in einem Ausdruck
 
@@ -19,13 +19,13 @@ Der Satz ist der erste von Antwort A zu F1; Antwort B, die gilt, schließt ihn m
 (rgb (+ 1 2) 0 0)
 ```
 
-In `(+ (* 2 3) 0.5)` wird für das Produkt ein `Float` erwartet ([[NUM-07]]), also auch für `2` und `3`, und das Ergebnis ist 6.5. Ebenso bekommen die Zweige eines `if` den Typ, den die Rechnung erwartet: `(+ (if true 1 2) 0.5)` ergibt 1.5. Das Modell prüft keine Typen und hält an, wo sich ein `Int` und ein `Float` begegnen:
+In `(+ (* 2 3) 0.5)` wird für das Produkt ein `Float` erwartet ([[NUM-07]]), also auch für `2` und `3`, und das Ergebnis ist 6.5. Ebenso bekommen die Zweige eines `if` den Typ, den die Rechnung erwartet: `(+ (if true 1 2) 0.5)` ergibt 1.5:
 
-```fuga clean open=signatures
+```fuga clean value=6.5
 (+ (* 2 3) 0.5)
 ```
 
-```fuga clean open=signatures
+```fuga clean value=1.5
 (+ (if true 1 2) 0.5)
 ```
 

@@ -31,7 +31,6 @@ def scan_every_when(node, scope, owner, facts):
         return
     condition, body = parts
     facts.note('every-whens', node)
-    facts.note('bodies', list(body))
     scan(condition, scope, owner, facts)
     for e in body:
         scan(e, scope, owner, facts)

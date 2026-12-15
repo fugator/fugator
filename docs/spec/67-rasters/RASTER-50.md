@@ -20,7 +20,7 @@ Der Satz aus E9 Regel 15, wörtlich ([[ADR-0058]], Z1.40). Ein Texel vom Typ `Fl
 
 `Color` und `:format` kennt das Modell nicht:
 
-```fuga clean open=signatures size=2x1
+```fuga clean open=raster-signatures size=2x1
 (generate (rel 1.0) (fn [p] 0.1) :format :r16f)
 ```
 

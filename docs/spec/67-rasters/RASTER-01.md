@@ -14,7 +14,7 @@ implementation: "members in [[48-for-each]] kennt kein Raster; was ein Aggregat 
 
 Der Satz aus E9, wörtlich ([[ADR-0058]], Z1.15). In den Beispielen dieses Kapitels ist `a` das Raster `[1.0 2.0 | 3.0 4.0]` aus dem Dokument des Pakets, bei der Bezugsgröße 2 × 2 so gerechnet: `(+ (* 2.0 p.uv.x) (- (* 4.0 p.uv.y) 0.5))` ([[RASTER-11]]). Über ein Raster läuft keine Rechnung, die eine Sammlung braucht. Das Dokument sagt dazu „passt nicht“; welcher Fehler das ist, sagen die Typen, und das Modell hält an wie bei `(for-each [x 5] x)`:
 
-```fuga clean open=signatures size=2x2
+```fuga clean open=raster-signatures size=2x2
 (let [a (generate (rel 1.0) (fn [p] (+ (* 2.0 p.uv.x) (- (* 4.0 p.uv.y) 0.5))))]
   (fold 0.0 a (fn [s x] (+ s x))))
 ```

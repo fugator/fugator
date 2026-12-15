@@ -26,9 +26,9 @@ Mit `:max 0` liefert es keines:
 (range 10 :max 0)
 ```
 
-`:max` ist eine ganze Zahl; was sonst gilt, sagen die Typen:
+`:max` ist eine Zahl von Elementen, ein `Int` wie an `iterate`, wo es Schritte zählt ([[COLL-43]]); seinen Typ nennt kein Satz, das ist eine Lesart ([[ADR-0063]]). Was sonst gilt, sagen die Typen ([[TYPE-04]], [[ADR-0063]] T4):
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@1
 (range 2 :max 4.0)
 ```
 
@@ -42,10 +42,7 @@ def capped(original):
         xs = original(node, env, run)
         if ':max' not in options:
             return xs
-        m = evaluate(options[':max'], env, run)
-        if not is_int(m):
-            not_modelled('signatures', f':max an range in Zeile {node.line} mit {show_value(m)}')
-        return type(xs)(list(xs)[:max(m, 0)])
+        return type(xs)(list(xs)[:max(evaluate(options[':max'], env, run), 0)])
     return evaluate_range
 
 

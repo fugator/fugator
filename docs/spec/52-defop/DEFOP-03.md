@@ -110,9 +110,9 @@ def instance(definition, call):
 def parameters(inst, args, env, run):
     """What the body of an instance sees: the operators on the top level and the parameters, whose context is the instance."""
     inner = Env(dict(env.values), dict(env.places))
-    for p, a in zip(defop_parts(inst)[1], args):
-        inner.values[p.items[0].text] = a
-        inner.places[p.items[0].text] = inst.path
-        run.fresh[(inst.path, p.items[0].text)] = a
+    for name, a in args.items():
+        inner.values[name] = a
+        inner.places[name] = inst.path
+        run.fresh[(inst.path, name)] = a
     return inner
 ```

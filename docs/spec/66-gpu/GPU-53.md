@@ -47,5 +47,9 @@ def eval_readback(node, env, run):
     for newer, older in zip(cells, cells[1:]):
         if newer in run.cells:
             run.fresh[older] = run.cells[newer]
-    return back(run.cells[cells[-1]], node) if cells[-1] in run.cells else begin
+    if cells[-1] not in run.cells:
+        return begin
+    value = back(run.cells[cells[-1]], node)
+    one_kind(f'readback in Zeile {node.line}', (value, begin), ())     # the start value gives the type (66-gpu)
+    return value
 ```
