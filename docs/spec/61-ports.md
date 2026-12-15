@@ -67,6 +67,12 @@ def type_read(node, t):
     return ANY
 ```
 
+Das `:init` eines Lesers liest der Prüfer der Typen wie jeden Ausdruck, auch an einem `control`; ein Name, den dort nichts bindet, hält an `library`. Woher `hue` kommt, weiß das Modell nicht (Kasten `sources`):
+
+```fuga clean open=library
+(control hue :init (prev zz 0.0))
+```
+
 Steht ein Leser nicht so da, sagt die Signatur von `port`, was gilt, und die kennt das Modell nicht (Kasten `signatures` in [[20-expressions]]):
 
 ```fuga open=signatures

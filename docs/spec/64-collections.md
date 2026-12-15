@@ -91,8 +91,6 @@ def scan_operation(node, scope, owner, facts):
     if ':init' in options:
         facts.note('delegates', options[':init'].path)
         facts.note('inits', options[':init'])
-    if with_delegate(node):
-        facts.note('delegates', args[1].path)            # the error is E-SAMMLUNG-07, not a function value
     if head in ('list', 'pool') and args and (head == 'pool' or len(args) == 1) and written_as_type(args[0], scope, owner, facts):
         facts.note('types-written', args[0].path)
         args = args[1:]

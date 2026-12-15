@@ -440,6 +440,13 @@ Hinter `:key` verlangt [[COLL-58]] `E-REIN-02` am `send` in Zeile 1, im Delegate
 (fold 0 [1 2] (do (send 1 -> p) +))
 ```
 
+Ebenso im Delegate am `:init` eines Pools ([[COLL-14]]), auch wo er ein `let` ist, das einen `fn` liefert ([[FN-29]]):
+
+```fuga clean open=effect-purity
+(let [f (fn [i] i)]
+  (pool Int :capacity 2 :init (let [u (send 1 -> p)] f) :domain :cpu))
+```
+
 Im Körper einer Island ist der eigene Ausgang ein Ziel ([[PORT-13]]); im `fn` verlangt [[FN-02]] trotzdem `E-REIN-02` am `send` in Zeile 2:
 
 ```fuga clean open=effect-purity

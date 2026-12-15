@@ -136,6 +136,13 @@ for head in CALLS:
 (sample (generate (rel 1.0) (fn [p] 1.0)) 0.5 :wrap true)
 ```
 
+Das zweite Argument von `generate` ist ein Delegate: Eine Wirkung darin hält das Modell an (Kasten `effect-purity` in [[62-effects]]), auch wo er kein `fn` ist, sondern ein `let`, das einen liefert; ein `send` dort ist dazu `E-GPU-12` ([[GPU-36]]):
+
+```pycon
+>>> gather(read('(let [f (fn [q] 1.0)] (generate (rel 1.0) (let [u (send 1 -> aus)] f)))')).undetermined
+['main-ports: aus in Zeile 1', 'effect-purity: send in Zeile 1 steht, wo keine Wirkung stehen darf']
+```
+
 Der Wert einer Angabe ist ein Ausdruck wie ein Argument, und ein Name in ihm folgt den Regeln der Namen ([[30-names]]):
 
 ```fuga finding=E-NAME-01@1
