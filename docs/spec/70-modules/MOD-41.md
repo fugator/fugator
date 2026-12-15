@@ -44,5 +44,5 @@ def module_named_twice(facts):
     program = facts.modules.program if facts.modules else []
     for m in program:
         if m.name is not None and any(u is not m and u.name == m.name for u in program):
-            yield Finding('E-NAME-02', next(t for t in m.forms if is_form(t, 'module')).line, f'zwei Module heißen {m.name}')
+            yield Finding('E-NAME-02', head_of(m).line, f'zwei Module heißen {m.name}')
 ```

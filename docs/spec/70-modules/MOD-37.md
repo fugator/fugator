@@ -47,7 +47,7 @@ def names_vector(value):
 @rule('MOD-37')
 def module_options(facts):
     for m in facts.modules.program if facts.modules else ():
-        for form in [t for t in m.forms if is_form(t, 'module')][:1]:
+        for form in [t for t in [head_of(m)] if t is not None]:
             pairs = options_of(form, 2)
             if pairs is None or any(k != ':private' or not names_vector(v) for k, v in pairs):
                 yield Finding('E-MODUL-02', form.line, 'hinter dem Namen kennt module nur :private [namen …]')

@@ -74,7 +74,55 @@ Bindet das Modul den Namen selbst, meint er die Bindung ([[LET-08]]):
 (defop glow [(x Float)] -> Float (* (helfer x) 0.5))
 ```
 
+Ebenso eine Island hinter `:from` ([[MOD-14]]):
+
+```fuga finding=E-NAME-07@3
+(module haupt)
+(use anzeige)
+(defisland w :tick 60 :in [(n Int :init 0 :from zaehl)] :out [(y Int :init 0)] (send n -> y))
+(port w y)
+;; ---
+(module takt)
+(defisland zaehl :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+;; ---
+(module anzeige)
+(use takt)
+(defop stand [] -> Int (port zaehl n))
+```
+
 ## Modell
+
+Eine Typvariable ist kein Name eines Moduls ([[TYPE-08]]); dass `stat` einen `defop` `t` trägt, den das Wurzelmodul nicht sieht, ändert an ihr nichts:
+
+```fuga clean value=1
+(module haupt)
+(use mitte)
+(defop id [(x t)] -> t x)
+(id 1)
+;; ---
+(module mitte)
+(use stat)
+(defop m [] -> Int 1)
+;; ---
+(module stat)
+(defop t [] -> Int 2)
+```
+
+Ob ein Name klein geschrieben ist, zählt nach seinem ersten Zeichen ([[TYPE-08]]); `tA` ist eine Typvariable:
+
+```fuga clean value=1
+(module haupt)
+(use mitte)
+(defop id [(x tA)] -> tA x)
+(id 1)
+;; ---
+(module mitte)
+(use stat)
+(defop m [] -> Int 1)
+;; ---
+(module stat)
+(defop tA [] -> Int 2)
+```
 
 ```python
 @rule('MOD-13')

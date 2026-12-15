@@ -26,6 +26,14 @@ An zwei Ausgänge darf `main` verschiedene Typen senden:
 (send true -> q)
 ```
 
+`show` ist kein Ausgang von `main` ([[PORT-32]]):
+
+```fuga clean open=builtin-targets
+(send 1 -> p)
+(send 1 -> show)
+(send true -> show)
+```
+
 ## Modell
 
 ```python

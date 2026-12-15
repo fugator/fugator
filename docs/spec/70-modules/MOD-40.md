@@ -43,8 +43,8 @@ Jeder Name einmal meldet nichts:
 @rule('MOD-40')
 def name_twice(facts):
     for m in facts.modules.program if facts.modules else ():
-        for form in [t for t in m.forms if is_form(t, 'module')][:1] + uses_of(m):
-            for k, v in options_of(form, 2 if is_form(form, 'module') else 1 + len(named(form))) or ():
+        for form in [t for t in [head_of(m)] if t is not None] + uses_of(m):
+            for k, v in options_of(form, 1 + len(named(form))) or ():
                 words = [text_of(x) for x in v.items] if isinstance(v, Seq) else []
                 if len(set(words)) < len(words):
                     yield Finding('E-MODUL-02', form.line, f'ein Name steht zweimal hinter {k}')

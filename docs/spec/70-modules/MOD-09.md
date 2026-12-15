@@ -55,7 +55,7 @@ Ein Name hinter `:only`, den `fx` öffentlich trägt, meldet nichts:
 @rule('MOD-09')
 def only_unknown(facts):
     for m in facts.modules.program if facts.modules else ():
-        for use in uses_of(m):
+        for use in uses_of(m) if m not in facts.modules.outside else ():     # MOD-52, NR-59
             pairs = dict(options_of(use, 1 + len(named(use))) or ())
             found = [u for u in facts.modules.program if named(use) == [u.name]]
             only = pairs.get(':only')

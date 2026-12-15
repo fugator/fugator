@@ -92,14 +92,24 @@ class Inputs(Frame):
     island: object = None     # the head of the island whose body this is
 
 
+class Heads(dict):
+    """The heads of the islands by name; main has none, its outputs stand under main (PORT-32)."""
+    main = {}
+
+
+HEAD_PARTS = []           # functions(trees, heads): what a later chapter adds to the heads (61-ports: the outputs of main)
+
+
 def island_heads(trees):
     """The heads of the islands written on the top level, by name; of two with the same name the first (ISLAND-16)."""
-    heads = {}
+    heads = Heads()
     for tree in trees:
         if is_call(tree) and tree.items[0].text == 'defisland':
             head = island_head(tree)
             if head is not None and head_fault(head) is None and None not in (entries(head, ':in'), entries(head, ':out')):
                 heads.setdefault(head.name.text, head)
+    for add in HEAD_PARTS:
+        add(trees, heads)
     return heads
 
 

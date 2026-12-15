@@ -40,6 +40,17 @@ Welche Deklarationen Nachrichten annehmen, weiß das Modell noch nicht (NG, NK);
 
 ## Modell
 
+Ebenso eine Island mit Vorsatz ([[MOD-21]]):
+
+```fuga finding=E-PORT-04@3
+(module haupt)
+(use takt :as t)
+(send 1 -> t/zaehl)
+;; ---
+(module takt)
+(defisland zaehl :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+```
+
 ```python
 @rule('PORT-33')
 def main_target_takes_none(facts):

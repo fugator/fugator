@@ -73,12 +73,32 @@ Mit einer Instanz meldet der Prüfer nichts ([[MOD-49]]):
 (defop wiege [] -> Float (groesse (P :x 0.5)))
 ```
 
+Auch `derive` schreibt eine Instanz ([[IFACE-07]]); zweimal `(derive Eq P)` in zwei Modulen meldet der Prüfer an beiden:
+
+```fuga finding=E-TYP-14@10,E-TYP-14@14
+(module haupt)
+(use extra noch)
+1
+;; ---
+(module formen)
+(defrecord P (x Int))
+;; ---
+(module extra)
+(use formen)
+(derive Eq P)
+;; ---
+(module noch)
+(use formen)
+(derive Eq P)
+```
+
 ```python
 @rule('MOD-50')
 def instance_in_two_modules(facts):
-    trees = [t for t in facts.top if is_form(t, 'instance') and len(t.items) > 2] if facts.modules else []
+    trees = [t for t in facts.top if (is_form(t, 'instance') or is_form(t, 'derive')) and len(t.items) > 2] if facts.modules else []
     for t in trees:
-        same = [u for u in trees if text_of(u.items[1]) == text_of(t.items[1]) and text_of(u.items[2]) == text_of(t.items[2])]
-        if same[0] is t and any(module_of(u.path, facts) is not module_of(t.path, facts) for u in same):
-            yield Finding('E-TYP-14', t.line, f'({text_of(t.items[1])} {text_of(t.items[2])}) hat in einem anderen Modul eine Instanz')
+        key = text_of(t.items[1]), text_of(t.items[2])
+        same = [u for u in trees if (text_of(u.items[1]), text_of(u.items[2])) == key]
+        if same[0] is t and any(module_of(u, facts) is not module_of(t, facts) for u in same):
+            yield Finding('E-TYP-14', t.line, '({} {}) hat in einem anderen Modul eine Instanz'.format(*key))
 ```

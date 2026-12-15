@@ -34,6 +34,15 @@ Aus F7, Antwort A ([[ADR-0056]]), als Satz N18; der Code ist neu. Ein Eingang is
 
 ## Modell
 
+Benutzt das Modul ein Modul, das nicht im Programm steht, kann das Ziel von dort kommen; das Modell meldet es nicht und hält am `use` an ([[MOD-46]], [[MOD-52]]):
+
+```fuga clean open=library-modules
+(module haupt)
+(use fehlt)
+(defisland w :tick 60 :out [(p Float :init 0.0)]
+  (send 1.0 -> liste))
+```
+
 ```python
 @rule('PORT-15')
 def unknown_target(facts):

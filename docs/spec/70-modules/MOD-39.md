@@ -45,8 +45,8 @@ Beide Namen in einem `:private` melden nichts:
 @rule('MOD-39')
 def option_twice(facts):
     for m in facts.modules.program if facts.modules else ():
-        for form in [t for t in m.forms if is_form(t, 'module')][:1] + uses_of(m):
-            keys = [k for k, v in options_of(form, 2 if is_form(form, 'module') else 1 + len(named(form))) or ()]
+        for form in [t for t in [head_of(m)] if t is not None] + uses_of(m):
+            keys = [k for k, v in options_of(form, 1 + len(named(form))) or ()]
             if len(set(keys)) < len(keys):
                 yield Finding('E-MODUL-02', form.line, 'eine Angabe steht zweimal')
 ```

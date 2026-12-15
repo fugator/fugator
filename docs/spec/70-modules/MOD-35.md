@@ -28,6 +28,14 @@ Ein `(module …)` allein meldet nichts:
 1
 ```
 
+Nur das erste `(module …)` gibt dem Modul Namen und `:private`; am zweiten meldet der Prüfer nur, dass es das zweite ist:
+
+```fuga finding=E-MODUL-02@2
+(module haupt)
+(module Zwei :x [a a] :x [b])
+1
+```
+
 ```python
 @rule('MOD-35')
 def module_twice(facts):

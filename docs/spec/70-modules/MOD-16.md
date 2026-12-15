@@ -46,12 +46,28 @@ Steht die Island nur in einem Modul, gibt es sie einmal:
 (defisland zaehl :tick 60 :out [(n Int :init 0)] (send 1 -> n))
 ```
 
+In seinem Modul meint der Name die eigene Island ([[MOD-14]]); am `port` meldet der Prüfer nichts, auch wo eine Island desselben Namens in einem Modul steht, das `haupt` nicht sieht:
+
+```fuga finding=E-NAME-02@3,E-NAME-02@10
+(module haupt)
+(use mitte)
+(defisland zaehl :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(port zaehl n)
+;; ---
+(module mitte)
+(use takt)
+;; ---
+(module takt)
+(defisland zaehl :tick 60 :out [(n Int :init 0)] (send 2 -> n))
+```
+
 ```python
 @rule('MOD-16')
 def island_in_two_modules(facts):
     nodes = facts.notes.get('islands', []) if facts.modules else []
     for node in nodes:
-        same = [n for n in nodes if text_of(n.items[1]) == text_of(node.items[1])]
-        if same[0] is node and any(module_of(n.path, facts) is not module_of(node.path, facts) for n in same):
-            yield Finding('E-NAME-02', node.line, f'die Island {text_of(node.items[1])} hat ein anderes Modul auch')
+        name = text_of(node.items[1])
+        same = [n for n in nodes if text_of(n.items[1]) == name]
+        if same[0] is node and any(module_of(n, facts) is not module_of(node, facts) for n in same):
+            yield Finding('E-NAME-02', node.line, f'die Island {name} hat ein anderes Modul auch')
 ```

@@ -36,3 +36,26 @@ Nennt `:as` ein Modul, das nicht im Programm steht, hält das Modell an seinem `
 (use core :as c)
 (c/glow 1.0)
 ```
+
+Auch eine Island, nach `port` und nach `:from` ([[MOD-14]]):
+
+```fuga clean value=0,1,1,1
+(module haupt)
+(use takt :as t)
+(port t/zaehl n)
+;; ---
+(module takt)
+(defisland zaehl :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+```
+
+Ein Eingang, der die Island über ihren Vorsatz liest; vor der ersten Nachricht gilt sein `:init` ([[PORT-20]]):
+
+```fuga clean value=5,5,1,1
+(module haupt)
+(use takt :as t)
+(defisland w :tick 60 :in [(n Int :from t/zaehl :init 5)] :out [(y Int :init 5)] (send n -> y))
+(port w y)
+;; ---
+(module takt)
+(defisland zaehl :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+```

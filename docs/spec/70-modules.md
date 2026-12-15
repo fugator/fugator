@@ -18,7 +18,7 @@ Eingebaut heißen hier die Namen aus kern 1.3, die Fälle `Ok`, `Err`, `Some` un
 
 ## Ein Programm aus mehreren Modulen
 
-Ein Beispiel aus mehreren Modulen steht in einem Block: Eine Zeile `;; ---` trennt die Module, das erste ist das Wurzelmodul, und die Zeilen zählen durch den ganzen Block ([[ADR-0075]] Satz 1). Für Fuga ist die Zeile ein Kommentar. Ein Modul hinter der ersten Trennzeile, das kein `(module …)` hat, könnte kein `use` erreichen; ein solcher Block ist falsch geschrieben, und das Modell lehnt ihn ab.
+Ein Beispiel aus mehreren Modulen steht in einem Block: Eine Zeile `;; ---` trennt die Module, das erste ist das Wurzelmodul, und die Zeilen zählen durch den ganzen Block ([[ADR-0075]] Satz 1). Für Fuga ist die Zeile ein Kommentar. Einen solchen Block geben die Werkzeuge dem Leser als `Block`: `spec.py` jedes Beispiel und jedes Programm von `run`, der Treiber des Korpus jede Datei mit den Modulen, die sie erreicht. Jeden anderen Text liest der Leser als ein Modul. Ein Modul hinter der ersten Trennzeile eines Blocks, das kein `(module …)` hat, könnte kein `use` erreichen; ein solcher Block ist falsch geschrieben, und das Modell lehnt ihn ab.
 
 Der Leser macht aus den Modulen eines Programms die Bäume eines Programms ([[10-reading]], `PROGRAMS`). Er nimmt das Wurzelmodul und jedes Modul, das `use` von dort erreicht ([[MOD-33]]), in der Folge des Blocks. Hat das Programm mehr als ein Modul, gibt er jedem Namen, den ein Modul definiert, seinen Namen im Programm: den Namen mit der Nummer des Moduls in geschweiften Klammern, `glow{1}`. Kein Wort eines Texts trägt eine geschweifte Klammer ([[READ-01]]), also trifft kein solcher Name einen geschriebenen. Den Namen einer Island lässt er, wie er ist; er ist im Programm eindeutig ([[MOD-15]]). Dann schreibt er in jedem Modul jedes Wort um, das einen solchen Namen meint, so wie das Modul ihn sieht: einen eigenen, einen, den `use` bringt, oder einen mit Vorsatz. Was nach den Regeln keinen Namen des Programms meint, bleibt, wie es ist. Ein Ausdruck auf oberster Ebene eines Moduls, das nicht das Wurzelmodul ist, kommt nicht ins Programm; [[MOD-25]] meldet ihn. Alle anderen Kapitel sehen danach ein Programm, wie es in einer Datei stünde, mit den Zeilen des Blocks.
 
@@ -30,6 +30,11 @@ Nicht umgeschrieben werden die Wörter, die keinen Namen eines Moduls nennen: da
 SEPARATOR = ';; ---'
 
 
+class Block(str):
+    """A text the tools give as a block of modules (ADR-0075 sentence 1); in any other text a line ;; --- is a comment
+    like every other (READ-02)."""
+
+
 @dataclass(eq=False)
 class Module:
     name: object          # the name its (module …) gives it; None for a root module without one (MOD-32)
@@ -37,7 +42,6 @@ class Module:
     index: int            # its place in the block; 0 is the root module
     places: list = field(default_factory=list)     # the places of its forms in the program, (k,) each
     dropped: list = field(default_factory=list)    # its expressions on the top level, where it is not the root (MOD-25)
-    outside: bool = False     # a use of it names a module that is not in the program (MOD-46, MOD-52)
 
 
 @dataclass
@@ -45,6 +49,7 @@ class Modules:
     block: list           # every module of the block, the root first
     program: list         # the root and every module use reaches from it (MOD-33)
     forced: list          # (code, place, word, module) where a word means a name the module does not see
+    outside: list         # the modules whose sight is not known: a use names a module that is not in the program (MOD-52), or has :only and :as (NR-59)
 
 
 class Program(tuple):
@@ -58,20 +63,25 @@ def is_form(tree, head):
 
 def pieces(text, trees):
     """The modules of a block (ADR-0075 sentence 1): a line ;; --- divides them, the first is the root."""
-    cuts = [n for n, line in enumerate(text.split('\n'), 1) if line.strip() == SEPARATOR]
+    cuts = [n for n, line in enumerate(text.split('\n'), 1) if line.strip() == SEPARATOR] if isinstance(text, Block) else []
     out = [Module(None, [], k) for k in range(len(cuts) + 1)]
     for tree in trees:
         out[sum(c < tree.line for c in cuts)].forms.append(tree)
     for m in out:
-        form = next((t for t in m.forms if is_form(t, 'module')), None)
+        form = head_of(m)
         m.name = text_of(form.items[1]) if form is not None and len(form.items) > 1 else None
         if m.index and form is None:
             raise ValueError(f'das {m.index + 1}. Modul des Blocks hat kein (module …), und kein use kann es erreichen')
     return out
 
 
+def head_of(module):
+    """Its first (module …): it alone gives the module its name and its :private (MOD-35)."""
+    return next((t for t in module.forms if is_form(t, 'module')), None)
+
+
 def named(use):
-    """The modules a use names: what stands before its first keyword."""
+    """The modules a use names, or the name a (module …) gives: what stands before its first keyword."""
     out = []
     for item in use.items[1:]:
         if is_keyword(item):
@@ -109,8 +119,10 @@ def carried(module):
     out = []
     for t in module.forms:
         head = t.items[0].text if is_call(t) else None
-        if head in ('defop', 'defisland') and len(t.items) > 1 and is_name(t.items[1]):
-            out.append((t.items[1].text, 'defop' if head == 'defop' else 'island', None))
+        if head == 'defop' and defop_parts(t) is not None:
+            out.append((t.items[1].text, 'defop', None))
+        elif head == 'defisland':
+            out += [(n, 'island', None) for n in written_islands([t])]
         elif head == 'defrecord' and record_parts(t) is not None:
             out.append((t.items[1].text, 'type', None))
         elif head == 'defenum' and enum_parts(t) is not None:
@@ -124,7 +136,7 @@ def carried(module):
 
 def private(module):
     """The names (module m :private [a …]) names (MOD-26)."""
-    form = next((t for t in module.forms if is_form(t, 'module')), None)
+    form = head_of(module)
     pairs = options_of(form, 2) if form is not None else None
     return {text_of(n) for k, v in pairs or () if k == ':private' and isinstance(v, Seq) for n in v.items}
 
@@ -137,9 +149,11 @@ def public(module):
 
 
 def in_program(module, name, kind, many):
-    """The name of a definition in a program of more than one module: with the number of its module in braces. An
+    """The name of a definition in a program of more than one module: with the number of its module in braces, as
+    well as a type, a case or an interface that has the name of one of the library, which it hides (MOD-30). An
     island keeps its name (MOD-15)."""
-    return name if kind == 'island' or not many else f'{name}{{{module.index}}}'
+    hides = kind in ('type', 'case', 'interface') and name in LIBRARY_NAMES and name not in BUILT_IN
+    return name if kind == 'island' or not (many or hides) else f'{name}{{{module.index}}}'
 
 
 @dataclass
@@ -149,7 +163,7 @@ class Sight:
     brought: dict         # name -> [name in the program, …], one for each module whose use brings it without a prefix
     prefixed: dict        # x -> module, for each (use m :as x); None where m is not in the program
     islands: set          # the islands it sees (MOD-14)
-    outside: bool = False     # a use names a module that is not in the program (MOD-52)
+    outside: bool = False     # a use names a module that is not in the program (MOD-52), or has :only and :as (NR-59)
 
 
 def sight(m, program, many):
@@ -159,6 +173,8 @@ def sight(m, program, many):
     for use in uses_of(m):
         pairs = dict(options_of(use, 1 + len(named(use))) or ())
         only = pairs.get(':only')
+        if only is not None and ':as' in pairs:
+            s.outside = True                              # what such a use brings is open (NR-59)
         for name in named(use):
             found = [u for u in program if u.name == name]
             s.outside = s.outside or not found
@@ -198,7 +214,7 @@ def meaning(word, s, m, program, many):
             return word, None                             # a module that is not in the program (library-modules)
         if u is not None and name in public(u):
             return in_program(u, name, public(u)[name], many), None
-        return elsewhere(name, ([u] if u is not None else []) + program, many, word), 'E-NAME-07'
+        return elsewhere(name, ([u] if u is not None else []) + program, many, word), None if s.outside else 'E-NAME-07'
     if word in s.brought:
         return s.brought[word][0], 'E-NAME-06' if len(s.brought[word]) > 1 else None
     if given(word):
@@ -212,53 +228,70 @@ def elsewhere(name, modules, many, otherwise):
     return next((in_program(u, n, kind, many) for u in modules for n, kind, owner in carried(u) if n == name), otherwise)
 
 
-def kept(node, top):
+def kept(node):
     """The places under a form, counted from the form, where a word names no definition of a module: the field of a
-    record or of a payload, the name of an island, a port, a control or a declaration, and a target."""
+    record or of a payload, the name of an island, of its entries and of the islands after :from, a port, a control,
+    and a target. What a declaration names the model does not read (library)."""
     if not is_call(node):
         return set()
     head, items = node.items[0].text, node.items
     if head == 'defrecord':
-        return {(i, 0) for i, f in enumerate(items) if i > 1 and is_call(f)}
+        return {(i, 0) for i, f in enumerate(items) if is_call(f)}
     if head == 'defenum':
-        return {(i, j, 0) for i, c in enumerate(items) if i > 1 and is_call(c)
-                for j, p in enumerate(c.items) if j and is_call(p) and len(p.items) == 2 and p.items[0].text[:1].islower()}
+        return {(i, j, 0) for i, c in enumerate(items) if is_call(c) for j, p in enumerate(c.items) if payload_part(p) is not p}
     if head == 'defisland':
-        return {(1,)} | {place for i, v in enumerate(items) if isinstance(v, Seq) and v.open == '['
-                         for j, e in enumerate(v.items) if isinstance(e, Seq) for place in island_entry(e, (i, j))}
+        return {(1,)} | {(i, j, 0) for i, j, e in island_entries(node)} | island_sources(node)
     if head in ('port', 'control'):
         return {(1,), (2,)}
     if head in ('send', 'emit'):
         return {(i + 1,) for i, x in enumerate(items) if text_of(x) == '->'}
-    return {(1,)} if top and is_declaration(node) else set()
+    return set()
 
 
-def island_entry(entry, place):
-    """In an entry (name Typ :from i …) of an island: its name, and the island after :from."""
-    return [place + (0,)] + [place + (k + 1,) for k, x in enumerate(entry.items) if text_of(x) == ':from']
+def island_entries(node):
+    """(i, j, entry) for each entry (name Typ :from i …) in a vector of the head of an island."""
+    return [(i, j, e) for i, v in enumerate(node.items) if isinstance(v, Seq) and v.open == '['
+            for j, e in enumerate(v.items) if isinstance(e, Seq)]
 
 
-def renamed(node, place, rename, skip=frozenset()):
-    """The node with each word as rename gives it, but not at the places skip names, counted from the node."""
+def island_sources(node):
+    """The places of the islands after :from in the head of an island, counted from the form."""
+    return {(i, j, k + 1) for i, j, e in island_entries(node) for k, (x, y) in enumerate(zip(e.items, e.items[1:]))
+            if text_of(x) == ':from'}
+
+
+def island_refs(node):
+    """The places under a form, counted from the form, where a word names an island: after port, after :from in the
+    head of an island, and a target (MOD-14, MOD-21)."""
+    if is_form(node, 'port'):
+        return {(1,)}
+    if is_form(node, 'send') or is_form(node, 'emit'):
+        return {(i + 1,) for i, x in enumerate(node.items) if text_of(x) == '->'}
+    if is_form(node, 'defisland'):
+        return island_sources(node)
+    return set()
+
+
+def renamed(node, place, rename, keep, skip=frozenset(), refs=frozenset()):
+    """The node with each word as rename gives it, but not at the places skip names, counted from the node; a word
+    at a place refs names as keep gives it."""
     if () in skip:
-        return node
+        return keep(node, place) if () in refs and isinstance(node, Atom) else node
     if isinstance(node, Atom):
         return rename(node, place)
     if is_form(node, 'module') or is_form(node, 'use'):
         return node
-    skip = set(skip) | kept(node, len(place) == 1)
-    return Seq(node.open, tuple(renamed(item, place + (i,), rename, {p[1:] for p in skip if p[:1] == (i,)})
-                                for i, item in enumerate(node.items)), node.line)
+    skip, refs = set(skip) | kept(node), set(refs) | island_refs(node)
+    return Seq(node.open, tuple(renamed(item, place + (i,), rename, keep, {p[1:] for p in skip if p[:1] == (i,)},
+                                        {p[1:] for p in refs if p[:1] == (i,)}) for i, item in enumerate(node.items)), node.line)
 
 
 def island_words(node, place):
     """(place, word) for each name of an island a form reads: (port i …) and :from i (MOD-13, MOD-14)."""
-    out = []
-    if is_form(node, 'port') and len(node.items) > 1:
-        out.append((place + (1,), node.items[1].text))
-    for p in (kept(node, False) if is_form(node, 'defisland') else ()):
-        if p[-1] and len(p) == 3:
-            out.append((place + p, node.items[p[0]].items[p[1]].items[p[2]].text))
+    first = next(iter(node.items[1:]), None) if is_form(node, 'port') else None
+    out = [] if first is None else [(place + (1,), text_of(first))]
+    if is_form(node, 'defisland'):
+        out += [(place + p, text_of(node.items[p[0]].items[p[1]].items[p[2]])) for p in island_sources(node)]
     for i, item in enumerate(node.items if isinstance(node, Seq) else ()):
         out += island_words(item, place + (i,))
     return out
@@ -274,11 +307,12 @@ def modules_read(text, trees):
     program; and what the reader found about the modules."""
     block = pieces(text, trees)
     program = reached(block)
-    many, flat, forced = len(program) > 1, [], []
+    many, flat, forced, outside = len(program) > 1, [], [], []
     islands = {n: u for u in program for n, kind, owner in carried(u) if kind == 'island'}
     for m in program:
         s = sight(m, program, many)
-        m.outside = s.outside
+        if s.outside:
+            outside.append(m)
 
         def rename(atom, place, m=m, s=s):
             first, dot, rest = atom.text.partition('.')
@@ -288,28 +322,40 @@ def modules_read(text, trees):
             if code is not None:
                 forced.append((code, place, first, m))
             return Atom(new + dot + rest, atom.line)
+
+        def keep(atom, place, m=m, s=s):
+            """An island with a prefix: the island of the module :as names (MOD-21), else MOD-23 reports it."""
+            alias, _, name = atom.text.partition('/')
+            if not is_prefixed(atom.text) or s.outside:
+                return atom
+            if s.prefixed.get(alias) is not None and public(s.prefixed[alias]).get(name) == 'island':
+                return Atom(name, atom.line)
+            forced.append(('E-NAME-07', place, atom.text, m))
+            return atom
         for tree in m.forms:
             if m.index and not definition(tree):
                 m.dropped.append(tree)
                 continue
             k = len(flat)
             m.places.append((k,))
-            flat.append(placed(renamed(tree, (k,), rename), (k,)))
+            flat.append(placed(renamed(tree, (k,), rename, keep), (k,)))
             forced += [('E-NAME-07', place, w, m) for place, w in island_words(tree, (k,))
                        if w in islands and islands[w] is not m and w not in s.islands and not s.outside]
     out = Program(flat)
-    out.modules = Modules(block, program, forced)
+    out.modules = Modules(block, program, forced, outside)
     return out
 
 
 PROGRAMS.append(modules_read)
 ```
 
-Hat der Text keine Trennzeile, ist er ein Modul, und der Leser gibt seine Bäume, wie sie sind:
+Hat der Text keine Trennzeile, ist er ein Modul, und der Leser gibt seine Bäume, wie sie sind. Ebenso, wenn der Text kein Block ist: Dann ist `;; ---` ein Kommentar wie jeder andere ([[READ-02]]):
 
 ```pycon
 >>> [text_of(t) for t in read('(module haupt)\n(defop f [] -> Int 1)\n(f)')]
 ['(module haupt)', '(defop f [] -> Int 1)', '(f)']
+>>> [text_of(t) for t in read('(defop f [] -> Int 1)\n;; ---\n(f)')]
+['(defop f [] -> Int 1)', '(f)']
 >>> [m.name for m in read('(module haupt)\n(f)').modules.program], read('1').modules.program[0].name is None
 (['haupt'], True)
 ```
@@ -317,7 +363,7 @@ Hat der Text keine Trennzeile, ist er ein Modul, und der Leser gibt seine Bäume
 Mit zwei Modulen tragen die Namen ihre Nummer; der Name im Wurzelmodul meint den aus `fx`, den `use` bringt:
 
 ```pycon
->>> [text_of(t) for t in read('(use fx)\n(glow 1.0)\n;; ---\n(module fx)\n(defop glow [(x Float)] -> Float x)')]
+>>> [text_of(t) for t in read(Block('(use fx)\n(glow 1.0)\n;; ---\n(module fx)\n(defop glow [(x Float)] -> Float x)'))]
 ['(use fx)', '(glow{1} 1.0)', '(module fx)', '(defop glow{1} [(x Float)] -> Float x)']
 ```
 
@@ -326,14 +372,14 @@ Ein Feld, ein Port, eine Island und ein Ziel behalten ihr Wort, auch wo ein Modu
 ```pycon
 >>> text = ('(use a)\n(defrecord P (x Float))\n(defisland x :tick 60 :out [(x Int :init 0)] (send 1 -> x))\n'
 ...         '(defenum E (C (x Float)))\n(+ (port x x) (x))\n;; ---\n(module a)\n(defop x [] -> Int 2)')
->>> [text_of(t) for t in read(text)][1:5]
+>>> [text_of(t) for t in read(Block(text))][1:5]
 ['(defrecord P{0} (x Float))', '(defisland x :tick 60 :out [(x Int :init 0)] (send 1 -> x))', '(defenum E{0} (C{0} (x Float)))', '(+ (port x x) (x{1}))']
 ```
 
 Ein Modul hinter der ersten Trennzeile ohne `(module …)` kann kein `use` erreichen:
 
 ```pycon
->>> read('(use fx)\n;; ---\n(defop f [] -> Int 1)')
+>>> read(Block('(use fx)\n;; ---\n(defop f [] -> Int 1)'))
 Traceback (most recent call last):
 ValueError: das 2. Modul des Blocks hat kein (module …), und kein use kann es erreichen
 ```
@@ -355,20 +401,23 @@ ValueError: das 2. Modul des Blocks hat kein (module …), und kein use kann es 
 def scan_module(node, scope, owner, facts):
     if len(node.path) > 1:
         facts.note('nested-modules', node)
+    words = {text_of(x) for x in node.items}
+    if node.items[0].text == 'use' and ':only' in words and ':as' in words:
+        leave_open(facts, 'NR-59', f'use mit :only und :as in Zeile {node.line}')
 
 
 SCANNERS['use'] = scan_module
 
 
-def module_of(place, facts):
-    """The module in which the form at this place of the program stands."""
-    return next(m for m in facts.modules.program if place[:1] in m.places)
+def module_of(tree, facts):
+    """The module in which a form on the top level of the program stands."""
+    return next(m for m in facts.modules.program if tree.path in m.places)
 
 
 def own_words(m, form):
     """What may stand after :private: a name the module defines or declares and that is no case (MOD-27)."""
     names = {n for n, kind, owner in carried(m) if kind != 'case'}
-    return names | {text_of(t.items[1]) for t in m.forms if is_declaration(t) and len(t.items) > 1}
+    return names | declared_names(m.forms)
 ```
 
 ![[MOD-34]]
@@ -395,6 +444,8 @@ def own_words(m, form):
 
 ![[MOD-45]]
 
+![[NR-59]]
+
 ![[MOD-46]]
 
 ![[MOD-52]]
@@ -406,7 +457,7 @@ Wo der Leser ein Wort auf einen Namen umgeschrieben hat, den das Modul nicht sie
 ```python
 def defines(b, facts):
     """The binding is the name a module defines: a defop, a record, an enum, a case, an interface or a method."""
-    head = text_of(facts.top[b.place[0]].items[0]) if len(b.place) == 1 and is_call(facts.top[b.place[0]]) else None
+    head = text_of(facts.top[b.place[0]].items[0]) if len(b.place) == 1 else None
     return head in ('defrecord', 'defenum', 'definterface') or head == 'defop' and b.index is None
 
 
@@ -415,7 +466,14 @@ def meant_here(place, word, facts):
     use = next((u for u in facts.uses if u.path == place), None)
     if use is not None:
         return use.binding is None or defines(use.binding, facts)
+    if word[:1].islower() and not is_prefixed(word) and not names_island(place, facts):
+        return False                                      # a type variable (TYPE-08) or the name of a method in an instance
     return not any(b.name == word and b.place == place[:len(b.place)] and not defines(b, facts) for b in facts.bindings)
+
+
+def names_island(place, facts):
+    """Does the word at this place name an island: after port, after :from, or as a target?"""
+    return any(len(place) > d and place[-d:] in island_refs(node_at(facts, place[:-d])) for d in (1, 3))
 
 
 def forced_findings(facts, code, prefixed):

@@ -30,3 +30,16 @@ Bis NM die Module der Bibliothek nennt, hält das Modell an `(use fehlt)` an; an
 ```
 
 Der Leser lässt in einem solchen Modul jeden Befund `E-NAME-07` aus ([[70-modules]], `meaning`).
+
+Das gilt auch für einen Namen hinter `:only` ([[MOD-09]]) und einen Namen mit Vorsatz ([[MOD-23]]):
+
+```fuga clean open=library-modules
+(module haupt)
+(use fehlt)
+(use fx :only [weich])
+(q/glow 1.0)
+;; ---
+(module fx)
+(defop helfer [(x Float)] -> Float (* x 10.0))
+(defop glow [(x Float)] -> Float (* (helfer x) 0.5))
+```

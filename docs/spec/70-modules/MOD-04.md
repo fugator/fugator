@@ -28,3 +28,11 @@ N4 zu F1, Karte 1 ([[ADR-0073]]).
 (defrecord P (x Float) (y Float))
 (defop fb [] -> Float (let [p (P :x 0.25 :y 1.0)] p.y))
 ```
+
+Ein Wert zeigt den Namen, wie das Programm ihn schreibt ([[ADR-0063]], T2), aus welchem Modul der Typ auch kommt:
+
+```pycon
+>>> text = '(module haupt)\n(use a b)\n(fa)\n;; ---\n(module b)\n(defop fb [] -> Int 1)\n;; ---\n(module a)\n(defrecord P (x Float))\n(defop fa [] -> P (P :x 0.5))'
+>>> show_value(run_program(read(Block(text)), 1)[0])
+'(P :x 0.5)'
+```

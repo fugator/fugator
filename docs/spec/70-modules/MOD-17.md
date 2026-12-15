@@ -23,7 +23,7 @@ In zwei Modulen gilt [[MOD-03]]; mit anderen Namen ergibt der `match` 1:
 
 ```fuga clean value=1
 (module haupt)
-(use a)
+(use a b)
 (match (Go) ((Go) 1) (_ 2))
 ;; ---
 (module a)

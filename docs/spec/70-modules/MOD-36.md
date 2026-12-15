@@ -35,6 +35,13 @@ So heißen die Module des Korpus:
 1
 ```
 
+Nur der erste Buchstabe eines Teils muss klein sein:
+
+```fuga clean value=1
+(module abend.fX)
+1
+```
+
 ## Modell
 
 ```python
@@ -47,7 +54,7 @@ def module_path(word):
 @rule('MOD-36')
 def module_misnamed(facts):
     for m in facts.modules.program if facts.modules else ():
-        for form in [t for t in m.forms if is_form(t, 'module')][:1]:
+        for form in [t for t in [head_of(m)] if t is not None]:
             if len(form.items) < 2 or not module_path(form.items[1]):
                 yield Finding('E-MODUL-02', form.line, 'der Name des Moduls ist kein Pfad aus Namen mit Kleinbuchstaben')
 ```

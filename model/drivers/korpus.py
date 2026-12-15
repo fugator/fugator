@@ -51,16 +51,17 @@ class Programs:
 
     def __init__(self, api, files):
         self.api, self.texts, self.own = api, dict(files), {}
+        self.modular = all(hasattr(api, n) for n in ('Block', 'is_form', 'named'))    # a model before modules reads each file alone
         self.trees = {name: api.read(text) for name, text in self.texts.items()}
         self.carriers = {}                               # the name in (module …) -> the files that carry it
-        for name, trees in self.trees.items():
+        for name, trees in self.trees.items() if self.modular else ():
             form = next((t for t in trees if api.is_form(t, 'module') and len(t.items) > 1), None)
             if form is not None:
                 self.carriers.setdefault(api.text_of(form.items[1]), []).append(name)
 
     def used(self, name):
         """(line of the use, file it names) for each use of the file, in the order of the text."""
-        return [(use.line, other) for use in self.trees[name] if self.api.is_form(use, 'use')
+        return [(use.line, other) for use in self.trees[name] if self.modular and self.api.is_form(use, 'use')
                 for module in self.api.named(use) for other in self.carriers.get(module, [])]
 
     def reached(self, name):
@@ -82,7 +83,8 @@ class Programs:
             more = self.texts[other].rstrip('\n').split('\n')
             parts.append((len(lines) + 2, len(lines) + 1 + len(more), other))
             lines += [SEPARATOR.strip('\n')] + more
-        return '\n'.join(lines) + '\n', parts
+        text = '\n'.join(lines) + '\n'
+        return (self.api.Block(text) if self.modular else text), parts
 
     def check(self, name):
         """The findings and the open questions of the file as a program; a finding in another file of it stands at the

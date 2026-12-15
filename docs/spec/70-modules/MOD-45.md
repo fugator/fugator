@@ -55,6 +55,6 @@ Zwei `use`, das zweite mit `:as`, melden nichts:
 def options_of_many(facts):
     for m in facts.modules.program if facts.modules else ():
         for use in uses_of(m):
-            if len(named(use)) != 1 and len(use.items) > 1 + len(named(use)):
+            if len(named(use)) != 1 and any(is_keyword(x) for x in use.items):
                 yield Finding('E-MODUL-02', use.line, ':only und :as nur an einem use mit einem Modul')
 ```

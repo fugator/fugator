@@ -481,7 +481,7 @@ class Record:
     fields: tuple         # (name, value) for each field
 
     def __str__(self):
-        return '(' + ' '.join([self.name] + [f':{f} {show_value(v)}' for f, v in self.fields]) + ')'
+        return '(' + ' '.join([written_name(self.name)] + [f':{f} {show_value(v)}' for f, v in self.fields]) + ')'
 
 
 @dataclass(frozen=True)
@@ -491,7 +491,13 @@ class Case:
     payload: tuple
 
     def __str__(self):
-        return '(' + ' '.join([self.name] + [show_value(v) for v in self.payload]) + ')'
+        return '(' + ' '.join([written_name(self.name)] + [show_value(v) for v in self.payload]) + ')'
+
+
+def written_name(name):
+    """The name as the program writes it: in a program of several modules without the number of its module, which
+    only the model gives it (70-modules)."""
+    return name.partition('{')[0]
 
 
 @dataclass

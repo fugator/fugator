@@ -22,6 +22,18 @@ N14 zu F4, Karte 4 ([[ADR-0073]]).
 (defisland zaehl :tick 60 :out [(n Int :init 0)] (send 1 -> n))
 ```
 
+Ebenso hinter `:from` ([[PORT-01]]):
+
+```fuga clean value=0,0,1,1
+(module haupt)
+(use takt)
+(defisland w :tick 60 :in [(n Int :init 0 :from zaehl)] :out [(y Int :init 0)] (send n -> y))
+(port w y)
+;; ---
+(module takt)
+(defisland zaehl :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+```
+
 `anzeige` sieht `zaehl` über sein `use`:
 
 ```fuga clean value=0,1,1,1

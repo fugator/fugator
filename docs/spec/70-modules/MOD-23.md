@@ -71,6 +71,18 @@ Trägt `fx` den Namen, meint `f/glow` den `glow` aus `fx`:
 (defop glow [(x Float)] -> Float (* (helfer x) 0.5))
 ```
 
+Ebenso ein Ziel mit Vorsatz, wenn `fx` keine Island dieses Namens trägt:
+
+```fuga finding=E-NAME-07@3
+(module haupt)
+(use fx :as x)
+(send 1 -> x/p)
+;; ---
+(module fx)
+(defop helfer [(x Float)] -> Float (* x 10.0))
+(defop glow [(x Float)] -> Float (* (helfer x) 0.5))
+```
+
 ```python
 @rule('MOD-23')
 def prefix_unknown(facts):
@@ -84,4 +96,5 @@ def waits_for_prefix(name, scope):
 
 
 WAITING.append(waits_for_prefix)
+WAITING_TYPES.append(is_prefixed)                 # a type with a prefix: the typing reads nothing at it
 ```

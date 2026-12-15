@@ -38,11 +38,19 @@ Ein Fall ist nur mit seinem Enum privat ([[MOD-28]]):
 (glow 1.0)
 ```
 
+Ein Name, den das Modul deklariert, darf hinter `:private` stehen; einen Fader ohne `:default` rechnet das Modell nicht (Kasten `sources` in [[61-ports]]):
+
+```fuga clean open=sources
+(module haupt :private [helligkeit])
+(Control helligkeit)
+1
+```
+
 ```python
 @rule('MOD-27')
 def private_unknown(facts):
     for m in facts.modules.program if facts.modules else ():
-        form = next((t for t in m.forms if is_form(t, 'module')), None)
+        form = head_of(m)
         if form is not None and not private(m) <= own_words(m, form):
             yield Finding('E-MODUL-02', form.line, 'hinter :private steht ein Name, den das Modul nicht definiert, oder ein Fall')
 ```

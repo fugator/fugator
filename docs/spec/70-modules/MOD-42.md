@@ -41,5 +41,5 @@ Auf oberster Ebene meldet `use` nichts:
 @rule('MOD-42')
 def module_elsewhere(facts):
     for node in facts.notes.get('nested-modules', []):
-        yield Finding('E-FORM-04', node.line, f'{node.items[0].text} steht nur auf oberster Ebene')
+        yield Finding('E-FORM-04', node.line, 'module und use stehen nur auf oberster Ebene')
 ```

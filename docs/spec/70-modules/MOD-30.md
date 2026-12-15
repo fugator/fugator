@@ -19,3 +19,20 @@ N35 zu F11, Karte 11 ([[ADR-0073]]).
 (definterface Eq [t] (gleich [(a t) (b t)] -> Bool))
 1
 ```
+
+Auch in einem Programm aus einem Modul: Das eigene `Eq` verdeckt das der Bibliothek, also schreibt `derive` eine Instanz des eigenen, und was das gibt, weiß nur die Bibliothek ([[IFACE-07]]):
+
+```fuga clean open=library
+(definterface Eq [t] (gleich [(a t) (b t)] -> Bool))
+(defrecord P (x Int))
+(derive Eq P)
+1
+```
+
+Ohne das eigene `Eq` schreibt `derive` die Instanz von `Eq` der Bibliothek ([[IFACE-01]]):
+
+```fuga clean value=true
+(defrecord P (x Int))
+(derive Eq P)
+(= (P :x 1) (P :x 1))
+```
