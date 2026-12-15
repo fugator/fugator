@@ -20,7 +20,7 @@ Aus Blueprint v4 Abschnitt 1 ("Zweck und Leitentscheidungen") und Spezifikation 
 
 Die Szenarien der Schlussprüfung (`brainstorming/abgleich.md` Abschnitt 0): `20a`/`20b`, A1 bis A6, ein Abend, Ausfall, Springen, Neustart. Je Szenario eine Notiz unter `product/`; durchgespielt werden sie von einem Treiber unter `model/drivers/`.
 
-Geschrieben sind sieben, je eine Seite:
+Geschrieben sind elf, je eine Seite:
 
 | Seite | Szenario | Thema aus der Liste oben |
 | --- | --- | --- |
@@ -31,8 +31,12 @@ Geschrieben sind sieben, je eine Seite:
 | [[SZ-05]] | Ausfall, Springen und Neustart | Ausfall, Springen, Neustart |
 | [[SZ-06]] | Live ändern: fünf Änderungen vor Publikum, jede ein Swap | Live ändern wie `20a`/`20b` |
 | [[SZ-07]] | Ein Abend: Pult, drei Akte, Pause, Notfall und Saallicht | ein Abend (Automat aus Korpus 16) |
+| [[SZ-08]] | Projection Mapping: zwei Beamer mit unsichtbarer Naht und ein Würfel, dessen Seiten ein dritter entzerrt trifft | |
+| [[SZ-09]] | Generative GPU-Simulation: Reaktion und Diffusion über viele Bilder, von Händen eingeimpft | |
+| [[SZ-10]] | Bibliothek für mehrere Shows: ein eigenes Modul mit Effekten, das zwei Shows benutzen | |
+| [[SZ-11]] | Timeline mit Spuren: Video, Ton, Keyframes und GPU-Funken, ein Automat lässt Abschnitte im Kreis laufen | Springen wie in Korpus 29 |
 
-Jede Seite hat Lage, Ablauf und Programm, dazu was `python model/spec.py run` zum ganzen Programm sagt und was es an kleinen Programmen rechnet. Lage und Ablauf sagen, was die Show erwartet. Die Blöcke mit Fuga tragen keine Angaben und werden nicht geprüft; die Werte daneben gab `run`, und bis ein Treiber die Szenarien durchspielt, rechnet sie niemand nach. Die Programme sind neu geschrieben, nur SZ-07 übernimmt den Automaten aus Korpus 16. Noch ohne Seite sind die Programme `20a`/`20b` selbst und die Änderungsaufgaben A1 bis A6 (`brainstorming/korpus/aenderungen`).
+Jede Seite hat Lage, Ablauf und Programm, dazu was `python model/spec.py run` zum ganzen Programm sagt und was es an kleinen Programmen rechnet. Lage und Ablauf sagen, was die Show erwartet. Die Blöcke mit Fuga tragen keine Angaben und werden nicht geprüft; die Werte daneben gab `run`, und bis ein Treiber die Szenarien durchspielt, rechnet sie niemand nach. Die Programme sind neu geschrieben, nur SZ-07 übernimmt den Automaten aus Korpus 16. SZ-10 schreibt seine Module nach den Antworten des Pakets Module (Pull Request 212), die das Modell noch nicht rechnet. Was SZ-08 bis SZ-11 für spätere Pakete gefunden haben, und drei Vorschläge für weitere Szenarien (Touch-App, Game, Editor), stehen in `brainstorming/szenarien-08-14.md`. Noch ohne Seite sind die Programme `20a`/`20b` selbst und die Änderungsaufgaben A1 bis A6 (`brainstorming/korpus/aenderungen`).
 
 ## Woran es gemessen wird
 
