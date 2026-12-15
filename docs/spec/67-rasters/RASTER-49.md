@@ -50,19 +50,19 @@ In einem Volumen sind es die acht nächsten; in der Mitte des Würfels mit `x + 
 
 Eine Lage, die nicht so viele Richtungen hat wie das Raster, und eine Lage aus `Int` nehmen die Typen nicht an:
 
-```fuga clean open=signatures size=2x1
+```fuga clean open=raster-signatures size=2x1
 (let [r (generate (rel 1.0) (fn [p] 1.0))]
   (sample r (vec3 0.5 0.5 0.5)))
 ```
 
-```fuga clean open=signatures size=2x1
+```fuga clean open=raster-signatures size=2x1
 (let [r (generate (rel 1.0) (fn [p] 1.0))]
   (generate (rel 1.0) (fn [p] (sample r p.px))))
 ```
 
 Über einem Raster von `Int` mischt `sample` nicht, auch wenn es nur einen Texel hat:
 
-```fuga clean open=signatures size=1x1
+```fuga clean open=raster-signatures size=1x1
 (let [g (fn [p] 1)]
   (sample (generate (rel 1.0) g) (vec2 0.5 0.5)))
 ```
@@ -75,14 +75,14 @@ def eval_sample(node, env, run):
     (r, at), options = [evaluate(a, env, run) for a in call_parts(node)[0]], call_parts(node)[1]
     if not (isinstance(r, Raster) and isinstance(at, Vector) and len(at.components) == len(r.size)
             and all(isinstance(u, float) for u in at.components)):
-        not_modelled('signatures', f'sample in Zeile {node.line} an {show_value(at)}')
+        not_modelled('raster-signatures', f'sample in Zeile {node.line} an {show_value(at)}')
     edge = edge_of(options, node)
     if ':filter' in options:
         if text_of(options[':filter']) != ':nearest':
-            not_modelled('signatures', f'der Filter {text_of(options[":filter"])} in Zeile {node.line}')
+            not_modelled('raster-signatures', f'der Filter {text_of(options[":filter"])} in Zeile {node.line}')
         return Raster((), (texel_at(r, nearest_place(at.components, r.size), edge),))
     if not isinstance(r.texels[0], float):
-        not_modelled('signatures', f'sample mit Filter in Zeile {node.line} über {show_value(r.texels[0])}')
+        not_modelled('raster-signatures', f'sample mit Filter in Zeile {node.line} über {show_value(r.texels[0])}')
     return Raster((), (sampled(r, at.components, edge),))
 
 

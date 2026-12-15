@@ -5,6 +5,7 @@ title: "Die Operatoren über Sammlungen gehören zur Bibliothek"
 status: decided
 decisions:
   - "[[ADR-0052]]"
+implementation: "die Typen der Operationen in [[64-collections]] (`take` und `type_operation`); den Befund `E-AUFRUF-01` meldet [[DEFOP-34]]"
 ---
 # COLL-01 Die Operatoren über Sammlungen gehören zur Bibliothek
 
@@ -25,41 +26,20 @@ N24 ([[ADR-0052]], P11). Welche Arten das sind, zeigt die Tabelle unter P11 im D
                (fn [p] (= (mod p 2) 0))))
 ```
 
-Ein Name hat eine Signatur (K1 Regel 4); dass ein Name über mehrere Arten geht, ist hier die Ausnahme, die P11 nennt. Die Signaturen selbst kennt das Modell nicht. Es weiß von jedem Operator nur, wie viele Argumente er nimmt und welche Angaben (die Tabelle `OPERATIONS` in [[64-collections]]). Weicht ein Aufruf davon ab, sagen die Typen, was gilt, und das Modell hält an (Kasten `signatures` in [[20-expressions]]). Mit zwei Zahlen nennt kern 5 `range` nicht:
+Ein Name hat eine Signatur (K1 Regel 4); dass ein Name über mehrere Arten geht, ist hier die Ausnahme, die P11 nennt. Wie viele Argumente ein Operator nimmt und welche Angaben, steht in der Tabelle `OPERATIONS` in [[64-collections]], welche Typen, in `type_operation` dort. Weicht ein Aufruf in der Zahl der Argumente oder in den Angaben davon ab, ist das `E-AUFRUF-01` ([[DEFOP-34]]). Mit zwei Zahlen nennt kern 5 `range` nicht:
 
-```fuga clean open=signatures
+```fuga finding=E-AUFRUF-01@1
 (range 0 6)
 ```
 
 Ebenso an einer Angabe, die der Operator nicht nimmt; so schreibt `26-schwarm` noch `:empty` an `mean` (Z13):
 
-```fuga clean open=signatures
+```fuga finding=E-AUFRUF-01@1
 (count [1 2] :empty 0)
 ```
 
 Und an einer Angabe ohne Wert oder zweimal:
 
-```fuga clean open=signatures
+```fuga finding=E-AUFRUF-01@1
 (iterate 1 3 (fn [s i] (* s 2)) :max)
-```
-
-## Modell
-
-```python
-@rule('COLL-01')
-def operation_signatures(facts):
-    """Where a call does not fit the table, the types decide, and the model does not know them."""
-    for node in facts.notes.get('operations', []):
-        head = node.items[0].text
-        count, words, delegates = OPERATIONS[head]
-        args, options = call_parts(node)
-        if count is not None and len(args) != count and not with_delegate(node):
-            not_modelled('signatures', f'{head} in Zeile {node.line} mit {len(args)} Argumenten')
-        for word in options:
-            if word not in words:
-                not_modelled('signatures', f'die Angabe {word} an {head} in Zeile {node.line}')
-        if head == 'pool' and (':capacity' not in options
-                               or (':overflow' in options and text_of(options[':overflow']) != ':ring')):
-            not_modelled('signatures', f'pool in Zeile {node.line} ohne :capacity oder mit :overflow anders als :ring')
-    return []
 ```

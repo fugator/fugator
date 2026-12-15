@@ -28,7 +28,7 @@ Die Warnung der Runtime zeigt das Modell nicht (Kasten `warnings` in [[20-expres
 
 Eine Schrittzahl ist eine ganze Zahl; was ein `Float` dort ist, sagen die Typen, und das Modell hält an:
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@1
 (iterate 1 2.5 (fn [s i] s))
 ```
 
@@ -39,8 +39,6 @@ def steps(node, n, env, run):
     """How many steps: below zero like zero, beyond :max only :max."""
     options = call_parts(node)[1]
     limit = evaluate(options[':max'], env, run) if ':max' in options else None
-    if not is_int(n) or (limit is not None and not is_int(limit)):
-        not_modelled('signatures', f'die Schrittzahl {show_value(n)} in Zeile {node.line}')
     if limit is not None and limit < 0:
         open_question('NR-61', f':max {limit} in Zeile {node.line}')
     return max(n, 0) if limit is None else min(max(n, 0), limit)

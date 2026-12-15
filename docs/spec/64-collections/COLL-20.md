@@ -33,6 +33,6 @@ N15 ([[ADR-0052]], Karte zu P3). Zwei Pools haben ihre Plätze unabhängig vonei
 def two_pools(facts):
     for node in facts.notes.get('for-eachs', []):
         kinds = kinds_in(node, facts)
-        if len(kinds) > 1 and known(node, kinds).count('pool') > 1:
+        if len(kinds) > 1 and known(node, kinds, facts).count('pool') > 1:
             yield Finding('E-SAMMLUNG-04', node.line, 'ein for-each über zwei Pools mit :domain :cpu')
 ```

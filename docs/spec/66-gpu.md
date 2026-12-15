@@ -53,7 +53,7 @@ def in_rows(texels, size):
 
 ## Was der Text über einen Wert auf der GPU zeigt
 
-Für viele Regeln muss der Prüfer wissen, ob an einer Stelle ein Raster steht oder ein Pool auf der GPU, bevor das Programm läuft. Er sieht es, wo der Text es zeigt: an den Formen, die ein Raster liefern ([[67-rasters]]), an einem Pool ohne `:domain :cpu` und an `filter`, `append` und `for-each` über ihn ([[64-collections]]), an einem Aggregat über ein Raster oder einen Pool auf der GPU, an einem Texel-Operator, der ein Raster bekommt, an `prev` durch seinen Startwert, an einem `if`, dessen Zweige dasselbe zeigen, am Körper eines `let` und an einem Namen, den ein `let` an so etwas bindet. Einen Namen, den ein Delegate von `fold` oder einer `iterate`-Form an den bisherigen Wert bindet, sieht er wie den Startwert. Wo der Text es nicht zeigt, etwa an einem Parameter, meldet er nichts; kommt dort beim Rechnen ein Raster an, wo keines stehen darf, sagen die Typen, was gilt, und das Modell hält an (Kasten `signatures` in [[20-expressions]]).
+Für viele Regeln muss der Prüfer wissen, ob an einer Stelle ein Raster steht oder ein Pool auf der GPU, bevor das Programm läuft. Er sieht es, wo der Text es zeigt: an den Formen, die ein Raster liefern ([[67-rasters]]), an einem Pool ohne `:domain :cpu` und an `filter`, `append` und `for-each` über ihn ([[64-collections]]), an einem Aggregat über ein Raster oder einen Pool auf der GPU, an einem Texel-Operator, der ein Raster bekommt, an `prev` durch seinen Startwert, an einem `if`, dessen Zweige dasselbe zeigen, am Körper eines `let` und an einem Namen, den ein `let` an so etwas bindet. Einen Namen, den ein Delegate von `fold` oder einer `iterate`-Form an den bisherigen Wert bindet, sieht er wie den Startwert. Wo der Text es nicht zeigt, etwa an einem Parameter, meldet er nichts; kommt dort beim Rechnen ein Raster an, wo keines stehen darf, sagen die Typen, was gilt, und das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]).
 
 Die Beispiele zeigen es an einer Bedingung, die ein Raster ist ([[GPU-30]]): durch `prev`, durch ein `if`, dessen Zweige beide Raster derselben Dimension sind, durch den Körper eines `let`, durch `not` und durch einen Operator, den das Programm definiert:
 
@@ -76,7 +76,7 @@ Die Beispiele zeigen es an einer Bedingung, die ein Raster ist ([[GPU-30]]): dur
 
 Zeigen die Zweige eines `if` Verschiedenes, sieht der Prüfer kein Raster; beim Rechnen ist die Bedingung dann ein Raster, und das Modell hält an:
 
-```fuga clean open=signatures size=2x1
+```fuga clean open=raster-signatures size=2x1
 (if (if true (generate (rel 1.0) (fn [p] true)) (generate (vox 2 1 1) (fn [p] true))) 1.0 2.0)
 ```
 
@@ -90,9 +90,9 @@ Im Delegate von `iterate` zeigt der bisherige Wert, was der Startwert zeigt; der
 (iterate (generate (rel 1.0) (fn [p] true)) 2 (fn [t i] (if (< i 1) (not t) t)))
 ```
 
-Der Parameter eines `fn`, der in keiner Schleife steht, zeigt nichts:
+Der Parameter eines `fn`, der in keiner Schleife steht, zeigt nichts; hier ist der `fn` der Wert von `main`, und dort hält das Modell an ([[NR-93]]):
 
-```fuga clean open=function-values
+```fuga clean open=NR-93
 (fn [t] (if t 1.0 2.0))
 ```
 
@@ -139,7 +139,13 @@ def widest(found):
 
 def shown_state(node, facts, seen):
     """A name that a delegate of a loop binds to the value so far shows what the start value of the loop shows."""
-    binding = binding_at(node, facts)
+    start = loop_start(node, facts)
+    return None if start is None else shown(start, facts, seen)
+
+
+def loop_start(node, facts):
+    """The start value of the loop whose delegate binds this name to the value so far; None for any other name."""
+    binding = next((use.binding for use in facts.uses if use.path == node.path), None)
     f = None if binding is None or binding.index else node_at(facts, binding.place)
     if built_in(f, facts) != 'fn' or len(f.path) < 2:
         return None
@@ -147,7 +153,7 @@ def shown_state(node, facts, seen):
     head = built_in(loop, facts)
     if head not in STEPPED or f.path[-1] - 1 not in OPERATIONS[head][2]:
         return None
-    return shown(loop.items[1], facts, seen)
+    return loop.items[1]
 
 
 def shows_raster(node, facts):
@@ -311,6 +317,8 @@ Wie weit eine Rechnung auf der GPU von dieser Bedeutung abweichen darf, sagt die
 
 ![[GPU-42]]
 
+![[NR-85]]
+
 ![[GPU-43]]
 
 ![[GPU-44]]
@@ -325,19 +333,19 @@ Wie weit eine Rechnung auf der GPU von dieser Bedeutung abweichen darf, sagt die
 
 ## `readback`
 
-`(readback g start)` bringt einen Wert der GPU auf die CPU. Was nach `start` steht, sind seine Angaben: `:latest` allein, `:delay k` und `:scale s`. Auf `g` blickt es wie ein `prev` zurück: als bloßer Name oder Feldpfad auch nach vorn, und ein Kreis durch ein `readback` ist keiner ([[GPU-49]], [[LET-03]]). Für die Regeln über Zustand ist es ein `prev` über einem Ausdruck ohne Namen, mit seinem Startwert an derselben Stelle ([[GPU-54]], [[GPU-58]]); der Prüfer schreibt es deshalb auch so auf, mit seinem Kopf, damit [[PREV-01]] und [[PREV-05]] es auslassen. Eine Angabe, die keine dieser drei ist, oder `:latest` und `:delay` zusammen nennt kein Text; was dann gilt, sagen die Typen (Kasten `signatures` in [[20-expressions]]):
+`(readback g start)` bringt einen Wert der GPU auf die CPU. Was nach `start` steht, sind seine Angaben: `:latest` allein, `:delay k` und `:scale s`. Auf `g` blickt es wie ein `prev` zurück: als bloßer Name oder Feldpfad auch nach vorn, und ein Kreis durch ein `readback` ist keiner ([[GPU-49]], [[LET-03]]). Für die Regeln über Zustand ist es ein `prev` über einem Ausdruck ohne Namen, mit seinem Startwert an derselben Stelle ([[GPU-54]], [[GPU-58]]); der Prüfer schreibt es deshalb auch so auf, mit seinem Kopf, damit [[PREV-01]] und [[PREV-05]] es auslassen. Eine Angabe, die keine dieser drei ist, oder `:latest` und `:delay` zusammen nennt kein Text; was dann gilt, sagen die Typen (Kasten `raster-signatures` in [[67-rasters]]):
 
-```fuga clean open=signatures size=2x1
+```fuga clean open=raster-signatures size=2x1
 (readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) 0.0 :offset 1)
 ```
 
-```fuga clean open=signatures size=2x1
+```fuga clean open=raster-signatures size=2x1
 (readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) 0.0 :latest :delay 2)
 ```
 
 Dasselbe gilt für `:delay` ohne Zahl dahinter:
 
-```fuga clean open=signatures size=2x1
+```fuga clean open=raster-signatures size=2x1
 (readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) 0.0 :delay)
 ```
 
@@ -370,7 +378,7 @@ def scan_readback(node, scope, owner, facts):
         return
     g, start, options = readback_parts(node)
     if options is None:
-        leave_open(facts, 'signatures', f'readback in Zeile {node.line} mit einer Angabe, die kein Text nennt')
+        leave_open(facts, 'raster-signatures', f'readback in Zeile {node.line} mit einer Angabe, die kein Text nennt')
     elif ':scale' in options:
         leave_open(facts, 'NR-81', f'readback in Zeile {node.line} mit :scale')
     if is_name(g) or begins_with_name(g):                # it looks back like a prev (GPU-49)
@@ -382,6 +390,33 @@ def scan_readback(node, scope, owner, facts):
     for item in node.items[2:]:
         if not is_keyword(item):
             scan(item, scope, owner, facts)
+
+
+@typer('readback')
+def type_readback(node, t):
+    """The type of a readback: what it reads gets its type, which the checker does not know for a value on the GPU
+    (box raster-signatures in 67-rasters); the readback is a prev, and its start value alone gives it its type
+    (PREV-07). A number literal without a point there is an Int (PREV-08)."""
+    if not any(n.path == node.path for n in t.facts.notes.get('readbacks', [])):
+        return ANY
+    start = readback_parts(node)[1]
+    t.give_up(*[type_of(a, t) for a in node.items[1:] if a is not start])     # a keyword has the type Keyword (TYPE-19)
+    if start is None:
+        return ANY
+    cell = type_of(start, t)
+    for v in open_vars(cell):
+        unify(v, INT if v.number else ANY, t.trail)
+    return cell
+```
+
+Was `readback` liest, prüft der Prüfer wie jeden Ausdruck. Was im Typ des Startwerts offen bleibt, legt er nicht fest, denn der Wert der GPU könnte es tun, und den kennt er nicht; beim Rechnen hält das Modell an, weil der Wert eine andere Art hat als der Startwert ([[GPU-53]]):
+
+```fuga finding=E-TYP-09@1
+(readback (+ 1 true) 0.0)
+```
+
+```fuga clean open=raster-signatures size=2x1 ticks=2
+(readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) [] :latest)
 ```
 
 ![[GPU-49]]

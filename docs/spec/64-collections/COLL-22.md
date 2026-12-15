@@ -32,13 +32,13 @@ Im Dokument stand ein Pool mit vier Plätzen, belegt an 0 und 2, an den drei neu
 
 Ein Element an der Stelle von `ys` ist ein Fehler ([[COLL-27]]). Was `append` an einem Element macht, sagen die Typen, und das Modell hält an:
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-07@1
 (append 1 [2])
 ```
 
 Ebenso, wenn die Elemente von `ys` einen anderen Typ haben als die von `xs`, auch an einer leeren Liste mit ihrem Typ:
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@1
 (append (list Int) [1.5])
 ```
 
@@ -62,10 +62,9 @@ def append_to_seq(facts):
 @form('append')
 def eval_append(node, env, run):
     xs, ys = [evaluate(a, env, run) for a in call_parts(node)[0]]
+    no_events(xs, f'append in Zeile {node.line}')
     news = elements(ys, node)
     if isinstance(xs, Pool):
         return filled(xs, news, node)
-    if not isinstance(xs, Items):
-        not_modelled('signatures', f'append in Zeile {node.line} an {show_value(xs)}')
-    return items(list(xs) + news, f'append in Zeile {node.line}', xs.kind, ys.kind)
+    return Items(list(xs) + news)
 ```

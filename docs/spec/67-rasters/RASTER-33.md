@@ -43,7 +43,7 @@ def over_raster(original):
         value = evaluate(node.items[1], env, run)
         on_gpu = isinstance(value, Raster) and value.size or isinstance(value, Pool) and value.gpu
         if isinstance(value, Raster) and value.size:
-            value = list_of(type(value.texels[0]))(value.texels)
+            value = Items(value.texels)
         at = Atom(TEXELS, node.items[1].line, node.items[1].path)
         result = original(Seq(node.open, (node.items[0], at) + node.items[2:], node.line, node.path),
                           Env({**env.values, TEXELS: value}, env.places), run)

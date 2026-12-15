@@ -5,13 +5,23 @@ title: "Die Zeile bei Methoden und Rekursion"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "für Rekursion [[PURE-27]] mit den Stellen aus [[PURE-10]]; Methoden kennt das Modell nicht (Kasten `methods` in [[53-purity]])"
+implementation: "für Rekursion [[PURE-27]] mit den Stellen aus [[PURE-10]]; für Methoden `not_free_of_environment` in [[59-interfaces]] ([[PURE-22]])"
 ---
 # PURE-24 Die Zeile bei Methoden und Rekursion
 
 > Für eine Methode steht er in der Instanz (nf-abschluss 4, Durchgespielt: „Fehler an der Instanz“), für Rekursion an der Zelle oder Wirkung, und der Satz nennt den rekursiven Aufruf.
 
-Der vierte Satz der Empfehlung zu P2 ([[ADR-0042]]); „er“ ist der Befund. Innerhalb der Instanz gilt, was die Empfehlung „überall, wo Reinheit verlangt ist“ sagt: die Zeile dessen, was liest, Zustand hat oder wirkt, oder der Aufruf, der dorthin führt ([[PURE-10]]); Beispiele hat [[PURE-22]].
+Der vierte Satz der Empfehlung zu P2 ([[ADR-0042]]); „er“ ist der Befund. Innerhalb der Instanz gilt, was die Empfehlung „überall, wo Reinheit verlangt ist“ sagt: die Zeile dessen, was liest, Zustand hat oder wirkt, oder der Aufruf, der dorthin führt ([[PURE-10]]); weitere Beispiele hat [[PURE-22]].
+
+Die Methode ruft `zaehler` auf, der Zustand hat. Der Befund steht in der Instanz, am Aufruf `(zaehler)` in Zeile 4, nicht am Aufruf der Methode in Zeile 5 und nicht im Körper von `zaehler`; der Satz der Meldung nennt `zaehler` und das `prev` in Zeile 1:
+
+```fuga finding=E-FREI-01@4
+(defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))
+(definterface Zaehle [t] (zaehle [(x t)] -> Int))
+(instance Zaehle Int
+  (zaehle [x] (+ x (zaehler))))
+(zaehle 1)
+```
 
 Bei Rekursion steht E-REKURSION-01 hier in Zeile 3 an der Zelle, und der Satz der Meldung nennt den rekursiven Aufruf in Zeile 4. Weil `zaehle` Zustand hat und an zwei Stellen aufgerufen wird, eine davon in einem Zweig, hält das Modell außerdem an (Kasten `instances` in [[52-defop]], [[DEFOP-04]]); ein Beispiel mit Befund und Halt zugleich steht als Python-Sitzung:
 

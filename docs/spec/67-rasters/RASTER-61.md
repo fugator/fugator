@@ -31,7 +31,7 @@ Außerhalb gilt die Randregel:
 
 Einen anderen Filter kennen die Typen nicht:
 
-```fuga clean open=signatures size=2x1
+```fuga clean open=raster-signatures size=2x1
 (let [b (generate (rel 1.0) (fn [p] 1.0))]
   (sample b (vec2 0.5 0.5) :filter :cubic))
 ```

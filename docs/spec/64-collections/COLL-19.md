@@ -42,7 +42,7 @@ def key_at_pool(facts):
     for node in facts.notes.get('for-eachs', []):
         if ':key' not in each_parts(node)[1]:
             continue
-        kinds = known(node, kinds_in(node, facts))
+        kinds = known(node, kinds_in(node, facts), facts)
         if kinds[0] == 'pool':
             yield Finding('E-SAMMLUNG-03', node.line, ':key an einem for-each über einen Pool mit :domain :cpu; dort gelten Platz und Generation')
         elif 'pool' in kinds:
