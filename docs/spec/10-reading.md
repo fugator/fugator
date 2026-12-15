@@ -16,6 +16,8 @@ Ein Blatt ist ein Stück Text ohne Leerraum und Klammern; nur ein String ([[READ
 
 Der Ort ist der Weg von der Wurzel: die Nummern der Kinder, durch die man zum Knoten kommt. Innerhalb einer Fassung des Programms ist das die Identität eines Kontexts. Wie Kontexte über Fassungen hinweg zugeordnet werden, regelt der Swap (E16) und steht nicht hier.
 
+Ein Text kann ein Programm aus mehreren Modulen schreiben; wie der Leser daraus die Bäume eines Programms macht, sagt [[70-modules]] (`PROGRAMS`).
+
 ```python
 @dataclass(frozen=True)
 class Atom:
@@ -33,6 +35,7 @@ class Seq:
 
 
 CLOSING = {'(': ')', '[': ']', '{': '}'}
+PROGRAMS = []             # functions(text, trees) -> the trees of the program that the text writes (chapter 70)
 
 
 class ReadError(Exception):

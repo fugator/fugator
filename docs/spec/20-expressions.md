@@ -48,6 +48,7 @@ class Facts:
     notes: dict = field(default_factory=dict)           # what single chapters collect for their rules
     top: list = field(default_factory=list)             # the trees on the top level, as the reader gave them
     size: tuple = None                                  # the reference size of main, where the run names one (chapter 67)
+    modules: object = None                              # the modules of the program, as the reader found them (chapter 70)
 
     def note(self, key, entry):
         self.notes.setdefault(key, []).append(entry)
@@ -137,7 +138,7 @@ def resolve(atom, scope, owner, in_prev=False):
 
 
 def gather(trees):
-    facts = Facts(top=list(trees))
+    facts = Facts(top=list(trees), modules=getattr(trees, 'modules', None))
     around = ()
     for top in AROUND:
         around = top(trees) + around

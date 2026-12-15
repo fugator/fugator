@@ -13,9 +13,9 @@ implementation: "für den Blick kein eigener Code: `run_ticks` ([[TICK-01]]) gib
 
 Bestätigt als Z7 ([[ADR-0041]]), aus der vierten Invariante zu N1 (`brainstorming/nd-abschluss.md`): "Ein Probelauf schreibt keinen Zustand des laufenden Programms und führt keine Wirkung aus.", und aus NE 7 Punkt 1 (c) (`brainstorming/ne-abschluss.md`): "Hinsehen verbraucht nichts: keine Events, keine Frames einer Quelle, keine Zufallszahlen; es führt keine Wirkung aus." Der Wert, den ein Beispiel mit `value=` festhält, ist ein solcher Blick (P1 in [[ADR-0041]]).
 
-Wer auf `n` blickt, sieht 1, 2, 3; an `p` geht dadurch nichts zusätzlich hinaus, und ein Probelauf dieses Programms sendet nichts. Das Modell hält am Ziel an (Kasten `main-ports` in [[62-effects]]):
+Wer auf `n` blickt, sieht 1, 2, 3; an `p` geht dadurch nichts zusätzlich hinaus, und ein Probelauf dieses Programms sendet nichts. Ein Tick sendet seinen Wert an `p`; `p` ist ein Ausgang von `main` ([[PORT-32]]):
 
-```fuga clean open=main-ports
+```fuga clean value=1,2,3 effects=1->p,2->p,3->p
 (let [n (+ (prev n 0) 1)]
   (send n -> p)
   n)

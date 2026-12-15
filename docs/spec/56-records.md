@@ -535,8 +535,3 @@ So zeigen sich die Werte:
 ## Deklarationen
 
 ![[REC-15]]
-
-## Was das Modell noch nicht enthält
-
-> [!missing] type-names
-> Ein Fall, der wie ein Fall eines anderen Enums heißt (H8), oder wie ein Record, ein Enum oder ein Interface, und ein Name eines Typs oder Falls, der einen Namen der Bibliothek trifft, gehören zum Namensraum (NH, [[ADR-0063]] P11). Dort hält das Modell an.

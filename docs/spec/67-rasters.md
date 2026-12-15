@@ -140,7 +140,7 @@ Das zweite Argument von `generate` ist ein Delegate: Eine Wirkung darin hält da
 
 ```pycon
 >>> gather(read('(let [f (fn [q] 1.0)] (generate (rel 1.0) (let [u (send 1 -> aus)] f)))')).undetermined
-['main-ports: aus in Zeile 1', 'effect-purity: send in Zeile 1 steht, wo keine Wirkung stehen darf']
+['effect-purity: send in Zeile 1 steht, wo keine Wirkung stehen darf']
 ```
 
 Der Wert einer Angabe ist ein Ausdruck wie ein Argument, und ein Name in ihm folgt den Regeln der Namen ([[30-names]]):

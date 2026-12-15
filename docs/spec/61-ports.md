@@ -310,7 +310,7 @@ Was ein `prev` über Events gibt, sagt kein entschiedener Text eindeutig, und wo
 
 ## Senden
 
-`send` ist eine Wirkung; wie das Modell sie liest und ablegt, sagt [[62-effects]] ([[ADR-0041]]): Hinter dem Wert stehen `->` und der Name eines Ziels ([[PORT-13]]). Steht das `send` im Körper einer Island, auch in einem `fn`, der dort steht, prüft der Prüfer das Ziel mit `island_target`. Ein eigener Ausgang ist ein Ziel; was der Tick an ihn sendet, geht als Nachricht an die Leser des Ports, in der Folge des Sendens. An `show` und `system` und an einer Deklaration hält das Modell an, an einem Namen, der beides ist, bei [[NR-58]]; jeder andere Name ist kein Ziel ([[PORT-15]]). Holt das Programm mit `use` Namen aus anderen Modulen, kann ein Ziel auch von dort kommen; welche Namen `use` bringt, kennt das Modell nicht (kern 2 Nr. 7), und es hält an einem solchen Namen am Kasten `sources` an. Wo keine Wirkung stehen darf, im Körper eines `fn` ([[FN-02]]), im Startwert eines `prev` ([[PREV-10]]), im `:init` eines Lesers ([[PORT-31]]), hinter `:key` ([[COLL-58]]) und in einem Delegate ([[COLL-30]]), meldet das Modell ein `send` nicht als unrein ([[PURE-06]]); es hält dort an (Kasten `effect-purity` in [[62-effects]]), auch an einem `send` an den eigenen Ausgang.
+`send` ist eine Wirkung; wie das Modell sie liest und ablegt, sagt [[62-effects]] ([[ADR-0041]]): Hinter dem Wert stehen `->` und der Name eines Ziels ([[PORT-13]]). Steht das `send` im Körper einer Island, auch in einem `fn`, der dort steht, prüft der Prüfer das Ziel mit `island_target`. Ein eigener Ausgang ist ein Ziel; was der Tick an ihn sendet, geht als Nachricht an die Leser des Ports, in der Folge des Sendens. An `show` und `system` und an einer Deklaration hält das Modell an; heißt ein eigener Ausgang wie eine Deklaration, meint das `send` den Ausgang ([[PORT-36]]). Jeder andere Name ist kein Ziel ([[PORT-15]]), auch eine Island eines anderen Moduls nicht. In einem Ausdruck von `main` ist ein Ziel, das keine Island und keine Deklaration ist, ein Ausgang von `main` ([[PORT-32]]); `main_target` merkt sich, welches `send` an einen solchen Ausgang sendet und welches an eine Island ([[PORT-33]]). Wo keine Wirkung stehen darf, im Körper eines `fn` ([[FN-02]]), im Startwert eines `prev` ([[PREV-10]]), im `:init` eines Lesers ([[PORT-31]]), hinter `:key` ([[COLL-58]]) und in einem Delegate ([[COLL-30]]), meldet das Modell ein `send` nicht als unrein ([[PURE-06]]); es hält dort an (Kasten `effect-purity` in [[62-effects]]), auch an einem `send` an den eigenen Ausgang.
 
 ```python
 def island_of(scope):
@@ -319,17 +319,24 @@ def island_of(scope):
 
 
 def island_target(node, target, head, facts):
-    """A target in the body of an island: an own output, show or system, a declaration, a name from use, or none."""
+    """A target in the body of an island: an own output, show or system, a declaration, or none."""
     outputs = [e.name.text for e in entries(head, ':out')]
     declared = any(is_declaration(t) and len(t.items) > 1 and text_of(t.items[1]) == target for t in facts.top)
     if target in ('show', 'system'):
         leave_open(facts, 'builtin-targets', f'send an {target} in Zeile {node.line}')
+    elif target in outputs:
+        return                                            # the own output, also where a declaration has its name (PORT-36)
     elif declared:
-        leave_open(facts, 'NR-58' if target in outputs else 'sources', f'send an {target} in Zeile {node.line}')
-    elif target not in outputs and any(is_call(t) and t.items[0].text == 'use' for t in facts.top):
-        leave_open(facts, 'sources', f'send an {target} in Zeile {node.line}, vielleicht aus einem anderen Modul')
-    elif target not in outputs:
+        leave_open(facts, 'sources', f'send an {target} in Zeile {node.line}')
+    elif from_outside(node, facts):
+        leave_open(facts, 'library-modules', f'send an {target} in Zeile {node.line}, vielleicht aus einem Modul, das nicht im Programm steht')
+    else:
         facts.note('unknown-targets', node)
+
+
+def from_outside(node, facts):
+    """Does the module of the node name in a use a module that is not in the program (70-modules)?"""
+    return facts.modules is not None and any(node.path[:1] in m.places and m.outside for m in facts.modules.program)
 ```
 
 Im Körper der Island, auch im Körper eines `for-each` dort, darf das `send` stehen; das Modell rechnet es, in der Folge der Elemente ([[EFFECT-16]]):
@@ -340,9 +347,9 @@ Im Körper der Island, auch im Körper eines `for-each` dort, darf das `send` st
 (port takt e)
 ```
 
-Hier kann `files` aus dem Modul `core show` kommen:
+Hier nennt `use` Module, die nicht im Programm stehen: Ob `files` ein Ziel ist, hängt daran, welche Module und Namen die Bibliothek hat (NM). Bis dahin hält das Modell an einem solchen Ziel an (Kasten `library-modules` in [[70-modules]]):
 
-```fuga clean open=sources
+```fuga clean open=library-modules
 (use core show files)
 (defisland w :tick 60 :out [(p Float :init 0.0)]
   (send 1.0 -> files))
@@ -361,7 +368,17 @@ Ein `send` an eine Deklaration, hier das Gerät `qlab` aus 34-protokolle:
 
 ![[PORT-15]]
 
+![[PORT-36]]
+
 ![[NR-58]]
+
+![[PORT-32]]
+
+![[PORT-33]]
+
+![[PORT-34]]
+
+![[PORT-35]]
 
 ![[PORT-12]]
 
@@ -587,7 +604,7 @@ ALONE.append(Turn('main', None, DISPLAY, DISPLAY.time(1)))
 60.0
 ```
 
-Die Islands laufen in der Zeit der Show: Zu jeder Zeit, zu der ein Tick einer Island beginnt, beginnen alle Ticks, die dann beginnen; dann rechnen sie, die Ticks eines Blocks nacheinander, und was sie senden, geht ab ([[60-islands]]). Jede Island rechnet mit ihren eigenen Zellen ([[ISLAND-19]]). `run_islands` gibt, was die Island mit dem Namen `name` in ihren ersten Ticks rechnet, je Tick ihren Wert und ihre Wirkungen: von `main` den Wert des Programms, von jeder anderen Island den Wert ihres Körpers. Was eine Island an ihre Ausgänge sendet, geht als Nachricht ab; `main` hat keine Ausgänge, die das Modell kennt (Kasten `main-ports` in [[62-effects]]).
+Die Islands laufen in der Zeit der Show: Zu jeder Zeit, zu der ein Tick einer Island beginnt, beginnen alle Ticks, die dann beginnen; dann rechnen sie, die Ticks eines Blocks nacheinander, und was sie senden, geht ab ([[60-islands]]). Jede Island rechnet mit ihren eigenen Zellen ([[ISLAND-19]]). `run_islands` gibt, was die Island mit dem Namen `name` in ihren ersten Ticks rechnet, je Tick ihren Wert und ihre Wirkungen: von `main` den Wert des Programms, von jeder anderen Island den Wert ihres Körpers. Was eine Island an ihre Ausgänge sendet, geht als Nachricht ab; was `main` an ihre Ausgänge sendet ([[PORT-32]]), legt das Modell als Wirkung ab, und keine Nachricht geht ab (Kasten `sources`).
 
 ```python
 def turn_of(islands, name, k, body):
@@ -636,4 +653,4 @@ SCHEDULE.append(run_islands)
 ## Was das Modell weglässt
 
 > [!missing] sources
-> Quellen, die keine Island des Programms sind (kern 7 Nr. 7, NG): Geräte, Deklarationen und Islands anderer Module. Dazu `:to` an einem Ausgang, `:on` an einem Eingang, ein Eingang ohne `:from`, `(port show c)`, `(control c)` ohne Deklaration, ein Ziel, das eine Deklaration ist, und ein Ziel, das von `use` kommen kann. Was ein Programm von ihnen liest und was es an sie sendet, kennt das Modell nicht; es hält dort an. Dazu ein Control ohne `:default`, solange niemand seinen Fader bewegt hat: Was `show` dann sendet, kommt von außen.
+> Quellen, die keine Island des Programms sind (kern 7 Nr. 7, NG): Geräte und Deklarationen. Dazu `:to` an einem Ausgang, `:on` an einem Eingang, ein Eingang ohne `:from`, `(port show c)`, `(control c)` ohne Deklaration und ein Ziel, das eine Deklaration ist. Dazu, was eine Island von einem Ausgang von `main` liest ([[PORT-32]]), mit `:from main` oder `(port main p)`: Das Modell rechnet `main` noch ohne Ausgänge, an die eine Nachricht abgeht. Was ein Programm von ihnen liest und was es an sie sendet, kennt das Modell nicht; es hält dort an. Dazu ein Control ohne `:default`, solange niemand seinen Fader bewegt hat: Was `show` dann sendet, kommt von außen.

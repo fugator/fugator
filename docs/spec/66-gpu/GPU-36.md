@@ -11,17 +11,17 @@ decisions:
 
 > `send` pro Element im GPU-Körper
 
-Zeile 11 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-12`; der Ausweg ist die Zahl über `readback` (F60). Den Port `treffer` kennt das Modell nicht (Kasten `main-ports` in [[62-effects]]); der Befund steht trotzdem:
+Zeile 11 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-12`; der Ausweg ist die Zahl über `readback` (F60). `treffer` ist ein Ausgang von `main` ([[PORT-32]]):
 
 ```pycon
 >>> facts = gather(read('(let [ps (pool Float :capacity 2 :init (fn [i] 1.5))]\n  (for-each [p ps] (send p -> treffer)))'))
 >>> [(f.code, f.line) for f in RULES['GPU-36'](facts)], facts.undetermined
-([('E-GPU-12', 2)], ['main-ports: treffer in Zeile 2'])
+([('E-GPU-12', 2)], [])
 ```
 
 Über einen Pool mit `:domain :cpu` ist es kein Befund:
 
-```fuga clean open=main-ports
+```fuga clean value=() effects=1.5->treffer;1.5->treffer
 (let [ps (pool Float :capacity 2 :domain :cpu :init (fn [i] 1.5))]
   (for-each [p ps] (send p -> treffer)))
 ```
