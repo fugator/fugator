@@ -13,9 +13,10 @@
 # small programs up to the number of nodes selftest.py names (ADR-0045), and with the Islands package
 # the job took 27 minutes on Linux (#193, #200), with Islands and Raster und GPU together more than 40
 # (#207). On main after them it took 52 minutes on Python 3.10, where the self-test ran about two and a
-# half times as long as on 3.13; since then every job runs on 3.13 (#213). risk 20. mutation 180, since
+# half times as long as on 3.13; since then every job runs on 3.13 (#213). risk 20. mutation 300, since
 # every change it makes loads the model anew and runs every example (#183); with the Islands package it
-# ran longer than 60 (#200) and 99 minutes before Raster und GPU came in (#207).
+# ran longer than 60 (#200) and 99 minutes before Raster und GPU came in (#207), and with Typen, Records
+# und match longer than 180 (#219).
 name: spec
 
 on:
@@ -72,7 +73,7 @@ jobs:
   mutation:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 300
     steps:
       - *checkout
       - *merge-main
