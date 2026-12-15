@@ -2,10 +2,10 @@
 type: rule
 id: TYPE-07
 title: "Was vom Loch abhängt"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
-implementation: "noch keine: Das Modell prüft keine Typen (Kasten `signatures` in [[20-expressions]])"
+implementation: "`typed` im Prüfer der Typen ([[54-types]]): Was an einem Loch hängt, bekommt keinen Typ, der einen Befund gäbe"
 ---
 # TYPE-07 Was vom Loch abhängt
 
@@ -18,9 +18,9 @@ Bestätigt als Z9 ([[ADR-0036]]), nach `ne-abschluss.md` 6.1a F3: "wo keiner erw
   p.farbe)
 ```
 
-Ist `p` ein `Int`, hat es kein Feld `farbe`, und das ist ein Fehler ([[REC-04]]). Das Modell kennt keine Feldpfade und hält an:
+Ist `p` ein `Int`, hat es kein Feld `farbe`, und das ist ein Fehler ([[REC-04]]):
 
-```fuga clean open=values
+```fuga finding=E-TYP-11@2
 (let [p 1]
   p.farbe)
 ```

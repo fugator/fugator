@@ -5,7 +5,7 @@ title: "Wo umgebungsfrei verlangt ist: E-FREI-01"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "noch keine: Das Modell kennt Methoden, `Migrate`, `:else` an Feldern, `Stored` und `Test` nicht (Kästen `methods` und `pure-places` in [[53-purity]])"
+implementation: "für Methoden `not_free_of_environment` in [[59-interfaces]] ([[PURE-22]]); `Migrate`, `:else` an Feldern, `Stored` und `Test` kennt das Modell nicht (Kasten `pure-places` in [[53-purity]]), und eine Wirkung in einer Methode meldet es noch nicht, es hält an ihr an (Kasten `effect-purity` in [[62-effects]])"
 ---
 # PURE-21 Wo umgebungsfrei verlangt ist: E-FREI-01
 

@@ -34,29 +34,27 @@ Weil `(nothing)` den Typ `Unit` hat, darf es vor dem letzten Ausdruck eines Kör
   1)
 ```
 
-Eine Zelle hat den Typ ihres Startwerts ([[PREV-07]]). Hier ist er ein `Int`, und `x` ist `Unit`; das ist unter jeder Antwort von [[NR-45]] ein Fehler. Den findet der Prüfer erst, wenn er Typen kennt. Bis dahin hält das Modell an, wo eine Zelle oder der Wert des Programms einmal `Unit` ist und einmal nicht ([[NUM-05]], Kasten `signatures` in [[20-expressions]]), statt 1, 1, 1 zu ergeben:
+Eine Zelle hat den Typ ihres Startwerts ([[PREV-07]]). Hier ist er ein `Int`, und `x` ist `Unit`: Was in die Zelle kommt, hat nicht ihren Typ, und das ist `E-TYP-05` ([[PREV-12]]):
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-05@2
 (let [x (nothing)
       y (prev x 0)]
   1)
 ```
 
-Ebenso, wo der Wert des Programms erst 0 ist und dann `()`:
+Ebenso, wo der Wert des Programms erst 0 wäre und dann `()`:
 
-```fuga finding=W-ZUSTAND-03@1 open=signatures
+```fuga finding=E-TYP-05@1,W-ZUSTAND-03@1
 (prev (nothing) 0)
 ```
 
 ## Modell
 
-`(nothing)` hat den Wert `UNIT` und legt keine Wirkung ab. Wie die Köpfe der Umschreibungen ist `nothing` ein Name, den eine Bindung verdeckt ([[LET-08]], [[LET-11]]). Mit einem Argument ist es ein Aufruf, den das Modell nicht bestimmt (Kasten `signatures` in [[20-expressions]]).
+`(nothing)` hat den Wert `UNIT` und legt keine Wirkung ab. Wie die Köpfe der Umschreibungen ist `nothing` ein Name, den eine Bindung verdeckt ([[LET-08]], [[LET-11]]). Mit einem Argument ist es `E-AUFRUF-01` ([[DEFOP-34]]).
 
 ```python
 @scanner('nothing')
 def scan_nothing(node, scope, owner, facts):
-    if len(node.items) > 1:
-        leave_open(facts, 'signatures', f'nothing mit Argument in Zeile {node.line}')
     for item in node.items[1:]:
         scan(item, scope, owner, facts)
 
@@ -70,12 +68,12 @@ def eval_nothing(node, env, run):
 (nothing)
 ```
 
-```fuga clean open=signatures
+```fuga finding=E-AUFRUF-01@1
 (nothing 1)
 ```
 
 Was im Argument steht, liest der Prüfer trotzdem, hier ein `prev` ohne Namen ([[PREV-05]]):
 
-```fuga finding=W-ZUSTAND-03@1 open=signatures
+```fuga finding=E-AUFRUF-01@1,W-ZUSTAND-03@1
 (nothing (prev (+ 1 1) 0))
 ```

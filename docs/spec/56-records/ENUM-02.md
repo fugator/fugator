@@ -2,10 +2,10 @@
 type: rule
 id: ENUM-02
 title: "Ein Fall ohne Payload steht in Klammern"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
-implementation: "noch keine: Das Modell kennt keine Enums (Kasten `enums` in [[56-records]])"
+implementation: "`bare_name` in [[56-records]]; den Befund gibt [[ENUM-05]]"
 ---
 # ENUM-02 Ein Fall ohne Payload steht in Klammern
 
@@ -13,7 +13,7 @@ implementation: "noch keine: Das Modell kennt keine Enums (Kasten `enums` in [[5
 
 Bestätigt als Z5 ([[ADR-0036]]); kern 2 Nr. 4 schreibt `(defenum CanvasCmd (Clear) (Erase (id StrokeId)))`, und der Korpus baut `(Control modus :default (Ruhe))`. Gebaut und im Muster steht `(Ruhe)` in Klammern; der Wert ist 0:
 
-```fuga clean open=library
+```fuga clean value=0
 (defenum Modus (Ruhe) (Wild))
 (let [m (Ruhe)]
   (match m
@@ -23,7 +23,7 @@ Bestätigt als Z5 ([[ADR-0036]]); kern 2 Nr. 4 schreibt `(defenum CanvasCmd (Cle
 
 Ohne Klammern ist `Ruhe` kein Fall, und das ist ein Fehler. Im Muster sagt es [[MATCH-05]]:
 
-```fuga clean open=library
+```fuga finding=E-AUFRUF-02@2
 (defenum Modus (Ruhe) (Wild))
 (let [m Ruhe]
   (match m

@@ -2,10 +2,10 @@
 type: rule
 id: TYPE-02
 title: "Ein Typ für alle Gebräuche"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
-implementation: "noch keine: Das Modell prüft keine Typen (Kasten `signatures` in [[20-expressions]])"
+implementation: "`of_name`, `meet` und `settle` im Prüfer der Typen ([[54-types]]): Jeder Gebrauch eines Namens braucht einen Typ, und alle treffen sich am Ende am Typ des Namens"
 ---
 # TYPE-02 Ein Typ für alle Gebräuche
 
@@ -20,16 +20,16 @@ Einen Wert zu benennen ändert seinen Typ nicht: `(let [r 1] (rgb r 0 0))` ist d
   (rgb r 0 0))
 ```
 
-Hier legt der Gebrauch in `(+ n 0.5)` fest, dass `n` ein `Float` ist; das Ergebnis ist 1.5. Das Modell prüft keine Typen und hält an:
+Hier legt der Gebrauch in `(+ n 0.5)` fest, dass `n` ein `Float` ist; das Ergebnis ist 1.5:
 
-```fuga clean open=signatures
+```fuga clean value=1.5
 (let [n 1]
   (+ n 0.5))
 ```
 
 Der Gebrauch wirkt auch an eine ferne Stelle zurück. Die Zeile `g` macht `n` zum `Float` und damit `(/ n 2)` zu einer Division mit `Float`; `h` ist 1.5:
 
-```fuga clean open=signatures
+```fuga clean value=1.5
 (let [n 3
       h (/ n 2)
       g (+ n 0.5)]

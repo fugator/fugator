@@ -28,9 +28,9 @@ In einem `fn`:
 (r 2)
 ```
 
-Als Funktionswert; hier hält das Modell schon am bloßen Namen `r` an (Kasten `function-values` in [[50-fn]]):
+Als Funktionswert:
 
-```fuga clean open=function-values
+```fuga clean value=0
 (defop r [(n Int)] -> Int
   (let [g r]
     (if (< n 1) 0 (g (- n 1)))))
@@ -55,17 +55,18 @@ In einem Kreis von Aufrufen. `(gerade 4)` ergibt true; das Modell rechnet aber n
 
 ## Modell
 
-Der Prüfer sucht im Körper eines `defop` die Aufrufe, die zu ihm zurückführen, direkt oder über andere Operatoren; auch ein Aufruf in einem `fn` im Körper zählt. Den bloßen Namen eines Operators als Funktionswert kennt das Modell nicht ([[DEFOP-02]]). `gerade` und `ungerade` sind rekursiv, je über den Aufruf des anderen; `vier` ruft `hoch` auf, liegt aber in keinem Kreis:
+Der Prüfer sucht im Körper eines `defop` die Gebräuche eines Namens, die zu ihm zurückführen, direkt oder über andere Operatoren: als Aufruf, auch in einem `fn` im Körper, und als Funktionswert ([[52-defop]], `operator_names`). `gerade` und `ungerade` sind rekursiv, je über den Aufruf des anderen; `vier` ruft `hoch` auf, liegt aber in keinem Kreis:
 
 ```python
 def recursive_calls(defop, facts):
-    """The calls in the body of the defop that lead back to it, directly or through other defops."""
+    """The uses of a name in the body of the defop that lead back to it, as a call or as a function value, directly or
+    through other defops."""
     def leads_back(callee, seen):
         if callee is defop:
             return True
-        return id(callee) not in seen and any(leads_back(c, seen + (id(callee),)) for call, c in operator_calls(facts)
-                                              if lies_in(call.path, callee.path))
-    return [call for call, callee in operator_calls(facts) if lies_in(call.path, defop.path) and leads_back(callee, ())]
+        return id(callee) not in seen and any(leads_back(c, seen + (id(callee),)) for use, c in operator_names(facts)
+                                              if lies_in(use.path, callee.path))
+    return [use for use, callee in operator_names(facts) if lies_in(use.path, defop.path) and leads_back(callee, ())]
 ```
 
 ```pycon
@@ -75,4 +76,11 @@ def recursive_calls(defop, facts):
 ... (defop vier [] -> Int (hoch 2))'''))
 >>> [(b.name, [call.line for call in recursive_calls(node, facts)]) for node, b in facts.notes['defops']]
 [('gerade', [1]), ('ungerade', [2]), ('hoch', [3]), ('vier', [])]
+```
+
+Über den bloßen Namen ohne Ende: Der Prüfer erkennt den Kreis, und das Modell hält beim fünften Aufruf an ([[PURE-30]]):
+
+```fuga clean open=depth
+(defop f [(x Int)] -> Int (let [g f] (g x)))
+(f 1)
 ```
