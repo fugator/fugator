@@ -86,7 +86,7 @@ Types of notes, properties, blocks and the life of a decision are described in
 
 ## Checks
 
-Run from the repository root. Python 3.10 or newer, standard library only; the tools write
+Run from the repository root. Python 3.13 or newer, standard library only; the tools write
 nothing to disk.
 
 - `python model/spec.py check`: the vault, every example, wording, seals, coverage, drivers,
