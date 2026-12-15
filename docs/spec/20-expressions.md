@@ -361,9 +361,9 @@ Nicht bestimmt ist das Programm auch, wenn der unbekannte Kopf in einem Zweig st
 (if (< 1 2) 1 (smooth 3))
 ```
 
-Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Programmen des Korpus nennt das zweite `strokes` einen Port, und `p` in `fn` ist ein Parameter:
+Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Programmen des Korpus nennt das zweite `strokes` einen Port, und `p` in `fn` ist ein Parameter. `port` kennt das Modell inzwischen ([[61-ports]]); auch dort sind `world` und `strokes` keine Namen, und weil `world` keine Island des Programms ist, hält es am Kasten `sources` an:
 
-```fuga clean open=library
+```fuga clean open=sources
 (let [strokes (port world strokes)]
   strokes)
 ```
@@ -526,7 +526,7 @@ Ein Tick ist eine Funktion: Aus dem Programm und dem, was die Zellen halten, wer
 
 In welcher Reihenfolge ein Tick rechnet, ist nicht zu beobachten: Zellen wechseln erst am Ende (TICK-02), und die Wirkungen folgen ihrer Stelle im Text, gleich in welcher Reihenfolge gerechnet wird ([[EFFECT-14]]). Das Modell geht in Textreihenfolge und legt jede Wirkung ab, sobald es sie rechnet; so stehen sie in der Folge, die der Satz verlangt.
 
-Zustand kann in einem Teil des Programms neu beginnen; welche Form das tut und wann, sagt ihr Kapitel (`reset-when`). Eine Zelle liegt in einem Teil, wenn ihr Ort darin liegt. Nach einem solchen Tick hält sie nur, was der Tick in sie geschrieben hat. Welche Arten von Argumenten ein `fn` in diesem Tick bekommen hat, merkt sich der Tick für [[FN-06]]; das ist kein Zustand und keine Zelle.
+Zustand kann in einem Teil des Programms neu beginnen; welche Form das tut und wann, sagt ihr Kapitel (`reset-when`). Eine Zelle liegt in einem Teil, wenn ihr Ort darin liegt. Nach einem solchen Tick hält sie nur, was der Tick in sie geschrieben hat. Welche Arten von Argumenten ein `fn` in diesem Tick bekommen hat, merkt sich der Tick für [[FN-06]]; das ist kein Zustand und keine Zelle. Jeder Tick gehört einer Island: Sie gibt ihm ihren Takt und, was ihr zugestellt ist ([[61-ports]]); ohne Island ist es ein Tick von `main`, das allein läuft. Was `tick-dt` im Körper eines `every-when` ist, das in diesem Tick läuft, merkt sich der Tick für [[EVERY-07]]; auch das ist keine Zelle.
 
 ```python
 @dataclass
@@ -537,7 +537,9 @@ class Run:
     reads: list = field(default_factory=list)     # (cell, value) for each prev that read a cell in this tick
     shapes: dict = field(default_factory=dict)    # path of a fn -> the kinds of the arguments it got in this tick
     effects: list = field(default_factory=list)   # (target, value, line) for each effect of this tick, in their order (EFFECT-14)
-    size: tuple = None                            # the reference size of main, where the run names one (chapter 67)
+    island: object = None                         # the island that computes the tick: its clock and what it reads (61-ports)
+    slower: dict = field(default_factory=dict)    # path of an every-when that runs in this tick -> tick-dt in its body (44-every-when)
+    size: tuple = None                            # the reference size of the island, where the run names one (chapter 67)
 
 
 def lies_in(place, part):
@@ -552,6 +554,7 @@ class Env:
 
 
 DEFINED = []              # functions(trees, env) that give the names the definitions on the top level define (chapter 52)
+NAMES = {}                # name -> function(node, run): the value of a name the language gives and no let binds (60-islands: tick-rate)
 FIELDS = []               # functions(value, name) giving the field of that name of a value; None where they do not know it (chapter 67)
 ```
 
@@ -595,6 +598,8 @@ def evaluate(node, env, run):
         if node.text in env.values:
             return env.values[node.text]
         assert node.text not in env.places, f'{node.text} is read before it has a value; the checker must reject this'
+        if node.text in NAMES:
+            return NAMES[node.text](node, run)
         not_modelled('library', f'Name {node.text}')
     if begins_with_name(node):                           # a field path: the fields of the value of the name before its first point
         head, *names = node.text.split('.')
@@ -638,6 +643,8 @@ def evaluate_body(body, env, run):
 ```
 
 Der Kopf eines Aufrufs ist ein Name wie jeder andere: Bindet ein `let` oder ein Parameter ihn, wird sein Wert aufgerufen, auch wenn ein Operator oder eine Form des Modells so heißt, die keine Kernform ist ([[LET-10]]). Ebenso der Name, den ein `defop` definiert ([[52-defop]]). Was das Aufrufen heißt, sagt das Kapitel der Form, die den Wert liefert ([[50-fn]], [[52-defop]]); ist der Wert keine Funktion, ist das Programm nicht bestimmt (Kasten `signatures`). Der Wert bekommt die Argumente, den Tick und den Aufruf selbst, denn an dessen Ort legt ein Operator seine Instanz.
+
+Ein Name, den nichts bindet, gehört der Bibliothek, außer die Sprache gibt ihm selbst einen Wert; die Namen, deren Wert das Modell kennt, stehen in `NAMES` (`tick-rate`, [[ISLAND-30]]).
 
 Ein Feldpfad liest die Felder des Werts, den der Name vor seinem ersten Punkt hat ([[LET-07]]), eines nach dem anderen. Welche Felder ein Wert hat, sagt das Kapitel seiner Form, für das `p` des Delegates von `generate` etwa [[RASTER-10]]. Wo keines es sagt, hält das Modell an (Kasten `values`):
 
