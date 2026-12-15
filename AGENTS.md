@@ -186,6 +186,22 @@ issues of the kind `engine` (ADR-0059).
     of the engine SHOULD check relations (no abort, the same bits twice, a value of the right
     kind) and name the rules they rest on by id.
 
+## Working sparingly
+
+Work runs in parallel, but each catching up with `main`, each full run of the checks, each review
+and each seal costs time and tokens. These rules keep that to once where once is enough
+(ADR-0077).
+
+31. Several issues MAY be in work at the same time, also the document and the cards of a package
+    beside the build of another; cards still come one at a time (rule 14).
+32. A branch brings in `main` only when its pull request is the next to be merged, or earlier when
+    its work needs something that has come to `main` since.
+33. Each review with fresh context that a pull request needs happens once; a second only when the
+    first found an objection marked `must`, and none after `main` was brought in, unless the pull
+    request must then change something essential in its rules, examples or code.
+34. Work that would have to be done anew once an open pull request is merged starts after that
+    merge; work that would only have to be adapted MAY run beside it.
+
 ## Skills
 
 Procedures live in skills, not here. Load the skill that matches what you are about to do.
