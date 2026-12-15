@@ -23,9 +23,9 @@ Satz N1 zu F1, Antwort A ([[ADR-0052]]): „Art der ersten Sammlung“. Über ei
   (< p 15))
 ```
 
-Über Events sind es wieder Events, an den Positionen der Elemente. Events kommen aus Ports, und die kennt das Modell nicht (Kasten `ports` in [[60-islands]]); es hält schon an `port` an:
+Über Events sind es wieder Events, an den Positionen der Elemente. Events kommen aus Ports ([[61-ports]]). Hier liest das Programm den Port des Geräts `stift`, keiner Island des Programms, und dort hält das Modell an (Kasten `sources` in [[61-ports]]):
 
-```fuga clean open=library
+```fuga clean open=sources
 (let [pen (port stift pen)]
   (for-each [e pen] 1))
 ```
@@ -75,10 +75,12 @@ Die Art des Index zeigt keine Sammlung, und ein Name, den das Programm bindet, i
 
 ```python
 def result_of(node, first, rows, results, unit):
-    """The result has the kind of the first collection; over a pool the same places are filled. Has the body the type Unit, the for-each has it too (EFFECT-05)."""
+    """The result has the kind of the first collection: over events events, over a pool the same places are filled. Has the body the type Unit, the for-each has it too (EFFECT-05)."""
     if unit:
         return UNIT
     values = items(results, f'das Ergebnis des for-each in Zeile {node.line}')
+    if isinstance(first, Events):
+        return events_of(values.kind)(values)
     if not isinstance(first, Pool):
         return values
     if values.kind not in (int, float, bool, None):
