@@ -56,12 +56,9 @@ Ein Aufruf von `melde` ist eine Wirkung, weil `melde` ein `emit` enthält ([[EFF
 
 ## Modell
 
-Typen kennt das Modell noch nicht. Der Prüfer sieht einem Ausdruck deshalb nur an, ob er sicher den Typ `Unit` hat, sicher einen anderen, oder ob er es nicht sagen kann: Eine Zahl und ein Wahrheitswert, ein String, ein Keyword, ein Vektor und eine Map haben sicher einen anderen Typ, ebenso der Aufruf eines der Operatoren aus [[20-expressions]]; ein Name, den ein `let` bindet, hat den Typ seines Ausdrucks, ein `let` den seines letzten. Was spätere Kapitel kennen, tragen sie in `UNIT_KINDS` ein ([[62-effects]]). Die Körper sind die Ausdrücke von `main` ([[TICK-06]]) und, was die Formen mit einem Körper sich merken. Wo er es nicht sagen kann, ist das Programm nicht bestimmt (Kasten `signatures` in [[20-expressions]]).
+Den Typ jedes Ausdrucks bestimmt der Prüfer in [[54-types]]; ein Körper erwartet dort vor seinem letzten Ausdruck den Typ `Unit` (`body_type`). Die Körper sind die Ausdrücke von `main` ([[TICK-06]]) und die der Formen mit einem Körper. Die Regel gibt die Befunde, die er dabei findet.
 
 ```python
-UNIT_KINDS = []    # functions(node, facts, seen) -> 'unit', 'other' or 'unknown' for forms of later chapters, None for others (chapter 62)
-
-
 def node_at(facts, path):
     """The node at this place of the program."""
     node = facts.top[path[0]]
@@ -70,51 +67,9 @@ def node_at(facts, path):
     return node
 
 
-def binding_at(atom, facts):
-    """The binding the name at this place means; None where the checker knows none."""
-    return next((use.binding for use in facts.uses if use.path == atom.path), None)
-
-
-def bound_by_let(binding, facts):
-    """The expression a let binds the name to; None where no let binds it."""
-    form = None if binding is None else node_at(facts, binding.place)
-    if form is None or text_of(form.items[0]) != 'let':
-        return None
-    return let_parts(form)[1][binding.index]
-
-
-def unit_kind(node, facts, seen=()):
-    """Has the expression surely the type Unit ('unit'), surely another type ('other'), or can the checker not tell ('unknown')?"""
-    if node.path in seen:
-        return 'unknown'                                 # a circle, which CYCLE-01 judges
-    seen = seen + (node.path,)
-    if is_number(node) or is_bool(node) or is_string(node) or is_keyword(node) or (isinstance(node, Seq) and node.open != '('):
-        return 'other'
-    if is_name(node) and bound_by_let(binding_at(node, facts), facts) is not None:
-        return unit_kind(bound_by_let(binding_at(node, facts), facts), facts, seen)
-    if is_call(node) and node.items[0].text == 'let' and let_parts(node) is not None:
-        return unit_kind(let_parts(node)[2][-1], facts, seen)
-    if is_call(node) and node.items[0].text in OPERATORS and binding_at(node.items[0], facts) is None:
-        return 'other'
-    for kind in UNIT_KINDS:
-        found = kind(node, facts, seen)
-        if found is not None:
-            return found
-    return 'unknown'
-
-
 @rule('LET-12')
 def unit_before_last(facts):
-    unclear = []
-    for body in [expressions(facts.top)] + facts.notes.get('bodies', []):
-        for e in body[:-1]:
-            kind = unit_kind(e, facts)
-            if kind == 'other':
-                yield Finding('E-TYP-08', e.line, f'{text_of(e)} steht vor dem letzten Ausdruck eines Körpers und hat nicht den Typ Unit')
-            elif kind == 'unknown':
-                unclear.append(e)
-    if unclear:
-        not_modelled('signatures', f'ob {text_of(unclear[0])} in Zeile {unclear[0].line} den Typ Unit hat')
+    return typed_findings(facts, 'E-TYP-08')
 ```
 
 Ein `let` hat den Typ seines letzten Ausdrucks. Vor dem letzten Ausdruck eines Körpers ist dieses `let` deshalb ein Fehler in Zeile 2:
@@ -150,18 +105,16 @@ Endet es mit `(nothing)`, hat es den Typ `Unit` und darf dort stehen; der Wert i
   a)
 ```
 
-Steht ein Name in einem Kreis ohne `prev`, sagt der Prüfer seinen Typ nicht, und die Regel hält an; den Kreis selbst meldet [[CYCLE-01]]:
+Steht ein Name in einem Kreis ohne `prev`, gibt der Prüfer ihm keinen Typ, und die Regel meldet dort nichts; den Kreis selbst meldet [[CYCLE-01]]:
 
 ```pycon
 >>> list(unit_before_last(gather(read('(let [a b\n      b a]\n  a\n  1)'))))
-Traceback (most recent call last):
-    ...
-NotModelled: signatures: ob a in Zeile 3 den Typ Unit hat
+[]
 ```
 
-Wo ein Aufruf eine Funktion aufruft, deren Typ der Prüfer nicht sieht, ist das Programm nicht bestimmt:
+Ruft ein `fn` seinen Parameter vor dem letzten Ausdruck auf, legt das fest, dass der Parameter `Unit` gibt. Eine Funktion, die `2` gibt, passt dann nicht ([[TYPE-04]]):
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@2
 (let [f (fn [g] (g) 1)]
   (f (fn [] 2)))
 ```

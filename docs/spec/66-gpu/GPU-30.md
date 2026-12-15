@@ -53,17 +53,30 @@ Ein Wert auf der GPU als Bedingung ist es auf oberster Ebene ([[RASTER-39]]); im
   (stufe a))
 ```
 
-`match` kennt das Modell noch nicht (Kasten `patterns` in [[58-match]]). Was als Bedingung gilt, sagt [[RASTER-41]] auch für `when`, `every-when` und `reset-when`.
+Bei `match` ist es der Wert, über den es geht, ob ein Muster ihn nur an einen Namen bindet oder Fälle unterscheidet ([[58-match]]):
+
+```fuga finding=E-LIFT-01@2 size=2x1
+(let [a (generate (rel 1.0) (fn [p] 1.0))]
+  (match a (x 2.0)))
+```
+
+```fuga clean value=2x1[1.0;1.0] size=2x1
+(defenum Stufe (Hell) (Dunkel))
+(match (if true (Hell) (Dunkel)) ((Hell) (generate (rel 1.0) (fn [p] 1.0))) ((Dunkel) (generate (rel 1.0) (fn [p] 2.0))))
+```
+
+Was als Bedingung gilt, sagt [[RASTER-41]] auch für `when`, `every-when` und `reset-when`.
 
 ## Modell
 
 ```python
-CONDITIONS = ('if', 'when', 'every-when', 'reset-when')
+CONDITIONS = ('if', 'when', 'every-when', 'reset-when', 'match')
 
 
 @rule('GPU-30')
 def lifted_condition(facts):
-    """A raster as the condition of if, when, every-when or reset-when; a value on the GPU only on the top level."""
+    """A raster as the condition of if, when, every-when or reset-when, or as what a match goes over; a value on the GPU
+    only on the top level."""
     bodies = gpu_bodies(facts)
     for node in calls_of(facts, lambda head: head in CONDITIONS):
         for condition in node.items[1:2]:

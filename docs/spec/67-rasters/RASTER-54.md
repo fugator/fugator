@@ -52,7 +52,7 @@ In einem Volumen ebenso:
 
 Ein Aggregat über etwas, das der Text weder als Sammlung noch als Raster zeigt, sagen die Typen; das Modell hält an, wo es nicht weiß, ob `:else` Pflicht ist ([[COLL-46]]):
 
-```fuga clean open=signatures
+```fuga clean open=raster-signatures
 (let [f (fn [xs] (mean xs (fn [x] x) :else 0))]
   (f [1 2]))
 ```

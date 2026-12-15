@@ -10,7 +10,7 @@ decisions:
 
 > Eine Definition auf oberster Ebene des Wurzelmoduls gehört nicht zu den Ausdrücken, die die Island `main` bilden.
 
-Definitionen sind die Formen der Zeile „Definitionen“ in der Tabelle der Kernformen (kern 1.1): `module`, `use`, `defop`, `defrecord`, `defenum`, `definterface`, `instance` und `defisland` ([[ADR-0023]]). Rechnen kann das Modell von ihnen nur `defop` ([[52-defop]]); jede andere ist für den Prüfer ein Operator, den er nicht kennt (Kasten `library`).
+Definitionen sind die Formen der Zeile „Definitionen“ in der Tabelle der Kernformen (kern 1.1): `module`, `use`, `defop`, `defrecord`, `defenum`, `definterface`, `instance` und `defisland` ([[ADR-0023]]). Dazu kommt `derive`, denn es ist eine Umschreibung auf `instance` ([[IFACE-07]]). Das Modell kennt von ihnen `defop` ([[52-defop]]), `defrecord` und `defenum` ([[56-records]]), `definterface`, `instance` und `derive` ([[59-interfaces]]); `module`, `use` und `defisland` sind für den Prüfer Formen, die er nicht kennt (Kasten `library`).
 
 Hier hat `main` genau einen Ausdruck, `(verdoppeln 21)`, und ergibt in jedem Tick 42:
 
@@ -37,7 +37,8 @@ Steht auf oberster Ebene kein Ausdruck, hat `main` keinen und ist leer ([[TICK-0
 ## Modell
 
 ```python
-DEFINITIONS = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface', 'instance', 'defisland')   # kern 1.1
+DEFINITIONS = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface', 'instance', 'defisland',   # kern 1.1
+               'derive')                                                                                     # IFACE-07
 
 
 def expressions(trees):

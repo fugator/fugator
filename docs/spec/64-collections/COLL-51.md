@@ -28,11 +28,9 @@ Hat `:else` keinen Wert, hat das Aggregat keinen, auch über `[1 2]`. Scheitern 
 
 ```python
 def aggregated(node, env, run):
-    """The elements of the collection of an aggregate, their kind and the value of :else, computed in every tick."""
+    """The elements of the collection of an aggregate and the value of :else, computed in every tick."""
     xs = evaluate(call_parts(node)[0][0], env, run)
     options = call_parts(node)[1]
     otherwise = evaluate(options[':else'], env, run) if ':else' in options else None
-    values = elements(xs, node)
-    fitting(node, xs.kind, otherwise)
-    return values, xs.kind, otherwise
+    return elements(xs, node), otherwise
 ```

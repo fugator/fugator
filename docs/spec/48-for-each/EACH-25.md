@@ -47,5 +47,5 @@ def key_of(node, row, first, options, env, run):
         return (position, first.fills.count(position))
     if ':key' not in options:
         return position
-    return a_key(evaluate(options[':key'], bound(node, row, env, None, run), run), node)
+    return evaluate(options[':key'], bound(node, row, env, None, run), run)
 ```

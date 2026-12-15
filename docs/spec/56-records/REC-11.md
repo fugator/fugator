@@ -1,0 +1,30 @@
+---
+type: rule
+id: REC-11
+title: "with braucht einen Record"
+status: decided
+decisions:
+  - "[[ADR-0063]]"
+implementation: "`type_with` in [[56-records]]; den Befund gibt [[TYPE-04]]"
+---
+# REC-11 with braucht einen Record
+
+> Ist das erste Argument von `with` kein Record, ist es `E-TYP-09`.
+
+N21 zu P4 ([[ADR-0063]]). Eine Zahl hat keine Felder:
+
+```fuga finding=E-TYP-09@1
+(with 1 :x 2.0)
+```
+
+Ohne erstes Argument fehlt der Record, und das ist `E-AUFRUF-01` ([[DEFOP-34]]):
+
+```fuga finding=E-AUFRUF-01@1
+(with)
+```
+
+Kommt das erste Argument aus der Bibliothek, wie hier `(Some 1)`, kennt das Modell seinen Typ nicht und hält an (Kasten `library` in [[20-expressions]]):
+
+```fuga clean open=library
+(with (Some 1) :x 2.0)
+```

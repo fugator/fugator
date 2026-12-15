@@ -22,7 +22,7 @@ N11 ([[ADR-0052]], P1). Das Ergebnis ist eine `Seq` ([[COLL-06]]):
 
 Eine Zahl unter null zählt wie null ([[COLL-11]]). `n` ist eine ganze Zahl; was `range` mit einem `Float` macht, sagen die Typen, und das Modell hält an:
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@1
 (range 2.5)
 ```
 
@@ -32,7 +32,5 @@ Eine Zahl unter null zählt wie null ([[COLL-11]]). `n` ist eine ganze Zahl; was
 @form('range')
 def eval_range(node, env, run):
     n = evaluate(call_parts(node)[0][0], env, run)
-    if not is_int(n):
-        not_modelled('signatures', f'range mit {show_value(n)} in Zeile {node.line}')
-    return list_of(int)(range(max(n, 0)))
+    return Items(range(max(n, 0)))
 ```

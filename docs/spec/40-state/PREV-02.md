@@ -30,8 +30,6 @@ Zwei `let` an verschiedenen Orten haben zwei Zellen, auch wenn Name und Text gle
 
 ## Modell
 
-Was ein `prev` gibt, merkt sich der Tick, damit er am Ende prüfen kann, ob die Zelle die Art ihres Werts wechselt ([[TICK-01]], [[NUM-05]]).
-
 ```python
 def cell_of(node, env):
     """The cell a prev reads: (place, name); without a name the cell belongs to the prev itself."""
@@ -47,7 +45,9 @@ def eval_prev(node, env, run):
     cell = cell_of(node, env)
     if cell[1] is None:                                   # no name: this prev keeps the value itself
         run.fresh[cell] = evaluate(target, env, run)
-    value = run.cells[cell] if cell in run.cells else evaluate(start, env, run)
-    run.reads.append((cell, value))
-    return value
+    if cell not in run.cells:
+        return evaluate(start, env, run)
+    for carried in CARRIED:                               # what a prev may not read from an earlier tick, such as events (PORT-05)
+        carried(run.cells[cell])
+    return run.cells[cell]
 ```
