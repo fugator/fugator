@@ -92,37 +92,70 @@ Mit einem anderen Namen ist das Programm bestimmt:
 ```
  Was in einem `defop` steht, der nicht auf oberster Ebene steht, liest er nicht ([[DEFOP-06]]).
 
-Zwischen dem Typ des Ergebnisses und dem Körper können Angaben stehen (kern 2 Nr. 2: „Angaben: `:where [(Lerp t)]`, `:pure`, `:gpu`“). Als mögliche Angaben nimmt der Prüfer die Keywords vor dem ersten Ausdruck, der keines ist. Das Modell kennt von den Angaben nur die, die ein späteres Kapitel nennt: `:pure` ([[PURE-16]]). An `:where` und `:gpu` hält der Prüfer an (Kasten `options` unten). Jedes Keyword dort ist eine Angabe ([[DEFOP-21]], [[ADR-0068]]). Steht dort ein anderes Keyword, eines zweimal oder folgt kein Ausdruck, ist der `defop` nicht so geschrieben, wie dieses Kapitel es nennt, und der Prüfer meldet `E-FORM-03` in der Zeile dieser Angabe ([[FORM-01]]). Den Körper liest er dann nicht, ebenso wenig wie an `:where` und `:gpu`.
+Zwischen dem Typ des Ergebnisses und dem Körper können Angaben stehen (kern 2 Nr. 2: „Angaben: `:where [(Lerp t)]`, `:pure`, `:gpu`“). Als mögliche Angaben nimmt der Prüfer die Keywords vor dem ersten Ausdruck, der keines ist; nach `:where` gehört der Vektor dazu. Das Modell kennt von den Angaben die, die ein späteres Kapitel nennt: `:pure` ([[PURE-16]]) ohne Wert und `:where` ([[IFACE-03]]) mit dem Vektor danach. An `:gpu` hält der Prüfer an (Kasten `options` unten). Jedes Keyword dort ist eine Angabe ([[DEFOP-21]], [[ADR-0068]]). Steht dort ein anderes Keyword, eines zweimal oder folgt kein Ausdruck, ist der `defop` nicht so geschrieben, wie dieses Kapitel es nennt, und der Prüfer meldet `E-FORM-03` in der Zeile dieser Angabe ([[FORM-01]]). Den Körper liest er dann nicht, ebenso wenig wie an `:gpu`.
 
 ```python
 OPTIONS = []              # the options the model knows: words with no value between the result type and the body (chapter 53)
+VALUED = []               # the options the model knows that carry a value: the item after the word (chapter 59)
 LISTED = (':where', ':pure', ':gpu')      # the options kern 2 Nr. 2 names
 
 
 def leading_keywords(body):
-    """The keywords in front of the first expression of the body that is none."""
-    k = 0
+    """The keywords in front of the first expression of the body that is none, each with the value after it where
+    it carries one: (the keywords, how many items of the body they take)."""
+    options, k = [], 0
     while k < len(body) and is_keyword(body[k]):
-        k += 1
-    return body[:k]
+        options.append(body[k])
+        k += 2 if body[k].text in VALUED else 1
+    return options, k
 
 
 def split_options(body):
     """(the options, the body after them); None where the checker stops at them or they break the notation (DEFOP-21):
     an option the model does not know, a word twice, or no expression after them."""
-    words = [o.text for o in leading_keywords(body)]
-    if len(words) == len(body) or len(set(words)) < len(words) or any(w not in OPTIONS for w in words):
+    options, k = leading_keywords(body)
+    words = [o.text for o in options]
+    if k >= len(body) or len(set(words)) < len(words) or any(w not in OPTIONS + VALUED for w in words):
         return None
-    return body[:len(words)], body[len(words):]
+    return body[:k], body[k:]
 
 
 def options_of(defop):
     """The words of the options of a defop on the top level; none where the checker stops at them."""
-    split = split_options(defop_parts(defop)[3])
-    return [] if split is None else [o.text for o in split[0]]
+    body = defop_parts(defop)[3]
+    return [] if split_options(body) is None else [o.text for o in leading_keywords(body)[0]]
+
+
+def option_value(defop, word):
+    """The value of an option that carries one; None where the defop does not have it."""
+    body = defop_parts(defop)[3]
+    k = leading_keywords(body)[1]
+    at = [i for i, o in enumerate(body[:k]) if is_keyword(o) and o.text == word]
+    return body[at[0] + 1] if at and split_options(body) is not None else None
 ```
 
 ```python
+def param_parts(params):
+    """The positional parameters and the named ones, each with its keyword: ([p], [(keyword, p)]); None where they are
+    not written so. A named one is the keyword of its name before its parenthesis (TYPE-10), with :default and a value
+    after its type or nothing (K1 Regel 6)."""
+    positional, named, k = [], [], 0
+    while k < len(params):
+        p = params[k]
+        if not is_keyword(p) and len(p.items) == 2:
+            positional.append(p)
+            k += 1
+            continue
+        q = params[k + 1] if is_keyword(p) and k + 1 < len(params) else None
+        if not isinstance(q, Seq) or text_of(q.items[0]) != p.text[1:] or len(q.items) not in (2, 4):
+            return None
+        if len(q.items) == 4 and text_of(q.items[2]) != ':default':
+            return None
+        named.append((p, q))
+        k += 2
+    return positional, named
+
+
 @scanner('defop')
 def scan_defop(node, scope, owner, facts):
     if len(node.path) > 1:
@@ -143,15 +176,18 @@ def scan_defop(node, scope, owner, facts):
         line, text = options_fault(body)
         facts.malformed.append((line, f'defop {name.text}: {text}'))
         return
-    if any(is_keyword(p) or len(p.items) != 2 for p in params):
-        leave_open(facts, 'parameters', f'defop {name.text} in Zeile {node.line} hat benannte Parameter oder Vorgaben')
+    if param_parts(params) is None:
+        facts.malformed.append((node.line, f'die Parameter von {name.text} sind nicht als (p Typ) oder :p (p Typ :default wert) geschrieben'))
         return
     if split_options(body) is None:
         leave_open(facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben, die das Modell nicht kennt')
         return
-    frame = Frame([Binding(p.items[0].text, p.line, node.path, i) for i, p in enumerate(params)], len(params))
+    frame = Frame([Binding(p.items[0].text, p.line, node.path, i) for i, p in enumerate(params) if not is_keyword(p)], len(params))
     facts.bindings.extend(frame.bindings)
-    facts.note('bodies', list(split_options(body)[1]))
+    facts.note('defop-bodies', node)
+    for word, p in param_parts(params)[1]:
+        for default in p.items[3:]:
+            scan(default, scope, None, facts)
     for e in split_options(body)[1]:
         scan(e, scope + (frame,), None, facts)
 ```
@@ -161,6 +197,10 @@ def scan_defop(node, scope, owner, facts):
 ![[NR-70]]
 
 ![[DEFOP-10]]
+
+![[DEFOP-34]]
+
+![[NR-87]]
 
 ![[NR-48]]
 
@@ -210,6 +250,30 @@ CALLING = []              # functions(instance, env) asked before an instance of
 ![[DEFOP-11]]
 
 ![[DEFOP-12]]
+
+## Positionelle und benannte Parameter
+
+![[DEFOP-22]]
+
+![[DEFOP-35]]
+
+![[DEFOP-23]]
+
+![[TYPE-12]]
+
+![[DEFOP-30]]
+
+![[DEFOP-33]]
+
+![[DEFOP-24]]
+
+![[DEFOP-25]]
+
+![[DEFOP-26]]
+
+![[DEFOP-27]]
+
+![[DEFOP-28]]
 
 ## Parameter und `let` im Körper
 
@@ -333,6 +397,130 @@ def traps_of_a_cue(facts):
 AFTER.append(traps_of_a_cue)
 ```
 
+## Der bloße Name als Funktionswert
+
+Der bloße Name eines Operators, anders als am Kopf eines Aufrufs, ist ein Funktionswert (kern 3 Nr. 4, [[FN-05]]): Er steht für den `fn`, der den Operator an diesem Ort aufruft, und liest dort, wo der Name steht ([[FN-16]]). Der Lauf legt die Instanz deshalb an den Ort des Namens, nicht an den Ort, an dem der Wert aufgerufen wird. Hat der Operator Zustand, ist der Name `E-REIN-01` ([[FN-15]]); hat er eine Wirkung, hält das Modell an (Kasten `effect-purity` in [[62-effects]]). Ruft der Wert, den ein `let` an den Namen bindet, ihn in einem anderen Kontext auf, als der Name steht, gibt `check` den Hinweis aus [[FN-17]] ([[FN-16]]); ebenso am Aufruf eines `defop`, der eine Funktion übergibt, die er in einem anderen Kontext aufruft ([[FN-24]]). Als Aufruf und als Funktionswert zählt der Name auch für einen Kreis ([[PURE-25]]).
+
+```python
+def operator_names(facts):
+    """Each use of the name of a defop on the top level, at the head of a call or as a function value: (use, the defop)."""
+    defops = {id(b): node for node, b in facts.notes.get('defops', [])}
+    return [(use, defops[id(use.binding)]) for use in facts.uses if id(use.binding) in defops]
+
+
+def bare_operator_names(facts):
+    """The uses of the name of a defop that are no head of a call: function values (kern 3 Nr. 4)."""
+    heads = {id(head) for head in facts.notes.get('called', [])}
+    return [(use, defop) for use, defop in operator_names(facts) if id(use) not in heads]
+
+
+@dataclass
+class Bare:
+    """The bare name of a defop: the fn that calls the operator at the place of the name (FN-16)."""
+    operator: object
+    name: object
+
+    def __call__(self, args, run, call):
+        return self.operator(args, run, self.name)
+
+
+def bare(value, node, called, run):
+    if not isinstance(value, Operator) or called:
+        return value
+    top_level_runs(run)                                  # like a fn: the instance may read the bit of the top level in a later tick
+    return Bare(value, node)
+
+
+MEANINGS.append(bare)
+
+
+@rule('FN-15')
+def stateful_name_as_value(facts):
+    """E-REIN-01 at the bare name of a defop that has state; at one with an effect, the model stops (effect-purity)."""
+    effects = [e.path for e in facts.notes.get('effects', [])]
+    for use, defop in bare_operator_names(facts):
+        cell = way_to_cell(defop, facts)
+        if cell is not None:
+            yield Finding('E-REIN-01', use.line, f'der Name {use.name} steht als Funktionswert für einen Operator mit Zustand: {cell}')
+        elif way_to_element_bit(defop, facts) is not None:
+            leave_open(facts, 'NR-57', f'ob {use.name} als Funktionswert in Zeile {use.line} Zustand hat: {way_to_element_bit(defop, facts)}')
+        if in_body(defop, effects, facts):
+            leave_open(facts, 'effect-purity', f'{use.name} in Zeile {use.line} steht als Funktionswert für einen Operator mit Wirkung')
+
+
+@rule('FN-16')
+def hint_at_bound_name(facts):
+    """W-HINWEIS-03 where a name, whose expression in a let holds the bare name of a defop that reads at its call, is called
+    in another context than the bare name stands (FN-16, FN-17), as for a fn (hint_elsewhere)."""
+    for use, defop in bare_operator_names(facts):
+        what, owner = reads_at_call(defop, facts), use.owner
+        if what is None or owner is None:                # owner: the name of a let whose expression holds the bare name
+            continue
+        for call, head in facts.notes.get('calls', []):
+            if head.binding is owner and any(not lies_in(use.path, k.path) for k in contexts_between(facts.top[call.path[0]], call, facts)):
+                yield Finding('W-HINWEIS-03', call.line, f'der Name {use.name} aus Zeile {use.line} liest {what} dort, wo er steht, nicht hier')
+
+
+def passed(call, defop):
+    """The arguments of the call by the parameter they go to: (the name of the parameter, the argument)."""
+    positional, named = param_parts(defop_parts(defop)[1])
+    args = call.items[1:]
+    pairs = [(p.items[0].text, a) for p, a in zip(positional, args)]
+    words = {w.text: p.items[0].text for w, p in named}
+    rest = args[len(positional):]
+    return pairs + [(words[w.text], a) for w, a in zip(rest[::2], rest[1::2]) if is_keyword(w) and w.text in words]
+
+
+def called_elsewhere(defop, name, facts, seen=()):
+    """Where the defop calls its parameter of this name in another context than its body, or passes it on to a defop that
+    does: the way, as a text; None if nowhere."""
+    if id(defop) in seen:
+        return None
+    own = defop.items[1].text
+    for call, head in facts.notes.get('calls', []):
+        if head.name == name and head.binding is not None and head.binding.place == defop.path and contexts_between(defop, call, facts):
+            return f'{own} ruft {name} in Zeile {call.line} in einem anderen Kontext auf'
+    uses = {u.path: u for u in facts.uses}
+    for call, callee in operator_calls(facts):
+        if lies_in(call.path, defop.path) and defop_parts(callee) is not None and param_parts(defop_parts(callee)[1]) is not None:
+            for param, arg in passed(call, callee):
+                use = uses.get(arg.path)
+                if use is not None and use.binding is not None and use.binding.place == defop.path and use.name == name:
+                    if contexts_between(defop, call, facts):
+                        return f'{own} übergibt {name} in Zeile {call.line} in einem anderen Kontext an {callee.items[1].text}'
+                    rest = called_elsewhere(callee, param, facts, seen + (id(defop),))
+                    if rest is not None:
+                        return f'{own} übergibt {name} in Zeile {call.line} an {callee.items[1].text}, {rest}'
+    return None
+
+
+@rule('FN-24')
+def hint_at_passing_call(facts):
+    """W-HINWEIS-03 at the call of a defop that passes a function which reads where it stands, a fn or the bare name of a
+    defop, to a parameter the defop calls in another context (FN-24); the hint names the way."""
+    fns = {id(fn): fn for fn, owner in facts.notes.get('fns', [])}
+    bare = {use.path: defop for use, defop in bare_operator_names(facts)}
+    for call, defop in operator_calls(facts):
+        if defop_parts(defop) is None or param_parts(defop_parts(defop)[1]) is None:
+            continue
+        for param, arg in passed(call, defop):
+            what = (reads_where_it_stands(arg, facts) if id(arg) in fns
+                    else reads_at_call(bare[arg.path], facts) if arg.path in bare else None)
+            way = called_elsewhere(defop, param, facts) if what is not None else None
+            if way is not None:
+                yield Finding('W-HINWEIS-03', call.line, f'die Funktion aus Zeile {arg.line} liest {what} dort, wo sie steht; {way}')
+```
+
+## Die Pipe
+
+`|>` ist eine Umschreibung (kern 1.2, K2): Der Prüfer liest und der Lauf rechnet den Aufruf, für den sie steht.
+
+![[DEFOP-29]]
+
+![[DEFOP-31]]
+
+![[DEFOP-32]]
+
 ## Die beantworteten Fragen
 
 ![[NR-23]]
@@ -347,16 +535,8 @@ AFTER.append(traps_of_a_cue)
 
 ## Was das Modell noch nicht enthält
 
-> [!missing] parameters
-> Benannte Parameter, ihre Vorgabewerte und Operatoren mit beliebig vielen Argumenten am Ende (kern 10.2 Nr. 1 bis 6): `:wobble (wobble Float :default 0.0)`. Der Prüfer hält an jedem `defop` an, in dessen Parametervektor ein Keyword steht oder ein Eintrag mehr hat als Namen und Typ.
-
-```fuga clean open=parameters
-(defop f [(x Int) :k (k Int)] -> Int x)
-(f 1)
-```
-
 > [!missing] options
-> Die Angaben `:where [(Lerp t)]` und `:gpu` nach dem Typ des Ergebnisses (kern 2 Nr. 2, kern 3 Nr. 2), dazu Typvariablen. Das Modell kennt nur `:pure` ([[PURE-16]] bis [[PURE-20]]). Es hält an jedem `defop` an, vor dessen Körper `:where` oder `:gpu` steht, und liest seinen Körper dann nicht. Ein anderes Keyword an dieser Stelle ist `E-FORM-03` ([[DEFOP-21]]); hinter dem Wert von `:where` prüft das Modell das noch nicht, denn es hält vorher an.
+> Die Angabe `:gpu` nach dem Typ des Ergebnisses (kern 2 Nr. 2, kern 3 Nr. 2); sie gehört zum Paket Raster und GPU. Das Modell kennt `:pure` ([[PURE-16]] bis [[PURE-20]]) und `:where` ([[IFACE-03]]). Es hält an jedem `defop` an, vor dessen Körper `:gpu` steht, und liest seinen Körper dann nicht. Ein anderes Keyword an dieser Stelle ist `E-FORM-03` ([[DEFOP-21]]).
 
 ```fuga clean open=options
 (defop f [(x Int)] -> Int :gpu x)

@@ -39,7 +39,7 @@ def on_the_gpu(original):
         options = call_parts(node)[1]
         if ':domain' in options and text_of(options[':domain']) == ':cpu':
             return pool
-        return pool_of(type(pool).kind, True)(pool.places, pool.fills, pool.filled, pool.ring)
+        return Pool(pool.places, pool.fills, pool.filled, pool.ring, True)
     return evaluate_pool
 
 

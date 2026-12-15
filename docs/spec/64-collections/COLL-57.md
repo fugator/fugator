@@ -95,7 +95,7 @@ def index_with_state(facts):
             continue
         if kinds_in(node, facts)[0] in ('pool', 'gpu-pool') or not has_state(node, facts):
             continue
-        known(node, kinds_in(node, facts))
+        known(node, kinds_in(node, facts), facts)
         open_question('NR-54', f'die Länge der Sammlung des for-each in Zeile {node.line}')
     return []
 ```

@@ -32,4 +32,5 @@ def tick_rate(node, run):
 
 
 NAMES['tick-rate'] = tick_rate
+GIVEN['tick-rate'] = FLOAT
 ```

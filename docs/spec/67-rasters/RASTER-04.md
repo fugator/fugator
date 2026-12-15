@@ -31,7 +31,7 @@ Zusammen in einem Texel-Operator ist das `E-GROESSE-01` ([[RASTER-26]]):
 
 Eine Größe, die weder `(rel …)` noch `(vox …)` ist, nimmt `generate` nicht; was dann gilt, sagen die Typen:
 
-```fuga clean open=signatures
+```fuga clean open=raster-signatures
 (generate 3 (fn [p] 1.0))
 ```
 
@@ -44,7 +44,7 @@ def eval_generate(node, env, run):
     if isinstance(size, Items):
         open_question('NR-79', f'generate in Zeile {node.line} mit der Liste {show_value(size)} als Größe')
     if not isinstance(size, Size):
-        not_modelled('signatures', f'generate in Zeile {node.line} mit der Größe {show_value(size)}')
+        not_modelled('raster-signatures', f'generate in Zeile {node.line} mit der Größe {show_value(size)}')
     texels = tuple(texel_value(call(f, [Place(px, size.dims)], run, node), node) for px in positions(size.dims))
     return Raster(size.dims, texels)
 

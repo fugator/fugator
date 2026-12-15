@@ -47,8 +47,8 @@ Ein Fehler beim Lesen kommt vor allem, was der Prüfer danach mit den Bäumen tu
 
 In einem String und in einem Kommentar ist es kein Fehler; dort steht wieder ein U+00A0:
 
-```fuga clean value=1
-(if false "a b" 1)
+```fuga clean value=true
+(= "a b" "a b")
 ```
 
 ```fuga clean value=3

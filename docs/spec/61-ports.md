@@ -56,6 +56,21 @@ def scan_port(node, scope, owner, facts):
 @scanner('control')
 def scan_control(node, scope, owner, facts):
     scan_read(node, scope, owner, facts, 1, 'control-reads')
+
+
+@typer('port', 'control')
+def type_read(node, t):
+    """A reader: its :init is typed like any expression; what it reads has any type (box signatures in 20-expressions)."""
+    parts = read_parts(node, 2 if node.items[0].text == 'port' else 1)
+    if parts is not None and option(parts[1], ':init') is not None:
+        type_of(option(parts[1], ':init'), t)
+    return ANY
+```
+
+Das `:init` eines Lesers liest der Prüfer der Typen wie jeden Ausdruck, auch an einem `control`; ein Name, den dort nichts bindet, hält an `library`. Woher `hue` kommt, weiß das Modell nicht (Kasten `sources`):
+
+```fuga clean open=library
+(control hue :init (prev zz 0.0))
 ```
 
 Steht ein Leser nicht so da, sagt die Signatur von `port`, was gilt, und die kennt das Modell nicht (Kasten `signatures` in [[20-expressions]]):
@@ -435,9 +450,10 @@ def bound_events(b, facts, heads, seen):
         return is_events(entry) or all_read(entry.options)
     if b in seen:
         return None
-    if owner.items[0].text == 'let' and b.index is not None:
+    head = owner.items[0].text if is_call(owner) else None   # a branch of a match has its pattern first
+    if head == 'let' and b.index is not None:
         return has_events(let_parts(owner)[1][b.index], facts, heads, seen + (b,))
-    if owner.items[0].text == 'defop' and b.index is None:
+    if head == 'defop' and b.index is None:
         return text_of(defop_parts(owner)[2]).startswith('(Events')
     return None
 

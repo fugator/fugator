@@ -32,7 +32,7 @@ Mindestens 1 gilt auch für ein k unter null; ein `Int` als k nehmen die Typen n
 (rel -2.0)
 ```
 
-```fuga clean open=signatures size=4x2
+```fuga clean open=raster-signatures size=4x2
 (rel 1)
 ```
 
@@ -43,6 +43,6 @@ Mindestens 1 gilt auch für ein k unter null; ein `Int` als k nehmen die Typen n
 def eval_rel(node, env, run):
     k = evaluate(node.items[1], env, run)
     if not isinstance(k, float):
-        not_modelled('signatures', f'rel in Zeile {node.line} mit {show_value(k)}')
+        not_modelled('raster-signatures', f'rel in Zeile {node.line} mit {show_value(k)}')
     return Size(tuple(max(1, math.floor(float_result(n * k, f'(rel {k}) bei {n}'))) for n in run.size))
 ```

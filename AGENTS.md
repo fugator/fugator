@@ -80,9 +80,10 @@ Types of notes, properties, blocks and the life of a decision are described in
 13. A proposal names the guarantees it can affect and why they still hold.
 14. Present decisions to Johannes one at a time; roots and real conflicts singly, small
     consequences as a list. Say explicitly which refinements you recorded that he did not name.
-    In a topic package, only roots, conflicts, what is in doubt and what Johannes asks a card for
-    get a card; every other point is decided by his merge of the package's pull request, which
-    names each one (ADR-0047).
+    In a topic package, a point gets a card only where its answer is felt while writing or on
+    stage, shown by a program of a scenario or of the corpus, or where Johannes asks a card for
+    it; every other point is decided by his merge of the package's pull request, which names each
+    one (ADR-0047, ADR-0079).
 
 ## Checks
 
@@ -185,6 +186,22 @@ issues of the kind `engine` (ADR-0059).
     sentence 2): values, findings and effects come from the model, through the comparison. Tests
     of the engine SHOULD check relations (no abort, the same bits twice, a value of the right
     kind) and name the rules they rest on by id.
+
+## Working sparingly
+
+Work runs in parallel, but each catching up with `main`, each full run of the checks, each review
+and each seal costs time and tokens. These rules keep that to once where once is enough
+(ADR-0077).
+
+31. Several issues MAY be in work at the same time, also the document and the cards of a package
+    beside the build of another; cards still come one at a time (rule 14).
+32. A branch brings in `main` only when its pull request is the next to be merged, or earlier when
+    its work needs something that has come to `main` since.
+33. Each review with fresh context that a pull request needs happens once; a second only when the
+    first found an objection marked `must`, and none after `main` was brought in, unless the pull
+    request must then change something essential in its rules, examples or code.
+34. Work that would have to be done anew once an open pull request is merged starts after that
+    merge; work that would only have to be adapted MAY run beside it.
 
 ## Skills
 

@@ -13,7 +13,7 @@ implementation: "[[PURE-19]]: Der Prüfer fragt den Körper, durch die Aufrufe h
 
 Der zweite Satz von Z10 ([[ADR-0042]]). `kern.md` 3 Nr. 2: „`:pure` und `:gpu` am `defop` sind freiwillige, geprüfte Zusagen“; der Fehler steht in der Definition ([[PURE-20]]), und über einen Aufruf gilt derselbe Code ([[PURE-08]]).
 
-Niemand ruft `traege` auf, und trotzdem verlangt der Satz E-REIN-06 in Zeile 3. Das Modell meldet ihn; weil niemand `traege` aufruft, hält es außerdem an, denn den Körper rechnet es nie ([[DEFOP-02]], Kasten `signatures` in [[20-expressions]]). Ein Beispiel mit Befund und Halt zugleich steht als Python-Sitzung:
+Niemand ruft `traege` auf, und trotzdem verlangt der Satz E-REIN-06 in Zeile 3. Der Prüfer meldet ihn, denn er liest den Körper, auch wo ihn kein Aufruf rechnet:
 
 ```pycon
 >>> facts = gather(read('''(defop traege [(x Int)] -> Int
@@ -33,7 +33,7 @@ Durch einen Aufruf: `p` sagt `:pure` zu und ruft `zaehler` auf, der Zustand hat.
 [('E-REIN-06', 2)]
 ```
 
-Mit einem Aufruf, der nie läuft, hält das Modell nicht an, und der Befund steht wieder im Körper: E-REIN-06 in Zeile 3 an der Zelle, und in Zeile 6 am Aufruf `(zaehler)`:
+Ebenso mit einem Aufruf, der nie läuft: E-REIN-06 in Zeile 3 an der Zelle, und in Zeile 6 am Aufruf `(zaehler)`:
 
 ```fuga finding=E-REIN-06@3,E-REIN-06@6
 (defop traege [(x Int)] -> Int

@@ -2,18 +2,18 @@
 type: rule
 id: PREV-07
 title: "Der Startwert allein"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
-implementation: "noch keine: Das Modell prüft keine Typen und hält an, wo sich ein `Int` und ein `Float` begegnen oder eine Zelle zwischen `Bool`, `Int` und `Float` wechselt (Kasten `signatures` in [[20-expressions]])"
+implementation: "`type_prev` im Prüfer der Typen ([[54-types]]): Der Startwert gibt der Zelle ihren Typ, bevor ein Gebrauch ihn trifft"
 ---
 # PREV-07 Der Startwert allein
 
 > Der Startwert allein bestimmt den Typ der Zelle; was mit der Zelle geschieht, wirkt nicht in ihn hinein.
 
-Aus F2, Antwort A ([[ADR-0036]]). kern 3 Nr. 7 sagt: "Der Startwert eines `prev` bestimmt den Typ der Zelle (E1)." Der Satz hier sagt, dass nichts anderes es tut: Der Startwert ist die eine Stelle, an die ein Gebrauch nach [[TYPE-02]] nicht zurückwirkt. Hier ist der Startwert `0` und die Zelle ein `Int`; dass mit ihr in `(+ … 0.5)` gerechnet wird, macht sie nicht zum `Float`, und das ist ein Fehler ([[PREV-08]]). Das Modell hält an:
+Aus F2, Antwort A ([[ADR-0036]]). kern 3 Nr. 7 sagt: "Der Startwert eines `prev` bestimmt den Typ der Zelle (E1)." Der Satz hier sagt, dass nichts anderes es tut: Der Startwert ist die eine Stelle, an die ein Gebrauch nach [[TYPE-02]] nicht zurückwirkt. Hier ist der Startwert `0` und die Zelle ein `Int`; dass mit ihr in `(+ … 0.5)` gerechnet wird, macht sie nicht zum `Float`, und das ist ein Fehler ([[PREV-08]]):
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@1
 (let [x (+ (prev x 0) 0.5)]
   x)
 ```

@@ -13,7 +13,7 @@ implementation: "folgt aus dem Gerüst: Kein Operator des Modells rechnet von se
 
 Der zweite Satz von Z8 ([[ADR-0052]]), nach W4: Raster werden geliftet und nie durchlaufen, Sammlungen werden durchlaufen und nie geliftet (kern 5.1). `+` rechnet nicht Element für Element. Was es mit zwei Listen macht, sagen die Typen, und das Modell hält an:
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-06@1
 (+ [1 2] [3 4])
 ```
 

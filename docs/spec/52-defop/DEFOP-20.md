@@ -36,9 +36,9 @@ Ebenso mit einem Control, das das Modell nicht kennt:
   (f))
 ```
 
-Auf den Namen eines Operators legt `prev` keine Zelle des Operators an. Rekursiv ist `q` trotzdem, denn sein Körper benutzt seinen Namen; ohne Zustand ist das nicht E-REKURSION-01 ([[PURE-27]]). Dass der Name eines Operators dort nicht stehen darf (kern 3 Nr. 4), meldet das Modell noch nicht; es hält am Kasten `function-values` in [[50-fn]] an:
+Auf den Namen eines Operators legt `prev` keine Zelle des Operators an. Rekursiv ist `q` trotzdem, denn sein Körper benutzt seinen Namen; ohne Zustand ist das nicht E-REKURSION-01 ([[PURE-27]]). Dass der Name eines Operators dort nicht stehen darf (kern 3 Nr. 4), meldet der Prüfer der Typen: Die Zelle ist nach ihrem Startwert ein `Int`, und `q` ist eine Funktion ([[PREV-12]], [[ADR-0063]]):
 
-```fuga clean open=function-values
+```fuga finding=E-TYP-05@1
 (defop q [] -> Int (prev q 0))
 (q)
 ```
@@ -53,7 +53,7 @@ Auf den Namen eines Operators legt `prev` keine Zelle des Operators an. Rekursiv
 
 ## Modell
 
-Als Zelle des Operators zählt der Prüfer einen solchen `prev` nicht (`cells_in_body` in [[DEFOP-19]]); auch im Körper eines `fn` im Operator nicht. Wo die Zelle am Ort des Namens liegt, rechnet das Modell nicht: An `tick-dt` hält es vorher an (Kasten `time-values` in [[60-islands]]), an `tick-rate`, dessen Wert es kennt, aber nicht den Ort seiner Definition, ebenso, an einem Control und an einem Namen, den das Programm nicht bindet, ebenso (Kasten `library`), am Namen eines Operators als Wert auch (Kasten `function-values`).
+Als Zelle des Operators zählt der Prüfer einen solchen `prev` nicht (`cells_in_body` in [[DEFOP-19]]); auch im Körper eines `fn` im Operator nicht. Wo die Zelle am Ort des Namens liegt, rechnet das Modell nicht: An `tick-dt` hält es vorher an (Kasten `time-values` in [[60-islands]]), an `tick-rate`, dessen Wert es kennt, aber nicht den Ort seiner Definition, ebenso, an einem Control und an einem Namen, den das Programm nicht bindet, ebenso (Kasten `library`); der Name eines Operators als Wert in einer Zelle ist `E-TYP-05` ([[PREV-12]]).
 
 ```python
 def foreign_prevs(defop, facts):

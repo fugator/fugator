@@ -59,7 +59,6 @@ def scan_reset_when(node, scope, owner, facts):
         facts.malformed.append((node.line, 'reset-when ist nicht als (reset-when c körper) geschrieben'))
     else:
         facts.note('resets', node)
-        facts.note('bodies', list(node.items[2:]))
     for item in node.items[1:]:
         scan(item, scope, owner, facts)
 ```

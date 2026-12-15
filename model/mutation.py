@@ -5,7 +5,10 @@ A change no example notices means one of three things: the examples of that rule
 are too thin, the code decides something the text does not say, or the change
 makes no difference at all. Each survivor is listed with its line in its note.
 
-    python model/mutation.py [--vault DIR] [--only NOTE] [--jobs N]
+    python model/mutation.py [--vault DIR] [--only NOTE] [--jobs N] [--part K/N]
+
+--part K/N runs every N-th of the changes, in the order they are made, starting with
+the K-th; the N parts together make each change of the whole run once.
 
 Each changed model runs in its own process with a time limit, because a changed
 loop may never end. Standard library only; nothing is written to disk.
@@ -123,9 +126,17 @@ def main(argv):
         i = argv.index('--one')
         return run_one(vault, argv[i + 1], int(argv[i + 2]))
     only = option('--only', None)
+    try:
+        part, parts = (int(x) for x in option('--part', '1/1').split('/'))
+    except ValueError:
+        part = parts = 0
+    if not 1 <= part <= parts:
+        print(f"--part {option('--part', '')}: give K/N with 1 <= K <= N, such as 2/4")
+        return 2
     model = tool.Spec(vault).load()
     notes = [n for n in model.loaded if any(b.lang == 'python' for b in n.blocks) and only in (None, n.name)]
-    jobs = [(n, k) for n in notes for k in range(count_sites(n))]
+    every = [(n, k) for n in notes for k in range(count_sites(n))]
+    jobs = every[part - 1::parts]
 
     def work(job):
         note, k = job
@@ -140,6 +151,8 @@ def main(argv):
     with ThreadPoolExecutor(int(option('--jobs', '8'))) as pool:
         results = list(pool.map(work, jobs))
     alive = [(note, where) for note, where, verdict in results if verdict == 'survived']
+    if parts > 1:
+        print(f'Part {part} of {parts}: {len(jobs)} of the {len(every)} changes, numbers {part}, {part + parts}, {part + 2 * parts} and so on')
     print(f'Changes: {len(results)} in {len(notes)} notes, noticed: {len(results) - len(alive)}, survived: {len(alive)}')
     for note, where in alive:
         line, text = where.split('\t')
