@@ -1,10 +1,10 @@
 # Restfragen: Fragen zum Entscheiden
 
-Paket Restfragen, [Issue #204](https://github.com/fugator/fugator/issues/204). Stand vor der ersten Karte: 14.12.2026, geprüft an `main` bei bd16dcc, also mit dem Paket Raster und GPU. Ab der ersten Karte kommt nur noch am Ende etwas dazu, als Nachtrag mit Datum und Uhrzeit (ADR-0043 Satz 5).
+Paket Restfragen, [Issue #204](https://github.com/fugator/fugator/issues/204). Stand vor der ersten Karte: 15.12.2026, geprüft an `main` bei 208e4a1, also mit den Paketen Raster und GPU und Islands. Ab der ersten Karte kommt nur noch am Ende etwas dazu, als Nachtrag mit Datum und Uhrzeit (ADR-0043 Satz 5).
 
 ## Worum es geht
 
-**Umfang.** Das Paket nimmt die offenen Fragen auf `main`, die kein Paket beantwortet. Johannes hat es am 14.12.2026 um 18:28 UTC so gewollt („Die 2 Vorschläge mach wir so“, auf den Vorschlag eines kleinen Pakets „Restfragen“ für die Fragen ohne Paket; der Vorschlag sagte dazu: „mit Karten nur dort, wo es wirklich eine Wahl gibt“). Damals zählte `python model/spec.py queue` vierundzwanzig offene Fragen; seit dem Merge des Pakets Raster und GPU sind es einunddreißig. Zwölf davon nimmt das Paket:
+**Umfang.** Das Paket nimmt die offenen Fragen auf `main`, die kein Paket beantwortet. Johannes hat es am 14.12.2026 um 18:28 UTC so gewollt („Die 2 Vorschläge mach wir so“, auf den Vorschlag eines kleinen Pakets „Restfragen“ für die Fragen ohne Paket; der Vorschlag sagte dazu: „mit Karten nur dort, wo es wirklich eine Wahl gibt“). Damals zählte `python model/spec.py queue` vierundzwanzig offene Fragen; seit den Merges der Pakete Raster und GPU und Islands sind es sechsunddreißig. Zwölf davon nimmt das Paket:
 
 | Frage | Kapitel | worum es geht | aus |
 | --- | --- | --- | --- |
@@ -23,7 +23,7 @@ Paket Restfragen, [Issue #204](https://github.com/fugator/fugator/issues/204). S
 
 [[NR-48]] stand im Vorschlag nicht unter den elf Fragen ohne Paket, weil das Paket Typen (Pull Request 191) sie in seiner Tabelle „Nicht in diesem Paket“ nennt: „`_` an der Stelle eines Parameters im `defop` (NR-48) | Namen | bei der Frage“. Das Paket Namen ist aber schon entschieden ([[ADR-0040]], gemergt am 11.12.2026), und kein anderes Paket nimmt die Frage; deshalb steht sie hier. Die übrigen offenen Fragen nennt der Abschnitt „Nicht in diesem Paket“, jede mit ihrem Grund.
 
-**Stand.** Jede der zwölf Fragen liegt als Notiz in `docs/spec/`, mit ihren Programmen, dem, was der Text sagt, und ihren Antworten; dieses Dokument wiederholt davon nur, was eine Entscheidung braucht, und nennt dazu die Sätze, die Regeln werden sollen. Das Modell hält an jeder Frage an: auf `main` bei bd16dcc an 70 Beispielen der Spezifikation (`open=NR-…`), davon 19 an [[NR-57]], 15 an [[NR-71]] und 12 an [[NR-43]]. Die Werte unten habe ich aus den Sätzen der Antworten gerechnet und, wo es ging, mit `spec.py run` an einem Stellvertreter nachgerechnet, einem Programm, das nach entschiedenen Regeln tut, was die Antwort sagt; welcher es jeweils war, steht im Abschnitt „Belege“. Code trägt noch keine Datei.
+**Stand.** Jede der zwölf Fragen liegt als Notiz in `docs/spec/`, mit ihren Programmen, dem, was der Text sagt, und ihren Antworten; dieses Dokument wiederholt davon nur, was eine Entscheidung braucht, und nennt dazu die Sätze, die Regeln werden sollen. Das Modell hält an jeder Frage an: auf `main` bei 208e4a1 an 73 Beispielen der Spezifikation (`open=NR-…`), davon 22 an [[NR-57]], 15 an [[NR-71]] und 12 an [[NR-43]]. Die Werte unten habe ich aus den Sätzen der Antworten gerechnet und, wo es ging, mit `spec.py run` an einem Stellvertreter nachgerechnet, einem Programm, das nach entschiedenen Regeln tut, was die Antwort sagt; welcher es jeweils war, steht im Abschnitt „Belege“. Code trägt noch keine Datei.
 
 **So liest du es.** Sieben Fragen bekommen eine Karte: [[NR-57]] ist ein Zweifel, an dessen Antwort viele Regeln außerhalb des Pakets hängen; an [[NR-47]], [[NR-71]] und [[NR-48]] verlangen zwei entschiedene Texte Verschiedenes, das sind Konflikte; [[NR-65]], [[NR-43]] und [[NR-67]] sind Zweifel. Die übrigen fünf beantwortet der Merge des Pull Requests dieses Pakets; die Entscheidung nennt jede einzeln mit ihren Regeln (ADR-0047 Satz 4). Der Abschnitt „Einteilung“ sagt zu jeder, warum.
 
@@ -35,7 +35,7 @@ Eine eigene Karte bekommen die Wurzelfragen, die Konflikte und, was zweifelhaft 
 
 | Karte | Frage | Art | entschiedener Text, den sie berührt |
 | --- | --- | --- | --- |
-| 1 | [[NR-57]] `(entered?)` im Körper eines `for-each` | Zweifel: Ein entschiedener Satz trägt zwei Lesarten. Eine Wurzel dieses Pakets ist die Frage nicht, denn die Regeln, die an ihrer Antwort hängen, gehören anderen Paketen: [[COLL-55]] bis [[COLL-58]], [[EACH-31]], [[EACH-32]], [[PREV-06]] mit [[EACH-14]], [[FN-02]], [[DEFOP-18]], [[DEFOP-19]], dazu Beispiele der Pakete Islands und Typen. Weil das zweifelhaft ist, bekommt sie eine Karte (ADR-0047 Satz 2). | kern 4.4 Nr. 5: „Das Bit ist Zustand des umgebenden Kontexts.“; ADR-0042 Z1: „Zustand hat, was eine Zelle anlegt: `prev`, der gehaltene Wert eines `every-when`, ein `for-each` mit Zustand im Körper, `(entered?)` in einem eigenen Zweig, nativer Zustand.“ |
+| 1 | [[NR-57]] `(entered?)` im Körper eines `for-each` | Zweifel: Ein entschiedener Satz trägt zwei Lesarten. Eine Wurzel dieses Pakets ist die Frage nicht, denn die Regeln, die an ihrer Antwort hängen, gehören anderen Paketen: [[COLL-55]] bis [[COLL-58]], [[EACH-31]], [[EACH-32]], [[PREV-06]] mit [[EACH-14]], [[FN-02]], [[DEFOP-18]], [[DEFOP-19]], dazu Beispiele der Pakete Islands und Typen ([[PORT-31]], FN-15). Weil das zweifelhaft ist, bekommt sie eine Karte (ADR-0047 Satz 2). | kern 4.4 Nr. 5: „Das Bit ist Zustand des umgebenden Kontexts.“; ADR-0042 Z1: „Zustand hat, was eine Zelle anlegt: `prev`, der gehaltene Wert eines `every-when`, ein `for-each` mit Zustand im Körper, `(entered?)` in einem eigenen Zweig, nativer Zustand.“ |
 | 2 | [[NR-47]] der Code, wo der Host außerhalb eines Ticks auswertet | Konflikt: Zwei Punkte der Liste zu P1 in [[ADR-0042]] treffen dieselbe Stelle mit verschiedenem Code, und kein entschiedener Text sagt, welcher gilt. Jede Antwort verengt einen der beiden. | ADR-0042, P1 Punkt 3 ([[PURE-13]]) und Punkt 4 ([[PURE-21]]); der erste Satz der Empfehlung zu P1 ([[PURE-35]]); `nf-abschluss.md` 4 Punkt 6 |
 | 3 | [[NR-71]] eine `Seq` als Ziel von `append` | Konflikt: Die Tabelle unter P11 gibt der `Seq` an `append` nur die Rolle des Angehängten; die Karte zu F3 und [[COLL-06]] geben ihr den Typ einer Liste, und am Typ allein ist sie dann ein Ziel wie jede Liste. [[ADR-0052]] nennt den Widerspruch selbst. | Karte zu P11 „A: ja, als Tabelle der Bibliothek“ ([[COLL-01]]); der Grund unter F4, den die Karte zu F4 entschieden hat: „an eine `Seq`, die nichts speichert, hängt man nichts an“; Karte zu F3 „A: kein eigener Typ, eine Liste“; [[COLL-06]] |
 | 4 | [[NR-48]] `_` an der Stelle eines Namens im `defop` | Konflikt: [[LET-09]] sagt „`_` bindet nichts“, ohne die Stelle einzuschränken; [[FORM-01]] verlangt für jede Kernform die Schreibweise ihres Kapitels, [[DEFOP-01]] hat dort Namen, und nach [[READ-08]] ist `_` kein Name. Die Empfehlung macht eine Ausnahme vom zweiten. | [[LET-09]] (P6 aus [[ADR-0036]]); [[FORM-01]] ([[ADR-0014]]); [[READ-08]] ([[ADR-0030]]); [[DEFOP-01]] (kern 2 Nr. 2) |
@@ -79,7 +79,7 @@ Zwei Reviews mit frischem Kontext haben diese Einteilung geprüft, bevor die ers
 
 Die Zeilen 2 bis 4 hat das Modell mit `(if true (entered?) false)` an der Stelle von `(entered?)` nachgerechnet: Ein eigener Zweig ist nach Z1 Zustand, und es meldet genau diese Befunde. Antwort 2 in Zeile 2 hat es mit `(< x 2)` statt `(entered?)` nachgerechnet; das ergibt `[true|false]` in jedem Tick, also mit `(entered?)`, das im einzigen Lauf des Startwerts für beide Elemente wahr ist, `[true|true]`. Events kennt das Modell nicht (Kasten `library`); die letzte Zeile bleibt dort nicht bestimmt.
 
-**Die 19 Beispiele, die heute an NR-57 halten.** So urteilen sie unter den beiden Antworten; „nicht bestimmt“ unter Antwort 2 heißt, dass die Antwort nicht sagt, wo das Bit lebt. Die Befunde unter Antwort 1 hat das Modell an einem Stellvertreter nachgerechnet: `(if true (entered?) false)` an der Stelle von `(entered?)`, und wo der Element-Körper einen `fn` ruft, der `frisch` ruft, das ganze `let` des `fn` in einem eigenen Zweig.
+**Die 22 Beispiele, die heute an NR-57 halten.** So urteilen sie unter den beiden Antworten; „nicht bestimmt“ unter Antwort 2 heißt, dass die Antwort nicht sagt, wo das Bit lebt. Die Befunde unter Antwort 1 hat das Modell an einem Stellvertreter nachgerechnet: `(if true (entered?) false)` an der Stelle von `(entered?)`, und wo der Element-Körper einen `fn` ruft, der `frisch` ruft, das ganze `let` des `fn` in einem eigenen Zweig.
 
 | Beispiel | Programm, kurz | Antwort 1 | Antwort 2 |
 | --- | --- | --- | --- |
@@ -102,22 +102,25 @@ Die Zeilen 2 bis 4 hat das Modell mit `(if true (entered?) false)` an der Stelle
 | [[PURE-10]], erstes | `neu` mit `:pure` | `E-REIN-06` in Zeile 1 | nicht bestimmt |
 | [[PURE-10]], zweites | `rein` mit `:pure` ruft `neu` | `E-REIN-06` in Zeile 2 | nicht bestimmt |
 | [[PURE-10]], drittes | `d` mit `:pure`, Element-Körper ruft einen `fn`, der `frisch` ruft | `E-REIN-06` in Zeile 2 | nicht bestimmt |
+| [[PORT-31]], erstes | `:init` am Leser: `(count (for-each [x [1 2]] (entered?)))` | `E-REIN-05` in Zeile 2 | `2`, dann `1` |
+| [[PORT-31]], zweites | dasselbe, der Element-Körper ruft einen `fn`, der `frisch` ruft | `E-REIN-05` in Zeile 3 | `2`, dann `1` |
+| [[PORT-31]], drittes | `:init` am Leser ruft `neu` | `E-REIN-05` in Zeile 3 | `2`, dann `1` |
 
-In den Zeilen [[DEFOP-18]] und [[PURE-10]], drittes, liest der Element-Körper das Bit über einen `fn` dazwischen ([[FN-11]]): `frisch` liest dort, wo der `fn` steht, also im Element-Körper. Den Befund unter Antwort 1 sagt dort N1 mit „über einen Aufruf“.
+In den Zeilen [[DEFOP-18]], [[PURE-10]], drittes, und [[PORT-31]], zweites, liest der Element-Körper das Bit über einen `fn` dazwischen ([[FN-11]]): `frisch` liest dort, wo der `fn` steht, also im Element-Körper. Den Befund unter Antwort 1 sagt dort N1 mit „über einen Aufruf“.
 
 **Neuer Satz.** N1, Regel EACH-39 in 48-for-each:
 
 > Ein Körper eines `for-each`, der das Bit des Elements liest, mit `(entered?)` oder über einen Aufruf, hat Zustand.
 
-„Über einen Aufruf“ heißt: über einen Operator, der `(entered?)` außerhalb seiner eigenen Zweige und Element-Körper liest und deshalb an der Aufrufstelle liest ([[DEFOP-17]]), auch über einen `fn` dazwischen ([[FN-11]], [[DEFOP-18]]). Beispiele dafür sind das erste Beispiel aus [[64-collections]] (`frisch` direkt im Element-Körper) und die drei Zeilen, in denen ein `fn` dazwischen steht (`frisch` über einen `fn`). Alles Weitere folgt aus Regeln, die schon gelten: [[COLL-55]] bis [[COLL-58]], [[EACH-31]], [[EACH-32]], [[PREV-06]], [[FN-02]], [[DEFOP-19]]. Unter Antwort 2 hieße der Satz: „Das Bit des Elements, das `(entered?)` im Körper eines `for-each` liest, ist kein Zustand im Körper.“
+„Über einen Aufruf“ heißt: über einen Operator, der `(entered?)` außerhalb seiner eigenen Zweige und Element-Körper liest und deshalb an der Aufrufstelle liest ([[DEFOP-17]]), auch über einen `fn` dazwischen ([[FN-11]], [[DEFOP-18]]). Beispiele dafür sind das erste Beispiel aus [[64-collections]] (`frisch` direkt im Element-Körper) und die vier Zeilen, in denen ein `fn` dazwischen steht (`frisch` über einen `fn`). Alles Weitere folgt aus Regeln, die schon gelten: [[COLL-55]] bis [[COLL-58]], [[EACH-31]], [[EACH-32]], [[PREV-06]], [[FN-02]], [[DEFOP-19]]. Unter Antwort 2 hieße der Satz: „Das Bit des Elements, das `(entered?)` im Körper eines `for-each` liest, ist kein Zustand im Körper.“
 
-**Was sich ändert.** Die 19 Beispiele oben bekommen ihr Urteil. Dazu kommen die Beispiele, die das Paket Islands (drei am `:init` eines Lesers, PORT-31 dort) und das Paket Typen (eines, FN-15 dort, ein Funktionswert) an NR-57 halten lassen; siehe „Überschneidungen“. Das Paket Raster und GPU hält kein Beispiel an NR-57 an: [[GPU-63]] fragt nur in einem GPU-Körper, und [[ADR-0058]] sagt dazu: „außerhalb hält die Frage nach dem Bit eines Elements ([[NR-57]]) so kein Programm an, das ohne das Paket einen Wert hatte.“
+**Was sich ändert.** Die 22 Beispiele oben bekommen ihr Urteil, die drei aus [[PORT-31]] eingeschlossen, die mit dem Paket Islands kamen. Dazu kommt das Beispiel, das das Paket Typen (FN-15 dort, ein Funktionswert) an NR-57 halten lässt; siehe „Überschneidungen“. Das Paket Raster und GPU hält kein Beispiel an NR-57 an: [[GPU-63]] fragt nur in einem GPU-Körper, und [[ADR-0058]] sagt dazu: „außerhalb hält die Frage nach dem Bit eines Elements ([[NR-57]]) so kein Programm an, das ohne das Paket einen Wert hatte.“
 
 ### NR-47 Welcher Code gilt, wo der Host außerhalb eines Ticks auswertet (Karte 2)
 
 **Die Frage.** kern 9.1 hat für Deklarationen eine Zeile mit zwei Forderungen: „Ausdrücke und Delegates in Deklarationen; ausgenommen der Körper einer Deklaration mit eigener Island (`Test … :run`, NF Schritt 1) | rein; umgebungsfrei, wo der Host außerhalb eines Ticks auswertet“. Die Liste zu P1 in [[ADR-0042]] gibt im dritten Punkt ([[PURE-13]]): „Ausdrücke und Delegates in Deklarationen, außer dem Körper einer Deklaration mit eigener Island (`Test … :run`): E-REIN-03 (F35).“ Im vierten ([[PURE-21]]): „Wo umgebungsfrei verlangt ist, in Methoden, `Migrate`, `:else` an Feldern und an `Stored` und in Delegates von `Test … :expect`: E-FREI-01, für Gelesenes, Zustand und Wirkung (F28, F29, F33, F34).“ Eine Deklaration, die der Host außerhalb eines Ticks auswertet, wie eine `Route` in `34-protokolle`, steht unter beiden Punkten. Und der erste Satz der Empfehlung zu P1 ([[PURE-35]]): „ein Code je Stelle, gleich ob Zustand, Wirkung oder Gelesenes.“
 
-Zwei weitere Texte sprechen für eine Lesart des vierten Punkts. Schritt 2 in `nf-abschluss.md`, am 03.12.2026 entschieden, nennt in Abschnitt 4 Punkt 6 unter „Wo umgebungsfrei verlangt ist“ als ersten Grund „Es läuft außerhalb eines Ticks“ und darunter neben `Migrate`, `:else` und `Test … :expect` auch „Ausdrücke und Delegates von Deklarationen, die der Host auswertet (Routen, Filter; W5 Regel 2)“; der vierte Punkt von P1 beginnt mit denselben Worten und nennt sie nicht. Und das Paket Islands (Pull Request 165) gibt dem `:init` im Kopf einer Island `E-FREI-01`, obwohl der vierte Punkt den Kopf nicht nennt: „Ein `:init` im Kopf einer Island ist umgebungsfrei; was dort liest, Zustand hat oder wirkt, meldet der Prüfer mit `E-FREI-01`.“ (PORT-22 dort, Satz N30), mit der Begründung: „der Kopf einer Island steht dort nicht, das ist die Lesart“. Es liest den vierten Punkt also als Stellen einer Art, nicht als abgeschlossene Liste. Entschieden ist PORT-22 erst mit dem Merge von Pull Request 165; bis dahin ist es die Lesart eines Pakets, dessen Karten du schon beantwortet hast.
+Zwei weitere Texte sprechen für eine Lesart des vierten Punkts. Schritt 2 in `nf-abschluss.md`, am 03.12.2026 entschieden, nennt in Abschnitt 4 Punkt 6 unter „Wo umgebungsfrei verlangt ist“ als ersten Grund „Es läuft außerhalb eines Ticks“ und darunter neben `Migrate`, `:else` und `Test … :expect` auch „Ausdrücke und Delegates von Deklarationen, die der Host auswertet (Routen, Filter; W5 Regel 2)“; der vierte Punkt von P1 beginnt mit denselben Worten und nennt sie nicht. Und das Paket Islands ([[ADR-0056]], gemergt am 15.12.2026) gibt dem `:init` im Kopf einer Island `E-FREI-01`, obwohl der vierte Punkt den Kopf nicht nennt: „Ein `:init` im Kopf einer Island ist umgebungsfrei; was dort liest, Zustand hat oder wirkt, meldet der Prüfer mit `E-FREI-01`.“ ([[PORT-22]], Satz N30), mit der Begründung: „der Kopf einer Island steht dort nicht, das ist die Lesart“. Es liest den vierten Punkt also als Stellen einer Art, nicht als abgeschlossene Liste. [[PORT-22]] ist seit dem Merge von Pull Request 165 entschieden.
 
 **Antworten.**
 
@@ -127,7 +130,7 @@ Zwei weitere Texte sprechen für eine Lesart des vierten Punkts. Schritt 2 in `n
 
 Für Gelesenes in einer Route und für Zustand in ihrem Delegate weicht jede Antwort von der zweiten Probe ab: Sie meldet dort nichts oder nur den Befund des `fn` (`E-REIN-01`).
 
-Ich weiche von der Empfehlung der Frage ab, weil seit ihr das Paket Islands den vierten Punkt als Stellen einer Art liest; unter Antwort 3 hieße derselbe Punkt in zwei Paketen Verschiedenes. Fällt PORT-22 mit dem Merge von 165 anders aus, als es heute dasteht, prüfe ich diese Empfehlung vor der Karte noch einmal.
+Ich weiche von der Empfehlung der Frage ab, weil seit ihr das Paket Islands den vierten Punkt als Stellen einer Art liest; unter Antwort 3 hieße derselbe Punkt in zwei Paketen Verschiedenes. [[PORT-22]] kam unverändert auf `main`. Auch [[NR-73]], die mit Islands auf `main` kam, fragt, wer den `:default` eines `Control` auswertet, und nennt für den Code unter ihrer Antwort 1 diese Frage; unter Antwort 1 hier wäre das `E-FREI-01`.
 
 **Beispiele.** Die Route aus `34-protokolle`; der Host wertet ihren Delegate aus, wenn eine Nachricht kommt. Die Programme stehen ausgeschrieben in [[NR-47]].
 
@@ -211,7 +214,7 @@ Unter Antwort 2 hieße es statt beider: „`_` als Name oder Parameter eines `de
 
 ### NR-65 Ein Operator sendet an ein Ziel, das es für ihn nicht gibt (Karte 5)
 
-**Die Frage.** [[EFFECT-07]] ([[ADR-0041]], Satz N4): „Ein Operator sendet an Deklarationen, die Nachrichten annehmen, an `show` und an `system`, nicht an die Ports einer Island.“ Einen Code nennt der Satz nicht. ADR-0041 hält unter „Offen“ fest: „ob `pult` ein Ziel ist wie `system` (F69, F73 und F74 der Probe, 19-fehler und 35-speichern im Korpus)“. Für den Körper einer Island gibt das Paket Islands den Code: „Ein Ziel im Körper einer Island, das es nicht gibt, meldet der Prüfer mit `E-PORT-04`.“ (Pull Request 165, Satz N18, Regel PORT-15; entschieden erst mit dem Merge.)
+**Die Frage.** [[EFFECT-07]] ([[ADR-0041]], Satz N4): „Ein Operator sendet an Deklarationen, die Nachrichten annehmen, an `show` und an `system`, nicht an die Ports einer Island.“ Einen Code nennt der Satz nicht. ADR-0041 hält unter „Offen“ fest: „ob `pult` ein Ziel ist wie `system` (F69, F73 und F74 der Probe, 19-fehler und 35-speichern im Korpus)“. Für den Körper einer Island gibt das Paket Islands den Code: „Ein Ziel im Körper einer Island, das es nicht gibt, meldet der Prüfer mit `E-PORT-04`.“ ([[ADR-0056]], Satz N18, Regel [[PORT-15]], seit dem 15.12.2026 entschieden.)
 
 **Antworten.**
 
@@ -235,7 +238,7 @@ Die letzte Zeile zeigt die Grenze der Antwort: Sie spricht nur von Operatoren. W
 
 > Sendet ein Operator an etwas anderes als eine Deklaration, die Nachrichten annimmt, `show` oder `system`, meldet der Prüfer `E-PORT-04`.
 
-Der Satz braucht `E-PORT-04` aus dem Paket Islands; gebaut wird er erst, wenn Pull Request 165 auf `main` ist.
+Der Satz braucht `E-PORT-04` aus dem Paket Islands; der Code ist seit dem Merge von Pull Request 165 auf `main`.
 
 ### NR-43 Was Blätter wie `08:00` sind (Karte 6)
 
@@ -428,14 +431,15 @@ Keine neue Frage; trifft der Bau eine, nimmt er die nächste freie Nummer ab NR-
 | Frage | warum nicht hier |
 | --- | --- |
 | NR-39, NR-44, NR-45 | beantwortet das Paket Typen (Pull Request 191, ADR-0063) |
-| NR-46 | beantwortet das Paket Islands (Pull Request 165, ADR-0056) |
+| NR-46 | beantwortet das Paket Islands ([[ADR-0056]], gemergt) |
 | NR-49, NR-50, NR-52 | gehören zum Paket Übergänge (Pull Request 199), Karten 5 bis 7 |
 | NR-40, NR-42 | Die Stelle einer Zelle nach N8 („Die endgültige Zeichenfolge legt Stufe 0 am Testkorpus aus Fassungspaaren fest.“); sie zählt erst beim Swap, den das Modell nicht kennt, und das Paket Typen gibt beide an ND. Unter keiner Antwort ändert sich ein Wert, den das Modell heute rechnet. |
 | NR-41 | mehrere Typparameter eines eigenen Interface; die Frage gibt keine Empfehlung, weil die Antwort an der Form für fremden Code und an NM hängt; das Paket Typen gibt sie an NJ |
 | NR-54 | wann eine Länge beim Übersetzen feststeht; das Paket Raster nennt sie und lässt sie offen, und ihre Antwort hängt an der Grenze im Typ (K20), die mit den Typen kommt. Sie könnte hier stehen, wenn du willst |
 | NR-77 | welche Bits `sin` und die anderen Funktionen der Bibliothek auf der CPU geben; das gehört zur Bibliothek (NM) und zur Engine |
 | NR-78 bis NR-84 | kamen mit dem Paket Raster und GPU auf `main` (bd16dcc), nachdem der Umfang dieses Pakets stand; siehe „Kann vor der ersten Karte dazukommen“ |
-| NR-58, NR-73 bis NR-76, NR-86 (Islands), NR-87, NR-89, NR-90, NR-92 bis NR-95 (Typen), NR-88, NR-91 (Übergänge) | Fragen, die die offenen Pakete mitbringen; sie liegen noch nicht auf `main` |
+| NR-58, NR-73 bis NR-76, NR-86 | kamen mit dem Paket Islands auf `main` (0acfb44), nachdem der Umfang dieses Pakets stand; [[NR-73]] hängt an [[NR-47]] (siehe dort) |
+| NR-87, NR-89, NR-90, NR-92 bis NR-95 (Typen), NR-88, NR-91 (Übergänge) | Fragen, die die offenen Pakete mitbringen; sie liegen noch nicht auf `main` |
 
 ### Kann vor der ersten Karte dazukommen
 
@@ -448,12 +452,12 @@ Was davon dazukommt, entscheidest du. Kommt etwas dazu, nehme ich es vor der ers
 
 | mit | was |
 | --- | --- |
-| Islands (Pull Request 165) | [[NR-65]] Antwort 1 braucht `E-PORT-04` (PORT-15 dort); [[NR-47]] Antwort 1 liest den vierten Punkt von P1 wie PORT-22 dort; das `:init` eines Lesers hält an NR-57 (PORT-31 dort, drei Beispiele); NR-73 dort fragt, wer den `:default` eines `Control` auswertet, und nennt für den Code [[NR-47]] |
+| Islands (Pull Request 165, auf `main`) | [[NR-65]] Antwort 1 braucht `E-PORT-04` ([[PORT-15]]); [[NR-47]] Antwort 1 liest den vierten Punkt von P1 wie [[PORT-22]]; das `:init` eines Lesers hält an NR-57 ([[PORT-31]], drei Beispiele); [[NR-73]] fragt, wer den `:default` eines `Control` auswertet, und nennt für den Code [[NR-47]] |
 | Raster und GPU (Pull Request 181, auf `main`) | [[GPU-63]] fragt nur in einem GPU-Körper, ob der Körper eines `for-each` Zustand hat, und hält kein Beispiel an NR-57; [[NR-61]] gilt auch für `:capacity` eines Pools auf der GPU; [[AN-03]] sagt, wie genau die GPU [[NR-55]] Antwort 1 folgt |
 | Typen, Records und `match` (Pull Request 191) | ein Funktionswert hält an NR-57 (FN-15 dort); NR-89 hängt an [[NR-71]], und mit 191 fällt der Kasten `signatures`; die Tabelle „Nicht in diesem Paket“ gibt [[NR-48]] an „Namen“ |
 | Übergänge (Pull Request 199) | keine Frage gemeinsam; die Karten dort kommen vor diesen |
 
-Gebaut wird, wenn 165 und 191 auf `main` sind (181 ist es schon): [[NR-57]] ändert Beispiele beider, [[NR-65]] braucht `E-PORT-04`, und [[NR-71]] hält dann an NR-89. Bis dahin bleibt das Modell unberührt.
+Gebaut wird, wenn 191 auf `main` ist (181 und 165 sind es schon): [[NR-57]] ändert auch ein Beispiel von 191, und [[NR-71]] hält dann an NR-89. Bis dahin bleibt das Modell unberührt.
 
 ## Was der Bau rechnet
 
@@ -462,9 +466,9 @@ Nach dem Bau hält das Modell an keiner der zwölf Fragen mehr an. Nicht bestimm
 ## Belege
 
 - Gelesen: die zwölf Fragen in `docs/spec/`; [[ADR-0022]], [[ADR-0030]], [[ADR-0036]], [[ADR-0040]], [[ADR-0041]], [[ADR-0042]], [[ADR-0047]], [[ADR-0050]], [[ADR-0052]], [[ADR-0058]]; `kern.md` 2 Nr. 1, 4.4 Nr. 1 und 5, 5.2 Nr. 2, 5.3 Nr. 3, 7 Nr. 9 mit dem Nachtrag vom 03.12.2026, 9.1; die Meldung der Probe zu F35 (`probe/v2/neu/fehler/F35-zustand-in-deklaration.fuga`); `nf-abschluss.md` 4 Punkt 6; `formal.md` NR6; `korpus/befunde.md` E4, E14; die Dokumente und Regeln der Pakete Islands (PORT-15, PORT-22, PORT-31), Typen (NR-89) und Übergänge in ihren Zweigen (Stand 14.12.2026, 20:00 UTC).
-- Mit `spec.py run` auf `main` bei c997366 und noch einmal bei bd16dcc: Jede der zwölf Fragen hält an ihren Programmen an. Stellvertreter: für [[NR-57]] `(if true (entered?) false)` an der Stelle von `(entered?)` und, wo ein `fn` `frisch` ruft, das ganze `let` des `fn` in einem eigenen Zweig (gibt die Befunde der Tabelle der 19 Beispiele) und `(< x 2)` für Antwort 2 (gibt `[true|false]` in jedem Tick); für [[NR-62]] `(for-each [x [5 6] i [0 1] :key x] (prev x 0))` (`[0|0]`, dann `[5|6]`); für [[NR-71]] `(append [0 1 2] [1])` und `(for-each [x (append [0 1 2] [5]) :key x] (prev x 0))` (`[0|0|0|0]`, dann `[0|1|2|5]`); für [[NR-61]] dieselben Programme mit 0 (`[]`, 1, `[1]`, 0, 0); für [[NR-48]] `(defop f [(a Int)] -> Int 1) (f 2)` und `(defop f [(a Int) (b Int)] -> Int 1) (f 1 2)` (beide 1), `(defop 1x [] -> Int 1) 1` und `(defop if [(1x Int)] -> Int 1)` (beide nur `E-FORM-03`), `(defop if [(a Int)] -> Int 1)` (`E-NAME-04`); für [[NR-56]] `(for-each [x [1 2] y [3 4]] y)` und `(for-each [_ [1 2] _ [3 4]] 0)`; für [[NR-55]] `(min-of [-0.0 1.0] :else 1.0)` (-0.0). `(let [f (fn [an] (if an (nothing) (nothing)))] (f true))` ergibt `()`, wie [[NR-66]] Antwort 3 es sagt. `(send 1 -> pult)` auf oberster Ebene hält an `main-ports`. `(if false 1.0 1)` hält heute am Kasten `signatures`; [[IF-01]] nennt `E-FORM-02`.
+- Mit `spec.py run` auf `main` bei c997366, bd16dcc und 208e4a1: Jede der zwölf Fragen hält an ihren Programmen an. Stellvertreter: für [[NR-57]] `(if true (entered?) false)` an der Stelle von `(entered?)` und, wo ein `fn` `frisch` ruft, das ganze `let` des `fn` in einem eigenen Zweig (gibt die Befunde der Tabelle der 19 Beispiele) und `(< x 2)` für Antwort 2 (gibt `[true|false]` in jedem Tick); für [[NR-62]] `(for-each [x [5 6] i [0 1] :key x] (prev x 0))` (`[0|0]`, dann `[5|6]`); für [[NR-71]] `(append [0 1 2] [1])` und `(for-each [x (append [0 1 2] [5]) :key x] (prev x 0))` (`[0|0|0|0]`, dann `[0|1|2|5]`); für [[NR-61]] dieselben Programme mit 0 (`[]`, 1, `[1]`, 0, 0); für [[NR-48]] `(defop f [(a Int)] -> Int 1) (f 2)` und `(defop f [(a Int) (b Int)] -> Int 1) (f 1 2)` (beide 1), `(defop 1x [] -> Int 1) 1` und `(defop if [(1x Int)] -> Int 1)` (beide nur `E-FORM-03`), `(defop if [(a Int)] -> Int 1)` (`E-NAME-04`); für [[NR-56]] `(for-each [x [1 2] y [3 4]] y)` und `(for-each [_ [1 2] _ [3 4]] 0)`; für [[NR-55]] `(min-of [-0.0 1.0] :else 1.0)` (-0.0). `(let [f (fn [an] (if an (nothing) (nothing)))] (f true))` ergibt `()`, wie [[NR-66]] Antwort 3 es sagt. `(send 1 -> pult)` auf oberster Ebene hält an `main-ports`. `(if false 1.0 1)` hält heute am Kasten `signatures`; [[IF-01]] nennt `E-FORM-02`.
 - WGSL, Text der Spezifikation in gpuweb/gpuweb, Zweig `main` (`wgsl/index.bs`), gelesen am 14.12.2026: `min` „Returns `e2` if `e2` is less than `e1`, and `e1` otherwise.“, `max` „Returns `e2` if `e1` is less than `e2`, and `e1` otherwise.“; zu den Nullen: „Negative zero and positive zero compare as equal.“
-- Gezählt mit `git grep` an bd16dcc (wie an c997366): 70 Beispiele mit `open=NR-…` für die zwölf Fragen (NR-43 12, NR-48 7, NR-55 2, NR-56 2, NR-57 19, NR-61 4, NR-62 1, NR-65 2, NR-66 4, NR-67 2, NR-71 15, NR-47 keines); im Zweig von Islands halten 22 an NR-57, in dem von Typen 20.
+- Gezählt mit `git grep` an 208e4a1: 73 Beispiele mit `open=NR-…` für die zwölf Fragen (NR-43 12, NR-48 7, NR-55 2, NR-56 2, NR-57 22, NR-61 4, NR-62 1, NR-65 2, NR-66 4, NR-67 2, NR-71 15, NR-47 keines); an bd16dcc waren es 70, mit 19 an NR-57; im Zweig von Typen halten 20 an NR-57, eines mehr als an bd16dcc.
 - Korpus: Blätter wie `08:00` in `03-foyer`, `10-video`, `11-zwei-rechner` und `29-springen`, 24 Stellen, alle dort, wo eine Deklaration sie liest.
 - Die Nummern sind in der Planung des Projekts reserviert: ADR-0071, Regeln ab READ-20, PURE-58, DEFOP-36, COLL-62, EACH-39, EFFECT-20 (gezählt über `main` und die Zweige 161, 189 und 197), Fragen ab NR-96, Codes ab `E-SAMMLUNG-08`; `E-BLATT` ist ein neues Präfix.
 
@@ -472,7 +476,7 @@ Nach dem Bau hält das Modell an keiner der zwölf Fragen mehr an. Nicht bestimm
 
 Die Karten kommen erst, wenn du sagst, dass du bereit bist, nach den Karten der Übergänge: sieben, eine nach der anderen in der Reihenfolge der Einteilung, jede mit einer Nachricht, die ihre Beispiele mit Werten nennt. Jede Wahl schreibe ich sofort mit Datum und Uhrzeit in den Text des Pull Requests. Ab der ersten Karte ändert sich dieses Dokument nur noch durch Nachträge am Ende.
 
-Gebaut wird, wenn Islands (165) und Typen (191) auf `main` sind. Dann bringt derselbe Pull Request alles Übrige (ADR-0043 Satz 6): die Entscheidung ADR-0071 mit deinen Antworten, jedem Satz, der eine Regel wird, und jeder Frage ohne Karte; die Regeln mit ihren Beispielen; den Code im Modell; die zwölf Fragen als beantwortet. Davor prüft ein Review mit frischem Kontext den ganzen Pull Request. Gemergt wird nur auf dein „merge PR n“.
+Gebaut wird, wenn Typen (191) auf `main` ist. Dann bringt derselbe Pull Request alles Übrige (ADR-0043 Satz 6): die Entscheidung ADR-0071 mit deinen Antworten, jedem Satz, der eine Regel wird, und jeder Frage ohne Karte; die Regeln mit ihren Beispielen; den Code im Modell; die zwölf Fragen als beantwortet. Davor prüft ein Review mit frischem Kontext den ganzen Pull Request. Gemergt wird nur auf dein „merge PR n“.
 
 ## Wortlaut der neuen Sätze
 
