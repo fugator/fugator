@@ -56,7 +56,7 @@ contain yet; what follows it, up to the next box, embed or heading, belongs to i
                                   the class of a change (A, B or C) against a git ref or a folder:
                                   what it touches that is decided, and which verdicts it changes
 
-Run from the repository root. Standard library only; Python 3.10 or newer.
+Run from the repository root. Standard library only; Python 3.13 or newer.
 Nothing is written to disk.
 """
 import sys
