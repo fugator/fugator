@@ -13,10 +13,11 @@
 # small programs up to the number of nodes selftest.py names (ADR-0045), and with the Islands package
 # the job took 27 minutes on Linux (#193, #200), with Islands and Raster und GPU together more than 40
 # (#207). On main after them it took 52 minutes on Python 3.10, where the self-test ran about two and a
-# half times as long as on 3.13; since then every job runs on 3.13 (#213). risk 20. mutation 300, since
-# every change it makes loads the model anew and runs every example (#183); with the Islands package it
-# ran longer than 60 (#200) and 99 minutes before Raster und GPU came in (#207), and with Typen, Records
-# und match longer than 180 (#219).
+# half times as long as on 3.13; since then every job runs on 3.13 (#213). risk 20. mutation 300 for
+# each of its four parts, since every change it makes loads the model anew and runs every example
+# (#183); in one job it ran longer than 60 with the Islands package (#200), 99 minutes before Raster und
+# GPU came in (#207), and longer than 180 with Typen, Records und match (#219); since #222 it runs in
+# four parts at once.
 name: spec
 
 on:
@@ -70,8 +71,14 @@ jobs:
       - run: python model/spec.py check
       - run: python model/selftest.py
 
-  mutation:
+  # mutation.py in four parts on four runners at once (#222); each part makes every fourth change.
+  mutation-part:
     if: ${{ !github.event.pull_request.draft }}
+    name: mutation part ${{ matrix.part }} of 4
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
@@ -80,7 +87,20 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - run: python model/mutation.py
+      - run: python model/mutation.py --part ${{ matrix.part }}/4
+
+  # The name the ruleset of main requires: it passes only if all four parts passed.
+  mutation:
+    if: ${{ always() && !github.event.pull_request.draft }}
+    needs: mutation-part
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          PARTS: ${{ needs.mutation-part.result }}
+        run: |
+          echo "The four parts of mutation: $PARTS"
+          test "$PARTS" = success
 
   risk:
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
