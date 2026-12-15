@@ -5,7 +5,7 @@ title: "Ausdrücke in Deklarationen"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "noch keine: Das Modell kennt keine Deklarationen (Kasten `library` in [[20-expressions]]); für den Ort steht der Kasten `pure-places` in [[53-purity]]"
+implementation: "noch keine: Von den Deklarationen kennt das Modell nur `Control` ([[PORT-29]]); wo dessen `:default` liest, Zustand hat oder wirkt, hält es an der Frage [[NR-73]] an, wer ihn auswertet. Jede andere Deklaration hält am Kasten `library` in [[20-expressions]]. Für den Ort steht der Kasten `pure-places` in [[53-purity]]"
 ---
 # PURE-13 Ausdrücke in Deklarationen
 

@@ -20,9 +20,9 @@ Der Satz verlangt 8:
 (hoch 3)
 ```
 
-`schritte` liest `tick-dt` und ist rein, also erlaubt. Das Modell kennt `tick-dt` nicht:
+`schritte` liest `tick-dt` und ist rein, also erlaubt. Den Wert von `tick-dt` kennt das Modell nicht (Kasten `time-values` in [[60-islands]]):
 
-```fuga clean open=library
+```fuga clean open=time-values
 (defop schritte [(n Int)] -> Float (if (< n 1) 0.0 (+ tick-dt (schritte (- n 1)))))
 (schritte 3)
 ```

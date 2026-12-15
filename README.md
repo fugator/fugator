@@ -5,13 +5,13 @@ Fuga is its language. This repository holds the design, a specification that run
 
 - `docs/` is an Obsidian vault. Open the folder in Obsidian and start at `index`.
   The specification, the decisions and the product notes are written in German.
-- `model/` runs the specification: `python model/spec.py check` (Python 3.10 or newer, no packages).
+- `model/` runs the specification: `python model/spec.py check` (Python 3.13 or newer, no packages).
 - `engine/` is the engine in Rust, judged by that model; there is no code there yet.
 - `AGENTS.md` says how coding agents work here; their procedures are in `.claude/skills/`.
 
 ## Try it
 
-1. Python 3.10 or newer, no packages: `python model/spec.py check` ends in `Result: ok`.
+1. Python 3.13 or newer, no packages: `python model/spec.py check` ends in `Result: ok`.
 2. Obsidian: open `docs/` as a vault and start at `index`.
 3. Claude Code 2.1.277 or newer, started in this folder: `/memory` lists `AGENTS.md`, and `/` offers the
    skills (`check-model`, `write-rule` and the others). `claude plugin validate .claude/skills` checks their form.

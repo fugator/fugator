@@ -29,7 +29,7 @@ Im Körper eines `when` ist der `for-each` gültig, wie die Karte zu F2 sagt. Da
     (for-each [x xs] (send x -> p))))
 ```
 
-Aus 35-speichern, gekürzt: ein `for-each` über Wirkungen vor dem letzten Ausdruck. Sein Körper, ein `send`, hat den Typ `Unit` ([[LET-12]]); nach dem Satz hat der `for-each` ihn auch, und das Programm bleibt, wie es ist. Das Modell hält an `port` und `WriteImage` an (Kasten `library` in [[20-expressions]]), ebenso an `output` (Kasten `outputs` in [[62-effects]]):
+Aus 35-speichern, gekürzt: ein `for-each` über Wirkungen vor dem letzten Ausdruck. Sein Körper, ein `send`, hat den Typ `Unit` ([[LET-12]]); nach dem Satz hat der `for-each` ihn auch, und das Programm bleibt, wie es ist. Das Modell hält an `WriteImage` an (Kasten `library` in [[20-expressions]]), an den beiden `port` (Kasten `sources` in [[61-ports]]), am Ziel `files` und an `output` (Kästen `main-ports` und `outputs` in [[62-effects]]):
 
 ```fuga clean open=library
 (let [pic (port painting canvas)]
