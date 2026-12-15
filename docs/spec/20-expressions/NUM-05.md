@@ -3,8 +3,10 @@ type: rule
 id: NUM-05
 title: "Int, wo ein Float erwartet wird"
 status: decided
+diagnostic: E-TYP-09
 decisions:
   - "[[ADR-0017]]"
+  - "[[ADR-0063]]"
 implementation: "`mismatch` in [[54-types]], der Befund in [[TYPE-04]], an einer Zelle in [[PREV-12]]"
 ---
 # NUM-05 `Int`, wo ein `Float` erwartet wird

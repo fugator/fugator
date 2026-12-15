@@ -3,6 +3,7 @@ type: rule
 id: COLL-61
 title: "Ein Element, wo eine Sammlung erwartet wird"
 status: decided
+diagnostic: E-TYP-07
 decisions:
   - "[[ADR-0063]]"
 implementation: "`mismatch` in [[54-types]] und `element_of` in [[64-collections]], der Befund in [[COLL-27]]"
