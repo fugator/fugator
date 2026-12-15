@@ -244,6 +244,12 @@ Ein Typ enthält sich nicht selbst (`occurs`). `[x [x]]` verlangte von `x`, eine
   (f 1))
 ```
 
+Was nicht mehr auf einen Typ wartet, prüft der Prüfer, bevor die Gebräuche sich treffen. Hier steht der Befund an `(filter 1 …)`, und aus ihm folgt keiner an `(x x)`:
+
+```fuga finding=E-TYP-09@1
+(not (filter 1 (fn [x] (x x))))
+```
+
 Jeder Ausdruck bekommt seinen Typ, wie `scan` in [[20-expressions]] ihn liest: ein Zahlliteral ohne Punkt einen Typ, für den nur `Int` oder `Float` stehen kann ([[NUM-08]]), ein Name den Typ, den dieser Gebrauch braucht, eine Form oder eine Operation eines späteren Kapitels den, den ihr Eintrag in `TYPERS` sagt, ein Operator aus [[20-expressions]] den seiner Signatur ([[NUM-05]] bis [[NUM-09]]; `not` nimmt einen `Bool`, wie das Dokument zu [[ADR-0063]] am Beispiel `(if true 1 (not 3))` von [[IF-03]] sagt). `=` und `<` vergleichen zwei Werte eines Typs; steht eine Sammlung neben einem Element, ist es `E-TYP-06` ([[COLL-03]]), in der Zeile des Operators oder, ist die Sammlung ein Name, an diesem Namen, wo seine Gebräuche sich treffen ([[TYPE-02]]). `<` vergleicht Zahlen ([[NUM-07]]); an Funktionen ist es wie `=` `E-FUNKTION-04` ([[FN-27]]); was es an einem anderen Typ tut, etwa an `Bool`, an einer Liste oder einem Pool, sagt `Ord` der Bibliothek, und dort hält das Modell an `library` an. An einem Typparameter fragt [[NR-95]], welcher Befund gilt, wenn `:where` weder `Eq` noch `Ord` für ihn nennt. Ein Name, den nichts bindet, hält das Modell an `library` an, in jedem Zweig ([[ADR-0063]], F4). Ob ein Typ `=` hat und welches Feld ein Typ hat, prüft der Prüfer erst, wenn er den Typ kennt (`later`).
 
 Trifft der Typ eines Zahlliterals auf einen, den noch nichts festlegt, kann auch für diesen nur `Int` oder `Float` stehen. Hier steht `y` im `if` neben der `1`, und `(g true)` passt nicht:

@@ -23,6 +23,11 @@ def match_parts(node):
     return node.items[1], [(b.items[0], b.items[1]) for b in node.items[2:]]
 
 
+def branch_place(node, k):
+    """The place of the k-th branch of a match: its pattern defines its names there (PREV-02)."""
+    return node.items[2:][k].path
+
+
 def pattern_names(pattern):
     """The names a pattern binds, in their order: every word but _, and in a case every word after its name (MATCH-02)."""
     if is_name(pattern):
@@ -49,7 +54,7 @@ def scan_match(node, scope, owner, facts):
     scan(value, scope, owner, facts)
     facts.note('matches', node)
     for k, (pattern, expression) in enumerate(branches):
-        place = node.items[2 + k].path
+        place = branch_place(node, k)
         names = pattern_names(pattern)
         frame = Frame([Binding(n.text, n.line, place, i) for i, n in enumerate(names)], len(names))
         facts.bindings.extend(frame.bindings)
@@ -98,7 +103,7 @@ def type_match(node, t):
     value, branches = match_parts(node)
     got, result = type_of(value, t), t.var(node.line)
     for k, (pattern, expression) in enumerate(branches):
-        place = node.items[2 + k].path
+        place = branch_place(node, k)
         names = iter(range(len(pattern_names(pattern))))
         pattern_type(pattern, got, place, names, t)
         t.expect(result, type_of(expression, t), expression.line, 'die Zweige des match')
@@ -162,7 +167,7 @@ def exhaustive(rows, types, t, empty=()):
         rows_here = [list(row[0].items[1:]) + row[1:] for row in rows if is_call(row[0]) and row[0].items[0].text == case
                      and len(row[0].items) - 1 == n]
         rows_here += [[row[0]] * n + row[1:] for row in wild]
-        if not exhaustive(rows_here, t.facts.notes['payloads'][case] + types[1:], t, empty + (() if rows else (first.name,))):
+        if not exhaustive(rows_here, t.facts.notes['payloads'][case] + types[1:], t, empty + (first.name,)):
             return False
     return True
 ```
@@ -228,6 +233,23 @@ Ein Enum, das sich selbst enthält, ist schon ein Fehler ([[TYPE-11]]); fehlt se
 (['E-TYP-15'], ['holes: dem match in Zeile 2 fehlt ein Zweig'])
 ```
 
+Trifft der Prüfer dabei ohne Zweig wieder auf das Enum, fehlt ein Zweig, auch wo jeder Fall es selbst hält:
+
+```pycon
+>>> facts = gather(read('(defenum T (A T) (C T))\n(defop f [(x T)] -> Int (match x ((A y) 1)))\n1'))
+>>> [code for code, line in typing(facts).found], facts.undetermined
+(['E-TYP-15'], ['holes: dem match in Zeile 2 fehlt ein Zweig'])
+```
+
+Ein Fall, dessen Payload keinen Wert haben kann, braucht keinen Zweig, denn kein Wert trifft ihn ([[MATCH-07]]):
+
+```fuga clean value=0
+(defenum Nie)
+(defenum T (A Nie) (B))
+(defop f [(x T)] -> Int (match x ((B) 0)))
+(f (B))
+```
+
 ## Welcher Zweig gilt
 
 Der erste Zweig, dessen Muster zum Wert passt, gibt den Wert des `match` ([[MATCH-03]]); seine Namen haben dort die Werte, die das Muster aus dem Wert nimmt.
@@ -271,7 +293,7 @@ def eval_match(node, env, run):
     k, got = next((k, got) for k, got in fitting if got is not None)       # one fits: the checker saw to it (MATCH-06)
     pattern, expression = branches[k]
     inner = Env(dict(env.values), dict(env.places))
-    place = node.items[2 + k].path
+    place = branch_place(node, k)
     for name, w in zip(pattern_names(pattern), got):
         inner.values[name.text] = w
         inner.places[name.text] = place                  # a prev on the name reads its cell in this branch (PREV-02)

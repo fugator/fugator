@@ -448,6 +448,13 @@ def type_with(node, t):
     return got
 ```
 
+Nennt `with` ein Feld, das der Record nicht hat, ist es `E-TYP-04`, und der Wert dahinter legt keinen Typ mehr fest:
+
+```fuga finding=E-TYP-04@2
+(defrecord P (x Float))
+(with (P :x 0.5) :y [])
+```
+
 ![[REC-09]]
 
 ![[REC-10]]

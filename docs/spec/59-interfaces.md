@@ -147,6 +147,18 @@ Ebenso ein `:where`, dessen Eintrag nicht ein Interface und ein Typparameter ist
 1
 ```
 
+```fuga finding=E-FORM-03@2
+(definterface Mischen [a] (mischen [(x a) (y a)] -> a))
+(defop f [(x Int)] -> Int :where Mischen x)
+1
+```
+
+```fuga finding=E-FORM-03@2
+(definterface Mischen [a] (mischen [(x a) (y a)] -> a))
+(defop f [(x a)] -> a :where ((Mischen a)) x)
+1
+```
+
 ![[IFACE-07]]
 
 ## Namen
@@ -166,8 +178,8 @@ def method_names(trees):
     found = []
     for tree in trees:
         if is_call(tree) and tree.items[0].text == 'definterface' and one_parameter(tree):
-            found += [Binding(m.items[0].text, m.items[0].line, tree.path, k) for k, (m, params, result) in enumerate(interface_parts(tree)[2])]
-    return (Methods([], 0, found),) if found else ()
+            found += [Binding(m.items[0].text, m.line, tree.path, k) for k, (m, params, result) in enumerate(interface_parts(tree)[2])]
+    return (Methods([], defined=found),) if found else ()
 
 
 def lookup_method(name, scope, in_prev):

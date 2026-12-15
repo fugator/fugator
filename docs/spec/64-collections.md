@@ -148,8 +148,8 @@ def take(node, t, words=()):
     given = {w: type_of(v, t) for w, v in options.items() if not is_keyword(v)}
     if count is not None and len(args) != count or any(w not in known for w in options):
         t.report('E-AUFRUF-01', node.line, f'{head} passt nicht zu seinen Parametern')
-        t.give_up(*[x for x in typed[count or 0:] if x is not None], *[x for w, x in given.items() if w not in known])
-    return typed + [None] * (max(count or 0, len(args)) - len(args)), given
+        t.give_up(*[x for x in typed[count:] if x is not None], *[x for w, x in given.items() if w not in known])
+    return typed + ([None] * (count - len(args)) if count else []), given
 
 
 def delegate_by_type(got, node, t):
@@ -249,7 +249,7 @@ def type_pool(node, t):
         return ANY                                        # E-AUFRUF-01 (take)
     args, options = got
     if not written_type_arg(node.items[1], t):
-        t.report('E-TYP-03', node.line, f'{text_of(node.items[1])} ist kein Typ')
+        t.report('E-TYP-03', node.line, 'am Kopf des Pools steht kein Typ')
         return ANY
     e = type_from(node.items[1], t)
     fixed_size(e, node, t)
@@ -266,6 +266,67 @@ Ein `pool` ohne Typ und ohne `:capacity` passt nicht zu seinen Parametern (E-AUF
 ```pycon
 >>> [(f.code, f.line) for f in typed_findings(gather(read('(pool)')), 'E-AUFRUF-01')]
 [('E-AUFRUF-01', 1)]
+```
+
+Ebenso ohne `:capacity`; der Typ am Kopf wird trotzdem gelesen, und eine Liste hat keine feste Größe ([[COLL-15]]):
+
+```pycon
+>>> [(f.code, f.line) for f in typed_findings(gather(read('(pool (List Int))')), 'E-TYP-09')]
+[('E-TYP-09', 1)]
+```
+
+Am Kopf von `list` oder `pool` ist nur ein Name mit großem Anfangsbuchstaben ein Typ, und an `list` nur als einziges Argument; sonst ist er ein Wert:
+
+```fuga clean open=library
+(count (list y))
+```
+
+```fuga clean open=library
+(count (list Int 1))
+```
+
+Ein Argument zu viel passt nicht zu den Parametern; was es enthält, liest der Prüfer trotzdem:
+
+```pycon
+>>> facts = gather(read('(count (pool Int y :capacity 2 :domain :cpu))'))
+>>> [(f.code, f.line) for f in typed_findings(facts, 'E-AUFRUF-01')], facts.undetermined
+([('E-AUFRUF-01', 1)], ['library: Name y in Zeile 1'])
+```
+
+Nach `E-AUFRUF-01` legt ein Argument oder eine Angabe zu viel keinen Typ mehr fest; die Argumente an ihrer Stelle prüft der Prüfer weiter:
+
+```fuga finding=E-AUFRUF-01@1
+(range 3 [])
+```
+
+```fuga finding=E-AUFRUF-01@1
+(range 3 :foo [])
+```
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@1
+(range 2.5 [])
+```
+
+`bounded` gibt eine Sammlung von der Art seiner ersten, `iterate` den Wert und `iterate-all` die Liste der Werte; `:max` ist ein `Int`, und `:else` hat den Typ der Elemente:
+
+```fuga finding=E-TYP-06@1
+(not (bounded [true] 1))
+```
+
+```fuga clean value=8.5
+(+ 0.5 (iterate 1.0 3 (fn [x i] (* x 2.0))))
+```
+
+```fuga clean value=15.5
+(+ 0.5 (sum (iterate-all 1.0 3 (fn [x i] (* x 2.0)))))
+```
+
+```fuga finding=E-TYP-09@1
+(iterate 1 3 (fn [x i] x) :max 2.5)
+```
+
+```fuga finding=E-TYP-09@1
+(mean [1.0 2.0] :else true)
 ```
 
 ![[COLL-01]]
@@ -305,6 +366,13 @@ Ein `pool` ohne Typ und ohne `:capacity` passt nicht zu seinen Parametern (E-AUF
 ## Was der Text über eine Sammlung zeigt
 
 Für einige Regeln muss der Prüfer wissen, was für eine Sammlung an einer Stelle steht und wie lang sie ist, bevor das Programm läuft. Er sieht es nur, wo der Text es zeigt: an einer Liste in eckigen Klammern oder aus `list` oder `iterate-all`, an `range` und `bounded`, die eine `Seq` liefern ([[COLL-06]]), an einem Pool, an einem Namen, den ein `let` an so etwas bindet, und an `for-each`, `filter`, `append`, `prev`, `if` und `let`, die die Art weitergeben ([[EACH-03]], [[COLL-08]], [[COLL-09]]). Ein `for-each` gibt die Art seiner ersten Sammlung nur weiter, wo der Prüfer sieht, dass sein Körper nicht den Typ `Unit` hat ([[LET-12]]); sonst ist er keine Sammlung, oder der Prüfer weiß es nicht ([[EFFECT-05]]). Ein `if` kann zwei Arten haben, eine je Zweig; eine Art hat die Sammlung dort nur, wenn beide Zweige dieselbe zeigen. Wo der Text es nicht zeigt, etwa an einem Parameter, nimmt der Prüfer den Typ der Sammlung ([[54-types]]): Ein Pool hat den Typ `Pool`, eine Liste und eine `Seq` haben beide den Typ einer Liste ([[COLL-06]]). Am Typ `Pool` ist es ein Pool; am Typ einer Liste ist es eine Liste, wenn sie aus einem Feld kommt, wo eine `Seq` gespeichert wird ([[COLL-08]]), oder wenn das Programm nirgends mit `range` oder `bounded` eine `Seq` bildet. Sonst sagt der Text nicht, was der Compiler dort ableitet, und das Modell hält an ([[NR-89]]). Am Ziel eines `append` hält es dort nur an, wenn das Programm irgendwo mit `range` oder `bounded` eine `Seq` bildet, und nennt [[NR-71]]; sonst rechnet es mit dem Wert, der ankommt ([[COLL-22]]). Eine Länge kennt der Prüfer nur, wo der Text sie hinschreibt: an einer Liste und an `range` mit einer Zahl.
+
+Zeigen beide Zweige eines `if` eine Liste, ist das Ziel eines `append` eine Liste, auch wo das Programm anderswo mit `range` eine `Seq` bildet:
+
+```fuga clean value=2
+(let [n (count (range 2))]
+  (count (append (if true [1] [2]) [n])))
+```
 
 ```python
 def bound_expression(node, facts):
