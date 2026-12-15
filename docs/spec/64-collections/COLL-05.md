@@ -64,7 +64,7 @@ def make_list(args, env, run):
     """(list a b c) and [a b c]: the values in their order; (list Int) is an empty list of Int."""
     if len(args) == 1 and written(args[0].path) not in run.types:
         return Items()                                   # a type, not a value: the checker typed no expression there
-    return Items(evaluate(a, env, run) for a in args)
+    return Items(no_events(evaluate(a, env, run), 'eine Liste') for a in args)
 
 
 @form('list')

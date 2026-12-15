@@ -18,7 +18,7 @@ Das Kapitel bringt die Regeln des Pakets Sammlungen ([[ADR-0052]]) zu `for-each`
 
 ## Sammlungen als Werte
 
-Eine Liste ist im Modell ein Tupel ihrer Elemente, ein Pool ein Tupel seiner Plätze, jeder mit einem Wert oder leer, dazu je Platz die Generation und die Reihenfolge, in der die Plätze belegt wurden. Eine `Seq` ist für den Typ eine Liste ([[COLL-06]]); das Modell hält sie als Liste. Events kennt das Modell nicht: Sie kommen aus Ports, und die kennt es noch nicht (Kasten `ports` in [[60-islands]]). In den Beispielen steht eine Liste als `[1|2|3]`, weil ein Leerzeichen dort die Ticks trennt, ein Pool als `<1|_|3>`, mit `_` für einen leeren Platz, ein Pool auf der GPU mit `gpu` davor ([[66-gpu]]).
+Eine Liste ist im Modell ein Tupel ihrer Elemente, ein Pool ein Tupel seiner Plätze, jeder mit einem Wert oder leer, dazu je Platz die Generation und die Reihenfolge, in der die Plätze belegt wurden. Eine `Seq` ist für den Typ eine Liste ([[COLL-06]]); das Modell hält sie als Liste. Events sind im Modell eine Sammlung für sich, ein Tupel ihrer Werte in der Folge, in der ein Tick sie liest ([[PORT-05]]), aber keine Liste. Dass die Sammlung eines `for-each` Events sind, sieht der Prüfer nicht, und dort hält er an (Kasten `signatures` in [[20-expressions]]). In den Beispielen steht eine Liste als `[1|2|3]`, weil ein Leerzeichen dort die Ticks trennt, ein Pool als `<1|_|3>`, mit `_` für einen leeren Platz, ein Pool auf der GPU mit `gpu` davor ([[66-gpu]]).
 
 Welchen Typ die Elemente haben, sagt der Prüfer am Text ([[54-types]]): Die Elemente einer Liste haben einen Typ, den er wie die Argumente jedes Aufrufs gemeinsam bestimmt ([[TYPE-01]]), und ein Zahlliteral ohne Punkt ist dort ein `Float`, wo ein `Float` erwartet wird ([[NUM-08]]). Der Wert trägt seinen Typ nicht; das Modell rechnet ihn, wie der Prüfer ihn festlegt.
 
@@ -42,6 +42,31 @@ class Items(tuple):
 
     def __str__(self):
         return '[' + '|'.join(show_value(v) for v in self) + ']'
+
+
+class Events(tuple):
+    """Events: their values in the order in which a tick reads them (61-ports). A collection, but no list."""
+    kind = None           # the kind of its values
+
+    def __str__(self):
+        return '[' + '|'.join(show_value(v) for v in self) + ']'
+
+
+EVENTS = {}
+
+
+def events_of(kind):
+    """The class of the events whose values are of this kind."""
+    if kind not in EVENTS:
+        EVENTS[kind] = type('Events', (Events,), {'kind': kind})
+    return EVENTS[kind]
+
+
+def no_events(value, what):
+    """Events where no chapter names their type: the types decide, and the checker does not see them (box signatures)."""
+    if isinstance(value, Events):
+        not_modelled('signatures', f'{what} mit Events')
+    return value
 
 
 class Empty:

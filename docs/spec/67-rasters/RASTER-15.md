@@ -14,7 +14,7 @@ implementation: "Run.size in [[20-expressions]]: die Bezugsgröße von main, wo 
 
 Der Satz aus E9 Regel 12, wörtlich ([[ADR-0058]], Z1.35). Das „sonst“ der Klammer kann heißen „wenn es keinen Ausgang gibt“ oder „wenn `:size` dasteht“ (P4 im Dokument des Pakets). Karte 7 hat die zweite Lesart gewählt: Steht `:size` da, geht es vor ([[RASTER-16]]).
 
-Das Modell kennt Islands außer `main` nicht (Kasten `island-syntax` in [[60-islands]]) und Ausgänge nicht (Kasten `outputs` in [[62-effects]]). Die Bezugsgröße von `main` nennt deshalb das Beispiel selbst, mit dem Attribut `size=` am Block ([[ADR-0062]]): Es ist die Größe des Geräts, an das `main` mit `output` schreibt. `(rel k)` rechnet mit ihr ([[RASTER-18]]):
+Das Modell kennt die Bezugsgröße einer Island außer `main` nicht (Kasten `island-rasters` in [[67-rasters]]) und Ausgänge nicht (Kasten `outputs` in [[62-effects]]). Die Bezugsgröße von `main` nennt deshalb das Beispiel selbst, mit dem Attribut `size=` am Block ([[ADR-0062]]): Es ist die Größe des Geräts, an das `main` mit `output` schreibt. `(rel k)` rechnet mit ihr ([[RASTER-18]]):
 
 ```fuga clean value=2x1 size=4x2
 (rel 0.5)

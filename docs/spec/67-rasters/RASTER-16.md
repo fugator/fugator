@@ -5,7 +5,7 @@ title: "Die Bezugsgröße kommt aus :size, sonst vom ersten Ausgang"
 status: decided
 decisions:
   - "[[ADR-0058]]"
-implementation: "Run.size in [[20-expressions]]; eine Island mit :size hält am Kasten library (defisland kennt das Modell nicht, Kasten island-syntax in [[60-islands]]), output am Kasten outputs."
+implementation: "Run.size in [[20-expressions]], für die Ticks von main; :size am Kopf einer Island hält am Kasten island-rasters in [[67-rasters]], output am Kasten outputs."
 ---
 # RASTER-16 Die Bezugsgröße kommt aus :size, sonst vom ersten Ausgang
 
@@ -17,12 +17,12 @@ Satz N13 zu P4, Karte 7 „A: :size vor dem ersten Ausgang“ ([[ADR-0058]]). �
 (rel 1.0)
 ```
 
-Den Ausgang selbst und eine Island mit `:size` kennt das Modell nicht: Am Ausgang hält es am Kasten `outputs` ([[62-effects]]), an `defisland` am Kasten `library` wie an jedem Namen, den es nicht kennt ([[20-expressions]]):
+Den Ausgang selbst und die Bezugsgröße einer Island außer `main` kennt das Modell nicht: Am Ausgang hält es am Kasten `outputs` ([[62-effects]]), an `:size` am Kopf einer Island am Kasten `island-rasters` ([[67-rasters]]):
 
 ```fuga clean open=outputs size=2x1
 (output main (generate (rel 1.0) (fn [p] 1.0)))
 ```
 
-```fuga clean open=library
-(defisland bild :size [640 360] (generate (rel 1.0) (fn [p] 1.0)))
+```fuga clean open=island-rasters
+(defisland bild :tick 60 :size [640 360] (generate (rel 1.0) (fn [p] 1.0)))
 ```

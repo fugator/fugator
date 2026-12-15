@@ -36,6 +36,7 @@ Was `bounded` mit einem `Float` macht, sagen die Typen, und das Modell hält an:
 @form('bounded')
 def eval_bounded(node, env, run):
     xs, n = [evaluate(a, env, run) for a in call_parts(node)[0]]
+    no_events(xs, f'bounded in Zeile {node.line}')
     if n < 0:
         open_question('NR-61', f'bounded mit {n} in Zeile {node.line}')
     return Items(xs[:n])

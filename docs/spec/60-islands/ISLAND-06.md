@@ -2,14 +2,15 @@
 type: rule
 id: ISLAND-06
 title: "Reihenfolge nach der Sendezeit"
-status: interpretation
-source: "E15 (`:latest` ist der \"letzte Wert vor dem eigenen Tick\", `:all` gibt \"Events mit Sendezeit\"); v0.2, Zustellung zwischen Islands (\"nach Island-ID des Senders und Sendereihenfolge\", nicht entschieden)"
+status: decided
+decisions:
+  - "[[ADR-0056]]"
 ---
 # ISLAND-06 Reihenfolge nach der Sendezeit
 
 > Nachrichten derselben Island liest ein Tick in der Reihenfolge ihrer Sendezeit.
 
-Eine Auslegung. E15 setzt für eine Island, die sendet, eine Ordnung nach der Zeit voraus: `:latest` liest den "letzten Wert vor dem eigenen Tick", `:all` gibt "Events mit Sendezeit". v0.2 ordnete die Nachrichten anderer Islands "nach Island-ID des Senders und Sendereihenfolge" (nicht entschieden); für eine einzige Island ist das dieselbe Ordnung, solange die Sendezeiten verschieden sind. Wie ein Tick zwei Nachrichten liest, die ein Tick mit derselben Sendezeit gesendet hat, und Nachrichten von mehr als einer Island, sagt [[ISLAND-08]] ([[ADR-0041]]): die eines Ticks in der Folge des Sendens, die mehrerer Islands nach der Island des Senders. Nach welcher festen Kennung, fragt [[NR-46]]. Der Code unten trägt beide Regeln.
+Entschieden durch [[ADR-0056]] (Z3), so wie der Satz bis dahin als Auslegung stand: Er folgt aus F2 und F3, weil die Sendezeiten einer Island mit ihren Ticks steigen ([[ISLAND-02]], [[ISLAND-24]]). E15 setzt für eine Island, die sendet, eine Ordnung nach der Zeit voraus: `:latest` liest den "letzten Wert vor dem eigenen Tick", `:all` gibt "Events mit Sendezeit". v0.2 ordnete die Nachrichten anderer Islands "nach Island-ID des Senders und Sendereihenfolge" (nicht entschieden); für eine einzige Island ist das dieselbe Ordnung, solange die Sendezeiten verschieden sind. Wie ein Tick zwei Nachrichten liest, die ein Tick mit derselben Sendezeit gesendet hat, und Nachrichten von mehr als einer Island, sagt [[ISLAND-08]] ([[ADR-0041]]): die eines Ticks in der Folge des Sendens, die mehrerer Islands nach der Island des Senders. Nach ihrem Namen ([[ISLAND-25]]), so beantwortet [[ADR-0056]] die Frage [[NR-46]]. Der Code unten trägt alle drei Regeln.
 
 b rechnet im Takt 50 und hat Tick 0 begonnen, während a im Takt 120 die Ticks 0, 1 und 2 rechnet. Alle drei Nachrichten liegen vor b Tick 1, und b Tick 1 liest sie nach ihrer Sendezeit:
 
@@ -33,9 +34,7 @@ Die Reihenfolge kommt von der Sendezeit, nicht von der Folge, in der die Nachric
 
 ```python
 def in_order(messages):
-    """What a tick reads, in the order in which it reads it: by send time, and the messages of one tick
-    in the order in which it sent them (ISLAND-08)."""
-    if len({m.sender for m in messages}) > 1:
-        open_question('NR-46', 'Nachrichten von mehr als einer Island im selben Tick')
-    return tuple(sorted(messages, key=lambda m: (m.sent, m.n)))
+    """What a tick reads, in the order in which it reads it: by the name of the sending island (ISLAND-25),
+    the messages of one island by send time, and those of one tick in the order in which it sent them (ISLAND-08)."""
+    return tuple(sorted(messages, key=lambda m: (m.sender, m.sent, m.n)))
 ```

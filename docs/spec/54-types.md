@@ -314,6 +314,8 @@ def typed(node, t, code):
 def of_name(node, t, code='E-TYP-09'):
     """A name, or a field path that begins with one (LET-07): the type this use needs, fixed when the uses meet."""
     use = t.use_at[node.path]
+    if use.binding is None and use.name in GIVEN:
+        return fields_of(node, GIVEN[use.name], t)
     if use.binding is None:
         leave_open(t.facts, 'library', f'Name {use.name} in Zeile {node.line}')    # F4: in every branch
         return ANY
@@ -471,9 +473,9 @@ def body_type(body, t, code='E-TYP-09'):
     return type_of(body[-1], t, code) if body else ANY
 
 
-NAMES = []                # functions(typing) that note the names of the types the program defines (chapters 56, 59)
 DECLARE = []              # functions(typing) that note the signatures, the fields and the cases the program defines
 DEFINE = []               # functions(typing) that type the bodies of the definitions on the top level
+GIVEN = {}                # name -> the type of a name the language gives and no let binds (60-islands: tick-rate)
 UNKNOWN = []              # functions(node, facts) -> what the text shows of a raster there, (dimensions, kind of its texels or None); None where it shows none (chapter 67)
 
 
@@ -481,9 +483,11 @@ def typing(facts):
     """The types of the program, once for all rules: (findings, the number literals that are Float)."""
     if 'typing' not in facts.notes:
         t = Typing(facts, {use.path: use for use in facts.uses})
-        for step in NAMES + DECLARE + DEFINE:
+        for step in DECLARE + DEFINE:
             step(t)
         main = t.main = body_type(expressions(facts.top), t)
+        for body in facts.notes.get('bodies', []):     # the bodies of the other islands, each a body like main (60-islands)
+            body_type(body, t)
         settle(t)
         if has_function(main) and not t.found:          # an error already: wrong under each answer
             leave_open(facts, 'NR-93', 'der Wert von main ist eine Funktion')

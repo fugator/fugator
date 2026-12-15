@@ -49,6 +49,8 @@ def scan_raster_call(node, scope, owner, facts):
         leave_open(facts, 'raster-signatures', f'{head} in Zeile {node.line} mit anderen Argumenten oder Angaben')
         return
     facts.note(head, node)
+    if head == 'generate':
+        facts.note('delegates', parts[0][1].path)
     for a in parts[0] + [v for v in parts[1].values() if not is_keyword(v)]:
         scan(a, scope, owner, facts)
 
@@ -540,6 +542,82 @@ SCANNERS['prev'] = resizing(SCANNERS['prev'])
 ![[NR-82]]
 
 ![[NR-84]]
+
+## Islands außer `main`
+
+Das Modell kennt Islands ([[60-islands]]), aber eine Bezugsgröße nur für `main`, und ob eine `:exact`-Island GPU-Zustand, einen GPU-Pool oder `readback` hat, prüft es nicht. Ebenso wenig kennt es die Bezugsgröße dort, wo der `:default` eines `Control` gerechnet wird ([[NR-73]]).
+
+> [!missing] island-rasters
+> Raster und GPU in einer Island außer `main`: ihre Bezugsgröße aus `:size` am Kopf oder aus ihrem ersten Ausgang ([[RASTER-16]], [[ISLAND-12]]), `(rel k)` in ihr ([[RASTER-17]]) und was in einer `:exact`-Island nicht geht ([[GPU-32]], [[GPU-52]], [[GPU-64]], [[GPU-65]], [[GPU-66]]). Das Modell hält an `:size` am Kopf einer Island an und an jeder Island außer `main` und jedem `:default` eines `Control`, die in ihrem Kopf, in ihrem Körper oder über einen Aufruf ein `(rel k)`, einen Wert auf der GPU oder `readback` erreichen. Wo der Text einen Befund verlangt, etwa `E-GROESSE-02` an `(rel k)` in einer Island ohne `:size` und ohne Ausgang ([[RASTER-17]]), zeigt ihn das Modell deshalb nicht.
+
+```fuga open=island-rasters size=2x1
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (let [s (rel 0.5)] (send 1 -> n)))
+```
+
+```fuga open=island-rasters
+(defisland a :tick 60
+  (generate (vox 2 1 1) (fn [p] 1.0)))
+```
+
+Ebenso über Aufrufe, und an `readback`, auch wo der Text nicht zeigt, dass sein Wert auf der GPU liegt; ob `readback` einen Wert der CPU nehmen kann, sagen die Typen:
+
+```fuga open=island-rasters
+(defop pegel [] -> Float (readback (mean (generate (vox 1 1 1) (fn [p] 1.0)) :else 0.0) 0.0))
+(defop doppelt [] -> Float (* 2.0 (pegel)))
+(defisland a :tick 60 :out [(h Float :init 0.0)]
+  (send (doppelt) -> h))
+```
+
+```fuga open=island-rasters
+(defisland a :tick 60 :out [(h Float :init 0.0)]
+  (send (readback 1.0 0.0) -> h))
+```
+
+Ebenso im `:default` eines `Control`, auch wenn niemand es liest:
+
+```fuga open=island-rasters size=2x1
+(Control c :default (mean (generate (rel 1.0) (fn [p] 0.5)) :else 0.0))
+1
+```
+
+In `main` rechnet dasselbe:
+
+```fuga clean value=2x1[0.5;0.5] size=2x1
+(generate (rel 1.0) (fn [p] 0.5))
+```
+
+```python
+def island_reach(facts):
+    """Each island other than main, with the places it reaches: its defisland and, through calls, the bodies of a
+    defop and of a fn whose name a let binds; the declaration of a Control, whose :default main does not compute, too."""
+    found = []
+    for node in facts.notes.get('islands', []) + facts.notes.get('controls', []):
+        places, todo = [node.path], [node.path]
+        while todo:
+            for callee, _ in called_from(todo.pop(), facts):
+                if callee not in places:
+                    places.append(callee)
+                    todo.append(callee)
+        found.append((node, places))
+    return found
+
+
+def in_other_island(node, facts):
+    """Does an island other than main reach this node?"""
+    return any(lies_in(node.path, place) for _, places in island_reach(facts) for place in places)
+
+
+def rasters_in_islands(facts):
+    for _, places in island_reach(facts):
+        found = [n for n in calls_of(facts, lambda head: True) if any(lies_in(n.path, place) for place in places)
+                 and (built_in(n, facts) in ('rel', 'readback') or shown(n, facts) is not None)]
+        if found:
+            leave_open(facts, 'island-rasters', f'eine Island außer main oder der :default eines Control erreicht in Zeile {found[0].line} (rel k), einen Wert auf der GPU oder readback')
+
+
+AFTER.append(rasters_in_islands)
+```
 
 ## Kleine Programme
 

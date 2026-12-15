@@ -47,11 +47,14 @@ Mit dem Attribut hält das Modell erst bei den Ausgängen:
 
 ## Modell
 
+Ein `(rel k)`, das eine Island außer `main` erreicht, misst die Regel nicht an der Bezugsgröße von `main`; dort hält das Modell an (Kasten `island-rasters` in [[67-rasters]]).
+
 ```python
 @rule('RASTER-17')
 def rel_without_size(facts):
     # () : an example without size= (ADR-0062); None: no one names a size, and an output gives main its device's (RASTER-16)
     if facts.size == () or facts.size is None and not facts.notes.get('outputs'):
         for node in facts.notes.get('rel', []):
-            yield Finding('E-GROESSE-02', node.line, '(rel k) braucht die Bezugsgröße der Island: :size oder einen Ausgang')
+            if not in_other_island(node, facts):
+                yield Finding('E-GROESSE-02', node.line, '(rel k) braucht die Bezugsgröße der Island: :size oder einen Ausgang')
 ```

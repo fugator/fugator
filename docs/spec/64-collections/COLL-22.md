@@ -62,6 +62,7 @@ def append_to_seq(facts):
 @form('append')
 def eval_append(node, env, run):
     xs, ys = [evaluate(a, env, run) for a in call_parts(node)[0]]
+    no_events(xs, f'append in Zeile {node.line}')
     news = elements(ys, node)
     if isinstance(xs, Pool):
         return filled(xs, news, node)
