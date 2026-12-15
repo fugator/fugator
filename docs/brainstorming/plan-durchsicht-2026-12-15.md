@@ -417,3 +417,20 @@ Antworten in Worten genügen, je Punkt ein Wort. Die Karte zu P1 kommt von selbs
 6. Das Issue zur Mutation (Abschnitt 7), erst Schritt 1?
 7. Den PRD-Entwurf aus Abschnitt 4 übernehmen, ganz, mit Änderungen oder gar nicht?
 8. Die Vorschläge 3, 5 und 6 der Durchsicht: weglassen, oder 3 als Entscheidung vorbereiten?
+
+## 11 Deine Antworten
+
+Nachtrag vom 15.12.2026, 15:20 UTC. Johannes hat die Fragen aus Abschnitt 10 auf Karten im Thread beantwortet, nachdem er um 15:08 UTC geschrieben hatte: „Dann lass die offen Fragen entscheiden“.
+
+| Frage | Antwort auf der Karte | Zeit (UTC) | Issue |
+| --- | --- | --- | --- |
+| 4: Punkt 6 als Entscheidung | „A: Ja, wie im Entwurf“ | 15:09:29 | #227 (ADR-0079) |
+| 1: Maßstab in Stufen | „A: Ja, Stufen J0 bis J3“ | 15:09:50 | #229 |
+| 2: Wo die neuen Programme liegen | „B: In einem neuen Korpus-Ordner“ (nicht die Empfehlung) | 15:11:03 | #229 |
+| 3: Reihenfolge aus 2.3 | „A: Ja, wie in 2.3“ | 15:11:48 | |
+| 5: Paket der Reparaturen | „B: Ja, gleich, mit Karten“ (nicht die Empfehlung): gleich nach PR 191, unter ADR-0047, wie es gilt | 15:12:43 | #228 (ADR-0080) |
+| 6: Mutation | „A: Erst Schritt 1“ | 15:13:17 | #230 |
+| 7: PRD-Entwurf | „A: Ja, als eigener PR“ | 15:13:43 | #231 |
+| 8: Vorschläge 3, 5, 6 der Durchsicht | „B: 3 und die Spikes (5)“ (nicht die Empfehlung) | 15:15:00 | #232 (ADR-0082), #233 (ADR-0083) |
+
+Mit Frage 2 gilt für 1.4: Die neuen Programme liegen als Dateien in einem neuen Ordner unter `korpus/`, getrennt von ihren Seiten; der Treiber des Korpus prüft sie mit. Ein Treiber der Szenarien entfällt. Die Karte zu P1 (Abschnitt 3.1) kommt, sobald PR 191 auf `main` ist.
