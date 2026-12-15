@@ -127,13 +127,13 @@ Bei sieben der 14 Sätze nennt entschiedener Text die Zuordnung schon ([[ADR-005
 
 Ein Satz kommt auf die Liste, wenn Regeln jeden seiner Teile tragen. Ein Teil, der nur auf einen anderen Abschnitt verweist, ist getragen, wenn Regeln diesen tragen (die Liste von kern 9.2 bei 6.1 Nr. 2); ein Satz, der nur „Offen:“ sagt, ist getragen, wenn eine Entscheidung die Frage beantwortet hat (6.4 Nr. 4). Die acht Sätze unten bleiben ohne Regel, bis Regeln auch ihren Rest tragen.
 
-Ergebnis unter Karte 1 A: 14 Einträge; `sources` „48 of 110 numbered sentences have a rule, 18 more through the sources they name, 14 more through a decision; 30 have none.“; die Zeile von kern 4.4 lautet `\| 4.4 \| 6 \| 4 \| 0 \| 0 \| 2, 6 \|`.
+Ergebnis unter Karte 1 A: 14 Einträge; `sources` „48 of 110 numbered sentences have a rule, 18 more through the sources they name, 14 more through a decision; 30 have none.“; die Zeile von kern 4.4 lautet `| 4.4 | 6 | 4 | 0 | 0 | 2, 6 |`.
 
 ### B: Auch zum Teil getragene Sätze, mit dem Teil im Eintrag
 
 Wie bei [[ISLAND-34]] nennt der Eintrag den Teil: `"kern 4.4 Nr. 2, zweiter Satz [[EACH-14]] [[COLL-24]]"`. Die acht Sätze unten kommen dazu, jeder mit seinem Teil.
 
-Ergebnis unter Karte 1 A: 22 Einträge; `sources` „48 of 110 numbered sentences have a rule, 18 more through the sources they name, 22 more through a decision; 22 have none.“; die Zeile von kern 4.4 lautet `\| 4.4 \| 6 \| 4 \| 0 \| 1 \| 6 \|`. Unter Karte 1 B: „70 of 110 …; 22 have none.“ Unter Karte 1 C kommen nur Teile dazu, die ein Satz für sich sind (2 Nr. 13, 4.4 Nr. 2, 7 Nr. 17): „64 of 110 …; 28 have none.“
+Ergebnis unter Karte 1 A: 22 Einträge; `sources` „48 of 110 numbered sentences have a rule, 18 more through the sources they name, 22 more through a decision; 22 have none.“; die Zeile von kern 4.4 lautet `| 4.4 | 6 | 4 | 0 | 1 | 6 |`. Unter Karte 1 B: „70 of 110 …; 22 have none.“ Unter Karte 1 C kommen nur Teile dazu, die ein Satz für sich sind (2 Nr. 13, 4.4 Nr. 2, 7 Nr. 17): „64 of 110 …; 28 have none.“
 
 ### Empfehlung: A
 
