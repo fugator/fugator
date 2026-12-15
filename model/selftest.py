@@ -1473,7 +1473,78 @@ def remember(kind):
 ''', encoding='utf-8')
     sub(planted(root, '99-selftest'), r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-03]]')
 
+def cache_of_an_earlier_chapter(root):
+    """A chapter whose example fills a cache, and a later one whose examples read it on a path of their own: without
+    the first, the second takes the other path and misses the changes on the path the full run takes."""
+    folder = root / 'docs' / 'spec'
+    (folder / '98-selftest-cache').mkdir(exist_ok=True)
+    (folder / '98-selftest-cache.md').write_text('''---
+type: chapter
+title: "Selbsttest mit Zwischenspeicher"
+status: draft
+---
+# Selbsttest mit Zwischenspeicher
+
+`model/selftest.py` legt dieses Kapitel nur für einen Aufruf von `mutation.py` an.
+
+![[SELFTEST-04]]
+''', encoding='utf-8')
+    (folder / '98-selftest-cache' / 'SELFTEST-04.md').write_text(f'''---
+type: rule
+id: SELFTEST-04
+title: "Ein Zwischenspeicher, den ein Kapitel dem nächsten füllt"
+status: interpretation
+source: "model/selftest.py"
+---
+# SELFTEST-04 Ein Zwischenspeicher, den ein Kapitel dem nächsten füllt
+
+> Diese Auslegung kennt nur der Selbsttest.
+
+{FENCE}pycon
+>>> prime()
+{FENCE}
+
+## Modell
+
+{FENCE}python
+CACHE = {{}}
+
+
+def prime():
+    CACHE[3] = 6
+
+
+def look(k):
+    if k in CACHE:
+        return CACHE[k] * 1
+    return k * 2
+{FENCE}
+''', encoding='utf-8')
+    (folder / '99-selftest' / 'SELFTEST-05.md').write_text(f'''---
+type: rule
+id: SELFTEST-05
+title: "Ein Weg, den der Zwischenspeicher wählt"
+status: interpretation
+source: "model/selftest.py"
+---
+# SELFTEST-05 Ein Weg, den der Zwischenspeicher wählt
+
+> Diese Auslegung kennt nur der Selbsttest.
+
+{FENCE}pycon
+>>> look(3)
+6
+>>> look(5)
+10
+{FENCE}
+''', encoding='utf-8')
+    chapter = planted(root, '99-selftest')
+    sub(chapter, r'^needs:$', 'needs:\n  - "[[98-selftest-cache]]"')
+    sub(chapter, r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-05]]')
+
 CALLS = [
+    ('mutation runs a change from a chapter only where the examples from there go the way they go after the ones before',
+     ['mutation.py', '--only', 'SELFTEST-04'], 'Changes: 8 in 1 notes, noticed: 6, survived: 2', cache_of_an_earlier_chapter),
     ('mutation tells a change only a later example notices, through what an earlier one left behind, from one nobody '
      'notices', ['mutation.py', '--only', 'SELFTEST-03'], 'Changes: 6 in 1 notes, noticed: 5, survived: 1', state_between_examples),
     ('a word that begins with a minus and is no switch, after switches with and without a value', ['seal', '-v', '--ticks', '2', '-x'],
