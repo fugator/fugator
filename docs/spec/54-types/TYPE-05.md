@@ -29,9 +29,9 @@ Am Ergebnis eines `defop`: Der Körper `1` ist 1.0.
 (eins 0.5)
 ```
 
-Am Parameter einer Methode: `w` ist in `lerp` ein `Float`, die `1` also 1.0, und das Ergebnis ist 1.0.
+Am Parameter einer Methode: `w` ist in `lerp` ein `Float`, die `1` also 1.0, und das Ergebnis ist 1.0 ([[FADE-18]]).
 
-```fuga clean open=library
+```fuga clean value=1.0
 (lerp 0.0 1.0 1)
 ```
 

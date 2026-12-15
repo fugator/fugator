@@ -91,6 +91,7 @@ def cells_in_body(defop, facts):
     cells = [(p.line, 'prev') for p in facts.notes.get('prevs', []) if lies_in(p.place, defop.path) and not p.unclear
              and p not in foreign]
     cells += [(w.line, 'every-when') for w in facts.notes.get('every-whens', []) if lies_in(w.path, defop.path)]
+    cells += [(n.line, what) for n, what in library_cells(facts) if lies_in(n.path, defop.path)]
     cells += [(e.line, '(entered?) in einem eigenen Zweig') for e in facts.notes.get('entered', [])
               if lies_in(e.path, defop.path) and branch_between(defop, e, facts)]
     return cells
