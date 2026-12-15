@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """selftest.py: build one defect at a time into a copy of the repository and see whether check reports it;
 then make one change at a time and see whether risk gives it the right class; last, give spec.py
-the command lines it once read wrong.
+the command lines it once read wrong, and mutation.py a note whose changes it must tell apart.
 
 A check that never fails shows nothing. Every defect below is something `spec.py check` exists
 to find. The self-test fails when check stays silent about one of them, when it complains about
@@ -1408,9 +1408,9 @@ RISKS = [
 ]
 
 
-# ---- command lines spec.py once read wrong, and reports it gives: (what, the command and the words after it, a line the
-# answer must hold, and what to plant first into a copy, whose path stands for {work} in the words; without it, the
-# command reads the vault of the repository) ----
+# ---- command lines spec.py once read wrong, and reports it or mutation.py gives: (what, the command and the words after
+# it, or the tool and its words, a line the answer must hold, and what to plant first into a copy, whose path stands for
+# {work} in the words; without it, the command reads the vault of the repository) ----
 
 def kern_through_sources(root):
     """A kern.md of five sentences for the sources they name (ADR-0072), and the rule of the fixture with the source
@@ -1430,7 +1430,48 @@ def kern_through_sources(root):
     sub(planted(root, 'SELFTEST-01'), r'^status: proposed$',
         'status: proposed\nsource: "X9 Regel 2; x-abschluss.md 7.1b Regel 2; kern 99 Nr. 2"')
 
+def state_between_examples(root):
+    """A note whose first example leaves a list behind that its second reads without reaching the code: only the
+    second notices the change of the second value, only the first that of the first; nobody reads the third."""
+    path = root / 'docs' / 'spec' / '99-selftest' / 'SELFTEST-03.md'
+    path.write_text(f'''---
+type: rule
+id: SELFTEST-03
+title: "Ein Zustand, den ein Beispiel dem nächsten lässt"
+status: interpretation
+source: "model/selftest.py"
+---
+# SELFTEST-03 Ein Zustand, den ein Beispiel dem nächsten lässt
+
+> Diese Auslegung kennt nur der Selbsttest.
+
+{FENCE}pycon
+>>> remember(3)
+3
+{FENCE}
+
+{FENCE}pycon
+>>> SEEN[3][1]
+6
+{FENCE}
+
+## Modell
+
+{FENCE}python
+SEEN = {{}}
+
+
+def remember(kind):
+    if kind not in SEEN:
+        SEEN[kind] = [kind, kind * 2, True]
+    return SEEN[kind][0]
+{FENCE}
+''', encoding='utf-8')
+    sub(planted(root, '99-selftest'), r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-03]]')
+
 CALLS = [
+    ('mutation tells a change only a later example notices, through what an earlier one left behind, from one nobody '
+     'notices', ['mutation.py', '--only', 'SELFTEST-03'], 'Changes: 6 in 1 notes, noticed: 5, survived: 1', state_between_examples),
     ('a word that begins with a minus and is no switch, after switches with and without a value', ['seal', '-v', '--ticks', '2', '-x'],
      '-x: there is no such note', None),
     ('sources counts a kern sentence once, through a numbered rule of a source it names in its parentheses or the wording of a '
@@ -1559,7 +1600,10 @@ def main(argv):
             except NotApplicable as reason:
                 return name, 'MISSED', f'cannot plant what the call needs: {reason}'
         words = [word.replace('{work}', str(work)) for word in words]
-        cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), words[0], '--vault', str(work / 'docs'), *words[1:]]
+        if words[0].endswith('.py'):                     # another tool than spec.py
+            cmd = [sys.executable, '-I', str(REPO / 'model' / words[0]), '--vault', str(work / 'docs'), *words[1:]]
+        else:
+            cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), words[0], '--vault', str(work / 'docs'), *words[1:]]
         out = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
         text = out.stdout + out.stderr
         if line in text.split('\n'):
