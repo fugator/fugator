@@ -18,11 +18,14 @@ Die zwei Eingänge, die das Werkzeug und die Treiber benutzen. Dieses Kapitel en
 
 ## Prüfen
 
-Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an denen der Prüfer nicht weiterkam. An einer Frage hält er beim Gang an, in einer Regel, die dann keinen Befund mehr gibt, oder in einer Regel, die ihren Befund gibt und offen lässt, ob noch einer dazukommt ([[NR-72]]).
+Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an denen der Prüfer nicht weiterkam. An einer Frage hält er beim Gang an, in einer Regel, die dann keinen Befund mehr gibt, oder in einer Regel, die ihren Befund gibt und an einer anderen Stelle offen lässt, ob noch einer dazukommt ([[FN-02]], [[NR-57]]).
+
+Beide Eingänge nehmen die Bezugsgröße von `main` mit ([[ADR-0062]]): `(B, H)`, wo ein Beispiel sie mit `size=` nennt; `()` für ein Beispiel ohne das Attribut, in dem `main` keine Bezugsgröße hat; nichts, wo niemand eine Größe nennt, wie in den Treibern. Was daraus folgt, sagt [[RASTER-17]].
 
 ```python
-def check(trees):
+def check(trees, size=None):
     facts = gather(trees)
+    facts.size = size
     findings, raised = [], []
     for fn in RULES.values():
         try:
@@ -32,14 +35,14 @@ def check(trees):
     return sorted(findings, key=lambda f: (f.line, f.code)), list(facts.undetermined) + raised
 
 
-def check_text(text):
+def check_text(text, size=None):
     try:
         trees = read(text)
     except ReadError as stop:
         return [Finding('E-READ-01', stop.line, str(stop))], []
     except Unspecified as stop:                           # reading itself stops at an open question or a box
         return [], [str(stop)]
-    return check(trees)
+    return check(trees, size)
 ```
 
 ```pycon
@@ -55,11 +58,11 @@ def check_text(text):
 ([], ['unicode: Zeichen U+E000 am Anfang eines Blattes in Zeile 1'])
 ```
 
-Eine Regel kann ihren Befund geben und offen lassen, ob noch einer dazukommt. Dann stehen beide im Urteil, hier für einen Startwert in einem Startwert ([[PREV-06]], [[NR-72]]):
+Eine Regel kann in derselben Zeile mehr als einen Befund geben, hier für einen Startwert in einem Startwert: Die Zelle von `c` liegt in zwei Startwerten, und jeder bekommt seinen Befund ([[PREV-06]], [[PURE-09]], [[ADR-0069]]):
 
 ```pycon
 >>> check_text('(let [a (prev a (let [b (prev b (let [c (prev c 0)] c))] b))] a)')
-([Finding(code='E-REIN-05', line=1, text="der Startwert hat eigenen Zustand: die Zelle von 'b' liegt in ihm"), Finding(code='E-REIN-05', line=1, text="der Startwert hat eigenen Zustand: die Zelle von 'c' liegt in ihm")], ['NR-72: Zeile 1 liegt in 2 Stellen derselben Art, eine in der anderen'])
+([Finding(code='E-REIN-05', line=1, text="der Startwert hat eigenen Zustand: die Zelle von 'b' liegt in ihm"), Finding(code='E-REIN-05', line=1, text="der Startwert hat eigenen Zustand: die Zelle von 'c' liegt in ihm; Stelle 1 von 2, an der Form in Zeile 1"), Finding(code='E-REIN-05', line=1, text="der Startwert hat eigenen Zustand: die Zelle von 'c' liegt in ihm; Stelle 2 von 2, an der Form in Zeile 1")], [])
 ```
 
 ## Laufen lassen
@@ -71,15 +74,15 @@ class Rejected(Exception):
     """The checker reports an error; the program has no meaning."""
 
 
-def run_text(text, ticks):
-    findings, undetermined = check_text(text)
+def run_text(text, ticks, size=None):
+    findings, undetermined = check_text(text, size)
     errors = [f for f in findings if is_error(f)]
     if errors:
         raise Rejected(', '.join(f.code for f in errors))
     if undetermined:
         question, _, what = undetermined[0].partition(': ')
         raise Unspecified(question, what)
-    return run_ticks(read(text), ticks)
+    return run_ticks(read(text), ticks, size)
 ```
 
 ```pycon

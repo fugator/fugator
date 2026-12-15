@@ -8,8 +8,9 @@ to find. The self-test fails when check stays silent about one of them, when it 
 the unchanged copy, when `spec.py risk` puts a change into the wrong class, when the answer to
 one of those command lines lacks the line it must hold, or when a defect or a change cannot be
 built because the copy lacks what it needs: a skipped case checks nothing. The command lines read
-the vault of the repository itself, and the line an answer must hold rests on no rule of Fuga:
-the rules may change, the reading of a command line must not.
+the vault of the repository itself, or a copy with what the case plants first, and the line an
+answer must hold rests on no rule of Fuga: the rules may change, the reading of a command line and
+what a report counts in what was planted must not.
 
     python model/selftest.py [--sources DIR] [--jobs N] [--only WORD] [-v]
 
@@ -263,11 +264,20 @@ def programs(root):
             if ';; ERWARTET:' not in path.read_text(encoding='utf-8')]
 
 
+def unnamed_programs(root):
+    """The programs of the corpus, as the corpus driver names and orders them, that no entry under expects names (ADR-0037)."""
+    named = set()
+    for path in (root / 'docs' / 'decisions').glob('ADR-*.md'):
+        block = re.search(r'^expects:\n((?:  - [^\n]*\n)+)', path.read_text(encoding='utf-8'), re.M)
+        named.update(re.findall(r'^  - "(\S+)', block.group(1), re.M) if block else ())
+    return [name for name in programs(root) if name not in named]
+
+
 def first_program(root):
-    """The first program of the corpus, as the corpus driver names it."""
-    for name in programs(root):
+    """The first program of the corpus that no entry under expects names."""
+    for name in unnamed_programs(root):
         return name
-    raise NotApplicable('no program in the corpus')
+    raise NotApplicable('no program in the corpus that no entry under expects names')
 
 
 def first_hint(root):
@@ -300,7 +310,7 @@ try:
     HINTED, HINT = first_hint(REPO)
 except NotApplicable:
     HINTED = HINT = '?'
-LAST = (programs(REPO) or ['?'])[-1]
+LAST = (unnamed_programs(REPO) or ['?'])[-1]    # the last program that no entry names: the defect's entry is its only one
 
 
 def expect(root, *entries, decision=None):
@@ -426,6 +436,21 @@ def effects_wrong(root):
 
 def line_wrong(root):
     sub(one(root, 'rule', rf'^{FENCE}fuga[^\n]*finding=[\w-]+@\d'), rf'^({FENCE}fuga[^\n]*finding=[\w-]+@)(\d+)', lambda m: m.group(1) + str(int(m.group(2)) + 7))
+
+
+def size_wrong(root):
+    """An example whose value shows its size names another size (ADR-0062): check must pass the size to the model."""
+    sub(one(root, 'rule', rf'^{FENCE}fuga[^\n]*value=\d+x\d+\[[^\n]*size=\d+x\d+'),
+        rf'^({FENCE}fuga[^\n]*value=\d+x\d+\[[^\n]*size=\d+x)\d+', r'\g<1>9')
+
+
+def size_not_bxh(root):
+    sub(one(root, 'rule', rf'^{FENCE}fuga[^\n]*size=\d+x\d+'), rf'^({FENCE}fuga[^\n]*size=\d+)x(\d+)', r'\g<1>*\g<2>')
+
+
+def size_dropped_at_output(root):
+    """An example that writes main with output loses its size=: without it main has no reference size (ADR-0062), even with an output."""
+    sub(one(root, 'rule', rf'^{FENCE}fuga clean open=outputs size=\d+x\d+'), rf'^({FENCE}fuga clean open=outputs) size=\d+x\d+', r'\g<1>')
 
 
 def unknown_attribute(root):
@@ -691,6 +716,21 @@ def floats_where_p_stands(root):
                    f'def run_program_as_given({m.group(1)}, {m.group(2)}):\n'))
 
 
+def small_without_space(root):
+    # a block small 5 written without the space: spec.py reads it as a block of the language small5 (ADR-0066)
+    sub(one(root, 'chapter', rf'^{FENCE}small \d+\n'), rf'^{FENCE}small (\d+)\n', lambda m: f'{FENCE}small{m.group(1)}\n')
+
+
+def small_after_space(root):
+    # a space before small: spec.py reads a block without a language whose words are small 5 (ADR-0066)
+    sub(one(root, 'chapter', rf'^{FENCE}small \d+\n'), rf'^{FENCE}small (\d+)\n', lambda m: f'{FENCE} small {m.group(1)}\n')
+
+
+def share_lost(root):
+    # the result of the last share goes missing on its way back to run (ADR-0065)
+    sub(root / 'model' / 'drivers' / 'small.py', r'api\.spread\(examine, programs\)', 'api.spread(examine, programs)[:-1]')
+
+
 def error_everywhere(root):
     after_def(one(root, 'rule', r'^@rule\('), 'rule', "    yield Finding('E-SELFTEST-01', 1, 'selftest')\n")
 
@@ -781,12 +821,21 @@ def expected_error_in_a_hint_file(root):
     first_hint(root)
     expect(root, f'{HINTED} {CODE}@1 [[{RULE}]]')
     report(root, 1)
-    sub(one(root, 'chapter', r'^def check_text\('), r'^    return check\(trees\)$',
-        "    return [f for f in check(trees)[0] if not f.code.startswith('W-')], []")
+    sub(one(root, 'chapter', r'^def check_text\('), r'^    return check\(trees, size\)$',
+        "    return [f for f in check(trees, size)[0] if not f.code.startswith('W-')], []")
 
 
 def islands_driver_skips_guarantees(root):
     sub(root / 'model' / 'drivers' / 'islands.py', r"about == 'reading'", "about == 'readings'")
+
+
+def islands_driver_skips_begin(root):
+    sub(root / 'model' / 'drivers' / 'islands.py', r"about == 'begin'", "about == 'begins'")
+
+
+def delivery_dropped(root):
+    # a tick that begins reads only the first message delivered to it; the others are gone
+    sub(one(root, 'rule', r'^def begin_tick\('), r'^(    reading = .*)$', r'\g<1>[:1]')
 
 
 def same_tick_delivery(root):
@@ -832,6 +881,9 @@ DEFECTS = [
     ('a wrong effect expected', effects_wrong, ['FAIL'], False),
     ('a finding expected in the wrong line', line_wrong, ['FAIL'], False),
     ('an unknown attribute on an example', unknown_attribute, ['unknown attribute'], False),
+    ('an example names another size than its value shows', size_wrong, ['FAIL'], False),
+    ('a size not written as BxH', size_not_bxh, ['is not written as BxH'], False),
+    ('an example with output loses its size', size_dropped_at_output, ['FAIL'], False),
     ('no example triggers the diagnostic', no_trigger, ['no example that triggers'], False),
     ('no example stays clean', no_clean, ['no example that stays clean'], False),
     ('a rule with neither source nor decision', no_origin, ['neither source nor decisions'], False),
@@ -901,6 +953,10 @@ DEFECTS = [
      'small.py'),
     ('a renamed program whose values Python calls equal and the model shows apart', floats_where_p_stands,
      ['renamed differs: (let [x 1] 1) gives'], 'small.py'),
+    ('a block small with a number written without the space', small_without_space,
+     ['opens no block of the language small'], False),
+    ('a block small with a space before small', small_after_space, ['opens no block of the language small'], False),
+    ('the result of a share of the small programs goes missing', share_lost, ['the verdicts do not add up: of'], 'small.py'),
     ('a rule that finds an error in every program', error_everywhere, ['a program of the corpus gets an error'], True),
     ('a rule that gives an error case of the corpus another code', other_code, ['an error case of the corpus expects'], True),
     ('the model crashes on a file of the corpus', corpus_crashes, ['crashes on a file of the corpus'], True),
@@ -937,6 +993,9 @@ DEFECTS = [
      [f', and neither {HINT} nor "not determined"'], 'korpus.py'),
     ('a driver that puts no case before the guarantees about readings', islands_driver_skips_guarantees,
      ['no driver put a case before it'], True),
+    ('a driver that puts no case before the guarantees about the beginning of a tick', islands_driver_skips_begin,
+     ['no driver put a case before it'], True),
+    ('a tick that drops a message delivered to it', delivery_dropped, ['ZS-25 does not hold'], 'islands.py'),
     ('a delivery to the tick of the receiver at the send time', same_tick_delivery, ['ZS-19 does not hold'], True),
     ('a step of the islands on which the model fails', islands_driver_crashes, ['IndexError with'], True),
 ]
@@ -1027,6 +1086,12 @@ def sends_determined(root):
     # judges examples only
     without_drivers(root)
     sub(one(root, 'chapter', SENDS), SENDS, r"\g<1>(lambda *words: None)(facts, 'main-ports'")
+
+
+def size_turned(root):
+    # (rel k) reads the reference size the other way round: only examples that name size= judge differently, and risk
+    # sees it only if it judges each example at its size (ADR-0062, 3)
+    sub(one(root, 'rule', r'^def eval_rel\('), r'for n in run\.size\)', 'for n in reversed(run.size))')
 
 
 def effect_target_changed(root):
@@ -1299,6 +1364,7 @@ RISKS = [
     ('a verdict the model already gave changes', None, operator_changed, 'B', True),
     ('a verdict the model already gave on an example changes', without_drivers, code_renamed, 'B', True),
     ('only the effects of a determined example change', sends_determined, effect_target_changed, 'B', True),
+    ('a verdict the model gives on an example only at its size changes', without_drivers, size_turned, 'B', True),
     ('a chapter takes a pattern away from the small programs', None, pattern_removed, 'B', True),
     ('a chapter takes its definition away from the small programs', None, top_removed, 'B', True),
     ('a chapter lowers the number of a block of small programs', None, number_lowered, 'B', True),
@@ -1346,11 +1412,36 @@ RISKS = [
 ]
 
 
-# ---- command lines spec.py once read wrong: (what, the command and the words after it, a line the answer must hold) ----
+# ---- command lines spec.py once read wrong, and reports it gives: (what, the command and the words after it, a line the
+# answer must hold, and what to plant first into a copy, whose path stands for {work} in the words; without it, the
+# command reads the vault of the repository) ----
+
+def kern_through_sources(root):
+    """A kern.md of five sentences for the sources they name (ADR-0072), and the rule of the fixture with the source
+    X9 Regel 2; x-abschluss.md 7.1b Regel 2; kern 99 Nr. 2. The first names X9 Regeln 1, 3 und 2; the second names
+    X9 Regel 2 and has the rule by name too; the third holds the wording of the interpretation of the fixture, names
+    X9 Regel 2 outside its parentheses and inside only X9 and X8 Regel 2; the fourth names x-abschluss.md 7.1b Regeln
+    1 bis 3; the fifth holds the wording of the rule. So the second counts by name, the first, fourth and fifth through
+    their sources, the third not at all."""
+    folder = root / 'kern-selftest'
+    clear(folder)
+    folder.mkdir()
+    (folder / 'kern.md').write_text('## 99 Selbsttest\n\n1. Ein Satz, den nur der Selbsttest hat (X9 Regeln 1, 3 und 2).\n'
+                                    '2. Ein Satz mit seiner Regel beim Namen (X9 Regel 2).\n'
+                                    '3. Diese Auslegung kennt nur der Selbsttest. Er nennt X9 Regel 2 hier (X9; X8 Regel 2).\n'
+                                    '4. Noch ein Satz (`x-abschluss.md` 7.1b Regeln 1 bis 3).\n'
+                                    '5. Diese Regel legt nur der Selbsttest an. Mehr steht hier nicht.\n', encoding='utf-8')
+    sub(planted(root, 'SELFTEST-01'), r'^status: proposed$',
+        'status: proposed\nsource: "X9 Regel 2; x-abschluss.md 7.1b Regel 2; kern 99 Nr. 2"')
 
 CALLS = [
     ('a word that begins with a minus and is no switch, after switches with and without a value', ['seal', '-v', '--ticks', '2', '-x'],
-     '-x: there is no such note'),
+     '-x: there is no such note', None),
+    ('sources counts a kern sentence once, through a numbered rule of a source it names in its parentheses or the wording of a '
+     'rule, never through a bare source or an interpretation', ['sources', '--sources', '{work}/kern-selftest'],
+     '| 99 | 5 | 1 | 3 | 3 |', kern_through_sources),
+    ('gaps counts a kern sentence without a rule only if it has none either way', ['gaps', '--sources', '{work}/kern-selftest'],
+     '  1 of 5 numbered sentences of kern.md have no rule yet (python model/spec.py sources)', kern_through_sources),
 ]
 
 
@@ -1459,8 +1550,20 @@ def main(argv):
         return name, 'MISSED', f'expected class {expect}, got {got}\n' + text.strip()[-900:]
 
     def answered(call):
-        name, words, line = call
-        cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), words[0], '--vault', str(REPO / 'docs'), *words[1:]]
+        name, words, line, build = call
+        work = REPO
+        if build:
+            if not hasattr(local, 'work'):
+                local.work = Path(tempfile.mkdtemp(prefix='fugator-selftest-'))
+                roots.append(local.work)
+            work = local.work
+            fresh(work)
+            try:
+                build(work)
+            except NotApplicable as reason:
+                return name, 'MISSED', f'cannot plant what the call needs: {reason}'
+        words = [word.replace('{work}', str(work)) for word in words]
+        cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), words[0], '--vault', str(work / 'docs'), *words[1:]]
         out = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
         text = out.stdout + out.stderr
         if line in text.split('\n'):

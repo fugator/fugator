@@ -29,7 +29,7 @@ N20 ([[ADR-0052]], P7); „diese Summe“ ist die aus [[COLL-52]]. Über `Int` w
 ```python
 @form('mean')
 def eval_mean(node, env, run):
-    vs, kind, otherwise = aggregated(node, env, run)
+    vs, otherwise = aggregated(node, env, run)
     if not vs:
         return otherwise
     total = tree(vs, lambda a, b: apply_operator('+', [a, b]))

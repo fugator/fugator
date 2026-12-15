@@ -26,14 +26,18 @@ Fenced blocks in chapters and in the notes a chapter embeds:
     ```fuga     a Fuga program; the info string says what is expected:
                 clean (no finding), finding=CODE[@LINE][,CODE…], value=V[,V] (one per tick),
                 open=ID (the model must answer "not determined" with this question),
-                ticks=N (how long to run when value does not say it)
+                ticks=N (how long to run when value does not say it),
+                size=BxH (the size of the device main writes to, ADR-0062)
     ```small    patterns of small programs the chapter hands to the drivers, one per line;
                 {} stands for an expression
     ```small top
                 a definition the drivers put on the top level before the expression, in the first
                 line; the lines after it are patterns only that expression uses
     ```small N, ```small top N
-                the same, but the drivers use its patterns only in programs of at most N nodes
+                the same, but the drivers use its patterns only in programs of at most N nodes;
+                small stands right after the backticks and a space after it: a block whose first word
+                after the backticks begins with small, in capitals or not, and that is not read as a
+                block of the language small, such as ```small5 or ``` small 5, is reported (ADR-0066)
 
 A box `> [!missing] word` in a chapter names a part of the language the model does not
 contain yet; what follows it, up to the next box, embed or heading, belongs to it.
@@ -52,7 +56,7 @@ contain yet; what follows it, up to the next box, embed or heading, belongs to i
                                   the class of a change (A, B or C) against a git ref or a folder:
                                   what it touches that is decided, and which verdicts it changes
 
-Run from the repository root. Standard library only; Python 3.10 or newer.
+Run from the repository root. Standard library only; Python 3.13 or newer.
 Nothing is written to disk.
 """
 import sys
@@ -102,7 +106,8 @@ ERRATUM = re.compile(r'^(\d{4}-\d\d-\d\d), (.+?): statt „(.+?)“ lies „(.*)
 ALLOWED_IMPORTS = {'dataclasses', 'typing', 'math', 'struct', 'itertools', 'functools'}
 REFERENCES = {'open_question': ('open', 0), 'not_modelled': ('missing', 0), 'leave_open': (None, 1),
               'rule': ('rule', 0), 'guarantee': ('guarantee', 0)}
-ATTRIBUTES = {'clean', 'finding', 'value', 'effects', 'open', 'ticks'}
+ATTRIBUTES = {'clean', 'finding', 'value', 'effects', 'open', 'ticks', 'size'}
+SIZE = re.compile(r'([1-9][0-9]*)x([1-9][0-9]*)')      # size=BxH: the size of the device main writes to (ADR-0062)
 COMMANDS = ('check', 'queue', 'register', 'sources', 'seal', 'run', 'gaps', 'risk', 'verdicts', 'vendor')
 
 # ---- what a change may touch: the classes of `risk` ---------------------------------------------------------
@@ -516,8 +521,12 @@ class Spec:
             return 'FAIL', f'unknown attribute {sorted(set(want) - ATTRIBUTES)}'
         if 'check_text' not in self.ns or 'run_text' not in self.ns:
             return 'FAIL', 'no chapter defines check_text and run_text'
+        size = size_of(want)
+        if size is False:
+            return 'FAIL', f"size={want['size']} is not written as BxH, such as size=4x2"
+        given = (size or (),)                            # the size of the device of main; () where the example names none (ADR-0062)
         try:
-            findings, open_ = self.ns['check_text'](b.text)
+            findings, open_ = self.ns['check_text'](b.text, *given)
         except Exception as e:                           # noqa: BLE001
             return 'CRASH', f'check_text: {type(e).__name__}: {e} ({tb_where(e)})'
         codes = sorted(f.code for f in findings)
@@ -534,7 +543,7 @@ class Spec:
             expected = {name: want[k].split(',') for k, name in (('value', 'values'), ('effects', 'effects')) if k in want}
             ticks = int(want.get('ticks', max(map(len, expected.values()), default=1)))
             try:
-                seen = self.ns['run_text'](b.text, ticks)
+                seen = self.ns['run_text'](b.text, ticks, *given)
                 got = {'values': [self.ns['show_value'](v) for v, _ in seen], 'effects': [shown_effects(self.ns, e) for _, e in seen]}
             except self.ns['Unspecified'] as e:
                 questions.append(e.question)
@@ -605,6 +614,12 @@ class Spec:
                 if b.lang == 'small' and small_shape(b) is None:
                     self.problems.append((note.path, b.line - 1, f'the block small {b.attrs.strip()} holds a word spec.py does not '
                                                                   'know; after small come only top and then a number of nodes'))
+                first = b.lang or (b.attrs.split() or [''])[0]
+                if first.lower().startswith('small') and b.lang != 'small':
+                    shown = f'{b.lang} {b.attrs}'.strip() if b.lang else f' {b.attrs}'
+                    self.problems.append((note.path, b.line - 1, f'the fence ```{shown} opens no block of the language small: write '
+                                                                  'small in small letters right after the backticks, then a space '
+                                                                  'before its words, or give the block another language'))
         self.check_conventions()
         return {t for n in self.overlays for t in links_of(n.meta.get('changes'))}
 
@@ -769,8 +784,7 @@ class Spec:
                 where = ' '.join(' '.join(' '.join(d.lines).split()) for d in decisions)
             else:
                 where = flat
-            sentences = re.split(r'(?<=[.;])\s+(?=[A-ZÄÖÜ`(])', e.wording)
-            own = [s for s in sentences if ' '.join(s.split()).rstrip('.;') not in where]
+            own = unquoted(e.wording, where)
             if own:
                 rows.append((e, own))
         return rows, checked
@@ -902,6 +916,40 @@ def kern_items(path):
         if n and section:
             items[(section, int(n.group(1)))] = ' '.join(line.split())
     return items
+
+
+def unquoted(wording, where):
+    """The sentences of a wording that do not stand word for word in a text, up to white space and the point at their end."""
+    return [s for s in re.split(r'(?<=[.;])\s+(?=[A-ZÄÖÜ`(])', wording) if ' '.join(s.split()).rstrip('.;') not in where]
+
+
+def numbered_sources(text):
+    """The numbered rules of decided texts that a text names, as in E9 Regel 11, E9 Regeln 7 bis 9 und 13 or
+    ne-abschluss.md 5.2b Regel 4: {('E9', 11), ('ne-abschluss.md 5.2b', 4), ...}."""
+    found = set()
+    for source, numbers in re.findall(r'((?:[\w.\-]+ )?\d[\w.]*|\b[A-Z]+\d+) Regeln? (\d+(?:(?:, | und | bis )\d+)*)', text.replace('`', '')):
+        for part in re.split(r', | und ', numbers):
+            first, _, last = part.partition(' bis ')
+            found |= {(source, n) for n in range(int(first), int(last or first) + 1)}
+    return found
+
+
+def kern_rules(spec, items):
+    """Which rules each numbered sentence of kern.md has (ADR-0072): by name, where a source reads kern X Nr. N; through its
+    sources, where a rule names as its source a numbered rule of a decided text that the sentence names in its parentheses,
+    or where every sentence of a rule's wording stands in it word for word. Through its sources count only the notes whose
+    wording check reads: those with the status decided or proposed."""
+    named, through = {}, {}
+    for e in spec.entries():
+        for sec, nr in re.findall(r'kern (\d+(?:\.\d+)?) Nr\. (\d+)', e.get('source') or ''):
+            named.setdefault((sec, int(nr)), []).append(e.ident)
+    rules = [e for e in spec.entries() if e.kind not in ('open', 'missing') and e.note.status in ('decided', 'proposed')]
+    for key, text in items.items():
+        cited = numbered_sources(' '.join(re.findall(r'\(([^()]*)\)', text)))
+        for e in rules:
+            if cited & numbered_sources(e.get('source') or '') or e.wording and not unquoted(e.wording, text):
+                through.setdefault(key, []).append(e.ident)
+    return named, through
 
 
 def code_lines(code):
@@ -1206,25 +1254,26 @@ def cmd_register(args):
 
 
 def cmd_sources(args):
-    """Which numbered sentences of kern.md are cited by a rule."""
+    """Which numbered sentences of kern.md have a rule, by name or through the sources they name (ADR-0072)."""
     spec = Spec(args['vault'])
     items = kern_items(Path(args['sources']) / 'kern.md')
-    cited = {}
-    for e in spec.entries():
-        for sec, nr in re.findall(r'kern (\d+(?:\.\d+)?) Nr\. (\d+)', e.get('source') or ''):
-            cited.setdefault((sec, int(nr)), []).append(e.ident)
-    for key in sorted(cited):
+    named, through = kern_rules(spec, items)
+    for key in sorted(named):
         if key not in items:
-            print(f'  ERROR there is no source kern {key[0]} Nr. {key[1]} ({cited[key]})')
+            print(f'  ERROR there is no source kern {key[0]} Nr. {key[1]} ({named[key]})')
     sections = sorted({s for s, _ in items}, key=lambda s: [int(p) for p in s.split('.')])
-    print('| section | sentences | with a rule | without a rule |')
-    print('| --- | --- | --- | --- |')
+    print('| section | sentences | with a rule | through its sources | without a rule |')
+    print('| --- | --- | --- | --- | --- |')
     for s in sections:
         nrs = sorted(n for sec, n in items if sec == s)
-        have = [n for n in nrs if (s, n) in cited]
-        rest = [n for n in nrs if (s, n) not in cited]
-        print(f"| {s} | {len(nrs)} | {len(have)} | {', '.join(map(str, rest)) if have else 'all'} |")
-    print(f'{len([k for k in items if k in cited])} of {len(items)} numbered sentences have a rule.')
+        have = [n for n in nrs if (s, n) in named]
+        via = [n for n in nrs if (s, n) in through and (s, n) not in named]
+        rest = [n for n in nrs if (s, n) not in named and (s, n) not in through]
+        print(f"| {s} | {len(nrs)} | {len(have)} | {len(via)} | {', '.join(map(str, rest)) if have or via else 'all'} |")
+    have = [k for k in items if k in named]
+    via = [k for k in items if k in through and k not in named]
+    print(f'{len(have)} of {len(items)} numbered sentences have a rule, {len(via)} more through the sources they name; '
+          f'{len(items) - len(have) - len(via)} have none.')
     return 0
 
 
@@ -1308,7 +1357,7 @@ def cmd_gaps(args):
     """What the specification still lacks; the list work for agents is cut from."""
     spec = Spec(args['vault'])
     items = kern_items(Path(args['sources']) / 'kern.md')
-    cited = {(sec, int(nr)) for e in spec.entries() for sec, nr in re.findall(r'kern (\d+(?:\.\d+)?) Nr\. (\d+)', e.get('source') or '')}
+    cited = set().union(*kern_rules(spec, items))
     rules = [e for e in spec.entries() if e.kind == 'rule' and e.note.status != 'dropped']
     old = [e.ident for e in rules if not e.get('decisions')]
     boxes = [f'{b.ident} ({n.name})' for n in spec.notes.values() for b in n.boxes]
@@ -1329,17 +1378,31 @@ def examples_of(spec):
             yield from (b for b in note.blocks if b.lang in ('fuga', 'pycon'))
 
 
-def example_verdict(ns, text, ticks):
-    """What the model says to the program of an example, in the form of the verdicts of the drivers."""
+def size_of(want):
+    """The size an example names with size=BxH (ADR-0062): (B, H); None without the attribute; False where it is not written so."""
+    if 'size' not in want:
+        return None
+    found = SIZE.fullmatch(want['size'])
+    return (int(found.group(1)), int(found.group(2))) if found else False
+
+
+def sized(fn, size):
+    """The size as an argument for a function of a model that takes it: the one the example names, () where it names none (ADR-0062)."""
+    code = fn.__code__
+    return (size or (),) if 'size' in code.co_varnames[:code.co_argcount] else ()
+
+
+def example_verdict(ns, text, ticks, size=None):
+    """What the model says to the program of an example at the size it names, in the form of the verdicts of the drivers."""
     try:
-        findings, undetermined = ns['check_text'](text)
+        findings, undetermined = ns['check_text'](text, *sized(ns['check_text'], size))
         codes = [f.code for f in findings]
         if any(ns['is_error'](f) for f in findings):
             return ['error', codes]
         if undetermined:
             return ['open', undetermined[0].split(':')[0]]
         trees = ns['read'](text)
-        seen = ns['run_ticks'](trees, ticks) if 'run_ticks' in ns else [(v, []) for v in ns['run_program'](trees, ticks)]
+        seen = ns['run_ticks'](trees, ticks, *sized(ns['run_ticks'], size)) if 'run_ticks' in ns else [(v, []) for v in ns['run_program'](trees, ticks)]
         verdict = [codes, [ns['show_value'](v) for v, _ in seen]]      # a vault without run_ticks has no effects
         return ['determined', verdict + ([[shown_effects(ns, e) for _, e in seen]] if any(e for _, e in seen) else [])]
     except ns['Unspecified'] as stop:
@@ -1389,11 +1452,13 @@ def cmd_verdicts(args):
             if b.lang == 'fuga':
                 want = b.want()
                 asked = want['ticks'] if want.get('ticks', '').isdecimal() else max([len(want[k].split(',')) for k in ('value', 'effects') if k in want], default=0)
-                programs[b.text] = max(programs.get(b.text, 4), int(asked))
+                key = (b.text, size_of(want) or None)    # the same program at another size is another case (ADR-0062)
+                programs[key] = max(programs.get(key, 4), int(asked))
             else:
                 sessions.add((b.note.name, b.text))
-    for text, ticks in sorted(programs.items()):
-        print(json.dumps(['examples', text, example_verdict(spec.ns, text, ticks)], ensure_ascii=False))
+    for (text, size), ticks in sorted(programs.items(), key=lambda kv: (kv[0][0], kv[0][1] or ())):
+        case = text if size is None else f'size={size[0]}x{size[1]} {text}'
+        print(json.dumps(['examples', case, example_verdict(spec.ns, text, ticks, size)], ensure_ascii=False))
     for name, text in sorted(sessions):
         sources = [e.source.rstrip('\n') for e in doctest.DocTestParser().get_examples(text)]
         for k, outcome in enumerate(session_outcomes(spec, name, text)):

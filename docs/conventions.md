@@ -146,7 +146,7 @@ Ein Kasten `> [!missing] word` im Kapitel nennt einen Teil der Sprache, den das 
 | ` ```fuga ` | ein Programm. Die Kopfzeile sagt, was erwartet wird; ohne Erwartung ist es nur Anschauung |
 | ` ```small ` | Muster kleiner Programme, die ein Kapitel dem Treiber beisteuert, eines je Zeile; `{}` steht für einen Ausdruck. Eine neue Form braucht so keine Änderung am Treiber |
 | ` ```small top ` | in der ersten Zeile eine Definition, die der Treiber auf oberster Ebene vor den Ausdruck stellt; die Zeilen danach sind Muster, die nur dieser Ausdruck benutzt, mindestens eines davon |
-| ` ```small 5 `, ` ```small top 5 ` | wie ohne Zahl, aber der Treiber setzt die Muster des Blocks nur in Programme bis zu so vielen Knoten ([[ADR-0061]]); eine neue Form bekommt ihre Muster in einem solchen Block. Ein anderes Wort nach `small` meldet `check`, ebenso ein Muster, das mehr Knoten braucht, als sein Block erlaubt |
+| ` ```small 5 `, ` ```small top 5 ` | wie ohne Zahl, aber der Treiber setzt die Muster des Blocks nur in Programme bis zu so vielen Knoten ([[ADR-0061]]); eine neue Form bekommt ihre Muster in einem solchen Block. Ein anderes Wort nach `small` meldet `check`, ebenso ein Muster, das mehr Knoten braucht, als sein Block erlaubt, und einen Block, dessen erstes Wort nach den Backticks, groß oder klein geschrieben, mit `small` beginnt, den `spec.py` aber nicht als Block der Sprache `small` liest, etwa ` ```small5 ` oder ` ``` small 5 ` ([[ADR-0066]]) |
 
 | Angabe am `fuga`-Block | Bedeutung |
 | --- | --- |
@@ -156,6 +156,7 @@ Ein Kasten `> [!missing] word` im Kapitel nennt einen Teil der Sprache, den das 
 | `effects=1->p;2->q,-` | die Wirkungen in jedem der ersten Ticks, in ihrer Folge: Wert und Ziel, durch `;` getrennt, `-` für einen Tick ohne Wirkung ([[ADR-0057]]) |
 | `open=NR-15` | das Modell sagt "nicht bestimmt" und nennt diese Frage oder diesen fehlenden Teil |
 | `ticks=3` | wie lange gerechnet wird, wenn weder `value` noch `effects` es sagt |
+| `size=4x2` | die Bezugsgröße von `main`, Breite mal Höhe: die Größe des Geräts, auf das `main` schreibt; ohne die Angabe hat `main` keine ([[ADR-0062]]) |
 
 Der Prüfer und das Modell sagen zu jedem Programm eines von dreien: Befund, kein Befund, nicht bestimmt. Raten ist verboten.
 
@@ -242,13 +243,13 @@ Außerhalb von Obsidian gibt `python model/spec.py register` dieselbe Liste aus.
 
 `python model/mutation.py` (Minuten): ändert am Modell jeweils eine Kleinigkeit und sieht nach, ob ein Beispiel es bemerkt.
 
-`python model/selftest.py` (etwa eine Minute, weniger als `check`, denn in seinen Kopien rechnet er die kleinen Programme nur bis zu der Zahl von Knoten, die er nennt): baut in eine Kopie des Ordners je einen Mangel ein und sieht nach, ob `check` ihn meldet, und macht je eine Änderung und sieht nach, ob `risk` ihr die richtige Klasse gibt. Zuletzt ruft der Selbsttest `spec.py` mit Befehlszeilen auf, die das Werkzeug einmal falsch gelesen hat, und sieht nach, ob jede Antwort die Zeile enthält, die sie enthalten muss.
+`python model/selftest.py` (etwa eine Minute, weniger als `check`, denn in seinen Kopien rechnet er die kleinen Programme nur bis zu der Zahl von Knoten, die er nennt): baut in eine Kopie des Ordners je einen Mangel ein und sieht nach, ob `check` ihn meldet, und macht je eine Änderung und sieht nach, ob `risk` ihr die richtige Klasse gibt. Zuletzt ruft der Selbsttest `spec.py` auf: mit Befehlszeilen, die das Werkzeug einmal falsch gelesen hat, und für Berichte, für die er vorher etwas in eine Kopie legt; er sieht nach, ob jede Antwort die Zeile enthält, die sie enthalten muss.
 
 `python model/spec.py risk --base origin/main`: die Klasse einer Änderung und ihre Gründe, dazu, wie viele Urteile über die kleinen Programme, den Korpus und die Programme der Beispiele neu gegeben, geändert oder zurückgenommen sind ([[ADR-0033]]).
 
 `python model/spec.py gaps`: was der Spezifikation noch fehlt.
 
-`python model/spec.py sources`: welche nummerierten Sätze von `brainstorming/kern.md` schon eine Regel haben.
+`python model/spec.py sources`: welche nummerierten Sätze von `brainstorming/kern.md` schon eine Regel haben, mit „kern X Nr. N“ als Quelle; in einer eigenen Spalte auch, welche weiteren eine über ihre Quellen haben: wo eine Regel eine Quelle mit Nummer nennt, die der Satz in seinen Klammern nennt, etwa „E9 Regel 11“, oder ihr Wortlaut wörtlich im Satz steht ([[ADR-0072]]). `gaps` zählt einen Satz nur dann als ohne Regel, wenn er weder eine Regel mit „kern X Nr. N“ noch eine über seine Quellen hat.
 
 ## Sprache
 

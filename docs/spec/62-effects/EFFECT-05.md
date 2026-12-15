@@ -29,7 +29,7 @@ Im Körper eines `when` ist der `for-each` gültig, wie die Karte zu F2 sagt. Da
     (for-each [x xs] (send x -> p))))
 ```
 
-Aus 35-speichern, gekürzt: ein `for-each` über Wirkungen vor dem letzten Ausdruck. Sein Körper, ein `send`, hat den Typ `Unit` ([[LET-12]]); nach dem Satz hat der `for-each` ihn auch, und das Programm bleibt, wie es ist. Das Modell hält an `port` und `WriteImage` an (Kasten `library` in [[20-expressions]]), ebenso an `output` (Kasten `outputs` in [[62-effects]]):
+Aus 35-speichern, gekürzt: ein `for-each` über Wirkungen vor dem letzten Ausdruck. Sein Körper, ein `send`, hat den Typ `Unit` ([[LET-12]]); nach dem Satz hat der `for-each` ihn auch, und das Programm bleibt, wie es ist. Das Modell hält an `WriteImage` an (Kasten `library` in [[20-expressions]]), an den beiden `port` (Kasten `sources` in [[61-ports]]), am Ziel `files` und an `output` (Kästen `main-ports` und `outputs` in [[62-effects]]):
 
 ```fuga clean open=library
 (let [pic (port painting canvas)]
@@ -70,29 +70,19 @@ Ebenso über eine `Seq` und über einen Pool, wo sonst kern 5.2 Nr. 5 und Nr. 4 
 (for-each [p (pool Int :capacity 2 :domain :cpu :init (fn [i] i))] (nothing))
 ```
 
-Über einer leeren Sammlung läuft der Körper nie. Dass er nicht den Typ `Unit` hat, sieht das Modell dann nur an einer Zahl, einem Wahrheitswert oder einer Liste, die dasteht, am Aufruf eines der Operatoren aus [[20-expressions]] und an einem Element, dessen Art seine Sammlung zeigt:
+Über einer leeren Sammlung läuft der Körper nie. Seinen Typ liest der Prüfer trotzdem am Text ([[54-types]]): Hier ist er ein `Int`, und das Ergebnis ist eine leere Liste:
 
 ```fuga clean value=[]
 (for-each [x (list Int)] 0)
 ```
 
-Sonst hält es an, auch wo der Körper sichtbar den Typ `Unit` hat (Kasten `signatures` in [[20-expressions]]):
+Hier ist er `Unit`, und der Wert ist `()`:
 
-```fuga clean open=signatures
+```fuga clean value=()
 (for-each [x (list Int)] (nothing))
 ```
 
 ## Modell
 
-Der Prüfer liest den Typ eines `for-each` am letzten Ausdruck seines Körpers: Hat der den Typ `Unit`, hat ihn der `for-each` auch, sonst ist sein Ergebnis eine Sammlung ([[EACH-03]]); wo der Prüfer es am Körper nicht sagen kann, kann er es am `for-each` auch nicht ([[LET-12]]). Den Wert `Unit` gibt das Modell dem `for-each` beim Rechnen ([[EACH-03]]).
+Der Prüfer liest den Typ eines `for-each` am letzten Ausdruck seines Körpers: Hat der den Typ `Unit`, hat ihn der `for-each` auch, sonst ist sein Ergebnis eine Sammlung ([[EACH-03]]). Den Wert `Unit` gibt das Modell dem `for-each` beim Rechnen ([[EACH-03]]).
 
-```python
-def unit_kind_of_for_each(node, facts, seen):
-    """A for-each has the type Unit where the last expression of its body has it; otherwise its result is a collection (EACH-03)."""
-    if not is_call(node) or node.items[0].text != 'for-each' or each_parts(node) is None:
-        return None
-    return unit_kind(each_parts(node)[2][-1], facts, seen)
-
-
-UNIT_KINDS.append(unit_kind_of_for_each)
-```

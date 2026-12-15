@@ -57,9 +57,9 @@ Zwei `_` unter den Parametern meldet [[FN-07]] nicht, und im Körper ist `_` ein
   (f 2))
 ```
 
-Dass ein Aufruf das Argument an `_` weglassen darf, sagt der Satz nicht. Fehlt es, hält das Modell an wie bei jedem `fn`, dem ein Argument fehlt (Kasten `signatures` in [[20-expressions]]):
+Dass ein Aufruf das Argument an `_` weglassen darf, sagt der Satz nicht. Fehlt es, ist das `E-AUFRUF-01` wie bei jedem `fn`, dem ein Argument fehlt ([[DEFOP-34]]):
 
-```fuga clean open=signatures
+```fuga finding=E-AUFRUF-01@2
 (let [f (fn [_] 1)]
   (f))
 ```
@@ -76,7 +76,7 @@ Den Ausdruck an `_` liest der Prüfer wie jeden anderen und meldet, was er dort 
   2)
 ```
 
-Er gehört zu keiner Bindung, sieht aber die Namen des `let` wie der Ausdruck einer Bindung an derselben Position: die davor mit Wert, die danach nur in `prev` ([[LET-03]]):
+Er gehört zu keiner Bindung, sieht aber die Namen des `let` wie der Ausdruck einer Bindung an derselben Position: die davor mit Wert, die danach nur in `prev` und `readback` ([[LET-03]]):
 
 ```fuga finding=E-NAME-01@1
 (let [_ a

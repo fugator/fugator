@@ -3,9 +3,9 @@ type: rule
 id: COLL-03
 title: "Der Code für eine Sammlung statt eines Elements"
 status: decided
+diagnostic: E-TYP-06
 decisions:
   - "[[ADR-0052]]"
-implementation: "noch keine: Das Modell kennt die Signaturen nicht (Kasten `signatures` in [[20-expressions]])"
 ---
 # COLL-03 Der Code für eine Sammlung statt eines Elements
 
@@ -17,9 +17,9 @@ Der erste Satz von Z8 ([[ADR-0052]]); er gibt dem Fehler aus [[COLL-02]] seinen 
 (sin (list 0.0 1.0))
 ```
 
-Ebenso an einem Operator, den es kennt, weil es die Signaturen nicht kennt:
+An einem Operator, den es kennt, gibt es den Code:
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-06@1
 (< (list 0.0 1.0) 0.5)
 ```
 
@@ -27,4 +27,15 @@ Mit `for-each`, wie der Vorschlag sagt, ist der Vergleich bestimmt:
 
 ```fuga clean value=[true|false]
 (for-each [x (list 0.0 1.0)] (< x 0.5))
+```
+
+## Modell
+
+Den Befund findet der Prüfer der Typen ([[54-types]]); die Regel gibt ihn.
+
+```python
+@rule('COLL-03')
+def collection_for_element(facts):
+    """A collection where an element is expected."""
+    return typed_findings(facts, 'E-TYP-06')
 ```

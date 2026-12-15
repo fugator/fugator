@@ -80,7 +80,7 @@ Erlaubt bleibt ein Zweig, der nicht im Startwert liegt: um das `prev` herum, ode
 (prev (if true (entered?) false) false)
 ```
 
-Zweige eines `match` kennt das Modell noch nicht (Kasten `match-entry` in [[46-entered]]). Ein Element-Körper ist kein Zweig eines `if`; ob das Bit eines Elements im Startwert eigener Zustand ist, ist offen ([[NR-57]], [[EACH-14]]).
+Für die Zweige eines `match` schreibt das Modell noch kein Bit (Kasten `match-entry` in [[46-entered]]). Ein Element-Körper ist kein Zweig eines `if`; ob das Bit eines Elements im Startwert eigener Zustand ist, ist offen ([[NR-57]], [[EACH-14]]).
 
 ## Modell
 
@@ -104,6 +104,6 @@ def branch_between(start, node, facts):
 def own_branch_in_start(facts):
     prevs = facts.notes.get('prevs', [])
     for node in facts.notes.get('entered', []):
-        yield from once(facts, [p for p in prevs if in_start_of(node.path, p) and branch_between(p.start, node, facts)], node.line,
+        yield from per_place(facts, [p for p in prevs if in_start_of(node.path, p) and branch_between(p.start, node, facts)], node.line,
                         'E-REIN-05', 'der Startwert hat eigenen Zustand: das Bit eines eigenen Zweigs mit (entered?)')
 ```

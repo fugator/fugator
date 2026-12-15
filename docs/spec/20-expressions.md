@@ -34,7 +34,7 @@ class Use:
     binding: object       # the Binding the name means; None if the model does not know the name
     how: str              # 'ready': bound before; 'forward': bound later in the same form;
                           # 'ambiguous': a later name of the same form and a name further out both fit
-    in_prev: bool         # the name is what a prev looks back at
+    in_prev: bool         # the name is what a prev or a readback looks back at (chapter 66)
     owner: object         # the Binding whose expression contains the use, or None
     path: tuple = ()      # where the name stands
 
@@ -47,6 +47,7 @@ class Facts:
     undetermined: list = field(default_factory=list)    # third verdicts the walk reaches, and those a rule leaves open beside its finding
     notes: dict = field(default_factory=dict)           # what single chapters collect for their rules
     top: list = field(default_factory=list)             # the trees on the top level, as the reader gave them
+    size: tuple = None                                  # the reference size of main, where the run names one (chapter 67)
 
     def note(self, key, entry):
         self.notes.setdefault(key, []).append(entry)
@@ -69,6 +70,14 @@ CORE_FORMS = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface', 
               'fn', 'let', 'if', 'match', 'for-each', 'prev', 'reset-when', 'every-when', 'catch')    # kern 1.1
 
 
+TYPINGS = []              # functions(facts) -> the findings of the types of the program (chapter 54)
+
+
+def typed_findings(facts, code):
+    """The findings with this code that the checker of the types gives (54-types)."""
+    return [f for findings in TYPINGS for f in findings(facts) if f.code == code]
+
+
 def derived(facts):
     """(call, way to a cell, way to what it reads, way to the bit of an element) for each call of an operator the program defines."""
     return [entry for derive in DERIVED for entry in derive(facts)]
@@ -77,12 +86,12 @@ def derived(facts):
 def scan(node, scope, owner, facts):
     """Walk one expression; forms note names their own way."""
     if is_name(node) or begins_with_name(node):          # a field path refers to the name before its first point (LET-07)
-        facts.uses.append(resolve(node, scope, owner, False))
+        facts.uses.append(resolve(node, scope, owner))
     elif is_field_path(node):                            # one with no name before its first point, such as .5
         leave_open(facts, 'values', f'Feldpfad {node.text} in Zeile {node.line}')
     elif is_call(node) and (is_name(node.items[0]) or is_field_path(node.items[0])):
         text = node.items[0].text
-        head = resolve(node.items[0], scope, owner, False)    # the head of a call is a name like any other
+        head = resolve(node.items[0], scope, owner)           # the head of a call is a name like any other
         if text not in CORE_FORMS and head.binding is None and any(waits(head.name, scope) for waits in WAITING):
             return                                       # nothing under it is read; the question stops the model where it arises
         if text in CORE_FORMS and text not in SCANNERS:
@@ -100,7 +109,6 @@ def scan(node, scope, owner, facts):
         for item in node.items[1:]:
             scan(item, scope, owner, facts)
     elif is_number(node):
-        literal_in_range(node, facts)
         literal_finite(node, facts)
     elif is_blank(node):
         leave_open(facts, 'holes', f'_ in Zeile {node.line}')
@@ -118,7 +126,7 @@ def begins_with_name(node):
             and is_name(Atom(node.text.split('.')[0], node.line)))
 
 
-def resolve(atom, scope, owner, in_prev):
+def resolve(atom, scope, owner, in_prev=False):
     """Which binding a name means; the binding forms say how (chapter 30)."""
     name = atom.text.split('.')[0]                   # of a field path, the name before its first point (LET-07)
     for lookup in LOOKUPS:
@@ -177,6 +185,11 @@ def number_of(atom):
     return rounded(*exact(atom.text), f'Literal {atom.text}')
 
 
+def as_float(atom):
+    """A literal without a point where a Float is expected: a Float (NUM-08) of the nearest value (NUM-10)."""
+    return rounded(abs(integer(atom.text)), 1, atom.text.startswith('-'), f'Literal {atom.text}')
+
+
 def is_int(value):
     return isinstance(value, int) and not isinstance(value, bool)
 
@@ -184,7 +197,34 @@ def is_int(value):
 def show_value(value):
     if isinstance(value, bool):
         return 'true' if value else 'false'
+    if isinstance(value, str):
+        return '"' + ''.join(ESCAPED.get(c, c) for c in value) + '"'
     return str(value)
+
+
+ESCAPED = {'"': '\\"', '\\': '\\\\', '\n': '\\n', '\r': '\\r', '\t': '\\t'}    # READ-10
+
+
+def string_of(text):
+    """The value of a string as it is written: the characters between its quotes, each escape as its character (READ-10)."""
+    out, i = [], 1
+    while i < len(text) - 1:
+        if text[i] == '\\':
+            i += 1
+            out.append(next(c for c, e in ESCAPED.items() if e[1] == text[i]))
+        else:
+            out.append(text[i])
+        i += 1
+    return ''.join(out)
+
+
+@dataclass(frozen=True)
+class Keyword:
+    """A keyword as a value (K1 Regel 2), such as :closed."""
+    text: str
+
+    def __repr__(self):
+        return self.text
 
 
 class Unit:
@@ -209,6 +249,8 @@ UNIT = Unit()
 
 ![[NUM-12]]
 
+![[NR-92]]
+
 Ein `Int` und ein `Float` mischen sich nie:
 
 ![[NUM-05]]
@@ -222,69 +264,75 @@ Ein `Int` und ein `Float` mischen sich nie:
 Die Operatoren gehören der Bibliothek, nicht dem Kern. Damit Beispiele rechnen können, stehen hier acht Operatoren, jeder mit der Zahl seiner Argumente. Sie sind Gerüst und keine Regel; wie sie mit Zahlen rechnen, sagen die Regeln nach den Beispielen. Mit zwei `Int` rechnen `+`, `-`, `*` und `/` und laufen um ([[NUM-03]]); `/` rundet dabei zur Null hin ([[NUM-13]]), `mod` gibt den Rest ([[NUM-14]]), und durch null ergeben beide 0 ([[NUM-15]]). Mit zwei `Float` runden `+`, `-`, `*` und `/` ([[NUM-11]]), und `=` und `<` vergleichen nach IEEE 754 ([[NUM-17]], [[NUM-18]]). Begegnen sich ein `Int` und ein `Float`, hält das Modell an ([[NUM-07]]).
 
 ```python
+def kind(value):
+    """What the operators see of a value: Int, Float, Bool, or the class of anything else."""
+    return 'Bool' if isinstance(value, bool) else 'Int' if is_int(value) else 'Float' if isinstance(value, float) else type(value).__name__
+
+
+def one_kind(head, args, kinds=('Int', 'Float')):
+    """The checker gives every operator arguments of its types (54-types); the types of a raster and of a value on the
+    GPU it does not know (box raster-signatures in 67-rasters). There the model looks at the values: all of one of
+    these kinds, or for = of any one kind; otherwise it stops."""
+    seen = {kind(a) for a in args}
+    if len(seen) != 1 or kinds and not seen <= set(kinds):
+        not_modelled('raster-signatures', f'{head} mit ' + ' und '.join(show_value(a) for a in args))
+
+
 def arithmetic(head, operation):
-    """+, - and * with two numbers of one kind; for anything else the signatures are missing."""
+    """+, - and * with two numbers of one type (NUM-05): two Int wrap (NUM-03), two Float round (NUM-11)."""
     def apply(a, b):
-        if is_int(a) and is_int(b):
+        one_kind(head, (a, b))
+        if is_int(a):
             return wrap(operation(a, b))
-        if isinstance(a, float) and isinstance(b, float):
-            return float_result(operation(a, b), f'{head} mit {a} und {b}')
-        not_modelled('signatures', f'{head} mit {show_value(a)} und {show_value(b)}')
+        return float_result(operation(a, b), f'{head} mit {a} und {b}')
     return 2, apply
 
 
 def divide(a, b):
     """/ like the others; for two Int toward zero (NUM-13), by zero 0 (NUM-15)."""
-    if is_int(a) and is_int(b):
-        if b == 0:
-            return 0
-        return wrap(toward_zero(a, b))
-    if isinstance(a, float) and isinstance(b, float):
-        if b == 0:
-            not_modelled('non-finite', f'/ mit {a} und {b}')
-        return float_result(a / b, f'/ mit {a} und {b}')
-    not_modelled('signatures', f'/ mit {show_value(a)} und {show_value(b)}')
+    one_kind('/', (a, b))
+    if is_int(a):
+        return 0 if b == 0 else wrap(toward_zero(a, b))
+    if b == 0:
+        not_modelled('non-finite', f'/ mit {a} und {b}')
+    return float_result(a / b, f'/ mit {a} und {b}')
 
 
 def remainder(a, b):
-    """mod with two Int (NUM-14), by zero 0 (NUM-15); for anything else the signatures are missing."""
-    if is_int(a) and is_int(b):
-        return 0 if b == 0 else rest(a, b)
-    not_modelled('signatures', f'mod mit {show_value(a)} und {show_value(b)}')
+    """mod with two Int (NUM-14), by zero 0 (NUM-15)."""
+    one_kind('mod', (a, b), ('Int',))
+    return 0 if b == 0 else rest(a, b)
 
 
-def comparison(head, test):
-    """< and = with two numbers of one kind; for two Float as IEEE 754 says (NUM-17, NUM-18)."""
+def comparison(head, test, kinds):
     def apply(a, b):
-        if (is_int(a) and is_int(b)) or (isinstance(a, float) and isinstance(b, float)):
-            return test(a, b)
-        not_modelled('signatures', f'{head} mit {show_value(a)} und {show_value(b)}')
+        one_kind(head, (a, b), kinds)
+        return test(a, b)
     return 2, apply
 
 
-OPERATORS = {
+OPERATORS = {             # head: (number of arguments, what it computes); the checker gives each its types (54-types)
     '+': arithmetic('+', lambda a, b: a + b),
     '-': arithmetic('-', lambda a, b: a - b),
     '*': arithmetic('*', lambda a, b: a * b),
     '/': (2, divide),
     'mod': (2, remainder),
-    '<': comparison('<', lambda a, b: a < b),
-    '=': comparison('=', lambda a, b: a == b),
+    '<': comparison('<', lambda a, b: a < b, ('Int', 'Float')),     # for two Float as IEEE 754 says (NUM-17, NUM-18)
+    '=': comparison('=', lambda a, b: a == b, ()),
     'not': (1, lambda a: not truth(a, 'not')),
 }
 
 
 def truth(value, what):
+    """A condition: a Bool, as the checker has seen to; but the type of a raster or of a value on the GPU it does not
+    know (box raster-signatures in 67-rasters)."""
     if not isinstance(value, bool):
-        not_modelled('signatures', f'{what} mit {show_value(value)}')
+        not_modelled('raster-signatures', f'{what} mit {show_value(value)}')
     return value
 
 
 def apply_operator(head, args):
-    count, fn = OPERATORS[head]
-    if len(args) != count:
-        not_modelled('signatures', f'{head} mit {len(args)} Argumenten')
-    return fn(*args)
+    return OPERATORS[head][1](*args)
 ```
 
 ```fuga clean value=7,7
@@ -360,14 +408,14 @@ Nicht bestimmt ist das Programm auch, wenn der unbekannte Kopf in einem Zweig st
 (if (< 1 2) 1 (smooth 3))
 ```
 
-Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Programmen des Korpus nennt das zweite `strokes` einen Port, und `p` in `fn` ist ein Parameter:
+Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Programmen des Korpus nennt das zweite `strokes` einen Port, und `p` in `fn` ist ein Parameter. `port` kennt das Modell inzwischen ([[61-ports]]); auch dort sind `world` und `strokes` keine Namen, und weil `world` keine Island des Programms ist, hält es am Kasten `sources` an:
 
-```fuga clean open=library
+```fuga clean open=sources
 (let [strokes (port world strokes)]
   strokes)
 ```
 
-```fuga clean open=library
+```fuga clean open=library size=2x1
 (let [p (generate (rel 1.0) (fn [p] (fbm p)))]
   p)
 ```
@@ -411,69 +459,81 @@ Ebenso, wenn den ersten Teil ein Parameter eines `fn` bindet ([[ADR-0010]], Satz
   (f 2))
 ```
 
-> [!missing] signatures
-> Das Modell prüft weder Typen noch die Zahl der Argumente. Wo ein Wert die falsche Art hat oder ein Argument fehlt, ist das Programm nicht bestimmt statt falsch. Ebenso, wo sich ein `Int` und ein `Float` begegnen ([[NUM-05]], [[NUM-06]]), wo eine Zelle, ein Name oder der Wert des Programms zwischen `Bool`, `Int` und `Float` wechselt ([[NUM-05]]), wo eine Zelle oder der Wert des Programms zwischen `Unit` und einer anderen Art wechselt ([[EFFECT-03]]), und bei einem Literal ohne Punkt außerhalb des Bereichs von `Int` ([[NUM-12]]). Einen Zweig eines `if`, der nicht läuft, rechnet das Modell probeweise mit und hält an, wo die Probe eine andere Art hat oder an den Signaturen scheitert ([[IF-01]]). Bekannte Mängel: Hält die Probe eines Zweigs an etwas anderem an als an den Signaturen, etwa an einem freien Namen, gibt das Modell den Wert des Zweigs, der läuft ([[IF-02]], [[ADR-0046]]). Und weil der Tick von der Probe nichts behält außer den Arten der `fn`, gibt es auch einen Wert, wo sich der Fehler im Zweig erst am Ende des Ticks zeigte: `(if true 1 (let [a 1.5 b (prev a 0)] b))` ergibt 1 ([[NUM-06]]).
+## Was die Typen an den Operatoren sagen
 
-```fuga clean open=signatures
+Welchen Typ ein Ausdruck hat, bestimmt der Prüfer in [[54-types]], bevor gerechnet wird; wo ein Wert nicht den Typ hat, der an seiner Stelle erwartet wird, ist es `E-TYP-09` ([[TYPE-04]]), an einer Zelle `E-TYP-05` ([[PREV-12]]). Wie viele Argumente `+`, `-`, `*`, `/`, `=` und `<` nehmen, wenn es nicht zwei sind, und `not`, wenn es nicht eines ist, sagen die Signaturen der Bibliothek (K1 Regel 3); dort hält das Modell an:
+
+```fuga clean open=library
 (+ 1)
 ```
 
-```fuga clean open=signatures
+```fuga clean open=library
+(+ 1 2 3)
+```
+
+```fuga clean open=library
+(not true false)
+```
+
+`not` nimmt einen `Bool`; so gibt das Dokument zu [[ADR-0063]] das Beispiel `(if true 1 (not 3))` von [[IF-03]]:
+
+```fuga finding=E-TYP-09@1
 (not 3)
 ```
 
-Wahrheitswerte sind keine Zahlen; was `+` und `<` mit ihnen tun, sagen die Signaturen der Bibliothek.
+Wahrheitswerte sind keine Zahlen ([[NUM-05]]):
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@1
 (+ true 1)
 ```
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@1
 (< true 1)
 ```
 
-Ebenso hält das Modell an, wo eine Zelle, ein Name oder der Wert des Programms einmal ein `Bool` und einmal eine Zahl ist ([[NUM-05]]). Die Zelle von `(prev x true)` ist nach [[PREV-07]] ein `Bool`, und `x` ist an eine Zahl gebunden. Das ist unter beiden Antworten, die [[NR-45]] nennt, ein Fehler: Nach A müsste `x` ein `Bool` sein, nach B kommt eine Zahl in eine Zelle vom Typ `Bool`. Den Fehler findet der Prüfer erst, wenn er Typen kennt; bis dahin sind die Programme nicht bestimmt, statt true, 1, 1, 1 und true, 0.5, 0.5, 0.5 zu ergeben:
+Die Zelle von `(prev x true)` ist nach [[PREV-07]] ein `Bool`, und `x` ist an eine Zahl gebunden; an dem, was ein `prev` in seine Zelle schreibt, wird der Typ der Zelle erwartet ([[PREV-12]]):
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-05@2
 (let [x 1
       y (prev x true)]
   y)
 ```
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-05@2
 (let [x 0.5
       y (prev x true)]
   y)
 ```
 
-Das gilt auch, wo der Wert des Programms die Art nicht wechselt, sondern nur eine Zelle:
+Das gilt auch, wo der Wert des Programms nichts von der Zelle zeigt:
 
-```fuga clean open=signatures ticks=1
+```fuga finding=E-TYP-05@2 ticks=1
 (let [x 1
       y (prev x true)]
   7)
 ```
 
-Die falsche Art hat auch der Wert eines Namens am Kopf eines Aufrufs, der keine Funktion ist:
+Der Wert eines Namens am Kopf eines Aufrufs ist eine Funktion; hier ist er ein `Int`:
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@2
 (let [+ 1]
   (+ 2 3))
 ```
 
-> [!missing] values
-> Strings, Keywords, Maps, Records und Feldpfade kommen mit den Kapiteln ihrer Formen; ein Vektor ist eine Liste ([[COLL-05]]). Was in einer Map oder einer Klammer ohne Namen am Kopf steht, liest der Prüfer bis dahin nicht ([[ADR-0010]]).
+Ein Feldpfad findet sein Feld im Typ des Werts ([[REC-04]]); ein `Int` hat keine Felder:
 
-```fuga clean open=values
-{:a 1}
-```
-
-```fuga clean open=values
+```fuga finding=E-TYP-11@1
 (let [p 1] p.px)
 ```
 
+> [!missing] signatures
+> Die Typen dessen, was `port` und `control` lesen, der Events und dessen, was `send` schickt, liest der Prüfer der Typen noch nicht ([[54-types]], [[61-ports]]); dort ist ein Wert für ihn von jedem Typ. Wo ein solcher Wert nicht die Art hat, die sein Port nennt, wo ein Leser oder ein `send` nicht so geschrieben ist, wie [[61-ports]] und [[62-effects]] es lesen, oder wo Events an eine Stelle kommen, für die das Kapitel keinen Typ nennt, ist das Programm deshalb nicht bestimmt statt falsch.
+
+> [!missing] values
+> Maps kommen mit dem Kapitel ihrer Form, ebenso ein Feldpfad, vor dessen erstem Punkt kein Name steht ([[LET-07]]); ein Vektor ist eine Liste ([[COLL-05]]). Was in einer Map oder einer Klammer ohne Namen am Kopf steht, liest der Prüfer bis dahin nicht ([[ADR-0010]]).
+
 ```fuga clean open=values
-"ein String"
+{:a 1}
 ```
 
 Auch hier liest der Prüfer beide Zweige:
@@ -525,7 +585,7 @@ Ein Tick ist eine Funktion: Aus dem Programm und dem, was die Zellen halten, wer
 
 In welcher Reihenfolge ein Tick rechnet, ist nicht zu beobachten: Zellen wechseln erst am Ende (TICK-02), und die Wirkungen folgen ihrer Stelle im Text, gleich in welcher Reihenfolge gerechnet wird ([[EFFECT-14]]). Das Modell geht in Textreihenfolge und legt jede Wirkung ab, sobald es sie rechnet; so stehen sie in der Folge, die der Satz verlangt.
 
-Zustand kann in einem Teil des Programms neu beginnen; welche Form das tut und wann, sagt ihr Kapitel (`reset-when`). Eine Zelle liegt in einem Teil, wenn ihr Ort darin liegt. Nach einem solchen Tick hält sie nur, was der Tick in sie geschrieben hat. Welche Arten von Argumenten ein `fn` in diesem Tick bekommen hat, merkt sich der Tick für [[FN-06]]; das ist kein Zustand und keine Zelle.
+Zustand kann in einem Teil des Programms neu beginnen; welche Form das tut und wann, sagt ihr Kapitel (`reset-when`). Eine Zelle liegt in einem Teil, wenn ihr Ort darin liegt. Nach einem solchen Tick hält sie nur, was der Tick in sie geschrieben hat. Jeder Tick gehört einer Island: Sie gibt ihm ihren Takt und, was ihr zugestellt ist ([[61-ports]]); ohne Island ist es ein Tick von `main`, das allein läuft. Was `tick-dt` im Körper eines `every-when` ist, das in diesem Tick läuft, merkt sich der Tick für [[EVERY-07]]; das ist keine Zelle.
 
 ```python
 @dataclass
@@ -533,9 +593,11 @@ class Run:
     cells: dict           # what the cells hold from earlier ticks; never changed during a tick
     fresh: dict           # what they hold once this tick has ended
     anew: list = field(default_factory=list)      # the paths of the parts whose state begins anew in this tick
-    reads: list = field(default_factory=list)     # (cell, value) for each prev that read a cell in this tick
-    shapes: dict = field(default_factory=dict)    # path of a fn -> the kinds of the arguments it got in this tick
+    types: dict = field(default_factory=dict)     # written place of an expression -> the name of its type, as the checker found it
     effects: list = field(default_factory=list)   # (target, value, line) for each effect of this tick, in their order (EFFECT-14)
+    island: object = None                         # the island that computes the tick: its clock and what it reads (61-ports)
+    slower: dict = field(default_factory=dict)    # path of an every-when that runs in this tick -> tick-dt in its body (44-every-when)
+    size: tuple = None                            # the reference size of the island, where the run names one (chapter 67)
 
 
 def lies_in(place, part):
@@ -550,6 +612,15 @@ class Env:
 
 
 DEFINED = []              # functions(trees, env) that give the names the definitions on the top level define (chapter 52)
+MEANINGS = []             # functions(value, node, called, run) -> what the value of a name means at the place where it stands; called: the name is the head of a call (chapters 52, 59)
+TYPED = []                # functions(trees) -> {written place: name of its type} (chapter 54)
+NAMES = {}                # name -> function(node, run): the value of a name the language gives and no let binds (60-islands: tick-rate)
+FIELDS = []               # functions(value, name) giving the field of that name of a value; None where they do not know it (chapters 56, 67)
+BUILDING = []             # functions(name, values, call) asked before a record or a case is built from these values (chapter 67)
+
+
+def types_of(trees):
+    return {place: name for typed in TYPED for place, name in typed(trees).items()}
 ```
 
 Ein Teil des Programms kann an mehreren Stellen rechnen: der Körper eines `defop` an jeder Stelle, die ihn aufruft ([[52-defop]]). Jede solche Instanz liegt an einem eigenen Ort, und ihre Zellen liegen in ihr. Ihr Ort ist der Ort der Stelle, dann `AT`, dann der Ort, an dem der Teil geschrieben steht. Was am geschriebenen Programm hängt und nicht an der Instanz, fragt nach dem geschriebenen Ort ([[FN-06]]).
@@ -585,28 +656,50 @@ def written(path):
 def evaluate(node, env, run):
     """The value of one expression in one tick."""
     if is_number(node):
-        return number_of(node)
+        return as_float(node) if '.' not in node.text and run.types.get(written(node.path)) == 'Float' else number_of(node)
     if is_bool(node):
         return node.text == 'true'
-    if is_name(node):
-        if node.text in env.values:
-            return env.values[node.text]
-        assert node.text not in env.places, f'{node.text} is read before it has a value; the checker must reject this'
-        not_modelled('library', f'Name {node.text}')
+    if is_string(node):
+        return string_of(node.text)
+    if is_keyword(node):
+        return Keyword(node.text)
+    if is_name(node) or begins_with_name(node):
+        return value_of_name(node, env, False, run)
     if is_call(node):
         head = node.items[0].text
         if head in FORMS and (head in CORE_FORMS or head not in env.places):
             return FORMS[head](node, env, run)
-        if head in env.places:
-            value = evaluate(node.items[0], env, run)
-            if not callable(value):
-                not_modelled('signatures', f'{head} in Zeile {node.line} ist keine Funktion')
+        if head.split('.')[0] in env.places:
+            value = value_of_name(node.items[0], env, True, run)
+            if not callable(value):      # the checker sees to calls, but not where it does not know a type (box raster-signatures in 67-rasters)
+                not_modelled('raster-signatures', f'{head} in Zeile {node.line} ist keine Funktion')
             return value([evaluate(a, env, run) for a in node.items[1:]], run, node)
         if head in OPERATORS:
             return apply_operator(head, [evaluate(a, env, run) for a in node.items[1:]])
-    if isinstance(node, Seq) and node.open in BRACKETS:
-        return BRACKETS[node.open][1](node, env, run)
-    not_modelled('values', f'Zeile {node.line}')
+    return BRACKETS[node.open][1](node, env, run)
+
+
+def value_of_name(node, env, called, run):
+    """The value of a name, or of a field path after it, at the place where it stands."""
+    name, *path = node.text.split('.')
+    if name in env.values:
+        value = env.values[name]
+    else:                                                 # a name the language gives and no let binds
+        assert name in NAMES, f'{name} has no value here; the checker must reject this or stop'
+        value = NAMES[name](node, run)
+    for meaning in MEANINGS:
+        value = meaning(value, node, called, run)
+    for f in path:
+        value = field_of(value, f, node)
+    return value
+
+
+def field_of(value, name, node):
+    """The field of a value: what the chapter of its form says."""
+    found = [f for f in (read(value, name) for read in FIELDS) if f is not None]
+    if not found:          # the checker sees to the fields of every type it knows, but not of a raster (box raster-signatures in 67-rasters)
+        not_modelled('raster-signatures', f'{show_value(value)} hat kein Feld {name}, Zeile {node.line}')
+    return found[0]
 
 
 def evaluate_body(body, env, run):
@@ -617,7 +710,15 @@ def evaluate_body(body, env, run):
     return value
 ```
 
-Der Kopf eines Aufrufs ist ein Name wie jeder andere: Bindet ein `let` oder ein Parameter ihn, wird sein Wert aufgerufen, auch wenn ein Operator oder eine Form des Modells so heißt, die keine Kernform ist ([[LET-10]]). Ebenso der Name, den ein `defop` definiert ([[52-defop]]). Was das Aufrufen heißt, sagt das Kapitel der Form, die den Wert liefert ([[50-fn]], [[52-defop]]); ist der Wert keine Funktion, ist das Programm nicht bestimmt (Kasten `signatures`). Der Wert bekommt die Argumente, den Tick und den Aufruf selbst, denn an dessen Ort legt ein Operator seine Instanz.
+Der Kopf eines Aufrufs ist ein Name wie jeder andere: Bindet ein `let` oder ein Parameter ihn, wird sein Wert aufgerufen, auch wenn ein Operator oder eine Form des Modells so heißt, die keine Kernform ist ([[LET-10]]). Ebenso der Name, den ein `defop` definiert ([[52-defop]]). Was das Aufrufen heißt, sagt das Kapitel der Form, die den Wert liefert ([[50-fn]], [[52-defop]]); ist der Wert keine Funktion, meldet es der Prüfer vorher mit `E-TYP-09` ([[TYPE-04]]). Der Wert bekommt die Argumente, den Tick und den Aufruf selbst, denn an dessen Ort legt ein Operator seine Instanz.
+
+Ein Name, den nichts bindet, gehört der Bibliothek, außer die Sprache gibt ihm selbst einen Wert; die Namen, deren Wert das Modell kennt, stehen in `NAMES` (`tick-rate`, [[ISLAND-30]]).
+
+Ein Feldpfad liest die Felder des Werts, den der Name vor seinem ersten Punkt hat ([[LET-07]]), eines nach dem anderen. Welche Felder ein Wert hat, sagt das Kapitel seiner Form, für einen Record [[56-records]], für das `p` des Delegates von `generate` [[RASTER-10]]. Hat der Typ des Werts das Feld nicht, ist es ein Fehler ([[REC-04]]):
+
+```fuga finding=E-TYP-11@1
+(let [a 1] a.x)
+```
 
 Ein Körper rechnet seine Ausdrücke in ihrer Folge, und sein Wert ist der des letzten ([[LET-05]]); so rechnen ihn `let`, `fn`, `defop`, `reset-when`, `every-when`, `do`, `for-each` für jedes Element ([[EACH-02]]) und die Ausdrücke von `main` ([[TICK-06]]). Dass alle vor dem letzten den Typ `Unit` haben, prüft der Prüfer, bevor gerechnet wird ([[LET-12]]).
 

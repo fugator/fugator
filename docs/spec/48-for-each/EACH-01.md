@@ -18,9 +18,9 @@ Der erste Satz von kern 5.2 Nr. 1, wörtlich ([[ADR-0052]], Z15). Was für jedes
 (for-each [x [1 2 3]] (* x 2))
 ```
 
-Ein Operator läuft nicht von selbst über die Elemente (W4 Regel 1). Wer eine Liste übergibt, wo eine Zahl erwartet wird, bekommt einen Fehler mit dem Vorschlag `for-each` ([[COLL-02]]); das Modell prüft keine Typen und hält an (Kasten `signatures` in [[20-expressions]]):
+Ein Operator läuft nicht von selbst über die Elemente (W4 Regel 1). Wer eine Liste übergibt, wo eine Zahl erwartet wird, bekommt einen Fehler mit dem Vorschlag `for-each`, hier `E-TYP-06` ([[COLL-02]]):
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-06@1
 (* [1 2 3] 2)
 ```
 

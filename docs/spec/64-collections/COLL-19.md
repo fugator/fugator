@@ -25,9 +25,9 @@ Ohne `:key` hält jeder belegte Platz seinen Zustand:
   (for-each [p ps] (prev p 0)))
 ```
 
-Der Satz nennt Pools mit `:domain :cpu`. Was `:key` über einem Pool auf der GPU ist, gehört zum Paket Raster und GPU (Kasten `gpu-pools` in [[64-collections]]):
+Der Satz nennt Pools mit `:domain :cpu`. Über einem Pool auf der GPU ist `:key` `E-GPU-01` (Zeile 1 von kern 9.2, [[GPU-26]]):
 
-```fuga clean open=gpu-pools
+```fuga finding=E-GPU-01@2
 (let [ps (pool Int :capacity 4)]
   (for-each [p ps :key p] (prev p 0)))
 ```
@@ -42,7 +42,7 @@ def key_at_pool(facts):
     for node in facts.notes.get('for-eachs', []):
         if ':key' not in each_parts(node)[1]:
             continue
-        kinds = known(node, kinds_in(node, facts))
+        kinds = known(node, kinds_in(node, facts), facts)
         if kinds[0] == 'pool':
             yield Finding('E-SAMMLUNG-03', node.line, ':key an einem for-each über einen Pool mit :domain :cpu; dort gelten Platz und Generation')
         elif 'pool' in kinds:

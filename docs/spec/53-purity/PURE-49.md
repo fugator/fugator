@@ -4,7 +4,7 @@ id: PURE-49
 title: "Was jeder Operator lesen darf"
 status: proposed
 source: "kern 3 Nr. 8 (NF Schritt 2, 03.12.2026)"
-implementation: "kein eigener Code: Von dem, was gelesen werden kann, kennt das Modell nur `(entered?)` ([[46-entered]]); die anderen Namen und Formen kennt es nicht (Kasten `library` in [[20-expressions]])"
+implementation: "kein eigener Code: Von dem, was gelesen werden kann, kennt das Modell `(entered?)` ([[46-entered]]), `tick-rate` ([[ISLAND-30]]), `port` ([[61-ports]]), `control` und den `:default` eines `Control` ([[PORT-29]]); `tick-dt` und `now` als Wert kennt es nicht (Kasten `time-values` in [[60-islands]]), die anderen Namen und Formen auch nicht (Kasten `library` in [[20-expressions]])"
 ---
 # PURE-49 Was jeder Operator lesen darf
 
@@ -21,21 +21,21 @@ Der Satz nach der Überschrift „Lesen“ in `kern.md` 3 Nr. 8. Lesen macht nic
   (if an (frisch) false))
 ```
 
-`jetzt` liest `now`, und das ist erlaubt. Das Modell kennt `now` nicht:
+`jetzt` liest `now`, und das ist erlaubt. Den Wert von `now` kennt das Modell nicht (Kasten `time-values` in [[60-islands]]):
 
-```fuga clean open=library
+```fuga clean open=time-values
 (defop jetzt [] -> Float now)
 (jetzt)
 ```
 
-Ebenso die Bezugsgröße der Island über `(rel k)`:
+Ebenso die Bezugsgröße der Island über `(rel k)` ([[RASTER-18]]). Eine Größe als Ergebnis eines `defop` kennt das Modell nicht: Den Typ `Size` nennt kein Text, und an ihm hält es an (Kasten `library` in [[20-expressions]]):
 
-```fuga clean open=library
-(defop breite [] -> Float (rel 1.0))
+```fuga clean open=library size=2x1
+(defop breite [] -> Size (rel 1.0))
 (breite)
 ```
 
-Ebenso ein Control: `hell` liest `helligkeit`. Das Modell kennt `Control` und `control` nicht:
+Ebenso ein Control: `hell` liest `helligkeit`. Von einer Deklaration `Control` liest das Modell nur den Namen und `:default` ([[PORT-29]]); an `:range` hält es an (Kasten `library` in [[20-expressions]]):
 
 ```fuga clean open=library
 (Control helligkeit :default 0.5 :range [0 1])

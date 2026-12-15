@@ -23,15 +23,22 @@ N16 ([[ADR-0052]], Karte zu P4). Der Vorschlag ist `:index` oder `(prev p.feld s
   (for-each [p ps :index i] (+ p i)))
 ```
 
+Ebenso neben einem Pool auf der GPU:
+
+```fuga finding=E-SAMMLUNG-05@2
+(let [ps (append (pool Int :capacity 4) [7 9])]
+  (for-each [p ps i (range 2)] (+ p i)))
+```
+
 Listen und `Seq` dürfen nebeneinander stehen:
 
 ```fuga clean value=[0|6]
 (for-each [x [5 6] i (range 2)] (* x i))
 ```
 
-Für `(for-each [e pen i (range 3)] i)` mit Events `pen` gab das Dokument `E-SAMMLUNG-05`. Events kennt das Modell nicht; es hält schon am Port an (Kasten `library` in [[20-expressions]]):
+Für `(for-each [e pen i (range 3)] i)` mit Events `pen` gab das Dokument `E-SAMMLUNG-05`. Das Modell hält am Port an, denn `stift` ist ein Gerät und keine Island des Programms (Kasten `sources` in [[61-ports]]):
 
-```fuga clean open=library
+```fuga clean open=sources
 (let [pen (port stift druck)]
   (for-each [e pen i (range 3)] i))
 ```
@@ -43,6 +50,6 @@ Für `(for-each [e pen i (range 3)] i)` mit Events `pen` gab das Dokument `E-SAM
 def pool_beside(facts):
     for node in facts.notes.get('for-eachs', []):
         kinds = kinds_in(node, facts)
-        if len(kinds) > 1 and 'pool' in known(node, kinds) and any(k in ('list', 'seq') for k in kinds):
+        if len(kinds) > 1 and {'pool', 'gpu-pool'} & set(known(node, kinds, facts)) and any(k in ('list', 'seq') for k in kinds):
             yield Finding('E-SAMMLUNG-05', node.line, 'neben einem Pool steht eine Liste oder Seq; :index oder (prev p.feld start) statt dessen')
 ```

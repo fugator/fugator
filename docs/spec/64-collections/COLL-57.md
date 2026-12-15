@@ -23,6 +23,13 @@ Der zweite Satz von Z2 ([[ADR-0052]], Karte zu Z2). Ohne `:key` ist der Index de
   (for-each [p ps] (prev p 0)))
 ```
 
+Ebenso über einen Pool auf der GPU:
+
+```fuga clean value=gpu<0|_|_>,gpu<1|0|_>,gpu<1|1|0>
+(let [ps (append (prev ps (pool Int :capacity 3)) [1])]
+  (for-each [p ps] (prev p 0)))
+```
+
 Wann eine Länge beim Übersetzen feststeht, sagt der Text nicht ([[NR-54]]). Das Modell kennt sie, wo der Text sie hinschreibt (`fixed_length` in [[64-collections]]), und hält sonst an, wo der Körper Zustand hat. Hier hat die Liste im ersten Tick ein Element und danach zwei; das Dokument gab dafür `W-ZUSTAND-02`:
 
 ```fuga clean open=NR-54
@@ -86,9 +93,9 @@ def index_with_state(facts):
         pairs, options, body = each_parts(node)
         if ':key' in options or None not in [fixed_length(c, facts) for name, c in pairs]:
             continue
-        if kinds_in(node, facts)[0] == 'pool' or not has_state(node, facts):
+        if kinds_in(node, facts)[0] in ('pool', 'gpu-pool') or not has_state(node, facts):
             continue
-        known(node, kinds_in(node, facts))
+        known(node, kinds_in(node, facts), facts)
         open_question('NR-54', f'die Länge der Sammlung des for-each in Zeile {node.line}')
     return []
 ```

@@ -39,12 +39,14 @@ Ein Loch `_` steht, wo ein Ausdruck stehen müsste (`kern.md` 2 Nr. 13), und das
   x)
 ```
 
+Ein `readback` schreibt der Prüfer für die Regeln über Zustand wie ein `prev` über einem Ausdruck ohne Namen auf ([[GPU-54]]); gewarnt wird nur an einem `prev`.
+
 ## Modell
 
 ```python
 @rule('PREV-05')
 def prev_without_name(facts):
     for p in facts.notes.get('prevs', []):
-        if p.target is None and not p.unclear:
+        if p.target is None and not p.unclear and p.head == 'prev':
             yield Finding('W-ZUSTAND-03', p.line, 'prev über einem Ausdruck ohne Namen')
 ```

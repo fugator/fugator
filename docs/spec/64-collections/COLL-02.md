@@ -6,19 +6,19 @@ status: decided
 source: "kern 5.2 Nr. 3 (W4)"
 decisions:
   - "[[ADR-0052]]"
-implementation: "noch keine: Das Modell kennt die Signaturen nicht (Kasten `signatures` in [[20-expressions]])"
+implementation: "`mismatch` in [[54-types]]: eine Sammlung, wo ein Element erwartet wird; den Befund gibt [[COLL-03]]"
 ---
 # COLL-02 Eine Sammlung, wo ein Element erwartet wird, ist ein Fehler
 
 > Wer eine Sammlung übergibt, wo ein Element erwartet wird, bekommt einen Fehler mit dem Vorschlag `for-each`.
 
-kern 5.2 Nr. 3, wörtlich ([[ADR-0052]], Z15). Welcher Fehler das ist, sagt [[COLL-03]]: `E-TYP-06`. Ob ein Operator ein Element erwartet, sagt seine Signatur. Das Modell kennt die Signaturen nicht; wo ein eingebauter Operator eine Sammlung bekommt, wo er eine Zahl erwartet, hält es an:
+kern 5.2 Nr. 3, wörtlich ([[ADR-0052]], Z15). Welcher Fehler das ist, sagt [[COLL-03]]: `E-TYP-06`. Ob ein Operator ein Element erwartet, sagt seine Signatur ([[54-types]]):
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-06@1
 (+ [1 2] 1)
 ```
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-06@2
 (let [xs [1 2]]
   (* xs 2))
 ```

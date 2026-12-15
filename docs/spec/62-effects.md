@@ -13,19 +13,21 @@ needs:
   - "[[50-fn]]"
   - "[[52-defop]]"
   - "[[53-purity]]"
+  - "[[54-types]]"
   - "[[60-islands]]"
+  - "[[61-ports]]"
 ---
 # Wirkungen
 
 Was eine Wirkung ist, wann sie geschieht und in welcher Folge. Ein Körper ist eine Folge von Ausdrücken; sein Wert ist der des letzten, und alle davor sind Wirkungen ([[LET-05]], [[LET-12]]). Was das für `main` heißt, sagen [[TICK-05]] und [[TICK-06]]; wie ein Tick die Nachrichten anderer Islands liest, sagt [[ISLAND-08]]. Die Sätze stehen in [[ADR-0041]].
 
-Das Modell kennt den Typ `Unit` ([[20-expressions]]), `(nothing)`, `when`, `do`, `send`, `emit` und `output`. Ein Tick legt seine Wirkungen in der Folge ab, in der er sie rechnet, und gibt sie neben seinem Wert zurück ([[TICK-01]]). Wohin eine Wirkung geht, weiß es noch nicht: An jedem Ziel eines `send` hält es an, an `output` ebenso (die Kästen unten). Ein Programm mit einer Wirkung ist deshalb noch nicht bestimmt; was ein Tick davon rechnet, zeigen Sitzungen mit `run_ticks`. Dass eine Wirkung verboten ist, wo Reinheit verlangt ist ([[PURE-06]]), meldet der Prüfer noch nicht. Im Körper eines `fn`, im Startwert eines `prev` und im Körper eines Operators, der `:pure` zusagt oder sich selbst aufruft, hält das Modell an jeder Wirkung an (Kasten `effect-purity`), über den Aufruf eines Operators an ihrem Ziel; ein solches Programm bekommt so kein Urteil. Den Körper eines `for-each` rechnet es Element für Element und legt seine Wirkungen in dieser Folge ab ([[EFFECT-16]]); hat der Körper den Typ `Unit`, hat ihn auch der `for-each` ([[EFFECT-05]]).
+Das Modell kennt den Typ `Unit` ([[20-expressions]]), `(nothing)`, `when`, `do`, `send`, `emit` und `output`. Ein Tick legt seine Wirkungen in der Folge ab, in der er sie rechnet, und gibt sie neben seinem Wert zurück ([[TICK-01]]). Wohin eine Wirkung geht, weiß es noch nicht: An jedem Ziel eines `send` hält es an, an `output` ebenso (die Kästen unten). Ein Programm mit einer Wirkung ist deshalb noch nicht bestimmt; was ein Tick davon rechnet, zeigen Sitzungen mit `run_ticks`. Dass eine Wirkung verboten ist, wo Reinheit verlangt ist ([[PURE-06]]), meldet der Prüfer noch nicht. Im Körper eines `fn`, im Startwert eines `prev`, im `:init` eines Lesers, hinter `:key`, in einem Delegate und im Körper eines Operators, der `:pure` zusagt oder sich selbst aufruft, und in einer Methode hält das Modell an jeder Wirkung an (Kasten `effect-purity`), über den Aufruf eines Operators an ihrem Ziel; ein solches Programm bekommt so kein Urteil. Den Körper eines `for-each` rechnet es Element für Element und legt seine Wirkungen in dieser Folge ab ([[EFFECT-16]]); hat der Körper den Typ `Unit`, hat ihn auch der `for-each` ([[EFFECT-05]]).
 
 ## Wie das Modell eine Wirkung ablegt
 
-`send` legt sein Ziel und den Wert ab, `emit` den Wert mit dem Ziel `system` ([[EFFECT-02]]); beide haben den Wert `UNIT` ([[EFFECT-19]]). Jede Wirkung trägt dazu ihre Zeile. Das Ziel ist ein Name, aber kein Name, den das Programm bindet: Der Prüfer liest ihn nicht als Namen. Steht ein `send` nicht als `(send wert -> ziel)` mit einem Namen als Ziel da, kennt das Modell seine Schreibweise nicht (Kasten `island-syntax` in [[60-islands]]).
+`send` legt sein Ziel und den Wert ab, `emit` den Wert mit dem Ziel `system` ([[EFFECT-02]]); beide haben den Wert `UNIT` ([[EFFECT-19]]). Jede Wirkung trägt dazu ihre Zeile. Das Ziel ist ein Name, aber kein Name, den das Programm bindet: Der Prüfer liest ihn nicht als Namen. Steht hinter `->` kein Name, meldet der Prüfer `E-FORM-03` ([[PORT-13]]); fehlt `->`, sagt die Signatur von `send`, was gilt, und die kennt das Modell nicht (Kasten `signatures` in [[20-expressions]]).
 
-Ein Ziel prüft der Prüfer, bevor gerechnet wird. Was `show` und `system` annehmen, kennt das Modell nicht (Kasten `builtin-targets`). Steht eine Deklaration dieses Namens auf oberster Ebene, hält das Modell schon an ihr an ([[TICK-05]]). Im Körper eines Operators gilt [[EFFECT-07]]. Jedes andere Ziel steht auf oberster Ebene, in `main` (Kasten `main-ports`).
+Ein Ziel prüft der Prüfer, bevor gerechnet wird. Im Körper einer Island gilt, was [[61-ports]] sagt (`island_target`). Was `show` und `system` annehmen, kennt das Modell nicht (Kasten `builtin-targets`), und was eine Deklaration ([[TICK-05]]) mit einer Nachricht tut, auch nicht (Kasten `sources` in [[61-ports]]). Im Körper eines Operators gilt [[EFFECT-07]]. Jedes andere Ziel steht auf oberster Ebene, in `main` (Kasten `main-ports`).
 
 ```python
 BUILTIN_TARGETS = ('show', 'system')
@@ -42,22 +44,29 @@ def in_operator(node, facts):
     return is_call(top) and top.items[0].text == 'defop'
 
 
-def stop_at_target(node, target, facts):
-    if target in BUILTIN_TARGETS:
+def stop_at_target(node, target, facts, scope=()):
+    if island_of(scope) is not None:
+        island_target(node, target, island_of(scope), facts)
+    elif target in BUILTIN_TARGETS:
         leave_open(facts, 'builtin-targets', f'{target} in Zeile {node.line}')
-    elif not declared(target, facts) and not in_operator(node, facts):
+    elif declared(target, facts):
+        leave_open(facts, 'sources', f'{target} in Zeile {node.line}')
+    elif not in_operator(node, facts):
         leave_open(facts, 'main-ports', f'{target} in Zeile {node.line}')
 
 
 @scanner('send')
 def scan_send(node, scope, owner, facts):
-    if len(node.items) != 4 or text_of(node.items[2]) != '->' or not is_name(node.items[3]):
-        leave_open(facts, 'island-syntax', f'send in Zeile {node.line} ist nicht (send wert -> ziel)')
+    if len(node.items) != 4 or text_of(node.items[2]) != '->':
+        leave_open(facts, 'signatures', f'send in Zeile {node.line} ist nicht (send wert -> ziel)')
         return                                           # what stands under it is not read
+    if not is_name(node.items[3]):
+        facts.malformed.append((node.line, f'hinter -> steht {text_of(node.items[3])}, kein Name eines Ziels'))
+        return
     scan(node.items[1], scope, owner, facts)
     facts.note('sends', (node, node.items[3].text))
     facts.note('effects', node)
-    stop_at_target(node, node.items[3].text, facts)
+    stop_at_target(node, node.items[3].text, facts, scope)
 
 
 @form('send')
@@ -81,23 +90,27 @@ Rechnet man den Tick ohne den Prüfer, sieht man, was das Modell ablegt: Wirkung
 ['1->p', 'true->q']
 ```
 
-Ein deklariertes Ziel hält das Modell nicht als Port von `main` an, sondern schon an seiner Deklaration, die es nicht kennt. Hier ist `pult` deklariert und `p` nicht; `(Pause)` deklariert keinen Namen, und `Osc` ist der Kopf der Deklaration, nicht ihr Name:
+Ein deklariertes Ziel ist kein Port von `main`. Das Modell hält schon an seiner Deklaration an, die es nicht kennt, und am Ziel als Quelle (Kasten `sources` in [[61-ports]]). Hier ist `pult` deklariert und `p` nicht; `(Pause)` deklariert keinen Namen, und `Osc` ist der Kopf der Deklaration, nicht ihr Name:
 
 ```pycon
 >>> facts = gather(read('(Pause)\n(Osc pult)\n(send 1 -> pult)\n(send 2 -> p)'))
 >>> [declared(t, facts) for t in ('pult', 'p', 'Osc')]
 [True, False, False]
 >>> [q.split(':')[0] for q in facts.undetermined]
-['library', 'library', 'main-ports']
+['library', 'library', 'sources', 'main-ports']
 ```
 
-Ein `send`, das nicht so geschrieben ist, liest der Prüfer nicht:
+Ein `send`, das nicht so geschrieben ist, liest der Prüfer nicht. Fehlt `->` oder steht hinter dem Ziel noch etwas, hält das Modell an; steht dahinter kein Name, ist es `E-FORM-03` ([[PORT-13]]):
 
-```fuga clean open=island-syntax
+```fuga clean open=signatures
 (send 1 p)
 ```
 
-```fuga clean open=island-syntax
+```fuga clean open=signatures
+(send 1 -> p q)
+```
+
+```fuga finding=E-FORM-03@1
 (send 1 -> (+ 1 1))
 ```
 
@@ -166,54 +179,40 @@ Die Wirkungen eines Ticks einer Island bilden eine Folge (P6 in [[ADR-0041]]). B
 [[LET-12]] braucht von jedem Ausdruck vor dem letzten eines Körpers, ob er sicher den Typ `Unit` hat, sicher einen anderen, oder ob der Prüfer es nicht sagen kann. Was die Formen dieses und der früheren Kapitel dazu sagen, trägt dieses Kapitel ein: `(nothing)`, `send`, `emit`, `output` und `when` sind `Unit` ([[EFFECT-03]], [[EFFECT-18]], [[EFFECT-19]]); ein `fn` ist eine Funktion und `(entered?)` ein `Bool`. Ein `if` hat den Typ seiner Zweige, wenn beide ihn sicher haben ([[IF-01]]), ein `do`, ein `reset-when` und ein `every-when` den ihres letzten Ausdrucks ([[LET-14]]). Bei einem `prev` sagt der Prüfer es nicht: Ob die Zelle den Typ ihres Startwerts hat, wenn der Name einen anderen hat, fragt [[NR-45]]. Ein Aufruf hat den Typ, den der aufgerufene `defop` nennt, und der Aufruf eines `fn`, den ein `let` bindet, den des letzten Ausdrucks seines Körpers; ein Parameter eines `defop` hat den Typ, den er nennt. Von Typen sagt das Modell nur, was es von `Int`, `Float`, `Bool` und `Unit` weiß ([[DEFOP-02]]).
 
 ```python
-def kind_of_type(typ):
-    """What a written type says about Unit."""
-    if is_name(typ) and typ.text == 'Unit':
-        return 'unit'
-    return 'other' if is_name(typ) and typ.text in KINDS else 'unknown'
+@typer('nothing', 'emit')
+def type_effect(node, t):
+    """(nothing) takes nothing and emit one value (EFFECT-02, EFFECT-03); both have the type Unit (EFFECT-19)."""
+    args = [type_of(item, t) for item in node.items[1:]]
+    if len(args) != (1 if node.items[0].text == 'emit' else 0):
+        t.report('E-AUFRUF-01', node.line, f'{node.items[0].text} mit {len(args)} Argumenten')
+    return UNIT_TYPE
 
 
-def kind_of_parameter(binding, facts):
-    """The type a defop gives its parameter; None for any other name."""
-    if binding is None or binding.index is None or node_at(facts, binding.place).items[0].text != 'defop':
-        return None
-    return kind_of_type(defop_parts(node_at(facts, binding.place))[1][binding.index].items[1])
+@typer('send')
+def type_send(node, t):
+    """send has the type Unit (EFFECT-19); its value has any type."""
+    if any(s is node for s, target in t.facts.notes.get('sends', [])):
+        type_of(node.items[1], t)
+    return UNIT_TYPE
 
 
-def kind_of_call(callee, facts, seen):
-    """A call of a name: what the defop returns, or the last expression of the fn a let binds the name to."""
-    form = node_at(facts, callee.place)
-    if form.items[0].text == 'defop' and callee.index is None:
-        return kind_of_type(defop_parts(form)[2]) if defop_parts(form) is not None else 'unknown'
-    fn = bound_by_let(callee, facts)
-    if fn is not None and is_call(fn) and fn.items[0].text == 'fn' and fn_parts(fn) is not None:
-        return unit_kind(fn_parts(fn)[1][-1], facts, seen)
-    return 'unknown'
+@typer('output')
+def type_output(node, t):
+    for item in node.items[2:]:
+        type_of(item, t)
+    return UNIT_TYPE
 
 
-def unit_kind_of_forms(node, facts, seen):
-    if is_name(node):
-        return kind_of_parameter(binding_at(node, facts), facts)
-    if not is_call(node):
-        return None
-    head, callee = node.items[0].text, binding_at(node.items[0], facts)
-    if callee is not None:
-        return kind_of_call(callee, facts, seen)
-    if head in ('nothing', 'send', 'emit', 'output', 'when'):
-        return 'unit'
-    if head in ('fn', 'entered?'):
-        return 'other'
-    if head == 'do' and len(node.items) > 1:
-        return unit_kind(node.items[-1], facts, seen)
-    if head == 'if' and len(node.items) == 4:
-        kinds = {unit_kind(b, facts, seen) for b in node.items[2:]}
-        return kinds.pop() if len(kinds) == 1 else 'unknown'
-    if head in ('reset-when', 'every-when') and len(node.items) > 2:
-        return unit_kind(node.items[-1], facts, seen)
-    return None
-
-
-UNIT_KINDS.append(unit_kind_of_forms)
+@typer('when')
+def type_when_effect(node, t):
+    """when: its condition is a Bool and its effect has the type Unit, like (if c k (nothing)) (EFFECT-18)."""
+    args = [type_of(item, t) for item in node.items[1:]]
+    if len(args) != 2:
+        t.report('E-AUFRUF-01', node.line, f'when mit {len(args)} Argumenten')
+        return UNIT_TYPE
+    t.expect(BOOL, args[0], node.items[1].line, 'die Bedingung von when')
+    t.expect(UNIT_TYPE, args[1], node.items[2].line, 'die Wirkung von when')
+    return UNIT_TYPE
 ```
 
 ```fuga finding=E-TYP-08@2,E-TYP-08@3,E-TYP-08@4
@@ -222,6 +221,20 @@ UNIT_KINDS.append(unit_kind_of_forms)
   (if true 1 2)
   (every-when true 1)
   (when true (nothing)))
+```
+
+Die Bedingung eines `when` ist ein `Bool` wie die eines `if`; der Fehler steht in ihrer Zeile. Was `send` sendet und was `output` zeigt, prüft der Prüfer wie jeden anderen Ausdruck. Neben dem Fehler hält das Modell an den Zielen an:
+
+```pycon
+>>> facts = gather(read('(let [a 2]\n  (when\n    1\n    (send a -> p))\n  a)'))
+>>> list(typing(facts).found), facts.undetermined
+([('E-TYP-09', 3)], ['main-ports: p in Zeile 4'])
+>>> facts = gather(read('(let [a 2]\n  (send (+ a true) -> p)\n  a)'))
+>>> list(typing(facts).found), facts.undetermined
+([('E-TYP-09', 2)], ['main-ports: p in Zeile 2'])
+>>> facts = gather(read('(let [a 2]\n  (output main (+ a true))\n  a)'))
+>>> list(typing(facts).found), facts.undetermined
+([('E-TYP-09', 2)], ['outputs: output in Zeile 2'])
 ```
 
 Ein `do` hat den Typ seines letzten Ausdrucks, hier `Int` in Zeile 2 und `Unit` in Zeile 3:
@@ -233,9 +246,9 @@ Ein `do` hat den Typ seines letzten Ausdrucks, hier `Int` in Zeile 2 und `Unit` 
   a)
 ```
 
-Haben die Zweige eines `if` verschiedene Typen, sagt der Prüfer den Typ des `if` nicht; das ist ein Fehler nach [[IF-01]], den das Modell nicht prüft (Kasten `signatures`):
+Haben die Zweige eines `if` verschiedene Typen, ist das ein Fehler nach [[IF-01]], `E-TYP-09` am `if`; einen zweiten Befund nach [[LET-12]] gibt es dort nicht:
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@2
 (let [a 1]
   (if true (nothing) 2)
   a)
@@ -249,24 +262,22 @@ Ein `every-when` hat den Typ seines letzten Ausdrucks, hier `Unit`. Der Fehler s
   a)
 ```
 
-Ruft ein `defop` einen seiner Parameter auf, sagt der Prüfer den Typ des Aufrufs nicht: Von einem Typ wie `(Fn [Int] Unit)` weiß das Modell nichts ([[DEFOP-02]]). Die Regel aus [[LET-12]] hält dort an:
+Ruft ein `defop` einen seiner Parameter auf, nimmt der Prüfer den Typ des Aufrufs aus der Signatur ([[TYPE-05]]): `(g 1)` hat den Typ `Unit`, und die Regel aus [[LET-12]] meldet nichts:
 
 ```pycon
 >>> list(unit_before_last(gather(read('(defop h [(g (Fn [Int] Unit))] -> Unit\n  (g 1)\n  (nothing))'))))
-Traceback (most recent call last):
-    ...
-NotModelled: signatures: ob (g 1) in Zeile 2 den Typ Unit hat
+[]
 ```
 
 Ruft ein Ausdruck vor dem letzten etwas auf, dessen Kopf kein Name ist, sagt der Prüfer den Typ nicht, und das Programm ist nicht bestimmt; das Modell hält dort auch an, weil es solche Aufrufe noch nicht kennt (Kasten `values` in [[20-expressions]]):
 
-```fuga clean open=signatures
+```fuga clean open=values
 (let [a 1]
   ((fn [x] x) (nothing))
   a)
 ```
 
-Ein `fn` vor dem letzten Ausdruck ist ebenso ein Fehler, ob er dort steht oder ein Name, den ein `let` an ihn bindet. Weil sein Wert nicht aufgerufen wird, hält das Modell dort zugleich an (Kasten `function-values` in [[50-fn]]); das Beispiel steht deshalb als Python-Sitzung mit der Regel aus [[LET-12]]:
+Ein `fn` vor dem letzten Ausdruck ist ebenso ein Fehler, ob er dort steht oder ein Name, den ein `let` an ihn bindet. Weil nichts die Parameter der beiden `fn` festlegt, kommt dazu `E-TYP-01` ([[TYPE-13]]); die Sitzung zeigt nur die Befunde der Regel aus [[LET-12]]:
 
 ```pycon
 >>> [(f.code, f.line) for f in unit_before_last(gather(read('(let [f (fn [x] x)]\n  (fn [y] y)\n  f\n  1)')))]
@@ -294,18 +305,18 @@ Ein Parameter eines `defop` hat den Typ, den er nennt, auch `Unit`:
 
 Wo der Prüfer den Typ nicht sieht, ist das Programm nicht bestimmt: beim Parameter eines `fn`, bei einem `prev` und bei einem Typ, den das Modell nicht kennt.
 
-```fuga clean open=signatures
+```fuga clean value=1
 (let [f (fn [x] x 1)]
   (f (nothing)))
 ```
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-08@2
 (let [x (prev x 0)]
   x
   1)
 ```
 
-```fuga clean open=signatures
+```fuga clean open=library
 (defop f [(x Float)] -> Float x)
 (defop g [(v Vec2)] -> Unit v (nothing))
 (f 1.0)
@@ -375,13 +386,16 @@ Den Wert liest der Prüfer wie jeden Ausdruck, hier ein `prev` ohne Namen ([[PRE
 ```
 
 > [!missing] effect-purity
-> Eine Wirkung, wo Reinheit verlangt ist ([[PURE-06]]): im Körper eines `fn` `E-REIN-02` ([[FN-02]]), im Startwert eines `prev` `E-REIN-05` ([[PREV-10]]), im Körper eines Operators unter `:pure` `E-REIN-06` ([[PURE-19]]), in einem rekursiven Operator `E-REKURSION-01` ([[PURE-27]]). Das Modell meldet keine Wirkung als unrein. An jedem `send`, `emit` und `output` an diesen Stellen hält es hier an, ein `when` dort wartet auf [[NR-66]]. Steht die Wirkung in einem Operator, den eine dieser Stellen aufruft, hält es an ihrem Ziel an ([[EFFECT-07]], [[NR-65]] und die Kästen oben).
+> Eine Wirkung, wo Reinheit verlangt ist ([[PURE-06]]): im Körper eines `fn` und in einem Delegate `E-REIN-02` ([[FN-02]], [[COLL-30]]), hinter `:key` `E-REIN-02` ([[COLL-58]]), im Startwert eines `prev` und im `:init` eines Lesers `E-REIN-05` ([[PREV-10]], [[PORT-31]]), im Körper eines Operators unter `:pure` `E-REIN-06` ([[PURE-19]]), in einem rekursiven Operator `E-REKURSION-01` ([[PURE-27]]), in einer Methode `E-FREI-01` ([[PURE-21]]). Das Modell meldet keine Wirkung als unrein. An jedem `send`, `emit` und `output` an diesen Stellen hält es hier an, im Körper einer Island auch an einem `send` an den eigenen Ausgang; ein `when` dort wartet auf [[NR-66]]. Steht die Wirkung in einem Operator, den eine dieser Stellen aufruft, hält es an ihrem Ziel an ([[EFFECT-07]], [[NR-65]] und die Kästen oben).
 
 ```python
 def no_effect_may_stand(node, facts):
-    """Does the node lie in the body of a fn, in the start value of a prev, or in a defop that promises :pure or calls
-    itself (chapter 53), where no effect may stand (PURE-06)?"""
-    return (any(lies_in(node.path, f.path) for f, _ in facts.notes.get('fns', []))
+    """Does the node lie where no effect may stand (PURE-06): in a fn, a delegate, behind :key, in a start value or a reader's :init,
+    in a defop that promises :pure or calls itself (chapter 53), or in an instance (chapter 59, PURE-21)?"""
+    places = [f.path for f, _ in facts.notes.get('fns', [])] + facts.notes.get('delegates', [])
+    places += [each_parts(e)[1][':key'].path for e in facts.notes.get('for-eachs', []) if ':key' in each_parts(e)[1]]
+    places += [init.path for init in reader_inits(facts)] + [i.path for i in facts.notes.get('instance-forms', [])]
+    return (any(lies_in(node.path, place) for place in places)
             or any(in_start_of(node.path, p) for p in facts.notes.get('prevs', []))
             or any(lies_in(node.path, d.path) and (':pure' in options_of(d) or recursive_calls(d, facts))
                    for d, _ in facts.notes.get('defops', [])))
@@ -415,6 +429,32 @@ Ebenso ein `output` im Körper eines `fn`:
   (f 1))
 ```
 
+Hinter `:key` verlangt [[COLL-58]] `E-REIN-02` am `send` in Zeile 1, im Delegate [[COLL-30]] `E-REIN-02` am `send` in Zeile 1, auch wenn der Delegate kein `fn` ist:
+
+```fuga clean open=effect-purity
+(for-each [x [1 2] :key (do (send x -> p) x)]
+  x)
+```
+
+```fuga clean open=effect-purity
+(fold 0 [1 2] (do (send 1 -> p) +))
+```
+
+Ebenso im Delegate am `:init` eines Pools ([[COLL-14]]), auch wo er ein `let` ist, das einen `fn` liefert ([[FN-29]]):
+
+```fuga clean open=effect-purity
+(let [f (fn [i] i)]
+  (pool Int :capacity 2 :init (let [u (send 1 -> p)] f) :domain :cpu))
+```
+
+Im Körper einer Island ist der eigene Ausgang ein Ziel ([[PORT-13]]); im `fn` verlangt [[FN-02]] trotzdem `E-REIN-02` am `send` in Zeile 2:
+
+```fuga clean open=effect-purity
+(defisland takt :tick 120 :out [(e Int :init 0)]
+  (let [f (fn [x] (send x -> e))]
+    (f 1)))
+```
+
 Ebenso im Körper eines Operators, der `:pure` zusagt ([[PURE-19]] verlangt `E-REIN-06` am `send` in Zeile 1), und eines Operators, der sich selbst aufruft ([[PURE-27]] verlangt `E-REKURSION-01` am `send` in Zeile 1):
 
 ```fuga clean open=effect-purity
@@ -425,6 +465,14 @@ Ebenso im Körper eines Operators, der `:pure` zusagt ([[PURE-19]] verlangt `E-R
 ```fuga clean open=effect-purity
 (defop r [(n Int)] -> Int (if (< n 1) 0 (do (send n -> show) (r (- n 1)))))
 (r 2)
+```
+
+Ebenso in einer Methode ([[PURE-21]] verlangt `E-FREI-01` am `emit` in Zeile 2, in der Instanz):
+
+```fuga clean open=effect-purity
+(definterface Melde [t] (melde [(x t)] -> t))
+(instance Melde Int (melde [x] (do (emit x) x)))
+(melde 1)
 ```
 
 Im Körper eines Operators, den ein `fn` aufruft, hält das Modell am Ziel an, hier an `system` und am `emit`; im Körper eines `let` auf oberster Ebene darf die Wirkung stehen:

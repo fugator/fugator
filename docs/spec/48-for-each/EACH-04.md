@@ -54,8 +54,8 @@ Ebenso ohne Körper, mit einem Namen ohne Sammlung, ganz ohne Sammlung, mit etwa
 (for-each (x [1 2]) x)
 ```
 
-Hinter `:wrap` nennt der Satz nur `true`. Was ein anderer Wert dort ist, sagen die Signaturen, und das Modell hält an (Kasten `signatures` in [[20-expressions]]):
+Hinter `:wrap` nennt der Satz nur `true`; ein anderer Wert dort ist eine andere Schreibweise ([[FORM-01]]):
 
-```fuga clean open=signatures
+```fuga finding=E-FORM-03@1
 (for-each [x [1 2] y [3 4] :wrap false] (+ x y))
 ```

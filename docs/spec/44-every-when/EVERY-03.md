@@ -12,7 +12,7 @@ diagnostic: E-REIN-05
 
 So beginnt der Satz in E14. Sein zweiter Teil, "`reset-when` außen lässt den Körper im nächsten Tick laufen", spricht über das Zusammenspiel mit `reset-when`. Er war die Frage [[NR-18]]; an seine Stelle tritt [[EVERY-06]] ([[ADR-0029]]), nach dem der Körper schon im Tick des Resets läuft.
 
-Der Lauf-Zustand ist, was die Form von einem Tick in den nächsten mitnimmt: ob der Körper schon lief, welchen Wert er zuletzt ergab und, sobald das Modell Zeit kennt, wie viel Zeit seitdem verging (Kasten `tick-dt`). Er ist Zustand wie eine Zelle: E16 Regel 1 nennt den gehaltenen Wert von `every-when` eine Zelle, und kern 3 Nr. 1 zählt `every-when` zu dem, worin eine Zelle entsteht. Der Satz sagt, wem dieser Zustand gehört: dem Kontext, in dem die Form steht. Mit ihm lebt er, und mit ihm friert er ein ([[PREV-03]]). Was das für einen Zweig heißt, der zurückkehrt, sagt [[EVERY-05]].
+Der Lauf-Zustand ist, was die Form von einem Tick in den nächsten mitnimmt: ob der Körper schon lief, welchen Wert er zuletzt ergab und wie viel Zeit seitdem verging ([[EVERY-07]]). Er ist Zustand wie eine Zelle: E16 Regel 1 nennt den gehaltenen Wert von `every-when` eine Zelle, und kern 3 Nr. 1 zählt `every-when` zu dem, worin eine Zelle entsteht. Der Satz sagt, wem dieser Zustand gehört: dem Kontext, in dem die Form steht. Mit ihm lebt er, und mit ihm friert er ein ([[PREV-03]]). Was das für einen Zweig heißt, der zurückkehrt, sagt [[EVERY-05]].
 
 Jedes `every-when` hat seinen eigenen Lauf-Zustand, an seinem Ort, wie ein `prev` ohne Namen ([[PREV-02]]):
 
@@ -52,6 +52,6 @@ Außerhalb des Startwerts ist dasselbe erlaubt, auch im Ausdruck, auf den ein `p
 def every_when_in_start(facts):
     prevs = facts.notes.get('prevs', [])
     for node in facts.notes.get('every-whens', []):
-        yield from once(facts, [p for p in prevs if in_start_of(node.path, p)], node.line, 'E-REIN-05',
+        yield from per_place(facts, [p for p in prevs if in_start_of(node.path, p)], node.line, 'E-REIN-05',
                         'der Startwert hat eigenen Zustand: den Lauf-Zustand eines every-when')
 ```

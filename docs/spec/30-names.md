@@ -49,7 +49,6 @@ def scan_let(node, scope, owner, facts):
     frame = Frame([Binding(n.text, n.line, node.path, i) for i, n in enumerate(names) if not is_blank(n)])
     facts.bindings.extend(frame.bindings)
     facts.note('lets', frame)
-    facts.note('bodies', list(body))
     inner = scope + (frame,)
     for i, e in enumerate(exprs):
         scan(e, inner, next((b for b in frame.bindings if b.index == i), None), facts)    # at _ no binding owns it
