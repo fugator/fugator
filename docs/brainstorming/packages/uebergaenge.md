@@ -500,3 +500,13 @@ Jeder Satz wird eine Regel und sagt nur, was die Empfehlung sagt; so zitiert ihn
 | N29 | NR-49, Karte 6 | Liest die Bedingung eines `every-when` im Körper eines `reset-when`, auch in einem Operator, den der Körper aufruft, Zustand dieses Körpers, selbst oder über einen Namen, gibt `check` den Hinweis `W-HINWEIS-13`. | Tabelle unter NR-49 |
 | N30 | NR-50, Karte 7 | Liest die Bedingung eines `reset-when` im Körper eines `every-when` einen Namen von außerhalb dieses Körpers, gibt `check` den Hinweis `W-HINWEIS-14`. | Tabelle unter NR-50 |
 | N31 | P13 | Schlüssel von `retain` sind `Int`, `String`, `Id` und Enums; jeder andere Typ ist `E-TYP-02`. | `(retain [0.5] :key (fn [x] x) :for 1.0)` ist `E-TYP-02` |
+
+## Nachtrag vom 15.12.2026, 09:56 UTC: Stand an `main` bei 0acfb44
+
+Seit dem Stand oben sind Raster und GPU (bd16dcc) und Islands (0acfb44) auf `main`. Keine Empfehlung kippt; drei Dinge sind neu.
+
+- F2 (Karte 2): Die entschiedene Regel RASTER-49 mischt bei `sample` mit Filter zwei Texel als „`a · (1 − f) + b · f`, alles in binary32“. Das ist die Form der Antwort A, Schritt für Schritt mit denselben Bits, denn die Multiplikation ist in binary32 vertauschbar. Unter A rechnen `lerp` und `sample` gleich, unter B nicht.
+- P14: Der Wortlaut der Karte 2 im Paket Raster ist „Jede neue Form sagt in einem eigenen Satz, ob sie auf die GPU darf.“ (ADR-0058), und GPU-17 sagt: „Was keine Regel in einem GPU-Körper verbietet, darf dort stehen.“ Was P14 oben zitiert, ist die Empfehlung im Dokument des Pakets Raster, nicht der entschiedene Wortlaut. P14 und N28 bleiben, wie sie sind.
+- Islands: `tick-dt` im Körper eines `every-when` ist entschieden (EVERY-07), und `tick-rate` rechnet das Modell jetzt (in `main` 60.0); `tick-dt` als Wert hält weiter am Kasten `time-values`. `every` und `pulse-every` bleiben bei NM. Die drei Programme unter „Stand“ halten an `main` bei 0acfb44 wie vorher an `library` und `rewrites`, und kern 8 hat weiter keine Regel (`spec.py sources`: jetzt 42 von 110 Sätzen, dazu 12 über ihre Quellen).
+
+Typen (191) ist noch nicht auf `main`; die Beispiele mit Enums bleiben bis dahin nicht bestimmt.
