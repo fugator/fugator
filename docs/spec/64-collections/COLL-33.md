@@ -36,6 +36,8 @@ def eval_filter(node, env, run):
         places = [i for i, v in kept]
         return type(xs)(tuple(v if i in places else EMPTY for i, v in enumerate(xs.places)), xs.fills,
                         tuple(i for i in xs.filled if i in places), xs.ring)
+    if isinstance(xs, Events):
+        not_modelled('signatures', f'filter in Zeile {node.line} über Events')
     return type(xs)(v for i, v in kept)
 
 

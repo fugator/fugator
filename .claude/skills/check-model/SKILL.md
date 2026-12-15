@@ -4,7 +4,7 @@ description: Run the checks of the Fuga specification and read their report (vau
 ---
 # Check the model
 
-Run everything from the repository root. The tools need Python 3.10 or newer and no packages, and they write nothing to disk.
+Run everything from the repository root. The tools need Python 3.13 or newer and no packages, and they write nothing to disk.
 
 | Command | Time | What it answers |
 | --- | --- | --- |
