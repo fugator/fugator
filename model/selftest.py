@@ -264,15 +264,19 @@ def programs(root):
             if ';; ERWARTET:' not in path.read_text(encoding='utf-8')]
 
 
-def first_program(root):
-    """The first program of the corpus, as the corpus driver names it, that no entry under expects names (ADR-0037)."""
+def unnamed_programs(root):
+    """The programs of the corpus, as the corpus driver names and orders them, that no entry under expects names (ADR-0037)."""
     named = set()
     for path in (root / 'docs' / 'decisions').glob('ADR-*.md'):
         block = re.search(r'^expects:\n((?:  - [^\n]*\n)+)', path.read_text(encoding='utf-8'), re.M)
         named.update(re.findall(r'^  - "(\S+)', block.group(1), re.M) if block else ())
-    for name in programs(root):
-        if name not in named:
-            return name
+    return [name for name in programs(root) if name not in named]
+
+
+def first_program(root):
+    """The first program of the corpus that no entry under expects names."""
+    for name in unnamed_programs(root):
+        return name
     raise NotApplicable('no program in the corpus that no entry under expects names')
 
 
@@ -306,7 +310,7 @@ try:
     HINTED, HINT = first_hint(REPO)
 except NotApplicable:
     HINTED = HINT = '?'
-LAST = (programs(REPO) or ['?'])[-1]
+LAST = (unnamed_programs(REPO) or ['?'])[-1]    # the last program that no entry names: the defect's entry is its only one
 
 
 def expect(root, *entries, decision=None):
