@@ -3,7 +3,8 @@
 # all-platforms, Run workflow, on any branch; spec.yml runs PyPy 3.11 and CPython 3.13. Until #213 it
 # also ran Python 3.10, from #213 to #242 only 3.13. Like spec.yml, the job may run up to 360 minutes
 # and only reports a time past its budget, here check and the self-test together, 60 and 45 minutes
-# (Johannes on a card, 2026-12-16).
+# (Johannes on a card, 2026-12-16). Expect it to report one: under Python 3.11 the lines are counted
+# with the trace function, which made the self-test about twice as long as sys.monitoring (#242).
 name: all-platforms
 
 on:

@@ -154,7 +154,10 @@ def verdict(api, text, known=None):
         return 'open', undetermined[0].split(':')[0]
     if ran[0] == 'stop':
         return 'open', ran[1]
-    return 'determined', (codes, tuple((api.show_value(v), v) for v in ran[1]))
+    try:
+        return 'determined', (codes, tuple((api.show_value(v), v) for v in ran[1]))
+    except api.Unspecified as stop:
+        return 'open', stop.question
 
 
 def shown(kind, detail):

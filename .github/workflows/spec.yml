@@ -125,7 +125,10 @@ jobs:
 
   # The two names the ruleset of main requires, check (ubuntu-latest, 3.13) and check (windows-latest,
   # 3.13): each passes only if spec.py check and the self-test passed on both systems, since GitHub gives
-  # one result for all the runs of a matrix job.
+  # one result for all the runs of a matrix job. The 3.13 in the names is the Python of the self-test;
+  # spec.py check runs under PyPy 3.11 (#242). So on a pull request the self-test sees only the counting
+  # of lines with sys.monitoring; the trace function that PyPy and Python 3.11 use is self-tested in
+  # all-platforms.yml, on main and by hand.
   check:
     if: ${{ always() && !github.event.pull_request.draft }}
     needs: [spec-check, selftest]
