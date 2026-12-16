@@ -10,7 +10,7 @@
 # Linux; drafts are not checked; a newer push cancels the run of the same pull request. spec.py check
 # and risk run under PyPy 3.11, which ran spec.py check two to five times as fast as CPython 3.13 here;
 # the self-test and mutation run under CPython 3.13, which is faster for their many short runs. The
-# tools need Python 3.11 or newer, CPython or PyPy; from #213 to then, 3.13 (#242).
+# tools need Python 3.11 or newer, and spec.py also runs under PyPy; from #213 to then, 3.13 (#242).
 #
 # How long a job may run: every job up to 360 minutes, the most GitHub allows on its own runners, so
 # that only a run that hangs is ended; Johannes chose on a card on 2026-12-16 that a time no longer
