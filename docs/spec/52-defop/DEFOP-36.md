@@ -5,7 +5,7 @@ title: "Ein Parameter `_` eines `defop` bindet nichts"
 status: decided
 decisions:
   - "[[ADR-0071]]"
-implementation: "kein eigener Code: `scan_defop` ([[52-defop]]) legt an einem Parameter `_` keine Bindung an, `arguments` ([[DEFOP-02]]) gibt ihm keinen Wert und `define_defops` ([[54-types]]) keinen Typ, und [[DEFOP-10]] zählt `_` nicht als Namen"
+implementation: "kein eigener Code: `scan_defop` ([[52-defop]]), `arguments` ([[DEFOP-02]]) und `define_defops` ([[54-types]]) legen einen Parameter `_` mit seinem Argument und seinem Typ ab wie jeden anderen; `_` ist kein Name ([[READ-08]]), und nichts sucht ihn. [[DEFOP-10]] zählt `_` nicht als Namen"
 ---
 # DEFOP-36 Ein Parameter `_` eines `defop` bindet nichts
 

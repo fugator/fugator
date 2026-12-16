@@ -127,7 +127,7 @@ def state_in_key(facts):
             if lies_in(call_.path, key.path):
                 if cell is not None:
                     yield Finding('E-REIN-01', call_.line, f'Zustand im Ausdruck hinter :key: ein Operator mit Zustand, {cell}')
-                elif read is not None and (branch_between(key, call_, facts) or element_between(key, call_) or fn_with_bit(key, call_, facts)):
+                elif read is not None and (branch_between(key, call_, facts) or element_between(key, call_)):
                     yield Finding('E-REIN-01', call_.line,
-                                  f'Zustand im Ausdruck hinter :key: das Bit eines eigenen Zweigs, Element-Körpers oder eines fn darin, über {read}')
+                                  f'Zustand im Ausdruck hinter :key: das Bit eines eigenen Zweigs oder Element-Körpers, auch in einem fn darin, über {read}')
 ```

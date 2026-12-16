@@ -129,13 +129,13 @@ Ein Operator, der nichts liest, gibt kein Bit, auch in einem eigenen Zweig eines
 
 ## Modell
 
-Ein Aufruf in einem eigenen Zweig oder Element-Körper des `defop` von einem Operator, der an seiner Aufrufstelle liest ([[DEFOP-17]]), ist eine Zelle des `defop` ([[DEFOP-19]]); ein eigener Zweig ist einer, in den der Weg vom `defop` zum Aufruf führt, auch durch einen `fn`; ein Element-Körper ist einer, in den der Weg führt, auch wenn danach ein `fn` kommt, oder einer, den ein `fn` im Körper selbst hat ([[FN-12]]). Den Fall mit einem `fn` dazwischen nennt der Satz nicht: Steht der Aufruf in einem `fn`, der in einem Element-Körper steht, und in keinem eigenen Zweig oder Element-Körper dieses `fn`, liest er das Bit des Elements, wie ein `(entered?)` dort, und der Körper hat Zustand ([[EACH-39]]). Im Startwert meldet der Prüfer E-REIN-05 am Aufruf, in einem eigenen Zweig wie [[ENTER-09]] am `(entered?)` selbst und im Element-Körper wie [[EACH-39]] am `(entered?)` selbst. Hat der aufgerufene Operator Zustand, meldet [[PREV-09]] den Aufruf schon, mit demselben Code.
+Ein Aufruf in einem eigenen Zweig oder Element-Körper des `defop` von einem Operator, der an seiner Aufrufstelle liest ([[DEFOP-17]]), ist eine Zelle des `defop` ([[DEFOP-19]]); ein eigener Zweig ist einer, in den der Weg vom `defop` zum Aufruf führt, auch durch einen `fn`; ein Element-Körper ist einer, in den der Weg führt, auch durch einen `fn`, ob der `fn` vor oder hinter dem Element-Körper steht ([[FN-12]]). Den Fall mit einem `fn` dazwischen nennt der Satz nicht: Steht der Aufruf in einem `fn`, der in einem Element-Körper steht, und in keinem eigenen Zweig oder Element-Körper dieses `fn`, liest er das Bit des Elements, wie ein `(entered?)` dort, und der Körper hat Zustand ([[EACH-39]]). Im Startwert meldet der Prüfer E-REIN-05 am Aufruf, in einem eigenen Zweig wie [[ENTER-09]] am `(entered?)` selbst und im Element-Körper wie [[EACH-39]] am `(entered?)` selbst. Hat der aufgerufene Operator Zustand, meldet [[PREV-09]] den Aufruf schon, mit demselben Code.
 
 ```python
 def bit_at(place, call, facts):
-    """Is a call of an operator that reads (entered?) at its call the bit of this start value or defop: in an own branch of it, in an element
-    body of it, also through a fn there (EACH-39), or in an own branch or element body of a fn in it?"""
-    return branch_between(place, call, facts) or element_between(place, call) or fn_with_bit(place, call, facts)
+    """Is a call of an operator that reads (entered?) at its call the bit of this start value or defop: in an own branch or
+    an element body of it, also through a fn there (FN-12, EACH-39)?"""
+    return branch_between(place, call, facts) or element_between(place, call)
 
 
 def bit_of_call(defop, call, callee, facts):

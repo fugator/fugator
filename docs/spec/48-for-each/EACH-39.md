@@ -37,6 +37,13 @@ Der Befund steht in der Zeile des `(entered?)`, nicht in der des `for-each`:
   a)
 ```
 
+Führt der Weg vom Startwert zum `(entered?)` in keinen Element-Körper und keinen eigenen Zweig, liest es das Bit des Kontexts um den Startwert ([[ENTER-02]]), und der Satz sagt dazu nichts:
+
+```fuga clean value=false,false
+(let [a (prev a (not (entered?)))]
+  a)
+```
+
 Ebenso ein `fn` ([[FN-02]]) und ein Operator unter `:pure` ([[PURE-19]], [[PURE-10]]):
 
 ```fuga finding=E-REIN-01@1

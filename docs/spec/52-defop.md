@@ -27,7 +27,7 @@ needs:
 
 ## Was der Prüfer an einem `defop` aufschreibt
 
-Jeder `defop` auf oberster Ebene definiert einen Namen, der im ganzen Programm gilt, auch vor seiner Definition ([[DEFOP-07]]). Der Prüfer legt diese Namen um jede Form der obersten Ebene, auch um die Definitionen selbst; kein `let` bindet sie, deshalb übergeht `lookup_let` sie. Bindet ein `let` oder ein Parameter denselben Namen, verdeckt die Bindung den `defop` ([[DEFOP-09]], [[DEFOP-13]]); deshalb sucht `lookup_defop` erst nach `lookup_let`. Heißt ein `defop` wie ein eingebauter Name, ein Name der Bibliothek oder der Kopf einer Umschreibung, meint der Name überall den `defop` ([[DEFOP-08]]); heißt er wie eine Kernform, ist das ein Fehler ([[LET-10]]). Ein `defop`, der `_` heißt, definiert keinen Namen ([[DEFOP-37]]).
+Jeder `defop` auf oberster Ebene definiert einen Namen, der im ganzen Programm gilt, auch vor seiner Definition ([[DEFOP-07]]). Der Prüfer legt diese Namen um jede Form der obersten Ebene, auch um die Definitionen selbst; kein `let` bindet sie, deshalb übergeht `lookup_let` sie. Bindet ein `let` oder ein Parameter denselben Namen, verdeckt die Bindung den `defop` ([[DEFOP-09]], [[DEFOP-13]]); deshalb sucht `lookup_defop` erst nach `lookup_let`. Heißt ein `defop` wie ein eingebauter Name, ein Name der Bibliothek oder der Kopf einer Umschreibung, meint der Name überall den `defop` ([[DEFOP-08]]); heißt er wie eine Kernform, ist das ein Fehler ([[LET-10]]). Ein `defop`, der `_` heißt, definiert keinen Namen ([[DEFOP-37]]): Der Prüfer legt ihn auf die oberste Ebene wie jeden anderen, aber `_` ist kein Name ([[READ-08]]), und nichts sucht ihn dort.
 
 ```python
 @dataclass
@@ -36,10 +36,10 @@ class TopLevel(Frame):
 
 
 def top_level(trees):
-    """The names the defops on the top level define, around every tree; a defop named _ defines none (DEFOP-37)."""
+    """The names the defops on the top level define, around every tree."""
     frame = TopLevel([])
     for tree in trees:
-        if is_call(tree) and tree.items[0].text == 'defop' and defop_parts(tree) is not None and not is_blank(tree.items[1]):
+        if is_call(tree) and tree.items[0].text == 'defop' and defop_parts(tree) is not None:
             name = tree.items[1]
             frame.defined.append(Binding(name.text, name.line, tree.path, None))    # its only name, in no vector; the binding stands at the name
     return (frame,) if frame.defined else ()
@@ -61,7 +61,7 @@ def lookup_defop(name, scope, in_prev):
 LOOKUPS.append(lookup_defop)       # after lookup_let: a let or a parameter of the same name hides the defop
 ```
 
-Der Prüfer liest den Körper eines `defop` auf oberster Ebene mit den Parametern als innerster Ebene, alle von Anfang an mit Wert. Um den Körper liegt nur die oberste Ebene, nicht der Ort eines Aufrufs. Ein Parameter `_` bindet nichts ([[DEFOP-36]]); ein `defop`, der `_` heißt, bekommt eine Bindung, die keine Ebene trägt, so dass der Prüfer ihn liest wie jeden anderen, sein Name aber nichts meint ([[DEFOP-37]]). Heißt ein Parameter wie eine der siebzehn Kernformen, meldet der Prüfer `E-NAME-04` ([[LET-10]]):
+Der Prüfer liest den Körper eines `defop` auf oberster Ebene mit den Parametern als innerster Ebene, alle von Anfang an mit Wert. Um den Körper liegt nur die oberste Ebene, nicht der Ort eines Aufrufs. Ein Parameter `_` bindet nichts ([[DEFOP-36]]): Der Prüfer legt ihn unter die Parameter wie jeden anderen, aber `_` ist kein Name ([[READ-08]]), und nichts sucht ihn dort. Heißt ein Parameter wie eine der siebzehn Kernformen, meldet der Prüfer `E-NAME-04` ([[LET-10]]):
 
 ```fuga finding=E-NAME-04@1
 (defop f [(if Int)] -> Int if)
@@ -150,8 +150,7 @@ def scan_defop(node, scope, owner, facts):
         facts.malformed.append((node.line, 'defop ist nicht als (defop name [(p Typ) …] -> Typ körper) geschrieben'))
         return
     name, params, result, body = parts
-    binding = next((b for frame in scope if isinstance(frame, TopLevel) for b in frame.defined if b.place == node.path),
-                   Binding(name.text, name.line, node.path, None))    # a defop named _ defines no name (DEFOP-37)
+    binding = next(b for frame in scope if isinstance(frame, TopLevel) for b in frame.defined if b.place == node.path)
     facts.bindings.append(binding)
     facts.note('defops', (node, binding))
     if options_fault(body) is not None:
@@ -164,8 +163,7 @@ def scan_defop(node, scope, owner, facts):
     if split_options(body) is None:
         leave_open(facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben, die das Modell nicht kennt')
         return
-    frame = Frame([Binding(p.items[0].text, p.line, node.path, i) for i, p in enumerate(params)
-                   if not is_keyword(p) and not is_blank(p.items[0])], len(params))    # _ binds nothing (DEFOP-36)
+    frame = Frame([Binding(p.items[0].text, p.line, node.path, i) for i, p in enumerate(params) if not is_keyword(p)], len(params))
     facts.bindings.extend(frame.bindings)
     facts.note('defop-bodies', node)
     for word, p in param_parts(params)[1]:

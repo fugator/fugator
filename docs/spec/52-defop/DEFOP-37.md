@@ -5,7 +5,7 @@ title: "Ein `defop`, der `_` heißt"
 status: decided
 decisions:
   - "[[ADR-0071]]"
-implementation: "kein eigener Code: `top_level` ([[52-defop]]) legt für einen `defop`, der `_` heißt, keinen Namen um die Bäume, `define_operators` ([[DEFOP-02]]) gibt `_` keinen Wert, und [[DEFOP-11]] und [[DEFOP-12]] zählen ihn nicht"
+implementation: "kein eigener Code: `top_level` ([[52-defop]]) und `define_operators` ([[DEFOP-02]]) legen einen `defop`, der `_` heißt, auf die oberste Ebene wie jeden anderen; `_` ist kein Name ([[READ-08]]), und nichts sucht ihn dort. [[DEFOP-11]] und [[DEFOP-12]] zählen ihn nicht"
 ---
 # DEFOP-37 Ein `defop`, der `_` heißt
 
