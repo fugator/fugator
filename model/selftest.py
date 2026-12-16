@@ -1110,16 +1110,6 @@ def code_renamed(root):
     sub(one(root, 'rule', r"Finding\('E-NAME-02'"), r"Finding\('E-NAME-02'", "Finding('E-NAME-09'")
 
 
-SENDS = r"^(\s+)leave_open\(facts, 'main-ports'"
-
-
-def sends_determined(root):
-    # no example has a determined program with an effect yet: the copy lets every send to a port of main through, and
-    # judges examples only
-    without_drivers(root)
-    sub(one(root, 'chapter', SENDS), SENDS, r"\g<1>(lambda *words: None)(facts, 'main-ports'")
-
-
 def size_turned(root):
     # (rel k) reads the reference size the other way round: only examples that name size= judge differently, and risk
     # sees it only if it judges each example at its size (ADR-0062, 3)
@@ -1395,7 +1385,7 @@ RISKS = [
     ('a decided rule moves to another chapter', decide_a_rule, rule_moves, 'C', False),
     ('a verdict the model already gave changes', None, operator_changed, 'B', True),
     ('a verdict the model already gave on an example changes', without_drivers, code_renamed, 'B', True),
-    ('only the effects of a determined example change', sends_determined, effect_target_changed, 'B', True),
+    ('only the effects of a determined example change', without_drivers, effect_target_changed, 'B', True),
     ('a verdict the model gives on an example only at its size changes', without_drivers, size_turned, 'B', True),
     ('a chapter takes a pattern away from the small programs', None, pattern_removed, 'B', True),
     ('a chapter takes its definition away from the small programs', None, top_removed, 'B', True),
