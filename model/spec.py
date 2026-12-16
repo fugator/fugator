@@ -56,7 +56,7 @@ contain yet; what follows it, up to the next box, embed or heading, belongs to i
                                   the class of a change (A, B or C) against a git ref or a folder:
                                   what it touches that is decided, and which verdicts it changes
 
-Run from the repository root. Standard library only; Python 3.13 or newer.
+Run from the repository root. Standard library only; Python 3.11 or newer, CPython or PyPy.
 Nothing is written to disk.
 """
 import sys
@@ -980,10 +980,13 @@ def tb_where(e):
 
 
 def traced(spec, fn):
-    """Run fn and note which lines of the notes executed. Each place is reported the first time it runs and then no
-    more (sys.monitoring), so that counting costs once per line and not at every step, as a trace function did (#242)."""
+    """Run fn and note which lines of the notes executed. Where Python has sys.monitoring (3.12 and newer), each place
+    is reported the first time it runs and then no more, so that counting costs once per line and not at every step,
+    as a trace function does; Python 3.11 and PyPy have only the trace function (#242)."""
     names = {str(n.path) for n in spec.notes.values()}
-    watch = sys.monitoring
+    watch = getattr(sys, 'monitoring', None)
+    if watch is None:
+        return traced_by_steps(spec, fn, names)
     tool = watch.COVERAGE_ID
 
     def line(code, number):
@@ -1001,6 +1004,24 @@ def traced(spec, fn):
         watch.set_events(tool, 0)
         watch.register_callback(tool, watch.events.LINE, None)
         watch.free_tool_id(tool)
+
+
+def traced_by_steps(spec, fn, names):
+    """traced with a trace function, called at every line of the notes."""
+    def local(frame, event, arg):
+        if event == 'line':
+            spec.executed.setdefault(frame.f_code.co_filename, set()).add(frame.f_lineno)
+        return local
+
+    def tracer(frame, event, arg):
+        return local if frame.f_code.co_filename in names else None
+
+    old = sys.gettrace()
+    sys.settrace(tracer)
+    try:
+        return fn()
+    finally:
+        sys.settrace(old)
 
 
 def checked(vault, overlays=()):
