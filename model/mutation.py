@@ -132,21 +132,41 @@ def traced(model, start=0):
     """Load the unchanged model and run its examples from the one with the number start on, in the order check runs
     them. Returns, for each line of a note that runs (as 'path:line'), the number of the first example of each chapter
     that reaches it, -1 first where loading reaches it; the number of the first example that does not pass (None if
-    all do, 0 if loading reports a problem); and, for each example, the name of its chapter."""
+    all do, 0 if loading reports a problem); and, for each example, the name of its chapter. Lines are noted with
+    sys.monitoring where Python has it (3.12 and newer), else with a trace function (#242). The two do not mark quite
+    the same lines in each chapter (a function written on one line, for one), nor do two versions of Python; a run
+    compares only what one of them marked."""
     paths, firsts, now, begin, failing = {str(n.path) for n in model.notes.values()}, {}, [-1], [-1], None
-    watch = sys.monitoring
+    watch = getattr(sys, 'monitoring', None)
 
-    def line(code, number):
-        if code.co_filename in paths:
-            seen = firsts.setdefault(f'{code.co_filename}:{number}', [])
+    def noted(path, number):
+        if path in paths:
+            seen = firsts.setdefault(f'{path}:{number}', [])
             if not seen or seen[-1] < begin[0]:
                 seen.append(now[0])
+
+    def line(code, number):
+        noted(code.co_filename, number)
         return watch.DISABLE                             # once per place and chapter: each chapter starts them again
 
-    watch.use_tool_id(watch.COVERAGE_ID, 'mutation')
+    def step(frame, event, arg):
+        if event == 'line':
+            noted(frame.f_code.co_filename, frame.f_lineno)
+        return step
+
+    def call(frame, event, arg):
+        return step if frame.f_code.co_filename in paths else None
+
+    if watch:
+        watch.use_tool_id(watch.COVERAGE_ID, 'mutation')
+    else:
+        old = sys.gettrace()
     try:
-        watch.register_callback(watch.COVERAGE_ID, watch.events.LINE, line)
-        watch.set_events(watch.COVERAGE_ID, watch.events.LINE)
+        if watch:
+            watch.register_callback(watch.COVERAGE_ID, watch.events.LINE, line)
+            watch.set_events(watch.COVERAGE_ID, watch.events.LINE)
+        else:
+            sys.settrace(call)
         model.load()
         failing = 0 if model.problems else None
         examples = model.examples()
@@ -154,13 +174,17 @@ def traced(model, start=0):
         for now[0] in range(start, len(examples)):
             if now[0] == start or chapters[now[0]] != chapters[now[0] - 1]:
                 begin[0] = now[0]
-                watch.restart_events()
+                if watch:
+                    watch.restart_events()
             note, b = examples[now[0]]
             if failing is None and model.run_example(note, b)[0] not in PASS:
                 failing = now[0]
     finally:
-        watch.set_events(watch.COVERAGE_ID, 0)
-        watch.free_tool_id(watch.COVERAGE_ID)
+        if watch:
+            watch.set_events(watch.COVERAGE_ID, 0)
+            watch.free_tool_id(watch.COVERAGE_ID)
+        else:
+            sys.settrace(old)
     return firsts, failing, chapters
 
 
