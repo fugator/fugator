@@ -729,12 +729,15 @@ Die Funktion hinter `:key` ruft `retain` auf; auch sie hält das Modell nicht an
 (let [t (+ (prev t 0) 1)] (every-when true (retain [t] :key (fn [x] (reset-when (< x 2) x)) :for 1.0)))
 ```
 
-Eine Funktion, die der Wert von `main` ist, ruft niemand im Programm auf; ihr folgt der Prüfer nicht:
+Eine Funktion, die der Wert von `main` ist, ruft niemand im Programm auf; ihr folgt der Prüfer nicht. Ebenso wenig einer Funktion, die eine Funktion gibt, der er selbst nicht folgt, hier als Argument des Aufrufs des Parameters `k`:
 
 ```pycon
 >>> facts = gather(read('(let [t (+ (prev t 0) 1)] (reset-when (= t 2) (every-when true t)))\n(fn [x] x)'))
 >>> [calls_of_fn(fn, facts) for fn, owner in facts.notes['fns']]
 [None]
+>>> facts = gather(read('(defop ap [(k (Fn [(Fn [] (Fn [Bool] Int))] Int))] -> Int (k (fn [] (fn [c] (reset-when c 1)))))'))
+>>> [calls_of_fn(fn, facts) for fn, owner in facts.notes['fns']]
+[None, None]
 ```
 
 ## Was das Modell noch nicht enthält
