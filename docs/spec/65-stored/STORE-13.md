@@ -36,5 +36,5 @@ def stored_named(facts):
     names = facts.notes.get('stored-names', [])
     for node in facts.notes.get('stored-reads', []) + facts.notes.get('saves', []):
         if text_of(node.items[1]) not in names:
-            yield Finding('E-SPEICHER-02', node.line, f'{node.items[0].text} nennt {text_of(node.items[1])}, kein Stored')
+            yield Finding('E-SPEICHER-02', node.line, f'{text_of(node)} nennt kein Stored')
 ```

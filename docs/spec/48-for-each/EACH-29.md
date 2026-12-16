@@ -27,3 +27,13 @@ Beim Swap bekommt jedes Element den Zustand, den das Element mit demselben Schl�
 (for-each [x [1 2 2] :key x]
   (let [c (+ (prev c 0) (* 2 x))] c))
 ```
+
+Der Rang zählt, nicht der Wert: 2 und 4 haben denselben Schlüssel 0. Nach dem Swap steht 4 vorn und bekommt die Zelle des ersten Elements mit diesem Schlüssel, die vorher zu 2 gehörte; 2 bekommt die Zelle von 4:
+
+```fuga clean value=[1|2|4],[2|4|8],[3|8|10],[4|12|12]
+(for-each [x [1 2 4] :key (mod x 2)]
+  (let [c (+ (prev c 0) x)] c))
+;; === swap 2
+(for-each [x [1 4 2] :key (mod x 2)]
+  (let [c (+ (prev c 0) x)] c))
+```

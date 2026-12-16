@@ -21,6 +21,32 @@ Aus Schritt 4, Satz 4 ([[ADR-0074]], Satz N42). Was E17 entscheidet, gehört zum
   n)
 ```
 
+Ebenso die Zelle eines `every-when`, die der Bindung folgt, deren ganzer Wert es ist ([[SWAP-18]]):
+
+```fuga clean open=shapes ticks=4
+(let [t (+ (prev t 0) 1)
+      h (every-when (= t 5) t)]
+  h)
+;; === swap 3
+(let [t (+ (prev t 0) 1)
+      h (every-when (= t 5) 2.5)]
+  h)
+```
+
+Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports. Ändert der Swap ihn, liest `main` sie nach dem Swap unter dem neuen; was dann gilt, sagt E17, und das Modell hält an ([[69-swap]]):
+
+```fuga clean open=shapes ticks=4
+(defisland a :tick 60
+  :out [(o Int :init 0)]
+  (send 1 -> o))
+(port a o)
+;; === swap 2
+(defisland a :tick 60
+  :out [(o Float :init 0.0)]
+  (send 1.5 -> o))
+(port a o)
+```
+
 ## Modell
 
 ```python

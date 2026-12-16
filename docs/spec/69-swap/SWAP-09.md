@@ -56,6 +56,24 @@ Zwei Zweige an derselben Stelle, etwa die Zweige zweier `if` nebeneinander, unte
   (+ (if (< t 2) 1 2) (if (< t 3) 3 5)))
 ```
 
+Ebenso, wo nur eine der beiden Fassungen zwei Zweige an derselben Stelle hat:
+
+```fuga clean open=NR-60 ticks=4
+(let [t (+ (prev t 0) 1)]
+  (+ (if (< t 2) 1 2) (if (< t 3) 3 4)))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (+ (if (< t 2) 1 2) 4))
+```
+
+```fuga clean open=NR-60 ticks=4
+(let [t (+ (prev t 0) 1)]
+  (+ (if (< t 2) 1 2) 4))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (+ (if (< t 2) 1 2) (if (< t 3) 3 4)))
+```
+
 Der Zweig eines `if` ist seine Position. Tauschen zwei Zweige mit einer Zelle desselben Namens ihren Code, bleibt jede Zelle an ihrer Position: `x` im ersten Zweig hält 3 und zählt mit dem Code, der jetzt dort steht:
 
 ```fuga clean value=1,2,3,13,23,33

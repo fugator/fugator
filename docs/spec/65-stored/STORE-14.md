@@ -64,3 +64,50 @@ DEFINE.append(declare_stored)
 def type_stored(node, t):
     return t.facts.notes.get('stored-types', {}).get(text_of(node.items[1]), ANY)
 ```
+
+Zur Laufzeit hat ein Inhalt den Typ, den sein `Stored` hatte, als er gespeichert wurde (`saved` in [[STORE-01]]). Hat das `Stored` jetzt einen anderen, nach einem Neustart oder Swap oder über `:was` ([[STORE-18]]), sagt E17, was gilt, und das Modell hält an (Kasten `shapes` in [[69-swap]]):
+
+```python
+def type_text(trees, name):
+    """The type of a Stored as its :type writes it."""
+    return text_of(option(read_parts(declarations(trees)[name], 1)[1], ':type'))
+
+
+def typed(trees, name, held):
+    """A content (type, value) as the Stored gives it now; where it was saved under another type, E17 decides."""
+    if held[0] != type_text(trees, name):
+        raise Unspecified('shapes', f'im Stored {name} liegt ein Wert, der nicht unter dem Typ {type_text(trees, name)} gespeichert wurde')
+    return held[1]
+```
+
+```fuga clean open=shapes ticks=3
+(Stored n :type Int :else 0)
+(let [v (stored n)]
+  (Save n 5)
+  v)
+;; === restart 1
+(Stored n :type Float :else 0.0)
+(stored n)
+```
+
+```fuga clean open=shapes ticks=3
+(Stored a :type Int :else 0)
+(let [v (stored a)]
+  (Save a 7)
+  v)
+;; === restart 1
+(Stored b :type Float :else 0.0 :was [a])
+(stored b)
+```
+
+Derselbe Typ, anders geschrieben, ist derselbe:
+
+```fuga clean value=[0],[5]
+(Stored n :type (List  Int) :else [0])
+(let [v (stored n)]
+  (Save n [5])
+  v)
+;; === restart 1
+(Stored n :type (List Int) :else [0])
+(stored n)
+```

@@ -35,12 +35,38 @@ Zwei Zellen `n` im Ausdruck zweier Bindungen haben verschiedene Stellen, `[main 
   (- b a))
 ```
 
+Die Bindung der Stelle ist die äußerste: Benennt Fassung B die innere Bindung `m` in `k` um, bleibt die Stelle von `n` `[main a n]`:
+
+```fuga clean value=11,22,27,36
+(let [a (let [m (let [n (+ (prev n 0) 1)] n)] m)
+      b (let [n (+ (prev n 0) 10)] n)]
+  (+ a b))
+;; === swap 2
+(let [a (let [k (let [n (+ (prev n 0) 1)] n)] k)
+      b (let [n (+ (prev n 0) 10)] n)]
+  (- b a))
+```
+
 Eine Zelle ohne eigenen Namen trägt den Namen der Bindung, deren ganzer Wert sie ist ([[SWAP-18]]). Wo derselbe Name an derselben Stelle zweimal gebunden wird, sagt kein Text, welche Zelle welche ist ([[NR-60]]):
 
 ```fuga clean open=NR-60 ticks=4
 (+ (let [x (+ (prev x 0) 1)] x) (let [x (+ (prev x 0) 10)] x))
 ;; === swap 3
 (+ (let [x (+ (prev x 0) 1)] x) (let [x (+ (prev x 0) 20)] x))
+```
+
+Ebenso, wo nur eine der beiden Fassungen den Namen an derselben Stelle zweimal bindet:
+
+```fuga clean open=NR-60 ticks=4
+(+ (let [x (+ (prev x 0) 1)] x) (let [x (+ (prev x 0) 10)] x))
+;; === swap 3
+(let [x (+ (prev x 0) 1)] x)
+```
+
+```fuga clean open=NR-60 ticks=4
+(let [x (+ (prev x 0) 1)] x)
+;; === swap 3
+(+ (let [x (+ (prev x 0) 1)] x) (let [x (+ (prev x 0) 10)] x))
 ```
 
 Eine Instanz unter `_` hat keine Bindung, die ihre Stelle nennen könnte ([[NR-42]]):

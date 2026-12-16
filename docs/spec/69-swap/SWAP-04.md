@@ -61,7 +61,7 @@ def instances(p):
             pairs.update(zip([n.path for n in ca if n.path not in pairs], rest))
         left_a = [x for x in ga if x[2].path not in pairs]
         left_b = [x for x in gb if all(x[2] is not v for v in pairs.values())]
-        if bound is not None and len(left_a) == len(left_b) == 1 and 'for-each' not in (left_a[0][1], left_b[0][1]):
+        if bound is not None and len(left_a) == len(left_b) == 1:
             pairs[left_a[0][2].path] = left_b[0][2]
     return pairs
 ```

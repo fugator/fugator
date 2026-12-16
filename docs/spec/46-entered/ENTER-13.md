@@ -21,3 +21,17 @@ Aus E16 Regel 6, Satz 2 ([[ADR-0074]], Satz N50). Z8: Der Zweig `(< 2 t)` tritt 
 (let [t (+ (prev t 0) 1)]
   (if (< 2 t) (if (entered?) 200 t) 0))
 ```
+
+Auch was ein `every-when` sich von den Eintritten seines Kontexts merkt ([[ENTER-08]]), folgt dem Kontext: Nach dem Swap sieht sein Körper keinen Eintritt:
+
+```fuga clean value=1,0,0,0
+(let [t (+ (prev t 0) 1)]
+  (if (< t 100)
+    (every-when true (if (entered?) 1 0))
+    0))
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  (if (< t 100)
+    (every-when true (if (entered?) 1 0))
+    5))
+```

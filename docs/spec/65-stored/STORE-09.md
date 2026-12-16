@@ -36,5 +36,5 @@ def stored_complete(facts):
     for node in facts.notes.get('stored', []):
         missing = [w for w in (':type', ':else') if option(read_parts(node, 1)[1], w) is None]
         if missing:
-            yield Finding('E-FORM-03', node.line, f'dem Stored {node.items[1].text} fehlt {missing[0]}')
+            yield Finding('E-FORM-03', node.line, f'dem Stored {stored_name(node)} fehlt ' + ' und '.join(missing))
 ```

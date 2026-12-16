@@ -5,7 +5,7 @@ title: "Bitgleich nach dem Neustart"
 status: decided
 decisions:
   - "[[ADR-0074]]"
-implementation: "kein eigener Code: `left` ([[STORE-28]]) gibt dem nächsten Lauf den Wert, den das letzte `Save` schrieb, unverändert, und `at_start` ([[STORE-16]]) liest ihn"
+implementation: "kein eigener Code: `left` ([[STORE-28]]) gibt dem nächsten Lauf den Wert, den das letzte `Save` schrieb, unverändert, und `content` ([[STORE-03]]) liest ihn"
 ---
 # STORE-20 Bitgleich nach dem Neustart
 

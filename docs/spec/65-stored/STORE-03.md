@@ -32,13 +32,18 @@ Das erste Beispiel aus F1: Nach dem Neustart liegt vor, was der erste Lauf gespe
 
 ## Modell
 
-`content` gibt, was das letzte `Save` hinterlassen hat, das der lesende Tick sieht: in der eigenen Island jedes aus einem früheren Tick, in einer anderen jedes, dessen Nachricht schon zugestellt wäre ([[STORE-04]]); die Folge ist die der Nachrichten ([[ISLAND-07]], [[STORE-05]]). Sieht der Tick keines, gilt der Inhalt beim Start ([[STORE-16]]).
+`content` gibt, was das letzte `Save` hinterlassen hat, das der lesende Tick sieht: in der eigenen Island jedes aus einem früheren Tick, in einer anderen jedes, dessen Nachricht schon zugestellt wäre ([[STORE-04]]); die Folge ist die der Nachrichten ([[ISLAND-07]], [[STORE-05]]). Sieht der Tick keines, gilt der Inhalt beim Start des Laufs. Das gilt für den Namen selbst, und wo unter ihm nichts ist, für jeden früheren Namen aus `:was` in seiner Folge ([[STORE-18]]); nur wo unter keinem etwas ist, gilt `:else` ([[STORE-16]]). Einen Inhalt, der unter einem anderen Typ gespeichert ist, gibt es nicht heraus ([[STORE-14]]).
 
 ```python
 def content(turn, name):
     """What (stored x) gives in this tick: what the last Save the tick sees left, else what the Stored held when the
-    run began."""
-    seen = [s for s in turn.islands.saves
-            if s.port == name and (s.message.sender == turn.name or turn.islands.arrival(s, turn, 0) <= turn.k)]
-    return in_order_letters(seen)[-1].value if seen else at_start(turn.islands, name)
+    run began; under its name, else under the first name of :was under which something is; where nothing is, :else."""
+    islands = turn.islands
+    for n in sources(islands.trees, name):
+        seen = [s for s in islands.saves
+                if s.port == n and (s.message.sender == turn.name or islands.arrival(s, turn, 0) <= turn.k)]
+        held = in_order_letters(seen)[-1].value if seen else islands.kept.get(n)
+        if held is not None:
+            return typed(islands.trees, name, held)
+    return else_value(islands.trees, name)
 ```

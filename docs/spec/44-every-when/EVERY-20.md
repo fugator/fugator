@@ -5,7 +5,7 @@ title: "Wann ein every-when-Körper geändert ist"
 status: decided
 decisions:
   - "[[ADR-0074]]"
-implementation: "`changed` ([[69-swap]]) vergleicht den Code des Körpers in beiden Fassungen, mit allem, was er über Aufrufe erreicht (`reached` in [[53-purity]]); was nur ein Eingang wie `x` rechnet, zählt nicht"
+implementation: "`changed` ([[69-swap]]) vergleicht den Code des Körpers in beiden Fassungen, mit dem Code jedes `defop` und jeder `fn`, die er mit Namen aufruft, auch über diese (`called`); was nur ein Eingang wie `x` rechnet oder ein Name, den er nur liest, zählt nicht"
 ---
 # EVERY-20 Wann ein every-when-Körper geändert ist
 
@@ -36,5 +36,33 @@ Ruft der Körper einen Operator, dessen Code sich ändert, ist er geändert, und
 (defop doppelt [(x Int)] -> Int (* 1 x))
 (let [t (+ (prev t 0) 1)
       h (every-when (= t 5) (doppelt (* 10 t)))]
+  h)
+```
+
+Ebenso eine `fn`, die er mit ihrem Namen aufruft:
+
+```fuga clean value=2,2,9,9,15,15
+(let [t (+ (prev t 0) 1)
+      f (fn [y] (* 2 y))
+      h (every-when (= t 5) (f t))]
+  h)
+;; === swap 2
+(let [t (+ (prev t 0) 1)
+      f (fn [y] (* 3 y))
+      h (every-when (= t 5) (f t))]
+  h)
+```
+
+Liest der Körper den Namen einer `fn` nur, ruft er sie nicht auf, und er läuft in Tick 3 nicht:
+
+```fuga clean value=1,1,1,1,5,5
+(let [t (+ (prev t 0) 1)
+      f (fn [y] (* 2 y))
+      h (every-when (= t 5) (let [g f] t))]
+  h)
+;; === swap 2
+(let [t (+ (prev t 0) 1)
+      f (fn [y] (* 3 y))
+      h (every-when (= t 5) (let [g f] t))]
   h)
 ```

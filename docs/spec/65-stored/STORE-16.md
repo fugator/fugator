@@ -35,18 +35,20 @@ Ein geänderter `:else` ändert nichts, wo etwas vorhanden ist ([[STORE-31]]):
 
 ## Modell
 
-`at_start` gibt, was ein `Stored` beim Beginn des Laufs hält: was unter seinem Namen vorhanden ist, sonst unter dem ersten früheren Namen aus `:was`, unter dem etwas vorhanden ist ([[STORE-18]]); nur wo nichts ist, rechnet es `:else`, mit den Definitionen des Programms.
+Nur wo unter keinem Namen etwas vorhanden ist ([[STORE-03]], [[STORE-18]]), rechnet `else_value` den Ausdruck hinter `:else`, mit den Definitionen des Programms:
+
+```fuga clean value=6
+(defop doppelt [(x Int)] -> Int
+  (* 2 x))
+(Stored a :type Int :else (doppelt 3))
+(stored a)
+```
 
 ```python
-def at_start(islands, name):
-    """What a Stored holds when the run begins."""
-    pairs = read_parts(declarations(islands.trees)[name], 1)[1]
-    was = option(pairs, ':was')
-    for n in [name] + ([w.text for w in was.items] if was is not None else []):
-        if n in islands.kept:
-            return islands.kept[n]
+def else_value(trees, name):
+    """What the :else of a Stored gives, with the definitions of the program."""
     env = Env({}, {})
     for define in DEFINED:
-        define(islands.trees, env)
-    return evaluate(option(pairs, ':else'), env, Run({}, {}, types=types_of(islands.trees)))
+        define(trees, env)
+    return evaluate(option(read_parts(declarations(trees)[name], 1)[1], ':else'), env, Run({}, {}, types=types_of(trees)))
 ```

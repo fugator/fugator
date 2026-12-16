@@ -79,12 +79,10 @@ class Pair:
     b: object
     ra: list              # the roots of the body in A
     rb: list
-    own: tuple = ((), ())  # for the body of a for-each: its place in A and in B, whose binders the body has
 
     def stellen(self, side):
         """Each name the body binds in this side by its Stelle: Stelle -> the places of the forms that bind it."""
         where = {n.path: (l, d) for n, l, d, _ in walk(self.ra if side is self.a else self.rb)}
-        where.update({p: ((), None) for p in self.own[side is self.b]})
         out = {}
         for b in side.facts.bindings:
             if b.place in where:
@@ -104,7 +102,7 @@ def unclear(what):
 
 ## Instanzen und Elemente
 
-Eine Instanz ist ein Aufruf eines `defop`, dessen Körper Zustand hat, oder ein `for-each`, mit der Bindung, in deren Wert sie steht. `frame` geht eine Stelle von außen nach innen entlang: über jede Instanz und jedes Element auf dem Weg zum Körper, in dem ihr letztes Stück liegt.
+Eine Instanz ist ein Aufruf eines `defop`, dessen Körper Zustand hat, oder ein `for-each`, mit der Bindung, in deren Wert sie steht. `frame` geht eine Stelle von außen nach innen entlang: über jede Instanz und jedes Element auf dem Weg zum Körper, in dem ihr letztes Stück liegt. Ein Element liegt in einem `for-each` und findet seinen Körper über den Schlüssel ([[SWAP-07]]); ordnet der Swap einem `for-each` den Aufruf eines `defop` zu oder umgekehrt ([[SWAP-06]]), findet keine Zelle darin einen Platz.
 
 ```python
 def operators(side, roots):
@@ -129,9 +127,11 @@ def frame(place, p):
     if there is None:
         return None
     here = node_at(p.a.facts, place[:cut])
+    if (head_of(there) == 'for-each') != isinstance(place[cut], tuple):
+        return None                                      # an element finds no body of an operator, nor the reverse
     if isinstance(place[cut], tuple):                    # an element, by its key and rank (SWAP-07, EACH-29)
-        inner = Pair(p.a, p.b, each_parts(here)[2], each_parts(there)[2], ((here.path,), (there.path,)))
-        f = (inner, (), ()) if len(place) == cut + 1 else frame(place[cut + 2:], inner)
+        inner = Pair(p.a, p.b, each_parts(here)[2], each_parts(there)[2])
+        f = frame(place[cut + 2:], inner)
         return f and (f[0], there.path + place[cut:cut + 2] + f[1], f[2])
     f = frame(place[cut + 1:], Pair(p.a, p.b, [defop_of(p.a, here)], [defop_of(p.b, there)]))
     return f and (f[0], there.path + (AT,) + f[1], f[2])
@@ -215,7 +215,7 @@ def moved(cell, top):
 
 ## Der Swap
 
-`swap` beginnt die neue Fassung zur Zeit des nächsten Ticks von `main`, mit den Nachrichten und den `Stored` des Laufs, und legt in jede Island jede Zelle mit Zustand, die es zuordnet. Die oberste Ebene jeder Island, die es behält und die schon gerechnet hat, ist ein zugeordneter Kontext ([[ENTER-13]]); eine Island, die ein Neustart frisch beginnt, tritt in ihrem ersten Tick ein ([[STORE-21]]). Für jedes `every-when`, dessen Körper sich ändert und das rein ist, schreibt es auf, dass der Körper im ersten Tick danach läuft ([[EVERY-16]]); `ran` vergisst das nach diesem Tick. Mit einem Verlust ohne Bestätigung gibt es den alten Lauf zurück.
+`swap` beginnt die neue Fassung zur Zeit des nächsten Ticks von `main`, mit den Nachrichten und den `Stored` des Laufs, und legt in jede Island jede Zelle mit Zustand, die es zuordnet. Die oberste Ebene jeder Island, die es behält und die schon gerechnet hat, ist ein zugeordneter Kontext ([[ENTER-13]]); eine Island, die ein Neustart frisch beginnt, tritt in ihrem ersten Tick ein ([[STORE-21]]). Für jedes `every-when`, dessen Körper sich ändert und das rein ist, schreibt es auf, dass der Körper einmal läuft ([[EVERY-16]]). Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports; ändert der Swap diesen Typ, sagt E17, was gilt, und das Modell hält an (Kasten `shapes`). Mit einem Verlust ohne Bestätigung gibt es den alten Lauf zurück.
 
 ```python
 def body_of(trees, name):
@@ -230,10 +230,23 @@ def on_gpu(cells, side):
             raise Unspecified('gpu-state', f'die Zelle in Zeile {node_at(side.facts, written(place)).line} hält einen Wert auf der GPU')
 
 
+def called(places, facts):
+    """These places and the bodies of each defop and fn that they call by name, also through those (EVERY-20)."""
+    named = facts.notes.get('defops', []) + [(node, owner) for node, owner in facts.notes.get('fns', []) if owner is not None]
+    todo, seen = list(places), []
+    while todo:
+        p = todo.pop()
+        if p not in seen:
+            seen.append(p)
+            todo += [node.path for call, head in facts.notes.get('calls', []) if lies_in(call.path, p)
+                     for node, owner in named if head.binding is owner]
+    return seen
+
+
 def changed(here, there, a, b):
     """Does the swap change the code of the body of an every-when: itself, its literals or what it calls?"""
     def code(node, side):
-        return sorted(text_of(node_at(side.facts, q)) for q in reached([n.path for n in every_when_parts(node)[1]], side.facts))
+        return sorted(text_of(node_at(side.facts, q)) for q in called([n.path for n in every_when_parts(node)[1]], side.facts))
     return code(here, a) != code(there, b)
 
 
@@ -243,24 +256,39 @@ def pure_body(node, side):
     return not any(found_in(n, places, side.facts) for n in every_when_parts(node)[1])
 
 
+def port_types(trees):
+    """The type of each output of each island, as its head writes it."""
+    return {(name, item.items[0].text): text_of(item.items[1]) for name, head in island_heads(trees).items()
+            for item in (head.get(':out').items if head.get(':out') else ())}
+
+
+def sent_typed(s, b):
+    """A message keeps the type of its port: where the swap changes that type, E17 decides (box shapes)."""
+    before, after = port_types(s.islands.trees), port_types(b.trees)
+    changes = {k for k in after if before.get(k, after[k]) != after[k]}
+    for letter in s.islands.letters:
+        if (letter.message.sender, letter.port) in changes:
+            raise Unspecified('shapes', f'eine Nachricht an {letter.port} hat den Typ {before[(letter.message.sender, letter.port)]}, '
+                                        f'der Port in der neuen Fassung einen anderen')
+
+
 def swap(s, trees, confirm):
     """The swap to the program after the tick of main that the line names."""
     a, b = side_of(s.islands.trees), side_of(trees)
+    sent_typed(s, b)
     new = begin(trees, s.islands.kept, DISPLAY.begins(s.done['main']))
     new.islands.letters, new.islands.arrivals, new.islands.starts, new.islands.saves = (
         s.islands.letters, s.islands.arrivals, s.islands.starts, s.islands.saves)
     lost = False
     for name, cells in s.cells.items():
-        state = {c: v for c, v in cells.items() if not volatile(c, a)}
+        state = {c: v for c, v in cells.items() if not computed_anew(c, a)}
         if name not in new.cells:                        # an island by its name (SWAP-03)
             lost = lost or bool(state)
             continue
         on_gpu(state, a)
         top = Pair(a, b, body_of(a.trees, name), body_of(b.trees, name))
-        new.done[name] = s.done[name]
         if name in s.ran:                                # its top level ran: a context the swap finds, no entry (ENTER-13)
             new.cells[name][(TOP, ENTRY)] = True
-            new.ran.add(name)
         for cell, value in state.items():
             there = moved(cell, top)
             lost = lost or not there
@@ -273,12 +301,28 @@ def swap(s, trees, confirm):
     return s if lost and not confirm else new
 
 
-def ran(islands, name, k, effects):
-    islands.forced.pop(name, None)
-
-
 SWAPS.append(swap)
-TOLD.append(ran)
+```
+
+Die Hinweise eines Swaps, `Moved` und `Keep`, kennt das Modell nicht; es hält an ihnen an (Kasten `hints`):
+
+```python
+@scanner('Moved')
+@scanner('Keep')
+def scan_hint(node, scope, owner, facts):
+    leave_open(facts, 'hints', f'ein Hinweis für den Swap in Zeile {node.line}')
+```
+
+```fuga clean open=hints
+(Moved [main a] [main b])
+(let [b (+ (prev b 0) 1)]
+  b)
+```
+
+```fuga clean open=hints
+(let [a (+ (prev a 0) 1)
+      k (Keep [main a])]
+  a)
 ```
 
 Ein Wert auf der GPU in einer Zelle hält am Kasten `gpu-state` an:

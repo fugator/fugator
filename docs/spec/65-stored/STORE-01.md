@@ -27,6 +27,30 @@ Ein `Save` steht unter den Wirkungen des Ticks, mit dem Namen des `Stored` als Z
   a)
 ```
 
+Als Wirkung macht `Save` einen Körper unrein: Ändert ein Swap den Körper eines `every-when`, der speichert, läuft er nicht einmal sofort, sondern wartet auf seine Bedingung ([[EVERY-16]]):
+
+```fuga clean value=10,10,10,10,51,51
+(Stored n :type Int :else 0)
+(let [t (+ (prev t 0) 1)
+      x (* 10 t)
+      h (every-when (= t 5) (let [y x] (Save n y) y))]
+  h)
+;; === swap 2
+(Stored n :type Int :else 0)
+(let [t (+ (prev t 0) 1)
+      x (* 10 t)
+      h (every-when (= t 5) (let [y (+ x 1)] (Save n y) y))]
+  h)
+```
+
+Wo keine Wirkung stehen darf, im Körper eines `fn` etwa, hält das Modell an einem `Save` an wie an einem `send` (Kasten `effect-purity` in [[62-effects]]):
+
+```fuga clean open=effect-purity
+(Stored n :type Int :else 0)
+(let [f (fn [x] (Save n x))]
+  (f 1))
+```
+
 Anders geschrieben kennt das Modell `stored` und `Save` nicht (Kasten `signatures` in [[54-types]]). Ein `Save` auf oberster Ebene hat einen großgeschriebenen Kopf und ist nach kern 1.4 eine Deklaration, die nicht zu `main` gehört ([[TICK-05]]); was sie bedeutet, sagt kein Satz (Kasten `library` in [[20-expressions]]):
 
 ```fuga clean open=signatures
@@ -49,7 +73,7 @@ Anders geschrieben kennt das Modell `stored` und `Save` nicht (Kasten `signature
 
 ## Modell
 
-`saved` legt jedes `Save` eines Ticks in den Lauf ab, wie eine Nachricht aus diesem Tick, numeriert in der Folge seiner Wirkungen ([[STORE-04]], [[STORE-05]]); `TOLD` in [[61-ports]] ruft es nach jedem Tick jeder Island.
+`saved` legt jedes `Save` eines Ticks in den Lauf ab, wie eine Nachricht aus diesem Tick, numeriert in der Folge seiner Wirkungen ([[STORE-04]], [[STORE-05]]), den Wert mit dem Typ, den sein `Stored` dabei hat ([[STORE-14]]); `TOLD` in [[61-ports]] ruft es nach jedem Tick jeder Island.
 
 ```python
 @dataclass(frozen=True)
@@ -59,6 +83,11 @@ class Store:
 
     def __str__(self):
         return self.name
+
+
+def stored_name(node):
+    """The name that a Stored, a (stored x) or a Save names."""
+    return node.items[1].text
 
 
 @scanner('stored')
@@ -84,21 +113,23 @@ def scan_save(node, scope, owner, facts):
 
 @form('stored')
 def eval_stored(node, env, run):
-    return content(run.island, node.items[1].text)
+    return content(run.island, stored_name(node))
 
 
 @form('Save')
 def eval_save(node, env, run):
-    run.effects.append((Store(node.items[1].text), evaluate(node.items[2], env, run), node.line))
+    run.effects.append((Store(stored_name(node)), evaluate(node.items[2], env, run), node.line))
     return UNIT
 
 
 def saved(islands, name, k, effects):
-    """Each Save of a tick goes into the run like a message from the tick, in the order of its effects."""
+    """Each Save of a tick goes into the run like a message from the tick, in the order of its effects, its value with
+    the type of the Stored (STORE-14)."""
     clock = islands.clock(name)
     for n, (target, value, line) in enumerate(effects):
         if isinstance(target, Store):
-            islands.saves.append(Letter(Message(name, k, n, clock.time(k)), target.name, value, clock.begins(k)))
+            held = (type_text(islands.trees, target.name), value)
+            islands.saves.append(Letter(Message(name, k, n, clock.time(k)), target.name, held, clock.begins(k)))
 
 
 TOLD.append(saved)

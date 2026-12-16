@@ -23,6 +23,19 @@ Aus Schritt 4, Satz 3 ([[ADR-0074]], Satz N41). Z7, *Ein `if` um die Stelle*: `a
   (if (< t 100) (let [a (+ (prev a 0) 1)] (* 10 a)) 0))
 ```
 
+Wie viele andere Namen der Körper bindet, zählt dabei nicht:
+
+```fuga clean value=3,6,9,48,60,72
+(let [t (+ (prev t 0) 1)
+      u (+ (prev u 0) 2)
+      a (+ (prev a 0) 1)]
+  (+ a u))
+;; === swap 3
+(let [t (+ (prev t 0) 1)
+      u (+ (prev u 0) 2)]
+  (if (< t 100) (let [a (+ (prev a 0) 1)] (+ (* 10 a) u)) 0))
+```
+
 Ist der Name auf einer Seite nicht eindeutig, findet der Swap die Zelle nicht, und ohne `confirm` wird er abgelehnt:
 
 ```fuga clean value=1,2,3,4,5,6

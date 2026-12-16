@@ -33,3 +33,25 @@ Die Island aus Z4 ohne `:resume`: `heute` beginnt neu, mit dem, was `besucher` h
 [(port logik zahl) (port logik frisch)]
 ;; === restart 3
 ```
+
+Wo die Ticks einer Island liegen, die neu beginnt, hängt an der Zeit der Show nach dem Neustart (Kasten `time-values` in [[60-islands]], [[65-stored]]). Mit `:tick 20` läge ihr nächster Tick im alten Takt nicht auf dem Neustart nach Tick 4 von `main`, und das Modell hält an:
+
+```fuga clean open=time-values ticks=6
+(defisland a :tick 20
+  :out [(o Int :init 0)]
+  (let [k (+ (prev k 0) 1)]
+    (send k -> o)))
+(port a o)
+;; === restart 4
+```
+
+Nach Tick 3 liegt er auf dem Neustart, und sie beginnt dort wie beim ersten Start:
+
+```fuga clean value=0,1,1,0,1,1,1
+(defisland a :tick 20
+  :out [(o Int :init 0)]
+  (let [k (+ (prev k 0) 1)]
+    (send k -> o)))
+(port a o)
+;; === restart 3
+```

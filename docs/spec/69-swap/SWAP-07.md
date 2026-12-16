@@ -31,3 +31,26 @@ Ein Element mit einem neuen Schlüssel beginnt neu ([[SWAP-13]]); das Element mi
 (for-each [x [1 3] :key x]
   (let [c (+ (prev c 0) x)] c))
 ```
+
+Der Körper eines `for-each` ist ein eigener Körper ([[69-swap]]): Ein Name, den er bindet, zählt im umgebenden Körper nicht mit. Das `a` im Körper von `main` ist dort eindeutig und findet seine Zelle im Zweig wieder ([[SWAP-10]]):
+
+```fuga clean value=1,2,3,40,50,60
+(let [t  (+ (prev t 0) 1)
+      xs (for-each [x [1] :key x] (let [a (+ (prev a 0) x)] a))]
+  (let [a (+ (prev a 0) 1)] a))
+;; === swap 3
+(let [t  (+ (prev t 0) 1)
+      xs (for-each [x [1] :key x] (let [a (+ (prev a 0) x)] a))]
+  (if (< t 100) (let [a (+ (prev a 0) 1)] (* 10 a)) 0))
+```
+
+Der Name, den ein `for-each` an jedes Element bindet, hat seine Stelle im Körper des Elements, auch wenn das `for-each` in Fassung B an anderer Stelle steht. Liest ein `prev` ihn, behält jedes Element diese Zelle:
+
+```fuga clean value=[1|2],[2|4],[2|4],[2|4]
+(for-each [x [1 2] :key x]
+  (+ x (prev x 0)))
+;; === swap 2 confirm
+(let [k 0]
+  (for-each [x [1 2] :key x]
+    (+ x (prev x k))))
+```

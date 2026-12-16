@@ -35,6 +35,6 @@ def type_save(node, t):
     if len(node.items) != 3:
         return UNIT_TYPE
     want, got = t.facts.notes.get('stored-types', {}).get(text_of(node.items[1]), ANY), type_of(node.items[2], t)
-    t.expect(want, got, node.line, f'der Wert für das Stored {text_of(node.items[1])}')
+    t.expect(want, got, node.line, 'der Wert für das Stored')
     return UNIT_TYPE
 ```

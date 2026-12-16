@@ -37,5 +37,5 @@ def stored_options(facts):
         pairs = read_parts(node, 1)[1]
         word = twice(pairs) or next((k.text for k, v in pairs if k.text not in STORED_WORDS), None)
         if word:
-            yield Finding('E-FORM-03', node.line, f'{word} am Stored {node.items[1].text}')
+            yield Finding('E-FORM-03', node.line, f'{word} am Stored {stored_name(node)}')
 ```

@@ -29,15 +29,15 @@ STAGE = ';; ==='
 @dataclass
 class Version:
     text: str             # the block with every line outside this version left empty
-    kind: str = None      # how it begins: None for the first, 'restart' or 'swap' after a line ;; ===
-    after: int = 0        # the tick of main after which it begins
-    confirm: bool = False # the line confirms every loss of this restart or swap
+    kind: str             # how it begins: None for the first, 'restart' or 'swap' after a line ;; ===
+    after: int            # the tick of main after which it begins
+    confirm: bool         # the line confirms every loss of this restart or swap
 
 
 def stage_of(line, n, before):
     """(kind, k, confirm) of a line ;; === kind k [confirm] (ADR-0076); k counts the ticks of main and grows."""
     words = line.split()[2:]
-    if (words[:1] not in (['restart'], ['swap']) or len(words) not in (2, 3) or not (words[1].isascii() and words[1].isdigit())
+    if (words[:1] not in (['restart'], ['swap']) or len(words) < 2 or not set(words[1]) <= set('0123456789')
             or words[2:] not in ([], ['confirm']) or int(words[1]) <= before):
         raise ValueError(f'Zeile {n}: {line.strip()} ist keine Zeile ;; === restart k oder ;; === swap k mit k nach {before}')
     return words[0], int(words[1]), len(words) == 3
@@ -50,13 +50,13 @@ def versions(text):
     for n, line in enumerate(lines, 1):
         if line.split()[:2] == STAGE.split():
             stages.append((n,) + stage_of(line, n, stages[-1][2] if stages else 0))
-    bounds = [0] + [n for n, *_ in stages] + [len(lines) + 1]
+    cuts = [0] + [n for n, *_ in stages]
     out = []
-    for i, (lo, hi) in enumerate(zip(bounds, bounds[1:])):
+    for i, lo in enumerate(cuts):
+        part = lines[lo:cuts[i + 1] - 1] if i < len(stages) else lines[lo:]
         kind, after, confirm = stages[i - 1][1:] if i else (None, 0, False)
-        empty = not ''.join(lines[lo:hi - 1]).strip()
-        kept = type(text)('\n'.join(line if lo < n < hi else '' for n, line in enumerate(lines, 1)))
-        out.append(Version(out[-1].text if kind == 'restart' and empty else kept, kind, after, confirm))
+        kept = type(text)('\n'.join([''] * lo + part + [''] * (len(lines) - lo - len(part))))
+        out.append(Version(out[-1].text if kind == 'restart' and not ''.join(part).strip() else kept, kind, after, confirm))
     return out
 ```
 
@@ -73,6 +73,14 @@ ValueError: Zeile 2: ;; === swop 2 ist keine Zeile ;; === restart k oder ;; === 
 Traceback (most recent call last):
     ...
 ValueError: Zeile 4: ;; === swap 2 ist keine Zeile ;; === restart k oder ;; === swap k mit k nach 2
+>>> versions('1\n;; === swap x')
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 2: ;; === swap x ist keine Zeile ;; === restart k oder ;; === swap k mit k nach 0
+>>> versions('1\n;; === swap 2 bitte')
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 2: ;; === swap 2 bitte ist keine Zeile ;; === restart k oder ;; === swap k mit k nach 0
 ```
 
 Ein Befund in einer Fassung, die nach einem Neustart wieder läuft, zählt einmal:
@@ -130,6 +138,18 @@ def declarations(trees):
 ```fuga open=library
 (let [a (Stored n :type Int :else 0)]
   1)
+```
+
+```fuga clean open=library
+(Stored)
+0
+```
+
+Den Namen einer Deklaration, der eine Angabe fehlt, nennt `(stored x)` trotzdem; der Prüfer meldet dort nur, was fehlt ([[STORE-09]], [[STORE-13]]):
+
+```fuga finding=E-FORM-03@1
+(Stored n)
+(stored n)
 ```
 
 ![[STORE-09]]
@@ -201,7 +221,7 @@ def else_free(facts):
     for node in facts.notes.get('stored', []):
         given = option(read_parts(node, 1)[1], ':else')
         if given is not None and found_in(given, places, facts):
-            yield Finding('E-FREI-01', node.line, f':else des Stored {node.items[1].text} ist nicht umgebungsfrei')
+            yield Finding('E-FREI-01', node.line, f':else des Stored {stored_name(node)} ist nicht umgebungsfrei')
 ```
 
 ## Ein neuer Name
@@ -214,9 +234,9 @@ def else_free(facts):
 
 ## Neustart
 
-Nach einem Neustart beginnt `main` wie beim ersten Start, denn sie hat keinen Kopf und damit kein `:resume` ([[ISLAND-15]]). Eine Island, die nicht wieder aufnimmt, beginnt ebenso; eine, die wieder aufnimmt, rechnet mit ihren Zellen weiter. Eine Nachricht aus dem alten Lauf kommt im neuen nicht an. Die Zeit der Show läuft weiter, wo sie stand (E6: „Die Show-Zeit läuft weiter, wo sie stand.“): Das Modell rechnet die Ticks jeder Island nach dem Neustart in ihrem Takt weiter, und eine Island, die wieder aufnimmt, rechnet ihren nächsten Tick, als hätte der Host nicht angehalten.
+Nach einem Neustart beginnt `main` wie beim ersten Start, denn sie hat keinen Kopf und damit kein `:resume` ([[ISLAND-15]]). Eine Island, die nicht wieder aufnimmt, beginnt ebenso; eine, die wieder aufnimmt, rechnet mit ihren Zellen weiter, und ihren nächsten Tick in ihrem Takt, als hätte der Host nicht angehalten (Z4; E6: „Die Show-Zeit läuft weiter, wo sie stand.“). Eine Nachricht aus dem alten Lauf kommt im neuen nicht an. Wo die Ticks einer Island liegen, die neu beginnt, hängt an der Zeit der Show nach dem Neustart, und die gehört nicht zu diesem Paket (Kasten `time-values` in [[60-islands]]): Liegen sie in ihrem Takt von vorn ab dem Neustart oder in ihrem alten Takt? Das Modell rechnet nur, wo beides dasselbe gibt: wo ihr nächster Tick genau zum Neustart beginnt. Dann ist seine Zeit nicht gerundet, denn der Neustart liegt auf einem Tick von `main` ([[ISLAND-01]]), und beide Takte geben dieselben Zeiten. Sonst hält es an.
 
-Ein Lauf ist eine `Session`: die Islands des Programms, ihre Zellen, wie viele Ticks jede begonnen hat und welche in ihm schon gerechnet haben. `begin` beginnt einen Lauf zur Zeit `now`: Jede Island beginnt mit ihrem ersten Tick, der dann oder später beginnt, ohne Zellen, außer denen, die ihre Zellen und Ticks mitbringen. `run_session` rechnet die Läufe und Fassungen eines Blocks nacheinander und gibt, was `main` in ihren Ticks gibt, wie `run_ticks` ([[TICK-01]]). Eine Trennzeile gilt, wenn der Tick von `main` nach dem, den sie nennt, beginnt; ein Tick einer anderen Island, der vorher beginnt, gehört zum Lauf davor. `restart` beginnt den neuen Lauf; ist das Programm ein anderes, folgt der Swap beim Start ([[STORE-29]]).
+Ein Lauf ist eine `Session`: die Islands des Programms, ihre Zellen, wie viele Ticks jede begonnen hat und welche in ihm schon gerechnet haben. `begin` beginnt einen Lauf zur Zeit `now`: Jede Island beginnt mit ihrem ersten Tick, der dann oder später beginnt (`first_from`), ohne Zellen, außer denen, die ihre Zellen und Ticks mitbringen. `run_session` rechnet die Läufe und Fassungen eines Blocks nacheinander und gibt, was `main` in ihren Ticks gibt, wie `run_ticks` ([[TICK-01]]). Eine Trennzeile gilt, wenn der Tick von `main` nach dem, den sie nennt, beginnt; ein Tick einer anderen Island, der vorher beginnt, gehört zum Lauf davor. `restart` beginnt den neuen Lauf; ist das Programm ein anderes, folgt der Swap beim Start ([[STORE-29]]).
 
 ```python
 SWAPS = []                # function(session, trees, confirm) -> the session after a swap to the program (69-swap)
@@ -230,12 +250,20 @@ class Session:
     ran: set              # the islands that computed a tick in this run or bring their cells along
 
 
+def first_from(clock, now):
+    """The first tick of a clock that begins at now or later."""
+    k = 0
+    while clock.begins(k) < now:
+        k += 1
+    return k
+
+
 def begin(trees, kept, now=0, carried=None):
     """A run of the program from time now on, the Stored holding what kept says: each island without cells from its first
     tick that begins at now or later, except those that bring their cells and ticks along."""
     islands = Islands(trees, island_heads(trees), [t for t in trees if is_call(t) and t.items[0].text == 'Control'], {}, kept=kept)
     names = ['main'] + list(islands.heads) + (['show'] if islands.controls else [])
-    done = {n: islands.clock(n).begun(now - 1) if now else 0 for n in names}
+    done = {n: first_from(islands.clock(n), now) for n in names}
     cells = {n: {} for n in names}
     for n, (c, d) in (carried or {}).items():
         cells[n], done[n] = c, d
@@ -260,10 +288,15 @@ def run_session(text, ticks, size=None):
 
 def restart(s, trees, confirm):
     """The host starts anew: main and each island that does not resume begin as at the first start, one that resumes
-    computes on; the Stored hold what the run left; no message of the run before arrives."""
+    computes on; the Stored hold what the run left; no message of the run before arrives. Where the ticks of an island
+    that begins anew lie depends on the show time (box time-values), except where its next tick begins at the restart."""
     now = DISPLAY.begins(s.done['main'])
     carried = {n: (s.cells[n], s.done[n]) for n, head in s.islands.heads.items() if resumes(head)}
     again = begin(s.islands.trees, left(s.islands), now, carried)
+    for n, k in again.done.items():
+        clock = again.islands.clock(n)
+        if n not in carried and clock.begins(k) != now:
+            raise Unspecified('time-values', f'der erste Tick der Island {n} nach dem Neustart läge nicht genau auf ihm')
     return again if [text_of(t) for t in trees] == [text_of(t) for t in s.islands.trees] else SWAPS[0](again, trees, confirm)
 ```
 
