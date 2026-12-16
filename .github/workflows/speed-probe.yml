@@ -17,7 +17,6 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         py: ["3.13", "pypy3.11"]
-    name: probe2 (${{ matrix.os }}, ${{ matrix.py }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
@@ -28,4 +27,4 @@ jobs:
       - name: check without drivers (what the self-test runs 110 times)
         run: python -V && s=$(date +%s) && python model/spec.py check --no-drivers | tail -2 && echo "no-drivers $(( $(date +%s)-s )) s" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: full check
-        run: s=$(date +%s) && python model/spec.py check > out.txt; e=$?; grep -E "small.py|islands.py|guarantee|Examples|Code:|Result" out.txt; grep -c "korpus.py" out.txt; echo "full check $(( $(date +%s)-s )) s, exit $e" | tee -a "$GITHUB_STEP_SUMMARY"; exit $e
+        run: s=$(date +%s) && python model/spec.py check > out.txt; e=$?; grep -v "^  ok\|^  proposed\|^  open \|^  interpretation" out.txt | tail -20; echo "full check $(( $(date +%s)-s )) s, exit $e" | tee -a "$GITHUB_STEP_SUMMARY"; exit $e
