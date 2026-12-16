@@ -989,11 +989,14 @@ Einer dieser Typen ist `Id` ([[IFACE-01]], [[COLL-15]], [[EACH-21]]); einen Wert
 KNOWN = ('Int', 'Float', 'Bool', 'String', 'Keyword', 'Unit', 'Id')
 TYPE_HEADS = ('List', 'Fn', 'Events', 'Op', 'Seq')     # the heads of types written with arguments that the model knows (T3)
 NAMED = []                # functions(name, typing) -> True where the program defines a type of this name (chapters 56, 59)
+WAITING_TYPES = []        # functions(name) -> True where a type of this name waits for what another chapter reports or asks (chapter 70)
 
 
 def type_from(node, t, rigid=None):
     """The type written at the place of a type (T3). rigid: the type variables of a defop or an interface by name;
     None where no type variable may stand (TYPE-09)."""
+    if is_name(node) and any(waits(node.text) for waits in WAITING_TYPES):
+        return ANY
     if is_name(node) and node.text in KNOWN:
         return Con(node.text)
     if is_name(node) and node.text[:1].islower() and rigid is not None:

@@ -36,9 +36,9 @@ Ohne das erste `a` hat der Körper einen Ausdruck, und der Wert ist 2:
   a)
 ```
 
-`(send a -> p)` hat den Typ `Unit` ([[EFFECT-19]]) und darf deshalb vor dem letzten Ausdruck stehen. Den Typ von `send` nennt kein Satz, aber entschiedener Text setzt ihn voraus: Nach der Karte zu F2 geht `(when neu (for-each [x xs] (send x -> p)))`, und das geht nur, wenn `(send x -> p)` den Typ `Unit` hat ([[EFFECT-05]]). Nach dem Satz sendet das Programm in jedem Tick 2 an `p`, und sein Wert ist 2. Ob `main` einen Port `p` hat, den niemand deklariert, ist offen, und dort hält das Modell an (Kasten `main-ports` in [[62-effects]]):
+`(send a -> p)` hat den Typ `Unit` ([[EFFECT-19]]) und darf deshalb vor dem letzten Ausdruck stehen. Den Typ von `send` nennt kein Satz, aber entschiedener Text setzt ihn voraus: Nach der Karte zu F2 geht `(when neu (for-each [x xs] (send x -> p)))`, und das geht nur, wenn `(send x -> p)` den Typ `Unit` hat ([[EFFECT-05]]). Nach dem Satz sendet das Programm in jedem Tick 2 an `p`, und sein Wert ist 2; `p` ist ein Ausgang von `main` ([[PORT-32]]):
 
-```fuga clean open=main-ports
+```fuga clean value=2,2 effects=2->p,2->p
 (let [a 2]
   (send a -> p)
   a)

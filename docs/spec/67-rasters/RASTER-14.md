@@ -36,7 +36,7 @@ Eine Wirkung im Delegate meldet das Modell nicht als Zustand; es hält an ihr an
 ```pycon
 >>> facts = gather(read('(generate (rel 1.0) (fn [p] (send 1 -> aus) 1.0))'))
 >>> [(f.code, f.line) for f in RULES['GPU-36'](facts)], facts.undetermined
-([('E-GPU-12', 1)], ['main-ports: aus in Zeile 1', 'effect-purity: send in Zeile 1 steht, wo keine Wirkung stehen darf'])
+([('E-GPU-12', 1)], ['effect-purity: send in Zeile 1 steht, wo keine Wirkung stehen darf'])
 ```
 
 ## Modell
