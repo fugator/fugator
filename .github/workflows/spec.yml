@@ -10,18 +10,24 @@
 # its own at the same time (#240), mutation and risk on Linux; drafts are not checked; a newer push
 # cancels the run of the same pull request.
 #
-# How long a job may run: check and the self-test 150 minutes each; the self-test runs the drivers in
-# its copies only over the small programs up to the number of nodes selftest.py names (ADR-0045), and
-# with the Islands package the job took 27 minutes on Linux (#193, #200), with Islands and Raster und
-# GPU together more than 40 (#207). On main after them it took 52 minutes on Python 3.10, where the
-# self-test ran about two and a half times as long as on 3.13; since then every job runs on 3.13
-# (#213). With Typen, Records und match it took about 75 minutes on Linux, where spec.py check alone
-# ran 47 to 53 minutes against 25 on Windows (#234). After it, main took 87 minutes on Windows, and
-# with Module spec.py check alone ran 71 minutes there before the self-test, which needs about 40 more
-# (#238); since then the two run at the same time (#240). risk 20. mutation 300 for each of its four
-# parts, since every change it makes loads the model anew and runs every example (#183); in one job it
-# ran longer than 60 with the Islands package (#200), 99 minutes before Raster und GPU came in (#207),
-# and longer than 180 with Typen, Records und match (#219); since #222 it runs in four parts at once.
+# How long a job may run: every job up to 360 minutes, the most GitHub allows on its own runners, so
+# that only a run that hangs is ended; Johannes chose on a card on 2026-12-16 that a time no longer
+# turns a check red. Each job that does work ends with a step that writes its minutes into the summary
+# of the run and gives a warning when they pass its budget: spec.py check 60, the self-test 45, each
+# part of mutation 60, risk 20; the warning changes no result. Until then a job was ended at a limit
+# and failed, and the limits grew with the specification: check and the self-test 150 minutes each,
+# where the self-test runs the drivers in its copies only over the small programs up to the number of
+# nodes selftest.py names (ADR-0045), and with the Islands package the job took 27 minutes on Linux
+# (#193, #200), with Islands and Raster und GPU together more than 40 (#207). On main after them it
+# took 52 minutes on Python 3.10, where the self-test ran about two and a half times as long as on
+# 3.13; since then every job runs on 3.13 (#213). With Typen, Records und match it took about 75
+# minutes on Linux, where spec.py check alone ran 47 to 53 minutes against 25 on Windows (#234). After
+# it, main took 87 minutes on Windows, and with Module spec.py check alone ran 71 minutes there before
+# the self-test, which needs about 40 more (#238); since then the two run at the same time (#240). risk
+# 20. mutation 300 for each of its four parts, since every change it makes loads the model anew and
+# runs every example (#183); in one job it ran longer than 60 with the Islands package (#200), 99
+# minutes before Raster und GPU came in (#207), and longer than 180 with Typen, Records und match
+# (#219); since #222 it runs in four parts at once.
 name: spec
 
 on:
@@ -54,8 +60,15 @@ jobs:
           - {os: ubuntu-latest, python: "3.13"}
           - {os: windows-latest, python: "3.13"}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    timeout-minutes: 360
+    env:
+      LABEL: spec.py check (${{ matrix.os }}, ${{ matrix.python }})
+      BUDGET: 60
     steps:
+      # The first step of every job that does work notes when it began; its last reports how long it ran.
+      - &begin
+        name: Note when the job began
+        run: echo "BEGAN=$(date +%s)" >> "$GITHUB_ENV"
       # The same two steps begin every job (YAML anchors), so that every job checks the same thing.
       - &checkout
         uses: actions/checkout@v7
@@ -76,6 +89,15 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python model/spec.py check
+      - &report
+        name: Report the time
+        if: ${{ !cancelled() }}
+        run: |
+          minutes=$(( ($(date +%s) - ${BEGAN:?}) / 60 ))
+          echo "$LABEL: $minutes minutes, budget $BUDGET" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$minutes" -gt "$BUDGET" ]; then
+            echo "::warning title=Time budget::$LABEL ran $minutes minutes, its budget is $BUDGET. Only reported: the result stays as it is."
+          fi
 
   selftest:
     if: ${{ !github.event.pull_request.draft }}
@@ -84,12 +106,17 @@ jobs:
       fail-fast: false
       matrix: *systems
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    timeout-minutes: 360
+    env:
+      LABEL: selftest (${{ matrix.os }}, ${{ matrix.python }})
+      BUDGET: 45
     steps:
+      - *begin
       - *checkout
       - *merge-main
       - *setup-python
       - run: python model/selftest.py
+      - *report
 
   # The two names the ruleset of main requires, check (ubuntu-latest, 3.13) and check (windows-latest,
   # 3.13): each passes only if spec.py check and the self-test passed on both systems, since GitHub gives
@@ -101,7 +128,7 @@ jobs:
       fail-fast: false
       matrix: *systems
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 360
     steps:
       - env:
           CHECK: ${{ needs.spec-check.result }}
@@ -119,21 +146,26 @@ jobs:
       matrix:
         part: [1, 2, 3, 4]
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 360
+    env:
+      LABEL: mutation part ${{ matrix.part }} of 4
+      BUDGET: 60
     steps:
+      - *begin
       - *checkout
       - *merge-main
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - run: python model/mutation.py --part ${{ matrix.part }}/4
+      - *report
 
   # The name the ruleset of main requires: it passes only if all four parts passed.
   mutation:
     if: ${{ always() && !github.event.pull_request.draft }}
     needs: mutation-part
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 360
     steps:
       - env:
           PARTS: ${{ needs.mutation-part.result }}
@@ -144,8 +176,12 @@ jobs:
   risk:
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 360
+    env:
+      LABEL: risk
+      BUDGET: 20
     steps:
+      - *begin
       - *checkout
       - *merge-main
       - uses: actions/setup-python@v7
@@ -159,3 +195,4 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh pr edit "${{ github.event.pull_request.number }}" --add-label "class:${{ steps.risk.outputs.class }}"
+      - *report
