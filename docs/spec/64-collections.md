@@ -744,6 +744,8 @@ def has_state(node, facts):
             return True
     if any(lies_in(n.path, b.path) for n in facts.notes.get('every-whens', []) for b in body):
         return True
+    if any(lies_in(n.path, b.path) for n, what in library_cells(facts) for b in body):
+        return True
     calls = [(call_, cell, read) for call_, cell, read in derived(facts) if any(lies_in(call_.path, b.path) for b in body)]
     if any(cell is not None for call_, cell, read in calls):
         return True

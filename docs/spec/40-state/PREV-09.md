@@ -58,4 +58,7 @@ def stateful_call_in_start(facts):
         if cell is not None:
             yield from per_place(facts, [p for p in prevs if in_start_of(call.path, p)], call.line, 'E-REIN-05',
                                  f'der Startwert ruft einen Operator mit Zustand auf: {cell}')
+    for node, what in library_cells(facts):
+        yield from per_place(facts, [p for p in prevs if in_start_of(node.path, p)], node.line, 'E-REIN-05',
+                             f'der Startwert hat eigenen Zustand: {what}')
 ```

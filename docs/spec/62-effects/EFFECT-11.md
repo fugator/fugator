@@ -20,16 +20,16 @@ Dieses Programm gibt den Hinweis in Zeile 2. Was ein `output` ausgibt, kennt das
   (output main (fill (rel 1.0) (rgb 1.0 0.0 0.0))))
 ```
 
-`send` im Körper eines `every-when` gibt keinen Hinweis. Ob `main` einen Port `p` hat, den niemand deklariert, ist offen, und dort hält das Modell an (Kasten `main-ports`):
+`send` im Körper eines `every-when` gibt keinen Hinweis; `p` ist ein Ausgang von `main` ([[PORT-32]]):
 
-```fuga clean open=main-ports
+```fuga clean value=(),() effects=1->p,1->p
 (every-when true
   (send 1 -> p))
 ```
 
-`(every n k)` steht für `(every-when (pulse-every n) k)` (kern 1.2); auch dort gibt ein `output` den Hinweis. Die Umschreibung löst das Modell nicht auf (Kasten `rewrites` in [[40-state]]):
+`(every n k)` steht für `(every-when (pulse-every n) k)` (kern 1.2); auch dort gibt ein `output` den Hinweis. Den Port `main` hält das Modell offen (Kasten `outputs`):
 
-```fuga finding=W-HINWEIS-10@1 open=rewrites
+```fuga finding=W-HINWEIS-10@1 open=outputs
 (every 2 (output main 1))
 ```
 

@@ -76,12 +76,12 @@ Wo Wirkungen stehen dürfen, ist dasselbe `when` bestimmt:
   (when an (nothing)))
 ```
 
-Steht in `k` eine Wirkung, meldet der Prüfer das `when`, und an der Wirkung hält das Modell weiter an (Kasten `effect-purity`); an `p`, das auf oberster Ebene niemand deklariert, hält es außerdem am Kasten `main-ports` an:
+Steht in `k` eine Wirkung, meldet der Prüfer das `when`, und an der Wirkung hält das Modell weiter an (Kasten `effect-purity`):
 
 ```pycon
 >>> facts = gather(read('(let [f (fn [an] (when an (send 1 -> p)))]\n  (f true))'))
 >>> [(f.code, f.line) for f in when_where_no_effect(facts)], [q.split(':')[0] for q in facts.undetermined]
-([('E-REIN-02', 1)], ['main-ports', 'effect-purity'])
+([('E-REIN-02', 1)], ['effect-purity'])
 ```
 
 ## Modell

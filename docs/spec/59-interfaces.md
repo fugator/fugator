@@ -246,11 +246,12 @@ def declare_interfaces(t):
 
 def declare_where(t):
     """:where [(I t) …] at a defop: an interface of the program for a type variable of its signature (IFACE-03); an
-    interface of the library, such as Lerp, only the library knows (NM)."""
+    interface of the library the model has (Lerp, 63-transitions) like one of the program; any other interface of the
+    library, such as Eq, only the library knows (NM)."""
     for node, b in t.facts.notes.get('defops', []):
         value = option_value(node, ':where') if b in t.signatures else None
         for iface, var in where_parts(value) or ():
-            if iface.text not in interfaces_of(t):
+            if iface.text not in interfaces_of(t) and iface.text not in [i for i, typ in LIBRARY_INSTANCES]:
                 leave_open(t.facts, 'library', f'das Interface {iface.text} in Zeile {iface.line}')
             elif var.text not in t.signatures[b].rigid:
                 leave_open(t.facts, 'NR-96', f':where nennt {var.text}, das kein Parameter und nicht das Ergebnis von {b.name} hat, in Zeile {var.line}')
@@ -283,6 +284,7 @@ def declare_instances(t):
         iface, typ_node, methods = instance_parts(node)
         if iface.text not in interfaces_of(t):
             leave_open(t.facts, 'library', f'das Interface {iface.text} in Zeile {iface.line}')
+            t.facts.notes.setdefault('instances-elsewhere', set()).add((iface.text, show_type(type_from(typ_node, t))))
             continue
         key = (iface.text, show_type(type_from(typ_node, t)))
         if key in table:
@@ -353,6 +355,10 @@ def record_equality(whole, node, t):
     return whole.name in t.facts.notes['derived-eq']
 
 
+LIBRARY_INSTANCES = []    # (interface, type) for each instance the library has (63-transitions: Lerp for Float); an instance
+                          # the program writes of an interface of the library only the library knows (instances-elsewhere)
+
+
 def where_holds(interface, typ, node, t):
     """What :where asks at a use (IFACE-03, N14): a type of its own needs an instance of the interface, else E-TYP-12;
     a type variable of the defop the use stands in needs that interface in its :where, else E-TYP-13 at the defop; a
@@ -369,7 +375,8 @@ def where_holds(interface, typ, node, t):
                 if (lies_in(node.path, d.path) and (interface, whole.name) not in t.signatures[b].where
                         and (written is None or where_parts(written) is not None)):
                     t.report('E-TYP-13', d.line, f'{b.name} braucht ({interface} {whole.name}); schreibe :where [({interface} {whole.name})]')
-        elif whole != ANY and (interface, show_type(whole)) not in t.facts.notes['instance-of']:
+        elif whole != ANY and not any((interface, show_type(whole)) in known for known in
+                                      (t.facts.notes['instance-of'], LIBRARY_INSTANCES, t.facts.notes.get('instances-elsewhere', ()))):
             t.report('E-TYP-12', node.line, f'es gibt keine Instanz ({interface} {show_type(whole)})')
     t.soon(check, ready)
 

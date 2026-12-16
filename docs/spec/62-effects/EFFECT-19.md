@@ -14,9 +14,9 @@ Kein entschiedener Satz nennt den Typ, aber entschiedener Text setzt ihn voraus,
 
 Die Gegenposition wäre, dass eine Wirkung den Wert liefert, den sie sendet, wie eine Zuweisung in C. Dann wäre `(send a -> p)` vor dem letzten Ausdruck nach [[LET-12]] ein Fehler, und keines der Programme oben ginge.
 
-Vor dem letzten Ausdruck stehen alle drei ohne Fehler. Das Modell hält an ihren Zielen an (Kästen `main-ports`, `outputs` und `builtin-targets` in [[62-effects]]):
+Vor dem letzten Ausdruck stehen alle drei ohne Fehler. `p` ist ein Ausgang von `main` ([[PORT-32]]); an den Zielen von `output` und `emit` hält das Modell an (Kästen `outputs` und `builtin-targets` in [[62-effects]]):
 
-```fuga clean open=main-ports
+```fuga clean value=2,2 effects=2->p,2->p
 (let [a 2]
   (send a -> p)
   a)

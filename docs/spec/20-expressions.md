@@ -48,6 +48,7 @@ class Facts:
     notes: dict = field(default_factory=dict)           # what single chapters collect for their rules
     top: list = field(default_factory=list)             # the trees on the top level, as the reader gave them
     size: tuple = None                                  # the reference size of main, where the run names one (chapter 67)
+    modules: object = None                              # the modules of the program, as the reader found them (chapter 70)
 
     def note(self, key, entry):
         self.notes.setdefault(key, []).append(entry)
@@ -57,10 +58,11 @@ def leave_open(facts, question, what):
     facts.undetermined.append(f'{question}: {what}')
 ```
 
-Spätere Kapitel hängen sich an fünf Stellen ein: wie ein Name gefunden wird (`LOOKUPS`), was die oberste Ebene um jeden Baum legt (`AROUND`), was sich den ganzen Gang ansieht, wenn er fertig ist (`AFTER`), welche Klammer ohne Kopf ein Wert ist (`BRACKETS`, [[64-collections]]) und was der Prüfer an jedem Aufruf eines Operators ableitet, den das Programm definiert (`DERIVED`): ob der Operator Zustand hat und ob er an der Stelle des Aufrufs liest, jeweils mit dem Weg dorthin ([[DEFOP-19]], [[DEFOP-17]]). Die Regeln über Startwert und `fn` stehen in früheren Kapiteln als die Operatoren und fragen deshalb hier.
+Spätere Kapitel hängen sich an sechs Stellen ein: wie ein Name gefunden wird (`LOOKUPS`), in welchem Aufruf eines Namens, den nichts bindet und der keine Kernform nennt, der Prüfer nichts liest (`WAITING`, [[70-modules]]), was die oberste Ebene um jeden Baum legt (`AROUND`), was sich den ganzen Gang ansieht, wenn er fertig ist (`AFTER`), welche Klammer ohne Kopf ein Wert ist (`BRACKETS`, [[64-collections]]) und was der Prüfer an jedem Aufruf eines Operators ableitet, den das Programm definiert (`DERIVED`): ob der Operator Zustand hat und ob er an der Stelle des Aufrufs liest, jeweils mit dem Weg dorthin ([[DEFOP-19]], [[DEFOP-17]]). Die Regeln über Startwert und `fn` stehen in früheren Kapiteln als die Operatoren und fragen deshalb hier.
 
 ```python
 LOOKUPS = []              # functions(name, scope, in_prev) -> (binding, how) or None
+WAITING = []              # functions(name, scope) -> True if nothing is read under a call of the name, where nothing binds it and it names no core form (chapter 70)
 AROUND = []               # functions(trees) -> frames the top level puts around every tree (chapter 52)
 AFTER = []                # functions(facts) that look at the whole walk once it is done (chapter 52)
 DERIVED = []              # functions(facts) -> (call, way to a cell, way to what it reads at the call) for each call of an operator the program defines; a way is a text, None where there is none (chapter 52)
@@ -91,6 +93,8 @@ def scan(node, scope, owner, facts):
     elif is_call(node) and (is_name(node.items[0]) or is_field_path(node.items[0])):
         text = node.items[0].text
         head = resolve(node.items[0], scope, owner)           # the head of a call is a name like any other
+        if text not in CORE_FORMS and head.binding is None and any(waits(head.name, scope) for waits in WAITING):
+            return                                       # nothing under it is read; a rule or a box says why
         if text in CORE_FORMS and text not in SCANNERS:
             leave_open(facts, 'library', f'Form {text} in Zeile {node.line}')
             return                                       # what stands under a form the model does not know is not read
@@ -149,7 +153,7 @@ def resolve(atom, scope, owner, in_prev=False):
 
 
 def gather(trees):
-    facts = Facts(top=list(trees))
+    facts = Facts(top=list(trees), modules=getattr(trees, 'modules', None))
     around = ()
     for top in AROUND:
         around = top(trees) + around

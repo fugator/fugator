@@ -45,15 +45,15 @@ Welche Deklarationen Nachrichten annehmen, sagen ihre Kapitel; an einer Deklarat
 (melde 1)
 ```
 
-Der Satz spricht nur von Operatoren. Ein `send` auf oberster Ebene an einen Namen, den nichts deklariert, geht ihn nichts an; dort hält das Modell an, weil offen ist, ob `main` solche Ports hat (Kasten `main-ports` in [[62-effects]]):
+Der Satz spricht nur von Operatoren. Ein `send` auf oberster Ebene an einen Namen, den nichts deklariert, geht ihn nichts an; dort ist das Ziel ein Ausgang von `main` ([[PORT-32]]):
 
-```fuga clean open=main-ports
+```fuga clean value=() effects=1->pult
 (send 1 -> pult)
 ```
 
-Holt das Programm mit `use` Namen aus einem anderen Modul, kann `pult` eine Deklaration von dort sein, die Nachrichten annimmt. Welche Namen `use` bringt, kennt das Modell nicht, und es hält an (Kasten `sources` in [[61-ports]]), wie im Körper einer Island:
+Benutzt das Modul ein Modul, das nicht im Programm steht, kann `pult` eine Deklaration von dort sein, die Nachrichten annimmt. Welche Module und Namen die Bibliothek hat, sagt NM, und das Modell hält an (Kasten `library-modules` in [[70-modules]]), wie im Körper einer Island ([[MOD-52]]):
 
-```fuga clean open=sources
+```fuga clean open=library-modules
 (use buehne)
 (defop melde [(x Int)] -> Unit
   (send x -> pult))
@@ -62,17 +62,14 @@ Holt das Programm mit `use` Namen aus einem anderen Modul, kann `pult` eine Dekl
 
 ## Modell
 
-Der Prüfer kennt die Ziele eines `send` aus [[62-effects]]: `show` und `system` und die Deklarationen auf oberster Ebene. Holt das Programm mit `use` Namen aus anderen Modulen, kann eine Deklaration, die Nachrichten annimmt, auch von dort kommen; welche Namen `use` bringt, kennt das Modell nicht (kern 2 Nr. 7), und es hält an einem solchen Ziel am Kasten `sources` an, wie im Körper einer Island (`island_target` in [[61-ports]]).
+Der Prüfer kennt die Ziele eines `send` aus [[62-effects]]: `show` und `system` und die Deklarationen auf oberster Ebene. Benutzt das Modul des Operators ein Modul, das nicht im Programm steht, kann eine Deklaration, die Nachrichten annimmt, auch von dort kommen, und der Prüfer meldet das Ziel nicht; das Modell hält an diesem `use` an ([[MOD-46]]), wie im Körper einer Island (`island_target` und `from_outside` in [[61-ports]]).
 
 ```python
 @rule('EFFECT-20')
 def operator_targets(facts):
-    uses = any(is_call(tree) and tree.items[0].text == 'use' for tree in facts.top)
     for node, target in facts.notes.get('sends', []):
         if in_operator(node, facts) and target not in BUILTIN_TARGETS and not declared(target, facts):
-            if uses:
-                leave_open(facts, 'sources', f'send an {target} in Zeile {node.line}, vielleicht aus einem anderen Modul')
-            else:
+            if not from_outside(node, facts):            # else the module may bring it; MOD-46 stops at library-modules
                 yield Finding('E-PORT-04', node.line, f'ein Operator sendet an {target}; dieses Ziel gibt es für ihn nicht')
 ```
 

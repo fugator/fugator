@@ -5,7 +5,8 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119 and RFC 817
 Draft 0.3, from the first step of the engine on. Fugator is an engine for GPU live coding
 (Rust, wgpu); Fuga is its language. This repository holds the design, a specification that runs,
 and the engine, which begins as a reference on the CPU that the model judges (ADR-0053 to
-ADR-0055). Draft 0.1 (`docs/brainstorming/agents-draft-0.1.md`) stays the source for the rules
+ADR-0055). Beside them, the spikes S1 to S3 measure on real hardware what the architecture
+assumes; they are not the engine (ADR-0084). Draft 0.1 (`docs/brainstorming/agents-draft-0.1.md`) stays the source for the rules
 the larger engine will need.
 
 ## Authority
@@ -54,6 +55,7 @@ were rewritten, the vault would be the same (ADR-0055).
 | `model/` | `spec.py` (load, check, report), `mutation.py`, `selftest.py` | English |
 | `model/drivers/` | checks over many programs or runs | English |
 | `engine/` | the engine: its Rust code and tests, the commit of `main` whose model judges it, and its comparison with that model; `engine/README.md` says what is there | English |
+| `spikes/` | the spikes S1 to S3: programs in Rust that measure on real hardware; not the engine, not judged by the model; their reports lie in `docs/research/` | English |
 | `.claude/skills/` | procedures for agents, one folder each, in the open Agent Skills format | English |
 | `.claude/agents/` | which model plays which role in Claude Code: one short file per role, no procedure | English |
 | `.github/` | the forms for issues, the template for pull requests, the checks that run on each | English |
@@ -87,8 +89,8 @@ Types of notes, properties, blocks and the life of a decision are described in
 
 ## Checks
 
-Run from the repository root. Python 3.13 or newer, standard library only; the tools write
-nothing to disk.
+Run from the repository root. Python 3.11 or newer, standard library only; `spec.py` also runs under
+PyPy. The tools write nothing to disk.
 
 - `python model/spec.py check`: the vault, every example, wording, seals, coverage, drivers,
   guarantees, and this file with the skills. Minutes, almost all of them for the small programs.

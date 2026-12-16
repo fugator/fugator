@@ -12,9 +12,9 @@ decisions:
 
 Der zweite Satz von K4 ([[ADR-0003]]); den ersten trägt [[IF-01]], die Ergänzung [[LET-05]]. kern 1.2 führt `when` unter den Umschreibungen: "`(if c k (nothing))`, nur für Wirkungen". [[ADR-0041]] baut darauf: Eine Ebene schaltet man nicht mit `when` ab ([[EFFECT-06]]), und `(when neu (for-each [x xs] (send x -> p)))` geht, weil der `for-each` dort den Typ `Unit` hat ([[EFFECT-05]]).
 
-Mit `an` wahr sendet das Programm in jedem Tick 1 an `p`, mit `an` falsch nichts. Ob `main` einen Port `p` hat, den niemand deklariert, ist offen, und dort hält das Modell an (Kasten `main-ports` in [[62-effects]]):
+Mit `an` wahr sendet das Programm in jedem Tick 1 an `p`, mit `an` falsch nichts; `p` ist ein Ausgang von `main` ([[PORT-32]]):
 
-```fuga clean open=main-ports
+```fuga clean value=(),() effects=1->p,1->p
 (let [an true]
   (when an (send 1 -> p)))
 ```
@@ -82,9 +82,9 @@ def eval_when(node, env, run):
     return evaluate(effect, env, run) if runs else UNIT
 
 
-def when_branches(node, facts):
-    """Is this call a when the scanner read? Its effect is then a branch (ENTER-09)."""
-    return any(w is node for w in facts.notes.get('whens', []))
+def when_branches(node, k, facts):
+    """Is this item the effect of a when the scanner read? It is then a branch (ENTER-09)."""
+    return k == 2 and any(w is node for w in facts.notes.get('whens', []))
 
 
 BRANCHES.append(when_branches)
