@@ -25,7 +25,8 @@ Der Befund steht am zweiten Binder, hier in Zeile 2:
 
 ```fuga finding=E-NAME-02@2
 (for-each [x [1 2]
-           x [3 4]] 0)
+          x [3 4]]
+  x)
 ```
 
 `_` ist kein Name ([[READ-08]]) und bindet nichts ([[LET-15]]); zweimal `_` ist erlaubt:
