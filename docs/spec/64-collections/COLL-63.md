@@ -30,10 +30,16 @@ Der Satz N8 aus [[ADR-0071]]; er beantwortet [[NR-61]] ohne Karte. Für die Schr
 (iterate-until 0 (fn [x i] (+ x 1)) (fn [x] (< 3 x)) :max -1)
 ```
 
-`:capacity` gilt auch für einen Pool auf der GPU:
+`:capacity` gilt für einen Pool auf der CPU:
 
 ```fuga clean value=0
 (count (pool Int :capacity -1 :domain :cpu))
+```
+
+und ebenso für einen auf der GPU, wo ein Pool ohne `:domain` liegt; `count` gibt dort ein Raster mit null Dimensionen ([[GPU-04]]):
+
+```fuga clean value=gpu[0]
+(count (pool Int :capacity -1))
 ```
 
 Eine Grenze über null bleibt, wie sie ist:

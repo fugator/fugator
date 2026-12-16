@@ -52,14 +52,12 @@ Hat `k` einen anderen Typ als `Unit`, haben die Zweige des `if`, für das `when`
 
 Wo keine Wirkung stehen darf, sagen andere Regeln: im Körper eines `fn` ([[FN-02]]: "sendet nicht"), im Startwert eines `prev` ([[PREV-10]]) und wo Reinheit verlangt ist ([[PURE-06]]). Steht dort ein `when`, verlangt der Satz einen Fehler, mit dem Code, den eine Wirkung dort hat ([[EFFECT-21]]).
 
-Weil `when` für ein `if` steht, ist `k` ein Zweig. `(entered?)` in einem eigenen Zweig eines Startwerts ist deshalb auch hier `E-REIN-05` ([[ENTER-09]]), an `(entered?)` in Zeile 2. Das `when` steht im Startwert; der Prüfer meldet den Fehler, und das Modell hält am `when` an (Kasten `effect-purity` in [[62-effects]], [[EFFECT-21]]); das Beispiel steht deshalb als Python-Sitzung mit der Regel aus [[ENTER-09]]:
+Weil `when` für ein `if` steht, ist `k` ein Zweig. `(entered?)` in einem eigenen Zweig eines Startwerts ist deshalb auch hier `E-REIN-05` ([[ENTER-09]]), an `(entered?)` in Zeile 2. Das `when` steht im Startwert, wo keine Wirkung stehen darf; der Prüfer meldet es mit demselben Code ([[EFFECT-21]]):
 
-```pycon
->>> facts = gather(read('(defop zeige [(b Bool)] -> Unit (nothing))\n(let [x (prev x (do (when true (zeige (entered?))) 1))]\n  x)'))
->>> [(f.code, f.line) for f in own_branch_in_start(facts)]
-[('E-REIN-05', 2)]
->>> [q.split(':')[0] for q in facts.undetermined]
-['effect-purity']
+```fuga finding=E-REIN-05@2,E-REIN-05@2
+(defop zeige [(b Bool)] -> Unit (nothing))
+(let [x (prev x (do (when true (zeige (entered?))) 1))]
+  x)
 ```
 
 ## Modell

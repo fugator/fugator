@@ -46,7 +46,15 @@ Was eine Deklaration an einem solchen Blatt liest, sagt ihr Kapitel, wenn sie in
 (Rule :days [:sat :sun] :from 10:00 :to 18:00 :value :open)
 ```
 
-Eine Deklaration `Control` kennt das Modell ([[61-ports]]); was sie an einem solchen Blatt liest, weiß es nicht, und es hält dort an (Kasten `library`):
+Auch geschachtelt, wie ein `Key` in der `Timeline` aus `korpus/10-video`:
+
+```fuga clean open=library
+(Timeline stueck
+  (Track title-opacity
+    (Key 00:00:10:00 0.0)))
+```
+
+Eine Deklaration `Control` kennt das Modell ([[61-ports]]), aber ihr Kapitel sagt nicht, ob sie an `:default` ein solches Blatt liest. Bis es das sagt, hält das Modell dort an wie an jeder Deklaration (Kasten `library`):
 
 ```fuga clean open=library
 (Control uhr :default 08:00)

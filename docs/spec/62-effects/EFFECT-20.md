@@ -51,16 +51,29 @@ Der Satz spricht nur von Operatoren. Ein `send` auf oberster Ebene an einen Name
 (send 1 -> pult)
 ```
 
+Holt das Programm mit `use` Namen aus einem anderen Modul, kann `pult` eine Deklaration von dort sein, die Nachrichten annimmt. Welche Namen `use` bringt, kennt das Modell nicht, und es hält an (Kasten `sources` in [[61-ports]]), wie im Körper einer Island:
+
+```fuga clean open=sources
+(use buehne)
+(defop melde [(x Int)] -> Unit
+  (send x -> pult))
+(melde 1)
+```
+
 ## Modell
 
-Der Prüfer kennt die Ziele eines `send` aus [[62-effects]]: `show` und `system` und die Deklarationen auf oberster Ebene.
+Der Prüfer kennt die Ziele eines `send` aus [[62-effects]]: `show` und `system` und die Deklarationen auf oberster Ebene. Holt das Programm mit `use` Namen aus anderen Modulen, kann eine Deklaration, die Nachrichten annimmt, auch von dort kommen; welche Namen `use` bringt, kennt das Modell nicht (kern 2 Nr. 7), und es hält an einem solchen Ziel am Kasten `sources` an, wie im Körper einer Island (`island_target` in [[61-ports]]).
 
 ```python
 @rule('EFFECT-20')
 def operator_targets(facts):
+    uses = any(is_call(tree) and tree.items[0].text == 'use' for tree in facts.top)
     for node, target in facts.notes.get('sends', []):
         if in_operator(node, facts) and target not in BUILTIN_TARGETS and not declared(target, facts):
-            yield Finding('E-PORT-04', node.line, f'ein Operator sendet an {target}; dieses Ziel gibt es für ihn nicht')
+            if uses:
+                leave_open(facts, 'sources', f'send an {target} in Zeile {node.line}, vielleicht aus einem anderen Modul')
+            else:
+                yield Finding('E-PORT-04', node.line, f'ein Operator sendet an {target}; dieses Ziel gibt es für ihn nicht')
 ```
 
 Der Operator `gehe` sendet an die Deklaration `pult`, und die Regel meldet nichts; das `send` auf oberster Ebene geht sie nichts an:

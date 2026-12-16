@@ -41,7 +41,7 @@ Ein `let` bindet nur Namen ([[LET-01]]):
 (let [½ 3] ½)
 ```
 
-Als Ausdruck hält ein solches Blatt das Modell an, auch in einem Zweig, der nie läuft:
+Als Ausdruck meldet der Prüfer ein solches Blatt mit `E-BLATT-01` ([[READ-21]]), auch in einem Zweig, der nie läuft:
 
 ```fuga finding=E-BLATT-01@1
 (let [a ١٢] a)

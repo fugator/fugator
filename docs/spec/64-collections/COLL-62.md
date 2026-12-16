@@ -10,7 +10,7 @@ decisions:
 
 > Treffen im Baum von `min-of` oder `max-of` zwei gleiche Elemente aufeinander, kommt das frühere heraus.
 
-Der Satz N6 aus [[ADR-0071]]; er beantwortet [[NR-55]] ohne Karte. [[COLL-59]] sagt: „`min-of` und `max-of` vergleichen im selben Baum.“ Zur Frage sagt [[ADR-0052]]: „P7 sagt nur, dass der feste Baum es festlegt.“ Gleich sind zwei Elemente, wenn keines kleiner ist als das andere; nach [[ADR-0022]] gilt das für 0.0 und -0.0. Das frühere ist das aus dem linken Ast des Baums aus [[COLL-52]]:
+Der Satz N6 aus [[ADR-0071]]; er beantwortet [[NR-55]] ohne Karte. [[COLL-59]] sagt: „`min-of` und `max-of` vergleichen im selben Baum.“ Zur Frage sagt [[ADR-0052]]: „P7 sagt nur, dass der feste Baum es festlegt.“ Gleich sind zwei Elemente, wenn `=` sie gleich nennt; nach [[ADR-0022]] gilt das für 0.0 und -0.0. Ein NaN ist nach derselben Entscheidung keinem Element gleich, und der Satz spricht nicht von ihm (kern 10.3 gibt NaN an NM); das Modell rechnet kein NaN (Kasten `non-finite` in [[20-expressions]]). Das frühere ist das aus dem linken Ast des Baums aus [[COLL-52]]:
 
 ```fuga clean value=0.0
 (min-of [0.0 -0.0] :else 1.0)

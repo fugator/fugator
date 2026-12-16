@@ -29,6 +29,14 @@ Ein Startwert hat keinen eigenen Zustand ([[PREV-06]]). Liest ein Körper in ihm
 (let [a (prev a (for-each [x [1 2]] (entered?)))] a)
 ```
 
+Der Befund steht in der Zeile des `(entered?)`, nicht in der des `for-each`:
+
+```fuga finding=E-REIN-05@2
+(let [a (prev a (for-each [x [1 2]]
+                  (entered?)))]
+  a)
+```
+
 Ebenso ein `fn` ([[FN-02]]) und ein Operator unter `:pure` ([[PURE-19]], [[PURE-10]]):
 
 ```fuga finding=E-REIN-01@1
@@ -53,15 +61,22 @@ Steht zwischen dem Element-Körper und dem Aufruf ein `fn`, liest der Operator d
 (for-each [x [1 2] :key x] (if (< x 2) (entered?) false))
 ```
 
-Ohne Wirkung bleibt das Bit auf oberster Ebene, wo niemand Reinheit verlangt, wie ohne den Satz:
+Auf oberster Ebene, wo niemand Reinheit verlangt, ändert der Satz nichts:
 
 ```fuga clean value=[true|true],[false|false]
 (for-each [x [1 2]] (entered?))
 ```
 
+Über Events ist ein Körper mit Zustand ein Fehler, also auch dieser: `E-ZUSTAND-01` ([[EACH-32]]). Das Modell hält vorher am Port an, denn `midi` ist ein Gerät und keine Island des Programms (Kasten `sources` in [[61-ports]]):
+
+```fuga clean open=sources
+(let [noten (port midi noten)]
+  (for-each [n noten] (entered?)))
+```
+
 ## Modell
 
-Wo die Regeln über Zustand fragen, zählt der Prüfer das Bit des Elements mit: im Körper eines `for-each` mit `:key` ([[64-collections]]), im Startwert (hier), im `fn` ([[FN-02]]), im Operator ([[DEFOP-19]], durch einen `fn` dazwischen [[DEFOP-18]]), unter `:pure` ([[PURE-10]]), hinter `:key` ([[COLL-58]]) und im `:init` eines Lesers ([[PORT-31]]). Im Startwert steht der Befund am `(entered?)`, dessen nächster Kontext ein Element-Körper ist (`innermost_context` in [[EACH-14]]); ein eigener Zweig dazwischen ist schon [[ENTER-09]].
+Wo die Regeln über Zustand fragen, zählt der Prüfer das Bit des Elements mit: im Körper eines `for-each` mit `:key` ([[64-collections]]), im Startwert (hier), im `fn` ([[FN-02]]), im Operator ([[DEFOP-19]], durch einen `fn` dazwischen [[DEFOP-18]]), unter `:pure` ([[PURE-10]]), hinter `:key` ([[COLL-58]]) und im `:init` eines Lesers ([[PORT-31]]). Der Befund steht im Startwert, im `fn` und unter `:pure` am `(entered?)`, an einem Aufruf am Aufruf. Im Startwert meldet ihn diese Regel am `(entered?)`, dessen nächster Kontext ein Element-Körper ist (`innermost_context` in [[EACH-14]]); ein eigener Zweig dazwischen ist schon [[ENTER-09]].
 
 ```python
 @rule('EACH-39')

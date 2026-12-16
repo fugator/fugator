@@ -41,6 +41,18 @@ In seinem eigenen Element-Körper gilt der Satz nicht: Liest `e` dort `(entered?
   (f true))
 ```
 
+Ruft der `fn` `e` in beiden Zweigen auf, steht der Befund an beiden Aufrufen. Laufen lässt das Modell dieses Programm nicht: `e` hat Zustand und wird an mehr als einer Stelle in Zweigen aufgerufen, und dort hält es wie in [[DEFOP-04]] am Kasten `instances` an:
+
+```pycon
+>>> facts = gather(read('(defop e [] -> (List Bool) (for-each [x [1 2]] (entered?)))\n(let [f (fn [c] (if c (e) (e)))]\n  (f true))'))
+>>> [(f.code, f.line) for f in stateful_call_in_fn(facts)]
+[('E-REIN-01', 2), ('E-REIN-01', 2)]
+>>> several_branches(facts)
+Traceback (most recent call last):
+    ...
+NotModelled: instances: e hat Zustand und wird an 2 Stellen aufgerufen, eine davon in einem Zweig
+```
+
 Was ein Operator an seiner Aufrufstelle liest, leitet der Prüfer am Text ab; aus einem eigenen Zweig oder Element-Körper liest er dort nichts, ob direkt oder über einen Aufruf:
 
 ```pycon
