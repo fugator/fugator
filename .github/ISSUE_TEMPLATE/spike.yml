@@ -1,0 +1,22 @@
+name: Spike
+description: "Build or run one spike of ADR-0084: a program in Rust that measures on real hardware what the architecture assumes"
+title: "spike: "
+labels: ["kind:spike"]
+body:
+  - type: markdown
+    attributes:
+      value: "No skill yet: ADR-0084, and the licence list of ADR-0083 for every crate in Cargo.lock. Usual class A for Rust code and a README; B for what a spike is built from (ADR-0084 sentence 5). A spike is not the engine and is not judged by the model. An issue is an order: it says what to do and when it is done. It never holds decided text; decided text lives in notes."
+  - type: textarea
+    id: what
+    attributes:
+      label: "Which spike"
+      description: "S1, S2 or S3, its folder under spikes/, what it measures and when it counts as passed (from the plan in ADR-0084), and what runs on Johannes' machine"
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      value: "`cargo deny check licenses` passes under spikes/, `python model/spec.py check` prints `Result: ok`, and the report of the measurement lies under `docs/research/`."
+    validations:
+      required: true

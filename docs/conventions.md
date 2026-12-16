@@ -4,7 +4,7 @@ title: "Vereinbarungen"
 ---
 # Vereinbarungen
 
-Stand: [[ADR-0001]], [[ADR-0006]], [[ADR-0007]], [[ADR-0008]] und [[ADR-0015]] sind am 09.12.2026 entschieden, [[ADR-0034]] am 10.12.2026, [[ADR-0043]], [[ADR-0044]] und [[ADR-0047]] am 11.12.2026, [[ADR-0059]] am 13.12.2026, [[ADR-0079]] am 15.12.2026. Wo diese Seite mehr sagt als die Sätze dieser Entscheidungen, ändert sie sich als Regel der Arbeit (Klasse B). Die Notizen der Spezifikation sind ein erster Ausschnitt an `let`, `if` und `prev`; ihr Inhalt ist nicht abgenommen.
+Stand: [[ADR-0001]], [[ADR-0006]], [[ADR-0007]], [[ADR-0008]] und [[ADR-0015]] sind am 09.12.2026 entschieden, [[ADR-0034]] am 10.12.2026, [[ADR-0043]], [[ADR-0044]] und [[ADR-0047]] am 11.12.2026, [[ADR-0059]] am 13.12.2026, [[ADR-0079]] am 15.12.2026, [[ADR-0084]] am 16.12.2026. Wo diese Seite mehr sagt als die Sätze dieser Entscheidungen, ändert sie sich als Regel der Arbeit (Klasse B). Die Notizen der Spezifikation sind ein erster Ausschnitt an `let`, `if` und `prev`; ihr Inhalt ist nicht abgenommen.
 
 ## Der Grundsatz
 
@@ -40,6 +40,7 @@ model/                 lässt die Spezifikation laufen
   drivers/             Prüfungen über viele Programme oder Abläufe
 engine/                die Engine: Code in Rust, ihre Tests und ihr Vergleich mit dem Modell; sagt nichts über Fuga oder Fugator
   README.md            was hier liegt
+spikes/                die Spikes S1 bis S3: Programme in Rust, die an echter Hardware messen; nicht die Engine, nicht am Modell gemessen; noch ohne Code
 ```
 
 Einstellungen in Obsidian: Wikilinks an, neue Verweise mit kürzestem Pfad, Verweise beim Umbenennen nachziehen, Vorlagen aus `_templates`. Gebraucht werden nur mitgelieferte Funktionen (Eigenschaften, Einbetten, Rückverweise, Bases, Vorlagen), keine Plugins aus der Community.
@@ -62,6 +63,7 @@ Einstellungen in Obsidian: Wikilinks an, neue Verweise mit kürzestem Pfad, Verw
 | eine Prüfung über viele Programme oder Abläufe | `model/drivers/` | Python |
 | laden, prüfen, berichten | `model/` | Python |
 | Code der Engine, ihre Tests und ihr Vergleich mit dem Modell | `engine/` | Rust, englisch; nie ein Satz über Fuga oder Fugator ([[ADR-0055]]) |
+| ein Spike, der an echter Hardware misst | `spikes/<spike>/` | Rust, englisch; nie ein Satz über Fuga oder Fugator; was er gemessen hat, steht in einem Bericht unter `research/` ([[ADR-0084]]) |
 | Gedanken, die noch kein Vorschlag sind | `brainstorming/` | frei; dort steht nie eine Entscheidung |
 | was ein Themenpaket vorschlägt | `brainstorming/packages/` | ein Dokument je Paket; nach der ersten Karte kommt nur an seinem Ende etwas dazu ([[ADR-0043]]) |
 | wie Agenten arbeiten | `AGENTS.md`, `.claude/skills/` | englisch |
@@ -196,6 +198,7 @@ Zwei Listen, eine je Seite. Was auf Johannes wartet, steht als Notiz im Vault un
 | `record` | `record-decision` | C |
 | `package` | `run-package` | C |
 | `engine` | keiner; `AGENTS.md` Regeln 26 bis 30 | A für Code in Rust und eine `README.md`; B für den Vergleich mit dem Modell, seinen Commit, einen neuen Grund zum Halten ([[ADR-0055]] Satz 5) und was `risk` dort sonst B gibt |
+| `spike` | keiner; [[ADR-0084]] | A für Code in Rust und eine `README.md`; B für das, woraus ein Spike gebaut wird ([[ADR-0084]] Satz 5) |
 | `tool` | keiner; `AGENTS.md` Regel 18 | B |
 | `bug` | `check-model` | folgt aus dem, was die Behebung berührt |
 

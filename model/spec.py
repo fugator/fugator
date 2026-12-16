@@ -56,7 +56,7 @@ contain yet; what follows it, up to the next box, embed or heading, belongs to i
                                   the class of a change (A, B or C) against a git ref or a folder:
                                   what it touches that is decided, and which verdicts it changes
 
-Run from the repository root. Standard library only; Python 3.13 or newer.
+Run from the repository root. Standard library only; Python 3.11 or newer, CPython or PyPy.
 Nothing is written to disk.
 """
 import sys
@@ -495,15 +495,16 @@ class Spec:
                     self.references.append((note, b.line + node.lineno - 1, node.func.id, node.args[pos].value))
 
     # ---- examples ----
+    def examples(self):
+        """The examples in the order they run: (note, block)."""
+        return [(note, b) for note in self.loaded for b in note.blocks if b.lang in ('pycon', 'fuga')]
+
+    def run_example(self, note, b):
+        """(verdict, detail) of one example."""
+        return self.run_doctest(note, b) if b.lang == 'pycon' else self.run_fuga(b)
+
     def run_examples(self):
-        results = []                                     # (note, block, verdict, detail)
-        for note in self.loaded:
-            for b in note.blocks:
-                if b.lang == 'pycon':
-                    results.append((note, b) + self.run_doctest(note, b))
-                elif b.lang == 'fuga':
-                    results.append((note, b) + self.run_fuga(b))
-        return results
+        return [(note, b) + self.run_example(note, b) for note, b in self.examples()]       # (note, block, verdict, detail)
 
     def run_doctest(self, note, b):
         mod = (note.home or note).module
@@ -981,9 +982,34 @@ def tb_where(e):
 
 
 def traced(spec, fn):
-    """Run fn and note which lines of the notes executed."""
+    """Run fn and note which lines of the notes executed. Where Python has sys.monitoring (3.12 and newer), each place
+    is reported the first time it runs and then no more, so that counting costs once per line and not at every step,
+    as a trace function does; Python 3.11 and PyPy have only the trace function (#242)."""
     names = {str(n.path) for n in spec.notes.values()}
+    watch = getattr(sys, 'monitoring', None)
+    if watch is None:
+        return traced_by_steps(spec, fn, names)
+    tool = watch.COVERAGE_ID
 
+    def line(code, number):
+        if code.co_filename in names:
+            spec.executed.setdefault(code.co_filename, set()).add(number)
+        return watch.DISABLE                             # once is enough to count; elsewhere it is not needed at all
+
+    watch.use_tool_id(tool, 'spec.py')
+    watch.register_callback(tool, watch.events.LINE, line)
+    watch.set_events(tool, watch.events.LINE)
+    watch.restart_events()
+    try:
+        return fn()
+    finally:
+        watch.set_events(tool, 0)
+        watch.register_callback(tool, watch.events.LINE, None)
+        watch.free_tool_id(tool)
+
+
+def traced_by_steps(spec, fn, names):
+    """traced with a trace function, called at every line of the notes."""
     def local(frame, event, arg):
         if event == 'line':
             spec.executed.setdefault(frame.f_code.co_filename, set()).add(frame.f_lineno)
