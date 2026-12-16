@@ -495,15 +495,16 @@ class Spec:
                     self.references.append((note, b.line + node.lineno - 1, node.func.id, node.args[pos].value))
 
     # ---- examples ----
+    def examples(self):
+        """The examples in the order they run: (note, block)."""
+        return [(note, b) for note in self.loaded for b in note.blocks if b.lang in ('pycon', 'fuga')]
+
+    def run_example(self, note, b):
+        """(verdict, detail) of one example."""
+        return self.run_doctest(note, b) if b.lang == 'pycon' else self.run_fuga(b)
+
     def run_examples(self):
-        results = []                                     # (note, block, verdict, detail)
-        for note in self.loaded:
-            for b in note.blocks:
-                if b.lang == 'pycon':
-                    results.append((note, b) + self.run_doctest(note, b))
-                elif b.lang == 'fuga':
-                    results.append((note, b) + self.run_fuga(b))
-        return results
+        return [(note, b) + self.run_example(note, b) for note, b in self.examples()]       # (note, block, verdict, detail)
 
     def run_doctest(self, note, b):
         mod = (note.home or note).module
