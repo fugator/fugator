@@ -1232,7 +1232,7 @@ def package_grew(root):
 
 
 def operator_changed(root):
-    sub(one(root, 'chapter', r"arithmetic\('\+', lambda a, b: a \+ b\)"), r"arithmetic\('\+', lambda a, b: a \+ b\)", "arithmetic('+', lambda a, b: a - b)")
+    sub(one(root, 'chapter', r"arithmetic\('\*', lambda a, b: a \* b\)"), r"arithmetic\('\*', lambda a, b: a \* b\)", "arithmetic('*', lambda a, b: a + b)")
 
 
 def rule_moves(root):

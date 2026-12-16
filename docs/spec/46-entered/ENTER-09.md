@@ -84,17 +84,17 @@ Für die Zweige eines `match` schreibt das Modell noch kein Bit (Kasten `match-e
 
 ## Modell
 
-Der Prüfer geht vom Startwert jedes `prev` zum `(entered?)` hinunter. Führt der Weg in einen Zweig eines `if`, steht `(entered?)` in einem eigenen Zweig des Startwerts. Eine Form eines späteren Kapitels, deren Teile ab dem dritten Zweige sind, trägt ihr Kapitel in `BRANCHES` ein, so das `when` ([[EFFECT-18]]).
+Der Prüfer geht vom Startwert jedes `prev` zum `(entered?)` hinunter. Führt der Weg in einen Zweig eines `if`, steht `(entered?)` in einem eigenen Zweig des Startwerts. Eine Form eines späteren Kapitels mit Zweigen trägt ihr Kapitel in `BRANCHES` ein und sagt dort, welche ihrer Teile Zweige sind, so das `when` ([[EFFECT-18]]) und das `xfade` ([[63-transitions]]).
 
 ```python
-BRANCHES = []    # functions(node, facts) -> True where a call of a later chapter's form has branches from its third item on (chapter 62)
+BRANCHES = []    # functions(node, k, facts) -> True where item k of a call of a later chapter's form is a branch (chapters 62, 63)
 
 
 def branch_between(start, node, facts):
     """Does the way from this expression down to the node go into a branch of an if, or of a form in BRANCHES?"""
     here = start
     for k in node.path[len(start.path):]:
-        if is_call(here) and k >= 2 and (here.items[0].text == 'if' or any(branches(here, facts) for branches in BRANCHES)):
+        if is_call(here) and (k >= 2 and here.items[0].text == 'if' or any(branches(here, k, facts) for branches in BRANCHES)):
             return True
         here = here.items[k]
     return False

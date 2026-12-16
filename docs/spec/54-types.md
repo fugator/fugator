@@ -649,6 +649,21 @@ Die Bedingung von `reset-when` und `every-when` ist ein `Bool` ([[RESET-01]], [[
   2)
 ```
 
+`(every n k)` hat den Typ seines Körpers wie das `every-when`, für das es steht ([[44-every-when]]); `pulse-every` ist ein `Bool` und nimmt `n` und sonst nur `:phase` ([[EVERY-14]]). Körper und `n` liest der Prüfer wie jeden anderen Ausdruck:
+
+```fuga finding=E-TYP-09@1
+(every 2 (+ 1 true))
+```
+
+Auch `n`, wo das Modell danach an [[NR-88]] anhält; die Sitzung fragt nur die Prüfung der Typen:
+
+```pycon
+>>> list(typing(gather(read('(every (+ 1 true) 1)'))).found)
+[('E-TYP-09', 1)]
+>>> list(typing(gather(read('(pulse-every (+ 1 true))'))).found)
+[('E-TYP-09', 1)]
+```
+
 Nach einem Befund an einer Funktion legt nichts mehr fest, was in ihr offen ist, wie nach jedem Befund: Kein `E-TYP-01` kommt für den Parameter des `fn` dazu, weder am `if` noch in der Zelle:
 
 ```fuga finding=E-FUNKTION-01@2
@@ -786,6 +801,26 @@ def type_when(node, t):
         return ANY                                        # E-FORM-03 (FORM-01)
     t.expect(BOOL, type_of(node.items[1], t), node.items[1].line, f'die Bedingung von {node.items[0].text}')
     return no_function(body_type(node.items[2:], t), node, t)
+
+
+@typer('every')
+def type_every(node, t):
+    """Like the every-when it stands for (44-every-when): the type of its body; the beat is that of the library."""
+    whole = rewritten_every(node)
+    if every_when_parts(whole) is None:
+        return ANY                                        # E-FORM-03 (FORM-01)
+    TYPERS['pulse-every'](whole.items[1], t)
+    return no_function(body_type(whole.items[2:], t), node, t)
+
+
+@typer('pulse-every')
+def type_pulse_every(node, t):
+    """A Bool; it takes n, or n with :phase (EVERY-14); anything else is E-AUFRUF-01."""
+    for item in node.items[1:]:
+        type_of(item, t)
+    if len(node.items) != 2 and not phased(node):
+        t.report('E-AUFRUF-01', node.line, 'pulse-every nimmt n und sonst nur :phase')
+    return BOOL
 
 
 @typer('entered?')

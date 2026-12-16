@@ -32,9 +32,22 @@ Am Kopf eines Aufrufs meint der Name die Bindung, nicht die Umschreibung:
   (when 1))
 ```
 
-Ebenso, wo das Modell die Umschreibung kennt. Ohne Bindung ist `(every 2 3)` die Umschreibung, die das Modell noch nicht auflöst (Kasten `rewrites` in [[40-state]]); mit Bindung ist es der Aufruf des `fn`:
+Ebenso bei `every`, das das Modell auflöst. Ohne Bindung ist `(every 2 t)` die Umschreibung ([[EVERY-14]]) und läuft in jedem zweiten Tick; mit Bindung ist es der Aufruf des `fn`, der in jedem Tick `t` gibt:
 
-```fuga clean open=rewrites
+```fuga clean value=1,1,3
+(let [t (+ (prev t 0) 1)]
+  (every 2 t))
+```
+
+```fuga clean value=1,2,3
+(let [t (+ (prev t 0) 1)
+      every (fn [n k] k)]
+  (every 2 t))
+```
+
+Mit einer Zahl als Körper sieht man den Unterschied nicht; beide geben 3:
+
+```fuga clean value=3
 (every 2 3)
 ```
 

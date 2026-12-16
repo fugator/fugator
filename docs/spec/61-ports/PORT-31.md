@@ -255,6 +255,9 @@ def state_in_reader_init(facts):
     for node in facts.notes.get('every-whens', []):
         yield from per_place(facts, readers(facts, [i for i in inits if lies_in(node.path, i.path)]), node.line,
                              'E-REIN-05', 'das :init des Lesers hat eigenen Zustand: den Lauf-Zustand eines every-when')
+    for node, what in library_cells(facts):
+        yield from per_place(facts, readers(facts, [i for i in inits if lies_in(node.path, i.path)]), node.line,
+                             'E-REIN-05', f'das :init des Lesers hat eigenen Zustand: {what}')
     for node in facts.notes.get('entered', []):
         around = [i for i in inits if lies_in(node.path, i.path)]
         yield from per_place(facts, readers(facts, [i for i in around if branch_between(i, node, facts)]), node.line,

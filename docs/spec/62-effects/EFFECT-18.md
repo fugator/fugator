@@ -84,9 +84,9 @@ def eval_when(node, env, run):
     return evaluate(effect, env, run) if runs else UNIT
 
 
-def when_branches(node, facts):
-    """Is this call a when the scanner read? Its effect is then a branch (ENTER-09)."""
-    return any(w is node for w in facts.notes.get('whens', []))
+def when_branches(node, k, facts):
+    """Is this item the effect of a when the scanner read? It is then a branch (ENTER-09)."""
+    return k == 2 and any(w is node for w in facts.notes.get('whens', []))
 
 
 BRANCHES.append(when_branches)
