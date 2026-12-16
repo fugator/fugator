@@ -6,9 +6,11 @@
 # re-run, and so does the main in it. recheck.yml starts failed runs again once main passes again.
 #
 # So that an error under Windows shows before the merge and a run stays short: check and the self-test
-# run on Linux and on Windows with Python 3.13, the oldest the tools support (#213), each in a job of
-# its own at the same time (#240), mutation and risk on Linux; drafts are not checked; a newer push
-# cancels the run of the same pull request.
+# run on Linux and on Windows, each in a job of its own at the same time (#240), mutation and risk on
+# Linux; drafts are not checked; a newer push cancels the run of the same pull request. spec.py check
+# and risk run under PyPy 3.11, which ran spec.py check two to five times as fast as CPython 3.13 here;
+# the self-test and mutation run under CPython 3.13, which is faster for their many short runs. The
+# tools need Python 3.11 or newer, CPython or PyPy; from #213 to then, 3.13 (#242).
 #
 # How long a job may run: every job up to 360 minutes, the most GitHub allows on its own runners, so
 # that only a run that hangs is ended; Johannes chose on a card on 2026-12-16 that a time no longer
@@ -55,10 +57,10 @@ jobs:
     name: spec.py check (${{ matrix.os }}, ${{ matrix.python }})
     strategy:
       fail-fast: false
-      matrix: &systems
+      matrix:
         include:
-          - {os: ubuntu-latest, python: "3.13"}
-          - {os: windows-latest, python: "3.13"}
+          - {os: ubuntu-latest, python: pypy3.11}
+          - {os: windows-latest, python: pypy3.11}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 360
     env:
@@ -104,7 +106,10 @@ jobs:
     name: selftest (${{ matrix.os }}, ${{ matrix.python }})
     strategy:
       fail-fast: false
-      matrix: *systems
+      matrix: &systems
+        include:
+          - {os: ubuntu-latest, python: "3.13"}
+          - {os: windows-latest, python: "3.13"}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 360
     env:
@@ -186,7 +191,7 @@ jobs:
       - *merge-main
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
+          python-version: pypy3.11      # like spec.py check: the small programs, twice (#242)
       - id: risk
         run: |
           python model/spec.py risk --base "origin/${{ github.base_ref }}" | tee risk.txt
