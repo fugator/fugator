@@ -10,9 +10,9 @@ decisions:
 
 > Steht am Leser und am Port ein `:init`, gilt das am Leser.
 
-Aus F5, Folge 4 ([[ADR-0056]]), als Satz N13. Im Dokument liest `(port welt name :init "neu")` in G04 in Tick 0 "neu", nicht "leer". Strings kennt das Modell nicht (Kasten `values` in [[20-expressions]]):
+Aus F5, Folge 4 ([[ADR-0056]]), als Satz N13. Im Dokument liest `(port welt name :init "neu")` in G04 in Tick 0 "neu", nicht "leer":
 
-```fuga clean open=values
+```fuga clean value="neu"
 (defisland welt :tick 120 :out [(zahl Float) (name String :init "leer")] (send 1.0 -> zahl))
 (port welt name :init "neu")
 ```

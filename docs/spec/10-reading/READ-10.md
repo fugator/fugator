@@ -12,22 +12,22 @@ implementation: "`string_end` ([[READ-05]]) ruft `escape_end`; die Meldung entst
 
 > Ein Backslash nimmt das nächste Zeichen in den String; erlaubt sind `\"`, `\\`, `\n`, `\r` und `\t`, jede andere Folge ist ein Fehler.
 
-P5 aus [[ADR-0036]], die Antwort auf die erste Hälfte von [[NR-29]]; auf der Karte hieß sie „Escape wie in Clojure, JSON, Rust“. Der Korpus schreibt so `"%1POWR 1\r"` in `13-geraet`, das einen Projektor über PJLink schaltet. Was `\n`, `\r` und `\t` im Wert eines Strings sind, rechnet das Modell nicht aus, denn es rechnet mit keinem String (Kasten `values` in [[20-expressions]]).
+P5 aus [[ADR-0036]], die Antwort auf die erste Hälfte von [[NR-29]]; auf der Karte hieß sie „Escape wie in Clojure, JSON, Rust“. Der Korpus schreibt so `"%1POWR 1\r"` in `13-geraet`, das einen Projektor über PJLink schaltet. Der Wert eines Strings sind die Zeichen zwischen seinen Anführungszeichen, jedes Escape als sein Zeichen; das Modell zeigt ihn, wie er geschrieben steht ([[ADR-0063]], Z5).
 
 Das Zeichen nach dem Backslash beendet den String nicht, auch wenn es ein Anführungszeichen ist. Ohne den Satz endete der String unten am mittleren Anführungszeichen, und das letzte finge einen String ohne Ende an:
 
-```fuga clean value=1
-(if false "a\"b" 1)
+```fuga clean value="a\"b"
+"a\"b"
 ```
 
 Ein Backslash, den ein Backslash in den String nimmt, nimmt selbst kein Zeichen mehr; das Anführungszeichen danach beendet den String:
 
-```fuga clean value=1
-(if false "a\\" 1)
+```fuga clean value="a\\"
+"a\\"
 ```
 
-```fuga clean value=1
-(if false "\n\r\t" 1)
+```fuga clean value="\n\r\t"
+"\n\r\t"
 ```
 
 ```pycon
@@ -63,8 +63,8 @@ Ebenso ein Backslash vor einem einfachen Anführungszeichen, einer Ziffer, einem
 
 Wer einen Backslash und ein `q` meint, schreibt `\\q`:
 
-```fuga clean value=1
-(if false "a\\qb" 1)
+```fuga clean value="a\\qb"
+"a\\qb"
 ```
 
 ## Modell

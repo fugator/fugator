@@ -33,7 +33,7 @@ Welches von zwei gleichen Elementen mit verschiedenen Bits herauskommt, wie 0.0 
 ```python
 def extreme(node, env, run, better):
     """min-of and max-of in the tree of sum; which of two equal elements with different values wins is open."""
-    vs, kind, otherwise = aggregated(node, env, run)
+    vs, otherwise = aggregated(node, env, run)
 
     def pick(a, b):
         if apply_operator('<', [b, a]) if better == 'min' else apply_operator('<', [a, b]):

@@ -30,7 +30,7 @@ Der Befund steht dort, wo die Angabe steht:
 (f 3)
 ```
 
-Das gilt auch, wo das Modell die Parameter noch nicht liest (Kasten `parameters` in [[52-defop]]):
+Das gilt auch, wo die Parameter selbst nicht so geschrieben sind, wie [[52-defop]] es nennt; der Befund steht dann einmal, an der Angabe:
 
 ```fuga finding=E-FORM-03@1
 (defop f [(x Int 1)] -> Int :pur x)
@@ -65,9 +65,9 @@ Ein Körper, der ein Keyword ergeben soll, beginnt nicht mit ihm. Der Prüfer li
 (modus)
 ```
 
-Wer ein Keyword zurückgibt, schreibt es in einen Ausdruck, etwa in einen `let`; dann ist der `defop` so geschrieben. Keywords als Werte kennt das Modell noch nicht (Kasten `values` in [[20-expressions]]):
+Wer ein Keyword zurückgibt, schreibt es in einen Ausdruck, etwa in einen `let`; dann ist der `defop` so geschrieben. Ein Keyword ist ein Wert vom Typ `Keyword` ([[ADR-0063]], Z5):
 
-```fuga clean open=values
+```fuga clean value=:aces
 (defop modus [] -> Keyword (let [m :aces] m))
 (modus)
 ```
@@ -79,14 +79,14 @@ Steht vor dem Körper nur `:pure`, einmal, ist der `defop` so geschrieben, und d
 (f 3)
 ```
 
-Ein Keyword weiter hinten im Körper ist ein Wert und keine Angabe. Hier gehört `:fertig` zum Körper aus `(* x 2)`, `:fertig` und `x`; die beiden ersten stehen vor dem letzten Ausdruck und haben nicht den Typ `Unit` ([[LET-12]]):
+Ein Keyword weiter hinten im Körper ist ein Wert und keine Angabe. Hier gehört `:fertig` zum Körper aus `(* x 2)`, `:fertig` und `x`; die beiden ersten stehen vor dem letzten Ausdruck und haben nicht den Typ `Unit` ([[LET-12]]). Beide stehen in Zeile 1, und der Prüfer der Typen meldet je Code und Zeile einen Befund ([[54-types]]):
 
-```fuga finding=E-TYP-08@1,E-TYP-08@1
+```fuga finding=E-TYP-08@1
 (defop f [(x Int)] -> Int :pure (* x 2) :fertig x)
 (f 3)
 ```
 
-An `:where` und `:gpu` hält der Prüfer an, denn diese Angaben kennt das Modell nicht (Kasten `options` in [[52-defop]]). Wo davor oder daneben eine unbekannte Angabe steht, eine Angabe zweimal steht oder kein Ausdruck folgt, ist der `defop` schon falsch geschrieben, gleich was `:where` und `:gpu` bedeuten:
+An `:gpu` hält der Prüfer an, denn diese Angabe kennt das Modell nicht (Kasten `options` in [[52-defop]]). Wo davor oder daneben eine unbekannte Angabe steht, eine Angabe zweimal steht oder kein Ausdruck folgt, ist der `defop` schon falsch geschrieben, gleich was `:gpu` bedeutet:
 
 ```fuga finding=E-FORM-03@1
 (defop f [(x Int)] -> Int :gpu :gpu x)
@@ -98,22 +98,27 @@ An `:where` und `:gpu` hält der Prüfer an, denn diese Angaben kennt das Modell
 (f 1)
 ```
 
-Nach dem Wert von `:where` liest der Prüfer nicht weiter; dort hält er am Kasten `options` an, auch wo eine unbekannte Angabe folgt. Der Satz verlangt dort E-FORM-03; das Modell gibt ihn noch nicht:
+Nach `:where` gehört der Vektor zur Angabe ([[IFACE-03]], [[ADR-0063]]); was danach steht, prüft der Prüfer wie jede Angabe. Eine unbekannte Angabe dort ist `E-FORM-03`, ebenso `:where` ohne Körper danach:
 
-```fuga open=options
+```fuga finding=E-FORM-03@1
 (defop f [(x Int)] -> Int :where [(Lerp t)] :pur x)
+(f 1)
+```
+
+```fuga finding=E-FORM-03@1
+(defop f [(x t)] -> t :where [(Eq t)])
 (f 1)
 ```
 
 ## Modell
 
-Der Prüfer nimmt die Keywords vor dem ersten Ausdruck, der keines ist (`leading_keywords` in [[52-defop]]). Nach dem Wert von `:where` liest er nicht weiter; die Keywords dort prüft er nicht. Den Befund gibt er in der Zeile der Angabe, die die Schreibweise verletzt: einer unbekannten, der zweiten von zwei gleichen, oder der letzten, wenn kein Körper folgt. Das prüft er vor den Kästen `parameters` und `options`, denn falsch geschrieben ist der `defop` dann, gleich was dort steht.
+Der Prüfer nimmt die Keywords vor dem ersten Ausdruck, der keines ist, und nach `:where` den Vektor dazu (`leading_keywords` in [[52-defop]]). Den Befund gibt er in der Zeile der Angabe, die die Schreibweise verletzt: einer unbekannten, der zweiten von zwei gleichen, oder der letzten, wenn kein Körper folgt. Das prüft er vor den Parametern und vor dem Kasten `options`, denn falsch geschrieben ist der `defop` dann, gleich was dort steht.
 
 ```python
 def options_fault(body):
     """Where and why the options in front of the body of a defop break its notation, as (line, text): an option kern 2 Nr. 2
     does not name, an option twice (at its second place), or no body after them (at the last option); None if nothing does."""
-    options = leading_keywords(body)
+    options, taken = leading_keywords(body)
     words = [o.text for o in options]
     for o in options:
         if o.text not in LISTED:
@@ -121,7 +126,7 @@ def options_fault(body):
     for k, o in enumerate(options):
         if o.text in words[:k]:
             return o.line, f'die Angabe {o.text} steht zweimal'
-    if len(options) == len(body):
+    if taken >= len(body):
         return options[-1].line, 'nach den Angaben steht kein Körper'
     return None
 ```

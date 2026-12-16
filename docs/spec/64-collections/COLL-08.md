@@ -5,7 +5,7 @@ title: "Wo eine Seq gespeichert wird"
 status: decided
 decisions:
   - "[[ADR-0052]]"
-implementation: "folgt aus dem Gerüst: Eine `Seq` ist im Modell eine Liste, auch in einer Zelle; dass sie dort keine Folge mehr ist, liest der Prüfer am `prev` (`collection_kind` in [[64-collections]])"
+implementation: "folgt aus dem Gerüst: Eine `Seq` ist im Modell eine Liste, auch in einer Zelle; dass sie dort keine Folge mehr ist, liest der Prüfer am `prev` (`kinds_of` in [[64-collections]]) und am Feld (`kind_by_type` dort)"
 ---
 # COLL-08 Wo eine `Seq` gespeichert wird
 
@@ -25,4 +25,10 @@ Darum darf ein `for-each` über die gespeicherte Liste einen `:key` tragen, übe
   (for-each [x xs :key x] (prev x 9)))
 ```
 
-Felder kennt das Modell nicht (Kasten `records` in [[56-records]]); an einem `send` hält es am Ziel an ([[62-effects]]).
+Ebenso in einem Feld ([[56-records]]): Über das Feld darf ein `for-each` einen `:key` tragen, auch wo das Programm eine `Seq` bildet. An einem `send` hält das Modell am Ziel an ([[62-effects]]).
+
+```fuga clean value=[9|9|9],[0|1|2]
+(defrecord Reihe (xs (List Int)))
+(let [r (Reihe :xs (range 3))]
+  (for-each [x r.xs :key x] (prev x 9)))
+```

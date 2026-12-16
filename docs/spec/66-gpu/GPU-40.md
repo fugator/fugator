@@ -66,7 +66,7 @@ An einem `if` und einem Texel-Operator reicht ihm ein Zweig oder ein Argument, d
 
 Steht als Delegate ein Name, sieht er den Typ nicht; beim Rechnen hält das Modell dann an ([[RASTER-49]]):
 
-```fuga clean open=signatures size=2x1
+```fuga clean open=raster-signatures size=2x1
 (let [g (fn [p] 1)]
   (sample (generate (rel 1.0) g) (vec2 0.5 0.5)))
 ```

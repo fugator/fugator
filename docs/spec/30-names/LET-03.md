@@ -33,7 +33,7 @@ Der Wortlaut ist Satz N15 aus [[ADR-0058]] (Karte 8 „A: Ja, Vorwärtsverweis i
   c)
 ```
 
-Worauf ein Feldpfad verweist, sagt [[LET-07]]. Nach vorn darf auch er nur in `prev` und `readback` zeigen; ausrechnen kann das Modell ihn noch nicht (Kasten `values` in [[20-expressions]]):
+Worauf ein Feldpfad verweist, sagt [[LET-07]]. Nach vorn darf auch er nur in `prev` und `readback` zeigen. Im zweiten Beispiel zeigt er in `prev` nach vorn, aber `p` ist ein `Int` und hat kein Feld `x` ([[REC-04]]):
 
 ```fuga finding=E-NAME-01@1
 (let [a p.x
@@ -41,7 +41,7 @@ Worauf ein Feldpfad verweist, sagt [[LET-07]]. Nach vorn darf auch er nur in `pr
   a)
 ```
 
-```fuga clean open=values
+```fuga finding=E-TYP-11@1
 (let [a (prev p.x 0)
       p 1]
   a)

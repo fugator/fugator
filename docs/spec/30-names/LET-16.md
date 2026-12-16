@@ -29,7 +29,7 @@ So hält es auch an einer Bindung mit Namen, die niemand braucht; [[ADR-0019]] v
 
 In einem Zweig, der nicht läuft, rechnet es `y` nicht ([[IF-02]]):
 
-```fuga clean value=1
+```fuga clean open=library
 (if true 1 y)
 ```
 

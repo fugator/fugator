@@ -41,9 +41,9 @@ Ebenso ist hier das erste `x` ein `Int`; das sieht der Prüfer an den Elementen 
 (for-each [x [1 2]] x (* x 2))
 ```
 
-Steht dort ein Name, sieht er den Typ eines Elements nicht, und das Modell hält an (Kasten `signatures` in [[20-expressions]]):
+Ebenso, wenn dort ein Name steht: Der Prüfer kennt den Typ der Elemente auch dann ([[TYPE-01]]):
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-08@2
 (let [xs [1 2]]
   (for-each [x xs] x (* x 2)))
 ```
@@ -74,5 +74,5 @@ def eval_for_each(node, env, run):
         entering(place, run)
         results.append(evaluate_body([placed(e, place + (AT,) + e.path) for e in body], inner, run))
     ended(node, places, run)
-    return result_of(node, collections[0], rows, results, unit_body(node, body[-1], collections, results, env))
+    return result_of(node, collections[0], rows, results, run)
 ```

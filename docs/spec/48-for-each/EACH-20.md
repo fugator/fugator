@@ -6,6 +6,7 @@ status: decided
 source: "kern 4.5 Nr. 3 (E3)"
 decisions:
   - "[[ADR-0052]]"
+implementation: "`key` und `is_key` in [[54-types]], die Schlüssel eines Laufs in [[48-for-each]]"
 ---
 # EACH-20 Welche Werte Schlüssel sind
 
@@ -18,14 +19,22 @@ Der erste Satz von kern 4.5 Nr. 3, wörtlich ([[ADR-0052]], Z15). Mit einer Ganz
   (let [n (+ (prev n 0) x)] n))
 ```
 
-Strings kennt das Modell nicht (Kasten `values` in [[20-expressions]]):
+Mit einem String ebenso; hier haben beide Elemente den Schlüssel `"a"`, und jedes hat einen eigenen Zustand nach seinem Rang ([[EACH-28]]):
 
-```fuga clean open=values
+```fuga clean value=[5|6],[10|12],[15|18],[20|24]
 (for-each [x [5 6] :key "a"]
   (let [n (+ (prev n 0) x)] n))
 ```
 
-Eine `Id` kommt aus der Bibliothek, etwa aus `new-id`, und ein Enum aus `defenum`; an beiden hält das Modell an (Kasten `library` in [[20-expressions]], Kasten `enums` in [[56-records]]):
+Ein Enum kommt aus `defenum` ([[ENUM-01]]); hier hat jedes Element seinen eigenen Fall als Schlüssel:
+
+```fuga clean value=[5|6],[10|12],[15|18],[20|24]
+(defenum Seite (Links) (Rechts))
+(for-each [x [5 6] :key (if (< x 6) (Links) (Rechts))]
+  (let [n (+ (prev n 0) x)] n))
+```
+
+Eine `Id` kommt aus der Bibliothek, etwa aus `new-id`; daran hält das Modell an (Kasten `library` in [[20-expressions]]):
 
 ```fuga clean open=library
 (for-each [x [5 6] :key (new-id x)]
@@ -34,14 +43,3 @@ Eine `Id` kommt aus der Bibliothek, etwa aus `new-id`, und ein Enum aus `defenum
 
 Dass nur diese Typen Schlüssel sind, sagen [[EACH-21]] und [[EACH-22]], wann ein Enum einer ist, [[EACH-24]].
 
-## Modell
-
-Das Modell kennt von den Schlüsseln nur `Int`. Einen anderen Wert hinter `:key` verbietet der Typ ([[EACH-22]]) oder das Modell kennt ihn nicht; es hält dort an.
-
-```python
-def a_key(value, node):
-    """A key the model knows: an Int. Strings, Ids and enums it does not know, other values the types forbid."""
-    if not is_int(value):
-        not_modelled('signatures', f'der Schlüssel {show_value(value)} im for-each in Zeile {node.line}')
-    return value
-```

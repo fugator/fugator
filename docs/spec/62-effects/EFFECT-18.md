@@ -40,13 +40,13 @@ Weil `(when c k)` den Typ `Unit` hat, darf es vor dem letzten Ausdruck eines Kö
 (when true (nothing))
 ```
 
-Hat `k` einen anderen Typ als `Unit`, haben die Zweige des `if`, für das `when` steht, verschiedene Typen ([[IF-01]]). Wie an jedem solchen `if` hält das Modell an, ob der Zweig läuft oder nicht (Kasten `signatures` in [[20-expressions]]):
+Hat `k` einen anderen Typ als `Unit`, haben die Zweige des `if`, für das `when` steht, verschiedene Typen ([[IF-01]]). Wie an jedem solchen `if` ist das `E-TYP-09`, ob der Zweig läuft oder nicht ([[ADR-0063]], F4):
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@1
 (when true 1)
 ```
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@1
 (when false 1)
 ```
 
@@ -64,14 +64,12 @@ Weil `when` für ein `if` steht, ist `k` ein Zweig. `(entered?)` in einem eigene
 
 ## Modell
 
-`when` ist keine der siebzehn Kernformen ([[LET-10]]); wie die anderen Köpfe aus kern 1.2 verdeckt eine Bindung ihn ([[LET-11]]). Sonst rechnet das Modell `(when c k)` wie das `if`, für das es steht: Es rechnet `c`, sagt den Funktionen in `BRANCHING` ([[35-if]]), ob `k` läuft, und rechnet `k` nur dann. Den anderen Zweig, `(nothing)`, schreibt es nicht hin: Er hat den Wert `UNIT`, und was die Umschreibung einsetzt, verdeckt keine Bindung ([[REWRITE-01]]). Wie beim `if` probt es `k`, wenn es nicht läuft ([[IF-01]]); die Probe legt keine Wirkung ab, weil sie mit einem eigenen Tick rechnet. Für [[ENTER-09]] merkt sich der Prüfer die Form und trägt in `BRANCHES` ein, dass `k` dort als Zweig zählt; ein `when`, den eine Bindung verdeckt, ist ein Aufruf und kein Zweig. Ein `when` ohne genau eine Bedingung und einen Zweig liest der Prüfer, bestimmt es aber nicht (Kasten `signatures`).
+`when` ist keine der siebzehn Kernformen ([[LET-10]]); wie die anderen Köpfe aus kern 1.2 verdeckt eine Bindung ihn ([[LET-11]]). Sonst rechnet das Modell `(when c k)` wie das `if`, für das es steht: Es rechnet `c`, sagt den Funktionen in `BRANCHING` ([[35-if]]), ob `k` läuft, und rechnet `k` nur dann. Den anderen Zweig, `(nothing)`, schreibt es nicht hin: Er hat den Wert `UNIT`, und was die Umschreibung einsetzt, verdeckt keine Bindung ([[REWRITE-01]]). Für [[ENTER-09]] merkt sich der Prüfer die Form und trägt in `BRANCHES` ein, dass `k` dort als Zweig zählt; ein `when`, den eine Bindung verdeckt, ist ein Aufruf und kein Zweig. Ein `when` ohne genau eine Bedingung und einen Zweig ist `E-AUFRUF-01` (`type_when_effect` in [[62-effects]]).
 
 ```python
 @scanner('when')
 def scan_when(node, scope, owner, facts):
-    if len(node.items) != 3:
-        leave_open(facts, 'signatures', f'when in Zeile {node.line} ist nicht als (when c k) geschrieben')
-    else:
+    if len(node.items) == 3:
         facts.note('whens', node)
     for item in node.items[1:]:
         scan(item, scope, owner, facts)
@@ -80,16 +78,10 @@ def scan_when(node, scope, owner, facts):
 @form('when')
 def eval_when(node, env, run):
     condition, effect = node.items[1:]
-    runs = truth(evaluate(condition, env, run), 'when')
+    runs = truth(evaluate(condition, env, run), f'when in Zeile {node.line}')
     for note in BRANCHING:
         note(node, effect if runs else None, run)
-    if not runs:
-        same_kind(node, UNIT, effect, env, run)
-        return UNIT
-    value = evaluate(effect, env, run)
-    if not isinstance(value, Unit):
-        not_modelled('signatures', f'die Zweige des when in Zeile {node.line} haben verschiedene Arten')
-    return value
+    return evaluate(effect, env, run) if runs else UNIT
 
 
 def when_branches(node, facts):
@@ -110,11 +102,11 @@ def when_where_no_effect(facts):
 AFTER.append(when_where_no_effect)
 ```
 
-```fuga clean open=signatures
+```fuga finding=E-AUFRUF-01@1
 (when true)
 ```
 
-```fuga clean open=signatures
+```fuga finding=E-AUFRUF-01@1
 (when true (nothing) (nothing))
 ```
 

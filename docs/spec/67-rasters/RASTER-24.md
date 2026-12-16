@@ -24,9 +24,9 @@ Satz N23 zu P8, Karte 10 ([[ADR-0058]]). Im Dokument kommt `a` aus `(rel (contro
   (+ (generate (rel k) (fn [p] 1.0)) (generate (rel 0.5) (fn [p] 2.0))))
 ```
 
-Ebenso, wo ein Raster aus einer Zelle eine andere Dimension hat als das, auf das es trifft; das zeigt der Text am Startwert nicht. Hat es dieselbe Dimension und eine andere Größe, ist offen, ob sich seine Größe in der Zelle geändert hat ([[NR-84]]):
+Schreibt der Text in eine Zelle ein Raster anderer Dimension als ihr Startwert, sieht der Prüfer zwei Raster, deren Typen er nicht kennt, und das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]). Trifft ein Raster aus einer Zelle auf eines derselben Dimension und anderer Größe, ist offen, ob sich seine Größe in der Zelle geändert hat ([[NR-84]]):
 
-```fuga clean open=failure ticks=2 size=2x1
+```fuga clean open=raster-signatures ticks=2 size=2x1
 (let [v (generate (vox 2 1 1) (fn [p] 1.0))
       r (prev v (generate (rel 1.0) (fn [p] 2.0)))]
   (+ r (generate (rel 1.0) (fn [p] 1.0))))
