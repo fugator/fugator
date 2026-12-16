@@ -11,7 +11,15 @@ decisions:
 
 > Braucht ein Operator ein Interface für einen Typparameter, selbst oder über einen Aufruf, nennt `:where` es; sonst ist es ein Fehler an der Definition, mit dem Vorschlag.
 
-Aus F5, Antwort A ([[ADR-0036]]). Der Code ist `E-TYP-13`, in der Zeile des `defop` ([[ADR-0063]]). `smooth` aus `08-smooth` ruft `lerp` für seinen Typparameter `t` auf und braucht damit `(Lerp t)`. Ohne seine Zeile `:where` ist das ein Fehler an `smooth`, mit dem Vorschlag "`lerp` braucht `(Lerp t)`; schreibe `:where [(Lerp t)]`.". `Lerp` und `lerp` kennt das Modell ([[FADE-18]], [[FADE-19]]), `exp`, `seconds` und `tick-dt` nicht; sie gehören der Bibliothek. So steht `smooth` in `08-smooth`, und es ist gültig; das Modell hält an der Bibliothek an:
+Aus F5, Antwort A ([[ADR-0036]]). Der Code ist `E-TYP-13`, in der Zeile des `defop` ([[ADR-0063]]). `smooth` aus `08-smooth` ruft `lerp` für seinen Typparameter `t` auf und braucht damit `(Lerp t)`. Ohne seine Zeile `:where` ist das ein Fehler an `smooth`, mit dem Vorschlag "`lerp` braucht `(Lerp t)`; schreibe `:where [(Lerp t)]`.". `Lerp` und `lerp` kennt das Modell ([[FADE-18]], [[FADE-19]]); `exp`, `seconds` und `tick-dt` gehören der Bibliothek, und an ihnen hält das Modell an, hier und in den zwei Beispielen danach. Den Fehler an `smooth` meldet es trotzdem:
+
+```pycon
+>>> facts = gather(read('(defop smooth [(target t) (time Float)] -> t\n  (let [w   (- 1.0 (exp (/ (- (seconds tick-dt)) time)))\n        cur (lerp (prev cur target) target w)]\n    cur))\n(smooth 1.0 0.2)'))
+>>> list(typing(facts).found), facts.undetermined
+([('E-TYP-13', 1)], ['library: Operator exp in Zeile 2'])
+```
+
+So steht es in `08-smooth`, und es ist gültig:
 
 ```fuga clean open=library
 (defop smooth [(target t) (time Float)] -> t
@@ -22,7 +30,15 @@ Aus F5, Antwort A ([[ADR-0036]]). Der Code ist `E-TYP-13`, in der Zeile des `def
 (smooth 1.0 0.2)
 ```
 
-Damit das Modell den Fehler zeigt, nehmen die zwei Beispiele danach das Gewicht `w` als Parameter, statt es mit `exp` zu rechnen. Ohne die Zeile `:where` ist es ein Fehler an `smooth`:
+Über einen Aufruf: `glatt` ruft `smooth` für seinen Typparameter auf und braucht damit `(Lerp t)` ebenso. Ohne `:where` ist auch `glatt` ein Fehler an seiner Definition, in Zeile 6:
+
+```pycon
+>>> facts = gather(read('(defop smooth [(target t) (time Float)] -> t\n  :where [(Lerp t)]\n  (let [w   (- 1.0 (exp (/ (- (seconds tick-dt)) time)))\n        cur (lerp (prev cur target) target w)]\n    cur))\n(defop glatt [(x t)] -> t\n  (smooth x 0.2))\n(glatt 1.0)'))
+>>> list(typing(facts).found), facts.undetermined
+([('E-TYP-13', 6)], ['library: Operator exp in Zeile 3'])
+```
+
+Nimmt `smooth` das Gewicht `w` als Parameter, statt es mit `exp` zu rechnen, hält das Modell nicht an. Ohne die Zeile `:where` ist es ein Fehler an `smooth`:
 
 ```fuga finding=E-TYP-13@1
 (defop smooth [(target t) (w Float)] -> t
@@ -31,7 +47,7 @@ Damit das Modell den Fehler zeigt, nehmen die zwei Beispiele danach das Gewicht 
 (smooth 1.0 0.5)
 ```
 
-Über einen Aufruf: `glatt` ruft `smooth` für seinen Typparameter auf und braucht damit `(Lerp t)` ebenso. Ohne `:where` ist auch `glatt` ein Fehler an seiner Definition, in Zeile 5:
+Und über einen Aufruf an `glatt`, in Zeile 5:
 
 ```fuga finding=E-TYP-13@5
 (defop smooth [(target t) (w Float)] -> t

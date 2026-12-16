@@ -26,3 +26,15 @@ Aus P7 ([[ADR-0070]]), nach kern 1.2 und W9 Regel 3 ([[FADE-24]]). Ohne die Anga
 (defenum Look (Hell) (Dunkel))
 (xfade (Hell) :inactive :weg ((Hell) 1.0) ((Dunkel) 0.25))
 ```
+
+Ebenso ein Aufruf oder ein Vektor, auch einer, der `:freeze` enthält:
+
+```fuga finding=E-FORM-03@2
+(defenum Look (Hell) (Dunkel))
+(xfade (Hell) :inactive (weg) ((Hell) 1.0) ((Dunkel) 0.25))
+```
+
+```fuga finding=E-FORM-03@2
+(defenum Look (Hell) (Dunkel))
+(xfade (Hell) :inactive [:freeze] ((Hell) 1.0) ((Dunkel) 0.25))
+```

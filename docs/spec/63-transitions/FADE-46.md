@@ -22,6 +22,16 @@ Aus P13 ([[ADR-0070]]); `E-AUFRUF-01` ist der Code, den das Paket Typen einem fe
 (retain [1 2] :key (fn [x] x))
 ```
 
+Mit beiden ist der Aufruf gültig; im ersten Tick steht jedes Element mit `alive` wahr und dem Gewicht 1.0 darin ([[FADE-43]], [[FADE-44]]):
+
+```fuga clean value=[true|true]
+(for-each [r (retain [1 2] :key (fn [x] x) :for 1.0)] r.alive)
+```
+
+```fuga clean value=[1.0|1.0]
+(for-each [r (retain [1 2] :key (fn [x] x) :for 1.0)] r.weight)
+```
+
 Ebenso ein Argument, das `retain` nicht nimmt, wie im früheren Beispiel von [[EACH-19]], `(for-each [x (retain [1 2 3] (fn [x] (< 1 x)))] (prev x 0))`; dort fehlen auch `:key` und `:for`, und `check` meldet `E-AUFRUF-01` einmal für die Zeile:
 
 ```fuga finding=E-AUFRUF-01@1

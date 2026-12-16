@@ -6,6 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0070]]"
 diagnostic: E-TYP-12
+implementation: "`lerped` hier, gerufen von `type_xfade` in [[63-transitions]]; den Befund gibt [[IFACE-01]]"
 ---
 # FADE-20 `xfade` braucht `Lerp`
 

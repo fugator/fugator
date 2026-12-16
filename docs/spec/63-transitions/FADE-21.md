@@ -6,6 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0070]]"
 diagnostic: E-TYP-09
+implementation: "`fading` hier, gerufen von `type_xfade` in [[63-transitions]]; den Befund gibt [[TYPE-04]]"
 ---
 # FADE-21 Gewichte oder ein Wert des Enums
 
