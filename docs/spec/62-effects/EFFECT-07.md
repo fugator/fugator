@@ -58,7 +58,7 @@ def operator_targets(facts):
     return []
 ```
 
-Ein `send` auf oberster Ebene geht diese Regel nichts an, auch wenn sein Ziel nicht deklariert ist; dort hält das Modell an `main-ports` an. Der Operator `gehe` sendet an die Deklaration `pult`, und die Regel meldet nichts:
+Ein `send` auf oberster Ebene geht diese Regel nichts an, auch wenn sein Ziel nicht deklariert ist; dort ist es ein Ausgang von `main` ([[PORT-32]]). Der Operator `gehe` sendet an die Deklaration `pult`, und die Regel meldet nichts:
 
 ```pycon
 >>> operator_targets(gather(read('(Osc pult)\n(defop gehe [(x Int)] -> Unit\n  (send x -> pult))\n(send 1 -> p)\n(gehe 1)')))

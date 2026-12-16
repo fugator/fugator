@@ -90,7 +90,7 @@ def eval_every_when(node, env, run):
     return value
 ```
 
-Hat der Körper mehrere Ausdrücke ([[LET-05]]), laufen alle nur, wenn er läuft: Im zweiten Tick sendet er nichts und hält den Wert 1. Das Modell hält am Ziel `p` an (Kasten `main-ports` in [[62-effects]]); die Sitzung rechnet ohne den Prüfer:
+Hat der Körper mehrere Ausdrücke ([[LET-05]]), laufen alle nur, wenn er läuft: Im zweiten Tick sendet er nichts und hält den Wert 1. Die Sitzung rechnet ohne den Prüfer:
 
 ```pycon
 >>> run_ticks(read('(let [n (+ (prev n 0) 1)]\n  (every-when (< 2 n)\n    (send n -> p)\n    n))'), 4)
