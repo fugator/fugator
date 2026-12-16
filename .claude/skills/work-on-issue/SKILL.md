@@ -23,6 +23,7 @@ What waits for Johannes is a note in the vault: `python model/spec.py queue`. Wh
    | `record` | `record-decision` | C |
    | `package` | `run-package` | C |
    | `engine` | none; AGENTS.md rules 26 to 30 | A for Rust code and a README; B for the comparison with the model, its commit, a new reason to stop (ADR-0055 sentence 5) and anything else `risk` gives B |
+   | `spike` | none; ADR-0084 | A for Rust code and a README; B for what a spike is built from (ADR-0084 sentence 5) |
    | `tool` | none; AGENTS.md rule 18 | B |
    | `bug` | `check-model` | follows from the fix |
 
