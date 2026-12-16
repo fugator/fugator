@@ -1,0 +1,31 @@
+# Probe for #242 (PR 243), to be reverted: the self-test and mutation.py under PyPy 3.11.
+name: speed-probe
+on:
+  push:
+    branches: [claude/project-thread-e03msl]
+jobs:
+  pypy-selftest:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: fe463a7999e75ffedc0530889ea53102c1d5a37c
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: pypy3.11
+      - run: python -c "import sys, unicodedata; print(sys.version); print('unicode', unicodedata.unidata_version)"
+      - name: the calls of mutation.py and the defect of an unreached line
+        run: |
+          python model/selftest.py --only mutation
+          python model/selftest.py --only "no example reaches"
+      - name: the whole self-test
+        run: s=$(date +%s); python model/selftest.py; e=$?; echo "selftest $(( $(date +%s)-s )) s"; exit $e
