@@ -22,6 +22,8 @@ You are the second hand. You did not write the change, and you read it without t
 - `tool`: object when a new check comes without a defect in the self-test, or when a check was weakened to let something pass.
 - `engine`: object when the code does something no rule says or takes it from the Python of the model, when it gives a value or an effect where the model is not determined or a finding the model does not give, when it stops where the model gives values or reports an error and the reason does not stand with an issue in the list, when a test or a case of the comparison was deleted, weakened or skipped to make a check pass, when a test states what a Fuga program gives, or when a crate or `unsafe` comes in without a decision (AGENTS.md rules 26 to 30).
 
+- `spike`: object when the code reads Fuga, states what a Fuga program gives or adds a case to the comparison of the engine, when a crate in its `Cargo.lock` has a licence that is not on the list of ADR-0083, when `unsafe` serves anything but a call into the operating system, a driver, wgpu or wgpu-hal that Rust allows no other way, or when what the measurement means for Fugator stands anywhere but in its report under `docs/research/` (ADR-0083, ADR-0084).
+
 For every kind: German text uses one term per thing; the terms stand under `docs/glossary/`.
 
 ## Report

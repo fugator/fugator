@@ -1,7 +1,8 @@
 # Fugator
 
 Fugator is an engine for GPU live coding, live patching, shows and installations (Rust, wgpu).
-Fuga is its language. This repository holds the design, a specification that runs, and the engine.
+Fuga is its language. This repository holds the design, a specification that runs, the engine,
+and the spikes that measure on real hardware what the engine assumes.
 
 - `docs/` is an Obsidian vault. Open the folder in Obsidian and start at `index`.
   The specification, the decisions and the product notes are written in German.
