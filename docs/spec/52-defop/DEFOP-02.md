@@ -144,7 +144,7 @@ def arguments(inst, args, env, run):
     named one from its keyword, or its default where the call does not name it (N6)."""
     positional, named = param_parts(defop_parts(inst)[1])
     given = dict(zip(args[len(positional)::2], args[len(positional) + 1::2]))
-    values = dict(zip([p.items[0].text for p in positional], args))
+    values = {p.items[0].text: a for p, a in zip(positional, args) if not is_blank(p.items[0])}    # _ binds nothing (DEFOP-36)
     for word, p in named:
         values[p.items[0].text] = given[Keyword(word.text)] if Keyword(word.text) in given else evaluate(p.items[3], Env(dict(env.values), dict(env.places)), run)
     return values
@@ -152,7 +152,7 @@ def arguments(inst, args, env, run):
 
 def define_operators(trees, env):
     for tree in trees:
-        if is_call(tree) and tree.items[0].text == 'defop' and defop_parts(tree) is not None:
+        if is_call(tree) and tree.items[0].text == 'defop' and defop_parts(tree) is not None and not is_blank(tree.items[1]):    # DEFOP-37
             env.values[tree.items[1].text] = Operator(tree, env)
             env.places[tree.items[1].text] = tree.path
 

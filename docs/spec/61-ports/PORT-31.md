@@ -53,9 +53,9 @@ Wo `(entered?)` in keinem eigenen Zweig des `:init` steht, liest es wie im Start
 (port a n :init (entered?))
 ```
 
-Im Körper eines `for-each` liest `(entered?)` das Bit eines Elements ([[EACH-14]]). Ob das eigener Zustand des `:init` ist, ist offen wie im Startwert ([[NR-57]]), und das Modell hält an:
+Im Körper eines `for-each` liest `(entered?)` das Bit eines Elements ([[EACH-14]]). Ein Körper, der es liest, hat Zustand ([[EACH-39]]), und das ist eigener Zustand des `:init`, wie im Startwert:
 
-```fuga clean open=NR-57
+```fuga finding=E-REIN-05@2
 (defisland a :tick 60 :out [(n Int)] (send 1 -> n))
 (port a n :init (count (for-each [x [1 2]] (entered?))))
 ```
@@ -143,17 +143,17 @@ Ebenso über einen `fn` im `:init`, der ihn in seinem eigenen Zweig aufruft; der
 (port a n :init (let [g (fn [] (if true (frisch) false))] (g)))
 ```
 
-Steht dazwischen ein `fn` im Element-Körper, der `frisch` außerhalb seiner Zweige aufruft, liest `frisch` das Bit des Elements, wo der `fn` steht ([[FN-11]]). Ob das Zustand des `:init` ist, ist offen wie im Startwert ([[NR-57]], [[DEFOP-18]]), und das Modell hält an:
+Steht dazwischen ein `fn` im Element-Körper, der `frisch` außerhalb seiner Zweige aufruft, liest `frisch` das Bit des Elements, wo der `fn` steht ([[FN-11]]). Auch dann hat der Körper Zustand ([[EACH-39]]), wie im Startwert ([[DEFOP-18]]):
 
-```fuga clean open=NR-57
+```fuga finding=E-REIN-05@3
 (defop frisch [] -> Bool (entered?))
 (defisland a :tick 60 :out [(n Int)] (send 1 -> n))
 (port a n :init (count (for-each [x [1 2]] (let [g (fn [] (frisch))] (g)))))
 ```
 
-Liest der Operator `(entered?)` im Körper eines `for-each`, ist offen, ob das Bit des Elements Zustand ist ([[NR-57]]), und das Modell hält an, wie im Startwert ([[PREV-09]]):
+Liest der Operator `(entered?)` im Körper eines `for-each`, hat er Zustand ([[EACH-39]]), und der Befund steht am Aufruf, wie im Startwert ([[PREV-09]]):
 
-```fuga clean open=NR-57
+```fuga finding=E-REIN-05@3
 (defop neu [] -> Int (count (for-each [x [1 2]] (entered?))))
 (defisland a :tick 60 :out [(n Int)] (send 1 -> n))
 (port a n :init (neu))
@@ -256,21 +256,14 @@ def state_in_reader_init(facts):
         yield from per_place(facts, readers(facts, [i for i in inits if lies_in(node.path, i.path)]), node.line,
                              'E-REIN-05', 'das :init des Lesers hat eigenen Zustand: den Lauf-Zustand eines every-when')
     for node in facts.notes.get('entered', []):
-        around = [i for i in inits if lies_in(node.path, i.path)]
-        yield from per_place(facts, readers(facts, [i for i in around if branch_between(i, node, facts)]), node.line,
-                             'E-REIN-05', 'das :init des Lesers hat eigenen Zustand: das Bit eines eigenen Zweigs mit (entered?)')
-        if any(not branch_between(i, node, facts) and innermost_context(i, node) == 'element' for i in around):
-            leave_open(facts, 'NR-57', f'(entered?) in Zeile {node.line} liest das Bit eines Elements im :init eines Lesers')
-    for call, cell, read, element in derived(facts):
+        around = [i for i in inits if lies_in(node.path, i.path) and (branch_between(i, node, facts) or innermost_context(i, node) == 'element')]
+        yield from per_place(facts, readers(facts, around), node.line,
+                             'E-REIN-05', 'das :init des Lesers hat eigenen Zustand: das Bit eines eigenen Zweigs oder Element-Körpers mit (entered?)')
+    for call, cell, read in derived(facts):
         around = [i for i in inits if lies_in(call.path, i.path)]
         if cell is not None:
             yield from per_place(facts, readers(facts, around), call.line, 'E-REIN-05', f'das :init des Lesers ruft einen Operator mit Zustand auf: {cell}')
-        elif element is not None and around:
-            leave_open(facts, 'NR-57', f'ob der Operator, den das :init des Lesers in Zeile {call.line} aufruft, Zustand hat: {element}')
-        if read is not None and cell is None:
-            bits = [i for i in around if bit_at(i, call, facts)]
-            yield from per_place(facts, readers(facts, bits), call.line, 'E-REIN-05',
+        elif read is not None:
+            yield from per_place(facts, readers(facts, [i for i in around if bit_at(i, call, facts)]), call.line, 'E-REIN-05',
                                  f'das :init des Lesers hat eigenen Zustand: das Bit eines eigenen Zweigs oder Element-Körpers, über {read}')
-            if any(all(i is not b for b in bits) and element_between(i, call) for i in around):
-                leave_open(facts, 'NR-57', f'({call.items[0].text}) in Zeile {call.line} liest über einen fn das Bit eines Elements im :init eines Lesers')
 ```

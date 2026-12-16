@@ -22,7 +22,7 @@ Hat `xs` nicht mehr als n Elemente, bleibt es, wie es ist:
 (bounded [1 2 3] 5)
 ```
 
-Die Warnung der Runtime zeigt das Modell nicht (Kasten `warnings` in [[20-expressions]]). Was bei n unter null gilt, ist offen ([[NR-61]]).
+Die Warnung der Runtime zeigt das Modell nicht (Kasten `warnings` in [[20-expressions]]). Ein n unter null zählt wie null ([[COLL-63]]).
 
 Was `bounded` mit einem `Float` macht, sagen die Typen, und das Modell hält an:
 
@@ -37,7 +37,5 @@ Was `bounded` mit einem `Float` macht, sagen die Typen, und das Modell hält an:
 def eval_bounded(node, env, run):
     xs, n = [evaluate(a, env, run) for a in call_parts(node)[0]]
     no_events(xs, f'bounded in Zeile {node.line}')
-    if n < 0:
-        open_question('NR-61', f'bounded mit {n} in Zeile {node.line}')
-    return Items(xs[:n])
+    return Items(xs[:bound(n)])
 ```

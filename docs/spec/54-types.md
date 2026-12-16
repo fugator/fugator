@@ -1081,9 +1081,11 @@ def define_defops(t):
             sig, params = t.signatures[b], defop_parts(node)[1]
             positional, named = param_parts(params)
             for p, typ in zip(positional, sig.positional):
-                t.own[t.binding(node.path, params.index(p))] = typ
+                if t.binding(node.path, params.index(p)) is not None:    # _ binds nothing (DEFOP-36)
+                    t.own[t.binding(node.path, params.index(p))] = typ
             for word, p in named:
-                t.own[t.binding(node.path, params.index(p))] = sig.named[word.text][0]
+                if t.binding(node.path, params.index(p)) is not None:
+                    t.own[t.binding(node.path, params.index(p))] = sig.named[word.text][0]
                 if len(p.items) == 4:
                     default(p.items[3], sig.named[word.text][0], t)
             body = split_options(defop_parts(node)[3])[1]

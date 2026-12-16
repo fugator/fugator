@@ -50,16 +50,16 @@ Hat `k` einen anderen Typ als `Unit`, haben die Zweige des `if`, für das `when`
 (when false 1)
 ```
 
-Wo keine Wirkung stehen darf, sagen andere Regeln: im Körper eines `fn` ([[FN-02]]: "sendet nicht"), im Startwert eines `prev` ([[PREV-10]]) und wo Reinheit verlangt ist ([[PURE-06]]). Steht dort ein `when`, verlangt der Satz einen Fehler; welchen Code er hat, fragt [[NR-66]], und dort hält das Modell an.
+Wo keine Wirkung stehen darf, sagen andere Regeln: im Körper eines `fn` ([[FN-02]]: "sendet nicht"), im Startwert eines `prev` ([[PREV-10]]) und wo Reinheit verlangt ist ([[PURE-06]]). Steht dort ein `when`, verlangt der Satz einen Fehler, mit dem Code, den eine Wirkung dort hat ([[EFFECT-21]]).
 
-Weil `when` für ein `if` steht, ist `k` ein Zweig. `(entered?)` in einem eigenen Zweig eines Startwerts ist deshalb auch hier `E-REIN-05` ([[ENTER-09]]), an `(entered?)` in Zeile 2. Das `when` steht im Startwert; der Prüfer meldet den Fehler und hält an [[NR-66]] an; das Beispiel steht deshalb als Python-Sitzung mit der Regel aus [[ENTER-09]]:
+Weil `when` für ein `if` steht, ist `k` ein Zweig. `(entered?)` in einem eigenen Zweig eines Startwerts ist deshalb auch hier `E-REIN-05` ([[ENTER-09]]), an `(entered?)` in Zeile 2. Das `when` steht im Startwert; der Prüfer meldet den Fehler, und das Modell hält am `when` an (Kasten `effect-purity` in [[62-effects]], [[EFFECT-21]]); das Beispiel steht deshalb als Python-Sitzung mit der Regel aus [[ENTER-09]]:
 
 ```pycon
 >>> facts = gather(read('(defop zeige [(b Bool)] -> Unit (nothing))\n(let [x (prev x (do (when true (zeige (entered?))) 1))]\n  x)'))
 >>> [(f.code, f.line) for f in own_branch_in_start(facts)]
 [('E-REIN-05', 2)]
 >>> [q.split(':')[0] for q in facts.undetermined]
-['NR-66']
+['effect-purity']
 ```
 
 ## Modell
@@ -90,16 +90,6 @@ def when_branches(node, facts):
 
 
 BRANCHES.append(when_branches)
-
-
-def when_where_no_effect(facts):
-    """A when where no effect may stand (no_effect_may_stand in chapter 62) waits for NR-66."""
-    for node in facts.notes.get('whens', []):
-        if no_effect_may_stand(node, facts):
-            leave_open(facts, 'NR-66', f'when in Zeile {node.line} steht, wo keine Wirkung stehen darf')
-
-
-AFTER.append(when_where_no_effect)
 ```
 
 ```fuga finding=E-AUFRUF-01@1

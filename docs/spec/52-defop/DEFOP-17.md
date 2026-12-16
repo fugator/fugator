@@ -10,7 +10,7 @@ decisions:
 
 > Ein Operator, der `(entered?)` außerhalb seiner eigenen Zweige und Element-Körper liest, hat keinen Zustand und liest an seiner Aufrufstelle: `(frisch)` ergibt true, false, false, false; in einem Zweig aufgerufen, wie in `(if (< 1 t) (frisch) false)`, false, true, false, false.
 
-Z4 ([[ADR-0042]]), mit `(defop frisch [] -> Bool (entered?))`. Lesen macht einen Operator nicht unrein (kern 3 Nr. 1, Nachtrag vom 03.12.2026), und für einen Operator ist der Kontext von `(entered?)` die Aufrufstelle (kern 4.4 Nr. 1). Eine Zelle legt `(entered?)` nur in einem eigenen Zweig an ([[PURE-01]]), und ob das Bit eines Elements Zustand ist, ist offen ([[NR-57]]). Ruft ein Startwert, ein `defop` oder ein `fn` `frisch` in einem eigenen Zweig oder Element-Körper auf, wird das Bit dort Zustand; wessen, sagen [[DEFOP-18]] und [[FN-12]].
+Z4 ([[ADR-0042]]), mit `(defop frisch [] -> Bool (entered?))`. Lesen macht einen Operator nicht unrein (kern 3 Nr. 1, Nachtrag vom 03.12.2026), und für einen Operator ist der Kontext von `(entered?)` die Aufrufstelle (kern 4.4 Nr. 1). Eine Zelle legt `(entered?)` in einem eigenen Zweig an ([[PURE-01]]), und ein Körper eines `for-each`, der das Bit des Elements liest, hat Zustand ([[EACH-39]]). Ruft ein Startwert, ein `defop` oder ein `fn` `frisch` in einem eigenen Zweig oder Element-Körper auf, wird das Bit dort Zustand; wessen, sagen [[DEFOP-18]] und [[FN-12]].
 
 Das Modell rechnet beide Werte schon:
 
@@ -33,11 +33,11 @@ Weil `frisch` keinen Zustand hat, darf ein `fn` ihn aufrufen ([[FN-11]]). Der `f
   (f))
 ```
 
-In seinem eigenen Element-Körper gilt der Satz nicht: Liest `e` dort `(entered?)`, liest es das Bit des Elements ([[EACH-14]]) und nicht an seiner Aufrufstelle. Ein `fn`, der `e` in einem eigenen Zweig aufruft, bekommt darum kein E-REIN-01 nach [[FN-12]]. Ob das Bit des Elements Zustand von `e` ist, ist offen ([[NR-57]]); unter Antwort 1 hätte `e` Zustand, und jeder Aufruf im `fn` wäre E-REIN-01 ([[FN-13]]). Das Modell hält an:
+In seinem eigenen Element-Körper gilt der Satz nicht: Liest `e` dort `(entered?)`, liest es das Bit des Elements ([[EACH-14]]) und nicht an seiner Aufrufstelle. Ein `fn`, der `e` in einem eigenen Zweig aufruft, bekommt darum kein E-REIN-01 nach [[FN-12]]. Das Bit des Elements ist aber Zustand von `e` ([[EACH-39]]), und ein Aufruf im `fn` ist E-REIN-01 ([[FN-13]]), auch in seinem eigenen Zweig:
 
-```fuga clean open=NR-57
+```fuga finding=E-REIN-01@2
 (defop e [] -> (List Bool) (for-each [x [1 2]] (entered?)))
-(let [f (fn [c] (if c (e) (e)))]
+(let [f (fn [c] (if c (e) [false]))]
   (f true))
 ```
 
