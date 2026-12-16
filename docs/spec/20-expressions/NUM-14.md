@@ -42,11 +42,11 @@ Ein Rest ist, was von der geteilten Zahl übrig bleibt, wenn man ein ganzes Viel
 
 Wer im Kreis zählt und keinen negativen Rest will, nimmt dafür einen Operator der Bibliothek, etwa `at` mit `:edge :wrap` (in der Richtung entschieden in `ne-abschluss.md` 6.2). Was `mod` mit einem `Float` ergibt, sagt diese Regel nicht; das Modell hält dort an den Signaturen an:
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@1
 (mod 0.5 0.25)
 ```
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@1
 (mod 7 0.5)
 ```
 

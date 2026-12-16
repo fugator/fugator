@@ -5,7 +5,7 @@ title: "Wo Reinheit verlangt ist, steht der Befund, wo er entsteht"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "für den `fn`, den Startwert, `:pure` und Rekursion im Modell ([[FN-02]], [[PREV-06]], [[PURE-10]]); an den anderen Stellen noch nicht (Kästen `methods` und `pure-places` in [[53-purity]], `library` in [[20-expressions]])"
+implementation: "für den `fn`, den Startwert, `:pure`, Rekursion und Methoden im Modell ([[FN-02]], [[PREV-06]], [[PURE-10]], [[PURE-22]]); an den anderen Stellen noch nicht (Kasten `pure-places` in [[53-purity]], `library` in [[20-expressions]])"
 ---
 # PURE-34 Wo Reinheit verlangt ist, steht der Befund, wo er entsteht
 
@@ -56,4 +56,14 @@ Gelesenes, wo umgebungsfrei verlangt ist: In `Migrate` verlangt er E-FREI-01 in 
 (Migrate Stroke :from 1
   (fn [alt]
     (Stroke :id alt.id :born now)))
+```
+
+In einer Methode steht E-FREI-01 in Zeile 4, wo `(entered?)` gelesen wird, nicht am Kopf der Methode in Zeile 3 und nicht am Kopf der Instanz in Zeile 2:
+
+```fuga finding=E-FREI-01@4
+(definterface Frisch [t] (frisch [(x t)] -> Int))
+(instance Frisch Int
+  (frisch [x]
+    (if (entered?) 1 0)))
+(frisch 1)
 ```

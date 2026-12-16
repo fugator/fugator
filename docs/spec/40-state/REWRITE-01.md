@@ -5,7 +5,7 @@ title: "Was eine Umschreibung einsetzt"
 status: proposed
 decisions:
   - "[[ADR-0040]]"
-implementation: "noch keine: Das Modell löst keine Umschreibung auf (Kasten `rewrites`) und setzt deshalb keinen Namen ein"
+implementation: "noch keine: Die meisten Umschreibungen löst das Modell nicht auf (Kasten `rewrites`); `when` setzt `(nothing)` nicht als Namen ein ([[EFFECT-18]]), `derive` und `|>` setzen keinen Namen ein ([[IFACE-07]], [[DEFOP-31]])"
 ---
 # REWRITE-01 Was eine Umschreibung einsetzt
 

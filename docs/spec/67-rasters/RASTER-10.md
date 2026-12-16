@@ -36,11 +36,11 @@ In einem Volumen kommt `z` dazu:
 
 `p.px` und `p.size` als Ganzes sind Vektoren, `IVec2` oder `IVec3`; mit Vektoren rechnet das Modell nicht ([[RASTER-12]]). Ein Feld, das `p` nicht hat, und eine Richtung, die ein Vektor nicht hat, sagen die Typen:
 
-```fuga clean open=signatures size=2x1
+```fuga clean open=raster-signatures size=2x1
 (generate (rel 1.0) (fn [p] p.tiefe))
 ```
 
-```fuga clean open=signatures size=2x1
+```fuga clean open=raster-signatures size=2x1
 (generate (rel 1.0) (fn [p] p.px.z))
 ```
 
@@ -54,12 +54,11 @@ def place_field(value, name):
             return Vector(getattr(value, name))
         if name == ('uv' if len(value.size) == 2 else 'uvw'):
             return Vector(tuple(middle(i, n) for i, n in zip(value.px, value.size)))
-        not_modelled('signatures', f'p hat kein Feld {name}')
+        return None                                      # another field of p: the field path stops (20-expressions)
     if isinstance(value, Vector):
         if name not in 'xyz'[:len(value.components)] or len(name) != 1:
-            not_modelled('signatures', f'{show_value(value)} hat keine Richtung {name}')
+            not_modelled('raster-signatures', f'{show_value(value)} hat keine Richtung {name}')
         return value.components['xyz'.index(name)]
-    return None
 
 
 FIELDS.append(place_field)

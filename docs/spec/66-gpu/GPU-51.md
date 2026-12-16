@@ -18,9 +18,9 @@ Der Satz aus E10, wörtlich ([[ADR-0058]], Z1.50). Ein Wert mit null Dimensionen
   (readback a 0.0))
 ```
 
-Was von einem Volumen oder einem Pool auf der GPU zurückkommt, nennt kein Text ([[NR-78]]). Ein Wert der CPU ist kein Wert auf der GPU; was dann gilt, sagen die Typen (Kasten `signatures` in [[20-expressions]]). Das Modell hält dort, beim Prüfen, wo der Text es zeigt, sonst beim Rechnen:
+Was von einem Volumen oder einem Pool auf der GPU zurückkommt, nennt kein Text ([[NR-78]]). Ein Wert der CPU ist kein Wert auf der GPU; was dann gilt, sagen die Typen (Kasten `raster-signatures` in [[67-rasters]]). Das Modell hält dort, beim Prüfen, wo der Text es zeigt, sonst beim Rechnen:
 
-```fuga clean open=signatures
+```fuga clean open=raster-signatures
 (readback 1.0 0.0)
 ```
 
@@ -65,7 +65,7 @@ def back(value, node):
         not_modelled('library', f'readback in Zeile {node.line} gibt ein Image')
     if isinstance(value, Raster) or isinstance(value, Pool) and value.gpu:
         open_question('NR-78', f'readback in Zeile {node.line} liest ein Volumen oder einen Pool zurück')
-    not_modelled('signatures', f'readback in Zeile {node.line} bekommt einen Wert der CPU, {show_value(value)}')
+    not_modelled('raster-signatures', f'readback in Zeile {node.line} bekommt einen Wert der CPU, {show_value(value)}')
 
 
 @rule('GPU-51')

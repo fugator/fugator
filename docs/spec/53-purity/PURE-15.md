@@ -5,7 +5,7 @@ title: "Eigenschaften hängen nie an Typ- oder Funktionsargumenten"
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "noch keine: Das Modell kennt Funktionen als Argument nicht (Kasten `function-values` in [[50-fn]]) und keine Typparameter (Kasten `options` in [[52-defop]])"
+implementation: "kein eigener Code: Der Aufruf eines Funktionsparameters ist kein Aufruf eines Operators, und was ein Operator hat und liest, leitet der Prüfer an seinem Text ab ([[DEFOP-19]], [[DEFOP-17]]), gleich mit welchen Typen er aufgerufen wird"
 ---
 # PURE-15 Eigenschaften hängen nie an Typ- oder Funktionsargumenten
 
@@ -13,24 +13,24 @@ implementation: "noch keine: Das Modell kennt Funktionen als Argument nicht (Kas
 
 Z15 ([[ADR-0042]]). `kern.md` 3 Nr. 8: „Hat Zustand, sendet und liest hängen nie an Typ- oder Funktionsargumenten“; `nf-abschluss.md` Abschnitt 4 Punkt 7 fügt an: „eine Funktion liest an ihrem Ort, eine Methode gar nicht“. Was eine übergebene Funktion liest, liest sie dort, wo sie steht ([[FN-04]]), und einen Operator mit Zustand kann man nicht übergeben ([[FN-15]]).
 
-`wende` ruft seinen Funktionsparameter auf und hat trotzdem keinen Zustand; ein `fn` darf ihn aufrufen. Das ergibt 1. Das Modell kennt eine Funktion als Argument nicht:
+`wende` ruft seinen Funktionsparameter auf und hat trotzdem keinen Zustand; ein `fn` darf ihn aufrufen. Das ergibt 1:
 
-```fuga clean open=function-values
+```fuga clean value=1
 (defop wende [(g (Fn [] Int))] -> Int (g))
 (let [f (fn [] (wende (fn [] 1)))]
   (f))
 ```
 
-`mische` ist generisch und hat für jede Instanz von `Lerp` dieselben Eigenschaften, hier keinen Zustand: Ein `fn` darf ihn aufrufen, und das ergibt 2.0. Das Modell kennt Interfaces nicht und hält an `:where` an (Kasten `options` in [[52-defop]]):
+`mische` ist generisch und hat für jede Instanz von `Mischen` dieselben Eigenschaften, hier keinen Zustand: Ein `fn` darf ihn aufrufen, und das ergibt 2.0. `Lerp` hieße hier ein Interface der Bibliothek ([[REC-14]]); das Beispiel nennt sein eigenes `Mischen`:
 
-```fuga clean open=options
-(definterface Lerp [t]
-  (lerp [(a t) (b t) (w Float)] -> t))
-(instance Lerp Float
-  (lerp [a b w] (+ a (* (- b a) w))))
+```fuga clean value=2.0
+(definterface Mischen [t]
+  (mischen [(a t) (b t) (w Float)] -> t))
+(instance Mischen Float
+  (mischen [a b w] (+ a (* (- b a) w))))
 (defop mische [(a t) (b t)] -> t
-  :where [(Lerp t)]
-  (lerp a b 0.5))
+  :where [(Mischen t)]
+  (mischen a b 0.5))
 (let [f (fn [] (mische 1.0 3.0))]
   (f))
 ```

@@ -5,7 +5,7 @@ title: "Ebenso ein `fn` unter `:pure`, in einer Methode und in einem rekursiven 
 status: proposed
 decisions:
   - "[[ADR-0042]]"
-implementation: "kein eigener Code: [[FN-02]] und [[FN-13]] für den `fn`, [[PURE-19]] und [[PURE-27]] für die Stelle, in der er liegt; Methoden kennt das Modell nicht (Kasten `methods` in [[53-purity]])"
+implementation: "kein eigener Code: [[FN-02]] und [[FN-13]] für den `fn`, [[PURE-19]] und [[PURE-27]] für die Stelle, in der er liegt; für eine Methode `not_free_of_environment` in [[59-interfaces]] ([[PURE-22]])"
 ---
 # PURE-33 Ebenso ein `fn` unter `:pure`, in einer Methode und in einem rekursiven Operator
 
@@ -22,9 +22,9 @@ Unter `:pure` verlangt der Satz E-REIN-06 für den Körper und E-REIN-01 für de
 (p 1)
 ```
 
-In einer Methode verlangt er E-FREI-01 in der Instanz und E-REIN-01 für den `fn`, beide in Zeile 4. Das Modell kennt Interfaces nicht:
+In einer Methode verlangt er E-FREI-01 in der Instanz und E-REIN-01 für den `fn`, beide in Zeile 4:
 
-```fuga open=library
+```fuga finding=E-FREI-01@4,E-REIN-01@4
 (definterface Glatt [t]
   (glatt [(x t)] -> t))
 (instance Glatt Int

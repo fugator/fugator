@@ -78,14 +78,23 @@ Die Auslassungspunkte lassen mehrere Parameter zu und auch keinen, wie bei `male
 (minus 5 3)
 ```
 
-Das Ergebnis hat keinen Namen: Nach dem Pfeil steht nur sein Typ, und der Wert des Körpers ist das Ergebnis. Mehrere Ergebnisse sind ein Record; Records kennt das Modell noch nicht (Kasten `values` in [[20-expressions]]). Typen prüft es nur, soweit es sie kennt ([[DEFOP-02]]). Ein Ergebnis mit Namen sähe aus wie ein Typ mit Argument, und mehrere Ergebnisse in einem Vektor wie ein Typ, den das Modell nicht kennt. Ob dort ein Fehler steht, hängt an den Typen; das Modell hält an (Kasten `signatures` in [[20-expressions]]):
+Das Ergebnis hat keinen Namen: Nach dem Pfeil steht nur sein Typ, und der Wert des Körpers ist das Ergebnis. Mehrere Ergebnisse sind ein Record ([[56-records]]):
 
-```fuga clean open=signatures
+```fuga clean value=6
+(defrecord Paar (a Int) (b Int))
+(defop teile [(x Int)] -> Paar (Paar :a x :b (* x 2)))
+(let [p (teile 3)]
+  p.b)
+```
+
+Ein Ergebnis mit Namen sähe aus wie ein Typ mit Argument, und mehrere Ergebnisse in einem Vektor wie ein Typ in eckigen Klammern. Beides ist kein Typ, den der Prüfer kennt, und das ist `E-TYP-03` ([[TYPE-09]]):
+
+```fuga finding=E-TYP-03@1
 (defop f [(x Int)] -> (r Int) x)
 (f 1)
 ```
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-03@1
 (defop f [(x Int)] -> [Int Int] x)
 (f 1)
 ```

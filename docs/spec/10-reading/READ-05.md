@@ -28,10 +28,10 @@ Fehlt das zweite Anführungszeichen, ist das der Fehler `E-READ-01`:
 "ohne Ende
 ```
 
-Der Prüfer liest einen String als ein Blatt und liest danach weiter; ausrechnen kann das Modell ihn noch nicht (Kasten `values` in [[20-expressions]]):
+Der Prüfer liest einen String als ein Blatt und liest danach weiter. Sein Wert ist ein Wert vom Typ `String` ([[ADR-0063]], Z5); zwei gleiche Strings sind gleich:
 
-```fuga clean value=1
-(if false "ein String" 1)
+```fuga clean value=true
+(= "ein String" "ein String")
 ```
 
 Was ein Backslash in einem String heißt, sagt [[READ-10]].
