@@ -1,0 +1,40 @@
+---
+type: rule
+id: EVERY-20
+title: "Wann ein every-when-Körper geändert ist"
+status: decided
+decisions:
+  - "[[ADR-0074]]"
+implementation: "`changed` ([[69-swap]]) vergleicht den Code des Körpers in beiden Fassungen, mit allem, was er über Aufrufe erreicht (`reached` in [[53-purity]]); was nur ein Eingang wie `x` rechnet, zählt nicht"
+---
+# EVERY-20 Wann ein every-when-Körper geändert ist
+
+> Ein `every-when`-Körper ist nach einem Swap geändert, wenn der Swap seinen Code ändert: ihn selbst, seine Literale oder etwas, das er aufruft.
+
+Aus F5, Antwort A ([[ADR-0074]], Satz N57), nach kern 7 Nr. 14 und 20. F5, Zeile A: Der Swap ändert den Code von `x`, nicht den des Körpers; der Körper läuft in Tick 3 nicht:
+
+```fuga clean value=10,10,10,10,25,25
+(let [t (+ (prev t 0) 1)
+      x (* 10 t)
+      h (every-when (= t 5) x)]
+  h)
+;; === swap 2
+(let [t (+ (prev t 0) 1)
+      x (* t t)
+      h (every-when (= t 5) x)]
+  h)
+```
+
+Ruft der Körper einen Operator, dessen Code sich ändert, ist er geändert, und er läuft in Tick 3:
+
+```fuga clean value=20,20,30,30,50,50
+(defop doppelt [(x Int)] -> Int (* 2 x))
+(let [t (+ (prev t 0) 1)
+      h (every-when (= t 5) (doppelt (* 10 t)))]
+  h)
+;; === swap 2
+(defop doppelt [(x Int)] -> Int (* 1 x))
+(let [t (+ (prev t 0) 1)
+      h (every-when (= t 5) (doppelt (* 10 t)))]
+  h)
+```

@@ -70,6 +70,7 @@ Bevor der Körper läuft, sagt das `every-when` jeder Funktion in `RUNNING`, das
 
 ```python
 RUNNING = []      # functions(node, run), told that the body of an every-when runs, before it runs
+FORCED = []       # functions(node, run) -> True where the body runs in this tick although the condition does not hold (69-swap)
 ```
 
 ## Zustand
@@ -115,6 +116,20 @@ Zum Lesen über die Grenze gibt E14 noch einen Hinweis, wenn `history` oder `del
 ![[NR-50]]
 
 Bis zur Antwort hält das Modell an, wo die Bedingung eines `reset-when` im Körper einen Namen von außerhalb des Körpers lesen kann. Den Code trägt [[52-defop]], weil er dafür den Aufrufen eines `defop` folgt.
+
+## Nach einem Swap
+
+Ein Swap behält die Zelle eines `every-when`, wo er sie zuordnet ([[69-swap]]). Ob der Körper im ersten Tick danach läuft, ohne dass seine Bedingung gilt, sagen diese Regeln; `FORCED` oben fragt danach.
+
+![[EVERY-16]]
+
+![[EVERY-17]]
+
+![[EVERY-18]]
+
+![[EVERY-19]]
+
+![[EVERY-20]]
 
 ## Was das Modell noch nicht enthält
 

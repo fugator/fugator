@@ -79,8 +79,9 @@ Der gehaltene Wert liegt in einer Zelle am Ort der Form; E16 Regel 1 zählt ihn 
 def eval_every_when(node, env, run):
     condition, body = every_when_parts(node)
     cell = (node.path, None)
-    runs = truth(evaluate(condition, env, run), f'every-when in Zeile {node.line}') or cell not in run.cells
-    waited(node, run, runs)                              # what tick-dt is in the body (EVERY-07)
+    due = truth(evaluate(condition, env, run), f'every-when in Zeile {node.line}') or cell not in run.cells
+    runs = due or any(f(node, run) for f in FORCED)      # once after a swap (EVERY-16)
+    waited(node, run, runs, due)                         # what tick-dt is in the body (EVERY-07)
     if not runs:
         return run.cells[cell]
     for note in RUNNING:

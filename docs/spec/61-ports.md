@@ -535,7 +535,7 @@ class Letter:
     leaves: int           # when it leaves
 ```
 
-Was die Islands eines Programms teilen, während sie laufen: das Programm, die Köpfe der Islands, die Controls, was jeder Fader tut, was bisher gesendet ist und welchen Startwert jeder Leser beim ersten Lesen bekam ([[PORT-04]]). Welcher Tick einer Island eine Nachricht liest, sagt ihre Uhr ([[ISLAND-32]], [[ISLAND-33]]); Events an eine Island im Sample-Takt gehen ohne `:offset` eine Blocklänge später ([[ISLAND-33]]).
+Was die Islands eines Programms teilen, während sie laufen: das Programm, die Köpfe der Islands, die Controls, was jeder Fader tut, was bisher gesendet ist, welchen Startwert jeder Leser beim ersten Lesen bekam ([[PORT-04]]), was in die `Stored` gespeichert ist und was sie beim Beginn des Laufs hielten ([[65-stored]]), und welche `every-when` nach einem Swap einmal laufen ([[69-swap]]). Welcher Tick einer Island eine Nachricht liest, sagt ihre Uhr ([[ISLAND-32]], [[ISLAND-33]]); Events an eine Island im Sample-Takt gehen ohne `:offset` eine Blocklänge später ([[ISLAND-33]]).
 
 ```python
 @dataclass
@@ -547,6 +547,9 @@ class Islands:
     letters: list = field(default_factory=list)
     arrivals: dict = field(default_factory=dict)    # (letter, receiver, offset) -> the tick of the receiver that reads it
     starts: dict = field(default_factory=dict)      # (island, reader) -> the start value the reader read first
+    saves: list = field(default_factory=list)       # a Letter for each Save, its port the name of the Stored (65-stored)
+    kept: dict = field(default_factory=dict)        # name of a Stored -> what it held when the run began (65-stored)
+    forced: dict = field(default_factory=dict)      # island -> written places of the every-when that run in its first tick after a swap (69-swap)
 
     def clock(self, name):
         return DISPLAY if name == 'main' else SHOW if name == 'show' else clock_of(self.heads[name])
@@ -587,9 +590,12 @@ ALONE.append(Turn('main', None, DISPLAY, DISPLAY.time(1)))
 60.0
 ```
 
-Die Islands laufen in der Zeit der Show: Zu jeder Zeit, zu der ein Tick einer Island beginnt, beginnen alle Ticks, die dann beginnen; dann rechnen sie, die Ticks eines Blocks nacheinander, und was sie senden, geht ab ([[60-islands]]). Jede Island rechnet mit ihren eigenen Zellen ([[ISLAND-19]]). `run_islands` gibt, was die Island mit dem Namen `name` in ihren ersten Ticks rechnet, je Tick ihren Wert und ihre Wirkungen: von `main` den Wert des Programms, von jeder anderen Island den Wert ihres Körpers. Was eine Island an ihre Ausgänge sendet, geht als Nachricht ab; `main` hat keine Ausgänge, die das Modell kennt (Kasten `main-ports` in [[62-effects]]).
+Die Islands laufen in der Zeit der Show: Zu jeder Zeit, zu der ein Tick einer Island beginnt, beginnen alle Ticks, die dann beginnen; dann rechnen sie, die Ticks eines Blocks nacheinander, und was sie senden, geht ab ([[60-islands]]). Jede Island rechnet mit ihren eigenen Zellen ([[ISLAND-19]]). `run_islands` gibt, was die Island mit dem Namen `name` in ihren ersten Ticks rechnet, je Tick ihren Wert und ihre Wirkungen: von `main` den Wert des Programms, von jeder anderen Island den Wert ihres Körpers. Was eine Island an ihre Ausgänge sendet, geht als Nachricht ab; `main` hat keine Ausgänge, die das Modell kennt (Kasten `main-ports` in [[62-effects]]). Nach jedem Tick sagt `compute` jeder Funktion in `TOLD`, was der Tick getan hat; so legt [[65-stored]] jedes `Save` ab. `next_instant` rechnet die Ticks, die zur nächsten Zeit beginnen; ein Lauf über Neustart und Swap ([[65-stored]]) rechnet mit ihm weiter.
 
 ```python
+TOLD = []                 # functions(islands, name, k, effects) told what a tick of an island did (65-stored)
+
+
 def turn_of(islands, name, k, body):
     clock, head = islands.clock(name), islands.heads.get(name)
     return Turn(name, k, clock, tick_dt_of(clock, k, head is not None and is_exact(head)), body, head, islands)
@@ -607,6 +613,8 @@ def compute(islands, name, k, cells, size=None):
         sent = [(port, of_port(outputs[port], v, f'{name} sendet')) for port, v, line in effects if port in outputs]
     for n, (port, v) in enumerate(sent):
         islands.letters.append(Letter(Message(name, k, n, clock.time(k)), port, v, clock.begins(k)))
+    for told in TOLD:
+        told(islands, name, k, effects)
     return value, cells, effects
 
 
@@ -616,13 +624,26 @@ def run_islands(trees, name, ticks, faders=None, size=None):
     assert name in names, f'there is no island {name}'
     cells, done, seen = {n: {} for n in names}, {n: 0 for n in names}, []
     while len(seen) < ticks:
-        now = min(islands.clock(n).begins(done[n]) for n in names)
-        for n in sorted(names):
-            while islands.clock(n).begins(done[n]) == now:
-                value, cells[n], effects = compute(islands, n, done[n], cells[n], size if n == 'main' else None)
-                seen += [(value, effects)] if n == name else []
-                done[n] += 1
+        seen += [(value, effects) for n, value, effects in next_instant(islands, cells, done, size) if n == name]
     return seen[:ticks]
+
+
+def next_time(islands, done):
+    """The next time at which a tick of an island begins, each island with how many ticks it has begun."""
+    return min(islands.clock(n).begins(done[n]) for n in done)
+
+
+def next_instant(islands, cells, done, size=None):
+    """The ticks that begin at the next time at which a tick begins, the islands in the order of their names, each
+    with its cells and how many ticks it has begun: (island, value, effects) for each tick."""
+    now = next_time(islands, done)
+    out = []
+    for n in sorted(done):
+        while islands.clock(n).begins(done[n]) == now:
+            value, cells[n], effects = compute(islands, n, done[n], cells[n], size if n == 'main' else None)
+            out.append((n, value, effects))
+            done[n] += 1
+    return out
 
 
 def island_values(text, name, ticks, faders=None):

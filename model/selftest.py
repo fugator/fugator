@@ -731,6 +731,16 @@ def share_lost(root):
     sub(root / 'model' / 'drivers' / 'small.py', r'api\.spread\(examine, programs\)', 'api.spread(examine, programs)[:-1]')
 
 
+def stage_word_unknown(root):
+    # a line ;; === with a word that is neither restart nor swap (ADR-0076)
+    sub(one(root, 'rule', r'^;; === swap \d'), r'^;; === swap', ';; === swop')
+
+
+def versions_run_as_one(root):
+    # small.py runs a block with versions as if it were one program (ADR-0076)
+    sub(root / 'model' / 'drivers' / 'small.py', r"session = getattr\(api, 'run_session', None\)", 'session = None')
+
+
 def error_everywhere(root):
     after_def(one(root, 'rule', r'^@rule\('), 'rule', "    yield Finding('E-SELFTEST-01', 1, 'selftest')\n")
 
@@ -957,6 +967,8 @@ DEFECTS = [
      ['opens no block of the language small'], False),
     ('a block small with a space before small', small_after_space, ['opens no block of the language small'], False),
     ('the result of a share of the small programs goes missing', share_lost, ['the verdicts do not add up: of'], 'small.py'),
+    ('a line ;; === with a word spec.py does not know', stage_word_unknown, ['CRASH'], False),
+    ('small.py runs a block with versions as one program', versions_run_as_one, ['does not hold:'], 'small.py'),
     ('a rule that finds an error in every program', error_everywhere, ['a program of the corpus gets an error'], True),
     ('a rule that gives an error case of the corpus another code', other_code, ['an error case of the corpus expects'], True),
     ('the model crashes on a file of the corpus', corpus_crashes, ['crashes on a file of the corpus'], True),
