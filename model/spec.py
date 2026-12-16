@@ -980,23 +980,27 @@ def tb_where(e):
 
 
 def traced(spec, fn):
-    """Run fn and note which lines of the notes executed."""
+    """Run fn and note which lines of the notes executed. Each place is reported the first time it runs and then no
+    more (sys.monitoring), so that counting costs once per line and not at every step, as a trace function did (#242)."""
     names = {str(n.path) for n in spec.notes.values()}
+    watch = sys.monitoring
+    tool = watch.COVERAGE_ID
 
-    def local(frame, event, arg):
-        if event == 'line':
-            spec.executed.setdefault(frame.f_code.co_filename, set()).add(frame.f_lineno)
-        return local
+    def line(code, number):
+        if code.co_filename in names:
+            spec.executed.setdefault(code.co_filename, set()).add(number)
+        return watch.DISABLE                             # once is enough to count; elsewhere it is not needed at all
 
-    def tracer(frame, event, arg):
-        return local if frame.f_code.co_filename in names else None
-
-    old = sys.gettrace()
-    sys.settrace(tracer)
+    watch.use_tool_id(tool, 'spec.py')
+    watch.register_callback(tool, watch.events.LINE, line)
+    watch.set_events(tool, watch.events.LINE)
+    watch.restart_events()
     try:
         return fn()
     finally:
-        sys.settrace(old)
+        watch.set_events(tool, 0)
+        watch.register_callback(tool, watch.events.LINE, None)
+        watch.free_tool_id(tool)
 
 
 def checked(vault, overlays=()):
