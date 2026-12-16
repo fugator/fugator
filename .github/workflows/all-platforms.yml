@@ -1,6 +1,8 @@
 # check and the self-test on Linux and Windows, with Python 3.13, the oldest the tools support (#213),
 # when a push to main changes the tools under model/ (or this file), and by hand: Actions,
-# all-platforms, Run workflow, on any branch. Until #213 it also ran Python 3.10.
+# all-platforms, Run workflow, on any branch. Until #213 it also ran Python 3.10. Like spec.yml, the
+# job may run up to 360 minutes and only reports a time past its budget, here check and the self-test
+# together, 60 and 45 minutes (Johannes on a card, 2026-12-16).
 name: all-platforms
 
 on:
@@ -26,11 +28,24 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         python: ["3.13"]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90    # as check in spec.yml
+    timeout-minutes: 360    # as in spec.yml
+    env:
+      LABEL: check and selftest (${{ matrix.os }}, ${{ matrix.python }})
+      BUDGET: 105
     steps:
+      - name: Note when the job began
+        run: echo "BEGAN=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - run: python model/spec.py check
       - run: python model/selftest.py
+      - name: Report the time
+        if: ${{ !cancelled() }}
+        run: |
+          minutes=$(( ($(date +%s) - ${BEGAN:?}) / 60 ))
+          echo "$LABEL: $minutes minutes, budget $BUDGET" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$minutes" -gt "$BUDGET" ]; then
+            echo "::warning title=Time budget::$LABEL ran $minutes minutes, its budget is $BUDGET. Only reported: the result stays as it is."
+          fi
