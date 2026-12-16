@@ -36,7 +36,7 @@ Was neu gerechnet wird, ändert nach der elften Invariante keinen Wert, keinen Z
 | Punkt | Art | Karte | warum |
 | --- | --- | --- | --- |
 | F1 Wie das Modell zeigt, was läuft und was steht | Wurzel | keine | trägt fast jede Regel des Pakets; kein Programm der Bühne ändert sich |
-| F2 Was auf der GPU klein ist | Konflikt zwischen `kern.md` 7 Nr. 14 und Nr. 15 | keine | ändert nur, was zugesagt ist, nicht was zu sehen ist |
+| F2 Was auf der GPU klein ist | Konflikt zwischen `kern.md` 7 Nr. 14 und Nr. 15 | keine | ändert, was zugesagt ist, nicht was zu sehen ist; mit F3 A bekommt SZ-08 unter B drei Hinweise, unter A keinen (wie bei F3 kein Fehler) |
 | F3 Woran `check` den Hinweis erkennt, dass etwas in jedem Tick läuft | Zweifel; zwei Antworten ändern den Satz von NF Punkt 11 | keine, aber Kandidat | unter A und C bekommt 01-julia in Zeile 55 einen Hinweis, unter B keinen. Ein Hinweis ist kein Fehler, und das Bild bleibt dasselbe; ob das als Spüren beim Schreiben zählt, sagt ADR-0079 nicht. Im Zweifel wählt das Dokument nichts (ADR-0079, „Folgen“); willst du die Karte, bekommst du sie |
 | F4 „Gebraucht in diesem Tick“ im Modell | Wurzel | keine | entschieden; ändert Urteile des Modells, nicht die Bedeutung eines Programms |
 | P1 bis P12 | kleine Fragen | keine | folgen entschiedenem Text; jede nennt ihr Vorbild |
@@ -123,7 +123,7 @@ Werte 6, 6, 12, 12 (`spec.py run`). `k` ist 1, 1, 2, 2.
 
 Unter A stehen `(generate …)` und `(* b 2.0)` nicht im Bericht; beide sind klein, und die Runtime darf sie mit ihrem Verbraucher verschmelzen und in jedem Tick rechnen. Unter B stehen beide im Bericht, mit L S S S. Ein Aggregat über dasselbe Raster ist unter beiden Antworten nicht klein und steht mit L S S S im Bericht.
 
-**Folgen.** Unter A leitet das Modell „klein“ für GPU-Körper aus der Arbeit je Texel ab; unter B ist jeder Ausdruck mit einem Raster als Wert nicht klein. Nr. 14 sagt die Zusage für das Hochladen einer Sammlung oder eines Bildes auf die GPU unter beiden Antworten zu.
+**Folgen.** Unter A leitet das Modell „klein“ für GPU-Körper aus der Arbeit je Texel ab; unter B ist jeder Ausdruck mit einem Raster als Wert nicht klein. Mit F3 A ändert das die Hinweise in SZ-08 (Tabelle in F3). Nr. 14 sagt die Zusage für das Hochladen einer Sammlung oder eines Bildes auf die GPU unter beiden Antworten zu.
 
 ### F3 Woran `check` den Hinweis erkennt, dass etwas in jedem Tick läuft (Zweifel)
 
@@ -150,8 +150,10 @@ Unter A stehen `(generate …)` und `(* b 2.0)` nicht im Bericht; beide sind kle
 | 15-strich-leben, Zeile 77 | `aged (for-each [s touched] (with s :phase (step-phase s.phase false false)))`; `step-phase` liest `now` | `W-KOSTEN-02` in Zeile 77 | `W-KOSTEN-02` in Zeile 77 | Hinweis zur Laufzeit |
 | 31-daten, Zeile 62 | `baum (grow (control tiefe) (control saat))`; `grow` ruft `(random seed)` | `W-KOSTEN-02` in Zeile 62 | `W-KOSTEN-02` in Zeile 62 | Hinweis zur Laufzeit |
 | angenommen (NF) | `(grow tiefe (floor (/ (seconds now) 5.0)))` | `W-KOSTEN-02` | kein Hinweis | kein Hinweis |
+| SZ-08, Zeile 65 bis 78 | `t (seconds now)` geht in `generate` (`bild-w`, `wandbild`) | unter F2 A kein Hinweis (feste Arbeit je Texel ist klein); unter F2 B `W-KOSTEN-02` an `bild-w` und an beiden Aufrufen von `wandbild` | kein Hinweis | unter F2 A keiner; unter F2 B Hinweis zur Laufzeit |
+| SZ-12, Zeile 97 bis 105 | `garten` altert in jedem Tick (`:alter (+ p.alter dt)`); `striche` und `gebogen` rechnen darüber | kein Hinweis | kein Hinweis | Hinweis zur Laufzeit an `striche` und `gebogen` |
 
-In 31-daten ist der Hinweis ein Fund: `random` liest den Tick (`kern.md` 4.6 Nr. 2, Nachtrag: „`random` und `new-id` lesen Tick und Kontext“), also wird der Baum in jedem Tick neu und anders gebaut. Der Nachtrag sagt dazu: „Wer einen Wert nur aus einem Seed will, nimmt `hash`“, und „(`31` hat beides verwechselt)“.
+SZ-12 zeigt, was A nicht sieht: Ein Eingang, der sich in jedem Tick ändert, weil eine Zelle in jedem Tick einen anderen Wert hat, kommt in A nicht vor; `explain` zeigt ihn („in jedem Tick, wegen `garten`“). Ob A durch eine Zelle hindurchsieht, deren neuer Wert an `now` hängt, sagt N1 nicht; ich empfehle, dass ein solcher Weg nicht zählt, weil eine Zelle kein Rechnen ist, das stehen bleiben könnte, und schreibe es in die Beispiele von N1. In 31-daten ist der Hinweis ein Fund: `random` liest den Tick (`kern.md` 4.6 Nr. 2, Nachtrag: „`random` und `new-id` lesen Tick und Kontext“), also wird der Baum in jedem Tick neu und anders gebaut. Der Nachtrag sagt dazu: „Wer einen Wert nur aus einem Seed will, nimmt `hash`“, und „(`31` hat beides verwechselt)“.
 
 **Warum keine Karte.** Unter den Antworten bekommt 01-julia beim Schreiben einen Hinweis oder keinen; ein Fehler ist es nicht, und das Bild bleibt dasselbe. ADR-0079 Satz 1 nennt Fehler, Bild, Klang und Ablauf. Ob ein Hinweis zählt, lasse ich offen; willst du die Karte, schreibe „F3 bitte als Karte“.
 
@@ -505,7 +507,7 @@ Werte 12, 12, 12, 12. Der Startwert, der `for-each`, wird nur in Tick 1 gebrauch
 
 Werte 6, 6, 6, 6 (`spec.py run`). Der Körper läuft in Tick 1 (erste Aktivierung) und in Tick 3. Bericht: `[1 2 3]` und der `fold` L – S –. In Tick 3 läuft der Körper, aber der `fold` steht, weil sich keiner seiner Eingänge geändert hat.
 
-**N1.** Die Tabelle in F3. Das Modell hält an `now`, `random`, `new-id` und an nativem Code an; `W-KOSTEN-02` und `W-KOSTEN-03` zeigt es erst, wenn diese Teile im Modell sind.
+**N1.** Die Tabelle in F3. Ein Weg durch eine Zelle zählt nicht: In SZ-10 hängt das `fill` über die Zelle in `nachleuchten` an `now` und bekommt keinen Hinweis, unter F2 B ebenso. Das Modell hält an `now`, `random`, `new-id` und an nativem Code an; `W-KOSTEN-02` und `W-KOSTEN-03` zeigt es erst, wenn diese Teile im Modell sind.
 
 **N3.** Eine Zelle im Körper eines `for-each`, dessen Ergebnis niemand braucht:
 
@@ -564,7 +566,7 @@ Welche weiteren Beispiele und kleinen Programme durch F4 Werte bekommen, zeigt `
 - **Kern-Verweise (Pull Request 221).** [[EFFECT-09]] und [[PREV-03]] tragen Sätze aus Nr. 17 in anderen Worten (Z3); ob `sources` sie dafür zählt, sagt jenes Paket.
 - **Reparaturen (Issue #228).** Es fasst [[COLL-55]] und [[COLL-56]] als Paar aus altem und neuem Satz an, dazu [[CYCLE-01]], [[LET-04]] und [[DEFOP-05]], die nur `prev` nennen, wo [[LET-03]] `prev` und `readback` nennt. Was es an COLL-55 und COLL-56 ändert, nimmt der Bau dieses Pakets mit: Die Beispiele unter „Was der Bau an entschiedenen Regeln ändert“ gehen dann an die Notiz, die dort steht. P7 zählt `readback` wie eine Zelle als Wurzel.
 - **Schnelleres Prüfen (Pull Requests 237, 241, 243).** ZS-30 rechnet Programme zweimal (T2); der Bau misst die Zeit gegen die Budgets, die Pull Request 241 einführt.
-- **Szenarien (Pull Request 224).** SZ-08 bis SZ-12 sind nicht auf `main`; dieses Dokument benutzt sie nicht.
+- **Szenarien (Pull Request 224, seit 8e472fc auf `main`).** Dieses Dokument steht auf 79d2b79 und liest SZ-08 bis SZ-12 von `main`: SZ-08 und SZ-10 lesen `now`, SZ-12 rechnet über einen Garten, der in jedem Tick altert. In F3 stehen SZ-08 und SZ-12; SZ-10 rechnet aus `now` nur Kleines, das danach durch eine Zelle geht (`nachleuchten`), und bekommt unter A und B keinen Hinweis. SZ-09 und SZ-11 lesen weder `now` noch `random`.
 
 ## Belege
 
