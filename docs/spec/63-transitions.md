@@ -658,6 +658,14 @@ Ein Aufruf außerhalb des Körpers zählt dabei nicht; im Körper bekommt `c` nu
      (every-when (= (mod t 2) 0) (f 2 true))))
 ```
 
+Eine Funktion, die der Körper weder aufruft noch beim Namen liest, gehört nicht zu ihm, auch wenn er andere Namen liest. Das `reset-when` in `f` steht deshalb nicht im Körper des `every-when`, und es gibt keinen Hinweis:
+
+```fuga clean value=2,3,4,5
+(let [t (+ (prev t 0) 1)
+      f (fn [] (reset-when (= t 3) 1))]
+  (+ (f) (every-when true t)))
+```
+
 Fehlt dem Parameter das Argument, ist der Aufruf `E-AUFRUF-01` ([[DEFOP-34]]), und die Bedingung liest dort nichts:
 
 ```fuga finding=E-AUFRUF-01@3
