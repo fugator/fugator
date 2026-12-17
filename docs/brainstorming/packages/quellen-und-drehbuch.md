@@ -4,7 +4,7 @@ Paket Quellen und Drehbuch, [Issue #258](https://github.com/fugator/fugator/issu
 
 ## Kurz
 
-1. Das Paket bringt, was die Leinwand `world` in SZ-16 von außen liest: die Striche des Stifts `huion`, das `Clear` aus Cue 3 und das Control `brush-color`. Mit dem Paket Bibliothek Teil 1 zusammen erreicht SZ-16 damit die Stufe J1: Aus einem Drehbuch rechnet das Modell die Liste `strokes` in jedem Tick.
+1. Das Paket bringt, was die Leinwand `world` in SZ-16 von außen liest: die Striche des Stifts `huion`, das `Clear` aus Cue 3 und das Control `brush-color`. Mit dem Paket Bibliothek Teil 1 und dem Typ `Curve` aus dem Paket Zeichnen zusammen erreicht SZ-16 damit die Stufe J1: Aus einem Drehbuch rechnet das Modell die Liste `strokes` in jedem Tick.
 2. Vier Karten: **K1** wie ein Programm ein Gerät liest (Ausgänge mit Namen wie bei einer Island, oder anders), **K2** was der Stift liefert (den ganzen Strich beim Abheben, Stücke beim Zeichnen oder Beginn, Fortsetzung und Ende), **K3** was `:slew 0.2` heißt (0,2 s für den ganzen Weg oder 0,2 je Sekunde), **K4** was ein `Trigger` ist (ein Event je Druck oder ein Wert, der einen Tick lang wahr ist). Bei allen vier empfehle ich A.
 3. Alles andere entscheidet dein Merge: 6 Wurzeln und Konflikte (davon 4 mit Karte), 8 kleine Fragen, 3 Fragen an die Werkzeuge, 8 Folgerungen, 22 neue Sätze, 3 neue Codes. Die Ordnung im Tick (F3) bekommt keine Karte, weil man sie in SZ-16 nicht sieht; willst du eine, sag es.
 4. Ein Messwert vorab: Das Modell braucht heute für 2000 Ticks einer Island mit 120 Hz fast zwei Minuten, und die Zeit wächst schneller als das Quadrat. Das Drehbuch von SZ-16 bis 2:30 hat 18 000 Ticks. Der Bau muss die Zustellung im Modell schneller machen (T3).
@@ -13,7 +13,7 @@ Paket Quellen und Drehbuch, [Issue #258](https://github.com/fugator/fugator/issu
 
 **Umfang.** Das Paket sagt, was ein Gerät und die Show an einen Port liefern, wo diese Events in der Ordnung des Ticks stehen, was die Deklaration eines Controls mit `:range`, `:slew` und `:owner` liefert, was ein `Trigger` und `fired?` sind und wie ein Beispiel ein Drehbuch schreibt. So steht es im Plan der Durchsicht (`plan-durchsicht-2026-12-15.md` 2.2 Punkt 2): „die Gruppe NG aus kern 10.3 und der Teil von NK, der `Send` in einem Cue betrifft“. Der Zuschnitt ist, was J1 von SZ-16 braucht (`docs/product/SZ-16.md`, Abschnitt „Stufen“). Der Bestand des alten Korpus nennt „Quellen und Controls“ in 48 von 56 Dateien (`korpus-bestand-2026-12-16.md`).
 
-**Grenze zur Bibliothek Teil 1** (abgesprochen mit dem Thread dieses Pakets am 17.12.2026). Die Bibliothek bringt die Module der Bibliothek, `Vec2`, `Color`, `StrokeId`, `ShowTime`, `(Curve T)`, `Option`, `now`, `seconds`, `tick-dt` und den Code von `merge`, `remove-where` und `rgb`. Dieses Paket bringt `PenEvent` mit seinen Fällen und die Records, die der Stift liefert (N4). Wo ein Beispiel hier einen Wert der Bibliothek schreibt, etwa eine Kurve, steht dabei, dass seine Schreibweise von dort kommt. Zeiten schreibt dieses Paket in Ticks, weil die Schreibweise von Zeit eine Karte der Bibliothek wird.
+**Grenze zur Bibliothek Teil 1** (abgesprochen mit dem Thread dieses Pakets am 17.12.2026). Die Bibliothek bringt die Module der Bibliothek, `Vec2`, `Color`, `StrokeId`, `ShowTime`, `Option`, `now`, `seconds`, `tick-dt` und den Code von `merge`, `remove-where` und `rgb`. Dieses Paket bringt `PenEvent` mit seinen Fällen und die Records, die der Stift liefert (N4). `Curve` bringt das Paket Zeichnen (Nachricht des Threads der Bibliothek, 17.12.2026, 12:53 UTC: 15-strich-leben schreibt `Curve` ohne Punkttyp, SZ-16 `(Curve PenSample)`, und welche Schreibweise gilt, hängt daran, was das Zeichnen von einer Kurve liest); das Feld `curve` von `PenStroke` hat den Typ, den Zeichnen dafür festlegt. Wo ein Beispiel hier einen Wert der Bibliothek oder eine Kurve schreibt, steht dabei, woher seine Schreibweise kommt. Zeiten schreibt dieses Paket in Ticks, weil die Schreibweise von Zeit eine Karte der Bibliothek wird.
 
 **Stand.** Auf `main` bei c3e60c2 hält das Modell am Kasten `sources` in [[61-ports]] an, wo ein Programm etwas liest, das keine Island des Programms ist: an Geräten, an einem Eingang ohne `:from`, an `(port show c)`, an `(control c)` ohne Deklaration und an einem Control ohne `:default`, solange niemand seinen Fader bewegt hat. Jede Angabe einer Deklaration `Control` außer `:default` hält am Kasten `library` ([[ADR-0056]], F6 Folge 3). Zu SZ-16 sagt `python model/spec.py run` 34 Halte, darunter `sources: dem Eintrag pen der Island world in Zeile 34`, `sources: dem Eintrag cmd der Island world in Zeile 35` und viermal `library: Angaben einer Deklaration Control`.
 
@@ -88,7 +88,7 @@ Dass `Note` und `NoteEvent` in SZ-02 und 18-klang verschieden heißen, ist unter
 
 **Grund für A.** Eine Regel für Islands und Geräte: [[PORT-18]], [[PORT-19]] und die Ordnung von [[ISLAND-08]] gelten ohne Ausnahme, und `(port g n)` liest ein Gerät wie eine Island. So lesen die 16 entschiedenen Beispiele (P7) und der Text von [[PORT-18]] („Er kann ein Gerät oder eine Deklaration nennen“). SZ-16 läuft, wie es dasteht. Der Preis: Die Namen der Ausgänge legt die Art fest, und Programme, die anders benennen, passen den Namen an. B passt zu den meisten Eingängen des Korpus, wie sie geschrieben sind, liest Geräte aber anders als Islands und verliert `(port g n)`. C passt zu den drei Szenarien mit `(level mic)`, aber nicht zu „über Ports“ in `kern.md` 1.4 und nicht zu SZ-16.
 
-**Beispiele unter A** (die Kurve schreibt die Bibliothek; hier `(curve)`, eine leere):
+**Beispiele unter A** (die Kurve schreibt das Paket Zeichnen; hier `(curve)`, eine leere):
 
 ```fuga
 (use core input)
@@ -117,7 +117,7 @@ Unter A `E-PORT-03` in Zeile 4: `stift` hat keinen Ausgang `tinte`. Unter B gül
 
 **Warum es offen ist.** SZ-16 liest `(Committed s)` mit `s.id`, `s.curve` und `s.width`; die Bibliothek hat `PenEvent` noch nicht. Der Blueprint sagt zur Stiftschicht: „Der Device-Actor filtert (`one-euro`) und reduziert mit `fit-curve` (Commit und Tail) zu Kurven, bevor etwas verteilt wird.“ Und: „Die Welt-Island bekommt die committeten Kurven über das Journal und rendert den fertigen Strich auf ihrem Desktop; das Overlay wird dabei abgelöst.“ „Commit und Tail“ und „die committeten Kurven“ lesen sich wie Stücke, die schon beim Zeichnen fest werden, während das Ende noch wackelt; „den fertigen Strich“ und die Seite SZ-16 wie ein ganzer Strich: „jeder abgesetzte Strich wird eine Kurve und kommt auf die Leinwand. Ein Strich wächst nach dem Absetzen in 0,4 Sekunden auf seine volle Länge.“ Und 15-strich-leben, im Korpus in heutigem Fuga, erwartet Beginn, Fortsetzung und Ende eines Strichs (Zeile 19 bis 22 und 63 bis 67).
 
-**Die Typen unter A und B**, im Modul `input` der Bibliothek (wo und wie die Bibliothek sie schreibt, sagt Bibliothek Teil 1; Satz N4):
+**Die Typen unter A und B**, im Modul `input` der Bibliothek (wo und wie die Bibliothek sie schreibt, sagt Bibliothek Teil 1; den Typ von `curve` legt das Paket Zeichnen fest, hier steht er, wie SZ-16 ihn schreibt; Satz N4):
 
 ```fuga
 (defrecord PenSample (pos Vec2) (pressure Float) (tilt Vec2))
@@ -411,7 +411,7 @@ Diese Sätze stehen in keinem entschiedenen Text; sie werden mit deinem Merge en
 
 ## Beispiele zu den Sätzen
 
-Die Beispiele stehen bei den Punkten oben; hier, welcher Satz welche hat. Alle sind von Hand gerechnet. Nach dem Bau rechnet das Modell sie; die mit `use core input` erst, wenn Bibliothek Teil 1 die Module bringt.
+Die Beispiele stehen bei den Punkten oben; hier, welcher Satz welche hat. Alle sind von Hand gerechnet. Nach dem Bau rechnet das Modell sie; die mit `use core input` erst, wenn Bibliothek Teil 1 die Module bringt, und die mit einer Kurve erst, wenn Zeichnen `Curve` bringt.
 
 | Satz | Beispiele | Ergebnis |
 | --- | --- | --- |
@@ -431,7 +431,7 @@ Die Beispiele stehen bei den Punkten oben; hier, welcher Satz welche hat. Alle s
 | N21 | F6, Beispiel mit `(fired? hell)` | `E-QUELLE-03` in Zeile 2 |
 | N22 | P6 | 0, 0, 1, 0 |
 
-**SZ-16 nach Drehbuch (J1).** Das Drehbuch der Seite SZ-16 in Zeilen nach T1 (Zeiten mal 120; die Kurven `k1`, `k2`, `k3` schreibt die Bibliothek):
+**SZ-16 nach Drehbuch (J1).** Das Drehbuch der Seite SZ-16 in Zeilen nach T1 (Zeiten mal 120; die Kurven `k1`, `k2`, `k3` schreibt das Paket Zeichnen):
 
 ```fuga
 ;; @ 1200 huion pen (Committed (PenStroke :id (StrokeId 1) :curve k1 :width 2.0))
@@ -479,7 +479,8 @@ Der Satz keiner entschiedenen Regel ändert sich. Der Bau schreibt aber den Text
 | andere Arten von Geräten und ihre Ausgänge; Angaben von `Pen`, `Venue`, `Output`; `:to`, `:on`; `send` an Geräte; eine Quelle, die das Programm nicht deklariert | Paket Geräte; Kasten `sources` | P7, P8 |
 | Cues, Presets, Bindings, Arbitration, `:combine`, `:release`, `:limit`, Gewichte eines Enum-Controls; ob `:default` Pflicht ist | Paket Show-Engine (NK); Kasten `library` | F5, Z5 |
 | `:persist` | Speichern und Laden (PR 211); Kasten `library` | Z5 |
-| Module der Bibliothek, `Vec2`, `StrokeId`, `(Curve T)`, `now`, Schreibweise der Zeit, `merge`, `remove-where`, `rgb` | Bibliothek Teil 1 | Grenze oben |
+| Module der Bibliothek, `Vec2`, `StrokeId`, `now`, Schreibweise der Zeit, `merge`, `remove-where`, `rgb` | Bibliothek Teil 1 | Grenze oben |
+| `Curve` und wie man sie schreibt, auch der Typ des Felds `curve` von `PenStroke` | Paket Zeichnen | Grenze oben |
 | Status einer Quelle (`ok?`, `ready?`, Alter), `:else` an einer Quelle oder einem Control | NG, Paket Geräte; Kasten `library` | braucht Geräte, die ausfallen |
 | Events, während die Sitzung angehalten ist; aufgezeichnete Eingänge; `record` | NG, NE 8.1 und 8.2 | kein Programm der Bühne braucht es für J1 |
 | die Form des Drehbuchs in Fuga, sein Verhältnis zu `Test`, Schritte mit Bedingung, Bedienung | NM, NI | F5 |
@@ -494,7 +495,7 @@ Der Satz keiner entschiedenen Regel ändert sich. Der Bau schreibt aber den Text
 - **Reparaturen (PR 245).** Es gibt [[ISLAND-03]], [[PORT-06]], [[PORT-10]] und [[PORT-28]] einen neuen Wortlaut mit derselben Bedeutung, nimmt [[EACH-30]] heraus und gibt [[EACH-32]] und [[EACH-36]] einen neuen Wortlaut; die Zahl unter P7 wird dann 15. Wer als zweiter baut, zitiert den neuen Wortlaut.
 - **Inkrementelles Rechnen (PR 247).** Es nennt Raten beim Senden und „eine Quelle sagt, wann sie neu geliefert hat“ als Sache von NG; dieses Paket nimmt sie nicht (oben). Ein Gerät liefert im Modell nur, was das Drehbuch schreibt; was das für „neu geliefert“ heißt, sagt jenes Paket.
 - **Kern-Verweise (PR 221).** Keine Berührung mit den Sätzen dieses Pakets.
-- **Bibliothek Teil 1 (noch ohne PR).** Ids abgesprochen: dort ADR-0088 und ADR-0089, Kapitel 73-library und 74-time, NR-68, `E-BIB-01`; hier ADR-0090 und ADR-0091, Kapitel 72-sources, `E-QUELLE-01` bis `-03`. J1 braucht beide Pakete gebaut; wer als zweiter baut, schreibt das Drehbuch in die Datei von SZ-16 und zeigt J1 (T2).
+- **Bibliothek Teil 1 (PR 261).** Ids abgesprochen: dort ADR-0088 und ADR-0089, Kapitel 73-library und 74-time, NR-68, `E-BIB-01`; hier ADR-0090 und ADR-0091, Kapitel 72-sources, `E-QUELLE-01` bis `-03`. `Curve` gibt die Bibliothek an das Paket Zeichnen (ihre Nachricht vom 17.12.2026, 12:53 UTC). J1 braucht beide Pakete gebaut und dazu `Curve` aus Zeichnen, weil `Stroke` in SZ-16 Zeile 12 und 13 ein Feld `(Curve PenSample)` hat; wer als letzter baut, schreibt das Drehbuch in die Datei von SZ-16 und zeigt J1 (T2).
 
 ## Belege
 
