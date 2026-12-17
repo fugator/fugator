@@ -2,7 +2,7 @@
 type: rule
 id: READ-12
 title: "Ziffern"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0050]]"
 ---

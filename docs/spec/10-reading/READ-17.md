@@ -2,7 +2,7 @@
 type: rule
 id: READ-17
 title: "Anderer Leerraum"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0051]]"
 diagnostic: E-READ-01
