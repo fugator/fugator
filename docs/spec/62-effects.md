@@ -432,7 +432,7 @@ Ebenso ein `output` im Körper eines `fn`:
 
 Hinter `:key` verlangt [[COLL-58]] `E-REIN-02` am `send` in Zeile 1, im Delegate [[COLL-30]] `E-REIN-02` am `send` in Zeile 1, auch wenn der Delegate kein `fn` ist:
 
-```fuga clean open=effect-purity
+```fuga finding=W-HINWEIS-01@1 open=effect-purity
 (for-each [x [1 2] :key (do (send x -> p) x)]
   x)
 ```

@@ -1,0 +1,79 @@
+---
+type: rule
+id: INCR-19
+title: "Was steht, gehört zum Kontext"
+status: decided
+decisions:
+  - "[[ADR-0085]]"
+source: "kern 7 Nr. 16"
+---
+# INCR-19 Was steht, gehört zum Kontext
+
+> Was steht, gehört zum Ausdruck in dem Kontext, in dem er gerechnet wird, und lebt so lange wie dieser Kontext, wie eine Zelle: je Aufruf eines Operators, je Zweig, je Element eines `for-each`.
+
+Der erste Satz von kern 7 Nr. 16, wörtlich ([[ADR-0085]]). Die Elemente eines `for-each` zählen nach Schlüssel oder Index (`nf-abschluss.md` Punkt 5, Z2), wie ihre Zellen ([[EACH-12]]); je Aufruf eines Operators zeigt [[INCR-18]]. Im Element 0 ist `k` in jedem Tick 1; dass die Liste in Tick 3 eine andere ist, ändert dort nichts:
+
+```fuga clean value=[0|1],[0|1],[0|10],[0|10]
+(let [n  (+ (prev n 0) 1)
+      xs (if (< n 3) [1 2] [1 5])]
+  (for-each [k xs] (fold 0 (range k) (fn [a y] (+ a y)))))
+```
+
+```pycon
+>>> report('''(let [n  (+ (prev n 0) 1)
+...       xs (if (< n 3) [1 2] [1 5])]
+...   (for-each [k xs] (fold 0 (range k) (fn [a y] (+ a y)))))''')
+L S - -  [1 2]
+- - L S  [1 5]
+L S L S  (for-each [k xs] (fold 0 (range k) (fn [a y] (+ a y))))
+L S S S  (fold 0 (range k) (fn [a y] (+ a y)))  (im Element 0)
+L S L S  (fold 0 (range k) (fn [a y] (+ a y)))  (im Element 1)
+L S S S  (range k)  (im Element 0)
+L S L S  (range k)  (im Element 1)
+```
+
+Mit `:key k` gehört, was steht, zum Schlüssel. Der Schlüssel 2 kommt ab Tick 3 nicht mehr vor, und mit ihm endet, was in seinem Element stand; der Schlüssel 5 kommt in Tick 3 zum ersten Mal vor (P5):
+
+```pycon
+>>> report('''(let [n  (+ (prev n 0) 1)
+...       xs (if (< n 3) [1 2] [1 5])]
+...   (for-each [k xs :key k] (fold 0 (range k) (fn [a y] (+ a y)))))''')
+L S - -  [1 2]
+- - L S  [1 5]
+L S L S  (for-each [k xs :key k] (fold 0 (range k) (fn [a y] (+ a y))))
+L S S S  (fold 0 (range k) (fn [a y] (+ a y)))  (beim Schlüssel 1)
+L S - -  (fold 0 (range k) (fn [a y] (+ a y)))  (beim Schlüssel 2)
+- - L S  (fold 0 (range k) (fn [a y] (+ a y)))  (beim Schlüssel 5)
+L S S S  (range k)  (beim Schlüssel 1)
+L S - -  (range k)  (beim Schlüssel 2)
+- - L S  (range k)  (beim Schlüssel 5)
+```
+
+Kommt ein Schlüssel wieder, nachdem sein Element endete, läuft, was darin steht, wie beim ersten Mal:
+
+```pycon
+>>> report('''(let [n  (+ (prev n 0) 1)
+...       xs (if (= n 2) [1] [1 2])]
+...   (for-each [k xs :key k] (fold 0 (range k) (fn [a y] (+ a y)))))''')
+- L - -  [1]
+L - S S  [1 2]
+L L L S  (for-each [k xs :key k] (fold 0 (range k) (fn [a y] (+ a y))))
+L S S S  (fold 0 (range k) (fn [a y] (+ a y)))  (beim Schlüssel 1)
+L - L S  (fold 0 (range k) (fn [a y] (+ a y)))  (beim Schlüssel 2)
+L S S S  (range k)  (beim Schlüssel 1)
+L - L S  (range k)  (beim Schlüssel 2)
+```
+
+## Modell
+
+Endet ein Element ([[EACH-16]]), endet mit ihm, was in ihm stand, auch in einem Aufruf darin: Wird es wieder gebraucht, läuft es.
+
+```python
+def ended_with(report, anew):
+    """What stood in an element that ended in the tick before ends with it."""
+    for gone in anew:
+        if ended(gone):
+            for key, s in report.seen.items():
+                if any(lies_in(p, gone) for p in key[0] + (key[1],)):
+                    s.anchor = None
+```
