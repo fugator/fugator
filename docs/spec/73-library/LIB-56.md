@@ -37,6 +37,10 @@ Satz N56, die Antwort A auf Karte 4 ([[ADR-0088]]). Ein Fall eines anderen Typs 
 (is (Aus) Trocken)
 ```
 
+```fuga clean value=true
+(is (Some 1) Some)
+```
+
 ## Modell
 
 ```python
@@ -46,21 +50,21 @@ def is_rewritten(node, facts):
         return None
     x, case = node.items[1], node.items[2].text
     enum = defined_in(facts).cases.get(case)
-    size = len(defined_in(facts).enums[enum][1][case]) if enum is not None else LIBRARY_PAYLOADS.get(case, 0)
-    return written_match(node, x, case, size)
-
-
-def written_match(node, x, case, size):
-    """The match the rewrite writes. Each part it adds stands at a place of the written (is x F): the branch with F at
-    the place of F, the other at the place of the whole."""
-    here, at = node.path, node.items[2].path
-    pattern = Seq('(', (Atom(case, node.line, at),) + tuple(Atom('_', node.line, at) for k in range(size)), node.line, at)
-    yes = Seq('(', (pattern, Atom('true', node.line, at)), node.line, at)
+    parts = defined_in(facts).enums[enum][1][case] if enum is not None else LIBRARY_PAYLOADS.get(case, ())
+    here = node.path
+    yes = Seq('(', (case_pattern(node, case, parts), Atom('true', node.line, node.items[2].path)), node.line, node.items[2].path)
     no = Seq('(', (Atom('_', node.line, here), Atom('false', node.line, here)), node.line, here)
-    return Seq('(', (Atom('match', node.line, node.items[0].path), x, yes, no), node.line, here)
+    return Seq('(', (Atom('match', node.line, here), x, yes, no), node.line, here)
 
 
-LIBRARY_PAYLOADS = {'Some': 1, 'None': 0}
+def case_pattern(node, case, parts):
+    """The pattern the rewrite writes for F, with one _ for each part, at the place of F; the branch with it stands
+    there too, the other branch and the match at the place of the whole."""
+    at = node.items[2].path
+    return Seq('(', (Atom(case, node.line, at),) + tuple(Atom('_', node.line, at) for _ in parts), node.line, at)
+
+
+LIBRARY_PAYLOADS = {'Some': ('der Wert',), 'None': ()}    # the parts of the payloads of the cases the library gives
 
 
 @scanner('is')
@@ -83,7 +87,5 @@ def type_is(node, t):
 def eval_is(node, env, run):
     """The value of the match: true where the pattern of the case fits, else false; the value is computed once."""
     value = evaluate(node.items[1], env, run)
-    size = len(value.payload) if isinstance(value, Case) else 0
-    yes = written_match(node, node.items[1], node.items[2].text, size).items[2]
-    return matched(yes.items[0], value) is not None
+    return matched(case_pattern(node, node.items[2].text, value.payload), value) is not None
 ```

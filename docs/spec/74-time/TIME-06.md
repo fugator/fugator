@@ -39,5 +39,4 @@ def times_compared(test, original):
 
 
 OPERATORS['<'] = lifted('<', 2, times_compared(lambda a, b: a < b, OPERATORS['<'][1]))
-OPERATORS['='] = lifted('=', 2, times_compared(lambda a, b: a == b, OPERATORS['='][1]))
 ```

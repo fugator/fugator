@@ -24,6 +24,12 @@ Satz N18 zu P6 ([[ADR-0088]]), auch bei -0.0.
 (abs true)
 ```
 
+Der Betrag hat den Typ seines Arguments:
+
+```fuga finding=E-TYP-09@1
+(not (abs 1))
+```
+
 ## Modell
 
 ```python

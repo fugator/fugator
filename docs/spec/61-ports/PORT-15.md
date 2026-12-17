@@ -5,6 +5,7 @@ title: "Ein Ziel, das es nicht gibt"
 status: decided
 decisions:
   - "[[ADR-0056]]"
+  - "[[ADR-0088]]"
 diagnostic: E-PORT-04
 ---
 # PORT-15 Ein Ziel, das es nicht gibt

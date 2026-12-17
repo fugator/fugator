@@ -32,6 +32,13 @@ Satz N3 zu W3 ([[ADR-0088]]). Eine andere Zahl von Argumenten ist `E-AUFRUF-01` 
 (mod 7 2 1)
 ```
 
+Aus diesem Fehler folgt kein zweiter: Den Typ von `x` legt nichts fest, doch das meldet der Prüfer nicht (`give_up` in [[54-types]]):
+
+```fuga finding=E-AUFRUF-01@2
+(fn [x]
+  (not x x))
+```
+
 ## Modell
 
 ```python

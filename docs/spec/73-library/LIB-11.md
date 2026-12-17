@@ -26,6 +26,25 @@ Die 1 ist eine `Float` ([[NUM-07]]):
 (> 3 2 1)
 ```
 
+An einem Typparameter fragt `>` nur nach `<`, `<=` und `>=` auch nach `=` ([[LIB-12]], [[LIB-13]], [[NR-95]]):
+
+```pycon
+>>> def offen(text):
+...     facts = gather(read(text))
+...     typing(facts)
+...     return facts.undetermined
+>>> offen('(defop f [(a t) (b t)] -> Bool (> a b))\n1')
+['NR-95: < am Typparameter t in Zeile 1']
+>>> offen('(defop f [(a t) (b t)] -> Bool (<= a b))\n1')
+['NR-95: < am Typparameter t in Zeile 1', 'NR-95: = am Typparameter t in Zeile 1']
+```
+
+Funktionen haben kein `<` ([[FN-27]]):
+
+```fuga finding=E-FUNKTION-04@1
+(let [f (fn [x] (not x))] (> f f))
+```
+
 ## Modell
 
 ```python
@@ -40,10 +59,11 @@ def type_compared(node, t):
 
 
 def compared_type(head, args, node, t):
-    if t.expect(args[0], args[1], node.line, head):
-        ordering(args[0], node, t)
+    a, b = args
+    if t.expect(a, b, node.line, head):
+        ordering(a, node, t)
         if head != '>':
-            equality(args[0], node, t)
+            equality(a, node, t)
     return BOOL
 
 

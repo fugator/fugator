@@ -30,6 +30,10 @@ Die 16 ist eine `Float` ([[NUM-08]]):
 (sqrt (Some 1.0))
 ```
 
+```fuga clean value=0.5
+(sqrt 0.25)
+```
+
 ## Modell
 
 ```python

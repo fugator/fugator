@@ -24,6 +24,12 @@ Satz N14 zu P4 ([[ADR-0088]]). Bei Gleichstand kommt das erste Argument heraus, 
 (min 1 2 3)
 ```
 
+An einem Typ, dessen `<` nur die Bibliothek kennt, hält das Modell an, wie an `(< true false)`:
+
+```fuga clean open=library
+(min true false)
+```
+
 ## Modell
 
 ```python

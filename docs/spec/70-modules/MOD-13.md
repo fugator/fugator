@@ -6,6 +6,7 @@ status: decided
 diagnostic: E-NAME-07
 decisions:
   - "[[ADR-0073]]"
+  - "[[ADR-0088]]"
 ---
 # MOD-13 Ein Name, den das Modul nicht sieht
 
@@ -52,9 +53,9 @@ Mit `:as` kommt `glow` nur als `f/glow` ([[MOD-19]]):
 (defop glow [(x Float)] -> Float (* (helfer x) 0.5))
 ```
 
-Benutzt das Modul ein Modul der Bibliothek, kann dieses den Namen bringen; welche Namen es hält, weiß das Modell nur, soweit ein Satz sie nennt (W1 in [[ADR-0088]]), und es hält an (Kasten `library` in [[20-expressions]]):
+Ein `use` eines Moduls der Bibliothek ändert daran nichts, denn es bringt ohne `:as` keinen Namen ([[MOD-06]]):
 
-```fuga clean open=library
+```fuga finding=E-NAME-07@4
 (module haupt)
 (use fx :as f)
 (use ui)

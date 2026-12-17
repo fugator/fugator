@@ -40,6 +40,10 @@ Satz N21, die Antwort A auf Karte 2 ([[ADR-0088]]), „wie auf der GPU“. Darum
 (let [n (min 4 (floor (/ 20.0 8.0)))] (+ n 1))
 ```
 
+```fuga finding=E-AUFRUF-01@1
+(floor 1.5 2.5)
+```
+
 ## Modell
 
 ```python

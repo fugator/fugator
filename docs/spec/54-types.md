@@ -416,10 +416,9 @@ def operator(head, node, args, t):
         if t.expect(first, second, node.line, head):          # a collection beside an element: E-TYP-06 (COLL-03)
             (equality if head == '=' else ordering)(first, node, t)
         return BOOL
-    number = INT if head == 'mod' else t.var(node.line, number=True)
-    for a in args:
-        t.expect(number, a, node.line, head)
-    return number
+    for a in args:                                     # mod; + - * / the library types (OPERATOR_TYPES, chapter 73)
+        t.expect(INT, a, node.line, head)
+    return INT
 
 
 EQUALITY = []             # functions(type, node, typing) -> True where the type has =, False where not, ONLY_LIBRARY where only the library knows, None for a type not theirs (chapters 56, 59)
@@ -880,6 +879,7 @@ def element_of(collection, node, t, out):
 
 
 KEYS = []                 # functions(type, typing) -> True where the type is a key, False where not, None where they do not know it (chapter 56)
+KEY_PARTS = []            # functions(type, typing) -> the types in it whose type a key waits for, None for a type not theirs (chapter 73: Option)
 
 
 @typer('for-each')
@@ -931,7 +931,12 @@ def key(got, node, t):
         if not is_key(whole, t):
             t.report('E-TYP-02', node.line, f'{show_type(whole)} ist kein Schlüssel')
             t.give_up(whole)
-    t.known(got, check)
+
+    def ready():
+        whole = seen(got, t)
+        parts = next((p for p in (f(whole, t) for f in KEY_PARTS) if p is not None), ())
+        return not isinstance(whole, Var) and not any(isinstance(seen(p, t), Var) for p in parts)
+    t.soon(check, ready)
 
 
 PARTS = []                # functions(type, typing) -> the types of its fields or payloads, None for a type not theirs (chapter 56)

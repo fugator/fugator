@@ -338,7 +338,7 @@ Was ein `prev` über Events gibt, sagt kein entschiedener Text eindeutig, und wo
 
 ## Senden
 
-`send` ist eine Wirkung; wie das Modell sie liest und ablegt, sagt [[62-effects]] ([[ADR-0041]]): Hinter dem Wert stehen `->` und der Name eines Ziels ([[PORT-13]]). Steht das `send` im Körper einer Island, auch in einem `fn`, der dort steht, prüft der Prüfer das Ziel mit `island_target`. Ein eigener Ausgang ist ein Ziel; was der Tick an ihn sendet, geht als Nachricht an die Leser des Ports, in der Folge des Sendens. An `show` und `system` und an einer Deklaration hält das Modell an; heißt ein eigener Ausgang wie eine Deklaration, meint das `send` den Ausgang ([[PORT-36]]). Jeder andere Name ist kein Ziel ([[PORT-15]]), auch eine Island eines anderen Moduls nicht; benutzt das Modul ein Modul, das nicht im Programm steht, kann ein solcher Name von dort kommen, und der Prüfer meldet ihn nicht ([[MOD-52]]). Benutzt es ein Modul der Bibliothek, kann ein solcher Name ein Ziel sein, das dieses Modul bringt; welche Ziele die Module der Bibliothek außer Teil 1 bringen, sagen spätere Pakete, und das Modell hält dort an (Kasten `library` in [[20-expressions]], [[LIB-02]]). In einem Ausdruck von `main` ist ein Ziel, das keine Island und keine Deklaration ist, ein Ausgang von `main` ([[PORT-32]]); `main_target` merkt sich, welches `send` an einen solchen Ausgang sendet und welches an eine Island ([[PORT-33]]). Wo keine Wirkung stehen darf, im Körper eines `fn` ([[FN-02]]), im Startwert eines `prev` ([[PREV-10]]), im `:init` eines Lesers ([[PORT-31]]), hinter `:key` ([[COLL-58]]) und in einem Delegate ([[COLL-30]]), meldet das Modell ein `send` nicht als unrein ([[PURE-06]]); es hält dort an (Kasten `effect-purity` in [[62-effects]]), auch an einem `send` an den eigenen Ausgang.
+`send` ist eine Wirkung; wie das Modell sie liest und ablegt, sagt [[62-effects]] ([[ADR-0041]]): Hinter dem Wert stehen `->` und der Name eines Ziels ([[PORT-13]]). Steht das `send` im Körper einer Island, auch in einem `fn`, der dort steht, prüft der Prüfer das Ziel mit `island_target`. Ein eigener Ausgang ist ein Ziel; was der Tick an ihn sendet, geht als Nachricht an die Leser des Ports, in der Folge des Sendens. An `show` und `system` und an einer Deklaration hält das Modell an; heißt ein eigener Ausgang wie eine Deklaration, meint das `send` den Ausgang ([[PORT-36]]). Jeder andere Name ist kein Ziel ([[PORT-15]]), auch eine Island eines anderen Moduls nicht; benutzt das Modul ein Modul, das nicht im Programm steht, kann ein solcher Name von dort kommen, und der Prüfer meldet ihn nicht ([[MOD-52]]). Ein `use` eines Moduls der Bibliothek bringt ohne `:as` keinen Namen ([[MOD-06]]) und ändert daran nichts. In einem Ausdruck von `main` ist ein Ziel, das keine Island und keine Deklaration ist, ein Ausgang von `main` ([[PORT-32]]); `main_target` merkt sich, welches `send` an einen solchen Ausgang sendet und welches an eine Island ([[PORT-33]]). Wo keine Wirkung stehen darf, im Körper eines `fn` ([[FN-02]]), im Startwert eines `prev` ([[PREV-10]]), im `:init` eines Lesers ([[PORT-31]]), hinter `:key` ([[COLL-58]]) und in einem Delegate ([[COLL-30]]), meldet das Modell ein `send` nicht als unrein ([[PURE-06]]); es hält dort an (Kasten `effect-purity` in [[62-effects]]), auch an einem `send` an den eigenen Ausgang.
 
 ```python
 def island_of(scope):
@@ -356,8 +356,6 @@ def island_target(node, target, head, facts):
         return                                            # the own output, also where a declaration has its name (PORT-36)
     elif declared:
         leave_open(facts, 'sources', f'send an {target} in Zeile {node.line}')
-    elif library_may_bring(node, facts):
-        leave_open(facts, 'library', f'das Ziel {target} in Zeile {node.line}: ein Modul der Bibliothek kann es bringen')
     elif not from_outside(node, facts):                   # else the module may bring it (MOD-52)
         facts.note('unknown-targets', node)
 
@@ -365,12 +363,6 @@ def island_target(node, target, head, facts):
 def from_outside(node, facts):
     """Does the module of the node name in a use a module that is not in the program (70-modules)?"""
     return facts.modules is not None and any(node.path[:1] in m.places for m in facts.modules.outside)
-
-
-def library_may_bring(node, facts):
-    """Does the module of the node name a module of the library in a use (70-modules)? Which targets it brings beyond
-    part 1 of the library, only the library knows (W4)."""
-    return facts.modules is not None and any(node.path[:1] in m.places for m in facts.modules.library)
 ```
 
 Im Körper der Island, auch im Körper eines `for-each` dort, darf das `send` stehen; das Modell rechnet es, in der Folge der Elemente ([[EFFECT-16]]):
@@ -381,9 +373,9 @@ Im Körper der Island, auch im Körper eines `for-each` dort, darf das `send` st
 (port takt e)
 ```
 
-Hier nennt `use` Module der Bibliothek ([[LIB-01]]): Ob `files` ein Ziel ist, das eines von ihnen bringt, sagt erst ein späteres Paket, und das Modell hält an diesem Ziel an (Kasten `library` in [[20-expressions]]):
+Hier nennt `use` Module der Bibliothek ([[LIB-01]]); ohne `:as` bringt ein solches `use` keinen Namen ([[MOD-06]]), und `files` ist kein Ziel ([[PORT-15]]):
 
-```fuga clean open=library
+```fuga finding=E-PORT-04@3
 (use core show files)
 (defisland w :tick 60 :out [(p Float :init 0.0)]
   (send 1.0 -> files))

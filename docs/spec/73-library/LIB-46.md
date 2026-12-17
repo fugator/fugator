@@ -28,6 +28,10 @@ Satz N46, die Antwort A auf Karte 3 ([[ADR-0088]]), wie Zugriff und Suche. `firs
 (first [1 2 3] :else 0)
 ```
 
+```fuga clean value=3
+(or-else (last [1 2 3]) 0)
+```
+
 ## Modell
 
 ```python
@@ -44,5 +48,5 @@ def eval_first(node, env, run):
 @form('last')
 def eval_last(node, env, run):
     (xs,) = [evaluate(a, env, run) for a in node.items[1:]]
-    return some_or_none(elements(xs, node)[::-1])
+    return some_or_none(elements(xs, node)[-1:])
 ```

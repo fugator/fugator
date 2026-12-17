@@ -38,6 +38,37 @@ Satz N44 zu P14 ([[ADR-0088]]), mit `kern.md` 2 Nr. 4. `Option` verhält sich wi
 (match (Some 1) ((Trocken) 0) (_ 1))
 ```
 
+Aus einem Fehler im Payload folgt kein zweiter (`give_up` in [[54-types]]):
+
+```fuga finding=E-AUFRUF-02@2
+(fn [x]
+  (Some x x))
+```
+
+```fuga finding=E-AUFRUF-02@2
+(fn [x]
+  (or-else (None x) 1))
+```
+
+Als Typ heißt es `(Option t)`:
+
+```fuga clean value=2
+(defop f [(o (Option Int))] -> Int (or-else o 0))
+(f (Some 2))
+```
+
+`Option` ist ein Enum, und sein Payload ein Schlüssel ([[EACH-21]], [[EACH-24]]); auch wo der Typ des Payloads erst spät feststeht:
+
+```fuga clean value=[1|2],[2|4]
+(for-each [x [1 2] :key (Some x)]
+  (let [n (+ (prev n 0) x)] n))
+```
+
+```fuga finding=E-TYP-02@1
+(for-each [x [1.5 2.5] :key (Some x)]
+  (let [n (+ (prev n 0.0) x)] n))
+```
+
 ## Modell
 
 ```python
@@ -90,6 +121,6 @@ def option_case(case, size):
 BARE['Some'] = BARE['None'] = lambda node, t: bare_name(node.text, t.use_at[node.path], t, 'E-AUFRUF-02')
 LIBRARY_CASES['Some'], LIBRARY_CASES['None'] = option_case('Some', 1), option_case('None', 0)
 CASES.append(lambda typ, t: {'Some': [typ.args[0]], 'None': []} if isinstance(typ, Con) and typ.name == OPTION else None)
-EQUAL.add(OPTION)
 KEYS.append(lambda typ, t: is_key(resolved(typ.args[0]), t) if isinstance(typ, Con) and typ.name == OPTION else None)
+KEY_PARTS.append(lambda typ, t: typ.args if isinstance(typ, Con) and typ.name == OPTION else None)
 ```

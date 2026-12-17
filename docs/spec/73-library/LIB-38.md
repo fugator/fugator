@@ -16,6 +16,12 @@ Satz N38 zu P12 ([[ADR-0088]]).
 (distance (vec2 1.0 1.0) (vec2 4.0 5.0))
 ```
 
+Beide Vektoren haben einen Typ:
+
+```fuga finding=E-TYP-09@1
+(distance (vec2 1.0 2.0) (vec3 1.0 2.0 3.0))
+```
+
 ## Modell
 
 ```python

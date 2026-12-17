@@ -84,6 +84,14 @@ Was ein Name im Payload eines solchen Falls bekommt, kennt der Prüfer nicht; er
   (_ 0))
 ```
 
+Was im Payload eines solchen Falls steht, liest der Prüfer dennoch als Muster: Hier hat `Punkt` keinen Payload (`E-MUSTER-02`, [[MATCH-04]]), und das Modell hält zugleich am Fall `Ok` an:
+
+```pycon
+>>> facts = gather(read('(defenum Form (Punkt))\n(match (Ok 1)\n  ((Ok (Punkt 1)) 1)\n  (_ 0))'))
+>>> [code for code, line in typing(facts).found], facts.undetermined
+(['E-MUSTER-02'], ['library: Operator Ok in Zeile 2', 'library: der Fall Ok in Zeile 3'])
+```
+
 Im Payload von `Some` hat der Name den Typ, den der Wert hineingab:
 
 ```fuga finding=E-TYP-09@2

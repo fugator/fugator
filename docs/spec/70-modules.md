@@ -50,7 +50,6 @@ class Modules:
     program: list         # the root and every module use reaches from it (MOD-33)
     forced: list          # (code, place, word, module) where a word means a name the module does not see
     outside: list         # the modules whose sight is not known: a use names a module that is not in the program (MOD-52), or has :only and :as (NR-59)
-    library: list = field(default_factory=list)    # the modules a use of which names a module of the library (chapter 73)
 
 
 class Program(tuple):
@@ -165,7 +164,6 @@ class Sight:
     prefixed: dict        # x -> module, for each (use m :as x); None where m is not in the program
     islands: set          # the islands it sees (MOD-14)
     outside: bool = False     # a use names a module that is not in the program nor in the library (MOD-52), or has :only and :as (NR-59)
-    uses_library: bool = False    # a use names a module of the library (chapter 73)
     library: dict = field(default_factory=dict)    # x -> m, for each (use m :as x) where m is a module of the library (chapter 73)
 
 
@@ -181,12 +179,11 @@ def sight(m, program, many):
         for name in named(use):
             found = [u for u in program if u.name == name]
             s.outside = s.outside or not found and name not in LIBRARY_MODULES
-            s.uses_library = s.uses_library or not found and name in LIBRARY_MODULES
-            if ':as' in pairs and not found and name in LIBRARY_MODULES:
-                s.library[text_of(pairs[':as'])] = name
-                continue
             if ':as' in pairs:
-                s.prefixed[text_of(pairs[':as'])] = found[0] if found else None
+                if not found and name in LIBRARY_MODULES:
+                    s.library[text_of(pairs[':as'])] = name
+                else:
+                    s.prefixed[text_of(pairs[':as'])] = found[0] if found else None
                 continue
             for u in found:
                 for n, kind in public(u).items():
@@ -244,13 +241,7 @@ def meaning(word, s, m, program, many):
     if given(word):
         return word, None
     new = elsewhere(word, [u for u in program if u is not m], many, None)
-    return (word, None) if new is None else (new, None if s.outside else unseen(s))
-
-
-def unseen(s):
-    """The code of a name another module of the program carries and this one does not see (MOD-13); where the module
-    uses a module of the library, that module may bring the name, and only the library knows (W1)."""
-    return LIBRARY if s.uses_library else 'E-NAME-07'
+    return (word, None) if new is None else (new, None if s.outside else 'E-NAME-07')
 
 
 def elsewhere(name, modules, many, otherwise):
@@ -337,14 +328,12 @@ def modules_read(text, trees):
     program; and what the reader found about the modules."""
     block = pieces(text, trees)
     program = reached(block)
-    many, flat, forced, outside, library = len(program) > 1, [], [], [], []
+    many, flat, forced, outside = len(program) > 1, [], [], []
     islands = {n: u for u in program for n, kind, owner in carried(u) if kind == 'island'}
     for m in program:
         s = sight(m, program, many)
         if s.outside:
             outside.append(m)
-        if s.uses_library:
-            library.append(m)
 
         def rename(atom, place, m=m, s=s):
             first, dot, rest = atom.text.partition('.')
@@ -371,10 +360,10 @@ def modules_read(text, trees):
             k = len(flat)
             m.places.append((k,))
             flat.append(placed(renamed(tree, (k,), rename, keep), (k,)))
-            forced += [(unseen(s), place, w, m) for place, w in island_words(tree, (k,))
+            forced += [('E-NAME-07', place, w, m) for place, w in island_words(tree, (k,))
                        if w in islands and islands[w] is not m and w not in s.islands and not s.outside]
     out = Program(flat)
-    out.modules = Modules(block, program, forced, outside, library)
+    out.modules = Modules(block, program, forced, outside)
     return out
 
 

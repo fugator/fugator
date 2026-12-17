@@ -20,6 +20,26 @@ Satz N41 zu P13 ([[ADR-0088]]). Werte außerhalb von 0 bis 1 sind erlaubt; eine 
 (let [c (rgb 2.0 0.0 0.0)] c.r)
 ```
 
+```fuga finding=E-AUFRUF-01@1
+(rgb 1.0 0.0 0.0 1.0)
+```
+
+`rgba` nimmt vier `Float`:
+
+```fuga finding=E-AUFRUF-01@1
+(rgba 1.0 0.0 0.0 1.0 1.0)
+```
+
+```fuga finding=E-TYP-09@1
+(rgba true 0.0 0.0 1.0)
+```
+
+Beide geben eine `Color`:
+
+```fuga finding=E-TYP-09@1
+(not (rgba 1.0 0.0 0.0 1.0))
+```
+
 ## Modell
 
 ```python

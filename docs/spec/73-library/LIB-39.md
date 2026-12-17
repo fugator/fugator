@@ -20,6 +20,16 @@ Satz N39 zu P12 ([[ADR-0088]]). Ein Nullvektor gibt NaN, und dort hält das Mode
 (normalize (vec2 0.0 0.0))
 ```
 
+```fuga clean value=1.0
+(let [v (normalize (vec2 0.0 1.0))] v.y)
+```
+
+Die Länge null teilt durch 0.0; NaN rechnet das Modell nicht (Kasten `non-finite` in [[20-expressions]]):
+
+```fuga clean open=non-finite
+(let [v (normalize (vec2 0.0 0.0))] v.x)
+```
+
 ## Modell
 
 ```python
@@ -31,8 +41,6 @@ def type_normalize(node, t):
 @form('normalize')
 def eval_normalize(node, env, run):
     (v,) = library_values('normalize', node, env, run)
-    n = length(v)
-    if n == 0:
-        not_modelled('non-finite', f'normalize in Zeile {node.line} teilt durch 0.0')
+    n = length(v)                                      # 0.0 for a zero vector: / stops there (non-finite)
     return like(v, [BASE['/'](c, n) for c in components(v)])
 ```

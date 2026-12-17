@@ -24,6 +24,14 @@ Satz N51 zu P15 ([[ADR-0088]]).
 (take-last [1 2 3] -1)
 ```
 
+```fuga clean value=[3]
+(take-last [1 2 3] 1)
+```
+
+```fuga clean value=[5]
+(take-last [5] 1)
+```
+
 ## Modell
 
 ```python

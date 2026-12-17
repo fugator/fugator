@@ -6,6 +6,7 @@ status: decided
 diagnostic: E-PORT-04
 decisions:
   - "[[ADR-0071]]"
+  - "[[ADR-0088]]"
 ---
 # EFFECT-20 Ein Operator sendet an ein Ziel, das es für ihn nicht gibt
 
@@ -60,9 +61,9 @@ Benutzt das Modul ein Modul, das weder im Programm steht noch zur Bibliothek geh
 (melde 1)
 ```
 
-Benutzt es ein Modul der Bibliothek ([[LIB-01]]), kann `pult` ein Ziel sein, das dieses Modul bringt; welche Ziele die Bibliothek außer Teil 1 hat, sagen spätere Pakete, und das Modell hält an (Kasten `library` in [[20-expressions]]):
+Ein Modul der Bibliothek ([[LIB-01]]) bringt ohne `:as` keinen Namen ([[MOD-06]]); der Prüfer meldet `pult` wie ohne `use`:
 
-```fuga clean open=library
+```fuga finding=E-PORT-04@3
 (use stage)
 (defop melde [(x Int)] -> Unit
   (send x -> pult))
@@ -71,16 +72,14 @@ Benutzt es ein Modul der Bibliothek ([[LIB-01]]), kann `pult` ein Ziel sein, das
 
 ## Modell
 
-Der Prüfer kennt die Ziele eines `send` aus [[62-effects]]: `show` und `system` und die Deklarationen auf oberster Ebene. Benutzt das Modul des Operators ein Modul, das nicht im Programm steht, kann eine Deklaration, die Nachrichten annimmt, auch von dort kommen, und der Prüfer meldet das Ziel nicht ([[MOD-52]]); benutzt es ein Modul der Bibliothek, hält das Modell am Ziel an, wie im Körper einer Island (`island_target`, `from_outside` und `library_may_bring` in [[61-ports]]).
+Der Prüfer kennt die Ziele eines `send` aus [[62-effects]]: `show` und `system` und die Deklarationen auf oberster Ebene. Benutzt das Modul des Operators ein Modul, das nicht im Programm steht, kann eine Deklaration, die Nachrichten annimmt, auch von dort kommen, und der Prüfer meldet das Ziel nicht ([[MOD-52]]), wie im Körper einer Island (`island_target` und `from_outside` in [[61-ports]]).
 
 ```python
 @rule('EFFECT-20')
 def operator_targets(facts):
     for node, target in facts.notes.get('sends', []):
         if in_operator(node, facts) and target not in BUILTIN_TARGETS and not declared(target, facts):
-            if library_may_bring(node, facts):
-                leave_open(facts, 'library', f'das Ziel {target} in Zeile {node.line}: ein Modul der Bibliothek kann es bringen')
-            elif not from_outside(node, facts):          # else the module may bring it (MOD-52)
+            if not from_outside(node, facts):            # else the module may bring it (MOD-52)
                 yield Finding('E-PORT-04', node.line, f'ein Operator sendet an {target}; dieses Ziel gibt es für ihn nicht')
 ```
 

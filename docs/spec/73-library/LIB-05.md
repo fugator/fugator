@@ -24,6 +24,12 @@ Satz N5 zu W3 ([[ADR-0088]]). Wie bei jedem Operator rechnet `and` jedes Argumen
 (and true 1)
 ```
 
+`and` gibt einen `Bool`:
+
+```fuga finding=E-TYP-09@1
+(+ 1 (and true true))
+```
+
 ## Modell
 
 ```python

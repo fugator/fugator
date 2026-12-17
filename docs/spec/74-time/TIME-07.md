@@ -20,6 +20,17 @@ Satz N64 zu P21 ([[ADR-0088]]). 64 Bit reichen für Dauern bis gut 420 Tage:
 (seconds (+ (seconds 20000000.0) (seconds 20000000.0)))
 ```
 
+Im Modell, an den Grenzen der beiden Breiten ([[TIME-02]]):
+
+```pycon
+>>> time_value('+', ShowTime(2**127 - 1), Duration(1)).units == -2**127
+True
+>>> time_value('+', Duration(2**63 - 1), Duration(1)).units == -2**63
+True
+>>> negated(Duration(-2**63)).units == -2**63
+True
+```
+
 ## Modell
 
 ```python

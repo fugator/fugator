@@ -32,6 +32,46 @@ Satz N31 zu P11 ([[ADR-0088]]); so liest sich K1 Regel 3, die `vec3` unter den O
 (ivec2 1 2.5)
 ```
 
+Ein `Vec2` sind zwei Komponenten, nicht drei:
+
+```fuga finding=E-AUFRUF-01@1
+(vec3 (vec2 1.0 2.0))
+```
+
+Ein Argument, das kein Typ neben einem anderen haben darf, ist falsch, was das andere auch wird; das meldet der Prüfer auch in einem `fn`, den niemand benutzt ([[FN-09]]):
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [y] (vec2 true y))]
+  1)
+```
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [y] (ivec2 0.5 y))]
+  1)
+```
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [y] (vec3 (ivec2 1 2) y))]
+  1)
+```
+
+Eine Zahl oder ein Vektor seiner Art kann neben `y` stehen, denn `y` kann eine Komponente sein oder ein Vektor; legt nichts `y` fest, bleibt es ohne Befund:
+
+```fuga clean value=1
+(let [f (fn [y] (vec2 1.0 y))]
+  1)
+```
+
+```fuga clean value=1
+(let [f (fn [y] (vec2 1 y))]
+  1)
+```
+
+```fuga clean value=1
+(let [f (fn [y] (vec3 (vec2 1.0 2.0) y))]
+  1)
+```
+
 ## Modell
 
 ```python
@@ -45,14 +85,20 @@ def type_build(node, t):
     head = node.items[0].text
     whole = BUILDS[head]
     kind, n = COMPONENTWISE[whole.name]
-    return library_typed(head, node, t, 1, None, lambda args: waiting_type(node, t, args, lambda: built_type(head, whole, kind, n, args, node, t)))
+    return library_typed(head, node, t, 1, None, lambda args: waiting_type(node, t, args, lambda: built_type(head, whole, kind, n, args, node, t),
+                                                                           lambda k, x: x == kind or isinstance(x, Var) or of_kind(x, kind)))
+
+
+def of_kind(typ, kind):
+    """A vector whose components are of this kind (a Color is none)."""
+    return isinstance(typ, Con) and typ.name in COMPONENTWISE and COMPONENTWISE[typ.name][0] == kind and typ != COLOR
 
 
 def built_type(head, whole, kind, n, args, node, t):
     count = 0
     for a, item in zip(args, node.items[1:]):
         got = seen(a, t)
-        if isinstance(got, Con) and got.name in COMPONENTWISE and COMPONENTWISE[got.name][0] == kind and got != COLOR:
+        if of_kind(got, kind):
             count += COMPONENTWISE[got.name][1]
         elif t.expect(kind, a, item.line, f'eine Komponente von {head}'):
             count += 1

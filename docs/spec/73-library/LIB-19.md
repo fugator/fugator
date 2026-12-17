@@ -24,5 +24,5 @@ Satz N19 zu P6 ([[ADR-0088]]); am Rand gilt [[LIB-09]].
 
 ```python
 def magnitude_int(n):
-    return n if n >= 0 else negated_int(n)
+    return max(n, negated_int(n))      # -2147483648 is its own negation (LIB-09)
 ```

@@ -303,7 +303,7 @@ def arithmetic(head, operation):
         if is_int(a):
             return wrap(operation(a, b))
         return float_result(operation(a, b), f'{head} mit {a} und {b}')
-    return 2, apply
+    return None, apply                                 # how many arguments: chapter 73 (LIB-03, LIB-07)
 
 
 def divide(a, b):
@@ -329,11 +329,11 @@ def comparison(head, test, kinds):
     return 2, apply
 
 
-OPERATORS = {             # head: (number of arguments, what it computes); the checker gives each its types (54-types)
+OPERATORS = {             # head: (number of arguments or None where chapter 73 says it, what it computes); the checker gives each its types (54-types)
     '+': arithmetic('+', lambda a, b: a + b),
     '-': arithmetic('-', lambda a, b: a - b),
     '*': arithmetic('*', lambda a, b: a * b),
-    '/': (2, divide),
+    '/': (None, divide),                               # how many arguments: chapter 73 (LIB-03)
     'mod': (2, remainder),
     '<': comparison('<', lambda a, b: a < b, ('Int', 'Float')),     # for two Float as IEEE 754 says (NUM-17, NUM-18)
     '=': comparison('=', lambda a, b: a == b, ()),

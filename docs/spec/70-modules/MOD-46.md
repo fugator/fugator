@@ -22,6 +22,14 @@ Welche Module zur Bibliothek gehören, sagt [[LIB-01]]; `fehlt` ist keines, und 
 1
 ```
 
+`core` ist ein Modul der Bibliothek, und das `use` ist ohne Befund:
+
+```fuga clean value=1
+(module haupt)
+(use core)
+1
+```
+
 ## Modell
 
 ```python

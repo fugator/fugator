@@ -28,6 +28,10 @@ Satz N16 zu P5 ([[ADR-0088]]), wie WGSL `clamp` beschreibt. Ist `lo` größer al
 (clamp 1 2)
 ```
 
+```fuga finding=E-AUFRUF-01@1
+(clamp 1 0 2 3)
+```
+
 ## Modell
 
 ```python

@@ -25,6 +25,17 @@ Duration(units=25401600379)
 (seconds (seconds 100000000000.0))
 ```
 
+Abgerundet, aufgerundet, bei Gleichstand zur geraden Zahl, und außerhalb des Bereichs die nähere Grenze ([[LIB-25]]):
+
+```pycon
+>>> duration_of_float(0.20000000298023224).units, duration_of_float(0.3333333432674408).units
+(50803200757, 84672002523)
+>>> duration_of_float(2**-13).units, duration_of_float(3 * 2**-13).units
+(31007812, 93023438)
+>>> duration_of_float(1e20).units == 2**63 - 1, duration_of_float(-1e20).units == -2**63
+(True, True)
+```
+
 ## Modell
 
 ```python

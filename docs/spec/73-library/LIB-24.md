@@ -32,6 +32,12 @@ Satz N24, die Antwort A auf Karte 2 ([[ADR-0088]]).
 (int true)
 ```
 
+Sie geben einen `Int`:
+
+```fuga finding=E-TYP-09@1
+(not (floor-int 1.5))
+```
+
 ## Modell
 
 ```python

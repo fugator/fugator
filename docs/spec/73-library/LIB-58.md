@@ -33,6 +33,15 @@ Ein Literal ist kein `StrokeId`:
 (nothing)
 ```
 
+Eine `StrokeId` ist ein Schlüssel ([[EACH-21]]):
+
+```fuga clean open=smallness
+(defrecord S (id StrokeId))
+(defop zaehle [(xs (List S))] -> Int
+  (count (for-each [s xs :key s.id] 1)))
+(zaehle [])
+```
+
 ## Modell
 
 ```python

@@ -31,6 +31,22 @@ Ohne `float` bleibt ein `Int` einer ([[NUM-05]]):
 (f 5)
 ```
 
+```fuga clean value=3.0
+(float 3)
+```
+
+Die Null hat kein Vorzeichen:
+
+```fuga clean value=0.0
+(float 0)
+```
+
+`float` gibt eine `Float`:
+
+```fuga finding=E-TYP-09@1
+(not (float 1))
+```
+
 ## Modell
 
 ```python

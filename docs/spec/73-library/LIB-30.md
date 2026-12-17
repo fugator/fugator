@@ -22,6 +22,18 @@ Satz N30 zu P11 ([[ADR-0088]]). Was ein Programm über einen Vektor schreibt, li
 (y-von (ivec2 1 2))
 ```
 
+Ein Typ eines anderen Moduls, der `Vec2` heißt, verdeckt den der Bibliothek nur in seinem Modul ([[MOD-30]]); hier meint `Vec2` den der Bibliothek:
+
+```fuga clean value=2.0
+(module haupt)
+(use fx :as f)
+(defop y-von [(v Vec2)] -> Float v.y)
+(y-von (vec2 1.0 2.0))
+;; ---
+(module fx)
+(defrecord Vec2 (x Float))
+```
+
 ## Modell
 
 ```python

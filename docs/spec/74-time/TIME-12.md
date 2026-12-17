@@ -36,12 +36,43 @@ Hier ist die Periode drei Einheiten länger als ein Tick, und im zweiten Tick ru
 (cycle now (+ tick-dt (seconds 0.00000000001)))
 ```
 
+```fuga finding=E-AUFRUF-01@1
+(cycle now (seconds 1.0) 3)
+```
+
+```fuga finding=E-TYP-09@1
+(cycle now 2.0)
+```
+
+Ein Argument, das kein Typ neben einem anderen haben darf, ist falsch, was das andere auch wird; das meldet der Prüfer auch in einem `fn`, den niemand benutzt ([[FN-09]]):
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [y] (cycle true y))]
+  1)
+```
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [y] (cycle y now))]
+  1)
+```
+
+```fuga clean value=1
+(let [f (fn [y] (cycle now y))]
+  1)
+```
+
+```fuga clean value=1
+(let [f (fn [y] (cycle y (seconds 1.0)))]
+  1)
+```
+
 ## Modell
 
 ```python
 @typer('cycle')
 def type_cycle(node, t):
-    return library_typed('cycle', node, t, 2, 2, lambda args: waiting_type(node, t, args, lambda: cycle_type(args, node, t)))
+    return library_typed('cycle', node, t, 2, 2, lambda args: waiting_type(node, t, args, lambda: cycle_type(args, node, t),
+                                                                         lambda k, x: x in ((SHOW_TIME, DURATION), (DURATION,))[k]))
 
 
 def cycle_type(args, node, t):
@@ -55,7 +86,7 @@ def cycle_type(args, node, t):
 @form('cycle')
 def eval_cycle(node, env, run):
     time, period = library_values('cycle', node, env, run)
-    if period.units <= 0:
+    if period.units <= -period.units:                 # not greater than zero (TIME-13)
         return no_period()
     share = rounded(time.units % period.units, period.units, False, f'cycle in Zeile {node.line}')
     if share == 1.0:

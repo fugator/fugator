@@ -47,6 +47,12 @@ Den Namen `neg` gibt dieses Paket nicht; an ihm hält das Modell an (W4):
 (neg 5)
 ```
 
+`-` mit einem Argument rechnet nur über Zahlen und die Typen der Bibliothek, für die ein Satz es sagt:
+
+```fuga finding=E-TYP-09@1
+(- true)
+```
+
 ## Modell
 
 ```python

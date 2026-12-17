@@ -24,6 +24,13 @@ N36 zu F11, Karte 11 ([[ADR-0073]]).
 (f 1.5)
 ```
 
+`Option` ist das eingebaute Enum mit `Some` und `None` ([[LIB-44]]):
+
+```fuga finding=E-NAME-02@1
+(defenum Option (Ja) (Nein))
+1
+```
+
 ## Modell
 
 Heißen die Fälle anders, meldet der Prüfer nichts:

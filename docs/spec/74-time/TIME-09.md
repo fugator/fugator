@@ -24,6 +24,10 @@ Satz N66, die Antwort A auf Karte 1 ([[ADR-0088]]). Ein `Int` ist genau; eine `F
 (seconds true)
 ```
 
+```fuga finding=E-AUFRUF-01@1
+(seconds 1 2)
+```
+
 ## Modell
 
 ```python

@@ -78,19 +78,56 @@ def any_of(head, args, node, t):
     return any(a == ANY for a in known)
 
 
-def waiting_type(node, t, args, typed):
-    """The type of a call whose arguments must be known first: at once, or once no argument is a type nothing has fixed."""
+def waiting_type(node, t, args, typed, takes=None):
+    """The type of a call whose arguments must be known first: at once, or once no argument is a type nothing has fixed.
+    What is wrong whatever they become is E-TYP-09 at once, also in a fn that no one uses (FN-09): an argument that
+    takes(k, type) says its k-th may not have beside others, and a result of a type that none of these calls gives,
+    for each gives a number, a vector, a colour or a time."""
+    head = node.items[0].text
     if not any(plain(seen(a, t)) for a in args):
         return typed()
+    wrong = [seen(a, t) for k, a in enumerate(args) if takes and not plain(seen(a, t)) and not takes(k, seen(a, t))]
+    if wrong:
+        t.give_up(*args)
+        return mismatched(head, wrong[0], node, t)
     out = t.var(node.line)
-    t.soon(lambda: t.expect(out, typed(), node.line, node.items[0].text), lambda: not any(plain(seen(a, t)) for a in args))
+    t.soon(lambda: t.expect(out, typed(), node.line, head), lambda: not any(plain(seen(a, t)) for a in args))
+
+    def result():
+        got = seen(out, t)
+        if got != ANY and not arithmetic(got):
+            t.give_up(*args)
+            t.report('E-TYP-09', node.line, f'{head} ergibt nie {show_type(got)}')
+    t.known(out, result)
     return out
+
+
+ARITHMETIC = {'Vec2', 'Vec3', 'IVec2', 'IVec3', 'Color'}    # the types of the library with rows for + - * / (LIB-33, LIB-43); 74-time adds its own
+
+
+def arithmetic(typ):
+    """A number, or a type of the library with rows in the table of + - * / (ARITHMETIC)."""
+    return numeric(typ) or isinstance(typ, Con) and typ.name in ARITHMETIC
 ```
 
 Über einem Raster hält das Modell an diesen Namen an, auch an `min`:
 
 ```fuga clean open=library size=2x1
 (min (generate (rel 1.0) (fn [p] 1.0)) (generate (rel 1.0) (fn [p] 2.0)))
+```
+
+Aus der falschen Zahl folgt kein zweiter Fehler, auch wo nichts den Typ eines Arguments festlegt (`give_up` in [[54-types]]):
+
+```fuga finding=E-AUFRUF-01@2
+(fn [x]
+  (sqrt x x))
+```
+
+Ebenso, wo ein Argument falsch ist, was ein anderes auch wird ([[FN-09]]); dann legt nichts den Typ von `y` fest, und auch das meldet der Prüfer nicht:
+
+```fuga finding=E-TYP-09@2
+(fn [y]
+  (vec2 true y))
 ```
 
 Auch wo der Prüfer den Typ eines Arguments erst kennt, wenn die Gebräuche eines Namens sich treffen ([[TYPE-02]]), hält das Modell über einem Raster an (`any_of`):
@@ -133,18 +170,20 @@ BASE = {head: OPERATORS[head][1] for head in ('+', '-', '*', '/')}    # what cha
 def pair_type(head, a, b, node, t):
     """The type of (head a b) for + - * / (W2): with numbers alone as chapter 20 says (NUM-05 to NUM-08); where a
     type of the library stands, as the library's table says, and what is not in it is E-TYP-09; a type nothing has fixed
-    waits until it is known, for it may be a number or a type of the library."""
+    waits until it is known, for it may be a number or a type of the library. Beside a type in no row of the table it
+    is wrong whatever it becomes (FN-09), and the checker says so as with numbers alone."""
     A, B = seen(a, t), seen(b, t)
-    if A == ANY or B == ANY:
+    if ANY in (A, B):
         return ANY
     if plain(A) or plain(B):
-        return waiting_type(node, t, (a, b), lambda: pair_type(head, a, b, node, t))
-    if not from_library(A) and not from_library(B):
-        number = t.var(node.line, number=True)
-        for x in (a, b):
-            t.expect(number, x, node.line, head)
-        return number
-    return waiting_type(node, t, (a, b), lambda: in_table(head, a, b, node, t))
+        if all(plain(X) or arithmetic(X) for X in (A, B)):
+            return waiting_type(node, t, (a, b), lambda: pair_type(head, a, b, node, t))
+    elif from_library(A) or from_library(B):
+        return in_table(head, a, b, node, t)
+    number = t.var(node.line, number=True)
+    for x in (a, b):
+        t.expect(number, x, node.line, head)
+    return number
 
 
 def in_table(head, a, b, node, t):
@@ -165,6 +204,53 @@ def paired(head, a, b):
         if got is not None:
             return got
     return BASE[head](a, b)
+```
+
+Steht neben einem Typ, den nichts festlegt, einer, der in keiner Zeile der Tabelle steht, ist der Aufruf falsch, was jener auch wird; das meldet der Prüfer auch in einem `fn`, den niemand benutzt ([[FN-09]]), wie mit Zahlen allein:
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [y] (+ true y))]
+  1)
+```
+
+```fuga finding=E-TYP-06@1
+(let [f (fn [y] (+ y [1 2]))]
+  1)
+```
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [y] (+ (Some 1) y))]
+  1)
+```
+
+Neben einer Zahl, einem Vektor oder einer Farbe wartet er, bis er bekannt ist; legt ihn nichts fest, bleibt es in einem `fn`, den niemand benutzt, ohne Befund ([[FN-08]]):
+
+```fuga clean value=1
+(let [f (fn [y] (+ y (vec2 1.0 2.0)))]
+  1)
+```
+
+```fuga clean value=1
+(let [f (fn [y] (* (rgb 1.0 0.0 0.0) y))]
+  1)
+```
+
+Was ein Aufruf ergibt, der so wartet, ist eine Zahl, ein Vektor, eine Farbe oder eine Zeit. Wird sein Ergebnis als etwas anderes gebraucht, ist das für jeden Typ falsch ([[FN-09]]), und aus diesem Fehler folgt kein zweiter:
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [y] (not (+ 1 y)))]
+  1)
+```
+
+```fuga finding=E-TYP-09@2
+(fn [y]
+  (if (abs y) 1 2))
+```
+
+```fuga clean value=3.0
+(let [f (fn [y] (+ 1.0 y))
+      v (f (vec2 1.0 2.0))]
+  v.y)
 ```
 
 Was eine Island liest, hat jeden Typ (Kasten `signatures` in [[20-expressions]]); neben einem Vektor rechnet es, wie die Tabelle sagt ([[LIB-34]]):
@@ -407,6 +493,12 @@ def kept_where(xs, p, keep, run, node):
     return [x for x in xs if truth(call(p, [x], run, node), f'der Delegate von {node.items[0].text} in Zeile {node.line}') == keep]
 ```
 
+Hat ein Argument einen Typ, den nur die Bibliothek kennt, sagt sie, was der Aufruf ergibt; der Prüfer nimmt dafür jeden Typ:
+
+```fuga clean open=library
+(+ 1 (first (smooth 1.0)))
+```
+
 ![[LIB-46]]
 
 ![[LIB-47]]
@@ -464,10 +556,10 @@ def eval_merge(node, env, run):
     for value in values:
         if not isinstance(value, Events):
             not_modelled('signatures', f'merge in Zeile {node.line} über {show_value(value)}')
-    merged = sorted(((at, i, v) for i, es in enumerate(values) for at, v in zip(es.at, es)), key=lambda e: e[:2])
-    if len({kind(v) for at, i, v in merged}) > 1:
+    merged = sorted(((at, v) for es in values for at, v in zip(es.at, es)), key=lambda e: e[0])    # stable: at one position the earlier argument first
+    if len({kind(v) for at, v in merged}) > 1:
         not_modelled('signatures', f'merge in Zeile {node.line} über Events verschiedener Typen')
-    return events_at(events_of(None), [v for at, i, v in merged], [at for at, i, v in merged])
+    return events_at(events_of(None), [v for at, v in merged], [at for at, v in merged])
 ```
 
 ## Typen mit Werten von außen

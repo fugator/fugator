@@ -31,6 +31,6 @@ Satz N43, die Antwort A auf Karte 6 ([[ADR-0088]]); „N33“ ist [[LIB-33]]. Au
 ## Modell
 
 ```python
-COMPONENTWISE['Color'] = (FLOAT, 4)
+COMPONENTWISE['Color'] = (FLOAT, None)    # four channels, which no constructor of a vector counts (LIB-31)
 EQUAL.add('Color')
 ```

@@ -29,5 +29,6 @@ Einen Typ `Time` nennt kein Satz. Erst wenn die Bibliothek alle ihre Namen nennt
 ```python
 SHOW_TIME, DURATION = Con('ShowTime'), Con('Duration')
 LIBRARY_TYPES.update({'ShowTime': SHOW_TIME, 'Duration': DURATION})
+ARITHMETIC.update({'ShowTime', 'Duration'})
 EQUAL.update({'ShowTime', 'Duration'})
 ```
