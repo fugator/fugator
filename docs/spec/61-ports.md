@@ -148,11 +148,6 @@ def options_known(pairs, known, facts, what):
     how_read(pairs, facts, what)
 
 
-def is_device(heads, name):
-    """A device of the program: a source with outputs that is no island, neither main nor show (SRC-01)."""
-    return name not in heads and name not in ('main', 'show') and any(q == name for q, n in heads.outside)
-
-
 def known_source(heads, name, written):
     """A source the model knows: an island of the program, main, show, a device or a trigger (72-sources)."""
     return name in written or name == 'show' or any(q == name for q, n in heads.outside) or name in heads.triggers
@@ -169,12 +164,14 @@ def reading_stops(facts):
                 source = text_of(e.get(':from')) if e.get(':from') is not None else None
                 if e.get(':to') is not None or e.get(':on') is not None or (side == ':in' and source is not None and not known_source(heads, source, written)):
                     leave_open(facts, 'sources', what)
-                elif side == ':in' and (source == 'show' and (source, e.name.text) in heads.outside or source in heads.triggers):
+                elif side == ':in' and source == 'show':
                     all_from_show(e.options, facts, what, heads.outside.get(('show', e.name.text)))
     for node in facts.notes.get('port-reads', []):
         (q, n), pairs = read_parts(node, 2)
         options_known(pairs, READS, facts, f'port in Zeile {node.line}')
-        if not known_source(heads, q.text, written) or q.text in heads.triggers:
+        if q.text in heads.triggers:
+            leave_open(facts, 'NR-69', f'(port {q.text} {n.text}) in Zeile {node.line}')
+        elif not known_source(heads, q.text, written):
             leave_open(facts, 'sources', f'(port {q.text} {n.text}) in Zeile {node.line}')
         elif q.text == 'show':
             all_from_show(pairs, facts, f'port in Zeile {node.line}', heads.outside.get(('show', n.text)))
@@ -757,4 +754,4 @@ SCHEDULE.append(run_islands)
 ## Was das Modell weglässt
 
 > [!missing] sources
-> Quellen, die keine Island des Programms sind (kern 7 Nr. 7, NG), soweit [[72-sources]] sie nicht kennt: Geräte einer anderen Art als `Pen` und die Angaben eines Geräts, ein Name hinter `:from` oder `port`, den das Programm nicht deklariert, eine Deklaration als Quelle, die weder Gerät noch Trigger ist, und `port` an einem Trigger ([[ADR-0090]], P7 und P8; [[SRC-19]]). Dazu `:to` an einem Ausgang, `:on` an einem Eingang und ein Ziel, das eine Deklaration ist. Was ein Programm von ihnen liest und was es an sie sendet, kennt das Modell nicht; es hält dort an.
+> Quellen, die keine Island des Programms sind (kern 7 Nr. 7, NG), soweit [[72-sources]] sie nicht kennt: Geräte einer anderen Art als `Pen` und die Angaben eines Geräts, ein Name hinter `:from` oder `port`, den das Programm nicht deklariert und eine Deklaration als Quelle, die weder Gerät noch Trigger ist ([[ADR-0090]], P7 und P8). Was `port` an einem Trigger liest, fragt [[NR-69]]. Dazu `:to` an einem Ausgang, `:on` an einem Eingang und ein Ziel, das eine Deklaration ist. Was ein Programm von ihnen liest und was es an sie sendet, kennt das Modell nicht; es hält dort an.

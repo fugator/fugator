@@ -90,10 +90,10 @@ def no_start_value(facts):
     for node in facts.notes.get('port-reads', []):
         (q, n), pairs = read_parts(node, 2)
         entry = output_of(heads, q.text, n.text)
-        if entry is not None and not is_device(heads, q.text) and not is_events(entry) and not all_read(pairs) and None is option(pairs, ':init') is entry.get(':init'):
+        if entry is not None and not is_events(entry) and not all_read(pairs) and None is option(pairs, ':init') is entry.get(':init'):
             yield Finding('E-PORT-02', node.line, f'(port {q.text} {n.text}) hat vor der ersten Nachricht keinen Startwert')
     for b, e in facts.notes.get('inputs', []):
         sender, port, entry = input_source(heads, None, e)
-        if entry is not None and not is_device(heads, sender) and not is_events(entry) and not all_read(e.options) and None is e.get(':init') is entry.get(':init'):
+        if entry is not None and not is_events(entry) and not all_read(e.options) and None is e.get(':init') is entry.get(':init'):
             yield Finding('E-PORT-02', e.node.line, f'der Eingang {e.name.text} hat vor der ersten Nachricht keinen Startwert')
 ```

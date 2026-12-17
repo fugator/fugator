@@ -5,7 +5,7 @@ title: "Geräte in der Folge der Sender"
 status: decided
 decisions:
   - "[[ADR-0090]]"
-implementation: "kein eigener Code: `in_order` ([[ISLAND-06]]) ordnet nach dem Namen des Senders, und ein Gerät sendet seine Nachrichten unter seinem Namen (`begin_script` in [[72-sources]])"
+implementation: "keiner: `in_order` ([[ISLAND-06]]) ordnet nach dem Namen des Senders; Nachrichten eines Geräts stellt das Modell erst zu, wenn es Werte vom Typ `PenEvent` hält ([[SRC-06]]), und bis dahin zeigen die Beispiele den Satz an `in_order` allein"
 ---
 # SRC-07 Geräte in der Folge der Sender
 

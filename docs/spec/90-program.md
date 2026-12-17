@@ -62,6 +62,19 @@ def check_versions(text, size=None):
             [q for _, undetermined in seen for q in undetermined])
 ```
 
+Ein Drehbuch, das nicht so geschrieben ist, wie [[ADR-0091]] es sagt, lehnt schon die Prüfung ab, in einem Block mit Trennzeilen wie in einem ohne ([[72-sources]]):
+
+```pycon
+>>> check_text('1\n;; @ 1 nirgends 1.0')
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 2: nirgends ist kein Gerät, keine Island, kein Control und kein Trigger des Programms
+>>> check_text('(Control c :default 0.0)\n(control c)\n;; === swap 2\n(control c)\n;; @ 1 c 0.5')
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 5: ein Drehbuch steht nicht in einem Block mit Trennzeilen
+```
+
 ```pycon
 >>> check_text('(let [a 1 a 2] a)')
 ([Finding(code='E-NAME-02', line=1, text="Name 'a' wird im selben let zweimal gebunden")], [])

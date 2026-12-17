@@ -71,9 +71,7 @@ def no_such_output(facts):
 
 
 def from_show_outside(island, node, facts):
-    """A name after show that a module outside the program may bring: the model stops there (box library-modules)."""
-    if island == 'show' and from_outside(node, facts):
-        leave_open(facts, 'library-modules', f'ein Control oder Trigger in Zeile {node.line}, den ein Modul außerhalb des Programms bringen kann')
-        return True
-    return False
+    """A name after show that a module outside the program may bring: no finding; the use of that module stops at
+    the box library-modules already (70-modules)."""
+    return island == 'show' and from_outside(node, facts)
 ```

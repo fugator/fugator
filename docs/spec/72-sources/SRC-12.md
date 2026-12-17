@@ -30,14 +30,21 @@ Auf einer Grenze liegt er im Bereich:
 (control hell)
 ```
 
+Der Befund nennt den `:default` und den Bereich, wie der Prüfer sie rechnet:
+
+```pycon
+>>> list(default_outside_range(gather(read('(Control hell :default 1.5 :range [0 1])'))))
+[Finding(code='E-QUELLE-01', line=1, text='der :default 1.5 liegt außerhalb von :range [0.0 1.0]')]
+```
+
 ## Modell
 
 ```python
 @rule('SRC-12')
 def default_outside_range(facts):
     for node in facts.notes.get('controls', []):
-        numbers = numbers_of(node, facts)
-        if numbers is not None and numbers[1] is not None and not numbers[1] <= numbers[0] <= numbers[2]:
-            yield Finding('E-QUELLE-01', node.line, f'der :default {show_value(numbers[0])} liegt außerhalb von '
-                                                    f':range [{show_value(numbers[1])} {show_value(numbers[2])}]')
+        default, lo, hi, slew = numbers_of(node, facts) or (None, None, None, None)
+        if lo is not None and not lo <= default <= hi:
+            yield Finding('E-QUELLE-01', node.line, f'der :default {show_value(default)} liegt außerhalb von '
+                                                    f':range [{show_value(lo)} {show_value(hi)}]')
 ```

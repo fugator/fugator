@@ -37,6 +37,13 @@ Aus F6 ([[ADR-0090]]), als Satz N21. Kann ein Modul außerhalb des Programms den
 (fired? leeren)
 ```
 
+Der Befund nennt den Trigger:
+
+```pycon
+>>> list(not_a_trigger(gather(read('(Trigger leeren)\n(control leeren :init 0.0)'))))
+[Finding(code='E-QUELLE-03', line=2, text='leeren ist ein Trigger, kein Control')]
+```
+
 ## Modell
 
 ```python

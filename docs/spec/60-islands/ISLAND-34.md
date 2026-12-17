@@ -31,6 +31,13 @@ Die Angaben eines Lesers ändern nicht, welchen Port er liest:
 {'a': (), 'main': ('port a n',)}
 ```
 
+Ein Control und ein Trigger sind Eingänge des Ticks, der sie liest ([[SRC-20]]):
+
+```pycon
+>>> tick_inputs(read('(Control c :default 0.5)\n(Trigger t)\n(defisland a :tick 60 :out [(n Int :init 0)] (send (if (fired? t) 1 0) -> n))\n(control c)'))
+{'a': ('fired? t',), 'main': ('control c',)}
+```
+
 ## Modell
 
 `tick_inputs` sagt für jede Island des Programms, was ihre Ticks lesen: die Eingänge in ihrem Kopf und, was ihr Körper und die Operatoren und Funktionen, die er aufruft, mit `port`, `control`, `fired?` ([[SRC-20]]) und `tick-rate` lesen (`reached` in [[52-defop]]). Was das Modell im Programm nicht kennt, kann es nicht aufzählen; dort hält es an. Eine Deklaration auf oberster Ebene gehört nicht zu `main` ([[TICK-05]]).

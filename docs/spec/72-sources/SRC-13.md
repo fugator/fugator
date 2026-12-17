@@ -24,14 +24,21 @@ Sind beide Grenzen gleich, ist der Bereich ein Wert:
 (control hell)
 ```
 
+Der Befund nennt den Bereich, wie der Prüfer ihn rechnet:
+
+```pycon
+>>> list(range_reversed(gather(read('(Control hell :default 0.5 :range [1 0])'))))
+[Finding(code='E-QUELLE-01', line=1, text=':range [1.0 0.0]: die untere Grenze ist größer als die obere')]
+```
+
 ## Modell
 
 ```python
 @rule('SRC-13')
 def range_reversed(facts):
     for node in facts.notes.get('controls', []):
-        numbers = numbers_of(node, facts)
-        if numbers is not None and numbers[1] is not None and numbers[1] > numbers[2]:
-            yield Finding('E-QUELLE-01', node.line, f':range [{show_value(numbers[1])} {show_value(numbers[2])}]: '
+        default, lo, hi, slew = numbers_of(node, facts) or (None, None, None, None)
+        if lo is not None and lo > hi:
+            yield Finding('E-QUELLE-01', node.line, f':range [{show_value(lo)} {show_value(hi)}]: '
                                                     f'die untere Grenze ist größer als die obere')
 ```

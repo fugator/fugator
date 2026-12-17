@@ -5,7 +5,7 @@ title: "Quellen brauchen keinen Startwert"
 status: decided
 decisions:
   - "[[ADR-0056]]"
-implementation: "[[PORT-07]] meldet `E-PORT-02` nur an Ports von Islands des Programms und von `show`, nicht an denen eines Geräts (`is_device` in [[61-ports]]); an jeder anderen Quelle hält das Modell am Kasten `sources` (`reading_stops` in [[61-ports]])"
+implementation: "[[PORT-07]] meldet `E-PORT-02` nur an Wert-Ports von Islands des Programms und von `show`; die einzige Art von Geräten, die das Modell kennt, `Pen`, hat nur einen Event-Port ([[SRC-03]]); an jeder anderen Quelle hält das Modell am Kasten `sources` (`reading_stops` in [[61-ports]])"
 ---
 # PORT-08 Quellen brauchen keinen Startwert
 

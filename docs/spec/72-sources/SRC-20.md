@@ -31,6 +31,15 @@ Zwei Drücke im selben Tick machen `fired?` einmal wahr:
 [0, 0, 1, 0]
 ```
 
+In `main` mit 60 Hz gelesen, wie im Dokument:
+
+```fuga clean value=0,1,0
+(Trigger leeren)
+(if (fired? leeren) 1 0)
+;; @ 1 leeren
+;; @ 1 leeren
+```
+
 ```fuga finding=E-TAKT-01@2
 (Trigger leeren)
 (every-when true (fired? leeren))

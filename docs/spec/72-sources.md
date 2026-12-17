@@ -31,7 +31,7 @@ def scan_device(node, scope, owner, facts):
         leave_open(facts, 'library', f'{node.items[0].text} in Zeile {node.line}')
         return
     facts.note('devices', node)
-    if len(node.items) > 2:
+    if node.items[2:]:
         leave_open(facts, 'sources', f'die Angaben des Geräts {node.items[1].text} in Zeile {node.line}')
 
 
@@ -42,6 +42,11 @@ for kind in DEVICES:
 ```fuga open=sources
 (Pen huion :api :wintab)
 (count (port huion pen))
+```
+
+```pycon
+>>> gather(read('(Pen huion :api :wintab)')).undetermined
+['sources: die Angaben des Geräts huion in Zeile 1']
 ```
 
 ```fuga open=library
@@ -115,8 +120,6 @@ def option_stops(facts):
             leave_open(facts, 'library', f'eine Angabe {what}')
         if bounds is not None and (default is None or not bounds_of(bounds)):
             leave_open(facts, 'library', f':range {what}')
-        if slew is not None and default is None:
-            leave_open(facts, 'library', f':slew {what}')
         if owner is not None and not is_keyword(owner):
             leave_open(facts, 'library', f':owner {what}')
         for x in bounds_of(bounds) + ((slew,) if slew is not None else ()):
@@ -169,7 +172,7 @@ def computed_options(node, facts):
     default, bounds, slew = (option(pairs, word) for word in OPTIONS[:3])
     t, places, lines = typing(facts), environment_places(facts), {n.line for n in inside(node)}
     parts = [x for x in (default, slew) + bounds_of(bounds) if x is not None]
-    if default is None or bounds is None and slew is None or any(line in lines for code, line in t.found) or any(found_in(x, places, facts) for x in parts):
+    if default is None or bounds is None and slew is None or any(line in lines for code, line in t.found) or stops_in(lines, facts) or any(found_in(x, places, facts) for x in parts):
         return None
     typ = final_type(default, t)
     if typ not in (INT, FLOAT) or slew is not None and typ != FLOAT:
@@ -178,6 +181,11 @@ def computed_options(node, facts):
     run = Run({}, {}, types=types_of(tuple(facts.top)))
     value = lambda x: None if x is None else evaluate(x, defined_env(facts.top), run)
     return (value(default),) + tuple(value(b) for b in bounds_of(bounds) or (None, None)) + (value(slew),)
+
+
+def stops_in(lines, facts):
+    """Whether the checker stops in one of the lines: a stop in an expression ends with its line."""
+    return any(stop.endswith(f' in Zeile {line}') for stop in facts.undetermined for line in lines)
 ```
 
 ![[SRC-09]]
@@ -223,13 +231,6 @@ def control_value(islands, declared, k):
     return slewed(islands.shown.get(name, start), f, step_of(lo, hi, once(islands, slew, turn)))
 
 
-def once(islands, node, turn):
-    """An expression of a declaration, which reads nothing (NR-73): computed once in a run."""
-    if node.path not in islands.held:
-        islands.held[node.path] = evaluate(node, defined_env(islands.trees), Run({}, {}, types=types_of(islands.trees), island=turn))
-    return islands.held[node.path]
-
-
 def show_sends(islands, k):
     """What show sends in tick k (PORT-24): each control whose value changes, in the order of the declarations; then
     what the script lets it send in this tick, in the order of its lines: an event of a trigger (SRC-19), a value for
@@ -238,7 +239,7 @@ def show_sends(islands, k):
     for declared in islands.controls:
         name = declared.items[1].text
         value = control_value(islands, declared, k)
-        if value is not None and not same_value(islands.shown.get(name), value):
+        if not same_value(islands.shown.get(name), value):
             swapped_slew(islands, declared, value)
             sent.append((name, value))
         islands.shown[name] = value
@@ -249,29 +250,23 @@ def show_sends(islands, k):
 
 
 def same_value(before, value):
-    return type(before) is type(value) and show_value(before) == show_value(value)
+    return show_value(before) == show_value(value)
 
 
 def swapped_slew(islands, declared, value):
     """Where show begins after a swap with a control under :slew whose value is other than what it sent before, no
-    sentence says whether it moves from that value or from the :default (box show-engine in 63-transitions)."""
+    sentence says whether it moves from that value or from the :default (NR-99)."""
     name, earlier = declared.items[1].text, islands.letters.get(('show', declared.items[1].text))
     if name not in islands.shown and earlier and option(read_parts(declared, 1)[1], ':slew') is not None and not same_value(earlier[-1].value, value):
-        not_modelled('show-engine', f'wohin :slew das Control {name} nach dem Swap führt')
+        open_question('NR-99', f'wohin :slew das Control {name} nach dem Swap führt')
 
 
 SHOW_SENDS.append(show_sends)
 ```
 
-Beginnt `show` nach einem Swap mit einem anderen Wert eines Controls unter `:slew`, als sie zuletzt gesendet hat, sagt kein Satz, ob er von dort oder vom `:default` ausgeht ([[SRC-16]]); das Modell hält am Kasten `show-engine` in [[63-transitions]] an:
+Beginnt `show` nach einem Swap mit einem anderen Wert eines Controls unter `:slew`, als sie zuletzt gesendet hat, sagt kein Satz, ob er von dort oder vom `:default` ausgeht ([[SRC-16]]); das Modell hält an dieser Frage an:
 
-```fuga open=show-engine ticks=4
-(Control w :default 0.0 :range [0 1] :slew 0.2)
-(control w)
-;; === swap 2
-(Control w :default 0.5 :range [0 1] :slew 0.2)
-(control w)
-```
+![[NR-99]]
 
 Dass `show` ein Control nur sendet, wenn sich sein Wert ändert, ändert nicht, was ein Leser liest: Mit `:latest` liest er die letzte Nachricht, und `:read :all` an einem Control hält an [[NR-75]] ([[ADR-0091]], T3).
 
@@ -314,6 +309,8 @@ def type_fired(node, t):
 ```
 
 ![[SRC-19]]
+
+![[NR-69]]
 
 ![[SRC-20]]
 
@@ -402,6 +399,8 @@ def script_line(n, line, words, before):
 ```pycon
 >>> [(l.k, l.kind, l.port) for l in written_script('(Control c :default 0.0)\n;; @ 1 c 0.5\n;; @ 1 c 1.0', read('(Control c :default 0.0)'))]
 [(1, 'control', 'c'), (1, 'control', 'c')]
+>>> [l.written.text for l in written_script('(Control c :default "rot")\n;; @ 1 c "grün"', read('(Control c :default "rot")'))]
+['"grün"']
 >>> written_script('1\n;; @ 1 nirgends 1.0', read('1'))
 Traceback (most recent call last):
     ...
@@ -444,8 +443,7 @@ Was ein Gerät liefert, kann das Modell noch nicht zustellen: Der einzige Ausgan
 def begin_script(islands, text):
     """The script of the block, its values computed, when the islands of a run begin; the faders it moves added to
     those faders= names."""
-    lines = {d.items[1].text: d.line for d in islands.controls}
-    faders = {c: {j: number_of(Atom(repr(v), lines.get(c, 0))) for j, v in moves.items()} for c, moves in islands.faders.items()}
+    faders = {c: {j: number_of(read(repr(v))[0]) for j, v in moves.items()} for c, moves in islands.faders.items()}
     script = written_script(text, islands.trees) if text is not None else []
     own = set(checked(tuple(islands.trees))[0].undetermined) if script else set()
     for line in script:
@@ -476,14 +474,14 @@ def script_value(islands, line, own):
             raise ValueError(f'Zeile {line.line}: {text_of(value)} hat den Befund {f.code} und ist kein Wert des Drehbuchs')
     for open_ in facts.undetermined:
         if open_ not in own:
-            not_modelled(*open_.split(': ', 1))
+            box, _, what = open_.partition(': ')
+            not_modelled(box, what)
     return evaluate(value, defined_env(islands.trees), Run({}, {}, island=turn_of(islands, 'show', line.k, ())))
 
 
 def checked(trees):
     """The facts of the trees and the findings of every rule, as check in 90-program has them."""
     facts = gather(trees)
-    facts.size = None
     return facts, [f for rule in RULES.values() for f in rule(facts)]
 
 
@@ -524,9 +522,13 @@ Was der Prüfer im Programm selbst offen lässt, hält an keinem Wert des Drehbu
 [0.0, 0.5]
 ```
 
-Einen Wert, der nicht endlich ist, gibt das Drehbuch nicht (Z7 in [[ADR-0090]]): Ein Literal ist endlich, und wo eine Rechnung keinen endlichen Wert gibt, hält das Modell an (Kasten `non-finite` in [[20-expressions]]):
+Einen Wert, der nicht endlich ist, gibt das Drehbuch nicht (Z7 in [[ADR-0090]]): Wo ein Literal zu Unendlich gerundet wird ([[NUM-10]]) oder eine Rechnung keinen endlichen Wert gibt, hält das Modell an (Kasten `non-finite` in [[20-expressions]]):
 
 ```pycon
+>>> island_values('(Control c :default 0.0)\n(control c)\n;; @ 1 c 340282356779733661637539395458142568448.0', 'main', 2)
+Traceback (most recent call last):
+    ...
+NotModelled: non-finite: das Literal 340282356779733661637539395458142568448.0 wird zu Unendlich gerundet
 >>> island_values('(Control c :default 0.0)\n(control c)\n;; @ 1 c (/ 1.0 0.0)', 'main', 2)
 Traceback (most recent call last):
     ...

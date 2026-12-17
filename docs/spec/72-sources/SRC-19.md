@@ -38,9 +38,4 @@ Zweimal ausgelöst, zwei Events:
 ;; @ 4 leeren
 ```
 
-Was `port` sonst an einem Trigger liest, sagt kein Satz; das Modell hält am Kasten `sources` an:
-
-```fuga open=sources
-(Trigger leeren)
-(count (port leeren x))
-```
+Was `port` sonst an einem Trigger liest, sagt kein Satz; das Modell hält an [[NR-69]] an.
