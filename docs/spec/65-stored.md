@@ -258,11 +258,12 @@ def first_from(clock, now):
     return k
 
 
-def begin(trees, kept, now=0, carried=None):
+def begin(trees, kept, now=0, carried=None, text=None):
     """A run of the program from time now on, the Stored holding what kept says: each island without cells from its first
-    tick that begins at now or later, except those that bring their cells and ticks along."""
-    islands = islands_of(trees, kept=kept)
-    names = ['main'] + list(islands.heads) + (['show'] if islands.controls else [])
+    tick that begins at now or later, except those that bring their cells and ticks along. With the text of the block,
+    the script it writes (72-sources)."""
+    islands = islands_of(trees, text=text, kept=kept)
+    names = names_of(islands)
     done = {n: first_from(islands.clock(n), now) for n in names}
     cells = {n: {} for n in names}
     for n, (c, d) in (carried or {}).items():
@@ -274,7 +275,7 @@ def run_session(text, ticks, size=None):
     """What main gives in its first ticks over the runs and versions of a block (ADR-0076): its value and its effects
     in each tick."""
     vs, seen = versions(text), []
-    s = begin(read(vs[0].text), {})
+    s = begin(read(vs[0].text), {}, text=text)
     for v, nxt in zip(vs, vs[1:] + [None]):
         until = min(nxt.after, ticks) if nxt else ticks
         while next_time(s.islands, s.done) < DISPLAY.begins(until):

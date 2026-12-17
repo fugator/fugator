@@ -1,0 +1,550 @@
+---
+type: chapter
+title: "Quellen: Geräte, Controls, Trigger und das Drehbuch"
+status: draft
+date: 2026-12-17
+needs:
+  - "[[20-expressions]]"
+  - "[[54-types]]"
+  - "[[60-islands]]"
+  - "[[61-ports]]"
+  - "[[65-stored]]"
+---
+# Quellen: Geräte, Controls, Trigger und das Drehbuch
+
+Was ein Programm von außen liest: die Ausgänge eines Geräts, die Controls und Trigger der Island `show` und was die Show mit `Send` an einen Eingang ohne `:from` schickt. Die Sätze stehen in [[ADR-0090]]; wie ein Beispiel die Außenwelt schreibt, sagt [[ADR-0091]].
+
+Im Modell geschieht außerhalb der Islands nur, was das Drehbuch eines Beispiels schreibt: was ein Gerät liefert, wohin ein Fader geht, was `show` an einen Eingang schickt und wann ein Trigger auslöst. Was es nicht schreibt, geschieht nicht ([[ADR-0090]], F5). Cues, Presets und Bindings rechnet das Modell nicht; ein Drehbuch schreibt, was ein Cue tut, als Zeile für einen Fader oder einen Eingang.
+
+## Geräte
+
+Ein Gerät ist eine Deklaration `(Art name angaben…)` auf oberster Ebene. Das Modell kennt die Arten, die `DEVICES` nennt ([[SRC-03]]); von einer Deklaration liest es den Namen und die Art, und an jeder Angabe hält es am Kasten `sources` an (P8 in [[ADR-0090]]): Was eine Angabe wie `:filter` tut, ist geschehen, bevor das Gerät liefert. Eine Deklaration, die nicht so dasteht, kennt es nicht (Kasten `library` in [[20-expressions]]).
+
+![[SRC-01]]
+
+![[SRC-03]]
+
+```python
+def scan_device(node, scope, owner, facts):
+    """(Art name angaben…) on the top level: its name and kind; at each option the model stops (P8)."""
+    if len(node.items) < 2 or not is_name(node.items[1]) or len(node.path) != 1:
+        leave_open(facts, 'library', f'{node.items[0].text} in Zeile {node.line}')
+        return
+    facts.note('devices', node)
+    if len(node.items) > 2:
+        leave_open(facts, 'sources', f'die Angaben des Geräts {node.items[1].text} in Zeile {node.line}')
+
+
+for kind in DEVICES:
+    scanner(kind)(scan_device)
+```
+
+```fuga open=sources
+(Pen huion :api :wintab)
+(count (port huion pen))
+```
+
+```fuga open=library
+(Pen)
+```
+
+Die Ausgänge der Geräte, der Controls und der Trigger stehen bei den Köpfen der Islands, damit `port`, `:from` und die Regeln von [[61-ports]] sie finden wie die Ausgänge einer Island: `show` hat einen Ausgang je Control und je Trigger, ein Gerät die, die seine Art nennt.
+
+```python
+def with_sources(trees, heads):
+    """The outputs of show, of the devices and the triggers, each as an entry (SRC-01, SRC-19, Z1 in ADR-0090)."""
+    outside, triggers = {}, {}
+    for t in trees:
+        if not is_call(t) or len(t.items) < 2 or not is_name(t.items[1]):
+            continue
+        kind, name = t.items[0].text, t.items[1]
+        if kind == 'Control' and read_parts(t, 1) is not None:
+            default = option(read_parts(t, 1)[1], ':default')
+            outside.setdefault(('show', name.text), Entry(t, name, Atom('Control', t.line), () if default is None else ((Atom(':init', t.line), default),)))
+        elif kind == 'Trigger' and len(t.items) == 2:
+            triggers.setdefault(name.text, Entry(t, name, type_tree('(Events Unit)'), ()))
+            outside.setdefault(('show', name.text), triggers[name.text])
+        elif kind in DEVICES:
+            for port, typ in DEVICES[kind].items():
+                outside.setdefault((name.text, port), Entry(t, Atom(port, t.line), type_tree(typ), ()))
+    heads.outside, heads.triggers = outside, triggers
+
+
+def type_tree(text):
+    return read(text)[0]
+
+
+HEAD_PARTS.append(with_sources)
+```
+
+![[SRC-02]]
+
+![[SRC-04]]
+
+![[SRC-05]]
+
+![[SRC-06]]
+
+![[SRC-07]]
+
+## Was die Show an einen Eingang schickt
+
+![[SRC-08]]
+
+## Controls
+
+Von einer Deklaration `(Control name angaben…)` kennt das Modell `:default` ([[PORT-29]]), `:range`, `:slew` und `:owner`. Jede andere Angabe, etwa `:persist`, `:combine` oder `:release`, hält am Kasten `library` an, bis ihr Paket sie bringt (Z5 in [[ADR-0090]]); ebenso ein `:range`, dessen Grenzen nicht als `[lo hi]` dastehen oder dessen Control keinen `:default` hat, ein `:range` an einem `:default`, der keine Zahl ist, ein `:slew` an einem `:default`, der kein `Float` ist, und ein `:owner`, hinter dem kein Schlüsselwort steht. Lesen die Grenzen oder der Schritt, haben sie Zustand oder wirken sie, hält das Modell an [[NR-73]] an wie an einem solchen `:default` ([[61-ports]]).
+
+```python
+OPTIONS = (':default', ':range', ':slew', ':owner')
+
+
+def bounds_of(written):
+    """The two bounds of :range [lo hi]; none where it is not written so."""
+    return written.items if isinstance(written, Seq) and written.open == '[' and len(written.items) == 2 else ()
+
+
+def option_stops(facts):
+    """What the model does not know of a declaration Control (Z5, SRC-10, SRC-14, SRC-18; NR-73)."""
+    places = environment_places(facts)
+    for node in facts.notes.get('controls', []):
+        pairs = read_parts(node, 1)[1]
+        default, bounds, slew, owner = (option(pairs, word) for word in OPTIONS)
+        what = f'des Control in Zeile {node.line}'
+        if any(key.text not in OPTIONS for key, value in pairs) or twice(pairs):
+            leave_open(facts, 'library', f'eine Angabe {what}')
+        if bounds is not None and (default is None or not bounds_of(bounds)):
+            leave_open(facts, 'library', f':range {what}')
+        if slew is not None and default is None:
+            leave_open(facts, 'library', f':slew {what}')
+        if owner is not None and not is_keyword(owner):
+            leave_open(facts, 'library', f':owner {what}')
+        for x in bounds_of(bounds) + ((slew,) if slew is not None else ()):
+            if found_in(x, places, facts):
+                leave_open(facts, 'NR-73', f'{text_of(x)} {what}')
+
+
+AFTER.append(option_stops)
+```
+
+```fuga open=library
+(Control hell :default 0.5 :persist true)
+```
+
+```fuga open=library
+(Control hell :range [0 1])
+```
+
+```fuga open=library
+(Control hell :default "a" :range ["a" "b"])
+```
+
+```fuga open=library
+(Control hell :default 1 :range [0 2] :slew 0.2)
+```
+
+```fuga open=library
+(Control hell :range [0 1] :slew 0.2)
+```
+
+```fuga open=NR-73
+(defisland a :tick 60 :out [(n Float :init 0.0)] (send 1.0 -> n))
+(Control hell :default 0.5 :range [0 (port a n)])
+```
+
+Den `:default`, die Grenzen und `:slew` rechnet der Prüfer, wo ihre Typen passen ([[SRC-12]], [[SRC-13]], [[SRC-17]]); `numbers_of` gibt ihre Werte oder nichts. Wo `:range` oder `:slew` steht, ist der `:default` eine Zahl; sonst hält das Modell an.
+
+```python
+def numbers_of(node, facts):
+    """The values of :default, the bounds and :slew of a control, None for what is not written, where the checker
+    computes them: no finding of the types in the declaration and nothing that stops (option_stops, NR-73)."""
+    key = ('numbers', node.path)
+    if key not in facts.notes:
+        facts.notes[key] = computed_options(node, facts)
+    return facts.notes[key]
+
+
+def computed_options(node, facts):
+    pairs = read_parts(node, 1)[1]
+    default, bounds, slew = (option(pairs, word) for word in OPTIONS[:3])
+    t, places, lines = typing(facts), environment_places(facts), {n.line for n in inside(node)}
+    parts = [x for x in (default, slew) + bounds_of(bounds) if x is not None]
+    if default is None or bounds is None and slew is None or any(line in lines for code, line in t.found) or any(found_in(x, places, facts) for x in parts):
+        return None
+    typ = final_type(default, t)
+    if typ not in (INT, FLOAT) or slew is not None and typ != FLOAT:
+        leave_open(facts, 'library', f'der :default des Control in Zeile {node.line} ist keine Zahl, die :range oder :slew kennt')
+        return None
+    run = Run({}, {}, types=types_of(tuple(facts.top)))
+    value = lambda x: None if x is None else evaluate(x, defined_env(facts.top), run)
+    return (value(default),) + tuple(value(b) for b in bounds_of(bounds) or (None, None)) + (value(slew),)
+```
+
+![[SRC-09]]
+
+![[SRC-10]]
+
+![[SRC-11]]
+
+![[SRC-12]]
+
+![[SRC-13]]
+
+![[SRC-14]]
+
+![[SRC-15]]
+
+![[SRC-16]]
+
+![[SRC-17]]
+
+![[SRC-18]]
+
+Was `show` in einem Tick von einem Control sendet, rechnet `control_value` aus dem Fader, dem `:default`, `:range` und `:slew`; `show_sends` sendet es, wenn es sich gegen das vorige ändert ([[PORT-24]]). Den `:default` und die Angaben rechnet das Modell einmal im Lauf, denn sie lesen nichts ([[NR-73]]). Ein Fader, der einen Wert einer anderen Art hat als der `:default`, hält an wie ein gesendeter Wert ([[PORT-17]]).
+
+```python
+def control_value(islands, declared, k):
+    """The value show computes of a control in its tick k; None where it sends nothing (SRC-09)."""
+    name, pairs = declared.items[1].text, read_parts(declared, 1)[1]
+    default, bounds, slew = (option(pairs, word) for word in OPTIONS[:3])
+    turn = turn_of(islands, 'show', k, ())
+    start = None if default is None else once(islands, default, turn)
+    f = fader_of(islands, name, k, start)
+    if f is None:
+        return None
+    if start is not None and type(f) is not type(start):
+        not_modelled('signatures', f'der Fader von {name} steht auf {show_value(f)}, der :default ist {show_value(start)}')
+    if bounds is None:
+        return f
+    lo, hi = (once(islands, b, turn) for b in bounds_of(bounds))
+    f = clamped(f, lo, hi)
+    if slew is None:
+        return f
+    return slewed(islands.shown.get(name, start), f, step_of(lo, hi, once(islands, slew, turn)))
+
+
+def once(islands, node, turn):
+    """An expression of a declaration, which reads nothing (NR-73): computed once in a run."""
+    if node.path not in islands.held:
+        islands.held[node.path] = evaluate(node, defined_env(islands.trees), Run({}, {}, types=types_of(islands.trees), island=turn))
+    return islands.held[node.path]
+
+
+def show_sends(islands, k):
+    """What show sends in tick k (PORT-24): each control whose value changes, in the order of the declarations; then
+    what the script lets it send in this tick, in the order of its lines: an event of a trigger (SRC-19), a value for
+    an input without :from (SRC-08)."""
+    sent = []
+    for declared in islands.controls:
+        name = declared.items[1].text
+        value = control_value(islands, declared, k)
+        if value is not None and not same_value(islands.shown.get(name), value):
+            swapped_slew(islands, declared, value)
+            sent.append((name, value))
+        islands.shown[name] = value
+    for line in islands.script:
+        if line.k == k and line.kind in ('trigger', 'island'):
+            sent.append((line.port, UNIT if line.kind == 'trigger' else line.value))
+    return sent
+
+
+def same_value(before, value):
+    return type(before) is type(value) and show_value(before) == show_value(value)
+
+
+def swapped_slew(islands, declared, value):
+    """Where show begins after a swap with a control under :slew whose value is other than what it sent before, no
+    sentence says whether it moves from that value or from the :default (box show-engine in 63-transitions)."""
+    name, earlier = declared.items[1].text, islands.letters.get(('show', declared.items[1].text))
+    if name not in islands.shown and earlier and option(read_parts(declared, 1)[1], ':slew') is not None and not same_value(earlier[-1].value, value):
+        not_modelled('show-engine', f'wohin :slew das Control {name} nach dem Swap führt')
+
+
+SHOW_SENDS.append(show_sends)
+```
+
+Beginnt `show` nach einem Swap mit einem anderen Wert eines Controls unter `:slew`, als sie zuletzt gesendet hat, sagt kein Satz, ob er von dort oder vom `:default` ausgeht ([[SRC-16]]); das Modell hält am Kasten `show-engine` in [[63-transitions]] an:
+
+```fuga open=show-engine ticks=4
+(Control w :default 0.0 :range [0 1] :slew 0.2)
+(control w)
+;; === swap 2
+(Control w :default 0.5 :range [0 1] :slew 0.2)
+(control w)
+```
+
+Dass `show` ein Control nur sendet, wenn sich sein Wert ändert, ändert nicht, was ein Leser liest: Mit `:latest` liest er die letzte Nachricht, und `:read :all` an einem Control hält an [[NR-75]] ([[ADR-0091]], T3).
+
+## Trigger
+
+Ein Trigger ist eine Deklaration `(Trigger name)` auf oberster Ebene; eine mit Angaben kennt das Modell nicht (Kasten `library`).
+
+```python
+@scanner('Trigger')
+def scan_trigger(node, scope, owner, facts):
+    if len(node.items) != 2 or not is_name(node.items[1]) or len(node.path) != 1:
+        leave_open(facts, 'library', f'Trigger in Zeile {node.line}')
+        return
+    facts.note('triggers', node)
+```
+
+```fuga open=library
+(Trigger leeren :key "L")
+```
+
+`(fired? t)` liest die Events eines Triggers; was es nicht so geschrieben findet, sagt die Signatur von `fired?`, und die kennt das Modell nicht (Kasten `signatures` in [[20-expressions]]). Liest es, gehört es zu dem, was ein Tick liest ([[PORT-22]], [[ISLAND-34]]), und im Körper eines `every-when` ist es ein Fehler ([[EVERY-11]]).
+
+```python
+@scanner('fired?')
+def scan_fired(node, scope, owner, facts):
+    if len(node.items) != 2 or not is_name(node.items[1]):
+        leave_open(facts, 'signatures', f'Zeile {node.line}: fired? ist nicht als (fired? t) geschrieben')
+        return
+    facts.note('fired-reads', node)
+
+
+@typer('fired?')
+def type_fired(node, t):
+    return BOOL
+```
+
+```fuga open=signatures
+(Trigger leeren)
+(fired? leeren 2)
+```
+
+![[SRC-19]]
+
+![[SRC-20]]
+
+![[SRC-21]]
+
+![[SRC-22]]
+
+## Das Drehbuch eines Beispiels
+
+Wie ein Beispiel ein Drehbuch schreibt, sagt [[ADR-0091]] (T1); für Fuga ist jede Zeile ein Kommentar. Eine Zeile beginnt mit `;; @ k`; `k` zählt die Ticks von `show` ([[PORT-27]]) und wächst von Zeile zu Zeile oder bleibt gleich. Was danach steht, sagt das erste Wort:
+
+| Zeile | heißt |
+| --- | --- |
+| `;; @ k g n v` | das Gerät `g` liefert `v` an seinem Ausgang `n` |
+| `;; @ k i p v` | `show` schickt `v` an den Eingang `p` der Island `i`, der kein `:from` hat |
+| `;; @ k c v` | der Fader des Controls `c` steht ab Tick `k` auf `v` |
+| `;; @ k t` | der Trigger `t` löst in Tick `k` aus |
+
+`v` ist ein Ausdruck in Fuga, umgebungsfrei wie ein `:init` ([[PORT-22]]), mit den Definitionen des Programms; das Modell rechnet ihn, wenn der Lauf beginnt. Zeilen mit demselben `k` gelten in der Folge, in der sie stehen. Eine Zeile, die mit `;; @` beginnt und nicht so geschrieben ist, ein Wort, das kein Gerät, keine Island, kein Control und kein Trigger des Programms ist, ein Ausgang, den das Gerät nicht hat, ein Eingang, den die Island nicht hat, ein Wert, der nicht genau ein Ausdruck ist, und ein Drehbuch in einem Block mit Trennzeilen ([[ADR-0076]]) lehnt das Werkzeug ab, wie die Trennzeilen eine falsch geschriebene ablehnen. Was die Show mit `Send` an einen Eingang mit `:from` schickt, prüft das Paket der Show-Engine (P2 in [[ADR-0090]]); dort hält der Lauf am Kasten `show-engine` in [[63-transitions]] an.
+
+```python
+SCRIPT = ';; @'
+
+
+@dataclass
+class ScriptLine:
+    k: int                # the tick of show
+    line: int             # the line of the block
+    kind: str             # 'device', 'island', 'control' or 'trigger'
+    word: str             # the device, the island, the control or the trigger
+    port: object          # the output of the device, (island, input), the control or the trigger
+    written: object       # the value as a tree; None at a trigger
+    value: object = None  # what the run computed of it
+
+
+def script_words(trees):
+    """What a word of a line names: each device, island, control and trigger of the program by its name."""
+    words = {}
+    for t in trees:
+        if is_call(t) and len(t.items) > 1 and is_name(t.items[1]):
+            kind = 'device' if t.items[0].text in DEVICES else {'defisland': 'island', 'Control': 'control', 'Trigger': 'trigger'}.get(t.items[0].text)
+            if kind is not None:
+                words.setdefault(t.items[1].text, (kind, t))
+    return words
+
+
+def written_script(text, trees):
+    """The lines of the script a block writes, in their order; ValueError where one is not written as T1 says."""
+    lines = [(n, line) for n, line in enumerate(text.split('\n'), 1) if line.split()[:2] == SCRIPT.split()]
+    if lines and len(versions(text)) > 1:
+        raise ValueError(f'Zeile {lines[0][0]}: ein Drehbuch steht nicht in einem Block mit Trennzeilen')
+    words, out = script_words(trees), []
+    for n, line in lines:
+        out.append(script_line(n, line, words, out[-1].k if out else 0))
+    return out
+
+
+def script_line(n, line, words, before):
+    parts = line.split(None, 3)[2:]
+    wrong = ValueError(f'Zeile {n}: {line.strip()} ist keine Zeile ;; @ k des Drehbuchs')
+    if len(parts) < 2 or not parts[0].isdecimal() or not parts[0].isascii() or int(parts[0]) < before:
+        raise wrong
+    k, (word, _, rest) = int(parts[0]), parts[1].strip().partition(' ')
+    if word not in words:
+        raise ValueError(f'Zeile {n}: {word} ist kein Gerät, keine Island, kein Control und kein Trigger des Programms')
+    kind, tree = words[word]
+    if kind == 'trigger':
+        if rest.strip():
+            raise wrong
+        return ScriptLine(k, n, kind, word, word, None)
+    port = None
+    if kind in ('device', 'island'):
+        port, _, rest = rest.strip().partition(' ')
+        names = DEVICES[tree.items[0].text] if kind == 'device' else [e.name.text for e in entries(island_head(tree), ':in')]
+        if port not in names:
+            raise ValueError(f'Zeile {n}: {word} hat keinen ' + ('Ausgang ' if kind == 'device' else 'Eingang ') + port)
+    try:
+        written = read('\n' * (n - 1) + rest)
+    except ReadError:
+        raise wrong from None
+    if len(written) != 1:
+        raise wrong
+    return ScriptLine(k, n, kind, word, (word, port) if kind == 'island' else port if kind == 'device' else word, written[0])
+```
+
+```pycon
+>>> [(l.k, l.kind, l.port) for l in written_script('(Control c :default 0.0)\n;; @ 1 c 0.5\n;; @ 1 c 1.0', read('(Control c :default 0.0)'))]
+[(1, 'control', 'c'), (1, 'control', 'c')]
+>>> written_script('1\n;; @ 1 nirgends 1.0', read('1'))
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 2: nirgends ist kein Gerät, keine Island, kein Control und kein Trigger des Programms
+>>> written_script('(Control c :default 0.0)\n;; @ 2 c 0.5\n;; @ 1 c 1.0', read('(Control c :default 0.0)'))
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 3: ;; @ 1 c 1.0 ist keine Zeile ;; @ k des Drehbuchs
+>>> written_script('(Control c :default 0.0)\n;; @ 1 c 0.5 0.6', read('(Control c :default 0.0)'))
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 2: ;; @ 1 c 0.5 0.6 ist keine Zeile ;; @ k des Drehbuchs
+>>> written_script('(Control c :default 0.0)\n;; @ 1 c (+ 1.0', read('(Control c :default 0.0)'))
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 2: ;; @ 1 c (+ 1.0 ist keine Zeile ;; @ k des Drehbuchs
+>>> written_script('(Trigger t)\n;; @ 1 t 1', read('(Trigger t)'))
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 2: ;; @ 1 t 1 ist keine Zeile ;; @ k des Drehbuchs
+>>> written_script('(Pen stift)\n;; @ 1 stift tinte 1', read('(Pen stift)'))
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 2: stift hat keinen Ausgang tinte
+>>> written_script('(defisland w :tick 60 :in [(x Int :init 0)] x)\n;; @ 1 w y 1', read('(defisland w :tick 60 :in [(x Int :init 0)] x)'))
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 2: w hat keinen Eingang y
+>>> written_script('(Control c :default 0.0)\n(control c)\n;; === swap 2\n(control c)\n;; @ 1 c 0.5', ())
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 5: ein Drehbuch steht nicht in einem Block mit Trennzeilen
+```
+
+Wenn ein Lauf beginnt, rechnet das Modell die Werte des Drehbuchs: Ein Fader steht ab Tick `k` auf seinem Wert, und was `show` an einen Eingang schickt oder ein Trigger auslöst, sendet `show` in ihrem Tick `k` (`show_sends`). Was `faders=` an `island_values` sagt, gilt wie eine Zeile für einen Fader ([[61-ports]]); was dort steht, liest das Modell wie ein Literal ([[NUM-10]]). Ein Wert hat die Art des Ports, an den er geht, wie ein gesendeter Wert ([[PORT-17]]).
+
+Was ein Gerät liefert, kann das Modell noch nicht zustellen: Der einzige Ausgang, den es kennt, ist `pen` vom Typ `(Events PenEvent)`, und Werte dieses Typs gibt es erst mit dem Modul `input` ([[SRC-04]]); die Art eines solchen Ports kennt das Modell nicht ([[PORT-17]]). An einer Zeile für ein Gerät hält der Lauf darum an ([[SRC-06]]).
+
+```python
+def begin_script(islands, text):
+    """The script of the block, its values computed, when the islands of a run begin; the faders it moves added to
+    those faders= names."""
+    lines = {d.items[1].text: d.line for d in islands.controls}
+    faders = {c: {j: number_of(Atom(repr(v), lines.get(c, 0))) for j, v in moves.items()} for c, moves in islands.faders.items()}
+    script = written_script(text, islands.trees) if text is not None else []
+    own = set(checked(tuple(islands.trees))[0].undetermined) if script else set()
+    for line in script:
+        if line.kind != 'trigger':
+            line.value = script_value(islands, line, own)
+        if line.kind == 'control':
+            faders.setdefault(line.word, {})[line.k] = line.value
+        elif line.kind == 'device':                       # no device value the model can hold yet (SRC-04, PORT-17)
+            of_port(islands.heads.outside[(line.word, line.port)], line.value, f'Zeile {line.line}: {line.word} liefert')
+        elif line.kind == 'island':
+            entry = next(e for e in entries(islands.heads[line.word], ':in') if e.name.text == line.port[1])
+            if entry.get(':from') is not None:
+                not_modelled('show-engine', f'Zeile {line.line}: Send an den Eingang {line.port[1]} mit :from')
+            line.value = of_port(entry, line.value, f'show schickt an {line.port[1]}')
+    islands.faders, islands.script = faders, script
+
+
+def script_value(islands, line, own):
+    """The value of a line, checked as an expression of the program and computed like an :init (PORT-22): what reads,
+    has state or acts, also in the body of an operator it calls, and what has a finding is no value of a script; what
+    the checker leaves open in it, beyond what it leaves open in the program (own), stops there."""
+    written = placed(Seq('(', (Atom('do', line.line), line.written), line.line), (len(islands.trees),))
+    (facts, findings), value = checked(tuple(islands.trees) + (written,)), written.items[1]
+    if found_in(value, environment_places(facts), facts):
+        raise ValueError(f'Zeile {line.line}: {text_of(value)} liest, hat Zustand oder wirkt und ist kein Wert des Drehbuchs')
+    for f in findings:
+        if f.line == line.line:                           # the line of a script is a comment of the program
+            raise ValueError(f'Zeile {line.line}: {text_of(value)} hat den Befund {f.code} und ist kein Wert des Drehbuchs')
+    for open_ in facts.undetermined:
+        if open_ not in own:
+            not_modelled(*open_.split(': ', 1))
+    return evaluate(value, defined_env(islands.trees), Run({}, {}, island=turn_of(islands, 'show', line.k, ())))
+
+
+def checked(trees):
+    """The facts of the trees and the findings of every rule, as check in 90-program has them."""
+    facts = gather(trees)
+    facts.size = None
+    return facts, [f for rule in RULES.values() for f in rule(facts)]
+
+
+BEGUN.append(begin_script)
+```
+
+Der Prüfer liest einen Wert wie einen Ausdruck des Programms in der Zeile des Drehbuchs. Was liest, Zustand hat oder wirkt, auch im Körper eines Operators, den der Wert aufruft, und was einen Befund hat, ist kein Wert des Drehbuchs, und das Werkzeug lehnt die Zeile ab; was der Prüfer an ihm offen lässt, hält den Lauf an. Rechnet der Wert nur, gilt er, auch mit Formen und Operatoren des Programms:
+
+```pycon
+>>> island_values('(defop doppelt [(x Float)] -> Float (* 2.0 x))\n(Control c :default 0.0)\n(control c)\n;; @ 1 c (let [h 0.125] (doppelt h))', 'main', 2)
+[0.0, 0.25]
+```
+
+
+```pycon
+>>> island_values('(Control c :default 0.0)\n(control c)\n;; @ 1 c (control c)', 'main', 2)
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 3: (control c) liest, hat Zustand oder wirkt und ist kein Wert des Drehbuchs
+>>> island_values('(defop zaehle [] -> Float (+ (prev z 0.0) 1.0))\n(Control c :default 0.0)\n(control c)\n;; @ 1 c (zaehle)', 'main', 2)
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 4: (zaehle) liest, hat Zustand oder wirkt und ist kein Wert des Drehbuchs
+>>> island_values('(Control c :default 0.0)\n(control c)\n;; @ 1 c (+ 1.0 true)', 'main', 2)
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 3: (+ 1.0 true) hat den Befund E-TYP-09 und ist kein Wert des Drehbuchs
+>>> island_values('(Control c :default 0.0)\n(control c)\n;; @ 1 c (smooth 1.0)', 'main', 2)
+Traceback (most recent call last):
+    ...
+NotModelled: library: Operator smooth in Zeile 3
+```
+
+Was der Prüfer im Programm selbst offen lässt, hält an keinem Wert des Drehbuchs an; den Lauf hält es erst an, wo er es erreicht:
+
+```pycon
+>>> island_values('(defop f [] -> Float (smooth 1.0))\n(Control c :default 0.0)\n(control c)\n;; @ 1 c 0.5', 'main', 2)
+[0.0, 0.5]
+```
+
+Einen Wert, der nicht endlich ist, gibt das Drehbuch nicht (Z7 in [[ADR-0090]]): Ein Literal ist endlich, und wo eine Rechnung keinen endlichen Wert gibt, hält das Modell an (Kasten `non-finite` in [[20-expressions]]):
+
+```pycon
+>>> island_values('(Control c :default 0.0)\n(control c)\n;; @ 1 c (/ 1.0 0.0)', 'main', 2)
+Traceback (most recent call last):
+    ...
+NotModelled: non-finite: / mit 1.0 und 0.0
+```
+
+Ein Fader, der einen Wert einer anderen Art hat als der `:default`, hält an:
+
+```fuga open=signatures
+(Control c :default 0.5)
+(control c)
+;; @ 1 c 1
+```
+
+Ein Eingang mit `:from` bekommt nichts aus dem Drehbuch:
+
+```fuga open=show-engine
+(defisland a :tick 60 :out [(x Int :init 0)] (send 1 -> x))
+(defisland b :tick 60 :in [(x Int :from a)] x)
+;; @ 1 b x 5
+```

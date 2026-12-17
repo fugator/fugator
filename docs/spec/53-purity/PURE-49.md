@@ -4,7 +4,7 @@ id: PURE-49
 title: "Was jeder Operator lesen darf"
 status: proposed
 source: "kern 3 Nr. 8 (NF Schritt 2, 03.12.2026)"
-implementation: "kein eigener Code: Von dem, was gelesen werden kann, kennt das Modell `(entered?)` ([[46-entered]]), `tick-rate` ([[ISLAND-30]]), `port` ([[61-ports]]), `control` und den `:default` eines `Control` ([[PORT-29]]); `tick-dt` und `now` als Wert kennt es nicht (Kasten `time-values` in [[60-islands]]), die anderen Namen und Formen auch nicht (Kasten `library` in [[20-expressions]])"
+implementation: "kein eigener Code: Von dem, was gelesen werden kann, kennt das Modell `(entered?)` ([[46-entered]]), `tick-rate` ([[ISLAND-30]]), `port` ([[61-ports]]), `control` und den `:default` eines `Control` ([[PORT-29]]), `fired?` ([[SRC-20]]) und die Ausgänge eines Geräts ([[SRC-02]]); `tick-dt` und `now` als Wert kennt es nicht (Kasten `time-values` in [[60-islands]]), die anderen Namen und Formen auch nicht (Kasten `library` in [[20-expressions]])"
 ---
 # PURE-49 Was jeder Operator lesen darf
 
@@ -35,9 +35,9 @@ Ebenso die Bezugsgröße der Island über `(rel k)` ([[RASTER-18]]). Eine Größ
 (breite)
 ```
 
-Ebenso ein Control: `hell` liest `helligkeit`. Von einer Deklaration `Control` liest das Modell nur den Namen und `:default` ([[PORT-29]]); an `:range` hält es an (Kasten `library` in [[20-expressions]]):
+Ebenso ein Control: `hell` liest `helligkeit`. Von einer Deklaration `Control` liest das Modell den Namen, `:default` ([[PORT-29]]) und `:range` ([[72-sources]]):
 
-```fuga clean open=library
+```fuga clean value=1.0,1.0,1.0
 (Control helligkeit :default 0.5 :range [0 1])
 (defop hell [] -> Float (* 2.0 (control helligkeit)))
 (hell)

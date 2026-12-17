@@ -35,8 +35,8 @@ Erwartet niemand einen `Float`, bleibt alles `Int`:
 (+ (* 2 3) 1)
 ```
 
-Auch die Argumente eines generischen Aufrufs werden gemeinsam bestimmt. In `18-klang` hat ein `Control` einen `Float` als Vorgabe; die `0` in `:range` wird damit 0.0, und der Aufruf ist gültig:
+Auch die Argumente eines generischen Aufrufs werden gemeinsam bestimmt. In `18-klang` hat ein `Control` einen `Float` als Vorgabe; die `0` in `:range` wird damit 0.0, und der Aufruf ist gültig. Die Grenzen von `:range` haben den Typ des `:default` ([[SRC-10]]); `main` ist leer ([[TICK-04]]):
 
-```fuga clean open=library
+```fuga clean
 (Control reso :default 0.3 :range [0 0.95])
 ```

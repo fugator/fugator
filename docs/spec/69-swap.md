@@ -219,8 +219,9 @@ def moved(cell, top):
 
 ```python
 def body_of(trees, name):
-    """What an island computes: for main the expressions on the top level, else the body of its defisland."""
-    return expressions(trees) if name == 'main' else island_heads(trees)[name].body
+    """What an island computes: for main the expressions on the top level, for show nothing of the program, else the
+    body of its defisland."""
+    return expressions(trees) if name == 'main' else () if name == 'show' else island_heads(trees)[name].body
 
 
 def on_gpu(cells, side):
@@ -269,9 +270,9 @@ def sent_typed(s, b):
     """A message keeps the type of its port: where the swap changes that type, E17 decides (box shapes)."""
     before, after = port_types(s.islands.trees), port_types(b.trees)
     changes = {k for k in after if before.get(k, after[k]) != after[k]}
-    for letter in s.islands.letters:
-        if (letter.message.sender, letter.port) in changes:
-            raise Unspecified('shapes', f'eine Nachricht an {letter.port} hat den Typ {before[(letter.message.sender, letter.port)]}, '
+    for (sender, port), letters in s.islands.letters.items():
+        if letters and (sender, port) in changes:
+            raise Unspecified('shapes', f'eine Nachricht an {port} hat den Typ {before[(sender, port)]}, '
                                         f'der Port in der neuen Fassung einen anderen')
 
 

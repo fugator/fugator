@@ -12,6 +12,7 @@ needs:
   - "[[40-state]]"
   - "[[65-stored]]"
   - "[[69-swap]]"
+  - "[[72-sources]]"
   - "[[80-guarantees]]"
 ---
 # Ein Programm prüfen und laufen lassen
@@ -39,6 +40,7 @@ def check(trees, size=None):
 
 def check_text(text, size=None):
     if len(versions(text)) > 1:
+        written_script(text, ())                          # a script stands in no block with lines ;; === (72-sources)
         return check_versions(text, size)
     try:
         trees = read(text)
@@ -46,6 +48,7 @@ def check_text(text, size=None):
         return [Finding('E-READ-01', stop.line, str(stop))], []
     except Unspecified as stop:                           # reading itself stops at an open question or a box
         return [], [str(stop)]
+    written_script(text, trees)                           # the lines of a script are written as ADR-0091 says
     return check(trees, size)
 
 

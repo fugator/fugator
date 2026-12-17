@@ -33,7 +33,7 @@ Die Angaben eines Lesers ändern nicht, welchen Port er liest:
 
 ## Modell
 
-`tick_inputs` sagt für jede Island des Programms, was ihre Ticks lesen: die Eingänge in ihrem Kopf und, was ihr Körper und die Operatoren und Funktionen, die er aufruft, mit `port`, `control` und `tick-rate` lesen (`reached` in [[52-defop]]). Was das Modell im Programm nicht kennt, kann es nicht aufzählen; dort hält es an. Eine Deklaration auf oberster Ebene gehört nicht zu `main` ([[TICK-05]]).
+`tick_inputs` sagt für jede Island des Programms, was ihre Ticks lesen: die Eingänge in ihrem Kopf und, was ihr Körper und die Operatoren und Funktionen, die er aufruft, mit `port`, `control`, `fired?` ([[SRC-20]]) und `tick-rate` lesen (`reached` in [[52-defop]]). Was das Modell im Programm nicht kennt, kann es nicht aufzählen; dort hält es an. Eine Deklaration auf oberster Ebene gehört nicht zu `main` ([[TICK-05]]).
 
 ```python
 def island_bodies(trees, facts):
@@ -53,6 +53,7 @@ def tick_inputs(trees):
     heads = {node.items[1].text: island_head(node) for node in facts.notes.get('islands', [])}
     reads = ([(n, 'port ' + ' '.join(i.text for i in n.items[1:3])) for n in facts.notes.get('port-reads', [])]
              + [(n, 'control ' + n.items[1].text) for n in facts.notes.get('control-reads', [])]
+             + [(n, 'fired? ' + n.items[1].text) for n in facts.notes.get('fired-reads', [])]
              + [(u, u.name) for u in facts.uses if u.binding is None and u.name == 'tick-rate'])
     found = {}
     for name, paths in sorted(island_bodies(trees, facts).items()):
