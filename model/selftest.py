@@ -538,6 +538,11 @@ def covers_an_interpretation(root):
     cover(planted(root, 'ADR-9999'), 'kern 2 Nr. 1 [[SELFTEST-02]]')
 
 
+def covers_a_decision(root):
+    # a note that is proposed, but no rule, guarantee or assumption
+    cover(planted(root, 'ADR-9999'), 'kern 2 Nr. 1 [[ADR-9999]]')
+
+
 def covers_without_a_rule(root):
     cover(planted(root, 'ADR-9999'), 'kern 2 Nr. 1')
 
@@ -974,6 +979,8 @@ DEFECTS = [
      ['covers kern 2 Nr. 1 with NR-98, which is a question that is open'], False),
     ('an entry under covers names an interpretation', covers_an_interpretation,
      ['covers kern 2 Nr. 1 with SELFTEST-02, which is a rule that is interpretation'], False),
+    ('an entry under covers names a decision', covers_a_decision,
+     ['covers kern 2 Nr. 1 with ADR-9999, which is a decision that is proposed'], False),
     ('an entry under covers without a rule', covers_without_a_rule, ['covers "kern 2 Nr. 1", which is not'], False),
     ('the same sentence twice under covers of one decision', covers_twice, ['covers kern 2 Nr. 1 a second time'], False),
     ('a syntax error in model code', syntax_error, ['not valid Python', 'does not load'], False),
@@ -1505,10 +1512,12 @@ def kern_through_sources(root):
 
 def kern_through_a_decision(root):
     """The kern.md of kern_through_sources, and a decided decision whose covers name the rule of the fixture for the
-    third sentence, which has none, and for the second, which has it by name (ADR-0078). So the third counts through
-    the decision and the second only by name."""
+    third sentence, which has none, for the second, which has it by name, and for the first, which counts through its
+    sources (ADR-0078). So the third counts through the decision, the second only by name, the first only through
+    its sources."""
     kern_through_sources(root)
-    cover(root / 'docs' / 'decisions' / f'{other_decided(root)}.md', 'kern 99 Nr. 3 [[SELFTEST-01]]', 'kern 99 Nr. 2 [[SELFTEST-01]]')
+    cover(root / 'docs' / 'decisions' / f'{other_decided(root)}.md', 'kern 99 Nr. 3 [[SELFTEST-01]]', 'kern 99 Nr. 2 [[SELFTEST-01]]',
+          'kern 99 Nr. 1 [[SELFTEST-01]]')
 
 
 def kern_not_through_a_decision(root):

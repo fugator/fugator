@@ -580,3 +580,13 @@ Beide Karten sind entschieden, wie empfohlen: Karte 1 „A: Liste in der Entsche
 - **Die Zahlen.** Auf `main` bei `6f6405a` sagt `sources` „50 of 110 numbered sentences have a rule, 17 more through the sources they name; 43 have none.“, mit der Liste von 22 Einträgen „50 of 110 numbered sentences have a rule, 17 more through the sources they name, 22 more through a decision; 21 have none.“
 
 Die acht zum Teil getragenen Sätze bleiben, wie Karte 2 es will, ohne Eintrag; kern 7 Nr. 20 auch, nach [[ADR-0080]] T3.
+
+## Nachtrag vom 17.12.2026, 20:39 UTC
+
+Nach dem Review mit frischem Kontext ändern sich drei Punkte des Nachtrags von 19:40 UTC:
+
+- **kern 7 Nr. 7** nennt auch [[PORT-11]] („Schreiber eines Wert-Ports ist eine Island; senden zwei Islands an denselben Wert-Port, meldet der Prüfer `E-PORT-01`.“): [[PORT-10]] sagt nur, dass mehrere Schreiber ein Fehler sind; „genau einen Schreiber“ tragen beide zusammen.
+- **kern 2 Nr. 7** nennt [[MOD-36]] (der Name eines Moduls) und [[MOD-45]] (ein `use` mit mehreren Modulen) statt [[MOD-42]] (oberste Ebene, was der Satz nicht sagt). Der Eintrag lautet `"kern 2 Nr. 7 [[MOD-34]] [[MOD-36]] [[MOD-38]] [[MOD-45]] [[MOD-07]] [[MOD-08]] [[MOD-19]] [[MOD-26]]"`.
+- **kern 5.3 Nr. 2:** Seit Karte 5 von [[ADR-0080]] sagt [[COLL-33]], was `filter` und `iterate` ergeben, nicht mehr, dass das Modell sie über `fold` schreibt. Der Eintrag bleibt, weil [[ADR-0080]] entschieden hat, dass [[COLL-32]] und [[COLL-33]] tragen, was [[COLL-31]] im Wortlaut von E2 sagte; ADR-0078 sagt den Grund.
+
+Der Selbsttest bekommt einen sechsten Mangel, einen Eintrag, der eine Entscheidung nennt, und der erste Aufruf auch einen Eintrag für einen Satz, der über seine Quellen zählt.
