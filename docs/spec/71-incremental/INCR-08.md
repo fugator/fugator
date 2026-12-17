@@ -49,7 +49,7 @@ Ein Eingang ging hin und zurück, wenn er in einem Tick seit der letzten Auswert
 ```python
 def went_back(report, s):
     """Did an input change and come back since the last evaluation after which the expression ran?"""
-    tick, inputs = s.anchor
+    tick, inputs = s.anchor[:2]
     return any(value_of(report, report.runs[u].fresh[cell[:2]], report.runs[u]) != was for u in range(tick + 1, report.tick)
                for cell, was in inputs.items() if cell != 'code' and not cell[2] and cell[:2] in report.runs[u].fresh)
 ```

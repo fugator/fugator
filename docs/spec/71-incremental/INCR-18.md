@@ -46,6 +46,40 @@ Ob im Körper eines `for-each` etwas je Element stehen bleibt, braucht [[COLL-56
 (for-each [x [1 2] :key x] (let [y (+ x 1)] y))
 ```
 
+Eine Funktion rechnet dort, wo sie aufgerufen wird ([[INCR-20]]). Ruft der Körper eine Funktion, die ein `let` außerhalb bindet, steht, was in ihrem Körper nicht klein ist, je Element; ebenso, wenn das `let` den Namen eines Operators bindet:
+
+```fuga clean value=[0|1]
+(let [f (fn [k] (fold 0 (range k) (fn [a i] (+ a i))))]
+  (for-each [x [1 2] :key x] (f x)))
+```
+
+```fuga finding=W-HINWEIS-01@2 value=[2|3]
+(let [f (fn [k] (+ k 1))]
+  (for-each [x [1 2] :key x] (f x)))
+```
+
+```fuga clean value=[0|1]
+(defop summe [(k Int)] -> Int
+  (fold 0 (range k) (fn [a i] (+ a i))))
+(let [g summe]
+  (for-each [x [1 2] :key x] (g x)))
+```
+
+Klein ist je Ausprägung (kern 9.4): Welche Funktion ein Parameter nennt, weiß erst der Aufruf. Ruft der Körper einen Parameter auf, auch im Körper eines Operators, den er aufruft, hält das Modell an (Kasten `small-instances` in [[71-incremental]]):
+
+```fuga clean open=small-instances
+(defop je [(f (Fn [Int] Int))] -> Int
+  (count (for-each [x [1 2] :key x] (f x))))
+(je (fn [k] (fold 0 (range k) (fn [a i] (+ a i)))))
+```
+
+```fuga clean open=small-instances
+(defop mit [(f (Fn [Int] Int)) (k Int)] -> Int
+  (f k))
+(let [f (fn [k] (fold 0 (range k) (fn [a i] (+ a i))))]
+  (for-each [x [1 2] :key x] (mit f x)))
+```
+
 ## Modell
 
 ```python
@@ -61,17 +95,48 @@ def not_small(node, facts):
         return True
     if not is_call(node):
         return False
-    if node.items[0].text in LOOPS:
+    head = node.items[0]
+    if head.text in LOOPS:
         return True
-    if node.items[0].text not in FORMS and node.items[0].text not in OPERATORS and not any(u.path == node.items[0].path for u in facts.uses):
-        not_modelled('library', f'ob {node.items[0].text} in Zeile {node.line} klein ist')
+    if head.text not in FORMS and head.text not in OPERATORS and not any(u.path == head.path for u in facts.uses):
+        not_modelled('library', f'ob {head.text} in Zeile {node.line} klein ist')
     return any(recursive(d, facts) or any(not_small(n, facts) for b in defop_parts(d)[3] for n in nodes_in(b))
-               for u, d in operator_names(facts) if u.path == node.items[0].path)
+               for u, d in operator_names(facts) if u.path == head.path)
+
+
+def body_called(use, facts, seen):
+    """The body that a call computes where it stands (INCR-20), by the name at its head: of a defop, or of the fn that
+    a let binds to the name, also through a name that a let binds to another. Which function a parameter or another
+    value names, only an instance knows (kern 9.4)."""
+    defop = next((d for u, d in operator_names(facts) if u is use), None)
+    if defop is not None:
+        return defop_parts(defop)[3]
+    form = node_at(facts.top, use.binding.place)
+    if is_call(form) and form.items[0].text == 'let' and use.binding.place not in seen:
+        value = let_parts(form)[1][use.binding.index]
+        if is_call(value) and value.items[0].text == 'fn' and fn_parts(value):
+            return fn_parts(value)[1]
+        named = next((u for u in facts.uses if u.path == value.path and u.binding is not None), None)
+        if named is not None:
+            return body_called(named, facts, seen + (use.binding.place,))
+    not_modelled('small-instances', f'welche Funktion {use.name} in Zeile {use.line} nennt')
+
+
+def computes_not_small(nodes, facts, seen=()):
+    """Does something that is not small compute where these nodes compute, also in the bodies they call?"""
+    for n in nodes:
+        if not_small(n, facts):
+            return True
+        use = next((u for u in facts.uses if is_call(n) and u.path == n.items[0].path and u.binding is not None), None)
+        if use is not None and id(use.binding) not in seen and any(
+                computes_not_small(nodes_in(b), facts, seen + (id(use.binding),)) for b in body_called(use, facts, ())):
+            return True
+    return False
 
 
 def stands_in(node, facts):
     """Does something stand per element in the body of this for-each?"""
-    return any(not_small(n, facts) for b in each_parts(node)[2] for n in nodes_in(b))
+    return any(computes_not_small(nodes_in(b), facts) for b in each_parts(node)[2])
 
 
 STANDING.append(stands_in)

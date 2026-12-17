@@ -26,16 +26,11 @@ WAITS = 'waits'           # the run's types name each binding that waits until s
 WAITED = []               # functions(run), told that a binding begins to wait in this run (chapter 71)
 
 
-@dataclass(eq=False)
 class Waiting:
-    """A binding no one has needed in this tick yet: computed where it stands, once, when someone needs it. What it
-    shows of itself is its expression, whether computed or not."""
-    expression: object
-    env: object = field(repr=False)
-    run: object = field(repr=False)
-    cell: tuple = field(repr=False)
-    done: bool = field(default=False, repr=False)
-    value: object = field(default=None, repr=False)
+    """A binding no one has needed in this tick yet: computed where it stands, once, when someone needs it."""
+    def __init__(self, expression, env, run, cell):
+        self.expression, self.env, self.run, self.cell = expression, env, run, cell
+        self.done, self.value = False, None
 
     def needed(self):
         if not self.done:

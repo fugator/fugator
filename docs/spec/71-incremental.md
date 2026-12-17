@@ -50,8 +50,7 @@ class Seen:
     node: object
     where: str
     letters: dict = field(default_factory=dict)
-    anchor: tuple = None
-    wavered: bool = False     # an input changed and came back since then (INCR-08)
+    anchor: tuple = None      # (tick, inputs, whether an input changed and came back since then, INCR-08)
 
 
 class Report:
@@ -154,8 +153,8 @@ def where(report, key):
 
 def watching(report, text, ticks, size):
     """What main gives over the versions of the text (run_session), while the report watches."""
-    saved = (dict(FORMS), BRACKETS['['], Function.__call__, Bare.__call__, Operator.__call__, Turn.enter)
-    function, bare, operator, enter = saved[2:]
+    saved = (dict(FORMS), BRACKETS['['], Function.__call__, Bare.__call__, Operator.__call__, Turn.enter, list(DEFINED))
+    function, bare, operator, enter = saved[2:6]
     for head in LOOPS:
         FORMS[head] = report.form(saved[0][head])
     BRACKETS['['] = (saved[1][0], report.form(saved[1][1]))
@@ -167,10 +166,9 @@ def watching(report, text, ticks, size):
     try:
         return run_session(text, ticks, size)
     finally:
-        DEFINED.pop()
         FORMS.update(saved[0])
         BRACKETS['['] = saved[1]
-        Function.__call__, Bare.__call__, Operator.__call__, Turn.enter = saved[2:]
+        Function.__call__, Bare.__call__, Operator.__call__, Turn.enter, DEFINED[:] = saved[2:]
 
 
 def report(text, ticks=4, size=None):
@@ -296,6 +294,9 @@ L S  [3]
 
 > [!missing] memory
 > Was steht, belegt Speicher, und stehende Raster zählen ins Budget ([[INCR-26]]). Das Modell kennt keinen Speicher und kein Budget; es zeigt, was steht, aber nicht, seit wann es mit wie viel Speicher steht.
+
+> [!missing] small-instances
+> „Klein“ gilt je Ausprägung (kern 9.4): Ob im Körper eines Operators oder eines `for-each` etwas steht, das nicht klein ist, kann an der Funktion hängen, die ein Aufruf als Argument gibt. Das Modell leitet „klein“ je Definition ab. Wo [[COLL-56]] fragt, ob im Körper eines `for-each` etwas je Element stehen bleibt, und der Körper eine Funktion aufruft, die ein Parameter, ein Binder oder ein anderer Wert nennt als ein `fn` oder ein Operator, den ein `let` an den Namen bindet, hält es an ([[INCR-18]]).
 
 > [!missing] uploads
 > Eine Sammlung oder ein Bild, das von der CPU auf die GPU geht, wird nur hochgeladen, wenn es sich geändert hat ([[INCR-07]], `kern.md` 6.4 Nr. 1). Ein Hochladen als eigenen Schritt kennt das Modell nicht, und an einer Liste im GPU-Körper hält es an ([[NR-54]]).

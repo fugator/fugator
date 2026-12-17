@@ -64,6 +64,20 @@ L S S S  (range k)  (beim Schlüssel 1)
 L - L S  (range k)  (beim Schlüssel 2)
 ```
 
+Ruft ein Operator einen anderen, gehört, was in diesem steht, zu beiden Aufrufen, von außen nach innen:
+
+```pycon
+>>> report('''(defop innen [(k Int)] -> Int (fold 0 (range k) (fn [a i] (+ a i))))
+... (defop aussen [(k Int)] -> Int (+ (innen k) (count [k])))
+... (aussen 3)''')
+L S S S  (fold 0 (range k) (fn [a i] (+ a i)))  (im Aufruf (aussen 3), im Aufruf (innen k))
+L S S S  (range k)  (im Aufruf (aussen 3), im Aufruf (innen k))
+L S S S  (innen k)  (im Aufruf (aussen 3))
+L S S S  (count [k])  (im Aufruf (aussen 3))
+L S S S  [k]  (im Aufruf (aussen 3))
+L S S S  (aussen 3)
+```
+
 ## Modell
 
 Endet ein Element ([[EACH-16]]), endet mit ihm, was in ihm stand, auch in einem Aufruf darin: Wird es wieder gebraucht, läuft es.

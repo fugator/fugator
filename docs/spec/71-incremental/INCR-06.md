@@ -11,7 +11,7 @@ source: "kern 7 Nr. 14"
 
 > Ein reiner Ausdruck wird nicht neu gerechnet, solange sich seit seiner letzten Auswertung keiner seiner Eingänge geändert hat; sein Wert bleibt stehen.
 
-Der erste Satz von kern 7 Nr. 14, wörtlich ([[ADR-0085]]). Was an Literalen hängt, läuft einmal und steht danach; eine Liste als Literal ist ein Ausdruck, mit den Listen, die als Literal in ihr stehen (P8):
+Der erste Satz von kern 7 Nr. 14, wörtlich ([[ADR-0085]]). Was an Literalen hängt, läuft einmal und steht danach; eine Liste als Literal ist ein Ausdruck, mit den Listen, die als Literal in ihr stehen; was sonst in ihr steht und nicht klein ist, ist ein Ausdruck für sich (P8):
 
 ```fuga clean value=12,12,12,12
 (let [xs (for-each [i [1 2 3]] (* i 2))]
@@ -27,6 +27,11 @@ L S S S  (fold 0 xs (fn [a x] (+ a x)))
 >>> report('(count [[1 2] [3]])')
 L S S S  (count [[1 2] [3]])
 L S S S  [[1 2] [3]]
+>>> report('(count [[1] (count [2]) [3]])')
+L S S S  (count [[1] (count [2]) [3]])
+L S S S  [[1] (count [2]) [3]]
+L S S S  (count [2])
+L S S S  [2]
 ```
 
 Ändert sich ein Eingang in jedem Tick, läuft er in jedem Tick:
@@ -79,8 +84,8 @@ Der Bericht gibt einem Ausdruck sein Zeichen, wenn er in einem Tick zum ersten M
 def letter(report, s, node, run, inputs):
     """The letter of an expression in this tick: L, S or D."""
     if rooted(written(node.path), facts_of(report.trees), report.trees) or s.anchor is None or inputs != s.anchor[1]:
-        s.letters[report.tick], s.anchor, s.wavered = 'L', (report.tick, inputs), False
+        s.letters[report.tick], s.anchor = 'L', (report.tick, inputs, False)
         return
-    s.wavered = s.wavered or went_back(report, s)
-    s.letters[report.tick] = 'D' if s.wavered or freed(report, node, run) else 'S'
+    s.anchor = s.anchor[:2] + (s.anchor[2] or went_back(report, s),)
+    s.letters[report.tick] = 'D' if s.anchor[2] or freed(report, node, run) else 'S'
 ```

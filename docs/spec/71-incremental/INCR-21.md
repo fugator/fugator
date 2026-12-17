@@ -36,3 +36,18 @@ Ebenso in den Durchläufen, die eine Funktion über den bloßen Namen eines Oper
 L S S S  (fold 0 [1 2] schritt)
 L S S S  [1 2]
 ```
+
+Rufen zwei Operatoren einander auf, steht nur der Aufruf von außen im Bericht, nicht der des anderen Operators darin:
+
+```fuga clean value=false,false,false,false
+(defop gerade [(n Int)] -> Bool (if (< n 1) true (ungerade (- n 1))))
+(defop ungerade [(n Int)] -> Bool (if (< n 1) false (gerade (- n 1))))
+(gerade 3)
+```
+
+```pycon
+>>> report('''(defop gerade [(n Int)] -> Bool (if (< n 1) true (ungerade (- n 1))))
+... (defop ungerade [(n Int)] -> Bool (if (< n 1) false (gerade (- n 1))))
+... (gerade 3)''')
+L S S S  (gerade 3)
+```

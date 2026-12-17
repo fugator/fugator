@@ -88,7 +88,7 @@ Wie das Modell einen Ausdruck nach einem Swap wiederfindet: an seiner Stelle im 
 
 ## Modell
 
-Die Eingänge eines Ausdrucks sind sein Text mit den Literalen darin und der Text jedes Operators, den er aufruft oder als Funktion nennt, auch über andere; dazu der Wert jedes Namens, den er liest und der außerhalb von ihm gebunden ist, und wo ein `prev` auf den Namen zurückblickt, was dessen Zelle hält; und wo darin `(entered?)` steht, das Bit, das es an seinem Ort liest, ohne es zu schreiben ([[ENTER-01]]).
+Die Eingänge eines Ausdrucks sind sein Text mit den Literalen darin und der Text jedes Operators, den er aufruft oder als Funktion nennt, auch über andere; dazu der Wert jedes Namens, den er liest und der außerhalb von ihm gebunden ist, und wo ein `prev` auf den Namen zurückblickt, was dessen Zelle hält; und wo darin `(entered?)` steht, woraus es an seinem Ort sein Bit liest, ohne etwas zu schreiben: die Zelle des Kontexts, im Körper eines `every-when` dazu, wie oft der Kontext eingetreten ist ([[ENTER-01]], [[ENTER-08]]). Ändert sich das nicht, ändert sich das Bit nicht.
 
 ```python
 def inputs(report, node, env, run):
@@ -111,8 +111,9 @@ def reads_bit(path, facts):
 
 
 def bit_at(node, run):
-    """What (entered?) reads at the place of the node, without writing anything (ENTER-01)."""
+    """What (entered?) reads at the place of the node, without writing anything: the cells its bit comes from (ENTER-01,
+    ENTER-08)."""
     context = context_of(node, run)
     body = slower(node, context, run)
-    return held(context, body, run) if body is not None else run.cells.get((context, ENTRY)) is not True
+    return (run.cells.get((context, (ENTRY, body))), entries(context, run)) if body is not None else run.cells.get((context, ENTRY))
 ```
