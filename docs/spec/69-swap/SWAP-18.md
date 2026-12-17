@@ -1,0 +1,59 @@
+---
+type: rule
+id: SWAP-18
+title: "Eine Zelle ohne eigenen Namen"
+status: interpretation
+source: "Auslegung von N8 in `nd-abschluss.md` und Schritt 4 ([[ADR-0074]]): die Stelle endet mit dem Namen"
+implementation: "`moved` ([[69-swap]]) gibt der Zelle eines `prev` oder eines `every-when`, das der ganze Wert einer Bindung ist, die Stelle dieser Bindung, und nur, wenn in B dieselbe Form dort steht; jede andere Zelle ohne Namen hält an [[NR-60]] an"
+---
+# SWAP-18 Eine Zelle ohne eigenen Namen
+
+> Eine Zelle ohne eigenen Namen, die der ganze Wert einer Bindung ist, trägt deren Namen.
+
+N8 schließt die Stelle mit dem Namen: „Island, Bindung, Operator (mit Nummer, wo nötig), Element-Schlüssel, Zweig, Schritt, Name.“ Die Zelle eines `prev` oder eines `every-when` hat keinen eigenen Namen ([[PREV-02]], [[EVERY-03]]). Ist die Form der ganze Wert einer Bindung, nennt deren Name sie eindeutig, wie in jedem Beispiel aus F5. Hier hält `v` den vorigen Wert von `(* 2 t)`, und in Fassung B nimmt die Zelle von `(prev (* 3 t) 0)` ihn auf; zu jedem `prev` über einem Ausdruck ohne Namen gibt der Prüfer seine Warnung ([[PREV-05]]):
+
+```fuga finding=W-ZUSTAND-03@2,W-ZUSTAND-03@6 value=1,4,7,10,17,21
+(let [t (+ (prev t 0) 1)
+      v (prev (* 2 t) 0)]
+  (+ t v))
+;; === swap 3
+(let [t (+ (prev t 0) 1)
+      v (prev (* 3 t) 0)]
+  (+ t v))
+```
+
+Steht die Form nur in einem Teil des Werts, nennt kein Text ihre Stelle ([[NR-60]]):
+
+```fuga finding=W-ZUSTAND-03@2,W-ZUSTAND-03@5 open=NR-60 ticks=4
+(let [t (+ (prev t 0) 1)]
+  (+ t (prev (* 2 t) 0)))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (+ t (prev (* 3 t) 0)))
+```
+
+Steht in Fassung B an der Bindung keine solche Form mehr, findet der Swap die Zelle nicht, und ohne `confirm` wird er abgelehnt:
+
+```fuga finding=W-ZUSTAND-03@2 value=1,4,7,10,13,16
+(let [t (+ (prev t 0) 1)
+      v (prev (* 2 t) 0)]
+  (+ t v))
+;; === swap 3
+(let [t (+ (prev t 0) 1)
+      v (* 2 t)]
+  (+ t v))
+```
+
+Ein `every-when`, dessen Körper `(entered?)` liest, hält fest, was in seinem Kontext eingetreten ist ([[ENTER-08]]); findet der Swap das `every-when` nicht, verliert er auch das:
+
+```fuga clean value=true,true,false,false,false,false
+(let [t (+ (prev t 0) 1)
+      h (every-when (= (mod t 2) 1) (entered?))]
+  h)
+;; === swap 3
+(let [t (+ (prev t 0) 1)
+      g (every-when (= (mod t 2) 1) (entered?))]
+  g)
+```
+
+Die Gegenposition wäre, eine solche Zelle immer als Verlust zu zählen. Dann verlöre jeder Swap, der den Körper eines `every-when` ändert, dessen Zelle, und F5 hätte ohne `confirm` keine Antwort, die sich zeigen ließe.

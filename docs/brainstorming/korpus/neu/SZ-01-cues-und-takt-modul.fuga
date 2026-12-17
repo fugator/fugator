@@ -1,0 +1,31 @@
+;; Szenario SZ-01: Cues und Takt, das Modul
+;; Das Programm der Seite SZ-01 (product/SZ-01.md) liegt in zwei Dateien, weil SZ-07 (Ein Abend)
+;; dieses Modul benutzt und nur das Wurzelmodul Ausdruecke auf oberster Ebene hat (MOD-25):
+;; hier die Deklarationen und Definitionen, in SZ-01-cues-und-takt.fuga das Wurzelmodul mit dem Ausdruck.
+(module szenario.cues-und-takt)
+(use core show)
+
+(defenum Szene (Intro) (Drop) (Break))
+
+(Control szene :default (Intro))
+(Control bpm   :default 120.0 :range [60 180])
+(Trigger farben-neu)                          ; Taste am Pult: einen Tick lang wahr
+
+(Cues Abend
+  (Cue 1 "Intro" :set {szene (Intro)})
+  (Cue 2 "Drop"  :set {szene (Drop)}  :fade 2.0)
+  (Cue 3 "Break" :set {szene (Break)} :fade 0.5)
+  (Cue 4 "Drop"  :set {szene (Drop)}  :fade 0.5))
+
+;; springt beim Schlag auf 1 und klingt in der Zeit ab
+(defop blitz [(schlag Bool) (rate Float)] -> Float
+  (let [v (if schlag 1.0 (* (prev v 0.0) (exp (* -1.0 rate (seconds tick-dt)))))]
+    v))
+
+;; zählt, wie oft er lief; unter reset-when beginnt er neu
+(defop schritte [] -> Int
+  (let [n (+ (prev n 0) 1)] n))
+
+;; Sekunden seit dem Eintritt in die Szene
+(defop alter [] -> Float
+  (let [a (+ (prev a 0.0) (seconds tick-dt))] a))

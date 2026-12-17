@@ -1,0 +1,9 @@
+;; Szenario SZ-06: Live aendern, Fassung A
+;; Das Wurzelmodul; Deklarationen, Definitionen und der Akt ringe-akt stehen in
+;; SZ-06-live-aendern-modul.fuga (MOD-25).
+;; Der Ausdruck auf oberster Ebene der Seite ist jetzt der Koerper von ringe-akt, ohne output.
+(module szenario.live.zeigen)
+(use core input szenario.live)
+
+;; allein gezeigt gibt es keinen Akt: die Zeit im Akt bleibt 0
+(output main (ringe-akt (seconds 0.0)))
