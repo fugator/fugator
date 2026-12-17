@@ -2,7 +2,7 @@
 type: rule
 id: NUM-09
 title: "Literal mit Punkt"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0017]]"
 implementation: "number_of in 20-expressions"

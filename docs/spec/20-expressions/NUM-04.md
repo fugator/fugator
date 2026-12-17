@@ -2,7 +2,7 @@
 type: rule
 id: NUM-04
 title: "Warnung beim Umlaufen"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0017]]"
 implementation: "nicht im Modell: es kennt keine Meldungen zur Laufzeit (Kasten warnings in 20-expressions)"
