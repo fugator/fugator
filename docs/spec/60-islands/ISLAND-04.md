@@ -2,7 +2,7 @@
 type: rule
 id: ISLAND-04
 title: "Parallel"
-status: proposed
+status: decided
 source: "korpus/befunde.md E15"
 ---
 # ISLAND-04 Parallel
