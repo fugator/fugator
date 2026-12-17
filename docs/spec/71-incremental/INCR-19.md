@@ -78,6 +78,20 @@ L S S S  [k]  (im Aufruf (aussen 3))
 L S S S  (aussen 3)
 ```
 
+Eine Bindung, die wartet, rechnet dort, wo ihr `let` steht ([[LET-05]]), auch wenn sie zuerst im Aufruf einer Funktion gebraucht wird; ihr `for-each` gehört zu keinem der Aufrufe, und dass in Tick 3 ein anderer ihn braucht, ändert nichts:
+
+```pycon
+>>> report('''(let [n  (+ (prev n 0) 1)
+...       xs (for-each [i [1 2]] (* i 2))
+...       f  (fn [] (count xs))
+...       g  (fn [] (count xs))]
+...   (if (< n 3) (f) (g)))''')
+L S S S  (for-each [i [1 2]] (* i 2))
+L S S S  [1 2]
+L S - -  (count xs)  (im Aufruf (f))
+- - L S  (count xs)  (im Aufruf (g))
+```
+
 ## Modell
 
 Endet ein Element ([[EACH-16]]), endet mit ihm, was in ihm stand, auch in einem Aufruf darin: Wird es wieder gebraucht, läuft es.

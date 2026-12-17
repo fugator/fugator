@@ -65,6 +65,35 @@ Eine Funktion rechnet dort, wo sie aufgerufen wird ([[INCR-20]]). Ruft der Körp
   (for-each [x [1 2] :key x] (g x)))
 ```
 
+Was im Körper eines `fn` steht, rechnet erst dort, wo er aufgerufen wird; ruft ihn im Element niemand auf, steht dort nichts:
+
+```fuga finding=W-HINWEIS-01@1 value=[1|2]
+(for-each [x [1 2] :key x] (let [f (fn [k] (count [k]))] x))
+```
+
+In den Durchläufen eines `fold` bleibt nichts stehen ([[INCR-21]]); ein `for-each` darin hat nichts, das je Element steht, auch im Körper eines Operators, den nur solche Durchläufe aufrufen:
+
+```fuga finding=W-HINWEIS-01@1 value=4,4,4,4
+(fold 0 [1 2] (fn [a y] (+ a (count (for-each [x [1 2] :key x] [x y])))))
+```
+
+```fuga finding=W-HINWEIS-01@1 value=4,4,4,4
+(defop paare [(k Int)] -> Int (count (for-each [x [1 2] :key x] [x k])))
+(fold 0 [1 2] (fn [a y] (+ a (paare y))))
+```
+
+Ruft `main` den Operator auf, steht die Liste je Element, auch wenn er sich selbst aufruft: Der Aufruf von außen ist nicht rekursiv.
+
+```fuga clean value=2,2,2,2
+(defop paare [(k Int)] -> Int (count (for-each [x [1 2] :key x] [x k])))
+(paare 3)
+```
+
+```fuga clean value=4,4,4,4
+(defop r [(k Int)] -> Int (if (< k 1) 0 (+ (count (for-each [x [1 2] :key x] [x k])) (r (- k 1)))))
+(r 2)
+```
+
 Klein ist je Ausprägung (kern 9.4): Welche Funktion ein Parameter nennt, weiß erst der Aufruf. Ruft der Körper einen Parameter auf, auch im Körper eines Operators, den er aufruft, hält das Modell an (Kasten `small-instances` in [[71-incremental]]):
 
 ```fuga clean open=small-instances
@@ -80,7 +109,26 @@ Klein ist je Ausprägung (kern 9.4): Welche Funktion ein Parameter nennt, weiß 
   (for-each [x [1 2] :key x] (mit f x)))
 ```
 
+Ebenso, wo der `for-each` im Körper eines `fn` steht, der nicht Argument einer Form über eine Sammlung ist, oder eines Operators, dessen Name auch anders als am Kopf eines Aufrufs steht: Ob dort etwas stehen bleibt, weiß erst die Ausprägung, die ihn aufruft.
+
+```fuga clean open=small-instances
+(let [f (fn [k] (count (for-each [x [1 2] :key x] [x k])))]
+  (f 1))
+```
+
+```fuga clean open=small-instances
+(defop mit [(f (Fn [Int] Int))] -> Int (f 1))
+(mit (fn [k] (count (for-each [x [1 2] :key x] [x k]))))
+```
+
+```fuga clean open=small-instances
+(defop schritt [(a Int) (k Int)] -> Int (+ a (count (for-each [x [1 2] :key x] [x k]))))
+(fold 0 [1 2] schritt)
+```
+
 ## Modell
+
+Was ein Ausdruck rechnet, reicht nicht in den Körper eines `fn`; der rechnet, wo er aufgerufen wird ([[INCR-20]]). Ob im Körper eines `for-each` etwas je Element stehen bleibt, fragt zuerst, ob dort etwas rechnet, das nicht klein ist, dann, ob dort, wo der `for-each` läuft, etwas stehen bleiben kann ([[INCR-21]]).
 
 ```python
 def recursive(defop, facts):
@@ -100,8 +148,16 @@ def not_small(node, facts):
         return True
     if head.text not in FORMS and head.text not in OPERATORS and not any(u.path == head.path for u in facts.uses):
         not_modelled('library', f'ob {head.text} in Zeile {node.line} klein ist')
-    return any(recursive(d, facts) or any(not_small(n, facts) for b in defop_parts(d)[3] for n in nodes_in(b))
+    return any(recursive(d, facts) or any(computes_not_small(computing(b), facts) for b in defop_parts(d)[3])
                for u, d in operator_names(facts) if u.path == head.path)
+
+
+def computing(node):
+    """The node and what computes where it computes, but not the body of a fn, which computes where it is called."""
+    yield node
+    if not (is_call(node) and node.items[0].text == 'fn'):
+        for kid in getattr(node, 'items', ()):
+            yield from computing(kid)
 
 
 def body_called(use, facts, seen):
@@ -129,14 +185,33 @@ def computes_not_small(nodes, facts, seen=()):
             return True
         use = next((u for u in facts.uses if is_call(n) and u.path == n.items[0].path and u.binding is not None), None)
         if use is not None and id(use.binding) not in seen and any(
-                computes_not_small(nodes_in(b), facts, seen + (id(use.binding),)) for b in body_called(use, facts, ())):
+                computes_not_small(computing(b), facts, seen + (id(use.binding),)) for b in body_called(use, facts, ())):
             return True
     return False
 
 
+def stands_where(path, facts, seen=()):
+    """Can something stand where the part at this path computes? Not in the runs of a fn that a form over a collection
+    gets (INCR-21); in the body of a defop, where one of its calls can. Where another fn runs, or a defop whose name a
+    call does not stand at the head of, only an instance knows (kern 9.4)."""
+    for i in reversed(range(1, len(path))):
+        around = node_at(facts.top, path[:i])
+        if is_call(around) and around.items[0].text == 'fn':
+            outer = node_at(facts.top, path[:i - 1]) if i > 1 else None
+            if is_call(outer) and outer.items[0].text in OPERATIONS:
+                return False
+            not_modelled('small-instances', f'wo die Funktion in Zeile {around.line} läuft')
+        if is_call(around) and around.items[0].text == 'defop':
+            calls = [u for u, d in operator_names(facts) if d is around]
+            if any(u.path[-1] != 0 or not is_call(node_at(facts.top, u.path[:-1])) for u in calls):
+                not_modelled('small-instances', f'wo der Operator {around.items[1].text} läuft')
+            return around.path not in seen and any(stands_where(u.path, facts, seen + (around.path,)) for u in calls)
+    return True
+
+
 def stands_in(node, facts):
     """Does something stand per element in the body of this for-each?"""
-    return any(computes_not_small(nodes_in(b), facts) for b in each_parts(node)[2])
+    return any(computes_not_small(computing(b), facts) for b in each_parts(node)[2]) and stands_where(node.path, facts)
 
 
 STANDING.append(stands_in)

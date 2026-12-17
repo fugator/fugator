@@ -19,7 +19,7 @@ Das Kapitel bringt die Regeln des Pakets Inkrementelles Rechnen ([[ADR-0085]]) z
 
 `report(text, ticks=4, size=None)` rechnet ein Programm wie `run_session` in [[65-stored]], auch über einen Swap oder Neustart, und schreibt dabei je Ausdruck, der nicht klein ist, und je Kontext eine Zeile: ein Zeichen je Tick, dann den Ausdruck, dann, wo er in einem Element oder in einem Aufruf steht, den Kontext. `L` heißt, er läuft; `S`, er steht und gibt den Wert vom letzten Mal; `D`, er darf laufen oder stehen; `-`, niemand braucht ihn. Die Zeilen folgen der Stelle des Ausdrucks im Programm. Wo ein Ausdruck läuft, steht, darf oder nicht gebraucht wird, sagen die Regeln dieses Kapitels; der Bericht schreibt es nur auf.
 
-Der Bericht sieht `main` rechnen: Er hängt sich an jede Form, die über eine Sammlung läuft oder eine Liste baut ([[INCR-17]]), an jedes Listenliteral, an jeden Aufruf eines Operators und einer Funktion und an den Beginn jedes Ticks von `main`; danach ist das Modell wieder, wie es war. Jeder Ausdruck merkt sich seine Eingänge von der Auswertung, nach der er zuletzt lief ([[INCR-09]]). Mit `told`, den Zeichen eines Berichts davor, lässt der Bericht stehen, was dort steht oder stehen darf, und gibt dafür den Wert vom letzten Mal; so rechnet `both_runs` den zweiten Lauf, den [[ZS-30]] mit dem ersten vergleicht.
+Der Bericht sieht `main` rechnen: Er hängt sich an jede Form, die über eine Sammlung läuft oder eine Liste baut ([[INCR-17]]), an jedes Listenliteral, an jede Form, die liest, was kein Name des Programms hält ([[INCR-09]]), an jeden Aufruf eines Operators und einer Funktion, an jede Bindung, die wartet ([[LET-05]]), an den Beginn jedes Ticks von `main` und an jeden Neustart ([[65-stored]]); danach ist das Modell wieder, wie es war. Jeder Ausdruck merkt sich seine Eingänge von der Auswertung, nach der er zuletzt lief ([[INCR-09]]). Mit `told`, den Zeichen eines Berichts davor, lässt der Bericht stehen, was dort steht oder stehen darf, und gibt dafür den Wert vom letzten Mal; so rechnet `both_runs` den zweiten Lauf, den [[ZS-30]] mit dem ersten vergleicht.
 
 ```python
 START = 'start'               # what a prev reads where its cell holds nothing yet
@@ -56,7 +56,19 @@ class Seen:
 class Report:
     def __init__(self, told=None):
         self.told, self.held, self.seen, self.runs = told, {}, {}, {}
-        self.tick, self.trees, self.contexts, self.frames, self.operators = 0, None, [], [], []
+        self.tick, self.trees, self.contexts, self.frames, self.operators, self.reads = 0, None, [], [], [], []
+
+    def defined(self, trees):
+        """The program of this tick; after a swap, the places whose text the old version has only at another place."""
+        if trees is not self.trees:
+            self.unclear = shifted(self.trees, trees) if self.trees is not None else ()
+        self.trees = trees
+
+    def restarted(self):
+        """After a restart nothing stands (INCR-02), also where a swap before it moved something."""
+        for s in self.seen.values():
+            s.anchor = None
+        self.trees = None
 
     def entered(self, turn, env, run, enter):
         if turn.name == 'main':
@@ -69,19 +81,21 @@ class Report:
     def occurrence(self, node, run, compute, inputs):
         """An expression that is not small: computed, its letter written down; in the second run, what stands or may
         stand gives the value it gave when it last computed."""
-        if self.frames[-1:] == ['quiet'] or run.island.name != 'main':
+        if self.frames[-1:] == ['quiet'] or run.island is None or run.island.name != 'main':
             return compute()
         key = (tuple(self.contexts), node.path)
+        if any(written(p) in self.unclear for p in key[0] + (key[1],)):
+            not_modelled('swap-places', f'ob die Runtime {text_of(node)} in Zeile {node.line} nach dem Swap wiederfindet')
         if self.told is not None:
             if self.told.get(key, {}).get(self.tick) in ('S', 'D') and key in self.held:
                 return self.held[key]
-            self.held[key] = value = self.within(node, compute)
+            self.held[key] = value = self.within(node, compute)[0]
             return value
-        value = self.within(node, compute)
+        value, reads = self.within(node, compute)
         s = self.seen.setdefault(key, Seen(node, where(self, key)))
         s.node = node                                     # after a swap, as it is written now
         if self.tick not in s.letters:
-            letter(self, s, node, run, inputs())
+            letter(self, s, node, run, {**inputs(), **reads})
         return value
 
     def quiet(self, compute):
@@ -93,11 +107,39 @@ class Report:
             self.frames.pop()
 
     def within(self, node, compute):
+        """Computes the expression: its value, and what it read from outside, by the place of the reading form."""
         self.frames.append(node)
+        self.reads.append({})
+        try:
+            return compute(), self.reads.pop()
+        finally:
+            self.frames.pop()
+
+    def read(self, evaluate_form):
+        """A form that reads what no name of the program holds: a port, a control, a Stored, the bit of a context;
+        what it gives is read by each expression it computes in (INCR-09)."""
+        def watched(node, env, run):
+            value = evaluate_form(node, env, run)
+            for reads in self.reads:
+                reads.setdefault((tuple(self.contexts), node.path), []).append(value_of(self, value, run))
+            return value
+        return watched
+
+    def waits(self, begin):
+        """A binding that waits keeps where its let stands: the calls and expressions around it."""
+        def init(w, *args):
+            begin(w, *args)
+            w.around = tuple(list(a) for a in (self.contexts, self.frames, self.operators, self.reads))
+        return init
+
+    def binding(self, w, compute):
+        """A binding that waits computes where its let stands, not where someone first needs it (LET-05, INCR-19)."""
+        saved = self.contexts, self.frames, self.operators, self.reads
+        self.contexts, self.frames, self.operators, self.reads = (list(a) for a in w.around)
         try:
             return compute()
         finally:
-            self.frames.pop()
+            self.contexts, self.frames, self.operators, self.reads = saved
 
     def form(self, evaluate_form):
         """A form that runs over a collection or builds a list, or a list literal; a list literal written directly in
@@ -130,8 +172,7 @@ class Report:
             if not isinstance(call, Seq) or not not_small(node_at(self.trees, written(call.path)), facts):
                 return compute()
             return self.occurrence(call, run, compute, lambda: {'code': text_of(call) + text_of(defop),
-                                   'args': [value_of(self, a, run) for a in args],
-                                   'bit': reads_bit(defop.path, facts) and bit_at(call, run)})
+                                   'args': [value_of(self, a, run) for a in args], **named(self, call, run)})
         finally:
             self.operators.pop()
 
@@ -153,22 +194,29 @@ def where(report, key):
 
 def watching(report, text, ticks, size):
     """What main gives over the versions of the text (run_session), while the report watches."""
-    saved = (dict(FORMS), BRACKETS['['], Function.__call__, Bare.__call__, Operator.__call__, Turn.enter, list(DEFINED))
-    function, bare, operator, enter = saved[2:6]
+    saved = (dict(FORMS), BRACKETS['['], Function.__call__, Bare.__call__, Operator.__call__, Turn.enter, Waiting.__init__,
+             Waiting.needed, list(DEFINED), list(RESTARTED))
+    function, bare, operator, enter, begin, needed = saved[2:8]
     for head in LOOPS:
         FORMS[head] = report.form(saved[0][head])
+    for head in READING:
+        FORMS[head] = report.read(saved[0][head])
     BRACKETS['['] = (saved[1][0], report.form(saved[1][1]))
     Function.__call__ = lambda f, args, run, call: report.called(call, lambda: function(f, args, run, call))
     Bare.__call__ = lambda b, args, run, call: report.called(call, lambda: bare(b, args, run, call))
     Operator.__call__ = lambda o, args, run, call: report.operator(o.node, args, run, call, lambda: operator(o, args, run, call))
     Turn.enter = lambda t, env, run: report.entered(t, env, run, enter)
-    DEFINED.append(lambda trees, env: setattr(report, 'trees', trees))
+    Waiting.__init__ = report.waits(begin)
+    Waiting.needed = lambda w: report.binding(w, lambda: needed(w))
+    DEFINED.append(lambda trees, env: report.defined(trees))
+    RESTARTED.append(report.restarted)
     try:
         return run_session(text, ticks, size)
     finally:
         FORMS.update(saved[0])
         BRACKETS['['] = saved[1]
-        Function.__call__, Bare.__call__, Operator.__call__, Turn.enter, DEFINED[:] = saved[2:]
+        Function.__call__, Bare.__call__, Operator.__call__, Turn.enter, Waiting.__init__, Waiting.needed = saved[2:8]
+        DEFINED[:], RESTARTED[:] = saved[8:]
 
 
 def report(text, ticks=4, size=None):
@@ -198,6 +246,19 @@ L S S S  (fold 0 [1 2 3] (fn [a x] (+ a x)))
 L S S S  [1 2 3]
 >>> both_runs('(let [n (+ (prev n 0) 1)] (+ n (fold 0 [1 2 3] (fn [a x] (+ a x)))))')
 ([(7, []), (8, []), (9, []), (10, [])], [(7, []), (8, []), (9, []), (10, [])])
+```
+
+Nach einem Neustart steht nichts ([[INCR-02]]); was gebraucht wird, läuft wie beim ersten Mal, auch wo der Neustart mit einem anderen Programm beginnt:
+
+```pycon
+>>> report('(let [n (+ (prev n 0) 1)] (+ n (count [1 2])))\n;; === restart 2')
+L S L S  (count [1 2])
+L S L S  [1 2]
+>>> report('(count [1 2])\n;; === restart 2\n(+ 0 (count [1 2]))')
+L S - -  (count [1 2])
+L S - -  [1 2]
+- - L S  (count [1 2])
+- - L S  [1 2]
 ```
 
 Was eine andere Island rechnet, zeigt der Bericht nicht; er sieht nur `main`:
@@ -296,7 +357,10 @@ L S  [3]
 > Was steht, belegt Speicher, und stehende Raster zählen ins Budget ([[INCR-26]]). Das Modell kennt keinen Speicher und kein Budget; es zeigt, was steht, aber nicht, seit wann es mit wie viel Speicher steht.
 
 > [!missing] small-instances
-> „Klein“ gilt je Ausprägung (kern 9.4): Ob im Körper eines Operators oder eines `for-each` etwas steht, das nicht klein ist, kann an der Funktion hängen, die ein Aufruf als Argument gibt. Das Modell leitet „klein“ je Definition ab. Wo [[COLL-56]] fragt, ob im Körper eines `for-each` etwas je Element stehen bleibt, und der Körper eine Funktion aufruft, die ein Parameter, ein Binder oder ein anderer Wert nennt als ein `fn` oder ein Operator, den ein `let` an den Namen bindet, hält es an ([[INCR-18]]).
+> „Klein“ gilt je Ausprägung (kern 9.4): Ob im Körper eines Operators oder eines `for-each` etwas steht, das nicht klein ist, kann an der Funktion hängen, die ein Aufruf als Argument gibt, und daran, wo der Körper läuft. Das Modell leitet „klein“ je Definition ab. Wo es fragt, ob der Körper eines Operators oder eines `for-each` etwas rechnet, das nicht klein ist, und der Körper eine Funktion aufruft, die ein Parameter, ein Binder oder ein anderer Wert nennt als ein `fn` oder ein Operator, den ein `let` an den Namen bindet, hält es an ([[INCR-18]]). Ebenso, wo [[COLL-56]] fragt, ob im Körper eines `for-each` etwas je Element stehen bleibt, und der `for-each` im Körper eines `fn` steht, den keine Form über eine Sammlung als Argument bekommt, oder eines Operators, dessen Name auch anders als am Kopf eines Aufrufs steht.
+
+> [!missing] swap-places
+> Nach einem Swap findet das Modell einen Ausdruck an seiner Stelle im Programm und in seinem Kontext wieder ([[INCR-09]]). Ob die Runtime einen Ausdruck wiederfindet, den der Swap an eine andere Stelle rückt, und stehen lässt, sagt keine Regel; die Zuordnung des Swaps ordnet Zellen zu ([[SWAP-16]]). Wo der Bericht nach einem Swap einen Ausdruck sieht, dessen Text die alte Fassung nur an einer anderen Stelle hat, auch in einem Aufruf an einer solchen Stelle, hält das Modell an.
 
 > [!missing] uploads
 > Eine Sammlung oder ein Bild, das von der CPU auf die GPU geht, wird nur hochgeladen, wenn es sich geändert hat ([[INCR-07]], `kern.md` 6.4 Nr. 1). Ein Hochladen als eigenen Schritt kennt das Modell nicht, und an einer Liste im GPU-Körper hält es an ([[NR-54]]).
