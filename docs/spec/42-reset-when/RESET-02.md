@@ -2,7 +2,7 @@
 type: rule
 id: RESET-02
 title: "Neubeginn"
-status: proposed
+status: decided
 source: "kern 4.3 (E4); der Fall in nativem Code steht als Kasten im Kapitel"
 ---
 # RESET-02 Neubeginn
