@@ -1,6 +1,6 @@
 # Reparaturen aus der Durchsicht vom 15.12.: Fragen zum Entscheiden
 
-Paket Reparaturen, [Issue #228](https://github.com/fugator/fugator/issues/228). Stand vor der ersten Karte: 16.12.2026, geprüft an `main` bei 79d2b79. Ab der ersten Karte kommt nur noch am Ende etwas dazu, als Nachtrag mit Datum und Uhrzeit (ADR-0043 Satz 5).
+Paket Reparaturen, [Issue #228](https://github.com/fugator/fugator/issues/228). Stand vor der ersten Karte: 16.12.2026, geprüft an `main` bei 79d2b79. Am 17.12.2026 vor der ersten Karte nachgesehen an `main` bei b77987e, nach den Merges der Pull Requests 199, 206, 212 und anderer: Die Programme der sechs Karten geben dasselbe wie hier, und keine Regel, die dieses Dokument nennt, hat ihren Wortlaut oder ihren Stand geändert. NR-97 ist inzwischen vergeben; die nächste freie Frage ist NR-98. Ab der ersten Karte kommt nur noch am Ende etwas dazu, als Nachtrag mit Datum und Uhrzeit (ADR-0043 Satz 5).
 
 ## Worum es geht
 
@@ -272,7 +272,7 @@ Das Modell sagt heute `[0.25|0.5]` in jedem Tick. Unter jeder Antwort bleibt das
 
 Wie das Modell beides rechnet, über `fold`, sagt die Prosa, mit dem Satz aus E2 („im Referenz-Interpreter“). Der Code (`eval_filter`, `eval_iterate`) und die zwei Beispiele bleiben bei COLL-33: `(filter [3 1 2] (fn [x] (< 1 x)))` ergibt `[3|2]`, `(iterate 1 3 (fn [s i] (* s 2)))` ergibt 8; die zwei Beispiele von COLL-31 kommen dazu. Der Titel der Notiz wird „Was `filter` und `iterate` ergeben“. Neu gegenüber entschiedenem Text ist der Teil über `filter`: Er steht heute nur in Prosa und Code. Er widerspricht keiner Regel: Über einen Pool sagt COLL-36, wie die Elemente bleiben, über eine `Seq` COLL-09, was herauskommt, und von `fold` sagt der Satz für `filter` nichts. Pull Request 221 (Kern-Verweise) nennt COLL-33 unter den Regeln, die kern 5.3 Nr. 2 tragen; das bleibt richtig.
 
-**B: COLL-33 fällt weg.** COLL-33 bekommt `status: dropped`; was es sagt, steht danach in der Prosa von `64-collections`, sein Code und seine Beispiele gehen an COLL-28. Die Lücke bleibt: Kein Satz sagt, was `filter` ergibt, und nach `AGENTS.md` Regel 5 wäre das eine Frage (beim Bau die nächste freie Nummer, heute NR-97), an der das Modell bei `filter` anhielte. Dann hielte auch das Programm oben an, statt `[0.25|0.5]` zu geben.
+**B: COLL-33 fällt weg.** COLL-33 bekommt `status: dropped`; was es sagt, steht danach in der Prosa von `64-collections`, sein Code und seine Beispiele gehen an COLL-28. Die Lücke bleibt: Kein Satz sagt, was `filter` ergibt, und nach `AGENTS.md` Regel 5 wäre das eine Frage (beim Bau die nächste freie Nummer, heute NR-98), an der das Modell bei `filter` anhielte. Dann hielte auch das Programm oben an, statt `[0.25|0.5]` zu geben.
 
 **C: COLL-33 bleibt, wie es ist.** Der Satz über das Modell bleibt eine entschiedene Regel, und die Lücke bleibt, wie sie ist. Das Programm gibt weiter `[0.25|0.5]`.
 
@@ -363,7 +363,7 @@ Keine Empfehlung ändert ein Urteil des Modells, über ein Beispiel, einen Fall 
 
 ## Ids
 
-ADR-0080 ist die Entscheidung des Pakets. Unter den empfohlenen Antworten gibt es keine neue Regel; jede Regel behält ihre Kennung. Unter Karte 1 B käme eine Regel dazu (heute die nächste freie PREV-13), unter Karte 3 B und Karte 5 B je eine Frage mit der nächsten freien Nummer `NR-` (heute NR-97). Die Nummern nimmt der Bau, wie sie dann frei sind.
+ADR-0080 ist die Entscheidung des Pakets. Unter den empfohlenen Antworten gibt es keine neue Regel; jede Regel behält ihre Kennung. Unter Karte 1 B käme eine Regel dazu (heute die nächste freie PREV-13), unter Karte 3 B und Karte 5 B je eine Frage mit der nächsten freien Nummer `NR-` (heute NR-98). Die Nummern nimmt der Bau, wie sie dann frei sind.
 
 ## Überschneidungen mit offenen Pull Requests
 
