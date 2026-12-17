@@ -2,7 +2,7 @@
 type: rule
 id: LET-09
 title: "`_` bindet nichts"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 implementation: "kein eigener Code: `scan_let` (Kapitel 30) und `scan_fn` (Kapitel 50) legen an `_` keine Bindung an, `eval_let` ([[LET-05]]) und `Function` ([[FN-03]]) geben `_` keinen Wert, und [[LET-02]] und [[FN-07]] zählen `_` nicht als Namen"

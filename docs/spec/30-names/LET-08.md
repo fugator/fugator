@@ -2,7 +2,7 @@
 type: rule
 id: LET-08
 title: "Verdeckt im ganzen `let`"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0031]]"
 implementation: "in `lookup_let` ([[LET-03]]) und am Kopf jedes Aufrufs ([[20-expressions]]): Was ein Name ohne Bindung meint, steht in keiner Bindung des Programms, also findet die Suche die Bindung des `let` überall darin; nur die Namen der siebzehn Kernformen meinen am Kopf eines Aufrufs immer die Form ([[LET-10]])"
