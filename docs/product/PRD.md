@@ -51,7 +51,7 @@ Gar nicht:
 
 Die Szenarien der Schlussprüfung (`brainstorming/abgleich.md` Abschnitt 0): `20a`/`20b`, A1 bis A6, ein Abend, Ausfall, Springen, Neustart. Je Szenario eine Seite unter `product/`. Ihre Programme kommen als Dateien in einen eigenen Ordner unter `brainstorming/korpus/`, und der Treiber des Korpus prüft sie mit (Johannes am 15.12.2026 auf einer Karte, `brainstorming/plan-durchsicht-2026-12-15.md` Abschnitt 11, Frage 2).
 
-Geschrieben sind zwölf, je eine Seite; SZ-16 bekommt seine Seite mit Issue #229. Die letzte Spalte sagt, ob das MVP das Szenario trägt; was sie heißt, steht unter der Tabelle.
+Geschrieben sind dreizehn, je eine Seite. Die letzte Spalte sagt, ob das MVP das Szenario trägt; was sie heißt, steht unter der Tabelle.
 
 | Seite | Szenario | Thema aus der Liste oben | MVP oder später |
 | --- | --- | --- | --- |
@@ -68,7 +68,7 @@ Geschrieben sind zwölf, je eine Seite; SZ-16 bekommt seine Seite mit Issue #229
 | [[SZ-11]] | Timeline mit Spuren: Video, Ton, Keyframes und GPU-Funken, ein Automat lässt Abschnitte im Kreis laufen | Springen wie in Korpus 29 | MVP: `Timeline` ist Sprache, die Keyframe-Logik kommt in Phase 1 (§15), der Timeline-Editor nicht; der Ton aus einer Datei (Klang, unten); OSC, DMX, Film (§14, Phase 1) |
 | [[SZ-12]] | Garten aus reinen Funktionen: Pflanzen aus Regeln und Pollen im Wind, Zustand an genau zwei Stellen, und wie weit dieselben Funktionen auf der GPU kommen | | MVP: reine Funktionen auf CPU und GPU sind Sprache; die Matte als Sensor (Tracker, unten); das Mikrofon (Klang, unten) |
 | SZ-13 bis SZ-15 | Touch-App, Game, Editor: Vorschläge in `brainstorming/szenarien-08-15.md` | | noch nicht eingeordnet, weil ohne Seite |
-| SZ-16 | Malen mit dem Tablett: Julia malt auf dem Huion, die Wand und ihr Display zeigen die Striche; ihr Programm wird die heutige Fassung von 01-julia | | MVP: Stiftschicht, mehrere Ausgänge (§15); der erste Bau |
+| [[SZ-16]] | Malen mit dem Tablett: Julia malt auf dem Huion, die Wand und ihr Display zeigen die Striche; ihr Programm ist die heutige Fassung von 01-julia | | MVP: Stiftschicht, mehrere Ausgänge (§15); der erste Bau |
 
 Die Spalte "MVP oder später":
 
@@ -78,7 +78,7 @@ Die Spalte "MVP oder später":
 - Klang: Im MVP hört Fugator das Mikrofon und spielt Dateien ab; Klang im Sample-Takt zu erzeugen kommt danach, wie `brainstorming/nd-abschluss.md` N24 Punkt 6 es vorschlägt. So hat Johannes es am 16.12.2026 um 12:52:17 UTC auf einer Karte gewählt: "Hören und abspielen, nicht erzeugen".
 - Tracker: Einen Tracker für Körper legt keine Stelle in das MVP; §8 führt Tracking als Device-Actor ohne Phase. Die Matte in SZ-12 zählt als Sensor, den §14 in Phase 1 legt (`serialport`).
 
-Jede Seite hat Lage, Ablauf und Programm, dazu was `python model/spec.py run` zum ganzen Programm sagt und was es an kleinen Programmen rechnet. Lage und Ablauf sagen, was die Show erwartet. Die Blöcke mit Fuga tragen keine Angaben und werden nicht geprüft; die Werte daneben gab `run`, und niemand rechnet sie nach, bis das Programm im Ordner des Korpus liegt. Die Programme sind neu geschrieben, nur SZ-07 übernimmt den Automaten aus Korpus 16. SZ-10 schreibt seine Module nach den Antworten des Pakets Module (Pull Request 212), die das Modell noch nicht rechnet. Was SZ-08 bis SZ-12 für spätere Pakete gefunden haben, und drei Vorschläge für weitere Szenarien (Touch-App, Game, Editor), stehen in `brainstorming/szenarien-08-15.md`. Noch ohne Seite sind die Programme `20a`/`20b` selbst und die Änderungsaufgaben A1 bis A6 (`brainstorming/korpus/aenderungen`).
+Jede Seite hat Lage, Ablauf und Programm, dazu was `python model/spec.py run` zum ganzen Programm sagt und was es an kleinen Programmen rechnet. Lage und Ablauf sagen, was die Show erwartet. Die Blöcke mit Fuga tragen keine Angaben und werden nicht geprüft; die Werte daneben gab `run`, und niemand rechnet sie nach, bis das Programm im Ordner des Korpus liegt. Die Programme der Szenarien liegen jetzt dort, in `brainstorming/korpus/neu/`, und ihre Seiten zeigen auf sie; nur Fassung B von SZ-06 steht allein auf ihrer Seite. Die Programme sind neu geschrieben, nur SZ-07 übernimmt den Automaten aus Korpus 16. SZ-10 schreibt seine Module nach den Antworten des Pakets Module (Pull Request 212), die das Modell noch nicht rechnet. Was SZ-08 bis SZ-12 für spätere Pakete gefunden haben, und drei Vorschläge für weitere Szenarien (Touch-App, Game, Editor), stehen in `brainstorming/szenarien-08-15.md`. Noch ohne Seite sind die Programme `20a`/`20b` selbst und die Änderungsaufgaben A1 bis A6 (`brainstorming/korpus/aenderungen`).
 
 ## Woran es gemessen wird
 
