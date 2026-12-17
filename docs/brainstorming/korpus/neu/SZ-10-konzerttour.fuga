@@ -1,0 +1,12 @@
+(module tour.konzert)   ; Szenario SZ-10: das Programm der Seite product/SZ-10.md
+(use core input)
+(use studio.fx)
+
+(AudioIn mic :device :default :channels 1)
+(Control tempo :default 120.0 :range [60 180])
+
+(let [schlag (* (/ (control tempo) 60.0) (seconds now))
+      pegel  (nachleuchten (level mic) 0.9)
+      blitz  (nachleuchten (strobe schlag) 0.5)
+      hell   (glow (max pegel blitz) 0.3)]
+  (output main (fill (rel 1.0) (* hell (rgb 1.0 0.5 0.2)))))

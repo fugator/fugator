@@ -1,0 +1,9 @@
+;; Szenario SZ-03: Partikel
+;; Das Wurzelmodul; Deklarationen, Definitionen und der Akt glut-akt stehen in
+;; SZ-03-partikel-modul.fuga (MOD-25).
+;; Der Ausdruck auf oberster Ebene der Seite ist jetzt der Koerper von glut-akt, ohne output.
+(module szenario.partikel.zeigen)
+(use core input szenario.partikel)
+
+;; allein gezeigt gibt es keinen Akt: die Zeit im Akt bleibt 0
+(output main (glut-akt (seconds 0.0)))

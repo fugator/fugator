@@ -1,0 +1,17 @@
+;; Szenario SZ-04: Rueckkopplung
+;; Das Wurzelmodul; Deklarationen, Definitionen und der Akt malen-akt stehen in
+;; SZ-04-rueckkopplung-modul.fuga (MOD-25).
+;; Der Ausdruck auf oberster Ebene der Seite ist jetzt der Koerper von malen-akt, ohne Saallicht und output.
+;; Kamera, Beamer und Saallicht stehen hier, denn nur das Wurzelmodul braucht sie.
+(module szenario.rueckkopplung.zeigen)
+(use core input stage szenario.rueckkopplung)
+
+(Camera kamera :device 0)
+(Venue Saal (Output beamer :display 1))
+(DmxOut licht :universe 1)
+
+(let [bild    (malen-akt (texture kamera))
+      ;; mittlere Helligkeit: auf der GPU gerechnet, auf der CPU ein Bild später
+      hell    (readback (mean (luma bild)) 0.0)]
+  (send (dmx-level (- 1.0 hell)) -> licht)                 ; Saallicht gegenläufig
+  (output beamer (tonemap bild :aces)))
