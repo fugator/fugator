@@ -2,13 +2,15 @@
 type: rule
 id: PURE-36
 title: "Rein ist ein Operator ohne Zustand und ohne send"
-status: proposed
+status: dropped
 source: "kern 3 Nr. 1"
 implementation: "kein eigener Code: Ob ein Operator Zustand hat, leitet [[DEFOP-19]] ab; Wirkungen meldet das Modell noch nicht als unrein (Kasten `effect-purity` in [[62-effects]])"
 ---
 # PURE-36 Rein ist ein Operator ohne Zustand und ohne `send`
 
 > Rein ist er ohne Zustand und ohne `send` (W3, E2).
+
+Die Regel ist mit [[ADR-0080]] (Karte 4) weggefallen: [[PURE-05]] sagt dasselbe genauer, mit „Wirkung“ statt „`send`“ (kern 9.4). Ihre Beispiele, die dort noch fehlten, und ihr Code stehen jetzt dort; was hier folgt, steht als Zeugnis, und das Modell lädt es nicht mehr.
 
 Der dritte Satz von `kern.md` 3 Nr. 1; „er“ ist ein Operator. [[PURE-05]] sagt dasselbe mit dem Wort aus [[ADR-0042]], ohne Zustand und ohne Wirkung, denn `kern.md` 9.4 rechnet zu „sendet“ `send` und die anderen Wirkungen. Wo Reinheit verlangt ist, fragt der Prüfer danach, unter `:pure` etwa ([[PURE-19]]).
 

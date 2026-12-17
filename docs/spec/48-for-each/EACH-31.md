@@ -25,3 +25,10 @@ Der erste Satz von Z5 ([[ADR-0052]]), zur Karte Z5, Antwort A: „jeder Zustand 
 ```
 
 F08 in `korpus/fehler` erwartet `E-ZUSTAND-01` an `(sum (for-each [n noten :key n.note] (smooth n.vel 0.1)))`.
+
+Das Beispiel kam mit [[ADR-0080]] von [[EACH-30]]. Ein `prev` im Körper eines `for-each` über Events; dass die Sammlung Events sind, sieht der Prüfer noch nicht, und das Modell hält an:
+
+```fuga clean open=sources
+(let [pen (port stift pen)]
+  (for-each [e pen] (prev e 0)))
+```

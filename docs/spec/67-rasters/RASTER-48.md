@@ -3,14 +3,16 @@ type: rule
 id: RASTER-48
 title: "Int, Bool und Enums lesen texel oder :filter :nearest"
 status: decided
-source: "E9 Regel 14"
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 implementation: "eval_texel in [[67-rasters]] und nearest_place in [[RASTER-61]]; ohne :filter :nearest ist es E-GPU-14 ([[GPU-40]])."
 ---
 # RASTER-48 Int, Bool und Enums lesen texel oder :filter :nearest
 
-> Int, Bool, Enum: `texel` oder `:filter :nearest`.
+> Ein Raster aus `Int`, `Bool` oder einem Enum liest man mit `texel` oder mit `:filter :nearest`.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Int, Bool, Enum: `texel` oder `:filter :nearest`.“, mit der Quelle E9 Regel 14. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der Satz aus E9 Regel 14, wörtlich ([[ADR-0058]], Z1.39). Ein Raster von `Int`, mit `:filter :nearest` und mit `texel` gelesen:
 

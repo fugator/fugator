@@ -3,13 +3,15 @@ type: rule
 id: ISLAND-20
 title: "Zwei Arten Takt"
 status: decided
-source: "korpus/befunde.md E13"
 decisions:
   - "[[ADR-0056]]"
+  - "[[ADR-0080]]"
 ---
 # ISLAND-20 Zwei Arten Takt
 
-> Zwei Arten Takt, eine Quelle pro Island: Raster der Show-Zeit (`:tick 120`, auch Klang mit `:tick 48000 :block 256`) und Bildtakt (`:tick :display`, Standard für `main`; ohne Bildschirm fester Takt 60).
+> Es gibt zwei Arten Takt und eine Quelle pro Island: das Raster der Show-Zeit (`:tick 120`, auch Klang mit `:tick 48000 :block 256`) und den Bildtakt (`:tick :display`, Standard für `main`; ohne Bildschirm fester Takt 60).
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Zwei Arten Takt, eine Quelle pro Island: Raster der Show-Zeit (`:tick 120`, auch Klang mit `:tick 48000 :block 256`) und Bildtakt (`:tick :display`, Standard für `main`; ohne Bildschirm fester Takt 60).“, mit der Quelle korpus/befunde.md E13. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Wortgleich aus E13, wie [[ADR-0056]] unter Z1 ihn zitiert; kern 7 Nr. 2 sagt es kürzer, und bei Abweichung gilt E13 (Vorrede von kern). Eine Quelle pro Island heißt: ein `:tick` ([[ISLAND-09]]). Auf dem Raster liegen die Ticks nach [[ISLAND-01]], in einer Island im Sample-Takt ist jedes Sample ein Tick ([[ISLAND-22]]); im Bildtakt rechnet das Modell ohne Bildschirm mit festem Takt 60 ([[ISLAND-23]]). Die Island im Block-Takt bleibt als eigene Art ([[ISLAND-21]]).
 

@@ -16,7 +16,7 @@ Satz N1 zu F1, Antwort A ([[ADR-0052]]): „Art der ersten Sammlung“. Über ei
 (for-each [x [5 6 7] i (range 3)] (* x i))
 ```
 
-Über einen Pool ist es ein Pool mit derselben Belegung (kern 5.2 Nr. 4, [[COLL-16]]). Hier hat der Pool drei belegte Plätze mit 0, 10 und 20, und das Ergebnis trägt an denselben Plätzen `Bool`:
+Über einen Pool ist es ein Pool mit derselben Belegung (kern 5.2 Nr. 4, [[COLL-17]]). Hier hat der Pool drei belegte Plätze mit 0, 10 und 20, und das Ergebnis trägt an denselben Plätzen `Bool`:
 
 ```fuga clean value=<true|true|false>
 (for-each [p (pool Int :capacity 3 :domain :cpu :init (fn [i] (* i 10)))]

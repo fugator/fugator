@@ -3,15 +3,17 @@ type: rule
 id: GPU-33
 title: "Feld vom Typ Id im Element eines GPU-Pools"
 status: decided
-source: "kern 9.2"
 diagnostic: E-GPU-08
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 implementation: "`id_on_the_gpu` in GPU-33 liest den Typ des Pools ([[54-types]]); an `Id` selbst im Pool auf der GPU und an `Unit`, auch in einem Feld, hält es an (Kasten `texel-types` in [[64-collections]])."
 ---
 # GPU-33 Feld vom Typ Id im Element eines GPU-Pools
 
-> Feld vom Typ `Id` im Element eines GPU-Pools
+> Ein Feld vom Typ `Id` im Element eines GPU-Pools ist ein Fehler.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Feld vom Typ `Id` im Element eines GPU-Pools“, mit der Quelle kern 9.2. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Zeile 8 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-08`; der Ausweg ist `:domain :cpu` (F57). `(pool Teilchen :capacity 1000)` mit `(defrecord Teilchen (id Id) (pos Vec2))`. Das Modell meldet den Fehler an der Stelle, die den Pool anlegt; den Typ `Vec2` kennt es nicht und hält daneben an `library` an ([[20-expressions]]):
 

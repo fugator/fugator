@@ -2,14 +2,17 @@
 type: rule
 id: PREV-10
 title: "Ein Code für den Startwert"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
+  - "[[ADR-0080]]"
 implementation: "keine eigene: Eigenen Zustand im Startwert meldet [[PREV-06]], einen Operator mit Zustand [[PREV-09]]; eine Wirkung im Startwert meldet das Modell noch nicht und hält an ihr an (Kasten `effect-purity` in [[62-effects]])"
 ---
 # PREV-10 Ein Code für den Startwert
 
-> Startwert eines `prev`: E-REIN-05, auch für einen Operator mit Zustand und für eine Wirkung (Probe F55, F71, F72).
+> Was im Startwert eines `prev` nicht rein ist, ist `E-REIN-05`, auch ein Operator mit Zustand und eine Wirkung.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Startwert eines `prev`: E-REIN-05, auch für einen Operator mit Zustand und für eine Wirkung (Probe F55, F71, F72).“, aus [[ADR-0042]]. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der erste Punkt der Liste zu P1 ([[ADR-0042]]): ein Code je Stelle, für den Startwert E-REIN-05, gleich ob dort eigener Zustand entsteht ([[PREV-06]]), ein Operator mit Zustand aufgerufen wird ([[PREV-09]]) oder eine Wirkung steht. Rein heißt ohne Zustand und ohne Wirkung ([[PURE-05]]); welche Formen Wirkungen sind, sagt [[PURE-06]]. F55, F71 und F72 sind Fälle der Probe unter `probe/v2/neu/fehler/`.
 

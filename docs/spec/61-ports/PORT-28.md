@@ -3,14 +3,16 @@ type: rule
 id: PORT-28
 title: "Keine Glättung"
 status: decided
-source: "korpus/befunde.md E15"
 decisions:
   - "[[ADR-0056]]"
+  - "[[ADR-0080]]"
 implementation: "kein eigener Code: `show` sendet den Wert des Faders, wie er ist (`show_sends` in [[PORT-24]]); `smooth` gehört zur Bibliothek"
 ---
 # PORT-28 Keine Glättung
 
-> Keine automatische Glättung
+> Was ein Programm aus einem Control liest, wird nicht von selbst geglättet.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Keine automatische Glättung“, mit der Quelle korpus/befunde.md E15. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Wortgleich aus E15, wie [[ADR-0056]] es unter Z1 zitiert; kern 7 Nr. 8: „Es wird nicht von selbst geglättet (E15).“ Glätten muss das Programm selbst, etwa mit `smooth`; das hält am Kasten `library`.
 

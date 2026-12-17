@@ -5,10 +5,13 @@ title: ":zero"
 status: decided
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 ---
 # RASTER-44 :zero
 
-> Mit `:zero` ist es der neutrale Wert des Texel-Typs: 0 bei Zahlen, Vektoren und Farben, `false` bei `Bool`, bei einem Record jedes Feld so.
+> Außerhalb des Rasters liest `:zero` den neutralen Wert des Texel-Typs: 0 bei Zahlen, Vektoren und Farben, `false` bei `Bool`, bei einem Record jedes Feld so.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Mit `:zero` ist es der neutrale Wert des Texel-Typs: 0 bei Zahlen, Vektoren und Farben, `false` bei `Bool`, bei einem Record jedes Feld so.“, aus [[ADR-0058]]. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Satz N25 zu P9 ([[ADR-0058]]). Außerhalb ist es 0, innerhalb der Texel:
 

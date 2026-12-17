@@ -3,14 +3,16 @@ type: rule
 id: GPU-34
 title: "fold über einen GPU-Pool"
 status: decided
-source: "kern 9.2"
 diagnostic: E-GPU-09
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 ---
 # GPU-34 fold über einen GPU-Pool
 
-> `fold` über einen GPU-Pool
+> Ein `fold` über einen GPU-Pool ist ein Fehler.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „`fold` über einen GPU-Pool“, mit der Quelle kern 9.2. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Zeile 9 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-09`; der Ausweg ist ein Aggregat oder `:domain :cpu` (F58). Im Dokument liest der Delegate `p.pos.x`; hier hält der Pool Zahlen:
 

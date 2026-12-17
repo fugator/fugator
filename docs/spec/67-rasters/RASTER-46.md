@@ -5,10 +5,13 @@ title: ":mirror"
 status: decided
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 ---
 # RASTER-46 :mirror
 
-> Mit `:mirror` ist es der gespiegelte Texel, und der Randtexel kommt dabei zweimal vor.
+> Außerhalb des Rasters liest `:mirror` den gespiegelten Texel, und der Randtexel kommt dabei zweimal vor.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Mit `:mirror` ist es der gespiegelte Texel, und der Randtexel kommt dabei zweimal vor.“, aus [[ADR-0058]]. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Satz N27 zu P9 ([[ADR-0058]]), wie `mirror-repeat` in WebGPU. Bei −1 ist es 10, bei −2 die 20; rechts ist bei 3 die 30 doppelt, bei 4 kommt die 20 und bei 6 wieder die 10:
 

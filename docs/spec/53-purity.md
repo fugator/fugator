@@ -36,8 +36,6 @@ Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufste
 
 ## Rein und umgebungsfrei
 
-![[PURE-36]]
-
 ![[PURE-05]]
 
 ![[PURE-06]]
@@ -60,15 +58,11 @@ Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufste
 
 ![[PURE-53]]
 
-![[PURE-54]]
-
 ## Namen im Operator
 
 ![[PURE-14]]
 
 ## Funktions- und Typargumente
-
-![[PURE-55]]
 
 ![[PURE-15]]
 

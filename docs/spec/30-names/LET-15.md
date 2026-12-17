@@ -2,14 +2,17 @@
 type: rule
 id: LET-15
 title: "`_` im `for-each`"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
+  - "[[ADR-0080]]"
 implementation: "kein eigener Code: `scan_for_each` ([[48-for-each]]) legt an `_` keine Bindung an und zählt `_` nicht als Namen ([[EACH-40]]), und `bound` ([[EACH-13]]) gibt `_` keinen Wert"
 ---
 # LET-15 `_` im `for-each`
 
-> Dasselbe gilt, was NR-30 nicht fragt, für `for-each`: `35-speichern` schreibt `(for-each [_ jetzt] …)`.
+> Auch in einem `for-each` bindet `_` nichts, was NR-30 nicht fragt: `35-speichern` schreibt `(for-each [_ jetzt] …)`.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Dasselbe gilt, was NR-30 nicht fragt, für `for-each`: `35-speichern` schreibt `(for-each [_ jetzt] …)`.“, aus [[ADR-0036]]. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der dritte Satz von P6 aus [[ADR-0036]]. „Dasselbe“ ist der erste Satz von P6 ([[LET-09]]): `_` bindet nichts. `korpus/35-speichern` schreibt `(for-each [_ jetzt] …)` und `(for-each [_ (port foto fired)] …)`: Der Körper läuft für jedes Event, ohne das Event selbst zu lesen.
 

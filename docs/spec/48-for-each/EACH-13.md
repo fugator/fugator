@@ -41,7 +41,7 @@ Ein Name von außerhalb ist für alle Elemente derselbe:
 
 ## Modell
 
-Jeder Binder ist für sein Element eine Zelle am Ort des Elements: Sie hält, was er in diesem Lauf bindet, und ein `prev` auf ihn liest, was sie vom vorigen Lauf hält. Der Index ist die Position in der ersten Sammlung ([[EACH-08]], [[EACH-09]]). Den Ausdruck hinter `:key` rechnet der Prüfer mit denselben Namen, aber ohne Ort ([[EACH-25]]).
+Jeder Binder ist für sein Element eine Zelle am Ort des Elements: Sie hält, was er in diesem Lauf bindet, und ein `prev` auf ihn liest, was sie vom vorigen Lauf hält. Der Index ist die Position in der ersten Sammlung ([[EACH-08]], [[EACH-09]]). Den Ausdruck hinter `:key` rechnet der Prüfer mit denselben Namen, aber ohne Ort ([[EACH-26]]).
 
 ```python
 def bound(node, row, env, place, run):

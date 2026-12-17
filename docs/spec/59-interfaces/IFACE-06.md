@@ -3,14 +3,16 @@ type: rule
 id: IFACE-06
 title: "Die Schreibweise von Interface, Instanz und derive"
 status: decided
-source: "kern 2 Nr. 6"
 decisions:
   - "[[ADR-0063]]"
+  - "[[ADR-0080]]"
 implementation: "`interface_parts`, `instance_parts`, `derive_parts` und `where_written` in [[59-interfaces]]; den Befund gibt [[FORM-01]]"
 ---
 # IFACE-06 Die Schreibweise von Interface, Instanz und derive
 
-> `(definterface Lerp [t] (lerp [(a t) (b t) (w Float)] -> t))`, `(instance Lerp Float (lerp [a b w] …))`, `(derive Lerp Look)` (W10).
+> Interface, Instanz und `derive` schreiben sich wie `(definterface Lerp [t] (lerp [(a t) (b t) (w Float)] -> t))`, `(instance Lerp Float (lerp [a b w] …))` und `(derive Lerp Look)`.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „`(definterface Lerp [t] (lerp [(a t) (b t) (w Float)] -> t))`, `(instance Lerp Float (lerp [a b w] …))`, `(derive Lerp Look)` (W10).“, mit der Quelle kern 2 Nr. 6. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Z1.6 ([[ADR-0063]]), wie Z11 von [[ADR-0036]] es ankündigt. Ein Interface mit einer Methode, eine Instanz für `Float` und ein Aufruf; der Wert ist 1.5:
 
