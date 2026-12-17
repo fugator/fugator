@@ -2,7 +2,7 @@
 type: rule
 id: PURE-38
 title: "Umgebungsfrei ist rein und liest nichts"
-status: proposed
+status: decided
 source: "kern 3 Nr. 1 (Nachtrag vom 03.12.2026, NF Schritt 2)"
 implementation: "kein eigener Code: Ob ein Operator Zustand hat und was er liest, leitet der Prüfer ab ([[DEFOP-19]], [[DEFOP-17]]); verlangt ist umgebungsfrei im Modell nur in Methoden ([[PURE-22]]), die übrigen Stellen kennt es nicht (Kasten `pure-places` in [[53-purity]])"
 ---

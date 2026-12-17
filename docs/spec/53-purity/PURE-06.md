@@ -2,7 +2,7 @@
 type: rule
 id: PURE-06
 title: "Wo Reinheit verlangt ist, ist jede Wirkung verboten"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 implementation: "noch keine: Das Modell kennt `send`, `emit` und `output` ([[62-effects]]), meldet sie aber nicht als unrein; im Körper eines `fn`, im Startwert eines `prev`, im `:init` eines Lesers, hinter `:key`, in einem Delegate und in einem Operator unter `:pure` oder mit Rekursion hält es an ihnen an (Kasten `effect-purity` dort), über einen Aufruf an ihren Zielen"

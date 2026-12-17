@@ -2,7 +2,7 @@
 type: rule
 id: PURE-29
 title: "An der Grenze der Tiefe scheitert der Aufruf"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 implementation: "noch keine: Die Grenze hat im Modell keine Zahl (Kasten `depth` in [[53-purity]]), und es kennt kein Scheitern und kein `try` (Kasten `failure` in [[50-fn]])"

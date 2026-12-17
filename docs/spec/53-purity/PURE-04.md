@@ -2,7 +2,7 @@
 type: rule
 id: PURE-04
 title: "Ein for-each ohne Zustand im Körper ist rein"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 implementation: "kein eigener Code: Ein `for-each` ohne Zustand im Körper legt keine Zelle an, und im `fn` meldet [[FN-02]] nur, was eine anlegt"
