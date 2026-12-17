@@ -509,3 +509,25 @@ Der Satz keiner entschiedenen Regel ändert sich. Der Bau schreibt aber den Text
 ## Was danach passiert
 
 Sagst du, dass du bereit bist, kommen die vier Karten nacheinander: K1, K2, K3, dann K4. Dann baut der Pull Request: ADR-0090 mit jedem Punkt einzeln, ADR-0091 mit T1 bis T3, das Kapitel 72-sources mit den Sätzen N1 bis N22, die drei Codes, den Code im Modell und einen Review mit frischem Kontext. Gemergt wird nur auf dein „merge PR n“.
+
+## Nachtrag vom 17.12.2026, 13:12 UTC: die vier Karten
+
+Johannes hat am 17.12.2026 um 12:56:32 UTC die Karten freigegeben („können wir jetzt machen“, über den Koordinator). Eine Karte zur Ordnung im Tick (F3) hat er nicht verlangt; F3 bleibt ohne Karte, und sein Merge entscheidet A. Vor der ersten Karte stand `main` bei 9bdc278 (PR 211 gemergt); die Programme der Karten (SZ-16, SZ-02, SZ-06, SZ-08, 18-klang) und die Sätze von [[61-ports]] waren dort unverändert.
+
+| Karte | Frage auf der Karte | Antwort | Zeit (UTC) |
+| --- | --- | --- | --- |
+| K1 (F1) | Wie soll ein Programm ein Gerät wie den Stift lesen? | „A: Ausgänge mit Namen wie Island“ | 12:59:14 |
+| K2 (F2) | Was soll der Stift liefern, wenn Julia einen Strich zeichnet? | „B: Stücke schon beim Zeichnen“ | 13:05:02 |
+| K3 (F4) | Was soll :slew 0.2 am Regler wobble in SZ-16 heißen? | „A: Ganzer Bereich in 0,2 s“ | 13:06:05 |
+| K4 (F6) | Was soll ein Trigger wie testbild in SZ-08 liefern? | „A: Ein Event je Druck“ | 13:07:21 |
+
+K1, K3 und K4 sind die Empfehlung: N1 bis N3, N14 und N17 und N19 bis N21 gelten in ihrem Wortlaut unter A.
+
+**K2 ist B, nicht die Empfehlung.** Was daraus folgt:
+
+- N5 lautet: „Während der Stift zeichnet, liefert `Pen` jedes fest gewordene Stück eines Strichs als `(Committed s)`, alle Stücke eines Strichs mit derselben `StrokeId`.“ N4 bleibt: `PenEvent` hat den Fall `Committed`, und `PenStroke` trägt ein Stück. Wann ein Stück fest ist, sagt der Host (`fit-curve`, „Commit und Tail“ im Blueprint); im Modell schreibt das Drehbuch die Stücke.
+- SZ-16 läuft, wie es geschrieben ist: Zeile 45 bis 47 hängt jedes Stück als eigenen `Stroke` an, mit eigenem `:born`, und `(Erase id)` löscht alle Stücke eines Strichs, weil `remove-where` nach `id` sucht. Auf der Wand folgt der Strich dem Stift, und jedes Stück wächst für sich in 0,4 s.
+- Ob `world` die Stücke eines Strichs zu einem zusammenfügt, hängt daran, was `draw-strokes` mit `:grow` tut. Das gehört zum Paket Zeichnen, wie `Curve`; dieses Paket fügt nichts zusammen.
+- Das Drehbuch für J1 schreibt jeden Strich in Stücken; wie viele, wählt das Drehbuch. Mit fünf Stücken im Abstand von 12 Ticks bis zum Abheben bei Tick 1200, 2400 und 18000: `strokes` hat ab Tick 1153 einen Eintrag und ab Tick 1201 fünf, ab Tick 2353 sechs und ab Tick 2401 zehn, ab Tick 16801 keinen, ab Tick 17953 einen und ab Tick 18001 fünf. Von Hand aus Zeile 45 bis 47 von SZ-16.
+- Die Seite SZ-16 beschreibt A: „jeder abgesetzte Strich wird eine Kurve und kommt auf die Leinwand. Ein Strich wächst nach dem Absetzen in 0,4 Sekunden auf seine volle Länge.“, und die Zeile 0:10: „Der Strich steht auf Wand und Display und wächst in 0,4 s auf volle Länge“. Der Bau gibt diesen Stellen einen Wortlaut für B: Der Strich erscheint in Stücken, während Julia zeichnet, und jedes Stück wächst in 0,4 s. Das ist Text unter `docs/product/` und macht den Pull Request des Baus zur Klasse C; „For Johannes“ nennt es.
+- Z3 bleibt: SZ-16 verliert Zeile 11 unter jeder Antwort.
