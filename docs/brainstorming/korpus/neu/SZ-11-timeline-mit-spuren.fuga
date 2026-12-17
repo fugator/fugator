@@ -1,4 +1,4 @@
-(module szenario.timeline)   ; Szenario SZ-11: das Programm der Seite product/SZ-11.md
+(module szenario.timeline)   ; Szenario SZ-11: das Programm der Seite product/SZ-11.md, Timecodes in Ausdruecken als (seconds …) (READ-20)
 (use core time show input media audio)
 
 (Media    intro  :file "assets/intro.hap")
@@ -25,14 +25,14 @@
 (defrecord Funke (pos Vec2) (vel Vec2) (alter Float))
 
 (defop teil-bei [(k Duration)] -> Teil
-  (if (< k 00:00:20:00) (Vorlauf)
-    (if (< k 00:04:00:00) (Haupt)
-      (if (< k 00:04:30:00) (Schleife)
-        (if (< k 00:06:00:00) (Schluss) (Ende))))))
+  (if (< k (seconds 20.0)) (Vorlauf)
+    (if (< k (seconds 240.0)) (Haupt)
+      (if (< k (seconds 270.0)) (Schleife)
+        (if (< k (seconds 360.0)) (Schluss) (Ende))))))
 
 ;; die Position in einer Island: läuft mit ihrer eigenen Zeit und springt genau an der Stelle des Plans
 (defop position [(laeuft Bool) (plan (Option Sprung))] -> Duration
-  (let [p (prev n 00:00:00:00)                                  ; die Position in diesem Tick
+  (let [p (prev n (seconds 0.0))                                ; die Position in diesem Tick
         n (let [w (if laeuft (+ p tick-dt) p)]                  ; die im nächsten
             (match plan
               ((Some s) (if (< w s.bei) w (+ s.nach (- w s.bei))))
@@ -74,7 +74,7 @@
       lauf    (position laeuft (port ablauf plan))         ; steht in der Probe still
       k       (if probe (control fader) lauf)
       dt      (seconds tick-dt)
-      zurueck (< k (prev k 00:00:00:00))                  ; die Position ist zurückgesprungen
+      zurueck (< k (prev k (seconds 0.0)))                ; die Position ist zurückgesprungen
       clip    (track Stueck video :at k :else (fill (rel 1.0) (rgb 0.0 0.0 0.0)))
       wind    (track Stueck wind :at k)
       ;; Funken mit Zustand auf der GPU: nach jedem Sprung beginnen sie neu
