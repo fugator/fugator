@@ -520,6 +520,32 @@ def erratum_text_twice(root):
     sub(planted(root, 'ADR-9999'), r'Solange ein Vorschlag', 'Auch in jede seiner Kopien. Solange ein Vorschlag')
 
 
+def cover(path, *entries):
+    """Entries under covers of a decision (ADR-0078 sentence 1)."""
+    sub(path, r'^(status: \w+\s*\n)', lambda m: m.group(1) + 'covers:\n' + ''.join(f'  - "{e}"\n' for e in entries))
+
+
+def covers_no_sentence(root):
+    # ADR-0078 sentence 3: kern.md has no section 99; the entry stands at a proposal, which check reads too
+    cover(planted(root, 'ADR-9999'), 'kern 99 Nr. 1 [[SELFTEST-01]]')
+
+
+def covers_a_question(root):
+    cover(planted(root, 'ADR-9999'), 'kern 2 Nr. 1 [[NR-98]]')
+
+
+def covers_an_interpretation(root):
+    cover(planted(root, 'ADR-9999'), 'kern 2 Nr. 1 [[SELFTEST-02]]')
+
+
+def covers_without_a_rule(root):
+    cover(planted(root, 'ADR-9999'), 'kern 2 Nr. 1')
+
+
+def covers_twice(root):
+    cover(planted(root, 'ADR-9999'), 'kern 2 Nr. 1 [[SELFTEST-01]]', 'kern 2 Nr. 1 [[SELFTEST-01]]')
+
+
 def syntax_error(root):
     sub(one(root, 'rule', r'^def \w+\('), r'^def (\w+)\(', r'def \g<1>((')
 
@@ -942,6 +968,14 @@ DEFECTS = [
      ['„in alle seine Kopien“ stands 0 times from the heading'], False),
     ('an entry under errata whose text stands twice below its heading', erratum_text_twice,
      ['„in jede seiner Kopien“ stands 2 times from the heading'], False),
+    ('an entry under covers names a sentence kern.md does not have', covers_no_sentence,
+     ['covers kern 99 Nr. 1, which is no numbered sentence of kern.md'], False),
+    ('an entry under covers names a question', covers_a_question,
+     ['covers kern 2 Nr. 1 with NR-98, which is a question that is open'], False),
+    ('an entry under covers names an interpretation', covers_an_interpretation,
+     ['covers kern 2 Nr. 1 with SELFTEST-02, which is a rule that is interpretation'], False),
+    ('an entry under covers without a rule', covers_without_a_rule, ['covers "kern 2 Nr. 1", which is not'], False),
+    ('the same sentence twice under covers of one decision', covers_twice, ['covers kern 2 Nr. 1 a second time'], False),
     ('a syntax error in model code', syntax_error, ['not valid Python', 'does not load'], False),
     ('a rule that raises an error', rule_raises, ['CRASH'], False),
     ('model code no example reaches', line_unreached, ['UNREACHED'], False),
@@ -1468,6 +1502,22 @@ def kern_through_sources(root):
     sub(planted(root, 'SELFTEST-01'), r'^status: proposed$',
         'status: proposed\nsource: "X9 Regel 2; x-abschluss.md 7.1b Regel 2; kern 99 Nr. 2"')
 
+
+def kern_through_a_decision(root):
+    """The kern.md of kern_through_sources, and a decided decision whose covers name the rule of the fixture for the
+    third sentence, which has none, and for the second, which has it by name (ADR-0078). So the third counts through
+    the decision and the second only by name."""
+    kern_through_sources(root)
+    cover(root / 'docs' / 'decisions' / f'{other_decided(root)}.md', 'kern 99 Nr. 3 [[SELFTEST-01]]', 'kern 99 Nr. 2 [[SELFTEST-01]]')
+
+
+def kern_not_through_a_decision(root):
+    """The kern.md of kern_through_sources; the proposal of the fixture names the rule of the fixture for the third
+    sentence, and a decided decision names the interpretation of the fixture for it (ADR-0078). Neither counts."""
+    kern_through_sources(root)
+    cover(planted(root, 'ADR-9999'), 'kern 99 Nr. 3 [[SELFTEST-01]]')
+    cover(root / 'docs' / 'decisions' / f'{other_decided(root)}.md', 'kern 99 Nr. 3 [[SELFTEST-02]]')
+
 def state_between_examples(root):
     """A note whose first example leaves a list behind that its second reads without reaching the code: only the
     second notices the change of the second value, only the first that of the first; nobody reads the third."""
@@ -1585,9 +1635,16 @@ CALLS = [
      '-x: there is no such note', None),
     ('sources counts a kern sentence once, through a numbered rule of a source it names in its parentheses or the wording of a '
      'rule, never through a bare source or an interpretation', ['sources', '--sources', '{work}/kern-selftest'],
-     '| 99 | 5 | 1 | 3 | 3 |', kern_through_sources),
+     '| 99 | 5 | 1 | 3 | 0 | 3 |', kern_through_sources),
     ('gaps counts a kern sentence without a rule only if it has none either way', ['gaps', '--sources', '{work}/kern-selftest'],
      '  1 of 5 numbered sentences of kern.md have no rule yet (python model/spec.py sources)', kern_through_sources),
+    ('sources counts a kern sentence through an entry under covers of a decided decision, once, and only where it has no '
+     'rule otherwise', ['sources', '--sources', '{work}/kern-selftest'], '| 99 | 5 | 1 | 3 | 1 |  |', kern_through_a_decision),
+    ('gaps does not count a kern sentence that an entry under covers of a decided decision names',
+     ['gaps', '--sources', '{work}/kern-selftest'],
+     '  0 of 5 numbered sentences of kern.md have no rule yet (python model/spec.py sources)', kern_through_a_decision),
+    ('sources counts no entry under covers of a proposal or one that names an interpretation',
+     ['sources', '--sources', '{work}/kern-selftest'], '| 99 | 5 | 1 | 3 | 0 | 3 |', kern_not_through_a_decision),
 ]
 
 
