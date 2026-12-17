@@ -127,3 +127,15 @@ def wrapped(text, judge, form):
 ![[ZS-23]]
 
 ![[ZS-24]]
+
+## Zusagen über Swap und Neustart
+
+Vier Zusagen sprechen über Läufe mit einem Swap oder einem Neustart ([[65-stored]], [[69-swap]]), alle aus N1 ([[ADR-0074]], Z6). Auch sie sprechen über ganze Programme: Das Programm, das ihre Funktion beurteilen lässt, ist ein Block mit Zeilen `;; === swap k` oder `;; === restart k`, und eine Definition vor `p` steht vor jeder Fassung ([[ADR-0076]]). Sie vergleichen nur, wo das Modell `p` Werte gibt: Ein Programm mit einem Fehler läuft nicht und hat keinen Zustand, den ein Swap oder Neustart ändern könnte.
+
+![[ZS-26]]
+
+![[ZS-27]]
+
+![[ZS-28]]
+
+![[ZS-29]]
