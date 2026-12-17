@@ -2,7 +2,7 @@
 type: rule
 id: READ-01
 title: "Klammern"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0030]]"
 ---

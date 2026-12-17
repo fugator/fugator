@@ -2,7 +2,7 @@
 type: rule
 id: READ-18
 title: "Der Punkt"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0051]]"
 implementation: "kein eigener Code: `is_number` ([[READ-06]]) und `is_name` und `is_field_path` ([[READ-09]]) lesen nur `.` als Punkt"
