@@ -1,0 +1,49 @@
+(module szenario.mapping)   ; Szenario SZ-08: das Programm der Seite product/SZ-08.md
+(use core input stage)
+
+(Venue Halle
+  (Output links   :display 2)                    ; 1920 x 1080, linke Hälfte der Wand
+  (Output rechts  :display 3)                    ; 1920 x 1080, rechte Hälfte der Wand
+  (Output wuerfel :display 4))                   ; 1280 x 800, auf den Würfel vor der Wand
+(Video film :file "wand-3552x1080.mov" :loop true)
+
+(Control ueberlappung :default 0.15 :range [0.0 0.3])   ; Anteil eines Beamers an der Naht
+(Control ecken-a :default [0.10 0.20 0.48 0.12 0.50 0.90 0.12 0.80])   ; Seite A im Bild des Würfelbeamers
+(Control ecken-b :default [0.52 0.12 0.90 0.20 0.88 0.80 0.50 0.90])   ; Seite B
+(Trigger testbild)
+
+;; wo auf der Wand (0 bis 1) die Spalte x (0 bis 1) eines Beamers liegt; seite ist 0.0 links, 1.0 rechts
+(defop wand-u [(x Float) (seite Float) (o Float)] -> Float
+  (/ (+ x (* seite (- 1.0 o))) (- 2.0 o)))
+
+;; der Anteil eines Beamers: 1 außerhalb der Naht, in ihr linear bis 0
+(defop anteil [(x Float) (seite Float) (o Float)] -> Float
+  (if (< seite 0.5)
+    (clamp (/ (- 1.0 x) o) 0.0 1.0)
+    (clamp (/ x o) 0.0 1.0)))
+
+;; ein Lichtband, das in 10 s einmal über die ganze Wand läuft
+(defop band [(u Float) (t Float)] -> Float
+  (max 0.0 (- 1.0 (* 40.0 (abs (- u (fract (* 0.1 t))))))))
+
+;; das Bild eines Beamers der Wand: Film und Band an seiner Stelle, mal seinem Anteil
+(defop wandbild [(seite Float) (wand (Texture Color)) (o Float) (t Float)] -> (Texture Color)
+  (generate (rel 1.0)
+    (fn [p] (let [u (wand-u p.uv.x seite o)]
+              (* (+ (sample wand (vec2 u p.uv.y) :edge :clamp) (* (band u t) (rgb 1.0 0.9 0.7)))
+                 (anteil p.uv.x seite o))))))
+
+(let [o      (control ueberlappung)
+      t      (seconds now)
+      ha     (homographie (control ecken-a))      ; auf der CPU: vom Bild des Beamers auf Seite A
+      hb     (homographie (control ecken-b))
+      zeigt  (let [z (if (fired? testbild) (not (prev z false)) (prev z false))] z)
+      ;; der Würfel rechnet in der Bezugsgröße von main, dem ersten Ausgang (1920 x 1080), gestreckt am Ausgang
+      bild-w (generate (rel 1.0)
+               (fn [p] (let [a (project ha p.uv)
+                             b (project hb p.uv)]
+                         (if (inside-unit a) (karo a t)
+                           (if (inside-unit b) (wellen b t) (rgb 0.0 0.0 0.0))))))]
+  (output links   (if zeigt (gitter (rel 1.0)) (wandbild 0.0 (texture film) o t)))
+  (output rechts  (if zeigt (gitter (rel 1.0)) (wandbild 1.0 (texture film) o t)))
+  (output wuerfel (if zeigt (gitter (rel 1.0)) bild-w) :fit :stretch))

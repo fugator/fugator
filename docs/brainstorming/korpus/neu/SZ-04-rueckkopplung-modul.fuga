@@ -1,0 +1,33 @@
+;; Szenario SZ-04: Rueckkopplung, das Modul
+;; Das Programm der Seite SZ-04 (product/SZ-04.md) liegt in zwei Dateien, weil SZ-07 (Ein Abend)
+;; dieses Modul benutzt und nur das Wurzelmodul Ausdruecke auf oberster Ebene hat (MOD-25):
+;; hier die Deklarationen und Definitionen und neu der Akt malen-akt, den SZ-07 ruft;
+;; in SZ-04-rueckkopplung.fuga das Wurzelmodul, das den Akt zeigt.
+(module szenario.rueckkopplung)
+(use core input stage)
+
+(Control nachleuchten :default 0.95 :range [0.5 0.999])   ; je 1/60 s
+(Control drehung      :default 0.01 :range [-0.1 0.1])
+(Trigger einfrieren)
+(Trigger leeren)
+
+;; das vorige Bild, leicht gedreht und vergrößert: jeder Pixel holt, wo er herkommt
+(defop weiter [(alt (Texture Color)) (winkel Float) (zoom Float)] -> (Texture Color)
+  (generate (size-of alt)
+    (fn [p] (sample alt (rotate-uv (scale-uv p.uv (/ 1.0 zoom)) winkel) :edge :zero))))
+
+;; Der Akt fuer SZ-07: das Bild der Rueckkopplung aus einem Bild der Kamera, ohne Saallicht und output.
+(defop malen-akt [(kamera-bild (Texture Color))] -> (Texture Color)
+  (let [dt      (seconds tick-dt)
+        schwarz (fill (rel 1.0) (rgb 0.0 0.0 0.0))
+        steht   (let [s (if (fired? einfrieren) (not (prev s false)) (prev s false))] s)
+        ;; Einfrieren ist Pause (if), nicht every-when: die Zeit steht, kein Sprung danach
+        bild    (let [v (if (not steht)
+                          (reset-when (fired? leeren)
+                            (let [fb (+ (* (weiter (prev fb schwarz) (control drehung) 1.01)
+                                           (pow (control nachleuchten) (* 60.0 dt)))
+                                        (resize kamera-bild (rel 1.0)))]
+                              fb))
+                          (prev v schwarz))]
+                  v)]
+    bild))
