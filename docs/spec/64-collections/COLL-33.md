@@ -1,16 +1,19 @@
 ---
 type: rule
 id: COLL-33
-title: "filter und iterate sind im Modell über fold geschrieben"
+title: "Was filter und iterate ergeben"
 status: decided
 decisions:
   - "[[ADR-0052]]"
+  - "[[ADR-0080]]"
 ---
-# COLL-33 `filter` und `iterate` sind im Modell über `fold` geschrieben
+# COLL-33 Was `filter` und `iterate` ergeben
 
-> Im Modell sind `filter` und `iterate` über `fold` geschrieben, `iterate` als `fold` über `(range n)`.
+> `filter` ergibt die Elemente, für die sein Delegate wahr ist, in ihrer Reihenfolge, und `iterate` ergibt dasselbe wie ein `fold` über `(range n)`.
 
-Der zweite Satz von Z12 ([[ADR-0052]]). `filter` behält die Reihenfolge:
+Der Wortlaut steht so in [[ADR-0080]] (Karte 5). Davor stand hier der zweite Satz von Z12 ([[ADR-0052]]), ein Satz über das Modell: „Im Modell sind `filter` und `iterate` über `fold` geschrieben, `iterate` als `fold` über `(range n)`.“ Seine Quelle ist E2 in `korpus/befunde.md`: „`filter` und `iterate` sind im Referenz-Interpreter als `fold` definiert.“ So rechnet das Modell beides weiter (`folded` unten); was eine Engine tut, sagt nur der Satz oben. Über einen Pool leert `filter` Plätze, ohne zu verschieben ([[COLL-36]]), über eine `Seq` ergibt es eine `Seq` ([[COLL-09]]), und über einen Pool auf der GPU geht es, wo `fold` nur auf der CPU läuft ([[COLL-38]], [[GPU-34]]).
+
+`filter` behält die Reihenfolge:
 
 ```fuga clean value=[3|2]
 (filter [3 1 2] (fn [x] (< 1 x)))
@@ -18,6 +21,16 @@ Der zweite Satz von Z12 ([[ADR-0052]]). `filter` behält die Reihenfolge:
 
 ```fuga clean value=8
 (iterate 1 3 (fn [s i] (* s 2)))
+```
+
+Ein `filter` und ein `fold`, der behält, was die Bedingung erfüllt, ergeben über eine Liste dasselbe (die Beispiele kamen von [[COLL-31]], das mit [[ADR-0080]] wegfiel):
+
+```fuga clean value=[2|3]
+(filter [1 2 3] (fn [x] (< 1 x)))
+```
+
+```fuga clean value=[2|3]
+(fold (list Int) [1 2 3] (fn [a x] (if (< 1 x) (append a [x]) a)))
 ```
 
 ## Modell

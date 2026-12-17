@@ -6,10 +6,13 @@ status: decided
 diagnostic: E-TYP-07
 decisions:
   - "[[ADR-0052]]"
+  - "[[ADR-0080]]"
 ---
 # COLL-27 Ein Element statt einer Sammlung an `append` ist ein Fehler
 
-> Steht an der Stelle von `ys` ein Element, ist es `E-TYP-07`, mit dem Vorschlag `(list …)`.
+> Steht in `(append xs ys)` an der Stelle von `ys` ein Element, ist es `E-TYP-07`, mit dem Vorschlag `(list …)`.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Steht an der Stelle von `ys` ein Element, ist es `E-TYP-07`, mit dem Vorschlag `(list …)`.“, aus [[ADR-0052]]. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 N6 ([[ADR-0052]], Karte zu F4); `ys` ist das zweite Argument von `(append xs ys)` ([[COLL-22]]). Für das Beispiel aus dem Dokument gab es `E-TYP-07` mit dem Vorschlag `(list 3)`:
 

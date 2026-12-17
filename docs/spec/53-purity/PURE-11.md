@@ -2,15 +2,18 @@
 type: rule
 id: PURE-11
 title: "Delegates eingebauter Operatoren bekommen die Codes des fn"
-status: proposed
+status: decided
 diagnostic: E-REIN-01
 decisions:
   - "[[ADR-0042]]"
+  - "[[ADR-0080]]"
 implementation: "kein eigener Code für `filter`, `fold` und `iterate`: Ihre Delegates sind `fn`, und [[FN-02]] gibt jedem `fn` die Codes. `draw` kennt das Modell nicht (Kasten `library` in [[20-expressions]]); für den Ort steht der Kasten `pure-places` in [[53-purity]]"
 ---
 # PURE-11 Delegates eingebauter Operatoren bekommen die Codes des `fn`
 
-> Slots von `draw` und die Delegates von `filter`, `fold` und `iterate`: die Codes des `fn`, wie 9.1 sagt.
+> Die Slots von `draw` und die Delegates von `filter`, `fold` und `iterate` bekommen die Codes des `fn`, wie 9.1 sagt.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Slots von `draw` und die Delegates von `filter`, `fold` und `iterate`: die Codes des `fn`, wie 9.1 sagt.“, aus [[ADR-0042]]. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der erste Satz im sechsten Punkt der Liste zu P1 ([[ADR-0042]]). `kern.md` 9.1 nennt für jeden Delegate „kein eigener Zustand, kein `send`“ mit E-REIN-01 und E-REIN-02, und 5.3 Nr. 1: „Der Delegate ist rein“. Für `(entered?)` in einem eigenen Zweig eines Delegates erwartet F50 der Probe noch E-REIN-04; [[ADR-0032]] hat für den `fn` E-REIN-01 entschieden, und dieser Satz gibt dem Delegate von `fold` dieselben Codes.
 

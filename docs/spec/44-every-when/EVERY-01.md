@@ -2,12 +2,15 @@
 type: rule
 id: EVERY-01
 title: "Schreibweise"
-status: proposed
-source: "kern 7 Nr. 9 (E14)"
+status: decided
+decisions:
+  - "[[ADR-0080]]"
 ---
 # EVERY-01 Schreibweise
 
-> `(every-when c körper)`
+> Ein `every-when` hat die Gestalt `(every-when c körper)`: eine Bedingung `c`, danach einen Körper.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „`(every-when c körper)`“, mit der Quelle kern 7 Nr. 9 (E14). Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 `c` ist die Bedingung. Der Körper ist wie bei `let` eine Folge von Ausdrücken ([[LET-05]], [[LET-12]]). Jede andere Gestalt ist ein Fehler ([[FORM-01]]).
 

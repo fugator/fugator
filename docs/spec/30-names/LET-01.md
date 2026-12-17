@@ -3,11 +3,14 @@ type: rule
 id: LET-01
 title: "Schreibweise"
 status: decided
-source: "kern 2 Nr. 1 (W10)"
+decisions:
+  - "[[ADR-0080]]"
 ---
 # LET-01 Schreibweise
 
-> `(let [name ausdruck …] körper)`.
+> Ein `let` hat die Gestalt `(let [name ausdruck …] körper)`: einen Vektor aus Paaren von Name und Ausdruck, danach einen Körper.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „`(let [name ausdruck …] körper)`.“, mit der Quelle kern 2 Nr. 1 (W10). Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 ```pycon
 >>> names, exprs, body = let_parts(read('(let [a 1 b 2] a)')[0])

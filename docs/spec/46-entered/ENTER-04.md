@@ -2,12 +2,15 @@
 type: rule
 id: ENTER-04
 title: "Das Bit"
-status: proposed
-source: "kern 4.4 Nr. 5 (E7)"
+status: decided
+decisions:
+  - "[[ADR-0080]]"
 ---
 # ENTER-04 Das Bit
 
-> Das Bit ist Zustand des umgebenden Kontexts.
+> Ob ein Kontext bei der vorigen Aktivierung seines umgebenden Kontexts aktiv war, hält ein Bit im Zustand des umgebenden Kontexts.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Das Bit ist Zustand des umgebenden Kontexts.“, mit der Quelle kern 4.4 Nr. 5 (E7). Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Das Bit eines Kontexts hält, ob er bei der vorigen Aktivierung des umgebenden Kontexts aktiv war; daraus liest [[ENTER-01]]. Es gehört nicht dem Kontext selbst, denn es muss sich auch in den Ticks ändern, in denen er nicht läuft (Beispiel mit der Pause in ENTER-01). Als Zustand des umgebenden Kontexts läuft es mit diesem und friert mit ihm ein ([[PREV-03]]).
 

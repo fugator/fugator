@@ -2,14 +2,17 @@
 type: rule
 id: PURE-34
 title: "Wo Reinheit verlangt ist, steht der Befund, wo er entsteht"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
+  - "[[ADR-0080]]"
 implementation: "für den `fn`, den Startwert, `:pure`, Rekursion und Methoden im Modell ([[FN-02]], [[PREV-06]], [[PURE-10]], [[PURE-22]]); an den anderen Stellen noch nicht (Kasten `pure-places` in [[53-purity]], `library` in [[20-expressions]])"
 ---
 # PURE-34 Wo Reinheit verlangt ist, steht der Befund, wo er entsteht
 
-> So überall, wo Reinheit verlangt ist.
+> Überall, wo Reinheit verlangt ist, steht der Befund in der Zeile der Zelle, der Wirkung oder des Gelesenen, nicht in der Zeile des Kopfs der Stelle.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „So überall, wo Reinheit verlangt ist.“, aus [[ADR-0042]]. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der erste Satz der Empfehlung zu P2 ([[ADR-0042]]), ohne das Wort „Empfehlung:“ davor. „So“ zeigt auf den Satz davor: „PREV-06 (entschieden) und FN-02 (vorgeschlagen) setzen den Befund in die Zeile der Zelle, nicht an den Kopf des `fn` oder des `prev`“. Die Übersicht der kleinen Fragen gibt als Empfehlung zu P2: „wo die Zelle, die Wirkung oder das Gelesene entsteht, oder am Aufruf, der dorthin führt“, und die Karte fasst es so: „P2 Befund in der Zeile der Zelle oder am Aufruf“. Kommt es über einen Aufruf, gilt [[PURE-10]]; wo der Befund unter `:pure`, in einer Methode und bei Rekursion steht, sagen [[PURE-20]] und [[PURE-24]].
 

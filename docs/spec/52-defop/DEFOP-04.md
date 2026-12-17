@@ -2,12 +2,15 @@
 type: rule
 id: DEFOP-04
 title: "Im Zweig aufgerufen"
-status: proposed
-source: "kern 4.1 Nr. 6 (E1, E5)"
+status: decided
+decisions:
+  - "[[ADR-0080]]"
 ---
 # DEFOP-04 Im Zweig aufgerufen
 
-> Das gilt für alles, was in einem Zweig definiert ist, auch für dort aufgerufene Operatoren mit Zustand.
+> Dass Zustand nur läuft, wenn sein Kontext aktiv ist, und sonst einfriert, gilt für alles, was in einem Zweig definiert ist, auch für dort aufgerufene Operatoren mit Zustand.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Das gilt für alles, was in einem Zweig definiert ist, auch für dort aufgerufene Operatoren mit Zustand.“, mit der Quelle kern 4.1 Nr. 6 (E1, E5). Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 "Das" ist der Satz davor, [[PREV-03]]: Zustand läuft nur, wenn sein Kontext aktiv ist, sonst friert er ein. Ein Operator mit Zustand, der in einem Zweig aufgerufen wird, zählt nur in den Ticks, in denen der Zweig läuft; dazwischen steht sein Zähler:
 

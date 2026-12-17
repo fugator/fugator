@@ -3,14 +3,16 @@ type: rule
 id: GPU-49
 title: "readback nur auf oberster Ebene, für die Kausalität wie prev"
 status: decided
-source: "E10, Readback"
 diagnostic: E-GPU-13
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 ---
 # GPU-49 readback nur auf oberster Ebene, für die Kausalität wie prev
 
-> `(readback g start)`: nur auf oberster Ebene, zählt für die Kausalität wie `prev`.
+> Ein `(readback g start)` steht nur auf oberster Ebene und zählt für die Kausalität wie `prev`.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „`(readback g start)`: nur auf oberster Ebene, zählt für die Kausalität wie `prev`.“, mit der Quelle E10, Readback. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der Satz aus E10, wörtlich ([[ADR-0058]], Z1.48). „Oberste Ebene“ heißt außerhalb jedes GPU-Körpers (Karte 4 „A: Alles außerhalb eines GPU-Körpers“, [[GPU-07]]). Ein `readback` in einem `let` liest den Mittelwert eines Rasters zurück; der Wert kommt einen Tick später ([[GPU-57]]):
 

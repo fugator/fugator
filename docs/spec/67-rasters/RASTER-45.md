@@ -5,10 +5,13 @@ title: ":wrap"
 status: decided
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 ---
 # RASTER-45 :wrap
 
-> Mit `:wrap` ist es der Texel beim Index modulo der Größe.
+> Außerhalb des Rasters liest `:wrap` den Texel beim Index modulo der Größe.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Mit `:wrap` ist es der Texel beim Index modulo der Größe.“, aus [[ADR-0058]]. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Satz N26 zu P9 ([[ADR-0058]]). Bei −1 ist es 30, bei 3 wieder 10 und bei 4 die 20, auch bei einem negativen Index ein Texel des Rasters:
 

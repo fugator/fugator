@@ -2,12 +2,15 @@
 type: rule
 id: RESET-01
 title: "Schreibweise"
-status: proposed
-source: "kern 4.3 (E4)"
+status: decided
+decisions:
+  - "[[ADR-0080]]"
 ---
 # RESET-01 Schreibweise
 
-> `(reset-when c körper)`
+> Ein `reset-when` hat die Gestalt `(reset-when c körper)`: eine Bedingung `c`, danach einen Körper.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „`(reset-when c körper)`“, mit der Quelle kern 4.3 (E4). Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Ein Körper ist eine Folge von Ausdrücken ([[LET-05]]). Ein `reset-when` hat also eine Bedingung und mindestens einen Ausdruck; alles andere ist ein Fehler ([[FORM-01]]).
 

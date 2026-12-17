@@ -3,14 +3,16 @@ type: rule
 id: GPU-40
 title: "sample mit Filter auf Int, Bool, Enum"
 status: decided
-source: "kern 9.2"
 diagnostic: E-GPU-14
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 ---
 # GPU-40 sample mit Filter auf Int, Bool, Enum
 
-> `sample` mit Filter auf `Int`, `Bool`, Enum
+> Ein `sample` mit Filter auf einem Raster aus `Int`, `Bool` oder einem Enum ist ein Fehler.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „`sample` mit Filter auf `Int`, `Bool`, Enum“, mit der Quelle kern 9.2. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Zeile 15 von kern 9.2 ([[ADR-0058]]), mit dem neuen Code `E-GPU-14`; der Ausweg ist `texel` oder `:filter :nearest`. `(sample maske (vec2 0.5 0.5))` mit dem Texel-Typ `Bool`; mit `:filter :nearest` geht es, hier an der Mitte des zweiten Texels, wo kein Gleichstand zwischen zwei Texeln entsteht ([[RASTER-61]]):
 

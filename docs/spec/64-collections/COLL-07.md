@@ -6,7 +6,7 @@ status: decided
 source: "kern 5.2 Nr. 5 (E11)"
 decisions:
   - "[[ADR-0052]]"
-implementation: "folgt aus [[EACH-03]] und [[EACH-25]]; das Modell rechnet nur auf der CPU"
+implementation: "folgt aus [[EACH-03]] und [[EACH-26]]; das Modell rechnet nur auf der CPU"
 ---
 # COLL-07 Über eine `Seq` entsteht wieder eine `Seq`
 

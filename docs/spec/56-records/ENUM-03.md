@@ -3,14 +3,16 @@ type: rule
 id: ENUM-03
 title: "Fälle großgeschrieben"
 status: decided
-source: "kern 2 Nr. 4 (W10)"
 decisions:
   - "[[ADR-0063]]"
+  - "[[ADR-0080]]"
 implementation: "`enum_parts` in [[56-records]]; den Befund gibt [[REC-13]]"
 ---
 # ENUM-03 Fälle großgeschrieben
 
-> `(defenum CanvasCmd (Clear) (Erase (id StrokeId)))`, Fälle großgeschrieben.
+> Ein Enum schreibt sich wie `(defenum CanvasCmd (Clear) (Erase (id StrokeId)))`, mit großgeschriebenen Fällen.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „`(defenum CanvasCmd (Clear) (Erase (id StrokeId)))`, Fälle großgeschrieben.“, mit der Quelle kern 2 Nr. 4 (W10). Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Z1.3 ([[ADR-0063]]). Jeder Fall steht in Klammern, mit seinem Payload oder ohne ([[ENUM-01]], [[ENUM-02]]); der Wert ist 1:
 

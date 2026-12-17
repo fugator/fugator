@@ -3,13 +3,15 @@ type: rule
 id: EACH-12
 title: "Zwei Formen des Zustands pro Element"
 status: decided
-source: "befunde E3"
 decisions:
   - "[[ADR-0052]]"
+  - "[[ADR-0080]]"
 ---
 # EACH-12 Zwei Formen des Zustands pro Element
 
-> Zwei Formen: Liste im `prev` (überall) und Zustand im Element-Körper (`prev` oder Operator mit Zustand im `for-each`).
+> Zustand pro Element hat zwei Formen: eine Liste in einem `prev`, die überall stehen kann, und Zustand im Element-Körper eines `for-each`, als `prev` oder als Operator mit Zustand.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Zwei Formen: Liste im `prev` (überall) und Zustand im Element-Körper (`prev` oder Operator mit Zustand im `for-each`).“, mit der Quelle befunde E3. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der Satz aus E3 in `korpus/befunde.md`, wörtlich. kern 4.5 Nr. 1 sagt es ohne „(überall)“; wo kern anders lautet als die Befunde, gilt deren Wortlaut, und Z15 macht ihn zur Regel ([[ADR-0052]]).
 

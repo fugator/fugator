@@ -3,13 +3,15 @@ type: rule
 id: GPU-36
 title: "send pro Element im GPU-Körper"
 status: decided
-source: "kern 9.2"
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 ---
 # GPU-36 send pro Element im GPU-Körper
 
-> `send` pro Element im GPU-Körper
+> Ein `send` pro Element im GPU-Körper ist ein Fehler.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „`send` pro Element im GPU-Körper“, mit der Quelle kern 9.2. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Zeile 11 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-12`; der Ausweg ist die Zahl über `readback` (F60). `treffer` ist ein Ausgang von `main` ([[PORT-32]]):
 
