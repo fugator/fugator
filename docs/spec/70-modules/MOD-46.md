@@ -3,8 +3,10 @@ type: rule
 id: MOD-46
 title: "Ein Modul, das es nicht gibt"
 status: decided
+diagnostic: E-MODUL-01
 decisions:
   - "[[ADR-0073]]"
+  - "[[ADR-0088]]"
 ---
 # MOD-46 Ein Modul, das es nicht gibt
 
