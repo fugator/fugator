@@ -84,6 +84,14 @@ Ein Operator mit Zustand im Körper ist Zustand dort ([[DEFOP-19]]), und das Mod
   (for-each [x (if (< t 2) [5] [5 6])] (* x t)))
 ```
 
+Wann die Länge beim Übersetzen feststeht, ist offen ([[NR-54]]); das Modell hält an, wo der Text die Länge nicht hinschreibt (das Beispiel kam mit [[ADR-0080]] von [[EACH-25]]):
+
+```fuga clean open=NR-54
+(let [t (+ (prev t -1) 1)]
+  (for-each [x (if (< t 1) [5] [5 7])]
+    (let [n (+ (prev n 0) x)] n)))
+```
+
 ## Modell
 
 ```python
@@ -95,7 +103,7 @@ def index_with_state(facts):
             continue
         if kinds_in(node, facts)[0] in ('pool', 'gpu-pool') or not has_state(node, facts):
             continue
-        known(node, kinds_in(node, facts))
+        known(node, kinds_in(node, facts), facts)
         open_question('NR-54', f'die Länge der Sammlung des for-each in Zeile {node.line}')
     return []
 ```

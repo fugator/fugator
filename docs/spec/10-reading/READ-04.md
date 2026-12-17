@@ -2,7 +2,7 @@
 type: rule
 id: READ-04
 title: "Jede Klammer schließt ihre eigene Art"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0030]]"
 diagnostic: E-READ-01

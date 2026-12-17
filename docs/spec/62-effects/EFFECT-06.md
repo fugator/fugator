@@ -2,7 +2,7 @@
 type: rule
 id: EFFECT-06
 title: "Eine Ebene abschalten"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0041]]"
 implementation: "noch keine: Das Modell kennt keine Ebenen (Kasten `library` in [[20-expressions]]) und keine Ausgabe (Kasten `outputs` in [[62-effects]])"
@@ -27,9 +27,9 @@ Mit `when` ist es nach dem Satz ein Fehler: `(when an funken)` hat den Typ `Unit
   (output main (over hintergrund (when an funken))))
 ```
 
-Eine Wirkung schaltet man weiter mit `when` ab ([[EFFECT-18]]). Das Modell hält am Ziel an (Kasten `main-ports` in [[62-effects]]):
+Eine Wirkung schaltet man weiter mit `when` ab ([[EFFECT-18]]):
 
-```fuga clean open=main-ports
+```fuga clean value=() effects=1->p
 (let [an true]
   (when an (send 1 -> p)))
 ```

@@ -2,12 +2,15 @@
 type: rule
 id: DEFOP-03
 title: "Die Aufruf-Instanz"
-status: proposed
-source: "kern 4.1 Nr. 2 (E5)"
+status: decided
+decisions:
+  - "[[ADR-0080]]"
 ---
 # DEFOP-03 Die Aufruf-Instanz
 
-> Parameter, die Aufruf-Instanz;
+> Der Kontext eines Parameters ist die Aufruf-Instanz.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Parameter, die Aufruf-Instanz;“, mit der Quelle kern 4.1 Nr. 2 (E5). Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der Satz steht in kern 4.1 Nr. 2 nach "Der Kontext eines Namens ist der Ort seiner Definition:"; den Teil für `let` und für einen Ausdruck ohne Namen trägt [[PREV-02]]. Der Kontext eines Parameters ist die Aufruf-Instanz: Jede Stelle, die einen `defop` aufruft, hat ihre eigene Instanz, und ein `prev` auf einen Parameter liest seinen Wert beim vorigen Aufruf an derselben Stelle. Hier bekommt `x` in jedem Tick `t` mal 21:
 
@@ -110,9 +113,9 @@ def instance(definition, call):
 def parameters(inst, args, env, run):
     """What the body of an instance sees: the operators on the top level and the parameters, whose context is the instance."""
     inner = Env(dict(env.values), dict(env.places))
-    for p, a in zip(defop_parts(inst)[1], args):
-        inner.values[p.items[0].text] = a
-        inner.places[p.items[0].text] = inst.path
-        run.fresh[(inst.path, p.items[0].text)] = a
+    for name, a in args.items():
+        inner.values[name] = a
+        inner.places[name] = inst.path
+        run.fresh[(inst.path, name)] = a
     return inner
 ```

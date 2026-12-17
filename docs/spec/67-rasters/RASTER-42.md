@@ -3,13 +3,15 @@ type: rule
 id: RASTER-42
 title: "Die Randregel gilt je Lesezugriff"
 status: decided
-source: "E9 Regel 3"
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 ---
 # RASTER-42 Die Randregel gilt je Lesezugriff
 
-> Randregel pro Lesezugriff: `:edge :clamp` (Standard), `:zero`, `:wrap`, `:mirror`.
+> Jeder Lesezugriff auf ein Raster hat eine Randregel: `:edge :clamp`, das ohne Angabe gilt, `:zero`, `:wrap` oder `:mirror`.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Randregel pro Lesezugriff: `:edge :clamp` (Standard), `:zero`, `:wrap`, `:mirror`.“, mit der Quelle E9 Regel 3. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der Satz aus E9 Regel 3, wörtlich ([[ADR-0058]], Z1.21). In den Beispielen zu den Randregeln ist `r` das Volumen `[10 20 30]` aus dem Dokument, 3 × 1 × 1 groß; `texel` liest es an einer Lage aus `ivec3`. Ohne `:edge` gilt `:clamp`:
 
@@ -25,7 +27,7 @@ Der Satz aus E9 Regel 3, wörtlich ([[ADR-0058]], Z1.21). In den Beispielen zu d
 
 Eine andere Randregel kennen die Typen nicht:
 
-```fuga clean open=signatures
+```fuga clean open=raster-signatures
 (let [r (generate (vox 3 1 1) (fn [p] (* 10 (+ p.px.x 1))))]
   (texel r (ivec3 -1 0 0) :edge :frei))
 ```
@@ -55,7 +57,7 @@ def edge_of(options, node):
     """The edge rule of a reading: :clamp without :edge."""
     edge = text_of(options[':edge']) if ':edge' in options else ':clamp'
     if edge not in EDGES:
-        not_modelled('signatures', f'die Randregel {edge} in Zeile {node.line}')
+        not_modelled('raster-signatures', f'die Randregel {edge} in Zeile {node.line}')
     return edge
 
 

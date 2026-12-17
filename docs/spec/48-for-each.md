@@ -20,28 +20,25 @@ Das Kapitel bringt die Regeln des Pakets Sammlungen ([[ADR-0052]]) zu `for-each`
 
 Eine Liste ist im Modell ein Tupel ihrer Elemente, ein Pool ein Tupel seiner Plätze, jeder mit einem Wert oder leer, dazu je Platz die Generation und die Reihenfolge, in der die Plätze belegt wurden. Eine `Seq` ist für den Typ eine Liste ([[COLL-06]]); das Modell hält sie als Liste. Events sind im Modell eine Sammlung für sich, ein Tupel ihrer Werte in der Folge, in der ein Tick sie liest ([[PORT-05]]), aber keine Liste. Dass die Sammlung eines `for-each` Events sind, sieht der Prüfer nicht, und dort hält er an (Kasten `signatures` in [[20-expressions]]). In den Beispielen steht eine Liste als `[1|2|3]`, weil ein Leerzeichen dort die Ticks trennt, ein Pool als `<1|_|3>`, mit `_` für einen leeren Platz, ein Pool auf der GPU mit `gpu` davor ([[66-gpu]]).
 
-Die Art der Elemente rechnet das Modell nur, wo es sie sieht: Eine Liste aus Zahlen einer Art ist eine Liste dieser Art, eine Liste aus `Int` und `Float` hat Elemente verschiedener Art, und was dann gilt, sagen die Typen, die das Modell nicht prüft (Kasten `signatures` in [[20-expressions]]).
+Welchen Typ die Elemente haben, sagt der Prüfer am Text ([[54-types]]): Die Elemente einer Liste haben einen Typ, den er wie die Argumente jedes Aufrufs gemeinsam bestimmt ([[TYPE-01]]), und ein Zahlliteral ohne Punkt ist dort ein `Float`, wo ein `Float` erwartet wird ([[NUM-08]]). Der Wert trägt seinen Typ nicht; das Modell rechnet ihn, wie der Prüfer ihn festlegt.
 
-Eine Liste oder einen Pool mit Elementen vom Typ `Unit` hält das Modell nicht, obwohl `Unit` wie jeder Typ in einem anderen stehen darf ([[EFFECT-04]]). Es hält an ihnen an, wie an jedem Typ, in dem `Unit` steht (Kasten `signatures` in [[20-expressions]]):
+Auch eine Liste oder ein Pool mit Elementen vom Typ `Unit` ist ein Wert, denn `Unit` darf wie jeder Typ in einem anderen stehen ([[EFFECT-04]]). Das Element zeigt das Modell als `()`:
 
-```fuga clean open=signatures
+```fuga clean value=[()]
 [(nothing)]
 ```
 
-Ebenso hält es keine Liste, deren Elemente Events sind; was dann gilt, sagen die Typen. Ein Beispiel steht in [[61-ports]] unter „Lesen“.
-
-```fuga clean open=signatures
+```fuga clean value=[]
 (list Unit)
 ```
 
-```fuga clean open=signatures
+```fuga clean value=<_|_>
 (pool Unit :capacity 2 :domain :cpu)
 ```
 
 ```python
 class Items(tuple):
     """A list: its elements in their order."""
-    kind = None           # the kind of its elements; None where the model does not see it
 
     def __str__(self):
         return '[' + '|'.join(show_value(v) for v in self) + ']'
@@ -65,26 +62,11 @@ def events_of(kind):
     return EVENTS[kind]
 
 
-LISTS = {}
-
-
-def list_of(kind):
-    """The class of the lists whose elements are of this kind: a list of Int and a list of Float differ in kind. A list of Unit or of events the model does not hold."""
-    if kind is Unit:
-        not_modelled('signatures', 'eine Liste mit Elementen vom Typ Unit')
-    if isinstance(kind, type) and issubclass(kind, Events):
-        not_modelled('signatures', 'eine Liste, deren Elemente Events sind')
-    if kind not in LISTS:
-        LISTS[kind] = type('Items', (Items,), {'kind': kind})
-    return LISTS[kind]
-
-
-def items(values, what, *kinds):
-    """A list of these values; where they differ in kind, the types decide, and the model does not know them."""
-    found = {type(v) for v in values} | {k for k in kinds if k is not None}
-    if len(found) > 1:
-        not_modelled('signatures', f'{what} hat Elemente verschiedener Art')
-    return list_of(found.pop() if found else None)(values)
+def no_events(value, what):
+    """Events where no chapter names their type: the types decide, and the checker does not see them (box signatures)."""
+    if isinstance(value, Events):
+        not_modelled('signatures', f'{what} mit Events')
+    return value
 
 
 class Empty:
@@ -101,31 +83,17 @@ class Pool:
     fills: tuple          # each place each time it was filled, in that order; how often a place was filled is its generation
     filled: tuple         # the filled places in the order they were filled, the oldest first
     ring: bool            # :overflow :ring
-
-    kind = None
+    gpu: bool = False     # a pool on the GPU (chapter 66)
 
     def __str__(self):
         return ('gpu' if self.gpu else '') + '<' + '|'.join('_' if v is EMPTY else show_value(v) for v in self.places) + '>'
-
-
-POOLS = {}
-
-
-def pool_of(kind, gpu=False):
-    """The class of the pools whose values are of this kind, on the CPU or on the GPU (gpu, chapter 66). A pool of Unit the
-    model does not hold."""
-    if kind is Unit:
-        not_modelled('signatures', 'ein Pool mit Werten vom Typ Unit')
-    if (kind, gpu) not in POOLS:
-        POOLS[(kind, gpu)] = type('Pool', (Pool,), {'kind': kind, 'gpu': gpu})
-    return POOLS[(kind, gpu)]
 ```
 
 ## Die Form
 
-Ein `for-each` hat genau diese Schreibweise ([[FORM-01]]): `(for-each [name sammlung … :index name :key ausdruck :wrap true] körper)`. Im Vektor stehen Paare: mindestens ein Name mit seiner Sammlung und die Angaben `:index`, `:key` und `:wrap`, jede höchstens einmal; hinter `:index` steht ein Name oder `_`. Was anders geschrieben ist, meldet der Prüfer mit `E-FORM-03`. Der Körper ist wie jeder Körper eine Folge von Ausdrücken (kern 2 Nr. 12); vor dem letzten steht nur, was den Typ `Unit` hat ([[LET-12]]). Hinter `:wrap` kennt das Modell nur `true` und hält sonst an (Kasten `signatures` in [[20-expressions]]).
+Ein `for-each` hat genau diese Schreibweise ([[FORM-01]]): `(for-each [name sammlung … :index name :key ausdruck :wrap true] körper)`. Im Vektor stehen Paare: mindestens ein Name mit seiner Sammlung und die Angaben `:index`, `:key` und `:wrap`, jede höchstens einmal; hinter `:index` steht ein Name oder `_`. Was anders geschrieben ist, meldet der Prüfer mit `E-FORM-03`. Der Körper ist wie jeder Körper eine Folge von Ausdrücken (kern 2 Nr. 12); vor dem letzten steht nur, was den Typ `Unit` hat ([[LET-12]]). Hinter `:wrap` steht nur `true` ([[EACH-04]]).
 
-Die Sammlungen liest der Prüfer, wo der `for-each` steht. Die Namen gelten im Körper und im Ausdruck hinter `:key`: je Sammlung ihr Element, hinter `:index` der Index. `_` an der Stelle eines Namens bindet nichts ([[LET-15]]). Ein Binder, der zerlegt, hält das Modell an (Kasten `destructuring` unten), ebenso zwei gleiche Namen ([[NR-56]]).
+Die Sammlungen liest der Prüfer, wo der `for-each` steht. Die Namen gelten im Körper und im Ausdruck hinter `:key`: je Sammlung ihr Element, hinter `:index` der Index. `_` an der Stelle eines Namens bindet nichts ([[LET-15]]). Ein Binder, der zerlegt, hält das Modell an (Kasten `destructuring` unten); zwei gleiche Namen meldet [[EACH-40]].
 
 ```python
 OPTIONS = (':index', ':key', ':wrap')
@@ -167,23 +135,20 @@ def scan_for_each(node, scope, owner, facts):
     if any(isinstance(n, Seq) for n in names):
         leave_open(facts, 'destructuring', f'ein Binder, der zerlegt, im for-each in Zeile {node.line}')
         return
-    named = [n for n in names if not is_blank(n)]       # _ binds nothing (LET-15)
-    if len({n.text for n in named}) < len(named):
-        leave_open(facts, 'NR-56', f'zwei Namen gleich im for-each in Zeile {node.line}')
-        return
     for name, collection in pairs:
         scan(collection, scope, owner, facts)
     frame = Frame([Binding(n.text, n.line, node.path, i) for i, n in enumerate(names) if not is_blank(n)], len(names))
     facts.bindings.extend(frame.bindings)
     facts.note('for-eachs', node)
-    facts.note('bodies', list(body))
     for e in ([options[':key']] if ':key' in options else []) + list(body):
         scan(e, scope + (frame,), owner, facts)
     if ':wrap' in options and text_of(options[':wrap']) != 'true':
-        leave_open(facts, 'signatures', f':wrap {text_of(options[":wrap"])} in Zeile {node.line}')
+        facts.malformed.append((node.line, f':wrap {text_of(options[":wrap"])}; der Satz schreibt :wrap true'))
 ```
 
 ![[NR-56]]
+
+![[EACH-40]]
 
 ![[EACH-01]]
 
@@ -196,10 +161,6 @@ def scan_for_each(node, scope, owner, facts):
 ## Reihenfolge und mehrere Sammlungen
 
 ![[EACH-05]]
-
-![[EACH-06]]
-
-![[EACH-07]]
 
 ![[EACH-08]]
 
@@ -221,6 +182,8 @@ Jedes Element hat seinen Ort: den Ort des `for-each`, dahinter seinen Schlüssel
 
 ![[EACH-14]]
 
+![[EACH-39]]
+
 ![[EACH-15]]
 
 ![[EACH-16]]
@@ -233,8 +196,6 @@ Jedes Element hat seinen Ort: den Ort des `for-each`, dahinter seinen Schlüssel
 
 ## Schlüssel
 
-![[EACH-20]]
-
 ![[EACH-21]]
 
 ![[EACH-22]]
@@ -242,8 +203,6 @@ Jedes Element hat seinen Ort: den Ort des `for-each`, dahinter seinen Schlüssel
 ![[EACH-23]]
 
 ![[EACH-24]]
-
-![[EACH-25]]
 
 ![[EACH-26]]
 
@@ -253,11 +212,9 @@ Jedes Element hat seinen Ort: den Ort des `for-each`, dahinter seinen Schlüssel
 
 ![[EACH-29]]
 
-Den Hinweis zu `:key` ohne Zustand im Körper, die Warnung ohne `:key` und was hinter `:key` stehen darf, prüft der Prüfer mit dem, was [[64-collections]] über Sammlungen und Zustand weiß ([[COLL-55]] bis [[COLL-58]]).
+Den Hinweis zu `:key` ohne Zustand im Körper, die Warnung ohne `:key` und was hinter `:key` stehen darf, prüft der Prüfer mit dem, was [[64-collections]] über Sammlungen und Zustand weiß ([[COLL-56]] bis [[COLL-58]]).
 
 ## Events
-
-![[EACH-30]]
 
 ![[EACH-31]]
 

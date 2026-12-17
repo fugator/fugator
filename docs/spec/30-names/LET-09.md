@@ -57,9 +57,9 @@ Zwei `_` unter den Parametern meldet [[FN-07]] nicht, und im Körper ist `_` ein
   (f 2))
 ```
 
-Dass ein Aufruf das Argument an `_` weglassen darf, sagt der Satz nicht. Fehlt es, hält das Modell an wie bei jedem `fn`, dem ein Argument fehlt (Kasten `signatures` in [[20-expressions]]):
+Dass ein Aufruf das Argument an `_` weglassen darf, sagt der Satz nicht. Fehlt es, ist das `E-AUFRUF-01` wie bei jedem `fn`, dem ein Argument fehlt ([[DEFOP-34]]):
 
-```fuga clean open=signatures
+```fuga finding=E-AUFRUF-01@2
 (let [f (fn [_] 1)]
   (f))
 ```
@@ -99,4 +99,4 @@ Auch `_` zählt in der Reihenfolge des `let` mit. Der Name danach sieht in seine
     x))
 ```
 
-Ob der Ausdruck an `_` gerechnet wird, sagt der nächste Satz von P6 ([[LET-16]]); den Satz zu `for-each` trägt [[LET-15]]. Wie die Stelle einer Zelle unter `_` heißt, fragt [[NR-42]]; in `defop` fragt [[NR-48]], was `_` dort heißt.
+Ob der Ausdruck an `_` gerechnet wird, sagt der nächste Satz von P6 ([[LET-16]]); den Satz zu `for-each` trägt [[LET-15]]. Wie die Stelle einer Zelle unter `_` heißt, fragt [[NR-42]]; was `_` im `defop` heißt, sagen [[DEFOP-36]] und [[DEFOP-37]].

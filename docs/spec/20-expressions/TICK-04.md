@@ -2,7 +2,7 @@
 type: rule
 id: TICK-04
 title: "main ohne Ausdruck ist leer"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0038]]"
 implementation: "kein eigener Code. Es folgt aus `tick` (TICK-01): Ohne Ausdruck rechnet ein Tick nichts, sein Wert bleibt `None`, und es entsteht keine Zelle. Dass kein Befund kommt, folgt daraus, dass keine Regel einen meldet"
@@ -17,9 +17,9 @@ Ohne eine einzige Form hat ein Programm keinen Ausdruck, ob es leer ist oder nur
 ; nur ein Kommentar
 ```
 
-Ebenso, wenn auf oberster Ebene nur Definitionen stehen ([[TICK-03]]). Hier meldet der Prüfer auch nichts; das Modell hält aber aus einem anderen Grund an: Niemand ruft `f` auf, und den Körper eines `defop`, den niemand aufruft, rechnet es nie ([[DEFOP-02]], Kasten `signatures`):
+Ebenso, wenn auf oberster Ebene nur Definitionen stehen ([[TICK-03]]). Den Körper eines `defop`, den niemand aufruft, liest der Prüfer trotzdem ([[DEFOP-02]]); hier findet er nichts:
 
-```fuga clean open=signatures
+```fuga clean
 (defop f [(x Int)] -> Int x)
 ```
 

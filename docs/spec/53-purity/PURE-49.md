@@ -28,9 +28,9 @@ Der Satz nach der Überschrift „Lesen“ in `kern.md` 3 Nr. 8. Lesen macht nic
 (jetzt)
 ```
 
-Ebenso die Bezugsgröße der Island über `(rel k)` ([[RASTER-18]]). Eine Größe als Ergebnis eines `defop` kennt das Modell nicht (Kasten `signatures` in [[20-expressions]]):
+Ebenso die Bezugsgröße der Island über `(rel k)` ([[RASTER-18]]). Eine Größe als Ergebnis eines `defop` kennt das Modell nicht: Den Typ `Size` nennt kein Text, und an ihm hält es an (Kasten `library` in [[20-expressions]]):
 
-```fuga clean open=signatures size=2x1
+```fuga clean open=library size=2x1
 (defop breite [] -> Size (rel 1.0))
 (breite)
 ```

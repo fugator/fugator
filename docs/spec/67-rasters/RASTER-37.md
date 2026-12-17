@@ -3,14 +3,16 @@ type: rule
 id: RASTER-37
 title: "Für Texturen select oder finite"
 status: decided
-source: "E8"
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 implementation: "eval_select in [[RASTER-35]]; finite kennt das Modell nicht."
 ---
 # RASTER-37 Für Texturen select oder finite
 
-> Für Texturen: `select` oder `(finite x ersatz)`.
+> Für eine Wahl je Texel einer Textur gibt es `select` und `(finite x ersatz)`.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Für Texturen: `select` oder `(finite x ersatz)`.“, mit der Quelle E8. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der Satz aus E8, wörtlich ([[ADR-0058]], Z1.56):
 

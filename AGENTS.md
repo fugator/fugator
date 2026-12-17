@@ -5,7 +5,8 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119 and RFC 817
 Draft 0.3, from the first step of the engine on. Fugator is an engine for GPU live coding
 (Rust, wgpu); Fuga is its language. This repository holds the design, a specification that runs,
 and the engine, which begins as a reference on the CPU that the model judges (ADR-0053 to
-ADR-0055). Draft 0.1 (`docs/brainstorming/agents-draft-0.1.md`) stays the source for the rules
+ADR-0055). Beside them, the spikes S1 to S3 measure on real hardware what the architecture
+assumes; they are not the engine (ADR-0084). Draft 0.1 (`docs/brainstorming/agents-draft-0.1.md`) stays the source for the rules
 the larger engine will need.
 
 ## Authority
@@ -54,6 +55,7 @@ were rewritten, the vault would be the same (ADR-0055).
 | `model/` | `spec.py` (load, check, report), `mutation.py`, `selftest.py` | English |
 | `model/drivers/` | checks over many programs or runs | English |
 | `engine/` | the engine: its Rust code and tests, the commit of `main` whose model judges it, and its comparison with that model; `engine/README.md` says what is there | English |
+| `spikes/` | the spikes S1 to S3: programs in Rust that measure on real hardware; not the engine, not judged by the model; their reports lie in `docs/research/` | English |
 | `.claude/skills/` | procedures for agents, one folder each, in the open Agent Skills format | English |
 | `.claude/agents/` | which model plays which role in Claude Code: one short file per role, no procedure | English |
 | `.github/` | the forms for issues, the template for pull requests, the checks that run on each | English |
@@ -80,14 +82,15 @@ Types of notes, properties, blocks and the life of a decision are described in
 13. A proposal names the guarantees it can affect and why they still hold.
 14. Present decisions to Johannes one at a time; roots and real conflicts singly, small
     consequences as a list. Say explicitly which refinements you recorded that he did not name.
-    In a topic package, only roots, conflicts, what is in doubt and what Johannes asks a card for
-    get a card; every other point is decided by his merge of the package's pull request, which
-    names each one (ADR-0047).
+    In a topic package, a point gets a card only where its answer is felt while writing or on
+    stage, shown by a program of a scenario or of the corpus, or where Johannes asks a card for
+    it; every other point is decided by his merge of the package's pull request, which names each
+    one (ADR-0047, ADR-0079).
 
 ## Checks
 
-Run from the repository root. Python 3.13 or newer, standard library only; the tools write
-nothing to disk.
+Run from the repository root. Python 3.11 or newer, standard library only; `spec.py` also runs under
+PyPy. The tools write nothing to disk.
 
 - `python model/spec.py check`: the vault, every example, wording, seals, coverage, drivers,
   guarantees, and this file with the skills. Minutes, almost all of them for the small programs.
@@ -185,6 +188,22 @@ issues of the kind `engine` (ADR-0059).
     sentence 2): values, findings and effects come from the model, through the comparison. Tests
     of the engine SHOULD check relations (no abort, the same bits twice, a value of the right
     kind) and name the rules they rest on by id.
+
+## Working sparingly
+
+Work runs in parallel, but each catching up with `main`, each full run of the checks, each review
+and each seal costs time and tokens. These rules keep that to once where once is enough
+(ADR-0077).
+
+31. Several issues MAY be in work at the same time, also the document and the cards of a package
+    beside the build of another; cards still come one at a time (rule 14).
+32. A branch brings in `main` only when its pull request is the next to be merged, or earlier when
+    its work needs something that has come to `main` since.
+33. Each review with fresh context that a pull request needs happens once; a second only when the
+    first found an objection marked `must`, and none after `main` was brought in, unless the pull
+    request must then change something essential in its rules, examples or code.
+34. Work that would have to be done anew once an open pull request is merged starts after that
+    merge; work that would only have to be adapted MAY run beside it.
 
 ## Skills
 

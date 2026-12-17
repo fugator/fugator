@@ -2,14 +2,17 @@
 type: rule
 id: PURE-08
 title: "Über einen Aufruf derselbe Code"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
+  - "[[ADR-0080]]"
 implementation: "direkt im `fn` [[FN-02]], im Startwert [[PREV-06]], unter `:pure` [[PURE-19]], bei Rekursion [[PURE-27]]; über einen Aufruf im `fn` [[FN-13]] und [[FN-12]], im Startwert [[PREV-09]] und [[DEFOP-18]], unter `:pure` und bei Rekursion dieselben Regeln mit [[PURE-10]]"
 ---
 # PURE-08 Über einen Aufruf derselbe Code
 
-> Über einen Aufruf gilt derselbe Code wie direkt.
+> Wo Reinheit verlangt ist, gilt über einen Aufruf derselbe Code wie direkt.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Über einen Aufruf gilt derselbe Code wie direkt.“, aus [[ADR-0042]]. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der siebte Punkt der Liste zu P1 ([[ADR-0042]]). Der Code hängt an der Stelle, an der Reinheit verlangt ist, nicht daran, ob der Zustand, die Wirkung oder das Gelesene dort steht oder in einem Operator, den sie aufruft. Wo der Befund dann steht, sagt [[PURE-10]].
 

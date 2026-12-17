@@ -24,7 +24,7 @@ N23 ([[ADR-0052]], Karte zu P10). Das Beispiel aus dem Dokument, gerechnet als `
 
 Steht an der Stelle des Delegates keine Funktion, sagen die Typen, was gilt, und das Modell hält an:
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@1
 (fold 0 [1 2] 5)
 ```
 

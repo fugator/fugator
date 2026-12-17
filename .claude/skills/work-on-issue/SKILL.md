@@ -23,6 +23,7 @@ What waits for Johannes is a note in the vault: `python model/spec.py queue`. Wh
    | `record` | `record-decision` | C |
    | `package` | `run-package` | C |
    | `engine` | none; AGENTS.md rules 26 to 30 | A for Rust code and a README; B for the comparison with the model, its commit, a new reason to stop (ADR-0055 sentence 5) and anything else `risk` gives B |
+   | `spike` | none; ADR-0084 | A for Rust code and a README; B for what a spike is built from (ADR-0084 sentence 5) |
    | `tool` | none; AGENTS.md rule 18 | B |
    | `bug` | `check-model` | follows from the fix |
 
@@ -48,7 +49,7 @@ What waits for Johannes is a note in the vault: `python model/spec.py queue`. Wh
     - `STOP`: the change does something that never happens here. Undo that part.
 
     The class is computed. Do not argue with it, and do not split or reshape a change to lower it.
-11. If `main` moved, bring it into your branch: `git fetch origin`, then `git merge origin/main`, and run the checks again: two changes that pass alone can fail together. Do not rebase a branch you have pushed; that needs a force-push, and the pull request is squashed anyway. If an id you took is taken on `main` now, take the next free one and rename the file, its `id` and every link to it. Every job of the checks at GitHub merges `main`, as it is when the job starts, into its own copy of the branch, also in a run started again; the branch itself does not change. So a check that failed only because `main` was broken needs no new push: once `main` passes again, it starts again by itself (`.github/workflows/recheck.yml`). Drafts are not checked at GitHub; marking a pull request ready for review starts its checks.
+11. Bring `main` into your branch only when your pull request is the next to be merged, or earlier when your work needs something that has come to `main` since (AGENTS.md rule 32): `git fetch origin`, then `git merge origin/main`, and run the checks again: two changes that pass alone can fail together. Do not rebase a branch you have pushed; that needs a force-push, and the pull request is squashed anyway. If an id you took is taken on `main` now, take the next free one and rename the file, its `id` and every link to it. Every job of the checks at GitHub merges `main`, as it is when the job starts, into its own copy of the branch, also in a run started again; the branch itself does not change. So a check that failed only because `main` was broken needs no new push: once `main` passes again, it starts again by itself (`.github/workflows/recheck.yml`). Drafts are not checked at GitHub; marking a pull request ready for review starts its checks.
 
 ## The pull request
 

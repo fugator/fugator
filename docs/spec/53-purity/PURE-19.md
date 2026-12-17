@@ -2,18 +2,21 @@
 type: rule
 id: PURE-19
 title: "Der Code unter :pure"
-status: proposed
+status: decided
 diagnostic: E-REIN-06
 decisions:
   - "[[ADR-0042]]"
+  - "[[ADR-0080]]"
 ---
 # PURE-19 Der Code unter `:pure`
 
-> Körper eines `defop` mit `:pure`: E-REIN-06 (F56, F69, F74).
+> Was im Körper eines `defop` mit `:pure` nicht rein ist, ist `E-REIN-06`.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Körper eines `defop` mit `:pure`: E-REIN-06 (F56, F69, F74).“, aus [[ADR-0042]]. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der zweite Punkt der Liste zu P1 ([[ADR-0042]]): ein Code für die Stelle, gleich ob dort Zustand entsteht (F56), eine Wirkung steht (F69) oder ein Operator aufgerufen wird, der eine hat (F74). F69 und F74 senden an `pult`, ohne es zu deklarieren; ihr Fall steht hier mit `warne` aus [[FN-14]].
 
-F56 aus der Probe ohne seine Kopfzeilen: Der Satz verlangt E-REIN-06 in Zeile 3. Das Modell meldet ihn und hält an `fill` an (Kasten `library` in [[20-expressions]]), an `output` (Kasten `outputs` in [[62-effects]]) und daran, dass es keinen Aufruf von `traege` findet, denn den in `fill` liest es nicht (Kasten `signatures`, [[DEFOP-02]]); ein Beispiel mit Befund und Halt zugleich steht als Python-Sitzung:
+F56 aus der Probe ohne seine Kopfzeilen: Der Satz verlangt E-REIN-06 in Zeile 3. Das Modell meldet ihn und hält an `fill` an (Kasten `library` in [[20-expressions]]) und an `output` (Kasten `outputs` in [[62-effects]]); ein Beispiel mit Befund und Halt zugleich steht als Python-Sitzung:
 
 ```pycon
 >>> facts = gather(read('''(defop traege [(x Float)] -> Float

@@ -2,7 +2,7 @@
 type: rule
 id: TICK-06
 title: "Die Ausdrücke von main sind ein Körper"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0041]]"
 implementation: "kein eigener Code: `tick` ([[TICK-01]]) rechnet die Ausdrücke von `main` als Körper (`evaluate_body`), und [[LET-12]] prüft sie wie jeden Körper"
@@ -27,9 +27,9 @@ Das Beispiel von [[TICK-01]]: `(+ 0 1)` ist ein `Int` vor dem letzten Ausdruck, 
 2
 ```
 
-`(send 1 -> p)` hat den Typ `Unit` ([[EFFECT-19]]) und darf deshalb vor dem letzten Ausdruck stehen. Nach dem Satz sendet `main` in jedem Tick 1 an `p`, und sein Wert ist 2. Ob `main` einen Port `p` hat, den niemand deklariert, ist offen, und dort hält das Modell an (Kasten `main-ports` in [[62-effects]]):
+`(send 1 -> p)` hat den Typ `Unit` ([[EFFECT-19]]) und darf deshalb vor dem letzten Ausdruck stehen. Nach dem Satz sendet `main` in jedem Tick 1 an `p`, und sein Wert ist 2; `p` ist ein Ausgang von `main` ([[PORT-32]]):
 
-```fuga clean open=main-ports
+```fuga clean value=2,2 effects=1->p,1->p
 (send 1 -> p)
 2
 ```

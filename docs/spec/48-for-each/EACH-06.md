@@ -2,7 +2,7 @@
 type: rule
 id: EACH-06
 title: "Mehrere Listen laufen bis zur kürzesten Länge"
-status: decided
+status: dropped
 source: "befunde E2"
 decisions:
   - "[[ADR-0052]]"
@@ -10,6 +10,8 @@ decisions:
 # EACH-06 Mehrere Listen laufen bis zur kürzesten Länge
 
 > `for-each` ist die einzige Form "pro Element" (`:index`, mehrere Listen mit kürzester Länge).
+
+Die Regel ist mit [[ADR-0080]] (Karte 4) weggefallen: [[EACH-01]] sagt, dass `for-each` die einzige Form pro Element ist; `:index` sagen [[EACH-04]] und [[EACH-09]], mehrere Listen bis zur kürzesten [[EACH-10]]. Ihre Beispiele, die dort noch fehlten, und ihr Code stehen jetzt dort; was hier folgt, steht als Zeugnis, und das Modell lädt es nicht mehr.
 
 Der Satz aus E2 in `korpus/befunde.md`, wörtlich. kern 5.2 Nr. 2 sagt dafür „Mehrere Sammlungen laufen bis zur kürzesten Länge.“; wo kern anders lautet als die Befunde, gilt nach seiner Vorrede deren Wortlaut, und Z15 macht ihn zur Regel ([[ADR-0052]]). „Listen“ heißt hier Listen und `Seq`: Ein Pool und Events stehen allein ([[COLL-21]], Karte zu P4).
 

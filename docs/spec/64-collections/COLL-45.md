@@ -31,5 +31,5 @@ def eval_iterate_all(node, env, run):
     stages = [start]
     for i in range(steps(node, n, env, run)):
         stages.append(call(f, [stages[-1], i], run, node))
-    return items(stages, f'iterate-all in Zeile {node.line}')
+    return Items(stages)
 ```

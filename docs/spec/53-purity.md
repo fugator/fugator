@@ -36,8 +36,6 @@ Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufste
 
 ## Rein und umgebungsfrei
 
-![[PURE-36]]
-
 ![[PURE-05]]
 
 ![[PURE-06]]
@@ -60,15 +58,11 @@ Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufste
 
 ![[PURE-53]]
 
-![[PURE-54]]
-
 ## Namen im Operator
 
 ![[PURE-14]]
 
 ## Funktions- und Typargumente
-
-![[PURE-55]]
 
 ![[PURE-15]]
 
@@ -81,6 +75,8 @@ Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufste
 ![[PURE-13]]
 
 ![[NR-47]]
+
+![[PURE-58]]
 
 ![[PURE-11]]
 
@@ -164,9 +160,6 @@ Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufste
 
 ## Was das Modell noch nicht enthält
 
-> [!missing] methods
-> Methoden von Interfaces und ihre Instanzen. Eine Methode ist umgebungsfrei (`kern.md` 3 Nr. 3, Nachtrag vom 03.12.2026; [[PURE-22]], [[PURE-23]]), und ein Fehler in ihr steht in der Instanz ([[PURE-24]]). Das Modell kennt weder Interfaces noch Instanzen; sie kommen mit den Interfaces aus „Werte und Typen“ ([[ADR-0036]], Kasten `interfaces` in [[59-interfaces]]).
-
 > [!missing] depth
 > Die Grenze der Tiefe ([[PURE-29]] bis [[PURE-32]]): eine großzügige Vorgabe, die die Island ändern kann. Wie das Wort an der Island heißt und wo die Zahl steht, kommt mit den anderen Grenzen; bis dahin hat sie im Modell keine Schreibweise ([[ADR-0042]], Folgen). Das Modell rechnet Rekursion bis vier Aufrufe tief, denn so viele braucht `(hoch 3)` = 8 ([[PURE-26]]), und hält beim fünften Aufruf eines Operators an, der in einem Kreis liegt ([[PURE-30]], [[PURE-31]]). Ein Operator, der sich ohne Ende selbst aufruft, und zwei, die einander aufrufen:
 
@@ -182,7 +175,7 @@ Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufste
 ```
 
 > [!missing] pure-places
-> Stellen, an denen Reinheit oder Umgebungsfreiheit verlangt ist und die das Modell nicht kennt: Slots von `draw` ([[PURE-11]]), Ausdrücke und Delegates in Deklarationen ([[PURE-13]]), `Migrate`, `:else` an Feldern und an `Stored` und Delegates von `Test … :expect` ([[PURE-21]]). Bis sie im Modell sind, hält es an ihren Köpfen an wie an jedem, den es nicht kennt (Kasten `library` in [[20-expressions]]). Die Delegates von `filter`, `fold` und `iterate` und `:init` eines Pools kennt es ([[64-collections]]). Kommen Deklarationen ins Modell, hält es an [[NR-47]] an, wo eine Deklaration, die der Host außerhalb eines Ticks auswertet, etwas liest, Zustand oder eine Wirkung hat, bis die Frage beantwortet ist. Den `:default` eines `Control` kennt es ([[PORT-29]]); wo er liest, Zustand hat oder wirkt, hält es an der Frage [[NR-73]] an, wer ihn auswertet.
+> Stellen, an denen Reinheit oder Umgebungsfreiheit verlangt ist und die das Modell nicht kennt: Slots von `draw` ([[PURE-11]]), Ausdrücke und Delegates in Deklarationen ([[PURE-13]]), `Migrate`, `:else` an Feldern und Delegates von `Test … :expect` ([[PURE-21]]); `:else` an `Stored` kennt es ([[65-stored]]). Bis sie im Modell sind, hält es an ihren Köpfen an wie an jedem, den es nicht kennt (Kasten `library` in [[20-expressions]]). Die Delegates von `filter`, `fold` und `iterate` und `:init` eines Pools kennt es ([[64-collections]]). Kommen Deklarationen ins Modell, meldet der Prüfer mit `E-FREI-01`, wo eine Deklaration, die der Host außerhalb eines Ticks auswertet, etwas liest, Zustand oder eine Wirkung hat ([[PURE-58]]); am `:else` eines `Stored` tut er das schon ([[65-stored]]). Den `:default` eines `Control` kennt es ([[PORT-29]]); wo er liest, Zustand hat oder wirkt, hält es an der Frage [[NR-73]] an, wer ihn auswertet.
 
 ## Kleine Programme
 

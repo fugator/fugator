@@ -2,14 +2,17 @@
 type: rule
 id: PURE-21
 title: "Wo umgebungsfrei verlangt ist: E-FREI-01"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
-implementation: "noch keine: Das Modell kennt Methoden, `Migrate`, `:else` an Feldern, `Stored` und `Test` nicht (Kästen `methods` und `pure-places` in [[53-purity]])"
+  - "[[ADR-0080]]"
+implementation: "für Methoden `not_free_of_environment` in [[59-interfaces]] ([[PURE-22]]), für `:else` an `Stored` `else_free` in [[65-stored]]; `Migrate`, `:else` an Feldern und `Test` kennt das Modell nicht (Kasten `pure-places` in [[53-purity]]), und eine Wirkung in einer Methode meldet es noch nicht, es hält an ihr an (Kasten `effect-purity` in [[62-effects]])"
 ---
 # PURE-21 Wo umgebungsfrei verlangt ist: E-FREI-01
 
-> Wo umgebungsfrei verlangt ist, in Methoden, `Migrate`, `:else` an Feldern und an `Stored` und in Delegates von `Test … :expect`: E-FREI-01, für Gelesenes, Zustand und Wirkung (F28, F29, F33, F34).
+> Wo umgebungsfrei verlangt ist, in Methoden, `Migrate`, `:else` an Feldern und an `Stored` und in Delegates von `Test … :expect`, sind Gelesenes, Zustand und Wirkung `E-FREI-01` (F28, F29, F33, F34).
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Wo umgebungsfrei verlangt ist, in Methoden, `Migrate`, `:else` an Feldern und an `Stored` und in Delegates von `Test … :expect`: E-FREI-01, für Gelesenes, Zustand und Wirkung (F28, F29, F33, F34).“, aus [[ADR-0042]]. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der vierte Punkt der Liste zu P1 ([[ADR-0042]]). Umgebungsfrei ist, was rein ist und nichts liest (kern 3 Nr. 1, Nachtrag vom 03.12.2026); die Orte stehen in `kern.md` 9.1. Ein Code gilt hier für alles, was die Stelle verbietet, auch für Zustand und Wirkung. Für Methoden sagen [[PURE-22]] und [[PURE-23]] mehr.
 

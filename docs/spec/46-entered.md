@@ -19,9 +19,9 @@ needs:
 
 ## Was der Prüfer an `(entered?)` aufschreibt
 
-Der Prüfer schreibt jedes `(entered?)` auf; [[ENTER-09]] und Regeln späterer Kapitel lesen daraus. Mit Argumenten ist der Aufruf nicht bestimmt (Kasten `signatures`), auch in einem Zweig, der nie läuft.
+Der Prüfer schreibt jedes `(entered?)` auf; [[ENTER-09]] und Regeln späterer Kapitel lesen daraus. Mit Argumenten ist der Aufruf `E-AUFRUF-01` ([[DEFOP-34]]), auch in einem Zweig, der nie läuft.
 
-Bindet ein `let` oder ein Parameter den Namen `entered?` oder heißt ein `defop` so ([[DEFOP-08]]), ist sein Aufruf der Aufruf dieses Werts, wie am Kopf jedes Aufrufs ([[20-expressions]]); ist der Wert keine Funktion, ist das Programm nicht bestimmt (Kasten `signatures`). Ein solcher Aufruf ist kein `(entered?)`, und der Prüfer schreibt ihn nicht auf. Bindet ein `let` den Namen `entered?`, verdeckt die Bindung den eingebauten Wert im ganzen `let`, auch vor ihr ([[LET-08]]). Die Argumente liest der Prüfer in jedem Fall wie bei jedem Aufruf. Wo die Beispiele dazu einen Wert ergeben, rufen sie einen `fn` auf ([[50-fn]]).
+Bindet ein `let` oder ein Parameter den Namen `entered?` oder heißt ein `defop` so ([[DEFOP-08]]), ist sein Aufruf der Aufruf dieses Werts, wie am Kopf jedes Aufrufs ([[20-expressions]]); ist der Wert keine Funktion, ist das `E-TYP-09` ([[54-types]]). Ein solcher Aufruf ist kein `(entered?)`, und der Prüfer schreibt ihn nicht auf. Bindet ein `let` den Namen `entered?`, verdeckt die Bindung den eingebauten Wert im ganzen `let`, auch vor ihr ([[LET-08]]). Die Argumente liest der Prüfer in jedem Fall wie bei jedem Aufruf. Wo die Beispiele dazu einen Wert ergeben, rufen sie einen `fn` auf ([[50-fn]]).
 
 Das Bit eines Kontexts ist eine Zelle (E16 Regel 6: "`entered?` ist eine Zelle"). Sie trägt den Ort des Zweigs, dessen Eintritt sie festhält, und einen Namen, den kein Name in Fuga haben kann. Dieser Ort liegt im umgebenden Kontext, dem das Bit gehört ([[ENTER-04]]); die oberste Ebene hat den leeren Ort.
 
@@ -32,9 +32,7 @@ TOP = ()                # the place of the top level, around every other place
 
 @scanner('entered?')
 def scan_entered(node, scope, owner, facts):
-    if len(node.items) > 1:
-        leave_open(facts, 'signatures', f'entered? mit Argumenten in Zeile {node.line}')
-    else:
+    if len(node.items) == 1:
         facts.note('entered', node)
     for item in node.items[1:]:
         scan(item, scope, owner, facts)
@@ -50,7 +48,7 @@ def scan_entered(node, scope, owner, facts):
   (entered? 2))
 ```
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@2
 (let [entered? true]
   (entered?))
 ```
@@ -62,11 +60,11 @@ Auch im Körper eines `reset-when` ist ein solcher Aufruf kein `(entered?)`:
   (reset-when false (entered?)))
 ```
 
-```fuga finding=W-ZUSTAND-03@1 open=signatures
+```fuga finding=E-AUFRUF-01@1,W-ZUSTAND-03@1
 (entered? (prev 1 0))
 ```
 
-```fuga clean open=signatures
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@1
 (if true 1 (entered? 5))
 ```
 
@@ -110,6 +108,18 @@ Ein `reset-when` und ein `every-when` sind keine Kontexte im Sinn von [[ENTER-02
 
 ![[ENTER-11]]
 
+## Nach einem Swap oder Neustart
+
+Was ein Swap als Eintritt zählt, regelt E16 Regel 6 (kern 4.4 Nr. 4); den Swap selbst beschreibt [[69-swap]]. Neu eingespielter Code tritt ein, wo er ein neuer Kontext ist; ein `(entered?)`, das ein Swap in einen zugeordneten Kontext schreibt, auch auf die oberste Ebene, liest dessen Bit. Ein Kontext, der aus der Ablage zurückkommt, gehört zum Ablauf eines Swaps (Kasten `probation` in [[69-swap]]). Nach `:resume` rechnet eine Island mit ihren Zellen weiter, auch mit dem Bit ihrer obersten Ebene ([[STORE-23]]), und `(entered?)` ist dort nicht wahr.
+
+![[ENTER-12]]
+
+![[ENTER-13]]
+
+![[ENTER-14]]
+
+![[ENTER-15]]
+
 ## Wozu
 
 Was beim Eintritt geschehen soll, schreibt man mit `(entered?)` (E7). `:on-enter :reset` steht für `(reset-when (entered?) k)` (kern 1.2). Die Umschreibung selbst löst das Modell noch nicht auf (Kasten `rewrites` in [[40-state]]); die ausgeschriebene Form rechnet es. Ein Zähler, der bei jedem Eintritt in seinen Zweig von vorn beginnt; der Zweig pausiert im zweiten Tick:
@@ -140,22 +150,38 @@ In der Bedingung steht `(entered?)` nicht im Körper; es liest den Kontext, in d
 ### Andere Kontexte
 
 > [!missing] match-entry
-> Ein Zweig von `match` ist ein Kontext wie ein Zweig von `if` (kern 4.4 Nr. 1); derselbe Zweig mit anderem Payload ist kein Eintritt (kern 4.4 Nr. 2). Das Modell kennt `match` noch nicht.
+> Ein Zweig von `match` ist ein Kontext wie ein Zweig von `if` (kern 4.4 Nr. 1); derselbe Zweig mit anderem Payload ist kein Eintritt (kern 4.4 Nr. 2). Das Modell rechnet `match` ([[58-match]]), schreibt für seine Zweige aber kein Bit; wo ein `(entered?)` in einem Zweig gelesen würde, hält es an.
 
-```fuga clean open=library
-(let [p 1]
-  (match p
-    (1 (entered?))
-    (_ false)))
+```fuga clean open=match-entry
+(defenum Phase (A) (B))
+(let [t (+ (prev t 0) 1)]
+  (match (if (< t 2) (A) (B))
+    ((A) (entered?))
+    ((B) (entered?))))
 ```
 
-### Swap und `:resume`
+Ebenso über einen Operator, der am Ort seines Aufrufs liest ([[DEFOP-17]]):
 
-> [!missing] swap-entry
-> Auf oberster Ebene ist `(entered?)` auch für neu eingespielten Code wahr (kern 4.4 Nr. 4). Was ein Swap als Eintritt zählt, regelt E16 Regel 6: Ein zugeordneter Kontext tritt nicht ein, ein neuer tritt ein, und einer, der aus der Ablage zurückkommt, tritt ein wie ein Zweig, der inaktiv war. Das Modell kennt keinen Swap; ein Lauf hat eine Fassung des Programms.
+```fuga clean open=match-entry
+(defenum Phase (A) (B))
+(defop frisch [] -> Bool (entered?))
+(match (A)
+  ((A) (frisch))
+  ((B) false))
+```
 
-> [!missing] resume-entry
-> Nach `:resume` ist `(entered?)` auf oberster Ebene nicht wahr (kern 4.4 Nr. 4). Das Modell kennt weder `:resume` noch Snapshots; jeder Lauf beginnt mit leeren Zellen.
+Ein Literal ist kein Muster ([[MATCH-01]]); am `(entered?)` im Zweig hält das Modell daneben an, wie die Sitzung zeigt:
+
+```pycon
+>>> facts = gather(read('''(let [p 1]
+...   (match p
+...     (1 (entered?))
+...     (_ false)))'''))
+>>> [(f.code, f.line) for f in RULES['MATCH-01'](facts)]
+[('E-MUSTER-01', 3)]
+>>> [u.split(':')[0] for u in facts.undetermined]
+['match-entry']
+```
 
 ### Fehlende Werte
 

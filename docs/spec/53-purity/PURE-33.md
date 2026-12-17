@@ -2,14 +2,17 @@
 type: rule
 id: PURE-33
 title: "Ebenso ein `fn` unter `:pure`, in einer Methode und in einem rekursiven Operator"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
-implementation: "kein eigener Code: [[FN-02]] und [[FN-13]] für den `fn`, [[PURE-19]] und [[PURE-27]] für die Stelle, in der er liegt; Methoden kennt das Modell nicht (Kasten `methods` in [[53-purity]])"
+  - "[[ADR-0080]]"
+implementation: "kein eigener Code: [[FN-02]] und [[FN-13]] für den `fn`, [[PURE-19]] und [[PURE-27]] für die Stelle, in der er liegt; für eine Methode `not_free_of_environment` in [[59-interfaces]] ([[PURE-22]])"
 ---
 # PURE-33 Ebenso ein `fn` unter `:pure`, in einer Methode und in einem rekursiven Operator
 
-> Ebenso ein `fn` unter `:pure`, in einer Methode oder in einem rekursiven Operator.
+> Auch ein `fn` unter `:pure`, in einer Methode oder in einem rekursiven Operator bekommt seinen Befund neben dem der Stelle, in der er liegt.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Ebenso ein `fn` unter `:pure`, in einer Methode oder in einem rekursiven Operator.“, aus [[ADR-0042]]. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der zweite Satz im achten Punkt der Liste zu P1 ([[ADR-0042]]). „Ebenso“ zeigt auf den ersten Satz, [[PURE-09]]: „Liegt eine Stelle in einer anderen, bekommt jede ihren Befund, wie ADR-0032 (Folgen) es für einen `fn` im Startwert festhält: E-REIN-05 und E-REIN-01.“ Hat ein `fn` eigenen Zustand, bekommt er E-REIN-01 ([[FN-02]]), und die Stelle, in der er liegt, bekommt ihren eigenen Code ([[PURE-08]]): unter `:pure` E-REIN-06 ([[PURE-19]]), in einer Methode E-FREI-01 ([[PURE-21]]), in einem rekursiven Operator E-REKURSION-01 ([[PURE-27]]). Wo die Befunde stehen, sagen [[PURE-34]] und [[PURE-10]].
 
@@ -22,9 +25,9 @@ Unter `:pure` verlangt der Satz E-REIN-06 für den Körper und E-REIN-01 für de
 (p 1)
 ```
 
-In einer Methode verlangt er E-FREI-01 in der Instanz und E-REIN-01 für den `fn`, beide in Zeile 4. Das Modell kennt Interfaces nicht:
+In einer Methode verlangt er E-FREI-01 in der Instanz und E-REIN-01 für den `fn`, beide in Zeile 4:
 
-```fuga open=library
+```fuga finding=E-FREI-01@4,E-REIN-01@4
 (definterface Glatt [t]
   (glatt [(x t)] -> t))
 (instance Glatt Int

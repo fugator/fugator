@@ -5,7 +5,7 @@ title: "Der Rang zählt überall, wo ein Satz den Element-Schlüssel nennt"
 status: decided
 decisions:
   - "[[ADR-0052]]"
-implementation: "noch keine: `new-id` gehört zur Bibliothek (Kasten `library` in [[20-expressions]]), und einen Swap kennt das Modell nicht (Kasten `swap-entry` in [[46-entered]])"
+implementation: "`new-id` gehört zur Bibliothek (Kasten `library` in [[20-expressions]]); beim Swap gibt `frame` ([[69-swap]]) jedem Element die Zellen des Elements mit demselben Schlüssel und Rang"
 ---
 # EACH-29 Der Rang zählt überall, wo ein Satz den Element-Schlüssel nennt
 
@@ -18,4 +18,22 @@ Antwort A auf die Karte zu N3 ([[ADR-0052]]): „Rang zählt überall“. E8 bil
   (new-id x))
 ```
 
-Beim Swap bekommt jedes Element den Zustand, den das Element mit demselben Schlüssel und demselben Rang vorher hatte. Einen Swap kennt das Modell nicht; ein Lauf hat eine Fassung des Programms.
+Beim Swap bekommt jedes Element den Zustand, den das Element mit demselben Schlüssel und demselben Rang vorher hatte ([[SWAP-07]]). Hier haben zwei Elemente den Schlüssel 2; jedes zählt nach dem Swap mit seinem Rang weiter:
+
+```fuga clean value=[1|2|2],[2|4|4],[4|8|8],[6|12|12]
+(for-each [x [1 2 2] :key x]
+  (let [c (+ (prev c 0) x)] c))
+;; === swap 2
+(for-each [x [1 2 2] :key x]
+  (let [c (+ (prev c 0) (* 2 x))] c))
+```
+
+Der Rang zählt, nicht der Wert: 2 und 4 haben denselben Schlüssel 0. Nach dem Swap steht 4 vorn und bekommt die Zelle des ersten Elements mit diesem Schlüssel, die vorher zu 2 gehörte; 2 bekommt die Zelle von 4:
+
+```fuga clean value=[1|2|4],[2|4|8],[3|8|10],[4|12|12]
+(for-each [x [1 2 4] :key (mod x 2)]
+  (let [c (+ (prev c 0) x)] c))
+;; === swap 2
+(for-each [x [1 4 2] :key (mod x 2)]
+  (let [c (+ (prev c 0) x)] c))
+```

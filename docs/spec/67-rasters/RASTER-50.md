@@ -3,14 +3,16 @@ type: rule
 id: RASTER-50
 title: "Formate nach Texel-Typ"
 status: decided
-source: "E9 Regel 15"
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 implementation: "Ein Float ist im Modell binary32 ([[NUM-11]]), ein Int 32 Bit ([[NUM-03]]); Color und :format kennt das Modell nicht."
 ---
 # RASTER-50 Formate nach Texel-Typ
 
-> Formate nach Texel-Typ: `Color` 16 Bit Float, sonstige Floats 32 Bit, Int und Enum 32 Bit Integer, Bool 8 Bit; `:format` überschreibt.
+> Das Format eines Rasters folgt seinem Texel-Typ: `Color` 16 Bit Float, sonstige Floats 32 Bit, `Int` und Enum 32 Bit Integer, `Bool` 8 Bit, und `:format` überschreibt es.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Formate nach Texel-Typ: `Color` 16 Bit Float, sonstige Floats 32 Bit, Int und Enum 32 Bit Integer, Bool 8 Bit; `:format` überschreibt.“, mit der Quelle E9 Regel 15. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der Satz aus E9 Regel 15, wörtlich ([[ADR-0058]], Z1.40). Ein Texel vom Typ `Float` hat 32 Bit, wie jeder `Float` im Modell:
 
@@ -20,7 +22,7 @@ Der Satz aus E9 Regel 15, wörtlich ([[ADR-0058]], Z1.40). Ein Texel vom Typ `Fl
 
 `Color` und `:format` kennt das Modell nicht:
 
-```fuga clean open=signatures size=2x1
+```fuga clean open=raster-signatures size=2x1
 (generate (rel 1.0) (fn [p] 0.1) :format :r16f)
 ```
 

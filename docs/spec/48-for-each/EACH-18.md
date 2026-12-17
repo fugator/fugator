@@ -5,11 +5,14 @@ title: "Der Zustand endet, wenn der Schlüssel in einem Lauf fehlt"
 status: decided
 decisions:
   - "[[ADR-0052]]"
+  - "[[ADR-0080]]"
 implementation: "folgt aus `ended` in [[EACH-16]]"
 ---
 # EACH-18 Der Zustand endet, wenn der Schlüssel in einem Lauf fehlt
 
-> Er endet im ersten Tick, in dem der `for-each` läuft und der Schlüssel fehlt; kommt der Schlüssel wieder, beginnt er mit dem Startwert.
+> Der Zustand eines Elements endet im ersten Tick, in dem der `for-each` läuft und sein Schlüssel fehlt; kommt der Schlüssel wieder, beginnt der Zustand mit dem Startwert.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Er endet im ersten Tick, in dem der `for-each` läuft und der Schlüssel fehlt; kommt der Schlüssel wieder, beginnt er mit dem Startwert.“, aus [[ADR-0052]]. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der zweite Satz von Z1 ([[ADR-0052]]). Der Schlüssel 7 fehlt in Tick 3; sein Zähler beginnt in Tick 4 wieder bei 1:
 

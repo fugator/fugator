@@ -10,6 +10,8 @@ needs:
   - "[[30-names]]"
   - "[[35-if]]"
   - "[[40-state]]"
+  - "[[65-stored]]"
+  - "[[69-swap]]"
   - "[[80-guarantees]]"
 ---
 # Ein Programm prüfen und laufen lassen
@@ -18,7 +20,7 @@ Die zwei Eingänge, die das Werkzeug und die Treiber benutzen. Dieses Kapitel en
 
 ## Prüfen
 
-Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an denen der Prüfer nicht weiterkam. An einer Frage hält er beim Gang an, in einer Regel, die dann keinen Befund mehr gibt, oder in einer Regel, die ihren Befund gibt und an einer anderen Stelle offen lässt, ob noch einer dazukommt ([[FN-02]], [[NR-57]]).
+Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an denen der Prüfer nicht weiterkam. An einer Frage hält er beim Gang an, in einer Regel, die dann keinen Befund mehr gibt, oder in einer Regel, die ihren Befund gibt und an einer anderen Stelle offen lässt, ob noch einer dazukommt ([[FN-15]]).
 
 Beide Eingänge nehmen die Bezugsgröße von `main` mit ([[ADR-0062]]): `(B, H)`, wo ein Beispiel sie mit `size=` nennt; `()` für ein Beispiel ohne das Attribut, in dem `main` keine Bezugsgröße hat; nichts, wo niemand eine Größe nennt, wie in den Treibern. Was daraus folgt, sagt [[RASTER-17]].
 
@@ -36,6 +38,8 @@ def check(trees, size=None):
 
 
 def check_text(text, size=None):
+    if len(versions(text)) > 1:
+        return check_versions(text, size)
     try:
         trees = read(text)
     except ReadError as stop:
@@ -43,6 +47,16 @@ def check_text(text, size=None):
     except Unspecified as stop:                           # reading itself stops at an open question or a box
         return [], [str(stop)]
     return check(trees, size)
+
+
+def check_versions(text, size=None):
+    """A block with lines ;; ===: each version checked on its own with the lines of the block, and what is checked
+    between two versions (ADR-0076)."""
+    texts = list(dict.fromkeys(v.text for v in versions(text)))
+    seen = [check_text(t, size) for t in texts]
+    between = [f for before, after in zip(texts, texts[1:]) for check_between in BETWEEN for f in check_between(before, after)]
+    return (sorted([f for findings, _ in seen for f in findings] + between, key=lambda f: (f.line, f.code)),
+            [q for _, undetermined in seen for q in undetermined])
 ```
 
 ```pycon
@@ -82,7 +96,7 @@ def run_text(text, ticks, size=None):
     if undetermined:
         question, _, what = undetermined[0].partition(': ')
         raise Unspecified(question, what)
-    return run_ticks(read(text), ticks, size)
+    return run_session(text, ticks, size)
 ```
 
 ```pycon

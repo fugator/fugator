@@ -7,6 +7,7 @@ needs:
   - "[[00-foundations]]"
   - "[[10-reading]]"
   - "[[20-expressions]]"
+  - "[[54-types]]"
   - "[[60-islands]]"
 ---
 # Zusagen und Annahmen
@@ -79,7 +80,7 @@ Nicht verglichen wird, wo der Prüfer an einem der beiden anhält, und wo keines
 (None, None, None)
 ```
 
-Ob ein Name in `p` vorkommt, sagt ein Blatt von `p`, das so heißt. Ob `p` ein Ausdruck ist und keine Definition, sagt [[TICK-03]]; Deklarationen ([[TICK-05]]) kennt das Modell nicht, an ihnen hält es an. `wrapped` vergleicht `p` mit `p` in einer Form; hält der Prüfer schon an `p` an, gibt es nichts zu vergleichen, und die Form wird gar nicht erst beurteilt.
+Ob ein Name in `p` vorkommt, sagt ein Blatt von `p`, das so heißt. Ob `p` ein Ausdruck ist und keine Definition, sagt [[TICK-03]]; Deklarationen ([[TICK-05]]) kennt das Modell nicht, an ihnen hält es an. Ob `p` eine Funktion liefert, wovon [[ZS-20]], [[ZS-21]] und [[ZS-23]] es ausnehmen ([[ADR-0063]], F5), sagt der Typ, den der Prüfer der Typen dem Wert von `main` gibt ([[54-types]]); eine Definition vor `p` kennt er dabei nicht, und ein Name, den sie brächte, hat hier keinen Typ. `wrapped` vergleicht `p` mit `p` in einer Form; hält der Prüfer schon an `p` an, gibt es nichts zu vergleichen, und die Form wird gar nicht erst beurteilt.
 
 ```python
 def occurs(name, text):
@@ -92,6 +93,12 @@ def occurs(name, text):
 def expression(text):
     """Whether the program is an expression and no definition."""
     return bool(expressions(read(text)))
+
+
+def gives_function(text):
+    """Whether the expression gives a function, by the type the checker of types finds for the value of main."""
+    typ = resolved(typing(gather(read(text))).main)
+    return isinstance(typ, Con) and typ.name == 'Fn'
 
 
 def wrapped(text, judge, form):
@@ -107,6 +114,8 @@ def wrapped(text, judge, form):
 (True, False)
 >>> expression('(+ 1 2)'), expression('(defop g [] -> Int 1)')
 (True, False)
+>>> gives_function('(fn [x] (* x 2.0))'), gives_function('(let [f (fn [x] (* x 2.0))] (f 1.0))'), gives_function('[(fn [x] x)]')
+(True, False, False)
 ```
 
 ![[ZS-20]]
@@ -118,3 +127,15 @@ def wrapped(text, judge, form):
 ![[ZS-23]]
 
 ![[ZS-24]]
+
+## Zusagen über Swap und Neustart
+
+Vier Zusagen sprechen über Läufe mit einem Swap oder einem Neustart ([[65-stored]], [[69-swap]]), alle aus N1 ([[ADR-0074]], Z6). Auch sie sprechen über ganze Programme: Das Programm, das ihre Funktion beurteilen lässt, ist ein Block mit Zeilen `;; === swap k` oder `;; === restart k`, und eine Definition vor `p` steht vor jeder Fassung ([[ADR-0076]]). Sie vergleichen nur, wo das Modell `p` Werte gibt: Ein Programm mit einem Fehler läuft nicht und hat keinen Zustand, den ein Swap oder Neustart ändern könnte.
+
+![[ZS-26]]
+
+![[ZS-27]]
+
+![[ZS-28]]
+
+![[ZS-29]]

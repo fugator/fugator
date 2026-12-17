@@ -2,10 +2,10 @@
 type: rule
 id: EFFECT-04
 title: "Unit in anderen Typen"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0041]]"
-implementation: "noch keine: Typen kennt das Modell nur als `Int`, `Float`, `Bool` und `Unit` und hält an jedem anderen an, auch an einem, in dem `Unit` steht ([[DEFOP-02]], Kasten `signatures` in [[20-expressions]])"
+implementation: "folgt aus dem Gerüst: `type_from` in [[54-types]] liest `Unit` wie jeden Typ, auch in einem anderen; eine Island im Programmtext kennt das Modell nicht (Kasten `library` in [[20-expressions]], `island-syntax` in [[60-islands]])"
 ---
 # EFFECT-04 `Unit` in anderen Typen
 
@@ -22,4 +22,17 @@ Aus 35-speichern, gekürzt. Das Ziel `files` holt dort `(use core show files)`. 
   :in [(jetzt (Events Unit) :from sichern)]
   (for-each [_ jetzt]
     (send (WriteFile "data/letztes-bild.strokes" "") -> files)))
+```
+
+Im Modell steht `Unit` in einer Liste, einem Parameter und einem Feld:
+
+```fuga clean value=2
+(defop zaehle [(xs (List Unit))] -> Int (count xs))
+(zaehle [(nothing) (nothing)])
+```
+
+```fuga clean value=()
+(defrecord Leer (x Unit))
+(let [l (Leer :x (nothing))]
+  l.x)
 ```

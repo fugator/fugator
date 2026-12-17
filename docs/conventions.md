@@ -4,7 +4,7 @@ title: "Vereinbarungen"
 ---
 # Vereinbarungen
 
-Stand: [[ADR-0001]], [[ADR-0006]], [[ADR-0007]], [[ADR-0008]] und [[ADR-0015]] sind am 09.12.2026 entschieden, [[ADR-0034]] am 10.12.2026, [[ADR-0043]], [[ADR-0044]] und [[ADR-0047]] am 11.12.2026, [[ADR-0059]] am 13.12.2026. Wo diese Seite mehr sagt als die Sätze dieser Entscheidungen, ändert sie sich als Regel der Arbeit (Klasse B). Die Notizen der Spezifikation sind ein erster Ausschnitt an `let`, `if` und `prev`; ihr Inhalt ist nicht abgenommen.
+Stand: [[ADR-0001]], [[ADR-0006]], [[ADR-0007]], [[ADR-0008]] und [[ADR-0015]] sind am 09.12.2026 entschieden, [[ADR-0034]] am 10.12.2026, [[ADR-0043]], [[ADR-0044]] und [[ADR-0047]] am 11.12.2026, [[ADR-0059]] am 13.12.2026, [[ADR-0079]] am 15.12.2026, [[ADR-0084]] am 16.12.2026. Wo diese Seite mehr sagt als die Sätze dieser Entscheidungen, ändert sie sich als Regel der Arbeit (Klasse B). Die Notizen der Spezifikation sind ein erster Ausschnitt an `let`, `if` und `prev`; ihr Inhalt ist nicht abgenommen.
 
 ## Der Grundsatz
 
@@ -40,6 +40,7 @@ model/                 lässt die Spezifikation laufen
   drivers/             Prüfungen über viele Programme oder Abläufe
 engine/                die Engine: Code in Rust, ihre Tests und ihr Vergleich mit dem Modell; sagt nichts über Fuga oder Fugator
   README.md            was hier liegt
+spikes/                die Spikes S1 bis S3: Programme in Rust, die an echter Hardware messen; nicht die Engine, nicht am Modell gemessen; noch ohne Code
 ```
 
 Einstellungen in Obsidian: Wikilinks an, neue Verweise mit kürzestem Pfad, Verweise beim Umbenennen nachziehen, Vorlagen aus `_templates`. Gebraucht werden nur mitgelieferte Funktionen (Eigenschaften, Einbetten, Rückverweise, Bases, Vorlagen), keine Plugins aus der Community.
@@ -62,6 +63,7 @@ Einstellungen in Obsidian: Wikilinks an, neue Verweise mit kürzestem Pfad, Verw
 | eine Prüfung über viele Programme oder Abläufe | `model/drivers/` | Python |
 | laden, prüfen, berichten | `model/` | Python |
 | Code der Engine, ihre Tests und ihr Vergleich mit dem Modell | `engine/` | Rust, englisch; nie ein Satz über Fuga oder Fugator ([[ADR-0055]]) |
+| ein Spike, der an echter Hardware misst | `spikes/<spike>/` | Rust, englisch; nie ein Satz über Fuga oder Fugator; was er gemessen hat, steht in einem Bericht unter `research/` ([[ADR-0084]]) |
 | Gedanken, die noch kein Vorschlag sind | `brainstorming/` | frei; dort steht nie eine Entscheidung |
 | was ein Themenpaket vorschlägt | `brainstorming/packages/` | ein Dokument je Paket; nach der ersten Karte kommt nur an seinem Ende etwas dazu ([[ADR-0043]]) |
 | wie Agenten arbeiten | `AGENTS.md`, `.claude/skills/` | englisch |
@@ -143,7 +145,7 @@ Ein Kasten `> [!missing] word` im Kapitel nennt einen Teil der Sprache, den das 
 | --- | --- |
 | ` ```python ` | das Modell. Jeder Block ist für sich gültiges Python. Erlaubt sind nur `dataclasses`, `typing`, `math`, `struct`, `itertools`, `functools`: kein Lesen und Schreiben, keine Zeit, kein Zufall |
 | ` ```pycon ` | eine Python-Sitzung; sie wird ausgeführt und mit dem verglichen, was dasteht |
-| ` ```fuga ` | ein Programm. Die Kopfzeile sagt, was erwartet wird; ohne Erwartung ist es nur Anschauung |
+| ` ```fuga ` | ein Programm. Die Kopfzeile sagt, was erwartet wird; ohne Erwartung ist es nur Anschauung. Ein Programm aus mehreren Modulen steht in einem Block: Eine Zeile `;; ---` trennt die Module, das erste ist das Wurzelmodul, jedes weitere beginnt mit `(module …)`, und die Zeilen zählen durch den ganzen Block ([[ADR-0075]]) |
 | ` ```small ` | Muster kleiner Programme, die ein Kapitel dem Treiber beisteuert, eines je Zeile; `{}` steht für einen Ausdruck. Eine neue Form braucht so keine Änderung am Treiber |
 | ` ```small top ` | in der ersten Zeile eine Definition, die der Treiber auf oberster Ebene vor den Ausdruck stellt; die Zeilen danach sind Muster, die nur dieser Ausdruck benutzt, mindestens eines davon |
 | ` ```small 5 `, ` ```small top 5 ` | wie ohne Zahl, aber der Treiber setzt die Muster des Blocks nur in Programme bis zu so vielen Knoten ([[ADR-0061]]); eine neue Form bekommt ihre Muster in einem solchen Block. Ein anderes Wort nach `small` meldet `check`, ebenso ein Muster, das mehr Knoten braucht, als sein Block erlaubt, und einen Block, dessen erstes Wort nach den Backticks, groß oder klein geschrieben, mit `small` beginnt, den `spec.py` aber nicht als Block der Sprache `small` liest, etwa ` ```small5 ` oder ` ``` small 5 ` ([[ADR-0066]]) |
@@ -157,6 +159,8 @@ Ein Kasten `> [!missing] word` im Kapitel nennt einen Teil der Sprache, den das 
 | `open=NR-15` | das Modell sagt "nicht bestimmt" und nennt diese Frage oder diesen fehlenden Teil |
 | `ticks=3` | wie lange gerechnet wird, wenn weder `value` noch `effects` es sagt |
 | `size=4x2` | die Bezugsgröße von `main`, Breite mal Höhe: die Größe des Geräts, auf das `main` schreibt; ohne die Angabe hat `main` keine ([[ADR-0062]]) |
+
+Ein Beispiel mit Neustart oder Swap steht in einem Block ([[ADR-0076]]). Eine Zeile `;; === restart k` heißt: Nach dem Tick k von `main` startet der Host neu; darunter steht das Programm des nächsten Laufs oder nichts, dann startet dasselbe Programm neu. Eine Zeile `;; === swap k` heißt: Nach dem Tick k geschieht der Swap auf die Fassung darunter. Ein `confirm` am Ende der Zeile bestätigt jeden Verlust dieses Swaps oder Starts. `value=` und `effects=` nennen die Ticks aller Läufe und Fassungen der Reihe nach, und die Zeilen zählen durch den ganzen Block. Ein anderes Wort nach `;; ===` oder ein k, das nicht nach dem vorigen liegt, meldet `check` als `CRASH`.
 
 Der Prüfer und das Modell sagen zu jedem Programm eines von dreien: Befund, kein Befund, nicht bestimmt. Raten ist verboten.
 
@@ -178,7 +182,7 @@ Jede Prüfung hat damit ihren Ort: Was eine Regel festhält, steht bei der Regel
 4. Entschieden: Johannes sagt es, und ein Agent trägt es ein: seine Worte mit Datum in der Notiz, `status: decided`, der Code zieht in die Regeln, die Regeln, deren Satz auf ihr ruht, nennen die Entscheidung, die Frage wird `answered` und steht unter `answers`, jede andere Notiz, die sie anlegt oder ändert, unter `changes`. Zuletzt bekommt die Entscheidung ihr Siegel. Sobald es git gibt, ist das ein Pull Request der Klasse C, und Johannes' Merge ist die Entscheidung, auch wenn ein Agent ihn auf sein Verlangen ausführt ([[ADR-0015]], [[ADR-0034]]).
 5. Später anders entschieden: Ändert eine neue Entscheidung nur einen Teil einer früheren, bleibt die frühere `decided`; welche ihrer Sätze noch gelten, zeigen die Regeln, die sie nennen. Erst wenn keine Regel sie mehr nennt, bekommt sie `status: superseded` und `superseded_by`, und die neue nennt sie unter `supersedes`. Ihr Text bleibt in jedem Fall.
 
-Ein Themenpaket geht anders ([[ADR-0043]], [[ADR-0047]]): Fragen zu einem Teil der Sprache, die Johannes zusammen entscheidet. Eine Karte heißt dabei eine Frage mit Antworten, die Johannes im Chat wählt, nicht die Karte eines Kapitels. Das Dokument des Pakets liegt unter `brainstorming/packages/` im Zweig seines Pull Requests, bevor die erste Karte kommt, und zeigt jeden Satz, den es vorschlägt, mit Beispielen. Eine Karte bekommen nur die Wurzelfragen, die Konflikte ([[ADR-0047]] Satz 1), was zweifelhaft ist, und jeder Punkt, für den Johannes eine verlangt. Nach den Karten bringt der eine Pull Request die Entscheidung, die Regeln mit ihren Beispielen und den Code; mit Johannes' Merge ist das Paket entschieden, und die Regeln, die seine Entscheidung zitiert, sind `decided`. Wie, sagt der Skill `run-package`.
+Ein Themenpaket geht anders ([[ADR-0043]], [[ADR-0047]], [[ADR-0079]]): Fragen zu einem Teil der Sprache, die Johannes zusammen entscheidet. Eine Karte heißt dabei eine Frage mit Antworten, die Johannes im Chat wählt, nicht die Karte eines Kapitels. Das Dokument des Pakets liegt unter `brainstorming/packages/` im Zweig seines Pull Requests, bevor die erste Karte kommt, und zeigt jeden Satz, den es vorschlägt, mit Beispielen. Eine Karte bekommt ein Punkt nur, wenn man seine Antwort beim Schreiben oder auf der Bühne spürt, an einem Programm eines Szenarios oder des Korpus ([[ADR-0079]] Satz 1), oder wenn Johannes eine verlangt; jeden anderen Punkt nennt das Dokument mit Empfehlung und Grund, die Wurzelfragen und Konflikte unter ihnen in einem eigenen Abschnitt. Nach den Karten bringt der eine Pull Request die Entscheidung, die Regeln mit ihren Beispielen und den Code; mit Johannes' Merge ist das Paket entschieden, und die Regeln, die seine Entscheidung zitiert, sind `decided`. Wie, sagt der Skill `run-package`.
 
 Eine Gruppe ist geschlossen, wenn ihre Regeln im Kapitel stehen und die Prüfungen in Ordnung sind.
 
@@ -196,6 +200,7 @@ Zwei Listen, eine je Seite. Was auf Johannes wartet, steht als Notiz im Vault un
 | `record` | `record-decision` | C |
 | `package` | `run-package` | C |
 | `engine` | keiner; `AGENTS.md` Regeln 26 bis 30 | A für Code in Rust und eine `README.md`; B für den Vergleich mit dem Modell, seinen Commit, einen neuen Grund zum Halten ([[ADR-0055]] Satz 5) und was `risk` dort sonst B gibt |
+| `spike` | keiner; [[ADR-0084]] | A für Code in Rust und eine `README.md`; B für das, woraus ein Spike gebaut wird ([[ADR-0084]] Satz 5) |
 | `tool` | keiner; `AGENTS.md` Regel 18 | B |
 | `bug` | `check-model` | folgt aus dem, was die Behebung berührt |
 

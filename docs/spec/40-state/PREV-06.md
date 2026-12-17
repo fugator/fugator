@@ -91,10 +91,8 @@ def state_in_start(facts):
         if not around or inner.unclear:
             continue
         if inner.target is None:
-            yield from per_place(facts, around, inner.line, 'E-REIN-05', 'der Startwert hat eigenen Zustand: prev über einem Ausdruck ohne Namen')
-        elif inner.target.binding is None:
-            not_modelled('library', f'Name {inner.target.name}')
-        else:
+            yield from per_place(facts, around, inner.line, 'E-REIN-05', f'der Startwert hat eigenen Zustand: {unnamed(inner)}')
+        elif inner.target.binding is not None:          # at a name nothing binds the checker of types stops (box library)
             yield from per_place(facts, [outer for outer in around if in_start_of(inner.target.binding.place, outer)], inner.line,
                             'E-REIN-05', f"der Startwert hat eigenen Zustand: die Zelle von '{inner.target.name}' liegt in ihm")
 ```

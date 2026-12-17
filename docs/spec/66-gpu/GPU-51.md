@@ -3,13 +3,15 @@ type: rule
 id: GPU-51
 title: "Was readback liefert"
 status: decided
-source: "E10, Readback"
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 ---
 # GPU-51 Was readback liefert
 
-> Typen: 0 Dimensionen → Wert, 1 → `Array`, Textur → `Image` (Hinweis auf Kosten, `:scale`).
+> Was ein `readback` liefert, hat nach seinen Dimensionen einen Typ: mit null Dimensionen einen Wert, mit einer ein `Array`, aus einer Textur ein `Image`, mit einem Hinweis auf die Kosten und auf `:scale`.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Typen: 0 Dimensionen → Wert, 1 → `Array`, Textur → `Image` (Hinweis auf Kosten, `:scale`).“, mit der Quelle E10, Readback. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der Satz aus E10, wörtlich ([[ADR-0058]], Z1.50). Ein Wert mit null Dimensionen kommt als Wert zurück, wie in [[GPU-49]]. Ein Raster mit einer Dimension bildet das Modell nicht; es kommt mit den Typen mit Größe. Eine Textur kommt als `Image`, einen Typ der Bibliothek, den das Modell nicht kennt (Kasten `library` in [[20-expressions]]); den Hinweis auf die Kosten gibt [[GPU-60]]:
 
@@ -18,9 +20,9 @@ Der Satz aus E10, wörtlich ([[ADR-0058]], Z1.50). Ein Wert mit null Dimensionen
   (readback a 0.0))
 ```
 
-Was von einem Volumen oder einem Pool auf der GPU zurückkommt, nennt kein Text ([[NR-78]]). Ein Wert der CPU ist kein Wert auf der GPU; was dann gilt, sagen die Typen (Kasten `signatures` in [[20-expressions]]). Das Modell hält dort, beim Prüfen, wo der Text es zeigt, sonst beim Rechnen:
+Was von einem Volumen oder einem Pool auf der GPU zurückkommt, nennt kein Text ([[NR-78]]). Ein Wert der CPU ist kein Wert auf der GPU; was dann gilt, sagen die Typen (Kasten `raster-signatures` in [[67-rasters]]). Das Modell hält dort, beim Prüfen, wo der Text es zeigt, sonst beim Rechnen:
 
-```fuga clean open=signatures
+```fuga clean open=raster-signatures
 (readback 1.0 0.0)
 ```
 
@@ -65,7 +67,7 @@ def back(value, node):
         not_modelled('library', f'readback in Zeile {node.line} gibt ein Image')
     if isinstance(value, Raster) or isinstance(value, Pool) and value.gpu:
         open_question('NR-78', f'readback in Zeile {node.line} liest ein Volumen oder einen Pool zurück')
-    not_modelled('signatures', f'readback in Zeile {node.line} bekommt einen Wert der CPU, {show_value(value)}')
+    not_modelled('raster-signatures', f'readback in Zeile {node.line} bekommt einen Wert der CPU, {show_value(value)}')
 
 
 @rule('GPU-51')

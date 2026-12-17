@@ -2,7 +2,7 @@
 type: rule
 id: NUM-16
 title: "Warnung beim Teilen durch null"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0021]]"
 implementation: "nicht im Modell: es kennt keine Meldungen zur Laufzeit (Kasten warnings in 20-expressions)"

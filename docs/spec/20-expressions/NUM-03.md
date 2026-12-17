@@ -2,7 +2,7 @@
 type: rule
 id: NUM-03
 title: "Umlaufen"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0017]]"
 ---

@@ -2,12 +2,15 @@
 type: rule
 id: DEFOP-01
 title: "Schreibweise"
-status: proposed
-source: "kern 2 Nr. 2 (W10)"
+status: decided
+decisions:
+  - "[[ADR-0080]]"
 ---
 # DEFOP-01 Schreibweise
 
-> `(defop name [(p Typ) …] -> Typ körper)`: ein Ergebnis ohne Namen; mehrere Ergebnisse sind ein Record.
+> Ein `defop` hat die Gestalt `(defop name [(p Typ) …] -> Typ körper)`, mit einem Ergebnis ohne Namen; mehrere Ergebnisse sind ein Record.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „`(defop name [(p Typ) …] -> Typ körper)`: ein Ergebnis ohne Namen; mehrere Ergebnisse sind ein Record.“, mit der Quelle kern 2 Nr. 2 (W10). Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Ein `defop` hat einen Namen, einen Vektor von Parametern, jeden mit seinem Typ, den Pfeil, den Typ des Ergebnisses und einen Körper. Was anders geschrieben ist, ist ein Fehler ([[FORM-01]]).
 
@@ -64,7 +67,7 @@ Jeder Parameter steht mit seinem Typ in einer Klammer:
 (defop f [(3 Int)] -> Int 3)
 ```
 
-Ob `_` an der Stelle des Namens oder eines Parameters ein Fehler ist, fragt [[NR-48]]; der Prüfer hält dort an.
+`_` an der Stelle des Namens oder eines Parameters ist kein Fehler: Ein Parameter `_` bindet nichts ([[DEFOP-36]]), und ein `defop`, der `_` heißt, definiert keinen Namen ([[DEFOP-37]]).
 
 Die Auslassungspunkte lassen mehrere Parameter zu und auch keinen, wie bei `malen-szene` in `korpus/07-szenen.fuga`:
 
@@ -78,14 +81,23 @@ Die Auslassungspunkte lassen mehrere Parameter zu und auch keinen, wie bei `male
 (minus 5 3)
 ```
 
-Das Ergebnis hat keinen Namen: Nach dem Pfeil steht nur sein Typ, und der Wert des Körpers ist das Ergebnis. Mehrere Ergebnisse sind ein Record; Records kennt das Modell noch nicht (Kasten `values` in [[20-expressions]]). Typen prüft es nur, soweit es sie kennt ([[DEFOP-02]]). Ein Ergebnis mit Namen sähe aus wie ein Typ mit Argument, und mehrere Ergebnisse in einem Vektor wie ein Typ, den das Modell nicht kennt. Ob dort ein Fehler steht, hängt an den Typen; das Modell hält an (Kasten `signatures` in [[20-expressions]]):
+Das Ergebnis hat keinen Namen: Nach dem Pfeil steht nur sein Typ, und der Wert des Körpers ist das Ergebnis. Mehrere Ergebnisse sind ein Record ([[56-records]]):
 
-```fuga clean open=signatures
+```fuga clean value=6
+(defrecord Paar (a Int) (b Int))
+(defop teile [(x Int)] -> Paar (Paar :a x :b (* x 2)))
+(let [p (teile 3)]
+  p.b)
+```
+
+Ein Ergebnis mit Namen sähe aus wie ein Typ mit Argument, und mehrere Ergebnisse in einem Vektor wie ein Typ in eckigen Klammern. Beides ist kein Typ, den der Prüfer kennt, und das ist `E-TYP-03` ([[TYPE-09]]):
+
+```fuga finding=E-TYP-03@1
 (defop f [(x Int)] -> (r Int) x)
 (f 1)
 ```
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-03@1
 (defop f [(x Int)] -> [Int Int] x)
 (f 1)
 ```
@@ -102,7 +114,7 @@ Mit dem Typ allein ist dasselbe Programm bestimmt:
 
 ```python
 def defop_parts(node):
-    """Name, parameters, result type and body of a defop; None if it is not written as one. _ in place of a name is NR-48."""
+    """Name, parameters, result type and body of a defop; None if it is not written as one. _ may stand in place of a name (DEFOP-36, DEFOP-37)."""
     items = node.items
     if len(items) < 6 or not (is_name(items[1]) or is_blank(items[1])) or not (isinstance(items[2], Seq) and items[2].open == '['):
         return None

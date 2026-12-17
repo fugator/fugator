@@ -2,7 +2,7 @@
 type: rule
 id: EFFECT-09
 title: "Wann eine Wirkung geschieht"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0041]]"
 implementation: "kein eigener Code: Der Tick rechnet nur den Zweig, der läuft ([[IF-02]], [[EFFECT-18]]), und den Körper eines `every-when` nur, wenn er läuft ([[EVERY-02]]); `send` legt seine Wirkung in jedem Tick ab, in dem es gerechnet wird ([[62-effects]])"
@@ -13,9 +13,9 @@ implementation: "kein eigener Code: Der Tick rechnet nur den Zweig, der läuft (
 
 Bestätigt als Z3, erster Satz ([[ADR-0041]]); den zweiten trägt [[EFFECT-10]]. Aus kern 7 Nr. 17: "Eine Wirkung geschieht in jedem Tick, in dem ihr Kontext läuft; Raten beim Senden gehören NG.", und aus kern 7 Nr. 9: "Wirkungen im Körper geschehen nur, wenn er läuft (E14)." Dass ein Wert gleich bleibt, hält eine Wirkung nicht auf; wie oft gesendet wird, sagen die Raten beim Senden, die zu NG gehören.
 
-Nach dem Satz sendet das Programm in jedem Tick 1 an `p`, obwohl sich der Wert nie ändert. Ob `main` einen Port `p` hat, den niemand deklariert, ist offen, und dort hält das Modell an (Kasten `main-ports` in [[62-effects]]):
+Nach dem Satz sendet das Programm in jedem Tick 1 an `p`, obwohl sich der Wert nie ändert; `p` ist ein Ausgang von `main` ([[PORT-32]]):
 
-```fuga clean open=main-ports
+```fuga clean value=(),(),() effects=1->p,1->p,1->p
 (send 1 -> p)
 ```
 
@@ -26,7 +26,7 @@ Nach dem Satz sendet das Programm in jedem Tick 1 an `p`, obwohl sich der Wert n
 
 In einem Zweig, der nicht läuft, geschieht nichts; das Programm sendet nie:
 
-```fuga clean open=main-ports
+```fuga clean value=(),(),() effects=-,-,-
 (let [an false]
   (if an (send 1 -> p) (nothing)))
 ```

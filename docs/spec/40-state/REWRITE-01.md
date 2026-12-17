@@ -5,7 +5,7 @@ title: "Was eine Umschreibung einsetzt"
 status: proposed
 decisions:
   - "[[ADR-0040]]"
-implementation: "noch keine: Das Modell löst keine Umschreibung auf (Kasten `rewrites`) und setzt deshalb keinen Namen ein"
+implementation: "noch keine: Die meisten Umschreibungen löst das Modell nicht auf (Kasten `rewrites`); `every` setzt das `pulse-every` der Bibliothek ein, was immer den Namen bindet (`rewritten_every` in [[44-every-when]]); `when` setzt `(nothing)` nicht als Namen ein ([[EFFECT-18]]), `derive` und `|>` setzen keinen Namen ein ([[IFACE-07]], [[DEFOP-31]])"
 ---
 # REWRITE-01 Was eine Umschreibung einsetzt
 
@@ -13,9 +13,9 @@ implementation: "noch keine: Das Modell löst keine Umschreibung auf (Kasten `re
 
 `(when c k)` steht für `(if c k (nothing))`, `(every n k)` für `(every-when (pulse-every n) k)` (kern 1.2). In `(let [nothing 5] (when c k))` meint `(nothing)` deshalb nicht die Bindung, und ein `defop` namens `pulse-every` ändert kein `every` im Programm. Eine Umschreibung "hat keine eigene Bedeutung; sie steht für Kernformen und Operatoren" (kern 1.2), nicht für Namen des Programms.
 
-Ein Name, den die Umschreibung einsetzt, ist deshalb auch kein Vorwärtsverweis auf eine spätere Bindung desselben Namens. Das Modell hält an der Umschreibung an, meldet aber nichts:
+Ein Name, den die Umschreibung einsetzt, ist deshalb auch kein Vorwärtsverweis auf eine spätere Bindung desselben Namens. `check` meldet nichts, und das `every` läuft mit dem `pulse-every` der Bibliothek ([[EVERY-14]]):
 
-```fuga clean open=rewrites
+```fuga clean value=1,1,1
 (let [a (every 2 1)
       pulse-every 5]
   a)

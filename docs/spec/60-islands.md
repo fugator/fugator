@@ -11,6 +11,7 @@ needs:
   - "[[44-every-when]]"
   - "[[48-for-each]]"
   - "[[52-defop]]"
+  - "[[54-types]]"
 ---
 # Islands und Zustellung
 
@@ -91,14 +92,24 @@ class Inputs(Frame):
     island: object = None     # the head of the island whose body this is
 
 
+class Heads(dict):
+    """The heads of the islands by name; main has none, its outputs stand under main (PORT-32)."""
+    main = {}
+
+
+HEAD_PARTS = []           # functions(trees, heads): what a later chapter adds to the heads (61-ports: the outputs of main)
+
+
 def island_heads(trees):
     """The heads of the islands written on the top level, by name; of two with the same name the first (ISLAND-16)."""
-    heads = {}
+    heads = Heads()
     for tree in trees:
         if is_call(tree) and tree.items[0].text == 'defisland':
             head = island_head(tree)
             if head is not None and head_fault(head) is None and None not in (entries(head, ':in'), entries(head, ':out')):
                 heads.setdefault(head.name.text, head)
+    for add in HEAD_PARTS:
+        add(trees, heads)
     return heads
 
 
@@ -260,14 +271,14 @@ Bindet ein `let` den Namen, liegt die Zelle dort:
 
 ### Der Hinweis zu `tick-dt` und `tick-rate`
 
-Wird ein `fn` im Körper eines `every-when` aufgerufen, in dem er nicht steht, gibt `check` den Hinweis `W-HINWEIS-03`, wenn er `tick-dt` oder `tick-rate` liest ([[FN-17]], [[FN-19]]), am Aufruf ([[FN-21]]). Er liest es dort, wo er steht, wenn es in seinem Körper außerhalb der Körper eines `every-when` darin steht, auch in einem `fn` darin, oder wenn er dort einen reinen Operator aufruft, der es an seiner Aufrufstelle liest ([[FN-22]]); rein ist ein Operator ohne Zustand und ohne Wirkung ([[PURE-05]]). Wie [[FN-17]] und [[FN-22]] sieht der Hinweis dabei nur auf den Zustand ([[DEFOP-19]]): Wirkungen meldet das Modell noch nicht als unrein (Kasten `effect-purity` in [[62-effects]]), und ein Operator, dessen Zustand an [[NR-57]] hängt, gilt ihm als rein. Ein Operator liest es an seiner Aufrufstelle, wenn es in seinem Körper ebenso steht (kern 3 Nr. 8). Den Hinweis zu `(entered?)` gibt [[FN-17]]; wo er an einem Aufruf schon steht, kommt kein zweiter. Wie dort entscheidet der Text ([[FN-26]]), und Aufrufe sind die des Namens, an den ein `let` den `fn` bindet.
+Wird ein `fn` im Körper eines `every-when` aufgerufen, in dem er nicht steht, gibt `check` den Hinweis `W-HINWEIS-03`, wenn er `tick-dt` oder `tick-rate` liest ([[FN-17]], [[FN-19]]), am Aufruf ([[FN-21]]). Er liest es dort, wo er steht, wenn es in seinem Körper außerhalb der Körper eines `every-when` darin steht, auch in einem `fn` darin, oder wenn er dort einen reinen Operator aufruft, der es an seiner Aufrufstelle liest ([[FN-22]]); rein ist ein Operator ohne Zustand und ohne Wirkung ([[PURE-05]]). Wie [[FN-17]] und [[FN-22]] sieht der Hinweis dabei nur auf den Zustand ([[DEFOP-19]]): Wirkungen meldet das Modell noch nicht als unrein (Kasten `effect-purity` in [[62-effects]]). Ein Operator liest es an seiner Aufrufstelle, wenn es in seinem Körper ebenso steht (kern 3 Nr. 8). Den Hinweis zu `(entered?)` gibt [[FN-17]]; wo er an einem Aufruf schon steht, kommt kein zweiter. Wie dort entscheidet der Text ([[FN-26]]), und Aufrufe sind die des Namens, an den ein `let` den `fn` bindet.
 
 ```python
-def bodies_between(start, path):
-    """The bodies of an every-when the way from this expression down to the place goes into (FN-19)."""
+def bodies_between(start, path, facts):
+    """The bodies of an every-when, or of an every that stands for one, the way from this expression down to the place goes into (FN-19)."""
     here, found = start, []
     for k in path[len(start.path):]:
-        if is_call(here) and here.items[0].text == 'every-when' and k >= 2:
+        if is_call(here) and k >= 2 and (here.items[0].text == 'every-when' or any(n is here for n in facts.notes.get('everys', []))):
             found.append(here.items[k])
         here = here.items[k]
     return found
@@ -277,10 +288,10 @@ def time_where_it_stands(part, facts, pure, seen=()):
     """The way to a tick-dt or tick-rate that this fn or defop reads where it stands, as a text; None if it reads none.
     pure holds the calls of an operator without state (DEFOP-19)."""
     for u in facts.uses:
-        if u.binding is None and u.name in ('tick-dt', 'tick-rate') and lies_in(u.path, part.path) and not bodies_between(part, u.path):
+        if u.binding is None and u.name in ('tick-dt', 'tick-rate') and lies_in(u.path, part.path) and not bodies_between(part, u.path, facts):
             return f'{u.name} in Zeile {u.line}'
     for call, callee in operator_calls(facts):
-        if lies_in(call.path, part.path) and not bodies_between(part, call.path) and id(call) in pure and id(callee) not in seen:
+        if lies_in(call.path, part.path) and not bodies_between(part, call.path, facts) and id(call) in pure and id(callee) not in seen:
             rest = time_where_it_stands(callee, facts, pure, seen + (id(callee),))
             if rest is not None:
                 return f'{callee.items[1].text}, {rest}'
@@ -290,7 +301,7 @@ def time_where_it_stands(part, facts, pure, seen=()):
 @rule('FN-19')
 def hint_for_time(facts):
     fns = facts.notes.get('fns', [])
-    pure = {id(call) for call, cell, read, element in derived(facts) if cell is None} if fns else set()
+    pure = {id(call) for call, cell, read in derived(facts) if cell is None} if fns else set()
     for fn, owner in fns:
         what = time_where_it_stands(fn, facts, pure)
         if owner is None or what is None:
@@ -298,7 +309,7 @@ def hint_for_time(facts):
         for call, head in facts.notes.get('calls', []):
             start = facts.top[call.path[0]]
             hinted = reads_where_it_stands(fn, facts) is not None and any(not lies_in(fn.path, k.path) for k in contexts_between(start, call, facts))
-            if head.binding is owner and not hinted and any(not lies_in(fn.path, b.path) for b in bodies_between(start, call.path)):
+            if head.binding is owner and not hinted and any(not lies_in(fn.path, b.path) for b in bodies_between(start, call.path, facts)):
                 yield hint(call, fn, what)
 ```
 
@@ -450,7 +461,7 @@ Liest ein Tick mehr als eine Nachricht, kommt es auf ihre Reihenfolge an: `:late
 > Der Bildtakt mit einem Bildschirm (`:tick :display`, kern 7 Nr. 2 und 3): Seine Ticks liegen nicht auf dem Raster, sondern dort, wo der Bildschirm ein Bild verlangt. Ohne Bildschirm rechnet eine Island im Bildtakt mit festem Takt 60 ([[ISLAND-23]]), und nur so rechnet das Modell sie, auch `main` ([[TICK-01]]).
 
 > [!missing] journal
-> `:exact` und das Journal (kern 7 Nr. 5 und 6): In `:exact`-Islands steht der Tick der Zustellung im Journal, für eine nicht exakte Island als Nummer des sendenden Ticks (NE 8.2). Dazu `:resume`. Der Automat zeigt, welche Ticks möglich sind; welcher es in einem Lauf war, hielte das Journal fest.
+> `:exact` und das Journal (kern 7 Nr. 5 und 6, kern 4.2 Nr. 3): In `:exact`-Islands steht der Tick der Zustellung im Journal, für eine nicht exakte Island als Nummer des sendenden Ticks (NE 8.2), und jede Änderung eines `Stored` ([[STORE-02]]). Der Automat zeigt, welche Ticks möglich sind; welcher es in einem Lauf war, hielte das Journal fest.
 
 > [!missing] overrun
 > Rückstand und Überlast (kern 7 Nr. 5, `brainstorming/ne-abschluss.md` 6.6): `:on-overrun`, `:max-catchup`, ausgelassene Ticks und Hänger. Im Lauf eines Programms rechnet jeder Tick ohne Dauer; im Automaten rechnet jede Island jeden ihrer Ticks, und wie lange ein Tick dauert, lässt er offen.

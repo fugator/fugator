@@ -2,7 +2,7 @@
 type: rule
 id: NUM-15
 title: "Teilen durch null"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0021]]"
 implementation: "divide und remainder in 20-expressions geben bei einem Teiler null 0 zurück"

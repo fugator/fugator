@@ -90,14 +90,14 @@ Im Tick mit `c` wahr sieht der Körper keinen vorigen Wert seiner Zellen, und am
 @form('reset-when')
 def eval_reset_when(node, env, run):
     condition, body = node.items[1], node.items[2:]
-    if truth(evaluate(condition, env, run), 'reset-when'):
+    if truth(evaluate(condition, env, run), f'reset-when in Zeile {node.line}'):
         run.anew.extend(e.path for e in body)
         run = Run({cell: v for cell, v in run.cells.items() if not any(lies_in(cell[0], e.path) for e in body)},
-                  run.fresh, run.anew, run.reads, run.shapes, run.effects, run.island, run.slower, run.size)
+                  run.fresh, run.anew, run.types, run.effects, run.island, run.slower, run.size)
     return evaluate_body(body, env, run)
 ```
 
-Der Körper kann mehrere Ausdrücke haben ([[LET-05]]); neu beginnt der Zustand in allen. Hier sendet der erste Ausdruck den Zähler, der zweite gibt den Wert. Das Modell hält am Ziel `p` an (Kasten `main-ports` in [[62-effects]]); die Sitzung rechnet ohne den Prüfer, und im dritten Tick beginnt der Zähler wieder bei 1:
+Der Körper kann mehrere Ausdrücke haben ([[LET-05]]); neu beginnt der Zustand in allen. Hier sendet der erste Ausdruck den Zähler, der zweite gibt den Wert. Die Sitzung rechnet ohne den Prüfer, und im dritten Tick beginnt der Zähler wieder bei 1:
 
 ```pycon
 >>> run_ticks(read('(let [t (+ (prev t 0) 1)]\n  (reset-when (= t 3)\n    (let [n (+ (prev n 0) 1)] (send n -> p))\n    t))'), 4)

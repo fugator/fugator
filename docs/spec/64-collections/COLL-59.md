@@ -26,22 +26,15 @@ Am Baum hängt nur, welches von zwei gleichen Elementen herauskommt. Sind sie au
 (min-of [2.0 1.0 1.0] :else 0.0)
 ```
 
-Welches von zwei gleichen Elementen mit verschiedenen Bits herauskommt, wie 0.0 und -0.0, ist offen ([[NR-55]]).
+Von zwei gleichen Elementen mit verschiedenen Bits, wie 0.0 und -0.0, kommt das frühere heraus ([[COLL-62]]).
 
 ## Modell
 
 ```python
 def extreme(node, env, run, better):
-    """min-of and max-of in the tree of sum; which of two equal elements with different values wins is open."""
-    vs, kind, otherwise = aggregated(node, env, run)
-
-    def pick(a, b):
-        if apply_operator('<', [b, a]) if better == 'min' else apply_operator('<', [a, b]):
-            return b
-        if not apply_operator('<', [a, b] if better == 'min' else [b, a]) and show_value(a) != show_value(b):
-            open_question('NR-55', f'{show_value(a)} und {show_value(b)} in Zeile {node.line}')
-        return a
-    return tree(vs, pick) if vs else otherwise
+    """min-of and max-of in the tree of sum (COLL-62 says which of two equal elements wins)."""
+    vs, otherwise = aggregated(node, env, run)
+    return tree(vs, lambda a, b: pick(a, b, better)) if vs else otherwise
 
 
 @form('min-of')

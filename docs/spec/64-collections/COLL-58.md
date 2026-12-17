@@ -68,13 +68,13 @@ Außerhalb eines eigenen Zweigs liest er, wo der `for-each` steht, denn der Ausd
 (for-each [x [1 2] :key (+ x (if (frisch) 0 10))] (prev x 0))
 ```
 
-Liest `(entered?)` oder ein Aufruf von `frisch` im Ausdruck das Bit eines Elements, im Körper eines `for-each` darin, ist offen, ob dieser `for-each` Zustand im Körper hat ([[NR-57]]), und das Modell hält an:
+Liest `(entered?)` oder ein Aufruf von `frisch` im Ausdruck das Bit eines Elements, im Körper eines `for-each` darin, hat dieser `for-each` Zustand im Körper ([[EACH-39]]), und das ist Zustand im Ausdruck:
 
-```fuga clean open=NR-57
+```fuga finding=E-REIN-01@1
 (for-each [x [1 2] :key (+ x (count (for-each [y [1 2]] (entered?))))] (prev x 0))
 ```
 
-```fuga clean open=NR-57
+```fuga finding=E-REIN-01@2
 (defop frisch [] -> Bool (entered?))
 (for-each [x [1 2] :key (+ x (count (for-each [y [1 2]] (frisch))))] (prev x 0))
 ```
@@ -86,9 +86,9 @@ Liegt dieser `for-each` in einem `fn` im Ausdruck, hat der `fn` Zustand ([[FN-12
 (for-each [x [1 2] :key (let [g (fn [] (count (for-each [y [1 2]] (frisch))))] (g))] (prev x 0))
 ```
 
-Hätte ein Operator Zustand nur über das Bit eines Elements, ist offen, ob er Zustand hat ([[NR-57]]), und das Modell hält an:
+Ebenso ein Operator, der Zustand über das Bit eines Elements hat ([[EACH-39]], [[DEFOP-19]]):
 
-```fuga clean open=NR-57
+```fuga finding=E-REIN-01@2
 (defop neu [] -> (List Bool) (for-each [y [1 2]] (entered?)))
 (for-each [x [1 2] :key (count (neu))] (prev x 0))
 ```
@@ -105,7 +105,7 @@ Eine Wirkung hinter `:key` wäre `E-REIN-02`; als unrein meldet das Modell keine
 
 ## Modell
 
-Zustand ist, was [[ADR-0042]] Z1 so nennt: ein `prev` auf einen Namen, den der `for-each` oder ein `let` in ihm bindet, oder über einem Ausdruck ohne Namen (`own_cell` in [[64-collections]]), ein `every-when`, `(entered?)` in einem eigenen Zweig und ein Operator mit Zustand. Ein Operator, der an der Stelle seines Aufrufs liest, zählt in einem eigenen Zweig wie `(entered?)` dort. Liest `(entered?)` oder ein solcher Aufruf im Ausdruck das Bit eines Elements, im Körper eines `for-each` darin, oder hätte ein Operator Zustand nur über das Bit eines Elements, hält der Prüfer an ([[NR-57]]): Ob ein `for-each` damit Zustand im Körper hat, sagt kein Satz, und für den Ausdruck hinter `:key` nennen ihn weder Z5 noch F1 aus [[ADR-0042]]. Liegt der Element-Körper in einem `fn` im Ausdruck, entscheidet F1 für den `fn` ([[FN-12]]), und sein Zustand ist Zustand im Ausdruck, wie ein `prev` in einem `fn` dort.
+Zustand ist, was [[ADR-0042]] Z1 so nennt: ein `prev` auf einen Namen, den der `for-each` oder ein `let` in ihm bindet, oder über einem Ausdruck ohne Namen (`own_cell` in [[64-collections]]), ein `every-when`, `(entered?)` in einem eigenen Zweig und ein Operator mit Zustand. Ein Operator, der an der Stelle seines Aufrufs liest, zählt in einem eigenen Zweig wie `(entered?)` dort. Liest `(entered?)` oder ein solcher Aufruf im Ausdruck das Bit eines Elements, im Körper eines `for-each` darin, hat dieser `for-each` Zustand im Körper ([[EACH-39]]), und das ist Zustand im Ausdruck; für den Ausdruck hinter `:key` nennen es weder Z5 noch F1 aus [[ADR-0042]]. Liegt der Element-Körper in einem `fn` im Ausdruck, entscheidet F1 für den `fn` ([[FN-12]]), und sein Zustand ist Zustand im Ausdruck, wie ein `prev` in einem `fn` dort.
 
 ```python
 @rule('COLL-58')
@@ -116,23 +116,21 @@ def state_in_key(facts):
             continue
         for p in facts.notes.get('prevs', []):
             if lies_in(p.place, key.path) and own_cell(p, node):
-                yield Finding('E-REIN-01', p.line, 'Zustand im Ausdruck hinter :key: prev')
+                yield Finding('E-REIN-01', p.line, f'Zustand im Ausdruck hinter :key: {p.head}')
         for n in facts.notes.get('every-whens', []):
             if lies_in(n.path, key.path):
                 yield Finding('E-REIN-01', n.line, 'Zustand im Ausdruck hinter :key: every-when')
+        for n, what in library_cells(facts):
+            if lies_in(n.path, key.path):
+                yield Finding('E-REIN-01', n.line, f'Zustand im Ausdruck hinter :key: {what}')
         for e in facts.notes.get('entered', []):
-            if lies_in(e.path, key.path) and branch_between(key, e, facts):
-                yield Finding('E-REIN-01', e.line, 'Zustand im Ausdruck hinter :key: (entered?) in einem eigenen Zweig')
-            elif lies_in(e.path, key.path) and element_between(key, e):
-                leave_open(facts, 'NR-57', f'(entered?) in Zeile {e.line} hinter :key liest das Bit eines Elements')
-        for call_, cell, read, element in derived(facts):
+            if lies_in(e.path, key.path) and (branch_between(key, e, facts) or element_between(key, e)):
+                yield Finding('E-REIN-01', e.line, 'Zustand im Ausdruck hinter :key: (entered?) in einem eigenen Zweig oder Element-Körper')
+        for call_, cell, read in derived(facts):
             if lies_in(call_.path, key.path):
                 if cell is not None:
                     yield Finding('E-REIN-01', call_.line, f'Zustand im Ausdruck hinter :key: ein Operator mit Zustand, {cell}')
-                elif read is not None and (branch_between(key, call_, facts) or fn_with_bit(key, call_, facts)):
-                    yield Finding('E-REIN-01', call_.line, f'Zustand im Ausdruck hinter :key: das Bit eines eigenen Zweigs oder eines fn darin, über {read}')
-                elif read is not None and element_between(key, call_):
-                    leave_open(facts, 'NR-57', f'({call_.items[0].text}) in Zeile {call_.line} hinter :key liest das Bit eines Elements, über {read}')
-                elif element is not None:
-                    leave_open(facts, 'NR-57', f'ob der Operator in Zeile {call_.line} hinter :key Zustand hat: {element}')
+                elif read is not None and (branch_between(key, call_, facts) or element_between(key, call_)):
+                    yield Finding('E-REIN-01', call_.line,
+                                  f'Zustand im Ausdruck hinter :key: das Bit eines eigenen Zweigs oder Element-Körpers, auch in einem fn darin, über {read}')
 ```

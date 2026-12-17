@@ -23,14 +23,14 @@ Dass der Delegate rein ist, sagt [[RASTER-14]]. Ein Texel ist eine Zahl oder ein
 (generate (rel 1.0) (fn [p] p.uv))
 ```
 
-```fuga clean open=signatures size=2x1
+```fuga clean open=raster-signatures size=2x1
 (let [a (generate (rel 1.0) (fn [p] 1.0))]
   (generate (rel 1.0) (fn [p] a)))
 ```
 
-Gäbe der Delegate an einem Texel ein `Int` und an einem anderen ein `Float`, hielte das Modell schon am `if` an, dessen Zweige verschiedene Arten haben ([[IF-01]]):
+Ein `Int` an einem Texel und ein `Float` an einem anderen gibt der Delegate nicht: Die Zweige eines `if` haben einen Typ ([[IF-01]], [[TYPE-04]]), und die `1` ist dort ein `Float` ([[NUM-08]]):
 
-```fuga clean open=signatures size=2x1
+```fuga clean value=2x1[1.0;2.0] size=2x1
 (generate (rel 1.0) (fn [p] (if (< p.px.x 1) 1 2.0)))
 ```
 
@@ -42,8 +42,8 @@ def texel_value(value, node):
     if isinstance(value, Raster) and not value.size:
         value = value.texels[0]
     if isinstance(value, Vector):
-        not_modelled('library', f'generate in Zeile {node.line} mit einem Vektor als Texel')
+        not_modelled('library', f'{node.items[0].text} in Zeile {node.line} mit einem Vektor als Texel')
     if not isinstance(value, (bool, int, float)):
-        not_modelled('signatures', f'generate in Zeile {node.line} mit dem Texel {show_value(value)}')
+        not_modelled('raster-signatures', f'{node.items[0].text} in Zeile {node.line} mit dem Texel {show_value(value)}')
     return value
 ```

@@ -2,7 +2,7 @@
 type: rule
 id: COLL-55
 title: "Hinweis bei :key ohne Zustand im Körper"
-status: decided
+status: dropped
 source: "kern 4.5 Nr. 3 (W05)"
 decisions:
   - "[[ADR-0052]]"
@@ -10,6 +10,8 @@ decisions:
 # COLL-55 Hinweis bei `:key` ohne Zustand im Körper
 
 > `:key` ohne Zustand im Körper gibt einen Hinweis.
+
+Die Regel ist mit [[ADR-0080]] (Karte 4) weggefallen: [[COLL-56]] sagt dasselbe und nennt dazu die Ausnahme. Ihre Beispiele, die dort noch fehlten, und ihr Code stehen jetzt dort; was hier folgt, steht als Zeugnis, und das Modell lädt es nicht mehr.
 
 Der vierte Satz von kern 4.5 Nr. 3, wörtlich ([[ADR-0052]], Z15). Den Code und die Ausnahme sagt [[COLL-56]]: `W-HINWEIS-01`, außer im Körper bleibt etwas je Element stehen. Ob etwas stehen bleibt, hängt an „klein“ (kern 9.4); das Modell kennt „klein“ nicht und hält an, wo `:key` ohne Zustand im Körper steht (Kasten `smallness` in [[64-collections]]):
 

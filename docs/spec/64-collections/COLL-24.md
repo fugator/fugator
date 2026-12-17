@@ -35,7 +35,7 @@ Und `(entered?)` ist an einem neu gefüllten Platz wahr:
 
 Ein Element eines anderen Typs passt nicht in den Pool; was dann gilt, sagen die Typen, und das Modell hält an:
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@1
 (append (pool Int :capacity 2 :domain :cpu) [0.5])
 ```
 
@@ -48,8 +48,6 @@ def filled(pool, news, node):
     """append into a pool: each new element into the lowest empty place, in their order; the generation there rises."""
     places, fills, order = list(pool.places), pool.fills, list(pool.filled)
     for v in news:
-        if type(v) is not pool.kind:
-            not_modelled('signatures', f'append in Zeile {node.line}: {show_value(v)} in einen Pool anderer Art')
         free = [i for i, p in enumerate(places) if p is EMPTY]
         if free:
             i = free[0]
@@ -60,5 +58,5 @@ def filled(pool, news, node):
         places[i] = v
         fills += (i,)
         order.append(i)
-    return type(pool)(tuple(places), fills, tuple(order), pool.ring)
+    return Pool(tuple(places), fills, tuple(order), pool.ring, pool.gpu)
 ```

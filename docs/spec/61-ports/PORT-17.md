@@ -46,6 +46,9 @@ Auch ein Startwert am Leser hat den Typ des Ports:
 Die Art der Werte eines Ports kennt das Modell bei `Int`, `Float` und `Bool` und bei Events davon. Sendet eine Island einen Wert einer anderen Art oder liest ein Leser einen Startwert einer anderen Art, entscheiden die Typen, und die prüft das Modell nicht; es hält an.
 
 ```python
+KINDS = {'Int': int, 'Float': float, 'Bool': bool, 'String': str, 'Unit': Unit}    # the values of these types, as the model holds them
+
+
 def port_kind(entry):
     """The kind of the values of a port; None where the model does not know its type."""
     typ = entry.type.items[1] if is_events(entry) and len(entry.type.items) == 2 else entry.type

@@ -8,11 +8,202 @@ needs:
 ---
 # `match`
 
-kern 2 Nr. 5 gibt die Schreibweise: `(match wert ((Show l) ausdruck) (_ ausdruck))`; Zweige sind Paare aus einem Muster und einem Ausdruck (W10). Was ein Muster ist, welcher Zweig gilt und was mit einem Fall geschieht, für den kein Zweig da ist, sagen die Regeln dieses Kapitels; die Sätze stehen in [[ADR-0036]]. Wie die Zweige ihren Typ bekommen, sagt [[TYPE-04]].
+kern 2 Nr. 5 gibt die Schreibweise: `(match wert ((Show l) ausdruck) (_ ausdruck))`; Zweige sind Paare aus einem Muster und einem Ausdruck (W10). Was ein Muster ist, welcher Zweig gilt und was mit einem Fall geschieht, für den kein Zweig da ist, sagen die Regeln dieses Kapitels; die Sätze stehen in [[ADR-0036]] und [[ADR-0063]]. Wie die Zweige ihren Typ bekommen, sagt [[TYPE-04]].
 
-Das Kapitel ist noch eine Karte: Das Modell kennt `match` nicht. Die Regeln haben noch keinen Code; ihre Beispiele halten fest, wo das Modell heute anhält, und ihr Text sagt, was der Satz verlangt.
+## Die Schreibweise
+
+Ein `match` hat seinen Wert und dann mindestens einen Zweig, jeder ein Paar aus Muster und Ausdruck; anders geschrieben meldet der Prüfer `E-FORM-03` ([[MATCH-09]]). Ein Muster bindet jedes Wort, das kein Fall ist, an der Stelle seines Zweigs ([[MATCH-02]]); der Prüfer schreibt die Literale auf, die als Muster stehen ([[MATCH-01]]), und die Namen, die ein Muster zweimal bindet ([[MATCH-10]]).
+
+```python
+def match_parts(node):
+    """(the value, the branches) of a match, each branch (pattern, expression); None if it is not written as
+    (match wert (muster ausdruck) …) with at least one branch (Z1.5)."""
+    if len(node.items) < 3 or not all(isinstance(b, Seq) and b.open == '(' and len(b.items) == 2 for b in node.items[2:]):
+        return None
+    return node.items[1], [(b.items[0], b.items[1]) for b in node.items[2:]]
+
+
+def branch_place(node, k):
+    """The place of the k-th branch of a match: its pattern defines its names there (PREV-02)."""
+    return node.items[2:][k].path
+
+
+def pattern_names(pattern):
+    """The names a pattern binds, in their order: every word but _, and in a case every word after its name (MATCH-02)."""
+    if is_name(pattern):
+        return [pattern]
+    if is_call(pattern):
+        return [n for p in pattern.items[1:] for n in pattern_names(p)]
+    return []
+
+
+def literals_in(pattern):
+    """What stands in a pattern and is no case, no name and no _: a number, a Bool, a string or a keyword (MATCH-01)."""
+    if is_call(pattern):
+        return [l for p in pattern.items[1:] for l in literals_in(p)]
+    return [] if is_name(pattern) or is_blank(pattern) else [pattern]
+
+
+@scanner('match')
+def scan_match(node, scope, owner, facts):
+    parts = match_parts(node)
+    if parts is None:
+        facts.malformed.append((node.line, 'match ist nicht als (match wert (muster ausdruck) …) geschrieben'))
+        return
+    value, branches = parts
+    scan(value, scope, owner, facts)
+    facts.note('matches', node)
+    for k, (pattern, expression) in enumerate(branches):
+        place = branch_place(node, k)
+        names = pattern_names(pattern)
+        frame = Frame([Binding(n.text, n.line, place, i) for i, n in enumerate(names)], len(names))
+        facts.bindings.extend(frame.bindings)
+        facts.note('pattern-literals', literals_in(pattern))
+        if len({n.text for n in names}) < len(names):
+            facts.note('pattern-twice', pattern)          # E-NAME-02 (MATCH-10)
+        scan(expression, scope + (frame,), owner, facts)
+```
+
+![[MATCH-09]]
 
 ## Muster
+
+Der Wert hat den Typ der Fälle in den Mustern. Ein Fall eines anderen Typs und ein Payload mit einer anderen Zahl von Teilen sind `E-MUSTER-02` ([[MATCH-04]], [[ENUM-05]]); ein einzelnes Wort, das wie ein Fall des Typs heißt, ist `E-MUSTER-03` ([[MATCH-05]]). Ein Fall, den das Programm nicht definiert, wie `Some` oder `Ok`, gehört zur Bibliothek (Z1.4), und dort hält der Prüfer an; ebenso bei dem Namen eines Records, denn welche Fälle die Bibliothek hat, weiß das Modell nicht. Die Zweige bekommen ihren Typ zusammen ([[TYPE-04]]). Fehlt einem `match` ein Zweig für einen Fall, hält das Modell an (Kasten `holes`, [[MATCH-06]]). Ein Record im Muster:
+
+```fuga clean open=library
+(defrecord Dot (x Float))
+(let [d (Dot :x 0.5)]
+  (match d ((Dot x) x) (_ 0.0)))
+```
+
+Was ein Name im Payload eines solchen Falls bekommt, kennt der Prüfer nicht; er prüft nicht weiter, was davon abhängt, wie bei einem Loch ([[TYPE-07]]):
+
+```fuga clean open=library
+(match (Some 1)
+  ((Some v) (+ v true))
+  (_ 0))
+```
+
+Ein Literal im Payload ist ein Literal im Muster ([[MATCH-01]]), auch an der ersten Stelle:
+
+```fuga finding=E-MUSTER-01@3
+(defenum Form (Kreis (r Float)) (Punkt))
+(match (Kreis 2.0)
+  ((Kreis 1.0) 1)
+  (_ 0))
+```
+
+```python
+@typer('match')
+def type_match(node, t):
+    """The value has the type of the cases in its patterns (MATCH-04); the branches get their type together, the one
+    the match has (TYPE-04); a branch that is missing is a hole (MATCH-06)."""
+    if match_parts(node) is None:
+        return ANY                                        # E-FORM-03 (MATCH-09)
+    value, branches = match_parts(node)
+    got, result = type_of(value, t), t.var(node.line)
+    for k, (pattern, expression) in enumerate(branches):
+        place = branch_place(node, k)
+        names = iter(range(len(pattern_names(pattern))))
+        pattern_type(pattern, got, place, names, t)
+        t.expect(result, type_of(expression, t), expression.line, 'die Zweige des match')
+    t.unknown_beside([e for _, e in branches], node.line, 'die Zweige des match')
+    t.known(got, lambda: covered(node, got, t))
+    return no_function(result, node, t)
+
+
+def pattern_type(pattern, got, place, names, t):
+    """A case belongs to the type of the value, with a pattern for each part of its payload (MATCH-04): otherwise
+    E-MUSTER-02; a word that is a case of that type is E-MUSTER-03 (MATCH-05); a name gets the type at its place."""
+    if is_name(pattern):
+        b = t.binding(place, next(names))
+        t.own[b] = got
+
+        def check():
+            whole = seen(got, t)
+            if is_enum(whole, t) and pattern.text in defined_in(t.facts).enums[whole.name][1]:
+                t.report('E-MUSTER-03', pattern.line, f'{pattern.text} ist ein Fall von {whole.name}: ({pattern.text})')
+        t.known(got, check)
+    elif is_call(pattern):
+        case = pattern.items[0].text
+        enum = defined_in(t.facts).cases.get(case)
+        if enum is None:
+            # no case of the program: a case of the library (Some, None, Ok, Err, Z1.4) or none, also a record name
+            leave_open(t.facts, 'library', f'der Fall {case} in Zeile {pattern.line}')
+            for p in pattern.items[1:]:
+                pattern_type(p, ANY, place, names, t)
+            return
+        payload = t.facts.notes['payloads'][case]
+        if not t.expect(got, Con(enum), pattern.line, f'der Fall {case}', 'E-MUSTER-02'):
+            payload = [ANY] * len(payload)
+        if len(pattern.items) - 1 != len(payload):
+            t.report('E-MUSTER-02', pattern.line, f'{case} hat {len(payload)} Teile im Payload')
+            payload = [ANY] * len(pattern.items)          # zip takes as many as the pattern has parts
+        for p, typ in zip(pattern.items[1:], payload):
+            pattern_type(p, typ, place, names, t)
+
+
+def covered(node, got, t):
+    """Does a branch fit every value of the type? Where one is missing, the match has a hole (MATCH-06), and the
+    model stops there."""
+    whole = seen(got, t)                                  # a value that depends on a hole is not checked further (TYPE-07)
+    if whole != ANY and not exhaustive([[p] for p, e in match_parts(node)[1]], [whole], t):
+        leave_open(t.facts, 'holes', f'dem match in Zeile {node.line} fehlt ein Zweig')
+
+
+def exhaustive(rows, types, t, empty=()):
+    """Do the rows of patterns cover every value of the types, column by column? A column of names and _ covers every
+    value of its type; without rows, an enum met again on the way down has a value no row covers."""
+    if not types:
+        return bool(rows)
+    first = resolved(types[0])
+    wild = [row for row in rows if not is_call(row[0])]  # a name or _ first: it covers each part of each case too
+    if not is_enum(first, t) or (rows and len(wild) == len(rows)):
+        return exhaustive([row[1:] for row in wild], types[1:], t, empty)
+    if not rows and first.name in empty:
+        return False                                      # an enum that holds itself (TYPE-11)
+    for case, payload in defined_in(t.facts).enums[first.name][1].items():
+        n = len(payload)
+        rows_here = [list(row[0].items[1:]) + row[1:] for row in rows if is_call(row[0]) and row[0].items[0].text == case
+                     and len(row[0].items) - 1 == n]
+        rows_here += [[row[0]] * n + row[1:] for row in wild]
+        if not exhaustive(rows_here, t.facts.notes['payloads'][case] + types[1:], t, empty + (first.name,)):
+            return False
+    return True
+```
+
+Steht ein Fall im Payload eines Falls, fragt der Prüfer Teil für Teil, ob jede Verbindung von Fällen einen Zweig hat; ein Name und `_` decken jeden Fall. Hier hat jede einen, und der Wert ist 1:
+
+```fuga clean value=1
+(defenum Farbe (Rot) (Gruen))
+(defenum Ding (Ball Farbe Farbe) (Leer))
+(match (Ball (Rot) (Gruen))
+  ((Ball (Rot) x) 1)
+  ((Ball (Gruen) (Rot)) 2)
+  ((Ball _ (Gruen)) 3)
+  ((Leer) 0))
+```
+
+Fehlt `(Ball (Gruen) (Gruen))`, fehlt ein Zweig ([[MATCH-06]]):
+
+```fuga clean open=holes
+(defenum Farbe (Rot) (Gruen))
+(defenum Ding (Ball Farbe Farbe) (Leer))
+(match (Ball (Rot) (Gruen))
+  ((Ball (Rot) x) 1)
+  ((Ball (Gruen) (Rot)) 2)
+  ((Leer) 0))
+```
+
+Ebenso, wo der erste Teil nur Namen hat und dem zweiten ein Fall fehlt:
+
+```fuga clean open=holes
+(defenum Farbe (Rot) (Gruen))
+(defenum Ding (Ball Farbe Farbe) (Leer))
+(match (Ball (Rot) (Rot))
+  ((Ball x (Rot)) 1)
+  ((Leer) 0))
+```
 
 ![[MATCH-01]]
 
@@ -24,6 +215,12 @@ Das Kapitel ist noch eine Karte: Das Modell kennt `match` nicht. Die Regeln habe
 
 ![[MATCH-05]]
 
+![[MATCH-10]]
+
+## Auswahl mit Blende
+
+![[MATCH-11]]
+
 ## Fehlende Fälle
 
 ![[MATCH-06]]
@@ -32,11 +229,99 @@ Das Kapitel ist noch eine Karte: Das Modell kennt `match` nicht. Die Regeln habe
 
 ![[MATCH-08]]
 
+Ein Enum, das sich selbst enthält, ist schon ein Fehler ([[TYPE-11]]); fehlt seinem `match` ein Fall, hält das Modell dort dennoch an, wie [[56-records]] sagt. Hier fehlt `(A (A x))`:
+
+```pycon
+>>> facts = gather(read('(defenum T (A T) (B))\n(defop f [(x T)] -> Int (match x ((A (B)) 2) ((B) 0)))\n(f (B))'))
+>>> [code for code, line in typing(facts).found], facts.undetermined
+(['E-TYP-15'], ['holes: dem match in Zeile 2 fehlt ein Zweig'])
+```
+
+Trifft der Prüfer dabei ohne Zweig wieder auf das Enum, fehlt ein Zweig, auch wo jeder Fall es selbst hält:
+
+```pycon
+>>> facts = gather(read('(defenum T (A T) (C T))\n(defop f [(x T)] -> Int (match x ((A y) 1)))\n1'))
+>>> [code for code, line in typing(facts).found], facts.undetermined
+(['E-TYP-15'], ['holes: dem match in Zeile 2 fehlt ein Zweig'])
+```
+
+Ein Fall, dessen Payload keinen Wert haben kann, braucht keinen Zweig, denn kein Wert trifft ihn ([[MATCH-07]]):
+
+```fuga clean value=0
+(defenum Nie)
+(defenum T (A Nie) (B))
+(defop f [(x T)] -> Int (match x ((B) 0)))
+(f (B))
+```
+
+## Welcher Zweig gilt
+
+Der erste Zweig, dessen Muster zum Wert passt, gibt den Wert des `match` ([[MATCH-03]]); seine Namen haben dort die Werte, die das Muster aus dem Wert nimmt.
+
+Ein Name im Muster ist dort definiert, im Zweig; ein `prev` auf ihn liest, was er hatte, als der Zweig zuletzt lief ([[PREV-01]], [[PREV-02]]), auch wenn das `prev` selbst damals nicht gerechnet wurde:
+
+```fuga clean value=1,1,3
+(defenum Mag (Ja Int) (Nein))
+(let [c (+ (prev c 0) 1)]
+  (match (Ja c)
+    ((Ja n) (if (= n 2) (prev n 0) n))
+    (_ 0)))
+```
+
+```python
+def matched(pattern, value):
+    """The values a pattern binds, in the order of its names, if the value fits it; None if not."""
+    if is_blank(pattern):
+        return []
+    if is_name(pattern):
+        return [value]
+    if not isinstance(value, Case):
+        not_modelled('raster-signatures', f'das Muster {text_of(pattern)} an {show_value(value)}')   # the checker saw to the type, but not of a raster
+    if pattern.items[0].text != value.name:
+        return None
+    out = []
+    for p, v in zip(pattern.items[1:], value.payload):
+        got = matched(p, v)
+        if got is None:
+            return None
+        out += got
+    return out
+
+
+@form('match')
+def eval_match(node, env, run):
+    """The first branch whose pattern fits the value gives the value of the match (MATCH-03)."""
+    value, branches = match_parts(node)
+    v = evaluate(value, env, run)
+    fitting = [(k, matched(pattern, v)) for k, (pattern, expression) in enumerate(branches)]
+    k, got = next((k, got) for k, got in fitting if got is not None)       # one fits: the checker saw to it (MATCH-06)
+    pattern, expression = branches[k]
+    inner = Env(dict(env.values), dict(env.places))
+    place = branch_place(node, k)
+    for name, w in zip(pattern_names(pattern), got):
+        inner.values[name.text] = w
+        inner.places[name.text] = place                  # a prev on the name reads its cell in this branch (PREV-02)
+        run.fresh[(place, name.text)] = w
+    return evaluate(expression, inner, run)
+```
+
 ## Die Stelle eines Zweigs
 
 ![[NR-40]]
 
 ## Was das Modell noch nicht enthält
 
-> [!missing] patterns
-> `match` mit seinen Mustern: Fälle, auch geschachtelt, Namen und `_`, welcher Zweig gilt, und die Zweige, die fehlen. Unter `match` hält der Prüfer an wie an jedem Operator, den er nicht kennt (`library`).
+Ein Zweig von `match` ist ein Kontext wie ein Zweig von `if` (kern 4.4 Nr. 1); das Modell schreibt für ihn aber kein Bit. Wo ein `(entered?)` in einem Zweig von `match` steht, oder der Aufruf oder der bloße Name eines Operators, der am Ort seines Aufrufs liest ([[DEFOP-17]], [[FN-16]]), hält es deshalb an (Kasten `match-entry` in [[46-entered]]).
+
+```python
+def match_entry(facts):
+    """(entered?) in a branch of a match, itself or through an operator that reads it at its call: match-entry."""
+    bodies = [b.items[1] for node in facts.notes.get('matches', []) for b in node.items[2:]]
+    reads = facts.notes.get('entered', []) + [use for use, defop in operator_names(facts) if reads_at_call(defop, facts)]
+    for node in reads:
+        if any(lies_in(node.path, b.path) for b in bodies):
+            leave_open(facts, 'match-entry', f'(entered?) in einem Zweig von match, Zeile {node.line}')
+
+
+AFTER.append(match_entry)
+```

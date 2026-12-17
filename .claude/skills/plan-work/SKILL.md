@@ -24,6 +24,7 @@ One issue is one pull request that Johannes can read in about fifteen minutes. A
 | `record` | one decision Johannes has spoken, or entries under `errata` of sealed decisions (ADR-0044) | heavy |
 | `package` | the questions of one part of the language that Johannes decides together, with their rules and code (ADR-0043) | heavy |
 | `engine` | one part the model already runs, brought into the engine with the entries it takes from the list of reasons to stop, or one piece of its comparison with the model | heavy |
+| `spike` | one spike of ADR-0084, cut from its plan: what it measures, when it counts as passed, what runs on Johannes' machine | heavy |
 | `tool` | one check with its defect for the self-test | heavy |
 | `bug` | one line that is not `ok` | as the fix needs |
 

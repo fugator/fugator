@@ -2,7 +2,7 @@
 type: rule
 id: EFFECT-16
 title: "Wirkungen im Körper eines for-each"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0041]]"
 implementation: "folgt aus dem Gerüst: Das Modell rechnet den Körper eines `for-each` für ein Element nach dem anderen ([[EACH-05]]) und legt jede Wirkung ab, sobald es sie rechnet ([[TICK-01]])"
@@ -13,9 +13,9 @@ implementation: "folgt aus dem Gerüst: Das Modell rechnet den Körper eines `fo
 
 Aus P5 ([[ADR-0041]]), als Satz N12: "die Elemente eines `for-each` in der Reihenfolge der Sammlung, bei Maps in der Reihenfolge, die NM festlegt". Welche Reihenfolge die Einträge einer Map haben, ist offen (NM, N31.5).
 
-Nach dem Satz sendet der Tick 1, 2 und 3 an `p`, in dieser Folge. Das Modell hält am Ziel `p` an (Kasten `main-ports` in [[62-effects]]):
+Nach dem Satz sendet der Tick 1, 2 und 3 an `p`, in dieser Folge; `p` ist ein Ausgang von `main` ([[PORT-32]]):
 
-```fuga clean open=main-ports
+```fuga clean value=() effects=1->p;2->p;3->p
 (for-each [x [1 2 3]]
   (send x -> p))
 ```

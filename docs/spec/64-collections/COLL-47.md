@@ -12,7 +12,7 @@ implementation: "`aggregate_with_delegate` in [[COLL-46]]"
 
 > Ein Aggregat mit Delegate ist `E-SAMMLUNG-07`.
 
-Der vierte Satz von Z13 ([[ADR-0052]]); er gibt dem Fehler aus [[COLL-46]] seinen Code. Die Probe meldet ein Aggregat mit Delegate noch als `E-SAMMLUNG-01`; das Paket trennt die beiden Fehler, und `E-SAMMLUNG-01` heißt nur noch, dass `:else` fehlt ([[COLL-48]]):
+Der vierte Satz von Z13 ([[ADR-0052]]); er gibt dem Fehler aus [[COLL-46]] seinen Code. Die Probe meldet ein Aggregat mit Delegate noch als `E-SAMMLUNG-01`; das Paket trennt die beiden Fehler, und `E-SAMMLUNG-01` heißt nur noch, dass `:else` fehlt ([[COLL-49]]):
 
 ```fuga finding=E-SAMMLUNG-07@1
 (sum [1 2] (fn [x] x))

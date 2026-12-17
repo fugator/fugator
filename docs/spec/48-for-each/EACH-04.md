@@ -3,16 +3,18 @@ type: rule
 id: EACH-04
 title: "Die Angaben eines for-each"
 status: decided
-source: "kern 5.2 Nr. 2 (E2, W4)"
 decisions:
   - "[[ADR-0052]]"
+  - "[[ADR-0080]]"
 implementation: "folgt aus dem Gerüst in [[48-for-each]] (`each_parts`) und aus [[FORM-01]]"
 ---
 # EACH-04 Die Angaben eines `for-each`
 
-> Angaben: `:index i`, `:key ausdruck`, `:wrap true`.
+> Ein `for-each` kennt die Angaben `:index i`, `:key ausdruck` und `:wrap true`.
 
-Der erste Satz von kern 5.2 Nr. 2, wörtlich ([[ADR-0052]], Z15). `:index` bindet den Index ([[EACH-09]]), `:key` gibt den Schlüssel ([[EACH-20]]), `:wrap true` liest die weiteren Sammlungen im Kreis ([[EACH-07]]):
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Angaben: `:index i`, `:key ausdruck`, `:wrap true`.“, mit der Quelle kern 5.2 Nr. 2 (E2, W4). Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
+
+Der erste Satz von kern 5.2 Nr. 2, wörtlich ([[ADR-0052]], Z15). `:index` bindet den Index ([[EACH-09]]), `:key` gibt den Schlüssel ([[EACH-21]]), `:wrap true` liest die weiteren Sammlungen im Kreis ([[EACH-10]]):
 
 ```fuga clean value=[0|6|14]
 (for-each [x [5 6 7] :index i] (* i x))
@@ -54,8 +56,8 @@ Ebenso ohne Körper, mit einem Namen ohne Sammlung, ganz ohne Sammlung, mit etwa
 (for-each (x [1 2]) x)
 ```
 
-Hinter `:wrap` nennt der Satz nur `true`. Was ein anderer Wert dort ist, sagen die Signaturen, und das Modell hält an (Kasten `signatures` in [[20-expressions]]):
+Hinter `:wrap` nennt der Satz nur `true`; ein anderer Wert dort ist eine andere Schreibweise ([[FORM-01]]):
 
-```fuga clean open=signatures
+```fuga finding=E-FORM-03@1
 (for-each [x [1 2] y [3 4] :wrap false] (+ x y))
 ```
