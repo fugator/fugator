@@ -5,7 +5,7 @@ title: "`_` im `for-each`"
 status: proposed
 decisions:
   - "[[ADR-0036]]"
-implementation: "kein eigener Code: `scan_for_each` ([[48-for-each]]) legt an `_` keine Bindung an und zählt `_` nicht als Namen ([[NR-56]]), und `bound` ([[EACH-13]]) gibt `_` keinen Wert"
+implementation: "kein eigener Code: `scan_for_each` ([[48-for-each]]) legt an `_` keine Bindung an und zählt `_` nicht als Namen ([[EACH-40]]), und `bound` ([[EACH-13]]) gibt `_` keinen Wert"
 ---
 # LET-15 `_` im `for-each`
 

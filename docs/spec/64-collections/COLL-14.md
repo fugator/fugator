@@ -38,7 +38,7 @@ Ohne `:capacity`, mit `:capacity` aus einer Zahl, die keine ganze ist, mit `:ove
 (count (pool Int :capacity 2 :domain :cpu :init (fn [i] 0.5)))
 ```
 
-Ein Pool ohne `:domain :cpu` liegt auf der GPU ([[GPU-03]]) und rechnet dort wie auf der CPU ([[GPU-61]], [[GPU-62]]). Was bei `:capacity` unter null gilt, ist offen ([[NR-61]]).
+Ein Pool ohne `:domain :cpu` liegt auf der GPU ([[GPU-03]]) und rechnet dort wie auf der CPU ([[GPU-61]], [[GPU-62]]). Eine `:capacity` unter null zählt wie null ([[COLL-63]]).
 
 ## Modell
 
@@ -50,8 +50,7 @@ def eval_pool(node, env, run):
     options = call_parts(node)[1]
     size = evaluate(options[':capacity'], env, run)
     one_kind(f':capacity in Zeile {node.line}', [size], ('Int',))   # the checker sees to an Int, but not at a raster (box raster-signatures in 67-rasters)
-    if size < 0:
-        open_question('NR-61', f'Pool mit :capacity {size} in Zeile {node.line}')
+    size = bound(size)
     ring = ':overflow' in options
     if ':init' not in options:
         return Pool((EMPTY,) * size, (), (), ring)

@@ -38,9 +38,9 @@ Auch durch einen anderen Operator hindurch, hier am Aufruf `(stufe)` in Zeile 3,
   a)
 ```
 
-Liest der Operator `(entered?)` im Körper eines `for-each`, ist offen, ob das Bit des Elements Zustand ist ([[NR-57]]), und das Modell hält an:
+Liest der Operator `(entered?)` im Körper eines `for-each`, hat dieser Körper Zustand ([[EACH-39]]), also auch der Operator, und der Befund steht am Aufruf in Zeile 2:
 
-```fuga clean open=NR-57
+```fuga finding=E-REIN-05@2
 (defop neu [] -> (List Bool) (for-each [x [1 2]] (entered?)))
 (let [a (prev a (neu))]
   a)
@@ -48,18 +48,16 @@ Liest der Operator `(entered?)` im Körper eines `for-each`, ist offen, ob das B
 
 ## Modell
 
-Ob ein Operator Zustand hat, leitet der Prüfer in [[52-defop]] ab ([[DEFOP-19]]) und gibt es mit dem Weg zur Zelle an jedem Aufruf weiter (`DERIVED` in [[20-expressions]]). Der Befund steht am Aufruf und nennt den Weg ([[PURE-10]]). Hätte der Operator Zustand nur über ein `(entered?)`, das das Bit eines Elements liest, ist offen, ob er Zustand hat ([[NR-57]]), und der Prüfer hält am Aufruf an.
+Ob ein Operator Zustand hat, leitet der Prüfer in [[52-defop]] ab ([[DEFOP-19]]) und gibt es mit dem Weg zur Zelle an jedem Aufruf weiter (`DERIVED` in [[20-expressions]]). Der Befund steht am Aufruf und nennt den Weg ([[PURE-10]]).
 
 ```python
 @rule('PREV-09')
 def stateful_call_in_start(facts):
     prevs = facts.notes.get('prevs', [])
-    for call, cell, read, element in derived(facts):
-        starts = [p for p in prevs if in_start_of(call.path, p)]
+    for call, cell, read in derived(facts):
         if cell is not None:
-            yield from per_place(facts, starts, call.line, 'E-REIN-05', f'der Startwert ruft einen Operator mit Zustand auf: {cell}')
-        elif element is not None and starts:
-            leave_open(facts, 'NR-57', f'ob der Operator, den der Startwert in Zeile {call.line} aufruft, Zustand hat: {element}')
+            yield from per_place(facts, [p for p in prevs if in_start_of(call.path, p)], call.line, 'E-REIN-05',
+                                 f'der Startwert ruft einen Operator mit Zustand auf: {cell}')
     for node, what in library_cells(facts):
         yield from per_place(facts, [p for p in prevs if in_start_of(node.path, p)], node.line, 'E-REIN-05',
                              f'der Startwert hat eigenen Zustand: {what}')

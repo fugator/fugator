@@ -18,7 +18,7 @@ Die zwei Eingänge, die das Werkzeug und die Treiber benutzen. Dieses Kapitel en
 
 ## Prüfen
 
-Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an denen der Prüfer nicht weiterkam. An einer Frage hält er beim Gang an, in einer Regel, die dann keinen Befund mehr gibt, oder in einer Regel, die ihren Befund gibt und an einer anderen Stelle offen lässt, ob noch einer dazukommt ([[FN-02]], [[NR-57]]).
+Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an denen der Prüfer nicht weiterkam. An einer Frage hält er beim Gang an, in einer Regel, die dann keinen Befund mehr gibt, oder in einer Regel, die ihren Befund gibt und an einer anderen Stelle offen lässt, ob noch einer dazukommt ([[FN-15]]).
 
 Beide Eingänge nehmen die Bezugsgröße von `main` mit ([[ADR-0062]]): `(B, H)`, wo ein Beispiel sie mit `size=` nennt; `()` für ein Beispiel ohne das Attribut, in dem `main` keine Bezugsgröße hat; nichts, wo niemand eine Größe nennt, wie in den Treibern. Was daraus folgt, sagt [[RASTER-17]].
 
