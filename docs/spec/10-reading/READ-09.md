@@ -2,7 +2,7 @@
 type: rule
 id: READ-09
 title: "Name und Feldpfad"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0030]]"
 ---
