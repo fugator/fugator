@@ -2,7 +2,7 @@
 type: rule
 id: DEFOP-09
 title: "Eine Bindung verdeckt den Namen eines defop"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0040]]"
 implementation: "in `lookup_let` ([[LET-03]]), das vor `lookup_defop` sucht ([[52-defop]])"
@@ -39,7 +39,7 @@ Ein `prev` darf nach vorn blicken, auch auf die eigene Bindung. Ein Zähler darf
   (+ n (takt)))
 ```
 
-Ohne den Aufruf zählt der Zähler nach dem Satz ebenso `1`, `2`, `3`. Einen `defop`, den niemand aufruft, rechnet das Modell aber nie, und es hält an ([[DEFOP-02]]):
+Ohne den Aufruf zählt der Zähler nach dem Satz ebenso:
 
 ```fuga clean value=1,2,3,4
 (defop takt [] -> Int 4)

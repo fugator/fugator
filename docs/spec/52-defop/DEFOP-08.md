@@ -2,7 +2,7 @@
 type: rule
 id: DEFOP-08
 title: "Ein defop verdeckt Eingebautes"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0040]]"
 implementation: "in `lookup_defop` ([[52-defop]]) und am Kopf jedes Aufrufs ([[20-expressions]]): Ein Name aus kern 1.3 oder der Bibliothek steht in keiner Bindung des Programms, also findet die Suche den `defop`"

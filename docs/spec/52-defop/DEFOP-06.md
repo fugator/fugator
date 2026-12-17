@@ -2,7 +2,7 @@
 type: rule
 id: DEFOP-06
 title: "Nur auf oberster Ebene"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0024]]"
 diagnostic: E-FORM-04

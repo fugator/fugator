@@ -2,7 +2,7 @@
 type: rule
 id: DEFOP-15
 title: "Ein prev ohne Namen ist eine Zelle des Operators"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 implementation: "kein eigener Code: Die Zelle entsteht je Aufruf wie jede Zelle im Körper ([[PREV-02]], [[DEFOP-03]]), und dass der Operator damit Zustand hat, leitet [[DEFOP-19]] ab"

@@ -2,7 +2,7 @@
 type: rule
 id: DEFOP-19
 title: "Wann ein Operator Zustand hat"
-status: proposed
+status: decided
 source: "kern 3 Nr. 1"
 ---
 # DEFOP-19 Wann ein Operator Zustand hat

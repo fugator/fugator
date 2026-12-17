@@ -2,7 +2,7 @@
 type: rule
 id: DEFOP-13
 title: "Ein Parameter verdeckt"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0040]]"
 implementation: "in `lookup_let` ([[LET-03]]): Die Parameter sind die innerste Ebene um den Körper ([[50-fn]], [[52-defop]]), und `lookup_let` sucht vor `lookup_defop`"
