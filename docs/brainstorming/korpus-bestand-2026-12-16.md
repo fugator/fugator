@@ -6,10 +6,10 @@ Gerechnet am 16.12.2026 auf `main` bei d130351 (mit Module und Übergängen), mi
 
 ## Kurz
 
-1. Bestimmt ist heute keine der 56 Dateien des alten Korpus (41 Programme und 15 Dateien des Projekts; die Fehlerfälle unter `fehler/` zählen hier nicht) und keines der zwölf Programme der Szenarien SZ-01 bis SZ-12.
+1. Bestimmt ist heute keine der 56 Dateien des alten Korpus (41 Programme und 15 Dateien des Projekts; die Fehlerfälle unter `fehler/` zählen hier nicht) und keines der 13 Programme der Szenarien SZ-01 bis SZ-12 (SZ-10 hat zwei).
 2. 29 Dateien haben heute keinen Fehler. 12 werden mit kleinen Änderungen fehlerfrei; sie liegen jetzt in `korpus/neu/`. 13 brauchen einen Umbau, weil sie ganze Shows als Module benutzen ([[MOD-25]]). 2 warten auf eine Entscheidung (20b, 23).
 3. Jede Datei hält zuerst an Bibliothek 1 an: alle beginnen mit `(use core …)`, und fast alle rufen `seconds`, `rgb`, `max` oder ähnliches. Dahinter kommen Quellen und Controls (48 von 56), Geräte und Ausgänge (46), Zeichnen (40) und Bibliothek 2 (33).
-4. Die Formen der Sprache tragen: Was die Programme an `defisland`, Ports, `prev`, `fold`, `match`, Records, `fn`, `defop`, Modulen und Übergängen schreiben, nimmt der Prüfer heute an, bis auf die Stellen unter Punkt 2. Es fehlt die Welt drumherum.
+4. Die Formen der Sprache tragen: Was die Programme an `defisland`, Ports, `prev`, `fold`, `match`, Records, `fn`, `defop`, Modulen und Übergängen schreiben, nimmt der Prüfer heute an, soweit er es liest (Abschnitt 1), bis auf die Stellen unter Punkt 2. Es fehlt die Welt drumherum.
 5. Restfragen ändert am Korpus nichts. Speichern und Laden nimmt in 35-speichern den Halt an `Stored` weg und in SZ-05, SZ-07 und SZ-11 die Halte an `:resume`, `Stored` und `Save`.
 6. Das erste bestimmte Programm kommt frühestens mit Bibliothek 1 und Quellen und Drehbuch; mit Bibliothek 2, Zeichnen, Geräten und der Show-Engine dazu würden höchstens 14 der 56 frei (Abschnitt 4).
 
@@ -101,14 +101,14 @@ Zwei Grenzen hat die Zählung. Unter einem Kopf, den der Prüfer nicht kennt, li
 Die kleinen Änderungen, die heute nötig sind:
 
 - `:init` an einem Wert-Port, den ein anderer liest ([[PORT-07]]): 01, 04, 15, 16, 33, 36.
-- `(list x)` statt `x` an `append` ([[COLL-61]]): 01, 15, 18, `projekt/welt`.
+- `(list x)` statt `x` an `append` ([[COLL-27]]): 01, 15, 18, `projekt/welt`.
 - `(List Emitter)` am Parameter und `(bounded es 8)` am Aufruf statt `(List Emitter :max 8)` ([[TYPE-15]]): 17.
 - Ein Feld als `Float`, das mit einer `Float`-Zeit verglichen wird ([[NUM-05]]): 18. Die Höhen mit `iterate-all` statt `(* 0.02 i)` mit einem `Int` aus `range`: 33.
 - `(Fn [Voice] Float)` statt `(Op [Voice] Float)` ([[FN-30]]): 24.
 - `(mean (for-each [o nb] o.pos) :else b.pos)` statt `(mean nb (fn [o] o.pos) :empty b.pos)` ([[DEFOP-34]]): 26.
 - Payload von `Branch` nach Position ([[ENUM-05]]): 31.
 
-Dazu bekommt jede Datei in `neu/` einen eigenen Modulnamen, denn der Treiber findet ein Modul unter allen Dateien des Korpus an seinem Namen, und zwei Module desselben Namens wären `E-NAME-02`.
+Dazu bekommt jede Datei in `neu/` einen eigenen Modulnamen, denn der Treiber findet ein Modul unter allen Dateien des Korpus an seinem Namen, und zwei Module desselben Namens in einem Programm wären `E-NAME-02` ([[MOD-41]]).
 
 Der Umbau der 13 betrifft Programme, die eine ganze Show als Modul benutzen: 07 und 11 benutzen 02-partikel, 37 benutzt 05-raymarch, 10, 21 und 30 benutzen 09-licht, 28 benutzt 25-szene3d, 35 und 38 benutzen 01-julia, und im Projekt benutzen `show`, `szenen/finale`, `szenen/sturm` und `tests/szenen` Module, die Ausdrücke auf oberster Ebene haben. Nach [[MOD-25]] darf nur das Wurzelmodul solche Ausdrücke haben. Neu geschrieben hieße das: Die benutzte Show wird ein Modul mit Definitionen und ein kleines Programm, das sie zeigt, so wie SZ-10 sein Effektmodul schreibt. Wie eine Show sich in Bibliothek und Programm teilt, hängt an den Modulen der Bibliothek; ich würde diese 13 mit oder nach Bibliothek 1 schreiben.
 
@@ -175,5 +175,7 @@ Keines hat einen Fehler. Am nächsten am Ziel ist der Messestand aus SZ-10 mit f
 ## 6 Der neue Ordner
 
 `korpus/neu/` hält die Programme, die nach heutigem Regelsatz geschrieben sind; der Treiber des Korpus liest ihn mit, ohne dass er geändert wird. Darin liegen jetzt SZ-16 (die heutige Fassung von 01-julia) und die elf anderen Dateien mit kleinen Änderungen aus Abschnitt 2. Alle zwölf haben am 16.12.2026 keinen Fehler; keine ist bestimmt. Die alten Dateien bleiben, wie sie sind, mit ihren erwarteten Befunden (ADR-0037).
+
+Die elf sind alte Programme mit den Änderungen, die der heutige Regelsatz verlangt; sie tragen weiter ihre Zeile `;; Trifft:`, die sagt, welche Teile der Sprache sie prüfen sollten. Vom Ziel auf der Bühne her geschrieben sind sie nicht. Ich schlage vor, sie getrennt von den Programmen der Szenarien zu zählen: Fortschritt im Sinn von Plan Abschnitt 1.4 bleiben die Szenarien; die elf zeigen daneben, wie weit der alte Korpus kommt.
 
 Was noch nicht darin liegt: die 29 Dateien ohne Fehler, die nichts brauchen, was heute anders zu schreiben wäre; die 13 Umbauten (Abschnitt 2); 20b und 23; und die Programme der Szenarien, über die Johannes auf einer Karte entscheidet.

@@ -2,7 +2,7 @@
 ;; Zweck: MIDI-Noten -> Stimmen -> Oszillator, Huellkurve, Filter -> Audio-Ausgang.
 ;; Trifft: Island im Sample-Takt, prev pro Sample, gekoppelte prev, Stimmen mit :key, Events mit Sample-Genauigkeit.
 ;; Form:   nach Gruppe 1.
-;; Heutige Fassung von korpus/18-klang.fuga (16.12.2026): ein eigener Modulname; (list (Voice …)) an append (COLL-61); das Feld off-for als Float, weil es mit einer Float-Zeit verglichen wird (NUM-05).
+;; Heutige Fassung von korpus/18-klang.fuga (16.12.2026): ein eigener Modulname; (list (Voice …)) an append (COLL-27); das Feld off-for als Float, weil es mit einer Float-Zeit verglichen wird (NUM-05).
 (module neu.klang)
 (use core input audio)
 

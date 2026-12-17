@@ -1,10 +1,14 @@
 # Korpus, neu geschrieben
 
-Programme in Fuga nach heutigem Regelsatz, geschrieben vom Ziel auf der Bühne her: wo eine Regel etwas sagt, so wie sie es sagt; wo keine etwas sagt, so wie die Szene es braucht. Wo das Modell anhält, zeigt es, was der Spezifikation fehlt. Fortschritt heißt, wie viele dieser Programme das Modell bestimmt (`../../plan-durchsicht-2026-12-15.md` Abschnitt 1.4; Johannes hat den Ordner am 15.12.2026 auf einer Karte gewählt, ebenda Abschnitt 11, Frage 2).
+Programme in Fuga nach heutigem Regelsatz: wo eine Regel etwas sagt, so wie sie es sagt; wo keine etwas sagt, so wie das Programm es braucht. Wo das Modell anhält, zeigt es, was der Spezifikation fehlt. Johannes hat den Ordner am 15.12.2026 auf einer Karte gewählt (`../../plan-durchsicht-2026-12-15.md` Abschnitt 11, Frage 2) und am 16.12.2026 gebeten, den alten Korpus nach heutigem Regelsatz neu zu schreiben, um abzuschätzen, wie weit die Spezifikation ist (`../../korpus-bestand-2026-12-16.md`).
+
+Zwei Arten von Dateien liegen hier:
+
+- Programme von Szenarien, geschrieben vom Ziel auf der Bühne her. Eine solche Datei heißt nach ihrem Szenario (`SZ-16-…`), und ihre Seite unter `product/` zeigt auf sie. Fortschritt im Sinn von Plan Abschnitt 1.4 heißt, wie viele dieser Programme das Modell bestimmt.
+- Programme des alten Korpus, neu geschrieben mit den Änderungen, die der heutige Regelsatz verlangt, sonst wie sie waren, mit ihrer Zeile `;; Trifft:`. Eine solche Datei trägt die Nummer des alten Programms und sagt in ihrer ersten Zeile über `module`, was sich geändert hat. Sie zeigen, wie weit der alte Korpus heute kommt, und werden getrennt von den Szenarien gezählt.
+
+Für beide gilt:
 
 - Der Treiber des Korpus (`model/drivers/korpus.py`) liest den Ordner mit jedem `python model/spec.py check`. Ein Programm hier darf keinen Fehler haben.
-- Jede Datei erklärt ein eigenes Modul. Kein Name hier darf ein Modul des alten Korpus nennen, denn der Treiber findet Module unter allen Dateien des Korpus an ihrem Namen.
-- Eine Datei, die ein Szenario trägt, heißt nach ihm (`SZ-16-…`); ihre Seite unter `product/` zeigt auf sie. Eine Datei, die ein Programm des alten Korpus neu schreibt, trägt dessen Nummer und sagt in ihrer ersten Zeile über `module`, was sich geändert hat.
+- Jede Datei erklärt ein eigenes Modul, und kein Modul hier heißt wie eines des alten Korpus, denn der Treiber findet Module unter allen Dateien des Korpus an ihrem Namen. Ein Modul des alten Korpus zu benutzen, das sich nicht ändern muss, ist erlaubt (`abend-welt.fuga` benutzt `abend.controls`).
 - Die alten Dateien eine Ebene höher bleiben, wie sie sind.
-
-Was der alte Korpus am 16.12.2026 zeigte und warum diese Dateien hier liegen: `../../korpus-bestand-2026-12-16.md`.

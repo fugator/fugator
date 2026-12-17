@@ -1,4 +1,4 @@
-;; Heutige Fassung von korpus/projekt/welt.fuga (16.12.2026): ein eigener Modulname; (list (Stroke …)) an append (COLL-61); benutzt weiter abend.controls aus dem Projekt.
+;; Heutige Fassung von korpus/projekt/welt.fuga (16.12.2026): ein eigener Modulname; (list (Stroke …)) an append (COLL-27); benutzt weiter abend.controls aus dem Projekt, unveraendert.
 (module neu.abend.welt)
 (use core input)
 (use abend.controls)

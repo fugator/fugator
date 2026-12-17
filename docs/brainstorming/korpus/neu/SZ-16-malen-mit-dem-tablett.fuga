@@ -1,9 +1,9 @@
 ;; Szenario SZ-16: Malen mit dem Tablett (Julias Show)
 ;; Zweck: Stift -> Kurven -> Leinwand als Daten -> Bild auf Stiftdisplay und Wand.
 ;; Heutige Fassung von Korpus 01 (01-julia.fuga), mit drei Aenderungen:
-;;   ein eigener Modulname, denn 35-speichern und 38-ausfall benutzen kopffarben.painting;
+;;   ein eigener Modulname, denn 35-speichern und 38-ausfall benutzen kopffarben.painting (MOD-41);
 ;;   :init am Port strokes (PORT-07);
-;;   (list (Stroke …)) an append (COLL-61).
+;;   (list (Stroke …)) an append (COLL-27).
 (module szenario.malen-mit-dem-tablett)
 (use core input stage show)
 

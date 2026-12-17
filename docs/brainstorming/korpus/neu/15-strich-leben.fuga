@@ -4,7 +4,7 @@
 ;; Trifft: Zustandsautomat als Programm (nicht als Deklaration), ein Automat pro Element,
 ;;         Zeit im Zustand, Aktion beim Eintritt, Lebensdauer haengt am Zustand, Zustand im match-Zweig.
 ;; Form:   schon nach Gruppe 1 (prev, fold, merge, filter, for-each :key).
-;; Heutige Fassung von korpus/15-strich-leben.fuga (16.12.2026): ein eigener Modulname; :init am Port strokes (PORT-07); (list (Stroke …)) an append (COLL-61).
+;; Heutige Fassung von korpus/15-strich-leben.fuga (16.12.2026): ein eigener Modulname; :init am Port strokes (PORT-07); (list (Stroke …)) an append (COLL-27).
 (module neu.strich-leben)
 (use core input stage)
 
