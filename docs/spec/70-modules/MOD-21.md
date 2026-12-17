@@ -29,9 +29,9 @@ Das Beispiel aus T1 ([[ADR-0075]]): `glow` aus `fx` gibt 5.0, `l/glow` aus `lich
 (defop glow [(x Float)] -> Float (+ x 0.5))
 ```
 
-Nennt `:as` ein Modul, das nicht im Programm steht, hält das Modell an seinem `use` an (Kasten `library-modules` in [[70-modules]]); was `c/glow` meint, sagt erst die Bibliothek:
+Nennt `:as` ein Modul der Bibliothek ([[LIB-01]]), meint `c/max` den Namen `max` von `core` ([[LIB-02]]); welches Modul einen Namen hält, den kein Satz nennt, wie `glow`, sagt erst die Bibliothek, und dort hält das Modell an (Kasten `library` in [[20-expressions]]):
 
-```fuga clean open=library-modules
+```fuga clean open=library
 (module haupt)
 (use core :as c)
 (c/glow 1.0)

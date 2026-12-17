@@ -11,7 +11,7 @@ diagnostic: E-PORT-03
 
 > Liest ein Programm mit `port` einen Ausgang einer Island, den es nicht gibt, ist es `E-PORT-03`.
 
-Aus Z11 ([[ADR-0056]]), mit `brainstorming/nd-abschluss.md` Zeile 379: „Liest ein Programm etwas, das es nicht gibt, ist das ein Fehler beim Übersetzen, und der Swap wird abgelehnt.“ Ist der erste Name keine Island des Programms, hält das Modell am Kasten `sources`: Er kann ein Gerät oder eine Deklaration nennen. Eine Island eines anderen Moduls des Programms ist eine Island des Programms ([[MOD-14]]); wo der Name aus einem Modul kommen kann, das nicht im Programm steht, hält das Modell am Kasten `library-modules` ([[70-modules]]).
+Aus Z11 ([[ADR-0056]]), mit `brainstorming/nd-abschluss.md` Zeile 379: „Liest ein Programm etwas, das es nicht gibt, ist das ein Fehler beim Übersetzen, und der Swap wird abgelehnt.“ Ist der erste Name keine Island des Programms, hält das Modell am Kasten `sources`: Er kann ein Gerät oder eine Deklaration nennen. Eine Island eines anderen Moduls des Programms ist eine Island des Programms ([[MOD-14]]); kann der Name aus einem Modul der Bibliothek kommen ([[LIB-01]]), hält das Modell ebenso am Kasten `sources`, und ein Modul, das weder im Programm steht noch zur Bibliothek gehört, ist `E-MODUL-01` ([[MOD-46]]).
 
 Der Fall F41 der Probe, ohne `module`, `use`, `output` und `fill`; die Probe meldet: „Island 'welt' hat keinen Ausgang 'zahlen'. Es gibt: zahl.“
 

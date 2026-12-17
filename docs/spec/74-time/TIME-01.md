@@ -1,0 +1,33 @@
+---
+type: rule
+id: TIME-01
+title: "`ShowTime` und `Duration`"
+status: decided
+decisions:
+  - "[[ADR-0088]]"
+---
+# TIME-01 `ShowTime` und `Duration`
+
+> Die Bibliothek hat die Typen `ShowTime`, einen Zeitpunkt der Show, und `Duration`, eine Spanne, beide in Einheiten zu 1/254.016.000.000 Sekunde.
+
+Satz N58, mit der Antwort A auf Karte 1 ([[ADR-0088]]). Die Einheit ist die der Show-Zeit ([[ISLAND-01]]). Den Namen `Time` gibt es nicht; ein Typ dieses Namens ist ein Fehler nach [[TYPE-09]].
+
+```fuga clean value=()
+(defrecord Lauf (t Duration))
+(nothing)
+```
+
+Einen Typ `Time` nennt kein Satz; wie an jedem solchen Namen hält das Modell an (W4):
+
+```fuga clean open=library
+(defrecord Stueck (since Time))
+(nothing)
+```
+
+## Modell
+
+```python
+SHOW_TIME, DURATION = Con('ShowTime'), Con('Duration')
+LIBRARY_TYPES.update({'ShowTime': SHOW_TIME, 'Duration': DURATION})
+EQUAL.update({'ShowTime', 'Duration'})
+```

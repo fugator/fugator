@@ -20,9 +20,9 @@ Der Satz verlangt 8:
 (hoch 3)
 ```
 
-`schritte` liest `tick-dt` und ist rein, also erlaubt. Den Wert von `tick-dt` kennt das Modell nicht (Kasten `time-values` in [[60-islands]]):
+`schritte` liest `tick-dt` und ist rein, also erlaubt. `tick-dt` ist eine `Duration` ([[TIME-04]]), und `seconds` zeigt die Summe dreier Perioden in Sekunden ([[TIME-10]]):
 
-```fuga clean open=time-values
-(defop schritte [(n Int)] -> Float (if (< n 1) 0.0 (+ tick-dt (schritte (- n 1)))))
-(schritte 3)
+```fuga clean value=0.05000000074505806
+(defop schritte [(n Int)] -> Duration (if (< n 1) (seconds 0.0) (+ tick-dt (schritte (- n 1)))))
+(seconds (schritte 3))
 ```

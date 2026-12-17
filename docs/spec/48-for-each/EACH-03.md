@@ -79,7 +79,7 @@ def result_of(node, first, rows, results, run):
     if run.types[written(node.path)] == 'Unit':
         return UNIT
     if isinstance(first, Events):
-        return events_of(None)(results)
+        return events_at(events_of(None), results, [first.at[row[0][0]] for row in rows])
     if not isinstance(first, Pool):
         return Items(results)
     if '?' in run.types[written(node.path)]:

@@ -11,9 +11,14 @@ implementation: "kein eigener Code: Ein Zweig, der nicht rechnet, aktiviert kein
 
 > In einem Zweig, der pausiert, steht die Zeit: Läuft er wieder, ist `tick-dt` dort das äußere `tick-dt` dieses Ticks.
 
-Aus Z14 ([[ADR-0056]]), mit kern 7 Nr. 10 („die Zeit steht“) und E14 ([[EVERY-12]]). `tick-dt` als Wert kennt das Modell nicht (Kasten `time-values` in [[60-islands]]); `tick-rate` rechnet es.
+Aus Z14 ([[ADR-0056]]), mit kern 7 Nr. 10 („die Zeit steht“) und E14 ([[EVERY-12]]). `tick-dt` ist eine `Duration` ([[TIME-04]]), und `seconds` gibt ihre Sekunden ([[TIME-10]]).
 
-Der Zweig läuft in Tick 4 wieder und liest dort 60.0, nicht die Summe seit Tick 1:
+Der Zweig läuft in Tick 4 wieder und liest dort ein Sechzigstel einer Sekunde, nicht die Summe seit Tick 1; mit `tick-rate` 60.0:
+
+```fuga clean value=0.01666666753590107,0.01666666753590107,0.0,0.0,0.01666666753590107,0.01666666753590107,0.0,0.0
+(let [t (+ (prev t -1) 1)]
+  (if (< (mod t 4) 2) (seconds tick-dt) 0.0))
+```
 
 ```fuga clean value=60.0,60.0,0.0,0.0,60.0,60.0,0.0,0.0
 (let [t (+ (prev t -1) 1)]

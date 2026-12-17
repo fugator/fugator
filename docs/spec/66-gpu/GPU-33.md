@@ -13,12 +13,12 @@ implementation: "`id_on_the_gpu` in GPU-33 liest den Typ des Pools ([[54-types]]
 
 > Feld vom Typ `Id` im Element eines GPU-Pools
 
-Zeile 8 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-08`; der Ausweg ist `:domain :cpu` (F57). `(pool Teilchen :capacity 1000)` mit `(defrecord Teilchen (id Id) (pos Vec2))`. Das Modell meldet den Fehler an der Stelle, die den Pool anlegt; den Typ `Vec2` kennt es nicht und hält daneben an `library` an ([[20-expressions]]):
+Zeile 8 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-08`; der Ausweg ist `:domain :cpu` (F57). `(pool Teilchen :capacity 1000)` mit `(defrecord Teilchen (id Id) (pos Vec2))`. Das Modell meldet den Fehler an der Stelle, die den Pool anlegt; ein Element mit einem Feld vom Typ `Vec2` ([[LIB-30]]) kennt es in einem Pool auf der GPU nicht und hält daneben an `texel-types` an ([[64-collections]]):
 
 ```pycon
 >>> facts = gather(read('(defrecord Teilchen (id Id) (pos Vec2))\n(pool Teilchen :capacity 1000)'))
 >>> [(f.code, f.line) for f in RULES['GPU-33'](facts)], facts.undetermined
-([('E-GPU-08', 2)], ['library: Typ Vec2 in Zeile 1'])
+([('E-GPU-08', 2)], ['texel-types: ein Pool aus Teilchen in Zeile 2: Vec2'])
 ```
 
 Ebenso mit einem `Float` statt `Vec2`:

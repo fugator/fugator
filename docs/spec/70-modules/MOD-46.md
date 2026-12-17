@@ -12,9 +12,9 @@ decisions:
 
 N51 zu P4 ([[ADR-0073]]).
 
-Ob ein Modul fehlt oder zur Bibliothek gehört, weiß der Prüfer erst, wenn NM die Module der Bibliothek nennt; bis dahin hält das Modell am Kasten `library-modules` in [[70-modules]] an. Dann wird es `E-MODUL-01` in Zeile 2:
+Welche Module zur Bibliothek gehören, sagt [[LIB-01]]; `fehlt` ist keines, und es ist `E-MODUL-01` in Zeile 2:
 
-```fuga clean open=library-modules
+```fuga finding=E-MODUL-01@2
 (module haupt)
 (use fehlt)
 1
@@ -29,7 +29,6 @@ def module_missing(facts):
     for m in program:
         for use in uses_of(m):
             for name in named(use):
-                if not any(u.name == name for u in program):
-                    leave_open(facts, 'library-modules', f'(use {name}) in Zeile {use.line}')
-    return []
+                if not any(u.name == name for u in program) and name not in LIBRARY_MODULES:
+                    yield Finding('E-MODUL-01', use.line, f'das Modul {name} gibt es nicht')
 ```

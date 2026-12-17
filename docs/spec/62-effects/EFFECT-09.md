@@ -31,15 +31,15 @@ In einem Zweig, der nicht läuft, geschieht nichts; das Programm sendet nie:
   (if an (send 1 -> p) (nothing)))
 ```
 
-Der Körper eines `every-when` läuft bei der ersten Aktivierung und in jedem Tick, in dem die Bedingung wahr ist ([[EVERY-02]]). Nach dem Satz sendet das Programm im ersten Tick 1, im zweiten nichts, dann 3, 4 und so fort. Das Modell hält an `>` an, das es nicht kennt, und am Ziel:
+Der Körper eines `every-when` läuft bei der ersten Aktivierung und in jedem Tick, in dem die Bedingung wahr ist ([[EVERY-02]]). Nach dem Satz sendet das Programm im ersten Tick 1, im zweiten nichts, dann 3, 4 und so fort ([[LIB-11]]):
 
-```fuga clean open=library
+```fuga clean value=(),(),(),() effects=1->p,-,3->p,4->p ticks=4
 (let [n (+ (prev n 0) 1)]
   (every-when (> n 2)
     (send n -> p)))
 ```
 
-Mit `<`, das das Modell kennt, rechnet der Tick ohne den Prüfer, was der Satz sagt:
+Mit `<` ebenso, hier der Tick ohne den Prüfer:
 
 ```pycon
 >>> run_ticks(read('(let [n (+ (prev n 0) 1)]\n  (every-when (< 2 n)\n    (send n -> p)))'), 4)

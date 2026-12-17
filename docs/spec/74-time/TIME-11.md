@@ -1,0 +1,39 @@
+---
+type: rule
+id: TIME-11
+title: "Aus einer `Float` wird eine `Duration`"
+status: decided
+decisions:
+  - "[[ADR-0088]]"
+---
+# TIME-11 Aus einer `Float` wird eine `Duration`
+
+> Wird eine `Float` zur `Duration`, ist das Ergebnis die nächste ganze Zahl von Einheiten, bei Gleichstand die gerade.
+
+Satz N68 zu P22 ([[ADR-0088]]). 0.1 ist in binary32 0.100000001490116…; das Produkt mit 254.016.000.000 wird gerundet. Außerhalb des Bereichs gilt [[LIB-25]]:
+
+```pycon
+>>> duration_of_float(0.10000000149011612)
+Duration(units=25401600379)
+```
+
+```fuga clean value=0.10000000149011612
+(seconds (seconds 0.1))
+```
+
+```fuga clean value=36310200.0
+(seconds (seconds 100000000000.0))
+```
+
+## Modell
+
+```python
+def duration_of_float(x):
+    """x seconds as the nearest whole number of units, at a tie the even one; outside the range of Duration the
+    nearer bound (LIB-25)."""
+    num, den = x.as_integer_ratio()
+    units, rest = divmod(num * SECOND, den)
+    if 2 * rest > den or 2 * rest == den and units % 2 == 1:
+        units += 1
+    return Duration(max(-2**63, min(2**63 - 1, units)))
+```

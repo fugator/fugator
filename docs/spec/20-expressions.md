@@ -279,7 +279,7 @@ Ein `Int` und ein `Float` mischen sich nie:
 
 ## Operatoren
 
-Die Operatoren gehören der Bibliothek, nicht dem Kern. Damit Beispiele rechnen können, stehen hier acht Operatoren, jeder mit der Zahl seiner Argumente. Sie sind Gerüst und keine Regel; wie sie mit Zahlen rechnen, sagen die Regeln nach den Beispielen. Mit zwei `Int` rechnen `+`, `-`, `*` und `/` und laufen um ([[NUM-03]]); `/` rundet dabei zur Null hin ([[NUM-13]]), `mod` gibt den Rest ([[NUM-14]]), und durch null ergeben beide 0 ([[NUM-15]]). Mit zwei `Float` runden `+`, `-`, `*` und `/` ([[NUM-11]]), und `=` und `<` vergleichen nach IEEE 754 ([[NUM-17]], [[NUM-18]]). Begegnen sich ein `Int` und ein `Float`, hält das Modell an ([[NUM-07]]).
+Die Operatoren gehören der Bibliothek, nicht dem Kern. Damit Beispiele rechnen können, stehen hier acht Operatoren. Sie sind Gerüst und keine Regel; wie sie mit Zahlen rechnen, sagen die Regeln nach den Beispielen, wie viele Argumente sie nehmen, [[LIB-03]] und [[LIB-07]], und was sie über den Typen der Bibliothek rechnen, [[73-library]] und [[74-time]]. Mit zwei `Int` rechnen `+`, `-`, `*` und `/` und laufen um ([[NUM-03]]); `/` rundet dabei zur Null hin ([[NUM-13]]), `mod` gibt den Rest ([[NUM-14]]), und durch null ergeben beide 0 ([[NUM-15]]). Mit zwei `Float` runden `+`, `-`, `*` und `/` ([[NUM-11]]), und `=` und `<` vergleichen nach IEEE 754 ([[NUM-17]], [[NUM-18]]). Begegnen sich ein `Int` und ein `Float`, hält das Modell an ([[NUM-07]]).
 
 ```python
 def kind(value):
@@ -410,7 +410,7 @@ Was `sin`, `exp` und die anderen Funktionen der Bibliothek auf der CPU ergeben, 
 ![[NR-77]]
 
 > [!missing] library
-> Der Korpus benutzt 558 verschiedene Köpfe (`abgleich.md` Abschnitt 1). Das Modell kennt die Formen seiner Kapitel und diese acht Operatoren. Ein Programm, das etwas anderes benutzt, ist nicht bestimmt. Unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts, auch keinen Namen ([[ADR-0010]]).
+> Der Korpus benutzt 558 verschiedene Köpfe (`abgleich.md` Abschnitt 1). Das Modell kennt die Formen seiner Kapitel, diese acht Operatoren und die Namen, die [[73-library]] und [[74-time]] bringen. Ein Programm, das etwas anderes benutzt, ist nicht bestimmt. Unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts, auch keinen Namen ([[ADR-0010]]).
 
 ```fuga clean open=library
 (smooth 3)
@@ -479,17 +479,17 @@ Ebenso, wenn den ersten Teil ein Parameter eines `fn` bindet ([[ADR-0010]], Satz
 
 ## Was die Typen an den Operatoren sagen
 
-Welchen Typ ein Ausdruck hat, bestimmt der Prüfer in [[54-types]], bevor gerechnet wird; wo ein Wert nicht den Typ hat, der an seiner Stelle erwartet wird, ist es `E-TYP-09` ([[TYPE-04]]), an einer Zelle `E-TYP-05` ([[PREV-12]]). Wie viele Argumente `+`, `-`, `*`, `/`, `=` und `<` nehmen, wenn es nicht zwei sind, und `not`, wenn es nicht eines ist, sagen die Signaturen der Bibliothek (K1 Regel 3); dort hält das Modell an:
+Welchen Typ ein Ausdruck hat, bestimmt der Prüfer in [[54-types]], bevor gerechnet wird; wo ein Wert nicht den Typ hat, der an seiner Stelle erwartet wird, ist es `E-TYP-09` ([[TYPE-04]]), an einer Zelle `E-TYP-05` ([[PREV-12]]). Wie viele Argumente die Operatoren nehmen, sagen [[LIB-03]] und [[LIB-07]]; eine andere Zahl ist `E-AUFRUF-01` ([[DEFOP-34]]):
 
-```fuga clean open=library
+```fuga finding=E-AUFRUF-01@1
 (+ 1)
 ```
 
-```fuga clean open=library
+```fuga clean value=6
 (+ 1 2 3)
 ```
 
-```fuga clean open=library
+```fuga finding=E-AUFRUF-01@1
 (not true false)
 ```
 
@@ -595,7 +595,7 @@ _
 ```
 
 > [!missing] warnings
-> Meldungen zur Laufzeit (`ne-abschluss.md` 9 Nr. 3). Das Modell gibt Werte aus, aber keine Meldungen; die Warnungen nach [[NUM-04]] und [[NUM-16]] zeigt es nicht.
+> Meldungen zur Laufzeit (`ne-abschluss.md` 9 Nr. 3). Das Modell gibt Werte aus, aber keine Meldungen; die Warnungen nach [[NUM-04]], [[NUM-16]], [[LIB-10]], [[LIB-27]], [[TIME-08]] und [[TIME-14]] zeigt es nicht.
 
 ## Der Tick
 

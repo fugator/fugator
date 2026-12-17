@@ -25,7 +25,7 @@ Der erste Satz von kern 5.3 Nr. 3, wörtlich ([[ADR-0052]], Z15). Aggregate sind
 Ebenso ein Name, an den ein `let` einen `fn` bindet; auch er ist ein Delegate:
 
 ```fuga finding=E-SAMMLUNG-07@2
-(let [f (fn [x] (* x 2))]
+(let [f (fn [x] (mod x 2))]
   (sum [1 2] f))
 ```
 

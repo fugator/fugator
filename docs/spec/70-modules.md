@@ -14,7 +14,7 @@ needs:
 
 Das Kapitel bringt die Regeln des Pakets Module ([[ADR-0073]]): was ein Modul ist, welche Module zum Programm gehören, was die Formen `module` und `use` tun, welche Namen ein Modul sieht und wie es einen für sich behält. Wie ein Beispiel ein Programm aus mehreren Modulen schreibt und wie der Treiber den Korpus liest, sagt [[ADR-0075]]. Wohin `main` sendet, steht in [[61-ports]] ([[PORT-32]] bis [[PORT-36]]).
 
-Eingebaut heißen hier die Namen aus kern 1.3, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die eingebauten Typen. Ein Modul des Projekts ist jedes Modul, das kein Modul der Bibliothek ist; welche Module die Bibliothek hat, sagt NM, und das Modell kennt keines (Kasten `library-modules`).
+Eingebaut heißen hier die Namen aus kern 1.3, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die eingebauten Typen. Ein Modul des Projekts ist jedes Modul, das kein Modul der Bibliothek ist; welche Module die Bibliothek hat, sagt [[LIB-01]].
 
 ## Ein Programm aus mehreren Modulen
 
@@ -50,6 +50,7 @@ class Modules:
     program: list         # the root and every module use reaches from it (MOD-33)
     forced: list          # (code, place, word, module) where a word means a name the module does not see
     outside: list         # the modules whose sight is not known: a use names a module that is not in the program (MOD-52), or has :only and :as (NR-59)
+    library: list = field(default_factory=list)    # the modules a use of which names a module of the library (chapter 73)
 
 
 class Program(tuple):
@@ -163,7 +164,9 @@ class Sight:
     brought: dict         # name -> [name in the program, …], one for each module whose use brings it without a prefix
     prefixed: dict        # x -> module, for each (use m :as x); None where m is not in the program
     islands: set          # the islands it sees (MOD-14)
-    outside: bool = False     # a use names a module that is not in the program (MOD-52), or has :only and :as (NR-59)
+    outside: bool = False     # a use names a module that is not in the program nor in the library (MOD-52), or has :only and :as (NR-59)
+    uses_library: bool = False    # a use names a module of the library (chapter 73)
+    library: dict = field(default_factory=dict)    # x -> m, for each (use m :as x) where m is a module of the library (chapter 73)
 
 
 def sight(m, program, many):
@@ -177,7 +180,11 @@ def sight(m, program, many):
             s.outside = True                              # what such a use brings is open (NR-59)
         for name in named(use):
             found = [u for u in program if u.name == name]
-            s.outside = s.outside or not found
+            s.outside = s.outside or not found and name not in LIBRARY_MODULES
+            s.uses_library = s.uses_library or not found and name in LIBRARY_MODULES
+            if ':as' in pairs and not found and name in LIBRARY_MODULES:
+                s.library[text_of(pairs[':as'])] = name
+                continue
             if ':as' in pairs:
                 s.prefixed[text_of(pairs[':as'])] = found[0] if found else None
                 continue
@@ -190,6 +197,21 @@ def sight(m, program, many):
                     elif n not in s.own and in_program(u, n, kind, many) not in s.brought.get(n, []):
                         s.brought.setdefault(n, []).append(in_program(u, n, kind, many))
     return s
+
+
+LIBRARY_MODULES = {}      # name of a module of the library -> the names it holds, as far as the model knows them (chapter 73)
+IN_NO_MODULE = []         # the built-in names, which lie in no module of the library (chapter 73)
+LIBRARY = 'library'       # the code of a word whose module of the library may hold its name: only the library knows (chapter 73)
+
+
+def library_word(name, module, word):
+    """A name with the prefix of a module of the library (MOD-21): the name, where that module holds it; E-NAME-07
+    where another module holds it or it lies in none (MOD-23); else only the library knows."""
+    if name in LIBRARY_MODULES[module]:
+        return name, None
+    if name in IN_NO_MODULE or any(name in names for names in LIBRARY_MODULES.values()):
+        return word, 'E-NAME-07'
+    return word, LIBRARY
 
 
 def is_prefixed(word):
@@ -209,9 +231,11 @@ def meaning(word, s, m, program, many):
         return s.own[word], None                          # a definition of a name with a prefix: MOD-24 reports it
     if is_prefixed(word):
         alias, _, name = word.partition('/')
+        if alias in s.library:
+            return library_word(name, s.library[alias], word)
         u = s.prefixed.get(alias)
         if alias in s.prefixed and u is None:
-            return word, None                             # a module that is not in the program (library-modules)
+            return word, None                             # a module neither in the program nor in the library: MOD-46 reports the use
         if u is not None and name in public(u):
             return in_program(u, name, public(u)[name], many), None
         return elsewhere(name, ([u] if u is not None else []) + program, many, word), None if s.outside else 'E-NAME-07'
@@ -220,7 +244,13 @@ def meaning(word, s, m, program, many):
     if given(word):
         return word, None
     new = elsewhere(word, [u for u in program if u is not m], many, None)
-    return (word, None) if new is None else (new, None if s.outside else 'E-NAME-07')
+    return (word, None) if new is None else (new, None if s.outside else unseen(s))
+
+
+def unseen(s):
+    """The code of a name another module of the program carries and this one does not see (MOD-13); where the module
+    uses a module of the library, that module may bring the name, and only the library knows (W1)."""
+    return LIBRARY if s.uses_library else 'E-NAME-07'
 
 
 def elsewhere(name, modules, many, otherwise):
@@ -307,12 +337,14 @@ def modules_read(text, trees):
     program; and what the reader found about the modules."""
     block = pieces(text, trees)
     program = reached(block)
-    many, flat, forced, outside = len(program) > 1, [], [], []
+    many, flat, forced, outside, library = len(program) > 1, [], [], [], []
     islands = {n: u for u in program for n, kind, owner in carried(u) if kind == 'island'}
     for m in program:
         s = sight(m, program, many)
         if s.outside:
             outside.append(m)
+        if s.uses_library:
+            library.append(m)
 
         def rename(atom, place, m=m, s=s):
             first, dot, rest = atom.text.partition('.')
@@ -339,10 +371,10 @@ def modules_read(text, trees):
             k = len(flat)
             m.places.append((k,))
             flat.append(placed(renamed(tree, (k,), rename, keep), (k,)))
-            forced += [('E-NAME-07', place, w, m) for place, w in island_words(tree, (k,))
+            forced += [(unseen(s), place, w, m) for place, w in island_words(tree, (k,))
                        if w in islands and islands[w] is not m and w not in s.islands and not s.outside]
     out = Program(flat)
-    out.modules = Modules(block, program, forced, outside)
+    out.modules = Modules(block, program, forced, outside, library)
     return out
 
 
@@ -562,8 +594,3 @@ def forced_findings(facts, code, prefixed):
 ![[MOD-49]]
 
 ![[MOD-50]]
-
-## Was das Modell noch nicht enthält
-
-> [!missing] library-modules
-> Welche Module die Bibliothek hat, sagt NM. Ein `use`, das ein Modul nennt, das nicht im Programm steht, nennt eines der Bibliothek oder eines, das fehlt; im zweiten Fall wäre es `E-MODUL-01` ([[MOD-46]]). Bis NM die Module der Bibliothek nennt, hält das Modell dort an.

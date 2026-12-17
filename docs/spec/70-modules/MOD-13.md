@@ -52,6 +52,18 @@ Mit `:as` kommt `glow` nur als `f/glow` ([[MOD-19]]):
 (defop glow [(x Float)] -> Float (* (helfer x) 0.5))
 ```
 
+Benutzt das Modul ein Modul der Bibliothek, kann dieses den Namen bringen; welche Namen es hält, weiß das Modell nur, soweit ein Satz sie nennt (W1 in [[ADR-0088]]), und es hält an (Kasten `library` in [[20-expressions]]):
+
+```fuga clean open=library
+(module haupt)
+(use fx :as f)
+(use ui)
+(glow 1.0)
+;; ---
+(module fx)
+(defop glow [(x Float)] -> Float (* x 0.5))
+```
+
 Sieht das Modul unter dem Namen etwas Eingebautes, meint der Name das: `sum` ist hier das eingebaute, und `stat` gehört nicht zum Programm ([[MOD-33]]); mit `mitte` dazu wäre es dasselbe ([[MOD-02]]):
 
 ```fuga clean value=6

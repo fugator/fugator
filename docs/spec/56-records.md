@@ -432,6 +432,8 @@ def type_with(node, t):
     def check():
         whole = seen(got, t)
         if whole == ANY:
+            for a, word, typ in values:
+                unify(ANY, typ, t.trail)                  # what meets a type only the library knows is fixed by nothing else
             return
         if not is_record(whole, t):
             t.report('E-TYP-09', node.line, f'with braucht einen Record, nicht {show_type(whole)}')
@@ -453,6 +455,13 @@ Nennt `with` ein Feld, das der Record nicht hat, ist es `E-TYP-04`, und der Wert
 ```fuga finding=E-TYP-04@2
 (defrecord P (x Float))
 (with (P :x 0.5) :y [])
+```
+
+Ist der Record ein Wert, dessen Typ nur die Bibliothek kennt, legt nichts sonst die Typen der Werte fest; ein `(None)` dort ist kein `E-TYP-01` ([[TYPE-13]]). Hier hält das Modell am Gerät an (Kasten `sources` in [[61-ports]]):
+
+```fuga clean open=sources
+(let [k (port tisch karte)]
+  (with k :halter (None)))
 ```
 
 ![[REC-09]]
