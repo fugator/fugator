@@ -2,7 +2,7 @@
 type: rule
 id: EFFECT-07
 title: "Wohin ein Operator sendet"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0041]]"
 implementation: "die Ziele kennt [[62-effects]] (`BUILTIN_TARGETS`, `declared`); ein anderes Ziel eines Operators meldet [[EFFECT-20]]"

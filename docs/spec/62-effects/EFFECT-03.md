@@ -2,7 +2,7 @@
 type: rule
 id: EFFECT-03
 title: "nothing"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0041]]"
 ---

@@ -2,7 +2,7 @@
 type: rule
 id: EFFECT-11
 title: "output im Körper eines every-when"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0041]]"
 diagnostic: W-HINWEIS-10

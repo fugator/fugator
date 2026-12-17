@@ -2,7 +2,7 @@
 type: rule
 id: EFFECT-16
 title: "Wirkungen im Körper eines for-each"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0041]]"
 implementation: "folgt aus dem Gerüst: Das Modell rechnet den Körper eines `for-each` für ein Element nach dem anderen ([[EACH-05]]) und legt jede Wirkung ab, sobald es sie rechnet ([[TICK-01]])"
