@@ -12,9 +12,9 @@ decisions:
 
 Der zweite Satz von K4 ([[ADR-0003]]); den ersten trägt [[IF-01]], die Ergänzung [[LET-05]]. kern 1.2 führt `when` unter den Umschreibungen: "`(if c k (nothing))`, nur für Wirkungen". [[ADR-0041]] baut darauf: Eine Ebene schaltet man nicht mit `when` ab ([[EFFECT-06]]), und `(when neu (for-each [x xs] (send x -> p)))` geht, weil der `for-each` dort den Typ `Unit` hat ([[EFFECT-05]]).
 
-Mit `an` wahr sendet das Programm in jedem Tick 1 an `p`, mit `an` falsch nichts. Ob `main` einen Port `p` hat, den niemand deklariert, ist offen, und dort hält das Modell an (Kasten `main-ports` in [[62-effects]]):
+Mit `an` wahr sendet das Programm in jedem Tick 1 an `p`, mit `an` falsch nichts; `p` ist ein Ausgang von `main` ([[PORT-32]]):
 
-```fuga clean open=main-ports
+```fuga clean value=(),() effects=1->p,1->p
 (let [an true]
   (when an (send 1 -> p)))
 ```
@@ -50,16 +50,14 @@ Hat `k` einen anderen Typ als `Unit`, haben die Zweige des `if`, für das `when`
 (when false 1)
 ```
 
-Wo keine Wirkung stehen darf, sagen andere Regeln: im Körper eines `fn` ([[FN-02]]: "sendet nicht"), im Startwert eines `prev` ([[PREV-10]]) und wo Reinheit verlangt ist ([[PURE-06]]). Steht dort ein `when`, verlangt der Satz einen Fehler; welchen Code er hat, fragt [[NR-66]], und dort hält das Modell an.
+Wo keine Wirkung stehen darf, sagen andere Regeln: im Körper eines `fn` ([[FN-02]]: "sendet nicht"), im Startwert eines `prev` ([[PREV-10]]) und wo Reinheit verlangt ist ([[PURE-06]]). Steht dort ein `when`, verlangt der Satz einen Fehler, mit dem Code, den eine Wirkung dort hat ([[EFFECT-21]]).
 
-Weil `when` für ein `if` steht, ist `k` ein Zweig. `(entered?)` in einem eigenen Zweig eines Startwerts ist deshalb auch hier `E-REIN-05` ([[ENTER-09]]), an `(entered?)` in Zeile 2. Das `when` steht im Startwert; der Prüfer meldet den Fehler und hält an [[NR-66]] an; das Beispiel steht deshalb als Python-Sitzung mit der Regel aus [[ENTER-09]]:
+Weil `when` für ein `if` steht, ist `k` ein Zweig. `(entered?)` in einem eigenen Zweig eines Startwerts ist deshalb auch hier `E-REIN-05` ([[ENTER-09]]), an `(entered?)` in Zeile 2. Das `when` steht im Startwert, wo keine Wirkung stehen darf; der Prüfer meldet es mit demselben Code ([[EFFECT-21]]):
 
-```pycon
->>> facts = gather(read('(defop zeige [(b Bool)] -> Unit (nothing))\n(let [x (prev x (do (when true (zeige (entered?))) 1))]\n  x)'))
->>> [(f.code, f.line) for f in own_branch_in_start(facts)]
-[('E-REIN-05', 2)]
->>> [q.split(':')[0] for q in facts.undetermined]
-['NR-66']
+```fuga finding=E-REIN-05@2,E-REIN-05@2
+(defop zeige [(b Bool)] -> Unit (nothing))
+(let [x (prev x (do (when true (zeige (entered?))) 1))]
+  x)
 ```
 
 ## Modell
@@ -84,22 +82,12 @@ def eval_when(node, env, run):
     return evaluate(effect, env, run) if runs else UNIT
 
 
-def when_branches(node, facts):
-    """Is this call a when the scanner read? Its effect is then a branch (ENTER-09)."""
-    return any(w is node for w in facts.notes.get('whens', []))
+def when_branches(node, k, facts):
+    """Is this item the effect of a when the scanner read? It is then a branch (ENTER-09)."""
+    return k == 2 and any(w is node for w in facts.notes.get('whens', []))
 
 
 BRANCHES.append(when_branches)
-
-
-def when_where_no_effect(facts):
-    """A when where no effect may stand (no_effect_may_stand in chapter 62) waits for NR-66."""
-    for node in facts.notes.get('whens', []):
-        if no_effect_may_stand(node, facts):
-            leave_open(facts, 'NR-66', f'when in Zeile {node.line} steht, wo keine Wirkung stehen darf')
-
-
-AFTER.append(when_where_no_effect)
 ```
 
 ```fuga finding=E-AUFRUF-01@1

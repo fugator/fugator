@@ -74,6 +74,6 @@ Heißt ein `defop` wie eine Kernform, die mit `def` beginnt, verstößt er auch 
 def defop_name_lower(facts):
     """A defop is named with a lowercase letter first and not def… (kern 1.4)."""
     for node, b in facts.notes.get('defops', []):
-        if not b.name[:1].islower() or b.name.startswith('def'):
+        if not is_blank(node.items[1]) and (not b.name[:1].islower() or b.name.startswith('def')):    # a defop named _ defines no name (DEFOP-37)
             yield Finding('E-NAME-04', node.line, f"Der Name des defop '{b.name}' beginnt nicht mit einem Kleinbuchstaben oder beginnt mit def")
 ```

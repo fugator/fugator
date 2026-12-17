@@ -56,7 +56,7 @@ contain yet; what follows it, up to the next box, embed or heading, belongs to i
                                   the class of a change (A, B or C) against a git ref or a folder:
                                   what it touches that is decided, and which verdicts it changes
 
-Run from the repository root. Standard library only; Python 3.13 or newer.
+Run from the repository root. Standard library only; Python 3.11 or newer, CPython or PyPy.
 Nothing is written to disk.
 """
 import sys
@@ -495,15 +495,16 @@ class Spec:
                     self.references.append((note, b.line + node.lineno - 1, node.func.id, node.args[pos].value))
 
     # ---- examples ----
+    def examples(self):
+        """The examples in the order they run: (note, block)."""
+        return [(note, b) for note in self.loaded for b in note.blocks if b.lang in ('pycon', 'fuga')]
+
+    def run_example(self, note, b):
+        """(verdict, detail) of one example."""
+        return self.run_doctest(note, b) if b.lang == 'pycon' else self.run_fuga(b)
+
     def run_examples(self):
-        results = []                                     # (note, block, verdict, detail)
-        for note in self.loaded:
-            for b in note.blocks:
-                if b.lang == 'pycon':
-                    results.append((note, b) + self.run_doctest(note, b))
-                elif b.lang == 'fuga':
-                    results.append((note, b) + self.run_fuga(b))
-        return results
+        return [(note, b) + self.run_example(note, b) for note, b in self.examples()]       # (note, block, verdict, detail)
 
     def run_doctest(self, note, b):
         mod = (note.home or note).module
@@ -525,8 +526,9 @@ class Spec:
         if size is False:
             return 'FAIL', f"size={want['size']} is not written as BxH, such as size=4x2"
         given = (size or (),)                            # the size of the device of main; () where the example names none (ADR-0062)
+        text = as_block(self.ns, b.text)
         try:
-            findings, open_ = self.ns['check_text'](b.text, *given)
+            findings, open_ = self.ns['check_text'](text, *given)
         except Exception as e:                           # noqa: BLE001
             return 'CRASH', f'check_text: {type(e).__name__}: {e} ({tb_where(e)})'
         codes = sorted(f.code for f in findings)
@@ -543,7 +545,7 @@ class Spec:
             expected = {name: want[k].split(',') for k, name in (('value', 'values'), ('effects', 'effects')) if k in want}
             ticks = int(want.get('ticks', max(map(len, expected.values()), default=1)))
             try:
-                seen = self.ns['run_text'](b.text, ticks, *given)
+                seen = self.ns['run_text'](text, ticks, *given)
                 got = {'values': [self.ns['show_value'](v) for v, _ in seen], 'effects': [shown_effects(self.ns, e) for _, e in seen]}
             except self.ns['Unspecified'] as e:
                 questions.append(e.question)
@@ -980,9 +982,34 @@ def tb_where(e):
 
 
 def traced(spec, fn):
-    """Run fn and note which lines of the notes executed."""
+    """Run fn and note which lines of the notes executed. Where Python has sys.monitoring (3.12 and newer), each place
+    is reported the first time it runs and then no more, so that counting costs once per line and not at every step,
+    as a trace function does; Python 3.11 and PyPy have only the trace function (#242)."""
     names = {str(n.path) for n in spec.notes.values()}
+    watch = getattr(sys, 'monitoring', None)
+    if watch is None:
+        return traced_by_steps(spec, fn, names)
+    tool = watch.COVERAGE_ID
 
+    def line(code, number):
+        if code.co_filename in names:
+            spec.executed.setdefault(code.co_filename, set()).add(number)
+        return watch.DISABLE                             # once is enough to count; elsewhere it is not needed at all
+
+    watch.use_tool_id(tool, 'spec.py')
+    watch.register_callback(tool, watch.events.LINE, line)
+    watch.set_events(tool, watch.events.LINE)
+    watch.restart_events()
+    try:
+        return fn()
+    finally:
+        watch.set_events(tool, 0)
+        watch.register_callback(tool, watch.events.LINE, None)
+        watch.free_tool_id(tool)
+
+
+def traced_by_steps(spec, fn, names):
+    """traced with a trace function, called at every line of the notes."""
     def local(frame, event, arg):
         if event == 'line':
             spec.executed.setdefault(frame.f_code.co_filename, set()).add(frame.f_lineno)
@@ -1322,6 +1349,7 @@ def cmd_run(args):
         print(f'ERROR {Path(path).name}:{line}: {problem}')
     if spec.problems:
         return 1
+    text = as_block(spec.ns, text)
     findings, undetermined = spec.ns['check_text'](text)
     for f in findings:
         print(f'finding  {f.code} line {f.line}: {f.text}')
@@ -1392,8 +1420,14 @@ def sized(fn, size):
     return (size or (),) if 'size' in code.co_varnames[:code.co_argcount] else ()
 
 
+def as_block(ns, text):
+    """The program of an example or of run is a block of modules (ADR-0075 sentence 1); a model that reads modules gets it as one."""
+    return ns['Block'](text) if 'Block' in ns else text
+
+
 def example_verdict(ns, text, ticks, size=None):
     """What the model says to the program of an example at the size it names, in the form of the verdicts of the drivers."""
+    text = as_block(ns, text)
     try:
         findings, undetermined = ns['check_text'](text, *sized(ns['check_text'], size))
         codes = [f.code for f in findings]

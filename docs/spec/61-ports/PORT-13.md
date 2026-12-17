@@ -12,7 +12,7 @@ implementation: "der Scanner von `send` in [[61-ports]] legt ein Ziel, das kein 
 
 > Hinter `->` steht der Name eines Ziels: im Körper einer Island ein eigener Ausgang, eine Deklaration, die Nachrichten annimmt, `show` oder `system`.
 
-Aus F7, Antwort A ([[ADR-0056]]), als Satz N16. Ein Ziel ist ein Name, kein Ausdruck; steht dort etwas anderes, meldet der Prüfer `E-FORM-03` (F7 Folge 4, Lesart aus kern 2 Nr. 9: `(send wert -> port)`). Was ein Ziel auf oberster Ebene ist, sagt das Paket nicht: Ob `main` Ports hat, die niemand deklariert, gehört zu NH (kern 10.3: „`main` und implizite Ports (K11, K12, P.3)“); dort hält ein Ziel, das keine Deklaration und nicht `show` oder `system` ist, am Kasten `main-ports`. Was eine Deklaration, `show` oder `system` mit einer Nachricht tun, kennt das Modell nicht (Kästen `sources` und `builtin-targets` in [[62-effects]]). In einem Operator gilt [[EFFECT-07]].
+Aus F7, Antwort A ([[ADR-0056]]), als Satz N16. Ein Ziel ist ein Name, kein Ausdruck; steht dort etwas anderes, meldet der Prüfer `E-FORM-03` (F7 Folge 4, Lesart aus kern 2 Nr. 9: `(send wert -> port)`). Was ein Ziel auf oberster Ebene ist, sagt das Paket nicht: Ob `main` Ports hat, die niemand deklariert, gehörte zu NH (kern 10.3: „`main` und implizite Ports (K11, K12, P.3)“); seit [[ADR-0073]] ist dort ein Ziel, das keine Island und keine Deklaration und nicht `show` oder `system` ist, ein Ausgang von `main` ([[PORT-32]]). Was eine Deklaration, `show` oder `system` mit einer Nachricht tun, kennt das Modell nicht (Kästen `sources` und `builtin-targets` in [[62-effects]]). In einem Operator gilt [[EFFECT-07]].
 
 Ein eigener Ausgang:
 
@@ -35,8 +35,8 @@ Hinter `->` ein Ausdruck:
 (defisland w :tick 60 (send 1.0 -> system))
 ```
 
-Auf oberster Ebene:
+Auf oberster Ebene ist `p` ein Ausgang von `main` ([[PORT-32]]):
 
-```fuga clean open=main-ports
+```fuga clean value=(),() effects=1->p,1->p
 (send 1 -> p)
 ```

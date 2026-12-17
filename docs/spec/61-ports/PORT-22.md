@@ -119,7 +119,7 @@ def found_in(node, places, facts):
 @rule('PORT-22')
 def init_not_free(facts):
     sure, cells = read_places(facts) + effect_places(facts), state_places(facts)
-    stateful = [call.path for call, cell, read, element in derived(facts) if cell is not None]
+    stateful = [call.path for call, cell, read in derived(facts) if cell is not None]
     for node in facts.notes.get('islands', []):
         head = island_head(node)
         for e in entries(head, ':in') + entries(head, ':out'):

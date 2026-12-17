@@ -28,9 +28,9 @@ Ohne Bindung ist der Wert der des Körpers:
 (0, 0, ['1'])
 ```
 
-So stehen eine Wirkung und ein Wert an einer Stelle. Nach dem Satz sendet das Programm in jedem Tick 1 an `p`, und sein Wert ist 2. Ob `main` einen Port `p` hat, den niemand deklariert, ist offen; dort hält das Modell an (Kasten `main-ports` in [[62-effects]]):
+So stehen eine Wirkung und ein Wert an einer Stelle. Nach dem Satz sendet das Programm in jedem Tick 1 an `p`, und sein Wert ist 2; `p` ist ein Ausgang von `main` ([[PORT-32]]):
 
-```fuga clean open=main-ports
+```fuga clean value=2,2 effects=1->p,1->p
 (let []
   (send 1 -> p)
   2)
