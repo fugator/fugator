@@ -44,6 +44,13 @@ for kind in DEVICES:
 (count (port huion pen))
 ```
 
+Ebenso eine einzelne Angabe:
+
+```fuga open=sources
+(Pen stift :druck)
+(count (port stift pen))
+```
+
 ```pycon
 >>> gather(read('(Pen huion :api :wintab)')).undetermined
 ['sources: die Angaben des Geräts huion in Zeile 1']
