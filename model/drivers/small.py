@@ -119,8 +119,12 @@ def without_program(api):
 
 
 def joined(definition, expression):
-    """The program as text: the definition first, on the same line."""
-    return f'{definition} {expression}' if definition else expression
+    """The program as text: the definition first, on the same line; in a block with lines ;; ===, at the start of each
+    version (ADR-0076)."""
+    if not definition:
+        return expression
+    lines = expression.split('\n')
+    return '\n'.join(f'{definition} {line}' if n == 0 or lines[n - 1].startswith(';; ===') else line for n, line in enumerate(lines))
 
 
 def renamed(text):
@@ -137,7 +141,10 @@ def outcome(api, text):
     error = any(api.is_error(f) for f in findings)
     if error or undetermined:
         return codes, error, undetermined, None
+    session = getattr(api, 'run_session', None)          # a block with lines ;; === holds runs and versions (ADR-0076)
     try:
+        if session and '\n;; ===' in text:
+            return codes, error, undetermined, ('values', tuple(v for v, _ in session(text, TICKS)))
         return codes, error, undetermined, ('values', tuple(api.run_program(api.read(text), TICKS)))
     except api.Unspecified as stop:
         return codes, error, undetermined, ('stop', stop.question)

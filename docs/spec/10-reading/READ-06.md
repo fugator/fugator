@@ -2,7 +2,7 @@
 type: rule
 id: READ-06
 title: "Zahl"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0030]]"
 ---

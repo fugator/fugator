@@ -2,14 +2,17 @@
 type: rule
 id: PURE-24
 title: "Die Zeile bei Methoden und Rekursion"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
+  - "[[ADR-0080]]"
 implementation: "für Rekursion [[PURE-27]] mit den Stellen aus [[PURE-10]]; für Methoden `not_free_of_environment` in [[59-interfaces]] ([[PURE-22]])"
 ---
 # PURE-24 Die Zeile bei Methoden und Rekursion
 
-> Für eine Methode steht er in der Instanz (nf-abschluss 4, Durchgespielt: „Fehler an der Instanz“), für Rekursion an der Zelle oder Wirkung, und der Satz nennt den rekursiven Aufruf.
+> Für eine Methode steht der Befund in der Instanz (nf-abschluss 4, Durchgespielt: „Fehler an der Instanz“), für Rekursion an der Zelle oder Wirkung, und seine Meldung nennt den rekursiven Aufruf.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Für eine Methode steht er in der Instanz (nf-abschluss 4, Durchgespielt: „Fehler an der Instanz“), für Rekursion an der Zelle oder Wirkung, und der Satz nennt den rekursiven Aufruf.“, aus [[ADR-0042]]. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der vierte Satz der Empfehlung zu P2 ([[ADR-0042]]); „er“ ist der Befund. Innerhalb der Instanz gilt, was die Empfehlung „überall, wo Reinheit verlangt ist“ sagt: die Zeile dessen, was liest, Zustand hat oder wirkt, oder der Aufruf, der dorthin führt ([[PURE-10]]); weitere Beispiele hat [[PURE-22]].
 

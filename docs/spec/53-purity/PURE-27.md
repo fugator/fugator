@@ -2,14 +2,17 @@
 type: rule
 id: PURE-27
 title: "Rekursion mit Zustand oder Wirkung"
-status: proposed
+status: decided
 diagnostic: E-REKURSION-01
 decisions:
   - "[[ADR-0042]]"
+  - "[[ADR-0080]]"
 ---
 # PURE-27 Rekursion mit Zustand oder Wirkung
 
-> Mit Zustand oder Wirkung, auch über einen Aufruf, ist er E-REKURSION-01.
+> Ein rekursiver Operator mit Zustand oder Wirkung, auch über einen Aufruf, ist `E-REKURSION-01`.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Mit Zustand oder Wirkung, auch über einen Aufruf, ist er E-REKURSION-01.“, aus [[ADR-0042]]. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der dritte Satz von Z12 ([[ADR-0042]]); „er“ ist ein rekursiver Operator ([[PURE-25]]). Der Code steht für Zustand in `kern.md` 9.1 (F19); F73 der Probe gibt ihn auch für eine Wirkung. Wo er steht, sagt [[PURE-24]]; über einen Aufruf steht er am Aufruf ([[PURE-10]]).
 

@@ -3,14 +3,16 @@ type: rule
 id: GPU-41
 title: "Strings, Maps und Listen wechselnder Länge im GPU-Körper"
 status: decided
-source: "kern 9.2"
 diagnostic: E-GPU-04
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 ---
 # GPU-41 Strings, Maps und Listen wechselnder Länge im GPU-Körper
 
-> Strings, Maps, Listen wechselnder Länge im GPU-Körper
+> Strings, Maps und Listen wechselnder Länge im GPU-Körper sind ein Fehler.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Strings, Maps, Listen wechselnder Länge im GPU-Körper“, mit der Quelle kern 9.2. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Zeile 16 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-04`; der Ausweg ist die CPU (F77, F79, F80). F79, die Liste `quellen` in `generate`; mit `(bounded quellen 8)` geht es ([[GPU-42]]):
 

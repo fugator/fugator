@@ -2,7 +2,7 @@
 type: rule
 id: READ-03
 title: "Keyword"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0030]]"
 ---

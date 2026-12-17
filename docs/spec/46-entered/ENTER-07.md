@@ -2,13 +2,16 @@
 type: rule
 id: ENTER-07
 title: "Innerhalb durchsichtig"
-status: proposed
-source: "kern 4.4 Nr. 3 (E7)"
+status: decided
 implementation: "kein eigener Code. Ein `reset-when` ist kein Kontext (ENTER-02), und was ENTER-04 und ENTER-08 für den Kontext festhalten, in dem es steht, liegt nicht in seinem Körper; `eval_reset_when` (RESET-02) lässt es stehen"
+decisions:
+  - "[[ADR-0080]]"
 ---
 # ENTER-07 Innerhalb durchsichtig
 
-> innerhalb ist es durchsichtig.
+> Innerhalb eines Kontexts ist ein `reset-when` für `(entered?)` durchsichtig.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „innerhalb ist es durchsichtig.“, mit der Quelle kern 4.4 Nr. 3 (E7). Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der zweite Teil des Satzes aus kern 4.4 Nr. 3; "es" ist das `reset-when` aus dem ersten ([[ENTER-06]]). Innerhalb eines Kontexts ist ein `reset-when` kein eigener Kontext: `(entered?)` in seinem Körper liest den Kontext, in dem das `reset-when` steht ([[ENTER-02]]), und ein Reset ändert an dessen Eintritt nichts, weder im Tick des Resets noch danach. Das Bit dieses Kontexts liegt nicht im Körper ([[ENTER-04]]).
 

@@ -11,7 +11,7 @@ decisions:
 
 > `check` gibt einen Hinweis, wenn zwei Längen beim Übersetzen bekannt und verschieden sind (`W-HINWEIS-05`).
 
-Der erste Teil des dritten Satzes von Z7 ([[ADR-0052]]), aus W4 Regel 6. Z7 sagt beide Hinweise in einem Satz; die Regeln trennen ihn, weil jeder Hinweis für sich gegeben wird. Den zweiten Teil sagt [[EACH-11]]. Ohne `:wrap` läuft der `for-each` bis zur kürzesten Sammlung ([[EACH-06]]):
+Der erste Teil des dritten Satzes von Z7 ([[ADR-0052]]), aus W4 Regel 6. Z7 sagt beide Hinweise in einem Satz; die Regeln trennen ihn, weil jeder Hinweis für sich gegeben wird. Den zweiten Teil sagt [[EACH-11]]. Ohne `:wrap` läuft der `for-each` bis zur kürzesten Sammlung ([[EACH-10]]):
 
 ```fuga finding=W-HINWEIS-05@1 value=[11|22]
 (for-each [x [1 2] y [10 20 30]] (+ x y))
@@ -21,7 +21,7 @@ Der erste Teil des dritten Satzes von Z7 ([[ADR-0052]]), aus W4 Regel 6. Z7 sagt
 (for-each [x [1 2] y [10 20]] (+ x y))
 ```
 
-Mit `:wrap true` bestimmt die erste Sammlung die Länge, und es gibt keinen Hinweis ([[EACH-07]]):
+Mit `:wrap true` bestimmt die erste Sammlung die Länge, und es gibt keinen Hinweis ([[EACH-10]]):
 
 ```fuga clean value=[11|22|13]
 (for-each [x [1 2 3] y [10 20] :wrap true] (+ x y))

@@ -3,13 +3,15 @@ type: rule
 id: GPU-51
 title: "Was readback liefert"
 status: decided
-source: "E10, Readback"
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 ---
 # GPU-51 Was readback liefert
 
-> Typen: 0 Dimensionen → Wert, 1 → `Array`, Textur → `Image` (Hinweis auf Kosten, `:scale`).
+> Was ein `readback` liefert, hat nach seinen Dimensionen einen Typ: mit null Dimensionen einen Wert, mit einer ein `Array`, aus einer Textur ein `Image`, mit einem Hinweis auf die Kosten und auf `:scale`.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Typen: 0 Dimensionen → Wert, 1 → `Array`, Textur → `Image` (Hinweis auf Kosten, `:scale`).“, mit der Quelle E10, Readback. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der Satz aus E10, wörtlich ([[ADR-0058]], Z1.50). Ein Wert mit null Dimensionen kommt als Wert zurück, wie in [[GPU-49]]. Ein Raster mit einer Dimension bildet das Modell nicht; es kommt mit den Typen mit Größe. Eine Textur kommt als `Image`, einen Typ der Bibliothek, den das Modell nicht kennt (Kasten `library` in [[20-expressions]]); den Hinweis auf die Kosten gibt [[GPU-60]]:
 

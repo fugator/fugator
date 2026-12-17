@@ -2,7 +2,7 @@
 type: rule
 id: READ-16
 title: "Was Blätter trennt"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0051]]"
 implementation: "in `read` und `atom_end` ([[READ-01]])"

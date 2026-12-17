@@ -2,13 +2,15 @@
 type: rule
 id: PURE-54
 title: ":read :interpolated zählt als Zustand"
-status: proposed
+status: dropped
 source: "kern 3 Nr. 8 (NF Schritt 2, 03.12.2026)"
 implementation: "noch keine: Ports und wie sie gelesen werden, kennt das Modell nicht (Kasten `ports` in [[60-islands]])"
 ---
 # PURE-54 `:read :interpolated` zählt als Zustand
 
 > `:read :interpolated` zählt als Zustand.
+
+Die Regel ist mit [[ADR-0080]] (Karte 4) weggefallen: [[PURE-03]] sagt dasselbe, mit `readback`. Ihre Beispiele, die dort noch fehlten, und ihr Code stehen jetzt dort; was hier folgt, steht als Zeugnis, und das Modell lädt es nicht mehr.
 
 Aus `kern.md` 3 Nr. 8. `:read :interpolated` liest einen Wert-Port mit `:all` und hält bei fehlendem Wert den letzten (`nf-abschluss.md`, E15). Wer so liest, hat damit Zustand ([[DEFOP-19]]), und wo kein Zustand sein darf, ist es ein Fehler.
 

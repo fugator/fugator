@@ -85,7 +85,7 @@ from pathlib import Path                    # noqa: E402
 
 LEFT_OUT = ('brainstorming', 'research', '_templates', '.obsidian', '.trash')
 KINDS = {'rule': 'rules', 'interpretation': 'interpretations', 'guarantee': 'guarantees', 'assumption': 'assumptions',
-         'open': 'open questions', 'missing': 'missing parts'}
+         'open': 'open questions', 'answered': 'answered questions', 'missing': 'missing parts'}
 BOX = re.compile(r'^> \[!missing\]\s+(\S+)\s*(.*)$')
 FENCE = re.compile(r'^```(\w*)[ \t]*(.*)$')
 EMBED = re.compile(r'^!\[\[([^\]|#]+)(#[^\]|]*)?\]\]\s*$')
@@ -1189,7 +1189,9 @@ def cmd_check(args):
     for note in spec.notes.values():
         count_types[note.type] = count_types.get(note.type, 0) + 1
     print(f"Vault: {len(spec.notes)} notes (" + ', '.join(f'{n} {t or "without type"}' for t, n in sorted(count_types.items())) + ')')
-    count = {k: sum(1 for e, _ in rows if e.kind == k) for k in KINDS}
+    def counted(e):                                    # a question counts by its status: open or answered (ADR-0080)
+        return 'answered' if e.kind == 'open' and e.note.status == 'answered' else e.kind
+    count = {k: sum(1 for e, _ in rows if counted(e) == k) for k in KINDS}
     print('Specification: ' + ', '.join(f'{count[k]} {label if count[k] != 1 else label[:-1]}' for k, label in KINDS.items()))
     print_waiting(spec)
     for path, line, text in spec.problems:
@@ -1435,8 +1437,11 @@ def example_verdict(ns, text, ticks, size=None):
             return ['error', codes]
         if undetermined:
             return ['open', undetermined[0].split(':')[0]]
-        trees = ns['read'](text)
-        seen = ns['run_ticks'](trees, ticks, *sized(ns['run_ticks'], size)) if 'run_ticks' in ns else [(v, []) for v in ns['run_program'](trees, ticks)]
+        session, trees = ns.get('run_session'), None     # a block with lines ;; === holds runs and versions (ADR-0076)
+        if session is None:
+            trees = ns['read'](text)
+        seen = (session(text, ticks, *sized(session, size)) if session else
+                ns['run_ticks'](trees, ticks, *sized(ns['run_ticks'], size)) if 'run_ticks' in ns else [(v, []) for v in ns['run_program'](trees, ticks)])
         verdict = [codes, [ns['show_value'](v) for v, _ in seen]]      # a vault without run_ticks has no effects
         return ['determined', verdict + ([[shown_effects(ns, e) for _, e in seen]] if any(e for _, e in seen) else [])]
     except ns['Unspecified'] as stop:

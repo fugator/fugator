@@ -160,6 +160,8 @@ Ein Kasten `> [!missing] word` im Kapitel nennt einen Teil der Sprache, den das 
 | `ticks=3` | wie lange gerechnet wird, wenn weder `value` noch `effects` es sagt |
 | `size=4x2` | die Bezugsgröße von `main`, Breite mal Höhe: die Größe des Geräts, auf das `main` schreibt; ohne die Angabe hat `main` keine ([[ADR-0062]]) |
 
+Ein Beispiel mit Neustart oder Swap steht in einem Block ([[ADR-0076]]). Eine Zeile `;; === restart k` heißt: Nach dem Tick k von `main` startet der Host neu; darunter steht das Programm des nächsten Laufs oder nichts, dann startet dasselbe Programm neu. Eine Zeile `;; === swap k` heißt: Nach dem Tick k geschieht der Swap auf die Fassung darunter. Ein `confirm` am Ende der Zeile bestätigt jeden Verlust dieses Swaps oder Starts. `value=` und `effects=` nennen die Ticks aller Läufe und Fassungen der Reihe nach, und die Zeilen zählen durch den ganzen Block. Ein anderes Wort nach `;; ===` oder ein k, das nicht nach dem vorigen liegt, meldet `check` als `CRASH`.
+
 Der Prüfer und das Modell sagen zu jedem Programm eines von dreien: Befund, kein Befund, nicht bestimmt. Raten ist verboten.
 
 ## Drei Arten von Prüfung

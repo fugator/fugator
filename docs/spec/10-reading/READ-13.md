@@ -2,7 +2,7 @@
 type: rule
 id: READ-13
 title: "Was Unicode sonst als Ziffer führt"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0050]]"
 ---

@@ -2,7 +2,7 @@
 type: rule
 id: READ-08
 title: "Was kein Name ist"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0030]]"
 ---

@@ -2,7 +2,7 @@
 type: rule
 id: READ-02
 title: "Kommentar"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0030]]"
 ---

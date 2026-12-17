@@ -3,14 +3,16 @@ type: rule
 id: GPU-26
 title: ":key am for-each über einen GPU-Pool"
 status: decided
-source: "kern 9.2"
 diagnostic: E-GPU-01
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 ---
 # GPU-26 :key am for-each über einen GPU-Pool
 
-> `:key` am `for-each` über einen GPU-Pool
+> Ein `:key` am `for-each` über einen GPU-Pool ist ein Fehler.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „`:key` am `for-each` über einen GPU-Pool“, mit der Quelle kern 9.2. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Zeile 1 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-01`; der Ausweg in der Meldung ist Platz und Generation (F14):
 

@@ -3,14 +3,16 @@ type: rule
 id: GPU-30
 title: "if oder match über ein Raster"
 status: decided
-source: "kern 9.2"
 diagnostic: E-LIFT-01
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 ---
 # GPU-30 if oder match über ein Raster
 
-> `if` oder `match` über ein Raster
+> Ein `if`, dessen Bedingung ein Raster ist, und ein `match` über ein Raster sind ein Fehler.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „`if` oder `match` über ein Raster“, mit der Quelle kern 9.2. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Zeile 5 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-LIFT-01`; der Ausweg ist `select` oder `generate` (F09, F78):
 
