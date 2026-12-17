@@ -754,6 +754,34 @@ def corpus_crashes(root):
         lambda m: m.group(1) + "    if is_call(node) and node.items[0].text == 'module':\n        raise KeyError('selftest')\n")
 
 
+def module_head_dropped(root):
+    """A block of an example whose second module has no (module …): no use can reach it, and check must say so (ADR-0075)."""
+    sub(one(root, 'rule', r'^;; ---\n\(module '), r'^(;; ---\n)\(module [^\n]*\n', r'\g<1>')
+
+
+def used_module_entry(root):
+    """An entry under expects for a finding that stands in a file the named file reaches over use (ADR-0075): the
+    expression at the top level of a module that is not the root module (MOD-25)."""
+    for path in sorted((root / 'docs' / 'decisions').glob('ADR-*.md')):
+        text = path.read_text(encoding='utf-8')
+        found = re.search(r'^  - "(\S+) (E-MODUL-03)@(\d+) \[\[(MOD-25)\]\]"', text, re.M)
+        if found and re.search(r'^status: decided\s*$', text, re.M):
+            return (path.stem,) + found.groups()
+    raise NotApplicable('no entry under expects of a decided decision for E-MODUL-03 from MOD-25')
+
+
+try:
+    USED = used_module_entry(REPO)
+except NotApplicable:
+    USED = ('?',) * 5
+
+
+def finding_not_at_use(root):
+    """The corpus driver reports a finding of a used file in the line of the block, not at the use (ADR-0075 sentence 3)."""
+    used_module_entry(root)
+    sub(root / 'model' / 'drivers' / 'korpus.py', r'f\.code, first\[part\[1\]\]', 'f.code, f.line')
+
+
 def expected_error_missing(root):
     expect(root, f'{PROGRAM} {CODE}@1 [[{RULE}]]')
 
@@ -888,6 +916,7 @@ DEFECTS = [
     ('a decided decision without seal', not_sealed, ['but not sealed'], False),
     ('a seal on a proposal', sealed_too_early, ['carries a seal but is'], False),
     ('a wrong value expected', value_wrong, ['FAIL'], False),
+    ('an example whose second module has no (module …)', module_head_dropped, ['CRASH', 'kein (module …)'], False),
     ('a wrong effect expected', effects_wrong, ['FAIL'], False),
     ('a finding expected in the wrong line', line_wrong, ['FAIL'], False),
     ('an unknown attribute on an example', unknown_attribute, ['unknown attribute'], False),
@@ -972,6 +1001,9 @@ DEFECTS = [
     ('a rule that finds an error in every program', error_everywhere, ['a program of the corpus gets an error'], True),
     ('a rule that gives an error case of the corpus another code', other_code, ['an error case of the corpus expects'], True),
     ('the model crashes on a file of the corpus', corpus_crashes, ['crashes on a file of the corpus'], True),
+    ('a finding in a used file of the corpus that the driver does not put at the use', finding_not_at_use,
+     [f'FOUND    korpus.py: {USED[1]}: {USED[0]} expects {USED[2]} in line {USED[3]} from {USED[4]}; it gets {USED[2]} in line'],
+     'korpus.py'),
     ('an error a decision expects does not come', expected_error_missing,
      [f'FOUND    korpus.py: {PROGRAM}: {DECISION} expects {CODE} in line 1 from {RULE}; it gets no error'], 'korpus.py'),
     ('an error a decision expects comes in another line', expected_error_elsewhere,
@@ -1088,16 +1120,6 @@ def code_renamed(root):
     # a finding gets another code: the verdict on an example changes, and no program or input moves between a stop and a
     # verdict (ADR-0033)
     sub(one(root, 'rule', r"Finding\('E-NAME-02'"), r"Finding\('E-NAME-02'", "Finding('E-NAME-09'")
-
-
-SENDS = r"^(\s+)leave_open\(facts, 'main-ports'"
-
-
-def sends_determined(root):
-    # no example has a determined program with an effect yet: the copy lets every send to a port of main through, and
-    # judges examples only
-    without_drivers(root)
-    sub(one(root, 'chapter', SENDS), SENDS, r"\g<1>(lambda *words: None)(facts, 'main-ports'")
 
 
 def size_turned(root):
@@ -1222,7 +1244,7 @@ def package_grew(root):
 
 
 def operator_changed(root):
-    sub(one(root, 'chapter', r"arithmetic\('\+', lambda a, b: a \+ b\)"), r"arithmetic\('\+', lambda a, b: a \+ b\)", "arithmetic('+', lambda a, b: a - b)")
+    sub(one(root, 'chapter', r"arithmetic\('\*', lambda a, b: a \* b\)"), r"arithmetic\('\*', lambda a, b: a \* b\)", "arithmetic('*', lambda a, b: a + b)")
 
 
 def rule_moves(root):
@@ -1375,7 +1397,7 @@ RISKS = [
     ('a decided rule moves to another chapter', decide_a_rule, rule_moves, 'C', False),
     ('a verdict the model already gave changes', None, operator_changed, 'B', True),
     ('a verdict the model already gave on an example changes', without_drivers, code_renamed, 'B', True),
-    ('only the effects of a determined example change', sends_determined, effect_target_changed, 'B', True),
+    ('only the effects of a determined example change', without_drivers, effect_target_changed, 'B', True),
     ('a verdict the model gives on an example only at its size changes', without_drivers, size_turned, 'B', True),
     ('a chapter takes a pattern away from the small programs', None, pattern_removed, 'B', True),
     ('a chapter takes its definition away from the small programs', None, top_removed, 'B', True),

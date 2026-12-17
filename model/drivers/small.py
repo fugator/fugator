@@ -132,17 +132,37 @@ def renamed(text):
     return re.sub(r'[^\s()\[\]{}]+', lambda word: {'x': 'p', 'y': 'q'}.get(word.group(), word.group()), text)
 
 
-def verdict(api, text):
-    """('error', codes) or ('determined', (codes, values)) or ('open', question); each value as the pair of what the
-    model shows of it and the value itself, so that two verdicts are the same only where both are."""
+def outcome(api, text):
+    """What the checker and the model say to a program, worked out once for verdict and judged (#242): the codes of
+    its findings, whether one is an error, the questions the checker stops at, and, where it has neither, what running
+    it gives: ('values', its values) or ('stop', the question the model stops at); None where it does not run."""
     findings, undetermined = api.check_text(text)
     codes = tuple(f.code for f in findings)
-    if any(api.is_error(f) for f in findings):
+    error = any(api.is_error(f) for f in findings)
+    if error or undetermined:
+        return codes, error, undetermined, None
+    session = getattr(api, 'run_session', None)          # a block with lines ;; === holds runs and versions (ADR-0076)
+    try:
+        if session and '\n;; ===' in text:
+            return codes, error, undetermined, ('values', tuple(v for v, _ in session(text, TICKS)))
+        return codes, error, undetermined, ('values', tuple(api.run_program(api.read(text), TICKS)))
+    except api.Unspecified as stop:
+        return codes, error, undetermined, ('stop', stop.question)
+
+
+def verdict(api, text, known=None):
+    """('error', codes) or ('determined', (codes, values)) or ('open', question); each value as the pair of what the
+    model shows of it and the value itself, so that two verdicts are the same only where both are. known: the
+    outcome of the program, where it is worked out already."""
+    codes, error, undetermined, ran = known or outcome(api, text)
+    if error:
         return 'error', codes
     if undetermined:
         return 'open', undetermined[0].split(':')[0]
+    if ran[0] == 'stop':
+        return 'open', ran[1]
     try:
-        return 'determined', (codes, tuple((api.show_value(v), v) for v in api.run_program(api.read(text), TICKS)))
+        return 'determined', (codes, tuple((api.show_value(v), v) for v in ran[1]))
     except api.Unspecified as stop:
         return 'open', stop.question
 
@@ -152,25 +172,23 @@ def shown(kind, detail):
     return (kind, (detail[0], tuple(text for text, _ in detail[1]))) if kind == 'determined' else (kind, detail)
 
 
-def judged(api, text):
+def judged(api, text, known=None):
     """What a guarantee about whole programs is told of a program (chapter 80-guarantees): the codes of its findings,
-    or None where the checker stops, and its values, or None where it has an error or the model stops running it."""
-    findings, undetermined = api.check_text(text)
+    or None where the checker stops, and its values, or None where it has an error or the model stops running it.
+    known: the outcome of the program, where it is worked out already."""
+    codes, error, undetermined, ran = known or outcome(api, text)
     if undetermined:
         return None, None
-    codes = tuple(f.code for f in findings)
-    if any(api.is_error(f) for f in findings):
+    if error or ran[0] == 'stop':
         return codes, None
-    session = getattr(api, 'run_session', None)          # a block with lines ;; === holds runs and versions (ADR-0076)
-    try:
-        return codes, tuple(v for v, _ in session(text, TICKS)) if session else tuple(api.run_program(api.read(text), TICKS))
-    except api.Unspecified:
-        return codes, None
+    return codes, ran[1]
 
 
-def judging(api, definition):
-    """What judges the program with this or another expression after the definition, each one once."""
-    return functools.cache(lambda expression: judged(api, joined(definition, expression)))
+def judging(api, definition, known=()):
+    """What judges the program with this or another expression after the definition, each one once; known: an
+    expression whose outcome is worked out already, with that outcome, so that it is not worked out again."""
+    known = dict([known]) if known else {}
+    return functools.cache(lambda expression: judged(api, joined(definition, expression), known.get(expression)))
 
 
 def judge(api, programs):
@@ -202,7 +220,8 @@ def examine(api, programs):
     for index, definition, expression in programs:
         text = joined(definition, expression)
         try:
-            kind, detail = verdict(api, text)
+            known = outcome(api, text)
+            kind, detail = verdict(api, text, known)
         except Exception as e:                       # noqa: BLE001
             found.append((index, f'{type(e).__name__} at {text}: {e}'))
             counts['raised'] += 1
@@ -220,7 +239,7 @@ def examine(api, programs):
                     found.append((index, f'{name} differs: {text} gives {told[0]}, {other} gives {told[1]}'))
             except Exception as e:                   # noqa: BLE001
                 found.append((index, f'{type(e).__name__} at {other}: {e}'))
-        judge = judging(api, definition)
+        judge = judging(api, definition, (expression, known))
         for ident, (about, holds) in api.GUARANTEES.items():
             try:
                 if about == 'program' and not holds(expression, judge):

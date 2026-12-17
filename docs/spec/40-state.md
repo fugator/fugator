@@ -30,6 +30,8 @@ needs:
 
 ![[REWRITE-01]]
 
+![[REWRITE-02]]
+
 ## Die Zelle
 
 ![[PREV-02]]
@@ -66,6 +68,19 @@ def per_place(facts, places, line, code, text):
     each finding names its place."""
     for k, place in enumerate(places, 1):
         yield Finding(code, line, text if len(places) == 1 else f'{text}; Stelle {k} von {len(places)}, an der Form in Zeile {place.line}')
+```
+
+## Zustand in Formen späterer Kapitel
+
+Zustand hat nicht nur `prev`: Auch ein Operator der Bibliothek mit Zustand trägt Zellen, und eine Form späterer Kapitel kann einen Zweig haben, in dem `(entered?)` steht, ohne dass der Text es hinschreibt. Wo eine solche Stelle im Programm steht, sagt das Kapitel der Form; die Regeln über `fn`, Startwert, `:key`, `:init` und den Zustand eines Operators fragen hier nach ihnen, denn sie stehen in früheren Kapiteln ([[63-transitions]], [[44-every-when]]).
+
+```python
+CELLS = []                # functions(facts) -> [(node, what)]: where a form of a later chapter has state that no prev, every-when or (entered?) of the text shows (chapters 44, 63)
+
+
+def library_cells(facts):
+    """Each place where a form of a later chapter has state: (node, what it is)."""
+    return [entry for cells in CELLS for entry in cells(facts)]
 ```
 
 ## Kleine Programme

@@ -1,8 +1,11 @@
-# check and the self-test on Linux and Windows, with Python 3.13, the oldest the tools support (#213),
+# check and the self-test on Linux and Windows, with CPython 3.11, the oldest the tools support (#242),
 # when a push to main changes the tools under model/ (or this file), and by hand: Actions,
-# all-platforms, Run workflow, on any branch. Until #213 it also ran Python 3.10. Like spec.yml, the
-# job may run up to 360 minutes and only reports a time past its budget, here check and the self-test
-# together, 60 and 45 minutes (Johannes on a card, 2026-12-16).
+# all-platforms, Run workflow, on any branch; spec.yml runs PyPy 3.11 and CPython 3.13. Until #213 it
+# also ran Python 3.10, from #213 to #242 only 3.13. Like spec.yml, the job may run up to 360 minutes
+# and only reports a time past its budget, here check and the self-test together, 60 and 45 minutes
+# (Johannes on a card, 2026-12-16). Under Python 3.11 the lines are counted with the trace function,
+# which makes the self-test about twice as long as with sys.monitoring: the job took 72 minutes on
+# Windows and 81 on Linux (#242).
 name: all-platforms
 
 on:
@@ -26,7 +29,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python: ["3.13"]
+        python: ["3.11"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 360    # as in spec.yml
     env:

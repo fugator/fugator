@@ -47,6 +47,18 @@ Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports. Ändert der Swa
 (port a o)
 ```
 
+Ebenso eine Nachricht an einen Ausgang von `main`, dessen Typ die Typprüfung aus dem gibt, was `main` an ihn sendet ([[PORT-34]]):
+
+```fuga clean open=shapes ticks=4
+(defisland w :tick 60 :out [(y Int :init 0)] (send (if (< 0 (port main p :init 0)) 1 0) -> y))
+(send 1 -> p)
+(port w y)
+;; === swap 2
+(defisland w :tick 60 :out [(y Int :init 0)] (send (if (< 0.0 (port main p :init 0.0)) 1 0) -> y))
+(send 1.5 -> p)
+(port w y)
+```
+
 ## Modell
 
 ```python

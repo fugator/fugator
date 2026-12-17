@@ -18,9 +18,9 @@ Aus P2 ([[ADR-0041]]), als Satz N6: eine Umschreibung wie die in kern 1.2, auf e
 (do 1)
 ```
 
-Im Zweig eines `if` sendet das Programm nach dem Satz in jedem Tick 1 an `p`, und sein Wert ist 1. Ob `main` einen Port `p` hat, den niemand deklariert, ist offen; dort hält das Modell an (Kasten `main-ports` in [[62-effects]]):
+Im Zweig eines `if` sendet das Programm nach dem Satz in jedem Tick 1 an `p`, und sein Wert ist 1; `p` ist ein Ausgang von `main` ([[PORT-32]]):
 
-```fuga clean open=main-ports
+```fuga clean value=1,1 effects=1->p,1->p
 (if true
   (do (send 1 -> p) 1)
   0)

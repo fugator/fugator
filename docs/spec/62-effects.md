@@ -21,13 +21,13 @@ needs:
 
 Was eine Wirkung ist, wann sie geschieht und in welcher Folge. Ein Körper ist eine Folge von Ausdrücken; sein Wert ist der des letzten, und alle davor sind Wirkungen ([[LET-05]], [[LET-12]]). Was das für `main` heißt, sagen [[TICK-05]] und [[TICK-06]]; wie ein Tick die Nachrichten anderer Islands liest, sagt [[ISLAND-08]]. Die Sätze stehen in [[ADR-0041]].
 
-Das Modell kennt den Typ `Unit` ([[20-expressions]]), `(nothing)`, `when`, `do`, `send`, `emit` und `output`. Ein Tick legt seine Wirkungen in der Folge ab, in der er sie rechnet, und gibt sie neben seinem Wert zurück ([[TICK-01]]). Wohin eine Wirkung geht, weiß es noch nicht: An jedem Ziel eines `send` hält es an, an `output` ebenso (die Kästen unten). Ein Programm mit einer Wirkung ist deshalb noch nicht bestimmt; was ein Tick davon rechnet, zeigen Sitzungen mit `run_ticks`. Dass eine Wirkung verboten ist, wo Reinheit verlangt ist ([[PURE-06]]), meldet der Prüfer noch nicht. Im Körper eines `fn`, im Startwert eines `prev`, im `:init` eines Lesers, hinter `:key`, in einem Delegate und im Körper eines Operators, der `:pure` zusagt oder sich selbst aufruft, und in einer Methode hält das Modell an jeder Wirkung an (Kasten `effect-purity`), über den Aufruf eines Operators an ihrem Ziel; ein solches Programm bekommt so kein Urteil. Den Körper eines `for-each` rechnet es Element für Element und legt seine Wirkungen in dieser Folge ab ([[EFFECT-16]]); hat der Körper den Typ `Unit`, hat ihn auch der `for-each` ([[EFFECT-05]]).
+Das Modell kennt den Typ `Unit` ([[20-expressions]]), `(nothing)`, `when`, `do`, `send`, `emit` und `output`. Ein Tick legt seine Wirkungen in der Folge ab, in der er sie rechnet, und gibt sie neben seinem Wert zurück ([[TICK-01]]). Ein `send` an einen Ausgang einer Island und an einen Ausgang von `main` rechnet es ([[61-ports]]); an `output`, an `show` und `system` und an einer Deklaration hält es an (die Kästen unten und Kasten `sources` in [[61-ports]]). Was ein Tick dort rechnet, zeigen Sitzungen mit `run_ticks`. Dass eine Wirkung verboten ist, wo Reinheit verlangt ist ([[PURE-06]]), meldet der Prüfer noch nicht. Im Körper eines `fn`, im Startwert eines `prev`, im `:init` eines Lesers, hinter `:key`, in einem Delegate und im Körper eines Operators, der `:pure` zusagt oder sich selbst aufruft, und in einer Methode hält das Modell an jeder Wirkung an (Kasten `effect-purity`), über den Aufruf eines Operators an ihrem Ziel; ein solches Programm bekommt so kein Urteil. Den Körper eines `for-each` rechnet es Element für Element und legt seine Wirkungen in dieser Folge ab ([[EFFECT-16]]); hat der Körper den Typ `Unit`, hat ihn auch der `for-each` ([[EFFECT-05]]).
 
 ## Wie das Modell eine Wirkung ablegt
 
 `send` legt sein Ziel und den Wert ab, `emit` den Wert mit dem Ziel `system` ([[EFFECT-02]]); beide haben den Wert `UNIT` ([[EFFECT-19]]). Jede Wirkung trägt dazu ihre Zeile. Das Ziel ist ein Name, aber kein Name, den das Programm bindet: Der Prüfer liest ihn nicht als Namen. Steht hinter `->` kein Name, meldet der Prüfer `E-FORM-03` ([[PORT-13]]); fehlt `->`, sagt die Signatur von `send`, was gilt, und die kennt das Modell nicht (Kasten `signatures` in [[20-expressions]]).
 
-Ein Ziel prüft der Prüfer, bevor gerechnet wird. Im Körper einer Island gilt, was [[61-ports]] sagt (`island_target`). Was `show` und `system` annehmen, kennt das Modell nicht (Kasten `builtin-targets`), und was eine Deklaration ([[TICK-05]]) mit einer Nachricht tut, auch nicht (Kasten `sources` in [[61-ports]]). Im Körper eines Operators gilt [[EFFECT-07]]. Jedes andere Ziel steht auf oberster Ebene, in `main` (Kasten `main-ports`).
+Ein Ziel prüft der Prüfer, bevor gerechnet wird. Im Körper einer Island gilt, was [[61-ports]] sagt (`island_target`). Was `show` und `system` annehmen, kennt das Modell nicht (Kasten `builtin-targets`), und was eine Deklaration ([[TICK-05]]) mit einer Nachricht tut, auch nicht (Kasten `sources` in [[61-ports]]). Im Körper eines Operators gilt [[EFFECT-07]]. Jedes andere Ziel steht in einem Ausdruck von `main`; dort ist es eine Island des Programms ([[PORT-33]]) oder ein Ausgang von `main` ([[PORT-32]]), auch im Körper eines `fn`, der dort steht (`main_target` in [[61-ports]]).
 
 ```python
 BUILTIN_TARGETS = ('show', 'system')
@@ -52,7 +52,7 @@ def stop_at_target(node, target, facts, scope=()):
     elif declared(target, facts):
         leave_open(facts, 'sources', f'{target} in Zeile {node.line}')
     elif not in_operator(node, facts):
-        leave_open(facts, 'main-ports', f'{target} in Zeile {node.line}')
+        main_target(node, target, facts)
 
 
 @scanner('send')
@@ -90,14 +90,22 @@ Rechnet man den Tick ohne den Prüfer, sieht man, was das Modell ablegt: Wirkung
 ['1->p', 'true->q']
 ```
 
-Ein deklariertes Ziel ist kein Port von `main`. Das Modell hält schon an seiner Deklaration an, die es nicht kennt, und am Ziel als Quelle (Kasten `sources` in [[61-ports]]). Hier ist `pult` deklariert und `p` nicht; `(Pause)` deklariert keinen Namen, und `Osc` ist der Kopf der Deklaration, nicht ihr Name:
+Ein deklariertes Ziel ist kein Ausgang von `main` ([[PORT-32]]). Das Modell hält schon an seiner Deklaration an, die es nicht kennt, und am Ziel als Quelle (Kasten `sources` in [[61-ports]]). Hier ist `pult` deklariert und `p` nicht, und `p` ist ein Ausgang von `main`; `(Pause)` deklariert keinen Namen, und `Osc` ist der Kopf der Deklaration, nicht ihr Name:
 
 ```pycon
 >>> facts = gather(read('(Pause)\n(Osc pult)\n(send 1 -> pult)\n(send 2 -> p)'))
 >>> [declared(t, facts) for t in ('pult', 'p', 'Osc')]
 [True, False, False]
 >>> [q.split(':')[0] for q in facts.undetermined]
-['library', 'library', 'sources', 'main-ports']
+['library', 'library', 'sources']
+```
+
+Auch im Körper eines `fn`, der in `main` steht, ist ein solches Ziel ein Ausgang von `main`; an der Wirkung dort hält das Modell an (Kasten `effect-purity`):
+
+```fuga clean open=effect-purity
+(let [f (fn [x] (send x -> p))]
+  (f 1)
+  2)
 ```
 
 Ein `send`, das nicht so geschrieben ist, liest der Prüfer nicht. Fehlt `->` oder steht hinter dem Ziel noch etwas, hält das Modell an; steht dahinter kein Name, ist es `E-FORM-03` ([[PORT-13]]):
@@ -116,7 +124,7 @@ Ein `send`, das nicht so geschrieben ist, liest der Prüfer nicht. Fehlt `->` od
 
 Den Wert liest er wie jeden anderen Ausdruck an dieser Stelle, hier ein `prev` ohne Namen ([[PREV-05]]):
 
-```fuga finding=W-ZUSTAND-03@1 open=main-ports
+```fuga finding=W-ZUSTAND-03@1 value=(),() effects=0->p,2->p
 (send (prev (+ 1 1) 0) -> p)
 ```
 
@@ -140,11 +148,15 @@ Den Wert liest er wie jeden anderen Ausdruck an dieser Stelle, hier ein `prev` o
 
 ![[NR-66]]
 
+![[EFFECT-21]]
+
 ![[EFFECT-06]]
 
 ![[EFFECT-07]]
 
 ![[NR-65]]
+
+![[EFFECT-20]]
 
 ## Wann eine Wirkung geschieht
 
@@ -157,6 +169,8 @@ Den Wert liest er wie jeden anderen Ausdruck an dieser Stelle, hier ein `prev` o
 ![[EFFECT-11]]
 
 ![[NR-67]]
+
+![[EFFECT-22]]
 
 ![[EFFECT-12]]
 
@@ -190,9 +204,9 @@ def type_effect(node, t):
 
 @typer('send')
 def type_send(node, t):
-    """send has the type Unit (EFFECT-19); its value has any type."""
+    """send has the type Unit (EFFECT-19); its value has any type, at an output of main the type of the sends before it."""
     if any(s is node for s, target in t.facts.notes.get('sends', [])):
-        type_of(node.items[1], t)
+        main_port_type(node, type_of(node.items[1], t), t)
     return UNIT_TYPE
 
 
@@ -223,15 +237,15 @@ def type_when_effect(node, t):
   (when true (nothing)))
 ```
 
-Die Bedingung eines `when` ist ein `Bool` wie die eines `if`; der Fehler steht in ihrer Zeile. Was `send` sendet und was `output` zeigt, prüft der Prüfer wie jeden anderen Ausdruck. Neben dem Fehler hält das Modell an den Zielen an:
+Die Bedingung eines `when` ist ein `Bool` wie die eines `if`; der Fehler steht in ihrer Zeile. Was `send` sendet und was `output` zeigt, prüft der Prüfer wie jeden anderen Ausdruck. Neben dem Fehler ist `p` ein Ausgang von `main` ([[PORT-32]]); an `output` hält das Modell an:
 
 ```pycon
 >>> facts = gather(read('(let [a 2]\n  (when\n    1\n    (send a -> p))\n  a)'))
 >>> list(typing(facts).found), facts.undetermined
-([('E-TYP-09', 3)], ['main-ports: p in Zeile 4'])
+([('E-TYP-09', 3)], [])
 >>> facts = gather(read('(let [a 2]\n  (send (+ a true) -> p)\n  a)'))
 >>> list(typing(facts).found), facts.undetermined
-([('E-TYP-09', 2)], ['main-ports: p in Zeile 2'])
+([('E-TYP-09', 2)], [])
 >>> facts = gather(read('(let [a 2]\n  (output main (+ a true))\n  a)'))
 >>> list(typing(facts).found), facts.undetermined
 ([('E-TYP-09', 2)], ['outputs: output in Zeile 2'])
@@ -324,19 +338,6 @@ Wo der Prüfer den Typ nicht sieht, ist das Programm nicht bestimmt: beim Parame
 
 ## Was das Modell noch nicht enthält
 
-> [!missing] main-ports
-> Ob `main` Ports hat, die niemand deklariert: kern 10.3 gibt das NH („`main` und implizite Ports (K11, K12, P.3)“). Ein `send` auf oberster Ebene an ein Ziel, das keine Deklaration ist und weder `show` noch `system`, hält deshalb hier an, auch im Körper eines `fn`, der dort steht.
-
-```fuga clean open=main-ports
-(send 1 -> p)
-```
-
-```fuga clean open=main-ports
-(let [f (fn [x] (send x -> p))]
-  (f 1)
-  2)
-```
-
 > [!missing] builtin-targets
 > Was `show` und `system` als Nachricht annehmen. Nach NE Abschnitt 9 Punkt 6 sind die Meldungen an `system` `Info` und `Warn`; die Ports von `system` und ihre Typen gibt kern 10.3 NG, und was `show` annimmt, sagt kein Text. Ein `send` an `show` oder `system` und jedes `emit` halten hier an.
 
@@ -386,7 +387,7 @@ Den Wert liest der Prüfer wie jeden Ausdruck, hier ein `prev` ohne Namen ([[PRE
 ```
 
 > [!missing] effect-purity
-> Eine Wirkung, wo Reinheit verlangt ist ([[PURE-06]]): im Körper eines `fn` und in einem Delegate `E-REIN-02` ([[FN-02]], [[COLL-30]]), hinter `:key` `E-REIN-02` ([[COLL-58]]), im Startwert eines `prev` und im `:init` eines Lesers `E-REIN-05` ([[PREV-10]], [[PORT-31]]), im Körper eines Operators unter `:pure` `E-REIN-06` ([[PURE-19]]), in einem rekursiven Operator `E-REKURSION-01` ([[PURE-27]]), in einer Methode `E-FREI-01` ([[PURE-21]]). Das Modell meldet keine Wirkung als unrein. An jedem `send`, `emit` und `output` an diesen Stellen hält es hier an, im Körper einer Island auch an einem `send` an den eigenen Ausgang; ein `when` dort wartet auf [[NR-66]]. Steht die Wirkung in einem Operator, den eine dieser Stellen aufruft, hält es an ihrem Ziel an ([[EFFECT-07]], [[NR-65]] und die Kästen oben).
+> Eine Wirkung, wo Reinheit verlangt ist ([[PURE-06]]): im Körper eines `fn` und in einem Delegate `E-REIN-02` ([[FN-02]], [[COLL-30]]), hinter `:key` `E-REIN-02` ([[COLL-58]]), im Startwert eines `prev` und im `:init` eines Lesers `E-REIN-05` ([[PREV-10]], [[PORT-31]]), im Körper eines Operators unter `:pure` `E-REIN-06` ([[PURE-19]]), in einem rekursiven Operator `E-REKURSION-01` ([[PURE-27]]), in einer Methode `E-FREI-01` ([[PURE-21]]). Das Modell meldet keine Wirkung als unrein. An jedem `send`, `emit` und `output` an diesen Stellen hält es hier an, im Körper einer Island auch an einem `send` an den eigenen Ausgang. Ein `when` dort meldet der Prüfer mit diesen Codes, auch ohne Wirkung darin ([[EFFECT-21]]). Steht die Wirkung in einem Operator, den eine dieser Stellen aufruft, hält es an ihrem Ziel an (die Kästen oben), oder der Prüfer meldet ein Ziel, das es für den Operator nicht gibt, mit `E-PORT-04` ([[EFFECT-20]]).
 
 ```python
 def no_effect_may_stand(node, facts):
@@ -491,7 +492,7 @@ Im Körper eines Operators, den ein `fn` aufruft, hält das Modell am Ziel an, h
 
 ## Kleine Programme
 
-Was dieses Kapitel den kleinen Programmen des Treibers beisteuert, nach [[ADR-0061]] nur in Programmen bis 5 Knoten (`{}` steht für einen Ausdruck). `send`, `emit` und `output` bekommen noch keine Muster: Das Modell hält an jedem von ihnen an (Kästen `main-ports`, `emit-hint` und `outputs`).
+Was dieses Kapitel den kleinen Programmen des Treibers beisteuert, nach [[ADR-0061]] nur in Programmen bis 5 Knoten (`{}` steht für einen Ausdruck). `send`, `emit` und `output` bekommen noch keine Muster: An `emit` und `output` hält das Modell an (Kästen `emit-hint` und `outputs`), und Muster mit einem `send` an einen Ausgang von `main` ([[PORT-32]]) wären ein eigener Vorschlag an die Werkzeuge nach [[ADR-0061]].
 
 ```small 5
 (nothing)

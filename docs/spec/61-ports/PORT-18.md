@@ -11,7 +11,7 @@ diagnostic: E-PORT-03
 
 > Liest ein Programm mit `port` einen Ausgang einer Island, den es nicht gibt, ist es `E-PORT-03`.
 
-Aus Z11 ([[ADR-0056]]), mit `brainstorming/nd-abschluss.md` Zeile 379: „Liest ein Programm etwas, das es nicht gibt, ist das ein Fehler beim Übersetzen, und der Swap wird abgelehnt.“ Ist der erste Name keine Island des Programms, hält das Modell am Kasten `sources`: Er kann ein Gerät nennen, eine Deklaration oder eine Island aus einem anderen Modul.
+Aus Z11 ([[ADR-0056]]), mit `brainstorming/nd-abschluss.md` Zeile 379: „Liest ein Programm etwas, das es nicht gibt, ist das ein Fehler beim Übersetzen, und der Swap wird abgelehnt.“ Ist der erste Name keine Island des Programms, hält das Modell am Kasten `sources`: Er kann ein Gerät oder eine Deklaration nennen. Eine Island eines anderen Moduls des Programms ist eine Island des Programms ([[MOD-14]]); wo der Name aus einem Modul kommen kann, das nicht im Programm steht, hält das Modell am Kasten `library-modules` ([[70-modules]]).
 
 Der Fall F41 der Probe, ohne `module`, `use`, `output` und `fill`; die Probe meldet: „Island 'welt' hat keinen Ausgang 'zahlen'. Es gibt: zahl.“
 
@@ -43,6 +43,6 @@ def no_such_output(facts):
     heads = island_heads(facts.top)
     for node in facts.notes.get('port-reads', []):
         (q, n), pairs = read_parts(node, 2)
-        if q.text in heads and q.text != 'show' and output_of(heads, q.text, n.text) is None:
+        if (q.text in heads and q.text != 'show' or q.text == 'main') and output_of(heads, q.text, n.text) is None:
             yield Finding('E-PORT-03', node.line, f'die Island {q.text} hat keinen Ausgang {n.text}')
 ```

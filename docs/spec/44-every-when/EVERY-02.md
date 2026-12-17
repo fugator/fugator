@@ -72,14 +72,20 @@ Die Form braucht ihre Bedingung bei jeder Aktivierung, auch bei der ersten, und 
 
 ## Modell
 
-Der gehaltene Wert liegt in einer Zelle am Ort der Form; E16 Regel 1 zählt ihn zu den Zellen. Ist die Zelle leer, ist es die erste Aktivierung ([[EVERY-05]]). Löst ein `reset-when` um die Form in diesem Tick aus, fehlt die Zelle ([[RESET-02]]), und der Körper läuft ([[EVERY-06]]). Bevor er läuft, erfahren es die Funktionen in `RUNNING` ([[44-every-when]]). Die Zeit seit dem letzten Lauf hält eine zweite Zelle am selben Ort ([[EVERY-07]]).
+Die Bedingung rechnet `eval_every_when`, alles Übrige `run_slower`, das auch `(every n k)` rechnet ([[44-every-when]]). Der gehaltene Wert liegt in einer Zelle am Ort der Form; E16 Regel 1 zählt ihn zu den Zellen. Ist die Zelle leer, ist es die erste Aktivierung ([[EVERY-05]]). Löst ein `reset-when` um die Form in diesem Tick aus, fehlt die Zelle ([[RESET-02]]), und der Körper läuft ([[EVERY-06]]). Bevor er läuft, erfahren es die Funktionen in `RUNNING` ([[44-every-when]]). Die Zeit seit dem letzten Lauf hält eine zweite Zelle am selben Ort ([[EVERY-07]]).
 
 ```python
 @form('every-when')
 def eval_every_when(node, env, run):
     condition, body = every_when_parts(node)
+    return run_slower(node, truth(evaluate(condition, env, run), f'every-when in Zeile {node.line}'), env, run)
+
+
+def run_slower(node, c, env, run):
+    """The body runs where the condition c is true or the activation is the first; otherwise the cell gives its value."""
+    condition, body = every_when_parts(node)
     cell = (node.path, None)
-    due = truth(evaluate(condition, env, run), f'every-when in Zeile {node.line}') or cell not in run.cells
+    due = c or cell not in run.cells
     runs = due or any(f(node, run) for f in FORCED)      # once after a swap (EVERY-16)
     waited(node, run, runs, due)                         # what tick-dt is in the body (EVERY-07)
     if not runs:
@@ -91,7 +97,7 @@ def eval_every_when(node, env, run):
     return value
 ```
 
-Hat der Körper mehrere Ausdrücke ([[LET-05]]), laufen alle nur, wenn er läuft: Im zweiten Tick sendet er nichts und hält den Wert 1. Das Modell hält am Ziel `p` an (Kasten `main-ports` in [[62-effects]]); die Sitzung rechnet ohne den Prüfer:
+Hat der Körper mehrere Ausdrücke ([[LET-05]]), laufen alle nur, wenn er läuft: Im zweiten Tick sendet er nichts und hält den Wert 1. Die Sitzung rechnet ohne den Prüfer:
 
 ```pycon
 >>> run_ticks(read('(let [n (+ (prev n 0) 1)]\n  (every-when (< 2 n)\n    (send n -> p)\n    n))'), 4)

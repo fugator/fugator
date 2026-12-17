@@ -26,7 +26,7 @@ Ein `let` bindet nur Namen ([[LET-01]]):
   2)
 ```
 
-Wo `_` als Ausdruck steht, hält das Modell an (Kasten `holes` in [[20-expressions]]); an der Stelle eines Namens im `let` und im `fn` bindet `_` nichts ([[LET-09]]). Was ein Blatt wie `08:00` ist, fragt [[NR-43]]. Welche Zeichen Ziffern sind, sagt [[READ-12]]; ein Blatt, das mit einem anderen Zeichen beginnt, das Unicode als Ziffer führt, ist nach [[READ-13]] auch kein Name.
+Wo `_` als Ausdruck steht, hält das Modell an (Kasten `holes` in [[20-expressions]]); an der Stelle eines Namens im `let` und im `fn` bindet `_` nichts ([[LET-09]]). Ein Blatt wie `08:00` steht nur, wo eine Deklaration es liest, und ist sonst `E-BLATT-01` ([[READ-20]]). Welche Zeichen Ziffern sind, sagt [[READ-12]]; ein Blatt, das mit einem anderen Zeichen beginnt, das Unicode als Ziffer führt, ist nach [[READ-13]] auch kein Name.
 
 ## Modell
 

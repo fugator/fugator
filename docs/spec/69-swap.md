@@ -257,9 +257,12 @@ def pure_body(node, side):
 
 
 def port_types(trees):
-    """The type of each output of each island, as its head writes it."""
-    return {(name, item.items[0].text): text_of(item.items[1]) for name, head in island_heads(trees).items()
-            for item in (head.get(':out').items if head.get(':out') else ())}
+    """The type of each output of each island, as its head writes it, and of each output of main, as the typing gives
+    it (PORT-34)."""
+    out = {('main', name): text_of(e.type) for name, e in main_outputs(trees, types_of(trees)).items()}
+    out.update({(name, item.items[0].text): text_of(item.items[1]) for name, head in island_heads(trees).items()
+                for item in (head.get(':out').items if head.get(':out') else ())})
+    return out
 
 
 def sent_typed(s, b):

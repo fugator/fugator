@@ -41,20 +41,20 @@ Direkt steht E-REIN-01 in der Zeile der Zelle:
 
 Wie viele Befunde ein Aufruf bekommt, der auf mehr als einem Weg zu Zustand führt, sagt der Satz nicht; das Modell gibt ihm einen ([[PURE-57]]).
 
-Liest `(entered?)` das Bit eines Elements, ist offen, ob das Zustand ist ([[NR-57]]), und damit, ob dort ein Befund steht. Unter `:pure` ([[PURE-19]]) hält das Modell daran an, im Körper selbst und über einen Aufruf:
+Liest `(entered?)` das Bit eines Elements, hat der Körper des `for-each` Zustand ([[EACH-39]]). Unter `:pure` ([[PURE-19]]) steht der Befund dann am `(entered?)` im Körper selbst und am Aufruf, der dorthin führt:
 
-```fuga clean open=NR-57
+```fuga finding=E-REIN-06@1
 (defop neu [] -> (List Bool) :pure (for-each [x [1 2]] (entered?)))
 (neu)
 ```
 
-```fuga clean open=NR-57
+```fuga finding=E-REIN-06@2
 (defop neu [] -> (List Bool) (for-each [x [1 2]] (entered?)))
 (defop rein [] -> (List Bool) :pure (neu))
 (rein)
 ```
 
-Ruft der Körper `frisch` aus [[DEFOP-17]] selbst im Element-Körper auf, ist das Bit Zustand des Operators ([[DEFOP-18]]), und der Befund steht am Aufruf in Zeile 2. Steht dazwischen ein `fn`, liest `frisch` dort, wo der `fn` steht, das Bit des Elements, und das Modell hält an:
+Ruft der Körper `frisch` aus [[DEFOP-17]] selbst im Element-Körper auf, ist das Bit Zustand des Operators ([[DEFOP-18]]), und der Befund steht am Aufruf in Zeile 2. Steht dazwischen ein `fn`, liest `frisch` dort, wo der `fn` steht, das Bit des Elements, und der Körper hat Zustand ([[EACH-39]]):
 
 ```fuga finding=E-REIN-06@2
 (defop frisch [] -> Bool (entered?))
@@ -62,7 +62,7 @@ Ruft der Körper `frisch` aus [[DEFOP-17]] selbst im Element-Körper auf, ist da
 (d)
 ```
 
-```fuga clean open=NR-57
+```fuga finding=E-REIN-06@2
 (defop frisch [] -> Bool (entered?))
 (defop d [] -> (List Bool) :pure (for-each [x [1 2]] (let [g (fn [] (frisch))] (g))))
 (d)
@@ -70,7 +70,7 @@ Ruft der Körper `frisch` aus [[DEFOP-17]] selbst im Element-Körper auf, ist da
 
 ## Modell
 
-Im `fn` und im Startwert setzen [[FN-12]], [[FN-13]], [[PREV-09]] und [[DEFOP-18]] den Befund an den Aufruf, mit dem Weg, den der Prüfer ableitet ([[DEFOP-19]], [[DEFOP-17]]). Für den Körper eines Operators, unter `:pure` ([[PURE-19]]) und bei Rekursion ([[PURE-27]]), sammelt der Prüfer die Stellen hier: jede Zelle im Körper und jeden Aufruf im Körper, der zu einer Zelle anderswo führt. Ein Weg, der über den Operator selbst zurückführt, zählt nicht; was er dort fände, steht schon an einer Zelle oder an einem Aufruf des Körpers. Jeder Aufruf steht einmal da ([[PURE-57]]): Führt er zu einer Zelle, mit dem Weg dorthin, sonst als das Bit eines eigenen Zweigs oder Element-Körpers ([[DEFOP-18]]). Ebenso steht er im `fn` ([[FN-12]], [[FN-13]]) und im Startwert ([[PREV-09]]) nur einmal da. Wo eine Stelle nur über das Bit eines Elements Zustand hätte, im Körper selbst oder über einen Aufruf, ist offen, ob sie eine ist ([[NR-57]]), und der Prüfer hält dort an.
+Im `fn` und im Startwert setzen [[FN-12]], [[FN-13]], [[PREV-09]] und [[DEFOP-18]] den Befund an den Aufruf, mit dem Weg, den der Prüfer ableitet ([[DEFOP-19]], [[DEFOP-17]]). Für den Körper eines Operators, unter `:pure` ([[PURE-19]]) und bei Rekursion ([[PURE-27]]), sammelt der Prüfer die Stellen hier: jede Zelle im Körper und jeden Aufruf im Körper, der zu einer Zelle anderswo führt. Ein Weg, der über den Operator selbst zurückführt, zählt nicht; was er dort fände, steht schon an einer Zelle oder an einem Aufruf des Körpers. Jeder Aufruf steht einmal da ([[PURE-57]]): Führt er zu einer Zelle, mit dem Weg dorthin, sonst als das Bit eines eigenen Zweigs oder Element-Körpers ([[DEFOP-18]]). Ebenso steht er im `fn` ([[FN-12]], [[FN-13]]) und im Startwert ([[PREV-09]]) nur einmal da. Das Bit eines Elements, das ein Körper liest, ist eine Zelle wie die anderen ([[EACH-39]], [[DEFOP-19]]).
 
 ```python
 def sites_of_state(defop, facts):
@@ -83,9 +83,5 @@ def sites_of_state(defop, facts):
                 sites.append((call.line, way))
             elif bit_of_call(defop, call, callee, facts):
                 sites.append((call.line, f'{callee.items[1].text} liest (entered?) in einem eigenen Zweig oder Element-Körper in Zeile {call.line}'))
-            elif way_to_element_bit(callee, facts, (id(defop),)) is not None:
-                leave_open(facts, 'NR-57', f'ob der Aufruf in Zeile {call.line} im Körper von {defop.items[1].text} Zustand hat: {way_to_element_bit(callee, facts, (id(defop),))}')
-    for e in element_bits(defop, facts):
-        leave_open(facts, 'NR-57', f'({e.items[0].text}) in Zeile {e.line} liest das Bit eines Elements im Körper von {defop.items[1].text}')
     return sites
 ```

@@ -11,7 +11,7 @@ implementation: "für den Startwert ([[PREV-06]], [[ENTER-09]], [[PREV-09]], [[D
 
 > ein Code je Stelle, gleich ob Zustand, Wirkung oder Gelesenes.
 
-Der erste Satz der Empfehlung zu P1 ([[ADR-0042]]), nach „Empfehlung, wie die zweite Probe:“. Eine Stelle ist ein Ort, an dem Reinheit verlangt ist; `kern.md` 9.1 zählt sie auf, und die Liste darunter gibt jeder ihren Code ([[PREV-10]], [[PURE-19]], [[PURE-13]], [[PURE-21]], [[PURE-27]], [[PURE-11]], [[PURE-12]]). Welcher Code gilt, wo der Host eine Deklaration außerhalb eines Ticks auswertet, fragt [[NR-47]].
+Der erste Satz der Empfehlung zu P1 ([[ADR-0042]]), nach „Empfehlung, wie die zweite Probe:“. Eine Stelle ist ein Ort, an dem Reinheit verlangt ist; `kern.md` 9.1 zählt sie auf, und die Liste darunter gibt jeder ihren Code ([[PREV-10]], [[PURE-19]], [[PURE-13]], [[PURE-21]], [[PURE-27]], [[PURE-11]], [[PURE-12]]). Wo der Host eine Deklaration außerhalb eines Ticks auswertet, gilt `E-FREI-01` ([[PURE-58]]).
 
 Im Startwert ist es E-REIN-05, ob eine eigene Zelle ihn verletzt, das Bit eines eigenen Zweigs oder eine Wirkung. Die ersten beiden meldet das Modell schon:
 
