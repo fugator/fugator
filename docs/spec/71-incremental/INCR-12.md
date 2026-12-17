@@ -6,7 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0085]]"
 source: "nf-abschluss.md Abschnitt 5, Punkt 2 (NF Schritt 3, erster Teil, entschieden am 03.12.2026)"
-implementation: "`value_of` in [[INCR-10]], `inputs` in [[INCR-09]]; eine Deklaration über das, was `stored` und `control` aus ihr lesen (`Report.read` in [[71-incremental]])"
+implementation: "`value_of` in [[INCR-10]], `inputs` in [[INCR-09]]; eine Deklaration, die ein `stored` oder `control` nennt, mit ihrem Text (`code_of` in [[INCR-09]]) und mit dem, was es aus ihr liest (`Report.read` in [[71-incremental]])"
 ---
 # INCR-12 Wann sich eine Funktion geändert hat
 
@@ -50,7 +50,7 @@ L S L S  (fold 0 [1 2] plus)
 L S S S  [1 2]
 ```
 
-Eine Deklaration ändert sich für den, der sie nennt, mit dem, was er aus ihr liest: `(stored a)` liest das `:else` der Deklaration, solange nichts gespeichert ist ([[STORE-03]]). Der Swap ändert es für Tick 3, und der `for-each` läuft. Was `:else` rechnet, gehört nicht zu `main` ([[TICK-05]]) und steht nicht im Bericht:
+Eine Deklaration, die ein Aufruf nennt, gehört zum Code dessen, der den Aufruf rechnet: `(stored a)` nennt die Deklaration `a` und liest ihr `:else`, solange nichts gespeichert ist ([[STORE-03]]). Der Swap ändert sie für Tick 3, und der `for-each` läuft. Was `:else` rechnet, gehört nicht zu `main` ([[TICK-05]]) und steht nicht im Bericht:
 
 ```fuga clean value=[2|4],[2|4],[3|6],[3|6]
 (Stored a :type Int :else 2)
@@ -65,6 +65,26 @@ Eine Deklaration ändert sich für den, der sie nennt, mit dem, was er aus ihr l
 ... (for-each [i [1 2]] (* i (stored a)))
 ... ;; === swap 2
 ... (Stored a :type Int :else (count [1 2 3]))
+... (for-each [i [1 2]] (* i (stored a)))''')
+L S L S  (for-each [i [1 2]] (* i (stored a)))
+L S S S  [1 2]
+```
+
+Er läuft auch, wo der Swap die Deklaration ändert und das, was `(stored a)` gibt, gleich bleibt:
+
+```fuga clean value=[2|4],[2|4],[2|4],[2|4]
+(Stored a :type Int :else 2)
+(for-each [i [1 2]] (* i (stored a)))
+;; === swap 2
+(Stored a :type Int :else (+ 1 1))
+(for-each [i [1 2]] (* i (stored a)))
+```
+
+```pycon
+>>> report('''(Stored a :type Int :else 2)
+... (for-each [i [1 2]] (* i (stored a)))
+... ;; === swap 2
+... (Stored a :type Int :else (+ 1 1))
 ... (for-each [i [1 2]] (* i (stored a)))''')
 L S L S  (for-each [i [1 2]] (* i (stored a)))
 L S S S  [1 2]

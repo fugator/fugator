@@ -63,32 +63,75 @@ L - D D  (summe k)
 
 Läuft der Aufruf in Tick 3, sind die Eingänge in seinem Körper, seine Parameter, dieselben wie in Tick 1; dort steht, was nicht klein ist.
 
+Hin und zurück muss der Eingang gehen: `n` ändert sich in jedem Tick und kommt nicht zurück, und das Argument `(* 0 n)` bleibt 0. Der Aufruf steht in Tick 3:
+
+```fuga clean value=0,0,0,0
+(defop summe [(k Int)] -> Int (count (range k)))
+(let [n (+ (prev n 0) 1)]
+  (if (= n 2) 0 (summe (* 0 n))))
+```
+
+```pycon
+>>> report('''(defop summe [(k Int)] -> Int (count (range k)))
+... (let [n (+ (prev n 0) 1)]
+...   (if (= n 2) 0 (summe (* 0 n))))''')
+L - S S  (count (range k))  (im Aufruf (summe (* 0 n)))
+L - S S  (range k)  (im Aufruf (summe (* 0 n)))
+L - S S  (summe (* 0 n))
+```
+
+Welcher Eingang hin und zurück ging, sagt die Bindung, die der Name meint. `(summe k)` liest das äußere `k`, denn das innere kommt im selben `let` erst später ([[LET-06]]); das äußere bleibt 3, auch wenn das innere in Tick 2 auf 5 geht:
+
+```fuga clean value=6,5,6,6
+(defop summe [(k Int)] -> Int (count (range k)))
+(let [n (+ (prev n 0) 1)
+      k 3]
+  (let [j (summe k)
+        k (if (= n 2) 5 3)]
+    (if (= n 2) k (+ k j))))
+```
+
+```pycon
+>>> report('''(defop summe [(k Int)] -> Int (count (range k)))
+... (let [n (+ (prev n 0) 1)
+...       k 3]
+...   (let [j (summe k)
+...         k (if (= n 2) 5 3)]
+...     (if (= n 2) k (+ k j))))''')
+L - S S  (count (range k))  (im Aufruf (summe k))
+L - S S  (range k)  (im Aufruf (summe k))
+L - S S  (summe k)
+```
+
 ## Modell
 
-Ein Eingang ging hin und zurück, wenn er in einem Tick seit der letzten Auswertung, nach der der Ausdruck lief, neu gerechnet wurde und dort ein anderer war als bei ihr. Was ein `port`, ein `control`, ein `stored` oder `(entered?)` liest, rechnet das Programm nicht; es geht nur hin, wo es gelesen wird.
+Ein Eingang ging hin und zurück, wenn ein Name, den der Ausdruck liest und der außerhalb von ihm gebunden ist, in einem Tick seit der letzten Auswertung, nach der der Ausdruck lief, einen anderen Wert hatte als bei ihr und jetzt wieder denselben hat. Es zählen nur die Ticks, in denen niemand den Ausdruck brauchte: Wo er gebraucht wurde und nicht lief, waren seine Eingänge dieselben. Bei einem Aufruf eines Operators sind die Argumente die Eingänge ([[INCR-18]]); wo niemand den Aufruf brauchte, rechnete niemand sie, und es zählen die Namen, die sie lesen. Welche Zelle ein Name liest, sagt die Bindung, die er meint: die Form, die ihn bindet, so wie sie um den Ausdruck rechnet. Was ein `port`, ein `control`, ein `stored` oder `(entered?)` liest, rechnet das Programm nicht; es geht nur hin, wo es gelesen wird.
 
 ```python
 def went_back(report, s):
-    """Did an input change and come back since the last evaluation after which the expression ran?"""
-    tick, inputs = s.anchor[:2]
-    was = report.runs[tick]
-    return any(value_of(report, report.runs[u].fresh[cell[:2]], report.runs[u]) != value_of(report, was.fresh[cell[:2]], was)
-               for u in range(tick + 1, report.tick) for cell in inputs
-               if len(cell) == 3 and not cell[2] and cell[:2] in report.runs[u].fresh and cell[:2] in was.fresh)
-```
+    """Did a name that the expression reads change and come back since the last evaluation after which it ran, in a
+    tick in which no one needed it?"""
+    tick = s.anchor[0]
+    cells = read_cells(report.trees, s.node.path)
+    was, now = held_in(report, tick, cells), held_in(report, report.tick, cells)
+    return any(c in was and now.get(c) == was[c] and held_in(report, u, cells).get(c, was[c]) != was[c]
+               for u in range(tick + 1, report.tick) if u not in s.letters for c in cells)
 
-Bei einem Aufruf eines Operators sind die Argumente Eingänge ([[INCR-18]]); ihr Wert allein zeigt nicht, ob ein Name darin hin und zurück ging, während der Aufruf nicht gebraucht wurde. Ein Name in den Argumenten, den kein `prev` liest, liest die Zelle der innersten Ausprägung um den Aufruf, die in diesem Tick unter dem Namen etwas gerechnet hat: Die Bindung, die der Name meint, umgibt ihn. Ob diese Zelle hin und zurück ging, fragt `went_back` wie bei jedem anderen Ausdruck; ob der Aufruf läuft, entscheiden die Argumente selbst, deshalb zählt die Zelle dafür nur, ob sie da ist:
 
-```python
-def named(report, call, run):
-    """The cells of the names that the arguments of a call read and that are bound outside it, computed in this tick;
-    went_back looks at their values."""
-    facts, w, out = facts_of(report.trees), written(call.path), {}
+def read_cells(trees, path):
+    """The cells of the names that the expression at this place reads, not through prev, and that are bound outside
+    it: the place of the form that binds the name around the expression, as a swap keeps it, and the name."""
+    facts, w, out = facts_of(trees), written(path), []
     for u in facts.uses:
-        name = u.name.split('.')[0]
         if lies_in(u.path, w) and u.binding is not None and not lies_in(u.binding.place, w) and not u.in_prev:
-            around = [call.path[:i] for i in range(len(call.path)) if (call.path[:i], name) in run.fresh]
-            if around:
-                out[(around[-1], name, False)] = None
+            around = [path[:i] for i in range(len(path)) if written(path[:i]) == u.binding.place]
+            out += [(kept(trees, around[-1]), u.name.split('.')[0])] if around else []
     return out
+
+
+def held_in(report, u, cells):
+    """What these cells held in tick u, as far as that tick computed them."""
+    run = report.runs[u]
+    fresh = {(kept(report.versions[u], p), name): v for (p, name), v in run.fresh.items()}
+    return {c: value_of(report, fresh[c], run) for c in cells if c in fresh}
 ```

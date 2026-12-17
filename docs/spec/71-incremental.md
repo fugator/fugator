@@ -19,7 +19,7 @@ Das Kapitel bringt die Regeln des Pakets Inkrementelles Rechnen ([[ADR-0085]]) z
 
 `report(text, ticks=4, size=None)` rechnet ein Programm wie `run_session` in [[65-stored]], auch über einen Swap oder Neustart, und schreibt dabei je Ausdruck, der nicht klein ist, und je Kontext eine Zeile: ein Zeichen je Tick, dann den Ausdruck, dann, wo er in einem Element oder in einem Aufruf steht, den Kontext. `L` heißt, er läuft; `S`, er steht und gibt den Wert vom letzten Mal; `D`, er darf laufen oder stehen; `-`, niemand braucht ihn. Die Zeilen folgen der Stelle des Ausdrucks im Programm. Wo ein Ausdruck läuft, steht, darf oder nicht gebraucht wird, sagen die Regeln dieses Kapitels; der Bericht schreibt es nur auf.
 
-Der Bericht sieht `main` rechnen: Er hängt sich an jede Form, die über eine Sammlung läuft oder eine Liste baut ([[INCR-17]]), an jedes Listenliteral, an jede Form, die liest, was kein Name des Programms hält ([[INCR-09]]), an jeden Aufruf eines Operators und einer Funktion, an jede Bindung, die wartet ([[LET-05]]), an den Beginn jedes Ticks von `main` und an jeden Neustart ([[65-stored]]); danach ist das Modell wieder, wie es war. Jeder Ausdruck merkt sich seine Eingänge von der Auswertung, nach der er zuletzt lief ([[INCR-09]]). Mit `told`, den Zeichen eines Berichts davor, lässt der Bericht stehen, was dort steht oder stehen darf, und gibt dafür den Wert vom letzten Mal; so rechnet `both_runs` den zweiten Lauf, den [[ZS-30]] mit dem ersten vergleicht.
+Der Bericht sieht `main` rechnen: Er hängt sich an jede Form, die über eine Sammlung läuft oder eine Liste baut ([[INCR-17]]), an jedes Listenliteral, an jede Form, die liest, was kein Name des Programms hält ([[INCR-09]]), an jeden Aufruf eines Operators und einer Funktion, an jede Bindung, die wartet ([[LET-05]]), an den Beginn jedes Ticks von `main` und an jeden Neustart ([[65-stored]]); danach ist das Modell wieder, wie es war. Jeder Ausdruck merkt sich seine Eingänge von der Auswertung, nach der er zuletzt lief, und seine Stelle so, wie ein Swap sie wiederfindet ([[INCR-09]]). Mit `told`, den Zeichen eines Berichts davor, lässt der Bericht stehen, was dort steht oder stehen darf, und gibt dafür den Wert vom letzten Mal; so rechnet `both_runs` den zweiten Lauf, den [[ZS-30]] mit dem ersten vergleicht.
 
 ```python
 START = 'start'               # what a prev reads where its cell holds nothing yet
@@ -55,7 +55,7 @@ class Seen:
 
 class Report:
     def __init__(self, told=None):
-        self.told, self.held, self.seen, self.runs = told, {}, {}, {}
+        self.told, self.held, self.seen, self.runs, self.versions = told, {}, {}, {}, {}
         self.tick, self.trees, self.contexts, self.frames, self.operators, self.reads = 0, None, [], [], [], []
 
     def defined(self, trees):
@@ -65,7 +65,7 @@ class Report:
         self.trees = trees
 
     def restarted(self):
-        """After a restart nothing stands (INCR-02), also where a swap before it moved something."""
+        """After a restart nothing stands (STORE-21, INCR-19), also where a swap before it moved something."""
         for s in self.seen.values():
             s.anchor = None
         self.trees = None
@@ -75,7 +75,7 @@ class Report:
             if self.tick:
                 ended_with(self, self.runs[self.tick].anew)
             self.tick += 1
-            self.runs[self.tick] = run
+            self.runs[self.tick], self.versions[self.tick] = run, self.trees
         return enter(turn, env, run)
 
     def occurrence(self, node, run, compute, inputs):
@@ -83,17 +83,18 @@ class Report:
         stand gives the value it gave when it last computed."""
         if self.frames[-1:] == ['quiet'] or run.island is None or run.island.name != 'main':
             return compute()
-        key = (tuple(self.contexts), node.path)
-        if any(written(p) in self.unclear for p in key[0] + (key[1],)):
-            not_modelled('swap-places', f'ob die Runtime {text_of(node)} in Zeile {node.line} nach dem Swap wiederfindet')
+        place = (tuple(self.contexts), node.path)
+        if any(written(p) in self.unclear for p in place[0] + (place[1],)):
+            raise Unspecified('NR-60', f'ob {text_of(node)} in Zeile {node.line} nach dem Swap derselbe Ausdruck ist')
+        key = (tuple(kept(self.trees, p) for p in place[0]), kept(self.trees, place[1]))
         if self.told is not None:
             if self.told.get(key, {}).get(self.tick) in ('S', 'D') and key in self.held:
                 return self.held[key]
             self.held[key] = value = self.within(node, compute)[0]
             return value
         value, reads = self.within(node, compute)
-        s = self.seen.setdefault(key, Seen(node, where(self, key)))
-        s.node = node                                     # after a swap, as it is written now
+        s = self.seen.setdefault(key, Seen(node, where(self, place)))
+        s.node, s.where = node, where(self, place)        # after a swap, as it is written now
         if self.tick not in s.letters:
             letter(self, s, node, run, {**inputs(), **reads})
         return value
@@ -121,7 +122,8 @@ class Report:
         def watched(node, env, run):
             value = evaluate_form(node, env, run)
             for reads in self.reads:
-                reads.setdefault((tuple(self.contexts), node.path), []).append(value_of(self, value, run))
+                key = (tuple(kept(self.trees, p) for p in self.contexts), kept(self.trees, node.path))
+                reads.setdefault(key, []).append(value_of(self, value, run))
             return value
         return watched
 
@@ -171,8 +173,8 @@ class Report:
         try:
             if not isinstance(call, Seq) or not not_small(node_at(self.trees, written(call.path)), facts):
                 return compute()
-            return self.occurrence(call, run, compute, lambda: {'code': text_of(call) + text_of(defop),
-                                   'args': [value_of(self, a, run) for a in args], **named(self, call, run)})
+            return self.occurrence(call, run, compute, lambda: {'code': code_of(self.trees, written(call.path)),
+                                                                 'args': [value_of(self, a, run) for a in args]})
         finally:
             self.operators.pop()
 
@@ -248,7 +250,7 @@ L S S S  [1 2 3]
 ([(7, []), (8, []), (9, []), (10, [])], [(7, []), (8, []), (9, []), (10, [])])
 ```
 
-Nach einem Neustart steht nichts ([[INCR-02]]); was gebraucht wird, läuft wie beim ersten Mal, auch wo der Neustart mit einem anderen Programm beginnt:
+Ein Neustart beginnt `main` wie beim ersten Start ([[STORE-21]]), und was stand, endet mit seinem Kontext ([[INCR-19]]); was gebraucht wird, läuft wie beim ersten Mal, auch wo der Neustart mit einem anderen Programm beginnt:
 
 ```pycon
 >>> report('(let [n (+ (prev n 0) 1)] (+ n (count [1 2])))\n;; === restart 2')
@@ -357,10 +359,7 @@ L S  [3]
 > Was steht, belegt Speicher, und stehende Raster zählen ins Budget ([[INCR-26]]). Das Modell kennt keinen Speicher und kein Budget; es zeigt, was steht, aber nicht, seit wann es mit wie viel Speicher steht.
 
 > [!missing] small-instances
-> „Klein“ gilt je Ausprägung (kern 9.4): Ob im Körper eines Operators oder eines `for-each` etwas steht, das nicht klein ist, kann an der Funktion hängen, die ein Aufruf als Argument gibt, und daran, wo der Körper läuft. Das Modell leitet „klein“ je Definition ab. Wo es fragt, ob der Körper eines Operators oder eines `for-each` etwas rechnet, das nicht klein ist, und der Körper eine Funktion aufruft, die ein Parameter, ein Binder oder ein anderer Wert nennt als ein `fn` oder ein Operator, den ein `let` an den Namen bindet, hält es an ([[INCR-18]]). Ebenso, wo [[COLL-56]] fragt, ob im Körper eines `for-each` etwas je Element stehen bleibt, und der `for-each` im Körper eines `fn` steht, den keine Form über eine Sammlung als Argument bekommt, oder eines Operators, dessen Name auch anders als am Kopf eines Aufrufs steht.
-
-> [!missing] swap-places
-> Nach einem Swap findet das Modell einen Ausdruck an seiner Stelle im Programm und in seinem Kontext wieder ([[INCR-09]]). Ob die Runtime einen Ausdruck wiederfindet, den der Swap an eine andere Stelle rückt, und stehen lässt, sagt keine Regel; die Zuordnung des Swaps ordnet Zellen zu ([[SWAP-16]]). Wo der Bericht nach einem Swap einen Ausdruck sieht, dessen Text die alte Fassung nur an einer anderen Stelle hat, auch in einem Aufruf an einer solchen Stelle, hält das Modell an.
+> „Klein“ gilt je Ausprägung (kern 9.4): Ob im Körper eines Operators oder eines `for-each` etwas steht, das nicht klein ist, kann an der Funktion hängen, die ein Aufruf als Argument gibt, und daran, wo der Körper läuft. Das Modell leitet „klein“ je Definition ab. Wo es fragt, ob der Körper eines Operators oder eines `for-each` etwas rechnet, das nicht klein ist, und der Körper eine Funktion aufruft, die ein Parameter, ein Binder oder ein anderer Wert nennt als ein `fn` oder ein Operator, den ein `let` an den Namen bindet, hält es an ([[INCR-18]]). Ebenso, wo [[COLL-56]] fragt, ob im Körper eines `for-each` etwas je Element stehen bleibt, und der `for-each` im Körper eines `fn` oder eines Operators steht, der als Wert weitergeht: an einen Parameter, an einen anderen Namen oder an etwas anderes als eine Form über eine Sammlung.
 
 > [!missing] uploads
 > Eine Sammlung oder ein Bild, das von der CPU auf die GPU geht, wird nur hochgeladen, wenn es sich geändert hat ([[INCR-07]], `kern.md` 6.4 Nr. 1). Ein Hochladen als eigenen Schritt kennt das Modell nicht, und an einer Liste im GPU-Körper hält es an ([[NR-54]]).

@@ -30,6 +30,15 @@ L S L S  (range k)  (im Aufruf (summe (if (< n 3) 3 4)))
 L S L S  (summe (if (< n 3) 3 4))
 ```
 
+Das Argument `(* 0 n)` liest `n`, das sich in jedem Tick ändert; sein Wert bleibt 0, und der Aufruf steht:
+
+```pycon
+>>> report('(defop summe [(k Int)] -> Int (count (range k)))\n(let [n (+ (prev n 0) 1)] (summe (* 0 n)))')
+L S S S  (count (range k))  (im Aufruf (summe (* 0 n)))
+L S S S  (range k)  (im Aufruf (summe (* 0 n)))
+L S S S  (summe (* 0 n))
+```
+
 Ein Operator, dessen Körper klein ist, steht nicht im Bericht:
 
 ```pycon
@@ -109,12 +118,32 @@ Klein ist je Ausprägung (kern 9.4): Welche Funktion ein Parameter nennt, weiß 
   (for-each [x [1 2] :key x] (mit f x)))
 ```
 
-Ebenso, wo der `for-each` im Körper eines `fn` steht, der nicht Argument einer Form über eine Sammlung ist, oder eines Operators, dessen Name auch anders als am Kopf eines Aufrufs steht: Ob dort etwas stehen bleibt, weiß erst die Ausprägung, die ihn aufruft.
+Bindet ein `let` den `fn` an einen Namen, rechnet er dort, wo der Name aufgerufen wird ([[INCR-20]]): Ruft ihn `main` auf, bleibt die Liste je Element stehen; bekommt ihn ein `fold`, bleibt nichts stehen ([[INCR-21]]), ebenso, wenn ein `fold` den Namen eines Operators bekommt:
 
-```fuga clean open=small-instances
+```fuga clean value=2,2,2,2
 (let [f (fn [k] (count (for-each [x [1 2] :key x] [x k])))]
   (f 1))
 ```
+
+```fuga finding=W-HINWEIS-01@1 value=4,4,4,4
+(let [f (fn [a k] (+ a (count (for-each [x [1 2] :key x] [x k]))))]
+  (fold 0 [1 2] f))
+```
+
+```fuga finding=W-HINWEIS-01@1 value=4,4,4,4
+(defop schritt [(a Int) (k Int)] -> Int (+ a (count (for-each [x [1 2] :key x] [x k]))))
+(fold 0 [1 2] schritt)
+```
+
+Einen Operator, den niemand aufruft, prüft [[COLL-56]], wie er geschrieben steht; dort bleibt die Liste je Element stehen, auch wenn ihn nur ein Operator aufruft, den niemand aufruft:
+
+```fuga clean value=1,1,1,1
+(defop paare [(k Int)] -> Int (count (for-each [x [1 2] :key x] [x k])))
+(defop zwei [] -> Int (paare 2))
+1
+```
+
+Geht der `fn` als Wert weiter, an einen Parameter oder an einen anderen Namen, weiß erst die Ausprägung, die ihn aufruft, ob dort etwas stehen bleibt:
 
 ```fuga clean open=small-instances
 (defop mit [(f (Fn [Int] Int))] -> Int (f 1))
@@ -122,13 +151,14 @@ Ebenso, wo der `for-each` im Körper eines `fn` steht, der nicht Argument einer 
 ```
 
 ```fuga clean open=small-instances
-(defop schritt [(a Int) (k Int)] -> Int (+ a (count (for-each [x [1 2] :key x] [x k]))))
-(fold 0 [1 2] schritt)
+(let [f (fn [k] (count (for-each [x [1 2] :key x] [x k])))
+      g f]
+  (g 1))
 ```
 
 ## Modell
 
-Was ein Ausdruck rechnet, reicht nicht in den Körper eines `fn`; der rechnet, wo er aufgerufen wird ([[INCR-20]]). Ob im Körper eines `for-each` etwas je Element stehen bleibt, fragt zuerst, ob dort etwas rechnet, das nicht klein ist, dann, ob dort, wo der `for-each` läuft, etwas stehen bleiben kann ([[INCR-21]]).
+Was ein Ausdruck rechnet, reicht nicht in den Körper eines `fn`; der rechnet, wo er aufgerufen wird ([[INCR-20]]). Ob im Körper eines `for-each` etwas je Element stehen bleibt, fragt zuerst, ob dort etwas rechnet, das nicht klein ist, dann, ob dort, wo der `for-each` läuft, etwas stehen bleiben kann ([[INCR-21]]). Wo er im Körper eines Operators oder eines `fn` steht, folgt das Modell dem Namen, unter dem er aufgerufen wird: dem Namen des Operators oder dem Namen, an den ein `let` den `fn` bindet ([[INCR-20]]); ein `fn`, den kein `let` bindet, läuft, wo er geschrieben steht.
 
 ```python
 def recursive(defop, facts):
@@ -191,22 +221,36 @@ def computes_not_small(nodes, facts, seen=()):
 
 
 def stands_where(path, facts, seen=()):
-    """Can something stand where the part at this path computes? Not in the runs of a fn that a form over a collection
-    gets (INCR-21); in the body of a defop, where one of its calls can. Where another fn runs, or a defop whose name a
-    call does not stand at the head of, only an instance knows (kern 9.4)."""
+    """Can something stand where the part at this path computes? In the body of a defop or of a fn, where they are
+    called (INCR-20); not where a form over a collection runs them (INCR-21); as written, where nothing names them."""
     for i in reversed(range(1, len(path))):
         around = node_at(facts.top, path[:i])
-        if is_call(around) and around.items[0].text == 'fn':
-            outer = node_at(facts.top, path[:i - 1]) if i > 1 else None
-            if is_call(outer) and outer.items[0].text in OPERATIONS:
-                return False
-            not_modelled('small-instances', f'wo die Funktion in Zeile {around.line} läuft')
-        if is_call(around) and around.items[0].text == 'defop':
-            calls = [u for u, d in operator_names(facts) if d is around]
-            if any(u.path[-1] != 0 or not is_call(node_at(facts.top, u.path[:-1])) for u in calls):
-                not_modelled('small-instances', f'wo der Operator {around.items[1].text} läuft')
-            return around.path not in seen and any(stands_where(u.path, facts, seen + (around.path,)) for u in calls)
+        if is_call(around) and around.items[0].text in ('fn', 'defop'):
+            return around.path not in seen and calls_stand(named_at(around, facts), facts, seen + (around.path,))
     return True
+
+
+def named_at(function, facts):
+    """Where a function is named: a defop by its name, a fn that is the value of a let binding by the bound name, any
+    other fn where it is written."""
+    if function.items[0].text == 'defop':
+        return [u.path for u, d in operator_names(facts) if d is function]
+    form = node_at(facts.top, function.path[:-2]) if len(function.path) > 2 else None
+    if is_call(form) and form.items[0].text == 'let' and function.path[-2] == 1:
+        return [u.path for u in facts.uses if u.binding is not None and u.binding.place == form.path
+                and let_parts(form)[1][u.binding.index] is function]
+    return [function.path]
+
+
+def calls_stand(places, facts, seen):
+    """Can something stand where the function named at these places runs? At the head of a call, where that call can
+    stand; as the function of a form over a collection, not. Which function a parameter or another value names, only
+    an instance knows (kern 9.4)."""
+    for p in places:
+        holder = node_at(facts.top, p[:-1]) if len(p) > 1 else None
+        if not is_call(holder) or p[-1] != 0 and holder.items[0].text not in OPERATIONS:
+            not_modelled('small-instances', f'wo die Funktion in Zeile {node_at(facts.top, p).line} läuft')
+    return not places or any(stands_where(p, facts, seen) for p in places if p[-1] == 0)
 
 
 def stands_in(node, facts):

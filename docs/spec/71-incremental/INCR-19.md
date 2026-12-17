@@ -101,7 +101,8 @@ def ended_with(report, anew):
     """What stood in an element that ended in the tick before ends with it."""
     for gone in anew:
         if ended(gone):
+            place = kept(report.versions[report.tick], gone)
             for key, s in report.seen.items():
-                if any(lies_in(p, gone) for p in key[0] + (key[1],)):
+                if any(lies_in(p, place) for p in key[0] + (key[1],)):
                     s.anchor = None
 ```
