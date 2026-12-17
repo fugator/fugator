@@ -36,9 +36,7 @@ Ohne `:max` hat das Programm einen Fehler ([[COLL-42]]) und läuft nicht.
 @form('iterate-until')
 def eval_iterate_until(node, env, run):
     value, f, done = [evaluate(a, env, run) for a in call_parts(node)[0]]
-    limit = evaluate(call_parts(node)[1][':max'], env, run)
-    if limit < 0:
-        open_question('NR-61', f':max {limit} in Zeile {node.line}')
+    limit = bound(evaluate(call_parts(node)[1][':max'], env, run))
     for i in range(limit):
         if truth(call(done, [value], run, node), f'die Bedingung von iterate-until in Zeile {node.line}'):
             return value

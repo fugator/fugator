@@ -1,0 +1,55 @@
+---
+type: rule
+id: EACH-40
+title: "Zwei Binder mit demselben Namen"
+status: decided
+diagnostic: E-NAME-02
+decisions:
+  - "[[ADR-0071]]"
+---
+# EACH-40 Zwei Binder mit demselben Namen
+
+> Tragen zwei Binder eines `for-each` denselben Namen, meldet der Prüfer `E-NAME-02` am zweiten.
+
+Der Satz N7 aus [[ADR-0071]]; er beantwortet [[NR-56]] ohne Karte. Für die anderen Formen, die mehrere Namen auf einmal binden, ist es so entschieden: im `let` ([[LET-02]]), im `fn` ([[FN-07]]) und im `defop` ([[DEFOP-10]]). Binder sind die Namen vor den Sammlungen und der Name hinter `:index`:
+
+```fuga finding=E-NAME-02@1
+(for-each [x [1 2] x [3 4]] x)
+```
+
+```fuga finding=E-NAME-02@1
+(for-each [x [5 6] :index x] x)
+```
+
+Der Befund steht am zweiten Binder, hier in Zeile 2:
+
+```fuga finding=E-NAME-02@2
+(for-each [x [1 2]
+          x [3 4]]
+  x)
+```
+
+`_` ist kein Name ([[READ-08]]) und bindet nichts ([[LET-15]]); zweimal `_` ist erlaubt:
+
+```fuga clean value=[0|0]
+(for-each [_ [1 2] _ [3 4]] 0)
+```
+
+Mit verschiedenen Namen ist der `for-each` bestimmt:
+
+```fuga clean value=[0|1]
+(for-each [x [5 6] :index i] i)
+```
+
+## Modell
+
+```python
+@rule('EACH-40')
+def binders_twice(facts):
+    """No name stands twice among the binders of one for-each: the names before its collections and the one after :index."""
+    for node in facts.notes.get('for-eachs', []):
+        names = binders(*each_parts(node)[:2])
+        for i, n in enumerate(names):
+            if not is_blank(n) and any(q.text == n.text for q in names[:i]):
+                yield Finding('E-NAME-02', n.line, f"Binder '{n.text}' steht im selben for-each zweimal")
+```

@@ -144,9 +144,9 @@ Steht das `every-when` in einem Operator, liest `(entered?)` dort das Bit des Ko
   (reset-when (= t 4) (szene t)))
 ```
 
-Ob das Bit eines Elements Zustand ist, fragt [[NR-57]]; dort hält das Modell an:
+Das Bit eines Elements ist Zustand im Körper des `for-each` ([[EACH-39]]), also im Körper des Resets, und es gibt den Hinweis. Mit dem Cue in Tick 2 ist jedes Element wieder neu:
 
-```fuga open=NR-57 ticks=4
+```fuga finding=W-HINWEIS-13@4 value=[2|3],[2|3],[4|5],[4|5]
 (let [t (+ (prev t 0) 1)]
   (reset-when (= t 3)
     (for-each [x [1 2]]

@@ -24,7 +24,7 @@ Ist die Schrittzahl nicht größer, gilt sie:
   (iterate 1 n (fn [s i] (* s 2)) :max 8))
 ```
 
-Die Warnung der Runtime zeigt das Modell nicht (Kasten `warnings` in [[20-expressions]]). Was bei `:max` unter null gilt, ist offen ([[NR-61]]).
+Die Warnung der Runtime zeigt das Modell nicht (Kasten `warnings` in [[20-expressions]]). Ein `:max` unter null zählt wie null ([[COLL-63]]).
 
 Eine Schrittzahl ist eine ganze Zahl; was ein `Float` dort ist, sagen die Typen, und das Modell hält an:
 
@@ -38,8 +38,6 @@ Eine Schrittzahl ist eine ganze Zahl; was ein `Float` dort ist, sagen die Typen,
 def steps(node, n, env, run):
     """How many steps: below zero like zero, beyond :max only :max."""
     options = call_parts(node)[1]
-    limit = evaluate(options[':max'], env, run) if ':max' in options else None
-    if limit is not None and limit < 0:
-        open_question('NR-61', f':max {limit} in Zeile {node.line}')
+    limit = bound(evaluate(options[':max'], env, run)) if ':max' in options else None
     return max(n, 0) if limit is None else min(max(n, 0), limit)
 ```

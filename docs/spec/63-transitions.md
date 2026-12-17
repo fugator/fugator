@@ -452,13 +452,10 @@ def read_by(places, inside, facts):
 
 def bit_inside(node, inside, facts, seen=()):
     """Does (entered?) here, or a call that reads it here, read the bit of a context in these parts? It reads the bit of the
-    nearest branch around it; where none is, the bit of the context in which its defop is called."""
+    nearest branch or element around it; where none is, the bit of the context in which its defop is called."""
     top = node_at(min((i for i in inside if lies_in(node.path, i)), key=len), facts)
-    if branch_between(top, node, facts):
-        return True
-    if element_between(top, node):
-        leave_open(facts, 'NR-57', f'die Bedingung in Zeile {node.line} liest das Bit eines Elements')
-        return False
+    if branch_between(top, node, facts) or element_between(top, node):
+        return True                                       # the bit of a branch, or of an element (EACH-39)
     return is_call(top) and top.items[0].text == 'defop' and id(top) not in seen and any(
         bit_inside(call, inside, facts, seen + (id(top),)) for call, callee in operator_calls(facts)
         if callee is top and any(lies_in(call.path, i) for i in inside))
@@ -609,9 +606,9 @@ Ruft der Körper ihn außerhalb eines Zweigs auf, liest `(entered?)` das Bit des
     (+ (takt) (if true (eins) 0))))
 ```
 
-Ob das Bit eines Elements Zustand ist, fragt [[NR-57]]; dort hält das Modell an:
+Das Bit eines Elements ist Zustand im Körper des `for-each` ([[EACH-39]]), also im Körper des Resets, und es gibt den Hinweis. Mit dem Cue in Tick 5 beginnt es neu wie die Zelle von `schritt` in jedem Element, und `(schritt)` gibt wieder 1:
 
-```fuga clean open=NR-57
+```fuga finding=W-HINWEIS-13@4 value=[1|1],[1|1],[1|1],[1|1],[1|1],[1|1],[1|1],[1|1]
 (defop schritt [] -> Int (let [s (+ (prev s 0) 1)] (mod s 4)))
 (let [t (+ (prev t 0) 1)]
   (reset-when (= t 6)
@@ -656,6 +653,14 @@ Ein Aufruf außerhalb des Körpers zählt dabei nicht; im Körper bekommt `c` nu
       f (fn [k c] (reset-when c k))]
   (+ (f 1 (= t 3))
      (every-when (= (mod t 2) 0) (f 2 true))))
+```
+
+Eine Funktion, die der Körper weder aufruft noch beim Namen liest, gehört nicht zu ihm, auch wenn er andere Namen liest. Das `reset-when` in `f` steht deshalb nicht im Körper des `every-when`, und es gibt keinen Hinweis:
+
+```fuga clean value=2,3,4,5
+(let [t (+ (prev t 0) 1)
+      f (fn [] (reset-when (= t 3) 1))]
+  (+ (f) (every-when true t)))
 ```
 
 Fehlt dem Parameter das Argument, ist der Aufruf `E-AUFRUF-01` ([[DEFOP-34]]), und die Bedingung liest dort nichts:

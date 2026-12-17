@@ -32,9 +32,9 @@ Eine Deklaration ist kein Ausgang von `main`; an `(OscOut qlab …)` hält das M
 (send 1.0 -> qlb)
 ```
 
-Im Körper eines `defop` ist ein solches Ziel kein Ausgang von `main`; was dort gilt, fragt [[NR-65]]:
+Im Körper eines `defop` ist ein solches Ziel kein Ausgang von `main`; dort ist es `E-PORT-04` ([[EFFECT-20]]):
 
-```fuga clean open=NR-65
+```fuga finding=E-PORT-04@1
 (defop f [] -> Unit (send 1 -> p))
 (f)
 ```

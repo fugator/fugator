@@ -148,11 +148,15 @@ Den Wert liest er wie jeden anderen Ausdruck an dieser Stelle, hier ein `prev` o
 
 ![[NR-66]]
 
+![[EFFECT-21]]
+
 ![[EFFECT-06]]
 
 ![[EFFECT-07]]
 
 ![[NR-65]]
+
+![[EFFECT-20]]
 
 ## Wann eine Wirkung geschieht
 
@@ -165,6 +169,8 @@ Den Wert liest er wie jeden anderen Ausdruck an dieser Stelle, hier ein `prev` o
 ![[EFFECT-11]]
 
 ![[NR-67]]
+
+![[EFFECT-22]]
 
 ![[EFFECT-12]]
 
@@ -381,7 +387,7 @@ Den Wert liest der Prüfer wie jeden Ausdruck, hier ein `prev` ohne Namen ([[PRE
 ```
 
 > [!missing] effect-purity
-> Eine Wirkung, wo Reinheit verlangt ist ([[PURE-06]]): im Körper eines `fn` und in einem Delegate `E-REIN-02` ([[FN-02]], [[COLL-30]]), hinter `:key` `E-REIN-02` ([[COLL-58]]), im Startwert eines `prev` und im `:init` eines Lesers `E-REIN-05` ([[PREV-10]], [[PORT-31]]), im Körper eines Operators unter `:pure` `E-REIN-06` ([[PURE-19]]), in einem rekursiven Operator `E-REKURSION-01` ([[PURE-27]]), in einer Methode `E-FREI-01` ([[PURE-21]]). Das Modell meldet keine Wirkung als unrein. An jedem `send`, `emit` und `output` an diesen Stellen hält es hier an, im Körper einer Island auch an einem `send` an den eigenen Ausgang; ein `when` dort wartet auf [[NR-66]]. Steht die Wirkung in einem Operator, den eine dieser Stellen aufruft, hält es an ihrem Ziel an ([[EFFECT-07]], [[NR-65]] und die Kästen oben).
+> Eine Wirkung, wo Reinheit verlangt ist ([[PURE-06]]): im Körper eines `fn` und in einem Delegate `E-REIN-02` ([[FN-02]], [[COLL-30]]), hinter `:key` `E-REIN-02` ([[COLL-58]]), im Startwert eines `prev` und im `:init` eines Lesers `E-REIN-05` ([[PREV-10]], [[PORT-31]]), im Körper eines Operators unter `:pure` `E-REIN-06` ([[PURE-19]]), in einem rekursiven Operator `E-REKURSION-01` ([[PURE-27]]), in einer Methode `E-FREI-01` ([[PURE-21]]). Das Modell meldet keine Wirkung als unrein. An jedem `send`, `emit` und `output` an diesen Stellen hält es hier an, im Körper einer Island auch an einem `send` an den eigenen Ausgang. Ein `when` dort meldet der Prüfer mit diesen Codes, auch ohne Wirkung darin ([[EFFECT-21]]). Steht die Wirkung in einem Operator, den eine dieser Stellen aufruft, hält es an ihrem Ziel an (die Kästen oben), oder der Prüfer meldet ein Ziel, das es für den Operator nicht gibt, mit `E-PORT-04` ([[EFFECT-20]]).
 
 ```python
 def no_effect_may_stand(node, facts):

@@ -33,9 +33,9 @@ Ein Schlüssel, der dazukommt, ist neu. Hier gibt ein Element 0 in dem Lauf, in 
   (for-each [p ps] (entered?)))
 ```
 
-Ohne `:key` über eine Liste, deren Länge sich ändern kann, ist offen, ob das Bit Zustand im Körper ist, für den `check` warnt ([[NR-57]]); das Modell hält dort an:
+Ohne `:key` über eine Liste, deren Länge sich ändern kann, warnt `check`, wo der Körper Zustand hat ([[COLL-57]]), und das Bit ist Zustand im Körper ([[EACH-39]]). Ob die Länge beim Übersetzen feststeht, ist offen ([[NR-54]]); das Modell hält dort an:
 
-```fuga clean open=NR-57
+```fuga clean open=NR-54
 (let [t (+ (prev t -1) 1)]
   (for-each [x (if (< t 1) [1] [1 2])]
     (entered?)))
@@ -51,12 +51,14 @@ def entering(place, run):
     run.fresh[(place, ENTRY)] = True
 ```
 
-Steht der `for-each` im Startwert eines `prev`, hängt an [[NR-57]], ob das Bit eines Elements eigener Zustand des Startwerts ist, den er nicht haben darf ([[PREV-06]]). In einem Zweig eines `if` im Startwert ist `(entered?)` ohnehin ein Fehler ([[ENTER-09]]). Sonst hält das Modell an, wo `(entered?)` im Startwert das Bit eines Elements liest:
+Steht der `for-each` im Startwert eines `prev`, ist das Bit eines Elements eigener Zustand des Startwerts, den er nicht haben darf ([[PREV-06]], [[EACH-39]]). In einem Zweig eines `if` im Startwert ist `(entered?)` ohnehin ein Fehler ([[ENTER-09]]):
 
-```fuga clean open=NR-57
+```fuga finding=E-REIN-05@2
 (let [a [true]]
   (prev a (for-each [x [1 2]] (entered?))))
 ```
+
+Was der nächste Kontext um ein `(entered?)` ist, ein Zweig oder ein Element-Körper, fragen [[EACH-39]] und [[PORT-31]]:
 
 ```python
 def innermost_context(start, node):
@@ -67,13 +69,4 @@ def innermost_context(start, node):
             last = 'branch' if here.items[0].text == 'if' else 'element'
         here = here.items[k]
     return last
-
-
-@rule('EACH-14')
-def element_bit_in_start(facts):
-    for node in facts.notes.get('entered', []):
-        for p in facts.notes.get('prevs', []):
-            if in_start_of(node.path, p) and not branch_between(p.start, node, facts) and innermost_context(p.start, node) == 'element':
-                open_question('NR-57', f'(entered?) in Zeile {node.line} liest das Bit eines Elements im Startwert')
-    return []
 ```
