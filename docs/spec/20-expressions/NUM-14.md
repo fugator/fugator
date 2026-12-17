@@ -2,7 +2,7 @@
 type: rule
 id: NUM-14
 title: "Der Rest"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0020]]"
 ---

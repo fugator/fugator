@@ -2,7 +2,7 @@
 type: rule
 id: NUM-12
 title: "Int-Literal außerhalb des Bereichs"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0017]]"
 implementation: "`settle` in [[54-types]]"
