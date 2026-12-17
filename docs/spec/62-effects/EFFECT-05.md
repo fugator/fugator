@@ -2,7 +2,7 @@
 type: rule
 id: EFFECT-05
 title: "for-each über Wirkungen"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0041]]"
 implementation: "`unit_kind_of_for_each` unten gibt dem Prüfer den Typ eines `for-each` für [[LET-12]]; den Wert `Unit` gibt ihm das Modell in `result_of` ([[EACH-03]])"

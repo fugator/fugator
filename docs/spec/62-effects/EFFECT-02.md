@@ -2,7 +2,7 @@
 type: rule
 id: EFFECT-02
 title: "emit"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0041]]"
 ---
