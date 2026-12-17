@@ -1435,8 +1435,11 @@ def example_verdict(ns, text, ticks, size=None):
             return ['error', codes]
         if undetermined:
             return ['open', undetermined[0].split(':')[0]]
-        trees = ns['read'](text)
-        seen = ns['run_ticks'](trees, ticks, *sized(ns['run_ticks'], size)) if 'run_ticks' in ns else [(v, []) for v in ns['run_program'](trees, ticks)]
+        session, trees = ns.get('run_session'), None     # a block with lines ;; === holds runs and versions (ADR-0076)
+        if session is None:
+            trees = ns['read'](text)
+        seen = (session(text, ticks, *sized(session, size)) if session else
+                ns['run_ticks'](trees, ticks, *sized(ns['run_ticks'], size)) if 'run_ticks' in ns else [(v, []) for v in ns['run_program'](trees, ticks)])
         verdict = [codes, [ns['show_value'](v) for v, _ in seen]]      # a vault without run_ticks has no effects
         return ['determined', verdict + ([[shown_effects(ns, e) for _, e in seen]] if any(e for _, e in seen) else [])]
     except ns['Unspecified'] as stop:
