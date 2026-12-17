@@ -12,9 +12,9 @@ decisions:
 
 Bestätigt als Z2 ([[ADR-0041]]), aus K4 ([[ADR-0003]]): "`if` hat zwei Zweige gleichen Typs. `(when c k)` ist `(if c k (nothing))`, hat den Typ `Unit` und steht nur, wo Wirkungen stehen dürfen." Damit das `if` den Typ `Unit` hat, muss `(nothing)` ihn haben.
 
-Mit `an` falsch läuft der Zweig mit `(nothing)`, und das Programm sendet nichts. Ob `main` einen Port `p` hat, den niemand deklariert, ist offen, und dort hält das Modell an (Kasten `main-ports` in [[62-effects]]):
+Mit `an` falsch läuft der Zweig mit `(nothing)`, und das Programm sendet nichts; `p` ist ein Ausgang von `main` ([[PORT-32]]):
 
-```fuga clean open=main-ports
+```fuga clean value=() effects=-
 (let [an false]
   (if an (send 1 -> p) (nothing)))
 ```

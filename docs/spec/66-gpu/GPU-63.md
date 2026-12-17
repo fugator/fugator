@@ -19,6 +19,14 @@ Folgerung Z9 ([[ADR-0058]]); [[COLL-07]] sagt: „Zustand im Körper hängt am I
     (fold 0 (for-each [i (range 4)] (let [n (+ (prev n 0) 1)] n)) (fn [s x] (+ s x)))))
 ```
 
+Ohne Zustand im Körper geht derselbe `for-each` über eine `Seq` auch im GPU-Körper:
+
+```fuga clean value=gpu<4|4>,gpu<4|4>
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.0))]
+  (for-each [t ps]
+    (fold 0 (for-each [i (range 4)] 1) (fn [s x] (+ s x)))))
+```
+
 Über einen Pool mit `:domain :cpu` ist es erlaubt:
 
 ```fuga clean value=<4|4>,<8|8>

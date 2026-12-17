@@ -13,7 +13,7 @@ implementation: "kein eigener Code. Was ENTER-08 festhält, merkt sich der Körp
 
 Das war die Frage [[NR-20]], und [[ADR-0035]] hat sie so beantwortet. Ein Startwert rechnet nur, wenn die Zelle seines `prev` leer ist ([[PREV-01]]): beim ersten Mal und nach einem Reset. Ob er dann einen Eintritt sieht, hängt am Lauf des Körpers wie bei einem `(entered?)` direkt im Körper ([[ENTER-08]]), und nicht daran, wann der Startwert zuletzt rechnete.
 
-In den Beispielen mit Reset zählt `n` die Läufe des Körpers ([[EVERY-04]]), und der Reset löst bei einem bestimmten Lauf aus. Läse seine Bedingung einen Namen von außerhalb des Körpers, etwa den Zähler der Ticks wie in den Programmen von [[ADR-0035]], hielte das Modell an ([[NR-50]]).
+In den Beispielen mit Reset zählt `n` die Läufe des Körpers ([[EVERY-04]]), und der Reset löst bei einem bestimmten Lauf aus. Läse seine Bedingung einen Namen von außerhalb des Körpers, etwa den Zähler der Ticks wie in den Programmen von [[ADR-0035]], gäbe `check` den Hinweis aus [[EVERY-15]].
 
 Im Beispiel pausiert der Zweig im zweiten Tick und tritt im dritten wieder ein; der Körper läuft in jedem Tick, in dem der Zweig läuft. Im vierten Tick, beim dritten Lauf, leert ein Reset die Zelle von `e`, und der Startwert rechnet. Den Eintritt aus dem dritten Tick hat der Lauf im dritten gesehen, im vierten gilt er nicht mehr. Wäre der Startwert der Leser, ergäbe sich `true,false,true,true,true`:
 

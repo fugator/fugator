@@ -5,7 +5,7 @@ title: "Schlüssel sind Int, String, Id und Enums"
 status: decided
 decisions:
   - "[[ADR-0052]]"
-implementation: "folgt aus `a_key` in [[EACH-20]]"
+implementation: "folgt aus `key_of` in [[EACH-26]] und, für den Typ, `is_key` in [[54-types]]"
 ---
 # EACH-21 Schlüssel sind `Int`, `String`, `Id` und Enums
 
@@ -23,5 +23,34 @@ Ein Enum ist ein Schlüssel, wenn seine Payloads Schlüssel sind ([[EACH-24]]):
 ```fuga clean value=[1|2],[2|4],[3|6],[4|8]
 (defenum Farbe (Rot) (Blau))
 (for-each [x [1 2] :key (if (< x 2) (Rot) (Blau))]
+  (let [n (+ (prev n 0) x)] n))
+```
+
+Eine Ganzzahl, ein String und ein Enum ohne Payload sind Schlüssel (die vier Beispiele kamen mit [[ADR-0080]] von [[EACH-20]]):
+
+```fuga clean value=[5|6],[10|12],[15|18]
+(for-each [x [5 6] :key x]
+  (let [n (+ (prev n 0) x)] n))
+```
+
+Mit einem String ebenso; hier haben beide Elemente den Schlüssel `"a"`, und jedes hat einen eigenen Zustand nach seinem Rang ([[EACH-28]]):
+
+```fuga clean value=[5|6],[10|12],[15|18],[20|24]
+(for-each [x [5 6] :key "a"]
+  (let [n (+ (prev n 0) x)] n))
+```
+
+Ein Enum kommt aus `defenum` ([[ENUM-01]]); hier hat jedes Element seinen eigenen Fall als Schlüssel:
+
+```fuga clean value=[5|6],[10|12],[15|18],[20|24]
+(defenum Seite (Links) (Rechts))
+(for-each [x [5 6] :key (if (< x 6) (Links) (Rechts))]
+  (let [n (+ (prev n 0) x)] n))
+```
+
+Eine `Id` kommt aus der Bibliothek, etwa aus `new-id`; daran hält das Modell an (Kasten `library` in [[20-expressions]]):
+
+```fuga clean open=library
+(for-each [x [5 6] :key (new-id x)]
   (let [n (+ (prev n 0) x)] n))
 ```

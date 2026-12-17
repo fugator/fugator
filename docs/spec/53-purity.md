@@ -36,8 +36,6 @@ Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufste
 
 ## Rein und umgebungsfrei
 
-![[PURE-36]]
-
 ![[PURE-05]]
 
 ![[PURE-06]]
@@ -60,15 +58,11 @@ Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufste
 
 ![[PURE-53]]
 
-![[PURE-54]]
-
 ## Namen im Operator
 
 ![[PURE-14]]
 
 ## Funktions- und Typargumente
-
-![[PURE-55]]
 
 ![[PURE-15]]
 
@@ -81,6 +75,8 @@ Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufste
 ![[PURE-13]]
 
 ![[NR-47]]
+
+![[PURE-58]]
 
 ![[PURE-11]]
 
@@ -179,7 +175,7 @@ Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufste
 ```
 
 > [!missing] pure-places
-> Stellen, an denen Reinheit oder Umgebungsfreiheit verlangt ist und die das Modell nicht kennt: Slots von `draw` ([[PURE-11]]), Ausdrücke und Delegates in Deklarationen ([[PURE-13]]), `Migrate`, `:else` an Feldern und an `Stored` und Delegates von `Test … :expect` ([[PURE-21]]). Bis sie im Modell sind, hält es an ihren Köpfen an wie an jedem, den es nicht kennt (Kasten `library` in [[20-expressions]]). Die Delegates von `filter`, `fold` und `iterate` und `:init` eines Pools kennt es ([[64-collections]]). Kommen Deklarationen ins Modell, hält es an [[NR-47]] an, wo eine Deklaration, die der Host außerhalb eines Ticks auswertet, etwas liest, Zustand oder eine Wirkung hat, bis die Frage beantwortet ist. Den `:default` eines `Control` kennt es ([[PORT-29]]); wo er liest, Zustand hat oder wirkt, hält es an der Frage [[NR-73]] an, wer ihn auswertet.
+> Stellen, an denen Reinheit oder Umgebungsfreiheit verlangt ist und die das Modell nicht kennt: Slots von `draw` ([[PURE-11]]), Ausdrücke und Delegates in Deklarationen ([[PURE-13]]), `Migrate`, `:else` an Feldern und Delegates von `Test … :expect` ([[PURE-21]]); `:else` an `Stored` kennt es ([[65-stored]]). Bis sie im Modell sind, hält es an ihren Köpfen an wie an jedem, den es nicht kennt (Kasten `library` in [[20-expressions]]). Die Delegates von `filter`, `fold` und `iterate` und `:init` eines Pools kennt es ([[64-collections]]). Kommen Deklarationen ins Modell, meldet der Prüfer mit `E-FREI-01`, wo eine Deklaration, die der Host außerhalb eines Ticks auswertet, etwas liest, Zustand oder eine Wirkung hat ([[PURE-58]]); am `:else` eines `Stored` tut er das schon ([[65-stored]]). Den `:default` eines `Control` kennt es ([[PORT-29]]); wo er liest, Zustand hat oder wirkt, hält es an der Frage [[NR-73]] an, wer ihn auswertet.
 
 ## Kleine Programme
 

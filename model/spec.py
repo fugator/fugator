@@ -56,7 +56,7 @@ contain yet; what follows it, up to the next box, embed or heading, belongs to i
                                   the class of a change (A, B or C) against a git ref or a folder:
                                   what it touches that is decided, and which verdicts it changes
 
-Run from the repository root. Standard library only; Python 3.13 or newer.
+Run from the repository root. Standard library only; Python 3.11 or newer, CPython or PyPy.
 Nothing is written to disk.
 """
 import sys
@@ -85,7 +85,7 @@ from pathlib import Path                    # noqa: E402
 
 LEFT_OUT = ('brainstorming', 'research', '_templates', '.obsidian', '.trash')
 KINDS = {'rule': 'rules', 'interpretation': 'interpretations', 'guarantee': 'guarantees', 'assumption': 'assumptions',
-         'open': 'open questions', 'missing': 'missing parts'}
+         'open': 'open questions', 'answered': 'answered questions', 'missing': 'missing parts'}
 BOX = re.compile(r'^> \[!missing\]\s+(\S+)\s*(.*)$')
 FENCE = re.compile(r'^```(\w*)[ \t]*(.*)$')
 EMBED = re.compile(r'^!\[\[([^\]|#]+)(#[^\]|]*)?\]\]\s*$')
@@ -495,15 +495,16 @@ class Spec:
                     self.references.append((note, b.line + node.lineno - 1, node.func.id, node.args[pos].value))
 
     # ---- examples ----
+    def examples(self):
+        """The examples in the order they run: (note, block)."""
+        return [(note, b) for note in self.loaded for b in note.blocks if b.lang in ('pycon', 'fuga')]
+
+    def run_example(self, note, b):
+        """(verdict, detail) of one example."""
+        return self.run_doctest(note, b) if b.lang == 'pycon' else self.run_fuga(b)
+
     def run_examples(self):
-        results = []                                     # (note, block, verdict, detail)
-        for note in self.loaded:
-            for b in note.blocks:
-                if b.lang == 'pycon':
-                    results.append((note, b) + self.run_doctest(note, b))
-                elif b.lang == 'fuga':
-                    results.append((note, b) + self.run_fuga(b))
-        return results
+        return [(note, b) + self.run_example(note, b) for note, b in self.examples()]       # (note, block, verdict, detail)
 
     def run_doctest(self, note, b):
         mod = (note.home or note).module
@@ -525,8 +526,9 @@ class Spec:
         if size is False:
             return 'FAIL', f"size={want['size']} is not written as BxH, such as size=4x2"
         given = (size or (),)                            # the size of the device of main; () where the example names none (ADR-0062)
+        text = as_block(self.ns, b.text)
         try:
-            findings, open_ = self.ns['check_text'](b.text, *given)
+            findings, open_ = self.ns['check_text'](text, *given)
         except Exception as e:                           # noqa: BLE001
             return 'CRASH', f'check_text: {type(e).__name__}: {e} ({tb_where(e)})'
         codes = sorted(f.code for f in findings)
@@ -543,7 +545,7 @@ class Spec:
             expected = {name: want[k].split(',') for k, name in (('value', 'values'), ('effects', 'effects')) if k in want}
             ticks = int(want.get('ticks', max(map(len, expected.values()), default=1)))
             try:
-                seen = self.ns['run_text'](b.text, ticks, *given)
+                seen = self.ns['run_text'](text, ticks, *given)
                 got = {'values': [self.ns['show_value'](v) for v, _ in seen], 'effects': [shown_effects(self.ns, e) for _, e in seen]}
             except self.ns['Unspecified'] as e:
                 questions.append(e.question)
@@ -980,9 +982,34 @@ def tb_where(e):
 
 
 def traced(spec, fn):
-    """Run fn and note which lines of the notes executed."""
+    """Run fn and note which lines of the notes executed. Where Python has sys.monitoring (3.12 and newer), each place
+    is reported the first time it runs and then no more, so that counting costs once per line and not at every step,
+    as a trace function does; Python 3.11 and PyPy have only the trace function (#242)."""
     names = {str(n.path) for n in spec.notes.values()}
+    watch = getattr(sys, 'monitoring', None)
+    if watch is None:
+        return traced_by_steps(spec, fn, names)
+    tool = watch.COVERAGE_ID
 
+    def line(code, number):
+        if code.co_filename in names:
+            spec.executed.setdefault(code.co_filename, set()).add(number)
+        return watch.DISABLE                             # once is enough to count; elsewhere it is not needed at all
+
+    watch.use_tool_id(tool, 'spec.py')
+    watch.register_callback(tool, watch.events.LINE, line)
+    watch.set_events(tool, watch.events.LINE)
+    watch.restart_events()
+    try:
+        return fn()
+    finally:
+        watch.set_events(tool, 0)
+        watch.register_callback(tool, watch.events.LINE, None)
+        watch.free_tool_id(tool)
+
+
+def traced_by_steps(spec, fn, names):
+    """traced with a trace function, called at every line of the notes."""
     def local(frame, event, arg):
         if event == 'line':
             spec.executed.setdefault(frame.f_code.co_filename, set()).add(frame.f_lineno)
@@ -1162,7 +1189,9 @@ def cmd_check(args):
     for note in spec.notes.values():
         count_types[note.type] = count_types.get(note.type, 0) + 1
     print(f"Vault: {len(spec.notes)} notes (" + ', '.join(f'{n} {t or "without type"}' for t, n in sorted(count_types.items())) + ')')
-    count = {k: sum(1 for e, _ in rows if e.kind == k) for k in KINDS}
+    def counted(e):                                    # a question counts by its status: open or answered (ADR-0080)
+        return 'answered' if e.kind == 'open' and e.note.status == 'answered' else e.kind
+    count = {k: sum(1 for e, _ in rows if counted(e) == k) for k in KINDS}
     print('Specification: ' + ', '.join(f'{count[k]} {label if count[k] != 1 else label[:-1]}' for k, label in KINDS.items()))
     print_waiting(spec)
     for path, line, text in spec.problems:
@@ -1322,6 +1351,7 @@ def cmd_run(args):
         print(f'ERROR {Path(path).name}:{line}: {problem}')
     if spec.problems:
         return 1
+    text = as_block(spec.ns, text)
     findings, undetermined = spec.ns['check_text'](text)
     for f in findings:
         print(f'finding  {f.code} line {f.line}: {f.text}')
@@ -1392,8 +1422,14 @@ def sized(fn, size):
     return (size or (),) if 'size' in code.co_varnames[:code.co_argcount] else ()
 
 
+def as_block(ns, text):
+    """The program of an example or of run is a block of modules (ADR-0075 sentence 1); a model that reads modules gets it as one."""
+    return ns['Block'](text) if 'Block' in ns else text
+
+
 def example_verdict(ns, text, ticks, size=None):
     """What the model says to the program of an example at the size it names, in the form of the verdicts of the drivers."""
+    text = as_block(ns, text)
     try:
         findings, undetermined = ns['check_text'](text, *sized(ns['check_text'], size))
         codes = [f.code for f in findings]
@@ -1401,8 +1437,11 @@ def example_verdict(ns, text, ticks, size=None):
             return ['error', codes]
         if undetermined:
             return ['open', undetermined[0].split(':')[0]]
-        trees = ns['read'](text)
-        seen = ns['run_ticks'](trees, ticks, *sized(ns['run_ticks'], size)) if 'run_ticks' in ns else [(v, []) for v in ns['run_program'](trees, ticks)]
+        session, trees = ns.get('run_session'), None     # a block with lines ;; === holds runs and versions (ADR-0076)
+        if session is None:
+            trees = ns['read'](text)
+        seen = (session(text, ticks, *sized(session, size)) if session else
+                ns['run_ticks'](trees, ticks, *sized(ns['run_ticks'], size)) if 'run_ticks' in ns else [(v, []) for v in ns['run_program'](trees, ticks)])
         verdict = [codes, [ns['show_value'](v) for v, _ in seen]]      # a vault without run_ticks has no effects
         return ['determined', verdict + ([[shown_effects(ns, e) for _, e in seen]] if any(e for _, e in seen) else [])]
     except ns['Unspecified'] as stop:

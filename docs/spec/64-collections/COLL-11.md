@@ -37,4 +37,4 @@ Auch für den Prüfer hat `(range -1)` die Länge 0; neben einer Liste mit einem
 (for-each [x [5] i (range -1)] x)
 ```
 
-Für eine Grenze unter null, an `bounded`, an `:max` und an `:capacity`, sagt der Satz nichts ([[NR-61]]).
+Für eine Grenze unter null, an `bounded`, an `:max` und an `:capacity`, sagt der Satz nichts; dort gilt [[COLL-63]].

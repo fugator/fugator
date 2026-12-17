@@ -48,6 +48,7 @@ class Facts:
     notes: dict = field(default_factory=dict)           # what single chapters collect for their rules
     top: list = field(default_factory=list)             # the trees on the top level, as the reader gave them
     size: tuple = None                                  # the reference size of main, where the run names one (chapter 67)
+    modules: object = None                              # the modules of the program, as the reader found them (chapter 70)
 
     def note(self, key, entry):
         self.notes.setdefault(key, []).append(entry)
@@ -57,14 +58,14 @@ def leave_open(facts, question, what):
     facts.undetermined.append(f'{question}: {what}')
 ```
 
-Spätere Kapitel hängen sich an sechs Stellen ein: wie ein Name gefunden wird (`LOOKUPS`), in welchem Aufruf eines Namens, den nichts bindet und der keine Kernform nennt, der Prüfer nichts liest, weil eine Frage offen ist (`WAITING`), was die oberste Ebene um jeden Baum legt (`AROUND`), was sich den ganzen Gang ansieht, wenn er fertig ist (`AFTER`), welche Klammer ohne Kopf ein Wert ist (`BRACKETS`, [[64-collections]]) und was der Prüfer an jedem Aufruf eines Operators ableitet, den das Programm definiert (`DERIVED`): ob der Operator Zustand hat, ob er an der Stelle des Aufrufs liest und ob er das Bit eines Elements liest, wo offen ist, ob es Zustand ist ([[NR-57]]), jeweils mit dem Weg dorthin ([[DEFOP-19]], [[DEFOP-17]]). Die Regeln über Startwert und `fn` stehen in früheren Kapiteln als die Operatoren und fragen deshalb hier.
+Spätere Kapitel hängen sich an sechs Stellen ein: wie ein Name gefunden wird (`LOOKUPS`), in welchem Aufruf eines Namens, den nichts bindet und der keine Kernform nennt, der Prüfer nichts liest (`WAITING`, [[70-modules]]), was die oberste Ebene um jeden Baum legt (`AROUND`), was sich den ganzen Gang ansieht, wenn er fertig ist (`AFTER`), welche Klammer ohne Kopf ein Wert ist (`BRACKETS`, [[64-collections]]) und was der Prüfer an jedem Aufruf eines Operators ableitet, den das Programm definiert (`DERIVED`): ob der Operator Zustand hat und ob er an der Stelle des Aufrufs liest, jeweils mit dem Weg dorthin ([[DEFOP-19]], [[DEFOP-17]]). Die Regeln über Startwert und `fn` stehen in früheren Kapiteln als die Operatoren und fragen deshalb hier.
 
 ```python
 LOOKUPS = []              # functions(name, scope, in_prev) -> (binding, how) or None
-WAITING = []              # functions(name, scope) -> True if a call of the name, where nothing binds it and it names no core form, waits for a question (chapter 52)
+WAITING = []              # functions(name, scope) -> True if nothing is read under a call of the name, where nothing binds it and it names no core form (chapter 70)
 AROUND = []               # functions(trees) -> frames the top level puts around every tree (chapter 52)
 AFTER = []                # functions(facts) that look at the whole walk once it is done (chapter 52)
-DERIVED = []              # functions(facts) -> (call, way to a cell, way to what it reads at the call, way to the bit of an element where it has no cell) for each call of an operator the program defines; a way is a text, None where there is none (chapter 52)
+DERIVED = []              # functions(facts) -> (call, way to a cell, way to what it reads at the call) for each call of an operator the program defines; a way is a text, None where there is none (chapter 52)
 BRACKETS = {}             # opening bracket -> (scanner, evaluator) of a bracket without a head that is a value (chapter 64)
 CORE_FORMS = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface', 'instance', 'defisland',
               'fn', 'let', 'if', 'match', 'for-each', 'prev', 'reset-when', 'every-when', 'catch')    # kern 1.1
@@ -79,7 +80,7 @@ def typed_findings(facts, code):
 
 
 def derived(facts):
-    """(call, way to a cell, way to what it reads, way to the bit of an element) for each call of an operator the program defines."""
+    """(call, way to a cell, way to what it reads) for each call of an operator the program defines."""
     return [entry for derive in DERIVED for entry in derive(facts)]
 
 
@@ -93,7 +94,7 @@ def scan(node, scope, owner, facts):
         text = node.items[0].text
         head = resolve(node.items[0], scope, owner)           # the head of a call is a name like any other
         if text not in CORE_FORMS and head.binding is None and any(waits(head.name, scope) for waits in WAITING):
-            return                                       # nothing under it is read; the question stops the model where it arises
+            return                                       # nothing under it is read; a rule or a box says why
         if text in CORE_FORMS and text not in SCANNERS:
             leave_open(facts, 'library', f'Form {text} in Zeile {node.line}')
             return                                       # what stands under a form the model does not know is not read
@@ -113,11 +114,26 @@ def scan(node, scope, owner, facts):
     elif is_blank(node):
         leave_open(facts, 'holes', f'_ in Zeile {node.line}')
     elif begins_with_digit(node) or begins_with_other_digit(node):
-        leave_open(facts, 'NR-43', f'Blatt {node.text} in Zeile {node.line}')
+        leaf_no_number(node, facts)
     elif isinstance(node, Seq) and node.open in BRACKETS:
         BRACKETS[node.open][0](node, scope, owner, facts)
     elif isinstance(node, Seq):
         leave_open(facts, 'values', f'Klammer {node.open} in Zeile {node.line}')
+
+
+def leaf_no_number(node, facts):
+    """A leaf that begins with a digit and is no number (READ-20, READ-21): in a declaration, what it reads there only
+    the library knows; anywhere else it is E-BLATT-01."""
+    if is_declaration(facts.top[node.path[0]]):
+        leave_open(facts, 'library', f'Blatt {node.text} in der Deklaration in Zeile {node.line}')
+    else:
+        facts.note('leaves-no-numbers', node)
+
+
+@rule('READ-20')
+def leaves_no_numbers(facts):
+    for node in facts.notes.get('leaves-no-numbers', []):
+        yield Finding('E-BLATT-01', node.line, f'{node.text} ist keine Zahl und steht nicht, wo eine Deklaration es liest')
 
 
 def begins_with_name(node):
@@ -137,7 +153,7 @@ def resolve(atom, scope, owner, in_prev=False):
 
 
 def gather(trees):
-    facts = Facts(top=list(trees))
+    facts = Facts(top=list(trees), modules=getattr(trees, 'modules', None))
     around = ()
     for top in AROUND:
         around = top(trees) + around
@@ -151,6 +167,8 @@ def gather(trees):
 Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operatoren und Werte, die kern 1.3 beim Namen nennt, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Bindet ein `let` denselben Namen, verdeckt die Bindung ihn im ganzen `let` ([[LET-08]]).
 
 Am Kopf eines Aufrufs meint der Name einer der siebzehn Kernformen aus kern 1.1 immer die Form, denn kein Programm darf ihn binden ([[LET-10]]). Kennt das Modell die Form nicht, liest der Prüfer nichts darunter (Kasten `library`). Jeder andere Kopf ist ein Name wie jeder andere, auch der Kopf einer Umschreibung wie `every` und ein eingebauter Name wie `entered?`, die das Modell als Form liest: Verdeckt ihn eine Bindung in Sicht, ist der Aufruf der Aufruf ihres Werts ([[LET-08]], [[LET-11]]).
+
+Ein Blatt, das mit einer Ziffer beginnt und keine Zahl ist, wie `08:00`, meldet der Prüfer mit `E-BLATT-01` ([[READ-20]], [[READ-21]]). Steht es in einer Deklaration, liest sie es vielleicht; was sie dort liest, weiß erst die Bibliothek, und das Modell hält an (Kasten `library`).
 
 ![[FORM-01]]
 
@@ -555,7 +573,7 @@ Auch `_` am Kopf ist kein Name ([[READ-08]]):
 ```
 
 > [!missing] holes
-> "`_` ist ein Loch, wo ein Ausdruck oder das Feld einer Deklaration stehen müsste", und "Ein Loch hat nie einen Wert und folgt damit den Regeln für fehlende Werte" (`kern.md` 2 Nr. 13). Diese Regeln kennt das Modell noch nicht. Wo `_` als Ausdruck steht, ist das Programm nicht bestimmt, auch in einem Zweig, der nie läuft. An der Stelle eines Namens im `let` und im `fn` bindet `_` nichts ([[LET-09]]); was es im `defop` heißt, fragt [[NR-48]].
+> "`_` ist ein Loch, wo ein Ausdruck oder das Feld einer Deklaration stehen müsste", und "Ein Loch hat nie einen Wert und folgt damit den Regeln für fehlende Werte" (`kern.md` 2 Nr. 13). Diese Regeln kennt das Modell noch nicht. Wo `_` als Ausdruck steht, ist das Programm nicht bestimmt, auch in einem Zweig, der nie läuft. An der Stelle eines Namens im `let` und im `fn` bindet `_` nichts ([[LET-09]]); im `defop` ebenso ([[DEFOP-36]], [[DEFOP-37]]).
 
 ```fuga clean open=holes
 _

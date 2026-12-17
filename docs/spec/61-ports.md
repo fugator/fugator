@@ -147,7 +147,7 @@ def options_known(pairs, known, facts, what):
 
 
 def reading_stops(facts):
-    heads, written = island_heads(facts.top), written_islands(facts.top)
+    heads, written = island_heads(facts.top), written_islands(facts.top) + ['main']    # main has outputs (PORT-32)
     for node in facts.notes.get('islands', []):
         head = island_head(node)
         for side in (':in', ':out'):
@@ -217,9 +217,37 @@ Ein Leser liest den Ausgang einer Island. Für die Regeln unten findet der Prüf
 
 ```python
 def output_of(heads, island, port):
-    """The entry under :out of the island with this name, or None."""
+    """The entry under :out of the island with this name, or None; of main, the output a send of it gives (PORT-32)."""
+    if island == 'main':
+        return getattr(heads, 'main', {}).get(port)
     head = heads.get(island)
     return next((e for e in entries(head, ':out') if e.name.text == port), None) if head else None
+
+
+def main_outputs(trees, types=None):
+    """The outputs of main by name (PORT-32): each target of a send in the expressions of main, also in a fn there, that
+    is no island, no declaration and neither show nor system; not one in the body of a defop. Its type is that of
+    the first send to it (PORT-34), as the typing gives it to the run; before the run the model does not need it."""
+    islands, out = set(written_islands(trees)), {}
+    declared = declared_names(trees)
+    for node in (n for tree in expressions(trees) for n in inside(tree)):
+        if is_call(node) and node.items[0].text == 'send' and len(node.items) == 4 and is_name(node.items[3]):
+            target = node.items[3]
+            if target.text not in islands | declared | {'show', 'system'}:
+                out.setdefault(target.text, Entry(node, target, Atom((types or {}).get(node.items[1].path, '?'), target.line), ()))
+    return out
+
+
+def declared_names(trees):
+    """The names the declarations among these trees declare."""
+    return {text_of(t.items[1]) for t in trees if is_declaration(t) and len(t.items) > 1}
+
+
+def with_main(trees, heads):
+    heads.main = main_outputs(trees)
+
+
+HEAD_PARTS.append(with_main)
 
 
 def tree_at(facts, path):
@@ -310,7 +338,7 @@ Was ein `prev` über Events gibt, sagt kein entschiedener Text eindeutig, und wo
 
 ## Senden
 
-`send` ist eine Wirkung; wie das Modell sie liest und ablegt, sagt [[62-effects]] ([[ADR-0041]]): Hinter dem Wert stehen `->` und der Name eines Ziels ([[PORT-13]]). Steht das `send` im Körper einer Island, auch in einem `fn`, der dort steht, prüft der Prüfer das Ziel mit `island_target`. Ein eigener Ausgang ist ein Ziel; was der Tick an ihn sendet, geht als Nachricht an die Leser des Ports, in der Folge des Sendens. An `show` und `system` und an einer Deklaration hält das Modell an, an einem Namen, der beides ist, bei [[NR-58]]; jeder andere Name ist kein Ziel ([[PORT-15]]). Holt das Programm mit `use` Namen aus anderen Modulen, kann ein Ziel auch von dort kommen; welche Namen `use` bringt, kennt das Modell nicht (kern 2 Nr. 7), und es hält an einem solchen Namen am Kasten `sources` an. Wo keine Wirkung stehen darf, im Körper eines `fn` ([[FN-02]]), im Startwert eines `prev` ([[PREV-10]]), im `:init` eines Lesers ([[PORT-31]]), hinter `:key` ([[COLL-58]]) und in einem Delegate ([[COLL-30]]), meldet das Modell ein `send` nicht als unrein ([[PURE-06]]); es hält dort an (Kasten `effect-purity` in [[62-effects]]), auch an einem `send` an den eigenen Ausgang.
+`send` ist eine Wirkung; wie das Modell sie liest und ablegt, sagt [[62-effects]] ([[ADR-0041]]): Hinter dem Wert stehen `->` und der Name eines Ziels ([[PORT-13]]). Steht das `send` im Körper einer Island, auch in einem `fn`, der dort steht, prüft der Prüfer das Ziel mit `island_target`. Ein eigener Ausgang ist ein Ziel; was der Tick an ihn sendet, geht als Nachricht an die Leser des Ports, in der Folge des Sendens. An `show` und `system` und an einer Deklaration hält das Modell an; heißt ein eigener Ausgang wie eine Deklaration, meint das `send` den Ausgang ([[PORT-36]]). Jeder andere Name ist kein Ziel ([[PORT-15]]), auch eine Island eines anderen Moduls nicht; benutzt das Modul ein Modul, das nicht im Programm steht, kann ein solcher Name von dort kommen, und der Prüfer meldet ihn nicht ([[MOD-52]]). In einem Ausdruck von `main` ist ein Ziel, das keine Island und keine Deklaration ist, ein Ausgang von `main` ([[PORT-32]]); `main_target` merkt sich, welches `send` an einen solchen Ausgang sendet und welches an eine Island ([[PORT-33]]). Wo keine Wirkung stehen darf, im Körper eines `fn` ([[FN-02]]), im Startwert eines `prev` ([[PREV-10]]), im `:init` eines Lesers ([[PORT-31]]), hinter `:key` ([[COLL-58]]) und in einem Delegate ([[COLL-30]]), meldet das Modell ein `send` nicht als unrein ([[PURE-06]]); es hält dort an (Kasten `effect-purity` in [[62-effects]]), auch an einem `send` an den eigenen Ausgang.
 
 ```python
 def island_of(scope):
@@ -319,17 +347,22 @@ def island_of(scope):
 
 
 def island_target(node, target, head, facts):
-    """A target in the body of an island: an own output, show or system, a declaration, a name from use, or none."""
+    """A target in the body of an island: an own output, show or system, a declaration, or none."""
     outputs = [e.name.text for e in entries(head, ':out')]
-    declared = any(is_declaration(t) and len(t.items) > 1 and text_of(t.items[1]) == target for t in facts.top)
+    declared = target in declared_names(facts.top)
     if target in ('show', 'system'):
         leave_open(facts, 'builtin-targets', f'send an {target} in Zeile {node.line}')
+    elif target in outputs:
+        return                                            # the own output, also where a declaration has its name (PORT-36)
     elif declared:
-        leave_open(facts, 'NR-58' if target in outputs else 'sources', f'send an {target} in Zeile {node.line}')
-    elif target not in outputs and any(is_call(t) and t.items[0].text == 'use' for t in facts.top):
-        leave_open(facts, 'sources', f'send an {target} in Zeile {node.line}, vielleicht aus einem anderen Modul')
-    elif target not in outputs:
+        leave_open(facts, 'sources', f'send an {target} in Zeile {node.line}')
+    elif not from_outside(node, facts):                   # else the module may bring it; MOD-46 stops at library-modules
         facts.note('unknown-targets', node)
+
+
+def from_outside(node, facts):
+    """Does the module of the node name in a use a module that is not in the program (70-modules)?"""
+    return facts.modules is not None and any(node.path[:1] in m.places for m in facts.modules.outside)
 ```
 
 Im Körper der Island, auch im Körper eines `for-each` dort, darf das `send` stehen; das Modell rechnet es, in der Folge der Elemente ([[EFFECT-16]]):
@@ -340,9 +373,9 @@ Im Körper der Island, auch im Körper eines `for-each` dort, darf das `send` st
 (port takt e)
 ```
 
-Hier kann `files` aus dem Modul `core show` kommen:
+Hier nennt `use` Module, die nicht im Programm stehen: Ob `files` ein Ziel ist, hängt daran, welche Module und Namen die Bibliothek hat (NM). Bis dahin hält das Modell an einem solchen Ziel an (Kasten `library-modules` in [[70-modules]]):
 
-```fuga clean open=sources
+```fuga clean open=library-modules
 (use core show files)
 (defisland w :tick 60 :out [(p Float :init 0.0)]
   (send 1.0 -> files))
@@ -361,7 +394,17 @@ Ein `send` an eine Deklaration, hier das Gerät `qlab` aus 34-protokolle:
 
 ![[PORT-15]]
 
+![[PORT-36]]
+
 ![[NR-58]]
+
+![[PORT-32]]
+
+![[PORT-33]]
+
+![[PORT-34]]
+
+![[PORT-35]]
 
 ![[PORT-12]]
 
@@ -535,7 +578,7 @@ class Letter:
     leaves: int           # when it leaves
 ```
 
-Was die Islands eines Programms teilen, während sie laufen: das Programm, die Köpfe der Islands, die Controls, was jeder Fader tut, was bisher gesendet ist und welchen Startwert jeder Leser beim ersten Lesen bekam ([[PORT-04]]). Welcher Tick einer Island eine Nachricht liest, sagt ihre Uhr ([[ISLAND-32]], [[ISLAND-33]]); Events an eine Island im Sample-Takt gehen ohne `:offset` eine Blocklänge später ([[ISLAND-33]]).
+Was die Islands eines Programms teilen, während sie laufen: das Programm, die Köpfe der Islands, die Controls, was jeder Fader tut, was bisher gesendet ist, welchen Startwert jeder Leser beim ersten Lesen bekam ([[PORT-04]]), was in die `Stored` gespeichert ist und was sie beim Beginn des Laufs hielten ([[65-stored]]), und welche `every-when` nach einem Swap einmal laufen ([[69-swap]]). Welcher Tick einer Island eine Nachricht liest, sagt ihre Uhr ([[ISLAND-32]], [[ISLAND-33]]); Events an eine Island im Sample-Takt gehen ohne `:offset` eine Blocklänge später ([[ISLAND-33]]).
 
 ```python
 @dataclass
@@ -547,6 +590,9 @@ class Islands:
     letters: list = field(default_factory=list)
     arrivals: dict = field(default_factory=dict)    # (letter, receiver, offset) -> the tick of the receiver that reads it
     starts: dict = field(default_factory=dict)      # (island, reader) -> the start value the reader read first
+    saves: list = field(default_factory=list)       # a Letter for each Save, its port the name of the Stored (65-stored)
+    kept: dict = field(default_factory=dict)        # name of a Stored -> what it held when the run began (65-stored)
+    forced: dict = field(default_factory=dict)      # island -> written places of the every-when that run in its first tick after a swap (69-swap)
 
     def clock(self, name):
         return DISPLAY if name == 'main' else SHOW if name == 'show' else clock_of(self.heads[name])
@@ -587,9 +633,12 @@ ALONE.append(Turn('main', None, DISPLAY, DISPLAY.time(1)))
 60.0
 ```
 
-Die Islands laufen in der Zeit der Show: Zu jeder Zeit, zu der ein Tick einer Island beginnt, beginnen alle Ticks, die dann beginnen; dann rechnen sie, die Ticks eines Blocks nacheinander, und was sie senden, geht ab ([[60-islands]]). Jede Island rechnet mit ihren eigenen Zellen ([[ISLAND-19]]). `run_islands` gibt, was die Island mit dem Namen `name` in ihren ersten Ticks rechnet, je Tick ihren Wert und ihre Wirkungen: von `main` den Wert des Programms, von jeder anderen Island den Wert ihres Körpers. Was eine Island an ihre Ausgänge sendet, geht als Nachricht ab; `main` hat keine Ausgänge, die das Modell kennt (Kasten `main-ports` in [[62-effects]]).
+Die Islands laufen in der Zeit der Show: Zu jeder Zeit, zu der ein Tick einer Island beginnt, beginnen alle Ticks, die dann beginnen; dann rechnen sie, die Ticks eines Blocks nacheinander, und was sie senden, geht ab ([[60-islands]]). Jede Island rechnet mit ihren eigenen Zellen ([[ISLAND-19]]). `run_islands` gibt, was die Island mit dem Namen `name` in ihren ersten Ticks rechnet, je Tick ihren Wert und ihre Wirkungen: von `main` den Wert des Programms, von jeder anderen Island den Wert ihres Körpers. Was eine Island an ihre Ausgänge sendet, geht als Nachricht ab, auch was `main` an ihre Ausgänge sendet ([[PORT-32]]); das legt das Modell zudem als Wirkung ab ([[62-effects]]). Ein Ausgang von `main` hat keinen Kopf, also kein `:init`, und seine Werte haben den Typ, den die Typprüfung ihnen gibt ([[PORT-34]]). Nach jedem Tick sagt `compute` jeder Funktion in `TOLD`, was der Tick getan hat; so legt [[65-stored]] jedes `Save` ab. `next_instant` rechnet die Ticks, die zur nächsten Zeit beginnen; ein Lauf über Neustart und Swap ([[65-stored]]) rechnet mit ihm weiter.
 
 ```python
+TOLD = []                 # functions(islands, name, k, effects) told what a tick of an island did (65-stored)
+
+
 def turn_of(islands, name, k, body):
     clock, head = islands.clock(name), islands.heads.get(name)
     return Turn(name, k, clock, tick_dt_of(clock, k, head is not None and is_exact(head)), body, head, islands)
@@ -603,26 +652,48 @@ def compute(islands, name, k, cells, size=None):
     else:
         head = islands.heads.get(name)
         value, cells, effects = tick(islands.trees, cells, turn_of(islands, name, k, head.body if head else None), size)
-        outputs = {e.name.text: e for e in entries(head, ':out')} if head else {}
-        sent = [(port, of_port(outputs[port], v, f'{name} sendet')) for port, v, line in effects if port in outputs]
+        outputs = {e.name.text: e for e in entries(head, ':out')} if head else islands.heads.main
+        sent = [(port, of_port(outputs[port], v, f'{name} sendet') if head else v) for port, v, line in effects if port in outputs]
     for n, (port, v) in enumerate(sent):
         islands.letters.append(Letter(Message(name, k, n, clock.time(k)), port, v, clock.begins(k)))
+    for told in TOLD:
+        told(islands, name, k, effects)
     return value, cells, effects
 
 
+def islands_of(trees, faders=None, **more):
+    """The islands of a program at its start, the outputs of main with the types the typing gives them (PORT-34)."""
+    islands = Islands(trees, island_heads(trees), [t for t in trees if is_call(t) and t.items[0].text == 'Control'], faders or {}, **more)
+    islands.heads.main = main_outputs(trees, types_of(trees))
+    return islands
+
+
 def run_islands(trees, name, ticks, faders=None, size=None):
-    islands = Islands(trees, island_heads(trees), [t for t in trees if is_call(t) and t.items[0].text == 'Control'], faders or {})
+    islands = islands_of(trees, faders)
     names = ['main'] + list(islands.heads) + (['show'] if islands.controls else [])
     assert name in names, f'there is no island {name}'
     cells, done, seen = {n: {} for n in names}, {n: 0 for n in names}, []
     while len(seen) < ticks:
-        now = min(islands.clock(n).begins(done[n]) for n in names)
-        for n in sorted(names):
-            while islands.clock(n).begins(done[n]) == now:
-                value, cells[n], effects = compute(islands, n, done[n], cells[n], size if n == 'main' else None)
-                seen += [(value, effects)] if n == name else []
-                done[n] += 1
+        seen += [(value, effects) for n, value, effects in next_instant(islands, cells, done, size) if n == name]
     return seen[:ticks]
+
+
+def next_time(islands, done):
+    """The next time at which a tick of an island begins, each island with how many ticks it has begun."""
+    return min(islands.clock(n).begins(done[n]) for n in done)
+
+
+def next_instant(islands, cells, done, size=None):
+    """The ticks that begin at the next time at which a tick begins, the islands in the order of their names, each
+    with its cells and how many ticks it has begun: (island, value, effects) for each tick."""
+    now = next_time(islands, done)
+    out = []
+    for n in sorted(done):
+        while islands.clock(n).begins(done[n]) == now:
+            value, cells[n], effects = compute(islands, n, done[n], cells[n], size if n == 'main' else None)
+            out.append((n, value, effects))
+            done[n] += 1
+    return out
 
 
 def island_values(text, name, ticks, faders=None):
@@ -636,4 +707,4 @@ SCHEDULE.append(run_islands)
 ## Was das Modell weglässt
 
 > [!missing] sources
-> Quellen, die keine Island des Programms sind (kern 7 Nr. 7, NG): Geräte, Deklarationen und Islands anderer Module. Dazu `:to` an einem Ausgang, `:on` an einem Eingang, ein Eingang ohne `:from`, `(port show c)`, `(control c)` ohne Deklaration, ein Ziel, das eine Deklaration ist, und ein Ziel, das von `use` kommen kann. Was ein Programm von ihnen liest und was es an sie sendet, kennt das Modell nicht; es hält dort an. Dazu ein Control ohne `:default`, solange niemand seinen Fader bewegt hat: Was `show` dann sendet, kommt von außen.
+> Quellen, die keine Island des Programms sind (kern 7 Nr. 7, NG): Geräte und Deklarationen. Dazu `:to` an einem Ausgang, `:on` an einem Eingang, ein Eingang ohne `:from`, `(port show c)`, `(control c)` ohne Deklaration und ein Ziel, das eine Deklaration ist. Was ein Programm von ihnen liest und was es an sie sendet, kennt das Modell nicht; es hält dort an. Dazu ein Control ohne `:default`, solange niemand seinen Fader bewegt hat: Was `show` dann sendet, kommt von außen.

@@ -35,7 +35,7 @@ Eine Folge bleibt eine Folge, auch wenn ein `let` sie zurückgibt:
 (bounded (for-each [x [5 6 7] :key x] (prev x 0)) 2)
 ```
 
-Steht die Folge nicht als erste Sammlung, ist offen, ob der Satz gilt ([[NR-62]]).
+Steht die Folge nicht als erste Sammlung, gilt der Satz nicht ([[COLL-64]]).
 
 ## Modell
 
@@ -45,9 +45,6 @@ def key_at_seq(facts):
     for node in facts.notes.get('for-eachs', []):
         if ':key' not in each_parts(node)[1]:
             continue
-        kinds = known(node, kinds_in(node, facts), facts)
-        if kinds[0] == 'seq':
+        if kind_at_key(node, facts) == 'seq':
             yield Finding('E-SAMMLUNG-06', node.line, ':key an einem for-each über eine Seq; über die Liste laufen, aus der sie kommt')
-        elif 'seq' in kinds:
-            open_question('NR-62', f'eine Seq steht nicht als erste Sammlung im for-each mit :key in Zeile {node.line}')
 ```

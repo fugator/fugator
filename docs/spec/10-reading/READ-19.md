@@ -2,7 +2,7 @@
 type: rule
 id: READ-19
 title: "Ein U+000D allein"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0051]]"
 implementation: "die Prüfung steht in `read` ([[READ-01]]) und `string_end` ([[READ-05]]), die Meldung `E-READ-01` entsteht in `check_text` (Kapitel 90)"

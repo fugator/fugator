@@ -70,6 +70,7 @@ Bevor der Körper läuft, sagt das `every-when` jeder Funktion in `RUNNING`, das
 
 ```python
 RUNNING = []      # functions(node, run), told that the body of an every-when runs, before it runs
+FORCED = []       # functions(node, run) -> True where the body runs in this tick although the condition does not hold (69-swap)
 ```
 
 ## Zustand
@@ -112,9 +113,23 @@ Zum Lesen über die Grenze gibt E14 noch einen Hinweis, wenn `history` oder `del
 
 ## Ein `reset-when` im Körper
 
+![[EVERY-15]]
+
 ![[NR-50]]
 
-Bis zur Antwort hält das Modell an, wo die Bedingung eines `reset-when` im Körper einen Namen von außerhalb des Körpers lesen kann. Den Code trägt [[52-defop]], weil er dafür den Aufrufen eines `defop` folgt.
+## Nach einem Swap
+
+Ein Swap behält die Zelle eines `every-when`, wo er sie zuordnet ([[69-swap]]). Ob der Körper im ersten Tick danach läuft, ohne dass seine Bedingung gilt, sagen diese Regeln; `FORCED` oben fragt danach.
+
+![[EVERY-16]]
+
+![[EVERY-17]]
+
+![[EVERY-18]]
+
+![[EVERY-19]]
+
+![[EVERY-20]]
 
 ## Was das Modell noch nicht enthält
 
@@ -132,36 +147,76 @@ Wirkungen im Körper geschehen nur, wenn er läuft (kern 7 Nr. 9, [[EFFECT-09]])
 
 ### `(every n k)`
 
-`(every n k)` steht für `(every-when (pulse-every n) k)` (kern 1.2). Umschreibungen löst das Modell noch nicht auf (Kasten `rewrites` in [[40-state]]), und `pulse-every` gehört der Bibliothek.
-
-Der Prüfer liest trotzdem `k`, wie es nach der Umschreibung stünde: als Körper an dieser Stelle. Was er dort findet, meldet er, etwa den Hinweis zu einem `prev` ohne Namen ([[PREV-05]]) oder einen Vorwärtsverweis in `(let [a (every 2 b) b 1] a)`; bestimmt ist das Programm trotzdem nicht. `n` stünde im Aufruf von `pulse-every`, und unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts ([[ADR-0010]]). Für [[EFFECT-11]] merkt er sich die Form.
+`(every n k)` steht für `(every-when (pulse-every n) k)` (kern 1.2). `pulse-every` zählt die Aktivierungen seines Kontexts ([[EVERY-14]], [[ADR-0070]]); `(every n k)` läuft deshalb bei der ersten Aktivierung und dann bei jeder n-ten danach. Das Modell rechnet `(every n k)` wie das `every-when`, für das es steht, mit allen Regeln dieses Kapitels: Es schreibt die Form um, so wie die Umschreibung sie hinschreibt, und gibt jedem Teil die Stelle, die er im umgeschriebenen Baum hat ([[REWRITE-02]]). Der Körper steht dort, wo er im Text steht; die Bedingung `(pulse-every n)` steht an der Stelle von `n`. Den Kopf `pulse-every`, den die Umschreibung einsetzt, verdeckt keine Bindung ([[REWRITE-01]]): Der Prüfer und der Lauf nehmen dafür den Operator der Bibliothek, ohne den Namen zu suchen; den Typ gibt [[54-types]].
 
 ```python
+def rewritten_every(node):
+    """(every n k …) as (every-when (pulse-every n) k …): the body at its written places, the beat at the place of n."""
+    head, *rest = node.items
+    pulse = Seq('(', (Atom('pulse-every', head.line, head.path),) + tuple(rest[:1]), node.line, node.path + (1,))
+    return Seq('(', (Atom('every-when', head.line, head.path), pulse) + tuple(rest[1:]), node.line, node.path)
+
+
 @scanner('every')
 def scan_every(node, scope, owner, facts):
+    whole = rewritten_every(node)
+    if every_when_parts(whole) is None:
+        facts.malformed.append((node.line, 'every ist nicht als (every n körper) geschrieben'))
+        return
     facts.note('everys', node)
-    for e in node.items[2:]:
+    facts.note('every-whens', whole)
+    SCANNERS['pulse-every'](whole.items[1], scope, owner, facts)    # the beat of the library, whatever binds the name
+    for e in whole.items[2:]:
         scan(e, scope, owner, facts)
-    leave_open(facts, 'rewrites', f'every in Zeile {node.line}')
+
+
+@form('every')
+def eval_every(node, env, run):
+    whole = rewritten_every(node)
+    return run_slower(whole, FORMS['pulse-every'](whole.items[1], env, run), env, run)
 ```
 
-```fuga clean open=rewrites
-(every 2 1)
+Ohne Körper ist `every` falsch geschrieben, wie ein `every-when` ohne Körper ([[EVERY-01]]):
+
+```fuga finding=E-FORM-03@1
+(every 2)
 ```
 
-```fuga finding=W-ZUSTAND-03@1 open=rewrites
-(every 2 (prev (+ 1 1) 0))
+Auf oberster Ebene läuft der Kontext in jedem Tick; `(every 2 t)` läuft in den Ticks 1, 3 und 5 und hält dazwischen:
+
+```fuga clean value=1,1,3,3,5,5
+(let [t (+ (prev t 0) 1)]
+  (every 2 t))
 ```
 
-```fuga clean open=rewrites
-(let [a (every b 1)
-      b 2]
+Eine Bindung namens `pulse-every`, auch eine spätere im selben `let`, ändert das `every` nicht ([[REWRITE-01]]):
+
+```fuga clean value=1,1,3
+(let [t (+ (prev t 0) 1)
+      a (every 2 t)
+      pulse-every 5]
   a)
 ```
 
-Was `pulse-every` zählt und ob es damit Zustand hat, ist offen:
+Die Bedingung `(pulse-every n)` hat ihre eigene Stelle, die von `n`. Ein `pulse-every` im Körper zählt für sich, hier die Läufe des `every`:
+
+```fuga clean value=true,true,false,false,true,true,false,false
+(every 2 (pulse-every 2))
+```
+
+Was `n` sein darf, fragt [[NR-88]]; das Modell rechnet nur mit einer ganzen Zahl im Text, mindestens 1.
+
+Den Körper liest der Prüfer wie den eines `every-when`, hier ein `prev` ohne Namen ([[PREV-05]]). Es blickt auf den vorigen Lauf des Körpers:
+
+```fuga finding=W-ZUSTAND-03@1 value=0,0,2,2
+(every 2 (prev (+ 1 1) 0))
+```
+
+![[EVERY-14]]
 
 ![[NR-52]]
+
+![[NR-88]]
 
 ## Kleine Programme
 

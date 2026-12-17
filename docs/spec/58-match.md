@@ -217,6 +217,10 @@ Ebenso, wo der erste Teil nur Namen hat und dem zweiten ein Fall fehlt:
 
 ![[MATCH-10]]
 
+## Auswahl mit Blende
+
+![[MATCH-11]]
+
 ## Fehlende Fälle
 
 ![[MATCH-06]]

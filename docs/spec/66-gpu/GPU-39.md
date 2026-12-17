@@ -3,14 +3,16 @@ type: rule
 id: GPU-39
 title: "Geometrie im Delegate lesen"
 status: decided
-source: "kern 9.2"
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 implementation: "Geometrie und Kurven kennt das Modell nicht (Kasten library in [[20-expressions]])."
 ---
 # GPU-39 Geometrie im Delegate lesen
 
-> Geometrie im Delegate lesen
+> Geometrie im Delegate zu lesen ist ein Fehler.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Geometrie im Delegate lesen“, mit der Quelle kern 9.2. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Zeile 14 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-03`; der Ausweg sind die Slots von `draw` (wie F17). `(generate (rel 1.0) (fn [p] (length-of linie)))` mit `linie` einer Kurve; das Modell hält an `length-of`:
 

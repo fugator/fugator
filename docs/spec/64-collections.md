@@ -128,7 +128,7 @@ def element_type(collection, node, t):
 
 def take(node, t, words=()):
     """Type the arguments and the options of a call of an operation, checked against its table: what does not fit is
-    E-AUFRUF-01 (DEFOP-34), except where COLL-42, COLL-46 and COLL-48 name another code; None where the call is not read."""
+    E-AUFRUF-01 (DEFOP-34), except where COLL-42, COLL-46 and COLL-49 name another code; None where the call is not read."""
     head = node.items[0].text
     parts = call_parts(node)
     if parts is None:
@@ -335,8 +335,6 @@ Nach `E-AUFRUF-01` legt ein Argument oder eine Angabe zu viel keinen Typ mehr fe
 
 ## Über Sammlungen wird nicht geliftet
 
-![[COLL-02]]
-
 ![[COLL-03]]
 
 ![[COLL-04]]
@@ -365,9 +363,11 @@ Nach `E-AUFRUF-01` legt ein Argument oder eine Angabe zu viel keinen Typ mehr fe
 
 ![[NR-61]]
 
+![[COLL-63]]
+
 ## Was der Text über eine Sammlung zeigt
 
-Für einige Regeln muss der Prüfer wissen, was für eine Sammlung an einer Stelle steht und wie lang sie ist, bevor das Programm läuft. Er sieht es nur, wo der Text es zeigt: an einer Liste in eckigen Klammern oder aus `list` oder `iterate-all`, an `range` und `bounded`, die eine `Seq` liefern ([[COLL-06]]), an einem Pool, an einem Namen, den ein `let` an so etwas bindet, und an `for-each`, `filter`, `append`, `prev`, `if` und `let`, die die Art weitergeben ([[EACH-03]], [[COLL-08]], [[COLL-09]]). Ein `for-each` gibt die Art seiner ersten Sammlung nur weiter, wo der Prüfer sieht, dass sein Körper nicht den Typ `Unit` hat ([[LET-12]]); sonst ist er keine Sammlung, oder der Prüfer weiß es nicht ([[EFFECT-05]]). Ein `if` kann zwei Arten haben, eine je Zweig; eine Art hat die Sammlung dort nur, wenn beide Zweige dieselbe zeigen. Wo der Text es nicht zeigt, etwa an einem Parameter, nimmt der Prüfer den Typ der Sammlung ([[54-types]]): Ein Pool hat den Typ `Pool`, eine Liste und eine `Seq` haben beide den Typ einer Liste ([[COLL-06]]). Am Typ `Pool` ist es ein Pool; am Typ einer Liste ist es eine Liste, wenn sie aus einem Feld kommt, wo eine `Seq` gespeichert wird ([[COLL-08]]), oder wenn das Programm nirgends mit `range` oder `bounded` eine `Seq` bildet. Sonst sagt der Text nicht, was der Compiler dort ableitet, und das Modell hält an ([[NR-89]]). Am Ziel eines `append` hält es dort nur an, wenn das Programm irgendwo mit `range` oder `bounded` eine `Seq` bildet, und nennt [[NR-71]]; sonst rechnet es mit dem Wert, der ankommt ([[COLL-22]]). Eine Länge kennt der Prüfer nur, wo der Text sie hinschreibt: an einer Liste und an `range` mit einer Zahl.
+Für einige Regeln muss der Prüfer wissen, was für eine Sammlung an einer Stelle steht und wie lang sie ist, bevor das Programm läuft. Er sieht es nur, wo der Text es zeigt: an einer Liste in eckigen Klammern oder aus `list` oder `iterate-all`, an `range` und `bounded`, die eine `Seq` liefern ([[COLL-06]]), an einem Pool, an einem Namen, den ein `let` an so etwas bindet, und an `for-each`, `filter`, `append`, `prev`, `if` und `let`, die die Art weitergeben ([[EACH-03]], [[COLL-08]], [[COLL-09]]). Ein `for-each` gibt die Art seiner ersten Sammlung nur weiter, wo der Prüfer sieht, dass sein Körper nicht den Typ `Unit` hat ([[LET-12]]); sonst ist er keine Sammlung, oder der Prüfer weiß es nicht ([[EFFECT-05]]). Ein `if` kann zwei Arten haben, eine je Zweig; eine Art hat die Sammlung dort nur, wenn beide Zweige dieselbe zeigen. Wo der Text es nicht zeigt, etwa an einem Parameter, nimmt der Prüfer den Typ der Sammlung ([[54-types]]): Ein Pool hat den Typ `Pool`, eine Liste und eine `Seq` haben beide den Typ einer Liste ([[COLL-06]]). Am Typ `Pool` ist es ein Pool; am Typ einer Liste ist es eine Liste, wenn sie aus einem Feld kommt, wo eine `Seq` gespeichert wird ([[COLL-08]]), oder wenn das Programm nirgends mit `range` oder `bounded` eine `Seq` bildet. Sonst sagt der Text nicht, was der Compiler dort ableitet, und das Modell hält an ([[NR-89]]). Am Ziel eines `append` hält es dort nur an, wenn das Programm irgendwo mit `range` oder `bounded` eine `Seq` bildet; sonst rechnet es mit dem Wert, der ankommt ([[COLL-22]], [[COLL-65]]). Eine Länge kennt der Prüfer nur, wo der Text sie hinschreibt: an einer Liste und an `range` mit einer Zahl.
 
 Zeigen beide Zweige eines `if` eine Liste, ist das Ziel eines `append` eine Liste, auch wo das Programm anderswo mit `range` eine `Seq` bildet:
 
@@ -588,8 +588,6 @@ Den Typ eines `prev` gibt sein Startwert ([[PREV-07]]); hier ist der innere `for
 
 ![[COLL-15]]
 
-![[COLL-16]]
-
 ![[COLL-17]]
 
 ![[COLL-18]]
@@ -601,6 +599,8 @@ Den Typ eines `prev` gibt sein Startwert ([[PREV-07]]); hier ist der innere `for
 ![[COLL-21]]
 
 ![[NR-62]]
+
+![[COLL-64]]
 
 `:init` ist der Startwert jedes Platzes (kern 4.2 Nr. 2) und bekommt deshalb zu E-REIN-01 aus [[FN-02]], [[FN-12]] und [[FN-13]] auch E-REIN-05 ([[PURE-12]]). Ein `:init` ist eine Stelle: Liegen in ihm `fn` ineinander, zählt für E-REIN-05 nur der äußerste, denn er umfasst die anderen; jeder `fn` bekommt sein E-REIN-01 ([[ADR-0069]]). Liegt ein `:init` in einem anderen, bekommt jeder sein E-REIN-05, mit derselben Meldung, wie [[COLL-58]] es für zwei `:key` ineinander tut:
 
@@ -624,6 +624,8 @@ def state_in_init(facts):
 
 ![[NR-71]]
 
+![[COLL-65]]
+
 ![[COLL-23]]
 
 ![[COLL-24]]
@@ -642,8 +644,6 @@ def state_in_init(facts):
 
 ![[COLL-30]]
 
-![[COLL-31]]
-
 ![[COLL-32]]
 
 ![[COLL-33]]
@@ -653,8 +653,6 @@ def state_in_init(facts):
 ![[COLL-35]]
 
 ![[COLL-36]]
-
-![[COLL-37]]
 
 ![[COLL-38]]
 
@@ -678,8 +676,6 @@ def state_in_init(facts):
 
 ![[COLL-47]]
 
-![[COLL-48]]
-
 ![[COLL-49]]
 
 ![[COLL-50]]
@@ -693,6 +689,8 @@ def state_in_init(facts):
 ![[COLL-59]]
 
 ![[NR-55]]
+
+![[COLL-62]]
 
 Mit welchen Elementen ein Aggregat rechnet, sagen die Typen ([[COLL-50]], [[ADR-0063]] T4): `sum`, `mean`, `min-of` und `max-of` gehen über Zahlen, `any` und `all` über `Bool`, `count` über alles, und `:else` hat den Typ der Elemente. Der Prüfer meldet einen anderen Typ mit `E-TYP-09` ([[TYPE-04]]), auch wenn es an einem einzigen Element oder an einer leeren Sammlung nichts zu rechnen gäbe:
 
@@ -720,7 +718,7 @@ Eine Zahl ohne Punkt an der Stelle von `:else` ist ein `Float`, wo die Elemente 
 
 ![[NR-54]]
 
-Was im Körper eines `for-each` Zustand hat, sagt [[ADR-0042]] Z1: eine Zelle, also ein `prev` im Körper auf einen Namen, den der `for-each` oder sein Körper bindet, ein `every-when`, `(entered?)` in einem eigenen Zweig und ein Operator mit Zustand. Ein `prev` über einem Ausdruck ohne Namen ist eine Zelle am Ort des `prev` ([[PREV-02]]), also im Körper; ein `prev` auf einen Namen von außerhalb liest dessen Zelle, wie im `fn` ([[FN-02]]). Ob ein Operator Zustand hat und ob er an der Stelle seines Aufrufs liest, leitet der Prüfer ab ([[DEFOP-19]], [[DEFOP-17]]); ein Aufruf eines Operators, der dort liest, zählt wie `(entered?)` an der Stelle des Aufrufs. Ob `(entered?)`, das das Bit des Elements selbst liest, Zustand im Körper ist, ist offen ([[NR-57]]), ebenso, ob ein Operator Zustand hat, der ihn nur so hätte.
+Was im Körper eines `for-each` Zustand hat, sagt [[ADR-0042]] Z1: eine Zelle, also ein `prev` im Körper auf einen Namen, den der `for-each` oder sein Körper bindet, ein `every-when`, `(entered?)` in einem eigenen Zweig und ein Operator mit Zustand. Ein `prev` über einem Ausdruck ohne Namen ist eine Zelle am Ort des `prev` ([[PREV-02]]), also im Körper; ein `prev` auf einen Namen von außerhalb liest dessen Zelle, wie im `fn` ([[FN-02]]). Ob ein Operator Zustand hat und ob er an der Stelle seines Aufrufs liest, leitet der Prüfer ab ([[DEFOP-19]], [[DEFOP-17]]); ein Aufruf eines Operators, der dort liest, zählt wie `(entered?)` an der Stelle des Aufrufs. Liest `(entered?)` das Bit des Elements selbst, direkt oder über einen solchen Aufruf, hat der Körper Zustand ([[EACH-39]]); ein Operator, der so liest, hat Zustand ([[DEFOP-19]]).
 
 ```python
 def own_cell(p, node):
@@ -729,29 +727,23 @@ def own_cell(p, node):
 
 
 def has_state(node, facts):
-    """Does a cell arise in the body of this for-each? Where the model does not know, it stops."""
+    """Does a cell arise in the body of this for-each?"""
     body = each_parts(node)[2]
     for p in facts.notes.get('prevs', []):
         if any(lies_in(p.place, b.path) for b in body) and own_cell(p, node):
             return True
     if any(lies_in(n.path, b.path) for n in facts.notes.get('every-whens', []) for b in body):
         return True
-    calls = [entry for entry in derived(facts) if any(lies_in(entry[0].path, b.path) for b in body)]
-    if any(cell is not None for call_, cell, read, element in calls):
+    if any(lies_in(n.path, b.path) for n, what in library_cells(facts) for b in body):
         return True
-    reading = facts.notes.get('entered', []) + [call_ for call_, cell, read, element in calls if read is not None]
-    entered = [(b, e) for e in reading for b in body if lies_in(e.path, b.path)]
-    if any(innermost_context(b, e) == 'branch' for b, e in entered):
+    calls = [(call_, cell, read) for call_, cell, read in derived(facts) if any(lies_in(call_.path, b.path) for b in body)]
+    if any(cell is not None for call_, cell, read in calls):
         return True
-    for b, e in entered:
-        open_question('NR-57', f'({e.items[0].text}) in Zeile {e.line} liest das Element des for-each in Zeile {node.line}')
-    for call_, cell, read, element in calls:
-        if element is not None:
-            open_question('NR-57', f'ob der Operator in Zeile {call_.line} im Körper des for-each in Zeile {node.line} Zustand hat: {element}')
-    return False
+    reading = facts.notes.get('entered', []) + [call_ for call_, cell, read in calls if read is not None]
+    return any(lies_in(e.path, b.path) for e in reading for b in body)     # the bit of a branch, or of an element (EACH-39)
 ```
 
-Ein Operator, der an der Stelle seines Aufrufs liest, zählt wie `(entered?)` dort. In einem eigenen Zweig des Körpers ist sein Bit Zustand, und `:key` hat etwas, das je Element stehen bleibt ([[COLL-55]]):
+Ein Operator, der an der Stelle seines Aufrufs liest, zählt wie `(entered?)` dort. In einem eigenen Zweig des Körpers ist sein Bit Zustand, und `:key` hat etwas, das je Element stehen bleibt ([[COLL-56]]):
 
 ```fuga clean value=[true|false],[false|false]
 (defop frisch [] -> Bool (entered?))
@@ -759,19 +751,17 @@ Ein Operator, der an der Stelle seines Aufrufs liest, zählt wie `(entered?)` do
   (if (< x 2) (frisch) false))
 ```
 
-Direkt im Körper liest er das Bit des Elements, und das Modell hält an [[NR-57]] an, ebenso, wo ein Operator Zustand nur über das Bit eines Elements hätte:
+Direkt im Körper liest er das Bit des Elements, und auch das ist Zustand im Körper ([[EACH-39]]), ebenso ein Operator, der Zustand über das Bit eines Elements hat:
 
-```fuga clean open=NR-57
+```fuga clean value=[true|true],[false|false]
 (defop frisch [] -> Bool (entered?))
 (for-each [x [1 2] :key x] (frisch))
 ```
 
-```fuga clean open=NR-57
+```fuga clean value=[2|2]
 (defop neu [] -> (List Bool) (for-each [y [1 2]] (entered?)))
 (for-each [x [1 2] :key x] (count (neu)))
 ```
-
-![[COLL-55]]
 
 ![[COLL-56]]
 

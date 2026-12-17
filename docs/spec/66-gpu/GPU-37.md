@@ -3,14 +3,16 @@ type: rule
 id: GPU-37
 title: "Rekursion im GPU-Körper"
 status: decided
-source: "kern 9.2"
 diagnostic: E-GPU-06
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 ---
 # GPU-37 Rekursion im GPU-Körper
 
-> Rekursion im GPU-Körper
+> Rekursion im GPU-Körper ist ein Fehler.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Rekursion im GPU-Körper“, mit der Quelle kern 9.2. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Zeile 12 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-06`; der Ausweg ist `iterate` (F38). Ein `defop`, der sich selbst aufruft, im Delegate von `generate`; der Fehler steht am Aufruf ([[GPU-23]]):
 

@@ -13,7 +13,7 @@ implementation: "`eval_pool` in [[COLL-14]] und `Pool` in [[48-for-each]]; den B
 
 > Ein Pool trägt Werte fester Größe: im GPU-Pool Texel-Typen und Records daraus, im CPU-Pool auch `Id`.
 
-N21 ([[ADR-0052]], Karte zu P8). Ein `for-each` mit einer Zahl im Körper ergibt einen Pool von Zahlen mit derselben Belegung ([[COLL-16]]). Im Dokument stand ein Pool aus Records, an Platz 0 mit `age` 1.0 und an Platz 2 mit 2.5, und `(sum (for-each [p ps] p.age))` ergab 3.5. Mit Zahlen heißt es so:
+N21 ([[ADR-0052]], Karte zu P8). Ein `for-each` mit einer Zahl im Körper ergibt einen Pool von Zahlen mit derselben Belegung ([[COLL-17]]). Im Dokument stand ein Pool aus Records, an Platz 0 mit `age` 1.0 und an Platz 2 mit 2.5, und `(sum (for-each [p ps] p.age))` ergab 3.5. Mit Zahlen heißt es so:
 
 ```fuga clean value=<1.0|_|2.5>
 (let [ps (filter (append (pool Float :capacity 3 :domain :cpu) [1.0 0.0 2.5])

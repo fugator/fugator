@@ -1,0 +1,13 @@
+(module messe.stand)   ; Szenario SZ-10: das Programm der Seite product/SZ-10.md
+(use studio.fx :as fx)
+
+(Control farbe :default 0.6 :range [0 1])
+
+;; ein eigenes glow für den Stand: härter, ohne Kennlinie
+(defop glow [(x Float) (staerke Float)] -> Float (+ x staerke))
+
+(let [t     (seconds now)
+      puls  (fx/nachleuchten (fx/strobe (* 0.5 t)) 0.8)
+      weich (fx/glow puls 0.2)                         ; das glow von studio.fx
+      hart  (glow puls 0.2)]                           ; das eigene
+  (output main (fill (rel 1.0) (* (+ weich hart) (rgb 0.2 0.6 (control farbe))))))

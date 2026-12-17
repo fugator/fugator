@@ -93,7 +93,7 @@ class Pool:
 
 Ein `for-each` hat genau diese Schreibweise ([[FORM-01]]): `(for-each [name sammlung … :index name :key ausdruck :wrap true] körper)`. Im Vektor stehen Paare: mindestens ein Name mit seiner Sammlung und die Angaben `:index`, `:key` und `:wrap`, jede höchstens einmal; hinter `:index` steht ein Name oder `_`. Was anders geschrieben ist, meldet der Prüfer mit `E-FORM-03`. Der Körper ist wie jeder Körper eine Folge von Ausdrücken (kern 2 Nr. 12); vor dem letzten steht nur, was den Typ `Unit` hat ([[LET-12]]). Hinter `:wrap` steht nur `true` ([[EACH-04]]).
 
-Die Sammlungen liest der Prüfer, wo der `for-each` steht. Die Namen gelten im Körper und im Ausdruck hinter `:key`: je Sammlung ihr Element, hinter `:index` der Index. `_` an der Stelle eines Namens bindet nichts ([[LET-15]]). Ein Binder, der zerlegt, hält das Modell an (Kasten `destructuring` unten), ebenso zwei gleiche Namen ([[NR-56]]).
+Die Sammlungen liest der Prüfer, wo der `for-each` steht. Die Namen gelten im Körper und im Ausdruck hinter `:key`: je Sammlung ihr Element, hinter `:index` der Index. `_` an der Stelle eines Namens bindet nichts ([[LET-15]]). Ein Binder, der zerlegt, hält das Modell an (Kasten `destructuring` unten); zwei gleiche Namen meldet [[EACH-40]].
 
 ```python
 OPTIONS = (':index', ':key', ':wrap')
@@ -135,10 +135,6 @@ def scan_for_each(node, scope, owner, facts):
     if any(isinstance(n, Seq) for n in names):
         leave_open(facts, 'destructuring', f'ein Binder, der zerlegt, im for-each in Zeile {node.line}')
         return
-    named = [n for n in names if not is_blank(n)]       # _ binds nothing (LET-15)
-    if len({n.text for n in named}) < len(named):
-        leave_open(facts, 'NR-56', f'zwei Namen gleich im for-each in Zeile {node.line}')
-        return
     for name, collection in pairs:
         scan(collection, scope, owner, facts)
     frame = Frame([Binding(n.text, n.line, node.path, i) for i, n in enumerate(names) if not is_blank(n)], len(names))
@@ -152,6 +148,8 @@ def scan_for_each(node, scope, owner, facts):
 
 ![[NR-56]]
 
+![[EACH-40]]
+
 ![[EACH-01]]
 
 ![[EACH-02]]
@@ -163,10 +161,6 @@ def scan_for_each(node, scope, owner, facts):
 ## Reihenfolge und mehrere Sammlungen
 
 ![[EACH-05]]
-
-![[EACH-06]]
-
-![[EACH-07]]
 
 ![[EACH-08]]
 
@@ -188,6 +182,8 @@ Jedes Element hat seinen Ort: den Ort des `for-each`, dahinter seinen Schlüssel
 
 ![[EACH-14]]
 
+![[EACH-39]]
+
 ![[EACH-15]]
 
 ![[EACH-16]]
@@ -200,8 +196,6 @@ Jedes Element hat seinen Ort: den Ort des `for-each`, dahinter seinen Schlüssel
 
 ## Schlüssel
 
-![[EACH-20]]
-
 ![[EACH-21]]
 
 ![[EACH-22]]
@@ -209,8 +203,6 @@ Jedes Element hat seinen Ort: den Ort des `for-each`, dahinter seinen Schlüssel
 ![[EACH-23]]
 
 ![[EACH-24]]
-
-![[EACH-25]]
 
 ![[EACH-26]]
 
@@ -220,11 +212,9 @@ Jedes Element hat seinen Ort: den Ort des `for-each`, dahinter seinen Schlüssel
 
 ![[EACH-29]]
 
-Den Hinweis zu `:key` ohne Zustand im Körper, die Warnung ohne `:key` und was hinter `:key` stehen darf, prüft der Prüfer mit dem, was [[64-collections]] über Sammlungen und Zustand weiß ([[COLL-55]] bis [[COLL-58]]).
+Den Hinweis zu `:key` ohne Zustand im Körper, die Warnung ohne `:key` und was hinter `:key` stehen darf, prüft der Prüfer mit dem, was [[64-collections]] über Sammlungen und Zustand weiß ([[COLL-56]] bis [[COLL-58]]).
 
 ## Events
-
-![[EACH-30]]
 
 ![[EACH-31]]
 

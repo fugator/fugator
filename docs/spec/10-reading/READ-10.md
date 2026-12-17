@@ -2,7 +2,7 @@
 type: rule
 id: READ-10
 title: "Backslash in einem String"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 diagnostic: E-READ-01

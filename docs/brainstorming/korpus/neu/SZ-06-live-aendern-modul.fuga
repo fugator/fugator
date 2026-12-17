@@ -1,0 +1,24 @@
+;; Szenario SZ-06: Live aendern, Fassung A, das Modul
+;; Das Programm der Seite SZ-06 (product/SZ-06.md) liegt in zwei Dateien, weil SZ-07 (Ein Abend)
+;; dieses Modul benutzt und nur das Wurzelmodul Ausdruecke auf oberster Ebene hat (MOD-25):
+;; hier die Deklarationen und Definitionen und neu der Akt ringe-akt, den SZ-07 ruft;
+;; in SZ-06-live-aendern.fuga das Wurzelmodul, das den Akt zeigt.
+(module szenario.live)
+(use core input)
+
+(AudioIn mic :device :default :channels 1)
+(Control tempo :default 1.0 :range [0 4])
+
+(defop glatt [(x Float) (k Float)] -> Float
+  (let [y (+ (prev y 0.0) (* k (- x (prev y 0.0))))] y))
+
+;; Der Akt fuer SZ-07: die Ringe dieses Szenarios, ohne output.
+;; Die Zeit im Akt brauchen sie nicht, die Phase kommt aus der Show-Zeit.
+(defop ringe-akt [(zeit Duration)] -> (Texture Color)
+  (let [ringe  5
+        mitte  (/ ringe 2)                                   ; der hervorgehobene Ring: 2
+        pegel  (glatt (level mic) 0.5)
+        phase  (* (smooth (control tempo) 0.1) (seconds now))
+        spur   (+ (* (prev spur (fill (rel 1.0) (rgb 0.0 0.0 0.0))) 0.96)
+                  (draw-rings ringe :highlight mitte :phase phase))]
+    (* spur (+ 0.5 pegel))))

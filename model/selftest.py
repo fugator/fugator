@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """selftest.py: build one defect at a time into a copy of the repository and see whether check reports it;
 then make one change at a time and see whether risk gives it the right class; last, give spec.py
-the command lines it once read wrong.
+the command lines it once read wrong, and mutation.py a note whose changes it must tell apart.
 
 A check that never fails shows nothing. Every defect below is something `spec.py check` exists
 to find. The self-test fails when check stays silent about one of them, when it complains about
@@ -731,6 +731,16 @@ def share_lost(root):
     sub(root / 'model' / 'drivers' / 'small.py', r'api\.spread\(examine, programs\)', 'api.spread(examine, programs)[:-1]')
 
 
+def stage_word_unknown(root):
+    # a line ;; === with a word that is neither restart nor swap (ADR-0076)
+    sub(one(root, 'rule', r'^;; === swap \d'), r'^;; === swap', ';; === swop')
+
+
+def versions_run_as_one(root):
+    # small.py runs a block with versions as if it were one program (ADR-0076)
+    sub(root / 'model' / 'drivers' / 'small.py', r"session = getattr\(api, 'run_session', None\)", 'session = None')
+
+
 def error_everywhere(root):
     after_def(one(root, 'rule', r'^@rule\('), 'rule', "    yield Finding('E-SELFTEST-01', 1, 'selftest')\n")
 
@@ -742,6 +752,34 @@ def other_code(root):
 def corpus_crashes(root):
     sub(one(root, 'chapter', r'^def scan\('), r'^(def scan\([^\n]*\n    """[^\n]*"""\n)',
         lambda m: m.group(1) + "    if is_call(node) and node.items[0].text == 'module':\n        raise KeyError('selftest')\n")
+
+
+def module_head_dropped(root):
+    """A block of an example whose second module has no (module …): no use can reach it, and check must say so (ADR-0075)."""
+    sub(one(root, 'rule', r'^;; ---\n\(module '), r'^(;; ---\n)\(module [^\n]*\n', r'\g<1>')
+
+
+def used_module_entry(root):
+    """An entry under expects for a finding that stands in a file the named file reaches over use (ADR-0075): the
+    expression at the top level of a module that is not the root module (MOD-25)."""
+    for path in sorted((root / 'docs' / 'decisions').glob('ADR-*.md')):
+        text = path.read_text(encoding='utf-8')
+        found = re.search(r'^  - "(\S+) (E-MODUL-03)@(\d+) \[\[(MOD-25)\]\]"', text, re.M)
+        if found and re.search(r'^status: decided\s*$', text, re.M):
+            return (path.stem,) + found.groups()
+    raise NotApplicable('no entry under expects of a decided decision for E-MODUL-03 from MOD-25')
+
+
+try:
+    USED = used_module_entry(REPO)
+except NotApplicable:
+    USED = ('?',) * 5
+
+
+def finding_not_at_use(root):
+    """The corpus driver reports a finding of a used file in the line of the block, not at the use (ADR-0075 sentence 3)."""
+    used_module_entry(root)
+    sub(root / 'model' / 'drivers' / 'korpus.py', r'f\.code, first\[part\[1\]\]', 'f.code, f.line')
 
 
 def expected_error_missing(root):
@@ -878,6 +916,7 @@ DEFECTS = [
     ('a decided decision without seal', not_sealed, ['but not sealed'], False),
     ('a seal on a proposal', sealed_too_early, ['carries a seal but is'], False),
     ('a wrong value expected', value_wrong, ['FAIL'], False),
+    ('an example whose second module has no (module …)', module_head_dropped, ['CRASH', 'kein (module …)'], False),
     ('a wrong effect expected', effects_wrong, ['FAIL'], False),
     ('a finding expected in the wrong line', line_wrong, ['FAIL'], False),
     ('an unknown attribute on an example', unknown_attribute, ['unknown attribute'], False),
@@ -957,9 +996,14 @@ DEFECTS = [
      ['opens no block of the language small'], False),
     ('a block small with a space before small', small_after_space, ['opens no block of the language small'], False),
     ('the result of a share of the small programs goes missing', share_lost, ['the verdicts do not add up: of'], 'small.py'),
+    ('a line ;; === with a word spec.py does not know', stage_word_unknown, ['CRASH'], False),
+    ('small.py runs a block with versions as one program', versions_run_as_one, ['does not hold:'], 'small.py'),
     ('a rule that finds an error in every program', error_everywhere, ['a program of the corpus gets an error'], True),
     ('a rule that gives an error case of the corpus another code', other_code, ['an error case of the corpus expects'], True),
     ('the model crashes on a file of the corpus', corpus_crashes, ['crashes on a file of the corpus'], True),
+    ('a finding in a used file of the corpus that the driver does not put at the use', finding_not_at_use,
+     [f'FOUND    korpus.py: {USED[1]}: {USED[0]} expects {USED[2]} in line {USED[3]} from {USED[4]}; it gets {USED[2]} in line'],
+     'korpus.py'),
     ('an error a decision expects does not come', expected_error_missing,
      [f'FOUND    korpus.py: {PROGRAM}: {DECISION} expects {CODE} in line 1 from {RULE}; it gets no error'], 'korpus.py'),
     ('an error a decision expects comes in another line', expected_error_elsewhere,
@@ -1076,16 +1120,6 @@ def code_renamed(root):
     # a finding gets another code: the verdict on an example changes, and no program or input moves between a stop and a
     # verdict (ADR-0033)
     sub(one(root, 'rule', r"Finding\('E-NAME-02'"), r"Finding\('E-NAME-02'", "Finding('E-NAME-09'")
-
-
-SENDS = r"^(\s+)leave_open\(facts, 'main-ports'"
-
-
-def sends_determined(root):
-    # no example has a determined program with an effect yet: the copy lets every send to a port of main through, and
-    # judges examples only
-    without_drivers(root)
-    sub(one(root, 'chapter', SENDS), SENDS, r"\g<1>(lambda *words: None)(facts, 'main-ports'")
 
 
 def size_turned(root):
@@ -1210,7 +1244,7 @@ def package_grew(root):
 
 
 def operator_changed(root):
-    sub(one(root, 'chapter', r"arithmetic\('\+', lambda a, b: a \+ b\)"), r"arithmetic\('\+', lambda a, b: a \+ b\)", "arithmetic('+', lambda a, b: a - b)")
+    sub(one(root, 'chapter', r"arithmetic\('\*', lambda a, b: a \* b\)"), r"arithmetic\('\*', lambda a, b: a \* b\)", "arithmetic('*', lambda a, b: a + b)")
 
 
 def rule_moves(root):
@@ -1363,7 +1397,7 @@ RISKS = [
     ('a decided rule moves to another chapter', decide_a_rule, rule_moves, 'C', False),
     ('a verdict the model already gave changes', None, operator_changed, 'B', True),
     ('a verdict the model already gave on an example changes', without_drivers, code_renamed, 'B', True),
-    ('only the effects of a determined example change', sends_determined, effect_target_changed, 'B', True),
+    ('only the effects of a determined example change', without_drivers, effect_target_changed, 'B', True),
     ('a verdict the model gives on an example only at its size changes', without_drivers, size_turned, 'B', True),
     ('a chapter takes a pattern away from the small programs', None, pattern_removed, 'B', True),
     ('a chapter takes its definition away from the small programs', None, top_removed, 'B', True),
@@ -1412,9 +1446,9 @@ RISKS = [
 ]
 
 
-# ---- command lines spec.py once read wrong, and reports it gives: (what, the command and the words after it, a line the
-# answer must hold, and what to plant first into a copy, whose path stands for {work} in the words; without it, the
-# command reads the vault of the repository) ----
+# ---- command lines spec.py once read wrong, and reports it or mutation.py gives: (what, the command and the words after
+# it, or the tool and its words, a line the answer must hold, and what to plant first into a copy, whose path stands for
+# {work} in the words; without it, the command reads the vault of the repository) ----
 
 def kern_through_sources(root):
     """A kern.md of five sentences for the sources they name (ADR-0072), and the rule of the fixture with the source
@@ -1434,7 +1468,119 @@ def kern_through_sources(root):
     sub(planted(root, 'SELFTEST-01'), r'^status: proposed$',
         'status: proposed\nsource: "X9 Regel 2; x-abschluss.md 7.1b Regel 2; kern 99 Nr. 2"')
 
+def state_between_examples(root):
+    """A note whose first example leaves a list behind that its second reads without reaching the code: only the
+    second notices the change of the second value, only the first that of the first; nobody reads the third."""
+    path = root / 'docs' / 'spec' / '99-selftest' / 'SELFTEST-03.md'
+    path.write_text(f'''---
+type: rule
+id: SELFTEST-03
+title: "Ein Zustand, den ein Beispiel dem nächsten lässt"
+status: interpretation
+source: "model/selftest.py"
+---
+# SELFTEST-03 Ein Zustand, den ein Beispiel dem nächsten lässt
+
+> Diese Auslegung kennt nur der Selbsttest.
+
+{FENCE}pycon
+>>> remember(3)
+3
+{FENCE}
+
+{FENCE}pycon
+>>> SEEN[3][1]
+6
+{FENCE}
+
+## Modell
+
+{FENCE}python
+SEEN = {{}}
+
+
+def remember(kind):
+    if kind not in SEEN:
+        SEEN[kind] = [kind, kind * 2, True]
+    return SEEN[kind][0]
+{FENCE}
+''', encoding='utf-8')
+    sub(planted(root, '99-selftest'), r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-03]]')
+
+def cache_of_an_earlier_chapter(root):
+    """A chapter whose example fills a cache, and a later one whose examples read it on a path of their own: without
+    the first, the second takes the other path and misses the changes on the path the full run takes."""
+    folder = root / 'docs' / 'spec'
+    (folder / '98-selftest-cache').mkdir(exist_ok=True)
+    (folder / '98-selftest-cache.md').write_text('''---
+type: chapter
+title: "Selbsttest mit Zwischenspeicher"
+status: draft
+---
+# Selbsttest mit Zwischenspeicher
+
+`model/selftest.py` legt dieses Kapitel nur für einen Aufruf von `mutation.py` an.
+
+![[SELFTEST-04]]
+''', encoding='utf-8')
+    (folder / '98-selftest-cache' / 'SELFTEST-04.md').write_text(f'''---
+type: rule
+id: SELFTEST-04
+title: "Ein Zwischenspeicher, den ein Kapitel dem nächsten füllt"
+status: interpretation
+source: "model/selftest.py"
+---
+# SELFTEST-04 Ein Zwischenspeicher, den ein Kapitel dem nächsten füllt
+
+> Diese Auslegung kennt nur der Selbsttest.
+
+{FENCE}pycon
+>>> prime()
+{FENCE}
+
+## Modell
+
+{FENCE}python
+CACHE = {{}}
+
+
+def prime():
+    CACHE[3] = 6
+
+
+def look(k):
+    if k in CACHE:
+        return CACHE[k] * 1
+    return k * 2
+{FENCE}
+''', encoding='utf-8')
+    (folder / '99-selftest' / 'SELFTEST-05.md').write_text(f'''---
+type: rule
+id: SELFTEST-05
+title: "Ein Weg, den der Zwischenspeicher wählt"
+status: interpretation
+source: "model/selftest.py"
+---
+# SELFTEST-05 Ein Weg, den der Zwischenspeicher wählt
+
+> Diese Auslegung kennt nur der Selbsttest.
+
+{FENCE}pycon
+>>> look(3)
+6
+>>> look(5)
+10
+{FENCE}
+''', encoding='utf-8')
+    chapter = planted(root, '99-selftest')
+    sub(chapter, r'^needs:$', 'needs:\n  - "[[98-selftest-cache]]"')
+    sub(chapter, r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-05]]')
+
 CALLS = [
+    ('mutation runs a change from a chapter only where the examples from there go the way they go after the ones before',
+     ['mutation.py', '--only', 'SELFTEST-04'], 'Changes: 8 in 1 notes, noticed: 6, survived: 2', cache_of_an_earlier_chapter),
+    ('mutation tells a change only a later example notices, through what an earlier one left behind, from one nobody '
+     'notices', ['mutation.py', '--only', 'SELFTEST-03'], 'Changes: 6 in 1 notes, noticed: 5, survived: 1', state_between_examples),
     ('a word that begins with a minus and is no switch, after switches with and without a value', ['seal', '-v', '--ticks', '2', '-x'],
      '-x: there is no such note', None),
     ('sources counts a kern sentence once, through a numbered rule of a source it names in its parentheses or the wording of a '
@@ -1563,7 +1709,10 @@ def main(argv):
             except NotApplicable as reason:
                 return name, 'MISSED', f'cannot plant what the call needs: {reason}'
         words = [word.replace('{work}', str(work)) for word in words]
-        cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), words[0], '--vault', str(work / 'docs'), *words[1:]]
+        if words[0].endswith('.py'):                     # another tool than spec.py
+            cmd = [sys.executable, '-I', str(REPO / 'model' / words[0]), '--vault', str(work / 'docs'), *words[1:]]
+        else:
+            cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), words[0], '--vault', str(work / 'docs'), *words[1:]]
         out = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
         text = out.stdout + out.stderr
         if line in text.split('\n'):

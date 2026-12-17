@@ -13,23 +13,23 @@ implementation: "`unit_kind_of_for_each` unten gibt dem Prüfer den Typ eines `f
 
 Aus F2, Antwort A ([[ADR-0041]]), als Satz N2. kern 5.2 sagt: "Das Ergebnis ist der Wert des Körpers pro Element (E2)." (Nr. 1), über einen Pool "Ergebnis mit gleicher Belegung" (Nr. 4) und "Über eine `Seq` entsteht wieder eine `Seq`" (Nr. 5). Für einen Körper vom Typ `Unit` gilt stattdessen dieser Satz: Der `for-each` hat dann selbst den Typ `Unit`. So darf er vor dem letzten Ausdruck eines Körpers stehen ([[LET-12]]) und im Körper eines `when`, das nach K4 nur `Unit` nimmt. Für jeden anderen Körper bleibt es bei kern 5.2.
 
-Nach dem Satz sendet das Programm in jedem Tick 1, 2 und 3 an `p` ([[EFFECT-16]]). Das Modell hält am Ziel `p` an (Kasten `main-ports` in [[62-effects]]):
+Nach dem Satz sendet das Programm in jedem Tick 1, 2 und 3 an `p` ([[EFFECT-16]]); `p` ist ein Ausgang von `main` ([[PORT-32]]):
 
-```fuga clean open=main-ports
+```fuga clean value=() effects=1->p;2->p;3->p
 (for-each [x [1 2 3]]
   (send x -> p))
 ```
 
-Im Körper eines `when` ist der `for-each` gültig, wie die Karte zu F2 sagt. Das Modell hält am Ziel `p` an:
+Im Körper eines `when` ist der `for-each` gültig, wie die Karte zu F2 sagt:
 
-```fuga clean open=main-ports
+```fuga clean value=() effects=1->p;2->p
 (let [neu true
       xs [1 2]]
   (when neu
     (for-each [x xs] (send x -> p))))
 ```
 
-Aus 35-speichern, gekürzt: ein `for-each` über Wirkungen vor dem letzten Ausdruck. Sein Körper, ein `send`, hat den Typ `Unit` ([[LET-12]]); nach dem Satz hat der `for-each` ihn auch, und das Programm bleibt, wie es ist. Das Modell hält an `WriteImage` an (Kasten `library` in [[20-expressions]]), an den beiden `port` (Kasten `sources` in [[61-ports]]), am Ziel `files` und an `output` (Kästen `main-ports` und `outputs` in [[62-effects]]):
+Aus 35-speichern, gekürzt: ein `for-each` über Wirkungen vor dem letzten Ausdruck. Sein Körper, ein `send`, hat den Typ `Unit` ([[LET-12]]); nach dem Satz hat der `for-each` ihn auch, und das Programm bleibt, wie es ist. Das Modell hält an `WriteImage` an (Kasten `library` in [[20-expressions]]), an den beiden `port` (Kasten `sources` in [[61-ports]]) und an `output` (Kasten `outputs` in [[62-effects]]); `files` ist ein Ausgang von `main` ([[PORT-32]]):
 
 ```fuga clean open=library
 (let [pic (port painting canvas)]

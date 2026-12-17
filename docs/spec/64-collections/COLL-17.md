@@ -24,3 +24,11 @@ Ein leerer Pool ergibt einen leeren Pool:
 ```fuga clean value=<_|_>
 (for-each [p (pool Int :capacity 2 :domain :cpu)] (* p 2))
 ```
+
+Hier sind die Plätze 0 und 2 belegt, mit 0 und 2. Der Körper läuft für diese beiden, `i` ist die Platznummer, und das Ergebnis ist an denselben Plätzen belegt (das Beispiel kam mit [[ADR-0080]] von [[COLL-16]]):
+
+```fuga clean value=<0|_|20|_>
+(let [ps (filter (pool Int :capacity 4 :domain :cpu :init (fn [i] i))
+                 (fn [p] (= (mod p 2) 0)))]
+  (for-each [p ps :index i] (+ p (* 9 i))))
+```
