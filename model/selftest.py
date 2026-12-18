@@ -766,13 +766,19 @@ def module_head_dropped(root):
 
 def used_module_entry(root):
     """An entry under expects for a finding that stands in a file the named file reaches over use (ADR-0075): the
-    expression at the top level of a module that is not the root module (MOD-25)."""
+    expression at the top level of a module that is not the root module (MOD-25). Its file is one that no other entry
+    of a decided decision names, so that the line of the driver for that file names this entry alone."""
+    decided = []
     for path in sorted((root / 'docs' / 'decisions').glob('ADR-*.md')):
         text = path.read_text(encoding='utf-8')
-        found = re.search(r'^  - "(\S+) (E-MODUL-03)@(\d+) \[\[(MOD-25)\]\]"', text, re.M)
-        if found and re.search(r'^status: decided\s*$', text, re.M):
-            return (path.stem,) + found.groups()
-    raise NotApplicable('no entry under expects of a decided decision for E-MODUL-03 from MOD-25')
+        if re.search(r'^status: decided\s*$', text, re.M):
+            decided.append((path, text))
+    named = [m.group(1) for _, text in decided for m in re.finditer(r'^  - "(\S+) (?:E-\S+@\d+|none) \[\[', text, re.M)]
+    for path, text in decided:
+        for found in re.finditer(r'^  - "(\S+) (E-MODUL-03)@(\d+) \[\[(MOD-25)\]\]"', text, re.M):
+            if named.count(found.group(1)) == 1:
+                return (path.stem,) + found.groups()
+    raise NotApplicable('no entry under expects of a decided decision for E-MODUL-03 from MOD-25 whose file no other entry names')
 
 
 try:
