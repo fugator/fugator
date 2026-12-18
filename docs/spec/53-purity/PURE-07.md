@@ -2,7 +2,7 @@
 type: rule
 id: PURE-07
 title: "Abgeleitet wird am Text"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 implementation: "keine eigene: Der Prüfer fragt nur den Text, im `fn` ([[FN-02]]) wie im Körper eines Operators ([[DEFOP-19]])"

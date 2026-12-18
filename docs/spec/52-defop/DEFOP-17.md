@@ -2,7 +2,7 @@
 type: rule
 id: DEFOP-17
 title: "Ein Operator, der (entered?) nur liest, hat keinen Zustand"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 ---

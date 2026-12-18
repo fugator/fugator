@@ -2,7 +2,7 @@
 type: rule
 id: PURE-37
 title: "Lesen macht nicht unrein"
-status: proposed
+status: decided
 source: "kern 3 Nr. 1 (Nachtrag vom 03.12.2026, NF Schritt 2)"
 implementation: "kein eigener Code: Was ein Operator liest, ist keine Zelle ([[DEFOP-19]]), und wo Reinheit verlangt ist, fragt der Prüfer nur nach Zustand ([[PURE-10]])"
 ---

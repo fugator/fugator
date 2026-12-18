@@ -2,7 +2,7 @@
 type: rule
 id: EVERY-03
 title: "Der Lauf-Zustand"
-status: proposed
+status: decided
 source: "E14 in `korpus/befunde.md` (Entscheidungen Gruppe NB, 30.11.2026)"
 diagnostic: E-REIN-05
 ---

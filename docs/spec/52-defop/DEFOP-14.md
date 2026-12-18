@@ -2,7 +2,7 @@
 type: rule
 id: DEFOP-14
 title: "Ein let im Körper verdeckt einen Parameter"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0040]]"
 implementation: "in `lookup_let` ([[LET-03]]) und [[LET-04]]: Die Parameter sind eine Ebene wie die eines `let` weiter außen"

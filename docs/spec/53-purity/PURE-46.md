@@ -2,7 +2,7 @@
 type: rule
 id: PURE-46
 title: "Rekursion nur rein und auf der CPU"
-status: proposed
+status: decided
 source: "kern 3 Nr. 6"
 implementation: "[[PURE-27]] meldet Rekursion mit Zustand, [[PURE-30]] hält an der Grenze der Tiefe an; `:gpu` kennt das Modell nicht (Kasten `options` in [[52-defop]])"
 ---

@@ -2,7 +2,7 @@
 type: rule
 id: DEFOP-12
 title: "Klein und nicht def…"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0040]]"
 diagnostic: E-NAME-04

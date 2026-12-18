@@ -2,7 +2,7 @@
 type: rule
 id: DEFOP-07
 title: "Der Name gilt im ganzen Programm"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0040]]"
 implementation: "in `top_level` und `lookup_defop` ([[52-defop]]): Die Namen der `defop` liegen um jede Form der obersten Ebene, und `define_operators` ([[DEFOP-02]]) gibt ihnen ihren Wert, bevor der Tick rechnet"
