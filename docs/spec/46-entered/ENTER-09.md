@@ -2,7 +2,7 @@
 type: rule
 id: ENTER-09
 title: "Kein eigener Zweig mit `(entered?)` im Startwert"
-status: proposed
+status: decided
 diagnostic: E-REIN-05
 decisions:
   - "[[ADR-0027]]"

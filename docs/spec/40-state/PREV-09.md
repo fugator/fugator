@@ -2,7 +2,7 @@
 type: rule
 id: PREV-09
 title: "Kein Operator mit Zustand im Startwert"
-status: proposed
+status: decided
 diagnostic: E-REIN-05
 decisions:
   - "[[ADR-0042]]"
