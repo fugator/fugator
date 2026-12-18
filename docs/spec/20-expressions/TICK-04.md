@@ -2,7 +2,7 @@
 type: rule
 id: TICK-04
 title: "main ohne Ausdruck ist leer"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0038]]"
 implementation: "kein eigener Code. Es folgt aus `tick` (TICK-01): Ohne Ausdruck rechnet ein Tick nichts, sein Wert bleibt `None`, und es entsteht keine Zelle. Dass kein Befund kommt, folgt daraus, dass keine Regel einen meldet"

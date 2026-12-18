@@ -2,7 +2,7 @@
 type: rule
 id: NUM-11
 title: "Rechnen mit Float auf der CPU"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0017]]"
 ---

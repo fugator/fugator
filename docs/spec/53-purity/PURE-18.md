@@ -2,7 +2,7 @@
 type: rule
 id: PURE-18
 title: ":pure erlaubt Lesen und Scheitern"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 implementation: "kein eigener Code: Unter `:pure` meldet der Prüfer nur Zustand ([[PURE-19]]), und `(entered?)` außerhalb eines eigenen Zweigs ist keine Zelle ([[DEFOP-19]])"

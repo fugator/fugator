@@ -2,7 +2,7 @@
 type: rule
 id: PURE-32
 title: "Ein wiederholter Tick rechnet mit derselben Grenze"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 implementation: "noch keine: Die Grenze hat im Modell keine Zahl (Kasten `depth` in [[53-purity]])"

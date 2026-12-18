@@ -24,6 +24,13 @@ N36 zu F11, Karte 11 ([[ADR-0073]]).
 (f 1.5)
 ```
 
+`Option` ist das eingebaute Enum mit `Some` und `None` ([[LIB-44]]):
+
+```fuga finding=E-NAME-02@1
+(defenum Option (Ja) (Nein))
+1
+```
+
 ## Modell
 
 Heißen die Fälle anders, meldet der Prüfer nichts:
@@ -34,7 +41,7 @@ Heißen die Fälle anders, meldet der Prüfer nichts:
 ```
 
 ```python
-BUILT_IN = KNOWN + TYPE_HEADS + ('Ok', 'Err', 'Some', 'None')     # the built-in types and cases (kern 2 Nr. 4)
+BUILT_IN = KNOWN + TYPE_HEADS + ('Option', 'Ok', 'Err', 'Some', 'None')     # the built-in types and cases (kern 2 Nr. 4, LIB-44)
 
 
 @rule('MOD-31')

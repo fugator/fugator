@@ -5,7 +5,7 @@ title: "Die Typen des Stifts im Modul input"
 status: decided
 decisions:
   - "[[ADR-0090]]"
-implementation: "keiner: Das Modul `input` bringt die Bibliothek (Paket Bibliothek Teil 1, Pull Request 261) und `Curve` das Paket Zeichnen; bis dahin hält das Modell an `(use core input)` am Kasten `library-modules` an ([[70-modules]]) und an `PenStroke` und `Committed` am Kasten `library`"
+implementation: "keiner: Das Modul `input` kennt das Modell ([[LIB-01]]), die drei Typen aber nicht, denn `curve` braucht `Curve` aus dem Paket Zeichnen; an `PenStroke` und `Committed` hält es am Kasten `library` an ([[73-library]])"
 ---
 # SRC-04 Die Typen des Stifts im Modul `input`
 
@@ -19,9 +19,9 @@ Aus F2 ([[ADR-0090]]), als Satz N4. F2 schreibt sie so; den Typ von `curve` legt
 (defenum PenEvent (Committed (stroke PenStroke)))
 ```
 
-Wo und wie die Bibliothek ihre Module schreibt, sagt Bibliothek Teil 1; `Vec2` und `StrokeId` bringt sie, `Curve` das Paket Zeichnen. Bis beide da sind, hält das Modell an:
+Die Module der Bibliothek nennt [[LIB-01]]; `Vec2` und `StrokeId` bringt sie ([[73-library]]), `Curve` das Paket Zeichnen. Bis dahin kennt das Modell die drei Typen nicht und hält an einem Wert wie `(Committed s)` an ([[SRC-06]]). Ein Programm mit `(use core input)` liest den Stift trotzdem; ohne Drehbuch kommt nichts an:
 
-```fuga clean open=library-modules
+```fuga clean value=0,0,0
 (use core input)
 (Pen stift)
 (count (port stift pen))

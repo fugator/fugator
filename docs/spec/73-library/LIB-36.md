@@ -1,0 +1,107 @@
+---
+type: rule
+id: LIB-36
+title: "`dot`"
+status: decided
+decisions:
+  - "[[ADR-0088]]"
+---
+# LIB-36 `dot`
+
+> `(dot a b)` ist die Summe der Produkte je Komponente, von `x` an addiert, jedes Produkt und jede Summe einzeln gerundet.
+
+Satz N36 zu P12 ([[ADR-0088]]): ohne verschmolzenes Multiplizieren, damit es „auf das Bit“ gilt ([[ZS-10]]).
+
+```fuga clean value=11.0
+(dot (vec2 1.0 2.0) (vec2 3.0 4.0))
+```
+
+```fuga clean value=11
+(dot (ivec2 1 2) (ivec2 3 4))
+```
+
+```fuga finding=E-TYP-09@1
+(dot (vec2 1.0 2.0) (vec3 1.0 2.0 3.0))
+```
+
+```fuga finding=E-TYP-09@1
+(dot 1.0 2.0)
+```
+
+```fuga finding=E-AUFRUF-01@1
+(dot (vec2 1.0 2.0) (vec2 1.0 2.0) (vec2 1.0 2.0))
+```
+
+Ein Argument, das kein Typ neben einem anderen haben darf, ist falsch, was das andere auch wird; das meldet der Prüfer auch in einem `fn`, den niemand benutzt ([[FN-09]]):
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [y] (dot 1.0 y))]
+  1)
+```
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [y] (distance y 1.0))]
+  1)
+```
+
+```fuga clean value=1
+(let [f (fn [y] (dot (ivec2 1 2) y))]
+  1)
+```
+
+```fuga clean value=1
+(let [f (fn [y] (distance y (vec3 1.0 2.0 3.0)))]
+  1)
+```
+
+## Modell
+
+```python
+library_calls('dot', 'length', 'distance', 'normalize')
+
+
+@typer('dot')
+def type_dot(node, t):
+    return library_typed('dot', node, t, 2, 2, lambda args: waiting_type(node, t, args, lambda: dot_type(args, node, t),
+                                                                       lambda k, x: x in (VEC2, VEC3, IVEC2, IVEC3)))
+
+
+def dot_type(args, node, t):
+    if any_of('dot', args, node, t):
+        return ANY
+    A = seen(args[0], t)
+    if A not in (VEC2, VEC3, IVEC2, IVEC3):
+        return mismatched('dot', A, node, t)
+    t.expect(A, args[1], node.line, 'dot')
+    return COMPONENTWISE[A.name][0]
+
+
+def dot(a, b):
+    products = [BASE['*'](x, y) for x, y in zip(components(a), components(b))]
+    total = products[0]
+    for p in products[1:]:
+        total = BASE['+'](total, p)
+    return total
+
+
+@form('dot')
+def eval_dot(node, env, run):
+    return dot(*library_values('dot', node, env, run))
+
+
+def float_vector(head, node, t, count):
+    """length, distance and normalize take a Vec2 or a Vec3: the type of the vector, or any type."""
+    return library_typed(head, node, t, count, count, lambda args: waiting_type(node, t, args, lambda: vector_type(head, args, node, t),
+                                                                               lambda k, x: x in (VEC2, VEC3)))
+
+
+def vector_type(head, args, node, t):
+    if any_of(head, args, node, t):
+        return ANY
+    A = seen(args[0], t)
+    if A not in (VEC2, VEC3):
+        return mismatched(head, A, node, t)
+    for a in args[1:]:
+        t.expect(A, a, node.line, head)
+    return A
+```

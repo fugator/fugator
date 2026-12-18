@@ -65,8 +65,9 @@ def read_port(turn, sender, port, every, offset, start, reader):
             if k < turn.k:
                 break
             if k == turn.k:
-                here.append(l.value)
-        return every(here[::-1])
+                here.append(l)
+        read = here[::-1]
+        return events_at(every, [l.value for l in read], [tick_order(l.message) for l in read])
     for l in reversed(letters):
         if turn.islands.arrival(l, turn, 0) <= turn.k:
             return l.value

@@ -11,7 +11,7 @@ diagnostic: E-QUELLE-03
 
 > Nennt `fired?` keinen Trigger oder `control` einen Trigger, meldet der Prüfer `E-QUELLE-03`.
 
-Aus F6 ([[ADR-0090]]), als Satz N21. Kann ein Modul außerhalb des Programms den Namen bringen, hält das Modell am Kasten `library-modules` an ([[70-modules]]), wie an einem Control ([[PORT-18]]).
+Aus F6 ([[ADR-0090]]), als Satz N21. Ein `use` eines Moduls der Bibliothek bringt keinen Trigger ([[MOD-06]]). Kann ein Modul, das weder im Programm steht noch zur Bibliothek gehört, den Namen bringen, meldet der Prüfer ihn nicht; das `use` ist schon `E-MODUL-01` ([[MOD-46]]), wie an einem Control ([[PORT-18]]).
 
 ```fuga finding=E-QUELLE-03@2
 (Control hell :default 0.5)
@@ -27,8 +27,13 @@ Aus F6 ([[ADR-0090]]), als Satz N21. Kann ein Modul außerhalb des Programms den
 (fired? leeren)
 ```
 
-```fuga clean open=library-modules
+```fuga finding=E-QUELLE-03@2
 (use core show)
+(fired? go)
+```
+
+```fuga finding=E-MODUL-01@1
+(use farben)
 (fired? go)
 ```
 

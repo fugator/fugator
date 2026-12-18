@@ -2,7 +2,7 @@
 type: rule
 id: PURE-16
 title: "Wo :pure steht"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 ---

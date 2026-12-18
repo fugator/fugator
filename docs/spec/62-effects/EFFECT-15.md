@@ -2,7 +2,7 @@
 type: rule
 id: EFFECT-15
 title: "Die Wirkungen eines Operators"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0041]]"
 implementation: "kein eigener Code: Ein Aufruf rechnet erst seine Argumente und dann den Körper des Operators ([[20-expressions]], [[DEFOP-02]]); was dabei an Wirkungen entsteht, legt der Tick in dieser Folge ab ([[TICK-01]])"

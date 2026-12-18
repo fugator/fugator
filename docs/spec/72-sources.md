@@ -444,7 +444,7 @@ ValueError: Zeile 5: ein Drehbuch steht nicht in einem Block mit Trennzeilen
 
 Wenn ein Lauf beginnt, rechnet das Modell die Werte des Drehbuchs: Ein Fader steht ab Tick `k` auf seinem Wert, und was `show` an einen Eingang schickt oder ein Trigger auslöst, sendet `show` in ihrem Tick `k` (`show_sends`). Was `faders=` an `island_values` sagt, gilt wie eine Zeile für einen Fader ([[61-ports]]); was dort steht, liest das Modell wie ein Literal ([[NUM-10]]). Ein Wert hat die Art des Ports, an den er geht, wie ein gesendeter Wert ([[PORT-17]]).
 
-Was ein Gerät liefert, kann das Modell noch nicht zustellen: Der einzige Ausgang, den es kennt, ist `pen` vom Typ `(Events PenEvent)`, und Werte dieses Typs gibt es erst mit dem Modul `input` ([[SRC-04]]); die Art eines solchen Ports kennt das Modell nicht ([[PORT-17]]). An einer Zeile für ein Gerät hält der Lauf darum an ([[SRC-06]]).
+Was ein Gerät liefert, kann das Modell noch nicht zustellen: Der einzige Ausgang, den es kennt, ist `pen` vom Typ `(Events PenEvent)`, und Werte dieses Typs kennt das Modell erst mit den Typen von [[SRC-04]]; die Art eines solchen Ports kennt das Modell nicht ([[PORT-17]]). An einer Zeile für ein Gerät hält der Lauf darum an ([[SRC-06]]).
 
 ```python
 def begin_script(islands, text):

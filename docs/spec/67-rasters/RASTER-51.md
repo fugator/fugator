@@ -5,15 +5,15 @@ title: "Jedes Raster hält seine Texel im Format seines Typs"
 status: decided
 decisions:
   - "[[ADR-0058]]"
-implementation: "float_result in [[NUM-11]] rundet jeden Texel vom Typ Float auf binary32, auch zwischen zwei Rechnungen; Color kennt das Modell nicht."
+implementation: "float_result in [[NUM-11]] rundet jeden Texel vom Typ Float auf binary32, auch zwischen zwei Rechnungen; ein Raster aus Color kennt das Modell nicht."
 ---
 # RASTER-51 Jedes Raster hält seine Texel im Format seines Typs
 
 > Jedes Raster hält seine Texel im Format seines Texel-Typs, auch eines, das nur zwischen zwei Rechnungen steht.
 
-Satz N10 zu P2 ([[ADR-0058]]). Im Dokument ergibt `(* c 3.0)` mit `c` aus `(rgb 0.1 0.1 0.1)` je Kanal 0.2998046875, weil `c` in 16 Bit liegt. Farben kennt das Modell nicht:
+Satz N10 zu P2 ([[ADR-0058]]). Im Dokument ergibt `(* c 3.0)` mit `c` aus `(rgb 0.1 0.1 0.1)` je Kanal 0.2998046875, weil `c` in 16 Bit liegt. Ein Raster aus Farben kennt das Modell nicht (Kasten `raster-signatures` in [[67-rasters]]):
 
-```fuga clean open=library size=2x1
+```fuga clean open=raster-signatures size=2x1
 (let [c (generate (rel 1.0) (fn [p] (rgb 0.1 0.1 0.1)))]
   (* c 3.0))
 ```

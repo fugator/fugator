@@ -2,7 +2,7 @@
 type: rule
 id: PURE-51
 title: "Was ein Operator liest, leitet der Compiler ab"
-status: proposed
+status: decided
 source: "kern 3 Nr. 8 (NF Schritt 2, 03.12.2026)"
 implementation: "[[DEFOP-17]]; Registry, `explain`, Editor und Graph gibt es im Modell nicht"
 ---

@@ -2,7 +2,7 @@
 type: rule
 id: PURE-14
 title: "Namen aus dem Kopf einer Island"
-status: proposed
+status: decided
 source: "kern 3 Nr. 8 (NF Schritt 2, 03.12.2026)"
 decisions:
   - "[[ADR-0042]]"

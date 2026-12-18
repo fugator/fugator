@@ -2,7 +2,7 @@
 type: rule
 id: DEFOP-16
 title: "Eine Zelle, die ein fn im defop anlegt, gehört dem Operator"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 implementation: "kein eigener Code: Ein `prev` im `fn` liest die Zelle des Namens, den er nennt ([[FN-02]]), die Zelle eines Parameters entsteht je Aufruf ([[DEFOP-03]]), und dass der Operator damit Zustand hat, leitet [[DEFOP-19]] ab"

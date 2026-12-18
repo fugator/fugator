@@ -2,7 +2,7 @@
 type: rule
 id: EFFECT-17
 title: "Die Nummer einer Wirkung"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0041]]"
 implementation: "noch keine: Kennungen von Wirkungen kennt das Modell nicht (Kasten `effect-ids` in [[62-effects]]); die Folge, deren Stelle die Nummer ist, gibt `run_ticks` zurück ([[TICK-01]])"

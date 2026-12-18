@@ -62,8 +62,8 @@ Ein eigenes Interface, das wie eines der Interfaces heißt, die K5 der Bibliothe
 ## Modell
 
 ```python
-LIBRARY_NAMES = KNOWN + TYPE_HEADS + ('Option', 'Result', 'Some', 'None', 'Ok', 'Err',     # names decided text gives the library
-                                     'Lerp', 'Eq', 'Hash', 'Ord')                            # the interfaces K5 names (IFACE-07)
+LIBRARY_NAMES = list(KNOWN + TYPE_HEADS + ('Option', 'Result', 'Some', 'None', 'Ok', 'Err',     # names decided text gives the library
+                                          'Lerp', 'Eq', 'Hash', 'Ord'))                           # the interfaces K5 names (IFACE-07); chapter 73 adds
 
 
 @rule('REC-14')

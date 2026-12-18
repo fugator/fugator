@@ -57,12 +57,12 @@ Liest der Körper den Namen einer `fn` nur, ruft er sie nicht auf, und er läuft
 
 ```fuga clean value=1,1,1,1,5,5
 (let [t (+ (prev t 0) 1)
-      f (fn [y] (* 2 y))
+      f (fn [y] (mod y 2))
       h (every-when (= t 5) (let [g f] t))]
   h)
 ;; === swap 2
 (let [t (+ (prev t 0) 1)
-      f (fn [y] (* 3 y))
+      f (fn [y] (mod y 3))
       h (every-when (= t 5) (let [g f] t))]
   h)
 ```

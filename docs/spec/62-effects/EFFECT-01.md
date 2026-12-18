@@ -2,7 +2,7 @@
 type: rule
 id: EFFECT-01
 title: "Was eine Wirkung ist"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0041]]"
 implementation: "`send`, `emit` und `output` kennt das Modell ([[62-effects]], [[EFFECT-02]]); `Save` kennt es nicht (Kasten `library` in [[20-expressions]]). Ob ein Operator eine Wirkung enthält, leitet es nicht ab; seine Wirkungen legt der Tick dort ab, wo er aufgerufen wird ([[EFFECT-15]])"

@@ -2,7 +2,7 @@
 type: rule
 id: NUM-10
 title: "Wert eines Literals"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0017]]"
 ---

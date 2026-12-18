@@ -5,13 +5,14 @@ title: "Ein Ausgang, den es nicht gibt"
 status: decided
 decisions:
   - "[[ADR-0056]]"
+  - "[[ADR-0090]]"
 diagnostic: E-PORT-03
 ---
 # PORT-18 Ein Ausgang, den es nicht gibt
 
 > Liest ein Programm mit `port` einen Ausgang einer Island, den es nicht gibt, ist es `E-PORT-03`.
 
-Aus Z11 ([[ADR-0056]]), mit `brainstorming/nd-abschluss.md` Zeile 379: „Liest ein Programm etwas, das es nicht gibt, ist das ein Fehler beim Übersetzen, und der Swap wird abgelehnt.“ `show` ist eine Island ([[PORT-24]]); ihre Ausgänge sind die Controls und Trigger des Programms, und `(control c)` liest wie `(port show c)` ([[PORT-26]]). Ein Control, das das Programm nicht deklariert, ist darum `E-PORT-03`, mit `port` wie mit `control` (Z1 in [[ADR-0090]]). Einen Ausgang eines Geräts, den es nicht gibt, meldet [[SRC-02]]. Ist der erste Name weder eine Island des Programms noch `show`, ein Gerät oder ein Trigger, hält das Modell am Kasten `sources`: Er kann ein Gerät einer anderen Art oder eine Deklaration nennen. Eine Island eines anderen Moduls des Programms ist eine Island des Programms ([[MOD-14]]); wo der Name aus einem Modul kommen kann, das nicht im Programm steht, hält das Modell am Kasten `library-modules` ([[70-modules]]), auch an einem Control.
+Aus Z11 ([[ADR-0056]]), mit `brainstorming/nd-abschluss.md` Zeile 379: „Liest ein Programm etwas, das es nicht gibt, ist das ein Fehler beim Übersetzen, und der Swap wird abgelehnt.“ `show` ist eine Island ([[PORT-24]]); ihre Ausgänge sind die Controls und Trigger des Programms, und `(control c)` liest wie `(port show c)` ([[PORT-26]]). Ein Control, das das Programm nicht deklariert, ist darum `E-PORT-03`, mit `port` wie mit `control` (Z1 in [[ADR-0090]]). Einen Ausgang eines Geräts, den es nicht gibt, meldet [[SRC-02]]. Ist der erste Name weder eine Island des Programms noch `show`, ein Gerät oder ein Trigger, hält das Modell am Kasten `sources`: Er kann ein Gerät einer anderen Art oder eine Deklaration nennen. Eine Island eines anderen Moduls des Programms ist eine Island des Programms ([[MOD-14]]); kann der Name aus einem Modul der Bibliothek kommen ([[LIB-01]]), hält das Modell ebenso am Kasten `sources`. Ein Modul, das weder im Programm steht noch zur Bibliothek gehört, ist `E-MODUL-01` ([[MOD-46]]), und einen Namen hinter `show`, den es bringen kann, auch ein Control, meldet der Prüfer nicht ([[MOD-52]]).
 
 Der Fall F41 der Probe, ohne `module`, `use`, `output` und `fill`; die Probe meldet: „Island 'welt' hat keinen Ausgang 'zahlen'. Es gibt: zahl.“
 
@@ -47,10 +48,17 @@ Der Fall F41 der Probe, ohne `module`, `use`, `output` und `fill`; die Probe mel
 (+ 1.0 (control hell))
 ```
 
-Hier nennt `use` ein Modul, das nicht im Programm steht; es könnte ein Control `hell` bringen:
+Ein `use` eines Moduls der Bibliothek bringt ohne `:as` keinen Namen ([[MOD-06]]), also auch kein Control:
 
-```fuga clean open=library-modules
+```fuga finding=E-PORT-03@2
 (use core show)
+(control hell :init 0.0)
+```
+
+Ein Modul, das weder im Programm steht noch zur Bibliothek gehört, ist `E-MODUL-01` ([[MOD-46]]); ein Control, das es bringen könnte, meldet der Prüfer nicht ([[MOD-52]]):
+
+```fuga finding=E-MODUL-01@1
+(use farben)
 (control hell :init 0.0)
 ```
 
@@ -71,7 +79,7 @@ def no_such_output(facts):
 
 
 def from_show_outside(island, node, facts):
-    """A name after show that a module outside the program may bring: no finding; the use of that module stops at
-    the box library-modules already (70-modules)."""
+    """A name after show that a module outside the program and the library may bring: no finding (MOD-52); the use
+    of that module is E-MODUL-01 already (MOD-46)."""
     return island == 'show' and from_outside(node, facts)
 ```

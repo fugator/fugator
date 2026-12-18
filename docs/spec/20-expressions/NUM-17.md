@@ -2,7 +2,7 @@
 type: rule
 id: NUM-17
 title: "Gleich mit zwei Float"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0022]]"
 implementation: "comparison in 20-expressions vergleicht zwei Float mit dem Vergleich von Python, der IEEE 754 folgt"

@@ -91,7 +91,8 @@ def prefix_unknown(facts):
 
 def waits_for_prefix(name, scope):
     """A call of a name with a prefix that nothing binds and that names nothing in the program: MOD-23 reports it, or
-    the prefix names a module that is not in the program (library-modules); the checker reads nothing under it."""
+    the prefix names a module of the library or one that is neither in the program nor in the library (MOD-46); the
+    checker reads nothing under it."""
     return is_prefixed(name)
 
 

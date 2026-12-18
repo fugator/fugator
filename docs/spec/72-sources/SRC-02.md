@@ -29,7 +29,8 @@ Ein Eingang liest den Ausgang `pen`; ohne Drehbuch kommt nichts an:
 (count (port stift tinte))
 ```
 
-```fuga finding=E-PORT-03@3
+```fuga finding=E-PORT-03@4
+(use core input)
 (Pen stift)
 (defisland welt :tick 120
   :in [(tinte (Events PenEvent) :from stift)]

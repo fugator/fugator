@@ -2,7 +2,7 @@
 type: rule
 id: TICK-05
 title: "Deklarationen gehören nicht zu main"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0041]]"
 ---
