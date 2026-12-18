@@ -2,7 +2,7 @@
 type: rule
 id: LET-11
 title: "Umschreibungen, `try` und `frame` sind Namen"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0040]]"
 implementation: "am Kopf jedes Aufrufs ([[20-expressions]]): Nur die siebzehn Kernformen meinen dort immer die Form; jeden anderen Kopf, auch einen, den das Modell als Form liest, verdeckt eine Bindung in Sicht, und `lookup_let` ([[LET-03]]) findet sie im ganzen `let`"

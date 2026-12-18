@@ -2,7 +2,7 @@
 type: rule
 id: EVERY-02
 title: "Wann der Körper läuft"
-status: proposed
+status: decided
 source: "kern 7 Nr. 9 (E14)"
 ---
 # EVERY-02 Wann der Körper läuft

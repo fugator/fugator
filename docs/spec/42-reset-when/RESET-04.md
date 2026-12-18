@@ -2,7 +2,7 @@
 type: rule
 id: RESET-04
 title: "prev auf einen Namen außerhalb"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0028]]"
 implementation: "eval_reset_when in RESET-02 lässt im Tick mit c wahr nur die Zellen weg, deren Ort im Körper liegt"

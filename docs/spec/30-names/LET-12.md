@@ -2,7 +2,7 @@
 type: rule
 id: LET-12
 title: "Vor dem letzten Ausdruck nur Unit"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0041]]"
 diagnostic: E-TYP-08

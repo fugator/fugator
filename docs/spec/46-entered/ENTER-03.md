@@ -2,7 +2,7 @@
 type: rule
 id: ENTER-03
 title: "Oberste Ebene"
-status: proposed
+status: decided
 source: "kern 4.4 Nr. 4 (E7)"
 ---
 # ENTER-03 Oberste Ebene
