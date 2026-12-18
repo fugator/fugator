@@ -4,10 +4,10 @@ Paket Zeichnen und Id/Zufall, [Issue #279](https://github.com/fugator/fugator/is
 
 ## Kurz
 
-1. Das Paket bringt, was `main` in SZ-16 zum Zeichnen braucht: die Kurve als Wert, `draw` in 2D, `draw-strokes` mit `:grow`, `:offset` und `:color`, `over`, und die Regel, nach der ein Strich ein Pixel deckt. Dazu bringt es `kern.md` 4.6: `Id`, `event-id`, `new-id`, `id-of`, `random`, `hash` und eine Zahl zwischen 0 und 1 aus einem Seed. Mit Bibliothek Teil 2 (`smoothstep`, `noise2`, `shift-hue`, `fade`) erreicht SZ-16 damit J2; die Pixel von `draw-strokes` und `over` legt dieses Paket für J3 fest.
-2. Fünf Karten, alle zum Zeichnen: **K1** in welcher Einheit Breiten und Radien stehen (Höhe des Bildes, Pixel oder ein anderer Raum), **K2** wie ein Strich ein Pixel deckt (16 Probepunkte mit weicher Kante oder hart), **K3** ob die Stücke eines Strichs mit derselben Id ein Strich sind, **K4** woher `draw-strokes` Kurve, Breite und Farbe eines Strichs nimmt (aus den Feldern nach Namen oder anders), **K5** wo die Slots je Strich rechnen (CPU oder GPU). Bei allen fünf empfehle ich A.
-3. Alles andere entscheidet dein Merge: ein Konflikt mit E12 (F3: das Modell rechnet die Pixel von `draw` selbst, statt sie mit Toleranz gegen Bilder zu prüfen), eine Wurzel ohne Karte (F7: was eine Aufrufstelle ist), 14 kleine Fragen, 3 Fragen an die Werkzeuge, 10 Folgerungen, 52 neue Sätze, 7 neue Codes. Id und Zufall bekommen keine Karte: Kein Programm eines Szenarios oder des Korpus trennt ihre Antworten.
-4. Die Nummern der Fragen: NR-99 ist die letzte freie zweistellige, NR-98 gehört dem Selbsttest. Dieses Paket braucht keine neue Frage; für die nächsten schlage ich einen kleinen eigenen Pull Request vor, der dreistellige Nummern erlaubt (T1).
+1. Das Paket bringt, was `main` in SZ-16 zum Zeichnen braucht: die Kurve als Wert, `draw` in 2D, `draw-strokes` mit `:grow`, `:offset` und `:color`, `over`, und die Regel, nach der ein Strich ein Pixel deckt. Dazu bringt es `kern.md` 4.6: `Id`, `event-id`, `new-id`, `id-of`, `random`, `hash` und `hash-float` für eine Zahl zwischen 0 und 1 aus einem Seed. Mit Bibliothek Teil 2 (`smoothstep`, `noise2`, `shift-hue`, `fade`) erreicht SZ-16 damit J2; die Pixel von `draw-strokes` und `over` legt dieses Paket für J3 fest.
+2. Sechs Karten, alle zum Zeichnen: **K1** in welcher Einheit Breiten und Radien stehen (Höhe des Bildes, ein breiterer Raum oder Pixel), **K2** wie ein Strich ein Pixel deckt (16 Probepunkte mit weicher Kante oder hart), **K3** ob die Stücke eines Strichs mit derselben Id ein Strich sind, **K4** woher `draw-strokes` Kurve, Breite und Farbe eines Strichs nimmt, **K5** wo die Slots je Strich rechnen (CPU oder GPU), **K6** ob eine Funktion eine Kurve weitergeben darf, ohne sie zu lesen. Bei K3 empfehle ich B, bei den anderen fünf A.
+3. Ohne Karte entscheidet dein Merge: zwei Konflikte mit entschiedenem Text, die man auf der Bühne nicht sieht (F3: Das Modell rechnet die Pixel von `draw` selbst, und die Golden Images aus E12 prüfen nur noch den Weg über die GPU; F9: Der Treffertest kommt später, obwohl deine Karte F6 bei Raster und GPU ihn hierher legte), eine Wurzel (F7: was eine Aufrufstelle ist), 17 kleine Fragen, 3 Fragen an die Werkzeuge, 10 Folgerungen, 52 neue Sätze und 7 neue Codes. Id und Zufall bekommen keine Karte: Kein Programm eines Szenarios oder des Korpus trennt ihre Antworten.
+4. Die Nummern der Fragen: Mit NR-99 (PR 260) ist die höchste zweistellige vergeben; frei sind nur noch NR-01 bis NR-10, NR-12 und NR-13. Dieses Paket braucht keine Frage; für die nächsten schlage ich einen kleinen eigenen Pull Request für dreistellige Nummern vor (T1).
 
 ## Worum es geht
 
@@ -15,24 +15,26 @@ Paket Zeichnen und Id/Zufall, [Issue #279](https://github.com/fugator/fugator/is
 
 **Was es nicht bringt.** Zeichnen in 3D (`:depth`, `:camera`), gesetzten Text, die übrigen Zeichen-Operatoren der Bibliothek (`draw-points`, `draw-lines`, `draw-circle`, `draw-polyline`, `draw-instances`, `draw-cards`, `draw-text`, `draw-rings`) und den Treffertest, dazu `paper-grain`, `pen-overlay` und `output`. Der Abschnitt „Nicht in diesem Paket“ nennt jedes mit seinem Ort. Die Regeln über Einheit, Deckung, Felder und Slots (K1, K2, K4, K5) gelten für diese Operatoren mit, wenn sie kommen.
 
-**Stand.** Auf `main` bei a3da92f kennt das Modell weder Geometrie noch `draw` noch Zufall: `(generate (rel 1.0) (fn [p] (length-of linie)))` hält am Kasten `library` ([[GPU-39]]), und [[20-expressions]] nennt `random` und `new-id` unter demselben Kasten. Von `kern.md` 4.6 und 6.4 zählt `python model/spec.py sources` keinen der sechs Sätze; mit PR 221 zählen 6.4 Nr. 3 und Nr. 4 über [[RASTER-53]], [[RASTER-12]] und [[RASTER-13]] (`ADR-0078` im Zweig von PR 221). Zu SZ-16 hält das Modell heute an 34 Stellen; unter den Paketen Bibliothek Teil 1 und Quellen und Drehbuch bleibt `main` an `paper-grain` stehen, und darunter liest der Prüfer `draw-strokes` noch gar nicht.
+**Stand.** Auf `main` bei a3da92f kennt das Modell weder Geometrie noch `draw` noch Zufall: `(generate (rel 1.0) (fn [p] (length-of linie)))` hält am Kasten `library` ([[GPU-39]]), und an `random`, `new-id` und `draw-strokes` hält es wie an jedem Namen, den es nicht kennt, am selben Kasten ([[20-expressions]]). Von `kern.md` 4.6 und 6.4 zählt `python model/spec.py sources` keinen der sechs Sätze; mit PR 221 zählen 6.4 Nr. 3 und Nr. 4 über [[RASTER-53]], [[RASTER-12]] und [[RASTER-13]] (`ADR-0078` im Zweig von PR 221). Zu SZ-16 hält das Modell heute an 34 Stellen; unter den Paketen Bibliothek Teil 1 und Quellen und Drehbuch bleibt `main` an `paper-grain` stehen, und darunter liest der Prüfer `draw-strokes` noch gar nicht.
 
 **So liest du es.** Nach [[ADR-0079]] bekommt eine Karte nur, was man beim Schreiben oder auf der Bühne spürt, an einem Programm eines Szenarios oder des Korpus, oder was du verlangst. K1 bis K3 sieht man auf der Wand von SZ-16, SZ-12 und SZ-03, K4 und K5 spürt man beim Schreiben von SZ-16. Zu jedem Satz stehen Beispiele mit ihrem Ergebnis; das Modell kennt nichts davon, also habe ich sie von Hand aus den Sätzen gerechnet (die Deckungen und die Werte von `hash` mit einem kleinen Skript, das nur die Sätze nachrechnet; es liegt nicht im Repository). „Hält an“ heißt: Das Modell bestimmt nichts. Ein Raster schreibe ich hier als Tabelle der Texel, Zeile für Zeile; die Schreibweise der Beispiele im Modell legt der Bau fest (T2).
 
-**Zusagen.** [[ZS-10]] (Noch einmal gleich) hält für `random`, weil `random` an keiner Sitzung hängt: Jeder Lauf gibt dieselben Zahlen. `new-id` und `event-id` hängen an der Sitzung; das Modell kennt eine einzige (P13). Die fünf Gesetze [[ZS-20]] bis [[ZS-24]] nehmen `random` und `new-id` aus („Ausgenommen sind auch Aufrufe von `random` und `new-id`, auch über etwas, das `p` aufruft: Sie hängen an der Aufrufstelle … Ob ein Aufruf dabei seinen Wert behält, sagt kein entschiedener Text“, [[ZS-20]]); F7 beantwortet, was eine Aufrufstelle ist, ändert die Gesetze aber nicht (Z8). `draw` rechnet wie `generate` Texel für Texel; [[GPU-16]] und [[AN-03]] gelten für seine GPU-Slots und seine Deckung unverändert (F3).
+**Zusagen.** [[ZS-10]] (Noch einmal gleich) hält für `random`, weil `random` an keiner Sitzung hängt: Jeder Lauf gibt dieselben Zahlen. `new-id` und `event-id` hängen an der Sitzung, dem Lauf des Modells (P13). Die fünf Gesetze [[ZS-20]] bis [[ZS-24]] nehmen `random` und `new-id` aus („Ausgenommen sind auch Aufrufe von `random` und `new-id`, auch über etwas, das `p` aufruft: Sie hängen an der Aufrufstelle … Ob ein Aufruf dabei seinen Wert behält, sagt kein entschiedener Text“, [[ZS-20]]); F7 beantwortet, was eine Aufrufstelle ist, ändert die Gesetze aber nicht (Z8). `draw` rechnet wie `generate` Texel für Texel; [[GPU-16]] und [[AN-03]] gelten für seine GPU-Slots und seine Deckung unverändert (F3).
 
 ## Einteilung: welche Punkte eine Karte bekommen
 
 | Punkt | Art | Karte | warum |
 | --- | --- | --- | --- |
-| F1 Längen im Raum des Zeichnens | Wurzel; unter C Konflikt mit [[RASTER-12]] | **K1** | auf der Wand: Mit der einen Antwort ist der Garten von SZ-12 eine grüne Fläche, mit der anderen sind die Halos von SZ-03 unsichtbar (ADR-0079 Satz 1) |
+| F1 Längen im Raum des Zeichnens | Wurzel; unter B Konflikt mit [[RASTER-12]] | **K1** | auf der Wand: Mit der einen Antwort ist der Garten von SZ-12 eine grüne Fläche, mit der anderen sind die Halos von SZ-03 unsichtbar (ADR-0079 Satz 1); Plan 3.2 sah dafür die erste Karte vor |
 | F2 Wie eine Form ein Texel deckt | Wurzel | **K2** | auf der Wand von SZ-16: Ein schräger Strich hat Treppen oder eine weiche Kante |
 | F3 Die Pixel von `draw` rechnet das Modell | Konflikt mit E12 („Golden Images mit Toleranz“) | keine | man sieht es nicht; es entscheidet, ob es J3 gibt (Satz 4) |
 | F4 Die Stücke eines Strichs | Wurzel | **K3** | auf der Wand von SZ-16 in Cue 3: An jeder Naht ein dunklerer Punkt, oder keiner |
 | F5 Was ein Zeichen-Operator von einem Element liest | Wurzel; offen seit E12 („S10“) | **K4** | beim Schreiben: SZ-16 läuft, wie es dasteht, oder bekommt einen Fehler |
-| F6 Auf welcher Ebene die Slots von `draw-strokes` rechnen | Wurzel | **K5** | beim Schreiben: SZ-16 Zeile 58 liest `s.born`, eine `ShowTime`; auf der GPU ein Fehler |
+| F6 Auf welcher Ebene die Slots von `draw-strokes` rechnen | Wurzel; berührt `kern.md` 9.2 und [[GPU-28]] | **K5** | beim Schreiben: SZ-16 Zeile 58 liest `s.born`, eine `ShowTime`; auf der GPU ein Fehler |
 | F7 Was eine Aufrufstelle ist | Wurzel | keine | kein Programm eines Szenarios oder des Korpus trennt die Antworten (Satz 4) |
-| P1 bis P14 | kleine Fragen | keine | folgen entschiedenem Text oder einem Vorbild; kein Programm trennt ihre Antworten |
+| F8 Eine Kurve weitergeben | Wurzel; liest [[GPU-39]] | **K6** | beim Schreiben: SZ-16 Zeile 46 legt im `fn` von `fold` die Kurve eines Stücks in einen neuen `Stroke` |
+| F9 Der Treffertest kommt später | Konflikt mit deiner Karte F6 bei [[ADR-0058]] | keine | kein Programm eines Szenarios oder des Korpus testet einen Treffer (Satz 4) |
+| P1 bis P17 | kleine Fragen | keine | folgen entschiedenem Text oder einem Vorbild; kein Programm trennt ihre Antworten |
 | T1 bis T3 | Fragen an die Werkzeuge | keine | sagen nichts über Fuga |
 | Z1 bis Z10 | Folgerungen | keine | folgen aus entschiedenem Text und den Antworten |
 
@@ -59,8 +61,11 @@ Willst du zu einem Punkt ohne Karte eine, bekommt er eine (ADR-0079 Satz 5).
 | „Das Format eines Rasters folgt seinem Texel-Typ: `Color` 16 Bit Float, …“ | E9 Regel 15 | [[RASTER-50]] |
 | „Die Slots von `draw` und die Delegates von `filter`, `fold` und `iterate` bekommen die Codes des `fn`, wie 9.1 sagt.“ | `kern.md` 9.1 | [[PURE-11]] |
 | „Textur pro Element bleibt erlaubt, mit Warnung W03.“ | E12 | [[GPU-68]] |
+| „| Feld wechselnder Größe im GPU-Delegate lesen | nur Felder fester Größe | E12 | E-GPU-03 (F17) |“ und „| Geometrie im Delegate lesen | Slots von `draw` | E12 | wie F17 |“ | `kern.md` 9.2, Zeilen der Liste | [[GPU-28]], [[GPU-39]] |
+| „Ein anderes Schlüsselwort, ein Schlüsselwort zum zweiten Mal und ein fehlendes `:tick` meldet der Prüfer mit `E-FORM-03`.“ | Islands | [[ISLAND-14]], dazu die Liste in [[ISLAND-12]] |
+| „Die Stelle enthält den Zweig immer; der Zweig eines `match` ist sein Fall, nicht seine Position.“ | Swap | [[SWAP-09]] |
 | „Gibt das Modell einem Programm Werte, gibt die Engine dieselben Befunde und in jedem Tick denselben Wert und dieselben Wirkungen, auf der CPU auf das Bit.“ | ADR-0054 Satz 2 | |
-| „`draw`, Geometrie und Treffertest kommen mit den Kurven in ein eigenes Paket. Hier bleiben die GPU-Slots als Ort, E-GPU-03, der Raum, Color und W03.“ | ADR-0058, Karte F6 „A: Später, mit den Kurven“ | |
+| „draw, Geometrie und Treffertest kommen mit den Kurven in ein eigenes Paket. Hier bleiben die GPU-Slots als Ort, E-GPU-03, der Raum, Color und W03.“ | ADR-0058, Karte F6 „A: Später, mit den Kurven“ | |
 | Maßstab in Stufen J0 bis J3 | Karte 1 des Plans, „A: Ja, Stufen J0 bis J3“ (15.12.2026, 15:09:50 UTC) | |
 | „`Id` ist ein CPU-Typ: vergleichbar, als Schlüssel erlaubt, sonst undurchsichtig. Quellen: `(event-id e)`, `(new-id salz…)`, `(id-of teil…)`. In GPU-Sammlungen ist die Identität Platz plus Generation (E8).“ | `kern.md` 4.6 Nr. 1 | teils [[IFACE-01]], [[EACH-21]], [[COLL-15]], [[GPU-33]] |
 | „`(random salz)` kommt aus dem Seed der Island, der Aufrufstelle, dem Tick und dem Salz, ohne Session. `(hash …)` hängt nur an den Argumenten. Im Pixel-Delegate ist die Position als Salz nötig (E8, E9). Nachtrag vom 03.12.2026 (NF Schritt 2): `random` und `new-id` lesen Tick und Kontext und sind nicht umgebungsfrei; `hash`, `id-of` und `event-id` sind es. Wer einen Wert nur aus einem Seed will, nimmt `hash`; der Name für eine Zahl zwischen 0 und 1 daraus gehört NM und soll sich von `random` deutlich unterscheiden (`31` hat beides verwechselt).“ | `kern.md` 4.6 Nr. 2 | teils [[PURE-49]] (proposed), [[FN-20]] |
@@ -74,28 +79,30 @@ Willst du zu einem Punkt ohne Karte eine, bekommt er eine (ADR-0079 Satz 5).
 
 ### F1 Längen im Raum des Zeichnens (Wurzel, Karte K1)
 
-**Frage.** In welcher Einheit stehen Breiten, Radien und Größen beim Zeichnen? Die Lagen sind entschieden: 0 bis 1 in beiden Richtungen ([[RASTER-12]]). Auf einem Bild mit 16:9 ist eine Einheit waagrecht aber 1,78-mal so lang wie senkrecht, und eine Breite in diesem Raum gäbe liegende Ellipsen statt runder Pinsel (`plan-durchsicht-2026-12-15.md` 3.2). E12 ließ es offen: „Koordinatenraum für 2D (0 bis 1 in beiden Richtungen oder Höhe als Einheit)“.
+**Frage.** In welcher Einheit stehen Breiten, Radien und Größen beim Zeichnen? Die Lagen sind entschieden: 0 bis 1 in beiden Richtungen ([[RASTER-12]]). Auf einem Bild mit 16:9 ist eine Einheit waagrecht aber 1,78-mal so lang wie senkrecht, und eine Breite in diesem Raum gäbe liegende Ellipsen statt runder Pinsel (`plan-durchsicht-2026-12-15.md` 3.2). E12 ließ den Raum offen: „Koordinatenraum für 2D (0 bis 1 in beiden Richtungen oder Höhe als Einheit)“; [[RASTER-12]] hat für die Lagen die erste Möglichkeit gewählt. Für die Längen nennt der Plan in 3.2 drei Antworten; A, B und C hier sind seine a, b und c.
 
 **Programme von der Bühne.** Der Korpus schreibt beides. Wie Pixel: SZ-12 Zeile 84 `(draw-lines gebogen :width (fn [s] (/ 3.0 (+ 1.0 s.tiefe))) …)` und Zeile 85 `(draw-points pollen :size 2.0 …)`, SZ-11 Zeile 87 `:size 2.0`, SZ-03 Zeile 53 `:size (fn [t] (* 4.0 …))`, 31-daten Zeile 67 `:width (fn [s] (/ 4.0 …))`, 33-schritte Zeile 51 `:width 4.0`. Wie Bruchteile des Bildes: SZ-03 Zeile 56 `:radius (fn [h] (* 0.08 h.staerke))`, 24-delegates Zeile 45 `(draw-circle (vec2 … 0.5) 0.02)`, 26-schwarm Zeile 57 `(triangle 0.006)`, 16-abend und SZ-07 `(text "Pause" :size 0.08)`. In SZ-16 kommt die Breite vom Stift (`:width s.width`); welche Zahl der Stift liefert, legt dieselbe Einheit fest.
 
 **Antworten**, auf einer Wand mit 1920 × 1080:
 
-| | A: Höhe des Bildes | B: Pixel des Ziels | C: `x` von 0 bis 16/9 |
+| | A: Höhe des Bildes | B: `x` von 0 bis 16/9 | C: Pixel des Ziels |
 | --- | --- | --- | --- |
-| Satz | Breiten, Radien und andere Längen messen in der Höhe des Ziels; Lagen bleiben 0 bis 1 | Längen messen in Texeln des Ziels; Lagen bleiben 0 bis 1 | Lagen und Längen messen in der Höhe; `x` geht von 0 bis Breite durch Höhe |
-| SZ-12, Linie mit `:width 3.0` | 3 Bildhöhen breit: Die Wand ist grün. Umschreiben auf 0.003 (3,2 px) | 3 px | 3 Bildhöhen, wie A |
-| SZ-03, Halo mit `:radius 0.08` | 86 px | 0,08 px, unsichtbar. Umschreiben auf 86.0 | 86 px |
-| SZ-16, Strich mit Breite 0.004 vom Stift | 4,3 px an der Wand, 5,8 px auf einem Display mit 2560 × 1440, immer derselbe Teil des Bildes | eine Breite 4.0 ist überall 4 Pixel des Ziels: Zeigt dieselbe Show eine Wand mit 3840 × 2160, ist der Strich halb so dick | wie A |
-| `(vec2 0.5 0.5)` | Mitte des Bildes | Mitte des Bildes | links von der Mitte; die Mitte ist `(vec2 0.889 0.5)`. Ändert [[RASTER-12]] und braucht eine neue Entscheidung |
-| umzuschreiben | 5 Programme mit Pixel-Zahlen (SZ-03 `:size`, SZ-11, SZ-12, 31, 33) | 5 Programme mit Bruchteilen (SZ-03 `:radius`, 24, 26, 16, SZ-07) | jedes Programm mit einer Lage `x`, dazu die 5 von A |
+| Satz | Längen messen in der Höhe des Ziels; Lagen bleiben 0 bis 1 | Lagen und Längen messen in der Höhe; `x` geht von 0 bis Breite durch Höhe | Längen messen in Texeln des Ziels; Lagen bleiben 0 bis 1 |
+| SZ-12, `:width 3.0` | 3 Bildhöhen: Die Wand ist grün. Umschreiben auf 0.003 (3,2 px) | wie A | 3 px |
+| SZ-03, `:radius 0.08` | 86 px | 86 px | 0,08 px, unsichtbar. Umschreiben auf 86.0 |
+| SZ-16, Breite 0.004 vom Stift | 4,3 px an der Wand, 5,8 px am Display mit 2560 × 1440: immer derselbe Teil des Bildes | wie A | eine Breite 4.0 ist überall 4 Pixel: An einer Wand mit 3840 × 2160 ist der Strich halb so dick |
+| `(vec2 0.5 0.5)` | Mitte des Bildes | links von der Mitte; die Mitte ist `(vec2 0.889 0.5)`. Ändert [[RASTER-12]] | Mitte des Bildes |
+| umzuschreiben | 5 Programme mit Pixel-Zahlen (SZ-03 `:size`, SZ-11, SZ-12, 31, 33) | jedes Programm mit einer Lage `x`, dazu die 5 von A | 5 Programme mit Bruchteilen (SZ-03 `:radius`, 24, 26, 16, SZ-07) |
 
-**Beispiel unter jeder Antwort.** Ein Ziel mit 8 × 2 Texeln, ein Strich von (0.0625, 0.25) nach (0.9375, 0.25), also durch die Mitten der oberen Zeile, mit `:width 2.0` (Deckung nach K2 A):
+**Beispiel unter jeder Antwort.** Ein Ziel mit 16 × 9 Texeln und ein Strich aus einem einzigen Eckpunkt bei (0.5, 0.5) mit Breite 0.5, also ein runder Punkt (Deckung nach K2 A):
 
-- A: 2 Höhen breit, deckt alles: beide Zeilen 1.0.
-- B: 2 Texel breit: obere Zeile 1.0, untere 0.5.
-- C: wie A.
+- A: eine runde Scheibe, 4,5 Texel breit und hoch, in der Mitte des Bildes, in den Spalten 5 bis 10 und Zeilen 2 bis 6; ihre mittlere Zeile ist 0.25, 1.0, 1.0, 1.0, 1.0, 0.25.
+- B: dieselbe Scheibe um Spalte 4,5 statt um Spalte 8, also links von der Mitte, in den Spalten 2 bis 6.
+- C: ein halbes Texel breit: Deckung 0.125 in zwei Texeln der Zeile 4, sonst nichts.
 
-**Empfehlung: A.** Eine Show läuft auf Ausgängen verschiedener Auflösung (SZ-08, SZ-10, und in SZ-16 selbst Wand und Display); unter A sieht sie auf jedem gleich aus, wie [[RASTER-12]] es für die Lagen schon sagt. Gemessen wird in der Höhe, damit ein Pinsel rund bleibt; E12 nannte genau diese Möglichkeit. Der Preis: Breiten sind kleine Zahlen (0.004 statt 4.0), und fünf Programme schreiben sie um, sobald ihre Operatoren kommen (Zeichnen Teil 2); dieser Bau ändert an ihnen nichts. B passt zu den Pixel-Zahlen des Korpus, aber die Show sieht auf jeder Auflösung anders aus. C gäbe quadratische Einheiten für Lagen und Längen, aber verschiebt jede Lage und ändert eine Entscheidung von dir.
+Zur Karte kommt, wie Plan 3.2 es vorsieht, ein Bild desselben Strichs aus SZ-16 unter A, B und C auf 16:9.
+
+**Empfehlung: A.** Eine Show läuft auf Ausgängen verschiedener Auflösung (SZ-08, SZ-10, und in SZ-16 selbst Wand und Display); unter A sieht sie auf jedem gleich aus, wie [[RASTER-12]] es für die Lagen schon sagt. Gemessen wird in der Höhe, damit ein Pinsel rund bleibt. Der Preis: Breiten sind kleine Zahlen (0.004 statt 4.0), und fünf Programme schreiben sie um, sobald ihre Operatoren kommen (Zeichnen Teil 2); dieser Bau ändert an ihnen nichts. B gäbe quadratische Einheiten für Lagen und Längen, verschiebt aber jede Lage und ändert [[RASTER-12]], eine Entscheidung von dir. C passt zu den Pixel-Zahlen des Korpus, aber die Show sieht auf jeder Auflösung anders aus.
 
 ### F2 Wie eine Form ein Texel deckt (Wurzel, Karte K2)
 
@@ -119,17 +126,22 @@ Willst du zu einem Punkt ohne Karte eine, bekommt er eine (ADR-0079 Satz 5).
 
 Ein Ziel mit 8 × 2 Texeln, ein waagrechter Strich von (0.0625, 0.375) nach (0.9375, 0.375), Breite 0.5: unter A obere Zeile 0.6875, 0.75, 0.75, 0.75, 0.75, 0.75, 0.75, 0.6875 (an den runden Enden weniger), untere Zeile 0.1875, 0.25, …, 0.25, 0.1875; unter B oben 1, unten 0.
 
-**Warum 16 Probepunkte und nicht der Abstand zum Rand.** Eine weiche Kante ginge auch über den Abstand der Mitte zum Rand („Deckung 0,5 minus Abstand in Texeln“). Für Striche und Kreise sieht das wie A aus, aber zwei Dreiecke mit gemeinsamer Kante decken ein Texel an der Kante dann je zur Hälfte, und übereinander gemischt bleibt eine helle Linie, wo keine sein soll. Mit Probepunkten gehört jeder Punkt genau einem Dreieck (P5), und die Linie gibt es nicht. Was A von der Abstandsrechnung unterscheidet, sieht man nur an solchen Kanten und in den letzten Bits; das allein wäre keine Karte (ADR-0079 Satz 2), darum steht es hier und nicht auf K2.
+**Warum 16 Probepunkte und nicht der Abstand zum Rand.** Eine weiche Kante ginge auch über den Abstand der Mitte zum Rand („Deckung 0,5 minus Abstand in Texeln“). Für Striche und Kreise sieht das wie A aus, aber zwei Dreiecke mit gemeinsamer Kante decken ein Texel an der Kante dann je zur Hälfte, und übereinander gemischt bleibt eine helle Linie, wo keine sein soll. Mit Probepunkten gehört jeder Punkt genau einem Dreieck (P5), und die Linie gibt es nicht. Was A von der Abstandsrechnung unterscheidet, sieht man nur an solchen Kanten und in den letzten Bits; kein Programm eines Szenarios oder des Korpus zeichnet solche Kanten, darum steht es hier und nicht auf K2.
 
 **Empfehlung: A.** Eine Projektion zeigt Treppen deutlich, und Julias Striche sind schräg. A ist auf der GPU rechenbar wie auf der CPU: Der Shader prüft dieselben 16 Punkte. B ist schneller und einfacher, sieht aber nach 1990 aus.
 
 ### F3 Die Pixel von `draw` rechnet das Modell (Konflikt mit E12, keine Karte)
 
-**Konflikt.** E12 sagt: „Prüfung: für `draw` ist die Referenz der nicht optimierte Pfad auf lavapipe, dazu Golden Images mit Toleranz. "CPU gegen GPU" gilt für `generate`, Lifting und Pools.“ Danach gäbe das Modell für `draw` keine Pixel, und eine Engine würde gegen Bilder mit Toleranz geprüft. Später entschiedener Text sagt anderes: [[ADR-0054]] Satz 2 („auf der CPU auf das Bit“) gilt für jedes Programm, dem das Modell Werte gibt; Karte F1 von [[ADR-0058]] gibt jedem Wert auf der GPU den Wert der CPU-Referenz ([[GPU-16]]); und die Stufe J3, die du auf Karte 1 des Plans gewählt hast, heißt „Das Bild ist bestimmt, auf das Bit“. Kein Text sagt, welcher gilt.
+**Konflikt.** E12 sagt: „Prüfung: für `draw` ist die Referenz der nicht optimierte Pfad auf lavapipe, dazu Golden Images mit Toleranz. "CPU gegen GPU" gilt für `generate`, Lifting und Pools.“ Danach gäbe das Modell für `draw` keine Pixel. Später entschiedener Text sagt anderes: [[ADR-0054]] Satz 2 („auf der CPU auf das Bit“) gilt für jedes Programm, dem das Modell Werte gibt; Karte F1 von [[ADR-0058]] gibt jedem Wert auf der GPU den Wert der CPU-Referenz ([[GPU-16]], dessen Erklärung `draw` bis zu diesem Paket ausnimmt: „`draw` kommt später“); und die Stufe J3, die du auf Karte 1 des Plans gewählt hast, heißt „Das Bild ist bestimmt, auf das Bit“.
 
-**Empfehlung.** Das Modell rechnet die Pixel von `draw` und von `draw-strokes` wie die von `generate`: Texel für Texel nach F2, mit den Slots als Rechnung auf der CPU. Der Satz aus E12 über lavapipe und Golden Images gilt nicht mehr; die Engine wird an `draw` geprüft wie an allem anderen ([[ADR-0054]]). Auf der GPU gilt [[AN-03]] auch für die Deckung: Ein Probepunkt genau an einer Kante kann auf der GPU auf die andere Seite fallen, weil eine Rechnung mit `Float` dort umgeordnet werden darf; mehr nicht. Eine neue Annahme braucht es dafür nicht.
+**Antworten.**
 
-**Warum keine Karte.** Auf der Bühne sieht man den Unterschied nicht; er entscheidet, ob es J3 gibt (ADR-0079 Satz 4). Die Gegenantwort, E12 bleibt und `draw` hält im Modell immer an, ließe SZ-16 nie über J2 hinauskommen.
+- **Das Modell rechnet die Pixel (Empfehlung).** `draw` und `draw-strokes` rechnen im Modell wie `generate`, Texel für Texel nach F2 und P17, mit den Slots als Rechnung auf der CPU; die Engine auf der CPU wird daran gemessen wie an allem anderen ([[ADR-0054]]). Lavapipe und Golden Images mit Toleranz bleiben als Prüfung des Wegs über die GPU, wo [[AN-03]] Abweichungen erlaubt; die Referenz ist das Modell, nicht lavapipe. Der Satz aus E12 gilt dann nur noch für die GPU.
+- **E12 bleibt ganz.** Die Referenz für `draw` ist lavapipe, und das Modell hält an `draw` immer an. SZ-16 käme nie über J2 hinaus.
+
+**Empfehlung: die erste.** Sie nimmt E12 nur dort zurück, wo später entschiedener Text schon anders sagt. Auf der GPU gilt [[AN-03]] auch für die Deckung: Ein Probepunkt genau an einer Kante kann dort auf die andere Seite fallen, weil eine Rechnung mit `Float` umgeordnet werden darf; eine neue Annahme braucht es dafür nicht.
+
+**Warum keine Karte.** Auf der Bühne sieht man den Unterschied nicht; er entscheidet, ob es J3 gibt (ADR-0079 Satz 4).
 
 ### F4 Die Stücke eines Strichs (Wurzel, Karte K3)
 
@@ -153,11 +165,11 @@ Ein Ziel mit 8 × 2 Texeln, ein waagrechter Strich von (0.0625, 0.375) nach (0.9
 
 Unter A ist die Naht in Texel 1 und 2 dichter; unter B nicht. An den Enden fehlt unter jeder Antwort etwas, weil das runde Ende nicht das ganze Texel deckt.
 
-**Empfehlung: B.** Du hast auf K2 die Stücke gewählt, damit der Strich dem Stift folgt; B zeigt ihn dann ohne Nähte, ohne dass SZ-16 sich ändert. Derselbe Satz macht auch einen einzelnen Strich, der sich selbst kreuzt, an der Kreuzung nicht dichter. Der Preis: `draw-strokes` liest ein weiteres Feld nach Namen, `id` (F5); hat ein Record keins, ist jedes Element ein eigener Strich.
+**Empfehlung: B.** Du hast auf K2 die Stücke gewählt, damit der Strich dem Stift folgt; B zeigt ihn dann ohne Nähte, ohne dass SZ-16 sich ändert. Der Preis: `draw-strokes` liest ein weiteres Feld nach Namen, `id` (F5); hat ein Record keins, ist jedes Element ein eigener Strich.
 
 ### F5 Was ein Zeichen-Operator von einem Element liest (Wurzel, Karte K4)
 
-**Frage.** `draw-strokes` muss von jedem Element die Kurve, die Breite und die Farbe kennen. E12 ließ offen, wie: „S10, Zeichen-Operator verlangt "Record mit Feld `curve`"“. 15-strich-leben nennt in Zeile 113 bis 115 zwei Wege: „Interface (HasCurve) oder ein fester Huellen-Typ (Drawn :curve … :data …)?“.
+**Frage.** `draw-strokes` muss von jedem Element die Kurve, die Breite und die Farbe kennen. E12 ließ offen, wie: „S10, Zeichen-Operator verlangt "Record mit Feld `curve`"“. 15-strich-leben schreibt dazu in einem Kommentar (Zeilen 112 bis 114): „BEFUND S10: draw-strokes verlangt "einen Record mit einem Feld curve". Das ist eine“ / „Anforderung an die Gestalt des Records, kein fester Typ. Interface (HasCurve)“ / „oder ein fester Huellen-Typ (Drawn :curve … :data …)?“.
 
 **Programm.** SZ-16 Zeilen 56 bis 62: `(|> strokes (draw-strokes :grow … :offset … :color …))` über einer Liste von `Stroke` mit den Feldern `id`, `curve`, `color`, `width` und `born`. Es nennt weder Kurve noch Breite. So schreibt der ganze Korpus: `draw-points` zeichnet an `t.pos`, ohne es zu nennen (SZ-03 Zeile 52), `draw-lines` zwischen `s.a` und `s.b` (31-daten Zeile 67).
 
@@ -175,12 +187,16 @@ Unter A ist die Naht in Texel 1 und 2 dichter; unter B nicht. An den Enden fehlt
 
 **Frage.** E12: „Slots sind Delegates mit Ebene: Instanz auf der CPU, Instanz auf der GPU, Eckpunkt, Pixel.“ Welche Ebene haben `:width`, `:color` und `:grow` von `draw-strokes`, die einmal je Strich rechnen?
 
-**Programm.** SZ-16 Zeile 58: `:grow (fn [s] (smoothstep 0 0.4 (- t (seconds s.born))))`. `s.born` ist eine `ShowTime`, eine ganze Zahl mit 128 Bit (`TIME-02` in PR 261). WGSL kennt keine solche Zahl; in einem GPU-Körper liegt `(seconds s.born)` nicht in der Teilmenge für WGSL ([[GPU-22]]). Der Fehlerfall F17 des Korpus erwartet für `(length-of s.curve)` in `:color` den Code `E-GPU-03` und schreibt als Meldung „Feld 'curve' hat wechselnde Groesse und ist im GPU-Delegate nicht lesbar. Lesbar sind id, color, width, born.“; er nahm `:color` als GPU-Slot an.
+**Programm.** SZ-16 Zeile 58: `:grow (fn [s] (smoothstep 0 0.4 (- t (seconds s.born))))`. `s.born` ist eine `ShowTime`, eine ganze Zahl mit 128 Bit (`TIME-02` in PR 261).
+
+**Was es berührt.** E12 und `kern.md` 9.2 nahmen an, `:color` von `draw-strokes` rechne auf der GPU. Die Liste in 9.2 hat die Zeile „| Feld wechselnder Größe im GPU-Delegate lesen | nur Felder fester Größe | E12 | E-GPU-03 (F17) |“, und F17 ist `:color` an `draw-strokes`. [[GPU-28]] („Ein Feld wechselnder Größe im GPU-Delegate zu lesen ist ein Fehler.“) sagt in seiner Erklärung „Im Dokument ist es `:color` an `draw-strokes`, das eine Kurve liest“ und hat genau diesen Aufruf als Beispiel. Die Meldung von F17 lautet „Feld 'curve' hat wechselnde Groesse und ist im GPU-Delegate nicht lesbar. Lesbar sind id, color, width, born.“
+
+**Annahme.** Dass `(seconds s.born)` auf der GPU nicht geht, sagt kein entschiedener Text: `ShowTime` hat feste Größe, aber WGSL kennt keine ganze Zahl mit 128 Bit, und ob der Compiler sie dort nachbildet, sagt niemand. Unter B müsste der Bau das klären; unter A stellt sich die Frage nicht.
 
 **Antworten.**
 
-- **A: Je Strich auf der CPU (Empfehlung).** `:width`, `:color` und `:grow` rechnen einmal je Strich und Tick auf der CPU; `:offset` je Eckpunkt und `:fragment` je Pixel auf der GPU. SZ-16 läuft. F17 bleibt ein Fehler mit `E-GPU-03`, weil [[GPU-39]] Geometrie in jedem Delegate verbietet; nur seine Meldung sagt „Delegate“ statt „GPU-Delegate“ (Z5).
-- **B: Je Strich auf der GPU.** Wie F17 es las. SZ-16 Zeile 58 ist ein Fehler; das Programm rechnet das Alter vorher auf der CPU, etwa in einem `for-each`, das jedem Strich ein Feld `alter` gibt.
+- **A: Je Strich auf der CPU (Empfehlung).** `:width`, `:color` und `:grow` rechnen einmal je Strich und Tick auf der CPU; `:offset` je Eckpunkt und `:fragment` je Pixel auf der GPU. SZ-16 läuft. F17 bleibt ein Fehler mit `E-GPU-03`, aber nach [[GPU-39]] („Geometrie im Delegate zu lesen ist ein Fehler.“), nicht nach [[GPU-28]]; seine Meldung sagt „im Delegate“ statt „im GPU-Delegate“ (Z5). [[GPU-28]] behält seinen Text und bekommt ein Beispiel an `:fragment`, das eine Kurve liest; der Fall F17 in `kern.md` 9.2 gehört dann zur Zeile „Geometrie im Delegate lesen“.
+- **B: Je Strich auf der GPU.** Wie E12 und F17 es lasen. SZ-16 Zeile 58 ist ein Fehler, sofern `ShowTime` auf der GPU nicht geht; das Programm rechnet das Alter vorher auf der CPU, etwa in einem `for-each`, das jedem Strich ein Feld `alter` gibt.
 
 **Beispiel.** `(draw-strokes strokes :grow (fn [s] (if (> (seconds s.born) 1.0) 1.0 0.5)))`: unter A gezeichnet, unter B ein Fehler am Slot, weil er nicht in der Teilmenge für WGSL liegt ([[GPU-22]]).
 
@@ -190,11 +206,36 @@ Unter A ist die Naht in Texel 1 und 2 dichter; unter B nicht. An den Enden fehlt
 
 **Frage.** `random` und `new-id` hängen an der Aufrufstelle. Was ist sie? Am Text gemessen (Zeile und Spalte) ändert jede Zeile darüber alle Zufallswerte darunter, auch beim Swap; am Weg der Namen gemessen nur, was im selben Namen steht.
 
-**Empfehlung.** Die Aufrufstelle ist der Weg zum Aufruf: das Modul, die Island oder Definition, in der er steht, die Namen der `let`-Bindungen von außen nach innen bis zu ihm und seine Nummer unter den Aufrufen von `random` (oder `new-id`) unter dem innersten Namen, in der Folge des Texts; `random`, `random2` und `random3` zählen zusammen, `new-id` für sich. Steht er in einem Operator, steht die Aufrufstelle des Operators davor, so wie ein Operator ohne Zustand `(entered?)` „an seiner Aufrufstelle“ liest ([[DEFOP-17]]). Ein `fn` zählt dort, wo er steht ([[FN-20]]). Ein Element eines `for-each` gehört nicht zur Aufrufstelle von `random`; wer je Element andere Zahlen will, gibt Index oder Schlüssel als Salz, wie SZ-03 und 26-schwarm es tun. Bei `new-id` gehört der Element-Schlüssel dazu, wie E8 es sagt.
+**Empfehlung.** Die Aufrufstelle ist der Weg zum Aufruf: das Modul, die Island oder Definition, in der er steht, von außen nach innen die Namen der `let`-Bindungen und die Zweige bis zu ihm (der Dann- oder Sonst-Zweig eines `if`, der Fall eines `match`, wie [[SWAP-09]] es für die Stelle einer Instanz sagt: „der Zweig eines `match` ist sein Fall, nicht seine Position“), und seine Nummer unter den Aufrufen derselben Art unter dem innersten Namen oder Zweig, in der Folge des Texts; `random`, `random2` und `random3` zählen zusammen, `new-id` für sich. Steht er in einem Operator, steht die Aufrufstelle des Operators davor, so wie ein Operator ohne Zustand `(entered?)` „an seiner Aufrufstelle“ liest ([[DEFOP-17]]). Ein `fn` zählt dort, wo er steht ([[FN-20]]). Ein Element eines `for-each` gehört nicht zur Aufrufstelle von `random`; wer je Element andere Zahlen will, gibt Index oder Schlüssel als Salz, wie SZ-03 und 26-schwarm es tun. Bei `new-id` gehört der Element-Schlüssel dazu, wie E8 es sagt.
+
+**Warum nicht wie beim Swap.** Beim Swap ordnet die Stelle einer Instanz mit Zustand alte und neue Fassung einander zu, „erst über den unveränderten Aufruf, Wert-Literale nicht mitgezählt, dann über die Reihenfolge der übrigen“ ([[SWAP-05]]). Eine Zufallszahl hat keine alte Fassung, mit der sie verglichen würde: Auch der erste Lauf einer Fassung muss sie kennen, und jeder Lauf derselben Fassung gibt dieselbe. Darum zählt die Nummer schlicht in der Folge des Texts. Die offene Frage [[NR-60]] (eine Zelle ohne eindeutige Stelle) betrifft das nicht, weil die Nummer jede Aufrufstelle eindeutig macht.
 
 **Beispiele**, im ersten Tick von `main`, gerechnet nach P12 und P13. `(let [a (random 1) b (random 1)] (= a b))` ist `false`: `a` ist 0.8528566, `b` 0.36111104 (zwei Namen). `(let [a [(random 1) (random 1)]] (= (first a) (last a)))` ist `false`: 0.8528566 und 0.7350613 (Nummer 0 und 1 unter `a`). `(for-each [i (range 3)] (random))` gibt dreimal 0.69526833; `(for-each [i (range 3)] (random i))` gibt 0.6064759, 0.6306047, 0.1399427. Fügt ein Swap vor `a` eine Bindung `z` ein, behält `a` seine Zahlen; schreibt er in `a` vor den Aufruf ein zweites `random`, bekommt der alte die Nummer 1 und andere Zahlen.
 
 **Warum keine Karte.** Kein Programm eines Szenarios oder des Korpus trennt die Antworten: Alle Aufrufe von `random` im Korpus stehen mit Salz in einem `:init` oder einem Element-Körper (26-schwarm, SZ-03, 02, 20a, 20b) oder werden nach Z2 zu `hash-float`.
+
+### F8 Eine Kurve weitergeben (Wurzel, Karte K6)
+
+**Frage.** [[GPU-39]]: „Geometrie im Delegate zu lesen ist ein Fehler.“ `kern.md` 6.4 Nr. 1: „in Delegates nie lesbar“. Ist es schon Lesen, eine Kurve in einem Delegate weiterzugeben, in ein Feld, eine Bindung, eine Sammlung oder als Ergebnis?
+
+**Programm.** SZ-16 Zeilen 43 bis 47: Der `fn` von `fold` legt `s.curve`, die Kurve eines Stücks vom Stift, in einen neuen `Stroke`. Anders kommt eine Kurve aus einem Event nicht in die Liste der Striche, denn `fold` braucht einen Delegate.
+
+**Antworten.**
+
+- **A: Weitergeben ist kein Lesen (Empfehlung).** Lesen heißt, aus einer Geometrie etwas zu rechnen, etwa ihre Länge oder ihre Punkte. SZ-16 läuft. `(fn [s] (length-of s.curve))` bleibt `E-GPU-03`; in einem GPU-Körper ist eine Geometrie nach [[GPU-24]] auch weitergegeben ein Fehler.
+- **B: Jede Erwähnung ist Lesen.** SZ-16 Zeile 46 ist `E-GPU-03`, und eine Kurve aus einem Event kommt in keine Liste, bis ein Operator der Bibliothek das ohne Delegate kann.
+
+**Beispiel.** `(fold (list (Curve Vec2)) [(curve [(vec2 0.0 0.0)])] (fn [acc k] (append acc [k])))`: unter A eine Liste mit einer Kurve, unter B `E-GPU-03`. `(filter ks (fn [k] (> (length-of k) 1.0)))` mit `ks` einer Liste von Kurven: unter beiden `E-GPU-03`.
+
+**Empfehlung: A.** [[GPU-24]] unterscheidet schon „nicht lesbar“ und „eingefangen“, also Lesen und Haben. Programm 15 des alten Korpus ist „nach E12 korrigiert“ (`korpus/befunde.md`) und gibt in Zeile 65 in einem `fn` eine Kurve weiter (`(with s :curve (extend s.curve pts))`); E12 sah darin keinen Fehler. Unter A ist `extend` dort trotzdem Lesen, weil es aus der Kurve rechnet; das sagt das Paket, das `extend` bringt. Der Preis: Der Prüfer unterscheidet, ob ein Ausdruck eine Geometrie nur bewegt oder etwas aus ihr rechnet.
+
+### F9 Der Treffertest kommt später (Konflikt mit deiner Karte F6 bei Raster und GPU, keine Karte)
+
+**Konflikt.** Auf Karte F6 des Pakets Raster und GPU hast du „A: Später, mit den Kurven“ gewählt, und die Antwort sagte weiter: "draw, Geometrie und Treffertest kommen mit den Kurven in ein eigenes Paket. Hier bleiben die GPU-Slots als Ort, E-GPU-03, der Raum, Color und W03." ([[ADR-0058]]). Dieses Paket bringt `draw`, Geometrie und Kurven, aber keinen Treffertest.
+
+**Empfehlung.** Der Treffertest kommt mit dem Szenario, das ihn braucht, etwa Radieren durch Berühren. Für ihn bleibt E12 stehen: „Treffertest: auf der CPU für Geometrie-Werte (ungenau bei Verformung im Delegate), sonst ID-Raster mit Readback.“ N24 macht das ID-Raster schon möglich.
+
+**Warum keine Karte.** Kein Programm eines Szenarios oder des Korpus testet einen Treffer; man spürt die Verschiebung weder beim Schreiben noch auf der Bühne (ADR-0079 Satz 4). Willst du ihn hier, kommt er hier hinein, und das Paket wird um einen Operator und seine Beispiele größer.
 
 ## Kleine Fragen
 
@@ -220,15 +261,21 @@ Unter A ist die Naht in Texel 1 und 2 dichter; unter B nicht. An den Enden fehlt
 
 **P11 `over`.** `(over unten oben)` legt `oben` über `unten`: je Kanal oben + unten·(1 − oben.a), auf `Color`, und über Rastern Texel für Texel, weil `over` ein Texel-Operator ist ([[RASTER-30]], [[RASTER-31]]). So liest es [[EFFECT-06]] schon („Mit `an` wahr liegt `funken` über dem Hintergrund“), und SZ-16 Zeile 65 legt den Stift über das Bild.
 
-**P12 Die Rechnung von `hash`.** `hash` mischt die Argumente als Wörter zu 32 Bit nacheinander ein, h ← pcg(h xor w), mit h = 0 am Anfang und der Funktion `pcg` von Jarzynski und Olano (2020, „Hash Functions for GPU Rendering“). Ein `Int` ist ein Wort; eine `Float` ihre 32 Bit, −0.0 wie 0.0 und jedes NaN wie 0x7FC00000; `true` 1, `false` 0; ein Vektor oder eine `Color` ihre Komponenten; ein Text oder Keyword seine Länge in Bytes und dann die Bytes in UTF-8 zu je vier; ein Enum die Nummer seines Falls und dann sein Payload; ein Record seine Felder in ihrer Reihenfolge; ein `Id`, eine `StrokeId`, eine Zeit ihre Wörter. Das Ergebnis ist das Wort als `Int` ([[NUM-01]]); `hash-float` nimmt seine oberen 24 Bit mal 2⁻²⁴. Grund: Nur mit einer festen Rechnung gibt die Engine dasselbe Bit (ADR-0054); `pcg` braucht nur Rechnungen mit ganzen Zahlen und ist darum auf der GPU genau so ([[AN-03]]: „Schritte mit `Int` und `Bool` weichen nicht ab“). `true` und `1` geben dasselbe; das schadet nicht, weil `hash` nur eine Zahl gibt.
+**P12 Die Rechnung von `hash`.** `hash` mischt die Argumente als Wörter zu 32 Bit nacheinander ein, h ← pcg(h xor w), mit h = 0 am Anfang und der Funktion `pcg` von Jarzynski und Olano (2020, „Hash Functions for GPU Rendering“): s = w·747796405 + 2891336453, t = ((s >> ((s >> 28) + 4)) xor s)·277803737, pcg(w) = (t >> 22) xor t, alles modulo 2³². Ein `Int` ist ein Wort; eine `Float` ihre 32 Bit, −0.0 wie 0.0 und jedes NaN wie 0x7FC00000; `true` 1, `false` 0; ein Vektor oder eine `Color` ihre Komponenten in ihrer Folge; ein `String` oder `Keyword` seine Länge in Bytes und dann seine Bytes in UTF-8, je vier zu einem Wort, das erste Byte unten, das letzte Wort mit Nullbytes aufgefüllt; ein Enum ohne Payload die Nummer seines Falls ab 0; eine `ShowTime` ihre vier Wörter, eine `Duration` ihre zwei, das unterste zuerst. Ein Record, ein Enum mit Payload, eine Sammlung, ein Raster, eine Geometrie, eine Funktion, ein `Id` und eine `StrokeId` sind kein Argument von `hash`, sondern ein Fehler des Typs: Records bekämen `Hash` erst nach [[IFACE-07]] („`derive` ist eine Umschreibung auf `instance`, feldweise, für eine feste Menge von Interfaces der Bibliothek (`Lerp`, `Eq`, `Hash`, `Ord`, …)“), und das gehört zur Bibliothek; mit einem `Id` rechnet nach N38 niemand. Das Ergebnis ist das Wort als `Int` ([[NUM-01]]); `hash-float` nimmt seine oberen 24 Bit mal 2⁻²⁴. Grund: Nur mit einer festen Rechnung gibt die Engine dasselbe Bit (ADR-0054); `pcg` braucht nur Rechnungen mit ganzen Zahlen und ist darum auf der GPU genau so ([[AN-03]]: „Schritte mit `Int` und `Bool` weichen nicht ab“). `true` und `1` geben dasselbe; das schadet nicht, weil `hash` nur eine Zahl gibt.
 
-**P13 Seed, Tick und Sitzung.** Der Seed einer Island ist ihre Angabe `:seed` (ein `Int`), ohne sie 0; `main` hat 0. Der Tick ist die Nummer des Ticks der Island seit ihrem Start, als zwei Wörter. Der erste Tick hat die Nummer 0. `random` ist `hash-float` über diese Wörter in dieser Folge: den Seed, den `hash` des Wegs der Aufrufstelle als Text, die unteren und die oberen 32 Bit der Nummer des Ticks, dann das Salz. Der Weg als Text ist das Modul (ohne Modul leer), dann je mit `/` davor die Island oder Definition und die Namen der Bindungen, dann `#` und die Nummer: `(let [a (random 1)] a)` in `main` ohne Modul hat den Weg `/main/a#0`. Eine Sitzung kennt das Modell nicht; für `new-id` und `event-id` gibt es dort eine einzige. Ids aus verschiedenen Quellen (`event-id`, `new-id`, `id-of`) sind nie gleich.
+**P13 Seed, Tick und Sitzung.** Jede Island hat den Seed 0. Eine Angabe `:seed` am Kopf einer Island gibt es nicht: [[ISLAND-12]] zählt die Schlüsselwörter einer Island auf, und [[ISLAND-14]] macht jedes andere zu `E-FORM-03`. Zwei Islands bekommen trotzdem verschiedene Zahlen, weil die Aufrufstelle den Namen der Island enthält. Der Tick ist die Nummer des Ticks der Island seit ihrem Start im Lauf, der erste hat die Nummer 0. `random` ist `hash-float` über diese Wörter in dieser Folge: den Seed, den `hash` des Wegs der Aufrufstelle als Text, die unteren und die oberen 32 Bit der Nummer des Ticks, dann das Salz. Der Weg als Text ist das Modul (ohne Modul leer), dann je mit `/` davor die Island oder Definition, die Namen der Bindungen und die Zweige (`then`, `else`, beim `match` `case:` und der Name des Falls), dann `#` und die Nummer: `(let [a (random 1)] a)` in `main` ohne Modul hat den Weg `/main/a#0`. Die Sitzung aus E8 ist der Lauf, im Modell eine `Session` (`65-stored`): `random` hängt nicht an ihm und gibt nach einem Neustart dieselben Zahlen; `new-id` und `event-id` hängen an ihm und geben nach einem Neustart andere Ids, auch an derselben Aufrufstelle im selben Tick, so dass ein gespeichertes `Id` nie mit einem neuen zusammenfällt. Ids aus verschiedenen Quellen (`event-id`, `new-id`, `id-of`) sind nie gleich.
 
-**P14 `random` ohne Lage im Pixel-Delegate.** Hängt das Salz eines `random` im Delegate von `generate` oder in `:fragment` nicht von der Lage ab, gibt es `W-HINWEIS-17`; das Programm rechnet weiter, und alle Texel bekommen dieselbe Zahl. E9 sagt „braucht die Position als Salz“, `kern.md` 4.6 „ist die Position als Salz nötig“; als Fehler gelesen könnte niemand mehr ein ganzes Bild in einem Tick gleich zufällig färben (ein Blitz). E8 macht dasselbe für `new-id` zu einem Hinweis, nicht zu einem Fehler.
+**P14 `random` ohne Lage im Pixel-Delegate.** E8: „Im Pixel-Delegate ist die Pixel-Position als Salz nötig.“ E9: „`random` im Pixel-Delegate braucht die Position als Salz“. `kern.md` 4.6 Nr. 2: „Im Pixel-Delegate ist die Position als Salz nötig“. Also ist es ein Fehler, `E-ZUFALL-01`, wenn kein Salz eines `random` im Delegate von `generate` oder in `:fragment` den ersten Parameter des Delegates liest. Wer ein ganzes Bild in einem Tick mit derselben Zufallszahl färben will, ein Blitz etwa, rechnet sie außerhalb und fängt sie ein: `(let [r (random 1)] (generate (rel 1.0) (fn [p] (rgb r r r))))`. Ob ein Salz von der Lage abhängt, sieht der Prüfer daran, ob es den Parameter liest; mehr kann er nicht sehen.
+
+**P15 Die Formen von `random`.** `kern.md` 4.6 und E8 schreiben `(random salz)`; der Korpus ruft auch `random2` und `random3` (26-schwarm, SZ-03, 02, 20a, 20b). Das Salz ist frei: keins, eins oder mehrere, wie bei `(new-id salz…)` (E8). `random2` und `random3` geben `Vec2` und `Vec3`, jede Komponente wie `random` mit ihrer Nummer (0, 1, 2) als letztem Salz. Grund: So schreibt der Korpus, und die Nummer als Salz hält die Komponenten verschieden, ohne eine eigene Rechnung.
+
+**P16 Der Name `hash-float`.** `kern.md` 4.6 Nr. 2: „der Name für eine Zahl zwischen 0 und 1 daraus gehört NM und soll sich von `random` deutlich unterscheiden (`31` hat beides verwechselt)“. Bibliothek Teil 1 (NM) hat ihn nicht vergeben und `random` und `hash` zu Teil 2 gelegt; mit `kern.md` 4.6 kommt er hierher. `hash-float` sagt, woher die Zahl kommt, und teilt mit `random` keinen Wortteil.
+
+**P17 Die Rechnung beim Zeichnen.** Damit J3 auf das Bit gilt, rechnet das Zeichnen jeden Schritt in `Float` nach [[NUM-02]] und [[NUM-11]], in dieser Folge. Ein Probepunkt liegt bei ((Spalte + (a + 0.5)/4) / Breite, (Zeile + (b + 0.5)/4) / Höhe) mit a und b von 0 bis 3; für Längen kommt `x` mal Breite durch Höhe dazu (N25). Ein Strich: t = ((q − a)·(b − a)) / |b − a|², auf 0 bis 1 begrenzt, das Quadrat des Abstands |q − (a + t·(b − a))|², verglichen mit dem Quadrat der halben Breite, damit keine Wurzel nötig ist. Ein Dreieck: die drei Kantenfunktionen (b − a) × (q − a) mit der Regel „oben links“ (P5). Gemischt wird je Probepunkt; der Mittelwert ist die Summe der 16 Werte, Zeile für Zeile, mal 1/16. Ein Ziel aus `Color` nimmt den Mittelwert danach in 16 Bit ([[RASTER-50]]), am Ende des `draw`; ein Probepunkt beginnt mit diesem gespeicherten Wert. Auf der GPU gilt [[AN-03]] (F3).
 
 ## Fragen an die Werkzeuge
 
-**T1 Die Nummern der Fragen.** `model/spec.py` liest Fragen nur als `NR-` mit zwei Ziffern (`SHAPES`, Zeile 93). Vergeben sind NR-11 bis NR-99; NR-98 gehört dem Selbsttest, NR-99 nimmt PR 260, NR-68 PR 261. Nie vergeben waren NR-01 bis NR-10, NR-12 und NR-13. Dieses Paket braucht keine Frage; der Bau nimmt eine nur, wenn er eine Lücke findet. Empfehlung: ein eigener kleiner Pull Request der Art `tool` vor dem nächsten Paket, das eine Frage braucht, der Fragen mit zwei oder drei Ziffern erlaubt (nach NR-99 kommt NR-100) und dazu einen Fehler in `model/selftest.py` bekommt (`AGENTS.md` Regel 18). Die zwölf freien kleinen Nummern zu nehmen, ginge ohne Werkzeug, aber sie stünden vor den ältesten Fragen und sähen aus wie deren Vorgänger.
+**T1 Die Nummern der Fragen.** `model/spec.py` liest Fragen nur als `NR-` mit zwei Ziffern (`SHAPES`, Zeile 93). Vergeben sind NR-11 und NR-14 bis NR-99: NR-98 gehört dem Selbsttest, NR-69 und NR-99 nimmt PR 260, NR-68 PR 261. Nie vergeben waren NR-01 bis NR-10, NR-12 und NR-13; das sind die einzigen freien. Dieses Paket braucht keine Frage; der Bau nimmt eine nur, wenn er eine Lücke findet. Empfehlung: ein eigener kleiner Pull Request der Art `tool` vor dem nächsten Paket, das eine Frage braucht, der Fragen mit zwei oder drei Ziffern erlaubt (nach NR-99 kommt NR-100) und dazu einen Fehler in `model/selftest.py` bekommt (`AGENTS.md` Regel 18). Die zwölf freien kleinen Nummern zu nehmen, ginge ohne Werkzeug, aber sie stünden vor den ältesten Fragen und sähen aus wie deren Vorgänger.
 
 **T2 Wie die Beispiele zeigen, was gezeichnet ist.** Ein Raster aus `Color` schreibt das Modell so, wie [[RASTER-12]] ein Raster aus Zahlen schreibt, mit jeder Farbe als vier Zahlen in Klammern; eine Kurve als Folge ihrer Eckpunkte; ein `Id` gar nicht, weil es undurchsichtig ist: Beispiele vergleichen Ids mit `=`. Die genaue Schreibweise legt der Bau fest und nennt sie in „For Johannes“.
 
@@ -241,8 +288,8 @@ Unter A ist die Naht in Texel 1 und 2 dichter; unter B nicht. An den Enden fehlt
 - **Z3** SZ-16 Zeile 59: `(* (control wobble) (noise2 (+ (* p 0.01) t)))`. Unter K1 A ist `p` eine Lage von 0 bis 1 und `(* p 0.01)` fast fest: Der Strich zittert als Ganzes. Und `wobble` bis 0.8 schiebt um bis zu 0,8 Bildhöhen. Der Bau schlägt vor: `(* 0.01 (control wobble) (noise2 (+ (* p 8.0) t)))`. Das ist Text eines Szenarios und kommt einzeln in „For Johannes“.
 - **Z4** Die Beispiele von `SRC-05` und `SRC-06` (PR 260) schreiben `(curve)` als Platzhalter, weil die Kurve dem Paket Zeichnen gehört. Der Bau schreibt `(curve (list PenSample))`, die leere Kurve. Ihre Breite `:width 2.0` zeichnet dort niemand; sie bleibt.
 - **Z5** F17 im Fehlerkorpus bleibt `E-GPU-03` ([[GPU-39]]); unter K5 A sagt seine Meldung „im Delegate“ statt „im GPU-Delegate“.
-- **Z6** Weitergeben ist kein Lesen. [[GPU-24]] unterscheidet „nicht lesbar“ und „eingefangen“; „in Delegates nie lesbar“ meint also, aus einer Geometrie etwas zu rechnen. Der `fn` von `fold` in SZ-16 Zeilen 43 bis 50 legt `s.curve` in einen neuen `Stroke`: kein Fehler. `(fn [s] (length-of s.curve))` ist `E-GPU-03`. In einem GPU-Körper ist eine Geometrie nach [[GPU-24]] auch weitergegeben ein Fehler.
-- **Z7** Das Drehbuch für J1 von SZ-16 kann die Kurven jetzt schreiben, etwa `(curve [(PenSample :pos (vec2 0.2 0.5) :pressure 1.0 :tilt (vec2 0.0 0.0)) …])`, und Breiten nach K1, unter A etwa 0.004.
+- **Z6** Unter K6 A ist SZ-16 Zeile 46 kein Fehler; unter B schreibt der Bau SZ-16 um, sobald ein Operator Kurven ohne Delegate sammeln kann, und bis dahin hält SZ-16 dort.
+- **Z7** Das Drehbuch für J1 von SZ-16 kann die Kurven jetzt schreiben, etwa `(curve [(PenSample :pos (vec2 0.2 0.5) :pressure 1.0 :tilt (vec2 0.0 0.0)) …])`, und Breiten nach K1, unter A etwa 0.004. Das Drehbuch von PR 260 schreibt `:width 2.0`; unter K1 A deckt dieser Strich die ganze Wand, sobald J2 ihn zeichnet, und der Bau schreibt 0.004.
 - **Z8** Mit F7 ändert `(every-when true p)` die Aufrufstelle nicht: Die Hülle ist keine Bindung. [[ZS-20]] nimmt `random` und `new-id` trotzdem weiter aus; ob das Gesetz sie aufnimmt, ist eine eigene Entscheidung über [[ADR-0049]] und nicht Teil dieses Pakets.
 - **Z9** Der Satz aus E12 über lavapipe und Golden Images gilt nicht mehr (F3); [[ADR-0058]] Karte F6 nannte ihn als Grund, `draw` zu verschieben.
 - **Z10** Von `kern.md` 4.6 und 6.4 zählen danach alle sechs Sätze: 4.6 Nr. 1 und 2 und 6.4 Nr. 2 über die neuen Regeln, 6.4 Nr. 1 über [[GPU-39]], N1 und die Regel von PR 247, 6.4 Nr. 3 und 4 über PR 221 und, für die Längen, N25.
@@ -258,14 +305,14 @@ Unter den empfohlenen Antworten. Wo eine Karte anders ausgeht, steht dabei, was 
 - N3: „`Curve` oder `Mesh` ohne den Typ des Eckpunkts oder mit einem anderen Eckpunkt ist `E-ZEICHNEN-01`.“
 - N4: „`(curve xs)` ist die Kurve durch die Eckpunkte der Liste `xs` in ihrer Reihenfolge; zwischen zwei Eckpunkten läuft sie gerade.“
 - N5: „`(mesh xs)` ist das Mesh, in dem je drei aufeinanderfolgende Eckpunkte der Liste `xs` ein Dreieck sind; ein oder zwei übrige zeichnen nichts und geben eine Warnung zur Laufzeit.“
-- N6: „Eine Geometrie weiterzugeben, in eine Bindung, ein Feld, eine Sammlung oder als Ergebnis, ist kein Lesen; lesen heißt, aus ihr etwas zu rechnen.“
+- N6 (K6): „Eine Geometrie weiterzugeben, in eine Bindung, ein Feld, eine Sammlung oder als Ergebnis, ist kein Lesen; lesen heißt, aus ihr etwas zu rechnen.“ Unter K6 B entfällt N6.
 
 **`draw`** (68-draw)
 
 - N7: „`draw` ist ein eingebauter Operator: `(draw g …)` zeichnet das Mesh `g` in ein Raster und ergibt dieses Raster.“
 - N8: „Das Ziel von `draw` ist ein neues Raster der Größe `:size` oder, mit `:into z`, ein neues Raster mit dem Inhalt von `z`; ohne beide ist die Größe `(rel 1.0)`.“
 - N9: „`:size` und `:into` an einem Aufruf sind `E-ZEICHNEN-02`.“
-- N10: „Ein neues Ziel ist leer: jede Zahl 0, jede `Color` (0, 0, 0, 0).“
+- N10: „Ein neues Ziel ist leer: jede Zahl 0, jedes `Bool` false, jede `Color` (0, 0, 0, 0), jedes Enum sein erster Fall; hat der einen Payload, ist es `E-ZEICHNEN-03`.“
 - N11: „Mit `:instances xs` zeichnet `draw` die Geometrie einmal je Instanz: je Element einer Liste oder `Seq`, je belegtem Platz eines Pools, je Texel eines Rasters; ohne `:instances` einmal.“
 - N12: „Die Instanzen kommen in der Reihenfolge ihrer Sammlung, ein Pool nach Plätzen, ein Raster Zeile für Zeile; mit `:order (fn [i] k)` nach `k` aufsteigend, Gleiche in der Reihenfolge der Sammlung.“
 - N13: „Über die Texel eines Rasters ist `i` der Wert des Texels; ohne `:instances` ist `i` `(nothing)`.“
@@ -303,7 +350,7 @@ Unter den empfohlenen Antworten. Wo eine Karte anders ausgeht, steht dabei, was 
 **`Id`** (Kapitel 75-identity, Präfix `ID`)
 
 - N38: „`Id` ist ein Typ der CPU: Ids vergleichen mit `=`, ein `Id` ist ein Schlüssel, und sonst gibt es mit ihm nichts zu rechnen.“
-- N39: „`(event-id e)` gibt dem Event `e` ein `Id` aus Sitzung, Absender und dem Zähler der Events dieses Absenders: Zwei Events eines Absenders haben verschiedene, und wer dasselbe Event liest, bekommt dasselbe.“
+- N39: „`(event-id e)` gibt dem Event `e` ein `Id` aus Sitzung (dem Lauf), Absender und dem Zähler der Events dieses Absenders: Zwei Events eines Absenders haben verschiedene, und wer dasselbe Event liest, bekommt dasselbe.“
 - N40: „`(new-id salz…)` gibt ein `Id` aus Sitzung, Island, Aufrufstelle samt Element-Schlüssel, Tick und Salz; zwei sind nur gleich, wenn all das gleich ist.“
 - N41: „`(id-of teil…)` gibt ein `Id` nur aus den Argumenten: gleiche Argumente, gleiches `Id`.“
 - N42: „Ids aus `event-id`, `new-id` und `id-of` sind untereinander nie gleich.“
@@ -312,14 +359,14 @@ Unter den empfohlenen Antworten. Wo eine Karte anders ausgeht, steht dabei, was 
 
 **Zufall** (75-identity, Präfix `RAND`)
 
-- N45: „`(random salz…)` gibt eine `Float` von 0 bis unter 1 aus dem Seed der Island, der Aufrufstelle, dem Tick und dem Salz, ohne Sitzung; `random2` und `random3` geben einen `Vec2` und einen `Vec3`, jede Komponente wie `random` mit ihrer Nummer als letztem Salz.“
-- N46: „Die Aufrufstelle ist der Weg zum Aufruf: Modul, Island oder Definition, die Namen der `let`-Bindungen von außen nach innen und die Nummer des Aufrufs unter denen derselben Art unter dem innersten Namen; in einem Operator steht die Aufrufstelle des Operators davor.“
-- N47: „Der Seed einer Island ist ihre Angabe `:seed`, ohne sie 0; der Tick ist die Nummer ihres Ticks seit ihrem Start, ab 0.“
+- N45: „`(random salz…)` gibt eine `Float` von 0 bis unter 1 aus dem Seed der Island, der Aufrufstelle, dem Tick und dem Salz, ohne Sitzung; das Salz kann fehlen; `random2` und `random3` geben einen `Vec2` und einen `Vec3`, jede Komponente wie `random` mit ihrer Nummer als letztem Salz.“
+- N46: „Die Aufrufstelle ist der Weg zum Aufruf: Modul, Island oder Definition, von außen nach innen die Namen der `let`-Bindungen und die Zweige, und die Nummer des Aufrufs unter denen derselben Art unter dem innersten Namen oder Zweig; in einem Operator steht die Aufrufstelle des Operators davor.“
+- N47: „Der Seed jeder Island ist 0; der Tick ist die Nummer ihres Ticks seit ihrem Start im Lauf, ab 0.“
 - N47a: „`random` ist `hash-float` über den Seed, den `hash` des Wegs der Aufrufstelle als Text, die unteren und oberen 32 Bit der Nummer des Ticks und das Salz, in dieser Folge.“
-- N48: „`(hash x…)` gibt ein `Int` nur aus den Argumenten, `(hash-float x…)` daraus eine `Float` von 0 bis unter 1.“
+- N48: „`(hash x…)` gibt ein `Int` nur aus den Argumenten, `(hash-float x…)` daraus eine `Float` von 0 bis unter 1; Argumente sind Zahlen, `Bool`, `String`, `Keyword`, Vektoren, `Color`, Enums ohne Payload, `ShowTime` und `Duration`.“
 - N49: „`hash` mischt die Argumente als Wörter zu 32 Bit nacheinander ein, h ← pcg(h xor w) von h = 0 an, nach P12.“
 - N50: „`random` und `new-id` lesen Tick und Kontext; `hash`, `hash-float`, `id-of` und `event-id` sind umgebungsfrei; `random`, `random2`, `random3`, `hash` und `hash-float` gehen auch in einem GPU-Körper.“
-- N51: „Ein `random` im Delegate von `generate` oder in `:fragment`, dessen Salz nicht von der Lage abhängt, gibt `W-HINWEIS-17`.“
+- N51: „Liest kein Salz eines `random` im Delegate von `generate` oder in `:fragment` den ersten Parameter des Delegates, ist es `E-ZUFALL-01`.“
 
 ## Beispiele zu den Sätzen
 
@@ -331,17 +378,19 @@ Alle von Hand aus den Sätzen gerechnet, unter den empfohlenen Antworten. Lagen 
 | N2, N3 | `(defrecord S (pos Vec2) (druck Float)) (let [k (curve [(S :pos (vec2 0.0 0.0) :druck 1.0)])] 1)` | 1 |
 | N3 | `(defrecord Spur (curve Curve))` | `E-ZEICHNEN-01` (Z1) |
 | N3 | `(curve [1.0 2.0])` | `E-ZEICHNEN-01`: `Float` ist kein Eckpunkt |
-| N5 | `(draw (mesh [(vec2 0.0 0.0) (vec2 1.0 0.0) (vec2 0.0 1.0) (vec2 1.0 1.0)]) :size (rel 1.0))` bei 2 × 2 | ein Dreieck, der vierte Punkt zeichnet nichts, Warnung zur Laufzeit; Werte wie im nächsten Beispiel |
+| N5 | `(draw (mesh [(vec2 0.0 0.0) (vec2 1.0 0.0) (vec2 0.0 1.0) (vec2 1.0 1.0)]) :fragment (fn [f i] (rgb 1.0 1.0 1.0)))` bei 2 × 2 | ein Dreieck; der vierte Punkt zeichnet nichts und gibt eine Warnung zur Laufzeit; Werte wie im nächsten Beispiel |
 | N7, N10, N19, N21, N22 | `(draw (mesh [(vec2 0.0 0.0) (vec2 1.0 0.0) (vec2 0.0 1.0)]) :fragment (fn [f i] (rgb 1.0 1.0 1.0)))` bei 2 × 2 | Deckung oben 1.0, 0.375; unten 0.375, 0.0; Farbe = Deckung mal (1, 1, 1, 1). In Texel (1, 0) liegen 6 der 16 Punkte im Dreieck und 4 genau auf der Diagonalen, einer rechten Kante: Sie zählen nicht (N21) |
 | N21, N22 | dazu das Dreieck `(vec2 1.0 0.0) (vec2 1.0 1.0) (vec2 0.0 1.0)` im selben Mesh | oben 1.0, 1.0; unten 1.0, 1.0: Die 4 Punkte auf der Diagonalen gehören dem zweiten Dreieck, keiner zählt doppelt |
-| N6, Z6 | `(fold [] [(curve [(vec2 0.0 0.0)])] (fn [acc k] (append acc (list k))))` | eine Liste mit einer Kurve, kein Befund |
+| N6 (K6) | `(fold (list (Curve Vec2)) [(curve [(vec2 0.0 0.0)])] (fn [acc k] (append acc [k])))` | eine Liste mit einer Kurve, kein Befund |
 | N6 | `(filter ks (fn [k] (> (length-of k) 1.0)))` mit `ks` einer Liste von Kurven | `E-GPU-03` ([[GPU-39]]) |
 | N8, N9 | `(draw m :size (rel 1.0) :into bild)` | `E-ZEICHNEN-02` |
-| N11, N12, N13 | `(draw m :instances [(vec2 0.0 0.0) (vec2 0.5 0.0)] :vertex (fn [v i] (+ v i)))` mit `m` dem Dreieck oben, bei 2 × 2, `:blend :max` | zwei Dreiecke, das zweite um ein halbes Bild nach rechts; je Texel das Größere |
-| N12 | dieselben Instanzen mit `:order (fn [i] (- i.x))` | das zweite zuerst |
+| N11 | `(draw m :instances [(vec2 0.0 0.0) (vec2 0.5 0.0)] :vertex (fn [v i] (+ v i)) :fragment (fn [f i] (rgb 1.0 1.0 1.0)))` mit `m` dem ersten Dreieck oben, bei 2 × 2 | zwei Dreiecke, das zweite um ein halbes Bild nach rechts: Deckung oben 1.0, 1.0; unten 0.375, 0.375 |
+| N12 | dieselben Instanzen mit `:blend :replace` und `:fragment (fn [f i] (rgb i.x 0.0 0.0))` | Texel (1, 0): Rot 0.5, weil das zweite Dreieck zuletzt alle 16 Punkte ersetzt; mit `:order (fn [i] (- i.x))` zuerst das zweite, dann ersetzt das erste 6 Punkte: Rot 0.3125. Deckkraft beide Male 1.0 |
+| N13 | `(draw m :fragment (fn [f i] (rgb 1.0 1.0 1.0)))` ohne `:instances` | einmal gezeichnet, `i` ist `(nothing)` |
 | N15, N26 | `(generate (rel 1.0) (fn [p] (draw m)))` | `E-ZEICHNEN-04` |
 | N16, N17 | ohne `:vertex` | wie mit `:vertex (fn [v i] v)` |
 | N18 | Eckpunkte mit Feld `hell` 0.0, 1.0, 0.0 und `:fragment (fn [f i] (rgb f.hell f.hell f.hell))` | in Texel (0, 0) ist `f.hell` 0.25 (Mitte (0.25, 0.25), linear gemischt) |
+| N19 | `(defrecord Lage (farbe Color) (nr Int))` und `(draw m :blend :replace :fragment (fn [f i] (Lage :farbe (rgb 1.0 1.0 1.0) :nr 7)))` bei 2 × 2 | ein Record aus zwei Rastern: `farbe` mit Deckkraft oben 1.0, 0.375, unten 0.375, 0.0; `nr` 7 in Texel (0, 0), dessen Mitte das Dreieck deckt, sonst 0 |
 | N20 (K2) | der Strich von F2 auf 4 × 4 | die Tabelle in F2 |
 | N23 | ein weißes Dreieck mit Deckkraft 0.5 zweimal mit `:over` über demselben Texel | a = 0.5, dann 0.5 + 0.5·0.5 = 0.75 |
 | N23 | dasselbe mit `:max` | 0.5 |
@@ -356,10 +405,9 @@ Alle von Hand aus den Sätzen gerechnet, unter den empfohlenen Antworten. Lagen 
 | N33 | `:grow (fn [s] 0.5)` am Strich oben | gezeichnet von (0.0625, 0.375) bis (0.5, 0.375) mit rundem Ende: obere Zeile 0.6875, 0.75, 0.75, 0.75, 0.3125, 0, 0, 0; untere 0.1875, 0.25, 0.25, 0.25, 0.0625, 0, 0, 0 |
 | N33 | `:grow (fn [s] 2.0)` | wie ohne `:grow` |
 | N34, N35 | `:offset (fn [s p u] 0.125)` am Strich oben | der Strich rückt nach oben auf y = 0.25, in die Mitte der oberen Zeile: oben 0.875, sechsmal 1.0, 0.875; unten achtmal 0 |
-| N36 | `:fragment (fn [f s] (rgb f.u f.u f.u))` | links dunkel, rechts hell, je Texel der Anteil der Länge an der Mitte |
+| N36 | `:fragment (fn [f s] (rgb f.u f.u f.u))` am Strich von F2 bei 8 × 2 | `f.u` ist in den Spalten 0 bis 7 0, 1/7, 2/7, …, 1 (als `Float`); jedes Texel ist seine Deckung mal (u, u, u, 1) |
 | N37 | `(over (rgb 0.0 0.0 1.0) (rgba 1.0 0.0 0.0 0.5))` | (0.5, 0.0, 0.5, 1.0) ([[RASTER-53]]: `rgba` multipliziert selbst) |
 | N38 | `(let [a (id-of 1)] (= a a))` | `true` |
-| N38 | `(< (id-of 1) (id-of 2))` | ein Fehler des Typs (`<` hat kein `Id`, [[IFACE-01]]) |
 | N39 | eine Island sendet in einem Tick zwei Events, eine andere liest beide: `(= (event-id (first es)) (event-id (last es)))` | `false` |
 | N39 | zwei Islands lesen dasselbe Event und senden sein `event-id` an eine dritte | gleich |
 | N40 | `(= (new-id 1) (new-id 1))` | `false` (zwei Aufrufstellen) |
@@ -367,12 +415,12 @@ Alle von Hand aus den Sätzen gerechnet, unter den empfohlenen Antworten. Lagen 
 | N41 | `(= (id-of 1 2) (id-of 1 2))` | `true` |
 | N41 | `(= (id-of 1 2) (id-of 2 1))` | `false` |
 | N42 | `(= (id-of 1) (new-id 1))` | `false` |
-| N43 | `(map-list xs (fn [x] (new-id)))` | `W-HINWEIS-16` |
+| N43 | `(filter xs (fn [x] (= (new-id) (new-id))))` | zweimal `W-HINWEIS-16` |
 | N45 | `(let [r (random)] (and (>= r 0.0) (< r 1.0)))` | `true` in jedem Tick |
 | N45, N47, N47a | `(let [r (random 7) q (prev r -1.0)] r)` in `main` | Tick 0, 1, 2: 0.5983622, 0.37461865, 0.3525694; `q` ist -1.0, dann 0.5983622, dann 0.37461865 |
 | N45 | `(let [v (random3 1)] v)` in Tick 0 | (0.39249206, 0.6709592, 0.988409) |
 | N46 | die Beispiele von F7 | wie dort |
-| N47 | `(let [r (random)] r)` in einer Island `a` mit `:seed 1` und mit `:seed 2`, je im Tick 0 | 0.35549366 und 0.46995592; zweimal gestartet mit `:seed 1` beide Male 0.35549366 |
+| N47 | `(let [r (random)] r)` in `main`, zweimal gestartet | beide Male im Tick 0 0.57333326 |
 | N48, N49 | `(hash 7)`, `(hash 7 1)`, `(hash 1 7)` | 2120684060, -1485113121, 2029204165 |
 | N48 | `(hash-float 7)`, `(hash-float 42)` | 0.49376023, 0.28497612 |
 | N49 | `(= (hash 0.0) (hash -0.0))` | `true` (129708002) |
@@ -380,18 +428,18 @@ Alle von Hand aus den Sätzen gerechnet, unter den empfohlenen Antworten. Lagen 
 | N50 | `(defop f [(x Int)] -> Int :pure (hash x))` | kein Befund |
 | N50 | `(defop f [] -> Float :pure (random))` | ein Befund wie bei jedem Lesen in `:pure`, sofern [[PURE-49]] so entschieden wird; heute hält das Modell an `random` |
 | N50 | `(generate (rel 1.0) (fn [p] (hash-float p.px.x)))` bei 2 × 1 | 0.030199945 und 0.6591631 (`p.px.x` ist 0 und 1, [[RASTER-10]]) |
-| N50 | `(generate (rel 1.0) (fn [p] (new-id p.px.x)))` | ein Fehler: `new-id` liegt nicht in der Teilmenge für WGSL ([[GPU-22]]), `Id` ist ein Typ der CPU (N38) |
-| N51 | `(generate (rel 1.0) (fn [p] (random 1)))` bei 2 × 1 | `W-HINWEIS-17`; beide Texel dieselbe Zahl |
-| N51 | `(generate (rel 1.0) (fn [p] (random p.px.x)))` | kein Hinweis; zwei Zahlen |
+| N51 | `(generate (rel 1.0) (fn [p] (random 1)))` bei 2 × 1 | `E-ZUFALL-01` |
+| N51 | `(generate (rel 1.0) (fn [p] (random p.px.x)))` und `(let [r (random 1)] (generate (rel 1.0) (fn [p] r)))` | kein Befund; zwei verschiedene Zahlen, und zweimal dieselbe |
 
 ## Was der Bau an entschiedenen Regeln ändert
 
-- [[GPU-39]]: Beispiel und `implementation` hielten an `length-of` (Kasten `library`); `length-of` bleibt außerhalb des Pakets, also hält das Beispiel weiter dort, aber eine Kurve hat jetzt einen Typ. Der Bau gibt [[GPU-39]] ein Beispiel, das ohne Bibliothek scheitert.
-- [[GPU-24]], [[GPU-05]], [[PURE-11]], [[GPU-68]]: bekommen Beispiele mit `draw`, wo sie heute an `library` halten; ihr Wortlaut bleibt.
-- [[RASTER-12]], [[RASTER-13]], [[RASTER-53]]: bekommen je ein Beispiel mit `draw`; [[RASTER-13]] sagt „Das gilt auch für `draw`, wenn es später kommt (Karte 6)“, und das Beispiel zeigt es. Unter K1 C änderte sich [[RASTER-12]] selbst.
-- [[FN-20]], [[PURE-49]]: Ihre Beispiele mit `random` und `new-id` halten nicht mehr an `library`. [[PURE-49]] ist `proposed`; sein Wortlaut bleibt.
-- [[ZS-20]] bis [[ZS-24]]: Ihr Text bleibt; die Fälle der kleinen Programme bekommen `random` nicht (Z8).
-- [[20-expressions]]: Der Kasten `library` verliert `random` und `new-id`.
+- Beispiele entschiedener Regeln, die heute an `random`, `new-id`, `id-of`, `over` oder `draw-strokes` halten und danach rechnen oder einen Fehler geben: [[EACH-21]], [[EACH-29]], [[EACH-31]], [[EFFECT-06]], [[FN-20]], [[FN-23]], [[FN-25]], [[GPU-28]], [[IFACE-01]], [[ZS-20]], [[ZS-22]], [[ZS-23]], [[ZS-24]], dazu das vorgeschlagene [[ZS-21]]. Ihr Wortlaut bleibt. Wo ein Beispiel ein `Id` zeigen müsste, vergleicht es mit `=` (T2). Das macht den Bau zur Klasse C.
+- [[GPU-28]]: Unter K5 A fällt sein Beispiel (`:color` an `draw-strokes`) unter [[GPU-39]]; es bekommt eines an `:fragment` (F6).
+- [[GPU-39]]: Beispiel und `implementation` hielten an `length-of`, das außerhalb des Pakets bleibt; der Bau gibt [[GPU-39]] ein Beispiel, das ohne Bibliothek scheitert.
+- [[GPU-24]], [[GPU-05]], [[PURE-11]], [[GPU-68]]: bekommen Beispiele mit `draw`; ihr Wortlaut bleibt.
+- [[RASTER-12]], [[RASTER-13]], [[RASTER-53]]: je ein Beispiel mit `draw`; [[RASTER-13]] sagt „Das gilt auch für `draw`, wenn es später kommt (Karte 6)“, und das Beispiel zeigt es. Unter K1 B änderte sich [[RASTER-12]] selbst.
+- [[PURE-49]] (vorgeschlagen): Seine Beispiele mit `random` und `new-id` halten nicht mehr; sein Wortlaut bleibt.
+- `kern.md` 9.2: Unter K5 A gehört der Fall F17 zur Zeile „Geometrie im Delegate lesen“; der Text von `kern.md` bleibt, der Bau sagt es bei [[GPU-28]] und [[GPU-39]].
 - `SRC-05`, `SRC-06` (PR 260): `(curve)` wird `(curve (list PenSample))` (Z4).
 - SZ-16: Zeile 59 nach Z3; die Seite [[SZ-16]] nennt die Halte nach dem Bau. 15-strich-leben (Z1) und 31-daten (Z2) im Ordner `korpus/neu/`.
 
@@ -403,11 +451,11 @@ Jede dieser Änderungen nennt der Bau einzeln in „For Johannes“.
 | --- | --- | --- |
 | `E-ZEICHNEN-01` | Geometrie ohne oder mit falschem Eckpunkt | N3 |
 | `E-ZEICHNEN-02` | `:size` und `:into` an einem Aufruf | N9 |
-| `E-ZEICHNEN-03` | Feld aus `Int`, `Bool` oder Enum nicht mit `:replace` | N24 |
+| `E-ZEICHNEN-03` | ein Feld aus `Int`, `Bool` oder Enum nicht mit `:replace`, oder ein Enum, dessen erster Fall einen Payload hat, in einem neuen Ziel | N24, N10 |
 | `E-ZEICHNEN-04` | `draw` in einem GPU-Körper | N26 |
 | `E-ZEICHNEN-05` | ein Feld, das ein Zeichen-Operator liest, fehlt, und kein Slot ersetzt es | N30 |
+| `E-ZUFALL-01` | `random` im Pixel-Delegate ohne Salz, das die Lage liest | N51 |
 | `W-HINWEIS-16` | `new-id` ohne Salz in einem Delegate (E8) | N43 |
-| `W-HINWEIS-17` | `random` im Pixel-Delegate ohne Salz aus der Lage | N51 |
 
 ## Nicht in diesem Paket
 
@@ -416,13 +464,17 @@ Jede dieser Änderungen nennt der Bau einzeln in „For Johannes“.
 | Zeichnen in 3D: `:depth`, `:camera`, Eckpunkte mit `Vec3`, `render` | ein Paket 3D, mit 25-szene3d und 17-rauch | SZ-16 braucht es nicht; Tiefe und Kamera sind eine eigene Rechnung |
 | Gesetzter Text: `text`, `draw-text` | mit Text in Bibliothek Teil 2 oder einem eigenen Paket | braucht Schriften und ihre Bits |
 | `draw-points`, `draw-lines`, `draw-circle`, `draw-circles`, `draw-polyline`, `draw-rings`, `draw-instances`, `draw-cards`, `triangle` | Zeichnen Teil 2 (Bibliothek über `draw`, E12) | SZ-16 braucht sie nicht; auf diesem Paket sind sie klein, und K1, K2, K4 gelten für sie |
-| Treffertest | mit dem Szenario, das ihn braucht (Radieren durch Berühren) | Kein Programm des Korpus testet einen Treffer. Karte F6 von [[ADR-0058]] nannte ihn für dieses Paket; das ist eine Abweichung, und E12 („auf der CPU für Geometrie-Werte …, sonst ID-Raster mit Readback“) bleibt stehen. N24 macht das ID-Raster schon möglich |
+| Treffertest | mit dem Szenario, das ihn braucht (Radieren durch Berühren) | F9 |
 | `noise2`, `smoothstep`, `shift-hue`, `fade`, `paper-grain`, `length-of` | Bibliothek Teil 2 | Bits von Rauschen und transzendenten Funktionen ([[NR-77]]) |
 | `pen-overlay`, `output`, `Venue`, `Pen` mit `OneEuro` und `FitCurve` | Geräte und Ausgänge | was ein Gerät liefert und ein Ausgang zeigt |
 | Druck als Breite je Punkt | wenn ein Programm es braucht | P3 |
 | Eine gerundete Kurve (`:smooth`) | mit `draw-polyline` in Zeichnen Teil 2 | P1 |
 | Operatoren, die eine Kurve lesen oder verlängern (`points`, `length-of`, `extend`) | Bibliothek Teil 2 | unter K3 A und B braucht SZ-16 keinen |
 | Ob [[ZS-20]] `random` aufnimmt | eine eigene Entscheidung | Z8 |
+| `:seed` am Kopf einer Island | ein Paket, das ihn braucht | ändert [[ISLAND-12]]; Islands trennt schon die Aufrufstelle (P13) |
+| `Hash` und `Ord` für Records, `Id` und `StrokeId` | Bibliothek Teil 2, mit [[IFACE-07]] | P12 |
+| Mehrere `draw` in einem Pass, Geometrie aus einem nativen Operator auf der GPU | die Engine | E12 nennt beides; es ändert keinen Wert |
+| `fill` und `(Texture Color)` | Geräte und Ausgänge oder Zeichnen Teil 2, wohin Bibliothek Teil 1 sie gab | SZ-16 braucht sie nicht |
 
 ## Überschneidungen mit offenen Pull Requests
 
@@ -434,9 +486,10 @@ Jede dieser Änderungen nennt der Bau einzeln in „For Johannes“.
 
 ## Belege
 
-- Korpus: `grep` über `korpus/neu/` und `korpus/` nach `draw-`, `Curve`, `random`, `hash`, `new-id`, `id-of`, `event-id`: 8 `draw-strokes`, 7 `draw-points`, 3 `draw-lines`, 3 `draw-instances`, kein `(draw ` von Hand; `random` in 31, 26, 02, 20a, 20b und als `random3` in SZ-03; `hash` nur in 31; `new-id`, `id-of` und `event-id` nirgends.
-- Die Deckungen in F1, F2, F4 und der Tabelle und die Zahlen von `hash` hat ein kleines Skript in `binary32` nachgerechnet, das nur N20 bis N23, N27 und P12 umsetzt; es liegt nicht im Repository.
-- Ids geprüft am 18.12.2026: ADR-0092 und ADR-0093 frei (ADR-0078, 0085, 0088 bis 0091 in offenen Pull Requests, ADR-0082 und ADR-0087 in Issues #232 und #249 genannt); Kapitel 68 frei ([[ADR-0058]]: „es gibt kein Kapitel 68-draw“), 75 frei; Präfixe `DRAW`, `ID`, `RAND` frei; `E-ZEICHNEN-…`, `W-HINWEIS-16` und `-17` frei.
+- Korpus: `grep` über `korpus/neu/` und `korpus/` nach `draw-`, `Curve`, `random`, `hash`, `new-id`, `id-of`, `event-id`: 8 `draw-strokes`, 7 `draw-points`, 3 `draw-lines`, 3 `draw-instances`, kein `(draw ` von Hand; `random` in 31, 26, 02, 20a, 20b und als `random3` in SZ-03; `hash` nur in 31; `new-id`, `id-of` und `event-id` nirgends; `:seed` nur als Angabe an `noise2` (24-delegates).
+- Die Deckungen in F1, F2, F4 und den Beispielen und die Zahlen von `hash` und `random` hat ein kleines Skript nachgerechnet, das nur N20 bis N23, N27, P12 und P13 umsetzt; es liegt nicht im Repository.
+- Ids geprüft am 18.12.2026 an `main` und den Zweigen der Pull Requests 221, 247, 260, 261: ADR-0092 und ADR-0093 frei (ADR-0078, 0085, 0088 bis 0091 in offenen Pull Requests, ADR-0082 und ADR-0087 in Issues #232 und #249 genannt); Kapitel 68 frei ([[ADR-0058]]: „es gibt kein Kapitel 68-draw“), 75 frei; Präfixe `DRAW`, `ID`, `RAND` frei; `E-ZEICHNEN-…`, `E-ZUFALL-01` und `W-HINWEIS-16` frei.
+- Eine frische Durchsicht am 18.12.2026 fand 25 Einwände, 6 davon `must`; alle sind eingearbeitet, die Liste steht im Pull Request.
 
 ## Was danach passiert
 
