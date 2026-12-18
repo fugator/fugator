@@ -2,7 +2,7 @@
 type: rule
 id: ISLAND-01
 title: "Das Raster"
-status: proposed
+status: decided
 source: "korpus/befunde.md E13"
 ---
 # ISLAND-01 Das Raster
