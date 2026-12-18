@@ -2,7 +2,7 @@
 type: rule
 id: LET-10
 title: "Vergebene Namen"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0040]]"
 diagnostic: E-NAME-04
