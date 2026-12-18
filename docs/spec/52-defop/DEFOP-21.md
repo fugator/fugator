@@ -2,7 +2,7 @@
 type: rule
 id: DEFOP-21
 title: "Jedes Keyword vor dem Körper ist eine Angabe"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0068]]"
 diagnostic: E-FORM-03

@@ -2,7 +2,7 @@
 type: rule
 id: EVERY-06
 title: "Nach einem Reset"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0029]]"
 implementation: "eval_reset_when in RESET-02 nimmt im Tick mit c wahr die Zelle der Form aus dem Lauf, und eval_every_when in EVERY-02 lässt den Körper laufen, wenn sie fehlt"

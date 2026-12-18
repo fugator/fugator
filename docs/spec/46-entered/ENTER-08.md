@@ -2,7 +2,7 @@
 type: rule
 id: ENTER-08
 title: "In einem langsameren Kontext"
-status: proposed
+status: decided
 source: "kern 4.4 Nr. 3 (E7, E14)"
 ---
 # ENTER-08 In einem langsameren Kontext
