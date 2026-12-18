@@ -2,7 +2,7 @@
 type: rule
 id: DEFOP-10
 title: "Jeder Parameter einmal"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0040]]"
 diagnostic: E-NAME-02
