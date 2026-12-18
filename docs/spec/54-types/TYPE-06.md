@@ -11,9 +11,9 @@ implementation: "`typed` im Prüfer der Typen ([[54-types]]): Ein Loch hat den T
 
 > Ein Loch passt an jede Stelle, auch über einen Namen, der an ein Loch gebunden ist: `(rgb _ 0 0)` und `(let [x _] (+ x 0.5))` sind gültig und haben keinen Wert.
 
-Bestätigt als Z9 ([[ADR-0036]]). kern 2 Nr. 13 sagt vom Loch: "es ist keine Kernform und kein Fehler"; `ne-abschluss.md` 6.1a F3: "Nach außen hat die Baustelle den Typ, den ihre Umgebung erwartet". Beide Programme sind gültig und haben keinen Wert. Das Modell kennt `rgb` nicht, und an einem Loch hält es an, statt einen Wert zu geben (Kasten `holes` in [[20-expressions]]):
+Bestätigt als Z9 ([[ADR-0036]]). kern 2 Nr. 13 sagt vom Loch: "es ist keine Kernform und kein Fehler"; `ne-abschluss.md` 6.1a F3: "Nach außen hat die Baustelle den Typ, den ihre Umgebung erwartet". Beide Programme sind gültig und haben keinen Wert. An einem Loch hält das Modell an, statt einen Wert zu geben (Kasten `holes` in [[20-expressions]]):
 
-```fuga clean open=library
+```fuga clean open=holes
 (rgb _ 0 0)
 ```
 

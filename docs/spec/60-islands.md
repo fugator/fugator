@@ -231,26 +231,23 @@ class Clock:
 
 ![[ISLAND-30]]
 
-`tick-dt` als Wert, `now` und die Show-Zeit kennt das Modell nicht (Kasten `time-values` unten); `tick-rate` kennt es. Was ein `fn` liest, liest er dort, wo er steht, nicht dort, wo er aufgerufen wird (kern 3 Nr. 4); das hält das Modell ein, denn `tick-dt` hängt am Ort ([[EVERY-07]]), und der Körper eines `fn` rechnet dort, wo er steht ([[FN-03]]).
+`tick-dt`, `tick-rate` und `now` kennt das Modell; die Werte von `tick-dt` und `now` geben [[TIME-04]] und [[TIME-03]] in [[74-time]]. Was ein `fn` liest, liest er dort, wo er steht, nicht dort, wo er aufgerufen wird (kern 3 Nr. 4); das hält das Modell ein, denn `tick-dt` hängt am Ort ([[EVERY-07]]), und der Körper eines `fn` rechnet dort, wo er steht ([[FN-03]]).
 
 ```python
 TIME = ('tick-dt', 'now')
 
 
 def time_values(facts):
-    """Where the model stops: tick-dt, now and the show time as values, and a prev over tick-rate."""
-    for u in facts.uses:
-        if u.binding is None and u.name in TIME:
-            leave_open(facts, 'time-values', f'{u.name} in Zeile {u.line}')
+    """Where the model stops: a prev over tick-rate, tick-dt or now."""
     for p in facts.notes.get('prevs', []):
-        if p.target is not None and p.target.binding is None and p.target.name == 'tick-rate':
-            leave_open(facts, 'time-values', f'prev über tick-rate in Zeile {p.line}')
+        if p.target is not None and p.target.binding is None and p.target.name in ('tick-rate', 'tick-dt', 'now'):
+            leave_open(facts, 'time-values', f'prev über {p.target.name} in Zeile {p.line}')
 
 
 AFTER.append(time_values)
 ```
 
-Wo `tick-rate` definiert ist, kennt das Modell nicht: Dort liegt die Zelle eines `prev` über dem Namen ([[PREV-02]], [[ADR-0067]]), und wie für `tick-dt` braucht kern 4.1 Nr. 2 das noch. An einem `prev` über `tick-rate` hält das Modell deshalb an, auch im Körper eines Operators:
+Wo `tick-rate`, `tick-dt` und `now` definiert sind, kennt das Modell nicht: Dort liegt die Zelle eines `prev` über dem Namen ([[PREV-02]], [[ADR-0067]]). An einem `prev` über einem dieser Namen hält das Modell deshalb an, auch im Körper eines Operators:
 
 ```fuga clean open=time-values
 (let [t (+ (prev t 0) 1)]
@@ -476,4 +473,4 @@ Liest ein Tick mehr als eine Nachricht, kommt es auf ihre Reihenfolge an: `:late
 > Eine Island im Bildtakt mit `:replicate :exact`: Ohne Bildschirm hat sie einen festen Takt ([[ISLAND-23]]), mit einem nicht. Was beim Rechnen ohne Echtzeit gilt, sagt die Gruppe NI.
 
 > [!missing] time-values
-> `tick-dt` als Wert, `now`, die Show-Zeit und `:max-dt` mit einem anderen Wert als 100 ms (kern 7 Nr. 9, NM). Das Modell rechnet mit `tick-dt` nur, um `tick-rate` zu geben ([[ISLAND-30]]), und hält an, wo ein Programm `tick-dt` oder `now` liest, und an einem `prev` über `tick-rate`, dessen Zelle dort liegt, wo der Name definiert ist.
+> `:max-dt` mit einem anderen Wert als 100 ms (kern 7 Nr. 4), ein `prev` über `tick-rate`, `tick-dt` oder `now`, dessen Zelle dort liegt, wo der Name definiert ist, und der Wert von `now` in einem Tick ohne Nummer, wie ihn ein Treiber allein rechnet ([[TIME-03]]).

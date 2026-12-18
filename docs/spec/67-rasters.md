@@ -38,8 +38,7 @@ import math
 from dataclasses import dataclass, replace
 
 CALLS = {'generate': (2, ()), 'rel': (1, ()), 'vox': (3, ()), 'size-of': (1, ()), 'select': (3, ()),
-         'texel': (2, (':edge',)), 'sample': (2, (':edge', ':filter')),
-         'vec2': (2, ()), 'vec3': (3, ()), 'ivec3': (3, ())}    # head: (number of arguments, the options it takes)
+         'texel': (2, (':edge',)), 'sample': (2, (':edge', ':filter'))}    # head: (number of arguments, the options it takes)
 
 
 def scan_raster_call(node, scope, owner, facts):
@@ -149,7 +148,7 @@ Der Wert einer Angabe ist ein Ausdruck wie ein Argument, und ein Name in ihm fol
 (let [r (texel (generate (vox 1 1 1) (fn [p] 7)) (ivec3 0 0 0) :edge e) e :zero] r)
 ```
 
-Der Wert `p` hält die Lage seines Texels und die Größe des Rasters. Ein Feld von `p` als Ganzes, etwa `p.uv`, ist ein Vektor, ebenso, was `vec2`, `vec3` und `ivec3` bauen; Vektoren kennt das Modell nur als Lage, an der `texel` und `sample` lesen, und als ihre Richtungen `x`, `y` und `z`. Wo ein Vektor anders gebraucht wird, hält es an (Kasten `library` in [[20-expressions]]): Vektoren sind Typen der Bibliothek, wie `Color`. Ein Vektor aus `vec2`, `vec3` oder `ivec3` muss dazu als Lage in `texel` oder `sample` stehen; sonst hält der Prüfer schon an ihm an.
+Der Wert `p` hält die Lage seines Texels und die Größe des Rasters. Ein Feld von `p` als Ganzes, etwa `p.uv`, ist ein Vektor, ebenso, was `vec2`, `vec3`, `ivec2` und `ivec3` bauen. Vektoren sind Typen der Bibliothek wie `Color` ([[LIB-30]]): Ihre Richtungen `x`, `y` und `z` sind ihre Felder ([[LIB-32]]), und wie sie rechnen, sagt [[73-library]]. Als Lage stehen sie in `texel` und `sample`.
 
 ```python
 @dataclass(frozen=True)
@@ -161,48 +160,30 @@ class Place:
 
 @dataclass(frozen=True)
 class Vector:
-    """A place where texel and sample read: a field of p as a whole, such as p.uv, or what vec2, vec3 and ivec3 build."""
+    """A vector of the library (chapter 73): a field of p as a whole, such as p.uv, or what vec2, vec3, ivec2 and ivec3 build."""
     components: tuple
 
     def __str__(self):
         return '(' + ' '.join(show_value(c) for c in self.components) + ')'
-
-
-VECTORS = {'vec2': float, 'vec3': float, 'ivec3': int}    # the vectors the model knows as places: the kind of their directions
-
-
-def eval_position(node, env, run):
-    """Whether its directions are of the right kind, texel and sample see (RASTER-49)."""
-    return Vector(tuple(evaluate(a, env, run) for a in node.items[1:]))
-
-
-def vector_off_its_place(facts):
-    """A vector from vec2, vec3 or ivec3 that does not stand as the place of a texel or sample."""
-    for node in [n for head in VECTORS for n in facts.notes.get(head, [])]:
-        parent = node_at(facts, node.path[:-1]) if len(node.path) > 1 else None
-        if built_in(parent, facts) not in ('texel', 'sample') or node.path[-1] != 2:
-            leave_open(facts, 'library', f'ein Vektor in Zeile {node.line}, der nicht als Lage in texel oder sample steht')
-
-
-for head in VECTORS:
-    FORMS[head] = eval_position
-AFTER.append(vector_off_its_place)
 ```
 
-```fuga clean open=library
-(vec2 0.5 0.5)
+Ein Vektor gilt auch abseits einer Lage ([[73-library]]):
+
+```fuga clean value=1.5
+(let [v (+ 1.0 (vec2 0.5 0.5))]
+  v.y)
 ```
 
-```fuga clean open=library
-(+ 1.0 (vec2 0.5 0.5))
-```
+Was `sample` über einem Raster auf der GPU liest, ist ein Wert auf der GPU ([[RASTER-49]]):
 
-```fuga clean open=library size=2x1
+```fuga clean value=gpu[1.0] size=2x1
 (let [v (vec2 0.5 0.5)]
   (sample (generate (rel 1.0) (fn [p] 1.0)) v))
 ```
 
-```fuga clean open=raster-signatures
+Eine Lage aus `ivec3` hat Richtungen aus `Int` ([[LIB-31]]):
+
+```fuga finding=E-TYP-09@1
 (texel (generate (vox 1 1 1) (fn [p] 1.0)) (ivec3 0 0 0.5))
 ```
 
@@ -449,7 +430,12 @@ GPU_BODIES.append(raster_bodies)
 
 ## Lesen: `texel`, Randregeln und `sample`
 
-`(texel r lage)` liest den Texel an einer Lage, im Modell an `p.px`; `(sample r lage)` liest an einer Lage im Raum von 0 bis 1 ([[RASTER-12]]), im Modell an `p.uv` und `p.uvw`. Andere Lagen sind Vektoren der Bibliothek, und das Modell hält an ihnen an.
+`(texel r lage)` liest den Texel an einer Lage, im Modell an `p.px`; `(sample r lage)` liest an einer Lage im Raum von 0 bis 1 ([[RASTER-12]]), im Modell an `p.uv` und `p.uvw`. Eine Lage ist ein Vektor der Bibliothek ([[LIB-30]]), auch einer, den `ivec2` baut ([[LIB-31]]):
+
+```fuga clean value=gpu[7] size=2x1
+(let [r (generate (rel 1.0) (fn [p] 7))]
+  (texel r (ivec2 1 0)))
+```
 
 ```python
 @form('texel')
@@ -642,7 +628,7 @@ Was dieses Kapitel den kleinen Programmen des Treibers beisteuert (`{}` steht f�
 ## Was das Modell noch nicht enthält
 
 > [!missing] raster-signatures
-> Die Typen der Raster, des Parameters `p` von `generate` und der Vektoren und die Signaturen der Formen dieses Kapitels und von [[66-gpu]], etwa `generate`, `rel`, `vox`, `texel`, `sample`, `select`, `size-of` und `readback`, kennt der Prüfer der Typen ([[54-types]]) nicht: Für ihn hat ein solcher Wert einen Typ, der zu jedem passt, und was davon abhängt, prüft er nicht weiter, wie bei einem Loch ([[TYPE-07]]); anders als an einem Loch rechnet das Programm weiter. Wo ein Argument einer dieser Formen nicht passt, hält das Modell an. Es hält auch an, wo es nicht sagen kann, ob ein Raster zu dem Typ passt, den ein anderer Wert dort haben muss, und dann auch neben einem Befund, dessen es sicher ist: in den Zweigen eines `if` oder eines `match`, unter den Elementen einer Liste und zwischen dem Startwert eines `prev` und dem, was es in die Zelle schreibt, wo dort ein Raster steht, das der Text als Raster zeigt ([[66-gpu]]) oder das am Ende den Typ eines Rasters hat, außer der Text zeigt dort lauter Raster derselben Dimension mit Texeln derselben Art; und beim Rechnen, wo ein Wert ankommt, den ein Typ verböte: an einem Operator Werte verschiedener Art oder eine, auf der er nicht rechnet ([[20-expressions]]), als Bedingung etwas anderes als ein `Bool`, ein Feldpfad auf einen Wert ohne dieses Feld, ein Muster an einem Wert, der kein Fall ist ([[58-match]]), als Texel etwas anderes als eine Zahl oder ein `Bool` ([[RASTER-09]]), an einem `defop`, das es liftet, ein Texel, das nicht den Typ seines Parameters hat, und an einem, das es nicht liftet, ein Raster ([[RASTER-31]]), ein Raster als Argument eines `fn`, den der Text aufruft, als Feld eines Records oder als Nutzlast eines Falls, ein Raster in einem Pool oder nach `append` in einer Liste neben einem Element, das kein Raster derselben Größe mit Texeln derselben Art ist, als `:capacity` eines Pools etwas anderes als ein `Int`, ein Aufruf eines Werts, der keine Funktion ist, ein `readback`, dessen Wert eine andere Art hat als sein Startwert ([[GPU-53]]), ein Raster als Sammlung eines `for-each` oder eines Aggregats ([[EACH-05]], [[COLL-46]]) und an einer Methode, deren Instanz am Typ hängt ([[RASTER-32]]); und wo ein `for-each` über einen Pool Elemente gibt, deren Typ davon abhängt ([[EACH-03]]).
+> Die Typen der Raster, des Parameters `p` von `generate` und der Vektoren, die er hält (die übrigen kennt er, [[LIB-30]]), und die Signaturen der Formen dieses Kapitels und von [[66-gpu]], etwa `generate`, `rel`, `vox`, `texel`, `sample`, `select`, `size-of` und `readback`, kennt der Prüfer der Typen ([[54-types]]) nicht: Für ihn hat ein solcher Wert einen Typ, der zu jedem passt, und was davon abhängt, prüft er nicht weiter, wie bei einem Loch ([[TYPE-07]]); anders als an einem Loch rechnet das Programm weiter. Wo ein Argument einer dieser Formen nicht passt, hält das Modell an. Es hält auch an, wo es nicht sagen kann, ob ein Raster zu dem Typ passt, den ein anderer Wert dort haben muss, und dann auch neben einem Befund, dessen es sicher ist: in den Zweigen eines `if` oder eines `match`, unter den Elementen einer Liste und zwischen dem Startwert eines `prev` und dem, was es in die Zelle schreibt, wo dort ein Raster steht, das der Text als Raster zeigt ([[66-gpu]]) oder das am Ende den Typ eines Rasters hat, außer der Text zeigt dort lauter Raster derselben Dimension mit Texeln derselben Art; und beim Rechnen, wo ein Wert ankommt, den ein Typ verböte: an einem Operator Werte verschiedener Art oder eine, auf der er nicht rechnet ([[20-expressions]]), als Bedingung etwas anderes als ein `Bool`, ein Feldpfad auf einen Wert ohne dieses Feld, ein Muster an einem Wert, der kein Fall ist ([[58-match]]), als Texel etwas anderes als eine Zahl oder ein `Bool` ([[RASTER-09]]), an einem `defop`, das es liftet, ein Texel, das nicht den Typ seines Parameters hat, und an einem, das es nicht liftet, ein Raster ([[RASTER-31]]), ein Raster als Argument eines `fn`, den der Text aufruft, als Feld eines Records oder als Nutzlast eines Falls, ein Raster in einem Pool oder nach `append` in einer Liste neben einem Element, das kein Raster derselben Größe mit Texeln derselben Art ist, als `:capacity` eines Pools etwas anderes als ein `Int`, ein Aufruf eines Werts, der keine Funktion ist, ein `readback`, dessen Wert eine andere Art hat als sein Startwert ([[GPU-53]]), ein Raster als Sammlung eines `for-each` oder eines Aggregats ([[EACH-05]], [[COLL-46]]) und an einer Methode, deren Instanz am Typ hängt ([[RASTER-32]]); und wo ein `for-each` über einen Pool Elemente gibt, deren Typ davon abhängt ([[EACH-03]]).
 
 Wo der Text ein Raster neben einem anderen Wert zeigt, hält das Modell an, ebenso neben einem Raster anderer Dimension oder mit Texeln anderer Art, und wo er die Art der Texel nicht zeigt, wie am Feld des Parameters eines `fn`, den ein `let` bindet:
 

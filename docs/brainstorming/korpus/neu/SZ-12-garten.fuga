@@ -39,11 +39,11 @@
       ((Links)  (with g :k (with k :winkel (- k.winkel dreh))))
       ((Rechts) (with g :k (with k :winkel (+ k.winkel dreh))))
       ((Auf)    (with g :stapel (append g.stapel [k]) :k (with k :tiefe (+ k.tiefe 1))))
-      ((Zu)     (with g :k (last g.stapel :else k) :stapel (drop-last g.stapel))))))
+      ((Zu)     (with g :k (or-else (last g.stapel) k) :stapel (drop-last g.stapel))))))
 
 ;; eine Pflanze als Striche: die Generation folgt aus Alter und Wuchs, höchstens die vierte
 (defop gestalt [(p Pflanze) (wuchs Float)] -> (List Strich) :pure
-  (let [n     (min 4 (floor (/ p.alter wuchs)))
+  (let [n     (min 4 (floor-int (/ p.alter wuchs)))
         wort  (wachse [(Vor)] n p.saat)
         start (Gang :k (Kroete :pos p.ort :winkel 0.0 :tiefe 0)
                     :stapel (list Kroete) :striche (list Strich))
@@ -66,7 +66,7 @@
                 (let [g (fold (for-each [p (prev g (list Pflanze))] (with p :alter (+ p.alter dt)))
                               (port matte tritte)
                               (fn [acc ort]
-                                (take-last (append acc [(Pflanze :ort ort :saat (round (* 100.0 ort.x)) :alter 0.0)])
+                                (take-last (append acc [(Pflanze :ort ort :saat (round-int (* 100.0 ort.x)) :alter 0.0)])
                                            12)))]
                   g))
       striche (fold (list Strich) garten (fn [acc p] (append acc (gestalt p (control wuchs)))))

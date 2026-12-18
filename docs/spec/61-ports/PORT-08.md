@@ -11,7 +11,7 @@ implementation: "[[PORT-07]] meldet `E-PORT-02` nur an Ports von Islands des Pro
 
 > `E-PORT-02` gilt nicht für Ports von Deklarationen und Geräten.
 
-Aus F5, Antwort A ([[ADR-0056]]), als Satz N12; er beantwortet NR9 aus `brainstorming/formal.md` mit Nein. Deklarationen und Geräte sind Quellen: „Eine Quelle liefert immer einen Wert, nämlich den letzten, sonst ihren Ersatz (`:else` an der Deklaration oder am Lesen), sonst den neutralen ihres Typs (durchsichtiges Bild, Stille, keine Events).“ (NE1 Punkt 2). Was eine Quelle liefert, hält im Modell am Kasten `sources`: Ein Name, der keine Island des Programms ist, kann ein Gerät oder eine Deklaration sein ([[PORT-18]]); eine Island eines anderen Moduls des Programms ist eine Island des Programms ([[MOD-14]]), und wo der Name aus einem Modul kommen kann, das nicht im Programm steht, hält das Modell am Kasten `library-modules` ([[70-modules]]).
+Aus F5, Antwort A ([[ADR-0056]]), als Satz N12; er beantwortet NR9 aus `brainstorming/formal.md` mit Nein. Deklarationen und Geräte sind Quellen: „Eine Quelle liefert immer einen Wert, nämlich den letzten, sonst ihren Ersatz (`:else` an der Deklaration oder am Lesen), sonst den neutralen ihres Typs (durchsichtiges Bild, Stille, keine Events).“ (NE1 Punkt 2). Was eine Quelle liefert, hält im Modell am Kasten `sources`: Ein Name, der keine Island des Programms ist, kann ein Gerät oder eine Deklaration sein ([[PORT-18]]); eine Island eines anderen Moduls des Programms ist eine Island des Programms ([[MOD-14]]), und kann der Name aus einem Modul der Bibliothek kommen ([[LIB-01]]), hält das Modell ebenso am Kasten `sources`.
 
 `36-bedienung` liest das Gerät `tisch` über einen Eingang ohne `:init`. Der Prüfer meldet nichts, und das Modell hält an der Quelle:
 

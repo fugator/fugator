@@ -4,7 +4,7 @@ id: PURE-49
 title: "Was jeder Operator lesen darf"
 status: proposed
 source: "kern 3 Nr. 8 (NF Schritt 2, 03.12.2026)"
-implementation: "kein eigener Code: Von dem, was gelesen werden kann, kennt das Modell `(entered?)` ([[46-entered]]), `tick-rate` ([[ISLAND-30]]), `port` ([[61-ports]]), `control` und den `:default` eines `Control` ([[PORT-29]]); `tick-dt` und `now` als Wert kennt es nicht (Kasten `time-values` in [[60-islands]]), die anderen Namen und Formen auch nicht (Kasten `library` in [[20-expressions]])"
+implementation: "kein eigener Code: Von dem, was gelesen werden kann, kennt das Modell `(entered?)` ([[46-entered]]), `tick-rate` ([[ISLAND-30]]), `port` ([[61-ports]]), `control` und den `:default` eines `Control` ([[PORT-29]]); `tick-dt` und `now` ([[TIME-03]], [[TIME-04]]), ein `prev` über ihnen aber nicht (Kasten `time-values` in [[60-islands]]), die anderen Namen und Formen auch nicht (Kasten `library` in [[20-expressions]])"
 ---
 # PURE-49 Was jeder Operator lesen darf
 
@@ -21,11 +21,11 @@ Der Satz nach der Überschrift „Lesen“ in `kern.md` 3 Nr. 8. Lesen macht nic
   (if an (frisch) false))
 ```
 
-`jetzt` liest `now`, und das ist erlaubt. Den Wert von `now` kennt das Modell nicht (Kasten `time-values` in [[60-islands]]):
+`jetzt` liest `now`, und das ist erlaubt. `now` ist eine `ShowTime` ([[TIME-03]]), und `seconds` zeigt sie in Sekunden ([[TIME-10]]):
 
-```fuga clean open=time-values
-(defop jetzt [] -> Float now)
-(jetzt)
+```fuga clean value=0.0,0.01666666753590107
+(defop jetzt [] -> ShowTime now)
+(seconds (jetzt))
 ```
 
 Ebenso die Bezugsgröße der Island über `(rel k)` ([[RASTER-18]]). Eine Größe als Ergebnis eines `defop` kennt das Modell nicht: Den Typ `Size` nennt kein Text, und an ihm hält es an (Kasten `library` in [[20-expressions]]):

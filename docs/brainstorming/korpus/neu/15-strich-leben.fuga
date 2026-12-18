@@ -4,15 +4,15 @@
 ;; Trifft: Zustandsautomat als Programm (nicht als Deklaration), ein Automat pro Element,
 ;;         Zeit im Zustand, Aktion beim Eintritt, Lebensdauer haengt am Zustand, Zustand im match-Zweig.
 ;; Form:   schon nach Gruppe 1 (prev, fold, merge, filter, for-each :key).
-;; Heutige Fassung von korpus/15-strich-leben.fuga (16.12.2026): ein eigener Modulname; :init am Port strokes (PORT-07); (list (Stroke …)) an append (COLL-27).
+;; Heutige Fassung von korpus/15-strich-leben.fuga (16.12.2026): ein eigener Modulname; :init am Port strokes (PORT-07); (list (Stroke …)) an append (COLL-27); seit ADR-0088 (since ShowTime).
 (module neu.strich-leben)
 (use core input stage)
 
 (defenum Phase
   (Wet)
-  (Drying (since Time))
+  (Drying (since ShowTime))
   (Dry)
-  (Fading (since Time)))
+  (Fading (since ShowTime)))
 
 (defrecord Stroke (id StrokeId) (curve Curve) (width Float) (color Color) (phase Phase))
 

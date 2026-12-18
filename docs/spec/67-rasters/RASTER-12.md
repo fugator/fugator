@@ -26,8 +26,9 @@ Liest `sample` an einer Lage dieses Raums, ist (0.25, 0.25) bei 2 × 2 die Mitte
 
 Im Dokument ist `(vec2 0.5 0.5)` bei 1920 × 1080 der Pixel (960, 540): `(sample r (vec2 0.5 0.5) :filter :nearest)` liest dort.
 
-Eine Lage schreibt ein Programm mit `vec2` und `vec3` aus `Float` und mit `ivec3` aus `Int`; das Modell kennt diese drei nur als Lagen, an denen `texel` und `sample` lesen. `ivec2` steht nicht im Korpus, und das Modell kennt es nicht. Was `+` und die anderen Operatoren mit Vektoren tun, sagt die Bibliothek; steht ein Vektor nicht als Lage in `texel` oder `sample`, hält der Prüfer an ihm an (Kasten `library` in [[20-expressions]]):
+Eine Lage schreibt ein Programm mit `vec2` und `vec3` aus `Float` und mit `ivec3` aus `Int` ([[LIB-31]]). Was `+` und die anderen Operatoren mit Vektoren tun, sagt [[LIB-33]]:
 
-```fuga clean open=library
-(+ (vec2 0.5 0.5) 1.0)
+```fuga clean value=1.5
+(let [v (+ (vec2 0.5 0.5) 1.0)]
+  v.x)
 ```

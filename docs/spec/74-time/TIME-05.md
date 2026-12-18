@@ -1,0 +1,86 @@
+---
+type: rule
+id: TIME-05
+title: "Rechnen mit Zeiten"
+status: decided
+decisions:
+  - "[[ADR-0088]]"
+---
+# TIME-05 Rechnen mit Zeiten
+
+> Zwei `ShowTime` voneinander abgezogen ergeben eine `Duration`, eine `ShowTime` und eine `Duration` mit `+` oder `-` eine `ShowTime`, zwei `Duration` eine `Duration`, und `-` mit einer `Duration` negiert sie.
+
+Satz N62 zu P20 ([[ADR-0088]]). `ShowTime` plus `ShowTime` gibt es nicht, ebenso wenig Zeit mal Zahl (W2). Ob eine `Duration` vor einer `ShowTime` stehen darf, sagt der Satz nicht ([[NR-68]]).
+
+```fuga clean value=0.0
+(seconds (- now now))
+```
+
+```fuga clean value=-0.01666666753590107
+(seconds (- tick-dt))
+```
+
+```fuga finding=E-TYP-09@1
+(+ now now)
+```
+
+```fuga finding=E-TYP-09@1
+(+ tick-dt 1.0)
+```
+
+```fuga finding=E-TYP-09@1
+(* tick-dt 2)
+```
+
+```fuga clean open=NR-68
+(+ tick-dt now)
+```
+
+```fuga clean value=true,true
+(< now (- (+ now (seconds 2.0)) (seconds 1.0)))
+```
+
+```fuga clean value=true,true
+(< (- (+ now (seconds 2.0)) now) (seconds 3.0))
+```
+
+```fuga clean value=2.0,2.0166666507720947
+(seconds (- (+ now (seconds 3.0)) (seconds 1.0)))
+```
+
+Neben einer Zeit kann ein Typ stehen, den nichts festlegt; er wartet, bis er bekannt ist, und legt ihn nichts fest, bleibt es in einem `fn`, den niemand benutzt, ohne Befund ([[FN-08]]):
+
+```fuga clean value=1
+(let [f (fn [y] (+ y (seconds 1.0)))]
+  1)
+```
+
+## Modell
+
+```python
+def time_pair(head, a, b, node, t):
+    """+ and - with times (TIME-05): ShowTime - ShowTime a Duration, ShowTime ± Duration a ShowTime, Duration ± Duration a Duration."""
+    A, B = seen(a, t), seen(b, t)
+    if head == '-' and (A, B) == (SHOW_TIME, SHOW_TIME):
+        return DURATION
+    if head in ('+', '-') and B == DURATION and A in (SHOW_TIME, DURATION):
+        return A
+    if head in ('+', '-') and (A, B) == (DURATION, SHOW_TIME):
+        leave_open(t.facts, 'NR-68', f'{head} mit einer Duration vor einer ShowTime in Zeile {node.line}')
+        return SHOW_TIME
+    return None
+
+
+def time_value(head, a, b):
+    if not isinstance(a, (ShowTime, Duration)):            # the checker lets a time stand only beside a time (TIME-05)
+        return None
+    kind = Duration if head == '-' and type(a) is type(b) is ShowTime else type(a)
+    units = a.units + b.units if head == '+' else a.units - b.units
+    return kind(bits(units, WIDTH[kind]))
+
+
+TYPE_PAIRS.append(time_pair)
+PAIRS.append(time_value)
+NEGATION_TYPES.append(lambda typ: typ == DURATION)
+NEGATIONS.append(lambda x: Duration(bits(-x.units, 64)) if isinstance(x, Duration) else None)
+```

@@ -58,7 +58,8 @@ def read_port(turn, sender, port, every, offset, start, reader):
     own_output(turn, sender, port, reader)
     letters = [l for l in turn.islands.letters if l.message.sender == sender and l.port == port]
     if every is not None:
-        return every([l.value for l in in_order_letters(letters) if turn.islands.arrival(l, turn, offset) == turn.k])
+        read = [l for l in in_order_letters(letters) if turn.islands.arrival(l, turn, offset) == turn.k]
+        return events_at(every, [l.value for l in read], [tick_order(l.message) for l in read])
     seen = [l for l in letters if turn.islands.arrival(l, turn, 0) <= turn.k]
     return in_order_letters(seen)[-1].value if seen else held_start(turn, reader, start())
 ```
