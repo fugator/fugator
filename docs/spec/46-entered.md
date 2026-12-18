@@ -108,6 +108,18 @@ Ein `reset-when` und ein `every-when` sind keine Kontexte im Sinn von [[ENTER-02
 
 ![[ENTER-11]]
 
+## Nach einem Swap oder Neustart
+
+Was ein Swap als Eintritt zählt, regelt E16 Regel 6 (kern 4.4 Nr. 4); den Swap selbst beschreibt [[69-swap]]. Neu eingespielter Code tritt ein, wo er ein neuer Kontext ist; ein `(entered?)`, das ein Swap in einen zugeordneten Kontext schreibt, auch auf die oberste Ebene, liest dessen Bit. Ein Kontext, der aus der Ablage zurückkommt, gehört zum Ablauf eines Swaps (Kasten `probation` in [[69-swap]]). Nach `:resume` rechnet eine Island mit ihren Zellen weiter, auch mit dem Bit ihrer obersten Ebene ([[STORE-23]]), und `(entered?)` ist dort nicht wahr.
+
+![[ENTER-12]]
+
+![[ENTER-13]]
+
+![[ENTER-14]]
+
+![[ENTER-15]]
+
 ## Wozu
 
 Was beim Eintritt geschehen soll, schreibt man mit `(entered?)` (E7). `:on-enter :reset` steht für `(reset-when (entered?) k)` (kern 1.2). Die Umschreibung selbst löst das Modell noch nicht auf (Kasten `rewrites` in [[40-state]]); die ausgeschriebene Form rechnet es. Ein Zähler, der bei jedem Eintritt in seinen Zweig von vorn beginnt; der Zweig pausiert im zweiten Tick:
@@ -170,14 +182,6 @@ Ein Literal ist kein Muster ([[MATCH-01]]); am `(entered?)` im Zweig hält das M
 >>> [u.split(':')[0] for u in facts.undetermined]
 ['match-entry']
 ```
-
-### Swap und `:resume`
-
-> [!missing] swap-entry
-> Auf oberster Ebene ist `(entered?)` auch für neu eingespielten Code wahr (kern 4.4 Nr. 4). Was ein Swap als Eintritt zählt, regelt E16 Regel 6: Ein zugeordneter Kontext tritt nicht ein, ein neuer tritt ein, und einer, der aus der Ablage zurückkommt, tritt ein wie ein Zweig, der inaktiv war. Das Modell kennt keinen Swap; ein Lauf hat eine Fassung des Programms.
-
-> [!missing] resume-entry
-> Nach `:resume` ist `(entered?)` auf oberster Ebene nicht wahr (kern 4.4 Nr. 4). Das Modell kennt weder `:resume` noch Snapshots; jeder Lauf beginnt mit leeren Zellen.
 
 ### Fehlende Werte
 

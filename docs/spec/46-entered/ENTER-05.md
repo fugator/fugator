@@ -2,7 +2,7 @@
 type: rule
 id: ENTER-05
 title: "Nicht in Delegates und Texel-Operatoren"
-status: proposed
+status: decided
 source: "kern 4.4 Nr. 5 (E7)"
 implementation: "für einen `fn` in [[FN-02]], mit E-REIN-01 ([[ADR-0032]]); für einen Texel-Operator lifted_state in [[GPU-31]], mit E-LIFT-02 ([[ADR-0058]])"
 ---

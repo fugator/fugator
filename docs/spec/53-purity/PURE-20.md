@@ -2,7 +2,7 @@
 type: rule
 id: PURE-20
 title: "Der Fehler unter :pure steht im Körper"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 implementation: "[[PURE-19]] mit den Stellen aus [[PURE-10]]"

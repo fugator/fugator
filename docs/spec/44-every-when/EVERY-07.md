@@ -37,10 +37,11 @@ def tick_dt(place, run):
     return run.slower[max(around, key=len)] if around else run.island.dt
 
 
-def waited(node, run, runs):
-    """The outer tick-dt adds up at the every-when until its body runs; then it is tick-dt in the body."""
+def waited(node, run, runs, due):
+    """The outer tick-dt adds up at the every-when until its body runs; then it is tick-dt in the body. A run that its
+    condition did not bring leaves the sum adding up (EVERY-17)."""
     since = run.cells.get((node.path, 'dt'), 0) + tick_dt(node.path, run)
     if runs:
         run.slower[node.path] = since
-    run.fresh[(node.path, 'dt')] = 0 if runs else since
+    run.fresh[(node.path, 'dt')] = 0 if due else since
 ```

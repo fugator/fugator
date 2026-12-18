@@ -2,7 +2,7 @@
 type: rule
 id: EACH-25
 title: "Ohne :key gilt der Index"
-status: decided
+status: dropped
 source: "kern 4.5 Nr. 3 (E3)"
 decisions:
   - "[[ADR-0052]]"
@@ -10,6 +10,8 @@ decisions:
 # EACH-25 Ohne `:key` gilt der Index
 
 > Ohne `:key` gilt der Index, mit Warnung bei wechselnder Länge.
+
+Die Regel ist mit [[ADR-0080]] (Karte 4) weggefallen: [[EACH-26]] sagt, dass ohne `:key` der Index gilt, und [[COLL-57]], wann `check` bei wechselnder Länge warnt. Ihre Beispiele, die dort noch fehlten, und ihr Code stehen jetzt dort; was hier folgt, steht als Zeugnis, und das Modell lädt es nicht mehr.
 
 Der dritte Satz von kern 4.5 Nr. 3, wörtlich ([[ADR-0052]], Z15). Ohne `:key` gehört der Zustand zur Stelle in der Sammlung. Hier tauschen die beiden Werte in Tick 2 die Plätze; jeder Zähler bleibt an seinem Index:
 

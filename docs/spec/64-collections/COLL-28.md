@@ -3,14 +3,16 @@ type: rule
 id: COLL-28
 title: "Die eingebauten Operatoren mit Delegate"
 status: decided
-source: "kern 5.3 Nr. 1 (E2, E10, F10)"
 decisions:
   - "[[ADR-0052]]"
+  - "[[ADR-0080]]"
 implementation: "`eval_filter` und `eval_iterate` in [[COLL-33]], `eval_fold` in [[COLL-34]], `eval_iterate_until` in [[COLL-40]], `eval_iterate_all` in [[COLL-45]]"
 ---
 # COLL-28 Die eingebauten Operatoren mit Delegate
 
-> `filter`, `fold`, `iterate` (mit Index), `iterate-until` (erst prüfen, `:max` ist Pflicht), `iterate-all` (alle Stufen samt Startwert).
+> Zu den eingebauten Operatoren mit Delegate gehören `filter`, `fold`, `iterate` (mit Index), `iterate-until` (erst prüfen, `:max` ist Pflicht) und `iterate-all` (alle Stufen samt Startwert).
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „`filter`, `fold`, `iterate` (mit Index), `iterate-until` (erst prüfen, `:max` ist Pflicht), `iterate-all` (alle Stufen samt Startwert).“, mit der Quelle kern 5.3 Nr. 1 (E2, E10, F10). Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der erste Satz von kern 5.3 Nr. 1, wörtlich ([[ADR-0052]], Z15): die fünf eingebauten Operatoren mit Delegate. Was jeder rechnet, sagen die Regeln danach; hier je einer:
 

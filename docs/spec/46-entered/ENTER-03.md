@@ -2,14 +2,14 @@
 type: rule
 id: ENTER-03
 title: "Oberste Ebene"
-status: proposed
-source: "kern 4.4 Nr. 4 (E7); neu eingespielter Code und `:resume` stehen als Kästen im Kapitel"
+status: decided
+source: "kern 4.4 Nr. 4 (E7)"
 ---
 # ENTER-03 Oberste Ebene
 
 > Auf oberster Ebene ist `(entered?)` wahr im ersten Tick und für neu eingespielten Code, nicht nach `:resume`.
 
-Der Satz geht in der Quelle weiter: "was ein Swap als Eintritt zählt, regelt E16 Regel 6". Das Modell kennt weder Swap noch `:resume` (Kästen `swap-entry` und `resume-entry` im Kapitel); in ihm ist `(entered?)` auf oberster Ebene nur im ersten Tick wahr.
+Der Satz geht in der Quelle weiter: "was ein Swap als Eintritt zählt, regelt E16 Regel 6". Das sagen [[ENTER-12]] bis [[ENTER-15]]: Neu eingespielter Code tritt ein, wo er ein neuer Kontext ist ([[ENTER-14]]); ein `(entered?)`, das ein Swap auf die oberste Ebene schreibt, liest ihr Bit und ist nicht wahr ([[ENTER-15]]). Nach `:resume` rechnet eine Island mit ihrem Bit weiter ([[STORE-23]]). Ohne Swap und Neustart ist `(entered?)` auf oberster Ebene nur im ersten Tick wahr.
 
 ```fuga clean value=true,false,false
 (entered?)
@@ -17,6 +17,13 @@ Der Satz geht in der Quelle weiter: "was ein Swap als Eintritt zählt, regelt E1
 
 ```fuga clean value=1,2,2
 (if (entered?) 1 2)
+```
+
+Nach einem Neustart beginnt `main` neu ([[STORE-21]]), und ihr erster Tick ist wieder ein erster Tick:
+
+```fuga clean value=true,false,true,false
+(entered?)
+;; === restart 2
 ```
 
 Der Wert lässt sich festhalten wie jeder andere:

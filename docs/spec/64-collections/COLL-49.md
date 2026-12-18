@@ -6,7 +6,7 @@ status: decided
 diagnostic: E-SAMMLUNG-01
 decisions:
   - "[[ADR-0052]]"
-implementation: "der Befund: `aggregate_without_else` in [[COLL-48]]; der Wert: `extreme` in [[COLL-59]] und `eval_mean` in [[COLL-53]]"
+implementation: "der Befund: `aggregate_without_else` unten; der Wert: `extreme` in [[COLL-59]] und `eval_mean` in [[COLL-53]]"
 ---
 # COLL-49 Der Wert von `:else` gilt, wenn die Sammlung leer ist
 
@@ -34,4 +34,35 @@ Der zweite Satz von Z13 ([[ADR-0052]]):
 
 ```fuga clean value=9
 (min-of (pool Int :capacity 2 :domain :cpu) :else 9)
+```
+
+Ohne `:else` sind `mean` und `max-of` ein Fehler, mit `:else` nicht (die drei Beispiele kamen mit [[ADR-0080]] von [[COLL-48]]):
+
+```fuga finding=E-SAMMLUNG-01@1
+(mean [1 2])
+```
+
+Von [[COLL-48]], das mit [[ADR-0080]] wegfiel:
+
+```fuga finding=E-SAMMLUNG-01@1
+(max-of [1 2])
+```
+
+Von [[COLL-48]], das mit [[ADR-0080]] wegfiel:
+
+```fuga clean value=2
+(max-of [1 2] :else 0)
+```
+
+## Modell
+
+Der Befund kam mit [[ADR-0080]] von [[COLL-48]].
+
+```python
+@rule('COLL-49')
+def aggregate_without_else(facts):
+    for node in facts.notes.get('operations', []):
+        if (node.items[0].text in ('mean', 'min-of', 'max-of') and ':else' not in call_parts(node)[1]
+                and call_parts(node)[0] and over_collection(node, facts)):
+            yield Finding('E-SAMMLUNG-01', node.line, f'{node.items[0].text} braucht :else für eine leere Sammlung')
 ```

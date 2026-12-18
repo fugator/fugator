@@ -3,14 +3,16 @@ type: rule
 id: RASTER-03
 title: "Ein Begriff für alle Dimensionen"
 status: decided
-source: "E9 Regel 1"
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 implementation: "Raster in [[66-gpu]]: die Größe (), (B, H) oder (B, H, T) und die Texel."
 ---
 # RASTER-03 Ein Begriff für alle Dimensionen
 
-> Ein Begriff für alle Dimensionen: Wert auf der GPU (0), Textur (2), Volumen (3); eine Dimension folgt bei Bedarf.
+> Ein Wert auf der GPU (0 Dimensionen), eine Textur (2) und ein Volumen (3) fallen unter einen Begriff; eine Dimension folgt bei Bedarf.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Ein Begriff für alle Dimensionen: Wert auf der GPU (0), Textur (2), Volumen (3); eine Dimension folgt bei Bedarf.“, mit der Quelle E9 Regel 1. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der Satz aus E9 Regel 1, wörtlich ([[ADR-0058]], Z1.17). Ein Raster hat im Modell null, zwei oder drei Dimensionen; der Mittelwert über `a` hat null:
 

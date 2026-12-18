@@ -3,14 +3,16 @@ type: rule
 id: GPU-29
 title: "Etwas anlegen im GPU-Körper"
 status: decided
-source: "kern 9.2"
 diagnostic: E-GPU-04
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 ---
 # GPU-29 Etwas anlegen im GPU-Körper
 
-> etwas anlegen oder speichern im GPU-Körper (`Seq` in ein Feld)
+> Im GPU-Körper etwas anzulegen oder zu speichern, etwa eine `Seq` in ein Feld, ist ein Fehler.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „etwas anlegen oder speichern im GPU-Körper (`Seq` in ein Feld)“, mit der Quelle kern 9.2. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Zeile 4 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-04`; der Ausweg ist `fold` oder ein Aggregat (F18, F81):
 

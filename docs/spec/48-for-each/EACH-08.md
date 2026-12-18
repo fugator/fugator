@@ -6,7 +6,7 @@ status: decided
 source: "kern 5.2 Nr. 2 (E2, W4)"
 decisions:
   - "[[ADR-0052]]"
-implementation: "folgt aus `bound` in [[EACH-13]] und `key_of` in [[EACH-25]]: Beide nehmen Position und Element der ersten Sammlung"
+implementation: "folgt aus `bound` in [[EACH-13]] und `key_of` in [[EACH-26]]: Beide nehmen Position und Element der ersten Sammlung"
 ---
 # EACH-08 `:index` und `:key` beziehen sich auf die erste Sammlung
 

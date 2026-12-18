@@ -2,7 +2,7 @@
 type: rule
 id: PURE-15
 title: "Eigenschaften hängen nie an Typ- oder Funktionsargumenten"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 implementation: "kein eigener Code: Der Aufruf eines Funktionsparameters ist kein Aufruf eines Operators, und was ein Operator hat und liest, leitet der Prüfer an seinem Text ab ([[DEFOP-19]], [[DEFOP-17]]), gleich mit welchen Typen er aufgerufen wird"
@@ -33,4 +33,15 @@ Z15 ([[ADR-0042]]). `kern.md` 3 Nr. 8: „Hat Zustand, sendet und liest hängen 
   (mischen a b 0.5))
 (let [f (fn [] (mische 1.0 3.0))]
   (f))
+```
+
+`wende` ruft seinen Funktionsparameter auf. Was die übergebene Funktion hat, sendet oder liest, bekommt `wende` nicht. Hier hat sie eigenen Zustand: `z` legt eine Zelle auf seinem Parameter an und ist damit E-REIN-01 ([[FN-02]]). `wende` bleibt trotzdem ohne Zustand, und der `fn` `h` darf ihn aufrufen: In Zeile 3 steht kein Befund ([[FN-13]]). Die Sitzung kam mit [[ADR-0080]] von [[PURE-55]]:
+
+```pycon
+>>> facts = gather(read('''(defop wende [(g (Fn [Int] Int)) (x Int)] -> Int (g x))
+... (let [z (fn [y] (prev y 0))
+...       h (fn [] (wende z 2))]
+...   (h))'''))
+>>> [(x.code, x.line) for x in state_in_fn(facts)], [(x.code, x.line) for x in stateful_call_in_fn(facts)]
+([('E-REIN-01', 2)], [])
 ```

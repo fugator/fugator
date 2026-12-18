@@ -3,14 +3,16 @@ type: rule
 id: PORT-06
 title: "Startwert"
 status: decided
-source: "kern 7 Nr. 7"
 decisions:
   - "[[ADR-0056]]"
+  - "[[ADR-0080]]"
 implementation: "`start_value` in [[PORT-09]]; den Fehler meldet [[PORT-07]]"
 ---
 # PORT-06 Startwert
 
-> vor der ersten Nachricht gilt ein Startwert am Leser oder am Port (`:init`, N11), sonst ist es ein Fehler.
+> Liest ein Programm einen Wert-Port vor seiner ersten Nachricht, gilt ein Startwert am Leser oder am Port (`:init`, N11), sonst ist es ein Fehler.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „vor der ersten Nachricht gilt ein Startwert am Leser oder am Port (`:init`, N11), sonst ist es ein Fehler.“, mit der Quelle kern 7 Nr. 7. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Wortgleich aus kern 7 Nr. 7, wie [[ADR-0056]] es unter Z1 zitiert; E15 sagt dort noch `:start`, was N11 in `:init` geändert hat. Welcher Fehler es ist, sagt [[PORT-07]]: `E-PORT-02` beim Übersetzen. Steht an beiden ein `:init`, gilt das am Leser ([[PORT-09]]).
 

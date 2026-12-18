@@ -3,14 +3,16 @@ type: rule
 id: RASTER-39
 title: "Auf oberster Ebene ein Wert der CPU"
 status: decided
-source: "E8"
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 implementation: "lifted_condition in [[GPU-30]] und [[RASTER-41]]; readback in [[GPU-49]]."
 ---
 # RASTER-39 Auf oberster Ebene ein Wert der CPU
 
-> Oberste Ebene: CPU-Wert (GPU-Wert nur über `readback`).
+> Auf oberster Ebene ist die Bedingung einer Form ein Wert auf der CPU; ein Wert der GPU kommt nur über `readback` dorthin.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Oberste Ebene: CPU-Wert (GPU-Wert nur über `readback`).“, mit der Quelle E8. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der Satz aus E8, wörtlich ([[ADR-0058]], Z1.54). Ein Wert auf der GPU als Bedingung auf oberster Ebene ist `E-LIFT-01`:
 

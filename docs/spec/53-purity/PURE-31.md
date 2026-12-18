@@ -2,7 +2,7 @@
 type: rule
 id: PURE-31
 title: "Gezählt wird jeder Aufruf im Kreis"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 ---

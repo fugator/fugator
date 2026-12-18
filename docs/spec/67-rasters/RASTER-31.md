@@ -3,13 +3,15 @@ type: rule
 id: RASTER-31
 title: "Nur Texel-Operatoren werden geliftet"
 status: decided
-source: "E9 Regel 7"
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 ---
 # RASTER-31 Nur Texel-Operatoren werden geliftet
 
-> Nur Texel-Operatoren: rein, nur Texel-Typen (feste Größe aus Zahlen, Enums ohne Payload), keine Raster-Parameter, keine Delegates.
+> Über Raster geliftet werden nur Texel-Operatoren: reine Operatoren nur über Texel-Typen (feste Größe aus Zahlen, Enums ohne Payload), ohne Raster-Parameter und ohne Delegates.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Nur Texel-Operatoren: rein, nur Texel-Typen (feste Größe aus Zahlen, Enums ohne Payload), keine Raster-Parameter, keine Delegates.“, mit der Quelle E9 Regel 7. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der Satz aus E9 Regel 7, wörtlich ([[ADR-0058]], Z1.27). Ein `defop` über Texel-Typen nimmt auch Raster und rechnet Texel für Texel:
 

@@ -116,7 +116,7 @@ def state_in_key(facts):
             continue
         for p in facts.notes.get('prevs', []):
             if lies_in(p.place, key.path) and own_cell(p, node):
-                yield Finding('E-REIN-01', p.line, 'Zustand im Ausdruck hinter :key: prev')
+                yield Finding('E-REIN-01', p.line, f'Zustand im Ausdruck hinter :key: {p.head}')
         for n in facts.notes.get('every-whens', []):
             if lies_in(n.path, key.path):
                 yield Finding('E-REIN-01', n.line, 'Zustand im Ausdruck hinter :key: every-when')

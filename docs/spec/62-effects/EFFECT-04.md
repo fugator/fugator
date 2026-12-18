@@ -2,7 +2,7 @@
 type: rule
 id: EFFECT-04
 title: "Unit in anderen Typen"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0041]]"
 implementation: "folgt aus dem Gerüst: `type_from` in [[54-types]] liest `Unit` wie jeden Typ, auch in einem anderen; eine Island im Programmtext kennt das Modell nicht (Kasten `library` in [[20-expressions]], `island-syntax` in [[60-islands]])"

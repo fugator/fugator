@@ -2,7 +2,7 @@
 type: rule
 id: EACH-20
 title: "Welche Werte Schlüssel sind"
-status: decided
+status: dropped
 source: "kern 4.5 Nr. 3 (E3)"
 decisions:
   - "[[ADR-0052]]"
@@ -11,6 +11,8 @@ implementation: "`key` und `is_key` in [[54-types]], die Schlüssel eines Laufs 
 # EACH-20 Welche Werte Schlüssel sind
 
 > Schlüssel sind Ganzzahl, String, `Id` oder Enum.
+
+Die Regel ist mit [[ADR-0080]] (Karte 4) weggefallen: [[EACH-21]] sagt, was ein Schlüssel ist, und [[EACH-24]], wann ein Enum einer ist (P5 in [[ADR-0052]]: „Verengt kern 4.5 Nr. 3“). Ihre Beispiele, die dort noch fehlten, und ihr Code stehen jetzt dort; was hier folgt, steht als Zeugnis, und das Modell lädt es nicht mehr.
 
 Der erste Satz von kern 4.5 Nr. 3, wörtlich ([[ADR-0052]], Z15). Mit einer Ganzzahl als Schlüssel hat jeder Wert hinter `:key` seinen eigenen Zustand:
 

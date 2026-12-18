@@ -2,7 +2,7 @@
 type: rule
 id: DEFOP-19
 title: "Wann ein Operator Zustand hat"
-status: proposed
+status: decided
 source: "kern 3 Nr. 1"
 ---
 # DEFOP-19 Wann ein Operator Zustand hat
@@ -88,7 +88,7 @@ Der Prüfer leitet es am Text ab, auch in Zweigen, die nie laufen ([[PURE-07]]),
 def cells_in_body(defop, facts):
     """Where a cell arises in the body of the defop by a form there: (line, what)."""
     foreign = foreign_prevs(defop, facts)
-    cells = [(p.line, 'prev') for p in facts.notes.get('prevs', []) if lies_in(p.place, defop.path) and not p.unclear
+    cells = [(p.line, p.head) for p in facts.notes.get('prevs', []) if lies_in(p.place, defop.path) and not p.unclear
              and p not in foreign]
     cells += [(w.line, 'every-when') for w in facts.notes.get('every-whens', []) if lies_in(w.path, defop.path)]
     cells += [(n.line, what) for n, what in library_cells(facts) if lies_in(n.path, defop.path)]

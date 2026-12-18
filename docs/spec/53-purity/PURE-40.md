@@ -2,7 +2,7 @@
 type: rule
 id: PURE-40
 title: ":pure und :gpu sind freiwillige, geprüfte Zusagen"
-status: proposed
+status: decided
 source: "kern 3 Nr. 2"
 implementation: "[[PURE-19]] prüft `:pure` am Körper; `:gpu` kennt das Modell nicht (Kasten `options` in [[52-defop]])"
 ---

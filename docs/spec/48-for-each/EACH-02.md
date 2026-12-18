@@ -3,13 +3,15 @@ type: rule
 id: EACH-02
 title: "Das Ergebnis ist der Wert des Körpers pro Element"
 status: decided
-source: "kern 5.2 Nr. 1 (E2)"
 decisions:
   - "[[ADR-0052]]"
+  - "[[ADR-0080]]"
 ---
 # EACH-02 Das Ergebnis ist der Wert des Körpers pro Element
 
-> Das Ergebnis ist der Wert des Körpers pro Element.
+> Das Ergebnis eines `for-each` ist der Wert seines Körpers pro Element.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Das Ergebnis ist der Wert des Körpers pro Element.“, mit der Quelle kern 5.2 Nr. 1 (E2). Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der zweite Satz von kern 5.2 Nr. 1, wörtlich ([[ADR-0052]], Z15). Der Körper läuft für jedes Element einmal, mit dem Element unter dem Namen davor, und sein Wert steht im Ergebnis an der Stelle des Elements:
 
@@ -58,7 +60,7 @@ Welche Art das Ergebnis hat, sagt [[EACH-03]]; hat der Körper den Typ `Unit`, g
 
 ## Modell
 
-Der `for-each` rechnet seine Sammlungen und daraus die Zeilen: je Element, was es aus jeder Sammlung nimmt ([[EACH-06]]). Dann bekommt jedes Element seinen Schlüssel ([[EACH-25]]) und seinen Ort ([[EACH-12]], [[EACH-28]]). Für jedes Element bindet er die Namen ([[EACH-13]]), schreibt das Bit des Elements ([[EACH-14]]) und rechnet den Körper unter dem Ort des Elements, Ausdruck für Ausdruck ([[LET-05]]). Was in diesem Lauf fehlt, endet ([[EACH-16]]).
+Der `for-each` rechnet seine Sammlungen und daraus die Zeilen: je Element, was es aus jeder Sammlung nimmt ([[EACH-10]]). Dann bekommt jedes Element seinen Schlüssel ([[EACH-26]]) und seinen Ort ([[EACH-12]], [[EACH-28]]). Für jedes Element bindet er die Namen ([[EACH-13]]), schreibt das Bit des Elements ([[EACH-14]]) und rechnet den Körper unter dem Ort des Elements, Ausdruck für Ausdruck ([[LET-05]]). Was in diesem Lauf fehlt, endet ([[EACH-16]]).
 
 ```python
 @form('for-each')

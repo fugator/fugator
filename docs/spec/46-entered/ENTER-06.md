@@ -2,7 +2,7 @@
 type: rule
 id: ENTER-06
 title: "Ein Reset um einen Kontext"
-status: proposed
+status: decided
 source: "kern 4.4 Nr. 3 (E7)"
 implementation: "kein eigener Code. Das Bit eines Kontexts liegt am Ort seines Zweigs (ENTER-04), ebenso, was ENTER-08 für ihn festhält; `eval_reset_when` (RESET-02) nimmt im Tick mit `c` wahr jede Zelle aus dem Lauf, deren Ort im Körper liegt"
 ---

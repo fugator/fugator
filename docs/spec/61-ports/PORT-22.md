@@ -88,19 +88,27 @@ Am Leser darf ein `:init` lesen; `main` liest in Tick 0 das Control `start` (P4)
 (port a n :init (control start))
 ```
 
+Ein `:init`, das ein `Stored` liest, liest ([[65-stored]]):
+
+```fuga finding=E-FREI-01@2
+(Stored n :type Int :else 0)
+(defisland a :tick 120 :out [(o Int :init (stored n))] (send 1 -> o))
+(port a o)
+```
+
 ## Modell
 
-Was liest oder wirkt, sucht der Prüfer im `:init` selbst und in den Operatoren, die es aufruft (`in_body` in [[52-defop]]): `port`, `control`, `send`, `emit`, die Namen `tick-rate`, `tick-dt` und `now` und `(entered?)`. Zustand sucht er im `:init` selbst an den Orten, an denen eine Zelle entsteht, und an jedem Aufruf eines Operators, der nach [[DEFOP-19]] Zustand hat (`DERIVED` in [[20-expressions]]).
+Was liest oder wirkt, sucht der Prüfer im `:init` selbst und in den Operatoren, die es aufruft (`in_body` in [[52-defop]]): `port`, `control`, `stored`, `send`, `emit`, `Save` ([[65-stored]]), die Namen `tick-rate`, `tick-dt` und `now` und `(entered?)`. Zustand sucht er im `:init` selbst an den Orten, an denen eine Zelle entsteht, und an jedem Aufruf eines Operators, der nach [[DEFOP-19]] Zustand hat (`DERIVED` in [[20-expressions]]).
 
 ```python
 def effect_places(facts):
-    """Where the program acts: send and emit."""
-    return [n.path for t in facts.top for n in inside(t) if is_call(n) and n.items[0].text in ('send', 'emit')]
+    """Where the program acts: send, emit and Save (65-stored)."""
+    return [n.path for t in facts.top for n in inside(t) if is_call(n) and n.items[0].text in ('send', 'emit', 'Save')]
 
 
 def read_places(facts):
-    """Where the program reads (kern 3 Nr. 8): ports, controls, the time and the context of the call."""
-    reads = [n.path for t in facts.top for n in inside(t) if is_call(n) and n.items[0].text in ('port', 'control')]
+    """Where the program reads (kern 3 Nr. 8): ports, controls, Stored (65-stored), the time and the context of the call."""
+    reads = [n.path for t in facts.top for n in inside(t) if is_call(n) and n.items[0].text in ('port', 'control', 'stored')]
     context = [n.path for n in facts.notes.get('entered', [])]
     return reads + context + [u.path for u in facts.uses if u.binding is None and u.name in ('tick-rate',) + TIME]
 

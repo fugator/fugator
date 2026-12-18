@@ -2,7 +2,7 @@
 type: rule
 id: EFFECT-18
 title: "when"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0003]]"
 ---

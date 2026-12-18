@@ -170,10 +170,6 @@ def scan_for_each(node, scope, owner, facts):
 
 ![[EACH-05]]
 
-![[EACH-06]]
-
-![[EACH-07]]
-
 ![[EACH-08]]
 
 ![[EACH-09]]
@@ -208,8 +204,6 @@ Jedes Element hat seinen Ort: den Ort des `for-each`, dahinter seinen Schlüssel
 
 ## Schlüssel
 
-![[EACH-20]]
-
 ![[EACH-21]]
 
 ![[EACH-22]]
@@ -217,8 +211,6 @@ Jedes Element hat seinen Ort: den Ort des `for-each`, dahinter seinen Schlüssel
 ![[EACH-23]]
 
 ![[EACH-24]]
-
-![[EACH-25]]
 
 ![[EACH-26]]
 
@@ -228,11 +220,9 @@ Jedes Element hat seinen Ort: den Ort des `for-each`, dahinter seinen Schlüssel
 
 ![[EACH-29]]
 
-Den Hinweis zu `:key` ohne Zustand im Körper, die Warnung ohne `:key` und was hinter `:key` stehen darf, prüft der Prüfer mit dem, was [[64-collections]] über Sammlungen und Zustand weiß ([[COLL-55]] bis [[COLL-58]]).
+Den Hinweis zu `:key` ohne Zustand im Körper, die Warnung ohne `:key` und was hinter `:key` stehen darf, prüft der Prüfer mit dem, was [[64-collections]] über Sammlungen und Zustand weiß ([[COLL-56]] bis [[COLL-58]]).
 
 ## Events
-
-![[EACH-30]]
 
 ![[EACH-31]]
 

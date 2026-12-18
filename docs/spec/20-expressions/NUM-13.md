@@ -2,7 +2,7 @@
 type: rule
 id: NUM-13
 title: "Teilen zur Null hin"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0020]]"
 ---

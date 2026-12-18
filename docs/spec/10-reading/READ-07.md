@@ -2,7 +2,7 @@
 type: rule
 id: READ-07
 title: "Bool"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0030]]"
 ---

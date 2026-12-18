@@ -3,14 +3,16 @@ type: rule
 id: GPU-27
 title: "Schrittzahl oder Abbruch nach einem GPU-Wert"
 status: decided
-source: "kern 9.2"
 diagnostic: E-GPU-02
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 ---
 # GPU-27 Schrittzahl oder Abbruch nach einem GPU-Wert
 
-> Schrittzahl oder Abbruch auf oberster Ebene nach einem GPU-Wert
+> Eine Schrittzahl oder ein Abbruch auf oberster Ebene nach einem GPU-Wert ist ein Fehler.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Schrittzahl oder Abbruch auf oberster Ebene nach einem GPU-Wert“, mit der Quelle kern 9.2. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Zeile 2 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-02`; der Ausweg ist `readback` oder eine feste Zahl (F16, F75). Im Dokument steht `(round (* 8.0 (mean a :else 0.0)))` als Schrittzahl; `round` kennt das Modell nicht, `count` ebenso auf der GPU:
 

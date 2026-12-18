@@ -2,12 +2,15 @@
 type: rule
 id: DEFOP-01
 title: "Schreibweise"
-status: proposed
-source: "kern 2 Nr. 2 (W10)"
+status: decided
+decisions:
+  - "[[ADR-0080]]"
 ---
 # DEFOP-01 Schreibweise
 
-> `(defop name [(p Typ) …] -> Typ körper)`: ein Ergebnis ohne Namen; mehrere Ergebnisse sind ein Record.
+> Ein `defop` hat die Gestalt `(defop name [(p Typ) …] -> Typ körper)`, mit einem Ergebnis ohne Namen; mehrere Ergebnisse sind ein Record.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „`(defop name [(p Typ) …] -> Typ körper)`: ein Ergebnis ohne Namen; mehrere Ergebnisse sind ein Record.“, mit der Quelle kern 2 Nr. 2 (W10). Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Ein `defop` hat einen Namen, einen Vektor von Parametern, jeden mit seinem Typ, den Pfeil, den Typ des Ergebnisses und einen Körper. Was anders geschrieben ist, ist ein Fehler ([[FORM-01]]).
 

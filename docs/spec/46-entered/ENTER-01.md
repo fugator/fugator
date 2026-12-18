@@ -2,7 +2,7 @@
 type: rule
 id: ENTER-01
 title: "Der Eintritt"
-status: proposed
+status: decided
 source: "kern 4.4 Nr. 1 (E7)"
 ---
 # ENTER-01 Der Eintritt

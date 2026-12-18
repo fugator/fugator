@@ -2,7 +2,7 @@
 type: rule
 id: LET-13
 title: "let ohne Bindung"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0041]]"
 implementation: "`let_parts` in [[LET-01]] und `eval_let` in [[LET-05]]: Eine leere Liste hat eine gerade Zahl von Einträgen und ergibt keine Bindung"

@@ -2,7 +2,7 @@
 type: rule
 id: NUM-01
 title: "Int in 32 Bit"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0017]]"
 ---

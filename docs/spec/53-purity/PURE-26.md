@@ -2,14 +2,17 @@
 type: rule
 id: PURE-26
 title: "Reine Rekursion ist erlaubt, auch wenn sie liest"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
+  - "[[ADR-0080]]"
 implementation: "kein eigener Code: Reine Rekursion bekommt keinen Befund ([[PURE-27]]); das Modell rechnet sie bis vier Aufrufe tief ([[PURE-30]])"
 ---
 # PURE-26 Reine Rekursion ist erlaubt, auch wenn sie liest
 
-> Ist er rein, ist das erlaubt, auch wenn er liest: `(defop hoch [(n Int)] -> Int (if (< n 1) 1 (* 2 (hoch (- n 1)))))` ergibt `(hoch 3)` = 8.
+> Ist ein rekursiver Operator rein, ist das erlaubt, auch wenn er liest: `(defop hoch [(n Int)] -> Int (if (< n 1) 1 (* 2 (hoch (- n 1)))))` ergibt `(hoch 3)` = 8.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Ist er rein, ist das erlaubt, auch wenn er liest: `(defop hoch [(n Int)] -> Int (if (< n 1) 1 (* 2 (hoch (- n 1)))))` ergibt `(hoch 3)` = 8.“, aus [[ADR-0042]]. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Der zweite Satz von Z12 ([[ADR-0042]]); „er“ ist ein rekursiver Operator ([[PURE-25]]). `kern.md` 3 Nr. 6: „Rekursion ist nur reinen Operatoren auf der CPU erlaubt“; rein heißt ohne Zustand und ohne Wirkung ([[PURE-05]]), Lesen ist erlaubt. G12 der Probe ruft `hoch` unter `:pure` auf.
 

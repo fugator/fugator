@@ -3,15 +3,17 @@ type: rule
 id: GPU-28
 title: "Feld wechselnder Größe im GPU-Delegate"
 status: decided
-source: "kern 9.2"
 diagnostic: E-GPU-03
 decisions:
   - "[[ADR-0058]]"
+  - "[[ADR-0080]]"
 implementation: "`field_on_the_gpu` in GPU-28 liest den Typ jedes Feldpfads in einem GPU-Körper ([[54-types]]); unter `bounded` hält es an [[NR-85]]; Kurven kennt das Modell nicht (Kasten `library` in [[20-expressions]])."
 ---
 # GPU-28 Feld wechselnder Größe im GPU-Delegate
 
-> Feld wechselnder Größe im GPU-Delegate lesen
+> Ein Feld wechselnder Größe im GPU-Delegate zu lesen ist ein Fehler.
+
+Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Feld wechselnder Größe im GPU-Delegate lesen“, mit der Quelle kern 9.2. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
 Zeile 3 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-03`; der Ausweg sind Felder fester Größe (F17). Im Dokument ist es `:color` an `draw-strokes`, das eine Kurve liest; das Modell hält an `draw-strokes`:
 

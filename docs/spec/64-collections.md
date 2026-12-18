@@ -128,7 +128,7 @@ def element_type(collection, node, t):
 
 def take(node, t, words=()):
     """Type the arguments and the options of a call of an operation, checked against its table: what does not fit is
-    E-AUFRUF-01 (DEFOP-34), except where COLL-42, COLL-46 and COLL-48 name another code; None where the call is not read."""
+    E-AUFRUF-01 (DEFOP-34), except where COLL-42, COLL-46 and COLL-49 name another code; None where the call is not read."""
     head = node.items[0].text
     parts = call_parts(node)
     if parts is None:
@@ -334,8 +334,6 @@ Nach `E-AUFRUF-01` legt ein Argument oder eine Angabe zu viel keinen Typ mehr fe
 ![[COLL-01]]
 
 ## Über Sammlungen wird nicht geliftet
-
-![[COLL-02]]
 
 ![[COLL-03]]
 
@@ -590,8 +588,6 @@ Den Typ eines `prev` gibt sein Startwert ([[PREV-07]]); hier ist der innere `for
 
 ![[COLL-15]]
 
-![[COLL-16]]
-
 ![[COLL-17]]
 
 ![[COLL-18]]
@@ -648,8 +644,6 @@ def state_in_init(facts):
 
 ![[COLL-30]]
 
-![[COLL-31]]
-
 ![[COLL-32]]
 
 ![[COLL-33]]
@@ -659,8 +653,6 @@ def state_in_init(facts):
 ![[COLL-35]]
 
 ![[COLL-36]]
-
-![[COLL-37]]
 
 ![[COLL-38]]
 
@@ -683,8 +675,6 @@ def state_in_init(facts):
 ![[COLL-46]]
 
 ![[COLL-47]]
-
-![[COLL-48]]
 
 ![[COLL-49]]
 
@@ -753,7 +743,7 @@ def has_state(node, facts):
     return any(lies_in(e.path, b.path) for e in reading for b in body)     # the bit of a branch, or of an element (EACH-39)
 ```
 
-Ein Operator, der an der Stelle seines Aufrufs liest, zählt wie `(entered?)` dort. In einem eigenen Zweig des Körpers ist sein Bit Zustand, und `:key` hat etwas, das je Element stehen bleibt ([[COLL-55]]):
+Ein Operator, der an der Stelle seines Aufrufs liest, zählt wie `(entered?)` dort. In einem eigenen Zweig des Körpers ist sein Bit Zustand, und `:key` hat etwas, das je Element stehen bleibt ([[COLL-56]]):
 
 ```fuga clean value=[true|false],[false|false]
 (defop frisch [] -> Bool (entered?))
@@ -772,8 +762,6 @@ Direkt im Körper liest er das Bit des Elements, und auch das ist Zustand im Kö
 (defop neu [] -> (List Bool) (for-each [y [1 2]] (entered?)))
 (for-each [x [1 2] :key x] (count (neu)))
 ```
-
-![[COLL-55]]
 
 ![[COLL-56]]
 

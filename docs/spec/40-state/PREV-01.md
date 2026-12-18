@@ -5,10 +5,14 @@ title: "Voriger Wert"
 status: decided
 source: "kern 4.1 Nr. 1 (E1, E5)"
 diagnostic: E-ZUSTAND-02
+decisions:
+  - "[[ADR-0080]]"
 ---
 # PREV-01 Voriger Wert
 
-> `prev` ist die einzige Zustandsform. `(prev e start)` ist der Wert von `e` bei der vorigen Aktivierung des Kontexts, in dem `e` berechnet wird; beim ersten Mal und nach einem Reset ist es `start`.
+> `(prev e start)` ist der Wert von `e` bei der vorigen Aktivierung des Kontexts, in dem `e` berechnet wird; beim ersten Mal und nach einem Reset ist es `start`.
+
+Der zweite Satz von kern 4.1 Nr. 1, wörtlich; so hat es [[ADR-0080]] (Karte 1) entschieden. Davor stand hier dazu der erste Satz „`prev` ist die einzige Zustandsform.“, die Überschrift von E1 in `korpus/befunde.md` (30.11.2026): „**E1. `prev` ist die einzige Zustandsform.** `(prev x init)` liefert den Wert von `x` bei der vorigen Aktivierung, beim ersten Mal `init`. Die Form `state` entfällt; sie kann bei Bedarf als Umschreibung zurückkommen.“ Gemeint war, dass es neben `prev` keine eigene Form `state` gibt; wörtlich gelesen widersprach der Satz aber [[GPU-54]] („`readback` ist Zustand …“) und [[PURE-01]], die weitere Formen mit Zustand nennen. Was Zustand hat, sagen [[PURE-01]], [[PURE-03]] und [[GPU-54]]. Eine Form `state` kennt das Modell nicht; `(let [x (state 0)] x)` hält wie jeder Kopf, den es nicht kennt, am Kasten `library` an.
 
 ```fuga finding=E-ZUSTAND-02@2
 (let [a 1]
@@ -48,6 +52,13 @@ Der Prüfer liest auch, was in einem `prev` steht. Nur der bloße Name darf nach
   a)
 ```
 
+Eine Meldung, die von einem Rückblick über einem Ausdruck ohne Namen spricht, nennt die Form, die dasteht: `prev` oder `readback` ([[GPU-54]], [[ADR-0080]]):
+
+```pycon
+>>> [unnamed(p) for p in gather(read('(prev (+ 1 2) 0)\n(readback (+ 1 2) 0.0)')).notes['prevs']]
+['prev über einem Ausdruck ohne Namen', 'readback']
+```
+
 ## Modell
 
 Der Prüfer schreibt zu jedem `prev` auf, worauf es zurückblickt, mit welchem Startwert und wo es steht. Ebenso schreibt er ein `readback` auf, mit seinem Kopf ([[GPU-54]]); ohne Startwert ist es nicht `E-ZUSTAND-02`, sondern `E-GPU-13` ([[GPU-49]]).
@@ -82,6 +93,11 @@ def scan_prev(node, scope, owner, facts):
     facts.note('prevs', PrevNote(node.line, node.path, target, items[2] if len(items) == 3 else None, unclear))
     for start in items[2:]:
         scan(start, scope, owner, facts)
+
+
+def unnamed(p):
+    """How a message names the look back of a prev over an expression without a name: by the form that stands there."""
+    return 'readback' if p.head == 'readback' else 'prev über einem Ausdruck ohne Namen'
 
 
 @rule('PREV-01')

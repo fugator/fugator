@@ -2,7 +2,7 @@
 type: rule
 id: EVERY-02
 title: "Wann der Körper läuft"
-status: proposed
+status: decided
 source: "kern 7 Nr. 9 (E14)"
 ---
 # EVERY-02 Wann der Körper läuft
@@ -85,8 +85,9 @@ def run_slower(node, c, env, run):
     """The body runs where the condition c is true or the activation is the first; otherwise the cell gives its value."""
     condition, body = every_when_parts(node)
     cell = (node.path, None)
-    runs = c or cell not in run.cells
-    waited(node, run, runs)                              # what tick-dt is in the body (EVERY-07)
+    due = c or cell not in run.cells
+    runs = due or any(f(node, run) for f in FORCED)      # once after a swap (EVERY-16)
+    waited(node, run, runs, due)                         # what tick-dt is in the body (EVERY-07)
     if not runs:
         return run.cells[cell]
     for note in RUNNING:
