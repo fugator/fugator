@@ -2,7 +2,7 @@
 type: rule
 id: PURE-03
 title: "Lesen mit Zustand zählt als Zustand"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 implementation: "noch keine: Das Modell kennt `:read :interpolated` und `readback` nicht (Kasten `library` in [[20-expressions]]; für `:read :interpolated` hält es in [[61-ports]] dort an)"

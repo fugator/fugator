@@ -2,7 +2,7 @@
 type: rule
 id: PURE-15
 title: "Eigenschaften hängen nie an Typ- oder Funktionsargumenten"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 implementation: "kein eigener Code: Der Aufruf eines Funktionsparameters ist kein Aufruf eines Operators, und was ein Operator hat und liest, leitet der Prüfer an seinem Text ab ([[DEFOP-19]], [[DEFOP-17]]), gleich mit welchen Typen er aufgerufen wird"
