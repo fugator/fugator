@@ -523,3 +523,17 @@ Hier stehen damit 21 Sätze: N1 bis N4, N6, N37, N38 bis N51 und N47a.
 - Von `kern.md` 6.4 trägt dieses Paket nur Nr. 1, über N1, N6 und [[GPU-39]]; Nr. 2 (`draw`) kommt mit dem Paket „Zeichnen in 3D“ (Z10).
 - Von „Was der Bau an entschiedenen Regeln ändert“ bleiben die Beispiele mit `random`, `new-id`, `id-of` und `over` ([[EACH-21]], [[EACH-29]], [[EACH-31]], [[EFFECT-06]], [[FN-20]], [[FN-23]], [[FN-25]], [[IFACE-01]], [[ZS-20]] bis [[ZS-24]]), [[GPU-39]], [[PURE-49]], die Kurve in `SRC-05` und `SRC-06` (Z4), 15-strich-leben (Z1) und 31-daten (Z2). [[GPU-28]], [[GPU-24]], [[GPU-05]], [[PURE-11]], [[GPU-68]], [[RASTER-12]], [[RASTER-13]], [[RASTER-53]] und SZ-16 Zeile 59 gehen mit `draw` und `draw-strokes`.
 - SZ-16 kommt mit diesem Paket bis zu `draw-strokes`; J2 und J3 warten auf das Paket „Zeichnen in 3D“.
+
+## Nachtrag vom 19.12.2026, 13:25 UTC: Die Form der Kurve kommt mit 3D
+
+Am 19.12.2026 um 12:46:34 UTC hast du das Bild konkretisiert (Tablet-Punkte mit Farbe und Dicke, in den Raum projiziert und mit CurveFit zu einer Bezier-Kurve gefittet, auch für Farbe und Dicke; gespeichert wird nur die Kurve; Animationen sind ebenfalls gefittete Bezier-Kurven). Auf die Karte „Bringt PR 280 nur den Kurven-Wert, und Bezier kommt mit 3D?“ hast du um 13:18:57 UTC „A: Nur der Wert, Form mit 3D“ gewählt (empfohlen); auf der Karte stand: „PR 280 bringt (Curve S) und (curve xs) ohne Form zwischen den Punkten, SZ-16 kommt zu J1. Bezier, Fit, Farbe, Dicke und Animation kommen mit 3D.“ Die anderen Antworten waren „B: Bezier schon in PR 280“ und „C: Kurve ganz zu 3D“.
+
+Für die Kurve gilt damit hier:
+
+- N1 wie im Nachtrag von 12:20 UTC: „Eine Kurve ist ein unveränderlicher Wert wechselnder Größe; ihr Typ nennt den Eckpunkt: `(Curve S)`.“
+- N3 verengt: „`Curve` ohne den Typ des Eckpunkts ist `E-ZEICHNEN-01`.“
+- N4 ohne Form: „`(curve xs)` ist die Kurve aus den Eckpunkten der Liste `xs` in ihrer Reihenfolge.“
+- N6 wie oben (Karte K6: „A: Weitergeben ist kein Lesen“, 12:31:00 UTC).
+- Z1 und Z4 bleiben: `(Curve Vec2)` statt `Curve` in 15-strich-leben, `(curve (list PenSample))` in `SRC-05` und `SRC-06`.
+
+N2 (welche Eckpunkte eine Kurve hat), P1 (wie sie zwischen den Punkten läuft) und P3 gehen in das Paket „Zeichnen in 3D“ (Issue #281), mit Bezier, Fit, Farbe und Dicke als Kanälen und Animation. Hier stehen damit 20 Sätze: N1, N3, N4, N6, N37, N38 bis N51 und N47a.
