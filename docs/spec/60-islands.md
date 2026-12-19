@@ -93,8 +93,11 @@ class Inputs(Frame):
 
 
 class Heads(dict):
-    """The heads of the islands by name; main has none, its outputs stand under main (PORT-32)."""
+    """The heads of the islands by name; main has none, its outputs stand under main (PORT-32). Show and the devices
+    have outputs too, by (source, port) under outside, and each trigger its one output under triggers (72-sources)."""
     main = {}
+    outside = {}
+    triggers = {}
 
 
 HEAD_PARTS = []           # functions(trees, heads): what a later chapter adds to the heads (61-ports: the outputs of main)

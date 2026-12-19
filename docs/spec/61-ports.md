@@ -67,9 +67,10 @@ def type_read(node, t):
     return ANY
 ```
 
-Das `:init` eines Lesers liest der Prüfer der Typen wie jeden Ausdruck, auch an einem `control`; ein Name, den dort nichts bindet, hält an `library`. Woher `hue` kommt, weiß das Modell nicht (Kasten `sources`):
+Das `:init` eines Lesers liest der Prüfer der Typen wie jeden Ausdruck, auch an einem `control`; ein Name, den dort nichts bindet, hält an `library`. Ein Control, das das Programm nicht deklariert, wäre `E-PORT-03` ([[PORT-18]]):
 
 ```fuga clean open=library
+(Control hue)
 (control hue :init (prev zz 0.0))
 ```
 
@@ -94,7 +95,7 @@ Das `:init` liest der Prüfer, wo der Leser steht, hier im Wert des Namens, an d
   v)
 ```
 
-Von einer Deklaration `(Control name angaben…)` liest das Modell den Namen und `:default` ([[PORT-29]]); den Ausdruck hinter `:default` liest der Prüfer auf oberster Ebene. Liest er, hat er Zustand oder wirkt er, hält das Modell an der Frage [[NR-73]] an (`default_stops` unten).
+Von einer Deklaration `(Control name angaben…)` liest das Modell den Namen, `:default` ([[PORT-29]]) und die Angaben `:range`, `:slew` und `:owner` ([[72-sources]]); die Ausdrücke hinter `:default`, `:range` und `:slew` liest der Prüfer auf oberster Ebene. Liest einer, hat er Zustand oder wirkt er, hält das Modell an der Frage [[NR-73]] an (`default_stops` unten).
 
 ```python
 @scanner('Control')
@@ -104,8 +105,9 @@ def scan_control_declaration(node, scope, owner, facts):
         leave_open(facts, 'library', f'Control in Zeile {node.line}')
         return
     facts.note('controls', node)
-    if option(parts[1], ':default') is not None:
-        scan(option(parts[1], ':default'), scope, owner, facts)
+    for word in (':default', ':range', ':slew'):
+        if option(parts[1], word) is not None:
+            scan(option(parts[1], word), scope, owner, facts)
 ```
 
 Eine Deklaration, die nicht so dasteht oder nicht auf oberster Ebene steht, kennt das Modell nicht (Kasten `library`):
@@ -114,7 +116,7 @@ Eine Deklaration, die nicht so dasteht oder nicht auf oberster Ebene steht, kenn
 (Control c :default)
 ```
 
-Wo das Modell anhält, weil es eine Quelle, eine Angabe oder einen Typ nicht kennt, legt es fest, wenn der Gang fertig ist: Eine Quelle, die keine Island des Programms ist, und `:to` und `:on` halten am Kasten `sources` unten; eine Island, die falsch geschrieben ist, ist eine Island des Programms, und der Prüfer meldet sie ([[ISLAND-14]], [[PORT-01]]), `:read :interpolated` und jede Angabe einer Deklaration `Control` außer `:default` am Kasten `library` in [[20-expressions]]. Eine Angabe, die zweimal steht, eine, die ein Leser nicht kennt, eine Lese-Art, die es nicht gibt, und ein `:offset`, das keine Zahl ist, sagt die Signatur von `port`, und die kennt das Modell nicht (Kasten `signatures` in [[20-expressions]]). Ob ein Control `:read :all` kennt, fragt [[NR-75]]; dort hält das Modell an.
+Wo das Modell anhält, weil es eine Quelle, eine Angabe oder einen Typ nicht kennt, legt es fest, wenn der Gang fertig ist: Eine Quelle, die weder eine Island des Programms noch `show`, ein Gerät, das das Modell kennt, oder ein Trigger ist ([[72-sources]]), und `:to` und `:on` halten am Kasten `sources` unten; eine Island, die falsch geschrieben ist, ist eine Island des Programms, und der Prüfer meldet sie ([[ISLAND-14]], [[PORT-01]]), `:read :interpolated` am Kasten `library` in [[20-expressions]]. Was das Modell von einer Deklaration `Control` nicht kennt, sagt [[72-sources]]. Eine Angabe, die zweimal steht, eine, die ein Leser nicht kennt, eine Lese-Art, die es nicht gibt, und ein `:offset`, das keine Zahl ist, sagt die Signatur von `port`, und die kennt das Modell nicht (Kasten `signatures` in [[20-expressions]]). Ob ein Control `:read :all` kennt, fragt [[NR-75]]; dort hält das Modell an.
 
 ```python
 READS = (':read', ':init', ':offset')
@@ -146,6 +148,11 @@ def options_known(pairs, known, facts, what):
     how_read(pairs, facts, what)
 
 
+def known_source(heads, name, written):
+    """A source the model knows: an island of the program, main, show, a device or a trigger (72-sources)."""
+    return name in written or name == 'show' or any(q == name for q, n in heads.outside) or name in heads.triggers
+
+
 def reading_stops(facts):
     heads, written = island_heads(facts.top), written_islands(facts.top) + ['main']    # main has outputs (PORT-32)
     for node in facts.notes.get('islands', []):
@@ -155,14 +162,19 @@ def reading_stops(facts):
                 what = f'dem Eintrag {e.name.text} der Island {head.name.text} in Zeile {e.node.line}'
                 options_known(e.options, WORDS[side], facts, what)
                 source = text_of(e.get(':from')) if e.get(':from') is not None else None
-                if e.get(':to') is not None or e.get(':on') is not None or (side == ':in' and source not in written) or source == 'show':
+                if e.get(':to') is not None or e.get(':on') is not None or (side == ':in' and source is not None and not known_source(heads, source, written)):
                     leave_open(facts, 'sources', what)
+                elif side == ':in' and source == 'show':
+                    all_from_show(e.options, facts, what, heads.outside.get(('show', e.name.text)))
     for node in facts.notes.get('port-reads', []):
         (q, n), pairs = read_parts(node, 2)
         options_known(pairs, READS, facts, f'port in Zeile {node.line}')
-        if q.text not in written or q.text == 'show':
+        if q.text in heads.triggers:
+            leave_open(facts, 'NR-69', f'(port {q.text} {n.text}) in Zeile {node.line}')
+        elif not known_source(heads, q.text, written):
             leave_open(facts, 'sources', f'(port {q.text} {n.text}) in Zeile {node.line}')
-    controls = [c.items[1].text for c in facts.notes.get('controls', [])]
+        elif q.text == 'show':
+            all_from_show(pairs, facts, f'port in Zeile {node.line}', heads.outside.get(('show', n.text)))
     for node in facts.notes.get('control-reads', []):
         (c,), pairs = read_parts(node, 1)
         if any(key.text not in (':init', ':read') for key, value in pairs) or twice(pairs):
@@ -170,11 +182,12 @@ def reading_stops(facts):
         how_read(pairs, facts, f'control in Zeile {node.line}')
         if all_read(pairs):
             leave_open(facts, 'NR-75', f':read :all an control in Zeile {node.line}')
-        if c.text not in controls:
-            leave_open(facts, 'sources', f'(control {c.text}) in Zeile {node.line} ohne Deklaration')
-    for node in facts.notes.get('controls', []):
-        if any(key.text != ':default' for key, value in read_parts(node, 1)[1]):
-            leave_open(facts, 'library', f'Angaben einer Deklaration Control in Zeile {node.line}')
+
+
+def all_from_show(pairs, facts, what, entry):
+    """:read :all at a control, read as (port show c) or (c Typ :from show) (NR-75); a trigger gives events anyway."""
+    if all_read(pairs) and entry is not None and not is_events(entry):
+        leave_open(facts, 'NR-75', f':read :all an {what}')
 
 
 AFTER.append(reading_stops)
@@ -202,14 +215,16 @@ Eine Lese-Art, die es nicht gibt, eine Angabe zum zweiten Mal und ein `:offset`,
 (defisland klang :tick 48000 :block 256 :out [(m Int :init 0)] (send (count (port takt e :offset viel)) -> m))
 ```
 
-An `control` kennt das Modell nur `:init` und `:read`, und ein Control ohne Deklaration ist eine Quelle von außen:
+An `control` kennt das Modell nur `:init` und `:read`:
 
 ```fuga open=library
 (Control c :default 0.5)
 (control c :offset 1)
 ```
 
-```fuga open=sources
+Ein Control, das das Programm nicht deklariert, ist kein Ausgang von `show`, und der Prüfer meldet es ([[PORT-18]], [[PORT-26]]):
+
+```fuga finding=E-PORT-03@1
 (control c)
 ```
 
@@ -217,11 +232,25 @@ Ein Leser liest den Ausgang einer Island. Für die Regeln unten findet der Prüf
 
 ```python
 def output_of(heads, island, port):
-    """The entry under :out of the island with this name, or None; of main, the output a send of it gives (PORT-32)."""
+    """The entry under :out of the island with this name, or None; of main, the output a send of it gives (PORT-32);
+    of show and of a device, the output 72-sources gives it."""
     if island == 'main':
         return getattr(heads, 'main', {}).get(port)
     head = heads.get(island)
-    return next((e for e in entries(head, ':out') if e.name.text == port), None) if head else None
+    if head is None:
+        return heads.outside.get((island, port))
+    return next((e for e in entries(head, ':out') if e.name.text == port), None)
+
+
+def input_source(heads, island, e):
+    """What an input of this island reads: (sender, port, the entry of what it reads). With :from q the output of q
+    named like it; without :from what the show sends to it (SRC-08); with :from a trigger its events (SRC-22)."""
+    source = e.get(':from')
+    if source is None:
+        return 'show', (island, e.name.text), e
+    if text_of(source) in heads.triggers:
+        return 'show', text_of(source), heads.triggers[text_of(source)]
+    return text_of(source), e.name.text, output_of(heads, text_of(source), e.name.text)
 
 
 def main_outputs(trees, types=None):
@@ -505,12 +534,13 @@ def bound_events(b, facts, heads, seen):
 def events_in_every_when(facts):
     heads = island_heads(facts.top)
     names = [tree_at(facts, u.path) for u in facts.uses if u.binding is not None]
-    if not any(has_events(n, facts, heads) for n in facts.notes.get('port-reads', []) + names):
+    fired = facts.notes.get('fired-reads', [])            # (fired? t) reads the events of a trigger (SRC-20)
+    if not fired and not any(has_events(n, facts, heads) for n in facts.notes.get('port-reads', []) + names):
         return                                           # where nothing gives events, no every-when reads them
     for w in facts.notes.get('every-whens', []):
         places = reached([e.path for e in w.items[2:]], facts)
         found = [has_events(n, facts, heads) for n in facts.notes.get('port-reads', []) + names
-                 if any(lies_in(n.path, p) for p in places)]
+                 if any(lies_in(n.path, p) for p in places)] + [True for n in fired if any(lies_in(n.path, p) for p in places)]
         if True in found:
             yield Finding('E-TAKT-01', w.line, 'im Körper eines every-when liest der Tick Events; sammle sie außen')
         elif None in found:
@@ -573,12 +603,12 @@ Eine Nachricht, wie der Lauf sie trägt, hat außer Sender, Tick, Nummer und Sen
 @dataclass(frozen=True)
 class Letter:
     message: object       # Message: sender, tick, number, send time
-    port: str             # the output of the sender; of show, the control
+    port: object          # the output of the sender; of show, the control, the trigger or (island, input) (72-sources)
     value: object
     leaves: int           # when it leaves
 ```
 
-Was die Islands eines Programms teilen, während sie laufen: das Programm, die Köpfe der Islands, die Controls, was jeder Fader tut, was bisher gesendet ist, welchen Startwert jeder Leser beim ersten Lesen bekam ([[PORT-04]]), was in die `Stored` gespeichert ist und was sie beim Beginn des Laufs hielten ([[65-stored]]), und welche `every-when` nach einem Swap einmal laufen ([[69-swap]]). Welcher Tick einer Island eine Nachricht liest, sagt ihre Uhr ([[ISLAND-32]], [[ISLAND-33]]); Events an eine Island im Sample-Takt gehen ohne `:offset` eine Blocklänge später ([[ISLAND-33]]).
+Was die Islands eines Programms teilen, während sie laufen: das Programm, die Köpfe der Islands, die Controls, was jeder Fader tut, das Drehbuch ([[72-sources]]), was bisher gesendet ist, je Sender und Port in der Folge des Sendens, welchen Startwert jeder Leser beim ersten Lesen bekam ([[PORT-04]]), was in die `Stored` gespeichert ist und was sie beim Beginn des Laufs hielten ([[65-stored]]), und welche `every-when` nach einem Swap einmal laufen ([[69-swap]]). Welcher Tick einer Island eine Nachricht liest, sagt ihre Uhr ([[ISLAND-32]], [[ISLAND-33]]); Events an eine Island im Sample-Takt gehen ohne `:offset` eine Blocklänge später ([[ISLAND-33]]).
 
 ```python
 @dataclass
@@ -587,7 +617,10 @@ class Islands:
     heads: dict           # name -> the head of each island written in the program
     controls: list        # the declarations (Control name …) on the top level
     faders: dict          # control -> {tick of show: value} from which on the fader stands there
-    letters: list = field(default_factory=list)
+    letters: dict = field(default_factory=dict)     # (sender, port) -> its letters, in the order they were sent
+    script: list = field(default_factory=list)      # the lines of the script, each with its value (72-sources)
+    shown: dict = field(default_factory=dict)       # control -> the value show computed of it last (72-sources)
+    held: dict = field(default_factory=dict)        # place -> the value of an expression of a declaration, computed once (72-sources)
     arrivals: dict = field(default_factory=dict)    # (letter, receiver, offset) -> the tick of the receiver that reads it
     starts: dict = field(default_factory=dict)      # (island, reader) -> the start value the reader read first
     saves: list = field(default_factory=list)       # a Letter for each Save, its port the name of the Stored (65-stored)
@@ -596,6 +629,9 @@ class Islands:
 
     def clock(self, name):
         return DISPLAY if name == 'main' else SHOW if name == 'show' else clock_of(self.heads[name])
+
+    def post(self, letter):
+        self.letters.setdefault((letter.message.sender, letter.port), []).append(letter)
 
     def arrival(self, letter, turn, offset):
         key = (letter, turn.name, offset)
@@ -637,6 +673,8 @@ Die Islands laufen in der Zeit der Show: Zu jeder Zeit, zu der ein Tick einer Is
 
 ```python
 TOLD = []                 # functions(islands, name, k, effects) told what a tick of an island did (65-stored)
+SHOW_SENDS = []           # the function(islands, k) that gives what show sends in tick k: (port, value) each (72-sources)
+BEGUN = []                # functions(islands, text) told when the islands of a program begin, with its text where a run has it (72-sources)
 
 
 def turn_of(islands, name, k, body):
@@ -648,29 +686,37 @@ def compute(islands, name, k, cells, size=None):
     """Tick k of the island: its value, its cells afterwards and its effects; what it sends to its outputs leaves now."""
     clock = islands.clock(name)
     if name == 'show':
-        value, effects, sent = None, [], show_sends(islands, k)
+        value, effects, sent = None, [], SHOW_SENDS[0](islands, k)
     else:
         head = islands.heads.get(name)
         value, cells, effects = tick(islands.trees, cells, turn_of(islands, name, k, head.body if head else None), size)
         outputs = {e.name.text: e for e in entries(head, ':out')} if head else islands.heads.main
         sent = [(port, of_port(outputs[port], v, f'{name} sendet') if head else v) for port, v, line in effects if port in outputs]
     for n, (port, v) in enumerate(sent):
-        islands.letters.append(Letter(Message(name, k, n, clock.time(k)), port, v, clock.begins(k)))
+        islands.post(Letter(Message(name, k, n, clock.time(k)), port, v, clock.begins(k)))
     for told in TOLD:
         told(islands, name, k, effects)
     return value, cells, effects
 
 
-def islands_of(trees, faders=None, **more):
-    """The islands of a program at its start, the outputs of main with the types the typing gives them (PORT-34)."""
+def islands_of(trees, faders=None, text=None, **more):
+    """The islands of a program at its start, the outputs of main with the types the typing gives them (PORT-34); with
+    the text of the program, the script it writes (72-sources)."""
     islands = Islands(trees, island_heads(trees), [t for t in trees if is_call(t) and t.items[0].text == 'Control'], faders or {}, **more)
     islands.heads.main = main_outputs(trees, types_of(trees))
+    for begun in BEGUN:
+        begun(islands, text)
     return islands
 
 
-def run_islands(trees, name, ticks, faders=None, size=None):
-    islands = islands_of(trees, faders)
-    names = ['main'] + list(islands.heads) + (['show'] if islands.controls else [])
+def names_of(islands):
+    """The islands that run: main, those the program writes, and show where it has controls or a script."""
+    return ['main'] + list(islands.heads) + (['show'] if islands.controls or islands.script else [])
+
+
+def run_islands(trees, name, ticks, faders=None, size=None, text=None):
+    islands = islands_of(trees, faders, text)
+    names = names_of(islands)
     assert name in names, f'there is no island {name}'
     cells, done, seen = {n: {} for n in names}, {n: 0 for n in names}, []
     while len(seen) < ticks:
@@ -697,8 +743,9 @@ def next_instant(islands, cells, done, size=None):
 
 
 def island_values(text, name, ticks, faders=None):
-    """The values of the first ticks of one island, with the faders of show; the program is not checked."""
-    return [value for value, _ in run_islands(read(text), name, ticks, faders)]
+    """The values of the first ticks of one island, with the faders of show and the script the text writes; the
+    program is not checked."""
+    return [value for value, _ in run_islands(read(text), name, ticks, faders, text=text)]
 
 
 SCHEDULE.append(run_islands)
@@ -707,4 +754,4 @@ SCHEDULE.append(run_islands)
 ## Was das Modell weglässt
 
 > [!missing] sources
-> Quellen, die keine Island des Programms sind (kern 7 Nr. 7, NG): Geräte und Deklarationen. Dazu `:to` an einem Ausgang, `:on` an einem Eingang, ein Eingang ohne `:from`, `(port show c)`, `(control c)` ohne Deklaration und ein Ziel, das eine Deklaration ist. Was ein Programm von ihnen liest und was es an sie sendet, kennt das Modell nicht; es hält dort an. Dazu ein Control ohne `:default`, solange niemand seinen Fader bewegt hat: Was `show` dann sendet, kommt von außen.
+> Quellen, die keine Island des Programms sind (kern 7 Nr. 7, NG), soweit [[72-sources]] sie nicht kennt: Geräte einer anderen Art als `Pen` und die Angaben eines Geräts, ein Name hinter `:from` oder `port`, den das Programm nicht deklariert und eine Deklaration als Quelle, die weder Gerät noch Trigger ist ([[ADR-0090]], P7 und P8). Was `port` an einem Trigger liest, fragt [[NR-69]]. Dazu `:to` an einem Ausgang, `:on` an einem Eingang und ein Ziel, das eine Deklaration ist. Was ein Programm von ihnen liest und was es an sie sendet, kennt das Modell nicht; es hält dort an.
