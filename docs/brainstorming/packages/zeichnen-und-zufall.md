@@ -494,3 +494,32 @@ Jede dieser Änderungen nennt der Bau einzeln in „For Johannes“.
 ## Was danach passiert
 
 Eine frische Durchsicht hält jeden Punkt gegen den entschiedenen Text, bevor die erste Karte kommt; was sie findet, kommt hier hinein. Dann warten die Karten, bis du sagst, dass du bereit bist, eine nach der anderen. Gebaut wird nach dem Reset am Sonntag und wenn die Pull Requests 261, 260, 247 und 221 auf `main` sind; der Bau nimmt `main` einmal, bekommt eine Durchsicht und wartet auf „merge PR <n>“.
+
+## Nachtrag vom 19.12.2026, 12:20 UTC: Antwort auf K1, das Paket ist geteilt
+
+**K1.** Auf die Karte K1 hast du am 19.12.2026 um 12:12:45 UTC in Worten geantwortet: „Breite des Pinsels sollte in Koordinationsystem des Raumes ... Der Strich ist ein 3D Tube gemessen werden“. Ich habe die Karte K1 darauf zurückgezogen und nachgefragt: „K1 genauer: Welchen Raum meinst du für Lage und Breite des Strichs?“, mit den Antworten „B: Nur draw in gleichen Einheiten“ (empfohlen), „B: Alle drei in gleichen Einheiten“ und „3D-Welt mit Kamera“. Du hast um 12:14:56 UTC „3D-Welt mit Kamera“ gewählt; auf der Karte stand dazu: „Striche sind Tuben im 3D-Raum und werden mit Abstand dünner. draw-strokes wartet aufs Paket 3D, SZ-16 kommt erst später zu J2/J3.“ Keine der Antworten A, B und C von F1 gilt damit, und N25 entfällt.
+
+**Geteilt.** Auf die Karte „Teilen wir das Paket nach deiner Wahl 3D-Welt mit Kamera?“ hast du um 12:16:25 UTC „Teilen, Id/Zufall zuerst“ gewählt (empfohlen); auf der Karte stand: „Hier bleiben Curve, Id, random, hash, over und K6, gebaut ab Sonntag. draw, draw-strokes und die Kamera kommen in ein neues Paket „Zeichnen in 3D“.“ Die andere Antwort war „Alles in diesem Paket“.
+
+**Was hier bleibt.**
+
+- Die Kurve, mit drei Sätzen in neuem Wortlaut:
+  - N1: „Eine Kurve ist ein unveränderlicher Wert wechselnder Größe; ihr Typ nennt den Eckpunkt: `(Curve S)`.“
+  - N2: „Der Eckpunkt einer Kurve ist `Vec2`, `Vec3` oder ein Record mit dem Feld `pos` von einem dieser Typen.“ `Vec3` kommt dazu, damit das Paket „Zeichnen in 3D“ den Satz nicht ändern muss ([[LIB-30]] hat `Vec3`).
+  - N3: „`Curve` ohne den Typ des Eckpunkts oder mit einem anderen Eckpunkt ist `E-ZEICHNEN-01`.“
+  - Dazu N4 und N6 wie oben, P1, P3 ohne seinen Teil über `draw`, Z1, Z4 und Z6.
+- `over`: N37 und P11.
+- Id und Zufall: N38 bis N51 mit N47a, P12 bis P16, F7, Z2 und Z8. N51 lautet hier „Liest kein Salz eines `random` im Delegate von `generate` den ersten Parameter des Delegates, ist es `E-ZUFALL-01`.“; `:fragment` kommt mit `draw` im Paket „Zeichnen in 3D“ dazu.
+- Die Codes `E-ZEICHNEN-01` (N3), `E-ZUFALL-01` (N51) und `W-HINWEIS-16` (N43); T1, und T2 für Kurven und Ids.
+- Kapitel 68-draw nimmt die Kurve und `over` auf, 75-identity Id und Zufall; die Entscheidung dieses Pakets bleibt ADR-0092.
+- Von den Karten bleibt nur K6 (F8), denn SZ-16 Zeile 46 gibt eine Kurve in einem `fn` weiter.
+
+Hier stehen damit 21 Sätze: N1 bis N4, N6, N37, N38 bis N51 und N47a.
+
+**Was in das Paket „Zeichnen in 3D“ geht.** `Mesh`, `draw` und `draw-strokes`; F2 mit K2, F3, F4 mit K3, F5 mit K4, F6 mit K5 und F9; N5 und N7 bis N36 außer N25; P2, P4 bis P10 und P17; T3; Z3, Z5, Z7 für die Breiten und Z9; die Codes `E-ZEICHNEN-02` bis `E-ZEICHNEN-05`. Dort stehen sie unter der Antwort auf K1: Lage und Breite in einer 3D-Welt, die eine Kamera abbildet. Was dieses Dokument zu ihnen sagt, ist Vorarbeit für jenes Paket und wird hier nicht entschieden.
+
+**Was sich dadurch ändert.**
+
+- Von `kern.md` 6.4 trägt dieses Paket nur Nr. 1, über N1, N6 und [[GPU-39]]; Nr. 2 (`draw`) kommt mit dem Paket „Zeichnen in 3D“ (Z10).
+- Von „Was der Bau an entschiedenen Regeln ändert“ bleiben die Beispiele mit `random`, `new-id`, `id-of` und `over` ([[EACH-21]], [[EACH-29]], [[EACH-31]], [[EFFECT-06]], [[FN-20]], [[FN-23]], [[FN-25]], [[IFACE-01]], [[ZS-20]] bis [[ZS-24]]), [[GPU-39]], [[PURE-49]], die Kurve in `SRC-05` und `SRC-06` (Z4), 15-strich-leben (Z1) und 31-daten (Z2). [[GPU-28]], [[GPU-24]], [[GPU-05]], [[PURE-11]], [[GPU-68]], [[RASTER-12]], [[RASTER-13]], [[RASTER-53]] und SZ-16 Zeile 59 gehen mit `draw` und `draw-strokes`.
+- SZ-16 kommt mit diesem Paket bis zu `draw-strokes`; J2 und J3 warten auf das Paket „Zeichnen in 3D“.
