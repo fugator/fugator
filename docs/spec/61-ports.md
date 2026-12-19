@@ -571,9 +571,9 @@ Ein Name steht für Events, wenn gibt, woran das `let` ihn bindet: ein `if`, des
   (every-when true (count es)))
 ```
 
-Ein `if`, dessen Zweige keine Events geben, gibt keine, auch wenn ein Zweig einen Namen liest, den nichts bindet; ein Operator gibt Events nur, wenn sein Typ es sagt. Gelesen werden die Events hier außerhalb des `every-when`:
+Ein `if`, dessen Zweige keine Events geben, gibt keine, auch wenn ein Zweig einen Namen liest, den nichts bindet; ein Operator gibt Events nur, wenn sein Typ es sagt. Gelesen werden die Events hier außerhalb des `every-when`. Das Programm liest `tick-rate`, und `(count (port takt e))` ist nicht klein; ob `check` dort `W-KOSTEN-02` gibt, leitet das Modell nicht ab, und es hält an (Kasten `rates` in [[71-incremental]]):
 
-```fuga clean value=60.0,60.0,60.0
+```fuga clean open=rates
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
 (defisland zaehler :tick 60 :out [(n Int :init 0)] (send (count (port takt e)) -> n))
 (let [x (if true tick-rate 1.0)]

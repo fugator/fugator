@@ -9,6 +9,7 @@ needs:
   - "[[20-expressions]]"
   - "[[54-types]]"
   - "[[60-islands]]"
+  - "[[71-incremental]]"
 ---
 # Zusagen und Annahmen
 
@@ -139,3 +140,9 @@ Vier Zusagen sprechen über Läufe mit einem Swap oder einem Neustart ([[65-stor
 ![[ZS-28]]
 
 ![[ZS-29]]
+
+## Gehalten gleich
+
+Ob die Runtime etwas stehen lässt oder neu rechnet, ändert nichts, was ein Programm gibt ([[71-incremental]]). Auch diese Zusage spricht über ganze Programme: Ihre Funktion rechnet `p` selbst zweimal, einmal alles und einmal mit dem, was stehen bleibt; das Urteil, das sie bekommt, sagt ihr nur, ob das Modell `p` Werte gibt.
+
+![[ZS-30]]

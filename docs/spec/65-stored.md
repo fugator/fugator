@@ -240,6 +240,7 @@ Ein Lauf ist eine `Session`: die Islands des Programms, ihre Zellen, wie viele T
 
 ```python
 SWAPS = []                # function(session, trees, confirm) -> the session after a swap to the program (69-swap)
+RESTARTED = []            # functions(), told that the host starts anew (chapter 71)
 
 
 @dataclass
@@ -291,6 +292,8 @@ def restart(s, trees, confirm):
     """The host starts anew: main and each island that does not resume begin as at the first start, one that resumes
     computes on; the Stored hold what the run left; no message of the run before arrives. Where the ticks of an island
     that begins anew lie depends on the show time (box time-values), except where its next tick begins at the restart."""
+    for note in RESTARTED:
+        note()
     now = DISPLAY.begins(s.done['main'])
     carried = {n: (s.cells[n], s.done[n]) for n, head in s.islands.heads.items() if resumes(head)}
     again = begin(s.islands.trees, left(s.islands), now, carried)

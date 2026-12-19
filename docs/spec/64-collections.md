@@ -721,6 +721,9 @@ Eine Zahl ohne Punkt an der Stelle von `:else` ist ein `Float`, wo die Elemente 
 Was im Körper eines `for-each` Zustand hat, sagt [[ADR-0042]] Z1: eine Zelle, also ein `prev` im Körper auf einen Namen, den der `for-each` oder sein Körper bindet, ein `every-when`, `(entered?)` in einem eigenen Zweig und ein Operator mit Zustand. Ein `prev` über einem Ausdruck ohne Namen ist eine Zelle am Ort des `prev` ([[PREV-02]]), also im Körper; ein `prev` auf einen Namen von außerhalb liest dessen Zelle, wie im `fn` ([[FN-02]]). Ob ein Operator Zustand hat und ob er an der Stelle seines Aufrufs liest, leitet der Prüfer ab ([[DEFOP-19]], [[DEFOP-17]]); ein Aufruf eines Operators, der dort liest, zählt wie `(entered?)` an der Stelle des Aufrufs. Liest `(entered?)` das Bit des Elements selbst, direkt oder über einen solchen Aufruf, hat der Körper Zustand ([[EACH-39]]); ein Operator, der so liest, hat Zustand ([[DEFOP-19]]).
 
 ```python
+STANDING = []             # functions(node, facts): does something stand per element in the body of this for-each? (chapter 71)
+
+
 def own_cell(p, node):
     """A prev over an expression without a name, or on a name bound in this node, makes a cell of its own, as in a fn (FN-02)."""
     return p.target is None or (p.target.binding is not None and lies_in(p.target.binding.place, node.path))
@@ -816,13 +819,6 @@ Ein Enum ohne Payload und ein Record aus Zahlen, `Bool` und `Id` stehen im Pool:
 ```fuga clean value=0
 (defrecord Teil (alter Float) (id Id) (an Bool))
 (count (pool Teil :capacity 2 :domain :cpu))
-```
-
-> [!missing] smallness
-> „Klein“ ist eine abgeleitete Eigenschaft (kern 7 Nr. 15, kern 9.4): Für kleine Rechnungen ist nichts zugesagt, und was nicht klein ist, bleibt stehen, solange sich keiner seiner Eingänge ändert (kern 7 Nr. 14). Daran hängt, ob im Körper eines `for-each` etwas je Element stehen bleibt und `:key` ohne Zustand im Körper deshalb keinen Hinweis gibt ([[COLL-56]]). Das Modell leitet „klein“ nicht ab; es hält an, wo `:key` ohne Zustand im Körper steht, wie Z4 von [[ADR-0052]] es sagt.
-
-```fuga clean open=smallness
-(for-each [x [1 2] :key x] (+ x 1))
 ```
 
 ## Kleine Programme

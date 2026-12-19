@@ -1000,7 +1000,7 @@ Einer dieser Typen ist `Id` ([[IFACE-01]], [[COLL-15]], [[EACH-21]]); einen Wert
 2
 ```
 
-```fuga clean open=smallness
+```fuga finding=W-HINWEIS-01@2 value=2
 (defop zaehlen [(xs (List Id))] -> Int
   (count (for-each [x xs :key x] 1)))
 2
