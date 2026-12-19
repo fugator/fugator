@@ -602,3 +602,9 @@ Jede dieser Änderungen nennt der Bau einzeln in „For Johannes“.
 ## Was danach passiert
 
 Eine frische Durchsicht hält jeden Punkt gegen den entschiedenen Text, bevor die erste Karte kommt; was sie findet, kommt hier hinein. Dann warten die Karten, bis du sagst, dass du bereit bist, eine nach der anderen, in der Folge K7, K8, K9, K2, K3, K4, K5. Gebaut wird erst, wenn PR 280 auf `main` ist und du den Bau freigibst; der Bau nimmt `main` einmal, bekommt eine Durchsicht und wartet auf „merge PR <n>“. Die Entscheidung wird ADR-0094.
+
+## Nachtrag vom 19.12.2026, 13:10 UTC: Zuschnitt
+
+Auf die Karte „Gemälde, Gruppen und Animation: in dieses Paket oder ein eigenes danach?“ hast du am 19.12.2026 um 13:05:09 UTC „Eigenes Paket danach“ gewählt (die Empfehlung; Folge auf der Karte: „Hier: Strich im Raum (Stift in den Raum, Bezier-Fit mit Farbe und Dicke, Röhre, Kamera). Danach „Gemälde und Animation“ mit einem neuen Szenario aus deinem Bild.“). Bei deiner Wahl stand das Dokument am Commit 947e65f im Zweig, ohne Nachtrag. Gestellt habe ich die Karte schon um 12:52 UTC, bevor das Dokument im Zweig lag; [[ADR-0043]] Satz 3 verlangt es vorher. Das nennt die Entscheidung als Abweichung.
+
+Damit gilt, was dieses Dokument „unter meiner Empfehlung“ über den Zuschnitt sagt (Kurz Nr. 1, „Was es nicht bringt“, „Nicht in diesem Paket“), als deine Wahl, mit deinem Merge dieses Pull Requests. Gemälde und Gruppen im Raum, Animationskurven, `fit-curve` und eine Show, in der nur Kurven laufen, kommen in ein Paket „Gemälde und Animation“ nach diesem. Was die Karte „Hier“ nennt, ist so zu lesen, wie F17 es empfiehlt: Bezier-Fit mit Farbe und Dicke kommt über den Stift (F16, F17), ein Operator für den Fit im Raum kommt mit dem nächsten Paket. Weil seit dieser Karte nur am Ende etwas dazukommt, stehen auch die Ergebnisse der frischen Durchsicht und die Folgen der offenen Karte in PR 280 in Nachträgen.
