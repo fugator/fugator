@@ -19,7 +19,7 @@ Das Kapitel bringt die Regeln des Pakets Inkrementelles Rechnen ([[ADR-0085]]) z
 
 `report(text, ticks=4, size=None)` rechnet ein Programm wie `run_session` in [[65-stored]], auch über einen Swap oder Neustart, und schreibt dabei je Ausdruck, der nicht klein ist, und je Kontext eine Zeile: ein Zeichen je Tick, dann den Ausdruck, dann, wo er in einem Element oder in einem Aufruf steht, den Kontext. `L` heißt, er läuft; `S`, er steht und gibt den Wert vom letzten Mal; `D`, er darf laufen oder stehen; `-`, niemand braucht ihn. Die Zeilen folgen der Stelle des Ausdrucks im Programm. Wo ein Ausdruck läuft, steht, darf oder nicht gebraucht wird, sagen die Regeln dieses Kapitels; der Bericht schreibt es nur auf.
 
-Der Bericht sieht `main` rechnen: Er hängt sich an jede Form, die über eine Sammlung läuft oder eine Liste baut ([[INCR-17]]), an jedes Listenliteral, an jede Form, die liest, was kein Name des Programms hält ([[INCR-09]]), an jeden Aufruf eines Operators und einer Funktion, an jede Bindung, die wartet ([[LET-05]]), an den Beginn jedes Ticks von `main` und an jeden Neustart ([[65-stored]]); danach ist das Modell wieder, wie es war. Jeder Ausdruck merkt sich seine Eingänge von der Auswertung, nach der er zuletzt lief, und seine Stelle so, wie ein Swap sie wiederfindet ([[INCR-09]]). Mit `told`, den Zeichen eines Berichts davor, lässt der Bericht stehen, was dort steht oder stehen darf, und gibt dafür den Wert vom letzten Mal; so rechnet `both_runs` den zweiten Lauf, den [[ZS-30]] mit dem ersten vergleicht.
+Der Bericht sieht `main` rechnen: Er hängt sich an jede Form, die über eine Sammlung läuft oder eine Liste baut ([[INCR-17]]), an jedes Listenliteral, an jede Form, die liest, was kein Name des Programms hält, und an `now`, `tick-dt` und `tick-rate` ([[INCR-09]]), an jeden Aufruf eines Operators und einer Funktion, an jede Bindung, die wartet ([[LET-05]]), an den Beginn jedes Ticks von `main` und an jeden Neustart ([[65-stored]]); danach ist das Modell wieder, wie es war. Jeder Ausdruck merkt sich seine Eingänge von der Auswertung, nach der er zuletzt lief, und seine Stelle so, wie ein Swap sie wiederfindet ([[INCR-09]]). Mit `told`, den Zeichen eines Berichts davor, lässt der Bericht stehen, was dort steht oder stehen darf, und gibt dafür den Wert vom letzten Mal; so rechnet `both_runs` den zweiten Lauf, den [[ZS-30]] mit dem ersten vergleicht.
 
 ```python
 START = 'start'               # what a prev reads where its cell holds nothing yet
@@ -251,6 +251,17 @@ L S S S  (fold 0 [1 2 3] (fn [a x] (+ a x)))
 L S S S  [1 2 3]
 >>> both_runs('(let [n (+ (prev n 0) 1)] (+ n (fold 0 [1 2 3] (fn [a x] (+ a x)))))')
 ([(7, []), (8, []), (9, []), (10, [])], [(7, []), (8, []), (9, []), (10, [])])
+```
+
+Nach dem Bericht ist das Modell wieder, wie es war, auch wo er `now` gelesen hat; die Liste liest es und läuft deshalb in jedem Tick ([[INCR-13]]):
+
+```pycon
+>>> vorher = dict(NAMES), dict(FORMS)
+>>> report('(count [(seconds now)])')
+L L L L  (count [(seconds now)])
+L L L L  [(seconds now)]
+>>> (dict(NAMES), dict(FORMS)) == vorher
+True
 ```
 
 Ein Neustart beginnt `main` wie beim ersten Start ([[STORE-21]]), und was stand, endet mit seinem Kontext ([[INCR-19]]); was gebraucht wird, läuft wie beim ersten Mal, auch wo der Neustart mit einem anderen Programm beginnt:
