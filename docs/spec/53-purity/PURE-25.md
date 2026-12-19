@@ -2,7 +2,7 @@
 type: rule
 id: PURE-25
 title: "Was rekursiv ist"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 ---

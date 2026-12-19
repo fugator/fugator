@@ -2,7 +2,7 @@
 type: rule
 id: PURE-02
 title: "Umschreibungen zählen wie das, worauf sie umschreiben"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 implementation: "noch keine: Das Modell kennt die Umschreibungen nicht (Kasten `rewrites` in [[40-state]]) und `try` nicht (Kasten `library` in [[20-expressions]])"

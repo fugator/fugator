@@ -2,7 +2,7 @@
 type: rule
 id: PURE-12
 title: ":init einer Sammlung bekommt beide Codes"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 implementation: "`state_in_init` in [[64-collections]]: Was [[FN-02]], [[FN-12]] und [[FN-13]] in einem `fn` in `:init` eines Pools melden, bekommt dazu E-REIN-05 an derselben Stelle. Ein `fn`, der außerhalb von `:init` steht und dort nur genannt wird, bekommt wie ein `fn`, den ein Startwert aufruft, nur E-REIN-01."

@@ -38,9 +38,9 @@ Ein Fall ist nur mit seinem Enum privat ([[MOD-28]]):
 (glow 1.0)
 ```
 
-Ein Name, den das Modul deklariert, darf hinter `:private` stehen; einen Fader ohne `:default` rechnet das Modell nicht (Kasten `sources` in [[61-ports]]):
+Ein Name, den das Modul deklariert, darf hinter `:private` stehen. Für ein Control ohne `:default` sendet `show` nichts, solange kein Drehbuch seinen Fader bewegt ([[SRC-09]]):
 
-```fuga clean open=sources
+```fuga clean value=1,1,1
 (module haupt :private [helligkeit])
 (Control helligkeit)
 1

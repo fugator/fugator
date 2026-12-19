@@ -116,11 +116,11 @@ class Report:
         finally:
             self.frames.pop()
 
-    def read(self, evaluate_form):
-        """A form that reads what no name of the program holds: a port, a control, a Stored, the bit of a context;
-        what it gives is read by each expression it computes in (INCR-09)."""
-        def watched(node, env, run):
-            value = evaluate_form(node, env, run)
+    def read(self, evaluate):
+        """A form that reads what no name of the program holds: a port, a control, a Stored, the bit of a context; or a
+        name the island gives: what it gives is read by each expression it computes in (INCR-09)."""
+        def watched(node, *rest):
+            value, run = evaluate(node, *rest), rest[-1]
             for reads in self.reads:
                 key = (tuple(kept(self.trees, p) for p in self.contexts), kept(self.trees, node.path))
                 reads.setdefault(key, []).append(value_of(self, value, run))
@@ -197,12 +197,14 @@ def where(report, key):
 def watching(report, text, ticks, size):
     """What main gives over the versions of the text (run_session), while the report watches."""
     saved = (dict(FORMS), BRACKETS['['], Function.__call__, Bare.__call__, Operator.__call__, Turn.enter, Waiting.__init__,
-             Waiting.needed, list(DEFINED), list(RESTARTED))
+             Waiting.needed, list(DEFINED), list(RESTARTED), dict(NAMES))
     function, bare, operator, enter, begin, needed = saved[2:8]
     for head in LOOPS:
         FORMS[head] = report.form(saved[0][head])
     for head in READING:
         FORMS[head] = report.read(saved[0][head])
+    for name in READ_NAMES:
+        NAMES[name] = report.read(saved[10][name])
     BRACKETS['['] = (saved[1][0], report.form(saved[1][1]))
     Function.__call__ = lambda f, args, run, call: report.called(call, lambda: function(f, args, run, call))
     Bare.__call__ = lambda b, args, run, call: report.called(call, lambda: bare(b, args, run, call))
@@ -216,9 +218,10 @@ def watching(report, text, ticks, size):
         return run_session(text, ticks, size)
     finally:
         FORMS.update(saved[0])
+        NAMES.update(saved[10])
         BRACKETS['['] = saved[1]
         Function.__call__, Bare.__call__, Operator.__call__, Turn.enter, Waiting.__init__, Waiting.needed = saved[2:8]
-        DEFINED[:], RESTARTED[:] = saved[8:]
+        DEFINED[:], RESTARTED[:] = saved[8:10]
 
 
 def report(text, ticks=4, size=None):
@@ -360,6 +363,25 @@ L S  [3]
 
 > [!missing] small-instances
 > „Klein“ gilt je Ausprägung (kern 9.4): Ob im Körper eines Operators oder eines `for-each` etwas steht, das nicht klein ist, kann an der Funktion hängen, die ein Aufruf als Argument gibt, und daran, wo der Körper läuft. Das Modell leitet „klein“ je Definition ab. Wo es fragt, ob der Körper eines Operators oder eines `for-each` etwas rechnet, das nicht klein ist, und der Körper eine Funktion aufruft, die ein Parameter, ein Binder oder ein anderer Wert nennt als ein `fn` oder ein Operator, den ein `let` an den Namen bindet, hält es an ([[INCR-18]]). Ebenso, wo [[COLL-56]] fragt, ob im Körper eines `for-each` etwas je Element stehen bleibt, und der `for-each` im Körper eines `fn` oder eines Operators steht, der als Wert weitergeht: an einen Parameter, an einen anderen Namen oder an etwas anderes als eine Form über eine Sammlung.
+
+> [!missing] rates
+> Die Raten, nach denen `check` den Hinweis `W-KOSTEN-02` gibt ([[INCR-28]], [[INCR-29]], [[INCR-30]]), leitet das Modell nicht ab. Sie beginnen bei `now`, `random`, `new-id` und nativem Code ([[INCR-13]]); an den drei letzten hält das Modell ohnehin an (Kasten `library` in [[20-expressions]]). Welche Rate `tick-dt` und `tick-rate` haben, sagt kein Text. Liest ein Programm `now`, `tick-dt` oder `tick-rate` und steht darin etwas, das nicht klein ist, hält das Modell deshalb an, auch im Körper eines `every-when`.
+
+```python
+def rates(facts):
+    """Where the model stops: a program that reads now, tick-dt or tick-rate and has something that is not small
+    (INCR-28)."""
+    if not any(u.name in READ_NAMES and u.binding is None for u in facts.uses):
+        return
+    for node in (n for tree in facts.top for n in nodes_in(tree)):
+        head = node.items[0] if is_call(node) else None
+        if (head is None or head.text in LOOPS or any(u.path == head.path for u in facts.uses)) and not_small(node, facts):
+            leave_open(facts, 'rates', f'ob {text_of(node)} in Zeile {node.line} in jedem Tick läuft')
+            return
+
+
+AFTER.append(rates)
+```
 
 > [!missing] uploads
 > Eine Sammlung oder ein Bild, das von der CPU auf die GPU geht, wird nur hochgeladen, wenn es sich geändert hat ([[INCR-07]], `kern.md` 6.4 Nr. 1). Ein Hochladen als eigenen Schritt kennt das Modell nicht, und an einer Liste im GPU-Körper hält es an ([[NR-54]]).

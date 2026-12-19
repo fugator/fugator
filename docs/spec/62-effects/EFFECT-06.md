@@ -2,7 +2,7 @@
 type: rule
 id: EFFECT-06
 title: "Eine Ebene abschalten"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0041]]"
 implementation: "noch keine: Das Modell kennt keine Ebenen (Kasten `library` in [[20-expressions]]) und keine Ausgabe (Kasten `outputs` in [[62-effects]])"

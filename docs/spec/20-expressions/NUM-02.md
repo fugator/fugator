@@ -2,7 +2,7 @@
 type: rule
 id: NUM-02
 title: "Float in binary32"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0017]]"
 ---

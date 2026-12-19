@@ -2,7 +2,7 @@
 type: rule
 id: ISLAND-08
 title: "Nach der Island des Senders und der Folge des Sendens"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0041]]"
 implementation: "`in_order` in [[ISLAND-06]]: nach dem Namen der Island ([[ISLAND-25]]), dann nach der Sendezeit, die Nachrichten eines Ticks nach ihrer Nummer"

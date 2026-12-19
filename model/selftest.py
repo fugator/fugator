@@ -736,6 +736,11 @@ def stage_word_unknown(root):
     sub(one(root, 'rule', r'^;; === swap \d'), r'^;; === swap', ';; === swop')
 
 
+def script_word_unknown(root):
+    # a line ;; @ of a script whose word names nothing of the program (ADR-0091)
+    sub(one(root, 'rule', r'^;; @ \d+ \w'), r'^;; @ (\d+) [^ ]+', r';; @ \1 nirgends')
+
+
 def versions_run_as_one(root):
     # small.py runs a block with versions as if it were one program (ADR-0076)
     sub(root / 'model' / 'drivers' / 'small.py', r"session = getattr\(api, 'run_session', None\)", 'session = None')
@@ -761,13 +766,19 @@ def module_head_dropped(root):
 
 def used_module_entry(root):
     """An entry under expects for a finding that stands in a file the named file reaches over use (ADR-0075): the
-    expression at the top level of a module that is not the root module (MOD-25)."""
+    expression at the top level of a module that is not the root module (MOD-25). Its file is one that no other entry
+    of a decided decision names, so that the line of the driver for that file names this entry alone."""
+    decided = []
     for path in sorted((root / 'docs' / 'decisions').glob('ADR-*.md')):
         text = path.read_text(encoding='utf-8')
-        found = re.search(r'^  - "(\S+) (E-MODUL-03)@(\d+) \[\[(MOD-25)\]\]"', text, re.M)
-        if found and re.search(r'^status: decided\s*$', text, re.M):
-            return (path.stem,) + found.groups()
-    raise NotApplicable('no entry under expects of a decided decision for E-MODUL-03 from MOD-25')
+        if re.search(r'^status: decided\s*$', text, re.M):
+            decided.append((path, text))
+    named = [m.group(1) for _, text in decided for m in re.finditer(r'^  - "(\S+) (?:E-\S+@\d+|none) \[\[', text, re.M)]
+    for path, text in decided:
+        for found in re.finditer(r'^  - "(\S+) (E-MODUL-03)@(\d+) \[\[(MOD-25)\]\]"', text, re.M):
+            if named.count(found.group(1)) == 1:
+                return (path.stem,) + found.groups()
+    raise NotApplicable('no entry under expects of a decided decision for E-MODUL-03 from MOD-25 whose file no other entry names')
 
 
 try:
@@ -997,6 +1008,7 @@ DEFECTS = [
     ('a block small with a space before small', small_after_space, ['opens no block of the language small'], False),
     ('the result of a share of the small programs goes missing', share_lost, ['the verdicts do not add up: of'], 'small.py'),
     ('a line ;; === with a word spec.py does not know', stage_word_unknown, ['CRASH'], False),
+    ('a line ;; @ of a script that names nothing of the program', script_word_unknown, ['CRASH'], False),
     ('small.py runs a block with versions as one program', versions_run_as_one, ['does not hold:'], 'small.py'),
     ('a rule that finds an error in every program', error_everywhere, ['a program of the corpus gets an error'], True),
     ('a rule that gives an error case of the corpus another code', other_code, ['an error case of the corpus expects'], True),

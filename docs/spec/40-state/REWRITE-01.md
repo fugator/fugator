@@ -2,7 +2,7 @@
 type: rule
 id: REWRITE-01
 title: "Was eine Umschreibung einsetzt"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0040]]"
 implementation: "noch keine: Die meisten Umschreibungen löst das Modell nicht auf (Kasten `rewrites`); `every` setzt das `pulse-every` der Bibliothek ein, was immer den Namen bindet (`rewritten_every` in [[44-every-when]]); `when` setzt `(nothing)` nicht als Namen ein ([[EFFECT-18]]), `derive` und `|>` setzen keinen Namen ein ([[IFACE-07]], [[DEFOP-31]])"

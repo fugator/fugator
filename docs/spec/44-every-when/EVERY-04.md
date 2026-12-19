@@ -2,7 +2,7 @@
 type: rule
 id: EVERY-04
 title: "Zustand im Körper"
-status: proposed
+status: decided
 source: "E14 in `korpus/befunde.md` (Entscheidungen Gruppe NB, 30.11.2026)"
 implementation: "kein eigener Code. Es folgt aus PREV-01, PREV-02 und EVERY-02: Was im Körper steht, rechnet nur in den Ticks, in denen er läuft, und nur dann schreibt es seine Zellen; ein `prev` auf einen äußeren Namen liest dessen Zelle, die außen in jedem Tick wechselt"
 ---

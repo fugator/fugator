@@ -2,7 +2,7 @@
 type: rule
 id: EFFECT-08
 title: "Eine Wirkung ist eine Wurzel"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0041]]"
 implementation: "`rooted` und `waiting` in [[INCR-01]]: Eine Bindung, in der eine Wirkung steht, wartet nicht, auch an `_`; `send` legt seine Wirkung ab, sobald es gerechnet wird ([[62-effects]])"

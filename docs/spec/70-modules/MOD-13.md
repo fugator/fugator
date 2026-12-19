@@ -6,6 +6,7 @@ status: decided
 diagnostic: E-NAME-07
 decisions:
   - "[[ADR-0073]]"
+  - "[[ADR-0088]]"
 ---
 # MOD-13 Ein Name, den das Modul nicht sieht
 
@@ -50,6 +51,18 @@ Mit `:as` kommt `glow` nur als `f/glow` ([[MOD-19]]):
 (module fx)
 (defop helfer [(x Float)] -> Float (* x 10.0))
 (defop glow [(x Float)] -> Float (* (helfer x) 0.5))
+```
+
+Ein `use` eines Moduls der Bibliothek ändert daran nichts, denn es bringt ohne `:as` keinen Namen ([[MOD-06]]):
+
+```fuga finding=E-NAME-07@4
+(module haupt)
+(use fx :as f)
+(use ui)
+(glow 1.0)
+;; ---
+(module fx)
+(defop glow [(x Float)] -> Float (* x 0.5))
 ```
 
 Sieht das Modul unter dem Namen etwas Eingebautes, meint der Name das: `sum` ist hier das eingebaute, und `stat` gehört nicht zum Programm ([[MOD-33]]); mit `mitte` dazu wäre es dasselbe ([[MOD-02]]):

@@ -68,9 +68,9 @@ Auch wo der Körper das Argument nicht braucht:
 (f 1)
 ```
 
-Einen Typ der Bibliothek wie `Vec2` kennt das Modell nicht (Kasten `library` in [[20-expressions]]):
+Ein Typ der Bibliothek wie `Vec2` ([[LIB-30]]) ist ein Typ wie jeder andere, und `1` ist kein `Vec2`:
 
-```fuga clean open=library
+```fuga finding=E-TYP-09@2
 (defop f [(x Vec2)] -> Vec2 x)
 (f 1)
 ```

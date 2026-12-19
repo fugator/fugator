@@ -314,6 +314,8 @@ def typed(node, t, code):
 def of_name(node, t, code='E-TYP-09'):
     """A name, or a field path that begins with one (LET-07): the type this use needs, fixed when the uses meet."""
     use = t.use_at[node.path]
+    if use.binding is None and use.name in BARE:
+        return BARE[use.name](node, t)
     if use.binding is None and use.name in GIVEN:
         return fields_of(node, GIVEN[use.name], t)
     if use.binding is None:
@@ -386,14 +388,26 @@ def of_call(node, t):
     return result
 
 
+OPERATOR_TYPES = {}       # head -> function(head, node, args, typing) giving the type of a call of an operator the library types itself (chapter 73)
+
+
+def takes(count, n):
+    """Does an operator that takes count arguments take n? count is a number, or (least, None) for that many or more."""
+    return n == count if isinstance(count, int) else n >= count[0]
+
+
 def operator(head, node, args, t):
     """The operators of chapter 20 (NUM-05 to NUM-09): + - * / on two numbers of one type, mod on two Int, < and =
-    on two values of one type, < on numbers and = where the type has it, not on a Bool (IF-03 in ADR-0063)."""
-    if len(args) != OPERATORS[head][0]:
-        leave_open(t.facts, 'library', f'{head} mit {len(args)} Argumenten in Zeile {node.line}')    # NM: variadic operators
+    on two values of one type, < on numbers and = where the type has it, not on a Bool (IF-03 in ADR-0063). How many
+    arguments each takes, the library says (chapter 73); another number is E-AUFRUF-01 (DEFOP-34)."""
+    if not takes(OPERATORS[head][0], len(args)):
+        t.report('E-AUFRUF-01', node.line, f'{head} mit {len(args)} Argumenten')
+        t.give_up(*args)
         return ANY
     if any(seen(a, t) == ANY for a in args):           # depends on a hole or on what only the library knows (TYPE-07)
         return next((seen(a, t) for a in args if is_raster(seen(a, t))), ANY)    # a raster stays one (RASTER-31)
+    if head in OPERATOR_TYPES:
+        return OPERATOR_TYPES[head](head, node, args, t)
     if head == 'not':
         t.expect(BOOL, args[0], node.line, 'not')
         return BOOL
@@ -402,10 +416,9 @@ def operator(head, node, args, t):
         if t.expect(first, second, node.line, head):          # a collection beside an element: E-TYP-06 (COLL-03)
             (equality if head == '=' else ordering)(first, node, t)
         return BOOL
-    number = INT if head == 'mod' else t.var(node.line, number=True)
-    for a in args:
-        t.expect(number, a, node.line, head)
-    return number
+    for a in args:                                     # mod; + - * / the library types (OPERATOR_TYPES, chapter 73)
+        t.expect(INT, a, node.line, head)
+    return INT
 
 
 EQUALITY = []             # functions(type, node, typing) -> True where the type has =, False where not, ONLY_LIBRARY where only the library knows, None for a type not theirs (chapters 56, 59)
@@ -476,6 +489,7 @@ def body_type(body, t, code='E-TYP-09'):
 DECLARE = []              # functions(typing) that note the signatures, the fields and the cases the program defines
 DEFINE = []               # functions(typing) that type the bodies of the definitions on the top level
 GIVEN = {}                # name -> the type of a name the language gives and no let binds (60-islands: tick-rate)
+BARE = {}                 # name -> function(node, typing) typing a name the language gives where it stands alone, such as a case of the library (chapter 73)
 UNKNOWN = []              # functions(node, facts) -> what the text shows of a raster there, (dimensions, kind of its texels or None); None where it shows none (chapter 67)
 
 
@@ -865,6 +879,7 @@ def element_of(collection, node, t, out):
 
 
 KEYS = []                 # functions(type, typing) -> True where the type is a key, False where not, None where they do not know it (chapter 56)
+KEY_PARTS = []            # functions(type, typing) -> the types in it whose type a key waits for, None for a type not theirs (chapter 73: Option)
 
 
 @typer('for-each')
@@ -916,7 +931,12 @@ def key(got, node, t):
         if not is_key(whole, t):
             t.report('E-TYP-02', node.line, f'{show_type(whole)} ist kein Schlüssel')
             t.give_up(whole)
-    t.known(got, check)
+
+    def ready():
+        whole = seen(got, t)
+        parts = next((p for p in (f(whole, t) for f in KEY_PARTS) if p is not None), ())
+        return not isinstance(whole, Var) and not any(isinstance(seen(p, t), Var) for p in parts)
+    t.soon(check, ready)
 
 
 PARTS = []                # functions(type, typing) -> the types of its fields or payloads, None for a type not theirs (chapter 56)
@@ -988,6 +1008,8 @@ Einer dieser Typen ist `Id` ([[IFACE-01]], [[COLL-15]], [[EACH-21]]); einen Wert
 ```python
 KNOWN = ('Int', 'Float', 'Bool', 'String', 'Keyword', 'Unit', 'Id')
 TYPE_HEADS = ('List', 'Fn', 'Events', 'Op', 'Seq')     # the heads of types written with arguments that the model knows (T3)
+WITH_ONE_TYPE = ['List', 'Events']                     # the heads of types written with one type as argument (chapter 73: Option)
+LIBRARY_TYPES = {}        # name -> the type of a name the library gives a type (chapter 73)
 NAMED = []                # functions(name, typing) -> True where the program defines a type of this name (chapters 56, 59)
 WAITING_TYPES = []        # functions(name) -> True where a type of this name waits for what another chapter reports or asks (chapter 70)
 
@@ -999,6 +1021,8 @@ def type_from(node, t, rigid=None):
         return ANY
     if is_name(node) and node.text in KNOWN:
         return Con(node.text)
+    if is_name(node) and node.text in LIBRARY_TYPES and not any(named(node.text, t) for named in NAMED):
+        return LIBRARY_TYPES[node.text]
     if is_name(node) and node.text[:1].islower() and rigid is not None:
         return rigid.setdefault(node.text, Con(node.text))    # a type variable: it stands for one type, whichever (TYPE-08)
     if is_name(node) and any(named(node.text, t) for named in NAMED):
@@ -1008,7 +1032,7 @@ def type_from(node, t, rigid=None):
         return ANY
     if is_call(node) and is_name(node.items[0]):
         head, args = node.items[0].text, node.items[1:]
-        if head in ('List', 'Events') and len(args) == 1:
+        if head in WITH_ONE_TYPE and len(args) == 1 and not any(named(head, t) for named in NAMED):
             return Con(head, (type_from(args[0], t, rigid),))
         if head == 'List':
             t.report('E-TYP-03', node.line, f'der Typ einer Liste trägt weder Größe noch Grenze: {text_of(node)}; Vorschlag: bounded')

@@ -2,7 +2,7 @@
 type: rule
 id: DEFOP-18
 title: "Das Bit über einen Aufruf in einem eigenen Zweig"
-status: proposed
+status: decided
 diagnostic: E-REIN-05
 decisions:
   - "[[ADR-0042]]"

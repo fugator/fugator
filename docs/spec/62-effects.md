@@ -317,7 +317,7 @@ Ein Parameter eines `defop` hat den Typ, den er nennt, auch `Unit`:
   1)
 ```
 
-Wo der Prüfer den Typ nicht sieht, ist das Programm nicht bestimmt: beim Parameter eines `fn`, bei einem `prev` und bei einem Typ, den das Modell nicht kennt.
+Wo der Prüfer den Typ nicht sieht, ist das Programm nicht bestimmt: beim Parameter eines `fn`, bei einem `prev` und bei einem Typ, den das Modell nicht kennt, wie `Curve`.
 
 ```fuga clean value=1
 (let [f (fn [x] x 1)]
@@ -331,6 +331,14 @@ Wo der Prüfer den Typ nicht sieht, ist das Programm nicht bestimmt: beim Parame
 ```
 
 ```fuga clean open=library
+(defop f [(x Float)] -> Float x)
+(defop g [(v Curve)] -> Unit v (nothing))
+(f 1.0)
+```
+
+`Vec2` kennt der Prüfer ([[LIB-30]]), und vor dem letzten Ausdruck ist `v` ein Fehler:
+
+```fuga finding=E-TYP-08@2
 (defop f [(x Float)] -> Float x)
 (defop g [(v Vec2)] -> Unit v (nothing))
 (f 1.0)

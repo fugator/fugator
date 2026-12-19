@@ -12,6 +12,7 @@ needs:
   - "[[40-state]]"
   - "[[65-stored]]"
   - "[[69-swap]]"
+  - "[[72-sources]]"
   - "[[80-guarantees]]"
 ---
 # Ein Programm prüfen und laufen lassen
@@ -39,6 +40,7 @@ def check(trees, size=None):
 
 def check_text(text, size=None):
     if len(versions(text)) > 1:
+        written_script(text, ())                          # a script stands in no block with lines ;; === (72-sources)
         return check_versions(text, size)
     try:
         trees = read(text)
@@ -46,6 +48,7 @@ def check_text(text, size=None):
         return [Finding('E-READ-01', stop.line, str(stop))], []
     except Unspecified as stop:                           # reading itself stops at an open question or a box
         return [], [str(stop)]
+    written_script(text, trees)                           # the lines of a script are written as ADR-0091 says
     return check(trees, size)
 
 
@@ -57,6 +60,19 @@ def check_versions(text, size=None):
     between = [f for before, after in zip(texts, texts[1:]) for check_between in BETWEEN for f in check_between(before, after)]
     return (sorted([f for findings, _ in seen for f in findings] + between, key=lambda f: (f.line, f.code)),
             [q for _, undetermined in seen for q in undetermined])
+```
+
+Ein Drehbuch, das nicht so geschrieben ist, wie [[ADR-0091]] es sagt, lehnt schon die Prüfung ab, in einem Block mit Trennzeilen wie in einem ohne ([[72-sources]]):
+
+```pycon
+>>> check_text('1\n;; @ 1 nirgends 1.0')
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 2: nirgends ist kein Gerät, keine Island, kein Control und kein Trigger des Programms
+>>> check_text('(Control c :default 0.0)\n(control c)\n;; === swap 2\n(control c)\n;; @ 1 c 0.5')
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 5: ein Drehbuch steht nicht in einem Block mit Trennzeilen
 ```
 
 ```pycon

@@ -2,7 +2,7 @@
 type: rule
 id: PURE-44
 title: "Methoden sind immer rein"
-status: proposed
+status: decided
 source: "kern 3 Nr. 3"
 implementation: "`not_free_of_environment` in [[59-interfaces]] ([[PURE-22]]): Zustand in einer Methode ist E-FREI-01; eine Wirkung meldet das Modell noch nicht und hält an ihr an (Kasten `effect-purity` in [[62-effects]])"
 ---

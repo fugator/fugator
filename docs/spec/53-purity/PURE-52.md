@@ -2,7 +2,7 @@
 type: rule
 id: PURE-52
 title: "Lesen ist ein Eingang am Ort des Aufrufs"
-status: proposed
+status: decided
 source: "kern 3 Nr. 8 (NF Schritt 2, 03.12.2026)"
 implementation: "kein eigener Code: `(entered?)` außerhalb eines eigenen Zweigs ist keine Zelle ([[DEFOP-19]]), und jeder Aufruf liest an seiner Stelle ([[DEFOP-17]]); Ports kennt das Modell nicht (Kasten `ports` in [[60-islands]])"
 ---

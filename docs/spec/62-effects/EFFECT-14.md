@@ -2,7 +2,7 @@
 type: rule
 id: EFFECT-14
 title: "Die Folge der Wirkungen eines Ticks"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0041]]"
 implementation: "kein eigener Code: Das Modell rechnet in Textreihenfolge, die Bindungen eines `let` vor seinem Körper ([[LET-05]]), die Bedingung vor dem Zweig ([[IF-02]], [[EFFECT-18]]), und legt jede Wirkung ab, sobald es sie rechnet ([[62-effects]], [[TICK-01]])"
