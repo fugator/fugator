@@ -2,7 +2,7 @@
 type: rule
 id: EVERY-05
 title: "Erneuter Eintritt"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0029]]"
 implementation: "in EVERY-02: Erste Aktivierung heißt dort leere Zelle, und die Zelle friert mit ihrem Zweig ein (PREV-03)"

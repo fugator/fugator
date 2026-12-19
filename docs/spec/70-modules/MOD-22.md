@@ -27,9 +27,9 @@ N22 zu F6, Karte 6 ([[ADR-0073]]).
 
 Der Leser schreibt `fa/Farbe` auf den Namen des Enums im Programm um ([[70-modules]]); der beginnt wie der Teil hinter dem `/`.
 
-Ein Typ mit Vorsatz aus einem Modul, das nicht im Programm steht, ist nicht bestimmt, wie der Name selbst ([[MOD-21]]):
+Ein Typ mit Vorsatz aus einem Modul der Bibliothek, den kein Satz nennt, ist nicht bestimmt, wie der Name selbst ([[MOD-21]]):
 
-```fuga clean open=library-modules
+```fuga clean open=library
 (module haupt)
 (use core :as c)
 (defrecord Lampe (f c/Farbe))

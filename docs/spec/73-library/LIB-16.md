@@ -1,0 +1,51 @@
+---
+type: rule
+id: LIB-16
+title: "`clamp`"
+status: decided
+decisions:
+  - "[[ADR-0088]]"
+---
+# LIB-16 `clamp`
+
+> `(clamp x lo hi)` ist `(min (max x lo) hi)`.
+
+Satz N16 zu P5 ([[ADR-0088]]), wie WGSL `clamp` beschreibt. Ist `lo` größer als `hi`, kommt `hi` heraus.
+
+```fuga clean value=1.0
+(clamp 1.5 0.0 1.0)
+```
+
+```fuga clean value=0
+(clamp -3 0 10)
+```
+
+```fuga clean value=0.0
+(clamp 0.5 1.0 0.0)
+```
+
+```fuga finding=E-AUFRUF-01@1
+(clamp 1 2)
+```
+
+```fuga finding=E-AUFRUF-01@1
+(clamp 1 0 2 3)
+```
+
+## Modell
+
+```python
+@typer('clamp')
+def type_clamp(node, t):
+    return library_typed('clamp', node, t, 3, 3, lambda args: clamped_type(*args, node, t))
+
+
+def clamped_type(x, lo, hi, node, t):
+    return smaller_or_larger('min', smaller_or_larger('max', x, lo, node, t), hi, node, t)
+
+
+@form('clamp')
+def eval_clamp(node, env, run):
+    x, lo, hi = library_values('clamp', node, env, run)
+    return two('min')(two('max')(x, lo), hi)
+```

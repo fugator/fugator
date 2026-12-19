@@ -24,9 +24,9 @@ Eine Liste aus Keywords ist gültig; der Wert ist 2:
 (count (list :a :b))
 ```
 
-`+` mit mehr als zwei Argumenten gehört der Bibliothek; daran hält das Modell an (Kasten `library` in [[20-expressions]]):
+`+` mit mehr als zwei Argumenten rechnet von links ([[LIB-03]], [[LIB-04]]):
 
-```fuga clean open=library
+```fuga clean value=10
 (+ 1 2 3 4)
 ```
 

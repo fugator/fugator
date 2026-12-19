@@ -2,7 +2,7 @@
 type: rule
 id: PURE-05
 title: "Rein heißt ohne Zustand und ohne Wirkung"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 implementation: "für den Zustand kein eigener Code: Ob ein Operator Zustand hat, leitet [[DEFOP-19]] ab. Wirkungen meldet das Modell noch nicht als unrein; im Körper eines `fn`, im Startwert eines `prev`, im `:init` eines Lesers, hinter `:key`, in einem Delegate und in einem Operator unter `:pure` oder mit Rekursion hält es an ihnen an (Kasten `effect-purity` in [[62-effects]]), über einen Aufruf an ihren Zielen"

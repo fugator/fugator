@@ -2,7 +2,7 @@
 type: rule
 id: PURE-01
 title: "Was eine Zelle anlegt"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 implementation: "im `fn` [[FN-02]], im Startwert [[PREV-06]], [[EVERY-03]] und [[ENTER-09]], im Körper eines Operators [[DEFOP-19]], im Körper eines `for-each` `has_state` in [[64-collections]]; nativen Zustand kennt das Modell nicht (Kasten `library` in [[20-expressions]])"

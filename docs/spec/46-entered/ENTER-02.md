@@ -2,7 +2,7 @@
 type: rule
 id: ENTER-02
 title: "Kontext"
-status: proposed
+status: decided
 source: "kern 4.4 Nr. 1 (E7); `match` steht als Kasten im Kapitel"
 ---
 # ENTER-02 Kontext

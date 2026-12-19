@@ -1,0 +1,408 @@
+---
+type: chapter
+title: "Inkrementelles Rechnen"
+status: draft
+date: 2026-12-17
+needs:
+  - "[[30-names]]"
+  - "[[61-ports]]"
+  - "[[62-effects]]"
+  - "[[64-collections]]"
+  - "[[65-stored]]"
+  - "[[66-gpu]]"
+---
+# Inkrementelles Rechnen
+
+Das Kapitel bringt die Regeln des Pakets Inkrementelles Rechnen ([[ADR-0085]]) zu `kern.md` 7 Nr. 13 bis 18: was in einem Tick gerechnet wird, was stehen bleibt, was klein ist, wem das gehört, was steht, und was mit Zustand und Fehlern geschieht. Gerechnet wird nur, was in diesem Tick gebraucht wird ([[INCR-01]]); das setzt das Modell um, denn es ändert, wo ein Fehler existiert. Was stehen bleibt, ändert keinen Wert, keinen Zustand, keinen Fehler und keine Wirkung ([[ZS-30]]); das Modell rechnet deshalb alles, was gebraucht wird, und zeigt in einem Bericht, was die Runtime stehen lassen muss und was sie stehen lassen darf.
+
+## Der Bericht
+
+`report(text, ticks=4, size=None)` rechnet ein Programm wie `run_session` in [[65-stored]], auch über einen Swap oder Neustart, und schreibt dabei je Ausdruck, der nicht klein ist, und je Kontext eine Zeile: ein Zeichen je Tick, dann den Ausdruck, dann, wo er in einem Element oder in einem Aufruf steht, den Kontext. `L` heißt, er läuft; `S`, er steht und gibt den Wert vom letzten Mal; `D`, er darf laufen oder stehen; `-`, niemand braucht ihn. Die Zeilen folgen der Stelle des Ausdrucks im Programm. Wo ein Ausdruck läuft, steht, darf oder nicht gebraucht wird, sagen die Regeln dieses Kapitels; der Bericht schreibt es nur auf.
+
+Der Bericht sieht `main` rechnen: Er hängt sich an jede Form, die über eine Sammlung läuft oder eine Liste baut ([[INCR-17]]), an jedes Listenliteral, an jede Form, die liest, was kein Name des Programms hält, und an `now`, `tick-dt` und `tick-rate` ([[INCR-09]]), an jeden Aufruf eines Operators und einer Funktion, an jede Bindung, die wartet ([[LET-05]]), an den Beginn jedes Ticks von `main` und an jeden Neustart ([[65-stored]]); danach ist das Modell wieder, wie es war. Jeder Ausdruck merkt sich seine Eingänge von der Auswertung, nach der er zuletzt lief, und seine Stelle so, wie ein Swap sie wiederfindet ([[INCR-09]]). Mit `told`, den Zeichen eines Berichts davor, lässt der Bericht stehen, was dort steht oder stehen darf, und gibt dafür den Wert vom letzten Mal; so rechnet `both_runs` den zweiten Lauf, den [[ZS-30]] mit dem ersten vergleicht.
+
+```python
+START = 'start'               # what a prev reads where its cell holds nothing yet
+
+
+def node_at(trees, path):
+    """The node of the program at this written place."""
+    node = trees[path[0]]
+    for i in path[1:]:
+        node = node.items[i]
+    return node
+
+
+def ended(path):
+    """Is this the place of an element, which begins anew when it ends (EACH-16)?"""
+    return isinstance(path[-1], tuple)
+
+
+@functools.lru_cache(maxsize=32)
+def facts_of(trees):
+    return gather(trees)
+
+
+@dataclass
+class Seen:
+    """One expression that is not small, in one context: its letter in each tick, and the tick and inputs of the last
+    evaluation after which it ran."""
+    node: object
+    where: str
+    letters: dict = field(default_factory=dict)
+    anchor: tuple = None      # (tick, inputs, whether an input changed and came back since then, INCR-08)
+
+
+class Report:
+    def __init__(self, told=None):
+        self.told, self.held, self.seen, self.runs, self.versions = told, {}, {}, {}, {}
+        self.tick, self.trees, self.contexts, self.frames, self.operators, self.reads = 0, None, [], [], [], []
+
+    def defined(self, trees):
+        """The program of this tick; after a swap, the places whose text the old version has only at another place."""
+        if trees is not self.trees:
+            self.unclear = shifted(self.trees, trees) if self.trees is not None else ()
+        self.trees = trees
+
+    def restarted(self):
+        """After a restart nothing stands (STORE-21, INCR-19), also where a swap before it moved something."""
+        for s in self.seen.values():
+            s.anchor = None
+        self.trees = None
+
+    def entered(self, turn, env, run, enter):
+        if turn.name == 'main':
+            if self.tick:
+                ended_with(self, self.runs[self.tick].anew)
+            self.tick += 1
+            self.runs[self.tick], self.versions[self.tick] = run, self.trees
+        return enter(turn, env, run)
+
+    def occurrence(self, node, run, compute, inputs):
+        """An expression that is not small: computed, its letter written down; in the second run, what stands or may
+        stand gives the value it gave when it last computed."""
+        if self.frames[-1:] == ['quiet'] or run.island is None or run.island.name != 'main':
+            return compute()
+        place = (tuple(self.contexts), node.path)
+        if any(written(p) in self.unclear for p in place[0] + (place[1],)):
+            raise Unspecified('NR-60', f'ob {text_of(node)} in Zeile {node.line} nach dem Swap derselbe Ausdruck ist')
+        key = (tuple(kept(self.trees, p) for p in place[0]), kept(self.trees, place[1]))
+        if self.told is not None:
+            if self.told.get(key, {}).get(self.tick) in ('S', 'D') and key in self.held:
+                return self.held[key]
+            self.held[key] = value = self.within(node, compute)[0]
+            return value
+        value, reads = self.within(node, compute)
+        s = self.seen.setdefault(key, Seen(node, where(self, place)))
+        s.node, s.where = node, where(self, place)        # after a swap, as it is written now
+        if self.tick not in s.letters:
+            letter(self, s, node, run, {**inputs(), **reads})
+        return value
+
+    def quiet(self, compute):
+        """Computes where nothing stands (INCR-21)."""
+        self.frames.append('quiet')
+        try:
+            return compute()
+        finally:
+            self.frames.pop()
+
+    def within(self, node, compute):
+        """Computes the expression: its value, and what it read from outside, by the place of the reading form."""
+        self.frames.append(node)
+        self.reads.append({})
+        try:
+            return compute(), self.reads.pop()
+        finally:
+            self.frames.pop()
+
+    def read(self, evaluate):
+        """A form that reads what no name of the program holds: a port, a control, a Stored, the bit of a context; or a
+        name the island gives: what it gives is read by each expression it computes in (INCR-09)."""
+        def watched(node, *rest):
+            value, run = evaluate(node, *rest), rest[-1]
+            for reads in self.reads:
+                key = (tuple(kept(self.trees, p) for p in self.contexts), kept(self.trees, node.path))
+                reads.setdefault(key, []).append(value_of(self, value, run))
+            return value
+        return watched
+
+    def waits(self, begin):
+        """A binding that waits keeps where its let stands: the calls and expressions around it."""
+        def init(w, *args):
+            begin(w, *args)
+            w.around = tuple(list(a) for a in (self.contexts, self.frames, self.operators, self.reads))
+        return init
+
+    def binding(self, w, compute):
+        """A binding that waits computes where its let stands, not where someone first needs it (LET-05, INCR-19)."""
+        saved = self.contexts, self.frames, self.operators, self.reads
+        self.contexts, self.frames, self.operators, self.reads = (list(a) for a in w.around)
+        try:
+            return compute()
+        finally:
+            self.contexts, self.frames, self.operators, self.reads = saved
+
+    def form(self, evaluate_form):
+        """A form that runs over a collection or builds a list, or a list literal; a list literal written directly in
+        another is one expression with it (INCR-06)."""
+        def watched(node, env, run):
+            outer = self.frames[-1] if self.frames and self.frames[-1] != 'quiet' else None
+            if node.open == '[' and outer is not None and outer.open == '[' and outer.path == node.path[:-1]:
+                return evaluate_form(node, env, run)
+            return self.occurrence(node, run, lambda: evaluate_form(node, env, run), lambda: inputs(self, node, env, run))
+        return watched
+
+    def called(self, call, compute):
+        """A fn computes where it is called (INCR-20); where a form calls it, nothing stands in its runs (INCR-21)."""
+        if is_call(call) and call.items[0].text in FORMS:
+            return self.quiet(compute)
+        self.contexts.append(call.path)
+        try:
+            return compute()
+        finally:
+            self.contexts.pop()
+
+    def operator(self, defop, args, run, call, compute):
+        """A call of a defop: in a call that closes a circle of calls nothing stands (INCR-21); a written call that is
+        not small is an expression of its own (INCR-18), with the code of the defop as an input (INCR-12)."""
+        facts = facts_of(self.trees)
+        if any(a is defop or a.path in reach(defop.path, facts) for a in self.operators):
+            return self.quiet(compute)
+        self.operators.append(defop)
+        try:
+            if not isinstance(call, Seq) or not not_small(node_at(self.trees, written(call.path)), facts):
+                return compute()
+            return self.occurrence(call, run, compute, lambda: {'code': code_of(self.trees, written(call.path)),
+                                                                 'args': [value_of(self, a, run) for a in args]})
+        finally:
+            self.operators.pop()
+
+
+def where(report, key):
+    """The context of an expression, in words: the elements and the calls it lies in (INCR-19, INCR-20)."""
+    words = []
+    for path in key[0] + (key[1],):
+        for i, step in enumerate(path):
+            if step == AT and not isinstance(path[i - 1], tuple):          # an instance; after an element, its body
+                words.append(f'im Aufruf {text_of(node_at(report.trees, written(path[:i])))}')
+            if isinstance(step, tuple) and step[:1] == (EACH,):
+                keyed = ':key' in each_parts(node_at(report.trees, written(path[:i])))[1]
+                words.append(f'beim Schlüssel {show_value(step[1])}' if keyed else f'im Element {step[1]}')
+        if path in key[0]:
+            words.append(f'im Aufruf {text_of(node_at(report.trees, written(path)))}')
+    return ', '.join(dict.fromkeys(words))
+
+
+def watching(report, text, ticks, size):
+    """What main gives over the versions of the text (run_session), while the report watches."""
+    saved = (dict(FORMS), BRACKETS['['], Function.__call__, Bare.__call__, Operator.__call__, Turn.enter, Waiting.__init__,
+             Waiting.needed, list(DEFINED), list(RESTARTED), dict(NAMES))
+    function, bare, operator, enter, begin, needed = saved[2:8]
+    for head in LOOPS:
+        FORMS[head] = report.form(saved[0][head])
+    for head in READING:
+        FORMS[head] = report.read(saved[0][head])
+    for name in READ_NAMES:
+        NAMES[name] = report.read(saved[10][name])
+    BRACKETS['['] = (saved[1][0], report.form(saved[1][1]))
+    Function.__call__ = lambda f, args, run, call: report.called(call, lambda: function(f, args, run, call))
+    Bare.__call__ = lambda b, args, run, call: report.called(call, lambda: bare(b, args, run, call))
+    Operator.__call__ = lambda o, args, run, call: report.operator(o.node, args, run, call, lambda: operator(o, args, run, call))
+    Turn.enter = lambda t, env, run: report.entered(t, env, run, enter)
+    Waiting.__init__ = report.waits(begin)
+    Waiting.needed = lambda w: report.binding(w, lambda: needed(w))
+    DEFINED.append(lambda trees, env: report.defined(trees))
+    RESTARTED.append(report.restarted)
+    try:
+        return run_session(text, ticks, size)
+    finally:
+        FORMS.update(saved[0])
+        NAMES.update(saved[10])
+        BRACKETS['['] = saved[1]
+        Function.__call__, Bare.__call__, Operator.__call__, Turn.enter, Waiting.__init__, Waiting.needed = saved[2:8]
+        DEFINED[:], RESTARTED[:] = saved[8:10]
+
+
+def report(text, ticks=4, size=None):
+    """For each expression that is not small and each context, one line: a letter per tick, the expression, and
+    where it stands."""
+    r = Report()
+    watching(r, text, ticks, size)
+    for key, s in sorted(r.seen.items(), key=lambda kv: written(kv[1].node.path)):
+        where_ = f'  ({s.where})' if s.where else ''
+        print(' '.join(s.letters.get(t, '-') for t in range(1, r.tick + 1)) + '  ' + text_of(s.node) + where_)
+
+
+def both_runs(text, ticks=4, size=None):
+    """What main gives in each tick, its value and its effects: once computing all that is needed, once letting stand
+    what the report of the first run says stands or may stand."""
+    naive = Report()
+    first = watching(naive, text, ticks, size)
+    holding = Report({key: s.letters for key, s in naive.seen.items()})
+    return first, watching(holding, text, ticks, size)
+```
+
+Der Zähler läuft in jedem Tick; der `fold` über die Liste läuft einmal und steht danach, die Liste ebenso:
+
+```pycon
+>>> report('(let [n (+ (prev n 0) 1)] (+ n (fold 0 [1 2 3] (fn [a x] (+ a x)))))')
+L S S S  (fold 0 [1 2 3] (fn [a x] (+ a x)))
+L S S S  [1 2 3]
+>>> both_runs('(let [n (+ (prev n 0) 1)] (+ n (fold 0 [1 2 3] (fn [a x] (+ a x)))))')
+([(7, []), (8, []), (9, []), (10, [])], [(7, []), (8, []), (9, []), (10, [])])
+```
+
+Nach dem Bericht ist das Modell wieder, wie es war, auch wo er `now` gelesen hat; die Liste liest es und läuft deshalb in jedem Tick ([[INCR-13]]):
+
+```pycon
+>>> vorher = dict(NAMES), dict(FORMS)
+>>> report('(count [(seconds now)])')
+L L L L  (count [(seconds now)])
+L L L L  [(seconds now)]
+>>> (dict(NAMES), dict(FORMS)) == vorher
+True
+```
+
+Ein Neustart beginnt `main` wie beim ersten Start ([[STORE-21]]), und was stand, endet mit seinem Kontext ([[INCR-19]]); was gebraucht wird, läuft wie beim ersten Mal, auch wo der Neustart mit einem anderen Programm beginnt:
+
+```pycon
+>>> report('(let [n (+ (prev n 0) 1)] (+ n (count [1 2])))\n;; === restart 2')
+L S L S  (count [1 2])
+L S L S  [1 2]
+>>> report('(count [1 2])\n;; === restart 2\n(+ 0 (count [1 2]))')
+L S - -  (count [1 2])
+L S - -  [1 2]
+- - L S  (count [1 2])
+- - L S  [1 2]
+```
+
+Was eine andere Island rechnet, zeigt der Bericht nicht; er sieht nur `main`:
+
+```pycon
+>>> report('(defisland a :tick 30 :out [(n Int :init 0)] (send (count [1 2]) -> n))\n(fold 0 [3] (fn [a x] (+ a x)))', ticks=2)
+L S  (fold 0 [3] (fn [a x] (+ a x)))
+L S  [3]
+```
+
+## Gebraucht
+
+![[INCR-01]]
+
+![[INCR-02]]
+
+![[INCR-03]]
+
+![[INCR-04]]
+
+![[INCR-05]]
+
+![[INCR-32]]
+
+## Rechnen nur bei Änderung
+
+![[INCR-06]]
+
+![[INCR-07]]
+
+![[INCR-08]]
+
+![[INCR-09]]
+
+![[INCR-10]]
+
+![[INCR-11]]
+
+![[INCR-12]]
+
+![[INCR-13]]
+
+## Klein
+
+![[INCR-14]]
+
+![[INCR-15]]
+
+![[INCR-16]]
+
+![[INCR-17]]
+
+![[INCR-18]]
+
+![[INCR-33]]
+
+![[INCR-34]]
+
+## Je Kontext
+
+![[INCR-19]]
+
+![[INCR-20]]
+
+![[INCR-21]]
+
+![[INCR-22]]
+
+## Zustand und Fehler
+
+![[INCR-23]]
+
+![[INCR-24]]
+
+![[INCR-25]]
+
+![[INCR-27]]
+
+## Was `explain` zeigt
+
+![[INCR-26]]
+
+## Hinweise zu den Kosten
+
+![[INCR-28]]
+
+![[INCR-29]]
+
+![[INCR-30]]
+
+![[INCR-31]]
+
+## Was das Modell noch nicht enthält
+
+> [!missing] memory
+> Was steht, belegt Speicher, und stehende Raster zählen ins Budget ([[INCR-26]]). Das Modell kennt keinen Speicher und kein Budget; es zeigt, was steht, aber nicht, seit wann es mit wie viel Speicher steht.
+
+> [!missing] small-instances
+> „Klein“ gilt je Ausprägung (kern 9.4): Ob im Körper eines Operators oder eines `for-each` etwas steht, das nicht klein ist, kann an der Funktion hängen, die ein Aufruf als Argument gibt, und daran, wo der Körper läuft. Das Modell leitet „klein“ je Definition ab. Wo es fragt, ob der Körper eines Operators oder eines `for-each` etwas rechnet, das nicht klein ist, und der Körper eine Funktion aufruft, die ein Parameter, ein Binder oder ein anderer Wert nennt als ein `fn` oder ein Operator, den ein `let` an den Namen bindet, hält es an ([[INCR-18]]). Ebenso, wo [[COLL-56]] fragt, ob im Körper eines `for-each` etwas je Element stehen bleibt, und der `for-each` im Körper eines `fn` oder eines Operators steht, der als Wert weitergeht: an einen Parameter, an einen anderen Namen oder an etwas anderes als eine Form über eine Sammlung.
+
+> [!missing] rates
+> Die Raten, nach denen `check` den Hinweis `W-KOSTEN-02` gibt ([[INCR-28]], [[INCR-29]], [[INCR-30]]), leitet das Modell nicht ab. Sie beginnen bei `now`, `random`, `new-id` und nativem Code ([[INCR-13]]); an den drei letzten hält das Modell ohnehin an (Kasten `library` in [[20-expressions]]). Welche Rate `tick-dt` und `tick-rate` haben, sagt kein Text. Liest ein Programm `now`, `tick-dt` oder `tick-rate` und steht darin etwas, das nicht klein ist, hält das Modell deshalb an, auch im Körper eines `every-when`: eine Liste, eine Form über eine Sammlung oder ein Aufruf eines rekursiven Operators ([[INCR-18]]). Was der Körper eines Operators oder eines `fn` rechnet, steht selbst im Programm; ob ein Operator der Bibliothek klein ist, fragt das Modell dafür nicht, denn an einem, den es nicht kennt, hält es ohnehin an. Eine Liste genügt, und die Meldung nennt sie:
+
+```fuga clean open=rates
+[(seconds now)]
+```
+
+```pycon
+>>> gather(read('[(seconds now)]')).undetermined
+['rates: ob [(seconds now)] in Zeile 1 in jedem Tick läuft']
+```
+
+```python
+def rates(facts):
+    """Where the model stops: a program that reads now, tick-dt or tick-rate and has something that is not small
+    (INCR-28)."""
+    if not any(u.name in READ_NAMES and u.binding is None for u in facts.uses):
+        return
+    calls = {u.path for u, d in operator_names(facts) if recursive(d, facts)}
+    for node in (n for tree in facts.top for n in nodes_in(tree)):
+        if any(v is node for v in facts.notes.get('vectors', [])) or is_call(node) and (
+                node.items[0].text in LOOPS or node.items[0].path in calls):
+            leave_open(facts, 'rates', f'ob {text_of(node)} in Zeile {node.line} in jedem Tick läuft')
+            return
+
+
+AFTER.append(rates)
+```
+
+> [!missing] uploads
+> Eine Sammlung oder ein Bild, das von der CPU auf die GPU geht, wird nur hochgeladen, wenn es sich geändert hat ([[INCR-07]], `kern.md` 6.4 Nr. 1). Ein Hochladen als eigenen Schritt kennt das Modell nicht, und an einer Liste im GPU-Körper hält es an ([[NR-54]]).

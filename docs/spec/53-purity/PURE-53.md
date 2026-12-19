@@ -2,7 +2,7 @@
 type: rule
 id: PURE-53
 title: "Was gelesen wird, steht im Tick fest"
-status: proposed
+status: decided
 source: "kern 3 Nr. 8 (NF Schritt 2, 03.12.2026)"
 implementation: "kein eigener Code: Das Bit eines Kontexts schreibt der Zweig, bevor er läuft, und im Tick ändert es sich nicht mehr ([[ENTER-04]]); anderes, was gelesen werden kann, kennt das Modell nicht"
 ---

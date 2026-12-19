@@ -2,7 +2,7 @@
 type: rule
 id: PURE-17
 title: ":pure wird am Körper geprüft"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 implementation: "[[PURE-19]]: Der Prüfer fragt den Körper, durch die Aufrufe hindurch ([[PURE-10]]), nicht die Aufrufe des Operators"

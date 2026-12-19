@@ -5,6 +5,7 @@ title: "Ein Ziel, das es nicht gibt"
 status: decided
 decisions:
   - "[[ADR-0056]]"
+  - "[[ADR-0088]]"
 diagnostic: E-PORT-04
 ---
 # PORT-15 Ein Ziel, das es nicht gibt
@@ -34,9 +35,9 @@ Aus F7, Antwort A ([[ADR-0056]]), als Satz N18; der Code ist neu. Ein Eingang is
 
 ## Modell
 
-Benutzt das Modul ein Modul, das nicht im Programm steht, kann das Ziel von dort kommen; das Modell meldet es nicht und hält am `use` an ([[MOD-46]], [[MOD-52]]):
+Benutzt das Modul ein Modul, das nicht im Programm steht, kann das Ziel von dort kommen, und der Prüfer meldet es nicht ([[MOD-52]]); das `use` selbst ist `E-MODUL-01`, wenn das Modul auch nicht zur Bibliothek gehört ([[MOD-46]]):
 
-```fuga clean open=library-modules
+```fuga finding=E-MODUL-01@2
 (module haupt)
 (use fehlt)
 (defisland w :tick 60 :out [(p Float :init 0.0)]

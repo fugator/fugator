@@ -2,7 +2,7 @@
 type: rule
 id: PURE-10
 title: "Über einen Aufruf steht der Befund am Aufruf"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 ---

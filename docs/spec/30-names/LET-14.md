@@ -2,7 +2,7 @@
 type: rule
 id: LET-14
 title: "do"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0041]]"
 ---

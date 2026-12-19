@@ -2,7 +2,7 @@
 type: rule
 id: PURE-09
 title: "Liegt eine Stelle in einer anderen, bekommt jede ihren Befund"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
   - "[[ADR-0069]]"

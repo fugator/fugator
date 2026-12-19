@@ -14,9 +14,10 @@ implementation: "`not_free_of_environment` in [[59-interfaces]]: an jedem `prev`
 
 Der erste Satz von Z11 ([[ADR-0042]]). `kern.md` 3 Nr. 3: „Methoden von Interfaces sind immer rein“, mit dem Nachtrag vom 03.12.2026: „Sie sind umgebungsfrei.“ Der Code ist E-FREI-01 ([[PURE-21]]); wo genau in der Instanz er steht, sagt [[PURE-24]]. Gebaut wird das mit den Interfaces des Pakets „Werte und Typen“, wie Z11 weiter sagt; das Modell rechnet es in [[59-interfaces]].
 
-F28 aus der Probe ohne seine Kopfzeilen: Die Methode liest ein Control, und der Satz verlangt E-FREI-01 in Zeile 5, in der Instanz. Das Modell kennt `control` nicht (Kasten `library` in [[20-expressions]]), und `Lerp` ist ein Interface der Bibliothek ([[REC-14]]):
+F28 aus der Probe ohne seine Kopfzeilen, mit der Deklaration des Controls, ohne die es `E-PORT-03` wäre ([[PORT-18]]): Die Methode liest ein Control, und der Satz verlangt E-FREI-01 in Zeile 6, in der Instanz. Das Modell hält an `fill` an (Kasten `library` in [[20-expressions]]) und an `output` (Kasten `outputs` in [[62-effects]]), und `Lerp` ist ein Interface der Bibliothek ([[REC-14]]):
 
 ```fuga open=library
+(Control traegheit :default 0.5)
 (definterface Lerp [t]
   (lerp [(a t) (b t) (w Float)] -> t))
 

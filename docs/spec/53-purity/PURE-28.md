@@ -2,7 +2,7 @@
 type: rule
 id: PURE-28
 title: "Ein fn ruft sich nie selbst auf"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 implementation: "kein eigener Code: Der Name eines `fn` in seinem eigenen Körper ist ein Kreis ohne `prev` ([[CYCLE-01]], [[LET-06]])"
