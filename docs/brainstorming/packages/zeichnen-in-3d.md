@@ -608,3 +608,131 @@ Eine frische Durchsicht hält jeden Punkt gegen den entschiedenen Text, bevor di
 Auf die Karte „Gemälde, Gruppen und Animation: in dieses Paket oder ein eigenes danach?“ hast du am 19.12.2026 um 13:05:09 UTC „Eigenes Paket danach“ gewählt (die Empfehlung; Folge auf der Karte: „Hier: Strich im Raum (Stift in den Raum, Bezier-Fit mit Farbe und Dicke, Röhre, Kamera). Danach „Gemälde und Animation“ mit einem neuen Szenario aus deinem Bild.“). Bei deiner Wahl stand das Dokument am Commit 947e65f im Zweig, ohne Nachtrag. Gestellt habe ich die Karte schon um 12:52 UTC, bevor das Dokument im Zweig lag; [[ADR-0043]] Satz 3 verlangt es vorher. Das nennt die Entscheidung als Abweichung.
 
 Damit gilt, was dieses Dokument „unter meiner Empfehlung“ über den Zuschnitt sagt (Kurz Nr. 1, „Was es nicht bringt“, „Nicht in diesem Paket“), als deine Wahl, mit deinem Merge dieses Pull Requests. Gemälde und Gruppen im Raum, Animationskurven, `fit-curve` und eine Show, in der nur Kurven laufen, kommen in ein Paket „Gemälde und Animation“ nach diesem. Was die Karte „Hier“ nennt, ist so zu lesen, wie F17 es empfiehlt: Bezier-Fit mit Farbe und Dicke kommt über den Stift (F16, F17), ein Operator für den Fit im Raum kommt mit dem nächsten Paket. Weil seit dieser Karte nur am Ende etwas dazukommt, stehen auch die Ergebnisse der frischen Durchsicht und die Folgen der offenen Karte in PR 280 in Nachträgen.
+
+## Nachtrag vom 19.12.2026, 13:41 UTC: Durchsicht, Form der Kurve und Fit
+
+Eine frische Durchsicht hat das Dokument am Commit bbd9c9a gegen den entschiedenen Text gehalten (20 Einwände, 7 davon „must“). Dazu hast du in PR 280 geantwortet. Was hier steht, ändert das Dokument darüber; wo „ersetzt“ steht, gilt der frühere Text nicht mehr. Die Durchsicht fand alle Zitate wörtlich und die Zählung in „Kurz“ stimmig; die meisten Deckungen hat sie mit einem eigenen Skript nachgerechnet und bestätigt.
+
+### Die Form der Kurve kommt hierher
+
+Auf die Karte „Bringt PR 280 nur den Kurven-Wert, und Bezier kommt mit 3D?“ hast du am 19.12.2026 um 13:18:57 UTC „A: Nur der Wert, Form mit 3D“ gewählt; auf der Karte stand: „PR 280 bringt (Curve S) und (curve xs) ohne Form zwischen den Punkten, SZ-16 kommt zu J1. Bezier, Fit, Farbe, Dicke und Animation kommen mit 3D.“ PR 280 behält für Kurven N1, N3 („`Curve` ohne den Typ des Eckpunkts ist `E-ZEICHNEN-01`.“), N4 („`(curve xs)` ist die Kurve aus den Eckpunkten der Liste `xs` in ihrer Reihenfolge.“) und N6 (sein Nachtrag vom 19.12.2026, 13:25 UTC, Commit de79d9e). Hierher kommen sein N2 (die Eckpunkte; hier N49), sein P1 (die Form zwischen den Punkten; hier F15, dort hieß die Empfehlung „gerade“, hier ist es die Gegenposition a) und sein P3 („`draw-strokes` liest nur `pos`, keinen Druck. Wer den Druck zeichnen will, braucht einen Slot je Eckpunkt für die Breite“). Statt seines P3 gilt hier F16: `draw-strokes` liest auch die Felder `width` und `color` des Eckpunkts (N55), und den Druck rechnet ein Programm in ein Feld `width` um, bevor es fittet (F18). Animation kommt nach deiner Wahl auf meiner Karte in das Paket „Gemälde und Animation“.
+
+### F17 ersetzt: Der Fit kommt in dieses Paket (Einwand 7)
+
+**Abweichung, die ich behebe.** F17 empfahl, dass weiter der Stift fittet und dieses Paket keinen Fit bringt. Das widersprach zwei Antworten, die du gewählt hast: auf meiner Karte zum Zuschnitt die Folge „Hier: Strich im Raum (Stift in den Raum, Bezier-Fit mit Farbe und Dicke, Röhre, Kamera)“, und in PR 280 „Bezier, Fit, Farbe, Dicke und Animation kommen mit 3D.“ Deine Worte von 12:46:34 UTC sagen dasselbe: „Dieser wird in den Raum projiziert und dann mittels CurveFit in eine Bezier Curve gefittet“.
+
+**Neue Empfehlung.** Dieses Paket bringt `(fit-curve xs :tolerance e)`: aus einer Liste von Eckpunkten eine Kurve aus Bezier-Stücken, die allen Feldern folgt, Lage, Dicke und Farbe (N59 bis N67). „In den Raum projiziert“ ist unter der Leinwand-Kamera N2: Eine Lage (x, y) des Stifts ist der Punkt (x, y, 0); `fit-curve` fittet dort, also im Raum, in deiner Reihenfolge. Wie der Stift auf eine Fläche im Raum trifft, wenn eine Kamera schräg blickt oder sich bewegt, kommt mit den Gemälden. Was `(Pen … :fit (FitCurve :tolerance 0.5))` in SZ-16 heißt, sagt das Paket Geräte und Ausgänge; es kann dort `fit-curve` nennen.
+
+**Das Verfahren** folgt dem von Philip Schneider (Graphics Gems, 1990), ohne seine Newton-Schritte: Parameter nach der Länge der Sehnen, die Griffe auf den Tangenten mit der Länge, die die Summe der Quadrate der Abstände klein macht, und Teilen am Punkt mit dem größten Abstand, bis jeder Punkt höchstens `e` entfernt liegt. Es braucht nur die Grundrechenarten und die Wurzel (P9 unten).
+
+- N59: „`(fit-curve xs :tolerance e)` ergibt eine Kurve aus Bezier-Stücken, deren Anker Eckpunkte von `xs` sind, der erste und der letzte eingeschlossen.“
+- N60: „Ein Eckpunkt mit derselben Lage wie sein Vorgänger zählt für `fit-curve` nicht.“
+- N61: „Bleibt kein Eckpunkt, ergibt `fit-curve` die leere Kurve, bleibt einer, die Kurve aus ihm, viermal.“
+- N62: „Ein Abschnitt von Eckpunkt a bis Eckpunkt d wird ein Stück mit den Griffen a + α·t_a und d + β·t_d, mit den Tangenten t_a und t_d und den α und β, die die Summe von |B(u) − p|² über die Eckpunkte p des Abschnitts am kleinsten machen; u ist der Anteil des Wegs von a bis p am Weg von a bis d, entlang der Lagen.“
+- N63: „Hat das Gleichungssystem für α und β keine eindeutige Lösung oder ist α oder β nicht größer als 0, sind beide ein Drittel des Abstands von a und d.“
+- N64: „Ist ein Eckpunkt des Abschnitts weiter als `e` von B(u) entfernt, teilt der erste mit dem größten Abstand den Abschnitt, und beide Teile werden so gefittet, der vordere zuerst.“
+- N65: „Die Tangente am ersten Eckpunkt zeigt zum zweiten, die am letzten zum vorletzten, und an einem Teilungspunkt zeigt sie für den vorderen Teil vom nächsten zum vorigen Eckpunkt und für den hinteren umgekehrt, jede mit Länge 1.“
+- N66: „Ein Feld aus `Float`, einem Vektor oder `Color` außer `pos` hat an den Ankern eines Stücks deren Werte und an den Griffen die Werte bei einem und bei zwei Dritteln zwischen ihnen plus dasselbe δ, das die Summe der Quadrate seiner Abweichungen über die Eckpunkte des Abschnitts am kleinsten macht, und ohne Eckpunkt dazwischen 0.“
+- N67: „Die übrigen Felder eines Griffs sind die des Ankers am Anfang seines Stücks.“
+
+| Satz | Programm | Ergebnis |
+| --- | --- | --- |
+| N59, N62 | `(fit-curve [(vec2 0.0 0.0) (vec2 1.0 1.0) (vec2 2.0 0.0)] :tolerance 0.1)` | ein Stück: Anker (0, 0) und (2, 0), Griffe etwa (1.3333, 1.3333) und (0.6667, 1.3333); bei t = 1/2 geht es genau durch (1, 1) |
+| N66 | dasselbe mit `Breit` und den Breiten 0.1, 0.3, 0.1 | die Griffe haben die Breite etwa 0.3667 (0.1 + 0.2/0.75), bei t = 1/2 ist sie 0.3 |
+| N64, N65 | `(fit-curve [(vec2 0.0 0.0) (vec2 1.0 1.0) (vec2 2.0 0.0) (vec2 3.0 -1.0) (vec2 4.0 0.0)] :tolerance 0.5)` | ein Stück, Griffe etwa (2.4444, 2.4444) und (1.5556, −2.4444) |
+| N64, N65 | dasselbe mit `:tolerance 0.05` | drei Stücke mit den Ankern (0, 0), (1, 1), (3, −1), (4, 0); Griffe etwa (0.3333, 0.3333), (0.5286, 1.0); (1.9428, 1.0), (2.0572, −1.0); (3.4714, −1.0), (3.6667, −0.3333) |
+| N63 | `(fit-curve [(vec2 0.0 0.0) (vec2 1.0 0.0)] :tolerance 0.1)` | das gerade Stück mit den Griffen bei einem und zwei Dritteln |
+| N60, N61 | `(fit-curve [(vec2 1.0 1.0) (vec2 1.0 1.0)] :tolerance 0.1)` | `(curve [p p p p])` mit p = (1, 1): ein runder Punkt, wie ein Tippen mit dem Stift |
+| N61 | `(fit-curve [] :tolerance 0.1)` | die leere Kurve; sie zeichnet nichts und warnt nicht (N53a unten) |
+| N59 | `(fit-curve [1.0 2.0] :tolerance 0.1)` | `E-ZEICHNEN-01` (N50) |
+
+**Warum keine Karte.** Dass der Fit hierher kommt, sagen deine Antworten. Welches Verfahren, spürt kein Programm; zwei gute Verfahren unterscheiden sich um Bruchteile eines Pixels (ADR-0079 Satz 2).
+
+### F18 Was der Stift liefert (liest deine Worte enger, keine Karte)
+
+**Was abweicht.** Deine Worte: „Der Tablet Input ist eine Reihe von Punkten, Farben und Dicken.“ Der entschiedene Satz [[SRC-04]] gibt `PenSample` nur `pos`, `pressure` und `tilt`.
+
+**Empfehlung.** [[SRC-04]] bleibt. Die Dicke des Tabletts ist `pressure`; die Farbe kommt aus dem Programm, etwa aus `(control brush-color)` in dem Augenblick, in dem der Punkt kommt. Wer Farbe und Dicke je Punkt will, macht aus den Punkten des Stifts Eckpunkte mit `width` und `color` und fittet sie: `(fit-curve (for-each [p punkte] (Punkt :pos p.pos :width (* 0.004 p.pressure) :color (control brush-color))) :tolerance 0.001)`.
+
+**Warum keine Karte.** Kein Programm gibt heute Farbe oder Dicke je Punkt; SZ-16 läuft unverändert (ADR-0079 Satz 4). Entschiedenen Text ändert es nicht; es liest deine Worte enger, als Punkte mit Druck, nicht mit Farbe, und darum steht es hier.
+
+### Karte K7: drei Programme mehr und eine vierte Antwort (Einwand 1)
+
+Die Karte zeigte nur Programme, die für A sprechen. Diese drei gehören dazu:
+
+| Programm | A: Leinwand, y nach unten | B: Mitte im Ursprung, y nach oben | C | D: Leinwand, y nach oben (neu) |
+| --- | --- | --- | --- | --- |
+| SZ-03 Zeile 11: Schwerkraft `(vec2 0.0 -0.3)` | die Funken steigen | die Funken fallen | `E-KAMERA-01` | die Funken fallen |
+| 33-schritte Zeilen 18 und 25: Seil ab y = 0.9 abwärts, Schwerkraft `(vec2 0.0 -9.81)` | das Seil steht von unten nach oben, die Schwerkraft zieht nach oben | das Seil hängt rechts der Mitte | `E-KAMERA-01` | das Seil hängt von oben |
+| 26-schwarm Zeile 51: `wrap01` hält die Boids in 0 bis 1 | der Schwarm füllt die linken 56 % von 16:9 | der Schwarm füllt das Viertel oben rechts | `E-KAMERA-01` | wie A |
+| SZ-16, 24-delegates | wie in F11 | wie in F11 | `E-KAMERA-01` | wie A; bei SZ-16, wenn der Stift y nach oben liefert |
+| 36-bedienung: Gruß bei `(vec2 0.5 0.1)` | oben | knapp über der Mitte, rechts davon | `E-KAMERA-01` | unten |
+
+D heißt im Wortlaut von N7: „… aus (B/2H, 1/2, 4) auf (B/2H, 1/2, 0), mit (0, 1, 0) als `up` …“; der Strich aus F11 hat unter D dieselben Zeilen wie unter A. Die Empfehlung bleibt A: Dann liegt `draw` wie `generate` und `sample`, deren y nach [[RASTER-12]] und [[RASTER-13]] nach unten wächst, und ein Programm, das beides mischt, sieht kein gespiegeltes Bild. Unter A schreibt der Bau SZ-03 und 33-schritte um (Z12). Unter D blieben sie, aber `draw` stünde gegen `generate`.
+
+### Weitere Änderungen
+
+- **F11, ersetzt** (Einwand 2): „ein einziger Eckpunkt bei (8/9, 0.5)“ heißt `(curve [p p p p])` mit p = (8/9, 0.5); ein einziger Eckpunkt zeichnet nach N53b nichts. Die Zahlen bleiben.
+- **N46, ersetzt** (Einwand 3), in vier Sätzen. N46a: „In `:fragment` von `draw-strokes` trägt `f` die Farbe des Strichs als `.color`.“ N46b: „`.u` ist der Anteil der Länge des Strichs an dem Punkt der Mittellinie, der dem ersten Punkt der Röhre auf dem Strahl durch die Mitte des Texels am nächsten liegt.“ N46c: „`.normal` ist die Richtung von diesem Punkt der Mittellinie zum ersten Punkt der Röhre auf dem Strahl, mit Länge 1.“ N46d: „Trifft der Strahl die Röhre nicht, nimmt `f` den Punkt der Mittellinie, der dem Strahl am nächsten kommt, und die Richtung von dort zum nächsten Punkt des Strahls.“ So ist `.normal` die Normale der Oberfläche, wie Licht sie braucht. Das Beispiel N46 gilt damit, wie es dasteht (0.5196; (0, −0.2348, −0.9720)); nach dem alten Wortlaut wären es 0.5208 und etwa (−0.0151, −0.2348, −0.9719) gewesen. Neu für N46d: derselbe Strich mit Breite 0.3, Texel (4, 2): Deckung 0.25, der Strahl durch die Mitte trifft nicht; `f.u` etwa 0.5208, `f.normal` etwa (0, −0.9989, −0.0468).
+- **N47, ersetzt** (Einwände 10, 15): „Ohne `:fragment` hat eine Röhre in jedem Probepunkt, den sie deckt, die Farbe ihres Strichs.“ Unter K8 B: „… die Farbe ihres Strichs mal dem Kosinus des Winkels zwischen der Normalen der Röhre an der Stelle, an der der Strahl dieses Probepunkts sie zuerst trifft, und der Richtung zur Kamera.“ Die Zahlen von K8 B (0.62, 0.96) sind Mittel über die 16 Probepunkte und gelten mit diesem Wortlaut.
+- **N58, neu** (Einwand 6): „Die Tiefe einer Röhre in einem Probepunkt ist die kleinste Tiefe eines Punkts der Röhre auf seinem Strahl zwischen `near` und `far`.“ Gerechnet wird sie je geradem Stück der zerlegten Kurve als kleinste Lösung von drei quadratischen Gleichungen in t: die beiden Kugeln an den Enden und die Seite dazwischen, die nur zählt, wo ihr Fußpunkt im Stück liegt; ändert sich die Breite schneller als die Lage, gibt es keine Seite. Beispiel: Texel (4, 3) des Strichs aus N46 hat die Tiefe etwa 3.7570.
+- **N57, neu** (Einwand 5; PR 280 gibt es hierher, dort Nachtrag vom 19.12.2026, 12:20 UTC: „`:fragment` kommt mit `draw` im Paket „Zeichnen in 3D“ dazu“): „Liest kein Salz eines `random` in `:fragment` von `draw` oder `draw-strokes` den ersten Parameter des Slots, ist es `E-ZUFALL-01`.“ Beispiele: `:fragment (fn [f s] (rgb (random 1) 0.0 0.0))` ist `E-ZUFALL-01`; `:fragment (fn [f s] (rgb (random f.u) 0.0 0.0))` geht.
+- **K9 B, ersetzt** (Einwand 9): In jedem der acht Texel auf den Diagonalen liegen 4 Probepunkte genau gleich tief, wegen der Spiegelung. Nach N34 mischt eine Form nur, wo ihre Tiefe kleiner ist; bei Gleichstand bleibt der frühere, der rote Strich. Die Ecken und die Mitte sind darum 10/6 (rot/blau), nicht 6/10. Der Satz in „Belege“, keine Deckung hänge an einem letzten Bit, gilt für K9 B nur, weil die Regel für Gleichstand feststeht. N29 unter K9 B heißt: „Unter K9 B gilt N34 für jede Form, mit `:depth` und ohne.“ So hängt auch unter B die Folge an der Reihenfolge, wenn zwei gleich tief sind.
+- **K5 bekommt keine Karte mehr** (Einwand 11). Was man in SZ-16 unter B spürt, hängt an der Annahme, dass `ShowTime` auf der GPU nicht geht, und die macht kein entschiedener Text ([[GPU-22]] sagt nur, dass die Teilmenge für WGSL entscheidet). Nach ADR-0079 Satz 4 entscheidet A darum dein Merge. Willst du eine Karte, bekommt K5 eine (Satz 5). Damit bleiben sechs Karten: K7, K8, K9, K2, K3, K4.
+- **Die Zuschnitt-Karte** (Einwand 8): Sie kam auch vor der frischen Durchsicht ([[ADR-0047]] Satz 3), und sie hatte keinen Grund nach ADR-0079: Kein Programm zeigt Gemälde, und du hattest keine Karte verlangt. Ich habe sie gestellt, weil die Antwort den Umfang deines Ziels änderte. Auch das nennt die Entscheidung als Abweichung. In die Einteilung kommt die Zeile: „Zuschnitt (Gemälde, Gruppen, Animation) | Umfang | beantwortet 19.12.2026, 13:05:09 UTC | entgegen ADR-0079 Satz 1 und ADR-0047 Satz 3, als Abweichung genannt“.
+- **N8 und P10, ersetzt** (Einwand 12): „Ist `eye` gleich `target`, liegt `up` in der Blickrichtung, ist `fov` höchstens 0 oder mindestens 180, oder ist `near` höchstens 0 oder mindestens `far`, zeichnet `draw` nichts und gibt eine Warnung zur Laufzeit.“ Beispiele: `:fov 0.0`, `:fov 180.0`, `:near 0.0` und `:near 2000.0` geben je ein leeres Raster und eine Warnung, vor jedem `tan`.
+- **P9, ersetzt in einem Punkt** (Einwand 18): Die Bits der Wurzel sind offen; [[NR-77]] nennt `sqrt` ausdrücklich. Das Paket schlägt vor, NR-77 für die Wurzel allein zu beantworten: genau gerundet wie in [[NUM-11]]. IEEE 754 verlangt das für `squareRoot` wie für die vier Grundrechenarten, und Rust sagt es für `f32::sqrt` zu (NR-77 zitiert es). Für alle anderen Funktionen bleibt NR-77 offen. Das ist eine Antwort auf eine offene Frage; der Bau ist darum Klasse C und nennt es in „For Johannes“. Ohne diese Antwort hielte das Modell an `:offset`, an `.normal`, an jeder Kamera, die nicht die Leinwand ist, und an `fit-curve` an. Zu den Zusagen kommt [[AN-02]] („Dieselbe Rechnung ergibt auf der CPU dasselbe Bit …“): Sie hält mit dieser Antwort auch für die Wurzel.
+- **F19 Mehrere `draw` in einem Pass (Konflikt, keine Karte)** (Einwand 17): E12 sagt „Mehrere `draw` nacheinander auf dasselbe Ziel werden ein Pass.“, und die Zeile in „Nicht in diesem Paket“ sagte, das ändere keinen Wert. Mit `:depth` stimmt das nicht: Die Tiefe steht je Texel im Ziel (N35b), und jeder Probepunkt eines zweiten `draw` beginnt mit ihr (N35c); an Kanten gibt das andere Werte als ein einziger `draw` mit beiden Formen. Empfehlung: Der Satz aus E12 bleibt eine Freiheit der Engine, die keinen Wert ändern darf ([[GPU-16]]); wo `:depth` an einer Kante etwas anderes gäbe, zeichnet die Engine in zwei Passes. Keine Karte: Den Unterschied zeigt nur eine Messung an Kanten (ADR-0079 Satz 2).
+- **Z11** (Einwand 16): 15-strich-leben verlängert eine Kurve mit den rohen Punkten des Stifts, `(extend s.curve pts)`. Unter N51 wären diese Punkte Anker und Griffe: Die Linie liefe glatt an zwei von drei Punkten vorbei, und ein oder zwei übrige gäben in jedem Tick eine Warnung. Unter der Empfehlung schreibt der Bau dort `(extend s.curve (fit-curve pts :tolerance 0.001))`; `extend` kommt mit der Bibliothek Teil 2. Eine Karte bekommt das nicht: Bezier haben deine Antworten gewählt, und der Fit, den sie hierher holen, gibt dem Programm seine Form zurück.
+- **Z12** (Einwand 1): Unter K7 A schreibt der Bau in SZ-03 Zeile 11 `(vec2 0.0 0.3)` und in 33-schritte ein Seil ab y = 0.1 abwärts mit `(vec2 0.0 9.81)`. Das ist Text von Szenario und Korpus und kommt einzeln in „For Johannes“.
+- **N53, ersetzt**, damit ein Strich, der mit `(curve)` beginnt wie im Drehbuch von [[SRC-05]], nicht in jedem Tick warnt: N53a „Eine leere Kurve zeichnet nichts.“ N53b „Ein, zwei oder drei Eckpunkte, und ein oder zwei nach dem letzten vollen Stück, zeichnen nichts und geben eine Warnung zur Laufzeit.“
+
+### Ein Satz, eine Regel (Einwand 13)
+
+Diese Sätze teilen sich; der Wortlaut sonst bleibt.
+
+- N4a: „`(camera :eye e :target t :up u :fov w)` ist die Kamera am Ort `e`, die auf `t` blickt, mit `u` als Richtung nach oben und dem Öffnungswinkel `w` in der Höhe, in Grad.“ N4b: „Ohne `:near` ist `near` 0.01, ohne `:far` ist `far` 1000.0.“
+- N6: „Die Tiefe eines Punkts ist v·f.“ Dass vor `near` und hinter `far` nichts zeichnet, sagen N28 und N36b für ihre Formen.
+- N13a: „`(mesh xs)` ist das Mesh, in dem je drei aufeinanderfolgende Eckpunkte der Liste `xs` ein Dreieck sind.“ N13b: „Ein oder zwei übrige Eckpunkte am Ende zeichnen nichts und geben eine Warnung zur Laufzeit.“
+- N17a: „Ein neues Ziel ist leer: jede Zahl 0, jedes `Bool` false, jede `Color` (0, 0, 0, 0), jedes Enum sein erster Fall.“ N17b: „Ein neues Ziel aus einem Enum, dessen erster Fall einen Payload hat, ist `E-ZEICHNEN-03`.“
+- N20a: „Über die Texel eines Rasters ist `i` der Wert des Texels.“ N20b: „Ohne `:instances` ist `i` `(nothing)`.“
+- N25a: „`:fragment` rechnet einmal je Texel, für den Strahl durch dessen Mitte.“ N25b: „In `f` sind die Felder des Eckpunkts aus `Float`, Vektoren und `Color` linear über das Dreieck in der Welt gemischt, dort, wo dieser Strahl die Ebene des Dreiecks trifft.“ N25c: „Die übrigen Felder in `f` sind die des ersten Eckpunkts des Dreiecks.“
+- N26a: „Gibt `:fragment` eine `Color`, ist das Ziel ein Raster aus `Color`.“ N26b: „Gibt `:fragment` einen Record, ist das Ziel ein Record aus Rastern, eines je Feld.“ N26c: „Ohne `:fragment` ist sein Wert `f.color`.“
+- N35a: „Mit `:depth true` ergibt `draw` einen Record aus Rastern mit dem Feld `depth` und den Feldern des Werts von `:fragment`, bei einer `Color` dem Feld `color`.“ N35b: „Das Feld `depth` hat je Texel die kleinste Tiefe seiner Probepunkte.“ N35c: „Mit `:depth true` und `:into` beginnt jeder Probepunkt mit der Tiefe aus dem Feld `depth` des Ziels in seinem Texel.“ N35d: „`:depth true` mit `:into` auf ein Ziel ohne Feld `depth` ist `E-ZEICHNEN-07`.“
+- N36a: „Ein Strich ist eine Röhre: die Punkte der Welt, deren Abstand von einem Punkt seiner Kurve höchstens die halbe Breite des Strichs an diesem Punkt ist.“ N36b: „Ein Strich deckt einen Probepunkt, wenn der Strahl der Kamera durch ihn die Röhre zwischen `near` und `far` trifft.“
+- N39a: „`draw-strokes` liest von einem Element `curve`, eine Kurve, `width`, eine `Float`, `color`, eine `Color`, und, wenn es das gibt, `id`.“ N39b: „Fehlen `curve`, `width` oder `color` und sein Slot, bei `width` und `color` auch das Feld gleichen Namens am Eckpunkt der Kurve, ist es `E-ZEICHNEN-05` am Aufruf.“
+- N44a: „Die Normale an einem Punkt der zerlegten Kurve ist (r.y, −r.x, 0) mit Länge 1 für die Richtung `r` vom vorigen zum nächsten Punkt, an den Enden die des ersten oder letzten Stücks.“ N44b: „`:grow` schneidet, bevor `:offset` schiebt.“
+- N54a: „Felder des Eckpunkts aus `Float`, Vektoren und `Color` gehen entlang eines Stücks nach der Formel von N52.“ N54b: „Die übrigen Felder nimmt ein Punkt vom Anker am Anfang seines Stücks.“
+
+### Beispiele, die fehlten (Einwände 4 und 14)
+
+| Satz | Programm | Ergebnis |
+| --- | --- | --- |
+| N21 | `draw-strokes` mit `:width (fn [s] (first breiten))`, `breiten` eine Liste aus `Float` | gezeichnet: `:width` rechnet je Instanz auf der CPU (unter K5 A) und darf eine Liste lesen |
+| N22 | `(draw m :fragment (fn [f i] (rgb (first breiten) 0.0 0.0)))` | ein Fehler nach [[GPU-24]]: `:fragment` ist ein GPU-Slot |
+| N4b | `(let [c (camera :eye (vec3 0.0 0.0 -4.0) :target (vec3 0.0 0.0 0.0) :up (vec3 0.0 -1.0 0.0) :fov 40.0)] c.far)` | 1000.0 |
+| N28, N36b | ein Dreieck bei z = 997 vor der Leinwand-Kamera | nichts gezeichnet: Tiefe 1001 liegt über `far` |
+| N15 | `(draw m :into bild :fragment (fn [f i] weiß))` bei 2 × 2, `bild` überall `(rgb 0.0 0.0 1.0)` | Texel (1, 0): (0.375, 0.375, 1.0, 1.0); Texel (1, 1) bleibt blau |
+| N17a | `:fragment` gibt einen Record mit einem Feld aus `Bool` und einem aus `(defenum Art (Leer) (Voll))`, mit `:blend :replace` | in Texeln, deren Mitte keine Form deckt: false und `(Leer)` |
+| N17b | dasselbe mit `(defenum Art (Mit (n Int)) (Ohne))` | `E-ZEICHNEN-03` |
+| N18, N19 | `:instances` ein Pool mit belegten Plätzen 2 und 0, eine `Seq`, ein Raster 2 × 1 | die Plätze in ihrer Folge 0, dann 2; die `Seq` in ihrer Reihenfolge; das Raster Texel (0, 0), dann (1, 0) |
+| N20a | `:instances` ein Raster aus `Float` mit 0.25 und 0.75 | `i` ist 0.25, dann 0.75 |
+| N35c | zuerst `(draw m :depth true …)`, dann ein zweites `draw` mit `:into` und `:depth true` und einem Dreieck bei z = 1, das das ganze Ziel deckt | das zweite deckt nur, wo die Tiefe 5.0 kleiner ist als die im Ziel: in Texel (1, 1), sonst nicht |
+| N42 | `:grow (fn [s] -1.0)` am Strich bei 8 × 2 | wie `g` = 0: ein runder Punkt am Anfang, Zeile 1: 0.8125, dann siebenmal 0 |
+| N44b | `:grow (fn [s] 0.5)` und `:offset (fn [s p u] 0.25)` | bis (2.0, 0.5) gezeichnet und nach oben gerückt: beide Zeilen 0.5, 0.5, 0.5, 0.5, 0.1875, 0, 0, 0 |
+| N54b | Eckpunkte mit einem Feld `nr` aus `Int`: 1, 2, 3, 4 | an jedem Punkt des Stücks ist `nr` 1 |
+
+### Kleineres (Einwände 19 und 20)
+
+- Kurz Nr. 3: „jeder Strich liegt unter dem Stift“ gilt nur, wenn der Stift Lagen im Raum der Leinwand liefert (Z5).
+- Kurz Nr. 1: Bezier hängt nicht mehr an einer offenen Karte; du hast es in PR 280 gewählt.
+- Codes: Unter den Empfehlungen sind es 6 neue Codes; `E-KAMERA-01` kommt nur unter K7 C dazu.
+- P15: Dass Wand und Display von SZ-16 beide 16:9 haben, steht in SZ-16 nicht; das war meine Annahme. Haben sie verschiedene Form, zeigt unter K7 A der breitere Ausgang rechts mehr.
+- Zeilen: `Stroke` steht in SZ-16 in den Zeilen 12 und 13; der Kommentar zu S10 in `korpus/neu` in den Zeilen 113 bis 115.
+
+### Stand nach diesem Nachtrag
+
+Die Zahlen der neuen Beispiele hat dasselbe kleine Skript gerechnet, das jetzt auch N46, N58 und N59 bis N67 umsetzt; es liegt nicht im Repository.
+
+
+Sechs Karten in der Folge K7, K8, K9, K2, K3, K4; ohne Karte F3, F6 (bisher K5), F9, F10, F14, F15, F16, F17, F18 und F19; 18 kleine Fragen, 2 Fragen an die Werkzeuge, 12 Folgerungen, 86 vorgeschlagene Sätze (die 56 von oben, 16 mehr durch das Teilen, N46b bis N46d, N57, N58 und N59 bis N67) und 6 neue Codes, unter K7 C 7. Der Bau ist Klasse C, weil P9 [[NR-77]] für die Wurzel beantwortet.
