@@ -19,6 +19,13 @@ Der Satz aus E12, wörtlich ([[ADR-0058]], Z1.59); W03 ist der Fall des Warnungs
   (generate (rel 1.0) (fn [p] x)))
 ```
 
+`draw` legt ebenso eine Textur an ([[DRAW-22]], [[ADR-0094]]):
+
+```fuga finding=W-KOSTEN-01@2 size=2x2
+(for-each [x [1.0 2.0]]
+  (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb x 0.0 0.0))))
+```
+
 Ein Wert mit null Dimensionen je Element kostet keine Textur, auch wenn eine Textur außerhalb ihn rechnet:
 
 ```fuga clean value=[gpu[1.0]|gpu[2.0]] size=2x1

@@ -1,0 +1,71 @@
+---
+type: rule
+id: DRAW-43
+title: "Mischen"
+status: decided
+decisions:
+  - "[[ADR-0094]]"
+---
+# DRAW-43 Mischen
+
+> Mischen ist `:over` (Vorgabe): z ← s + z·(1 − s.a); `:add`: z ← z + s; `:max`: je Kanal das Größere; `:replace`: z ← s; bei einem Feld aus `Float` oder einem Vektor ist `:over` wie `:replace`.
+
+Satz N30, aus N23 von [[ADR-0092]] ([[ADR-0094]], P4). `Color` ist vormultipliziert ([[RASTER-53]]): `(rgba 1.0 1.0 1.0 0.5)` hat die Kanäle 0.5. Zweimal dasselbe Dreieck damit, im Texel oben links, das beide ganz decken: Mit `:over` ist die Deckkraft 0.5 + 0.5·0.5 = 0.75, mit `:add` 1.0, mit `:max` und `:replace` 0.5.
+
+```pycon
+>>> zweimal = '''(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0) (vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+...   :fragment (fn [f i] (rgba 1.0 1.0 1.0 0.5)) {})'''
+>>> [picture(zweimal.format(art), 2, 2) for art in ('', ':blend :add', ':blend :max', ':blend :replace')]
+['2x2[0.75;0.28125|0.28125;0.0]', '2x2[1.0;0.375|0.375;0.0]', '2x2[0.5;0.1875|0.1875;0.0]', '2x2[0.5;0.1875|0.1875;0.0]']
+```
+
+Ein Feld aus `Float` mit `:over` nimmt den späteren Wert, 0.5 statt 0.25, wie mit `:replace`:
+
+```pycon
+>>> feld = '''(defrecord Wert (w Float))
+... (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :instances [0.25 0.5] {} :fragment (fn [f i] (Wert :w i)))'''
+>>> picture(feld.format(''), 2, 2) == picture(feld.format(':blend :replace'), 2, 2)
+True
+>>> picture(feld.format(''), 2, 2)
+'(:w 2x2[0.5;0.1875|0.1875;0.0])'
+```
+
+Eine andere Art zu mischen kennt kein Satz; dort hält das Modell an:
+
+```fuga clean open=raster-signatures size=2x2
+(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend :mix :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
+```
+
+## Modell
+
+```python
+def mix(canvas, k, n, value):
+    """The value of a shape into the probe n of the texel k of each field that has that probe; a value whose fields
+    are not those of the target the model does not mix (box raster-signatures)."""
+    fields = dict(value.fields) if isinstance(value, Record) else {None: value}
+    if set(fields) != set(canvas.kinds) or not all(same_kind(fields[name], kind) for name, kind in canvas.kinds.items()):
+        not_modelled('raster-signatures', f'{show_value(value)} passt nicht zu den Feldern des Ziels')
+    for name, kind in canvas.kinds.items():
+        if one_probe(kind) == (n == MIDDLE):
+            canvas.probes[name][k][n] = blended(canvas.blend, kind, canvas.probes[name][k][n], fields[name])
+
+
+def same_kind(value, kind):
+    return isinstance(kind, tuple) if isinstance(value, Case) else not isinstance(kind, tuple) and kind_of(value) == kind
+
+
+def blended(blend, kind, z, s):
+    """z, the value of the probe so far, with the value s of a shape mixed in: of a Color or a vector per channel."""
+    if blend == ':replace' or blend == ':over' and kind != 'Color':
+        return s
+    zs, ss = components(z) or (z,), components(s) or (s,)
+    if blend == ':over':
+        out = [f_add(c, f_mul(d, f_sub(1.0, s.channels[3]))) for c, d in zip(ss, zs)]
+    elif blend == ':add':
+        out = [f_add(d, c) for c, d in zip(ss, zs)]
+    elif blend == ':max':
+        out = [max(c, d) for c, d in zip(ss, zs)]
+    else:
+        not_modelled('raster-signatures', f'die Art zu mischen {blend}')
+    return like(z, out) if components(z) is not None else out[0]
+```

@@ -43,6 +43,13 @@ Auf der CPU weitergegeben geht es:
   1)
 ```
 
+Ein Mesh ist Geometrie wie eine Kurve ([[DRAW-16]], [[ADR-0094]]); fängt der Slot `:fragment` von `draw` es ein, ist es ebenso `E-GPU-03`:
+
+```fuga finding=E-GPU-03@2 size=2x2
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])]
+  (draw m :fragment (fn [f i] (let [g m] (rgb 1.0 1.0 1.0)))))
+```
+
 Auch neben einem GPU-Körper, der sie nicht einfängt:
 
 ```fuga clean value=2x1[0.25;0.75] size=2x1
@@ -56,14 +63,14 @@ Auch neben einem GPU-Körper, der sie nicht einfängt:
 ```python
 @rule('GPU-24')
 def captured_curve(facts):
-    """A name bound outside a GPU body that holds a curve, used in it (DRAW-01); a field path GPU-28 reports."""
+    """A name bound outside a GPU body that holds a curve or a mesh, used in it (DRAW-01, DRAW-16); a field path GPU-28 reports."""
     t = typing(facts)
     lines = set()
     for use in facts.uses:
         typ = seen(t.types.get(use.path, ANY), t)
-        if use.binding is not None and not is_field_path(node_at(facts, use.path)) and isinstance(typ, Con) and typ.name == 'Curve':
+        if use.binding is not None and not is_field_path(node_at(facts, use.path)) and isinstance(typ, Con) and typ.name in ('Curve', 'Mesh'):
             lines |= {use.line if line is None else line for place, line in gpu_bodies(facts)
                       if lies_in(use.path, place) and not lies_in(use.binding.place, place)}
     for line in sorted(lines):
-        yield Finding('E-GPU-03', line, 'eine Kurve im GPU-Körper, auch eingefangen; der Ausweg sind die Slots von draw')
+        yield Finding('E-GPU-03', line, 'Geometrie im GPU-Körper, auch eingefangen; der Ausweg sind die Slots von draw')
 ```

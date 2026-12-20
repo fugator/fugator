@@ -1,51 +1,17 @@
 ---
 type: chapter
-title: "Kurve und over"
+title: "Zeichnen"
 status: draft
 date: 2026-12-20
 needs:
-  - "[[73-library]]"
+  - "[[75-identity]]"
+  - "[[76-camera]]"
 ---
-# Kurve und `over`
+# Zeichnen
 
-Das Kapitel bringt aus dem Paket „Kurve, Id und Zufall“ ([[ADR-0092]]) die Kurve als Wert und `over`. Wie eine Kurve zwischen ihren Eckpunkten läuft, welche Eckpunkte sie haben kann, `Mesh`, `draw` und `draw-strokes` bringt das Paket „Zeichnen in 3D“; bis dahin rechnet kein Operator aus einer Kurve, und an jedem, der es täte, hält das Modell an (Kasten `library` in [[20-expressions]]).
+Das Kapitel bringt aus dem Paket „Kurve, Id und Zufall“ ([[ADR-0092]]) die Kurve als Wert und `over`, und aus dem Paket „Zeichnen in 3D“ ([[ADR-0094]]) die Form der Kurve aus Bezier-Stücken, `Mesh`, `draw`, `draw-strokes` und `fit-curve`: `kern.md` 6.4 Nr. 2. Sie zeichnen in der Welt, die eine Kamera auf das Ziel abbildet ([[76-camera]]).
 
-Eine Kurve zeigt sich als `curve` und die Liste ihrer Eckpunkte, `curve[(0.0 0.0)|(1.0 1.0)]` (T2 in [[ADR-0092]]).
-
-Welche Typen Eckpunkte einer Kurve sind, sagt N2, und N2 gehört dem Paket „Zeichnen in 3D“ ([[ADR-0092]], Nachtrag vom 19.12.2026, 13:25 UTC). Bis es entschieden ist, nimmt das Modell die Eckpunkte, die N2 in seinem letzten Wortlaut nennt, `Vec2`, `Vec3` und Records mit einem Feld `pos` von einem dieser Typen, und hält an jedem anderen an:
-
-> [!missing] curve-vertices
-> Welche Typen Eckpunkte einer Kurve sind (N2, Paket „Zeichnen in 3D“, Issue #281). Das Modell nimmt `Vec2`, `Vec3` und Records mit einem Feld `pos` von einem dieser Typen und hält an jedem anderen Eckpunkt an.
-
-```fuga clean open=curve-vertices
-(curve [3 1 2])
-```
-
-```fuga clean open=curve-vertices
-(defrecord Spur (k (Curve Float)))
-(nothing)
-```
-
-Ein Record ohne ein Feld `pos`, auch mit einem Feld vom Typ `Vec2` unter anderem Namen:
-
-```fuga clean open=curve-vertices
-(defrecord Q (p Vec2) (n Int))
-(defop eins [(k (Curve Q))] -> Int 1)
-1
-```
-
-```fuga clean value=1
-(defrecord Punkt (pos Vec3) (druck Float))
-(defop eins [(k (Curve Punkt))] -> Int 1)
-(eins (curve [(Punkt :pos (vec3 0.0 0.0 1.0) :druck 1.0)]))
-```
-
-Ein Typparameter steht für den Eckpunkt, den der Aufruf bringt:
-
-```fuga clean value=1
-(defop eins [(k (Curve t))] -> Int 1)
-(eins (curve [(vec2 0.0 0.0)]))
-```
+Eine Kurve zeigt sich als `curve` und die Liste ihrer Eckpunkte, `curve[(0.0 0.0)|(1.0 1.0)]` (T2 in [[ADR-0092]]), ein Mesh als `mesh` und die Liste seiner Eckpunkte.
 
 ```python
 @dataclass(frozen=True)
@@ -57,30 +23,43 @@ class Curve:
         return 'curve' + str(Items(self.vertices))
 
 
-CURVE = 'Curve'
-library_calls('curve', 'over')
+@dataclass(frozen=True)
+class Mesh:
+    """A mesh: its vertices in their order, three for each triangle (DRAW-19)."""
+    vertices: tuple
+
+    def __str__(self):
+        return 'mesh' + str(Items(self.vertices))
 
 
-def vertex_named(typ, t):
-    """Whether a type is a vertex the last wording of N2 names, or stands for one a call brings (a type variable)."""
-    typ = seen(typ, t)
-    if typ == ANY or typ in (VEC2, VEC3) or isinstance(typ, Con) and typ.name[0].islower():
-        return True
-    if is_record(typ, t):                                  # from its definition: a signature may come before the fields are typed
-        return any(f.text == 'pos' and seen(type_from(written, t), t) in (VEC2, VEC3)
-                   for f, written, options in defined_in(t.facts).records[typ.name][1])
-    return False
+CURVE, MESH = 'Curve', 'Mesh'
+library_calls('curve', 'over', 'mesh', 'draw', 'draw-strokes', 'fit-curve')
 
 
-def vertex_of(vertex, node, t):
-    """The vertex of a curve, once its type is known: one N2 does not name yet stops (box curve-vertices)."""
-    def check():
-        if not vertex_named(vertex, t):
-            leave_open(t.facts, 'curve-vertices', f'eine Kurve aus {show_type(seen(vertex, t))} in Zeile {node.line}')
-    t.known(vertex, check)
+def position(vertex):
+    """The point of the world a vertex stands for: its pos, a Vec2 (x, y) as (x, y, 0) (CAM-02)."""
+    if isinstance(vertex, Record):
+        vertex = dict(vertex.fields)['pos']
+    c = vertex.components
+    return c if len(c) == 3 else (c[0], c[1], 0.0)
+```
+
+## Was ein Bild zeigt
+
+Ein Raster aus `Color` schreibt das Modell wie ein Raster aus Zahlen ([[66-gpu]]), jede Farbe als ihre vier Kanäle in Klammern ([[ADR-0094]], T2). Mit `:depth true` gibt `draw` einen Record aus Rastern ohne eigenen Typ ([[DRAW-48]]); er zeigt sich mit seinen Feldern, `(:depth 2x2[…] :color 2x2[…])`. Ein Beispiel kann eine Farbe nicht in einen Block `fuga` schreiben, denn dort trennt ein Leerzeichen die Angaben; die Beispiele zeigen sie darum mit `picture` ([[76-camera]]).
+
+```python
+@dataclass(frozen=True)
+class Layers:
+    """A record of rasters without a type of its own (DRAW-48): its fields by name."""
+    fields: tuple
+
+    def __str__(self):
+        return '(' + ' '.join(f':{f} {show_value(v)}' for f, v in self.fields) + ')'
 
 
-WRITTEN.append(lambda typ, node, t: vertex_of(typ.args[0], node, t) if typ.name == CURVE else None)
+FIELDS.append(lambda value, name: dict(value.fields).get(name) if isinstance(value, Layers) else None)
+
 ```
 
 ## Die Kurve
@@ -93,6 +72,234 @@ WRITTEN.append(lambda typ, node, t: vertex_of(typ.args[0], node, t) if typ.name 
 
 ![[DRAW-04]]
 
+### Eckpunkte
+
+![[DRAW-06]]
+
+![[DRAW-07]]
+
+### Die Form
+
+Eine Kurve besteht aus kubischen Bezier-Stücken ([[DRAW-08]], [[DRAW-09]]); für alles, was `draw-strokes` aus ihr rechnet, zählt jedes Stück als 16 gerade Stücke ([[DRAW-15]]).
+
+![[DRAW-08]]
+
+![[DRAW-09]]
+
+![[DRAW-10]]
+
+![[DRAW-11]]
+
+![[DRAW-12]]
+
+![[DRAW-13]]
+
+![[DRAW-14]]
+
+![[DRAW-15]]
+
 ## `over`
 
 ![[DRAW-05]]
+
+## Mesh
+
+![[DRAW-16]]
+
+![[DRAW-17]]
+
+![[DRAW-18]]
+
+![[DRAW-19]]
+
+![[DRAW-20]]
+
+## `draw`
+
+`draw` und `draw-strokes` zeichnen nach demselben Ablauf: Das Ziel beginnt leer oder mit dem Inhalt von `:into` ([[DRAW-22]]); jede Form, ein Dreieck oder ein Strich, deckt Probepunkte ([[DRAW-41]], [[DRAW-53]]) und mischt ihren Wert hinein, in der Reihenfolge der Instanzen ([[DRAW-42]]); das Texel bekommt den Mittelwert seiner Probepunkte. Die Typen der Raster kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]): Ein Aufruf von `draw` hat für ihn einen Typ, der zu jedem passt, und wo ein Argument zur Laufzeit nicht passt, etwa ein Ziel, dessen Felder der Wert von `:fragment` nicht hat, hält das Modell an. Ein Raster aus `Color` oder aus Vektoren, wie `draw` es gibt, hält und zeigt das Modell und gibt es an `:into` weiter; wo eine Form von [[67-rasters]] seine Texel liest, hält es an.
+
+```python
+DRAW_OPTIONS = (':instances', ':size', ':into', ':vertex', ':fragment', ':blend', ':order', ':depth', ':camera')
+STROKE_OPTIONS = (':size', ':into', ':blend', ':order', ':camera', ':depth', ':curve', ':width', ':color', ':id',
+                  ':grow', ':offset', ':fragment')
+
+
+def draw_options(node, env, run):
+    """The values of the options of a call of draw or draw-strokes, by keyword."""
+    return {word: evaluate(value, env, run) for word, value in call_parts(node)[1].items()}
+
+
+def slot_value(options, word, args, run, node):
+    """What the slot of this keyword gives for these arguments."""
+    return call(options[word], args, run, node)
+```
+
+### Aufruf, Ziel und Instanzen
+
+![[DRAW-21]]
+
+![[DRAW-22]]
+
+![[DRAW-23]]
+
+![[DRAW-24]]
+
+![[DRAW-25]]
+
+![[DRAW-26]]
+
+![[DRAW-27]]
+
+![[DRAW-28]]
+
+![[DRAW-29]]
+
+### Slots
+
+![[DRAW-30]]
+
+![[DRAW-31]]
+
+![[DRAW-32]]
+
+![[DRAW-33]]
+
+![[DRAW-34]]
+
+![[DRAW-35]]
+
+![[DRAW-36]]
+
+![[DRAW-37]]
+
+![[DRAW-38]]
+
+![[NR-01]]
+
+![[DRAW-39]]
+
+### Deckung und Mischen
+
+Während `draw` oder `draw-strokes` zeichnet, hält das Modell je Feld des Ziels und je Texel die Werte seiner 16 Probepunkte und, für ein Feld aus `Int`, `Bool` oder einem Enum, den Wert in der Mitte ([[DRAW-44]]), dazu mit `:depth true` je Probepunkt die Tiefe ([[DRAW-47]]). Ein Raster aus `Color` hat ein einziges Feld ohne Namen. Eine Form ist für das Modell eine Liste von Teilen, ein Dreieck oder die Stücke eines Strichs mit gleichem `id` ([[DRAW-58]]); jedes Teil sagt, ob es einen Probepunkt deckt, wie tief es dort liegt und welchen Wert es in einem Texel hat.
+
+```python
+MIDDLE = 16               # the index of the middle of a texel among its probes, after the 16 (DRAW-40)
+
+
+@dataclass
+class Canvas:
+    """The target while draw or draw-strokes paints: its size; for each field its kind and per texel the values of
+    its 16 probes and of its middle; per texel the depths of the same 17, None without :depth; the way to mix."""
+    size: tuple
+    kinds: dict           # name of the field -> its kind; None names the one field of a raster of Color
+    probes: dict          # name of the field -> per texel a list of 17 values
+    depths: list
+    blend: str
+
+    @property
+    def aspect(self):
+        return f_div(float(self.size[0]), float(self.size[1]))
+
+
+@dataclass(frozen=True)
+class Part:
+    """A triangle, or one stroke among those with the same id: whether it covers the probe at (x, y) of the target,
+    whose ray from the eye has the direction e; its depth there; its value in the texel at (col, row)."""
+    covers: object        # function(x, y, e) -> bool
+    depth: object         # function(e) -> the depth
+    value: object         # function(col, row) -> the value
+```
+
+![[DRAW-40]]
+
+![[DRAW-41]]
+
+![[DRAW-42]]
+
+![[DRAW-43]]
+
+![[DRAW-44]]
+
+![[DRAW-45]]
+
+![[NR-02]]
+
+![[DRAW-46]]
+
+### Tiefe
+
+![[DRAW-47]]
+
+![[DRAW-48]]
+
+![[DRAW-49]]
+
+![[DRAW-50]]
+
+![[DRAW-51]]
+
+## `draw-strokes`
+
+![[DRAW-52]]
+
+![[DRAW-53]]
+
+![[DRAW-54]]
+
+![[DRAW-55]]
+
+![[DRAW-56]]
+
+![[DRAW-57]]
+
+![[DRAW-58]]
+
+![[DRAW-59]]
+
+![[DRAW-60]]
+
+![[DRAW-61]]
+
+![[DRAW-62]]
+
+![[DRAW-63]]
+
+![[DRAW-64]]
+
+![[DRAW-65]]
+
+![[DRAW-66]]
+
+![[DRAW-67]]
+
+![[DRAW-68]]
+
+![[DRAW-69]]
+
+![[DRAW-70]]
+
+![[DRAW-71]]
+
+![[DRAW-72]]
+
+## `fit-curve`
+
+`fit-curve` folgt dem Verfahren von Philip Schneider (Graphics Gems, 1990) ohne seine Newton-Schritte ([[ADR-0094]], Nachtrag vom 19.12.2026, 13:41 UTC).
+
+![[DRAW-73]]
+
+![[DRAW-74]]
+
+![[DRAW-75]]
+
+![[DRAW-76]]
+
+![[DRAW-77]]
+
+![[DRAW-78]]
+
+![[DRAW-79]]
+
+![[DRAW-80]]
+
+![[DRAW-81]]

@@ -63,6 +63,7 @@ def edge_of(options, node):
 
 def texel_at(r, place, edge):
     """The texel of a raster at a place; outside the raster as the edge rule says, None from it meaning the neutral value."""
+    known_texels(r, f'texel und sample mit der Randregel {edge}')
     index, step = 0, 1
     for i, n in zip(place, r.size):
         j = EDGES[edge](i, n)

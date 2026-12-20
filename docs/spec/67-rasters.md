@@ -312,8 +312,18 @@ def over_texels(args, compute, node=None):
     rasters = [a for a in args if isinstance(a, Raster)]
     if not rasters:
         return compute(list(args))
+    for r in rasters:
+        known_texels(r, node)
     size = common_size(rasters, node)
     return Raster(size, tuple(compute([texel_of(a, k) for a in args]) for k in range(math.prod(size))))
+
+
+def known_texels(r, where):
+    """The model computes over rasters of numbers and Bool. A raster of Color or of vectors, as draw gives it (77-draw),
+    it holds, shows and passes on; what reads its texels stops (box raster-signatures), for its format has 16 bits
+    (RASTER-50) and the model does not round there."""
+    if r.texels and not isinstance(r.texels[0], (bool, int, float)):
+        not_modelled('raster-signatures', f'{where or "ein Texel-Operator"} liest ein Raster aus {show_value(r.texels[0])}')
 
 
 def texel_of(value, k):
@@ -329,6 +339,9 @@ def no_raster_among(original):
     def evaluate_append(node, env, run):
         value = original(node, env, run)
         elements = [v for v in (value.places if isinstance(value, Pool) else value) if v is not EMPTY]
+        for v in elements:
+            if isinstance(v, Raster):
+                known_texels(v, f'append in Zeile {node.line}')
         if any(isinstance(v, Raster) for v in elements):
             if isinstance(value, Pool) or not all(isinstance(v, Raster) and v.size == elements[0].size for v in elements):
                 not_modelled('raster-signatures', f'append in Zeile {node.line}: ein Raster neben einem anderen Element')
