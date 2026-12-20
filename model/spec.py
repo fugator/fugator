@@ -90,7 +90,7 @@ BOX = re.compile(r'^> \[!missing\]\s+(\S+)\s*(.*)$')
 FENCE = re.compile(r'^```(\w*)[ \t]*(.*)$')
 EMBED = re.compile(r'^!\[\[([^\]|#]+)(#[^\]|]*)?\]\]\s*$')
 LINK = re.compile(r'\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]')
-SHAPES = {'rule': r'[A-Z]+-\d\d', 'question': r'NR-\d\d', 'guarantee': r'ZS-\d\d', 'assumption': r'AN-\d\d', 'decision': r'ADR-\d{4}'}
+SHAPES = {'rule': r'[A-Z]+-\d\d', 'question': r'NR-[1-9]?\d\d', 'guarantee': r'ZS-\d\d', 'assumption': r'AN-\d\d', 'decision': r'ADR-\d{4}'}
 STATUS = {'rule': ('proposed', 'decided', 'interpretation', 'dropped'), 'question': ('open', 'answered'),
           'guarantee': ('proposed', 'decided'), 'assumption': ('proposed', 'decided'),
           'decision': ('draft', 'proposed', 'decided', 'rejected', 'superseded'), 'chapter': ('draft', 'accepted')}
@@ -305,6 +305,11 @@ def links_of(value):
     return [m.group(1).strip() for v in listed(value) for m in LINK.finditer(str(v))]
 
 
+def by_number(name):
+    """A key that orders the numbers in a name by their value: NR-100 after NR-99 (ADR-0095 sentence 3)."""
+    return [int(part) if i % 2 else part for i, part in enumerate(re.split(r'([0-9]+)', name))]
+
+
 def sections(note):
     """(the text of a heading, that text and the text below it up to the next heading) for each heading outside a block."""
     out, block = [], False
@@ -372,7 +377,7 @@ class Spec:
         self.vault = Path(vault)
         self.problems = []           # (path, line, text)
         self.notes = {}
-        for path in sorted(self.vault.rglob('*.md')):
+        for path in sorted(self.vault.rglob('*.md'), key=lambda p: [by_number(part) for part in p.parts]):
             if any(part in LEFT_OUT for part in path.relative_to(self.vault).parts):
                 continue
             note = parse_note(path)
@@ -742,7 +747,8 @@ class Spec:
 
     def waiting(self):
         """What waits for a decision: (status, type, name, title)."""
-        return sorted((n.status, n.type, n.name, n.meta.get('title', '')) for n in self.notes.values() if n.status in WAITING)
+        return sorted(((n.status, n.type, n.name, n.meta.get('title', '')) for n in self.notes.values() if n.status in WAITING),
+                      key=lambda row: (row[0], row[1], by_number(row[2]), row[3]))
 
     def register(self):
         """Rows (entry, notes); notes say what a rule, question, guarantee or assumption still lacks."""
@@ -1754,11 +1760,11 @@ def cmd_risk(args):
                 lines.append(f'  {shown}: before {json.dumps(inputs.get(case, before.get(case, ["open"])), ensure_ascii=False)}, '
                              f'now {json.dumps(after.get(case, ["open"]), ensure_ascii=False)}')
             if answered:
-                stops = sorted({before[case][1] for case in answered})
+                stops = sorted({before[case][1] for case in answered}, key=by_number)
                 found.append(('C', f"{len(answered)} programs that stopped at an open question ({', '.join(stops)}) now get a verdict; "
                                    'a question is answered by a decision', 'model'))
             if told:
-                stops = sorted({inputs[case][1] for case in told})
+                stops = sorted({inputs[case][1] for case in told}, key=by_number)
                 found.append(('C', f"{len(told)} inputs of sessions that stopped at an open question ({', '.join(stops)}) now give a "
                                    'result or a fault of the program; a question is answered by a decision', 'model'))
             if changed or withdrawn:

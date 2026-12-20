@@ -95,7 +95,7 @@ Auf eine Entscheidung wartet alles, dessen `status` `proposed`, `interpretation`
 
 ## Namen und Verweise
 
-- Der Dateiname ist die Kennung: Großbuchstaben, Bindestrich, Zahl mit führender Null. Kein Punkt, kein Leerzeichen, keines der Zeichen `# ^ [ ] |`.
+- Der Dateiname ist die Kennung: Großbuchstaben, Bindestrich, Zahl mit führender Null, zwei Ziffern bei Regeln, Fragen, Zusagen und Annahmen, vier bei Entscheidungen. Nach NR-99 zählen die Fragen mit drei Ziffern weiter, ab NR-100 und ohne führende Null; NR-01 bis NR-10, NR-12 und NR-13 werden nicht vergeben ([[ADR-0095]]). Kein Punkt, kein Leerzeichen, keines der Zeichen `# ^ [ ] |`.
 - Jeden Namen gibt es im Vault einmal. Verwiesen wird mit `[[LET-02]]`, eingebettet mit `![[LET-02]]`.
 - Eine Kennung wird nie neu vergeben. Fällt eine Regel weg, bleibt ihre Datei mit `status: dropped`.
 - In Eigenschaften stehen Verweise in Anführungszeichen: `decisions: ["[[ADR-0002]]"]`.
@@ -251,7 +251,7 @@ Außerhalb von Obsidian gibt `python model/spec.py register` dieselbe Liste aus.
 
 `python model/mutation.py` (Minuten): ändert am Modell jeweils eine Kleinigkeit und sieht nach, ob ein Beispiel es bemerkt.
 
-`python model/selftest.py` (etwa eine Minute, weniger als `check`, denn in seinen Kopien rechnet er die kleinen Programme nur bis zu der Zahl von Knoten, die er nennt): baut in eine Kopie des Ordners je einen Mangel ein und sieht nach, ob `check` ihn meldet, und macht je eine Änderung und sieht nach, ob `risk` ihr die richtige Klasse gibt. Zuletzt ruft der Selbsttest `spec.py` auf: mit Befehlszeilen, die das Werkzeug einmal falsch gelesen hat, und für Berichte, für die er vorher etwas in eine Kopie legt; er sieht nach, ob jede Antwort die Zeile enthält, die sie enthalten muss.
+`python model/selftest.py` (etwa eine Minute, weniger als `check`, denn in seinen Kopien rechnet er die kleinen Programme nur bis zu der Zahl von Knoten, die er nennt): baut in eine Kopie des Ordners je einen Mangel ein und sieht nach, ob `check` ihn meldet, und macht je eine Änderung und sieht nach, ob `risk` ihr die richtige Klasse gibt. Zuletzt ruft der Selbsttest `spec.py` auf: mit Befehlszeilen, die das Werkzeug einmal falsch gelesen hat, und für Berichte, für die er vorher etwas in eine Kopie legt; er sieht nach, ob jede Antwort die Zeile enthält, die sie enthalten muss, oder die Zeilen, die in ihr aufeinander folgen müssen.
 
 `python model/spec.py risk --base origin/main`: die Klasse einer Änderung und ihre Gründe, dazu, wie viele Urteile über die kleinen Programme, den Korpus und die Programme der Beispiele neu gegeben, geändert oder zurückgenommen sind ([[ADR-0033]]).
 
