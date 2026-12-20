@@ -6,8 +6,8 @@ the command lines it once read wrong, and mutation.py a note whose changes it mu
 A check that never fails shows nothing. Every defect below is something `spec.py check` exists
 to find. The self-test fails when check stays silent about one of them, when it complains about
 the unchanged copy, when `spec.py risk` puts a change into the wrong class, when the answer to
-one of those command lines lacks the line it must hold, or when a defect or a change cannot be
-built because the copy lacks what it needs: a skipped case checks nothing. The command lines read
+one of those command lines lacks the line or the lines it must hold, or when a defect or a change
+cannot be built because the copy lacks what it needs: a skipped case checks nothing. The command lines read
 the vault of the repository itself, or a copy with what the case plants first, and the line an
 answer must hold rests on no rule of Fuga: the rules may change, the reading of a command line and
 what a report counts in what was planted must not.
