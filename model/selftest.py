@@ -1716,9 +1716,9 @@ def clear(path):
 
 def fresh(work, history=True):
     """Bring the copy back to the state of the repository and plant the fixture; the history folders are copied only once, or left out."""
-    for name in ('AGENTS.md', 'README.md', 'CLAUDE.md', 'CLAUDE.local.md', 'THIRD-PARTY.md', '.gitattributes', '.gitignore',
-                 '.agents', '.claude', '.github', 'model', 'engine'):
-        clear(work / name)
+    for child in work.iterdir():
+        if child.name != 'docs':                         # also what a call planted beside it, such as kern-selftest/
+            clear(child)
     for name in ('AGENTS.md', 'CLAUDE.md', 'README.md', 'THIRD-PARTY.md', '.gitattributes', '.gitignore'):
         if (REPO / name).is_file():
             shutil.copy(REPO / name, work / name)
