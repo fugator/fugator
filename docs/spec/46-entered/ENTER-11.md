@@ -2,7 +2,7 @@
 type: rule
 id: ENTER-11
 title: "Ein Startwert im langsameren Kontext"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0035]]"
 implementation: "kein eigener Code. Was ENTER-08 festhält, merkt sich der Körper bei seinem Lauf (`note_run`), und ein `(entered?)` im Körper vergleicht damit (`held`), auch eines in einem Startwert; liegt ein Zweig dazwischen, liest es dessen Bit (ENTER-01, ENTER-10)"

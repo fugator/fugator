@@ -2,7 +2,7 @@
 type: rule
 id: PURE-23
 title: "Ein Funktionsargument lässt eine Methode nicht lesen"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 implementation: "kein eigener Code: Der Aufruf eines Funktionsparameters ist kein Aufruf eines Operators, und was der `fn` liest, liest er dort, wo er steht ([[FN-04]]); `not_free_of_environment` in [[59-interfaces]] findet in der Methode deshalb nichts"

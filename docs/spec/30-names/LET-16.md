@@ -2,7 +2,7 @@
 type: rule
 id: LET-16
 title: "Ob der Ausdruck an `_` gerechnet wird"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0036]]"
 implementation: "`waiting` in [[INCR-01]] und `eval_let` in [[LET-05]]: Ein Ausdruck an `_`, in dem keine Zelle entsteht und keine Wirkung steht, wartet, und niemand liest ihn"
