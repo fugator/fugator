@@ -33,9 +33,9 @@ Strings und Keywords ebenso; beide Werte sind `true`:
 (= :a :a)
 ```
 
-Eine `Id` hat kein Literal; sie kommt etwa aus `id-of`, ist nach `kern.md` 4.6 Nr. 1 "vergleichbar, als Schlüssel erlaubt" und hängt nur an den Argumenten (Nr. 2). Der Wert ist `true`; `id-of` gehört der Bibliothek, und dort hält das Modell an:
+Eine `Id` hat kein Literal; sie kommt etwa aus `id-of`, ist nach `kern.md` 4.6 Nr. 1 "vergleichbar, als Schlüssel erlaubt" und hängt nur an den Argumenten (Nr. 2, [[ID-04]]). Der Wert ist `true`:
 
-```fuga clean open=library
+```fuga clean value=true
 (= (id-of 1) (id-of 1))
 ```
 

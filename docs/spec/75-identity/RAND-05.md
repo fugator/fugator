@@ -1,0 +1,120 @@
+---
+type: rule
+id: RAND-05
+title: "hash und hash-float"
+status: decided
+decisions:
+  - "[[ADR-0092]]"
+---
+# RAND-05 `hash` und `hash-float`
+
+> `(hash x…)` gibt ein `Int` nur aus den Argumenten, `(hash-float x…)` daraus eine `Float` von 0 bis unter 1; Argumente sind Zahlen, `Bool`, `String`, `Keyword`, Vektoren, `Color`, Enums ohne Payload, `ShowTime` und `Duration`.
+
+Satz N48 ([[ADR-0092]]), aus `kern.md` 4.6 Nr. 2 und P16. Wie `hash` rechnet, sagt [[RAND-06]]; `hash-float` nimmt die oberen 24 Bit davon mal 2⁻²⁴ (P12). Nur aus den Argumenten heißt: in jedem Tick und an jeder Stelle dasselbe.
+
+```fuga clean value=2120684060,2120684060
+(hash 7)
+```
+
+```fuga clean value=0.49376022815704346
+(hash-float 7)
+```
+
+```fuga clean value=0.28497612476348877
+(hash-float 42)
+```
+
+Ein Vektor und eine `Color` geben ihre Komponenten, ein Enum ohne Payload die Nummer seines Falls ab 0, eine `Duration` ihre zwei Wörter, das unterste zuerst (P12); eine Sekunde sind 254016000000 Einheiten ([[TIME-01]]), unten 612929536 und oben 59:
+
+```fuga clean value=true
+(= (hash (vec2 1.0 2.0)) (hash 1.0 2.0))
+```
+
+```fuga clean value=true
+(defenum Licht (Rot) (Gruen))
+(= (hash (Gruen)) (hash 1))
+```
+
+```fuga clean value=true
+(= (hash (seconds 1)) (hash 612929536 59))
+```
+
+Eine `ShowTime` gibt vier Wörter; `now` ist im ersten Tick 0 ([[TIME-03]]):
+
+```fuga clean value=true
+(= (hash now) (hash 0 0 0 0))
+```
+
+Ein Record, ein Enum mit Payload, eine Sammlung, ein `Id` und alles andere ist kein Argument, sondern ein Fehler des Typs (P12):
+
+```fuga finding=E-TYP-09@2
+(defrecord P (x Int))
+(hash (P :x 1))
+```
+
+```fuga finding=E-TYP-09@1
+(hash [1 2])
+```
+
+```fuga finding=E-TYP-09@1
+(hash-float (id-of 1))
+```
+
+```fuga finding=E-TYP-09@1
+(hash (first [1 2]))
+```
+
+`x…` heißt ein Argument oder mehr:
+
+```fuga finding=E-AUFRUF-01@1
+(hash)
+```
+
+```fuga finding=E-AUFRUF-01@1
+(hash-float)
+```
+
+## Modell
+
+```python
+def hashed(typ, t):
+    """Is this a type hash computes from?"""
+    return (typ in (INT, FLOAT, BOOL, STRING, KEYWORD, SHOW_TIME, DURATION)
+            or isinstance(typ, Con) and typ.name in COMPONENTWISE
+            or is_enum(typ, t) and not enum_payloads(typ, t))
+
+
+def hash_typed(head, node, t, least, result):
+    """The type of a call of hash, hash-float or random: each argument a type hash computes from, else E-TYP-09."""
+    args = library_types(head, node, t, least, None)
+    for a in args or ():
+        t.known(a, lambda a=a: hashed(seen(a, t), t) or seen(a, t) == ANY or mismatched(head, seen(a, t), node, t))
+    return ANY if args is None else result
+
+
+typer('hash')(lambda node, t: hash_typed('hash', node, t, 1, INT))
+typer('hash-float')(lambda node, t: hash_typed('hash-float', node, t, 1, FLOAT))
+
+
+def signed(word):
+    return word - 2**32 if word >> 31 else word
+
+
+def fraction(word):
+    """Its upper 24 bits times 2 to the -24: a Float from 0 to below 1."""
+    return (word >> 8) * 2.0**-24
+
+
+@form('hash')
+def eval_hash(node, env, run):
+    return signed(hash_of(library_values('hash', node, env, run), env))
+
+
+@form('hash-float')
+def eval_hash_float(node, env, run):
+    return fraction(hash_of(library_values('hash-float', node, env, run), env))
+
+
+def hash_of(values, env):
+    return mixed(words_of(values, env))
+```

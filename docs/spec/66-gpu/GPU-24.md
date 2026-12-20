@@ -6,7 +6,7 @@ status: decided
 source: "NF Schritt 1 Nr. 8"
 decisions:
   - "[[ADR-0058]]"
-implementation: "list_on_the_gpu in [[GPU-41]]; called_from in [[66-gpu]] folgt einem fn, dessen Namen ein let bindet."
+implementation: "list_on_the_gpu in [[GPU-41]] für Listen, captured_curve hier für Kurven; called_from in [[66-gpu]] folgt einem fn, dessen Namen ein let bindet."
 ---
 # GPU-24 Was nicht lesbar ist, ist auch eingefangen ein Fehler
 
@@ -26,4 +26,36 @@ Auf der CPU aufgerufen geht es:
 (let [quellen (filter [0.5 0.25 1.0] (fn [x] (< 0.0 x)))
       f (fn [x] (fold x quellen (fn [s q] (+ s q))))]
   (f 0.25))
+```
+
+Eine Kurve ist Geometrie ([[DRAW-04]]), und Geometrie liest ein GPU-Körper nicht ([[GPU-39]]). Fängt der Delegate eine Kurve ein, ist es darum `E-GPU-03`, auch wenn er sie nur weitergibt:
+
+```fuga finding=E-GPU-03@2 size=2x1
+(let [k (curve [1.0 2.0])]
+  (generate (rel 1.0) (fn [p] (let [j k] p.uv.x))))
+```
+
+Auf der CPU weitergegeben geht es:
+
+```fuga clean value=1
+(let [k (curve [1.0 2.0])
+      j k]
+  1)
+```
+
+## Modell
+
+```python
+@rule('GPU-24')
+def captured_curve(facts):
+    """A name bound outside a GPU body that holds a curve, used in it (DRAW-01); a field path GPU-28 reports."""
+    t = typing(facts)
+    lines = set()
+    for use in facts.uses:
+        typ = seen(t.types.get(use.path, ANY), t)
+        if use.binding is not None and not is_field_path(node_at(facts, use.path)) and isinstance(typ, Con) and typ.name == 'Curve':
+            lines |= {use.line if line is None else line for place, line in gpu_bodies(facts)
+                      if lies_in(use.path, place) and not lies_in(use.binding.place, place)}
+    for line in sorted(lines):
+        yield Finding('E-GPU-03', line, 'eine Kurve im GPU-Körper, auch eingefangen; der Ausweg sind die Slots von draw')
 ```

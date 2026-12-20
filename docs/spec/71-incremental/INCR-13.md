@@ -6,7 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0085]]"
 source: "nf-abschluss.md Abschnitt 5, Punkt 2 (NF Schritt 3, erster Teil, entschieden am 03.12.2026)"
-implementation: "`READ_NAMES` in [[INCR-09]]: `now` ist Gelesenes, und sein Wert ist in jedem Tick ein anderer ([[TIME-03]]); an `random`, `new-id` und nativem Code hält das Modell an (Kasten `library`)"
+implementation: "`READ_NAMES` und `READING` in [[INCR-09]]: `now`, `random` und `new-id` sind Gelesenes, und ihr Wert ist in jedem Tick ein anderer ([[TIME-03]], [[RAND-01]], [[ID-03]]); an nativem Code hält das Modell an (Kasten `library`)"
 ---
 # INCR-13 Was sich in jedem Tick ändert
 
