@@ -101,7 +101,7 @@ Beim Einchecken je Lücke gesucht, ob eine Frage oder eine Regel sie schon träg
 | `:exact` mit Fließkomma im Cluster | [[AN-02]]: „Dieselbe Rechnung ergibt auf der CPU dasselbe Bit, auf einem Rechner und für `:exact` zwischen Rechnern. Die Engine muss dafür selbst etwas tun (feste Rundung, keine Wege, die am Prozessor hängen, keine Reihenfolge, die an Threads hängt); der Rest ist Annahme über Prozessor und Compiler“; [[NR-77]] fragt, welche Bits `sin` und die anderen Funktionen geben, die 41 benutzt | getragen; [[AN-02]] verlangt mehr als dieselbe Binary, nämlich Bits, die die Engine selbst festlegt |
 | große Rigs | [[GPU-32]] (GPU-Zustand in einer `:exact`-Island ist ein Fehler), [[ZS-10]] („auf der GPU so genau, wie zwei Rechner übereinstimmen“); `kern.md` 10.3, Gruppe NJ: „nativer Zustand in einer `:exact`-Island braucht einen Snapshot“, Angaben an `defnative` wie `:deterministic` und `:snapshot` | Folge entschiedener Sätze, keine Lücke im Text; native Physik ist ein offener Punkt von NJ |
 
-## Nachtrag vom 20.12.2026, 11:40 UTC: was das Modell zu 41a und 41b sagt
+## Nachtrag vom 20.12.2026, 11:19 UTC: was das Modell zu 41a und 41b sagt
 
 41a und 41b kamen um 11:13 UTC vollständig; die drei anderen Dateien stimmen mit dieser Fassung überein. `fuga_check.py` aus `probe/v2` meldet für sie nichts Neues: Neun Namen sind in beiden Fassungen definiert (`inertia`, `world`, `along`, `between`, `link`, `fall`, `settle`, `substep`, `at-rest`), und es gibt 19 Köpfe ohne Signatur mehr. `python model/spec.py run` gibt beiden Programmen, zusammen mit dem Rig wie im Treiber des Korpus, Befunde nach entschiedenen Regeln:
 
@@ -111,4 +111,6 @@ Beim Einchecken je Lücke gesucht, ob eine Frage oder eine Regel sie schon träg
 | `(* h (+ i 1))`: Der Index von `iterate` ist ein `Int` ([[COLL-39]]), `h` ein `Float` (`E-TYP-09`) | 41a Zeile 127; 41b Zeile 148 | [[NUM-05]] |
 | Das Modul `korpus.pga-gen` gibt es nicht (`E-MODUL-01`), wie in `22-pga.fuga` | 41a Zeile 9 | [[MOD-46]] |
 
-So, wie sie gegeben sind, bestünden die beiden Programme den Treiber des Korpus nicht: Ein Programm bekommt dort keinen Fehler, außer eine entschiedene Entscheidung erwartet ihn unter `expects` ([[ADR-0037]]). Wo sie liegen, entscheidet Johannes.
+So, wie sie gegeben sind, bestünden die beiden Programme den Treiber des Korpus nicht: Ein Programm bekommt dort keinen Fehler, außer eine entschiedene Entscheidung erwartet ihn unter `expects` ([[ADR-0037]]).
+
+Johannes hat am 20.12.2026 um 11:21:12 UTC auf einer Karte „Wie gegeben, außerhalb des Korpus“ gewählt. 41a und 41b liegen deshalb unverändert unter `marionette-ga/`, wo der Treiber des Korpus nicht liest; das Modell prüft sie nicht mit. Das Rig bleibt in `korpus/`, denn es bekommt keinen Fehler. Die Pfade `korpus/41a-marionette-pga.fuga` und `korpus/41b-marionette-klassisch.fuga` oben unter „Dazu gehören“ bleiben, wie Johannes sie geschrieben hat.
