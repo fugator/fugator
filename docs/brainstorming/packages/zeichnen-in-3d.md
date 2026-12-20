@@ -781,7 +781,7 @@ PR 280 ist seit dem 20.12.2026, 16:58 UTC auf `main` (a8d8884). Anders als jener
 
 Gebaut wird, wenn PR 280 auf `main` ist und du den Bau freigibst. Der Bau nimmt `main` einmal, bringt ADR-0094 mit allen Sätzen, Beispielen und dem Code, bekommt eine Durchsicht und wartet auf „merge PR 282“.
 
-## Nachtrag vom 20.12.2026, 22:50 UTC: aus der Durchsicht des Baus
+## Nachtrag vom 20.12.2026, 22:41 UTC: aus der Durchsicht des Baus
 
 Die frische Durchsicht des Baus (14 Einwände, 6 davon Muss) fand Stellen, zu denen kein Satz sagt, was gilt, und Zahlen, deren Bits nur der Code des Modells festlegte. Dieser Nachtrag bringt dafür vier Punkte ohne Karte, P19 bis P22, mit zwei neuen Sätzen, N68 und N69, und nennt vier neue Fragen. Keiner der Punkte bekommt eine Karte: Kein Programm eines Szenarios oder des Korpus sieht unter einer Antwort anders aus als unter der anderen ([[ADR-0079]] Satz 1; SZ-16 schiebt mit `:offset` um höchstens 0.02 Einheiten und liest `f.u` nicht), und bei P21 und P22 geht es nur um letzte Bits (Satz 2). Sie gelten mit dem Merge.
 

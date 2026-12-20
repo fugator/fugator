@@ -10,7 +10,7 @@ decisions:
 
 > Hat die Kurve eines Strichs die Länge 0, ist der Anteil an ihrer Länge 0.
 
-Satz N69 aus dem Nachtrag vom 20.12.2026, 22:50 UTC ([[ADR-0094]], P20). Das gilt für `u` in `:offset` ([[DRAW-61]]) und für `.u` ([[DRAW-66]]): Ein Strich ohne Länge liegt ganz an seinem Anfang. Ein Tippen mit dem Stift in der Mitte von 2 × 2, mit der Breite 2.0 ein Kreis vom Halbmesser eines Texels um die gemeinsame Ecke der vier Texel: Er deckt in jedem 13 der 16 Probepunkte, alle außer den drei, die von der Ecke weiter als 1 entfernt liegen, und Grün aus `.u` ist 0:
+Satz N69 aus dem Nachtrag vom 20.12.2026, 22:41 UTC ([[ADR-0094]], P20). Das gilt für `u` in `:offset` ([[DRAW-61]]) und für `.u` ([[DRAW-66]]): Ein Strich ohne Länge liegt ganz an seinem Anfang. Ein Tippen mit dem Stift in der Mitte von 2 × 2, mit der Breite 2.0 ein Kreis vom Halbmesser eines Texels um die gemeinsame Ecke der vier Texel: Er deckt in jedem 13 der 16 Probepunkte, alle außer den drei, die von der Ecke weiter als 1 entfernt liegen, und Grün aus `.u` ist 0:
 
 ```pycon
 >>> picture('''(defrecord Spur (curve (Curve Vec2)) (width Float) (color Color))
