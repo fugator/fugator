@@ -8,7 +8,7 @@ Closes #
 
 <!-- The last line of each. Say what did not run; never report a check that did not run as passed. -->
 
-- [ ] `python model/spec.py check`
+- [ ] `python model/spec.py check`, the full one; `check --no-drivers` does not count (AGENTS.md rule 37)
 - [ ] `python model/mutation.py` (if model code changed)
 - [ ] `python model/selftest.py` (if `model/` changed)
 - [ ] the checks of the engine (if `engine/` changed; AGENTS.md rules 26 to 30)
