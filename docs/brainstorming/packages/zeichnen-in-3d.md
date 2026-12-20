@@ -736,3 +736,12 @@ Die Zahlen der neuen Beispiele hat dasselbe kleine Skript gerechnet, das jetzt a
 
 
 Sechs Karten in der Folge K7, K8, K9, K2, K3, K4; ohne Karte F3, F6 (bisher K5), F9, F10, F14, F15, F16, F17, F18 und F19; 18 kleine Fragen, 2 Fragen an die Werkzeuge, 12 Folgerungen, 86 vorgeschlagene Sätze (die 56 von oben, 16 mehr durch das Teilen, N46b bis N46d, N57, N58 und N59 bis N67) und 6 neue Codes, unter K7 C 7. Der Bau ist Klasse C, weil P9 [[NR-77]] für die Wurzel beantwortet.
+
+## Nachtrag vom 20.12.2026, 15:33 UTC: vor der ersten Karte, nach dem Bau von PR 280
+
+Am 20.12.2026 um 15:31:50 UTC hast du geschrieben: „Dann lass mal mit zeichnen in 3d anfangen“. Vorher habe ich geprüft, was der Bau von PR 280 (am Commit cf9ac89, noch nicht gemergt) an diesem Dokument ändert.
+
+- Das Kapitel der Kurve heißt dort 77-draw, nicht 68-draw, weil Kapitel nach ihrem Namen laden und die Kurve 73-library braucht. Es hat die Regeln DRAW-01 bis DRAW-05 (die Kurve, `Curve` ohne Eckpunkt, `(curve xs)`, Weitergeben ist kein Lesen, `over`). Wo dieses Dokument 68-draw sagt, ist 77-draw gemeint; die Regeln dieses Pakets zählen dort ab DRAW-06. 76-camera bleibt und lädt vor 77-draw.
+- In PR 280 darf jeder Typ Eckpunkt einer Kurve sein. N49 und N50 verengen das auf `Vec2`, `Vec3` und Records mit `pos`: Ein Programm mit `(curve [1.0 2.0])` rechnet dort und bekommt hier `E-ZEICHNEN-01`. Der Bau nennt jedes Urteil, das sich so ändert, in „For Johannes“.
+- An den Programmen der Karten ändert PR 280 nichts: SZ-16, 24-delegates, 36-bedienung, SZ-03, 33-schritte und 26-schwarm halten weiter an `draw-strokes` und den anderen Zeichen-Operatoren, und keine Zahl eines Beispiels hängt an PR 280.
+- Zur Karte K7 gibt es ein Bild der Antworten A, B und D an diesen Programmen: wo der Gruß von 36-bedienung steht, wo der Kreis von 24-delegates läuft und wohin die Schwerkraft in SZ-03 zieht (Lesefassung im Projekt, `k7-kamera.png`).
