@@ -10,7 +10,7 @@ decisions:
 
 > Hat die Richtung einer Normalen der Kurve, von `.normal` oder einer Tangente von `fit-curve` die Länge 0, ist sie (0, 0, 0).
 
-Satz N68 aus dem Nachtrag vom 20.12.2026, 22:41 UTC ([[ADR-0094]], P19). [[DRAW-62]], [[DRAW-67]], [[DRAW-68]] und [[DRAW-79]] bringen eine Richtung auf die Länge 1; wo sie, in `Float` gerechnet, die Länge 0 hat, gibt es keine Seite und kein Ziel, in das sie zeigen könnte. Ein Punkt rückt dann mit `:offset` nicht ([[DRAW-61]]), und ein Griff von `fit-curve` liegt auf seinem Anker ([[DRAW-77]]).
+Satz N68 aus dem Nachtrag vom 20.12.2026, 22:41 UTC ([[ADR-0094]], P19). [[DRAW-62]], [[DRAW-67]], [[DRAW-68]] und [[DRAW-79]] bringen eine Richtung auf die Länge 1; wo sie, in `Float` gerechnet, die Länge 0 hat, gibt es keine Seite und kein Ziel, in das sie zeigen könnte. Ein Punkt rückt dann mit `:offset` nicht ([[DRAW-61]]), und ein Griff von `fit-curve` liegt auf seinem Anker ([[DRAW-77]]). Anders als `normalize`, das an einem Nullvektor NaN gibt ([[LIB-39]]), gibt die Regel eine Zahl: (0, 0, 0) ist in jeder Komponente +0, wie die Zahl `0.0`.
 
 Ein Tippen mit dem Stift ist ein Strich aus einem Punkt, `(curve [p p p p])`: Mit `:offset` bleibt er, wo er ist, und zeichnet wie ohne ([[DRAW-52]]):
 

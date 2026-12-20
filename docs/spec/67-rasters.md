@@ -614,6 +614,27 @@ def in_other_island(node, facts):
     return any(lies_in(node.path, place) for _, places in island_reach(facts) for place in places)
 
 
+def main_reach(facts):
+    """The places main computes: each form at the top level that is neither a defop nor an island, and, through
+    calls, the bodies of a defop and of a fn whose name a let binds."""
+    others = [node.path for node, _ in facts.notes.get('defops', [])] + [node.path for node in facts.notes.get('islands', [])]
+    places = [node.path for node in facts.top if node.path not in others]
+    todo = list(places)
+    while todo:
+        for callee, _ in called_from(todo.pop(), facts):
+            if callee not in places:
+                places.append(callee)
+                todo.append(callee)
+    return places
+
+
+def in_uncalled_defop(node, facts):
+    """Does this node lie in the body of a defop that main does not reach? Where no other island reaches it either,
+    the answer to NR-06 decides whether it is measured at all."""
+    return (any(lies_in(node.path, d.path) for d, _ in facts.notes.get('defops', []))
+            and not any(lies_in(node.path, place) for place in main_reach(facts)))
+
+
 def rasters_in_islands(facts):
     for _, places in island_reach(facts):
         found = [n for n in calls_of(facts, lambda head: True) if any(lies_in(n.path, place) for place in places)

@@ -79,9 +79,42 @@ Eine Größe, die keine ist, und ein Ziel, das kein Raster ist, passen nicht zu 
 (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :into 2.0 :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
 ```
 
+Ebenso, wo `:depth true` ein Ziel ohne Feld `depth` trifft, das der Text nicht zeigt ([[DRAW-51]]):
+
+```fuga clean open=raster-signatures size=2x2
+(let [z (let [y (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 1.0 1.0)))] y)]
+  (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :depth true :into z :fragment (fn [f i] (rgb 1.0 1.0 1.0))))
+```
+
+Mit dem Feld zeichnet es, auch in ein Ziel aus einem Texel; die Tiefe bleibt die des ersten `draw` ([[DRAW-50]]):
+
+```fuga clean value=1x1[8.0] size=1x1
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      z (draw m :depth true :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
+      b (draw m :into z :depth true :fragment (fn [f i] (rgb 1.0 0.0 0.0)))]
+  b.depth)
+```
+
 ## Modell
 
-Ohne `:size` und `:into` misst die Regel das Ziel wie [[RASTER-17]] ein `(rel k)`: im Beispiel ohne `size=` und, wo niemand eine Größe nennt, ohne Ausgang.
+Ohne `:size` und `:into` misst die Regel das Ziel wie [[RASTER-17]] ein `(rel k)`: im Beispiel ohne `size=` und, wo niemand eine Größe nennt, ohne Ausgang. Wie dort gibt ein Beispiel ohne Attribut dem Prüfer die Größe `()`, die Treiber geben `None`, und mit `output` meldet die Regel dann nichts:
+
+```pycon
+>>> facts = gather(read('(output main (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 1.0 1.0))))'))
+>>> facts.size = None
+>>> list(RULES['DRAW-22'](facts))
+[]
+>>> facts.size = ()
+>>> [(f.code, f.line) for f in RULES['DRAW-22'](facts)]
+[('E-GROESSE-02', 1)]
+```
+
+Wie [[RASTER-17]] hält das Modell im Körper eines `defop`, den keine Island aufruft, an ([[NR-06]]); einen `defop`, den `main` aufruft, misst es an `main`, und der Befund steht an der Zeile des `draw`:
+
+```fuga finding=E-GROESSE-02@1
+(defop bild [(x Float)] -> Float (let [b (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 1.0 1.0)))] x))
+(bild 1.0)
+```
 
 ```python
 @rule('DRAW-22')
@@ -89,7 +122,11 @@ def target_without_size(facts):
     if facts.size == () or facts.size is None and not facts.notes.get('outputs'):
         for node in calls_of(facts, lambda head: head in ('draw', 'draw-strokes')):
             parts = call_parts(node)
-            if parts is not None and ':size' not in parts[1] and ':into' not in parts[1] and not in_other_island(node, facts):
+            if parts is None or ':size' in parts[1] or ':into' in parts[1] or in_other_island(node, facts):
+                continue
+            if in_uncalled_defop(node, facts):
+                leave_open(facts, 'NR-06', f'ein Ziel ohne :size und :into in Zeile {node.line} steht in einem defop, das keine Island aufruft')
+            else:
                 yield Finding('E-GROESSE-02', node.line, f'{node.items[0].text} ohne :size und :into misst sein Ziel an der Bezugsgröße der Island: :size, :into oder einen Ausgang')
 
 
@@ -132,8 +169,13 @@ def canvas_from(z, depth, blend, node):
         fields = {None: fields['color']}                  # the field color of a Color (DRAW-48)
     size = next(iter(fields.values())).size              # draw gives every field the size of its target
     return Canvas(size, {name: kind_of(r.texels[0]) for name, r in fields.items()},
-                  {name: [[v] * 17 for v in r.texels] for name, r in fields.items()},
-                  [[d] * 17 for d in depths.texels] if depth else None, blend)
+                  {name: [probes_of(v) for v in r.texels] for name, r in fields.items()},
+                  [probes_of(d) for d in depths.texels] if depth else None, blend)
+
+
+def probes_of(v):
+    """The 16 probes of a texel and its middle, each with the value v (DRAW-40)."""
+    return [v] * MIDDLE + [v]
 
 
 def kind_of(texel):
@@ -147,6 +189,6 @@ def kind_of(texel):
 
 def empty_canvas(size, kinds, depth, far, blend):
     texels = range(size[0] * size[1])
-    return Canvas(size, kinds, {name: [[empty(kind)] * 17 for _ in texels] for name, kind in kinds.items()},
-                  [[far] * 17 for _ in texels] if depth else None, blend)
+    return Canvas(size, kinds, {name: [probes_of(empty(kind)) for _ in texels] for name, kind in kinds.items()},
+                  [probes_of(far) for _ in texels] if depth else None, blend)
 ```

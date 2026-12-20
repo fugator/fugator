@@ -30,6 +30,15 @@ Mit `u` wächst der Versatz zum Ende hin; mit `p` hängt er von der Lage ab, hie
 True
 ```
 
+`p` ist die Lage in der Ebene z = 0, ein `Vec2`: Es gleicht `(vec2 p.x p.y)`, und der Strich rückt wie mit 0.5:
+
+```pycon
+>>> strich = '''(defrecord Spur (curve (Curve Vec2)) (width Float) (color Color))
+... (draw-strokes [(Spur :curve (curve [(vec2 -3.5 -0.5) (vec2 -3.5 -0.5) (vec2 3.5 -0.5) (vec2 3.5 -0.5)]) :width 1.0 :color (rgb 1.0 1.0 1.0))]{})'''
+>>> picture(strich.format(' :offset (fn [s p u] (if (= p (vec2 p.x p.y)) 0.5 0.0))'), 8, 2) == picture(strich.format(' :offset (fn [s p u] 0.5)'), 8, 2)
+True
+```
+
 ## Modell
 
 Hat die Kurve die Länge 0, ist der Anteil 0 ([[DRAW-83]]); hat die Normale an einem Punkt die Länge 0, rückt er nicht ([[DRAW-82]]).

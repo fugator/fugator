@@ -12,7 +12,7 @@ Das Kapitel bringt aus dem Paket „Zeichnen in 3D“ ([[ADR-0094]]) die Welt, i
 
 ## Rechnen beim Zeichnen
 
-Das Zeichnen rechnet jeden Schritt in `Float` nach [[NUM-02]] und [[NUM-11]], in der Folge, in der die Regeln ihn schreiben, und eine Wurzel nach [[LIB-20]] (P9 in [[ADR-0094]]). Ein Produkt von Vektoren rechnet von links, x·x' + y·y', dann + z·z', wie `dot` nach [[LIB-36]], und eine Richtung mit Länge 1 teilt jede Komponente durch die Wurzel dieses Produkts, wie `normalize` nach [[LIB-37]] und [[LIB-39]]; die übrigen Rechenwege nennt P22 in [[ADR-0094]]. Das Modell rundet dabei mit `single` auf binary32: Es gibt dieselben Bits wie `float_result` ([[NUM-11]]), ist aber schnell genug für die vielen Strahlen eines Bildes. Ergibt eine Rechnung Unendlich oder teilt sie durch 0, hält das Modell an (Kasten `non-finite` in [[20-expressions]]).
+Das Zeichnen rechnet jeden Schritt in `Float` nach [[NUM-02]] und [[NUM-11]], in der Folge, in der die Regeln ihn schreiben, und eine Wurzel nach [[LIB-20]] (P9 in [[ADR-0094]]). Ein Produkt von Vektoren rechnet von links, x·x' + y·y', dann + z·z', wie `dot` nach [[LIB-36]], und eine Richtung mit Länge 1 teilt jede Komponente durch die Wurzel dieses Produkts, wie `normalize` nach [[LIB-37]] und [[LIB-39]], außer wo [[DRAW-82]] eine Richtung der Länge 0 zu (0, 0, 0) macht; die übrigen Rechenwege nennt P22 in [[ADR-0094]]. Das Modell rundet dabei mit `single` auf binary32: Es gibt dieselben Bits wie `float_result` ([[NUM-11]]), ist aber schnell genug für die vielen Strahlen eines Bildes. Ergibt eine Rechnung Unendlich oder teilt sie durch 0, hält das Modell an (Kasten `non-finite` in [[20-expressions]]).
 
 ```python
 import math

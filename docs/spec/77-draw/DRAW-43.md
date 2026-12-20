@@ -30,6 +30,24 @@ True
 '(:w 2x2[0.5;0.1875|0.1875;0.0])'
 ```
 
+Mit `:max` nimmt ein Feld aus `Float` je Probepunkt das Größere; auf dem leeren Ziel, das dort 0 hält, ist es der Wert des Dreiecks:
+
+```fuga clean value=2x2[0.5;0.1875|0.1875;0.0] size=2x2
+(defrecord Wert (farbe Color) (h Float))
+(let [b (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend :max :fragment (fn [f i] (Wert :farbe (rgb 1.0 1.0 1.0) :h 0.5)))]
+  b.h)
+```
+
+Hat ein Feld des Werts eine andere Art als dasselbe Feld des Ziels, hier `Vec2` statt `Float`, sagt kein Satz, wie es sich mischt; dort hält das Modell an ([[NR-03]]):
+
+```fuga clean open=NR-03 size=2x2
+(defrecord Wert (farbe Color) (h Float))
+(defrecord Anders (farbe Color) (h Vec2))
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      z (draw m :fragment (fn [f i] (Wert :farbe (rgb 1.0 1.0 1.0) :h 0.5)))]
+  (draw m :into z :fragment (fn [f i] (Anders :farbe (rgb 1.0 1.0 1.0) :h (vec2 0.5 0.5)))))
+```
+
 Eine andere Art zu mischen kennt kein Satz; dort hält das Modell an ([[NR-05]]):
 
 ```fuga clean open=NR-05 size=2x2
