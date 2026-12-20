@@ -18,7 +18,7 @@ Satz N44a im Wortlaut des Nachtrags vom 20.12.2026, 19:50 UTC ([[ADR-0094]], Kar
 [(-0.0, 1.0, 0.0), (-0.7071067690849304, 0.7071067690849304, 0.0), (-1.0, 0.0, 0.0)]
 ```
 
-Wo vorheriger und nächster Punkt zusammenfallen, hat die Richtung die Länge 0 und die Normale keine Richtung; dort hält das Modell an (Kasten `non-finite` in [[20-expressions]]).
+Wo vorheriger und nächster Punkt zusammenfallen, hat die Richtung die Länge 0, und die Normale ist (0, 0, 0) ([[DRAW-82]]): Der Punkt rückt nicht.
 
 ## Modell
 
@@ -26,5 +26,5 @@ Wo vorheriger und nächster Punkt zusammenfallen, hat die Richtung die Länge 0 
 def normal_at(points, k):
     before, after = (k - 1, k + 1) if 0 < k < len(points) - 1 else (0, 1) if k == 0 else (k - 1, k)
     r = v_sub(points[after][0], points[before][0])
-    return v_unit((-r[1], r[0], 0.0))
+    return unit_or_zero((-r[1], r[0], 0.0))
 ```

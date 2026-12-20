@@ -18,16 +18,12 @@ Satz N65 aus dem Nachtrag vom 19.12.2026, 13:41 UTC ([[ADR-0094]]). So geht die 
 ['(0.0 0.0)', '(0.3333333432674408 0.3333333432674408)', '(0.5285954475402832 1.0)', '(1.0 1.0)', '(1.9428091049194336 1.0)', '(2.0571908950805664 -1.0)', '(3.0 -1.0)', '(3.471404552459717 -1.0)', '(3.6666667461395264 -0.3333333432674408)', '(4.0 0.0)']
 ```
 
-Liegen der vorige und der nächste Eckpunkt eines Teilungspunkts an derselben Stelle, hat die Richtung zwischen ihnen keine Länge, und keine Tangente hat Länge 1; das Modell teilt dann durch 0 und ist nicht bestimmt ([[20-expressions]], non-finite):
-
-```fuga clean open=non-finite
-(fit-curve [(vec2 0.0 0.0) (vec2 1.0 0.0) (vec2 1.0 1.0) (vec2 1.0 0.0) (vec2 2.0 0.0)] :tolerance 0.01)
-```
+Liegen der vorige und der nächste Eckpunkt eines Teilungspunkts an derselben Stelle, hat die Richtung zwischen ihnen die Länge 0, und die Tangente ist (0, 0, 0) ([[DRAW-82]]); der Griff liegt dann auf dem Anker ([[DRAW-77]]).
 
 ## Modell
 
 ```python
 def toward(v, w):
     """The direction from the place of v to that of w, with length 1."""
-    return v_unit(v_sub(place(w), place(v)))
+    return unit_or_zero(v_sub(place(w), place(v)))
 ```

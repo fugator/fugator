@@ -116,7 +116,7 @@ Eine Kurve besteht aus kubischen Bezier-Stücken ([[DRAW-08]], [[DRAW-09]]); fü
 
 ## `draw`
 
-`draw` und `draw-strokes` zeichnen nach demselben Ablauf: Das Ziel beginnt leer oder mit dem Inhalt von `:into` ([[DRAW-22]]); jede Form, ein Dreieck oder ein Strich, deckt Probepunkte ([[DRAW-41]], [[DRAW-53]]) und mischt ihren Wert hinein, in der Reihenfolge der Instanzen ([[DRAW-42]]); das Texel bekommt den Mittelwert seiner Probepunkte. Die Typen der Raster kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]): Ein Aufruf von `draw` hat für ihn einen Typ, der zu jedem passt, und wo ein Argument zur Laufzeit nicht passt, etwa ein Ziel, dessen Felder der Wert von `:fragment` nicht hat, hält das Modell an. Ein Raster aus `Color` oder aus Vektoren, wie `draw` es gibt, hält und zeigt das Modell und gibt es an `:into` weiter; wo eine Form von [[67-rasters]] seine Texel liest, hält es an.
+`draw` und `draw-strokes` zeichnen nach demselben Ablauf: Das Ziel beginnt leer oder mit dem Inhalt von `:into` ([[DRAW-22]]); jede Form, ein Dreieck oder ein Strich, deckt Probepunkte ([[DRAW-41]], [[DRAW-53]]) und mischt ihren Wert hinein, in der Reihenfolge der Instanzen ([[DRAW-42]]); das Texel bekommt den Mittelwert seiner Probepunkte. Die Typen der Raster kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]): Ein Aufruf von `draw` hat für ihn einen Typ, der zu jedem passt, und wo ein Argument zur Laufzeit nicht die Art hat, die eine Regel verlangt, hält das Modell an. Ein Ziel, dessen Felder der Wert von `:fragment` nicht hat, ein Ziel mit drei Achsen und eine andere Art zu mischen kennt kein Satz ([[NR-03]], [[NR-04]], [[NR-05]]). Ein Raster aus `Color` oder aus Vektoren, wie `draw` es gibt, hält und zeigt das Modell und gibt es an `:into` weiter; wo eine Form von [[67-rasters]] seine Texel liest, hält es an.
 
 ```python
 DRAW_OPTIONS = (':instances', ':size', ':into', ':vertex', ':fragment', ':blend', ':order', ':depth', ':camera')
@@ -139,6 +139,12 @@ def slot_value(options, word, args, run, node):
 ![[DRAW-21]]
 
 ![[DRAW-22]]
+
+![[NR-03]]
+
+![[NR-04]]
+
+![[NR-06]]
 
 ![[DRAW-23]]
 
@@ -218,6 +224,8 @@ class Part:
 
 ![[DRAW-43]]
 
+![[NR-05]]
+
 ![[DRAW-44]]
 
 ![[DRAW-45]]
@@ -281,6 +289,10 @@ class Part:
 ![[DRAW-71]]
 
 ![[DRAW-72]]
+
+![[DRAW-82]]
+
+![[DRAW-83]]
 
 ## `fit-curve`
 

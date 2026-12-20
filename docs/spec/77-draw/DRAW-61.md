@@ -10,7 +10,7 @@ decisions:
 
 > `:offset` gibt `d`, und jeder Punkt der zerlegten Kurve rückt um `d` entlang der Normalen der Kurve an ihm; `p` ist seine Lage, `u` sein Anteil an der Länge, und ohne `:offset` ist `d` 0.
 
-Satz N43, aus N34 von [[ADR-0092]] ([[ADR-0094]], P8). `u` ist der Anteil an der Länge der ganzen Kurve, auch wo `:grow` sie schneidet. Der Strich aus [[DRAW-53]] mit `:offset (fn [s p u] 0.5)` rückt nach oben auf y = 0, die Grenze der beiden Zeilen; beide Zeilen decken je die Hälfte:
+Satz N43, aus N34 von [[ADR-0092]] ([[ADR-0094]], P8). `u` ist der Anteil an der Länge der ganzen Kurve, auch wo `:grow` sie schneidet. In welchen Schritten das Modell in `Float` rechnet, sagt [[ADR-0094]], P22 Nr. 9. Der Strich aus [[DRAW-53]] mit `:offset (fn [s p u] 0.5)` rückt nach oben auf y = 0, die Grenze der beiden Zeilen; beide Zeilen decken je die Hälfte:
 
 ```pycon
 >>> strich = '''(defrecord Spur (curve (Curve Vec2)) (width Float) (color Color))
@@ -32,7 +32,7 @@ True
 
 ## Modell
 
-Eine Kurve der Länge 0 hat keinen Anteil; dort hält das Modell an `:offset` an (Kasten `non-finite` in [[20-expressions]]).
+Hat die Kurve die Länge 0, ist der Anteil 0 ([[DRAW-83]]); hat die Normale an einem Punkt die Länge 0, rückt er nicht ([[DRAW-82]]).
 
 ```python
 def offset_points(points, total, s, options, run, node):
@@ -42,7 +42,7 @@ def offset_points(points, total, s, options, run, node):
         return points
     out = []
     for k, (p, w, c, length) in enumerate(points):
-        d = slot_value(options, ':offset', [s, Vector(p[:2]), f_div(length, total)], run, node)
+        d = slot_value(options, ':offset', [s, Vector(p[:2]), share(length, total)], run, node)
         out.append((v_add(p, v_mul(normal_at(points, k), d)), w, c, length))
     return out
 ```

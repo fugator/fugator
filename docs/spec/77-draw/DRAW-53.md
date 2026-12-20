@@ -10,7 +10,7 @@ decisions:
 
 > Ein Strich deckt einen Probepunkt, wenn der Strahl der Kamera durch ihn die Röhre zwischen `near` und `far` trifft.
 
-Satz N36b, aus N27 von [[ADR-0092]] ([[ADR-0094]], P9). Der Strahl trifft die Röhre eines geraden Stücks, wenn das Kleinste von `tube_gap` ([[DRAW-52]]) mit s von 0 bis 1 und t von `near` bis `far` höchstens 0 ist. Das Kleinste kommt aus der Lösung der zwei linearen Gleichungen, wo die Funktion eine Mulde hat und die Lösung im Bereich liegt, sonst aus den Rändern s = 0, s = 1, t = `near`, t = `far`, in dieser Folge (P9). Der Strich aus [[DRAW-08]] auf 8 × 2, mit der Breite 1.0 unten über die ganze Breite: An den runden Enden deckt er 15 der 16 Probepunkte.
+Satz N36b, aus N27 von [[ADR-0092]] ([[ADR-0094]], P9). Der Strahl trifft die Röhre eines geraden Stücks, wenn das Kleinste von `tube_gap` ([[DRAW-52]]) mit s von 0 bis 1 und t von `near` bis `far` höchstens 0 ist. Das Kleinste kommt aus der Lösung der zwei linearen Gleichungen, wo die Funktion eine Mulde hat und die Lösung im Bereich liegt, sonst aus den Rändern s = 0, s = 1, t = `near`, t = `far`, in dieser Folge (P9). Der Strich aus [[DRAW-08]] auf 8 × 2, mit der Breite 1.0 unten über die ganze Breite: An den runden Enden deckt er 15 der 16 Probepunkte. In welchen Schritten das Modell in `Float` rechnet, sagt [[ADR-0094]], P22 Nr. 4 und 5.
 
 ```pycon
 >>> picture('''(defrecord Spur (curve (Curve Vec2)) (width Float) (color Color))

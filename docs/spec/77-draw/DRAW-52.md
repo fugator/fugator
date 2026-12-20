@@ -10,7 +10,7 @@ decisions:
 
 > Ein Strich ist eine Röhre: die Punkte der Welt, deren Abstand von einem Punkt seiner Kurve höchstens die halbe Breite des Strichs an diesem Punkt ist.
 
-Satz N36a, aus N27 von [[ADR-0092]] ([[ADR-0094]], Karte K1 von [[ADR-0092]], „3D-Welt mit Kamera“, P18). Die Röhre ist die Vereinigung der Kugeln um die Punkte der Kurve, jede mit der halben Breite dort als Halbmesser. Für die Rechnung ist die Kurve die Folge ihrer geraden Stücke ([[DRAW-15]]), und auf einem geraden Stück von a nach b mit den Breiten w_a und w_b ändert sich die Breite linear (P18). Ein Punkt q liegt in der Kugel um den Punkt bei s, wenn |a + s·(b − a) − q|² − ((w_a + s·(w_b − w_a))/2)² höchstens 0 ist:
+Satz N36a, aus N27 von [[ADR-0092]] ([[ADR-0094]], Karte K1 von [[ADR-0092]], „3D-Welt mit Kamera“, P18). Die Röhre ist die Vereinigung der Kugeln um die Punkte der Kurve, jede mit der halben Breite dort als Halbmesser. Für die Rechnung ist die Kurve die Folge ihrer geraden Stücke ([[DRAW-15]]), und auf einem geraden Stück von a nach b mit den Breiten w_a und w_b ändert sich die Breite linear (P18). In welchen Schritten das Modell in `Float` rechnet, sagt [[ADR-0094]], P22 Nr. 4. Ein Punkt q liegt in der Kugel um den Punkt bei s, wenn |a + s·(b − a) − q|² − ((w_a + s·(w_b − w_a))/2)² höchstens 0 ist:
 
 ```pycon
 >>> stueck = ((0.0, 0.0, 0.0), (2.0, 0.0, 0.0), 1.0, 1.0)

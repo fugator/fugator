@@ -10,7 +10,7 @@ decisions:
 
 > `:grow` gibt den Anteil `g` der Länge, den der Strich von seinem Anfang an zeigt, mit einem Endpunkt dazwischen; `g` unter 0 zählt als 0, über 1 als 1, und ohne `:grow` ist `g` 1.
 
-Satz N42, aus N33 von [[ADR-0092]] ([[ADR-0094]], P8). Die Länge ist die der zerlegten Kurve in der Welt, die Summe ihrer geraden Stücke ([[DRAW-15]]); der Endpunkt liegt auf dem geraden Stück, in dem der Anteil endet, und Breite und Farbe gehen dort linear zwischen dessen Enden, wie [[ADR-0094]] verfeinert. Der Strich aus [[DRAW-53]] mit `:grow (fn [s] 0.5)` endet bei x = 0, mit rundem Ende; über 1 ist es der ganze Strich, unter 0 ein runder Punkt am Anfang:
+Satz N42, aus N33 von [[ADR-0092]] ([[ADR-0094]], P8). Die Länge ist die der zerlegten Kurve in der Welt, die Summe ihrer geraden Stücke ([[DRAW-15]]); der Endpunkt liegt auf dem geraden Stück, in dem der Anteil endet, und Breite und Farbe gehen dort linear zwischen dessen Enden, wie [[ADR-0094]] verfeinert. In welchen Schritten das Modell in `Float` rechnet, sagt [[ADR-0094]], P22 Nr. 7 und 8. Der Strich aus [[DRAW-53]] mit `:grow (fn [s] 0.5)` endet bei x = 0, mit rundem Ende; über 1 ist es der ganze Strich, unter 0 ein runder Punkt am Anfang:
 
 ```pycon
 >>> strich = '''(defrecord Spur (curve (Curve Vec2)) (width Float) (color Color))

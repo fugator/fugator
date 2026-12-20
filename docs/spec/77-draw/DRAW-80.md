@@ -10,7 +10,7 @@ decisions:
 
 > Ein Feld aus `Float`, einem Vektor oder `Color` außer `pos` hat an den Ankern eines Stücks deren Werte und an den Griffen die Werte bei einem und bei zwei Dritteln zwischen ihnen plus dasselbe δ, das die Summe der Quadrate seiner Abweichungen über die Eckpunkte des Abschnitts am kleinsten macht, und ohne Eckpunkt dazwischen 0.
 
-Satz N66 aus dem Nachtrag vom 19.12.2026, 13:41 UTC ([[ADR-0094]], F16). Ein Vektor oder eine `Color` je Komponente. Das Beispiel des Nachtrags: das Stück aus [[DRAW-73]] mit `Breit` und den Breiten 0.1, 0.3 und 0.1. An den Griffen ist die Breite etwa 0.3667 = 0.1 + 0.2/0.75, und bei t = 1/2 ist sie 0.3, die des mittleren Eckpunkts:
+Satz N66 aus dem Nachtrag vom 19.12.2026, 13:41 UTC ([[ADR-0094]], F16). Ein Vektor oder eine `Color` je Komponente. Das Beispiel des Nachtrags: das Stück aus [[DRAW-73]] mit `Breit` und den Breiten 0.1, 0.3 und 0.1. In welchen Schritten das Modell in `Float` rechnet, sagt [[ADR-0094]], P22 Nr. 12. An den Griffen ist die Breite etwa 0.3667 = 0.1 + 0.2/0.75, und bei t = 1/2 ist sie 0.3, die des mittleren Eckpunkts:
 
 ```pycon
 >>> k = run_ticks(read('''(defrecord Breit (pos Vec2) (width Float))
@@ -26,6 +26,13 @@ Ohne Eckpunkt dazwischen ist δ 0: Die Farbe geht von Rot nach Blau, an den Grif
 ... (fit-curve [(Bunt :pos (vec2 0.0 0.0) :color (rgb 1.0 0.0 0.0)) (Bunt :pos (vec2 1.0 0.0) :color (rgb 0.0 0.0 1.0))] :tolerance 0.1)'''), 1, ())[0][0]
 >>> [show_value(dict(v.fields)['color']) for v in k.vertices]
 ['(1.0 0.0 0.0 1.0)', '(0.6666666269302368 0.0 0.3333333432674408 1.0)', '(0.3333333134651184 0.0 0.6666666865348816 1.0)', '(0.0 0.0 1.0 1.0)']
+```
+
+Liegen alle Eckpunkte zwischen den Ankern in `Float` an einem Ende des Wegs, bei u = 0 oder u = 1, hängt die Summe nicht von δ ab, und die Rechnung aus P22 in [[ADR-0094]] teilt 0 durch 0. Hier ist der letzte Weg, 0.0000001, kleiner als die halbe Stelle von 4.0 in binary32; der Weg bis zum mittleren Eckpunkt ist darum der ganze, und sein u ist 1. Das Modell hält an (Kasten `non-finite` in [[20-expressions]]):
+
+```fuga clean open=non-finite
+(defrecord Breit (pos Vec2) (width Float))
+(fit-curve [(Breit :pos (vec2 0.0 0.0) :width 0.1) (Breit :pos (vec2 4.0 0.0) :width 0.3) (Breit :pos (vec2 4.0 0.0000001) :width 0.1)] :tolerance 0.1)
 ```
 
 ## Modell

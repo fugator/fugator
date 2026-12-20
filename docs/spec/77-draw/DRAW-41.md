@@ -10,7 +10,7 @@ decisions:
 
 > Ein Dreieck deckt, von der Kamera abgebildet, die Probepunkte in seinem Inneren und auf seinen oberen und linken Kanten; was davon eine Tiefe unter `near` oder über `far` hat, deckt nichts.
 
-Satz N28, aus N21 von [[ADR-0092]] ([[ADR-0094]], P3, P9). Die Regel „oben links“ von Direct3D und Vulkan, im Raum des Ziels: Von zwei Dreiecken mit gemeinsamer Kante gehört ein Punkt auf ihr genau einem. Das Dreieck aus [[DRAW-21]] hat 4 Probepunkte auf seiner Diagonalen, einer rechten Kante, und deckt sie nicht; das zweite Dreieck daneben, für das sie eine linke Kante ist, deckt sie, und zusammen decken beide das Ziel ganz:
+Satz N28, aus N21 von [[ADR-0092]] ([[ADR-0094]], P3, P9). Die Regel „oben links“ von Direct3D und Vulkan, im Raum des Ziels: Von zwei Dreiecken mit gemeinsamer Kante gehört ein Punkt auf ihr genau einem. In welchen Schritten das Modell in `Float` rechnet, sagt [[ADR-0094]], P22 Nr. 1. Das Dreieck aus [[DRAW-21]] hat 4 Probepunkte auf seiner Diagonalen, einer rechten Kante, und deckt sie nicht; das zweite Dreieck daneben, für das sie eine linke Kante ist, deckt sie, und zusammen decken beide das Ziel ganz:
 
 ```pycon
 >>> weiss = ':fragment (fn [f i] (rgb 1.0 1.0 1.0))'

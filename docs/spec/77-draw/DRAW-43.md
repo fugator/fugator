@@ -30,9 +30,9 @@ True
 '(:w 2x2[0.5;0.1875|0.1875;0.0])'
 ```
 
-Eine andere Art zu mischen kennt kein Satz; dort hält das Modell an:
+Eine andere Art zu mischen kennt kein Satz; dort hält das Modell an ([[NR-05]]):
 
-```fuga clean open=raster-signatures size=2x2
+```fuga clean open=NR-05 size=2x2
 (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend :mix :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
 ```
 
@@ -41,10 +41,10 @@ Eine andere Art zu mischen kennt kein Satz; dort hält das Modell an:
 ```python
 def mix(canvas, k, n, value):
     """The value of a shape into the probe n of the texel k of each field that has that probe; a value whose fields
-    are not those of the target the model does not mix (box raster-signatures)."""
+    are not those of the target the model does not mix (NR-03)."""
     fields = dict(value.fields) if isinstance(value, Record) else {None: value}
     if set(fields) != set(canvas.kinds) or not all(same_kind(fields[name], kind) for name, kind in canvas.kinds.items()):
-        not_modelled('raster-signatures', f'{show_value(value)} passt nicht zu den Feldern des Ziels')
+        open_question('NR-03', f'{show_value(value)} passt nicht zu den Feldern des Ziels')
     for name, kind in canvas.kinds.items():
         if one_probe(kind) == (n == MIDDLE):
             canvas.probes[name][k][n] = blended(canvas.blend, kind, canvas.probes[name][k][n], fields[name])
@@ -66,6 +66,6 @@ def blended(blend, kind, z, s):
     elif blend == ':max':
         out = [max(c, d) for c, d in zip(ss, zs)]
     else:
-        not_modelled('raster-signatures', f'die Art zu mischen {blend}')
+        open_question('NR-05', f'die Art zu mischen {blend}')
     return like(z, out) if components(z) is not None else out[0]
 ```

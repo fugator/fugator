@@ -41,7 +41,7 @@ FIELD_TYPES.append(lambda whole, name, node, t: STROKE_POINT_FIELDS.get(name) if
 
 def stroke_value(points, pieces, total, s, view, canvas, options, run, node):
     """The value of a stroke in a texel: :fragment for f at the ray through its middle, without :fragment the colour
-    of f (DRAW-69); the share u only where :fragment needs it, for a curve of length 0 has none."""
+    of f (DRAW-69)."""
     def value(col, row):
         x, y = middle_of(col, row, canvas.size)
         e = ray(view, x, y, canvas.aspect)
@@ -50,8 +50,8 @@ def stroke_value(points, pieces, total, s, view, canvas, options, run, node):
         color = point_between(p, r, q)[2]
         if ':fragment' not in options:
             return color
-        u = f_div(point_between(p, r, q)[3], total)
-        f = Record('StrokePoint', (('color', color), ('u', u), ('normal', Vector(v_unit(v_sub(h, on_line(p[0], r[0], q)))))))
+        u = share(point_between(p, r, q)[3], total)
+        f = Record('StrokePoint', (('color', color), ('u', u), ('normal', Vector(unit_or_zero(v_sub(h, on_line(p[0], r[0], q)))))))
         return slot_value(options, ':fragment', [f, s], run, node)
     return value
 ```

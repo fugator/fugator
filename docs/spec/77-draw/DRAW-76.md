@@ -10,7 +10,7 @@ decisions:
 
 > Ein Abschnitt von Eckpunkt a bis Eckpunkt d wird ein Stück mit den Griffen a + α·t_a und d + β·t_d, mit den Tangenten t_a und t_d und den α und β, die die Summe von |B(u) − p|² über die Eckpunkte p des Abschnitts am kleinsten machen; u ist der Anteil des Wegs von a bis p am Weg von a bis d, entlang der Lagen.
 
-Satz N62 aus dem Nachtrag vom 19.12.2026, 13:41 UTC ([[ADR-0094]]). B ist das Stück nach [[DRAW-09]]; das Verfahren ist das von Philip Schneider ohne seine Newton-Schritte, die u verbessern würden und deren Zahl in die Bits ginge. Die Summe ist am kleinsten, wo ihre Ableitungen nach α und β 0 sind: zwei lineare Gleichungen. Das Beispiel des Nachtrags: fünf Eckpunkte auf einer Welle, mit der Toleranz 0.5 ein Stück, Griffe etwa (2.4444, 2.4444) und (1.5556, −2.4444):
+Satz N62 aus dem Nachtrag vom 19.12.2026, 13:41 UTC ([[ADR-0094]]). B ist das Stück nach [[DRAW-09]]; das Verfahren ist das von Philip Schneider ohne seine Newton-Schritte, die u verbessern würden und deren Zahl in die Bits ginge. Die Summe ist am kleinsten, wo ihre Ableitungen nach α und β 0 sind: zwei lineare Gleichungen. In welchen Schritten das Modell in `Float` rechnet, sagt [[ADR-0094]], P22 Nr. 11. Das Beispiel des Nachtrags: fünf Eckpunkte auf einer Welle, mit der Toleranz 0.5 ein Stück, Griffe etwa (2.4444, 2.4444) und (1.5556, −2.4444):
 
 ```pycon
 >>> show_value(run_ticks(read('(fit-curve [(vec2 0.0 0.0) (vec2 1.0 1.0) (vec2 2.0 0.0) (vec2 3.0 -1.0) (vec2 4.0 0.0)] :tolerance 0.5)'), 1, ())[0][0])

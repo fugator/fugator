@@ -10,7 +10,7 @@ decisions:
 
 > In `f` sind die Felder des Eckpunkts aus `Float`, Vektoren und `Color` linear über das Dreieck in der Welt gemischt, dort, wo dieser Strahl die Ebene des Dreiecks trifft.
 
-Satz N25b ([[ADR-0094]], P5). Linear in der Welt ist, was GPUs „perspektivisch richtig“ nennen. Jeder Eckpunkt hat das Gewicht des Teils des Dreiecks, der ihm gegenüber liegt; im Texel oben links trifft der Strahl die Ebene bei (−0.5, 0.5), und dort ist `hell`, 1.0 nur an der Ecke (1, 1), ein Viertel:
+Satz N25b ([[ADR-0094]], P5). Linear in der Welt ist, was GPUs „perspektivisch richtig“ nennen. In welchen Schritten das Modell in `Float` rechnet, sagt [[ADR-0094]], P22 Nr. 2 und 3. Jeder Eckpunkt hat das Gewicht des Teils des Dreiecks, der ihm gegenüber liegt; im Texel oben links trifft der Strahl die Ebene bei (−0.5, 0.5), und dort ist `hell`, 1.0 nur an der Ecke (1, 1), ein Viertel:
 
 ```pycon
 >>> picture('''(defrecord Ecke (pos Vec2) (hell Float))

@@ -43,9 +43,9 @@ Ein Record aus Rastern, wie `draw` ihn gibt ([[DRAW-38]]), ist ein Ziel wie ein 
 '(:art 2x2[(Leer);(Leer)|(Leer);(Leer)] :lage 2x2[(1.0 1.0);(0.4921875 0.43359375)|(0.4921875 0.43359375);(0.0 0.0)])'
 ```
 
-Ein anderes Ziel als ein Raster aus `Color` oder ein solcher Record, etwa ein Raster aus `Float`, kennt kein Satz; dort hält das Modell an:
+Ein anderes Ziel als ein Raster aus `Color` oder ein solcher Record, etwa ein Raster aus `Float`, in das `:fragment` eine `Color` mischt, kennt kein Satz; dort hält das Modell an ([[NR-03]]):
 
-```fuga clean open=raster-signatures size=2x2
+```fuga clean open=NR-03 size=2x2
 (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :into (generate (rel 1.0) (fn [p] 0.5)) :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
 ```
 
@@ -59,10 +59,24 @@ Ohne Bezugsgröße ist das Ziel ohne `:size` und `:into` `E-GROESSE-02`, wie `(r
 (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
 ```
 
-Ein Ziel in drei Dimensionen kennt kein Satz; dort hält das Modell an:
+Ein Ziel in drei Dimensionen kennt kein Satz; dort hält das Modell an ([[NR-04]]):
+
+```fuga clean open=NR-04
+(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :size (vox 2 2 1) :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
+```
+
+```fuga clean open=NR-04
+(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :into (generate (vox 2 2 1) (fn [p] 0.5)) :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
+```
+
+Eine Größe, die keine ist, und ein Ziel, das kein Raster ist, passen nicht zu dem, was der Satz nennt; der Prüfer kennt die Typen der Raster nicht, und das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]):
 
 ```fuga clean open=raster-signatures
-(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :size (vox 2 2 1) :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
+(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :size 2.0 :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
+```
+
+```fuga clean open=raster-signatures
+(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :into 2.0 :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
 ```
 
 ## Modell
@@ -87,6 +101,8 @@ def target_of(options, node, run):
     if ':into' in options:
         return canvas_from(options[':into'], depth, blend, node)
     size = options[':size'] if ':size' in options else Size(tuple(run.size))       # (rel 1.0) is the reference size
+    if isinstance(size, Size) and len(size.dims) == 3:
+        open_question('NR-04', f'{node.items[0].text} in Zeile {node.line} zeichnet in ein Raster mit drei Achsen')
     if not (isinstance(size, Size) and len(size.dims) == 2):
         not_modelled('raster-signatures', f'{node.items[0].text} in Zeile {node.line} mit der Größe {show_value(size)}')
     kinds = run.types[(TARGET, written(node.path))]
@@ -96,12 +112,17 @@ def target_of(options, node, run):
 
 def canvas_from(z, depth, blend, node):
     """A new raster with the content of z: each probe begins with the value of its texel, and with :depth true with
-    the depth from the field depth of z (DRAW-50). A raster of Color or a record of rasters as draw gives it; for any
-    other the model stops (box raster-signatures), also where E-ZEICHNEN-07 has no finding (DRAW-51)."""
+    the depth from the field depth of z (DRAW-50). A raster of Color or a record of rasters as draw gives it; at a
+    raster with three axes NR-04, at one of other texels NR-03, where the value of :fragment cannot fit it; at any other
+    value the model stops (box raster-signatures), also where E-ZEICHNEN-07 has no finding (DRAW-51)."""
+    if isinstance(z, Raster) and len(z.size) == 3:
+        open_question('NR-04', f'{node.items[0].text} in Zeile {node.line} zeichnet in ein Raster mit drei Achsen')
     if isinstance(z, Raster) and z.size and z.texels and isinstance(z.texels[0], Color):
         fields = {None: z}
     elif isinstance(z, Layers):
         fields = dict(z.fields)
+    elif isinstance(z, Raster):
+        open_question('NR-03', f'{node.items[0].text} in Zeile {node.line} zeichnet in {show_value(z)}, dessen Texel keine Color sind')
     else:
         not_modelled('raster-signatures', f'{node.items[0].text} in Zeile {node.line} zeichnet in {show_value(z)}')
     depths = fields.pop('depth', None) if depth else None
