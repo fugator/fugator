@@ -75,7 +75,7 @@ def verdicts(api):
             yield describe(pair), ('crash', f'{type(e).__name__}: {e}')
             continue
         if stops:
-            yield describe(pair), ('open', min(stops))
+            yield describe(pair), ('open', min(stops, key=api.by_number))
         else:
             yield describe(pair), ('determined', (sorted((key, sorted(ticks)) for key, ticks in targets.items()),
                                                   sorted((key, sorted(seen)) for key, seen in read.items())))
