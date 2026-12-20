@@ -745,3 +745,38 @@ Am 20.12.2026 um 15:31:50 UTC hast du geschrieben: „Dann lass mal mit zeichnen
 - In PR 280 darf jeder Typ Eckpunkt einer Kurve sein. N49 und N50 verengen das auf `Vec2`, `Vec3` und Records mit `pos`: Ein Programm mit `(curve [1.0 2.0])` rechnet dort und bekommt hier `E-ZEICHNEN-01`. Der Bau nennt jedes Urteil, das sich so ändert, in „For Johannes“.
 - An den Programmen der Karten ändert PR 280 nichts: SZ-16, 24-delegates, 36-bedienung, SZ-03, 33-schritte und 26-schwarm halten weiter an `draw-strokes` und den anderen Zeichen-Operatoren, und keine Zahl eines Beispiels hängt an PR 280.
 - Zur Karte K7 gibt es ein Bild der Antworten A, B und D an diesen Programmen: wo der Gruß von 36-bedienung steht, wo der Kreis von 24-delegates läuft und wohin die Schwerkraft in SZ-03 zieht (Lesefassung im Projekt, `k7-kamera.png`).
+
+## Nachtrag vom 20.12.2026, 19:50 UTC: Antworten auf die Karten
+
+Du hast die sechs Karten am 20.12.2026 beantwortet, eine nach der anderen; bei jeder Wahl stand als letzter Nachtrag der vom 20.12.2026, 15:33 UTC.
+
+| Karte | deine Wahl | Uhrzeit (UTC) | Empfehlung |
+| --- | --- | --- | --- |
+| K7 Was `draw` ohne Kamera zeigt | „B: Mitte im Ursprung, y oben“ | 16:30:27 | A; auf der Karte standen A, B, C und D |
+| K8 Flach oder wie ein Rohr | „A: Flach in seiner Farbe“ | 16:40:46 | A |
+| K9 Wer oben liegt | „A: Der spätere liegt oben“ | 16:42:40 | A |
+| K2 Weiche Kante | „A: Ja, 16 Probepunkte“ | 16:44:39 | A |
+| K3 Stücke mit derselben Id | „B: Gleiche Id, ein Strich“ | 16:48:33 | B |
+| K4 Woher `draw-strokes` liest | „A: Felder nach Namen“ | 19:50:17 | A |
+
+K5 hatte nach dem Nachtrag vom 19.12.2026, 13:41 UTC keine Karte mehr; dort gilt A mit deinem Merge.
+
+### Was aus K7 B folgt
+
+- **N7** heißt: „Ohne `:camera` zeichnet `draw` mit der Kamera, die aus (0, 0, 8) auf (0, 0, 0) blickt, mit (0, 1, 0) als `up`, k = 1/4, `near` 0.01 und `far` 1000.0.“ Die Höhe des Bildes geht von y = −1 unten bis y = 1 oben, die Breite auf 16:9 von x = −16/9 bis 16/9; der Ursprung liegt in der Mitte. Die Kamera braucht weder `tan` noch eine Wurzel. Sie hängt nicht mehr an der Breite des Ziels: Ein breiterer Ausgang zeigt links und rechts mehr, die Mitte bleibt (P15).
+- **Die Beispiele.** Die Zahlen der Beispiele dieses Dokuments sind unter K7 A gerechnet, auch die in den Nachträgen. Der Bau rechnet jedes unter B neu und nennt jedes, dessen Programm oder Ergebnis sich ändert, in „For Johannes“ ([[ADR-0043]] Satz 7). Am Wortlaut der Sätze ändert B nichts, außer an N7 und N44a.
+- **N44a.** Unter A zeigte die Normale (r.y, −r.x, 0) eines Strichs, der nach rechts läuft, auf dem Bild nach oben, wie PR 280 es beschrieb („Ein positives `d` schiebt einen Strich, der nach rechts läuft, nach oben“). Unter B zeigt sie nach unten. Damit `:offset` auf dem Bild dasselbe tut, heißt N44a: „Die Normale an einem Punkt der zerlegten Kurve ist (−r.y, r.x, 0) mit Länge 1 …“; sonst gleich.
+- **Breiten.** Eine Einheit ist unter B die halbe Höhe des Bildes. Ein Strich der Breite 0.004 ist an der Wand mit 1080 Zeilen 2,2 Pixel breit statt 4,3. Für das Bild, das Kurz Nr. 3 beschrieb, schreibt der Bau im Drehbuch von SZ-16 die Breite 0.008 statt 0.004 (Z3).
+- **Lagen des Stifts (Z5).** Der Stift muss Lagen in diesem Raum liefern, die Mitte der Fläche bei (0, 0) und y nach oben, damit ein Strich unter ihm liegt. Das sagt das Paket Geräte und Ausgänge. Die Lagen im Drehbuch schreibt der Bau in diesen Raum um, etwa `(vec2 -1.2 0.0)` für „links auf halber Höhe“.
+- **Z12 entfällt:** SZ-03 und 33-schritte bleiben, wie sie sind; ihre Schwerkraft zieht unter B nach unten.
+- **Z13, neu.** 24-delegates, 36-bedienung und 26-schwarm zeichnen unter B an anderen Stellen (Tabelle im Nachtrag vom 19.12.2026, 13:41 UTC). Der Bau schreibt die Lagen von 24-delegates und 36-bedienung so um, dass sie zeigen, was ihre Kommentare meinen: den Kreis auf halber Höhe quer durchs Bild, `(vec2 (- (* 2.0 (ease t shape)) 1.0) 0.0)`, und den Gruß oben, `(vec2 0.0 0.8)`. 26-schwarm hält seine Boids mit `wrap01` in 0 bis 1 und füllt darum das Viertel oben rechts; das ändert der Bau nicht, solange die Bibliothek kein `wrap` für den sichtbaren Bereich hat. Jede dieser Änderungen kommt einzeln in „For Johannes“.
+- **Z8, Z9.** Die erste Zeile des Ziels liegt weiter oben ([[RASTER-13]]); dort liegt unter B y = 1. Z9 verglich mit K1 A aus PR 280 und entfällt.
+- **F14** bleibt: [[RASTER-12]] meint bei `draw` den Raum des Ziels; unter B liegen Welt und Ziel nun auch in der Richtung von y gegeneinander.
+
+### Berichtigung zum Nachtrag vom 20.12.2026, 15:33 UTC
+
+PR 280 ist seit dem 20.12.2026, 16:58 UTC auf `main` (a8d8884). Anders als jener Nachtrag sagte, nimmt sein Modell als Eckpunkt nur `Vec2`, `Vec3` und Records mit einem Feld `pos` von diesen Typen und hält bei jedem anderen am Kasten `curve-vertices` an. N49 und N50 lösen diesen Kasten ab: `(curve [1.0 2.0])` hält heute an und gibt nach dem Bau `E-ZEICHNEN-01`. Eine Kurve, die ein GPU-Körper einfängt, ist dort `E-GPU-03` ([[GPU-24]]), ein Feld vom Typ einer Kurve zählt als Feld wechselnder Größe ([[GPU-28]]); daran ändert dieses Paket nichts.
+
+### Wie es weitergeht
+
+Gebaut wird, wenn PR 280 auf `main` ist und du den Bau freigibst. Der Bau nimmt `main` einmal, bringt ADR-0094 mit allen Sätzen, Beispielen und dem Code, bekommt eine Durchsicht und wartet auf „merge PR 282“.
