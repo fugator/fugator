@@ -43,26 +43,26 @@
 ;; wenn es mindestens 1 s vorher kommt, sonst am Ende des nächsten.
 (defisland ablauf :tick 120 :resume true
   :in  [(cmd (Events Cmd) :from pult)]
-  :out [(plan (Option Sprung) :init (Some (Sprung :bei 00:00:20:00 :nach 00:00:00:00)))
+  :out [(plan (Option Sprung) :init (Some (Sprung :bei (seconds 20.0) :nach (seconds 0.0))))
         (laeuft Bool :init true)]
   (let [notfall (fold (prev notfall false) cmd
                   (fn [n c] (match c ((Notfall) true) ((Entwarnung) false) (_ n))))
         laeuft  (and (not notfall) (not (control probe)))
-        alt     (prev plan (Some (Sprung :bei 00:00:20:00 :nach 00:00:00:00)))
+        alt     (prev plan (Some (Sprung :bei (seconds 20.0) :nach (seconds 0.0))))
         k       (position laeuft alt)
         t       (teil-bei k)
         offen   (if (is alt None) false (or (any cmd (fn [c] (is c Go))) (prev offen false)))
         plan    (match alt
                   ((Some s) (if (and offen (< (+ k (seconds 1.0)) s.bei)) (None) alt))
                   ((None)   (if (and (is t Schleife) (not (is (prev t (Vorlauf)) Schleife)))
-                              (Some (Sprung :bei 00:04:30:00 :nach 00:04:00:00))
+                              (Some (Sprung :bei (seconds 270.0) :nach (seconds 240.0)))
                               alt)))]
     (send plan -> plan)
     (send laeuft -> laeuft)))
 
 ;; der Ton: dieselbe Position, Sample für Sample
 (defisland klang :tick 48000 :block 256
-  :in  [(plan (Option Sprung) :from ablauf :init (Some (Sprung :bei 00:00:20:00 :nach 00:00:00:00)))
+  :in  [(plan (Option Sprung) :from ablauf :init (Some (Sprung :bei (seconds 20.0) :nach (seconds 0.0))))
         (laeuft Bool :from ablauf :init true)]
   :out [(audio Stereo :to boxen)]
   (let [k (position laeuft plan)]

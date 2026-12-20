@@ -33,8 +33,13 @@ Die Reihenfolge kommt von der Sendezeit, nicht von der Folge, in der die Nachric
 ## Modell
 
 ```python
+def tick_order(message):
+    """The position of a message in the tick order: by the name of the sending island (ISLAND-25), the messages of
+    one island by send time, and those of one tick in the order in which it sent them (ISLAND-08)."""
+    return (message.sender, message.sent, message.n)
+
+
 def in_order(messages):
-    """What a tick reads, in the order in which it reads it: by the name of the sending island (ISLAND-25),
-    the messages of one island by send time, and those of one tick in the order in which it sent them (ISLAND-08)."""
-    return tuple(sorted(messages, key=lambda m: (m.sender, m.sent, m.n)))
+    """What a tick reads, in the order in which it reads it: by their positions in the tick order."""
+    return tuple(sorted(messages, key=tick_order))
 ```

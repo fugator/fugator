@@ -119,6 +119,7 @@ Alle Notizen: `type`. Dazu je Art:
 | `seal` | Prüfsumme über den Text einer entschiedenen Entscheidung | Entscheidung |
 | `errata` | Berichtigungen eines Tippfehlers oder eines falschen Verweises im Text einer versiegelten Entscheidung, ein Eintrag je Zeile: `"<Datum>, <Abschnitt>: statt „<steht>“ lies „<richtig>“"` ([[ADR-0044]]) | Entscheidung |
 | `expects` | an einer entschiedenen Entscheidung: dass eine Regel, deren `decisions` sie nennen, in einer Datei des Korpus einen Fehler mit Code und Zeile verlangt, `<Datei> <Code>@<Zeile> [[<Regel>]]`, oder dort keinen, `<Datei> none [[<Regel>]]`; an einer anderen Entscheidung zählen die Einträge nicht ([[ADR-0037]]) | Entscheidung |
+| `covers` | an einer entschiedenen Entscheidung: nummerierte Sätze von `brainstorming/kern.md`, die Regeln mit anderen Worten ganz tragen, je mit diesen Regeln, ein Eintrag je Zeile: `kern <X> Nr. <N> [[<Regel>]] …`; an einer anderen Entscheidung zählen die Einträge nicht ([[ADR-0078]]) | Entscheidung |
 | `formerly` | frühere Arbeitskennungen (`E5`, `K4`) | Entscheidung |
 | `needs` | die Kapitel, deren Namen dieses benutzt | Kapitel |
 | `in_code` | der englische Name im Modell | Begriff |
@@ -161,6 +162,8 @@ Ein Kasten `> [!missing] word` im Kapitel nennt einen Teil der Sprache, den das 
 | `size=4x2` | die Bezugsgröße von `main`, Breite mal Höhe: die Größe des Geräts, auf das `main` schreibt; ohne die Angabe hat `main` keine ([[ADR-0062]]) |
 
 Ein Beispiel mit Neustart oder Swap steht in einem Block ([[ADR-0076]]). Eine Zeile `;; === restart k` heißt: Nach dem Tick k von `main` startet der Host neu; darunter steht das Programm des nächsten Laufs oder nichts, dann startet dasselbe Programm neu. Eine Zeile `;; === swap k` heißt: Nach dem Tick k geschieht der Swap auf die Fassung darunter. Ein `confirm` am Ende der Zeile bestätigt jeden Verlust dieses Swaps oder Starts. `value=` und `effects=` nennen die Ticks aller Läufe und Fassungen der Reihe nach, und die Zeilen zählen durch den ganzen Block. Ein anderes Wort nach `;; ===` oder ein k, das nicht nach dem vorigen liegt, meldet `check` als `CRASH`.
+
+Was außerhalb der Islands geschieht, schreibt ein Beispiel als Drehbuch in Zeilen `;; @ k` ([[ADR-0091]]); `k` zählt die Ticks von `show`, 120 je Sekunde ab 0, und wächst von Zeile zu Zeile oder bleibt gleich. `;; @ k g n v` heißt: Das Gerät `g` liefert `v` an seinem Ausgang `n`; `;; @ k i p v`: `show` schickt `v` an den Eingang `p` der Island `i`, der kein `:from` hat; `;; @ k c v`: Der Fader des Controls `c` steht ab Tick `k` auf `v`; `;; @ k t`: Der Trigger `t` löst in Tick `k` aus. `v` ist ein umgebungsfreier Ausdruck wie ein `:init` ([[PURE-38]]), mit den Definitionen des Programms ([[72-sources]]). Eine Zeile, die anders geschrieben ist oder ein Wort nennt, das das Programm nicht hat, ein Wert, der liest, Zustand hat oder wirkt oder einen Befund hat, und ein Drehbuch in einem Block mit Trennzeilen `;; ===` meldet `check` als `CRASH`.
 
 Der Prüfer und das Modell sagen zu jedem Programm eines von dreien: Befund, kein Befund, nicht bestimmt. Raten ist verboten.
 
@@ -237,7 +240,7 @@ Außerhalb von Obsidian gibt `python model/spec.py register` dieselbe Liste aus.
 3. Jedes Beispiel hält.
 4. Jede Regel hat Wortlaut, Quelle oder Entscheidung, Code oder `implementation` und Beispiele; zu einer Meldung ein Beispiel, das sie auslöst, und eines ohne Befund.
 5. Der Wortlaut jedes entschiedenen Satzes steht wörtlich in seiner Quelle; die Dokumente unter `brainstorming/packages/` sind keine Quelle ([[ADR-0043]]).
-6. Jede entschiedene Entscheidung ist versiegelt, und ihr Text ist unverändert. Jeder Eintrag unter `errata` hat die Form, die [[ADR-0044]] Satz 2 nennt, seine Überschrift steht genau einmal in der Entscheidung, und was er berichtigt, steht von ihr bis zur nächsten Überschrift genau einmal.
+6. Jede entschiedene Entscheidung ist versiegelt, und ihr Text ist unverändert. Jeder Eintrag unter `errata` hat die Form, die [[ADR-0044]] Satz 2 nennt, seine Überschrift steht genau einmal in der Entscheidung, und was er berichtigt, steht von ihr bis zur nächsten Überschrift genau einmal. Jeder Eintrag unter `covers`, an jeder Entscheidung, hat die Form, nennt einen nummerierten Satz von `kern.md`, den die Entscheidung nicht schon einmal nennt, und nur Regeln, Zusagen oder Annahmen mit dem Stand `decided` oder `proposed` ([[ADR-0078]]).
 7. Jede Zeile des Modells wird von einem Beispiel erreicht.
 8. Zu jedem "nicht bestimmt" im Code gibt es eine Frage oder einen Kasten.
 9. Die Treiber unter `model/drivers/` laufen: alle kleinen Programme durch Prüfer und Modell, jede Zusage an jedem Fall. Eine Zusage, der kein Treiber einen Fall vorlegt, ist ein Fehler. Der Korpus unter `brainstorming/` läuft mit: Ein Programm bekommt keinen Fehler, ein Fehlerfall bekommt seinen Code oder "nicht bestimmt" ([[ADR-0010]]). Eine Datei, zu der Einträge entschiedener Entscheidungen unter `expects` stehen, die kein Mangel sind, bekommt als Fehler genau die Paare aus Code und Zeile, die diese Einträge nennen, und keinen, wenn alle `none` sagen; das gilt auch für einen Fehlerfall, und der Bericht nennt jeden dieser Einträge. Ein Eintrag ohne die Form, ohne seine Datei, mit einer Regel, die die Entscheidung nicht nennt, oder mit einem anderen Code als ihrem `diagnostic` ist ein Mangel, ebenso beide von zwei Einträgen zu derselben Datei und Regel, von denen einer `none` sagt und der andere einen Code nennt ([[ADR-0037]]).
@@ -254,7 +257,7 @@ Außerhalb von Obsidian gibt `python model/spec.py register` dieselbe Liste aus.
 
 `python model/spec.py gaps`: was der Spezifikation noch fehlt.
 
-`python model/spec.py sources`: welche nummerierten Sätze von `brainstorming/kern.md` schon eine Regel haben, mit „kern X Nr. N“ als Quelle; in einer eigenen Spalte auch, welche weiteren eine über ihre Quellen haben: wo eine Regel eine Quelle mit Nummer nennt, die der Satz in seinen Klammern nennt, etwa „E9 Regel 11“, oder ihr Wortlaut wörtlich im Satz steht ([[ADR-0072]]). `gaps` zählt einen Satz nur dann als ohne Regel, wenn er weder eine Regel mit „kern X Nr. N“ noch eine über seine Quellen hat.
+`python model/spec.py sources`: welche nummerierten Sätze von `brainstorming/kern.md` schon eine Regel haben, mit „kern X Nr. N“ als Quelle; in einer eigenen Spalte auch, welche weiteren eine über ihre Quellen haben: wo eine Regel eine Quelle mit Nummer nennt, die der Satz in seinen Klammern nennt, etwa „E9 Regel 11“, oder ihr Wortlaut wörtlich im Satz steht ([[ADR-0072]]). In einer dritten Spalte steht, welche weiteren ein Eintrag unter `covers` einer entschiedenen Entscheidung nennt ([[ADR-0078]]). `gaps` zählt einen Satz nur dann als ohne Regel, wenn er auf keinem dieser Wege eine hat.
 
 ## Sprache
 

@@ -23,8 +23,14 @@ Ohne erstes Argument fehlt der Record, und das ist `E-AUFRUF-01` ([[DEFOP-34]]):
 (with)
 ```
 
-Kommt das erste Argument aus der Bibliothek, wie hier `(Some 1)`, kennt das Modell seinen Typ nicht und hält an (Kasten `library` in [[20-expressions]]):
+`(Some 1)` ist eine `Option` ([[LIB-44]]), kein Record:
+
+```fuga finding=E-TYP-09@1
+(with (Some 1) :x 2.0)
+```
+
+Kommt das erste Argument aus einem Teil der Bibliothek, den das Modell nicht kennt, wie hier `(Ok 1)`, hält es an (Kasten `library` in [[20-expressions]]):
 
 ```fuga clean open=library
-(with (Some 1) :x 2.0)
+(with (Ok 1) :x 2.0)
 ```

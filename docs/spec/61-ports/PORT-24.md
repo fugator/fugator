@@ -6,6 +6,7 @@ status: decided
 source: "korpus/befunde.md E15"
 decisions:
   - "[[ADR-0056]]"
+implementation: "`show_sends` in [[72-sources]]: was `show` in jedem ihrer Ticks sendet"
 ---
 # PORT-24 Die Island show
 
@@ -24,18 +25,4 @@ Der Fader springt in Tick 1 von `show` (8,333 ms) auf 0.3; `main` liest es in Ti
 
 ## Modell
 
-`show` sendet in jedem ihrer Ticks jedes Control, mit dem Wert, auf dem sein Fader steht; bevor jemand ihn bewegt, mit dem `:default` der Deklaration. Im Modell bewegt nur `faders` einen Fader ([[61-ports]]); was dort steht, liest es wie ein Literal ([[NUM-10]]).
-
-```python
-def show_sends(islands, k):
-    """What show sends in tick k: (control, value) for every control, in the order of their declarations."""
-    sent = []
-    for declared in islands.controls:
-        name, default = declared.items[1].text, option(read_parts(declared, 1)[1], ':default')
-        moved = [j for j in islands.faders.get(name, {}) if j <= k]
-        if not moved and default is None:
-            not_modelled('sources', f'der Fader von {name} hat noch keinen Wert')
-        sent.append((name, number_of(Atom(repr(islands.faders[name][max(moved)]), declared.line)) if moved
-                     else evaluate(default, defined_env(islands.trees), Run({}, {}, island=turn_of(islands, 'show', k, ())))))
-    return sent
-```
+Was `show` in einem Tick sendet, rechnet `show_sends` in [[72-sources]]: ein Control, wenn sich sein Wert ändert, mit dem Wert, auf dem sein Fader steht, nach `:range` und `:slew`; bevor jemand ihn bewegt, mit dem `:default` der Deklaration. Dass `show` ein Control nur sendet, wenn sein Wert sich ändert, ändert nicht, was ein Leser liest: Mit `:latest` liest er die letzte Nachricht, und `:read :all` an einem Control hält an [[NR-75]] ([[ADR-0091]], T3). Im Modell bewegen `faders` und das Drehbuch einen Fader ([[72-sources]]); was in `faders` steht, liest es wie ein Literal ([[NUM-10]]).

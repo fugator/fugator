@@ -1,0 +1,91 @@
+---
+type: rule
+id: INCR-12
+title: "Wann sich eine Funktion geändert hat"
+status: decided
+decisions:
+  - "[[ADR-0085]]"
+source: "nf-abschluss.md Abschnitt 5, Punkt 2 (NF Schritt 3, erster Teil, entschieden am 03.12.2026)"
+implementation: "`value_of` in [[INCR-10]], `inputs` in [[INCR-09]]; eine Deklaration, die ein `stored` oder `control` nennt, mit ihrem Text (`code_of` in [[INCR-09]]) und mit dem, was es aus ihr liest (`Report.read` in [[71-incremental]])"
+---
+# INCR-12 Wann sich eine Funktion geändert hat
+
+> Eine Funktion hat sich geändert, wenn sich etwas geändert hat, das sie einfängt oder liest; ebenso eine Deklaration, die ein Aufruf nennt, mit ihren Daten und Delegates.
+
+Aus `nf-abschluss.md` Abschnitt 5, Punkt 2, wörtlich; `kern.md` 7 Nr. 14 lässt „mit ihren Daten und Delegates“ weg (Z2, [[ADR-0085]]). Was ein `fn` einfängt, ist ein Eingang dessen, der ihn bekommt. `f` fängt `g` ein, und `g` ändert sich in Tick 3:
+
+```fuga clean value=6,6,12,12
+(let [n (+ (prev n 0) 1)
+      g (if (< n 3) 1 2)
+      f (fn [a x] (+ a (* x g)))]
+  (fold 0 [1 2 3] f))
+```
+
+```pycon
+>>> report('''(let [n (+ (prev n 0) 1)
+...       g (if (< n 3) 1 2)
+...       f (fn [a x] (+ a (* x g)))]
+...   (fold 0 [1 2 3] f))''')
+L S L S  (fold 0 [1 2 3] f)
+L S S S  [1 2 3]
+```
+
+Ohne den Satz stünde der `fold` in Tick 3, und ein Lauf, der stehen lässt, gäbe 6, 6, 6, 6 ([[ZS-30]]). Der bloße Name eines Operators ist eine Funktion, die nichts einfängt ([[FN-16]]); sie ändert sich, wenn ein Swap den Operator ändert:
+
+```fuga clean value=3,3,6,6
+(defop plus [(a Int) (x Int)] -> Int (+ a x))
+(fold 0 [1 2] plus)
+;; === swap 2
+(defop plus [(a Int) (x Int)] -> Int (+ a (* x 2)))
+(fold 0 [1 2] plus)
+```
+
+```pycon
+>>> report('''(defop plus [(a Int) (x Int)] -> Int (+ a x))
+... (fold 0 [1 2] plus)
+... ;; === swap 2
+... (defop plus [(a Int) (x Int)] -> Int (+ a (* x 2)))
+... (fold 0 [1 2] plus)''')
+L S L S  (fold 0 [1 2] plus)
+L S S S  [1 2]
+```
+
+Eine Deklaration, die ein Aufruf nennt, gehört zum Code dessen, der den Aufruf rechnet: `(stored a)` nennt die Deklaration `a` und liest ihr `:else`, solange nichts gespeichert ist ([[STORE-03]]). Der Swap ändert sie für Tick 3, und der `for-each` läuft. Was `:else` rechnet, gehört nicht zu `main` ([[TICK-05]]) und steht nicht im Bericht:
+
+```fuga clean value=[2|4],[2|4],[3|6],[3|6]
+(Stored a :type Int :else 2)
+(for-each [i [1 2]] (* i (stored a)))
+;; === swap 2
+(Stored a :type Int :else (count [1 2 3]))
+(for-each [i [1 2]] (* i (stored a)))
+```
+
+```pycon
+>>> report('''(Stored a :type Int :else 2)
+... (for-each [i [1 2]] (* i (stored a)))
+... ;; === swap 2
+... (Stored a :type Int :else (count [1 2 3]))
+... (for-each [i [1 2]] (* i (stored a)))''')
+L S L S  (for-each [i [1 2]] (* i (stored a)))
+L S S S  [1 2]
+```
+
+Er läuft auch, wo der Swap die Deklaration ändert und das, was `(stored a)` gibt, gleich bleibt:
+
+```fuga clean value=[2|4],[2|4],[2|4],[2|4]
+(Stored a :type Int :else 2)
+(for-each [i [1 2]] (* i (stored a)))
+;; === swap 2
+(Stored a :type Int :else (+ 1 1))
+(for-each [i [1 2]] (* i (stored a)))
+```
+
+```pycon
+>>> report('''(Stored a :type Int :else 2)
+... (for-each [i [1 2]] (* i (stored a)))
+... ;; === swap 2
+... (Stored a :type Int :else (+ 1 1))
+... (for-each [i [1 2]] (* i (stored a)))''')
+L S L S  (for-each [i [1 2]] (* i (stored a)))
+L S S S  [1 2]
+```

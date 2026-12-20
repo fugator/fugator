@@ -68,7 +68,7 @@ def scan_match(node, scope, owner, facts):
 
 ## Muster
 
-Der Wert hat den Typ der Fälle in den Mustern. Ein Fall eines anderen Typs und ein Payload mit einer anderen Zahl von Teilen sind `E-MUSTER-02` ([[MATCH-04]], [[ENUM-05]]); ein einzelnes Wort, das wie ein Fall des Typs heißt, ist `E-MUSTER-03` ([[MATCH-05]]). Ein Fall, den das Programm nicht definiert, wie `Some` oder `Ok`, gehört zur Bibliothek (Z1.4), und dort hält der Prüfer an; ebenso bei dem Namen eines Records, denn welche Fälle die Bibliothek hat, weiß das Modell nicht. Die Zweige bekommen ihren Typ zusammen ([[TYPE-04]]). Fehlt einem `match` ein Zweig für einen Fall, hält das Modell an (Kasten `holes`, [[MATCH-06]]). Ein Record im Muster:
+Der Wert hat den Typ der Fälle in den Mustern. Ein Fall eines anderen Typs und ein Payload mit einer anderen Zahl von Teilen sind `E-MUSTER-02` ([[MATCH-04]], [[ENUM-05]]); ein einzelnes Wort, das wie ein Fall des Typs heißt, ist `E-MUSTER-03` ([[MATCH-05]]). `Some` und `None` sind die Fälle von `Option` ([[LIB-44]]). Ein anderer Fall, den das Programm nicht definiert, wie `Ok`, gehört zur Bibliothek (Z1.4), und dort hält der Prüfer an; ebenso bei dem Namen eines Records, denn welche Fälle die Bibliothek hat, weiß das Modell nicht. Die Zweige bekommen ihren Typ zusammen ([[TYPE-04]]). Fehlt einem `match` ein Zweig für einen Fall, hält das Modell an (Kasten `holes`, [[MATCH-06]]). Ein Record im Muster:
 
 ```fuga clean open=library
 (defrecord Dot (x Float))
@@ -79,6 +79,22 @@ Der Wert hat den Typ der Fälle in den Mustern. Ein Fall eines anderen Typs und 
 Was ein Name im Payload eines solchen Falls bekommt, kennt der Prüfer nicht; er prüft nicht weiter, was davon abhängt, wie bei einem Loch ([[TYPE-07]]):
 
 ```fuga clean open=library
+(match (Ok 1)
+  ((Ok v) (+ v true))
+  (_ 0))
+```
+
+Was im Payload eines solchen Falls steht, liest der Prüfer dennoch als Muster: Hier hat `Punkt` keinen Payload (`E-MUSTER-02`, [[MATCH-04]]), und das Modell hält zugleich am Fall `Ok` an:
+
+```pycon
+>>> facts = gather(read('(defenum Form (Punkt))\n(match (Ok 1)\n  ((Ok (Punkt 1)) 1)\n  (_ 0))'))
+>>> [code for code, line in typing(facts).found], facts.undetermined
+(['E-MUSTER-02'], ['library: Operator Ok in Zeile 2', 'library: der Fall Ok in Zeile 3'])
+```
+
+Im Payload von `Some` hat der Name den Typ, den der Wert hineingab:
+
+```fuga finding=E-TYP-09@2
 (match (Some 1)
   ((Some v) (+ v true))
   (_ 0))
@@ -121,26 +137,40 @@ def pattern_type(pattern, got, place, names, t):
 
         def check():
             whole = seen(got, t)
-            if is_enum(whole, t) and pattern.text in defined_in(t.facts).enums[whole.name][1]:
-                t.report('E-MUSTER-03', pattern.line, f'{pattern.text} ist ein Fall von {whole.name}: ({pattern.text})')
+            if pattern.text in (cases_of(whole, t) or ()):
+                t.report('E-MUSTER-03', pattern.line, f'{pattern.text} ist ein Fall von {show_type(whole)}: ({pattern.text})')
         t.known(got, check)
     elif is_call(pattern):
         case = pattern.items[0].text
         enum = defined_in(t.facts).cases.get(case)
-        if enum is None:
-            # no case of the program: a case of the library (Some, None, Ok, Err, Z1.4) or none, also a record name
+        if enum is None and case in LIBRARY_CASES:
+            whole, payload = LIBRARY_CASES[case](pattern, t)  # a case of an enum the library gives (chapter 73)
+        elif enum is None:
+            # no case of the program: a case of the library the model does not know (Ok, Err, Z1.4) or none, also a record name
             leave_open(t.facts, 'library', f'der Fall {case} in Zeile {pattern.line}')
             for p in pattern.items[1:]:
                 pattern_type(p, ANY, place, names, t)
             return
-        payload = t.facts.notes['payloads'][case]
-        if not t.expect(got, Con(enum), pattern.line, f'der Fall {case}', 'E-MUSTER-02'):
+        else:
+            whole, payload = Con(enum), t.facts.notes['payloads'][case]
+        if not t.expect(got, whole, pattern.line, f'der Fall {case}', 'E-MUSTER-02'):
             payload = [ANY] * len(payload)
         if len(pattern.items) - 1 != len(payload):
             t.report('E-MUSTER-02', pattern.line, f'{case} hat {len(payload)} Teile im Payload')
             payload = [ANY] * len(pattern.items)          # zip takes as many as the pattern has parts
         for p, typ in zip(pattern.items[1:], payload):
             pattern_type(p, typ, place, names, t)
+
+
+LIBRARY_CASES = {}        # case -> function(pattern, typing) giving (the type of its enum, the types of its payload) for a case of an enum the library gives (chapter 73)
+CASES = []                # functions(type, typing) -> {case: the types of its payload} for an enum the library gives, None for another type (chapter 73)
+
+
+def cases_of(typ, t):
+    """The cases of an enum and the types of their payloads; None for a type that is no enum."""
+    if is_enum(typ, t):
+        return {case: t.facts.notes['payloads'][case] for case in defined_in(t.facts).enums[typ.name][1]}
+    return next((found for found in (f(typ, t) for f in CASES) if found is not None), None)
 
 
 def covered(node, got, t):
@@ -158,16 +188,17 @@ def exhaustive(rows, types, t, empty=()):
         return bool(rows)
     first = resolved(types[0])
     wild = [row for row in rows if not is_call(row[0])]  # a name or _ first: it covers each part of each case too
-    if not is_enum(first, t) or (rows and len(wild) == len(rows)):
+    cases = cases_of(first, t)
+    if cases is None or (rows and len(wild) == len(rows)):
         return exhaustive([row[1:] for row in wild], types[1:], t, empty)
     if not rows and first.name in empty:
         return False                                      # an enum that holds itself (TYPE-11)
-    for case, payload in defined_in(t.facts).enums[first.name][1].items():
+    for case, payload in cases.items():
         n = len(payload)
         rows_here = [list(row[0].items[1:]) + row[1:] for row in rows if is_call(row[0]) and row[0].items[0].text == case
                      and len(row[0].items) - 1 == n]
         rows_here += [[row[0]] * n + row[1:] for row in wild]
-        if not exhaustive(rows_here, t.facts.notes['payloads'][case] + types[1:], t, empty + (first.name,)):
+        if not exhaustive(rows_here, list(payload) + types[1:], t, empty + (first.name,)):
             return False
     return True
 ```
