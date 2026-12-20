@@ -4,7 +4,7 @@
 ;; Trifft: Zustandsautomat als Programm (nicht als Deklaration), ein Automat pro Element,
 ;;         Zeit im Zustand, Aktion beim Eintritt, Lebensdauer haengt am Zustand, Zustand im match-Zweig.
 ;; Form:   schon nach Gruppe 1 (prev, fold, merge, filter, for-each :key).
-;; Heutige Fassung von korpus/15-strich-leben.fuga (16.12.2026): ein eigener Modulname; :init am Port strokes (PORT-07); (list (Stroke …)) an append (COLL-27); seit ADR-0088 (since ShowTime).
+;; Heutige Fassung von korpus/15-strich-leben.fuga (16.12.2026): ein eigener Modulname; :init am Port strokes (PORT-07); (list (Stroke …)) an append (COLL-27); seit ADR-0088 (since ShowTime); seit ADR-0092 (Curve Vec2) und (curve (list Vec2)).
 (module neu.strich-leben)
 (use core input stage)
 
@@ -14,7 +14,7 @@
   (Dry)
   (Fading (since ShowTime)))
 
-(defrecord Stroke (id StrokeId) (curve Curve) (width Float) (color Color) (phase Phase))
+(defrecord Stroke (id StrokeId) (curve (Curve Vec2)) (width Float) (color Color) (phase Phase))
 
 (defenum PenEvent
   (Began    (id StrokeId) (width Float) (color Color))
@@ -61,7 +61,7 @@
                   (fn [acc in]
                     (match in
                       ((FromPen (Began id w c))
-                       (append acc (list (Stroke :id id :curve (curve) :width w :color c :phase (Wet)))))
+                       (append acc (list (Stroke :id id :curve (curve (list Vec2)) :width w :color c :phase (Wet)))))
                       ((FromPen (Extended id pts))
                        (on-stroke acc id (fn [s] (with s :curve (extend s.curve pts)))))
                       ((FromPen (Ended id))
@@ -96,7 +96,7 @@
 ;; Was pro Strich gilt (Naesse, Deckkraft), wird auf der CPU in Felder fester Groesse gerechnet und
 ;; geht in EINEN Zeichenvorgang. Die Naesse landet als zweites Ergebnis in einem Hilfsraster,
 ;; shimmer liest sie pro Pixel. Vorher: eine bildschirmgrosse Textur pro Strich (W03).
-(defrecord Gezeichnet (curve Curve) (width Float) (color Color) (wet Float) (alpha Float))
+(defrecord Gezeichnet (curve (Curve Vec2)) (width Float) (color Color) (wet Float) (alpha Float))
 (defrecord Lage (color Color) (wet Float))
 
 (let [strokes (port welt strokes)

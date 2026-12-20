@@ -179,10 +179,10 @@ Argumente zeigt [[INCR-18]], Eingefangenes [[INCR-12]].
 
 ## Modell
 
-Die Eingänge eines Ausdrucks sind sein Text mit den Literalen darin, der Text jedes Operators, den er aufruft oder als Funktion nennt, auch über andere, und der Text jeder Deklaration, die eine Form darin nennt, die liest ([[INCR-12]]); dazu der Wert jedes Namens, den er liest und der außerhalb von ihm gebunden ist, und wo ein `prev` auf den Namen zurückblickt, was dessen Zelle hält. Gelesen ist außerdem, was beim Rechnen ein `port`, ein `control`, ein `stored` und `(entered?)` geben und was `now`, `tick-dt` und `tick-rate` sind, je Stelle des Lesens und Kontext (`Report.read` in [[71-incremental]]); was eine Deklaration ändert, ändert, was dort gelesen wird ([[INCR-12]]). Eine Stelle merkt sich der Bericht so, wie ein Swap sie wiederfindet: jede Form der obersten Ebene darin über ihren Kopf und Namen, einen Ausdruck von `main` über seine Nummer unter ihnen (`kept`). Wo die neue Fassung einen Text an einer Stelle hat, den die alte nur an einer anderen hat, hält der Bericht an ([[NR-60]]).
+Die Eingänge eines Ausdrucks sind sein Text mit den Literalen darin, der Text jedes Operators, den er aufruft oder als Funktion nennt, auch über andere, und der Text jeder Deklaration, die eine Form darin nennt, die liest ([[INCR-12]]); dazu der Wert jedes Namens, den er liest und der außerhalb von ihm gebunden ist, und wo ein `prev` auf den Namen zurückblickt, was dessen Zelle hält. Gelesen ist außerdem, was beim Rechnen ein `port`, ein `control`, ein `stored`, `(entered?)`, `random`, `random2`, `random3` und `new-id` geben ([[RAND-07]]) und was `now`, `tick-dt` und `tick-rate` sind, je Stelle des Lesens und Kontext (`Report.read` in [[71-incremental]]); was eine Deklaration ändert, ändert, was dort gelesen wird ([[INCR-12]]). Eine Stelle merkt sich der Bericht so, wie ein Swap sie wiederfindet: jede Form der obersten Ebene darin über ihren Kopf und Namen, einen Ausdruck von `main` über seine Nummer unter ihnen (`kept`). Wo die neue Fassung einen Text an einer Stelle hat, den die alte nur an einer anderen hat, hält der Bericht an ([[NR-60]]).
 
 ```python
-READING = ('port', 'control', 'stored', 'entered?')      # what reads what no name of the program holds
+READING = ('port', 'control', 'stored', 'entered?', 'random', 'random2', 'random3', 'new-id')     # what reads what no name of the program holds (RAND-07)
 READ_NAMES = ('now', 'tick-dt', 'tick-rate')             # names the island gives, read where they stand
 
 
