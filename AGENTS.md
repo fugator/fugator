@@ -220,7 +220,7 @@ These rules say when a run without the drivers is enough and when the full `chec
     `selftest.py --only WORD` while you work.
 37. The `Result: ok` of `check --no-drivers` or of `selftest.py --only WORD` does not show that a
     change is done; report such a run with its switch, never as `check` or `selftest.py`.
-38. When an open pull request changes, after a review or when it brings in `main`,
+38. When an open pull request changes, such as after a review or when it brings in `main`,
     `check --no-drivers` before the push is enough; the change is then done only once a full
     `check` has printed `Result: ok` on the last commit of the pull request, at GitHub, which does
     not check a draft, or locally, and the report names that run with its commit.
