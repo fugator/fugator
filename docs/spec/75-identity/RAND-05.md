@@ -30,6 +30,12 @@ Ein Vektor und eine `Color` geben ihre Komponenten, ein Enum ohne Payload die Nu
 (= (hash (vec2 1.0 2.0)) (hash 1.0 2.0))
 ```
 
+Eine `Color` gibt ihre Kanäle, wie sie sie speichert, mit der Deckkraft multipliziert ([[RASTER-53]]):
+
+```fuga clean value=true
+(= (hash (rgba 1.0 0.0 0.0 0.5)) (hash 0.5 0.0 0.0 0.5))
+```
+
 ```fuga clean value=true
 (defenum Licht (Rot) (Gruen))
 (= (hash (Gruen)) (hash 1))
@@ -54,6 +60,12 @@ Ein Record, ein Enum mit Payload, eine Sammlung, ein `Id` und alles andere ist k
 
 ```fuga finding=E-TYP-09@1
 (hash [1 2])
+```
+
+`first` gibt ein `Option` ([[LIB-46]]), ein Enum mit Payload:
+
+```fuga finding=E-TYP-09@1
+(hash (first [1 2]))
 ```
 
 ```fuga finding=E-TYP-09@1

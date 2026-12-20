@@ -41,6 +41,12 @@ Beide Argumente sind Farben, und es sind zwei ([[DEFOP-34]]):
 (over (rgb 0.0 0.0 1.0))
 ```
 
+Bei der falschen Zahl bleibt es bei diesem einen Fehler, auch wo nichts den Typ eines Arguments festlegt ([[TYPE-13]]):
+
+```fuga finding=E-AUFRUF-01@1
+(over [])
+```
+
 Ein Raster aus Farben kennt das Modell nicht, denn ein Texel ist dort eine Zahl oder ein `Bool` ([[RASTER-09]]); über einem Raster hält es an (Kasten `texel-types` in [[64-collections]]):
 
 ```fuga clean open=texel-types size=2x1

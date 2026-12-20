@@ -82,6 +82,8 @@ library_calls('event-id', 'new-id', 'id-of')
 
 ![[ID-01]]
 
+![[NR-13]]
+
 ![[ID-02]]
 
 ![[ID-03]]
@@ -98,7 +100,8 @@ library_calls('event-id', 'new-id', 'id-of')
 
 ```python
 library_calls('hash', 'hash-float')
-MASK = 2**32 - 1
+WORD = 32           # the bits of a word that hash mixes (P12)
+MASK = 2**WORD - 1
 ```
 
 ![[RAND-05]]
@@ -132,6 +135,20 @@ Wird ein `fn`, dessen Namen ein `let` bindet, aufgerufen, gibt `check` den Hinwe
 (defop w [] -> Float (random 1))
 (let [r (fn [] (w))]
   (r))
+```
+
+Liest der `fn` auch `(entered?)`, steht an einem Aufruf in einem anderen Kontext schon der Hinweis aus [[FN-17]], und keiner kommt dazu; am Aufruf im selben Kontext steht der Hinweis zu `random`. Der Hinweis zu einem anderen `fn` am selben Aufruf zählt nicht:
+
+```fuga finding=W-HINWEIS-03@2,W-HINWEIS-03@3
+(let [f (fn [] (if (entered?) (random 1) 0.0))]
+  (+ (f)
+     (if true (f) 0.0)))
+```
+
+```fuga finding=W-HINWEIS-03@3,W-HINWEIS-03@3
+(let [f (fn [] (random 1))
+      g (fn [] (entered?))]
+  (if (if true (g) false) (f) 0.0))
 ```
 
 ```python

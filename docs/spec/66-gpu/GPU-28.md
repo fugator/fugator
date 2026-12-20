@@ -32,8 +32,8 @@ Ein Feld wechselnder Größe ist ein Feld, dessen Typ eine Liste, ein Pool, Even
 Ebenso eine Kurve, auch wenn der Delegate sie nur weitergibt:
 
 ```fuga finding=E-GPU-03@3 size=2x1
-(defrecord S (k (Curve Float)) (y Float))
-(let [s (S :k (curve [1.0 2.0]) :y 1.0)]
+(defrecord S (k (Curve Vec2)) (y Float))
+(let [s (S :k (curve [(vec2 1.0 2.0)]) :y 1.0)]
   (generate (rel 1.0) (fn [p] (let [k s.k] s.y))))
 ```
 

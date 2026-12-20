@@ -20,7 +20,19 @@ Satz N3, verengt im Nachtrag vom 19.12.2026, 13:25 UTC ([[ADR-0092]]). An der St
 
 ```fuga finding=E-ZEICHNEN-01@1
 (defop eins [(k Curve)] -> Int 1)
-(eins (curve [1]))
+(eins (curve [(vec2 0.0 0.0)]))
+```
+
+Auch wenn das Feld selbst `curve` heißt, und mit Klammern, aber ohne Eckpunkt:
+
+```fuga finding=E-ZEICHNEN-01@1
+(defrecord Spur (curve Curve))
+(nothing)
+```
+
+```fuga finding=E-ZEICHNEN-01@1
+(defrecord Spur (k (Curve)))
+(nothing)
 ```
 
 Mit dem Typ des Eckpunkts ist es keiner:

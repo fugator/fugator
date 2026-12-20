@@ -41,6 +41,16 @@ Mit dem Salz 7 an derselben Stelle gibt jeder Tick eine andere Zahl; `q` hält d
   (= v.y (hash-float 0 (hash "/main/v#0") 0 0 1 1)))
 ```
 
+Ganz verglichen, im ersten Tick an der Stelle `/main#0`:
+
+```fuga clean value=true
+(= (random2 1) (vec2 0.33840084075927734 0.413546085357666))
+```
+
+```fuga clean value=true
+(= (random3 1) (vec3 0.33840084075927734 0.413546085357666 0.49064821004867554))
+```
+
 Das Salz geht in `hash-float` ein ([[RAND-04]]) und hat darum einen der Typen, aus denen `hash` rechnet ([[RAND-05]]); ein anderer ist ein Fehler des Typs:
 
 ```fuga finding=E-TYP-09@1
@@ -60,7 +70,7 @@ def drawn(node, env, run, *salt):
     """random with this salt at this call (RAND-04)."""
     kept, tick = run_of(node, run, node.items[0].text)
     text, keys = call_site(node, env)
-    return fraction(mixed(words_of([0, hash_of([text], env), tick & MASK, tick >> 32 & MASK] + list(salt), env)))
+    return fraction(mixed(words_of([0, hash_of([text], env), tick & MASK, tick >> WORD & MASK] + list(salt), env)))
 
 
 @form('random')

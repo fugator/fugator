@@ -17,11 +17,11 @@ Satz N1 ([[ADR-0092]], im Wortlaut des Nachtrags vom 19.12.2026, 12:20 UTC). Der
 (nothing)
 ```
 
-Eine Kurve aus `Vec2` ist keine Kurve aus `Float`:
+Eine Kurve aus `Vec2` ist keine Kurve aus `Vec3`:
 
 ```fuga finding=E-TYP-09@2
 (defop eins [(k (Curve Vec2))] -> Int 1)
-(eins (curve [1.0 2.0]))
+(eins (curve [(vec3 0.0 0.0 0.0)]))
 ```
 
 ```fuga clean value=1
@@ -31,9 +31,16 @@ Eine Kurve aus `Vec2` ist keine Kurve aus `Float`:
 
 Wechselnder Größe: Kurven mit verschieden vielen Eckpunkten haben denselben Typ, und ein `if` kann beide geben:
 
-```fuga clean value=curve[1],curve[1|2]
+```fuga clean
 (let [t (+ (prev t 0) 1)]
-  (if (= t 1) (curve [1]) (curve [1 2])))
+  (if (= t 1) (curve [(vec2 0.0 0.0)]) (curve [(vec2 0.0 0.0) (vec2 1.0 1.0)])))
+```
+
+Im ersten Tick hat die Kurve einen Eckpunkt, im zweiten zwei:
+
+```pycon
+>>> [show_value(v) for v, _ in run_ticks(read('(let [t (+ (prev t 0) 1)] (if (= t 1) (curve [(vec2 0.0 0.0)]) (curve [(vec2 0.0 0.0) (vec2 1.0 1.0)])))'), 2)]
+['curve[(0.0 0.0)]', 'curve[(0.0 0.0)|(1.0 1.0)]']
 ```
 
 Ein Pool trägt Werte fester Größe ([[COLL-15]]), also keine Kurven:
@@ -45,7 +52,7 @@ Ein Pool trägt Werte fester Größe ([[COLL-15]]), also keine Kurven:
 Unveränderlich: Keine Form ändert eine Kurve. Ob zwei Kurven gleich sind, sagt das Paket nicht; `=` an einer Kurve kennt nur die Bibliothek ([[IFACE-07]]), und dort hält das Modell an:
 
 ```fuga clean open=library
-(let [k (curve [1 2])]
+(let [k (curve [(vec2 0.0 0.0)])]
   (= k k))
 ```
 

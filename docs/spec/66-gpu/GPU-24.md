@@ -28,19 +28,27 @@ Auf der CPU aufgerufen geht es:
   (f 0.25))
 ```
 
-Eine Kurve ist Geometrie ([[DRAW-04]]), und Geometrie liest ein GPU-Körper nicht ([[GPU-39]]). Fängt der Delegate eine Kurve ein, ist es darum `E-GPU-03`, auch wenn er sie nur weitergibt:
+Eine Kurve ist Geometrie (kern 6.4 Nr. 1, [[DRAW-01]]), und Geometrie liest ein GPU-Körper nicht ([[GPU-39]]). Fängt der Delegate eine Kurve ein, ist es darum `E-GPU-03`, auch wenn er sie nur weitergibt:
 
 ```fuga finding=E-GPU-03@2 size=2x1
-(let [k (curve [1.0 2.0])]
+(let [k (curve [(vec2 1.0 2.0)])]
   (generate (rel 1.0) (fn [p] (let [j k] p.uv.x))))
 ```
 
 Auf der CPU weitergegeben geht es:
 
 ```fuga clean value=1
-(let [k (curve [1.0 2.0])
+(let [k (curve [(vec2 1.0 2.0)])
       j k]
   1)
+```
+
+Auch neben einem GPU-Körper, der sie nicht einfängt:
+
+```fuga clean value=2x1[0.25;0.75] size=2x1
+(let [k (curve [(vec2 1.0 2.0)])
+      j k]
+  (generate (rel 1.0) (fn [p] p.uv.x)))
 ```
 
 ## Modell

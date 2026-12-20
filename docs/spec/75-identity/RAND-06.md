@@ -46,6 +46,12 @@ Die Folge der Argumente zählt:
 (= (hash :a) (hash 2 24890))
 ```
 
+Fünf Bytes sind zwei Wörter nach der Länge, das zweite mit Nullen aufgefüllt: `"abcde"` gibt 5, 0x64636261 und 0x65:
+
+```fuga clean value=true
+(= (hash "abcde") (hash 5 1684234849 101))
+```
+
 ## Modell
 
 ```python
@@ -77,12 +83,12 @@ def words(value, env):
     if isinstance(value, (str, Keyword)):
         data = str(value).encode('utf-8')
         data += bytes(-len(data) % 4)
-        return [len(str(value).encode('utf-8'))] + [int.from_bytes(data[k:k + 4], 'little') for k in range(0, len(data), 4)]
+        return [len(str(value).encode('utf-8'))] + list(struct.unpack(f'<{len(data) // 4}I', data))
     if components(value) is not None:
         return words_of(components(value), env)
     if isinstance(value, Case):
         cases = defined(env.values[PROGRAM]).enums[defined(env.values[PROGRAM]).cases[value.name]][1]
         return [list(cases).index(value.name)]
     width = 4 if isinstance(value, ShowTime) else 2
-    return [value.units >> 32 * k & MASK for k in range(width)]
+    return [value.units >> WORD * k & MASK for k in range(width)]
 ```

@@ -17,12 +17,18 @@ Satz N6, die Antwort A auf Karte K6 ([[ADR-0092]]): „Weitergeben ist kein Lese
 (count (fold (list (Curve Vec2)) [(curve [(vec2 0.0 0.0)])] (fn [acc k] (append acc [k]))))
 ```
 
+Auch über eine Bindung im Delegate:
+
+```fuga clean value=1
+(count (fold (list (Curve Vec2)) [(curve [(vec2 0.0 0.0)])] (fn [acc k] (let [j k] (append acc [j])))))
+```
+
 Ebenso in ein Feld, wie SZ-16 in Zeile 46 einen `Stroke` baut, und als Ergebnis eines `fn`:
 
 ```fuga clean value=2
-(defrecord Spur (k (Curve Int)) (n Int))
+(defrecord Spur (k (Curve Vec2)) (n Int))
 (let [f (fn [k] (Spur :k k :n 2))
-      s (f (curve [1 2]))]
+      s (f (curve [(vec2 0.0 0.0) (vec2 1.0 1.0)]))]
   s.n)
 ```
 

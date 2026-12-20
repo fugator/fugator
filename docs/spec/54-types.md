@@ -1012,7 +1012,8 @@ WITH_ONE_TYPE = ['List', 'Events']                     # the heads of types writ
 LIBRARY_TYPES = {}        # name -> the type of a name the library gives a type (chapter 73)
 NAMED = []                # functions(name, typing) -> True where the program defines a type of this name (chapters 56, 59)
 WAITING_TYPES = []        # functions(name) -> True where a type of this name waits for what another chapter reports or asks (chapter 70)
-BARE_TYPES = {}           # name -> function(node, typing) giving the type where a type of the library that needs an argument stands without it (chapter 68)
+BARE_TYPES = {}           # name -> function(node, typing) giving the type where a type of the library that needs an argument stands without it (chapter 77)
+WRITTEN = []              # functions(type, node, typing) told of each type written with one type as argument (chapter 77)
 
 
 def type_from(node, t, rigid=None):
@@ -1036,7 +1037,12 @@ def type_from(node, t, rigid=None):
     if is_call(node) and is_name(node.items[0]):
         head, args = node.items[0].text, node.items[1:]
         if head in WITH_ONE_TYPE and len(args) == 1 and not any(named(head, t) for named in NAMED):
-            return Con(head, (type_from(args[0], t, rigid),))
+            typ = Con(head, (type_from(args[0], t, rigid),))
+            for told in WRITTEN:
+                told(typ, node, t)
+            return typ
+        if head in BARE_TYPES and not args and not any(named(head, t) for named in NAMED):
+            return BARE_TYPES[head](node, t)
         if head == 'List':
             t.report('E-TYP-03', node.line, f'der Typ einer Liste trägt weder Größe noch Grenze: {text_of(node)}; Vorschlag: bounded')
             return ANY
