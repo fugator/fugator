@@ -20,7 +20,7 @@ Run everything from the repository root. The tools need Python 3.11 or newer and
 
 `check`, `check --with` and `risk` run every small program through checker and model; almost all of their time goes there, and it grows with the number of small programs. The self-test runs, in its copies, only the small programs up to the number of nodes `model/selftest.py` names (ADR-0045). Give each run the time it needs: a run cut off did not run. `check --no-drivers` leaves out the drivers and the guarantees they count and takes seconds; while you work it is enough, and the full `check` runs once before the pull request (AGENTS.md rules 35 to 38).
 
-`Result: ok` in the last line is the only passing result. The same line under `check --no-drivers` or `selftest.py --only WORD` does not show that a change is done: report such a run with its switch (AGENTS.md rule 37). Report what you ran and what you did not run.
+`Result: ok` in the last line is the only passing result. The same line under `check --no-drivers` or `selftest.py --only WORD` does not show that a change is done: report such a run with its switch (AGENTS.md rule 37). After a push to an open pull request, the change is done only once a full `check` has printed `Result: ok` on its last commit, at GitHub, which does not check a draft, or locally; name that run with its commit (AGENTS.md rule 38). Report what you ran and what you did not run.
 
 ## The three verdicts
 

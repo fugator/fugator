@@ -22,5 +22,5 @@ A guess hidden in code is the worst outcome, because it looks decided. The model
 3. Embed it in its chapter: `![[NR-<nn>]]`. If the part of the language has no chapter yet, create the chapter as a map with a box for what is missing (skill `extend-model`).
 4. Stop the model exactly there: `open_question('NR-<nn>', 'what was asked')` during evaluation, `leave_open(facts, 'NR-<nn>', '…')` in the static walk.
 5. Pin the border with two examples in the note of the question: a program that reaches the stop (`open=NR-<nn>`) and a neighbouring program that is still determined.
-6. Run `python model/spec.py check`. The question now appears in `python model/spec.py queue`.
+6. Run `python model/spec.py check --no-drivers`; the full `check` runs once, before the pull request (AGENTS.md rule 35). The question now appears in `python model/spec.py queue`.
 7. Put the question to Johannes, one question at a time. An answer is a decision: skill `propose-decision`.
