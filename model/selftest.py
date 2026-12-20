@@ -1531,6 +1531,20 @@ def question_three_digits(root):
     question_named(root, 'NR-800')
 
 
+def question_three_digits_for_risk(root):
+    """A base for risk inside the copy, in a folder risk does not read as part of the copy: the copy without NR-98 of the
+    fixture; then a question NR-800 beside NR-98 in the copy, so that both are new to risk."""
+    base = root / 'risk-base-selftest'
+    for child in list(root.iterdir()):
+        if child.is_dir():
+            shutil.copytree(child, base / child.name, symlinks=True)
+        else:
+            base.mkdir(exist_ok=True)
+            shutil.copy(child, base / child.name)
+    planted(base, 'NR-98').unlink()
+    question_three_digits(root)
+
+
 def kern_through_sources(root):
     """A kern.md of five sentences for the sources they name (ADR-0072), and the rule of the fixture with the source
     X9 Regel 2; x-abschluss.md 7.1b Regel 2; kern 99 Nr. 2. The first names X9 Regeln 1, 3 und 2; the second names
@@ -1698,6 +1712,10 @@ CALLS = [
     ('register puts a question with three digits after one with two, by the value of the number', ['register'],
      '| NR-98 | open | Eine Frage, die nur der Selbsttest stellt | 99-selftest |  |  |  |\n'
      '| NR-800 | open | Eine Frage mit anderer Nummer | 99-selftest |  |  |  |', question_three_digits),
+    ('risk -v puts a question with three digits after one with two, by the value of the number',
+     ['risk', '--base', '{work}/risk-base-selftest', '--no-verdicts', '-v'],
+     '  A    docs/spec/99-selftest/NR-98.md: new, open\n'
+     '  A    docs/spec/99-selftest/NR-800.md: new, open', question_three_digits_for_risk),
 ]
 
 

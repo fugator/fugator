@@ -15,7 +15,7 @@ A guess hidden in code is the worst outcome, because it looks decided. The model
 ## Steps
 
 1. Make sure the text is silent. Search `docs/spec/`, `docs/decisions/` and, while the old files are the origin, `docs/brainstorming/kern.md` and the files next to it. Keep a list of where you looked.
-2. Create `docs/spec/<chapter>/NR-<n>.md` from `docs/_templates/question.md` with the next number after the highest one taken (after NR-99 comes NR-100; NR-01 to NR-10, NR-12 and NR-13 are never given, ADR-0095) and `status: open`. Write in German:
+2. Create `docs/spec/<chapter>/NR-<n>.md` from `docs/_templates/question.md` with the next number after the highest one taken (after NR-99 comes NR-100, ADR-0095) and `status: open`. Write in German:
    - what the text does not say, with the nearest sentences quoted character for character and their place;
    - the program at which it surfaced;
    - the possible answers and what each one costs. If you prefer one, say so and say why.
