@@ -1,0 +1,136 @@
+;; Korpus 41a: Marionette, Physik in 3D-PGA
+;; Zweck: der XPBD-Schritt (Mueller u. a. 2020) fuer das Rig aus 41, mit Motoren und Forques.
+;;        Gegenstueck mit Vec3 und Quaternionen: 41b. Beide rechnen dasselbe (Python-Referenz ausserhalb des Repositorys:
+;;        Abstand nach 0,5 s 2e-5 m, Unterschied einer Korrektur zweiter Ordnung).
+;; Trifft: eigene Zahlentypen (22), Liste im prev, fold ueber Constraints mit at!/set-at (33),
+;;         iterate fuer Substeps, :exact-Island auf der CPU, Motor im GPU-Slot.
+;; Form:   nach dem Stand vom 19.12.2026.
+(module korpus.marionette-pga)
+(use core korpus.marionette-rig korpus.pga-gen)
+;; aus pga-gen (erzeugt, wie in 22): Motor, Rate, Line, Point; point, direction, translator,
+;; plane, join, sandwich, reverse, wedge-scalar, ortho, polar, cross-lines, dot-lines, norm, normalize,
+;; motor-step, rate-part, scalar, rate, forque, force, moment, linear, angular, gyro, *, +.
+
+(defrecord Body (pose Motor) (rate Rate) (before Motor) (mass Float) (inertia Vec3))
+(defrecord Turn (angle Float) (perp Line) (sin Float))
+(defrecord Pose3 (m Motor) (half Vec3))
+
+(defop ground [] -> Plane (plane 0.0 1.0 0.0 0.0))
+
+;; ---------- Masse: der einzige Teil in Koordinaten ----------
+;; BEFUND M41.2: Rate und Line haben dieselben sechs Zahlen, sind aber verschiedene Typen.
+;;               So ist (motor-step axis) mit einer Linie ein Typfehler. Genau diesen Fehler
+;;               (Linie als Drehung statt als Kraft) hat die Python-Referenz zuerst gehabt.
+;;               Preis: gyro ist ein Produkt aus Rate und Line, also ein zweiter Typ am * (NR-41).
+(defop inertia [(b Body) (r Rate)] -> Line
+  (forque (* b.mass (linear r)) (* b.inertia (angular r))))
+
+(defop inertia-inv [(b Body) (f Line)] -> Rate
+  (rate (/ (moment f) b.inertia) (/ (force f) b.mass)))
+
+(defop power [(f Line) (r Rate)] -> Float
+  (+ (dot (force f) (linear r)) (dot (moment f) (angular r))))
+
+(defop world [(b Body) (p Vec3)] -> Point (sandwich b.pose (point p)))
+(defop along [(b Body) (d Vec3)] -> Point (sandwich b.pose (direction d)))
+
+;; ---------- Eine Korrektur fuer alles ----------
+;; BEFUND M41.3: Positionen und Winkel gehen durch dieselbe Funktion. Ein Gelenk liefert eine
+;;               Linie (Join zweier Punkte), ein Winkel eine ideale Linie (polar), ein Boden-
+;;               kontakt die Senkrechte durch den Punkt (ortho). In 41b sind das zwei Funktionen.
+(defop weight [(b Body) (f Line)] -> Float
+  (let [fb (sandwich (reverse b.pose) f)]
+    (power fb (inertia-inv b fb))))
+
+(defop nudge [(b Body) (f Line) (lam Float)] -> Body
+  (let [fb (sandwich (reverse b.pose) f)]
+    (with b :pose (* b.pose (motor-step (* lam (inertia-inv b fb)))))))
+
+(defop correct [(bs (List Body)) (a Int) (b Int) (f Line) (c Float)] -> (List Body)
+  ;; b < 0: das andere Ende ist fest (Spielkreuz, Boden)
+  (let [ba  (at! bs a)
+        wb  (if (< b 0) 0.0 (weight (at! bs b) f))
+        lam (/ c (+ (weight ba f) wb))
+        bs1 (set-at bs a (nudge ba f lam))]
+    (if (< b 0) bs1 (set-at bs1 b (nudge (at! bs1 b) f (- lam))))))
+
+(defop joint [(bs (List Body)) (a Int) (pa Vec3) (b Int) (pb Vec3)] -> (List Body)
+  (let [l (join (world (at! bs a) pa) (world (at! bs b) pb))
+        d (norm l)]
+    (if (< d 1e-12) bs (correct bs a b (* (/ 1.0 d) l) d))))
+
+(defop between [(la Line) (lb Line)] -> Turn
+  (let [n (cross-lines la lb)
+        s (norm n)]
+    (Turn :angle (atan2 s (dot-lines la lb)) :perp (* (/ 1.0 (max s 1e-12)) n) :sin s)))
+
+(defop link [(t Float) (bs (List Body)) (k Link)] -> (List Body)
+  (match k
+    ((Ball a pa b pb sa sb swing)
+     (let [bs1 (joint bs a pa b pb)
+           p   (world (at! bs1 a) pa)
+           w   (between (join p (along (at! bs1 a) sa)) (join p (along (at! bs1 b) sb)))]
+       (if (> w.angle swing) (correct bs1 a b (polar w.perp) (- w.angle swing)) bs1)))
+    ((Hinge a pa b pb ax fw lo hi)
+     (let [bs1  (joint bs a pa b pb)
+           p    (world (at! bs1 a) pa)
+           w    (between (join p (along (at! bs1 a) ax)) (join p (along (at! bs1 b) ax)))
+           bs2  (if (> w.sin 1e-12) (correct bs1 a b (polar w.perp) w.sin) bs1)
+           q    (world (at! bs2 a) pa)
+           axis (join q (along (at! bs2 a) ax))
+           fa   (join q (along (at! bs2 a) fw))
+           fb   (join q (along (at! bs2 b) fw))
+           phi  (atan2 (dot-lines (cross-lines fa fb) axis) (dot-lines fa fb))]
+       (if (or (< phi lo) (> phi hi))
+         (correct bs2 a b (polar axis) (- phi (clamp phi lo hi)))
+         bs2)))
+    ((Thread b pb offset length knee)
+     (let [l (join (world (at! bs b) pb) (point (handle-point t offset knee)))
+           d (norm l)]
+       (if (> d length) (correct bs b -1 (* (/ 1.0 d) l) (- d length)) bs)))
+    ((Foot b pb)
+     (let [p (world (at! bs b) pb)
+           d (wedge-scalar (ground) p)]
+       (if (< d 0.0) (correct bs b -1 (normalize (ortho p (ground))) (- d)) bs)))))
+
+;; ---------- Schritt ----------
+(defop fall [(h Float) (b Body)] -> Body
+  (let [load (join (world b (vec3 0.0)) (direction (* b.mass (gravity))))
+        f    (+ (gyro b.rate (inertia b b.rate)) (sandwich (reverse b.pose) load))
+        r    (+ b.rate (* h (inertia-inv b f)))]
+    (with b :rate r :before b.pose :pose (* b.pose (motor-step (* h r))))))
+
+(defop settle [(h Float) (damp Float) (b Body)] -> Body
+  (let [d (* (reverse b.before) b.pose)
+        s (if (< (scalar d) 0.0) (/ 2.0 h) (/ -2.0 h))]
+    (with b :rate (* (* s damp) (rate-part d)))))
+
+(defop substep [(rig Rig) (t Float) (h Float) (bs (List Body))] -> (List Body)
+  (let [fallen (for-each [b bs] (fall h b))
+        solved (fold fallen rig.links (fn [acc k] (link t acc k)))]
+    (for-each [b solved] (settle h (exp (* -0.4 h)) b))))
+
+(defop at-rest [(x Box)] -> Body
+  (Body :pose (translator x.start) :rate (rate (vec3 0.0) (vec3 0.0)) :before (translator x.start)
+        :mass x.mass :inertia (box-inertia x)))
+
+;; ---------- Islands ----------
+(Trigger panik)
+
+(defisland puppet :tick 240 :replicate :exact
+  :out [(posen (List Motor))]
+  (reset-when (fired? panik)
+    (let [rig    (marionette)
+          h      (/ (seconds tick-dt) 4.0)
+          t0     (seconds now)
+          bodies (iterate (prev bodies (for-each [x rig.bodies] (at-rest x))) 4
+                   (fn [bs i] (substep rig (+ t0 (* h (+ i 1))) h bs)))]
+      (send (for-each [b bodies] b.pose) -> posen))))
+
+;; BEFUND M41.4: im GPU-Slot steht ein Motor (N22.5): sandwich muss nach WGSL. Die Kiste je
+;;               Koerper kommt aus dem Rig, damit die Liste der Posen klein bleibt.
+(let [posen (port puppet posen :init (list Motor))
+      rig   (marionette)]
+  (output main
+    (draw-instances (for-each [m posen x rig.bodies] (Pose3 :m m :half x.half)) :mesh (cube)
+      :position (fn [i v] (to-vec3 (sandwich i.m (point (* i.half v.pos))))))))
