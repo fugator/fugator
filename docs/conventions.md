@@ -95,7 +95,7 @@ Auf eine Entscheidung wartet alles, dessen `status` `proposed`, `interpretation`
 
 ## Namen und Verweise
 
-- Der Dateiname ist die Kennung: Großbuchstaben, Bindestrich, Zahl mit führender Null, zwei Ziffern bei Regeln, Fragen, Zusagen und Annahmen, vier bei Entscheidungen. Nach NR-99 zählen die Fragen mit drei Ziffern weiter, ab NR-100 und ohne führende Null; NR-01 bis NR-10, NR-12 und NR-13 werden nicht vergeben ([[ADR-0095]]). Kein Punkt, kein Leerzeichen, keines der Zeichen `# ^ [ ] |`.
+- Der Dateiname ist die Kennung: Großbuchstaben, Bindestrich, Zahl mit führender Null, zwei Ziffern bei Regeln, Fragen, Zusagen und Annahmen, vier bei Entscheidungen. Nach NR-99 zählen die Fragen mit drei Ziffern weiter, ab NR-100 und ohne führende Null ([[ADR-0095]]). Kein Punkt, kein Leerzeichen, keines der Zeichen `# ^ [ ] |`.
 - Jeden Namen gibt es im Vault einmal. Verwiesen wird mit `[[LET-02]]`, eingebettet mit `![[LET-02]]`.
 - Eine Kennung wird nie neu vergeben. Fällt eine Regel weg, bleibt ihre Datei mit `status: dropped`.
 - In Eigenschaften stehen Verweise in Anführungszeichen: `decisions: ["[[ADR-0002]]"]`.

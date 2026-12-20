@@ -19,7 +19,7 @@ The order of work is fixed: sentence, examples, code. The examples are written f
    - for each clause of the sentence one program that violates it (`finding=CODE@LINE`) and the same program repaired (`clean`);
    - one program the rule allows although a careless reading would forbid it;
    - where the rule is about values, `value=` with one value per tick. Work the values out by hand before you run anything.
-4. **Write the code** under the heading "Modell" at the end of the note: a function with `@rule('<ID>')` that yields `Finding(code, line, text)`, or the evaluation of a form. Say what must come out, not how to get it fast. Use only names of the chapters listed under `needs`. Where the text gives no answer, call `open_question('NR-<nn>', …)`; never return a guess.
+4. **Write the code** under the heading "Modell" at the end of the note: a function with `@rule('<ID>')` that yields `Finding(code, line, text)`, or the evaluation of a form. Say what must come out, not how to get it fast. Use only names of the chapters listed under `needs`. Where the text gives no answer, call `open_question('NR-<n>', …)`; never return a guess.
 5. **Embed** the note in its chapter where a reader needs it: a line of its own, `![[<ID>]]`.
 6. **Check.** Run `python model/spec.py check` and read every line that is not `ok` (skill `check-model`). If an example fails, find out whether the example or the code misreads the sentence.
 7. **Mutate.** Run `python model/mutation.py --only <ID>`, and for the chapter too if you touched its scaffolding. Every survivor needs an example, or the line goes.

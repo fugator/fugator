@@ -861,9 +861,10 @@ class Spec:
 
     def api(self):
         """What a driver is given: the public names of the model, the patterns of small programs, the corpus with what
-        is expected of it, and every guarantee, counted on the way."""
+        is expected of it, the key that orders names by the value of their numbers, and every guarantee, counted on
+        the way."""
         api = types.SimpleNamespace(**self.ns, SMALL=self.small(), SMALL_TOP=self.small_top(), CORPUS=CORPUS,
-                                    EXPECTS=self.expectations())
+                                    EXPECTS=self.expectations(), by_number=by_number)
         guarantees = dict(self.ns.get('GUARANTEES', {}))
 
         def counted(ident, about, holds):
@@ -1286,7 +1287,7 @@ def cmd_check(args):
         for name, verdict, text in spec.run_drivers(args['drivers']):
             ok = ok and verdict not in ('FOUND', 'CRASH')
             print(f'  {verdict:8} {name}: {text}')
-        for ident, (seen, failed, apart) in sorted(spec.cases.items()):
+        for ident, (seen, failed, apart) in sorted(spec.cases.items(), key=lambda kv: by_number(kv[0])):
             if seen == 0:
                 ok = False
                 print(f'  FAIL     guarantee {ident}: no driver put a case before it')
@@ -1557,7 +1558,7 @@ def cmd_verdicts(args):
     for (text, size), ticks in sorted(programs.items(), key=lambda kv: (kv[0][0], kv[0][1] or ())):
         case = text if size is None else f'size={size[0]}x{size[1]} {text}'
         print(json.dumps(['examples', case, example_verdict(spec.ns, text, ticks, size)], ensure_ascii=False))
-    for name, text in sorted(sessions):
+    for name, text in sorted(sessions, key=lambda session: (by_number(session[0]), session[1])):
         sources = [e.source.rstrip('\n') for e in doctest.DocTestParser().get_examples(text)]
         for k, outcome in enumerate(session_outcomes(spec, name, text)):
             print(json.dumps(['sessions', '\n'.join([name] + sources[:k + 1]), outcome], ensure_ascii=False))
@@ -1771,7 +1772,7 @@ def cmd_risk(args):
                 found.append(('B', f'{len(changed) + len(withdrawn)} verdicts the model already gave change', 'model'))
     worst = max((c for c, _, _ in found), key=ORDER.index, default='A')
     print(f'Risk against {name}: {len(found)} findings')
-    for cls, reason, rel in sorted(found, key=lambda f: (-ORDER.index(f[0]), f[2])):
+    for cls, reason, rel in sorted(found, key=lambda f: (-ORDER.index(f[0]), by_number(f[2]))):
         if cls != 'A' or args['verbose']:
             print(f'  {cls:4} {rel}: {reason}')
     quiet = sum(1 for c, _, _ in found if c == 'A')

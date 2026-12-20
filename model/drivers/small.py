@@ -276,7 +276,8 @@ def run(api):
     yield 'ok', (f'{len(programs)} programs up to {SIZE} nodes{tiers}, {defined} of them a definition and an expression that uses it, '
                  f'{TICKS} ticks each: {counts["error"]} with an error, {counts["determined"]} determined, '
                  f'{sum(questions.values())} not determined')
-    yield 'ok', 'not determined because of: ' + ', '.join(f'{q} {n}' for q, n in sorted(questions.items(), key=lambda kv: (-kv[1], kv[0])))
+    yield 'ok', 'not determined because of: ' + ', '.join(f'{q} {n}' for q, n in sorted(questions.items(),
+                                                                                    key=lambda kv: (-kv[1], api.by_number(kv[0]))))
     for pattern, need, limit in without_program(api):
         yield 'FOUND', f'no program holds the pattern {pattern}: it needs {need} nodes, its block allows {limit}'
     judged = sum(counts.values()) + sum(questions.values())
