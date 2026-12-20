@@ -33,9 +33,9 @@ Ein Literal ist kein `StrokeId`:
 (nothing)
 ```
 
-Eine `StrokeId` ist ein Schlüssel ([[EACH-21]]):
+Eine `StrokeId` ist ein Schlüssel ([[EACH-21]]); den Hinweis gibt es, weil der Körper keinen Zustand hat und nichts darin je Element stehen bleibt ([[COLL-56]]):
 
-```fuga clean open=smallness
+```fuga finding=W-HINWEIS-01@3 value=0
 (defrecord S (id StrokeId))
 (defop zaehle [(xs (List S))] -> Int
   (count (for-each [s xs :key s.id] 1)))

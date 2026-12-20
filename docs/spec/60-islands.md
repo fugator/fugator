@@ -234,7 +234,7 @@ class Clock:
 
 ![[ISLAND-30]]
 
-`tick-dt`, `tick-rate` und `now` kennt das Modell; die Werte von `tick-dt` und `now` geben [[TIME-04]] und [[TIME-03]] in [[74-time]]. Was ein `fn` liest, liest er dort, wo er steht, nicht dort, wo er aufgerufen wird (kern 3 Nr. 4); das hält das Modell ein, denn `tick-dt` hängt am Ort ([[EVERY-07]]), und der Körper eines `fn` rechnet dort, wo er steht ([[FN-03]]).
+`tick-dt`, `tick-rate` und `now` kennt das Modell; die Werte von `tick-dt` und `now` geben [[TIME-04]] und [[TIME-03]] in [[74-time]]. Was ein `fn` liest, liest er dort, wo er steht, nicht dort, wo er aufgerufen wird (kern 3 Nr. 4); das hält das Modell ein, denn `tick-dt` hängt am Ort ([[EVERY-07]]), und der Körper eines `fn` liest dort, wo er steht ([[FN-03]]), auch wo er an einem anderen Ort gerechnet wird ([[INCR-20]]).
 
 ```python
 TIME = ('tick-dt', 'now')

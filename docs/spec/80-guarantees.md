@@ -9,6 +9,7 @@ needs:
   - "[[20-expressions]]"
   - "[[54-types]]"
   - "[[60-islands]]"
+  - "[[71-incremental]]"
 ---
 # Zusagen und Annahmen
 
@@ -80,7 +81,7 @@ Nicht verglichen wird, wo der Prüfer an einem der beiden anhält, und wo keines
 (None, None, None)
 ```
 
-Ob ein Name in `p` vorkommt, sagt ein Blatt von `p`, das so heißt. Ob `p` ein Ausdruck ist und keine Definition, sagt [[TICK-03]]; Deklarationen ([[TICK-05]]) kennt das Modell nicht, an ihnen hält es an. Ob `p` eine Funktion liefert, wovon [[ZS-20]], [[ZS-21]] und [[ZS-23]] es ausnehmen ([[ADR-0063]], F5), sagt der Typ, den der Prüfer der Typen dem Wert von `main` gibt ([[54-types]]); eine Definition vor `p` kennt er dabei nicht, und ein Name, den sie brächte, hat hier keinen Typ. `wrapped` vergleicht `p` mit `p` in einer Form; hält der Prüfer schon an `p` an, gibt es nichts zu vergleichen, und die Form wird gar nicht erst beurteilt.
+Ob ein Name in `p` vorkommt, sagt ein Blatt von `p`, das so heißt. Ob `p` ein Ausdruck ist und keine Definition, sagt [[TICK-03]]; Deklarationen ([[TICK-05]]) kennt das Modell nicht, an ihnen hält es an. Ob `p` eine Funktion liefert, wovon [[ZS-20]], [[ZS-21]] und [[ZS-23]] es ausnehmen ([[ADR-0063]], F5), sagt der Typ, den der Prüfer der Typen dem Wert von `main` gibt ([[54-types]]); eine Definition vor `p` kennt er dabei nicht, und ein Name, den sie brächte, hat hier keinen Typ. `wrapped` vergleicht `p` mit `p` in einer Form; hält der Prüfer schon an `p` an, gibt es nichts zu vergleichen, und die Form wird gar nicht erst beurteilt. Ruft das Programm irgendwo `random`, `random2`, `random3` oder `new-id` auf, vergleicht es nicht: Die fünf Gesetze nehmen diese Aufrufe aus, auch über etwas, das `p` aufruft, und jede Hülle verschiebt ihre Aufrufstelle ([[RAND-02]]).
 
 ```python
 def occurs(name, text):
@@ -101,10 +102,20 @@ def gives_function(text):
     return isinstance(typ, Con) and typ.name == 'Fn'
 
 
+SITE_BOUND = ('random', 'random2', 'random3', 'new-id')       # calls that hang on their call site (RAND-02)
+
+
+def site_bound(text):
+    """Whether the program calls random or new-id anywhere, which the laws leave out."""
+    def calls(node):
+        return isinstance(node, Seq) and (is_call(node) and node.items[0].text in SITE_BOUND or any(calls(i) for i in node.items))
+    return any(calls(tree) for tree in read(text))
+
+
 def wrapped(text, judge, form):
     """Whether the program gives the same values and errors with its expression in the form; None where it is a
-    definition or the checker stops at it, and where same() does not tell."""
-    if not expression(text) or judge(text)[0] is None:
+    definition, calls random or new-id or the checker stops at it, and where same() does not tell."""
+    if not expression(text) or site_bound(text) or judge(text)[0] is None:
         return None
     return same(judge(text), judge(form.format(text)))
 ```
@@ -113,6 +124,8 @@ def wrapped(text, judge, form):
 >>> occurs('w', '(let [w 1] w)'), occurs('w', '(let [x 1] (+ x 1))')
 (True, False)
 >>> expression('(+ 1 2)'), expression('(defop g [] -> Int 1)')
+(True, False)
+>>> site_bound('(let [f (fn [] (new-id))] 1)'), site_bound('(hash-float 1)')
 (True, False)
 >>> gives_function('(fn [x] (* x 2.0))'), gives_function('(let [f (fn [x] (* x 2.0))] (f 1.0))'), gives_function('[(fn [x] x)]')
 (True, False, False)
@@ -139,3 +152,9 @@ Vier Zusagen sprechen über Läufe mit einem Swap oder einem Neustart ([[65-stor
 ![[ZS-28]]
 
 ![[ZS-29]]
+
+## Gehalten gleich
+
+Ob die Runtime etwas stehen lässt oder neu rechnet, ändert nichts, was ein Programm gibt ([[71-incremental]]). Auch diese Zusage spricht über ganze Programme: Ihre Funktion rechnet `p` selbst zweimal, einmal alles und einmal mit dem, was stehen bleibt; das Urteil, das sie bekommt, sagt ihr nur, ob das Modell `p` Werte gibt.
+
+![[ZS-30]]

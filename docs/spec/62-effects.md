@@ -317,7 +317,7 @@ Ein Parameter eines `defop` hat den Typ, den er nennt, auch `Unit`:
   1)
 ```
 
-Wo der Prüfer den Typ nicht sieht, ist das Programm nicht bestimmt: beim Parameter eines `fn`, bei einem `prev` und bei einem Typ, den das Modell nicht kennt, wie `Curve`.
+Wo der Prüfer den Typ nicht sieht, ist das Programm nicht bestimmt: beim Parameter eines `fn`, bei einem `prev` und bei einem Typ, den das Modell nicht kennt, wie `Mesh`.
 
 ```fuga clean value=1
 (let [f (fn [x] x 1)]
@@ -332,7 +332,7 @@ Wo der Prüfer den Typ nicht sieht, ist das Programm nicht bestimmt: beim Parame
 
 ```fuga clean open=library
 (defop f [(x Float)] -> Float x)
-(defop g [(v Curve)] -> Unit v (nothing))
+(defop g [(v Mesh)] -> Unit v (nothing))
 (f 1.0)
 ```
 
@@ -440,7 +440,7 @@ Ebenso ein `output` im Körper eines `fn`:
 
 Hinter `:key` verlangt [[COLL-58]] `E-REIN-02` am `send` in Zeile 1, im Delegate [[COLL-30]] `E-REIN-02` am `send` in Zeile 1, auch wenn der Delegate kein `fn` ist:
 
-```fuga clean open=effect-purity
+```fuga finding=W-HINWEIS-01@1 open=effect-purity
 (for-each [x [1 2] :key (do (send x -> p) x)]
   x)
 ```

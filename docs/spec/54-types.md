@@ -942,8 +942,8 @@ def key(got, node, t):
 PARTS = []                # functions(type, typing) -> the types of its fields or payloads, None for a type not theirs (chapter 56)
 
 
-def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn')):
-    """A part of the type without a fixed size: a collection or a function, also in a field or a payload; None if
+def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Curve')):
+    """A part of the type without a fixed size: a collection, a function or a curve (DRAW-01), also in a field or a payload; None if
     there is none. A type that holds itself has its finding already (TYPE-11)."""
     typ = resolved(typ)
     if not isinstance(typ, Con) or typ.name in met:
@@ -992,7 +992,7 @@ def fixed_size(typ, node, t):
 
 An der Stelle eines Typs steht ein Typ, den entschiedener Text nennt, ein Typ, den das Programm definiert, oder in der Signatur eines `defop` oder Interfaces eine Typvariable ([[TYPE-08]], [[TYPE-09]]); bei jedem anderen großgeschriebenen Namen hält das Modell an `library` an. Ein `defop` ist generisch: Jeder Gebrauch bekommt frische Typen für seine Typvariablen ([[ADR-0063]], Z4). Für den Lauf gibt das Kapitel jedem Ausdruck seinen Typ mit (`TYPED` in [[20-expressions]]): Ein Zahlliteral ohne Punkt, dessen Typ `Float` ist, ist dann ein `Float`.
 
-Einer dieser Typen ist `Id` ([[IFACE-01]], [[COLL-15]], [[EACH-21]]); einen Wert davon gibt nur die Bibliothek, etwa `new-id`. Ein `Id` vergleicht von selbst, und es ist ein Schlüssel:
+Einer dieser Typen ist `Id` ([[IFACE-01]], [[COLL-15]], [[EACH-21]]); einen Wert davon geben `event-id`, `new-id` und `id-of` ([[75-identity]]). Ein `Id` vergleicht von selbst, und es ist ein Schlüssel:
 
 ```fuga clean value=2
 (defop gleich [(a Id) (b Id)] -> Bool
@@ -1000,7 +1000,7 @@ Einer dieser Typen ist `Id` ([[IFACE-01]], [[COLL-15]], [[EACH-21]]); einen Wert
 2
 ```
 
-```fuga clean open=smallness
+```fuga finding=W-HINWEIS-01@2 value=2
 (defop zaehlen [(xs (List Id))] -> Int
   (count (for-each [x xs :key x] 1)))
 2
@@ -1012,6 +1012,8 @@ WITH_ONE_TYPE = ['List', 'Events']                     # the heads of types writ
 LIBRARY_TYPES = {}        # name -> the type of a name the library gives a type (chapter 73)
 NAMED = []                # functions(name, typing) -> True where the program defines a type of this name (chapters 56, 59)
 WAITING_TYPES = []        # functions(name) -> True where a type of this name waits for what another chapter reports or asks (chapter 70)
+BARE_TYPES = {}           # name -> function(node, typing) giving the type where a type of the library that needs an argument stands without it (chapter 77)
+WRITTEN = []              # functions(type, node, typing) told of each type written with one type as argument (chapter 77)
 
 
 def type_from(node, t, rigid=None):
@@ -1021,6 +1023,8 @@ def type_from(node, t, rigid=None):
         return ANY
     if is_name(node) and node.text in KNOWN:
         return Con(node.text)
+    if is_name(node) and node.text in BARE_TYPES and not any(named(node.text, t) for named in NAMED):
+        return BARE_TYPES[node.text](node, t)
     if is_name(node) and node.text in LIBRARY_TYPES and not any(named(node.text, t) for named in NAMED):
         return LIBRARY_TYPES[node.text]
     if is_name(node) and node.text[:1].islower() and rigid is not None:
@@ -1033,7 +1037,12 @@ def type_from(node, t, rigid=None):
     if is_call(node) and is_name(node.items[0]):
         head, args = node.items[0].text, node.items[1:]
         if head in WITH_ONE_TYPE and len(args) == 1 and not any(named(head, t) for named in NAMED):
-            return Con(head, (type_from(args[0], t, rigid),))
+            typ = Con(head, (type_from(args[0], t, rigid),))
+            for told in WRITTEN:
+                told(typ, node, t)
+            return typ
+        if head in BARE_TYPES and not args and not any(named(head, t) for named in NAMED):
+            return BARE_TYPES[head](node, t)
         if head == 'List':
             t.report('E-TYP-03', node.line, f'der Typ einer Liste trägt weder Größe noch Grenze: {text_of(node)}; Vorschlag: bounded')
             return ANY

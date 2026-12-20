@@ -48,9 +48,16 @@ Ein Enum kommt aus `defenum` ([[ENUM-01]]); hier hat jedes Element seinen eigene
   (let [n (+ (prev n 0) x)] n))
 ```
 
-Eine `Id` kommt aus der Bibliothek, etwa aus `new-id`; daran hält das Modell an (Kasten `library` in [[20-expressions]]):
+Eine `Id` kommt etwa aus `new-id` ([[ID-03]]). Ob `check` hier den Hinweis `W-KOSTEN-02` gibt, leitet das Modell nicht ab (Kasten `rates` in [[71-incremental]]):
 
-```fuga clean open=library
+```fuga clean open=rates
 (for-each [x [5 6] :key (new-id x)]
   (let [n (+ (prev n 0) x)] n))
+```
+
+Das `Id` hängt am Tick; ohne den Prüfer gerechnet, ist jedes Element in jedem Tick ein neues, und sein Zähler beginnt neu:
+
+```pycon
+>>> [show_value(v) for v, effects in run_ticks(read('(for-each [x [5 6] :key (new-id x)]\n  (let [n (+ (prev n 0) x)] n))'), 2)]
+['[5|6]', '[5|6]']
 ```

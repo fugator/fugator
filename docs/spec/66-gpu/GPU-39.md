@@ -6,7 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0058]]"
   - "[[ADR-0080]]"
-implementation: "Geometrie und Kurven kennt das Modell nicht (Kasten library in [[20-expressions]])."
+implementation: "Kein Operator des Modells rechnet aus einer Kurve ([[DRAW-04]]); was es täte, gehört der Bibliothek (Kasten library in [[20-expressions]]). Eine Kurve im GPU-Körper meldet schon [[GPU-24]] oder [[GPU-28]]."
 ---
 # GPU-39 Geometrie im Delegate lesen
 

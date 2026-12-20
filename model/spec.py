@@ -102,6 +102,8 @@ WAITING = ('proposed', 'interpretation', 'open')              # a status that wa
 SEALED = ('decided', 'rejected', 'superseded')                # a decision whose text no longer changes
 CORPUS = ('korpus', 'probe/v2/neu')                          # the folders of the corpus under brainstorming/ (ADR-0010 sentence 3)
 EXPECTS = re.compile(r'^(\S+) (?:none|(E-[A-Z]+-\d+)@([1-9]\d*)) \[\[([^\]|#\s]+)\]\]$')   # an entry under expects (ADR-0037 sentence 2)
+COVERS = re.compile(r'^kern (\d+(?:\.\d+)?) Nr\. ([1-9]\d*)((?: \[\[[^\]|#\s]+\]\])+)$')   # an entry under covers (ADR-0078 sentence 1)
+CARRIERS = ('rule', 'guarantee', 'assumption')                 # what may carry a sentence of kern.md (ADR-0078 sentence 3)
 ERRATUM = re.compile(r'^(\d{4}-\d\d-\d\d), (.+?): statt „(.+?)“ lies „(.*)“$')   # an entry under errata (ADR-0044 sentence 2)
 ALLOWED_IMPORTS = {'dataclasses', 'typing', 'math', 'struct', 'itertools', 'functools'}
 REFERENCES = {'open_question': ('open', 0), 'not_modelled': ('missing', 0), 'leave_open': (None, 1),
@@ -611,6 +613,9 @@ class Spec:
         for entry in self.expected():
             if entry[5]:
                 self.problems.append((entry[0].path, 1, entry[5]))
+        for note, key, links, defect in self.covered():
+            if defect:
+                self.problems.append((note.path, 1, defect))
         for note in self.notes.values():
             for b in note.blocks:
                 if b.lang == 'small' and small_shape(b) is None:
@@ -681,6 +686,40 @@ class Spec:
                 return f'expects of {file} from {link} no error, and another entry expects an error'
             return f'expects {code} in line {line} of {file} from {link}, and another entry expects no error'
         return [e[:5] + (against(*e),) for e in out]
+
+    def covered(self, items=None):
+        """ADR-0078 sentences 1 and 3: every entry under covers of a decision, whatever its status, as
+        (decision, (section, number), the names it links to, defect); defect is '' when there is none. Without
+        items, the numbered sentences of brainstorming/kern.md; where there are none, no entry is a defect for its sentence."""
+        if items is None:
+            items = kern_items(self.vault / 'brainstorming' / 'kern.md')
+        out = []
+        for note in self.notes.values():
+            if note.type != 'decision':
+                continue
+            seen = set()
+            for value in listed(note.meta.get('covers')):
+                m = COVERS.match(str(value))
+                if not m:
+                    out.append((note, None, [], f'covers "{value}", which is not "kern <X> Nr. <N> [[<rule>]] …"'))
+                    continue
+                key, links = (m.group(1), int(m.group(2))), [link.strip() for link in LINK.findall(m.group(3))]
+                where = f'covers kern {key[0]} Nr. {key[1]}'
+                defect = ''
+                if items and key not in items:
+                    defect = f'{where}, which is no numbered sentence of kern.md'
+                elif key in seen:
+                    defect = f'{where} a second time'
+                else:
+                    for link in links:
+                        other = self.notes.get(link)
+                        if other is None or other.type not in CARRIERS or other.status not in ('decided', 'proposed'):
+                            what = 'no note' if other is None else f'a {other.type} that is {other.status}'
+                            defect = f'{where} with {link}, which is {what}, not a rule, guarantee or assumption that is decided or proposed'
+                            break
+                seen.add(key)
+                out.append((note, key, links, defect))
+        return out
 
     def expectations(self):
         """ADR-0037 sentence 4: file -> the entries that are no defect, as (code, line, rule, decision)."""
@@ -952,6 +991,16 @@ def kern_rules(spec, items):
             if cited & numbered_sources(e.get('source') or '') or e.wording and not unquoted(e.wording, text):
                 through.setdefault(key, []).append(e.ident)
     return named, through
+
+
+def kern_covered(spec, items):
+    """Which numbered sentences of kern.md an entry under covers of a decided decision names, with no defect (ADR-0078
+    sentence 2): (section, number) -> the decisions."""
+    out = {}
+    for note, key, links, defect in spec.covered(items):
+        if note.status == 'decided' and key in items and not defect:
+            out.setdefault(key, []).append(note.name)
+    return out
 
 
 def code_lines(code):
@@ -1283,26 +1332,30 @@ def cmd_register(args):
 
 
 def cmd_sources(args):
-    """Which numbered sentences of kern.md have a rule, by name or through the sources they name (ADR-0072)."""
+    """Which numbered sentences of kern.md have a rule, by name, through the sources they name (ADR-0072) or through
+    a decision that names the rules carrying them (ADR-0078)."""
     spec = Spec(args['vault'])
     items = kern_items(Path(args['sources']) / 'kern.md')
     named, through = kern_rules(spec, items)
+    decided = kern_covered(spec, items)
     for key in sorted(named):
         if key not in items:
             print(f'  ERROR there is no source kern {key[0]} Nr. {key[1]} ({named[key]})')
     sections = sorted({s for s, _ in items}, key=lambda s: [int(p) for p in s.split('.')])
-    print('| section | sentences | with a rule | through its sources | without a rule |')
-    print('| --- | --- | --- | --- | --- |')
+    print('| section | sentences | with a rule | through its sources | through a decision | without a rule |')
+    print('| --- | --- | --- | --- | --- | --- |')
     for s in sections:
         nrs = sorted(n for sec, n in items if sec == s)
         have = [n for n in nrs if (s, n) in named]
         via = [n for n in nrs if (s, n) in through and (s, n) not in named]
-        rest = [n for n in nrs if (s, n) not in named and (s, n) not in through]
-        print(f"| {s} | {len(nrs)} | {len(have)} | {len(via)} | {', '.join(map(str, rest)) if have or via else 'all'} |")
+        put = [n for n in nrs if (s, n) in decided and (s, n) not in named and (s, n) not in through]
+        rest = [n for n in nrs if (s, n) not in named and (s, n) not in through and (s, n) not in decided]
+        print(f"| {s} | {len(nrs)} | {len(have)} | {len(via)} | {len(put)} | {', '.join(map(str, rest)) if have or via or put else 'all'} |")
     have = [k for k in items if k in named]
     via = [k for k in items if k in through and k not in named]
-    print(f'{len(have)} of {len(items)} numbered sentences have a rule, {len(via)} more through the sources they name; '
-          f'{len(items) - len(have) - len(via)} have none.')
+    put = [k for k in items if k in decided and k not in named and k not in through]
+    print(f'{len(have)} of {len(items)} numbered sentences have a rule, {len(via)} more through the sources they name, '
+          f'{len(put)} more through a decision; {len(items) - len(have) - len(via) - len(put)} have none.')
     return 0
 
 
@@ -1387,7 +1440,7 @@ def cmd_gaps(args):
     """What the specification still lacks; the list work for agents is cut from."""
     spec = Spec(args['vault'])
     items = kern_items(Path(args['sources']) / 'kern.md')
-    cited = set().union(*kern_rules(spec, items))
+    cited = set().union(*kern_rules(spec, items), kern_covered(spec, items))
     rules = [e for e in spec.entries() if e.kind == 'rule' and e.note.status != 'dropped']
     old = [e.ident for e in rules if not e.get('decisions')]
     boxes = [f'{b.ident} ({n.name})' for n in spec.notes.values() for b in n.boxes]
