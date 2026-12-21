@@ -90,7 +90,7 @@ BOX = re.compile(r'^> \[!missing\]\s+(\S+)\s*(.*)$')
 FENCE = re.compile(r'^```(\w*)[ \t]*(.*)$')
 EMBED = re.compile(r'^!\[\[([^\]|#]+)(#[^\]|]*)?\]\]\s*$')
 LINK = re.compile(r'\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]')
-SHAPES = {'rule': r'[A-Z]+-\d\d', 'question': r'NR-\d\d', 'guarantee': r'ZS-\d\d', 'assumption': r'AN-\d\d', 'decision': r'ADR-\d{4}'}
+SHAPES = {'rule': r'[A-Z]+-\d\d', 'question': r'NR-[1-9]?\d\d', 'guarantee': r'ZS-\d\d', 'assumption': r'AN-\d\d', 'decision': r'ADR-\d{4}'}
 STATUS = {'rule': ('proposed', 'decided', 'interpretation', 'dropped'), 'question': ('open', 'answered'),
           'guarantee': ('proposed', 'decided'), 'assumption': ('proposed', 'decided'),
           'decision': ('draft', 'proposed', 'decided', 'rejected', 'superseded'), 'chapter': ('draft', 'accepted')}
@@ -305,6 +305,11 @@ def links_of(value):
     return [m.group(1).strip() for v in listed(value) for m in LINK.finditer(str(v))]
 
 
+def by_number(name):
+    """A key that orders the numbers in a name by their value: NR-100 after NR-99 (ADR-0095 sentence 3)."""
+    return [int(part) if i % 2 else part for i, part in enumerate(re.split(r'([0-9]+)', name))]
+
+
 def sections(note):
     """(the text of a heading, that text and the text below it up to the next heading) for each heading outside a block."""
     out, block = [], False
@@ -372,7 +377,7 @@ class Spec:
         self.vault = Path(vault)
         self.problems = []           # (path, line, text)
         self.notes = {}
-        for path in sorted(self.vault.rglob('*.md')):
+        for path in sorted(self.vault.rglob('*.md'), key=lambda p: [by_number(part) for part in p.parts]):
             if any(part in LEFT_OUT for part in path.relative_to(self.vault).parts):
                 continue
             note = parse_note(path)
@@ -742,7 +747,8 @@ class Spec:
 
     def waiting(self):
         """What waits for a decision: (status, type, name, title)."""
-        return sorted((n.status, n.type, n.name, n.meta.get('title', '')) for n in self.notes.values() if n.status in WAITING)
+        return sorted(((n.status, n.type, n.name, n.meta.get('title', '')) for n in self.notes.values() if n.status in WAITING),
+                      key=lambda row: (row[0], row[1], by_number(row[2]), row[3]))
 
     def register(self):
         """Rows (entry, notes); notes say what a rule, question, guarantee or assumption still lacks."""
@@ -855,9 +861,10 @@ class Spec:
 
     def api(self):
         """What a driver is given: the public names of the model, the patterns of small programs, the corpus with what
-        is expected of it, and every guarantee, counted on the way."""
+        is expected of it, the key that orders names by the value of their numbers, and every guarantee, counted on
+        the way."""
         api = types.SimpleNamespace(**self.ns, SMALL=self.small(), SMALL_TOP=self.small_top(), CORPUS=CORPUS,
-                                    EXPECTS=self.expectations())
+                                    EXPECTS=self.expectations(), by_number=by_number)
         guarantees = dict(self.ns.get('GUARANTEES', {}))
 
         def counted(ident, about, holds):
@@ -1280,7 +1287,7 @@ def cmd_check(args):
         for name, verdict, text in spec.run_drivers(args['drivers']):
             ok = ok and verdict not in ('FOUND', 'CRASH')
             print(f'  {verdict:8} {name}: {text}')
-        for ident, (seen, failed, apart) in sorted(spec.cases.items()):
+        for ident, (seen, failed, apart) in sorted(spec.cases.items(), key=lambda kv: by_number(kv[0])):
             if seen == 0:
                 ok = False
                 print(f'  FAIL     guarantee {ident}: no driver put a case before it')
@@ -1551,7 +1558,7 @@ def cmd_verdicts(args):
     for (text, size), ticks in sorted(programs.items(), key=lambda kv: (kv[0][0], kv[0][1] or ())):
         case = text if size is None else f'size={size[0]}x{size[1]} {text}'
         print(json.dumps(['examples', case, example_verdict(spec.ns, text, ticks, size)], ensure_ascii=False))
-    for name, text in sorted(sessions):
+    for name, text in sorted(sessions, key=lambda session: (by_number(session[0]), session[1])):
         sources = [e.source.rstrip('\n') for e in doctest.DocTestParser().get_examples(text)]
         for k, outcome in enumerate(session_outcomes(spec, name, text)):
             print(json.dumps(['sessions', '\n'.join([name] + sources[:k + 1]), outcome], ensure_ascii=False))
@@ -1754,18 +1761,18 @@ def cmd_risk(args):
                 lines.append(f'  {shown}: before {json.dumps(inputs.get(case, before.get(case, ["open"])), ensure_ascii=False)}, '
                              f'now {json.dumps(after.get(case, ["open"]), ensure_ascii=False)}')
             if answered:
-                stops = sorted({before[case][1] for case in answered})
+                stops = sorted({before[case][1] for case in answered}, key=by_number)
                 found.append(('C', f"{len(answered)} programs that stopped at an open question ({', '.join(stops)}) now get a verdict; "
                                    'a question is answered by a decision', 'model'))
             if told:
-                stops = sorted({inputs[case][1] for case in told})
+                stops = sorted({inputs[case][1] for case in told}, key=by_number)
                 found.append(('C', f"{len(told)} inputs of sessions that stopped at an open question ({', '.join(stops)}) now give a "
                                    'result or a fault of the program; a question is answered by a decision', 'model'))
             if changed or withdrawn:
                 found.append(('B', f'{len(changed) + len(withdrawn)} verdicts the model already gave change', 'model'))
     worst = max((c for c, _, _ in found), key=ORDER.index, default='A')
     print(f'Risk against {name}: {len(found)} findings')
-    for cls, reason, rel in sorted(found, key=lambda f: (-ORDER.index(f[0]), f[2])):
+    for cls, reason, rel in sorted(found, key=lambda f: (-ORDER.index(f[0]), by_number(f[2]))):
         if cls != 'A' or args['verbose']:
             print(f'  {cls:4} {rel}: {reason}')
     quiet = sum(1 for c, _, _ in found if c == 'A')

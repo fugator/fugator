@@ -21,7 +21,7 @@ Das erste Beispiel von F1: Der Strich kommt zur Zeit 2/120 s; der erste Tick von
 (defisland welt :tick 120
   :in [(pen (Events PenEvent) :from stift)]
   (let [z (+ (prev z 0) (count pen))] z))
-;; @ 2 stift pen (Committed (PenStroke :id (StrokeId 1) :curve (curve) :width 2.0))
+;; @ 2 stift pen (Committed (PenStroke :id (StrokeId 1) :curve (curve (list PenSample)) :width 0.008))
 ```
 
 Zustellen kann das Modell ein Event eines Geräts erst, wenn es dessen Typ kennt. `PenStroke` kennt es noch nicht, mit `use` wie ohne; es hält an, wenn der Lauf beginnt und das Drehbuch den Wert rechnet:
@@ -29,7 +29,7 @@ Zustellen kann das Modell ein Event eines Geräts erst, wenn es dessen Typ kennt
 ```fuga clean open=library
 (Pen stift)
 (count (port stift pen))
-;; @ 2 stift pen (Committed (PenStroke :id 1 :width 2.0))
+;; @ 2 stift pen (Committed (PenStroke :id 1 :width 0.008))
 ```
 
 Ein eigenes `PenEvent` ist ein anderer Typ als das des Moduls `input` ([[MOD-04]], Z4); die Art des Ports `pen` kennt das Modell nicht, und es hält an ([[PORT-17]]):
