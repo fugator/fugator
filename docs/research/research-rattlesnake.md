@@ -1,6 +1,6 @@
 # rattlesnake: Prüfung für die Engine
 
-Stand: 21.12.2026. Geprüft per Klon von [BastianMIllan/rattlesnake](https://github.com/BastianMIllan/rattlesnake), Commit `e1e64da` vom 18.12.2026, gegen Fugator `main` bei `8445a0d`. Die Historie besteht aus zwei Commits; über das Tempo der Entwicklung sagt das Repo nichts.
+Stand: 21.12.2026. Geprüft per Klon von [BastianMIllan/rattlesnake](https://github.com/BastianMIllan/rattlesnake), Commit `e1e64da` vom 18.12.2026, gegen Fugator `main` bei `8445a0d`. Bis `e1e64da` besteht die Historie aus zwei Commits. Danach kamen auf dem Zweig `research/j3` bis zum 21.12.2026 acht weitere dazu, darunter ein Lauf ab beliebigem Zustand und ein bewiesener JIT nach x86-64 (J1 bis J3); diese Notiz sieht sie nicht an.
 
 Nichts in dieser Notiz ist entschieden. Teil 2 ist eine Vorlage für die Arbeit an der Geschwindigkeit der Engine, Teil 3 hält zwei Ideen für später fest, Teil 4 nennt, was Fugator von rattlesnake schon hat.
 
@@ -47,7 +47,7 @@ Nach Runde 3 ist rattlesnake auf allen 12 gemessenen Programmen schneller als Ag
 - **Ein schneller Pfad ergibt je Tick dasselbe wie der allgemeine.** Dieselben Werte, Befunde und Wirkungen, auf der CPU auf das Bit; [[ADR-0054]] Satz 2 misst ohnehin je Tick. [[ZS-30]] ist schon eine Zusage dieser Art: Ob die Runtime einen reinen Ausdruck neu rechnet oder stehen lässt, ändert nichts.
 - **Ganz oder gar nicht, auch bei Wirkungen.** Bricht ein schneller Pfad ab, steht der Zustand des Ticks wie vorher, und er hat keine Wirkung ([[62-effects]]) ausgelöst, bevor der allgemeine Pfad übernimmt.
 - **Beide Pfade prüfen.** Das Modell tut das für [[ZS-30]] schon: `both_runs` in [[71-incremental]] rechnet ein Programm einmal ganz und einmal mit stehen gelassenen Werten und vergleicht jeden Tick. Für die Engine hieße das: Ein schneller Pfad lässt sich abschalten, und der Vergleich mit dem Modell läuft mit und ohne ihn. Ein Test der Engine, dass beide Pfade dieselben Bits ergeben, ist eine Relation im Sinn von `AGENTS.md` Regel 30, keine erwartete Ausgabe.
-- **Fakten aus der Prüfung mitnehmen.** Was der Checker vor dem Lauf feststellt (Typen, Reinheit, Ort auf CPU oder GPU, Kausalität; Befunde `E-TYP`, `E-REIN`, `E-GPU`, `E-KAUSAL`), kann die Engine in ihren Datenstrukturen festhalten, damit die heiße Schleife es nicht neu prüft. Ohne `unsafe` ([[ADR-0059]] Satz 3) heißt das in Rust meist: einen Bereich einmal prüfen, dann über Slices und Iteratoren gehen.
+- **Fakten aus der Prüfung mitnehmen.** Was der Prüfer vor dem Lauf feststellt (Typen, Reinheit, Ort auf CPU oder GPU, Kausalität; Befunde `E-TYP`, `E-REIN`, `E-GPU`, `E-KAUSAL`), kann die Engine in ihren Datenstrukturen festhalten, damit die heiße Schleife es nicht neu prüft. Ohne `unsafe` ([[ADR-0059]] Satz 3) heißt das in Rust meist: einen Bereich einmal prüfen, dann über Slices und Iteratoren gehen.
 - **Messen wie dort.** Was gemessen wird, steht vorher fest (nur die Ticks, ohne Lesen und Prüfen). Bestes von N, eine Tabelle je Runde, Verworfenes mit Grund. Als Last taugt nur, wofür das Modell Werte gibt, denn wo es nicht bestimmt ist, gibt auch die Engine keinen Wert; über den Korpus bestimmt das Modell heute fast nichts (`model/drivers/korpus.py`). Naheliegend sind kleine Programme je Form (`fold`, `for-each`, `prev` …) mit großen Sammlungen und vielen Ticks, wie die Schleifen je Instruktion in `bench/micro.sh`. Wo die Messungen liegen, ist offen; die Berichte der Spikes liegen in `docs/research/`.
 
 ## 3. Ideen für später
@@ -58,7 +58,7 @@ Die Jagd (`difftest/hunt.sh`, `hunt.py`) lässt jeden Fall auf Agaves Interprete
 
 ### V2. Beschädigte Texte für das Lesen
 
-Der Lader von rattlesnake, der nicht bewiesen ist, wird an 40.730 beschädigten Kopien echter ELF-Dateien gegen Agaves Lader geprüft (`difftest/run-elf.sh`, `elfs.py mutate`). Bei Fugator fehlt eine solche Quelle für das Lesen: Die kleinen Programme entstehen aus Mustern und sind immer lesbar, Befunde `E-READ` kommen nur aus Beispielen von Hand, vor allem in [[10-reading]]. Beschädigte Kopien von Beispielen und Programmen des Korpus (eine Klammer weg, ein Zeichen im Literal geändert, ein Token vertauscht) gäben Fälle, an denen Modell und Engine beim Lesen und Prüfen dieselben Befunde geben müssen ([[ADR-0054]] Satz 2).
+Der Lader von rattlesnake, dessen Gleichheit mit Agaves Lader nicht bewiesen ist, wird an 40.730 beschädigten Kopien echter ELF-Dateien gegen Agaves Lader geprüft (`difftest/run-elf.sh`, `elfs.py mutate`). Bei Fugator fehlt eine solche Quelle für das Lesen: Die kleinen Programme entstehen aus Mustern und sind immer lesbar, Befunde `E-READ` kommen nur aus Beispielen von Hand, vor allem in [[10-reading]]. Beschädigte Kopien von Beispielen und Programmen des Korpus (eine Klammer weg, ein Zeichen im Literal geändert, ein Token vertauscht) gäben Fälle, an denen Modell und Engine beim Lesen und Prüfen dieselben Befunde geben müssen ([[ADR-0054]] Sätze 2 und 3).
 
 ## 4. Schon vorhanden
 
@@ -66,7 +66,7 @@ Der Lader von rattlesnake, der nicht bewiesen ist, wird an 40.730 beschädigten 
 - **`Float` auf der CPU.** Das Modell rechnet in binary64 und rundet exakt auf binary32; dass das für `+`, `-`, `*` und `/` dieselben Bits gibt wie binary32 direkt, begründet [[NUM-11]] im Code (53 ≥ 2·24 + 2), [[76-camera]] ebenso für die Wurzel. Die Engine wird in binary32 rechnen, also prüft der Vergleich nach [[ADR-0054]] das Modell zugleich gegen die Hardware.
 - **Nicht Modelliertes zählen.** rattlesnake beendet einen Lauf an einem nicht modellierten Syscall mit `NotModeled` und zählt ihn gesondert. `small.py` zählt schon, wie sich die kleinen Programme auf die drei Urteile verteilen und an welcher offenen Frage das dritte stoppt.
 
-Offen bleibt hier nur ein Orakel, das bisher allein im Blueprint steht: hokusai für Brushes nach libmypaint (`blueprint-v4.md`, „Testorakel“). Kommen Brushes in die Spezifikation, bräuchten sie eine Annahme mit Prüfung wie AN-01 bis AN-03.
+Offen bleibt hier ein Orakel, das bisher allein im Blueprint steht: hokusai für Brushes nach libmypaint (`blueprint-v4.md`, „Testorakel“). Weitere, die ebenfalls nur dort stehen, nennt sein Abschnitt 16 unter „Orakel und Proben“, etwa „unoptimiert gegen optimiert“ an zufällig erzeugten Patches und „Konformitätssuite, LLM-Korpus“ für Parser, Printer und Typcheck. Kommen Brushes in die Spezifikation, bräuchten sie eine Annahme mit Prüfung wie AN-01 bis AN-03.
 
 ## Nicht übernommen
 
