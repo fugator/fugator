@@ -5,7 +5,7 @@ title: "Hinweis, wenn etwas in jedem Tick läuft"
 status: decided
 decisions:
   - "[[ADR-0085]]"
-implementation: "keiner: Die Raten leitet das Modell nicht ab; wo ein Programm `now` liest und etwas enthält, das nicht klein ist, hält es an (Kasten `rates` in [[71-incremental]]), an `random`, `new-id` und nativem Code ohnehin (Kasten `library`)"
+implementation: "keiner: Die Raten leitet das Modell nicht ab; wo ein Programm `now`, `random` oder `new-id` liest und etwas enthält, das nicht klein ist, hält es an (Kasten `rates` in [[71-incremental]]), an nativem Code ohnehin (Kasten `library`)"
 ---
 # INCR-28 Hinweis, wenn etwas in jedem Tick läuft
 

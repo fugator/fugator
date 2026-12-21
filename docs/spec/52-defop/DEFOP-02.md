@@ -2,7 +2,7 @@
 type: rule
 id: DEFOP-02
 title: "Ein Operator"
-status: proposed
+status: decided
 source: "kern 3 Nr. 1 (W3, E2)"
 ---
 # DEFOP-02 Ein Operator

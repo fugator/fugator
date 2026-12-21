@@ -2,7 +2,7 @@
 type: rule
 id: PURE-22
 title: "Eine Methode ist umgebungsfrei"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0042]]"
 diagnostic: E-FREI-01

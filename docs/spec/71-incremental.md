@@ -376,7 +376,7 @@ L S  [3]
 > „Klein“ gilt je Ausprägung (kern 9.4): Ob im Körper eines Operators oder eines `for-each` etwas steht, das nicht klein ist, kann an der Funktion hängen, die ein Aufruf als Argument gibt, und daran, wo der Körper läuft. Das Modell leitet „klein“ je Definition ab. Wo es fragt, ob der Körper eines Operators oder eines `for-each` etwas rechnet, das nicht klein ist, und der Körper eine Funktion aufruft, die ein Parameter, ein Binder oder ein anderer Wert nennt als ein `fn` oder ein Operator, den ein `let` an den Namen bindet, hält es an ([[INCR-18]]). Ebenso, wo [[COLL-56]] fragt, ob im Körper eines `for-each` etwas je Element stehen bleibt, und der `for-each` im Körper eines `fn` oder eines Operators steht, der als Wert weitergeht: an einen Parameter, an einen anderen Namen oder an etwas anderes als eine Form über eine Sammlung.
 
 > [!missing] rates
-> Die Raten, nach denen `check` den Hinweis `W-KOSTEN-02` gibt ([[INCR-28]], [[INCR-29]], [[INCR-30]]), leitet das Modell nicht ab. Sie beginnen bei `now`, `random`, `new-id` und nativem Code ([[INCR-13]]); an den drei letzten hält das Modell ohnehin an (Kasten `library` in [[20-expressions]]). Welche Rate `tick-dt` und `tick-rate` haben, sagt kein Text. Liest ein Programm `now`, `tick-dt` oder `tick-rate` und steht darin etwas, das nicht klein ist, hält das Modell deshalb an, auch im Körper eines `every-when`: eine Liste, eine Form über eine Sammlung oder ein Aufruf eines rekursiven Operators ([[INCR-18]]). Was der Körper eines Operators oder eines `fn` rechnet, steht selbst im Programm; ob ein Operator der Bibliothek klein ist, fragt das Modell dafür nicht, denn an einem, den es nicht kennt, hält es ohnehin an. Eine Liste genügt, und die Meldung nennt sie:
+> Die Raten, nach denen `check` den Hinweis `W-KOSTEN-02` gibt ([[INCR-28]], [[INCR-29]], [[INCR-30]]), leitet das Modell nicht ab. Sie beginnen bei `now`, `random`, `new-id` und nativem Code ([[INCR-13]]); an nativem Code hält das Modell ohnehin an (Kasten `library` in [[20-expressions]]). Welche Rate `tick-dt` und `tick-rate` haben, sagt kein Text. Liest ein Programm `now`, `tick-dt`, `tick-rate`, `random`, `random2`, `random3` oder `new-id` und steht darin etwas, das nicht klein ist, hält das Modell deshalb an, auch im Körper eines `every-when`: eine Liste, eine Form über eine Sammlung oder ein Aufruf eines rekursiven Operators ([[INCR-18]]). Was der Körper eines Operators oder eines `fn` rechnet, steht selbst im Programm; ob ein Operator der Bibliothek klein ist, fragt das Modell dafür nicht, denn an einem, den es nicht kennt, hält es ohnehin an. Eine Liste genügt, und die Meldung nennt sie:
 
 ```fuga clean open=rates
 [(seconds now)]
@@ -385,13 +385,19 @@ L S  [3]
 ```pycon
 >>> gather(read('[(seconds now)]')).undetermined
 ['rates: ob [(seconds now)] in Zeile 1 in jedem Tick läuft']
+>>> gather(read('[(random)]')).undetermined
+['rates: ob [(random)] in Zeile 1 in jedem Tick läuft']
 ```
 
 ```python
+RATED = ('random', 'random2', 'random3', 'new-id')      # calls whose value changes in every tick (INCR-13, RAND-07)
+
+
 def rates(facts):
-    """Where the model stops: a program that reads now, tick-dt or tick-rate and has something that is not small
-    (INCR-28)."""
-    if not any(u.name in READ_NAMES and u.binding is None for u in facts.uses):
+    """Where the model stops: a program that reads now, tick-dt, tick-rate, random or new-id and has something that
+    is not small (INCR-28)."""
+    if not any(u.name in READ_NAMES and u.binding is None for u in facts.uses) and not any(
+            is_call(n) and n.items[0].text in RATED for tree in facts.top for n in nodes_in(tree)):
         return
     calls = {u.path for u, d in operator_names(facts) if recursive(d, facts)}
     for node in (n for tree in facts.top for n in nodes_in(tree)):

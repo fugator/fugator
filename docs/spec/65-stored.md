@@ -241,6 +241,7 @@ Ein Lauf ist eine `Session`: die Islands des Programms, ihre Zellen, wie viele T
 ```python
 SWAPS = []                # function(session, trees, confirm) -> the session after a swap to the program (69-swap)
 RESTARTED = []            # functions(), told that the host starts anew (chapter 71)
+RESUMED = []              # functions(islands before, islands after, names), told which islands resume after a restart (75-identity)
 
 
 @dataclass
@@ -297,6 +298,8 @@ def restart(s, trees, confirm):
     now = DISPLAY.begins(s.done['main'])
     carried = {n: (s.cells[n], s.done[n]) for n, head in s.islands.heads.items() if resumes(head)}
     again = begin(s.islands.trees, left(s.islands), now, carried)
+    for note in RESUMED:
+        note(s.islands, again.islands, carried)
     for n, k in again.done.items():
         clock = again.islands.clock(n)
         if n not in carried and clock.begins(k) != now:
