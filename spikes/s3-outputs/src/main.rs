@@ -26,9 +26,14 @@ USAGE: s3-outputs [FLAGS]
   --monitors all|0,2     monitors to open a window on, by the index of --list (default: all)
   --windowed             open normal windows instead of fullscreen ones (for a machine without displays)
   --windows N            with --windowed: the number of windows (default 2)
-  --threads per-window|one
-                         one render thread per window, or one thread that renders all windows in turn
-                         (default per-window)
+  --threads per-window|one|one-naive
+                         per-window: one render thread per window (default).
+                         one: one thread for all windows; it presents a window when that window is due by its
+                         own refresh period, and forces the present mode to Mailbox (else Immediate) so that
+                         no present blocks the thread. The summary says which mode ran.
+                         one-naive: one thread that steps every window in turn, each step blocking in
+                         get_current_texture/present with the chosen present mode; all windows then run at the
+                         rate of the slowest one (a data point, not a fair comparison)
   --present fifo|mailbox|immediate
                          present mode (default fifo)
   --latency 1|2          desired_maximum_frame_latency (default 2)
@@ -95,13 +100,20 @@ fn now_ns() -> u64 {
     START.get_or_init(Instant::now).elapsed().as_nanos() as u64
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Threads {
+    PerWindow,
+    One,
+    OneNaive,
+}
+
 #[derive(Clone)]
 struct Opts {
     list: bool,
     monitors: Option<Vec<usize>>,
     windowed: bool,
     windows: usize,
-    one_thread: bool,
+    threads: Threads,
     present: wgpu::PresentMode,
     latency: u32,
     backends: wgpu::Backends,
@@ -118,7 +130,7 @@ fn parse_args() -> Result<Opts, String> {
         monitors: None,
         windowed: false,
         windows: 2,
-        one_thread: false,
+        threads: Threads::PerWindow,
         present: wgpu::PresentMode::Fifo,
         latency: 2,
         backends: wgpu::Backends::PRIMARY,
@@ -159,10 +171,15 @@ fn parse_args() -> Result<Opts, String> {
                     .map_err(|e| format!("--windows: {e}"))?
             }
             "--threads" => {
-                o.one_thread = match value("--threads")?.as_str() {
-                    "per-window" => false,
-                    "one" => true,
-                    v => return Err(format!("--threads {v}: expected per-window or one")),
+                o.threads = match value("--threads")?.as_str() {
+                    "per-window" => Threads::PerWindow,
+                    "one" => Threads::One,
+                    "one-naive" => Threads::OneNaive,
+                    v => {
+                        return Err(format!(
+                            "--threads {v}: expected per-window, one or one-naive"
+                        ));
+                    }
                 }
             }
             "--present" => {
@@ -378,6 +395,8 @@ struct Shared {
     events: Mutex<Vec<String>>,
     compiles: Mutex<Vec<(u64, u64)>>,
     stop: AtomicBool,
+    /// Time of the `Device::destroy` call of `--destroy-after`, 0 if none was made.
+    destroyed_at: AtomicU64,
     probe_lines: Mutex<String>,
 }
 
@@ -408,8 +427,20 @@ struct Renderer {
     frame: u32,
     recs: Vec<Rec>,
     failures: u32,
-    /// Set after a rebuild: when the loss happened, until the first frame is presented.
-    recovering_from: Option<(u64, u64)>,
+    /// Set after a rebuild, until the first frame is presented.
+    recovering_from: Option<Recovery>,
+    /// The time between presents this window is paced by in `--threads one`.
+    period: Duration,
+}
+
+#[derive(Clone, Copy)]
+struct Recovery {
+    /// When the loss was noticed.
+    noticed_at: u64,
+    /// When the rebuild began.
+    rebuilt_at: u64,
+    /// The last present of this window before the loss, if there was one.
+    last_before: Option<u64>,
 }
 
 impl Renderer {
@@ -424,15 +455,36 @@ impl Renderer {
             .create_surface(out.window.clone())
             .map_err(|e| format!("create_surface: {e}"))?;
         let caps = surface.get_capabilities(&gpu.adapter);
-        let mode = if caps.present_modes.contains(&shared.opts.present) {
+        let wanted = if shared.opts.threads == Threads::One {
+            // One thread paced by the refresh period: no present may block.
+            if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+                wgpu::PresentMode::Mailbox
+            } else {
+                wgpu::PresentMode::Immediate
+            }
+        } else {
             shared.opts.present
+        };
+        let mode = if caps.present_modes.contains(&wanted) {
+            wanted
         } else {
             shared.event(format!(
-                "window {}: present mode {:?} not offered ({:?}), using Fifo",
-                out.index, shared.opts.present, caps.present_modes
+                "window {}: present mode {wanted:?} not offered ({:?}), using Fifo",
+                out.index, caps.present_modes
             ));
             wgpu::PresentMode::Fifo
         };
+        shared.event(format!(
+            "window {}: threads {:?}, present mode {mode:?}{}",
+            out.index,
+            shared.opts.threads,
+            swap_chain_identity(&surface, out.index)
+        ));
+        let period = Duration::from_secs_f64(if out.refresh_mhz > 0 {
+            1000.0 / out.refresh_mhz as f64
+        } else {
+            1.0 / 60.0
+        });
         let size = out.size.load(Ordering::Relaxed);
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -471,6 +523,7 @@ impl Renderer {
             recs: Vec::new(),
             failures: 0,
             recovering_from: None,
+            period,
         })
     }
 
@@ -498,21 +551,28 @@ impl Renderer {
         let (tex, suboptimal) = match tex {
             wgpu::CurrentSurfaceTexture::Success(t) => (t, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(t) => (t, true),
-            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+            wgpu::CurrentSurfaceTexture::Occluded => {
                 thread::sleep(Duration::from_millis(2));
                 return true;
             }
-            wgpu::CurrentSurfaceTexture::Outdated => {
-                surface.configure(&self.gpu.device, &self.config);
-                return true;
-            }
-            wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Validation => {
-                // Either the device is gone (the callback says so, or soon will) or only this surface.
+            other => {
+                // Timeout, Outdated, Lost or Validation. The device may be gone without a callback so far:
+                // wgpu fires the lost callback only from a poll, so poll, and count the tries in a row.
+                let what = match other {
+                    wgpu::CurrentSurfaceTexture::Timeout => "Timeout",
+                    wgpu::CurrentSurfaceTexture::Outdated => "Outdated",
+                    wgpu::CurrentSurfaceTexture::Lost => "Lost",
+                    _ => "Validation",
+                };
+                if what == "Outdated" {
+                    surface.configure(&self.gpu.device, &self.config);
+                }
+                let _ = self.gpu.device.poll(wgpu::PollType::Poll);
                 self.failures += 1;
                 if self.failures == 30 {
-                    self.gpu.loss.mark(
-                        "no frame for 30 tries (get_current_texture: Lost or Validation)".into(),
-                    );
+                    self.gpu.loss.mark(format!(
+                        "no frame for 30 tries in a row (last get_current_texture: {what})"
+                    ));
                 }
                 thread::sleep(Duration::from_millis(10));
                 return true;
@@ -571,17 +631,38 @@ impl Renderer {
             after_submit: t2,
             after_present: t3,
         });
-        if let Some((lost_at, rebuilt_at)) = self.recovering_from.take() {
+        if let Some(rec) = self.recovering_from.take() {
+            let gap = rec.last_before.map_or("no frame before".to_string(), |b| {
+                format!(
+                    "{:.1} ms without a picture (last present before the loss to first after)",
+                    (t3 - b) as f64 / 1e6
+                )
+            });
+            let destroyed = shared.destroyed_at.load(Ordering::SeqCst);
+            let since_destroy = if destroyed > 0 {
+                format!(
+                    ", {:.1} ms after the destroy call",
+                    (t3 - destroyed) as f64 / 1e6
+                )
+            } else {
+                String::new()
+            };
             shared.event(format!(
-                "window {}: first frame after the loss presented {:.1} ms after the loss, {:.1} ms after the rebuild began",
+                "window {}: first frame after the loss: {gap}{since_destroy}; {:.1} ms after the loss was noticed, {:.1} ms after the rebuild began",
                 self.out.index,
-                (t3 - lost_at) as f64 / 1e6,
-                (t3 - rebuilt_at) as f64 / 1e6
+                (t3 - rec.noticed_at) as f64 / 1e6,
+                (t3 - rec.rebuilt_at) as f64 / 1e6
             ));
         }
         self.frame += 1;
-        if self.out.index == 0 && shared.opts.probe && matches!(self.frame, 120 | 240 | 360) {
-            probe_present(shared, &self.gpu, self.surface.as_ref(), self.frame);
+        if shared.opts.probe && matches!(self.frame, 120 | 240 | 360) {
+            probe_present(
+                shared,
+                &self.gpu,
+                self.surface.as_ref(),
+                self.frame,
+                self.out.index,
+            );
         }
         true
     }
@@ -591,6 +672,7 @@ impl Renderer {
         let began = now_ns();
         let lost_at = self.gpu.loss.at_ns.load(Ordering::SeqCst);
         let old_generation = self.gpu.generation;
+        let last_before = self.recs.last().map(|r| r.after_present);
         // The old surface goes first: a window has one surface at a time.
         self.surface = None;
         let new_gpu = {
@@ -600,7 +682,7 @@ impl Renderer {
                 current
             } else {
                 shared.event(format!(
-                    "device lost ({}); rebuilding adapter, device and pipeline from window {}",
+                    "device loss noticed ({}); rebuilding adapter, device and pipeline from window {}",
                     self.gpu.loss.reason.lock().unwrap(),
                     self.out.index
                 ));
@@ -632,7 +714,11 @@ impl Renderer {
             match Renderer::new(shared, self.out.clone(), new_gpu.clone(), self.frame) {
                 Ok(mut r) => {
                     r.recs = recs;
-                    r.recovering_from = Some((lost_at, began));
+                    r.recovering_from = Some(Recovery {
+                        noticed_at: lost_at,
+                        rebuilt_at: began,
+                        last_before,
+                    });
                     *self = r;
                     return;
                 }
@@ -656,10 +742,39 @@ fn render_thread(
     shared: Arc<Shared>,
     mut renderers: Vec<Renderer>,
 ) -> Vec<(Arc<Output>, Vec<Rec>)> {
-    while !shared.stop.load(Ordering::SeqCst) {
-        for r in renderers.iter_mut() {
+    if shared.opts.threads == Threads::One {
+        // Paced: serve the window whose next refresh comes first, at its own period.
+        let mut due: Vec<Instant> = vec![Instant::now(); renderers.len()];
+        while !shared.stop.load(Ordering::SeqCst) {
+            let (i, at) = due
+                .iter()
+                .copied()
+                .enumerate()
+                .min_by_key(|&(_, t)| t)
+                .expect("at least one renderer");
+            // Sleep to just before the due time, then wait the last millisecond in a yielding loop.
+            while Instant::now() + Duration::from_millis(1) < at
+                && !shared.stop.load(Ordering::SeqCst)
+            {
+                thread::sleep(Duration::from_micros(500));
+            }
+            while Instant::now() < at {
+                thread::yield_now();
+            }
+            let r = &mut renderers[i];
             if !r.step(&shared) {
                 r.rebuild(&shared);
+            }
+            let next = at + r.period;
+            // Behind by more than a period: do not try to catch up with a burst of frames.
+            due[i] = next.max(Instant::now());
+        }
+    } else {
+        while !shared.stop.load(Ordering::SeqCst) {
+            for r in renderers.iter_mut() {
+                if !r.step(&shared) {
+                    r.rebuild(&shared);
+                }
             }
         }
     }
@@ -667,11 +782,69 @@ fn render_thread(
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Identity of a window's swap chain (PresentMon's SwapChainAddress), and the performance counter
+
+#[cfg(windows)]
+fn swap_chain_identity(surface: &wgpu::Surface<'static>, window: usize) -> String {
+    use windows62::core::Interface as _;
+    // SAFETY: as_hal hands out the hal surface of the given backend, or None for another backend; the reference is
+    // only used inside this function.
+    let Some(hal_surface) = (unsafe { surface.as_hal::<wgpu::hal::api::Dx12>() }) else {
+        return format!(", window {window} is not a DX12 surface");
+    };
+    match hal_surface.swap_chain() {
+        Some(sc) => format!(", swap chain address 0x{:X}", sc.as_raw() as usize),
+        None => ", no swap chain yet".to_string(),
+    }
+}
+
+#[cfg(not(windows))]
+fn swap_chain_identity(_surface: &wgpu::Surface<'static>, _window: usize) -> String {
+    String::new()
+}
+
+/// Prints the performance counter at `now_ns() == 0`, so that `compile.csv` and `window<N>.csv` can be put
+/// beside PresentMon's `CPUStartQPC` (run PresentMon with `--qpc_time`).
+#[cfg(windows)]
+fn print_qpc_origin() {
+    use windows62::Win32::System::Performance::{
+        QueryPerformanceCounter, QueryPerformanceFrequency,
+    };
+    let (mut now, mut freq) = (0i64, 0i64);
+    let before = now_ns();
+    // SAFETY: both arguments are valid i64 to write to.
+    let ok = unsafe {
+        QueryPerformanceCounter(&mut now).is_ok() && QueryPerformanceFrequency(&mut freq).is_ok()
+    };
+    if ok {
+        let ns = now_ns();
+        // The counter was read between `before` and `ns`; take the middle.
+        let mid = (before + ns) / 2;
+        let origin = now - (mid as i128 * freq as i128 / 1_000_000_000) as i64;
+        println!(
+            "QPC at process time 0: {origin} (frequency {freq} Hz); QPC of a time t_ns in the CSVs = this + t_ns * frequency / 1e9"
+        );
+    } else {
+        println!("QPC: query failed");
+    }
+}
+
+#[cfg(not(windows))]
+fn print_qpc_origin() {}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Present feedback
 
-fn probe_present(shared: &Shared, gpu: &Gpu, surface: Option<&wgpu::Surface<'static>>, frame: u32) {
+fn probe_present(
+    shared: &Shared,
+    gpu: &Gpu,
+    surface: Option<&wgpu::Surface<'static>>,
+    frame: u32,
+    window: usize,
+) {
     let mut s = shared.probe_lines.lock().unwrap();
     if frame == 120 {
+        let _ = writeln!(s, "window {window}:");
         let _ = writeln!(s, "adapter: {:?}", gpu.adapter.get_info());
         let _ = writeln!(
             s,
@@ -708,7 +881,9 @@ fn probe_present(shared: &Shared, gpu: &Gpu, surface: Option<&wgpu::Surface<'sta
                     Ok(props) => {
                         for name in [
                             "VK_KHR_present_wait",
+                            "VK_KHR_present_wait2",
                             "VK_KHR_present_id",
+                            "VK_KHR_present_id2",
                             "VK_EXT_present_timing",
                             "VK_GOOGLE_display_timing",
                         ] {
@@ -731,33 +906,26 @@ fn probe_present(shared: &Shared, gpu: &Gpu, surface: Option<&wgpu::Surface<'sta
         let _ = writeln!(s, "dx12: not Windows");
     }
     #[cfg(windows)]
-    probe_dx12(&mut s, surface, frame);
-    if frame == 360 {
-        drop(s);
-        let text = shared.probe_lines.lock().unwrap().clone();
-        let path = shared.opts.out.join("present-feedback.txt");
-        match std::fs::write(&path, &text) {
-            Ok(()) => shared.event(format!("present feedback written to {}", path.display())),
-            Err(e) => shared.event(format!("cannot write {}: {e}", path.display())),
-        }
-        println!("---- present feedback ----\n{text}--------------------------");
-    }
+    probe_dx12(&mut s, surface, frame, window);
 }
 
 #[cfg(windows)]
-fn probe_dx12(s: &mut String, surface: Option<&wgpu::Surface<'static>>, frame: u32) {
+fn probe_dx12(s: &mut String, surface: Option<&wgpu::Surface<'static>>, frame: u32, window: usize) {
     use windows62::Win32::Graphics::Dxgi::DXGI_FRAME_STATISTICS;
     let Some(surface) = surface else { return };
     // SAFETY: as_hal hands out the hal surface of the given backend, or None for another backend; the reference is
     // only used inside this function.
     let Some(hal_surface) = (unsafe { surface.as_hal::<wgpu::hal::api::Dx12>() }) else {
         if frame == 120 {
-            let _ = writeln!(s, "dx12: the surface is not a DX12 surface");
+            let _ = writeln!(s, "window {window} dx12: the surface is not a DX12 surface");
         }
         return;
     };
     let Some(swap_chain) = hal_surface.swap_chain() else {
-        let _ = writeln!(s, "dx12 frame {frame}: the surface has no swap chain");
+        let _ = writeln!(
+            s,
+            "window {window} dx12 frame {frame}: the surface has no swap chain"
+        );
         return;
     };
     let mut stats = DXGI_FRAME_STATISTICS::default();
@@ -769,7 +937,7 @@ fn probe_dx12(s: &mut String, surface: Option<&wgpu::Surface<'static>>, frame: u
         Ok(()) => {
             let _ = writeln!(
                 s,
-                "dx12 frame {frame}: GetFrameStatistics ok: PresentCount {} PresentRefreshCount {} SyncRefreshCount {} SyncQPCTime {} SyncGPUTime {}",
+                "window {window} dx12 frame {frame}: GetFrameStatistics ok: PresentCount {} PresentRefreshCount {} SyncRefreshCount {} SyncQPCTime {} SyncGPUTime {}",
                 stats.PresentCount,
                 stats.PresentRefreshCount,
                 stats.SyncRefreshCount,
@@ -778,15 +946,24 @@ fn probe_dx12(s: &mut String, surface: Option<&wgpu::Surface<'static>>, frame: u
             );
         }
         Err(e) => {
-            let _ = writeln!(s, "dx12 frame {frame}: GetFrameStatistics failed: {e}");
+            let _ = writeln!(
+                s,
+                "window {window} dx12 frame {frame}: GetFrameStatistics failed: {e}"
+            );
         }
     }
     match count {
         Ok(c) => {
-            let _ = writeln!(s, "dx12 frame {frame}: GetLastPresentCount {c}");
+            let _ = writeln!(
+                s,
+                "window {window} dx12 frame {frame}: GetLastPresentCount {c}"
+            );
         }
         Err(e) => {
-            let _ = writeln!(s, "dx12 frame {frame}: GetLastPresentCount failed: {e}");
+            let _ = writeln!(
+                s,
+                "window {window} dx12 frame {frame}: GetLastPresentCount failed: {e}"
+            );
         }
     }
 }
@@ -876,6 +1053,7 @@ fn sleep_or_stop(shared: &Shared, secs: f64) -> bool {
 fn destroy_thread(shared: Arc<Shared>, after: f64) {
     if sleep_or_stop(&shared, after) {
         let gpu = shared.gpu.read().unwrap().clone();
+        shared.destroyed_at.store(now_ns(), Ordering::SeqCst);
         shared.event("--destroy-after: calling Device::destroy".into());
         gpu.device.destroy();
     }
@@ -896,6 +1074,19 @@ fn finish(shared: &Shared, results: Vec<(Arc<Output>, Vec<Rec>)>) {
     let out_dir = &shared.opts.out;
     let compiles = shared.compiles.lock().unwrap().clone();
     let mut text = String::new();
+    let _ = writeln!(
+        text,
+        "mode: --threads {:?}, --present {:?}{}, --latency {}, --backend {:?}",
+        shared.opts.threads,
+        shared.opts.present,
+        if shared.opts.threads == Threads::One {
+            " (overridden per window: Mailbox, else Immediate)"
+        } else {
+            ""
+        },
+        shared.opts.latency,
+        shared.opts.backends
+    );
     for (out, recs) in &results {
         let path = out_dir.join(format!("window{}.csv", out.index));
         let mut csv = String::from(
@@ -942,7 +1133,71 @@ fn finish(shared: &Shared, results: Vec<(Arc<Output>, Vec<Rec>)>) {
                     })
             })
             .count();
+        // Rate and missed refreshes: the late rule above cannot see a window that runs steadily at another rate.
+        let span_s = match (recs.first(), recs.last()) {
+            (Some(a), Some(b)) if recs.len() > 1 => {
+                (b.after_present - a.after_present) as f64 / 1e9
+            }
+            _ => 0.0,
+        };
+        let achieved_hz = if span_s > 0.0 {
+            (recs.len() - 1) as f64 / span_s
+        } else {
+            0.0
+        };
+        let winit_hz = out.refresh_mhz as f64 / 1000.0;
+        let median_ms = percentile(&intervals, 0.5);
+        // winit gives whole hertz on Windows (59.94 comes out as 59): the median interval is the better period
+        // when it lies within 2 % of winit's.
+        let (rate_period_ms, rate_note) = if winit_hz <= 0.0 {
+            (median_ms, "median interval, monitor rate unknown")
+        } else if (median_ms - period_ms).abs() <= period_ms * 0.02 {
+            (median_ms, "median interval, within 2 % of winit's")
+        } else {
+            (period_ms, "winit's rate")
+        };
+        let expected = if span_s > 0.0 {
+            (span_s * 1000.0 / rate_period_ms).round() as i64 + 1
+        } else {
+            0
+        };
+        let missed = expected - recs.len() as i64;
+        let flagged =
+            winit_hz > 0.0 && achieved_hz > 0.0 && (achieved_hz - winit_hz).abs() > winit_hz * 0.02;
         let _ = writeln!(text, "window {} ({})", out.index, out.label);
+        let _ = writeln!(
+            text,
+            "  present rate {achieved_hz:.3} Hz beside monitor rate {winit_hz:.3} Hz (winit){}",
+            if flagged {
+                "  <-- differs by more than 2 %"
+            } else {
+                ""
+            }
+        );
+        let _ = writeln!(
+            text,
+            "  refreshes without a new frame: {missed} of {expected} (period from {rate_note}: {rate_period_ms:.3} ms)"
+        );
+        let mut acq: Vec<u64> = recs
+            .iter()
+            .map(|r| r.after_acquire - r.before_acquire)
+            .collect();
+        let mut pres: Vec<u64> = recs
+            .iter()
+            .map(|r| r.after_present - r.after_submit)
+            .collect();
+        acq.sort_unstable();
+        pres.sort_unstable();
+        let _ = writeln!(
+            text,
+            "  acquire ms: p50 {:.3} p99 {:.3} max {:.3}; present call ms: p50 {:.3} p99 {:.3} max {:.3}",
+            percentile(&acq, 0.5),
+            percentile(&acq, 0.99),
+            percentile(&acq, 1.0),
+            percentile(&pres, 0.5),
+            percentile(&pres, 0.99),
+            percentile(&pres, 1.0)
+        );
         let _ = writeln!(
             text,
             "  monitor refresh rate: {} mHz ({period_note}), period {period_ms:.3} ms",
@@ -992,6 +1247,15 @@ fn finish(shared: &Shared, results: Vec<(Arc<Output>, Vec<Rec>)>) {
             percentile(&durations, 1.0)
         );
     }
+    let probe = shared.probe_lines.lock().unwrap().clone();
+    if !probe.is_empty() {
+        let path = out_dir.join("present-feedback.txt");
+        match std::fs::write(&path, &probe) {
+            Ok(()) => println!("present feedback written to {}", path.display()),
+            Err(e) => println!("cannot write {}: {e}", path.display()),
+        }
+        println!("---- present feedback ----\n{probe}--------------------------");
+    }
     println!("---- summary ----\n{text}-----------------");
     let _ = std::fs::write(out_dir.join("summary.txt"), &text);
     let events = shared.events.lock().unwrap().join("\n");
@@ -1035,6 +1299,7 @@ struct App {
     outputs: Vec<Arc<Output>>,
     done: Arc<AtomicBool>,
     failed: Option<String>,
+    error: Arc<Mutex<Option<String>>>,
 }
 
 impl App {
@@ -1106,6 +1371,7 @@ impl App {
             events: Mutex::new(Vec::new()),
             compiles: Mutex::new(Vec::new()),
             stop: AtomicBool::new(false),
+            destroyed_at: AtomicU64::new(0),
             probe_lines: Mutex::new(String::new()),
         });
         let mut renderers = Vec::new();
@@ -1114,7 +1380,7 @@ impl App {
             renderers.push(Renderer::new(&shared, out.clone(), gpu, 0)?);
         }
         let mut threads = Vec::new();
-        if self.opts.one_thread {
+        if self.opts.threads != Threads::PerWindow {
             let s = shared.clone();
             threads.push(thread::spawn(move || render_thread(s, renderers)));
         } else {
@@ -1167,6 +1433,8 @@ impl ApplicationHandler for App {
         }
         let listed = self.opts.list;
         if let Err(e) = self.setup(event_loop) {
+            eprintln!("error: {e}");
+            *self.error.lock().unwrap() = Some(e.clone());
             self.failed = Some(e);
             event_loop.exit();
         } else if listed {
@@ -1223,6 +1491,7 @@ fn main() {
         }
     };
     let _ = now_ns();
+    print_qpc_origin();
     let event_loop = match EventLoop::new() {
         Ok(l) => l,
         Err(e) => {
@@ -1230,7 +1499,9 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let error = Arc::new(Mutex::new(None));
     let app = App {
+        error: error.clone(),
         opts,
         proxy: event_loop.create_proxy(),
         shared: None,
@@ -1238,9 +1509,14 @@ fn main() {
         done: Arc::new(AtomicBool::new(false)),
         failed: None,
     };
-    if let Err(e) = event_loop.run_app(Box::new(app)) {
-        eprintln!("event loop: {e}");
-    }
-    // A failure in setup ends the loop; the message is printed here, after the loop has gone.
+    let result = event_loop.run_app(Box::new(app));
     let _ = std::io::stdout().flush();
+    if let Err(e) = result {
+        eprintln!("event loop: {e}");
+        std::process::exit(1);
+    }
+    // A failure in setup was printed where it happened; it ends the process with 1.
+    if error.lock().unwrap().is_some() {
+        std::process::exit(1);
+    }
 }

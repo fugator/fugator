@@ -16,4 +16,4 @@ bytemuck.workspace = true
 package = "windows"
 version = "0.62"
 default-features = false
-features = ["Win32_Graphics_Dxgi"]
+features = ["Win32_Graphics_Dxgi", "Win32_System_Performance"]

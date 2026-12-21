@@ -129,6 +129,7 @@ struct App {
     wins: HashMap<WindowId, Win>,
     gpu: Option<Gpu>,
     started: bool,
+    error: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl App {
@@ -292,7 +293,11 @@ impl App {
                 win.window.request_redraw();
                 return;
             }
-            _ => return,
+            _ => {
+                // Timeout, Occluded or Validation: try again, or a window that starts covered never draws.
+                win.window.request_redraw();
+                return;
+            }
         };
         let vertices = picture(win.config.width as f32, win.config.height as f32);
         let vbuf = wgpu::util::DeviceExt::create_buffer_init(
@@ -344,7 +349,8 @@ impl ApplicationHandler for App {
         self.started = true;
         event_loop.set_control_flow(ControlFlow::Wait);
         if let Err(e) = self.setup(event_loop) {
-            eprintln!("{e}");
+            eprintln!("error: {e}");
+            *self.error.lock().unwrap() = Some(e);
             event_loop.exit();
         } else if self.list {
             event_loop.exit();
@@ -388,7 +394,9 @@ fn main() {
         wins: HashMap::new(),
         gpu: None,
         started: false,
+        error: Arc::new(std::sync::Mutex::new(None)),
     };
+    let error = app.error.clone();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -398,12 +406,25 @@ fn main() {
             }
             "--list" => app.list = true,
             "--windowed" => app.windowed = true,
-            "--windows" => app.windows = args.next().and_then(|v| v.parse().ok()).unwrap_or(1),
+            "--windows" => match args.next().and_then(|v| v.parse().ok()) {
+                Some(n) => app.windows = n,
+                None => {
+                    eprintln!("--windows needs a number");
+                    std::process::exit(2);
+                }
+            },
             "--monitors" => {
                 let v = args.next().unwrap_or_default();
                 if v != "all" {
-                    app.monitors =
-                        Some(v.split(',').filter_map(|p| p.trim().parse().ok()).collect());
+                    let parsed: Result<Vec<usize>, _> =
+                        v.split(',').map(|p| p.trim().parse()).collect();
+                    match parsed {
+                        Ok(list) => app.monitors = Some(list),
+                        Err(e) => {
+                            eprintln!("--monitors {v:?}: {e}");
+                            std::process::exit(2);
+                        }
+                    }
                 }
             }
             other => {
@@ -421,5 +442,9 @@ fn main() {
     };
     if let Err(e) = event_loop.run_app(Box::new(app)) {
         eprintln!("event loop: {e}");
+        std::process::exit(1);
+    }
+    if error.lock().unwrap().is_some() {
+        std::process::exit(1);
     }
 }
