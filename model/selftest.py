@@ -613,7 +613,7 @@ def engine_path_does_not_exist(root):
 
 
 def spike_path_does_not_exist(root):
-    spikes_world(root)                               # the folder is there: before the first spike, check names no path under it
+    clear(root / 'spikes')                           # also while there is no spike: only the folder spikes/ itself is spared
     append(root / 'AGENTS.md', 'See `spikes/nowhere/src/main.rs`.')
 
 
@@ -1490,6 +1490,11 @@ def spike_shader(root):
     (root / 'spikes' / 's1-pen' / 'shaders' / 'stroke.wgsl').write_text('@vertex fn vs() {}\n', encoding='utf-8')
 
 
+def spike_shader_in_src(root):
+    # in src, but not Rust: B, so that risk notices when it gives A to every file under src
+    (root / 'spikes' / 's1-pen' / 'src' / 'shader.wgsl').write_text('@vertex fn vs() {}\n', encoding='utf-8')
+
+
 def spike_built(root):
     (root / 'spikes' / 'target' / 'debug').mkdir(parents=True, exist_ok=True)
     (root / 'spikes' / 'target' / 'debug' / 's1-pen.exe').write_bytes(b'MZ')
@@ -1572,6 +1577,7 @@ RISKS = [
     ('the licences the spikes allow change', spikes_world, spike_licences_changed, 'B', False),
     ('a spike gets a build script', spikes_world, spike_build_script, 'B', False),
     ('a spike gets a shader in a file of its own', spikes_world, spike_shader, 'B', False),
+    ('a spike gets a shader in its folder src', spikes_world, spike_shader_in_src, 'B', False),
     ('Cargo builds the spikes', spikes_world, spike_built, 'A', False),
 ]
 

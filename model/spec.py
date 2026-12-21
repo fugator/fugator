@@ -1175,13 +1175,15 @@ def check_agents(root, vault):
                 problems.append((path, 1, f'preloads the skill {skill}; there is no such skill'))
         if f'`.claude/agents/{path.name}`' not in text:
             problems.append((agents, 0, f'does not name the role definition .claude/agents/{path.name}'))
-    named = ('docs/', 'model/', 'engine/', '.claude/', '.github/') + (('spikes/',) if (root / 'spikes').is_dir() else ())   # ADR-0087 sentence 3
+    named = ('docs/', 'model/', 'engine/', '.claude/', '.github/', 'spikes/')
     for path in [agents] + [skills / n / 'SKILL.md' for n in names if n not in foreign] + defs:    # what others wrote names paths of its own
         for n, line in enumerate(path.read_text(encoding='utf-8').split('\n'), 1):
             for quoted in re.findall(r'`([^`]+)`', line):
                 words = quoted.split()
                 for k, word in enumerate(words):
                     if not word.startswith(named) or any(c in word for c in '<>*…'):
+                        continue
+                    if word == 'spikes/':                       # the folder comes with the first spike (ADR-0087 sentence 3)
                         continue
                     if not (root / word).exists():
                         problems.append((path, n, f'names {word}; that does not exist'))
