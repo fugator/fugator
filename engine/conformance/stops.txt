@@ -1,1 +1,5 @@
-reading #304
+values and operators #305
+names and let #306
+tick, prev and if #307
+reset-when, every-when and entered? #308
+fn and defop #309

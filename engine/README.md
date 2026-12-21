@@ -11,7 +11,14 @@ Nothing in this folder says anything about Fuga or Fugator; that stands in the v
 ([ADR-0055](../docs/decisions/ADR-0055.md)). The rules for the code here are `AGENTS.md` rules 26
 to 30, and its work comes as issues of the kind `engine`.
 
-So far the engine reads nothing: it stops at every program, for the reason `reading`.
+So far the engine only reads. A program that cannot be read gets `E-READ-01` with its line
+(`10-reading`); in a block with lines `;; ===` each version is read on its own. Every other program
+stops at the first part of it that the engine cannot compute yet: a block with lines `;; ===`, one
+of modules (`;; ---`) or one with a script (`;; @`) for that, and otherwise the part of the first
+node in reading order. Each part with an issue has a reason in `conformance/stops.txt`; a part
+beyond the issues that are cut is named after its chapter of `docs/spec/`, stands in no list, and
+so fails the comparison until an issue brings it. The reader also stops, for the reason `unicode`,
+where a leaf begins with a character that cannot be printed, as the model does at its box.
 
 ```
 Cargo.toml            the workspace: the engine and its comparison; no crate from outside this
@@ -20,6 +27,12 @@ Cargo.lock
 rust-toolchain.toml   the Rust the engine is built and checked with
 spec-commit           the commit of main whose model judges the engine (ADR-0054 sentence 8)
 src/lib.rs            fugator::run(program, recording): what the engine says to a program
+src/read.rs           the reader: from the text a tree of leaves and brackets, each with its line and place,
+                      and the counters of its size and depth (ADR-0053 sentence 5)
+src/leaf.rs           what a leaf is, by its text
+src/unicode.rs        two tables of Unicode 18.0.0: the digits beyond 0 to 9 and what cannot be printed
+src/block.rs          the lines of a block that say how it is taken: ;; ===, ;; --- and ;; @
+src/part.rs           the reasons to stop: the part a program needs next
 src/main.rs           fugator run PROGRAM [--ticks N]
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30)
 conformance/          the comparison with the model and the list of reasons to stop

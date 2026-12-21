@@ -5,10 +5,20 @@
 //! engine cannot go on, it stops and names its reason; the list `conformance/stops.txt` says which
 //! issue brings each reason away.
 //!
-//! This first piece reads nothing yet: every program stops at the reason [`READING`].
+//! So far the engine only reads: a program that cannot be read gets `E-READ-01`, and every other
+//! stops at the first part of it that the engine cannot compute yet.
 
-/// The reason to stop while the engine cannot read a program.
-pub const READING: &str = "reading";
+mod block;
+pub mod leaf;
+mod part;
+pub mod read;
+mod unicode;
+
+/// The code of a text that cannot be read (READ-04, READ-05, READ-10, READ-17, READ-19).
+const UNREADABLE: &str = "E-READ-01";
+
+/// The reason to stop at the box `unicode` of `10-reading`, where the model is not determined.
+const UNICODE: &str = "unicode";
 
 /// A program as the tools give it: its text, and what the run says about the size of its picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,9 +144,62 @@ pub enum Outcome {
 
 /// Reads, checks and computes a program for each tick of the recording.
 pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
-    let _ = (program, recording);
+    let _ = recording;
+    let text = program.text;
+    if block::has_versions(text) {
+        return run_versions(text);
+    }
+    match read::read(text) {
+        Err(read::Failure::Error { line }) => Outcome::Error {
+            findings: vec![unreadable(line)],
+        },
+        Err(read::Failure::Unicode { .. }) => stop(UNICODE, Vec::new()),
+        Ok(tree) => {
+            let reason = if block::has_modules(text) {
+                part::MODULES
+            } else if block::has_script(text) {
+                part::SOURCES
+            } else {
+                part::first(&tree)
+            };
+            stop(reason, Vec::new())
+        }
+    }
+}
+
+/// A block with lines `;; ===`: each version is read on its own (ADR-0076). Where none of them can
+/// be read, the findings of reading are all there is. Where one can, the engine lacks what checks
+/// it and what is checked between versions.
+fn run_versions(text: &str) -> Outcome {
+    // A wrongly written stage line, or a script beside stage lines, makes no program.
+    let Some(versions) = block::versions(text).filter(|_| !block::has_script(text)) else {
+        return stop(part::STORED, Vec::new());
+    };
+    let mut findings: Vec<Finding> = versions
+        .iter()
+        .filter_map(|version| match read::read(version) {
+            Err(read::Failure::Error { line }) => Some(unreadable(line)),
+            _ => None,
+        })
+        .collect();
+    findings.sort_by_key(|f| f.line);
+    if findings.len() == versions.len() {
+        Outcome::Error { findings }
+    } else {
+        stop(part::STORED, findings)
+    }
+}
+
+fn unreadable(line: u32) -> Finding {
+    Finding {
+        code: UNREADABLE.to_string(),
+        line,
+    }
+}
+
+fn stop(reason: &str, findings: Vec<Finding>) -> Outcome {
     Outcome::Stop {
-        reason: READING.to_string(),
-        findings: Vec::new(),
+        reason: reason.to_string(),
+        findings,
     }
 }
