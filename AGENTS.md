@@ -94,6 +94,8 @@ PyPy. The tools write nothing to disk.
 
 - `python model/spec.py check`: the vault, every example, wording, seals, coverage, drivers,
   guarantees, and this file with the skills. Minutes, almost all of them for the small programs.
+- `python model/spec.py check --no-drivers`: the same without the drivers and the cases of the
+  guarantees they count. Seconds.
 - `python model/spec.py queue`: what waits for Johannes. `python model/spec.py gaps`: what the
   specification still lacks; issues are cut from it.
 - `python model/spec.py run PROGRAM`: what checker and model say to one program.
@@ -104,12 +106,13 @@ PyPy. The tools write nothing to disk.
 - The checks of the engine, run in `engine/`, where Cargo builds into a folder `target`:
   `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`
   and `cargo test --workspace --locked`. Its comparison with the model of the commit that
-  `engine/spec-commit` names, with a checkout at that commit as CHECKOUT:
-  `python engine/conformance/model.py CHECKOUT > verdicts.jsonl`, then
-  `cargo run --release --locked -p conformance -- verdicts.jsonl` in `engine/`. Minutes, almost
-  all of them for the model (`engine/conformance/README.md`).
+  `engine/spec-commit` names, with a checkout at that commit as CHECKOUT and the answers of
+  the model written outside the worktree:
+  `python engine/conformance/model.py CHECKOUT > ../verdicts.jsonl`, then
+  `cargo run --release --locked -p conformance -- ../../verdicts.jsonl` in `engine/`. Minutes,
+  almost all of them for the model (`engine/conformance/README.md`).
 
-15. Start a session with `check` and `queue`.
+15. Start a session with `check --no-drivers` and `queue` (ADR-0096).
 16. A change is done when `check` prints `Result: ok`, if model code changed, `mutation.py`
     reports no survivor, and, if anything under `engine/` changed, the checks of the engine pass.
     Say what ran and what did not. You MUST NOT report a check that did not run as passed.
@@ -210,6 +213,24 @@ and each seal costs time and tokens. These rules keep that to once where once is
     request must then change something essential in its rules, examples or code.
 34. Work that would have to be done anew once an open pull request is merged starts after that
     merge; work that would only have to be adapted MAY run beside it.
+
+## Checking while you work
+
+These rules say when a run without the drivers is enough and when the full `check` runs
+(ADR-0096).
+
+35. While you work, check with `check --no-drivers` and `run PROGRAM`. Run the full `check` once,
+    before the pull request and after everything that can still change what it brings,
+    `mutation.py` and `selftest.py` included.
+36. When your work needs what only the drivers show, such as for a new form, a guarantee or a
+    driver, you MAY run the full `check` earlier; after a change under `model/`, also check with
+    `selftest.py --only WORD` while you work.
+37. The `Result: ok` of `check --no-drivers` or of `selftest.py --only WORD` does not show that a
+    change is done; report such a run with its switch, never as `check` or `selftest.py`.
+38. When an open pull request changes, such as after a review or when it brings in `main`,
+    `check --no-drivers` before the push is enough; the change is then done only once a full
+    `check` has printed `Result: ok` on the last commit of the pull request, at GitHub, which does
+    not check a draft, or locally, and the report names that run with its commit.
 
 ## Skills
 
