@@ -255,6 +255,8 @@ GPU_BODIES.append(pool_bodies)
 
 Wie weit eine Rechnung auf der GPU von dieser Bedeutung abweichen darf, sagt die Annahme [[AN-03]] in [[80-guarantees]].
 
+![[NR-100]]
+
 ![[GPU-17]]
 
 ## Was in einem GPU-Körper nicht scheitert

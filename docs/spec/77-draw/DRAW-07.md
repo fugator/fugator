@@ -1,0 +1,60 @@
+---
+type: rule
+id: DRAW-07
+title: "Curve mit einem anderen Eckpunkt"
+status: decided
+diagnostic: E-ZEICHNEN-01
+decisions:
+  - "[[ADR-0094]]"
+implementation: "Den Befund gibt der Prüfer der Typen; [[DRAW-02]] meldet jeden `E-ZEICHNEN-01`."
+---
+# DRAW-07 `Curve` mit einem anderen Eckpunkt
+
+> `Curve` mit einem anderen Eckpunkt ist `E-ZEICHNEN-01`.
+
+Satz N50 ([[ADR-0094]]); ohne den Typ des Eckpunkts sagt es [[DRAW-02]]. Eine Zahl ist kein Eckpunkt, auch nicht in einer Liste, aus der `curve` baut:
+
+```fuga finding=E-ZEICHNEN-01@1
+(curve [1.0 2.0 3.0 4.0])
+```
+
+```fuga finding=E-ZEICHNEN-01@1
+(curve [3 1 2])
+```
+
+An der Stelle eines Typs, in einem Feld wie in einer Signatur:
+
+```fuga finding=E-ZEICHNEN-01@1
+(defrecord Spur (curve (Curve Int)))
+(nothing)
+```
+
+Ein Record ohne ein Feld `pos`, auch mit einem Feld vom Typ `Vec2` unter anderem Namen:
+
+```fuga finding=E-ZEICHNEN-01@2
+(defrecord Q (p Vec2) (n Int))
+(defop eins [(k (Curve Q))] -> Int 1)
+1
+```
+
+Mit dem Feld `pos` ist derselbe Record ein Eckpunkt ([[DRAW-06]]):
+
+```fuga clean value=1
+(defrecord Q (pos Vec2) (n Int))
+(defop eins [(k (Curve Q))] -> Int 1)
+1
+```
+
+## Modell
+
+```python
+def vertex_of(vertex, node, t):
+    """The vertex of a curve or a mesh, once its type is known: another is E-ZEICHNEN-01 (DRAW-07, DRAW-18)."""
+    def check():
+        if not vertex_named(vertex, t):
+            t.report('E-ZEICHNEN-01', node.line, f'{show_type(seen(vertex, t))} ist kein Eckpunkt: Vec2, Vec3 oder ein Record mit pos')
+    t.known(vertex, check)
+
+
+WRITTEN.append(lambda typ, node, t: vertex_of(typ.args[0], node, t) if typ.name in (CURVE, MESH) else None)
+```

@@ -108,8 +108,9 @@ def effect_places(facts):
 
 def read_places(facts):
     """Where the program reads (kern 3 Nr. 8): ports, controls, Stored (65-stored), triggers (SRC-20), the time and
-    the context of the call."""
-    reads = [n.path for t in facts.top for n in inside(t) if is_call(n) and n.items[0].text in ('port', 'control', 'stored', 'fired?')]
+    the context of the call, also through random and new-id (RAND-07)."""
+    reads = [n.path for t in facts.top for n in inside(t) if is_call(n) and n.items[0].text in (
+        'port', 'control', 'stored', 'fired?', 'random', 'random2', 'random3', 'new-id')]
     context = [n.path for n in facts.notes.get('entered', [])]
     return reads + context + [u.path for u in facts.uses if u.binding is None and u.name in ('tick-rate',) + TIME]
 

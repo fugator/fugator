@@ -3,7 +3,7 @@
 ;; Trifft: Fn als Parameter, Delegate mit Zustand, Funktionen als Werte, Abschluss ueber Controls,
 ;;         dasselbe Delegate auf CPU und GPU.
 ;; Form:   nach Gruppe 1 und Vorschlag Gruppe 2.
-;; Heutige Fassung von korpus/24-delegates.fuga (16.12.2026): ein eigener Modulname; (Fn [Voice] Float) statt (Op …), denn einen Typ Op gibt es nicht (FN-30).
+;; Heutige Fassung von korpus/24-delegates.fuga (16.12.2026): ein eigener Modulname; (Fn [Voice] Float) statt (Op …), denn einen Typ Op gibt es nicht (FN-30); seit ADR-0094 der Kreis in der Welt der Leinwand-Kamera, auf halber Hoehe quer durchs Bild.
 (module neu.delegates)
 (use core)
 
@@ -42,7 +42,7 @@
       t     (fract (* 0.2 (seconds now)))
       ;; BEFUND N24.4: der Abschluss liest (control trail) und src. Beide sind im Tick fest, also rein.
       ;;               Im Graph ist das ein Draht von aussen in den fn-Rahmen (G7).
-      src   (draw-circle (vec2 (ease t shape) 0.5) 0.02)
+      src   (draw-circle (vec2 (- (* 2.0 (ease t shape)) 1.0) 0.0) 0.02)
       fb    (feedback (fill (rel 1.0) (rgb 0 0 0))
               (fn [x] (+ (* x (control trail)) src)))
       ;; dieselbe Funktion im Pixel-Delegate: laeuft auf der GPU
