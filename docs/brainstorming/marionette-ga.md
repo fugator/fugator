@@ -111,6 +111,18 @@ Beim Einchecken je Lücke gesucht, ob eine Frage oder eine Regel sie schon träg
 | `(* h (+ i 1))`: Der Index von `iterate` ist ein `Int` ([[COLL-39]]), `h` ein `Float` (`E-TYP-09`) | 41a Zeile 127; 41b Zeile 148 | [[NUM-05]] |
 | Das Modul `korpus.pga-gen` gibt es nicht (`E-MODUL-01`), wie in `22-pga.fuga` | 41a Zeile 9 | [[MOD-46]] |
 
-So, wie sie gegeben sind, bestünden die beiden Programme den Treiber des Korpus nicht: Ein Programm bekommt dort keinen Fehler, außer eine entschiedene Entscheidung erwartet ihn unter `expects` ([[ADR-0037]]).
+So, wie sie gegeben sind, bestünden die beiden Programme den Treiber des Korpus nicht: Ein Programm bekommt dort keinen Fehler, außer eine entschiedene Entscheidung erwartet ihn unter `expects` ([[ADR-0037]]). Wo sie liegen, entscheidet Johannes.
+
+## Nachtrag vom 20.12.2026, 11:21 UTC: wo 41a und 41b liegen
 
 Johannes hat am 20.12.2026 um 11:21:12 UTC auf einer Karte „Wie gegeben, außerhalb des Korpus“ gewählt. 41a und 41b liegen deshalb unverändert unter `marionette-ga/`, wo der Treiber des Korpus nicht liest; das Modell prüft sie nicht mit. Das Rig bleibt in `korpus/`, denn es bekommt keinen Fehler. Die Pfade `korpus/41a-marionette-pga.fuga` und `korpus/41b-marionette-klassisch.fuga` oben unter „Dazu gehören“ bleiben, wie Johannes sie geschrieben hat.
+
+## Nachtrag vom 21.12.2026, 14:20 UTC: am Stand von `main` bei 91d0ef9
+
+Der erste Nachtrag ist an 94117c8 geschrieben. Seitdem sind [[ADR-0092]] und [[ADR-0094]] („Zeichnen in 3D“, Pull Request 282) entschieden, und die Durchsicht des Pull Requests fand eine Zeile, die nicht stimmt. Was sich an seiner Tabelle ändert:
+
+- `at!`, `set-at`, `at` im GPU-Körper: [[NR-85]] fragt nicht den Fall von 41. 41 liest `rig.bodies` nur auf der CPU (41a Zeilen 126 und 135, 41b Zeilen 147 und 154); sein GPU-Slot liest nur Felder der Instanz. Weiches Blending je Eckpunkt läse eine Liste aus einem Port je Index; das tragen [[GPU-42]] und `at` mit Randregel (Gruppe NM), nicht [[NR-85]], das nach dem Listenfeld eines Records unter `bounded` fragt. Das Ergebnis bleibt: getragen.
+- Hochladen nur der geänderten Teile: [[ADR-0094]] bringt keinen Satz über das Hochladen und sagt das zu `kern.md` 6.4 Nr. 1 selbst: „gesetzter Text und das Hochladen nur bei anderem Wert fehlen“. Die Lücke bleibt in der Richtung getragen und wartet auf ein späteres Paket.
+- `cross`, Quaternionen: [[CAM-06]] rechnet schon mit dem Kreuzprodukt, als Satz der Kamera und nicht als Operator der Bibliothek; [[NR-102]] nennt es.
+- `draw-tubes` nativ: Was die Tabelle als Dokument des Pull Requests 282 nennt, ist nun [[ADR-0094]].
+- [[NR-101]] und [[NR-103]] nennen [[ADR-0094]]: Gruppen im Raum und vorbereitete Bilder kommen in das Paket „Gemälde und Animation“, was der Stift liefert, in das Paket Geräte und Ausgänge.
