@@ -22,7 +22,9 @@ pub(crate) fn has_script(text: &str) -> bool {
         .any(|line| words(line).take(2).eq([";;", "@"]))
 }
 
-/// Whether a line is meant to begin another version.
+/// Whether a line is meant to begin another version. A line such as `;; ===x` counts too: ADR-0076
+/// rejects a line that begins so and is not written as it says, while the model reads it as a
+/// comment, so the engine only stops there.
 fn is_stage(line: &str) -> bool {
     let mut words = words(line);
     words.next() == Some(";;") && words.next().is_some_and(|w| w.starts_with("==="))

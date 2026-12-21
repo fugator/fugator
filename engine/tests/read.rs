@@ -124,26 +124,56 @@ fn a_tree_written_out_reads_to_the_same_tree() {
     }
 }
 
-/// READ-04, READ-17, READ-19: an error names a line of the text; the engine reports no other
-/// finding than the one of reading.
+/// READ-04, READ-05, READ-10, READ-17, READ-19: an error of reading names a line of the text, and
+/// the engine reports it as `E-READ-01` in that line and nothing else; a text it reads gets no
+/// `E-READ-01`; where the reader cannot place the error, the engine stops without a finding
+/// (ADR-0054 sentences 3 and 6). Blocks with versions (`;; ===`, ADR-0076) are left out: each of
+/// their versions is read on its own.
 #[test]
-fn findings_are_of_reading_and_name_a_line_of_the_text() {
-    for text in texts() {
+fn an_error_of_reading_is_the_error_of_the_program() {
+    for text in texts().iter().filter(|t| !t.contains("===")) {
         let lines = 1 + text.matches('\n').count();
-        if let Err(Failure::Error { line }) = read(&text) {
-            assert!(line >= 1 && line as usize <= lines, "{text:?}");
-        }
-        let outcome = run(&Program::new(&text), &Recording::ticks(4));
-        assert_eq!(outcome, run(&Program::new(&text), &Recording::ticks(4)));
-        let findings = match outcome {
-            Outcome::Error { findings } => findings,
-            Outcome::Stop { findings, .. } => findings,
-            Outcome::Values { .. } => panic!("{text:?}: values from an engine that computes none"),
+        let outcome = run(&Program::new(text), &Recording::ticks(4));
+        assert_eq!(
+            outcome,
+            run(&Program::new(text), &Recording::ticks(4)),
+            "{text:?}"
+        );
+        let unreadable = |findings: &[fugator::Finding]| {
+            findings.iter().filter(|f| f.code == "E-READ-01").count()
         };
-        for finding in findings {
-            assert_eq!(finding.code, "E-READ-01", "{text:?}");
-            assert!(finding.line >= 1 && finding.line as usize <= lines);
+        match (read(text), &outcome) {
+            (Err(Failure::Error { line }), Outcome::Error { findings }) => {
+                assert!(line >= 1 && line as usize <= lines, "{text:?}");
+                assert_eq!(findings.len(), 1, "{text:?}");
+                assert_eq!(
+                    (findings[0].code.as_str(), findings[0].line),
+                    ("E-READ-01", line)
+                );
+            }
+            (Err(_), Outcome::Stop { findings, .. }) => assert!(findings.is_empty(), "{text:?}"),
+            (Err(_), _) => panic!("{text:?}: an unreadable text gives {outcome:?}"),
+            (Ok(_), Outcome::Error { findings } | Outcome::Values { findings, .. }) => {
+                assert_eq!(unreadable(findings), 0, "{text:?}");
+            }
+            (Ok(_), Outcome::Stop { findings, .. }) => {
+                assert_eq!(unreadable(findings), 0, "{text:?}");
+            }
         }
+    }
+}
+
+/// READ-04, READ-05, READ-10: the engine does not choose between two lines that an error touches
+/// (ADR-0054 sentence 5, `AGENTS.md` rule 26).
+#[test]
+fn an_error_in_two_lines_is_not_placed() {
+    for (text, failure) in [
+        ("(\n]", Failure::Unplaced),
+        ("(\n(", Failure::Unplaced),
+        ("\"a\nb", Failure::Unplaced),
+        ("\"a\n\\", Failure::Unplaced),
+    ] {
+        assert_eq!(read(text).err(), Some(failure), "{text:?}");
     }
 }
 

@@ -5,8 +5,9 @@
 //! engine cannot go on, it stops and names its reason; the list `conformance/stops.txt` says which
 //! issue brings each reason away.
 //!
-//! So far the engine only reads: a program that cannot be read gets `E-READ-01`, and every other
-//! stops at the first part of it that the engine cannot compute yet.
+//! So far the engine only reads: a program that cannot be read gets `E-READ-01` where its line is
+//! sure, and every other stops at the first part of it that the engine cannot compute yet
+//! (`README.md` says in which order).
 
 mod block;
 pub mod leaf;
@@ -20,6 +21,14 @@ const UNREADABLE: &str = "E-READ-01";
 /// needs the tables of Unicode, which the engine does not have yet. Where such a character cannot be
 /// printed, the model is not determined either (box `unicode` of `10-reading`).
 const UNICODE: &str = "unicode";
+
+/// The reason to stop where the first error of reading touches two lines and no rule says in which
+/// of them `E-READ-01` stands (`read::Failure::Unplaced`): only the model's code says it, so the
+/// engine does not (ADR-0054 sentence 5, `AGENTS.md` rule 26).
+const UNPLACED: &str = "line of a reading error";
+
+/// The reason to stop at a text with more lines than a line of a finding counts.
+const LINES: &str = "more lines than the engine counts";
 
 /// A program as the tools give it: its text, and what the run says about the size of its picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,12 +159,14 @@ pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
     if block::has_versions(text) {
         // Each version of the block is a program of its own (ADR-0076); what is checked between
         // them and which of them are read comes with the part that brings `;; ===`.
-        return stop(part::STORED, Vec::new());
+        return stop(part::VERSIONS, Vec::new());
     }
     match read::read(text) {
         Err(read::Failure::Error { line }) => Outcome::Error {
             findings: vec![unreadable(line)],
         },
+        Err(read::Failure::Unplaced) => stop(UNPLACED, Vec::new()),
+        Err(read::Failure::Lines) => stop(LINES, Vec::new()),
         Ok(tree) => {
             let reason = if block::has_modules(text) {
                 part::MODULES

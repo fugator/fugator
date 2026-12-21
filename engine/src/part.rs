@@ -13,7 +13,9 @@ pub(crate) const TICK: &str = "tick, prev and if";
 const RESETS: &str = "reset-when, every-when and entered?";
 const DEFINITIONS: &str = "fn and defop";
 const COLLECTIONS: &str = "collections";
-pub(crate) const STORED: &str = "stored";
+const STORED: &str = "stored";
+/// A block with lines `;; ===`: versions of a program and their runs (ADR-0076).
+pub(crate) const VERSIONS: &str = "versions";
 pub(crate) const MODULES: &str = "modules";
 pub(crate) const SOURCES: &str = "sources";
 
@@ -75,7 +77,7 @@ pub(crate) fn first(tree: &Tree<'_>) -> &'static str {
         Item::Seq {
             bracket: Bracket::Curly,
             ..
-        } => VALUES,
+        } => "maps",
         Item::Seq {
             bracket: Bracket::Round,
             children,
