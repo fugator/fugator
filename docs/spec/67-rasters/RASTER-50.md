@@ -6,7 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0058]]"
   - "[[ADR-0080]]"
-implementation: "Ein Float ist im Modell binary32 ([[NUM-11]]), ein Int 32 Bit ([[NUM-03]]); ein Raster aus Color und :format kennt das Modell nicht."
+implementation: "Ein Float ist im Modell binary32 ([[NUM-11]]), ein Int 32 Bit ([[NUM-03]]); ein Raster aus Color, wie `draw` und `draw-strokes` es geben, hält seine Kanäle mit `half` ([[76-camera]], final_texel in [[DRAW-42]]) in binary16; ein Texel daraus zu lesen (known_texels in [[67-rasters]]) und :format kennt das Modell nicht."
 ---
 # RASTER-50 Formate nach Texel-Typ
 

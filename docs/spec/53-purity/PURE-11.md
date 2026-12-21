@@ -7,7 +7,7 @@ diagnostic: E-REIN-01
 decisions:
   - "[[ADR-0042]]"
   - "[[ADR-0080]]"
-implementation: "kein eigener Code für `filter`, `fold` und `iterate`: Ihre Delegates sind `fn`, und [[FN-02]] gibt jedem `fn` die Codes. `draw` kennt das Modell nicht (Kasten `library` in [[20-expressions]]); für den Ort steht der Kasten `pure-places` in [[53-purity]]"
+implementation: "kein eigener Code für `filter`, `fold`, `iterate` und die Slots von `draw`: Ihre Delegates sind `fn`, und [[FN-02]] gibt jedem `fn` die Codes; für den Ort steht der Kasten `pure-places` in [[53-purity]]"
 ---
 # PURE-11 Delegates eingebauter Operatoren bekommen die Codes des `fn`
 
@@ -22,6 +22,13 @@ Im Delegate von `fold` verlangt der Satz E-REIN-01 in Zeile 2, und das Modell me
 ```fuga finding=E-REIN-01@2
 (let [xs (list 1 2 3)]
   (fold 0 xs (fn [acc x] (+ acc (prev x 0)))))
+```
+
+Im Slot `:fragment` von `draw` ebenso ([[ADR-0094]]):
+
+```fuga finding=E-REIN-01@2 size=2x2
+(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+  :fragment (fn [f i] (rgb (prev f.x 0.0) 0.0 0.0)))
 ```
 
 Ein Delegate, der nur rechnet, bleibt sauber:

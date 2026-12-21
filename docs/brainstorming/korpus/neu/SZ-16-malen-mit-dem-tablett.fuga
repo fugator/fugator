@@ -4,7 +4,7 @@
 ;;   ein eigener Modulname, denn 35-speichern und 38-ausfall benutzen kopffarben.painting (MOD-41);
 ;;   :init am Port strokes (PORT-07);
 ;;   (list (Stroke …)) an append (COLL-27);
-;;   kein eigenes PenSample, denn das der Bibliothek ist ein anderer Typ (MOD-04, SRC-04).
+;;   kein eigenes PenSample, denn das der Bibliothek ist ein anderer Typ (MOD-04, SRC-04). Seit ADR-0094 zittert :offset in Einheiten der Welt.
 (module szenario.malen-mit-dem-tablett)
 (use core input stage show)
 
@@ -56,7 +56,7 @@
       canvas  (|> strokes
                   (draw-strokes
                     :grow   (fn [s]     (smoothstep 0 0.4 (- t (seconds s.born))))
-                    :offset (fn [s p u] (* (control wobble) (noise2 (+ (* p 0.01) t))))
+                    :offset (fn [s p u] (* 0.02 (control wobble) (noise2 (+ (* p 4.0) t))))
                     :color  (fn [s]     (|> s.color
                                             (shift-hue (control hue))
                                             (fade (- 1 (control dissolve))))))
