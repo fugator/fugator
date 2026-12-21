@@ -95,6 +95,8 @@ HEAD_PARTS.append(with_sources)
 
 ![[SRC-05]]
 
+![[NR-103]]
+
 ![[SRC-06]]
 
 ![[SRC-07]]
