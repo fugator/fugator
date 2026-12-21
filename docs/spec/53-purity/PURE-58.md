@@ -5,7 +5,7 @@ title: "Deklarationen, die der Host außerhalb eines Ticks auswertet"
 status: decided
 decisions:
   - "[[ADR-0071]]"
-implementation: "noch keine: Das Modell kennt die Deklarationen nicht, die der Host außerhalb eines Ticks auswertet, und hält an ihren Köpfen an (Kasten `library` in [[20-expressions]]); für den Ort steht der Kasten `pure-places` in [[53-purity]]. Wer den `:default` eines `Control` auswertet, fragt [[NR-73]]"
+implementation: "noch keine: Das Modell kennt die Deklarationen nicht, die der Host außerhalb eines Ticks auswertet, und hält an ihren Köpfen an (Kasten `library` in [[20-expressions]]); für den Ort steht der Kasten `pure-places` in [[53-purity]]. Ein `Control` wertet der Host aus ([[PORT-37]] bis [[PORT-39]]); dort meldet der Prüfer `E-FREI-01`"
 ---
 # PURE-58 Deklarationen, die der Host außerhalb eines Ticks auswertet
 

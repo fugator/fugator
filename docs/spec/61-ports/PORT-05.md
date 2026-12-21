@@ -38,22 +38,15 @@ Mit 30 Hz kommt nicht in jedem Tick von `main` ein Event an; dann liest er keine
 
 ## Modell
 
-Events sind im Modell eine Sammlung, aber keine Liste ([[48-for-each]]): die Werte in der Folge, in der der Tick sie liest. Ein `prev` über Events hält an [[NR-86]] an: Events „leben einen Tick“ (E2), und was ein `prev` über sie gibt, sagt kein entschiedener Text eindeutig. Sieht das Modell schon der Form des Ziels an, dass es Events sind (`has_events` in [[61-ports]]), hält es beim Prüfen an, auch wo das `prev` nie rechnet; sonst, sobald ein `prev` Events aus einem früheren Tick liest (`CARRIED` in [[TICK-01]]). Sieht es keines von beiden, gibt es einen Wert: etwa wo das Ziel eines `prev` der Wert eines Aufrufs `(f es)` oder eines `for-each` über Events ist und das `prev` im Zweig eines `if` steht, der nicht läuft. Diesen Zweig rechnet das Modell nur probeweise, und der Tick behält davon nichts außer den Arten, die die Probe einem `fn` gibt ([[ADR-0046]]); was die Probe aus einer Zelle liest oder in eine schriebe, sieht die Prüfung am Ende des Ticks nicht, wie bei den bekannten Mängeln im Kasten `signatures` in [[20-expressions]]. Was das Modell sonst mit Events tut, steht in [[61-ports]] unter „Lesen“.
+Events sind im Modell eine Sammlung, aber keine Liste ([[48-for-each]]): die Werte in der Folge, in der der Tick sie liest. Ein `prev` über Events ist `E-ZUSTAND-01` ([[PREV-13]]). Sieht das Modell der Form des Ziels an, dass es Events sind (`has_events` in [[61-ports]]), meldet der Prüfer es, auch wo das `prev` nie rechnet. Sieht es der Form nicht an, dass es Events sind, etwa hinter einem Aufruf `(f es)`, meldet der Prüfer nichts. Dort hält das Modell an, sobald ein `prev` Events aus einem früheren Tick liest (`CARRIED` in [[TICK-01]]), am Kasten `signatures` in [[20-expressions]], an dem es auch hält, wo der Prüfer die Sammlung eines `for-each` nicht sieht ([[EACH-32]]). Liest das `prev` nie Events aus einem früheren Tick, etwa weil es im Zweig eines `if` steht, der nicht läuft, gibt das Modell einen Wert, wo der Satz einen Fehler verlangt; diesen Zweig rechnet es nur probeweise, und der Tick behält davon nichts außer den Arten, die die Probe einem `fn` gibt ([[ADR-0046]]). Das ist einer der bekannten Mängel im Kasten `signatures`. Was das Modell sonst mit Events tut, steht in [[61-ports]] unter „Lesen“.
 
 ```python
 def carried_events(value):
-    """NR-86: a prev reads events of an earlier tick."""
+    """A prev reads events of an earlier tick, which the checker did not see (PREV-13)."""
     if isinstance(value, Events):
-        open_question('NR-86', f'ein prev liest die Events {show_value(value)} aus einem früheren Tick')
+        not_modelled('signatures', f'ein prev liest die Events {show_value(value)} aus einem früheren Tick')
 
-
-def carried_stops(facts):
-    """NR-86: a prev over what the form shows to be events, also where the prev never runs."""
-    for p in facts.notes.get('prevs', []):
-        if has_events(tree_at(facts, p.place).items[1], facts, island_heads(facts.top)) is True:
-            leave_open(facts, 'NR-86', f'das prev in Zeile {p.line} trüge Events in einen späteren Tick')
 
 
 CARRIED.append(carried_events)
-AFTER.append(carried_stops)
 ```

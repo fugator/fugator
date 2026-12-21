@@ -10,7 +10,7 @@ decisions:
 
 > Zwei `ShowTime` voneinander abgezogen ergeben eine `Duration`, eine `ShowTime` und eine `Duration` mit `+` oder `-` eine `ShowTime`, zwei `Duration` eine `Duration`, und `-` mit einer `Duration` negiert sie.
 
-Satz N62 zu P20 ([[ADR-0088]]). `ShowTime` plus `ShowTime` gibt es nicht, ebenso wenig Zeit mal Zahl (W2). Ob eine `Duration` vor einer `ShowTime` stehen darf, sagt der Satz nicht ([[NR-68]]).
+Satz N62 zu P20 ([[ADR-0088]]). `ShowTime` plus `ShowTime` gibt es nicht, ebenso wenig Zeit mal Zahl (W2). Eine `Duration` vor einer `ShowTime` gibt mit `+` dasselbe wie dahinter ([[TIME-15]]); mit `-` ist sie `E-TYP-09` ([[TIME-16]]).
 
 ```fuga clean value=0.0
 (seconds (- now now))
@@ -32,8 +32,8 @@ Satz N62 zu P20 ([[ADR-0088]]). `ShowTime` plus `ShowTime` gibt es nicht, ebenso
 (* tick-dt 2)
 ```
 
-```fuga clean open=NR-68
-(+ tick-dt now)
+```fuga clean value=true,true
+(= (+ tick-dt now) (+ now tick-dt))
 ```
 
 ```fuga clean value=true,true
@@ -65,16 +65,15 @@ def time_pair(head, a, b, node, t):
         return DURATION
     if head in ('+', '-') and B == DURATION and A in (SHOW_TIME, DURATION):
         return A
-    if head in ('+', '-') and (A, B) == (DURATION, SHOW_TIME):
-        leave_open(t.facts, 'NR-68', f'{head} mit einer Duration vor einer ShowTime in Zeile {node.line}')
-        return SHOW_TIME
+    if head == '+' and (A, B) == (DURATION, SHOW_TIME):
+        return SHOW_TIME                                   # (+ d t) is (+ t d) (TIME-15); (- d t) is none (TIME-16)
     return None
 
 
 def time_value(head, a, b):
     if not isinstance(a, (ShowTime, Duration)):            # the checker lets a time stand only beside a time (TIME-05)
         return None
-    kind = Duration if head == '-' and type(a) is type(b) is ShowTime else type(a)
+    kind = Duration if head == '-' and type(a) is type(b) is ShowTime else ShowTime if ShowTime in (type(a), type(b)) else Duration
     units = a.units + b.units if head == '+' else a.units - b.units
     return kind(bits(units, WIDTH[kind]))
 

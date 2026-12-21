@@ -56,10 +56,4 @@ def eval_seconds(node, env, run):
         return duration_of_int(x, node)
     return duration_of_float(x)
 
-
-def duration_of_int(n, node):
-    units = n * SECOND
-    if bits(units, 64) != units:
-        open_question('NR-68', f'(seconds {n}) in Zeile {node.line} liegt außerhalb des Bereichs von Duration')
-    return Duration(units)
 ```
