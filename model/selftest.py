@@ -6,8 +6,8 @@ the command lines it once read wrong, and mutation.py a note whose changes it mu
 A check that never fails shows nothing. Every defect below is something `spec.py check` exists
 to find. The self-test fails when check stays silent about one of them, when it complains about
 the unchanged copy, when `spec.py risk` puts a change into the wrong class, when the answer to
-one of those command lines lacks the line it must hold, or when a defect or a change cannot be
-built because the copy lacks what it needs: a skipped case checks nothing. The command lines read
+one of those command lines lacks the line or the lines it must hold, or when a defect or a change
+cannot be built because the copy lacks what it needs: a skipped case checks nothing. The command lines read
 the vault of the repository itself, or a copy with what the case plants first, and the line an
 answer must hold rests on no rule of Fuga: the rules may change, the reading of a command line and
 what a report counts in what was planted must not.
@@ -348,6 +348,25 @@ def no_title(root):
 
 def id_differs(root):
     sub(one(root, 'rule'), r'^id: (\S+)', r'id: \g<1>9')
+
+
+def question_named(root, name):
+    """A question of this name beside the one of the fixture, open, with a wording; its id is its name."""
+    chapter = planted(root, '99-selftest')
+    (chapter.parent / chapter.stem / f'{name}.md').write_text(
+        f'---\ntype: question\nid: {name}\ntitle: "Eine Frage mit anderer Nummer"\nstatus: open\n---\n'
+        f'# {name} Eine Frage mit anderer Nummer\n\n> Was der Selbsttest fragt, beantwortet keine Entscheidung.\n', encoding='utf-8')
+    sub(chapter, r'^!\[\[NR-98\]\]$', f'![[NR-98]]\n\n![[{name}]]')
+
+
+def question_four_digits(root):
+    # ADR-0095 sentence 2: two digits, or three without a leading zero
+    question_named(root, 'NR-1000')
+
+
+def question_leading_zero(root):
+    # a second way to write NR-99
+    question_named(root, 'NR-099')
 
 
 def unknown_status(root):
@@ -947,6 +966,9 @@ DEFECTS = [
     ('the unchanged copy', unchanged, ['Result: ok'], True),
     ('a rule without title', no_title, ['has no property title'], False),
     ('an id that is not the file name', id_differs, ['is not the file name'], False),
+    ('a question whose number has four digits', question_four_digits, ['NR-1000.md:1: the name does not have the form'], False),
+    ('a question whose number has three digits with a leading zero', question_leading_zero,
+     ['NR-099.md:1: the name does not have the form'], False),
     ('a status that does not exist', unknown_status, ['has no status done'], False),
     ('a note without type', no_type, ['has no property type'], False),
     ('a link without target', dead_link, ['has no target'], False),
@@ -1119,9 +1141,9 @@ def new_question(root):
     chapter = one(root, 'chapter', r'^!\[\[')
     folder = chapter.parent / chapter.stem
     folder.mkdir(exist_ok=True)
-    (folder / 'NR-99.md').write_text('---\ntype: question\nid: NR-99\ntitle: "Probe"\nstatus: open\n---\n# NR-99 Probe\n\n> Was der Text nicht sagt.\n',
-                                     encoding='utf-8')
-    append(chapter, '\n![[NR-99]]')
+    (folder / 'NR-800.md').write_text('---\ntype: question\nid: NR-800\ntitle: "Probe"\nstatus: open\n---\n# NR-800 Probe\n\n> Was der Text nicht sagt.\n',
+                                      encoding='utf-8')
+    append(chapter, '\n![[NR-800]]')
 
 
 def code_of_proposed(root):
@@ -1583,8 +1605,28 @@ RISKS = [
 
 
 # ---- command lines spec.py once read wrong, and reports it or mutation.py gives: (what, the command and the words after
-# it, or the tool and its words, a line the answer must hold, and what to plant first into a copy, whose path stands for
-# {work} in the words; without it, the command reads the vault of the repository) ----
+# it, or the tool and its words, a line the answer must hold or several it must hold one after the other, and what to
+# plant first into a copy, whose path stands for {work} in the words; without it, the command reads the vault of the
+# repository) ----
+
+def question_three_digits(root):
+    """A question NR-800 beside NR-98 of the fixture: by the order of characters it would stand before it (ADR-0095)."""
+    question_named(root, 'NR-800')
+
+
+def question_three_digits_for_risk(root):
+    """A base for risk inside the copy, in a folder risk does not read as part of the copy: the copy without NR-98 of the
+    fixture; then a question NR-800 beside NR-98 in the copy, so that both are new to risk."""
+    base = root / 'risk-base-selftest'
+    for child in list(root.iterdir()):
+        if child.is_dir():
+            shutil.copytree(child, base / child.name, symlinks=True)
+        else:
+            base.mkdir(exist_ok=True)
+            shutil.copy(child, base / child.name)
+    planted(base, 'NR-98').unlink()
+    question_three_digits(root)
+
 
 def kern_through_sources(root):
     """A kern.md of five sentences for the sources they name (ADR-0072), and the rule of the fixture with the source
@@ -1749,6 +1791,14 @@ CALLS = [
      '  0 of 5 numbered sentences of kern.md have no rule yet (python model/spec.py sources)', kern_through_a_decision),
     ('sources counts no entry under covers of a proposal or one that names an interpretation',
      ['sources', '--sources', '{work}/kern-selftest'], '| 99 | 5 | 1 | 3 | 0 | 3 |', kern_not_through_a_decision),
+    ('check takes a question whose number has three digits', ['check', '--no-drivers'], 'Result: ok', question_three_digits),
+    ('register puts a question with three digits after one with two, by the value of the number', ['register'],
+     '| NR-98 | open | Eine Frage, die nur der Selbsttest stellt | 99-selftest |  |  |  |\n'
+     '| NR-800 | open | Eine Frage mit anderer Nummer | 99-selftest |  |  |  |', question_three_digits),
+    ('risk -v puts a question with three digits after one with two, by the value of the number',
+     ['risk', '--base', '{work}/risk-base-selftest', '--no-verdicts', '-v'],
+     '  A    docs/spec/99-selftest/NR-98.md: new, open\n'
+     '  A    docs/spec/99-selftest/NR-800.md: new, open', question_three_digits_for_risk),
 ]
 
 
@@ -1767,9 +1817,9 @@ def clear(path):
 
 def fresh(work, history=True):
     """Bring the copy back to the state of the repository and plant the fixture; the history folders are copied only once, or left out."""
-    for name in ('AGENTS.md', 'README.md', 'CLAUDE.md', 'CLAUDE.local.md', 'THIRD-PARTY.md', '.gitattributes', '.gitignore',
-                 '.agents', '.claude', '.github', 'model', 'engine', 'spikes'):
-        clear(work / name)
+    for child in work.iterdir():
+        if child.name != 'docs':                         # also what a call planted beside it, such as kern-selftest/
+            clear(child)
     for name in ('AGENTS.md', 'CLAUDE.md', 'README.md', 'THIRD-PARTY.md', '.gitattributes', '.gitignore'):
         if (REPO / name).is_file():
             shutil.copy(REPO / name, work / name)
@@ -1877,7 +1927,7 @@ def main(argv):
             cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), words[0], '--vault', str(work / 'docs'), *words[1:]]
         out = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
         text = out.stdout + out.stderr
-        if line in text.split('\n'):
+        if f'\n{line}\n' in f'\n{text}\n':                   # one line, or several one after the other
             return name, 'reported', line
         return name, 'MISSED', f'expected the line {line!r}\n' + text.strip()[-900:]
 
