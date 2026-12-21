@@ -6,10 +6,10 @@ Paket Ports und Controls, [Issue #314](https://github.com/fugator/fugator/issues
 
 1. Auf `main` warten neun offene Fragen zu Islands, Ports, Controls und Zeit. Dieses Paket legt sie dir gemeinsam vor, jede mit Beispielen und einer Empfehlung. An ihnen halten heute 28 Beispiele der Spezifikation an.
 2. **Eine Karte: [[NR-69]].** `korpus/35-speichern.fuga` schreibt in Zeile 40 `(port foto fired)`, und `foto` ist ein Trigger. Unter der Empfehlung ist das ein Fehler, unter einer anderen Antwort macht das Programm ein Foto je Druck. Das spürt man beim Schreiben, darum die Karte ([[ADR-0079]] Satz 1).
-3. **Die übrigen acht ohne Karte.** Kein Programm eines Szenarios oder des Korpus schreibt, was ihre Antworten trennt; bei [[NR-68]] Teil 4 ist es höchstens das letzte Bit. Willst du zu einer doch eine Karte, bekommt sie eine (Satz 5).
-4. **Wo ich von der Frage abweiche:** Bei [[NR-74]] empfahl die Notiz „einmal, beim ersten Lesen“. Ich empfehle „bei jedem Lesen neu“: Sonst hält ein Leser einen Wert, den er selbst gerechnet hat, und ein `fn`, der zweimal liest, gibt beim zweiten Mal das `:init` des ersten Aufrufs (Beispiel unten). Bei den übrigen acht empfehle ich, was die Notiz der Frage empfiehlt.
-5. **Vier Konflikte**, je ohne Karte, im Abschnitt „Wurzeln und Konflikte“: [[NR-76]] (E13 gegen [[ISLAND-32]]), [[NR-86]] (kern 4.1 Nr. 1 gegen kern 5.1), [[NR-75]] (die Klammer von [[PORT-25]] gegen [[PORT-03]]) und [[NR-68]] Teil 4 ([[TIME-12]] widerspricht sich selbst, wo der Bruch auf 1.0 rundet).
-6. Der Bau: die Entscheidung ADR-0099, vierzehn neue Regeln, die neun Fragen werden `answered`, und das Modell rechnet, wo es heute anhält.
+3. **Die übrigen acht ohne Karte.** Kein Programm eines Szenarios oder des Korpus schreibt, was ihre Antworten trennt. Willst du zu einer doch eine Karte, bekommt sie eine (Satz 5).
+4. **Wo ich von der Frage abweiche:** Bei [[NR-74]] empfahl die Notiz „einmal, beim ersten Lesen“. Ich empfehle „bei jedem Lesen neu“: Unter „einmal“ hielte ein Leser einen Wert, den er selbst gerechnet hat, und ein `fn`, der einen Port mit `:init` liest, hätte damit Zustand, gegen [[FN-02]]. Der Wortlaut von [[PORT-04]] („was es zuletzt gelesen hat“) spricht eher für „einmal“; das steht als Konflikt unten. Bei den übrigen acht empfehle ich, was die Notiz der Frage empfiehlt.
+5. **Konflikte**, je ohne Karte, im Abschnitt „Wurzeln und Konflikte“: Bei sechs Fragen macht die Empfehlung eine Ausnahme von entschiedenem Text oder liest ihn enger, als er dasteht: F1 Teil 1, 2 und 4, F4, F5, F6, F7 und F9. Am schwersten wiegen F6 (E13 gegen die Zustellung im Block) und F7 (`prev` gegen „Events leben einen Tick“).
+6. Der Bau: die Entscheidung ADR-0099, sechzehn neue Regeln, die neun Fragen werden `answered`, und das Modell rechnet, wo es heute anhält.
 
 ## Die neun auf einen Blick
 
@@ -27,7 +27,7 @@ Paket Ports und Controls, [Issue #314](https://github.com/fugator/fugator/issues
 
 ## Worum es geht
 
-**Umfang.** Die neun offenen Fragen auf `main` zu Islands, Ports, Controls und Zeit. Johannes hat es am 21.12.2026 um 19:33 UTC so gewollt: „Ja“ auf den Vorschlag des Koordinators, zwei Pakete gesammelt vorzubereiten, „Typen-Restcodes“ und „Ports und Controls“, mit den Fragen „NR-68, 69, 73 bis 76, 86, 88, 99“. Sechs der Fragen kamen aus den Durchsichten des Pakets Islands ([[ADR-0056]]), eine aus Bibliothek Teil 1 ([[ADR-0088]]), zwei aus Quellen und Drehbuch ([[ADR-0090]]) und eine aus Übergänge ([[ADR-0070]]).
+**Umfang.** Die neun offenen Fragen auf `main` zu Islands, Ports, Controls und Zeit. Johannes hat es am 21.12.2026 um 19:33 UTC so gewollt: „Ja“ auf den Vorschlag des Koordinators, zwei Pakete gesammelt vorzubereiten, „Typen-Restcodes“ und „Ports und Controls“, mit den Fragen „NR-68, 69, 73 bis 76, 86, 88, 99“. Fünf der Fragen kamen aus den Durchsichten des Pakets Islands ([[ADR-0056]]: [[NR-73]] bis [[NR-76]], [[NR-86]]), eine aus Bibliothek Teil 1 ([[ADR-0088]]: [[NR-68]]), zwei aus Quellen und Drehbuch ([[ADR-0090]]: [[NR-69]], [[NR-99]]) und eine aus Übergänge ([[ADR-0070]]: [[NR-88]]).
 
 **Stand.** Jede Frage liegt als Notiz in `docs/spec/`, mit dem, was der Text sagt, ihren Antworten und den Programmen, an denen das Modell anhält. Dieses Dokument wiederholt davon nur, was die Entscheidung braucht, und nennt die Sätze, die Regeln werden sollen. Die Werte unten habe ich aus den Sätzen gerechnet und an einem Stellvertreter nachgerechnet: an einer Kopie des Modells, in der eine Antwort eingebaut ist, oder an einem Programm, das nach entschiedenen Regeln dasselbe rechnet. Welcher es war, sagt der Abschnitt „Belege“. Code trägt noch keine Datei.
 
@@ -41,21 +41,21 @@ Eine Karte bekommt ein Punkt nur, wenn ein Programm eines Szenarios oder des Kor
 
 | Punkt | Art | Karte | warum |
 | --- | --- | --- | --- |
-| F1 [[NR-68]] | vier kleine Lücken; Teil 4 ein Konflikt | keine | kein Programm schreibt eine `Duration` vor einer `ShowTime`, `seconds` mit mehr als 36.310.201 Sekunden oder `cycle`; Teil 4 trennt die Antworten (a) und (b) nur im letzten Bit (Satz 1 und 2) |
+| F1 [[NR-68]] | vier Lücken; Teil 1, 2 und 4 Konflikte | keine | kein Programm schreibt eine `Duration` vor einer `ShowTime`, `seconds` mit mehr als 36.310.201 Sekunden oder `cycle`; Teil 4 trennt die Antworten (a) und (b) nur im letzten Bit (Satz 1 und 2) |
 | F2 [[NR-69]] | kleine Frage | **ja** | `korpus/35-speichern.fuga` Zeile 40 bekommt unter Antwort 1 und 3 einen Fehler, unter Antwort 2 nicht (Satz 1) |
 | F3 [[NR-73]] | kleine Frage | keine | alle 62 `:default` des Korpus und alle in den Szenarien rechnen nur: Literale, `rgb`, `vec2`, `vec3`, Fälle eines Enums; keiner liest, hat Zustand oder wirkt (Satz 1) |
-| F4 [[NR-74]] | kleine Frage | keine | kein Programm hat ein `:init` an einem Leser, das etwas liest; das eine in der Probe ist das Literal `0.0` (Satz 1) |
+| F4 [[NR-74]] | Konflikt | keine | kein Programm hat ein `:init` an einem Leser, das etwas liest; das eine in der Probe ist das Literal `0.0` (Satz 1) |
 | F5 [[NR-75]] | Konflikt | keine | kein Programm liest ein Control mit `:read` (Satz 1 und 4) |
 | F6 [[NR-76]] | Konflikt | keine | die vier Islands mit `:block 256` (`18-klang`, `SZ-02`, `SZ-07`, `SZ-11`) lesen ihren eigenen Ausgang nicht (Satz 1 und 4) |
 | F7 [[NR-86]] | Konflikt | keine | kein `prev` des Korpus hält Events; Events über Ticks hält dort immer ein `fold` in eine Liste (Satz 1 und 4) |
 | F8 [[NR-88]] | kleine Frage | keine | `n` steht nur als `256` im Text, in `18-klang` und `SZ-02` (Satz 1) |
-| F9 [[NR-99]] | folgt aus [[ZS-26]] | keine | `:slew` hat nur `wobble` (01-julia, SZ-16, `projekt/controls`), und kein Swap ändert dessen `:default`; die Swaps von [[SZ-06]] ändern kein Control mit `:slew` (Satz 1 und 4) |
+| F9 [[NR-99]] | Konflikt; die Gegenposition bräche [[ZS-26]] | keine | `:slew` hat nur `wobble` (01-julia, SZ-16, `projekt/controls`), und kein Szenario swappt, während `wobble` gleitet oder sein Fader vom `:default` weg steht; die Swaps von [[SZ-06]] treffen kein Control mit `:slew` (Satz 1 und 4) |
 
-Eine Wurzel hat das Paket nicht: Keine Antwort trägt Regeln anderer Fragen des Pakets.
+Eine Wurzel hat das Paket nicht: Keine Antwort trägt Regeln anderer Fragen des Pakets. Eine Durchsicht mit frischem Kontext hat diese Einteilung und jeden Punkt gegen den entschiedenen Text geprüft, bevor die erste Karte kommt; was sie fand und wie es eingearbeitet ist, steht im Pull Request.
 
 ## Wurzeln und Konflikte
 
-**F6, [[NR-76]]: E13 gegen [[ISLAND-32]].** Zwei entschiedene Texte geben verschiedene Werte, und keiner sagt, welcher gilt. [[PORT-16]] ([[ADR-0056]], Z5): „Eine Island darf ihren eigenen Ausgang lesen; sie liest ihn wie jeder Leser, frühestens einen Tick später.“ [[ISLAND-32]] (Z20): „Eine Nachricht an eine Island im Sample-Takt geht an das erste Sample nach ihrer Sendezeit, dessen Block noch nicht begonnen hat; Events dazu mit dem Offset aus F8.“ Zusammen: Ein Sample liest, was bis zum Beginn seines Blocks gesendet war. E13 (`korpus/befunde.md`), dessen Wortlaut `kern.md` 7 bei Abweichung gelten lässt ([[ADR-0056]] Z1): „Innerhalb der Island ändert die Blockgröße nichts am Ergebnis; zwischen Islands bestimmt sie, wann Nachrichten ankommen.“ Die Empfehlung nimmt die Nachricht an den eigenen Ausgang von [[ISLAND-32]] und [[ISLAND-33]] aus; [[PORT-16]] bleibt, wie es ist.
+**F6, [[NR-76]]: E13 gegen die Zustellung im Block.** Entschiedene Texte geben verschiedene Werte, und keiner sagt, welcher gilt. E13 (`korpus/befunde.md`, „Entscheidungen Gruppe NB: Takte (30.11.2026)“) sagt: „Sample-Takt wird in Blöcken ausgeführt; das Gerät zieht nur die Ausführung. Innerhalb der Island ändert die Blockgröße nichts am Ergebnis; zwischen Islands bestimmt sie, wann Nachrichten ankommen.“ Dagegen stehen [[PORT-16]] ([[ADR-0056]], Z5): „Eine Island darf ihren eigenen Ausgang lesen; sie liest ihn wie jeder Leser, frühestens einen Tick später.“, [[ISLAND-03]]: „Eine Nachricht liest der erste Tick des Empfängers nach ihrer Sendezeit, der noch nicht gerechnet ist.“, [[ISLAND-05]]: „Ein Tick gilt für die Zustellung als gerechnet, sobald er begonnen hat.“, [[ISLAND-22]] (Z8): „In einer Island mit `:tick f :block n` ist jedes Sample ein Tick; die n Ticks eines Blocks beginnen zusammen, wenn der Block beginnt, und was ein Tick sendet, geht ab, wenn er fertig ist.“ und [[ISLAND-32]] (Z20): „Eine Nachricht an eine Island im Sample-Takt geht an das erste Sample nach ihrer Sendezeit, dessen Block noch nicht begonnen hat; Events dazu mit dem Offset aus F8.“ (F8 ist dort eine Frage des Pakets Islands, heute [[ISLAND-33]].) Schon [[ISLAND-03]] mit [[ISLAND-05]] und [[ISLAND-22]] gibt: Ein Sample liest, was bis zum Beginn seines Blocks gesendet war. E13 selbst enthält beide Seiten, denn seine Zustellregel lautet: „erster Empfänger-Tick nach der Sendezeit, der noch nicht gerechnet ist“. Die Empfehlung nimmt die Nachricht an den eigenen Ausgang von [[ISLAND-03]], [[ISLAND-05]], [[ISLAND-32]] und [[ISLAND-33]] aus und lässt „die n Ticks eines Blocks beginnen zusammen“ aus [[ISLAND-22]] für sie nicht gelten; [[PORT-16]] bleibt, wie es ist.
 
 **F7, [[NR-86]]: kern 4.1 Nr. 1 gegen kern 5.1.** [[PREV-01]]: „`(prev e start)` ist der Wert von `e` bei der vorigen Aktivierung des Kontexts, in dem `e` berechnet wird; beim ersten Mal und nach einem Reset ist es `start`.“ Eine Art von Werten nimmt der Satz nicht aus. kern 5.1, Zeile der Events: „`(Events T)` | leben einen Tick, mit Position in der Tick-Ordnung; `merge` führt Ports in dieser Ordnung zusammen | E2“. Die Empfehlung nimmt Events von [[PREV-01]] aus.
 
@@ -63,7 +63,11 @@ Eine Wurzel hat das Paket nicht: Keine Antwort trägt Regeln anderer Fragen des 
 
 **F1 Teil 4, [[NR-68]]: [[TIME-12]] widerspricht sich, wo der Bruch auf 1.0 rundet.** „`(cycle t d)` ist der Anteil, den `t` seit dem letzten ganzzahligen Vielfachen von `d` erreicht hat, als `Float` von 0 bis unter 1, aus dem genauen Bruch einmal gerundet.“ Rundet der Bruch auf 1.0, gelten „unter 1“ und „einmal gerundet“ nicht zugleich. Die Empfehlung lässt „unter 1“ gelten und macht von „einmal gerundet“ eine Ausnahme.
 
-**Zwei Lesarten, die die Empfehlung nicht nimmt.** Bei F1 Teil 1 ließe [[TIME-05]] wörtlich auch `(- d t)` zu („eine `ShowTime` und eine `Duration` mit `+` oder `-` eine `ShowTime`“); die Empfehlung liest den Satz für `-` mit der `ShowTime` vorn. Bei F1 Teil 2 ließe sich `(seconds x)` als „Rechnung mit Zeiten“ lesen, die nach [[TIME-07]] umläuft; die Empfehlung liest es als Umwandlung wie [[LIB-25]] für eine `Float`. Beides füllt ein Schweigen und ändert keinen Satz.
+**F4, [[NR-74]]: der Wortlaut von [[PORT-04]] gegen [[PREV-06]] und [[FN-02]].** [[PORT-04]] (Z4): „`:latest` liest von den Nachrichten, die diesem Tick zugestellt sind, die letzte in der Folge von ISLAND-08; ist ihm keine zugestellt, liest es, was es zuletzt gelesen hat, und vor der ersten Nachricht den Startwert.“ Wörtlich hat ein Leser in Tick 1 „zuletzt gelesen“, was er in Tick 0 als Startwert bekam; das spricht für „einmal“. [[PREV-06]]: „Der Startwert ist ein fauler Ausdruck ohne eigenen Zustand. Er wird nur berechnet, wenn ein Leser keinen vorigen Wert findet.“ [[PORT-31]] stellt das `:init` neben diesen Startwert, und [[FN-02]] sagt: „Ein `fn` definiert keinen Zustand.“ Die Empfehlung liest „was es zuletzt gelesen hat“ als die Zeit nach der ersten Nachricht, für die der Satz eigens „den Startwert“ nennt, und engt ihn damit ein.
+
+**F9, [[NR-99]]: [[SRC-16]] und ein Swap.** [[SRC-16]] (N16): „Bis etwas den Fader eines Controls bewegt, steht er auf dem `:default`, und von diesem Wert geht `show` aus.“ Zählt ein Swap als Anfang von `show`, ginge `show` danach vom `:default` aus; so liest es die Gegenposition. Die Empfehlung liest den Satz für den Anfang eines Laufs, nicht für einen Swap. Für sie spricht [[ZS-26]] ([[ADR-0074]]), siehe F9.
+
+**F1 Teil 1 und 2: [[TIME-05]] und [[TIME-07]] enger gelesen.** [[TIME-05]] ließe wörtlich auch `(- d t)` zu („eine `ShowTime` und eine `Duration` mit `+` oder `-` eine `ShowTime`“); TIME-16 liest den Satz für `-` mit der `ShowTime` vorn. [[TIME-07]] sagt: „Verlässt eine Rechnung mit Zeiten den Bereich ihres Typs, läuft sie um wie eine Grundrechenart mit `Int` ([[NUM-03]]).“ Zählt `(seconds x)` als Rechnung mit Zeiten, liefe es um; TIME-17 liest es als Umwandlung wie [[LIB-25]] für eine `Float` und nimmt es von [[TIME-07]] aus.
 
 ## Die Frage mit Karte
 
@@ -85,7 +89,7 @@ Eine Wurzel hat das Paket nicht: Keine Antwort trägt Regeln anderer Fragen des 
   (output main pic))
 ```
 
-Heute hält das Modell in Zeile 40 an dieser Frage an; die Datei hat daneben schon vier Fehler, die [[ADR-0073]] und [[ADR-0088]] unter `expects` nennen (Zeilen 9, 17, 21, 26).
+Heute hält das Modell in Zeile 40 an dieser Frage an; die Datei hat daneben schon vier Fehler, drei Entscheidungen unter `expects` nennen: `E-MODUL-03` in Zeile 9 ([[ADR-0073]]), `E-PORT-02` in Zeile 16 ([[ADR-0056]]), `E-PORT-04` in Zeile 21 und 26 ([[ADR-0088]]).
 
 **Die Antworten und was sie aus dem Programm machen.**
 
@@ -138,7 +142,7 @@ Empfehlung (a), wie bei einer `Float`: Wer `(seconds 40000000)` schreibt, meint 
 
 > Liegen x Sekunden eines `Int` x außerhalb des Bereichs von `Duration`, gibt `(seconds x)` eine Warnung zur Laufzeit.
 
-Das Modell zeigt die Warnung nicht; es kennt keine Meldungen zur Laufzeit (Kasten `warnings`, wie bei [[LIB-27]]).
+Zu TIME-18: `(seconds 40000000)` gibt in jedem Tick, in dem es rechnet, eine Warnung zur Laufzeit; `(seconds 36310201)` gibt keine. Das Modell zeigt die Warnung nicht; es kennt keine Meldungen zur Laufzeit (Kasten `warnings`, wie bei [[LIB-27]]), und das Beispiel der Regel zeigt nur den Wert.
 
 **Teil 3: `cycle` über einer `Duration`.** [[TIME-12]] nennt den Typ von `t` nicht.
 
@@ -165,7 +169,7 @@ Empfehlung (a): Der Wertebereich „von 0 bis unter 1“ hält, und jeder andere
 
 **Die Frage.** Rechnet der Host den `:default` einmal, außerhalb eines Ticks, oder rechnet ihn ein Tick? Davon hängt ab, ob er lesen darf und welchen Code Zustand und Wirkung in ihm haben.
 
-**Was der Text sagt.** [[PORT-29]] (N14): „Vor der ersten Nachricht aus `show` liest `(control c)` den `:default` der Deklaration, außer am Leser steht ein `:init`.“ [[SRC-16]] (N16): „Bis etwas den Fader eines Controls bewegt, steht er auf dem `:default`, und von diesem Wert geht `show` aus.“ `kern.md` 9.1, Zeile der Deklarationen: „rein; umgebungsfrei, wo der Host außerhalb eines Ticks auswertet“. [[PURE-58]] ([[ADR-0071]]): „Wertet der Host eine Deklaration außerhalb eines Ticks aus, meldet der Prüfer Gelesenes, Zustand und Wirkung in ihren Ausdrücken und Delegates mit `E-FREI-01`.“ [[PURE-13]]: „Was in einem Ausdruck oder Delegate einer Deklaration nicht rein ist, ist `E-REIN-03`, außer im Körper einer Deklaration mit eigener Island (`Test … :run`).“
+**Was der Text sagt.** [[PORT-29]] (N14): „Vor der ersten Nachricht aus `show` liest `(control c)` den `:default` der Deklaration, außer am Leser steht ein `:init`.“ [[SRC-16]] (N16): „Bis etwas den Fader eines Controls bewegt, steht er auf dem `:default`, und von diesem Wert geht `show` aus.“ `kern.md` 9.1, Zeile der Deklarationen: „rein; umgebungsfrei, wo der Host außerhalb eines Ticks auswertet“. [[PURE-58]] ([[ADR-0071]]): „Wertet der Host eine Deklaration außerhalb eines Ticks aus, meldet der Prüfer Gelesenes, Zustand und Wirkung in ihren Ausdrücken und Delegates mit `E-FREI-01`.“ [[PURE-13]]: „Was in einem Ausdruck oder Delegate einer Deklaration nicht rein ist, ist `E-REIN-03`, außer im Körper einer Deklaration mit eigener Island (`Test … :run`).“ Am nächsten an Antwort 3 liegt [[PORT-24]]: „Die Show-Engine rechnet Controls als eingebaute Island `show` mit festem Takt (Standard 120 Hz).“
 
 | Programm | 1: der Host | 2: der Tick, der liest | 3: die Island `show` |
 | --- | --- | --- | --- |
@@ -174,13 +178,17 @@ Empfehlung (a): Der Wertebereich „von 0 bis unter 1“ hält, und jeder andere
 | `(Control c :default (+ 0.5 0.25))` `(control c)` | `0.75`, `0.75`, `0.75` | ebenso | ebenso |
 | `(defisland a :tick 60 :out [(n Float :init 0.0)] (send 1.0 -> n))` `(Control hell :default 0.5 :range [0 (port a n)])` | `E-FREI-01` in Zeile 2 | der Bereich wechselt mit dem, was `a` sendet: anfangs `[0 0.0]`, dann `[0 1.0]` | ebenso, gelesen in `show` |
 
-**Empfehlung: Antwort 1.** `kern.md` 1.4 gibt Deklarationen dem Host; N11 sagt, der `:default` gilt, „solange nichts angegeben ist“, also auch, bevor eine Island ihren ersten Tick rechnet; die Bedienung zeigt den Fader schon vor dem Start; und [[SRC-16]] stellt den Fader auf den `:default`, bevor `show` sendet. Unter Antwort 2 begännen zwei Leser in verschiedenen Islands mit verschiedenen Werten. Kein Control des Korpus verliert etwas. Das Modell rechnet den `:default`, die Grenzen und `:slew` schon heute einmal im Lauf ([[ADR-0090]], „Beim Eintrag festgelegt“).
+**Empfehlung: Antwort 1.** `kern.md` 1.4 gibt „Geräte, Verbindungen, Dienste und Streams“ als Deklarationen dem Host, und ein Control ist eine Deklaration, auch wenn der Absatz es nicht nennt; N11 sagt, der `:default` gilt, „solange nichts angegeben ist“, also auch, bevor eine Island ihren ersten Tick rechnet; die Bedienung zeigt den Fader schon vor dem Start; und [[SRC-16]] stellt den Fader auf den `:default`, bevor `show` sendet. Unter Antwort 2 begännen zwei Leser in verschiedenen Islands mit verschiedenen Werten. [[PORT-24]] steht dem nicht entgegen: Danach rechnet `show`, was sie von einem Control sendet, Schritt für Schritt nach [[SRC-15]]; von welchem Wert sie ausgeht, sagt [[SRC-16]], und den stellt der Host vor dem Start. Kein Control des Korpus verliert etwas. Das Modell rechnet den `:default`, die Grenzen und `:slew` schon heute einmal im Lauf ([[ADR-0090]], „Beim Eintrag festgelegt“).
 
-**Neuer Satz**, Regel PORT-37 in 61-ports:
+**Neue Sätze**, Regeln PORT-37, PORT-38 und PORT-39 in 61-ports:
 
-> Den `:default`, die Grenzen von `:range` und den `:slew` eines Control wertet der Host außerhalb eines Ticks aus.
+> Den `:default` eines Control wertet der Host außerhalb eines Ticks aus.
 
-Der Satz nennt neben dem `:default` auch `:range` und `:slew`, weil das Modell dort an derselben Frage anhält ([[ADR-0090]], „Beim Eintrag festgelegt“). Den Code gibt dann [[PURE-58]]: `E-FREI-01`.
+> Die Grenzen von `:range` eines Control wertet der Host außerhalb eines Ticks aus.
+
+> Den `:slew` eines Control wertet der Host außerhalb eines Ticks aus.
+
+Die Frage nennt nur den `:default`. PORT-38 und PORT-39 gehen darüber hinaus, weil das Modell an den Grenzen und an `:slew` an derselben Frage anhält ([[ADR-0090]], „Beim Eintrag festgelegt“) und für sie dasselbe gilt; jeder Satz kann für sich verletzt werden (`AGENTS.md` Regel 8). Den Code gibt dann [[PURE-58]]: `E-FREI-01`. Zu PORT-39: `(Control c :default 0.5 :range [0 1] :slew (control d))` mit einem Control `d` ist `E-FREI-01` in Zeile 1.
 
 ### F4 [[NR-74]] Wie oft das `:init` eines Lesers gerechnet wird
 
@@ -188,30 +196,30 @@ Der Satz nennt neben dem `:default` auch `:range` und `:slew`, weil das Modell d
 
 **Was der Text sagt.** [[PORT-04]] (Z4): „`:latest` liest von den Nachrichten, die diesem Tick zugestellt sind, die letzte in der Folge von ISLAND-08; ist ihm keine zugestellt, liest es, was es zuletzt gelesen hat, und vor der ersten Nachricht den Startwert.“ [[PORT-31]] (P4): „`:init` am Leser, `(port a n :init v)`, gilt wie der Startwert eines `prev`: rein, Lesen erlaubt.“ [[PREV-06]]: „Der Startwert ist ein fauler Ausdruck ohne eigenen Zustand. Er wird nur berechnet, wenn ein Leser keinen vorigen Wert findet.“ N11: „`:init`: womit etwas beginnt.“
 
-In allen drei Programmen sendet `a` erst in seinem Tick 3, und `main` liest die Nachricht in Tick 4:
+[[FN-02]]: „Ein `fn` definiert keinen Zustand.“ Die Sätze stehen auch unter „Wurzeln und Konflikte“.
+
+In allen Programmen sendet `a` erst in seinem Tick 3, und `main` liest die Nachricht in Tick 4:
 
 | Programm | 1: einmal, beim ersten Lesen | 2: bei jedem Lesen neu |
 | --- | --- | --- |
 | `(port a n :init (entered?))` | `true`, `true`, `true`, `true`, `true` | `true`, `false`, `false`, `false`, `true` |
 | `(let [k (+ (prev k 0) 1)] (port a n :init (prev k 0)))`, `a` sendet `100` | `0`, `0`, `0`, `0`, `100` | `0`, `1`, `2`, `3`, `100` |
-| `(let [f (fn [x] (port a n :init x))] (+ (f 1) (f 2)))`, `a` sendet `100` | `2`, `2`, `2`, `2`, `200` | `3`, `3`, `3`, `3`, `200` |
+| `(let [f (fn [x] (port a n :init x))] (+ (f 1) (f 2)))`, `a` sendet `100` | hält der Leser je Stelle im Text: `2`, `2`, `2`, `2`, `200`; hält er je Aufruf: `3`, `3`, `3`, `3`, `200`; in beiden Fällen hält der `fn` einen Wert | `3`, `3`, `3`, `3`, `200`, und der `fn` hält nichts |
 | `(port a n :init tick-rate)`, `a` sendet `1.0` | `60.0`, `60.0`, `60.0`, `60.0`, `1.0` | ebenso |
-
-Die dritte Zeile ist der Grund für meine Empfehlung: Unter Antwort 1 liest `(f 2)` vor der ersten Nachricht das `:init` von `(f 1)`, denn beide Aufrufe lesen an derselben Stelle im Text, und der Leser hält, was er beim ersten Lesen bekam.
 
 **Empfehlung: Antwort 2**, anders als die Notiz der Frage, die Antwort 1 empfiehlt. Gründe:
 
-- Ein Leser hält dann nichts, was er selbst gerechnet hat. Was ein Port hält, sind die Nachrichten, die ihm zugestellt sind; so rechnet das Modell „was es zuletzt gelesen hat“ in [[PORT-04]] schon heute: das, was zuletzt zugestellt wurde.
-- So verhält sich auch der Startwert eines `prev`: [[PREV-06]] rechnet ihn, „wenn ein Leser keinen vorigen Wert findet“. Ein `prev` findet nach dem ersten Tick seinen Wert, ein Port vor der ersten Nachricht keinen. Den Startwert hält der `prev` nicht selbst; er ist „ohne eigenen Zustand“.
-- Antwort 1 bräuchte weitere Sätze: was ein Leser ist, wenn dieselbe Form in einem `fn` zweimal liest (dritte Zeile oben) oder im Körper eines `for-each`; und ob der gehaltene Wert einen Swap ([[ADR-0074]]) oder einen Neustart übersteht. Unter Antwort 2 gibt es nichts zu halten.
+- Unter Antwort 1 hält ein Leser einen Wert, den er selbst gerechnet hat. Steht er in einem `fn`, hat der `fn` damit Zustand, gegen [[FN-02]], gleich ob der Wert je Stelle im Text oder je Aufruf gehalten wird (dritte Zeile). Unter Antwort 2 hält ein Port nur, was ihm zugestellt ist.
+- So verhält sich der Startwert eines `prev`, neben den [[PORT-31]] das `:init` stellt: Er ist „ohne eigenen Zustand“ und wird berechnet, „wenn ein Leser keinen vorigen Wert findet“ ([[PREV-06]]). Ein Port findet vor der ersten Nachricht keinen.
+- Antwort 1 bräuchte weitere Sätze: was ein Leser ist, in einem `fn` und im Körper eines `for-each`, und ob der gehaltene Wert einen Swap ([[ADR-0074]]) oder einen Neustart übersteht. Unter Antwort 2 gibt es nichts zu halten.
 
-Kostet: Vor der ersten Nachricht kann der Wert springen, wo das `:init` etwas liest, das springt, wie `(entered?)` oben. Das ist dann, was der Ausdruck sagt. Wer einen festen Anfang will, schreibt ein Literal.
+Kostet: Der Wortlaut von [[PORT-04]] wird enger gelesen (siehe „Wurzeln und Konflikte“). Und vor der ersten Nachricht kann der Wert springen, wo das `:init` etwas liest, das springt, wie `(entered?)` oben; das ist dann, was der Ausdruck sagt. Wer einen festen Anfang will, schreibt ein Literal.
 
-**Neuer Satz**, Regel PORT-38 in 61-ports:
+**Neuer Satz**, Regel PORT-40 in 61-ports:
 
 > Vor der ersten Nachricht rechnet ein Leser sein `:init` bei jedem Lesen neu.
 
-Unter Antwort 1 hieße er „Vor der ersten Nachricht rechnet ein Leser sein `:init` einmal, beim ersten Lesen, und liest diesen Wert bis zur ersten Nachricht wieder.“, und dazu käme ein Satz, was ein Leser ist.
+Die Notiz der Frage sagt in Antwort 2 „in jedem Tick neu“. Der Satz sagt „bei jedem Lesen“, weil ein Tick denselben Leser mehrmals lesen kann, etwa in einem `fn` mit verschiedenen Argumenten (dritte Zeile); gemeint ist dieselbe Antwort. Unter Antwort 1 hieße er „Vor der ersten Nachricht rechnet ein Leser sein `:init` einmal, beim ersten Lesen, und liest diesen Wert bis zur ersten Nachricht wieder.“, und dazu käme ein Satz, was ein Leser ist.
 
 ### F5 [[NR-75]] Ob ein Control mit `:read :all` gelesen werden kann
 
@@ -228,7 +236,7 @@ Unter Antwort 1 hieße er „Vor der ersten Nachricht rechnet ein Leser sein `:i
 
 Einen eigenen Code gibt die Empfehlung nicht: `:read :all` an einem Control ist eine Lese-Art, die es dort nicht gibt, und die meldet die Signatur von `control` und `port`, wie jede andere ([[61-ports]], „Eine Lese-Art, die es nicht gibt“). Die Signaturen kennt das Modell nicht (Kasten `signatures` in [[20-expressions]]); an diesem Kasten hält es dann an, statt an der Frage.
 
-**Neuer Satz**, Regel PORT-39 in 61-ports:
+**Neuer Satz**, Regel PORT-41 in 61-ports:
 
 > Ein Control liest man nur mit `:latest` oder `:interpolated`, auch über `(port show c)` und über einen Eingang mit `:from show`.
 
@@ -243,13 +251,13 @@ Die Island `a` zählt über ihren eigenen Ausgang; `main` liest den Zähler:
 | `(defisland a :tick 480 :block 4 :out [(n Int :init 0)] (send (+ (port a n) 1) -> n))` `(port a n)` | `0`, `8`, `16`, `24` | `0`, `2`, `4`, `6` | ein Fehler, wo `a` liest, mit neuem Code |
 | dasselbe mit `:block 2` | `0`, `8`, `16`, `24` | `0`, `4`, `8`, `12` | ebenso |
 | über einen Eingang `(m Int :from a)`, `:block 4` | `0`, `8`, `16`, `24` | `0`, `2`, `4`, `6` | ebenso |
-| Events an den eigenen Ausgang: `(defisland a :tick 480 :block 4 :out [(e (Events Int)) (n Int :init 0)] (let [c (+ (prev c 0) (count (port a e)))] (do (send 1 -> e) (send c -> n))))` `(port a n)` | `0`, `6`, `14`, `22` | hängt am Offset aus F8 | ebenso |
+| Events an den eigenen Ausgang: `(defisland a :tick 480 :block 4 :out [(e (Events Int)) (n Int :init 0)] (let [c (+ (prev c 0) (count (port a e)))] (do (send 1 -> e) (send c -> n))))` `(port a n)` | `0`, `6`, `14`, `22` | hängt am Offset aus [[ISLAND-33]] und an der Blockgröße | ebenso |
 | dasselbe mit `:block 1` | `0`, `6`, `14`, `22` | ebenso | ebenso, wie heute |
 | der Zähler mit `prev`, `:block 4` | `0`, `8`, `16`, `24` | ebenso | ebenso |
 
 **Empfehlung: Antwort 1.** E13 sagt ausdrücklich, dass die Blockgröße innerhalb der Island nichts am Ergebnis ändert, und `formal.md` hat das als Zusage ZS14 vorgemerkt. `kern.md` 10.3 nennt als Wert des eigenen Ports den „vor dem eigenen Tick“, und im Sample-Takt ist das Sample der Tick ([[ISLAND-22]]). Antwort 1 hält beides und die Erlaubnis aus [[PORT-16]]; sie nimmt nur die Zustellung an den eigenen Ausgang aus [[ISLAND-32]] und [[ISLAND-33]] heraus. Wer `:block 256` in `:block 64` ändert, um die Latenz zu senken, ändert dann nicht, was die Island rechnet. Die Runtime kann das, denn sie rechnet die Samples eines Blocks nacheinander.
 
-Die Notiz der Frage ließ offen, ob für Events an den eigenen Ausgang der Offset aus F8 gilt. Der Satz unten beantwortet das mit: so, wie mit Blöcken von einem Sample. Dort ist der Offset ohne Angabe eine Blocklänge, also ein Sample ([[ISLAND-33]]), und keiner hängt an der Blockgröße. Das Modell rechnet die Blöcke von einem Sample schon heute; mit ihnen gibt die vierte Zeile `0`, `6`, `14`, `22`.
+Die Notiz der Frage ließ offen, ob für Events an den eigenen Ausgang der Offset aus [[ISLAND-33]] gilt (F8 des Pakets Islands). Der Satz unten beantwortet das mit: so, wie mit Blöcken von einem Sample. Dort ist der Offset ohne Angabe eine Blocklänge, also ein Sample ([[ISLAND-33]]), und keiner hängt an der Blockgröße. Das Modell rechnet die Blöcke von einem Sample schon heute; mit ihnen gibt die vierte Zeile `0`, `6`, `14`, `22`.
 
 **Neuer Satz**, Regel ISLAND-36 in 60-islands:
 
@@ -265,7 +273,8 @@ Die Notiz der Frage ließ offen, ob für Events an den eigenen Ausgang der Offse
 | --- | --- | --- | --- |
 | `(let [es (port takt e)] (count (prev es (list Int))))` | `E-ZUSTAND-01` in Zeile 3 | `0`, `0`, `2`, wenn `(list Int)` als Startwert für Events gilt; welcher Startwert den Typ `(Events Int)` hat, sagt kein Satz | `0`, `0`, `2` |
 | dasselbe in `(if false … 0)` | `E-ZUSTAND-01` in Zeile 3 ([[ADR-0019]]) | `0`, `0`, `0` | `0`, `0`, `0` |
-| dasselbe hinter einem Aufruf `(f (port takt e))` mit `f` gleich `(fn [x] x)` | `E-ZUSTAND-01` in Zeile 4 | wie oben | wie oben |
+| dasselbe hinter einem Aufruf `(f (port takt e))` mit `f` gleich `(fn [x] x)` | `E-ZUSTAND-01` in Zeile 4; das Modell hält dort an, siehe unten | wie oben | wie oben |
+| dasselbe hinter dem Aufruf und in `(if false … 0)` | ebenso | `0`, `0`, `0` | `0`, `0`, `0` |
 | `(let [n (count (port takt e))] (prev n 0))` | `0`, `0`, `2` | ebenso | ebenso |
 
 **Empfehlung: Antwort 1.** Sie nimmt „leben einen Tick“ wörtlich; Events über Ticks hält dann nur eine Liste, gefaltet wie in F08 oder gesammelt mit `gather` (E14), wie es der Korpus überall tut. Antwort 2 öffnet Fragen zur Tick-Ordnung und zum Startwert, die kein Text beantwortet; Antwort 3 überträgt eine Regel der `Seq` auf Events. Ein späteres Ja bricht kein Programm. Den Code nimmt die Empfehlung von [[EACH-32]], dessen Meldung schon sagt, dass Events einen Tick leben.
@@ -273,6 +282,8 @@ Die Notiz der Frage ließ offen, ob für Events an den eigenen Ausgang der Offse
 **Neuer Satz**, Regel PREV-13 in 40-state:
 
 > Ist `e` in `(prev e start)` vom Typ `(Events T)`, meldet der Prüfer `E-ZUSTAND-01`.
+
+Hinter einem Aufruf sieht der Prüfer des Modells den Typ nicht ([[PORT-05]], „Modell“). Dort meldet er den Fehler nicht, und das Modell darf auch keinen Wert geben: Es hält an, an einem Kasten für die Typen hinter einem Aufruf, auch in einem Zweig, der nie läuft. Heute gibt das letzte Programm der Tabelle dort `0`, `0`, `0`; unter der Empfehlung hält es an. Der Bau nennt den Kasten.
 
 ### F8 [[NR-88]] Was `n` in `(every n k)` und `(pulse-every n)` sein darf
 
@@ -286,7 +297,7 @@ Die Notiz der Frage ließ offen, ob für Events an den eigenen Ausgang der Offse
 | `(pulse-every 0)`, `(every -1 1)` | `E-FORM-03` in Zeile 1 | ein Fehler zur Laufzeit; was dann gilt, braucht eine eigene Regel |
 | `(every 2.0 1)`, `(pulse-every true)` | `E-FORM-03` in Zeile 1 | `E-TYP-09` in Zeile 1 |
 
-**Empfehlung: Antwort 1**, bis ein Programm einen Wert braucht. Der Korpus schreibt `n` nur als `256`. Antwort 1 lässt sich später erweitern, ohne dass ein Programm bricht. Antwort 3 der Frage, „offen lassen bis NM“, empfehle ich nicht: Bibliothek Teil 1 ist entschieden ([[ADR-0088]]), und ein weiterer Teil ist nicht geplant. Ein Code für alles, `E-FORM-03`, weil der Satz die Schreibweise verlangt, wie [[FADE-23]] für `:inactive`; `E-TYP-09` für `2.0` sagte, nur der Typ sei falsch, und ein `Int`-Wert ginge.
+**Empfehlung: Antwort 1**, bis ein Programm einen Wert braucht. Der Korpus schreibt `n` nur als `256`. Antwort 1 lässt sich später erweitern, ohne dass ein Programm bricht. Antwort 3 der Frage, „offen lassen bis NM“, empfehle ich nicht: Bibliothek Teil 1 ist entschieden ([[ADR-0088]]), und Teil 2 ist für die Operatoren des Zeichnens geplant (`plan-durchsicht-2026-12-15.md`, Ziel J2), nicht für `pulse-every`; was `n` sein darf, hängt an `every-when` und an der Zählung von [[EVERY-14]], die schon entschieden ist. Ein Code für alles, `E-FORM-03`, weil der Satz die Schreibweise verlangt, wie [[FADE-23]] für `:inactive`; `E-TYP-09` für `2.0` sagte, nur der Typ sei falsch, und ein `Int`-Wert ginge.
 
 **Neuer Satz**, Regel EVERY-21 in 44-every-when:
 
@@ -325,7 +336,7 @@ Ein Control, das die neue Fassung neu bringt, hat keinen solchen Wert und beginn
 
 ## Neuer Wortlaut
 
-Vierzehn Sätze, jeder eine Regel mit `status: decided` und `decisions: [[ADR-0099]]` nach dem Merge; F1 hat sechs, weil jeder Teil seinen Satz bekommt und Wert und Warnung je für sich verletzt werden können (`AGENTS.md` Regel 8). Für F2 steht die Empfehlung; die Karte kann sie ändern.
+Sechzehn Sätze, jeder eine Regel mit `status: decided` und `decisions: [[ADR-0099]]` nach dem Merge. F1 hat sechs und F3 drei, weil jeder Teil seinen Satz bekommt und jeder für sich verletzt werden kann (`AGENTS.md` Regel 8). Für F2 steht die Empfehlung; die Karte kann sie ändern.
 
 | Regel | Kapitel | Frage | Satz |
 | --- | --- | --- | --- |
@@ -336,22 +347,24 @@ Vierzehn Sätze, jeder eine Regel mit `status: decided` und `decisions: [[ADR-00
 | TIME-19 | 74-time | F1 | In `(cycle t d)` darf `t` auch eine `Duration` sein. |
 | TIME-20 | 74-time | F1 | Rundet der Bruch in `(cycle t d)` auf 1.0, ist das Ergebnis die größte `Float` unter 1. |
 | SRC-23 | 72-sources | F2 | `(port t n)` mit einem Trigger `t` ist `E-PORT-03`. |
-| PORT-37 | 61-ports | F3 | Den `:default`, die Grenzen von `:range` und den `:slew` eines Control wertet der Host außerhalb eines Ticks aus. |
-| PORT-38 | 61-ports | F4 | Vor der ersten Nachricht rechnet ein Leser sein `:init` bei jedem Lesen neu. |
-| PORT-39 | 61-ports | F5 | Ein Control liest man nur mit `:latest` oder `:interpolated`, auch über `(port show c)` und über einen Eingang mit `:from show`. |
+| PORT-37 | 61-ports | F3 | Den `:default` eines Control wertet der Host außerhalb eines Ticks aus. |
+| PORT-38 | 61-ports | F3 | Die Grenzen von `:range` eines Control wertet der Host außerhalb eines Ticks aus. |
+| PORT-39 | 61-ports | F3 | Den `:slew` eines Control wertet der Host außerhalb eines Ticks aus. |
+| PORT-40 | 61-ports | F4 | Vor der ersten Nachricht rechnet ein Leser sein `:init` bei jedem Lesen neu. |
+| PORT-41 | 61-ports | F5 | Ein Control liest man nur mit `:latest` oder `:interpolated`, auch über `(port show c)` und über einen Eingang mit `:from show`. |
 | ISLAND-36 | 60-islands | F6 | Ihren eigenen Ausgang liest eine Island im Sample-Takt so, wie sie ihn mit Blöcken von einem Sample läse. |
 | PREV-13 | 40-state | F7 | Ist `e` in `(prev e start)` vom Typ `(Events T)`, meldet der Prüfer `E-ZUSTAND-01`. |
 | EVERY-21 | 44-every-when | F8 | In `(every n k)` und `(pulse-every n)` ist `n` eine ganze Zahl im Text, mindestens 1; anderes meldet der Prüfer mit `E-FORM-03`. |
 | SRC-24 | 72-sources | F9 | Nach einem Swap geht `:slew` von dem Wert aus, den `show` zuletzt von dem Control desselben Namens gesendet hat. |
 
-Neue Codes braucht kein Satz. Die Nummern sind die nächsten freien auf `main` bei 8445a0d; ist eine beim Bau vergeben, nimmt die Regel die nächste.
+Neue Codes braucht kein Satz. Die Nummern sind die nächsten freien auf `main` bei 8445a0d; ist eine beim Bau vergeben, nimmt die Regel die nächste. Anders als das Issue sagt („in die Kapitel der Fragen“), stehen zwei Regeln nicht im Kapitel ihrer Frage: ISLAND-36 in 60-islands neben [[ISLAND-22]] und [[ISLAND-32]], deren Zustellung sie ausnimmt, und PREV-13 in 40-state neben [[PREV-01]], von dem sie eine Ausnahme macht.
 
 ## Was sich im Modell ändert
 
 - Die 28 Beispiele, die heute mit `open=` an einer der neun Fragen anhalten, bekommen ihr Urteil: [[NR-68]] 6 (in [[TIME-05]], [[TIME-12]] und der Frage), [[NR-69]] 1, [[NR-73]] 3 (in [[72-sources]] und der Frage), [[NR-74]] 2, [[NR-75]] 3 (in [[PORT-26]] und der Frage), [[NR-76]] 3, [[NR-86]] 3, [[NR-88]] 6 und [[NR-99]] 1. Unter [[NR-75]] halten die drei danach am Kasten `signatures` an, statt an der Frage. Ihre Urteile stehen in den Tabellen oben.
 - Im Korpus ändert sich nur `korpus/35-speichern.fuga`: Zeile 40 bekommt `E-PORT-03` (unter Antwort 1 der Karte) und dafür einen Eintrag unter `expects` in ADR-0099.
 - Die neun Notizen der Fragen werden `answered`, jede mit `answer: "[[ADR-0099]]"`.
-- Die Erklärungen und der Code an [[PORT-04]] (`held_start`), [[PORT-16]] (`own_output`), [[TIME-05]], [[TIME-09]], [[TIME-12]] und in [[61-ports]] und [[72-sources]] (`reading_stops`, `swapped_slew`) halten nicht mehr an. Deren Sätze ändern sich nicht.
+- Das Modell hält an diesen Stellen nicht mehr an: `held_start` an [[PORT-04]] (F4), `own_output` an [[PORT-16]] (F6), `carried_events` und `carried_stops` an [[PORT-05]] (F7; hinter einem Aufruf hält es an einem Kasten an, siehe F7), `reading_stops` und `all_from_show` in [[61-ports]] (F2, F5; F5 dann am Kasten `signatures`), `default_stops` in [[61-ports]] und `option_stops` in [[72-sources]] (F3), `swapped_slew` in [[72-sources]] (F9), die Typen von `+`, `-` und `cycle` an [[TIME-05]] und [[TIME-12]] und der Bereich an [[TIME-09]] (F1), `pulse-every` an [[EVERY-14]] (F8). Dazu ändert sich die Sitzung (`pycon`) in [[NR-88]]: Statt `['NR-88: pulse-every mit b in Zeile 1']` meldet der Prüfer `E-FORM-03` neben `E-NAME-01`. Die Sätze dieser Regeln ändern sich nicht; ihre Erklärungen, die auf die Fragen zeigen, schon.
 
 ## Nicht in diesem Paket
 
@@ -370,7 +383,7 @@ Neue Codes braucht kein Satz. Die Nummern sind die nächsten freien auf `main` b
   - F4: `held_start` in [[PORT-04]] gibt den Wert des ersten Lesens (Antwort 1) oder den dieses Lesens (Antwort 2), ohne anzuhalten; sechs Ticks.
   - F6: dieselben Programme mit `:block 1`, an denen das Modell nicht anhält; die Werte unter Antwort 2 nennt die Notiz der Frage.
   - F1: `(cycle (+ now tick-dt) (seconds 2.0))` für Teil 3 (Tick 0) und `(cycle (- now tick-dt) (seconds 2.0))` für die negative Spanne (Tick 0); `(seconds (+ now tick-dt))` für Teil 1; `(seconds 40000000.0)` und `(seconds 50000000.0)` für Teil 2 (die nähere Grenze nach [[LIB-25]]); `(let [t (+ (prev t 0) 1)] (every 2 t))` für F8. Teil 2 unter (b) und Teil 4 von Hand: 40.000.000 · 254.016.000.000 Einheiten, um 2^64 umgelaufen, sind −8.286.104.073.709.551.616, also −32.620.441,7 Sekunden, als `Float` −32620442.0; die größte `Float` unter 1 ist 1 − 2^−24.
-- Die Nummern ADR-0099, TIME-15 bis TIME-20, SRC-23, SRC-24, PORT-37 bis PORT-39, ISLAND-36, PREV-13 und EVERY-21 sind die nächsten freien auf `main` bei 8445a0d; ADR-0099 ist in der Planung des Projekts reserviert, das Paket „Typen-Restcodes“ nimmt die nächste.
+- Die Nummern TIME-15 bis TIME-20, SRC-23, SRC-24, PORT-37 bis PORT-41, ISLAND-36, PREV-13 und EVERY-21 sind die nächsten freien auf `main` bei 8445a0d und in keinem offenen Zweig vergeben. ADR-0098 nimmt das Paket Offene Auslegungen (Pull Request 302); ADR-0099 ist in der Planung des Projekts für dieses Paket reserviert, das Paket „Typen-Restcodes“ nimmt die nächste.
 
 ## Was danach passiert
 
