@@ -49,6 +49,7 @@ def resized(r, size):
     """A raster from a cell at another size of the same dimensions: each texel of the new size reads the old value at its
     place p.uv, a Float with the filter, any other texel with :filter :nearest, both with :clamp. When this happens is
     open (NR-84); the model stops there (common_size), so only this function shows the rule."""
+    known_texels(r, 'eine Zelle, deren Größe sich ändert')
     places = [tuple(middle(i, n) for i, n in zip(px, size)) for px in positions(size)]
     if isinstance(r.texels[0], float):
         return Raster(size, tuple(sampled(r, uv, ':clamp') for uv in places))
