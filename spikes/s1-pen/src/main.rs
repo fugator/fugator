@@ -32,7 +32,8 @@ USAGE: s1-pen [OPTIONS]
                     ink and wintab exist on Windows only)
   --draw PATH       the path whose points are drawn (default: the first that delivers a point
                     with the tip on the surface)
-  --monitor N       borderless fullscreen on monitor N (see --list)
+  --monitor N       borderless fullscreen on monitor N (see --list); WinTab maps the whole tablet
+                    to the window, so --draw wintab fits only with --monitor on the tablet's display
   --windowed        a normal window (default when --monitor is not given)
   --list            print the monitors and exit
   --duration SECS   exit after SECS seconds (default: run until Esc)
@@ -143,6 +144,14 @@ impl App {
         }
     }
 
+    fn winit_message_number(&self) -> Option<u64> {
+        #[cfg(windows)]
+        if self.listens(Path::Ink) {
+            return Some(ink::message_number());
+        }
+        None
+    }
+
     fn winit_sample(
         &self,
         position: (f64, f64),
@@ -154,7 +163,8 @@ impl App {
         Sample {
             path: Path::Winit,
             own_time: None,
-            serial: None,
+            // The number of the pointer message this event came from (Windows Ink path on).
+            serial: self.winit_message_number(),
             arrival: Instant::now(),
             arrival_qpc: qpc(),
             x: position.0 as f32,
@@ -181,6 +191,10 @@ impl App {
             println!(
                 "wintab: queue overflows seen in packet status: {}",
                 w.queue_overflows
+            );
+            println!(
+                "wintab: packets with pressure but no tip button: {}, tip button without pressure: {}",
+                w.pressure_without_tip, w.tip_without_pressure
             );
         }
         event_loop.exit();
@@ -234,9 +248,9 @@ impl ApplicationHandler for App {
             if let Some(RawWindowHandle::Win32(h)) = raw {
                 if self.listens(Path::Ink) {
                     if ink::install(ink::hwnd_from_raw(h.hwnd.get())) {
-                        println!("ink: window procedure subclassed");
+                        println!("ink: window procedure replaced, the old one is called after us");
                     } else {
-                        println!("ink: SetWindowSubclass failed");
+                        println!("ink: SetWindowLongPtrW failed");
                     }
                 }
                 if self.listens(Path::Wintab) {
@@ -364,6 +378,10 @@ fn main() {
     let start = Instant::now();
     if !args.list {
         println!("output folder: {}", args.out.display());
+        match record::qpc_frequency() {
+            Some(f) => println!("QueryPerformanceFrequency: {f} ticks per second"),
+            None => println!("QueryPerformanceFrequency: not available (not Windows)"),
+        }
     }
     let recorder = match Recorder::new(&args.out, start) {
         Ok(r) => r,

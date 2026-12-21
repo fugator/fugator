@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::ffi::c_void;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use std::time::Instant;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -11,10 +11,10 @@ use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::Input::Pointer::{
     GetPointerPenInfoHistory, GetPointerType, POINTER_FLAG_INCONTACT, POINTER_PEN_INFO,
 };
-use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    PEN_MASK_PRESSURE, PEN_MASK_TILT_X, PEN_MASK_TILT_Y, POINTER_INPUT_TYPE, PT_PEN,
-    WM_POINTERDOWN, WM_POINTERUP, WM_POINTERUPDATE,
+    CallWindowProcW, GWLP_WNDPROC, PEN_MASK_PRESSURE, PEN_MASK_TILT_X, PEN_MASK_TILT_Y,
+    POINTER_INPUT_TYPE, PT_PEN, SetWindowLongPtrW, WM_POINTERDOWN, WM_POINTERUP, WM_POINTERUPDATE,
+    WNDPROC,
 };
 
 use crate::record::{Path, Sample, qpc};
@@ -33,29 +33,52 @@ static SEEN: Mutex<Option<HashSet<(u32, u64, u32)>>> = Mutex::new(None);
 /// Pointer messages of pointers that are not a pen.
 pub static NON_PEN_MESSAGES: AtomicU64 = AtomicU64::new(0);
 
+/// The window procedure that was there before `install` (winit's).
+static OLD_PROC: AtomicIsize = AtomicIsize::new(0);
+/// Number of pointer messages (pen or not) seen so far; winit dispatches synchronously inside the
+/// window procedure, so a winit event sees the number of the message it came from.
+static MESSAGES: AtomicU64 = AtomicU64::new(0);
+
+/// Puts `window_proc` in front of the window procedure of the window. user32 only: no comctl32.
 pub fn install(hwnd: HWND) -> bool {
-    // SAFETY: hwnd is the live window of this thread, and `subclass_proc` has the signature
-    // SUBCLASSPROC asks for. The subclass lives as long as the window.
-    unsafe { SetWindowSubclass(hwnd, Some(subclass_proc), 1, 0).as_bool() }
+    // SAFETY: hwnd is the live window of this thread, and `window_proc` has the signature of a
+    // window procedure. It stays in place as long as the window.
+    let old = unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, window_proc as *const () as isize) };
+    OLD_PROC.store(old, Ordering::Relaxed);
+    old != 0
+}
+
+/// The number of the pointer message being handled, 0 before the first.
+pub fn message_number() -> u64 {
+    MESSAGES.load(Ordering::Relaxed)
 }
 
 pub fn take() -> Vec<Batch> {
     std::mem::take(&mut *QUEUE.lock().expect("queue lock"))
 }
 
-unsafe extern "system" fn subclass_proc(
+unsafe extern "system" fn window_proc(
     hwnd: HWND,
     msg: u32,
     wparam: WPARAM,
     lparam: LPARAM,
-    _id: usize,
-    _data: usize,
 ) -> LRESULT {
     if matches!(msg, WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP) {
+        MESSAGES.fetch_add(1, Ordering::Relaxed);
         handle(hwnd, wparam);
     }
-    // SAFETY: the arguments are the ones this procedure got; winit sees the message after us.
-    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+    let old = OLD_PROC.load(Ordering::Relaxed);
+    // SAFETY: `old` is the window procedure `SetWindowLongPtrW` returned, so it has the signature
+    // of WNDPROC; the arguments are the ones this procedure got.
+    unsafe {
+        CallWindowProcW(
+            std::mem::transmute::<isize, WNDPROC>(old),
+            hwnd,
+            msg,
+            wparam,
+            lparam,
+        )
+    }
 }
 
 fn handle(hwnd: HWND, wparam: WPARAM) {

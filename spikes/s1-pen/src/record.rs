@@ -66,11 +66,27 @@ pub struct Stats {
     pub pressure_max: Option<i64>,
     pub pressure_f_min: Option<f32>,
     pub pressure_f_max: Option<f32>,
+    /// Some tilt value of the stroke is not zero (from the points, not from a capability).
     pub tilt: bool,
+    pub tilt_1: Option<(i64, i64)>,
+    pub tilt_2: Option<(i64, i64)>,
     pub gaps: u64,
     pub messages: u64,
     pub entries: u64,
     pub duplicates: u64,
+    /// Points whose pressure equals that of the point before in the stroke.
+    pub pressure_repeats: u64,
+    /// winit only: points that came from the same pointer message as the point before.
+    pub same_message: u64,
+    prev_pressure: Option<f32>,
+    prev_serial: Option<u64>,
+    own_first: Option<u64>,
+    own_last: Option<u64>,
+    own_hz: Option<f64>,
+    /// Set when the stroke is closed: its span in seconds and its number of intervals (points - 1).
+    /// `merge` sums them, so the `all` row counts the time the pen was drawing, not the pauses.
+    pub busy_s: f64,
+    pub intervals: u64,
 }
 
 impl Stats {
@@ -86,35 +102,82 @@ impl Stats {
             self.pressure_f_min = Some(self.pressure_f_min.map_or(p, |m| m.min(p)));
             self.pressure_f_max = Some(self.pressure_f_max.map_or(p, |m| m.max(p)));
         }
-        self.tilt |= s.tilt.is_some();
+        if let Some((a, b)) = s.tilt {
+            self.tilt |= a != 0 || b != 0;
+            self.tilt_1 = Some(widen(self.tilt_1, a));
+            self.tilt_2 = Some(widen(self.tilt_2, b));
+        }
+        if let (Some(p), Some(q)) = (s.pressure, self.prev_pressure)
+            && p == q
+        {
+            self.pressure_repeats += 1;
+        }
+        self.prev_pressure = s.pressure;
+        if s.path == Path::Winit && s.serial.is_some() && s.serial == self.prev_serial {
+            self.same_message += 1;
+        }
+        self.prev_serial = s.serial;
+        if let Some(t) = s.own_time {
+            self.own_first.get_or_insert(t);
+            self.own_last = Some(t);
+            self.own_hz = own_hz(s.path);
+        }
+    }
+
+    /// Fixes the span and the number of intervals of a finished stroke.
+    pub fn close(&mut self) {
+        self.busy_s = self.span();
+        self.intervals = self.points.saturating_sub(1);
+    }
+
+    /// Seconds from the first to the last point of one stroke: on the path's own time where it has
+    /// one (Ink QPC, WinTab ms), on arrival otherwise.
+    fn span(&self) -> f64 {
+        if let (Some(a), Some(b), Some(hz)) = (self.own_first, self.own_last, self.own_hz)
+            && b >= a
+        {
+            return (b - a) as f64 / hz;
+        }
+        match (self.first, self.last) {
+            (Some(a), Some(b)) => b.duration_since(a).as_secs_f64(),
+            _ => 0.0,
+        }
     }
 
     fn merge(&mut self, o: &Stats) {
         self.points += o.points;
-        self.first = match (self.first, o.first) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
-        self.last = match (self.last, o.last) {
-            (Some(a), Some(b)) => Some(a.max(b)),
-            (a, b) => a.or(b),
-        };
+        self.busy_s += o.busy_s;
+        self.intervals += o.intervals;
+        self.pressure_repeats += o.pressure_repeats;
+        self.same_message += o.same_message;
         self.pressure_min = merge_opt(self.pressure_min, o.pressure_min, i64::min);
         self.pressure_max = merge_opt(self.pressure_max, o.pressure_max, i64::max);
         self.pressure_f_min = merge_opt(self.pressure_f_min, o.pressure_f_min, f32::min);
         self.pressure_f_max = merge_opt(self.pressure_f_max, o.pressure_f_max, f32::max);
         self.tilt |= o.tilt;
+        self.tilt_1 = merge_range(self.tilt_1, o.tilt_1);
+        self.tilt_2 = merge_range(self.tilt_2, o.tilt_2);
         self.gaps += o.gaps;
         self.messages += o.messages;
         self.entries += o.entries;
         self.duplicates += o.duplicates;
     }
+}
 
-    fn duration(&self) -> f64 {
-        match (self.first, self.last) {
-            (Some(a), Some(b)) => b.duration_since(a).as_secs_f64(),
-            _ => 0.0,
-        }
+fn widen(r: Option<(i64, i64)>, v: i64) -> (i64, i64) {
+    r.map_or((v, v), |(a, b)| (a.min(v), b.max(v)))
+}
+
+fn merge_range(a: Option<(i64, i64)>, b: Option<(i64, i64)>) -> Option<(i64, i64)> {
+    merge_opt(a, b, |x, y| (x.0.min(y.0), x.1.max(y.1)))
+}
+
+/// Ticks per second of the path's own time, none for winit.
+fn own_hz(path: Path) -> Option<f64> {
+    match path {
+        Path::Winit => None,
+        Path::Ink => qpc_frequency().map(|f| f as f64),
+        Path::Wintab => Some(1000.0),
     }
 }
 
@@ -135,7 +198,8 @@ struct PathState {
     /// Counts of every stroke of this path, for the summary at exit.
     done: Vec<(u32, Stats)>,
     hover_points: u64,
-    pending_msg: (u64, u64),
+    /// Every Ink message with the entries it carried, hover included: (messages, entries, duplicates).
+    msg_total: (u64, u64, u64),
 }
 
 pub struct Recorder {
@@ -171,16 +235,12 @@ impl Recorder {
         msg: Option<(u64, u64)>,
     ) -> Vec<Sample> {
         let mut touching = Vec::new();
+        let mut counted = false;
         if let Some((entries, dups)) = msg {
-            // The message belongs to the stroke its points belong to.
             let st = self.paths.entry(path).or_default();
-            if st.in_stroke {
-                st.current.messages += 1;
-                st.current.entries += entries;
-                st.current.duplicates += dups;
-            } else if samples.iter().any(|s| s.contact) {
-                st.pending_msg = (entries, dups);
-            }
+            st.msg_total.0 += 1;
+            st.msg_total.1 += entries;
+            st.msg_total.2 += dups;
         }
         for s in samples {
             let st = self.paths.entry(path).or_default();
@@ -188,12 +248,6 @@ impl Recorder {
                 st.stroke += 1;
                 st.in_stroke = true;
                 st.current = Stats::default();
-                if st.pending_msg != (0, 0) {
-                    st.current.messages = 1;
-                    st.current.entries = st.pending_msg.0;
-                    st.current.duplicates = st.pending_msg.1;
-                    st.pending_msg = (0, 0);
-                }
             }
             let stroke = if st.in_stroke { st.stroke } else { 0 };
             if stroke == 0 {
@@ -212,10 +266,22 @@ impl Recorder {
             let seq = st.seq;
             if stroke != 0 {
                 st.current.add(s);
+                if let Some((_, dups)) = msg {
+                    // Only entries that became points of this stroke count for it; hover entries
+                    // before the tip touches or after it lifts do not.
+                    st.current.entries += 1;
+                    if !counted {
+                        counted = true;
+                        st.current.messages += 1;
+                        st.current.duplicates += dups;
+                        st.current.entries += dups;
+                    }
+                }
                 if !s.contact {
                     // Pen up: this point closes the stroke.
                     st.in_stroke = false;
-                    let stats = std::mem::take(&mut st.current);
+                    let mut stats = std::mem::take(&mut st.current);
+                    stats.close();
                     print_stroke(path, stroke, &stats);
                     st.done.push((stroke, stats));
                 }
@@ -258,7 +324,8 @@ impl Recorder {
         for path in keys {
             let st = self.paths.get_mut(&path).expect("key exists");
             if st.in_stroke {
-                let stats = std::mem::take(&mut st.current);
+                let mut stats = std::mem::take(&mut st.current);
+                stats.close();
                 let n = st.stroke;
                 st.in_stroke = false;
                 print_stroke(path, n, &stats);
@@ -276,12 +343,18 @@ impl Recorder {
                 total.points,
                 st.hover_points
             );
+            if path == Path::Ink {
+                println!(
+                    "TOTAL ink: {} messages with {} history entries, {} of them already seen (hover included)",
+                    st.msg_total.0, st.msg_total.1, st.msg_total.2
+                );
+            }
             rows.push((path, "all".to_string(), total));
         }
         let mut f = BufWriter::new(File::create(&self.summary_path)?);
         writeln!(
             f,
-            "path,stroke,points,duration_s,points_per_s,pressure_raw_min,pressure_raw_max,pressure_min,pressure_max,tilt,serial_gaps,messages,history_entries,duplicates"
+            "path,stroke,points,duration_s,points_per_s,pressure_raw_min,pressure_raw_max,pressure_min,pressure_max,pressure_repeats,same_message,tilt,tilt_1_min,tilt_1_max,tilt_2_min,tilt_2_max,serial_gaps,messages,history_entries,duplicates,qpc_hz"
         )?;
         for (path, stroke, s) in &rows {
             writeln!(f, "{},{},{}", path.name(), stroke, stats_fields(s))?;
@@ -293,42 +366,59 @@ impl Recorder {
     }
 }
 
+/// Points per second of a stroke, or of all strokes of a path: intervals (points - 1) over the
+/// time the pen was drawing (sum of the spans of the strokes, pauses between strokes left out).
+fn rate(s: &Stats) -> f64 {
+    if s.busy_s > 0.0 {
+        s.intervals as f64 / s.busy_s
+    } else {
+        0.0
+    }
+}
+
 fn stats_fields(s: &Stats) -> String {
-    let d = s.duration();
-    let pps = if d > 0.0 { s.points as f64 / d } else { 0.0 };
     let o = |v: Option<String>| v.unwrap_or_default();
+    let r = |v: Option<(i64, i64)>| (o(v.map(|t| t.0.to_string())), o(v.map(|t| t.1.to_string())));
+    let (t1a, t1b) = r(s.tilt_1);
+    let (t2a, t2b) = r(s.tilt_2);
     format!(
-        "{},{:.4},{:.1},{},{},{},{},{},{},{},{},{}",
+        "{},{:.4},{:.1},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
         s.points,
-        d,
-        pps,
+        s.busy_s,
+        rate(s),
         o(s.pressure_min.map(|v| v.to_string())),
         o(s.pressure_max.map(|v| v.to_string())),
         o(s.pressure_f_min.map(|v| format!("{v:.4}"))),
         o(s.pressure_f_max.map(|v| format!("{v:.4}"))),
+        s.pressure_repeats,
+        s.same_message,
         s.tilt,
+        t1a,
+        t1b,
+        t2a,
+        t2b,
         s.gaps,
         s.messages,
         s.entries,
-        s.duplicates
+        s.duplicates,
+        o(qpc_frequency().map(|f| f.to_string()))
     )
 }
 
 fn print_stroke(path: Path, n: u32, s: &Stats) {
-    let d = s.duration();
-    let pps = if d > 0.0 { s.points as f64 / d } else { 0.0 };
     let range = match (s.pressure_f_min, s.pressure_f_max) {
         (Some(a), Some(b)) => format!("{a:.3}..{b:.3}"),
         _ => "none".to_string(),
     };
     let mut line = format!(
-        "stroke {:>6} #{}: {} points, {:.3} s, {:.1} points/s, pressure {}, tilt {}",
+        "stroke {:>6} #{}: {} points, {:.3} s, {:.1} points/s, pressure {}, pressure repeats {}, tilt {}",
         path.name(),
         n,
         s.points,
-        d,
-        pps,
+        s.busy_s,
+        rate(s),
         range,
+        s.pressure_repeats,
         if s.tilt { "yes" } else { "no" }
     );
     match path {
@@ -337,7 +427,7 @@ fn print_stroke(path: Path, n: u32, s: &Stats) {
             ", messages {}, history entries {}, duplicates dropped {}",
             s.messages, s.entries, s.duplicates
         )),
-        Path::Winit => {}
+        Path::Winit => line.push_str(&format!(", points of the same message {}", s.same_message)),
     }
     println!("{line}");
 }
@@ -354,6 +444,21 @@ pub fn qpc() -> Option<i64> {
 
 #[cfg(not(windows))]
 pub fn qpc() -> Option<i64> {
+    None
+}
+
+/// QueryPerformanceFrequency: the unit of `own_time` for Ink and of `arrival_qpc`.
+#[cfg(windows)]
+pub fn qpc_frequency() -> Option<i64> {
+    let mut v = 0i64;
+    // SAFETY: `v` is a valid out pointer for the call.
+    unsafe { windows::Win32::System::Performance::QueryPerformanceFrequency(&mut v) }
+        .ok()
+        .map(|()| v)
+}
+
+#[cfg(not(windows))]
+pub fn qpc_frequency() -> Option<i64> {
     None
 }
 
@@ -396,6 +501,35 @@ mod tests {
         let s = &st.done[0].1;
         assert_eq!((s.points, s.gaps), (4, 2));
         assert_eq!((s.pressure_min, s.pressure_max), (Some(0), Some(900)));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn all_row_counts_busy_time_and_repeats() {
+        let dir = std::env::temp_dir().join(format!("s1-pen-test2-{}", std::process::id()));
+        let mut r = Recorder::new(&dir, Instant::now()).expect("recorder");
+        // two strokes of 3 points on WinTab time (ms): 0..20 and 1000..1020, so 4 intervals in 40 ms
+        for base in [0u64, 1000] {
+            let samples: Vec<Sample> = [(0, 100), (10, 100), (20, 0)]
+                .iter()
+                .enumerate()
+                .map(|(i, (t, p))| {
+                    let mut s = sample(Path::Wintab, base + i as u64, i < 2, *p);
+                    s.own_time = Some(base + t);
+                    s
+                })
+                .collect();
+            r.batch(Path::Wintab, &samples, None);
+        }
+        let done = &r.paths[&Path::Wintab].done;
+        let mut all = Stats::default();
+        for (_, s) in done {
+            all.merge(s);
+        }
+        assert_eq!(done[0].1.pressure_repeats, 1);
+        assert_eq!(all.intervals, 4);
+        assert!((all.busy_s - 0.04).abs() < 1e-9);
+        assert!((rate(&all) - 100.0).abs() < 1e-6);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

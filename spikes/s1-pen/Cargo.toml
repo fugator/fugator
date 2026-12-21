@@ -16,7 +16,6 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Gdi",
     "Win32_System_Performance",
     "Win32_UI_Input_Pointer",
-    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 wintab_lite.workspace = true
