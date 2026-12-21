@@ -19,7 +19,7 @@ cannot compute yet. In this order:
 2. A text that cannot be read gets `E-READ-01` in the line of its first error (`10-reading`).
    Where that error touches two lines and no rule says which one counts, such as a bracket of
    one line closed by another kind in a later one, the engine stops for `line of a reading
-   error` instead: only the model's code chooses there (`AGENTS.md` rule 26).
+   error` instead: only the model's code chooses there (`AGENTS.md` rule 26; the question is #330).
 3. A block of modules (`;; ---`) stops for `modules`, a block with a script (`;; @`) for `sources`.
 4. A leaf that begins beyond ASCII stops it for `unicode`: whether it is a digit (READ-13,
    READ-15) needs the tables of Unicode, which the engine does not have yet (#328).

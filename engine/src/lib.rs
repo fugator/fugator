@@ -24,7 +24,7 @@ const UNICODE: &str = "unicode";
 
 /// The reason to stop where the first error of reading touches two lines and no rule says in which
 /// of them `E-READ-01` stands (`read::Failure::Unplaced`): only the model's code says it, so the
-/// engine does not (ADR-0054 sentence 5, `AGENTS.md` rule 26).
+/// engine does not (ADR-0054 sentence 5, `AGENTS.md` rule 26). Issue #330 asks it as a question.
 const UNPLACED: &str = "line of a reading error";
 
 /// The reason to stop at a text with more lines than a line of a finding counts.
