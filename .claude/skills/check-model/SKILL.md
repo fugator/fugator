@@ -13,6 +13,7 @@ Run everything from the repository root. The tools need Python 3.11 or newer and
 | `python model/spec.py queue` | instant | What waits for a decision by Johannes? |
 | `python model/spec.py gaps` | instant | What does the specification still lack? Issues are cut from this list |
 | `python model/spec.py risk --base origin/main` | minutes | Which class is my change, and why? Compares with the commit where the branch left `main`; a folder works as base too |
+| `python model/spec.py unchanged --base origin/main` | seconds | Is what the drivers, `mutation.py` and the verdicts of `risk` read the same as on `main`? If it is, they give what they gave there: neither runs, at GitHub or here, and `check --no-drivers` is the full `check` (ADR-0101) |
 | `python model/spec.py run PROGRAM` | instant | What do checker and model say to this one program? `PROGRAM` is a file, `-` for standard input, or the text itself; `--ticks N` sets the length |
 | `python model/spec.py check --with ADR-<nnnn>` | minutes | What would this proposal change? Examples that flip are listed at the end |
 | `python model/mutation.py` | minutes | Would an example notice if the model were wrong in one place? `--only NOTE` for one note |
@@ -20,7 +21,7 @@ Run everything from the repository root. The tools need Python 3.11 or newer and
 
 `check`, `check --with` and `risk` run every small program through checker and model; almost all of their time goes there, and it grows with the number of small programs. The self-test runs, in its copies, only the small programs up to the number of nodes `model/selftest.py` names (ADR-0045). Give each run the time it needs: a run cut off did not run. `check --no-drivers` leaves out the drivers and the guarantees they count and takes seconds; while you work it is enough, and the full `check` runs once before the pull request (AGENTS.md rules 35 to 38).
 
-`Result: ok` in the last line is the only passing result. The same line under `check --no-drivers` or `selftest.py --only WORD` does not show that a change is done: report such a run with its switch (AGENTS.md rule 37). After a push to an open pull request, the change is done only once a full `check` has printed `Result: ok` on its last commit, at GitHub, which does not check a draft, or locally; name that run with its commit (AGENTS.md rule 38). Report what you ran and what you did not run.
+`Result: ok` in the last line is the only passing result. The same line under `check --no-drivers` or `selftest.py --only WORD` does not show that a change is done: report such a run with its switch (AGENTS.md rule 37). The exception is a change for which `unchanged --base origin/main` says the same: there `check --no-drivers` with `Result: ok` is the full `check`. After a push to an open pull request, the change is done only once a full `check` has printed `Result: ok` on its last commit, at GitHub, which does not check a draft, or locally; name that run with its commit (AGENTS.md rule 38). Report what you ran and what you did not run.
 
 ## The three verdicts
 

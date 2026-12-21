@@ -103,6 +103,9 @@ PyPy. The tools write nothing to disk.
 - `python model/selftest.py`: do `check` and `risk` still report what they must, and does
   `spec.py` still read the command lines it once read wrong? Run after changing `model/`.
 - `python model/spec.py risk --base origin/main`: the class of your change, and why.
+- `python model/spec.py unchanged --base origin/main`: whether what the drivers, `mutation.py` and
+  the verdicts of `risk` read is the same as on `main`; if it is, they give what they gave there
+  and run neither at GitHub nor for you (ADR-0101). Seconds.
 
 15. Start a session with `check --no-drivers` and `queue` (ADR-0096).
 16. A change is done when `check` prints `Result: ok` and, if model code changed, `mutation.py`
@@ -210,7 +213,7 @@ and each seal costs time and tokens. These rules keep that to once where once is
 ## Checking while you work
 
 These rules say when a run without the drivers is enough and when the full `check` runs
-(ADR-0096).
+(ADR-0096, ADR-0101).
 
 35. While you work, check with `check --no-drivers` and `run PROGRAM`. Run the full `check` once,
     before the pull request and after everything that can still change what it brings,
@@ -219,7 +222,9 @@ These rules say when a run without the drivers is enough and when the full `chec
     driver, you MAY run the full `check` earlier; after a change under `model/`, also check with
     `selftest.py --only WORD` while you work.
 37. The `Result: ok` of `check --no-drivers` or of `selftest.py --only WORD` does not show that a
-    change is done; report such a run with its switch, never as `check` or `selftest.py`.
+    change is done; report such a run with its switch, never as `check` or `selftest.py`. The one
+    exception: where `unchanged --base origin/main` says the same, `check --no-drivers` with
+    `Result: ok` is the full `check` of rules 35 and 38 (ADR-0101 sentence 5).
 38. When an open pull request changes, such as after a review or when it brings in `main`,
     `check --no-drivers` before the push is enough; the change is then done only once a full
     `check` has printed `Result: ok` on the last commit of the pull request, at GitHub, which does

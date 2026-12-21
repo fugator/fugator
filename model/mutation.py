@@ -5,13 +5,16 @@ A change no example notices means one of three things: the examples of that rule
 are too thin, the code decides something the text does not say, or the change
 makes no difference at all. Each survivor is listed with its line in its note.
 
-    python model/mutation.py [--vault DIR] [--only NOTE] [--jobs N] [--part K/N]
+    python model/mutation.py [--vault DIR] [--only NOTE] [--jobs N] [--part K/N] [--least S]
 
 --part K/N runs every N-th of the changes, in the order they are made, starting with
 the K-th; the N parts together make each change of the whole run once.
 
 Each changed model runs in its own process with a time limit, because a changed
-loop may never end. Standard library only; nothing is written to disk.
+loop may never end: TIMES times as long as the unchanged model took to load and run
+all examples at the start of the same run, and at least --least seconds, LEAST if it
+is not given (ADR-0101). A change that runs into it counts as noticed, and the report
+says how many did. Standard library only; nothing is written to disk.
 
 First the unchanged model runs once and notes, for each line of a note, the first
 example of each chapter that reaches it (ADR-0081). A change then runs the examples
@@ -33,6 +36,7 @@ sys.dont_write_bytecode = True
 import ast                                   # noqa: E402
 import json                                  # noqa: E402
 import subprocess                            # noqa: E402
+import time                                  # noqa: E402
 from concurrent.futures import ThreadPoolExecutor    # noqa: E402
 from pathlib import Path                     # noqa: E402
 
@@ -43,6 +47,8 @@ COMPARE = {ast.Lt: ast.GtE, ast.GtE: ast.Lt, ast.Gt: ast.LtE, ast.LtE: ast.Gt, a
            ast.In: ast.NotIn, ast.NotIn: ast.In, ast.Is: ast.IsNot, ast.IsNot: ast.Is}
 ARITH = {ast.Add: ast.Sub, ast.Sub: ast.Add, ast.Mult: ast.Add}
 PASS = ('ok', 'no expectation')
+TIMES = 4                                    # a change may run this many times as long as the unchanged model (ADR-0101)
+LEAST = 30                                   # and at least this many seconds
 
 
 def variants(node):
@@ -237,8 +243,18 @@ def main(argv):
     if not 1 <= part <= parts:
         print(f"--part {option('--part', '')}: give K/N with 1 <= K <= N, such as 2/4")
         return 2
+    try:
+        least = float(option('--least', str(LEAST)))
+    except ValueError:
+        least = -1
+    if least <= 0:
+        print(f"--least {option('--least', '')}: give a number of seconds above 0, such as 30")
+        return 2
     model = tool.Spec(vault)
+    began = time.monotonic()
     firsts, failing, chapters = traced(model)
+    took = time.monotonic() - began                  # the unchanged model, loaded and run with all examples once
+    limit = max(least, TIMES * took)
     total = len(chapters)
     notes = [n for n in model.loaded if any(b.lang == 'python' for b in n.blocks) and only in (None, n.name)]
     every = [(n, k, start_of(n, span, firsts, failing, total)) for n in notes for k, span in enumerate(spans(n))]
@@ -254,7 +270,7 @@ def main(argv):
             return True
         cmd = [sys.executable, '-I', __file__, '--vault', vault, '--from', str(start)]
         try:
-            out = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=limit)
         except subprocess.TimeoutExpired:
             return False
         if out.returncode != 0:
@@ -266,7 +282,7 @@ def main(argv):
         note, k, start = job
         cmd = [sys.executable, '-I', __file__, '--vault', vault, '--one', note.name, str(k), str(start)]
         try:
-            out = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=limit)
             where = out.stdout.strip().split('\n')[-1] if out.stdout.strip() else '?\t?'
             return note, where, 'survived' if out.returncode == 0 else 'noticed'
         except subprocess.TimeoutExpired:
@@ -279,11 +295,14 @@ def main(argv):
         jobs = [(n, k, max(b for b in good | {0} if b <= begin(start))) for n, k, start in every[part - 1::parts]]
         results = list(pool.map(work, jobs))
     alive = [(note, where) for note, where, verdict in results if verdict == 'survived']
+    endless = sum(1 for _, where, _ in results if where.endswith('\tdoes not end'))
     if parts > 1:
         print(f'Part {part} of {parts}: {len(jobs)} of the {len(every)} changes, numbers {part}, {part + parts}, {part + 2 * parts} and so on')
     print(f'Changes: {len(results)} in {len(notes)} notes, noticed: {len(results) - len(alive)}, survived: {len(alive)}')
     print(f'Examples run at most: {sum(total - start for _, _, start in jobs)} of {len(jobs) * total}; each change runs them from its chapter whose examples first reach it, until one notices')
     print(f'Chapters to start at: {len(points) - refused} of {len(points)}; the others go another way or fail without the examples before them')
+    print(f'Time limit: {limit:.0f} s per change, {TIMES} times the {took:.0f} s the unchanged model took, at least {least:g}; '
+          f'{endless} changes ran into it and count as noticed')
     for note, where in alive:
         line, text = where.split('\t')
         print(f'  SURVIVED {note.path.name}:{line} {text}')

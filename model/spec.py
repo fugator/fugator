@@ -55,6 +55,9 @@ contain yet; what follows it, up to the next box, embed or heading, belongs to i
     python model/spec.py risk     --base REF [--vault DIR] [--no-verdicts]
                                   the class of a change (A, B or C) against a git ref or a folder:
                                   what it touches that is decided, and which verdicts it changes
+    python model/spec.py unchanged --base REF [--vault DIR]
+                                  whether what the drivers, mutation.py and the verdicts of risk read is
+                                  the same as at a git ref or a folder; exit code 0 if it is (ADR-0101)
 
 Run from the repository root. Standard library only; Python 3.11 or newer, CPython or PyPy.
 Nothing is written to disk.
@@ -110,7 +113,7 @@ REFERENCES = {'open_question': ('open', 0), 'not_modelled': ('missing', 0), 'lea
               'rule': ('rule', 0), 'guarantee': ('guarantee', 0)}
 ATTRIBUTES = {'clean', 'finding', 'value', 'effects', 'open', 'ticks', 'size'}
 SIZE = re.compile(r'([1-9][0-9]*)x([1-9][0-9]*)')      # size=BxH: the size of the device main writes to (ADR-0062)
-COMMANDS = ('check', 'queue', 'register', 'sources', 'seal', 'run', 'gaps', 'risk', 'verdicts', 'vendor')
+COMMANDS = ('check', 'queue', 'register', 'sources', 'seal', 'run', 'gaps', 'risk', 'verdicts', 'vendor', 'unchanged')
 
 # ---- what a change may touch: the classes of `risk` ---------------------------------------------------------
 TRACKED = ('docs', 'model', 'engine', '.claude', '.github', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'THIRD-PARTY.md', '.gitattributes',
@@ -1784,6 +1787,64 @@ def cmd_risk(args):
     return 1 if worst == 'STOP' else 0
 
 
+INPUTS = ('model code and examples', 'small programs', 'corpus', 'expectations', 'tools')
+
+
+def inputs(vault):
+    """What the drivers, mutation.py and the verdicts of risk read, as one sum per part (ADR-0101): every block of
+    python, pycon or fuga of every note with its attributes, and what each chapter needs and embeds; every block
+    small; the files of the corpus; the expectations of decided decisions; every file under model/ beside the vault.
+    The wording, the status and every other line of a note are not in it, nor are the notes without such blocks:
+    neither the model nor a driver reads them."""
+    spec = Spec(vault)
+    root = Path(vault).resolve().parent
+    sums = {part: hashlib.sha256() for part in INPUTS}
+
+    def add(part, *words):
+        for word in words:
+            sums[part].update((word if isinstance(word, bytes) else str(word).encode('utf-8')) + b'\0')
+
+    for name, note in sorted(spec.notes.items()):
+        if note.type == 'chapter':
+            add('model code and examples', 'chapter', name, links_of(note.meta.get('needs')), [target for _, target in note.embeds])
+        for b in note.blocks:
+            if b.lang in ('python', 'pycon', 'fuga'):
+                add('model code and examples', name, note.type, b.lang, b.attrs, b.text)
+            elif b.lang == 'small':
+                add('small programs', name, b.attrs, b.text)
+    home = spec.vault / 'brainstorming'
+    for folder in CORPUS:
+        for path in sorted(p for p in (home / folder).rglob('*') if p.is_file()):
+            add('corpus', path.relative_to(home).as_posix(), path.read_bytes().replace(b'\r\n', b'\n'))
+    add('expectations', sorted(spec.expectations().items()))
+    for path in sorted(p for p in (root / 'model').rglob('*') if p.is_file() and '__pycache__' not in p.parts):
+        add('tools', path.relative_to(root).as_posix(), path.read_bytes().replace(b'\r\n', b'\n'))
+    return {part: s.hexdigest() for part, s in sums.items()}
+
+
+def cmd_unchanged(args):
+    """Whether what the drivers, mutation.py and the verdicts of risk read is the same as at a base (ADR-0101). The model
+    and the drivers are determined, so where it is the same, they give what they gave at the base. Exit code 0 if it is
+    the same, 1 if a part changed or the base cannot be read."""
+    root = Path(args['vault']).resolve().parent
+    if not args['base']:
+        print('unchanged needs --base: a git ref such as origin/main, or a folder')
+        return 2
+    old, name = base_tree(args['base'], root)
+    with tempfile.TemporaryDirectory(prefix='fugator-base-') as tmp:
+        for rel, content in old.items():
+            if rel.startswith(('docs/', 'model/')):
+                (Path(tmp) / rel).parent.mkdir(parents=True, exist_ok=True)
+                (Path(tmp) / rel).write_bytes(content)
+        (Path(tmp) / 'docs').mkdir(exist_ok=True)
+        before = inputs(Path(tmp) / 'docs')
+    after = inputs(args['vault'])
+    changed = [part for part in INPUTS if before[part] != after[part]]
+    print(f'Base: {name}')
+    print('Inputs of the drivers, mutation and the verdicts of risk: ' + (f"changed: {', '.join(changed)}" if changed else 'the same'))
+    return 1 if changed else 0
+
+
 def main(argv):
     cmd = argv[1] if len(argv) > 1 and not argv[1].startswith('-') else 'check'
     valued = ('--vault', '--drivers', '--sources', '--with', '--ticks', '--base', '--examples-of')    # each takes the word after it
@@ -1802,7 +1863,8 @@ def main(argv):
             'no_verdicts': '--no-verdicts' in argv,
             'no_drivers': '--no-drivers' in argv, 'verbose': '-v' in argv}
     commands = {'check': cmd_check, 'queue': cmd_queue, 'register': cmd_register, 'sources': cmd_sources, 'seal': cmd_seal,
-                'run': cmd_run, 'gaps': cmd_gaps, 'risk': cmd_risk, 'verdicts': cmd_verdicts, 'vendor': cmd_vendor}
+                'run': cmd_run, 'gaps': cmd_gaps, 'risk': cmd_risk, 'verdicts': cmd_verdicts, 'vendor': cmd_vendor,
+                'unchanged': cmd_unchanged}
     if cmd not in commands:
         print(__doc__)
         return 2

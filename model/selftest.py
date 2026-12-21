@@ -1689,7 +1689,99 @@ source: "model/selftest.py"
     sub(chapter, r'^needs:$', 'needs:\n  - "[[98-selftest-cache]]"')
     sub(chapter, r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-05]]')
 
+def kept_value(root):
+    """A note whose model holds a value that no example can tell from another: raising its number by one survives. It
+    is reached while loading, so the change runs every example of the copy, longer than the least limit the call gives
+    (ADR-0101)."""
+    path = root / 'docs' / 'spec' / '99-selftest' / 'SELFTEST-06.md'
+    path.write_text(f'''---
+type: rule
+id: SELFTEST-06
+title: "Ein Wert, den kein Beispiel unterscheidet"
+status: interpretation
+source: "model/selftest.py"
+---
+# SELFTEST-06 Ein Wert, den kein Beispiel unterscheidet
+
+> Diese Auslegung kennt nur der Selbsttest.
+
+{FENCE}pycon
+>>> KEPT > 0
+True
+{FENCE}
+
+## Modell
+
+{FENCE}python
+KEPT = 1
+{FENCE}
+''', encoding='utf-8')
+    sub(planted(root, '99-selftest'), r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-06]]')
+
+
+def unchanged_base(root):
+    """The copy as it is, as the base of `unchanged`, in a folder it does not read as part of the copy: docs/ and model/."""
+    base = root / 'unchanged-base-selftest'
+    for name in ('docs', 'model'):
+        shutil.copytree(root / name, base / name, symlinks=True)
+    return base
+
+
+def wording_only(root):
+    """The rule of the fixture with another wording and another status: nothing the model or a driver reads."""
+    unchanged_base(root)
+    sub(planted(root, 'SELFTEST-01'), r'^> Diese Regel legt nur der Selbsttest an\.$', '> Diese Regel sagt der Selbsttest anders.')
+    sub(planted(root, 'SELFTEST-01'), r'^status: proposed$', 'status: interpretation')
+
+
+def another_example(root):
+    """The example of the rule of the fixture expects one value more."""
+    unchanged_base(root)
+    sub(planted(root, 'SELFTEST-01'), rf'^{FENCE}fuga clean value=1$', f'{FENCE}fuga clean value=1,1')
+
+
+def another_small_block(root):
+    """The first block small of the copy holds one pattern more."""
+    unchanged_base(root)
+    for path in sorted((root / 'docs' / 'spec').rglob('*.md')):
+        if re.search(rf'^{FENCE}small$', path.read_text(encoding='utf-8'), re.M):
+            sub(path, rf'^{FENCE}small$', f'{FENCE}small\n(selftest {{}})')
+            return
+    raise NotApplicable('no block small in the copy')
+
+
+def another_corpus(root):
+    """The base lacks a line at the end of the first file of the corpus; the history of the copy itself stays as it is."""
+    base = unchanged_base(root)
+    files = sorted((base / 'docs' / 'brainstorming' / 'korpus').rglob('*.fuga'))
+    if not files:
+        raise NotApplicable('no file in the corpus')
+    files[0].write_text(files[0].read_text(encoding='utf-8') + '\n;; selftest\n', encoding='utf-8')
+
+
+def another_tool(root):
+    """A driver of the copy has a comment more."""
+    unchanged_base(root)
+    path = root / 'model' / 'drivers' / 'small.py'
+    path.write_text(path.read_text(encoding='utf-8') + '\n# selftest\n', encoding='utf-8')
+
+
 CALLS = [
+    ('mutation gives a change as long as a multiple of the time the unchanged model takes, so one no example notices '
+     'survives also where the examples run longer than the least limit', ['mutation.py', '--only', 'SELFTEST-06', '--least', '1'],
+     'Changes: 1 in 1 notes, noticed: 0, survived: 1', kept_value),
+    ('unchanged calls a change of wording and status the same', ['unchanged', '--base', '{work}/unchanged-base-selftest'],
+     'Inputs of the drivers, mutation and the verdicts of risk: the same', wording_only),
+    ('unchanged calls a change of an example a change of model code and examples',
+     ['unchanged', '--base', '{work}/unchanged-base-selftest'],
+     'Inputs of the drivers, mutation and the verdicts of risk: changed: model code and examples', another_example),
+    ('unchanged calls a change of a block small a change of the small programs',
+     ['unchanged', '--base', '{work}/unchanged-base-selftest'],
+     'Inputs of the drivers, mutation and the verdicts of risk: changed: small programs', another_small_block),
+    ('unchanged calls a change of a file of the corpus a change of the corpus', ['unchanged', '--base', '{work}/unchanged-base-selftest'],
+     'Inputs of the drivers, mutation and the verdicts of risk: changed: corpus', another_corpus),
+    ('unchanged calls a change of a file under model/ a change of the tools', ['unchanged', '--base', '{work}/unchanged-base-selftest'],
+     'Inputs of the drivers, mutation and the verdicts of risk: changed: tools', another_tool),
     ('mutation runs a change from a chapter only where the examples from there go the way they go after the ones before',
      ['mutation.py', '--only', 'SELFTEST-04'], 'Changes: 8 in 1 notes, noticed: 6, survived: 2', cache_of_an_earlier_chapter),
     ('mutation tells a change only a later example notices, through what an earlier one left behind, from one nobody '

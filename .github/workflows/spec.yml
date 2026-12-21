@@ -30,6 +30,13 @@
 # runs every example (#183); in one job it ran longer than 60 with the Islands package (#200), 99
 # minutes before Raster und GPU came in (#207), and longer than 180 with Typen, Records und match
 # (#219); since #222 it runs in four parts at once.
+#
+# What a change cannot touch is not computed again (ADR-0101): each job first asks `spec.py unchanged`
+# whether model code, examples, blocks small, the corpus, the expectations of decisions and the files under
+# model/ are the same as on main (on a pull request) or as before the push (on main). Where they are, the
+# drivers, mutation and the verdicts of risk give what they gave there, since the model and the drivers are
+# determined: spec.py check then runs without the drivers, mutation and risk's verdicts not at all. Of the
+# 30 merges before 2026-12-21, 13 were such a change: records, research, rules of work, proposals.
 name: spec
 
 on:
@@ -90,7 +97,19 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - run: python model/spec.py check
+      # Whether what the drivers, mutation and the verdicts of risk read is the same as at the base (ADR-0101).
+      - &inputs
+        name: Ask whether what the drivers and mutation read changed
+        id: inputs
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+        run: |
+          if python model/spec.py unchanged --base "$BASE" | tee -a "$GITHUB_STEP_SUMMARY"; then
+            echo "same=true" >> "$GITHUB_OUTPUT"
+          fi
+      # The drivers run on Linux only; they gave the same lines on both systems (2026-12-16), and all-platforms runs
+      # them on Windows once a week (ADR-0101 sentence 7, if Johannes decides it).
+      - run: python model/spec.py check ${{ (steps.inputs.outputs.same == 'true' || matrix.os == 'windows-latest') && '--no-drivers' || '' }}
       - &report
         name: Report the time
         if: ${{ !cancelled() }}
@@ -165,7 +184,11 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - run: python model/mutation.py --part ${{ matrix.part }}/4
+      - *inputs
+      - if: steps.inputs.outputs.same != 'true'
+        run: python model/mutation.py --part ${{ matrix.part }}/4
+      - if: steps.inputs.outputs.same == 'true'
+        run: echo "Model code, examples and tools are the same as at the base, so mutation gives what it gave there (ADR-0101)." | tee -a "$GITHUB_STEP_SUMMARY"
       - *report
 
   # The name the ruleset of main requires: it passes only if all four parts passed.
@@ -195,9 +218,10 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: pypy3.11      # like spec.py check: the small programs, twice (#242)
+      - *inputs
       - id: risk
         run: |
-          python model/spec.py risk --base "origin/${{ github.base_ref }}" | tee risk.txt
+          python model/spec.py risk --base "origin/${{ github.base_ref }}" ${{ steps.inputs.outputs.same == 'true' && '--no-verdicts' || '' }} | tee risk.txt
           cat risk.txt >> "$GITHUB_STEP_SUMMARY"
           echo "class=$(sed -n 's/^Class: //p' risk.txt)" >> "$GITHUB_OUTPUT"
       - env:
