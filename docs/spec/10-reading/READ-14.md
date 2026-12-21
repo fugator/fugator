@@ -26,7 +26,7 @@ False
 [False, False]
 ```
 
-Ein `let` bindet weder eine Zahl noch ein Blatt mit einem anderen Minus und einer Ziffer ([[LET-01]], [[READ-22]]):
+Ein `let` bindet weder eine Zahl noch ein Blatt mit einem anderen Minuszeichen und einer Ziffer ([[LET-01]], [[READ-22]]):
 
 ```fuga finding=E-FORM-03@1
 (let [−3 1] −3)

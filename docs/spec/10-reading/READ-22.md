@@ -1,13 +1,13 @@
 ---
 type: rule
 id: READ-22
-title: "Ein anderes Minus vor einer Ziffer"
+title: "Ein anderes Minuszeichen vor einer Ziffer"
 status: decided
 decisions:
   - "[[ADR-0098]]"
 implementation: "`begins_with_other_minus` hier, gefragt von `is_other_leaf` ([[READ-09]]); `after_minus` hier, gefragt von `know_digits` ([[READ-13]])"
 ---
-# READ-22 Ein anderes Minus vor einer Ziffer
+# READ-22 Ein anderes Minuszeichen vor einer Ziffer
 
 > Ein Blatt, das mit U+2212 (`−`), U+FE63 (`﹣`) oder U+FF0D (`－`) und einem Zeichen beginnt, das Unicode als Ziffer führt, ist auch kein Name.
 

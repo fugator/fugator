@@ -23,6 +23,18 @@ Der Satz aus [[ADR-0098]]; bis dahin stand hier als Auslegung „Eine Zelle ohne
   (+ t v))
 ```
 
+Dieselbe Form heißt hier: wieder ein `prev`. Es folgt der Bindung auch, wenn sich der Code seines Ausdrucks ändert, nicht nur ein Wert darin ([[SWAP-02]]), wie eine Zelle mit Namen ihrem Namen folgt ([[SWAP-08]]). Aus `(* 2 t)` wird `(+ t t t)`, und die Zelle nimmt den vorigen Wert auf:
+
+```fuga finding=W-ZUSTAND-03@2,W-ZUSTAND-03@6 value=1,4,7,10,17,21
+(let [t (+ (prev t 0) 1)
+      v (prev (* 2 t) 0)]
+  (+ t v))
+;; === swap 3
+(let [t (+ (prev t 0) 1)
+      v (prev (+ t t t) 0)]
+  (+ t v))
+```
+
 Steht die Form nur in einem Teil des Werts, nennt kein Text ihre Stelle ([[NR-60]]):
 
 ```fuga finding=W-ZUSTAND-03@2,W-ZUSTAND-03@5 open=NR-60 ticks=4
