@@ -5,14 +5,16 @@
 CHECKOUT is a checkout of this repository at the commit engine/spec-commit names (ADR-0054 sentence 8). The
 script loads the model of that checkout and asks it about every program of ADR-0054 sentence 1: every example in
 Fuga with attributes that `check` runs, every small program of model/drivers/small.py and every file of the corpus
-as model/drivers/korpus.py reads it, with the modules it reaches. SOURCE limits it to some of them: examples,
+as model/drivers/korpus.py reads it, with the modules it reaches, as one block. SOURCE limits it to some of them: examples,
 small, korpus.
 
 It writes one JSON array per program, in a fixed order:
 
-    [source, case, program or null, ticks, size or null, verdict]
+    [source, case, program or null, ticks, size, verdict]
 
-where program is null when it is the case itself, and the verdict is one of
+where program is null when it is the case itself, size is [width, height] where an example names one, [] for
+an example that names none and null for a program of a driver (the model tells these apart, RASTER-17), and
+the verdict is one of
 
     ["values", findings, values]             the model gives values; the examples add a fourth entry,
     ["values", findings, values, effects]    the effects of each tick
@@ -25,8 +27,10 @@ list per tick of what it shows of each effect. Values and effects are shown as t
 show_effect); a Float so shown reads back to the same 32 bits. The small programs and the corpus show no effects
 (ADR-0057, "Folgen"), so for them none are compared.
 
-Nothing here judges: the script only asks the model, the way spec.py verdicts does, and keeps the line of each
-finding, which that command leaves out. It runs the programs on all cores, each share in a process of its own.
+Nothing here judges: the script only asks the model, the way spec.py verdicts and the drivers do, and keeps the
+line of each finding, which spec.py verdicts leaves out. A file of the corpus is asked as the program its block
+writes, with every finding at its line in that block; korpus.py then counts a finding of a reached file for the
+file it reads (ADR-0075), which is how that driver reports, not what the model says to the program. It runs the programs on all cores, each share in a process of its own.
 """
 import json
 import multiprocessing
@@ -63,14 +67,18 @@ class Model:
         return self.spec.as_block(self.ns, text)
 
     def judge(self, source, text, ticks, size):
-        """What the model says to one program, as the driver of its source or spec.py verdicts asks it."""
+        """What the model says to one program, as the driver of its source or spec.py verdicts asks it: an example
+        with the size it names or, without one, with (); a program of a driver with none (RASTER-17)."""
+        size = tuple(size) if size else None
         ns, found = self.ns, []
         try:
             if source == 'small':
                 return self.judge_small(text)
             program = self.block(text)
             sized = self.spec.sized
-            findings, undetermined = ns['check_text'](program, *sized(ns['check_text'], size))
+            # an example names its size or gives (); the corpus driver gives none, as every driver (RASTER-17)
+            given = sized(ns['check_text'], size) if source == 'examples' else ()
+            findings, undetermined = ns['check_text'](program, *given)
             found = [[f.code, f.line] for f in findings]
             if any(ns['is_error'](f) for f in findings):
                 return ['error', found]
@@ -112,7 +120,7 @@ class Model:
             return ['open', stop.question, found]
 
     def cases(self, sources):
-        """(source, case, program or None, ticks, size or None) for every program, in a fixed order."""
+        """(source, case, program or None, ticks, size) for every program, in a fixed order; size as in a line."""
         spec, ns = self.spec, self.ns
         if 'examples' in sources:
             programs = {}
@@ -125,7 +133,7 @@ class Model:
                 key = (b.text, spec.size_of(want) or None)
                 programs[key] = max(programs.get(key, 4), int(asked))
             for (text, size), ticks in sorted(programs.items(), key=lambda kv: (kv[0][0], kv[0][1] or ())):
-                yield 'examples', text, None, ticks, list(size) if size else None
+                yield 'examples', text, None, ticks, list(size) if size else []
         if 'small' in sources:
             joined = self.small['joined']
             for definition, expression in self.small['all_programs'](self.api):

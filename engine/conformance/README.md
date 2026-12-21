@@ -9,6 +9,10 @@ The comparison of the engine with the model ([ADR-0054](../../docs/decisions/ADR
   `model/drivers/small.py` and every file of the corpus as `model/drivers/korpus.py` reads it,
   with the modules it reaches. Not compared are the examples in Python and the runs of
   `islands.py`, which are no programs (ADR-0054, "Vorschlag").
+- A program of the corpus is asked as one block of its modules, with no size, as `korpus.py`
+  asks it. Where a finding lies in a module that `uses` reaches, `korpus.py` then counts it to the
+  file it was reached from ([ADR-0075](../../docs/decisions/ADR-0075.md)); that is how the driver
+  reports, not what the model says to the program, so the comparison takes the model's own answer.
 - `src/` is the program `conformance`: it runs the engine on every line and judges each answer.
 
 Nothing here says what a program gives: every value, finding and effect the engine must give
@@ -40,7 +44,7 @@ One JSON array per program, `[source, case, program, ticks, size, verdict]`:
 | case | the program itself, or for the corpus the name of the file |
 | program | the text the engine reads, every module of it in one block; `null` where it is the case |
 | ticks | how many ticks the program runs: four, or for an example as many as its attributes name |
-| size | `[width, height]` where an example names a size, else `null` |
+| size | `[width, height]` where an example names the size; `[]` for an example that names none, where `main` has no size of reference; `null` for a small program and the corpus, where no one names the size (RASTER-17) |
 | verdict | what the model says, below |
 
 | Verdict | The model |
@@ -49,12 +53,16 @@ One JSON array per program, `[source, case, program, ticks, size, verdict]`:
 | `["values", findings, values, effects]` | the same for an example, with the effects of each tick |
 | `["error", findings]` | reports an error |
 | `["open", question, findings]` | is not determined: it stops at a box or an open question, maybe after findings |
-| `["crash", text]` | failed itself; the comparison treats this like a program at which the model is not determined |
+| `["crash", text]` | failed itself; the comparison cannot judge the program and fails |
 
 A finding is `[code, line]`. A value or an effect is written as the model shows it (`show_value`,
-`show_effect`); for a `Float` that text reads back to exactly its 32 bits, so two texts are the same
-exactly where the bits are. The small programs and the corpus show no effects (ADR-0057,
-"Folgen"), so there none are compared (ADR-0054, "Entscheidung").
+`show_effect`). The comparison takes two such texts as the same where they are the same apart from
+their numbers, and every number is the same number of the same kind: an `Int` by its digits, a
+`Float` by its bits, read in 64 bits, which hold every value of 32 bits exactly, and with the sign
+of zero. So `1.0000000200408773e+20` and `1.0000000200408773e20` are the same, `1` and `1.0` are
+not, and the engine shows a `Float` by its value in 64 bits, not by the shortest text of 32. The
+small programs and the corpus show no effects (ADR-0057, "Folgen"), so there none are compared
+(ADR-0054, "Entscheidung").
 
 ## How an answer is judged
 
@@ -64,7 +72,8 @@ exactly where the bits are. The small programs and the corpus show no effects (A
 | reports an error | an error with the same findings | the same |
 | is not determined | stops, or reports only findings the model gives | allowed (ADR-0054 sentence 4) |
 | gives values or reports an error | stops, with only findings the model gives | a stop: it holds only if its reason stands in `stops.txt` (sentence 6) |
-| anything | anything else, or a finding the model does not give, or a panic | a deviation |
+| anything | anything else, or a finding the model does not give, an error without a finding that is an error, or a panic | a deviation |
+| fails itself | anything | a deviation: the comparison cannot judge the program |
 
 Findings are compared as a list without their order: the same codes in the same lines, each as
 often. The comparison fails at every deviation, at every stop whose reason the list does not name,
@@ -77,7 +86,7 @@ The list of reasons to stop: one line per reason, the reason and then a space, `
 of the issue that brings the part the engine lacks, such as
 
 ```
-reading #301
+reading #304
 ```
 
 A reason is what the engine names when it stops; it holds no ` #` and begins and ends with no

@@ -10,20 +10,36 @@
 /// The reason to stop while the engine cannot read a program.
 pub const READING: &str = "reading";
 
-/// A program as the tools give it: its text, and the size of its picture where the run names one.
+/// A program as the tools give it: its text, and what the run says about the size of its picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Program<'a> {
     /// The text of the program, every module of it in one block.
     pub text: &'a str,
-    /// Width and height of the picture, where the run names them.
-    pub size: Option<(u32, u32)>,
+    /// What the run says about the size of the device `main` writes to (RASTER-16, RASTER-17).
+    pub size: Size,
 }
 
 impl<'a> Program<'a> {
-    /// A program without a size.
+    /// A program of a run that names no size.
     pub fn new(text: &'a str) -> Self {
-        Program { text, size: None }
+        Program {
+            text,
+            size: Size::Unknown,
+        }
     }
+}
+
+/// What a run says about the size of the device `main` writes to. The rules tell three cases apart
+/// (RASTER-16, RASTER-17): a run that names the size, a run that says `main` has none, and a run in
+/// which no one names a size, where `main` has the size of the device it writes to with `output`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Size {
+    /// The run names the size: width and height.
+    Of(u32, u32),
+    /// The run says `main` has no size of reference.
+    Without,
+    /// No one names a size.
+    Unknown,
 }
 
 /// One thing that comes in from outside, in the order it came.

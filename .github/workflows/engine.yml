@@ -7,7 +7,8 @@
 # checked as its head merged with main as main is when the job starts.
 #
 # After each push to main, a second run compares the engine with the newest model and only reports what moving
-# engine/spec-commit forward would have to bring along; it fails at nothing (ADR-0054, "Vorschlag").
+# engine/spec-commit forward would have to bring along; it fails at nothing (ADR-0054, "Vorschlag"), and if the
+# model could not be asked, it says so in its summary.
 #
 # What the model says to every program is worked out once per state of the model, under PyPy on Linux, and kept
 # in the cache of GitHub: its key is the tree of docs/ and of model/ at that commit and the sum of model.py, so a
@@ -38,6 +39,7 @@ jobs:
     name: what the model says
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    continue-on-error: ${{ github.event_name == 'push' }}    # on main the run only reports
     steps:
       - &checkout
         uses: actions/checkout@v7
@@ -93,6 +95,10 @@ jobs:
           name: verdicts
           path: verdicts.jsonl
           retention-days: 3
+      - id: asked
+        run: echo "asked=true" >> "$GITHUB_OUTPUT"
+    outputs:
+      asked: ${{ steps.asked.outputs.asked }}
 
   engine:
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
@@ -125,9 +131,22 @@ jobs:
               export PATH="$HOME/.cargo/bin:$PATH"
             fi
           fi
+          # The Rust for the system the job runs on, also where rustup itself runs emulated.
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64) triple=x86_64-unknown-linux-gnu ;;
+            Linux-ARM64) triple=aarch64-unknown-linux-gnu ;;
+            Windows-X64) triple=x86_64-pc-windows-msvc ;;
+            Windows-ARM64) triple=aarch64-pc-windows-msvc ;;
+            macOS-ARM64) triple=aarch64-apple-darwin ;;
+            *) echo "::error::No Rust is named here for $RUNNER_OS on $RUNNER_ARCH."; exit 1 ;;
+          esac
           channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
-          rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy
-          rustc --version
+          rustup toolchain install "$channel-$triple" --profile minimal --component rustfmt --component clippy --force-non-host
+          echo "RUSTUP_TOOLCHAIN=$channel-$triple" >> "$GITHUB_ENV"
+          export RUSTUP_TOOLCHAIN="$channel-$triple"
+          rustc -vV
+          host=$(rustc -vV | sed -n 's/^host: //p')
+          test "$host" = "$triple" || { echo "::error::rustc runs for $host, not for $triple."; exit 1; }
       - name: cargo fmt
         working-directory: engine
         run: cargo fmt --all --check
@@ -142,10 +161,15 @@ jobs:
           name: verdicts
       - name: The comparison with the model
         working-directory: engine
+        env:
+          OS: ${{ matrix.os }}
         run: |
-          cargo run --release --locked -p conformance -- ../verdicts.jsonl | tee comparison.txt
-          { echo '### The comparison on ${{ matrix.os }}'; echo '```'; cat comparison.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          test "$(tail -n 1 comparison.txt)" = "Result: ok"
+          cargo build --release --locked -p conformance
+          status=0
+          cargo run -q --release --locked -p conformance -- ../verdicts.jsonl > comparison.txt || status=$?
+          cat comparison.txt
+          { echo "### The comparison on $OS"; echo '```'; cat comparison.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          test "$status" = 0 && test "$(tail -n 1 comparison.txt)" = "Result: ok"
 
   # The name a ruleset can require: it passes only if the engine passed on all five systems.
   check-engine:
@@ -161,7 +185,7 @@ jobs:
           test "$MODEL" = success && test "$ENGINE" = success
 
   report:
-    if: github.event_name == 'push'
+    if: ${{ always() && github.event_name == 'push' && needs.model.outputs.asked == 'true' }}
     needs: model
     name: the engine against the newest model (report only)
     runs-on: ubuntu-latest
@@ -175,5 +199,15 @@ jobs:
       - name: The comparison with the newest model
         working-directory: engine
         run: |
-          cargo run --release --locked -p conformance -- ../verdicts.jsonl --report | tee comparison.txt
+          cargo build --release --locked -p conformance
+          cargo run -q --release --locked -p conformance -- ../verdicts.jsonl --report > comparison.txt || true
+          cat comparison.txt
           { echo "### The engine against the model of $GITHUB_SHA (engine/spec-commit: $(cat spec-commit))"; echo '```'; cat comparison.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  no-report:
+    if: ${{ always() && github.event_name == 'push' && needs.model.outputs.asked != 'true' }}
+    needs: model
+    name: the engine against the newest model (no model)
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "### The model of $GITHUB_SHA could not be asked, so there is no report; see the job of the model." >> "$GITHUB_STEP_SUMMARY"

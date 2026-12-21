@@ -1,6 +1,6 @@
 //! What the model says to a program, and how the engine's answer is judged against it (ADR-0054).
 
-use fugator::{Effect, Finding, Outcome, Value};
+use fugator::{Effect, Finding, Outcome, Size, Value};
 
 use crate::json::{Json, parse};
 
@@ -20,7 +20,7 @@ pub enum Said {
         question: String,
         findings: Vec<Finding>,
     },
-    /// The model itself failed on the program.
+    /// The model itself failed on the program; the comparison cannot judge it and fails.
     Crash { text: String },
 }
 
@@ -31,7 +31,7 @@ pub struct Case {
     pub case: String,
     pub program: String,
     pub ticks: usize,
-    pub size: Option<(u32, u32)>,
+    pub size: Size,
     pub said: Said,
 }
 
@@ -58,10 +58,11 @@ pub fn case_of(line: &str) -> Result<Case, String> {
         .and_then(|n| usize::try_from(n).ok())
         .ok_or("the ticks are not a number")?;
     let size = match size {
-        Json::Null => None,
+        Json::Null => Size::Unknown,
         Json::List(pair) => match pair.as_slice() {
-            [w, h] => Some((dimension(w)?, dimension(h)?)),
-            _ => return Err("a size is not two numbers".to_string()),
+            [] => Size::Without,
+            [w, h] => Size::Of(dimension(w)?, dimension(h)?),
+            _ => return Err("a size is neither empty nor two numbers".to_string()),
         },
         _ => return Err("a size is neither null nor a list".to_string()),
     };
@@ -153,7 +154,8 @@ pub enum Judgement {
     Deviation(String),
 }
 
-/// What the model shows of a value, for the values the engine computes.
+/// What the model shows of a value, for the values the engine computes. A Float is shown as its
+/// value in 64 bits, which holds it exactly, so that `same_shown` compares its bits.
 pub fn shown_value(value: &Value) -> String {
     match *value {}
 }
@@ -168,8 +170,17 @@ pub fn judge(said: &Said, outcome: &Outcome) -> Judgement {
     let (model, determined) = match said {
         Said::Values { findings, .. } | Said::Error { findings } => (findings.as_slice(), true),
         Said::Open { findings, .. } => (findings.as_slice(), false),
-        Said::Crash { .. } => (&[][..], false),
+        Said::Crash { text } => {
+            return Judgement::Deviation(format!("the model fails on the program: {text}"));
+        }
     };
+    if let Outcome::Error { findings } = outcome
+        && !findings.iter().any(Finding::is_error)
+    {
+        return Judgement::Deviation(
+            "the engine reports an error without a finding that is an error".to_string(),
+        );
+    }
     match (said, outcome) {
         (_, Outcome::Stop { reason, findings }) => match foreign(findings, model) {
             Some(f) => Judgement::Deviation(format!(
@@ -202,7 +213,7 @@ pub fn judge(said: &Said, outcome: &Outcome) -> Judgement {
             }
             for (k, (tick, value)) in ticks.iter().zip(values).enumerate() {
                 let shown = shown_value(&tick.value);
-                if &shown != value {
+                if !same_shown(value, &shown) {
                     return Judgement::Deviation(format!(
                         "tick {}: the model gives {value}, the engine {shown}",
                         k + 1
@@ -210,7 +221,11 @@ pub fn judge(said: &Said, outcome: &Outcome) -> Judgement {
                 }
                 if let Some(effects) = effects {
                     let given: Vec<String> = tick.effects.iter().map(shown_effect).collect();
-                    if effects.get(k) != Some(&given) {
+                    let same = effects.get(k).is_some_and(|model| {
+                        model.len() == given.len()
+                            && model.iter().zip(&given).all(|(m, g)| same_shown(m, g))
+                    });
+                    if !same {
                         return Judgement::Deviation(format!(
                             "tick {}: the model gives the effects {:?}, the engine {given:?}",
                             k + 1,
@@ -246,6 +261,66 @@ pub fn judge(said: &Said, outcome: &Outcome) -> Judgement {
             }
         }
     }
+}
+
+/// Whether the engine shows what the model shows: the same text, except that a number counts by
+/// its value, so that two texts of the same Float are the same and a Float is never an Int. A
+/// Float counts to the bit (ADR-0054 sentence 2), with the sign of zero.
+pub fn same_shown(model: &str, engine: &str) -> bool {
+    let (a, b) = (tokens(model), tokens(engine));
+    a.len() == b.len()
+        && a.iter().zip(&b).all(|(x, y)| match (x, y) {
+            (Token::Float(x), Token::Float(y)) => x.to_bits() == y.to_bits(),
+            _ => x == y,
+        })
+}
+
+#[derive(Debug, PartialEq)]
+enum Token<'a> {
+    Int(&'a str),
+    Float(f64),
+    Text(&'a str),
+}
+
+/// The text cut into strings, words and single characters; a word that is a number is that number.
+fn tokens(text: &str) -> Vec<Token<'_>> {
+    let word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-' | '_');
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let end = if c == '"' {
+            let mut escaped = false;
+            rest[1..]
+                .char_indices()
+                .find(|&(_, d)| {
+                    let close = d == '"' && !escaped;
+                    escaped = d == '\\' && !escaped;
+                    close
+                })
+                .map_or(rest.len(), |(k, _)| k + 2)
+        } else if word(c) {
+            rest.find(|d: char| !word(d)).unwrap_or(rest.len())
+        } else {
+            c.len_utf8()
+        };
+        let (piece, after) = rest.split_at(end);
+        out.push(number(piece).unwrap_or(Token::Text(piece)));
+        rest = after;
+    }
+    out
+}
+
+fn number(word: &str) -> Option<Token<'_>> {
+    let digits = word.strip_prefix('-').unwrap_or(word);
+    if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Some(Token::Int(word));
+    }
+    let numeric = digits.starts_with(|c: char| c.is_ascii_digit() || c == '.')
+        || matches!(digits, "inf" | "nan");
+    if numeric && let Ok(value) = word.parse::<f64>() {
+        return Some(Token::Float(value));
+    }
+    None
 }
 
 /// The findings in their order, so that the order in which they were found does not count.
@@ -310,7 +385,7 @@ mod tests {
         let case = case_of(line).unwrap();
         assert_eq!(
             (case.program.as_str(), case.ticks, case.size),
-            ("program-a", 6, Some((4, 3)))
+            ("program-a", 6, Size::Of(4, 3))
         );
         assert_eq!(
             case.said,
@@ -345,10 +420,23 @@ mod tests {
                 .said,
             Said::Crash { .. }
         ));
+        assert_eq!(
+            case_of(r#"["examples", "p", null, 4, [], ["error", []]]"#)
+                .unwrap()
+                .size,
+            Size::Without
+        );
+        assert_eq!(
+            case_of(r#"["small", "p", null, 4, null, ["error", []]]"#)
+                .unwrap()
+                .size,
+            Size::Unknown
+        );
         for bad in [
             r#"["small", "p", null, 4, null]"#,
             r#"["small", "p", null, -1, null, ["crash", "x"]]"#,
             r#"["small", "p", null, 4, null, ["maybe"]]"#,
+            r#"["small", "p", null, 4, [4], ["error", []]]"#,
         ] {
             assert!(case_of(bad).is_err(), "{bad} was read");
         }
@@ -380,10 +468,10 @@ mod tests {
             judge(&open, &stop("r", vec![])),
             Judgement::Allowed(Some("r".into()))
         );
-        assert_eq!(
+        assert!(matches!(
             judge(&Said::Crash { text: "t".into() }, &stop("r", vec![])),
-            Judgement::Allowed(Some("r".into()))
-        );
+            Judgement::Deviation(_)
+        ));
     }
 
     #[test]
@@ -440,6 +528,46 @@ mod tests {
             ),
             Judgement::Deviation(_)
         ));
+    }
+
+    #[test]
+    fn an_error_needs_a_finding_that_is_an_error() {
+        let open = Said::Open {
+            question: "q".into(),
+            findings: vec![found("W-A-01", 1)],
+        };
+        let warning = Outcome::Error {
+            findings: vec![found("W-A-01", 1)],
+        };
+        assert!(matches!(judge(&open, &warning), Judgement::Deviation(_)));
+        let error = Said::Error { findings: vec![] };
+        let nothing = Outcome::Error { findings: vec![] };
+        assert!(matches!(judge(&error, &nothing), Judgement::Deviation(_)));
+    }
+
+    #[test]
+    fn a_number_counts_by_its_value_a_float_to_the_bit() {
+        for (model, engine) in [
+            ("1.0000000200408773e+20", "1.0000000200408773e20"),
+            ("100000002004087730000.0", "1.0000000200408773e+20"),
+            ("0.30000001192092896", "3.0000001192092896e-1"),
+            ("[1 2.5 :a \"x 1.0\"]", "[1 2.50 :a \"x 1.0\"]"),
+            ("-inf", "-inf"),
+            ("true", "true"),
+        ] {
+            assert!(same_shown(model, engine), "{model} against {engine}");
+        }
+        for (model, engine) in [
+            ("1", "1.0"),
+            ("-0.0", "0.0"),
+            ("0.30000001192092896", "0.3"),
+            ("\"x 1.0\"", "\"x 1.00\""),
+            ("[1 2]", "[1 2 3]"),
+            (":a", ":b"),
+            ("1", "01"),
+        ] {
+            assert!(!same_shown(model, engine), "{model} against {engine}");
+        }
     }
 
     #[test]
