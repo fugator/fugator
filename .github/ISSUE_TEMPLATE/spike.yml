@@ -5,7 +5,7 @@ labels: ["kind:spike"]
 body:
   - type: markdown
     attributes:
-      value: "No skill yet: ADR-0084, and the licence list of ADR-0083 for every crate in Cargo.lock. Usual class A for Rust code and a README; B for what a spike is built from (ADR-0084 sentence 5). A spike is not the engine and is not judged by the model. An issue is an order: it says what to do and when it is done. It never holds decided text; decided text lives in notes."
+      value: "No skill yet: ADR-0084, and the licence list of ADR-0083 for every crate in Cargo.lock. Usual class A for Rust code and a README; B for everything else, such as what a spike is built from (ADR-0084 sentence 5, ADR-0087). A spike is not the engine and is not judged by the model. An issue is an order: it says what to do and when it is done. It never holds decided text; decided text lives in notes."
   - type: textarea
     id: what
     attributes:
