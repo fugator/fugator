@@ -1,10 +1,12 @@
 //! Kernel files: the WGSL template, writing the files, compiling one file (with timings), the watcher thread and the
 //! automatic editor.
 
+use std::collections::HashSet;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 pub fn ms(d: Duration) -> f64 {
@@ -15,9 +17,11 @@ pub fn kernel_path(dir: &Path, i: u32) -> PathBuf {
     dir.join(format!("k{i:03}.wgsl"))
 }
 
-/// WGSL of kernel `i` of `n`. It updates only particles START..END of the buffer; `gain` is the constant a rewrite
-/// changes. All kernels use the same bindings.
-pub fn source(i: u32, n: u32, particles: u32, gain: f32) -> String {
+/// WGSL of kernel `i` of `n`. It updates only particles START..END of the buffer; `gain` and `salt` are the constants
+/// a rewrite changes. `salt` is added to the acceleration multiplied by `params.pad0`, which the program always
+/// writes as 0: it changes the SPIR-V of the kernel (naga cannot fold it away) and nothing the kernel computes.
+/// The start sources use `salt` 0. All kernels use the same bindings.
+pub fn source(i: u32, n: u32, particles: u32, gain: f32, salt: u32) -> String {
     let start = (i as u64 * particles as u64 / n as u64) as u32;
     let end = ((i as u64 + 1) * particles as u64 / n as u64) as u32;
     format!(
@@ -28,13 +32,14 @@ struct Params {{ dt: f32, time: f32, pad0: f32, pad1: f32 }}
 const START: u32 = {start}u;
 const END: u32 = {end}u;
 const GAIN: f32 = {gain:.3};
+const SALT: u32 = {salt}u;
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     let i = START + gid.x;
     if (i >= END) {{ return; }}
     let p = particles[i];
-    let a = vec2<f32>(-p.y, p.x) * GAIN - p.xy * 0.1;
+    let a = vec2<f32>(-p.y, p.x) * GAIN - p.xy * 0.1 + vec2<f32>(f32(SALT) * params.pad0);
     var v = p.zw + a * params.dt;
     var q = p.xy + v * params.dt;
     if (abs(q.x) > 1.0) {{ v.x = -v.x; q.x = clamp(q.x, -1.0, 1.0); }}
@@ -46,16 +51,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
 }
 
 /// Writes through a temporary file and a rename, so the watcher never reads half a file.
-pub fn write_file(path: &Path, text: &str) -> std::io::Result<()> {
+pub fn write_file(path: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, text)?;
+    std::fs::write(&tmp, text.as_ref())?;
     std::fs::rename(&tmp, path)
 }
 
 pub fn write_all(dir: &Path, n: u32, particles: u32) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     for i in 0..n {
-        write_file(&kernel_path(dir, i), &source(i, n, particles, 0.5))?;
+        write_file(&kernel_path(dir, i), source(i, n, particles, 0.5, 0))?;
     }
     Ok(())
 }
@@ -147,10 +152,14 @@ pub struct Swap {
     pub pipelines: Vec<(u32, wgpu::ComputePipeline)>,
     pub save: Instant,
     pub detected: Instant,
+    /// The batch is complete: one scan found nothing new. `closed - detected` is the wait of the program.
+    pub closed: Instant,
     pub sent: Instant,
     pub times: CpuTimes,
     pub module_ms: f64,
     pub pipeline_ms: f64,
+    /// Files of the batch whose source text this run had compiled before (at start or in an earlier swap).
+    pub seen_before: u32,
 }
 
 /// The pieces of the GPU the compile step needs (all cheap to clone).
@@ -159,15 +168,31 @@ pub struct Compiler {
     pub device: wgpu::Device,
     pub layout: wgpu::PipelineLayout,
     pub cache: Option<wgpu::PipelineCache>,
+    /// Hashes of every source text compiled in this run.
+    pub seen: Arc<Mutex<HashSet<u64>>>,
 }
 
 impl Compiler {
-    /// naga steps for the timing, then `create_shader_module` and `create_compute_pipeline` on this thread.
+    /// Reads the file, then `create_shader_module` and `create_compute_pipeline` on this thread.
     pub fn build(
         &self,
         path: &Path,
-    ) -> Result<(wgpu::ComputePipeline, CpuTimes, f64, f64), String> {
-        let (text, times) = naga_steps(path)?;
+    ) -> Result<(wgpu::ComputePipeline, CpuTimes, f64, f64, bool), String> {
+        // Only the read is timed here: parse, validate and SPIR-V happen inside the two wgpu calls below, and a
+        // second pass by naga would count them twice (naga alone is timed by --cpu-only).
+        let t = Instant::now();
+        let text = std::fs::read_to_string(path).map_err(|e| format!("read: {e}"))?;
+        let times = CpuTimes {
+            read: ms(t.elapsed()),
+            ..CpuTimes::default()
+        };
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        text.hash(&mut hasher);
+        let seen_before = !self
+            .seen
+            .lock()
+            .map_err(|_| "seen set poisoned".to_string())?
+            .insert(hasher.finish());
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let t = Instant::now();
         let module = self
@@ -191,7 +216,7 @@ impl Compiler {
         let pipeline_ms = ms(t.elapsed());
         match pollster::block_on(scope.pop()) {
             Some(e) => Err(format!("wgpu: {e}")),
-            None => Ok((pipeline, times, module_ms, pipeline_ms)),
+            None => Ok((pipeline, times, module_ms, pipeline_ms, seen_before)),
         }
     }
 }
@@ -205,18 +230,17 @@ pub struct WatchCfg {
     pub dir: PathBuf,
     pub n: u32,
     pub poll: Duration,
-    pub batch: Duration,
     pub stop: Arc<AtomicBool>,
     pub errors: Arc<std::sync::atomic::AtomicU32>,
 }
 
-/// Polls the modification times; compiles changed files as one batch and sends it.
+/// Polls the modification times; compiles changed files as one batch and sends it. Compile time is counted from
+/// `closed`, the wait for more files is its own number.
 pub fn watcher(cfg: WatchCfg, compiler: Compiler, tx: Sender<Swap>) {
     let WatchCfg {
         dir,
         n,
         poll,
-        batch,
         stop,
         errors,
     } = cfg;
@@ -241,8 +265,16 @@ pub fn watcher(cfg: WatchCfg, compiler: Compiler, tx: Sender<Swap>) {
             continue;
         }
         let detected = Instant::now();
-        std::thread::sleep(batch);
-        changed.extend(scan(&mut seen));
+        // The batch ends when one scan finds nothing new, so the program waits one poll after the last file.
+        loop {
+            std::thread::sleep(poll);
+            let more = scan(&mut seen);
+            if more.is_empty() {
+                break;
+            }
+            changed.extend(more);
+        }
+        let closed = Instant::now();
         changed.sort_by_key(|c| c.0);
         changed.dedup_by_key(|c| c.0);
         let now_sys = SystemTime::now();
@@ -258,20 +290,20 @@ pub fn watcher(cfg: WatchCfg, compiler: Compiler, tx: Sender<Swap>) {
             pipelines: Vec::new(),
             save,
             detected,
-            sent: detected,
+            closed,
+            sent: closed,
             times: CpuTimes::default(),
             module_ms: 0.0,
             pipeline_ms: 0.0,
+            seen_before: 0,
         };
         for (i, _) in changed {
             match compiler.build(&kernel_path(&dir, i)) {
-                Ok((p, t, module_ms, pipeline_ms)) => {
+                Ok((p, t, module_ms, pipeline_ms, seen)) => {
+                    swap.seen_before += seen as u32;
                     swap.files.push(i);
                     swap.pipelines.push((i, p));
                     swap.times.read += t.read;
-                    swap.times.parse += t.parse;
-                    swap.times.validate += t.validate;
-                    swap.times.spirv += t.spirv;
                     swap.module_ms += module_ms;
                     swap.pipeline_ms += pipeline_ms;
                 }
@@ -290,16 +322,27 @@ pub fn watcher(cfg: WatchCfg, compiler: Compiler, tx: Sender<Swap>) {
     }
 }
 
+pub struct EditCfg {
+    pub dir: PathBuf,
+    pub n: u32,
+    pub particles: u32,
+    pub first: f64,
+    pub every: f64,
+    pub count: u32,
+    pub nonce: u32,
+}
+
 /// `--auto-edit-every`: rewrites `count` files with a changed constant, so nobody needs the keyboard.
-pub fn auto_edit(
-    dir: PathBuf,
-    n: u32,
-    particles: u32,
-    first: f64,
-    every: f64,
-    count: u32,
-    stop: Arc<AtomicBool>,
-) {
+pub fn auto_edit(cfg: EditCfg, stop: Arc<AtomicBool>) {
+    let EditCfg {
+        dir,
+        n,
+        particles,
+        first,
+        every,
+        count,
+        nonce,
+    } = cfg;
     let sleep_until = |secs: f64| {
         let end = Instant::now() + Duration::from_secs_f64(secs);
         while Instant::now() < end && !stop.load(Ordering::Relaxed) {
@@ -312,11 +355,14 @@ pub fn auto_edit(
         let gain = 0.3 + 0.05 * ((round % 8) as f32 + 1.0);
         for k in 0..count {
             let i = (round * count + k) % n;
-            if let Err(e) = write_file(&kernel_path(&dir, i), &source(i, n, particles, gain)) {
+            // A salt that differs in every run (nonce) and in every file written (counter), never 0.
+            let salt = nonce.wrapping_add(round * count + k + 1).max(1);
+            let text = source(i, n, particles, gain, salt);
+            if let Err(e) = write_file(&kernel_path(&dir, i), &text) {
                 eprintln!("auto-edit: {e}");
             }
         }
-        println!("auto-edit round {round}: {count} file(s), gain {gain:.2}");
+        println!("auto-edit round {round}: {count} file(s), gain {gain:.2}, nonce {nonce}");
         round += 1;
         sleep_until(every);
     }

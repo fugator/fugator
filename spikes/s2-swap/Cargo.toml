@@ -10,3 +10,6 @@ winit.workspace = true
 pollster.workspace = true
 bytemuck.workspace = true
 naga = { workspace = true, features = ["wgsl-in", "spv-out"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_System_Performance"] }

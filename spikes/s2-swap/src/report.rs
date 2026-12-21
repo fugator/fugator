@@ -5,6 +5,9 @@ use crate::kernels::CpuTimes;
 use std::fmt::Write as _;
 
 pub struct FrameRow {
+    pub start_qpc: i64,
+    pub submitted_qpc: i64,
+    pub present_end_qpc: i64,
     pub start_s: f64,
     pub interval_ms: f64,
     pub cpu_ms: f64,
@@ -16,7 +19,13 @@ pub struct FrameRow {
 pub struct SwapRow {
     pub files: String,
     pub count: usize,
+    pub seen_before: u32,
+    pub save_qpc: i64,
+    pub detected_qpc: i64,
+    pub applied_qpc: i64,
+    pub present_end_qpc: i64,
     pub save_to_detect_ms: f64,
+    pub batch_wait_ms: f64,
     pub times: CpuTimes,
     pub module_ms: f64,
     pub pipeline_ms: f64,
@@ -40,38 +49,69 @@ impl VerifyRow {
     }
 }
 
+/// What the run counted besides rows.
+pub struct Totals {
+    pub header: String,
+    pub period_ms: f64,
+    pub compile_errors: u32,
+    /// Swaps compiled but not applied when the run ended.
+    pub unapplied: usize,
+    /// `get_current_texture` that gave no image: outdated, lost, timeout, occluded, validation.
+    pub acquire_fails: [u32; 5],
+    pub qpc_frequency: i64,
+}
+
 pub fn write(
     args: &Args,
-    header: &str,
-    period_ms: f64,
-    errors: u32,
+    totals: &Totals,
     frames: &[FrameRow],
     swaps: &[SwapRow],
     verifies: &[VerifyRow],
 ) {
-    let mut f =
-        String::from("frame,start_s,interval_ms,cpu_ms,acquire_ms,encode_submit_ms,present_ms\n");
+    let Totals {
+        header,
+        period_ms,
+        compile_errors: errors,
+        unapplied,
+        acquire_fails,
+        qpc_frequency,
+    } = totals;
+    let period_ms = *period_ms;
+    let mut f = String::from(
+        "frame,start_qpc,submitted_qpc,present_end_qpc,start_s,interval_ms,cpu_ms,acquire_ms,encode_submit_ms,present_ms\n",
+    );
     for (i, r) in frames.iter().enumerate() {
         let _ = writeln!(
             f,
-            "{i},{:.6},{:.4},{:.4},{:.4},{:.4},{:.4}",
-            r.start_s, r.interval_ms, r.cpu_ms, r.acquire_ms, r.encode_submit_ms, r.present_ms
+            "{i},{},{},{},{:.6},{:.4},{:.4},{:.4},{:.4},{:.4}",
+            r.start_qpc,
+            r.submitted_qpc,
+            r.present_end_qpc,
+            r.start_s,
+            r.interval_ms,
+            r.cpu_ms,
+            r.acquire_ms,
+            r.encode_submit_ms,
+            r.present_ms
         );
     }
     let mut s = String::from(
-        "swap,files,n_files,save_to_detect_ms,read_ms,parse_ms,validate_ms,spirv_ms,create_shader_module_ms,create_compute_pipeline_ms,detect_to_sent_ms,sent_to_swap_ms,swap_frame,save_to_present_end_ms\n",
+        "swap,files,n_files,source_seen_before,save_qpc,detected_qpc,applied_qpc,present_end_qpc,save_to_detect_ms,batch_wait_ms,read_ms,create_shader_module_ms,create_compute_pipeline_ms,closed_to_sent_ms,sent_to_swap_ms,swap_frame,save_to_present_end_ms\n",
     );
     for (i, r) in swaps.iter().enumerate() {
         let _ = writeln!(
             s,
-            "{i},{},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{},{:.3}",
+            "{i},{},{},{},{},{},{},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{},{:.3}",
             r.files,
             r.count,
+            r.seen_before,
+            r.save_qpc,
+            r.detected_qpc,
+            r.applied_qpc,
+            r.present_end_qpc,
             r.save_to_detect_ms,
+            r.batch_wait_ms,
             r.times.read,
-            r.times.parse,
-            r.times.validate,
-            r.times.spirv,
             r.module_ms,
             r.pipeline_ms,
             r.compile_wall_ms,
@@ -112,7 +152,11 @@ pub fn write(
     let _ = writeln!(sum, "{header}");
     let _ = writeln!(
         sum,
-        "frame period {period_ms:.3} ms, limit 1.5 x period {limit:.3} ms"
+        "frame period {period_ms:.3} ms, limit 1.5 x period {limit:.3} ms (CPU-side: intervals between frame starts of this program, not what the display showed; criterion 1 is read from PresentMon)"
+    );
+    let _ = writeln!(
+        sum,
+        "clock: *_qpc columns are QueryPerformanceCounter ticks, {qpc_frequency} per second (PresentMon --qpc_time); present_end is when present() returned on the CPU, not when the picture showed; batch_wait_ms is a wait of this program inside save_to_present_end_ms"
     );
     let _ = writeln!(
         sum,
@@ -123,14 +167,19 @@ pub fn write(
     );
     let _ = writeln!(
         sum,
-        "frames above the limit: {} overall, {above_in} within swap windows, {} outside",
+        "CPU-side frame-start intervals above the limit: {} overall, {above_in} within swap windows, {} outside",
         above.len(),
         above.len() - above_in
     );
     let _ = writeln!(
         sum,
-        "swaps: {} (compile errors: {errors}), largest frame time within swap windows {max_in:.3} ms",
+        "swaps: {} (compile errors: {errors}, compiled but not applied at the end: {unapplied}), largest frame time within swap windows {max_in:.3} ms",
         swaps.len()
+    );
+    let [outdated, lost, timeout, occluded, validation] = acquire_fails;
+    let _ = writeln!(
+        sum,
+        "get_current_texture without an image (frame not drawn, swaps stay queued): outdated {outdated}, lost {lost}, timeout {timeout}, occluded {occluded}, validation {validation}"
     );
     for (i, w) in swaps.iter().enumerate() {
         let (mut n, mut mx) = (0, 0.0f64);
@@ -150,7 +199,12 @@ pub fn write(
         let bad = verifies.iter().filter(|r| !r.equal()).count();
         let _ = writeln!(
             sum,
-            "verify-state: {} swaps checked, {bad} with different checksums",
+            "verify-state{}: {} swaps checked, {bad} with different checksums",
+            if args.verify_control {
+                " (control: every swap must be different)"
+            } else {
+                ""
+            },
             verifies.len()
         );
     }

@@ -12,6 +12,11 @@ USAGE: s2-swap [FLAGS]
   --kernel-dir DIR       folder of the kernel files          [<temp>/s2-swap/kernels]
   --out DIR              folder for the CSV files and the summary  [<temp>/s2-swap/out]
   --backend vulkan|dx12  graphics backend                          [vulkan]
+  --dx12-compiler fxc|dxc[=PATH]
+                         shader compiler of the DX12 backend: fxc, or dxc with
+                         dxcompiler.dll from PATH (default name: dxcompiler.dll,
+                         found like any DLL). The run stops if dxc cannot be
+                         loaded. Printed at start and in the summary   [fxc]
   --present fifo|mailbox|immediate                                  [fifo]
   --frame-latency N      desired_maximum_frame_latency              [2]
   --cache on|off         pipeline cache (Vulkan only)               [off]
@@ -22,9 +27,12 @@ USAGE: s2-swap [FLAGS]
   --auto-edit-first SECS wait before the first rewrite              [5]
   --verify-state         compare buffer checksums right before and after each
                          swap (stalls frames: a run of its own)
+  --verify-state-control like --verify-state, but writes one value into the
+                         buffer between the two copies: every swap must print
+                         DIFFERENT, or the check cannot see a change
   --period-ms MS         frame period; default: from the monitor's refresh rate
-  --poll-ms MS           polling interval of the watcher            [5]
-  --batch-ms MS          wait after the first change to collect more files  [30]
+  --poll-ms MS           polling interval of the watcher; a batch ends when one
+                         scan finds no new file                     [5]
   --window-ms MS         margin after a swap that counts as 'around the swap' [250]
   --skip-frames N        frames at the start left out of the summary  [120]
   --cpu-only             no window, no GPU: time naga on the kernels
@@ -32,12 +40,30 @@ USAGE: s2-swap [FLAGS]
   --help                 this text
 ";
 
+/// The shader compiler of the DX12 backend.
+#[derive(Clone)]
+pub enum Dx12Compiler {
+    Fxc,
+    /// Path of `dxcompiler.dll`.
+    Dxc(String),
+}
+
+impl Dx12Compiler {
+    pub fn text(&self) -> String {
+        match self {
+            Dx12Compiler::Fxc => "fxc".into(),
+            Dx12Compiler::Dxc(p) => format!("dxc ({p})"),
+        }
+    }
+}
+
 pub struct Args {
     pub particles: u32,
     pub kernels: u32,
     pub kernel_dir: PathBuf,
     pub out: PathBuf,
     pub dx12: bool,
+    pub dx12_compiler: Dx12Compiler,
     pub present: String,
     pub frame_latency: u32,
     pub cache: bool,
@@ -47,9 +73,9 @@ pub struct Args {
     pub auto_edit_count: u32,
     pub auto_edit_first: f64,
     pub verify_state: bool,
+    pub verify_control: bool,
     pub period_ms: Option<f64>,
     pub poll_ms: u64,
-    pub batch_ms: u64,
     pub window_ms: f64,
     pub skip_frames: usize,
     pub cpu_only: bool,
@@ -64,6 +90,7 @@ pub fn parse() -> Result<Args, String> {
         kernel_dir: base.join("kernels"),
         out: base.join("out"),
         dx12: false,
+        dx12_compiler: Dx12Compiler::Fxc,
         present: "fifo".into(),
         frame_latency: 2,
         cache: false,
@@ -73,9 +100,9 @@ pub fn parse() -> Result<Args, String> {
         auto_edit_count: 1,
         auto_edit_first: 5.0,
         verify_state: false,
+        verify_control: false,
         period_ms: None,
         poll_ms: 5,
-        batch_ms: 30,
         window_ms: 250.0,
         skip_frames: 120,
         cpu_only: false,
@@ -98,6 +125,16 @@ pub fn parse() -> Result<Args, String> {
                 "dx12" => a.dx12 = true,
                 v => return Err(format!("--backend: unknown value {v}")),
             },
+            "--dx12-compiler" => {
+                a.dx12_compiler = match value(&flag)?.as_str() {
+                    "fxc" => Dx12Compiler::Fxc,
+                    "dxc" => Dx12Compiler::Dxc("dxcompiler.dll".into()),
+                    v => match v.strip_prefix("dxc=") {
+                        Some(path) if !path.is_empty() => Dx12Compiler::Dxc(path.into()),
+                        _ => return Err(format!("--dx12-compiler: unknown value {v}")),
+                    },
+                }
+            }
             "--present" => {
                 a.present = value(&flag)?;
                 if !["fifo", "mailbox", "immediate"].contains(&a.present.as_str()) {
@@ -116,9 +153,12 @@ pub fn parse() -> Result<Args, String> {
             "--auto-edit-count" => a.auto_edit_count = num(&value(&flag)?, &flag)?,
             "--auto-edit-first" => a.auto_edit_first = num(&value(&flag)?, &flag)?,
             "--verify-state" => a.verify_state = true,
+            "--verify-state-control" => {
+                a.verify_state = true;
+                a.verify_control = true;
+            }
             "--period-ms" => a.period_ms = Some(num(&value(&flag)?, &flag)?),
             "--poll-ms" => a.poll_ms = num(&value(&flag)?, &flag)?,
-            "--batch-ms" => a.batch_ms = num(&value(&flag)?, &flag)?,
             "--window-ms" => a.window_ms = num(&value(&flag)?, &flag)?,
             "--skip-frames" => a.skip_frames = num(&value(&flag)?, &flag)?,
             "--cpu-only" => a.cpu_only = true,

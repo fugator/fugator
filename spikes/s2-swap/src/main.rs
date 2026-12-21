@@ -1,6 +1,7 @@
 //! Spike S2 (ADR-0084): swap a compute kernel while the picture runs. See README.md for the runs.
 
 mod args;
+mod clock;
 mod kernels;
 mod report;
 mod shaders;
@@ -10,8 +11,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
+use clock::Clock;
 use kernels::{Compiler, Swap, kernel_path, ms};
-use report::{FrameRow, SwapRow, VerifyRow};
+use report::{FrameRow, SwapRow, Totals, VerifyRow};
 use wgpu::util::DeviceExt;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
@@ -121,6 +123,11 @@ struct Gpu {
     errors: Arc<AtomicU32>,
     run_start: Instant,
     last_frame: Option<Instant>,
+    clock: Clock,
+    nonce: u32,
+    cache_state: String,
+    dx12_compiler: String,
+    acquire_fails: [u32; 5],
     frames: Vec<FrameRow>,
     swaps: Vec<SwapRow>,
     verifies: Vec<VerifyRow>,
@@ -136,10 +143,30 @@ impl Gpu {
         } else {
             wgpu::Backends::VULKAN
         };
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        let mut desc = wgpu::InstanceDescriptor {
             backends,
             ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
+        };
+        let dx12_compiler = if args.dx12 {
+            // Always set explicitly: wgpu's own default (Auto) takes DXC when a dxcompiler.dll is found on the
+            // search path of the machine, and the WGPU_DX12_COMPILER variable would override a default.
+            desc.backend_options.dx12.shader_compiler = match &args.dx12_compiler {
+                args::Dx12Compiler::Fxc => wgpu::Dx12Compiler::Fxc,
+                args::Dx12Compiler::Dxc(path) => {
+                    if path != "dxcompiler.dll" && !std::path::Path::new(path).is_file() {
+                        return Err(format!("--dx12-compiler: {path} is not a file"));
+                    }
+                    wgpu::Dx12Compiler::DynamicDxc {
+                        dxc_path: path.clone(),
+                    }
+                }
+            };
+            args.dx12_compiler.text()
+        } else {
+            "n/a (backend vulkan)".to_string()
+        };
+        println!("dx12 shader compiler: {dx12_compiler}");
+        let instance = wgpu::Instance::new(desc);
         let surface = instance
             .create_surface(window.clone())
             .map_err(|e| format!("surface: {e}"))?;
@@ -148,7 +175,14 @@ impl Gpu {
             compatible_surface: Some(&surface),
             ..Default::default()
         }))
-        .map_err(|e| format!("no adapter for {backends:?}: {e}"))?;
+        .map_err(|e| {
+            let hint = if args.dx12 && matches!(args.dx12_compiler, args::Dx12Compiler::Dxc(_)) {
+                " (with --dx12-compiler dxc this also means dxcompiler.dll could not be loaded; it needs the version named in the README, and dxil.dll beside it)"
+            } else {
+                ""
+            };
+            format!("no adapter for {backends:?}: {e}{hint}")
+        })?;
         let info = adapter.get_info();
         let adapter_text = format!(
             "{} ({:?}, driver {} {})",
@@ -172,11 +206,19 @@ impl Gpu {
         }))
         .map_err(|e| format!("device: {e}"))?;
 
-        let (cache, cache_path) = if use_cache {
+        let (cache, cache_path, cache_state) = if use_cache {
             load_cache(&device, &info, args)
         } else {
-            (None, None)
+            (None, None, "off".to_string())
         };
+        println!("pipeline cache: {cache_state}");
+        let clock = Clock::new();
+        println!(
+            "clock: QueryPerformanceCounter ticks, {} per second (same clock as PresentMon --qpc_time)",
+            clock.frequency
+        );
+        let nonce = nonce();
+        println!("run nonce: {nonce} (mixed into every edited kernel source)");
 
         // One explicit layout for all kernels: a new pipeline fits the existing bind group.
         let compute_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -212,7 +254,9 @@ impl Gpu {
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("particles"),
             contents: bytemuck::cast_slice(&initial),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
         });
         let params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("params"),
@@ -256,12 +300,13 @@ impl Gpu {
             device: device.clone(),
             layout,
             cache,
+            seen: Default::default(),
         };
         let t0 = Instant::now();
         let (mut module_ms, mut pipeline_ms) = (0.0, 0.0);
         let mut pipelines = Vec::new();
         for i in 0..args.kernels {
-            let (p, _, m, pl) = compiler.build(&kernel_path(&args.kernel_dir, i))?;
+            let (p, _, m, pl, _) = compiler.build(&kernel_path(&args.kernel_dir, i))?;
             module_ms += m;
             pipeline_ms += pl;
             pipelines.push(p);
@@ -306,7 +351,6 @@ impl Gpu {
                 dir: args.kernel_dir.clone(),
                 n: args.kernels,
                 poll: Duration::from_millis(args.poll_ms),
-                batch: Duration::from_millis(args.batch_ms),
                 stop: stop.clone(),
                 errors: errors.clone(),
             };
@@ -314,15 +358,17 @@ impl Gpu {
             std::thread::spawn(move || kernels::watcher(cfg, c, tx));
         }
         if args.auto_edit_every > 0.0 {
-            let (dir, stop) = (args.kernel_dir.clone(), stop.clone());
-            let (k, p, first, every, count) = (
-                args.kernels,
-                args.particles,
-                args.auto_edit_first,
-                args.auto_edit_every,
-                args.auto_edit_count,
-            );
-            std::thread::spawn(move || kernels::auto_edit(dir, k, p, first, every, count, stop));
+            let cfg = kernels::EditCfg {
+                dir: args.kernel_dir.clone(),
+                n: args.kernels,
+                particles: args.particles,
+                first: args.auto_edit_first,
+                every: args.auto_edit_every,
+                count: args.auto_edit_count,
+                nonce,
+            };
+            let stop = stop.clone();
+            std::thread::spawn(move || kernels::auto_edit(cfg, stop));
         }
 
         Ok(Gpu {
@@ -344,6 +390,11 @@ impl Gpu {
             errors,
             run_start: Instant::now(),
             last_frame: None,
+            clock,
+            nonce,
+            cache_state,
+            dx12_compiler,
+            acquire_fails: [0; 5],
             frames: Vec::new(),
             swaps: Vec::new(),
             verifies: Vec::new(),
@@ -364,18 +415,50 @@ impl Gpu {
     /// One frame. Returns true when the run is over.
     fn frame(&mut self, args: &args::Args) -> bool {
         let t0 = Instant::now();
-        let interval = self.last_frame.map_or(0.0, |l| ms(t0 - l));
-        self.last_frame = Some(t0);
         if t0.duration_since(self.run_start).as_secs_f64() >= args.duration {
             return true;
         }
 
-        // The frame boundary: all batches that are ready are swapped now; buffer and bind groups stay.
+        let tex = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            fail => {
+                // No frame is drawn and nothing is consumed: swaps stay in the channel for the next frame, and
+                // `last_frame` stays, so the next interval shows the gap.
+                let (slot, name) = match fail {
+                    wgpu::CurrentSurfaceTexture::Outdated => (0, "outdated"),
+                    wgpu::CurrentSurfaceTexture::Lost => (1, "lost"),
+                    wgpu::CurrentSurfaceTexture::Timeout => (2, "timeout"),
+                    wgpu::CurrentSurfaceTexture::Occluded => (3, "occluded"),
+                    _ => (4, "validation"),
+                };
+                self.acquire_fails[slot] += 1;
+                let n = self.acquire_fails[slot];
+                if n == 1 || n.is_multiple_of(100) {
+                    eprintln!("get_current_texture gave no image ({name}), {n} time(s) so far");
+                }
+                if slot <= 1 {
+                    self.surface.configure(&self.device, &self.config);
+                }
+                return false;
+            }
+        };
+        let t_acquired = Instant::now();
+        let interval = self.last_frame.map_or(0.0, |l| ms(t0 - l));
+        self.last_frame = Some(t0);
+
+        // The frame boundary: an image is in hand, nothing of the frame is encoded yet. All batches that are ready
+        // are swapped now; buffer and bind groups stay.
         let index = self.frames.len() as u64;
         let mut applied: Vec<(Swap, Instant)> = Vec::new();
         while let Ok(swap) = self.rx.try_recv() {
             if args.verify_state {
                 let before = self.checksum();
+                if args.verify_control {
+                    // Control: one value changes between the two copies; the check must see it.
+                    self.queue
+                        .write_buffer(&self.buffer, 0, &7.0f32.to_le_bytes());
+                }
                 for (i, p) in &swap.pipelines {
                     self.pipelines[*i as usize] = p.clone();
                 }
@@ -397,17 +480,7 @@ impl Gpu {
             }
             applied.push((swap, Instant::now()));
         }
-
-        let tex = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                self.surface.configure(&self.device, &self.config);
-                return false;
-            }
-            _ => return false,
-        };
-        let t_acquired = Instant::now();
+        let t_ready = Instant::now();
 
         let time = t0.duration_since(self.run_start).as_secs_f32();
         self.queue.write_buffer(
@@ -454,8 +527,9 @@ impl Gpu {
         self.queue.present(tex);
         let t_end = Instant::now();
 
+        let q = |i: Instant| self.clock.ticks(i);
+        let r = |i: Instant| i.saturating_duration_since(self.run_start).as_secs_f64();
         for (swap, applied_at) in applied {
-            let r = |i: Instant| i.saturating_duration_since(self.run_start).as_secs_f64();
             self.swaps.push(SwapRow {
                 files: swap
                     .files
@@ -464,11 +538,17 @@ impl Gpu {
                     .collect::<Vec<_>>()
                     .join("+"),
                 count: swap.files.len(),
+                seen_before: swap.seen_before,
+                save_qpc: q(swap.save),
+                detected_qpc: q(swap.detected),
+                applied_qpc: q(applied_at),
+                present_end_qpc: q(t_end),
                 save_to_detect_ms: ms(swap.detected.saturating_duration_since(swap.save)),
+                batch_wait_ms: ms(swap.closed - swap.detected),
                 times: swap.times,
                 module_ms: swap.module_ms,
                 pipeline_ms: swap.pipeline_ms,
-                compile_wall_ms: ms(swap.sent - swap.detected),
+                compile_wall_ms: ms(swap.sent - swap.closed),
                 wait_for_frame_ms: ms(applied_at.saturating_duration_since(swap.sent)),
                 frame: index,
                 save_to_present_end_ms: ms(t_end.saturating_duration_since(swap.save)),
@@ -477,11 +557,14 @@ impl Gpu {
             });
         }
         self.frames.push(FrameRow {
-            start_s: t0.duration_since(self.run_start).as_secs_f64(),
+            start_qpc: q(t0),
+            submitted_qpc: q(t_submitted),
+            present_end_qpc: q(t_end),
+            start_s: r(t0),
             interval_ms: interval,
             cpu_ms: ms(t_end - t0),
             acquire_ms: ms(t_acquired - t0),
-            encode_submit_ms: ms(t_submitted - t_acquired),
+            encode_submit_ms: ms(t_submitted - t_ready),
             present_ms: ms(t_end - t_submitted),
         });
         false
@@ -525,46 +608,41 @@ impl Gpu {
         self.stop.store(true, Ordering::Relaxed);
         if let (Some(cache), Some(path)) = (&self.compiler.cache, &self.cache_path) {
             match cache.get_data() {
-                Some(data) => {
-                    match kernels::write_file(path, "").and_then(|_| std::fs::write(path, &data)) {
-                        Ok(()) => println!(
-                            "pipeline cache saved: {} ({} bytes)",
-                            path.display(),
-                            data.len()
-                        ),
-                        Err(e) => eprintln!("cannot save the pipeline cache: {e}"),
-                    }
-                }
+                Some(data) => match kernels::write_file(path, &data) {
+                    Ok(()) => println!(
+                        "pipeline cache saved: {} ({} bytes)",
+                        path.display(),
+                        data.len()
+                    ),
+                    Err(e) => eprintln!("cannot save the pipeline cache: {e}"),
+                },
                 None => eprintln!("the pipeline cache gave no data"),
             }
         }
         let header = format!(
-            "adapter: {}\n{}\nparticles {}, kernels {}, present {}, backend {}, cache {}, verify-state {}, auto-edit every {} s x {}",
+            "adapter: {}\n{}\nparticles {}, kernels {}, present {}, backend {}, dx12 shader compiler {}, pipeline cache: {}, verify-state {}, auto-edit every {} s x {}, run nonce {} (the driver's own shader cache is not switched off by this program)",
             self.adapter,
             self.startup,
             args.particles,
             args.kernels,
             args.present,
             if args.dx12 { "dx12" } else { "vulkan" },
-            if self.compiler.cache.is_some() {
-                "on"
-            } else {
-                "off"
-            },
+            self.dx12_compiler,
+            self.cache_state,
             args.verify_state,
             args.auto_edit_every,
-            args.auto_edit_count
+            args.auto_edit_count,
+            self.nonce
         );
-        let errors = self.errors.load(Ordering::Relaxed);
-        report::write(
-            args,
-            &header,
-            self.period_ms,
-            errors,
-            &self.frames,
-            &self.swaps,
-            &self.verifies,
-        );
+        let totals = Totals {
+            header,
+            period_ms: self.period_ms,
+            compile_errors: self.errors.load(Ordering::Relaxed),
+            unapplied: self.rx.try_iter().count(),
+            acquire_fails: self.acquire_fails,
+            qpc_frequency: self.clock.frequency,
+        };
+        report::write(args, &totals, &self.frames, &self.swaps, &self.verifies);
     }
 }
 
@@ -585,39 +663,65 @@ fn bgl_entry(
     }
 }
 
-/// Creates the pipeline cache, with the data of the file in the kernel folder unless `--cold`.
-fn load_cache(
-    device: &wgpu::Device,
-    info: &wgpu::AdapterInfo,
-    args: &args::Args,
-) -> (Option<wgpu::PipelineCache>, Option<std::path::PathBuf>) {
+/// A number that differs from run to run: the clock, mixed.
+fn nonce() -> u32 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let x = (nanos as u64) ^ ((nanos >> 64) as u64) ^ u64::from(std::process::id()) << 32;
+    let x = (x ^ (x >> 33)).wrapping_mul(0xff51afd7ed558ccd);
+    ((x ^ (x >> 29)) >> 16) as u32
+}
+
+type CacheLoad = (
+    Option<wgpu::PipelineCache>,
+    Option<std::path::PathBuf>,
+    String,
+);
+
+/// Creates the pipeline cache, with the data of the file in the kernel folder unless `--cold`. The third value says
+/// what happened: no file, accepted, or rejected by wgpu (then the cache starts empty).
+fn load_cache(device: &wgpu::Device, info: &wgpu::AdapterInfo, args: &args::Args) -> CacheLoad {
     let Some(key) = wgpu::util::pipeline_cache_key(info) else {
         eprintln!("warning: no pipeline cache key for this backend; running with --cache off");
-        return (None, None);
+        return (None, None, "off (no cache key for this backend)".into());
     };
     let path = args.kernel_dir.join(key);
     if args.cold {
         let _ = std::fs::remove_file(&path);
     }
     let data = std::fs::read(&path).ok().filter(|d| !d.is_empty());
-    println!(
-        "pipeline cache file: {} ({})",
-        path.display(),
-        data.as_ref()
-            .map_or("none, starting empty".to_string(), |d| format!(
-                "{} bytes loaded",
-                d.len()
-            ))
-    );
-    // SAFETY: the data is either None or the bytes `PipelineCache::get_data` returned in an earlier run of this
-    // program for the same adapter and driver (the file name carries the key); `fallback: true` makes wgpu start an
-    // empty cache when the data does not fit.
-    let cache = unsafe {
-        device.create_pipeline_cache(&wgpu::PipelineCacheDescriptor {
-            label: Some("s2 cache"),
-            data: data.as_deref(),
-            fallback: true,
-        })
+    let create = |data: Option<&[u8]>| {
+        // SAFETY: the data is either None or the bytes `PipelineCache::get_data` returned in an earlier run of this
+        // program for the same adapter and driver (the file name carries the key, the file is written through a
+        // rename). `fallback: false` makes wgpu report data it does not accept instead of using it; the caller
+        // then starts an empty cache.
+        unsafe {
+            device.create_pipeline_cache(&wgpu::PipelineCacheDescriptor {
+                label: Some("s2 cache"),
+                data,
+                fallback: false,
+            })
+        }
     };
-    (Some(cache), Some(path))
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let cache = create(data.as_deref());
+    let rejected = pollster::block_on(scope.pop());
+    let file = path.display();
+    let (cache, state) = match (&data, rejected) {
+        (None, _) => (create(None), format!("on, no file, started empty ({file})")),
+        (Some(d), None) => (cache, format!("on, accepted {} bytes ({file})", d.len())),
+        (Some(d), Some(e)) => (
+            create(None),
+            format!(
+                "on, REJECTED {} bytes ({}), started empty ({file})",
+                d.len(),
+                e.to_string()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ),
+        ),
+    };
+    (Some(cache), Some(path), state)
 }
