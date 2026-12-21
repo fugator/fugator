@@ -6,7 +6,7 @@ status: decided
 source: "W7 Regel 1"
 decisions:
   - "[[ADR-0058]]"
-implementation: "gpu_bodies mit pool_bodies in [[66-gpu]] und raster_bodies in [[67-rasters]]; :gpu am defop hält am Kasten options ([[GPU-21]]), draw kommt später."
+implementation: "gpu_bodies mit pool_bodies in [[66-gpu]], raster_bodies in [[67-rasters]] und den GPU-Slots von `draw` und `draw-strokes` ([[DRAW-31]]); :gpu am defop hält am Kasten options ([[GPU-21]])."
 ---
 # GPU-05 Die GPU-Körper
 
@@ -39,4 +39,21 @@ Ein Texel-Operator beim Lifting ist ein GPU-Körper: Bekommt ein `defop` ein Ras
 ([('E-GPU-05', 3)], ['library: Operator div! in Zeile 1'])
 ```
 
-Die Slots von `draw` kommen mit `draw` (Karte 6 „A: Später, mit den Kurven“); `:gpu` am `defop` sagt [[GPU-21]].
+Die Slots von `draw` kamen mit `draw` (Karte 6 „A: Später, mit den Kurven“; [[ADR-0094]]): `:vertex` und `:fragment` sind GPU-Slots ([[DRAW-31]]), und `div!` in `:fragment` ist `E-GPU-05`:
+
+```pycon
+>>> facts = gather(read('(draw (mesh [(vec2 -1.0 -1.0) (vec2 1.0 -1.0) (vec2 -1.0 1.0) (vec2 1.0 -1.0) (vec2 1.0 1.0) (vec2 -1.0 1.0)]) :fragment (fn [f i] (rgb (div! 1.0 f.x) 0.0 0.0)))'))
+>>> facts.size = (2, 2)
+>>> [(f.code, f.line) for f in RULES['GPU-18'](facts)], facts.undetermined
+([('E-GPU-05', 1)], ['library: Operator div! in Zeile 1'])
+```
+
+Ein Slot je Instanz auf der CPU, wie `:width` an `draw-strokes` ([[DRAW-59]]), ist kein GPU-Körper; dort meldet der Prüfer nichts:
+
+```fuga clean open=library size=2x2
+(defrecord Spur (curve (Curve Vec2)) (width Float) (color Color))
+(draw-strokes [(Spur :curve (curve [(vec2 0.0 0.0) (vec2 0.0 0.0) (vec2 1.0 0.0) (vec2 1.0 0.0)]) :width 0.5 :color (rgb 1.0 1.0 1.0))]
+  :width (fn [s] (div! 1.0 s.width)))
+```
+
+`:gpu` am `defop` sagt [[GPU-21]].

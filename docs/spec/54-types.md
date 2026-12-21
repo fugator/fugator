@@ -942,8 +942,8 @@ def key(got, node, t):
 PARTS = []                # functions(type, typing) -> the types of its fields or payloads, None for a type not theirs (chapter 56)
 
 
-def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Curve')):
-    """A part of the type without a fixed size: a collection, a function or a curve (DRAW-01), also in a field or a payload; None if
+def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Curve', 'Mesh')):
+    """A part of the type without a fixed size: a collection, a function, a curve or a mesh (DRAW-01, DRAW-16), also in a field or a payload; None if
     there is none. A type that holds itself has its finding already (TYPE-11)."""
     typ = resolved(typ)
     if not isinstance(typ, Con) or typ.name in met:
