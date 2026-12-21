@@ -130,7 +130,7 @@ fn a_tree_written_out_reads_to_the_same_tree() {
 fn findings_are_of_reading_and_name_a_line_of_the_text() {
     for text in texts() {
         let lines = 1 + text.matches('\n').count();
-        if let Err(Failure::Error { line } | Failure::Unicode { line }) = read(&text) {
+        if let Err(Failure::Error { line }) = read(&text) {
             assert!(line >= 1 && line as usize <= lines, "{text:?}");
         }
         let outcome = run(&Program::new(&text), &Recording::ticks(4));

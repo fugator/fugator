@@ -12,12 +12,13 @@ mod block;
 pub mod leaf;
 mod part;
 pub mod read;
-mod unicode;
 
 /// The code of a text that cannot be read (READ-04, READ-05, READ-10, READ-17, READ-19).
 const UNREADABLE: &str = "E-READ-01";
 
-/// The reason to stop at the box `unicode` of `10-reading`, where the model is not determined.
+/// The reason to stop at a leaf that begins beyond ASCII: whether it is a digit (READ-13, READ-15)
+/// needs the tables of Unicode, which the engine does not have yet. Where such a character cannot be
+/// printed, the model is not determined either (box `unicode` of `10-reading`).
 const UNICODE: &str = "unicode";
 
 /// A program as the tools give it: its text, and what the run says about the size of its picture.
@@ -147,46 +148,28 @@ pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
     let _ = recording;
     let text = program.text;
     if block::has_versions(text) {
-        return run_versions(text);
+        // Each version of the block is a program of its own (ADR-0076); what is checked between
+        // them and which of them are read comes with the part that brings `;; ===`.
+        return stop(part::STORED, Vec::new());
     }
     match read::read(text) {
         Err(read::Failure::Error { line }) => Outcome::Error {
             findings: vec![unreadable(line)],
         },
-        Err(read::Failure::Unicode { .. }) => stop(UNICODE, Vec::new()),
         Ok(tree) => {
             let reason = if block::has_modules(text) {
                 part::MODULES
             } else if block::has_script(text) {
                 part::SOURCES
+            } else if tree.nodes().iter().any(
+                |node| matches!(node.item, read::Item::Leaf(leaf) if leaf::kind(leaf) == leaf::Kind::Beyond),
+            ) {
+                UNICODE
             } else {
                 part::first(&tree)
             };
             stop(reason, Vec::new())
         }
-    }
-}
-
-/// A block with lines `;; ===`: each version is read on its own (ADR-0076). Where none of them can
-/// be read, the findings of reading are all there is. Where one can, the engine lacks what checks
-/// it and what is checked between versions.
-fn run_versions(text: &str) -> Outcome {
-    // A wrongly written stage line, or a script beside stage lines, makes no program.
-    let Some(versions) = block::versions(text).filter(|_| !block::has_script(text)) else {
-        return stop(part::STORED, Vec::new());
-    };
-    let mut findings: Vec<Finding> = versions
-        .iter()
-        .filter_map(|version| match read::read(version) {
-            Err(read::Failure::Error { line }) => Some(unreadable(line)),
-            _ => None,
-        })
-        .collect();
-    findings.sort_by_key(|f| f.line);
-    if findings.len() == versions.len() {
-        Outcome::Error { findings }
-    } else {
-        stop(part::STORED, findings)
     }
 }
 

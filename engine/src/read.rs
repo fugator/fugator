@@ -4,8 +4,6 @@
 //! The reader knows no form and no name. It keeps the whole tree in one list, in reading order, so
 //! that no text, however deeply its brackets nest, makes it recurse.
 
-use crate::leaf;
-
 /// The three kinds of brackets (READ-01).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bracket {
@@ -138,13 +136,6 @@ pub enum Failure {
     /// The text cannot be read, for the first time in this line: `E-READ-01`.
     Error {
         /// The line of the error.
-        line: u32,
-    },
-    /// A leaf begins with a character of which the engine cannot know whether Unicode leads it as
-    /// a digit (box `unicode` of `10-reading`, READ-13, READ-15). The model is not determined
-    /// there either.
-    Unicode {
-        /// The line of the leaf.
         line: u32,
     },
 }
@@ -298,19 +289,5 @@ pub fn read(text: &str) -> Result<Tree<'_>, Failure> {
             line: tree.nodes[k].line,
         });
     }
-    know_digits(&tree)?;
     Ok(tree)
-}
-
-/// The box `unicode`: once the whole text is read, a leaf that begins with a character of which the
-/// engine cannot know whether it is a digit ends the reading.
-fn know_digits(tree: &Tree<'_>) -> Result<(), Failure> {
-    for node in &tree.nodes {
-        if let Item::Leaf(text) = node.item
-            && leaf::unknown_start(text)
-        {
-            return Err(Failure::Unicode { line: node.line });
-        }
-    }
-    Ok(())
 }

@@ -12,13 +12,12 @@ Nothing in this folder says anything about Fuga or Fugator; that stands in the v
 to 30, and its work comes as issues of the kind `engine`.
 
 So far the engine only reads. A program that cannot be read gets `E-READ-01` with its line
-(`10-reading`); in a block with lines `;; ===` each version is read on its own. Every other program
-stops at the first part of it that the engine cannot compute yet: a block with lines `;; ===`, one
-of modules (`;; ---`) or one with a script (`;; @`) for that, and otherwise the part of the first
-node in reading order. Each part with an issue has a reason in `conformance/stops.txt`; a part
-beyond the issues that are cut is named after its chapter of `docs/spec/`, stands in no list, and
-so fails the comparison until an issue brings it. The reader also stops, for the reason `unicode`,
-where a leaf begins with a character that cannot be printed, as the model does at its box.
+(`10-reading`). Every other program stops at the first part of it that the engine cannot compute
+yet: a block with lines `;; ===` (versions), one of modules (`;; ---`) or one with a script
+(`;; @`) for that; then a leaf that begins beyond ASCII, for the reason `unicode`, because whether
+it is a digit (READ-13, READ-15) needs the tables of Unicode, which the engine does not have yet;
+and otherwise the part of the first node in reading order. Each reason stands in
+`conformance/stops.txt` with the issue that brings its part.
 
 ```
 Cargo.toml            the workspace: the engine and its comparison; no crate from outside this
@@ -30,7 +29,6 @@ src/lib.rs            fugator::run(program, recording): what the engine says to 
 src/read.rs           the reader: from the text a tree of leaves and brackets, each with its line and place,
                       and the counters of its size and depth (ADR-0053 sentence 5)
 src/leaf.rs           what a leaf is, by its text
-src/unicode.rs        two tables of Unicode 18.0.0: the digits beyond 0 to 9 and what cannot be printed
 src/block.rs          the lines of a block that say how it is taken: ;; ===, ;; --- and ;; @
 src/part.rs           the reasons to stop: the part a program needs next
 src/main.rs           fugator run PROGRAM [--ticks N]
