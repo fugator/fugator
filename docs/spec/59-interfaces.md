@@ -253,9 +253,7 @@ def declare_where(t):
         for iface, var in where_parts(value) or ():
             if iface.text not in interfaces_of(t) and iface.text not in [i for i, typ in LIBRARY_INSTANCES]:
                 leave_open(t.facts, 'library', f'das Interface {iface.text} in Zeile {iface.line}')
-            elif var.text not in t.signatures[b].rigid:
-                leave_open(t.facts, 'NR-96', f':where nennt {var.text}, das kein Parameter und nicht das Ergebnis von {b.name} hat, in Zeile {var.line}')
-            else:
+            elif var.text in t.signatures[b].rigid:          # else E-FORM-03 (IFACE-17)
                 t.signatures[b].where.append((iface.text, var.text))
 
 
@@ -327,23 +325,36 @@ def named_in_where(interface, whole, node, t):
 
 
 def variable_equality(whole, node, t):
-    """= at a type variable: with (Eq t) in :where, Eq says what it does, and Eq belongs to the library (NM), where
-    declare_where stops; without it, which finding stands, NR-95 asks."""
+    """= at a type variable needs Eq (IFACE-15): with (Eq t) in :where, Eq says what it does, and Eq belongs to the
+    library (NM), where declare_where stops; without it, E-TYP-13 at the defop (IFACE-03)."""
     if not is_variable(whole):
         return None
     if not named_in_where('Eq', whole, node, t):
-        leave_open(t.facts, 'NR-95', f'= am Typparameter {whole.name} in Zeile {node.line}')
+        wants_where('Eq', whole, node, t)
     return True
 
 
 def variable_order(whole, node, t):
-    """< at a type variable: with (Ord t) in :where, Ord says what it does (NM), where declare_where stops; without it,
-    NR-95 asks."""
+    """< at a type variable needs Ord (IFACE-16): with (Ord t) in :where, Ord says what it does (NM), where
+    declare_where stops; without it, E-TYP-13 at the defop (IFACE-03)."""
     if not is_variable(whole):
         return False
     if not named_in_where('Ord', whole, node, t):
-        leave_open(t.facts, 'NR-95', f'< am Typparameter {whole.name} in Zeile {node.line}')
+        wants_where('Ord', whole, node, t)
     return True
+
+
+def wants_where(interface, whole, node, t):
+    """E-TYP-13 at the defop the node stands in, with the suggestion of every interface it lacks there (IFACE-03): one
+    finding per line, whose text grows with each interface; a :where not written so has its finding already (IFACE-06)."""
+    for d, b in t.facts.notes.get('defops', []):
+        written = option_value(d, ':where')
+        if lies_in(node.path, d.path) and (written is None or where_parts(written) is not None):
+            lacking = t.facts.notes.setdefault('lacking', {}).setdefault(d.line, [])
+            if (interface, whole.name) not in lacking:
+                lacking.append((interface, whole.name))
+            named = ' '.join(f'({i} {v})' for i, v in lacking)
+            t.found[('E-TYP-13', d.line)] = Finding('E-TYP-13', d.line, f'{b.name} braucht {named}; schreibe :where [{named}]')
 
 
 def record_equality(whole, node, t):
@@ -371,10 +382,8 @@ def where_holds(interface, typ, node, t):
         whole = seen(typ, t)
         if is_variable(whole):
             for d, b in t.facts.notes.get('defops', []):
-                written = option_value(d, ':where')
-                if (lies_in(node.path, d.path) and (interface, whole.name) not in t.signatures[b].where
-                        and (written is None or where_parts(written) is not None)):
-                    t.report('E-TYP-13', d.line, f'{b.name} braucht ({interface} {whole.name}); schreibe :where [({interface} {whole.name})]')
+                if lies_in(node.path, d.path) and (interface, whole.name) not in t.signatures[b].where:
+                    wants_where(interface, whole, d, t)
         elif whole != ANY and not any((interface, show_type(whole)) in known for known in
                                       (t.facts.notes['instance-of'], LIBRARY_INSTANCES, t.facts.notes.get('instances-elsewhere', ()))):
             t.report('E-TYP-12', node.line, f'es gibt keine Instanz ({interface} {show_type(whole)})')
@@ -421,6 +430,8 @@ WHERE.append(where_holds)
 ![[IFACE-05]]
 
 ![[IFACE-09]]
+
+![[IFACE-18]]
 
 ## Gleichheit
 
@@ -544,7 +555,13 @@ Ein `prev` auf `tick-dt`, das die Methode nicht bindet: Seine Zelle liegt nicht 
 
 ![[NR-95]]
 
+![[IFACE-15]]
+
+![[IFACE-16]]
+
 ![[NR-96]]
+
+![[IFACE-17]]
 
 ## Was das Modell noch nicht enthält
 
