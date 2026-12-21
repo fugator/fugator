@@ -158,7 +158,8 @@ def run(api):
     except Exception as e:                               # noqa: BLE001
         together, broken = None, f'{type(e).__name__}: {e}'
     for name, text, expected in corpus(api):
-        entries = sorted(api.EXPECTS.get(name, ()), key=lambda e: (e[3], e[2], e[0] or '', e[1] or 0))
+        entries = sorted(api.EXPECTS.get(name, ()),
+                         key=lambda e: (api.by_number(e[3]), api.by_number(e[2]), e[0] or '', e[1] or 0))
         said = '; '.join(f'{d} expects {c} in line {n} from {r}' if c else f'{d} expects no error from {r}' for c, n, r, d in entries)
         try:
             if together is None:

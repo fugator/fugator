@@ -71,9 +71,9 @@ def bound_here(atom, facts):
 
 def written_as_type(node, scope, owner, facts):
     """An argument of list or pool written as a type: a name with a capital letter first that nothing but a type
-    definition binds, or a type such as (List Int) (COLL-05, N20). A name a let binds means its value (LET-08)."""
+    definition binds, or a type such as (List Int) or (Curve Vec2) (COLL-05, N20). A name a let binds means its value (LET-08)."""
     if is_call(node):
-        return node.items[0].text in TYPE_HEADS
+        return node.items[0].text in TYPE_HEADS or node.items[0].text in WITH_ONE_TYPE
     if not (is_name(node) and node.text[:1].isupper()):
         return False
     b = resolve(node, scope, owner).binding

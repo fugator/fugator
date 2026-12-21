@@ -2,7 +2,7 @@
 ;; Zweck: ein Baum, der rekursiv waechst, dazu Zaehlen, Gruppieren und Sortieren von Besuchern.
 ;; Trifft: rekursive Typen, Rekursion, Map, Option, Sortieren, Gruppieren, Strings.
 ;; Form:   nach Gruppe 1.
-;; Heutige Fassung von korpus/31-daten.fuga (16.12.2026): ein eigener Modulname; Payload von Branch nach Position (ENUM-05); seit ADR-0088 (float …) um den Index (NUM-06).
+;; Heutige Fassung von korpus/31-daten.fuga (16.12.2026): ein eigener Modulname; Payload von Branch nach Position (ENUM-05); seit ADR-0088 (float …) um den Index (NUM-06); seit ADR-0092 hash-float statt random, das nur aus seinen Argumenten rechnet.
 (module neu.daten)
 (use core)
 
@@ -20,7 +20,7 @@
 (defop grow [(depth Int) (seed Int)] -> Tree
   (if (= depth 0)
     (Leaf)
-    (Branch (mix 0.5 1.0 (random seed)) (mix -0.6 0.6 (random (+ seed 1)))
+    (Branch (mix 0.5 1.0 (hash-float seed)) (mix -0.6 0.6 (hash-float (+ seed 1)))
             (for-each [i (range 3)] (grow (- depth 1) (hash seed i))))))
 
 ;; BEFUND N31.3: for-each liefert hier eine Liste von Listen. Es fehlt flatten oder ein

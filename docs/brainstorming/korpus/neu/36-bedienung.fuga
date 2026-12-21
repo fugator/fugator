@@ -2,7 +2,7 @@
 ;; Zweck: Besucher schieben Karten mit dem Finger, tippen einen Namen ein, der Text wird gesetzt.
 ;; Trifft: Beruehrungen mit ID, Treffer im Bild, Geste als Automat, Texteingabe, Textsatz.
 ;; Form:   nach Gruppe 1.
-;; Heutige Fassung von korpus/36-bedienung.fuga (16.12.2026): ein eigener Modulname; :init an den Ports karten und name (PORT-07).
+;; Heutige Fassung von korpus/36-bedienung.fuga (16.12.2026): ein eigener Modulname; :init an den Ports karten und name (PORT-07); seit ADR-0094 der Gruss oben in der Welt der Leinwand-Kamera.
 (module neu.bedienung)
 (use core input text)
 
@@ -57,6 +57,6 @@
   (output main
     (|> (draw-cards karten
           :title (fn [k] (layout k.titel :font schrift :size 0.03 :width k.size.x)))   ; BEFUND N36.6: layout im
-        (over (draw-text gruss :at (vec2 0.5 0.1))))))                                 ;   Slot: CPU-Delegate, nicht GPU.
+        (over (draw-text gruss :at (vec2 0.0 0.8))))))                                 ;   Slot: CPU-Delegate, nicht GPU.
 ;; BEFUND N36.7: Zwei-Finger-Gesten (Drehen, Zoomen) sind ein Automat pro Karte ueber zwei Finger.
 ;;               Dafuer waere eine Bibliothek noetig; von Hand wie oben wird es schnell falsch.

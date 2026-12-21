@@ -21,9 +21,9 @@ Der Strich von SZ-16 bei 0:10 in fünf Stücken, 12 Ticks von `show` auseinander
 (defisland welt :tick 120
   :in [(pen (Events PenEvent) :from stift)]
   (let [z (+ (prev z 0) (count pen))] z))
-;; @ 1152 stift pen (Committed (PenStroke :id (StrokeId 1) :curve (curve) :width 2.0))
-;; @ 1164 stift pen (Committed (PenStroke :id (StrokeId 1) :curve (curve) :width 2.0))
-;; @ 1176 stift pen (Committed (PenStroke :id (StrokeId 1) :curve (curve) :width 2.0))
-;; @ 1188 stift pen (Committed (PenStroke :id (StrokeId 1) :curve (curve) :width 2.0))
-;; @ 1200 stift pen (Committed (PenStroke :id (StrokeId 1) :curve (curve) :width 2.0))
+;; @ 1152 stift pen (Committed (PenStroke :id (StrokeId 1) :curve (curve (list PenSample)) :width 0.008))
+;; @ 1164 stift pen (Committed (PenStroke :id (StrokeId 1) :curve (curve (list PenSample)) :width 0.008))
+;; @ 1176 stift pen (Committed (PenStroke :id (StrokeId 1) :curve (curve (list PenSample)) :width 0.008))
+;; @ 1188 stift pen (Committed (PenStroke :id (StrokeId 1) :curve (curve (list PenSample)) :width 0.008))
+;; @ 1200 stift pen (Committed (PenStroke :id (StrokeId 1) :curve (curve (list PenSample)) :width 0.008))
 ```

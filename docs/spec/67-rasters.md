@@ -312,8 +312,18 @@ def over_texels(args, compute, node=None):
     rasters = [a for a in args if isinstance(a, Raster)]
     if not rasters:
         return compute(list(args))
+    for r in rasters:
+        known_texels(r, node)
     size = common_size(rasters, node)
     return Raster(size, tuple(compute([texel_of(a, k) for a in args]) for k in range(math.prod(size))))
+
+
+def known_texels(r, where):
+    """The model computes over rasters of numbers and Bool. A raster of Color or of vectors, as draw gives it (77-draw),
+    it holds, shows and passes on; what reads its texels stops (box raster-signatures), for its format has 16 bits
+    (RASTER-50) and the model does not round there."""
+    if r.texels and not isinstance(r.texels[0], (bool, int, float)):
+        not_modelled('raster-signatures', f'{where or "ein Texel-Operator"} liest ein Raster aus {show_value(r.texels[0])}')
 
 
 def texel_of(value, k):
@@ -329,6 +339,9 @@ def no_raster_among(original):
     def evaluate_append(node, env, run):
         value = original(node, env, run)
         elements = [v for v in (value.places if isinstance(value, Pool) else value) if v is not EMPTY]
+        for v in elements:
+            if isinstance(v, Raster):
+                known_texels(v, f'append in Zeile {node.line}')
         if any(isinstance(v, Raster) for v in elements):
             if isinstance(value, Pool) or not all(isinstance(v, Raster) and v.size == elements[0].size for v in elements):
                 not_modelled('raster-signatures', f'append in Zeile {node.line}: ein Raster neben einem anderen Element')
@@ -599,6 +612,27 @@ def island_reach(facts):
 def in_other_island(node, facts):
     """Does an island other than main reach this node?"""
     return any(lies_in(node.path, place) for _, places in island_reach(facts) for place in places)
+
+
+def main_reach(facts):
+    """The places main computes: each form at the top level that is neither a defop nor an island, and, through
+    calls, the bodies of a defop and of a fn whose name a let binds."""
+    others = [node.path for node, _ in facts.notes.get('defops', [])] + [node.path for node in facts.notes.get('islands', [])]
+    places = [node.path for node in facts.top if node.path not in others]
+    todo = list(places)
+    while todo:
+        for callee, _ in called_from(todo.pop(), facts):
+            if callee not in places:
+                places.append(callee)
+                todo.append(callee)
+    return places
+
+
+def in_uncalled_defop(node, facts):
+    """Does this node lie in the body of a defop that main does not reach? Where no other island reaches it either,
+    the answer to NR-06 decides whether it is measured at all."""
+    return (any(lies_in(node.path, d.path) for d, _ in facts.notes.get('defops', []))
+            and not any(lies_in(node.path, place) for place in main_reach(facts)))
 
 
 def rasters_in_islands(facts):
