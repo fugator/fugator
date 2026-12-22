@@ -116,7 +116,10 @@ impl<'t> Checker<'t, '_> {
             self.fault("E-AUFRUF-01", line);
             for (&arg, declared) in given.iter().zip(&of.types) {
                 let wanted = self.wanted(declared, &fresh).given.any_type();
-                let open = matches!(self.now(arg.given), Given::Typed(Type::Var(_)));
+                let open = match arg.given {
+                    Given::Typed(of) => self.types.is_open(of),
+                    _ => false,
+                };
                 if open || !self.alike(arg.given.any_type(), wanted) {
                     self.unstated(NUMBER_OF_FINDINGS);
                 }

@@ -236,28 +236,32 @@ clock comes in, so that a run can be computed again from it (ADR-0053 sentence 5
 ## Where a new part of the language goes
 
 A part gets a file of its own in each of the three folders, or a place in one of the files above,
-and one arm in each walk. The arm only calls: what it does stands in the file of the part. In this
-order:
+and one arm in each walk. The arm calls into the file of the part; only what is a single line may
+stand in the arm itself. In this order:
 
-1. `scope/`: the head of the form in `Walk::enter` (`scope/mod.rs`) calls a method that reads the
-   form, gives its node a [`Role`](src/scope/mod.rs) and puts what stands in it on the stack of the
-   walk. A role holds the numbers of the nodes it needs, so that the other two need not read the
-   form again. What brings state says so with `state_in_a_start` and `state_in_a_fn`, and counts in
-   `scope/eager.rs`; what the hints on `reset-when` and `every-when` reach counts in `src/hints.rs`
-   and `src/calls.rs`.
+1. `scope/`: `Walk::enter` (`scope/mod.rs`) calls a method that reads the form, gives its node a
+   [`Role`](src/scope/mod.rs) and puts what stands in it on the stack of the walk. A form with a
+   head gets an arm at its head, a literal in square or curly brackets one at its bracket, before
+   the head is asked for. A role holds the numbers of the nodes it needs, so that the other two need
+   not read the form again. What brings state says so with `state_in_a_start` and `state_in_a_fn`,
+   and counts in `scope/eager.rs`; what the hints on `reset-when` and `every-when` reach counts in
+   `src/hints.rs` and `src/calls.rs`.
 2. `check/`: the role in `Checker::node` (`check/mod.rs`) calls `check_…`, which returns what is
-   known of the node; the compiler asks for this arm. A type that is made of others, such as a list,
-   a record or an option, is a new `ShapeKind` in `check/types.rs` with its parts; the walks over
-   types go over the parts and need nothing new. What depends on types that are not fixed yet is a
-   new `Later`. A type that a signature names is one of `Declared` (`scope/defop.rs`) and gets its
-   type in `Checker::of_signature` (`check/defop.rs`).
+   known of the node; the compiler asks for this arm. A type that is made of others, such as a list
+   or an option, is a new `ShapeKind` in `check/types.rs` with its parts; the walks over types go
+   over the parts and need nothing new. Compare two types with `can_be_one`, never with `==`, which
+   compares their numbers in the table. What depends on types that are not fixed yet is a new
+   `Later`. A type that a signature names is one of `Declared` (`scope/defop.rs`): `Walk::declared`
+   reads it, `lacking_type` gives up the reason to stop there, and it gets its type in
+   `Checker::of_signature` (`check/defop.rs`).
 3. `compute/`: a node begins once what decides about it is computed (`begin_…`), names what it
    needs (`needs_of_…`) and is computed (`compute_…`). `begin`, `needs` and `compute` in
    `compute/mod.rs` get an arm each, as far as the part has something to say there; the compiler
-   does not ask for these. A new kind of value is a variant of `Data` (`src/column.rs`), and what
-   lives from one tick to the next a map of `Cells` (`compute/cells.rs`), found by instance and
-   place and taken away in `Cells::take_away`. A key that makes several instances of one call goes
-   into `Way`.
+   does not ask for these. A new kind of value is a variant of `Data` (`src/column.rs`); the
+   compiler asks for it wherever lanes are taken apart, and at `=`, all in that file. What lives
+   from one tick to the next is a map of `Cells` (`compute/cells.rs`), found by instance and place
+   and taken away in `Cells::take_away`. A key that makes several instances of one call goes into
+   `Way`.
 4. `src/part.rs`: the heads that the engine now has leave their reason to stop. What the part still
    lacks keeps one, and what no rule says gets one with the number of a question (`AGENTS.md`
    rules 5 and 26); the comment at the top of the file says what it is about.
@@ -265,6 +269,24 @@ order:
    comparison then demands (ADR-0054 sentence 7).
 6. `tests/`: a file for the part, with relations every answer keeps and no expected value
    (`AGENTS.md` rule 30).
+
+A definition on the top level, such as `defrecord`, needs more, as the program may use its names
+before it stands there:
+
+- The definitions are read before the walk: `Walk::define_types` (`scope/record.rs`) reads the
+  records and the enums, then the interfaces, and `Walk::define` (`scope/defop.rs`) what a call of
+  its name means: every `defop` and the methods. `Scoped::main` (`scope/mod.rs`) leaves them out of
+  `main` (TICK-03).
+- A head that a definition of the program makes is asked for in `Walk::enter` where `defined` and
+  `builders` are, and on the top level a head with a capital letter is a declaration before that
+  (TICK-05).
+- `Declared::of` knows the plain types; one that the program defines stands in the table
+  `Walk::types`, which `Walk::declared` asks first.
+- A type with a name is `Type::Defined` with the number of its definition in `Scoped::types`. So a
+  record that holds a list of itself has no end to reach. A kind of type with a name whose parts
+  differ from use to use is a `ShapeKind` that holds that number, with only those parts.
+- What needs the types of the fields, such as a field path or `with`, waits as a `Later` until the
+  type of the record is known (`check/record.rs`).
 
 The order in which a walk looks counts where a program has more than one finding or reason to stop,
 as the first reason is the one it stops with. So a change that only moves code leaves the output of

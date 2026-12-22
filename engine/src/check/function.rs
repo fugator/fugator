@@ -276,12 +276,18 @@ impl Checker<'_, '_> {
     /// no rule says: it holds two calls of the value of one name, or what stands in it comes
     /// through a call and some name is called twice.
     pub(super) fn meets_another_call(&self, id: usize) -> bool {
-        let through = match &self.tree.nodes()[id].item {
+        let scoped = self.scoped;
+        self.functions.called_twice && self.over_a_call(id)
+            || calls_one_twice(scoped, id..scoped.ends[id])
+    }
+
+    /// Whether the type of something that stands in this node comes through a call of the value of
+    /// a name.
+    pub(super) fn over_a_call(&self, id: usize) -> bool {
+        match &self.tree.nodes()[id].item {
             Item::Seq { children, .. } => children.iter().any(|&k| self.known[k].applied),
             Item::Leaf(_) => false,
-        };
-        let scoped = self.scoped;
-        through && self.functions.called_twice || calls_one_twice(scoped, id..scoped.ends[id])
+        }
     }
 
     /// Whether a call of the value of a name has an argument whose type comes through such a call.

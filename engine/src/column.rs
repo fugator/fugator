@@ -134,8 +134,8 @@ impl Data {
 
     /// In each lane whether the two values are equal: numbers, `Bool`, `String` and `Keyword` by
     /// themselves, two values of an enum in one case with equal payloads (IFACE-01), two of a record
-    /// field by field (IFACE-14). The walk is as
-    /// deep as types lie in one another.
+    /// field by field (IFACE-14). The walk is as deep as types lie in one another. Every kind of
+    /// value has a line here, so that the compiler asks for a new one.
     pub(crate) fn equal(&self, other: &Data, lanes: usize) -> Vec<bool> {
         fn each<T: PartialEq>(a: &[T], b: &[T]) -> Vec<bool> {
             a.iter().zip(b).map(|(a, b)| a == b).collect()
@@ -169,7 +169,17 @@ impl Data {
                 }
                 equal
             }
-            _ => unreachable!("the checker gives both sides one type with ="),
+            (Data::Function(_), _) => unreachable!("the checker compares no functions (FN-27)"),
+            (
+                Data::Int(_)
+                | Data::Float(_)
+                | Data::Bool(_)
+                | Data::String(_)
+                | Data::Keyword(_)
+                | Data::Record(_)
+                | Data::Case(_),
+                _,
+            ) => unreachable!("the checker gives both sides one type"),
         }
     }
 
@@ -279,7 +289,13 @@ impl Column {
     pub(crate) fn new(data: Data, active: Vec<bool>) -> Column {
         let finite = match &data {
             Data::Float(values) => values.iter().map(|x| x.is_finite()).collect(),
-            _ => vec![true; active.len()],
+            Data::Int(_)
+            | Data::Bool(_)
+            | Data::String(_)
+            | Data::Keyword(_)
+            | Data::Function(_)
+            | Data::Record(_)
+            | Data::Case(_) => vec![true; active.len()],
         };
         Column {
             data,

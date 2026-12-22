@@ -88,7 +88,7 @@ pub(crate) const NUMBER_OF_FINDINGS: &str = "number of findings";
 pub(crate) const LINE_OF_A_FINDING: &str = "line of a finding";
 
 /// The reason to stop where no rule says which code a finding has.
-pub(crate) const CODE_OF_A_FINDING: &str = "code of a finding";
+const CODE_OF_A_FINDING: &str = "code of a finding";
 
 /// The reason to stop where no rule says what the checker reports on a `prev` or an `if`.
 pub(crate) const FINDINGS_ON_PREV_AND_IF: &str = "findings on prev and if";
@@ -343,6 +343,12 @@ impl Checker<'_, '_> {
                 if before == 0 && self.faults.len() > before && self.meets_another_call(id) {
                     self.unstated(FN_FINDINGS);
                 }
+                // Whether the `fn` has a finding of its own in its line where what its call gives
+                // does not fit, no rule says; in one line the two are one (#342).
+                let several_lines = self.breaks.last() != Some(&0);
+                if several_lines && self.faults.len() > before && self.over_a_call(id) {
+                    self.unstated(LINE_OF_A_FINDING);
+                }
                 self.spoil_at(id);
             }
             self.keep_own(id);
@@ -374,8 +380,7 @@ impl Checker<'_, '_> {
             Role::EveryWhen {
                 condition, body, ..
             } => self.check_renewing(id, true, *condition, body),
-            Role::Pulse(_) | Role::Entered { .. } => given(Given::Typed(Type::Bool)),
-            Role::Misused => given(Given::Spoiled(Some(Type::Bool))),
+            Role::Pulse(_) | Role::Entered { .. } | Role::Misused => self.check_cue(id),
             Role::Broken => given(Given::Spoiled(None)),
             Role::Fn { params, body, .. } => self.check_fn(id, params, body),
             Role::Arg => self.check_arg(id),
@@ -514,15 +519,8 @@ impl Checker<'_, '_> {
 
     /// Whether two types, as far as the engine knows them, can be one.
     fn alike(&mut self, a: Option<Type>, b: Option<Type>) -> bool {
-        match (a.map(|t| self.types.now(t)), b.map(|t| self.types.now(t))) {
-            (Some(Type::Var(_)), _) | (_, Some(Type::Var(_))) => true,
-            (Some(Type::Number(g)), Some(Type::Number(h))) => {
-                match (self.numbers.kind(g), self.numbers.kind(h)) {
-                    (Some(x), Some(y)) => x == y,
-                    _ => true,
-                }
-            }
-            (Some(a), Some(b)) => a == b,
+        match (a, b) {
+            (Some(a), Some(b)) => self.can_be_one(a, b),
             _ => true,
         }
     }

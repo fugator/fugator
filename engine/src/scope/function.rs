@@ -14,6 +14,18 @@ use crate::read::{Bracket, Item};
 pub(crate) const FN_FINDINGS: &str = "findings on fn and defop";
 
 impl<'t, 'a> Walk<'t, 'a> {
+    /// A call whose head a binding means: that of its value (FN-05, LET-08).
+    pub(super) fn call_of_a_value(
+        &mut self,
+        node: usize,
+        used: usize,
+        children: &[usize],
+        context: Context,
+    ) {
+        self.out.roles[node] = Role::Apply(used);
+        self.children(node, &children[1..], context);
+    }
+
     /// `(fn [name …] body…)` (FN-01): the parameters are names of the innermost level.
     pub(super) fn function_form(&mut self, node: usize, children: &[usize], context: Context) {
         let parts = match children {
