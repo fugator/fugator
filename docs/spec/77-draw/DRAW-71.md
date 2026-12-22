@@ -11,47 +11,53 @@ decisions:
 
 > Liest kein Salz eines `random` in `:fragment` von `draw` oder `draw-strokes` den ersten Parameter des Slots, ist es `E-ZUFALL-01`.
 
-Satz N57 aus dem Nachtrag vom 19.12.2026, 13:41 UTC ([[ADR-0094]]; [[ADR-0092]], Nachtrag vom 19.12.2026, 12:20 UTC: „`:fragment` kommt mit `draw` im Paket „Zeichnen in 3D“ dazu“). Wie im Delegate von `generate` ([[RAND-08]]): Ohne ein Salz, das `f` liest, gäbe `random` jedem Pixel dieselbe Zahl. Die Beispiele stehen im Körper eines Operators, der das Mesh oder die Striche als Parameter bekommt: Ein Programm, das `random` liest und eine Liste anlegt, hält an den Raten an (Kasten `rates` in [[71-incremental]]), und der Prüfer prüft den Körper eines Operators auch, wo niemand ihn aufruft ([[ADR-0019]]).
+Satz N57 aus dem Nachtrag vom 19.12.2026, 13:41 UTC ([[ADR-0094]]; [[ADR-0092]], Nachtrag vom 19.12.2026, 12:20 UTC: „`:fragment` kommt mit `draw` im Paket „Zeichnen in 3D“ dazu“). Wie im Delegate von `generate` ([[RAND-08]]): Ohne ein Salz, das `f` liest, gäbe `random` jedem Pixel dieselbe Zahl. Die Beispiele stehen im Körper eines Operators, der das Mesh oder die Striche als Parameter bekommt; der Prüfer prüft den Körper eines Operators auch, wo niemand ihn aufruft ([[ADR-0019]]). Weil `random` den Tick liest, zeichnet jedes dieser Programme in jedem Tick neu, und `check` gibt dazu den Hinweis `W-KOSTEN-02` ([[INCR-28]]).
 
-```fuga finding=E-ZUFALL-01@2 size=2x2
+```fuga finding=E-ZUFALL-01@2,W-KOSTEN-02@2 size=2x2
 (defrecord Spur (curve (Curve Vec2)) (width Float) (color Color))
 (defop bild [(xs (List Spur))] -> Float (let [b (draw-strokes xs :fragment (fn [f s] (rgb (random 1) 0.0 0.0)))] 1.0))
 ```
 
-```fuga clean size=2x2
+```fuga finding=W-KOSTEN-02@2 size=2x2
 (defrecord Spur (curve (Curve Vec2)) (width Float) (color Color))
 (defop bild [(xs (List Spur))] -> Float (let [b (draw-strokes xs :fragment (fn [f s] (rgb (random f.u) 0.0 0.0)))] 1.0))
 ```
 
-```fuga finding=E-ZUFALL-01@1 size=2x2
+```fuga finding=E-ZUFALL-01@1,W-KOSTEN-02@1 size=2x2
 (defop bild [(m (Mesh Vec2))] -> Float (let [b (draw m :fragment (fn [f i] (rgb (random 1) 0.0 0.0)))] 1.0))
 ```
 
-```fuga clean size=2x2
+```fuga finding=W-KOSTEN-02@1 size=2x2
 (defop bild [(m (Mesh Vec2))] -> Float (let [b (draw m :fragment (fn [f i] (rgb (random f.x) 0.0 0.0)))] 1.0))
 ```
 
 Ein `random` außerhalb von `:fragment` geht diese Regel nichts an ([[RAND-08]] sagt, was dort gilt):
 
-```fuga clean value=1.0 size=2x2
+```fuga finding=W-KOSTEN-02@2 value=1.0 size=2x2
 (defop zahl [(x Float)] -> Float (random x))
 (defop bild [(m (Mesh Vec2))] -> Float (let [b (draw m :fragment (fn [f i] (rgb (random f.x) 0.0 0.0)))] 1.0))
 1.0
 ```
 
+Zeichnet es nur im Körper eines `every-when`, gibt es auch den Hinweis nicht ([[INCR-30]]):
+
+```fuga clean size=2x2
+(defop bild [(m (Mesh Vec2))] -> Float (let [b (every-when true (draw m :fragment (fn [f i] (rgb (random f.x) 0.0 0.0))))] 1.0))
+```
+
 Liest das Salz einen Namen, den in `:fragment` etwas anderes als ein `let` bindet, folgt der Prüfer dem nicht und hält an (Kasten `salt-reads` in [[RAND-08]]); den Hinweis gibt [[FN-20]]:
 
-```fuga finding=W-HINWEIS-03@1 open=salt-reads size=2x2
+```fuga finding=W-HINWEIS-03@1,W-KOSTEN-02@1 open=salt-reads size=2x2
 (defop bild [(m (Mesh Vec2))] -> Float (let [b (draw m :fragment (fn [f i] (let [g (fn [y] (random y))] (rgb (g f.x) 0.0 0.0))))] 1.0))
 ```
 
 Ein Salz, das `f` liest, genügt, auch neben einem, dem der Prüfer nicht folgt; ein Salz, das gerechnet wird, ohne `f` zu lesen, genügt nicht:
 
-```fuga finding=W-HINWEIS-03@1 size=2x2
+```fuga finding=W-HINWEIS-03@1,W-KOSTEN-02@1 size=2x2
 (defop bild [(m (Mesh Vec2))] -> Float (let [b (draw m :fragment (fn [f i] (let [g (fn [y] (random y f.x))] (rgb (g 1.0) 0.0 0.0))))] 1.0))
 ```
 
-```fuga finding=E-ZUFALL-01@1 size=2x2
+```fuga finding=E-ZUFALL-01@1,W-KOSTEN-02@1 size=2x2
 (defop bild [(m (Mesh Vec2))] -> Float (let [b (draw m :fragment (fn [f i] (rgb (random (+ 1 2)) 0.0 0.0)))] 1.0))
 ```
 
