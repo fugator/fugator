@@ -33,5 +33,4 @@ Er gehört dem Programm, wenn das Programm ihn selbst definiert, wie jeder Name 
 
 ```python
 WITH_TWO_TYPES.append('Pair')
-LIBRARY_NAMES.append('Pair')
 ```

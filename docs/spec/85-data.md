@@ -11,14 +11,18 @@ needs:
   - "[[75-identity]]"
   - "[[76-camera]]"
   - "[[77-draw]]"
+  - "[[82-text]]"
 ---
 # Bibliothek, Teil 2: Paare, Maps und Listen
 
 Das Kapitel bringt aus dem Paket „Text und Daten“ ([[ADR-0112]]) die Paare, die Maps, die übrigen Operatoren an Listen und die beiden Namen, die eine Kurve lesen. Text steht in [[82-text]]; was `derive`, `Eq`, `Ord`, `Hash` und `Lerp` angeht, in [[59-interfaces]]. Was für alle Operatoren des Pakets gilt, in welchem Modul sie liegen, dass sie umgebungsfrei und deterministisch sind und welche in einem GPU-Körper gehen, sagen [[TEXT-01]] bis [[TEXT-05]].
 
-Ein Name dieses Kapitels ist ein Name wie die aus [[73-library]]: Bindet ein `let` oder ein Parameter ihn, ist der Aufruf der Aufruf ihres Werts ([[LET-08]]); nimmt er eine andere Zahl von Argumenten, als seine Regel sagt, ist es `E-AUFRUF-01` ([[DEFOP-34]]). Wo eine Liste erwartet wird und etwas anderes steht, ist es `E-TYP-07` ([[COLL-61]]).
+Ein Name dieses Kapitels ist ein Name wie die aus [[73-library]]: Bindet ein `let` oder ein Parameter ihn, ist der Aufruf der Aufruf ihres Werts ([[LET-08]]); nimmt er eine andere Zahl von Argumenten, als seine Regel sagt, ist es `E-AUFRUF-01` ([[DEFOP-34]]). Wo eine Liste erwartet wird und etwas anderes steht, ist es `E-TYP-07` ([[COLL-61]]). Was über eine Liste, eine Map oder eine Kurve läuft oder eine Liste baut, ist nicht klein ([[INCR-17]]), und was eine Liste baut, legt in einem GPU-Körper etwas an ([[GPU-29]]). `at`, `get`, `pair` und `is-none` nehmen nur, was schon da ist.
 
 ```python
+LOOPS.extend(('entries', 'keys', 'values', 'group-by', 'sort-by', 'sort', 'reverse', 'drop', 'set-at', 'contains?', 'distinct', 'points', 'length-of'))
+MADE.extend(('entries', 'keys', 'values', 'group-by', 'sort-by', 'sort', 'reverse', 'drop', 'set-at', 'distinct', 'split'))
+
 A_T, B_T, K_T, V_T = Con('a'), Con('b'), Con('k'), Con('v')    # type variables of the signatures below, beside T
 
 
@@ -150,11 +154,6 @@ def map_of(k, v):
 
 ![[DATA-40]]
 
-## Was das Modell noch nicht enthält
+## Kleine Programme
 
-> [!missing] failure
-> Was geschieht, wenn ein Ausdruck scheitert, etwa `at!` an einem Platz, den es nicht gibt ([[DATA-30]]), entscheidet das Paket Fehler (W5 in [[ADR-0112]]). Bis dahin hält das Modell dort an.
-
-```fuga clean open=failure
-(at! [10 20 30] 3)
-```
+Die kleinen Programme des Treibers bekommen aus diesem Kapitel keinen Baustein: Ihre Ausdrücke sind `Int` und `Bool`, und wie eine Liste an `:key`, `prev` und `for-each` steht, führen sie schon mit den Sammlungen vor ([[64-collections]]).

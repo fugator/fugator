@@ -75,7 +75,6 @@ Ein Typ enthält sich selbst nur in einer Liste ([[TYPE-11]]), nicht in einer Ma
 
 ```python
 WITH_TWO_TYPES.append('Map')
-LIBRARY_NAMES.append('Map')
 
 
 def key_written(typ, node, t):
