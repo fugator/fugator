@@ -5,7 +5,8 @@
 //! which its expression and every use fix together
 //! (TYPE-02). The two branches of an `if` have one type (IF-01, TYPE-04), its condition is a
 //! `Bool` (IF-04). The start value alone gives a cell its type (PREV-07, PREV-11), and what is
-//! written into the cell is expected to have it (PREV-12).
+//! written into the cell is expected to have it (PREV-12). What nobody knows has a type that fits
+//! every place and fixes none (TYPE-06, TYPE-07, TYPE-13; `check/unknown.rs`).
 //!
 //! Where no rule says what the checker reports, it names a reason to stop instead (ADR-0054
 //! sentence 5, `AGENTS.md` rule 26):
@@ -15,6 +16,8 @@
 //!   argument of a call with the wrong number of arguments, or where a value that is written into
 //!   a cell does not have its type beside an expression without one. `54-types` and ADR-0063
 //!   record what the model does there as a reading that no sentence says (issue #342).
+//! - [`unknown::BESIDE_UNKNOWN`]: what a type is that met only that of a part nobody knows, and
+//!   whether a finding on it stays (#360).
 //! - [`FN_FINDINGS`]: what a finding over a `fn`, a `defop` or a function value is, such as one
 //!   on a type where `Unit` or a parameter reaches into a `fn` (#434).
 //! - [`LINE_OF_A_FINDING`]: in which line a finding of a type stands, where a call and its
@@ -1965,15 +1968,12 @@ fn check_in(tree: &Tree<'_>, scoped: &Scoped, reading: Reading) -> (Checked, boo
     // `E-AUFRUF-01` of a call that the walk found is one of those of the types.
     let arity = findings.iter().any(|f| f.code == "E-AUFRUF-01");
     if (arity || !checker.faults.is_empty())
-        && scoped
-            .roles
-            .iter()
-            .any(|role| {
-                matches!(
-                    role,
-                    Role::Prev { start: None, .. } | Role::PrevOfUnknown { start: None }
-                )
-            })
+        && scoped.roles.iter().any(|role| {
+            matches!(
+                role,
+                Role::Prev { start: None, .. } | Role::PrevOfUnknown { start: None }
+            )
+        })
     {
         checker.unstated(FINDINGS_ON_PREV_AND_IF);
     }

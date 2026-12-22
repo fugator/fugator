@@ -7,7 +7,8 @@
 //! DEFOP-12, DEFOP-17 to DEFOP-19, DEFOP-34, DEFOP-36, DEFOP-37, PREV-09, PURE-09).
 //!
 //! The walk is in reading order and keeps its own stack, so that no program, however deep, makes
-//! it recurse (ADR-0053 sentence 5). It stops at the first node whose part the engine lacks.
+//! it recurse (ADR-0053 sentence 5). It stops at the first node whose part the engine lacks, and
+//! passes over what nobody knows (ADR-0010, TICK-05; `scope/unknown.rs`).
 //!
 //! Where no rule says what the checker reports, it names a reason to stop instead (ADR-0054
 //! sentence 5, `AGENTS.md` rule 26). Issue #357 asks the first two, #362 the next two:

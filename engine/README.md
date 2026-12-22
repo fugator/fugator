@@ -69,15 +69,26 @@ Every other program it stops at. In this order:
 4. A leaf that begins beyond ASCII stops it for `unicode`: whether it is a digit (READ-13,
    READ-15) needs the tables of Unicode, which the engine does not have yet (#328).
 5. Otherwise the first node in reading order whose part the engine lacks names the reason. A name
-   that no `let` binds brings the part of that name: `library` for a function of the library, and
-   `unknown name` for a name of no part and for a field path at the head of a call, which the model
-   passes over (ADR-0010) and the engine does not yet (#346). A `prev` with more than its
-   expression and start value stops for `rewrites`, as the model is not determined there.
+   that no `let` binds brings the part of that name, such as `library` for a function of the
+   library. A `prev` with more than its expression and start value stops for `rewrites`, as the
+   model is not determined there.
+   What nobody knows is no such part. The engine passes over it, reads nothing in it and checks
+   what stands around it (ADR-0010): a map, a bracket without a name at its head, a field path
+   with no name before its first point or at the head of a call, a `_` where an expression stands,
+   and a name of no part, as a value or at the head of a call. A form on the top level whose head
+   begins with a capital letter and that no `defop` has as its name is a declaration, in which
+   nothing is read either (TICK-05). For the checker such a part has a type that fits every place
+   and fixes none (TYPE-06, TYPE-07, TYPE-13; `src/check/unknown.rs`).
 6. A program of which it lacks no part is checked. It stops where no rule says what the checker
    reports, which only the code of the model says, or where the code of the model says something
    else than a rule (`src/scope.rs` and `src/check.rs` list the places):
    - `number of findings`: whether there are two findings of a type or one, or whether one follows
      from another, also in a `:pure` body with two `prev` of one name (#342);
+   - `types beside an unknown part`: what a type is that only its meeting with an unknown part would
+     fix, such as that of a parameter which is called with a `_` and with a `true`. The engine
+     checks such a program twice, once as if that type were unknown itself and once as if the
+     unknown part said nothing, and stops where the findings differ (#360, whose package answers
+     it);
    - `line of a finding`: a finding whose parts stand in different lines, other than at a `prev`
      or an `if` (#342, #357);
    - `condition of reset-when`: a condition that is no `Bool`, for which no rule gives a finding
@@ -118,7 +129,10 @@ Every other program it stops at. In this order:
      one (#357);
    - `more findings than the engine counts`: more than 10 000 findings of states in start values
      (PURE-09).
-7. Without an error it is computed. It stops where the program is not determined: for `non-finite`
+7. Without an error a program with a part that nobody knows stops for `maps`, `call without a
+   name`, `field path without a name`, `holes` or `unknown name`, by the first one in reading
+   order: it has no value (ADR-0010). Every other one is computed. It stops where the program is
+   not determined: for `non-finite`
    at a number that is infinity or NaN, or at a literal with a point that rounds to infinity
    wherever it stands (NUM-10), for `NR-92` at a literal of type `Int` outside its range, for
    `library` at `<` between two values that are no numbers and at a `pulse-every` with `:phase`,
@@ -130,19 +144,16 @@ Every other program it stops at. In this order:
 
 Every reason at which the model gives values or reports an error among the programs compared
 stands in `conformance/stops.txt` with the issue that brings its part or asks its question; a line
-no compared program needs would fail the comparison (ADR-0054 sentence 7). So two reasons stand
-there although the model is never determined at them among those programs, because it is at
-others: `maps` and `call without a name` (#346), where the model reports an error elsewhere in the
-program, as in `1 (1 2)`. And some reasons stand nowhere, although outside the compared programs
-the engine meets them where the model gives a verdict: `line of a finding` (#342, #357), `line of
-a reading error` (#330), `literal beyond Float` (#363), where the model gives values, `more
-findings than the engine counts`, `holes` and `field path without a name` (#346), each where the
-program has an error beside the `_` or such a field path, and `rewrites` in the same way: the
-model reports the error, as in `(let [a (+ true 1)] (prev 1 2 3))`, and no sentence says that it
-comes before the box (#362). So do `code of a finding at reset-when or every-when` (#373) and
+no compared program needs would fail the comparison (ADR-0054 sentence 7). So some reasons stand
+nowhere, although outside the compared programs the engine meets them where the model gives a
+verdict: `line of a reading error` (#330), `literal beyond
+Float` (#363), where the model gives values, `more findings than the engine counts`, and
+`rewrites` where the program has an error beside it: the model reports the error, as in
+`(let [a (+ true 1)] (prev 1 2 3))`, and no sentence says that it comes before the box (#362). So
+do `code of a finding at reset-when or every-when` (#373) and
 `NR-88`, where the program has an error beside the open question, as in `(+ (pulse-every 0) 1)`
-(#362). `NR-93`, `depth`, `fn-flow` and `instances` have no line, as the model is not determined
-at them among the programs compared, and neither have the limits of the engine. The stops at
+(#362). `NR-93`, `depth`, `fn-flow`, `instances` and the five reasons for a part that
+nobody knows have no line, as the model is not determined at them among the programs compared, and neither have the limits of the engine. The stops at
 `non-finite` in a binding nobody needs that holds a `reset-when` with `(entered?)` in its body, or
 a `prev` in a branch that never runs, are what #377 asks (INCR-01, INCR-27). A list line for
 these reasons would fail the comparison, since no compared program needs one.
@@ -161,11 +172,13 @@ src/block.rs          the lines of a block that say how it is taken: ;; ===, ;; 
 src/part.rs           the reasons to stop: the part a program needs next
 src/scope.rs          names, let, if and the forms of state: the expressions of a program, what each
                       name means, where the cells are, and the findings that need no types
+src/scope/unknown.rs  what nobody knows, over which it passes (ADR-0010)
 src/hints.rs          the hints of reset-when and every-when (RESET-05, EVERY-15) and of what
                       a fn reads elsewhere (FN-17)
 src/calls.rs          the two hints of reset-when and every-when where a body reaches into calls
 src/op.rs             the eight operators and how many arguments each takes
 src/check.rs          the checker of types, and all findings together
+src/check/unknown.rs  the type of what nobody knows, and the types that meet it
 src/column.rs         columns of values with their masks
 src/compute.rs        one tick: a column for each expression, the instances of the calls and their
                       cells

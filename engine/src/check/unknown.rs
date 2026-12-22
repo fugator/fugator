@@ -3,7 +3,7 @@
 //! (TYPE-06), and an operator over it is not checked and gives a value of that type (TYPE-07).
 //! A value whose type nothing but it fixes is no `E-TYP-01` (TYPE-13).
 //!
-//! What it leaves of a type that is open where the two meet, no rule says (#342): the parameter of
+//! What it leaves of a type that is open where the two meet, no rule says (#360): the parameter of
 //! a `fn` that is called with a hole and with a `true`, a number behind a name in one branch of an
 //! `if` whose other branch is a hole, that `if` itself. So such a program is checked in two
 //! readings: in [`Reading::Least`] what meets the unknown type is unknown itself and gives no

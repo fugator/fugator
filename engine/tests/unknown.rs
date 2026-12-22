@@ -1,0 +1,140 @@
+//! Relations between the answers to programs with a part that the model does not know (ADR-0010;
+//! AGENTS.md rule 30): the checker passes over it and says around it what it would say around any
+//! other one. What such a program gives is not stated here; the comparison with the model judges
+//! that. Each relation asks for an error on both sides, so it fails where both stop.
+
+use fugator::{Finding, Outcome, Program, Recording, run};
+
+/// Parts nobody knows, one of each kind, some with an error in them.
+const UNKNOWN: &[&str] = &[
+    "_",
+    "nobody",
+    "nobody.x",
+    ".5",
+    "(1 2)",
+    "()",
+    "((fn [x] x) (+ 1 true))",
+    "{:a 1}",
+    "{:a (+ 1 true)}",
+    "(nobody 1)",
+    "(nobody (+ 1 true) (let [a a] a))",
+    "(nobody (prev 1))",
+];
+
+/// Expressions with an error of their own that no type around them changes.
+const WRONG: &[&str] = &[
+    "(not 1)",
+    "(mod 1.5 2)",
+    "(+ true 1)",
+    "(let [c c] 1)",
+    "1x",
+];
+
+fn outcome(text: &str) -> Outcome {
+    run(&Program::new(text), &Recording::ticks(3))
+}
+
+/// The findings of a program with an error.
+fn findings(text: &str) -> Vec<Finding> {
+    let outcome = outcome(text);
+    let Outcome::Error { findings } = outcome else {
+        panic!("no error for {text}: {outcome:?}");
+    };
+    findings
+}
+
+fn same(left: &str, right: &str) {
+    assert_eq!(findings(left), findings(right), "{left}\n{right}");
+}
+
+/// ADR-0010, TYPE-06: which unknown part stands at a place, and what stands in it, changes no
+/// finding around it.
+#[test]
+fn one_unknown_part_is_as_good_as_another() {
+    for wrong in WRONG {
+        for around in [
+            format!("(let [a ?] {wrong})"),
+            format!("(let [a {wrong}] (if true ? ?))"),
+            format!("(let [a (if ? 1 2)] {wrong})"),
+            format!("(= ? {wrong})"),
+            format!("(let [f (fn [x] ?)] {wrong})"),
+            format!("(defop f [(x Int)] -> Int ?) {wrong}"),
+            format!("(defop f [(x Int)] -> Int x) (let [a (f ?)] {wrong})"),
+            format!("(reset-when ? {wrong})"),
+            format!("(every-when ? {wrong})"),
+        ] {
+            let first = around.replace('?', UNKNOWN[0]);
+            for unknown in UNKNOWN {
+                same(&around.replace('?', unknown), &first);
+            }
+        }
+    }
+}
+
+/// TYPE-06: an unknown part fits a place as an expression of the right type does.
+#[test]
+fn an_unknown_part_fits_every_place() {
+    for unknown in UNKNOWN {
+        for wrong in WRONG {
+            for (around, fitting) in [
+                ("(let [a (+ ? 1)] !)", "1"),
+                ("(let [a (not ?)] !)", "true"),
+                ("(let [a (if ? 1 2)] !)", "true"),
+                ("(let [a (if true 1.5 ?)] !)", "2.5"),
+                ("(let [a (mod ? 2)] !)", "3"),
+                ("(defop f [(x Bool)] -> Bool x) (let [a (f ?)] !)", "false"),
+                ("(defop f [(x Bool)] -> Bool ?) !", "false"),
+            ] {
+                let around = around.replace('!', wrong);
+                same(&around.replace('?', unknown), &around.replace('?', fitting));
+            }
+        }
+    }
+}
+
+/// TICK-05: a declaration on the top level is no expression of `main`, and nothing in it is read.
+#[test]
+fn an_unknown_declaration_changes_no_finding() {
+    for wrong in WRONG {
+        for declaration in ["(Nobody)", "(Nobody 1 2)", "(Nobody (+ 1 true))"] {
+            same(&format!("{declaration} {wrong}"), wrong);
+            same(&format!("{wrong} {declaration}"), wrong);
+        }
+    }
+}
+
+/// PREV-01, PREV-05: a `prev` needs a start value, whatever it looks back at; that it looks back at
+/// a call, and at no name, shows without knowing the call.
+#[test]
+fn a_prev_on_an_unknown_part_needs_a_start_value() {
+    for unknown in UNKNOWN {
+        let first = if unknown.starts_with(['(', '{']) {
+            "(prev (nobody))"
+        } else {
+            "(prev nobody)"
+        };
+        same(&format!("(prev {unknown})"), first);
+    }
+}
+
+/// ADR-0010, TYPE-07: a program with such a part has no value, also where the part is needed for
+/// none.
+#[test]
+fn a_program_with_an_unknown_part_has_no_value() {
+    for unknown in UNKNOWN {
+        for around in [
+            "?",
+            "(+ ? 1)",
+            "(let [a ?] 1)",
+            "(if true 1 ?)",
+            "(prev ? 0)",
+        ] {
+            let program = around.replace('?', unknown);
+            let outcome = outcome(&program);
+            assert!(
+                !matches!(outcome, Outcome::Values { .. }),
+                "{program}: {outcome:?}"
+            );
+        }
+    }
+}
