@@ -1,0 +1,44 @@
+//! The eight operators of `docs/spec/20-expressions.md`, "Operatoren", and how many arguments each
+//! takes.
+
+/// An operator, by the name at the head of its call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Op {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Modulo,
+    Less,
+    Equal,
+    Not,
+}
+
+impl Op {
+    /// The operator this name calls, where no binding of the program hides it.
+    pub(crate) fn of(head: &str) -> Option<Op> {
+        Some(match head {
+            "+" => Op::Add,
+            "-" => Op::Subtract,
+            "*" => Op::Multiply,
+            "/" => Op::Divide,
+            "mod" => Op::Modulo,
+            "<" => Op::Less,
+            "=" => Op::Equal,
+            "not" => Op::Not,
+            _ => return None,
+        })
+    }
+
+    /// Whether the operator takes this many arguments: `+`, `*` and `/` two or more (LIB-03), `-`
+    /// one or more (LIB-07), `mod`, `<` and `=` two, `not` one, as ADR-0088 sets them "Beim
+    /// Eintrag" and the prose of LIB-03 quotes. Another number is `E-AUFRUF-01` (DEFOP-34).
+    pub(crate) fn takes(self, count: usize) -> bool {
+        match self {
+            Op::Add | Op::Multiply | Op::Divide => count >= 2,
+            Op::Subtract => count >= 1,
+            Op::Modulo | Op::Less | Op::Equal => count == 2,
+            Op::Not => count == 1,
+        }
+    }
+}
