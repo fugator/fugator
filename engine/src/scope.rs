@@ -51,6 +51,13 @@ pub(crate) const NAMES: &str = "findings on names";
 /// The reason to stop where an `E-REIN-05` would be given more often than the engine counts.
 pub(crate) const MANY_FINDINGS: &str = "more findings than the engine counts";
 
+/// The reason to stop where the model does not compute an operator with state at several places
+/// (box `instances` of `52-defop`).
+const INSTANCES: &str = "instances";
+
+/// The reason to stop where no rule says how many findings a `:pure` body has.
+const NUMBER_IN_PURE: &str = "number of findings";
+
 /// How many `E-REIN-05` a program may have before the engine stops with [`MANY_FINDINGS`]: each
 /// place has its finding (PURE-09), so their number can grow with the square of the depth. So many
 /// take less than a megabyte.
@@ -130,6 +137,61 @@ pub(crate) enum Role {
     Misused,
     /// Not written as its form says (FORM-01), or without an argument it needs (DEFOP-34).
     Broken,
+    /// A `defop` on the top level: this one of [`Scoped::defops`]. It gives no value and is no
+    /// expression of `main` (TICK-03).
+    Defop(usize),
+    /// The leaf of a parameter of a `defop`, the expression of its binding: every call gives its
+    /// instance the value.
+    Param(Declared),
+    /// A call of a `defop` with its arguments in the order of its parameters, and the context it
+    /// stands in, as for [`Role::Entered`].
+    Call {
+        defop: usize,
+        args: Vec<usize>,
+        branch: Option<usize>,
+        reader: Option<usize>,
+    },
+}
+
+/// A type that a signature of a `defop` names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Declared {
+    Int,
+    Float,
+    Bool,
+    String,
+    Keyword,
+}
+
+impl Declared {
+    fn of(name: &str) -> Option<Declared> {
+        Some(match name {
+            "Int" => Declared::Int,
+            "Float" => Declared::Float,
+            "Bool" => Declared::Bool,
+            "String" => Declared::String,
+            "Keyword" => Declared::Keyword,
+            _ => return None,
+        })
+    }
+}
+
+/// A `defop` on the top level, as far as the engine reads it: positional parameters with the
+/// types of [`Declared`], such a result, at most `:pure`, and a body (DEFOP-01).
+#[derive(Debug)]
+pub(crate) struct Defop {
+    pub(crate) node: usize,
+    /// The leaf of each parameter.
+    pub(crate) params: Vec<usize>,
+    types: Vec<Declared>,
+    pub(crate) result: Declared,
+    pub(crate) body: Vec<usize>,
+    /// It promises to be pure (PURE-16).
+    pure: bool,
+    /// State arises in it or in what it calls (DEFOP-19).
+    pub(crate) stateful: bool,
+    /// It reads `(entered?)` in the context of its call (DEFOP-17).
+    reads: bool,
 }
 
 /// What a `prev` looks back at.
@@ -201,14 +263,25 @@ pub(crate) struct Scoped {
     pub(crate) eager: Vec<bool>,
     /// Why the findings cannot be given: no rule says what they are.
     pub(crate) unstated: Option<&'static str>,
+    /// The box of the model that the program stops at, where the checker finds no error in it.
+    pub(crate) boxed: Option<&'static str>,
     /// For each node the place after the last node in it: the nodes are numbered in reading
     /// order, so what lies in a node is a range.
     pub(crate) ends: Vec<usize>,
     /// For the expression of a binding with a cell, the leaf of its name.
     cell_names: Vec<Option<usize>>,
+    /// The `defop` on the top level, in reading order.
+    pub(crate) defops: Vec<Defop>,
 }
 
 impl Scoped {
+    /// The expressions of `main`: the forms on the top level that are no `defop` (TICK-03).
+    pub(crate) fn main(&self, tree: &Tree<'_>) -> Vec<usize> {
+        let tops = tree.tops().iter().copied();
+        tops.filter(|&top| !matches!(self.roles[top], Role::Defop(_)))
+            .collect()
+    }
+
     /// The place of the cell that the value of this expression goes into: the name it is bound
     /// to, where a `prev` looks back at that name.
     pub(crate) fn cell_of(&self, expression: usize) -> Option<usize> {
@@ -276,6 +349,12 @@ struct Walk<'t, 'a> {
     starts: Vec<usize>,
     /// How many `E-REIN-05` there are.
     in_starts: usize,
+    /// The names the `defop` define, each with its `defop`; none where the engine does not read
+    /// it, or where the name is defined twice. A name of a `defop` holds in the whole program
+    /// (DEFOP-07).
+    defined: HashMap<&'a str, Option<usize>>,
+    /// Each call of a `defop` in a start value: the call and the start values around it.
+    started: Vec<(usize, Vec<usize>)>,
 }
 
 fn finding(code: &str, line: u32) -> Finding {
@@ -409,7 +488,15 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.children(node, &children[1..], context);
             return Ok(());
         }
+        // A `defop` hides what is built in and what the library names (DEFOP-08).
+        if !CORE_FORMS.contains(&head)
+            && let Some(&defop) = self.defined.get(head)
+        {
+            let defop = defop.ok_or(part::DEFINITIONS)?;
+            return self.call(node, defop, children, context);
+        }
         match head {
+            "defop" => self.definition(node),
             "let" => self.binding_form(node, children, context),
             "if" => {
                 self.condition_form(node, children, context);
@@ -483,9 +570,397 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.out.order.push(node);
                 Ok(())
             }
+            // A bare name of a `defop` is a function value (FN-16).
+            None if self.defined.contains_key(name) => Err(part::DEFINITIONS),
             // What a name means that nothing binds, the part of its name says.
             None => Err(part::of_head(name)),
         }
+    }
+
+    /// A call of a `defop` (DEFOP-02).
+    fn call(
+        &mut self,
+        node: usize,
+        defop: usize,
+        children: &[usize],
+        context: Context,
+    ) -> Result<(), &'static str> {
+        let args = children[1..].to_vec();
+        if !self.starts.is_empty() {
+            self.started.push((node, self.starts.clone()));
+        }
+        self.out.roles[node] = Role::Call {
+            defop,
+            args: args.clone(),
+            branch: context.branch,
+            reader: context.reader,
+        };
+        self.children(node, &args, context);
+        Ok(())
+    }
+
+    /// A `defop` the walk meets. On the top level it has its place in [`Scoped::defops`] already,
+    /// or the engine does not read it.
+    fn definition(&mut self, node: usize) -> Result<(), &'static str> {
+        let Role::Defop(index) = self.out.roles[node] else {
+            // Elsewhere than on the top level (DEFOP-06), or written as the engine does not read
+            // it yet.
+            return Err(part::DEFINITIONS);
+        };
+        let defop = &self.out.defops[index];
+        let (params, types, body) = (
+            defop.params.clone(),
+            defop.types.clone(),
+            defop.body.clone(),
+        );
+        let frame = self.frames.len();
+        let mut names = Vec::new();
+        let mut bound = HashSet::new();
+        for (&param, &declared) in params.iter().zip(&types) {
+            self.out.roles[param] = Role::Param(declared);
+            self.out.order.push(param);
+            let text = self.leaf(param).expect("a name or _");
+            // _ binds nothing (DEFOP-36).
+            if leaf::kind(text) == Kind::Blank {
+                continue;
+            }
+            let binding = self.out.bindings.len();
+            self.out.bindings.push(Binding {
+                name: param,
+                expression: param,
+                form: node,
+                looked: false,
+                outer: None,
+                twice: None,
+            });
+            names.push(binding);
+            self.sight
+                .entry(text)
+                .or_default()
+                .push((frame, 0, binding));
+            if CORE_FORMS.contains(&text) {
+                self.out
+                    .findings
+                    .push(finding("E-NAME-04", self.line(param)));
+            }
+            // DEFOP-10: at the line of the later parameter.
+            if !bound.insert(text) {
+                if bound.len() + 1 < names.len() {
+                    self.unstated(NAMES);
+                }
+                self.out
+                    .findings
+                    .push(finding("E-NAME-02", self.line(param)));
+                // Which of the two a use means, no rule says.
+                let first = names
+                    .iter()
+                    .copied()
+                    .find(|&b| self.leaf(self.out.bindings[b].name) == Some(text))
+                    .expect("bound before");
+                self.out.bindings[first].twice = Some(binding);
+                self.out.bindings[binding].twice = Some(first);
+            }
+        }
+        self.frames.push(Frame {
+            ready: usize::MAX,
+            in_body: false,
+            names,
+        });
+        self.steps.push(Step::Exit(frame));
+        self.steps.push(Step::Leave(node));
+        for &expression in body.iter().rev() {
+            self.steps.push(Step::Enter(expression, Context::default()));
+        }
+        Ok(())
+    }
+
+    /// The `defop` on the top level: their names hold everywhere, before the walk begins.
+    fn define(&mut self) {
+        let tree = self.tree;
+        for &top in tree.tops() {
+            let Item::Seq {
+                bracket: Bracket::Round,
+                children,
+            } = &tree.nodes()[top].item
+            else {
+                continue;
+            };
+            if children.first().and_then(|&k| self.leaf(k)) != Some("defop") {
+                continue;
+            }
+            let name = children.get(1).and_then(|&k| self.leaf(k));
+            let name = name.filter(|text| matches!(leaf::kind(text), Kind::Name | Kind::Blank));
+            let Some(name) = name else {
+                continue;
+            };
+            let header = self.header(top, children);
+            // _ defines no name (DEFOP-37).
+            let blank = leaf::kind(name) == Kind::Blank;
+            let index = header.map(|header| {
+                self.out.defops.push(header);
+                self.out.roles[top] = Role::Defop(self.out.defops.len() - 1);
+                self.out.defops.len() - 1
+            });
+            if blank {
+                continue;
+            }
+            // A core form keeps its meaning (LET-10), and what else a `defop` of its name brings
+            // the engine does not report yet.
+            if CORE_FORMS.contains(&name) {
+                self.out.roles[top] = Role::Other;
+                if index.is_some() {
+                    self.out.defops.pop();
+                }
+                continue;
+            }
+            let line = self.line(top);
+            let named = self.line(children[1]);
+            // DEFOP-12: at the definition, also where the name stands in the next line.
+            let small = name.starts_with(|c: char| c.is_ascii_lowercase());
+            if !small || name.starts_with("def") {
+                self.out.findings.push(finding("E-NAME-04", line));
+            }
+            match self.defined.get_mut(name) {
+                None => {
+                    self.defined.insert(name, index);
+                }
+                // DEFOP-11: at the later definition. Which one a call means, no rule says.
+                Some(first) => {
+                    *first = None;
+                    if line != named {
+                        self.unstated(LINE_OF_A_FINDING);
+                    }
+                    self.out.findings.push(finding("E-NAME-02", line));
+                }
+            }
+        }
+    }
+
+    /// `(defop name [(p Type) …] -> Type [:pure] body…)`, as far as the engine reads it
+    /// (DEFOP-01, DEFOP-21).
+    fn header(&self, node: usize, children: &[usize]) -> Option<Defop> {
+        let &[_, _, vector, arrow, result, ref rest @ ..] = children else {
+            return None;
+        };
+        let Item::Seq {
+            bracket: Bracket::Square,
+            children: entries,
+        } = &self.tree.nodes()[vector].item
+        else {
+            return None;
+        };
+        if self.leaf(arrow) != Some("->") {
+            return None;
+        }
+        let result = Declared::of(self.leaf(result)?)?;
+        let (mut params, mut types) = (Vec::new(), Vec::new());
+        for &entry in entries {
+            let Item::Seq {
+                bracket: Bracket::Round,
+                children,
+            } = &self.tree.nodes()[entry].item
+            else {
+                return None;
+            };
+            let &[name, declared] = children.as_slice() else {
+                return None;
+            };
+            if !matches!(leaf::kind(self.leaf(name)?), Kind::Name | Kind::Blank) {
+                return None;
+            }
+            params.push(name);
+            types.push(Declared::of(self.leaf(declared)?)?);
+        }
+        let pure = rest.first().and_then(|&k| self.leaf(k)) == Some(":pure");
+        let body = rest[usize::from(pure)..].to_vec();
+        let first = self.leaf(*body.first()?);
+        // A keyword there is an option (DEFOP-21).
+        if first.is_some_and(|text| leaf::kind(text) == Kind::Keyword) {
+            return None;
+        }
+        Some(Defop {
+            node,
+            params,
+            types,
+            result,
+            body,
+            pure,
+            stateful: false,
+            reads: false,
+        })
+    }
+
+    /// What the calls of the `defop` bring, once every body is read: which of them has state
+    /// (DEFOP-19), which reads `(entered?)` at its call (DEFOP-17), and the findings of purity.
+    fn purity(&mut self) -> Result<(), &'static str> {
+        let count = self.out.defops.len();
+        // The calls in each body, and in the whole program the calls of each `defop`.
+        let mut calls = vec![Vec::new(); count];
+        let mut callers = vec![0usize; count];
+        let mut branched = vec![false; count];
+        for (node, role) in self.out.roles.iter().enumerate() {
+            if let Role::Call { defop, branch, .. } = *role {
+                callers[defop] += 1;
+                branched[defop] |= branch.is_some();
+                if let Some(of) = self.lies_in(node) {
+                    calls[of].push(defop);
+                }
+            }
+        }
+        // A `defop` on a circle of calls is recursive (PURE-25); the engine does not compute those
+        // yet.
+        if circles(&calls).iter().any(Option::is_some) {
+            return Err(part::DEFINITIONS);
+        }
+        // Each after those it calls.
+        let mut order = Vec::with_capacity(count);
+        let mut seen = vec![false; count];
+        for start in 0..count {
+            if std::mem::replace(&mut seen[start], true) {
+                continue;
+            }
+            let mut path = vec![(start, 0)];
+            while let Some(&(defop, edge)) = path.last() {
+                if let Some(&to) = calls[defop].get(edge) {
+                    path.last_mut().expect("the defop").1 += 1;
+                    if !std::mem::replace(&mut seen[to], true) {
+                        path.push((to, 0));
+                    }
+                    continue;
+                }
+                order.push(defop);
+                path.pop();
+            }
+        }
+        for &defop in &order {
+            let (first, end) = (self.out.defops[defop].node, self.out.defops[defop].node);
+            let end = self.ends_of(end);
+            let (mut stateful, mut reads) = (false, false);
+            for node in first..end {
+                match self.out.roles[node] {
+                    Role::Prev { .. } | Role::EveryWhen { .. } | Role::Pulse(_) => stateful = true,
+                    Role::Entered { branch, .. } => {
+                        stateful |= branch.is_some();
+                        reads |= branch.is_none();
+                    }
+                    Role::Call { defop, branch, .. } => {
+                        let callee = &self.out.defops[defop];
+                        // DEFOP-18: the bit of an own branch is state of this operator.
+                        stateful |= callee.stateful || callee.reads && branch.is_some();
+                        reads |= callee.reads && branch.is_none();
+                    }
+                    _ => {}
+                }
+            }
+            (
+                self.out.defops[defop].stateful,
+                self.out.defops[defop].reads,
+            ) = (stateful, reads);
+        }
+        // DEFOP-04: an operator with state that is called at more than one place, one of them in a
+        // branch, is what the model does not compute (box `instances`).
+        if (0..count).any(|d| self.out.defops[d].stateful && callers[d] > 1 && branched[d]) {
+            self.out.boxed = Some(INSTANCES);
+        }
+        // PREV-09, DEFOP-18: a call that brings state into a start value, once for each start
+        // value it lies in (PURE-09, PURE-57).
+        for (node, starts) in std::mem::take(&mut self.started) {
+            let Role::Call { defop, branch, .. } = self.out.roles[node] else {
+                continue;
+            };
+            let callee = &self.out.defops[defop];
+            let places = if callee.stateful {
+                starts.len()
+            } else if callee.reads {
+                branch.map_or(0, |branch| starts.partition_point(|&start| start < branch))
+            } else {
+                0
+            };
+            self.state_in_a_start(node, places, true);
+        }
+        self.under_pure();
+        Ok(())
+    }
+
+    /// The `defop` in whose body a node lies, if it lies in one.
+    fn lies_in(&self, node: usize) -> Option<usize> {
+        let after = self.out.defops.partition_point(|d| d.node < node);
+        let defop = after.checked_sub(1)?;
+        (node < self.ends_of(self.out.defops[defop].node)).then_some(defop)
+    }
+
+    /// The place after the last node in a node.
+    fn ends_of(&self, node: usize) -> usize {
+        self.out.ends[node]
+    }
+
+    /// PURE-19, PURE-10: what is not pure in the body of a `defop` that promises to be, at the
+    /// cell or at the call that leads to one.
+    fn under_pure(&mut self) {
+        let mut found = Vec::new();
+        for defop in &self.out.defops {
+            if !defop.pure {
+                continue;
+            }
+            let mut names = HashSet::new();
+            for node in defop.node..self.ends_of(defop.node) {
+                let impure = match self.out.roles[node] {
+                    Role::Prev {
+                        target: Target::Name(used),
+                        ..
+                    } => {
+                        // Whether two `prev` of one name are one place or two, no rule says.
+                        if !names.insert(self.out.uses[used].binding) {
+                            self.out.unstated.get_or_insert(NUMBER_IN_PURE);
+                        }
+                        true
+                    }
+                    Role::Prev { .. } | Role::EveryWhen { .. } => true,
+                    Role::Pulse(_) => true,
+                    Role::Entered { branch, .. } => branch.is_some(),
+                    Role::Call { defop, branch, .. } => {
+                        let callee = &self.out.defops[defop];
+                        callee.stateful || callee.reads && branch.is_some()
+                    }
+                    _ => false,
+                };
+                if impure {
+                    found.push(self.line(node));
+                }
+            }
+        }
+        found.sort_unstable();
+        for (k, &line) in found.iter().enumerate() {
+            if k > 0 && found[k - 1] == line {
+                self.out.repeated.push(finding("E-REIN-06", line));
+            } else {
+                self.out.findings.push(finding("E-REIN-06", line));
+            }
+        }
+    }
+
+    /// Whether a hint of a cue could depend on what lies in an operator that is called
+    /// (RESET-05, EVERY-15, `52-defop` "Was ein Körper erreicht"): a program with both forms of a
+    /// cue that calls an operator with state, one that reads at its call or one with a
+    /// `reset-when`.
+    fn hints_through_calls(&self) -> bool {
+        let has = |wanted: fn(&Role) -> bool| self.out.roles.iter().any(wanted);
+        if !has(|role| matches!(role, Role::ResetWhen { .. }))
+            || !has(|role| matches!(role, Role::EveryWhen { .. }))
+        {
+            return false;
+        }
+        let resets: HashSet<usize> = (0..self.out.roles.len())
+            .filter(|&node| matches!(self.out.roles[node], Role::ResetWhen { .. }))
+            .filter_map(|node| self.lies_in(node))
+            .collect();
+        self.out.roles.iter().any(|role| match *role {
+            Role::Call { defop, .. } => {
+                let callee = &self.out.defops[defop];
+                callee.stateful || callee.reads || resets.contains(&defop)
+            }
+            _ => false,
+        })
     }
 
     /// A form that is not written as its chapter says, or lacks an argument: a finding, and
@@ -759,7 +1234,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         let looked = match name {
             Some(name) => {
                 let Some(used) = self.resolve(target, name, context, true) else {
-                    return Err(part::of_head(name));
+                    return Err(if self.defined.contains_key(name) {
+                        part::DEFINITIONS
+                    } else {
+                        part::of_head(name)
+                    });
                 };
                 let binding = self.out.uses[used].binding;
                 self.out.bindings[binding].looked = true;
@@ -1132,12 +1611,17 @@ fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
     let nodes = tree.nodes();
     let mut watched = vec![false; nodes.len()];
     for role in &scoped.roles {
-        if let Role::Entered {
-            branch: Some(branch),
-            ..
-        } = *role
-        {
-            watched[branch] = true;
+        match *role {
+            Role::Entered {
+                branch: Some(branch),
+                ..
+            } => watched[branch] = true,
+            Role::Call {
+                defop,
+                branch: Some(branch),
+                ..
+            } if scoped.defops[defop].reads => watched[branch] = true,
+            _ => {}
         }
     }
     // For each node the cells in it: 0 for none, else one more than the innermost `let` a cell
@@ -1164,6 +1648,13 @@ fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
             _ => 0,
         };
         entered[id] = matches!(scoped.roles[id], Role::Entered { .. });
+        if let Role::Call { defop, .. } = scoped.roles[id] {
+            entered[id] = scoped.defops[defop].reads;
+            // The state of the operator runs with its call (INCR-27).
+            if scoped.defops[defop].stateful {
+                most = usize::MAX;
+            }
+        }
         if let Item::Seq { children, .. } = &nodes[id].item {
             most = children.iter().fold(most, |most, &k| most.max(cells[k]));
             entered[id] |= children.iter().any(|&k| entered[k]);
@@ -1269,8 +1760,10 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
             repeated: Vec::new(),
             eager: Vec::new(),
             unstated: None,
+            boxed: None,
             ends: Vec::new(),
             cell_names: Vec::new(),
+            defops: Vec::new(),
         },
         frames: Vec::new(),
         sight: HashMap::new(),
@@ -1282,12 +1775,20 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
             .collect(),
         starts: Vec::new(),
         in_starts: 0,
+        defined: HashMap::new(),
+        started: Vec::new(),
     };
+    walk.out.ends = ends(tree);
+    walk.define();
     walk.walk()?;
     walk.circles();
+    walk.purity()?;
+    // What the two hints of a cue follow through a call, the engine does not follow yet.
+    if walk.hints_through_calls() {
+        return Err(part::DEFINITIONS);
+    }
     hints::add(tree, &mut walk.out);
     walk.out.eager = eager(tree, &walk.out);
-    walk.out.ends = ends(tree);
     walk.out.cell_names = vec![None; count];
     for binding in walk.out.bindings.iter().filter(|binding| binding.looked) {
         walk.out.cell_names[binding.expression] = Some(binding.name);

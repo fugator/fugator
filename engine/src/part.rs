@@ -18,7 +18,7 @@ pub(crate) const HOLES: &str = "holes";
 /// `prev` with more than its expression and start value: a rewrite (box `rewrites` of
 /// `40-state`).
 pub(crate) const REWRITES: &str = "rewrites";
-const DEFINITIONS: &str = "fn and defop";
+pub(crate) const DEFINITIONS: &str = "fn and defop";
 pub(crate) const COLLECTIONS: &str = "collections";
 const STORED: &str = "stored";
 /// A block with lines `;; ===`: versions of a program and their runs (ADR-0076).

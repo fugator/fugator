@@ -7,6 +7,17 @@
 //! place in the program: the leaf of the name it belongs to, or the `prev` itself where it looks
 //! back at no name (PREV-02, PREV-04).
 //!
+//! Every place that calls a `defop` has an instance of its own, with cells of its own (DEFOP-03,
+//! `20-expressions`, "Der Tick"). An instance is named by the way of calls that leads to it: the
+//! instance its call stands in, and the place of the call. That pair gets a number when the call
+//! is first computed, and keeps it while the program runs; the top level is number 0. State is
+//! found by the number of its instance and then by its written place, never by a place in memory.
+//! What makes several instances of one call, as `for-each` will (#322), adds its key to the way:
+//! [`Way`] is what would hold it.
+//!
+//! What one tick computes is kept for each instance apart, and the walk keeps its own stack: no
+//! program makes it recurse, however deep its calls go (ADR-0053 sentence 5).
+//!
 //! An `every-when` runs its body in the lanes where its condition holds or where it has no value
 //! to hold (EVERY-02, EVERY-05), and else gives the value of its last run. Where the condition of
 //! a `reset-when` holds, the state whose place lies in its body is gone before the body is
@@ -16,7 +27,7 @@
 //! The nodes are numbered in reading order, so what lies in a part of the program is a range of
 //! numbers, and the state of each kind is kept in that order.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use crate::Value;
@@ -31,8 +42,26 @@ use crate::scope::{Role, Scoped, Target};
 /// The number of instances of a program without `for-each` (ADR-0053 sentence 5).
 const LANES: usize = 1;
 
-/// The number that stands for the top level among the contexts: it lies in no body.
-const TOP: usize = usize::MAX;
+/// The number of the instance of the top level.
+const TOP: usize = 0;
+
+/// The number of an instance and a written place in the program.
+type Key = (usize, usize);
+
+/// The context of `(entered?)` on the top level, among the contexts: it lies in no body.
+const OUTERMOST: Key = (usize::MAX, usize::MAX);
+
+/// The way to an instance: the instance the call stands in and the place of the call.
+type Way = (usize, usize);
+
+/// How many instances the engine computes in one tick before it stops, and how many places their
+/// expressions have together. Calls of calls multiply, so a short program can ask for more than
+/// any memory holds.
+const MOST_INSTANCES: usize = 4096;
+const MOST_PLACES: usize = 1 << 22;
+
+/// The reason to stop at more instances than that.
+const INSTANCES: &str = "more instances than the engine counts";
 
 /// What the bit of a branch holds in one lane.
 #[derive(Clone, Copy, Debug, Default)]
@@ -46,26 +75,47 @@ struct Branch {
 /// What the state of a program holds between two ticks, each at its place.
 #[derive(Default)]
 pub(crate) struct Cells {
+    /// The number of the instance at the end of each way; 0 is the top level and at no end.
+    ways: BTreeMap<Way, usize>,
     /// The cells of names and of `prev`, and the value each `every-when` holds (EVERY-03).
-    values: BTreeMap<usize, Column>,
+    values: BTreeMap<Key, Column>,
     /// How many activations each `pulse-every` has counted (EVERY-14).
-    counts: BTreeMap<usize, Vec<u64>>,
+    counts: BTreeMap<Key, Vec<u64>>,
     /// The bit of each branch of an `if` (ENTER-04).
-    branches: BTreeMap<usize, Vec<Branch>>,
+    branches: BTreeMap<Key, Vec<Branch>>,
     /// For a context and an `every-when` in it, how often the context was entered up to the last
     /// run of the body (ENTER-08); at the place of the context, so a reset around it takes it
     /// away (ENTER-06) and one inside it does not (ENTER-07).
-    seen: BTreeMap<(usize, usize), Vec<Option<u64>>>,
+    seen: BTreeMap<(Key, Key), Vec<Option<u64>>>,
     /// Whether a tick has been computed: `(entered?)` on the top level (ENTER-03).
     ran: bool,
 }
 
 impl Cells {
-    /// Takes away, in the lanes where `lanes` holds, the state whose place lies in the range.
-    fn begin_anew(&mut self, range: Range<usize>, lanes: &[bool]) {
+    /// The number of the instance at the end of this way, a new one for a new way.
+    fn instance(&mut self, way: Way) -> usize {
+        let next = self.ways.len() + 1;
+        *self.ways.entry(way).or_insert(next)
+    }
+
+    /// Takes away, in the lanes where `lanes` holds, the state of this instance whose place lies
+    /// in the range, and all state of the instances that are called from there, however deep
+    /// (RESET-02, RESET-03).
+    fn begin_anew(&mut self, instance: usize, range: Range<usize>, lanes: &[bool]) {
         if !lanes.contains(&true) {
             return;
         }
+        let mut inside = vec![(instance, range)];
+        while let Some((instance, range)) = inside.pop() {
+            let calls = self
+                .ways
+                .range((instance, range.start)..(instance, range.end));
+            inside.extend(calls.map(|(_, &callee)| (callee, 0..usize::MAX)));
+            self.take_away((instance, range.start)..(instance, range.end), lanes);
+        }
+    }
+
+    fn take_away(&mut self, range: Range<Key>, lanes: &[bool]) {
         // Each entry taken away was written before, so a reset costs no more than the writes.
         fn clear<K: Ord + Copy, V>(
             map: &mut BTreeMap<K, V>,
@@ -102,7 +152,8 @@ impl Cells {
             off(held, lanes);
             some_go_on
         });
-        clear(&mut self.seen, (range.start, 0)..(range.end, 0), |held| {
+        let contexts = (range.start, (0, 0))..(range.end, (0, 0));
+        clear(&mut self.seen, contexts, |held| {
             off(held, lanes);
             some_go_on
         });
@@ -111,21 +162,78 @@ impl Cells {
 
 /// What one tick computes a column for, and under which lanes.
 struct Task {
-    node: usize,
+    at: Key,
     active: Vec<bool>,
 }
 
-/// What a tick has found out about its state, at the nodes where it asked.
+/// One instance in one tick.
+struct Frame {
+    /// The first node of its code: the `defop`, or 0 for the top level.
+    base: usize,
+    /// A column for each node of its code that has been computed.
+    columns: Vec<Option<Column>>,
+    /// The branch of an `if` that is the context of `(entered?)` around the call, none on the top
+    /// level (ENTER-02).
+    branch: Option<Key>,
+    /// The innermost `every-when` inside that context in whose body the call stands (ENTER-08).
+    reader: Option<Key>,
+}
+
+impl Frame {
+    fn column(&self, node: usize) -> Option<&Column> {
+        self.columns[node - self.base].as_ref()
+    }
+
+    fn set(&mut self, node: usize, column: Column) {
+        self.columns[node - self.base] = Some(column);
+    }
+}
+
+/// What one tick has found out so far.
+#[derive(Default)]
 struct Found {
-    /// Whether the node has done what it does once its condition is computed.
-    begun: Vec<bool>,
+    /// The instances it computes, by their numbers.
+    frames: BTreeMap<usize, Frame>,
+    /// How many places the expressions of these instances have together.
+    places: usize,
+    /// What the cells hold once the tick has ended.
+    fresh: Vec<(Key, Column)>,
+    /// The nodes that have done what they do once their condition or arguments are computed.
+    begun: BTreeSet<Key>,
     /// For an `every-when`, the lanes in which its body runs.
-    runs: Vec<Option<Vec<bool>>>,
+    runs: BTreeMap<Key, Vec<bool>>,
     /// For a branch, the lanes that enter it in this tick (ENTER-01).
-    entering: Vec<Option<Vec<bool>>>,
+    entering: BTreeMap<Key, Vec<bool>>,
     /// For an `every-when` that runs, the lanes whose context was entered since its last run
     /// (ENTER-08).
-    since: Vec<Option<Vec<bool>>>,
+    since: BTreeMap<Key, Vec<bool>>,
+    /// For a call, the instance it calls.
+    called: BTreeMap<Key, usize>,
+}
+
+impl Found {
+    fn column(&self, (instance, node): Key) -> Option<&Column> {
+        self.frames[&instance].column(node)
+    }
+
+    /// The context of what stands in `branch` and in the body of `reader` in this instance, as
+    /// far as they are its own; else that of its call.
+    fn context(
+        &self,
+        instance: usize,
+        branch: Option<usize>,
+        reader: Option<usize>,
+    ) -> (Option<Key>, Option<Key>) {
+        let frame = &self.frames[&instance];
+        let outer = match branch {
+            Some(_) => None,
+            None => frame.reader,
+        };
+        (
+            branch.map(|b| (instance, b)).or(frame.branch),
+            reader.map(|r| (instance, r)).or(outer),
+        )
+    }
 }
 
 /// The value of `main` in one tick, none where `main` is empty (TICK-04), or the reason to stop.
@@ -134,7 +242,8 @@ struct Found {
 ///
 /// Only what this value and the cells need is computed (INCR-01, INCR-27): a binding when its
 /// name is first read, or with its `let` where a cell runs with it, once in the tick (LET-05);
-/// the expression at `_` only where a cell arises in it (LET-16).
+/// the expression at `_` only where a cell arises in it (LET-16). A call computes every argument,
+/// and a call of an operator with state is computed where its value is not needed.
 ///
 /// With one lane, what a node needs is computed under the lanes of the first that needs it; more
 /// lanes come with `for-each` (#322).
@@ -145,40 +254,43 @@ pub(crate) fn tick(
     cells: &mut Cells,
 ) -> Result<Option<Value>, &'static str> {
     let nodes = tree.nodes();
-    let Some(&last) = tree.tops().last() else {
+    let Some(&last) = scoped.main(tree).last() else {
         return Ok(None);
     };
-    let mut columns: Vec<Option<Column>> = vec![None; nodes.len()];
-    let mut found = Found {
-        begun: vec![false; nodes.len()],
-        runs: vec![None; nodes.len()],
-        entering: vec![None; nodes.len()],
-        since: vec![None; nodes.len()],
-    };
-    // What the cells hold once the tick has ended.
-    let mut fresh: Vec<(usize, Column)> = Vec::new();
+    let mut found = Found::default();
+    found.frames.insert(
+        TOP,
+        Frame {
+            base: 0,
+            columns: vec![None; nodes.len()],
+            branch: None,
+            reader: None,
+        },
+    );
     // What is still to compute, the next on top; each needs what is put above it.
     let mut todo = vec![Task {
-        node: last,
+        at: (TOP, last),
         active: vec![true; LANES],
     }];
     while let Some(task) = todo.last() {
-        let id = task.node;
-        if columns[id].is_some() {
+        let at = task.at;
+        let (instance, id) = at;
+        if found.column(at).is_some() {
             todo.pop();
             continue;
         }
         let active = task.active.clone();
-        begin(scoped, &columns, cells, &mut found, id, &active);
-        let needs: Vec<Task> = needed(tree, scoped, &columns, cells, &found, id, &active)
+        begin(scoped, cells, &mut found, at, &active)?;
+        let needs: Vec<Task> = needed(tree, scoped, cells, &found, at, &active)
             .into_iter()
-            .filter(|task| columns[task.node].is_none() && task.active.contains(&true))
+            .filter(|task| found.column(task.at).is_none() && task.active.contains(&true))
             .collect();
         if !needs.is_empty() {
             todo.extend(needs.into_iter().rev());
             continue;
         }
-        let computed = |k: usize| columns[k].as_ref().expect("computed before");
+        let computed = |k: usize| found.column((instance, k)).expect("computed before");
+        let mut written = Vec::new();
         let column = match (&scoped.roles[id], &nodes[id].item) {
             (Role::Literal, Item::Leaf(text)) => literal(text, floats[id], active),
             (Role::Operator(op), Item::Seq { children, .. }) => {
@@ -196,7 +308,7 @@ pub(crate) fn tick(
                 // The cell of a name runs with its `let` (PREV-03, PREV-04).
                 for &expression in bound {
                     if let Some(name) = scoped.cell_of(expression) {
-                        fresh.push((name, computed(expression).clone()));
+                        written.push(((instance, name), computed(expression).clone()));
                     }
                 }
                 computed(*body.last().expect("a body has an expression")).clone()
@@ -214,28 +326,28 @@ pub(crate) fn tick(
                 };
                 Column::select(
                     condition,
-                    columns[*then].as_ref(),
-                    columns[*otherwise].as_ref(),
+                    found.column((instance, *then)),
+                    found.column((instance, *otherwise)),
                     &active,
                 )
             }
             (Role::Prev { target, start }, _) => {
-                let (place, written) = match *target {
+                let (place, expression) = match *target {
                     Target::Name(used) => {
                         let binding = &scoped.bindings[scoped.uses[used].binding];
-                        (binding.name, None)
+                        ((instance, binding.name), None)
                     }
-                    Target::Expression(k) => (id, Some(computed(k).clone())),
+                    Target::Expression(k) => (at, Some(computed(k).clone())),
                 };
-                if let Some(written) = written {
-                    fresh.push((place, written));
+                if let Some(expression) = expression {
+                    written.push((place, expression));
                 }
                 let start = start.expect("the checker passes no prev without a start value");
                 let held = held(cells, place, &active);
                 Column::select(
                     &held,
                     cells.values.get(&place),
-                    columns[start].as_ref(),
+                    found.column((instance, start)),
                     &active,
                 )
             }
@@ -243,21 +355,25 @@ pub(crate) fn tick(
                 computed(*body.last().expect("a body has an expression")).clone()
             }
             (Role::EveryWhen { body, .. }, _) => {
-                let runs = found.runs[id].as_ref().expect("it has begun");
+                let runs = &found.runs[&at];
                 let last = *body.last().expect("a body has an expression");
-                let value =
-                    Column::select(runs, columns[last].as_ref(), cells.values.get(&id), &active);
+                let value = Column::select(
+                    runs,
+                    found.column((instance, last)),
+                    cells.values.get(&at),
+                    &active,
+                );
                 if runs.contains(&true) {
-                    let written = Column {
+                    let held = Column {
                         active: runs.clone(),
                         ..value.clone()
                     };
-                    fresh.push((id, written));
+                    written.push((at, held));
                 }
                 value
             }
             (Role::Pulse(n), _) => {
-                let counts = cells.counts.entry(id).or_insert_with(|| vec![0; LANES]);
+                let counts = cells.counts.entry(at).or_insert_with(|| vec![0; LANES]);
                 let beats = counts
                     .iter_mut()
                     .zip(&active)
@@ -272,35 +388,50 @@ pub(crate) fn tick(
                 Column::new(Data::Bool(beats), active)
             }
             (Role::Entered { branch, reader }, _) => {
-                let entered = match (reader, branch) {
-                    (Some(reader), _) => found.since[*reader].clone().expect("its body runs"),
-                    (None, Some(branch)) => {
-                        found.entering[*branch].clone().expect("its if has run")
-                    }
+                let entered = match found.context(instance, *branch, *reader) {
+                    (_, Some(reader)) => found.since[&reader].clone(),
+                    (Some(branch), None) => found.entering[&branch].clone(),
                     // True in the first tick (ENTER-03).
                     (None, None) => vec![!cells.ran; LANES],
                 };
                 Column::new(Data::Bool(entered), active)
+            }
+            // The value of the body in the instance of the call.
+            (Role::Call { defop, .. }, _) => {
+                let callee = found.called[&at];
+                let body = &scoped.defops[*defop].body;
+                let last = *body.last().expect("a body has an expression");
+                Column {
+                    active,
+                    ..found
+                        .column((callee, last))
+                        .expect("computed before")
+                        .clone()
+                }
             }
             _ => unreachable!("the checker passes no other expression"),
         };
         if !column.is_finite() {
             return Err(NON_FINITE);
         }
-        columns[id] = Some(column);
+        found.fresh.append(&mut written);
+        let frame = found.frames.get_mut(&instance).expect("it computes");
+        frame.set(id, column);
         todo.pop();
     }
-    for (place, column) in fresh {
+    for (place, column) in found.fresh {
         let mut cell = cells.values.remove(&place);
         Column::keep(&mut cell, column);
         cells.values.extend(cell.map(|cell| (place, cell)));
     }
     cells.ran = true;
-    Ok(columns[last].as_ref().map(|column| column.value(0)))
+    Ok(found.frames[&TOP]
+        .column(last)
+        .map(|column| column.value(0)))
 }
 
 /// The lanes of `active` in which the cell at this place holds a value.
-fn held(cells: &Cells, place: usize, active: &[bool]) -> Vec<bool> {
+fn held(cells: &Cells, place: Key, active: &[bool]) -> Vec<bool> {
     let cell = cells.values.get(&place);
     active
         .iter()
@@ -321,39 +452,80 @@ fn lanes(column: &Column, active: &[bool], taken: bool) -> Vec<bool> {
         .collect()
 }
 
-/// What the node at `id` does once its condition is computed, before anything else in it: an
-/// `if` sets the bits of its branches, a `reset-when` takes state away, an `every-when` decides
-/// whether its body runs. Once in the tick.
+/// What a node does once its condition or its arguments are computed, before anything else in
+/// it: an `if` sets the bits of its branches, a `reset-when` takes state away, an `every-when`
+/// decides whether its body runs, a call makes its instance. Once in the tick.
 fn begin(
     scoped: &Scoped,
-    columns: &[Option<Column>],
     cells: &mut Cells,
     found: &mut Found,
-    id: usize,
+    at: Key,
     active: &[bool],
-) {
+) -> Result<(), &'static str> {
+    let (instance, id) = at;
+    if found.begun.contains(&at) {
+        return Ok(());
+    }
+    if let Role::Call {
+        defop,
+        args,
+        branch,
+        reader,
+    } = &scoped.roles[id]
+    {
+        if args.iter().any(|&k| found.column((instance, k)).is_none()) {
+            return Ok(());
+        }
+        found.begun.insert(at);
+        let callee = cells.instance((instance, id));
+        let defop = &scoped.defops[*defop];
+        let places = scoped.ends[defop.node] - defop.node;
+        found.places += places;
+        if found.frames.len() >= MOST_INSTANCES || found.places > MOST_PLACES {
+            return Err(INSTANCES);
+        }
+        let (branch, reader) = found.context(instance, *branch, *reader);
+        let mut frame = Frame {
+            base: defop.node,
+            columns: vec![None; places],
+            branch,
+            reader,
+        };
+        for (&arg, &param) in args.iter().zip(&defop.params) {
+            let column = found.column((instance, arg)).expect("computed").clone();
+            // The cell of a parameter belongs to the instance and runs with it (DEFOP-03).
+            if let Some(name) = scoped.cell_of(param) {
+                found.fresh.push(((callee, name), column.clone()));
+            }
+            frame.set(param, column);
+        }
+        found.frames.insert(callee, frame);
+        found.called.insert(at, callee);
+        return Ok(());
+    }
     let condition = match scoped.roles[id] {
         Role::If { condition, .. }
         | Role::ResetWhen { condition, .. }
         | Role::EveryWhen { condition, .. } => condition,
-        _ => return,
+        _ => return Ok(()),
     };
-    let Some(column) = &columns[condition] else {
-        return;
+    let Some(column) = found.column((instance, condition)).cloned() else {
+        return Ok(());
     };
-    if found.begun[id] {
-        return;
-    }
-    found.begun[id] = true;
+    let column = &column;
+    found.begun.insert(at);
     match &scoped.roles[id] {
         Role::If {
             then, otherwise, ..
         } => {
-            for (branch, taken) in [(*then, true), (*otherwise, false)] {
-                let taking = lanes(column, active, taken);
+            let taken = [
+                (*then, lanes(column, active, true)),
+                (*otherwise, lanes(column, active, false)),
+            ];
+            for (branch, taking) in taken {
                 let bits = cells
                     .branches
-                    .entry(branch)
+                    .entry((instance, branch))
                     .or_insert_with(|| vec![Branch::default(); active.len()]);
                 let entering = bits
                     .iter_mut()
@@ -367,28 +539,29 @@ fn begin(
                         entering
                     })
                     .collect();
-                found.entering[branch] = Some(entering);
+                found.entering.insert((instance, branch), entering);
             }
         }
         Role::ResetWhen { body, .. } => {
             let holds = lanes(column, active, true);
-            cells.begin_anew(body[0]..scoped.ends[id], &holds);
+            cells.begin_anew(instance, body[0]..scoped.ends[id], &holds);
         }
         Role::EveryWhen { branch, .. } => {
             let holds = lanes(column, active, true);
-            let held = held(cells, id, active);
+            let held = held(cells, at, active);
             let runs: Vec<bool> = (0..active.len())
                 .map(|lane| active[lane] && (holds[lane] || !held[lane]))
                 .collect();
             if runs.contains(&true) {
-                let context = branch.unwrap_or(TOP);
+                let (branch, _) = found.context(instance, *branch, None);
+                let context = branch.unwrap_or(OUTERMOST);
                 let entries: Vec<u64> = match branch.and_then(|b| cells.branches.get(&b)) {
                     Some(bits) => bits.iter().map(|bit| bit.entries).collect(),
                     None => vec![0; active.len()],
                 };
                 let seen = cells
                     .seen
-                    .entry((context, id))
+                    .entry((context, at))
                     .or_insert_with(|| vec![None; active.len()]);
                 let since = seen
                     .iter_mut()
@@ -401,28 +574,33 @@ fn begin(
                         since
                     })
                     .collect();
-                found.since[id] = Some(since);
+                found.since.insert(at, since);
             }
-            found.runs[id] = Some(runs);
+            found.runs.insert(at, runs);
         }
         _ => {}
     }
+    Ok(())
 }
 
-/// What the node at `id` needs before it can be computed under these lanes, as far as that can
-/// be said by now: the branches of an `if` and the body of a `reset-when` or `every-when` once
-/// its condition is computed.
+/// What the node needs before it can be computed under these lanes, as far as that can be said
+/// by now: the branches of an `if` and the body of a `reset-when` or `every-when` once its
+/// condition is computed, and the body of a `defop` once the arguments of its call are.
 fn needed(
     tree: &Tree<'_>,
     scoped: &Scoped,
-    columns: &[Option<Column>],
     cells: &Cells,
     found: &Found,
-    id: usize,
+    at: Key,
     active: &[bool],
 ) -> Vec<Task> {
-    let task = |node: usize, active: Vec<bool>| Task { node, active };
+    let (instance, id) = at;
+    let task = |node: usize, active: Vec<bool>| Task {
+        at: (instance, node),
+        active,
+    };
     let under = |node: usize| task(node, active.to_vec());
+    let column = |node: usize| found.column((instance, node));
     match &scoped.roles[id] {
         Role::Name(used) => vec![under(
             scoped.bindings[scoped.uses[*used].binding].expression,
@@ -442,7 +620,7 @@ fn needed(
             then,
             otherwise,
         } => {
-            let Some(column) = &columns[*condition] else {
+            let Some(column) = column(*condition) else {
                 return vec![under(*condition)];
             };
             vec![
@@ -450,13 +628,13 @@ fn needed(
                 task(*otherwise, lanes(column, active, false)),
             ]
         }
-        Role::ResetWhen { condition, body } => match columns[*condition] {
+        Role::ResetWhen { condition, body } => match column(*condition) {
             None => vec![under(*condition)],
             Some(_) => body.last().map(|&k| under(k)).into_iter().collect(),
         },
         Role::EveryWhen {
             condition, body, ..
-        } => match &found.runs[id] {
+        } => match found.runs.get(&at) {
             None => vec![under(*condition)],
             Some(runs) => body
                 .last()
@@ -466,8 +644,11 @@ fn needed(
         },
         Role::Prev { target, start } => {
             let (place, mut needs) = match *target {
-                Target::Name(used) => (scoped.bindings[scoped.uses[used].binding].name, Vec::new()),
-                Target::Expression(k) => (id, vec![under(k)]),
+                Target::Name(used) => {
+                    let binding = &scoped.bindings[scoped.uses[used].binding];
+                    ((instance, binding.name), Vec::new())
+                }
+                Target::Expression(k) => (at, vec![under(k)]),
             };
             // The start value only where no value is held (PREV-06).
             let held = held(cells, place, active);
@@ -475,6 +656,17 @@ fn needed(
             needs.extend(start.map(|start| task(start, without)));
             needs
         }
+        Role::Call { defop, args, .. } => match found.called.get(&at) {
+            None => args.iter().map(|&k| under(k)).collect(),
+            Some(&callee) => {
+                let body = &scoped.defops[*defop].body;
+                let last = *body.last().expect("a body has an expression");
+                vec![Task {
+                    at: (callee, last),
+                    active: active.to_vec(),
+                }]
+            }
+        },
         _ => Vec::new(),
     }
 }

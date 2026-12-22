@@ -53,7 +53,7 @@ use crate::Finding;
 use crate::leaf::{self, Kind};
 use crate::op::Op;
 use crate::read::{Item, Tree};
-use crate::scope::{self, Role, Scoped, Target};
+use crate::scope::{self, Declared, Role, Scoped, Target};
 
 /// The reason to stop where no rule says how many findings there are.
 pub(crate) const NUMBER_OF_FINDINGS: &str = "number of findings";
@@ -542,6 +542,58 @@ impl Checker {
     }
 }
 
+impl Checker {
+    /// What an expression of the type that a signature names is, as far as it is its own.
+    fn declared(&mut self, declared: Declared) -> Node {
+        let kind = match declared {
+            Declared::Int => Some(Number::Int),
+            Declared::Float => Some(Number::Float),
+            _ => None,
+        };
+        let of = match declared {
+            Declared::Bool => Type::Bool,
+            Declared::String => Type::String,
+            Declared::Keyword => Type::Keyword,
+            Declared::Int | Declared::Float => Type::Number(self.numbers.group(kind)),
+        };
+        Node {
+            given: Given::Typed(of),
+            anchor: kind,
+            pointed: declared == Declared::Float,
+            ..UNSEEN
+        }
+    }
+
+    /// An expression where a signature names its type: an argument at its parameter, the body of
+    /// a `defop` at its result (TYPE-05). Another type is `E-TYP-09` (TYPE-04). Whether it fits.
+    fn expected(&mut self, line: u32, of: Node, declared: Declared, same_line: bool) -> bool {
+        let wanted = self.declared(declared);
+        let before = (self.faults.len(), self.torn.len());
+        let fits = match (of.given, wanted.given) {
+            (Given::Typed(Type::Number(a)), Given::Typed(Type::Number(b))) => {
+                self.join(line, a, b, of.anchor.is_some())
+            }
+            (Given::Typed(a), Given::Typed(b)) => {
+                if a != b {
+                    self.fault("E-TYP-09", line);
+                }
+                a == b
+            }
+            (given, wanted) => {
+                self.passed_over = true;
+                if !self.alike(given.shape(), wanted.shape()) {
+                    self.unstated(NUMBER_OF_FINDINGS);
+                }
+                false
+            }
+        };
+        if (self.faults.len(), self.torn.len()) != before && !same_line {
+            self.unstated(LINE_OF_A_FINDING);
+        }
+        fits
+    }
+}
+
 /// A leaf that is no name.
 fn literal(
     checker: &mut Checker,
@@ -806,12 +858,77 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                 node.renewed = true;
             }
             Role::Pulse(_) | Role::Entered { .. } => node.given = Given::Typed(Type::Bool),
+            Role::Param(declared) => {
+                node = checker.declared(*declared);
+                node.bare = true;
+                node.outer = id;
+                node.names = Some((line, line));
+            }
+            Role::Call { defop, args, .. } => {
+                let of = &scoped.defops[*defop];
+                let given: Vec<Node> = args.iter().map(|&k| known[k]).collect();
+                if given.iter().any(|arg| arg.tainted) {
+                    checker.unstated(NUMBER_OF_FINDINGS);
+                }
+                node = checker.declared(of.result);
+                node.flawed = given.iter().any(|arg| arg.flawed);
+                node.names = given.iter().fold(None, |all, arg| span(all, arg.names));
+                node.outer = given.iter().fold(usize::MAX, |all, arg| all.min(arg.outer));
+                node.chained = given.iter().any(|arg| arg.deep || arg.chained);
+                let same_line =
+                    args.iter().all(|&k| nodes[k].line == line) && within(node.names, line);
+                let mut fits = args.len() == of.params.len();
+                if fits {
+                    for (&arg, &param) in given.iter().zip(&of.params) {
+                        let Role::Param(declared) = scoped.roles[param] else {
+                            unreachable!("a parameter of a defop")
+                        };
+                        fits &= checker.expected(line, arg, declared, same_line);
+                    }
+                } else {
+                    // DEFOP-34, also where the call never runs. Whether an argument of the wrong
+                    // type is a finding here too, no rule says.
+                    checker.fault("E-AUFRUF-01", line);
+                    for (&arg, &param) in given.iter().zip(&of.params) {
+                        let Role::Param(declared) = scoped.roles[param] else {
+                            unreachable!("a parameter of a defop")
+                        };
+                        let wanted = checker.declared(declared).given.shape();
+                        if !checker.alike(arg.given.shape(), wanted) {
+                            checker.unstated(NUMBER_OF_FINDINGS);
+                        }
+                    }
+                    if given.len() > of.params.len() {
+                        checker.unstated(NUMBER_OF_FINDINGS);
+                    }
+                    if !same_line {
+                        checker.unstated(LINE_OF_A_FINDING);
+                    }
+                }
+                if !fits {
+                    node.given = Given::Spoiled(node.given.shape());
+                }
+            }
+            Role::Defop(defop) => {
+                let of = &scoped.defops[*defop];
+                let (&last, before_last) = of.body.split_last().expect("a body has an expression");
+                unit_before_last(&mut checker, tree, &known, before_last);
+                let one_line = nodes[id..scoped.ends[id]].iter().all(|n| n.line == line);
+                if known[last].tainted {
+                    checker.unstated(NUMBER_OF_FINDINGS);
+                }
+                checker.expected(line, known[last], of.result, one_line);
+                node.names = known[last].names;
+                node.named = known[last].named;
+                node.flawed = known[last].flawed;
+            }
             Role::Misused => node.given = Given::Spoiled(Some(Type::Bool)),
             Role::Broken => node.given = Given::Spoiled(None),
         }
         // A body counts those of its own in `unit_before_last`.
         let apart = match scoped.roles[id] {
             Role::Apply(_) => true,
+            Role::Param(_) | Role::Defop(_) => false,
             Role::Body { .. } | Role::ResetWhen { .. } | Role::EveryWhen { .. } => false,
             _ => node.names.is_none(),
         };
@@ -821,8 +938,9 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         node.flawed |= checker.faults.len() > before;
         known[id] = node;
     }
-    // Several expressions of `main` are a body (TICK-06).
-    if let Some((_, before_last)) = tree.tops().split_last() {
+    // Several expressions of `main` are a body (TICK-06), and a definition is none of them
+    // (TICK-03).
+    if let Some((_, before_last)) = scoped.main(tree).split_last() {
         unit_before_last(&mut checker, tree, &known, before_last);
     }
     two_starts(&mut checker, scoped, &known);
@@ -898,6 +1016,12 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     hints(&mut checker, tree, scoped, &mut findings);
     findings.sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
     let wrong = findings.iter().any(Finding::is_error);
+    // A box of the model at which a program without an error stops: which findings the model has
+    // given by then, no rule says.
+    if !wrong && let Some(boxed) = scoped.boxed {
+        findings.clear();
+        checker.open = Some(boxed);
+    }
     for (id, text, group) in pointless {
         if checker.numbers.kind(group) == Some(Number::Float) {
             floats[id] = true;
