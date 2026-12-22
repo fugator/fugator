@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use super::renew::RESET_CONDITION;
 use super::types::{ShapeKind, Type};
 use super::unknown::BESIDE_UNKNOWN;
-use super::{Checker, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
+use super::{CODE_OF_A_FINDING, Checker, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
 use crate::part::LIBRARY;
 use crate::scope::{FN_FINDINGS, Role};
 
@@ -88,7 +88,10 @@ impl Checker<'_, '_> {
                 if let Some(group) = group
                     && !self.unify(result, Type::Number(group))
                 {
-                    self.fault_on(&[Type::Number(group)], "E-TYP-09", line);
+                    // What fixed the result by now is no number: whether the finding stands there
+                    // or here, and with which code, no rule says.
+                    self.unstated(CODE_OF_A_FINDING);
+                    self.fault("E-TYP-09", line);
                 }
                 if (self.faults.len(), self.torn.len()) != before {
                     for &t in &types {

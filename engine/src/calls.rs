@@ -122,8 +122,9 @@ impl<'s> Program<'s> {
                 continue;
             }
             // The call has the value of the chain as its first argument (DEFOP-31). The model
-            // counts the arguments without it here, and follows another parameter.
-            if self.stage[up] {
+            // counts the arguments without it here, and follows another parameter; the value of
+            // such a call it does not follow.
+            if self.stage[up] || self.stage[at] {
                 self.chained = true;
                 return Ok(None);
             }

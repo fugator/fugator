@@ -5,7 +5,6 @@ use std::collections::HashSet;
 
 use super::later::Later;
 use super::types::Type;
-use super::unknown::BESIDE_UNKNOWN;
 use super::{
     Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN, code_of_a, within,
 };
@@ -21,14 +20,15 @@ impl Checker<'_, '_> {
         if let Item::Leaf(text) = self.tree.nodes()[id].item
             && leaf::kind(text) == Kind::FieldPath
         {
-            // No type the engine has holds a field (REC-04).
+            // No type the engine has holds a field (REC-04). Whether a parameter that nothing has
+            // fixed yet has one, no rule says.
             node.given = match self.now(node.given) {
                 Given::Typed(Type::Unknown) => Given::Typed(Type::Unknown),
+                Given::Typed(Type::Var(_)) => {
+                    self.unstated(FN_FINDINGS);
+                    Given::Spoiled(None)
+                }
                 Given::Typed(of) => {
-                    // Whether what is open is unknown in the end, only the end shows.
-                    if self.scoped.unknown.is_some() && matches!(of, Type::Var(_)) {
-                        self.unstated(BESIDE_UNKNOWN);
-                    }
                     self.fault_on(&[of], "E-TYP-11", line);
                     Given::Spoiled(None)
                 }
@@ -69,6 +69,7 @@ impl Checker<'_, '_> {
                 given => given,
             };
             node.anchor = of.anchor;
+            node.applied = of.applied;
             node.deep = of.named;
             node.chained = of.chained;
             node.flawed = of.flawed;
@@ -122,6 +123,12 @@ impl Checker<'_, '_> {
                     let mut inside = scoped.roles[k..scoped.ends[k]].iter();
                     if inside.any(|r| matches!(r, Role::Apply(_))) {
                         self.unstated(FN_FINDINGS);
+                    }
+                    // The line of a chain (DEFOP-31): that of the `|>` or of the call it writes
+                    // last, no rule says.
+                    let nodes = tree.nodes();
+                    if nodes[k].written().is_empty() && nodes.iter().any(|n| n.line != line) {
+                        self.unstated(LINE_OF_A_FINDING);
                     }
                     self.fault("E-TYP-08", line);
                     self.apart += usize::from(self.known[k].names.is_none());
