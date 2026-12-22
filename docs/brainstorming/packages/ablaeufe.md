@@ -569,3 +569,40 @@ Johannes hat um 21:36:45 UTC auf der Karte „Soll ich die Abläufe jetzt ins Mo
 - S25: Ein Aufruf zählt mit den Schritten des Ablaufs, mit dem sein Operator endet.
 - [[DEFOP-04]]: Derselbe Operator mit Zustand in zwei Schritten ist kein Fall für die Warnung `W-ZUSTAND-01`, an der das Modell anhält, denn in einem Schritt friert nichts ein.
 - [[INCR-22]]: Was in einem Schritt steht, darf die Runtime neu rechnen, wenn der Ablauf wiederkommt.
+
+## Nachtrag 3, 22.12.2026, 23:25 UTC: Karte 8, Schritte an einen fertigen Ablauf anhängen
+
+Der Bau ist mit frischem Blick gelesen worden, und dabei fiel eine Frage auf, die kein Satz beantwortet: Was tut ein Ablauf, der fertig ist, wenn ein Swap Schritte hinter seinen letzten setzt? S19 sagt „tut ein Ablauf nichts mehr, bis sein Zustand neu beginnt“, sagt aber nicht, welcher Schritt nach dem Swap der letzte ist. Die Antwort spürt man beim Schreiben auf der Bühne, also bekommt sie eine Karte ([[ADR-0079]], Satz 1).
+
+### Karte 8. Macht ein fertiger Ablauf mit neuen Schritten weiter?
+
+Das Intro aus `21-ablauf`, gekürzt wie bei Karte 2. Es ist fertig, der Titel ist weg:
+
+```fuga
+(sequence
+  (send 1.0 -> titel)
+  (wait 3.0)
+  (send 0.0 -> titel))
+```
+
+Zehn Sekunden nach dem Start schreibst du die nächsten Schritte darunter und übernimmst sie mit einem Swap:
+
+```fuga
+(sequence
+  (send 1.0 -> titel)
+  (wait 3.0)
+  (send 0.0 -> titel)
+  (wait 2.0)
+  (send 1.0 -> nebel))
+```
+
+| | A, empfohlen: Ja, er macht damit weiter | B: Nein, erst beim nächsten Start |
+| --- | --- | --- |
+| der Nebel | bei 12 s, zwei Sekunden nach dem Swap | gar nicht, bis ein `reset-when` das Intro neu startet; dann fünf Sekunden danach |
+| dasselbe, wenn das Intro beim Swap noch läuft (nach 2 s) | bei 5 s | bei 5 s |
+| `(repeat …)` um die Schritte des fertigen Intros | die nächste Runde beginnt mit dem Swap | nichts |
+| ein neuer Teil `(do (wait 2.0) (send 1.0 -> nebel))` in einem `together`, in dem der Ablauf gerade steht | er beginnt mit dem Swap | er beginnt, wenn der Ablauf das nächste Mal zu dem `together` kommt |
+
+**Sätze unter A:** „Ein fertiger Ablauf geht nach einem Swap mit dem weiter, was in der neuen Fassung hinter dem Partner seines letzten Schritts kommt; hat dieser keinen oder endet er nicht, ist die Stelle ein Verlust.“ und „Kommt bei einem Swap in ein `together`, in dem der Ablauf steht, ein Teil neu hinzu, beginnt er im ersten Tick nach dem Swap.“ Der Partner ist der aus S34: derselbe Name oder Text, sonst dieselbe Stelle, wenn davor dasselbe steht. Änderst du an dem fertigen Intro nur etwas und hängst nichts an, geschieht nichts. Unter B: „Ein fertiger Ablauf bleibt nach einem Swap fertig.“ und „… beginnt er, wenn der Ablauf das nächste Mal zu dem `together` kommt.“
+
+**Warum A.** So schreibt man einen Ablauf auf der Bühne: Schritt für Schritt, während er läuft. Unter B hängt es an einem Augenblick, ob ein neuer Schritt geschieht: Übernimmst du ihn, bevor der letzte vorbei ist, kommt er, danach nicht mehr, und niemand sagt es dir. **Gegenposition.** Unter A geschieht etwas in dem Augenblick, in dem du übernimmst. Wer das Intro nur für die nächste Vorstellung ergänzen will, löst den Nebel jetzt schon aus; er müsste das Intro vorher neu starten oder die neuen Schritte in ein `(when probe …)` setzen.

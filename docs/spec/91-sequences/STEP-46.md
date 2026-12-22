@@ -37,22 +37,22 @@ Was man aus ihnen rechnet, hält der Name:
 ## Modell
 
 ```python
-def held_names(facts):
-    """Each name a sequence holds, of a let or of a pattern: (the place of its binding, the name, its expression, or None in a pattern)."""
+def held_names(steps):
+    """Each name a sequence with these steps holds, of a let or of a pattern: (the place of its binding, the name, its expression, or None in a pattern)."""
     held = []
-    for s, steps in sequences(facts):
-        for what, node in steps:
-            if what == 'let':
-                held += [(node.path, n.text, e) for n, e in zip(*let_parts(node)[:2]) if not is_blank(n)]
-            elif what == 'match':
-                held += [(branch_place(node, k), n.text, None) for k, (pattern, e) in enumerate(match_parts(node)[1]) for n in pattern_names(pattern)]
+    for what, node in steps:
+        if what == 'let':
+            held += [(node.path, n.text, e) for n, e in zip(*let_parts(node)[:2]) if not is_blank(n)]
+        elif what == 'match':
+            held += [(branch_place(node, k), n.text, None) for k, (pattern, e) in enumerate(match_parts(node)[1]) for n in pattern_names(pattern)]
     return held
 
 
 @rule('STEP-46')
 def events_held(facts):
     heads = island_heads(facts.top) if facts.notes.get('sequences') else {}
-    for place, name, e in held_names(facts):
-        if e is not None and not noted(e, 'waiting-steps', facts) and has_events(e, facts, heads) is True:
-            yield Finding('E-ZUSTAND-01', e.line, f'{name} trüge Events in einen späteren Tick; Events leben einen Tick')
+    for s, steps in sequences(facts):
+        for place, name, e in held_names(steps):
+            if e is not None and not noted(e, 'waiting-steps', facts) and has_events(e, facts, heads) is True:
+                yield Finding('E-ZUSTAND-01', e.line, f'{name} trüge Events in einen späteren Tick; Events leben einen Tick')
 ```

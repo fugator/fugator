@@ -55,15 +55,30 @@ def runs_out(length, since, dt):
 
 
 def wait_on(node, ago, env, run):
-    """One tick in a waiting step."""
+    """One tick in a waiting step: its effects follow the text (EFFECT-14), though c counts before the time and the time before k."""
+    start, said = len(run.effects), []
+
+    def asked(e):
+        before = len(run.effects)
+        v = evaluate(e, env, run)
+        said.append((e.path, run.effects[before:]))
+        return v
+
+    end = waited(node, ago, asked, run)
+    run.effects[start:] = [effect for place, effects in sorted(said, key=lambda s: s[0]) for effect in effects]
+    return end
+
+
+def waited(node, ago, asked, run):
+    """Whether the waiting step ends in this tick; `asked` computes one of its expressions."""
     first, options = waiting_parts(node)
     head = node.items[0].text
     until = first if head == 'wait-for' else options.get(':until')
     limit = first if head == 'wait' else options.get(':for', options.get(':timeout'))
     context_of_step(node, run)
     dt = tick_dt(node.path, run)
-    v = evaluate(until, env, run) if until is not None else False
-    length = duration_of_float(evaluate(limit, env, run)).units if limit is not None else None
+    v = asked(until) if until is not None else False
+    length = duration_of_float(asked(limit)).units if limit is not None else None
     since = ago
     if ago is None:                                       # it began in an earlier tick (STEP-08)
         since = run.cells[(node.path, STANDS)] + dt
@@ -72,5 +87,5 @@ def wait_on(node, ago, env, run):
         if limit is not None and runs_out(length, since, dt):
             return Past(min(since - length, dt), answer(v, options))    # STEP-10
     run.fresh[(node.path, STANDS)] = since
-    return Stands(evaluate(first, env, run) if head == 'stay' else UNIT)
+    return Stands(asked(first) if head == 'stay' else UNIT)
 ```

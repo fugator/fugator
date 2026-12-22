@@ -220,6 +220,7 @@ PLACE = '(sequence)'      # the cell of a sequence that has begun: RUNNING_ON, a
 RUNNING_ON = 'läuft'
 STANDS = '(stands)'       # the cell of a step a sequence stands in: the time since the step began
 LEFT = '(left)'           # the cell of a repeat with :times: how many rounds come after this one
+ENDED = '(ended)'         # the cell of a step the sequence stands behind, and nothing comes yet: how long ago it ended (STEP-26, STEP-50)
 FROM = '(from)'           # what a step that lasts tells its sequence in the tick in which it begins: how long before the tick (STEP-28)
 
 
@@ -252,12 +253,12 @@ TYPED.append(roles)
 @form('sequence')
 def eval_sequence(node, env, run):
     cell = (node.path, PLACE)
-    before = run.cells.get(cell)
-    if before not in (None, RUNNING_ON):                  # STEP-19
-        return UNIT
-    end = through(node.items[1:], run.fresh.pop((node.path, FROM), 0) if before is None else None, env, run)
+    end = through(node.items[1:], None if cell in run.cells else run.fresh.pop((node.path, FROM), 0), env, run)
     run.fresh[cell] = end.ago if isinstance(end, Past) else RUNNING_ON
-    return UNIT if isinstance(end, Past) else end.value
+    if isinstance(end, Past):                             # it stands behind its last step, and does nothing more (STEP-19)
+        run.fresh[(node.items[-1].path, ENDED)] = end.ago
+        return UNIT
+    return end.value
 
 
 def through(steps, ago, env, run):
@@ -283,7 +284,9 @@ def go(step, ago, env, run):
     what, sequence = run.types.get(('role', written(step.path)), (None, None))
     if ago is not None:
         run = begun(step.path, run)
-    if what == 'lasts':
+    if ago is None and (step.path, ENDED) in run.cells:   # what comes behind it begins with this tick (STEP-50)
+        end = Past(0)
+    elif what == 'lasts':
         end = go_on(step, step.path[:len(step.path) - len(written(step.path))] + sequence, ago, env, run)
     else:
         end = GOES.get(what, act)(step, ago, env, run)
@@ -480,6 +483,14 @@ Die Stelle eines Ablaufs ist Zustand, und ein Swap übernimmt sie ([[69-swap]]).
 ![[STEP-41]]
 
 ![[STEP-43]]
+
+![[STEP-50]]
+
+![[STEP-51]]
+
+![[STEP-52]]
+
+![[STEP-53]]
 
 ![[STEP-35]]
 

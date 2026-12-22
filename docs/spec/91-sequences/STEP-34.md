@@ -129,7 +129,12 @@ Fehlt in der neuen Fassung der ganze Ablauf, ist auch seine Stelle verloren; kom
 ```python
 APART['sequence'] = 1
 OF_BRANCH.append(STANDS)
-KEPT.append(lambda facts: {(place, name) for place, name, e in held_names(facts)})
+KEPT.append(lambda facts: {(place, name) for s, steps in sequences(facts) for place, name, e in held_names(steps)})
+
+
+def steps_at(place, side):
+    """The steps of the sequence written at this place (steps_in)."""
+    return next(steps for s, steps in sequences(side.facts) if s.path == place)
 
 
 def before_it(whole, step):
@@ -138,13 +143,13 @@ def before_it(whole, step):
 
 
 def keys_of_steps(place, side):
-    """Each step the sequence at this place can stand in, by its place: its name, its text, and what stands before it,
-    beside whether it is a waiting step or one that lasts."""
+    """Each step of the sequence at this place, by its place: its name, its text and what stands before it, each of
+    the last two beside what kind of step it is (STEP-42)."""
     whole, found = side.nodes[place], {}
-    for what, node in next(steps for s, steps in sequences(side.facts) if s.path == place):
-        if what in ('waits', 'lasts'):
+    for what, node in steps_at(place, side):
+        if what != 'asked':
             q = written_at(node, side.facts)
-            found[q] = (what == 'waits' and step_name(node) or None, text_of(side.nodes[q]), (what, before_it(whole, side.nodes[q])))
+            found[q] = (what == 'waits' and step_name(node) or None, (what, text_of(side.nodes[q])), (what, before_it(whole, side.nodes[q])))
     return found
 
 
@@ -160,6 +165,11 @@ def partners(old, new, p):
     return pairs
 
 
+def bodies(place, side):
+    """The places of the steps the sequence at this place can stand in: each is a body of its own."""
+    return [q for q, (name, (what, text), before) in keys_of_steps(place, side).items() if what in ('waits', 'lasts')]
+
+
 def in_sequence(place, p):
     """The bodies for a place in a sequence: a step it can stand in and its partner, or the two sequences without such
     steps; None where it lies in no sequence, False where the swap finds none for it."""
@@ -170,9 +180,9 @@ def in_sequence(place, p):
     if not there:
         return False
     old, new = here.node.path, there.node.path
-    step = next((q for q in keys_of_steps(old, p.a) if lies_in(place, q)), None)
+    step = next((q for q in bodies(old, p.a) if lies_in(place, q)), None)
     if step is None:
-        return Pair(p.a, p.b, *[without_steps(side.nodes[q], keys_of_steps(q, side), side).items[1:] for q, side in ((old, p.a), (new, p.b))])
+        return Pair(p.a, p.b, *[without_steps(side.nodes[q], bodies(q, side), side).items[1:] for q, side in ((old, p.a), (new, p.b))])
     found_there = partners(old, new, p).get(step)
     return found_there is not None and Pair(p.a, p.b, [p.a.nodes[step]], [p.b.nodes[found_there]], 'branch')
 

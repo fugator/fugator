@@ -42,12 +42,15 @@ Ein Teil, der nicht wartet, hat gleich geendet; ohne Warteschritt in irgendeinem
 def go_together(node, ago, env, run):
     ends, still = [], False
     for part in node.items[1:]:
-        if ago is None and not still_in(part, run):      # it has ended
-            continue
-        end = go(part, ago, env, run)
-        if isinstance(end, Stands):
-            still = True
-        else:
-            ends.append(end.ago)
+        cell = (part.path, ENDED)
+        if ago is None and cell in run.cells:            # it ended in an earlier tick; its moment may be the latest (STEP-10)
+            run.fresh[cell] = run.cells[cell] + tick_dt(node.path, run)
+        else:                                            # a part that a swap added begins now (STEP-51)
+            end = go(part, 0 if ago is None and not still_in(part, run) else ago, env, run)
+            if isinstance(end, Stands):
+                still = True
+                continue
+            run.fresh[cell] = end.ago
+        ends.append(run.fresh[cell])
     return Stands() if still else Past(min(ends))
 ```
