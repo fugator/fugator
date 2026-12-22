@@ -1657,9 +1657,8 @@ def question_three_digits(root):
     question_named(root, 'NR-800')
 
 
-def question_three_digits_for_risk(root):
-    """A base for risk inside the copy, in a folder risk does not read as part of the copy: the copy without NR-98 of the
-    fixture; then a question NR-800 beside NR-98 in the copy, so that both are new to risk."""
+def base_for_risk(root):
+    """A copy of the copy inside it, in a folder risk does not read as part of the copy."""
     base = root / 'risk-base-selftest'
     for child in list(root.iterdir()):
         if child.is_dir():
@@ -1667,8 +1666,21 @@ def question_three_digits_for_risk(root):
         else:
             base.mkdir(exist_ok=True)
             shutil.copy(child, base / child.name)
-    planted(base, 'NR-98').unlink()
+    return base
+
+
+def question_three_digits_for_risk(root):
+    """A base for risk without NR-98 of the fixture; then a question NR-800 beside NR-98 in the copy, so that both are
+    new to risk."""
+    planted(base_for_risk(root), 'NR-98').unlink()
     question_three_digits(root)
+
+
+def end_found_for_risk(root):
+    """A base for risk whose checker never ends at the program `(selftest)`, which the copy answers."""
+    without_end(root)
+    base_for_risk(root)
+    end_found(root)
 
 
 def kern_through_sources(root):
@@ -2046,6 +2058,10 @@ CALLS = [
      ['risk', '--base', '{work}/risk-base-selftest', '--no-verdicts', '-v'],
      '  A    docs/spec/99-selftest/NR-98.md: new, open\n'
      '  A    docs/spec/99-selftest/NR-800.md: new, open', question_three_digits_for_risk),
+    ('risk names the program the model before the change never ended',
+     ['risk', '--base', '{work}/risk-base-selftest'],
+     '  no end within 30 s: 1 before, 0 now\n'
+     '    before: (selftest)', end_found_for_risk),
 ]
 
 
