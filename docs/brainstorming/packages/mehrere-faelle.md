@@ -4,10 +4,11 @@ Paket Mehrere Fälle, [Issue #418](https://github.com/fugator/fugator/issues/418
 
 ## Kurz
 
-1. `cond` ist eine kleine Form für mehrere Fälle untereinander. Sie steht für die Treppe aus `if`, die man heute schreibt, und bringt keine neue Art zu rechnen. Im Graphen ist sie ein Kasten statt einer Kette von Kästen.
-2. **Drei Karten** sind offen: wie der letzte Fall geschrieben wird (K1), ob er immer dastehen muss (K2) und ob ein Fall neu beginnt, wenn er nach einem anderen wieder drankommt (K3). Sie hängen nicht voneinander ab.
-3. Alles Übrige folgt aus dem, was für `if` und `match` schon gilt, und bekommt keine Karte.
-4. Gebaut wird erst, wenn du es auf einer eigenen Karte sagst.
+1. `cond` ist eine kleine Form für mehrere Fälle untereinander. Sie steht für die Treppe aus `if`, die man heute schreibt. Im Graphen ist sie ein Node statt einer Kette von Nodes.
+2. **Zwei Karten** sind offen: wie der letzte Fall geschrieben wird (Karte 1) und ob er immer dastehen muss (Karte 2). Sie hängen nicht voneinander ab.
+3. Ein Punkt bekommt keine Karte, verdient aber deinen Blick: Kommt ein Fall nach einem anderen wieder dran, beginnt er neu, wie bei `match` (Abschnitt „Wurzel“). Heute zeigt kein Programm eines Szenarios den Unterschied.
+4. Alles Übrige folgt aus dem, was für `if` und `match` schon gilt.
+5. Gebaut wird erst, wenn du es auf einer eigenen Karte sagst.
 
 So sieht es unter den Empfehlungen aus, am Saallicht aus SZ-07:
 
@@ -27,16 +28,16 @@ Beide geben über die 26 Ticks von SZ-07 dasselbe Licht: 0.8, 0.8, 1.0, 0.8, dan
 
 | | Punkt | Empfehlung | Karte |
 | --- | --- | --- | --- |
-| K1 | Wie der letzte Fall geschrieben wird | `:else 0.8` | **ja** |
-| K2 | Muss der letzte Fall dastehen? | ja, immer; sonst ein Fehler | **ja** |
-| K3 | Beginnt ein Fall neu, der nach einem anderen wieder drankommt? | ja, wie bei `match` und `xfade` | **ja** |
+| Karte 1 | Wie der letzte Fall geschrieben wird | `:else 0.8` | **ja** |
+| Karte 2 | Muss der letzte Fall dastehen? | ja, immer; sonst ein Fehler | **ja** |
+| Wurzel | Beginnt ein Fall neu, der nach einem anderen wieder drankommt? | ja, wie bei `match` | keine |
 | P1 | Welcher Fall gilt und was läuft | der erste, dessen Bedingung wahr ist; alles andere ruht wie bei `if` | keine |
 | P2 | Wie ein Fall geschrieben wird | ein Paar in Klammern, `(bedingung wert)`, wie ein Zweig von `match` | keine |
 | P3 | Welche Zeile ein Fehler nennt | die Zeile des Falls, der falsch ist | keine |
 | P4 | Typ der Fälle | alle zusammen, wie die Zweige eines `match` | keine |
-| P5 | Stellen beim Ändern während der Show | dieselben wie in der Treppe | keine |
+| P5 | Ändern während der Show | der Zustand bleibt wie bei der Treppe | keine |
 | P6 | `cond` als Name | wie `when`: ein eigener Name `cond` verdeckt es | keine |
-| P7 | Der Graph | ein Kasten mit einer Reihe je Fall; bestehende Treppen bleiben Treppen | keine |
+| P7 | Der Graph | ein Node mit einer Reihe je Fall; bestehende Treppen bleiben Treppen | keine |
 
 ## Worum es geht
 
@@ -52,11 +53,11 @@ Beide geben über die 26 Ticks von SZ-07 dasselbe Licht: 0.8, 0.8, 1.0, 0.8, dan
 
 Bei 7 der 22 Treppen aus dem Bericht vergleicht jede Bedingung denselben Wert mit einer festen Zahl oder einem festen Text; bei den übrigen sind die Bedingungen verschieden. Deshalb hilft eine Form über Bedingungen allen, ein `match` über Zahlen und Texte nur einem Drittel.
 
-**Stand.** Das Modell kennt `cond` nicht und hält daran an. Was ein `cond` gibt, das für eine Treppe steht, habe ich an der Treppe mit `python model/spec.py run` gerechnet. Wo K3 davon abweicht, habe ich es an einem Programm mit einem eigenen `if` je Fall gerechnet („Belege“). Was der Prüfer zu einem `cond` meldet, ist von Hand aus den Sätzen gerechnet.
+**Stand.** Das Modell kennt `cond` nicht und hält daran an. Was ein `cond` gibt, habe ich an der Treppe, für die es steht, mit `python model/spec.py run` gerechnet („Belege“). Was der Prüfer zu einem `cond` meldet, ist von Hand aus den Sätzen gerechnet.
 
-**So liest du es.** Entschiedenen Text zitiere ich wörtlich. Die Sätze, die Regeln würden, heißen S1 bis S8; ihre Nummern vergibt der Bau im neuen Kapitel `36-cond`. Außer bei K1 schreiben alle Beispiele den letzten Fall mit `:else`.
+**So liest du es.** Entschiedenen Text zitiere ich wörtlich. Die Sätze, die Regeln würden, heißen S1 bis S8; ihre Nummern vergibt der Bau im neuen Kapitel `36-cond`. Außer bei Karte 1 schreiben alle Beispiele den letzten Fall mit `:else`. `t` zählt in den Beispielen die Ticks ab 1.
 
-**Zusagen.** [[ZS-10]] hält: Welcher Fall gilt, folgt aus den Bedingungen dieses Ticks und sonst aus nichts. [[ZS-20]] bis [[ZS-24]] halten, wie sie für `if` halten; der Bau nimmt `cond` in die kleinen Programme auf, an denen ihre Treiber rechnen. [[ZS-26]] bis [[ZS-28]] halten, weil ein `cond` dieselben Stellen hat wie seine Treppe (S7). [[ZS-30]] hält, weil Bedingungen und Fälle gewöhnliche Ausdrücke in ihrem Zweig bleiben. Eine neue Zusage braucht es nicht.
+**Zusagen.** [[ZS-10]] hält: Welcher Fall gilt, folgt aus den Bedingungen dieses Ticks und sonst aus nichts. [[ZS-20]] bis [[ZS-24]] halten, wie sie für `if` halten; der Bau nimmt `cond` in die kleinen Programme auf, an denen ihre Treiber rechnen. [[ZS-26]] bis [[ZS-28]] halten, weil ein `cond` dieselben Stellen hat wie seine Treppe (S7). [[ZS-30]] hält, weil Bedingungen und Fälle gewöhnliche Ausdrücke bleiben. Eine neue Zusage braucht es nicht.
 
 Heute ist der Pull Request Klasse A, weil er nur dieses Dokument bringt. Die Klasse des Baus rechnet `risk`, wenn er da ist.
 
@@ -64,44 +65,39 @@ Heute ist der Pull Request Klasse A, weil er nur dieses Dokument bringt. Die Kla
 
 | Punkt | Karte | warum |
 | --- | --- | --- |
-| K1 letzter Fall, Schreibweise | ja | Jedes `cond` sieht danach anders aus, zuerst das Saallicht aus SZ-07 ([[ADR-0079]] Satz 1); „wie sie genau aussehen“ wolltest du auf Karten (Satz 5) |
-| K2 letzter Fall, Pflicht | ja | Das Saallicht ohne sein `0.8` ist unter A ein Fehler, unter C nicht (Satz 1) |
-| K3 Beginn eines Falls | ja | In SZ-07 beginnt Malen nach der Pause neu oder nicht (Satz 1) |
+| Karte 1, Schreibweise | ja | Jedes `cond` sieht danach anders aus, zuerst das Saallicht aus SZ-07 ([[ADR-0079]] Satz 1); „wie sie genau aussehen“ wolltest du auf Karten (Satz 5) |
+| Karte 2, Pflicht | ja | Man spürt es beim Schreiben, sobald man das „sonst“ weglässt; auch das gehört zu „wie sie genau aussehen“ (Satz 5) |
+| Wurzel, Beginn eines Falls | keine | In keinem Programm eines Szenarios, des Korpus oder des Berichts steht `(entered?)` in einem Fall einer Treppe; an SZ-07 ändert keine Antwort das Bild (Satz 4) |
 | P1 bis P6 | keine | Eine andere sinnvolle Antwort macht aus keinem Programm eines Szenarios oder des Korpus etwas anderes, oder sie widerspräche dem, was für `if` und `match` gilt (Satz 4) |
 | P7 Graph | keine | Es ändert keinen Wert und keinen Fehler (Satz 1) |
 
-## Wurzeln und Konflikte
+Willst du zu einem Punkt ohne Karte doch eine, bekommt er eine (Satz 5).
 
-Die Wurzel ist K3: Unter A stehen die Fälle nebeneinander wie bei `match`, unter B liegen sie ineinander wie bei `if`. Vier Stellen im entschiedenen Text berührt das Paket:
-
-- **W1, kern 1.2 (K3, Antwort A).** „Eine Umschreibung hat keine eigene Bedeutung; sie steht für Kernformen und Operatoren.“ Unter A stimmt `cond` in allem mit der Treppe überein, nur nicht in dem, was `(entered?)` liest; S3 sagt es dafür. Das Vorbild ist `xfade`: Es steht in derselben Tabelle, und auch dort sagt ein eigener Satz, dass jeder Zweig ein Kontext ist ([[FADE-27]]). Unter B gäbe es die Ausnahme nicht.
-- **W2, [[ENTER-02]] (K3, Antwort A).** „Kontext ist der nächste umgebende Zweig von `if` oder `match` oder der Element-Körper; …“ nennt `cond` nicht. S3 ergänzt es, wie [[FADE-27]] es für `xfade` tut; der Satz selbst bleibt.
-- **W3, [[MATCH-11]].** „Auswahl ohne Blende ist `match`, mit Blende `xfade`.“ Der Satz kommt aus kern 10.2, wo er die Form `switch` ersetzt. Ich lese ihn als Auswahl nach dem Fall eines Werts. `cond` wählt nach Bedingungen, wie `if` es heute schon tut. Der Satz bleibt.
-- **W4, [[LET-11]] und [[REWRITE-02]].** Beide zählen die Umschreibungen auf, die es gab. S8 und S7 sagen dasselbe für `cond`.
-
-## K1 Wie wird der letzte Fall geschrieben?
+## Karte 1: Wie wird der letzte Fall geschrieben?
 
 **Frage.** Der letzte Fall gilt, wenn keine Bedingung wahr ist. Er hat selbst keine Bedingung. Was steht an ihrer Stelle?
 
 | Antwort | so sieht es aus |
 | --- | --- |
-| **A: `:else`, ohne Klammern** | `(cond ((= saal 1) 1.0) ((= b 2) 0.0) :else 0.8)` |
+| **A: `:else` und der Wert** | `(cond ((= saal 1) 1.0) ((= b 2) 0.0) :else 0.8)` |
 | B: `else` in Klammern | `(cond ((= saal 1) 1.0) ((= b 2) 0.0) (else 0.8))` |
-| C: `_` in Klammern | `(cond ((= saal 1) 1.0) ((= b 2) 0.0) (_ 0.8))` |
+| C: `:else` in Klammern | `(cond ((= saal 1) 1.0) ((= b 2) 0.0) (:else 0.8))` |
+
+Der Wert ist unter allen dreien derselbe. Wer unter einer Antwort die Schreibweise einer anderen nimmt, bekommt `E-FORM-03`, und die Meldung nennt die richtige.
 
 **Was dafür und dagegen spricht.**
 
-- **A** nimmt das Wort, das Fuga für „sonst“ schon hat: `(mean xs :else 0)`, `(try (parse zeile) :else 0)`, ein Feld mit `:else`, ein `Stored` mit `:else`. Ein Wort mit Doppelpunkt kann kein Name sein, also kann es nichts verdecken. Der letzte Fall sieht dafür anders aus als die übrigen.
-- **B** steht so in Racket und Scheme und auf deiner Karte. Jede Reihe ist ein Paar. Vier Programme des Berichts schrieben in ihrer ersten Fassung ein `cond`, bevor klar war, dass es fehlt, und alle vier mit `(else …)` (8, 18, 20 und 60): Wer es aus einer anderen Sprache kennt, schreibt es so von selbst. Dafür wird `else` ein besonderes Wort: `(let [else 1] else)` läuft heute und gibt 1, und ein eigener Regler namens `else` wäre in einem `cond` nicht mehr zu lesen.
-- **C** sieht aus wie der letzte Zweig von `match`. Dort steht `_` aber in einem Muster; an der Stelle einer Bedingung steht ein Ausdruck, und da heißt es etwas anderes: „`_` ist ein Loch, wo ein Ausdruck oder das Feld einer Deklaration stehen müsste: "fehlt noch". In einem Muster heißt `_` "egal"“ (kern 2 Nr. 13).
+- **A** schreibt „sonst“ so, wie Fuga es überall schreibt: `(mean xs :else 0)`, `(try (play film) :else …)`, `(Stored n :type Int :else 0)`. Ein Wort mit Doppelpunkt kann kein Name sein, also kann es nichts verdecken. Der Preis: Der letzte Fall sieht anders aus als die übrigen; er ist die einzige Reihe ohne Klammern.
+- **B** steht so in Racket und Scheme und auf deiner Karte. Jede Reihe ist ein Paar. Vier Programme des Berichts schrieben in ihrer ersten Fassung ein `cond`, bevor klar war, dass es fehlt, und alle vier mit `(else …)` (8, 18, 20 und 60): Wer es aus einer anderen Sprache kennt, schreibt es so von selbst. Der Preis: `else` wird an dieser Stelle ein besonderes Wort. `(let [else 1] else)` läuft heute und gibt 1; ein eigener Name `else` ließe sich dann nicht mehr allein als Bedingung schreiben.
+- **C** hält jede Reihe ein Paar und braucht kein besonderes Wort. Der Preis: `:else` steht in Fuga sonst nie am Anfang einer Klammer; es wäre eine dritte Schreibweise neben A und B, die man sich merken muss.
 
-**Empfehlung: A.** Ein Wort für „sonst“ in der ganzen Sprache, und kein neuer besonderer Name. Wer aus Gewohnheit `(else 0.8)` schreibt, bekommt einen Fehler in dieser Zeile, der `:else 0.8` nennt.
+**Empfehlung: A.** Ein Wort für „sonst“, in der ganzen Sprache gleich geschrieben.
 
-> S1: Ein `cond` ist `(cond (bedingung wert) … :else wert)`: mindestens ein Fall als Paar aus Bedingung und Wert, danach der letzte Fall.
+> S1: Ein `cond` ist `(cond (bedingung wert) … :else wert)`: mindestens ein Fall als Paar aus Bedingung und Wert, und der letzte Fall am Ende.
 
-Unter B hieße es darin `(else wert)`, unter C `(_ wert)`.
+Unter B steht darin `(else wert)`, unter C `(:else wert)`.
 
-## K2 Muss der letzte Fall dastehen?
+## Karte 2: Muss der letzte Fall dastehen?
 
 **Frage.** Du schreibst das Saallicht und vergisst das „sonst“. Was ist, wenn keine Bedingung wahr ist?
 
@@ -114,32 +110,32 @@ Unter B hieße es darin `(else wert)`, unter C `(_ wert)`.
 
 | Antwort | was daraus wird |
 | --- | --- |
-| **A: Er steht immer da** | Ein Fehler, `E-FORM-03` in der Zeile des `cond`. Auch wo nur gesendet wird, steht `:else (nothing)`. |
-| B: Er darf fehlen, wo nur gesendet wird | Das Saallicht ist derselbe Fehler wie unter A. `(cond ((= t 1) (send 1.0 -> licht)) ((= t 2) (send 0.5 -> licht)))` geht und sendet sonst nichts, wie `when`. |
+| **A: Er steht immer da** | Ein Fehler, `E-FORM-03` in der Zeile des `cond`: Der letzte Fall fehlt. Auch wo nur gesendet wird, steht `:else (nothing)`. |
+| B: Er darf fehlen, wo nur gesendet wird | Ein fehlender letzter Fall ist `(nothing)`, wie bei `when`. Beim Saallicht ist auch das ein Fehler, `E-TYP-09`, denn `(nothing)` ist kein Licht. Ein `cond`, dessen Fälle nur senden, geht ohne letzten Fall. |
 | C: Er darf immer fehlen | Kein Fehler. Im Standby hat das Licht keinen Wert, wie bei einem `match`, dem ein Fall fehlt ([[MATCH-07]]). Weil der Prüfer nicht wissen kann, ob die Bedingungen reichen, gilt jedes `cond` ohne letzten Fall als unfertig und darf außer in `:develop` an keinem Ausgang hängen ([[MATCH-08]]). |
 
-**Was dafür und dagegen spricht.** Bei `if` ist es entschieden: „`if` hat zwei Zweige gleichen Typs.“ ([[IF-01]]), `(if true 1)` ist ein Fehler. Bei `match` darf ein Fall fehlen, weil der Prüfer die fehlenden aufzählen kann; bei Bedingungen kann er das nicht. In keiner der 22 Treppen aus dem Bericht und in keiner des Korpus oder der Szenarien steht am Ende „nichts“: Jede hat einen echten letzten Wert. Für B sprechen drei Stellen im Bericht, an denen zwei `when` nebeneinander stehen (Programme 32, 48 und 50); sie gehen auch weiter als zwei `when`. Wer unter A absichtlich etwas offen lassen will, schreibt `:else _`.
+**Was dafür und dagegen spricht.** Bei `if` ist es entschieden: „`if` hat zwei Zweige gleichen Typs.“ ([[IF-01]]), `(if true 1)` ist ein Fehler. Bei `match` darf ein Fall fehlen, weil der Prüfer die fehlenden aufzählen kann; bei Bedingungen kann er das nicht. In keiner der 22 Treppen aus dem Bericht und in keiner des Korpus oder der Szenarien steht am Ende „nichts“: Jede hat einen echten letzten Wert. Für B sprechen drei Programme im Bericht, in denen zwei `when` nebeneinander stehen (32, 48 und 50); sie gehen auch weiter als zwei `when`. Wer unter A absichtlich etwas offen lassen will, schreibt `:else _`.
 
 **Empfehlung: A.** Es ist dieselbe Regel wie bei `if`, und sie fängt das vergessene „sonst“ beim Schreiben. A lässt sich später zu B lockern, ohne dass ein Programm sich ändert; umgekehrt nicht.
 
 > S2: Der letzte Fall eines `cond` steht immer da.
 
-Unter B käme dazu: „Er darf fehlen, wo eine Wirkung stehen darf; dann ist er `(nothing)`.“ Unter C hieße S2: „Fehlt der letzte Fall und ist keine Bedingung wahr, hat das `cond` in diesem Tick keinen Wert, und `check` führt den fehlenden Fall als unfertig.“
+Unter B hieße S2: „Fehlt der letzte Fall eines `cond`, ist er `(nothing)`.“ Unter C: „Fehlt der letzte Fall und ist keine Bedingung wahr, hat das `cond` in diesem Tick keinen Wert, und `check` führt den fehlenden Fall als unfertig.“
 
 | Programm | A | B | C |
 | --- | --- | --- | --- |
-| `(cond (true 1))` | `E-FORM-03` | `E-FORM-03` | 1, unfertig |
-| `(cond (false 1) (true 2))` | `E-FORM-03`: `(true 2)` ist ein Fall und nicht der letzte | `E-FORM-03` | 2, unfertig |
+| `(cond (true 1))` | `E-FORM-03` | `E-TYP-09` | 1, unfertig |
+| `(cond (false 1) (true 2))`: `(true 2)` ist ein Fall und nicht der letzte | `E-FORM-03` | `E-TYP-09` | 2, unfertig |
 | `(cond ((= t 1) (send 1.0 -> a)))` | `E-FORM-03` | sendet im ersten Tick | sendet im ersten Tick, unfertig |
 | `(cond ((= t 1) (send 1.0 -> a)) :else (nothing))` | sendet im ersten Tick | ebenso | ebenso |
 
-## K3 Beginnt ein Fall neu, wenn er wieder drankommt?
+## Wurzel: Beginnt ein Fall neu, wenn er wieder drankommt?
 
 **Frage.** Zustand in einem Fall ruht, solange ein anderer Fall dran ist, und läuft danach weiter; das ist wie bei `if` und `match` und steht nicht zur Wahl. Offen ist `(entered?)`: das Zeichen „hier beginnt es gerade“, an dem ein Film oder ein Zähler von vorn startet. Ist es wahr, wenn ein Fall nach einem anderen wieder drankommt?
 
-Bei `match` stehen die Zweige nebeneinander, und es ist jedes Mal wahr. Bei einer Treppe aus `if` liegt jeder Fall im letzten Zweig des Falls darüber. „`(entered?)` ist ein im Tick fester Wert: wahr bei der ersten Aktivierung eines Kontexts, wenn er bei der vorigen Aktivierung des umgebenden Kontexts nicht aktiv war.“ ([[ENTER-01]]) Ein Fall weiter oben hält also alle Fälle darunter an, und ein Fall weiter unten nicht.
+Bei `match` stehen die Zweige nebeneinander, und es ist jedes Mal wahr. In einer Treppe aus `if` liegt jeder Fall im letzten Zweig des Falls darüber. `(entered?)` ist „wahr bei der ersten Aktivierung eines Kontexts, wenn er bei der vorigen Aktivierung des umgebenden Kontexts nicht aktiv war“ ([[ENTER-01]]); Kontext heißt hier: der Zweig, in dem es steht. Gilt ein Fall weiter oben, hält er alle Fälle darunter an, und die Treppe hält das für eine Pause. Gilt ein Fall weiter unten, ist es keine.
 
-**An drei Szenen.** Szene 2 zählt ihre Bilder und beginnt bei `(entered?)` mit 1. Die Show springt 2, 2, 1, 2, 3, 2:
+**Beispiel.** Szene 2 zählt ihre Bilder und beginnt bei `(entered?)` mit 1. Die Show springt 2, 2, 1, 2, 3, 2:
 
 ```
 (cond ((= szene 1) 10)
@@ -152,40 +148,32 @@ Bei `match` stehen die Zweige nebeneinander, und es ist jedes Mal wahr. Bei eine
 | **A: Jeder Fall beginnt neu** | 1, 2, 10, **1**, 30, **1** | nach Szene 1 und nach Szene 3 neu |
 | B: Wie in der Treppe | 1, 2, 10, **3**, 30, **1** | nach Szene 1 weiter, nach Szene 3 neu |
 
-**An SZ-07.** Um 20:05 drückst du „Weiter“, und die Seite verlangt: „Malen läuft dort weiter, wo es stand“. Dort ist `e-akt`, der Eintritt in den Akt Malen, `(if laeuft (if (= a 1) (entered?) false) false)`. Als `cond` steht die Pause als erster Fall darüber:
+**Was dafür und dagegen spricht.** Unter A sagt ein Satz alles: Kommt ein Fall dran, der gerade nicht dran war, beginnt er. Die Reihenfolge der Fälle ist dafür gleichgültig, und es ist dasselbe wie bei `match`. Der Preis hat zwei Teile. Steht eine Pause als erster Fall, beginnen die Szenen darunter nach der Pause neu; wer das nicht will, schreibt die Pause um das `cond` herum, wie SZ-07 es für „Malen läuft dort weiter, wo es stand“ mit seinem `(if laeuft …)` tut. Und `cond` ist an dieser Stelle nicht mehr genau die Treppe. Unter B wäre es das. Dafür änderte sich, wann Szene 2 neu beginnt, sobald man Szene 3 über sie schiebt, und im Graphen, wo die Fälle in einem Node untereinander stehen, sieht man das nicht.
 
-```
-(cond ((not laeuft) false)
-      ((= a 1)      (entered?))
-      :else         false)
-```
+**Empfehlung: A.** Man sieht mehrere Fälle nebeneinander, also sollen sie sich so verhalten.
 
-| Antwort | `e-akt` ist wahr in Tick | Malen nach der Pause |
-| --- | --- | --- |
-| **A: Jeder Fall beginnt neu** | 8, **13**, 20 | beginnt neu, wenn etwas darin an `(entered?)` hängt |
-| B: Wie in der Treppe | 8, 20 | läuft weiter |
-
-Soll Malen unter A weiterlaufen, schreibst du die Pause um das `cond` herum, wie die Seite es heute tut: `(if laeuft (cond ((= a 1) (entered?)) :else false) false)` gibt 8 und 20.
-
-**Was dafür und dagegen spricht.** Unter A sagt ein Satz alles: „Kommt ein Fall dran, der gerade nicht dran war, beginnt er.“ Die Reihenfolge der Fälle ist dafür gleichgültig, und wer von `match` zu `cond` wechselt, bekommt dasselbe. Der Preis: Eine Pause oder ein Notfall als erster Fall startet die Szenen neu, und eine Treppe, deren Fälle `(entered?)` lesen, wird nicht durch bloßes Umschreiben zu einem gleichen `cond`. Unter B ist `cond` ohne jede Ausnahme die Treppe, und eine Pause oben tut das Erwartete. Der Preis: Schiebst du Szene 3 vor Szene 2, ändert sich, wann Szene 2 neu beginnt, und im Graphen, wo die Fälle nebeneinander in einem Kasten stehen, sieht man das nicht.
-
-In keiner Treppe des Berichts, des Korpus oder der Szenarien steht heute `(entered?)` in einem Fall. SZ-07 fragt danach an zwei `if`, die ineinander liegen und die man als `cond` so schriebe wie oben; in SZ-01 lässt es einen Zweig von `xfade` neu beginnen, den Drop.
-
-**Empfehlung: A.** Man sieht mehrere Fälle nebeneinander, also sollen sie sich so verhalten. Wer eine Pause meint, schreibt sie als Pause außen herum.
-
-> S3: Jeder Fall eines `cond`, auch der letzte, ist ein Kontext für `(entered?)`; sein umgebender Kontext ist der, in dem das `cond` steht, und dort stehen auch die Bedingungen.
+> S3: Jeder Fall eines `cond`, auch der letzte, ist ein Kontext für `(entered?)`; sein umgebender Kontext ist der, in dem das `cond` steht, und den liest auch ein `(entered?)` in einer Bedingung.
 
 Unter B entfällt S3. Der letzte Halbsatz trennt so: `(cond ((= t 1) 10) ((entered?) 20) :else 30)` auf oberster Ebene gibt unter A 10, 30, 30, unter B 10, 20, 30.
+
+**Warum keine Karte.** Kein Programm eines Szenarios oder des Korpus läuft unter A und B verschieden. In SZ-07 gibt das Bild in allen 26 Ticks dasselbe; nur die Spalte, mit der die Seite Eintritte zählt, unterschiede sich, schriebe man die Pause als ersten Fall (wahr in Tick 8, 13 und 20 statt 8 und 20).
+
+## Konflikte mit entschiedenem Text
+
+- **a) kern 1.2.** „Eine Umschreibung hat keine eigene Bedeutung; sie steht für Kernformen und Operatoren.“ `cond` weicht an zwei Stellen von seiner Treppe ab: in dem, was `(entered?)` liest (S3), und darin, wie der Prüfer die Typen der Fälle vergleicht (S6). Den Wert ändert nur S3. Das ist eine echte Ausnahme, kein Fall wie `xfade`: Dass dessen Zweige Kontexte sind ([[FADE-27]]), folgt schon aus seiner Umschreibung. Der Grund für die Ausnahme ist die Gleichheit mit `match`. S4 nennt sie. Unter Antwort B der Wurzel bliebe nur S6.
+- **b) [[ENTER-02]].** „Kontext ist der nächste umgebende Zweig von `if` oder `match` oder der Element-Körper; …“ nennt `cond` nicht. S3 ergänzt es; der Satz selbst bleibt. Weil eine Bedingung in keinem Fall liegt, darf ein `(entered?)` in der zweiten Bedingung auch dort stehen, wo es in der Treppe ein Fehler ist: im Startwert eines `prev` ([[ENTER-09]]).
+- **c) [[MATCH-11]].** „Auswahl ohne Blende ist `match`, mit Blende `xfade`.“ Der Satz kommt aus kern 10.2, wo er die Form `switch` ersetzt. Ich lese ihn als Auswahl nach dem Fall eines Werts. `cond` wählt nach Bedingungen, wie `if` es heute schon tut. Der Satz bleibt.
+- **d) [[LET-11]] und [[REWRITE-02]].** Beide zählen die Umschreibungen auf, die es gab. S8 und S7 sagen dasselbe für `cond`.
 
 ## Ohne Karte
 
 ### P1 Welcher Fall gilt und was läuft
 
-> S4: `(cond (a x) (b y) … :else z)` steht für `(if a x (if b y … z))`: Der erste Fall, dessen Bedingung wahr ist, gibt den Wert, und wenn keine wahr ist, der letzte.
+> S4: `(cond (a x) (b y) … :else z)` steht für `(if a x (if b y … z))`, außer für `(entered?)` (S3) und die Typen (S6): Der erste Fall, dessen Bedingung wahr ist, gibt den Wert, und wenn keine wahr ist, der letzte.
 
 Daraus folgt ohne eigenen Satz, was für `if` entschieden ist: Eine Bedingung ist ein `Bool` ([[IF-04]]). Gerechnet werden nur die Bedingungen bis zur ersten wahren und nur der Fall, der gilt ([[IF-02]]); was nicht läuft, ruht mit seinem Zustand. Der Prüfer liest trotzdem jeden Fall ([[IF-03]]). Ein `cond` darf stehen, wo die Treppe stehen darf: in einem GPU-Körper, und mit Wirkungen in den Fällen, wo Wirkungen stehen dürfen. Eine Bedingung, die ein Raster ist, ist derselbe Fehler wie bei `if` ([[GPU-30]]).
 
-| Programm, `t` zählt die Ticks ab 1 | Werte |
+| Programm | Werte |
 | --- | --- |
 | `(cond ((= t 2) 1.0) ((< t 4) 0.5) :else 0.0)` | 0.5, 1.0, 0.5, 0.0 |
 | `(cond ((< t 3) 1) ((< t 5) 2) :else 3)`: in Tick 1 sind beide Bedingungen wahr, die erste gilt | 1, 1, 2, 2, 3 |
@@ -198,50 +186,78 @@ Daraus folgt ohne eigenen Satz, was für `if` entschieden ist: Eine Bedingung is
 
 S1 sagt es: ein Paar in Klammern, wie „`(match wert ((Show l) ausdruck) (_ ausdruck))`: Zweige sind Paare (W10).“ ([[MATCH-09]]). Braucht ein Fall mehrere Ausdrücke, stehen sie in einem `do`.
 
-**Warum keine Karte.** Clojure schreibt die Paare ohne Klammern: `(cond (= b 2) 0.0 (= b 3) 0.3 …)`. In Fuga stehen Zweige überall in Klammern, bei `match` und bei `xfade`, und eine vergessene Bedingung verschiebt dann nicht alles dahinter.
+**Warum keine Karte.** Clojure schreibt die Paare ohne Klammern: `(cond (= b 2) 0.0 (= b 3) 0.3 …)`. In Fuga stehen Zweige mit einer Wahl davor überall in Klammern, bei `match` und bei `xfade`, und eine vergessene Bedingung verschiebt dann nicht alles dahinter. Ob auch der letzte Fall Klammern bekommt, fragt Karte 1.
 
 ### P3 Welche Zeile ein Fehler nennt
 
-> S5: Was nicht so geschrieben ist, ist `E-FORM-03`: in der Zeile des Falls, der kein Paar ist, und sonst in der Zeile des `cond`.
+> S5: Was nicht so geschrieben ist, ist `E-FORM-03`: in der Zeile des Teils, der kein Paar ist oder nach dem letzten Fall steht, und in der Zeile des `cond`, wo ein Fall fehlt.
 
-Ein Fehler in einer Bedingung oder einem Wert steht wie überall dort, wo er im Text steht. Das folgt aus der Umschreibung (die Beispiele von [[REWRITE-02]]) und passt zu dem Satz, der mit PR 366 kommt: „Wo eine Regel nichts anderes sagt, steht ein Befund in der Zeile, in der beginnt, was falsch ist“.
+Zu viele Teile in einem Fall, Zeile 2:
 
-| Programm, jeder Fall in einer eigenen Zeile, `(cond` in Zeile 1 mit dem ersten Fall | Befund |
-| --- | --- |
-| `(cond ((= t 1) 1.0)` / `((= t 2) 0.5 0.3)` / `:else 0.0)` | `E-FORM-03` in Zeile 2: drei Teile |
-| `(cond ((= t 1) 1.0)` / `0.5` / `:else 0.0)` | `E-FORM-03` in Zeile 2: kein Paar |
-| `(cond ((= t 1) 1.0)` / `:else 0.0` / `((= t 2) 0.5))` | `E-FORM-03` in Zeile 3: nach dem letzten Fall kommt nichts mehr |
-| `(cond :else 0.0)` | `E-FORM-03` in Zeile 1: kein Fall |
-| `(cond ((= t 1) 1.0)` / `(t 0.5)` / `:else 0.0)` | `E-TYP-09` in Zeile 2: `t` ist kein `Bool` ([[IF-04]]) |
+```
+(cond ((= t 1) 1.0)
+      ((= t 2) 0.5 0.3)
+      :else    0.0)
+```
 
-Die Meldung nennt den Fall und sagt, wie er heißen müsste. `(hell 0.5)` in einem `cond` liest der Prüfer als Paar aus der Bedingung `hell` und dem Wert `0.5`, nicht als Aufruf von `hell`; so ist es bei `match` auch.
+Kein Paar, Zeile 2:
+
+```
+(cond ((= t 1) 1.0)
+      0.5
+      :else    0.0)
+```
+
+Etwas nach dem letzten Fall, Zeile 3:
+
+```
+(cond ((= t 1) 1.0)
+      :else    0.0
+      ((= t 2) 0.5))
+```
+
+Nur ein letzter Fall, `(cond :else 0.0)`, oder keiner, `(cond ((= t 1) 1.0))`: die Zeile des `cond`. Die Meldung sagt, was fehlt und wie es heißt.
+
+Ein Fehler in einer Bedingung oder einem Wert steht wie überall dort, wo er im Text steht: `(t 0.5)` als zweiter Fall ist `E-TYP-09` in seiner Zeile, denn `t` ist kein `Bool`. Das passt zu dem Satz, der mit PR 366 kommt: „Wo eine Regel nichts anderes sagt, steht ein Befund in der Zeile, in der beginnt, was falsch ist“. `(hell 0.5)` in einem `cond` liest der Prüfer als Paar aus der Bedingung `hell` und dem Wert `0.5`, nicht als Aufruf von `hell`; so ist es bei `match` auch.
 
 ### P4 Typ der Fälle
 
 > S6: Die Fälle eines `cond` bekommen ihren Typ mit dem Ausdruck, wie die Zweige eines `match`.
 
-Das ist [[TYPE-04]] für `cond`. `(cond (true 1) :else 0.5)` ist ein `Float`, der Wert ist 1.0. Passt ein Fall nicht zu den übrigen, gibt es einen Befund in seiner Zeile: In `(cond (true 1)` / `(false "a")` / `:else 0)` ist es `E-TYP-09` in Zeile 2. Die Treppe gibt dort heute zwei Befunde, in der Zeile von `"a"` und in der von `0`; der zweite führt in die Irre.
+Das ist [[TYPE-04]] für `cond`. `(cond (true 1) :else 0.5)` ist ein `Float`, der Wert ist 1.0. Hier passt der zweite Fall nicht zu den anderen, und es gibt einen Befund, `E-TYP-09` in Zeile 2:
 
-### P5 Stellen beim Ändern während der Show
+```
+(cond (true  1)
+      (false "a")
+      :else  0)
+```
+
+Die Treppe gibt dort heute zwei, in der Zeile von `"a"` und in der von `0`; der zweite führt in die Irre.
+
+### P5 Ändern während der Show
 
 > S7: Stellen und Aufrufstellen in einem `cond` sind die der Treppe, für die es steht.
 
-Das ist [[REWRITE-02]] für `cond`. Schreibst du während der Show eine Treppe in ein `cond` um, behält jede Zelle ihren Wert, und kein Fall gilt als neu begonnen ([[ENTER-13]]). Fügst du oben einen Fall ein, rücken die Stellen darunter, wie heute bei der Treppe; einen Zähler, dessen Name im Körper nur einmal vorkommt, findet der Swap trotzdem ([[SWAP-10]]), und `random` in einem Fall darunter zieht andere Zahlen ([[RAND-02]]).
+Die Stelle sagt dem Swap, welcher Zustand in der neuen Fassung wohin gehört. S7 ist [[REWRITE-02]] für `cond`, und daraus folgt:
 
-**Warum keine Karte.** Eine Nummer je Fall als Stelle rückte beim Einfügen genauso, und das Umschreiben einer Treppe wäre ein Verlust. Kein Programm eines Szenarios oder des Korpus trennt die beiden.
+- **Treppe zu `cond`.** Schreibst du während der Show eine Treppe in ein `cond` um, behält jede Zelle ihren Wert, und beim Umschreiben beginnt nichts neu ([[ENTER-13]]). Danach gilt S3: Geschieht es in einer Pause, die als erster Fall dasteht, beginnt nach ihr neu, was in der Treppe weitergelaufen wäre.
+- **Ein Fall kommt oben dazu.** Die Stellen darunter rücken, wie heute bei der Treppe. Ein Zähler, dessen Name im Körper nur einmal vorkommt, läuft weiter ([[SWAP-10]]). Steht `(entered?)` in einem Fall darunter, ist es ein Verlust: Der Swap wird abgelehnt, und mit `confirm` beginnt dieser Fall neu. `random` in einem Fall darunter zieht andere Zahlen ([[RAND-02]]).
+
+**Warum keine Karte.** Schöner wäre beim Einfügen, wenn jeder Fall nach seiner Bedingung hieße, wie ein Zweig von `match` nach seinem Fall heißt. Dann wäre aber das Umschreiben einer Treppe ein Verlust, und eine geänderte Bedingung auch. Kein Programm eines Szenarios oder des Korpus trennt die beiden, und S7 lässt sich später ändern, ohne dass ein Programm anders geschrieben werden muss.
 
 ### P6 `cond` als Name
 
 > S8: Der Kopf `cond` ist ein Name wie die der Bibliothek: Eine Bindung verdeckt ihn.
 
-Das ist [[LET-11]] für `cond`. Eine achtzehnte Kernform wird es nicht; „eine der siebzehn Kernformen“ ([[LET-10]]) bleibt richtig. Jedes Modul sieht `cond` ohne `use` ([[MOD-05]]). Kein Programm des Korpus und des Berichts bindet den Namen.
+Das ist [[LET-11]] für `cond`. Eine achtzehnte Kernform wird es nicht; [[LET-10]] spricht weiter von den „siebzehn Kernformen aus kern 1.1“. Jedes Modul sieht `cond` ohne `use` ([[MOD-05]]). Kein Programm des Korpus und des Berichts bindet den Namen.
 
 ### P7 Der Graph
 
-Ein `cond` ist ein Kasten. Er hat eine Reihe je Fall mit zwei Eingängen, links die Bedingung, rechts der Wert, unten den letzten Fall und einen Ausgang. Das Saallicht wird so ein Kasten statt vier. Das ist eine Vorgabe für den Editor, kein Satz der Sprache. Eine Treppe, die im Text als Treppe steht, bleibt im Graphen eine Treppe: Die Datei ist die Wahrheit (kern 2 Nr. 10), und nichts schreibt sie still um. Ein Knopf im Editor, der sie umschreibt, wäre eine eigene Sache.
+Ein `cond` ist ein Node. Er hat eine Reihe je Fall mit zwei Eingängen, links die Bedingung, rechts der Wert, unten den letzten Fall und einen Ausgang. Das Saallicht wird so ein Node statt vier. Das ist eine Vorgabe für den Editor, kein Satz der Sprache. Eine Treppe, die im Text als Treppe steht, bleibt im Graphen eine Treppe: „Die Datei ist die Wahrheit.“ (kern 2 Nr. 10), und nichts schreibt sie still um. Ein Knopf im Editor, der sie umschreibt, wäre eine eigene Sache.
 
 ## Geprüft und nicht vorgeschlagen
 
+- **`(_ 0.8)` für den letzten Fall**, wie der letzte Zweig von `match`. An der Stelle einer Bedingung steht ein Ausdruck, und dort sagt kern 2 Nr. 13: „`_` ist ein Loch, wo ein Ausdruck oder das Feld einer Deklaration stehen müsste“.
 - **Zahlen und Texte als Muster in `match`.** Das ist entschieden: „Ein Muster ist ein Fall mit je einem Muster für jedes Feld seines Payloads, ein Name oder `_`.“ ([[MATCH-01]]). Es hülfe 7 der 22 Treppen.
 - **Eine Form, die einen Wert mit festen Werten vergleicht**, wie `case` in anderen Sprachen. Sie sparte in diesen 7 Treppen das `(= w …)`, wäre aber eine zweite Form neben `cond`.
 - **Namen zwischen den Fällen**, etwa ein `let` nach dem zweiten Fall. Ein `let` um das `cond` oder in einem Fall reicht in allen 22 Treppen.
@@ -249,20 +265,21 @@ Ein `cond` ist ein Kasten. Er hat eine Reihe je Fall mit zwei Eingängen, links 
 
 ## Was der Bau bringt
 
-Die Entscheidung ADR-0135, das Kapitel `36-cond` mit den Regeln S1 bis S8 und ihren Beispielen, und den Code. Das Modell schreibt ein `cond` am besten vor dem Prüfen in seine Treppe um und merkt sich an ihr, dass die Fälle nebeneinander stehen (S3) und zusammen einen Typ haben (S6). An rund zehn Stellen fragt der Code des Modells heute nach `if`, etwa für Zweige, Wirkungen, GPU-Körper, Swap und Aufrufstellen; mit der Umschreibung bleiben sie, wie sie sind. Die Meldung zu [[MATCH-01]], „dafür schreibt man if“, nennt dann auch `cond`. Offen bleibt keine Frage; NR-196 bis NR-199 gehen zurück, wenn der Bau keine findet.
+Die Entscheidung ADR-0135, das Kapitel `36-cond` mit den Regeln S1 bis S8 und ihren Beispielen, und den Code. An rund fünfzehn Stellen fragt der Code des Modells heute nach `if`. Den meisten genügt es, wenn das Modell ein `cond` vor dem Prüfen in seine Treppe umschreibt. Wer wissen will, ob etwas in einem Zweig liegt ([[ENTER-09]], [[FN-18]], [[EACH-14]], [[INCR-01]]), und das Bit der obersten Ebene ([[ENTER-03]]) müssen die Fälle dagegen nebeneinander sehen (S3), der Prüfer der Typen auch (S6). Die Meldung zu [[MATCH-01]], „dafür schreibt man if“, nennt dann auch `cond`. Offen bleibt keine Frage; NR-196 bis NR-199 gehen zurück, wenn der Bau keine findet.
 
 ## Belege
 
 Alles mit `python model/spec.py run` auf `main` bei 83a459c.
 
 - **Saallicht:** das Zahlenprogramm der Seite SZ-07 über 26 Ticks mit `licht` als letztem Ausdruck.
-- **K3, drei Szenen, B:** die Treppe `(if (= szene 1) 10 (if (= szene 2) (let [n …] n) 30))` mit `szene` = 2, 2, 1, 2, 3, 2 gibt 1, 2, 10, 3, 30, 1. **A:** Erst die Nummer des Falls, dann ein eigenes `if` je Fall, damit die Zweige nebeneinander liegen; die Summe gibt 1, 2, 10, 1, 30, 1.
-- **K3, SZ-07:** dasselbe Zahlenprogramm mit `e-akt` als letztem Ausdruck. Wie es auf der Seite steht: wahr in Tick 8 und 20. Als Treppe mit `(not laeuft)` als erster Bedingung: 8 und 20. Mit einem eigenen `if` je Fall: 8, 13 und 20.
+- **Wurzel, drei Szenen, B:** die Treppe `(if (= szene 1) 10 (if (= szene 2) (let [n …] n) 30))` mit `szene` = 2, 2, 1, 2, 3, 2 gibt 1, 2, 10, 3, 30, 1. **A:** erst die Nummer des Falls, dann ein eigenes `if` je Fall, damit die Zweige nebeneinander liegen; die Summe gibt 1, 2, 10, 1, 30, 1.
+- **Wurzel, SZ-07:** dasselbe Zahlenprogramm mit `e-akt` als letztem Ausdruck. Wie es auf der Seite steht: wahr in Tick 8 und 20. Als Treppe mit `(not laeuft)` als erster Bedingung: 8 und 20. Mit einem eigenen `if` je Fall: 8, 13 und 20. `bild` gibt auf beide Arten dieselben 26 Werte.
 - **P1, P4:** jede Zeile an ihrer Treppe; die zwei Befunde an `(if true 1 (if false "a" 0))`, über mehrere Zeilen geschrieben, und der eine Befund an einem `match` mit drei Zweigen.
-- **Zählung:** alle `.fuga`-Dateien unter `docs/brainstorming/korpus/`, alle `fuga`-Blöcke der Seiten `docs/product/SZ-*.md` und die 96 Programme des Berichts in der Fassung, die läuft; gezählt am Baum, mindestens zwei `if`, eines im letzten Zweig des anderen.
+- **P5:** ein Swap in Tick 3, der über Szene 2 einen Fall einfügt, an der Treppe: ohne `confirm` läuft die alte Fassung weiter, mit `confirm` beginnt Szene 2 neu; ohne `(entered?)` zählt sie auch ohne `confirm` weiter.
+- **Zählung:** alle `.fuga`-Dateien unter `docs/brainstorming/korpus/`, alle `fuga`-Blöcke der Seiten `docs/product/SZ-*.md` und die 96 Programme des Berichts in der Fassung, die läuft; gezählt am Baum, mindestens zwei `if`, eines im letzten Zweig des anderen. Die 7 Treppen über einen einzigen Wert stehen in den Programmen 5, 10, 12, 24 (zwei), 45 und 78. Die Programme des Berichts liegen nicht im Repository, sondern in den Dateien des Projekts unter `luecken-suche/proben/`.
 
 ## Nicht in diesem Paket
 
 - Die Form für Abläufe („tu dies, warte, tu das“), die auf derselben Karte stand; sie hat ihr eigenes Paket.
-- Was `(entered?)` im Zweig eines `match` im Modell gibt: Das Modell hält dort an einem Kasten an ([[46-entered]]), der Text ist entschieden.
-- Der Kasten im Editor; er gehört zum Editor.
+- Was `(entered?)` im Zweig eines `match` im Modell gibt: Der Text ist entschieden, das Modell hält dort noch an ([[46-entered]]).
+- Der Node im Editor; er gehört zum Editor.
