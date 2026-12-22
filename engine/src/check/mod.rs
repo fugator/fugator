@@ -311,6 +311,12 @@ impl Checker<'_, '_> {
                 if before == 0 && self.faults.len() > before && self.meets_another_call(id) {
                     self.unstated(FN_FINDINGS);
                 }
+                // Whether the `fn` has a finding of its own in its line where what its call gives
+                // does not fit, no rule says; in one line the two are one (#342).
+                let several_lines = self.breaks.last() != Some(&0);
+                if several_lines && self.faults.len() > before && self.over_a_call(id) {
+                    self.unstated(LINE_OF_A_FINDING);
+                }
                 self.spoil_at(id);
             }
             self.keep_own(id);
