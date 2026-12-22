@@ -36,6 +36,21 @@ Satz N20 zu P4 ([[ADR-0124]]). Im Modell ist `audio` still ([[ADR-0124]], T3); e
 ;; @ 1 mic audio 0.5
 ```
 
+Mit einem Kanal ist ein Sample ein `Float`; von zweien sagt das Modell nichts über den Typ:
+
+```fuga finding=E-TYP-09@3
+(AudioIn mic)
+(defisland klang :tick 48000 :block 256 :out [(laut Int :init 0)]
+  (send (port mic audio) -> laut))
+(port klang laut)
+```
+```fuga clean open=sound-types
+(AudioIn mic :channels 2)
+(defisland klang :tick 48000 :block 256 :out [(laut Int :init 0)]
+  (send (port mic audio) -> laut))
+(port klang laut)
+```
+
 ## Modell
 
 ```python

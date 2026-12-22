@@ -108,6 +108,28 @@ Eine `Venue` und die Bild-Ausgänge, die sie nennt, ebenso ([[DEVICE-73]]):
 (Venue Foyer (Output wand :display 1))
 ```
 
+Eine Definition desselben Namens daneben ändert daran nichts:
+
+```fuga finding=E-NAME-02@3,E-NAME-02@8
+(module haupt)
+(use technik)
+(Venue foyer (Output wand :display 1))
+(defop foyer [] -> Float 0.5)
+1
+;; ---
+(module technik)
+(Trigger foyer)
+```
+```fuga clean value=0.75
+(module haupt)
+(use technik)
+(defop hell [] -> Float 0.25)
+(+ (hell) (control hell))
+;; ---
+(module technik)
+(Control hell :default 0.5)
+```
+
 ## Modell
 
 ```python

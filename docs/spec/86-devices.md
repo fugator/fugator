@@ -542,6 +542,27 @@ Ein Gerät eines Moduls, das `use` nicht bringt, ist `E-NAME-07` ([[MOD-14]]), a
 (DmxOut licht :universe 1 :in [(front Float :at 1)])
 ```
 
+```fuga finding=E-NAME-07@4
+(module haupt)
+(use technik :only [an])
+(defisland a :tick 60 :out [(knopf Bool :init false)]
+  (send (port knopf held) -> knopf))
+(port a knopf)
+;; ---
+(module technik)
+(defop an [] -> Int 1)
+(Gpio knopf :pin 17)
+```
+```fuga finding=E-NAME-07@3 size=1x1
+(module haupt)
+(use technik :only [an])
+(output wand (generate (rel 1.0) (fn [p] 1.0)))
+;; ---
+(module technik)
+(defop an [] -> Int 1)
+(Venue saal (Output wand :display 1))
+```
+
 ```fuga clean value=0.0,0.5,0.5
 (module haupt)
 (use technik :only [an])
@@ -553,7 +574,6 @@ Ein Gerät eines Moduls, das `use` nicht bringt, ist `E-NAME-07` ([[MOD-14]]), a
 (defop an [] -> Int 1)
 (Gpio knopf :pin 17)
 ```
-
 ## Was hinausgeht
 
 Welche Ausgänge und Geräte ein Programm hat, steht bei den Köpfen (`Sink` in [[61-ports]]); dass ein Ziel zu `output` oder `send` passt, sagen [[PORT-48]] und [[PORT-49]]. Was die Ticks an ein Ziel geben, legt `gave` mit der Zeit des Ticks ab, auch was eine Island an einen Ausgang mit `:to` sendet ([[PORT-45]]). Aus dieser Folge rechnen die Funktionen unten, was man sieht, hört und am Kabel misst.

@@ -281,11 +281,11 @@ NAME_FIRST = ('port', 'output', 'ok?', 'ready?', 'age')    # the forms whose fir
 
 
 def names_itself(tree):
-    """The places on the top level where a device names itself and its entries, and a Venue itself and its Outputs."""
-    head = tree.items[0].text if is_call(tree) else None
-    if head in DEVICES:
-        return {(1,)} | {(i, j, 0) for i, j, e in island_entries(tree)}
-    return {(1,)} | {(i, 1) for i, o in enumerate(tree.items) if is_form(o, 'Output')} if head == 'Venue' else set()
+    """The places on the top level where a declaration names itself, a device its entries and a Venue its Outputs."""
+    if not is_declaration(tree):
+        return set()
+    inside_ = {(i, j, 0) for i, j, e in island_entries(tree)} if tree.items[0].text in DEVICES else set()
+    return {(1,)} | inside_ | {(i, 1) for i, o in enumerate(tree.items) if is_form(o, 'Output')}
 
 
 def island_entries(node):
