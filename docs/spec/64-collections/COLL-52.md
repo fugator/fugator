@@ -41,6 +41,5 @@ def tree(values, combine):
 @form('sum')
 def eval_sum(node, env, run):
     vs, _ = aggregated(node, env, run)
-    zero = 0.0 if run.types[written(node.path)] == 'Float' else 0
-    return tree(vs, lambda a, b: apply_operator('+', [a, b])) if vs else zero
+    return tree(vs, lambda a, b: apply_operator('+', [a, b])) if vs else SUMMED.get(run.types[written(node.path)], (0, int))[0]
 ```

@@ -1,0 +1,76 @@
+---
+type: rule
+id: COLL-71
+title: "sum und mean nehmen Vektoren und Farben"
+status: proposed
+decisions:
+  - "[[ADR-0136]]"
+implementation: "`SUMMED` und `type_operation` in [[64-collections]], `eval_sum` in [[COLL-52]], `eval_mean` in [[COLL-53]]"
+---
+# COLL-71 `sum` und `mean` nehmen Vektoren und Farben
+
+> `sum` und `mean` nehmen auch Vektoren und Farben und rechnen mit ihnen wie `+` und `/`.
+
+Satz 1 von [[ADR-0136]]. Das Beispiel von Johannes' Karte; die Mitte liegt zwischen den beiden Punkten:
+
+```fuga clean value=[1.0|2.0]
+(let [m (mean [(vec2 0 0) (vec2 2 4)] :else (vec2 9 9))]
+  [m.x m.y])
+```
+
+```fuga clean value=[4.5|6.5]
+(let [s (sum [(vec2 1 2) (vec2 3 4) (vec2 0.5 0.5)])]
+  [s.x s.y])
+```
+
+Bei einer Farbe rechnet auch der Kanal `a` mit, wie bei `+` ([[LIB-43]]). Die Mitte zwischen einem deckenden Rot und nichts ist ein halb durchsichtiges Rot:
+
+```fuga clean value=[0.5|0.0|0.0|0.5]
+(let [c (mean [(rgb 1 0 0) (rgba 0 0 0 0)] :else (rgb 0 0 0))]
+  [c.r c.g c.b c.a])
+```
+
+Über `IVec2` und `IVec3` rundet `mean` jede Komponente zur Null hin, wie jede Division zweier `Int` ([[NUM-13]]):
+
+```fuga clean value=[-1|2]
+(let [m (mean [(ivec2 0 0) (ivec2 -3 5)] :else (ivec2 9 9))]
+  [m.x m.y])
+```
+
+So rechnet 26-schwarm die Mitte der Nachbarn ([[COLL-09]]):
+
+```fuga clean value=[1.0|2.0]
+(defrecord Boid (pos Vec2) (vel Vec2))
+(let [nb    [(Boid :pos (vec2 0 0) :vel (vec2 1 0)) (Boid :pos (vec2 2 4) :vel (vec2 0 1))]
+      mitte (mean (for-each [o nb] o.pos) :else (vec2 0 0))]
+  [mitte.x mitte.y])
+```
+
+Welche Elemente es sind, darf auch erst der Aufruf zeigen, wie bei `+` ([[LIB-34]]):
+
+```fuga clean value=[1.0|2.0]
+(let [f (fn [xs] (sum xs))
+      s (f [(vec2 1 2)])]
+  [s.x s.y])
+```
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [xs] (sum xs))]
+  (f [true]))
+```
+
+`:else` hat den Typ der Elemente; eine Zahl steht dort nicht für einen Vektor:
+
+```fuga finding=E-TYP-09@1
+(mean [(vec2 0 0)] :else 0)
+```
+
+`min-of` und `max-of` vergleichen, und Vektoren haben kein `<`. Eine Dauer nehmen `sum` und `mean` nicht, obwohl `+` es tut ([[TIME-05]]); danach hat die Karte nicht gefragt:
+
+```fuga finding=E-TYP-09@1
+(min-of [(vec2 1 2)] :else (vec2 0 0))
+```
+
+```fuga finding=E-TYP-09@1
+(sum [(seconds 1.0) (seconds 2.0)])
+```

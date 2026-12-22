@@ -36,5 +36,6 @@ def eval_mean(node, env, run):
     if not vs:
         return otherwise
     total = tree(vs, lambda a, b: apply_operator('+', [a, b]))
-    return apply_operator('/', [total, type(total)(len(vs)) if isinstance(total, (int, float)) else len(vs)])
+    _, number = SUMMED.get(run.types[written(node.path)], (0, type(total)))
+    return apply_operator('/', [total, number(len(vs))])
 ```
