@@ -13,7 +13,7 @@ diagnostic: W-KOSTEN-02
 
 Neuer Wortlaut N1 nach `nf-abschluss.md` Abschnitt 5, Punkt 11 ([[ADR-0085]], F3). Die Raten und dass jeder Teilausdruck das Maximum der Raten seiner Eingänge bekommt, sind dort entschieden: `now`, `random`, `new-id` und nativer Code, der außerhalb seiner Argumente liest, haben die Rate „in jedem Tick“ ([[INCR-13]]), und die Rate geht durch jede Rechnung hindurch, auch durch einen Operator. Von Hand: In 01-julia, Zeile 55, und in `projekt/lib/pinsel` läuft etwas, das nicht klein ist, „in jedem Tick, wegen `now`“, und `check` gibt dort `W-KOSTEN-02`; ebenso `(grow tiefe (floor (/ (seconds now) 5.0)))`, obwohl der Baum nur alle fünf Sekunden neu gebaut wird, denn Raten sagen, wie oft sich etwas höchstens ändern kann.
 
-Das Modell leitet die Raten so ab: Die Rate eines Ausdrucks ist das, wovon er sie hat. `now`, `random`, `random2`, `random3` und `new-id` geben die Rate „in jedem Tick“ ([[INCR-13]]). Ein Ausdruck hat, was er selbst liest, und die Raten der Namen, die er liest: ein Name des `let` die seines Ausdrucks, ein Binder die seiner Sammlung, ein Parameter die der Argumente, mit denen seine Funktion aufgerufen wird, ein Operator die seines Körpers. Von den Raten, die diese Gleichungen zulassen, nimmt das Modell die kleinsten; so zählt eine Zelle ihren eigenen vorigen Wert nicht ([[INCR-29]]). Ein Control, ein Gerät, ein Trigger und die Show geben keine eigene Rate: Nach Punkt 11 zeigt `explain` „bei Änderung von `(control tiefe)`“, und 36-bedienung bekommt keinen Hinweis (F3a in [[ADR-0085]]). Nicht klein sind eine Liste, eine Form über eine Sammlung und ein Aufruf eines Operators, der nicht klein ist ([[INCR-17]], [[INCR-18]]); eine Liste, die direkt in einer anderen steht, zählt mit ihr ([[INCR-06]]). Je solchem Ausdruck gibt `check` einen Hinweis:
+Das Modell leitet die Raten so ab: `now`, `random`, `random2`, `random3` und `new-id` haben die Rate „in jedem Tick“ ([[INCR-13]]). Ein Ausdruck hat die Raten dessen, was er selbst liest, und die der Namen, die er liest: ein Name des `let` die seines Ausdrucks, ein Binder die seiner Sammlung, ein Parameter die der Argumente, mit denen seine Funktion aufgerufen wird, ein Operator die seines Körpers. Von den Raten, die diese Gleichungen zulassen, nimmt das Modell die kleinsten; so zählt eine Zelle ihren eigenen vorigen Wert nicht ([[INCR-29]]). Ein Control, ein Gerät, ein Trigger und die Show geben keine eigene Rate: Nach Punkt 11 zeigt `explain` „bei Änderung von `(control tiefe)`“, und 36-bedienung bekommt keinen Hinweis (F3a in [[ADR-0085]]). Der Startwert eines `prev` gibt auch keine ([[INCR-29]]). Nicht klein sind eine Liste, eine Form über eine Sammlung und ein Aufruf eines Operators, der nicht klein ist ([[INCR-17]], [[INCR-18]]); eine Liste, die direkt in einer anderen steht, zählt mit ihr ([[INCR-06]]). Für jeden solchen Ausdruck gibt `check` einen Hinweis:
 
 ```fuga finding=W-KOSTEN-02@1
 (fold 0.0 [1.0 2.0] (fn [a x] (+ a (* x (seconds now)))))
@@ -30,6 +30,25 @@ Die Rate kommt über einen Namen, hier `t`; die Liste unter `xs` hat keine:
 ```fuga finding=W-KOSTEN-02@2
 (let [t (seconds now) xs [1.0 2.0]]
   (for-each [x xs] (* x t)))
+```
+
+Auch die Formen der Bibliothek, die über eine Liste laufen, sind nicht klein ([[INCR-17]]), und das Zeichnen; das zweite Programm ist 01-julia, Zeile 55, auf das Nötige gekürzt:
+
+```fuga finding=W-KOSTEN-02@1 value=[0]
+(let [n (+ 1 (round-int (seconds now)))] (take (range 5) n))
+```
+
+```fuga finding=W-KOSTEN-02@2 value=1.0 size=2x2
+(defrecord Spur (curve (Curve Vec2)) (width Float) (color Color))
+(defop bild [(xs (List Spur))] -> Float (let [t (seconds now) b (draw-strokes xs :grow (fn [s] t))] 1.0))
+1.0
+```
+
+Ein eigener Operator, der wie eine solche Form heißt, ist keine:
+
+```fuga clean value=0.0,0.01666666753590107
+(defop sum [(x Float)] -> Float x)
+(sum (seconds now))
 ```
 
 Eine Liste, die direkt in einer Liste steht, zählt mit ihr ([[INCR-06]]) und bekommt keinen eigenen Hinweis:
@@ -109,10 +128,41 @@ Läuft ein `for-each` über mehrere Sammlungen, hat jeder Binder die Rate der se
      (count [t])))
 ```
 
+In der Funktion eines `fold` hat das Element die Rate der Sammlung, der Wert bis dahin die aller Argumente, denn er kommt aus dem Startwert und aus dem, was die Funktion vorher gerechnet hat. Hier hat `a` die Rate und mit ihm `[a]` und `(sum [a])`, `x` nicht:
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@2,W-KOSTEN-02@2 value=3.0
+(fold (seconds now) [1.0 2.0] (fn [a x] (+ (sum [x])
+  (sum [a]))))
+```
+
 Bekommt ein `fold` nichts, was eine Rate hat, haben auch die Parameter seiner Funktion keine:
 
 ```fuga clean
 (+ (seconds now) (fold 0.0 [1.0] (fn [a x] (+ a (fold 0.0 [x] (fn [b y] (+ b y)))))))
+```
+
+Auf der GPU ist feste Arbeit je Texel und je Element klein ([[INCR-15]], F2 in [[ADR-0085]]). Das `generate` und das `iterate` in seinem Delegate bekommen deshalb keinen Hinweis, der `for-each` über einen Pool auf der GPU auch nicht:
+
+```fuga clean size=2x1
+(let [t (seconds now)]
+  (generate (rel 1.0) (fn [p] (+ t (iterate p.uv.x 3 (fn [x i] (* x 0.5)))))))
+```
+
+```fuga clean
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.5))]
+  (for-each [p ps] (* p (seconds now))))
+```
+
+Ein Aggregat über denselben Pool ist keine Arbeit je Element, und ein Pool auf der CPU liegt nicht auf der GPU:
+
+```fuga finding=W-KOSTEN-02@2
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.5))]
+  (count (for-each [p ps] (* p (seconds now)))))
+```
+
+```fuga finding=W-KOSTEN-02@2
+(let [ps (pool Float :capacity 2 :domain :cpu)]
+  (for-each [p ps] (* p (seconds now))))
 ```
 
 Ob ein Aufruf eines Operators klein ist, kann an einem Operator der Bibliothek hängen, den das Modell nicht kennt; hat der Aufruf eine Rate, hält es dort an (Kasten `library` in [[20-expressions]]):
@@ -123,8 +173,7 @@ Ob ein Aufruf eines Operators klein ist, kann an einem Operator der Bibliothek h
 ([], ['library: Operator wackeln in Zeile 1', 'library: ob wackeln in Zeile 1 klein ist'])
 ```
 
-Wo nur der Körper eines `every-when` etwas rechnet, gibt es keinen Hinweis ([[INCR-30]]). Wo eine Rate an `tick-dt` oder `tick-rate` hängt, hält das Modell an [[NR-130]], wo sie über einen Port, ein `Stored`, `(entered?)` oder die Bedingung eines `reset-when` kommt, an [[NR-131]], und wo es die Rate je Ausprägung bräuchte, am Kasten `rates` in [[71-incremental]].
-
+Wo nur der Körper eines `every-when` etwas rechnet, gibt es keinen Hinweis ([[INCR-30]]). Wo eine Rate an `tick-dt` oder `tick-rate` hängt, hält das Modell an [[NR-130]], wo sie über einen Port, ein `Stored`, `(entered?)` oder einen Reset kommt, an [[NR-131]], und wo es die Rate je Ausprägung bräuchte, am Kasten `rates` in [[71-incremental]].
 
 ## Modell
 
@@ -152,11 +201,8 @@ def every_tick(facts):
             continue
         what = f'{text_of(node)} in Zeile {node.line}'
         try:
-            on_gpu = on_the_gpu_side(node, facts)
-            if not not_small(node, facts) or on_gpu and fixed_work(node, facts):
+            if not not_small(node, facts):
                 continue
-            if on_gpu:
-                not_modelled('rates', f'ob {what} auf der GPU feste Arbeit und damit klein ist')
         except Unspecified as stop:
             facts.undetermined.append(str(stop))
             continue
@@ -184,32 +230,6 @@ def costly(facts):
                     yield n
             elif is_call(n) and (built_in(n, facts) in LOOPS or n.items[0].path in defops):
                 yield n
-
-
-def on_the_gpu_side(node, facts):
-    """Does this part compute on the GPU: in a GPU body or in what one calls (GPU-05), or as a form that gives a pool
-    there from a pool there (GPU-15)?"""
-    if any(lies_in(node.path, place) for place, line in gpu_bodies(facts)):
-        return True
-    call, head = filled(node, facts), built_in(node, facts)
-    if head not in ('for-each', 'filter', 'append'):
-        return False
-    collection = each_parts(call)[0][0][1] if head == 'for-each' else call.items[1]
-    kind, typ = collection_kind(collection, facts), resolved(typing(facts).types.get(collection.path, ANY))
-    if kind is None and isinstance(typ, Con) and typ.name == 'Pool':
-        kind = kind_by_type(collection, node, facts)
-    return kind == 'gpu-pool'
-
-
-def fixed_work(node, facts):
-    """Is the work of this part on the GPU fixed per texel or per element, and so small (INCR-15)? An iterate with its
-    number of steps written down, and a for-each over a pool without state in its body, where nothing in them is
-    without a fixed number of steps (nf-abschluss.md Abschnitt 5, Punkt 4). Of the rest the model does not know it."""
-    call, head = filled(node, facts), built_in(node, facts)
-    if not (head == 'iterate' and is_number(call.items[2]) or head == 'for-each' and not has_state(call, facts)):
-        return False
-    within = each_parts(call)[2] if head == 'for-each' else call.items[3:]
-    return all(fixed_work(n, facts) for n in costly(facts) if any(lies_in(n.path, b.path) for b in within) and not_small(n, facts))
 
 
 def rate_parts(node, facts):
@@ -276,12 +296,6 @@ def step_before(node, facts):
     """The step of a |> before this one, whose value it gets as its first argument; none anywhere else."""
     holder, k = node_at(facts.top, node.path[:-1]) if len(node.path) > 1 else None, node.path[-1]
     return [holder.items[k - 1]] if is_call(holder) and holder.items[0].text == '|>' and k > 1 else []
-
-
-def filled(node, facts):
-    """A step of a |> as the call it stands for, with the value of the step before it in its place (DEFOP-31); any
-    other part as it is written."""
-    return next((n for pipe, whole in facts.notes.get('pipes', []) for n in nodes_in(whole) if n.path == node.path), node)
 
 
 def holds_state(node, facts):

@@ -6,7 +6,6 @@ status: decided
 decisions:
   - "[[ADR-0085]]"
 source: "kern 7 Nr. 15"
-implementation: "`not_small` in [[INCR-18]]"
 ---
 # INCR-15 Was klein ist
 
@@ -31,4 +30,77 @@ Auf der GPU ist feste Arbeit je Texel klein, auch wenn sie ein ganzes Raster fü
 >>> report('(* (generate (rel 1.0) (fn [p] 0.5)) 2.0)', ticks=2, size=(2, 1))
 ```
 
+Fest ist die Arbeit je Texel oder je Element auch in einem `iterate`, dessen Zahl von Schritten im Text steht, in einem `for-each` über einen Pool auf der GPU ohne Zustand im Körper (`nf-abschluss.md` Abschnitt 5, Punkt 4) und in einem `filter` über einen, denn er „leert Plätze und schiebt nicht zusammen“ ([[COLL-36]]), wenn in ihren Körpern nichts steht, das nicht klein ist. `append` an einen solchen Pool ist nicht klein: Welchen Platz ein Element bekommt, hängt an den anderen ([[COLL-22]]), und eine Sammlung der CPU geht als Upload auf die GPU ([[GPU-62]]). Von den vier Formen nach der Liste zeigt der Bericht deshalb nur `append` und `count`:
+
+```pycon
+>>> report("""(let [n (+ (prev n 0.0) 1.0)
+...       ps (append (pool Float :capacity 4) [1.0 2.0])]
+...   (count (filter (for-each [p ps] (* p n)) (fn [p] (< p 5.0)))))""")
+L S S S  (append (pool Float :capacity 4) [1.0 2.0])
+L S S S  (pool Float :capacity 4)
+L S S S  [1.0 2.0]
+L L L L  (count (filter (for-each [p ps] (* p n)) (fn [p] (< p 5.0))))
+```
+
+Liegt derselbe Pool auf der CPU, ist keine davon klein ([[INCR-17]]):
+
+```pycon
+>>> report("""(let [n (+ (prev n 0.0) 1.0)
+...       ps (append (pool Float :capacity 4 :domain :cpu) [1.0 2.0])]
+...   (count (filter (for-each [p ps] (* p n)) (fn [p] (< p 5.0)))))""")
+L S S S  (append (pool Float :capacity 4 :domain :cpu) [1.0 2.0])
+L S S S  (pool Float :capacity 4 :domain :cpu)
+L S S S  [1.0 2.0]
+L L L L  (count (filter (for-each [p ps] (* p n)) (fn [p] (< p 5.0))))
+L L L L  (filter (for-each [p ps] (* p n)) (fn [p] (< p 5.0)))
+L L L L  (for-each [p ps] (* p n))
+```
+
+Steht in einem GPU-Körper anderes, das sonst nicht klein ist, weiß das Modell nicht, ob seine Arbeit fest ist, und hält am Kasten `gpu-work` in [[71-incremental]] an.
+
 Ein Aufruf eines rekursiven Operators ist nicht klein ([[INCR-07]]); nativen Code kennt das Modell nicht (Kasten `library`). Ob eine Rechnung auf `Bool` klein ist, sagt [[INCR-34]].
+
+## Modell
+
+```python
+def fixed_work(node, facts):
+    """Is the work of this form fixed per texel or per element on the GPU, and so small? The delegate of a generate,
+    the body of a for-each over a pool there, without state, the delegate of a filter over one, and that of an iterate
+    in a GPU body with its number of steps written down, where all they compute is small."""
+    call, head = filled(node, facts), node.items[0].text
+    in_body = any(lies_in(node.path, place) for place, line in gpu_bodies(facts))
+    if head == 'generate' and len(call.items) > 2 or head == 'filter' and len(call.items) > 2 and over_gpu_pool(call, facts):
+        computed = delegate_body(call.items[2], facts)
+    elif head == 'for-each' and over_gpu_pool(call, facts) and not has_state(call, facts):
+        computed = each_parts(call)[2]
+    elif head == 'iterate' and in_body and len(call.items) > 3 and is_number(call.items[2]):
+        computed = delegate_body(call.items[3], facts)
+    elif in_body or head == 'for-each' and over_gpu_pool(call, facts):
+        not_modelled('gpu-work', f'ob {text_of(node)} in Zeile {node.line} feste Arbeit auf der GPU ist')
+    else:
+        return False
+    return not any(computes_not_small(computing(e), facts) for e in computed)
+
+
+def over_gpu_pool(call, facts):
+    """Does this for-each or filter run over a pool on the GPU?"""
+    collection = each_parts(call)[0][0][1] if call.items[0].text == 'for-each' else call.items[1]
+    kind, typ = collection_kind(collection, facts), resolved(typing(facts).types.get(collection.path, ANY))
+    if kind is None and isinstance(typ, Con) and typ.name == 'Pool':
+        kind = kind_by_type(collection, call, facts)
+    return kind == 'gpu-pool'
+
+
+def delegate_body(delegate, facts):
+    """What a delegate computes: the body of the fn written there, or of the function its name names (INCR-20)."""
+    if is_call(delegate) and delegate.items[0].text == 'fn' and fn_parts(delegate) is not None:
+        return fn_parts(delegate)[1]
+    use = next((u for u in facts.uses if u.path == delegate.path and u.binding is not None), None)
+    return body_called(use, facts, ()) if use is not None else []
+
+
+def filled(node, facts):
+    """A step of a |> as the call it stands for, with the value of the step before it in its place (DEFOP-31); any
+    other part as it is written."""
+    return next((n for pipe, whole in facts.notes.get('pipes', []) for n in nodes_in(whole) if n.path == node.path), node)
+```

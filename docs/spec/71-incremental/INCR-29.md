@@ -25,6 +25,22 @@ Das Modell nimmt von den Raten, die die Gleichungen der Namen zulassen, die klei
 (let [n (+ (prev n 0) 1)] (+ (round-int (seconds now)) (fold 0 [1 2] (fn [a i] (+ a (* i n))))))
 ```
 
+Ein Startwert gibt der Zelle keine Rate: Er „wird nur berechnet, wenn ein Leser keinen vorigen Wert findet“ ([[PREV-06]]), er „läuft in einem Tick und darf lesen“ (`nf-abschluss.md` Abschnitt 4, zu `(prev t0 now)`). Hier hält `t0` die Zeit des ersten Ticks fest, und was daran hängt, läuft einmal; ebenso, was im Startwert selbst steht:
+
+```fuga clean value=0,0
+(let [t0 (prev t0 (seconds now))] (count (range (round-int t0))))
+```
+
+```pycon
+>>> report('(let [t0 (prev t0 (seconds now))] (count (range (round-int t0))))')
+L S S S  (count (range (round-int t0)))
+L S S S  (range (round-int t0))
+```
+
+```fuga clean value=2,2
+(let [xs (prev xs (for-each [i [1 2]] (* (float i) (seconds now))))] (count xs))
+```
+
 Kommt der neue Wert aus `now`, hat die Zelle die Rate, und was an ihr hängt, auch:
 
 ```fuga finding=W-KOSTEN-02@2

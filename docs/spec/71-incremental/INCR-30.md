@@ -37,3 +37,10 @@ Ruft ihn auch etwas außerhalb auf, gibt es den Hinweis dort, am Aufruf in Zeile
 (+ (every-when true (teuer))
    (teuer))
 ```
+
+Den Wert des `every-when` kann etwas außerhalb lesen. Es hat dann seine Rate, denn Raten sagen, wie oft sich etwas höchstens ändern kann, und bekommt den Hinweis:
+
+```fuga finding=W-KOSTEN-02@2
+(let [xs (every 300 (for-each [i [1 2]] (* (float i) (seconds now))))]
+  (for-each [x xs] (* x 2.0)))
+```

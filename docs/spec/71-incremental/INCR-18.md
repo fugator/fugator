@@ -209,7 +209,7 @@ def not_small(node, facts):
         return False
     head = node.items[0]
     if built_in(node, facts) in LOOPS:
-        return True
+        return not fixed_work(node, facts)
     if head.text not in FORMS and head.text not in OPERATORS and not any(u.path == head.path for u in facts.uses):
         not_modelled('library', f'ob {head.text} in Zeile {node.line} klein ist')
     return any(recursive(d, facts) or any(computes_not_small(computing(b), facts) for b in defop_parts(d)[3])
