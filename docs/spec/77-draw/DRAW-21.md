@@ -39,6 +39,22 @@ Das Ergebnis ist ein Raster: Als Bedingung eines `if` liegt es auf der Ebene sei
 (if (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 1.0 1.0))) 1 2)
 ```
 
+Mit `:depth false` ist es dasselbe Raster. Mit `:depth true` ist es ein Record aus Rastern ([[DRAW-48]]), dessen Typ der Prüfer nicht kennt, und das Modell hält im Lauf an (Kasten `raster-signatures` in [[67-rasters]]):
+
+```fuga finding=E-LIFT-01@1 size=2x2
+(if (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :depth false :fragment (fn [f i] (rgb 1.0 1.0 1.0))) 1 2)
+```
+
+```fuga clean open=raster-signatures size=2x2
+(if (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :depth true :fragment (fn [f i] (rgb 1.0 1.0 1.0))) 1 2)
+```
+
+Das Raster hat die zwei Achsen des Ziels, es ist eine Textur: `readback` gibt dafür den Hinweis auf die Kosten ([[GPU-60]]), und den Typ `Image` kennt das Modell nicht ([[GPU-51]]):
+
+```fuga finding=W-HINWEIS-11@1 open=library size=2x2
+(readback (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 1.0 1.0))) (rgb 0.0 0.0 0.0))
+```
+
 ## Modell
 
 Die Typen der Angaben, die `draw` und `draw-strokes` teilen: `:blend` ist ein Keyword, `:order` eine Funktion von der Instanz zu einer Zahl, `:depth` ein `Bool`, `:camera` eine Kamera; `:size` und `:into` sind Größen und Raster, deren Typen der Prüfer nicht kennt.
