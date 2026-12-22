@@ -63,7 +63,7 @@ def scan_control(node, scope, owner, facts):
 def type_read(node, t):
     """A reader of an output of an island of the program: what it reads and its :init have the type of the port
     (PORT-17). Of main, show, a Control (control_type), a trigger and a device it reads any type (box signatures in
-    20-expressions), and its :init is typed like any expression."""
+    20-expressions), or events of any type, and its :init is typed like any expression."""
     parts = read_parts(node, 2 if node.items[0].text == 'port' else 1)
     if parts is None:
         return ANY
@@ -72,6 +72,8 @@ def type_read(node, t):
     if entry is None:
         if init is not None:
             type_of(init, t)
+        if len(parts[0]) == 2 and events_read(node, heads_of(t)):
+            return SOME_EVENTS
         return control_type(parts[0][-1].text, t) if parts[0][0].text == 'show' or len(parts[0]) == 1 else ANY
     if init is not None:
         init_type(entry, init, init.line, f'das :init am Leser von {entry.name.text}', t)

@@ -195,7 +195,23 @@ Einen Port, dessen Typ eine Funktion ist, kennt das Modell nicht; dort hält es 
 
 ## Modell
 
-Den Typ eines Ports liest der Prüfer der Typen aus seinem Eintrag, wie den eines Parameters ([[54-types]]), einmal je Eintrag; ein Event-Port hat den Typ `(Events T)`, und ein Wert, den eine Island an ihn sendet, ist ein Event vom Typ `T`. Diesen Typ gibt er einem Leser, der einen Ausgang einer Island des Programms liest, und dem Namen eines Eingangs, der von einer Island liest oder an den die Show sendet ([[PORT-20]], [[SRC-08]]), mit `:read :all` als `(Events T)`; wohin Events kommen dürfen, sagt [[61-ports]]. Am Wert eines `send` an einen eigenen Ausgang und am `:init` eines Wert-Ports erwartet er den Typ des Ports; was nicht passt, ist `E-TYP-09` ([[TYPE-04]]). Er wartet damit, bis alles, was das Programm sonst mit dem Wert tut, dessen Typ bestimmt hat; ist es dann noch eine Zahl ohne Punkt und der Port ein `Float`, hält das Modell an ([[NR-136]]). In einem Programm, das Events liest, wartet auch die Prüfung der Zelle eines `prev` so lange, denn über Events meldet [[PREV-13]] das `prev`. Nennt ein Kopf zwei Ausgänge gleich, ist das `E-NAME-02` ([[PORT-02]]), und ihr Typ sagt nichts. Ein Funktionstyp an einem Port hält das Modell an, ebenso ein Eingang, der einen anderen Typ nennt als der Port, den er liest ([[NR-135]]). Was ein Leser von `main`, von `show`, von einem Control, einem Trigger oder einem Gerät liest, hat für den Prüfer jeden Typ; das sagt [[72-sources]] nicht.
+Den Typ eines Ports liest der Prüfer der Typen aus seinem Eintrag, wie den eines Parameters ([[54-types]]), einmal je Eintrag; ein Event-Port hat den Typ `(Events T)`, und ein Wert, den eine Island an ihn sendet, ist ein Event vom Typ `T`. Diesen Typ gibt er einem Leser, der einen Ausgang einer Island des Programms liest, und dem Namen eines Eingangs, der von einer Island liest oder an den die Show sendet ([[PORT-20]], [[SRC-08]]), mit `:read :all` als `(Events T)`; wohin Events kommen dürfen, sagt [[61-ports]]. Am Wert eines `send` an einen eigenen Ausgang und am `:init` eines Wert-Ports erwartet er den Typ des Ports; was nicht passt, ist `E-TYP-09` ([[TYPE-04]]). Er wartet damit, bis alles, was das Programm sonst mit dem Wert tut, dessen Typ bestimmt hat; ist es dann noch eine Zahl ohne Punkt und der Port ein `Float`, hält das Modell an ([[NR-136]]). In einem Programm, das Events liest, wartet auch die Prüfung der Zelle eines `prev` so lange, denn über Events meldet [[PREV-13]] das `prev`. Nennt ein Kopf zwei Ausgänge gleich, ist das `E-NAME-02` ([[PORT-02]]), und ihr Typ sagt nichts. Ein Funktionstyp an einem Port hält das Modell an, ebenso ein Eingang, der einen anderen Typ nennt als der Port, den er liest ([[NR-135]]). Was ein Leser von `main`, von `show`, von einem Control, einem Trigger oder einem Gerät liest, hat für den Prüfer jeden Typ; das sagt [[72-sources]] nicht. Sind es Events, weiß er das, nur nicht, wovon; ein `for-each` darüber gibt also wieder Events ([[EACH-03]]), hier neben den Events eines Ports:
+
+```fuga clean value=0,0,1,1
+(Trigger los)
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(defisland a :tick 60 :in [(los (Events Unit) :from los) (e (Events Int) :from takt)] :out [(n Int :init 0)]
+  (send (count (merge (for-each [x los] 1) e)) -> n))
+(port a n)
+```
+
+```fuga clean value=0,0,2,2
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (send (count (merge (for-each [x (port main p :read :all)] x) (port takt e))) -> n))
+(send 1 -> p)
+(port a n)
+```
 
 Hier legt erst das erste `send` fest, dass `xs` eine Liste von `Punkt` ist; damit ist `p.x` ein `Float` und die `1` daneben auch ([[NUM-07]]):
 
@@ -300,7 +316,9 @@ def type_entries(t):
     for b, e in t.facts.notes.get('inputs', []):
         entry = input_port(island_head(tree_at(t.facts, b.place)), e, t)
         if entry is None:
-            if text_of(e.get(':from')) == 'show':
+            if is_events(e) or all_read(e.options):
+                t.own[b] = SOME_EVENTS
+            elif text_of(e.get(':from')) == 'show':
                 t.own[b] = control_type(e.name.text, t)
             if e.get(':init') is not None:
                 type_of(e.get(':init'), t)
@@ -323,6 +341,7 @@ def input_port(head, e, t):
 
 
 DEFINE.append(type_entries)
+SOME_EVENTS = Con('Events', (ANY,))                       # what a reader reads as events where the checker does not know their type
 
 
 def reads_events(t):
