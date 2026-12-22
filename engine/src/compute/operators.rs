@@ -21,7 +21,7 @@ impl Walk<'_, '_> {
 
 /// An operator over its arguments, lane by lane; a lane that does not compute keeps a value of no
 /// meaning.
-fn apply(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
+pub(super) fn apply(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
     let data = match (op, &args[0].data) {
         (Op::Not, Data::Bool(a)) => Data::Bool(a.iter().map(|&x| !x).collect()),
         (Op::Equal, a) => Data::Bool(equal(a, &args[1].data)),

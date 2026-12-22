@@ -1,0 +1,145 @@
+//! A kernel: what the delegate of a `generate` computes for one texel, as a flat list of steps
+//! (RASTER-09). The calls in it are written out, so a step knows nothing of names, bindings and
+//! instances, and every texel goes through the same steps.
+//!
+//! What the delegate takes from outside has one value in all texels (GPU-11, GPU-13). It is no part
+//! of the kernel: a kernel that comes again in a later tick, with other values from outside, is the
+//! same one.
+
+use crate::Texels;
+use crate::op::Op;
+
+pub use crate::compute::Traced;
+
+/// One value that a kernel computes with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Scalar {
+    /// An `Int`.
+    Int(i32),
+    /// A `Float`.
+    Float(f32),
+    /// A `Bool`.
+    Bool(bool),
+}
+
+/// A field of the place `p` of a texel (RASTER-10, RASTER-11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    /// `p.px`: which texel it is, counted from 0.
+    Px,
+    /// `p.uv` and `p.uvw`: its middle, between 0 and 1.
+    Uv,
+    /// `p.size`: how many texels there are.
+    Size,
+}
+
+impl Field {
+    /// The field and the direction of a path on the place, after its name.
+    pub(crate) fn of(path: &str) -> (Field, usize) {
+        let (field, direction) = path.split_once('.').expect("a direction");
+        let field = match field {
+            "px" => Field::Px,
+            "size" => Field::Size,
+            _ => Field::Uv,
+        };
+        let direction = match direction {
+            "x" => 0,
+            "y" => 1,
+            "z" => 2,
+            _ => unreachable!("the checker gives a place its directions"),
+        };
+        (field, direction)
+    }
+}
+
+/// What a step gives. A number of a step means one before it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    /// A value written in the text.
+    Literal(Scalar),
+    /// A value from outside, by its number.
+    Outside(usize),
+    /// A field of the place, and its direction: 0 for `x`, 1 for `y`, 2 for `z`.
+    Place(Field, usize),
+    /// An operator over one step or two. A call with more arguments is several steps from the left
+    /// (LIB-04).
+    Call(Op, Vec<usize>),
+    /// An `if`: the second step where the first one holds, else the third. The one that is not
+    /// taken has no effect on the run (IF-02).
+    If(usize, usize, usize),
+    /// The value of the first step. The others are arguments of a call that gave it: a call
+    /// computes them although its body may not read them.
+    With(usize, Vec<usize>),
+}
+
+/// The steps of a kernel. The last one gives the texel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Kernel {
+    pub(crate) steps: Vec<Step>,
+}
+
+/// Who needs the value of a step, and under which condition: a step, in the texels in which it is
+/// needed itself and, where a condition stands here, the step of that number is as named.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Need {
+    /// The step that takes the value.
+    pub by: usize,
+    /// The condition of an `if`, and whether it has to hold or not to.
+    pub under: Option<(usize, bool)>,
+}
+
+impl Kernel {
+    /// The steps in the order in which they can be computed.
+    pub fn steps(&self) -> &[Step] {
+        &self.steps
+    }
+
+    /// For each step who needs it. The last one is needed in every texel, and one that nobody needs
+    /// has an empty list.
+    pub fn needs(&self) -> Vec<Vec<Need>> {
+        let mut needs = vec![Vec::new(); self.steps.len()];
+        for (by, step) in self.steps.iter().enumerate().rev() {
+            if needs[by].is_empty() && by + 1 < self.steps.len() {
+                continue;
+            }
+            let mut need = |of: usize, under| needs[of].push(Need { by, under });
+            match step {
+                Step::Literal(_) | Step::Outside(_) | Step::Place(..) => {}
+                Step::Call(_, arguments) => arguments.iter().for_each(|&of| need(of, None)),
+                Step::If(condition, then, otherwise) => {
+                    need(*condition, None);
+                    need(*then, Some((*condition, true)));
+                    need(*otherwise, Some((*condition, false)));
+                }
+                Step::With(value, arguments) => {
+                    need(*value, None);
+                    arguments.iter().for_each(|&of| need(of, None));
+                }
+            }
+        }
+        needs
+    }
+}
+
+/// Why there are no texels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// A number that some texel needs left the finite ones (box `non-finite` of `20-expressions`).
+    NotFinite,
+    /// The raster is larger than what computes it takes.
+    TooLarge,
+}
+
+/// What computes rasters in the place of the CPU (ADR-0119). The part for the GPU is one; it has a
+/// crate of its own, because it needs crates from outside (ADR-0117).
+pub trait Device {
+    /// The texels of a raster with these two or three sides, those of the first row first and in a
+    /// volume those of the first layer (RASTER-10), each by the kernel with these values from
+    /// outside.
+    fn texels(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: &[Scalar],
+    ) -> Result<Texels, Refusal>;
+}

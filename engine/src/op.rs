@@ -3,20 +3,28 @@
 
 /// An operator, by the name at the head of its call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Op {
+pub enum Op {
+    /// `+`
     Add,
+    /// `-`, of one argument or more
     Subtract,
+    /// `*`
     Multiply,
+    /// `/`
     Divide,
+    /// `mod`
     Modulo,
+    /// `<`
     Less,
+    /// `=`
     Equal,
+    /// `not`
     Not,
 }
 
 impl Op {
     /// The operator this name calls, where no binding of the program hides it.
-    pub(crate) fn of(head: &str) -> Option<Op> {
+    pub fn of(head: &str) -> Option<Op> {
         Some(match head {
             "+" => Op::Add,
             "-" => Op::Subtract,

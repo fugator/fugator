@@ -6,6 +6,7 @@
 use super::raster::field_of_a_place;
 use super::{Task, Walk};
 use crate::column::{Column, Data};
+use crate::kernel::Field;
 use crate::read::Item;
 
 impl Walk<'_, '_> {
@@ -20,8 +21,9 @@ impl Walk<'_, '_> {
             unreachable!("a name is a leaf")
         };
         match (&column.data, text.split_once('.')) {
-            (Data::Place(places), Some((_, field))) => {
-                Column::new(field_of_a_place(places, field), active)
+            (Data::Place(places), Some((_, path))) => {
+                let (field, direction) = Field::of(path);
+                Column::new(field_of_a_place(places, field, direction), active)
             }
             _ => Column { active, ..column },
         }

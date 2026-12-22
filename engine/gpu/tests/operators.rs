@@ -14,7 +14,7 @@
 //! rounds, also before a comparison, only a GPU made of software has to agree; of any other, the
 //! test says how many lanes differ.
 
-use fugator::{Outcome, Program, Recording, Value, run};
+use fugator::{Op, Outcome, Program, Recording, Value, run};
 use fugator_gpu::{Gpu, Kernel, Kind, Lanes, Step};
 
 /// How many lanes hold numbers by chance, beside those at the edges.
@@ -40,7 +40,7 @@ impl Tree {
                 let arguments: Vec<Step> =
                     arguments.iter().map(|a| a.step(kernel, inputs)).collect();
                 kernel
-                    .call(head, &arguments)
+                    .call(operator(head), &arguments)
                     .expect("the operator takes them")
             }
         }
@@ -90,10 +90,14 @@ impl Tree {
     }
 }
 
+fn operator(head: &str) -> Op {
+    Op::of(head).expect("one of the eight")
+}
+
 /// What the engine gives on the CPU; none where a number is not finite.
 fn on_the_cpu(text: &str) -> Option<Value> {
     match run(&Program::new(text), &Recording::ticks(1)) {
-        Outcome::Values { mut ticks, .. } => Some(ticks.remove(0).value),
+        Outcome::Values { mut ticks, .. } => ticks.remove(0).value,
         Outcome::Stop { reason, .. } if reason == NON_FINITE => None,
         other => panic!("{text} has a value or stops at a number that is not finite: {other:?}"),
     }
@@ -284,7 +288,7 @@ fn gpus() -> Vec<Gpu> {
 }
 
 fn compare(kind: Kind) {
-    let gpus = gpus();
+    let mut gpus = gpus();
     let given = values(kind);
     let inputs: Vec<Lanes> = (0..3).map(|n| lanes(kind, &given, n)).collect();
     let literals: Vec<Vec<String>> = given
@@ -320,7 +324,7 @@ fn compare(kind: Kind) {
             "{shown}: most lanes are compared"
         );
 
-        for gpu in &gpus {
+        for gpu in &mut gpus {
             let result = gpu.compute(&kernel, &inputs).expect("the GPU computes");
             let result = result.bits();
             assert_eq!(result.len(), given.len());
@@ -386,7 +390,7 @@ fn a_kernel_takes_what_the_checker_takes() {
                     .collect();
                 let mut kernel = Kernel::new();
                 let steps: Vec<Step> = chosen.iter().map(|&(kind, _)| kernel.input(kind)).collect();
-                let taken = kernel.call(head, &steps).is_some();
+                let taken = kernel.call(operator(head), &steps).is_some();
                 let texts: Vec<&str> = chosen.iter().map(|&(_, text)| text).collect();
                 let text = format!("({})", [&[head], &texts[..]].concat().join(" "));
                 let outcome = run(&Program::new(&text), &Recording::ticks(1));
@@ -400,7 +404,7 @@ fn a_kernel_takes_what_the_checker_takes() {
 /// Every lane comes back, whether or not the lanes fill the workgroups.
 #[test]
 fn every_lane_comes_back() {
-    for gpu in gpus() {
+    for mut gpu in gpus() {
         for count in [0, 1, 255, 256, 257, 70_000] {
             let mut kernel = Kernel::new();
             kernel.input(Kind::Int);
@@ -416,7 +420,7 @@ fn every_lane_comes_back() {
 /// More lanes than one pass takes are refused, or all of them are computed.
 #[test]
 fn no_lane_is_cut_off() {
-    for gpu in gpus() {
+    for mut gpu in gpus() {
         let mut kernel = Kernel::new();
         kernel.input(Kind::Bool);
         // One lane more than a device has to take in one pass; it may take more.

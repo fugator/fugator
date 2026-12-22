@@ -12,6 +12,7 @@
 //! - [`function`]: `fn` and calls of its value (`50-fn`);
 //! - [`defop`]: calls of a `defop` (`52-defop`);
 //! - [`raster`]: sizes and rasters (`67-rasters`);
+//! - [`kernel`]: the delegate of a `generate`, for a device that computes in the place of the CPU;
 //! - [`instances`]: the instances that calls make;
 //! - [`cells`]: the state between two ticks.
 //!
@@ -32,6 +33,7 @@ mod cells;
 mod defop;
 mod function;
 mod instances;
+mod kernel;
 mod literal;
 mod names;
 mod operators;
@@ -43,6 +45,7 @@ use std::collections::BTreeMap;
 
 use crate::check::NON_FINITE;
 use crate::column::{Code, Column, Data, Extent};
+use crate::kernel::Device;
 use crate::read::{Item, Tree};
 use crate::scope::{Role, Scoped};
 use crate::{Size, Value};
@@ -51,8 +54,10 @@ use instances::{Frame, Lanes, TOP};
 use raster::Generated;
 
 pub(crate) use cells::Cells;
+pub use kernel::Traced;
 
 /// What one tick computes a column for, and under which lanes.
+#[derive(Clone)]
 struct Task {
     at: Key,
     active: Vec<bool>,
@@ -106,6 +111,8 @@ struct Walk<'t, 'a> {
     generated: BTreeMap<Key, Generated>,
     /// How many texels these rasters have together, with those that are gone by now.
     texels: usize,
+    /// What computes the rasters, where the CPU does not.
+    device: Option<&'t mut (dyn Device + 'static)>,
 }
 
 /// The value of `main` in one tick, none where `main` is empty (TICK-04), or the reason to stop.
@@ -116,12 +123,15 @@ struct Walk<'t, 'a> {
 /// name is first read, or with its `let` where a cell runs with it, once in the tick (LET-05);
 /// the expression at `_` only where a cell arises in it (LET-16). A call computes every argument,
 /// and a call of an operator with state is computed where its value is not needed.
-pub(crate) fn tick(
-    tree: &Tree<'_>,
-    scoped: &Scoped,
-    floats: &[bool],
+///
+/// A device computes the texels of rasters, where there is one, else the CPU.
+pub(crate) fn tick<'t>(
+    tree: &'t Tree<'_>,
+    scoped: &'t Scoped,
+    floats: &'t [bool],
     size: Size,
-    cells: &mut Cells,
+    cells: &'t mut Cells,
+    device: Option<&'t mut (dyn Device + 'static)>,
 ) -> Result<Option<Value>, &'static str> {
     let Some(&last) = scoped.main(tree).last() else {
         return Ok(None);
@@ -144,6 +154,7 @@ pub(crate) fn tick(
         extents: BTreeMap::new(),
         generated: BTreeMap::new(),
         texels: 0,
+        device,
     };
     walk.walk(last)?;
     let value = walk.computed((TOP, last)).value(0);

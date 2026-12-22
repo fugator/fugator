@@ -19,11 +19,14 @@ mod check;
 mod column;
 mod compute;
 mod hints;
+pub mod kernel;
 pub mod leaf;
 mod op;
 mod part;
 pub mod read;
 mod scope;
+
+pub use op::Op;
 
 /// The code of a text that cannot be read (READ-04, READ-05, READ-10, READ-17, READ-19).
 const UNREADABLE: &str = "E-READ-01";
@@ -198,6 +201,24 @@ pub enum Outcome {
 
 /// Reads, checks and computes a program for each tick of the recording.
 pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
+    run_with(program, recording, None)
+}
+
+/// The same, where the device computes the texels of every `generate`. What it cannot compute stops
+/// the program with a reason; nothing goes back to the CPU by itself (GPU-09).
+pub fn run_on(
+    program: &Program<'_>,
+    recording: &Recording,
+    device: &mut (dyn kernel::Device + 'static),
+) -> Outcome {
+    run_with(program, recording, Some(device))
+}
+
+fn run_with(
+    program: &Program<'_>,
+    recording: &Recording,
+    device: Option<&mut (dyn kernel::Device + 'static)>,
+) -> Outcome {
     let text = program.text;
     if block::has_versions(text) {
         // Each version of the block is a program of its own (ADR-0076); what is checked between
@@ -231,7 +252,7 @@ pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
             };
             match lacked.map_or_else(|| scope::resolve(&tree, program.size), Err) {
                 Err(reason) => stop(reason, Vec::new()),
-                Ok(scoped) => checked_and_computed(&tree, &scoped, program.size, recording),
+                Ok(scoped) => checked_and_computed(&tree, &scoped, program.size, recording, device),
             }
         }
     }
@@ -251,6 +272,7 @@ fn checked_and_computed(
     scoped: &scope::Scoped,
     size: Size,
     recording: &Recording,
+    mut device: Option<&mut (dyn kernel::Device + 'static)>,
 ) -> Outcome {
     let checked = check::check(tree, scoped);
     if let Some(reason) = checked.unstated {
@@ -267,13 +289,17 @@ fn checked_and_computed(
     let mut cells = compute::Cells::default();
     for input in recording.inputs() {
         match input {
-            Input::Tick => match compute::tick(tree, scoped, &checked.floats, size, &mut cells) {
-                Ok(value) => ticks.push(Tick {
-                    value,
-                    effects: Vec::new(),
-                }),
-                Err(reason) => return stop(reason, findings),
-            },
+            Input::Tick => {
+                let device = device.as_deref_mut();
+                let value = compute::tick(tree, scoped, &checked.floats, size, &mut cells, device);
+                match value {
+                    Ok(value) => ticks.push(Tick {
+                        value,
+                        effects: Vec::new(),
+                    }),
+                    Err(reason) => return stop(reason, findings),
+                }
+            }
         }
     }
     Outcome::Values { findings, ticks }

@@ -1,0 +1,110 @@
+//! Whole programs with a `generate`, its texels computed on the GPU and on the CPU (ADR-0119
+//! sentence 2). What they give is not stated here (AGENTS.md rule 30), only that both give the same
+//! bits. Only a GPU made of software has to: a graphics card may round otherwise (AN-03), and there
+//! the tests say how many texels differ.
+
+#[path = "../../tests/shared/rasters.rs"]
+mod rasters;
+
+use fugator::{Outcome, Program, Recording, Size, run, run_on};
+use fugator_gpu::{Compared, Gpu};
+
+/// The GPUs of this computer. Without one nothing was compared, so the test fails.
+fn gpus() -> Vec<Gpu> {
+    let gpus = Gpu::all().into_iter();
+    let gpus: Vec<Gpu> = gpus.map(|gpu| gpu.expect("a GPU gives a device")).collect();
+    assert!(
+        !gpus.is_empty(),
+        "wgpu finds no GPU, so nothing was compared; under Linux, Mesa brings one made of software (README.md)"
+    );
+    gpus
+}
+
+fn is_exact(gpu: &Gpu) -> bool {
+    gpu.is_software()
+}
+
+/// RASTER-09 to RASTER-11, GPU-11, GPU-16, AN-03: every texel has the same bits.
+#[test]
+fn every_texel_is_the_same_on_the_gpu() {
+    let recording = Recording::ticks(4);
+    for gpu in gpus() {
+        let mut compared = Compared::on(gpu);
+        for text in rasters::programs() {
+            let program = Program::new(&text);
+            let before = compared.rasters;
+            let on_the_gpu = run_on(&program, &recording, &mut compared);
+            assert_eq!(on_the_gpu, run(&program, &recording), "{text}");
+            assert!(compared.rasters > before, "{text} has a raster");
+            assert!(
+                !compared.differs() || !is_exact(compared.gpu()),
+                "{text}: {}",
+                compared.counted()
+            );
+        }
+        assert!(compared.not_finite > 0, "some leave the finite numbers");
+        println!("{}", compared.counted());
+    }
+}
+
+/// RASTER-10, RASTER-11: the place of a texel is the same in every row, layer and size, also where
+/// the texels take more than one row of workgroups.
+#[test]
+fn every_place_is_the_same_on_the_gpu() {
+    let recording = Recording::ticks(1);
+    let sizes = [
+        "(rel 1.0)",
+        "(vox 255 1 1)",
+        "(vox 1 257 1)",
+        "(vox 3 5 7)",
+        "(vox 4099 13 2)",
+        "(vox 8388607 1 1)",
+        "(vox 4096 4099 1)",
+    ];
+    for gpu in gpus() {
+        let mut compared = Compared::on(gpu);
+        for size in sizes {
+            let volume = size != "(rel 1.0)";
+            let field = if volume { "uvw" } else { "uv" };
+            let bodies = [
+                format!("(if (< p.px.y 3) p.{field}.x p.{field}.y)"),
+                if volume { "p.uvw.z" } else { "p.px.x" }.to_string(),
+            ];
+            for body in bodies {
+                let text = format!("(generate {size} (fn [p] {body}))");
+                let program = Program {
+                    text: &text,
+                    size: Size::Of(1921, 1081),
+                };
+                let on_the_gpu = run_on(&program, &recording, &mut compared);
+                assert!(
+                    matches!(on_the_gpu, Outcome::Values { .. }),
+                    "{text} has a value"
+                );
+                assert!(
+                    !compared.differs() || !is_exact(compared.gpu()),
+                    "{text}: {}",
+                    compared.counted()
+                );
+            }
+        }
+        println!("{}", compared.counted());
+    }
+}
+
+/// GPU-09: a raster that the GPU cannot compute stops the program, and the CPU, which could, does
+/// not compute it instead.
+#[test]
+fn what_the_gpu_cannot_compute_stops() {
+    let recording = Recording::ticks(1);
+    for mut gpu in gpus() {
+        for (size, body) in [("(vox 2 1 1)", "(= :a :b)"), ("(vox 8388609 1 1)", "1")] {
+            let text = format!("(generate {size} (fn [p] {body}))");
+            let program = Program::new(&text);
+            let without = run(&program, &recording);
+            assert!(matches!(without, Outcome::Values { .. }), "{text}");
+            let with = run_on(&program, &recording, &mut gpu);
+            assert!(matches!(with, Outcome::Stop { .. }), "{text}");
+        }
+    }
+}
