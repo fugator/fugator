@@ -4,6 +4,7 @@ title: "Ports, Controls und der Lauf der Islands"
 status: draft
 date: 2026-12-11
 needs:
+  - "[[56-records]]"
   - "[[60-islands]]"
 ---
 # Ports, Controls und der Lauf der Islands
@@ -60,14 +61,24 @@ def scan_control(node, scope, owner, facts):
 
 @typer('port', 'control')
 def type_read(node, t):
-    """A reader: its :init is typed like any expression; what it reads has any type (box signatures in 20-expressions)."""
+    """A reader of an output of an island of the program: what it reads and its :init have the type of the port
+    (PORT-17). Of main, show, a Control, a trigger and a device it reads any type (box signatures in
+    20-expressions), and its :init is typed like any expression."""
     parts = read_parts(node, 2 if node.items[0].text == 'port' else 1)
-    if parts is not None and option(parts[1], ':init') is not None:
-        type_of(option(parts[1], ':init'), t)
-    return ANY
+    if parts is None:
+        return ANY
+    entry = island_output(parts[0], t) if node.items[0].text == 'port' else None
+    init = option(parts[1], ':init')
+    if entry is None:
+        if init is not None:
+            type_of(init, t)
+        return ANY
+    if init is not None:
+        port_expect(port_type(entry, t), type_of(init, t), init.line, f'das :init am Leser von {entry.name.text}', t)
+    return read_type(entry, parts[1], t)
 ```
 
-Das `:init` eines Lesers liest der Prüfer der Typen wie jeden Ausdruck, auch an einem `control`; ein Name, den dort nichts bindet, hält an `library`. Ein Control, das das Programm nicht deklariert, wäre `E-PORT-03` ([[PORT-18]]):
+Liest ein Leser einen Ausgang einer Island des Programms, haben, was er liest, und sein `:init` den Typ des Ports ([[PORT-17]]). Sonst liest der Prüfer der Typen das `:init` eines Lesers wie jeden Ausdruck, auch an einem `control`; ein Name, den dort nichts bindet, hält an `library`. Ein Control, das das Programm nicht deklariert, wäre `E-PORT-03` ([[PORT-18]]):
 
 ```fuga clean open=library
 (Control hue)
@@ -350,11 +361,15 @@ Ein `prev` über Events ist ein Fehler, denn Events leben einen Tick; wo der Pr�
 
 ![[PORT-17]]
 
+![[NR-136]]
+
 ![[PORT-18]]
 
 ![[PORT-19]]
 
 ![[PORT-20]]
+
+![[NR-135]]
 
 ![[PORT-16]]
 
@@ -372,7 +387,7 @@ Ein `prev` über Events ist ein Fehler, denn Events leben einen Tick; wo der Pr�
 
 ## Senden
 
-`send` ist eine Wirkung; wie das Modell sie liest und ablegt, sagt [[62-effects]] ([[ADR-0041]]): Hinter dem Wert stehen `->` und der Name eines Ziels ([[PORT-13]]). Steht das `send` im Körper einer Island, auch in einem `fn`, der dort steht, prüft der Prüfer das Ziel mit `island_target`. Ein eigener Ausgang ist ein Ziel; was der Tick an ihn sendet, geht als Nachricht an die Leser des Ports, in der Folge des Sendens. An `show` und `system` und an einer Deklaration hält das Modell an; heißt ein eigener Ausgang wie eine Deklaration, meint das `send` den Ausgang ([[PORT-36]]). Jeder andere Name ist kein Ziel ([[PORT-15]]), auch eine Island eines anderen Moduls nicht; benutzt das Modul ein Modul, das nicht im Programm steht, kann ein solcher Name von dort kommen, und der Prüfer meldet ihn nicht ([[MOD-52]]). Ein `use` eines Moduls der Bibliothek bringt ohne `:as` keinen Namen ([[MOD-06]]) und ändert daran nichts. In einem Ausdruck von `main` ist ein Ziel, das keine Island und keine Deklaration ist, ein Ausgang von `main` ([[PORT-32]]); `main_target` merkt sich, welches `send` an einen solchen Ausgang sendet und welches an eine Island ([[PORT-33]]). Wo keine Wirkung stehen darf, im Körper eines `fn` ([[FN-02]]), im Startwert eines `prev` ([[PREV-10]]), im `:init` eines Lesers ([[PORT-31]]), hinter `:key` ([[COLL-58]]) und in einem Delegate ([[COLL-30]]), meldet das Modell ein `send` nicht als unrein ([[PURE-06]]); es hält dort an (Kasten `effect-purity` in [[62-effects]]), auch an einem `send` an den eigenen Ausgang.
+`send` ist eine Wirkung; wie das Modell sie liest und ablegt, sagt [[62-effects]] ([[ADR-0041]]): Hinter dem Wert stehen `->` und der Name eines Ziels ([[PORT-13]]). Steht das `send` im Körper einer Island, auch in einem `fn`, der dort steht, prüft der Prüfer das Ziel mit `island_target`. Ein eigener Ausgang ist ein Ziel; was der Tick an ihn sendet, hat den Typ des Ports ([[PORT-17]]) und geht als Nachricht an die Leser des Ports, in der Folge des Sendens; `island_target` merkt sich dazu den Eintrag des Ausgangs. An `show` und `system` und an einer Deklaration hält das Modell an; heißt ein eigener Ausgang wie eine Deklaration, meint das `send` den Ausgang ([[PORT-36]]). Jeder andere Name ist kein Ziel ([[PORT-15]]), auch eine Island eines anderen Moduls nicht; benutzt das Modul ein Modul, das nicht im Programm steht, kann ein solcher Name von dort kommen, und der Prüfer meldet ihn nicht ([[MOD-52]]). Ein `use` eines Moduls der Bibliothek bringt ohne `:as` keinen Namen ([[MOD-06]]) und ändert daran nichts. In einem Ausdruck von `main` ist ein Ziel, das keine Island und keine Deklaration ist, ein Ausgang von `main` ([[PORT-32]]); `main_target` merkt sich, welches `send` an einen solchen Ausgang sendet und welches an eine Island ([[PORT-33]]). Wo keine Wirkung stehen darf, im Körper eines `fn` ([[FN-02]]), im Startwert eines `prev` ([[PREV-10]]), im `:init` eines Lesers ([[PORT-31]]), hinter `:key` ([[COLL-58]]) und in einem Delegate ([[COLL-30]]), meldet das Modell ein `send` nicht als unrein ([[PURE-06]]); es hält dort an (Kasten `effect-purity` in [[62-effects]]), auch an einem `send` an den eigenen Ausgang.
 
 ```python
 def island_of(scope):
@@ -386,8 +401,8 @@ def island_target(node, target, head, facts):
     declared = target in declared_names(facts.top)
     if target in ('show', 'system'):
         leave_open(facts, 'builtin-targets', f'send an {target} in Zeile {node.line}')
-    elif target in outputs:
-        return                                            # the own output, also where a declaration has its name (PORT-36)
+    elif target in outputs:                               # the own output, also where a declaration has its name (PORT-36)
+        facts.note('own-sends', (node, next(e for e in entries(head, ':out') if e.name.text == target)))
     elif declared:
         leave_open(facts, 'sources', f'send an {target} in Zeile {node.line}')
     elif not from_outside(node, facts):                   # else the module may bring it (MOD-52)
@@ -689,7 +704,7 @@ def compute(islands, name, k, cells, size=None):
         head = islands.heads.get(name)
         value, cells, effects = tick(islands.trees, cells, turn_of(islands, name, k, head.body if head else None), size)
         outputs = {e.name.text: e for e in entries(head, ':out')} if head else islands.heads.main
-        sent = [(port, of_port(outputs[port], v, f'{name} sendet') if head else v) for port, v, line in effects if port in outputs]
+        sent = [(port, of_port(outputs[port], v, f'{name} sendet', islands.trees) if head else v) for port, v, line in effects if port in outputs]
     for n, (port, v) in enumerate(sent):
         islands.post(Letter(Message(name, k, n, clock.time(k)), port, v, clock.begins(k)))
     for told in TOLD:

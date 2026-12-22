@@ -121,6 +121,9 @@ def option_case(case, size):
 BARE['Some'] = BARE['None'] = lambda node, t: bare_name(node.text, t.use_at[node.path], t, 'E-AUFRUF-02')
 LIBRARY_CASES['Some'], LIBRARY_CASES['None'] = option_case('Some', 1), option_case('None', 0)
 CASES.append(lambda typ, t: {'Some': [typ.args[0]], 'None': []} if isinstance(typ, Con) and typ.name == OPTION else None)
+HOLDS[OPTION] = lambda value, args, holds: (isinstance(value, Case) and len(args) == 1 and
+                                            (value.name == 'None' and not value.payload or
+                                             value.name == 'Some' and len(value.payload) == 1 and holds(value.payload[0], args[0])))
 KEYS.append(lambda typ, t: is_key(resolved(typ.args[0]), t) if isinstance(typ, Con) and typ.name == OPTION else None)
 KEY_PARTS.append(lambda typ, t: typ.args if isinstance(typ, Con) and typ.name == OPTION else None)
 ```

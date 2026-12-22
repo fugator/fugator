@@ -76,5 +76,5 @@ def eval_port(node, env, run):
     every = events_of(port_kind(entry)) if is_events(entry) or all_read(pairs) else None
     offset = own_offset(turn, q.text, option(pairs, ':offset'), offset_of(turn.head, option(pairs, ':offset'))) if is_events(entry) else 0
     return read_port(turn, q.text, n.text, every, offset,
-                     lambda: of_port(entry, start_value(option(pairs, ':init'), entry.get(':init'), env, run), 'Startwert'), node)
+                     lambda: of_port(entry, start_value(option(pairs, ':init'), entry.get(':init'), env, run), 'Startwert', turn.islands.trees), node)
 ```
