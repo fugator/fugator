@@ -1,6 +1,6 @@
 //! What the model says to a program, and how the engine's answer is judged against it (ADR-0054).
 
-use fugator::{Effect, Finding, Outcome, Size, Value};
+use fugator::{Effect, Finding, Outcome, Size, Texels, Value};
 
 use crate::json::{Json, parse};
 
@@ -180,6 +180,24 @@ pub fn shown_value(value: &Value) -> String {
         Value::Size(sides) => {
             let sides: Vec<String> = sides.iter().map(u32::to_string).collect();
             sides.join("x")
+        }
+        Value::Raster { size, texels } => {
+            let texels: Vec<String> = match texels {
+                Texels::Int(v) => v.iter().map(|&x| shown_value(&Value::Int(x))).collect(),
+                Texels::Float(v) => v.iter().map(|&x| shown_value(&Value::Float(x))).collect(),
+                Texels::Bool(v) => v.iter().map(|&x| shown_value(&Value::Bool(x))).collect(),
+            };
+            // The rows of each layer, `;` between texels, `|` between rows, `||` between layers.
+            let rows: Vec<String> = texels
+                .chunks(size[0] as usize)
+                .map(|row| row.join(";"))
+                .collect();
+            let layers: Vec<String> = rows
+                .chunks(size[1] as usize)
+                .map(|layer| layer.join("|"))
+                .collect();
+            let size = shown_value(&Value::Size(size.clone()));
+            format!("{size}[{}]", layers.join("||"))
         }
     }
 }

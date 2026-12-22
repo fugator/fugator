@@ -3,8 +3,10 @@
 //! Only what the value of `main` and the cells need is computed (INCR-01, INCR-27): a binding when
 //! its name is first read, or with its `let` where a cell runs with it, once in the tick (LET-05).
 
+use super::raster::field_of_a_place;
 use super::{Task, Walk};
-use crate::column::Column;
+use crate::column::{Column, Data};
+use crate::read::Item;
 
 impl Walk<'_, '_> {
     /// The expression that a use of a name reads.
@@ -13,9 +15,15 @@ impl Walk<'_, '_> {
     }
 
     pub(super) fn compute_name(&self, instance: usize, used: usize, active: Vec<bool>) -> Column {
-        Column {
-            active,
-            ..self.read(instance, used)
+        let column = self.read(instance, used);
+        let Item::Leaf(text) = self.tree.nodes()[self.scoped.uses[used].node].item else {
+            unreachable!("a name is a leaf")
+        };
+        match (&column.data, text.split_once('.')) {
+            (Data::Place(places), Some((_, field))) => {
+                Column::new(field_of_a_place(places, field), active)
+            }
+            _ => Column { active, ..column },
         }
     }
 

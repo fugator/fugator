@@ -138,6 +138,25 @@ pub enum Value {
     Keyword(String),
     /// A size: how many texels it has in each direction (RASTER-04).
     Size(Vec<u32>),
+    /// A raster (RASTER-01).
+    Raster {
+        /// How many texels it has in each direction.
+        size: Vec<u32>,
+        /// Its texels, those of the first row first, and in a volume those of the first layer
+        /// (RASTER-10).
+        texels: Texels,
+    },
+}
+
+/// The texels of a raster, all of one type (RASTER-09).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Texels {
+    /// `Int`.
+    Int(Vec<i32>),
+    /// `Float`.
+    Float(Vec<f32>),
+    /// `Bool`.
+    Bool(Vec<bool>),
 }
 
 /// An effect of a tick. There is none yet.

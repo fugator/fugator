@@ -2,7 +2,7 @@
 //! (AGENTS.md rule 30). What such a program gives is not stated here; the comparison with the
 //! model judges that.
 
-use fugator::{Outcome, Program, Recording, Size, Value, run};
+use fugator::{Outcome, Program, Recording, Size, Texels, Value, run};
 
 const TICKS: usize = 4;
 
@@ -23,6 +23,39 @@ fn sides(text: &str, size: Size) -> Vec<u32> {
     let first = all.next().expect("a tick");
     assert!(all.all(|sides| sides == first), "{text}");
     first
+}
+
+/// The bits of a value that a texel can have.
+fn bits(value: &Value) -> String {
+    match value {
+        Value::Float(x) => format!("Float {:08x}", x.to_bits()),
+        other => format!("{other:?}"),
+    }
+}
+
+/// The value of each tick.
+fn values(text: &str, size: Size) -> Vec<Value> {
+    let outcome = answer(text, size);
+    let Outcome::Values { ticks, .. } = outcome else {
+        panic!("no values for {text}: {outcome:?}");
+    };
+    ticks.into_iter().filter_map(|tick| tick.value).collect()
+}
+
+/// The size of the raster of each tick, and the bits of its texels.
+fn rasters(text: &str, size: Size) -> Vec<(Vec<u32>, Vec<String>)> {
+    let texels = |texels| -> Vec<Value> {
+        match texels {
+            Texels::Int(of) => of.into_iter().map(Value::Int).collect(),
+            Texels::Float(of) => of.into_iter().map(Value::Float).collect(),
+            Texels::Bool(of) => of.into_iter().map(Value::Bool).collect(),
+        }
+    };
+    let ticks = values(text, size).into_iter().map(|value| match value {
+        Value::Raster { size, texels: of } => (size, texels(of).iter().map(bits).collect()),
+        other => panic!("no raster for {text}: {other:?}"),
+    });
+    ticks.collect()
 }
 
 /// The findings as code and line, where the program has an error.
@@ -255,5 +288,123 @@ fn every_program_of_rasters_has_one_answer() {
                 }
             }
         }
+    }
+}
+
+/// Bodies of a delegate, with names that both branches of an `if` read, closures and calls.
+const BODIES: &[&str] = &[
+    "p.px.x",
+    "(+ (* 10 p.px.y) (- p.size.x p.px.x))",
+    "(* (+ p.uv.x 0.1) (- p.uv.y 0.7))",
+    "(< p.uv.x p.uv.y)",
+    "(let [a (* p.px.x p.px.x) b (+ a p.px.y)] (if (< a b) (if (= a 4) b a) (- b a)))",
+    "(let [a (/ 1.0 (+ p.uv.x p.uv.y))] (if (< p.uv.x 0.5) (if (< p.uv.y 0.5) a 1.0) (* a a)))",
+    "(let [f (fn [x] (+ x p.px.y)) g (fn [x] (f (* x p.px.x)))] (if (= p.px.x 1) (f 2) (g 3)))",
+    "(let [add (fn [k] (fn [x] (+ x k))) f (add p.px.x) g (add p.px.y)] (- (f 1) (g 5)))",
+    "(let [a 7] (if (= p.px.x 100) (mod 7 0) a))",
+    "(twice (if (= (mod p.px.x 2) 0) p.uv.x 3.0))",
+    "(let [f (fn [x] (twice (twice x)))] (if (< p.uv.x 0.3) (f p.uv.y) (twice (f p.uv.x))))",
+];
+
+const DEFOPS: &str = "(defop twice [(x Float)] -> Float (if (< x 1.0) (+ x x) (* x 2.0))) ";
+
+/// RASTER-09 to RASTER-11: each texel is what the body gives on the top level with the numbers of
+/// its place written into it.
+#[test]
+fn a_texel_is_the_body_with_its_place_written_in() {
+    for body in BODIES {
+        for (width, height) in [(1, 1), (3, 2), (5, 4)] {
+            let text = format!("{DEFOPS}(generate (rel 1.0) (fn [p] {body}))");
+            let mut each = Vec::new();
+            for y in 0..height {
+                for x in 0..width {
+                    let middle = |of: u32, all: u32| (of as f32 + 0.5) / all as f32;
+                    let written = body
+                        .replace("p.px.x", &x.to_string())
+                        .replace("p.px.y", &y.to_string())
+                        .replace("p.size.x", &width.to_string())
+                        .replace("p.uv.x", &format!("{:?}", middle(x, width)))
+                        .replace("p.uv.y", &format!("{:?}", middle(y, height)));
+                    let of = values(&format!("{DEFOPS}{written}"), Size::Without);
+                    each.push(bits(&of[0]));
+                }
+            }
+            let raster = &rasters(&text, Size::Of(width, height))[0];
+            assert_eq!(raster, &(vec![width, height], each), "{body}");
+        }
+    }
+}
+
+/// RASTER-10: what reads only the place of a texel, and not the size, gives the same in a raster of
+/// another size, also in a large one.
+#[test]
+fn a_larger_raster_has_the_same_texels_at_the_same_places() {
+    let body = "(let [a (* p.px.x 1000)] (if (< p.px.x p.px.y) (+ a p.px.y) (- p.px.y a)))";
+    let text = format!("(generate (rel 1.0) (fn [p] {body}))");
+    let (_, large) = rasters(&text, Size::Of(130, 70)).swap_remove(0);
+    for (width, height) in [(1, 1), (7, 5), (41, 26), (64, 32), (130, 9)] {
+        let (_, small) = rasters(&text, Size::Of(width, height)).swap_remove(0);
+        for (y, row) in small.chunks(width as usize).enumerate() {
+            assert_eq!(row, &large[130 * y..][..width as usize], "row {y}");
+        }
+    }
+}
+
+/// RASTER-04: in a volume the layers lie behind one another, each like a texture of its two sides.
+#[test]
+fn a_layer_of_a_volume_is_a_texture() {
+    for body in ["(+ p.px.x (* p.px.y 10))", "(< p.px.y p.px.x)"] {
+        let of = format!("(fn [p] {body})");
+        let flat = rasters(&format!("(generate (rel 1.0) {of})"), Size::Of(4, 3));
+        let deep = rasters(&format!("(generate (vox 4 3 5) {of})"), Size::Without);
+        assert_eq!(deep[0].1.len(), 5 * flat[0].1.len());
+        for layer in deep[0].1.chunks(12) {
+            assert_eq!(layer, flat[0].1, "{body}");
+        }
+    }
+}
+
+/// GPU-13, INCR-01: what stands outside the delegate has one value in the tick, in every texel the
+/// one it has there.
+#[test]
+fn a_name_from_outside_is_the_same_in_every_texel() {
+    for outside in [
+        "(let [n (+ (prev n 0) 1)] n)",
+        "(let [g (not (prev g false))] (if g 1.5 2.5))",
+        "(let [g (not (prev g false))] (every-when g (let [n (+ (prev n 0) 1)] n)))",
+        "(entered?)",
+        "(twice 0.3)",
+    ] {
+        let alone = values(&format!("{DEFOPS}{outside}"), Size::Without);
+        for delegate in [
+            "(fn [p] o)",
+            "(fn [p] (let [f (fn [] o)] (f)))",
+            "(fn [p] (if (= p.px.x 1) o (if (= p.px.y 1) o o)))",
+        ] {
+            let text = format!("{DEFOPS}(let [o {outside}] (generate (vox 40 3 10) {delegate}))");
+            for ((_, texels), value) in rasters(&text, Size::Without).iter().zip(&alone) {
+                assert!(texels.iter().all(|texel| *texel == bits(value)), "{text}");
+            }
+        }
+    }
+}
+
+/// The size of a raster is the size it was generated with.
+#[test]
+fn a_raster_has_the_size_it_is_generated_with() {
+    for size in ["(rel 1.0)", "(rel 0.3)", "(vox 2 -1 3)"] {
+        let given = sides(size, Size::Of(7, 5));
+        for around in ["(size-of RASTER)", "(let [r RASTER] (size-of r))"] {
+            let text = around.replace("RASTER", &format!("(generate {size} (fn [p] true))"));
+            assert_eq!(sides(&text, Size::Of(7, 5)), given, "{text}");
+        }
+        let text = format!("(generate {size} (fn [p] 1))");
+        let raster = &rasters(&text, Size::Of(7, 5))[0];
+        assert_eq!(raster.0, given, "{text}");
+        assert_eq!(
+            raster.1.len() as u32,
+            given.iter().product::<u32>(),
+            "{text}"
+        );
     }
 }

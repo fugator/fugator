@@ -15,6 +15,7 @@
 //! instance knows for each of its lanes which one is meant there, always in the next instance
 //! outward.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use super::cells::Key;
@@ -62,6 +63,8 @@ pub(super) struct Frame {
     lanes: usize,
     /// Whether no state can arise in it.
     stateless: bool,
+    /// The instance of a delegate whose texels it computes, itself or one that calls it.
+    delegate: Option<usize>,
     /// For the call of a `fn`, the instance the `fn` stands in: what its code does not hold is
     /// found there (FN-03).
     around: Option<(usize, Lanes)>,
@@ -82,6 +85,7 @@ impl Frame {
             base: 0,
             lanes: 1,
             stateless: false,
+            delegate: None,
             around: None,
             columns: vec![None; nodes],
             branch: None,
@@ -225,7 +229,7 @@ impl<'t> Walk<'t, '_> {
             }
             None => {
                 let lanes = self.frames[&instance].lanes;
-                let callee = self.make(at, of, lanes)?;
+                let callee = self.make(at, of, lanes, false)?;
                 self.called.insert(at, callee);
                 callee
             }
@@ -252,12 +256,13 @@ impl<'t> Walk<'t, '_> {
         }
     }
 
-    /// A new instance for the call at this place.
+    /// A new instance for the call, or the `generate`, at this place.
     pub(super) fn make(
         &mut self,
         at: Key,
         of: Callee,
         lanes: usize,
+        delegate: bool,
     ) -> Result<usize, &'static str> {
         let scoped = self.scoped;
         let (base, recursive) = match of.code {
@@ -269,7 +274,7 @@ impl<'t> Walk<'t, '_> {
         };
         let frame = &self.frames[&at.0];
         let deep = frame.deep + usize::from(recursive);
-        let stateless = frame.stateless || of.around.is_some();
+        let (stateless, around) = (frame.stateless || of.around.is_some(), frame.delegate);
         let columns = vec![None; scoped.ends[base] - base];
         self.places += weight(&columns, lanes);
         if self.frames.len() >= MOST_INSTANCES || self.places > MOST_PLACES {
@@ -289,6 +294,7 @@ impl<'t> Walk<'t, '_> {
             base,
             lanes,
             stateless,
+            delegate: if delegate { Some(callee) } else { around },
             around: of.around,
             columns,
             branch: of.branch,
@@ -296,6 +302,28 @@ impl<'t> Walk<'t, '_> {
         };
         self.frames.insert(callee, frame);
         Ok(callee)
+    }
+
+    /// Takes away the instance of a delegate, and those that computed its texels with it.
+    pub(super) fn forget(&mut self, delegate: usize) {
+        let made = self.frames.range(delegate..);
+        let made = made.filter(|(_, frame)| frame.delegate == Some(delegate));
+        let gone: Vec<usize> = made.map(|(&instance, _)| instance).collect();
+        fn clear<V>(map: &mut BTreeMap<Key, V>, instance: usize) {
+            let inside = map.range((instance, 0)..=(instance, usize::MAX));
+            let inside: Vec<Key> = inside.map(|(&key, _)| key).collect();
+            for key in inside {
+                map.remove(&key);
+            }
+        }
+        for instance in gone {
+            let frame = self.frames.remove(&instance).expect("it computed");
+            self.places -= weight(&frame.columns, frame.lanes);
+            clear(&mut self.begun, instance);
+            clear(&mut self.called, instance);
+            clear(&mut self.extents, instance);
+            clear(&mut self.generated, instance);
+        }
     }
 
     /// The last expression of the body that this instance computes for its call.

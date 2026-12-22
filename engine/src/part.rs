@@ -5,8 +5,7 @@
 //! part it lacks names the reason. The parts it has are the leaves that are values, the calls of
 //! the eight operators, `let`, `do`, the names they bind, `if`, `prev`, `reset-when`,
 //! `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls, `|>`, and of
-//! rasters `rel`, `vox`, `size-of` and `generate`, which `compute/` does not compute yet but for
-//! the sizes.
+//! rasters `rel`, `vox`, `size-of` and `generate`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
@@ -21,7 +20,7 @@ pub(crate) const HOLES: &str = "holes";
 /// `40-state`).
 pub(crate) const REWRITES: &str = "rewrites";
 pub(crate) const COLLECTIONS: &str = "collections";
-/// Computing with rasters: `generate`, `select`, `texel`, `sample` and the size of a raster.
+/// What computes with the texels of a raster: `select`, `texel` and `sample`.
 pub(crate) const RASTERS: &str = "rasters";
 const STORED: &str = "stored";
 /// A block with lines `;; ===`: versions of a program and their runs (ADR-0076).

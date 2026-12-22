@@ -43,12 +43,12 @@ use std::collections::BTreeMap;
 
 use crate::check::NON_FINITE;
 use crate::column::{Code, Column, Data, Extent};
-use crate::part::RASTERS;
 use crate::read::{Item, Tree};
 use crate::scope::{Role, Scoped};
 use crate::{Size, Value};
 use cells::Key;
 use instances::{Frame, Lanes, TOP};
+use raster::Generated;
 
 pub(crate) use cells::Cells;
 
@@ -102,6 +102,8 @@ struct Walk<'t, 'a> {
     size: Size,
     /// For a `rel` or a `vox`, the size it gives in each lane.
     extents: BTreeMap<Key, Vec<Extent>>,
+    /// For a `generate`, the rasters it gives, as far as they are computed.
+    generated: BTreeMap<Key, Generated>,
 }
 
 /// The value of `main` in one tick, none where `main` is empty (TICK-04), or the reason to stop.
@@ -138,6 +140,7 @@ pub(crate) fn tick(
         called: BTreeMap::new(),
         size,
         extents: BTreeMap::new(),
+        generated: BTreeMap::new(),
     };
     walk.walk(last)?;
     let value = walk.computed((TOP, last)).value(0);
@@ -214,7 +217,9 @@ impl<'t> Walk<'t, '_> {
             } => self.begin_call(at, *defop, args, (*branch, *reader), active)?,
             Role::Rel(k) => self.begin_size(at, &[*k], active)?,
             Role::Vox(sides) => self.begin_size(at, sides, active)?,
-            Role::SizeOf(_) | Role::Generate { .. } => return Err(RASTERS),
+            Role::Generate { size, delegate } => {
+                self.begin_generate(at, *size, *delegate, active)?
+            }
             _ => false,
         };
         if begun {
@@ -255,6 +260,10 @@ impl<'t> Walk<'t, '_> {
             Role::Call { defop, args, .. } => self.needs_of_call(at, *defop, args, active),
             Role::Rel(k) => Task::each(instance, [*k], active),
             Role::Vox(sides) => Task::each(instance, *sides, active),
+            Role::SizeOf(raster) => Task::each(instance, [*raster], active),
+            Role::Generate { size, delegate } => {
+                self.needs_of_generate(at, *size, *delegate, active)
+            }
             _ => Vec::new(),
         }
     }
@@ -294,6 +303,8 @@ impl<'t> Walk<'t, '_> {
             } => self.compute_function(instance, Code::Defop(*defop), *branch, *reader, active),
             Role::Call { .. } | Role::Apply(_) => self.compute_called(at, active),
             Role::Rel(_) | Role::Vox(_) => self.compute_size(at, active),
+            Role::SizeOf(raster) => self.compute_size_of((instance, *raster), active),
+            Role::Generate { .. } => self.compute_generate(at, active),
             _ => unreachable!("the checker passes no other expression"),
         }
     }

@@ -14,7 +14,9 @@
 //! There is no mask `valid`: no value among these parts can be missing. A hole comes with the box
 //! `holes` and would bring it.
 
-use crate::Value;
+use std::rc::Rc;
+
+use crate::{Texels, Value};
 
 /// The values of a column, one for each lane, all of one type.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +28,35 @@ pub(crate) enum Data {
     Keyword(Vec<String>),
     Function(Vec<Function>),
     Size(Vec<Extent>),
+    Place(Vec<Place>),
+    Raster(Vec<Raster>),
+}
+
+impl Data {
+    /// How many lanes it has.
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Data::Int(v) => v.len(),
+            Data::Float(v) => v.len(),
+            Data::Bool(v) => v.len(),
+            Data::String(v) => v.len(),
+            Data::Keyword(v) => v.len(),
+            Data::Function(v) => v.len(),
+            Data::Size(v) => v.len(),
+            Data::Place(v) => v.len(),
+            Data::Raster(v) => v.len(),
+        }
+    }
+
+    /// Puts the values of more texels behind these.
+    pub(crate) fn append(&mut self, more: Data) {
+        match (self, more) {
+            (Data::Int(texels), Data::Int(more)) => texels.extend(more),
+            (Data::Float(texels), Data::Float(more)) => texels.extend(more),
+            (Data::Bool(texels), Data::Bool(more)) => texels.extend(more),
+            _ => unreachable!("the checker gives the texels of a raster one type"),
+        }
+    }
 }
 
 /// A size: how many texels in each of its two or three directions (RASTER-04).
@@ -47,6 +78,28 @@ impl Extent {
         let volume = self.sides[2] > 0;
         &self.sides[..if volume { 3 } else { 2 }]
     }
+
+    /// How many texels a raster of this size has.
+    pub(crate) fn texels(&self) -> u128 {
+        self.sides().iter().map(|&side| u128::from(side)).product()
+    }
+}
+
+/// The place `p` of a texel that the delegate of a `generate` gets (RASTER-09).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Place {
+    /// The size of the raster.
+    pub(crate) size: Extent,
+    /// Which texel it is in each direction, counted from 0 (RASTER-10).
+    pub(crate) texel: [u32; 3],
+}
+
+/// A raster (RASTER-01).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Raster {
+    pub(crate) size: Extent,
+    /// Its texels in the order of [`Value::Raster`].
+    pub(crate) texels: Rc<Data>,
 }
 
 /// A function value (FN-05): its code, which is fixed by the text, and where it stands: there it
@@ -113,6 +166,8 @@ impl Column {
             Data::Keyword(v) => Data::Keyword(pick(v, lanes)),
             Data::Function(v) => Data::Function(pick(v, lanes)),
             Data::Size(v) => Data::Size(pick(v, lanes)),
+            Data::Place(v) => Data::Place(pick(v, lanes)),
+            Data::Raster(v) => Data::Raster(pick(v, lanes)),
         };
         Column {
             data,
@@ -164,6 +219,8 @@ impl Column {
             Data::Keyword(_) => of!(Keyword),
             Data::Function(_) => of!(Function),
             Data::Size(_) => of!(Size),
+            Data::Place(_) => of!(Place),
+            Data::Raster(_) => of!(Raster),
         };
         Column::new(data, active.to_vec())
     }
@@ -201,6 +258,16 @@ impl Column {
             Data::String(v) => Value::String(v[lane].clone()),
             Data::Keyword(v) => Value::Keyword(v[lane].clone()),
             Data::Size(v) => Value::Size(v[lane].sides().to_vec()),
+            Data::Raster(v) => Value::Raster {
+                size: v[lane].size.sides().to_vec(),
+                texels: match &*v[lane].texels {
+                    Data::Int(v) => Texels::Int(v.clone()),
+                    Data::Float(v) => Texels::Float(v.clone()),
+                    Data::Bool(v) => Texels::Bool(v.clone()),
+                    _ => unreachable!("the checker gives a raster its texels"),
+                },
+            },
+            Data::Place(_) => unreachable!("the checker lets no place out of its delegate"),
             Data::Function(_) => unreachable!("the checker lets no function be a value of main"),
         }
     }

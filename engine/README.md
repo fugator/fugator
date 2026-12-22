@@ -19,8 +19,8 @@ strings, keywords), calls of the eight operators `+ - * / mod < = not` (`20-expr
 them, gives the findings, and computes `main` for each tick
 (`20-expressions`, "Der Tick"); where `main` has no expression, a tick has no value (TICK-04). It
 computes a binding only where the value of `main` or a cell needs it (INCR-01), once in the tick.
-It computes in columns with masks (ADR-0053 sentence 5); a program without `for-each` is a column
-of length 1. The warnings at run time (NUM-04, NUM-16) it does not give yet, and the model does
+It computes in columns with masks (ADR-0053 sentence 5): the top level is a column of length 1, and
+what a `generate` computes has a lane for each texel. The warnings at run time (NUM-04, NUM-16) it does not give yet, and the model does
 not show them either.
 
 An `if` computes its condition and each branch that a lane takes; in the other a cell keeps what it
@@ -53,14 +53,16 @@ Of rasters (`67-rasters`) it reads and checks `rel`, `vox`, `size-of` and `gener
 computes on the GPU because a `generate` does (`66-gpu`, GPU-05): state in a delegate (RASTER-14),
 recursion and strings there or in what is called from there (GPU-37, GPU-41), a raster as the
 condition of a form (GPU-30, RASTER-41), and a `(rel k)` without a size of reference (RASTER-17).
-It computes the sizes that `rel` and `vox` give (RASTER-18, RASTER-20), and no texels yet.
+It computes the sizes (RASTER-18, RASTER-20) and the texels, each from its place `p` (RASTER-09 to
+RASTER-11), 1024 at a time, so that a large raster takes no more memory than its texels.
 
 The engine keeps its own stack over the calls, so no program makes it recurse with them. It stops
 for `depth` at recursion that goes further (PURE-30), for `more instances than the engine counts`
-where a tick would hold more than 4096 instances or 4 194 304 places in their columns, for
-`instances` where a program without an error calls an operator with state at more than one place,
-one of them in a branch (box of `52-defop`, DEFOP-04), and for `fn-flow` where a program with
-both forms gives the value of a `fn` another way to its calls than the hints follow.
+where a tick would hold more than 4096 instances or 4 194 304 places in their columns, sixteen
+lanes of a place counted as one more, for `instances` where a program without an error calls an
+operator with state at more than one place, one of them in a branch (box of `52-defop`, DEFOP-04),
+and for `fn-flow` where a program with both forms gives the value of a `fn` another way to its
+calls than the hints follow.
 
 Every other program it stops at. In this order:
 
@@ -129,20 +131,19 @@ Every other program it stops at. In this order:
      two rasters beside each other whose texels the text does not show to be alike. No rule says
      it; the model stops there or lets the value stand (box `raster-signatures`, #361);
    - `lifting`: an operator that meets a raster (RASTER-29, #392);
-   - `findings on GPU bodies`: state in a delegate that a name stands for, for which the model
+   - `findings on GPU bodies` (#449): state in a delegate that a name stands for, for which the model
      gives one finding fewer than RASTER-14 says, and a `defop` that a GPU body names without
      calling it, which the model does not follow (GPU-37, GPU-41).
-7. Without an error it is computed. It stops for `rasters` where a tick needs a texel or the size
-   of a raster (#390, #392), and for `larger sizes than the engine counts` at a `(rel k)` with a side
-   beyond what 32 bits hold. It stops where the program is not determined: for `non-finite`
-   at a number that is infinity or NaN, or at a literal with a point that rounds to infinity
-   wherever it stands (NUM-10), for `NR-92` at a literal of type `Int` outside its range, for
-   `library` at `<` between two values that are no numbers and at a `pulse-every` with `:phase`,
-   and for `NR-88` at a `(pulse-every n)` or `(every n k)` whose `n` is no `Int` of at least 1
-   written in the text, and for `NR-93` where the value of `main` is a function. And it stops
-   for `literal beyond Float` at a literal of type `Float` without a point that rounds to infinity: NUM-10 makes the program
-   undetermined, but the model gives values there, as its check looks only at literals with a point
-   (#363).
+7. Without an error it is computed. It stops for `larger sizes than the engine counts` at a
+   `(rel k)` with a side beyond what 32 bits hold and at a raster of more than 33 554 432 texels.
+   It stops where the program is not determined: for `non-finite` at a number that is infinity or
+   NaN, or at a literal with a point that rounds to infinity wherever it stands (NUM-10), for
+   `NR-92` at a literal of type `Int` outside its range, for `library` at `<` between two values
+   that are no numbers and at a `pulse-every` with `:phase`, for `NR-88` at a `(pulse-every n)` or
+   `(every n k)` whose `n` is no `Int` of at least 1 written in the text, and for `NR-93` where the
+   value of `main` is a function. And it stops for `literal beyond Float` at a literal of type
+   `Float` without a point that rounds to infinity: NUM-10 makes the program undetermined, but the
+   model gives values there, as its check looks only at literals with a point (#363).
 
 Every reason at which the model gives values or reports an error among the programs compared
 stands in `conformance/stops.txt` with the issue that brings its part or asks its question; a line
