@@ -532,3 +532,40 @@ Zwei Nummern ändern sich, weil das Paket „Dateien, Filme und Uhrzeit“ (Pull
 - Aus `W-HINWEIS-24` (Zustand in einer Bindung oder Handlung) wird `W-HINWEIS-26`, aus `W-HINWEIS-25` (Schritte hinter einem, der nie endet) wird `W-HINWEIS-27`. Das betrifft S21 und S23, ihre Beispiele und die Karten 1 und 3.
 
 Als Nächstes fragt eine Karte, ob gebaut wird.
+
+## Nachtrag 2, 22.12.2026, 22:40 UTC: was der Bau ergab
+
+Johannes hat um 21:36:45 UTC auf der Karte „Soll ich die Abläufe jetzt ins Modell bauen?“ „Ja, bauen“ gewählt. Gebaut ist auf dem Stand von Pull Request 350 (`ace2eea`). Die Sätze S1 bis S36 sind die Regeln STEP-01 bis STEP-36, jede mit derselben Nummer.
+
+**Die Sätze bleiben ganz.** „Was der Bau ändert“ sagte, Sätze, die zwei Dinge sagen, würden zwei Regeln. Das wären neue Wortlaute gewesen, die hier niemand gelesen hat. Jeder Satz ist deshalb eine Regel, mit Beispielen zu jedem seiner Teile.
+
+**Was beim Bauen offen war und die Sätze nicht sagten**, steht in dreizehn weiteren Regeln. Johannes hat keine davon genannt:
+
+- **STEP-37** „Jede Handlung, jeder Warteschritt, jeder Schritt, der dauert, und alles, was der Ablauf an einem `let`, `if`, `when`, `match` oder `repeat` rechnet, ist für `(entered?)` ein eigener Kontext; er tritt ein, so oft der Ablauf dort ankommt.“ Folgt aus Karte 6: Ein Schritt beginnt jedes Mal neu, und `(entered?)` fragt nach dem Beginn.
+- **STEP-38** „Ein `together` gibt seinem Ablauf den Wert `()`, und ebenso gibt ihn jeder Warteschritt in ihm.“ In einem `together` steht der Ablauf in mehreren Schritten zugleich, und keiner von ihnen ist der, dessen Wert gilt. Wer zwei Werte zugleich will, schreibt zwei Abläufe.
+- **STEP-39** „`:timeout` steht an einem `wait-for` oder an einem `stay` mit `:until` und ohne `:for`; sonst ist es `E-FORM-03`.“ Bei S13 stand das nur in der Tabelle unter Karte 1.
+- **STEP-40** „Jeder Schritt hat als Ausdruck den Typ `Unit`, auch der letzte eines Ablaufs; sonst ist es `E-TYP-08`.“ Folgt aus S14 und [[LET-12]]; neu ist nur „auch der letzte“, denn der letzte Schritt ist nicht der Wert des Ablaufs.
+- **STEP-41** „Ein Swap ordnet Zustand in einem Warteschritt oder in einem Schritt, der dauert, dem Gegenstück dieses Schritts zu.“
+- **STEP-42** „Einen Schritt, der dauert, paart ein Swap wie einen Warteschritt, aber nie mit einem.“ S34 sprach nur von Warteschritten.
+- **STEP-43** „Hat ein Schritt, in dem der Ablauf steht, kein Gegenstück, ist aller Zustand dieses Ablaufs ein Verlust, und nach der Bestätigung beginnt er von vorn.“ S34 sagt „ist die Stelle des laufenden ein Verlust“; hier steht, was das für Namen, Runden und die anderen Teile eines `together` heißt.
+- **STEP-44** „Ein `repeat :times n`, das ein Swap neu um den laufenden Schritt legt, rechnet `n` im ersten Tick nach dem Swap und zählt die laufende Runde als erste.“
+- **STEP-45** „Ein Name, den ein Ablauf hält, ist keine Funktion; sonst ist es `E-FUNKTION-02`.“ Eine Funktion in einer Zelle gibt es nicht ([[FN-19]]).
+- **STEP-46** „Ein Name, den ein Ablauf hält, trägt keine Events; sonst ist es `E-ZUSTAND-01`.“ Events leben einen Tick.
+- **STEP-47** „Ein `stay` mit `:for` hat als Ausdruck den Typ `Unit`, auch wenn sein `c` eine `Option` ist.“ Endet es durch seine Dauer, gibt es kein `x` aus `(Some x)`.
+- **STEP-48** „Bindet in der neuen Fassung ein Muster um den laufenden Schritt einen Namen, den die alte dort nicht bindet, ist die Stelle des laufenden ein Verlust.“ S35 sprach nur vom `let`.
+- **STEP-49** „`wait`, `wait-for`, `stay`, `repeat` und `together` haben wie eine Kernform genau die Schreibweise, die ihr Kapitel nennt, und stehen in keiner Kette von `|>`; sonst ist es `E-FORM-03`.“
+
+**Wo ein Beispiel der Tabelle anders ausgeht:**
+
+- S36: Der Ablauf im Delegate von `generate` gibt nicht nur `E-ABLAUF-01`, sondern dazu `E-LIFT-02` und `E-REIN-01`, die dort heute schon stehen.
+- S30 und S31 hält das Modell am Kasten `holes` an: Was ein Loch `_` rechnet, kommt erst mit Pull Request 407 (Löcher und Fehler). Die Werte der Tabelle gelten, sobald er auf `main` ist.
+- S21 und S23 haben die Nummern aus Nachtrag 1.
+
+**Wie der Bau einzelne Sätze liest:**
+
+- S5 geht S28 vor: Ein `let` oder `do`, das selbst ein Schritt ist und in dem einer warten kann, geht der Ablauf durch, auch wenn es mit einem Schritt endet, der dauert.
+- S20 und S21: „Endet nie“ gilt einem Schritt, wenn jeder Weg durch ihn zu einem `(stay k)` oder einem `repeat` ohne `:times` kommt, etwa ein `if`, in dem beide Zweige so enden.
+- S23: Den Hinweis gibt es auch für einen Namen, dessen Ausdruck mit `prev` auf sich selbst zurückblickt, denn auch das zählt nicht mit.
+- S25: Ein Aufruf zählt mit den Schritten des Ablaufs, mit dem sein Operator endet.
+- [[DEFOP-04]]: Derselbe Operator mit Zustand in zwei Schritten ist kein Fall für die Warnung `W-ZUSTAND-01`, an der das Modell anhält, denn in einem Schritt friert nichts ein.
+- [[INCR-22]]: Was in einem Schritt steht, darf die Runtime neu rechnen, wenn der Ablauf wiederkommt.

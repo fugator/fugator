@@ -56,6 +56,7 @@ HISTORY = ('brainstorming', 'research')              # never changed by a defect
 FENCE = '`' * 3
 SIZE = 4                                             # nodes of the small programs in every copy (ADR-0045)
 NUMBERED = 3                                         # nodes of those with a pattern of a block with a number (ADR-0061)
+STEPS = 2                                            # steps of the sequences in every copy (ADR-0134)
 
 
 class NotApplicable(Exception):
@@ -239,9 +240,11 @@ def sub(path, pattern, repl, count=1):
 def small_world(root):
     """The small programs of the copy go up to SIZE nodes, or fewer where its small.py names fewer: then a
     small.py that names fewer nodes than a case needs still fails the self-test. Those with a pattern of a block
-    with a number go up to NUMBERED nodes; small.py keeps them below the number of the block (ADR-0061)."""
+    with a number go up to NUMBERED nodes; small.py keeps them below the number of the block (ADR-0061). The
+    sequences of its sequences.py have up to STEPS steps, or fewer where it names fewer."""
     sub(root / 'model' / 'drivers' / 'small.py', r'^SIZE = (\d+)', lambda m: f'SIZE = {min(SIZE, int(m.group(1)))}')
     sub(root / 'model' / 'drivers' / 'small.py', r'^NUMBERED = \w+', f'NUMBERED = {NUMBERED}')
+    sub(root / 'model' / 'drivers' / 'sequences.py', r'^SIZE = (\d+)', lambda m: f'SIZE = {min(STEPS, int(m.group(1)))}')
 
 
 def append(path, text):
@@ -987,6 +990,11 @@ def islands_driver_crashes(root):
     sub(one(root, 'rule', r'^def take_turn\('), r'sides\[1 - i\]', 'sides[2 - i]')
 
 
+def round_too_many(root):
+    # a repeat with a number goes one round more than it says; the same steps without a sequence do not
+    sub(one(root, 'rule', r'^def go_repeat\('), r'^(        left = go\(.*\)\.answer) - 1$', r'\g<1>')
+
+
 def islands_stop_planted(root):
     # a stop the automaton of two islands reaches: two messages that one tick sends carry the same send time. The order
     # of reading has no stop it reaches of its own since NR-16 was answered, so the case plants one at the fixture's question
@@ -1167,6 +1175,7 @@ DEFECTS = [
     ('a tick that drops a message delivered to it', delivery_dropped, ['ZS-25 does not hold'], 'islands.py'),
     ('a delivery to the tick of the receiver at the send time', same_tick_delivery, ['ZS-19 does not hold'], True),
     ('a step of the islands on which the model fails', islands_driver_crashes, ['IndexError with'], True),
+    ('a sequence whose repeat goes one round too many', round_too_many, ['FOUND    sequences.py: (let [n'], 'sequences.py'),
 ]
 
 

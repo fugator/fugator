@@ -73,6 +73,17 @@ L S S - - - D S S  (count [1 2])
 L S S - - - D S S  [1 2]
 ```
 
+Endet ein Schritt und beginnt in demselben Tick wieder, gilt der Buchstabe des zweiten Mals. Hier endet das Warten in den Ticks 2, 4 und 6, und im zweiten Bericht ist `h` beim zweiten Mal wieder 1:
+
+```pycon
+>>> report('(sequence (repeat (wait-for (= (let [h (+ (prev h 0) 1)] (+ h (count [1 2]))) 5))))', ticks=7)
+L S D S D S D  (count [1 2])
+L S D S D S D  [1 2]
+>>> report('(sequence (repeat (wait-for (= (let [h (+ (prev h 0) 1)] (count (range h))) 3))))', ticks=7)
+L L L L L L L  (count (range h))
+L L L L L L L  (range h)
+```
+
 ## Modell
 
 ```python

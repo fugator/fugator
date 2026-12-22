@@ -56,6 +56,8 @@ Liest der Operator `(entered?)` im Körper eines `for-each`, hat er Zustand ([[E
   (if an (neu) (neu)))
 ```
 
+In einem Ablauf friert Zustand nicht ein: Er beginnt mit jedem Schritt neu ([[STEP-18]]). Ein Schritt ist deshalb kein solcher Zweig; eine Form, in deren Teilen Zustand neu beginnt, trägt ihr Kapitel in `BEGINS_ANEW` ein.
+
 ## Modell
 
 Dass der Zustand einfriert, folgt aus [[DEFOP-03]] und [[IF-02]]: Die Instanz liegt an der Aufrufstelle im Zweig, und ein Zweig, der nicht läuft, schreibt nichts. Eigener Code ist nur die Stelle, an der das Modell anhält: wo ein Operator Zustand hat ([[DEFOP-19]]), an mehr als einer Stelle aufgerufen wird und eine davon in einem Zweig steht.

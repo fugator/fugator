@@ -33,6 +33,8 @@ Eine Bindung, deren Wert kein `prev` liest, ist keine Zelle: Getauscht werden nu
   y)
 ```
 
+Ein Name, den ein Ablauf hält ([[STEP-22]]), ist dagegen Zustand, auch wenn kein `prev` ihn liest; solche Namen nennt `KEPT`.
+
 ## Modell
 
 ```python
