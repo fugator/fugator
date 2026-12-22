@@ -108,6 +108,12 @@ MASK = 2**WORD - 1
 
 ![[RAND-06]]
 
+Den Typ von `p` im Delegate von `generate` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]); `p` hat keine Wörter, und das Modell hält beim Rechnen an:
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (hash-float p)))
+```
+
 ## Zufall
 
 ```python

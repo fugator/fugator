@@ -32,6 +32,18 @@ Satz N31 zu P11 ([[ADR-0088]]); so liest sich K1 Regel 3, die `vec3` unter den O
 (ivec2 1 2.5)
 ```
 
+Auch `p.uv` im Delegate von `generate` ([[RASTER-09]]) ist ein Vektor aus zwei `Float` und bringt zwei Komponenten:
+
+```fuga clean value=2x1[0.5;0.5] size=2x1
+(generate (rel 1.0) (fn [p] (let [v (vec3 p.uv 0.5)] v.z)))
+```
+
+Mehr Argumente als Komponenten sind es zu viele, was `p.uv.x` auch ist:
+
+```fuga finding=E-AUFRUF-01@1 size=2x1
+(generate (rel 1.0) (fn [p] (let [v (vec2 p.uv.x 0.5 1.0)] v.y)))
+```
+
 Ein `Vec2` sind zwei Komponenten, nicht drei:
 
 ```fuga finding=E-AUFRUF-01@1
@@ -96,6 +108,7 @@ def of_kind(typ, kind):
 
 def built_type(head, whole, kind, n, args, node, t):
     count = 0
+    unseen = any(seen(a, t) == ANY for a in args)
     for a, item in zip(args, node.items[1:]):
         got = seen(a, t)
         if of_kind(got, kind):
@@ -104,7 +117,7 @@ def built_type(head, whole, kind, n, args, node, t):
             count += 1
         else:
             return whole
-    if count != n and not (len(args) == 1 and count == 1):
+    if count != n and not (len(args) == 1 and count == 1) and not (unseen and count < n):     # an argument of any type may be a vector
         t.report('E-AUFRUF-01', node.line, f'{head} hat {n} Komponenten, nicht {count}')
     return whole
 
@@ -118,5 +131,7 @@ def eval_build(node, env, run):
     values = library_values(head, node, env, run)
     parts = [c for v in values for c in (components(v) or (v,))]
     n = COMPONENTWISE[BUILDS[head].name][1]
-    return Vector(tuple(parts * n if len(parts) == 1 else parts))
+    if len(parts) not in (1, n):        # the checker did not see the type of p in the delegate of generate, nor of its fields
+        not_modelled('raster-signatures', f'{head} mit {len(parts)} Komponenten in Zeile {node.line}')
+    return Vector(tuple(a_number(c, head, node) for c in (parts * n if len(parts) == 1 else parts)))
 ```

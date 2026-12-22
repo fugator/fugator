@@ -58,28 +58,29 @@ Mit dem Feld `pos` ist derselbe Record ein Eckpunkt ([[DRAW-06]]):
 def vertex_of(vertex, node, t):
     """The vertex of a curve or a mesh, once its type is known: another is E-ZEICHNEN-01 (DRAW-07, DRAW-18)."""
     def check():
-        if from_the_call(vertex, node, t) is False:
-            leave_open(t.facts, 'NR-133', f'eine Kurve oder ein Mesh über dem Typparameter {show_type(seen(vertex, t))} in Zeile {node.line}')
-        elif not vertex_named(vertex, t):
+        if not vertex_named(vertex, t):
             t.report('E-ZEICHNEN-01', node.line, f'{show_type(seen(vertex, t))} ist kein Eckpunkt: Vec2, Vec3 oder ein Record mit pos')
     t.known(vertex, check)
 
 
-def from_the_call(vertex, node, t):
-    """Does an argument bring the vertex that this type variable of a defop stands for, as (Curve v) or (Mesh v) at a
-    parameter (DRAW-06)? None where it is no type variable of a defop (NR-133)."""
-    name = seen(vertex, t)
+def vertex_built(vertex, node, t):
+    """The vertex of a curve or a mesh that this call builds. Where it is a type variable, it is a vertex if each call of
+    the defop brings a curve or a mesh of it; else no text says where the finding stands (NR-133)."""
+    vertex_of(vertex, node, t)
+
+    def check():
+        name = seen(vertex, t)
+        if isinstance(name, Con) and name.name[0].islower() and not brought(name.name, node, t):
+            leave_open(t.facts, 'NR-133', f'eine Kurve oder ein Mesh über dem Typparameter {name.name} in Zeile {node.line}')
+    t.known(vertex, check)
+
+
+def brought(name, node, t):
+    """Has the defop around this call a parameter (k (Curve name)) or (k (Mesh name))? Every call gives it a curve or a
+    mesh, and whoever built that one looked at its vertex; a list, an Option or a default may hold none."""
     defop = next((d for d, b in t.facts.notes.get('defops', []) if d.path == node.path[:1]), None)
-    if defop is None or not isinstance(name, Con) or not name.name[0].islower():
-        return None
-    return any(brings_vertex(p, name.name) for p in defop_parts(defop)[1])
-
-
-def brings_vertex(node, name):
-    """Does (Curve name) or (Mesh name) stand somewhere in this parameter?"""
-    if is_call(node) and node.items[0].text in (CURVE, MESH) and [i.text for i in node.items[1:]] == [name]:
-        return True
-    return any(brings_vertex(i, name) for i in getattr(node, 'items', ()))
+    return defop is not None and any(text_of(p.items[1]) in (f'({CURVE} {name})', f'({MESH} {name})')
+                                     for p in defop_parts(defop)[1] if isinstance(p, Seq) and len(p.items) == 2)
 
 
 WRITTEN.append(lambda typ, node, t: vertex_of(typ.args[0], node, t) if typ.name in (CURVE, MESH) else None)

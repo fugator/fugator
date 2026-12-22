@@ -314,7 +314,7 @@ def one_number(head, node, env, run):
     parts = components(x)
     if parts is not None and head in PER_COMPONENT:
         return like(x, [SCALAR[head](c) for c in parts])
-    return SCALAR[head](x)
+    return SCALAR[head](a_number(x, head, node))
 
 
 def type_one(head, node, t, wants):
@@ -336,8 +336,16 @@ def one_type(head, arg, node, t, wants):
 
 
 def mismatched(head, a, node, t):
-    t.report('E-TYP-09', node.line, f'{head} mit {show_type(a)}')
+    """An argument of a type this name does not take: E-TYP-09, and over a collection E-TYP-06 (COLL-03)."""
+    t.report(mismatch(FLOAT, a, 'E-TYP-09'), node.line, f'{head} mit {show_type(a)}')
     return ANY
+
+
+def a_number(x, head, node):
+    """x, which must be a number: p in the delegate of generate and its fields have a type the checker does not know."""
+    if not isinstance(x, (int, float)):
+        not_modelled('raster-signatures', f'{head} mit {show_value(x)} in Zeile {node.line}')
+    return x
 
 
 def float_in(a, t, node, head):
@@ -381,6 +389,20 @@ def zero_with_sign(value, x):
 ![[LIB-28]]
 
 ![[LIB-29]]
+
+Den Typ von `p` im Delegate von `generate` und den seiner Felder kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]). Kommt dort beim Rechnen an einem Namen, der mit einer Zahl rechnet, etwas anderes an, hält das Modell an:
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (floor p)))
+```
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (int p.uv)))
+```
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (seconds (seconds p.px))))
+```
 
 ## Vektoren und Farben
 
@@ -429,6 +451,16 @@ def eval_rgba(node, env, run):
 ![[LIB-30]]
 
 ![[LIB-31]]
+
+Wo der Prüfer an `vec2`, `vec3`, `ivec2` oder `ivec3` den Typ eines Arguments nicht kennt, zählt er nicht, ob die Komponenten reichen; reichen sie beim Rechnen nicht oder ist eine keine Zahl, hält das Modell an (Kasten `raster-signatures` in [[67-rasters]]):
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (let [v (vec3 p.uv)] v.x)))
+```
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (let [v (vec2 p 1.0)] v.y)))
+```
 
 ![[LIB-32]]
 
