@@ -445,7 +445,7 @@ def begin_script(islands, text):
     those faders= names."""
     faders = {c: {j: number_of(read(repr(v))[0]) for j, v in moves.items()} for c, moves in islands.faders.items()}
     script = written_script(text, islands.trees) if text is not None else []
-    own = set(checked(tuple(islands.trees) + (behind(islands.trees, Atom('0', 0), 0),))[0].undetermined) if script else set()
+    own = set(checked(tuple(islands.trees) + (behind(islands.trees, read('0')[0]),))[0].undetermined) if script else set()
     for line in script:
         if line.kind != 'trigger':
             line.value = script_value(islands, line, own)
@@ -465,7 +465,7 @@ def script_value(islands, line, own):
     """The value of a line, checked as an expression of the program and computed like an :init (PORT-22): what reads,
     has state or acts, also in the body of an operator it calls, and what has a finding is no value of a script; what
     the checker leaves open in it, beyond what it leaves open in the program with a number in its place (own), stops there."""
-    written = behind(islands.trees, line.written, line.line)
+    written = behind(islands.trees, line.written)
     (facts, findings), value = checked(tuple(islands.trees) + (written,)), written.items[1]
     if found_in(value, environment_places(facts), facts):
         raise ValueError(f'Zeile {line.line}: {text_of(value)} liest, hat Zustand oder wirkt und ist kein Wert des Drehbuchs')
@@ -479,9 +479,9 @@ def script_value(islands, line, own):
     return evaluate(value, defined_env(islands.trees), Run({}, {}, island=turn_of(islands, 'show', line.k, ())))
 
 
-def behind(trees, value, line):
+def behind(trees, value):
     """The value as one more expression after the program."""
-    return placed(Seq('(', (Atom('do', line), value), line), (len(trees),))
+    return placed(Seq('(', (Atom('do', value.line), value), value.line), (len(trees),))
 
 
 def checked(trees):
