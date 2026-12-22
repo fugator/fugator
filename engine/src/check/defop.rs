@@ -229,11 +229,11 @@ impl<'t> Checker<'t, '_> {
         same_line: bool,
     ) -> bool {
         let wanted = self.declared(declared);
-        self.of_one_type(line, of, wanted.given, of.anchor.is_some(), same_line)
+        self.where_one_stands(line, of, wanted.given, of.anchor.is_some(), same_line)
     }
 
     /// An expression where one of this type stands. `by_themselves` as in [`Self::join`].
-    pub(super) fn of_one_type(
+    pub(super) fn where_one_stands(
         &mut self,
         line: u32,
         of: Node,

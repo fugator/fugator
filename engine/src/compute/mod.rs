@@ -4,6 +4,7 @@
 //!
 //! - [`literal`]: leaves that are values;
 //! - [`operators`]: calls of the eight operators (`20-expressions`);
+//! - [`library`]: calls of the names of the library over single numbers and `Bool` (`73-library`);
 //! - [`names`]: names, `let` and `do` (`30-names`);
 //! - [`branch`]: `if` (`35-if`);
 //! - [`state`]: `prev` (`40-state`);
@@ -33,6 +34,7 @@ mod effect;
 mod function;
 mod identity;
 mod instances;
+mod library;
 mod literal;
 mod names;
 mod operators;
@@ -235,7 +237,7 @@ impl<'t> Walk<'t, '_, '_> {
                 branch,
                 reader,
             } => self.begin_call(at, *defop, args, (*branch, *reader), active)?,
-            Role::Read(read) | Role::Fired(read) => self.begin_read(at, *read, active)?,
+            Role::Read(read) | Role::Fired(Some(read)) => self.begin_read(at, *read, active)?,
             _ => false,
         };
         if begun {
@@ -270,7 +272,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Apply(used) => self.needs_of_apply(at, *used, active),
             Role::Call { args, .. } => self.needs_of_call(at, args, active),
             Role::Send { value, .. } | Role::Count(value) => Task::each(instance, [*value], active),
-            Role::Read(read) | Role::Fired(read) => self.needs_of_read(at, *read, active),
+            Role::Read(read) | Role::Fired(Some(read)) => self.needs_of_read(at, *read, active),
             _ => Vec::new(),
         }
     }

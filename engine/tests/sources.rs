@@ -102,6 +102,27 @@ fn a_trigger_fires_where_its_events_come() {
     }
 }
 
+/// SRC-20: a call of `fired?` is a `Bool`, whatever stands in it.
+#[test]
+fn a_fired_without_a_trigger_is_a_bool() {
+    for around in [
+        "(+ {} 1)",
+        "(if true {} 0.5)",
+        "(let [f (fn [] {})] (- (f) 2))",
+    ] {
+        let of = |call: &str| {
+            let text = format!("(Trigger t) {}", around.replace("{}", call));
+            match run(&Program::new(&text), &Recording::ticks(TICKS)) {
+                Outcome::Error { findings } => findings,
+                other => panic!("{text}: {other:?}"),
+            }
+        };
+        for call in ["(fired?)", "(fired? 1)", "(fired? t t)"] {
+            assert_eq!(of(call), of("(fired? t)"), "{around} {call}");
+        }
+    }
+}
+
 /// SRC-18, ISLAND-25: `:owner`, the order of the marks and that of the declarations change nothing.
 #[test]
 fn owner_and_order_change_nothing() {

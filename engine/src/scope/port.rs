@@ -619,7 +619,7 @@ fn events_in_every_when(
         .collect();
     // A `fired?` reads the events of its trigger, whatever it gives (SRC-20).
     let fired: Vec<usize> = (0..tree.nodes().len())
-        .filter(|&node| matches!(scoped.roles[node], Role::Fired(_)))
+        .filter(|&node| matches!(scoped.roles[node], Role::Fired(Some(_))))
         .collect();
     if fired.is_empty() && !looked.iter().any(|&node| events[node] == Some(true)) {
         return (Vec::new(), true);

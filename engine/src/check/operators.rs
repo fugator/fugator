@@ -34,6 +34,7 @@ impl Checker<'_, '_> {
             children[1..].iter().all(|&k| nodes[k].line == line) && within(node.names, line);
         node.given = self.call(op, line, &args, same_line);
         node.anchor = match op {
+            Op::Library(head) => self.library_note(&mut node, head, &args),
             Op::Modulo => Some(Number::Int),
             Op::Add | Op::Subtract | Op::Multiply | Op::Divide => {
                 args.iter().find_map(|arg| arg.anchor)
@@ -93,6 +94,7 @@ impl Checker<'_, '_> {
     /// already, so that a call over this one meets what its arguments say (NUM-07).
     fn result(&mut self, op: Op, args: &[Given]) -> Option<Type> {
         Some(match op {
+            Op::Library(head) => return self.library_result(head, args),
             Op::Modulo => Type::Number(self.numbers.group(Some(Number::Int))),
             Op::Less | Op::Equal | Op::Not => Type::Bool,
             _ if self.has_times(args) => {
@@ -119,7 +121,10 @@ impl Checker<'_, '_> {
 
     /// Whether every argument whose type the engine knows is one the operator can take beside the
     /// others, whatever their number. It fixes no type.
-    fn fits(&mut self, op: Op, args: &[Given]) -> bool {
+    pub(super) fn fits(&mut self, op: Op, args: &[Given]) -> bool {
+        if let Op::Library(head) = op {
+            return self.library_fits(head, args);
+        }
         let arithmetic = matches!(op, Op::Add | Op::Subtract | Op::Multiply | Op::Divide);
         if arithmetic && self.has_times(args) {
             let of: Vec<_> = args.iter().map(|arg| arg.any_type()).collect();
@@ -150,7 +155,7 @@ impl Checker<'_, '_> {
     }
 
     /// Whether one of the arguments is a time.
-    fn has_times(&mut self, args: &[Given]) -> bool {
+    pub(super) fn has_times(&mut self, args: &[Given]) -> bool {
         args.iter()
             .filter_map(|arg| arg.any_type())
             .any(|of| self.types.now(of).is_time())
@@ -175,7 +180,7 @@ impl Checker<'_, '_> {
     /// have fixed yet. `not` takes a `Bool`, `mod` two `Int`, `=` and `<` two values of one type;
     /// `+ - * /` wait, as more than the numbers have them; a wrong pair before the first argument
     /// that waits is one whatever that becomes (FN-09).
-    fn typed_or_later(
+    pub(super) fn typed_or_later(
         &mut self,
         op: Op,
         line: u32,
@@ -184,6 +189,7 @@ impl Checker<'_, '_> {
     ) -> Given {
         let open = args.iter().any(|t| matches!(t, Type::Var(_)));
         match op {
+            Op::Library(head) => return self.library_call(head, line, args, anchors),
             Op::Not if open => {
                 self.unify(args[0], Type::Bool);
                 args[0] = Type::Bool;
@@ -246,6 +252,7 @@ impl Checker<'_, '_> {
     /// A call with the right number of arguments, each with a type.
     fn typed(&mut self, op: Op, line: u32, args: &[Type], anchors: &[Option<Number>]) -> Given {
         match op {
+            Op::Library(_) => unreachable!("library_call takes it"),
             Op::Add | Op::Subtract | Op::Multiply | Op::Divide
                 if args.iter().any(|t| t.is_time()) =>
             {

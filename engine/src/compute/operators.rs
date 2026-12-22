@@ -2,6 +2,7 @@
 
 use super::Walk;
 use super::cells::Key;
+use super::library;
 use super::time::over_times;
 use crate::arithmetic;
 use crate::column::{Column, Data};
@@ -22,6 +23,9 @@ fn apply(op: Op, args: &[&Column]) -> Column {
     let active: Vec<bool> = (0..lanes)
         .map(|k| args.iter().all(|a| a.active[k]))
         .collect();
+    if let Op::Library(head) = op {
+        return Column::new(library::apply(head, args), active);
+    }
     if let Some(data) = over_times(op, args) {
         return Column::new(data, active);
     }
@@ -109,6 +113,6 @@ fn equal(a: &Data, b: &Data) -> Vec<bool> {
     }
 }
 
-fn zip<T: Copy, R>(a: &[T], b: &[T], operation: impl Fn(T, T) -> R) -> Vec<R> {
+pub(super) fn zip<T: Copy, R>(a: &[T], b: &[T], operation: impl Fn(T, T) -> R) -> Vec<R> {
     a.iter().zip(b).map(|(&a, &b)| operation(a, b)).collect()
 }

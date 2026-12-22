@@ -12,7 +12,7 @@
 use super::{Context, Role, Scoped, Step, Walk, finding};
 use crate::check::LINE_OF_A_FINDING;
 use crate::effect::{Goal, SIGNATURES, head_of};
-use crate::leaf::{self, Kind};
+use crate::leaf::{self, Initial, Kind};
 use crate::part;
 use crate::read::{Item, Tree};
 
@@ -209,7 +209,7 @@ fn declared(tree: &Tree<'_>, name: &str) -> bool {
 /// Whether the form is a declaration: its head begins with a capital letter (kern 1.4, TICK-05).
 pub(super) fn is_declaration(tree: &Tree<'_>, top: usize) -> bool {
     head_of(tree, top).is_some_and(|head| {
-        leaf::kind(head) == Kind::Name && head.starts_with(|c: char| c.is_uppercase())
+        leaf::kind(head) == Kind::Name && leaf::initial(head) == Initial::Capital
     })
 }
 

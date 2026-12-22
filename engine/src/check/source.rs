@@ -25,7 +25,7 @@ impl Checker<'_, '_> {
                 let (line, of) = (self.line(bound), self.known[bound]);
                 let wanted = self.known[default];
                 let by_themselves = of.anchor.is_some() && wanted.anchor.is_some();
-                self.of_one_type(
+                self.where_one_stands(
                     line,
                     of,
                     wanted.given,

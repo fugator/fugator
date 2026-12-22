@@ -230,14 +230,17 @@ impl<'a> Walk<'_, 'a> {
         outside.reads.push(read);
     }
 
-    /// `(fired? t)` reads the events of the trigger `t` (SRC-20).
+    /// `(fired? t)` reads the events of the trigger `t` (SRC-20). It is a `Bool` whatever stands in
+    /// it, as every call of `send` is a `Unit` (EFFECT-19).
     pub(super) fn fired_form(&mut self, node: usize, children: &[usize]) {
         let name = match *children {
             [_, name] => self.name(name),
             _ => None,
         };
         let Some(name) = name else {
-            return self.unread(node);
+            self.unread(node);
+            self.out.roles[node] = Role::Fired(None);
+            return;
         };
         let output = self.out.outside.sources.triggers.get(name).copied();
         // SRC-21.
@@ -245,7 +248,7 @@ impl<'a> Walk<'_, 'a> {
             let found = finding("E-QUELLE-03", self.line(node));
             self.out.repeated.push(found);
         }
-        self.out.roles[node] = Role::Fired(self.out.outside.reads.len());
+        self.out.roles[node] = Role::Fired(Some(self.out.outside.reads.len()));
         self.reads(Read {
             node,
             output,
