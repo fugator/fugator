@@ -11,7 +11,7 @@ implementation: "`signs_read` in [[84-own-signs]] fragt an jedem Aufruf jedes Mo
 
 > Ein eigenes Rechenzeichen gilt in jedem Modul des Programms, auch in einem, das sein Modul nicht benutzt.
 
-Satz N6 zu Karte 2 ([[ADR-0130]]), wie [[MOD-49]] es für Instanzen sagt. `geo` definiert `Meter`, `strecken` legt `+` dafür fest, und nur `rechnen` benutzt `strecken`. Zum Programm gehört `strecken` damit ([[MOD-06]]), und `haupt` rechnet 1 Meter plus 2 Meter, ohne es zu nennen:
+Satz N6 zu Karte 2 ([[ADR-0130]]), wie [[MOD-49]] es für Instanzen sagt. `geo` definiert `Meter`, `strecken` legt `+` dafür fest, und nur `rechnen` benutzt `strecken`. Zum Programm gehört `strecken` damit ([[MOD-33]]), und `haupt` rechnet 1 Meter plus 2 Meter, ohne es zu nennen:
 
 ```fuga clean value=7.0
 (module haupt)
@@ -50,7 +50,7 @@ Es gilt auch in dem Modul, das den Typ definiert und `strecken` nicht kennt:
 (defop + [(a Meter) (b Meter)] -> Meter (Meter :wert (+ a.wert b.wert)))
 ```
 
-Ein Modul, das niemand benutzt, gehört nicht zum Programm, und was es festlegt, gilt nicht:
+Ein Modul, das niemand benutzt, gehört nicht zum Programm ([[MOD-33]]), und was es festlegt, gilt nicht:
 
 ```fuga finding=E-TYP-09@3
 (module haupt)
