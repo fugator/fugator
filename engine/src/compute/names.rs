@@ -15,8 +15,30 @@ impl Walk<'_, '_> {
     pub(super) fn compute_name(&self, instance: usize, used: usize, active: Vec<bool>) -> Column {
         Column {
             active,
-            ..self.computed((instance, self.expression(used))).clone()
+            ..self.read(instance, used)
         }
+    }
+
+    /// What the name has in each lane of this instance, also where it is bound in one around its
+    /// `fn` (FN-03).
+    pub(super) fn read(&self, instance: usize, used: usize) -> Column {
+        let expression = self.expression(used);
+        let (owner, lanes) = self.owner(instance, expression);
+        let column = self.computed((owner, expression));
+        match lanes {
+            None => column.clone(),
+            Some(lanes) => column.over(&lanes),
+        }
+    }
+
+    /// Whether the name is computed in all of these lanes.
+    pub(super) fn has_name(&self, instance: usize, used: usize, active: &[bool]) -> bool {
+        let read = Task {
+            at: (instance, self.expression(used)),
+            active: active.to_vec(),
+        };
+        let there = self.of_the_owner(read);
+        self.has(there.at, &there.active)
     }
 
     pub(super) fn needs_of_a_body(
