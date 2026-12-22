@@ -26,8 +26,15 @@
 //! - The values of a `mix` have no sure type because of another finding: whether a missing `Lerp`
 //!   is found beside it.
 
-use super::*;
+use std::collections::HashMap;
+
+use super::later::Later;
+use super::types::{Number, ShapeKind, Type};
+use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node};
+use crate::Finding;
 use crate::library::Head;
+use crate::op::Op;
+use crate::scope::FN_FINDINGS;
 
 /// The reason to stop where no rule says what the checker reports on a call of the library, or the
 /// model says something else than a rule.
@@ -85,47 +92,47 @@ fn typing<T>(head: Head, args: &[T]) -> &[T] {
     }
 }
 
-/// Notes at the node of a call where its type comes from, and says which type of number it has by
-/// what stands in it alone.
-pub(super) fn note(
-    checker: &mut Checker,
-    node: &mut Node,
-    head: Head,
-    args: &[Node],
-) -> Option<Number> {
-    let complete = head.takes(args.len());
-    let args = typing(head, args);
-    if args.iter().any(|arg| arg.names.is_some()) {
-        checker.library.mixes_names |= head == Head::Mix && complete;
-        checker.library.converts_names |= converts(head).is_some();
+impl Checker<'_, '_> {
+    /// Notes at the node of a call where its type comes from, and says which type of number it has by
+    /// what stands in it alone.
+    pub(super) fn library_note(
+        &mut self,
+        node: &mut Node,
+        head: Head,
+        args: &[Node],
+    ) -> Option<Number> {
+        let complete = head.takes(args.len());
+        let args = typing(head, args);
+        if args.iter().any(|arg| arg.names.is_some()) {
+            self.library.mixes_names |= head == Head::Mix && complete;
+            self.library.converts_names |= converts(head).is_some();
+        }
+        // While the call waits for its argument, its type comes from there.
+        let waits = matches!(node.given, Given::Typed(Type::Var(_)));
+        match gives(head) {
+            Gives::Bool => None,
+            Gives::Int => {
+                node.pointed = false;
+                node.named = waits;
+                Some(Number::Int)
+            }
+            // As sure as a literal with a point.
+            Gives::Float => {
+                node.pointed = !waits;
+                node.named = waits;
+                Some(Number::Float)
+            }
+            Gives::TheirType => {
+                node.pointed = args.iter().any(|arg| arg.pointed);
+                node.named = !node.pointed && args.iter().any(|arg| arg.named);
+                // They give one of their arguments, as a branch of an `if` gives its value.
+                node.chosen = node.named;
+                node.renewed = args.iter().any(|arg| arg.renewed);
+                args.iter().find_map(|arg| arg.anchor)
+            }
+        }
     }
-    // While the call waits for its argument, its type comes from there.
-    let waits = matches!(node.given, Given::Typed(Type::Var(_)));
-    match gives(head) {
-        Gives::Bool => None,
-        Gives::Int => {
-            node.pointed = false;
-            node.named = waits;
-            Some(Number::Int)
-        }
-        // As sure as a literal with a point.
-        Gives::Float => {
-            node.pointed = !waits;
-            node.named = waits;
-            Some(Number::Float)
-        }
-        Gives::TheirType => {
-            node.pointed = args.iter().any(|arg| arg.pointed);
-            node.named = !node.pointed && args.iter().any(|arg| arg.named);
-            // They give one of their arguments, as a branch of an `if` gives its value.
-            node.chosen = node.named;
-            node.renewed = args.iter().any(|arg| arg.renewed);
-            args.iter().find_map(|arg| arg.anchor)
-        }
-    }
-}
 
-impl Checker {
     fn number(&mut self, kind: Number) -> Type {
         Type::Number(self.numbers.group(Some(kind)))
     }
@@ -142,7 +149,7 @@ impl Checker {
             Gives::Float => Some(self.number(Number::Float)),
             Gives::TheirType => {
                 let mut of = None;
-                for shape in typing(head, args).iter().filter_map(|arg| arg.shape()) {
+                for shape in typing(head, args).iter().filter_map(|arg| arg.any_type()) {
                     let shape = self.types.now(shape);
                     if matches!(shape, Type::Number(g) if self.numbers.kind(g).is_some()) {
                         return Some(shape);
@@ -184,7 +191,7 @@ impl Checker {
             Head::Mix => {
                 let float = self.number(Number::Float);
                 let (values, weight) = args.split_at(args.len().min(2));
-                let known: Vec<Type> = values.iter().filter_map(|arg| arg.shape()).collect();
+                let known: Vec<Type> = values.iter().filter_map(|arg| arg.any_type()).collect();
                 let has_lerp = known.is_empty() || known.iter().any(|&t| self.is_float(t));
                 let open = |t: &Type| matches!(t, Type::Var(_));
                 has_lerp
@@ -196,7 +203,8 @@ impl Checker {
     }
 
     fn fits_each(&mut self, args: &[Given], wanted: Type) -> bool {
-        args.iter().all(|arg| self.alike(arg.shape(), Some(wanted)))
+        args.iter()
+            .all(|arg| self.alike(arg.any_type(), Some(wanted)))
     }
 
     /// As [`Checker::typed_or_later`]: a call with the right number of arguments, each with a type,
@@ -300,7 +308,7 @@ impl Checker {
                     if !one {
                         // As for `<`: whether a function beside another value is two findings,
                         // no rule says.
-                        if [a, b].iter().any(|t| matches!(t, Type::Function(_))) {
+                        if [a, b].iter().any(|&t| self.types.is_function(t)) {
                             self.unstated(NUMBER_OF_FINDINGS);
                         }
                         self.fault("E-TYP-09", line);
@@ -466,7 +474,9 @@ impl Checker {
             }
             Type::Bool | Type::String | Type::Keyword => self.fault("E-TYP-12", line),
             Type::Var(_) => {}
-            Type::Function(_) => self.unstated(FN_FINDINGS),
+            Type::Made(shape) => match self.types.shapes[shape].kind {
+                ShapeKind::Function => self.unstated(FN_FINDINGS),
+            },
             Type::Unit => self.unstated(NUMBER_OF_FINDINGS),
         }
     }
@@ -483,8 +493,9 @@ impl Checker {
     }
 
     /// Stops where a call of the library stands beside a finding on the types that it could be
-    /// part of; `arity`: whether there is one that the walk before the types has given.
-    pub(super) fn library_beside(&mut self, arity: bool) {
+    /// part of, or beside `E-AUFRUF-01` of a call that the walk before the types has given.
+    pub(super) fn library_beside(&mut self) {
+        let arity = self.findings.iter().any(|f| f.code == "E-AUFRUF-01");
         let another = |f: &Finding| f.code != "E-TYP-12";
         let others = arity || !self.torn.is_empty() || self.faults.iter().any(another);
         let seen = &self.library;
