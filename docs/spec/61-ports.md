@@ -528,6 +528,13 @@ def default_free(facts):
 
 Events im Körper eines `every-when` zu lesen ist ein Fehler ([[EVERY-09]] bis [[EVERY-11]]). Der Prüfer sucht im Körper, in den Operatoren, die er aufruft, und in den Funktionen, deren Namen er liest (`reached` in [[52-defop]]), nach einem Leser, der Events liest, und nach einem Namen, der für Events steht: einem Eingang mit Events, einem Namen, den ein `let` außen an Events bindet, und einem Namen, der für einen solchen Namen steht. Was die Art eines Ausdrucks ist, sieht das Modell nur an seiner Form: Ein Leser liest Events, wenn sein Port Events hat oder er `:read :all` sagt. Ein `if` hat Events, wenn ein Zweig sie hat, ein `let`, wenn sein Körper sie hat, und `count` rechnet Events zu einer Zahl (kern 5.3); jeder andere Aufruf, der Events bekommt, hat eine Art, die das Modell nicht sieht, und dort hält es an, wenn ein `every-when` ihn liest (Kasten `signatures` in [[20-expressions]]).
 
+Einem Namen folgt er zu einem `let`, nicht zu einer Methode, die in einer Instanz `let` heißt; das Interface kennt hier nur die Bibliothek:
+
+```fuga clean open=library
+(instance L T (let [a b w] a))
+1
+```
+
 ```python
 def all_read(pairs):
     how = option(pairs, ':read')
@@ -574,7 +581,7 @@ def bound_events(b, facts, heads, seen):
     if b in seen:
         return False                                     # back on its own way, as through (prev n 0) to n: no events but what the rest gives
     head = owner.items[0].text if is_call(owner) else None   # a branch of a match has its pattern first
-    if head == 'let' and b.index is not None:
+    if bound_by_let(b, facts):
         return has_events(let_parts(owner)[1][b.index], facts, heads, seen + (b,))
     if head == 'defop' and b.index is None:
         return text_of(defop_parts(owner)[2]).startswith('(Events')
@@ -596,6 +603,62 @@ def events_in_every_when(facts):
             yield Finding('E-TAKT-01', w.line, 'im Körper eines every-when liest der Tick Events; sammle sie außen')
         elif None in found:
             not_modelled('signatures', f'ob der Körper des every-when in Zeile {w.line} Events liest')
+```
+
+Über Events ist jeder solche Zustand ein Fehler ([[EACH-31]], [[EACH-32]]), auch mit `:key`. Ob eine Sammlung Events sind, sagt der Text, wo der Prüfer ihm folgen kann: an einem Leser, am Namen eines Eingangs oder eines `let`, an den Zweigen eines `if` oder `match`, am letzten Ausdruck eines `let`, am letzten Schritt einer Kette und an der Sammlung eines `for-each` ([[EACH-03]]). An allem anderen, auch an einem Feld, sagt es der Typ ([[54-types]]), und wo der Prüfer ihn nicht kennt, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Eine Lücke bleibt: Einen Leser typt der Prüfer nicht, und der Typ eines `for-each` darüber sagt `List`. Reicht erst ein Aufruf solche Events weiter, wie `(f)` mit `(fn [] (for-each [y (port takt e)] 1))` hinter `f`, rechnet das Modell den Zustand, statt ihn zu melden, bis die Leser einen Typ haben. Mehrere Zustände in einer Zeile sind für jede der zwei Regeln ein Befund.
+
+```python
+def shows_events(node, facts, seen=()):
+    """Are the elements of this collection events: True, False, or None where neither the text nor its type shows it?"""
+    heads, head = island_heads(facts.top), node.items[0].text if is_call(node) else None
+    if head == 'port':
+        return events_read(node, heads)
+    if head == 'if':
+        return either([shows_events(x, facts, seen) for x in node.items[2:]])
+    if head == 'match':
+        return either([shows_events(b.items[-1], facts, seen) for b in node.items[2:] if getattr(b, 'items', ())])
+    if head in ('let', '|>'):
+        return shows_events(node.items[-1], facts, seen)
+    if head == 'for-each':                               # one not written as such is E-FORM-03
+        return either([shows_events(each_parts(e)[0][0][1], facts, seen) for e in facts.notes['for-eachs'] if e.path == node.path])
+    b = next((u.binding for u in facts.uses if u.path == node.path and '.' not in node.text), None)      # a field has a type of its own
+    if b is not None and bound_by_let(b, facts) and b not in seen:
+        return shows_events(let_parts(tree_at(facts, b.place))[1][b.index], facts, seen + (b,))
+    typ = resolved(typing(facts).types.get(node.path, ANY))
+    if typ != ANY:                                       # one that nothing fixes is that of a fn nobody uses (FN-08)
+        return isinstance(typ, Con) and typ.name == 'Events'
+    return None if b is None else bound_events(b, facts, heads, seen)
+
+
+def outer_prevs(node, facts):
+    """Each prev in the body of this for-each on a name from outside it: state of the place that binds the name, not of the body."""
+    return [(p.line, 'ein prev auf einen Namen von außerhalb') for p in facts.notes.get('prevs', [])
+            if any(lies_in(p.place, b.path) for b in each_parts(node)[2]) and not own_cell(p, node)]
+
+
+def over_events(states, facts):
+    """The findings at these states, functions(for-each, facts) -> [(line, what)], in the body of a for-each over events."""
+    found = {}
+    for node in facts.notes.get('for-eachs', []):
+        there, events = states(node, facts), either([shows_events(c, facts) for name, c in each_parts(node)[0]])
+        if events:
+            found.update(there)
+        elif there and events is None:
+            leave_open(facts, 'signatures', f'ob die Sammlung des for-each in Zeile {node.line} Events sind')
+    return [Finding('E-ZUSTAND-01', line, f'Zustand im Körper eines for-each über Events: {what}. Events leben einen Tick; '
+                                          'sammle sie mit fold in eine Liste im prev') for line, what in found.items()]
+
+
+@rule('EACH-31')
+def prev_over_the_events(facts):
+    for finding in over_events(outer_prevs, facts):
+        leave_open(facts, 'NR-201', f'prev in Zeile {finding.line} auf einen Namen von außerhalb')
+    return over_events(lambda node, facts: state_in(node, facts)[0], facts)
+
+
+@rule('EACH-32')
+def state_over_the_events(facts):
+    return over_events(lambda node, facts: state_in(node, facts)[1], facts)
 ```
 
 `f` rechnet Events zu einer Zahl, aber das sieht der Prüfer der Form des Aufrufs `(f es)` nicht an:

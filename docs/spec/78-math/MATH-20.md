@@ -28,7 +28,7 @@ Satz N15 zu Karte 1 ([[ADR-0107]]), mit der Antwort A der Karte 1: Wer einen Kre
 ## Modell
 
 ```python
-TYPERS['unit-circle'] = lambda node, t: typed_call('unit-circle', node, t, (FLOAT,), VEC2)
+fixed_name('unit-circle', (FLOAT,), VEC2)
 
 
 @form('unit-circle')
