@@ -40,7 +40,7 @@ Mit einem ganzzahligen Exponenten nimmt `pow` auch eine negative Basis ([[MATH-1
 ## Modell
 
 ```python
-TYPERS['pow'] = lambda node, t: floats('pow', node, t, 2)
+fixed_name('pow', (FLOAT, FLOAT), FLOAT)
 
 
 @form('pow')

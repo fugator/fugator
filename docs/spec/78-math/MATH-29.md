@@ -38,7 +38,7 @@ Satz N24 zu P9 und P18 ([[ADR-0107]]), in der Folge der Argumente von WGSL und G
 ## Modell
 
 ```python
-TYPERS['step'] = lambda node, t: floats('step', node, t, 2)
+fixed_name('step', (FLOAT, FLOAT), FLOAT)
 
 
 def step_at(e, x):

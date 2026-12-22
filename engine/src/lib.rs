@@ -26,13 +26,13 @@ mod op;
 mod part;
 pub mod read;
 mod scope;
+mod unicode;
 
 /// The code of a text that cannot be read (READ-04, READ-05, READ-10, READ-17, READ-19).
 const UNREADABLE: &str = "E-READ-01";
 
-/// The reason to stop at a leaf that begins beyond ASCII: whether it is a digit (READ-13, READ-15)
-/// needs the tables of Unicode, which the engine does not have yet. Where such a character cannot be
-/// printed, the model is not determined either (box `unicode` of `10-reading`).
+/// The reason to stop at a leaf that begins with a character of which the model does not know
+/// whether it is a digit (box `unicode` of `10-reading`): there it is not determined.
 const UNICODE: &str = "unicode";
 
 /// The reason to stop where the first error of reading touches two lines and no rule says in which
@@ -205,7 +205,7 @@ pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
                 Some(part::SOURCES)
             } else if leaves().any(has_prefix) {
                 Some(part::MODULES)
-            } else if leaves().any(|leaf| leaf::kind(leaf) == leaf::Kind::Beyond) {
+            } else if leaves().any(|leaf| leaf::kind(leaf) == leaf::Kind::Unsure) {
                 Some(UNICODE)
             } else {
                 None

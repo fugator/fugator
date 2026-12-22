@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """selftest.py: build one defect at a time into a copy of the repository and see whether check reports it;
 then make one change at a time and see whether risk gives it the right class; last, give spec.py
-the command lines it once read wrong, and mutation.py a note whose changes it must tell apart.
+the command lines it once read wrong, mutation.py a note whose changes it must tell apart, and
+mcp_server.py the lines a client writes.
 
 A check that never fails shows nothing. Every defect below is something `spec.py check` exists
 to find. The self-test fails when check stays silent about one of them, when it complains about
@@ -41,6 +42,7 @@ import sys
 
 sys.dont_write_bytecode = True
 
+import json                                          # noqa: E402
 import os                                            # noqa: E402
 import re                                            # noqa: E402
 import shutil                                        # noqa: E402
@@ -1305,6 +1307,38 @@ def session_answered_new_input(root):
     append(planted(root, 'SELFTEST-02'), f'\n{FENCE}pycon\n>>> stop_at_question()\n{FENCE}')
 
 
+ENDLESS, ANSWERS = 'while True: pass', "facts.malformed.append((node.line, 'nur im Selbsttest'))"
+
+
+def without_end(root):
+    # the checker never ends at a program of an example: that side gives it no verdict, and risk goes on (#442)
+    without_drivers(root)
+    sub(planted(root, 'SELFTEST-02'), r"leave_open\(facts, 'NR-98', 'nur im Selbsttest'\)", ENDLESS)
+
+
+def end_found(root):
+    sub(planted(root, 'SELFTEST-02'), ENDLESS, ANSWERS)
+
+
+def end_known(root):
+    without_end(root)
+    end_found(root)
+
+
+def end_lost(root):
+    sub(planted(root, 'SELFTEST-02'), re.escape(ANSWERS), ENDLESS)
+
+
+def input_without_end(root):
+    # the same at an input of a session
+    without_drivers(root)
+    sub(planted(root, 'SELFTEST-02'), r"open_question\('NR-98', 'nur im Selbsttest'\)", ENDLESS)
+
+
+def input_end_found(root):
+    sub(planted(root, 'SELFTEST-02'), ENDLESS, 'return None')
+
+
 ERRATUM = '"2026-12-11, Kontext: statt „a“ lies „b“"'
 
 
@@ -1604,6 +1638,9 @@ RISKS = [
      session_answered_unseen, 'C', True),
     ('an input that only a new session holds gives a result where the model before stopped at an open question',
      no_input_at_question, session_answered_new_input, 'C', True),
+    ('the model gives a verdict where it never ended before', without_end, end_found, 'A', True),
+    ('the model no longer ends where it gave a verdict', end_known, end_lost, 'B', True),
+    ('an input of a session gives a result where the model never ended before', input_without_end, input_end_found, 'A', True),
     ('the delivery between islands changes', None, same_tick_delivery, 'B', True),
     ('the stop at an open question between islands is removed', islands_stop_planted, islands_stop_removed, 'C', True),
     ('a decided decision gets an entry under expects', None, decided_decision_expects, 'C', False),
@@ -1658,9 +1695,8 @@ def question_three_digits(root):
     question_named(root, 'NR-800')
 
 
-def question_three_digits_for_risk(root):
-    """A base for risk inside the copy, in a folder risk does not read as part of the copy: the copy without NR-98 of the
-    fixture; then a question NR-800 beside NR-98 in the copy, so that both are new to risk."""
+def base_for_risk(root):
+    """A copy of the copy inside it, in a folder risk does not read as part of the copy."""
     base = root / 'risk-base-selftest'
     for child in list(root.iterdir()):
         if child.is_dir():
@@ -1668,8 +1704,21 @@ def question_three_digits_for_risk(root):
         else:
             base.mkdir(exist_ok=True)
             shutil.copy(child, base / child.name)
-    planted(base, 'NR-98').unlink()
+    return base
+
+
+def question_three_digits_for_risk(root):
+    """A base for risk without NR-98 of the fixture; then a question NR-800 beside NR-98 in the copy, so that both are
+    new to risk."""
+    planted(base_for_risk(root), 'NR-98').unlink()
     question_three_digits(root)
+
+
+def end_found_for_risk(root):
+    """A base for risk whose checker never ends at the program `(selftest)`, which the copy answers."""
+    without_end(root)
+    base_for_risk(root)
+    end_found(root)
 
 
 def kern_through_sources(root):
@@ -1998,7 +2047,144 @@ def another_tool(root):
     path.write_text(path.read_text(encoding='utf-8') + '\n# selftest\n', encoding='utf-8')
 
 
+def model_answers(root):
+    """The model of the copy says what no rule of Fuga says: a hint to every program and an error to `falsch`, the number of a
+    tick as its value and as many effects as that number; and it prints, which is no message of a server."""
+    append(planted(root, 'SELFTEST-01'), f'''
+{FENCE}python
+def check_text(text):
+    print('selftest')
+    return [Finding('W-SELBST-01', 2, 'ein Hinweis')] + [Finding('E-SELBST-01', 3, 'ein Fehler')] * ('falsch' in text), []
+
+
+def run_text(text, ticks):
+    return [(tick, list(range(tick))) for tick in range(ticks)]
+
+
+def show_value(value):
+    return 'Wert ' + str(value)
+
+
+def show_effect(effect):
+    return 'Wirkung ' + str(effect)
+{FENCE}
+''')
+
+
+def long_note(root):
+    """A note of 20000 characters."""
+    path = planted(root, 'SELFTEST-01')
+    path.write_text('---\ntype: rule\n---\n' + 'x' * 20000 + '\n', encoding='utf-8')
+
+
+def hardly_ends(root):
+    """The checker is busy for a quarter of an hour with a program with the head `selftest`."""
+    sub(planted(root, 'SELFTEST-02'), r"^    leave_open\(facts, 'NR-98', 'nur im Selbsttest'\)$",
+        '    for _ in range(10 ** 11):\n        pass')
+
+
+def model_crashes(root):
+    """The checker raises what is no stop at a program with the head `selftest`."""
+    sub(planted(root, 'SELFTEST-02'), r"^    leave_open\(facts, 'NR-98', 'nur im Selbsttest'\)$", "    raise LookupError('selftest')")
+
+
+REVISION = '2026-07-28'                                  # of the protocol mcp_server.py speaks
+
+
+def says(method, ident=None, revision=REVISION, **params):
+    """A line a client writes to mcp_server.py: a request with an id, or a notification; an older client names no revision."""
+    meta = {'_meta': {'io.modelcontextprotocol/protocolVersion': revision}} if revision else {}
+    return json.dumps({'jsonrpc': '2.0', **({'id': ident} if ident else {}), 'method': method, 'params': {**params, **meta}})
+
+
+def calls(ident, tool, /, **arguments):
+    return says('tools/call', ident, name=tool, arguments=arguments)
+
+
+def gives(data):
+    """What the answer to a call holds: data, or the text of a fault."""
+    text = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
+    return {'result': {'resultType': 'complete', 'content': [{'type': 'text', 'text': text}], 'isError': data is text,
+                       'structuredContent': None if data is text else data}}
+
+
+def refuses(code, **data):
+    return {'result': None, 'error': {'code': code, **({'data': data} if data else {})}}
+
+
+def holds(want, got):
+    """Whether an answer holds what is wanted of it: of an object the fields named, None for one that is not there."""
+    if isinstance(want, dict) and isinstance(got, dict):
+        return all(holds(value, got.get(key)) for key, value in want.items())
+    if isinstance(want, list) and isinstance(got, list):
+        return len(want) == len(got) and all(map(holds, want, got))
+    return want == got
+
+
+def answers_hold(want, out):
+    """Whether mcp_server.py wrote one message to each id of `want` and nothing else, and each holds what is wanted."""
+    try:
+        messages = [json.loads(line) for line in out.splitlines()]
+    except ValueError:
+        return False
+    return sorted(str(m.get('id')) for m in messages) == sorted(map(str, want)) and all(holds(want[m['id']], m) for m in messages)
+
+
+HINT = {'code': 'W-SELBST-01', 'line': 2, 'text': 'ein Hinweis', 'error': False}
+FAULT = {'code': 'E-SELBST-01', 'line': 3, 'text': 'ein Fehler', 'error': True}
 CALLS = [
+    ('run prints the findings, the values and the effects of each tick', ['run', '--ticks', '3', '1'],
+     'finding  W-SELBST-01 line 2: ein Hinweis\nvalues   Wert 0, Wert 1, Wert 2\neffects  -, Wirkung 0, Wirkung 0;Wirkung 1',
+     model_answers),
+    ('mcp_server.py gives as data what run prints',
+     ['mcp_server.py', calls(1, 'run', program='1', ticks=3), calls(2, 'run', program='1'), calls(3, 'check', program='1'),
+      calls(4, 'run', program='falsch'), calls(5, 'run', program='1', ticks=601), calls(6, 'check', program=' ')],
+     {1: gives({'findings': [HINT], 'not_determined': [], 'ticks': [
+         {'value': 'Wert 0', 'effects': []}, {'value': 'Wert 1', 'effects': ['Wirkung 0']},
+         {'value': 'Wert 2', 'effects': ['Wirkung 0', 'Wirkung 1']}]}),
+      2: {'result': {'structuredContent': {'ticks': [{'value': f'Wert {tick}'} for tick in range(4)]}}},
+      3: gives({'findings': [HINT], 'not_determined': []}), 4: gives({'findings': [HINT, FAULT], 'not_determined': []}),
+      5: gives('ticks is a whole number from 1 to 600, start one from 0 on'),
+      6: gives('check needs "program", a text that is not empty')}, model_answers),
+    ('mcp_server.py names the question a program stops at, and gives a note, a part the model leaves out and the notes that name a word',
+     ['mcp_server.py', calls(1, 'run', program='(selftest)'), calls(2, 'rule', name='NR-98'), calls(3, 'rule', name='NR-98', start=61),
+      calls(4, 'rule', name='selftest'), calls(5, 'rule', name='KENNT NUR DER SELBSTTEST')],
+     {1: gives({'findings': [], 'not_determined': ['NR-98: nur im Selbsttest']}),
+      2: {'result': {'structuredContent': {
+          'name': 'NR-98', 'type': 'question', 'title': 'Eine Frage, die nur der Selbsttest stellt', 'status': 'open', 'next': None,
+          'text': '# NR-98 Eine Frage, die nur der Selbsttest stellt\n\n> Was der Selbsttest fragt, beantwortet keine Entscheidung.'}}},
+      3: {'result': {'structuredContent': {'text': 'Selbsttest fragt, beantwortet keine Entscheidung.', 'next': None}}},
+      4: gives({'name': 'selftest', 'type': 'missing part', 'in': '99-selftest', 'text': 'Ein Teil, der nur im Selbsttest fehlt.'}),
+      5: gives({'named_in': [{'name': 'SELFTEST-02', 'type': 'rule', 'title': 'Eine Auslegung, die wartet', 'status': 'interpretation',
+                              'wording': 'Diese Auslegung kennt nur der Selbsttest.'}], 'notes_left_out': 0})}, unchanged),
+    ('mcp_server.py gives a long note in pieces, and says where the next begins',
+     ['mcp_server.py', calls(1, 'rule', name='SELFTEST-01'), calls(2, 'rule', name='SELFTEST-01', start=15000)],
+     {1: {'result': {'structuredContent': {'next': 15000}}}, 2: {'result': {'structuredContent': {'next': None, 'text': 'x' * 5000}}}},
+     long_note),
+    ('mcp_server.py ends a program that does not end and one the client takes back, and answers another call meanwhile',
+     ['mcp_server.py', '--limit', '10', calls(1, 'check', program='(selftest)'), calls(2, 'check', program='(selftest)'),
+      calls(3, 'rule', name='NR-98'), says('notifications/cancelled', requestId=2)],
+     {1: gives('no answer within 10 seconds: try fewer ticks or a smaller program'),
+      3: {'result': {'structuredContent': {'name': 'NR-98'}}}}, hardly_ends),
+    ('mcp_server.py answers a call that crashes the model', ['mcp_server.py', calls(1, 'check', program='(selftest)')],
+     {1: gives('the model crashed, which is a fault of the model and not of the program: LookupError: selftest')}, model_crashes),
+    ('mcp_server.py tells a client of its revision what it can, and refuses what it cannot',
+     ['mcp_server.py', says('server/discover', 1), says('tools/list', 2), says('server/discover', 3, '1900-01-01'),
+      says('resources/list', 4), calls(5, 'selftest'), '{"id": 6, "method": "ping", "params": [1]}', '{"id": 7}', '{"no JSON',
+      says('notifications/selftest')],
+     {1: {'result': {'resultType': 'complete', 'supportedVersions': [REVISION], 'capabilities': {'tools': {}}, 'cacheScope': 'public'}},
+      2: {'result': {'resultType': 'complete', 'tools': [
+          {'name': 'check', 'inputSchema': {'type': 'object', 'properties': {'program': {'type': 'string'}}, 'required': ['program']}},
+          {'name': 'run', 'inputSchema': {'type': 'object', 'properties': {'ticks': {'type': 'integer'}}, 'required': ['program']}},
+          {'name': 'rule', 'inputSchema': {'type': 'object', 'properties': {'start': {'type': 'integer'}}, 'required': ['name']}}]}},
+      3: refuses(-32022, supported=[REVISION], requested='1900-01-01'), 4: refuses(-32601), 5: refuses(-32602), 6: refuses(-32602),
+      7: refuses(-32600), None: refuses(-32700)}, None),
+    ('mcp_server.py answers the handshake of an older client, and then without what the new revision adds',
+     ['mcp_server.py', says('initialize', 1, None, protocolVersion='2025-06-18'), says('initialize', 2, None, protocolVersion='1900-01-01'),
+      says('notifications/initialized', revision=None), says('ping', 'a', None)],
+     {1: {'result': {'protocolVersion': '2025-06-18', 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'fuga-model'},
+                     'resultType': None}},
+      2: {'result': {'protocolVersion': '2025-11-25'}}, 'a': {'result': {'resultType': None, '_meta': None}}}, None),
     ('mutation gives a change as long as a multiple of the time the unchanged model takes, so one no example notices '
      'survives also where the examples run longer than the least limit', ['mutation.py', '--only', 'SELFTEST-06', '--least', '1'],
      'Changes: 1 in 1 notes, noticed: 0, survived: 1', kept_value),
@@ -2070,6 +2256,10 @@ CALLS = [
      ['risk', '--base', '{work}/risk-base-selftest', '--no-verdicts', '-v'],
      '  A    docs/spec/99-selftest/NR-98.md: new, open\n'
      '  A    docs/spec/99-selftest/NR-800.md: new, open', question_three_digits_for_risk),
+    ('risk names the program the model before the change never ended',
+     ['risk', '--base', '{work}/risk-base-selftest'],
+     '  no end within 30 s: 1 before, 0 now\n'
+     '    before: (selftest)', end_found_for_risk),
 ]
 
 
@@ -2217,13 +2407,18 @@ def main(argv):
                 build(work)
             except NotApplicable as reason:
                 return name, 'MISSED', f'cannot plant what the call needs: {reason}'
-        words = [word.replace('{work}', str(work)) for word in words]
+        written = ''.join(word + '\n' for word in words if word.startswith('{"'))    # what a client writes to mcp_server.py
+        words = [word.replace('{work}', str(work)) for word in words if not word.startswith('{"')]
         if words[0].endswith('.py'):                     # another tool than spec.py
             cmd = [sys.executable, '-I', str(REPO / 'model' / words[0]), '--vault', str(work / 'docs'), *words[1:]]
         else:
             cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), words[0], '--vault', str(work / 'docs'), *words[1:]]
-        out = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        out = subprocess.run(cmd, input=written, capture_output=True, text=True, encoding='utf-8', errors='replace')
         text = out.stdout + out.stderr
+        if isinstance(line, dict):                       # the answers of mcp_server.py, by the id of what they answer
+            if answers_hold(line, out.stdout):
+                return name, 'reported', f'{len(line)} answers'
+            return name, 'MISSED', f'expected these answers and no other: {line}\n' + text.strip()[-3000:]
         if f'\n{line}\n' in f'\n{text}\n':                   # one line, or several one after the other
             return name, 'reported', line
         return name, 'MISSED', f'expected the line {line!r}\n' + text.strip()[-900:]

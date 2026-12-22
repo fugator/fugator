@@ -18,7 +18,7 @@ Das Kapitel bringt die Regeln des Pakets Sammlungen ([[ADR-0052]]) zu `for-each`
 
 ## Sammlungen als Werte
 
-Eine Liste ist im Modell ein Tupel ihrer Elemente, ein Pool ein Tupel seiner Plätze, jeder mit einem Wert oder leer, dazu je Platz die Generation und die Reihenfolge, in der die Plätze belegt wurden. Eine `Seq` ist für den Typ eine Liste ([[COLL-06]]); das Modell hält sie als Liste. Events sind im Modell eine Sammlung für sich, ein Tupel ihrer Werte in der Folge, in der ein Tick sie liest ([[PORT-05]]), aber keine Liste; jeder Wert trägt seine Position in der Tick-Ordnung ([[ISLAND-08]]), nach der `merge` sie zusammenführt ([[EACH-33]]). Dass die Sammlung eines `for-each` Events sind, sieht der Prüfer nicht, und dort hält er an (Kasten `signatures` in [[20-expressions]]). In den Beispielen steht eine Liste als `[1|2|3]`, weil ein Leerzeichen dort die Ticks trennt, ein Pool als `<1|_|3>`, mit `_` für einen leeren Platz, ein Pool auf der GPU mit `gpu` davor ([[66-gpu]]).
+Eine Liste ist im Modell ein Tupel ihrer Elemente, ein Pool ein Tupel seiner Plätze, jeder mit einem Wert oder leer, dazu je Platz die Generation und die Reihenfolge, in der die Plätze belegt wurden. Eine `Seq` ist für den Typ eine Liste ([[COLL-06]]); das Modell hält sie als Liste. Events sind im Modell eine Sammlung für sich, ein Tupel ihrer Werte in der Folge, in der ein Tick sie liest ([[PORT-05]]), aber keine Liste; jeder Wert trägt seine Position in der Tick-Ordnung ([[ISLAND-08]]), nach der `merge` sie zusammenführt ([[EACH-33]]). Ob die Sammlung eines `for-each` Events sind, liest der Prüfer am Text und an ihrem Typ ([[61-ports]]); wo keiner es zeigt, hält er an, sobald im Körper Zustand steht (Kasten `signatures` in [[20-expressions]]). In den Beispielen steht eine Liste als `[1|2|3]`, weil ein Leerzeichen dort die Ticks trennt, ein Pool als `<1|_|3>`, mit `_` für einen leeren Platz, ein Pool auf der GPU mit `gpu` davor ([[66-gpu]]).
 
 Welchen Typ die Elemente haben, sagt der Prüfer am Text ([[54-types]]): Die Elemente einer Liste haben einen Typ, den er wie die Argumente jedes Aufrufs gemeinsam bestimmt ([[TYPE-01]]), und ein Zahlliteral ohne Punkt ist dort ein `Float`, wo ein `Float` erwartet wird ([[NUM-08]]). Der Wert trägt seinen Typ nicht; das Modell rechnet ihn, wie der Prüfer ihn festlegt.
 
@@ -228,7 +228,31 @@ Den Hinweis zu `:key` ohne Zustand im Körper, die Warnung ohne `:key` und was h
 
 ## Events
 
+Zustand im Körper eines `for-each` ist, was [[ADR-0042]] Z1 so nennt ([[64-collections]]). Der Prüfer sammelt die Stellen, an denen er entsteht, getrennt nach den zwei Sätzen, die ihn über Events verbieten; ob die Sammlung Events sind, weiß erst [[61-ports]].
+
+```python
+def own_cell(p, node):
+    """A prev over an expression without a name, or on a name bound in this node, makes a cell of its own, as in a fn (FN-02)."""
+    return p.target is None or (p.target.binding is not None and lies_in(p.target.binding.place, node.path))
+
+
+def state_in(node, facts):
+    """Where state arises in the body of this for-each: (line, what) for each prev and each call of an operator with
+    state (EACH-31), and the same for every other state (EACH-32)."""
+    def inside(place):
+        return any(lies_in(place, b.path) for b in each_parts(node)[2])
+    calls = [entry for entry in derived(facts) if inside(entry[0].path)]
+    return ([(p.line, 'ein prev') for p in facts.notes.get('prevs', []) if inside(p.place) and own_cell(p, node)]
+            + [(call_.line, cell) for call_, cell, read in calls if cell is not None],
+            [(n.line, 'ein every-when') for n in facts.notes.get('every-whens', []) if inside(n.path)]
+            + [(n.line, what) for n, what in library_cells(facts) if inside(n.path)]
+            + [(n.line, '(entered?)') for n in facts.notes.get('entered', []) if inside(n.path)]      # the bit of a branch, or of an element (EACH-39)
+            + [(call_.line, read) for call_, cell, read in calls if read is not None])
+```
+
 ![[EACH-31]]
+
+![[NR-201]]
 
 ![[EACH-32]]
 

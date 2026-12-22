@@ -47,7 +47,7 @@ Ein Zahlliteral ohne Punkt ist eine `Float` ([[NUM-08]]), auch über einen Namen
 ## Modell
 
 ```python
-TYPERS['smoothstep'] = lambda node, t: floats('smoothstep', node, t, 3)
+fixed_name('smoothstep', (FLOAT, FLOAT, FLOAT), FLOAT)
 
 
 @form('smoothstep')
