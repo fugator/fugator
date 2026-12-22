@@ -28,6 +28,16 @@ Satz N36 zu P12 ([[ADR-0088]]): ohne verschmolzenes Multiplizieren, damit es „
 (dot 1.0 2.0)
 ```
 
+Eine Liste ist kein Vektor, sondern eine Sammlung, wo ein Element erwartet wird ([[COLL-03]]):
+
+```fuga finding=E-TYP-06@1
+(dot [1.0 2.0] [3.0 4.0])
+```
+
+```fuga finding=E-TYP-06@1
+(length [1.0 2.0])
+```
+
 ```fuga finding=E-AUFRUF-01@1
 (dot (vec2 1.0 2.0) (vec2 1.0 2.0) (vec2 1.0 2.0))
 ```

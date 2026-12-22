@@ -33,7 +33,8 @@ class Use:
     line: int
     binding: object       # the Binding the name means; None if the model does not know the name
     how: str              # 'ready': bound before; 'forward': bound later in the same form;
-                          # 'ambiguous': a later name of the same form and a name further out both fit
+                          # 'ambiguous': a later name of the same form and a name further out both fit;
+                          # 'unseen': in a default, a parameter of its operator (DEFOP-39)
     in_prev: bool         # the name is what a prev or a readback looks back at (chapter 66)
     owner: object         # the Binding whose expression contains the use, or None
     path: tuple = ()      # where the name stands
@@ -99,6 +100,7 @@ def scan(node, scope, owner, facts):
             leave_open(facts, 'library', f'Form {text} in Zeile {node.line}')
             return                                       # what stands under a form the model does not know is not read
         if text in CORE_FORMS or (text in SCANNERS and head.binding is None):
+            facts.note('forms', node)
             SCANNERS[text](node, scope, owner, facts)    # a core form always; any other form only where no binding hides it
             return
         if text not in OPERATORS and (head.binding is None or head.name != text):
@@ -269,6 +271,8 @@ UNIT = Unit()
 ![[NUM-12]]
 
 ![[NR-92]]
+
+![[NUM-19]]
 
 Ein `Int` und ein `Float` mischen sich nie:
 

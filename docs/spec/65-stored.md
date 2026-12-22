@@ -209,6 +209,14 @@ Den Ausdruck hinter `:else` rechnet das Modell, wenn ein Lauf beginnt und nichts
 (stored a)
 ```
 
+Ebenso der bloße Name eines Operators, der liest: Er steht für den `fn`, der ihn dort aufruft ([[FN-05]]):
+
+```fuga finding=E-FREI-01@2
+(defop r [(x Float)] -> Float (* x tick-rate))
+(Stored a :type Float :else (let [g (fn [h] (h 1.0))] (g r)))
+(stored a)
+```
+
 Ebenso eine Wirkung:
 
 ```fuga finding=E-FREI-01@1

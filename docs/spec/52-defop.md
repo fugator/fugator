@@ -61,7 +61,7 @@ def lookup_defop(name, scope, in_prev):
 LOOKUPS.append(lookup_defop)       # after lookup_let: a let or a parameter of the same name hides the defop
 ```
 
-Der Prüfer liest den Körper eines `defop` auf oberster Ebene mit den Parametern als innerster Ebene, alle von Anfang an mit Wert. Um den Körper liegt nur die oberste Ebene, nicht der Ort eines Aufrufs. Ein Parameter `_` bindet nichts ([[DEFOP-36]]): Der Prüfer legt ihn unter die Parameter wie jeden anderen, aber `_` ist kein Name ([[READ-08]]), und nichts sucht ihn dort. Heißt ein Parameter wie eine der siebzehn Kernformen, meldet der Prüfer `E-NAME-04` ([[LET-10]]):
+Der Prüfer liest den Körper eines `defop` auf oberster Ebene mit den Parametern als innerster Ebene, alle von Anfang an mit Wert. Um den Körper liegt nur die oberste Ebene, nicht der Ort eines Aufrufs. Einen Vorgabewert liest er mit den Parametern in Sicht, aber keinem davon mit Wert: Ein Name dort, der einen Parameter meint, ist ungesehen und `E-NAME-01` ([[DEFOP-39]]). Ein Parameter `_` bindet nichts ([[DEFOP-36]]): Der Prüfer legt ihn unter die Parameter wie jeden anderen, aber `_` ist kein Name ([[READ-08]]), und nichts sucht ihn dort. Heißt ein Parameter wie eine der siebzehn Kernformen, meldet der Prüfer `E-NAME-04` ([[LET-10]]):
 
 ```fuga finding=E-NAME-04@1
 (defop f [(if Int)] -> Int if)
@@ -166,9 +166,14 @@ def scan_defop(node, scope, owner, facts):
     frame = Frame([Binding(p.items[0].text, p.line, node.path, i) for i, p in enumerate(params) if not is_keyword(p)], len(params))
     facts.bindings.extend(frame.bindings)
     facts.note('defop-bodies', node)
+    hidden = Frame(frame.bindings)                       # a default does not see the parameters (DEFOP-39)
     for word, p in param_parts(params)[1]:
         for default in p.items[3:]:
-            scan(default, scope, None, facts)
+            start = len(facts.uses)
+            scan(default, scope + (hidden,), None, facts)
+            for use in facts.uses[start:]:
+                if any(use.binding is b for b in frame.bindings):
+                    use.how = 'unseen'
     for e in split_options(body)[1]:
         scan(e, scope + (frame,), None, facts)
 ```
@@ -183,13 +188,17 @@ def scan_defop(node, scope, owner, facts):
 
 ![[NR-87]]
 
+![[DEFOP-38]]
+
+![[DEFOP-39]]
+
 ![[NR-48]]
 
 ![[DEFOP-36]]
 
 ![[DEFOP-37]]
 
-Für die Regeln unten sammelt der Prüfer die Aufrufe eines `defop` und die Orte im Programm, an denen eine Zelle entsteht oder der Kontext gelesen wird: `prev`, `every-when` und `(entered?)`. Ob ein solcher Ort im Körper eines `defop` liegt, fragt er auch durch die Aufrufe im Körper hindurch.
+Für die Regeln unten sammelt der Prüfer die Aufrufe eines `defop` und die Orte im Programm, an denen eine Zelle entsteht oder der Kontext gelesen wird: `prev`, `every-when` und `(entered?)`. Ob ein solcher Ort im Körper eines `defop` liegt, fragt er auch durch die Aufrufe im Körper hindurch und durch die bloßen Namen dort, die für einen Aufruf stehen ([[FN-05]]). Was sonst liest, etwa `tick-rate` und `(control x)`, kennen erst spätere Kapitel; sie hängen es an `READERS` an ([[PORT-22]]).
 
 ```python
 def operator_calls(facts):
@@ -204,8 +213,16 @@ def state_places(facts):
             + [n.path for n in facts.notes.get('entered', [])] + [n.path for n, what in library_cells(facts)])
 
 
+READERS = []              # functions(facts) -> [(line, path, what)]: where the program reads something other than (entered?) (chapter 61)
+
+
+def readings(facts):
+    """Each place where the program reads something other than (entered?): (line, path, what it reads)."""
+    return [entry for reads in READERS for entry in reads(facts)]
+
+
 def in_body(defop, places, facts):
-    """Does one of these places lie in the body of the defop or in the body of a defop it calls?"""
+    """Does one of these places lie in the body of the defop or in the body of a defop it calls or names as a value (FN-05)?"""
     todo, seen = [defop], set()
     while todo:
         node = todo.pop()
@@ -214,7 +231,7 @@ def in_body(defop, places, facts):
         seen.add(id(node))
         if any(lies_in(place, node.path) for place in places):
             return True
-        todo += [callee for call, callee in operator_calls(facts) if lies_in(call.path, node.path)]
+        todo += [callee for use, callee in operator_names(facts) if lies_in(use.path, node.path)]
     return False
 ```
 
@@ -278,7 +295,7 @@ CALLING = []              # functions(instance, env) asked before an instance of
 
 Ob ein Operator Zustand hat und was er an der Stelle seines Aufrufs liest, leitet der Prüfer am Text ab, durch die Aufrufe im Körper hindurch ([[DEFOP-19]], [[DEFOP-17]]). An jedem Aufruf gibt er beides mit dem Weg dorthin an die Regeln weiter, die es brauchen (`DERIVED` in [[20-expressions]]): an den `fn` ([[FN-12]], [[FN-13]], [[FN-17]]), an den Startwert ([[PREV-09]], [[DEFOP-18]]), an das `:init` eines Lesers ([[PORT-31]]), an das im Kopf einer Island ([[PORT-22]]) und an [[53-purity]].
 
-Was ein Operator liest und ob er wirkt, sucht das Modell an diesen Stellen in seinem Körper und in den Operatoren, die er aufruft: im `:init` im Kopf einer Island, wo der Prüfer `E-FREI-01` meldet, wenn einer von ihnen liest, auch den Kontext mit `(entered?)`, oder wirkt ([[PORT-22]]), im `:default`, in den Grenzen und im `:slew` eines `Control`, wo der Prüfer `E-FREI-01` meldet ([[PORT-37]] bis [[PORT-39]]), im Körper eines `every-when`, wo Events zu lesen `E-TAKT-01` ist ([[EVERY-11]]) und ein `output` den Hinweis am Aufruf gibt ([[EFFECT-22]]), wo es bestimmt, welche Island einen Leser rechnet ([[ISLAND-34]], [[PORT-23]]), und in einem `fn`, der `tick-dt` oder `tick-rate` liest ([[FN-19]] in [[60-islands]]).
+Was ein Operator liest und ob er wirkt, sucht das Modell an diesen Stellen in seinem Körper und in den Operatoren, die er aufruft: im `:init` im Kopf einer Island, wo der Prüfer `E-FREI-01` meldet, wenn einer von ihnen liest, auch den Kontext mit `(entered?)`, oder wirkt ([[PORT-22]]), im `:default`, in den Grenzen und im `:slew` eines `Control`, wo der Prüfer `E-FREI-01` meldet ([[PORT-37]] bis [[PORT-39]]), im Vorgabewert eines benannten Parameters, wo er ebenso `E-FREI-01` meldet ([[DEFOP-38]]), im Körper eines `every-when`, wo Events zu lesen `E-TAKT-01` ist ([[EVERY-11]]) und ein `output` den Hinweis am Aufruf gibt ([[EFFECT-22]]), wo es bestimmt, welche Island einen Leser rechnet ([[ISLAND-34]], [[PORT-23]]), und in einem `fn`, der `tick-dt` oder `tick-rate` liest ([[FN-19]] in [[60-islands]]).
 
 ![[DEFOP-19]]
 

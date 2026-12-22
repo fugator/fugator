@@ -4,6 +4,7 @@ title: "Raster"
 status: draft
 date: 2026-12-14
 needs:
+  - "[[56-records]]"
   - "[[66-gpu]]"
 ---
 # Raster
@@ -367,10 +368,16 @@ def fn_over_rasters(original):
     return evaluate_fn
 
 
+def holds_raster(value):
+    """Is this a raster, a list with one in it, or a case with one in its payload, such as (Some raster)?"""
+    inside = value.payload if isinstance(value, Case) else value if isinstance(value, tuple) else ()
+    return isinstance(value, Raster) or any(holds_raster(v) for v in inside)
+
+
 def raster_built(name, values, call):
     """A raster in a field of a record or in the payload of a case: whether it fits the type there, the checker did
-    not see (box raster-signatures)."""
-    if any(isinstance(v, Raster) for v in values):
+    not see (box raster-signatures); so does a list or a case there with one in it."""
+    if any(holds_raster(v) for v in values):
         not_modelled('raster-signatures', f'{name} in Zeile {call.line} mit einem Raster')
 
 
@@ -849,6 +856,34 @@ Beim Rechnen hält es an, wo ein Wert ankommt, den ein Typ verböte:
 (let [b (Bild :r (generate (rel 1.0) (fn [p] 1.0)))]
   b.r)
 ```
+
+```fuga clean open=raster-signatures size=2x1
+(defrecord Bild (r Float))
+(let [b (with (Bild :r 1.0) :r (generate (rel 1.0) (fn [p] 1.0)))]
+  (fract b.r))
+```
+
+Auch ein Raster in einer Liste oder in einem Fall, die im Feld stehen, hat den Typ nicht, den das Feld verlangt:
+
+```fuga clean open=raster-signatures size=2x1
+(defrecord Bild (rs (List Float)))
+(let [b (Bild :rs [(generate (rel 1.0) (fn [p] 1.0))])]
+  (count (for-each [r b.rs] (fract r))))
+```
+
+```fuga clean open=raster-signatures size=2x1
+(defrecord Bild (o (Option Float)))
+(let [b (Bild :o (Some (generate (rel 1.0) (fn [p] 1.0))))]
+  (match b.o ((Some r) (fract r)) ((None) 0.0)))
+```
+
+`Some` verlangt keinen Typ für seinen Payload ([[LIB-44]]); dort rechnet das Modell weiter:
+
+```fuga clean value=1 size=2x1
+(match (Some (generate (rel 1.0) (fn [p] 1.0))) ((Some r) (count [r])) ((None) 0))
+```
+
+Ebenso hält es an diesen Stellen an:
 
 ```fuga clean open=raster-signatures size=2x1
 (pool Int :capacity (generate (rel 1.0) (fn [p] 1)) :domain :cpu)
