@@ -5,6 +5,7 @@ title: "Was ein Bild-Ausgang nimmt"
 status: decided
 decisions:
   - "[[ADR-0124]]"
+diagnostic: E-TYP-09
 implementation: "`for_a_picture` meldet `E-TYP-09` wie jeden Typfehler ([[TYPE-04]])"
 ---
 # DEVICE-67 Was ein Bild-Ausgang nimmt

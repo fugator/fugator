@@ -11,7 +11,7 @@ implementation: "`no_start_value` in [[PORT-07]]; den Eintrag gibt `output_of` i
 
 > [[PORT-07]] gilt auch für einen Eintrag unter `:out`.
 
-Satz N17 zu F2 ([[ADR-0124]]). Deine Antwort „Ein Startwert muss dastehen“ auf Karte 2: Ein `Float`, den niemand gesetzt hat, wäre beim Einschalten 0.0, und bei einem Abstandssensor heißt das, dass jemand direkt davor steht. Mikrofon, Tasten und Kamera bringen ihren Startwert mit ([[DEVICE-37]]).
+Satz N17 zu F2 ([[ADR-0124]]). Antwort A der Karte 2, „Ein Startwert muss dastehen“: Ein `Float`, den niemand gesetzt hat, wäre beim Einschalten 0.0, und bei einem Abstandssensor heißt das, dass jemand direkt davor steht. Mikrofon, Tasten und Kamera bringen ihren Startwert mit ([[DEVICE-37]]).
 
 ```fuga finding=E-PORT-02@2
 (OscIn sensor :port 9000 :out [(abstand Float)])

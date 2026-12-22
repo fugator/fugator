@@ -10,7 +10,7 @@ decisions:
 
 > Verschwindet ein Gerät, liefert es als Letztes für jede gehaltene MIDI-Note ein `NoteOff` und für alles, was in `held` steht, ein `released`.
 
-Satz N42 zu F4 ([[ADR-0124]]). Deine Antwort „Das Gerät lässt los“ auf Karte 4. Das Kabel rutscht heraus, während jemand eine Taste hält; ein Programm, das An und Aus zählt, bleibt richtig:
+Satz N42 zu F4 ([[ADR-0124]]). Antwort A der Karte 4, „Das Gerät lässt los“. Das Kabel rutscht heraus, während jemand eine Taste hält; ein Programm, das An und Aus zählt, bleibt richtig:
 
 ```fuga clean value=0,0,0,1,1,0,0
 (MidiIn tasten :device "Keystation")

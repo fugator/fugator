@@ -10,7 +10,7 @@ decisions:
 
 > Hat ein Bild eine andere Größe als sein Ausgang, gilt ohne `:fit` `:contain`.
 
-Satz N71 zu F7 ([[ADR-0124]]). Deine Antwort „Das ganze Foto, mit Balken“ auf Karte 7. Was die drei Arten tun, sagt [[RASTER-27]]. Ein Foto mit 3000 × 2000 auf 1920 × 1080: links und rechts je 150 Pixel Schwarz.
+Satz N71 zu F7 ([[ADR-0124]]). Antwort A der Karte 7, „Das ganze Foto, mit Balken“. Was die drei Arten tun, sagt [[RASTER-27]]. Ein Foto mit 3000 × 2000 auf 1920 × 1080: links und rechts je 150 Pixel Schwarz.
 
 ```pycon
 >>> fitted((3000, 2000), (1920, 1080), FIT_LEFT_OUT)

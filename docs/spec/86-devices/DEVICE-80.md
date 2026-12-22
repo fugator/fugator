@@ -11,7 +11,7 @@ diagnostic: E-GERAET-02
 
 > Ein Gerät der Art `DmxOut` nennt seine Lampen selbst: Hinter `:in` steht ein Vektor von Einträgen `(name Typ :at kanal)`.
 
-Satz N80 zu F6 ([[ADR-0124]]). Deine Antwort „Einmal oben, mit Namen“ auf Karte 6. Man denkt in Lampen, nicht in Kanälen: Hängt die Frontlampe auf Tour an Kanal 101, ändert sich eine Zahl oben.
+Satz N80 zu F6 ([[ADR-0124]]). Antwort A der Karte 6, „Einmal oben, mit Namen“. Man denkt in Lampen, nicht in Kanälen: Hängt die Frontlampe auf Tour an Kanal 101, ändert sich eine Zahl oben.
 
 ```fuga clean value=() effects=0.5->licht.front
 (DmxOut licht :universe 1 :in [(front Float :at 1) (wand Color :at 4)])

@@ -10,7 +10,7 @@ decisions:
 
 > Ein Gerät der Art `AudioIn` hat einen Ausgang `level` vom Typ `Float`: die Wurzel aus dem Mittel der Quadrate der Samples seit dem vorigen Wert, am lautesten Kanal.
 
-Satz N18 zu F3 ([[ADR-0124]]). Deine Antwort „Den mittleren Pegel“ auf Karte 3. Ein voll ausgesteuerter Ton gibt etwa 0.71:
+Satz N18 zu F3 ([[ADR-0124]]). Antwort A der Karte 3, „Den mittleren Pegel“. Ein voll ausgesteuerter Ton gibt etwa 0.71:
 
 ```pycon
 >>> level([(1.0,), (-1.0,), (0.0,), (0.0,)])

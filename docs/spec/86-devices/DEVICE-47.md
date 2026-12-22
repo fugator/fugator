@@ -5,6 +5,8 @@ title: "age"
 status: decided
 decisions:
   - "[[ADR-0124]]"
+diagnostic: E-TYP-09
+implementation: "`eval_age` hier; `(age g)` ist für den Prüfer eine `Duration`, und `E-TYP-09` meldet er wie an jedem Paar, das [[TIME-05]] nicht nennt"
 ---
 # DEVICE-47 age
 
@@ -24,6 +26,13 @@ In Sekunden sind das 0, 2/120, 1/120 und 3/120, als `Float` gerundet:
 (OscIn sensor :port 9000 :out [(abstand Float :init 3.0)])
 (seconds (age sensor))
 ;; @ 3 sensor abstand 0.8
+```
+
+Eine `Duration` ist keine Zahl ([[TIME-05]]); eine Zahl in Sekunden macht `seconds` daraus:
+
+```fuga finding=E-TYP-09@2
+(OscIn sensor :port 9000 :out [(abstand Float :init 3.0)])
+(> (age sensor) 0.5)
 ```
 
 ## Modell

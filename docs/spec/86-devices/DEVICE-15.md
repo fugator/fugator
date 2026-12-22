@@ -10,7 +10,7 @@ decisions:
 
 > An einem Eintrag vom Typ `(Events Unit)` und an einem Fall ohne Felder ist eine Nachricht, deren einziges Argument 0, 0.0 oder falsch ist, kein Event.
 
-Satz N15 zu F9 ([[ADR-0124]]). Deine Antwort „Ein Go, die 0 zählt nicht“ auf Karte 9: Ein Taster schickt 1 beim Drücken und 0 beim Loslassen, und ein Druck ist ein Event. Wer die 0 hören will, liest `(go (Events Float) :at "/go")`.
+Satz N15 zu F9 ([[ADR-0124]]). Antwort A der Karte 9, „Ein Go, die 0 zählt nicht“: Ein Taster schickt 1 beim Drücken und 0 beim Loslassen, und ein Druck ist ein Event. Wer die 0 hören will, liest `(go (Events Float) :at "/go")`.
 
 ```pycon
 >>> trees = read('(defenum Befehl (Go))\n(OscIn pult :port 8000 :out [(op (Events Befehl) :at "/pult") (go (Events Unit)) (zahl (Events Float) :at "/go")])')

@@ -10,7 +10,7 @@ decisions:
 
 > `(output a x)` legt fest, was der Ausgang `a` von diesem Tick an zeigt, spielt oder leuchtet.
 
-Satz N62 zu F5 ([[ADR-0124]]). Deine Antwort „Mit output, wie Bild und Ton“ auf Karte 5: `output` sagt, wie ein Ausgang jetzt aussieht, klingt oder leuchtet; `send` schickt eine Nachricht.
+Satz N62 zu F5 ([[ADR-0124]]). Antwort A der Karte 5, „Mit output, wie Bild und Ton“: `output` sagt, wie ein Ausgang jetzt aussieht, klingt oder leuchtet; `send` schickt eine Nachricht.
 
 ```fuga clean value=() effects=0.5->licht.front
 (DmxOut licht :universe 1 :in [(front Float :at 1)])
