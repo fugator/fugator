@@ -268,7 +268,7 @@ impl<'t> Walk<'t, '_, '_> {
                 condition, body, ..
             } => self.needs_of_every_when(at, *condition, body, active),
             Role::Apply(used) => self.needs_of_apply(at, *used, active),
-            Role::Call { defop, args, .. } => self.needs_of_call(at, *defop, args, active),
+            Role::Call { args, .. } => self.needs_of_call(at, args, active),
             Role::Send { value, .. } | Role::Count(value) => Task::each(instance, [*value], active),
             Role::Read(read) | Role::Fired(read) => self.needs_of_read(at, *read, active),
             _ => Vec::new(),

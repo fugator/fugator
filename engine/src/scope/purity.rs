@@ -1,5 +1,9 @@
 //! Where state arises over the calls (`53-purity`): what a `defop` brings to the places that name
 //! it (DEFOP-17 to DEFOP-19, PURE-09, PURE-16, PURE-25).
+//!
+//! The reason to stop here alone is [`INSTANCES`]. Beside it stand here, over the calls, those that
+//! other files explain: [`RENEWED`] (`check/renew.rs`), [`MANY_FINDINGS`] (`scope/state.rs`) and
+//! [`FN_FINDINGS`] (`scope/function.rs`).
 
 use std::collections::HashSet;
 

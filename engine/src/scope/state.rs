@@ -15,10 +15,10 @@ use crate::part;
 use crate::time::Moment;
 
 /// The reason to stop where no rule says whether a circle runs through a `prev`.
-pub(crate) const CIRCLE_THROUGH_PREV: &str = "circle through prev";
+pub(super) const CIRCLE_THROUGH_PREV: &str = "circle through prev";
 
 /// The reason to stop where an `E-REIN-05` would be given more often than the engine counts.
-pub(crate) const MANY_FINDINGS: &str = "more findings than the engine counts";
+pub(super) const MANY_FINDINGS: &str = "more findings than the engine counts";
 
 /// How many `E-REIN-05` a program may have before the engine stops with [`MANY_FINDINGS`]: each
 /// place has its finding (PURE-09), so their number can grow with the square of the depth. So many
