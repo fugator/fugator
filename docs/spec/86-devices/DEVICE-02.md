@@ -22,6 +22,15 @@ Satz N2 zu F1 ([[ADR-0124]]). `(abstand Float :init 3.0)` hört auf `/abstand`.
 []
 ```
 
+Mit der Adresse hinter `:at`, wie auf Karte 1:
+
+```fuga clean value=false,false,true,true,true
+(OscIn sensor :port 9000
+  :out [(abstand Float :at "/abstand" :init 3.0)])
+(< (port sensor abstand) 1.0)
+;; @ 2 sensor abstand 0.8
+```
+
 ## Modell
 
 ```python

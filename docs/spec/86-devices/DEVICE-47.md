@@ -18,6 +18,14 @@ Satz N47 zu P10 ([[ADR-0124]]). Die Nachricht trägt die Zeit 3/120 s und kommt 
 ;; @ 3 sensor abstand 0.8
 ```
 
+In Sekunden sind das 0, 2/120, 1/120 und 3/120, als `Float` gerundet:
+
+```fuga clean value=0.0,0.01666666753590107,0.008333333767950535,0.02500000037252903
+(OscIn sensor :port 9000 :out [(abstand Float :init 3.0)])
+(seconds (age sensor))
+;; @ 3 sensor abstand 0.8
+```
+
 ## Modell
 
 ```python

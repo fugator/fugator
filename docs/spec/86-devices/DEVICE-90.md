@@ -32,6 +32,17 @@ Satz N90 zu P16 ([[ADR-0124]]). Jedes `send` ist eine Nachricht, keine fällt we
   (send (osc "/go") -> raus))
 ```
 
+Zwei Drücke geben zwei Nachrichten, auch in einem Tick:
+
+```fuga clean value=(),(),(),() effects=-,-,/cue/3/go->qlab;/cue/3/go->qlab,-
+(OscOut qlab :address "10.0.0.5" :port 53000)
+(Gpio knopf :pin 17)
+(for-each [_ (port knopf pressed)]
+  (send (osc "/cue/3/go") -> qlab))
+;; @ 2 knopf pressed
+;; @ 3 knopf pressed
+```
+
 ## Modell
 
 ```python

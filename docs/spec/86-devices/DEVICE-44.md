@@ -24,6 +24,15 @@ Satz N44 zu P19 ([[ADR-0124]]). Bei einer Kamera merkt der Rechner, dass das Kab
 ;; @ 3 licht :back
 ```
 
+Neben `ready?` ([[DEVICE-46]]):
+
+```fuga clean value=[true|false],[true|false],[true|true],[true|true],[false|true],[false|true]
+(Gpio knopf :pin 17)
+[(ok? knopf) (ready? knopf)]
+;; @ 2 knopf pressed
+;; @ 6 knopf :gone
+```
+
 ## Modell
 
 ```python
