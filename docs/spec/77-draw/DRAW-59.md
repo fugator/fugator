@@ -40,8 +40,10 @@ Die Typen der Slots: `:grow` gibt eine `Float`, `:offset` bekommt das Element, d
 (draw-strokes (list Spur) :grow (fn [s] true))
 ```
 
+Der Slot `:pose` rechnet ebenso je Instanz auf der CPU ([[POSE-23]], [[ADR-0105]]):
+
 ```pycon
->>> SLOTS['draw-strokes'] == {':curve': 'cpu', ':width': 'cpu', ':color': 'cpu', ':id': 'cpu', ':grow': 'cpu', ':offset': 'vertex', ':fragment': 'pixel'}
+>>> SLOTS['draw-strokes'] == {':curve': 'cpu', ':width': 'cpu', ':color': 'cpu', ':id': 'cpu', ':grow': 'cpu', ':offset': 'vertex', ':fragment': 'pixel', ':pose': 'cpu'}
 True
 ```
 

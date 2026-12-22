@@ -22,6 +22,8 @@ pub enum Said {
     },
     /// The model itself failed on the program; the comparison cannot judge it and fails.
     Crash { text: String },
+    /// The model came to no end with a damaged copy, for this reason; nothing is compared.
+    LeftOut { why: String },
 }
 
 /// One program of the comparison: where it comes from, its name there, its text, how long it runs.
@@ -122,6 +124,9 @@ fn said_of(verdict: &Json) -> Result<Said, String> {
         [Json::Str(kind), Json::Str(text)] if kind == "crash" => {
             Ok(Said::Crash { text: text.clone() })
         }
+        [Json::Str(kind), Json::Str(why)] if kind == "left out" => {
+            Ok(Said::LeftOut { why: why.clone() })
+        }
         _ => Err("a verdict of a kind the comparison does not know".to_string()),
     }
 }
@@ -193,6 +198,9 @@ pub fn judge(said: &Said, outcome: &Outcome) -> Judgement {
         Said::Crash { text } => {
             return Judgement::Deviation(format!("the model fails on the program: {text}"));
         }
+        Said::LeftOut { why } => {
+            return Judgement::Deviation(format!("the model came to no end with it: {why}"));
+        }
     };
     if let Outcome::Error { findings } = outcome
         && !findings.iter().any(Finding::is_error)
@@ -232,7 +240,12 @@ pub fn judge(said: &Said, outcome: &Outcome) -> Judgement {
                 ));
             }
             for (k, (tick, value)) in ticks.iter().zip(values).enumerate() {
-                let shown = shown_value(&tick.value);
+                // Where `main` is empty, the model's tick has no value either, and it shows
+                // that as `None` (TICK-04).
+                let shown = tick
+                    .value
+                    .as_ref()
+                    .map_or_else(|| "None".to_string(), shown_value);
                 if !same_shown(value, &shown) {
                     return Judgement::Deviation(format!(
                         "tick {}: the model gives {value}, the engine {shown}",
@@ -268,18 +281,21 @@ pub fn judge(said: &Said, outcome: &Outcome) -> Judgement {
         (Said::Error { .. }, Outcome::Values { .. }) => Judgement::Deviation(
             "the engine gives values where the model reports an error".to_string(),
         ),
-        (Said::Open { .. } | Said::Crash { .. }, Outcome::Values { .. }) => Judgement::Deviation(
-            "the engine gives values where the model is not determined".to_string(),
-        ),
-        (Said::Open { .. } | Said::Crash { .. }, Outcome::Error { findings }) => {
-            match foreign(findings, model) {
-                Some(f) => Judgement::Deviation(format!(
-                    "the engine reports {} in line {}, which the model does not give",
-                    f.code, f.line
-                )),
-                None => Judgement::Allowed(None),
-            }
+        (Said::Open { .. } | Said::Crash { .. } | Said::LeftOut { .. }, Outcome::Values { .. }) => {
+            Judgement::Deviation(
+                "the engine gives values where the model is not determined".to_string(),
+            )
         }
+        (
+            Said::Open { .. } | Said::Crash { .. } | Said::LeftOut { .. },
+            Outcome::Error { findings },
+        ) => match foreign(findings, model) {
+            Some(f) => Judgement::Deviation(format!(
+                "the engine reports {} in line {}, which the model does not give",
+                f.code, f.line
+            )),
+            None => Judgement::Allowed(None),
+        },
     }
 }
 
@@ -587,6 +603,29 @@ mod tests {
             ("1", "01"),
         ] {
             assert!(!same_shown(model, engine), "{model} against {engine}");
+        }
+    }
+
+    #[test]
+    fn a_tick_without_a_value_is_what_the_model_shows_as_none() {
+        let said = |value: &str| Said::Values {
+            findings: vec![],
+            values: vec![value.into()],
+            effects: None,
+        };
+        let engine = |value: Option<Value>| Outcome::Values {
+            findings: vec![],
+            ticks: vec![fugator::Tick {
+                value,
+                effects: vec![],
+            }],
+        };
+        assert_eq!(judge(&said("None"), &engine(None)), Judgement::Same);
+        for (model, value) in [("None", Some(Value::Int(1))), ("1", None)] {
+            assert!(matches!(
+                judge(&said(model), &engine(value)),
+                Judgement::Deviation(_)
+            ));
         }
     }
 

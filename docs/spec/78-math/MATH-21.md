@@ -37,7 +37,7 @@ Ein Vogel, der nach oben fliegt, schaut nach oben, und einer, der nach rechts un
 ## Modell
 
 ```python
-TYPERS['angle-of'] = lambda node, t: typed_call('angle-of', node, t, (VEC2,), FLOAT)
+fixed_name('angle-of', (VEC2,), FLOAT)
 
 
 @form('angle-of')

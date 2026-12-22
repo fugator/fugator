@@ -36,7 +36,7 @@ Satz N12 zu W1 ([[ADR-0107]]). Das Bit sagt [[NUM-20]].
 ## Modell
 
 ```python
-TYPERS['log'] = lambda node, t: floats('log', node, t, 1)
+fixed_name('log', (FLOAT,), FLOAT)
 
 
 @form('log')

@@ -243,6 +243,8 @@ Ruft sie niemand auf, zeigt der Text nur eine Liste ohne Länge:
 1
 ```
 
+Eine Animation gilt im GPU-Körper wie eine Liste wechselnder Länge ([[ANIM-24]], [[ADR-0105]]).
+
 ## Modell
 
 ```python

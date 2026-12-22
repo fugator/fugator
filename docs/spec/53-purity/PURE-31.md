@@ -35,20 +35,97 @@ Die Aufrufe von `eins` und `weiter` liegen in keinem Kreis und zählen nicht: De
 (hoch 19)
 ```
 
+Wo der `defop` im Programm steht, ist gleich; hier steht ein Record davor:
+
+```fuga clean open=depth
+(defrecord Punkt (x Int))
+(defop tief [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))
+(tief 20)
+```
+
+Auch ein Kreis über eine Methode ist einer. Hier rufen `tief` und `weiter` einander auf; `(aussen 10)` braucht zwanzig Aufrufe im Kreis, und `(aussen 11)` bräuchte zweiundzwanzig:
+
+```fuga clean value=10
+(definterface Tief [t] (tief [(x t)] -> t))
+(instance Tief Int (tief [n] (if (< n 1) 0 (weiter n))))
+(defop weiter [(n Int)] -> Int (+ 1 (tief (- n 1))))
+(defop aussen [(n Int)] -> Int (weiter n))
+(aussen 10)
+```
+
+```fuga clean open=depth
+(definterface Tief [t] (tief [(x t)] -> t))
+(instance Tief Int (tief [n] (if (< n 1) 0 (weiter n))))
+(defop weiter [(n Int)] -> Int (+ 1 (tief (- n 1))))
+(defop aussen [(n Int)] -> Int (weiter n))
+(aussen 11)
+```
+
+Beim einundzwanzigsten Aufruf hält das Modell an, auch wenn er der letzte wäre, hier der elfte von `weiter`:
+
+```fuga clean open=depth
+(definterface Tief [t] (tief [(x t)] -> t))
+(instance Tief Int (tief [n] (weiter n)))
+(defop weiter [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))
+(weiter 10)
+```
+
+In einem Kreis aus drei Aufrufen, zwei Operatoren und einer Methode, zählt jeder der drei; `(eins 6)` braucht achtzehn, `(eins 7)` bräuchte einundzwanzig:
+
+```fuga clean value=6
+(definterface Tief [t] (tief [(x t)] -> t))
+(instance Tief Int (tief [n] (if (< n 1) 0 (eins n))))
+(defop eins [(n Int)] -> Int (zwei n))
+(defop zwei [(n Int)] -> Int (+ 1 (tief (- n 1))))
+(eins 6)
+```
+
+```fuga clean open=depth
+(definterface Tief [t] (tief [(x t)] -> t))
+(instance Tief Int (tief [n] (if (< n 1) 0 (eins n))))
+(defop eins [(n Int)] -> Int (zwei n))
+(defop zwei [(n Int)] -> Int (+ 1 (tief (- n 1))))
+(eins 7)
+```
+
 ## Modell
 
-Eine Instanz liegt am Ort ihres Aufrufs, dann `AT`, dann am Ort ihres `defop` auf oberster Ebene ([[DEFOP-03]]). Wie tief sie im Kreis liegt, zählt das Modell an ihrem Ort: jedes `AT`, nach dem ein `defop` steht, der in einem Kreis liegt ([[PURE-25]]). Welche das sind, fragt es die Operatoren, die die oberste Ebene kennt.
+Eine Instanz liegt am Ort ihres Aufrufs, dann `AT`, dann am Ort ihres `defop` auf oberster Ebene ([[DEFOP-03]]). Wie tief sie im Kreis liegt, zählt das Modell an ihrem Ort: jedes `AT`, nach dem ein `defop` oder eine Methode steht, die in einem Kreis liegt ([[PURE-25]]). Welche das sind, fragt es das ganze Programm (`PROGRAM` in [[53-purity]]): Von einem Namen im Körper geht es zu dem `defop`, den er nennt, und vom Namen einer Methode zu jeder Instanz seines Interfaces, denn welche der Aufruf nimmt, sagt erst der Typ. So zählt es dort eher einen Aufruf zu viel und hält früher an. Dem Aufruf eines Parameters oder eines Namens aus einem `let` folgt es nicht: Führt nur er in den Kreis zurück, zählt der Operator, der ihn aufruft, nicht mit.
 
 ```python
+def led_to(use, facts):
+    """The defop on the top level or the methods of the instances the name at this use may lead to, each as its form.
+    Which instance a method takes, its type says only at the call (59-interfaces); here each one counts."""
+    b = use.binding
+    if b is None:
+        return []
+    if b.index is None:
+        return [node for node, defined in facts.notes.get('defops', []) if defined is b]
+    if all(node.path != b.place for node in facts.notes.get('interfaces', [])):            # the name of a parameter or of a let
+        return []
+    return [m for node in facts.notes.get('instance-forms', []) for m in node.items[3:] if m.items[0].text == b.name]
+
+
 def in_circle(env):
-    """The places on the top level of the defops that lie in a circle of calls."""
-    defops = [value.node for value in env.values.values() if isinstance(value, Operator)]
-    facts = gather(defops)
-    return {node.path[0] for node in defops if recursive_calls(node, facts)}
+    """The places of the defops and of the methods that lie in a circle of calls."""
+    facts = gather(env.values[PROGRAM])
+    leads = [(use.path, form.path) for use in facts.uses for form in led_to(use, facts)]
+    circle = set()
+    for place in {form for use, form in leads}:
+        seen, todo = set(), [place]
+        while todo:
+            at = todo.pop()
+            new = {form for use, form in leads if lies_in(use, at)} - seen
+            seen |= new
+            todo += new
+        if place in seen:
+            circle.add(place)
+    return circle
 
 
 def calls_in_circle(inst, env):
-    """How many calls of defops that lie in a circle the instance lies in, itself included."""
+    """How many calls of defops and methods that lie in a circle the instance lies in, itself included."""
     circle = in_circle(env)
-    return sum(1 for k, step in enumerate(inst.path) if step == AT and inst.path[k + 1] in circle)
+    calls = [inst.path[k + 1:] for k, step in enumerate(inst.path) if step == AT]
+    return sum(1 for call in calls if any(call[:len(place)] == place for place in circle))
 ```

@@ -60,6 +60,8 @@ Ein Feld fester Größe desselben Records darf er lesen, und außerhalb eines GP
   (+ r (sum s.xs)))
 ```
 
+Eine Animation als Feld ist ebenso ein Feld wechselnder Größe ([[ANIM-24]], [[ADR-0105]]).
+
 ## Modell
 
 ```python

@@ -29,7 +29,7 @@ Satz N11 zu W1 ([[ADR-0107]]). Das Bit sagt [[NUM-20]]. So rechnet der Zustand, 
 ## Modell
 
 ```python
-TYPERS['exp'] = lambda node, t: floats('exp', node, t, 1)
+fixed_name('exp', (FLOAT,), FLOAT)
 
 
 @form('exp')

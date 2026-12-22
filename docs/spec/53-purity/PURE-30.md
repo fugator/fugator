@@ -33,7 +33,8 @@ COMPUTED = 20             # so many calls in a circle inside each other the mode
 def below_the_limit(inst, env):
     """Where the model stops: a call in a circle deeper than it computes."""
     if inst.path.count(AT) > COMPUTED and calls_in_circle(inst, env) > COMPUTED:
-        not_modelled('depth', f'{inst.items[1].text} wäre der {calls_in_circle(inst, env)}. Aufruf im Kreis; so tief rechnet das Modell nicht')
+        name = inst.items[1 if inst.items[0].text == 'defop' else 0].text                 # else a method: (name [p …] body)
+        not_modelled('depth', f'{name} wäre der {calls_in_circle(inst, env)}. Aufruf im Kreis; so tief rechnet das Modell nicht')
 
 
 CALLING.append(below_the_limit)

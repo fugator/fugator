@@ -50,6 +50,6 @@ def value_without_raster(facts):
     t = typing(facts)
     for node, value in drawn_values(facts):
         whole = seen(value, t)
-        if known_type(whole) and not is_record(whole, t) and not raster_type(whole, t) and not depth_true(node):    # with it DRAW-88
+        if known_type(whole) and fields_in(whole, t) is None and not raster_type(whole, t) and not depth_true(node):    # with it DRAW-88
             yield Finding('E-ZEICHNEN-08', node.line, f'ein Raster trägt keinen Wert vom Typ {show_type(whole)}')
 ```

@@ -76,7 +76,7 @@ Wo `short_power` ([[NUM-20]]) x hoch y als Bruch gibt, rundet das Modell den; so
 ```python
 import math
 
-TYPERS['pow'] = lambda node, t: floats('pow', node, t, 2)
+fixed_name('pow', (FLOAT, FLOAT), FLOAT)
 
 
 @form('pow')

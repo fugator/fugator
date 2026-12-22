@@ -57,6 +57,8 @@ Eine Kamera, die von der Seite blickt, aus (3, 0, 0) auf den Ursprung, hat −z 
 (0.75, 0.25, 3.0)
 ```
 
+Das Kreuzprodukt gibt die Bibliothek seit [[ADR-0105]] auch einem Programm, als `cross` ([[POSE-01]]).
+
 ## Modell
 
 ```python

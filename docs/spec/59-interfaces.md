@@ -13,7 +13,7 @@ kern 2 Nr. 6 gibt die Schreibweise: `(definterface Lerp [t] (lerp [(a t) (b t) (
 
 ## Die Schreibweise
 
-Ein `definterface` hat seinen Namen, einen Vektor mit seinem Typparameter und dann seine Methoden, jede mit ihren Parametern wie ein `defop` und ihrem Ergebnistyp. Eine `instance` nennt das Interface und den Typ und dann ihre Methoden, jede mit den Namen ihrer Parameter und ihrem Körper. `derive` nennt ein Interface und einen Typ. Anders geschrieben meldet der Prüfer `E-FORM-03` ([[FORM-01]], [[IFACE-06]]). Alle drei stehen nur auf oberster Ebene ([[REC-12]]) und gehören nicht zu `main` ([[TICK-03]]). Nennt eine Methode den Typparameter weder in einem Parameter noch in ihrem Ergebnis, hält das Modell an ([[NR-132]]).
+Ein `definterface` hat seinen Namen, einen Vektor mit seinem Typparameter und dann seine Methoden, jede mit ihren Parametern wie ein `defop` und ihrem Ergebnistyp. Eine `instance` nennt das Interface und den Typ und dann ihre Methoden, jede mit den Namen ihrer Parameter und ihrem Körper. `derive` nennt ein Interface und einen Typ. Anders geschrieben meldet der Prüfer `E-FORM-03` ([[FORM-01]], [[IFACE-06]]). Alle drei stehen nur auf oberster Ebene ([[REC-12]]) und gehören nicht zu `main` ([[TICK-03]]). Eine Methode nennt den Typparameter im Typ eines Parameters oder im Ergebnis; sonst ist sie ebenso `E-FORM-03` ([[IFACE-19]]).
 
 ```python
 def interface_parts(node):
@@ -37,17 +37,6 @@ def one_parameter(node):
     """Is the definterface written so, with one type parameter (IFACE-04)? Of more, NR-41 asks."""
     parts = interface_parts(node)
     return parts is not None and len(parts[1]) == 1 and is_name(parts[1][0])
-
-
-def unnamed(node):
-    """The methods of the definterface whose parameters and result do not name its type parameter (NR-132)."""
-    _, (param,), methods = interface_parts(node)
-    return [m for m, params, result in methods if param.text not in leaf_texts([p.items[1] for p in params] + [result])]
-
-
-def leaf_texts(nodes):
-    """The texts of the leaves of these written types, at any depth."""
-    return {n.text for n in nodes if isinstance(n, Atom)} | {x for n in nodes if isinstance(n, Seq) for x in leaf_texts(n.items)}
 
 
 def instance_parts(node):
@@ -81,8 +70,6 @@ def scan_interface(node, scope, owner, facts):
     if not one_parameter(node):
         leave_open(facts, 'NR-41', f'die Typparameter von {node.items[1].text} in Zeile {node.line}')
         return
-    for m in unnamed(node):
-        leave_open(facts, 'NR-132', f'die Methode {m.items[0].text} in Zeile {m.line} nennt den Typparameter nicht')
     facts.note('interfaces', node)
     facts.bindings.extend(b for frame in scope if isinstance(frame, Methods) for b in frame.defined if b.place == node.path)
 
@@ -445,6 +432,8 @@ WHERE.append(where_holds)
 
 ![[NR-132]]
 
+![[IFACE-19]]
+
 ![[IFACE-05]]
 
 ![[IFACE-09]]
@@ -518,6 +507,8 @@ class Bound:
 
     def __call__(self, args, run, call):
         inst = placed(self.method, call.path + (AT,) + self.method.path)
+        for before in CALLING:                           # a method that calls itself has a depth like a defop (PURE-30)
+            before(inst, self.env)
         names = [p.text for p in inst.items[1].items]
         return evaluate_body(inst.items[2:], parameters(inst, dict(zip(names, args)), self.env, run), run)
 
@@ -532,6 +523,20 @@ def define_methods(trees, env):
 
 DEFINED.append(define_methods)
 MEANINGS.append(lambda value, node, called, run: value.at(node) if isinstance(value, Method) else value)
+```
+
+Eine Methode, die sich selbst aufruft, liegt so tief wie ein `defop`, der es tut; das Modell zählt sie ebenso und hält beim einundzwanzigsten Aufruf an ([[PURE-30]], [[PURE-31]]):
+
+```fuga clean open=depth
+(definterface Tief [t] (tief [(x t)] -> t))
+(instance Tief Int (tief [n] (if (< n 1) 0 (+ 1 (tief (- n 1))))))
+(tief 20)
+```
+
+```fuga clean value=19
+(definterface Tief [t] (tief [(x t)] -> t))
+(instance Tief Int (tief [n] (if (< n 1) 0 (+ 1 (tief (- n 1))))))
+(tief 19)
 ```
 
 ![[IFACE-11]]
