@@ -1,5 +1,6 @@
 number of findings #342
-names and let #306
+circle or forward reference #357
+findings on names #357
 tick, prev and if #307
 reset-when, every-when and entered? #308
 fn and defop #309
@@ -24,5 +25,6 @@ rasters #327
 draw #327
 camera #327
 unicode #328
+unknown name #346
 maps #346
 call without a name #346

@@ -5,46 +5,71 @@ use crate::column::{Column, Data};
 use crate::leaf::{self, Kind};
 use crate::op::Op;
 use crate::read::{Item, Tree};
+use crate::scope::{Role, Scoped};
 use crate::{Value, arithmetic};
 
 /// The number of instances of a program without `for-each` (ADR-0053 sentence 5).
 const LANES: usize = 1;
 
 /// The value of `main` in one tick, or the reason to stop. The program has no finding that is an
-/// error, so it is one expression (TICK-06, LET-12).
-pub(crate) fn tick(tree: &Tree<'_>, floats: &[bool]) -> Result<Value, &'static str> {
+/// error, so the last expression of `main` gives its value (TICK-06, LET-12).
+///
+/// Only what this value needs is computed (INCR-01): a binding when its name is first read, once
+/// in the tick (LET-05), and the expression at `_` not at all (LET-16).
+pub(crate) fn tick(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    floats: &[bool],
+) -> Result<Value, &'static str> {
     let nodes = tree.nodes();
     let mut columns: Vec<Option<Column>> = vec![None; nodes.len()];
-    // Backwards through the reading order: the arguments of a call come before the call.
-    for (id, node) in nodes.iter().enumerate().rev() {
-        let column = match &node.item {
-            Item::Leaf(text) => literal(text, floats[id]),
-            Item::Seq { children, .. } => {
-                let op = match children.first().map(|&k| &nodes[k].item) {
-                    Some(Item::Leaf(head)) => Op::of(head),
-                    _ => None,
-                };
-                op.map(|op| {
-                    let args: Vec<Column> = children[1..]
-                        .iter()
-                        .map(|&k| columns[k].take().expect("an argument has a value"))
-                        .collect();
-                    apply(op, &args)
-                })
-            }
+    let last = *tree.tops().last().expect("a program has an expression");
+    // What is still to compute, the next on top; each needs what is put above it.
+    let mut todo = vec![last];
+    while let Some(&id) = todo.last() {
+        if columns[id].is_some() {
+            todo.pop();
+            continue;
+        }
+        let needs: Vec<usize> = match &scoped.roles[id] {
+            Role::Name(used) => vec![scoped.bindings[scoped.uses[*used].binding].expression],
+            Role::Operator(_) => match &nodes[id].item {
+                Item::Seq { children, .. } => children[1..].to_vec(),
+                Item::Leaf(_) => unreachable!("a call is a bracket"),
+            },
+            Role::Body { body, .. } => vec![*body.last().expect("a body has an expression")],
+            _ => Vec::new(),
         };
-        if column.as_ref().is_some_and(|c| !c.is_finite()) {
+        let missing: Vec<usize> = needs
+            .iter()
+            .copied()
+            .filter(|&k| columns[k].is_none())
+            .collect();
+        if !missing.is_empty() {
+            todo.extend(missing.into_iter().rev());
+            continue;
+        }
+        let computed = |k: usize| columns[k].as_ref().expect("computed before");
+        let column = match (&scoped.roles[id], &nodes[id].item) {
+            (Role::Literal, Item::Leaf(text)) => literal(text, floats[id]),
+            (Role::Operator(op), _) => {
+                let args: Vec<&Column> = needs.iter().map(|&k| computed(k)).collect();
+                apply(*op, &args)
+            }
+            (Role::Name(_) | Role::Body { .. }, _) => computed(needs[0]).clone(),
+            _ => unreachable!("the checker passes no other expression"),
+        };
+        if !column.is_finite() {
             return Err(NON_FINITE);
         }
-        columns[id] = column;
+        columns[id] = Some(column);
+        todo.pop();
     }
-    let last = tree.tops().last().expect("a program has an expression");
-    let column = columns[*last].take().expect("an expression has a value");
-    Ok(column.value(0))
+    Ok(columns[last].as_ref().expect("it is computed").value(0))
 }
 
-/// The column of a leaf that is a value; none for the name at the head of a call.
-fn literal(text: &str, float: bool) -> Option<Column> {
+/// The column of a leaf that is a value.
+fn literal(text: &str, float: bool) -> Column {
     let data = match leaf::kind(text) {
         // binary32, rounded to nearest, ties to even (NUM-10).
         Kind::Number if float => Data::Float(vec![text.parse().expect("digits"); LANES]),
@@ -55,9 +80,9 @@ fn literal(text: &str, float: bool) -> Option<Column> {
         Kind::Bool => Data::Bool(vec![text == "true"; LANES]),
         Kind::String => Data::String(vec![string_of(text); LANES]),
         Kind::Keyword => Data::Keyword(vec![text.to_string(); LANES]),
-        _ => return None,
+        _ => unreachable!("the checker passes only leaves that are values"),
     };
-    Some(Column::new(data, vec![true; LANES]))
+    Column::new(data, vec![true; LANES])
 }
 
 /// The characters of a string as it is written: what stands between its quotes, each escape as
@@ -81,7 +106,7 @@ fn string_of(text: &str) -> String {
 
 /// An operator over its arguments, lane by lane; a lane that does not compute keeps a value of no
 /// meaning.
-fn apply(op: Op, args: &[Column]) -> Column {
+fn apply(op: Op, args: &[&Column]) -> Column {
     let lanes = args[0].active.len();
     let active: Vec<bool> = (0..lanes)
         .map(|k| args.iter().all(|a| a.active[k]))
