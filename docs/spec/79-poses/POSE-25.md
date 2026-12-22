@@ -41,6 +41,12 @@ Beim Bau festgelegt ([[ADR-0105]], „Abweichungen vom Dokument“): Das Dokumen
 (let [r (Quat 1.0 0.0 0.0 0.0)] r)
 ```
 
+Der Wert hinter einem unbekannten Feld legt keinen Typ mehr fest; ein `(None)` dort ist kein zweiter Fehler, wie bei `with` in [[56-records]]:
+
+```fuga finding=E-TYP-04@1
+(let [r (Hit :pos (vec2 0.0 0.0) :size (None))] r)
+```
+
 Am Feld wird sein Typ erwartet ([[TYPE-05]]):
 
 ```fuga finding=E-TYP-09@1
@@ -91,6 +97,12 @@ Auf oberster Ebene ist er eine Deklaration wie ein eigener, und dort hält das M
 (Quat :w 1.0 :x 0.0 :y 0.0 :z 0.0)
 ```
 
+Ob zwei Posen mit `=` zu vergleichen sind, sagt die Bibliothek, nicht der Prüfer (Z4 in [[ADR-0036]]):
+
+```fuga clean open=library
+(= (pose) (pose))
+```
+
 Ein Raster als Wert eines Felds hält das Modell wie bei einem eigenen an, am Kasten `raster-signatures` in [[67-rasters]]:
 
 ```fuga clean open=raster-signatures size=2x2
@@ -102,6 +114,13 @@ Ein eigener Record desselben Namens verdeckt den der Bibliothek ([[MOD-30]]), wi
 ```fuga clean value=0.5
 (defrecord Quat (a Float) (b Float))
 (let [q (Quat :a 0.5 :b 1.0)] q.a)
+```
+
+Ebenso ein eigenes Enum; seine Werte haben keine Felder ([[REC-04]]):
+
+```fuga finding=E-TYP-11@2
+(defenum Quat (Nichts) (Ganz))
+(let [q (Ganz)] q.w)
 ```
 
 ## Modell

@@ -68,7 +68,7 @@ def first_value(text):
     trees = read(text)
     facts = gather(trees)
     found = [f.code for check in RULES.values() for f in check(facts)] + list(facts.undetermined)
-    return ', '.join(found) if found else show_value(run_ticks(trees, 1, ())[0][0])
+    return ', '.join(found) if found else show_value(*run_program(trees, 1))
 ```
 
 ![[POSE-02]]

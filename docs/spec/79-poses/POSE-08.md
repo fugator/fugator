@@ -35,7 +35,15 @@ Die Pose steht vorn, der Punkt ist ein `Vec3` oder ein `Vec2` ([[POSE-09]]):
 ```
 
 ```fuga finding=E-TYP-09@1
+(place (vec3 1.0 0.0 0.0) (vec3 1.0 0.0 0.0))
+```
+
+```fuga finding=E-TYP-09@1
 (place (pose) 1.0)
+```
+
+```fuga finding=E-AUFRUF-01@1
+(place (pose) (vec3 1.0 0.0 0.0) 1.0)
 ```
 
 Steht der Typ des Punkts erst später fest und kennt ihn nur die Bibliothek, sagt sie, was `place` ergibt:
@@ -60,7 +68,7 @@ library_calls('place')
 def type_place(node, t):
     def typed(args):
         t.expect(POSE, args[0], node.line, 'place')
-        return waiting_type(node, t, args[1:], lambda: point_type(args[1], node, t), lambda k, x: x in (VEC2, VEC3))
+        return waiting_type(node, t, args[1:], lambda: point_type(args[1], node, t))
     return library_typed('place', node, t, 2, 2, typed)
 
 

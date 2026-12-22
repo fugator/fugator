@@ -41,8 +41,6 @@ def eval_invert(node, env, run):
 
 def inverted(e):
     pos, (w, x, y, z), scale = pose_of(e)
-    if scale == 0.0:
-        not_modelled('non-finite', 'invert einer Pose mit der Größe 0 ergibt die Größe Unendlich')
     rot, k = (w, -x, -y, -z), f_div(1.0, scale)
     return pose_value(at_pose(pose_value((0.0, 0.0, 0.0), rot, k), tuple(-c for c in pos)), rot, k)
 ```

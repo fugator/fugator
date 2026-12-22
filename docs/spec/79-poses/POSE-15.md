@@ -30,6 +30,10 @@ Der Punkt ist eine `Vec2`, die Pose eine `Pose`, `:camera` eine `Camera` ([[CAM-
 (project (vec3 0.5 0.25 0.0) (pose))
 ```
 
+```fuga finding=E-TYP-09@1
+(project (vec2 0.5 0.25) (vec3 1.0 0.0 0.0))
+```
+
 ```fuga finding=E-AUFRUF-01@1
 (project (vec2 0.5 0.25))
 ```
