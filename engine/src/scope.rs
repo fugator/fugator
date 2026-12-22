@@ -379,14 +379,18 @@ pub(crate) struct Scoped {
     cell_names: Vec<Option<usize>>,
     /// The `defop` on the top level, in reading order.
     pub(crate) defops: Vec<Defop>,
+    /// The `defop` on the top level that are not read: no expressions of `main` either.
+    unread: HashSet<usize>,
 }
 
 impl Scoped {
     /// The expressions of `main`: the forms on the top level that are no `defop` (TICK-03).
     pub(crate) fn main(&self, tree: &Tree<'_>) -> Vec<usize> {
         let tops = tree.tops().iter().copied();
-        tops.filter(|&top| !matches!(self.roles[top], Role::Defop(_)))
-            .collect()
+        tops.filter(|&top| {
+            !matches!(self.roles[top], Role::Defop(_)) && !self.unread.contains(&top)
+        })
+        .collect()
     }
 
     /// The place of the cell that the value of this expression goes into: the name it is bound
@@ -640,6 +644,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                     .any(|k| self.tree.nodes()[k].line != line)
                 {
                     self.unstated(LINE_OF_A_FINDING);
+                }
+                // What follows from it where a name holds it, no rule says.
+                if self.out.bindings.iter().any(|b| b.expression == node) {
+                    self.unstated(crate::check::NUMBER_OF_FINDINGS);
                 }
                 self.broken(node, "E-FORM-03");
                 Ok(())
@@ -1056,6 +1064,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     Ok(self.out.defops.len() - 1)
                 }
                 Header::Wrong(line) => {
+                    self.out.unread.insert(top);
                     self.unread.insert(top, Header::Wrong(line));
                     // No rule says what a call of it is.
                     Err(FN_FINDINGS)
@@ -2414,6 +2423,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
             ends: Vec::new(),
             cell_names: Vec::new(),
             defops: Vec::new(),
+            unread: HashSet::new(),
         },
         frames: Vec::new(),
         sight: HashMap::new(),

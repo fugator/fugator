@@ -1311,11 +1311,18 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     for binding in &scoped.bindings {
         expressions[binding.expression] = true;
     }
-    // For each binding, whether a call of its value is given a bare name.
+    // For each binding, whether a call of its value is given something with a name or a call in it.
     let mut named_argument = vec![false; scoped.bindings.len()];
     for (id, role) in scoped.roles.iter().enumerate() {
         if let (Role::Apply(used), Item::Seq { children, .. }) = (role, &nodes[id].item) {
-            let bare = |&k: &usize| matches!(scoped.roles[k], Role::Name(_));
+            let bare = |&k: &usize| {
+                scoped.roles[k..scoped.ends[k]].iter().any(|r| {
+                    matches!(
+                        r,
+                        Role::Name(_) | Role::Apply(_) | Role::Call { .. } | Role::Bare { .. }
+                    )
+                })
+            };
             named_argument[scoped.uses[*used].binding] |= children[1..].iter().any(bare);
         }
     }
@@ -1451,8 +1458,9 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                 if own_argument && checker.faults.len() > faults {
                     checker.unstated(NUMBER_OF_FINDINGS);
                 }
-                // Where a call of this name is given a bare name, the model names that name with
-                // `E-TYP-09` where FN-10 speaks of two uses: no rule says which it is.
+                // Where a call of this name is given something with a name in it, the model may
+                // name that name with `E-TYP-09` where FN-10 speaks of two uses: no rule says which
+                // it is.
                 let two = checker.faults[faults..]
                     .iter()
                     .any(|f| f.code == "E-TYP-10");
