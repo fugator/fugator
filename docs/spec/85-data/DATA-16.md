@@ -37,6 +37,10 @@ Den Vorschlag trägt die Meldung:
 ```pycon
 >>> [f.text for f in typing(gather(read('(count {"a" 1.5})'))).found.values()]
 ['(Map String Float) ist keine Sammlung; (entries m) gibt ihre Einträge']
+>>> [f.text for f in typing(gather(read('(count 1)'))).found.values()]
+['Int ist keine Sammlung']
+>>> ['entries' in f.text for f in typing(gather(read('(+ {"a" 1.5} 1.0)'))).found.values()]
+[False]
 >>> [f.text for f in typing(gather(read('(first {"a" 1.5})'))).found.values()]
 ['ein Argument von first: erwartet (List ?), ist (Map String Float); (entries m) gibt ihre Einträge']
 ```

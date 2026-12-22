@@ -45,6 +45,14 @@ Das gilt auch, wenn das Interface des Programms heißt wie eines der Bibliothek 
 (derive Lerp L)
 ```
 
+Ein Operator, der dann das Interface der Bibliothek braucht, kann es nicht nennen; die Meldung sagt es ([[IFACE-03]]):
+
+```pycon
+>>> facts = gather(read('(definterface Ord [t] (vor [(a t) (b t)] -> Bool))\n(defop ordne [(xs (List t))] -> (List t) :where [(Ord t)] (sort xs))\n1'))
+>>> [(f.code, f.line, f.text) for f in typing(facts).found.values()]
+[('E-TYP-13', 2, 'ordne braucht (Ord t); Ord ist hier das der Bibliothek, das Interface des Programms verdeckt seinen Namen')]
+```
+
 Eine Instanz eines eigenen Interfaces und eine von `Lerp` schreibt das Programm:
 
 ```fuga clean value=1.0

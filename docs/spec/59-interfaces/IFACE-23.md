@@ -63,7 +63,8 @@ def ordered_by(original):
     return apply
 
 
-OPERATORS['<'] = (OPERATORS['<'][0], ordered_by(OPERATORS['<'][1]))
+number_of_arguments, less = OPERATORS['<']
+OPERATORS['<'] = (number_of_arguments, ordered_by(less))
 
 
 def is_less(a, b):
@@ -78,19 +79,18 @@ def first_differing(xs, ys):
     return False
 
 
-NUMBERS = {}              # the records with Ord of the program that computes a tick, and the cases of its enums with it: name -> the number of the case in defenum, 0 for a record
+NUMBERS = {}              # the records with Ord of the program that computes a tick, and the cases of its enums with it: name -> the number of the case in defenum, None for a record
 
 
 @functools.lru_cache(maxsize=32)
 def numbers_in(trees):
     facts = typing(gather(trees)).facts
     derived, found = facts.notes['derived']['Ord'], defined_in(facts)
-    return {name: list(found.enums[found.cases[name]][1]).index(name) if name in found.cases else 0
+    return {name: list(found.enums[found.cases[name]][1]).index(name) if name in found.cases else None
             for name in list(derived) + [c for c, enum in found.cases.items() if enum in derived]}
 
 
 def know_numbers(trees, env):
-    NUMBERS.clear()
     NUMBERS.update(numbers_in(tuple(trees)))
 
 

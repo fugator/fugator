@@ -34,6 +34,6 @@ data_signature('is-none', [option(T)], BOOL)
 
 @form('is-none')
 def eval_is_none(node, env, run):
-    (o,) = library_values('is-none', node, env, run)
+    (o,) = data_values('is-none', node, env, run)
     return o.name == 'None'
 ```

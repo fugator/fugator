@@ -44,6 +44,6 @@ data_signature('contains?', [LIST_T, T], BOOL, [('Eq', 't')])
 
 @form('contains?')
 def eval_contains(node, env, run):
-    xs, x = library_values('contains?', node, env, run)
+    xs, x = data_values('contains?', node, env, run)
     return any(is_equal(y, x) for y in elements(xs, node))
 ```

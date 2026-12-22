@@ -53,6 +53,6 @@ def sorted_by(xs, keys):
 
 @form('sort-by')
 def eval_sort_by(node, env, run):
-    xs, f = library_values('sort-by', node, env, run)
+    xs, f = data_values('sort-by', node, env, run)
     return sorted_by(elements(xs, node), [call(f, [x], run, node) for x in elements(xs, node)])
 ```

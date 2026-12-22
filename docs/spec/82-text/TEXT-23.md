@@ -42,5 +42,5 @@ list_signature('join', [list_type(STRING), STRING], STRING)
 @form('join')
 def eval_join(node, env, run):
     xs, s = library_values('join', node, env, run)
-    return s.join(elements(xs, node))
+    return s.join(elements(no_events(xs, f'join in Zeile {node.line}'), node))
 ```

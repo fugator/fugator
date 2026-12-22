@@ -19,6 +19,15 @@ Das Kapitel bringt aus dem Paket „Text und Daten“ ([[ADR-0112]]) die Paare, 
 
 Ein Name dieses Kapitels ist ein Name wie die aus [[73-library]]: Bindet ein `let` oder ein Parameter ihn, ist der Aufruf der Aufruf ihres Werts ([[LET-08]]); nimmt er eine andere Zahl von Argumenten, als seine Regel sagt, ist es `E-AUFRUF-01` ([[DEFOP-34]]). Wo eine Liste erwartet wird und etwas anderes steht, ist es `E-TYP-07` ([[COLL-61]]). Was über eine Liste, eine Map oder eine Kurve läuft oder eine Liste baut, ist nicht klein ([[INCR-17]]), und was eine Liste baut, legt in einem GPU-Körper etwas an ([[GPU-29]]). `at`, `get`, `pair` und `is-none` nehmen nur, was schon da ist.
 
+```pycon
+>>> report('(let [xs (range 3)] (count (reverse xs)))')
+L S S S  (range 3)
+L S S S  (count (reverse xs))
+L S S S  (reverse xs)
+>>> report('(let [xs (range 3)] (at xs 1))')
+L S S S  (range 3)
+```
+
 ```python
 LOOPS.extend(('entries', 'keys', 'values', 'put', 'remove', 'from-entries', 'group-by', 'sort-by', 'sort', 'reverse', 'drop', 'set-at',
               'contains?', 'distinct', 'points', 'length-of'))
@@ -46,6 +55,28 @@ def typed_data_call(node, t):
 
 def variables_in(typ):
     return [typ] if is_variable(typ) else [v for a in typ.args for v in variables_in(a)]
+
+
+HOLDS.update({'Map': lambda v: isinstance(v, MapValue), 'Pair': lambda v: isinstance(v, PairValue), CURVE: lambda v: isinstance(v, Curve)})
+
+
+def data_values(head, node, env, run):
+    """The arguments of a call of a name of this package: none of them is Events, for no sentence says what it does with them."""
+    return [no_events(v, f'{head} in Zeile {node.line}') for v in library_values(head, node, env, run)]
+
+
+def as_key(k, keys, node):
+    """The key k beside these keys of a map, once it can be one and is of their kind: a value from a port may be
+    neither, and the checker does not see it (box signatures in 20-expressions)."""
+    if kind(k) in ('Float', 'Bool', 'Unit', 'Events') or keys and kind(k) != kind(keys[0]):
+        not_modelled('signatures', f'der Schlüssel {show_value(k)} in Zeile {node.line}')
+    return k
+
+
+def map_value(pairs, node):
+    """The map of these pairs (key, value): a dict keeps the first place and the last value of a key (DATA-11)."""
+    keys = [k for k, v in pairs]
+    return MapValue(tuple({as_key(k, keys, node): v for k, v in pairs}.items()))
 
 
 def pair_of(a, b):
@@ -163,6 +194,89 @@ def map_of(k, v):
 ![[DATA-39]]
 
 ![[DATA-40]]
+
+## Was durch einen Port kommt
+
+Was für Texte gilt, gilt auch hier ([[82-text]]): Hat ein Wert aus einem `port` nicht den Typ, den der Operator nimmt, hält das Modell am Kasten `signatures` in [[20-expressions]] an.
+
+```fuga clean value=20,30
+(defisland a :tick 120 :out [(n Int :init 1)] (send 2 -> n))
+(or-else (at [10 20 30] (port a n)) 0)
+```
+
+```fuga clean open=signatures
+(defisland a :tick 120 :out [(n Float :init 1.0)] (send 2.0 -> n))
+(at [10 20 30] (port a n) :edge :wrap)
+```
+
+```fuga clean open=signatures
+(defisland a :tick 120 :out [(n Int :init 1)] (send 2 -> n))
+(entries (port a n))
+```
+
+```fuga clean open=signatures
+(defisland a :tick 120 :out [(n Int :init 1)] (send 2 -> n))
+(is-none (port a n))
+```
+
+```fuga clean open=signatures
+(defisland a :tick 120 :out [(n Int :init 1)] (send 2 -> n))
+(points (port a n))
+```
+
+```fuga clean open=signatures
+(defisland a :tick 120 :out [(n Int :init 1)] (send 2 -> n))
+(from-entries [(port a n)])
+```
+
+Ein Schlüssel ist er nur, wenn er einer sein kann ([[DATA-08]]) und zu den anderen der Map passt:
+
+```fuga clean value="eins","zwei"
+(defisland a :tick 120 :out [(n Int :init 1)] (send 2 -> n))
+(or-else (get {1 "eins" 2 "zwei"} (port a n)) "")
+```
+
+```fuga clean open=signatures
+(defisland a :tick 120 :out [(n Float :init 1.0)] (send 2.0 -> n))
+{(port a n) 1}
+```
+
+```fuga clean open=signatures
+(defisland a :tick 120 :out [(n Float :init 1.0)] (send 2.0 -> n))
+(get {1 "eins" 2 "zwei"} (port a n))
+```
+
+```fuga clean open=signatures
+(defisland a :tick 120 :out [(n String :init "x")] (send "y" -> n))
+(remove {1 "eins"} (port a n))
+```
+
+```fuga clean open=signatures
+(defisland a :tick 120 :out [(n String :init "x")] (send "y" -> n))
+(put {1 "eins"} (port a n) "zwei")
+```
+
+```fuga clean open=signatures
+(defisland a :tick 120 :out [(n Bool :init false)] (send true -> n))
+(group-by [1 2] (fn [x] (port a n)))
+```
+
+Eine Liste sind Events nicht, auch wenn ein `for-each` über sie geht:
+
+```fuga clean open=signatures
+(defisland a :tick 120 :out [(n (Events Int))] (send 2 -> n))
+(reverse (port a n))
+```
+
+```fuga clean open=signatures
+(defisland a :tick 120 :out [(n (Events Int))] (send 2 -> n))
+(at (port a n) 0)
+```
+
+```fuga clean open=signatures
+(defisland a :tick 120 :out [(n (Events Int))] (send 2 -> n))
+(pair (port a n) 1)
+```
 
 ## Kleine Programme
 

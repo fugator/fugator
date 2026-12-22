@@ -46,6 +46,6 @@ data_signature('points', [Con(CURVE, (T,))], LIST_T)
 
 @form('points')
 def eval_points(node, env, run):
-    (c,) = library_values('points', node, env, run)
+    (c,) = data_values('points', node, env, run)
     return Items(c.vertices)
 ```

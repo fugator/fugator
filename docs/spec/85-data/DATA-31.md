@@ -28,6 +28,6 @@ data_signature('set-at', [LIST_T, INT, T], LIST_T)
 
 @form('set-at')
 def eval_set_at(node, env, run):
-    xs, i, x = library_values('set-at', node, env, run)
+    xs, i, x = data_values('set-at', node, env, run)
     return Items(x if k == i else y for k, y in enumerate(elements(xs, node)))
 ```

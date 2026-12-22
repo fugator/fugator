@@ -10,7 +10,7 @@ decisions:
 
 > `<` ordnet zwei Strings nach dem ersten Codepunkt, in dem sie sich unterscheiden, und stellt einen String vor jeden längeren, der mit ihm beginnt.
 
-Satz N52 zu Karte 5 und W2 ([[ADR-0112]]). Dass `String` das Interface `Ord` hat, sagt [[IFACE-21]].
+Satz N52 zu Karte 5 und P11 ([[ADR-0112]]). Dass `String` das Interface `Ord` hat, sagt [[IFACE-21]].
 
 ```fuga clean value=true
 (< "bar" "foyer")

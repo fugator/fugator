@@ -56,18 +56,17 @@ def type_at_place(node, t):
         edge = options[':edge']
         if text_of(edge) not in EDGE_PLACES:                   # DATA-29
             t.report('E-TYP-09', edge.line, f'die Randregel {text_of(edge)} an at; {" oder ".join(EDGE_PLACES)}')
-            if not is_keyword(edge):
-                t.give_up(type_of(edge, t))
-    got = call_with(PLACE_IN, replace(node, items=(node.items[0], *args)), t)
+            t.give_up(type_of(edge, t))
+    got = call_with(PLACE_IN, replace(node, items=node.items[:3]), t)
     return ANY if any_of('at', [t.types[a.path] for a in args], node, t) else got
 
 
 @form('at')
 def eval_at(node, env, run):
     args, options = call_parts(node)
-    xs, i = [evaluate(a, env, run) for a in args]
+    xs, i = holding([no_events(evaluate(a, env, run), f'at in Zeile {node.line}') for a in args], PLACE_IN, node)
     found = elements(xs, node)
     if ':edge' in options and found:                     # an empty list has no place, with an edge rule either (DATA-28)
         i = EDGE_PLACES[text_of(options[':edge'])](i, len(found))
-    return some_or_none(found[i:i + 1] if i >= 0 else [])
+    return some_or_none([x for k, x in enumerate(found) if k == i])
 ```

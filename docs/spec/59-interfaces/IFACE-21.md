@@ -39,6 +39,11 @@ Ein Typparameter mit `(Ord t)` nimmt jeden davon:
 (groesste "a" "b")
 ```
 
+```fuga clean value=true
+(defop frueher [(x t) (y t)] -> t :where [(Ord t)] (if (< x y) x y))
+(= (seconds 1) (frueher (seconds 2) (seconds 1)))
+```
+
 ```fuga finding=E-TYP-12@2
 (defop groesste [(x t) (y t)] -> t :where [(Ord t)] (if (< x y) y x))
 (groesste true false)

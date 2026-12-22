@@ -43,3 +43,11 @@ Alle übrigen geben einen String, eine Map oder eine Liste oder nehmen sie: dort
 ```fuga finding=E-GPU-04@1 size=2x1
 (generate (rel 1.0) (fn [p] (sum (reverse [p.uv.x 1.0]))))
 ```
+
+Auch wo die Liste von außen kommt, legt `reverse` darin eine neue an:
+
+```pycon
+>>> facts = gather(read('(let [xs [0.5 0.25]] (generate (rel 1.0) (fn [p] (sum (reverse xs)))))'))
+>>> [f.code for f in made_on_the_gpu(facts)]
+['E-GPU-04']
+```

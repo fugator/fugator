@@ -392,7 +392,9 @@ def wants_where(interface, whole, node, t):
             if (interface, whole.name) not in lacking:
                 lacking.append((interface, whole.name))
             named = ' '.join(f'({i} {v})' for i, v in lacking)
-            t.found[('E-TYP-13', d.line)] = Finding('E-TYP-13', d.line, f'{b.name} braucht {named}; schreibe :where [{named}]')
+            hidden = any(n.items[1].text != interface == written_name(n.items[1].text) for n in t.facts.notes.get('interfaces', []))
+            t.found[('E-TYP-13', d.line)] = Finding('E-TYP-13', d.line, f'{b.name} braucht {named}; ' + (
+                f'{interface} ist hier das der Bibliothek, das Interface des Programms verdeckt seinen Namen' if hidden else f'schreibe :where [{named}]'))
 
 
 def derived_has(interface):

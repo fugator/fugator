@@ -32,6 +32,12 @@ Ein anderes Feld hat ein Paar nicht ([[REC-04]]):
 (first (pair 1 2))
 ```
 
+Ein Paar trägt, was seine Teile tragen, wie ein Record: Mit einer Liste darin hat es keine feste Größe, und ein Pool nimmt es nicht ([[COLL-15]]).
+
+```fuga finding=E-TYP-09@1
+(count (pool (Pair Float (List Float)) :capacity 2 :domain :cpu))
+```
+
 ## Modell
 
 ```python

@@ -129,6 +129,64 @@ def known(s, node):
 
 ![[TEXT-33]]
 
+## Was durch einen Port kommt
+
+Den Typ dessen, was ein `port` liest, sieht der Prüfer nicht ([[54-types]]). Hat ein Wert von dort nicht den Typ, den der Operator nimmt, ist das Programm nicht bestimmt statt falsch, und das Modell hält am Kasten `signatures` in [[20-expressions]] an. Einen Text nehmen die Operatoren von dort wie jeden anderen:
+
+```fuga clean value="X","Y"
+(defisland a :tick 120 :out [(n String :init "x")] (send "y" -> n))
+(upper (port a n))
+```
+
+```fuga clean value="1","2"
+(defisland a :tick 120 :out [(n Int :init 1)] (send 2 -> n))
+(str (port a n))
+```
+
+```fuga clean open=signatures
+(defisland a :tick 120 :out [(n Int :init 1)] (send 2 -> n))
+(upper (port a n))
+```
+
+```fuga clean open=signatures
+(defisland a :tick 120 :out [(n Int :init 1)] (send 2 -> n))
+(join ["a" (port a n)] "")
+```
+
+```fuga clean open=signatures
+(defisland a :tick 120 :out [(n Int :init 1)] (send 2 -> n))
+(format "{:.1}" (port a n))
+```
+
+```fuga clean open=signatures
+(defisland a :tick 120 :out [(n Float :init 1.0)] (send 2.0 -> n))
+(format "{:02}" (port a n))
+```
+
+Ob `<` zwei Werte ordnen kann, zeigt auch hier erst der Lauf ([[TEXT-33]]):
+
+```fuga clean value=true,true
+(defisland a :tick 120 :out [(n String :init "b")] (send "c" -> n))
+(< "a" (port a n))
+```
+
+```fuga clean open=raster-signatures
+(defisland a :tick 120 :out [(n Int :init 1)] (send 2 -> n))
+(< "a" (port a n))
+```
+
+Events sind kein Text und keine Liste von Texten, und kein Satz sagt, was ein Operator dieses Kapitels mit ihnen tut:
+
+```fuga clean open=signatures
+(defisland a :tick 120 :out [(n (Events Int))] (send 2 -> n))
+(str (port a n))
+```
+
+```fuga clean open=signatures
+(defisland a :tick 120 :out [(n (Events String))] (send "y" -> n))
+(join (port a n) ", ")
+```
+
 ## Kleine Programme
 
 Die kleinen Programme des Treibers bekommen aus diesem Kapitel keinen Baustein: Ihre Ausdrücke sind `Int` und `Bool`, und ein Text käme nur als Ergebnis heraus.

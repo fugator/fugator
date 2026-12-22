@@ -33,6 +33,6 @@ data_signature('entries', [map_of(K_T, V_T)], list_type(pair_of(K_T, V_T)))
 
 @form('entries')
 def eval_entries(node, env, run):
-    (m,) = library_values('entries', node, env, run)
+    (m,) = data_values('entries', node, env, run)
     return Items(PairValue(k, v) for k, v in m.entries)
 ```

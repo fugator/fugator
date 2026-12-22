@@ -62,6 +62,6 @@ def type_from_entries(node, t):
 
 @form('from-entries')
 def eval_from_entries(node, env, run):
-    (ps,) = library_values('from-entries', node, env, run)
-    return MapValue(tuple({p.first: p.second for p in elements(ps, node)}.items()))    # the first place, the last value (DATA-44)
+    (ps,) = data_values('from-entries', node, env, run)
+    return map_value([(p.first, p.second) for p in elements(ps, node)], node)    # DATA-44
 ```

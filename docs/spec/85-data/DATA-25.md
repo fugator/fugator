@@ -42,6 +42,6 @@ data_signature('drop', [LIST_T, INT], LIST_T)
 
 @form('drop')
 def eval_drop(node, env, run):
-    xs, n = library_values('drop', node, env, run)
+    xs, n = data_values('drop', node, env, run)
     return Items(elements(xs, node)[max(n, 0):])
 ```

@@ -39,5 +39,5 @@ def text_of_float(x):
     d, p = shortest(abs(x)) if x else (0, 0)
     digits_of = str(d) + '0' * p if p > 0 else str(d).rjust(1 - p, '0')
     whole, fraction = (digits_of, '0') if p >= 0 else (digits_of[:p], digits_of[p:])
-    return ('-' if math.copysign(1.0, x) < 0 else '') + whole + '.' + fraction
+    return ('-' if str(x).startswith('-') else '') + whole + '.' + fraction
 ```

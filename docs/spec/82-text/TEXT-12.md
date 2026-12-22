@@ -39,16 +39,17 @@ def pattern_parts(text):
     {:0n}; None where a brace is wrong (TEXT-14)."""
     parts, i = [''], 0
     while i < len(text):
-        two, how = text[i:i + 2], text[i + 2:i + 4]
+        two = text[i:i + 2]
+        how, end, _ = text[i + 2:].partition('}')
         if two in ('{{', '}}'):
-            parts[-1] += two[0]
+            parts[-1] += text[i]
             i += 2
         elif two == '{}':
             parts += ['', '']
             i += 2
-        elif two == '{:' and text[i + 4:i + 5] == '}' and of_digits(how[1]) and (how[0] == '.' or how[0] == '0' < how[1]):
+        elif two == '{:' and end and len(how) == 2 and of_digits(how[1]) and (how[0] == '.' or how[0] == '0' < how[1]):
             parts += [how, '']
-            i += 5
+            i += len(two + how + end)
         elif text[i] in '{}':
             return None
         else:
@@ -69,6 +70,8 @@ def eval_format(node, env, run):
     out = parts[0]
     for how, text in zip(parts[1::2], parts[2::2]):
         value = next(values)
-        out += (shown(value) if not how else fixed(value, int(how[1])) if how[0] == '.' else padded(value, int(how[1]))) + text
+        if how:
+            holding([value], Signature('format', [FLOAT if how[0] == '.' else INT], {}, STRING, {}), node)
+        out += (shown(value, node) if not how else fixed(value, int(how[1])) if how[0] == '.' else padded(value, int(how[1]))) + text
     return out
 ```

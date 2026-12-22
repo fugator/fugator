@@ -30,6 +30,16 @@ Satz N10 in seinem Wortlaut aus Nachtrag 5, zu P3, P18 und P23 ([[ADR-0112]]). Z
 (format "{:02}")
 ```
 
+```fuga clean value="08:05:2.5"
+(format "{:02}:{:02}:{:.1}" 8 5 2.5)
+```
+
+Was von einem Argument zu viel sonst noch offen ist, ist kein zweiter Fehler:
+
+```fuga finding=E-AUFRUF-01@1
+(format "Hallo" (None))
+```
+
 ```fuga clean value="3{}5"
 (format "{}{{}}{}" 3 5)
 ```

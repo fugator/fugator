@@ -48,10 +48,38 @@ Eine leere Map braucht wie `[]` eine Stelle, die ihren Typ festlegt ([[TYPE-13]]
 (groesse {})
 ```
 
+Eine Zelle, die leer beginnt, hat keine solche Stelle, und für eine Map gibt es nichts, was `(list Int)` für eine Liste ist ([[COLL-05]]):
+
+```fuga finding=E-TYP-01@1
+(let [m (put (prev m {}) "a" 1)] m)
+```
+
+Ein `defop`, dessen Signatur den Typ nennt, gibt sie ihr:
+
+```fuga clean value=1,2
+(defop leer [] -> (Map String Int) {})
+(let [m (put (prev m (leer)) "a" (+ 1 (or-else (get (prev m (leer)) "a") 0)))]
+  (or-else (get m "a") 0))
+```
+
 Ein Wert, der eine Funktion ist, ist hier derselbe Fehler wie ein solches Element einer Liste ([[FN-27]]):
 
 ```fuga finding=E-FUNKTION-02@1
 (let [m {"a" (fn [x] (+ x 1))}] 1)
+```
+
+Als Schlüssel ist eine Funktion `E-TYP-02`, wie jeder Wert, dessen Typ kein Schlüssel ist ([[DATA-08]]):
+
+```fuga finding=E-TYP-02@1
+(let [m {(fn [x] (+ x 1)) "a"}] 1)
+```
+
+Ein Raster hat einen Typ, den der Prüfer nicht kennt. Steht eines als Wert neben einem anderen, sieht er nicht, ob beide denselben haben, und das Modell hält an wie bei den Elementen einer Liste ([[67-rasters]]):
+
+```fuga clean open=raster-signatures size=2x1
+(let [r (generate (rel 1.0) (fn [p] 1.0))
+      m {"r" r "eins" 1.0}]
+  1)
 ```
 
 In einer Deklaration wie `(Preset calm {wobble 0.0})` ist es dieselbe Klammer, aber nicht dieselbe Bedeutung; was sie dort heißt, sagt die Deklaration (P8), und die kennt das Modell nicht ([[REC-15]]).
@@ -81,12 +109,13 @@ def type_map(node, t):
             t.expect(one, type_of(item, t), item.line, what)
         parts.append(one)
     key(parts[0], node, t)
-    return no_function(map_of(*parts), node, t, 'E-FUNKTION-02', 'hat eine Funktion als Wert')
+    no_function(parts[1], replace(node, items=(node,)), t, 'E-FUNKTION-02', 'hat eine Funktion als Wert')    # one as a key: E-TYP-02
+    return map_of(*parts)
 
 
 def eval_map(node, env, run):
     values = [no_events(evaluate(item, env, run), 'eine Map') for item in node.items]
-    return MapValue(tuple(dict(zip(values[0::2], values[1::2])).items()))    # a dict keeps the first place and the last value (DATA-11)
+    return map_value(list(zip(values[0::2], values[1::2])), node)
 
 
 BRACKETS['{'] = (scan_map, eval_map)

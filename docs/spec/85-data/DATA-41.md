@@ -78,6 +78,6 @@ data_signature('put', [map_of(K_T, V_T), K_T, V_T], map_of(K_T, V_T))
 
 @form('put')
 def eval_put(node, env, run):
-    m, k, v = library_values('put', node, env, run)
-    return MapValue(tuple({**dict(m.entries), k: v}.items()))    # a dict keeps the place of a key it has
+    m, k, v = data_values('put', node, env, run)
+    return map_value([*m.entries, (k, v)], node)
 ```

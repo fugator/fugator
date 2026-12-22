@@ -55,7 +55,26 @@ def library_typed(head, node, t, least, most, typed):
 def library_values(head, node, env, run):
     """The values of the arguments of a call of a name of the library. A raster does not come here: the checker stops
     at it (library_types), and one of another island stops earlier (box island-rasters in 67-rasters)."""
-    return [evaluate(a, env, run) for a in node.items[1:]]
+    values = [evaluate(a, env, run) for a in node.items[1:]]
+    return holding(values, LIST_CALLS[head], node) if head in LIST_CALLS else values
+
+
+HOLDS = {'Int': is_int, 'Float': lambda v: isinstance(v, float), 'String': lambda v: isinstance(v, str),
+         'Option': lambda v: isinstance(v, Case) and v.name in ('Some', 'None')}      # a type -> is this a value of it; later chapters add theirs
+
+
+def holding(values, signature, node):
+    """The arguments of a call, once each is a value of the type its parameter names: the type of what a port gives
+    the checker does not see (box signatures in 20-expressions)."""
+    def check(value, typ):
+        if typ.name == 'List':
+            for v in elements(value, node):
+                check(v, typ.args[0])
+        elif not HOLDS.get(typ.name, lambda v: True)(value):
+            not_modelled('signatures', f'{signature.name} in Zeile {node.line} mit {show_value(value)}')
+    for value, typ in zip(values, signature.positional):
+        check(value, typ)
+    return values
 
 
 def scan_arguments(node, scope, owner, facts):

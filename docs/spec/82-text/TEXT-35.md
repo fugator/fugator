@@ -10,7 +10,7 @@ decisions:
 
 > `(starts-with? s t)` ist wahr, wenn `s` mit den Codepunkten von `t` beginnt, auch mit einem leeren `t`, und sonst falsch.
 
-Satz N91 aus Nachtrag 5, zu P21 ([[ADR-0112]]).
+Satz N91 aus Nachtrag 5, zu Karte 5 und P21 ([[ADR-0112]]).
 
 ```fuga clean value=true
 (starts-with? "# Titel" "# ")

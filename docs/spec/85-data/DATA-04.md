@@ -65,6 +65,15 @@ Ein `defop` zerlegt nicht: Seine Parameter tragen einen Typ, und der Satz nennt 
 1
 ```
 
+Fehlt der Körper, ist es der Fehler der Form, die ihn haben müsste:
+
+```pycon
+>>> gather(read('(let [f (fn [[a b]])] 1)')).malformed
+[(1, 'fn ist nicht als (fn [name …] körper) geschrieben')]
+>>> gather(read('(for-each [[a b] [(pair 1 2)]])')).malformed
+[(1, 'for-each ist nicht als (for-each [name sammlung … :index name :key ausdruck :wrap true] körper) geschrieben')]
+```
+
 Das Modell liest den Vektor als einen Namen für das ganze Paar, den kein Programm schreiben kann, und dahinter die beiden Namen als seine Felder: `(let [[k v] e] …)` ist `(let [p e k p.first v p.second] …)`, und im Körper eines `fn` oder eines `for-each` steht vorn das `let` der beiden Felder.
 
 ```pycon
@@ -126,14 +135,14 @@ def fn_apart(items):
 
 def each_apart(items):
     """(for-each [[a b] xs …] …): the pair is the binder; its parts are bound in the body and in the expression of :key."""
-    vector = list(items[1].items)
-    binders = vector[0::2]
+    vector, binders = [], items[1].items[0::2]
     ones = one_names(binders)
-    for k, one in enumerate(ones):
-        if one is not None:
-            vector[2 * k] = one
-        elif text_of(binders[k]) == ':key' and 2 * k + 1 < len(vector):
-            vector[2 * k + 1], = under_let(binders, ones, [vector[2 * k + 1]])
+    for k, item in enumerate(items[1].items):
+        binder, one = binders[k // 2], ones[k // 2]
+        if k % 2:
+            vector += under_let(binders, ones, [item]) if text_of(binder) == ':key' else [item]
+        else:
+            vector.append(item if one is None else one)
     return [items[0], replace(items[1], items=tuple(vector)), *under_let(binders, ones, items[2:])]
 
 
@@ -144,7 +153,7 @@ def read_apart(tree):
     if isinstance(tree, Atom):
         return tree
     items = [read_apart(item) for item in tree.items]
-    if is_call(tree) and tree.items[0].text in APART and len(items) > 1 and isinstance(items[1], Seq) and items[1].open == '[':
+    if is_call(tree) and tree.items[0].text in APART and len(items) > 2 and isinstance(items[1], Seq) and items[1].open == '[':
         items = APART[tree.items[0].text](items)
     return replace(tree, items=tuple(items))
 

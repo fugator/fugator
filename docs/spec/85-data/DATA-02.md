@@ -47,5 +47,5 @@ data_signature('pair', [A_T, B_T], pair_of(A_T, B_T))
 
 @form('pair')
 def eval_pair(node, env, run):
-    return PairValue(*library_values('pair', node, env, run))
+    return PairValue(*data_values('pair', node, env, run))
 ```

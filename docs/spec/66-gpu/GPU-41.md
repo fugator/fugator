@@ -44,6 +44,20 @@ Ein String ist ein Wert ([[TYPE-19]]). Im GPU-Körper ist er `E-GPU-04`, ob er d
   (generate (rel 1.0) (fn [p] (if (= s "a") 1.0 2.0))))
 ```
 
+Ebenso das Feld eines Records:
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defrecord Marke (name String) (hoehe Float))
+(let [m (Marke :name "a" :hoehe 0.5)]
+  (generate (rel 1.0) (fn [p] (let [n m.name] m.hoehe))))
+```
+
+```fuga clean value=2x1[0.5;0.5] size=2x1
+(defrecord Marke (name String) (hoehe Float))
+(let [m (Marke :name "a" :hoehe 0.5)]
+  (generate (rel 1.0) (fn [p] m.hoehe)))
+```
+
 Außerhalb des GPU-Körpers ist er erlaubt:
 
 ```fuga clean value=2x1[1.0;1.0] size=2x1

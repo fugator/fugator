@@ -10,7 +10,7 @@ decisions:
 
 > `(Map K V)` ist der Typ einer Map von Schlüsseln aus `K` zu Werten aus `V`; ist `K` nach [[EACH-21]], [[EACH-24]] und [[LIB-58]] kein Schlüssel, ist es `E-TYP-02`.
 
-Satz N29 zu P8 und P9 ([[ADR-0112]]).
+Satz N29 zu P8 ([[ADR-0112]]).
 
 ```fuga clean value=2
 (defop wert [(m (Map String Int)) (k String)] -> Int (or-else (get m k) 0))
@@ -39,10 +39,31 @@ Ein Keyword ist kein Schlüssel ([[EACH-22]]); man schreibt `{"a" 1}` oder nimmt
 (or-else (get {(Foyer) 1 (Bar) 2} (Bar)) 0)
 ```
 
+Ob ein Enum aus Schlüsseln besteht, sagen seine Payloads, auch wenn es erst nach dem Typ steht:
+
+```fuga clean value=5
+(defrecord Pult (licht (Map Zone Int)))
+(defenum Zone (Foyer) (Tisch Int))
+(let [p (Pult :licht {(Tisch 2) 5})] (or-else (get p.licht (Tisch 2)) 0))
+```
+
+```fuga finding=E-TYP-02@1
+(defrecord Pult (licht (Map Zone Int)))
+(defenum Zone (Foyer) (Hoehe Float))
+1
+```
+
 Auch ein Typ, für den eine Typvariable steht, ist nach dem Satz keiner:
 
 ```fuga finding=E-TYP-02@1
 (defop leer [(m (Map k Int))] -> Int 0)
+1
+```
+
+Der Typ nennt immer beides, Schlüssel und Wert. Mit nur einem Typ dahinter ist `Map` keiner, den das Modell kennt:
+
+```fuga clean open=library
+(defop leer [(m (Map Int))] -> Int 0)
 1
 ```
 
@@ -68,6 +89,13 @@ Ein Typ enthält sich selbst nur in einer Liste ([[TYPE-11]]), nicht in einer Ma
 
 ```fuga clean value=1
 (defrecord Ort (nachbarn (Map String (List Ort))))
+1
+```
+
+Ebenso wenig in einem Paar, gleich an welcher Stelle:
+
+```fuga finding=E-TYP-15@1
+(defrecord Ort (ziel (Pair Ort Float)))
 1
 ```
 

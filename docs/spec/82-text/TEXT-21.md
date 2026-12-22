@@ -41,10 +41,14 @@ True
 
 ```python
 list_signature('upper', [STRING], STRING)
+NEW_CAPITALS = '\u019b\u0264\u0277\u027c\ua7d3\ua7d5\uab4b\uab4c'     # their capitals came with the versions 16 to 18 (TEXT-31)
 
 
 @form('upper')
 def eval_upper(node, env, run):
     (s,) = library_values('upper', node, env, run)
+    for c in s:
+        if c in NEW_CAPITALS:
+            not_modelled('unicode', f'die Großschreibung von U+{ord(c):04X} in Zeile {node.line}')
     return ''.join(c.upper() for c in known(s, node))
 ```

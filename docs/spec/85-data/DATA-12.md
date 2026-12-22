@@ -38,6 +38,6 @@ data_signature('get', [map_of(K_T, V_T), K_T], option(V_T))
 
 @form('get')
 def eval_get(node, env, run):
-    m, wanted = library_values('get', node, env, run)
-    return some_or_none([v for k, v in m.entries if k == wanted])
+    m, wanted = data_values('get', node, env, run)
+    return some_or_none([v for k, v in m.entries if k == as_key(wanted, [k], node)])
 ```

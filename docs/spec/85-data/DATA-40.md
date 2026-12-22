@@ -44,6 +44,6 @@ data_signature('length-of', [Con(CURVE, (T,))], FLOAT)
 
 @form('length-of')
 def eval_length_of(node, env, run):
-    (c,) = library_values('length-of', node, env, run)
+    (c,) = data_values('length-of', node, env, run)
     return ([0.0] + [length for place, width, color, length in stroke_points(c, None, None)])[-1]
 ```

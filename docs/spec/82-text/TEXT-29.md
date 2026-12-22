@@ -55,6 +55,14 @@ Traceback (most recent call last):
 NotModelled: unicode: ob U+200D in Zeile 1 U+00A9 mit U+1F469 verbindet
 ```
 
+Welche Zeichen Bilder sind, hat Unicode mit der Fassung 17 enger gefasst: Ein Buch wie U+1F56E ist seither keines mehr, das U+200D verbindet, und zählt für sich. Das Modell nimmt nur, was von der Fassung 14 bis zur Fassung 18 ein Bild ist, und hält an den anderen an ([[TEXT-31]]):
+
+```pycon
+>>> run_program(read('(graphemes "\U0001F469\u200D\U0001F56E")'), 1)
+Traceback (most recent call last):
+NotModelled: unicode: ob U+200D in Zeile 1 U+1F469 mit U+1F56E verbindet
+```
+
 ```fuga finding=E-TYP-09@1
 (graphemes 12)
 ```
@@ -62,20 +70,23 @@ NotModelled: unicode: ob U+200D in Zeile 1 U+00A9 mit U+1F469 verbindet
 ## Modell
 
 ```python
-def between(*ranges):
-    return lambda c: any(low <= ord(c) <= high for low, high in ranges)
+def between(ranges):
+    """Is a character one of these code points? They stand in hexadecimal, a range with its first and its last."""
+    ends = [r.split('-') for r in ranges.split()]
+    return lambda c: any(int(e[0], 16) <= ord(c) <= int(e[-1], 16) for e in ends)
 
 
-unsure = between((0x0900, 0x109F), (0x1100, 0x11FF), (0x1700, 0x1CFF), (0xA800, 0xABFF), (0xD7B0, 0xD7FF),     # how scripts such as Devanagari, Thai and the parts of Hangul join
-                 (0x10A00, 0x11FFF), (0x16000, 0x16FFF), (0x1D000, 0x1D1FF))
-encloses = between((0x0488, 0x0489), (0x20DD, 0x20E0), (0x20E2, 0x20E4), (0xA670, 0xA672), (0x1F3FB, 0x1F3FF))  # enclosing marks and the tones of skin
-pictograph = between((0x2640, 0x2640), (0x2642, 0x2642), (0x2695, 0x2696), (0x2708, 0x2708), (0x2764, 0x2764),  # those that a joiner joins (Extended_Pictographic)
-                     (0x1F300, 0x1F3FA), (0x1F400, 0x1F53D), (0x1F546, 0x1F64F), (0x1F680, 0x1F6FF),
-                     (0x1F90C, 0x1F93A), (0x1F93C, 0x1F945), (0x1F947, 0x1FAFF))
-flag_letter = between((0x1F1E6, 0x1F1FF))
-connector = between((0x5F, 0x5F), (0xB7, 0xB7), (0x0387, 0x0387), (0x203F, 0x2040), (0x2054, 0x2054), (0x30FB, 0x30FB),
-                    (0xFE33, 0xFE34), (0xFE4D, 0xFE4F), (0xFF3F, 0xFF3F), (0xFF65, 0xFF65))   # they go on with a name and stand alone
-control = between((0x00, 0x1F), (0x7F, 0x7F), (0x85, 0x85), (0x2028, 0x2029))
+# How scripts such as Devanagari, Thai and the parts of Hangul join
+unsure = between('0900-109F 1100-11FF 1700-1CFF A800-ABFF D7B0-D7FF 10A00-11FFF 16000-16FFF 1D000-1D1FF')
+# Enclosing marks and the tones of skin
+encloses = between('0488-0489 20DD-20E0 20E2-20E4 A670-A672 1F3FB-1F3FF')
+# The most used of those that a joiner joins (Extended_Pictographic in every version from 14 to 18 of Unicode)
+pictograph = between('2640 2642 2695-2696 2708 2764 1F300-1F321 1F324-1F393 1F39E-1F3F0 1F3F3-1F3F5 1F3F7-1F3FA 1F400-1F4FD 1F4FF-1F53D '
+                     '1F549-1F54E 1F550-1F567 1F5E8 1F5FA-1F64F 1F680-1F6C5 1F6CB-1F6D2 1F6D5-1F6E5 1F90C-1F93A 1F93C-1F945 1F947-1F9FF 1FA6E-1FAFF')
+flag_letter = between('1F1E6-1F1FF')
+# They go on with a name and stand alone
+connector = between('005F 00B7 0387 203F-2040 2054 30FB FE33-FE34 FE4D-FE4F FF3F FF65')
+control = between('0000-001F 007F 0085 2028-2029')
 
 
 def attaches(c):

@@ -36,14 +36,14 @@ Satz N12 zu P2 ([[ADR-0112]]). Der Text eines Falls steht ohne die Klammern, die
 In einem Programm aus mehreren Modulen ist es der Name, wie sein Modul ihn schreibt:
 
 ```pycon
->>> shown(Case('Finale{1}', ()))
+>>> shown(Case('Finale{1}', ()), None)
 'Finale'
 ```
 
 ## Modell
 
 ```python
-def shown(value):
+def shown(value, node):
     """The text of a value (TEXT-07)."""
     if isinstance(value, Case):
         return written_name(value.name)
@@ -51,5 +51,9 @@ def shown(value):
         return 'true' if value else 'false'
     if isinstance(value, Keyword):
         return value.text
-    return text_of_float(value) if isinstance(value, float) else str(value)
+    if isinstance(value, float):
+        return text_of_float(value)
+    if not isinstance(value, (int, str)):                # from a port (box signatures in 20-expressions)
+        not_modelled('signatures', f'der Text von {show_value(value)} in Zeile {node.line}')
+    return str(value)
 ```

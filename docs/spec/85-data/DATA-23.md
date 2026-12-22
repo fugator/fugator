@@ -36,6 +36,6 @@ data_signature('sort', [LIST_T], LIST_T, [('Ord', 't')])
 
 @form('sort')
 def eval_sort(node, env, run):
-    (xs,) = library_values('sort', node, env, run)
+    (xs,) = data_values('sort', node, env, run)
     return sorted_by(elements(xs, node), elements(xs, node))
 ```

@@ -48,6 +48,6 @@ data_signature('remove', [map_of(K_T, V_T), K_T], map_of(K_T, V_T))
 
 @form('remove')
 def eval_remove(node, env, run):
-    m, unwanted = library_values('remove', node, env, run)
-    return MapValue(tuple((k, v) for k, v in m.entries if k != unwanted))
+    m, unwanted = data_values('remove', node, env, run)
+    return MapValue(tuple((k, v) for k, v in m.entries if k != as_key(unwanted, [k], node)))
 ```

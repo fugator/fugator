@@ -34,7 +34,7 @@ data_signature('distinct', [LIST_T], LIST_T, [('Eq', 't')])
 
 @form('distinct')
 def eval_distinct(node, env, run):
-    (xs,) = library_values('distinct', node, env, run)
+    (xs,) = data_values('distinct', node, env, run)
     out = []
     for x in elements(xs, node):
         if not any(is_equal(y, x) for y in out):

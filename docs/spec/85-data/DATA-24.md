@@ -32,6 +32,6 @@ data_signature('reverse', [LIST_T], LIST_T)
 
 @form('reverse')
 def eval_reverse(node, env, run):
-    (xs,) = library_values('reverse', node, env, run)
+    (xs,) = data_values('reverse', node, env, run)
     return Items(elements(xs, node)[::-1])
 ```
