@@ -112,6 +112,12 @@ Wo der Prüfer den Typ eines Elements nicht sieht, wie an einem Port oder bei `p
           (fn [p] (let [m (mean (for-each [i (range 2)] (if (< i 1) p.uv (ivec2 1 1))) :else p.uv)] m.x)))
 ```
 
+Eine Zahl ist keine Sammlung, und daneben fehlt nicht auch noch der Typ ihrer Elemente:
+
+```fuga finding=E-TYP-07@1
+(+ 1 (sum 1))
+```
+
 `:else` hat den Typ der Elemente; eine Zahl steht dort nicht für einen Vektor:
 
 ```fuga finding=E-TYP-09@1
