@@ -828,7 +828,7 @@ class Shape:
 
 
 PLAIN, UNSEEN = Shape(), Shape(frozenset())
-METHOD = Shape(functions=frozenset([(None, 0)]))      # which instance it is, the checker does not follow
+METHOD = Shape(functions=frozenset([(None, None)]))      # which instance it is, the checker does not follow
 LOST = Shape(frozenset([None]))              # what the checker does not follow
 UNHEARD = Shape(frozenset(['?']))            # from an operator the model does not have; there it stops at the box library anyway
 LAST = ('do', 'reset-when', 'every-when')    # they give what their last expression gives
@@ -961,14 +961,14 @@ class Following:
         if self.depth(path, self.numbers[key]) < 5:
             return Shape(functions=frozenset([(path, self.numbers[key])]))
         called = [call[0][0] for call in self.open]      # who calls itself here hands on another function each time
-        self.endless |= {p for p in called if called.count(p) > 1}
+        self.endless |= {p for i, p in enumerate(called) if p in called[:i]}
         return METHOD
 
     def depth(self, path, number):
         """How often functions from this path lie in each other among the names with this number."""
         if (path, number) not in self.depths:
             self.depths[path, number] = max([(p == path) + self.depth(path, n) for s in self.around[number].values()
-                                             for p, n in s.functions], default=0)
+                                             for p, n in s.functions if p is not None], default=0)
         return self.depths[path, number]
 
     def name(self, node, names):
@@ -1026,7 +1026,6 @@ class Following:
             places, defaults = parameter_places(f)
             taken = {**{i: self.follow(e, {}, way) for i, e in defaults.items()}, **{places[k]: s for k, s in given.items() if k in places}}
             if written and (len(taken) < len(places) or any(k not in places for k in given)):
-                results.append(UNSEEN)
                 continue
             names = {**self.around[around], **{(path, i): handed(s, None, here) for i, s in taken.items()}}
             key, again = (path, frozenset(names.items())), [call for call in self.open if call[0][0] == path]
@@ -1295,10 +1294,10 @@ Den Rest eines Operators, in dem das steht, stört es nicht:
 Zwei Aufrufe, die derselben `fn` verschiedene `Seq` mitgeben, hält er auseinander:
 
 ```fuga finding=E-SAMMLUNG-08@2,E-SAMMLUNG-08@3
-(let [mit (fn [xs] (fn [y] (append xs y)))
+(let [mit (fn [xs] (fn [k] (k xs)))
       a (mit (range 2))
       b (mit (range 3))]
-  (+ (count (a [1])) (count (b [1]))))
+  (+ (count (a (fn [zs] (append zs [1])))) (count (b (fn [zs] (append zs [2]))))))
 ```
 
 Mit einem Typfehler kann eine Liste bei jedem Schritt in sich selbst liegen. Der Prüfer folgt einem Wert deshalb höchstens zehn Listen tief und kommt auch hier zu Ende:

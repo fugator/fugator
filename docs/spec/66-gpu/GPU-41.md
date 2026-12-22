@@ -251,6 +251,15 @@ Was eine Methode gibt, sieht der Prüfer nicht. Ist es eine Liste, hält das Mod
 (readback (mean (generate (rel 1.0) (fn [p] (sum (folge 3)))) :else 0.0) 0.75)
 ```
 
+Gibt ein anderer Zweig eine Liste ohne feste Länge, ist es ein Fehler, was die Methode auch gibt:
+
+```fuga finding=E-GPU-04@4 size=2x1
+(definterface Folge [t] (folge [(n t)] -> (List Float)))
+(instance Folge Int (folge [n] (bounded [0.5 0.25] 2)))
+(let [ys (if true (folge 3) (append [0.5] [0.25]))]
+  (readback (mean (generate (rel 1.0) (fn [p] (sum ys))) :else 0.0) 0.75))
+```
+
 Eine Animation gilt im GPU-Körper wie eine Liste wechselnder Länge ([[ANIM-24]], [[ADR-0105]]).
 
 ## Modell
