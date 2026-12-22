@@ -1,0 +1,51 @@
+;; Korpus 41: Marionette, das Rig (gemeinsam fuer 41a und 41b)
+;; Zweck: eine gemalte Marionette aus fuenf Koerpern, vor der Show gebaut und geprobt. Dieses Modul
+;;        haelt nur Daten: Koerper, Gelenke, Faeden, Fuesse, die Bahn des Spielkreuzes.
+;; Trifft: Rig als Wert, Enum mit Nutzlast, Listen-Literale.
+;; Form:   nach dem Stand vom 19.12.2026. Gleiche Zahlen wie die Python-Referenz (ausserhalb des Repositorys).
+(module korpus.marionette-rig)
+(use core)
+
+(defop gravity [] -> Vec3 (vec3 0.0 -9.81 0.0))
+
+(defrecord Box (half Vec3) (mass Float) (start Vec3))
+
+;; BEFUND M41.1: ein Gelenk ist ein Fall eines Enums, die Koerper stehen als Index darin.
+;;               Ein Index statt eines Namens heisst: at! im Solver (Bibliothek Teil 2).
+(defenum Link
+  (Ball   (a Int) (pa Vec3) (b Int) (pb Vec3) (sa Vec3) (sb Vec3) (swing Float))
+  (Hinge  (a Int) (pa Vec3) (b Int) (pb Vec3) (axis Vec3) (forward Vec3) (lo Float) (hi Float))
+  (Thread (b Int) (pb Vec3) (offset Vec3) (length Float) (knee Int))   ; knee -1: hebt nicht
+  (Foot   (b Int) (pb Vec3)))
+
+(defrecord Rig (bodies (List Box)) (links (List Link)))
+
+(defop marionette [] -> Rig
+  (Rig
+    :bodies [(Box :half (vec3 0.15 0.20 0.075) :mass 1.00 :start (vec3  0.00 1.200 0.0))   ; 0 Torso
+             (Box :half (vec3 0.05 0.175 0.05) :mass 0.30 :start (vec3  0.08 0.825 0.0))   ; 1 Oberschenkel l
+             (Box :half (vec3 0.04 0.175 0.04) :mass 0.25 :start (vec3  0.08 0.475 0.0))   ; 2 Unterschenkel l
+             (Box :half (vec3 0.05 0.175 0.05) :mass 0.30 :start (vec3 -0.08 0.825 0.0))   ; 3 Oberschenkel r
+             (Box :half (vec3 0.04 0.175 0.04) :mass 0.25 :start (vec3 -0.08 0.475 0.0))]  ; 4 Unterschenkel r
+    :links  [(Ball  0 (vec3  0.08 -0.2 0.0) 1 (vec3 0.0 0.175 0.0) (vec3 0 -1 0) (vec3 0 -1 0) 1.0472)
+             (Ball  0 (vec3 -0.08 -0.2 0.0) 3 (vec3 0.0 0.175 0.0) (vec3 0 -1 0) (vec3 0 -1 0) 1.0472)
+             (Hinge 1 (vec3 0.0 -0.175 0.0) 2 (vec3 0.0 0.175 0.0) (vec3 1 0 0) (vec3 0 0 1) 0.0 2.4435)
+             (Hinge 3 (vec3 0.0 -0.175 0.0) 4 (vec3 0.0 0.175 0.0) (vec3 1 0 0) (vec3 0 0 1) 0.0 2.4435)
+             (Thread 0 (vec3  0.15 0.2 0.0)    (vec3  0.15 0.0 0.0)  0.5 -1)
+             (Thread 0 (vec3 -0.15 0.2 0.0)    (vec3 -0.15 0.0 0.0)  0.5 -1)
+             (Thread 1 (vec3 0.0 -0.175 0.05)  (vec3  0.08 0.0 0.25) 1.3  0)
+             (Thread 3 (vec3 0.0 -0.175 0.05)  (vec3 -0.08 0.0 0.25) 1.3  1)
+             (Foot 2 (vec3 0.0 -0.175 0.0))
+             (Foot 4 (vec3 0.0 -0.175 0.0))]))
+
+(defop box-inertia [(b Box)] -> Vec3
+  (let [h (* b.half b.half)]
+    (* (/ b.mass 3.0) (vec3 (+ h.y h.z) (+ h.x h.z) (+ h.x h.y)))))
+
+;; Die Bahn des Spielkreuzes fuer die Probe. In der Show kommt sie vom Geraet.
+(defop handle-point [(t Float) (offset Vec3) (knee Int)] -> Vec3
+  (let [down (- 1.9 (* 0.45 (smoothstep 0.0 1.0 t)))
+        lift (if (or (< knee 0) (< t 1.0))
+               0.0
+               (* 0.3 (max 0.0 (sin (+ (* 6.2832 0.8 (- t 1.0)) (* 3.1416 knee))))))]
+    (+ (vec3 0.0 down 0.0) offset (vec3 0.0 lift 0.0))))

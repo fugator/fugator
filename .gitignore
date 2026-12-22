@@ -9,6 +9,9 @@ docs/.trash/
 # Cargo: what it builds for the engine is not shared (ADR-0055); risk does not see it either.
 engine/target/
 
+# Cargo: what it builds for the spikes is not shared either (ADR-0084, ADR-0087).
+spikes/target/
+
 # Claude Code: skills, role definitions and settings are shared; checkouts and personal settings are not.
 .claude/worktrees/
 .claude/settings.local.json
