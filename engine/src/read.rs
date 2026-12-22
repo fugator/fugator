@@ -162,6 +162,10 @@ enum Source {
     Binders(usize, usize, usize),
 }
 
+/// The stages of a chain, each a node, with the place for the value among the binders where it
+/// is a `for-each`.
+type Stages = Vec<(usize, Option<usize>)>;
+
 impl<'a> Tree<'a> {
     pub(crate) fn bindable(&self) -> bool {
         self.bindable
@@ -200,7 +204,7 @@ impl<'a> Tree<'a> {
     /// The value, the stages and, of a `for-each`, the place for the value, of a chain
     /// `(|> a (f b) …)` that is written as DEFOP-31 shows it. Every other form a stage may not
     /// be (DEFOP-32), `forms` names them.
-    fn chain(&self, node: usize, forms: &[&str]) -> Option<(usize, Vec<(usize, Option<usize>)>)> {
+    fn chain(&self, node: usize, forms: &[&str]) -> Option<(usize, Stages)> {
         let items = self.entries(node, Bracket::Round)?;
         let &[head, value, ref stages @ ..] = items else {
             return None;
