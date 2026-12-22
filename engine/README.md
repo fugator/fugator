@@ -32,7 +32,9 @@ Every other program it stops at. In this order:
 4. A leaf that begins beyond ASCII stops it for `unicode`: whether it is a digit (READ-13,
    READ-15) needs the tables of Unicode, which the engine does not have yet (#328).
 5. Otherwise the first node in reading order whose part the engine lacks names the reason. A name
-   that no `let` binds brings the part of that name, `library` where only the library knows it.
+   that no `let` binds brings the part of that name: `library` for a function of the library, and
+   `unknown name` for a name of no part and for a field path at the head of a call, which the model
+   passes over (ADR-0010) and the engine does not yet (#346).
 6. A program of which it lacks no part is checked. It stops where no rule says what the checker
    reports, which only the code of the model says (`src/scope.rs` and `src/check.rs` list the
    places):
@@ -56,8 +58,8 @@ model is never determined at them among those programs, because it is at others:
 `1 (1 2)`. And some reasons stand nowhere, although outside the compared programs the engine meets
 them where the model gives a verdict: `line of a reading error` (#330), `line of a finding` (#342,
 #357), and `holes` and `field path without a name` (#346), each where the program has an error
-beside the `_` or such a field path. A list line for them would fail the comparison, since no compared program
-reaches them.
+beside the `_` or such a field path. A list line for them would fail the comparison, since no
+compared program reaches them.
 
 ```
 Cargo.toml            the workspace: the engine and its comparison; no crate from outside this

@@ -15,9 +15,11 @@
 //! A name brings more such places. A call with a finding and a name in it that stands in another
 //! line has no sure line. Where two uses of a name need two types (TYPE-03), the engine gives
 //! `E-TYP-10` only for a program of one line with one name of the two types and nothing else to
-//! report. And in a program that uses names, a finding of a type leaves open what follows from it
-//! for them: the engine gives it only where it is the only one, no call stands over it, and no
-//! value of a name with it goes on into another call.
+//! report, and not at a call of more than two arguments. And in a program that uses names, a
+//! finding of a type leaves open what follows from it for them: the engine gives it only where it
+//! is the only one, no call was passed over because an argument of it has no type, no value of a
+//! name with such a finding goes on into another call, and neither of two clashing types of
+//! number is one that the uses of a name fix.
 //!
 //! Issue #342 asks the two reasons.
 
@@ -27,7 +29,7 @@ use crate::Finding;
 use crate::leaf::{self, Kind};
 use crate::op::Op;
 use crate::read::{Item, Tree};
-use crate::scope::{Role, Scoped};
+use crate::scope::{self, Role, Scoped};
 
 /// The reason to stop where no rule says how many findings there are.
 pub(crate) const NUMBER_OF_FINDINGS: &str = "number of findings";
@@ -175,6 +177,8 @@ struct Checker {
     faults: Vec<Finding>,
     /// The groups of numbers in which two uses need two types (TYPE-03).
     torn: Vec<(usize, usize)>,
+    /// The groups of numbers of two types that each side has by itself.
+    clashed: Vec<(usize, usize)>,
     /// Whether an operator was passed over because an argument has no type.
     passed_over: bool,
     unstated: Option<&'static str>,
@@ -233,16 +237,24 @@ impl Checker {
     }
 
     /// The type a call of this operator gives: `mod` an `Int`, the comparisons and `not` a `Bool`,
-    /// the others a number of the type of their arguments.
+    /// the others a number of the type of their arguments: of the first one whose type is fixed
+    /// already, so that a call over this one meets what its arguments say (NUM-07).
     fn result(&mut self, op: Op, args: &[Given]) -> Option<Type> {
         Some(match op {
             Op::Modulo => Type::Number(self.numbers.group(Some(Number::Int))),
             Op::Less | Op::Equal | Op::Not => Type::Bool,
             Op::Add | Op::Subtract | Op::Multiply | Op::Divide => {
-                let number = args.iter().find_map(|arg| match arg.shape() {
-                    Some(Type::Number(group)) => Some(group),
-                    _ => None,
-                });
+                let mut number = None;
+                for arg in args {
+                    let Some(Type::Number(group)) = arg.shape() else {
+                        continue;
+                    };
+                    if self.numbers.kind(group).is_some() {
+                        number = Some(group);
+                        break;
+                    }
+                    number.get_or_insert(group);
+                }
                 Type::Number(number.unwrap_or_else(|| self.numbers.group(None)))
             }
         })
@@ -276,6 +288,7 @@ impl Checker {
         let joined = self.numbers.join(a, b);
         if !joined {
             if by_themselves {
+                self.clashed.push((a, b));
                 self.fault("E-TYP-09", line);
             } else {
                 self.torn.push((a, b));
@@ -293,6 +306,7 @@ impl Checker {
                 let mut group = None;
                 let mut anchored = false;
                 let mut fitting = true;
+                let torn = self.torn.len();
                 for (&arg, &anchor) in args.iter().zip(anchors) {
                     match (arg, group) {
                         (Type::Number(g), None) => group = Some(g),
@@ -305,6 +319,12 @@ impl Checker {
                         }
                     }
                     anchored |= anchor.is_some();
+                }
+                // Each argument is joined with the first one only. Where one of more than two does
+                // not join for the uses of a name, what else the others break among themselves is
+                // not looked at, and no rule says how many findings that makes.
+                if args.len() > 2 && self.torn.len() > torn {
+                    self.unstated(NUMBER_OF_FINDINGS);
                 }
                 let group = group.unwrap_or_else(|| self.numbers.group(None));
                 if fitting {
@@ -394,6 +414,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         numbers: Numbers::default(),
         faults: Vec::new(),
         torn: Vec::new(),
+        clashed: Vec::new(),
         passed_over: false,
         unstated: scoped.unstated,
         open: None,
@@ -530,7 +551,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                     _ => false,
                 };
             if !alike {
-                checker.unstated(NUMBER_OF_FINDINGS);
+                checker.unstated(scope::NAMES);
             }
         }
     }
@@ -540,6 +561,9 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         && (checker.faults.len() > 1 || !checker.faults.is_empty() && checker.passed_over)
     {
         checker.unstated(NUMBER_OF_FINDINGS);
+    }
+    if !checker.clashed.is_empty() {
+        clashes_with_names(&mut checker, scoped, &known);
     }
     if !checker.torn.is_empty() {
         two_types(&mut checker, tree, scoped, &known, !findings.is_empty());
@@ -611,6 +635,31 @@ fn unit_before_last(checker: &mut Checker, tree: &Tree<'_>, known: &[Node], befo
             }
             _ => checker.unstated(NUMBER_OF_FINDINGS),
         }
+    }
+}
+
+/// Where one of two clashing types of number is one that the uses of a name fix, no rule says
+/// whether those uses need two types too.
+fn clashes_with_names(checker: &mut Checker, scoped: &Scoped, known: &[Node]) {
+    let numbers = &mut checker.numbers;
+    // The types of the names whose expressions fix none by themselves.
+    let of_uses: HashSet<usize> = scoped
+        .uses
+        .iter()
+        .filter_map(|used| {
+            let of = &known[scoped.bindings[used.binding].expression];
+            match (of.anchor, of.given.shape()) {
+                (None, Some(Type::Number(group))) => Some(numbers.root(group)),
+                _ => None,
+            }
+        })
+        .collect();
+    let met = checker
+        .clashed
+        .iter()
+        .any(|&(a, b)| of_uses.contains(&numbers.root(a)) || of_uses.contains(&numbers.root(b)));
+    if met {
+        checker.unstated(NUMBER_OF_FINDINGS);
     }
 }
 

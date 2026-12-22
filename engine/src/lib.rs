@@ -6,9 +6,9 @@
 //! issue brings each reason away.
 //!
 //! So far the engine reads every program and computes those of values, calls of the eight
-//! operators, `let`, `do` and names: it checks them and computes `main` for each tick. A program that cannot be read
-//! gets `E-READ-01` where its line is sure, and every other stops at the first part of it that the
-//! engine cannot compute yet (`README.md` says in which order).
+//! operators, `let`, `do` and names: it checks them and computes `main` for each tick. A program
+//! that cannot be read gets `E-READ-01` where its line is sure, and every other stops at the first
+//! part of it that the engine cannot compute yet (`README.md` says in which order).
 
 mod arithmetic;
 mod block;
@@ -186,15 +186,19 @@ pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
         Err(read::Failure::Unplaced) => stop(UNPLACED, Vec::new()),
         Err(read::Failure::Lines) => stop(LINES, Vec::new()),
         Ok(tree) => {
+            let leaves = || {
+                tree.nodes().iter().filter_map(|node| match node.item {
+                    read::Item::Leaf(leaf) => Some(leaf),
+                    read::Item::Seq { .. } => None,
+                })
+            };
             let lacked = if block::has_modules(text) {
                 Some(part::MODULES)
             } else if block::has_script(text) {
                 Some(part::SOURCES)
-            } else if tree.nodes().iter().any(|node| matches!(node.item, read::Item::Leaf(leaf) if has_prefix(leaf))) {
+            } else if leaves().any(has_prefix) {
                 Some(part::MODULES)
-            } else if tree.nodes().iter().any(
-                |node| matches!(node.item, read::Item::Leaf(leaf) if leaf::kind(leaf) == leaf::Kind::Beyond),
-            ) {
+            } else if leaves().any(|leaf| leaf::kind(leaf) == leaf::Kind::Beyond) {
                 Some(UNICODE)
             } else {
                 None

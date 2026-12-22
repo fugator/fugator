@@ -23,8 +23,12 @@ const STORED: &str = "stored";
 pub(crate) const VERSIONS: &str = "versions";
 pub(crate) const MODULES: &str = "modules";
 pub(crate) const SOURCES: &str = "sources";
-/// What only the library knows.
+/// What the library brings and the engine lacks: a function of it, or what an operator does at
+/// values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";
+/// A name that nothing binds and that is no name of a part: the model passes over it and checks
+/// what stands around it (ADR-0010), which the engine does not do yet.
+pub(crate) const UNKNOWN: &str = "unknown name";
 
 /// The part a name brings that no `let` binds, at the head of a call or as a value.
 pub(crate) fn of_head(head: &str) -> &'static str {
@@ -60,7 +64,6 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "random3" => "identity",
         "camera" => "camera",
         "curve" | "over" | "mesh" | "draw" | "draw-strokes" | "fit-curve" => "draw",
-        // Every other name only the library knows.
-        _ => LIBRARY,
+        _ => UNKNOWN,
     }
 }

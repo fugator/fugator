@@ -15,8 +15,8 @@
 //!   overlapping circles are.
 //! - [`NAMES`]: how many findings a name bound more than twice gives, which binding a use of a
 //!   name bound twice means, and whether anything is checked in a form not written as one.
-//! - [`LINE_OF_A_FINDING`]: in which line a finding on a binding stands, where its name and its
-//!   expression stand in two lines.
+//! - [`LINE_OF_A_FINDING`]: in which line a finding on a binding stands (`E-KAUSAL-01`,
+//!   `E-NAME-02`, `E-NAME-04`), where its name and its expression begin in two lines.
 
 use std::collections::{HashMap, HashSet};
 
@@ -260,7 +260,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         match leaf::kind(head) {
             Kind::Name => {}
             // A field path at the head is no name that a `let` binds (20-expressions).
-            Kind::FieldPath => return Err(part::LIBRARY),
+            Kind::FieldPath => return Err(part::UNKNOWN),
             _ => return Err(part::HEADLESS),
         }
         // A core form is meant at the head whatever is bound (LET-10); every other name is a name
@@ -379,34 +379,44 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// What a form that is not written as one holds: no rule says whether the checker reports
-    /// anything in it, so where it holds what could bring a finding, the engine stops.
+    /// anything in it, so where it holds what could bring a finding if it were read as a `let`,
+    /// the engine stops: a name twice among the names of its vector (LET-02), an expression in
+    /// its body before the last (LET-12), a name where an expression of the vector stands
+    /// (LET-03, CYCLE-01), and anywhere a call, the name of a core form (LET-10) or a leaf that
+    /// is no value.
     fn hidden(&mut self, children: &[usize]) {
-        // A name twice among the names of its vector (LET-02).
-        if let Some(&vector) = children.get(1)
-            && let Item::Seq {
-                bracket: Bracket::Square,
-                children: entries,
-            } = &self.tree.nodes()[vector].item
-        {
-            let mut names = HashSet::new();
-            let twice = entries.iter().step_by(2).any(|&k| {
-                self.leaf(k)
-                    .is_some_and(|text| text != "_" && !names.insert(text))
-            });
-            if twice {
-                self.unstated(NAMES);
+        if children.len() > 3 {
+            self.unstated(NAMES);
+        }
+        // Each node still to see, and whether it stands where an expression of the vector does.
+        let mut todo = Vec::new();
+        for (k, &child) in children.iter().enumerate().skip(1) {
+            match &self.tree.nodes()[child].item {
+                Item::Seq {
+                    bracket: Bracket::Square,
+                    children: entries,
+                } if k == 1 => {
+                    let mut names = HashSet::new();
+                    let twice = entries.iter().step_by(2).any(|&e| {
+                        self.leaf(e)
+                            .is_some_and(|text| text != "_" && !names.insert(text))
+                    });
+                    if twice {
+                        self.unstated(NAMES);
+                    }
+                    todo.extend(entries.iter().enumerate().map(|(i, &e)| (e, i % 2 == 1)));
+                }
+                _ => todo.push((child, false)),
             }
         }
-        let mut todo = children[1..].to_vec();
-        while let Some(node) = todo.pop() {
+        while let Some((node, expression)) = todo.pop() {
             match &self.tree.nodes()[node].item {
                 Item::Leaf(text) => {
                     let plain = match leaf::kind(text) {
                         Kind::Number | Kind::Bool | Kind::String | Kind::Keyword | Kind::Blank => {
                             true
                         }
-                        // The name of a core form (LET-10).
-                        Kind::Name => !CORE_FORMS.contains(text),
+                        Kind::Name => !expression && !CORE_FORMS.contains(text),
                         _ => false,
                     };
                     if !plain {
@@ -416,7 +426,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Item::Seq {
                     bracket: Bracket::Square,
                     children,
-                } => todo.extend(children),
+                } => todo.extend(children.iter().map(|&k| (k, expression))),
                 Item::Seq { .. } => self.unstated(NAMES),
             }
         }
@@ -467,6 +477,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 .push((frame, pair, binding));
             let line = self.line(name);
             if CORE_FORMS.contains(&text) {
+                // LET-10 says "at the binding"; its name and its expression may stand in two lines.
+                if line != self.line(expression) {
+                    self.unstated(LINE_OF_A_FINDING);
+                }
                 self.out.findings.push(finding("E-NAME-04", line));
             }
             match bound.get_mut(text) {
