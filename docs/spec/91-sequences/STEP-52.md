@@ -43,9 +43,10 @@ Zwei Teile, die der Swap vertauscht oder in ein weiteres `together` setzt, laufe
 ## Modell
 
 ```python
-def stands_together(running, side):
-    """Can a sequence stand in all these steps of B at once: do any two of them lie in two parts of a together?"""
-    return all(shared(q, r) in togethers(side) for q in running for r in running if q < r)
+def stands_together(running, steps):
+    """Can a sequence with these steps stand in all these of them at once: do any two lie in two parts of a together?"""
+    togethers = {node.path for what, node in steps if what == 'together'}
+    return all(shared(q, r) in togethers for q in running for r in running if q < r)
 
 
 def shared(q, r):

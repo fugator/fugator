@@ -26,3 +26,12 @@ Aus dem Bau des Pakets ([[ADR-0134]], Nachtrag 2), zu S13. Neben `:for` hieße e
 ```fuga finding=E-FORM-03@1
 (sequence (wait 1.0 :timeout 1.0))
 ```
+
+An beiden erlaubten Stellen, erst an einem `stay`, dann an einem `wait-for`; beide Fristen laufen ab:
+
+```fuga clean effects=-,-,-,1->p,-,2->p,-
+(let [n (+ (prev n -1) 1)]
+  (sequence
+    (if (stay (nothing) :until (= n 9) :timeout 0.05) (nothing) (send 1 -> p))
+    (if (wait-for (= n 9) :timeout 0.0333) (nothing) (send 2 -> p))))
+```

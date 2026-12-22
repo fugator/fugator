@@ -37,31 +37,33 @@ Ein äußerer Ablauf bleibt, wo er war, wenn sein Schritt einen Partner hat; nur
 ## Modell
 
 ```python
-def kept_by_sequences(there, p):
+def kept_by_sequences(there, p, state, cells):
     """Each sequence of A keeps in B what a run of B could hold: the steps it stands in and all it holds, or nothing."""
     for whole in [place for place, name in there if name == PLACE]:
         if not there[(whole, PLACE)]:                    # lost, by itself or with a sequence around it
             continue
         old, now = written(whole), there[(whole, PLACE)][0]
         prefix, steps, pairs = now[:len(now) - len(written(now))], steps_at(written(now), p.b), partners(old, written(now), p)
-        around = whole[:len(whole) - len(old)]
-        own = {name: [q for q in keys_of_steps(old, p.a) if (around + q, name) in there] for name in (STANDS, ENDED)}
-        running = [pairs.get(q) for q in own[STANDS] or own[ENDED]]          # one that has ended stands behind its last step (STEP-50)
+        around, own = whole[:len(whole) - len(old)], list(keys_of_steps(old, p.a))
+        stands, ended = [{q: state[(around + q, name)] for q in own if (around + q, name) in there} for name in (STANDS, ENDED)]
+        running = [pairs.get(q) for q in stands or ended]    # one that has ended stands behind its last step (STEP-50)
         names = {(written(cell[0]), cell[1]) for cell in there.values() if cell}
-        if not (all(q and names_known(q, steps, names, p.b) for q in running) and stands_together(running, p.b)
-                and (own[STANDS] or not never_ends(step_at(running[0], steps, p.b), p.b.facts))):
+        if not (all(q and names_known(q, steps, names, p.b) for q in running) and stands_together(running, steps)
+                and (stands or not never_ends(step_at(running[0], steps, p.b), p.b.facts))):
             for cell in there:                           # what else lies at its own place belongs to the step of an outer sequence
                 if lies_in(cell[0], whole) and (cell[0] != whole or cell[1] == PLACE):
                     there[cell] = None
             continue
-        for q in own[ENDED]:
-            if pairs.get(q) in running or ended_part(pairs.get(q), running, p.b):
-                there[(around + q, ENDED)] = (prefix + pairs[q], ENDED)
-            else:
-                del there[(around + q, ENDED)]
+        for q in ended:
+            del there[(around + q, ENDED)]
+        since = parts_done(stands or ended, ended if stands else {}, running, steps, steps_at(old, p.a), p)
+        if not stands:
+            since[running[0]] = ended[max(ended)]
+        for q in since:
+            cells[(prefix + q, ENDED)] = since[q]
         bound = {(q, name) for r in running for q, name, e in names_behind(r, steps)}
         rounds = {(node.path, LEFT) for what, node in steps if what == 'repeat' and repeat_parts(node)[0] is not None and any(lies_in(r, node.path) for r in running)}
-        for q, name in [(q, name) for q, name, e in held_names(steps_at(old, p.a))] + [(q, LEFT) for q in keys_of_steps(old, p.a)]:
+        for q, name in [(q, name) for q, name, e in held_names(steps_at(old, p.a))] + [(q, LEFT) for q in own]:
             cell = there.get((around + q, name))
             if cell and (written(cell[0]), name) not in bound | rounds:     # STEP-53
                 there[(around + q, name)] = None

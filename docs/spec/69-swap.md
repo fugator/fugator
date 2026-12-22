@@ -390,7 +390,8 @@ def sent_typed(s, trees):
                                         f'der Port in der neuen Fassung einen anderen')
 
 
-UNDONE = []               # functions({cell of A: the cell of B that takes it over, or None}, pair), told what the swap found, that take back what is lost with another cell (chapter 91)
+UNDONE = []               # functions({cell of A: the cell of B that takes it over, or None}, pair, the cells of A, the cells of B so
+                          # far), told what the swap found: they take back what is lost with another cell and add what B needs beside it (chapter 91)
 
 
 def swap(s, trees, confirm):
@@ -412,7 +413,7 @@ def swap(s, trees, confirm):
             new.cells[name][(TOP, ENTRY)] = True
         cells_of_b = {cell: moved(cell, top) for cell in state}
         for undo in UNDONE:
-            undo(cells_of_b, top)
+            undo(cells_of_b, top, state, new.cells[name])
         for cell, there in cells_of_b.items():
             lost = lost or not there
             if there:

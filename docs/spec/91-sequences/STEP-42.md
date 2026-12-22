@@ -11,7 +11,7 @@ implementation: "`keys_of_steps` in [[STEP-34]]"
 
 > Jeden anderen Schritt paart ein Swap wie einen Warteschritt, aber nur mit einem derselben Art: eine Handlung mit einer Handlung, einen Schritt, der dauert, mit einem, der dauert, eine Form, durch die der Ablauf geht, mit derselben Form.
 
-Aus dem Bau des Pakets ([[ADR-0134]], Nachtrag 4), zu S28 und S34. Handlungen und Formen paart er, weil ein fertiger Ablauf hinter einer stehen kann ([[STEP-50]]) und ein fertiger Teil eines `together` eine sein kann ([[STEP-51]]). Der Ablauf steht in der zweiten Pause; vorn kommt eine dazu, und er bleibt in ihr:
+Aus dem Bau des Pakets ([[ADR-0134]], Nachtrag 4), zu S28 und S34. Handlungen und Formen paart er, weil ein fertiger Ablauf hinter einer stehen kann ([[STEP-50]]). Der Ablauf steht in der zweiten Pause; vorn kommt eine dazu, und er bleibt in ihr:
 
 ```fuga clean effects=-,-,-,-,-,-,1->p,-
 (defop pause [(t Float)] -> Unit

@@ -40,7 +40,7 @@ Ein Teil, der nicht wartet, hat gleich geendet; ohne Warteschritt in irgendeinem
 
 ```python
 def go_together(node, ago, env, run):
-    ends, still = [], False
+    ends, now, still = [], False, False
     for part in node.items[1:]:
         cell = (part.path, ENDED)
         if cell in run.cells:                            # it ended in an earlier tick; its moment may be the latest (STEP-10)
@@ -50,7 +50,7 @@ def go_together(node, ago, env, run):
             if isinstance(end, Stands):
                 still = True
                 continue
-            run.fresh[cell] = end.ago
+            run.fresh[cell], now = end.ago, True
         ends.append(run.fresh[cell])
-    return Stands() if still else Past(min(ends))
+    return Stands() if still else Past(min(ends) if now else 0)    # 0: the sequence had ended, and what comes behind it begins now (STEP-50)
 ```

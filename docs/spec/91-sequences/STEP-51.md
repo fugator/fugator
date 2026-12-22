@@ -5,6 +5,7 @@ title: "Ein neuer Teil neben dem laufenden"
 status: decided
 decisions:
   - "[[ADR-0134]]"
+implementation: "`go_together` in [[STEP-26]], `kept_by_sequences` in [[STEP-43]]"
 ---
 # STEP-51 Ein neuer Teil neben dem laufenden
 
@@ -26,18 +27,12 @@ Ebenso, wenn der Swap Schritte, die nacheinander stehen, in ein `together` setzt
 (sequence (together (do (wait 0.05) (send 1 -> p)) (do (wait 0.0) (send 2 -> p))))
 ```
 
-Ein Teil, der schon geendet hatte und einen Partner hat, ist nicht neu, wo er auch steht und auch, wenn man ihn ändert:
+Ein Teil, der schon geendet hatte, ist nicht neu, wo er auch steht; was sonst nicht neu ist, sagt [[STEP-55]]:
 
 ```fuga clean effects=-,1->p,-,-,3->p,-
 (sequence (together (do (wait 0.0) (send 1 -> p)) (wait 0.0666)) (send 2 -> p))
 ;; === swap 2
 (sequence (together (wait 0.0666) (do (wait 0.0) (send 1 -> p))) (send 3 -> p))
-```
-
-```fuga clean effects=-,1->p,-,-,3->p,-
-(sequence (together (do (wait 0.0) (send 1 -> p)) (wait 0.0666)) (send 2 -> p))
-;; === swap 2
-(sequence (together (do (wait 0.0) (send 9 -> p)) (wait 0.0666)) (send 3 -> p))
 ```
 
 Fehlt er in der neuen Fassung, ist nichts verloren, denn er hätte nichts mehr getan. Steht er dort hinter dem `together`, kommt er noch einmal dran:
@@ -69,16 +64,4 @@ Der neue Teil beginnt genau mit dem Tick:
 >>> wert, cells, wirkungen = tick(trees, {((0,), PLACE): RUNNING_ON, ((0, 1, 1), STANDS): 0})
 >>> cells[((0, 1, 2), STANDS)]
 0
-```
-
-## Modell
-
-```python
-def ended_part(part, running, side):
-    """Is this step of B a part of a together in which the sequence stands, but not in this part? Only then does it matter that it has ended."""
-    return part is not None and part[:-1] in togethers(side) and any(lies_in(r, part[:-1]) for r in running) and not any(lies_in(r, part) for r in running)
-
-
-def togethers(side):
-    return {node.path for node in side.facts.notes.get('together', [])}
 ```

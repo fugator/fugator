@@ -61,6 +61,21 @@ Der erste neue Schritt beginnt genau mit dem ersten Tick nach dem Swap:
 (5, [], 0)
 ```
 
+Das gilt auch, wenn der Swap den letzten Schritt in ein `together` setzt; das Warten dahinter beginnt mit dem Tick:
+
+```fuga clean effects=1->p,-,-,-,-,2->p,-
+(sequence (send 1 -> p))
+;; === swap 2
+(sequence (together (send 1 -> p)) (wait 0.05) (send 2 -> p))
+```
+
+```pycon
+>>> trees = read('(sequence (together (send 1 -> p)) (stay 5))')
+>>> wert, cells, wirkungen = tick(trees, {((0,), PLACE): 0, ((0, 1, 1), ENDED): 0})
+>>> wert, wirkungen, cells[((0, 2), STANDS)]
+(5, [], 0)
+```
+
 Hinter dem letzten Schritt eines `repeat` kommt dessen erster. Legt der Swap eines um den fertigen Ablauf, beginnt die nächste Runde; mit `:times` war die alte die erste ([[STEP-44]]):
 
 ```fuga clean effects=1->p,-,-,-,-,1->p,-,1->p,-

@@ -633,3 +633,22 @@ Der Bau ist einmal mit frischem Blick gelesen worden: 17 Einwände, 10 davon `mu
 - [[EFFECT-01]] fragte, ob die Schritte eines Ablaufs Wirkungen sind: Keiner ist eine, außer er enthält eine. `(wait 1.0)` allein ist also keine Wirkung.
 
 **Was sich für ein Programm ohne `sequence` ändert:** `wait`, `wait-for`, `stay`, `repeat` und `together` waren Namen, die das Modell nicht kannte, und es hielt an. Jetzt ist `(wait 1.0)` außerhalb eines Ablaufs `E-ABLAUF-01` und `(|> 1.0 (wait))` `E-FORM-03` (S3, STEP-49). Wer einen eigenen Operator so nennt, behält ihn (S2).
+
+## Nachtrag 5, 22.12.2026, 23:29 UTC: was ein neuer Teil ist, wenn der Swap Schritte umstellt
+
+Zufällige Swaps, die Schritte eines laufenden Ablaufs in ein `together` setzen, zeigten einen Fall, den Nachtrag 3 nicht nennt: Der Ablauf hat eine Handlung schon hinter sich, und der Swap macht aus ihr einen Teil des `together`, in dem er jetzt steht. Nach dem Satz zu STEP-51 allein wäre dieser Teil neu, und die Handlung geschähe ein zweites Mal.
+
+```
+(sequence (send 1 -> p) (wait 0.05) (send 2 -> p))
+;; während des Wartens
+(sequence (together (send 1 -> p) (wait 0.05)) (send 2 -> p))
+```
+
+**Ein neuer Satz**, den Johannes nicht genannt hat; er gehört zu Karte 8, A:
+
+- **STEP-55** „Ein Teil eines laufenden `together` ist nach einem Swap nicht neu, wenn der Ablauf jeden Schritt darin, bei einem `do` jeden seiner Ausdrücke, mit demselben Text in der alten Fassung schon hinter sich hatte; hat der Swap Teile geändert, die schon geendet hatten, sind ebenso viele der übrigen nicht neu, von vorn gezählt.“ Hier geschieht die 1 also nur einmal. Ist auch nur ein Schritt des Teils neu, beginnt der ganze Teil von vorn.
+
+**Wie der Bau weitere Sätze liest:**
+
+- STEP-50 gilt auch, wenn der Swap den letzten Schritt eines fertigen Ablaufs in ein `together` setzt: Was dahinter kommt, beginnt mit dem ersten Tick nach dem Swap.
+- STEP-10 gilt über einen Swap hinweg: Wann ein Teil eines `together` geendet hat, geht nicht verloren.
