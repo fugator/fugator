@@ -322,6 +322,9 @@ struct Node {
     /// Its type comes from a name: behind `let`, `if`, `prev` and `+ - * /` without a literal
     /// with a point.
     named: bool,
+    /// Its type comes through a call of the value of a name, or through a cell whose start value is
+    /// a bare name: it is one of them, a name for one, or `+ - * /` or an `if` over one.
+    applied: bool,
     /// It holds a name whose own type comes from a name.
     deep: bool,
     /// It holds an operator over such a name.
@@ -345,6 +348,7 @@ const UNSEEN: Node = Node {
     pointed: false,
     bare: false,
     named: false,
+    applied: false,
     deep: false,
     chained: false,
     chosen: false,
@@ -441,6 +445,8 @@ struct Checker {
     /// The type of the result of each `fn` whose last expression has a finding, and the type that
     /// expression has by itself.
     lost: Vec<(Type, Type)>,
+    /// Whether a cell gave its type to what a call of the value of a name brings.
+    fixed_by_a_cell: bool,
     /// Whether an operator was passed over because an argument has no type.
     passed_over: bool,
     /// How many of the faults cannot reach a name or a cell: those of calling the value of a
@@ -1098,6 +1104,9 @@ impl Checker {
                 if let Some(group) = group
                     && !self.unify(result, Type::Number(group))
                 {
+                    // What fixed the result by now is no number: whether the finding stands there
+                    // or here, and with which code, no rule says.
+                    self.unstated(CODE_OF_A_FINDING);
                     self.fault("E-TYP-09", line);
                 }
                 if (self.faults.len(), self.torn.len()) != before {
@@ -1335,6 +1344,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         passed_over: false,
         apart: 0,
         lost: Vec::new(),
+        fixed_by_a_cell: false,
         unstated: scoped.unstated,
         open: None,
     };
@@ -1395,6 +1405,9 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         shared[k] += shared[k - 1];
     }
     let shares = |id: usize| shared[scoped.ends[id]] > shared[id];
+    let prevs = before_each(nodes.len(), |id| {
+        matches!(scoped.roles[id], Role::Prev { .. })
+    });
     // A default is a literal of the definition, and a call may stand before that (DEFOP-07,
     // DEFOP-30).
     let mut default = vec![false; nodes.len()];
@@ -1428,8 +1441,13 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                 if let Item::Leaf(text) = nodes[id].item
                     && leaf::kind(text) == Kind::FieldPath
                 {
-                    // No type the engine has holds a field (REC-04).
-                    node.given = match node.given {
+                    // No type the engine has holds a field (REC-04). Whether a parameter that
+                    // nothing has fixed yet has one, no rule says.
+                    node.given = match checker.now(node.given) {
+                        Given::Typed(Type::Var(_)) => {
+                            checker.unstated(FN_FINDINGS);
+                            Given::Spoiled(None)
+                        }
                         Given::Typed(_) => {
                             checker.fault("E-TYP-11", line);
                             Given::Spoiled(None)
@@ -1460,6 +1478,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                 node.pointed = *op != Op::Modulo && args.iter().any(|arg| arg.pointed);
                 let arithmetic = matches!(op, Op::Add | Op::Subtract | Op::Multiply | Op::Divide);
                 node.named = arithmetic && !node.pointed && args.iter().any(|arg| arg.named);
+                node.applied = arithmetic && args.iter().any(|arg| arg.applied);
                 node.deep = args.iter().any(|arg| arg.deep);
                 node.chained = args.iter().any(|arg| arg.deep || arg.chained);
                 let same_line = children[1..].iter().all(|&k| nodes[k].line == line)
@@ -1516,6 +1535,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                     checker.unstated(FN_FINDINGS);
                 }
                 node.named = true;
+                node.applied = true;
                 node.outer = children[1..]
                     .iter()
                     .fold(head.outer, |all, &k| all.min(known[k].outer));
@@ -1608,6 +1628,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                 node.pointed = a.pointed || b.pointed;
                 node.bare = a.bare && b.bare;
                 node.named = a.named || b.named;
+                node.applied = a.applied || b.applied;
                 node.chosen = node.named;
                 node.renewed = a.renewed || b.renewed;
                 node.deep = c.deep || a.deep || b.deep;
@@ -1636,6 +1657,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                     node.outer = of.outer;
                     node.pointed = of.pointed;
                     node.named = of.named;
+                    node.applied = of.applied || of.bare && of.outer < start;
                     node.chosen = of.named;
                     node.renewed = of.renewed;
                     node.deep = of.deep;
@@ -1738,9 +1760,15 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                         let Role::Param(declared) = &scoped.roles[param] else {
                             unreachable!("a parameter of a defop")
                         };
+                        if defaulted(k) {
+                            continue;
+                        }
                         checker.follows(arg, declared);
                         let fitted = checker.expected(line, arg, declared, same_line);
                         fits &= fitted;
+                        if !fitted && used_again(scoped, &uses_of, k) {
+                            checker.unstated(FN_FINDINGS);
+                        }
                         // Whether a form that a function is expected of is a finding of its own
                         // too (FN-29), no rule says.
                         let form = !matches!(
@@ -1756,6 +1784,19 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                         if !fitted && form && matches!(declared, Declared::Function(_)) {
                             checker.unstated(NUMBER_OF_FINDINGS);
                         }
+                        // Whether the types of the signature hold in the `fn` before what a `prev`
+                        // in it writes, no rule says, and the code hangs on it (PREV-12).
+                        if !fitted
+                            && matches!(scoped.roles[k], Role::Fn { .. })
+                            && prevs[scoped.ends[k]] > prevs[k]
+                        {
+                            checker.unstated(CODE_OF_A_FINDING);
+                        }
+                        // Whether it is one of two uses of a name in the `fn` that need two types
+                        // (FN-10), no rule says either.
+                        if !fitted && matches!(scoped.roles[k], Role::Fn { .. }) && arg.outer < k {
+                            checker.unstated(FN_FINDINGS);
+                        }
                     }
                 } else {
                     // DEFOP-34, also where the call never runs. Whether an argument of the wrong
@@ -1766,7 +1807,8 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                             unreachable!("a parameter of a defop")
                         };
                         let wanted = checker.declared(declared).given.shape();
-                        if !checker.alike(arg.given.shape(), wanted) {
+                        let open = matches!(checker.now(arg.given), Given::Typed(Type::Var(_)));
+                        if open || !checker.alike(arg.given.shape(), wanted) {
                             checker.unstated(NUMBER_OF_FINDINGS);
                         }
                     }
@@ -1790,7 +1832,11 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                     checker.unstated(NUMBER_OF_FINDINGS);
                 }
                 checker.follows(known[last], &of.result);
-                checker.expected(line, known[last], &of.result, one_line);
+                if !checker.expected(line, known[last], &of.result, one_line)
+                    && used_again(scoped, &uses_of, last)
+                {
+                    checker.unstated(FN_FINDINGS);
+                }
                 for (&param, default) in of.params.iter().zip(&of.defaults) {
                     let Role::Param(declared) = &scoped.roles[param] else {
                         unreachable!("a parameter of a defop")
@@ -1809,7 +1855,8 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         }
         // A body counts those of its own in `unit_before_last`.
         let apart = match scoped.roles[id] {
-            Role::Apply(_) => true,
+            // The type of a parameter may reach the start value of a `prev` that is given to it.
+            Role::Apply(_) => prevs[scoped.ends[id]] == prevs[id],
             Role::Param(_) | Role::Defop(_) => false,
             Role::Body { .. } | Role::ResetWhen { .. } | Role::EveryWhen { .. } => false,
             _ => node.names.is_none(),
@@ -1836,6 +1883,11 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             // that need two types (TYPE-03), which no rule says.
             if checker.faults.len() > before && shares(id) {
                 checker.unstated(NUMBER_OF_FINDINGS);
+            }
+            // Where it holds two calls of one name, no rule says whether they are two uses that
+            // need two types.
+            if before == 0 && calls_one_twice(scoped, id) {
+                checker.unstated(FN_FINDINGS);
             }
             checker.spoil_at(tree, scoped, &known, id);
         }
@@ -1936,9 +1988,17 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     if checker.faults.iter().any(|f| f.code != "E-TYP-01") && uncalled_with_a_call(scoped) {
         checker.unstated(FN_FINDINGS);
     }
-    // Where the value of a call goes back into the same `fn`, a finding around it may be the
-    // one of two uses that need two types (TYPE-03), which no rule says.
-    if checker.faults.iter().any(|f| f.code == "E-TYP-09") && calls_into_itself(scoped, &uses_of) {
+    // Where a cell gives such a call its type, a finding in the call may be one of the cell
+    // (PREV-12), which no rule says.
+    if checker.fixed_by_a_cell && !checker.faults.is_empty() {
+        checker.unstated(CODE_OF_A_FINDING);
+    }
+    // Where the value of a call goes back into the same `fn`, or a call is given what comes through
+    // another one, a finding around it may be the one of two uses that need two types (TYPE-03),
+    // which no rule says.
+    if checker.faults.iter().any(|f| f.code == "E-TYP-09")
+        && (calls_into_itself(scoped, &uses_of) || calls_over_a_call(tree, scoped, &known))
+    {
         checker.unstated(FN_FINDINGS);
     }
     let mut once = HashSet::new();
@@ -1987,6 +2047,36 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         open: checker.open,
         floats,
     }
+}
+
+/// Whether the node holds two calls of the value of one name.
+fn calls_one_twice(scoped: &Scoped, id: usize) -> bool {
+    let mut called = HashSet::new();
+    scoped.roles[id..scoped.ends[id]]
+        .iter()
+        .any(|role| matches!(role, Role::Apply(used) if !called.insert(scoped.uses[*used].binding)))
+}
+
+/// Whether the node is the name of a `fn` that has another use: whether a finding there is one of
+/// two uses that need two types (FN-10), no rule says where the `fn` alone would not fit either.
+fn used_again(scoped: &Scoped, uses_of: &[Vec<usize>], node: usize) -> bool {
+    let Role::Name(used) = scoped.roles[node] else {
+        return false;
+    };
+    let binding = scoped.uses[used].binding;
+    let expression = scoped.bindings[binding].expression;
+    matches!(scoped.roles[expression], Role::Fn { .. }) && uses_of[binding].len() > 1
+}
+
+/// Whether a call of the value of a name has an argument whose type comes through such a call.
+fn calls_over_a_call(tree: &Tree<'_>, scoped: &Scoped, known: &[Node]) -> bool {
+    let nodes = tree.nodes().iter().zip(&scoped.roles);
+    nodes.into_iter().any(|(node, role)| match &node.item {
+        Item::Seq { children, .. } if matches!(role, Role::Apply(_)) => {
+            children[1..].iter().any(|&k| known[k].applied)
+        }
+        _ => false,
+    })
 }
 
 /// Whether an argument of a call of a name holds that name, as a call or as a value.
@@ -2077,6 +2167,13 @@ fn written(checker: &mut Checker, tree: &Tree<'_>, scoped: &Scoped, known: &[Nod
     let mut written = written;
     cell.given = checker.now(cell.given);
     written.given = checker.now(written.given);
+    // An operator over a parameter that nothing has fixed yet: what is written would give the cell
+    // its type here, and the start value does (PREV-07).
+    if matches!(scoped.roles[start], Role::Operator(_))
+        && matches!(cell.given, Given::Typed(Type::Var(_)))
+    {
+        checker.unstated(TYPE_OF_A_START);
+    }
     let same_line = nodes[start].line == line
         && nodes[target_node].line == line
         && within(known[id].names, line)
@@ -2088,6 +2185,7 @@ fn written(checker: &mut Checker, tree: &Tree<'_>, scoped: &Scoped, known: &[Nod
     {
         // No type the engine has holds a field (REC-04).
         match written.given {
+            Given::Typed(Type::Var(_)) => checker.unstated(FN_FINDINGS),
             Given::Typed(_) => checker.fault("E-TYP-11", line),
             _ => checker.unstated(NUMBER_OF_FINDINGS),
         }
@@ -2104,13 +2202,17 @@ fn written(checker: &mut Checker, tree: &Tree<'_>, scoped: &Scoped, known: &[Nod
                 }
             }
             (Given::Typed(a), Given::Typed(b)) => {
+                checker.fixed_by_a_cell |= matches!(b, Type::Var(_)) && written.applied;
                 if !checker.unify(a, b) {
                     checker.fault("E-TYP-05", line);
                 }
             }
             (a, b) => {
                 checker.passed_over = true;
-                if !checker.alike(a.shape(), b.shape()) {
+                // Whether what stands in a `fn` beside a start value with a finding is looked at,
+                // no rule says.
+                let function = matches!(b.shape(), Some(Type::Function(_)));
+                if function || !checker.alike(a.shape(), b.shape()) {
                     checker.unstated(NUMBER_OF_FINDINGS);
                 }
             }
@@ -2129,7 +2231,7 @@ fn written(checker: &mut Checker, tree: &Tree<'_>, scoped: &Scoped, known: &[Nod
         // PREV-12 gives the code at the expression that is written. Where that is no bare name
         // and its type comes from one, the model gives the finding at the name's uses, with
         // another code, and no rule does.
-        if matches!(target, Target::Expression(_)) && written.named {
+        if matches!(target, Target::Expression(_)) && (written.named || written.applied) {
             checker.unstated(code_of_a(written));
         }
     }
@@ -2200,7 +2302,7 @@ fn starts(checker: &mut Checker, scoped: &Scoped, known: &[Node]) {
         // type of an operator in a start value.
         let number = matches!(shape, Some(Type::Number(_)));
         if float && !of.pointed && !(of.bare && of.anchor == Some(Number::Float))
-            || number && of.chained
+            || number && (of.chained || of.applied && !of.bare)
             || of.named && checker.faults.len() > checker.apart
         {
             checker.unstated(TYPE_OF_A_START);
@@ -2374,6 +2476,7 @@ fn name(scoped: &Scoped, known: &[Node], used: usize, line: u32) -> Node {
             given => given,
         };
         node.anchor = of.anchor;
+        node.applied = of.applied;
         node.deep = of.named;
         node.chained = of.chained;
         node.flawed = of.flawed;
@@ -2409,6 +2512,12 @@ fn unit_before_last(
                 let mut inside = scoped.roles[k..scoped.ends[k]].iter();
                 if inside.any(|r| matches!(r, Role::Apply(_))) {
                     checker.unstated(FN_FINDINGS);
+                }
+                // The line of a chain (DEFOP-31): that of the `|>` or of the call it writes last,
+                // no rule says.
+                let node = &tree.nodes()[k];
+                if node.written().is_empty() && tree.nodes().iter().any(|n| n.line != line) {
+                    checker.unstated(LINE_OF_A_FINDING);
                 }
                 checker.fault("E-TYP-08", line);
                 checker.apart += usize::from(known[k].names.is_none());
