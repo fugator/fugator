@@ -669,3 +669,18 @@ Der letzte Besucher um 17:58 ist der 212. Um Mitternacht steht `n` wieder auf 0,
 Gerechnet am 22.12.2026. Den Automaten unter F1 hat das Modell gerechnet (`python model/spec.py run` auf `main` bei 83a459c, zehn Ticks je Sekunde, `time-true` von Hand nach N20 des Pakets „Operatoren mit Zustand“): Die Stelle im Film ist 0 bei 0:10, 45,0 s bei 0:55, 70,0 s bei 1:20 und 100,0 s bei 1:50, einen Tick danach ist es schwarz, und bei 5:00 ist sie wieder 0.
 
 Alle anderen Ergebnisse sind von Hand gerechnet. Eine Prüfung mit frischem Blick hat sie am 22.12.2026 nachgerechnet und 33 Einwände gegen die erste Fassung (b56f1ab) erhoben, 18 davon zwingend; sie sind eingearbeitet, und aus einem ist die Karte K8 geworden.
+
+## Nachtrag 1, 22.12.2026, 20:05 UTC: deine Antworten
+
+| Karte | Antwort | Uhrzeit (UTC) |
+| --- | --- | --- |
+| 1 Wer sagt, an welcher Stelle ein Film gerade steht? | „Das Programm, mit einer Zeit“ (A, empfohlen) | 20:00:47 |
+| 2 Der Film ist zu Ende, der Besucher bleibt stehen. Was sieht man? | „Das letzte Bild“ (A, empfohlen) | 20:00:57 |
+| 3 Wie schreibt man eine Uhrzeit wie 18:30 ins Programm? | „Genau so: 18:30“ (A, empfohlen) | 20:01:15 |
+| 4 Was für ein Wert ist ein Zeitpunkt wie „22.12.2026, 19:47“? | „Ein eigener Typ“ (A, empfohlen) | 20:01:30 |
+| 5 In der Termin-Tabelle ist eine von drei Zeilen kaputt. Was zeigt die Tafel? | „Den alten Stand“ (A, empfohlen) | 20:01:42 |
+| 6 Jemand legt im Museum ein Foto in den Ordner der Diashow. Erscheint es? | „Nur wenn das Programm es erlaubt“ (A, empfohlen) | 20:01:51 |
+| 7 Ein Knopf zählt Besucher in eine Datei. Was steht in jeder Zeile? | „Datum und Uhrzeit von selbst davor“ (A, empfohlen) | 20:02:04 |
+| 8 Wie groß ist ein Film, wenn nichts dazu dasteht? | „So groß wie der Ausgang“ (A, empfohlen) | 20:02:17 |
+
+Als du gewählt hast, stand noch kein Nachtrag im Dokument. Die Sätze zu den acht Karten gelten so, wie sie oben unter A stehen. Gebaut wird erst, wenn du es auf einer eigenen Karte sagst.
