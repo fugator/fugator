@@ -1,4 +1,5 @@
-# Scratch, never to be merged: the tests of engine/gpu/ of pull request 399 on Linux, Windows and macOS.
+# Scratch, never to be merged: the tests of engine/gpu/ of pull request 399 on Windows and Linux, and beside them
+# how many lanes differ without the function that keeps the order of the steps.
 name: gpu-probe
 on:
   push:
@@ -10,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults:
@@ -20,9 +21,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 8355bc26fa3b6f6402e2e3a1a9d384ea98a31c42
+          ref: 062dcb053d8161a88e99b58c8e4fa7a8d199ee56
       - if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers
       - run: rustup toolchain install && rustc -vV
-      - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --release --locked -- --nocapture
+      - name: Without rounded
+        if: always()
+        run: |
+          sed -i 's/return bitcast<f32>(bitcast<u32>(x) ^ nothing);/return x;/' src/wgsl.rs
+          sed -i 's/(exact || gpu.is_software())/exact/' tests/operators.rs
+          git diff --stat
+          cargo test --release --locked --test operators float_is -- --nocapture
