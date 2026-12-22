@@ -315,8 +315,19 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
             matches!(scoped.roles[id], Role::Entered { branch: None, .. }) || called == Some(false);
         through_state[id] = called == Some(true);
         if let Item::Seq { children, .. } = &nodes[id].item {
-            reads[id] |= children.iter().any(|&k| reads[k]);
-            through_state[id] |= children.iter().any(|&k| through_state[k]);
+            // What stands in a branch is read there, also behind a `fn` in the branch.
+            let branches = match scoped.roles[id] {
+                Role::If {
+                    then, otherwise, ..
+                } => Some([then, otherwise]),
+                _ => None,
+            };
+            let here = || {
+                let all = children.iter().copied();
+                all.filter(|k| !branches.is_some_and(|b| b.contains(k)))
+            };
+            reads[id] |= here().any(|k| reads[k]);
+            through_state[id] |= here().any(|k| through_state[k]);
         }
         let source = matches!(scoped.roles[id], Role::Fn { .. } | Role::Bare { .. })
             && (reads[id] || through_state[id]);
