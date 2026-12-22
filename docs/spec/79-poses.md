@@ -127,6 +127,8 @@ Julia sieht am Display das Bild einer Kamera und malt auf eine Ebene im Raum: Je
 
 ![[POSE-21]]
 
+![[POSE-26]]
+
 ![[NR-110]]
 
 ## Die Pose am Strich
