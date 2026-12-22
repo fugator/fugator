@@ -169,8 +169,7 @@ and `NR-88`, as in `(+ (pulse-every 0) 1)` (both #362). Most of these programs a
 engine meets them where the model gives a verdict: `literal beyond Float` (#363), where the model
 gives values, and `more findings than the engine counts`. `NR-93`, `depth`, `fn-flow` and
 `instances` have no line, as the model is not determined at them among the programs compared, and
-neither have the limits of the engine. `findings on GPU bodies` has none either: the model gives a
-verdict there, but no compared program needs the line. The stops at `non-finite` in a binding nobody needs that
+neither have the limits of the engine. The stops at `non-finite` in a binding nobody needs that
 holds a `reset-when` with `(entered?)` in its body, or a `prev` in a branch that never runs, are
 what #377 asks (INCR-01, INCR-27).
 
