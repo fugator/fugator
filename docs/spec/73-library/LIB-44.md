@@ -69,6 +69,29 @@ Als Typ heißt es `(Option t)`:
   (let [n (+ (prev n 0.0) x)] n))
 ```
 
+Auch ein Port trägt ein `Option` ([[PORT-17]]). Was die Show schickt, muss dazu passen, auch im Payload; sonst hält das Modell an:
+
+```fuga clean value=0.0,0.25,1.5
+(defisland a :tick 60 :in [(s (Option Float) :init (None))] :out [(n Float :init 0.0)]
+  (send (or-else s 0.25) -> n))
+(port a n)
+;; @ 1 a s (Some 1.5)
+```
+
+```fuga open=signatures
+(defisland a :tick 60 :in [(s (Option Float) :init (None))] :out [(n Float :init 0.0)]
+  (send (or-else s 0.25) -> n))
+(port a n)
+;; @ 1 a s (Some 1)
+```
+
+```fuga open=signatures
+(defisland a :tick 60 :in [(s (Option Float) :init (None))] :out [(n Float :init 0.0)]
+  (send (or-else s 0.25) -> n))
+(port a n)
+;; @ 1 a s 1.5
+```
+
 ## Modell
 
 ```python
@@ -121,9 +144,8 @@ def option_case(case, size):
 BARE['Some'] = BARE['None'] = lambda node, t: bare_name(node.text, t.use_at[node.path], t, 'E-AUFRUF-02')
 LIBRARY_CASES['Some'], LIBRARY_CASES['None'] = option_case('Some', 1), option_case('None', 0)
 CASES.append(lambda typ, t: {'Some': [typ.args[0]], 'None': []} if isinstance(typ, Con) and typ.name == OPTION else None)
-HOLDS[OPTION] = lambda value, args, holds: (isinstance(value, Case) and len(args) == 1 and
-                                            (value.name == 'None' and not value.payload or
-                                             value.name == 'Some' and len(value.payload) == 1 and holds(value.payload[0], args[0])))
+HOLDS[OPTION] = lambda value, args, holds: (isinstance(value, Case) and
+                                            (value.name == 'None' or value.name == 'Some' and holds(value.payload[0], args[0])))
 KEYS.append(lambda typ, t: is_key(resolved(typ.args[0]), t) if isinstance(typ, Con) and typ.name == OPTION else None)
 KEY_PARTS.append(lambda typ, t: typ.args if isinstance(typ, Con) and typ.name == OPTION else None)
 ```
