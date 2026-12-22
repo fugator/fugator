@@ -10,6 +10,7 @@ needs:
   - "[[64-collections]]"
   - "[[65-stored]]"
   - "[[66-gpu]]"
+  - "[[69-swap]]"
 ---
 # Inkrementelles Rechnen
 
@@ -19,7 +20,7 @@ Das Kapitel bringt die Regeln des Pakets Inkrementelles Rechnen ([[ADR-0085]]) z
 
 `report(text, ticks=4, size=None)` rechnet ein Programm wie `run_session` in [[65-stored]], auch über einen Swap oder Neustart, und schreibt dabei je Ausdruck, der nicht klein ist, und je Kontext eine Zeile: ein Zeichen je Tick, dann den Ausdruck, dann, wo er in einem Element oder in einem Aufruf steht, den Kontext. `L` heißt, er läuft; `S`, er steht und gibt den Wert vom letzten Mal; `D`, er darf laufen oder stehen; `-`, niemand braucht ihn. Die Zeilen folgen der Stelle des Ausdrucks im Programm. Wo ein Ausdruck läuft, steht, darf oder nicht gebraucht wird, sagen die Regeln dieses Kapitels; der Bericht schreibt es nur auf.
 
-Der Bericht sieht `main` rechnen: Er hängt sich an jede Form, die über eine Sammlung läuft oder eine Liste baut ([[INCR-17]]), an jedes Listenliteral, an jede Form, die liest, was kein Name des Programms hält, und an `now`, `tick-dt` und `tick-rate` ([[INCR-09]]), an jeden Aufruf eines Operators und einer Funktion, an jede Bindung, die wartet ([[LET-05]]), an den Beginn jedes Ticks von `main` und an jeden Neustart ([[65-stored]]); danach ist das Modell wieder, wie es war. Jeder Ausdruck merkt sich seine Eingänge von der Auswertung, nach der er zuletzt lief, und seine Stelle so, wie ein Swap sie wiederfindet ([[INCR-09]]). Mit `told`, den Zeichen eines Berichts davor, lässt der Bericht stehen, was dort steht oder stehen darf, und gibt dafür den Wert vom letzten Mal; so rechnet `both_runs` den zweiten Lauf, den [[ZS-30]] mit dem ersten vergleicht.
+Der Bericht sieht `main` rechnen: Er hängt sich an jede Form, die über eine Sammlung läuft oder eine Liste baut ([[INCR-17]]), an jedes Listenliteral, an jede Form, die liest, was kein Name des Programms hält, und an `now`, `tick-dt` und `tick-rate` ([[INCR-09]]), an jeden Aufruf eines Operators und einer Funktion, an jede Bindung, die wartet ([[LET-05]]), an den Beginn jedes Ticks von `main` und an jeden Neustart ([[65-stored]]); danach ist das Modell wieder, wie es war. Jeder Ausdruck merkt sich seine Eingänge von der Auswertung, nach der er zuletzt lief. Nach einem Swap ist ein Ausdruck derselbe, wenn der Swap ihn wiederfindet ([[INCR-40]]); seine Zeile geht dann weiter, geschrieben wie in der neuen Fassung. Nach einem Neustart steht nichts mehr ([[STORE-21]]), und beginnt mit ihm ein anderes Programm, bekommt jeder Ausdruck eine neue Zeile. Mit `told`, den Zeichen eines Berichts davor, lässt der Bericht stehen, was dort steht oder stehen darf, und gibt dafür den Wert vom letzten Mal; so rechnet `both_runs` den zweiten Lauf, den [[ZS-30]] mit dem ersten vergleicht.
 
 ```python
 START = 'start'               # what a prev reads where its cell holds nothing yet
@@ -54,28 +55,42 @@ class Seen:
 
 
 class Report:
+    """What stands: for each expression, by the version and the place at which main first computed it, what the report
+    says of it (seen) and its last value (held); by its place in the version of now, which expression it is (now); and
+    what the cells held in each tick, by the cell of the version of now (given). A version is named by the tick before it."""
     def __init__(self, told=None):
-        self.told, self.held, self.seen, self.runs, self.versions = told, {}, {}, {}, {}
-        self.tick, self.trees, self.contexts, self.frames, self.operators, self.reads = 0, None, [], [], [], []
+        self.told, self.held, self.seen, self.now, self.given = told, {}, {}, {}, {}
+        self.tick, self.begun, self.run, self.trees = 0, 0, None, None
+        self.contexts, self.frames, self.operators, self.reads = [], [], [], []
 
     def defined(self, trees):
-        """The program of this tick; after a swap, the places whose text the old version has only at another place."""
-        if trees is not self.trees:
-            self.unclear = shifted(self.trees, trees) if self.trees is not None else ()
-        self.trees = trees
+        """The program of this tick; in a new version, what the swap finds is the same expression (INCR-40)."""
+        if trees is self.trees:
+            return
+        self.over()
+        if self.tick == self.begun:
+            self.now, self.given = {}, {}
+        else:
+            self.now, self.given = swapped(self, trees)
+        self.trees, self.version = trees, self.tick
 
     def restarted(self):
-        """After a restart nothing stands (STORE-21, INCR-19), also where a swap before it moved something."""
+        """After a restart nothing stands (STORE-21, INCR-19); a program that begins with it finds nothing."""
         for s in self.seen.values():
             s.anchor = None
-        self.trees = None
+        self.begun = self.tick
+
+    def over(self):
+        """The tick before is over: what its cells held, and what ended in it (INCR-19)."""
+        if self.run is not None:
+            self.given[self.tick] = held_in(self, self.run)
+            ended_with(self, self.run.anew)
+            self.run = None
 
     def entered(self, turn, env, run, enter):
         if turn.name == 'main':
-            if self.tick:
-                ended_with(self, self.runs[self.tick].anew)
-            self.tick += 1
-            self.runs[self.tick], self.versions[self.tick] = run, self.trees
+            self.over()
+            self.tick, self.run = self.tick + 1, run
         return enter(turn, env, run)
 
     def occurrence(self, node, run, compute, inputs):
@@ -84,9 +99,7 @@ class Report:
         if self.frames[-1:] == ['quiet'] or run.island is None or run.island.name != 'main':
             return compute()
         place = (tuple(self.contexts), node.path)
-        if any(written(p) in self.unclear for p in place[0] + (place[1],)):
-            raise Unspecified('NR-60', f'ob {text_of(node)} in Zeile {node.line} nach dem Swap derselbe Ausdruck ist')
-        key = (tuple(kept(self.trees, p) for p in place[0]), kept(self.trees, place[1]))
+        key = self.now.setdefault(place, (self.version,) + place)
         if self.told is not None:
             if self.told.get(key, {}).get(self.tick) in ('S', 'D') and key in self.held:
                 return self.held[key]
@@ -96,7 +109,7 @@ class Report:
         s = self.seen.setdefault(key, Seen(node, where(self, place)))
         s.node, s.where = node, where(self, place)        # after a swap, as it is written now
         if self.tick not in s.letters:
-            letter(self, s, node, run, {**inputs(), **reads})
+            letter(self, s, node, run, {**inputs(), 'reads': reads})
         return value
 
     def quiet(self, compute):
@@ -108,9 +121,9 @@ class Report:
             self.frames.pop()
 
     def within(self, node, compute):
-        """Computes the expression: its value, and what it read from outside, by the place of the reading form."""
+        """Computes the expression: its value, and what it read from outside, in the order in which it read it."""
         self.frames.append(node)
-        self.reads.append({})
+        self.reads.append([])
         try:
             return compute(), self.reads.pop()
         finally:
@@ -122,8 +135,7 @@ class Report:
         def watched(node, *rest):
             value, run = evaluate(node, *rest), rest[-1]
             for reads in self.reads:
-                key = (tuple(kept(self.trees, p) for p in self.contexts), kept(self.trees, node.path))
-                reads.setdefault(key, []).append(value_of(self, value, run))
+                reads.append(value_of(self, value, run))
             return value
         return watched
 
@@ -342,6 +354,8 @@ L S  [3]
 ![[INCR-21]]
 
 ![[INCR-22]]
+
+![[INCR-40]]
 
 ## Zustand und Fehler
 

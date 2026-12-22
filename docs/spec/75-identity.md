@@ -154,6 +154,8 @@ library_calls('random', 'random2', 'random3')
 
 ![[RAND-02]]
 
+![[RAND-09]]
+
 ![[RAND-03]]
 
 ![[RAND-04]]
