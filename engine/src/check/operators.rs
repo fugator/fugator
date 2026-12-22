@@ -29,6 +29,7 @@ impl Checker<'_, '_> {
         node.pointed = op != Op::Modulo && args.iter().any(|arg| arg.pointed);
         let arithmetic = matches!(op, Op::Add | Op::Subtract | Op::Multiply | Op::Divide);
         node.named = arithmetic && !node.pointed && args.iter().any(|arg| arg.named);
+        node.applied = arithmetic && args.iter().any(|arg| arg.applied);
         node.deep = args.iter().any(|arg| arg.deep);
         node.chained = args.iter().any(|arg| arg.deep || arg.chained);
         let same_line =

@@ -1,8 +1,8 @@
 //! `fn`, the values that are functions, and the calls of such a value (`50-fn`).
 
 use super::cells::Key;
-use super::instances::Callee;
-use super::{LANES, Task, Walk};
+use super::instances::{Callee, Context, Lanes};
+use super::{Task, Walk};
 use crate::column::{Code, Column, Data, Function};
 
 impl Walk<'_, '_> {
@@ -16,13 +16,14 @@ impl Walk<'_, '_> {
         active: Vec<bool>,
     ) -> Column {
         let (branch, reader) = self.context(instance, branch, reader);
-        let of = Function {
+        let of = |lane| Function {
             code,
             instance,
-            branch,
-            reader,
+            lane,
+            branch: branch.as_ref().map(|(branch, _)| *branch),
+            reader: reader.as_ref().map(|(reader, _)| *reader),
         };
-        Column::new(Data::Function(vec![of; LANES]), active)
+        Column::new(Data::Function((0..active.len()).map(of).collect()), active)
     }
 
     /// A call of the value of a name begins once that value and the arguments are computed.
@@ -33,25 +34,48 @@ impl Walk<'_, '_> {
         active: &[bool],
     ) -> Result<bool, &'static str> {
         let (instance, id) = at;
-        let Some(column) = self.column((instance, self.expression(used))) else {
-            return Ok(false);
-        };
-        let Data::Function(of) = &column.data else {
-            unreachable!("the checker calls only functions")
-        };
-        let of = of[0];
         let args = self.arguments(id);
-        if args.iter().any(|&k| self.column((instance, k)).is_none()) {
+        if !self.has_name(instance, used, active)
+            || args.iter().any(|&k| !self.has((instance, k), active))
+        {
             return Ok(false);
         }
-        let callee = Callee {
-            code: of.code,
-            around: Some(of.instance),
-            branch: of.branch,
-            reader: of.reader,
+        let Data::Function(functions) = self.read(instance, used).data else {
+            unreachable!("the checker calls only functions")
         };
+        let callee = self.callee(&functions, active);
         self.begin_instance(at, callee, args, active)?;
         Ok(true)
+    }
+
+    /// What a call of these functions computes in the lanes of `active`. It is one function for all
+    /// of them, as no form chooses between two (FN-05); only the lane it stands in is another one
+    /// for each.
+    pub(super) fn callee(&self, functions: &[Function], active: &[bool]) -> Callee {
+        let first = active.iter().position(|&a| a).expect("a lane calls");
+        let of = functions[first];
+        // A lane that does not call reads what the first one has there.
+        let lanes = |lane: &dyn Fn(usize) -> usize| -> Lanes {
+            let of = functions.iter().zip(active);
+            of.map(|(of, &a)| if a { lane(of.lane) } else { 0 })
+                .collect()
+        };
+        // What is around the function where it stands, or around a call that leads there.
+        let context = |context: Option<Key>, there: Option<&Context>| {
+            let context = context?;
+            let lanes = match there {
+                Some((key, lanes_there)) if *key == context => lanes(&|lane| lanes_there[lane]),
+                _ => lanes(&|lane| lane),
+            };
+            Some((context, lanes))
+        };
+        let frame = &self.frames[&of.instance];
+        Callee {
+            code: of.code,
+            around: Some((of.instance, lanes(&|lane| lane))),
+            branch: context(of.branch, frame.branch()),
+            reader: context(of.reader, frame.reader()),
+        }
     }
 
     pub(super) fn needs_of_apply(&self, at: Key, used: usize, active: &[bool]) -> Vec<Task> {

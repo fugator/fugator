@@ -135,11 +135,6 @@ impl Checker<'_, '_> {
     pub(super) fn field_of_a_raster(&mut self, of: Type, path: &str) -> Option<Given> {
         let dimensions = match of {
             Type::Place(dimensions) => dimensions,
-            // The field of a parameter: whether it is one of a place, the type tells too late.
-            Type::Var(_) if !self.places.is_empty() => {
-                self.unstated(RASTER_TYPES);
-                return Some(Given::Spoiled(None));
-            }
             _ if self.of_rasters(of) => {
                 self.open.get_or_insert(RASTER_TYPES);
                 return Some(Given::Spoiled(None));

@@ -1,6 +1,6 @@
 //! Columns: the engine computes in columns (ADR-0053 sentence 5). A column holds one value for each
-//! instance; a program without `for-each` is a column of length 1. Which instances there are
-//! comes with `for-each` (#322), so every column built today has one lane.
+//! lane: the top level has one, and what computes for many places at once has a lane for each
+//! (`compute/instances.rs`).
 //!
 //! Every column carries two masks. ADR-0053 leaves open which; this is the proposal, and the merge
 //! of #305 decides it:
@@ -29,7 +29,7 @@ pub(crate) enum Data {
 }
 
 /// A size: how many texels in each of its two or three directions (RASTER-04).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Extent {
     /// The sides, 0 where there is no third one.
     sides: [u32; 3],
@@ -49,13 +49,14 @@ impl Extent {
     }
 }
 
-/// A function value (FN-05): its code, which is fixed by the text, and where it stands, where it
+/// A function value (FN-05): its code, which is fixed by the text, and where it stands: there it
 /// takes what it captures (FN-03) and reads its context (FN-04, FN-16).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Function {
     pub(crate) code: Code,
-    /// The instance it stands in.
+    /// The instance it stands in, and the lane there.
     pub(crate) instance: usize,
+    pub(crate) lane: usize,
     /// The context of `(entered?)` there: the branch and the `every-when`, each with its
     /// instance.
     pub(crate) branch: Option<(usize, usize)>,
@@ -95,6 +96,28 @@ impl Column {
             data,
             active,
             finite,
+        }
+    }
+
+    /// A column with a lane for each entry of `lanes`: the value and the masks that this one has in
+    /// the lane the entry names.
+    pub(crate) fn over(&self, lanes: &[usize]) -> Column {
+        fn pick<T: Clone>(values: &[T], lanes: &[usize]) -> Vec<T> {
+            lanes.iter().map(|&lane| values[lane].clone()).collect()
+        }
+        let data = match &self.data {
+            Data::Int(v) => Data::Int(pick(v, lanes)),
+            Data::Float(v) => Data::Float(pick(v, lanes)),
+            Data::Bool(v) => Data::Bool(pick(v, lanes)),
+            Data::String(v) => Data::String(pick(v, lanes)),
+            Data::Keyword(v) => Data::Keyword(pick(v, lanes)),
+            Data::Function(v) => Data::Function(pick(v, lanes)),
+            Data::Size(v) => Data::Size(pick(v, lanes)),
+        };
+        Column {
+            data,
+            active: pick(&self.active, lanes),
+            finite: pick(&self.finite, lanes),
         }
     }
 

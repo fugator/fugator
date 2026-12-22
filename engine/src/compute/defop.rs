@@ -22,7 +22,7 @@ impl Walk<'_, '_> {
         active: &[bool],
     ) -> Result<bool, &'static str> {
         let (instance, _) = at;
-        let missing = |k: usize| !self.is_default(defop, k) && self.column((instance, k)).is_none();
+        let missing = |k: usize| !self.is_default(defop, k) && !self.has((instance, k), active);
         if args.iter().any(|&k| missing(k)) {
             return Ok(false);
         }

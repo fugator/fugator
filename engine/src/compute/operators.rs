@@ -7,20 +7,21 @@ use crate::column::{Column, Data};
 use crate::op::Op;
 
 impl Walk<'_, '_> {
-    pub(super) fn compute_operator(&self, (instance, id): Key, op: Op) -> Column {
+    pub(super) fn compute_operator(
+        &self,
+        (instance, id): Key,
+        op: Op,
+        active: Vec<bool>,
+    ) -> Column {
         let args = self.arguments(id).iter();
         let args: Vec<&Column> = args.map(|&k| self.computed((instance, k))).collect();
-        apply(op, &args)
+        apply(op, &args, active)
     }
 }
 
 /// An operator over its arguments, lane by lane; a lane that does not compute keeps a value of no
 /// meaning.
-fn apply(op: Op, args: &[&Column]) -> Column {
-    let lanes = args[0].active.len();
-    let active: Vec<bool> = (0..lanes)
-        .map(|k| args.iter().all(|a| a.active[k]))
-        .collect();
+fn apply(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
     let data = match (op, &args[0].data) {
         (Op::Not, Data::Bool(a)) => Data::Bool(a.iter().map(|&x| !x).collect()),
         // IFACE-01: numbers, `Bool`, `String` and `Keyword` compare by themselves.

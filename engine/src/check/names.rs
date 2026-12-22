@@ -20,8 +20,13 @@ impl Checker<'_, '_> {
         if let Item::Leaf(text) = self.tree.nodes()[id].item
             && leaf::kind(text) == Kind::FieldPath
         {
-            // No type the engine has holds a field (REC-04), other than the place of a texel.
+            // No type the engine has holds a field (REC-04), other than the place of a texel. Whether
+            // a parameter that nothing has fixed yet has one, no rule says.
             node.given = match self.now(node.given) {
+                Given::Typed(Type::Var(_)) => {
+                    self.unstated(FN_FINDINGS);
+                    Given::Spoiled(None)
+                }
                 Given::Typed(of) => {
                     let field = self.field_of_a_raster(of, text);
                     field.unwrap_or_else(|| {
@@ -66,6 +71,7 @@ impl Checker<'_, '_> {
                 given => given,
             };
             node.anchor = of.anchor;
+            node.applied = of.applied;
             node.deep = of.named;
             node.chained = of.chained;
             node.flawed = of.flawed;
@@ -120,6 +126,12 @@ impl Checker<'_, '_> {
                     let mut inside = scoped.roles[k..scoped.ends[k]].iter();
                     if inside.any(|r| matches!(r, Role::Apply(_))) {
                         self.unstated(FN_FINDINGS);
+                    }
+                    // The line of a chain (DEFOP-31): that of the `|>` or of the call it writes
+                    // last, no rule says.
+                    let nodes = tree.nodes();
+                    if nodes[k].written().is_empty() && nodes.iter().any(|n| n.line != line) {
+                        self.unstated(LINE_OF_A_FINDING);
                     }
                     self.fault("E-TYP-08", line);
                     self.apart += usize::from(self.known[k].names.is_none());
