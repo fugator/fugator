@@ -58,9 +58,7 @@ EVENTS = {}
 
 def events_of(kind):
     """The class of the events whose values are of this kind."""
-    if kind not in EVENTS:
-        EVENTS[kind] = type('Events', (Events,), {'kind': kind})
-    return EVENTS[kind]
+    return EVENTS.setdefault(kind, type('Events', (Events,), {'kind': kind}))
 
 
 def events_at(events, values, at):

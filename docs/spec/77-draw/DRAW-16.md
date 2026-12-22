@@ -41,6 +41,13 @@ Wechselnder Größe: Meshes mit verschieden vielen Eckpunkten haben denselben Ty
 ['mesh[(0.0 0.0)|(1.0 0.0)|(0.0 1.0)]', 'mesh[(0.0 0.0)]']
 ```
 
+Ob zwei Meshes gleich sind, sagt das Paket ebenso wenig wie bei Kurven; `=` an einem Mesh kennt wie an einer Kurve nur die Bibliothek ([[DRAW-01]], [[IFACE-07]]), und dort hält das Modell an:
+
+```fuga clean open=library
+(let [g (mesh [(vec2 0.0 0.0) (vec2 1.0 0.0) (vec2 0.0 1.0)])]
+  (= g g))
+```
+
 ## Modell
 
 ```python

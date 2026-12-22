@@ -30,6 +30,16 @@ Hat erst der zweite Fall einen Payload, ist es keiner:
 
 Mit `:into` ist das Ziel nicht neu; das Raster aus Enums gibt dann ein früheres `draw`, das selbst `E-ZEICHNEN-03` ist.
 
+Der Befund steht dann nur an diesem früheren `draw`:
+
+```fuga finding=E-ZEICHNEN-03@4 size=2x2
+(defenum Art (Mit (n Int)) (Ohne))
+(defrecord Probe (art Art))
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      z (draw m :blend :replace :fragment (fn [f i] (Probe :art (Ohne))))]
+  (draw m :into z :blend :replace :fragment (fn [f i] (Probe :art (Mit 3)))))
+```
+
 ## Modell
 
 ```python
