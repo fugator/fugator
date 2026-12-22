@@ -1,4 +1,4 @@
-# Scratch, never to be merged: engine/gpu/ of the branch of #391 on Windows and Linux, and random delegates there.
+# Scratch, never to be merged: engine/gpu/ of the branch of #391 on Windows: why does the test process die?
 name: gpu-probe
 on:
   push:
@@ -10,8 +10,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+        how: ['--test-threads=1', '--test-threads=3', 'random']
+    runs-on: windows-latest
     timeout-minutes: 30
     defaults:
       run:
@@ -20,31 +20,18 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
-          ref: 60ae36f6f0a8b8789573934241b4d6e9996a1999
+          ref: 4e18943c050a4079c102061f085576cc38dba1ee
           path: branch
-          fetch-depth: 0
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.13'
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers
       - run: cd branch/engine && rustup toolchain install && rustc -vV
-      - run: cd branch/engine/gpu && cargo test --release --locked -- --nocapture
-      - name: variants
-        if: always()
+      - if: matrix.how != 'random'
+        run: |
+          cd branch/engine/gpu
+          sed -i 's/let before = compared.rasters;/eprintln!("run {text}"); &/; s/let on_the_gpu = run_on(&program, &recording, &mut compared);/eprintln!("go"); &/' tests/rasters.rs
+          git diff --stat
+          cargo test --release --locked --no-run
+          for k in 1 2 3 4 5 6; do echo "== $k"; cargo test --release --locked --test rasters -- --nocapture ${{ matrix.how }} > out.txt 2>&1 || { echo "died"; tail -30 out.txt; }; done
+      - if: matrix.how == 'random'
         run: |
           cp branch/engine/rust-toolchain.toml probe/flatgpu/
-          cd probe/flatgpu && cargo run --release < ../zeros.txt
-      - name: compare
-        if: always()
-        run: |
-          cd branch
-          git worktree add --detach "$RUNNER_TEMP/model" "$(tr -d '[:space:]' < engine/spec-commit)"
-          python engine/conformance/model.py "$RUNNER_TEMP/model" examples korpus kept damaged --with generate > "$RUNNER_TEMP/programs.jsonl"
-          cd engine/gpu && cargo run --release --locked --bin compare -- "$RUNNER_TEMP/programs.jsonl"
-      - name: random delegates
-        if: always()
-        run: |
-          cp branch/engine/rust-toolchain.toml probe/flatgpu/
-          python probe/gen3.py 77 16000 > "$RUNNER_TEMP/random.txt"
+          python probe/gen3.py 78 30000 > "$RUNNER_TEMP/random.txt"
           cd probe/flatgpu && cargo run --release < "$RUNNER_TEMP/random.txt"
