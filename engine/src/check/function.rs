@@ -86,6 +86,20 @@ impl Functions {
         self.shared[scoped.ends[id]] > self.shared[id]
     }
 
+    /// Whether an argument of a call of a name holds that name, as a call or as a value.
+    fn call_into_themselves(&self, scoped: &Scoped) -> bool {
+        scoped.roles.iter().enumerate().any(|(id, role)| {
+            let Role::Apply(used) = role else {
+                return false;
+            };
+            let used = &scoped.uses[*used];
+            // The use at the head is the first one in the call.
+            let uses = &self.uses_of[used.binding];
+            let next = uses.partition_point(|&at| at <= used.node);
+            uses.get(next).is_some_and(|&at| at < scoped.ends[id])
+        })
+    }
+
     /// Whether any parameter is used more than once.
     pub(super) fn any_shared(&self) -> bool {
         self.shared.last().is_some_and(|&uses| uses > 0)
@@ -117,12 +131,25 @@ impl Checker<'_, '_> {
                 self.types.spoil(result);
                 if let Some(t) = other.any_type() {
                     self.types.spoil(t);
+                    self.lost.push((result, t));
                 }
                 result
             }
         };
         node.given = Given::Typed(self.types.function(&params, result));
         node
+    }
+
+    /// Whether the result of a `fn` whose last expression has a finding is checked where the `fn`
+    /// goes, no rule says.
+    pub(super) fn lost_results(&mut self) {
+        for (result, own) in std::mem::take(&mut self.lost) {
+            if !matches!(self.types.now(result), Type::Var(_))
+                && !self.alike(Some(result), Some(own))
+            {
+                self.unstated(NUMBER_OF_FINDINGS);
+            }
+        }
     }
 
     /// The leaf of a parameter of a `fn`.
@@ -210,7 +237,9 @@ impl Checker<'_, '_> {
         }
         // Where the value of a call goes back into the same `fn`, a finding around it may be the
         // one of two uses that need two types (TYPE-03), which no rule says.
-        if self.faults.iter().any(|f| f.code == "E-TYP-09") && calls_into_itself(self.scoped) {
+        if self.faults.iter().any(|f| f.code == "E-TYP-09")
+            && self.functions.call_into_themselves(self.scoped)
+        {
             self.unstated(FN_FINDINGS);
         }
     }
@@ -320,24 +349,6 @@ impl Checker<'_, '_> {
             self.fault("E-TYP-09", line);
         }
     }
-}
-
-/// Whether an argument of a call of a name holds a call of that name.
-fn calls_into_itself(scoped: &Scoped) -> bool {
-    let mut calls: HashMap<usize, Vec<usize>> = HashMap::new();
-    for (id, role) in scoped.roles.iter().enumerate() {
-        if let Role::Apply(used) = role {
-            calls
-                .entry(scoped.uses[*used].binding)
-                .or_default()
-                .push(id);
-        }
-    }
-    // The calls stand in reading order: the next one of a name stands in the one before it, or
-    // none of the later ones does.
-    calls
-        .values()
-        .any(|of| of.windows(2).any(|pair| pair[1] < scoped.ends[pair[0]]))
 }
 
 /// Whether a `fn` with parameters that no call by a name calls uses one of them and calls a name

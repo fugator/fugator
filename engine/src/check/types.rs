@@ -64,7 +64,7 @@ pub(super) enum ShapeKind {
 pub(super) const MOST_VISITED: usize = 1 << 22;
 
 /// The reason to stop at more.
-pub(super) const LARGE_TYPES: &str = "larger types than the engine counts";
+pub(crate) const LARGE_TYPES: &str = "larger types than the engine counts";
 
 impl Types {
     pub(super) fn var(&mut self, line: u32) -> Type {
