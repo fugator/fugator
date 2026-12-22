@@ -5,6 +5,7 @@ status: draft
 date: 2026-12-14
 needs:
   - "[[56-records]]"
+  - "[[58-match]]"
   - "[[59-interfaces]]"
   - "[[66-gpu]]"
 ---
@@ -318,6 +319,8 @@ Ein `select` zeigt ein Raster, sobald seine Bedingung oder eine seiner Seiten ei
 
 ![[NR-79]]
 
+![[NR-107]]
+
 ## Lifting
 
 Ein Texel-Operator, der Raster bekommt, rechnet Texel für Texel über ihre gemeinsame Größe ([[RASTER-30]]). Sind zwei verschieden, scheitert der Ausdruck ([[RASTER-24]]), auch wo eines davon eine Zelle gelesen hat: Ohne Swap ändert sich die Größe eines Rasters in einer Zelle nur mit der Bezugsgröße ([[RASTER-76]]), und wie dann umgerechnet wird, sagen [[RASTER-58]] und [[RASTER-77]].
@@ -571,6 +574,8 @@ Ein `prev` mit anderen Angaben als `:resize` bleibt beim Kasten `rewrites` ([[40
 ![[NR-82]]
 
 ![[NR-84]]
+
+![[NR-106]]
 
 ## Islands außer `main`
 

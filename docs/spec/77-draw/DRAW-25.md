@@ -37,6 +37,16 @@ Ohne Payload ist es gültig, und das leere Texel trägt den ersten Fall ([[DRAW-
   b.art)
 ```
 
+`draw-strokes` macht dasselbe Ziel wie `draw` ([[DRAW-89]]), mit denselben Fehlern:
+
+```fuga finding=E-ZEICHNEN-03@5,E-ZEICHNEN-08@5 size=2x2
+(defrecord Spur (curve (Curve Vec2)) (width Float) (color Color))
+(defenum Art (Mit (n Int)) (Ohne))
+(defrecord Probe (art Art))
+(let [a (vec2 -1.0 0.0) b (vec2 1.0 0.0)]
+  (draw-strokes [(Spur :curve (curve [a a b b]) :width 1.0 :color (rgb 1.0 1.0 1.0))] :blend :replace :fragment (fn [f s] (Probe :art (Ohne)))))
+```
+
 Mit `:into` ist das Ziel nicht neu; das Raster aus Enums gibt dann ein früheres `draw`, das selbst `E-ZEICHNEN-03` ist.
 
 ## Modell
@@ -45,7 +55,7 @@ Mit `:into` ist das Ziel nicht neu; das Raster aus Enums gibt dann ein früheres
 @rule('DRAW-25')
 def empty_enum(facts):
     t = typing(facts)
-    for node, value in facts.notes.get('drawn', []):
+    for node, value in drawn_values(facts):
         parts = call_parts(node)
         if parts is None or ':into' in parts[1]:
             continue

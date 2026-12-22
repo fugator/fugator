@@ -11,16 +11,56 @@ decisions:
 
 > Ein anderer Wert hinter `:resize` ist `E-GROESSE-03`, ebenso `:resize` an einer Zelle, in der kein Raster liegt.
 
-Satz S25 aus F9 ([[ADR-0104]], ohne Karte; beantwortet [[NR-82]]). `:linear` ist die Vorgabe ohne `:resize` ([[RASTER-58]]) und kein Wort von `sample`; ein Name ist kein Keyword, auch wenn er an eines gebunden ist:
+Satz S25 aus F9 ([[ADR-0104]], ohne Karte; beantwortet [[NR-82]]). `:linear` ist die Vorgabe ohne `:resize` ([[RASTER-58]]) und kein Wort von `sample`:
 
 ```fuga finding=E-GROESSE-03@1 size=2x1
 (let [s (prev s (generate (rel 1.0) (fn [p] p.uv.x)) :resize :linear)]
   s)
 ```
 
+Der Prüfer sieht den Wert, wo der Text ihn zeigt, wie hinter `:blend` ([[DRAW-95]]): hinter einem Namen, den ein `let` bindet, und in jedem Zweig eines `if` oder `match`, auch einem, der nie läuft ([[ADR-0019]]). Eine Zahl ist ein anderer Wert:
+
 ```fuga finding=E-GROESSE-03@2 size=2x1
+(let [art :linear
+      s (prev s (generate (rel 1.0) (fn [p] p.uv.x)) :resize art)]
+  s)
+```
+
+```fuga finding=E-GROESSE-03@2 size=2x1
+(let [c (< 1 0)
+      s (prev s (generate (rel 1.0) (fn [p] p.uv.x)) :resize (if c :nearest :linear))]
+  s)
+```
+
+```fuga finding=E-GROESSE-03@1 size=2x1
+(let [s (prev s (generate (rel 1.0) (fn [p] p.uv.x)) :resize 1)]
+  s)
+```
+
+An einen Namen gebunden, als Wert eines `let` oder in beiden Zweigen geht es:
+
+```fuga clean value=2x1[0.25;0.75] size=2x1
+(let [s (prev s (generate (rel 1.0) (fn [p] p.uv.x)) :resize (let [k :reset] k))]
+  s)
+```
+
+```fuga clean value=2x1[0.25;0.75] size=2x1
 (let [art :nearest
       s (prev s (generate (rel 1.0) (fn [p] p.uv.x)) :resize art)]
+  s)
+```
+
+```fuga clean value=2x1[0.25;0.75] size=2x1
+(let [c (< 1 0)
+      s (prev s (generate (rel 1.0) (fn [p] p.uv.x)) :resize (if c :nearest :reset))]
+  s)
+```
+
+Was erst im Lauf hinter `:resize` steht, etwa was ein Aufruf gibt, sagt kein Satz; dort hält das Modell an ([[NR-106]]):
+
+```fuga clean open=NR-106 size=2x1
+(let [art (fn [k] k)
+      s (prev s (generate (rel 1.0) (fn [p] p.uv.x)) :resize (art :nearest))]
   s)
 ```
 
@@ -61,13 +101,47 @@ RESIZES = (':nearest', ':reset')
 NO_RASTER = ('Int', 'Float', 'Bool', 'String', 'Keyword', 'Vec2', 'Vec3', 'IVec2', 'IVec3', 'Color')
 
 
+def values_shown(node, facts, visited=()):
+    """What the text shows as the value here: the literal written, through a name a let binds, in each branch of an if
+    or a match and as the value of a let; None for a part whose value only the run gives."""
+    if node.path in visited:
+        return []
+    visited += (node.path,)
+    if is_keyword(node) or no_size(node):
+        return [node]
+    if is_name(node):
+        e = bound_expression(node, facts)
+        return [None] if e is None else values_shown(e, facts, visited)
+    head, parts = built_in(node, facts), let_parts(node)
+    if head == 'if':
+        return [v for branch in node.items[2:] for v in values_shown(branch, facts, visited)]
+    if head == 'match' and match_parts(node) is not None:
+        return [v for _, branch in match_parts(node)[1] for v in values_shown(branch, facts, visited)]
+    if head == 'let' and parts is not None:
+        return values_shown(parts[2][-1], facts, visited)
+    return [None]
+
+
 @rule('RASTER-73')
 def resize_fault(facts):
     t = typing(facts)
     for node in facts.notes.get('resizes', []):
         r, cell = node.items[4], final_type(node.items[2], t)
-        if not (is_keyword(r) and r.text in RESIZES):
-            yield Finding('E-GROESSE-03', r.line, f'hinter :resize steht :nearest oder :reset, nicht {text_of(r)}')
+        shown = values_shown(r, facts)
+        other = [v for v in shown if v is not None and not (is_keyword(v) and v.text in RESIZES)]
+        if other:
+            yield Finding('E-GROESSE-03', r.line, f'hinter :resize steht :nearest oder :reset, nicht {text_of(other[0])}')
         elif isinstance(cell, Con) and not cell.args and cell.name in NO_RASTER or is_enum(cell, t):
             yield Finding('E-GROESSE-03', node.line, f':resize an einer Zelle, in der kein Raster liegt, sondern {show_type(cell)}')
+
+
+def resize_in_run(facts):
+    """What stands behind :resize only in the run, no sentence says (NR-106)."""
+    for node in facts.notes.get('resizes', []):
+        shown = values_shown(node.items[4], facts)
+        if None in shown and all(v is None or is_keyword(v) and v.text in RESIZES for v in shown):
+            leave_open(facts, 'NR-106', f'was hinter :resize in Zeile {node.items[4].line} erst im Lauf steht')
+
+
+AFTER.append(resize_in_run)
 ```
