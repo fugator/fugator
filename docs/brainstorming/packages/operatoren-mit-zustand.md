@@ -709,3 +709,16 @@ Jeder Satz ist eine Regel. Wo eine Karte ihn ändert, steht es dabei.
 - N45: `(ease-out x)` ist `(* x (- 2.0 x))`.
 - N46: `(ease-in-out x)` ist unter 0.5 `(* 2.0 (* x x))` und sonst `(- 1.0 (* 2.0 (* (- 1.0 x) (- 1.0 x))))`.
 - N47: `ease-in`, `ease-out` und `ease-in-out` rechnen mit `(clamp x 0.0 1.0)` statt x.
+
+## Nachtrag 1, 22.12.2026, 18:42 UTC: deine Antworten
+
+| Karte | Antwort | Uhrzeit (UTC) |
+| --- | --- | --- |
+| 1 Was heißt die Zeit in `(smooth licht 0.05)`? | „A: Zeitkonstante, läuft weich aus“ (empfohlen) | 18:36:27 |
+| 2 Wovon gibt `age` das Alter? | „A: Von einer Quelle, etwa einem Sensor“ (empfohlen) | 18:38:51 |
+| 3 Gibt `time-true` eine Dauer oder eine Zahl in Sekunden? | „A: Eine Dauer“ (empfohlen) | 18:39:01 |
+| 4 Wo steht in `history` der neueste Wert? | „A: Vorn, Platz 0 ist jetzt“ (empfohlen) | 18:39:14 |
+| 5 Was steht in `history`, bevor genug Werte da waren? | „A: Der älteste Wert, den es gibt“ (empfohlen) | 18:39:28 |
+| 6 Wann schaltet `debounce` um? | „A: Wenn der neue Wert t Sekunden steht“ (empfohlen) | 18:39:53 |
+
+Als du gewählt hast, stand kein Nachtrag im Dokument. Karte 1 kam um 18:29 UTC, die anderen fünf um 18:38 UTC auf einmal, weil du sie alle sehen wolltest. An allen sechs hast du gewählt, was ich empfohlen habe: Die Sätze gelten so, wie sie oben unter A stehen, und kein Wortlaut ändert sich. Die Karten kamen damit nicht in der Reihenfolge „eine nach der anderen“, die das Dokument oben ankündigt; keine hing an der Antwort einer anderen.
