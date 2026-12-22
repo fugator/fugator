@@ -237,6 +237,15 @@ Passt keine Festlegung, was auch immer aus dem wird, was noch offen ist, steht d
   1)
 ```
 
+Dass dann nichts mehr den Typ von `x` festlegt, ist kein zweiter Fehler ([[TYPE-20]]); `E-FUNKTION-02` gibt der Wert von `main` ([[FN-32]]):
+
+```fuga finding=E-TYP-09@4,E-FUNKTION-02@3
+(defrecord Meter (wert Float))
+(defop * [(m Meter) (k Float)] -> Meter (Meter :wert (* k m.wert)))
+(fn [x]
+  (* x (Meter :wert 1.0)))
+```
+
 Ist noch kein Typ bekannt, aber schon, was herauskommen muss, prüft der Prüfer, ob das Zeichen das je ergibt. Hier muss es ein `Meter` sein; `(+ x x)` und `(- x)` können einer sein, `(- x x)` nicht:
 
 ```fuga clean value=1

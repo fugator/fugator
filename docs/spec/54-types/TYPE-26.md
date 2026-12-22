@@ -361,6 +361,145 @@ Beginnt das Argument in der Zeile des Aufrufs, steht der Befund dort:
    2)
 ```
 
+Ebenso bei den Namen aus [[78-math]], [[79-poses]] und [[81-animation]] und bei `draw-strokes` aus [[77-draw]], auch hinter einem Schlüsselwort:
+
+```fuga finding=E-TYP-09@2
+(paper-grain
+  (rgb 1 1 1)
+  0.5)
+```
+
+```fuga finding=E-TYP-09@2
+(let [f (fn [bild] (paper-grain bild
+                     (count [1])))]
+  1)
+```
+
+```fuga finding=E-TYP-09@2
+(let [f (fn [bild] (paper-grain bild 0.5 :scale
+                     (count [1])))]
+  1)
+```
+
+```fuga finding=E-TYP-09@2
+(limit-length (vec2 1.0 2.0)
+  (count [1]))
+```
+
+```fuga finding=E-TYP-09@2
+(fbm
+  (count [1]))
+```
+
+```fuga finding=E-TYP-09@2
+(fbm (vec2 1.0 2.0) :seed
+  (fbm (vec2 1.0 2.0)))
+```
+
+```fuga finding=E-TYP-09@2
+(noise2
+  (count [1]))
+```
+
+```fuga finding=E-TYP-09@2
+(noise2 (vec2 1.0 2.0) :seed
+  true)
+```
+
+```fuga finding=E-TYP-09@2,E-TYP-09@3
+(gradient-map 0.5
+  (count [1])
+  true)
+```
+
+```fuga finding=E-TYP-09@2
+(place
+  (count [1])
+  (vec2 1.0 2.0))
+```
+
+```fuga finding=E-TYP-09@2,E-TYP-09@4
+(pose :rot
+  true
+  :pos
+  1.0)
+```
+
+```fuga finding=E-TYP-09@2,E-TYP-09@3
+(project
+  true
+  1.0)
+```
+
+```fuga finding=E-TYP-09@2
+(project (vec2 1.0 2.0) (pose) :camera
+  true)
+```
+
+```fuga finding=E-TYP-07@2
+(anim
+  (count [1]))
+```
+
+```fuga finding=E-TYP-09@2,E-TYP-09@3
+(anim-at
+  (count [1])
+  true)
+```
+
+```fuga finding=E-TYP-09@2
+(let [f (fn [a] (anim-at a
+                  true))]
+  1)
+```
+
+```fuga finding=E-TYP-07@2,E-TYP-09@4
+(fit-anim
+  (count [1])
+  :tolerance
+  true)
+```
+
+```fuga finding=E-TYP-09@2
+(rotate (vec2 1.0 2.0)
+  true)
+```
+
+```fuga finding=E-TYP-09@2,E-TYP-09@3
+(smoothstep 1.0
+  true
+  (count [1]))
+```
+
+```fuga finding=E-TYP-09@2,E-TYP-09@3
+(fade
+  1.0
+  true)
+```
+
+```fuga finding=E-TYP-09@2
+(cross
+  true
+  (vec3 1.0 2.0 3.0))
+```
+
+```fuga finding=E-TYP-09@3 size=2x2
+(defrecord S (curve (Curve Vec2)) (width Float) (color Color) (pose Float))
+(draw-strokes
+  (list S))
+```
+
+```fuga finding=E-TYP-09@3 size=2x2
+(defrecord S (curve (Curve Vec2)) (width Float) (color Color))
+(draw-strokes (list S) :pose
+  (fn [s] 1.0))
+```
+
+```fuga finding=E-TYP-06@2
+(fbm
+  (list 1.0))
+```
+
 Bei benannten Parametern ebenso, je Paar am Wert:
 
 ```fuga finding=E-TYP-09@3

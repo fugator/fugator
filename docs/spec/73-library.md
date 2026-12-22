@@ -594,7 +594,7 @@ OF_THE_PACKAGE.update({'rgba', 'and', 'or', '>', '<=', '>=', 'vec2', 'vec3', 'iv
 
 @typer('rgba')
 def type_rgba(node, t):
-    return library_placed('rgba', node, t, 4, 4, (FLOAT,) * 4)
+    return library_placed('rgba', node, t, 4, 4, [FLOAT] * len(node.items))
 
 
 @form('rgba')
