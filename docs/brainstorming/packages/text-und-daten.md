@@ -904,3 +904,121 @@ Unter A bleiben N73 bis N75, wie sie stehen. Unter B heißt es in ihnen `(Ok n)`
 | 7 Was gibt `parse-int`, wenn der Text keine Zahl ist? | „A: Option, also (Some 12) oder (None)“ (empfohlen) | 18:40:29 |
 
 Damit gelten N73, N74 und N75, wie sie in Nachtrag 1 stehen, und die Zeile „Text von außen lesen | nein: `Result`“ aus `ne-abschluss.md` 6.2 gilt für `parse-int` und `parse-float` nicht. Die Überschrift von Nachtrag 3 nennt eine falsche Uhrzeit: Er wurde um 18:38 UTC geschrieben, vor der Karte.
+
+## Nachtrag 5, 22.12.2026, 19:26 UTC: Zeichen eines Textes, eine Map ändern, führende Nullen
+
+**Anlass.** Der Thread „Was Fuga noch nicht ausdrücken kann“ hat heute 99 Programme geschrieben und dabei Lücken gesucht. Du hast um 19:22:22 UTC auf der Karte „Sollen wir diese vier Lücken jetzt angehen?“ mit „Ja, alle vier“ geantwortet. Auf ihr stand: „Zeichen eines Textes, Ändern einer Map und Zahlen mit führenden Nullen kämen noch in PR 374 (Text und Daten), der gerade gebaut wird.“ Dass sie kommen, ist damit entschieden; wie sie heißen und was sie genau tun, schlägt dieser Nachtrag vor.
+
+**Was sich am Dokument ändert.** Dazu kommen N90 bis N97 und P21 bis P23. N9 und N10 bekommen noch einmal einen neuen Wortlaut, weil `format` eine dritte Art Stelle bekommt. In „Nicht in diesem Paket“ fallen `lower` und „einen Eintrag in eine Map geben oder aus ihr nehmen“ weg; zwei Maps zu verbinden bleibt draußen, `fold` mit `put` tut es. Eine Karte gibt es zu einer Frage, der 8: wo ein Eintrag steht, dessen Wert man ändert.
+
+### Was die Programme damit schreiben
+
+Die Prüfziffer einer ISBN (`59-isbn`) musste bisher um jede Ziffer ein Leerzeichen setzen und den Text daran zerlegen. Jetzt:
+
+```fuga
+(defop gueltig [(isbn String)] -> Bool
+  (let [ziffern (flatten (for-each [c (chars isbn)] (match (parse-int c) ((Some n) [n]) ((None) (list Int)))))]
+    (and (= (count ziffern) 13)
+         (= 0 (mod (sum (for-each [z ziffern :index i] (* z (if (= (mod i 2) 0) 1 3)))) 10)))))
+(gueltig "978-3-16-148410-0")
+```
+
+Das ergibt wahr.
+
+| Programm | heute von Hand | mit dem Nachtrag |
+| --- | --- | --- |
+| das letzte Zeichen (`d6-chars`) | `(last (split (str "\|" s) (str "\|" (drop-last-grapheme s))))` | `(last (chars s))` |
+| `20-markdown`, eine Überschrift erkennen | `(and (not (= s "")) (= (or-else (first (split s a)) "x") ""))` | `(starts-with? s a)` |
+| `d8-mapneu`, einen Eintrag setzen | sieben Zeilen mit `entries`, `filter`, `append` und `group-by` | `(put m "b" 2)` |
+| `33-stundenplan`, eine Uhrzeit | `(str (if (< m 600) "0" "") (/ m 60) ":" (if (< (mod m 60) 10) "0" "") (mod m 60))` | `(format "{:02}:{:02}" (/ m 60) (mod m 60))` |
+
+### Karte 8: Wo steht ein Eintrag, dessen Wert man ändert?
+
+Karte 3 hat die Folge einer Map entschieden: „A: Wie zuerst vorgekommen“. Eine Map zu ändern gab es da noch nicht, und auf der Bühne sieht man den Unterschied. Eine Punktetafel zeigt je Spieler eine Zeile:
+
+```fuga
+(defop tafel [(m (Map String Int))] -> String
+  (join (for-each [[name n] (entries m)] (format "{} {}" name n)) ", "))
+(tafel (put {"Ben" 7 "Cem" 31} "Ben" 9))
+```
+
+**A (Empfehlung): Er bleibt an seinem Platz.** Die Zeile bleibt stehen, nur die Zahl wechselt. Ein neuer Schlüssel kommt ans Ende. So sagt es schon N32 für `{…}`: „gilt der letzte Wert am Platz des ersten“.
+
+**B: Er rückt ans Ende.** Die Zeile springt nach unten, und die Tafel ordnet sich bei jedem Punkt um. Dafür steht immer hinten, was sich zuletzt geändert hat.
+
+| Programm | A | B |
+| --- | --- | --- |
+| die Tafel oben | `"Ben 9, Cem 31"` | `"Cem 31, Ben 9"` |
+| `(keys (put {"rot" 3 "blau" 2} "rot" 5))` | `["rot" "blau"]` | `["blau" "rot"]` |
+| `(keys (put {"rot" 3 "blau" 2} "gelb" 1))` | `["rot" "blau" "gelb"]` | ebenso |
+| `(keys (put (remove {"rot" 3 "blau" 2} "rot") "rot" 5))` | `["blau" "rot"]` | ebenso: Was entfernt war, ist neu |
+| `(= (put {"rot" 3 "blau" 2} "rot" 3) {"rot" 3 "blau" 2})` | wahr | falsch: gleich sind zwei Maps nur in derselben Folge (N65) |
+
+**Gegenposition.** Eine Liste der Gäste, die zuletzt etwas geschickt haben, bekommt man unter B geschenkt. Unter A schreibt man `(put (remove m k) k v)`, und es steht da, was gemeint ist. Umgekehrt käme man von B nicht nach A.
+
+**Sätze:** N93; unter B heißt sein Ende „und `k` steht dann am Ende“.
+
+### Kleine Fragen
+
+**P21 Zeichen eines Textes.** `graphemes` ist schon vergeben: Es zählt die Zeichen (N19), und das Korpus benutzt es so. Die Liste heißt darum `chars`; so haben sie auch die Programme genannt, als es sie noch nicht gab. Ein Zeichen ist, was Karte 4 A sagt, das erweiterte Graphem-Cluster, und einen eigenen Typ bekommt es nicht: Jedes Element ist ein `String` (N90). Damit gilt für jeden Text, dass `(count (chars s))` gleich `(graphemes s)` ist und `(join (chars s) "")` wieder `s`. Das erste, das letzte und das n-te Zeichen geben `first`, `last` und `at`, ein Stück `take` und `drop`. `starts-with?` vergleicht Codepunkte wie `=` und `split` (Karte 5), und mit dem leeren Text beginnt jeder (N91). `lower` ist das Gegenstück zu `upper` (N16), ein Codepunkt nach dem anderen (N92); ein griechisches Σ am Ende eines Wortes wird deshalb σ und nicht ς.
+
+| Programm | ergibt |
+| --- | --- |
+| `(chars "Fuga")`, `(chars "")` | `["F" "u" "g" "a"]`, `[]` |
+| `(chars "Zoë")` mit einem ë aus zwei Codepunkten | drei Zeichen |
+| `(last (chars "Fuga"))`, `(at (chars "Fuga") 1)` | `(Some "a")`, `(Some "u")` |
+| `(join (reverse (chars "Fuga")) "")` | `"aguF"` |
+| `(join (drop (chars "# Titel") 2) "")` | `"Titel"` |
+| `(chars 12)` | `E-TYP-09` |
+| `(starts-with? "# Titel" "# ")`, `(starts-with? "Anna" "an")` | wahr, falsch |
+| `(starts-with? "Anna" "")`, `(starts-with? "" "A")` | wahr, falsch |
+| `(starts-with? 12 "1")` | `E-TYP-09` |
+| `(lower "Straße 5B")`, `(lower "ÖZGÜR")` | `"straße 5b"`, `"özgür"` |
+| `(lower 1)` | `E-TYP-09` |
+
+**P22 Eine Map ändern.** `put` setzt einen Eintrag, `remove` nimmt einen heraus, `from-entries` baut eine Map aus Paaren und ist damit die Umkehrung von `entries`. Wie überall in Fuga ändert sich dabei kein Wert: Heraus kommt eine neue Map. `put` ist das Gegenstück zu `get`; `set-at` bleibt den Listen. Einen Schlüssel, den es nicht gibt, zu entfernen, ist kein Versehen: Danach ist er nicht da, wie verlangt. `remove` warnt deshalb nicht, anders als `set-at` ohne Platz (N95). Kommt ein Schlüssel in den Paaren mehrmals vor, gilt dasselbe wie in `{…}` (N32): der letzte Wert am Platz des ersten, und die Runtime warnt (N97), denn sonst verschwände ein Wert still. Wer den letzten will, schreibt `fold` mit `put`, wer alle will, `group-by`.
+
+| Programm | ergibt |
+| --- | --- |
+| `(get (put {"rot" 3} "rot" 5) "rot")`, `(get (put {"rot" 3} "blau" 2) "blau")` | `(Some 5)`, `(Some 2)` |
+| `(keys (remove {"rot" 3 "blau" 2} "rot"))`, `(keys (remove {"rot" 3} "gelb"))` | `["blau"]`, `["rot"]` |
+| `(values (from-entries [(pair "rot" 5) (pair "blau" 2)]))` | `[5 2]` |
+| `(= (from-entries (entries m)) m)`, für jede Map `m` mit `=` | wahr |
+| `(from-entries (filter (entries m) (fn [[k v]] (> v 2))))` | die Map mit den Einträgen über 2 |
+| `(values (from-entries [(pair "a" 1) (pair "b" 2) (pair "a" 3)]))` | `[3 2]`, mit Warnung |
+| `(fold {"a" 1 "b" 2} (entries {"b" 5 "c" 6}) (fn [m [k v]] (put m k v)))` | die Map mit `"a"` 1, `"b"` 5, `"c"` 6 |
+| `(put {"a" 1.0} "a" 2)` | die Map mit `"a"` 2.0: Das Literal ist dort eine `Float` ([[NUM-08]]) |
+| `(put {"a" 1} "a" "x")`, `(put {"a" 1} 1 1)`, `(remove {"a" 1} 1)` | `E-TYP-09` |
+| `(put [1 2] 0 5)`, `(from-entries [1 2])` | `E-TYP-09`: eine Liste ist keine Map, ein `Int` kein Paar |
+| `(from-entries [(pair 1.5 2)])` | `E-TYP-02`: Eine `Float` ist kein Schlüssel (N29) |
+
+**P23 Führende Nullen.** `{:02}` schreibt ein `Int` mit wenigstens zwei Ziffern, wie es Python und Rust auch schreiben (N94). Die Programme haben es so hingeschrieben, ohne dass es das gab. Gezählt werden die Ziffern, nicht die Zeichen: -5 wird `-05`. Python und Rust zählen das Minus mit und schreiben `-5`; auf einer Anzeige wechselte dann bei jedem Vorzeichen die Zahl der Ziffern. Eine `Float` nimmt die Stelle nicht: Was dort die Ziffer zählt, die Stellen vor dem Punkt oder alle Zeichen, liest jeder anders, und eine Uhr zählt mit `Int`. Rechtsbündig mit Leerzeichen (`{:>3}`) kommt nicht: Das braucht eine Schrift mit gleich breiten Zeichen, und ein Programm auf der Bühne setzt Text mit `layout`.
+
+| Programm | ergibt |
+| --- | --- |
+| `(format "{:02}:{:02}" 9 5)` | `"09:05"` |
+| `(format "{:03}" 7)`, `(format "{:02}" 123)` | `"007"`, `"123"`: abgeschnitten wird nichts |
+| `(format "{:02}" -5)`, `(format "{:02}" 0)` | `"-05"`, `"00"` |
+| `(format "{:02}" 9.5)`, `(format "{:02}" "9")` | `E-TYP-09` |
+| `(format "{:00}" 5)`, `(format "{:2}" 5)`, `(format "{:012}" 5)`, `(format "{:02.1}" 5.0)` | `E-FORM-03` |
+| `(format "{:02}")` | `E-AUFRUF-01` |
+
+**Zusagen.** [[ZS-10]] hält: Die Folge einer Map steht in N93 bis N97, und was `chars` trennt, sagt derselbe Anhang wie bei `graphemes`. Keiner der neuen Namen hat Zustand oder eine Wirkung, und keiner scheitert; N2 bis N4 gelten auch für sie. In einem GPU-Körper geht keiner, denn dort gibt es weder Strings noch Maps (P1).
+
+### Wortlaut der Sätze aus Nachtrag 5
+
+Zwei Sätze ersetzen ihren Wortlaut aus Nachtrag 1:
+
+- N9: In `muster` stehen `{{` und `}}` für `{` und `}`, und jede andere geschweifte Klammer, die nicht zu einem `{}`, zu einem `{:.n}` mit genau einer Ziffer `n` oder zu einem `{:0n}` mit genau einer Ziffer `n` von 1 bis 9 gehört, ist `E-FORM-03`.
+- N10: Stehen hinter einem `muster` ohne falsche Klammer nicht so viele Argumente, wie es Stellen `{}`, `{:.n}` und `{:0n}` hat, ist das `format` `E-AUFRUF-01`.
+
+Neu sind:
+
+- N90: `(chars s)` ist die Liste der erweiterten Graphem-Cluster von `s` nach Unicode Standard Annex 29 in ihrer Folge, jedes ein `String`.
+- N91: `(starts-with? s t)` ist wahr, wenn `s` mit den Codepunkten von `t` beginnt, auch mit einem leeren `t`, und sonst falsch.
+- N92: `(lower s)` ersetzt jeden Codepunkt von `s` durch seine volle Kleinschreibung nach Unicode, ohne Rücksicht auf eine Sprache und auf die Nachbarn.
+- N93 (Karte 8 A): `(put m k v)` ist die Map `m` mit dem Wert `v` zum Schlüssel `k`, am Platz, den `k` in `m` hat, und sonst am Ende.
+- N94: Ein `{:0n}` in `muster`, mit einer Ziffer `n` von 1 bis 9, wird durch das nächste Argument ersetzt, ein `Int`, mit so vielen Nullen vor seinen Ziffern, dass es wenigstens `n` sind.
+- N95: `(remove m k)` ist die Map `m` ohne den Eintrag zum Schlüssel `k` und `m` selbst, wenn sie keinen hat.
+- N96: `(from-entries ps)` ist die Map, die zu jedem Paar der Liste `ps` dessen ersten Teil als Schlüssel und dessen zweiten als Wert hält, in der Folge von `ps`.
+- N97: Kommt in `ps` ein Schlüssel mehrmals vor, gilt in `(from-entries ps)` der letzte Wert am Platz des ersten, und die Runtime warnt.
