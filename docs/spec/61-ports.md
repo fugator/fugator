@@ -78,6 +78,44 @@ def type_read(node, t):
     return read_type(entry, parts[1], t)
 ```
 
+Welchen Typ hat, was ein Leser von einem Control liest? Das fragt [[NR-137]], und bis zur Antwort hat es für den Prüfer jeden Typ. Steht der Leser eines Controls mit `:default` in einer Rechnung oder einem Vergleich aus [[20-expressions]], als Zweig eines `if` oder in einer Liste neben einem Wert, dessen Typ nicht zu dem des `:default` passt, etwa neben einer Zahl ohne Punkt, hängt an der Antwort, was der Prüfer dort sagt, und das Modell hält an der Frage an. Steht er tiefer, etwa hinter einem `let`, oder liest ihn ein Eingang `(c Typ :from show)`, sieht `control_beside` es nicht; dann hält das Modell erst im Lauf an, wo die Arten nicht passen.
+
+```python
+def control_beside(facts):
+    """A reader of a Control with a :default, (control c) or (port show c), as an argument of + - * / < = beside a
+    value, as a branch of an if beside the other, or in a list beside an element, whose type does not fit the type of
+    the :default: whether the read has that type, NR-137 asks, and the answer would change what the checker says."""
+    t = typing(facts)
+    for node in facts.notes.get('control-reads', []) + facts.notes.get('port-reads', []):
+        name = node.items[1] if node.items[0].text == 'control' else node.items[2] if node.items[1].text == 'show' else None
+        control = island_heads(facts.top).outside.get(('show', name.text)) if is_name(name) else None
+        if control is None or text_of(control.type) != 'Control' or control.get(':init') is None or len(node.path) < 2:
+            continue
+        want = resolved(t.types.get(control.get(':init').path, ANY))
+        if isinstance(want, Con) and want != ANY and any(not fits(other_type(s, t), want, t.trail) for s in beside(tree_at(facts, node.path[:-1]), node)):
+            leave_open(facts, 'NR-137', f'der Leser des Controls {name.text} in Zeile {node.line} neben einem Wert eines anderen Typs als sein :default')
+
+
+def other_type(node, t):
+    """The type of what stands beside the reader; a number literal without a point is an Int, as it is where nothing
+    fixes it, even beside a reader of any type."""
+    return INT if is_number(node) and '.' not in node.text else resolved(t.types.get(node.path, ANY))
+
+
+def beside(parent, node):
+    """What stands beside the node where their types must fit together (NUM-05 to NUM-07, TYPE-04, a list)."""
+    if is_call(parent) and is_name(parent.items[0]) and parent.items[0].text in ('+', '-', '*', '/', '<', '='):
+        return [s for s in parent.items[1:] if s is not node]
+    if is_call(parent) and is_name(parent.items[0]) and parent.items[0].text == 'if' and node in parent.items[2:]:
+        return [s for s in parent.items[2:] if s is not node]
+    if isinstance(parent, Seq) and parent.open == '[':
+        return [s for s in parent.items if s is not node]
+    return []
+
+
+AFTER.append(control_beside)
+```
+
 Liest ein Leser einen Ausgang einer Island des Programms, haben, was er liest, und sein `:init` den Typ des Ports ([[PORT-17]]). Sonst liest der Prüfer der Typen das `:init` eines Lesers wie jeden Ausdruck, auch an einem `control`; ein Name, den dort nichts bindet, hält an `library`. Ein Control, das das Programm nicht deklariert, wäre `E-PORT-03` ([[PORT-18]]):
 
 ```fuga clean open=library
@@ -470,6 +508,8 @@ Ein `send` an eine Deklaration, hier das Gerät `qlab` aus 34-protokolle:
 ![[PORT-25]]
 
 ![[PORT-26]]
+
+![[NR-137]]
 
 ![[PORT-41]]
 
