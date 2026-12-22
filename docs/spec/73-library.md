@@ -52,13 +52,17 @@ def library_typed(head, node, t, least, most, typed):
     return ANY if args is None else typed(args)
 
 
+OF_THE_PACKAGE = set()    # the names of ADR-0088 that library_values computes, in this chapter and in 74-time
+
+
 def library_values(head, node, env, run):
-    """The values of the arguments of a call of a name of the library. Over a raster the checker stops (library_types),
-    and one of another island stops earlier (box island-rasters in 67-rasters); where the checker does not see the
-    raster, as at the value of sample, the model stops the same way."""
+    """The values of the arguments of a call of a name of the library. A raster the checker sees does not come here:
+    it stops at it (library_types), and one of another island stops earlier (box island-rasters in 67-rasters). A value
+    on the GPU is a raster with no dimension of the type of its texel (66-gpu), and the checker does not see it; where
+    one comes to a name of ADR-0088, the model stops, as over a raster."""
     values = [evaluate(a, env, run) for a in node.items[1:]]
-    if any(isinstance(v, Raster) for v in values):
-        not_modelled('library', f'{head} über einem Raster in Zeile {node.line}')
+    if head in OF_THE_PACKAGE and any(isinstance(v, Raster) and not v.size for v in values):
+        not_modelled('library', f'{head} über einem Wert auf der GPU in Zeile {node.line}')
     return values
 
 
@@ -120,6 +124,45 @@ def arithmetic(typ):
 (min (generate (rel 1.0) (fn [p] 1.0)) (generate (rel 1.0) (fn [p] 2.0)))
 ```
 
+Der Prüfer hält dort an, wo er das Raster sieht, auch wenn der Aufruf nie läuft, wie im Körper einer `fn`, die niemand aufruft:
+
+```fuga clean open=library
+(let [f (fn [] (floor (generate (vox 2 1 1) (fn [p] 0.5))))]
+  1)
+```
+
+Ein Wert auf der GPU ist ein Raster ohne Dimension ([[66-gpu]]) und hat den Typ seines Texels; der Prüfer sieht ihn nicht. Über einem Raster kennen die Namen des Pakets von [[ADR-0088]], die keine Operatoren aus [[20-expressions]] sind, nur die Bibliothek, und ob sie Texel-Operatoren sind ([[RASTER-31]]), sagt kein Satz. Kommt beim Rechnen ein Wert auf der GPU an einen von ihnen, in diesem Kapitel oder in [[74-time]], hält das Modell darum an, wie über einem Raster, auch im GPU-Körper:
+
+```fuga clean open=library
+(let [q (generate (vox 2 1 1) (fn [p] 0.75))]
+  (generate (vox 2 1 1) (fn [p] (max (texel q (ivec3 p.px.x 0 0)) 0.5))))
+```
+
+```fuga clean open=library
+(max (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 0.1)
+```
+
+Ebenso an `>=` und an `vec2`:
+
+```fuga clean open=library
+(>= (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 0.5)
+```
+
+```fuga clean open=library
+(let [w (vec2 (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 1.0)]
+  w.y)
+```
+
+Ebenso am Wert von `sample`, auch er ein Wert auf der GPU:
+
+```fuga clean open=library size=2x1
+(abs (sample (generate (rel 1.0) (fn [p] (- p.uv.x 1.5))) (vec2 0.5 0.5)))
+```
+
+```fuga clean open=library size=2x1
+(max 0.0 (sample (generate (rel 1.0) (fn [p] p.uv.x)) (vec2 0.5 0.5)))
+```
+
 Aus der falschen Zahl folgt kein zweiter Fehler, auch wo nichts den Typ eines Arguments festlegt (`give_up` in [[54-types]]):
 
 ```fuga finding=E-AUFRUF-01@2
@@ -139,16 +182,6 @@ Auch wo der Prüfer den Typ eines Arguments erst kennt, wenn die Gebräuche eine
 ```fuga clean open=library size=2x1
 (let [f (fn [x] (abs x))]
   (f (generate (rel 1.0) (fn [p] 1.0))))
-```
-
-Wo der Prüfer den Typ nicht kennt, etwa am Wert von `sample` (Kasten `raster-signatures` in [[67-rasters]]), hält das Modell beim Rechnen ebenso an:
-
-```fuga clean open=library size=2x1
-(abs (sample (generate (rel 1.0) (fn [p] (- p.uv.x 1.5))) (vec2 0.5 0.5)))
-```
-
-```fuga clean open=library size=2x1
-(max 0.0 (sample (generate (rel 1.0) (fn [p] p.uv.x)) (vec2 0.5 0.5)))
 ```
 
 Ist der Typ dann einer, den nur die Bibliothek kennt, prüft der Prüfer dort nicht weiter. Hier hält das Modell erst am Gerät an (Kasten `sources` in [[61-ports]]):
@@ -301,6 +334,8 @@ Was eine Island liest, hat jeden Typ (Kasten `signatures` in [[20-expressions]])
 ```python
 library_calls('min', 'max', 'clamp', 'abs', 'sqrt', 'floor', 'ceil', 'round', 'fract', 'floor-int', 'ceil-int',
               'round-int', 'int', 'float')
+OF_THE_PACKAGE.update({'min', 'max', 'clamp', 'abs', 'sqrt', 'floor', 'ceil', 'round', 'fract', 'floor-int', 'ceil-int',
+                       'round-int', 'int', 'float'})
 SCALAR = {}               # head -> what it computes from one number, or from two for min and max (LIB-14 to LIB-28)
 COMPONENTWISE = {}        # name of a type of the library -> (the type of its components, how many), where the library computes per component (LIB-30, LIB-43)
 PER_COMPONENT = []        # the names that compute per component (LIB-33)
@@ -421,6 +456,8 @@ def per_component(head, a, b):
 PAIR_VALUES = {head: BASE[head] for head in BASE}
 PAIR_VALUES.update({'min': lambda a, b: SCALAR['min'](a, b), 'max': lambda a, b: SCALAR['max'](a, b)})
 library_calls('rgba')
+OF_THE_PACKAGE.update({'rgba', 'and', 'or', '>', '<=', '>=', 'vec2', 'vec3', 'ivec2', 'ivec3', 'dot', 'length',
+                       'distance', 'normalize', 'rgb'})    # LIB-04, LIB-11, LIB-31, LIB-36 to LIB-39, LIB-41
 
 
 @typer('rgba')
