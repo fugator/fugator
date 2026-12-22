@@ -23,8 +23,9 @@ Satz N44b ([[ADR-0094]], P8). Der Strich aus [[DRAW-53]] mit `:grow (fn [s] 0.5)
 
 ```python
 def stroke_part(s, view, canvas, options, run, node):
-    """One stroke: its curve cut up, grown and shifted; its tube covers what the rays meet (DRAW-53), lies at the depth
-    of DRAW-72 and has the value of DRAW-65 to DRAW-69. A curve without a full piece covers nothing (DRAW-10, DRAW-11)."""
+    """One stroke: its curve cut up, grown, shifted and, where a later chapter says so, placed (PLACING); its tube
+    covers what the rays meet (DRAW-53), lies at the depth of DRAW-72 and has the value of DRAW-65 to DRAW-69. A curve
+    without a full piece covers nothing (DRAW-10, DRAW-11)."""
     curve, width, color = (stroke_field(s, name, options, run, node) for name in ('curve', 'width', 'color'))
     points = stroke_points(curve, width, color)
     if not points:
@@ -32,6 +33,8 @@ def stroke_part(s, view, canvas, options, run, node):
     total = points[-1][3]
     g = slot_value(options, ':grow', [s], run, node) if ':grow' in options else 1.0
     points = offset_points(grown(points, g), total, s, options, run, node)
+    for placing in PLACING:
+        points = placing(points, s, options, run, node)
     pieces = [(p[0], q[0], p[1], q[1]) for p, q in zip(points, points[1:])]
     return Part(lambda x, y, e: any(meets(piece, view, e) for piece in pieces),
                 lambda e: stroke_depth(pieces, view, e),
