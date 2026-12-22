@@ -1,0 +1,13 @@
+? 2
+(generate (vox 3 2 1) (fn [p] (* (- p.uvw.x 2.0) 0.0)))? 2
+(generate (vox 3 2 1) (fn [p] (* (- p.uvw.x) 0.0)))? 2
+(generate (vox 3 2 1) (fn [p] (let [z 0.0] (* (- p.uvw.x) z))))? 2
+(generate (vox 3 2 1) (fn [p] (* 0.0 (- p.uvw.x))))? 2
+(let [o (/ 0.0 (prev k 2.0)) k 3.0] (generate (vox 3 2 1) (fn [p] (* (- p.uvw.x) o))))? 2
+(generate (vox 3 2 1) (fn [p] (* (- 0.0 p.uvw.x) (- p.uvw.x p.uvw.x))))? 2
+(generate (vox 3 2 1) (fn [p] (+ -0.0 (* (- p.uvw.x) 0.0))))? 2
+(generate (vox 3 2 1) (fn [p] (- 0.0)))? 2
+(generate (vox 3 2 1) (fn [p] -0.0))? 2
+(generate (vox 3 2 1) (fn [p] (+ p.uvw.x -0.0)))? 2
+(generate (vox 3 2 1) (fn [p] (- 0.0 p.uvw.x)))? 2
+(generate (vox 3 2 1) (fn [p] (/ 0.0 (- p.uvw.x))))

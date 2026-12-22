@@ -1,5 +1,6 @@
 """Scratch: well typed delegates, with places, functions and keywords that calls and bindings give."""
 import random, sys
+sys.stdout.reconfigure(newline="")
 R = random.Random(int(sys.argv[1])); N = int(sys.argv[2])
 BIG = '1000000000000000000000.0'
 class G:
