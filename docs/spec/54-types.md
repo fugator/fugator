@@ -885,7 +885,8 @@ KEY_PARTS = []            # functions(type, typing) -> the types in it whose typ
 @typer('for-each')
 def type_for_each(node, t):
     """The names get the elements of their collections (EACH-02), the index is an Int (EACH-09), the key is a key
-    (EACH-20 to EACH-24); the result is Unit where the body is (EFFECT-05), else of the kind of the first collection (EACH-03)."""
+    (EACH-20 to EACH-24); the result is Unit where the body is (EFFECT-05), else of the kind of the first collection (EACH-03).
+    That waits until the type of the body is known; what the place of the for-each expects by then must fit it (TYPE-04)."""
     if not any(n is node for n in t.facts.notes.get('for-eachs', [])):
         return ANY                                        # where scan stops at it, or E-FORM-03 (FORM-01)
     pairs, options, body = each_parts(node)
@@ -910,12 +911,12 @@ def type_for_each(node, t):
     def check():
         whole, first = seen(inner, t), seen(kinds[0], t)
         if whole == UNIT_TYPE:
-            unify(result, UNIT_TYPE, t.trail)
+            t.expect(result, UNIT_TYPE, node.line, 'das Ergebnis des for-each')
         elif first.name == 'Pool':
             t.expect(result, Con('Pool', (inner,)), node.line, 'das Ergebnis des for-each über einen Pool')
             fixed_size(whole, node, t)
         else:
-            unify(result, Con('Events' if first.name == 'Events' else 'List', (inner,)), t.trail)
+            t.expect(result, Con('Events' if first.name == 'Events' else 'List', (inner,)), node.line, 'das Ergebnis des for-each')
     t.soon(check, ready)
     return no_function(result, node, t, 'E-FUNKTION-02', 'hat eine Funktion als Element')
 
