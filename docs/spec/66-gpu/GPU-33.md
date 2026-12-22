@@ -71,7 +71,7 @@ Ebenso `Unit`, das im Pool auf der CPU stehen darf wie in jedem Typ ([[EFFECT-04
 (count (pool Bool :capacity 2))
 ```
 
-Steht der Pool in einer Form, die nicht so geschrieben ist, hat er keinen Typ, und der Befund gehört der Form ([[PREV-03]]):
+Steht der Pool in einer Form, die nicht so geschrieben ist, hat er keinen Typ, und der Befund gehört der Form ([[PREV-01]]):
 
 ```fuga finding=E-ZUSTAND-02@1,W-ZUSTAND-03@1
 (prev (pool ))
