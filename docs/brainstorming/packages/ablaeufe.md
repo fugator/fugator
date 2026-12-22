@@ -509,3 +509,26 @@ Auf Johannes' Wort. Ein Kapitel `87-sequences` mit den Regeln `STEP-01` ff. aus 
 ## Karten
 
 Die sieben Karten kommen zusammen, in der Reihenfolge von oben; jede steht für sich. Unter Karte 1 C bleibt Karte 6 eine Frage, denn auch `(stay (send (ausklang) -> blitz) :for 0.2)` beginnt jedes Mal neu oder nicht. Die Antworten stehen dann als Nachtrag unten und im Text des Pull Requests.
+
+## Nachtrag 1, 22.12.2026, 21:35 UTC: die Antworten, und zwei Nummern
+
+Johannes hat alle sieben Karten beantwortet. Alle Zeiten sind UTC am 22.12.2026.
+
+| Karte | Antwort | Zeit | damit gilt für den Bau |
+| --- | --- | --- | --- |
+| 1 Wie sagt ein Ablauf, was gerade gilt? | „Eine Zeile je Akt (A)“ | 20:22:05 | S15, S16, S17, S21 |
+| 2 Was geschieht am Ende? | „Er ist fertig und steht still (A)“ | 20:24:17 | S19, S20 |
+| 3 Hält ein Name seinen Wert? | „Dieselbe Farbe wie die Wand (A)“ | 20:26:07 | S22, S23 |
+| 4 Wie bricht man ab? | „Mit reset-when, zurück auf Anfang (A)“ | 20:26:18 | S4, und kein Schritt `until` |
+| 5 Was geschieht, wenn die Zeit abläuft? | „Das Warten sagt ja oder nein (A)“ | 20:26:33 | S13, S14 |
+| 6 Beginnt ein Schritt jedes Mal neu? | „Ja, jeder Schritt beginnt neu (A)“ | 21:34:37 | S18 |
+| 7 Darf ein Ablauf Schritt eines anderen sein? | „Ja, und er wartet darauf (A)“ | 21:34:51 | S27, S28, S29 |
+
+Er hat die Antworten gewählt, nicht den Wortlaut der Sätze. Der Wortlaut und alles ohne Karte (R1 bis R7, P1 bis P14, Z1 bis Z10) stehen im Pull Request zur Wahl und gelten erst mit seinem Merge.
+
+Zwei Nummern ändern sich, weil das Paket „Dateien, Filme und Uhrzeit“ (Pull Request 423) sie vor diesem hatte:
+
+- Das Kapitel heißt `91-sequences`, nicht `87-sequences`.
+- Aus `W-HINWEIS-24` (Zustand in einer Bindung oder Handlung) wird `W-HINWEIS-26`, aus `W-HINWEIS-25` (Schritte hinter einem, der nie endet) wird `W-HINWEIS-27`. Das betrifft S21 und S23, ihre Beispiele und die Karten 1 und 3.
+
+Als Nächstes fragt eine Karte, ob gebaut wird.
