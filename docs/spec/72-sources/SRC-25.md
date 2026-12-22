@@ -133,9 +133,12 @@ Einen Port, dessen Typ eine Funktion ist, kennt das Modell nicht ([[PORT-17]]), 
 ```python
 def control_type(name, t):
     """The type of the Control of this name, which what a reader reads has (PORT-17); where two Controls have the name
-    (E-NAME-02), it says nothing."""
+    (E-NAME-02), it says nothing. None for a Control without a :default, whose type nothing names (NR-134)."""
     found = [n for n in t.facts.notes.get('controls', []) if n.items[1].text == name]
-    return declared_type(found[0], t) if len(found) == 1 else ANY
+    if len(found) != 1:
+        return ANY
+    named = option(read_parts(found[0], 1)[1], ':default') is not None or 'open-controls' in t.facts.notes
+    return declared_type(found[0], t) if named else None
 
 
 CONTROL_TYPES.append(control_type)

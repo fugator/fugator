@@ -12,7 +12,7 @@ decisions:
 
 Aus Z10 ([[ADR-0056]]), mit kern 2 Nr. 8 und 9 und E15. Den Typ eines Ports nennt sein Eintrag im Kopf ([[PORT-01]]). Was ein Leser liest, bevor eine Nachricht da ist, ist ein `:init` ([[PORT-04]], [[PORT-09]]); weil gelesen wird, was der Typ des Ports sagt, hat auch jedes `:init` diesen Typ. Was nicht passt, ist `E-TYP-09`, wie an jeder Stelle außer einer Zelle ([[TYPE-04]], [[ADR-0063]]).
 
-Der Ausgang `n` hat den Typ `Float`; eine `1` ist dort ein `Float` wie an einem Parameter ([[PORT-43]]):
+Der Ausgang `n` hat den Typ `Float`, und `1.0` passt dazu; auch eine `1` wäre dort 1.0, wie an einem Parameter ([[PORT-43]]):
 
 ```fuga clean value=0.0,1.0,1.0
 (defisland a :tick 60 :out [(n Float :init 0.0)]
@@ -277,9 +277,10 @@ def own_port_type(node, got, t):
 
 
 def init_type(port, init, what, t):
-    """At an :init the type of its port is expected (PORT-43); at events none stands (PORT-21), and its type says nothing more."""
+    """At an :init the type of its port is expected (PORT-43); not where nothing names one (None), and at events none
+    stands (PORT-21), and its type says nothing more."""
     got = type_of(init, t)
-    if not of_events(port):
+    if port is not None and not of_events(port):
         t.expect(port, got, init.line, what)
 
 
@@ -288,14 +289,15 @@ def type_entries(t):
     is that of the port it reads (PORT-42), and its :init has it too (PORT-20)."""
     for node in t.facts.notes.get('islands', []):
         for e in entries(island_head(node), ':out'):
-            entry_type(e, t)
+            entry_init(port_type(e, t), e, t)
     for b, e in t.facts.notes.get('inputs', []):
         source = input_source(heads_of(t), island_head(tree_at(t.facts, b.place)).name.text, e)
         if from_device(source, e, t):
             t.own[b] = SOME_EVENTS
         else:
-            port = entry_type(e, t)
-            t.own[b] = read_type(port if type_of_source(source, e, t) else ANY, e.options)    # after a finding the name says nothing more
+            port = port_type(e, t) if type_of_source(source, e, t) else ANY    # after a finding neither the name nor the :init says more
+            t.own[b] = read_type(port, e.options)
+            entry_init(port, e, t)
 
 
 def from_device(source, e, t):
@@ -306,11 +308,9 @@ def from_device(source, e, t):
     return device and (entry is None or text_of(entry.type) == text_of(e.type))
 
 
-def entry_type(e, t):
-    port = port_type(e, t)
+def entry_init(port, e, t):
     if e.get(':init') is not None:
         init_type(port, e.get(':init'), f'das :init von {e.name.text}', t)
-    return port
 
 
 DEFINE.append(type_entries)

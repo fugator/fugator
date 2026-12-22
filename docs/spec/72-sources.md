@@ -201,7 +201,7 @@ def stops_in(lines, facts):
 
 ![[NR-134]]
 
-Bis zur Antwort hat für den Prüfer jeden Typ, was ein Leser von einem Control ohne `:default` liest ([[NR-134]]). Damit das Modell an der Frage anhält, wo sie etwas ändert, liest der Prüfer ein solches Programm ein zweites Mal, und dabei geben alle Leser eines solchen Controls ihm zusammen einen Typ. Kommt beim zweiten Mal ein Befund oder ein Halt dazu, fällt ein Befund weg oder hat eine Zahl ohne Punkt einen anderen Typ, hängt an der Antwort, was das Programm gibt.
+Bis zur Antwort hat für den Prüfer jeden Typ, was ein Leser von einem Control ohne `:default` liest ([[NR-134]]). Damit das Modell an der Frage anhält, wo sie etwas ändert, liest der Prüfer ein solches Programm ein zweites Mal, und dabei geben alle Leser eines solchen Controls ihm zusammen einen Typ. Kommt beim zweiten Mal ein Befund oder ein Halt dazu, fällt ein Befund weg oder ist eine Zahl ohne Punkt nur einmal ein `Float`, hängt an der Antwort, was das Programm gibt.
 
 ```python
 def typed_together(facts):
@@ -215,15 +215,53 @@ def typed_together(facts):
     notes = {k: list(v) if isinstance(v, list) else v for k, v in facts.notes.items() if k not in ('typing', 'control-types', 'main-port-types')}
     again = replace(facts, notes=notes | {'open-controls': bare}, undetermined=[])
     second = typing(again)
-    kinds = {n.path: resolved(v) for n, v in second.literals}
-    differs = ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys() if code != 'E-TYP-01']
-               + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if resolved(v) != kinds[n.path]]
+    floats = [{n.path for n, v in t.literals if resolved(v) == FLOAT} for t in (first, second)]
+    found = [{(code, line) for code, line in t.found} for t in (first, second)]
+    differs = ([f'{code} in Zeile {line}' for code, line in found[0] - found[1] | {f for f in found[1] - found[0] if f[0] != 'E-TYP-01'}]
+               + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if (n.path in floats[0]) != (n.path in floats[1])]
                + [stop for stop in again.undetermined if stop not in facts.undetermined])
     if differs:
         leave_open(facts, 'NR-134', f'an dem Typ eines Controls ohne :default hängt: {min(differs)}')
 
 
 AFTER.append(typed_together)
+```
+
+Wo beide Male dasselbe herauskommt, ist das Programm bestimmt:
+
+```fuga clean value=[1|2],[1|2]
+(Control c)
+[(control c :init 1) 2]
+```
+
+```fuga clean value=true,true
+(Control c)
+(control c :init true)
+```
+
+```fuga clean open=NR-134
+(Control c)
+[(control c :init 1.0) 2]
+```
+
+Fehlt an einem Leser ein Teil des Typs, ist das heute `E-TYP-01`; nennt ihn ein anderer Leser, hinge an der Antwort, ob der Befund bleibt, und das Modell nennt beides. Ebenso hängt an ihr, ob einem `match` ein Fall fehlt ([[MATCH-06]]):
+
+```fuga finding=E-TYP-01@2
+(Control c)
+(count (control c :init []))
+```
+
+```pycon
+>>> facts = gather(read('(Control c)\n(let [a (control c :init []) b (control c :init [1])] 1)'))
+>>> [code for code, line in typing(facts).found], [stop.split(':')[0] for stop in facts.undetermined]
+(['E-TYP-01'], ['NR-134'])
+```
+
+```fuga clean open=NR-134
+(defenum Tor (Auf) (Zu))
+(Control c)
+(match (control c :init (Auf))
+  ((Auf) 1))
 ```
 
 ![[SRC-11]]
@@ -242,7 +280,7 @@ AFTER.append(typed_together)
 
 ![[SRC-18]]
 
-Was `show` in einem Tick von einem Control sendet, rechnet `control_value` aus dem Fader, dem `:default`, `:range` und `:slew`; `show_sends` sendet es, wenn es sich gegen das vorige ändert ([[PORT-24]]). Den `:default` und die Angaben rechnet das Modell einmal im Lauf, denn sie lesen nichts ([[PORT-37]] bis [[PORT-39]]). Ein Fader, der einen Wert einer anderen Art hat als der `:default`, hält an wie ein gesendeter Wert ([[PORT-17]]).
+Was `show` in einem Tick von einem Control sendet, rechnet `control_value` aus dem Fader, dem `:default`, `:range` und `:slew`; `show_sends` sendet es, wenn es sich gegen das vorige ändert ([[PORT-24]]). Den `:default` und die Angaben rechnet das Modell einmal im Lauf, denn sie lesen nichts ([[PORT-37]] bis [[PORT-39]]). Ein Fader, der einen Wert eines anderen Typs hat als der `:default` ([[SRC-25]]), hält an wie ein gesendeter Wert ([[PORT-17]]).
 
 ```python
 def control_value(islands, declared, k):
@@ -254,7 +292,7 @@ def control_value(islands, declared, k):
     f = fader_of(islands, name, k, start)
     if f is None:
         return None
-    if start is not None and type(f) is not type(start):
+    if start is not None and not of_control(islands, default, f, start):
         not_modelled('signatures', f'der Fader von {name} steht auf {show_value(f)}, der :default ist {show_value(start)}')
     if bounds is None:
         return f
@@ -569,12 +607,18 @@ Traceback (most recent call last):
 NotModelled: non-finite: / mit 1.0 und 0.0
 ```
 
-Ein Fader, der einen Wert einer anderen Art hat als der `:default`, hält an:
+Ein Fader, der einen Wert eines anderen Typs hat als der `:default`, hält an, auch wo sich der Typ erst in einem `Option` unterscheidet:
 
 ```fuga open=signatures
 (Control c :default 0.5)
 (control c)
 ;; @ 1 c 1
+```
+
+```fuga open=signatures
+(Control c :default (Some 0.5))
+(or-else (control c) 0.0)
+;; @ 1 c (Some 1)
 ```
 
 Ein Eingang mit `:from` bekommt nichts aus dem Drehbuch:

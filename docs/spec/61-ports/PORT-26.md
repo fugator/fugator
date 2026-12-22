@@ -89,9 +89,16 @@ def control_start(turn, name, init, default, env, run):
     island (PORT-17)."""
     start = None if default is None else once(turn.islands, default, turn)
     value = start if init is None else evaluate(init, env, run)
-    if start is not None and type(value) is not type(start):
+    if start is not None and not of_control(turn.islands, default, value, start):
         not_modelled('signatures', f'Startwert: {show_value(value)} am Control {name} mit dem :default {show_value(start)}')
     return value
+
+
+def of_control(islands, default, value, start):
+    """Has the value the type of the control, that of its :default (SRC-25)? Where the model does not know the values
+    of the type (PORT-17), it compares their kinds."""
+    known = holds(value, read(types_of(islands.trees)[default.path])[0], program_types(islands.trees))
+    return type(value) is type(start) if known is None else known
 
 
 def once(islands, node, turn):

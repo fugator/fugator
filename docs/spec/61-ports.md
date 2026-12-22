@@ -62,29 +62,37 @@ def scan_control(node, scope, owner, facts):
 @typer('port', 'control')
 def type_read(node, t):
     """A reader of an output of an island of the program, or of a Control: what it reads and its :init have the type
-    of the port (PORT-17, PORT-43, SRC-25). Of main, a trigger and a device it reads any type (box signatures in
-    20-expressions), or events of any type, and its :init is typed like any expression."""
+    of the port (PORT-17, PORT-43, SRC-25). Of main, a trigger, a device and a Control without a :default it reads any
+    type (box signatures in 20-expressions), or events of any type, and its :init is typed like any expression."""
     parts = read_parts(node, 2 if node.items[0].text == 'port' else 1)
     if parts is None:
         return ANY
     names, pairs = parts
     entry = island_output(names, t) if len(names) == 2 else None
+    port = None                                           # nothing names the type
     if entry is not None:
         port = port_type(entry, t)
     elif len(names) == 2 and events_read(node, heads_of(t)):
         port = SOME_EVENTS
-    else:
-        port = CONTROL_TYPES[0](names[-1].text, t) if len(names) == 1 or names[0].text == 'show' else ANY
+    elif len(names) == 1 or names[0].text == 'show':
+        port = CONTROL_TYPES[0](names[-1].text, t)
     if option(pairs, ':init') is not None:
         init_type(port, option(pairs, ':init'), f'das :init am Leser von {names[-1].text}', t)
-    return read_type(port, pairs)
+    return read_type(port or ANY, pairs)
 ```
 
-Liest ein Leser einen Ausgang einer Island des Programms, haben, was er liest, und sein `:init` den Typ des Ports ([[PORT-17]]). Sonst liest der Prüfer der Typen das `:init` eines Lesers wie jeden Ausdruck, auch an einem `control`; ein Name, den dort nichts bindet, hält an `library`. Ein Control, das das Programm nicht deklariert, wäre `E-PORT-03` ([[PORT-18]]):
+Liest ein Leser einen Ausgang einer Island des Programms oder ein Control mit `:default`, haben, was er liest, und sein `:init` den Typ des Ports ([[PORT-17]], [[SRC-25]]). Sonst liest der Prüfer der Typen das `:init` eines Lesers wie jeden Ausdruck, auch an einem Control ohne `:default`; ein Name, den dort nichts bindet, hält an `library`. Ein Control, das das Programm nicht deklariert, wäre `E-PORT-03` ([[PORT-18]]):
 
 ```fuga clean open=library
 (Control hue)
 (control hue :init (prev zz 0.0))
+```
+
+Von einem Gerät liest `port` Events, auch wenn der Prüfer nicht weiß, wovon ([[PORT-17]]), und Events sind kein `Bool`:
+
+```fuga finding=E-TYP-09@2
+(Pen stift)
+(not (port stift pen))
 ```
 
 Steht ein Leser nicht so da, sagt die Signatur von `port`, was gilt, und die kennt das Modell nicht (Kasten `signatures` in [[20-expressions]]):

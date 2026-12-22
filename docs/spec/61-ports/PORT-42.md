@@ -84,6 +84,22 @@ Ein Ausgang von `main` hat den Typ, den die `send` an ihn liefern ([[PORT-34]]).
   (+ x 0.5))
 ```
 
+Ebenso in einer Liste, und von `[]` und `[1.5]` zusammen ist der Typ `(List Float)`:
+
+```fuga finding=E-TYP-09@1
+(defisland a :tick 60 :in [(q (List Float) :from main :init [])]
+  (nothing))
+(send [1] -> q)
+```
+
+```fuga finding=E-TYP-09@1
+(defisland a :tick 60 :in [(q (List Int) :from main :init [])]
+  (nothing))
+(let [k (+ (prev k 0) 1)]
+  (send [] -> q)
+  (send [1.5] -> q))
+```
+
 Weil der Typ im Eintrag der des Ports ist, hat ihn im Körper auch der Name, wo der Prüfer den Port sonst nicht kennt. Hier ist die `2` ein `Float`, denn `n` ist einer ([[NUM-07]]):
 
 ```fuga clean value=0.0,1.0,3.0,3.0
@@ -105,6 +121,34 @@ Nach dem Befund sagt der Name nichts mehr, und aus ihm folgt kein zweiter in ein
   (send p.x -> m))
 ```
 
+Auch sein `:init` sagt dann nichts mehr. Von `main` kennt der Prüfer den Typ erst, wenn er alles gelesen hat; dort gilt für das `:init` der Typ, den der Eintrag nennt, und beide Befunde stehen da:
+
+```fuga finding=E-TYP-09@4
+(defisland a :tick 60 :out [(n Float :init 0.0)]
+  (send 1.5 -> n))
+(defisland b :tick 60
+  :in [(n Int :from a
+          :init 0.5)]
+  (nothing))
+```
+
+```fuga finding=E-TYP-09@2,E-TYP-09@3
+(defisland b :tick 60
+  :in [(n Int :from main
+          :init 0.5)]
+  (nothing))
+(send 1.5 -> n)
+```
+
+Nennt der Kopf der Quelle zwei Ausgänge gleich, ist das der Befund ([[PORT-02]]), und der Eingang bekommt keinen:
+
+```fuga finding=E-NAME-02@1
+(defisland a :tick 60 :out [(n Float :init 0.0) (n Int :init 0)]
+  (nothing))
+(defisland b :tick 60 :in [(n Int :from a)]
+  (nothing))
+```
+
 Was ein Gerät liefert, ist von einem Typ der Bibliothek, den der Prüfer nicht kennt (`PenEvent`, [[72-sources]]). Nennt der Eingang ihn, wie das Gerät ihn nennt, liest er Events; nennt er einen anderen, ist das der Befund, und an `PenEvent` hält das Modell dazu an (Kasten `library` in [[20-expressions]]):
 
 ```fuga finding=E-TYP-09@3
@@ -122,7 +166,8 @@ Was ein Gerät liefert, ist von einem Typ der Bibliothek, den der Prüfer nicht 
 ```python
 def type_of_source(source, e, t):
     """An input names the type of the port it reads (PORT-42); False where it is seen here that it names another. Of
-    main the type is what its sends give, known once they are typed (PORT-34)."""
+    main the type is what its sends give, known once all of it is (PORT-34); two outputs of one name say nothing
+    (E-NAME-02)."""
     sender, port, entry = source
 
     def names(typ):
@@ -130,9 +175,9 @@ def type_of_source(source, e, t):
 
     if sender == 'main':
         sent = lambda: t.facts.notes.get('main-port-types', {}).get(port)
-        t.soon(lambda: names(seen(sent(), t)), lambda: sent() is not None and not isinstance(seen(sent(), t), Var))
-    elif entry is not None and entry is not e:
-        return names(CONTROL_TYPES[0](port, t) if text_of(entry.type) == 'Control' else type_from(entry.type, t))
+        t.soon(lambda: names(sent()), lambda: sent() is not None and not open_vars(sent()))
+    elif entry is not None and entry is not e and (sender not in heads_of(t) or own_output(heads_of(t)[sender], port) is not None):
+        return names(CONTROL_TYPES[0](port, t) or ANY if text_of(entry.type) == 'Control' else type_from(entry.type, t))
     return True
 
 ```

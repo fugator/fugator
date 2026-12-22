@@ -258,9 +258,12 @@ def pure_body(node, side):
 
 
 def port_types(trees):
-    """The type of each output of each island, as its head writes it, and of each output of main, as the typing gives
-    it (PORT-34)."""
-    out = {('main', name): text_of(e.type) for name, e in main_outputs(trees, types_of(trees)).items()}
+    """The type of each output of each island, as its head writes it, and of each output of main and each Control, as
+    the typing gives it (PORT-34, SRC-25); ? for a Control without a :default (NR-134)."""
+    types = types_of(trees)
+    out = {('main', name): text_of(e.type) for name, e in main_outputs(trees, types).items()}
+    defaults = {t.items[1].text: option(read_parts(t, 1)[1], ':default') for t in trees if head_of(t) == 'Control'}
+    out.update({('show', name): '?' if default is None else types[default.path] for name, default in defaults.items()})
     out.update({(name, item.items[0].text): text_of(item.items[1]) for name, head in island_heads(trees).items()
                 for item in (head.get(':out').items if head.get(':out') else ())})
     return out
@@ -357,6 +360,32 @@ Ebenso, wo der Typ des Ports die geänderte Definition nur mittelbar nennt, hier
 (count (port a ps))
 ```
 
+Ein Control hat den Typ seines `:default` ([[SRC-25]]). Ändert ihn der Swap, läse `main` im Tick danach noch die 1 der alten Fassung, wo der Prüfer einen `Float` kennt. Ebenso, wo der `:default` in der neuen Fassung fehlt und ihr Control keinen bekannten Typ hat ([[NR-134]]). Ein anderer Wert desselben Typs ist erlaubt:
+
+```fuga clean open=shapes ticks=6
+(Control c :default 1)
+(control c)
+;; === swap 3
+(Control c :default 0.5)
+[(control c) 1]
+```
+
+```fuga clean open=shapes ticks=6
+(Control c :default 1)
+(control c)
+;; === swap 3
+(Control c)
+[(control c :init 0.5) 0.5]
+```
+
+```fuga clean value=1,1,1,1,2,2 ticks=6
+(Control c :default 1)
+(control c)
+;; === swap 3
+(Control c :default 2)
+(control c)
+```
+
 Eine Definition, die kein Port nennt, darf der Swap ändern:
 
 ```fuga clean value=0,1,1,2 ticks=4
@@ -421,7 +450,7 @@ Ein Wert auf der GPU in einer Zelle hält am Kasten `gpu-state` an:
 > Zustand auf der GPU über einen Swap oder einen Neustart: „GPU-Zustand auf Wunsch“ (kern 4.2 Nr. 4), was B1 Regel 1 flüchtig nennt. Das Modell hält an einer Zelle, die einen Wert auf der GPU hält, wenn ein Swap sie übernehmen soll; eine Island außer `main` mit einem Wert auf der GPU kennt es schon vorher nicht ([[67-rasters]]).
 
 > [!missing] shapes
-> Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt ([[SWAP-11]]). Das Modell hält an, wo eine Zelle oder der Port einer Nachricht, die schon gesendet ist, in der neuen Fassung einen anderen Typ hat.
+> Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt ([[SWAP-11]]). Das Modell hält an, wo eine Zelle oder der Port einer Nachricht, die schon gesendet ist, auch ein Control, in der neuen Fassung einen anderen Typ hat.
 
 > [!missing] probation
 > Die Bewährungszeit, das Zurücknehmen eines Swaps, der Rückfall, Nachzügler und die Ablage, aus der ein Zweig zurückkommt (kern 7 Nr. 19, N19, E16 Regel 6). Im Modell gilt ein Swap, sobald er nicht abgelehnt ist, und nichts wird nachgespielt ([[STORE-27]]).

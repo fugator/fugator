@@ -104,3 +104,17 @@ Ein Ausgang von `main` nennt keinen Typ; er hat den, den die `send` an ihn liefe
 (send 1 -> p)
 (port main p :init 0)
 ```
+
+Ein Leser `(port main p)` nennt ihn auch nicht. Dort erwartet der Prüfer nichts: Ein Name im `:init` behält den Typ aus seinen anderen Gebräuchen, und passt der Wert nicht zu dem, was `main` sendet, hält erst der Lauf an (Kasten `signatures` in [[20-expressions]]):
+
+```fuga clean value=[0.0|0.5],[0.0|0.5]
+(send 1.5 -> p)
+(let [x 0
+      y (port main p :init x)]
+  [x 0.5])
+```
+
+```fuga clean open=signatures
+(send 1.5 -> p)
+(port main p :init 0)
+```
