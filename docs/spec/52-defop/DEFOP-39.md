@@ -29,6 +29,13 @@ Der Satz S1b aus [[ADR-0100]]; mit [[DEFOP-38]] beantwortet er [[NR-87]] ohne Ka
 (f 1.0 (fn [v] (* v 2.0)))
 ```
 
+Auch in einem `prev`, wo ein Name sonst auf eine spätere Bindung verweisen darf ([[LET-03]]); das `prev` ist dort zudem Zustand ([[DEFOP-38]]):
+
+```fuga finding=E-FREI-01@1,E-NAME-01@1
+(defop g [(x Float) :k (k Float :default (prev x 0.0))] -> Float k)
+(g 1.0)
+```
+
 Bindet der Vorgabewert den Namen selbst, meint er diese Bindung. Hier bindet der `fn` sein `x`, dann ein `let`:
 
 ```fuga clean value=2.0
