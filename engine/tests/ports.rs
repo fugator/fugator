@@ -1,0 +1,131 @@
+//! Relations between ways to write to a port and to read it (AGENTS.md rule 30). What a program
+//! reads is not stated here; the comparison with the model judges that.
+
+use fugator::{Outcome, Program, Recording, Tick, run};
+
+const TICKS: usize = 9;
+
+fn ticks(text: &str) -> Vec<Tick> {
+    match run(&Program::new(text), &Recording::ticks(TICKS)) {
+        Outcome::Values { ticks, .. } => ticks,
+        other => panic!("{text}: {other:?}"),
+    }
+}
+
+/// An island that sends to the value port `n` and the events `e` in some of its ticks.
+const SENDER: &str = "(defisland a :tick 90 :out [(n Int :init 4) (e (Events Int))]
+  (let [c (+ (prev c 0) 1)]
+    (when (= (mod c 2) 0) (do (send c -> n) (send (* c c) -> n) (send c -> e)))))";
+
+const CLOCKS: &[&str] = &["7", "45", "60", "90", "240"];
+
+/// PORT-20: an input in the head reads what `port` reads with the same marks.
+#[test]
+fn an_input_reads_what_port_reads() {
+    for clock in CLOCKS {
+        for (entry, port, use_of) in [
+            ("(n Int :from a)", "(port a n)", "(+ X 1)"),
+            ("(n Int :from a :init 9)", "(port a n :init 9)", "(+ X 1)"),
+            (
+                "(n Int :from a :read :latest)",
+                "(port a n :read :latest)",
+                "X",
+            ),
+            (
+                "(n Int :from a :read :all)",
+                "(port a n :read :all)",
+                "(count X)",
+            ),
+            ("(e (Events Int) :from a)", "(port a e)", "(count X)"),
+        ] {
+            let name = &entry[1..2];
+            let with = |head: &str, read: &str| {
+                let sent = use_of.replace('X', read);
+                ticks(&format!(
+                    "{SENDER} (defisland b :tick {clock} {head} :out [(m Int :init 0)] \
+                     (send {sent} -> m)) (port b m)"
+                ))
+            };
+            assert_eq!(
+                with(&format!(":in [{entry}]"), name),
+                with("", port),
+                "{clock} {entry}"
+            );
+        }
+    }
+}
+
+/// PORT-12: of several messages of one tick `:latest` reads the last.
+#[test]
+fn the_last_message_of_a_tick_counts() {
+    let program = |sends: &str| {
+        ticks(&format!(
+            "(defisland a :tick 60 :out [(n Int :init 0)] (let [c (+ (prev c 0) 1)] {sends})) \
+             (port a n)"
+        ))
+    };
+    let one = program("(send c -> n)");
+    assert_eq!(program("(send 7 -> n) (send c -> n)"), one);
+    assert_eq!(
+        program("(send (+ c 1) -> n) (send 7 -> n) (send c -> n)"),
+        one
+    );
+}
+
+/// PORT-06, PORT-09: a start value counts until the first message, and that of the reader comes
+/// before that of the port.
+#[test]
+fn the_start_value_of_the_reader_counts() {
+    let program = |port: &str, reader: &str| {
+        ticks(&format!(
+            "(defisland a :tick 7 :out [(n Int {port})] (send 1 -> n)) (port a n {reader})"
+        ))
+    };
+    let of_the_port = program(":init 5", "");
+    assert_eq!(program(":init 8", ":init 5"), of_the_port);
+    assert_eq!(program("", ":init 5"), of_the_port);
+    assert_eq!(program(":init 5", ":init 5"), of_the_port);
+}
+
+/// PORT-03, PORT-05: `:all` reads a value port as events: one for each message.
+#[test]
+fn all_reads_as_events() {
+    for clock in CLOCKS {
+        let program = |output: &str, read: &str| {
+            ticks(&format!(
+                "(defisland a :tick {clock} :out [(n {output})] \
+                   (let [c (+ (prev c 0) 1)] \
+                     (send 1 -> n) (when (= (mod c 2) 0) (send c -> n)))) \
+                 (count (port a n {read}))"
+            ))
+        };
+        assert_eq!(
+            program("Int :init 0", ":read :all"),
+            program("(Events Int)", ""),
+            "{clock}"
+        );
+    }
+}
+
+/// PORT-14: a name that something binds hides no target.
+#[test]
+fn a_bound_name_hides_no_target() {
+    let program = |body: &str| {
+        ticks(&format!(
+            "(defisland a :tick 60 :out [(n Int :init 0)] {body}) (send (port a n) -> q)"
+        ))
+    };
+    let plain = program("(send 3 -> n)");
+    assert_eq!(program("(let [n 3] (send n -> n))"), plain);
+    assert_eq!(program("(let [n 1] (send 3 -> n))"), plain);
+}
+
+/// PORT-04: a port that got no message reads what it read before, so reading it in two places of
+/// a tick gives one value.
+#[test]
+fn two_readers_of_one_tick_agree() {
+    for read in ["(port a n)", "(port a n :read :latest)"] {
+        let same = ticks(&format!("{SENDER} (= {read} (port a n))"));
+        assert_eq!(same, ticks("true"), "{read}");
+    }
+}

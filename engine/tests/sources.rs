@@ -1,0 +1,175 @@
+//! Relations between what a program reads from Controls and triggers (AGENTS.md rule 30). What it
+//! reads is not stated here; the comparison with the model judges that.
+
+use fugator::{Outcome, Program, Recording, Tick, Value, run};
+
+const TICKS: usize = 9;
+
+fn with(text: &str, recording: &Recording) -> Vec<Tick> {
+    match run(&Program::new(text), recording) {
+        Outcome::Values { ticks, .. } => ticks,
+        other => panic!("{text}: {other:?}"),
+    }
+}
+
+/// The ticks of a block with the script it writes in its comments.
+fn ticks(text: &str) -> Vec<Tick> {
+    with(text, &Recording::of_block(text, TICKS))
+}
+
+fn floats(text: &str) -> Vec<f32> {
+    let float = |tick: Tick| match tick.value {
+        Some(Value::Float(x)) => x,
+        other => panic!("{text}: {other:?}"),
+    };
+    ticks(text).into_iter().map(float).collect()
+}
+
+/// What someone does at the Control `c`, a `Float`, and at the trigger `t`.
+const SCRIPTS: &[&str] = &[
+    "",
+    "\n;; @ 0 c 0.75",
+    "\n;; @ 1 c 40.0\n;; @ 1 t\n;; @ 6 c -40.0",
+    "\n;; @ 2 c 0.5\n;; @ 2 c 0.25\n;; @ 3 t\n;; @ 3 t\n;; @ 9 t",
+];
+
+/// ADR-0091: a script comes in through the recording; for the program its lines are comments.
+#[test]
+fn a_script_is_a_comment_of_the_program() {
+    let program = "(Control c :default 0.5) (Trigger t) (if (fired? t) 9.0 (control c))";
+    let clock = Recording::ticks(TICKS);
+    for script in SCRIPTS {
+        let text = format!("{program}{script}");
+        assert_eq!(with(&text, &clock), with(program, &clock), "{script}");
+    }
+}
+
+/// PORT-29, SRC-16: a Control that nobody moves is its `:default`.
+#[test]
+fn a_control_nobody_moves_is_its_default() {
+    for value in [
+        "0.5",
+        "3",
+        "true",
+        "\"s\"",
+        ":k",
+        "(+ 0.1 0.2)",
+        "(seconds 2)",
+    ] {
+        assert_eq!(
+            ticks(&format!("(Control c :default {value}) (control c)")),
+            ticks(value),
+            "{value}"
+        );
+    }
+}
+
+/// PORT-20, PORT-26: three ways to read a Control give one value.
+#[test]
+fn a_control_is_an_output_of_show() {
+    let island = |head: &str, read: &str| {
+        format!(
+            "(Control c :default 0.5 :range [-1 1]) (Trigger t) \
+             (defisland a :tick 40 {head} :out [(n Float :init 0.0)] (send {read} -> n)) (port a n)"
+        )
+    };
+    for script in SCRIPTS {
+        let of = |head: &str, read: &str| ticks(&format!("{}{script}", island(head, read)));
+        let control = of("", "(control c)");
+        assert_eq!(of("", "(port show c)"), control, "{script}");
+        assert_eq!(of(":in [(c Float :from show)]", "c"), control, "{script}");
+    }
+}
+
+/// SRC-19, SRC-20, SRC-22: `(fired? t)` says whether events of the trigger came, however they are
+/// read.
+#[test]
+fn a_trigger_fires_where_its_events_come() {
+    for script in SCRIPTS {
+        let of = |head: &str, read: &str| {
+            ticks(&format!(
+                "(Control c :default 0.5) (Trigger t) \
+                 (defisland a :tick 40 {head} :out [(b Bool :init false)] (send {read} -> b)) \
+                 (port a b){script}"
+            ))
+        };
+        let fired = of("", "(fired? t)");
+        assert_eq!(of("", "(< 0 (count (port show t)))"), fired, "{script}");
+        let head = ":in [(presses (Events Unit) :from t)]";
+        assert_eq!(of(head, "(< 0 (count presses))"), fired, "{script}");
+        let head = ":in [(t (Events Unit) :from show)]";
+        assert_eq!(of(head, "(< 0 (count t))"), fired, "{script}");
+    }
+}
+
+/// SRC-18, ISLAND-25: `:owner`, the order of the marks and that of the declarations change nothing.
+#[test]
+fn owner_and_order_change_nothing() {
+    let read = "(if (fired? t) (- (control c)) (control c))";
+    for script in SCRIPTS {
+        let of = |tops: &str| ticks(&format!("{tops}{script}"));
+        let plain = of(&format!(
+            "(Control c :default 0.5 :range [0 1] :slew 0.1) (Trigger t) {read}"
+        ));
+        for other in [
+            format!("(Control c :default 0.5 :range [0 1] :slew 0.1 :owner :x) (Trigger t) {read}"),
+            format!("(Trigger t) (Control c :slew 0.1 :range [0 1] :default 0.5) {read}"),
+            format!("{read} (Trigger t) (Control c :range [0 1] :default 0.5 :slew 0.1)"),
+            format!(
+                "(Control b :default 1) (Trigger t) (Control c :default 0.5 :range [0 1] :slew 0.1) {read}"
+            ),
+        ] {
+            assert_eq!(of(&other), plain, "{other}{script}");
+        }
+    }
+}
+
+/// SRC-11: with a `:range` no value lies outside it.
+#[test]
+fn a_range_holds() {
+    for slew in ["", ":slew 0.02", ":slew 1.0"] {
+        for script in SCRIPTS {
+            let text = format!(
+                "(Control c :default 0.5 :range [-1.5 2] {slew}) (Trigger t) (control c){script}"
+            );
+            for x in floats(&text) {
+                assert!((-1.5..=2.0).contains(&x), "{text}: {x}");
+            }
+        }
+    }
+}
+
+/// SRC-14, SRC-15: with a `:slew` a Control goes at most its step in each tick of `show`, and there
+/// are two of these in one of `main` (PORT-27, ISLAND-23).
+#[test]
+fn a_slew_makes_no_jump() {
+    for (slew, seconds) in [("0.1", 0.1_f32), ("0.5", 0.5), ("2", 2.0)] {
+        for script in SCRIPTS {
+            let text = format!(
+                "(Control c :default 0.5 :range [0 1] :slew {slew}) (Trigger t) (control c){script}"
+            );
+            let step = 1.0 / (seconds * 120.0);
+            let seen = floats(&text);
+            for pair in seen.windows(2) {
+                let jump = (pair[1] - pair[0]).abs();
+                assert!(jump <= 2.0 * step + 4.0 * f32::EPSILON, "{text}: {jump}");
+            }
+        }
+    }
+}
+
+/// SRC-08: an input without `:from` reads what the script sends to it, as a Control reads its fader.
+#[test]
+fn an_open_input_reads_what_is_sent_to_it() {
+    let of = |tops: &str, script: &str| ticks(&format!("{tops} (port a n){script}"));
+    let input = of(
+        "(defisland a :tick 40 :in [(c Float :init 0.5)] :out [(n Float :init 0.0)] (send c -> n))",
+        "\n;; @ 0 a c 0.75\n;; @ 4 a c 0.25",
+    );
+    let control = of(
+        "(Control c :default 0.5) \
+         (defisland a :tick 40 :in [(c Float :from show)] :out [(n Float :init 0.0)] (send c -> n))",
+        "\n;; @ 0 c 0.75\n;; @ 4 c 0.25",
+    );
+    assert_eq!(input, control);
+}
