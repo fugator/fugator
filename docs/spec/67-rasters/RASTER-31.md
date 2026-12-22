@@ -122,17 +122,14 @@ def typed_params(node):
 
 
 def liftable(node):
-    """Are the types of the parameters and of the result of the defop written as Int, Float or Bool? One whose parameters
-    are not written so is E-FORM-03 (DEFOP-01)."""
-    if param_parts(defop_parts(node)[1]) is None:
-        return False
+    """Are the types of the parameters and of the result of the defop written as Int, Float or Bool?"""
     types = [p.items[1] for p in typed_params(node)] + [defop_parts(node)[2]]
     return all(is_name(x) and x.text in ('Int', 'Float', 'Bool') for x in types)
 
 
 def lifted_operators(trees, env):
     for name, value in list(env.values.items()):
-        if type(value) is Operator:
+        if type(value) is Operator and param_parts(defop_parts(value.node)[1]) is not None:      # else E-FORM-03 (DEFOP-01)
             env.values[name] = (Lifted if liftable(value.node) else NotLifted)(value.node, value.env)
 
 
