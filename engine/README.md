@@ -66,8 +66,11 @@ Every other program it stops at. In this order:
    error` instead: only the model's code chooses there (`AGENTS.md` rule 26; the question is #330).
 3. A block of modules (`;; ---`) stops for `modules`, a block with a script (`;; @`) for `sources`,
    and a name or field path with a `/` in it, other than the operator `/`, for `modules` again.
-4. A leaf that begins beyond ASCII stops it for `unicode`: whether it is a digit (READ-13,
-   READ-15) needs the tables of Unicode, which the engine does not have yet (#328).
+4. A leaf that begins, maybe after a minus sign, with a character that Unicode 14.0 does not know or
+   that cannot be seen stops it for `unicode`: the model does not know there whether it is a digit
+   (box `unicode` of `10-reading`), as it asks the tables of its Python, and Python 3.11 has those
+   of Unicode 14.0. Every other leaf the engine tells apart by a table of its own, made from the
+   newest Unicode (READ-13, READ-15, READ-22).
 5. Otherwise the first node in reading order whose part the engine lacks names the reason. A name
    that no `let` binds brings the part of that name: `library` for a function of the library, and
    `unknown name` for a name of no part and for a field path at the head of a call, which the model
@@ -113,6 +116,9 @@ Every other program it stops at. In this order:
      forward references in one line (#357);
    - `circle through prev`: whether a circle through a start value, or through what a `prev`
      computes, runs through a `prev` (#362);
+   - `capital and small letters`: whether a name that begins beyond ASCII begins with a capital or a
+     small letter (TICK-05, DEFOP-12), where that letter has no partner of the other kind, such as
+     `ß`, or is a sign or a number that looks like a letter (#454);
    - `findings on names`: how many findings a name bound more than twice gives, which binding a
      use of a name bound twice means, and whether anything is checked in a form not written as
      one (#357);
@@ -134,14 +140,16 @@ no compared program needs would fail the comparison (ADR-0054 sentence 7). So tw
 there although the model is never determined at them among those programs, because it is at
 others: `maps` and `call without a name` (#346), where the model reports an error elsewhere in the
 program, as in `1 (1 2)`. And some reasons stand nowhere, although outside the compared programs
-the engine meets them where the model gives a verdict: `line of a finding` (#342, #357), `line of
-a reading error` (#330), `literal beyond Float` (#363), where the model gives values, `more
-findings than the engine counts`, `holes` and `field path without a name` (#346), each where the
-program has an error beside the `_` or such a field path, and `rewrites` in the same way: the
-model reports the error, as in `(let [a (+ true 1)] (prev 1 2 3))`, and no sentence says that it
-comes before the box (#362). So do `code of a finding at reset-when or every-when` (#373) and
-`NR-88`, where the program has an error beside the open question, as in `(+ (pulse-every 0) 1)`
-(#362). `NR-93`, `depth`, `fn-flow` and `instances` have no line, as the model is not determined
+the engine meets them where the model gives a verdict: `unicode`, where a newer Python than 3.11
+runs the model and knows the character, `capital and small letters` (#454), `line of a finding`
+(#342, #357), `line of a reading error` (#330), `literal beyond Float` (#363), where the model
+gives values, `more findings than the engine counts`, `holes` and `field path without a name`
+(#346), each where the program has an error beside the `_` or such a field path, and `rewrites` in
+the same way: the model reports the error, as in `(let [a (+ true 1)] (prev 1 2 3))`, and no
+sentence says that it comes before the box (#362). So do `code of a finding at reset-when or
+every-when` (#373) and `NR-88`, where the program has an error beside the open question, as in
+`(+ (pulse-every 0) 1)` (#362). `NR-93`, `depth`, `fn-flow` and `instances` have no line, as the
+model is not determined
 at them among the programs compared, and neither have the limits of the engine. The stops at
 `non-finite` in a binding nobody needs that holds a `reset-when` with `(entered?)` in its body, or
 a `prev` in a branch that never runs, are what #377 asks (INCR-01, INCR-27). A list line for
@@ -157,6 +165,8 @@ src/lib.rs            fugator::run(program, recording): what the engine says to 
 src/read.rs           the reader: from the text a tree of leaves and brackets, each with its
                       line and place, and the counters of its size and depth (ADR-0053 sentence 5)
 src/leaf.rs           what a leaf is, by its text
+src/unicode/          which characters are digits: the table, what makes it, and the licence of
+                      Unicode for it
 src/block.rs          the lines of a block that say how it is taken: ;; ===, ;; --- and ;; @
 src/part.rs           the reasons to stop: the part a program needs next
 src/scope/            the expressions of a program: what each node is, what each name means, where

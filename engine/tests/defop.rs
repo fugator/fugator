@@ -106,6 +106,22 @@ fn a_parameter_has_the_value_of_its_argument() {
     }
 }
 
+/// DEFOP-12, READ-09: a letter beyond ASCII that is a capital or a small one counts like one of
+/// ASCII, at the head of a definition and of a call.
+#[test]
+fn a_letter_beyond_ascii_counts_like_one_of_ascii() {
+    let of = |name: &str| {
+        let program = format!("(defop {name} [(x Int)] -> Int (+ x (prev x 0)))\n({name} 1)");
+        run(&Program::new(&program), &Recording::ticks(TICKS))
+    };
+    for small in ["über", "é", "жук"] {
+        assert_eq!(of(small), of("over"), "{small}");
+    }
+    for capital in ["Über", "É", "Жук"] {
+        assert_eq!(of(capital), of("Over"), "{capital}");
+    }
+}
+
 /// TICK-05, DEFOP-12: a call on the top level whose head begins with a capital letter is a
 /// declaration, also where a `defop` has that name, so nothing hangs on what stands in it.
 #[test]

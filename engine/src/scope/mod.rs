@@ -32,7 +32,7 @@ use std::collections::{HashMap, HashSet};
 use crate::Finding;
 use crate::calls;
 use crate::hints;
-use crate::leaf::{self, Kind};
+use crate::leaf::{self, Initial, Kind};
 use crate::op::Op;
 use crate::part;
 use crate::read::{Bracket, Item, Tree};
@@ -43,6 +43,10 @@ pub(crate) use defop::{Declared, Defop};
 pub(crate) use function::FN_FINDINGS;
 pub(crate) use names::{CIRCLE, NAMES};
 pub(crate) use state::{CIRCLE_THROUGH_PREV, MANY_FINDINGS};
+
+/// The reason to stop where a name begins beyond ASCII and no rule says whether with a capital or a
+/// small letter (`leaf::initial`).
+const LETTERS: &str = "capital and small letters";
 
 /// The names of the seventeen core forms, which no program binds (LET-10).
 pub(crate) const CORE_FORMS: [&str; 17] = [
@@ -429,8 +433,12 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         // A declaration, whatever is defined: a call on the top level whose head begins with a
         // capital letter (TICK-05).
-        if head.starts_with(char::is_uppercase) && self.tree.tops().binary_search(&node).is_ok() {
-            return Err(part::of_head(head));
+        if self.tree.tops().binary_search(&node).is_ok() {
+            match leaf::initial(head) {
+                Initial::Capital => return Err(part::of_head(head)),
+                Initial::Unsaid => return Err(LETTERS),
+                Initial::Small | Initial::Neither => {}
+            }
         }
         // A core form is meant at the head whatever is bound (LET-10); every other name is a name
         // like any other, and a binding hides it (LET-08, LET-11).

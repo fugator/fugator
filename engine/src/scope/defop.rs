@@ -7,9 +7,9 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use super::{CORE_FORMS, Context, FN_FINDINGS, Frame, Role, Step, Walk, finding};
+use super::{CORE_FORMS, Context, FN_FINDINGS, Frame, LETTERS, Role, Step, Walk, finding};
 use crate::check::{LARGE_TYPES, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
-use crate::leaf::{self, Kind};
+use crate::leaf::{self, Initial, Kind};
 use crate::part;
 use crate::read::{Bracket, Item};
 
@@ -337,8 +337,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.out.findings.push(finding("E-NAME-04", named));
             }
             // DEFOP-12: at the definition, also where the name stands in the next line.
-            let small = name.starts_with(|c: char| c.is_ascii_lowercase());
-            if !small || name.starts_with("def") {
+            let initial = leaf::initial(name);
+            if initial == Initial::Unsaid {
+                self.unstated(LETTERS);
+            }
+            if initial != Initial::Small || name.starts_with("def") {
                 // Whether a form that is written wrong has this finding too, no rule says.
                 if self.unread.contains_key(&top) {
                     self.unstated(FN_FINDINGS);
@@ -553,7 +556,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             if let Some(default) = default {
                 match self.leaf(default).map(leaf::kind) {
                     Some(
-                        Kind::Name | Kind::FieldPath | Kind::Blank | Kind::NoNumber | Kind::Beyond,
+                        Kind::Name | Kind::FieldPath | Kind::Blank | Kind::NoNumber | Kind::Unsure,
                     ) => {
                         return Header::Lacks(DEFAULTS);
                     }
