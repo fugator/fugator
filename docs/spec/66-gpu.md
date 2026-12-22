@@ -381,7 +381,7 @@ def scan_readback(node, scope, owner, facts):
     if options is None:
         leave_open(facts, 'raster-signatures', f'readback in Zeile {node.line} mit einer Angabe, die kein Text nennt')
     elif ':scale' in options:
-        leave_open(facts, 'NR-81', f'readback in Zeile {node.line} mit :scale')
+        facts.note('scaled', node)
     if is_name(g) or begins_with_name(g):                # it looks back like a prev (GPU-49)
         facts.uses.append(resolve(g, scope, owner, True))
     else:
@@ -395,18 +395,29 @@ def scan_readback(node, scope, owner, facts):
 
 @typer('readback')
 def type_readback(node, t):
-    """The type of a readback: what it reads gets its type, which the checker does not know for a value on the GPU
-    (box raster-signatures in 67-rasters); the readback is a prev, and its start value alone gives it its type
-    (PREV-07). A number literal without a point there is an Int (PREV-08)."""
+    """The type of a readback: what it reads gets its type, which the checker does not know for a raster (box
+    raster-signatures in 67-rasters); the readback is a prev, and its start value alone gives it its type (PREV-07).
+    A number literal without a point there is an Int (PREV-08). Of a pool it reads a list (GPU-71), which gives an
+    empty list there its elements once the type of the pool is known; where the two do not fit, that rule stops."""
     if not any(n.path == node.path for n in t.facts.notes.get('readbacks', [])):
         return ANY
     start = readback_parts(node)[1]
-    t.give_up(*[type_of(a, t) for a in node.items[1:] if a is not start])     # a keyword has the type Keyword (TYPE-19)
+    read, *others = [type_of(a, t) for a in node.items[1:] if a is not start]     # a keyword has the type Keyword (TYPE-19)
+    t.give_up(*others)
     if start is None:
+        t.give_up(read)
         return ANY
     cell = type_of(start, t)
     for v in open_vars(cell):
-        unify(v, INT if v.number else ANY, t.trail)
+        if v.number:
+            unify(v, INT, t.trail)
+
+    def check():
+        whole = seen(read, t)
+        if whole.name == 'Pool':
+            unify(cell, Con('List', whole.args), t.trail)
+        t.give_up(read, cell)
+    t.known(read, check)
     return cell
 ```
 
@@ -425,6 +436,12 @@ Was `readback` liest, prüft der Prüfer wie jeden Ausdruck. Was im Typ des Star
 ![[GPU-50]]
 
 ![[GPU-51]]
+
+![[GPU-71]]
+
+![[GPU-72]]
+
+![[GPU-73]]
 
 ![[NR-78]]
 

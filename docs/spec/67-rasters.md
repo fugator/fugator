@@ -542,6 +542,8 @@ Was `texel` und `sample` lesen, ist ein Wert auf der GPU; im Delegate von `gener
 
 ![[RASTER-49]]
 
+![[RASTER-80]]
+
 ![[RASTER-61]]
 
 ![[RASTER-74]]

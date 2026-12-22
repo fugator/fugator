@@ -42,11 +42,11 @@ def delay_of(options):
 @form('readback')
 def eval_readback(node, env, run):
     g, start, options = readback_parts(node)
-    k = delay_of(options)
+    k, scale = delay_of(options), evaluate(options[':scale'], env, run) if ':scale' in options else None
     first = cell_of(node, env)                            # the cell of the name g reads, or of the readback itself
     if first[1] is None:
         run.fresh[first] = evaluate(g, env, run)
-        back(run.fresh[first], node)
+        back(run.fresh[first], node, scale)
     kept = (node.path, READBACK)
     begin = run.cells[kept] if kept in run.cells else evaluate(start, env, run)
     run.fresh[kept] = begin
@@ -56,7 +56,7 @@ def eval_readback(node, env, run):
             run.fresh[older] = run.cells[newer]
     if cells[-1] not in run.cells:
         return begin
-    value = back(read_from_cell(node, first, run.cells[cells[-1]]), node)
+    value = back(read_from_cell(node, first, run.cells[cells[-1]]), node, scale)
     one_kind(f'readback in Zeile {node.line}', (value, begin), ())     # the start value gives the type (66-gpu)
     return value
 ```
