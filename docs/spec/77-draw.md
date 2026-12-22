@@ -80,6 +80,8 @@ FIELDS.append(lambda value, name: dict(value.fields).get(name) if isinstance(val
 
 ![[NR-133]]
 
+![[DRAW-97]]
+
 ### Die Form
 
 Eine Kurve besteht aus kubischen Bezier-Stücken ([[DRAW-08]], [[DRAW-09]]); für alles, was `draw-strokes` aus ihr rechnet, zählt jedes Stück als 16 gerade Stücke ([[DRAW-15]]).
