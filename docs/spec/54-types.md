@@ -23,6 +23,7 @@ class Var:
     number: bool              # only Int or Float may stand for it: a number literal without a point, an operand of + - * / <
     use: object = None        # for the type one use of a name needs, the Binding; it gets its meaning when the uses meet (TYPE-02)
     to: object = None         # the type it stands for, once known
+    expected: int = None      # the line of the first place that expected it while it was not known (late_line)
 
 
 @dataclass(frozen=True)
@@ -53,9 +54,10 @@ def resolved(t):
 
 def seen(typ, t):
     """A type as far as it is known now: an open use of a name shows the type of the name, which its uses meet only
-    at the end (TYPE-02)."""
-    typ = resolved(typ)
-    while isinstance(typ, Var) and typ.use and typ.use in t.own and resolved(t.own[typ.use]) is not typ:
+    at the end (TYPE-02). Names that stand for each other can lead back to a use; then nothing has fixed the type yet."""
+    typ, passed = resolved(typ), []
+    while isinstance(typ, Var) and typ.use in t.own and typ not in passed:
+        passed.append(typ)
         typ = resolved(t.own[typ.use])
     return typ
 
@@ -169,7 +171,11 @@ class Typing:
         self.found.setdefault((code, line), Finding(code, line, text))
 
     def expect(self, want, got, line, text, code='E-TYP-09'):
-        """At this place a type is expected; is it another, that is a finding."""
+        """At this place a type is expected; is it another, that is a finding. A type not known yet remembers the line
+        of this place, for a check that waits for it (late_line)."""
+        for v in (resolved(want), resolved(got)):
+            if isinstance(v, Var) and v.expected is None:
+                v.expected = line
         if not unify(want, got, self.trail):
             self.unfit(want, got, line, f'{text}: erwartet {show_type(want)}, ist {show_type(got)}', code)
             self.give_up(want, got)
@@ -268,7 +274,7 @@ Was nicht mehr auf einen Typ wartet, prüft der Prüfer, bevor die Gebräuche si
 (not (filter 1 (fn [x] (x x))))
 ```
 
-Jeder Ausdruck bekommt seinen Typ, wie `scan` in [[20-expressions]] ihn liest: ein Zahlliteral ohne Punkt einen Typ, für den nur `Int` oder `Float` stehen kann ([[NUM-08]]), ein Name den Typ, den dieser Gebrauch braucht, eine Form oder eine Operation eines späteren Kapitels den, den ihr Eintrag in `TYPERS` sagt, ein Operator aus [[20-expressions]] den seiner Signatur ([[NUM-05]] bis [[NUM-09]]; `not` nimmt einen `Bool`, wie das Dokument zu [[ADR-0063]] am Beispiel `(if true 1 (not 3))` von [[IF-03]] sagt). `=` und `<` vergleichen zwei Werte eines Typs; steht eine Sammlung neben einem Element, ist es `E-TYP-06` ([[COLL-03]]), in der Zeile des Operators oder, ist die Sammlung ein Name, an diesem Namen, wo seine Gebräuche sich treffen ([[TYPE-02]]). `<` vergleicht Zahlen ([[NUM-07]]); an Funktionen ist es wie `=` `E-FUNKTION-04` ([[FN-27]]); was es an einem anderen Typ tut, etwa an `Bool`, an einer Liste oder einem Pool, sagt `Ord` der Bibliothek, und dort hält das Modell an `library` an. An einem Typparameter fragt [[NR-95]], welcher Befund gilt, wenn `:where` weder `Eq` noch `Ord` für ihn nennt. Ein Name, den nichts bindet, hält das Modell an `library` an, in jedem Zweig ([[ADR-0063]], F4). Ob ein Typ `=` hat und welches Feld ein Typ hat, prüft der Prüfer erst, wenn er den Typ kennt (`later`).
+Jeder Ausdruck bekommt seinen Typ, wie `scan` in [[20-expressions]] ihn liest: ein Zahlliteral ohne Punkt einen Typ, für den nur `Int` oder `Float` stehen kann ([[NUM-08]]), ein Name den Typ, den dieser Gebrauch braucht, eine Form oder eine Operation eines späteren Kapitels den, den ihr Eintrag in `TYPERS` sagt, ein Operator aus [[20-expressions]] den seiner Signatur ([[NUM-05]] bis [[NUM-09]]; `not` nimmt einen `Bool`, wie das Dokument zu [[ADR-0063]] am Beispiel `(if true 1 (not 3))` von [[IF-03]] sagt). `=` und `<` vergleichen zwei Werte eines Typs; steht eine Sammlung neben einem Element, ist es `E-TYP-06` ([[COLL-03]]), in der Zeile des Operators oder, ist die Sammlung ein Name, an diesem Namen, wo seine Gebräuche sich treffen ([[TYPE-02]]). `<` vergleicht Zahlen ([[NUM-07]]); an Funktionen ist es wie `=` `E-FUNKTION-04` ([[FN-27]]); was es an einem anderen Typ tut, etwa an `Bool`, an einer Liste oder einem Pool, sagt `Ord` der Bibliothek, und dort hält das Modell an `library` an. An einer Typvariable braucht `=` das Interface `Eq` und `<` das Interface `Ord`; nennt `:where` es nicht, ist das `E-TYP-13` am `defop` ([[IFACE-15]], [[IFACE-16]], [[NR-95]]). Ein Name, den nichts bindet, hält das Modell an `library` an, in jedem Zweig ([[ADR-0063]], F4). Ob ein Typ `=` hat und welches Feld ein Typ hat, prüft der Prüfer erst, wenn er den Typ kennt (`later`).
 
 Trifft der Typ eines Zahlliterals auf einen, den noch nichts festlegt, kann auch für diesen nur `Int` oder `Float` stehen. Hier steht `y` im `if` neben der `1`, und `(g true)` passt nicht:
 
@@ -339,8 +345,8 @@ def of_name(node, t, code='E-TYP-09'):
     if use.binding is None:
         leave_open(t.facts, 'library', f'Name {use.name} in Zeile {node.line}')    # F4: in every branch
         return ANY
-    if use.how == 'forward' and not use.in_prev or circled(use, t):
-        return ANY                # reported as E-NAME-01 or as a circle (LET-03, CYCLE-01); its type says nothing more
+    if use.how == 'forward' and not use.in_prev or use.how == 'unseen' or circled(use, t):
+        return ANY                # reported as E-NAME-01 or as a circle (LET-03, DEFOP-39, CYCLE-01); its type says nothing more
     if use.binding in t.own and resolved(t.own[use.binding]) == ANY:
         t.wanted.setdefault(use.binding, [])             # the name is used (unused)
         return fields_of(node, resolved(t.own[use.binding]), t)    # depends on a hole or on what only the library knows (TYPE-07)
@@ -521,8 +527,10 @@ def typing(facts):
         for body in facts.notes.get('bodies', []):     # the bodies of the other islands, each a body like main (60-islands)
             body_type(body, t)
         settle(t)
-        if has_function(main) and not t.found:          # an error already: wrong under each answer
-            leave_open(facts, 'NR-93', 'der Wert von main ist eine Funktion')
+        if isinstance(resolved(main), Con) and resolved(main).name == 'Fn':    # FN-32
+            t.report('E-FUNKTION-02', expressions(facts.top)[-1].line, f'der Wert von main ist eine Funktion, {show_type(main)}')
+        elif has_function(main) and not t.found:        # a function inside it, where the checker finds no error (box in chapter 50)
+            leave_open(facts, 'function-inside', f'im Wert von main steckt eine Funktion, {show_type(main)}')
         facts.notes['typing'] = t
         beside_unknown(t)                               # what the text shows may ask for the types (chapter 66)
     return facts.notes['typing']
@@ -571,8 +579,10 @@ def settle(t):
     for node, v in t.literals:
         if isinstance(resolved(v), Var):
             unify(v, INT, t.trail)
+        if resolved(v) == FLOAT:
+            literal_finite(node, t.facts)
         if resolved(v) == INT and not INT_MIN <= integer(node.text) <= INT_MAX:
-            leave_open(t.facts, 'NR-92', f'Literal {node.text} in Zeile {node.line} ist ein Int außerhalb des Bereichs')    # NUM-12
+            t.report('E-TYP-09', node.line, f'das Literal {node.text} ist ein Int außerhalb von -2147483648 bis 2147483647')    # NUM-12, NUM-19
     waiting(t)
     unused(t)
     for path, typ in t.types.items():
@@ -664,7 +674,7 @@ Was erst ein `Int` geworden ist, prüft er danach: Ein `Int` hat kein Feld `x` (
   n.x)
 ```
 
-Die Formen aus [[30-names]] bis [[50-fn]]: `let` und `do` haben den Typ ihres Körpers, `if` den seiner Zweige ([[TYPE-04]]), deren Bedingung ein `Bool` ist ([[IF-04]]); `prev` den seiner Zelle, die ihr Startwert allein festlegt ([[PREV-07]], [[PREV-08]]); ein `fn` ist eine Funktion; ein `for-each` gibt seinen Namen die Elemente seiner Sammlungen.
+Die Formen aus [[30-names]] bis [[50-fn]]: `let` und `do` haben den Typ ihres Körpers, `if` den seiner Zweige ([[TYPE-04]]), deren Bedingung ein `Bool` ist ([[IF-04]]); `prev` den seiner Zelle, die ihr Startwert allein festlegt ([[PREV-07]], [[PREV-08]]); ein `fn` ist eine Funktion; ein `for-each` gibt seinen Namen die Elemente seiner Sammlungen. Steht der Typ seines Körpers erst später fest, wartet die Prüfung seines Ergebnisses darauf; ihr Befund steht an der Stelle, die das Ergebnis zuerst erwartet hat, wie er dort stünde, wäre der Typ gleich bekannt (`late_line`).
 
 Auch die Teile einer Form, die falsch geschrieben ist, bekommen ihre Typen:
 
@@ -699,9 +709,9 @@ Auch `n`, wo der Prüfer dazu `E-FORM-03` meldet ([[EVERY-21]]); die Sitzung fra
 [('E-TYP-09', 1)]
 ```
 
-Nach einem Befund an einer Funktion legt nichts mehr fest, was in ihr offen ist, wie nach jedem Befund: Kein `E-TYP-01` kommt für den Parameter des `fn` dazu, weder am `if` noch in der Zelle:
+Nach einem Befund an einer Funktion legt nichts mehr fest, was in ihr offen ist, wie nach jedem Befund: Kein `E-TYP-01` kommt für den Parameter des `fn` dazu, weder am `if` noch in der Zelle. Im ersten Beispiel ist der Wert von `main` die Funktion, und das ist dazu `E-FUNKTION-02` in Zeile 1 ([[FN-32]]):
 
-```fuga finding=E-FUNKTION-01@2
+```fuga finding=E-FUNKTION-01@2,E-FUNKTION-02@1
 (let [f (fn [x] x)]
   (if true f f))
 ```
@@ -920,7 +930,9 @@ KEY_PARTS = []            # functions(type, typing) -> the types in it whose typ
 @typer('for-each')
 def type_for_each(node, t):
     """The names get the elements of their collections (EACH-02), the index is an Int (EACH-09), the key is a key
-    (EACH-20 to EACH-24); the result is Unit where the body is (EFFECT-05), else of the kind of the first collection (EACH-03)."""
+    (EACH-20 to EACH-24); the result is Unit where the body is (EFFECT-05), else of the kind of the first collection (EACH-03).
+    That waits until the type of the body is known; what the place of the for-each expects by then must fit it, and
+    a finding stands where that place is (late_line)."""
     if not any(n is node for n in t.facts.notes.get('for-eachs', [])):
         return ANY                                        # where scan stops at it, or E-FORM-03 (FORM-01)
     pairs, options, body = each_parts(node)
@@ -944,15 +956,26 @@ def type_for_each(node, t):
 
     def check():
         whole, first = seen(inner, t), seen(kinds[0], t)
+        line = late_line(result, node.line)
         if whole == UNIT_TYPE:
-            unify(result, UNIT_TYPE, t.trail)
+            t.expect(result, UNIT_TYPE, line, 'das Ergebnis des for-each')
         elif first.name == 'Pool':
-            t.expect(result, Con('Pool', (inner,)), node.line, 'das Ergebnis des for-each über einen Pool')
+            t.expect(result, Con('Pool', (inner,)), line, 'das Ergebnis des for-each über einen Pool')
             fixed_size(whole, node, t)
         else:
-            unify(result, Con('Events' if first.name == 'Events' else 'List', (inner,)), t.trail)
+            t.expect(result, Con('Events' if first.name == 'Events' else 'List', (inner,)), line, 'das Ergebnis des for-each')
     t.soon(check, ready)
     return no_function(result, node, t, 'E-FUNKTION-02', 'hat eine Funktion als Element')
+
+
+def late_line(typ, line):
+    """Where a check that waits for a type reports: at the first place that expected the type while it was not known,
+    as that place would have reported had the type been known (54-types); else at line."""
+    while isinstance(typ, Var):
+        if typ.expected is not None:
+            return typ.expected
+        typ = typ.to
+    return line
 
 
 def is_key(whole, t):
@@ -1085,9 +1108,19 @@ def type_from(node, t, rigid=None):
             return fn_type([type_from(a, t, rigid) for a in args[0].items], type_from(args[1], t, rigid))
         if head[:1].isupper() and head not in ('Op', 'Seq', 'Fn', *KNOWN) and not any(named(head, t) for named in NAMED):
             leave_open(t.facts, 'library', f'Typ {text_of(node)} in Zeile {node.line}')    # a size only there (TYPE-14)
+            for name in (n for a in args for n in lower_names(a) if rigid is not None):
+                rigid.setdefault(name.text, Con(name.text))    # a type variable in it is one of the signature (TYPE-08, IFACE-17)
             return ANY
     t.report('E-TYP-03', node.line, f'{text_of(node)} ist kein Typ')
     return ANY
+
+
+def lower_names(node):
+    """The names written in lowercase in a type, as deep as they stand."""
+    if is_name(node) and node.text[:1].islower():
+        yield node
+    for item in getattr(node, 'items', ()):
+        yield from lower_names(item)
 
 
 def substituted(typ, fresh):
@@ -1197,9 +1230,7 @@ def define_defops(t):
 
 
 def default(value, typ, t):
-    """A default is a literal or a function value (P2); what else it may be, NR-87 asks."""
-    if not (is_number(value) or is_bool(value) or is_string(value) or is_keyword(value) or is_call(value) and value.items[0].text == 'fn'):
-        leave_open(t.facts, 'NR-87', f'der Vorgabewert {text_of(value)} in Zeile {value.line}')
+    """A default has the type of its parameter (TYPE-05); what it may not do, DEFOP-38 and DEFOP-39 say."""
     t.expect(typ, type_of(value, t), value.line, 'der Vorgabewert')
 
 

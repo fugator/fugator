@@ -130,7 +130,7 @@ def frame(place, p):
     if (head_of(there) == 'for-each') != isinstance(place[cut], tuple):
         return None                                      # an element finds no body of an operator, nor the reverse
     if isinstance(place[cut], tuple):                    # an element, by its key and rank (SWAP-07, EACH-29)
-        inner = Pair(p.a, p.b, each_parts(here)[2], each_parts(there)[2])
+        inner = Pair(p.a, p.b, each_parts(for_each_at(p.a.facts, here.path))[2], each_parts(for_each_at(p.b.facts, there.path))[2])
         f = frame(place[cut + 2:], inner)
         return f and (f[0], there.path + place[cut:cut + 2] + f[1], f[2])
     f = frame(place[cut + 1:], Pair(p.a, p.b, [defop_of(p.a, here)], [defop_of(p.b, there)]))
@@ -228,7 +228,8 @@ def on_gpu(cells, side):
     """A swap does not take over a value on the GPU yet (box gpu-state)."""
     for (place, name), value in cells.items():
         if isinstance(value, Raster):
-            raise Unspecified('gpu-state', f'die Zelle in Zeile {node_at(side.facts, written(place)).line} hält einen Wert auf der GPU')
+            at = tuple(k for k in written(place) if not isinstance(k, tuple))     # the cell of an element: its for-each
+            raise Unspecified('gpu-state', f'die Zelle in Zeile {node_at(side.facts, at).line} hält einen Wert auf der GPU')
 
 
 def called(places, facts):
@@ -268,7 +269,7 @@ def port_types(trees):
 
 def sent_typed(s, b):
     """A message keeps the type of its port: where the swap changes that type, or the definition of a record or an
-    enum it names, E17 decides (box shapes)."""
+    enum it names (STORE-14), E17 decides (box shapes)."""
     before, after = port_types(s.islands.trees), port_types(b.trees)
     changes = {k for k in after if k in before and (
         before[k] != after[k] or named_definitions(s.islands.trees, after[k]) != named_definitions(b.trees, after[k]))}
@@ -276,23 +277,6 @@ def sent_typed(s, b):
         if letters and (sender, port) in changes:
             raise Unspecified('shapes', f'eine Nachricht an {port} hat den Typ {before[(sender, port)]}, '
                                         f'der Port in der neuen Fassung einen anderen')
-
-
-def named_definitions(trees, typ):
-    """The text of each definition of a record or an enum of the program that a type names, also of those their fields
-    and cases name."""
-    defined = {text_of(t.items[1]): t for t in trees if head_of(t) in ('defrecord', 'defenum')}
-    found, names = {}, words_in(typ or '')
-    while names:
-        name = names.pop()
-        if name in defined and name not in found:
-            found[name] = text_of(defined[name])
-            names += words_in(found[name])
-    return found
-
-
-def words_in(text):
-    return text.replace('(', ' ').replace(')', ' ').replace('[', ' ').replace(']', ' ').split()
 
 
 def swap(s, trees, confirm):
@@ -404,6 +388,14 @@ Ein Wert auf der GPU in einer Zelle hält am Kasten `gpu-state` an:
   s)
 ```
 
+Ebenso die Zelle eines Elements, das ein `for-each` über einer Liste von Rastern hält:
+
+```fuga clean open=gpu-state size=2x2 ticks=4
+(for-each [r [(generate (rel 1.0) (fn [p] 1.0))]] r)
+;; === swap 2
+(for-each [r [(generate (rel 1.0) (fn [p] 1.0))]] r)
+```
+
 ## Was ein Swap ändert
 
 ![[SWAP-15]]
@@ -421,7 +413,7 @@ Ein Wert auf der GPU in einer Zelle hält am Kasten `gpu-state` an:
 > Zustand auf der GPU über einen Swap oder einen Neustart: „GPU-Zustand auf Wunsch“ (kern 4.2 Nr. 4), was B1 Regel 1 flüchtig nennt. Das Modell hält an einer Zelle, die einen Wert auf der GPU hält, wenn ein Swap sie übernehmen soll; eine Island außer `main` mit einem Wert auf der GPU kennt es schon vorher nicht ([[67-rasters]]).
 
 > [!missing] shapes
-> Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt ([[SWAP-11]]). Das Modell hält an, wo eine Zelle oder der Port einer Nachricht, die schon gesendet ist, in der neuen Fassung einen anderen Typ hat.
+> Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt ([[SWAP-11]]). Das Modell hält an, wo eine Zelle oder der Port einer Nachricht, die schon gesendet ist, in der neuen Fassung einen anderen Typ hat oder wo die neue Fassung die Definition eines Records oder Enums ändert, den ihr Typ nennt.
 
 > [!missing] probation
 > Die Bewährungszeit, das Zurücknehmen eines Swaps, der Rückfall, Nachzügler und die Ablage, aus der ein Zweig zurückkommt (kern 7 Nr. 19, N19, E16 Regel 6). Im Modell gilt ein Swap, sobald er nicht abgelehnt ist, und nichts wird nachgespielt ([[STORE-27]]).

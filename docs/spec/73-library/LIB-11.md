@@ -26,17 +26,15 @@ Die 1 ist eine `Float` ([[NUM-07]]):
 (> 3 2 1)
 ```
 
-An einem Typparameter fragt `>` nur nach `<`, `<=` und `>=` auch nach `=` ([[LIB-12]], [[LIB-13]], [[NR-95]]):
+An einem Typparameter braucht `>` nur `Ord`, `<=` und `>=` auch `Eq` ([[LIB-12]], [[LIB-13]], [[IFACE-15]], [[IFACE-16]]):
 
 ```pycon
->>> def offen(text):
-...     facts = gather(read(text))
-...     typing(facts)
-...     return facts.undetermined
->>> offen('(defop f [(a t) (b t)] -> Bool (> a b))\n1')
-['NR-95: < am Typparameter t in Zeile 1']
->>> offen('(defop f [(a t) (b t)] -> Bool (<= a b))\n1')
-['NR-95: < am Typparameter t in Zeile 1', 'NR-95: = am Typparameter t in Zeile 1']
+>>> def vorschlag(text):
+...     return [f.text for f in typing(gather(read(text))).found.values()]
+>>> vorschlag('(defop f [(a t) (b t)] -> Bool (> a b))\n1')
+['f braucht (Ord t); schreibe :where [(Ord t)]']
+>>> vorschlag('(defop f [(a t) (b t)] -> Bool (<= a b))\n1')
+['f braucht (Ord t) (Eq t); schreibe :where [(Ord t) (Eq t)]']
 ```
 
 Funktionen haben kein `<` ([[FN-27]]):
