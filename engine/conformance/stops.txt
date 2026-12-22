@@ -1,4 +1,4 @@
-values and operators #305
+number of findings #305
 names and let #306
 tick, prev and if #307
 reset-when, every-when and entered? #308

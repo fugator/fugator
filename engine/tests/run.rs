@@ -7,6 +7,10 @@ use fugator::{Input, Outcome, Program, Recording, run};
 const TEXTS: &[&str] = &[
     "",
     "1",
+    "(+ 1 2.5)",
+    "(not 1)",
+    "(< (/ 1 0) 0)",
+    "(+ 1\n true)",
     "(",
     ")",
     "(let [n (+ (prev n 0) 1)] n)",
