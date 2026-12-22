@@ -182,6 +182,11 @@ impl Checker<'_, '_> {
                 (Given::Typed(a), Given::Typed(b)) => {
                     self.fixed_by_a_cell |= matches!(b, Type::Var(_)) && written.applied;
                     if !self.unify(a, b) {
+                        // Beside the finding on a cell that holds a function (FN-27), whether
+                        // another function in it is one of the types too, no rule says.
+                        if self.types.is_function(a) && self.types.is_function(b) {
+                            self.unstated(NUMBER_OF_FINDINGS);
+                        }
                         self.fault_on(&[a, b], "E-TYP-05", line);
                     }
                 }

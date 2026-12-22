@@ -69,16 +69,10 @@ impl Functions {
         for uses in &mut uses_of {
             uses.sort_unstable();
         }
-        let mut several = vec![0usize; nodes.len()];
-        for used in &scoped.uses {
-            let expression = scoped.bindings[used.binding].expression;
-            if uses_of[used.binding].len() > 1 && matches!(scoped.roles[expression], Role::Arg) {
-                several[used.node] += 1;
-            }
-        }
+        let several = several_uses_of_a_parameter(scoped, &uses_of);
         let mut shared = vec![0];
-        for (node, uses) in several.into_iter().enumerate() {
-            shared.push(shared[node] + uses);
+        for (node, several) in several.into_iter().enumerate() {
+            shared.push(shared[node] + usize::from(several));
         }
         Functions {
             expressions,
@@ -436,6 +430,43 @@ impl Checker<'_, '_> {
             self.fault("E-TYP-09", line);
         }
     }
+}
+
+/// Which nodes are a use of a parameter of a `fn`, itself or through other names, a `let` or an
+/// `if`, where one of the names on that way is used more than once.
+fn several_uses_of_a_parameter(scoped: &Scoped, uses_of: &[Vec<usize>]) -> Vec<bool> {
+    /// Whether the value of a node is that of a parameter, and over how many uses.
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    enum Way {
+        None,
+        Once,
+        Several,
+    }
+    let of_a_use = |ways: &[Way], binding: usize| {
+        let way = ways[scoped.bindings[binding].expression];
+        match way {
+            Way::Once if uses_of[binding].len() > 1 => Way::Several,
+            way => way,
+        }
+    };
+    let mut ways = vec![Way::None; scoped.roles.len()];
+    // An expression comes after what stands in it and after the bindings it can read.
+    for &id in &scoped.order {
+        ways[id] = match &scoped.roles[id] {
+            Role::Arg => Way::Once,
+            Role::Name(used) => of_a_use(&ways, scoped.uses[*used].binding),
+            Role::Body { body, .. } => body.last().map_or(Way::None, |&last| ways[last]),
+            Role::If {
+                then, otherwise, ..
+            } => ways[*then].max(ways[*otherwise]),
+            _ => Way::None,
+        };
+    }
+    let mut several = vec![false; scoped.roles.len()];
+    for used in &scoped.uses {
+        several[used.node] = of_a_use(&ways, used.binding) == Way::Several;
+    }
+    several
 }
 
 /// Whether two calls of the value of one name are among these nodes.
