@@ -559,7 +559,7 @@ Im Delegate von `generate` kennt der Prüfer den Typ von `p` nicht (Kasten `rast
 (generate (rel 1.0) (fn [p] (length (- p.uv.x 1.5))))
 ```
 
-Bei `dot` reicht dazu eine der beiden Seiten:
+Es reicht, wenn eines der beiden Argumente kein Vektor ist, wie hier an `dot`:
 
 ```fuga clean open=raster-signatures size=2x1
 (generate (rel 1.0) (fn [p] (dot p (vec2 1.0 0.0))))
