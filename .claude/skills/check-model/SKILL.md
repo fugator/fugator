@@ -63,6 +63,7 @@ Do not make a survivor disappear by rewriting the line so that the tool no longe
 - `Verdicts: … newly given` is growth: programs the model did not contain yet now have a verdict. If they stopped at an open question before, it is class C: a question is answered by a decision, never by code.
 - `inputs of sessions that stopped at an open question … now give a result or a fault of the program` is class C too: a question is answered by a decision, never by code.
 - `changed` or `withdrawn` means the model now says something else to a program it had already judged. That is never class A. Say in the pull request which rule or decision makes it right.
+- `no end within 30 s: N before, M now` counts the programs of examples and the inputs of sessions one side did not end in time. They have no verdict there, as at a box. Any `now` is an endless loop of your change, or a program too slow for an example.
 - `STOP` is not a class. The change removes a note or a file of the history, or alters the text of a decided decision. Undo that part.
 
 ## Reading `queue`

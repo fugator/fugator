@@ -1269,6 +1269,38 @@ def session_answered_new_input(root):
     append(planted(root, 'SELFTEST-02'), f'\n{FENCE}pycon\n>>> stop_at_question()\n{FENCE}')
 
 
+ENDLESS, ANSWERS = 'while True: pass', "facts.malformed.append((node.line, 'nur im Selbsttest'))"
+
+
+def without_end(root):
+    # the checker never ends at a program of an example: that side gives it no verdict, and risk goes on (#442)
+    without_drivers(root)
+    sub(planted(root, 'SELFTEST-02'), r"leave_open\(facts, 'NR-98', 'nur im Selbsttest'\)", ENDLESS)
+
+
+def end_found(root):
+    sub(planted(root, 'SELFTEST-02'), ENDLESS, ANSWERS)
+
+
+def end_known(root):
+    without_end(root)
+    end_found(root)
+
+
+def end_lost(root):
+    sub(planted(root, 'SELFTEST-02'), re.escape(ANSWERS), ENDLESS)
+
+
+def input_without_end(root):
+    # the same at an input of a session
+    without_drivers(root)
+    sub(planted(root, 'SELFTEST-02'), r"open_question\('NR-98', 'nur im Selbsttest'\)", ENDLESS)
+
+
+def input_end_found(root):
+    sub(planted(root, 'SELFTEST-02'), ENDLESS, 'return None')
+
+
 ERRATUM = '"2026-12-11, Kontext: statt „a“ lies „b“"'
 
 
@@ -1568,6 +1600,9 @@ RISKS = [
      session_answered_unseen, 'C', True),
     ('an input that only a new session holds gives a result where the model before stopped at an open question',
      no_input_at_question, session_answered_new_input, 'C', True),
+    ('the model gives a verdict where it never ended before', without_end, end_found, 'A', True),
+    ('the model no longer ends where it gave a verdict', end_known, end_lost, 'B', True),
+    ('an input of a session gives a result where the model never ended before', input_without_end, input_end_found, 'A', True),
     ('the delivery between islands changes', None, same_tick_delivery, 'B', True),
     ('the stop at an open question between islands is removed', islands_stop_planted, islands_stop_removed, 'C', True),
     ('a decided decision gets an entry under expects', None, decided_decision_expects, 'C', False),
