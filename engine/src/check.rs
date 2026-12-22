@@ -1919,6 +1919,12 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             {
                 checker.unstated(FN_FINDINGS);
             }
+            // Whether the `fn` has a finding of its own in its line where what its call gives does
+            // not fit, no rule says; in one line the two are one (#342).
+            let several_lines = counts.breaks[nodes.len()] > 0;
+            if several_lines && checker.faults.len() > before && over_a_call(tree, &known, id) {
+                checker.unstated(LINE_OF_A_FINDING);
+            }
             checker.spoil_at(tree, scoped, &known, id);
         }
         if expressions[id]
@@ -2089,11 +2095,16 @@ fn meets_another_call(
     called_twice: bool,
     id: usize,
 ) -> bool {
-    let through = match &tree.nodes()[id].item {
+    called_twice && over_a_call(tree, known, id) || calls_one_twice(scoped, id..scoped.ends[id])
+}
+
+/// Whether the type of something that stands in this node comes through a call of the value of a
+/// name.
+fn over_a_call(tree: &Tree<'_>, known: &[Node], id: usize) -> bool {
+    match &tree.nodes()[id].item {
         Item::Seq { children, .. } => children.iter().any(|&k| known[k].applied),
         Item::Leaf(_) => false,
-    };
-    through && called_twice || calls_one_twice(scoped, id..scoped.ends[id])
+    }
 }
 
 /// Whether two calls of the value of one name are among these nodes.
