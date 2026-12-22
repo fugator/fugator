@@ -96,7 +96,7 @@ An einem `match` liest er es wie am `if`, an einer Kette am letzten Schritt, und
 ```fuga finding=E-ZUSTAND-01@4
 (defenum Wahl (Fest (n Int)) (Offen))
 (defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
-(for-each [x (match (Offen) ((Fest n) [7]) ((Offen) (port takt e))) :key x]
+(for-each [x (match (Offen) ((Offen) (port takt e)) ((Fest n) [7])) :key x]
   (prev x 0))
 ```
 
@@ -123,6 +123,11 @@ Wo weder der Text noch der Typ zeigt, ob die Sammlung Events sind, hält das Mod
 ```fuga clean open=signatures
 (defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
 (for-each [x (merge (port takt e) (port takt e)) :key x] (prev x 0))
+```
+
+```fuga clean open=signatures
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(for-each [x (for-each [y (merge (port takt e) (port takt e))] 1) :key x] (prev x 0))
 ```
 
 ```fuga clean open=signatures

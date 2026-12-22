@@ -620,7 +620,7 @@ def shows_events(node, facts, seen=()):
     if head in ('let', '|>'):
         return shows_events(node.items[-1], facts, seen)
     if head == 'for-each':                               # one not written as such is E-FORM-03
-        return any(shows_events(each_parts(e)[0][0][1], facts, seen) for e in facts.notes['for-eachs'] if e.path == node.path)
+        return either([shows_events(each_parts(e)[0][0][1], facts, seen) for e in facts.notes['for-eachs'] if e.path == node.path])
     b = next((u.binding for u in facts.uses if u.path == node.path and '.' not in node.text), None)      # a field has a type of its own
     if b is not None and bound_by_let(b, facts) and b not in seen:
         return shows_events(let_parts(tree_at(facts, b.place))[1][b.index], facts, seen + (b,))
