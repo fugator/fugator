@@ -109,7 +109,7 @@ jobs:
             echo "same=true" >> "$GITHUB_OUTPUT"
           fi
       # The drivers run on Linux only; they gave the same lines on both systems (2026-12-16), and all-platforms runs
-      # them on Windows once a week (ADR-0101 sentence 7, if Johannes decides it).
+      # them on Windows once a week (ADR-0101 sentence 7).
       - run: python model/spec.py check ${{ (steps.inputs.outputs.same == 'true' || matrix.os == 'windows-latest') && '--no-drivers' || '' }}
       - &report
         name: Report the time
@@ -193,10 +193,16 @@ jobs:
           python-version: "3.13"
       - *inputs
       # Only the changes this pull request or push can touch (ADR-0103); mutation-nightly.yml makes all of them on main.
+      # Where the base cannot be read, such as after a run by hand, all of them here too.
       - if: steps.inputs.outputs.same != 'true'
         env:
           BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
-        run: python model/mutation.py --part ${{ matrix.part }}/4 --base "$BASE"
+        run: |
+          if git cat-file -e "$BASE^{commit}"; then
+            python model/mutation.py --part ${{ matrix.part }}/4 --base "$BASE"
+          else
+            python model/mutation.py --part ${{ matrix.part }}/4
+          fi
       - if: steps.inputs.outputs.same == 'true'
         run: echo "Model code, examples and tools are the same as at the base, so mutation gives what it gave there (ADR-0101)." | tee -a "$GITHUB_STEP_SUMMARY"
       - *report

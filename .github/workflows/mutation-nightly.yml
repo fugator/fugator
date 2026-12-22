@@ -2,8 +2,8 @@
 # only the changes it can touch (mutation.py --base, spec.yml); this run makes all of them, in four parts as
 # spec.yml did until then, and keeps one issue up to date: with a survivor it opens "mutation: n survivors on
 # main at <commit>" (kind:bug), or gives the open one the new list, and fails; with none it says so in that
-# issue and closes nothing. A night when main reads the same as at the last run that finished does not compute
-# again (spec.py unchanged, ADR-0101). The job may run up to 360 minutes and reports a time past its budget of
+# issue and closes nothing. A night when main reads the same as at the last run whose four parts all came to
+# their end does not compute again (spec.py unchanged, ADR-0101); a run by hand always does. The job may run up to 360 minutes and reports a time past its budget of
 # 150 minutes per part, as spec.yml does.
 name: mutation nightly
 
@@ -38,13 +38,18 @@ jobs:
         with:
           python-version: "3.13"
       - id: since
-        name: Ask whether main changed since the last run that finished
+        name: Ask whether main changed since the last run whose parts all came to their end
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          last=$(gh api "repos/${{ github.repository }}/actions/workflows/mutation-nightly.yml/runs?branch=main&status=completed&per_page=30" \
-            --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")][0].head_sha // empty')
-          echo "The last run that finished: ${last:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
+          runs="repos/${{ github.repository }}/actions"
+          last=
+          for run in $(gh api "$runs/workflows/mutation-nightly.yml/runs?branch=main&status=completed&per_page=30" --jq '.workflow_runs[] | "\(.id):\(.head_sha)"'); do
+            ended=$(gh api "$runs/runs/${run%%:*}/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.name == "issue") | .steps[] | select(.name == "See that every part came to its end" and .conclusion == "success")] | length')
+            if [ "$ended" -gt 0 ]; then last=${run##*:}; break; fi
+          done
+          echo "The last run whose parts all came to their end: ${last:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
           if [ "${{ github.event_name }}" = schedule ] && [ -n "$last" ] && python model/spec.py unchanged --base "$last" | tee -a "$GITHUB_STEP_SUMMARY"; then
             echo "same=true" >> "$GITHUB_OUTPUT"
           fi
@@ -93,18 +98,21 @@ jobs:
         with:
           pattern: mutation-*
           merge-multiple: true
+      # The job `since` of a later night looks for this step by its name.
+      - name: See that every part came to its end
+        run: |
+          for k in 1 2 3 4; do
+            if ! grep -q '^Result: ' "mutation-$k.txt" 2>/dev/null; then
+              echo "Part $k did not come to its end, so the issue stays as it is." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+          done
       - name: Keep the issue of the survivors up to date
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          for k in 1 2 3 4; do
-            if ! grep -q '^Result: ' "mutation-$k.txt" 2>/dev/null; then
-              echo "Part $k did not finish, so the issue stays as it is." | tee -a "$GITHUB_STEP_SUMMARY"
-              exit 1
-            fi
-          done
           cat mutation-*.txt | grep '^  SURVIVED ' | sort > survivors.txt || true
           n=$(wc -l < survivors.txt)
           at=${GITHUB_SHA::10}
@@ -113,7 +121,7 @@ jobs:
           if [ "$n" -gt 0 ]; then
             { echo "The full run of \`mutation.py\` on \`main\` at \`$at\` ($RUN) found $n changes no example notices:"
               echo; echo '```'; sed 's/^  //' survivors.txt; echo '```'; echo
-              echo "Each needs an example that notices it, or the code it changes goes (AGENTS.md rule 16, ADR-0103)."
+              echo "Each needs an example that notices it, written from the wording; or the code it changes makes no difference and goes; or the code decides what no text says, and it needs a question (AGENTS.md rules 5, 9 and 16, ADR-0103)."
             } > body.md
             if [ -n "$open" ]; then
               gh api -X PATCH "repos/$REPO/issues/$open" -f title="mutation: $n survivors on main at $at" > /dev/null

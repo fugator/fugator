@@ -1830,8 +1830,10 @@ def inputs(vault):
             sums[part].update((word if isinstance(word, bytes) else str(word).encode('utf-8')) + b'\0')
 
     for name, note in sorted(spec.notes.items()):
-        if note.type == 'chapter':
-            add('model code and examples', 'chapter', name, links_of(note.meta.get('needs')), [target for _, target in note.embeds])
+        if note.type == 'chapter':                      # its blocks and embeds in their order, which is the order they load in
+            order = sorted([(b.line, 'block', i) for i, b in enumerate(note.blocks) if b.lang in ('python', 'pycon', 'fuga')]
+                           + [(line, 'embed', target) for line, target in note.embeds], key=lambda entry: entry[0])
+            add('model code and examples', 'chapter', name, links_of(note.meta.get('needs')), [entry[1:] for entry in order])
         for b in note.blocks:
             if b.lang in ('python', 'pycon', 'fuga'):
                 add('model code and examples', name, note.type, b.lang, b.attrs, b.text)

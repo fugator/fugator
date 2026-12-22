@@ -308,6 +308,17 @@ def base_names(target):
     return {target.id} if isinstance(target, ast.Name) else set()
 
 
+def bound(node):
+    """The names a statement on the top level binds there: a function or class, what it imports, and each name of its
+    targets, also in a tuple."""
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return {node.name}
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        return {(a.asname or a.name).split('.')[0] for a in node.names}
+    targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, (ast.AugAssign, ast.AnnAssign, ast.For)) else []
+    return set().union(*[base_names(target) for target in targets])
+
+
 def written(node):
     """The names a statement writes into: what it assigns to, and x where it calls a method of x."""
     out = set()
@@ -327,9 +338,11 @@ def widened(notes, lines):
     top level is among them, each function or class it names, as a whole, and each line that names a name on the top
     level it writes into."""
     tops = [(note, node, span) for note in notes for node, span in statements(note)]
-    defined = {node.name: span for _, node, span in tops if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
-    names = {x.id for _, node, _ in tops for x in ast.walk(node) if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store)
-             and x.col_offset == node.col_offset} | set(defined)        # bound on the top level, roughly
+    defined = {}                                         # a name may stand in more than one note: all of them
+    for _, node, span in tops:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            defined.setdefault(node.name, set()).update(span)
+    names = set().union(*[bound(node) for _, node, _ in tops])
     out, writes = set(lines), set()
     for note, node, span in tops:
         if not span & lines:

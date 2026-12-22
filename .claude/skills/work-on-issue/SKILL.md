@@ -42,7 +42,7 @@ What waits for Johannes is a note in the vault: `python model/spec.py queue`. Wh
 ## Before the pull request
 
 9. While you work, check with `python model/spec.py check --no-drivers` and `python model/spec.py run PROGRAM` (AGENTS.md rules 35 and 36). Before the pull request run, in this order: `python model/mutation.py --base origin/main` if model code changed, `python model/selftest.py` if anything under `model/` changed, and last the full `python model/spec.py check`, once. If `python model/spec.py unchanged --base origin/main` says the same, `mutation.py` need not run and `check --no-drivers` is the full `check` (ADR-0101). When the open pull request changes, `mutation.py` and `selftest.py` run again as before, and for `check` the run of `check --no-drivers` before the push is enough; the change is then done only once a full `check` has printed `Result: ok` on the last commit of the pull request, at GitHub, which does not check a draft, or locally, and your report names that run with its commit (step 11, AGENTS.md rule 38).
-10. Run `python model/spec.py risk --base origin/main`. It prints the class and the reasons.
+10. Run `python model/spec.py risk --base origin/main`. It prints the class and the reasons. Where `python model/spec.py unchanged --base origin/main` says the same, `--no-verdicts` gives the same class (ADR-0101).
     - A: growth. Nothing decided is touched, and no verdict the model already gave changes.
     - B: the judge or the rules of work change, or a verdict already given changes.
     - C: something decided is touched, a status is given that only Johannes gives, programs that stopped at an open question get a verdict, or an input of a `pycon` block that stopped at one now gives a result or a fault of the program.

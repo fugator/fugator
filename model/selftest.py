@@ -1857,6 +1857,19 @@ def shared_code_changed(root):
     sub(root / 'docs' / 'spec' / '99-selftest' / 'SELFTEST-08.md', r'^    return doubled\(2\)$', '    return doubled(1) + 2')
 
 
+def shared_tuple(root):
+    """SELFTEST-08 binds two names in one statement, and a second example of it reaches a function of SELFTEST-07 that names
+    the second; the statement changes in its first value only. Each line that names what it writes into is one the branch can
+    touch, the second name too (ADR-0103 sentence 2)."""
+    shared_code(root)
+    folder = root / 'docs' / 'spec' / '99-selftest'
+    sub(folder / 'SELFTEST-07.md', r'^    return x \+ x$', '    return x + x\n\n\ndef plus_two(x):\n    return x + TWO')
+    sub(folder / 'SELFTEST-08.md', r'^## Modell$', f'{FENCE}pycon\n>>> plus_two(1)\n3\n{FENCE}\n\n## Modell')
+    sub(folder / 'SELFTEST-08.md', r'^def four\(\):$', 'ONE, TWO = 1, 2\n\n\ndef four():')
+    unchanged_base(root)
+    sub(folder / 'SELFTEST-08.md', r'^ONE, TWO = 1, 2$', 'ONE, TWO = 0, 2')
+
+
 def shared_code_new_example(root):
     """SELFTEST-08 gets a second example: an example that is new can only notice more, so the branch touches nothing in
     SELFTEST-07."""
@@ -1884,6 +1897,17 @@ def wording_only(root):
     unchanged_base(root)
     sub(planted(root, 'SELFTEST-01'), r'^> Diese Regel legt nur der Selbsttest an\.$', '> Diese Regel sagt der Selbsttest anders.')
     sub(planted(root, 'SELFTEST-01'), r'^status: proposed$', 'status: interpretation')
+
+
+def block_moved(root):
+    """The chapter of the fixture holds a block of code after its first embed at the base and before it in the copy: the
+    same blocks and embeds, loaded in another order."""
+    chapter = planted(root, '99-selftest')
+    embed, block = '![[SELFTEST-01]]', f'{FENCE}python\nSELFTEST_ORDER = 1\n{FENCE}'
+    sub(chapter, r'^!\[\[SELFTEST-01\]\]$', f'{embed}\n\n{block}')
+    unchanged_base(root)
+    text = chapter.read_text(encoding='utf-8')
+    chapter.write_text(text.replace(f'{embed}\n\n{block}', f'{block}\n\n{embed}'), encoding='utf-8')
 
 
 def another_example(root):
@@ -1932,6 +1956,9 @@ CALLS = [
     ('unchanged calls a change of an example a change of model code and examples',
      ['unchanged', '--base', '{work}/unchanged-base-selftest'],
      'Inputs of the drivers, mutation and the verdicts of risk: changed: model code and examples', another_example),
+    ('unchanged calls a block of code moved past an embed a change of model code and examples, since it loads in another order',
+     ['unchanged', '--base', '{work}/unchanged-base-selftest'],
+     'Inputs of the drivers, mutation and the verdicts of risk: changed: model code and examples', block_moved),
     ('unchanged calls a change of a block small a change of the small programs',
      ['unchanged', '--base', '{work}/unchanged-base-selftest'],
      'Inputs of the drivers, mutation and the verdicts of risk: changed: small programs', another_small_block),
@@ -1941,12 +1968,17 @@ CALLS = [
      'Inputs of the drivers, mutation and the verdicts of risk: changed: tools', another_tool),
     ('check --no-examples runs no example, also not one that fails, and says so (ADR-0102)',
      ['check', '--no-drivers', '--no-examples'], 'Examples: not run (--no-examples)', failing_example),
+    ('check --no-examples is ok where only an example that did not run fails (ADR-0102)',
+     ['check', '--no-drivers', '--no-examples'], 'Result: ok', failing_example),
     ('check --no-examples does not go with --with, which compares what the examples give (ADR-0102)',
      ['check', '--no-drivers', '--no-examples', '--with', 'SELFTEST-01'],
      '--no-examples and --with do not go together: --with compares what the examples give', None),
     ('mutation --base makes a change that only an example of another note notices, through code the branch changes (ADR-0103)',
      ['mutation.py', '--only', 'SELFTEST-07', '--base', '{work}/unchanged-base-selftest'],
      'Changes: 1 in 1 notes, noticed: 1, survived: 0', shared_code_changed),
+    ('mutation --base makes a change at a line that names the second name of a tuple a changed statement binds (ADR-0103)',
+     ['mutation.py', '--only', 'SELFTEST-07', '--base', '{work}/unchanged-base-selftest'],
+     'Changes: 1 in 1 notes, noticed: 1, survived: 0', shared_tuple),
     ('mutation --base leaves out a change the branch cannot touch, here where only a new example came (ADR-0103)',
      ['mutation.py', '--only', 'SELFTEST-07', '--base', '{work}/unchanged-base-selftest'],
      'Changes: 0 in 1 notes, noticed: 0, survived: 0', shared_code_new_example),
