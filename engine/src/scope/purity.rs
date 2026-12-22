@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use super::names::circles;
 use super::state::MOST_IN_STARTS;
-use super::{Context, FN_FINDINGS, MANY_FINDINGS, Role, Target, Walk, finding};
+use super::{Context, FN_FINDINGS, MANY_FINDINGS, RECORD_FINDINGS, Role, Target, Walk, finding};
 use crate::check::RENEWED;
 
 /// The reason to stop where the model does not compute an operator with state at several places
@@ -226,12 +226,13 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// PURE-19, PURE-10: what is not pure in the body of a `defop` that promises to be, at the
     /// cell or at the call that leads to one. PURE-27, PURE-24: the same places in a recursive
     /// operator with state. A body that is both has a finding for each (PURE-56), a call one of
-    /// each (PURE-57).
+    /// each (PURE-57). PURE-22, PURE-45: the same places in a method of an instance, and what
+    /// reads something of its surroundings there.
     fn places_of_a_defop(&mut self) {
         let mut found = Vec::new();
         for defop in &self.out.defops {
             let recursive = defop.circle.is_some() && defop.stateful;
-            if !defop.pure && !recursive {
+            if !defop.pure && !recursive && !defop.free {
                 continue;
             }
             let mut names = HashSet::new();
@@ -269,7 +270,15 @@ impl<'t, 'a> Walk<'t, 'a> {
                         false
                     }
                     // DEFOP-19: in an own branch it is state, also behind a `fn` (FN-02).
-                    Role::Entered { branch, .. } => branch.or(outside).is_some(),
+                    Role::Entered { branch, .. } => defop.free || branch.or(outside).is_some(),
+                    // Whether a bare name that reads where it stands (FN-16) is what a method may
+                    // not have, no rule says.
+                    Role::Bare { defop: named, .. } => {
+                        if defop.free && self.out.defops[named].reads {
+                            self.out.unstated.get_or_insert(RECORD_FINDINGS);
+                        }
+                        false
+                    }
                     Role::Call {
                         defop: called,
                         branch,
@@ -286,7 +295,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                         } else {
                             !stays && callee.stateful
                         };
-                        state || callee.reads && branch.is_some()
+                        state || callee.reads && (defop.free || branch.is_some())
                     }
                     _ => false,
                 };
@@ -294,6 +303,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     let line = self.line(node);
                     found.extend(defop.pure.then_some(("E-REIN-06", line)));
                     found.extend(recursive.then_some(("E-REKURSION-01", line)));
+                    found.extend(defop.free.then_some(("E-FREI-01", line)));
                 }
             }
             if unsure {

@@ -9,9 +9,9 @@
 use super::cells::Key;
 use super::literal::literal;
 use super::{Task, Walk};
-use crate::column::{Code, Column};
+use crate::column::Column;
 use crate::read::Item;
-use crate::scope::Role;
+use crate::scope::{Declared, Role};
 
 /// The number of the instance of the top level.
 pub(super) const TOP: usize = 0;
@@ -38,9 +38,11 @@ pub(super) struct Frame {
     deep: usize,
     /// The first node of its code: the `defop`, the `fn`, or 0 for the top level.
     base: usize,
+    /// What the type variables of its operator stand for.
+    pub(super) types: Types,
     /// For the call of a `fn`, the instance the `fn` stands in: what its code does not hold is
     /// found there (FN-03).
-    around: Option<usize>,
+    pub(super) around: Option<usize>,
     /// A column for each node of its code that has been computed.
     columns: Vec<Option<Column>>,
     /// The branch of an `if` that is the context of `(entered?)` around the call, none on the top
@@ -56,6 +58,7 @@ impl Frame {
         Frame {
             deep: 0,
             base: 0,
+            types: Types::default(),
             around: None,
             columns: vec![None; nodes],
             branch: None,
@@ -72,10 +75,26 @@ impl Frame {
     }
 }
 
+/// The types that the type variables of an operator stand for in a call of it (TYPE-18).
+#[derive(Default)]
+pub(super) struct Types {
+    /// The first of the variables, which stand in a row.
+    pub(super) first: usize,
+    pub(super) of: Vec<Declared>,
+}
+
+impl Types {
+    pub(super) fn get(&self, variable: usize) -> Option<&Declared> {
+        self.of.get(variable.checked_sub(self.first)?)
+    }
+}
+
 /// What a call computes, and where its code stands: as [`crate::column::Function`], where a
 /// `defop` stands in no instance.
 pub(super) struct Callee {
-    pub(super) code: Code,
+    /// The `fn`, the `defop` or the method of an instance.
+    pub(super) node: usize,
+    pub(super) types: Types,
     pub(super) around: Option<usize>,
     pub(super) branch: Option<Key>,
     pub(super) reader: Option<Key>,
@@ -125,17 +144,15 @@ impl Walk<'_, '_> {
         let (instance, _) = at;
         let scoped = self.scoped;
         let callee = self.cells.instance(at);
-        let (base, params, recursive) = match of.code {
-            Code::Defop(defop) => {
-                let defop = &scoped.defops[defop];
-                (defop.node, &defop.params, defop.circle.is_some())
+        let base = of.node;
+        // A default stands in the definition, in no instance, and is a literal (DEFOP-30).
+        let (params, defaults, recursive) = match &scoped.roles[base] {
+            Role::Fn { params, .. } => (params, &[][..], false),
+            Role::Defop(defop) => {
+                let defop = &scoped.defops[*defop];
+                (&defop.params, &defop.defaults[..], defop.circle.is_some())
             }
-            Code::Fn(node) => {
-                let Role::Fn { params, .. } = &scoped.roles[node] else {
-                    unreachable!("the code of a fn")
-                };
-                (node, params, false)
-            }
+            _ => unreachable!("a call computes a body"),
         };
         let places = scoped.ends[base] - base;
         self.places += places;
@@ -149,20 +166,16 @@ impl Walk<'_, '_> {
         let mut frame = Frame {
             deep,
             base,
+            types: of.types,
             around: of.around,
             columns: vec![None; places],
             branch: of.branch,
             reader: of.reader,
         };
-        // A default stands in the definition, in no instance, and is a literal (DEFOP-30).
-        let defaults = match of.code {
-            Code::Defop(defop) => &scoped.defops[defop].defaults[..],
-            Code::Fn(_) => &[],
-        };
         for (&arg, &param) in args.iter().zip(params) {
             let column = match self.tree.nodes()[arg].item {
                 Item::Leaf(text) if defaults.contains(&Some(arg)) => {
-                    literal(text, self.floats[arg], active.to_vec())
+                    literal(text, self.typed.floats[arg], active.to_vec())
                 }
                 _ => self.column((instance, arg)).expect("computed").clone(),
             };

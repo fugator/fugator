@@ -9,6 +9,7 @@
 //!   (`42-reset-when`, `44-every-when`, `46-entered`);
 //! - [`function`]: `fn` (`50-fn`);
 //! - [`defop`]: definitions, their signatures and their calls (`52-defop`);
+//! - [`interface`]: interfaces, their instances and `derive` (`59-interfaces`);
 //! - [`record`]: records and enums, what builds a value of one, and `with` (`56-records`);
 //! - [`matching`]: `match` and its patterns (`58-match`);
 //! - [`purity`]: where state arises over the calls (`53-purity`);
@@ -24,6 +25,7 @@ mod branch;
 mod defop;
 mod eager;
 mod function;
+mod interface;
 mod matching;
 mod names;
 mod purity;
@@ -46,9 +48,10 @@ use record::Builder;
 
 pub(crate) use defop::{Declared, Defop};
 pub(crate) use function::FN_FINDINGS;
+pub(crate) use interface::{Interface, Variable};
 pub(crate) use matching::MATCH_ENTRY;
 pub(crate) use names::{CIRCLE, NAMES};
-pub(crate) use record::{Defined, KEYWORD_AS_VALUE, Parts, RECORD_FINDINGS};
+pub(crate) use record::{Defined, Equality, KEYWORD_AS_VALUE, Parts, RECORD_FINDINGS};
 pub(crate) use state::{CIRCLE_THROUGH_PREV, MANY_FINDINGS};
 
 /// The names of the seventeen core forms, which no program binds (LET-10).
@@ -170,11 +173,11 @@ pub(crate) enum Role {
     Misused,
     /// Not written as its form says (FORM-01), or without an argument it needs (DEFOP-34).
     Broken,
-    /// A `defop` on the top level: this one of [`Scoped::defops`]. It gives no value and is no
-    /// expression of `main` (TICK-03).
+    /// A `defop` on the top level or a method in an instance: this one of [`Scoped::defops`]. It
+    /// gives no value and is no expression of `main` (TICK-03).
     Defop(usize),
-    /// A definition of a type on the top level: it gives no value and is no expression of `main`
-    /// (REC-14).
+    /// A definition of a type or an interface on the top level, an instance or a `derive`: it gives
+    /// no value and is no expression of `main` (REC-14, IFACE-06).
     Definition,
     /// A value of a record is built (REC-01): its type, and each value with the number of the field
     /// before it, in the order of the fields where every field has its value once.
@@ -320,8 +323,15 @@ pub(crate) struct Scoped {
     pub(crate) ends: Vec<usize>,
     /// For the expression of a binding with a cell, the leaf of its name.
     cell_names: Vec<Option<usize>>,
-    /// The `defop` on the top level, in reading order.
+    /// The `defop` on the top level and the methods of interfaces and instances, in reading order.
     pub(crate) defops: Vec<Defop>,
+    /// The variables of the types in their signatures (TYPE-08).
+    pub(crate) variables: Vec<Variable>,
+    /// The interfaces, in reading order.
+    pub(crate) interfaces: Vec<Interface>,
+    /// An instance is a second one, or a method of one does not fit (IFACE-05, IFACE-09): whether
+    /// what is in it has findings of its own, no rule says.
+    pub(crate) wrong_instances: bool,
     /// The definitions on the top level that are not read: no expressions of `main` either.
     unread: HashSet<usize>,
     /// The records and enums, in reading order.
@@ -376,6 +386,8 @@ struct Context {
 enum Step {
     Enter(usize, Context),
     Leave(usize),
+    /// A method of an instance.
+    Method(usize),
     /// A branch of a `match`: its bracket, the value and the context of the `match`.
     Branch(usize, usize, Context),
     /// The expressions of this many pairs of a `let` are behind.
@@ -418,6 +430,15 @@ struct Walk<'t, 'a> {
     defined: HashMap<&'a str, Result<usize, &'static str>>,
     /// The definitions on the top level that are not read, by their node.
     unread: HashMap<usize, Header>,
+    /// How many definitions each name of an operator has, and whether one of them is a method.
+    namings: HashMap<&'a str, (usize, bool)>,
+    /// The interfaces by their names (REC-14); none where the engine does not know which one is
+    /// meant.
+    interfaces: HashMap<&'a str, Result<usize, &'static str>>,
+    /// For each instance, its methods.
+    methods: HashMap<usize, Vec<usize>>,
+    /// Each `derive` of `Eq` that is not the first for a record, with its type.
+    derives: Vec<(usize, Declared)>,
     /// The types that records and enums define, by their names, which hold in the whole program
     /// (REC-14); none where the engine does not know which one is meant.
     types: HashMap<&'a str, Result<usize, &'static str>>,
@@ -459,6 +480,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             match step {
                 Step::Enter(node, context) => self.enter(node, context)?,
                 Step::Leave(node) => self.out.order.push(node),
+                Step::Method(node) => self.operator(node),
                 Step::Branch(node, value, context) => self.branch_of_a_match(node, value, context)?,
                 Step::Ready(frame, pairs) => self.frames[frame].ready = pairs,
                 Step::Body(frame) => self.frames[frame].in_body = true,
@@ -534,7 +556,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             // this one is not (DEFOP-31, DEFOP-32), unless a program may bind a head of a chain.
             "|>" => self.broken_chain(node),
             "defop" => self.definition(node),
-            "defrecord" | "defenum" => self.type_definition(node),
+            "defrecord" | "defenum" | "definterface" | "derive" => self.type_definition(node),
+            "instance" => self.instance_form(node),
             "with" => {
                 self.with_form(node, children, context);
                 Ok(())
@@ -689,6 +712,9 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
             ends: Vec::new(),
             cell_names: Vec::new(),
             defops: Vec::new(),
+            variables: Vec::new(),
+            interfaces: Vec::new(),
+            wrong_instances: false,
             unread: HashSet::new(),
             types: Vec::new(),
         },
@@ -704,6 +730,10 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
         in_starts: 0,
         defined: HashMap::new(),
         unread: HashMap::new(),
+        namings: HashMap::new(),
+        interfaces: HashMap::new(),
+        methods: HashMap::new(),
+        derives: Vec::new(),
         types: HashMap::new(),
         builders: HashMap::new(),
         fns: Vec::new(),

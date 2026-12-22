@@ -133,16 +133,17 @@ impl Data {
     }
 
     /// In each lane whether the two values are equal: numbers, `Bool`, `String` and `Keyword` by
-    /// themselves, two values of an enum in one case with equal payloads (IFACE-01). The walk is as
+    /// themselves, two values of an enum in one case with equal payloads (IFACE-01), two of a record
+    /// field by field (IFACE-14). The walk is as
     /// deep as types lie in one another.
-    pub(crate) fn equal(&self, other: &Data) -> Vec<bool> {
+    pub(crate) fn equal(&self, other: &Data, lanes: usize) -> Vec<bool> {
         fn each<T: PartialEq>(a: &[T], b: &[T]) -> Vec<bool> {
             a.iter().zip(b).map(|(a, b)| a == b).collect()
         }
         fn all(lanes: usize, a: &[Data], b: &[Data]) -> Vec<bool> {
             let mut equal = vec![true; lanes];
             for (a, b) in a.iter().zip(b) {
-                for (all, one) in equal.iter_mut().zip(a.equal(b)) {
+                for (all, one) in equal.iter_mut().zip(a.equal(b, lanes)) {
                     *all &= one;
                 }
             }
@@ -154,13 +155,15 @@ impl Data {
             (Data::Float(a), Data::Float(b)) => each(a, b),
             (Data::Bool(a), Data::Bool(b)) => each(a, b),
             (Data::String(a), Data::String(b)) | (Data::Keyword(a), Data::Keyword(b)) => each(a, b),
+            // IFACE-14.
+            (Data::Record(a), Data::Record(b)) => all(lanes, &a.fields, &b.fields),
             (Data::Case(a), Data::Case(b)) => {
                 let mut equal = each(&a.case, &b.case);
                 for (case, payloads) in a.payloads.iter().zip(&b.payloads).enumerate() {
                     let (Some(x), Some(y)) = payloads else {
                         continue;
                     };
-                    for (lane, same) in all(a.case.len(), x, y).into_iter().enumerate() {
+                    for (lane, same) in all(lanes, x, y).into_iter().enumerate() {
                         equal[lane] &= same || a.case[lane] != case;
                     }
                 }
@@ -244,26 +247,18 @@ fn size(parts: &[Data]) -> usize {
         .fold(1, |all, part| usize::saturating_add(all, part.size()))
 }
 
-/// A function value (FN-05): its code, which is fixed by the text, and where it stands, where it
-/// takes what it captures (FN-03) and reads its context (FN-04, FN-16).
+/// A function value (FN-05): the `fn` or the bare name it comes from, and where that stands, where
+/// it takes what it captures (FN-03) and reads its context (FN-04, FN-16).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Function {
-    pub(crate) code: Code,
+    /// The `fn`, or the name of a `defop` or a method as a value (FN-16).
+    pub(crate) node: usize,
     /// The instance it stands in.
     pub(crate) instance: usize,
     /// The context of `(entered?)` there: the branch and the `every-when`, each with its
     /// instance.
     pub(crate) branch: Option<(usize, usize)>,
     pub(crate) reader: Option<(usize, usize)>,
-}
-
-/// The code of a function value.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Code {
-    /// The `fn` at this node.
-    Fn(usize),
-    /// The `defop` of this number, named as a value (FN-16).
-    Defop(usize),
 }
 
 /// A column with its masks.

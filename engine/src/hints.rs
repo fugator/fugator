@@ -266,11 +266,20 @@ impl Flow<'_> {
         let mut todo = vec![(defop, param, false)];
         let mut seen = HashSet::new();
         let (mut other, mut passed) = (false, false);
+        let mut several = false;
         while let Some((defop, param, outside)) = todo.pop() {
             if !seen.insert((defop, param, outside)) {
                 continue;
             }
             let of = &self.scoped.defops[defop];
+            // Which instance the call takes, its type says (IFACE-11), which is not known here.
+            if let Some((interface, number)) = of.method {
+                let instances = self.scoped.interfaces[interface].instances.values();
+                let methods: Vec<usize> = instances.filter_map(|of| of[number]).collect();
+                several |= methods.len() > 1;
+                todo.extend(methods.into_iter().map(|of| (of, param, outside)));
+                continue;
+            }
             let Some(binding) = self.binding[of.params[param]] else {
                 continue;
             };
@@ -286,7 +295,7 @@ impl Flow<'_> {
                 }
             }
         }
-        (other || !passed).then_some(other)
+        (if other { !several } else { !passed }).then_some(other)
     }
 }
 

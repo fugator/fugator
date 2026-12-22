@@ -177,7 +177,7 @@ impl Checker<'_, '_> {
                 if open
                     || args
                         .iter()
-                        .any(|t| matches!(t, Type::Made(_) | Type::Defined(_))) =>
+                        .any(|t| matches!(t, Type::Made(_) | Type::Defined(_) | Type::Rigid(_))) =>
             {
                 if self.unify(args[0], args[1]) {
                     if let Type::Defined(of) = self.types.now(args[0]) {

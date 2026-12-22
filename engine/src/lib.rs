@@ -259,7 +259,7 @@ fn checked_and_computed(
     let mut cells = compute::Cells::default();
     for input in recording.inputs() {
         match input {
-            Input::Tick => match compute::tick(tree, scoped, &checked.floats, &mut cells) {
+            Input::Tick => match compute::tick(tree, scoped, &checked.typed, &mut cells) {
                 Ok(value) => ticks.push(Tick {
                     value,
                     effects: Vec::new(),

@@ -9,20 +9,11 @@ use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN,
 use crate::leaf::{self, Kind};
 use crate::part::LIBRARY;
 use crate::read::Item;
-use crate::scope::{Declared, Defined, KEYWORD_AS_VALUE, Parts, RECORD_FINDINGS};
+use crate::scope::{Declared, Defined, Equality, KEYWORD_AS_VALUE, Parts, RECORD_FINDINGS};
 
 /// The values that a call gives to fields: the number of each field, or none where the type has no
 /// such field or no keyword stands before the value.
 type Values = [(Option<usize>, usize)];
-
-/// Whether a type has `=`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Equality {
-    Has,
-    Lacks,
-    /// It holds what is no type (TYPE-09).
-    Unknown,
-}
 
 impl<'t> Checker<'t, '_> {
     pub(super) fn leaf(&self, node: usize) -> Option<&'t str> {
@@ -106,7 +97,8 @@ impl<'t> Checker<'t, '_> {
         let of = self.known[value];
         let same_line = self.in_line(line, [value].into_iter());
         self.follows(of, declared);
-        self.expected(self.line(value), of, declared, same_line);
+        let wanted = self.declared(declared);
+        self.expected(self.line(value), of, wanted, same_line);
     }
 
     /// Where a call does not name the fields as it must, no rule says whether a value of another
@@ -355,38 +347,12 @@ impl<'t> Checker<'t, '_> {
 
     /// `=` or `<` over two values of a record or an enum: without `=`, `E-TYP-12` (IFACE-01).
     pub(super) fn compared_values(&mut self, of: usize, less: bool, line: u32) {
-        match self.equality(of) {
+        match self.scoped.has_equality(&Declared::Named(of)) {
             // What `<` does at another type than a number, only the library says.
             _ if less => self.open = Some(LIBRARY),
             Equality::Has => {}
             Equality::Lacks => self.fault("E-TYP-12", line),
             Equality::Unknown => self.unstated(RECORD_FINDINGS),
-        }
-    }
-
-    /// Whether the values of a record or an enum compare with `=`: those of an enum where every
-    /// part of every payload does, also where it holds itself (IFACE-01); a record has it only by
-    /// `derive`.
-    fn equality(&self, of: usize) -> Equality {
-        let mut seen = HashSet::from([of]);
-        let mut todo = vec![of];
-        let mut unknown = false;
-        while let Some(of) = todo.pop() {
-            let Parts::Enum(cases) = &self.defined(of).parts else {
-                return Equality::Lacks;
-            };
-            for part in cases.iter().flatten() {
-                match part {
-                    Declared::Function(_) => return Equality::Lacks,
-                    Declared::Named(of) if seen.insert(*of) => todo.push(*of),
-                    Declared::Untyped => unknown = true,
-                    _ => {}
-                }
-            }
-        }
-        match unknown {
-            true => Equality::Unknown,
-            false => Equality::Has,
         }
     }
 }

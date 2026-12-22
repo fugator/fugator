@@ -22,6 +22,9 @@ pub(super) enum Type {
     /// A record or an enum of the program: this one of [`crate::scope::Scoped::types`]. Each is a
     /// type of its own (REC-08).
     Defined(usize),
+    /// A variable of a type in the definition whose signature has it: one type, whichever
+    /// (TYPE-08), this one of [`crate::scope::Scoped::variables`].
+    Rigid(usize),
     /// One made of others: this one of [`Types::shapes`].
     Made(usize),
     /// A type that is not known yet, or that another stands for: this one of [`Types::vars`].

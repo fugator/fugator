@@ -11,6 +11,7 @@
 //! - [`renew`]: `reset-when` and `every-when` (`42-reset-when`, `44-every-when`);
 //! - [`function`]: `fn` and calls of its value (`50-fn`);
 //! - [`defop`]: definitions and their calls (`52-defop`);
+//! - [`interface`]: type variables and the interfaces they need (`59-interfaces`);
 //! - [`record`]: what builds a record or an enum, field paths and `with` (`56-records`);
 //! - [`matching`]: `match` (`58-match`);
 //! - [`types`]: the types themselves, and how two become one;
@@ -49,6 +50,7 @@
 mod branch;
 mod defop;
 mod function;
+mod interface;
 mod later;
 mod literal;
 mod matching;
@@ -63,7 +65,9 @@ use std::collections::{HashMap, HashSet};
 
 use crate::Finding;
 use crate::read::{Item, Tree};
-use crate::scope::{CIRCLE, FN_FINDINGS, MATCH_ENTRY, NAMES, RECORD_FINDINGS, Role, Scoped};
+use crate::scope::{
+    CIRCLE, Declared, FN_FINDINGS, MATCH_ENTRY, NAMES, RECORD_FINDINGS, Role, Scoped,
+};
 use function::{Functions, calls_one_twice};
 use later::Later;
 use renew::RENEWED_CODE;
@@ -96,8 +100,16 @@ pub(crate) struct Checked {
     pub(crate) unstated: Option<&'static str>,
     /// Why the program cannot be computed although it has no error.
     pub(crate) open: Option<&'static str>,
+    pub(crate) typed: Typed,
+}
+
+/// What a tick needs to know of the types.
+pub(crate) struct Typed {
     /// For each node, whether it is a number literal of type `Float` (NUM-08, NUM-09).
     pub(crate) floats: Vec<bool>,
+    /// For each call and each bare name of an operator whose signature has type variables, what
+    /// they stand for there: in a body, maybe a variable of the operator around it.
+    pub(crate) fixed: HashMap<usize, Vec<Declared>>,
 }
 
 /// What the checker knows of an expression.
@@ -224,6 +236,10 @@ struct Checker<'t, 'a> {
     /// The number literals without a point: each may become a `Float` (NUM-08).
     pointless: Vec<(usize, &'a str, usize)>,
     floats: Vec<bool>,
+    fixed: HashMap<usize, Vec<Declared>>,
+    /// The type variables whose definition lacks an interface in its `:where`, each with that
+    /// interface.
+    missing: HashSet<(usize, usize)>,
     /// The findings that need no types.
     findings: Vec<Finding>,
     /// The findings of the types, as often as they come.
@@ -262,6 +278,8 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         own: HashMap::new(),
         pointless: Vec::new(),
         floats: vec![false; tree.nodes().len()],
+        fixed: HashMap::new(),
+        missing: HashSet::new(),
         findings: scoped.findings.clone(),
         faults: Vec::new(),
         torn: Vec::new(),
@@ -355,7 +373,7 @@ impl Checker<'_, '_> {
             Role::Fn { params, body, .. } => self.check_fn(id, params, body),
             Role::Arg => self.check_arg(id),
             Role::Apply(used) => self.check_apply(id, *used),
-            Role::Bare { defop, .. } => self.check_bare(*defop),
+            Role::Bare { defop, .. } => self.check_bare(id, *defop),
             Role::Param(declared) => self.check_param(id, declared),
             Role::Call { defop, args, .. } => self.check_call(id, *defop, args),
             Role::Defop(defop) => self.check_defop(id, *defop),
@@ -402,6 +420,9 @@ impl Checker<'_, '_> {
         self.clashes_with_names();
         self.two_types();
         self.findings_on_calls();
+        if self.scoped.wrong_instances && !self.faults.is_empty() {
+            self.unstated(RECORD_FINDINGS);
+        }
     }
 
     /// Every finding, and why the program may not be computed.
@@ -448,7 +469,10 @@ impl Checker<'_, '_> {
             findings: self.findings,
             unstated: self.unstated,
             open: self.open,
-            floats: self.floats,
+            typed: Typed {
+                floats: self.floats,
+                fixed: self.fixed,
+            },
         }
     }
 

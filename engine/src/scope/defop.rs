@@ -5,9 +5,13 @@
 //! bound head of a rewrite have reasons of their own (#435).
 
 use std::collections::HashSet;
+use std::ops::Range;
 use std::rc::Rc;
 
-use super::{CORE_FORMS, Context, FN_FINDINGS, Frame, Role, Step, Walk, finding};
+use super::interface::Variable;
+use super::{
+    CORE_FORMS, Context, FN_FINDINGS, Frame, RECORD_FINDINGS, Role, Step, Walk, finding,
+};
 use crate::check::{LARGE_TYPES, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
 use crate::leaf::{self, Kind};
 use crate::part;
@@ -17,8 +21,8 @@ use crate::read::{Bracket, Item};
 /// engine writes chains out before it knows what is bound where.
 const BOUND_HEAD: &str = "chain beside a bound head of a rewrite";
 
-/// A type that a signature of a `defop` names.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A type that a definition names.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Declared {
     Int,
     Float,
@@ -29,6 +33,8 @@ pub(crate) enum Declared {
     Function(Rc<(Vec<Declared>, Declared)>),
     /// A record or an enum: this one of [`super::Scoped::types`].
     Named(usize),
+    /// A variable of a type (TYPE-08): this one of [`super::Scoped::variables`].
+    Variable(usize),
     /// No type stands there, which has its finding (TYPE-09).
     Untyped,
 }
@@ -96,18 +102,34 @@ fn lacking_type(name: &str) -> &'static str {
 
 /// What the types of one definition are read with.
 #[derive(Default)]
-pub(super) struct Reading {
-    /// It is a signature, in which a name that begins small is a variable of a type (TYPE-08).
-    signature: bool,
+pub(super) struct Reading<'a> {
+    /// In a signature a name that begins small is a variable of a type (TYPE-08): those it has so
+    /// far. None in another definition.
+    variables: Option<Vec<&'a str>>,
     /// Where no type stands (TYPE-09, TYPE-14, FN-30).
     pub(super) wrong: Vec<usize>,
+}
+
+impl<'a> Reading<'a> {
+    /// Of a signature that has these variables from the start.
+    pub(super) fn signature(variables: impl IntoIterator<Item = &'a str>) -> Reading<'a> {
+        Reading {
+            variables: Some(variables.into_iter().collect()),
+            wrong: Vec::new(),
+        }
+    }
+
+    pub(super) fn variables(&self) -> &[&'a str] {
+        self.variables.as_deref().unwrap_or(&[])
+    }
 }
 
 /// The options of a `defop` (DEFOP-21) and where its body begins.
 struct Options {
     pure: bool,
     gpu: bool,
-    bounded: bool,
+    /// What stands behind `:where`.
+    bounds: Option<usize>,
     first_of_body: usize,
 }
 
@@ -120,7 +142,7 @@ impl Default for Options {
         Options {
             pure: false,
             gpu: false,
-            bounded: false,
+            bounds: None,
             first_of_body: BODY,
         }
     }
@@ -128,21 +150,29 @@ impl Default for Options {
 
 /// A `defop` on the top level, as far as the engine reads it: parameters with the types of
 /// [`Declared`], the named ones after the positional ones (DEFOP-22, DEFOP-23), such a result,
-/// at most `:pure`, and a body (DEFOP-01).
+/// at most `:pure` and `:where`, and a body (DEFOP-01). Or a method, as its interface declares it
+/// or as an instance defines it (IFACE-06).
 #[derive(Debug)]
 pub(crate) struct Defop {
     pub(crate) node: usize,
+    /// It is only declared, without a body: this method of this interface. A call takes the one of
+    /// an instance (IFACE-11).
+    pub(crate) method: Option<(usize, usize)>,
+    /// The variables of the types of its signature, of [`super::Scoped::variables`].
+    pub(crate) variables: Range<usize>,
     /// The leaf of each parameter.
     pub(crate) params: Vec<usize>,
     /// The keyword of each named parameter, which are the last of the parameters.
     pub(super) named: Vec<String>,
     /// For each parameter, the literal that stands for a missing argument (DEFOP-30, DEFOP-33).
     pub(crate) defaults: Vec<Option<usize>>,
-    types: Vec<Declared>,
+    pub(crate) types: Vec<Declared>,
     pub(crate) result: Declared,
     pub(crate) body: Vec<usize>,
     /// It promises to be pure (PURE-16).
     pub(super) pure: bool,
+    /// It is a method of an instance: it reads nothing and has no state (PURE-22).
+    pub(super) free: bool,
     /// State arises in it or in what it calls (DEFOP-19).
     pub(crate) stateful: bool,
     /// It reads `(entered?)` in the context of its call (DEFOP-17).
@@ -151,6 +181,34 @@ pub(crate) struct Defop {
     pub(crate) circle: Option<usize>,
     /// A cell arises in its own body (DEFOP-19).
     pub(super) cells: bool,
+}
+
+impl Defop {
+    /// One without a body, all of whose parameters stand by their position.
+    pub(super) fn new(
+        node: usize,
+        params: Vec<usize>,
+        types: Vec<Declared>,
+        result: Declared,
+    ) -> Defop {
+        Defop {
+            node,
+            method: None,
+            variables: 0..0,
+            named: Vec::new(),
+            defaults: vec![None; params.len()],
+            params,
+            types,
+            result,
+            body: Vec::new(),
+            pure: false,
+            free: false,
+            stateful: false,
+            reads: false,
+            circle: None,
+            cells: false,
+        }
+    }
 }
 
 impl<'t, 'a> Walk<'t, 'a> {
@@ -262,7 +320,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// A `defop` the walk meets. On the top level it has its place in [`super::Scoped::defops`] already,
     /// or the engine does not read it.
     pub(super) fn definition(&mut self, node: usize) -> Result<(), &'static str> {
-        let Role::Defop(index) = self.out.roles[node] else {
+        if !matches!(self.out.roles[node], Role::Defop(_)) {
             // DEFOP-06: nothing in it is read, and it defines no name.
             if self.tree.tops().binary_search(&node).is_err() {
                 self.broken(node, "E-FORM-04");
@@ -278,6 +336,15 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Some(&Header::Lacks(part)) => Err(part),
                 _ => unreachable!("define met every form on the top level"),
             };
+        }
+        self.operator(node);
+        Ok(())
+    }
+
+    /// The body of a `defop` or of a method of an instance, with its parameters in sight.
+    pub(super) fn operator(&mut self, node: usize) {
+        let Role::Defop(index) = self.out.roles[node] else {
+            unreachable!("an operator that is read")
         };
         let defop = &self.out.defops[index];
         let (params, types, body) = (
@@ -307,98 +374,173 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.out.roles[default] = Role::Literal;
             self.out.order.push(default);
         }
+    }
+
+    /// The definitions of operators on the top level, in the order of the text: `defop`, the
+    /// methods of interfaces and those of instances. Their names hold everywhere, before the walk
+    /// begins.
+    pub(super) fn define(&mut self) {
+        let mut derives = false;
+        for &top in self.tree.tops() {
+            let Some(children @ [head, items @ ..]) = self.call_of(top) else {
+                continue;
+            };
+            match self.leaf(*head) {
+                Some("defop") => self.define_defop(top, children),
+                Some("definterface") => self.define_methods(top),
+                Some("instance") => self.define_instance(top, items),
+                Some("derive") => {
+                    derives = true;
+                    self.define_derive(top, items);
+                }
+                _ => {}
+            }
+        }
+        self.derived();
+        // LET-11: a program may give the name another meaning. What a `derive` is then, no rule
+        // says.
+        if derives && self.defined.contains_key("derive") {
+            self.unstated(RECORD_FINDINGS);
+        }
+    }
+
+    fn define_defop(&mut self, top: usize, children: &[usize]) {
+        let mut reading = Reading::signature([]);
+        let header = self.header(top, children, &mut reading);
+        let name = children.get(1).and_then(|&k| self.leaf(k));
+        // What a call of its name means.
+        let meaning = match header {
+            Header::Read(defop) => {
+                for &node in &reading.wrong {
+                    self.at_the_definition("E-TYP-03", node, top);
+                }
+                self.out.defops.push(defop);
+                self.out.roles[top] = Role::Defop(self.out.defops.len() - 1);
+                self.bounds(top, children, reading.variables())
+                    .map(|()| self.out.defops.len() - 1)
+            }
+            Header::Wrong(line) => {
+                self.out.unread.insert(top);
+                // Whether a name twice among its parameters is a finding too (DEFOP-10), no
+                // rule says.
+                if self.twice_a_parameter(children) {
+                    self.unstated(FN_FINDINGS);
+                }
+                self.unread.insert(top, Header::Wrong(line));
+                // No rule says what a call of it is.
+                Err(FN_FINDINGS)
+            }
+            Header::Lacks(part) => {
+                self.unread.insert(top, Header::Lacks(part));
+                Err(part)
+            }
+        };
+        // _ defines no name (DEFOP-37).
+        if name.is_some_and(|text| leaf::kind(text) == Kind::Name) {
+            self.name_operator(children[1], top, meaning, false);
+        }
+    }
+
+    /// The variables of the types of a signature that is read, with what `:where` says they need
+    /// (IFACE-03).
+    fn bounds(
+        &mut self,
+        top: usize,
+        children: &[usize],
+        variables: &[&str],
+    ) -> Result<(), &'static str> {
+        let options = self.options(top, children);
+        let bounds = options.ok().and_then(|options| options.bounds);
+        let mut bounded = true;
+        let mut needs = vec![Vec::new(); variables.len()];
+        if let Some(bounds) = bounds {
+            match self.needs(bounds, variables) {
+                Ok(Some(pairs)) => {
+                    for (interface, variable) in pairs {
+                        needs[variable].push(interface);
+                    }
+                }
+                Ok(None) => {
+                    bounded = false;
+                    self.at_the_definition("E-FORM-03", bounds, top);
+                }
+                Err(part) => {
+                    self.unread.insert(top, Header::Lacks(part));
+                    return Err(part);
+                }
+            }
+        }
+        let first = self.out.variables.len();
+        self.out
+            .variables
+            .extend(needs.into_iter().map(|needs| Variable {
+                definition: top,
+                needs,
+                bounded,
+            }));
+        let end = self.out.variables.len();
+        let defop = self.out.defops.last_mut().expect("it is read");
+        defop.variables = first..end;
         Ok(())
     }
 
-    /// The `defop` on the top level: their names hold everywhere, before the walk begins.
-    pub(super) fn define(&mut self) {
-        let tree = self.tree;
-        for &top in tree.tops() {
-            let Item::Seq {
-                bracket: Bracket::Round,
-                children,
-            } = &tree.nodes()[top].item
-            else {
-                continue;
-            };
-            if children.first().and_then(|&k| self.leaf(k)) != Some("defop") {
-                continue;
+    /// Gives an operator its name, that of a `defop` or a method (IFACE-10): `form` is its
+    /// definition, and `meaning` what a call of the name takes.
+    pub(super) fn name_operator(
+        &mut self,
+        leaf: usize,
+        form: usize,
+        meaning: Result<usize, &'static str>,
+        is_method: bool,
+    ) {
+        let name = self.leaf(leaf).expect("a name");
+        let line = self.line(form);
+        let named = self.line(leaf);
+        // LET-10: a core form keeps its meaning, so no call means this operator.
+        let core = CORE_FORMS.contains(&name);
+        if core {
+            if meaning.is_err() {
+                self.unstated(FN_FINDINGS);
             }
-            let mut reading = Reading {
-                signature: true,
-                ..Reading::default()
-            };
-            let header = self.header(top, children, &mut reading);
-            let name = children.get(1).and_then(|&k| self.leaf(k));
-            let name = name.filter(|text| matches!(leaf::kind(text), Kind::Name | Kind::Blank));
-            // What a call of its name means.
-            let meaning = match header {
-                Header::Read(defop) => {
-                    for node in reading.wrong {
-                        self.at_the_definition("E-TYP-03", node, top);
-                    }
-                    self.out.defops.push(defop);
-                    self.out.roles[top] = Role::Defop(self.out.defops.len() - 1);
-                    Ok(self.out.defops.len() - 1)
+            self.out.findings.push(finding("E-NAME-04", named));
+        }
+        // DEFOP-12: at the definition, also where the name stands in the next line.
+        let small = name.starts_with(|c: char| c.is_ascii_lowercase());
+        if !small || name.starts_with("def") {
+            // Whether a form that is written wrong has this finding too, no rule says.
+            if self.unread.contains_key(&form) {
+                self.unstated(FN_FINDINGS);
+            }
+            if is_method && line != named {
+                self.unstated(LINE_OF_A_FINDING);
+            }
+            self.out.findings.push(finding("E-NAME-04", line));
+        }
+        if core {
+            return;
+        }
+        let (before, methods) = self.namings.entry(name).or_default();
+        *methods |= is_method;
+        *before += 1;
+        // DEFOP-11 speaks of two `defop`, IFACE-13 of one and a method.
+        if *before > 2 && *methods {
+            self.out.unstated.get_or_insert(RECORD_FINDINGS);
+        }
+        match self.defined.get_mut(name) {
+            None => {
+                self.defined.insert(name, meaning);
+            }
+            // DEFOP-11: at the later definition. Which one a call means, no rule says.
+            Some(first) => {
+                let unread = first.is_err() || meaning.is_err();
+                *first = Err(FN_FINDINGS);
+                if line != named {
+                    self.unstated(LINE_OF_A_FINDING);
                 }
-                Header::Wrong(line) => {
-                    self.out.unread.insert(top);
-                    // Whether a name twice among its parameters is a finding too (DEFOP-10), no
-                    // rule says.
-                    if self.twice_a_parameter(children) {
-                        self.unstated(FN_FINDINGS);
-                    }
-                    self.unread.insert(top, Header::Wrong(line));
-                    // No rule says what a call of it is.
-                    Err(FN_FINDINGS)
-                }
-                Header::Lacks(part) => {
-                    self.unread.insert(top, Header::Lacks(part));
-                    Err(part)
-                }
-            };
-            // _ defines no name (DEFOP-37).
-            let Some(name) = name.filter(|text| leaf::kind(text) == Kind::Name) else {
-                continue;
-            };
-            let line = self.line(top);
-            let named = self.line(children[1]);
-            // LET-10: a core form keeps its meaning, so no call means this `defop`.
-            let core = CORE_FORMS.contains(&name);
-            if core {
-                if meaning.is_err() {
+                if unread {
                     self.unstated(FN_FINDINGS);
                 }
-                self.out.findings.push(finding("E-NAME-04", named));
-            }
-            // DEFOP-12: at the definition, also where the name stands in the next line.
-            let small = name.starts_with(|c: char| c.is_ascii_lowercase());
-            if !small || name.starts_with("def") {
-                // Whether a form that is written wrong has this finding too, no rule says.
-                if self.unread.contains_key(&top) {
-                    self.unstated(FN_FINDINGS);
-                }
-                self.out.findings.push(finding("E-NAME-04", line));
-            }
-            if core {
-                continue;
-            }
-            match self.defined.get_mut(name) {
-                None => {
-                    self.defined.insert(name, meaning);
-                }
-                // DEFOP-11: at the later definition. Which one a call means, no rule says.
-                Some(first) => {
-                    let unread = first.is_err() || meaning.is_err();
-                    *first = Err(FN_FINDINGS);
-                    if line != named {
-                        self.unstated(LINE_OF_A_FINDING);
-                    }
-                    if unread {
-                        self.unstated(FN_FINDINGS);
-                    }
-                    self.out.findings.push(finding("E-NAME-02", line));
-                }
+                self.out.findings.push(finding("E-NAME-02", line));
             }
         }
     }
@@ -428,8 +570,22 @@ impl<'t, 'a> Walk<'t, 'a> {
         &self,
         node: usize,
         depth: usize,
-        reading: &mut Reading,
+        reading: &mut Reading<'a>,
     ) -> Result<Declared, &'static str> {
+        let is_small = |name: &str| name.starts_with(char::is_lowercase);
+        // TYPE-08: in a signature a small name is a variable of a type.
+        if let Item::Leaf(name) = self.tree.nodes()[node].item
+            && leaf::kind(name) == Kind::Name
+            && is_small(name)
+            && let Some(variables) = &mut reading.variables
+        {
+            let known = variables.iter().position(|of| *of == name);
+            let number = known.unwrap_or(variables.len());
+            if known.is_none() {
+                variables.push(name);
+            }
+            return Ok(Declared::Variable(self.out.variables.len() + number));
+        }
         let mut no_type = || {
             reading.wrong.push(node);
             Ok(Declared::Untyped)
@@ -440,10 +596,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                     (Some(&of), _) => Ok(Declared::Named(of?)),
                     (None, Some(plain)) => Ok(plain),
                     _ if leaf::kind(name) != Kind::Name || *name == "Op" => no_type(),
-                    // TYPE-08: a variable of a type.
-                    _ if !name.starts_with(char::is_uppercase) && reading.signature => {
-                        Err(part::of_head("definterface"))
-                    }
                     _ if !name.starts_with(char::is_uppercase) => no_type(),
                     _ => Err(lacking_type(name)),
                 };
@@ -488,7 +640,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// `(defop name [(p Type) …] -> Type [:pure] body…)` (DEFOP-01, DEFOP-21).
-    fn header(&self, node: usize, children: &[usize], reading: &mut Reading) -> Header {
+    fn header(&self, node: usize, children: &[usize], reading: &mut Reading<'a>) -> Header {
         match self.options(node, children) {
             Ok(options) => self.signature(node, children, options, reading),
             // An option is wrong. Where the rest of the form is wrong too, in another line, no
@@ -504,6 +656,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// the line of the one that is none, stands there twice or has no body behind it.
     fn options(&self, node: usize, children: &[usize]) -> Result<Options, u32> {
         let (mut pure, mut gpu, mut bounded) = (false, false, false);
+        let mut bounds = None;
         let mut first_of_body = BODY;
         let mut last = self.line(node);
         while let Some(&k) = children.get(first_of_body) {
@@ -520,6 +673,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             if std::mem::replace(seen, true) {
                 return Err(last);
             }
+            if word == ":where" {
+                bounds = children.get(first_of_body + 1).copied();
+            }
             first_of_body += 1 + usize::from(word == ":where");
         }
         if first_of_body > BODY && first_of_body >= children.len() {
@@ -528,7 +684,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         Ok(Options {
             pure,
             gpu,
-            bounded,
+            bounds,
             first_of_body,
         })
     }
@@ -539,14 +695,14 @@ impl<'t, 'a> Walk<'t, 'a> {
         node: usize,
         children: &[usize],
         options: Options,
-        reading: &mut Reading,
+        reading: &mut Reading<'a>,
     ) -> Header {
         let form = self.line(node);
         let Options {
             pure,
             gpu,
-            bounded,
             first_of_body,
+            ..
         } = options;
         let &[_, name, vector, arrow, result, ..] = children else {
             return Header::Wrong(form);
@@ -615,9 +771,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         if gpu {
             return Header::Lacks(part::of_head("readback"));
         }
-        if bounded {
-            return Header::Lacks(part::of_head("definterface"));
-        }
         let result = match self.declared(result, 0, reading) {
             Ok(result) => result,
             Err(part) => return Header::Lacks(part),
@@ -642,18 +795,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             defaults.push(default);
         }
         Header::Read(Defop {
-            node,
-            params,
             named,
             defaults,
-            types,
-            result,
             body: children[first_of_body..].to_vec(),
             pure,
-            stateful: false,
-            reads: false,
-            circle: None,
-            cells: false,
+            ..Defop::new(node, params, types, result)
         })
     }
 

@@ -10,7 +10,7 @@
 //! - [`renew`]: `reset-when`, `every-when`, `pulse-every` and `(entered?)` (`42-reset-when`,
 //!   `44-every-when`, `46-entered`);
 //! - [`function`]: `fn` and calls of its value (`50-fn`);
-//! - [`defop`]: calls of a `defop` (`52-defop`);
+//! - [`defop`]: calls of a `defop` (`52-defop`) or a method (`59-interfaces`);
 //! - [`record`]: the values of records and enums, and `with` (`56-records`);
 //! - [`matching`]: `match` (`58-match`);
 //! - [`instances`]: the instances that calls make;
@@ -40,8 +40,8 @@ mod state;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::Value;
-use crate::check::NON_FINITE;
-use crate::column::{Code, Column, Data};
+use crate::check::{NON_FINITE, Typed};
+use crate::column::{Column, Data};
 use crate::read::{Item, Tree};
 use crate::scope::{Role, Scoped};
 use cells::Key;
@@ -82,8 +82,7 @@ impl Task {
 struct Walk<'t, 'a> {
     tree: &'t Tree<'a>,
     scoped: &'t Scoped,
-    /// For each node, whether it is a number literal of type `Float`.
-    floats: &'t [bool],
+    typed: &'t Typed,
     cells: &'t mut Cells,
     /// The instances it computes, by their numbers.
     frames: BTreeMap<usize, Frame>,
@@ -120,7 +119,7 @@ struct Walk<'t, 'a> {
 pub(crate) fn tick(
     tree: &Tree<'_>,
     scoped: &Scoped,
-    floats: &[bool],
+    typed: &Typed,
     cells: &mut Cells,
 ) -> Result<Option<Value>, &'static str> {
     let Some(&last) = scoped.main(tree).last() else {
@@ -129,7 +128,7 @@ pub(crate) fn tick(
     let mut walk = Walk {
         tree,
         scoped,
-        floats,
+        typed,
         cells,
         frames: BTreeMap::from([(TOP, Frame::top(tree.nodes().len()))]),
         places: 0,
@@ -264,7 +263,7 @@ impl<'t> Walk<'t, '_> {
                 let Item::Leaf(text) = self.tree.nodes()[id].item else {
                     unreachable!("a literal is a leaf")
                 };
-                literal::literal(text, self.floats[id], active)
+                literal::literal(text, self.typed.floats[id], active)
             }
             Role::Operator(op) => self.compute_operator(at, *op),
             Role::Name(used) => self.compute_name(at, *used, active),
@@ -282,14 +281,9 @@ impl<'t> Walk<'t, '_> {
             Role::Entered { branch, reader } => {
                 self.compute_entered(instance, *branch, *reader, active)
             }
-            Role::Fn { branch, reader, .. } => {
-                self.compute_function(instance, Code::Fn(id), *branch, *reader, active)
+            Role::Fn { branch, reader, .. } | Role::Bare { branch, reader, .. } => {
+                self.compute_function(at, *branch, *reader, active)
             }
-            Role::Bare {
-                defop,
-                branch,
-                reader,
-            } => self.compute_function(instance, Code::Defop(*defop), *branch, *reader, active),
             Role::Call { .. } | Role::Apply(_) => self.compute_called(at, active),
             Role::Record { of, values, .. } => self.compute_record(instance, *of, values, active),
             Role::Case { of, case, parts } => {

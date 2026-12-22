@@ -8,7 +8,11 @@ use super::renew::RESET_CONDITION;
 use super::types::{ShapeKind, Type};
 use super::{CODE_OF_A_FINDING, Checker, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
 use crate::part::LIBRARY;
-use crate::scope::{FN_FINDINGS, Role};
+use crate::scope::{FN_FINDINGS, RECORD_FINDINGS, Role};
+
+/// The reason to stop at `=` or `<` over values of a type variable: the question NR-95 asks what
+/// that is.
+const AT_A_VARIABLE: &str = "NR-95";
 
 /// What waits until the types are known.
 #[derive(Debug)]
@@ -40,6 +44,14 @@ pub(super) enum Later {
     Word { of: Type, leaf: usize },
     /// The `match` over a value of this type.
     Matched { of: Type, id: usize },
+    /// The type variables of an operator stand for these types at its use at `id`, whose arguments
+    /// `fit`.
+    Stands {
+        id: usize,
+        defop: usize,
+        types: Vec<Type>,
+        fit: bool,
+    },
     /// `=` or `<` over two values of this type.
     Compared { of: Type, less: bool, line: u32 },
     /// A form that yields no function (FN-29), or a cell that holds none (FN-27).
@@ -187,6 +199,15 @@ impl Checker<'_, '_> {
                 self.matched(id, of);
                 return;
             }
+            Later::Stands {
+                id,
+                defop,
+                types,
+                fit,
+            } => {
+                self.stands(id, defop, &types, fit);
+                return;
+            }
             // Its type stays open, which has its finding, unless no one uses it (TYPE-13).
             Later::Field { id, .. } | Later::With { id, .. } => {
                 self.unsettled.push(id);
@@ -234,6 +255,14 @@ impl Checker<'_, '_> {
             Type::Bool | Type::String | Type::Keyword => self.open = Some(LIBRARY),
             Type::Unit => self.unstated(NUMBER_OF_FINDINGS),
             Type::Defined(of) => self.compared_values(of, less, line),
+            Type::Rigid(of) => {
+                let needs = self.scoped.variables[of].needs.iter();
+                let mut needs = needs.map(|&interface| &self.scoped.interfaces[interface]);
+                if needs.any(|interface| interface.hides) {
+                    self.unstated(RECORD_FINDINGS);
+                }
+                self.open = Some(AT_A_VARIABLE);
+            }
             Type::Made(shape) => match self.types.shapes[shape].kind {
                 ShapeKind::Function => self.fault("E-FUNKTION-04", line),
             },

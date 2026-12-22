@@ -15,8 +15,9 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::defop::{Header, Reading};
+use super::interface::WrittenInterface;
 use super::names::circles;
-use super::{CORE_FORMS, Context, Declared, NAMES, Role, Walk, finding};
+use super::{CORE_FORMS, Context, Declared, NAMES, Role, Scoped, Walk, finding};
 use crate::check::{LARGE_TYPES, LINE_OF_A_FINDING};
 use crate::column::Names;
 use crate::leaf::{self, Kind};
@@ -53,6 +54,50 @@ pub(crate) struct Defined {
     /// Its name, and those of its fields or its cases.
     pub(crate) names: Rc<Names>,
     pub(crate) parts: Parts,
+    /// The first `(derive Eq …)` for it (IFACE-14).
+    pub(crate) derived: Option<usize>,
+}
+
+/// Whether a type has `=`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Equality {
+    Has,
+    Lacks,
+    /// It holds what is no type (TYPE-09).
+    Unknown,
+}
+
+impl Scoped {
+    /// Whether the values of a type compare with `=`: those of an enum where every part of every
+    /// payload does, also where it holds itself (IFACE-01, IFACE-08); those of a record after
+    /// `(derive Eq …)`, which has the finding where a field lacks `=` (IFACE-14).
+    pub(crate) fn has_equality(&self, of: &Declared) -> Equality {
+        let mut seen = HashSet::new();
+        let mut todo = vec![of];
+        let mut unknown = false;
+        while let Some(of) = todo.pop() {
+            match of {
+                Declared::Int
+                | Declared::Float
+                | Declared::Bool
+                | Declared::String
+                | Declared::Keyword => {}
+                Declared::Named(of) if !seen.insert(*of) => {}
+                Declared::Named(of) => match &self.types[*of].parts {
+                    Parts::Record(_) if self.types[*of].derived.is_some() => {}
+                    Parts::Record(_) => return Equality::Lacks,
+                    Parts::Enum(cases) => todo.extend(cases.iter().flatten()),
+                },
+                Declared::Function(_) => return Equality::Lacks,
+                // What `=` does at a type variable, NR-95 asks.
+                Declared::Untyped | Declared::Variable(_) => unknown = true,
+            }
+        }
+        match unknown {
+            true => Equality::Unknown,
+            false => Equality::Has,
+        }
+    }
 }
 
 /// What a value of a record or an enum holds.
@@ -124,9 +169,13 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
             }
         }
-        self.name_types(&written);
+        let interfaces = self.written_interfaces();
+        self.name_types(&written, &interfaces);
         for (top, is_record, parts) in &written {
             self.hold(*top, *is_record, parts);
+        }
+        for interface in interfaces {
+            self.define_interface(interface);
         }
         self.types_in_types();
     }
@@ -205,7 +254,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Whether the names in a definition that is not written as one have findings, too, no rule
     /// says.
-    fn names_in_a_wrong_form(&mut self, children: &[usize]) {
+    pub(super) fn names_in_a_wrong_form(&mut self, children: &[usize]) {
         let named = children.iter().skip(1).filter_map(|&item| {
             let head = self.call_of(item).and_then(|call| call.first().copied());
             head.or((item == children[1]).then_some(item))
@@ -222,9 +271,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// Gives each type and each case its name, with the findings on them (REC-13, REC-14, MOD-17,
-    /// MOD-18, MOD-31).
-    fn name_types(&mut self, written: &[(usize, bool, Written)]) {
+    /// Gives each type, each case and each interface its name, with the findings on them (REC-13,
+    /// REC-14, MOD-17, MOD-18, MOD-31).
+    fn name_types(
+        &mut self,
+        written: &[(usize, bool, Written)],
+        interfaces: &[WrittenInterface<'a>],
+    ) {
         // The leaf of each name and its definition.
         let mut namings = Vec::new();
         for (index, (top, is_record, parts)) in written.iter().enumerate() {
@@ -254,7 +307,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 namings.push((case, *top));
             }
         }
-        let mut earlier: HashMap<&str, usize> = HashMap::new();
+        namings.extend(interfaces.iter().map(|of| (of.name, of.definition)));
+        // How often each name came before, and the leaf where it came first.
+        let mut earlier: HashMap<&str, (usize, usize)> = HashMap::new();
         let mut small = HashSet::new();
         for (name, top) in namings {
             let text = self.leaf(name).expect("a leaf");
@@ -275,10 +330,15 @@ impl<'t, 'a> Walk<'t, 'a> {
             if CORE_FORMS.contains(&text) {
                 found.push("E-NAME-04");
             }
-            let before = earlier.entry(text).or_default();
+            let (before, first) = earlier.entry(text).or_insert((0, name));
             // Whichever of the two is a case or a type, one of the three rules speaks.
             if *before > 0 {
                 found.push("E-NAME-02");
+                // An interface comes after the types here. Where it stands before one in the text,
+                // no rule says at which of the two the finding is.
+                if name < *first && self.line(name) != self.line(*first) {
+                    self.out.unstated.get_or_insert(RECORD_FINDINGS);
+                }
             }
             if *before > 1 {
                 self.unstated(NAMES);
@@ -328,11 +388,12 @@ impl<'t, 'a> Walk<'t, 'a> {
                 true => Parts::Record(cases.into_iter().flatten().collect()),
                 false => Parts::Enum(cases),
             },
+            derived: None,
         });
     }
 
     /// The type that stands at a node of a definition, with a finding where none does (TYPE-09).
-    fn type_at(&mut self, node: usize, top: usize) -> Declared {
+    pub(super) fn type_at(&mut self, node: usize, top: usize) -> Declared {
         let mut reading = Reading::default();
         let of = self.declared(node, 0, &mut reading);
         for node in reading.wrong {
