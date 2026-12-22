@@ -12,21 +12,27 @@ decisions:
 
 Der dritte Satz der Empfehlung zu P3 ([[ADR-0042]]). Was ein Kreis ist, sagt [[PURE-25]]. Ein Aufruf eines Operators, der in keinem Kreis liegt, zählt danach nicht zur Tiefe; so liest es [[ADR-0042]] unter „Nicht genannt“.
 
-`(gerade 4)` ruft `gerade` und `ungerade` abwechselnd auf, fünf Aufrufe tief, und ergibt true. Das Modell zählt beide und hält beim fünften Aufruf an ([[PURE-30]]):
+`(gerade 19)` ruft `gerade` und `ungerade` abwechselnd auf, zwanzig Aufrufe tief, `(gerade 20)` einen mehr. Das Modell zählt beide Operatoren zusammen und hält beim einundzwanzigsten Aufruf an ([[PURE-30]]):
+
+```fuga clean value=false
+(defop gerade [(n Int)] -> Bool (if (< n 1) true (ungerade (- n 1))))
+(defop ungerade [(n Int)] -> Bool (if (< n 1) false (gerade (- n 1))))
+(gerade 19)
+```
 
 ```fuga clean open=depth
 (defop gerade [(n Int)] -> Bool (if (< n 1) true (ungerade (- n 1))))
 (defop ungerade [(n Int)] -> Bool (if (< n 1) false (gerade (- n 1))))
-(gerade 4)
+(gerade 20)
 ```
 
-Die Aufrufe von `eins` und `weiter` liegen in keinem Kreis und zählen nicht: Der letzte Aufruf von `eins` liegt sechs Aufrufe tief, aber nur vier davon im Kreis, und `(hoch 3)` ergibt 8 wie in [[PURE-26]]:
+Die Aufrufe von `eins` und `weiter` liegen in keinem Kreis und zählen nicht: Der letzte Aufruf von `eins` liegt 22 Aufrufe tief, aber nur zwanzig davon im Kreis:
 
-```fuga clean value=8
+```fuga clean value=524288
 (defop eins [] -> Int 1)
 (defop weiter [] -> Int (eins))
 (defop hoch [(n Int)] -> Int (if (< n 1) (weiter) (* 2 (hoch (- n 1)))))
-(hoch 3)
+(hoch 19)
 ```
 
 ## Modell

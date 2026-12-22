@@ -154,6 +154,8 @@ Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufste
 
 ![[PURE-31]]
 
+![[PURE-59]]
+
 ![[PURE-32]]
 
 ![[PURE-48]]
@@ -161,7 +163,7 @@ Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufste
 ## Was das Modell noch nicht enthält
 
 > [!missing] depth
-> Die Grenze der Tiefe ([[PURE-29]] bis [[PURE-32]]): eine großzügige Vorgabe, die die Island ändern kann. Wie das Wort an der Island heißt und wo die Zahl steht, kommt mit den anderen Grenzen; bis dahin hat sie im Modell keine Schreibweise ([[ADR-0042]], Folgen). Das Modell rechnet Rekursion bis vier Aufrufe tief, denn so viele braucht `(hoch 3)` = 8 ([[PURE-26]]), und hält beim fünften Aufruf eines Operators an, der in einem Kreis liegt ([[PURE-30]], [[PURE-31]]). Ein Operator, der sich ohne Ende selbst aufruft, und zwei, die einander aufrufen:
+> Die Grenze der Tiefe liegt bei 1000 Aufrufen, wenn die Island nichts anderes sagt ([[PURE-59]]). So tief rechnet das Modell nicht: Für jeden Aufruf baut es den Körper unter dessen Ort noch einmal auf ([[DEFOP-03]]), und für tausend ineinander reicht Pythons Stapel nicht. Es rechnet zwanzig Aufrufe ineinander und hält beim einundzwanzigsten Aufruf eines Operators an, der in einem Kreis liegt ([[PURE-30]], [[PURE-31]]). Bis zur Grenze ist der Wert trotzdem bestimmt, und darüber scheitert der Aufruf ([[PURE-29]]). Wie das Wort heißt, mit dem die Island die Zahl ändert, kommt mit den anderen Grenzen; bis dahin hat es keine Schreibweise ([[ADR-0042]], Folgen). Ein Operator, der sich ohne Ende selbst aufruft, und zwei, die einander aufrufen, erreichen die Grenze immer:
 
 ```fuga clean open=depth
 (defop f [(x Int)] -> Int (f x))
@@ -170,7 +172,7 @@ Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufste
 
 ```fuga clean open=depth
 (defop ping [(n Int)] -> Int (if (< n 1) 0 (pong (- n 1))))
-(defop pong [(n Int)] -> Int (ping n))
+(defop pong [(n Int)] -> Int (ping (+ n 1)))
 (ping 3)
 ```
 
