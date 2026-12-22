@@ -1,6 +1,7 @@
 //! The checker for the parts the engine computes: values, calls of the eight operators, `let`,
-//! `do`, names, `if`, `prev`, `reset-when`, `every-when`, `pulse-every` and `(entered?)`. It gives
-//! each expression its type and collects the findings. A name has one type for all its uses,
+//! `do`, names, `if`, `prev`, `reset-when`, `every-when`, `pulse-every`, `(entered?)` and `defop`
+//! with its calls (DEFOP-01, DEFOP-34, TYPE-04, TYPE-05). It gives each expression its type and
+//! collects the findings. A name has one type for all its uses,
 //! which its expression and every use fix together
 //! (TYPE-02). The two branches of an `if` have one type (IF-01, TYPE-04), its condition is a
 //! `Bool` (IF-04). The start value alone gives a cell its type (PREV-07, PREV-11), and what is

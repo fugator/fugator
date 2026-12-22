@@ -4,7 +4,7 @@
 //! The engine meets parts in the order of reading (`scope.rs`): the first node of the tree whose
 //! part it lacks names the reason. The parts it has are the leaves that are values, the calls of
 //! the eight operators, `let`, `do`, the names they bind, `if`, `prev`, `reset-when`,
-//! `every-when`, `every`, `pulse-every` and `(entered?)`.
+//! `every-when`, `every`, `pulse-every`, `(entered?)` and, in part, `defop` and its calls.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
@@ -18,6 +18,8 @@ pub(crate) const HOLES: &str = "holes";
 /// `prev` with more than its expression and start value: a rewrite (box `rewrites` of
 /// `40-state`).
 pub(crate) const REWRITES: &str = "rewrites";
+/// What `fn` and `defop` bring and the engine lacks: `fn`, `|>`, recursion, and the forms of
+/// `defop` it does not read yet (`README.md` names them).
 pub(crate) const DEFINITIONS: &str = "fn and defop";
 pub(crate) const COLLECTIONS: &str = "collections";
 const STORED: &str = "stored";

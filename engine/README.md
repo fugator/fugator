@@ -13,9 +13,10 @@ to 30, and its work comes as issues of the kind `engine`.
 
 So far the engine reads every program and computes those of values (`Int`, `Float`, `Bool`,
 strings, keywords), calls of the eight operators `+ - * / mod < = not` (`20-expressions`), `let`,
-`do` and the names they bind (`30-names`), `if` (`35-if`), and `prev`, `reset-when`, `every-when`,
+`do` and the names they bind (`30-names`), `if` (`35-if`), `prev`, `reset-when`, `every-when`,
 `every`, `pulse-every` and `(entered?)` (`40-state`, `42-reset-when`, `44-every-when`,
-`46-entered`). It checks them, gives the findings, and computes `main` for each tick
+`46-entered`), and `defop` with its calls as far as said below (`52-defop`, `53-purity`). It checks
+them, gives the findings, and computes `main` for each tick
 (`20-expressions`, "Der Tick"); where `main` has no expression, a tick has no value (TICK-04). It
 computes a binding only where the value of `main` or a cell needs it (INCR-01), once in the tick.
 It computes in columns with masks (ADR-0053 sentence 5); a program without `for-each` is a column
@@ -36,6 +37,22 @@ first tick in which it is computed, where its condition holds, and in the tick i
 branch entered anew does not make it run (EVERY-05); `(every n k)` is that with
 `(pulse-every n)` as its condition (EVERY-14, REWRITE-02). `(entered?)` is read as ENTER-02 to
 ENTER-11 say.
+
+A `defop` it computes where it stands on the top level with positional parameters `(p Type)`, the
+types `Int`, `Float`, `Bool`, `String` and `Keyword`, a result of one of them, at most the option
+`:pure`, and a body. A call computes the body with the values of the arguments (DEFOP-02) and with
+cells of its own (DEFOP-03): a cell is found by the way of calls that leads to it and then by its
+place in the program, so that `for-each` (#322) can add a key to that way. The engine keeps its
+own stack over the calls, so no program makes it recurse with them; where a tick would hold more
+than 4096 instances or 4 194 304 places in their columns, it stops for `more instances than the
+engine counts` (#0). A program without an error stops for `instances` where an operator with state
+is called at more than one place, one of them in a branch (box of `52-defop`, DEFOP-04).
+
+Still to come under #309, all as `fn and defop`: `fn` and function values, a bare name of a `defop`,
+recursion (PURE-25 to PURE-47), named parameters and other options, defaults, generics and other
+types, a `defop` below the top level or with a name defined twice, `|>`, and a program with both
+`reset-when` and `every-when` that calls an operator which holds or reads state, as their hints are
+not followed through a call (RESET-05, EVERY-15).
 
 Every other program it stops at. In this order:
 
@@ -58,7 +75,7 @@ Every other program it stops at. In this order:
    reports, which only the code of the model says, or where the code of the model says something
    else than a rule (`src/scope.rs` and `src/check.rs` list the places):
    - `number of findings`: whether there are two findings of a type or one, or whether one follows
-     from another (#342);
+     from another, also in a `:pure` body with two `prev` of one name (#342);
    - `line of a finding`: a finding whose parts stand in different lines, other than at a `prev`
      or an `if` (#342, #357);
    - `condition of reset-when`: a condition that is no `Bool`, for which no rule gives a finding
@@ -134,7 +151,8 @@ src/hints.rs          the hints of reset-when and every-when (RESET-05, EVERY-15
 src/op.rs             the eight operators and how many arguments each takes
 src/check.rs          the checker of types, and all findings together
 src/column.rs         columns of values with their masks
-src/compute.rs        one tick: a column for each expression, and the cells
+src/compute.rs        one tick: a column for each expression, the instances of the calls and their
+                      cells
 src/arithmetic.rs     Int in 32 bits, wrapping
 src/main.rs           fugator run PROGRAM [--ticks N]
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30)

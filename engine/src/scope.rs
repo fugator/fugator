@@ -1,8 +1,10 @@
-//! Names, `let`, `if`, `prev`, `reset-when`, `every-when` and `(entered?)` (`30-names`, `35-if`,
-//! `40-state`, `42-reset-when`, `44-every-when`, `46-entered`): which expressions a program has,
+//! Names, `let`, `if`, `prev`, `reset-when`, `every-when`, `(entered?)` and `defop` (`30-names`,
+//! `35-if`, `40-state`, `42-reset-when`, `44-every-when`, `46-entered`, `52-defop`,
+//! `53-purity`): which expressions a program has,
 //! which binding each name means, where its state is, and the findings that need no types
 //! (FORM-01, IF-01, PREV-01, PREV-05, PREV-06, LET-02, LET-03, LET-04, LET-10, CYCLE-01,
-//! CYCLE-02, RESET-01, RESET-05, EVERY-01, EVERY-03, EVERY-14, EVERY-15, ENTER-09, DEFOP-34).
+//! CYCLE-02, RESET-01, RESET-05, EVERY-01, EVERY-03, EVERY-14, EVERY-15, ENTER-09, DEFOP-07 to
+//! DEFOP-12, DEFOP-17 to DEFOP-19, DEFOP-34, DEFOP-36, DEFOP-37, PREV-09, PURE-09).
 //!
 //! The walk is in reading order and keeps its own stack, so that no program, however deep, makes
 //! it recurse (ADR-0053 sentence 5). It stops at the first node whose part the engine lacks.
