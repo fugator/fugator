@@ -2026,8 +2026,10 @@ def main(argv):
     wrong = sum(1 for _, verdict, _ in classes if verdict == 'MISSED')
     skipped = len(classes) - right - wrong
     print(f'Self-test of risk: {len(classes)} changes, {right} in the right class, {wrong} in the wrong one, {skipped} skipped')
-    print(f'Not computed again (ADR-0102): the examples of {len(taken)} copies with a defect, whose model code and examples are '
-          f'those of the unchanged copy; the verdicts of {len(same)} changes, whose two sides read the same')
+    compared = sum(1 for kind, c in mine if kind == 'risk' and c[4])
+    print(f'Not computed again (ADR-0102): the examples in {len(taken)} of {sum(1 for kind, _ in mine if kind == "defect")} copies with a defect, '
+          f'which have the model code and examples of the unchanged copy; the verdicts in {len(same)} of {compared} changes '
+          'that compare them, whose two sides read the same')
     heard = sum(1 for _, verdict, _ in answers if verdict == 'reported')
     print(f'Self-test of the command line: {len(answers)} calls, {heard} answered as they must, {len(answers) - heard} not')
     ok = tally['MISSED'] == 0 and tally['SKIPPED'] == 0 and wrong == 0 and skipped == 0 and heard == len(answers)
