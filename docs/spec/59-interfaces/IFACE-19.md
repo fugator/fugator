@@ -47,7 +47,15 @@ Er steht in der Zeile der Methode, die den Typparameter nicht nennt, und an jede
 1
 ```
 
-Nennt ein Parameter den Typparameter, gilt der Satz nicht, auch tiefer in seinem Typ:
+Es zählt der Typ des Parameters, nicht sein Name; hier heißt nur der Parameter `t`:
+
+```fuga finding=E-FORM-03@2
+(definterface Mischen [t]
+  (anteil [(t Float)] -> Float))
+1
+```
+
+Nennt der Typ eines Parameters den Typparameter, gilt der Satz nicht, auch tiefer darin:
 
 ```fuga clean value=1.0
 (definterface Wende [t] (wende [(x t)] -> t))

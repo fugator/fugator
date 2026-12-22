@@ -53,6 +53,14 @@ Der Befund steht in der Zeile des Aufrufs von `curve`, auch in einem `fn`:
 1
 ```
 
+Auch `fit-curve` ([[DRAW-73]]) baut eine Kurve:
+
+```fuga finding=E-ZEICHNEN-01@2
+(defop glatt [(xs (List v))] -> (Curve v)
+  (fit-curve xs :tolerance 0.1))
+1
+```
+
 Hat der `defop` eine Kurve oder ein Mesh aus demselben `v` als Parameter, ist `v` an jedem Aufruf ein Eckpunkt, denn dessen Eckpunkt hat der Prüfer schon dort geprüft, wo die Kurve entstand:
 
 ```fuga clean value=1
@@ -91,6 +99,14 @@ Ebenso, wenn der Parameter einen `:default` hat. Baut der `:default` die Kurve s
 1
 ```
 
+Bringt ein anderer Parameter das `v`, ist beides kein Fehler:
+
+```fuga clean value=1
+(defop weiter [(xs (List v)) (g (Mesh v)) :k (k (Curve v) :default (curve []))] -> Int
+  (let [n (curve xs)] 1))
+(weiter [(vec2 0.0 0.0)] (mesh [(vec2 0.0 0.0)]))
+```
+
 Für einen festen Typ baut ein `defop` die Kurve wie überall, und ein Typ, der nur dasteht, baut nichts:
 
 ```fuga clean value=1
@@ -104,7 +120,7 @@ Für einen festen Typ baut ein `defop` die Kurve wie überall, und ein Typ, der 
 (let [k (gleich (curve [(vec2 0.0 0.0)]))] 1)
 ```
 
-Bringt eine Methode die Kurve, prüft der Prüfer sie an der Instanz:
+Bringt eine Methode die Kurve, prüft der Prüfer sie an der Instanz. Baut sie dort eine über einer Typvariable, spricht der Satz nicht davon, und das Modell hält an ([[NR-195]]):
 
 ```fuga clean value=1
 (definterface Bau [t] (bau [(x t)] -> (Curve t)))
@@ -118,20 +134,24 @@ Bringt eine Methode die Kurve, prüft der Prüfer sie an der Instanz:
 ```python
 def vertex_built(vertex, node, t):
     """The vertex of a curve or a mesh that this call builds: a type variable is one only if each call of the defop
-    brings a curve or a mesh of it."""
+    brings a curve or a mesh of it. Of a method of an instance, NR-195 asks."""
     vertex_of(vertex, node, t)
 
     def check():
         name = seen(vertex, t)
-        if isinstance(name, Con) and name.name[0].islower() and not brought(name.name, node, t):
+        if not (isinstance(name, Con) and name.name[0].islower()):
+            return
+        defop = next((d for d, b in t.facts.notes.get('defops', []) if d.path == node.path[:1]), None)
+        if defop is None:
+            leave_open(t.facts, 'NR-195', f'eine Methode baut in Zeile {node.line} über der Typvariable {name.name}')
+        elif not brought(name.name, defop):
             t.report('E-ZEICHNEN-01', node.line, f'die Typvariable {name.name} steht für jeden Typ, auch für einen, der kein Eckpunkt ist')
     t.known(vertex, check)
 
 
-def brought(name, node, t):
-    """Has the defop around this call a parameter (k (Curve name)) or (k (Mesh name))? Every call gives it a curve or a
-    mesh, and whoever built that one looked at its vertex; a list, an Option or a default may hold none."""
-    defop = next((d for d, b in t.facts.notes.get('defops', []) if d.path == node.path[:1]), None)
-    return defop is not None and any(text_of(p.items[1]) in (f'({CURVE} {name})', f'({MESH} {name})')
-                                     for p in defop_parts(defop)[1] if isinstance(p, Seq) and len(p.items) == 2)
+def brought(name, defop):
+    """Has the defop a parameter (k (Curve name)) or (k (Mesh name))? Every call gives it a curve or a mesh, and whoever
+    built that one looked at its vertex; a list, an Option or a default may hold none."""
+    return any(text_of(p.items[1]) in (f'({CURVE} {name})', f'({MESH} {name})')
+               for p in defop_parts(defop)[1] if isinstance(p, Seq) and len(p.items) == 2)
 ```
