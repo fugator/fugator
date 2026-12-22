@@ -63,8 +63,15 @@ impl<'s> Program<'s> {
     /// The binding that the value at `node` is given to as an argument.
     fn parameter(&self, node: usize) -> Option<usize> {
         let call = self.parent[node]?;
+        // The arguments of a call of a `defop` in the order of its parameters.
+        let mut args = None;
         let params = match &self.scoped.roles[call] {
-            Role::Call { defop, .. } => &self.scoped.defops[*defop].params,
+            Role::Call {
+                defop, args: of, ..
+            } => {
+                args = Some(of);
+                &self.scoped.defops[*defop].params
+            }
             Role::Apply(used) => {
                 let binding = self.scoped.uses[*used].binding;
                 match &self.scoped.roles[self.scoped.bindings[binding].expression] {
@@ -74,10 +81,13 @@ impl<'s> Program<'s> {
             }
             _ => return None,
         };
-        let k = self.children[call]
-            .iter()
-            .skip(1)
-            .position(|&a| a == node)?;
+        let k = match args {
+            Some(args) => args.iter().position(|&a| a == node)?,
+            None => self.children[call]
+                .iter()
+                .skip(1)
+                .position(|&a| a == node)?,
+        };
         let leaf = *params.get(k)?;
         self.bound[leaf]
     }
@@ -238,7 +248,10 @@ impl<'s> Program<'s> {
         };
         let calls = calls.into_iter().flatten().filter(|&&c| inside.holds(c));
         let args: Vec<usize> = calls
-            .filter_map(|&c| self.children[c].get(k + 1).copied())
+            .filter_map(|&c| match &self.scoped.roles[c] {
+                Role::Call { args, .. } => args.get(k).copied(),
+                _ => self.children[c].get(k + 1).copied(),
+            })
             .collect();
         self.visited += args.len();
         args

@@ -307,7 +307,7 @@ pub(crate) fn tick(
             continue;
         }
         let active = task.active.clone();
-        begin(tree, scoped, cells, &mut found, at, &active)?;
+        begin(tree, scoped, floats, cells, &mut found, at, &active)?;
         let needs: Vec<Task> = needed(tree, scoped, cells, &found, at, &active)
             .into_iter()
             .map(|mut task| {
@@ -529,6 +529,7 @@ fn lanes(column: &Column, active: &[bool], taken: bool) -> Vec<bool> {
 fn begin(
     tree: &Tree<'_>,
     scoped: &Scoped,
+    floats: &[bool],
     cells: &mut Cells,
     found: &mut Found,
     at: Key,
@@ -547,7 +548,10 @@ fn begin(
             branch,
             reader,
         } => {
-            if args.iter().any(|&k| found.column((instance, k)).is_none()) {
+            let defaults = &scoped.defops[*defop].defaults;
+            let missing =
+                |k: usize| !defaults.contains(&Some(k)) && found.column((instance, k)).is_none();
+            if args.iter().any(|&k| missing(k)) {
                 return Ok(());
             }
             let (branch, reader) = found.context(instance, *branch, *reader);
@@ -602,7 +606,12 @@ fn begin(
             reader,
         };
         for (&arg, &param) in args.iter().zip(params) {
-            let column = found.column((instance, arg)).expect("computed").clone();
+            // A default stands in the definition and is a literal (DEFOP-30).
+            let column = match (found.column((instance, arg)), &tree.nodes()[arg].item) {
+                (Some(column), _) => column.clone(),
+                (None, Item::Leaf(text)) => literal(text, floats[arg], active.to_vec()),
+                (None, Item::Seq { .. }) => unreachable!("computed"),
+            };
             // The cell of a parameter belongs to the instance and runs with it (DEFOP-03).
             if let Some(name) = scoped.cell_of(param) {
                 found.fresh.push(((callee, name), column.clone()));
@@ -766,8 +775,12 @@ fn needed(
             needs.extend(start.map(|start| task(start, without)));
             needs
         }
-        Role::Call { args, .. } => match found.called.get(&at) {
-            None => args.iter().map(|&k| under(k)).collect(),
+        Role::Call { defop, args, .. } => match found.called.get(&at) {
+            None => {
+                let defaults = &scoped.defops[*defop].defaults;
+                let written = args.iter().filter(|&&k| !defaults.contains(&Some(k)));
+                written.map(|&k| under(k)).collect()
+            }
             Some(&callee) => vec![Task {
                 at: (callee, last_of(scoped, found.frames[&callee].base, at)),
                 active: active.to_vec(),

@@ -1632,7 +1632,23 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             }
             Role::Call { defop, args, .. } => {
                 let of = &scoped.defops[*defop];
-                let given: Vec<Node> = args.iter().map(|&k| known[k]).collect();
+                // A default is checked at the definition (DEFOP-30).
+                let defaulted = |k: usize| of.defaults.contains(&Some(k));
+                let given: Vec<Node> = args
+                    .iter()
+                    .map(|&k| match defaulted(k) {
+                        true => Node {
+                            flawed: false,
+                            tainted: false,
+                            names: None,
+                            outer: usize::MAX,
+                            deep: false,
+                            chained: false,
+                            ..known[k]
+                        },
+                        false => known[k],
+                    })
+                    .collect();
                 if given.iter().any(|arg| arg.tainted) {
                     checker.unstated(NUMBER_OF_FINDINGS);
                 }
@@ -1641,8 +1657,8 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                 node.names = given.iter().fold(None, |all, arg| span(all, arg.names));
                 node.outer = given.iter().fold(usize::MAX, |all, arg| all.min(arg.outer));
                 node.chained = given.iter().any(|arg| arg.deep || arg.chained);
-                let same_line =
-                    args.iter().all(|&k| nodes[k].line == line) && within(node.names, line);
+                let same_line = args.iter().all(|&k| defaulted(k) || nodes[k].line == line)
+                    && within(node.names, line);
                 let mut fits = args.len() == of.params.len();
                 if fits {
                     for (&arg, &param) in given.iter().zip(&of.params) {
@@ -1684,6 +1700,15 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                     checker.unstated(NUMBER_OF_FINDINGS);
                 }
                 checker.expected(line, known[last], &of.result, one_line);
+                for (&param, default) in of.params.iter().zip(&of.defaults) {
+                    let Role::Param(declared) = &scoped.roles[param] else {
+                        unreachable!("a parameter of a defop")
+                    };
+                    if let &Some(default) = default {
+                        let at = nodes[default].line;
+                        checker.expected(at, known[default], declared, at == line);
+                    }
+                }
                 node.names = known[last].names;
                 node.named = known[last].named;
                 node.flawed = known[last].flawed;
