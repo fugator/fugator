@@ -733,3 +733,10 @@ Was Karte 4 A gegenüber dem Text bis hier ändert; alles andere bleibt, wie es 
 - **Einleitung und Einteilung.** Wo oben „sechs Punkte bekommen eine Karte“ steht: Fünf Karten gingen hinaus, die sechste fragte nur unter Karte 4 B.
 
 Gebaut wird erst auf sein Wort: Sein „Ja“ galt den Karten. Der Bau kommt in diesen Pull Request, wie „Was danach passiert“ es sagt, mit der Entscheidung ADR-0107.
+
+## Nachtrag vom 22.12.2026, 15:10 UTC: zwei Berichtigungen
+
+- **Die Uhrzeit des Nachtrags davor.** Seine Überschrift sagt „14:35 UTC“. Er wurde um 14:30 UTC geschrieben und um 14:31:39 UTC festgeschrieben (Commit c4f7fa0), also vor Johannes' Nachricht zum Bau. Seine Aussagen ändern sich nicht.
+- **Z6 und `gradient-map`.** Z6 nimmt `gradient-map` von den Texel-Operatoren aus, weil sein Keyword kein Texel-Typ ist. Mit Karte 4 A gibt es kein Keyword mehr: Seine Argumente sind eine `Float` und Farben, alle von fester Größe aus Zahlen. Nach [[RASTER-31]] ist es damit ein Texel-Operator wie `fade` und `shift-hue`, und `(gradient-map raster c₀ c₁)` über ein Raster aus `Float` rechnet Texel für Texel ([[RASTER-30]]). Kein neuer Satz kommt dazu. Dass das Modell diese Namen über Rastern rechnet, bringt nicht dieses Paket, sondern „Rechnen mit Bildern“ (Issue #361); bis dahin hält es dort am Kasten `library` an, wie an den Namen aus Teil 1.
+
+Gebaut wird auf Johannes' Nachricht „Alles drei“ vom 22.12.2026, 14:34:31 UTC, im Projekt-Chat.
