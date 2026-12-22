@@ -1,0 +1,44 @@
+---
+type: rule
+id: DEVICE-84
+title: "Eine Liste, die nicht passt"
+status: decided
+decisions:
+  - "[[ADR-0124]]"
+---
+# DEVICE-84 Eine Liste, die nicht passt
+
+> Ist die Liste kürzer als n, sind die übrigen Lampen aus; ist sie länger, fallen die letzten Elemente weg.
+
+Satz N84 zu P13 ([[ADR-0124]]). ```pycon
+>>> lampen = '(DmxOut licht :universe 1 :in [(reihe Float :at 1 :count 3) (dahinter Float :at 4)])\n'
+>>> channels(run_until(lampen + '(output licht.reihe (list 1.0 1.0))', 1), 'licht', 0)[:4]
+[255, 255, 0, 0]
+>>> channels(run_until(lampen + '(output licht.reihe (list 1.0 1.0 1.0 1.0))', 1), 'licht', 0)[:4]
+[255, 255, 255, 0]
+```
+
+Aus ist eine Lampe auch, wenn sie vorher an war:
+
+```pycon
+>>> islands = run_until(lampen_an := '''(DmxOut licht :universe 1 :in [(reihe Float :at 1 :count 2)])
+... (let [n (+ (prev n 0) 1)] (output licht.reihe (if (= n 1) (list 1.0 1.0) (list 1.0))))''', 2)
+>>> [channels(islands, 'licht', SHOW.time(k))[:2] for k in (0, 2)]
+[[255, 255], [255, 0]]
+```
+
+## Modell
+
+```python
+def channels(islands, device, time):
+    """Where the channels 1 to 512 of a DmxOut stand at this time."""
+    out = [0] * 512
+    for target, sink in islands.heads.sinks.items():
+        if sink.node is islands.heads.devices.get(device):
+            for value in (v for when, v in islands.given.get(target, []) if when <= time):
+                lamps_ = list(value) if isinstance(value, Items) else [value]
+                levels = [x for lamp in lamps_ for x in levels_of(lamp)]
+                for c, x in zip(channels_of(sink.entry), levels + [0] * 512):
+                    out[c - 1] = out[c - 1] if x is None else x      # one that is not finite changes nothing (DEVICE-99)
+    return out
+```

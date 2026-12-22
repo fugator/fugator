@@ -1,0 +1,62 @@
+---
+type: rule
+id: PORT-46
+title: "Zwei Islands an einem Ausgang"
+status: decided
+decisions:
+  - "[[ADR-0124]]"
+diagnostic: E-PORT-01
+---
+# PORT-46 Zwei Islands an einem Ausgang
+
+> Geben zwei Islands an denselben Ausgang aus, meldet der Prüfer `E-PORT-01`.
+
+Satz N75 zu F5, W4 ([[ADR-0124]]). Wie an einem Wert-Port ([[PORT-11]]): Der Prüfer nennt den zweiten Schreiber. Es zählt auch, was über einen Operator und was über `:to` geschieht.
+
+```fuga finding=E-PORT-01@5
+(AudioOut boxen :channels 1)
+(defisland klang :tick 48000 :block 256 :out [(ton Float :to boxen)]
+  (send 0.0 -> ton))
+(defisland gong :tick 48000 :block 256
+  (output boxen 0.5))
+```
+```fuga finding=E-PORT-01@4
+(DmxOut licht :universe 1 :in [(front Float :at 1)])
+(defop hell [] -> Unit (output licht.front 0.5))
+(defisland a :tick 60 (hell))
+(output licht.front 1.0)
+```
+
+Zwei Lampen eines Geräts sind zwei Ausgänge, und eine Island darf mehrmals an denselben ausgeben:
+
+```fuga clean value=() effects=0.5->licht.front;1.0->licht.front
+(DmxOut licht :universe 1 :in [(front Float :at 1) (wand Float :at 2)])
+(defisland a :tick 60 (output licht.wand 0.5))
+(do (output licht.front 0.5) (output licht.front 1.0))
+```
+
+## Modell
+
+```python
+def writers(facts):
+    """target -> [(island, line)] for each output for a picture, sound or light: where a tick of the island gives to it,
+    itself, in an operator it calls or with :to; the islands in the order of the text, main where its first one stands."""
+    out = {}
+    for name, bodies in island_bodies(facts.top, facts).items():
+        head = heads_in(facts).get(name)
+        places = reached(bodies, facts)
+        for node, target, how in named_targets(facts):
+            here = head is not None and node.path[:1] == head.name.path[:1] if how == ':to' else any(lies_in(node.path, p) for p in places)
+            if how != 'send' and here and shows(target, facts):
+                out.setdefault(target, []).append((name, node.line))
+    return out
+
+
+@rule('PORT-46')
+def two_writers(facts):
+    for target, given in writers(facts).items():
+        first = min(given, key=lambda w: w[1])
+        for name, line in given:
+            if name != first[0]:
+                yield Finding('E-PORT-01', line, f'{first[0]} gibt schon an {target} aus')
+```

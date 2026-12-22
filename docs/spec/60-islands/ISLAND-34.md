@@ -61,6 +61,7 @@ def tick_inputs(trees):
     reads = ([(n, 'port ' + ' '.join(i.text for i in n.items[1:3])) for n in facts.notes.get('port-reads', [])]
              + [(n, 'control ' + n.items[1].text) for n in facts.notes.get('control-reads', [])]
              + [(n, 'fired? ' + n.items[1].text) for n in facts.notes.get('fired-reads', [])]
+             + [(n, ' '.join(i.text for i in n.items)) for n in facts.notes.get('status-reads', [])]
              + [(u, u.name) for u in facts.uses if u.binding is None and u.name in ('tick-rate',) + TIME])
     found = {}
     for name, paths in sorted(island_bodies(trees, facts).items()):

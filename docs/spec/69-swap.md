@@ -279,6 +279,9 @@ def sent_typed(s, b):
                                         f'der Port in der neuen Fassung einen anderen')
 
 
+SWAPPED = []              # functions(session before, session after) told of a swap that is done (86-devices)
+
+
 def swap(s, trees, confirm):
     """The swap to the program after the tick of main that the line names."""
     a, b = side_of(s.islands.trees), side_of(trees)
@@ -305,7 +308,11 @@ def swap(s, trees, confirm):
                 here, now = node_at(a.facts, written(cell[0])), node_at(b.facts, written(there[0]))
                 if head_of(here) == 'every-when' and changed(here, now, a, b) and pure_body(now, b):
                     new.islands.forced.setdefault(name, set()).add(written(there[0]))
-    return s if lost and not confirm else new
+    if lost and not confirm:
+        return s
+    for told in SWAPPED:
+        told(s, new)
+    return new
 
 
 SWAPS.append(swap)

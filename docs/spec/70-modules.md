@@ -115,7 +115,8 @@ def reached(block):
 
 def carried(module):
     """(name, kind, owner) for each name a module defines on the top level: the kinds defop, type, case, interface,
-    method and island; a case and a method name their enum or interface as owner (MOD-01, MOD-14)."""
+    method, island and device, an Output of a Venue counting as a device; a case and a method name their enum or
+    interface as owner (MOD-01, MOD-14)."""
     out = []
     for t in module.forms:
         head = t.items[0].text if is_call(t) else None
@@ -131,7 +132,12 @@ def carried(module):
         elif head == 'definterface' and interface_parts(t) is not None:
             name, params, methods = interface_parts(t)
             out += [(name.text, 'interface', None)] + [(m.items[0].text, 'method', name.text) for m, ps, r in methods]
-    return out
+    heads = island_heads(module.forms)
+    shown_at = [target for target, sink in heads.sinks.items() if sink.node is not None and '.' not in target]
+    return out + [(name, 'device', None) for name in dict.fromkeys([*heads.devices, *shown_at])]
+
+
+ONE_IN_PROGRAM = ('island', 'device')    # what keeps its name in the program (MOD-15)
 
 
 def private(module):
@@ -151,9 +157,9 @@ def public(module):
 def in_program(module, name, kind, many):
     """The name of a definition in a program of more than one module: with the number of its module in braces, as
     well as a type, a case or an interface that has the name of one of the library, which it hides (MOD-30). An
-    island keeps its name (MOD-15)."""
+    island and a device keep their name (MOD-15)."""
     hides = kind in ('type', 'case', 'interface') and name in LIBRARY_NAMES and name not in BUILT_IN
-    return name if kind == 'island' or not (many or hides) else f'{name}{{{module.index}}}'
+    return name if kind in ONE_IN_PROGRAM or not (many or hides) else f'{name}{{{module.index}}}'
 
 
 @dataclass
@@ -162,15 +168,15 @@ class Sight:
     own: dict             # name -> name in the program
     brought: dict         # name -> [name in the program, …], one for each module whose use brings it without a prefix
     prefixed: dict        # x -> module, for each (use m :as x); None where m is not in the program
-    islands: set          # the islands it sees (MOD-14)
+    islands: set          # the islands and devices it sees (MOD-14)
     outside: bool = False     # a use names a module that is not in the program nor in the library (MOD-52), or has :only and :as (NR-59)
     library: dict = field(default_factory=dict)    # x -> m, for each (use m :as x) where m is a module of the library (chapter 73)
 
 
 def sight(m, program, many):
     own = carried(m)
-    s = Sight({n: in_program(m, n, kind, many) for n, kind, owner in own if kind != 'island'}, {}, {},
-              {n for n, kind, owner in own if kind == 'island'})
+    s = Sight({n: in_program(m, n, kind, many) for n, kind, owner in own if kind not in ONE_IN_PROGRAM}, {}, {},
+              {n for n, kind, owner in own if kind in ONE_IN_PROGRAM})
     for use in uses_of(m):
         pairs = dict(options_of(use, 1 + len(named(use))) or ())
         only = pairs.get(':only')
@@ -189,7 +195,7 @@ def sight(m, program, many):
                 for n, kind in public(u).items():
                     if only is not None and n not in {text_of(x) for x in getattr(only, 'items', ())}:
                         continue
-                    if kind == 'island':
+                    if kind in ONE_IN_PROGRAM:
                         s.islands.add(n)
                     elif n not in s.own and in_program(u, n, kind, many) not in s.brought.get(n, []):
                         s.brought.setdefault(n, []).append(in_program(u, n, kind, many))
@@ -251,8 +257,8 @@ def elsewhere(name, modules, many, otherwise):
 
 def kept(node):
     """The places under a form, counted from the form, where a word names no definition of a module: the field of a
-    record or of a payload, the name of an island, of its entries and of the islands after :from, a port, a control,
-    and a target. What a declaration names the model does not read (library)."""
+    record or of a payload, the name of an island, of its entries and of what stands after :from and :to, a port, a
+    control, a device after ok?, ready? and age, and a target."""
     if not is_call(node):
         return set()
     head, items = node.items[0].text, node.items
@@ -261,35 +267,48 @@ def kept(node):
     if head == 'defenum':
         return {(i, j, 0) for i, c in enumerate(items) if is_call(c) for j, p in enumerate(c.items) if payload_part(p) is not p}
     if head == 'defisland':
-        return {(1,)} | {(i, j, 0) for i, j, e in island_entries(node)} | island_sources(node)
+        return {(1,)} | {(i, j, 0) for i, j, e in island_entries(node)} | named_after(node, ':from', ':to')
     if head in ('port', 'control'):
         return {(1,), (2,)}
     if head in ('send', 'emit'):
         return {(i + 1,) for i, x in enumerate(items) if text_of(x) == '->'}
+    if head in NAME_FIRST:
+        return {(1,)}
     return set()
 
 
+NAME_FIRST = ('port', 'output', 'ok?', 'ready?', 'age')    # the forms whose first word names an island or a device
+
+
+def names_itself(tree):
+    """The places on the top level where a device names itself and its entries, and a Venue itself and its Outputs."""
+    head = tree.items[0].text if is_call(tree) else None
+    if head in DEVICES:
+        return {(1,)} | {(i, j, 0) for i, j, e in island_entries(tree)}
+    return {(1,)} | {(i, 1) for i, o in enumerate(tree.items) if is_form(o, 'Output')} if head == 'Venue' else set()
+
+
 def island_entries(node):
-    """(i, j, entry) for each entry (name Typ :from i …) in a vector of the head of an island."""
+    """(i, j, entry) for each entry (name Typ :from i …) in a vector of the head of an island or of a device."""
     return [(i, j, e) for i, v in enumerate(node.items) if isinstance(v, Seq) and v.open == '['
             for j, e in enumerate(v.items) if isinstance(e, Seq)]
 
 
-def island_sources(node):
-    """The places of the islands after :from in the head of an island, counted from the form."""
+def named_after(node, *words):
+    """The places after one of these keywords in the entries of the head of an island, counted from the form."""
     return {(i, j, k + 1) for i, j, e in island_entries(node) for k, (x, y) in enumerate(zip(e.items, e.items[1:]))
-            if text_of(x) == ':from'}
+            if text_of(x) in words}
 
 
 def island_refs(node):
-    """The places under a form, counted from the form, where a word names an island: after port, after :from in the
-    head of an island, and a target (MOD-14, MOD-21)."""
-    if is_form(node, 'port'):
+    """The places under a form, counted from the form, where a word names an island or a device: after port, output,
+    ok?, ready? and age, after :from and :to in the head of an island, and a target (MOD-14, MOD-21)."""
+    if is_call(node) and node.items[0].text in NAME_FIRST and len(node.items) > 1:
         return {(1,)}
     if is_form(node, 'send') or is_form(node, 'emit'):
         return {(i + 1,) for i, x in enumerate(node.items) if text_of(x) == '->'}
     if is_form(node, 'defisland'):
-        return island_sources(node)
+        return named_after(node, ':from', ':to')
     return set()
 
 
@@ -302,19 +321,25 @@ def renamed(node, place, rename, keep, skip=frozenset(), refs=frozenset()):
         return rename(node, place)
     if is_form(node, 'module') or is_form(node, 'use'):
         return node
-    skip, refs = set(skip) | kept(node), set(refs) | island_refs(node)
+    skip, refs = set(skip) | kept(node) | (names_itself(node) if len(place) == 1 else set()), set(refs) | island_refs(node)
     return Seq(node.open, tuple(renamed(item, place + (i,), rename, keep, {p[1:] for p in skip if p[:1] == (i,)},
                                         {p[1:] for p in refs if p[:1] == (i,)}) for i, item in enumerate(node.items)), node.line)
 
 
-def island_words(node, place):
-    """(place, word) for each name of an island a form reads: (port i …) and :from i (MOD-13, MOD-14)."""
-    first = next(iter(node.items[1:]), None) if is_form(node, 'port') else None
-    out = [] if first is None else [(place + (1,), text_of(first))]
+def island_words(node, place, own=()):
+    """(place, word) for each name of an island or a device a form reads or gives something to, but not where a send
+    names an output of its own island (MOD-13, MOD-14)."""
     if is_form(node, 'defisland'):
-        out += [(place + p, text_of(node.items[p[0]].items[p[1]].items[p[2]])) for p in island_sources(node)]
+        own = {text_of(e.items[0]) for i, j, e in island_entries(node)}
+    out = []
+    for p in sorted(island_refs(node)):
+        word = node
+        for i in p:
+            word = word.items[i]
+        name = text_of(word).partition('.')[0]
+        out += [] if len(p) == 1 and p != (1,) and name in own else [(place + p, name)]
     for i, item in enumerate(node.items if isinstance(node, Seq) else ()):
-        out += island_words(item, place + (i,))
+        out += island_words(item, place + (i,), own)
     return out
 
 
@@ -329,7 +354,7 @@ def modules_read(text, trees):
     block = pieces(text, trees)
     program = reached(block)
     many, flat, forced, outside = len(program) > 1, [], [], []
-    islands = {n: u for u in program for n, kind, owner in carried(u) if kind == 'island'}
+    islands = {n: u for u in program for n, kind, owner in carried(u) if kind in ONE_IN_PROGRAM}
     for m in program:
         s = sight(m, program, many)
         if s.outside:
@@ -345,12 +370,13 @@ def modules_read(text, trees):
             return Atom(new + dot + rest, atom.line)
 
         def keep(atom, place, m=m, s=s):
-            """An island with a prefix: the island of the module :as names (MOD-21), else MOD-23 reports it."""
+            """An island or a device with a prefix: that of the module :as names (MOD-21), else MOD-23 reports it."""
             alias, _, name = atom.text.partition('/')
+            name, dot, entry = name.partition('.')
             if not is_prefixed(atom.text) or s.outside:
                 return atom
-            if s.prefixed.get(alias) is not None and public(s.prefixed[alias]).get(name) == 'island':
-                return Atom(name, atom.line)
+            if s.prefixed.get(alias) is not None and public(s.prefixed[alias]).get(name) in ONE_IN_PROGRAM:
+                return Atom(name + dot + entry, atom.line)
             forced.append(('E-NAME-07', place, atom.text, m))
             return atom
         for tree in m.forms:

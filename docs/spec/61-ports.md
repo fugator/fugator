@@ -61,8 +61,8 @@ def scan_control(node, scope, owner, facts):
 
 @typer('port', 'control')
 def type_read(node, t):
-    """A reader of an output of an island of the program: what it reads and its :init have the type of the port
-    (PORT-17). Of main, show, a Control (control_type), a trigger and a device it reads any type (box signatures in
+    """A reader of an output of an island of the program or of a device: what it reads and its :init have the type of
+    the port (PORT-17). Of main, show, a Control (control_type) and a trigger it reads any type (box signatures in
     20-expressions), or events of any type, and its :init is typed like any expression."""
     parts = read_parts(node, 2 if node.items[0].text == 'port' else 1)
     if parts is None:
@@ -209,29 +209,29 @@ def options_known(pairs, known, facts, what):
     how_read(pairs, facts, what)
 
 
-def known_source(heads, name, written):
-    """A source the model knows: an island of the program, main, show, a device or a trigger (72-sources)."""
-    return name in written or name == 'show' or any(q == name for q, n in heads.outside) or name in heads.triggers
+UNTYPED = []              # the types a device delivers that the checker does not know (SRC-03)
 
 
 def reading_stops(facts):
-    heads, written = island_heads(facts.top), written_islands(facts.top) + ['main']    # main has outputs (PORT-32)
+    heads = island_heads(facts.top)
     for node in facts.notes.get('islands', []):
         head = island_head(node)
         for side in (':in', ':out'):
             for e in entries(head, side):
                 what = f'dem Eintrag {e.name.text} der Island {head.name.text} in Zeile {e.node.line}'
                 options_known(e.options, WORDS[side], facts, what)
-                source = text_of(e.get(':from')) if e.get(':from') is not None else None
-                if e.get(':to') is not None or e.get(':on') is not None or (side == ':in' and source is not None and not known_source(heads, source, written)):
-                    leave_open(facts, 'sources', what)
-                elif side == ':in' and source == 'show':
+                source, target = (text_of(e.get(word)) if e.get(word) is not None else None for word in (':from', ':to'))
+                if e.get(':on') is not None:
+                    leave_open(facts, 'signatures', f':on an {what}')
+                if source == 'system' or target in ('show', 'system'):
+                    leave_open(facts, 'builtin-targets', what)
+                if source == 'show':
                     all_from_show(e.options, facts, what, heads.outside.get(('show', e.name.text)))
     for node in facts.notes.get('port-reads', []):
         (q, n), pairs = read_parts(node, 2)
         options_known(pairs, READS, facts, f'port in Zeile {node.line}')
-        if not known_source(heads, q.text, written):
-            leave_open(facts, 'sources', f'(port {q.text} {n.text}) in Zeile {node.line}')
+        if q.text == 'system':
+            leave_open(facts, 'builtin-targets', f'(port system {n.text}) in Zeile {node.line}')
         elif q.text == 'show':
             all_from_show(pairs, facts, f'port in Zeile {node.line}', heads.outside.get(('show', n.text)))
     for node in facts.notes.get('control-reads', []):
@@ -499,9 +499,7 @@ def island_target(node, target, head, facts):
         leave_open(facts, 'builtin-targets', f'send an {target} in Zeile {node.line}')
     elif target in outputs:                               # the own output, also where a declaration has its name (PORT-36)
         facts.note('own-sends', (node, head))
-    elif declared:
-        leave_open(facts, 'sources', f'send an {target} in Zeile {node.line}')
-    elif not from_outside(node, facts):                   # else the module may bring it (MOD-52)
+    elif not declared and '.' not in target and target not in heads_in(facts).sinks and not from_outside(node, facts):    # else the module may bring it (MOD-52)
         facts.note('unknown-targets', node)
 
 
@@ -556,6 +554,118 @@ Ein `send` an eine Deklaration, hier das Gerät `qlab` aus 34-protokolle:
 ![[PORT-10]]
 
 ![[PORT-11]]
+
+## Geräte und was hinausgeht
+
+Eine Art von Geräten kennt das Modell als `Kind`: welche Angaben eine Deklaration `(Art name angaben…)` dieser Art hat, ohne welche der Host das Gerät nicht öffnen kann, an welchen er es erkennt, was es liefert und was es annimmt. `Pen` steht in [[72-sources]], alle anderen in [[86-devices]].
+
+Wohin ein Programm außer an die Ausgänge seiner Islands etwas gibt, steht als `Sink` bei den Köpfen: Ausgänge für Bild, Ton und Licht, an die es mit `output` ausgibt, und Geräte, die Nachrichten nehmen, an die es mit `send` sendet. Ein Ziel nennt sie beim Namen, eine Lampe mit dem Gerät davor, `licht.front`. Was ein Tick ausgibt, steht mit seinem Ziel als `Shown` unter seinen Wirkungen; so ist es keine Nachricht an einen Ausgang der Island, der ebenso heißt.
+
+```python
+@dataclass(frozen=True)
+class Kind:
+    """A kind of device: the options it knows, those without which the host cannot open it, those by which the host
+    tells two of them apart, with what an option left out stands for; what a declaration delivers, an entry by the
+    name of each output, and what it takes, a Sink by target."""
+    options: tuple = ()
+    needed: tuple = ()
+    known_by: tuple = (':device',)
+    left_out: dict = field(default_factory=dict)
+    entries: str = ''     # the option under which a declaration writes its own entries, such as :out
+    words: tuple = ()     # what such an entry may say behind its type
+    delivers: object = lambda tree: {}
+    takes: object = lambda tree: {}
+
+
+DEVICES = {}              # name of a kind of device -> Kind (72-sources, 86-devices)
+SOURCES = []              # functions(trees) -> {target: Sink} for what no device takes: the outputs for a picture (86-devices)
+
+
+def own_entries(tree):
+    """The entries a declaration of a device names itself, under :out or :in; () for a kind that leaves none to it, None
+    where they are missing (W5 in ADR-0124) or one is not written as an entry."""
+    kind = DEVICES[tree.items[0].text]
+    vector = option(read_parts(tree, 1)[1], kind.entries)
+    if not kind.entries:
+        return ()
+    if not (isinstance(vector, Seq) and vector.open == '['):
+        return None
+    found = tuple(entry_of(item, kind.words) for item in vector.items)
+    return None if None in found or any(is_events(e) and e.get(':init') is not None for e in found) else found
+
+
+def unfinished(tree):
+    return own_entries(tree) is None
+
+
+@dataclass(frozen=True)
+class Sink:
+    """What a program gives something to beside the outputs of its islands."""
+    node: object          # the declaration, or the Output of a Venue
+    what: str             # 'image', 'sound' and 'light' are given with output, 'messages' with send
+    entry: object = None  # of a device that names its lamps, the entry of this one
+
+
+class Shown(str):
+    """The target of an output among the effects of a tick."""
+
+
+def heads_in(facts):
+    if 'island-heads' not in facts.notes:
+        facts.notes['island-heads'] = island_heads(facts.top)
+    return facts.notes['island-heads']
+
+
+def shows(target, facts):
+    """Is this an output for a picture, sound or light?"""
+    return target in heads_in(facts).sinks and heads_in(facts).sinks[target].what != 'messages'
+
+
+def declaration_of(name, facts):
+    """The first declaration of this name on the top level (TICK-05)."""
+    return next((t for t in facts.top if is_declaration(t) and len(t.items) > 1 and text_of(t.items[1]) == name), None)
+
+
+def of_known_kind(name, facts):
+    """Does a declaration of a kind the model knows have this name? At any other it stops already (box library)."""
+    return declaration_of(name, facts) is not None and declaration_of(name, facts).items[0].text in SCANNERS
+
+
+def named_targets(facts):
+    """(form, target, how) for each place that names a target: a send, unless to an output of its own island (PORT-36),
+    an output, and :to at an output of an island."""
+    own = [id(node) for node, head in facts.notes.get('own-sends', [])]
+    out = [(node, target, 'send') for node, target in facts.notes.get('sends', []) if id(node) not in own]
+    out += [(node, text_of(node.items[1]), 'output') for node in facts.notes.get('outputs', [])]
+    return out + [(e.node, text_of(e.get(':to')), ':to') for node in facts.notes.get('islands', [])
+                  for e in entries(island_head(node), ':out') if e.get(':to') is not None]
+
+
+def sends_to_none(facts, where):
+    """The sends to a declaration that takes no message and is no output either: where they stand, 'defisland' for the
+    body of an island, 'defop' for that of an operator, None for an expression of main."""
+    for node, target, how in named_targets(facts):
+        unit = facts.top[node.path[0]].items[0].text
+        unit = unit if unit in ('defisland', 'defop') else None
+        if how == 'send' and unit == where and of_known_kind(target, facts) and target not in heads_in(facts).sinks:
+            yield node, target
+```
+
+![[PORT-44]]
+
+![[PORT-45]]
+
+![[PORT-46]]
+
+![[PORT-47]]
+
+![[PORT-48]]
+
+![[PORT-49]]
+
+![[PORT-50]]
+
+![[PORT-51]]
 
 ## Controls und die Island `show`
 
@@ -904,6 +1014,9 @@ class Islands:
     saves: list = field(default_factory=list)       # a Letter for each Save, its port the name of the Stored (65-stored)
     kept: dict = field(default_factory=dict)        # name of a Stored -> what it held when the run began (65-stored)
     forced: dict = field(default_factory=dict)      # island -> written places of the every-when that run in its first tick after a swap (69-swap)
+    present: dict = field(default_factory=dict)     # device -> is it there when the run begins (72-sources)
+    since: dict = field(default_factory=dict)       # device -> the time since which it stands in the program (65-stored, 86-devices)
+    given: dict = field(default_factory=dict)       # target of a Sink -> [(time, value)] for what the ticks gave it (86-devices)
 
     def clock(self, name):
         return DISPLAY if name == 'main' else SHOW if name == 'show' else clock_of(self.heads[name])
@@ -969,7 +1082,8 @@ def compute(islands, name, k, cells, size=None):
         head = islands.heads.get(name)
         value, cells, effects = tick(islands.trees, cells, turn_of(islands, name, k, head.body if head else None), size)
         outputs = {e.name.text: e for e in entries(head, ':out')} if head else islands.heads.main
-        sent = [(port, of_port(outputs[port], v, f'{name} sendet', islands.trees) if head else v) for port, v, line in effects if port in outputs]
+        sent = [(port, of_port(outputs[port], v, f'{name} sendet', islands.trees) if head else v) for port, v, line in effects
+                if port in outputs and not isinstance(port, Shown)]
     for n, (port, v) in enumerate(sent):
         islands.post(Letter(Message(name, k, n, clock.time(k)), port, v, clock.begins(k)))
     for told in TOLD:

@@ -281,6 +281,7 @@ def begin(trees, kept, now=0, carried=None, text=None):
     tick that begins at now or later, except those that bring their cells and ticks along. With the text of the block,
     the script it writes (72-sources)."""
     islands = islands_of(trees, text=text, kept=kept)
+    islands.since = {g: now for g in islands.heads.devices}
     names = names_of(islands)
     done = {n: first_from(islands.clock(n), now) for n in names}
     cells = {n: {} for n in names}

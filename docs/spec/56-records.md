@@ -74,9 +74,14 @@ class Defined:
     cases: dict = field(default_factory=dict)        # case -> name of its enum
 
 
+LIBRARY_DEFINITIONS = []  # the records and enums of the library that a chapter writes as the program would (86-devices)
+
+
 def defined(trees):
+    """The records and enums of the program, then those of the library; what the program defines hides one of the
+    library by another name in the program (in_program in 70-modules)."""
     out = Defined()
-    for tree in trees:
+    for tree in [*trees, *LIBRARY_DEFINITIONS]:
         head = tree.items[0].text if is_call(tree) else None
         if head == 'defrecord' and record_parts(tree) is not None:
             name, options, fields = record_parts(tree)

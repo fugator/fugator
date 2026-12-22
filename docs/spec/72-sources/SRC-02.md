@@ -43,7 +43,7 @@ Ein Eingang liest den Ausgang `pen`; ohne Drehbuch kommt nichts an:
 @rule('SRC-02')
 def no_device_output(facts):
     heads = island_heads(facts.top)
-    devices = {d.items[1].text for d in facts.notes.get('devices', [])} - set(heads)
+    devices = {d.items[1].text for d in facts.notes.get('devices', []) if not unfinished(d)} - set(heads)
     for node in facts.notes.get('port-reads', []):
         (q, n), pairs = read_parts(node, 2)
         if q.text in devices and output_of(heads, q.text, n.text) is None:
