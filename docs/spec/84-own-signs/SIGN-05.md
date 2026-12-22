@@ -235,6 +235,34 @@ Passt keine Festlegung, was auch immer aus dem wird, was noch offen ist, steht d
   1)
 ```
 
+Ist noch kein Typ bekannt, aber schon, was herauskommen muss, prüft der Prüfer, ob das Zeichen das je ergibt. Hier muss es ein `Meter` sein; `(+ x x)` und `(- x)` können einer sein, `(- x x)` nicht:
+
+```fuga clean value=1
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter (Meter :wert (+ a.wert b.wert)))
+(defop - [(a Meter)] -> Meter (Meter :wert (- a.wert)))
+(defop laenge [(m Meter)] -> Float m.wert)
+(let [f (fn [x] (laenge (+ x x)))
+      g (fn [x] (laenge (- x)))]
+  1)
+```
+
+```fuga finding=E-TYP-09@5
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter (Meter :wert (+ a.wert b.wert)))
+(defop - [(a Meter)] -> Meter (Meter :wert (- a.wert)))
+(defop laenge [(m Meter)] -> Float m.wert)
+(let [f (fn [x] (laenge (- x x)))]
+  1)
+```
+
+```fuga clean value=1
+(defrecord Meter (wert Float))
+(defop - [(a Meter) (b Meter)] -> (List t) [])
+(let [f (fn [x] (if true (- x x) [2.5]))]
+  1)
+```
+
 Eine Sammlung, wo ein Element erwartet wird, behält ihren Code `E-TYP-06` mit dem Vorschlag `for-each` ([[COLL-03]]), ob der Prüfer ihren Typ gleich kennt oder erst durch den Aufruf eines `fn`:
 
 ```fuga finding=E-TYP-06@4
@@ -260,6 +288,16 @@ Es sei denn, das Zeichen ist für die Sammlung festgelegt:
 (defop + [(ms (List Meter)) (m Meter)] -> Meter (fold m ms (fn [a b] (+ a b))))
 (let [m (Meter :wert 2.0)
       summe (+ [m m] m)]
+  summe.wert)
+```
+
+```fuga clean value=6.0
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter (Meter :wert (+ a.wert b.wert)))
+(defop + [(ms (List Meter)) (m Meter)] -> Meter (fold m ms (fn [a b] (+ a b))))
+(let [m (Meter :wert 2.0)
+      f (fn [x] (+ [m m] x))
+      summe (f m)]
   summe.wert)
 ```
 
@@ -296,15 +334,29 @@ Mit `:gpu` am Zeichen hält das Modell an, wie an jedem `defop` damit (Kasten `o
 (+ (Meter :wert 1.0) (Meter :wert 2.0))
 ```
 
+Was in einem Argument falsch ist, wird dort gemeldet, wo es steht, auch im dritten:
+
+```fuga finding=E-NAME-07@5
+(module haupt)
+(use geo :as g)
+(+ (g/Meter :wert 1.0)
+   (g/Meter :wert 2.0)
+   (g/Meter :wert (g/drei)))
+;; ---
+(module geo)
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter (Meter :wert (+ a.wert b.wert)))
+```
+
 Der Befund steht, wo er ohne eigenes Zeichen stünde, und nennt, was das Programm hat, oder die Zeile, die fehlt:
 
 ```pycon
 >>> text = '(defrecord Meter (wert Float))\n(let [m (Meter :wert 1.0)]\n  (+ 1.0\n     m))'
 >>> [(f.code, f.line, f.text) for f in typing(gather(read(text))).found.values()]
 [('E-TYP-09', 4, '+ mit Float und Meter gibt es nicht; schreibe (defop + [(a Float) (b Meter)] -> … …)')]
->>> text = '(defop + [(a Meter) (b Meter)] -> Meter a)\n(defrecord Meter (wert Float))\n(+ 1.0\n   (Meter :wert 1.0))'
+>>> text = '(defop + [(a Meter) (b Meter)] -> Meter a)\n(defrecord Meter (wert Float))\n(let [m (Meter :wert 1.0)]\n  (+\n    m\n    1.0))'
 >>> [(f.code, f.line, f.text) for f in typing(gather(read(text))).found.values()]
-[('E-TYP-09', 3, '+ mit Float und Meter gibt es nicht; das Programm hat (+ Meter Meter)')]
+[('E-TYP-09', 5, '+ mit Meter und Float gibt es nicht; das Programm hat (+ Meter Meter)')]
 ```
 
 ## Modell

@@ -65,7 +65,7 @@ def called(node, steps, pipes):
         return Seq(node.open, items, node.line, node.path)
     value = items[1]
     for k, name in names.items():
-        head = items[0] if name is None else Atom(name, node.items[0].line, node.items[0].path)
+        head = items[0] if name is None else replace(items[0], text=name)
         value = Seq(node.open, (head, value) + items[2:k][-1:], node.line, node.path)
     return value
 
