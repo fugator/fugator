@@ -548,3 +548,9 @@ Fangen und unverändert Weiterreichen ist also dasselbe wie nichts zu tun: `(let
 ## Karten
 
 Noch keine gestellt. Die Antworten stehen, sobald sie da sind, im Text des Pull Requests und in einem Nachtrag hier.
+
+## Nachtrag vom 22.12.2026, 19:26 UTC: Antwort auf Karte 1
+
+Die beiden Karten gingen am 22.12.2026 um 19:24 UTC an Johannes, zum Stand des Dokuments bei 61c3039.
+
+**Karte 1 (P1).** Frage: „Schreibt man bei Result (Wert oder Fehler) auch den Typ des Fehlers hin?“ Johannes hat um 19:26:53 UTC „A: Nur, wenn man will“ gewählt, die Empfehlung. Damit gelten für den Bau S1a, S1b und S1c, wie sie unter P1 stehen: `(Result Wetter)` heißt `(Result Wetter Error)`, eigene Gründe stehen als zweiter Typ dabei, `(Result Wetter Grund)`. Auf der Karte stand nur der Name des Typs; S1c, der Typ des Fehlers bei einem Wert wie `(Ok 1)`, folgt daraus und war nicht einzeln genannt.
