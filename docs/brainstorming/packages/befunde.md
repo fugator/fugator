@@ -729,3 +729,9 @@ Die Beispiele zu S1a bis S1c wären lauter solche Programme. In einer Python-Sit
 ## Was danach passiert
 
 Zu P1 kommt eine Karte, wenn du so weit bist. Willst du zu einem anderen Punkt eine Karte oder eine andere Antwort, sag welche; das kommt dann als Nachtrag ans Ende. Gebaut wird erst auf dein Wort: Dann kommen in diesen Pull Request die Entscheidungen, die Regeln mit ihren Beispielen und der Code, eine Durchsicht mit frischem Kontext liest alles, und ich nenne ihn dir für „merge PR“ mit seiner Nummer.
+
+## Nachtrag vom 22.12.2026, 16:26 UTC: Antwort auf die Karte zu P1
+
+Auf die Karte „Soll ein Fehler auch gelten, wenn das Modell woanders im Programm anhält?“ hast du am 22.12.2026 um 16:26:04 UTC „A: Ja, der Fehler gilt“ gewählt (empfohlen). Auf der Karte stand dazu: „(let [a (+ b 1.0) b (* a 0.5)] (output main (fill (rel 1.0) a))): Du siehst den Kreis a, b sofort, auch wenn das Modell fill noch nicht ganz kennt.“ Die andere Antwort war „B: Nein, der Halt geht vor“. Als du gewählt hast, stand kein Nachtrag in diesem Dokument; es galt der Stand 80634d7.
+
+Damit gehen S1a bis S1d so in den Bau, wie sie oben stehen. Kein Satz ändert sich, und eine weitere Karte hat das Paket nicht. Die Punkte P2 bis P9 entscheidet dein Merge.
