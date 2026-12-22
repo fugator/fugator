@@ -1307,6 +1307,38 @@ def session_answered_new_input(root):
     append(planted(root, 'SELFTEST-02'), f'\n{FENCE}pycon\n>>> stop_at_question()\n{FENCE}')
 
 
+ENDLESS, ANSWERS = 'while True: pass', "facts.malformed.append((node.line, 'nur im Selbsttest'))"
+
+
+def without_end(root):
+    # the checker never ends at a program of an example: that side gives it no verdict, and risk goes on (#442)
+    without_drivers(root)
+    sub(planted(root, 'SELFTEST-02'), r"leave_open\(facts, 'NR-98', 'nur im Selbsttest'\)", ENDLESS)
+
+
+def end_found(root):
+    sub(planted(root, 'SELFTEST-02'), ENDLESS, ANSWERS)
+
+
+def end_known(root):
+    without_end(root)
+    end_found(root)
+
+
+def end_lost(root):
+    sub(planted(root, 'SELFTEST-02'), re.escape(ANSWERS), ENDLESS)
+
+
+def input_without_end(root):
+    # the same at an input of a session
+    without_drivers(root)
+    sub(planted(root, 'SELFTEST-02'), r"open_question\('NR-98', 'nur im Selbsttest'\)", ENDLESS)
+
+
+def input_end_found(root):
+    sub(planted(root, 'SELFTEST-02'), ENDLESS, 'return None')
+
+
 ERRATUM = '"2026-12-11, Kontext: statt „a“ lies „b“"'
 
 
@@ -1606,6 +1638,9 @@ RISKS = [
      session_answered_unseen, 'C', True),
     ('an input that only a new session holds gives a result where the model before stopped at an open question',
      no_input_at_question, session_answered_new_input, 'C', True),
+    ('the model gives a verdict where it never ended before', without_end, end_found, 'A', True),
+    ('the model no longer ends where it gave a verdict', end_known, end_lost, 'B', True),
+    ('an input of a session gives a result where the model never ended before', input_without_end, input_end_found, 'A', True),
     ('the delivery between islands changes', None, same_tick_delivery, 'B', True),
     ('the stop at an open question between islands is removed', islands_stop_planted, islands_stop_removed, 'C', True),
     ('a decided decision gets an entry under expects', None, decided_decision_expects, 'C', False),
@@ -1660,9 +1695,8 @@ def question_three_digits(root):
     question_named(root, 'NR-800')
 
 
-def question_three_digits_for_risk(root):
-    """A base for risk inside the copy, in a folder risk does not read as part of the copy: the copy without NR-98 of the
-    fixture; then a question NR-800 beside NR-98 in the copy, so that both are new to risk."""
+def base_for_risk(root):
+    """A copy of the copy inside it, in a folder risk does not read as part of the copy."""
     base = root / 'risk-base-selftest'
     for child in list(root.iterdir()):
         if child.is_dir():
@@ -1670,8 +1704,21 @@ def question_three_digits_for_risk(root):
         else:
             base.mkdir(exist_ok=True)
             shutil.copy(child, base / child.name)
-    planted(base, 'NR-98').unlink()
+    return base
+
+
+def question_three_digits_for_risk(root):
+    """A base for risk without NR-98 of the fixture; then a question NR-800 beside NR-98 in the copy, so that both are
+    new to risk."""
+    planted(base_for_risk(root), 'NR-98').unlink()
     question_three_digits(root)
+
+
+def end_found_for_risk(root):
+    """A base for risk whose checker never ends at the program `(selftest)`, which the copy answers."""
+    without_end(root)
+    base_for_risk(root)
+    end_found(root)
 
 
 def kern_through_sources(root):
@@ -2209,6 +2256,10 @@ CALLS = [
      ['risk', '--base', '{work}/risk-base-selftest', '--no-verdicts', '-v'],
      '  A    docs/spec/99-selftest/NR-98.md: new, open\n'
      '  A    docs/spec/99-selftest/NR-800.md: new, open', question_three_digits_for_risk),
+    ('risk names the program the model before the change never ended',
+     ['risk', '--base', '{work}/risk-base-selftest'],
+     '  no end within 30 s: 1 before, 0 now\n'
+     '    before: (selftest)', end_found_for_risk),
 ]
 
 

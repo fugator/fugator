@@ -255,7 +255,7 @@ Außerhalb von Obsidian gibt `python model/spec.py register` dieselbe Liste aus.
 
 `python model/selftest.py` (etwa eine Minute, weniger als `check`, denn in seinen Kopien rechnet er die kleinen Programme nur bis zu der Zahl von Knoten, die er nennt): baut in eine Kopie des Ordners je einen Mangel ein und sieht nach, ob `check` ihn meldet, und macht je eine Änderung und sieht nach, ob `risk` ihr die richtige Klasse gibt. Zuletzt ruft der Selbsttest `spec.py` auf: mit Befehlszeilen, die das Werkzeug einmal falsch gelesen hat, und für Berichte, für die er vorher etwas in eine Kopie legt; er sieht nach, ob jede Antwort die Zeile enthält, die sie enthalten muss, oder die Zeilen, die in ihr aufeinander folgen müssen. Ebenso fragt er `mcp_server.py` mit den Zeilen, die ein Client schreibt.
 
-`python model/spec.py risk --base origin/main`: die Klasse einer Änderung und ihre Gründe, dazu, wie viele Urteile über die kleinen Programme, den Korpus und die Programme der Beispiele neu gegeben, geändert oder zurückgenommen sind ([[ADR-0033]]).
+`python model/spec.py risk --base origin/main`: die Klasse einer Änderung und ihre Gründe, dazu, wie viele Urteile über die kleinen Programme, den Korpus und die Programme der Beispiele neu gegeben, geändert oder zurückgenommen sind ([[ADR-0033]]). Endet das Modell auf einer Seite nicht in 30 Sekunden an einem Programm eines Beispiels oder an einer Eingabe einer Sitzung, hat es dort kein Urteil, wie an einem Kasten, und `risk` nennt es.
 
 `python model/spec.py gaps`: was der Spezifikation noch fehlt.
 
