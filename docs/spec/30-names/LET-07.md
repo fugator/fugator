@@ -26,7 +26,16 @@ Nach vorn darf ein Feldpfad wie ein bloßer Name nur in `prev` und `readback` ze
   a)
 ```
 
-In `prev` darf er nach vorn zeigen; hier ist `s` ein `Int` und hat kein Feld `phase` ([[REC-04]]):
+In `prev` darf er nach vorn zeigen. `prev` liest dann die Zelle des Namens ([[PREV-02]]): Im ersten Tick gibt es den Startwert, danach das Feld aus dem Tick davor:
+
+```fuga clean value=0.0,2.0,2.0,2.0
+(defrecord Dot (id Int) (x Float))
+(let [a (prev s.x 0.0)
+      s (Dot :id 1 :x 2.0)]
+  a)
+```
+
+Hier ist `s` ein `Int` und hat kein Feld `phase` ([[REC-04]]):
 
 ```fuga finding=E-TYP-11@1
 (let [a (prev s.phase 0)
