@@ -173,7 +173,7 @@ path` (#312), `more findings than the engine counts`, `holes` and `field path wi
 the same way: the model reports the error, as in `(let [a (+ true 1)] (prev 1 2 3))`, and no
 sentence says that it comes before the box (#362). So do `code of a finding at reset-when or every-when` (#373) and,
 where the program has an error beside the open question, `NR-88`, as in `(+ (pulse-every 0) 1)`
-(#362), and `NR-94`, `NR-95` and `NR-96` in the same way (#456). `NR-93`, `depth`, `fn-flow` and `instances` have no line, as the model is not determined
+(#362), and `NR-94` and `NR-96` in the same way (#456). `NR-93`, `depth`, `fn-flow` and `instances` have no line, as the model is not determined
 at them among the programs compared, and neither have the limits of the engine. The stops at
 `non-finite` in a binding nobody needs that holds a `reset-when` with `(entered?)` in its body, or
 a `prev` in a branch that never runs, are what #377 asks (INCR-01, INCR-27). A list line for
