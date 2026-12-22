@@ -7,25 +7,27 @@
 //! it recurse (ADR-0053 sentence 5). It stops at the first node whose part the engine lacks.
 //!
 //! Where no rule says what the checker reports, it names a reason to stop instead (ADR-0054
-//! sentence 5, `AGENTS.md` rule 26). Issue #357 asks the first two; the third it shares with #342:
+//! sentence 5, `AGENTS.md` rule 26). Issue #357 asks the first two, #362 the next two:
 //!
 //! - [`CIRCLE`]: whether a reference is one that looks forward or lies on a circle, where a
 //!   reference goes from one circle to another (CYCLE-02 speaks of a reference on a circle), where
 //!   the binding it stands in and the graph of "which binding needs which" differ (a name used
 //!   under `_` or in an inner binding, inside the expression of the binding it means), where
-//!   two later bindings of one name could be the one a reference means, how many circles
-//!   overlapping circles are, and whether a circle through what a `prev` computes (not the bare
-//!   name it looks back at) runs through a `prev` (CYCLE-01).
+//!   two later bindings of one name could be the one a reference means, and how many findings
+//!   circles give that overlap, or several circles or forward references in one line.
 //! - [`NAMES`]: how many findings a name bound more than twice gives, which binding a use of a
 //!   name bound twice means, and whether anything is checked in a form not written as one.
-//! - [`LINE_OF_A_FINDING`]: in which line a finding stands, where the parts of its place begin in
-//!   two lines: a binding and its expression (`E-KAUSAL-01`, `E-NAME-02`, `E-NAME-04`), an `if`
-//!   or a `prev` and what stands in it.
+//! - [`CIRCLE_THROUGH_PREV`]: whether a circle through a start value, or through what a `prev`
+//!   computes (not the bare name it looks back at), runs through a `prev` (CYCLE-01).
+//! - [`FINDINGS_ON_PREV_AND_IF`]: in which line a finding stands, where an `if` or a `prev` and
+//!   what stands in it begin in two lines, and what is found in an `if` not written as one.
+//! - [`LINE_OF_A_FINDING`]: in which line a finding stands, where a binding and its expression
+//!   begin in two lines (`E-KAUSAL-01`, `E-NAME-02`, `E-NAME-04`; #357).
 
 use std::collections::{HashMap, HashSet};
 
 use crate::Finding;
-use crate::check::LINE_OF_A_FINDING;
+use crate::check::{FINDINGS_ON_PREV_AND_IF, LINE_OF_A_FINDING};
 use crate::leaf::{self, Kind};
 use crate::op::Op;
 use crate::part;
@@ -34,6 +36,9 @@ use crate::read::{Bracket, Item, Tree};
 /// The reason to stop where no rule says whether a reference is a circle or looks forward.
 pub(crate) const CIRCLE: &str = "circle or forward reference";
 
+/// The reason to stop where no rule says whether a circle runs through a `prev`.
+pub(crate) const CIRCLE_THROUGH_PREV: &str = "circle through prev";
+
 /// The reason to stop where no rule says what the checker reports on a name bound twice or in a
 /// form not written as one.
 pub(crate) const NAMES: &str = "findings on names";
@@ -41,9 +46,10 @@ pub(crate) const NAMES: &str = "findings on names";
 /// The reason to stop where an `E-REIN-05` would be given more often than the engine counts.
 pub(crate) const MANY_FINDINGS: &str = "more findings than the engine counts";
 
-/// How many start values one state may lie in before the engine stops with [`MANY_FINDINGS`]:
-/// each place has its finding (PURE-09), and their number would grow with the square of the depth.
-const PLACES: usize = 16;
+/// How many `E-REIN-05` a program may have before the engine stops with [`MANY_FINDINGS`]: each
+/// place has its finding (PURE-09), so their number can grow with the square of the depth. So many
+/// take less than a megabyte.
+const MOST_IN_STARTS: usize = 10_000;
 
 /// The names of the seventeen core forms, which no program binds (LET-10).
 const CORE_FORMS: [&str; 17] = [
@@ -104,7 +110,8 @@ pub(crate) enum Role {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Target {
     /// A name, or a field path that begins with one: this use. The cell is that of the name,
-    /// one for all who look back at it (PREV-02, PREV-04).
+    /// one for all who look back at it (PREV-02, PREV-04). The model gives a field path a cell of
+    /// its own (#312); the engine never computes one, as no type it has holds a field.
     Name(usize),
     /// Any other expression: the cell is at the place of the `prev` (PREV-02).
     Expression(usize),
@@ -234,6 +241,8 @@ struct Walk<'t, 'a> {
     steps: Vec<Step>,
     /// The start values the walk is in, the outermost first.
     starts: Vec<usize>,
+    /// How many `E-REIN-05` there are.
+    in_starts: usize,
 }
 
 fn finding(code: &str, line: u32) -> Finding {
@@ -472,7 +481,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             })
         });
         if !plain {
-            self.unstated(NAMES);
+            self.unstated(FINDINGS_ON_PREV_AND_IF);
         }
     }
 
@@ -480,7 +489,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn one_line(&mut self, node: usize, parts: &[usize]) {
         let broken = matches!(self.out.roles[node], Role::Broken);
         if broken && parts.iter().any(|&k| self.line(k) != self.line(node)) {
-            self.unstated(LINE_OF_A_FINDING);
+            self.unstated(FINDINGS_ON_PREV_AND_IF);
         }
     }
 
@@ -528,7 +537,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.out.bindings[binding].looked = true;
                 if self.out.uses[used].ambiguous {
                     if !one_line {
-                        self.unstated(LINE_OF_A_FINDING);
+                        self.unstated(FINDINGS_ON_PREV_AND_IF);
                     }
                     self.out
                         .findings
@@ -538,7 +547,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             None => {
                 if !one_line {
-                    self.unstated(LINE_OF_A_FINDING);
+                    self.unstated(FINDINGS_ON_PREV_AND_IF);
                 }
                 self.out
                     .repeated
@@ -548,7 +557,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         if start.is_none() {
             if !one_line {
-                self.unstated(LINE_OF_A_FINDING);
+                self.unstated(FINDINGS_ON_PREV_AND_IF);
             }
             self.out
                 .findings
@@ -585,12 +594,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         if places == 0 {
             return;
         }
-        if places > PLACES {
+        if places > MOST_IN_STARTS - self.in_starts {
             self.unstated(MANY_FINDINGS);
             return;
         }
+        self.in_starts += places;
         if !one_line {
-            self.unstated(LINE_OF_A_FINDING);
+            self.unstated(FINDINGS_ON_PREV_AND_IF);
         }
         let found = finding("E-REIN-05", self.line(node));
         for _ in 1..places {
@@ -808,8 +818,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
         }
         let circle = circles(&own);
-        if circle != circles(&all) || circle != circles(&direct) {
+        if circle != circles(&all) {
             self.unstated(CIRCLE);
+        } else if circle != circles(&direct) {
+            self.unstated(CIRCLE_THROUGH_PREV);
         }
         self.out.on_circle = circle.iter().map(Option::is_some).collect();
 
@@ -992,6 +1004,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
             .map(|&top| Step::Enter(top, Context::default()))
             .collect(),
         starts: Vec::new(),
+        in_starts: 0,
     };
     walk.walk()?;
     walk.circles();

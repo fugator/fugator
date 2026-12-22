@@ -43,7 +43,8 @@ struct Task {
 /// name is first read, or with its `let` where a cell runs with it, once in the tick (LET-05);
 /// the expression at `_` only where a cell arises in it (LET-16).
 ///
-/// With one lane, what a node needs is computed under the lanes of the first that needs it.
+/// With one lane, what a node needs is computed under the lanes of the first that needs it; more
+/// lanes come with `for-each` (#322).
 pub(crate) fn tick(
     tree: &Tree<'_>,
     scoped: &Scoped,

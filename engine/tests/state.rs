@@ -146,7 +146,9 @@ fn a_start_value_counts_only_where_no_value_is_held() {
     let start = "(/ 1.0 0.0)";
     let held =
         |start: &str| format!("(let [g (not (prev g true)) a 5.0] (if g (prev a {start}) 2.0))");
-    assert_eq!(bits(&held(start), 6), bits(&held("7.0"), 6));
+    let values = bits(&held("7.0"), 6);
+    assert!(values.is_some());
+    assert_eq!(bits(&held(start), 6), values);
 }
 
 /// Pieces a program can put anywhere, well or not.

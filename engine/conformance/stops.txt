@@ -1,8 +1,9 @@
 number of findings #342
-line of a finding #342
-code of a finding #0
-type of a start value #0
+code of a finding #362
+type of a start value #362
+findings on prev and if #362
 circle or forward reference #357
+circle through prev #362
 findings on names #357
 reset-when, every-when and entered? #308
 fn and defop #309

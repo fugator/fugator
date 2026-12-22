@@ -596,6 +596,29 @@ mod tests {
     }
 
     #[test]
+    fn a_tick_without_a_value_is_what_the_model_shows_as_none() {
+        let said = |value: &str| Said::Values {
+            findings: vec![],
+            values: vec![value.into()],
+            effects: None,
+        };
+        let engine = |value: Option<Value>| Outcome::Values {
+            findings: vec![],
+            ticks: vec![fugator::Tick {
+                value,
+                effects: vec![],
+            }],
+        };
+        assert_eq!(judge(&said("None"), &engine(None)), Judgement::Same);
+        for (model, value) in [("None", Some(Value::Int(1))), ("1", None)] {
+            assert!(matches!(
+                judge(&said(model), &engine(value)),
+                Judgement::Deviation(_)
+            ));
+        }
+    }
+
+    #[test]
     fn values_where_the_model_is_not_determined_are_a_deviation() {
         let open = Said::Open {
             question: "q".into(),

@@ -45,37 +45,51 @@ Every other program it stops at. In this order:
 6. A program of which it lacks no part is checked. It stops where no rule says what the checker
    reports, which only the code of the model says, or where the code of the model says something
    else than a rule (`src/scope.rs` and `src/check.rs` list the places):
-   - `number of findings`: whether there are two findings or one, or whether a finding follows
+   - `number of findings`: whether there are two findings of a type or one, or whether one follows
      from another (#342);
-   - `line of a finding`: a finding whose parts stand in different lines (#342, #357);
+   - `line of a finding`: a finding whose parts stand in different lines, other than at a `prev`
+     or an `if` (#342, #357);
+   - `findings on prev and if`: how many findings, and in which line, a `prev` or an `if` gives
+     (PREV-04, PURE-09), whether two start values that are the same expression in another text are
+     written alike (PREV-04), what is found under an `if` not written as one or beside a `prev` without
+     a start value (#362);
    - `code of a finding`: a value of another type than its cell, or an `if` or a `prev` before the
-     last expression of a body, where the type comes from a name;
+     last expression of a body, where the type comes from a name; here the model says something
+     else than PREV-12 and LET-12 (#362);
    - `type of a start value`: a start value that holds a name from outside it, where that would
      make the cell a `Float` otherwise than by a `Float` literal in it or a bare name, where the
-     model does not find its type, or beside another finding of a type;
+     model does not find its type, or where a finding may carry the type expected around the cell
+     into the name; and two `prev` of one name with start values of two types (#362);
    - `circle or forward reference`: whether a reference lies on a circle (CYCLE-01) or looks
-     forward (LET-03), how many circles overlapping circles are (#357), and whether a circle
-     through what a `prev` computes runs through a `prev`;
+     forward (LET-03), and how many findings circles give that overlap, or several circles or forward
+     references in one line (#357);
+   - `circle through prev`: whether a circle through a start value, or through what a `prev`
+     computes, runs through a `prev` (#362);
    - `findings on names`: how many findings a name bound more than twice gives, which binding a
      use of a name bound twice means, and whether anything is checked in a form not written as
      one (#357);
-   - `more findings than the engine counts`: a state in more than 16 start values, one inside the
-     other, each of which has its finding (PURE-09).
+   - `more findings than the engine counts`: more than 10 000 findings of states in start values
+     (PURE-09).
 7. Without an error it is computed. It stops where the program is not determined: for `non-finite`
-   at a number that is infinity or NaN, or at a literal of type `Float` that rounds to infinity
-   wherever it stands (NUM-10; the model does so only at a literal with a point), for `NR-92` at a literal of type `Int` outside its range,
-   for `library` at `<` between two values that are no numbers.
+   at a number that is infinity or NaN, or at a literal with a point that rounds to infinity
+   wherever it stands (NUM-10), for `NR-92` at a literal of type `Int` outside its range, for
+   `library` at `<` between two values that are no numbers. And it stops for `literal beyond Float`
+   at a literal of type `Float` without a point that rounds to infinity: NUM-10 makes the program
+   undetermined, but the model gives values there, as its check looks only at literals with a point
+   (#NUM10).
 
 Every reason at which the model gives values or reports an error among the programs compared stands
-in `conformance/stops.txt` with the issue that brings its part; a line no compared program needs
-would fail the comparison (ADR-0054 sentence 7). So two reasons stand there although the model is
-never determined at them among those programs, because it is at others: `maps` and `call without a
-name` (#346), where the model reports an error elsewhere in the program, as in `1 (1 2)`. A line
-with `#0` waits for the number of its issue. And some reasons stand nowhere, although outside the
-compared programs the engine meets them where the model gives a verdict: `line of a reading error`
-(#330), `more findings than the engine counts`, and `holes` and `field path without a name` (#346),
-each where the program has an error beside the `_` or such a field path, and `rewrites` in the same
-way. A list line for them would fail the comparison, since no compared program reaches them.
+in `conformance/stops.txt` with the issue that brings its part or asks its question; a line no
+compared program needs would fail the comparison (ADR-0054 sentence 7). So two reasons stand there
+although the model is never determined at them among those programs, because it is at others:
+`maps` and `call without a name` (#346), where the model reports an error elsewhere in the program,
+as in `1 (1 2)`. And some reasons stand nowhere, although outside the compared programs the engine
+meets them where the model gives a verdict: `line of a finding` (#342, #357), `line of a reading
+error` (#330), `literal beyond Float` (#NUM10), where the model gives values, `more findings than
+the engine counts`, `holes` and `field path without a name` (#346), each where the program has an
+error beside the `_` or such a field path, and `rewrites` in the same way: the model reports the
+error, as in `(let [a (+ true 1)] (prev 1 2 3))`, and no sentence says that it comes before the box
+(#362). A list line for them would fail the comparison, since no compared program reaches them.
 
 ```
 Cargo.toml            the workspace: the engine and its comparison; no crate from outside this

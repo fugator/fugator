@@ -5,38 +5,40 @@
 //! `Bool` (IF-04). The start value alone gives a cell its type (PREV-07, PREV-11), and what is
 //! written into the cell is expected to have it (PREV-12).
 //!
-//! Where no rule says what the checker reports, it names that as a reason to stop instead
-//! (ADR-0054 sentence 5, `AGENTS.md` rule 26). That is so in two places:
+//! Where no rule says what the checker reports, it names a reason to stop instead (ADR-0054
+//! sentence 5, `AGENTS.md` rule 26):
 //!
-//! - [`NUMBER_OF_FINDINGS`]: whether two findings of one code in one line are two or one, and
-//!   whether a finding follows from another, at a call over a call with a finding or at an
-//!   argument of a call with the wrong number of arguments. `54-types` and ADR-0063 record what
-//!   the model does there as a reading that no sentence says.
-//! - [`LINE_OF_A_FINDING`]: in which line a finding at a call stands, where the call and its
-//!   arguments begin in different lines.
+//! - [`NUMBER_OF_FINDINGS`]: whether two findings of one type code in one line are two or one, and
+//!   whether a finding of a type follows from another, at a call over a call with a finding, at an
+//!   argument of a call with the wrong number of arguments, or where a value that is written into
+//!   a cell does not have its type beside an expression without one. `54-types` and ADR-0063
+//!   record what the model does there as a reading that no sentence says (issue #342).
+//! - [`LINE_OF_A_FINDING`]: in which line a finding of a type stands, where a call and its
+//!   arguments, or a name, begin in different lines (#342, #357).
+//! - [`FINDINGS_ON_PREV_AND_IF`]: what the checker reports on a `prev` or an `if`: how many hints
+//!   more than two `prev` of one name give, whether two start values that are the same expression
+//!   in another text are written alike (PREV-04), in which line a finding stands where the form
+//!   spans two, and what is found beside a `prev` without a start value (#362).
+//! - [`TYPE_OF_A_START`]: which type a start value gives its cell, where that is a `Float` that
+//!   no literal with a point or bare name in it makes, where two `prev` of one name have start
+//!   values of two types, or where the type expected around the cell may reach into a name in
+//!   the start value. No rule says whether what is done with a cell may reach into the name
+//!   (PREV-07 against TYPE-02), and the model decides it by the order in which its code looks
+//!   (#362).
+//! - [`CODE_OF_A_FINDING`]: what is written into a cell has another type, is no bare name, and
+//!   takes its type from a name; or an `if` or a `prev` that takes its type from a name stands in
+//!   a body before the last expression. Here a rule does speak (PREV-12, LET-12) and the model
+//!   gives the finding at the uses of the name, with another code; the engine stops because the
+//!   model judges it (#362).
 //!
-//! A name brings more such places. A call with a finding and a name in it that stands in another
-//! line has no sure line. Where two uses of a name need two types (TYPE-03), the engine gives
-//! `E-TYP-10` only for a program of one line with one name of the two types and nothing else to
-//! report, and not at a call of more than two arguments. And in a program that uses names, a
+//! A name brings more places of the first two. A call with a finding and a name in it that stands
+//! in another line has no sure line. Where two uses of a name need two types (TYPE-03), the engine
+//! gives `E-TYP-10` only for a program of one line with one name of the two types and nothing else
+//! to report, and not at a call of more than two arguments. And in a program that uses names, a
 //! finding of a type leaves open what follows from it for them: the engine gives it only where it
 //! is the only one, no call was passed over because an argument of it has no type, no value of a
-//! name with such a finding goes on into another call, and neither of two clashing types of
-//! number is one that the uses of a name fix.
-//!
-//! Issue #342 asks the two reasons. `if` and `prev` bring these places of the first: where a
-//! value that is written into a cell does not have its type beside an expression without one,
-//! where two `prev` of one name have start values of two types, how many hints more than two
-//! `prev` of one name give (PREV-04), and what is found beside a `prev` without a start value.
-//!
-//! [`CODE_OF_A_FINDING`] is a third: what is written into a cell has another type, is no bare
-//! name, and takes its type from a name; or an `if` or a `prev` that takes its type from a name
-//! stands in a body before the last expression.
-//!
-//! [`TYPE_OF_A_START`] is a fourth: a start value that holds a name from outside it, where that
-//! makes the cell a `Float` other than through a `Float` literal in the start value or a bare
-//! name. No rule says whether what is done with a cell may reach into the name (PREV-07 against
-//! TYPE-02), and the model decides it by the order in which its code looks.
+//! name with such a finding goes on into another call, and neither of two clashing types of number
+//! is one that the uses of a name fix.
 
 use std::collections::HashSet;
 
@@ -55,9 +57,16 @@ pub(crate) const LINE_OF_A_FINDING: &str = "line of a finding";
 /// The reason to stop where no rule says which code a finding has.
 pub(crate) const CODE_OF_A_FINDING: &str = "code of a finding";
 
-/// The reason to stop where no rule says whether a start value makes its cell an `Int` or a
-/// `Float`.
+/// The reason to stop where no rule says what the checker reports on a `prev` or an `if`.
+pub(crate) const FINDINGS_ON_PREV_AND_IF: &str = "findings on prev and if";
+
+/// The reason to stop where no rule says which type a start value gives its cell.
 pub(crate) const TYPE_OF_A_START: &str = "type of a start value";
+
+/// The reason to stop at a `Float` literal without a point that rounds to infinity. NUM-10 makes
+/// the program undetermined there; the model gives values, as its check looks only at literals
+/// with a point (#NUM10).
+const LITERAL_BEYOND: &str = "literal beyond Float";
 
 /// The reason to stop at a literal of type `Int` outside its range: it is an error (NUM-12), and
 /// the question NR-92 asks with which code.
@@ -123,7 +132,8 @@ struct Node {
     outer: usize,
     /// A literal with a point reaches it through the operators and branches alone.
     pointed: bool,
-    /// It is a name, or names behind `let` and `if`, with no operator and no literal.
+    /// It is a name, or names behind `let` and `if`, with no operator and no literal, and so is
+    /// all that a `let` in it binds.
     bare: bool,
     /// Its type comes from a name: behind `let`, `if`, `prev` and `+ - * /` without a literal
     /// with a point.
@@ -231,6 +241,9 @@ struct Checker {
     clashed: Vec<(usize, usize)>,
     /// Whether an operator was passed over because an argument has no type.
     passed_over: bool,
+    /// How many of the faults cannot reach a name or a cell: those of calling the value of a
+    /// name, and those in an expression with no name and no `prev` in it.
+    apart: usize,
     unstated: Option<&'static str>,
     open: Option<&'static str>,
 }
@@ -327,7 +340,7 @@ impl Checker {
             }
         };
         if (self.faults.len(), self.torn.len()) != before && !same_line {
-            self.unstated(LINE_OF_A_FINDING);
+            self.unstated(FINDINGS_ON_PREV_AND_IF);
         }
         given
     }
@@ -526,6 +539,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         torn: Vec::new(),
         clashed: Vec::new(),
         passed_over: false,
+        apart: 0,
         unstated: scoped.unstated,
         open: None,
     };
@@ -648,6 +662,9 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                     node.chained |= known[k].chained;
                     node.flawed |= known[k].flawed;
                 }
+                // A name bound here is no name from outside: the body is as bare as what it
+                // binds.
+                node.bare &= bound.iter().all(|&k| known[k].bare);
             }
             Role::If {
                 condition,
@@ -716,6 +733,15 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             }
             Role::Broken => node.given = Given::Spoiled(None),
         }
+        // A body counts those of its own in `unit_before_last`.
+        let apart = match scoped.roles[id] {
+            Role::Apply(_) => true,
+            Role::Body { .. } => false,
+            _ => node.names.is_none(),
+        };
+        if apart {
+            checker.apart += checker.faults.len() - before;
+        }
         node.flawed |= checker.faults.len() > before;
         known[id] = node;
     }
@@ -723,6 +749,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     if let Some((_, before_last)) = tree.tops().split_last() {
         unit_before_last(&mut checker, tree, &known, before_last);
     }
+    two_starts(&mut checker, scoped, &known);
     // What is written into each cell (PREV-12).
     let before_cells = checker.faults.len();
     for &id in &cells {
@@ -769,7 +796,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             .iter()
             .any(|role| matches!(role, Role::Prev { start: None, .. }))
     {
-        checker.unstated(NUMBER_OF_FINDINGS);
+        checker.unstated(FINDINGS_ON_PREV_AND_IF);
     }
     if !checker.clashed.is_empty() {
         clashes_with_names(&mut checker, scoped, &known);
@@ -781,15 +808,16 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     findings.append(&mut checker.faults);
     // Two of one code in one line: no rule says whether they are one. A leaf that is no number is
     // a finding for each leaf (READ-20).
-    if !findings
+    let second = findings
         .iter()
         .filter(|f| f.code != "E-BLATT-01")
-        .all(|f| once.insert(f))
-    {
-        checker.unstated(NUMBER_OF_FINDINGS);
+        .find(|&f| !once.insert(f));
+    if let Some(second) = second {
+        checker.unstated(of_a_second(tree, scoped, second));
     }
     findings.extend(scoped.repeated.iter().cloned());
-    hints(&mut checker, tree, scoped, &known, &mut findings);
+    two_starts(&mut checker, scoped, &known);
+    hints(&mut checker, tree, scoped, &mut findings);
     findings.sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
     let wrong = findings.iter().any(Finding::is_error);
     for (id, text, group) in pointless {
@@ -797,7 +825,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             floats[id] = true;
             // Beyond the finite numbers it is as a literal with a point (NUM-10).
             if !text.parse::<f32>().is_ok_and(f32::is_finite) {
-                checker.open = Some(NON_FINITE);
+                checker.open.get_or_insert(LITERAL_BEYOND);
             }
         } else if !wrong && text.parse::<i32>().is_err() {
             checker.open = Some(INT_RANGE);
@@ -873,7 +901,7 @@ fn written(checker: &mut Checker, tree: &Tree<'_>, scoped: &Scoped, known: &[Nod
     }
     if checker.faults.len() != before {
         if !same_line {
-            checker.unstated(LINE_OF_A_FINDING);
+            checker.unstated(FINDINGS_ON_PREV_AND_IF);
         }
         // PREV-12 gives the code at the expression that is written. Where that is no bare name
         // and its type comes from one, the model gives the finding at the name's uses, with
@@ -884,9 +912,29 @@ fn written(checker: &mut Checker, tree: &Tree<'_>, scoped: &Scoped, known: &[Nod
     }
 }
 
+/// The reason to stop at a second finding of one code in one line: which question it is.
+fn of_a_second(tree: &Tree<'_>, scoped: &Scoped, second: &Finding) -> &'static str {
+    let at_a_prev = || {
+        tree.nodes().iter().enumerate().any(|(id, node)| {
+            matches!(scoped.roles[id], Role::Broken)
+                && node.line == second.line
+                && matches!(&node.item, Item::Seq { children, .. }
+                    if matches!(tree.nodes()[children[0]].item, Item::Leaf("prev")))
+        })
+    };
+    match second.code.as_str() {
+        "E-KAUSAL-01" | "E-NAME-01" => scope::CIRCLE,
+        "E-NAME-02" | "E-NAME-04" => scope::NAMES,
+        "E-FORM-03" if !at_a_prev() => scope::NAMES,
+        "E-FORM-02" | "E-FORM-03" | "E-NAME-03" | "E-REIN-05" | "E-ZUSTAND-02" => {
+            FINDINGS_ON_PREV_AND_IF
+        }
+        _ => NUMBER_OF_FINDINGS,
+    }
+}
+
 /// Stops where a name from outside a start value makes its cell a `Float` and no rule says that
-/// it may, and where such a cell meets a finding: what that finding does to the name, no rule
-/// says either.
+/// it may, and where a finding may carry the type expected around the cell into such a name.
 fn starts(checker: &mut Checker, scoped: &Scoped, known: &[Node]) {
     for role in &scoped.roles {
         let Role::Prev {
@@ -906,23 +954,15 @@ fn starts(checker: &mut Checker, scoped: &Scoped, known: &[Node]) {
         let number = matches!(of.given.shape(), Some(Type::Number(_)));
         if float && !of.pointed && !(of.bare && of.anchor == Some(Number::Float))
             || number && of.chained
-            || !checker.faults.is_empty()
+            || of.named && checker.faults.len() > checker.apart
         {
             checker.unstated(TYPE_OF_A_START);
         }
     }
 }
 
-/// Two `prev` of one name whose start values are not written alike are a hint (PREV-04), at the
-/// later one.
-fn hints(
-    checker: &mut Checker,
-    tree: &Tree<'_>,
-    scoped: &Scoped,
-    known: &[Node],
-    findings: &mut Vec<Finding>,
-) {
-    // For each binding the `prev` that look back at it with a start value, in reading order.
+/// For each binding the `prev` that look back at it with a start value, in reading order.
+fn prevs_of_names(scoped: &Scoped) -> Vec<Vec<(usize, usize)>> {
     let mut of: Vec<Vec<(usize, usize)>> = vec![Vec::new(); scoped.bindings.len()];
     for (id, role) in scoped.roles.iter().enumerate() {
         if let Role::Prev {
@@ -933,29 +973,54 @@ fn hints(
             of[scoped.uses[used].binding].push((id, start));
         }
     }
-    for prevs in of {
+    of
+}
+
+/// One cell has one type: where two `prev` of a name have start values of two types, no rule says
+/// which one gives it.
+fn two_starts(checker: &mut Checker, scoped: &Scoped, known: &[Node]) {
+    for prevs in prevs_of_names(scoped) {
+        let Some((&(first, _), others)) = prevs.split_first() else {
+            continue;
+        };
+        for &(id, _) in others {
+            if !checker.alike(known[first].given.shape(), known[id].given.shape()) {
+                checker.unstated(TYPE_OF_A_START);
+            }
+        }
+    }
+}
+
+/// Two `prev` of one name whose start values are not written alike are a hint (PREV-04), at the
+/// later one.
+fn hints(checker: &mut Checker, tree: &Tree<'_>, scoped: &Scoped, findings: &mut Vec<Finding>) {
+    for prevs in prevs_of_names(scoped) {
         let Some((&(first, start), others)) = prevs.split_first() else {
             continue;
         };
         let mut differ = false;
-        for &(id, other) in others {
+        for &(_, other) in others {
             // One difference is enough: two nested start values are alike for a long way.
-            differ = differ || !written_alike(tree, start, other);
-            // One cell has one type: which start value gives it, no rule says.
-            if !checker.alike(known[first].given.shape(), known[id].given.shape()) {
-                checker.unstated(NUMBER_OF_FINDINGS);
+            if differ || tree.nodes()[start].written() == tree.nodes()[other].written() {
+                continue;
+            }
+            // The same expression in another text: whether that is written alike, no rule says.
+            if same_expression(tree, start, other) {
+                checker.unstated(FINDINGS_ON_PREV_AND_IF);
+            } else {
+                differ = true;
             }
         }
         if !differ {
             continue;
         }
         if others.len() > 1 {
-            checker.unstated(NUMBER_OF_FINDINGS);
+            checker.unstated(FINDINGS_ON_PREV_AND_IF);
         }
         let later = others[0].0;
         let line = tree.nodes()[later].line;
         if tree.nodes()[first].line != line {
-            checker.unstated(LINE_OF_A_FINDING);
+            checker.unstated(FINDINGS_ON_PREV_AND_IF);
         }
         findings.push(Finding {
             code: "W-HINWEIS-02".to_string(),
@@ -964,9 +1029,9 @@ fn hints(
     }
 }
 
-/// Whether the two expressions that begin at these nodes are written alike: the same brackets
-/// with the same leaves. A node and what stands in it are numbered in a row.
-fn written_alike(tree: &Tree<'_>, a: usize, b: usize) -> bool {
+/// Whether the two nodes begin the same expression: the same brackets with the same leaves. A
+/// node and what stands in it are numbered in a row.
+fn same_expression(tree: &Tree<'_>, a: usize, b: usize) -> bool {
     let nodes = tree.nodes();
     let mut open = 1;
     let (mut a, mut b) = (a, b);
@@ -1034,6 +1099,7 @@ fn unit_before_last(checker: &mut Checker, tree: &Tree<'_>, known: &[Node], befo
                     checker.unstated(CODE_OF_A_FINDING);
                 }
                 checker.fault("E-TYP-08", line);
+                checker.apart += usize::from(known[k].names.is_none());
                 if !within(known[k].names, line) {
                     checker.unstated(LINE_OF_A_FINDING);
                 }
