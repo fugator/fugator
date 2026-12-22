@@ -7,6 +7,13 @@ circle through prev #362
 findings on names #357
 condition of reset-when #373
 findings on reset-when, every-when and entered? #373
+code of a finding at reset-when or every-when #373
+line of a reading error #330
+line of a finding #342
+holes #346
+field path without a name #346
+rewrites #362
+NR-88 #362
 fn and defop #309
 collections #322
 for-each #322
@@ -23,6 +30,7 @@ modules #325
 versions #325
 stored #325
 transitions #325
+swap #325
 library #326
 gpu #327
 rasters #327
