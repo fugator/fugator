@@ -74,6 +74,20 @@ Das `retain` in einem `for-each` ist ein Teil des Ausdrucks. Es behält, was es 
     (* 2.0 r.weight)))
 ```
 
+Auch wo es die letzte Stufe eines `|>` ist:
+
+```fuga clean value=[1.0|1.0],[1.0|1.0],[1.0|0.75],[2.0|1.0],[2.0|0.5]
+(let [t (+ (prev t 0) 1)
+      xs (if (< t 3) [1 2] [2])]
+  (for-each [r (|> xs (retain :key (fn [x] x) :for 0.06666667))]
+    r.weight))
+;; === swap 3
+(let [t (+ (prev t 0) 1)
+      xs (if (< t 3) [1 2] [2])]
+  (for-each [r (|> xs (retain :key (fn [x] x) :for 0.06666667))]
+    (* 2.0 r.weight)))
+```
+
 Ebenso ein `xfade` mit `:time` in einer Summe: Die Blende läuft weiter, mit dem neuen Wert von `Dunkel`:
 
 ```fuga clean value=2.0,2.0,1.8125,1.75,1.625,1.5
@@ -104,6 +118,20 @@ Auch der Name eines Musters hat eine Zelle, wo ein `prev` ihn liest; sie gehört
       b (Weg (* 100 t))]
   (- (match b ((Weg id) (* 1 (prev id 0))) (_ 0))
      (match a ((Weg id) (+ 0 (prev id 0))) (_ 0))))
+```
+
+Bindet der Zweig in Fassung B diesen Namen nicht mehr, ist seine Zelle verloren ([[SWAP-12]]). Hier heißt `id` im zweiten `match` nach dem Swap `x`, und ohne `confirm` lehnt der Swap ab:
+
+```fuga clean value=0,11,22,33,44,55
+(defenum Befehl (Leeren) (Weg (id Int)))
+(let [t (+ (prev t 0) 1)]
+  (+ (match (Weg t) ((Weg id) (prev id 0)) (_ 0))
+     (match (Weg (* 10 t)) ((Weg id) (prev id 0)) (_ 0))))
+;; === swap 3
+(defenum Befehl (Leeren) (Weg (id Int)))
+(let [t (+ (prev t 0) 1)]
+  (+ (match (Weg t) ((Weg id) (prev id 0)) (_ 0))
+     (match (Weg (* 10 t)) ((Weg x) (prev x 0)) (_ 0))))
 ```
 
 Eine Instanz in einer Form folgt der Form. Zwei `let` binden `k`, und in jedem zählt ein Aufruf von `schritte` ohne Bindung. Der Swap vertauscht die beiden `let`; der Text unterscheidet sie, und die Aufrufe, die gleich aussehen, gehen mit ihnen, nicht nach ihrer Reihenfolge:

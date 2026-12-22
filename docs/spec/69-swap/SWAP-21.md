@@ -12,6 +12,23 @@ decisions:
 
 Aus P1 ([[ADR-0108]]); der Satz beantwortet [[NR-40]] mit Antwort A und einer Verfeinerung: Wo sein Fall einen Zweig allein nennt, wie bei `((Weg id) …)`, bleibt es beim Fall ([[SWAP-09]]), und ein Name im Muster zählt nicht. `((Kommando (Weg id)) …)` heißt also `(Kommando (Weg _))`, und ein Zweig, dessen Muster ein Name oder `_` ist, heißt `_`.
 
+Ob ein Fall seinen Zweig allein nennt, sagt das Muster des Zweigs, nicht, was daneben steht: Er tut es, wo in ihm kein zweiter Fall steht. `((Kommando y) …)` heißt also `Kommando`, auch neben `((Kommando (Leeren)) …)`, und `((Kommando (Weg id)) …)` heißt `(Kommando (Weg _))`, auch wo kein anderer Zweig `Kommando` nennt. So benennt ein Zweig, den der Swap dazustellt, keinen anderen um, und `n` zählt weiter:
+
+```fuga clean value=1,2,3,13,23,33
+(defenum Befehl (Leeren) (Weg (id Int)))
+(defenum Eingang (Stift (x Float)) (Kommando Befehl))
+(match (Kommando (Weg 2))
+  ((Kommando y) (let [n (+ (prev n 0) 1)] n))
+  (_ (let [n (+ (prev n 0) 5)] n)))
+;; === swap 3
+(defenum Befehl (Leeren) (Weg (id Int)))
+(defenum Eingang (Stift (x Float)) (Kommando Befehl))
+(match (Kommando (Weg 2))
+  ((Kommando (Leeren)) 0)
+  ((Kommando y) (let [n (+ (prev n 0) 10)] n))
+  (_ (let [n (+ (prev n 0) 5)] n)))
+```
+
 Die zwei Zweige mit dem äußeren Fall `Kommando` haben verschiedene Stellen; ein Swap an einem dritten Zweig ändert an `n` nichts:
 
 ```fuga clean value=1,2,3,4

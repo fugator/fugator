@@ -41,6 +41,14 @@ Es zählt der Typ der Zelle, nicht der der Form, die ihren Namen bindet. Hier gi
 (let [t (+ (prev t 0) 2)] (float t))
 ```
 
+Das gilt auch für eine Bindung, die wie eine Form heißt, etwa `retain`:
+
+```fuga clean value=true,true,true,4,5,6
+(let [retain (+ (prev retain 0) 1)] (< retain 4))
+;; === swap 3
+(let [retain (+ (prev retain 0) 1)] retain)
+```
+
 Auch die Zelle, in der ein `xfade` mit `:time` seine Gewichte hält ([[FADE-29]]), und die eines Namens in einem Muster haben einen Typ: den dessen, worauf das `xfade` blickt, und den des Payloads:
 
 ```fuga clean open=shapes ticks=4
@@ -94,7 +102,7 @@ Ebenso eine Nachricht an einen Ausgang von `main`, dessen Typ die Typprüfung au
 ## Modell
 
 ```python
-def fits(p, here, there):
+def type_stays(p, here, there):
     """A cell is taken over only where its type stays; where it changes, E17 decides (box shapes)."""
     ta, tb = p.a.types.get(here and here.path), p.b.types.get(there and there.path)
     if ta != tb:

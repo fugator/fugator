@@ -11,7 +11,7 @@ implementation: "`branch_label` ([[69-swap]]) gibt dem Zweig eines `xfade` seine
 
 > Der Zweig eines `xfade` ist wie der eines `match` sein Fall.
 
-Aus K2, Antwort „An seinem Fall, wie bei match“ ([[ADR-0108]]). [[SWAP-09]] sagt es für `match`, SWAP-21 für einen Zweig ohne Fall, der ihn allein nennt; dort steht bei `xfade` nur `_`, denn ein Name ist kein ganzes Muster ([[FADE-49]]).
+Aus K2, Antwort „An seinem Fall, wie bei match“ ([[ADR-0108]]). [[SWAP-09]] sagt es für `match`, SWAP-21 für einen Zweig ohne Fall, der ihn allein nennt: `((Kommando (Weg id)) …)` heißt auch hier `(Kommando (Weg _))`. Der Rest eines `xfade` ist immer `_`, denn ein Name ist kein ganzes Muster ([[FADE-49]]).
 
 `Drop` läuft und zählt sein Alter; der Swap ändert den Faktor in seinem Zweig, und das Alter zählt weiter (FP-06 aus SZ-01):
 

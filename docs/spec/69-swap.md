@@ -21,19 +21,24 @@ Im Modell geschieht ein Swap zwischen zwei Ticks von `main`, nach dem Tick, den 
 
 ## Was der Swap zuordnet
 
-Eine Seite eines Swaps ist eine Fassung des Programms, so wie die Umschreibungen sie lassen ([[REWRITE-02]]): jedes `|>` als die Aufrufe, für die es steht, und jedes `every` als sein `every-when`, jeder Knoten an der Stelle, an der er geschrieben steht. Dazu gehört, was der Prüfer an ihr aufschreibt, und der Typ jedes Ausdrucks. Ein Paar ist ein Körper der alten Fassung A und der Körper der neuen Fassung B, den der Swap für ihn findet: zuerst der Körper jeder Island ([[SWAP-03]]), dann der Körper jeder Instanz eines Operators und jedes Elements ([[SWAP-04]] bis [[SWAP-07]]).
+Eine Seite eines Swaps ist eine Fassung des Programms, so wie die Umschreibungen sie lassen ([[REWRITE-02]]): jedes `|>` als die Aufrufe, für die es steht, und jedes `every` als sein `every-when`, jeder Knoten an der Stelle, an der er geschrieben steht. Dazu gehört, was der Prüfer an ihr aufschreibt, und der Typ jedes Ausdrucks. Ein `|>` steht darin als der Aufruf seiner letzten Stufe, am Ort dieser Stufe; was am `|>` selbst liegt, wie das Bit eines Zweigs, der ein `|>` ist, findet `place`. Ein Paar ist ein Körper der alten Fassung A und der Körper der neuen Fassung B, den der Swap für ihn findet: zuerst der Körper jeder Island ([[SWAP-03]]), dann der Körper jeder Instanz eines Operators und jedes Elements ([[SWAP-04]] bis [[SWAP-07]]).
 
 `walk` geht durch einen Körper und gibt jedem Knoten einen `Spot`: die Zweige zu ihm, die Bindung, in deren Wert er steht, was um ihn steht, und seine Rolle, `'branch'` für einen Zweig, `'value'` für den ganzen Wert einer Bindung. Der Körper eines `for-each` ist ein eigener Körper. `stelle` setzt daraus die Stelle eines Namens zusammen: die Zweige, die äußerste Bindung, in deren Ausdruck die Form steht, die ihn bindet, und den Namen ([[SWAP-08]], [[SWAP-09]]). Ein `Body` hält die Knoten eines Körpers und zu jeder Stelle die Orte der Zellen, die so heißen; mehr als einer sind es, wo die Stelle sie nicht unterscheidet.
 
 ```python
 @dataclass
-class Side:
+class SwapSide:
     """One version of a swap: its program as the rewritings leave it (REWRITE-02), what the checker gathered from it, the
-    type of each expression, and each node by its written place."""
+    type of each expression, each node by its written place, and the place of each |> by that of its last stage."""
     trees: list
     facts: object
     types: dict
     nodes: dict
+    pipes: dict
+
+    def place(self, node):
+        """Where this node stands in the program: a |> stands for the call of its last stage."""
+        return self.pipes.get(node.path, node.path)
 
 
 def side_of(trees):
@@ -43,7 +48,9 @@ def side_of(trees):
     for t in plain:
         for n in inside(t):
             nodes.setdefault(n.path, n)                  # the beat of an every lies at the place of its n (44-every-when)
-    return Side(plain, facts, types_of(trees), nodes)
+    pipes = {last.path: node.path for node, last in facts.notes.get('pipes', [])}
+    nodes.update({p: nodes[last] for last, p in pipes.items() if last in nodes})
+    return SwapSide(plain, facts, types_of(trees), nodes, pipes)
 
 
 def rewritten(node, whole):
@@ -115,10 +122,14 @@ class Body:
         self.side, self.spots, self.at, self.names = side, [s for r in roots for s in walk(Spot(r))], {}, {}
         for s in self.spots:
             self.at.setdefault(s.node.path, s)
+            self.at.setdefault(side.place(s.node), s)
         for b in side.facts.bindings:
             s = self.at.get(cell_place(b, side.facts))
             if s:
                 self.names.setdefault(stelle(s.labels, s.bound, b.name), []).append(s.node.path)
+
+
+LOST = '(lost)'                       # the binding of a spot of A that B has no binding for; no Stelle looks like it
 
 
 class Pair:
@@ -127,9 +138,9 @@ class Pair:
         self.a, self.b, self.old, self.new = a, b, Body(a, ra), Body(b, rb)
 
     def bound(self, s, body):
-        """The Stelle of the binding whose expression holds this spot, as B has it; None where no binding holds it or
-        B has none for it."""
-        return s.bound and found(s.bound, self) if body is self.old else s.bound
+        """The Stelle of the binding whose expression holds this spot, as B has it; LOST where B has none for it, None
+        where no binding holds the spot."""
+        return s.bound and (found(s.bound, self) or LOST) if body is self.old else s.bound
 ```
 
 ![[SWAP-01]]
@@ -196,9 +207,9 @@ def frame(place, p):
 def moved(cell, top):
     """The cell in B that takes over a cell of A in an island, with a type that fits; None where B has none."""
     there = follows(cell, top)
-    ours, theirs = typed(cell, top.a), there and typed(there, top.b)
+    ours, theirs = type_from(cell, top.a), there and type_from(there, top.b)
     if ours and theirs:
-        fits(top, ours, theirs)
+        type_stays(top, ours, theirs)
     return there
 
 
@@ -217,7 +228,12 @@ def follows(cell, top):
     if not last:                                         # the context of the island or of an element
         return before, name
     there = last in p.old.at and partner(p.old.at[last], name, p)
-    return (before + there.node.path, name) if there else None
+    return there and (before + (p.b.place(there.node) if of_branch(name) else there.node.path), name) or None
+
+
+def of_branch(name):
+    """Is this cell the bit of a branch, or does it hold what entered there (ENTER-08)?"""
+    return name in (ENTRY, ENTRIES) or isinstance(name, tuple)
 
 
 def partner(s, name, p):
@@ -227,24 +243,27 @@ def partner(s, name, p):
         there = p.new.names.get(found(key, p), ())
         if len(p.old.names[key]) == len(there) == 1:
             return p.new.at[there[0]]
-        return twin(('let', name) if head_of(s.node) == 'let' else BRANCH, s, p)    # a pattern binds its names at its branch
-    if name in (ENTRY, ENTRIES) or isinstance(name, tuple):    # the bit of a branch (ENTER-13)
+        if head_of(s.node) == 'let':
+            return twin(let_kind(name, s.node, p.a), s, p)
+        there = twin(BRANCH, s, p)                       # a pattern binds its names at its branch
+        return there if there and there.node.path in p.new.names.get(stelle(there.labels, there.bound, name), ()) else None
+    if of_branch(name):                                  # the bit of a branch (ENTER-13)
         return twin(BRANCH, s, p)
     if s.role != 'value':
-        there = twin(kind_of(s, p.a), s, p)
+        there = twin(form_kind(s, p.a), s, p)
     else:                                                # the whole value of a binding (SWAP-18)
         let = partner(s.around[-1], s.bound[2], p)
         value = let and bound_value(let.node, s.bound[2])
         there = value and p.new.at[value.path]
-        there = there if there and kind_of(there, p.b) == kind_of(s, p.a) else None
+        there = there if there and form_kind(there, p.b) == form_kind(s, p.a) else None
     return there if there and (name != ':time' or name in xfade_parts(there.node)[1]) else None    # without :time it holds none
 
 
-def typed(cell, side):
+def type_from(cell, side):
     """An expression that has the type of a cell: the form itself where the cell has no name, the value a let gives the
     name, else a prev that reads it; None for a bit and where no prev reads it."""
     node, name = side.nodes.get(written(cell[0])), cell[1]
-    if name in (None, 'retain'):
+    if name is None or name == head_of(node) == 'retain':
         return node
     if name == ':time':
         return node.items[1]                             # the operator behind :time holds values of the first argument
@@ -331,14 +350,14 @@ def called(places, facts):
 def changed(here, there, a, b):
     """Does the swap change the code of the body of an every-when: itself, its literals or what it calls?"""
     def code(node, side):
-        return sorted(text_of(side.nodes[q]) for q in called([n.path for n in every_when_parts(node)[1]], side.facts))
+        return sorted(text_of(side.nodes[q]) for q in called([side.place(n) for n in every_when_parts(node)[1]], side.facts))
     return code(here, a) != code(there, b)
 
 
 def pure_body(node, side):
     """Has the body of the every-when neither state nor an effect?"""
     places = state_places(side.facts) + effect_places(side.facts)
-    return not any(found_in(n, places, side.facts) for n in every_when_parts(node)[1])
+    return not any(found_in(node_at(side.facts, side.place(n)), places, side.facts) for n in every_when_parts(node)[1])
 
 
 def port_types(trees):

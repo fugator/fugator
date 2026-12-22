@@ -10,7 +10,7 @@ decisions:
 
 > Formen derselben Art, deren Zustand die Stelle nicht unterscheidet, ordnet der Swap zu wie Instanzen, die nur eine Nummer unterscheidet: erst über die unveränderte Form, Wert-Literale nicht mitgezählt, dann über die Reihenfolge der übrigen.
 
-Aus K1, Antwort A ([[ADR-0108]]); der Satz beantwortet [[NR-60]]. „Wie Instanzen, die nur eine Nummer unterscheidet“ meint [[SWAP-05]]. Formen derselben Art haben denselben Kopf am umgeschriebenen Baum ([[REWRITE-02]]): zwei `let`, die denselben Namen binden, zwei `if`, auch ein `when`, das für ein `if` steht ([[EFFECT-18]]), zwei `match`, zwei `xfade`, und zwei Formen, deren Zelle keinen eigenen Namen hat, wie `prev` über einem Ausdruck, `every-when`, `every`, `retain` und `xfade` mit `:time`. Was die Stelle unterscheidet, findet der Swap wie bisher über die Stelle oder den Namen ([[SWAP-08]], [[SWAP-10]], [[SWAP-18]]); der Satz ordnet nur, was danach offen ist.
+Aus K1, Antwort A ([[ADR-0108]]); der Satz beantwortet [[NR-60]]. „Wie Instanzen, die nur eine Nummer unterscheidet“ meint [[SWAP-05]]. Formen derselben Art haben denselben Kopf am umgeschriebenen Baum ([[REWRITE-02]]): zwei `let`, die denselben Namen binden, beide mit einer Zelle für ihn oder beide ohne, zwei `if`, auch ein `when`, das für ein `if` steht ([[EFFECT-18]]), zwei `match`, zwei `xfade`, und zwei Formen, deren Zelle keinen eigenen Namen hat, wie `prev` über einem Ausdruck, `every-when`, `every`, `retain` und `xfade` mit `:time`. Was die Stelle unterscheidet, findet der Swap wie bisher über die Stelle oder den Namen ([[SWAP-08]], [[SWAP-10]], [[SWAP-18]]); der Satz ordnet nur, was danach offen ist.
 
 Zwei `let` binden `x` an derselben Stelle. Ohne ihre Zahlen sehen sie gleich aus, also gilt die Reihenfolge, und das zweite zählt nach dem Swap in Zwanzigerschritten:
 
@@ -18,6 +18,14 @@ Zwei `let` binden `x` an derselben Stelle. Ohne ihre Zahlen sehen sie gleich aus
 (+ (let [x (+ (prev x 0) 1)] x) (let [x (+ (prev x 0) 10)] x))
 ;; === swap 3
 (+ (let [x (+ (prev x 0) 1)] x) (let [x (+ (prev x 0) 20)] x))
+```
+
+Ein `let`, dessen `x` kein `prev` liest, hält für `x` keine Zelle ([[SWAP-12]]) und nimmt keinem den Zustand. Hier stellt der Swap eines davor, und das andere zählt in Zweierschritten weiter:
+
+```fuga clean value=1,2,3,10,12,14
+(let [x (+ (prev x 0) 1)] x)
+;; === swap 3
+(+ (let [x 5] x) (let [x (+ (prev x 0) (* 2 1))] x))
 ```
 
 Zwei `if` nebeneinander, jedes mit einem `(entered?)` in seinem Zweig; der Swap stellt sie um. Ohne ihre Zahlen sehen beide gleich aus, `(if (< _ t) …)`; nach der Reihenfolge bekommt das erste in B den Zustand des ersten in A, und das zweite, `(< 0 t)`, den eines Zweigs, der nie lief, und tritt in Tick 4 noch einmal ein:
@@ -114,6 +122,16 @@ Die Bindung, an der eine Form steht, findet der Swap wie sonst, hier über den N
 (let [t (+ (prev t 0) 1)
       y (let [x (+ 0 (prev (* 3 t) 0))] x)]
   y)
+```
+
+Hat Fassung B die Bindung nicht, an der die Form steht, findet sie auch keine, die an keiner Bindung steht. Hier heißt `x` nach dem Swap `y`, und dahinter kommt ein `let` mit `n` ohne Bindung dazu; die Zelle von `n` an `x` ist verloren ([[SWAP-12]]), und ohne `confirm` lehnt der Swap ab:
+
+```fuga clean value=1,2,3,4,5,6
+(let [x (+ 0 (let [n (+ (prev n 0) 1)] n))]
+  x)
+;; === swap 3
+(let [y (+ 0 (let [n (+ (prev n 0) 1)] n))]
+  (+ (* 1000 y) (let [n (+ (prev n 0) 1)] n)))
 ```
 
 Ein `when` steht für ein `if`; schreibt der Swap es als `if`, tritt der Zweig nicht noch einmal ein:
@@ -225,7 +243,7 @@ BRANCH = '(branch)'                   # the kind of a branch; no form has this h
 PARTING = ('if', 'match', 'xfade')    # the forms with branches
 
 
-def kind_of(s, side):
+def form_kind(s, side):
     """The kind of a form: its head, that of an if also for the when that stands for it; None for a prev that reads the
     cell of a name, as it holds nothing of its own."""
     head = head_of(s.node) or s.node.open
@@ -234,13 +252,18 @@ def kind_of(s, side):
     return 'if' if head == 'when' else head
 
 
+def let_kind(name, node, side):
+    """The kind of a let that binds this name: one where no prev reads it (SWAP-12), another where it is a cell."""
+    return 'let', name, computed_anew((node.path, name), side)
+
+
 def kinds(s, side):
     """The kinds a spot counts as: a branch; a let, once for each name it binds; another form as its own kind, unless
     SWAP-18 names its cell, but the branches of an if, a match and an xfade follow it all the same."""
     out = [BRANCH] if s.role == 'branch' else []
     if head_of(s.node) == 'let':
-        return out + [('let', n.text) for n in let_parts(s.node)[0] if not is_blank(n)]
-    kind = kind_of(s, side) if isinstance(s.node, Seq) else None
+        return out + [let_kind(n.text, s.node, side) for n in let_parts(s.node)[0] if not is_blank(n)]
+    kind = form_kind(s, side) if isinstance(s.node, Seq) else None
     return out + [kind] if kind and (s.role != 'value' or kind in PARTING) else out
 
 

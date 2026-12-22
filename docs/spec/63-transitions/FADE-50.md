@@ -11,7 +11,7 @@ implementation: "`eval_retain` in [[FADE-43]]"
 
 > Wann ein fehlendes Element wegfällt, sagt allein die Zeit, auch wo sein Gewicht früher oder später 0 erreicht.
 
-Aus P4 ([[ADR-0108]]); der Satz beantwortet [[NR-97]] mit Antwort 2. Mit genauen Zahlen enden beide zugleich; das Gewicht rechnet aber Tick für Tick in binary32 ([[FADE-44]], [[NUM-11]]) und erreicht 0 manchmal einen Tick früher oder später.
+Aus P4 ([[ADR-0108]]); der Satz beantwortet [[NR-97]] mit Antwort 2. Bleibt t gleich, enden beide mit genauen Zahlen zugleich; das Gewicht rechnet aber Tick für Tick in binary32 ([[FADE-44]], [[NUM-11]]) und erreicht 0 manchmal einen Tick früher oder später.
 
 Mit `:for 0.06666667` ist das Gewicht im vierten Tick, in dem die 1 fehlt, schon 0, die Summe von `tick-dt` aber 4/60 s und damit kleiner als t, 0.06666667014360428. Das Element ist noch da:
 
@@ -19,6 +19,15 @@ Mit `:for 0.06666667` ist das Gewicht im vierten Tick, in dem die 1 fehlt, schon
 (let [t (+ (prev t 0) 1)
       xs (if (< t 3) [1 2] [2])]
   (for-each [r (retain xs :key (fn [x] x) :for 0.06666667)]
+    r.weight))
+```
+
+Ändert sich t, während ein Element fehlt, enden sie auch mit genauen Zahlen nicht zugleich: Das Gewicht sinkt je Tick mit dem t dieses Ticks ([[FADE-44]]), die Summe fragt nur das t von jetzt ([[FADE-43]]). Hier fehlt die 1 im sechsten Tick seit 4/60 s, t fällt von 0.2 auf 0.05, und sie verschwindet, obwohl ihr Gewicht im Tick davor noch 0.75 war:
+
+```fuga clean value=[1.0|1.0],[1.0|1.0],[1.0|0.9166666865348816],[1.0|0.8333333730697632],[1.0|0.7500000596046448],[1.0]
+(let [t (+ (prev t 0) 1)
+      xs (if (< t 3) [1 2] [2])]
+  (for-each [r (retain xs :key (fn [x] x) :for (if (< t 6) 0.2 0.05))]
     r.weight))
 ```
 

@@ -37,3 +37,19 @@ Wo der Fall den Zweig allein nennt, bleibt der Weg der von RAND-02, auch mit ein
 >>> site_texts('(defenum Befehl (Leeren) (Weg (id Int)))\n(let [x (match (Weg 2) ((Weg id) (random)) ((Leeren) (random)))] x)')
 [(2, '/main/x/case:Weg#0'), (2, '/main/x/case:Leeren#0')]
 ```
+
+Ob der Fall ihn allein nennt, sagt sein eigenes Muster, wie in der Stelle ([[SWAP-21]]): `((Kommando y) …)` heißt auch neben `((Kommando (Leeren)) …)` nach seinem Fall, und `((Kommando (Weg id)) …)` nach seinem Muster, auch wo kein anderer Zweig `Kommando` nennt:
+
+```pycon
+>>> site_texts('(defenum Befehl (Leeren) (Weg (id Int)))\n(defenum Eingang (Stift (x Float)) (Kommando Befehl))\n(let [x (match (Kommando (Weg 2)) ((Kommando (Leeren)) 0.0) ((Kommando y) (random)) (_ (random)))] x)')
+[(3, '/main/x/case:Kommando#0'), (3, '/main/x/case:_#0')]
+>>> site_texts('(defenum Befehl (Leeren) (Weg (id Int)))\n(defenum Eingang (Stift (x Float)) (Kommando Befehl))\n(let [x (match (Kommando (Weg 2)) ((Kommando (Weg id)) (random)) (_ (random)))] x)')
+[(3, '/main/x/case:(Kommando (Weg _))#0'), (3, '/main/x/case:_#0')]
+```
+
+Der Satz spricht vom `match`, wie [[RAND-02]]. Der Zweig eines `xfade` steht in der Aufrufstelle nicht; zwei Aufrufe in zweien seiner Zweige unterscheidet ihre Nummer:
+
+```pycon
+>>> site_texts('(defenum Befehl (Leeren) (Weg (id Int)))\n(defenum Eingang (Stift (x Float)) (Kommando Befehl))\n(let [x (xfade (Kommando (Weg 2)) ((Kommando (Weg id)) (random)) (_ (random)))] x)')
+[(3, '/main/x#0'), (3, '/main/x#1')]
+```

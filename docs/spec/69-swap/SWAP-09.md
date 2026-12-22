@@ -46,6 +46,20 @@ Ein Zweig, dessen Muster geschachtelt oder ein Name ist, hat keinen Fall, der ih
   (_ 0))
 ```
 
+Auch ein Zweig, der ein `|>` ist, findet sein Bit wieder ([[DEFOP-31]]), und es bleibt, wenn der Swap einen Zweig als `|>` schreibt:
+
+```fuga clean value=2,2,2,3,3,3
+(if true (|> 1 (+ 1)) 0)
+;; === swap 3
+(if true (|> 1 (+ 2)) 0)
+```
+
+```fuga clean value=5,1,1,1
+(if true (+ (if (entered?) 5 1) 0) 0)
+;; === swap 2
+(if true (|> (if (entered?) 5 1) (+ 0)) 0)
+```
+
 Zwei Zweige an derselben Stelle, etwa die Zweige zweier `if` nebeneinander, unterscheidet die Stelle nicht; das Bit jedes Zweigs ist eine Zelle ([[ENTER-12]]), und jedes folgt seinem `if`, das [[SWAP-19]] zuordnet ([[SWAP-20]]):
 
 ```fuga clean value=4,5,6,7

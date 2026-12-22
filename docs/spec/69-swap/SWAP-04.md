@@ -69,9 +69,31 @@ Steht der Name eines Operators als Funktion da ([[FN-16]]), ist er eine Instanz 
 (fold 0 [1 2 3] plus)
 ```
 
+Ebenso ein Aufruf in einem Teil eines Ausdrucks:
+
+```fuga clean value=1,1,1,101,101,101
+(defop zeig [(d Int)] -> Int (if (< d 3) d (* 2 d)))
+(+ 0 (zeig 1))
+;; === swap 3
+(defop zeig [(d Int)] -> Int (if (< d 3) d (* 2 d)))
+(+ 100 (zeig 1))
+```
+
+Fällt die Bindung weg, an der ein Aufruf stand, ist es nicht mehr dieselbe Instanz: `(schritte 1)` stand an `s` und steht in Fassung B an keiner Bindung. Die Zelle ist verloren ([[SWAP-12]]), und ohne `confirm` lehnt der Swap ab:
+
+```fuga clean value=1,2,3,4,5,6
+(defop schritte [(d Int)] -> Int
+  (let [n (+ (prev n 0) d)] n))
+(let [s (schritte 1)] s)
+;; === swap 3
+(defop schritte [(d Int)] -> Int
+  (let [n (+ (prev n 0) d)] n))
+(* 10 (schritte 1))
+```
+
 ## Modell
 
-`instances` ordnet die Instanzen eines Körpers zu: je Bindung, die der Swap wiederfindet ([[SWAP-08]]), und je Operator in den Schritten von [[SWAP-05]], zuerst unter den Aufrufen in Formen, die [[SWAP-19]] einander zuordnet ([[SWAP-20]]). Bleibt an einer Bindung auf beiden Seiten genau eine übrig, ist es dieselbe ([[SWAP-06]]). Eine Instanz ohne Bindung gehört zur Bindung `None`.
+`instances` ordnet die Instanzen eines Körpers zu: je Bindung, die der Swap wiederfindet ([[SWAP-08]]), und je Operator in den Schritten von [[SWAP-05]], zuerst unter den Aufrufen in Formen, die [[SWAP-19]] einander zuordnet ([[SWAP-20]]). Bleibt an einer Bindung auf beiden Seiten genau eine übrig, ist es dieselbe ([[SWAP-06]]). Eine Instanz ohne Bindung gehört zur Bindung `None`, eine, deren Bindung Fassung B nicht hat, zu keiner in B (`LOST` in [[69-swap]]).
 
 ```python
 def instances(p):
