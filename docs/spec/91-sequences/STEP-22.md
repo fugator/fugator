@@ -1,0 +1,81 @@
+---
+type: rule
+id: STEP-22
+title: "Ein Name hält"
+status: decided
+decisions:
+  - "[[ADR-0134]]"
+---
+# STEP-22 Ein Name hält
+
+> In einem `let` nach STEP-05 rechnet der Ablauf eine Bindung nach der anderen, jede, wenn er an ihr ankommt, und der Name behält diesen Wert.
+
+S22 des Pakets ([[ADR-0134]], Karte 3), dort „nach S5“. Die Wand bekommt die Farbe vom Regler, drei Bilder später der Boden dieselbe, obwohl jemand den Regler bewegt hat; `n` steht für den Regler:
+
+```fuga clean effects=0->wand,-,-,0->boden,-
+(let [n (+ (prev n -1) 1)]
+  (sequence
+    (let [farbe n]
+      (send farbe -> wand)
+      (wait 0.05)
+      (send farbe -> boden))))
+```
+
+An `b` kommt er hier erst nach dem Warten an:
+
+```fuga clean effects=-,-,-,3->p,-
+(let [n (+ (prev n -1) 1)]
+  (sequence
+    (let [a (wait-for (= n 3) :timeout 1.0)
+          b n]
+      (send b -> p))))
+```
+
+Der Name gilt in seinem `let`, auch in einem `stay`, und verdeckt einen gleichen von außen; eine Bindung sieht die vor ihr:
+
+```fuga clean effects=5->p,5->p,-,6->p,5->p
+(let [x 5]
+  (sequence
+    (stay (send x -> p) :for 0.03)
+    (let [_ (wait 0.0) x (+ x 1)] (send x -> p) (wait 0.0))
+    (send x -> p)))
+```
+
+Ein `prev` auf den Namen liest in dem Tick, in dem er an der Bindung ankommt, den Startwert, danach den Wert, den der Name hält:
+
+```fuga clean effects=9->p,0->p,0->p,-
+(let [n (+ (prev n -1) 1)]
+  (sequence
+    (let [x n]
+      (stay (send (prev x 9) -> p) :for 0.05))))
+```
+
+## Modell
+
+```python
+def go_let(node, ago, env, run):
+    names, exprs, body = let_parts(node)
+    inner = Env(dict(env.values), dict(env.places))
+    for n in names:
+        if not is_blank(n):
+            inner.places[n.text] = node.path              # a prev on the name reads its cell (PREV-02)
+    for n, e in zip(names, exprs):
+        cell = (node.path, n.text)
+        if ago is None and not still_in(e, run):
+            if is_blank(n):
+                continue
+            value = run.cells[cell] if cell in run.cells else go(e, 0, inner, run).answer    # STEP-35
+        else:
+            end = go(e, ago, inner, run)
+            if isinstance(end, Stands):
+                return end
+            ago, value = end.ago, end.answer
+        if not is_blank(n):
+            hold(cell, value, inner, run)
+    return through(body, ago, inner, run)
+
+
+def hold(cell, value, env, run):
+    """The name keeps this value."""
+    env.values[cell[1]] = run.fresh[cell] = no_events(value, f'ein Ablauf hält {cell[1]}')
+```

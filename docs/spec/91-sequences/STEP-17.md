@@ -1,0 +1,44 @@
+---
+type: rule
+id: STEP-17
+title: "Werte eines Typs"
+status: decided
+decisions:
+  - "[[ADR-0134]]"
+implementation: "`type_sequence` in [[91-sequences]]"
+---
+# STEP-17 Werte eines Typs
+
+> Alle Warteschritte eines Ablaufs geben ihm Werte eines Typs, `wait` und `wait-for` den Wert `()`; ein anderer Typ ist der Fehler zweier Zweige eines `if`.
+
+S17 des Pakets ([[ADR-0134]], Karte 1). Während des `wait` sagt niemand, welcher Wert gilt; das ist derselbe Fehler wie `(if c 1 (nothing))`:
+
+```fuga finding=E-TYP-09@1
+(sequence (stay 1 :for 0.05) (wait 0.05) (stay 2))
+```
+
+```fuga finding=E-TYP-09@2
+(sequence (stay 1 :for 0.05)
+          (stay true))
+```
+
+```fuga finding=E-TYP-09@2
+(let [n (+ (prev n -1) 1)]
+  (sequence (stay 1 :for 0.05) (wait-for (= n 9)) (stay 2)))
+```
+
+Ein Ablauf ohne Warteschritt oder nur mit `wait` und `wait-for` ist vom Typ `Unit`:
+
+```fuga clean value=(),(),()
+(sequence (send 1 -> p))
+```
+
+```fuga finding=E-TYP-09@1
+(+ 1 (sequence (wait 1.0)))
+```
+
+Eine Funktion ist als Wert ausgeschlossen, wie an einem `if` ([[IF-04]]):
+
+```fuga finding=E-FUNKTION-01@1
+(let [g (sequence (stay (fn [x] (+ x 1))))] (g 1))
+```

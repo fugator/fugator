@@ -36,9 +36,13 @@ Eine Bindung, deren Wert kein `prev` liest, ist keine Zelle: Getauscht werden nu
 ## Modell
 
 ```python
+KEPT = []                 # functions(facts) -> {(the place of the form that binds it, name)} for each name that keeps its value without a prev (chapter 91)
+
+
 def computed_anew(cell, side):
     """Is it no cell that a swap takes over, but a name that a form binds and no prev reads, computed anew in each tick?"""
     place, name = cell
     read = {(u.binding.place, u.binding.name) for u in [n.target for n in side.facts.notes.get('prevs', [])] if u and u.binding}
+    read |= {held for kept in KEPT for held in kept(side.facts)}
     return (written(place), name) in {(b.place, b.name) for b in side.facts.bindings} - read
 ```

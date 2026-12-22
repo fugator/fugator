@@ -61,13 +61,26 @@ Liest der Operator `(entered?)` im Körper eines `for-each`, hat er Zustand ([[E
 Dass der Zustand einfriert, folgt aus [[DEFOP-03]] und [[IF-02]]: Die Instanz liegt an der Aufrufstelle im Zweig, und ein Zweig, der nicht läuft, schreibt nichts. Eigener Code ist nur die Stelle, an der das Modell anhält: wo ein Operator Zustand hat ([[DEFOP-19]]), an mehr als einer Stelle aufgerufen wird und eine davon in einem Zweig steht.
 
 ```python
+BEGINS_ANEW = []          # functions(node, facts) -> True where state in the parts of this form begins anew each time they run (chapter 91)
+
+
+def freezes_between(start, node, facts):
+    """Does the way from here down to the node go into a branch in which state freezes?"""
+    here = start
+    for k in node.path[len(start.path):]:
+        if branch_between(here, here.items[k], facts) and not any(anew(here, facts) for anew in BEGINS_ANEW):
+            return True
+        here = here.items[k]
+    return False
+
+
 @rule('DEFOP-04')
 def several_branches(facts):
     """Where the model stops: a defop that has state, called at several places, one of them in a branch."""
     calls = operator_calls(facts)
     for call, defop in calls:
         sites = [c for c, d in calls if d is defop]
-        if len(sites) > 1 and any(branch_between(facts.top[c.path[0]], c, facts) for c in sites):
+        if len(sites) > 1 and any(freezes_between(facts.top[c.path[0]], c, facts) for c in sites):
             if way_to_cell(defop, facts) is not None:
                 not_modelled('instances', f'{defop.items[1].text} hat Zustand und wird an {len(sites)} Stellen aufgerufen, eine davon in einem Zweig')
     return []

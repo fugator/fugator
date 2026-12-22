@@ -94,7 +94,7 @@ Wie jeder Kopf einer Umschreibung verdeckt eine Bindung `|>` ([[LET-11]]); dann 
 ## Modell
 
 ```python
-KERN_FORMS = CORE_FORMS + ('frame', 'try', 'when', 'hold-when', 'every', 'xfade', 'derive', '|>')    # kern 1.1 and 1.2 (LET-11)
+KERN_FORMS = [*CORE_FORMS, 'frame', 'try', 'when', 'hold-when', 'every', 'xfade', 'derive', '|>']    # kern 1.1 and 1.2 (LET-11), and the steps of a sequence (chapter 91)
 
 
 def piped(node, is_form):

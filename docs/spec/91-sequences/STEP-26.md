@@ -1,0 +1,59 @@
+---
+type: rule
+id: STEP-26
+title: "Zugleich"
+status: decided
+decisions:
+  - "[[ADR-0134]]"
+---
+# STEP-26 Zugleich
+
+> `(together a b …)` beginnt alle seine Teile in demselben Tick und endet, wenn alle geendet haben; in jedem Tick kommen sie in der Folge im Text voran.
+
+S26 des Pakets ([[ADR-0134]], P9).
+
+```fuga clean effects=1->a;1->b,-,2->a,-,2->b;1->c,-
+(sequence
+  (together
+    (do (send 1 -> a) (wait 0.03) (send 2 -> a))
+    (do (send 1 -> b) (wait 0.0666) (send 2 -> b)))
+  (send 1 -> c))
+```
+
+Die Folge im Text gilt auch, wo der zweite Teil länger schon läuft als der erste:
+
+```fuga clean effects=-,-,-,1->p;2->p,-
+(sequence (together (do (wait 0.03) (wait 0.0) (send 1 -> p)) (do (wait 0.05) (send 2 -> p))))
+```
+
+Ein Teil, der nicht wartet, hat gleich geendet; ohne Warteschritt in irgendeinem endet das `together` in demselben Tick:
+
+```fuga clean effects=1->p,-,2->p,-
+(sequence (together (send 1 -> p) (wait 0.03)) (send 2 -> p))
+```
+
+```fuga clean effects=1->p;2->p;3->p,-
+(sequence (together (send 1 -> p) (send 2 -> p)) (send 3 -> p))
+```
+
+## Modell
+
+```python
+def go_together(node, ago, env, run):
+    cell, ends, still = (node.path, LATEST), [], False
+    if ago is None and cell in run.cells:
+        ends.append(run.cells[cell] + tick_dt(node.path, run))
+    for part in node.items[1:]:
+        if ago is None and not still_in(part, run):      # it has ended
+            continue
+        end = go(part, ago, env, run)
+        if isinstance(end, Stands):
+            still = True
+        else:
+            ends.append(end.ago)
+    if not still:
+        return Past(min(ends))
+    if ends:
+        run.fresh[cell] = min(ends)
+    return Stands()
+```
