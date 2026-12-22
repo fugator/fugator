@@ -218,6 +218,10 @@ Den Körper liest der Prüfer wie den eines `every-when`, hier ein `prev` ohne N
 
 ![[EVERY-21]]
 
+![[EVERY-23]]
+
+![[EVERY-24]]
+
 ![[NR-88]]
 
 ## Kleine Programme

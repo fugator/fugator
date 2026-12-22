@@ -80,8 +80,8 @@ def scan_prev(node, scope, owner, facts):
     if len(items) < 2:
         facts.malformed.append((node.line, 'prev ohne Ausdruck'))
         return
-    if len(items) > 3:
-        leave_open(facts, 'rewrites', f'prev mit Optionen in Zeile {node.line}')
+    if len(items) > 3:                                   # PREV-16; the reader wrote a :reset out (PREV-15)
+        facts.malformed.append((node.line, 'hinter dem Startwert eines prev steht nur :reset mit einer Bedingung'))
         return
     target, unclear = None, False
     if is_name(items[1]) or begins_with_name(items[1]):  # as a bare name or a field path (LET-03, LET-07)

@@ -51,6 +51,9 @@ def island_bodies(trees, facts):
     return bodies
 
 
+TICK_READS = []                # functions(facts) -> [(node, name)]: what an operator of the library reads where it is called (chapter 83)
+
+
 def tick_inputs(trees):
     """The inputs of a tick of each island, by its name (ISLAND-34, ISLAND-35)."""
     facts = gather(trees)
@@ -61,7 +64,8 @@ def tick_inputs(trees):
     reads = ([(n, 'port ' + ' '.join(i.text for i in n.items[1:3])) for n in facts.notes.get('port-reads', [])]
              + [(n, 'control ' + n.items[1].text) for n in facts.notes.get('control-reads', [])]
              + [(n, 'fired? ' + n.items[1].text) for n in facts.notes.get('fired-reads', [])]
-             + [(u, u.name) for u in facts.uses if u.binding is None and u.name in ('tick-rate',) + TIME])
+             + [(u, u.name) for u in facts.uses if u.binding is None and u.name in ('tick-rate',) + TIME]
+             + [read for reads_of in TICK_READS for read in reads_of(facts)])
     found = {}
     for name, paths in sorted(island_bodies(trees, facts).items()):
         places = reached(paths, facts)

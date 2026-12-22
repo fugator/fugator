@@ -34,7 +34,7 @@ Satz N2 zu W1 ([[ADR-0088]]). Mit dem Vorsatz eines Moduls der Bibliothek meint 
 
 ```fuga clean open=library
 (use core :as c)
-(c/smooth 1.0)
+(c/no-such-op 1.0)
 ```
 
 Eingebaut und in keinem Modul: Mit einem Vorsatz ist `Some` `E-NAME-07`:

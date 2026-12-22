@@ -502,7 +502,7 @@ def kept_where(xs, p, keep, run, node):
 Hat ein Argument einen Typ, den nur die Bibliothek kennt, sagt sie, was der Aufruf ergibt; der Prüfer nimmt dafür jeden Typ:
 
 ```fuga clean open=library
-(+ 1 (first (smooth 1.0)))
+(+ 1 (first (no-such-op 1.0)))
 ```
 
 ![[LIB-46]]

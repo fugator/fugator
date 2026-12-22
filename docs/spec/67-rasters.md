@@ -526,9 +526,9 @@ Was `texel` und `sample` lesen, ist ein Wert auf der GPU; im Delegate von `gener
 
 ![[RASTER-60]]
 
-Was `:resize` an der Zelle annimmt, ist offen ([[NR-82]]). Der Prüfer hält an jedem `prev`, hinter dessen Startwert `:resize` steht; ein `prev` mit anderen Angaben bleibt beim Kasten `rewrites` ([[40-state]]):
+Was `:resize` an der Zelle annimmt, ist offen ([[NR-82]]). Der Prüfer hält an jedem `prev`, hinter dessen Startwert `:resize` steht, und liest es sonst wie eines ohne Angabe; was dort sonst stehen darf, sagt [[PREV-16]]:
 
-```fuga clean open=rewrites size=2x1
+```fuga finding=E-FORM-03@1 size=2x1
 (let [s (prev s (generate (rel 1.0) (fn [p] 1.0)) :reset)]
   s)
 ```
@@ -538,6 +538,7 @@ def resizing(original):
     def scan_prev(node, scope, owner, facts):
         if ':resize' in [text_of(item) for item in node.items[3:]]:
             leave_open(facts, 'NR-82', f'prev in Zeile {node.line} mit :resize')
+            node = Seq(node.open, node.items[:3], node.line, node.path)
         original(node, scope, owner, facts)
     return scan_prev
 

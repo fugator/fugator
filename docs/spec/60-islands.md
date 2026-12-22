@@ -230,6 +230,10 @@ class Clock:
 
 ![[ISLAND-28]]
 
+![[ISLAND-40]]
+
+![[ISLAND-41]]
+
 ![[ISLAND-31]]
 
 ![[ISLAND-30]]
@@ -478,4 +482,4 @@ Liest ein Tick mehr als eine Nachricht, kommt es auf ihre Reihenfolge an: `:late
 > Eine Island im Bildtakt mit `:replicate :exact`: Ohne Bildschirm hat sie einen festen Takt ([[ISLAND-23]]), mit einem nicht. Was beim Rechnen ohne Echtzeit gilt, sagt die Gruppe NI.
 
 > [!missing] time-values
-> `:max-dt` mit einem anderen Wert als 100 ms (kern 7 Nr. 4), ein `prev` über `tick-rate`, `tick-dt` oder `now`, dessen Zelle dort liegt, wo der Name definiert ist, und der Wert von `now` in einem Tick ohne Nummer, wie ihn ein Treiber allein rechnet ([[TIME-03]]).
+> Ein `prev` über `tick-rate`, `tick-dt` oder `now`, dessen Zelle dort liegt, wo der Name definiert ist, und der Wert von `now` in einem Tick ohne Nummer, wie ihn ein Treiber allein rechnet ([[TIME-03]]).

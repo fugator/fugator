@@ -1,0 +1,223 @@
+---
+type: chapter
+title: "Bibliothek, Teil 2: Operatoren mit Zustand"
+status: draft
+date: 2026-12-22
+needs:
+  - "[[40-state]]"
+  - "[[44-every-when]]"
+  - "[[46-entered]]"
+  - "[[54-types]]"
+  - "[[63-transitions]]"
+  - "[[66-gpu]]"
+  - "[[70-modules]]"
+  - "[[71-incremental]]"
+  - "[[73-library]]"
+  - "[[74-time]]"
+---
+# Bibliothek, Teil 2: Operatoren mit Zustand
+
+Das Kapitel bringt aus dem Paket „Operatoren mit Zustand“ ([[ADR-0113]]), was sich etwas merkt: Kanten (`rising`, `falling`, `changed?`, `became?`, `added`, `removed`), die Zeit in einem Kontext (`first?`, `time-true`, `since-enter`), Glätten (`smooth`, `debounce`), Verlauf und Takt (`history`, `gather`, `pulse-rate`), dazu die Kurven `ease-in`, `ease-out` und `ease-in-out`, die sich nichts merken. `pulse-every` mit `:phase` steht in [[44-every-when]], `hold-when` und `(prev x start :reset c)` stehen in [[40-state]], `:max-dt` in [[60-islands]].
+
+Jeder dieser Operatoren lässt sich in Fuga selbst schreiben, aus `prev`, `if`, `(entered?)` und `tick-dt`. Das Modell rechnet sie nicht als Text, sondern in einem Schritt je Aktivierung: aus dem, was seine Zelle hält, und den Werten der Argumente der Wert und was die Zelle danach hält. Die Zelle liegt am Ort des Aufrufs, wie die von `pulse-every` ([[EVERY-14]]); damit gilt für sie, was für jede Zelle gilt: Sie friert mit ihrem Kontext ein ([[PREV-03]]), ein Reset leert sie ([[RESET-02]]), und jedes Element eines `for-each` und jede Instanz eines Operators hat ihre eigene.
+
+```python
+STATE = 'state'           # the name of the cell an operator of this chapter has at the place of its call
+
+
+def activated(step, node, run, *values):
+    """One activation of an operator with state. step(before, node, run, *values) gives its value and what its cell
+    holds then, from what it held: None at the first activation and after a reset."""
+    cell = (node.path, STATE)
+    value, run.fresh[cell] = step(run.cells.get(cell), node, run, *values)
+    return value
+
+
+def state_operator(sig, what, check=None):
+    """An operator of the library with state: its signature, what its cell holds, in words, and what the checker asks
+    of a call besides. What stands under it computes one activation (activated); its values are those of the
+    positional arguments, then those of the named ones in the order of the signature."""
+    def operator(step):
+        @scanner(sig.name)
+        def scan_state(node, scope, owner, facts):
+            facts.note('state-calls', (node, f'{sig.name} {what}'))
+            scan_arguments(node, scope, owner, facts)
+
+        @typer(sig.name)
+        def type_state(node, t):
+            result = call_with(sig, node, t)
+            if len(node.items) <= len(sig.positional):       # E-AUFRUF-01; from it no second finding follows
+                t.give_up(*t.facts.notes['instantiated'][node.path].values())
+            if check is not None:
+                check(node, t)
+            return result
+
+        @form(sig.name)
+        def eval_state(node, env, run):
+            n = 1 + len(sig.positional)
+            named = {word.text: v for word, v in zip(node.items[n::2], node.items[n + 1::2])}
+            return activated(step, node, run, *[evaluate(e, env, run) for e in node.items[1:n] + tuple(named[word] for word in sig.named)])
+        return step
+    return operator
+
+
+def not_lifted(node, t):
+    """Over a raster, also one with no dimension, an operator with state is E-LIFT-02 (GPU-31, STATE-07)."""
+    for x in node.items[1:2]:
+        typ = t.types[x.path]
+        t.known(typ, lambda: (is_raster(seen(typ, t)) or shown(x, t.facts) in (0, 2, 3)) and t.report(
+            'E-LIFT-02', node.line, f'{node.items[0].text} über einem Raster; ein Operator mit Zustand wird nicht geliftet'))
+```
+
+Wo der Text das Raster nicht zeigt, hält das Modell im Lauf an, wie überall, wo ein Raster an eine Stelle kommt, an der eines ein Fehler ist (Kasten `raster-signatures` in [[67-rasters]]).
+
+`changed?` und `debounce` vergleichen Werte auf der CPU. Über einem Pool auf der GPU hält das Modell an ([[NR-121]]):
+
+```python
+def on_the_cpu(node, t):
+    """What changed? and debounce compare lies on the CPU (STATE-07); over a pool on the GPU the text is silent."""
+    not_lifted(node, t)
+    if any(shown(x, t.facts) == 'pool' for x in node.items[1:2]):
+        leave_open(t.facts, 'NR-121', f'{node.items[0].text} über einem Pool auf der GPU in Zeile {node.line}')
+```
+
+Was eine Liste anlegt oder über eine rechnet, ist nicht klein ([[INCR-07]]):
+
+```python
+LOOPS.extend(('added', 'removed', 'history', 'gather'))
+```
+
+## Was für alle gilt
+
+![[STATE-01]]
+
+![[STATE-02]]
+
+![[STATE-03]]
+
+`smooth` und was in `Duration` zählt lesen `tick-dt`, ohne dass der Text es zeigt; der Prüfer nennt es unter den Eingängen des Ticks ([[ISLAND-35]]):
+
+```pycon
+>>> [tick_inputs(read(p)) for p in ('(time-true true)', '(smooth 1.0 0.1)', '(rising true)')]
+[{'main': ('tick-dt',)}, {'main': ('tick-dt',)}, {'main': ()}]
+```
+
+```python
+TICK_READS.append(lambda facts: [(node, 'tick-dt') for node, what in facts.notes.get('state-calls', [])
+                            if node.items[0].text in TIMED + ('smooth',)])
+```
+
+Derselbe Operator mit Zustand in mehreren Zweigen sind mehrere Instanzen, und `check` warnt ([[EACH-34]]). Die Warnung gibt das Modell für keinen Operator; wie bei einem `defop` ([[DEFOP-04]]) hält es an, wo einer dieser Operatoren an mehr als einer Stelle steht und eine davon in einem Zweig liegt (Kasten `instances` in [[52-defop]]):
+
+```fuga clean open=instances
+(let [t (+ (prev t 0) 1)]
+  (if (< t 3) (rising (= t 2)) (rising (= t 4))))
+```
+
+```fuga clean value=false,true,false,true
+(let [t (+ (prev t 0) 1)
+      a (rising (= t 2))
+      b (rising (= t 4))]
+  (if (< t 3) a b))
+```
+
+```python
+def same_in_branches(facts):
+    """Where the model stops: an operator of this chapter written at several places, one of them in a branch (EACH-34)."""
+    calls = [node for node, what in facts.notes.get('state-calls', [])]
+    for name in sorted({node.items[0].text for node in calls}):
+        sites = [node for node in calls if node.items[0].text == name]
+        if len(sites) > 1 and any(branch_between(facts.top[node.path[0]], node, facts) for node in sites):
+            leave_open(facts, 'instances', f'{name} hat Zustand und steht an {len(sites)} Stellen, eine davon in einem Zweig')
+
+
+AFTER.append(same_in_branches)
+```
+
+## Kanten
+
+![[STATE-04]]
+
+![[STATE-05]]
+
+![[STATE-06]]
+
+![[STATE-07]]
+
+![[NR-121]]
+
+![[STATE-08]]
+
+![[STATE-09]]
+
+![[STATE-10]]
+
+### Elemente, die kommen und gehen
+
+![[STATE-16]]
+
+![[STATE-11]]
+
+![[STATE-12]]
+
+![[STATE-13]]
+
+![[STATE-14]]
+
+![[STATE-15]]
+
+### Kanten von Hand
+
+![[STATE-17]]
+
+![[STATE-18]]
+
+## Zeit in einem Kontext
+
+![[STATE-19]]
+
+![[STATE-20]]
+
+![[STATE-21]]
+
+![[STATE-22]]
+
+![[STATE-23]]
+
+## Glätten
+
+![[STATE-24]]
+
+![[STATE-25]]
+
+![[STATE-26]]
+
+![[STATE-27]]
+
+![[STATE-28]]
+
+## Verlauf und Takt
+
+![[STATE-31]]
+
+![[STATE-29]]
+
+![[STATE-30]]
+
+![[STATE-32]]
+
+![[STATE-33]]
+
+![[STATE-35]]
+
+![[STATE-34]]
+
+## Kurven für die Zeit
+
+![[STATE-39]]
+
+![[STATE-36]]
+
+![[STATE-37]]
+
+![[STATE-38]]

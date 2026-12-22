@@ -38,7 +38,7 @@ Ebenso eine Liste in Klammern, `append` und ein Pool:
 ## Modell
 
 ```python
-MADE = ('list', 'append', 'pool', 'iterate-all')    # what makes a collection
+MADE = ['list', 'append', 'pool', 'iterate-all']    # what makes a collection; later chapters add their own
 
 
 @rule('GPU-29')

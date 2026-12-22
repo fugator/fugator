@@ -28,5 +28,5 @@ L S S S  (filter xs (fn [x] (< 0 x)))
 ## Modell
 
 ```python
-LOOPS = ('for-each',) + tuple(OPERATIONS)     # what runs over a collection or builds one (chapter 64)
+LOOPS = ['for-each', *OPERATIONS]     # what runs over a collection or builds one (chapters 64, 83)
 ```

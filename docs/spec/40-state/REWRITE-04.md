@@ -1,0 +1,62 @@
+---
+type: rule
+id: REWRITE-04
+title: "`hold-when` anders geschrieben"
+status: decided
+decisions:
+  - "[[ADR-0113]]"
+diagnostic: E-FORM-03
+implementation: "`scan_hold_when` schreibt es zu den falsch geschriebenen Formen; den Befund meldet [[FORM-01]] (`malformed_form`)"
+---
+# REWRITE-04 `hold-when` anders geschrieben
+
+> Anders geschrieben ist `hold-when` `E-FORM-03`.
+
+Satz N39 zu P11 ([[ADR-0113]]). Anders heißt: anders als `(hold-when c k :init start)` ([[REWRITE-03]]).
+
+```fuga clean value=0,0,3
+(let [t (+ (prev t 0) 1)]
+  (hold-when (< 2 t) t :init 0))
+```
+
+Der Startwert ist Pflicht, und das Wort davor auch:
+
+```fuga finding=E-FORM-03@2
+(let [t (+ (prev t 0) 1)]
+  (hold-when (< 2 t) t))
+```
+
+```fuga finding=E-FORM-03@2
+(let [t (+ (prev t 0) 1)]
+  (hold-when (< 2 t) t 0))
+```
+
+```fuga finding=E-FORM-03@2
+(let [t (+ (prev t 0) 1)]
+  (hold-when (< 2 t) t :start 0))
+```
+
+```fuga finding=E-FORM-03@2
+(let [t (+ (prev t 0) 1)]
+  (hold-when (< 2 t) t :init 0 1))
+```
+
+In einer Pipe steht `hold-when` nicht, wie jede Form außer `for-each` ([[DEFOP-32]]):
+
+```fuga finding=E-FORM-03@1
+(|> true (hold-when 1 :init 0))
+```
+
+## Modell
+
+Jedes richtig geschriebene `hold-when`, das keine Bindung verdeckt, hat der Leser schon ausgeschrieben (`written_out`); was der Prüfer noch trifft, ist anders geschrieben. Nur für `written_out` selbst liest er auch ein richtiges, damit er sieht, was darin verdeckt ist.
+
+```python
+@scanner('hold-when')
+def scan_hold_when(node, scope, owner, facts):
+    if held(node) is None:
+        facts.malformed.append((node.line, 'hold-when ist nicht als (hold-when c körper :init start) geschrieben'))
+        return
+    for item in node.items[1:]:
+        scan(item, scope, owner, facts)
+```

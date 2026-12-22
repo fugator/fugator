@@ -416,7 +416,7 @@ Was `sin`, `exp` und die anderen Funktionen der Bibliothek auf der CPU ergeben, 
 > Der Korpus benutzt 558 verschiedene Köpfe (`abgleich.md` Abschnitt 1). Das Modell kennt die Formen seiner Kapitel, diese acht Operatoren und die Namen, die [[73-library]] und [[74-time]] bringen. Ein Programm, das etwas anderes benutzt, ist nicht bestimmt. Unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts, auch keinen Namen ([[ADR-0010]]).
 
 ```fuga clean open=library
-(smooth 3)
+(no-such-op 3)
 ```
 
 ```fuga clean open=library
@@ -426,7 +426,7 @@ Was `sin`, `exp` und die anderen Funktionen der Bibliothek auf der CPU ergeben, 
 Nicht bestimmt ist das Programm auch, wenn der unbekannte Kopf in einem Zweig steht, der nie läuft: Der Prüfer liest beide Zweige.
 
 ```fuga clean open=library
-(if (< 1 2) 1 (smooth 3))
+(if (< 1 2) 1 (no-such-op 3))
 ```
 
 Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Programmen des Korpus nennt das zweite `strokes` einen Port, und `p` in `fn` ist ein Parameter. `port` kennt das Modell inzwischen ([[61-ports]]); auch dort sind `world` und `strokes` keine Namen, und weil `world` keine Island des Programms ist, hält es am Kasten `sources` an:
@@ -445,7 +445,7 @@ Was außerhalb steht, prüft er weiter:
 
 ```fuga finding=W-ZUSTAND-03@2 open=library
 (let [a 3]
-  (prev (smooth a) 0))
+  (prev (no-such-op a) 0))
 ```
 
 Ein Kopf, den ein `let` bindet, ist bekannt, auch wenn er erst später gebunden wird:

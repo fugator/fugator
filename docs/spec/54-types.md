@@ -831,7 +831,7 @@ def type_every(node, t):
 
 @typer('pulse-every')
 def type_pulse_every(node, t):
-    """A Bool; it takes n, or n with :phase (EVERY-14); anything else is E-AUFRUF-01."""
+    """A Bool; it takes n, or n with :phase (EVERY-14, EVERY-23); anything else is E-AUFRUF-01."""
     for item in node.items[1:]:
         type_of(item, t)
     if len(node.items) != 2 and not phased(node):
@@ -1084,6 +1084,7 @@ class Signature:
     result: object
     rigid: dict               # the type variables by name
     where: list = field(default_factory=list)    # (interface, name of a type variable) from :where (IFACE-03)
+    function: str = 'E-FUNKTION-03'    # the code of a function for a type variable; what keeps it in a cell says E-FUNKTION-02 (83-state-operators)
 
 
 WHERE = []                # functions(interface, type, call, typing) that check what :where asks of a type at a call (chapter 59)
@@ -1096,7 +1097,9 @@ def instantiate(sig, node, t):
     for name, v in fresh.items():
         def check(v=v, name=name):
             if seen(v, t).name == 'Fn':
-                t.report('E-FUNKTION-03', node.line, f'die Typvariable {name} von {sig.name} steht für eine Funktion')
+                t.report(sig.function, node.line, f'die Typvariable {name} von {sig.name} steht für eine Funktion')
+                if sig.function == 'E-FUNKTION-02':
+                    t.give_up(seen(v, t))                 # as at a prev, which keeps no function either
         t.known(v, check)
     for interface, name in sig.where:
         for need in WHERE:
