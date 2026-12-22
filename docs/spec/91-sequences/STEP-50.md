@@ -76,6 +76,14 @@ Das gilt auch, wenn der Swap den letzten Schritt in ein `together` setzt; das Wa
 (5, [], 0)
 ```
 
+Der letzte Schritt darf auch nur ein Name sein:
+
+```fuga clean effects=-,-,-,1->p,-
+(let [x (nothing)] (sequence x))
+;; === swap 3
+(let [x (nothing)] (sequence x (send 1 -> p)))
+```
+
 Hinter dem letzten Schritt eines `repeat` kommt dessen erster. Legt der Swap eines um den fertigen Ablauf, beginnt die nächste Runde; mit `:times` war die alte die erste ([[STEP-44]]):
 
 ```fuga clean effects=1->p,-,-,-,-,1->p,-,1->p,-

@@ -128,7 +128,7 @@ Fehlt in der neuen Fassung der ganze Ablauf, ist auch seine Stelle verloren; kom
 
 ```python
 APART['sequence'] = 1
-OF_BRANCH.append(STANDS)
+OF_BRANCH.extend((STANDS, ENDED))
 KEPT.append(lambda facts: {(place, name) for s, steps in sequences(facts) for place, name, e in held_names(steps)})
 
 
