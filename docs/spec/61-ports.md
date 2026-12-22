@@ -95,7 +95,7 @@ Das `:init` liest der Prüfer, wo der Leser steht, hier im Wert des Namens, an d
   v)
 ```
 
-Von einer Deklaration `(Control name angaben…)` liest das Modell den Namen, `:default` ([[PORT-29]]) und die Angaben `:range`, `:slew` und `:owner` ([[72-sources]]); die Ausdrücke hinter `:default`, `:range` und `:slew` liest der Prüfer auf oberster Ebene. Liest einer, hat er Zustand oder wirkt er, hält das Modell an der Frage [[NR-73]] an (`default_stops` unten).
+Von einer Deklaration `(Control name angaben…)` liest das Modell den Namen, `:default` ([[PORT-29]]) und die Angaben `:range`, `:slew` und `:owner` ([[72-sources]]); die Ausdrücke hinter `:default`, `:range` und `:slew` liest der Prüfer auf oberster Ebene. Liest einer, hat er Zustand oder wirkt er, meldet der Prüfer `E-FREI-01`, denn der Host wertet sie außerhalb eines Ticks aus ([[PORT-37]] bis [[PORT-39]]).
 
 ```python
 @scanner('Control')
@@ -116,7 +116,7 @@ Eine Deklaration, die nicht so dasteht oder nicht auf oberster Ebene steht, kenn
 (Control c :default)
 ```
 
-Wo das Modell anhält, weil es eine Quelle, eine Angabe oder einen Typ nicht kennt, legt es fest, wenn der Gang fertig ist: Eine Quelle, die weder eine Island des Programms noch `show`, ein Gerät, das das Modell kennt, oder ein Trigger ist ([[72-sources]]), und `:to` und `:on` halten am Kasten `sources` unten; eine Island, die falsch geschrieben ist, ist eine Island des Programms, und der Prüfer meldet sie ([[ISLAND-14]], [[PORT-01]]), `:read :interpolated` am Kasten `library` in [[20-expressions]]. Was das Modell von einer Deklaration `Control` nicht kennt, sagt [[72-sources]]. Eine Angabe, die zweimal steht, eine, die ein Leser nicht kennt, eine Lese-Art, die es nicht gibt, und ein `:offset`, das keine Zahl ist, sagt die Signatur von `port`, und die kennt das Modell nicht (Kasten `signatures` in [[20-expressions]]). Ob ein Control `:read :all` kennt, fragt [[NR-75]]; dort hält das Modell an.
+Wo das Modell anhält, weil es eine Quelle, eine Angabe oder einen Typ nicht kennt, legt es fest, wenn der Gang fertig ist: Eine Quelle, die weder eine Island des Programms noch `show`, ein Gerät, das das Modell kennt, oder ein Trigger ist ([[72-sources]]), und `:to` und `:on` halten am Kasten `sources` unten; eine Island, die falsch geschrieben ist, ist eine Island des Programms, und der Prüfer meldet sie ([[ISLAND-14]], [[PORT-01]]), `:read :interpolated` am Kasten `library` in [[20-expressions]]. Was das Modell von einer Deklaration `Control` nicht kennt, sagt [[72-sources]]. Eine Angabe, die zweimal steht, eine, die ein Leser nicht kennt, eine Lese-Art, die es nicht gibt, und ein `:offset`, das keine Zahl ist, sagt die Signatur von `port`, und die kennt das Modell nicht (Kasten `signatures` in [[20-expressions]]). `:read :all` an einem Control meldet die Signatur auch ([[PORT-41]]).
 
 ```python
 READS = (':read', ':init', ':offset')
@@ -170,8 +170,8 @@ def reading_stops(facts):
         (q, n), pairs = read_parts(node, 2)
         options_known(pairs, READS, facts, f'port in Zeile {node.line}')
         if q.text in heads.triggers:
-            leave_open(facts, 'NR-69', f'(port {q.text} {n.text}) in Zeile {node.line}')
-        elif not known_source(heads, q.text, written):
+            continue                            # E-PORT-03 (SRC-23)
+        if not known_source(heads, q.text, written):
             leave_open(facts, 'sources', f'(port {q.text} {n.text}) in Zeile {node.line}')
         elif q.text == 'show':
             all_from_show(pairs, facts, f'port in Zeile {node.line}', heads.outside.get(('show', n.text)))
@@ -181,13 +181,14 @@ def reading_stops(facts):
             leave_open(facts, 'library', f'Angaben an control in Zeile {node.line}')
         how_read(pairs, facts, f'control in Zeile {node.line}')
         if all_read(pairs):
-            leave_open(facts, 'NR-75', f':read :all an control in Zeile {node.line}')
+            leave_open(facts, 'signatures', f':read :all an control in Zeile {node.line} (PORT-41)')
 
 
 def all_from_show(pairs, facts, what, entry):
-    """:read :all at a control, read as (port show c) or (c Typ :from show) (NR-75); a trigger gives events anyway."""
+    """:read :all at a control, read as (port show c) or (c Typ :from show): no way to read a control (PORT-41),
+    which the signatures report; a trigger gives events anyway."""
     if all_read(pairs) and entry is not None and not is_events(entry):
-        leave_open(facts, 'NR-75', f':read :all an {what}')
+        leave_open(facts, 'signatures', f':read :all an {what} (PORT-41)')
 
 
 AFTER.append(reading_stops)
@@ -333,7 +334,9 @@ Was sonst mit Events geschieht, entscheiden die Typen, die das Modell nicht kenn
 (count (list (port takt e) (port takt e)))
 ```
 
-Was ein `prev` über Events gibt, sagt kein entschiedener Text eindeutig, und wo das Modell es sieht, hält es dort an ([[PORT-05]]):
+Ein `prev` über Events ist ein Fehler, denn Events leben einen Tick; wo der Prüfer die Events nicht sieht, hält das Modell an ([[PORT-05]]):
+
+![[PREV-13]]
 
 ![[NR-86]]
 
@@ -362,6 +365,8 @@ Was ein `prev` über Events gibt, sagt kein entschiedener Text eindeutig, und wo
 ![[PORT-22]]
 
 ![[PORT-31]]
+
+![[PORT-40]]
 
 ![[NR-74]]
 
@@ -451,24 +456,17 @@ Ein `send` an eine Deklaration, hier das Gerät `qlab` aus 34-protokolle:
 
 ![[PORT-26]]
 
+![[PORT-41]]
+
 ![[NR-75]]
 
 ![[PORT-29]]
 
-Wer den `:default` auswertet, ein Tick oder der Host außerhalb eines Ticks, sagt kein Satz ([[NR-73]]). Wo er liest, Zustand hat oder wirkt, auch über einen Operator, den er aufruft, hält das Modell an; einen `:default`, der nur rechnet, rechnet es im Tick des Lesers wie ein `:init` ([[PORT-26]]).
+![[PORT-37]]
 
-```python
-def default_stops(facts):
-    """Where the model stops: a :default that reads, has state or acts (NR-73)."""
-    places = environment_places(facts)
-    for node in facts.notes.get('controls', []):
-        default = option(read_parts(node, 1)[1], ':default')
-        if default is not None and found_in(default, places, facts):
-            leave_open(facts, 'NR-73', f'der :default des Control in Zeile {node.line}')
+![[PORT-38]]
 
-
-AFTER.append(default_stops)
-```
+![[PORT-39]]
 
 ![[NR-73]]
 
@@ -608,7 +606,7 @@ class Letter:
     leaves: int           # when it leaves
 ```
 
-Was die Islands eines Programms teilen, während sie laufen: das Programm, die Köpfe der Islands, die Controls, was jeder Fader tut, das Drehbuch ([[72-sources]]), was bisher gesendet ist, je Sender und Port in der Folge des Sendens, welchen Startwert jeder Leser beim ersten Lesen bekam ([[PORT-04]]), was in die `Stored` gespeichert ist und was sie beim Beginn des Laufs hielten ([[65-stored]]), und welche `every-when` nach einem Swap einmal laufen ([[69-swap]]). Welcher Tick einer Island eine Nachricht liest, sagt ihre Uhr ([[ISLAND-32]], [[ISLAND-33]]); Events an eine Island im Sample-Takt gehen ohne `:offset` eine Blocklänge später ([[ISLAND-33]]).
+Was die Islands eines Programms teilen, während sie laufen: das Programm, die Köpfe der Islands, die Controls, was jeder Fader tut, das Drehbuch ([[72-sources]]), was bisher gesendet ist, je Sender und Port in der Folge des Sendens, in welchem Tick jede Island im Lauf zuerst rechnete ([[75-identity]]), was in die `Stored` gespeichert ist und was sie beim Beginn des Laufs hielten ([[65-stored]]), und welche `every-when` nach einem Swap einmal laufen ([[69-swap]]). Welcher Tick einer Island eine Nachricht liest, sagt ihre Uhr ([[ISLAND-32]], [[ISLAND-33]]); Events an eine Island im Sample-Takt gehen ohne `:offset` eine Blocklänge später ([[ISLAND-33]]); ihren eigenen Ausgang liest sie wie mit Blöcken von einem Sample ([[ISLAND-36]]).
 
 ```python
 @dataclass
@@ -622,7 +620,7 @@ class Islands:
     shown: dict = field(default_factory=dict)       # control -> the value show computed of it last (72-sources)
     held: dict = field(default_factory=dict)        # place -> the value of an expression of a declaration, computed once (72-sources)
     arrivals: dict = field(default_factory=dict)    # (letter, receiver, offset) -> the tick of the receiver that reads it
-    starts: dict = field(default_factory=dict)      # (island, reader) -> the start value the reader read first
+    starts: dict = field(default_factory=dict)      # (island, FIRST) -> its first tick in the run (75-identity)
     saves: list = field(default_factory=list)       # a Letter for each Save, its port the name of the Stored (65-stored)
     kept: dict = field(default_factory=dict)        # name of a Stored -> what it held when the run began (65-stored)
     forced: dict = field(default_factory=dict)      # island -> written places of the every-when that run in its first tick after a swap (69-swap)
@@ -636,7 +634,7 @@ class Islands:
     def arrival(self, letter, turn, offset):
         key = (letter, turn.name, offset)
         if key not in self.arrivals:
-            self.arrivals[key] = arrival(turn.clock, letter.message.sent, letter.leaves, offset)
+            self.arrivals[key] = arrival(own_clock(turn, letter.message.sender), letter.message.sent, letter.leaves, offset)
         return self.arrivals[key]
 ```
 
@@ -754,4 +752,4 @@ SCHEDULE.append(run_islands)
 ## Was das Modell weglässt
 
 > [!missing] sources
-> Quellen, die keine Island des Programms sind (kern 7 Nr. 7, NG), soweit [[72-sources]] sie nicht kennt: Geräte einer anderen Art als `Pen` und die Angaben eines Geräts, ein Name hinter `:from` oder `port`, den das Programm nicht deklariert und eine Deklaration als Quelle, die weder Gerät noch Trigger ist ([[ADR-0090]], P7 und P8). Was `port` an einem Trigger liest, fragt [[NR-69]]. Dazu `:to` an einem Ausgang, `:on` an einem Eingang und ein Ziel, das eine Deklaration ist. Was ein Programm von ihnen liest und was es an sie sendet, kennt das Modell nicht; es hält dort an.
+> Quellen, die keine Island des Programms sind (kern 7 Nr. 7, NG), soweit [[72-sources]] sie nicht kennt: Geräte einer anderen Art als `Pen` und die Angaben eines Geräts, ein Name hinter `:from` oder `port`, den das Programm nicht deklariert und eine Deklaration als Quelle, die weder Gerät noch Trigger ist ([[ADR-0090]], P7 und P8). Dazu `:to` an einem Ausgang, `:on` an einem Eingang und ein Ziel, das eine Deklaration ist. Was ein Programm von ihnen liest und was es an sie sendet, kennt das Modell nicht; es hält dort an.

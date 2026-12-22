@@ -27,14 +27,14 @@ Aus Z9 ([[ADR-0056]]), erster Satz, mit kern 7 Nr. 8 und E15. Vor der ersten Nac
 ;; @ 1 helligkeit 0.25
 ```
 
-Ob ein Control `:read :all` kennt, fragt [[NR-75]], auch über `port` und über einen Eingang:
+Ein Control kennt `:read :all` nicht, auch über `port` und über einen Eingang nicht ([[PORT-41]]); das meldet die Signatur, und dort hält das Modell an:
 
-```fuga open=NR-75
+```fuga open=signatures
 (Control helligkeit :default 0.5)
 (count (port show helligkeit :read :all))
 ```
 
-```fuga open=NR-75
+```fuga open=signatures
 (Control helligkeit :default 0.5)
 (defisland licht :tick 60 :in [(helligkeit Float :from show :read :all)] (count helligkeit))
 ```
@@ -94,7 +94,7 @@ def control_start(turn, name, init, default, env, run):
 
 
 def once(islands, node, turn):
-    """An expression of a declaration, which reads nothing (NR-73): computed once in a run, with the types of the
+    """An expression of a declaration, which reads nothing (PORT-37): computed once in a run, with the types of the
     program (TYPE-01)."""
     if node.path not in islands.held:
         islands.held[node.path] = evaluate(node, defined_env(islands.trees), Run({}, {}, types=types_of(islands.trees), island=turn))
