@@ -92,6 +92,8 @@ def found(key, p):
     """The Stelle in B of a name that A binds at this Stelle; None where B has none."""
     if '_' in key[1:]:
         raise Unspecified('NR-42', 'eine Zelle unter _ hat keine Bindung, die ihre Stelle nennt')
+    if any(name and name[:1] == '[' for name in key[1:]):
+        raise Unspecified('NR-120', f'eine Zelle in dem Ausdruck, den {key[1]} zerlegt, hat keine Bindung mit einem Namen')
     a, b = p.stellen(p.a), p.stellen(p.b)
     if len(a[key]) > 1 or len(b.get(key, ())) > 1:
         unclear(f'Die Zelle von {key[2]}')

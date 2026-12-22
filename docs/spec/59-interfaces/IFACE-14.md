@@ -40,9 +40,17 @@ Die Reihenfolge der `derive` zählt nicht; ein Feld, das verschieden ist, macht 
 (= (Paar :a (Dot :id 1 :x 0.5)) (Paar :a (Dot :id 2 :x 0.5)))
 ```
 
-Ein Feld, dessen `=` nur die Bibliothek kennt, wie eine Liste, hält das Modell an:
+Ein Feld aus einer Liste hat `=` wie sie ([[DATA-38]]):
+
+```fuga clean value=false
+(defrecord Spur (punkte (List Float)))
+(derive Eq Spur)
+(= (Spur :punkte [1.0 2.0]) (Spur :punkte [1.0]))
+```
+
+An einem Feld, dessen `=` nur die Bibliothek kennt, wie einem Pool ([[IFACE-12]]), hält das Modell an:
 
 ```fuga clean open=library
-(defrecord Spur (punkte (List Float)))
+(defrecord Spur (punkte (Pool Float)))
 (derive Eq Spur)
 ```

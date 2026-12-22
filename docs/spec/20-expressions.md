@@ -551,16 +551,16 @@ Ein Feldpfad findet sein Feld im Typ des Werts ([[REC-04]]); ein `Int` hat keine
 > Die Typen dessen, was `port` und `control` lesen, der Events und dessen, was `send` schickt, liest der Prüfer der Typen noch nicht ([[54-types]], [[61-ports]]); dort ist ein Wert für ihn von jedem Typ. Wo ein solcher Wert nicht die Art hat, die sein Port nennt, wo ein Leser oder ein `send` nicht so geschrieben ist, wie [[61-ports]] und [[62-effects]] es lesen, oder wo Events an eine Stelle kommen, für die das Kapitel keinen Typ nennt, ist das Programm deshalb nicht bestimmt statt falsch.
 
 > [!missing] values
-> Maps kommen mit dem Kapitel ihrer Form, ebenso ein Feldpfad, vor dessen erstem Punkt kein Name steht ([[LET-07]]); ein Vektor ist eine Liste ([[COLL-05]]). Was in einer Map oder einer Klammer ohne Namen am Kopf steht, liest der Prüfer bis dahin nicht ([[ADR-0010]]).
+> Ein Feldpfad, vor dessen erstem Punkt kein Name steht ([[LET-07]]), kommt mit dem Kapitel seiner Form, ebenso eine Klammer ohne Namen am Kopf; was in einer solchen Klammer steht, liest der Prüfer bis dahin nicht ([[ADR-0010]]). Ein Vektor ist eine Liste ([[COLL-05]]), geschweifte Klammern sind eine Map ([[DATA-09]]).
 
-```fuga clean open=values
-{:a 1}
+Eine Map liest der Prüfer, auch in dem Zweig, der nicht läuft:
+
+```fuga clean value=1
+(if (< 1 2) 1 (count (keys {"a" 2})))
 ```
 
-Auch hier liest der Prüfer beide Zweige:
-
-```fuga clean open=values
-(if (< 1 2) 1 {:a 2})
+```fuga finding=E-TYP-09@1
+(if (< 1 2) 1 {"a" 2})
 ```
 
 Eine Klammer ohne Namen am Kopf liest er ebenso wenig:

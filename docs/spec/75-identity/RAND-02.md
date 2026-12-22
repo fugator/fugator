@@ -202,6 +202,8 @@ def call_site(node, env):
         written = tuple(parts.pop())
         if written not in sites:
             not_modelled('call-sites', f'die Aufrufstelle in Zeile {node.line}')
+        if '/[' in sites[written]:
+            open_question('NR-120', f'die Aufrufstelle in Zeile {node.line} liegt in einem Ausdruck, den ein Vektor zerlegt')
         text = sites[written] + text
         while parts and parts[-1] and isinstance(parts[-1][-1], tuple):
             keys = (parts.pop()[-1],) + keys            # an element: its for-each lies in the same part as its body

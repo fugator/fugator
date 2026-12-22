@@ -174,7 +174,7 @@ def eval_xfade(node, env, run):
             effects += len(run.effects) > before
     if effects and len(made) > 1:
         not_modelled('show-engine', f'eine Wirkung in einem Zweig des xfade in Zeile {node.line}, neben dem ein anderer läuft')
-    return mean(made)
+    return mean(made, node, env, run)
 
 
 def weight_of(share):

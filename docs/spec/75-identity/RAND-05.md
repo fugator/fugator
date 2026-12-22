@@ -90,7 +90,7 @@ Ein Record, ein Enum mit Payload, eine Sammlung, ein `Id` und alles andere ist k
 
 ```python
 def hashed(typ, t):
-    """Is this a type hash computes from?"""
+    """Is this a type hash computes from without a derive (IFACE-25)?"""
     return (typ in (INT, FLOAT, BOOL, STRING, KEYWORD, SHOW_TIME, DURATION)
             or isinstance(typ, Con) and typ.name in COMPONENTWISE
             or is_enum(typ, t) and not enum_payloads(typ, t))
@@ -100,10 +100,11 @@ def hash_typed(head, node, t, least, result):
     """The type of a call of hash, hash-float or random: each argument a type hash computes from, else E-TYP-09."""
     args = library_types(head, node, t, least, None)
     for a in args or ():
-        t.known(a, lambda a=a: hashed(seen(a, t), t) or seen(a, t) == ANY or mismatched(head, seen(a, t), node, t))
+        t.known(a, lambda a=a: has('Hash', seen(a, t), node, t) or mismatched(head, seen(a, t), node, t))
     return ANY if args is None else result
 
 
+HAS['Hash'].append(lambda whole, node, t: True if hashed(whole, t) else None)
 typer('hash')(lambda node, t: hash_typed('hash', node, t, 1, INT))
 typer('hash-float')(lambda node, t: hash_typed('hash-float', node, t, 1, FLOAT))
 

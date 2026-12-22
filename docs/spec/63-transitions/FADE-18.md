@@ -62,6 +62,12 @@ def lerp(a, b, w):
     return apply_operator('+', [apply_operator('*', [apply_operator('-', [1.0, w]), a]), apply_operator('*', [w, b])])
 
 
+def lerp_here(a, b, w, node, env, run):
+    """lerp at the type its place has in the run: what the instance of that type computes (IFACE-28)."""
+    trees = env.values[PROGRAM]
+    return interpolated(type_at(node.path, 't', trees), a, b, w, node, trees, run, lerp)
+
+
 @scanner('lerp')
 def scan_lerp(node, scope, owner, facts):
     for item in node.items[1:]:
@@ -77,5 +83,5 @@ def type_lerp(node, t):
 
 @form('lerp')
 def eval_lerp(node, env, run):
-    return lerp(*[evaluate(item, env, run) for item in node.items[1:]])
+    return lerp_here(*[evaluate(item, env, run) for item in node.items[1:]], node, env, run)
 ```

@@ -1,0 +1,160 @@
+---
+type: chapter
+title: "Bibliothek, Teil 2: Paare, Maps und Listen"
+status: draft
+date: 2026-12-22
+needs:
+  - "[[59-interfaces]]"
+  - "[[70-modules]]"
+  - "[[71-incremental]]"
+  - "[[73-library]]"
+  - "[[75-identity]]"
+  - "[[76-camera]]"
+  - "[[77-draw]]"
+---
+# Bibliothek, Teil 2: Paare, Maps und Listen
+
+Das Kapitel bringt aus dem Paket „Text und Daten“ ([[ADR-0112]]) die Paare, die Maps, die übrigen Operatoren an Listen und die beiden Namen, die eine Kurve lesen. Text steht in [[82-text]]; was `derive`, `Eq`, `Ord`, `Hash` und `Lerp` angeht, in [[59-interfaces]]. Was für alle Operatoren des Pakets gilt, in welchem Modul sie liegen, dass sie umgebungsfrei und deterministisch sind und welche in einem GPU-Körper gehen, sagen [[TEXT-01]] bis [[TEXT-05]].
+
+Ein Name dieses Kapitels ist ein Name wie die aus [[73-library]]: Bindet ein `let` oder ein Parameter ihn, ist der Aufruf der Aufruf ihres Werts ([[LET-08]]); nimmt er eine andere Zahl von Argumenten, als seine Regel sagt, ist es `E-AUFRUF-01` ([[DEFOP-34]]). Wo eine Liste erwartet wird und etwas anderes steht, ist es `E-TYP-07` ([[COLL-61]]).
+
+```python
+A_T, B_T, K_T, V_T = Con('a'), Con('b'), Con('k'), Con('v')    # type variables of the signatures below, beside T
+
+
+def data_signature(name, params, result, where=()):
+    """The signature of a name of this package with the type variables its parameters name; where: the interfaces they
+    need, as :where writes them (IFACE-03). A call is typed like one of list_signature (73-library)."""
+    LIST_CALLS[name] = Signature(name, params, {}, result, {v.name: v for p in params for v in variables_in(p)}, list(where))
+    library_calls(name)
+    TYPERS[name] = typed_data_call
+
+
+def typed_data_call(node, t):
+    """Where an argument is missing, nothing fixes what stands in the result for it: that is no second finding."""
+    result = typed_list_call(node, t)
+    if len(node.items) <= len(LIST_CALLS[node.items[0].text].positional):
+        t.give_up(result)
+    return result
+
+
+def variables_in(typ):
+    return [typ] if is_variable(typ) else [v for a in typ.args for v in variables_in(a)]
+
+
+def pair_of(a, b):
+    return Con('Pair', (a, b))
+
+
+def map_of(k, v):
+    return Con('Map', (k, v))
+```
+
+## Paare
+
+![[DATA-01]]
+
+![[DATA-02]]
+
+![[DATA-03]]
+
+## Ein Paar zerlegen
+
+![[DATA-04]]
+
+![[DATA-05]]
+
+![[DATA-06]]
+
+![[NR-120]]
+
+## Was ein Paar kann
+
+![[DATA-07]]
+
+## Maps
+
+![[DATA-08]]
+
+![[DATA-09]]
+
+![[DATA-10]]
+
+![[DATA-11]]
+
+![[DATA-12]]
+
+![[DATA-13]]
+
+![[DATA-14]]
+
+![[DATA-17]]
+
+![[DATA-18]]
+
+![[DATA-15]]
+
+![[DATA-16]]
+
+![[DATA-19]]
+
+## Listen ordnen
+
+![[DATA-20]]
+
+![[DATA-21]]
+
+![[DATA-22]]
+
+![[DATA-23]]
+
+![[DATA-24]]
+
+![[DATA-25]]
+
+## Der Platz in einer Liste
+
+![[DATA-26]]
+
+![[DATA-27]]
+
+![[DATA-28]]
+
+![[DATA-29]]
+
+![[DATA-30]]
+
+![[DATA-31]]
+
+![[DATA-32]]
+
+## In einer Liste suchen
+
+![[DATA-33]]
+
+![[DATA-34]]
+
+![[DATA-35]]
+
+![[DATA-36]]
+
+## Gleiche Listen
+
+![[DATA-37]]
+
+![[DATA-38]]
+
+## Kurven lesen
+
+![[DATA-39]]
+
+![[DATA-40]]
+
+## Was das Modell noch nicht enthält
+
+> [!missing] failure
+> Was geschieht, wenn ein Ausdruck scheitert, etwa `at!` an einem Platz, den es nicht gibt ([[DATA-30]]), entscheidet das Paket Fehler (W5 in [[ADR-0112]]). Bis dahin hält das Modell dort an.
+
+```fuga clean open=failure
+(at! [10 20 30] 3)
+```
