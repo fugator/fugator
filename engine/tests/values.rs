@@ -165,6 +165,7 @@ fn a_value_is_of_the_kind_of_its_operator() {
                     Value::Unit => "Unit",
                     Value::ShowTime(_) => "ShowTime",
                     Value::Duration(_) => "Duration",
+                    Value::Id(_) => "Id",
                     Value::Events(_) => "Events",
                 };
                 assert_eq!(kind, wanted, "{text}");

@@ -14,6 +14,7 @@
 //! - [`effect`]: `send`, `(nothing)` and `when` (`62-effects`);
 //! - [`island`] and [`port`]: `defisland`, readers of ports and events (`60-islands`, `61-ports`);
 //! - [`time`]: times, `seconds` and `cycle` (`74-time`);
+//! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
 //! - [`types`]: the types themselves, and how two become one;
 //! - [`later`]: what can only be told once every type that is fixed is known.
 //!
@@ -51,6 +52,7 @@ mod branch;
 mod defop;
 mod effect;
 mod function;
+mod identity;
 mod island;
 mod later;
 mod literal;
@@ -356,7 +358,31 @@ impl Checker<'_, '_> {
             Role::Count(of) => self.check_count(*of),
             Role::Moment(moment) => self.check_moment(id, *moment),
             Role::Timed(timed) => self.check_timed(id, *timed),
+            Role::Make(maker) => self.check_made(id, *maker),
         }
+    }
+
+    /// The arguments of a call of a name that the language gives, what they bring into the call, and
+    /// whether all of it stands in one line.
+    fn parts_of(&mut self, id: usize) -> (Vec<Node>, Node, bool) {
+        let nodes = self.tree.nodes();
+        let Item::Seq { children, .. } = &nodes[id].item else {
+            unreachable!("a call is a bracket")
+        };
+        let args: Vec<Node> = children[1..].iter().map(|&k| self.known[k]).collect();
+        if args.iter().any(|arg| arg.tainted) {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
+        let line = nodes[id].line;
+        let mut all = UNSEEN;
+        for &arg in &args {
+            all.take(arg);
+        }
+        all.chained |= all.deep;
+        all.deep = false;
+        let same_line =
+            children[1..].iter().all(|&k| nodes[k].line == line) && within(all.names, line);
+        (args, all, same_line)
     }
 
     /// What can only be told once the walk has seen every expression. The order counts: a

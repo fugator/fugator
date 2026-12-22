@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use super::{CORE_FORMS, Context, Role, Scoped, Step, Target, Walk, finding};
+use super::{CORE_FORMS, Context, Role, Scoped, Step, Target, Walk, finding, identity};
 use crate::calls::LARGE;
 use crate::part;
 use crate::read::{Item, Tree};
@@ -99,13 +99,13 @@ fn slower(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Option<usize>> {
 }
 
 /// What only the whole program shows: where the model stops for the time (box `rates`), and the
-/// hint of FN-19 at each call that has none of FN-17 (`hinted`).
-pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &HashSet<usize>) {
+/// hint of FN-19 at each call that has none of FN-17 (`hinted`, which takes these up, too).
+pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &mut HashSet<usize>) {
     let read = |role: &Role| matches!(role, Role::Moment(_));
-    if !scoped.roles.iter().any(read) {
+    let reads = scoped.roles.iter().any(read);
+    if !reads && !identity::changes(tree) {
         return;
     }
-    scoped.slower = slower(tree, scoped);
     // Neither is a recursive operator small nor what goes over a collection (INCR-18).
     let not_small = scoped.roles.iter().any(|role| match role {
         Role::Call { defop, .. } => scoped.defops[*defop].circle.is_some(),
@@ -115,6 +115,10 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &HashSet<usize>)
     if not_small {
         scoped.open.get_or_insert(RATES);
     }
+    if !reads {
+        return;
+    }
+    scoped.slower = slower(tree, scoped);
     let slower = &scoped.slower;
     // For each node in the body of a `fn` or a `defop`, whether it reads the length of a tick where
     // that `fn` or `defop` stands: outside the bodies of the `every-when` in it.
@@ -189,8 +193,10 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &HashSet<usize>)
         let elsewhere = slower[call].is_some_and(|e| f < e || f >= scoped.ends[e]);
         let bound = readers.contains(&f) && scoped.roles[binding.form()].is_let();
         if bound && elsewhere && !hinted.contains(&call) {
-            found.push(finding("W-HINWEIS-03", tree.nodes()[call].line));
+            found.push(call);
         }
     }
-    scoped.repeated.append(&mut found);
+    let line = |&call: &usize| finding("W-HINWEIS-03", tree.nodes()[call].line);
+    scoped.repeated.extend(found.iter().map(line));
+    hinted.extend(found);
 }

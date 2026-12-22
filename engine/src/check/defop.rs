@@ -144,6 +144,7 @@ impl<'t> Checker<'t, '_> {
             Declared::Unit => Type::Unit,
             Declared::ShowTime => Type::ShowTime,
             Declared::Duration => Type::Duration,
+            Declared::Id => Type::Id,
             // At most `DEEPEST_TYPE` in one another.
             Declared::Function(of) => {
                 let params: Vec<Type> = of.0.iter().map(|p| self.of_signature(p)).collect();

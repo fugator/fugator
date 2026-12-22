@@ -15,6 +15,7 @@
 //! `holes` and would bring it.
 
 use crate::Value;
+use crate::identity::Id;
 
 /// The values of a column, one for each lane, all of one type.
 #[derive(Clone, Debug, PartialEq)]
@@ -31,6 +32,7 @@ pub(crate) enum Data {
     ShowTime(Vec<i128>),
     /// Spans of show time, in its units (TIME-02).
     Duration(Vec<i64>),
+    Id(Vec<Id>),
     /// The events that a tick reads from a port, in their order (PORT-05).
     Events(Vec<Vec<Value>>),
 }
@@ -98,6 +100,7 @@ impl Column {
             Value::Unit => Data::Unit(vec![(); lanes]),
             Value::ShowTime(x) => Data::ShowTime(vec![*x; lanes]),
             Value::Duration(x) => Data::Duration(vec![*x; lanes]),
+            Value::Id(x) => Data::Id(vec![x.clone(); lanes]),
             Value::Events(x) => Data::Events(vec![x.clone(); lanes]),
         };
         Column::new(data, active.to_vec())
@@ -148,6 +151,7 @@ impl Column {
             Data::Unit(_) => of!(Unit),
             Data::ShowTime(_) => of!(ShowTime),
             Data::Duration(_) => of!(Duration),
+            Data::Id(_) => of!(Id),
             Data::Events(_) => of!(Events),
         };
         Column::new(data, active.to_vec())
@@ -188,6 +192,7 @@ impl Column {
             Data::Unit(_) => Value::Unit,
             Data::ShowTime(v) => Value::ShowTime(v[lane]),
             Data::Duration(v) => Value::Duration(v[lane]),
+            Data::Id(v) => Value::Id(v[lane].clone()),
             Data::Events(v) => Value::Events(v[lane].clone()),
             Data::Function(_) => unreachable!("the checker lets no function be a value of main"),
         }

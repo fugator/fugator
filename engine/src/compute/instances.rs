@@ -50,6 +50,8 @@ pub(super) struct Frame {
     reader: Option<Key>,
     /// The innermost `every-when` in whose body the call stands, for `tick-dt` (EVERY-07).
     slower: Option<Key>,
+    /// The call that computes it, none for the top level.
+    call: Option<Key>,
 }
 
 impl Frame {
@@ -63,6 +65,7 @@ impl Frame {
             branch: None,
             reader: None,
             slower: None,
+            call: None,
         }
     }
 
@@ -72,6 +75,10 @@ impl Frame {
 
     pub(super) fn slower(&self) -> Option<Key> {
         self.slower
+    }
+
+    pub(super) fn call(&self) -> Option<Key> {
+        self.call
     }
 
     /// Whether its code is that of a `fn`.
@@ -171,6 +178,7 @@ impl Walk<'_, '_, '_> {
             branch: of.branch,
             reader: of.reader,
             slower: of.slower,
+            call: Some(at),
         };
         for (&arg, &param) in args.iter().zip(params) {
             // A default stands in the definition and is a literal (DEFOP-30).

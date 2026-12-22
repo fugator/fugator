@@ -62,10 +62,9 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "distance" | "normalize" | "Some" | "None" | "or-else" | "first" | "last"
         | "remove-where" | "update-where" | "flatten" | "take" | "take-last" | "drop-last"
         | "find" | "find-last" | "is" | "merge" => LIBRARY,
-        // Called where it is a value, or a function named as one.
-        "seconds" | "cycle" | "now" | "tick-dt" | "tick-rate" => LIBRARY,
-        "new-id" | "id-of" | "event-id" | "hash" | "hash-float" | "random" | "random2"
-        | "random3" => "identity",
+        // Called where it is a value, or a function named as one; and what gives a vector.
+        "seconds" | "cycle" | "now" | "tick-dt" | "tick-rate" | "new-id" | "id-of" | "event-id"
+        | "hash" | "hash-float" | "random" | "random2" | "random3" => LIBRARY,
         "camera" => "camera",
         "curve" | "over" | "mesh" | "draw" | "draw-strokes" | "fit-curve" => "draw",
         _ => UNKNOWN,

@@ -3,7 +3,7 @@
 
 use super::later::{Later, Waiting};
 use super::types::Type;
-use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN, span, within};
+use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN};
 use crate::leaf::{self, Kind};
 use crate::op::Op;
 use crate::read::Item;
@@ -48,17 +48,8 @@ impl Checker<'_, '_> {
 
     /// A call of `seconds` or `cycle`, with what its arguments bring into it.
     pub(super) fn check_timed(&mut self, id: usize, timed: Timed) -> Node {
-        let nodes = self.tree.nodes();
-        let line = nodes[id].line;
-        let Item::Seq { children, .. } = &nodes[id].item else {
-            unreachable!("a call is a bracket")
-        };
-        let args: Vec<Node> = children[1..].iter().map(|&k| self.known[k]).collect();
-        if args.iter().any(|arg| arg.tainted) {
-            self.unstated(NUMBER_OF_FINDINGS);
-        }
-        let names = args.iter().fold(None, |all, arg| span(all, arg.names));
-        let same_line = children[1..].iter().all(|&k| nodes[k].line == line) && within(names, line);
+        let line = self.line(id);
+        let (args, all, same_line) = self.parts_of(id);
         let before = self.faults.len();
         let given = self.timed(timed, line, &args);
         if self.faults.len() != before && !same_line {
@@ -71,11 +62,9 @@ impl Checker<'_, '_> {
         };
         Node {
             given,
-            names,
-            outer: args.iter().fold(usize::MAX, |all, arg| all.min(arg.outer)),
-            chained: args.iter().any(|arg| arg.deep || arg.chained),
-            flawed: args.iter().any(|arg| arg.flawed),
-            ..of
+            anchor: of.anchor,
+            pointed: of.pointed,
+            ..all
         }
     }
 

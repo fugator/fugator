@@ -24,6 +24,8 @@ pub(super) enum Type {
     ShowTime,
     /// A span of show time (TIME-02).
     Duration,
+    /// What tells one thing from another (ID-01).
+    Id,
     /// The events of a port, of values of this type (PORT-05).
     Events(Element),
     /// One made of others: this one of [`Types::shapes`].

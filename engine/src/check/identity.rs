@@ -1,0 +1,83 @@
+//! `random`, `new-id`, `id-of`, `event-id`, `hash` and `hash-float` (`75-identity`): what they take
+//! (RAND-05) and give.
+
+use super::later::Later;
+use super::types::Type;
+use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node};
+use crate::identity::Maker;
+use crate::part::LIBRARY;
+
+/// The box of the model at `event-id`: what an event is, it does not know.
+const EVENT_IDS: &str = "event-ids";
+
+/// Whether `hash` mixes values of this type (RAND-05).
+fn mixes(of: Type) -> bool {
+    match of {
+        Type::Number(_) | Type::Bool | Type::String | Type::Keyword => true,
+        Type::ShowTime | Type::Duration => true,
+        Type::Id | Type::Unit | Type::Events(_) | Type::Made(_) | Type::Var(_) => false,
+    }
+}
+
+impl Checker<'_, '_> {
+    /// A call of one of these functions, with what its arguments bring into it.
+    pub(super) fn check_made(&mut self, id: usize, maker: Maker) -> Node {
+        let line = self.line(id);
+        let (args, all, same_line) = self.parts_of(id);
+        let mut node = Node {
+            names: all.names,
+            outer: all.outer,
+            chained: all.chained,
+            flawed: all.flawed,
+            ..self.declared(&maker.declared())
+        };
+        let (faults, waiting) = (self.faults.len(), self.later.len());
+        let mut fits = maker.takes(args.len());
+        if !fits {
+            self.fault("E-AUFRUF-01", line);
+        } else if maker == Maker::EventId {
+            self.open.get_or_insert(EVENT_IDS);
+        } else {
+            for arg in &args {
+                match self.now(arg.given) {
+                    Given::Typed(of @ Type::Var(_)) => {
+                        self.later.push(Later::Made { of, maker, line });
+                    }
+                    Given::Typed(of) => self.made_of(of, maker, line),
+                    _ => {
+                        self.passed_over = true;
+                        fits = false;
+                    }
+                }
+            }
+            // Beside an argument without a type the call gives no finding of its own.
+            if !fits && (self.faults.len() > faults || self.later.len() > waiting) {
+                self.unstated(NUMBER_OF_FINDINGS);
+            }
+        }
+        if self.faults.len() > faults {
+            fits = false;
+            if !same_line {
+                self.unstated(LINE_OF_A_FINDING);
+            }
+        }
+        if !fits {
+            node.given = Given::Spoiled(node.given.any_type());
+        }
+        node
+    }
+
+    /// An argument of this type: of another than `hash` mixes, `hash` and `random` make nothing
+    /// (RAND-05), and only the library knows an `Id`.
+    pub(super) fn made_of(&mut self, of: Type, maker: Maker, line: u32) {
+        if mixes(of) || matches!(of, Type::Var(_)) {
+            return;
+        }
+        match maker {
+            Maker::NewId | Maker::IdOf | Maker::EventId => {
+                self.open.get_or_insert(LIBRARY);
+            }
+            Maker::Random | Maker::Hash | Maker::HashFloat => self.fault("E-TYP-09", line),
+        }
+    }
+}

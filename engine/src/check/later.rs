@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use super::renew::RESET_CONDITION;
 use super::types::{ShapeKind, Type};
 use super::{Checker, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
+use crate::identity::Maker;
 use crate::op::Op;
 use crate::part::LIBRARY;
 use crate::scope::{FN_FINDINGS, Role};
@@ -38,6 +39,8 @@ pub(super) enum Later {
         code: &'static str,
         line: u32,
     },
+    /// An argument of a function of `75-identity`.
+    Made { of: Type, maker: Maker, line: u32 },
     /// The condition of a `reset-when`.
     Reset { of: Type },
     /// The value of a `do`, at which the model and LET-14 differ where it is a function.
@@ -175,6 +178,11 @@ impl Checker<'_, '_> {
                 }
                 (of, line)
             }
+            Later::Made { of, maker, line } => {
+                let of = self.types.now(of);
+                self.made_of(of, maker, line);
+                (of, line)
+            }
             Later::Do { of } => {
                 let of = self.types.now(of);
                 if self.types.is_function(of) {
@@ -201,7 +209,9 @@ impl Checker<'_, '_> {
     fn compared(&mut self, of: Type, less: bool, line: u32) {
         match self.types.now(of) {
             Type::Number(_) | Type::Var(_) | Type::ShowTime | Type::Duration => {}
-            Type::Bool | Type::String | Type::Keyword if !less => {}
+            Type::Bool | Type::String | Type::Keyword | Type::Id if !less => {}
+            // With an `Id` there is nothing to compute (ID-01).
+            Type::Id => self.fault("E-TYP-09", line),
             // What `<` does at another type than a number, only the library says.
             Type::Bool | Type::String | Type::Keyword => self.open = Some(LIBRARY),
             Type::Unit | Type::Events(_) if !less => self.fault("E-TYP-12", line),

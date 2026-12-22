@@ -32,6 +32,7 @@ fn apply(op: Op, args: &[&Column]) -> Column {
             (Data::Int(a), Data::Int(b)) => zip(a, b, |a, b| a == b),
             // NUM-17: equal by IEEE 754.
             (Data::Float(a), Data::Float(b)) => zip(a, b, |a, b| a == b),
+            (Data::Id(a), Data::Id(b)) => a.iter().zip(b).map(|(a, b)| a == b).collect(),
             (Data::Bool(a), Data::Bool(b)) => zip(a, b, |a, b| a == b),
             (Data::String(a), Data::String(b)) | (Data::Keyword(a), Data::Keyword(b)) => {
                 a.iter().zip(b).map(|(a, b)| a == b).collect()

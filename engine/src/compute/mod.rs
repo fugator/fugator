@@ -14,6 +14,7 @@
 //! - [`effect`]: `send` and `(nothing)` (`62-effects`);
 //! - [`port`]: readers of ports and `count` over events (`61-ports`);
 //! - [`time`]: `now`, `tick-dt`, `tick-rate`, `seconds` and `cycle` (`74-time`);
+//! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
 //! - [`instances`]: the instances that calls make;
 //! - [`cells`]: the state between two ticks.
 //!
@@ -30,6 +31,7 @@ mod cells;
 mod defop;
 mod effect;
 mod function;
+mod identity;
 mod instances;
 mod literal;
 mod names;
@@ -234,7 +236,7 @@ impl<'t> Walk<'t, '_, '_> {
     fn needs(&self, at: Key, active: &[bool]) -> Vec<Task> {
         let (instance, id) = at;
         match &self.scoped.roles[id] {
-            Role::Operator(_) | Role::Timed(_) => {
+            Role::Operator(_) | Role::Timed(_) | Role::Make(_) => {
                 Task::each(instance, self.arguments(id).iter().copied(), active)
             }
             Role::Name(used) => Task::each(instance, [self.expression(*used)], active),
@@ -299,6 +301,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Count(of) => self.compute_count((instance, *of), active)?,
             Role::Moment(moment) => self.compute_moment(at, *moment, active)?,
             Role::Timed(timed) => self.compute_timed(at, *timed, active)?,
+            Role::Make(maker) => self.compute_made(at, *maker, active)?,
             _ => unreachable!("the checker passes no other expression"),
         })
     }

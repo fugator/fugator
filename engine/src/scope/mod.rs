@@ -14,6 +14,7 @@
 //! - [`island`]: `defisland` (`60-islands`);
 //! - [`port`]: `port`, and what goes in and out of an island (`61-ports`);
 //! - [`time`]: `now`, `tick-dt`, `tick-rate`, `seconds` and `cycle` (`74-time`);
+//! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
 //! - [`eager`]: which bindings a tick computes though nobody reads them (`INCR-01`, `INCR-27`).
 //!
 //! The walk is in reading order and keeps its own stack, so that no program, however deep, makes
@@ -27,6 +28,7 @@ mod defop;
 mod eager;
 mod effect;
 mod function;
+mod identity;
 mod island;
 mod names;
 mod port;
@@ -41,6 +43,7 @@ use crate::Finding;
 use crate::calls;
 use crate::effect::Goal;
 use crate::hints;
+use crate::identity::Maker;
 use crate::leaf::{self, Kind};
 use crate::op::Op;
 use crate::part;
@@ -191,6 +194,8 @@ pub(crate) enum Role {
     Moment(Moment),
     /// A call of `seconds` or `cycle` over the other children (TIME-09, TIME-12).
     Timed(Timed),
+    /// A call of a function of `75-identity` over the other children.
+    Make(Maker),
     /// A `defisland` on the top level: this one of [`Outside::islands`].
     Island(usize),
     /// A `defop` on the top level: this one of [`Scoped::defops`]. It gives no value and is no
@@ -313,6 +318,9 @@ pub(crate) struct Scoped {
     /// For each node the innermost `every-when` in whose body it stands, also through a `fn`; empty
     /// where the program does not read the time (EVERY-07).
     pub(crate) slower: Vec<Option<usize>>,
+    /// The call sites of `random`, `new-id` and the operators of the program (RAND-02), where it
+    /// calls one of the first two.
+    pub(crate) sites: HashMap<usize, String>,
     /// The islands and declarations on the top level, and the `defop` there that are not read: no
     /// expressions of `main` either (TICK-03, TICK-05).
     unread: HashSet<usize>,
@@ -539,7 +547,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.port_form(node, children, context);
                 Ok(())
             }
-            _ if self.is_timed(node, head) => {
+            _ if self.is_timed(node, head) || self.is_made(node, head) => {
                 self.children(node, &children[1..], context);
                 Ok(())
             }
@@ -673,6 +681,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
             cell_names: Vec::new(),
             defops: Vec::new(),
             slower: Vec::new(),
+            sites: HashMap::new(),
             unread: HashSet::new(),
         },
         frames: Vec::new(),
@@ -711,8 +720,9 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
     } else {
         hints::add(tree, &mut walk.out);
     }
-    let hinted = hints::add_elsewhere(tree, &mut walk.out);
-    time::add(tree, &mut walk.out, &hinted);
+    let mut hinted = hints::add_elsewhere(tree, &mut walk.out);
+    time::add(tree, &mut walk.out, &mut hinted);
+    identity::add(tree, &mut walk.out, &hinted);
     walk.out.eager = eager::eager(tree, &walk.out);
     walk.out.cell_names = vec![None; count];
     for binding in walk.out.bindings.iter().filter(|binding| binding.looked) {

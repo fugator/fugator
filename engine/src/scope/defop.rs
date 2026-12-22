@@ -27,6 +27,7 @@ pub(crate) enum Declared {
     Unit,
     ShowTime,
     Duration,
+    Id,
     /// `(Fn [A] B)` (FN-28): the types of the arguments and that of the result.
     Function(Rc<(Vec<Declared>, Declared)>),
 }
@@ -46,6 +47,7 @@ impl Declared {
             "Unit" => Declared::Unit,
             "ShowTime" => Declared::ShowTime,
             "Duration" => Declared::Duration,
+            "Id" => Declared::Id,
             _ => return None,
         })
     }
@@ -575,7 +577,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             "List" | "Range" | "Array" | "Map" | "Set" | "Seq" | "Pool" => part::COLLECTIONS,
             "Vec2" | "Vec3" | "Vec4" | "IVec2" | "IVec3" | "Color" | "Time" => part::LIBRARY,
             "Events" => part::of_head("port"),
-            "Id" => part::of_head("new-id"),
             "Camera" => part::of_head("camera"),
             "Curve" | "Mesh" | "Canvas" => part::of_head("draw"),
             "Raster" | "Size" => part::of_head("rel"),

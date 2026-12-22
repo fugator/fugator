@@ -20,6 +20,7 @@ mod column;
 mod compute;
 mod effect;
 mod hints;
+mod identity;
 mod island;
 pub mod leaf;
 mod op;
@@ -28,6 +29,8 @@ mod port;
 pub mod read;
 mod scope;
 mod time;
+
+pub use identity::Id;
 
 /// The code of a text that cannot be read (READ-04, READ-05, READ-10, READ-17, READ-19).
 const UNREADABLE: &str = "E-READ-01";
@@ -146,6 +149,8 @@ pub enum Value {
     ShowTime(i128),
     /// A span of show time, in the same units (TIME-02).
     Duration(i64),
+    /// What tells one thing from another (ID-01).
+    Id(Id),
     /// The events that a tick reads from a port, in their order (PORT-05).
     Events(Vec<Value>),
 }

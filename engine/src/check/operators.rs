@@ -305,7 +305,10 @@ impl Checker<'_, '_> {
                     (a, b) if a == b => {
                         // Two times are ordered (TIME-06). What `<` does at another type than a
                         // number, only the library says.
-                        if op == Op::Less && !a.is_time() {
+                        // With an `Id` there is nothing to compute (ID-01).
+                        if op == Op::Less && a == Type::Id {
+                            self.fault("E-TYP-09", line);
+                        } else if op == Op::Less && !a.is_time() {
                             self.open = Some(LIBRARY);
                         } else if matches!(a, Type::Unit | Type::Events(_)) {
                             // `Unit` has no `=` (IFACE-01), and no rule gives events one.
