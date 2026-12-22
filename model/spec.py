@@ -118,7 +118,7 @@ SIZE = re.compile(r'([1-9][0-9]*)x([1-9][0-9]*)')      # size=BxH: the size of t
 COMMANDS = ('check', 'queue', 'register', 'sources', 'seal', 'run', 'gaps', 'risk', 'verdicts', 'vendor', 'unchanged')
 
 # ---- what a change may touch: the classes of `risk` ---------------------------------------------------------
-TRACKED = ('docs', 'model', 'engine', '.claude', '.github', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'THIRD-PARTY.md', '.gitattributes',
+TRACKED = ('docs', 'model', 'engine', 'spikes', '.claude', '.github', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'THIRD-PARTY.md', '.gitattributes',
            '.gitignore')
 HISTORY = ('docs/brainstorming/', 'docs/research/')            # never removed
 PACKAGES = 'docs/brainstorming/packages/'                      # the documents of topic packages: on main they only grow at their end (ADR-0043)
@@ -129,7 +129,8 @@ ENGINE = 'engine/'                                             # the engine, jud
 COMPARISON = 'engine/conformance/'                             # its comparison with the model (ADR-0060 sentence 1)
 STOPS = 'engine/conformance/stops.txt'                         # the list of its reasons to stop, one line each (ADR-0054 sentence 6)
 ENGINE_CODE = {'src', 'tests', 'benches', 'examples'}          # the folders where Cargo looks for the Rust code of a crate
-BUILT = ('engine', 'target')                                   # what Cargo builds: risk does not see it, as git does not
+SPIKES = 'spikes/'                                             # the spikes, not judged by the model (ADR-0084, ADR-0087)
+BUILT = {('engine', 'target'), ('spikes', 'target')}           # what Cargo builds: risk does not see it, as git does not
 FINAL = ('decided', 'rejected', 'superseded', 'answered', 'accepted', 'dropped')    # a status only Johannes gives
 ORDER = ('A', 'B', 'C', 'STOP')
 
@@ -1186,12 +1187,15 @@ def check_agents(root, vault):
                 problems.append((path, 1, f'preloads the skill {skill}; there is no such skill'))
         if f'`.claude/agents/{path.name}`' not in text:
             problems.append((agents, 0, f'does not name the role definition .claude/agents/{path.name}'))
+    named = ('docs/', 'model/', 'engine/', '.claude/', '.github/', 'spikes/')
     for path in [agents] + [skills / n / 'SKILL.md' for n in names if n not in foreign] + defs:    # what others wrote names paths of its own
         for n, line in enumerate(path.read_text(encoding='utf-8').split('\n'), 1):
             for quoted in re.findall(r'`([^`]+)`', line):
                 words = quoted.split()
                 for k, word in enumerate(words):
-                    if not word.startswith(('docs/', 'model/', 'engine/', '.claude/', '.github/')) or any(c in word for c in '<>*…'):
+                    if not word.startswith(named) or any(c in word for c in '<>*…'):
+                        continue
+                    if word == 'spikes/':                       # the folder comes with the first spike (ADR-0087 sentence 3)
                         continue
                     if not (root / word).exists():
                         problems.append((path, n, f'names {word}; that does not exist'))
@@ -1589,7 +1593,7 @@ def tree_of(root):
                 continue
             if parts[:2] == ('.claude', 'worktrees') or parts[-1] == 'settings.local.json':    # one person's checkouts and settings
                 continue
-            if parts[:2] == BUILT:
+            if parts[:2] in BUILT:
                 continue
             files['/'.join(parts)] = path.read_bytes().replace(b'\r\n', b'\n')
     return files
@@ -1666,6 +1670,8 @@ def path_class(rel, old, new):
         return 'C', 'what the product is for and its terms'
     if rel.startswith(ENGINE):
         return engine_class(rel, old, new)
+    if rel.startswith(SPIKES):
+        return spike_class(rel)
     if rel.startswith(('docs/spec/', 'docs/decisions/')) and rel.endswith('.md'):
         return note_class(*(None if text is None else parse_note(Path(rel), text.decode('utf-8')) for text in (old, new)))
     return 'B', 'a path the classes do not know'
@@ -1684,6 +1690,14 @@ def engine_class(rel, old, new):
     if name == 'README.md' or (name.endswith('.rs') and ENGINE_CODE & set(folders)):
         return 'A', 'code or a README of the engine (ADR-0060 sentence 2)'
     return 'B', 'what the engine is judged against or built from (ADR-0060 sentence 4)'
+
+
+def spike_class(rel):
+    """(class, reason) for one changed file under spikes/ (ADR-0087)."""
+    *folders, name = rel.split('/')
+    if name == 'README.md' or (name.endswith('.rs') and ENGINE_CODE & set(folders)):
+        return 'A', 'code or a README of a spike (ADR-0087 sentence 1)'
+    return 'B', 'what a spike is built from, or a file the classes of the spikes do not know (ADR-0087 sentence 2)'
 
 
 def fingerprint(vault, drivers, other):
@@ -1713,7 +1727,8 @@ def cmd_risk(args):
 
     Under engine/ (ADR-0060), Rust code in a folder src, tests, benches or examples and a README.md are A, outside the
     comparison with the model under engine/conformance/; so is a change after which the list of reasons to stop only lacks
-    lines. Every other change there is B. What Cargo builds into engine/target/ is not seen."""
+    lines. Every other change there is B. Under spikes/ (ADR-0087), Rust code in such a folder and a README.md are A, every
+    other change there is B. What Cargo builds into engine/target/ and spikes/target/ is not seen."""
     root = Path(args['vault']).resolve().parent
     if not args['base']:
         print('risk needs --base: a git ref such as origin/main, or a folder')

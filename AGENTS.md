@@ -109,10 +109,19 @@ PyPy. The tools write nothing to disk.
 - `python model/spec.py unchanged --base origin/main`: whether what the drivers, `mutation.py` and
   the verdicts of `risk` read is the same as on `main`; if it is, they give what they gave there
   and run neither at GitHub nor for you (ADR-0101). Seconds.
+- The checks of the engine, run in `engine/`, where Cargo builds into a folder `target`:
+  `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`
+  and `cargo test --workspace --locked`. Its comparison with the model of the commit that
+  `engine/spec-commit` names, with a checkout at that commit as CHECKOUT and the answers of
+  the model written outside the worktree:
+  `python engine/conformance/model.py CHECKOUT > ../verdicts.jsonl`, then
+  `cargo run --release --locked -p conformance -- ../../verdicts.jsonl` in `engine/`. Minutes,
+  almost all of them for the model (`engine/conformance/README.md`).
 
 15. Start a session with `check --no-drivers` and `queue` (ADR-0096).
-16. A change is done when `check` prints `Result: ok` and, if model code changed,
-    `mutation.py --base origin/main` reports no survivor among the changes it makes (ADR-0103).
+16. A change is done when `check` prints `Result: ok`, if model code changed,
+    `mutation.py --base origin/main` reports no survivor among the changes it makes (ADR-0103),
+    and, if anything under `engine/` changed, the checks of the engine pass.
     Say what ran and what did not. You MUST NOT report a check that did not run as passed.
 17. What a check can find is not repeated here as a rule. If you find yourself wanting a rule
     that a check could enforce, propose the check.
@@ -144,7 +153,9 @@ PyPy. The tools write nothing to disk.
     gives a result or a fault of the program makes a change C too (ADR-0033).
     For the engine, A is its Rust code, its READMEs and a reason struck from its list of reasons
     to stop; B is everything else of it, such as its comparison with the model, the commit it is
-    judged against and what it is built from (ADR-0060).
+    judged against and what it is built from (ADR-0060). For the spikes, A is their Rust code in a
+    folder `src`, `tests`, `benches` or `examples` and their READMEs; B is everything else of them,
+    such as what a spike is built from (ADR-0087).
     You MUST NOT split or reshape a change to lower its class.
 24. You merge a pull request, of any class, only when Johannes asks you for exactly that one by
     its number ("merge PR 17") or with "merge all" for the open merge list you showed him and it
@@ -186,9 +197,8 @@ issues of the kind `engine` (ADR-0059).
 27. A crate that does not lie in this repository MUST NOT enter the engine without a decision of
     Johannes (ADR-0059 sentence 2); before the first one, a list of allowed licences is decided
     (ADR-0053).
-28. Engine code MUST NOT use `unsafe` (ADR-0059 sentence 3). You SHOULD NOT silence a warning
-    with `allow` or by changing the configuration of a lint; change the code, or say in the pull
-    request why you cannot.
+28. You SHOULD NOT silence a warning with `allow` or by changing the configuration of a lint;
+    change the code, or say in the pull request why you cannot.
 29. You MUST NOT delete, weaken, ignore or skip a test of the engine or a case of its comparison
     with the model to make a check pass (ADR-0059 sentence 4). A pull request that removes a test
     for another reason, such as removing the code it tests, names every test it removes and why.

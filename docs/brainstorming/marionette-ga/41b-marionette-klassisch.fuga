@@ -1,0 +1,155 @@
+;; Korpus 41b: Marionette, Physik mit Vec3 und Quaternionen
+;; Zweck: der XPBD-Schritt (Mueller u. a. 2020) fuer das Rig aus 41, klassisch. Gegenstueck: 41a.
+;; Trifft: eigener Record mit Rechnungen (Quat), Liste im prev, fold mit at!/set-at (33),
+;;         iterate fuer Substeps, :exact-Island auf der CPU, Quat im GPU-Slot.
+;; Form:   nach dem Stand vom 19.12.2026.
+(module korpus.marionette-klassisch)
+(use core korpus.marionette-rig)
+
+;; ---------- Quaternionen, von Hand ----------
+;; BEFUND M41.5: die Bibliothek Teil 1 hat Vec3 mit dot, length, normalize, aber kein cross.
+;;               Quaternionen gibt es nicht; sie sind hier ein Record mit sieben Operatoren.
+(defrecord Quat (w Float) (x Float) (y Float) (z Float))
+
+(defop cross [(a Vec3) (b Vec3)] -> Vec3
+  (vec3 (- (* a.y b.z) (* a.z b.y)) (- (* a.z b.x) (* a.x b.z)) (- (* a.x b.y) (* a.y b.x))))
+
+(defop q-mul [(a Quat) (b Quat)] -> Quat
+  (Quat :w (- (* a.w b.w) (* a.x b.x) (* a.y b.y) (* a.z b.z))
+        :x (+ (* a.w b.x) (* a.x b.w) (* a.y b.z) (- (* a.z b.y)))
+        :y (+ (* a.w b.y) (- (* a.x b.z)) (* a.y b.w) (* a.z b.x))
+        :z (+ (* a.w b.z) (* a.x b.y) (- (* a.y b.x)) (* a.z b.w))))
+
+(defop q-conj [(q Quat)] -> Quat (Quat :w q.w :x (- q.x) :y (- q.y) :z (- q.z)))
+
+(defop q-normalize [(q Quat)] -> Quat
+  (let [n (sqrt (+ (* q.w q.w) (* q.x q.x) (* q.y q.y) (* q.z q.z)))]
+    (Quat :w (/ q.w n) :x (/ q.x n) :y (/ q.y n) :z (/ q.z n))))
+
+(defop q-rotate [(q Quat) (v Vec3)] -> Vec3
+  (let [r (q-mul (q-mul q (Quat :w 0.0 :x v.x :y v.y :z v.z)) (q-conj q))]
+    (vec3 r.x r.y r.z)))
+
+(defop q-turn [(q Quat) (w Vec3) (s Float)] -> Quat
+  ;; q + s/2 [w 0] q, normalisiert
+  (let [d (q-mul (Quat :w 0.0 :x (* s w.x) :y (* s w.y) :z (* s w.z)) q)]
+    (q-normalize (Quat :w (+ q.w (* 0.5 d.w)) :x (+ q.x (* 0.5 d.x))
+                       :y (+ q.y (* 0.5 d.y)) :z (+ q.z (* 0.5 d.z))))))
+
+(defrecord Body (x Vec3) (v Vec3) (q Quat) (w Vec3) (xp Vec3) (qp Quat) (mass Float) (inertia Vec3))
+(defrecord Pose3 (x Vec3) (q Quat) (half Vec3))
+
+(defop inv-inertia [(b Body) (v Vec3)] -> Vec3
+  (q-rotate b.q (/ (q-rotate (q-conj b.q) v) b.inertia)))
+
+(defop inertia [(b Body) (v Vec3)] -> Vec3
+  (q-rotate b.q (* (q-rotate (q-conj b.q) v) b.inertia)))
+
+(defop world [(b Body) (p Vec3)] -> Vec3 (+ b.x (q-rotate b.q p)))
+(defop along [(b Body) (d Vec3)] -> Vec3 (q-rotate b.q d))
+
+;; ---------- Zwei Korrekturen ----------
+;; BEFUND M41.6: Position und Winkel sind zwei Funktionen mit je eigener Formel fuer die
+;;               wirksame Masse (1/m + (r x n) I^-1 (r x n) gegen n I^-1 n) und eigenem Update.
+(defop lever [(b Body) (p Vec3) (n Vec3)] -> Float
+  (let [rn (cross (- p b.x) n)]
+    (+ (/ 1.0 b.mass) (dot rn (inv-inertia b rn)))))
+
+(defop shift [(b Body) (p Vec3) (imp Vec3) (s Float)] -> Body
+  (with b :x (+ b.x (* (/ s b.mass) imp))
+          :q (q-turn b.q (inv-inertia b (cross (- p b.x) imp)) s)))
+
+(defop positional [(bs (List Body)) (a Int) (pa Vec3) (b Int) (pb Vec3)] -> (List Body)
+  ;; Punkt pa auf a zu pb; b < 0: pb ist fest
+  (let [d (- pb pa)
+        c (length d)]
+    (if (< c 1e-12)
+      bs
+      (let [n   (* (/ 1.0 c) d)
+            ba  (at! bs a)
+            wb  (if (< b 0) 0.0 (lever (at! bs b) pb n))
+            imp (* (/ c (+ (lever ba pa n) wb)) n)
+            bs1 (set-at bs a (shift ba pa imp 1.0))]
+        (if (< b 0) bs1 (set-at bs1 b (shift (at! bs1 b) pb imp -1.0)))))))
+
+(defop angular [(bs (List Body)) (a Int) (b Int) (n Vec3) (c Float)] -> (List Body)
+  (let [ba  (at! bs a)
+        bb  (at! bs b)
+        imp (* (/ c (+ (dot n (inv-inertia ba n)) (dot n (inv-inertia bb n)))) n)]
+    (|> bs
+        (set-at a (with ba :q (q-turn ba.q (inv-inertia ba imp) 1.0)))
+        (set-at b (with bb :q (q-turn bb.q (inv-inertia bb imp) -1.0))))))
+
+(defrecord Turn (angle Float) (axis Vec3) (sin Float))
+
+(defop between [(da Vec3) (db Vec3)] -> Turn
+  (let [n (cross da db)
+        s (length n)]
+    (Turn :angle (atan2 s (dot da db)) :axis (* (/ 1.0 (max s 1e-12)) n) :sin s)))
+
+(defop link [(t Float) (bs (List Body)) (k Link)] -> (List Body)
+  (match k
+    ((Ball a pa b pb sa sb swing)
+     (let [bs1 (positional bs a (world (at! bs a) pa) b (world (at! bs b) pb))
+           w   (between (along (at! bs1 a) sa) (along (at! bs1 b) sb))]
+       (if (> w.angle swing) (angular bs1 a b w.axis (- w.angle swing)) bs1)))
+    ((Hinge a pa b pb ax fw lo hi)
+     (let [bs1 (positional bs a (world (at! bs a) pa) b (world (at! bs b) pb))
+           w   (between (along (at! bs1 a) ax) (along (at! bs1 b) ax))
+           bs2 (if (> w.sin 1e-12) (angular bs1 a b w.axis w.sin) bs1)
+           n   (along (at! bs2 a) ax)
+           fa  (along (at! bs2 a) fw)
+           fb  (along (at! bs2 b) fw)
+           phi (atan2 (dot n (cross fa fb)) (dot fa fb))]
+       (if (or (< phi lo) (> phi hi))
+         (angular bs2 a b n (- phi (clamp phi lo hi)))
+         bs2)))
+    ((Thread b pb offset length knee)
+     (let [p (world (at! bs b) pb)
+           h (handle-point t offset knee)
+           d (distance h p)]
+       (if (> d length) (positional bs b p -1 (+ p (* (/ (- d length) d) (- h p)))) bs)))
+    ((Foot b pb)
+     (let [p (world (at! bs b) pb)]
+       (if (< p.y 0.0) (positional bs b p -1 (vec3 p.x 0.0 p.z)) bs)))))
+
+;; ---------- Schritt ----------
+(defop fall [(h Float) (b Body)] -> Body
+  (let [v (+ b.v (* h (gravity)))
+        w (- b.w (* h (inv-inertia b (cross b.w (inertia b b.w)))))]
+    (with b :v v :w w :xp b.x :qp b.q :x (+ b.x (* h v)) :q (q-turn b.q w h))))
+
+(defop settle [(h Float) (damp Float) (b Body)] -> Body
+  (let [dq (q-mul b.q (q-conj b.qp))
+        s  (if (< dq.w 0.0) (/ -2.0 h) (/ 2.0 h))]
+    (with b :v (* (/ damp h) (- b.x b.xp))
+            :w (* (* s damp) (vec3 dq.x dq.y dq.z)))))
+
+(defop substep [(rig Rig) (t Float) (h Float) (bs (List Body))] -> (List Body)
+  (let [fallen (for-each [b bs] (fall h b))
+        solved (fold fallen rig.links (fn [acc k] (link t acc k)))]
+    (for-each [b solved] (settle h (exp (* -0.4 h)) b))))
+
+(defop at-rest [(x Box)] -> Body
+  (let [q (Quat :w 1.0 :x 0.0 :y 0.0 :z 0.0)]
+    (Body :x x.start :v (vec3 0.0) :q q :w (vec3 0.0) :xp x.start :qp q
+          :mass x.mass :inertia (box-inertia x))))
+
+;; ---------- Islands ----------
+(Trigger panik)
+
+(defisland puppet :tick 240 :replicate :exact
+  :out [(posen (List Body))]
+  (reset-when (fired? panik)
+    (let [rig    (marionette)
+          h      (/ (seconds tick-dt) 4.0)
+          t0     (seconds now)
+          bodies (iterate (prev bodies (for-each [x rig.bodies] (at-rest x))) 4
+                   (fn [bs i] (substep rig (+ t0 (* h (+ i 1))) h bs)))]
+      (send bodies -> posen))))
+
+(let [posen (port puppet posen :init (list Body))
+      rig   (marionette)]
+  (output main
+    (draw-instances (for-each [b posen x rig.bodies] (Pose3 :x b.x :q b.q :half x.half)) :mesh (cube)
+      :position (fn [i v] (+ i.x (q-rotate i.q (* i.half v.pos)))))))

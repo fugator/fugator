@@ -38,14 +38,14 @@ Satz N44 zu P14 ([[ADR-0088]]), mit `kern.md` 2 Nr. 4. `Option` verhält sich wi
 (match (Some 1) ((Trocken) 0) (_ 1))
 ```
 
-Aus einem Fehler im Payload folgt kein zweiter (`give_up` in [[54-types]]):
+Aus einem Fehler im Payload folgt kein zweiter (`give_up` in [[54-types]]). Der Wert von `main` ist hier der `fn`, und das ist `E-FUNKTION-02` in Zeile 1 ([[FN-32]]); das folgt nicht aus dem Fehler:
 
-```fuga finding=E-AUFRUF-02@2
+```fuga finding=E-AUFRUF-02@2,E-FUNKTION-02@1
 (fn [x]
   (Some x x))
 ```
 
-```fuga finding=E-AUFRUF-02@2
+```fuga finding=E-AUFRUF-02@2,E-FUNKTION-02@1
 (fn [x]
   (or-else (None x) 1))
 ```

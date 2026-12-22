@@ -116,16 +116,16 @@ def arithmetic(typ):
 (min (generate (rel 1.0) (fn [p] 1.0)) (generate (rel 1.0) (fn [p] 2.0)))
 ```
 
-Aus der falschen Zahl folgt kein zweiter Fehler, auch wo nichts den Typ eines Arguments festlegt (`give_up` in [[54-types]]):
+Aus der falschen Zahl folgt kein zweiter Fehler, auch wo nichts den Typ eines Arguments festlegt (`give_up` in [[54-types]]). Der Wert von `main` ist hier der `fn`, und das ist `E-FUNKTION-02` in Zeile 1 ([[FN-32]]); das folgt nicht aus dem Fehler.
 
-```fuga finding=E-AUFRUF-01@2
+```fuga finding=E-AUFRUF-01@2,E-FUNKTION-02@1
 (fn [x]
   (sqrt x x))
 ```
 
-Ebenso, wo ein Argument falsch ist, was ein anderes auch wird ([[FN-09]]); dann legt nichts den Typ von `y` fest, und auch das meldet der Prüfer nicht:
+Ebenso, wo ein Argument falsch ist, was ein anderes auch wird ([[FN-09]]); dann legt nichts den Typ von `y` fest, und auch das meldet der Prüfer nicht. Den Fehler `E-FUNKTION-02` in Zeile 1 gibt hier wie oben der Wert von `main` ([[FN-32]]):
 
-```fuga finding=E-TYP-09@2
+```fuga finding=E-TYP-09@2,E-FUNKTION-02@1
 (fn [y]
   (vec2 true y))
 ```
@@ -242,7 +242,9 @@ Was ein Aufruf ergibt, der so wartet, ist eine Zahl, ein Vektor, eine Farbe oder
   1)
 ```
 
-```fuga finding=E-TYP-09@2
+Im zweiten Beispiel ist der `fn` der Wert von `main`, und das ist dazu `E-FUNKTION-02` in Zeile 1 ([[FN-32]]):
+
+```fuga finding=E-TYP-09@2,E-FUNKTION-02@1
 (fn [y]
   (if (abs y) 1 2))
 ```
@@ -451,6 +453,10 @@ def eval_rgba(node, env, run):
 ![[LIB-42]]
 
 ![[LIB-43]]
+
+![[NR-101]]
+
+![[NR-102]]
 
 ## `Option`
 

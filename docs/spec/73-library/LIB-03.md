@@ -32,9 +32,9 @@ Satz N3 zu W3 ([[ADR-0088]]). Eine andere Zahl von Argumenten ist `E-AUFRUF-01` 
 (mod 7 2 1)
 ```
 
-Aus diesem Fehler folgt kein zweiter: Den Typ von `x` legt nichts fest, doch das meldet der Prüfer nicht (`give_up` in [[54-types]]):
+Aus diesem Fehler folgt kein zweiter: Den Typ von `x` legt nichts fest, doch das meldet der Prüfer nicht (`give_up` in [[54-types]]). Der Wert von `main` ist hier der `fn`, und das ist `E-FUNKTION-02` in Zeile 1 ([[FN-32]]); das folgt nicht aus dem Fehler.
 
-```fuga finding=E-AUFRUF-01@2
+```fuga finding=E-AUFRUF-01@2,E-FUNKTION-02@1
 (fn [x]
   (not x x))
 ```
