@@ -1,5 +1,7 @@
-//! Names and `let` (`30-names`): which expressions a program has, which binding each name means,
-//! and the findings that need no types (FORM-01, LET-02, LET-03, LET-10, CYCLE-01, CYCLE-02).
+//! Names, `let`, `if` and `prev` (`30-names`, `35-if`, `40-state`): which expressions a program
+//! has, which binding each name means, where its cells are, and the findings that need no types
+//! (FORM-01, IF-01, PREV-01, PREV-05, PREV-06, LET-02, LET-03, LET-04, LET-10, CYCLE-01,
+//! CYCLE-02).
 //!
 //! The walk is in reading order and keeps its own stack, so that no program, however deep, makes
 //! it recurse (ADR-0053 sentence 5). It stops at the first node whose part the engine lacks.
@@ -11,12 +13,14 @@
 //!   reference goes from one circle to another (CYCLE-02 speaks of a reference on a circle), where
 //!   the binding it stands in and the graph of "which binding needs which" differ (a name used
 //!   under `_` or in an inner binding, inside the expression of the binding it means), where
-//!   two later bindings of one name could be the one a reference means, and how many circles
-//!   overlapping circles are.
+//!   two later bindings of one name could be the one a reference means, how many circles
+//!   overlapping circles are, and whether a circle through what a `prev` computes (not the bare
+//!   name it looks back at) runs through a `prev` (CYCLE-01).
 //! - [`NAMES`]: how many findings a name bound more than twice gives, which binding a use of a
 //!   name bound twice means, and whether anything is checked in a form not written as one.
-//! - [`LINE_OF_A_FINDING`]: in which line a finding on a binding stands (`E-KAUSAL-01`,
-//!   `E-NAME-02`, `E-NAME-04`), where its name and its expression begin in two lines.
+//! - [`LINE_OF_A_FINDING`]: in which line a finding stands, where the parts of its place begin in
+//!   two lines: a binding and its expression (`E-KAUSAL-01`, `E-NAME-02`, `E-NAME-04`), an `if`
+//!   or a `prev` and what stands in it.
 
 use std::collections::{HashMap, HashSet};
 
@@ -33,6 +37,13 @@ pub(crate) const CIRCLE: &str = "circle or forward reference";
 /// The reason to stop where no rule says what the checker reports on a name bound twice or in a
 /// form not written as one.
 pub(crate) const NAMES: &str = "findings on names";
+
+/// The reason to stop where an `E-REIN-05` would be given more often than the engine counts.
+pub(crate) const MANY_FINDINGS: &str = "more findings than the engine counts";
+
+/// How many start values one state may lie in before the engine stops with [`MANY_FINDINGS`]:
+/// each place has its finding (PURE-09), and their number would grow with the square of the depth.
+const PLACES: usize = 16;
 
 /// The names of the seventeen core forms, which no program binds (LET-10).
 const CORE_FORMS: [&str; 17] = [
@@ -73,8 +84,30 @@ pub(crate) enum Role {
     /// A body: a `let` or a `do` (LET-05, LET-14). The expressions of the bindings, then those of
     /// the body.
     Body { bound: Vec<usize>, body: Vec<usize> },
+    /// An `if` with its condition and two branches (IF-01).
+    If {
+        condition: usize,
+        then: usize,
+        otherwise: usize,
+    },
+    /// A `prev` (PREV-01): what it looks back at, and its start value; without one it is an
+    /// error (`E-ZUSTAND-02`).
+    Prev {
+        target: Target,
+        start: Option<usize>,
+    },
     /// Not written as its form says (FORM-01), or without an argument it needs (DEFOP-34).
     Broken,
+}
+
+/// What a `prev` looks back at.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Target {
+    /// A name, or a field path that begins with one: this use. The cell is that of the name,
+    /// one for all who look back at it (PREV-02, PREV-04).
+    Name(usize),
+    /// Any other expression: the cell is at the place of the `prev` (PREV-02).
+    Expression(usize),
 }
 
 /// A name a `let` binds.
@@ -82,6 +115,10 @@ pub(crate) enum Role {
 pub(crate) struct Binding {
     /// The leaf of the name.
     pub(crate) name: usize,
+    /// Its `let`.
+    form: usize,
+    /// A `prev` looks back at it: it has a cell.
+    pub(crate) looked: bool,
     /// Its expression.
     pub(crate) expression: usize,
     /// The binding in whose expression its `let` stands.
@@ -94,10 +131,16 @@ pub(crate) struct Binding {
 #[derive(Debug)]
 pub(crate) struct Use {
     /// The leaf.
-    node: usize,
+    pub(crate) node: usize,
     pub(crate) binding: usize,
     /// The binding comes later than the reference (LET-03).
     pub(crate) forward: bool,
+    /// It is what a `prev` looks back at: no path of this tick goes over it (CYCLE-01).
+    in_prev: bool,
+    /// A `prev` stands between the reference and the binding whose expression it is in.
+    under_prev: bool,
+    /// It can mean the later name of a `let` or one further out (LET-04).
+    pub(crate) ambiguous: bool,
     /// The binding whose expression the reference is in; none in a body of `main` and under `_`
     /// (LET-09).
     owner: Option<usize>,
@@ -117,8 +160,24 @@ pub(crate) struct Scoped {
     pub(crate) on_circle: Vec<bool>,
     /// The findings that need no types.
     pub(crate) findings: Vec<Finding>,
+    /// Findings of one code in one line that are several for sure: a warning for each `prev` over
+    /// an expression without a name (PREV-05), an `E-REIN-05` for each further place (PURE-09).
+    pub(crate) repeated: Vec<Finding>,
+    /// For the expression of a binding, whether it is computed with its `let` although no one may
+    /// read it: a cell of its name, or one that arises in it, runs (INCR-01, INCR-27).
+    pub(crate) eager: Vec<bool>,
     /// Why the findings cannot be given: no rule says what they are.
     pub(crate) unstated: Option<&'static str>,
+    /// For the expression of a binding with a cell, the leaf of its name.
+    cell_names: Vec<Option<usize>>,
+}
+
+impl Scoped {
+    /// The place of the cell that the value of this expression goes into: the name it is bound
+    /// to, where a `prev` looks back at that name.
+    pub(crate) fn cell_of(&self, expression: usize) -> Option<usize> {
+        self.cell_names[expression]
+    }
 }
 
 /// Where a part of the walk stands.
@@ -126,6 +185,7 @@ pub(crate) struct Scoped {
 struct Context {
     owner: Option<usize>,
     enclosing: Option<usize>,
+    under_prev: bool,
 }
 
 enum Step {
@@ -135,6 +195,10 @@ enum Step {
     Ready(usize, usize),
     Body(usize),
     Exit(usize),
+    /// What follows is in the start value that begins with this node.
+    Start(usize),
+    /// The start value is behind.
+    Started,
 }
 
 /// A `let` the walk is in.
@@ -168,6 +232,8 @@ struct Walk<'t, 'a> {
     /// For each name the bindings of it in sight, the innermost last: frame, pair, binding.
     sight: HashMap<&'a str, Vec<(usize, usize, usize)>>,
     steps: Vec<Step>,
+    /// The start values the walk is in, the outermost first.
+    starts: Vec<usize>,
 }
 
 fn finding(code: &str, line: u32) -> Finding {
@@ -193,20 +259,42 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.out.unstated.get_or_insert(reason);
     }
 
-    /// The use a name makes, or none where no `let` in sight binds it.
-    fn resolve(&mut self, node: usize, name: &str, context: Context) -> Option<usize> {
+    /// The use a name makes, or none where no `let` in sight binds it. What a `prev` looks back
+    /// at means the innermost `let` that binds the name, also where its binding comes later
+    /// (LET-03, LET-04).
+    fn resolve(
+        &mut self,
+        node: usize,
+        name: &str,
+        context: Context,
+        in_prev: bool,
+    ) -> Option<usize> {
+        let entries = self.sight.get(name)?;
         let (mut ready, mut later, mut both) = (None, None, false);
-        for &(frame, pair, binding) in self.sight.get(name)?.iter().rev() {
+        let mut ambiguous = false;
+        if in_prev {
+            let &(innermost, ..) = entries.last()?;
+            let first = entries.partition_point(|&(frame, ..)| frame < innermost);
+            let &(frame, pair, binding) = &entries[first];
             if pair < self.frames[frame].ready {
                 ready = Some((frame, binding));
-                break;
+            } else {
+                later = Some((frame, binding));
+                ambiguous = first > 0;
             }
-            match later {
-                None => later = Some((frame, binding)),
-                Some((inner, _)) => both |= inner != frame,
+        } else {
+            for &(frame, pair, binding) in entries.iter().rev() {
+                if pair < self.frames[frame].ready {
+                    ready = Some((frame, binding));
+                    break;
+                }
+                match later {
+                    None => later = Some((frame, binding)),
+                    Some((inner, _)) => both |= inner != frame,
+                }
             }
         }
-        let forward = ready.is_none();
+        let forward = ready.is_none() && !ambiguous;
         let (frame, binding) = ready.or(later)?;
         if forward && both {
             self.unstated(CIRCLE);
@@ -219,6 +307,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             node,
             binding,
             forward,
+            in_prev,
+            under_prev: context.under_prev,
+            ambiguous,
             owner: context.owner,
             enclosing: context.enclosing,
         });
@@ -232,6 +323,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Step::Leave(node) => self.out.order.push(node),
                 Step::Ready(frame, pairs) => self.frames[frame].ready = pairs,
                 Step::Body(frame) => self.frames[frame].in_body = true,
+                Step::Start(start) => self.starts.push(start),
+                Step::Started => {
+                    self.starts.pop();
+                }
                 Step::Exit(frame) => {
                     for binding in std::mem::take(&mut self.frames[frame].names) {
                         let name = self.leaf(self.out.bindings[binding].name).expect("a name");
@@ -266,7 +361,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         // A core form is meant at the head whatever is bound (LET-10); every other name is a name
         // like any other, and a binding hides it (LET-08, LET-11).
         if !CORE_FORMS.contains(&head)
-            && let Some(used) = self.resolve(children[0], head, context)
+            && let Some(used) = self.resolve(children[0], head, context, false)
         {
             self.out.roles[node] = Role::Apply(used);
             self.children(node, &children[1..], context);
@@ -274,6 +369,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         match head {
             "let" => self.binding_form(node, children, context),
+            "if" => {
+                self.condition_form(node, children, context);
+                Ok(())
+            }
+            "prev" => self.state_form(node, children, context),
             // (do a …) stands for (let [] a …) (LET-14).
             "do" if children.len() > 1 => {
                 self.out.roles[node] = Role::Body {
@@ -328,7 +428,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 return Ok(());
             }
         };
-        match self.resolve(node, name, context) {
+        match self.resolve(node, name, context, false) {
             Some(used) => {
                 self.out.roles[node] = Role::Name(used);
                 self.out.order.push(node);
@@ -345,6 +445,158 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.out.roles[node] = Role::Broken;
         self.out.order.push(node);
         self.out.findings.push(finding(code, self.line(node)));
+    }
+
+    /// An `if` has its condition and two branches (IF-01); every one is read (IF-03).
+    fn condition_form(&mut self, node: usize, children: &[usize], context: Context) {
+        let items = &children[1..];
+        if let &[condition, then, otherwise] = items {
+            self.out.roles[node] = Role::If {
+                condition,
+                then,
+                otherwise,
+            };
+            self.one_line(node, items);
+            self.children(node, items, context);
+            return;
+        }
+        self.broken(node, "E-FORM-02");
+        self.one_line(node, items);
+        // No rule says what the checker reports in an `if` that is not written as one; only
+        // where it holds values alone, and a `Bool` first, there is nothing it could report.
+        let plain = items.iter().enumerate().all(|(k, &item)| {
+            self.leaf(item).is_some_and(|text| match leaf::kind(text) {
+                Kind::Bool => true,
+                Kind::Number | Kind::String | Kind::Keyword => k > 0,
+                _ => false,
+            })
+        });
+        if !plain {
+            self.unstated(NAMES);
+        }
+    }
+
+    /// Stops where a finding on this form has no sure line: its parts begin in other lines.
+    fn one_line(&mut self, node: usize, parts: &[usize]) {
+        let broken = matches!(self.out.roles[node], Role::Broken);
+        if broken && parts.iter().any(|&k| self.line(k) != self.line(node)) {
+            self.unstated(LINE_OF_A_FINDING);
+        }
+    }
+
+    /// `(prev e start)` (PREV-01). With more than these, it is a rewrite (`40-state`).
+    fn state_form(
+        &mut self,
+        node: usize,
+        children: &[usize],
+        context: Context,
+    ) -> Result<(), &'static str> {
+        let (target, start) = match children {
+            [_] => {
+                self.broken(node, "E-FORM-03");
+                return Ok(());
+            }
+            [_, target] => (*target, None),
+            [_, target, start] => (*target, Some(*start)),
+            _ => return Err(part::REWRITES),
+        };
+        let inside = Context {
+            under_prev: true,
+            ..context
+        };
+        let one_line = children.iter().all(|&k| self.line(k) == self.line(node));
+        // A bare name or a field path is what the `prev` looks back at; anything else is an
+        // expression without a name (PREV-02, PREV-05).
+        let name = match self.leaf(target).map(|text| (text, leaf::kind(text))) {
+            Some((text, Kind::Name)) => Some(text),
+            Some((text, Kind::FieldPath)) => {
+                let before = text.split('.').next().unwrap_or("");
+                if before.is_empty() || leaf::kind(before) != Kind::Name {
+                    return Err(part::NAMELESS_PATH);
+                }
+                Some(before)
+            }
+            Some((_, Kind::Blank)) => return Err(part::HOLES),
+            _ => None,
+        };
+        let looked = match name {
+            Some(name) => {
+                let Some(used) = self.resolve(target, name, context, true) else {
+                    return Err(part::of_head(name));
+                };
+                let binding = self.out.uses[used].binding;
+                self.out.bindings[binding].looked = true;
+                if self.out.uses[used].ambiguous {
+                    if !one_line {
+                        self.unstated(LINE_OF_A_FINDING);
+                    }
+                    self.out
+                        .findings
+                        .push(finding("E-NAME-03", self.line(target)));
+                }
+                Target::Name(used)
+            }
+            None => {
+                if !one_line {
+                    self.unstated(LINE_OF_A_FINDING);
+                }
+                self.out
+                    .repeated
+                    .push(finding("W-ZUSTAND-03", self.line(node)));
+                Target::Expression(target)
+            }
+        };
+        if start.is_none() {
+            if !one_line {
+                self.unstated(LINE_OF_A_FINDING);
+            }
+            self.out
+                .findings
+                .push(finding("E-ZUSTAND-02", self.line(node)));
+        }
+        self.state_in_a_start(node, looked, one_line);
+        self.out.roles[node] = Role::Prev {
+            target: looked,
+            start,
+        };
+        self.steps.push(Step::Leave(node));
+        if let Some(start) = start {
+            self.steps.push(Step::Started);
+            self.steps.push(Step::Enter(start, inside));
+            self.steps.push(Step::Start(start));
+        }
+        if let Target::Expression(target) = looked {
+            self.steps.push(Step::Enter(target, inside));
+        }
+        Ok(())
+    }
+
+    /// A start value has no state of its own (PREV-06): a cell that arises in it, that of a
+    /// `prev` without a name or of a name bound in it, has its finding, one for each start value
+    /// it lies in (PURE-09).
+    fn state_in_a_start(&mut self, node: usize, target: Target, one_line: bool) {
+        let places = match target {
+            Target::Expression(_) => self.starts.len(),
+            Target::Name(used) => {
+                let form = self.out.bindings[self.out.uses[used].binding].form;
+                self.starts.partition_point(|&start| start <= form)
+            }
+        };
+        if places == 0 {
+            return;
+        }
+        if places > PLACES {
+            self.unstated(MANY_FINDINGS);
+            return;
+        }
+        if !one_line {
+            self.unstated(LINE_OF_A_FINDING);
+        }
+        let found = finding("E-REIN-05", self.line(node));
+        for _ in 1..places {
+            self.out.repeated.push(found.clone());
+        }
+        self.out.findings.push(found);
     }
 
     /// The pairs and the body of a `let` that is written as one (LET-01, LET-13).
@@ -450,6 +702,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             Context {
                 owner: None,
                 enclosing: context.enclosing,
+                under_prev: false,
             };
             pairs.len()
         ];
@@ -463,12 +716,15 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.out.bindings.push(Binding {
                 name,
                 expression,
+                form: node,
+                looked: false,
                 outer: context.enclosing,
                 twice: None,
             });
             contexts[pair] = Context {
                 owner: Some(binding),
                 enclosing: Some(binding),
+                under_prev: false,
             };
             names.push(binding);
             self.sight
@@ -533,9 +789,14 @@ impl<'t, 'a> Walk<'t, 'a> {
         let mut own = vec![Vec::new(); count];
         // The graph in which a binding also needs what stands anywhere in its expression.
         let mut all = vec![Vec::new(); count];
-        for used in &self.out.uses {
+        // The graph without what a `prev` computes, apart from the bare name it looks back at.
+        let mut direct = vec![Vec::new(); count];
+        for used in self.out.uses.iter().filter(|used| !used.in_prev) {
             if let Some(owner) = used.owner {
                 own[owner].push(used.binding);
+                if !used.under_prev {
+                    direct[owner].push(used.binding);
+                }
             }
             if let Some(enclosing) = used.enclosing {
                 all[enclosing].push(used.binding);
@@ -547,7 +808,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
         }
         let circle = circles(&own);
-        if circle != circles(&all) {
+        if circle != circles(&all) || circle != circles(&direct) {
             self.unstated(CIRCLE);
         }
         self.out.on_circle = circle.iter().map(Option::is_some).collect();
@@ -592,7 +853,12 @@ impl<'t, 'a> Walk<'t, 'a> {
         // is reported instead (CYCLE-02).
         let mut forward = Vec::new();
         let mut between = false;
-        for used in self.out.uses.iter().filter(|used| used.forward) {
+        for used in self
+            .out
+            .uses
+            .iter()
+            .filter(|used| used.forward && !used.in_prev)
+        {
             let from = used.owner.and_then(|owner| circle[owner]);
             let to = circle[used.binding];
             if from.is_some() && from == to {
@@ -606,6 +872,47 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         self.out.findings.append(&mut forward);
     }
+}
+
+/// For each expression of a binding, whether a cell runs with it (INCR-01, INCR-27): a `prev`
+/// looks back at its name, or a cell arises in it, at a `prev` over an expression or at one over
+/// a name bound in it.
+fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
+    let nodes = tree.nodes();
+    // For each node the cells in it: 0 for none, else one more than the innermost `let` a cell
+    // belongs to, or the greatest number for a cell of a `prev` itself. The nodes are numbered in
+    // reading order, so a `let` inside a node has a greater number than the node, and one around
+    // it a smaller one.
+    let mut cells = vec![0usize; nodes.len()];
+    for id in (0..nodes.len()).rev() {
+        let mut most = match scoped.roles[id] {
+            Role::Prev {
+                target: Target::Expression(_),
+                ..
+            } => usize::MAX,
+            Role::Prev {
+                target: Target::Name(used),
+                ..
+            } => scoped.bindings[scoped.uses[used].binding].form + 1,
+            _ => 0,
+        };
+        if let Item::Seq { children, .. } = &nodes[id].item {
+            most = children.iter().fold(most, |most, &k| most.max(cells[k]));
+        }
+        cells[id] = most;
+    }
+    let mut eager = vec![false; nodes.len()];
+    for role in &scoped.roles {
+        if let Role::Body { bound, .. } = role {
+            for &expression in bound {
+                eager[expression] = cells[expression] > expression;
+            }
+        }
+    }
+    for binding in &scoped.bindings {
+        eager[binding.expression] |= binding.looked;
+    }
+    eager
 }
 
 /// For each node of a graph the circle it lies on, named by one of its members; none for a node
@@ -659,13 +966,9 @@ fn circles(edges: &[Vec<usize>]) -> Vec<Option<usize>> {
 }
 
 /// Resolves the names of a program the engine has read, or names the part of the first node, in
-/// reading order, that it lacks. A program with no node has an empty `main` (TICK-04), which only
-/// the tick brings.
+/// reading order, that it lacks. A program with no node has an empty `main` (TICK-04).
 pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
     let count = tree.nodes().len();
-    if count == 0 {
-        return Err(part::TICK);
-    }
     let mut walk = Walk {
         tree,
         out: Scoped {
@@ -675,7 +978,10 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
             uses: Vec::new(),
             on_circle: Vec::new(),
             findings: Vec::new(),
+            repeated: Vec::new(),
+            eager: Vec::new(),
             unstated: None,
+            cell_names: Vec::new(),
         },
         frames: Vec::new(),
         sight: HashMap::new(),
@@ -685,8 +991,14 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
             .rev()
             .map(|&top| Step::Enter(top, Context::default()))
             .collect(),
+        starts: Vec::new(),
     };
     walk.walk()?;
     walk.circles();
+    walk.out.eager = eager(tree, &walk.out);
+    walk.out.cell_names = vec![None; count];
+    for binding in walk.out.bindings.iter().filter(|binding| binding.looked) {
+        walk.out.cell_names[binding.expression] = Some(binding.name);
+    }
     Ok(walk.out)
 }

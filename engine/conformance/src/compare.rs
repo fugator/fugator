@@ -232,7 +232,12 @@ pub fn judge(said: &Said, outcome: &Outcome) -> Judgement {
                 ));
             }
             for (k, (tick, value)) in ticks.iter().zip(values).enumerate() {
-                let shown = shown_value(&tick.value);
+                // Where `main` is empty, the model's tick has no value either, and it shows
+                // that as `None` (TICK-04).
+                let shown = tick
+                    .value
+                    .as_ref()
+                    .map_or_else(|| "None".to_string(), shown_value);
                 if !same_shown(value, &shown) {
                     return Judgement::Deviation(format!(
                         "tick {}: the model gives {value}, the engine {shown}",
