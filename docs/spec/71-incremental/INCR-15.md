@@ -56,6 +56,24 @@ L L L L  (filter (for-each [p ps] (* p n)) (fn [p] (< p 5.0)))
 L L L L  (for-each [p ps] (* p n))
 ```
 
+Zeigt der Text nicht, dass die Sammlung ein Pool auf der GPU ist, sagt es ihr Typ, hier am Wert eines `do`. Liegt der Pool auf der GPU, bleibt der `for-each` klein und bekommt keinen Hinweis ([[INCR-28]]), auf der CPU schon:
+
+```fuga clean
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.5))]
+  (for-each [p (do ps)] (* p (seconds now))))
+```
+
+```fuga finding=W-KOSTEN-02@2
+(let [ps (pool Float :capacity 2 :domain :cpu)]
+  (for-each [p (do ps)] (* p (seconds now))))
+```
+
+Ein `for-each`, der nicht so geschrieben ist, wie ihn [[48-for-each]] verlangt, bekommt nur diesen Befund, keinen über seine Kosten:
+
+```fuga finding=E-FORM-03@1
+(for-each [x [5 6] (new-id x)] x)
+```
+
 Steht in einem GPU-Körper anderes, das sonst nicht klein ist, weiß das Modell nicht, ob seine Arbeit fest ist, und hält am Kasten `gpu-work` in [[71-incremental]] an.
 
 Ein Aufruf eines rekursiven Operators ist nicht klein ([[INCR-07]]); nativen Code kennt das Modell nicht (Kasten `library`). Ob eine Rechnung auf `Bool` klein ist, sagt [[INCR-34]].
@@ -66,8 +84,11 @@ Ein Aufruf eines rekursiven Operators ist nicht klein ([[INCR-07]]); nativen Cod
 def fixed_work(node, facts):
     """Is the work of this form fixed per texel or per element on the GPU, and so small? The delegate of a generate,
     the body of a for-each over a pool there, without state, the delegate of a filter over one, and that of an iterate
-    in a GPU body with its number of steps written down, where all they compute is small."""
+    in a GPU body with its number of steps written down, where all they compute is small. A for-each that is not
+    written right gets its finding (E-FORM-03) and none about its cost."""
     call, head = filled(node, facts), node.items[0].text
+    if head == 'for-each' and each_parts(call) is None:
+        return True
     in_body = any(lies_in(node.path, place) for place, line in gpu_bodies(facts))
     if head == 'generate' and len(call.items) > 2 or head == 'filter' and len(call.items) > 2 and over_gpu_pool(call, facts):
         computed = delegate_body(call.items[2], facts)
@@ -102,5 +123,6 @@ def delegate_body(delegate, facts):
 def filled(node, facts):
     """A step of a |> as the call it stands for, with the value of the step before it in its place (DEFOP-31); any
     other part as it is written."""
-    return next((n for pipe, whole in facts.notes.get('pipes', []) for n in nodes_in(whole) if n.path == node.path), node)
+    return next((n for pipe, whole in facts.notes.get('pipes', []) if pipe.path == node.path[:-1]
+                 for n in nodes_in(whole) if n.path == node.path), node)
 ```

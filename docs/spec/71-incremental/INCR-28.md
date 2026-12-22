@@ -173,15 +173,13 @@ Ob ein Aufruf eines Operators klein ist, kann an einem Operator der Bibliothek h
 ([], ['library: Operator wackeln in Zeile 1', 'library: ob wackeln in Zeile 1 klein ist'])
 ```
 
-Wo nur der Körper eines `every-when` etwas rechnet, gibt es keinen Hinweis ([[INCR-30]]). Wo eine Rate an `tick-dt` oder `tick-rate` hängt, hält das Modell an [[NR-130]], wo sie über einen Port, ein `Stored`, `(entered?)` oder einen Reset kommt, an [[NR-131]], und wo es die Rate je Ausprägung bräuchte, am Kasten `rates` in [[71-incremental]].
+Wo nur der Körper eines `every-when` etwas rechnet, gibt es keinen Hinweis ([[INCR-30]]). `tick-dt` und `tick-rate` geben keine Rate ([[INCR-35]]). Durch einen Port, ein `Stored`, `(entered?)` und einen Reset geht die Rate hindurch ([[INCR-36]] bis [[INCR-39]]). Wo das Modell die Rate je Ausprägung bräuchte, hält es am Kasten `rates` in [[71-incremental]] an.
 
 ## Modell
 
 ```python
 RATED = ('random', 'random2', 'random3', 'new-id')      # forms whose value changes in every tick (INCR-13, RAND-07)
 TICKING = ('now',) + RATED                               # the rate "in jedem Tick" (INCR-13)
-OPEN_RATES = {'tick-dt': 'NR-130', 'tick-rate': 'NR-130', 'port': 'NR-131', 'stored': 'NR-131', 'entered?': 'NR-131',
-              'reset': 'NR-131'}
 GIVEN = {'fold': ((0, 1, 2), (1,)), 'filter': ((0,),), 'find': ((0,),), 'find-last': ((0,),), 'remove-where': ((0,),),
          'update-where': ((0,),)}      # for each parameter of the delegate, the arguments of the call it gets its value from
 
@@ -191,11 +189,11 @@ def every_tick(facts):
     """W-KOSTEN-02 where something that is not small has the rate "in jedem Tick" and computes outside the body of an
     every-when (INCR-30) and the start value of a prev: in each instance, by what it reads itself, or in some
     instance, where all run outside. A program that reads nothing with a rate of its own has no rate."""
-    if not parts_of(facts.top, facts)[0]:
+    if not parts_of(facts.top, facts, True)[0]:
         return
     joined, alone = rates_of(facts, True), rates_of(facts, False)
     for node in costly(facts):
-        rate = rate_now(rate_parts(node, facts), joined)
+        rate = rate_now(rate_parts(node, facts, True), joined)
         runs = runs_where(node.path, facts)
         if not rate or runs == {'in'}:
             continue
@@ -207,13 +205,11 @@ def every_tick(facts):
             facts.undetermined.append(str(stop))
             continue
         exact = runs == {'out'} and not {'instance', 'over'} & rate
-        alone_rate = rate_now(rate_parts(node, facts), alone)
-        sure = [r for r in TICKING + tuple(OPEN_RATES) if r in alone_rate and 'out' in runs or r in rate and exact]
-        if any(r in TICKING for r in sure):
+        alone_rate = rate_now(rate_parts(node, facts, False), alone)
+        sure = [r for r in TICKING if r in alone_rate and 'out' in runs or r in rate and exact]
+        if sure:
             yield Finding('W-KOSTEN-02', node.line, f'{text_of(node)} läuft nach den Raten in jedem Tick, wegen '
-                          + ', '.join(r for r in sure if r in TICKING))
-        elif sure:
-            leave_open(facts, min(OPEN_RATES[r] for r in sure), f'ob {what} in jedem Tick läuft, wegen {", ".join(sure)}')
+                          + ', '.join(sure))
         else:
             leave_open(facts, 'rates', f'ob {what} in jedem Tick läuft')
 
@@ -232,46 +228,51 @@ def costly(facts):
                 yield n
 
 
-def rate_parts(node, facts):
+def rate_parts(node, facts, joined):
     """What the rate of an expression comes from: what it reads that has a rate of its own, and the names, ports,
-    Stored, bits of contexts and resets whose rate it gets; a step of a |> reads the step before it. The start value
+    Stored, bits of contexts and resets whose rate it gets (INCR-36 to INCR-39); a step of a |> reads the step before it; joined,
+    a reset around a call of the function it stands in counts too. The start value
     of a prev gives none, since it runs in one tick only (PREV-06); neither does a control, a device, a trigger or
-    the show (nf-abschluss.md Abschnitt 5, Punkt 11; F3a in ADR-0085)."""
+    the show (nf-abschluss.md Abschnitt 5, Punkt 11; F3a in ADR-0085), nor tick-dt, tick-rate and what computes with
+    them (INCR-35)."""
     starts, islands = start_values(facts), written_islands(facts.top) + ['main']
     own, names = set(), set()
     for u in facts.uses:
         if lies_in(u.path, node.path) and not any(lies_in(u.path, s) for s in starts):
-            if u.binding is None and u.name in READ_NAMES:
+            if u.binding is None and u.name in TICKING:
                 own.add(u.name)
             elif u.binding is not None and not lies_in(u.binding.place, node.path):
-                names.add((name_key(u.binding), None))
+                names.add(name_key(u.binding))
     for n in nodes_in(node):
         head = None if any(lies_in(n.path, s) for s in starts) else built_in(n, facts)
         if head in RATED:
             own.add(head)
-        elif head == 'retain' or head == 'xfade' and timed_by(n):
-            own.add('tick-dt')                           # FADE-43, FADE-32
         elif head == 'port' and len(n.items) > 2 and text_of(n.items[1]) in islands:
-            names.add((('port', text_of(n.items[1]), text_of(n.items[2])), 'port'))
+            names.add(('port', text_of(n.items[1]), text_of(n.items[2])))
         elif head == 'stored' and len(n.items) > 1:
-            names.add((('stored', text_of(n.items[1])), 'stored'))
-        elif head == 'entered?':
-            names.add((('entered?', n.path), 'entered?'))
+            names.add(('stored', text_of(n.items[1])))
+    if node.path != defop_around(node.path, facts):      # what the text of a defop reads by its contexts, each call of it reads
+        names |= {('entered?', s) for s in entry_sites(facts) if lies_in(s, node.path) and not any(lies_in(s, p) for p in starts)}
     if holds_state(node, facts):
-        names |= {(('reset', p), 'reset') for form, k in forms_around(node.path, facts) for p in reset_places(form)
+        names |= {('reset', p) for form, k in forms_through(node.path, facts, joined) for p in reset_places(form)
                   if p == form.path and k >= 2 or p == form.items[k].path}
-    before, given = parts_of(step_before(node, facts), facts)
+    before, given = parts_of(step_before(node, facts), facts, joined)
     return own | before, names | given
+
+
+def entry_sites(facts):
+    """The places whose value hangs on whether the contexts around them run: each (entered?), and each place that names
+    a defop with one in its body (ENTER-02)."""
+    sites, new = set(), {n.path for tree in facts.top for n in nodes_in(tree) if built_in(n, facts) == 'entered?'}
+    while new:
+        sites |= new
+        new = {p for s in new if defop_around(s, facts) for p in named_at(node_at(facts.top, s[:1]), facts)} - sites
+    return sites
 
 
 def start_values(facts):
     """The places of the start values: what computes only where a reader finds no previous value (PREV-06)."""
     return [p.start.path for p in facts.notes.get('prevs', []) if p.start is not None]
-
-
-def timed_by(node):
-    """Does time move the weights of this xfade (FADE-32)?"""
-    return xfade_parts(node) is not None and ':time' in xfade_parts(node)[1]
 
 
 def forms_around(path, facts):
@@ -282,10 +283,26 @@ def forms_around(path, facts):
             yield form, path[i]
 
 
+def forms_through(path, facts, joined, seen=()):
+    """The forms around this place, also around the fn it stands in; joined, in a defop also those around each place
+    that names it (ENTER-02)."""
+    yield from forms_around(path, facts)
+    operator = defop_around(path, facts)
+    if joined and operator and operator not in seen:
+        for place in named_at(node_at(facts.top, operator), facts):
+            yield from forms_through(place, facts, joined, seen + (operator,))
+
+
+def defop_around(path, facts):
+    """The place of the defop this place stands in (DEFOP-06), and nothing elsewhere."""
+    top = node_at(facts.top, path[:1])
+    return top.path if is_call(top) and top.items[0].text == 'defop' else ()
+
+
 def reset_places(form):
     """Where state begins anew by this form: in its body for a reset-when, in each branch for an xfade with
     :inactive :reset, whose branch k stands for (reset-when (entered?) k) (FADE-25)."""
-    if form.items[0].text == 'reset-when':
+    if form.items[0].text == 'reset-when' and len(form.items) > 1:
         return [form.path]
     if form.items[0].text == 'xfade' and xfade_parts(form) is not None and resets(form):
         return [b.path for b in xfade_parts(form)[2]]
@@ -313,71 +330,60 @@ def name_key(b):
 def rate_now(parts, rates):
     """The rate of an expression, with the rates of names, ports and Stored as far as they are known."""
     own, names = parts
-    return frozenset(own).union(*(rate_through(rates.get(k, frozenset()), word) for k, word in names))
-
-
-def rate_through(rate, word):
-    """A rate as it is; where it comes through a port, a Stored, the bit of a context or a reset, as the word for that;
-    where the model joins more than it must, with the word 'over' beside it."""
-    return rate if word is None or not rate else rate | {word} if word == 'over' else frozenset([word])
+    return frozenset(own).union(*(rates.get(k, frozenset()) for k in names))
 
 
 def rates_of(facts, joined):
     """The rate of each name, each port, each Stored, the bit of each context and each reset: the least rates the
     equations allow, so that the rate of a cell does not count its own previous value (INCR-29). Joined, a parameter
-    has the rates its arguments have in any instance; alone, none."""
+    has the rates its arguments have in any instance; alone, none. Each comes from groups of expressions; beside one
+    where the model joins more than it must stands the word 'over', and it goes into the rate."""
     equations = {name_key(u.binding): name_parts(u.binding, facts, joined) for u in facts.uses if u.binding is not None}
     for n in (n for tree in facts.top for n in nodes_in(tree) if is_call(n)):
         head = built_in(n, facts)
         if head == 'port' and len(n.items) > 2:
             island, port = text_of(n.items[1]), text_of(n.items[2])
-            equations[('port', island, port)] = [(sent(island, port, facts), None)]
+            equations[('port', island, port)] = [(sent(island, port, facts, joined), None)]
         elif head == 'Save' and len(n.items) > 2:
-            equations.setdefault(('stored', text_of(n.items[1])), []).append(([n.items[2]] + deciding(n.path, facts), None))
-        elif head == 'entered?':
-            equations[('entered?', n.path)] = [(deciding(n.path, facts), None)]
+            equations.setdefault(('stored', text_of(n.items[1])), []).append(([n.items[2]] + deciding(n.path, facts, joined), None))
         for place in reset_places(n):
-            equations[('reset', place)] = [([n.items[1]] if place == n.path else deciding(place + (1,), facts), None)]
-    equations = {k: [(parts_of(nodes, facts), word) for nodes, word in groups] for k, groups in equations.items()}
+            equations[('reset', place)] = [([n.items[1]] if place == n.path else deciding(place + (1,), facts, joined), None)]
+    for site in entry_sites(facts):
+        equations[('entered?', site)] = [(deciding(site, facts, joined), None)]
+    equations = {k: [(parts_of(nodes, facts, joined), word) for nodes, word in groups] for k, groups in equations.items()}
     rates, changed = {}, True
     while changed:
         changed = False
         for k, groups in equations.items():
-            rate = frozenset().union(*(rate_through(rate_now(parts, rates), word) for parts, word in groups))
+            found = [(rate_now(parts, rates), word) for parts, word in groups]
+            rate = frozenset().union(*(r | {word} if r and word else r for r, word in found))
             if rate != rates.get(k, frozenset()):
                 rates[k], changed = rate, True
     return rates
 
 
-def parts_of(nodes, facts):
-    """What the rate of these expressions together comes from; a word stands for itself: 'instance' for a value only
-    an instance knows, 'tick-dt' for the time that moves an xfade."""
-    parts = [({n}, set()) if isinstance(n, str) else rate_parts(n, facts) for n in nodes]
+def parts_of(nodes, facts, joined):
+    """What the rate of these expressions together comes from; the word 'instance' stands for a value only an instance
+    knows."""
+    parts = [({n}, set()) if isinstance(n, str) else rate_parts(n, facts, joined) for n in nodes]
     return set().union(*(p[0] for p in parts)), set().union(*(p[1] for p in parts))
 
 
-def sent(island, port, facts):
+def sent(island, port, facts, joined):
     """What gives a port of an island of the program its value: what each send to it in the island sends, and what
     decides whether it runs. A defop sends to no port of an island (EFFECT-20)."""
     trees = expressions(facts.top) if island == 'main' else [
         t for t in facts.notes.get('islands', []) if island_head(t).name.text == island]
     return [part for n, target in facts.notes.get('sends', []) if target == port and any(lies_in(n.path, t.path) for t in trees)
-            for part in [n.items[1]] + deciding(n.path, facts)]
+            for part in [n.items[1]] + deciding(n.path, facts, joined)]
 
 
-def deciding(path, facts, seen=()):
+def deciding(path, facts, joined):
     """What decides whether the contexts around this place run or begin anew (ENTER-01): the condition, the value, the
-    weights or the collection of each form that makes one, in a function also of those around its calls."""
-    out = []
-    for form, k in forms_around(path, facts):
-        head = form.items[0].text
-        if head in CONTEXTS + ('match',) and k >= 2:
-            out += [form.items[1]] + step_before(form, facts) + (['tick-dt'] if head == 'xfade' and timed_by(form) else [])
-        if head in ('fn', 'defop'):
-            for call in [] if form.path in seen else [calling(p, facts) for p in named_at(form, facts)]:
-                out += ['instance'] if call is None else deciding(call.path, facts, seen + (form.path,))
-            break
-    return out
+    weights or the collection of each form that makes one; joined, in a defop also of those around each place that
+    names it."""
+    return [part for form, k in forms_through(path, facts, joined) if form.items[0].text in CONTEXTS + ('match',) and k >= 2
+            for part in [form.items[1]] + step_before(form, facts)]
 
 
 def name_parts(b, facts, joined):
@@ -403,7 +409,7 @@ def name_parts(b, facts, joined):
         entry = next(e for i, e in facts.notes.get('inputs', []) if i is b)
         source = text_of(entry.get(':from')) if entry.get(':from') is not None else None
         return [([entry.get(':init')] if entry.get(':init') is not None else [], None),
-                (sent(source, entry.name.text, facts), 'port')]
+                (sent(source, entry.name.text, facts, joined), None)]
     if head in ('fn', 'defop') and not joined:
         return []
     if head in ('fn', 'defop'):

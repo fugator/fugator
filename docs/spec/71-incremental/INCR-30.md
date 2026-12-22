@@ -38,6 +38,18 @@ Ruft ihn auch etwas außerhalb auf, gibt es den Hinweis dort, am Aufruf in Zeile
    (teuer))
 ```
 
+Ein rekursiver Operator ruft sich auch selbst auf. Wo dieser Aufruf rechnet, sagen die Aufrufe von außen: Stehen sie alle im Körper eines `every-when`, gibt es keinen Hinweis, sonst am Aufruf in Zeile 2 und an allem, was in Zeile 1 nicht klein ist, dem `fold` und dem Aufruf von `f`:
+
+```fuga clean
+(defop f [(n Int)] -> Float (if (< n 1) (fold (seconds now) [1.0 2.0] (fn [a x] (+ a x))) (f (- n 1))))
+(every-when true (f 2))
+```
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1,W-KOSTEN-02@2
+(defop f [(n Int)] -> Float (if (< n 1) (fold (seconds now) [1.0 2.0] (fn [a x] (+ a x))) (f (- n 1))))
+(f 2)
+```
+
 Den Wert des `every-when` kann etwas außerhalb lesen. Es hat dann seine Rate, denn Raten sagen, wie oft sich etwas höchstens ändern kann, und bekommt den Hinweis:
 
 ```fuga finding=W-KOSTEN-02@2

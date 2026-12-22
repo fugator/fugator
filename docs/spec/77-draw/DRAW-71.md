@@ -39,6 +39,12 @@ Ein `random` außerhalb von `:fragment` geht diese Regel nichts an ([[RAND-08]] 
 1.0
 ```
 
+Zeichnet es nur im Körper eines `every-when`, gibt es auch den Hinweis nicht ([[INCR-30]]):
+
+```fuga clean size=2x2
+(defop bild [(m (Mesh Vec2))] -> Float (let [b (every-when true (draw m :fragment (fn [f i] (rgb (random f.x) 0.0 0.0))))] 1.0))
+```
+
 Liest das Salz einen Namen, den in `:fragment` etwas anderes als ein `let` bindet, folgt der Prüfer dem nicht und hält an (Kasten `salt-reads` in [[RAND-08]]); den Hinweis gibt [[FN-20]]:
 
 ```fuga finding=W-HINWEIS-03@1,W-KOSTEN-02@1 open=salt-reads size=2x2

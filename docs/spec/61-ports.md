@@ -569,7 +569,7 @@ Ein Name steht für Events, wenn gibt, woran das `let` ihn bindet: ein `if`, des
   (every-when true (count es)))
 ```
 
-Ein `if`, dessen Zweige keine Events geben, gibt keine, auch wenn ein Zweig einen Namen liest, den nichts bindet; ein Operator gibt Events nur, wenn sein Typ es sagt. Gelesen werden die Events hier außerhalb des `every-when`. Das Programm liest `tick-rate`, und `(count (port takt e))` ist nicht klein, hat aber keine Rate, denn `takt` sendet an `e` nur `1`; `check` gibt dort keinen Hinweis ([[INCR-28]], [[NR-131]]), und `x` ist in jedem Tick das `tick-rate` von `main`:
+Ein `if`, dessen Zweige keine Events geben, gibt keine, auch wenn ein Zweig einen Namen liest, den nichts bindet; ein Operator gibt Events nur, wenn sein Typ es sagt. Gelesen werden die Events hier außerhalb des `every-when`. Das Programm liest `tick-rate`, und `(count (port takt e))` ist nicht klein, hat aber keine Rate, denn `takt` sendet an `e` nur `1`; `check` gibt dort keinen Hinweis ([[INCR-28]], [[INCR-36]]), und `x` ist in jedem Tick das `tick-rate` von `main`:
 
 ```fuga clean value=60.0,60.0,60.0
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
