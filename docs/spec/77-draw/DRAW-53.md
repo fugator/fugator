@@ -35,7 +35,7 @@ Was vor `near` oder hinter `far` liegt, deckt nicht: Ein Punkt bei z = 7.995 lie
 '2x2[0.0;0.0|0.0;0.0]'
 ```
 
-Was über `far` hinausreicht, deckt nur, wo der Strahl die Röhre vor `far` trifft: Die Achse dieses Strichs liegt bei der Tiefe 1038, hinter `far`, und seine Röhre mit der Breite 100 reicht nach vorn bis 988. Auf 1 × 1 treffen die Strahlen der mittleren zwei Reihen sie vor `far`, bei `far` 31.25 über und 38 vor der Achse, also näher als 50; die der äußeren Reihen nicht. Das Kleinste liegt dort am Rand t = `far`:
+Was über `far` hinausreicht, deckt nur, wo der Strahl die Röhre vor `far` trifft: Die Achse dieses Strichs liegt bei der Tiefe 1038, hinter `far`, und seine Röhre mit der Breite 100 reicht nach vorn bis 988. Auf 1 × 1 treffen die Strahlen der mittleren zwei Reihen sie vor `far`, bei `far` 31.25 über oder unter und 38 vor der Achse, also näher als 50; die der äußeren Reihen nicht. Das Kleinste liegt dort am Rand t = `far`:
 
 ```pycon
 >>> picture('''(defrecord Spur (curve (Curve Vec3)) (width Float) (color Color))
