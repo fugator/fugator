@@ -1,0 +1,14 @@
+;; Kuerzester Weg in einem Graphen, Breitensuche
+(defrecord Kante (a Int) (b Int))
+(defrecord Suche (rand (List Int)) (gesehen (List Int)) (weite Int))
+(defop nachbarn [(ks (List Kante)) (n Int)] -> (List Int)
+  (flatten (for-each [k ks] (if (= k.a n) [k.b] (if (= k.b n) [k.a] (list Int))))))
+(defop kennt [(xs (List Int)) (x Int)] -> Bool (any (for-each [y xs] (= x y))))
+(defop welle [(s Suche) (ks (List Kante))] -> Suche
+  (let [neu (fold (list Int) (flatten (for-each [n s.rand] (nachbarn ks n)))
+              (fn [xs n] (if (or (kennt s.gesehen n) (kennt xs n)) xs (append xs [n]))))]
+    (Suche :rand neu :gesehen (append s.gesehen neu) :weite (+ s.weite 1))))
+(let [ks [(Kante :a 1 :b 2) (Kante :a 2 :b 3) (Kante :a 1 :b 4) (Kante :a 4 :b 5) (Kante :a 5 :b 6) (Kante :a 3 :b 6)]
+      e  (iterate-until (Suche :rand [1] :gesehen [1] :weite 0)
+           (fn [s i] (welle s ks)) (fn [s] (kennt s.gesehen 6)) :max 20)]
+  e.weite)

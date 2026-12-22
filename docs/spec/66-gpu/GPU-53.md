@@ -20,7 +20,14 @@ Der Satz aus E10, wörtlich ([[ADR-0058]], Z1.52). Das Modell rechnet ohne Echtz
 
 ## Modell
 
-Ein `readback` hält in Zellen an seinem Ort, was `g` in den Ticks davor gab, je Tick eine, und seinen Startwert ([[GPU-59]]). Liest es einen Namen, ist die erste Zelle die dieses Namens, wie bei `prev` ([[PREV-02]]); sonst seine eigene.
+Ein `readback` hält in Zellen an seinem Ort, was `g` in den Ticks davor gab, je Tick eine, und seinen Startwert ([[GPU-59]]). Liest es einen Namen, als bloßen Namen oder über einen Feldpfad ([[LET-07]]), ist die erste Zelle die dieses Namens, wie bei `prev` ([[PREV-02]]), und hinter einem Feldpfad liest es aus ihr die Felder; sonst seine eigene. So rechnet ein `readback`, das über einen Feldpfad nach vorn blickt, ihn nicht dort, wo es steht. Einen Record, dessen Feld einen Raster hält, kennt das Modell noch nicht (Kasten `raster-signatures` in [[67-rasters]]); solange zeigt kein Beispiel, dass `readback` aus der Zelle die Felder liest, denn ein Wert der CPU hält beim Zurücklesen am selben Kasten, der Record wie sein Feld ([[GPU-51]]):
+
+```fuga clean open=raster-signatures size=2x1
+(defrecord R (id Int) (m Float))
+(let [h (readback s.m 0.5)
+      s (R :id 1 :m (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0))]
+  h)
+```
 
 ```python
 READBACK = 'readback'     # a cell of a readback: (place, READBACK) holds its start value, (place, (READBACK, k)) what g gave k ticks ago
@@ -49,7 +56,7 @@ def eval_readback(node, env, run):
             run.fresh[older] = run.cells[newer]
     if cells[-1] not in run.cells:
         return begin
-    value = back(run.cells[cells[-1]], node)
+    value = back(read_from_cell(node, first, run.cells[cells[-1]]), node)
     one_kind(f'readback in Zeile {node.line}', (value, begin), ())     # the start value gives the type (66-gpu)
     return value
 ```

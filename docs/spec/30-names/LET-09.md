@@ -99,4 +99,4 @@ Auch `_` zählt in der Reihenfolge des `let` mit. Der Name danach sieht in seine
     x))
 ```
 
-Ob der Ausdruck an `_` gerechnet wird, sagt der nächste Satz von P6 ([[LET-16]]); den Satz zu `for-each` trägt [[LET-15]]. Wie die Stelle einer Zelle unter `_` heißt, fragt [[NR-42]]; was `_` im `defop` heißt, sagen [[DEFOP-36]] und [[DEFOP-37]].
+Ob der Ausdruck an `_` gerechnet wird, sagt der nächste Satz von P6 ([[LET-16]]); den Satz zu `for-each` trägt [[LET-15]]. Wie die Stelle einer Zelle unter `_` heißt, sagt [[SWAP-23]]; was `_` im `defop` heißt, sagen [[DEFOP-36]] und [[DEFOP-37]].
