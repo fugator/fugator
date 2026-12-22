@@ -147,6 +147,19 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
             }
         }
+        // Whether the bit of an own branch is state of this operator where what it calls there reads
+        // only through a bare name (FN-16), DEFOP-18 does not say.
+        let by_a_name = self.out.defops.iter().any(|of| {
+            self.out.roles[of.node..self.out.ends[of.node]]
+                .iter()
+                .any(|role| {
+                    matches!(role, Role::Call { defop, branch: Some(_), .. }
+                    if self.out.defops[*defop].reads_by_a_name())
+                })
+        });
+        if by_a_name {
+            self.out.unstated.get_or_insert(FN_FINDINGS);
+        }
         // DEFOP-04: an operator with state that is called at more than one place, one of them in a
         // branch, is what the model does not compute (box `instances`).
         if (0..count).any(|d| self.out.defops[d].stateful && callers[d] > 1 && branched[d]) {
@@ -304,8 +317,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                         } else {
                             !stays && callee.stateful
                         };
-                        let by_a_name = callee.reads && !callee.reads_itself;
-                        if defop.free && by_a_name && !state {
+                        if defop.free && callee.reads_by_a_name() && !state {
                             self.out.unstated.get_or_insert(RECORD_FINDINGS);
                         }
                         state || callee.reads && (defop.free || branch.is_some())

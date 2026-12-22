@@ -345,7 +345,8 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
     // that reads at its call, a bare name of such a `defop`, and what holds one.
     let mut reads = vec![false; nodes.len()];
     // The same through an operator with state that reads at its call. A function that calls one
-    // is an error (FN-13); whether it reads what the hint speaks of, no rule says.
+    // is an error (FN-13); whether it reads what the hint speaks of, no rule says, nor whether one
+    // does that calls an operator which reads only through a bare name.
     let mut through_state = vec![false; nodes.len()];
     let mut sources = Vec::new();
     let mut any = false;
@@ -358,7 +359,8 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
             }
             | Role::Bare { defop, .. } => {
                 let of = &scoped.defops[defop];
-                Some(of.reads).filter(|&r| r).map(|_| of.stateful)
+                let unsure = of.stateful || of.reads_by_a_name();
+                Some(of.reads).filter(|&r| r).map(|_| unsure)
             }
             _ => None,
         };

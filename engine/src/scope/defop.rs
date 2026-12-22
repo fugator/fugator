@@ -175,7 +175,7 @@ pub(crate) struct Defop {
     pub(crate) stateful: bool,
     /// It reads `(entered?)` in the context of its call (DEFOP-17).
     pub(crate) reads: bool,
-    /// It does so otherwise than through the bare name of an operator that reads it (FN-16).
+    /// It does so otherwise than through the bare name of an operator that reads it.
     pub(super) reads_itself: bool,
     /// The circle of calls and bare names it lies on, if it is recursive (PURE-25).
     pub(crate) circle: Option<usize>,
@@ -184,6 +184,12 @@ pub(crate) struct Defop {
 }
 
 impl Defop {
+    /// It reads `(entered?)` only through the bare name of an operator that does, which reads where
+    /// it stands (FN-16). Of such an operator the model finds nothing, and no rule says that.
+    pub(crate) fn reads_by_a_name(&self) -> bool {
+        self.reads && !self.reads_itself
+    }
+
     /// One without a body, all of whose parameters stand by their position.
     pub(super) fn new(
         node: usize,

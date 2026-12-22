@@ -53,3 +53,5 @@
 ["(defenum E (A))\n(defenum E (B))\n(let [e (B)] e)", "the model failed in build_case (#457)"]
 ["(defenum M (R) (W))\n(match 7\n ((R) 0)\n ((W) 1))", "the engine gave a finding too many while #323 was built"]
 ["(defop r [] -> Bool (entered?))\n(defop h [(g (Fn [] Bool))] -> Bool (g))\n(defop u [(x Int)] -> Bool (h r))\n(definterface Z [t] (z [(x t)] -> Bool))\n(instance Z Int (z [x] (u x)))\n(z 1)", "the engine gave a finding too many while #323 was built"]
+["(defop r [] -> Bool (entered?))\n(defop h [(g (Fn [] Bool))] -> Bool (g))\n(defop w [] -> Bool (h r))\n(let [q (fn [] (w))] (if true (q) false))", "the engine gave a hint too many while #323 was built"]
+["(defop r [] -> Bool (entered?))\n(defop h [(g (Fn [] Bool))] -> Bool (g))\n(defop w [] -> Bool (h r))\n(defop v [(x Int)] -> Bool (if (< x 1) (w) (v (- x 1))))\n(v 2)", "the engine gave a finding too many while #323 was built"]
