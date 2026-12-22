@@ -385,17 +385,20 @@ def own_call(head, args, node, t):
     out = t.var(node.line)
     t.facts.notes.setdefault('own-waits', []).append((args, out))
 
+    def asked():
+        return any(v in t.asked for a in args for v in open_vars(seen(a, t)))
+
     def check():
         found = fitting()
         if not found:
             t.report(sign_code(args, t), node.line, no_own_sign(head, args, t))
             t.give_up(*args, out)
-        elif len(found) == 1:                             # else a type is a hole, or two definitions have the same types (SIGN-03)
+        elif len(found) == 1 and not asked():             # else a type is a hole, or two definitions have the same types (SIGN-03)
             t.facts.notes.setdefault('own-calls', {})[(node.path, len(node.items))] = found[0].name
             unify(out, own_result(found[0], node, t), t.trail)
         else:
             t.give_up(out)
-    t.soon(check, lambda: not fitting() or not any(open_vars(seen(a, t)) for a in args))
+    t.soon(check, lambda: not fitting() or asked() or not any(open_vars(seen(a, t)) for a in args))
     return out
 
 

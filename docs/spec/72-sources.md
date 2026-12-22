@@ -459,9 +459,9 @@ Ist der Kopf der Island nicht so geschrieben, wie [[60-islands]] ihn liest, prü
 ;; @ 1 b x 5
 ```
 
-Wenn ein Lauf beginnt, rechnet das Modell die Werte des Drehbuchs: Ein Fader steht ab Tick `k` auf seinem Wert, und was `show` an einen Eingang schickt oder ein Trigger auslöst, sendet `show` in ihrem Tick `k` (`show_sends`). Was `faders=` an `island_values` sagt, gilt wie eine Zeile für einen Fader ([[61-ports]]); was dort steht, liest das Modell wie ein Literal ([[NUM-10]]). Ein Wert hat die Art des Ports, an den er geht, wie ein gesendeter Wert ([[PORT-17]]).
+Wenn ein Lauf beginnt, rechnet das Modell die Werte des Drehbuchs: Ein Fader steht ab Tick `k` auf seinem Wert, und was `show` an einen Eingang schickt oder ein Trigger auslöst, sendet `show` in ihrem Tick `k` (`show_sends`). Was `faders=` an `island_values` sagt, gilt wie eine Zeile für einen Fader ([[61-ports]]); was dort steht, liest das Modell wie ein Literal ([[NUM-10]]). Ein Wert hat den Typ des Ports, an den er geht, wie ein gesendeter Wert ([[PORT-17]]); was das Drehbuch schreibt, sieht der Prüfer der Typen nicht, und wo es nicht passt, hält das Modell an, wenn der Lauf beginnt.
 
-Was ein Gerät liefert, kann das Modell noch nicht zustellen: Der einzige Ausgang, den es kennt, ist `pen` vom Typ `(Events PenEvent)`, und Werte dieses Typs kennt das Modell erst mit den Typen von [[SRC-04]]; die Art eines solchen Ports kennt das Modell nicht ([[PORT-17]]). An einer Zeile für ein Gerät hält der Lauf darum an ([[SRC-06]]).
+Was ein Gerät liefert, kann das Modell noch nicht zustellen: Der einzige Ausgang, den es kennt, ist `pen` vom Typ `(Events PenEvent)`, und Werte dieses Typs kennt das Modell erst mit den Typen von [[SRC-04]]; ein Port hält nur Werte der Typen, die das Modell kennt ([[PORT-17]]). Am Port eines Geräts zählen dabei die Typen der Bibliothek, nicht die des Programms, auch wo das Programm einen Typ gleichen Namens definiert ([[MOD-04]]). An einer Zeile für ein Gerät hält der Lauf darum an ([[SRC-06]]).
 
 ```python
 def begin_script(islands, text):
@@ -469,27 +469,27 @@ def begin_script(islands, text):
     those faders= names."""
     faders = {c: {j: number_of(read(repr(v))[0]) for j, v in moves.items()} for c, moves in islands.faders.items()}
     script = written_script(text, islands.trees) if text is not None else []
-    own = set(checked(tuple(islands.trees))[0].undetermined) if script else set()
+    own = set(checked(tuple(islands.trees) + (behind(islands.trees, read('0')[0]),))[0].undetermined) if script else set()
     for line in script:
         if line.kind != 'trigger':
             line.value = script_value(islands, line, own)
         if line.kind == 'control':
             faders.setdefault(line.word, {})[line.k] = line.value
-        elif line.kind == 'device':                       # no device value the model can hold yet (SRC-04, PORT-17)
-            of_port(islands.heads.outside[(line.word, line.port)], line.value, f'Zeile {line.line}: {line.word} liefert')
+        elif line.kind == 'device':                       # no device value the model can hold yet (SRC-04, PORT-17); the
+            of_port(islands.heads.outside[(line.word, line.port)], line.value, f'Zeile {line.line}: {line.word} liefert', ())   # types of the library, not the program's (MOD-04)
         elif line.kind == 'island':
             entry = next(e for e in entries(islands.heads[line.word], ':in') if e.name.text == line.port[1])
             if entry.get(':from') is not None:
                 not_modelled('show-engine', f'Zeile {line.line}: Send an den Eingang {line.port[1]} mit :from')
-            line.value = of_port(entry, line.value, f'show schickt an {line.port[1]}')
+            line.value = of_port(entry, line.value, f'show schickt an {line.port[1]}', islands.trees)
     islands.faders, islands.script = faders, script
 
 
 def script_value(islands, line, own):
     """The value of a line, checked as an expression of the program and computed like an :init (PORT-22): what reads,
     has state or acts, also in the body of an operator it calls, and what has a finding is no value of a script; what
-    the checker leaves open in it, beyond what it leaves open in the program (own), stops there."""
-    written = placed(Seq('(', (Atom('do', line.line), line.written), line.line), (len(islands.trees),))
+    the checker leaves open in it, beyond what it leaves open in the program with a number in its place (own), stops there."""
+    written = behind(islands.trees, line.written)
     (facts, findings), value = checked(tuple(islands.trees) + (written,)), written.items[1]
     if found_in(value, environment_places(facts), facts):
         raise ValueError(f'Zeile {line.line}: {text_of(value)} liest, hat Zustand oder wirkt und ist kein Wert des Drehbuchs')
@@ -502,6 +502,11 @@ def script_value(islands, line, own):
             not_modelled(box, what)
     trees = tuple(islands.trees) + (written,)          # the types tell [7], a list, from (list Int), a type (COLL-05)
     return evaluate(value, defined_env(islands.trees), Run({}, {}, types=types_of(trees), island=turn_of(islands, 'show', line.k, ())))
+
+
+def behind(trees, value):
+    """The value as one more expression after the program."""
+    return placed(Seq('(', (Atom('do', value.line), value), value.line), (len(trees),))
 
 
 def checked(trees):

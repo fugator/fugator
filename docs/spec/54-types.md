@@ -149,6 +149,8 @@ class Typing:
     types: dict = field(default_factory=dict)               # path -> the type of the expression there
     literals: list = field(default_factory=list)            # (node, Var) for each number literal without a point
     later: list = field(default_factory=list)               # (ready, check): a check that waits until ready() says its type is known
+    at_end: list = field(default_factory=list)              # checks that run once the uses of all names have met, before a literal nothing fixes is an Int (settle)
+    asked: set = field(default_factory=set)                # numbers of which an open question asks whether they are a Float: no own sign is chosen by them (chapter 84)
     found: dict = field(default_factory=dict)               # (code, line) -> Finding, one per line and code
     trail: list = field(default_factory=list)
     met: set = field(default_factory=set)                   # the bindings whose uses have met (in a start value)
@@ -177,11 +179,18 @@ class Typing:
             if isinstance(v, Var) and v.expected is None:
                 v.expected = line
         if not unify(want, got, self.trail):
-            code = mismatch(want, got, code)
-            self.report(code, line, f'{text}: erwartet {show_type(want)}, ist {show_type(got)}')
+            self.unfit(want, got, line, f'{text}: erwartet {show_type(want)}, ist {show_type(got)}', code)
             self.give_up(want, got)
             return False
         return True
+
+    def unfit(self, want, got, line, text, code):
+        """Two types that do not fit are a finding; whether events fit where a list or a pool stands, no decided text
+        says, and the model stops (box signatures)."""
+        if events_beside_list(want, got):
+            leave_open(self.facts, 'signatures', f'{text} (Zeile {line})')
+        else:
+            self.report(mismatch(want, got, code), line, text)
 
     def soon(self, check, ready):
         """A check that needs a type: now, if ready says the type is known, else once it is (waiting)."""
@@ -204,6 +213,16 @@ class Typing:
         for typ in types:
             for v in open_vars(typ):
                 unify(v, ANY, self.trail)
+
+
+def events_beside_list(a, b):
+    """Do events stand in one of two types where the other has a list or a pool?"""
+    a, b = resolved(a), resolved(b)
+    if not isinstance(a, Con) or not isinstance(b, Con):
+        return False
+    if 'Events' in (a.name, b.name) and {a.name, b.name} & {'List', 'Pool'}:
+        return True
+    return a.name == b.name and len(a.args) == len(b.args) and any(events_beside_list(x, y) for x, y in zip(a.args, b.args))
 
 
 CALL = 'call'             # the code at the head of a call: E-TYP-09, but E-AUFRUF-01 where the number of arguments differs
@@ -559,6 +578,9 @@ def settle(t):
         if b not in t.met:
             meet(b, t)
             waiting(t)
+    for check in t.at_end:
+        check()
+        waiting(t)
     for first in NUMBERS:
         first(t)
     for node, v in t.literals:
@@ -605,7 +627,7 @@ def meet(b, t):
             hint = ', Vorschlag: defop' if b in t.fns else ''
             t.report('E-TYP-10', line, f"'{b.name}' wird in Zeile {accepted[0][1]} und in Zeile {line} mit zwei Typen gebraucht{hint}")
         else:
-            t.report(mismatch(want, own, code), line, f"'{b.name}': erwartet {show_type(want)}, ist {show_type(own)}")
+            t.unfit(want, own, line, f"'{b.name}': erwartet {show_type(want)}, ist {show_type(own)}", code)
         dropped += [want] if alone else [want, own]
         t.give_up(*dropped)
 
@@ -820,8 +842,22 @@ def type_prev(node, t):
             unify(v, ANY, t.trail)
     written = of_name(target, t, 'E-TYP-05') if is_name(target) else type_of(target, t)
     t.unknown_beside([start, target], node.line, 'was prev in die Zelle schreibt')
-    t.expect(cell, written, node.line, 'was prev in die Zelle schreibt', 'E-TYP-05')
+    if any(reads(t) for reads in READS_EVENTS):
+        t.at_end.append(lambda: fits_cell(cell, written, target.line if is_name(target) else node.line, t))
+    else:
+        fits_cell(cell, written, node.line, t)
     return cell
+
+
+READS_EVENTS = []         # functions(typing) -> does the program read events: then a prev may stand over some (chapter 61)
+
+
+def fits_cell(cell, written, line, t):
+    """What a prev writes has the type of its cell (N5); of events PREV-13 says what holds, and their type nothing
+    more."""
+    whole = seen(written, t)
+    if not (isinstance(whole, Con) and whole.name == 'Events'):
+        t.expect(cell, written, line, 'was prev in die Zelle schreibt', 'E-TYP-05')
 
 
 @typer('reset-when', 'every-when')
