@@ -468,6 +468,31 @@ Ein `send` an eine Deklaration, hier das Gerät `qlab` aus 34-protokolle:
 
 ![[PORT-39]]
 
+Ebenso umgebungsfrei ist der Vorgabewert eines benannten Parameters ([[DEFOP-38]]); der Prüfer meldet ihn mit `E-FREI-01`, an ihm selbst, in seinen Delegates, in dem, was er aufruft, und in einem Operator, den er als Funktionswert nennt.
+
+```python
+def defaults(facts):
+    """(the defop, the default) for each named parameter with a default (DEFOP-30)."""
+    for node, b in facts.notes.get('defops', []):
+        parts = defop_parts(node)
+        both = param_parts(parts[1]) if parts is not None else None
+        for word, p in (both[1] if both is not None else []):
+            if len(p.items) == 4:
+                yield node, p.items[3]
+
+
+@rule('DEFOP-38')
+def default_free(facts):
+    """A default reads nothing, holds no state and does not act: not in itself and its delegates, not in what it calls
+    and not in an operator it names as a function value (kern 3 Nr. 1)."""
+    places = environment_places(facts)
+    defops = {id(b): node for node, b in facts.notes.get('defops', [])}
+    for node, default in defaults(facts):
+        named = [defops[id(u.binding)] for u in facts.uses if id(u.binding) in defops and lies_in(u.path, default.path)]
+        if any(lies_in(p, default.path) for p in places) or any(in_body(d, places, facts) for d in named):
+            yield Finding('E-FREI-01', default.line, f'der Vorgabewert {text_of(default)} ist nicht umgebungsfrei')
+```
+
 ![[NR-73]]
 
 ![[PORT-30]]
