@@ -504,8 +504,9 @@ class Case:
 
 def written_name(name):
     """The name as the program writes it: in a program of several modules without the number of its module, which
-    only the model gives it (70-modules)."""
-    return name.partition('{')[0]
+    only the model gives it (70-modules); in the name of an own sign, at each of its types (84-own-signs)."""
+    first, *rest = name.split('{')
+    return first + ''.join(part.partition('}')[2] for part in rest)
 
 
 @dataclass

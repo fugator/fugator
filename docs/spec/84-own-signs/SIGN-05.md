@@ -97,7 +97,7 @@ Mehr als zwei Argumente rechnen von links ([[LIB-04]], P3), und jeder Schritt su
 (+ (Meter :wert 1.0) (Meter :wert 2.0) 3.0)
 ```
 
-Ist der Typ eines Arguments noch offen, wartet der Prüfer, bis ihn etwas festlegt, hier der Aufruf des `fn`:
+Ist der Typ eines Arguments noch offen, wartet der Prüfer, bis ihn etwas festlegt, hier der Aufruf des `fn`. Eine leere Liste legt nichts fest, und die Festlegungen des Zeichens tun es auch nicht; das ist `E-TYP-01` ([[TYPE-13]]):
 
 ```fuga clean value=4.0
 (defrecord Meter (wert Float))
@@ -116,6 +116,12 @@ Ist der Typ eines Arguments noch offen, wartet der Prüfer, bis ihn etwas festle
       f (fn [v] (* m v))
       v (f (Vektor :x 1.0 :y 4.0))]
   (+ v.x v.y))
+```
+
+```fuga finding=E-TYP-01@3
+(defrecord Meter (wert Float))
+(defop + [(m Meter) (ms (List Meter))] -> Meter m)
+(+ (Meter :wert 1.0) [])
 ```
 
 ```fuga finding=E-TYP-09@4
@@ -209,8 +215,8 @@ def no_own_sign(head, types, found):
     """What the finding says: what the program has for the sign, or how to write what is missing."""
     params = ' '.join(f'({name} {typ})' for name, typ in zip('ab', types))
     has = ', '.join(written_sign(sig.name) for sig in found.values())
-    return plain(f"{head} mit {' und '.join(types)} gibt es nicht; "
-                 + (f'das Programm hat {has}' if has else f'schreibe (defop {head} [{params}] -> … …)'))
+    return written_name(f"{head} mit {' und '.join(types)} gibt es nicht; "
+                        + (f'das Programm hat {has}' if has else f'schreibe (defop {head} [{params}] -> … …)'))
 
 
 def typed_like_its_sign(t):

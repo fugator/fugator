@@ -39,15 +39,9 @@ Welches `defop` ein Zeichen meint, hängt an den Typen seiner Argumente. Deshalb
 from dataclasses import replace
 
 
-def plain(text):
-    """The text without the number of a module at a name, which only the model gives it (written_name in 56-records)."""
-    first, *rest = text.split('{')
-    return first + ''.join(part.partition('}')[2] for part in rest)
-
-
 def written_sign(name):
     """An own sign as a message writes it: (* Matrix Vektor) for the name *(Matrix Vektor)."""
-    return plain(f'({name[0]} {name[2:]}')
+    return written_name(f'({name[0]} {name[2:]}')
 
 
 def named_sign(defop, types):

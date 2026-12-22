@@ -78,12 +78,22 @@ Eine Liste aus `Meter` ist kein eigener Typ:
 (defop + [(a (List Meter)) (b (List Meter))] -> (List Meter) a)
 ```
 
-Neben einem eigenen Typ darf sie stehen:
+Neben einem eigenen Typ darf sie stehen, und ebenso eine `Option`:
 
 ```fuga clean value=2
 (defrecord Meter (wert Float))
 (defop + [(a Meter) (b (List Meter))] -> (List Meter) (append b [a]))
 (count (+ (Meter :wert 1.0) [(Meter :wert 2.0)]))
+```
+
+```fuga clean value=3.0
+(defrecord Meter (wert Float))
+(defop + [(a (Option Meter)) (b Meter)] -> Meter
+  (match a
+    ((None) b)
+    ((Some m) (Meter :wert (+ m.wert b.wert)))))
+(let [m (+ (Some (Meter :wert 1.0)) (Meter :wert 2.0))]
+  m.wert)
 ```
 
 Mit drei Parametern, und ein `+` mit einem:
@@ -113,6 +123,20 @@ Mit einer Typvariable, auch in einem größeren Typ:
 ```fuga finding=E-NAME-04@2
 (defrecord Meter (wert Float))
 (defop * [(k (List t)) (m Meter)] -> Meter m)
+```
+
+Ein Typ mit Vorsatz ist keine ([[MOD-22]]):
+
+```fuga clean value=3.0
+(module haupt)
+(use geo :as g)
+(defop + [(a g/Meter) (b g/Meter)] -> g/Meter
+  (g/Meter :wert (+ a.wert b.wert)))
+(let [m (+ (g/Meter :wert 1.0) (g/Meter :wert 2.0))]
+  m.wert)
+;; ---
+(module geo)
+(defrecord Meter (wert Float))
 ```
 
 Mit einem benannten Parameter:
@@ -147,7 +171,8 @@ def sign_types(defop):
     positional, named = param_parts(parts[1])
     types = [p.items[1] for p in positional]
     counts = (1, 2) if text_of(parts[0]) == '-' else (2,)
-    if named or len(types) not in counts or any(lower for typ in types for lower in lower_names(typ)):
+    variables = [n for typ in types for n in lower_names(typ) if n.text.rpartition('/')[2][:1].islower()]    # g/Meter is a type (MOD-22)
+    if named or len(types) not in counts or variables:
         return None
     return types
 
