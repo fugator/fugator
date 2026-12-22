@@ -119,6 +119,22 @@ An einen Event-Port sendet eine Island Events vom Typ, den er nennt, hier `Note`
   (send 60 -> noten))
 ```
 
+Ein Leser liest dort Events dieses Typs: Ein `for-each` kennt die Felder von `n`, und ohne eine Nachricht gibt `sum` 0.0 ([[COLL-50]]):
+
+```fuga clean value=0.0,1.0,1.0
+(defrecord Note (lautheit Float))
+(defisland klang :tick 120 :out [(noten (Events Note))]
+  (send (Note :lautheit 0.5) -> noten))
+(sum (for-each [n (port klang noten)] n.lautheit))
+```
+
+```fuga finding=E-TYP-11@4
+(defrecord Note (lautheit Float))
+(defisland klang :tick 120 :out [(noten (Events Note))]
+  (send (Note :lautheit 0.5) -> noten))
+(sum (for-each [n (port klang noten)] n.hoehe))
+```
+
 Der Name eines Eingangs hat den Typ dessen, was er liest ([[PORT-20]]); hier ist `b` im Körper von `licht` ein `Betrieb`:
 
 ```fuga clean value=0.0,0.0,1.0
@@ -130,7 +146,16 @@ Der Name eines Eingangs hat den Typ dessen, was er liest ([[PORT-20]]); hier ist
 (port licht hell)
 ```
 
-Nennt ein Eingang einen anderen Typ als der Ausgang, den er liest, fragt [[NR-135]], was gilt. Einen Port, dessen Typ eine Funktion ist, kennt das Modell nicht; dort hält es an (Kasten `signatures` in [[20-expressions]]):
+Nennt ein Eingang einen anderen Typ als der Ausgang, den er liest, fragt [[NR-135]], was gilt.
+
+Der Typ im Eintrag ist ein Typ wie jeder, auch wenn niemand den Port liest; einer `List` fehlt hier ihr Argument ([[TYPE-09]]):
+
+```fuga finding=E-TYP-03@1
+(defisland a :tick 60 :out [(xs (List))]
+  (nothing))
+```
+
+Einen Port, dessen Typ eine Funktion ist, kennt das Modell nicht; dort hält es an (Kasten `signatures` in [[20-expressions]]):
 
 ```fuga clean open=signatures
 (defisland a :tick 60 :out [(f (Fn [Int] Int) :init (fn [x] x))]
@@ -139,7 +164,7 @@ Nennt ein Eingang einen anderen Typ als der Ausgang, den er liest, fragt [[NR-13
 
 ## Modell
 
-Den Typ eines Ports liest der Prüfer der Typen aus seinem Eintrag, wie den eines Parameters ([[54-types]]), einmal je Eintrag; ein Event-Port hat den Typ `(Events T)`, und ein Wert, den eine Island an ihn sendet, ist ein Event vom Typ `T`. Den Typ eines Wert-Ports gibt er einem Leser, der einen Ausgang einer Island des Programms liest, und dem Namen eines Eingangs, der von einer Island liest oder an den die Show sendet ([[PORT-20]], [[SRC-08]]). Was ein Leser als Events liest, von einem Event-Port oder mit `:read :all`, hat für ihn jeden Typ; wohin Events kommen dürfen, prüft [[61-ports]]. Am Wert eines `send` an einen eigenen Ausgang und an jedem `:init` erwartet er den Typ des Ports; was nicht passt, ist `E-TYP-09` ([[TYPE-04]]), und wo dort eine Zahl ohne Punkt auf ein `Float` trifft, hält das Modell an ([[NR-136]]). Ein Funktionstyp an einem Port hält das Modell an, ebenso ein Eingang, der einen anderen Typ nennt als der Port, den er liest ([[NR-135]]). Was ein Leser von `main`, von `show`, von einem Control, einem Trigger oder einem Gerät liest, hat für den Prüfer jeden Typ; das sagt [[72-sources]] nicht.
+Den Typ eines Ports liest der Prüfer der Typen aus seinem Eintrag, wie den eines Parameters ([[54-types]]), einmal je Eintrag; ein Event-Port hat den Typ `(Events T)`, und ein Wert, den eine Island an ihn sendet, ist ein Event vom Typ `T`. Diesen Typ gibt er einem Leser, der einen Ausgang einer Island des Programms liest, und dem Namen eines Eingangs, der von einer Island liest oder an den die Show sendet ([[PORT-20]], [[SRC-08]]), mit `:read :all` als `(Events T)`; wohin Events kommen dürfen, sagt [[61-ports]]. Am Wert eines `send` an einen eigenen Ausgang und am `:init` eines Wert-Ports erwartet er den Typ des Ports; was nicht passt, ist `E-TYP-09` ([[TYPE-04]]). Er wartet damit, bis alles, was das Programm sonst mit dem Wert tut, dessen Typ bestimmt hat; ist es dann noch eine Zahl ohne Punkt und der Port ein `Float`, hält das Modell an ([[NR-136]]). Steht ein `prev` über einem Wert, der Events sein kann, wartet auch die Prüfung seiner Zelle so lange, denn Events meldet dort [[PREV-13]]. Nennt ein Kopf zwei Ausgänge gleich, ist das `E-NAME-02` ([[PORT-02]]), und ihr Typ sagt nichts. Ein Funktionstyp an einem Port hält das Modell an, ebenso ein Eingang, der einen anderen Typ nennt als der Port, den er liest ([[NR-135]]). Was ein Leser von `main`, von `show`, von einem Control, einem Trigger oder einem Gerät liest, hat für den Prüfer jeden Typ; das sagt [[72-sources]] nicht.
 
 ```python
 def port_type(entry, t):
@@ -163,8 +188,9 @@ def value_type(entry, t):
 
 
 def read_type(entry, pairs, t):
-    """What a read of a value port gives: its type; events have any type."""
-    return ANY if is_events(entry) or all_read(pairs) else port_type(entry, t)
+    """What a read gives: the type of the port, with :read :all events of it."""
+    typ = port_type(entry, t)
+    return Con('Events', (typ,)) if all_read(pairs) and not is_events(entry) else typ
 
 
 def heads_of(t):
@@ -177,22 +203,39 @@ def island_output(names, t):
     """The entry of the output a (port q n) reads, where q is an island of the program; None otherwise."""
     q, n = names
     head = heads_of(t).get(q.text)
-    return None if head is None else next((e for e in entries(head, ':out') if e.name.text == n.text), None)
+    return None if head is None else own_output(head, n.text)
+
+
+def own_output(head, name):
+    """The entry of the output of this name; None where the head names none, or two (E-NAME-02): then its type says nothing."""
+    found = [e for e in entries(head, ':out') if e.name.text == name]
+    return found[0] if len(found) == 1 else None
 
 
 def own_port_type(node, got, t):
     """A send to an own output of an island: its value has the type of one value of the port."""
-    entry = next((e for n, e in t.facts.notes.get('own-sends', []) if n is node), None)
+    entry = next((own_output(head, node.items[3].text) for n, head in t.facts.notes.get('own-sends', []) if n is node), None)
     if entry is not None:
-        port_expect(value_type(entry, t), got, node.line, f'was die Island an {entry.name.text} sendet', t)
+        port_expect(value_type(entry, t), got, node.items[1], node.line, f'was die Island an {entry.name.text} sendet', t)
 
 
-def port_expect(want, got, line, what, t):
-    """A value at a port has the type of the port; where a number without a point meets a Float of the port, NR-136
-    asks whether it is a Float there (NUM-08) or a type error."""
-    if number_meets_float(want, got, t):
-        leave_open(t.facts, 'NR-136', f'{what} in Zeile {line} ist eine Zahl ohne Punkt an einem Port vom Typ Float')
-    t.expect(want, got, line, what)
+def init_type(entry, init, line, what, t):
+    """An :init has the type of its port; at events none stands (PORT-21), and its type says nothing more."""
+    got = type_of(init, t)
+    if not is_events(entry):
+        port_expect(port_type(entry, t), got, init, line, what, t)
+
+
+def port_expect(want, got, value, line, what, t):
+    """A value at a port has the type of the port. Whether a number without a point is a Float there (NUM-08) or a type
+    error, NR-136 asks; a number that is a Float by its other uses is none of these, so the uses of all names meet first."""
+    line = value.line if is_name(value) else line
+
+    def check():
+        if number_meets_float(want, got, t):
+            leave_open(t.facts, 'NR-136', f'{what} in Zeile {line} ist eine Zahl ohne Punkt an einem Port vom Typ Float')
+        t.expect(want, got, line, what)
+    t.at_end.append(check)
 
 
 def number_meets_float(want, got, t):
@@ -204,15 +247,18 @@ def number_meets_float(want, got, t):
 
 
 def type_entries(t):
-    """The :init of each output has the type of its port; the name of an input the type of what it reads, and its
-    :init the type of that port (PORT-20)."""
+    """The type of each output is read, and its :init has it; the name of an input has the type of what it reads, and
+    its :init the type of that port (PORT-20)."""
     for node in t.facts.notes.get('islands', []):
         for e in entries(island_head(node), ':out'):
+            port_type(e, t)
             if e.get(':init') is not None:
-                port_expect(port_type(e, t), type_of(e.get(':init'), t), e.get(':init').line, f'das :init von {e.name.text}', t)
+                init_type(e, e.get(':init'), e.get(':init').line, f'das :init von {e.name.text}', t)
     for b, e in t.facts.notes.get('inputs', []):
         entry = input_port(island_head(tree_at(t.facts, b.place)), e, t)
         if entry is None:
+            if text_of(e.get(':from')) == 'show':
+                t.own[b] = control_type(e.name.text, t)
             if e.get(':init') is not None:
                 type_of(e.get(':init'), t)
             continue
@@ -221,7 +267,7 @@ def type_entries(t):
             continue
         t.own[b] = read_type(entry, e.options, t)
         if e.get(':init') is not None:
-            port_expect(port_type(entry, t), type_of(e.get(':init'), t), e.get(':init').line, f'das :init von {e.name.text}', t)
+            init_type(entry, e.get(':init'), e.get(':init').line, f'das :init von {e.name.text}', t)
 
 
 def input_port(head, e, t):
@@ -234,9 +280,28 @@ def input_port(head, e, t):
 
 
 DEFINE.append(type_entries)
+
+
+def may_be_events(node, t):
+    """May the target of a prev be events, in a program that reads some?"""
+    if 'reads-events' not in t.facts.notes:
+        t.facts.notes['reads-events'] = (any(events_read(n, heads_of(t)) for n in t.facts.notes.get('port-reads', []))
+                                         or any(is_events(e) or all_read(e.options) for b, e in t.facts.notes.get('inputs', [])))
+    return t.facts.notes['reads-events'] and has_events(node, t.facts, heads_of(t)) is not False
+
+
+MAY_BE_EVENTS.append(may_be_events)
 ```
 
-Im Lauf hält ein Port Werte jedes Typs, den das Modell kennt: `Int`, `Float`, `Bool`, `String` und `Unit`, Records und Enums des Programms ([[56-records]]), Listen und Events davon; was ein späteres Kapitel von einem Typ der Bibliothek kennt, trägt es in `HOLDS` ein. Ein Wert, den der Prüfer der Typen nicht sah, weil er aus einem Leser kommt, der jeden Typ hat, oder weil das Drehbuch ihn schickt ([[SRC-08]]), kann einen anderen Typ haben als der Port, und einen Port, dessen Typ es nicht kennt, kann das Modell nicht prüfen; dort hält es an.
+Im Lauf hält ein Port Werte jedes Typs, den das Modell kennt: `Int`, `Float`, `Bool`, `String` und `Unit`, Records und Enums des Programms ([[56-records]]), Listen und Events davon; was ein späteres Kapitel von einem Typ der Bibliothek kennt, trägt es in `HOLDS` ein. Ein Wert, den der Prüfer der Typen nicht sah, weil er aus einem Leser kommt, der jeden Typ hat, oder weil das Drehbuch ihn schickt ([[SRC-08]]), kann einen anderen Typ haben als der Port, und einen Port, dessen Typ es nicht kennt, kann das Modell nicht prüfen; dort hält es an. Ein Ausgang von `main` hat keinen Eintrag, der einen Typ nennt; bis der Prüfer den Typ dessen kennt, was ein Leser von `main` liest ([[PORT-34]]), trägt er nur die Typen aus `KINDS`, und an einem Record hält das Modell an:
+
+```fuga clean open=signatures ticks=2
+(defrecord Punkt (x Int))
+(defisland b :tick 60 :in [(p Punkt :from main :init (Punkt :x 0))] :out [(n Int :init 0)]
+  (send p.x -> n))
+(send (Punkt :x 1) -> p)
+(port b n)
+```
 
 ```python
 KINDS = {'Int': int, 'Float': float, 'Bool': bool, 'String': str, 'Unit': Unit}    # the values of these types, as the model holds them
@@ -250,11 +315,17 @@ def port_kind(entry):
 
 
 def of_port(entry, value, what, trees):
-    """The value, where it has the type of the port; else the model stops."""
+    """The value, where it has the type of the port; else the model stops. trees: those whose records and enums the
+    port carries; None for a port of main, which carries only KINDS (carried_from)."""
     typ = entry.type.items[1] if is_events(entry) and len(entry.type.items) == 2 else entry.type
-    if holds(value, typ, program_types(trees)) is not True:
+    if (type(value) is not port_kind(entry)) if trees is None else holds(value, typ, program_types(trees)) is not True:
         not_modelled('signatures', f'{what}: {show_value(value)} an den Port {entry.name.text} vom Typ {text_of(entry.type)}')
     return value
+
+
+def carried_from(sender, islands):
+    """For of_port: the trees of the program; None for main, whose readers have any type for the checker (PORT-34)."""
+    return None if sender == 'main' else islands.trees
 
 
 @functools.lru_cache(maxsize=32)

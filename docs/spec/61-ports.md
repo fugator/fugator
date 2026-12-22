@@ -62,7 +62,7 @@ def scan_control(node, scope, owner, facts):
 @typer('port', 'control')
 def type_read(node, t):
     """A reader of an output of an island of the program: what it reads and its :init have the type of the port
-    (PORT-17). Of main, show, a Control, a trigger and a device it reads any type (box signatures in
+    (PORT-17). Of main, show, a Control (control_type), a trigger and a device it reads any type (box signatures in
     20-expressions), and its :init is typed like any expression."""
     parts = read_parts(node, 2 if node.items[0].text == 'port' else 1)
     if parts is None:
@@ -72,48 +72,44 @@ def type_read(node, t):
     if entry is None:
         if init is not None:
             type_of(init, t)
-        return ANY
+        return control_type(parts[0][-1].text, t) if parts[0][0].text == 'show' or len(parts[0]) == 1 else ANY
     if init is not None:
-        port_expect(port_type(entry, t), type_of(init, t), init.line, f'das :init am Leser von {entry.name.text}', t)
+        init_type(entry, init, init.line, f'das :init am Leser von {entry.name.text}', t)
     return read_type(entry, parts[1], t)
 ```
 
-Welchen Typ hat, was ein Leser von einem Control liest? Das fragt [[NR-137]], und bis zur Antwort hat es für den Prüfer jeden Typ. Steht der Leser eines Controls mit `:default` in einer Rechnung oder einem Vergleich aus [[20-expressions]], als Zweig eines `if` oder in einer Liste neben einem Wert, dessen Typ nicht zu dem des `:default` passt, etwa neben einer Zahl ohne Punkt, hängt an der Antwort, was der Prüfer dort sagt, und das Modell hält an der Frage an. Steht er tiefer, etwa hinter einem `let`, oder liest ihn ein Eingang `(c Typ :from show)`, sieht `control_beside` es nicht; dann hält das Modell erst im Lauf an, wo die Arten nicht passen.
+Welchen Typ hat, was ein Leser von einem Control liest? Das fragt [[NR-137]], und bis zur Antwort hat es für den Prüfer jeden Typ. Damit das Modell an der Frage anhält, wo sie etwas ändert, liest der Prüfer ein Programm mit einem `:default` zweimal: einmal so, und einmal hat, was ein Leser liest, den Typ des `:default`, wie er für sich steht. Kommt beim zweiten Mal ein Befund oder ein Halt dazu, fällt ein Befund weg oder hat eine Zahl ohne Punkt einen anderen Typ, hängt an der Antwort, was das Programm gibt.
 
 ```python
-def control_beside(facts):
-    """A reader of a Control with a :default, (control c) or (port show c), as an argument of + - * / < = beside a
-    value, as a branch of an if beside the other, or in a list beside an element, whose type does not fit the type of
-    the :default: whether the read has that type, NR-137 asks, and the answer would change what the checker says."""
-    for node in facts.notes.get('control-reads', []) + facts.notes.get('port-reads', []):
-        name = node.items[1] if node.items[0].text == 'control' else node.items[2] if node.items[1].text == 'show' else None
-        control = island_heads(facts.top).outside.get(('show', name.text)) if is_name(name) else None
-        if control is None or text_of(control.type) != 'Control' or control.get(':init') is None or len(node.path) < 2:
-            continue
-        t = typing(facts)
-        want = resolved(t.types.get(control.get(':init').path, ANY))
-        if isinstance(want, Con) and want != ANY and any(not fits(other_type(s, t), want, t.trail) for s in beside(tree_at(facts, node.path[:-1]), node)):
-            leave_open(facts, 'NR-137', f'der Leser des Controls {name.text} in Zeile {node.line} neben einem Wert eines anderen Typs als sein :default')
+from dataclasses import replace
 
 
-def other_type(node, t):
-    """The type of what stands beside the reader; a number literal without a point is an Int, as it is where nothing
-    fixes it, even beside a reader of any type."""
-    return INT if is_number(node) and '.' not in node.text else resolved(t.types.get(node.path, ANY))
+def control_type(name, t):
+    """The type of what a reader of this Control reads: any type, and in the second typing (typed_controls) that of its
+    :default, where it has one."""
+    return t.facts.notes.get('control-types', {}).get(name, ANY)
 
 
-def beside(parent, node):
-    """What stands beside the node where their types must fit together (NUM-05 to NUM-07, TYPE-04, a list)."""
-    if is_call(parent) and is_name(parent.items[0]) and parent.items[0].text in ('+', '-', '*', '/', '<', '='):
-        return [s for s in parent.items[1:] if s is not node]
-    if is_call(parent) and is_name(parent.items[0]) and parent.items[0].text == 'if' and node in parent.items[2:]:
-        return [s for s in parent.items[2:] if s is not node]
-    if isinstance(parent, Seq) and parent.open == '[':
-        return [s for s in parent.items if s is not node]
-    return []
+def typed_controls(facts):
+    """Does what the checker says depend on the type of what a reader of a Control reads (NR-137)? It types the program
+    a second time with the type of each :default, which the declaration alone fixes: a finding more or less, a stop
+    more, or a number literal of another type, and the model stops."""
+    defaults = {n.items[1].text: option(read_parts(n, 1)[1], ':default') for n in facts.notes.get('controls', [])}
+    if not any(defaults.values()):
+        return
+    again = replace(facts, notes={k: list(v) if isinstance(v, list) else v for k, v in facts.notes.items()}, undetermined=[])
+    first = typing(facts)
+    again.notes['control-types'] = {name: final_type(d, first) for name, d in defaults.items() if d is not None}
+    second = typing(again)
+    kinds = {n.path: resolved(v) for n, v in second.literals}
+    differs = ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys()]
+               + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if resolved(v) != kinds[n.path]]
+               + [stop for stop in again.undetermined if stop not in facts.undetermined])
+    if differs:
+        leave_open(facts, 'NR-137', f'an dem Typ dessen, was ein Leser eines Controls liest, hängt: {min(differs)}')
 
 
-AFTER.append(control_beside)
+AFTER.append(typed_controls)
 ```
 
 Liest ein Leser einen Ausgang einer Island des Programms, haben, was er liest, und sein `:init` den Typ des Ports ([[PORT-17]]). Sonst liest der Prüfer der Typen das `:init` eines Lesers wie jeden Ausdruck, auch an einem `control`; ein Name, den dort nichts bindet, hält an `library`. Ein Control, das das Programm nicht deklariert, wäre `E-PORT-03` ([[PORT-18]]):
@@ -356,7 +352,38 @@ Events sind eine Sammlung, aber keine Liste ([[48-for-each]]). Die Aggregate wie
 (append [5] (port takt e))
 ```
 
-Was sonst mit Events geschieht, entscheiden die Typen, die das Modell nicht kennt, und es hält an (Kasten `signatures` in [[20-expressions]]): als Ziel von `append`, das [[COLL-23]] nur für Liste, `Seq` und Pool nennt, auch wo ein `for-each` über Events wieder Events gibt ([[EACH-03]]), in `filter` und `bounded` und als Element einer Liste:
+Was ein Leser als Events liest, hat für den Prüfer den Typ `(Events T)` ([[PORT-17]]). Ob Events auch dort stehen dürfen, wo eine Liste erwartet wird, sagt kein entschiedener Satz; an `first` und an einem Parameter vom Typ `(List Int)` hält das Modell an (Kasten `signatures` in [[20-expressions]]):
+
+```fuga clean open=signatures
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(first (port takt e))
+```
+
+```fuga clean open=signatures
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(defop f [(xs (List Int))] -> Int
+  (count xs))
+(let [es (port takt e)]
+  (f es))
+```
+
+Ebenso, wo die Events in einer Liste stecken:
+
+```fuga clean open=signatures
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(defop f [(xs (List (List Int)))] -> Int
+  (count xs))
+(f [(port takt e)])
+```
+
+An jeder anderen Stelle ist es der Typfehler, der dort sonst gilt, etwa in einer Rechnung:
+
+```fuga finding=E-TYP-09@2
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(+ (port takt e) 1)
+```
+
+Was sonst mit Events geschieht, sagt das Modell noch nicht, und es hält am selben Kasten an: als Ziel von `append`, das [[COLL-23]] nur für Liste, `Seq` und Pool nennt, auch wo ein `for-each` über Events wieder Events gibt ([[EACH-03]]), in `filter` und `bounded` und als Element einer Liste:
 
 ```fuga clean open=signatures
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
@@ -425,7 +452,7 @@ Ein `prev` über Events ist ein Fehler, denn Events leben einen Tick; wo der Pr�
 
 ## Senden
 
-`send` ist eine Wirkung; wie das Modell sie liest und ablegt, sagt [[62-effects]] ([[ADR-0041]]): Hinter dem Wert stehen `->` und der Name eines Ziels ([[PORT-13]]). Steht das `send` im Körper einer Island, auch in einem `fn`, der dort steht, prüft der Prüfer das Ziel mit `island_target`. Ein eigener Ausgang ist ein Ziel; was der Tick an ihn sendet, hat den Typ des Ports ([[PORT-17]]) und geht als Nachricht an die Leser des Ports, in der Folge des Sendens; `island_target` merkt sich dazu den Eintrag des Ausgangs. An `show` und `system` und an einer Deklaration hält das Modell an; heißt ein eigener Ausgang wie eine Deklaration, meint das `send` den Ausgang ([[PORT-36]]). Jeder andere Name ist kein Ziel ([[PORT-15]]), auch eine Island eines anderen Moduls nicht; benutzt das Modul ein Modul, das nicht im Programm steht, kann ein solcher Name von dort kommen, und der Prüfer meldet ihn nicht ([[MOD-52]]). Ein `use` eines Moduls der Bibliothek bringt ohne `:as` keinen Namen ([[MOD-06]]) und ändert daran nichts. In einem Ausdruck von `main` ist ein Ziel, das keine Island und keine Deklaration ist, ein Ausgang von `main` ([[PORT-32]]); `main_target` merkt sich, welches `send` an einen solchen Ausgang sendet und welches an eine Island ([[PORT-33]]). Wo keine Wirkung stehen darf, im Körper eines `fn` ([[FN-02]]), im Startwert eines `prev` ([[PREV-10]]), im `:init` eines Lesers ([[PORT-31]]), hinter `:key` ([[COLL-58]]) und in einem Delegate ([[COLL-30]]), meldet das Modell ein `send` nicht als unrein ([[PURE-06]]); es hält dort an (Kasten `effect-purity` in [[62-effects]]), auch an einem `send` an den eigenen Ausgang.
+`send` ist eine Wirkung; wie das Modell sie liest und ablegt, sagt [[62-effects]] ([[ADR-0041]]): Hinter dem Wert stehen `->` und der Name eines Ziels ([[PORT-13]]). Steht das `send` im Körper einer Island, auch in einem `fn`, der dort steht, prüft der Prüfer das Ziel mit `island_target`. Ein eigener Ausgang ist ein Ziel; was der Tick an ihn sendet, hat den Typ des Ports ([[PORT-17]]) und geht als Nachricht an die Leser des Ports, in der Folge des Sendens; `island_target` merkt sich dazu den Kopf der Island. An `show` und `system` und an einer Deklaration hält das Modell an; heißt ein eigener Ausgang wie eine Deklaration, meint das `send` den Ausgang ([[PORT-36]]). Jeder andere Name ist kein Ziel ([[PORT-15]]), auch eine Island eines anderen Moduls nicht; benutzt das Modul ein Modul, das nicht im Programm steht, kann ein solcher Name von dort kommen, und der Prüfer meldet ihn nicht ([[MOD-52]]). Ein `use` eines Moduls der Bibliothek bringt ohne `:as` keinen Namen ([[MOD-06]]) und ändert daran nichts. In einem Ausdruck von `main` ist ein Ziel, das keine Island und keine Deklaration ist, ein Ausgang von `main` ([[PORT-32]]); `main_target` merkt sich, welches `send` an einen solchen Ausgang sendet und welches an eine Island ([[PORT-33]]). Wo keine Wirkung stehen darf, im Körper eines `fn` ([[FN-02]]), im Startwert eines `prev` ([[PREV-10]]), im `:init` eines Lesers ([[PORT-31]]), hinter `:key` ([[COLL-58]]) und in einem Delegate ([[COLL-30]]), meldet das Modell ein `send` nicht als unrein ([[PURE-06]]); es hält dort an (Kasten `effect-purity` in [[62-effects]]), auch an einem `send` an den eigenen Ausgang.
 
 ```python
 def island_of(scope):
@@ -440,7 +467,7 @@ def island_target(node, target, head, facts):
     if target in ('show', 'system'):
         leave_open(facts, 'builtin-targets', f'send an {target} in Zeile {node.line}')
     elif target in outputs:                               # the own output, also where a declaration has its name (PORT-36)
-        facts.note('own-sends', (node, next(e for e in entries(head, ':out') if e.name.text == target)))
+        facts.note('own-sends', (node, head))
     elif declared:
         leave_open(facts, 'sources', f'send an {target} in Zeile {node.line}')
     elif not from_outside(node, facts):                   # else the module may bring it (MOD-52)

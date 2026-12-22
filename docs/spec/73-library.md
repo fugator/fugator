@@ -253,7 +253,7 @@ Was ein Aufruf ergibt, der so wartet, ist eine Zahl, ein Vektor, eine Farbe oder
   v.y)
 ```
 
-Was eine Island liest, hat jeden Typ (Kasten `signatures` in [[20-expressions]]); neben einem Vektor rechnet es, wie die Tabelle sagt ([[LIB-34]]):
+Was `main` von einer Island liest, hat den Typ des Ports ([[PORT-17]]); neben einem Vektor rechnet es, wie die Tabelle sagt ([[LIB-34]]):
 
 ```fuga clean value=1.0,4.0,4.0,4.0
 (defisland a :tick 60 :out [(n Float :init 0.5)] (send 2.0 -> n))
@@ -531,7 +531,7 @@ Hat ein Argument einen Typ, den nur die Bibliothek kennt, sagt sie, was der Aufr
 
 ## `merge`
 
-`merge` ist eingebaut und in keinem Modul ([[LIB-02]]); was er tut, sagt [[EACH-33]] in [[48-for-each]]. Dazu tragen Events die Position jedes Werts in der Tick-Ordnung ([[ISLAND-08]]): die Nachricht, aus der er kommt ([[PORT-04]]), oder im Ergebnis eines `for-each` die seines Elements ([[EACH-03]]). Der Prüfer sieht nicht, dass die Argumente Events sind (Kasten `signatures` in [[20-expressions]]); was er von ihren Typen weiß, muss gleich sein, sonst entscheidet die Signatur von `merge`, und die kennt das Modell nicht. Ebenso ohne Argument, über anderes als Events und über Werte verschiedener Art. Das Modell ordnet die Werte nach ihrer Position und an derselben Position nach dem Argument; zwei Werte eines Arguments stehen nie an derselben Position, denn jede Nachricht und jedes Element hat seine eigene.
+`merge` ist eingebaut und in keinem Modul ([[LIB-02]]); was er tut, sagt [[EACH-33]] in [[48-for-each]]. Dazu tragen Events die Position jedes Werts in der Tick-Ordnung ([[ISLAND-08]]): die Nachricht, aus der er kommt ([[PORT-04]]), oder im Ergebnis eines `for-each` die seines Elements ([[EACH-03]]). Der Prüfer prüft nicht, dass die Argumente Events sind, und was `merge` ergibt, hat für ihn jeden Typ (Kasten `signatures` in [[20-expressions]]); was er von den Typen der Argumente weiß, muss gleich sein, sonst entscheidet die Signatur von `merge`, und die kennt das Modell nicht. Ebenso ohne Argument, über anderes als Events und über Werte verschiedener Art. Das Modell ordnet die Werte nach ihrer Position und an derselben Position nach dem Argument; zwei Werte eines Arguments stehen nie an derselben Position, denn jede Nachricht und jedes Element hat seine eigene.
 
 ```python
 @scanner('merge')
@@ -544,7 +544,7 @@ def scan_merge(node, scope, owner, facts):
 
 @typer('merge')
 def type_merge(node, t):
-    """Events: the checker does not see them (box signatures); two arguments whose types do not fit together stop."""
+    """Whether the arguments are events the checker does not ask, and the result has any type (box signatures); two arguments whose types do not fit together stop."""
     kinds = [type_of(a, t) for a in node.items[1:]]
 
     def check():

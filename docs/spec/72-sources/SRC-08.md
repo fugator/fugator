@@ -38,7 +38,7 @@ Das Beispiel von P2 schickt Fälle eines Enums. Ein Port trägt sie wie jeden Ty
 [0, 0, 2, 2]
 ```
 
-Schickt das Drehbuch an diesen Eingang eine Zahl, sieht das der Prüfer der Typen nicht, denn was das Drehbuch schreibt, ist kein Ausdruck des Programms ([[ADR-0091]]); das Modell hält an, wenn die Zahl ankommt (Kasten `signatures` in [[20-expressions]]):
+Schickt das Drehbuch an diesen Eingang eine Zahl, sieht das der Prüfer der Typen nicht, denn was das Drehbuch schreibt, ist kein Ausdruck des Programms ([[ADR-0091]]); das Modell hält an, wenn der Lauf beginnt (Kasten `signatures` in [[20-expressions]]):
 
 ```fuga clean open=signatures
 (defenum Befehl (Leeren))
