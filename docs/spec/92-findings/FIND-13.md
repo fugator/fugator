@@ -39,6 +39,18 @@ Ist der Aufruf richtig, ist das leere `(list)` ein Fehler:
 (if (count (list)) 1)
 ```
 
+Steht dort ein Name, gilt dasselbe:
+
+```fuga finding=E-FORM-02@2
+(let [xs (list)]
+  (if xs 1))
+```
+
+```fuga finding=E-TYP-01@1,E-FORM-02@2
+(let [xs (list)]
+  (if (count xs) 1))
+```
+
 Auch ein Literal, das nur als `Float` erlaubt wäre ([[NUM-12]]), wartet dort auf die Reparatur:
 
 ```fuga finding=E-FORM-02@1

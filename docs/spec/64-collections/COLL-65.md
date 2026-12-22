@@ -43,7 +43,8 @@ Falsch ist das Ziel, also steht der Befund dort ([[FIND-07]]):
 
 ```fuga finding=E-SAMMLUNG-08@2
 (append
-  (range 3) [1])
+  (range 3)
+  [1])
 ```
 
 ## Modell

@@ -103,7 +103,8 @@ Ist ein bestimmtes Argument das falsche, steht der Befund bei ihm, wie das Ziel 
 
 ```fuga finding=E-SAMMLUNG-08@2
 (append
-  (range 3) [1])
+  (range 3)
+  [1])
 ```
 
 Was bei den Typen falsch ist, sagen [[TYPE-26]] bis [[TYPE-29]], beim Lesen [[READ-24]] und [[READ-25]], bei einem Kreis [[CYCLE-04]].
