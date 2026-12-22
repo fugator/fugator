@@ -36,6 +36,10 @@ pub(super) enum Later {
         values: Vec<(Option<usize>, usize)>,
         paired: bool,
     },
+    /// A single word in a pattern over a value of this type.
+    Word { of: Type, leaf: usize },
+    /// The `match` over a value of this type.
+    Matched { of: Type, id: usize },
     /// `=` or `<` over two values of this type.
     Compared { of: Type, less: bool, line: u32 },
     /// A form that yields no function (FN-29), or a cell that holds none (FN-27).
@@ -54,12 +58,10 @@ impl Checker<'_, '_> {
     /// What waited for the types.
     pub(super) fn solve(&mut self) {
         let before = self.faults.len();
-        let nodes = self.tree.nodes();
-        let one_line = nodes.iter().all(|n| n.line == nodes[0].line);
-        let waiting = self.settle(one_line);
+        let waiting = self.settle();
         self.beside_an_open_type(&waiting);
         for later in waiting {
-            self.known_at_last(later, one_line);
+            self.known_at_last(later);
         }
         if self.faults.len() > before && self.functions.any_shared() {
             self.unstated(NUMBER_OF_FINDINGS);
@@ -68,7 +70,7 @@ impl Checker<'_, '_> {
 
     /// What gives a type once those before it are known, until none of it gets further. What
     /// still waits then.
-    fn settle(&mut self, one_line: bool) -> Vec<Later> {
+    fn settle(&mut self) -> Vec<Later> {
         let mut waiting = std::mem::take(&mut self.later);
         loop {
             let count = waiting.len();
@@ -77,7 +79,7 @@ impl Checker<'_, '_> {
                 let before = self.faults.len();
                 let settled = match &later {
                     Later::Arithmetic { args, result, line } => {
-                        self.arithmetic(args, *result, *line, one_line)
+                        self.arithmetic(args, *result, *line)
                     }
                     Later::Field {
                         of,
@@ -92,11 +94,15 @@ impl Checker<'_, '_> {
                         values,
                         paired,
                     } => self.with(*id, *of, *record, values, *paired),
+                    Later::Word { of, leaf } => self.word(*leaf, *of),
                     _ => false,
                 };
                 if !settled {
                     still.push(later);
-                } else if self.faults.len() > before && !one_line {
+                } else if self.faults.len() > before
+                    && !self.one_line
+                    && !matches!(later, Later::Word { .. })
+                {
                     self.unstated(LINE_OF_A_FINDING);
                 }
             }
@@ -110,7 +116,7 @@ impl Checker<'_, '_> {
     }
 
     /// `+ - * /` over arguments of these types, once they are known; whether they are.
-    fn arithmetic(&mut self, args: &[Type], result: Type, line: u32, one_line: bool) -> bool {
+    fn arithmetic(&mut self, args: &[Type], result: Type, line: u32) -> bool {
         let types: Vec<Type> = args.iter().map(|&t| self.types.now(t)).collect();
         if types.iter().any(|t| matches!(t, Type::Var(_))) {
             return false;
@@ -136,7 +142,7 @@ impl Checker<'_, '_> {
                 self.types.spoil(t);
             }
             self.types.spoil(result);
-            if !one_line {
+            if !self.one_line {
                 self.unstated(LINE_OF_A_FINDING);
             }
         }
@@ -170,10 +176,14 @@ impl Checker<'_, '_> {
     }
 
     /// What asks only which type a value has in the end.
-    fn known_at_last(&mut self, later: Later, one_line: bool) {
+    fn known_at_last(&mut self, later: Later) {
         let before = self.faults.len();
-        let (of, line) = match later {
-            Later::Arithmetic { .. } => return,
+        let of = match later {
+            Later::Arithmetic { .. } | Later::Word { .. } => return,
+            Later::Matched { of, id } => {
+                self.matched(id, of);
+                return;
+            }
             // Its type stays open, which has its finding, unless no one uses it (TYPE-13).
             Later::Field { id, .. } | Later::With { id, .. } => {
                 self.unsettled.push(id);
@@ -181,14 +191,14 @@ impl Checker<'_, '_> {
             }
             Later::Compared { of, less, line } => {
                 self.compared(of, less, line);
-                (of, line)
+                of
             }
             Later::NoFunction { of, code, line } => {
                 let of = self.types.now(of);
                 if self.types.is_function(of) {
                     self.fault(code, line);
                 }
-                (of, line)
+                of
             }
             Later::Do { of } => {
                 let of = self.types.now(of);
@@ -206,7 +216,7 @@ impl Checker<'_, '_> {
         };
         if self.faults.len() != before {
             self.types.spoil(of);
-            if !one_line && self.tree.nodes().iter().any(|n| n.line != line) {
+            if !self.one_line {
                 self.unstated(LINE_OF_A_FINDING);
             }
         }
@@ -313,7 +323,7 @@ impl Checker<'_, '_> {
             self.unstated(NUMBER_OF_FINDINGS);
         }
         let line = self.types.vars[open[0]].line;
-        if nodes.iter().any(|node| node.line != line) {
+        if !self.one_line {
             self.unstated(LINE_OF_A_FINDING);
         }
         self.fault("E-TYP-01", line);

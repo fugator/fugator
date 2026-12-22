@@ -56,7 +56,15 @@ impl Checker<'_, '_> {
                 }
             }
         }
-        let given = match (self.now(a.given), self.now(b.given)) {
+        let given = self.one_type(line, a, b);
+        if (self.faults.len(), self.torn.len()) != before && !same_line {
+            self.unstated(FINDINGS_ON_PREV_AND_IF);
+        }
+        given
+    }
+    /// The one type that two branches have (IF-01, TYPE-04), else `E-TYP-09` in this line.
+    pub(super) fn one_type(&mut self, line: u32, a: Node, b: Node) -> Given {
+        match (self.now(a.given), self.now(b.given)) {
             (Given::Typed(x), Given::Typed(y)) => {
                 let fits = match (x, y) {
                     (Type::Number(g), Type::Number(h)) => {
@@ -95,10 +103,6 @@ impl Checker<'_, '_> {
                 }
                 Given::Spoiled(x.any_type().or(y.any_type()))
             }
-        };
-        if (self.faults.len(), self.torn.len()) != before && !same_line {
-            self.unstated(FINDINGS_ON_PREV_AND_IF);
         }
-        given
     }
 }

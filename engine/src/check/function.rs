@@ -361,6 +361,7 @@ fn uncalled_with_a_call(scoped: &Scoped) -> bool {
             Role::Fn { .. }
                 | Role::Body { .. }
                 | Role::If { .. }
+                | Role::Caught
                 | Role::Apply(_)
                 | Role::Bare { .. }
         )

@@ -86,8 +86,8 @@ impl Defined {
 /// What a name builds: a value of this type, and for an enum that of this case.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Builder {
-    of: usize,
-    case: Option<usize>,
+    pub(super) of: usize,
+    pub(super) case: Option<usize>,
 }
 
 /// A definition as it is written: its name, and each field or case with the types behind it.
@@ -169,7 +169,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// The leaf of a name, other than `_`.
-    fn name(&self, node: usize) -> Option<&'a str> {
+    pub(super) fn name(&self, node: usize) -> Option<&'a str> {
         self.leaf(node)
             .filter(|text| leaf::kind(text) == Kind::Name)
     }
@@ -472,6 +472,14 @@ impl<'t, 'a> Walk<'t, 'a> {
             complete,
         };
         self.children(node, &walked, context);
+    }
+
+    /// How many parts the payload of the case has that it builds; none for a record.
+    pub(super) fn payload(&self, builder: Builder) -> Option<usize> {
+        match &self.out.types[builder.of].parts {
+            Parts::Enum(cases) => Some(cases[builder.case?].len()),
+            Parts::Record(_) => None,
+        }
     }
 
     /// The values among these items, each with the keyword before it, and whether the items are

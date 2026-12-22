@@ -4,7 +4,8 @@
 //! The engine meets parts in the order of reading (`scope/`): the first node of the tree whose
 //! part it lacks names the reason. The parts it has are the leaves that are values, the calls of
 //! the eight operators, `let`, `do`, the names they bind, `if`, `prev`, `reset-when`,
-//! `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls, and `|>`.
+//! `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls, `|>`,
+//! `defrecord`, `defenum`, `with` and `match`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
@@ -38,7 +39,6 @@ pub(crate) const UNKNOWN: &str = "unknown name";
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
         "for-each" => "for-each",
-        "match" => "match",
         "definterface" | "instance" | "derive" => "interfaces",
         "defisland" | "tick-rate" => "islands",
         "port" | "control" | "Control" => "ports",
@@ -55,7 +55,7 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         "Pen" | "Trigger" | "fired?" => SOURCES,
         // A core form, or a name of the library, without a call: no value the rules give.
         "reset-when" | "every-when" | "every" | "pulse-every" | "entered?" | "fn" | "defop"
-        | "|>" => LIBRARY,
+        | "with" | "match" | "|>" => LIBRARY,
         "or" | "and" | ">" | ">=" | "<=" | "min" | "max" | "clamp" | "abs" | "fract" | "round"
         | "ceil" | "floor" | "sqrt" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "rgb" | "rgba" | "vec2" | "vec3" | "ivec2" | "ivec3" | "dot" | "length"

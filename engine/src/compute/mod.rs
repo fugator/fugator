@@ -12,6 +12,7 @@
 //! - [`function`]: `fn` and calls of its value (`50-fn`);
 //! - [`defop`]: calls of a `defop` (`52-defop`);
 //! - [`record`]: the values of records and enums, and `with` (`56-records`);
+//! - [`matching`]: `match` (`58-match`);
 //! - [`instances`]: the instances that calls make;
 //! - [`cells`]: the state between two ticks.
 //!
@@ -29,6 +30,7 @@ mod defop;
 mod function;
 mod instances;
 mod literal;
+mod matching;
 mod names;
 mod operators;
 mod record;
@@ -93,7 +95,9 @@ struct Walk<'t, 'a> {
     begun: BTreeSet<Key>,
     /// For an `every-when`, the lanes in which its body runs.
     runs: BTreeMap<Key, Vec<bool>>,
-    /// For a branch, the lanes that enter it in this tick (ENTER-01).
+    /// For a `match`, for each branch the lanes that take it.
+    taken: BTreeMap<Key, Vec<Vec<bool>>>,
+    /// For a branch of an `if`, the lanes that enter it in this tick (ENTER-01).
     entering: BTreeMap<Key, Vec<bool>>,
     /// For an `every-when` that runs, the lanes whose context was entered since its last run
     /// (ENTER-08).
@@ -132,6 +136,7 @@ pub(crate) fn tick(
         written: Vec::new(),
         begun: BTreeSet::new(),
         runs: BTreeMap::new(),
+        taken: BTreeMap::new(),
         entering: BTreeMap::new(),
         since: BTreeMap::new(),
         called: BTreeMap::new(),
@@ -180,7 +185,8 @@ impl<'t> Walk<'t, '_> {
     }
 
     /// What a node does once its condition or its arguments are computed, before anything else in
-    /// it: an `if` sets the bits of its branches, a `reset-when` takes state away, an `every-when`
+    /// it: an `if` sets the bits of its branches, a `match` gives the names of its patterns their
+    /// values, a `reset-when` takes state away, an `every-when`
     /// decides whether its body runs, a call makes its instance. Once in the tick.
     fn begin(&mut self, at: Key, active: &[bool]) -> Result<(), &'static str> {
         if self.begun.contains(&at) {
@@ -192,6 +198,7 @@ impl<'t> Walk<'t, '_> {
                 then,
                 otherwise,
             } => self.begin_if(at, *condition, [*then, *otherwise], active),
+            Role::Match { value, branches } => self.begin_match(at, *value, branches, active),
             Role::ResetWhen { condition, body } => {
                 self.begin_reset_when(at, *condition, body, active)
             }
@@ -214,7 +221,7 @@ impl<'t> Walk<'t, '_> {
     }
 
     /// What the node needs before it can be computed under these lanes, as far as that can be said
-    /// by now: the branches of an `if` and the body of a `reset-when` or `every-when` once its
+    /// by now: the branches of an `if` or a `match` and the body of a `reset-when` or `every-when` once its
     /// condition is computed, and the body of a call once its arguments are.
     fn needs(&self, at: Key, active: &[bool]) -> Vec<Task> {
         let (instance, id) = at;
@@ -227,6 +234,7 @@ impl<'t> Walk<'t, '_> {
                 then,
                 otherwise,
             } => self.needs_of_if(at, *condition, [*then, *otherwise], active),
+            Role::Match { value, branches } => self.needs_of_match(at, *value, branches, active),
             Role::Prev { target, start } => self.needs_of_prev(at, *target, *start, active),
             Role::ResetWhen { condition, body } => {
                 self.needs_of_reset_when(at, *condition, body, active)
@@ -266,6 +274,7 @@ impl<'t> Walk<'t, '_> {
                 then,
                 otherwise,
             } => self.compute_if(at, *condition, [*then, *otherwise], &active),
+            Role::Match { branches, .. } => self.compute_match(at, branches, &active),
             Role::Prev { target, start } => self.compute_prev(at, *target, *start, &active),
             Role::ResetWhen { body, .. } => self.value_of_body(instance, body).clone(),
             Role::EveryWhen { body, .. } => self.compute_every_when(at, body, &active),

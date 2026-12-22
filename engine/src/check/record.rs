@@ -25,7 +25,7 @@ enum Equality {
 }
 
 impl<'t> Checker<'t, '_> {
-    fn leaf(&self, node: usize) -> Option<&'t str> {
+    pub(super) fn leaf(&self, node: usize) -> Option<&'t str> {
         match self.tree.nodes()[node].item {
             Item::Leaf(text) => Some(text),
             Item::Seq { .. } => None,

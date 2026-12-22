@@ -12,6 +12,7 @@
 //! - [`function`]: `fn` and calls of its value (`50-fn`);
 //! - [`defop`]: definitions and their calls (`52-defop`);
 //! - [`record`]: what builds a record or an enum, field paths and `with` (`56-records`);
+//! - [`matching`]: `match` (`58-match`);
 //! - [`types`]: the types themselves, and how two become one;
 //! - [`later`]: what can only be told once every type that is fixed is known.
 //!
@@ -50,6 +51,7 @@ mod defop;
 mod function;
 mod later;
 mod literal;
+mod matching;
 mod names;
 mod operators;
 mod record;
@@ -61,7 +63,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::Finding;
 use crate::read::{Item, Tree};
-use crate::scope::{CIRCLE, NAMES, Role, Scoped};
+use crate::scope::{CIRCLE, MATCH_ENTRY, NAMES, RECORD_FINDINGS, Role, Scoped};
 use function::Functions;
 use later::Later;
 use renew::RENEWED_CODE;
@@ -198,6 +200,9 @@ fn within(names: Option<(u32, u32)>, line: u32) -> bool {
 struct Checker<'t, 'a> {
     tree: &'t Tree<'a>,
     scoped: &'t Scoped,
+    /// Whether every expression of the program stands in one line; the definitions of records and
+    /// enums hold none.
+    one_line: bool,
     /// What the whole program says about its functions before any type is known.
     functions: Functions,
     /// What is known of each node, once the walk has seen it.
@@ -237,6 +242,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     let mut checker = Checker {
         tree,
         scoped,
+        one_line: in_one_line(tree, scoped),
         functions: Functions::of(tree, scoped),
         known: vec![UNSEEN; tree.nodes().len()],
         types: Types::default(),
@@ -300,7 +306,7 @@ impl Checker<'_, '_> {
     fn node(&mut self, id: usize) -> Node {
         let given = |given| Node { given, ..UNSEEN };
         match &self.scoped.roles[id] {
-            Role::Other | Role::Definition => UNSEEN,
+            Role::Other | Role::Definition | Role::Caught | Role::Pattern { .. } => UNSEEN,
             Role::Literal => self.check_literal(id),
             Role::Name(used) => self.check_name(id, *used),
             Role::Operator(op) => self.check_operator(id, *op),
@@ -310,6 +316,8 @@ impl Checker<'_, '_> {
                 then,
                 otherwise,
             } => self.check_if(id, [*condition, *then, *otherwise]),
+            Role::Match { value, branches } => self.check_match(id, *value, branches),
+            Role::Branch { value, pattern, .. } => self.check_pattern(*value, *pattern),
             Role::Prev { target, start } => self.check_prev(id, *target, *start),
             Role::ResetWhen { condition, body } => self.check_renewing(id, false, *condition, body),
             Role::EveryWhen {
@@ -403,6 +411,11 @@ impl Checker<'_, '_> {
             self.findings.clear();
             self.open = Some(boxed);
         }
+        // Beside an error, the rules on the bit of a branch in a start value or a `fn` may speak
+        // of a branch of a `match`, too; the model reads only those of an `if`.
+        if wrong && self.scoped.boxed == Some(MATCH_ENTRY) {
+            self.unstated(RECORD_FINDINGS);
+        }
         self.pointless_literals(wrong);
         Checked {
             findings: self.findings,
@@ -468,6 +481,15 @@ impl Checker<'_, '_> {
             }
         }
     }
+}
+
+/// Whether everything but the definitions of types stands in one line.
+fn in_one_line(tree: &Tree<'_>, scoped: &Scoped) -> bool {
+    let tops = tree.tops().iter();
+    let tops = tops.filter(|&&top| !matches!(scoped.roles[top], Role::Definition));
+    let mut lines = tops.flat_map(|&top| &tree.nodes()[top..scoped.ends[top]]);
+    let first = lines.next().map(|node| node.line);
+    lines.all(|node| Some(node.line) == first)
 }
 
 /// The reason to stop at a second finding of one code in one line: which question it is.

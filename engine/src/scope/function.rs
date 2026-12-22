@@ -69,6 +69,32 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.steps.push(Step::Function(node));
     }
 
+    /// Brings a name into sight that has its value from the start: a parameter, or a name in a
+    /// pattern, which has what `reads` gives. A core form is none (LET-10).
+    pub(super) fn bind(&mut self, form: usize, leaf: usize, reads: usize, frame: usize) -> usize {
+        let text = self.leaf(leaf).expect("a name");
+        let binding = self.out.bindings.len();
+        self.out.bindings.push(Binding {
+            name: leaf,
+            expression: leaf,
+            reads,
+            form,
+            looked: false,
+            outer: None,
+            twice: None,
+        });
+        self.sight
+            .entry(text)
+            .or_default()
+            .push((frame, 0, binding));
+        if CORE_FORMS.contains(&text) {
+            self.out
+                .findings
+                .push(finding("E-NAME-04", self.line(leaf)));
+        }
+        binding
+    }
+
     /// Brings the parameters of a `fn` or a `defop` into sight (DEFOP-13).
     pub(super) fn parameters(&mut self, form: usize, params: &[usize], frame: usize) -> Vec<usize> {
         let mut names = Vec::new();
@@ -79,25 +105,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             if leaf::kind(text) == Kind::Blank {
                 continue;
             }
-            let binding = self.out.bindings.len();
-            self.out.bindings.push(Binding {
-                name: param,
-                expression: param,
-                form,
-                looked: false,
-                outer: None,
-                twice: None,
-            });
+            let binding = self.bind(form, param, param, frame);
             names.push(binding);
-            self.sight
-                .entry(text)
-                .or_default()
-                .push((frame, 0, binding));
-            if CORE_FORMS.contains(&text) {
-                self.out
-                    .findings
-                    .push(finding("E-NAME-04", self.line(param)));
-            }
             match bound.get_mut(text) {
                 None => {
                     bound.insert(text, (binding, 1));

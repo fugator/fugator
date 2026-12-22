@@ -246,11 +246,11 @@ impl<'s> Program<'s> {
         (places, outer)
     }
 
-    /// Where the value of a name bound inside comes from: its expression, or for a parameter the
-    /// arguments of the calls inside.
+    /// Where the value of a name bound inside comes from: its expression, for a name in a pattern
+    /// the value that is matched, or for a parameter the arguments of the calls inside.
     fn values_of(&mut self, binding: usize, inside: &Inside) -> Vec<usize> {
         let of = &self.scoped.bindings[binding];
-        let (form, leaf) = (of.form(), of.expression);
+        let (form, leaf) = (of.form(), of.reads);
         let (params, calls) = match &self.scoped.roles[form] {
             Role::Fn { params, .. } => (params, self.calls.get(&form)),
             Role::Defop(defop) => (&self.scoped.defops[*defop].params, self.called.get(*defop)),

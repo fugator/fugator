@@ -198,7 +198,7 @@ impl Checker<'_, '_> {
             self.unstated(NUMBER_OF_FINDINGS);
         }
         let line = tree.nodes()[0].line;
-        if tree.nodes().iter().any(|node| node.line != line) {
+        if !self.one_line {
             self.unstated(LINE_OF_A_FINDING);
         }
         self.fault("E-TYP-10", line);

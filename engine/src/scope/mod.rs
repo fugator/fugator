@@ -10,6 +10,7 @@
 //! - [`function`]: `fn` (`50-fn`);
 //! - [`defop`]: definitions, their signatures and their calls (`52-defop`);
 //! - [`record`]: records and enums, what builds a value of one, and `with` (`56-records`);
+//! - [`matching`]: `match` and its patterns (`58-match`);
 //! - [`purity`]: where state arises over the calls (`53-purity`);
 //! - [`eager`]: which bindings a tick computes though nobody reads them (`INCR-01`, `INCR-27`).
 //!
@@ -23,6 +24,7 @@ mod branch;
 mod defop;
 mod eager;
 mod function;
+mod matching;
 mod names;
 mod purity;
 mod record;
@@ -44,6 +46,7 @@ use record::Builder;
 
 pub(crate) use defop::{Declared, Defop};
 pub(crate) use function::FN_FINDINGS;
+pub(crate) use matching::MATCH_ENTRY;
 pub(crate) use names::{CIRCLE, NAMES};
 pub(crate) use record::{Defined, KEYWORD_AS_VALUE, Parts, RECORD_FINDINGS};
 pub(crate) use state::{CIRCLE_THROUGH_PREV, MANY_FINDINGS};
@@ -193,6 +196,24 @@ pub(crate) enum Role {
         values: Vec<(Option<usize>, usize)>,
         paired: bool,
     },
+    /// A `match` (MATCH-09): the value, and the brackets of its branches.
+    Match { value: usize, branches: Vec<usize> },
+    /// The bracket of a branch of a `match`, the form that binds the names of its pattern: the
+    /// value that is matched, the pattern and the expression.
+    Branch {
+        value: usize,
+        pattern: usize,
+        expression: usize,
+    },
+    /// A name in a pattern, the expression of its binding (MATCH-02).
+    Caught,
+    /// A case in a pattern: its type, its number, and a pattern for each part of its payload
+    /// (MATCH-01).
+    Pattern {
+        of: usize,
+        case: usize,
+        parts: Vec<usize>,
+    },
     /// The leaf of a parameter of a `defop`, the expression of its binding: every call gives its
     /// instance the value.
     Param(Declared),
@@ -229,12 +250,15 @@ pub(crate) enum Target {
 pub(crate) struct Binding {
     /// The leaf of the name.
     pub(crate) name: usize,
-    /// Its `let`, or the `fn` or `defop` whose parameter it is.
+    /// Its `let`, the `fn` or `defop` whose parameter it is, or the branch of a `match` whose
+    /// pattern it stands in.
     form: usize,
     /// A `prev` looks back at it: it has a cell.
     pub(crate) looked: bool,
-    /// Its expression.
+    /// Its expression; for a parameter or a name in a pattern its leaf, which gets its value.
     pub(crate) expression: usize,
+    /// What it reads: its expression, or for a name in a pattern the value that is matched.
+    pub(crate) reads: usize,
     /// The binding in whose expression its `let` stands.
     outer: Option<usize>,
     /// Another binding of the same `let` has this name (LET-02).
@@ -315,6 +339,18 @@ impl Scoped {
         .collect()
     }
 
+    /// Whether a node with such a role stands in a branch of a `match`.
+    pub(crate) fn in_a_match(&self, wanted: impl Fn(&Role) -> bool) -> bool {
+        // The nodes are in reading order: where the outermost branch around a node ends.
+        let mut end = 0;
+        self.roles.iter().enumerate().any(|(node, role)| {
+            if matches!(role, Role::Branch { .. }) {
+                end = end.max(self.ends[node]);
+            }
+            node < end && wanted(role)
+        })
+    }
+
     /// The place of the cell that the value of this expression goes into: the name it is bound
     /// to, where a `prev` looks back at that name.
     pub(crate) fn cell_of(&self, expression: usize) -> Option<usize> {
@@ -340,6 +376,8 @@ struct Context {
 enum Step {
     Enter(usize, Context),
     Leave(usize),
+    /// A branch of a `match`: its bracket, the value and the context of the `match`.
+    Branch(usize, usize, Context),
     /// The expressions of this many pairs of a `let` are behind.
     Ready(usize, usize),
     Body(usize),
@@ -421,6 +459,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             match step {
                 Step::Enter(node, context) => self.enter(node, context)?,
                 Step::Leave(node) => self.out.order.push(node),
+                Step::Branch(node, value, context) => self.branch_of_a_match(node, value, context)?,
                 Step::Ready(frame, pairs) => self.frames[frame].ready = pairs,
                 Step::Body(frame) => self.frames[frame].in_body = true,
                 Step::Start(start) => self.starts.push(start),
@@ -507,6 +546,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             "let" => self.binding_form(node, children, context),
             "if" => {
                 self.condition_form(node, children, context);
+                Ok(())
+            }
+            "match" => {
+                self.match_form(node, children, context);
                 Ok(())
             }
             "prev" => self.state_form(node, children, context),
@@ -674,6 +717,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
     walk.unread_parts();
     walk.circles();
     walk.purity()?;
+    walk.bits_of_matches();
     let called = walk.out.roles.iter().any(|role| {
         matches!(
             role,

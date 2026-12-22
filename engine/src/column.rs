@@ -110,6 +110,15 @@ impl Data {
         &of.fields[number.expect("the checker passes only fields of the record")]
     }
 
+    /// The number of the case in each lane, and the parts of the payload of this case; nothing
+    /// where no lane has the case.
+    pub(crate) fn payload(&self, case: usize) -> (&[usize], &[Data]) {
+        let Data::Case(of) = self else {
+            unreachable!("the checker finds cases only in enums")
+        };
+        (&of.case, of.payloads[case].as_deref().unwrap_or(&[]))
+    }
+
     /// The record with other values in these fields (REC-09).
     pub(crate) fn with<'n>(&self, new: impl IntoIterator<Item = (&'n str, Data)>) -> Data {
         let Data::Record(of) = self else {

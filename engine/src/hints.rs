@@ -19,7 +19,7 @@ use std::collections::{BinaryHeap, HashSet};
 use crate::Finding;
 use crate::check::RENEWED;
 use crate::read::{Item, Tree};
-use crate::scope::{FN_FINDINGS, NAMES, Role, Scoped, Target};
+use crate::scope::{FN_FINDINGS, NAMES, RECORD_FINDINGS, Role, Scoped, Target};
 
 /// Where a node stands: how many bodies of a `reset-when` and of an `every-when` are around it.
 #[derive(Clone, Copy, Default)]
@@ -31,8 +31,9 @@ struct Depth {
 struct Places {
     parent: Vec<Option<usize>>,
     depth: Vec<Depth>,
-    /// For each node that is the expression of a binding, that binding.
-    bound: Vec<Option<usize>>,
+    /// For each node the bindings that read it: that of a `let` or a parameter, or the names in the
+    /// patterns of a `match` over it.
+    bound: Vec<Vec<usize>>,
     /// For each binding the leaves of its uses, and whether a `prev` looks back at it there.
     uses: Vec<Vec<(usize, bool)>>,
 }
@@ -42,7 +43,7 @@ fn places(tree: &Tree<'_>, scoped: &Scoped) -> Places {
     let mut out = Places {
         parent: vec![None; nodes.len()],
         depth: vec![Depth::default(); nodes.len()],
-        bound: vec![None; nodes.len()],
+        bound: vec![Vec::new(); nodes.len()],
         uses: vec![Vec::new(); scoped.bindings.len()],
     };
     // A node comes before what stands in it.
@@ -69,7 +70,7 @@ fn places(tree: &Tree<'_>, scoped: &Scoped) -> Places {
         }
     }
     for (binding, of) in scoped.bindings.iter().enumerate() {
-        out.bound[of.expression] = Some(binding);
+        out.bound[of.reads].push(binding);
     }
     let through_prev: HashSet<usize> = scoped
         .roles
@@ -109,7 +110,7 @@ fn spread(
         if let Some(parent) = places.parent[node] {
             queue.push(Reverse((value, parent)));
         }
-        if let Some(binding) = places.bound[node] {
+        for &binding in &places.bound[node] {
             for &(used, through_prev) in &places.uses[binding] {
                 if follow(binding, through_prev) {
                     queue.push(Reverse((value, used)));
@@ -343,6 +344,12 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
             scoped.roles[id],
             Role::If { .. } | Role::ResetWhen { .. } | Role::EveryWhen { .. }
         );
+    }
+    // Whether a function called in a branch of a `match` is called in another context, the rules on
+    // the hint say (FN-18), but the model gives none there.
+    let called = |role: &Role| matches!(role, Role::Apply(_) | Role::Call { .. });
+    if !sources.is_empty() && scoped.in_a_match(called) {
+        scoped.unstated.get_or_insert(RECORD_FINDINGS);
     }
     // Without a context in the program, no call stands in another one, and without a call of
     // the value of a name no function is called at all.
