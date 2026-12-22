@@ -59,7 +59,7 @@ Steht vorn kein Name, fehlt einem Schlüsselwort sein Wert oder fehlt nach dem K
 (defisland a :tick 120)
 ```
 
-Auch so ist `a` eine Island des Programms. Wer von ihr liest, liest nicht von einer Quelle außerhalb, und das Modell hält dort nicht am Kasten `sources` ([[61-ports]]):
+Auch so ist `a` eine Island des Programms. Wer von ihr liest, bekommt kein `E-PORT-03` ([[PORT-44]]):
 
 ```fuga finding=E-FORM-03@1
 (defisland a)

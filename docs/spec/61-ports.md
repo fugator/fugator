@@ -177,7 +177,7 @@ Eine Deklaration, die nicht so dasteht oder nicht auf oberster Ebene steht, kenn
 (Control c :default)
 ```
 
-Wo das Modell anhält, weil es eine Quelle, eine Angabe oder einen Typ nicht kennt, legt es fest, wenn der Gang fertig ist: Eine Quelle, die weder eine Island des Programms noch `show`, ein Gerät, das das Modell kennt, oder ein Trigger ist ([[72-sources]]), und `:to` und `:on` halten am Kasten `sources` unten; eine Island, die falsch geschrieben ist, ist eine Island des Programms, und der Prüfer meldet sie ([[ISLAND-14]], [[PORT-01]]), `:read :interpolated` am Kasten `library` in [[20-expressions]]. Was das Modell von einer Deklaration `Control` nicht kennt, sagt [[72-sources]]. Eine Angabe, die zweimal steht, eine, die ein Leser nicht kennt, eine Lese-Art, die es nicht gibt, und ein `:offset`, das keine Zahl ist, sagt die Signatur von `port`, und die kennt das Modell nicht (Kasten `signatures` in [[20-expressions]]). `:read :all` an einem Control meldet die Signatur auch ([[PORT-41]]).
+Wo das Modell anhält, weil es eine Quelle, eine Angabe oder einen Typ nicht kennt, legt es fest, wenn der Gang fertig ist: `:read :interpolated` am Kasten `library` in [[20-expressions]]. Was das Modell von einer Deklaration `Control` nicht kennt, sagt [[72-sources]]. Eine Angabe, die zweimal steht, eine, die ein Leser nicht kennt, eine Lese-Art, die es nicht gibt, ein `:offset`, das keine Zahl ist, und `:on` an einem Eingang sagt die Signatur von `port`, und die kennt das Modell nicht (Kasten `signatures` in [[20-expressions]]). `:read :all` an einem Control meldet die Signatur auch ([[PORT-41]]).
 
 ```python
 READS = (':read', ':init', ':offset')
@@ -524,11 +524,12 @@ Hier nennt `use` Module der Bibliothek ([[LIB-01]]); ohne `:as` bringt ein solch
   (send 1.0 -> files))
 ```
 
-Ein `send` an eine Deklaration, hier das Gerät `qlab` aus 34-protokolle:
+Ein `send` an eine Deklaration, hier das Gerät `qlab` aus 34-protokolle ([[DEVICE-90]]):
 
-```fuga open=sources
+```fuga clean value=() ticks=1
 (OscOut qlab :address "10.0.0.5" :port 53000)
-(defisland a :tick 60 :out [(n Int :init 0)] (send 1.0 -> qlab))
+(defisland a :tick 60 (send (osc "/go") -> qlab))
+(nothing)
 ```
 
 ![[PORT-13]]
@@ -627,8 +628,10 @@ def declaration_of(name, facts):
 
 
 def of_known_kind(name, facts):
-    """Does a declaration of a kind the model knows have this name? At any other it stops already (box library)."""
-    return declaration_of(name, facts) is not None and declaration_of(name, facts).items[0].text in SCANNERS
+    """Does a declaration of a kind the model knows have this name, written as one? At any other it stops already (box
+    library)."""
+    declared_as = declaration_of(name, facts)
+    return declared_as is not None and declared_as.items[0].text in SCANNERS and read_parts(declared_as, 1) is not None
 
 
 def named_targets(facts):
@@ -863,7 +866,7 @@ Die Typen der Parameter liest der Prüfer nicht (Kasten `signatures`). Ob `x` Ev
 
 ## Zustand aus Nachrichten von außen
 
-Logik mit Zustand über Nachrichten von außen steht auf oberster Ebene einer Island auf dem Raster (kern 7 Nr. 11); in einem Zweig oder im Bildtakt gibt `check` einen Hinweis ([[ISLAND-37]] bis [[ISLAND-39]] in [[60-islands]]). Von außen kommen die Events eines Geräts ([[72-sources]]); eine Island des Programms, `main` und `show` mit ihren Controls und Triggern sind keine Quelle von außen. Andere Deklarationen wie `WebSocket`, `OscIn` oder `Tracker` kennt das Modell nicht und hält vorher an (Kasten `library`).
+Logik mit Zustand über Nachrichten von außen steht auf oberster Ebene einer Island auf dem Raster (kern 7 Nr. 11); in einem Zweig oder im Bildtakt gibt `check` einen Hinweis ([[ISLAND-37]] bis [[ISLAND-39]] in [[60-islands]]). Von außen kommen die Events eines Geräts ([[72-sources]]); eine Island des Programms, `main` und `show` mit ihren Controls und Triggern sind keine Quelle von außen. Andere Deklarationen wie `WebSocket` oder `Tracker` kennt das Modell nicht und hält vorher an (Kasten `library`).
 
 Der Prüfer sucht die Stellen, an denen Events von außen in die Rechnung kommen: einen Leser einer solchen Quelle, den Namen eines Eingangs, der von einer liest, einen Namen, den ein `let` an einen solchen Wert bindet, und einen Aufruf, dessen Operator oder Funktion eine solche Stelle erreicht (`reached` in [[52-defop]]). Ein `if` und ein `match` geben Events von außen, wenn einer ihrer Zweige es tut. Wie bei [[EVERY-11]] sieht das Modell die Art eines Ausdrucks sonst nur an seiner Form; wo ein Name an einen Aufruf gebunden ist, der Events bekommt, oder an eine andere Form um sie herum, etwa ein `let`, sieht es sie nicht. Steht eine Stelle in der Bindung eines Namens, dessen Zelle ein `prev` liest, rechnet sie Zustand aus Nachrichten von außen, und mit ihr der Aufruf jedes Operators, in dessen Körper sie steht. Den Hinweis gibt `check` an jeder solchen Stelle, die in einem Zweig steht (`branch_between` in [[ENTER-09]]) oder in einer Island im Bildtakt, also auch in `main`. Wo das Modell an einer solchen Stelle nicht sieht, ob Events von außen kommen, hält es an (Kasten `signatures` in [[20-expressions]]).
 
@@ -974,7 +977,7 @@ def hinted_place(node, facts):
 @rule('ISLAND-37')
 def outside_state_hint(facts):
     if not facts.notes.get('devices'):
-        return                                           # the only source from outside the model knows (72-sources)
+        return                                           # only a device sends from outside (72-sources, 86-devices)
     found, unclear = outside_state(facts, island_heads(facts.top))
     for n in unclear:
         if hinted_place(n, facts):
@@ -1142,8 +1145,3 @@ def island_values(text, name, ticks, faders=None):
 
 SCHEDULE.append(run_islands)
 ```
-
-## Was das Modell weglässt
-
-> [!missing] sources
-> Quellen, die keine Island des Programms sind (kern 7 Nr. 7, NG), soweit [[72-sources]] sie nicht kennt: Geräte einer anderen Art als `Pen` und die Angaben eines Geräts, ein Name hinter `:from` oder `port`, den das Programm nicht deklariert und eine Deklaration als Quelle, die weder Gerät noch Trigger ist ([[ADR-0090]], P7 und P8). Dazu `:to` an einem Ausgang, `:on` an einem Eingang und ein Ziel, das eine Deklaration ist. Was ein Programm von ihnen liest und was es an sie sendet, kennt das Modell nicht; es hält dort an.

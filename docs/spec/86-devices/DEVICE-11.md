@@ -23,9 +23,27 @@ Satz N11 zu P1 ([[ADR-0124]]). Eine `Color` füllen die vier Zahlen ihrer Kanäl
 (['(1.0 0.5 0.25 1.0)'], [])
 ```
 
+Ein Port trägt den Vektor:
+
+```fuga clean value=0.0,0.75
+(OscIn tisch :port 9000 :out [(ort Vec2 :init (vec2 0.0 0.0))])
+(let [o (port tisch ort)] (+ o.x o.y))
+;; @ 1 tisch ort (vec2 0.5 0.25)
+```
+
 ## Modell
 
 ```python
+def of_numbers(name):
+    """Is a value the vector or the Color of this name?"""
+    n, kind = NUMBERS[name]
+    return lambda value, args, holds: (type(value) is (Color if name == 'Color' else Vector) and not args and
+                                       [type(c) for c in (value.channels if name == 'Color' else value.components)] == [KINDS[kind]] * n)
+
+
+HOLDS.update({name: of_numbers(name) for name in NUMBERS})
+
+
 def filled(typ, args, found):
     """(the value of this type that the first of the arguments give, the arguments after them); None where they do not fit."""
     name = text_of(typ)

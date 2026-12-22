@@ -13,11 +13,11 @@ diagnostic: W-HINWEIS-10
 
 Bestätigt als Z4 ([[ADR-0041]]), aus E14 (`brainstorming/korpus/befunde.md`): "Effekte im Körper geschehen nur in Ticks, in denen er läuft; `output` dort gibt einen Hinweis." Ein Hinweis heißt: `check` meldet etwas und nimmt das Programm an. Der Code ist `W-HINWEIS-10`; ihn gab der Bau, wie [[ADR-0041]] unter „Offen“ sagt.
 
-Dieses Programm gibt den Hinweis in Zeile 2. Was ein `output` ausgibt, kennt das Modell nicht, und dort hält es an (Kasten `outputs` in [[62-effects]]):
+Dieses Programm gibt den Hinweis in Zeile 2, und das Bild geht hinaus:
 
-```fuga finding=W-HINWEIS-10@2 open=outputs
+```fuga finding=W-HINWEIS-10@2 value=() effects=2x1[1.0;1.0]->main size=2x1
 (every-when true
-  (output main (fill (rel 1.0) (rgb 1.0 0.0 0.0))))
+  (output main (generate (rel 1.0) (fn [p] 1.0))))
 ```
 
 `send` im Körper eines `every-when` gibt keinen Hinweis; `p` ist ein Ausgang von `main` ([[PORT-32]]):
@@ -27,10 +27,10 @@ Dieses Programm gibt den Hinweis in Zeile 2. Was ein `output` ausgibt, kennt das
   (send 1 -> p))
 ```
 
-`(every n k)` steht für `(every-when (pulse-every n) k)` (kern 1.2); auch dort gibt ein `output` den Hinweis. Den Port `main` hält das Modell offen (Kasten `outputs`):
+`(every n k)` steht für `(every-when (pulse-every n) k)` (kern 1.2); auch dort gibt ein `output` den Hinweis:
 
-```fuga finding=W-HINWEIS-10@1 open=outputs
-(every 2 (output main 1))
+```fuga finding=W-HINWEIS-10@1 value=(),() effects=2x1[1.0;1.0]->main,- size=2x1
+(every 2 (output main (generate (rel 1.0) (fn [p] 1.0))))
 ```
 
 Ein `output` in einem Operator, den der Körper aufruft, steht nicht im Text des Körpers; dort steht der Hinweis am Aufruf ([[EFFECT-22]]).
@@ -57,9 +57,9 @@ Steht das `output` im Körper eines `every-when`, der selbst im Körper eines Op
 
 Ruft der Körper den Operator mit dem `output` über einen anderen auf, steht der Hinweis am Aufruf im Körper, in Zeile 6 ([[EFFECT-22]]); ruft nur die oberste Ebene ihn auf, nicht:
 
-```fuga finding=W-HINWEIS-10@6 open=outputs
+```fuga finding=W-HINWEIS-10@6 value=() effects=2x1[1.0;1.0]->main size=2x1
 (defop zeige [] -> Unit
-  (output main 1))
+  (output main (generate (rel 1.0) (fn [p] 1.0))))
 (defop weiter [] -> Unit
   (zeige))
 (every-when true

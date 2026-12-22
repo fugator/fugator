@@ -23,7 +23,7 @@ Ein Volumen braucht keine Bezugsgröße:
 (generate (vox 1 1 1) (fn [p] 1.0))
 ```
 
-Im Beispiel gilt das auch, wenn `main` mit `output` schreibt: Für das Modell ist `size=` die Größe des Geräts, und ohne das Attribut hat `main` im Beispiel keine ([[ADR-0062]]). Wo niemand eine Größe nennt, etwa in den Programmen der Treiber, die keine Beispiele sind, hat `main` nach [[RASTER-16]] die Größe des Geräts, an das es mit `output` schreibt; die kennt das Modell nicht, es meldet nichts und hält bei den Ausgängen (Kasten `outputs` in [[62-effects]]). Ohne `output` hat `main` dort keine Bezugsgröße. Ein Beispiel ohne Attribut gibt dem Prüfer die Größe `()`, die Treiber geben `None`. Weil das Programm mit `output` zugleich einen Befund hat und anhält, steht es als Sitzung in Python:
+Im Beispiel gilt das auch, wenn `main` mit `output` schreibt: Für das Modell ist `size=` die Größe des Geräts, und ohne das Attribut hat `main` im Beispiel keine ([[ADR-0062]]). Wo niemand eine Größe nennt, etwa in den Programmen der Treiber, die keine Beispiele sind, hat `main` nach [[RASTER-16]] die Größe des Geräts, an das es mit `output` schreibt; die kennt das Modell nicht, und es meldet nichts. Ohne `output` hat `main` dort keine Bezugsgröße. Ein Beispiel ohne Attribut gibt dem Prüfer die Größe `()`, die Treiber geben `None`. Weil das Programm mit `output` zugleich einen Befund hat und anhält, steht es als Sitzung in Python:
 
 ```pycon
 >>> facts = gather(read('(output main (generate (rel 0.5) (fn [p] 1.0)))'))
@@ -39,9 +39,9 @@ Im Beispiel gilt das auch, wenn `main` mit `output` schreibt: Für das Modell is
 [('E-GROESSE-02', 1)]
 ```
 
-Mit dem Attribut hält das Modell erst bei den Ausgängen:
+Mit dem Attribut:
 
-```fuga clean open=outputs size=2x1
+```fuga clean value=() effects=1x1[1.0]->main size=2x1
 (output main (generate (rel 0.5) (fn [p] 1.0)))
 ```
 

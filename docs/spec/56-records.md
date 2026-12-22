@@ -461,9 +461,10 @@ Nennt `with` ein Feld, das der Record nicht hat, ist es `E-TYP-04`, und der Wert
 (with (P :x 0.5) :y [])
 ```
 
-Ist der Record ein Wert, dessen Typ nur die Bibliothek kennt, legt nichts sonst die Typen der Werte fest; ein `(None)` dort ist kein `E-TYP-01` ([[TYPE-13]]). Hier hält das Modell am Gerät an (Kasten `sources` in [[61-ports]]):
+Ist der Record ein Wert, dessen Typ nur die Bibliothek kennt, legt nichts sonst die Typen der Werte fest; ein `(None)` dort ist kein `E-TYP-01` ([[TYPE-13]]). Hier hält das Modell am Typ `Karte` an, den niemand definiert (Kasten `library` in [[20-expressions]]):
 
-```fuga clean open=sources
+```fuga clean open=library
+(OscIn tisch :port 9000 :out [(karte Karte :init 1)])
 (let [k (port tisch karte)]
   (with k :halter (None)))
 ```

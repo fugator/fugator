@@ -15,9 +15,9 @@ Satz N91 zu P16 ([[ADR-0124]]). Ein Vektor gibt je Richtung ein Argument, eine `
 
 ```pycon
 >>> [str(v) for v, e in run_ticks(read('(osc "/blob" 3 (vec2 0.5 0.25))\n(let [m (osc "/a" true "x" (rgb 1.0 0.5 0.25))] m)'), 1)]
-['/a true "x" 1.0 0.5 0.25 1.0']
+['/a[true|"x"|1.0|0.5|0.25|1.0]']
 >>> str(run_ticks(read('(osc "/blob" 3 (vec2 0.5 0.25))'), 1)[0][0])
-'/blob 3 0.5 0.25'
+'/blob[3|0.5|0.25]'
 ```
 ```fuga finding=E-TYP-09@1
 (osc "/a" (list 1 2))
@@ -44,7 +44,7 @@ class OscMessage:
     arguments: tuple
 
     def __str__(self):
-        return ' '.join([self.address] + [show_value(a) for a in self.arguments])
+        return self.address + (f"[{'|'.join(show_value(a) for a in self.arguments)}]" if self.arguments else '')
 
 
 HOLDS['OscMessage'] = lambda value, args, holds: isinstance(value, OscMessage) and not args

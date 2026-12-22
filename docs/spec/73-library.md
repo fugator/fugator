@@ -196,14 +196,16 @@ Auch wo der Prüfer den Typ eines Arguments erst kennt, wenn die Gebräuche eine
   (f (generate (rel 1.0) (fn [p] 1.0))))
 ```
 
-Ist der Typ dann einer, den nur die Bibliothek kennt, prüft der Prüfer dort nicht weiter. Hier hält das Modell erst am Gerät an (Kasten `sources` in [[61-ports]]):
+Ist der Typ dann einer, den nur die Bibliothek kennt, prüft der Prüfer dort nicht weiter. Hier hält das Modell erst am Typ `Wolke` des Ausgangs an, den niemand definiert (Kasten `library` in [[20-expressions]]):
 
-```fuga clean open=sources
+```fuga clean open=library
+(OscIn tisch :port 9000 :out [(x Wolke :init 1)])
 (let [f (fn [x] (min (vec2 1.0 2.0) x))]
   (f (port tisch x)))
 ```
 
-```fuga clean open=sources
+```fuga clean open=library
+(OscIn tisch :port 9000 :out [(a Wolke :init 1) (b Wolke :init 1) (c Wolke :init 1)])
 (let [f (fn [x] (dot x x))
       g (fn [x] (length x))
       h (fn [x] (seconds x))]

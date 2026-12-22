@@ -484,9 +484,9 @@ AFTER.append(effect_where_no_effect)
 
 Ebenso ein `output` im Körper eines `fn`:
 
-```fuga clean open=effect-purity
-(let [f (fn [x] (output main x))]
-  (f 1))
+```fuga clean open=effect-purity size=2x1
+(let [f (fn [x] (output main (generate (rel 1.0) (fn [p] x))))]
+  (f 1.0))
 ```
 
 Hinter `:key` verlangt [[COLL-58]] `E-REIN-02` am `send` in Zeile 1, im Delegate [[COLL-30]] `E-REIN-02` am `send` in Zeile 1, auch wenn der Delegate kein `fn` ist:

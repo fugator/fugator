@@ -26,11 +26,19 @@ Das Wurzelmodul hat eine Island `zaehl`, und `takt` auch; der Befund steht an be
 (defisland zaehl :tick 60 :out [(n Int :init 0)] (send 1 -> n))
 ```
 
-Andere Deklarationen als `Control`, `Trigger` und `Pen` kennt das Modell noch nicht (NG, NK); an ihnen hält es an:
+Zwei Geräte desselben Namens:
 
-```fuga clean open=library
+```fuga finding=E-NAME-02@2
 (Camera kamera :device 0)
 (Camera kamera :device 1)
+1
+```
+
+Eine Art, die das Modell nicht kennt, prüft es nicht:
+
+```fuga clean open=library
+(Tracker kinect)
+(Tracker kinect)
 1
 ```
 
