@@ -1,4 +1,4 @@
-values and operators #305
+number of findings #342
 names and let #306
 tick, prev and if #307
 reset-when, every-when and entered? #308
@@ -24,3 +24,5 @@ rasters #327
 draw #327
 camera #327
 unicode #328
+maps #346
+call without a name #346
