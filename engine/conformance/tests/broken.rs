@@ -78,3 +78,34 @@ fn only_a_damaged_copy_may_be_left_out_and_it_is_counted() {
         assert!(!passed, "{said}");
     }
 }
+
+#[test]
+fn a_wrong_argument_is_no_pass() {
+    let good = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("broken-arguments");
+    std::fs::write(
+        &good,
+        format!("[\"damaged\", \"(\", null, 4, null, {LEFT_OUT}]\n"),
+    )
+    .expect("the folder for tests can be written");
+    let good = good
+        .to_str()
+        .expect("the folder for tests has a name in Unicode");
+    for args in [
+        &[][..],
+        &["--report"],
+        &[good, "--report", "--stops"],
+        &[good, "--report", "--crashes"],
+        &["missing", "--report", "--other", good],
+        &["missing", "--report", good],
+        &[good, "--report", "--report"],
+        &["missing", "--stops", good, "--stops", good, "--report"],
+        &["missing", "--crashes", good, "--crashes", good, "--report"],
+    ] {
+        let ran = Command::new(env!("CARGO_BIN_EXE_conformance"))
+            .args(args)
+            .output()
+            .expect("the comparison starts");
+        assert_eq!(ran.status.code(), Some(2), "{args:?}");
+        assert!(ran.stdout.is_empty(), "{args:?}");
+    }
+}

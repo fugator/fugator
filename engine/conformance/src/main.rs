@@ -26,18 +26,13 @@ use fugator::{Program, Recording, run};
 const SHOWN: usize = 20;
 
 fn main() -> ExitCode {
-    let (mut verdicts, mut stops, mut crashes, mut report) = (None, None, None, false);
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--report" => report = true,
-            "--stops" if stops.is_none() => stops = args.next(),
-            "--crashes" if crashes.is_none() => crashes = args.next(),
-            _ if verdicts.is_none() && !arg.starts_with("--") => verdicts = Some(arg),
-            _ => verdicts = None,
-        }
-    }
-    let Some(verdicts) = verdicts else {
+    let Some(Asked {
+        verdicts,
+        stops,
+        crashes,
+        report,
+    }) = asked(std::env::args().skip(1))
+    else {
         eprintln!("usage: conformance VERDICTS [--stops FILE] [--crashes FILE] [--report]");
         return ExitCode::from(2);
     };
@@ -66,6 +61,34 @@ fn main() -> ExitCode {
             }
         }
     }
+}
+
+/// What the comparison was asked for on the command line.
+struct Asked {
+    verdicts: String,
+    stops: Option<String>,
+    crashes: Option<String>,
+    report: bool,
+}
+
+/// Reads the arguments; `None` at any it does not know, at one given twice and at a list without a file.
+fn asked(mut args: impl Iterator<Item = String>) -> Option<Asked> {
+    let (mut verdicts, mut stops, mut crashes, mut report) = (None, None, None, false);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--report" if !report => report = true,
+            "--stops" if stops.is_none() => stops = Some(args.next()?),
+            "--crashes" if crashes.is_none() => crashes = Some(args.next()?),
+            _ if verdicts.is_none() && !arg.starts_with("--") => verdicts = Some(arg),
+            _ => return None,
+        }
+    }
+    Some(Asked {
+        verdicts: verdicts?,
+        stops,
+        crashes,
+        report,
+    })
 }
 
 /// The list of reasons to stop or of crashes of the model: reason -> issue, read from lines
