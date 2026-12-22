@@ -32,6 +32,12 @@ Eine Schrittzahl ist eine ganze Zahl; was ein `Float` dort ist, sagen die Typen,
 (iterate 1 2.5 (fn [s i] s))
 ```
 
+Den Typ von `p` im Delegate von `generate` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+
+```fuga clean open=raster-signatures
+(generate (vox 2 1 1) (fn [p] (iterate 1 p (fn [s i] (* s 2)) :max 8)))
+```
+
 ## Modell
 
 ```python
@@ -39,5 +45,5 @@ def steps(node, n, env, run):
     """How many steps: below zero like zero, beyond :max only :max."""
     options = call_parts(node)[1]
     limit = bound(evaluate(options[':max'], env, run)) if ':max' in options else None
-    return max(n, 0) if limit is None else min(max(n, 0), limit)
+    return bound(n) if limit is None else min(bound(n), limit)
 ```
