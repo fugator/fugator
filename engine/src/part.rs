@@ -3,7 +3,8 @@
 //!
 //! The engine meets parts in the order of reading (`scope.rs`): the first node of the tree whose
 //! part it lacks names the reason. The parts it has are the leaves that are values, the calls of
-//! the eight operators, `let`, `do`, the names they bind, `if` and `prev`.
+//! the eight operators, `let`, `do`, the names they bind, `if`, `prev`, `reset-when`,
+//! `every-when`, `every`, `pulse-every` and `(entered?)`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
@@ -17,7 +18,6 @@ pub(crate) const HOLES: &str = "holes";
 /// `prev` with more than its expression and start value: a rewrite (box `rewrites` of
 /// `40-state`).
 pub(crate) const REWRITES: &str = "rewrites";
-const RESETS: &str = "reset-when, every-when and entered?";
 const DEFINITIONS: &str = "fn and defop";
 pub(crate) const COLLECTIONS: &str = "collections";
 const STORED: &str = "stored";
@@ -25,6 +25,9 @@ const STORED: &str = "stored";
 pub(crate) const VERSIONS: &str = "versions";
 pub(crate) const MODULES: &str = "modules";
 pub(crate) const SOURCES: &str = "sources";
+/// What `n` of `(pulse-every n)` may be other than an `Int` of at least 1 in the text: the
+/// question NR-88 asks it (`44-every-when`).
+pub(crate) const PULSE_COUNT: &str = "NR-88";
 /// What the library brings and the engine lacks: a function of it, or what an operator does at
 /// values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";
@@ -35,7 +38,6 @@ pub(crate) const UNKNOWN: &str = "unknown name";
 /// The part a name brings that no `let` binds, at the head of a call or as a value.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
-        "reset-when" | "every-when" | "every" | "pulse-every" | "entered?" => RESETS,
         "fn" | "defop" | "|>" => DEFINITIONS,
         "for-each" => "for-each",
         "defrecord" | "defenum" | "with" => "records",
@@ -54,6 +56,8 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         "Keep" | "Moved" => "swap",
         "module" | "use" => MODULES,
         "Pen" | "Trigger" | "fired?" => SOURCES,
+        // A core form, or a name of the library, without a call: no value the rules give.
+        "reset-when" | "every-when" | "every" | "pulse-every" | "entered?" => LIBRARY,
         "or" | "and" | ">" | ">=" | "<=" | "min" | "max" | "clamp" | "abs" | "fract" | "round"
         | "ceil" | "floor" | "sqrt" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "rgb" | "rgba" | "vec2" | "vec3" | "ivec2" | "ivec3" | "dot" | "length"
