@@ -147,3 +147,10 @@ Ob über etwas, das keine Sammlung ist, eine Liste oder ein Pool herauskommt, sa
 (let [r (for-each [x 1] x)]
   (if (not r) (+ r 1) 2))
 ```
+
+Ist ein Argument ein Loch, nennt auch die Regel von `floor-int` keinen Typ, denn sie spricht von einer `Float`, und was dort stehen wird, zeigt erst die Reparatur:
+
+```fuga finding=E-FORM-02@1,E-AUFRUF-01@1
+(let [b (floor-int (if true) 1)]
+  (not b))
+```

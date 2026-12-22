@@ -103,6 +103,18 @@ Fehlt in einem `is` der Wert oder in einem `|>` jeder Schritt, ist nicht sicher,
 (is Some)
 ```
 
+```fuga finding=E-FORM-03@1,E-TYP-09@1
+(is (+ 1 true))
+```
+
+An der Stelle des Falls steht kein Ausdruck, und dort prüft der Prüfer nichts:
+
+```fuga finding=E-FORM-03@1
+(is 1 (+ 1 true))
+```
+
+Und der Schritt, dem sein Wert fehlt; was in ihm falsch ist, bleibt es:
+
 ```fuga finding=E-FORM-03@1
 (|> (+ 1))
 ```

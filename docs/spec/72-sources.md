@@ -193,18 +193,16 @@ def computed_options(declaration, program):
 def by_itself(node, facts):
     """The declaration beside the definitions alone and on lines of its own: what else is wrong in the program or stops
     the checker there does not matter, not even in the same line (FIND-02)."""
-    trees = [t for t in facts.top if is_call(t) and t.items[0].text in DEFINITIONS]
-    below = max(n.line for t in facts.top for n in inside(t))
-    trees.append(moved(node, below))
+    trees = [t for t in facts.top if is_call(t) and t.items[0].text in DEFINITIONS] + [mirrored(node)]
     trees = tuple(placed(t, (k,)) for k, t in enumerate(trees))
     return trees[-1], gather(trees)
 
 
-def moved(node, by):
-    """The same tree, so many lines further down."""
+def mirrored(node):
+    """The same tree on lines no other has, below zero."""
     if isinstance(node, Atom):
-        return Atom(node.text, node.line + by)
-    return Seq(node.open, tuple(moved(item, by) for item in node.items), node.line + by)
+        return Atom(node.text, -node.line)
+    return Seq(node.open, tuple(mirrored(item) for item in node.items), -node.line)
 
 
 def stops_in(lines, facts):
@@ -234,6 +232,17 @@ Ob eine Deklaration für sich stimmt, hängt nicht davon ab, was neben ihr steht
 
 ```fuga finding=E-TYP-09@1,E-QUELLE-01@1
 (+ 1 true) (Control hell :default 1.5 :range [0 1])
+```
+
+```fuga finding=E-TYP-09@1,E-QUELLE-01@1
+(defop f [] -> Int true) (Control hell :default 1.5 :range [0 1])
+```
+
+Was sie aufruft, rechnet das Modell mit:
+
+```fuga finding=E-QUELLE-01@2
+(defop f [] -> Float 1.5)
+(Control hell :default (f) :range [0.0 1.0])
 ```
 
 ![[SRC-09]]

@@ -100,11 +100,12 @@ ALWAYS.update({'hash': INT, 'hash-float': FLOAT, 'random': FLOAT, 'random2': VEC
 
 
 def hash_typed(head, node, t, least):
-    """The type of a call of hash, hash-float or random: each argument a type hash computes from, else E-TYP-09."""
+    """The type of a call of hash, hash-float or random, which it has whatever its arguments are: each a type hash
+    computes from, else E-TYP-09."""
     args = library_types(head, node, t, least, None)
     for a, item in zip(args or (), node.items[1:]):
         t.known(a, lambda a=a, item=item: hashed(seen(a, t), t) or seen(a, t) == ANY or mismatched(head, seen(a, t), item, t))
-    return ALWAYS[head] if args is not None else always(head, [t.types[a.path] for a in node.items[1:]], t)
+    return ALWAYS[head]
 
 
 typer('hash')(lambda node, t: hash_typed('hash', node, t, 1))
