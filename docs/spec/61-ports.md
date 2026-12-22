@@ -667,8 +667,8 @@ def bound_events(b, facts, heads, seen):
         return is_events(entry) or all_read(entry.options)
     if b in seen:
         return False                                     # back on its own way, as through (prev n 0) to n: no events but what the rest gives
-    if owner.path in facts.notes.get('apart', {}):
-        return False                                     # like a hole: the form is not written as it must be (FIND-12)
+    if unchecked(owner, facts):
+        return False                                     # like a hole (FIND-12)
     head = owner.items[0].text if is_call(owner) else None   # a branch of a match has its pattern first
     if bound_by_let(b, facts):
         return has_events(let_parts(owner)[1][b.index], facts, heads, seen + (b,))

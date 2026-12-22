@@ -156,3 +156,23 @@ Ebenso, wo ein Parameter falsch geschrieben ist, wo ein Zeichen an der falschen 
 (defop +)
 1
 ```
+
+Auch eine Definition, die richtig geschrieben ist, gilt so, wenn sie steht, wo der Prüfer nichts liest, wie am Kopf eines Aufrufs oder unter einem Namen, den er nicht kennt:
+
+```fuga clean open=values
+((defrecord S (y Float)) 1)
+(let [s (S :y 1.0)]
+  s.y)
+```
+
+```fuga clean open=library
+(foo (defrecord S (y Float)) (defop f [(x Int)] -> Int x))
+(let [s (S :y true)
+      z (f true)]
+  (if z s.z 1))
+```
+
+```fuga clean open=library
+(foo (defop f [x] -> Int 1))
+(f 1)
+```
