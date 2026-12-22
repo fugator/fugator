@@ -4,7 +4,7 @@ Geschrieben am 22.12.2026 für die Frage, was Fuga als allgemeine Sprache noch f
 
 Das [[PRD]] misst an ihnen ([[ADR-0120]] Satz 5). Gezählt wird so:
 
-- Ein Programm zählt, wenn `python model/spec.py run --ticks 8 DATEI` in jedem Tick einen Wert gibt, ohne Befund und ohne `not determined`. Braucht es ein Gerät, gehört dazu das Drehbuch, das ihm Eingaben gibt.
+- Ein Programm zählt, wenn `python model/spec.py run --ticks 8 DATEI` jeden Tick rechnet, ohne Befund und ohne `not determined`, und dabei gibt, was das Programm tun soll: einen Wert, oder bei einer Installation die Wirkungen an ihren Ausgängen. Braucht es ein Gerät, gehört dazu das Drehbuch, das ihm Eingaben gibt.
 - Heißt eine Funktion am Ende anders, wird das Programm angepasst.
 - Verbietet eine entschiedene Regel, wie ein Programm hier steht, wird es umgeschrieben, und die Zeile unten nennt die Regel.
 - Um einen Teil zu umgehen, der noch fehlt, wird kein Programm umgeschrieben.
@@ -27,9 +27,9 @@ Kein `check` rechnet sie nach; sie liegen nicht im Ordner des Korpus. Die Spalte
 | `g12-snake` | Snake mit Tasten | `E-MUSTER-01`: Ein Text ist kein Muster; muss umgeschrieben werden. Hält außerdem an der Tastatur |
 | `i01-mikro-licht` | ein Mikrofon macht das Licht heller | hält: Mikrofon, DMX, `rms`, `smooth` |
 | `i02-diashow` | eine Diashow aus einem Ordner, mit Überblenden | hält: Bilder aus Dateien, `output` |
-| `i03-sensor` | kommt jemand näher als 1 m, startet der Film | hält: Sensor, Film, Ton, `age`, `rising`, `hold-when`, `output` |
+| `i03-sensor` | kommt jemand näher als 1 m, startet der Film | hält: Sensor, Film, Ton, `age`, `rising`, `hold-when`, `fill`, `silence`, `output` |
 | `i04-uhr` | eine Infotafel mit Uhrzeit und Terminen aus einer Datei | hält: Schrift, Datei, Uhrzeit, `str`, `output` |
-| `i05-abstimmung` | eine Abstimmung über eine Webseite, als Balken | hält: Webseite, `bars`, `output` |
-| `i06-boden` | ein Tracker über OSC, um jede Person wächst ein Kreis | `E-AUFRUF-01`: `vec3` nimmt drei Zahlen, keinen `Vec2` und eine Zahl; muss umgeschrieben werden. Hält außerdem an OSC, `circle`, `output` |
+| `i05-abstimmung` | eine Abstimmung über eine Webseite, als Balken | hält: Webseite, `at!`, `bars`, `output` |
+| `i06-boden` | ein Tracker über OSC, um jede Person wächst ein Kreis | `E-AUFRUF-01`: `vec3` nimmt drei Zahlen, keinen `Vec2` und eine Zahl, und `draw` zeichnet ein Netz, keine Liste mit einer Funktion; muss umgeschrieben werden. Hält außerdem an OSC, `circle`, `output` |
 | `i07-sequencer` | eine Tonfolge mit acht Schritten | hält: Tonausgabe, `sin`, `get`, `midi->hz` |
 | `i08-exponat` | ein Knopf zählt Besucher und schreibt ein Protokoll | hält: Taster, Protokolldatei |
