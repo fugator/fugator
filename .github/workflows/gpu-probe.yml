@@ -1,5 +1,4 @@
-# Scratch, never to be merged: the tests of engine/gpu/ of pull request 399 on Windows and Linux, and beside them
-# how many lanes differ without the function that keeps the order of the steps.
+# Scratch, never to be merged: engine/gpu/ of the branch of #391 on Windows and Linux, and random delegates there.
 name: gpu-probe
 on:
   push:
@@ -7,29 +6,40 @@ on:
 permissions:
   contents: read
 jobs:
-  operators:
+  rasters:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
-        working-directory: engine/gpu
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
-          ref: 062dcb053d8161a88e99b58c8e4fa7a8d199ee56
+          ref: 24852de601faf2f75e1c675c05349719afbece3c
+          path: branch
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
       - if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers
-      - run: rustup toolchain install && rustc -vV
-      - run: cargo test --release --locked -- --nocapture
-      - name: Without rounded
+      - run: cd branch/engine && rustup toolchain install && rustc -vV
+      - run: cd branch/engine/gpu && cargo test --release --locked -- --nocapture
+      - name: compare
         if: always()
         run: |
-          sed -i 's/return bitcast<f32>(bitcast<u32>(x) ^ nothing);/return x;/' src/wgsl.rs
-          sed -i 's/(exact || gpu.is_software())/exact/' tests/operators.rs
-          git diff --stat
-          cargo test --release --locked --test operators float_is -- --nocapture
+          cd branch
+          git worktree add --detach "$RUNNER_TEMP/model" "$(tr -d '[:space:]' < engine/spec-commit)"
+          python engine/conformance/model.py "$RUNNER_TEMP/model" examples korpus kept damaged --with generate > "$RUNNER_TEMP/programs.jsonl"
+          cd engine/gpu && cargo run --release --locked --bin compare -- "$RUNNER_TEMP/programs.jsonl"
+      - name: random delegates
+        if: always()
+        run: |
+          cp branch/engine/rust-toolchain.toml probe/flatgpu/
+          python probe/gen3.py 77 16000 > "$RUNNER_TEMP/random.txt"
+          cd probe/flatgpu && cargo run --release < "$RUNNER_TEMP/random.txt"

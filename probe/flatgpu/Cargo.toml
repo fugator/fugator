@@ -1,0 +1,8 @@
+[package]
+name = "flatgpu"
+version = "0.0.0"
+edition = "2024"
+[dependencies]
+fugator = { path = "../../branch/engine" }
+fugator-gpu = { path = "../../branch/engine/gpu" }
+[workspace]
