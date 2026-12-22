@@ -444,3 +444,15 @@ Alle vier Karten sind beantwortet, jede wie empfohlen, am Stand ea39e07 dieses D
 | 4: Heißt eine Angabe `:pure` oder `:pure true`? | A: nur das Wort | 19:55:44 | N25, wie es oben steht; `23-auswege`, F32, F39, F67 und das Beispiel in PURE-43 werden beim Bau umgeschrieben |
 
 Kein Satz ändert sich dadurch. Alles ohne Karte (W1 bis W4, P1 bis P9, Z1 bis Z6) entscheidet erst dein Merge.
+
+## Nachtrag 2, 22.12.2026, 20:26 UTC: Was das Rückgrat der Engine dazu sagt
+
+Der Thread „Rückgrat der Engine bauen“ hat um 20:26 UTC auf meine fünf Fragen geantwortet. Es ist sein Plan, keine Entscheidung, und kein Satz ändert sich. Zur Liste „Was die Engine von Anfang an bereithält“ kommt dazu:
+
+1. **Der Platz.** Eine Instanz bekommt eine eigene Tabelle neben den Zellen, mit demselben Schlüssel: dem Weg der Aufrufe, dem Platz im Programm und im `for-each` dem Schlüssel des Elements (Issue #322). Ein `reset-when` um sie herum nimmt sie weg wie eine Zelle.
+2. **Die Schnittstelle.** Pflicht sind Anlegen und Rechnen. Zurücksetzen heißt dort freigeben und neu anlegen; das genügt N42.
+3. **Viele Elemente auf einmal.** Die Engine rechnet in Spalten mit einer Maske, die sagt, welche Elemente gerade rechnen. Ein nativer Operator darf die ganze Spalte mit der Maske nehmen, wenn er das kann; sonst ruft ihn die Engine je Element auf. Der Zustand gehört immer zu einem Element.
+4. **`delay`.** Es liest, was beim Beginn des Ticks da war, und schreibt am Ende, wie `prev` (W1). Die Schnittstelle für Instanzen braucht es nicht.
+5. **Offen auf der Seite der Engine:** wie sie einen Aufruf behandelt, der abbricht. Was dann gelten muss, ist entschieden (Nachtrag 2 zu `kern.md` 4.1 Nr. 9; N4 und N5).
+
+Gebaut wird das in der Engine nach Issue #322 und nachdem dieses Paket auf main ist.
