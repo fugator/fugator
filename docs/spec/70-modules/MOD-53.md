@@ -11,7 +11,7 @@ implementation: "`sight` in [[70-modules]] merkt sich unter `x`, was hinter `:on
 
 > Stehen an einem `use` `:only` und `:as` zusammen, wählt `:only` die Namen und `:as` gibt ihren Vorsatz: `(use m :only [a] :as x)` bringt nur `x/a`.
 
-Satz N9 ([[ADR-0129]]), Karte zu [[NR-59]]. [[MOD-08]] und [[MOD-19]] gelten so zugleich: Das `use` bringt nur, was `:only` nennt, und nichts ohne Vorsatz.
+Satz N9 ([[ADR-0129]]), Karte zu [[NR-59]]. Von [[MOD-08]] gilt, was gewählt ist, von [[MOD-19]] der Vorsatz: Das `use` bringt nur, was `:only` nennt, und nichts ohne Vorsatz. [[MOD-19]] sagt „jeden öffentlichen Namen“; neben `:only` geht dieser Satz vor.
 
 ```fuga clean value=5.0
 (module haupt)

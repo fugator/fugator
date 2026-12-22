@@ -21,6 +21,19 @@ Satz N2 ([[ADR-0129]]), Karte zu [[NR-54]]. Ein `for-each` gibt je Durchlauf ein
 (for-each [x [1 2] y (for-each [z [1 2 3]] z)] (+ x y))
 ```
 
+Ein GPU-Körper liest sie wie eine Liste, die im Text steht ([[GPU-41]]), auch wenn der `for-each` die Zahlen nur weitergibt:
+
+```fuga clean value=2x1[3.0;3.0] size=2x1
+(let [hoehen (for-each [h [1.0 2.0]] h)]
+  (generate (rel 1.0) (fn [p] (sum hoehen))))
+```
+
+In einer Kette aus `|>` steht derselbe `for-each` ([[DEFOP-31]]):
+
+```fuga clean value=[0|0],[2|4]
+(for-each [y (|> [1 2] (for-each [x] (* x 2)))] (prev y 0))
+```
+
 Über mehrere Sammlungen läuft er bis zur kürzesten ([[EACH-10]]). Der innere `for-each` hat hier zwei Elemente; der Hinweis in Zeile 2 gilt seinen zwei Sammlungen, und über `x` und `y` gibt es keinen:
 
 ```fuga finding=W-HINWEIS-05@2 value=[2|4]

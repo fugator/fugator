@@ -43,6 +43,49 @@ Eine Liste mit fester Länge ist keine Liste wechselnder Länge und direkt lesba
   (generate (rel 1.0) (fn [p] (sum quellen))))
 ```
 
+Auch eine Liste, die erst im GPU-Körper keine feste Länge mehr hat, ist der Fehler, etwa ein `if` zwischen zwei Listen mit fester Länge oder ein `filter` ([[COLL-68]]); er steht, wo sie entsteht, und über `bounded` geht es:
+
+```fuga finding=E-GPU-04@3 size=2x1
+(let [a [1.0] b [2.0 3.0]]
+  (generate (rel 1.0) (fn [p]
+    (let [q (if (= p.px.x 0) a b)]
+      (sum q)))))
+```
+
+```fuga clean value=2x1[1.0;5.0] size=2x1
+(let [a [1.0] b [2.0 3.0]]
+  (generate (rel 1.0) (fn [p] (sum (bounded (if (= p.px.x 0) a b) 2)))))
+```
+
+```fuga finding=E-GPU-04@4 size=2x1
+(let [a [1.0 2.0 3.0]]
+  (generate (rel 1.0) (fn [p]
+    (|> a
+        (filter (fn [x] (< 1.5 x)))
+        (for-each [x] (* x 2.0))
+        (sum)))))
+```
+
+```fuga clean value=2x1[5.0;5.0] size=2x1
+(let [a [1.0 2.0 3.0]]
+  (generate (rel 1.0) (fn [p] (sum (bounded (|> a (filter (fn [x] (< 1.5 x)))) 3)))))
+```
+
+Eine `Seq` ist begrenzt und bleibt es nach `filter`, `for-each` und in beiden Zweigen eines `if`; ist nur ein Zweig eine, ist es der Fehler ([[COLL-70]]):
+
+```fuga clean value=2x1[2.0;12.0] size=2x1
+(let [a [1.0 2.0 3.0 4.0]]
+  (generate (rel 1.0)
+            (fn [p] (sum (if (= p.px.x 0)
+                             (filter (bounded a 2) (fn [x] (< 1.5 x)))
+                             (for-each [x (bounded a 3)] (* x 2.0)))))))
+```
+
+```fuga finding=E-GPU-04@2 size=2x1
+(let [a [1.0 2.0]]
+  (generate (rel 1.0) (fn [p] (sum (if (= p.px.x 0) (bounded a 1) a)))))
+```
+
 Ein String ist ein Wert ([[TYPE-19]]). Im GPU-Körper ist er `E-GPU-04`, ob er dort steht oder von außen kommt:
 
 ```fuga finding=E-GPU-04@1 size=2x1
@@ -93,7 +136,30 @@ Ebenso der Parameter eines Operators, den der GPU-Körper aufruft; der Fehler st
   (generate (rel 1.0) (fn [p] (summe (bounded quellen 3)))))
 ```
 
-Steht der GPU-Körper selbst in einer Funktion mit Parameter, zählt, was deren Aufrufe übergeben:
+Es zählt jeder Aufruf im GPU-Körper für sich; was ein Aufruf auf der CPU in derselben Zeile übergibt, zählt nicht:
+
+```fuga clean value=2x1[6.0;6.0] size=2x1
+(defop summe [(xs (List Float))] -> Float (sum xs))
+(let [a (append [1.0] [2.0]) c (summe a)] (generate (rel 1.0) (fn [p] (+ (summe (bounded a 2)) c))))
+```
+
+```fuga finding=E-GPU-04@5 size=2x1
+(defop summe [(xs (List Float))] -> Float (sum xs))
+(let [a (append [1.0] [2.0])]
+  (generate (rel 1.0) (fn [p]
+    (+ (summe (bounded a 2))
+       (summe a)))))
+```
+
+Gibt ein Aufruf eine Liste, zeigt der Text ihre Länge nicht, auch wenn die Liste im Text steht:
+
+```fuga finding=E-GPU-04@3 size=2x1
+(let [a [1.0 2.0]
+      f (fn [] a)]
+  (generate (rel 1.0) (fn [p] (sum (f)))))
+```
+
+Steht der GPU-Körper selbst in einer Funktion mit Parameter, zählt, was deren Aufrufe übergeben. Ruft sie niemand auf, zeigt der Text nur eine Liste ohne Länge:
 
 ```fuga clean value=2x1[0.75;0.75] size=2x1
 (let [flaeche (fn [xs] (generate (rel 1.0) (fn [p] (sum xs))))]
@@ -105,36 +171,86 @@ Steht der GPU-Körper selbst in einer Funktion mit Parameter, zählt, was deren 
   (+ (flaeche (bounded [0.5 0.25] 2)) (flaeche [0.5 0.25])))
 ```
 
+```fuga finding=E-GPU-04@2 size=2x1
+(defop flaeche [(xs (List Float))] -> Float
+  (mean (generate (rel 1.0) (fn [p] (sum xs))) :else 0.0))
+1
+```
+
 ## Modell
 
 ```python
-def only_seqs(node, line, facts):
-    """Does nothing but a Seq arrive at this expression (COLL-69): in a GPU body itself, or on each way through a call in this line?"""
-    ways = following(facts).at[node.path]
+def bodies_only(facts):
+    return [place for place, line in gpu_bodies(facts) if line is None]
+
+
+def entry(way, facts):
+    """The first call on a way to a body that stands in a GPU body; None where none does."""
+    return next((node_at(facts, call) for call in way if any(lies_in(call, place) for place in bodies_only(facts))), None)
+
+
+def lines_unbounded(node, facts):
+    """Where a list that need not be a Seq arrives at this expression in a GPU body (COLL-69): its own line in the body itself,
+    else the line of each call in a GPU body on a way to it."""
+    ways = following(facts).at.get(node.path, {(): UNSEEN})
 
     def seq(way):                                        # what the way does not tell, each longer one tells
         longer = [w for w in ways if len(w) == len(way) + 1 and w[1:] == way]
         return ways[way].kinds == {True} or longer != [] and all(seq(w) for w in longer)
-    return all(seq(way) for way in ways if (way == () if line is None else any(node_at(facts, call).line == line for call in way)))
+    if any(lies_in(node.path, place) for place in bodies_only(facts)):
+        return set() if seq(()) else {node.line}
+    return {entry(way, facts).line for way in ways if entry(way, facts) is not None and not seq(way)}
+
+
+def gives_on(node, facts):
+    """The expressions whose value or elements this one gives on, as far as it stands in the same GPU body."""
+    if is_name(node):
+        e = bound_expression(node, facts)
+        return [] if e is None or not any(lies_in(e.path, b) and lies_in(node.path, b) for b, line in gpu_bodies(facts)) else [e]
+    head, args = built_in(node, facts), node.items[1:]
+    if head == '|>':
+        return [written_out(node, facts)]
+    if head == 'for-each':
+        return [c for name, c in each_parts(node)[0]]
+    if head in IN_PARENTHESES:
+        return [e.items[1] for e in args[1:]]
+    return args[1:] if head == 'if' else args[-1:] if head == 'let' or head in LAST else args
+
+
+def steps(facts):
+    """Each step of a chain of |> by its path, with what the step before gives (DEFOP-31)."""
+    found, todo = {}, [whole for pipe, whole in facts.notes.get('pipes', [])]
+    while todo:
+        node = todo.pop()
+        if isinstance(node, Seq) and written_out(node, facts) is node:       # a chain in it is another entry of the list
+            found[node.path] = node
+            todo += node.items
+    return found
+
+
+def is_made(node, facts):
+    return isinstance(node, Seq) and (node.open == '[' or built_in(node, facts) in MADE)
 
 
 @rule('GPU-41')
 def list_on_the_gpu(facts):
-    """A list whose length is not fixed (COLL-66 to COLL-68), read in a GPU body through a name other than through bounded:
-    one the text shows, from outside the body, or one only its type shows."""
+    """A list whose length is not fixed (COLL-66 to COLL-68), in a GPU body other than under bounded: where it comes into the
+    body or forms there, once. What is made there, GPU-29 reports, and a field, GPU-28."""
     bodies, t = gpu_bodies(facts), typing(facts)
-    bounded = {n.items[1].path for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded' if len(n.items) == 3}
-    lines = set()
-    for use in facts.uses:
-        atom = node_at(facts, use.path) if use.binding is not None and use.path not in bounded else None
-        reached = [(place, line) for place, line in bodies if lies_in(use.path, place)]
-        if atom is None or not reached or not is_name(atom) or fixed_length(atom, facts) is not None:
-            continue
-        typ, shown = seen(t.types.get(use.path, ANY), t), collection_kind(atom, facts) == 'list'
-        for place, line in reached:
-            if (not lies_in(use.binding.place, place) if shown
-                    else isinstance(typ, Con) and typ.name == 'List' and not only_seqs(atom, line, facts)):
-                lines.add(use.line if line is None else line)
+    bounded = {e.path for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded' if len(n.items) == 3
+               for e in (n.items[1], written_out(n.items[1], facts))}
+
+    def loose(node):
+        """The lines at which a list of no fixed length stands here, however it came here."""
+        typ, kind = seen(t.types.get(node.path, ANY), t), collection_kind(node, facts)
+        if not isinstance(typ, Con) or typ.name != 'List' or node.path in bounded or fixed_length(node, facts) is not None:
+            return set()
+        return set(reported(node, bodies)) if kind == 'list' else set() if kind == 'seq' else lines_unbounded(node, facts)
+    lines, written = set(), steps(facts)
+    for node in [written.get(path) or node_at(facts, path) for path in t.types if any(lies_in(path, place) for place, line in bodies)]:
+        here = set() if is_field_path(node) or is_made(node, facts) else loose(node)
+        if here and not any(is_made(e, facts) or loose(e) for e in gives_on(node, facts)):
+            lines |= here
     for line in sorted(lines):
         yield Finding('E-GPU-04', line, 'eine Liste wechselnder Länge im GPU-Körper; (bounded liste n)')
     strings = set()

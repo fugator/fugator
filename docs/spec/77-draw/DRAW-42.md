@@ -21,7 +21,7 @@ Satz N29, aus N22 von [[ADR-0092]] ([[ADR-0094]], Karte K9, „A: Der spätere l
 ('2x2[1.0;1.0|1.0;1.0]', '2x2[0.0;0.0|0.0;0.0]')
 ```
 
-Der Mittelwert ist die Summe der 16 Werte, Reihe für Reihe, mal 1/16 (P9); ein Raster aus `Color` hält ihn in 16 Bit ([[RASTER-50]], [[RASTER-52]]). Ein Grün von 0.1 auf 6 von 16 Punkten ist 0.0375 in `Float` und in 16 Bit 0.037506103515625:
+Ein Raster aus `Int`, `Bool`, einem Enum oder einem Vektor aus `Int` hat nur einen Probepunkt und nichts zu mitteln ([[DRAW-44]], [[DRAW-98]]). Sonst ist der Mittelwert die Summe der 16 Werte, Reihe für Reihe, mal 1/16 (P9); ein Raster aus `Color` hält ihn in 16 Bit ([[RASTER-50]], [[RASTER-52]]). Ein Grün von 0.1 auf 6 von 16 Punkten ist 0.0375 in `Float` und in 16 Bit 0.037506103515625:
 
 ```pycon
 >>> picture('(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 0.0 0.1 0.0)))', 2, 2, 'g')

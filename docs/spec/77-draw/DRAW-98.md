@@ -12,7 +12,7 @@ implementation: "`one_probe` in [[DRAW-42]]; den Befund meldet `one_probe_replac
 
 > Auch ein Raster oder ein Feld aus `IVec2` oder `IVec3` hat einen einzigen Probepunkt, die Mitte des Texels, und geht nur mit `:replace`; mit einer anderen Art zu mischen ist es `E-ZEICHNEN-03`.
 
-Satz N11 ([[ADR-0129]]), Karte zu [[NR-104]]. [[DRAW-44]] sagt dasselbe von `Int`, `Bool` und Enums. Die Zahlen bleiben ganz, etwa die Zelle eines Gitters für einen Treffertest: Das Dreieck deckt nur im Texel oben links die Mitte, und die beiden auf der Diagonale behalten den leeren Wert ([[DRAW-24]]), statt einen gemittelten zu bekommen:
+Satz N11 ([[ADR-0129]]), Karte zu [[NR-104]]. [[DRAW-44]] sagt dasselbe von `Int`, `Bool` und Enums. Für `IVec2` und `IVec3` geht der Satz zwei anderen vor, die von jedem Vektor sprechen: Das Texel bekommt nicht den Mittelwert mehrerer Probepunkte ([[DRAW-42]]), und `:over` ist nicht wie `:replace`, sondern ein Fehler ([[DRAW-43]]). Die Zahlen bleiben ganz, etwa die Zelle eines Gitters für einen Treffertest: Das Dreieck deckt nur im Texel oben links die Mitte, und die beiden auf der Diagonale behalten den leeren Wert ([[DRAW-24]]), statt einen gemittelten zu bekommen:
 
 ```pycon
 >>> picture('(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend :replace :fragment (fn [f i] (ivec2 3 5)))', 2, 2)

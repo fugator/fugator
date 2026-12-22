@@ -5,7 +5,7 @@ title: "Ein Vergleich nahe seiner Schwelle"
 status: proposed
 decisions:
   - "[[ADR-0129]]"
-implementation: "Das Modell rechnet auf jedem Ort die Bedeutung ([[GPU-16]]); was eine GPU davon abweichen darf, misst die Engine an ihrer eigenen Referenz auf der CPU."
+implementation: "Das Modell rechnet auf jedem Ort die Bedeutung ([[GPU-16]]); was eine GPU davon abweichen darf, rechnet es nicht."
 ---
 # GPU-74 Ein Vergleich nahe seiner Schwelle
 

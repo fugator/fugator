@@ -451,6 +451,8 @@ def fixed_length(node, facts, seen=()):
     if head is None:
         return None
     args = node.items[1:]
+    if head == '|>':
+        return fixed_length(written_out(node, facts), facts, seen)
     if head == 'list':
         return written_length(args, facts)
     if head == 'range' and len(args) == 1 and is_number(args[0]) and '.' not in args[0].text:
@@ -462,9 +464,14 @@ def fixed_length(node, facts, seen=()):
     return None
 
 
+def written_out(node, facts):
+    """The call a chain of |> stands for (DEFOP-31); any other node itself."""
+    return next((whole for pipe, whole in facts.notes.get('pipes', []) if pipe.path == node.path), node)
+
+
 def gives_collection(node, facts):
-    """Is this for-each a collection? Only where the checker sees that its body is not Unit (EACH-03, EFFECT-05)."""
-    return resolved(typing(facts).types.get(each_parts(node)[2][-1].path, ANY)) not in (UNIT_TYPE, ANY)
+    """Is this for-each a collection? Not where its body is Unit (EACH-03, EFFECT-05)."""
+    return resolved(typing(facts).types.get(each_parts(node)[2][-1].path, ANY)) != UNIT_TYPE
 
 
 def written_length(items, facts):
@@ -716,7 +723,7 @@ Eine Zahl ohne Punkt an der Stelle von `:else` ist ein `Float`, wo die Elemente 
 
 ![[COLL-70]]
 
-Der Prüfer folgt dazu jedem Wert von dort, wo er entsteht, dorthin, wo er ankommt: durch Namen, Aufrufe und Delegates. Den Körper jedes `fn` und jedes `defop` liest er einmal ohne Aufruf, mit Parametern, von denen er nichts weiß, und einmal für jeden Aufruf. Der Weg zu einem Ausdruck sind die Aufrufe, durch die der Prüfer es erreicht, von außen nach innen; ein `fn`, der im Aufruf seines Operators steht, macht den Weg nicht länger. Ruft ein Operator sich mit denselben Argumenten wieder auf, folgt der Prüfer ihm nicht noch einmal; er liest das Programm so oft, bis sich nicht mehr ändert, was die Funktionen geben. Eine `Seq` geben `range` und `bounded`, dazu `for-each` und `filter` über einer `Seq` ([[COLL-06]], [[COLL-09]]); aus einem `prev`, einem Feld und einem Payload kommt eine Liste ([[COLL-08]]). Ein Element einer Liste wird dort nicht gespeichert und bleibt, was es ist.
+Der Prüfer folgt dazu jedem Wert von dort, wo er entsteht, dorthin, wo er ankommt: durch Namen, Aufrufe und Delegates. Den Körper jedes `fn` und jedes `defop` liest er einmal ohne Aufruf, mit Parametern, von denen er nichts weiß, und einmal für jeden Aufruf. Der Weg zu einem Ausdruck sind die Aufrufe, durch die der Prüfer es erreicht, von außen nach innen; ein `fn`, der im Aufruf seines Operators steht, macht den Weg nicht länger. An einer `Seq` merkt er sich den ersten Aufruf, der sie übergibt; dort steht ein Fehler über ihr. Kommt sie aus diesem Aufruf zurück, übergibt er sie nicht mehr, und was ein `fn` außerhalb seines Aufrufs liest, übergibt sein Aufruf nicht. Ruft ein Operator sich mit denselben Argumenten wieder auf, folgt der Prüfer ihm nicht noch einmal; er liest das Programm so oft, bis sich nicht mehr ändert, was die Funktionen geben. Eine `Seq` geben `range` und `bounded`, dazu `for-each` und `filter` über einer `Seq` ([[COLL-06]], [[COLL-09]]); aus einem `prev`, einem Feld und einem Payload kommt eine Liste ([[COLL-08]]). Ein Element einer Liste wird dort nicht gespeichert und bleibt, was es ist.
 
 ```python
 @dataclass(frozen=True)
@@ -725,11 +732,13 @@ class Shape:
     kinds: frozenset = frozenset([False])    # True: a Seq; False: none; both: a branch decides; empty: not known here; None: what a method gives
     inside: object = None                    # the Shape of its elements, where one of them can be a collection or a function
     functions: frozenset = frozenset()       # each the path of a fn or defop, with the Shapes of the names around it
-    made: frozenset = field(default=frozenset(), compare=False)    # the ways on which the program makes the Seq
+    passed: frozenset = field(default=frozenset(), compare=False)    # for each Seq the first call that passes it on to
+                                                                     # where it is now, as a way; None where none does
 
 
 PLAIN, UNSEEN = Shape(), Shape(frozenset())
 METHOD = Shape(functions=frozenset([(None, frozenset())]))      # which instance it is, the checker does not follow
+LOST = Shape(frozenset([None]))              # what the checker does not follow
 LAST = ('do', 'reset-when', 'every-when')    # they give what their last expression gives
 IN_PARENTHESES = ('match', 'xfade')                # their branches stand in parentheses: (muster ausdruck)
 
@@ -738,7 +747,13 @@ def one_of(shapes):
     """What a value is that is one of these."""
     insides = [s.inside for s in shapes if s.inside is not None]
     return Shape(frozenset(k for s in shapes for k in s.kinds), one_of(insides) if insides else None,
-                 frozenset(f for s in shapes for f in s.functions), frozenset(w for s in shapes for w in s.made))
+                 frozenset(f for s in shapes for f in s.functions), frozenset(w for s in shapes for w in s.passed))
+
+
+def handed(shape, before, now):
+    """This Shape where each Seq in it that the call `before` passed on is passed on by `now`; None is no call."""
+    return Shape(shape.kinds, None if shape.inside is None else handed(shape.inside, before, now), shape.functions,
+                 frozenset(now if w == before else w for w in shape.passed))
 
 
 def element_shape(shape):
@@ -761,12 +776,12 @@ class Following:
     this path on this way, the way being the paths of the calls."""
 
     def __init__(self, facts):
-        self.facts, self.gives, before = facts, {}, None
+        self.facts, self.gives, self.endless, before = facts, {}, set(), None
         self.meant = {use.path: use.binding for use in facts.uses if use.binding is not None}
         self.defops = {node.path for node in facts.notes.get('defop-bodies', [])}
         self.pipes = {node.path: whole for node, whole in facts.notes.get('pipes', [])}
-        while before != self.gives:                      # until what the functions give no longer changes
-            before, self.at, self.open, self.gone = dict(self.gives), {}, [], False
+        while before != (self.gives, self.endless):      # until what the functions give no longer changes
+            before, self.at, self.open, self.gone = (dict(self.gives), set(self.endless)), {}, [], False
             for node in facts.top:
                 self.follow(node, {}, ())
 
@@ -834,13 +849,13 @@ class Following:
         names = {**names, **{(node.path, i): element_shape(s) for i, s in enumerate(over)}}
         self.each([v for w, v in options.items() if w == ':key'], names, way)
         inside = self.each(body, names, way)[-1]
-        return Shape(over[0].kinds, inside, made=over[0].made) if gives_collection(node, self.facts) else PLAIN
+        return Shape(over[0].kinds, inside, passed=over[0].passed) if gives_collection(node, self.facts) else PLAIN
 
     def operation(self, name, given, node, way):
         """What an operation of the language gives, and what its delegates get from it."""
         first = given[0] if given else PLAIN
         if name in ('range', 'bounded'):
-            return Shape(frozenset([True]), first.inside, made=frozenset([way]))
+            return Shape(frozenset([True]), first.inside, passed=frozenset([None]))
         if name == 'prev':
             return PLAIN
         delegates = OPERATIONS[name][2] if name in OPERATIONS else ()
@@ -859,25 +874,29 @@ class Following:
 
     def call(self, called, given, node, way):
         """What a call of these functions gives, for the arguments by position and by word."""
-        results = []
+        results, here = [], way + (node.path,)
         for path, around in called.functions:
             if path is None:
                 self.gone = self.gone or any(True in s.kinds or s.functions or s.inside is not None for s in given.values())
-                results.append(Shape(frozenset([None])))
+                results.append(LOST)
                 continue
-            f, inner = node_at(self.facts, path), way if lies_in(path, node.path) else way + (node.path,)
+            f, inner = node_at(self.facts, path), way if lies_in(path, node.path) else here
             places, defaults = parameter_places(f)
-            names = {**dict(around), **{(path, i): self.follow(e, {}, way) for i, e in defaults.items()},
-                     **{(path, places[k]): s for k, s in given.items() if k in places}}
-            key = (path, frozenset(names.items()))
-            if key not in self.open:
-                if len(self.open) > 40:
-                    not_modelled('fn-flow', f'der Aufruf in Zeile {node.line} gibt eine Funktion immer weiter')
-                self.open.append(key)
+            taken = {**{i: self.follow(e, {}, way) for i, e in defaults.items()}, **{places[k]: s for k, s in given.items() if k in places}}
+            names = {**dict(around), **{(path, i): handed(s, None, here) for i, s in taken.items()}}
+            key, again = (path, frozenset(names.items())), [call for call in self.open if call[0][0] == path]
+            same = [call for call in again if call[0] == key]
+            if same:
+                results.append(self.gives.get(same[0], UNSEEN))
+            elif again and path in self.endless or len(self.open) > 40:
+                self.endless.add(path)                   # each call of itself hands on another function
+                results.append(LOST)
+            else:
+                self.open.append((key, here))
                 body = fn_parts(f)[1] if f.items[0].text == 'fn' else split_options(defop_parts(f)[3])[1]
-                self.gives[key] = one_of([self.gives.get(key, UNSEEN), self.each(body, names, inner)[-1]])
+                self.gives[key, here] = self.each(body, names, inner)[-1]
                 self.open.pop()
-            results.append(self.gives.get(key, UNSEEN))
+                results.append(handed(self.gives[key, here], here, None))
         return one_of(results)
 
 
@@ -889,26 +908,24 @@ def following(facts):
 
 def seq_ways(node, facts):
     """The ways on which a Seq arrives at this expression, in one branch at least. The model stops where none does and it
-    can depend on what a method gets or gives."""
-    if not any(n.items[0].text in ('range', 'bounded') for n in facts.notes.get('operations', [])):
+    can depend on what a method gets or gives, or on a function that a call of itself makes anew each time."""
+    if (not any(n.items[0].text in ('range', 'bounded') for n in facts.notes.get('operations', []))
+            or collection_kind(node, facts) not in ('seq', None)):
         return []
     found = following(facts)
     ways = found.at.get(node.path, {})
-    lost = any(None in s.kinds or found.gone and not s.kinds for s in ways.values())
+    lost = (any(None in s.kinds or found.gone and not s.kinds for s in ways.values())
+            or any(lies_in(node.path, path) for path in found.endless))
     if lost and not any(True in s.kinds for s in ways.values()):
         not_modelled('fn-flow', f'ob in Zeile {node.line} eine Seq ankommt')
     return [way for way, s in ways.items() if True in s.kinds]
 
 
 def seq_lines(collection, node, facts):
-    """Where the checker reports what is an error over a Seq (COLL-69): in the line of the call that passes the Seq on, the
-    first of the way here that does not lie on the way to where it is made; in the line of the node where there is none."""
-    lines = set()
-    for way in seq_ways(collection, facts):
-        for made in following(facts).at[collection.path][way].made:
-            passes = [call for k, call in enumerate(way) if made[:k + 1] != way[:k + 1]]
-            lines.add(node_at(facts, passes[0]).line if passes else node.line)
-    return sorted(lines)
+    """Where the checker reports what is an error over a Seq (COLL-69): in the line of the call that passes the Seq on, and
+    in the line of the node where no call does."""
+    return sorted({node.line if call is None else node_at(facts, call[-1]).line for way in seq_ways(collection, facts)
+                   for call in following(facts).at[collection.path][way].passed})
 ```
 
 Der Prüfer folgt einer `Seq` auch durch eine Kette aus `|>`, durch die Formen, die ihren letzten Ausdruck geben, und durch `or-else`:
@@ -925,12 +942,34 @@ Der Prüfer folgt einer `Seq` auch durch eine Kette aus `|>`, durch die Formen, 
 (append (or-else (first [[1]]) (range 2)) [3])
 ```
 
-Baut ein Operator bei jedem Aufruf seiner selbst eine neue Funktion um die alte, nimmt der Weg kein Ende, und das Modell hält an (Kasten `fn-flow` in [[63-transitions]]):
+Baut ein Operator bei jedem Aufruf seiner selbst eine neue Funktion um die alte, nimmt der Weg kein Ende, und der Prüfer geht ihn nicht weiter. Kommt schon auf dem Stück davor eine `Seq` an, meldet er den Fehler:
 
-```fuga clean open=fn-flow
+```fuga finding=E-SAMMLUNG-08@3
 (defop f [(g (Fn [(List Int)] (List Int))) (n Int)] -> (List Int)
   (if (= n 0) (g (range 2)) (f (fn [xs] (g xs)) (- n 1))))
 (append (f (fn [xs] xs) 1) [1])
+```
+
+Kommt dort keine an, und es kommt darauf an, hält das Modell an (Kasten `fn-flow` in [[63-transitions]]), am Ergebnis des Operators und an seinen Parametern:
+
+```fuga clean open=fn-flow
+(defop f [(g (Fn [(List Int)] (List Int))) (n Int)] -> (List Int)
+  (if (= n 0) (g [1 2]) (f (fn [xs] (g xs)) (- n 1))))
+(append (f (fn [xs] xs) 1) [(count (range 2))])
+```
+
+```fuga clean open=fn-flow
+(defop f [(g (Fn [Int] Int)) (ys (List Int)) (n Int)] -> Int
+  (if (= n 0) (count (append ys [(g 1)])) (f (fn [x] (g x)) ys (- n 1))))
+(f (fn [x] x) [(sum (range 2))] 1)
+```
+
+Sonst stört so ein Operator nicht: Das Ziel des `append` steht hier im Text, und beide Zweige von `f` rechnen ohne `Seq`.
+
+```fuga clean value=9
+(defop f [(g (Fn [Int] Int)) (n Int)] -> Int
+  (if (= n 0) (g 1) (+ (f (fn [x] (+ 1 (g x))) (- n 1)) (f g 0))))
+(+ (f (fn [x] x) 2) (count (append (do [1]) (range 2))))
 ```
 
 Welche Instanz ein Interface an einem Aufruf nimmt, sieht der Prüfer hier nicht. Bekommt eine Methode eine `Seq`, und kommt es in einem Körper mit unbekanntem Parameter darauf an, hält das Modell an, ebenso wo es auf das Ergebnis einer Methode ankommt (Kasten `fn-flow` in [[63-transitions]]):

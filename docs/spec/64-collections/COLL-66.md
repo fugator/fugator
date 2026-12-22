@@ -38,3 +38,10 @@ Hinter `range` steht hier keine Zahl, sondern eine Rechnung, auch wenn sie immer
 ```fuga finding=W-ZUSTAND-02@1 value=[0|0],[0|1]
 (for-each [i (range (+ 1 1))] (prev i 0))
 ```
+
+Ebenso, wo hinter `range` ein Name steht, auch wenn ein `let` ihn an eine Zahl bindet. Der Name in der Regel ist der der Sammlung, nicht der der Zahl, wie bei der Schrittzahl einer Schleife im GPU-Körper ([[GPU-43]]):
+
+```fuga finding=W-ZUSTAND-02@2 value=[0|0],[0|1]
+(let [n 2]
+  (for-each [i (range n)] (prev i 0)))
+```

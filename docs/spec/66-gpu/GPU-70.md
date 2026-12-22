@@ -44,6 +44,24 @@ Ebenso das Feld eines Elements, das der Körper selbst über `bounded` liest:
   (generate (rel 1.0) (fn [p] (sum (for-each [s (bounded ss 4)] (sum (bounded s.xs 4)))))))
 ```
 
+Der Feldpfad muss dabei ganz unter `bounded` stehen. Er darf durch mehrere Records gehen:
+
+```fuga clean value=2x1[3.0;3.0] size=2x1
+(defrecord S (xs (List Float)))
+(defrecord T (s S))
+(let [t (T :s (S :xs [1.0 2.0]))]
+  (generate (rel 1.0) (fn [p] (sum (bounded t.s.xs 4)))))
+```
+
+Bindet der Körper erst den inneren Record, liest er dort ein Feld wechselnder Größe ohne `bounded`, denn der Record trägt die Liste ([[GPU-28]]):
+
+```fuga finding=E-GPU-03@4 size=2x1
+(defrecord S (xs (List Float)))
+(defrecord T (s S))
+(let [t (T :s (S :xs [1.0 2.0]))]
+  (generate (rel 1.0) (fn [p] (let [s t.s] (sum (bounded s.xs 4))))))
+```
+
 Eine Kurve ist keine Liste und geht nicht über `bounded` ([[COLL-12]]):
 
 ```fuga finding=E-GPU-03@3,E-TYP-07@3 size=2x1

@@ -477,6 +477,8 @@ Was `readback` liest, prüft der Prüfer wie jeden Ausdruck. Was im Typ des Star
 
 ![[NR-81]]
 
+![[NR-202]]
+
 ## Pools auf der GPU
 
 ![[GPU-61]]

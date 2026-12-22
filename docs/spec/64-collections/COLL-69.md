@@ -65,11 +65,34 @@ Ebenso am Parameter eines `fn`, auch wenn er selbst an einen Parameter geht:
 (mit-folge (fn [xs] (append xs [1])))
 ```
 
-Gibt ein Aufruf eine `Seq`, ist sie auch dort eine:
+Auch ein Operator der Sprache übergibt: Hier ist der Zustand im ersten Schritt die `Seq` aus Zeile 1, und der `fold` gibt sie seinem Delegate:
+
+```fuga finding=E-SAMMLUNG-08@1
+(fold (range 3)
+      [1 2]
+      (fn [a x]
+        (append a [x])))
+```
+
+Liest ein `fn` die `Seq` außerhalb seines Aufrufs, übergibt sein Aufruf sie nicht, und der Fehler steht, wo er entsteht:
+
+```fuga finding=E-SAMMLUNG-08@2
+(let [s (range 2)
+      f (fn [n] (append s [n]))]
+  (f 3))
+```
+
+Gibt ein Aufruf eine `Seq`, ist sie auch dort eine, auch wenn er sie selbst bekommen hat:
 
 ```fuga finding=E-SAMMLUNG-06@2
 (defop folge [(n Int)] -> (List Int) (range n))
 (for-each [i (folge 3) :key i] (prev i 0))
+```
+
+```fuga finding=E-SAMMLUNG-08@3
+(let [s (range 2)
+      f (fn [xs] xs)]
+  (append (f s) [1]))
 ```
 
 Ein Default zählt an dem Aufruf, der ihn nimmt:
@@ -97,4 +120,11 @@ Ein Operator, der sich selbst aufruft, gibt seine Folge weiter:
 ```fuga finding=E-SAMMLUNG-08@2
 (defop f [(xs (List Int)) (n Int)] -> (List Int) (if (= n 0) (append xs [1]) (f xs (- n 1))))
 (f (range 2) 1)
+```
+
+```fuga finding=E-SAMMLUNG-08@4
+(defop f [(xs (List Int)) (n Int)] -> (List Int)
+  (if (= n 0) xs (append (f xs (- n 1)) [1])))
+(+ (count (f [1] 1))
+   (count (f (range 2) 1)))
 ```
