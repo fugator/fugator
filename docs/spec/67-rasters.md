@@ -442,11 +442,16 @@ def delegate_of(node, facts):
     return d if e is None else e
 
 
+def takes_raster(defop):
+    """Has the defop a parameter of type Texture or Volume? Then a call does not lift it (RASTER-31)."""
+    return any(is_call(p.items[1]) and text_of(p.items[1].items[0]) in ('Texture', 'Volume') for p in typed_params(defop))
+
+
 def raster_bodies(facts):
     """The delegates of generate, and the bodies of the defop a call lifts over a value on the GPU (GPU-05)."""
     return ([(delegate_of(n, facts).path, None) for n in facts.notes.get('generate', []) if len(n.items) > 2]
             + [(defop.path, call.line) for call, defop in operator_calls(facts)
-               if any(isinstance(shown(a, facts), int) for a in call.items[1:])])
+               if any(isinstance(shown(a, facts), int) for a in call.items[1:]) and not takes_raster(defop)])
 
 
 GPU_BODIES.append(raster_bodies)

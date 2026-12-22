@@ -5,12 +5,18 @@
 //! engine cannot go on, it stops and names its reason; the list `conformance/stops.txt` says which
 //! issue brings each reason away.
 //!
-//! So far the engine only reads: a program that cannot be read gets `E-READ-01` where its line is
-//! sure, and every other stops at the first part of it that the engine cannot compute yet
-//! (`README.md` says in which order).
+//! So far the engine reads every program and computes those that are only values and calls of the
+//! eight operators: it checks them and computes `main` for each tick. A program that cannot be read
+//! gets `E-READ-01` where its line is sure, and every other stops at the first part of it that the
+//! engine cannot compute yet (`README.md` says in which order).
 
+mod arithmetic;
 mod block;
+mod check;
+mod column;
+mod compute;
 pub mod leaf;
+mod op;
 mod part;
 pub mod read;
 
@@ -111,9 +117,21 @@ impl Finding {
     }
 }
 
-/// A value the engine computes. There is none yet.
+/// A value the engine computes. Two `Float` are equal here as IEEE 754 says, so that the values
+/// 0.0 and -0.0 are equal although their bits differ.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Value {}
+pub enum Value {
+    /// An `Int` (NUM-01).
+    Int(i32),
+    /// A `Float` (NUM-02).
+    Float(f32),
+    /// A `Bool`.
+    Bool(bool),
+    /// The characters of a string (READ-05, READ-10).
+    String(String),
+    /// A keyword as it is written, with its `:` (READ-03).
+    Keyword(String),
+}
 
 /// An effect of a tick. There is none yet.
 #[derive(Clone, Debug, PartialEq)]
@@ -154,7 +172,6 @@ pub enum Outcome {
 
 /// Reads, checks and computes a program for each tick of the recording.
 pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
-    let _ = recording;
     let text = program.text;
     if block::has_versions(text) {
         // Each version of the block is a program of its own (ADR-0076); what is checked between
@@ -168,20 +185,51 @@ pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
         Err(read::Failure::Unplaced) => stop(UNPLACED, Vec::new()),
         Err(read::Failure::Lines) => stop(LINES, Vec::new()),
         Ok(tree) => {
-            let reason = if block::has_modules(text) {
-                part::MODULES
+            let lacked = if block::has_modules(text) {
+                Some(part::MODULES)
             } else if block::has_script(text) {
-                part::SOURCES
+                Some(part::SOURCES)
             } else if tree.nodes().iter().any(
                 |node| matches!(node.item, read::Item::Leaf(leaf) if leaf::kind(leaf) == leaf::Kind::Beyond),
             ) {
-                UNICODE
+                Some(UNICODE)
             } else {
-                part::first(&tree)
+                part::lacked(&tree)
             };
-            stop(reason, Vec::new())
+            match lacked {
+                Some(reason) => stop(reason, Vec::new()),
+                None => checked_and_computed(&tree, recording),
+            }
         }
     }
+}
+
+/// Checks a program of which the engine lacks no part and, without an error, computes it.
+fn checked_and_computed(tree: &read::Tree<'_>, recording: &Recording) -> Outcome {
+    let checked = check::check(tree);
+    if let Some(reason) = checked.unstated {
+        return stop(reason, Vec::new());
+    }
+    let findings = checked.findings;
+    if findings.iter().any(Finding::is_error) {
+        return Outcome::Error { findings };
+    }
+    if let Some(reason) = checked.open {
+        return stop(reason, findings);
+    }
+    let mut ticks = Vec::new();
+    for input in recording.inputs() {
+        match input {
+            Input::Tick => match compute::tick(tree, &checked.floats) {
+                Ok(value) => ticks.push(Tick {
+                    value,
+                    effects: Vec::new(),
+                }),
+                Err(reason) => return stop(reason, findings),
+            },
+        }
+    }
+    Outcome::Values { findings, ticks }
 }
 
 fn unreadable(line: u32) -> Finding {
