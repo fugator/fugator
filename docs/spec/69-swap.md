@@ -130,7 +130,7 @@ def frame(place, p):
     if (head_of(there) == 'for-each') != isinstance(place[cut], tuple):
         return None                                      # an element finds no body of an operator, nor the reverse
     if isinstance(place[cut], tuple):                    # an element, by its key and rank (SWAP-07, EACH-29)
-        inner = Pair(p.a, p.b, each_parts(here)[2], each_parts(there)[2])
+        inner = Pair(p.a, p.b, each_parts(for_each_at(p.a.facts, here.path))[2], each_parts(for_each_at(p.b.facts, there.path))[2])
         f = frame(place[cut + 2:], inner)
         return f and (f[0], there.path + place[cut:cut + 2] + f[1], f[2])
     f = frame(place[cut + 1:], Pair(p.a, p.b, [defop_of(p.a, here)], [defop_of(p.b, there)]))

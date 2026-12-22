@@ -54,3 +54,25 @@ Der Name, den ein `for-each` an jedes Element bindet, hat seine Stelle im Körpe
   (for-each [x [1 2] :key x]
     (+ x (prev x k))))
 ```
+
+Liegt ein `for-each` im Element eines anderen, findet jedes innere Element seine Zellen ebenso: im äußeren Element mit demselben Schlüssel das innere mit demselben Schlüssel. Hier zählt jedes der vier Elemente nach dem Swap in doppelten Schritten weiter:
+
+```fuga clean value=[[1|2]|[2|4]],[[2|4]|[4|8]],[[4|8]|[8|16]],[[6|12]|[12|24]]
+(for-each [t [1 2] :key t]
+  (for-each [x [1 2] :key x]
+    (let [c (+ (prev c 0) (* t x))] c)))
+;; === swap 2
+(for-each [t [1 2] :key t]
+  (for-each [x [1 2] :key x]
+    (let [c (+ (prev c 0) (* 2 t x))] c)))
+```
+
+Ohne `:key` ebenso, mit dem Schlüssel, den jedes Element dann hat ([[EACH-29]]); ein Swap auf denselben Text verliert nichts, und die Zähler laufen weiter:
+
+```fuga clean value=[[1|1]|[1|1]],[[2|2]|[2|2]],[[3|3]|[3|3]],[[4|4]|[4|4]]
+(for-each [t [1 2]]
+  (for-each [i [1 2]] (let [n (+ (prev n 0) 1)] n)))
+;; === swap 2
+(for-each [t [1 2]]
+  (for-each [i [1 2]] (let [n (+ (prev n 0) 1)] n)))
+```
