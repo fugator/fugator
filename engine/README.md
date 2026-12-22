@@ -142,21 +142,20 @@ Every other program it stops at. In this order:
    undetermined, but the model gives values there, as its check looks only at literals with a point
    (#363).
 
-Every reason at which the model gives values or reports an error among the programs compared
-stands in `conformance/stops.txt` with the issue that brings its part or asks its question; a line
-no compared program needs would fail the comparison (ADR-0054 sentence 7). So some reasons stand
+Every reason at which the model gives values or reports an error among the programs compared stands
+in `conformance/stops.txt` with the issue that brings its part or asks its question; a line no
+compared program needs would fail the comparison (ADR-0054 sentence 7). So some reasons stand
 nowhere, although outside the compared programs the engine meets them where the model gives a
-verdict: `line of a reading error` (#330), `literal beyond
-Float` (#363), where the model gives values, `more findings than the engine counts`, and
-`rewrites` where the program has an error beside it: the model reports the error, as in
-`(let [a (+ true 1)] (prev 1 2 3))`, and no sentence says that it comes before the box (#362). So
-do `code of a finding at reset-when or every-when` (#373) and
-`NR-88`, where the program has an error beside the open question, as in `(+ (pulse-every 0) 1)`
-(#362). `NR-93`, `depth`, `fn-flow`, `instances` and the five reasons for a part that
-nobody knows have no line, as the model is not determined at them among the programs compared, and neither have the limits of the engine. The stops at
-`non-finite` in a binding nobody needs that holds a `reset-when` with `(entered?)` in its body, or
-a `prev` in a branch that never runs, are what #377 asks (INCR-01, INCR-27). A list line for
-these reasons would fail the comparison, since no compared program needs one.
+verdict: `line of a reading error` (#330), `literal beyond Float` (#363), where the model gives
+values, `more findings than the engine counts`, and `rewrites` where the program has an error beside
+it: the model reports the error, as in `(let [a (+ true 1)] (prev 1 2 3))`, and no sentence says
+that it comes before the box (#362). So does `NR-88`, where the program has an error beside the open
+question, as in `(+ (pulse-every 0) 1)` (#362). `NR-93`, `depth`, `fn-flow`, `instances` and the
+five reasons for a part that nobody knows have no line, as the model is not determined at them among
+the programs compared, and neither have the limits of the engine. The stops at `non-finite` in a
+binding nobody needs that holds a `reset-when` with `(entered?)` in its body, or a `prev` in a
+branch that never runs, are what #377 asks (INCR-01, INCR-27). A list line for these reasons would
+fail the comparison, since no compared program needs one.
 
 ```
 Cargo.toml            the workspace: the engine and its comparison; no crate from outside this
