@@ -43,6 +43,10 @@ Jede Zahl geht, und mindestens ein Texel bleibt je Richtung. Ohne `:scale` kommt
 Traceback (most recent call last):
     ...
 NotModelled: library: readback in Zeile 1 gibt ein Image aus 1x1[0.5]
+>>> run_ticks(read('(readback (generate (rel 1.0) (fn [p] 0.5)) 0.0 :scale 2.0)'), 2, size=(1, 1))
+Traceback (most recent call last):
+    ...
+NotModelled: library: readback in Zeile 1 gibt ein Image aus 2x2[0.5;0.5|0.5;0.5]
 >>> run_ticks(read('(readback (generate (rel 1.0) (fn [p] p.uv.x)) 0.0)'), 2, size=(2, 1))
 Traceback (most recent call last):
     ...
@@ -59,6 +63,12 @@ Ein Wert mit null Dimensionen, ein Pool und ein `Int` hinter `:scale` passen nic
 (readback (pool Float :capacity 2) [] :scale 0.5)
 ```
 
+Der Prüfer sieht es, auch wo der Lauf nicht hinkommt:
+
+```fuga clean open=raster-signatures size=2x1
+(if false (readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) 0.0 :scale 0.5) 0.0)
+```
+
 ```fuga open=raster-signatures size=2x1
 (let [a (generate (rel 1.0) (fn [p] 1.0))
       f (fn [] (mean a :else 0.0))]
@@ -69,7 +79,19 @@ Ein Wert mit null Dimensionen, ein Pool und ein `Int` hinter `:scale` passen nic
 >>> run_ticks(read('(readback (generate (rel 1.0) (fn [p] p.uv.x)) 0.0 :scale 1)'), 2, size=(2, 1))
 Traceback (most recent call last):
     ...
-NotModelled: raster-signatures: :scale in Zeile 1 mit 1
+NotModelled: raster-signatures: :scale in Zeile 1: die Zahl oder das Texel ist kein Float
+>>> run_ticks(read('(readback (generate (rel 1.0) (fn [p] p.px.x)) 0 :scale 0.5)'), 2, size=(2, 1))
+Traceback (most recent call last):
+    ...
+NotModelled: raster-signatures: :scale in Zeile 1: die Zahl oder das Texel ist kein Float
+```
+
+Zeigt der Text die Textur, fragt der Prüfer nichts:
+
+```pycon
+>>> facts = gather(read('(readback (generate (rel 1.0) (fn [p] 1.0)) 0.0 :scale 0.5)'))
+>>> list(RULES['RASTER-80'](facts)), [u for u in facts.undetermined if 'raster-signatures' in u]
+([], [])
 ```
 
 ## Modell
@@ -79,7 +101,7 @@ def read_at_scale(r, k, node):
     """The texture that :scale k reads back: each side times k, rounded like (rel k), and at the middle of each texel
     what sample with a filter reads."""
     if not isinstance(k, float) or not isinstance(r.texels[0], float):
-        not_modelled('raster-signatures', f':scale in Zeile {node.line} mit {show_value(k if not isinstance(k, float) else r.texels[0])}')
+        not_modelled('raster-signatures', f':scale in Zeile {node.line}: die Zahl oder das Texel ist kein Float')
     size = scaled_size(r.size, k)
     return Raster(size, tuple(sampled(r, [middle(i, n) for i, n in zip(px, size)], ':clamp') for px in positions(size)))
 

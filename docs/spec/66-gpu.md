@@ -414,10 +414,8 @@ def type_readback(node, t):
     if not any(n.path == node.path for n in t.facts.notes.get('readbacks', [])):
         return ANY
     start = readback_parts(node)[1]
-    read, *others = [type_of(a, t) for a in node.items[1:] if a is not start]     # a keyword has the type Keyword (TYPE-19)
-    t.give_up(*others)
+    read, *_ = [type_of(a, t) for a in node.items[1:] if a is not start]     # a keyword has the type Keyword (TYPE-19)
     if start is None:
-        t.give_up(read)
         return ANY
     cell = type_of(start, t)
     for v in open_vars(cell):

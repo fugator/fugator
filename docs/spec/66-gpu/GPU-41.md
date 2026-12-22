@@ -81,13 +81,20 @@ Er steht nur einmal da, wo die Liste entsteht, und nicht noch einmal, wo eine Ke
              (filter (fn [x] (< 1.5 x))))))))
 ```
 
-```fuga finding=E-GPU-04@6 size=2x1
+```fuga finding=E-GPU-04@4 size=2x1
 (let [a [1.0 2.0] w (Some 1.0)]
-  (generate (rel 1.0) (fn [p]
-    (sum (match w
-           ((Some x) a)
-           ((None)
-            (filter a (fn [x] (< 1.5 x)))))))))
+  (generate (rel 1.0) (fn [p] (sum
+    (match w
+      ((Some x) (filter a (fn [y] (< x y))))
+      ((None) a))))))
+```
+
+Ebenso bei Listen, die der Körper selbst anlegt ([[GPU-29]]):
+
+```fuga finding=E-GPU-04@2,E-GPU-04@3 size=2x1
+(generate (rel 1.0) (fn [p] (sum (if (= p.px.x 0)
+  [1.0]
+  [1.0 2.0]))))
 ```
 
 Ein `filter` über einem `filter` gibt die Elemente des inneren weiter, also steht der Fehler nur dort:
@@ -188,7 +195,14 @@ Gibt ein Aufruf eine Liste, zeigt der Text ihre Länge nicht, auch wenn die List
   (generate (rel 1.0) (fn [p] (sum (f)))))
 ```
 
-Steht der GPU-Körper selbst in einer Funktion mit Parameter, zählt, was deren Aufrufe übergeben. Ruft sie niemand auf, zeigt der Text nur eine Liste ohne Länge:
+Gibt sie ein Operator, den das Modell nicht kennt, weiß der Prüfer nicht, ob sie begrenzt ist; er meldet nichts, und das Modell hält am Kasten `library` in [[20-expressions]] an:
+
+```fuga clean open=library size=2x1
+(let [q (neighbours 1)]
+  (generate (rel 1.0) (fn [p] (sum (for-each [o q] (* 2.0 o))))))
+```
+
+Steht der GPU-Körper selbst in einer Funktion mit Parameter, zählt, was deren Aufrufe übergeben:
 
 ```fuga clean value=2x1[0.75;0.75] size=2x1
 (let [flaeche (fn [xs] (generate (rel 1.0) (fn [p] (sum xs))))]
@@ -199,6 +213,17 @@ Steht der GPU-Körper selbst in einer Funktion mit Parameter, zählt, was deren 
 (let [flaeche (fn [xs] (generate (rel 1.0) (fn [p] (sum xs))))]
   (+ (flaeche (bounded [0.5 0.25] 2)) (flaeche [0.5 0.25])))
 ```
+
+Geht die Liste durch zwei Aufrufe, zählt, was der äußere übergibt:
+
+```fuga clean value=0.75 size=2x1
+(defop innen [(xs (List Float))] -> Float (sum xs))
+(defop flaeche [(xs (List Float))] -> Float
+  (mean (generate (rel 1.0) (fn [p] (innen xs))) :else 0.0))
+(readback (flaeche (bounded [0.5 0.25] 2)) 0.75)
+```
+
+Ruft sie niemand auf, zeigt der Text nur eine Liste ohne Länge:
 
 ```fuga finding=E-GPU-04@2 size=2x1
 (defop flaeche [(xs (List Float))] -> Float
@@ -225,7 +250,7 @@ def lines_unbounded(node, facts):
 
     def seq(way):                                        # what the way does not tell, each longer one tells
         longer = [w for w in ways if len(w) == len(way) + 1 and w[1:] == way]
-        return ways[way].kinds == {True} or longer != [] and all(seq(w) for w in longer)
+        return ways[way].kinds == {True} or UNHEARD.kinds <= ways[way].kinds or longer != [] and all(seq(w) for w in longer)
     if any(lies_in(node.path, place) for place in bodies_only(facts)):
         return set() if seq(()) else {node.line}
     return {entry(way, facts).line for way in ways if entry(way, facts) is not None and not seq(way)}
@@ -243,7 +268,7 @@ def gives_on(node, facts):
         return [c for name, c in each_parts(node)[0]]
     if head in IN_PARENTHESES:
         return [e.items[1] for e in args[1:]]
-    return args[1:] if head == 'if' else args[-1:] if head == 'let' or head in LAST else args
+    return args
 
 
 def steps(facts):

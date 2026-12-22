@@ -525,7 +525,7 @@ Führt der Text zu dem Pool, weiß der Prüfer es auch dann, durch `for-each`, `
 ...       c (append a [4])
 ...       t (prev t true)]
 ...   (for-each [x {} :key x] (prev x 0)))"""
->>> wege = ['(for-each [y a] (+ y 1))', '(filter a (fn [y] (< 1 y)))', '(append a [5])', '(prev c a)', '(if t a c)', '(let [d a] d)']
+>>> wege = ['(for-each [y a] (+ y 1))', '(filter a (fn [y] (< 1 y)))', '(append a [5])', '(prev c a)', '(if t a c)', '(let [d 1] a)']
 >>> [[(f.code, f.line) for f in RULES['COLL-19'](gather(read(zwei.format(w))))] for w in wege]
 [[('E-SAMMLUNG-03', 5)], [('E-SAMMLUNG-03', 5)], [('E-SAMMLUNG-03', 5)], [('E-SAMMLUNG-03', 5)], [('E-SAMMLUNG-03', 5)], [('E-SAMMLUNG-03', 5)]]
 ```
@@ -742,7 +742,7 @@ Der Prüfer folgt dazu jedem Wert von dort, wo er entsteht, dorthin, wo er ankom
 @dataclass(frozen=True)
 class Shape:
     """What the checker derives of a value (COLL-69): whether it is a Seq, its elements, and the functions it can be."""
-    kinds: frozenset = frozenset([False])    # True: a Seq; False: none; both: a branch decides; empty: not known here; None: what a method gives
+    kinds: frozenset = frozenset([False])    # True: a Seq; False: none; both: a branch decides; empty: not known here; None: what a method gives; '?': what an operator the model does not have gives
     inside: object = None                    # the Shape of its elements, where one of them can be a collection or a function
     functions: frozenset = frozenset()       # each the path of a fn or defop, with the Shapes of the names around it
     passed: frozenset = field(default=frozenset(), compare=False)    # for each Seq the first call that passes it on to
@@ -752,6 +752,7 @@ class Shape:
 PLAIN, UNSEEN = Shape(), Shape(frozenset())
 METHOD = Shape(functions=frozenset([(None, frozenset())]))      # which instance it is, the checker does not follow
 LOST = Shape(frozenset([None]))              # what the checker does not follow
+UNHEARD = Shape(frozenset(['?']))            # from an operator the model does not have; there it stops at the box library anyway
 LAST = ('do', 'reset-when', 'every-when')    # they give what their last expression gives
 IN_PARENTHESES = ('match', 'xfade')                # their branches stand in parentheses: (muster ausdruck)
 
@@ -771,7 +772,7 @@ def handed(shape, before, now):
 
 def element_shape(shape):
     """What an element of this collection is."""
-    return Shape(shape.kinds & PLAIN.kinds) if shape.inside is None else shape.inside
+    return Shape(shape.kinds & (PLAIN.kinds | UNHEARD.kinds)) if shape.inside is None else shape.inside
 
 
 def parameter_places(f):
@@ -793,6 +794,7 @@ class Following:
         self.meant = {use.path: use.binding for use in facts.uses if use.binding is not None}
         self.defops = {node.path for node in facts.notes.get('defop-bodies', [])}
         self.pipes = {node.path: whole for node, whole in facts.notes.get('pipes', [])}
+        self.heard = {node.path for node in facts.notes.get('forms', []) + [node for node, head in facts.notes.get('calls', [])]}
         while before != (self.gives, self.endless):      # until what the functions give no longer changes
             before, self.at, self.open, self.gone = (dict(self.gives), set(self.endless)), {}, [], False
             for node in facts.top:
@@ -838,7 +840,7 @@ class Following:
             return given[-1]
         if known == 'or-else' and len(given) == 2:       # what is in the Some is stored there
             return one_of([PLAIN, given[1]])
-        return self.operation(known, given, node, way)
+        return self.operation(known, given, node, way) if node.path in self.heard else UNHEARD
 
     def name(self, node, names):
         """What a name is, or a field path that begins with it: what stands in a field or a payload is stored there."""
@@ -965,6 +967,10 @@ Ebenso durch einen Namen, der als ganzes Muster den Wert selbst bekommt ([[MATCH
 (fold [1] [(range 2)] (fn [a x] (append x a)))
 ```
 
+```fuga finding=E-SAMMLUNG-08@1
+(filter [(range 2)] (fn [x] (= (count (append x [1])) 3)))
+```
+
 ```fuga clean value=[[0|1]|[0|1]|[0|1]|[1]]
 (let [f (fn [xs] (append xs [[1]]))]
   (f (iterate-all (range 2) 2 (fn [s i] s))))
@@ -992,6 +998,22 @@ Ein Operator, der sich mit einer neuen `Seq` wieder aufruft, übergibt bei jedem
 ```fuga clean value=[1|3]
 (defop f [(xs (List Int)) (n Int)] -> (List Int) (if (= n 0) [1] (f (range n) (- n 1))))
 (append (f [5] 2) [3])
+```
+
+Was ein Operator gibt, hängt auch davon ab, was er sich selbst gibt. Hier gibt `f` eine Liste, deren Elemente beim ersten Aufruf Folgen werden; erst beim zweiten läuft der `for-each` über so ein Element und ist selbst eine `Seq`:
+
+```fuga finding=E-SAMMLUNG-08@4
+(defop f [(n Int)] -> (List (List Int))
+  (if (= n 0) [[1]]
+              (for-each [i (fold [1] (f 0) (fn [a x] x))] (range i))))
+(append (f 1) [[2]])
+```
+
+Ein falsch geschriebener Zweig eines `match` hält ihn nicht auf:
+
+```fuga finding=E-FORM-03@2,E-SAMMLUNG-08@1
+(let [a (append (range 2) [1])]
+  (match a 5))
 ```
 
 Baut ein Operator bei jedem Aufruf seiner selbst eine neue Funktion um die alte, nimmt der Weg kein Ende, und der Prüfer geht ihn nicht weiter. Kommt schon auf dem Stück davor eine `Seq` an, meldet er den Fehler:
@@ -1038,7 +1060,23 @@ Welche Instanz ein Interface an einem Aufruf nimmt, sieht der Prüfer hier nicht
 (append (wachsen (range 2)) [1])
 ```
 
-Bekommt sie keine und keine Funktion, stört sie nicht, auch neben einem Operator, den niemand aufruft:
+Das gilt auch, wenn sie keine bekommt und selbst eine bildet:
+
+```fuga clean open=fn-flow
+(definterface Folge [t] (folge [(n t)] -> (List Int)))
+(instance Folge Int (folge [n] (range n)))
+(append (folge 3) [1])
+```
+
+Gibt es im Programm keine `Seq`, kommt es nicht darauf an:
+
+```fuga clean value=[1|1|2]
+(definterface Wachsen [t] (wachsen [(x t)] -> t))
+(instance Wachsen (List Int) (wachsen [x] (append x [1])))
+(append (wachsen [1]) [2])
+```
+
+Bekommt eine Methode keine `Seq` und keine Funktion, stört sie nicht, auch neben einem Operator, den niemand aufruft:
 
 ```fuga clean value=3
 (definterface Hell [t] (hell [(x t)] -> Float))
