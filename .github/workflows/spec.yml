@@ -164,7 +164,8 @@ jobs:
           echo "spec.py check on both systems: $CHECK; the self-test on both systems: $SELFTEST"
           test "$CHECK" = success && test "$SELFTEST" = success
 
-  # mutation.py in four parts on four runners at once (#222); each part makes every fourth change.
+  # mutation.py in four parts on four runners at once (#222); each part makes every fourth change of those the
+  # pull request or the push can touch (ADR-0103).
   mutation-part:
     if: ${{ !github.event.pull_request.draft }}
     name: mutation part ${{ matrix.part }} of 4
@@ -185,8 +186,11 @@ jobs:
         with:
           python-version: "3.13"
       - *inputs
+      # Only the changes this pull request or push can touch (ADR-0103); mutation-nightly.yml makes all of them on main.
       - if: steps.inputs.outputs.same != 'true'
-        run: python model/mutation.py --part ${{ matrix.part }}/4
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+        run: python model/mutation.py --part ${{ matrix.part }}/4 --base "$BASE"
       - if: steps.inputs.outputs.same == 'true'
         run: echo "Model code, examples and tools are the same as at the base, so mutation gives what it gave there (ADR-0101)." | tee -a "$GITHUB_STEP_SUMMARY"
       - *report
