@@ -36,8 +36,13 @@ pub(super) enum Later {
         result: Type,
         line: u32,
     },
-    /// The type `mix` asks for `Lerp`.
-    Lerp { of: Type, line: u32 },
+    /// The type `mix` asks for `Lerp`, and whether a parameter of a `fn` stands for one of its
+    /// values.
+    Lerp {
+        of: Type,
+        of_a_parameter: bool,
+        line: u32,
+    },
     /// The condition of a `reset-when`.
     Reset { of: Type },
     /// The value of a `do`, at which the model and LET-14 differ where it is a function.
@@ -145,8 +150,12 @@ impl Checker<'_, '_> {
             Later::Library {
                 head, arg, result, ..
             } => return self.library_open(head, arg, result),
-            Later::Lerp { of, line } => {
-                self.library_lerp(of, line);
+            Later::Lerp {
+                of,
+                of_a_parameter,
+                line,
+            } => {
+                self.library_lerp(of, of_a_parameter, line);
                 (of, line)
             }
             Later::Compared { of, less, line } => {

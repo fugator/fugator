@@ -95,7 +95,7 @@ Every other program it stops at. In this order:
      also in a `:pure` body with two `prev` of one name (#434);
    - `findings on calls of the library`: whether `int`, `float` and their like fix the type of
      their argument, which code two types for one name have there, and whether `mix` lacks `Lerp`
-     (`E-TYP-12`) beside another finding (#440);
+     (`E-TYP-12`) beside another finding or over a parameter that could be a `Float` (#440);
    - `default that is no literal`: a default of a parameter that is no literal (#435);
    - `chain beside a bound head of a rewrite`: a `|>` in a program that may bind the head of a
      rewrite (LET-11) (#435);

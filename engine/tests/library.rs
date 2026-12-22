@@ -202,6 +202,10 @@ fn the_whole_numbers_around_a_float_agree() {
             ][..if *a == "0.1" { 3 } else { 4 }],
         );
     }
+    // LIB-20: the root of a zero is that zero, by IEEE 754 with its sign.
+    for a in ["0.0", "-0.0"] {
+        same(&format!("a {a}"), &[("(sqrt a)", "a")]);
+    }
     // LIB-22: between two whole numbers the even one.
     for n in ["-3", "-2", "-1", "0", "1", "2", "3", "8388606"] {
         same(

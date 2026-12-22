@@ -23,8 +23,14 @@
 //!   whether what the call gives fits what stands beside it (FN-09).
 //! - Two uses of a name need two types and one of them is such a call: TYPE-03 says `E-TYP-10`, the
 //!   model `E-TYP-09` at the call.
-//! - The values of a `mix` have no sure type because of another finding: whether a missing `Lerp`
-//!   is found beside it.
+//! - The values of a `mix` have no sure type because of another finding, also where only literals
+//!   without a point stand in them: whether a missing `Lerp` is found beside it.
+//! - A parameter of a `fn` is one of the values of a `mix`, and nothing but literals without a
+//!   point says which type of number it has: the body is right for a `Float` (FN-09), and the
+//!   model finds a missing `Lerp`.
+//!
+//! In which line a finding stands where a call that converts takes a name bound in another line,
+//! no rule says either; that is [`LINE_OF_A_FINDING`].
 
 use std::collections::HashMap;
 
@@ -80,7 +86,7 @@ pub(super) struct Seen {
     converts_names: bool,
     /// Whether a `mix` stands over a name.
     mixes_names: bool,
-    /// Whether the values of a `mix` are only literals without a point.
+    /// Whether the values of a `mix` have by themselves only literals without a point.
     mixes_literals: bool,
 }
 
@@ -102,6 +108,17 @@ impl Checker<'_, '_> {
         args: &[Node],
     ) -> Option<Number> {
         let complete = head.takes(args.len());
+        // A finding of a call that converts a name's value: the name may have its type from an
+        // expression in another line, and no rule says in which of the two the finding stands.
+        if converts(head).is_some()
+            && node.names.is_some()
+            && complete
+            && matches!(node.given, Given::Spoiled(_))
+            && args.iter().all(|arg| matches!(arg.given, Given::Typed(_)))
+            && self.in_several_lines()
+        {
+            self.unstated(LINE_OF_A_FINDING);
+        }
         let args = typing(head, args);
         if args.iter().any(|arg| arg.names.is_some()) {
             self.library.mixes_names |= head == Head::Mix && complete;
@@ -131,6 +148,11 @@ impl Checker<'_, '_> {
                 args.iter().find_map(|arg| arg.anchor)
             }
         }
+    }
+
+    fn in_several_lines(&self) -> bool {
+        let nodes = self.tree.nodes();
+        nodes.iter().any(|node| node.line != nodes[0].line)
     }
 
     fn number(&mut self, kind: Number) -> Type {
@@ -343,6 +365,7 @@ impl Checker<'_, '_> {
 
     /// `(mix a b w)`.
     fn mixed(&mut self, line: u32, args: &[Type], anchors: &[Option<Number>]) -> Given {
+        let of_a_parameter = args[..2].iter().any(|t| matches!(t, Type::Var(_)));
         let float = self.numbers.group(Some(Number::Float));
         match args[2] {
             Type::Number(group) => {
@@ -355,7 +378,14 @@ impl Checker<'_, '_> {
             }
         }
         if self.of_one_type(line, &args[..2], &anchors[..2]) {
-            self.later.push(Later::Lerp { of: args[0], line });
+            // What stands around the call may still make them a `Float`.
+            self.library.mixes_literals |= matches!(self.types.now(args[0]),
+                Type::Number(group) if self.numbers.kind(group).is_none());
+            self.later.push(Later::Lerp {
+                of: args[0],
+                of_a_parameter,
+                line,
+            });
             return Given::Typed(args[0]);
         }
         // Whether a type that is missing `Lerp` is a second finding here, no rule says.
@@ -464,12 +494,16 @@ impl Checker<'_, '_> {
     }
 
     /// Whether the type of `mix` has `Lerp`.
-    pub(super) fn library_lerp(&mut self, of: Type, line: u32) {
+    pub(super) fn library_lerp(&mut self, of: Type, of_a_parameter: bool, line: u32) {
         match self.types.now(of) {
             Type::Number(group) if self.numbers.kind(group) == Some(Number::Float) => {}
             // A number that nothing makes a `Float` is an `Int` (NUM-08).
             Type::Number(group) => {
-                self.library.mixes_literals |= self.numbers.kind(group).is_none();
+                // Beside literals without a point only, a parameter could still be given a `Float`,
+                // and the body of its `fn` is right for one (FN-09).
+                if of_a_parameter && self.numbers.kind(group).is_none() {
+                    self.unstated(FINDINGS_ON_THE_LIBRARY);
+                }
                 self.fault("E-TYP-12", line);
             }
             Type::Bool | Type::String | Type::Keyword => self.fault("E-TYP-12", line),
