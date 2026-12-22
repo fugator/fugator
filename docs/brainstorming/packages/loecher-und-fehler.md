@@ -5,10 +5,10 @@ Paket Löcher und Fehler, [Issue #404](https://github.com/fugator/fugator/issues
 ## Kurz
 
 1. Was ein Loch (`_`) und ein Fehler zur Laufzeit in einem Programm tun, hast du am 2. Dezember entschieden: Was keinen Wert hat, lässt nur das aussetzen, was seinen Wert braucht; alles andere läuft. Dieses Paket fragt das nicht noch einmal. Es macht daraus Regeln, die das Modell rechnet.
-2. Bis heute hält das Modell an jedem `_`, jedem `raise`, jedem `catch` und jedem `try` an. Mit dem Bau rechnet es sie.
-3. **Drei Karten** sind offen, alle beim Schreiben zu spüren: wie man den Typ `Result` schreibt (Karte 1), ob ein eigener Operator ein `!` im Namen braucht, wenn darin etwas scheitern kann (Karte 2), und wie man in einer Liste das Kaputte weglässt (Karte 3).
-4. An fünf Stellen passen entschiedene Texte nicht ganz zusammen, oder die Empfehlung macht eine Ausnahme von einem (W1 bis W5). Sie bekommen nach [[ADR-0079]] keine Karte, stehen aber für sich, damit du sie siehst.
-5. Alles Übrige ist klein und bekommt keine Karte: was in einem Fehler steht, die Schreibweise von `try`, die Hinweise von `check`, die Tiefe der Rekursion und wie ein Beispiel „kein Wert“ schreibt.
+2. Bis heute hält das Modell an jedem `_`, das als Ausdruck steht, und an `raise`, `catch` und `try` an. Mit dem Bau rechnet es sie.
+3. **Zwei Karten** sind offen, beide beim Schreiben zu spüren: wie man den Typ `Result` schreibt (Karte 1) und ob ein eigener Operator ein `!` im Namen braucht, wenn darin etwas scheitern kann (Karte 2).
+4. An sechs Stellen passen entschiedene Texte nicht ganz zusammen, oder die Empfehlung macht eine Ausnahme von einem (W1 bis W6). Sie bekommen nach [[ADR-0079]] keine Karte, stehen aber für sich, damit du sie siehst.
+5. Alles Übrige ist klein und bekommt keine Karte: wie man in einer Liste das Kaputte weglässt, was in einem Fehler steht, die Schreibweise von `try`, die Hinweise von `check`, die Tiefe der Rekursion und wie ein Beispiel „kein Wert“ schreibt.
 6. Gebaut wird erst, wenn du es auf einer eigenen Karte sagst.
 
 ## Auf einen Blick
@@ -17,14 +17,14 @@ Paket Löcher und Fehler, [Issue #404](https://github.com/fugator/fugator/issues
 | --- | --- | --- | --- |
 | P1 | Wie viele Typen `Result` nennt | einen oder zwei: `(Result Wetter)` heißt `(Result Wetter Error)` | **1** |
 | P2 | `!` im Namen eines eigenen Operators | nein; `check` zeigt, was scheitern kann | **2** |
-| P3 | Gescheiterte Elemente weglassen | `(oks (for-each [x xs] (catch (f x))))` | **3** |
-| P4 | Was ein Loch ist und welchen Typ es hat | wie entschieden | keine |
-| P5 | Was ohne Wert bleibt | wie entschieden, die zehn Regeln vom 2. Dezember | keine |
+| P3 | Gescheiterte Elemente weglassen | `(oks (for-each [x xs] (catch (f x))))` | keine |
+| P4 | Was ein Loch ist und welchen Typ es hat | wie entschieden; dazu ein Loch am Kopf eines Aufrufs und unter `prev` | keine |
+| P5 | Was ohne Wert bleibt | wie entschieden, die zehn Regeln vom 2. Dezember; dazu ein fehlender Schlüssel | keine |
 | P6 | `raise` | nimmt einen Text oder reicht einen Fehler weiter | keine |
 | P7 | Was in einem Fehler steht | `Error` mit `text` und `unfinished` | keine |
 | P8 | `catch`, `try … :else`, `try … :hold` | wie entschieden; andere Schreibweisen sind `E-FORM-03` | keine |
 | P9 | Operatoren dazu | `or-else` und `and-then` über `Result`, `first!`, `last!`, `get!` | keine |
-| P10 | Hinweise von `check` | die vier vom 2. Dezember, dazu einer für ein `raise`, das nichts anhält | keine |
+| P10 | Hinweise von `check` | die vom 2. Dezember, dazu einer für ein `raise`, das nichts anhält | keine |
 | P11 | Wie tief Rekursion geht | 1000 Aufrufe, wenn die Island nichts anderes sagt | keine |
 | P12 | Wie ein Beispiel „kein Wert“ schreibt | `value=1,_,3`; `unfinished=` für Löcher | keine |
 | P13 | Eine neue Zusage | fangen und weiterreichen ändert nichts | keine |
@@ -33,12 +33,13 @@ Paket Löcher und Fehler, [Issue #404](https://github.com/fugator/fugator/issues
 | W3 | `(entered?)` in einem Operator, dem beim Eintritt ein Argument fehlt | der Eintritt ist vorbei | keine |
 | W4 | `raise`, wo nichts den Typ festlegt | `E-TYP-01`, wie bei jedem anderen Ausdruck | keine |
 | W5 | Ein Name über zwei Typen: `or-else`, `and-then`, `raise` | eingebaute Ausnahmen, wie die Rechenzeichen | keine |
+| W6 | `every-when`, dessen erster Lauf scheitert | der Körper läuft, bis es einen Wert zu halten gibt | keine |
 
 ## Worum es geht
 
 **Umfang.** Löcher und Fehler zur Laufzeit als Teil von Fuga: `_` als Ausdruck, `raise`, `catch`, `try`, `Result` und was mit dem Rest eines Programms geschieht, wenn an einer Stelle ein Wert fehlt. Du hast es am 22.12.2026 um 18:38:21 UTC so gewollt: „Ja, beide“ auf die Karte „Soll ich 'Löcher und Fehler' und 'Geräte und Ausgänge' jetzt vorbereiten?“.
 
-**Stand.** „Heute“ heißt: das Urteil des Modells auf `main` bei bc2cdbd, nachgerechnet mit `python model/spec.py run`. An jedem Beispiel dieses Dokuments mit `_`, `raise`, `catch`, `try`, `Ok`, `Err` oder einem Namen mit `!` hält es an einem Kasten an (`holes`, `library`, `failure`, `depth`). Was unter der Empfehlung herauskommt, habe ich von Hand aus den Sätzen gerechnet. Wo in den Tabellen Werte je Tick stehen, habe ich sie zusätzlich mit einem Wegwerf-Versuch verglichen, der die Regeln vom 2. Dezember über das Modell legt; er liegt nicht im Repository und ist kein Teil des Baus. Was der Prüfer meldet, ist nur von Hand gerechnet.
+**Stand.** „Heute“ heißt: das Urteil des Modells auf `main` bei bc2cdbd, nachgerechnet mit `python model/spec.py run`. An jedem Beispiel dieses Dokuments mit `_`, `raise`, `catch`, `try`, `Ok`, `Err` oder einem Namen mit `!` hält es an einem Kasten an (`holes`, `library`, `failure`, `depth`). Was unter der Empfehlung herauskommt, habe ich von Hand aus den Sätzen gerechnet. Wo in den Tabellen Werte je Tick stehen, habe ich sie zusätzlich mit einem Wegwerf-Versuch verglichen, der die Regeln vom 2. Dezember über das Modell legt; er liegt nicht im Repository und ist kein Teil des Baus. Ausgenommen sind die Zeilen mit Ports, Maps und Rastern und die mit dem Swap; sie sind nur von Hand gerechnet. Was der Prüfer meldet, ist nur von Hand gerechnet.
 
 **So liest du es.** `_` in einer Reihe von Werten heißt: kein Wert in diesem Tick. `1, _, 3` heißt also: im ersten Tick 1, im zweiten nichts, im dritten 3. Entschiedenen Text zitiere ich wörtlich mit seiner Stelle; „5.2b“ ist der Abschnitt in `ne-abschluss.md`, den du am 02.12.2026 bestätigt hast. Die Sätze, die Regeln würden, heißen S1a, S1b und so weiter; ihre Nummern vergibt der Bau im neuen Kapitel `88-failure`.
 
@@ -50,19 +51,19 @@ Paket Löcher und Fehler, [Issue #404](https://github.com/fugator/fugator/issues
 | --- | --- | --- | --- |
 | P1 `Result` | Lücke: 5.2b schreibt zwei Typen, der Korpus einen | 1 | `34-protokolle` Zeile 28 bekommt unter B einen Fehler, unter A und C nicht ([[ADR-0079]] Satz 1) |
 | P2 `!` im eigenen Namen | Lücke: 5.2b Folge 2 und `kern.md` 9.4 lassen beide Lesarten zu | 2 | `27-bloom` bekommt unter B einen Fehler, unter A und C nicht (Satz 1) |
-| P3 Element weglassen | am 02.12. ausdrücklich an später gegeben | 3 | `g09-csv`, eines der zwanzig Programme aus PR 395, wird unter jeder Antwort anders geschrieben; unter einer Antwort ist die Zeile der anderen ein Fehler (Satz 1) |
-| P4, P5 | entschieden, werden Regeln | keine | nichts ist offen |
+| P3 Element weglassen | am 02.12. ausdrücklich an später gegeben | keine | in keinem Programm des Korpus oder eines Szenarios scheitert ein Element einer Liste (Satz 1 und 4) |
+| P4, P5 | entschieden, werden Regeln; drei Sätze sind neu: S4c, S4d, S5j | keine | in keinem Programm des Korpus trifft einer der drei zu (Satz 1 und 4) |
 | P6 bis P9 | Folgerungen und Schreibweisen | keine | die Programme des Korpus (`19`, `34`, `35`, `39`) laufen unter der Empfehlung, wie sie dastehen; eine andere sinnvolle Antwort bräuchte dort keine andere Zeile (Satz 1 und 4) |
 | P10 | entschieden, eine Folgerung dazu | keine | ein Hinweis ist kein Fehler (Satz 1) |
 | P11 | Zahl offen gelassen | keine | kein Programm geht tiefer als zehn Aufrufe (`31-daten` acht, `g10-quicksort` fünf); jede großzügige Zahl gibt dasselbe (Satz 1) |
 | P12, P13 | Werkzeug und Zusage | keine | kein Programm sieht sie |
-| W1 bis W5 | Konflikte und Ausnahmen | keine | in keinem Programm des Korpus oder eines Szenarios trifft der Fall ein (Satz 4) |
+| W1 bis W6 | Konflikte und Ausnahmen | keine | in keinem Programm des Korpus oder eines Szenarios trifft der Fall ein (Satz 4) |
 
 Gesucht habe ich in allen Programmen unter `docs/brainstorming/korpus/` und `docs/brainstorming/probe/`, in den Szenarien `docs/product/SZ-*.md` und in den zwanzig Programmen aus PR 395 (`docs/brainstorming/allgemeine-sprache/` auf dessen Zweig; noch nicht auf `main`). Kein Programm schreibt `raise` oder `catch`. `try` steht dreimal: in `19` und `21`, wo es nach 5.2b Folge 4 und 6 wegfällt, und im Fehlerfall F47 (`docs/brainstorming/probe/v2/neu/fehler/`), der zu P8 passt. Willst du zu einem Punkt ohne Karte doch eine, bekommt er eine (Satz 5).
 
 ## Wurzeln und Konflikte
 
-Die Wurzel des Pakets ist entschieden: 5.2b Regel 1, „Ein Ausdruck hat in einem Tick einen Wert oder keinen. Er hat keinen, wenn er scheitert oder wenn ihm ein Wert fehlt, den er braucht.“ An ihr hängt alles andere. Fünf Stellen brauchen trotzdem deinen Blick.
+Die Wurzel des Pakets ist entschieden: 5.2b Regel 1, „Ein Ausdruck hat in einem Tick einen Wert oder keinen. Er hat keinen, wenn er scheitert oder wenn ihm ein Wert fehlt, den er braucht.“ An ihr hängt alles andere. Sechs Stellen brauchen trotzdem deinen Blick.
 
 ### W1 Ein Reset im selben Tick wie ein fehlender Wert
 
@@ -111,7 +112,9 @@ Der Zweig beginnt in Tick 2; dort fehlt die Farbe. Wert: -1, _, 3, 4. Hielte der
 
 **Der Konflikt.** NE3 Punkt 1: „`(raise text)` scheitert immer und passt an jede Stelle.“ [[TYPE-13]]: „Legt nichts fest, welchen Typ ein Wert hat, ist das `E-TYP-01`, außer bei einem Loch und bei einem `fn`, den niemand benutzt.“ Ein `raise`, an dessen Stelle niemand einen Typ erwartet, ist weder ein Loch noch ein `fn`.
 
-**Empfehlung.** Beides gilt: `raise` nimmt den Typ an, den seine Stelle erwartet; erwartet sie keinen, ist es `E-TYP-01`. Ein Loch heißt „fehlt noch“ und darf ohne Typ bleiben, ein `raise` steht in fertigem Text.
+**Empfehlung.** Beides gilt: `raise` nimmt den Typ an, den seine Stelle erwartet; erwartet sie keinen, ist es `E-TYP-01`. Ein Loch heißt „fehlt noch“ und darf ohne Typ bleiben, ein `raise` steht in fertigem Text. Als Ausnahme neben dem Loch müsste es in [[TYPE-13]] stehen, einem entschiedenen Satz.
+
+**Was sich dafür ändert.** Ein entschiedenes Beispiel: [[EFFECT-12]] zeigt seinen Satz an `(let [x (raise "kaputt")] (send x -> p) (send 1 -> q) 2)` und erwartet keinen Befund. Dort legt nichts den Typ von `x` fest, und mit W4 wäre es `E-TYP-01`, wie heute mit `(list)` an derselben Stelle. Der Bau schreibt dort `(+ 0 (raise "kaputt"))`; der Satz der Regel bleibt, und das Ergebnis ist das erwartete: 2, und an `q` geht 1. Willst du das Beispiel behalten, wie es ist, wird `raise` stattdessen die dritte Ausnahme in [[TYPE-13]].
 
 > W4: `(raise e)` hat den Typ, den seine Stelle erwartet; legt nichts ihn fest, ist es `E-TYP-01`.
 
@@ -121,15 +124,34 @@ Der Zweig beginnt in Tick 2; dort fehlt die Farbe. Wert: -1, _, 3, 4. Hielte der
 | `(+ 1 (raise "x"))` | kein Befund, kein Wert |
 | `(raise "x")` | `E-TYP-01@1` |
 | `(let [x (raise "x")] 1)` | `E-TYP-01@1`, wie bei `(let [xs (list)] 1)` |
+| `(let [x (+ 0 (raise "kaputt"))] (send x -> p) (send 1 -> q) 2)` | 2, und nur `1->q` |
 | `(let [x _] 1)` | 1 |
 
 ### W5 Ein Name über zwei Typen
 
-**Der Konflikt.** `kern.md` K1 Regel 4: „Ein Name hat eine Signatur; Überladung nach Typ geht nur über Interfaces.“ NE3 Punkt 7 will `or-else` und `and-then` für `Result`, und [[LIB-45]] hat `or-else` schon für `Option`. Und die Skizze in `ne-abschluss.md` 6.2 gibt `raise` einen Fehlerwert, NE3 Punkt 1 einen Text.
+**Der Konflikt.** `kern.md` K1 Regel 4: „Ein Name hat eine Signatur; Überladung nach Typ geht nur über Interfaces.“ NE3 Punkt 7 will `or-else` und `and-then` für `Result`, und [[LIB-45]] hat `or-else` schon für `Option`. Und `raise` nimmt nach NE3 Punkt 1 einen Text; ob es auch einen Fehlerwert nehmen darf, lässt `kern.md` 10.3 offen, und P6 empfiehlt es.
 
-**Empfehlung.** `or-else` und `and-then` gelten über `Option` und `Result`, `raise` nimmt einen `String` oder einen `Error`. Das sind Ausnahmen, die in der Sprache eingebaut sind, wie bei den Rechenzeichen, die auch über Vektoren, Farben und Raster gehen. Ein eigener `defop` kann das weiter nur über ein Interface. Zwei Namen je Sache (`or-else` und `or-else-result`) hielten die Regel ohne Ausnahme, müsste man sich aber merken. Die Sätze stehen in P6 und P9.
+**Empfehlung.** `or-else` und `and-then` gelten über `Option` und `Result`, `raise` nimmt einen `String` oder einen `Error`. Das sind Ausnahmen, die in der Sprache eingebaut sind, wie bei den Rechenzeichen, die auch über Vektoren, Farben und Raster gehen. Ein eigener `defop` kann das weiter nur über ein Interface. Zwei Namen je Sache (`or-else` und `or-else-result`) hielten die Regel ohne Ausnahme, müsste man sich aber merken. Die Sätze stehen in P6 und P9. Steht links ein Ausdruck, dessen Typ offen ist, wie in `(or-else _ 0)`, entscheidet wie bei `+` eine andere Stelle, welcher der Typen gemeint ist; tut es keine, gilt [[TYPE-13]].
 
-## Die drei Karten
+### W6 `every-when`, dessen erster Lauf scheitert
+
+**Der Konflikt.** [[EVERY-02]]: „Der Körper läuft bei der ersten Aktivierung und in jedem Tick, in dem `c` wahr ist; dazwischen hält der Wert.“ Scheitert der erste Lauf, gibt es keinen Wert, der halten könnte. Wörtlich gelesen läuft der Körper trotzdem erst wieder, wenn `c` wahr ist, und so sagt es `nf-abschluss.md` 3 Punkt 12: „`(every-when c körper)` hält genau, auch Kleines: Der Körper läuft nur, wenn `c` wahr ist.“ [[INCR-25]] sagt: „Fehler bleiben nicht stehen: Worin beim letzten Mal etwas ohne Wert blieb, auch gefangen, das wird beim nächsten Bedarf neu gerechnet.“
+
+**Empfehlung.** Die erste Aktivierung dauert, bis es einen Wert gibt. Das ist eine Ausnahme vom Wortlaut von [[EVERY-02]], und nur für diesen Fall.
+
+> W6: Solange ein `every-when` keinen Wert zu halten hat, läuft sein Körper in jedem Tick, in dem die Bedingung einen Wert hat.
+
+| Programm | W6 | EVERY-02 wörtlich |
+| --- | --- | --- |
+| `(let [t (+ (prev t 0) 1)] (every-when false (if (< t 3) (raise "x") t)))` | _, _, 3, 3, 3 | _, _, _, _, _ |
+| `(let [t (+ (prev t 0) 1)] (every-when (= t 5) (if (< t 3) (raise "x") t)))` | _, _, 3, 3, 5 | _, _, _, _, 5 |
+| `(let [t (+ (prev t 0) 1)] (every-when (if (= t 1) (raise "x") false) t))` | _, 2, 2, 2, 2 | _, _, _, _, _ |
+| `(let [t (+ (prev t 0) 1)] (every-when false (send t -> p) (if (< t 3) (raise "x") t)))` | _, _, 3, 3, 3; an `p` gehen 1, 2, 3 | _, _, _, _, _; an `p` geht 1 |
+
+**Warum.** Ein `every-when` hat keinen Startwert, weil sein Körper beim ersten Mal immer läuft ([[EVERY-02]], Erläuterung zu E14). Der erste Lauf ist also dafür da, dass es etwas zu halten gibt. Wörtlich gelesen bliebe `(every-when false …)`, die Schreibweise für „einmal rechnen“, nach einem Fehler von einem Tick für immer ohne Wert. **Was es kostet.** Was der Körper sendet, geht in diesen Ticks noch einmal hinaus, obwohl `c` falsch ist; das zeigt die letzte Zeile. Hatte die Form schon einen Wert, ändert sich nichts: Nach einem gescheiterten Lauf hält sie den alten (P5).
+
+
+## Die zwei Karten
 
 ### P1 Karte 1: Wie viele Typen nennt `Result`?
 
@@ -157,14 +179,20 @@ Der Zweig beginnt in Tick 2; dort fehlt die Farbe. Wert: -1, _, 3, 4. Hielte der
 | `34` Zeile 28, `(Events (Result Wetter))` | gilt | `E-TYP-03`, bis `Error` dazusteht | gilt |
 | `(defop messen [] -> (Result Float Grund) …)` | gilt | gilt | `E-TYP-03` |
 | `(match r ((Ok v) v) ((Err e) …))` über `(Result Wetter)` | `e.text` ist ein Text | – | `e.text` ist ein Text |
+| `(let [x (Ok 1)] x)`, nichts nennt den Typ des Fehlers | `(Ok 1)` | `E-TYP-01` | `(Ok 1)` |
+| `(Events (Result))`, `(Events (Result Int Int Int))` | je `E-TYP-03` | je `E-TYP-03` | je `E-TYP-03` |
 
 **Warum A.** Fast jedes `Result` kommt von `catch`, aus dem Netz oder aus einer Datei, und dort ist der Fehler immer ein `Error`. Der kurze Name sagt dann alles. Wer mehr braucht, bekommt es, ohne auf die Operatoren der Bibliothek zu verzichten. **Was A kostet.** `Result` ist der einzige Typ, bei dem man etwas weglassen darf. Und es weicht von der Schreibweise in 5.2b ab, wo beide Typen stehen; der Typ selbst ist derselbe.
 
 > S1a: `Result` ist ein eingebautes Enum mit den Fällen `(Ok v)` und `(Err e)`; `(Result T E)` nennt die Typen von `v` und `e`, und `(Result T)` heißt `(Result T Error)`.
 >
 > S1b: `Result` mit keinem oder mit mehr als zwei Typen ist `E-TYP-03`.
+>
+> S1c: Legt nichts den Typ des Fehlers in einem `Result` fest, ist er `Error`.
 
-Unter B fällt in S1a der letzte Halbsatz weg, und S1b sagt „mit anderem als zwei Typen“; unter C nennt S1a nur `T`, `e` ist immer ein `Error`, und S1b sagt „mit anderem als einem Typ“.
+S1c sagt für Werte, was S1a für den Namen sagt. Ohne ihn wäre `(let [x (Ok 1)] x)` nach [[TYPE-13]] ein `E-TYP-01`, und dieses Programm ist das Beispiel von [[ENUM-04]], das keinen Befund erwartet; auch `(with (Ok 1) :x 2.0)` ([[REC-11]]) und `(match (Ok 1) …)` ([[58-match]]) berührt es. Den Typ des Werts ersetzt nichts: `(let [x (Err "x")] x)` bleibt `E-TYP-01`.
+
+Unter B fällt in S1a der letzte Halbsatz weg, S1b sagt „mit anderem als zwei Typen“, S1c entfällt, und die drei Beispiele bekommen einen Typ dazu; unter C nennt S1a nur `T`, `e` ist immer ein `Error`, S1b sagt „mit anderem als einem Typ“, und S1c braucht es nicht.
 
 `E-TYP-03` heißt „ist kein Typ“; der Prüfer meldet es heute an `(List)` und an `(List Int Int)`. An `(Option Int Int)` hält er noch an.
 
@@ -172,12 +200,12 @@ Unter B fällt in S1a der letzte Halbsatz weg, und S1b sagt „mit anderem als z
 
 **Woher.** 5.2b Folge 2: „`(raise text)`; Operatoren, die laut Beschreibung scheitern können, tragen `!`; das ist eine abgeleitete Eigenschaft wie "hat Zustand", `check` zeigt sie“. „Operatoren“ kann alle meinen oder nur die der Bibliothek. `kern.md` 9.4 führt „kann scheitern“ unter den abgeleiteten Eigenschaften, abgeleitet aus „`!` und `raise` (NE 5.2b)“, je „Ausprägung“, und als Zusage am `defop` steht dort: „keine“. Das spricht gegen eine Pflicht, sagt es aber nicht.
 
-**Das Programm** (`27-bloom`, gekürzt). `last!` nimmt das letzte Bild einer Liste und scheitert an einer leeren:
+**Das Programm** (`27-bloom`, gekürzt; statt `scan` steht hier `iterate-all`, wie der Operator nach `kern.md` heute heißt). `last!` nimmt das letzte Bild einer Liste und scheitert an einer leeren:
 
 ```fuga
 (defop bloom [(src (Texture Color)) (threshold Float) (levels Int)] -> (Texture Color)
   (let [hell   (max (- src threshold) 0.0)
-        runter (scan hell levels (fn [t i] (downsample t)))
+        runter (iterate-all hell levels (fn [t i] (downsample t)))
         hinauf (fold (last! runter) (reverse (drop-last runter 1)) …)]
     (+ src (upsample hinauf (size-of src)))))
 
@@ -192,12 +220,12 @@ Unter B fällt in S1a der letzte Halbsatz weg, und S1b sagt „mit anderem als z
 
 | Programm | A | B | C |
 | --- | --- | --- | --- |
-| `27-bloom`, wie es dasteht | gilt | `E-NAME-08` am `defop` | gilt, ein Hinweis |
+| `27-bloom`, wie oben | gilt | `E-NAME-08` am `defop` | gilt, ein Hinweis |
 | `(defop erster [(xs (List Int))] -> Int (at! xs 0))` | gilt | `E-NAME-08` | gilt, ein Hinweis |
 | `(defop erster [(xs (List Int))] -> Int (try (at! xs 0) :else 0))` | gilt | gilt | gilt |
 | `(defop paar! [(a Int)] -> Int (+ a a))`, nichts darin scheitert | gilt | `E-NAME-08` | gilt, ein Hinweis |
 
-(`E-NAME-08` wäre ein neuer Code; die Nummer vergäbe der Bau.)
+(`E-NAME-08` wäre ein neuer Code; die Nummer vergäbe der Bau.) `27-bloom` ist das einzige Programm des Korpus mit einem `!` in einem `defop`; in `korpus/neu/` steht nur ein `at!`, und das in einer Island (`33-schritte`).
 
 **Warum A.** Ein `!` tief unten benennt sonst alles darüber um: Baust du in einen kleinen Baustein ein `at!` ein, ändern sich unter B die Namen aller Operatoren, die ihn benutzen, bis zur Szene. Und ob ein Operator scheitern kann, hängt am Aufruf, wenn er eine Funktion bekommt: `(summe (fn [x] (at! xs x)))` kann scheitern, `(summe (fn [x] x))` nicht; ein Name könnte nur eines davon sagen. **Was A kostet.** Du siehst dem Namen `bloom` nicht an, dass er scheitern kann; das sagen `check` und der Graph.
 
@@ -205,60 +233,39 @@ Unter B fällt in S1a der letzte Halbsatz weg, und S1b sagt „mit anderem als z
 >
 > S2b: Der Name eines `defop` sagt darüber nichts: Er darf auf `!` enden und muss es nicht.
 >
-> S2c: In der Bibliothek endet ein Name genau dann auf `!`, wenn sein Operator an seinen Argumenten scheitern kann; die eine Ausnahme ist `raise`.
+> S2c: In der Bibliothek endet ein Name genau dann auf `!`, wenn sein Operator an seinen Argumenten scheitern kann; `raise` hat keines, und Größen, die erst zur Laufzeit feststehen, und Grenzen zählen dabei nicht.
+
+Zu S2c: `at!` scheitert an einem Platz, den es nicht gibt, und trägt das `!`; `at` gibt dort `(None)` und trägt keines. `+` scheitert an zwei Rastern verschiedener Größe ([[RASTER-24]]) und behält seinen Namen.
 
 Unter B sagt S2b: „Kann der Körper eines `defop` scheitern, endet sein Name auf `!`, und sonst nicht; anderes ist `E-NAME-08`.“ Unter C steht statt „ist `E-NAME-08`“ „dazu gibt `check` einen Hinweis“.
 
-Ein Loch, eine Rekursion und zwei Raster, deren Größe erst zur Laufzeit feststeht, zählen in S2a nicht mit. Für das Loch sagt es F2 in `ne-abschluss.md` 6.1a: „die abgeleitete Eigenschaft "kann scheitern" (5.2b, Folge 2) zählt sie nicht mit“. Für die beiden anderen folgt es aus `kern.md` 9.4, das nur `!` und `raise` nennt.
+Ein Loch, eine Rekursion und zwei Raster, deren Größe erst zur Laufzeit feststeht, zählen in S2a nicht mit. Für das Loch sagt es F2 in `ne-abschluss.md` 6.1a: „die abgeleitete Eigenschaft "kann scheitern" (5.2b, Folge 2) zählt sie nicht mit“. Für die beiden anderen folgt es aus `kern.md` 9.4, das nur `!` und `raise` nennt. Zeigen muss `check` sie trotzdem; das steht in P10.
 
-### P3 Karte 3: Wie lässt man in einer Liste weg, was gescheitert ist?
+## Ohne Karte
 
-**Woher.** 5.2b Regel 4: „Fehlt das Ergebnis des Körpers für ein Element, fehlt das Ergebnis des `for-each`“ ([[EACH-37]]). Eine kaputte Zeile nimmt also die ganze Liste mit. In 5.2a steht unter den Wahlen an der Stelle „in Sammlungen das gescheiterte Element überspringen“ mit dem Urteil „ja, als Formen“, und: „Das Überspringen eines Elements braucht eine Kurzform (an NM).“ Diese Kurzform fehlt.
+### P3 Gescheiterte Elemente weglassen
 
-**Das Programm** (`g09-csv`, eines der zwanzig Programme aus PR 395; es liest eine Datei mit Namen und Punkten). Eine Zeile ist kaputt: `Anna;12`, `Ben`, `Cem;31`. Bei „Ben“ gibt es keinen zweiten Teil, und `(at! teile 1)` scheitert.
+**Woher.** 5.2b Regel 4: „Fehlt das Ergebnis des Körpers für ein Element, fehlt das Ergebnis des `for-each`“ ([[EACH-37]]). Ein kaputtes Element nimmt also die ganze Liste mit. In 5.2a steht unter den Wahlen an der Stelle „in Sammlungen das gescheiterte Element überspringen“ mit dem Urteil „ja, als Formen“, und: „Das Überspringen eines Elements braucht eine Kurzform (an NM).“ Diese Kurzform fehlt.
 
-Wie es dasteht, hat `zeilen` keinen Wert, und die Tafel zeigt nichts Neues. Gewollt ist: `Cem: 31, Anna: 12`.
+**Empfehlung.** Ein Operator der Bibliothek, `oks`. Er nimmt eine Liste von Ergebnissen und behält, was gelungen ist. Gefangen wird mit `catch`, der Form, die es schon gibt, an der Stelle, an der etwas scheitern kann.
 
-**A (Empfehlung): ein Operator der Bibliothek, `oks`.** Er nimmt eine Liste von Ergebnissen und behält, was gelungen ist:
+> S3: `(oks xs)` ist über einer Liste `xs` vom Typ `(List (Result T E))` die Liste der `v` aller `(Ok v)` in ihrer Folge, vom Typ `(List T)`.
+
+Am nächsten kommt dem `g09-csv`, eines der zwanzig Programme aus PR 395; es liest eine Datei mit Namen und Punkten. Seine Datei ist heil. Für das Beispiel habe ich eine Zeile kaputt gemacht: `Anna;12`, `Ben`, `Cem;31`. Bei „Ben“ gibt es keinen zweiten Teil, `(at! teile 1)` scheitert, und die Tafel zeigt nichts Neues. Mit `lies` als Operator für eine Zeile:
 
 ```fuga
 (oks (for-each [z (split (stored daten) "\n")]
        (catch (lies z))))
 ```
 
-**B: eine Angabe am `for-each`.**
-
-```fuga
-(for-each [z (split (stored daten) "\n") :on-error :skip]
-  (lies z))
-```
-
-**C: ein drittes Wort an `try`.**
-
-```fuga
-(for-each [z (split (stored daten) "\n")]
-  (try (lies z) :skip))
-```
-
-(`lies` ist die Zeile des Programms als eigener Operator: `(defop lies [(z String)] -> Zeile …)`.)
-
-| Zeile | A | B | C |
-| --- | --- | --- | --- |
-| `(oks (for-each [z …] (catch (lies z))))` | `Cem: 31, Anna: 12` | `oks` gibt es nicht | `oks` gibt es nicht |
-| `(for-each [z … :on-error :skip] (lies z))` | `E-FORM-03` | `Cem: 31, Anna: 12` | `E-FORM-03` |
-| `(for-each [z …] (try (lies z) :skip))` | `E-FORM-03` | `E-FORM-03` | `Cem: 31, Anna: 12` |
-
-**Warum A.** Es braucht keine neue Regel für `for-each` und `try`, nur einen Namen. Und es geht auch dort, wo die Ergebnisse schon als `Result` kommen, etwa von `parse-json` je Zeile. B wirft alles weg, was im Körper scheitert, auch wo man es nicht erwartet hat, und steht weit weg von der Stelle. C wirkt über seine Klammer hinaus: Ein `:skip` tief im Körper nimmt ein Element aus der Liste, und außerhalb eines `for-each` heißt es nichts. **Was A kostet.** Zwei Wörter statt einem, und man muss `catch` kennen.
-
-> S3: `(oks xs)` ist über einer Liste `xs` vom Typ `(List (Result T E))` die Liste der `v` aller `(Ok v)` in ihrer Folge, vom Typ `(List T)`.
+Dann steht auf der Tafel `Cem: 31, Anna: 12`.
 
 | Programm | Wert |
 | --- | --- |
 | `(oks (for-each [x [1 2 3]] (catch (if (= x 2) (raise "x") (* x 10)))))` | [10, 30] |
 | `(oks (list (Result Int)))` | [] |
 
-Unter B sagt der Satz: „Mit `:on-error :skip` fehlt im Ergebnis eines `for-each` jedes Element, für das der Körper keinen Wert hat.“ Unter C: „`(try e :skip)` steht nur im Körper eines `for-each` und nimmt sein Element aus dem Ergebnis, wenn `e` keinen Wert hat; anderswo ist es `E-FORM-03`.“
-## Ohne Karte
+**Die anderen Wege.** Eine Angabe am `for-each`, `(for-each [z zeilen :on-error :skip] (lies z))`, wäre kürzer. 5.2a will die Wahl aber „als Formen an der Stelle statt als Angabe am Node“, und sie würfe alles weg, was im Körper scheitert, auch wo man es nicht erwartet hat. Ein drittes Wort an `try`, `(try (lies z) :skip)`, wäre eine Form an der Stelle und läge damit am nächsten am Text. Es wirkt aber über seine Klammer hinaus: Ein `:skip` tief im Körper nimmt ein Element aus der Liste, und außerhalb eines `for-each` heißt es nichts. `oks` braucht dagegen keine neue Regel für `for-each` und `try` und geht auch dort, wo die Ergebnisse schon als `Result` kommen. **Was es kostet.** Zwei Wörter statt einem, und man muss `catch` kennen.
 
 ### P4 Was ein Loch ist
 
@@ -268,13 +275,13 @@ Unter B sagt der Satz: „Mit `:on-error :skip` fehlt im Ergebnis eines `for-eac
 
 > S4a: Ein Loch hat nie einen Wert und folgt damit den Regeln für fehlende Werte. (wörtlich, `kern.md` 2 Nr. 13)
 >
-> S4b: `check` führt jedes Loch als unfertig, mit seiner Zeile und dem erwarteten Typ, und jeden Fall, der einem `match` fehlt; das ist weder ein Fehler noch ein Hinweis.
+> S4b: `check` führt jedes Loch als unfertig, mit seiner Zeile und dem erwarteten Typ, und jeden Fall, der einem `match` oder einem `xfade` fehlt; das ist weder ein Fehler noch ein Hinweis.
 >
 > S4c: Ein Loch steht überall, wo ein Ausdruck stehen darf, auch am Kopf eines Aufrufs und als Ziel eines `prev`; der Aufruf hat dann keinen Wert, und seine Argumente werden gerechnet.
 >
-> S4d: Ein `prev` über einem Loch hält den Startwert.
+> S4d: Ein `prev` über einem Loch hat in jedem Tick den Wert seines Startwerts; es legt keine Zelle an, und `check` hat an ihm keinen Befund.
 
-S4c und S4d sind nicht wörtlich entschieden; sie folgen aus S4a, [[INCR-03]] und W2. Der Kopf kommt im Graph vor: ein Node, dessen Operator noch nicht gewählt ist. Heute hält das Modell an `(_ 1 2)` am Kasten `values` an.
+S4c und S4d sind nicht wörtlich entschieden; S4c folgt aus S4a und [[INCR-03]], der erste Teil von S4d aus W2. Der Kopf kommt im Graph vor: ein Node, dessen Operator noch nicht gewählt ist. Heute hält das Modell an `(_ 1 2)` am Kasten `values` an.
 
 | Programm | Werte | unfertig |
 | --- | --- | --- |
@@ -282,14 +289,17 @@ S4c und S4d sind nicht wörtlich entschieden; sie folgen aus S4a, [[INCR-03]] un
 | `(let [a 1 b (+ a _)] b)` | _, _, _ | Zeile 1, `Int` |
 | `(if (< 1 2) 1 _)` | 1, 1, 1 | Zeile 1, `Int` |
 | `(try _ :else 5)` | 5, 5, 5 | Zeile 1, `Int` |
-| `(prev _ 7)` | 7, 7, 7 | Zeile 1, `Int`; dazu `W-ZUSTAND-03` ([[PREV-05]]) |
-| `(+ 1 (_ 2 3))` | _, _, _ | Zeile 1, `Int` |
+| `(prev _ 7)` | 7, 7, 7 | Zeile 1, `Int` |
+| `(let [a 1] (prev a (prev _ 0)))` | 0, 1, 1 | Zeile 1, `Int` |
+| `(let [f (fn [x] (prev _ 0))] (f 1))` | 0, 0, 0 | Zeile 1, `Int` |
+| `(+ 1 (_ 2 3))` | _, _, _ | Zeile 1, ein Operator, dessen Aufruf ein `Int` ist |
+| `(xfade l :time 1.0 ((Hell) 1.0))` über einem Enum mit `Hell` und `Dunkel` | ein Wert, bis `Dunkel` ein Gewicht bekommt ([[FADE-12]]) | Zeile 1, der Fall `Dunkel` |
 
-Die Frage in [[PREV-05]], ob `(prev _ 0)` den Hinweis `W-ZUSTAND-03` bekommt („das kann auch ein Name sein“), beantworte ich mit ja: Wie der Text dasteht, trägt dort kein Name die Zelle.
+[[PREV-05]] lässt offen, ob `(prev _ 0)` den Hinweis `W-ZUSTAND-03` bekommt: Das Loch „kann auch ein Name sein“. S4d sagt nein, und auch keinen Fehler für eigenen Zustand in einem Startwert, einem `fn` oder dem `:init` eines Lesers ([[PREV-06]], [[FN-02]], [[PORT-31]]). Ein offener Eingang im Graph soll an anderer Stelle nichts auslösen; F3 in `ne-abschluss.md` 6.1a sagt es für Baustellen, sie melden „keine Folgefehler“. Die Beispiele dieser vier Notizen bleiben ohne Befund und bekommen ihre Werte. Setzt man einen Ausdruck ohne Namen ein, kommt der Hinweis von selbst.
 
 ### P5 Was ohne Wert bleibt
 
-**Entschieden.** Die zehn Regeln in 5.2b. Vier Sätze zum `for-each` und `fold` sind schon Regeln ([[EACH-35]] bis [[EACH-38]], [[COLL-35]]), ebenso, dass ein Operator alle seine Argumente braucht ([[INCR-03]]) und dass Fehler nicht stehen bleiben ([[INCR-25]]). Sie bekommen Code. Die übrigen werden zu neuen Regeln, alle wörtlich:
+**Entschieden.** Die zehn Regeln in 5.2b. Vier Sätze zum `for-each` und `fold` sind schon Regeln ([[EACH-35]] bis [[EACH-38]], [[COLL-35]]), ebenso, dass ein Operator alle seine Argumente braucht ([[INCR-03]]), dass eine Wirkung ohne Wert ausbleibt ([[EFFECT-12]]) und dass Fehler nicht stehen bleiben ([[INCR-25]]). Sie bekommen Code. Regel 8, „Ein Name, dessen Wert fehlt und den in diesem Tick niemand braucht, stört nichts.“, folgt aus S5b und [[INCR-04]] und bekommt nur Beispiele. Die übrigen werden zu neuen Regeln, alle wörtlich:
 
 > S5a: Ein Ausdruck hat in einem Tick einen Wert oder keinen. (Regel 1)
 >
@@ -305,13 +315,9 @@ Die Frage in [[PREV-05]], ob `(prev _ 0)` den Hinweis `W-ZUSTAND-03` bekommt (�
 >
 > S5g: Eine Zelle, deren neuer Wert fehlt, behält den alten. (Regel 6)
 >
-> S5h: Eine Wirkung, der ein Wert fehlt, bleibt aus. (Regel 6)
+> S5h: Ein Wert-Port behält seinen Wert, ein Event-Port sendet nichts. (Regel 6)
 >
-> S5i: Ein Wert-Port behält seinen Wert, ein Event-Port sendet nichts. (Regel 6)
->
-> S5j: Ein Name, dessen Wert fehlt und den in diesem Tick niemand braucht, stört nichts. (Regel 8)
->
-> S5k: Fehlt beim ersten Mal der Startwert eines `prev`, hat es in diesem Tick keinen Wert. (Regel 10)
+> S5i: Fehlt beim ersten Mal der Startwert eines `prev`, hat es in diesem Tick keinen Wert. (Regel 10)
 
 Wo ein Satz mit „Fehlt eines“ oder „Fehlt sie“ beginnt, setzt der Bau das Gemeinte ein, damit die Regel für sich steht, wie in [[EACH-36]]; hier steht es, wie du es bestätigt hast.
 
@@ -325,8 +331,10 @@ Wo ein Satz mit „Fehlt eines“ oder „Fehlt sie“ beginnt, setzt der Bau da
 | `(let [t (+ (prev t 0) 1)] (for-each [x (if (= t 3) (raise "x") [1 2])] (let [n (+ (prev n 0) 1)] n)))` | [1, 1], [2, 2], _, [3, 3], [4, 4] |
 | `(let [t (+ (prev t 0) 1) w (prev w (if (= t 1) (raise "x") 5))] w)` | _, 5, 5, 5, 5 |
 | `(let [t (+ (prev t 0) 1) z (at! [1] t)] t)` | 1, 2, 3, 4, 5 |
+| `(defisland a :tick 60 :out [(n Int :init 0)] (let [t (+ (prev t 0) 1)] (send (if (= t 2) (raise "x") t) -> n))) (port a n)` | 0, 1, 1, 3, 4 |
+| `(defisland a :tick 60 :out [(e (Events Int))] (let [t (+ (prev t 0) 1)] (send (if (= t 2) (raise "x") t) -> e))) (let [c (fold (prev c 0) (port a e) (fn [n _] (+ n 1)))] c)` | 0, 1, 1, 2, 3 |
 
-In der dritten Zeile kommt in Tick 4 kein zweiter Eintritt (Regel 5). Ein Operator, dem ein Argument fehlt, und einer, in dem etwas scheitert, sind zweierlei (S5c und S5d). Links steht der Zähler in Tick 3, rechts läuft er weiter:
+In der dritten Zeile kommt in Tick 4 kein zweiter Eintritt (Regel 5). Ein Operator, dem ein Argument fehlt, und einer, in dem etwas scheitert, sind zweierlei (S5c und S5d). In der oberen Zeile steht der Zähler in Tick 3, in der unteren läuft er weiter:
 
 | Programm | Werte |
 | --- | --- |
@@ -337,8 +345,8 @@ Wirkungen bleiben einzeln aus; was daneben steht, wird gesendet. In `(let [t (+ 
 
 **Was daraus folgt und keine eigene Regel braucht, aber ein Beispiel im Kapitel:**
 
-- **`every-when`.** Scheitert ein Lauf, hat die Form in diesem Tick keinen Wert und danach wieder den gehaltenen von vorher (S5g). `(let [t (+ (prev t 0) 1)] (every-when (= (mod t 2) 1) (if (= t 3) (raise "x") t)))` gibt 1, 1, _, 1, 5. Wer das Loch dazwischen nicht will, setzt das `try` in den Körper. Hatte der Körper noch nie einen Wert, gibt es nichts zu halten, und er läuft in jedem Tick, bis er einen hat: `(let [t (+ (prev t 0) 1)] (every-when false (if (< t 3) (raise "x") t)))` gibt _, _, 3, 3, 3.
-- **`fold` über Events.** Scheitert ein Schritt, fehlt der ganze `fold` ([[COLL-35]]), und die Events dieses Ticks sind für ihn verloren; der alte Stand bleibt. Wer nur das eine Event verlieren will, schreibt `(try (schritt s e) :else s)` in den Schritt. Das steht so als Grenze 2 in `ne-abschluss.md` 6.1a.
+- **`every-when`.** Scheitert ein Lauf, hat die Form in diesem Tick keinen Wert und danach wieder den gehaltenen von vorher (S5g). `(let [t (+ (prev t 0) 1)] (every-when (= (mod t 2) 1) (if (= t 3) (raise "x") t)))` gibt 1, 1, _, 1, 5. Wer das Loch dazwischen nicht will, setzt das `try` in den Körper. Hatte er noch nie einen Wert, gilt W6.
+- **`fold` über Events.** Scheitert ein Schritt, fehlt der ganze `fold` ([[COLL-35]]), und die Events dieses Ticks sind für ihn verloren; der alte Stand bleibt. Wer nur das eine Event verlieren will, schreibt `(try (schritt s e) :else s)` in den Schritt; das Rezept ist von mir. Dass Events verloren gehen, sagt Grenze 2 in `ne-abschluss.md` 6.1a; ob sie dort von sich aus gefangen oder nachgeholt werden, gibt sie an NG.
 - **`and` und `or` schützen nichts.** Beide rechnen jedes Argument ([[LIB-05]], [[LIB-06]]). `(and (< i 3) (= (at! xs i) 0))` hat also keinen Wert, wenn es den Platz nicht gibt, auch wenn die erste Bedingung falsch ist. Der Weg ist `(if (< i 3) (= (at! xs i) 0) false)`. Dasselbe gilt für `(or-else o (raise "x"))`: Das hat nie einen Wert; gemeint ist ein `match`.
 - **`xfade`** braucht seine Gewichte und, solange er überblendet, beide Bilder. Scheitert die Szene, die gerade geht, fehlt das gemischte Bild, bis sie fertig ausgeblendet ist. Wer das nicht will, fängt in der Szene.
 - **Ein `_` als Parameter.** `(defop f [(_ Int)] -> Int 1)` braucht sein Argument nicht ([[DEFOP-36]]) und läuft, auch wenn es fehlt.
@@ -347,13 +355,15 @@ Wirkungen bleiben einzeln aus; was daneben steht, wird gesendet. In `(let [t (+ 
 
 Der letzte Punkt steht in keinem entschiedenen Text; er wird ein Satz:
 
-> S5l: Fehlt einem `for-each` der Schlüssel eines Elements, gilt dasselbe wie ohne Sammlung: Kein Element läuft, und alle bleiben bestehen.
+> S5j: Fehlt einem `for-each` der Schlüssel eines Elements, gilt dasselbe wie ohne Sammlung: Kein Element läuft, und alle bleiben bestehen.
+
+`(let [t (+ (prev t 0) 1)] (for-each [x [1 2] :key (if (= t 3) (raise "x") x)] (let [n (+ (prev n 0) 1)] n)))` gibt [1, 1], [2, 2], _, [3, 3], [4, 4].
 
 ### P6 `raise`
 
 **Entschieden.** NE3 Punkt 1: „`(raise text)` scheitert immer und passt an jede Stelle.“ Offen steht in `kern.md` 10.3: „ob `raise` einen Fehlerwert weiterreichen darf“.
 
-**Empfehlung.** Ja. Die Skizze in `ne-abschluss.md` 6.2 schreibt es schon so, `((Err f) (raise f))`, und ohne das ginge beim Weiterreichen verloren, ob der Ursprung ein Loch war.
+**Empfehlung.** Ja. Wer einen Fehler fängt, nachsieht und ihn doch nicht behandeln will, muss ihn weiterreichen können, ohne dass dabei verloren geht, ob der Ursprung ein Loch war. Eine Skizze dazu, `((Err f) (raise f))`, steht nur im Anhang von `ne-abschluss.md` (A1), in der Fassung von 6.2, die du verworfen hast; sie ist kein Beleg.
 
 > S6a: `(raise e)` hat nie einen Wert. `e` ist ein `String`, dann scheitert es mit diesem Text, oder ein `Error`, dann reicht es ihn unverändert weiter.
 >
@@ -369,21 +379,27 @@ Fünf Beispiele entschiedener Regeln schreiben `raise` mit einer Zahl oder `try`
 
 ### P7 Was in einem Fehler steht
 
-**Entschieden.** NE3 Punkt 3: „"Fehler" ist ein eingebauter Record“. F2 in 6.1a: „`catch` und `try` fangen eine Baustelle wie jeden fehlenden Wert (der Fehlerwert sagt "unfertig")“. Den Namen und die Felder nennt kein Text; `35-speichern` und `39-kalibrierung` lesen `e.text`.
+**Entschieden.** NE3 Punkt 3: „"Fehler" ist ein eingebauter Record“. F2 in 6.1a: „`catch` und `try` fangen eine Baustelle wie jeden fehlenden Wert (der Fehlerwert sagt "unfertig")“. NE3 Punkt 3 verweist für den Inhalt auf den Entwurf in Abschnitt 4: Art, Text, Ausdruck, Ursache und die Liste dessen, was aussetzt. Das ist nicht entschieden, und für die Meldung hat Abschnitt 9 es ersetzt. `35-speichern` und `39-kalibrierung` lesen `e.text`.
 
-**Empfehlung.** Zwei Felder, mehr nicht. Die Zeile gehört in die Meldung, nicht in den Wert: Stünde sie im Wert, änderte eine Leerzeile weiter oben, was ein Programm rechnet, und ein Swap ohne Änderung wäre keiner mehr.
+**Empfehlung.** Zwei Felder, mehr nicht. Was im Entwurf sonst noch steht, gehört in die Meldung an den Menschen. Die Zeile zum Beispiel gehört in die Meldung, nicht in den Wert: Stünde sie im Wert, änderte eine Leerzeile weiter oben, was ein Programm rechnet, und ein Swap ohne Änderung wäre keiner mehr.
 
 > S7a: `Error` ist ein eingebauter Record mit den Feldern `text` vom Typ `String` und `unfinished` vom Typ `Bool`; `unfinished` ist wahr, wenn der Wert an einem Loch fehlt, und sonst falsch.
 >
 > S7b: Scheitert ein Operator der Bibliothek mit `!`, ist `text` sein Name; an einem Loch ist es `"_"`, an der Grenze der Tiefe `"depth"`, an zwei Rastern verschiedener Größe `"size"`.
 >
-> S7c: Fehlen einem Ausdruck mehrere Werte, gilt der Fehler des ersten im Text.
+> S7c: Fehlen einem Ausdruck mehrere Werte, gilt der Fehler dessen, der im Text zuerst steht; ein Name zählt dort, wo er benutzt wird.
+>
+> S7d: Fehlt in einem `for-each` mehreren Elementen das Ergebnis, gilt der Fehler des ersten in der Reihenfolge der Sammlung.
 
-S7b und S7c müssen feststehen, weil ein Programm den Text anzeigen kann und die Engine dann dasselbe zeigen muss wie das Modell.
+S7b bis S7d müssen feststehen, weil ein Programm den Text anzeigen kann und die Engine dann dasselbe zeigen muss wie das Modell. Bei `|>` ist die Reihenfolge vor und nach dem Umschreiben dieselbe, denn der Wert kommt an die erste Stelle ([[DEFOP-31]]).
 
 | Programm | Ergebnis |
 | --- | --- |
 | `(match (catch (+ 1 (raise "a") (raise "b"))) ((Ok v) "ok") ((Err f) f.text))` | "a" |
+| `(match (catch (let [a (raise "a") b (raise "b")] (+ 0 b a))) ((Ok v) "ok") ((Err f) f.text))` | "b" |
+| `(match (catch (for-each [x ["a" "b"]] (+ 0 (raise x)))) ((Ok v) "ok") ((Err f) f.text))` | "a" |
+| `(match (catch (tief 1000)) ((Ok v) "ok") ((Err f) f.text))` mit `tief` aus P11 | "depth" |
+| `(let [k 0.25] (match (catch (+ (generate (rel k) (fn [p] 1.0)) (generate (rel 0.5) (fn [p] 1.0)))) ((Ok v) "ok") ((Err f) f.text)))` | "size" |
 | `(match (catch (+ 1 _)) ((Ok v) false) ((Err f) f.unfinished))` | true |
 | `(match (catch (at! [1 2] 5)) ((Ok v) false) ((Err f) f.unfinished))` | false |
 
@@ -395,13 +411,15 @@ S7b und S7c müssen feststehen, weil ein Programm den Text anzeigen kann und die
 >
 > S8b: `(try e :else y)` steht für `(match (catch e) ((Ok v) v) ((Err _) y))`.
 >
-> S8c: `(try e :hold start)` steht für `(let [h (match (catch e) ((Ok v) v) ((Err _) (prev h start)))] h)`.
+> S8c: `(try e :hold start)` steht für `(let [h (match (catch e) ((Ok v) v) ((Err _) (prev h start)))] h)`, mit einem Namen für `h`, der im Programm nicht vorkommt.
 >
 > S8d: `catch` ist kein Kontext für `(entered?)` und kein Segment der Stelle; `y` ist ein Zweig.
 >
 > S8e: Ein `catch` ohne genau einen Ausdruck und ein `try` ohne genau einen Ausdruck und danach entweder `:else` oder `:hold` mit ihrem Ausdruck sind `E-FORM-03`.
+>
+> S8f: Nur `catch` und `try` fangen. (wörtlich, Regel 7)
 
-Das Wort `:hold` ließ 5.2a offen („Wort offen: `:keep` ist vergeben (N7), `hold` passt zu `hold-when` (E14).“); ich empfehle, es zu behalten. Weil `:hold` eine Zelle ist, darf es nicht in einem `fn` und nicht in einem Startwert stehen: Dort melden es die Codes, die für ein `prev` gelten, wie F47 im Fehlerkorpus es erwartet (`E-REIN-01`). Dass `catch` und `try` keine Funktion liefern, sagt `nf-abschluss.md` 3 Punkt 3 für jede Form; es bleibt `E-FUNKTION-02`.
+Das Wort `:hold` ließ 5.2a offen („Wort offen: `:keep` ist vergeben (N7), `hold` passt zu `hold-when` (E14).“); ich empfehle, es zu behalten. Weil `:hold` eine Zelle ist, darf es nicht in einem `fn` und nicht in einem Startwert stehen: Dort melden es die Codes, die für ein `prev` gelten, wie F47 im Fehlerkorpus es erwartet (`E-REIN-01`). Dass `catch` und `try` keine Funktion liefern, sagt [[FN-29]] für jede Form außer `let` und `fn`: `E-FUNKTION-01`.
 
 | Programm | Werte |
 | --- | --- |
@@ -411,9 +429,14 @@ Das Wort `:hold` ließ 5.2a offen („Wort offen: `:keep` ist vergeben (N7), `ho
 | `(let [t (+ (prev t 0) 1) z (+ (prev z 0) (if (= t 3) (raise "x") 1))] (try z :else 0))` | 1, 2, 0, 3, 4 |
 | `(let [t (+ (prev t 0) 1)] (try (if (= t 2) (raise "x") t) :else (let [n (+ (prev n 0) 1)] n)))` | 1, 1, 3, 4, 5 |
 | `(try (at! [1 2] 5) :else (at! [1 2] 6))` | _, _, _ |
+| `(let [t (+ (prev t 0) 1)] (if (< 1 t) (try (if (entered?) 100 t) :else 0) 0))` | 0, 100, 3, 4, 5 |
+| `(let [t (+ (prev t 0) 1)] (try (if (< t 3) t (raise "x")) :else (if (entered?) 100 t)))` | 1, 2, 100, 4, 5 |
+| `(let [n (+ (prev n 0) 1)] n)`, nach Tick 2 getauscht gegen `(try (let [n (+ (prev n 0) 1)] n) :else 0)` | 1, 2, 3, 4 |
+| `(or-else (if (< 1 2) (raise "x") (Some 1)) 0)` | _, _, _ |
+| `(let [f (try (fn [x] x) :else (fn [x] 0))] (f 1))` | `E-FUNKTION-01@1` |
 | `(try 1)`, `(try 1 :else 2 :hold 3)`, `(catch)`, `(catch 1 2)` | je `E-FORM-03@1` |
 
-Die vierte Zeile zeigt: Ein `try` fängt auch einen Wert, der weiter oben unter einem Namen fehlt. Ein `try` nimmt nichts zurück, was in ihm schon geschah: In `(try (do (send 1 -> p) (raise "x")) :else (nothing))` wird 1 gesendet (S5d, S5h).
+Die Zeile mit `or-else` zeigt S8f: `or-else` ersetzt ein `(None)`, aber keinen Fehler. Dasselbe gilt für jedes `:else` an einem Aggregat ([[COLL-51]]), einer Quelle oder einem Feld. Die vierte Zeile zeigt: Ein `try` fängt auch einen Wert, der weiter oben unter einem Namen fehlt. Ein `try` nimmt nichts zurück, was in ihm schon geschah: In `(try (do (send 1 -> p) (raise "x")) :else (nothing))` wird 1 gesendet (S5d).
 
 ### P9 Operatoren dazu
 
@@ -432,6 +455,10 @@ Die vierte Zeile zeigt: Ein `try` fängt auch einen Wert, der weiter oben unter 
 | `(match (and-then (Some 3) (fn [x] (if (< x 5) (Some (* x 2)) (None)))) ((Some y) y) ((None) 0))` | 6 |
 | `(last! [1 2 3])` | 3 |
 | `(try (last! (list Int)) :else 0)` | 0 |
+| `(first! [1 2 3])`, `(try (first! (list Int)) :else 0)` | 1 und 0 |
+| `(get! {"a" 1} "a")`, `(try (get! {"a" 1} "b") :else 0)` (Maps bringt PR 374) | 1 und 0 |
+| `(match (and-then (catch (at! [1 2] 1)) (fn [x] (Ok (* x 10)))) ((Ok v) v) ((Err _) -1))` | 20 |
+| `(match (and-then (catch (at! [1 2] 5)) (fn [x] (Ok (* x 10)))) ((Ok v) v) ((Err _) -1))` | -1 |
 
 Dass `or-else` und `and-then` damit über zwei Typen gehen, steht unter W5.
 
@@ -439,17 +466,19 @@ Dass `or-else` und `and-then` damit über zwei Typen gehen, steht unter W5.
 
 **Entschieden.** 5.2a, „`check` dazu“, Punkte 1 bis 4, und der Hinweis zu `:hold` an einem `send` für Events. Offen ließ `ne-abschluss.md` Abschnitt 10 zu N19.5, „ob `check` einen Hinweis gibt, wenn ein Muster den Fehlerwert mit `_` fallen lässt“.
 
-> S10a: Kann ein Aufruf scheitern und bleibt dann eine Zelle, eine Wirkung, ein Ausgang oder ein Port ohne Wert, gibt `check` an ihm einen Hinweis und nennt, was ohne Wert bliebe.
+> S10a: Kann an einer Stelle etwas scheitern, ein Aufruf (S2a) oder die Verknüpfung zweier Raster, deren Größe erst zur Laufzeit feststeht, und bliebe dann eine Zelle, eine Wirkung, ein Ausgang oder ein Port ohne Wert, gibt `check` dort einen Hinweis und nennt, was ohne Wert bliebe.
 >
-> S10b: Steht in einem `try` oder `catch` nichts, was scheitern kann, kein Loch, keine Rekursion und keine Größe, die erst zur Laufzeit feststeht, gibt `check` einen Hinweis.
+> S10b: Steht in einem `try` oder `catch` nichts, was scheitern kann, kein Loch, keine Rekursion, keine Größe, die erst zur Laufzeit feststeht, und kein Name, dessen Wert fehlen kann, gibt `check` einen Hinweis.
 >
 > S10c: Geht der Ersatz eines `try` in einer Island mit `:exact` in eine Zelle, gibt `check` einen Hinweis.
 >
 > S10d: Geht ein `try` mit `:hold` in ein `send` an einen Port für Events, gibt `check` einen Hinweis.
 >
-> S10e: Steht ein `raise` vor dem letzten Ausdruck eines Körpers, gibt `check` einen Hinweis: Es hält nichts an.
+> S10e: Steht ein `raise` vor dem letzten Ausdruck eines Körpers, allein oder als Zweig eines `if` oder `when`, gibt `check` einen Hinweis: Es hält nichts an.
 
-S10e ist neu. Wer aus anderen Sprachen kommt, schreibt `(do (raise "kaputt") (send 1 -> p))` und erwartet, dass nichts gesendet wird. Nach S5d wird 1 gesendet, und das `raise` ist folgenlos.
+S10e ist neu. Wer aus anderen Sprachen kommt, schreibt `(when kaputt (raise "kaputt"))` vor ein `(send 1 -> p)` und erwartet, dass nichts gesendet wird. Nach S5d wird 1 gesendet, und das `raise` ist folgenlos.
+
+**Rekursion.** `ne-abschluss.md` 6.2 sagt: „`check` nennt je Ausgang, woran er stehen kann“, und zu einem Programm ohne `!` und `raise`: „entweder "kann nur durch einen Defekt stehen", oder die Liste der Stellen“. Zu dieser Liste gehört auch die Grenze der Rekursion. Einen Hinweis an jedem Operator, der sich selbst aufruft, will S10a nicht; fast keiner kommt je an die Grenze, und der Hinweis stünde dann in jedem solchen Programm. Die Rekursion steht in der Liste je Ausgang, und die kommt mit den Ausgängen und dem Preflight („Nicht in diesem Paket“).
 
 Zu N19.5 empfehle ich keinen Hinweis: `19` und `34` schreiben `((Err _) last)`, und wer `_` schreibt, sagt damit, dass er den Fehler fallen lässt. Ob die Runtime zählt, wie oft es geschieht, gehört zu den Meldungen.
 
@@ -460,6 +489,11 @@ Zu N19.5 empfehle ich keinen Hinweis: `19` und `34` schreiben `((Err _) last)`, 
 | `(let [i (+ (prev i 0) 1)] (send (try (at! [1 2] i) :else 0) -> p))` | keiner |
 | `(try (+ 1 2) :else 0)` | S10b |
 | `(try _ :else 0)` | keiner |
+| `(let [t (+ (prev t 0) 1) z (+ (prev z 0) (at! [1 2] t))] (try z :else 0))` | S10a am `at!`: die Zelle `z`; keiner am `try` |
+| `(+ a b)` aus [[RASTER-24]], gesendet an einen Port | S10a am `+`: der Port |
+| `(defisland licht :tick 4 :replicate :exact :out [(n Int)] (let [i (+ (prev i 0) 1) s (+ (prev s 0) (try (at! [1 2] i) :else 0))] (send s -> n)))` | S10c am `try` |
+| `(defisland a :tick 60 :out [(e (Events Int))] (let [i (+ (prev i 0) 1)] (send (try (at! [1 2] i) :hold 0) -> e)))` | S10d am `try` |
+| `(let [t (+ (prev t 0) 1)] (when (< t 3) (raise "x")) (send t -> p) t)` | S10e am `raise`; gesendet wird in jedem Tick |
 
 ### P11 Wie tief Rekursion geht
 
@@ -467,7 +501,7 @@ Zu N19.5 empfehle ich keinen Hinweis: `19` und `34` schreiben `((Err _) last)`, 
 
 **Empfehlung.** 1000. Das ist gut hundertmal so viel, wie das tiefste Programm im Korpus braucht (`31-daten`, acht Aufrufe), und das Modell kann es rechnen: `(tief 999)` braucht im Wegwerf-Versuch rund sechs Sekunden, zehnmal so tief wäre etwa hundertmal so lang. Wer eine lange Liste durchgeht, nimmt `fold` oder `for-each`; die haben keine Grenze.
 
-> S11: Ohne Angabe an der Island liegt die Grenze der Rekursionstiefe bei 1000 Aufrufen im Kreis; der 1001. scheitert.
+> S11: Ohne Angabe an der Island liegt die Grenze der Rekursionstiefe bei 1000 Aufrufen, die ineinander offen sind; der 1001. scheitert.
 
 | Programm mit `(defop tief [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))` | Wert |
 | --- | --- |
@@ -483,18 +517,20 @@ Das betrifft nur das Werkzeug (`area: tooling`, [[ADR-0126]] im Bau). Die Beispi
 
 > S12a: In `value=` steht `_` für einen Tick, in dem das Programm keinen Wert hat.
 >
-> S12b: `unfinished=` nennt die Zeilen der Löcher eines Programms und der `match`, denen Fälle fehlen, wie `finding=` die der Befunde; hat ein Programm welche und nennt sein Block sie nicht, ist das ein Fehler von `check`.
+> S12b: `unfinished=` nennt die Zeilen der Löcher eines Programms und der `match` und `xfade`, denen Fälle fehlen, wie `finding=` die der Befunde; hat ein Programm welche und nennt sein Block sie nicht, ist das ein Fehler von `check`.
 
-Beispiel: ein Block mit `(let [a 1 b (+ a _) c (* a 2)] c)` heißt `fuga clean value=2,2,2 unfinished=1`.
+Beispiel: ein Block mit `(let [a 1 b (+ a _) c (* a 2)] c)` heißt `fuga clean value=2,2,2 unfinished=1`. Zu jedem der beiden Sätze bekommt `model/selftest.py` einen Defekt, den `check` melden muss (`AGENTS.md` Regel 18): ein `_` in `value=`, wo ein Wert herauskommt, und ein Loch, das `unfinished=` nicht nennt.
 
 ### P13 Eine neue Zusage
 
-> ZS-31 (Vorschlag): Für jeden Ausdruck `p`, der weder Definition noch Deklaration ist, keine Funktion liefert und weder selbst noch über etwas, das er aufruft, `random` oder `new-id` aufruft, gibt `(match (catch p) ((Ok v) v) ((Err f) (raise f)))` in jedem Tick denselben Wert oder keinen wie `p`.
+> ZS-31 (Vorschlag): Für jeden Ausdruck `p`, der weder Definition noch Deklaration ist, keine Funktion liefert, dessen Typ feststeht und der weder selbst noch über etwas, das er aufruft, `random` oder `new-id` aufruft, gibt `(match (catch p) ((Ok v) v) ((Err f) (raise f)))` in jedem Tick denselben Wert oder keinen wie `p`.
 
-Fangen und unverändert Weiterreichen ist also dasselbe wie nichts zu tun. Das prüft `catch`, `raise`, S5 und S7 auf einmal über die kleinen Programme. Die Befunde nimmt der Satz nicht auf: S10b gibt an der Hülle einen Hinweis, den `p` nicht hat, und Hinweise zählen bei den Gesetzen nicht.
+Fangen und unverändert Weiterreichen ist also dasselbe wie nichts zu tun: `(let [t (+ (prev t 0) 1) p (if (= t 2) (raise "x") t)] p)` gibt 1, _, 3, 4, und mit der Hülle um das `if` ebenso. Ein `p`, dessen Typ nichts festlegt, wie ein `_` allein, nimmt der Satz aus, weil `(raise f)` dort nach W4 `E-TYP-01` ist. Das prüft `catch`, `raise`, S5 und S7 auf einmal über die kleinen Programme. Die Befunde nimmt der Satz nicht auf: S10b gibt an der Hülle einen Hinweis, den `p` nicht hat, und Hinweise zählen bei den Gesetzen nicht.
 ## Nicht in diesem Paket
 
 - **Wann ein Swap ein unfertiges Programm annimmt**, was ein Übersetzungsfehler im Graph tut und was in `:show` gilt (`ne-abschluss.md` 6.1a F1, F3 bis F10; [[MATCH-08]]). Das Modell kennt keine Modi. Es rechnet mit diesem Paket ein Programm mit Löchern; ob es laufen darf, ist eine andere Frage.
+- **Die Liste je Ausgang**, woran er stehen kann, und ihre Warnung im Preflight (`ne-abschluss.md` 6.2, Punkt 2 der Entscheidung): Sie kommt mit den Ausgängen und den Modi. S10a nennt dieselben Stellen am Ort, bis auf die Rekursion (P10).
+- **Events, die ankommen, während etwas ohne Wert ist**: Ob sie gefangen oder nachgeholt werden, gehört NG (P5, `fold` über Events).
 - **Meldungen zur Laufzeit** (`(port system errors)`, das Pult, der Zähler gefangener Fehler, ob ein `try` seine Warnung unterdrückt) und der Rückfall nach einem Fehler (NE5). Der Kasten `warnings` bleibt. 5.2b Regel 9, was „ungefangen“ heißt, benutzt hier nur S10a.
 - **`_` in Feldern von Geräten**, was ein Ausgang oder ein Gerät ohne Wert zeigt oder sendet, und `:fallback`: Paket „Geräte und Ausgänge“.
 - **Eine Region, die nach einem anhaltenden Fehler von selbst neu beginnt** (`ne-abschluss.md` 6.2 Teil B): Mit `catch`, `prev` und `reset-when` geht es; eine Kurzform kommt später.
@@ -504,7 +540,7 @@ Fangen und unverändert Weiterreichen ist also dasselbe wie nichts zu tun. Das p
 
 ## Was der Bau ändert
 
-- Neues Kapitel `88-failure` mit den Sätzen oben als Regeln; die Kästen `holes`, `failure`, `missing-value-entry` und `depth` fallen weg, aus `library` fallen `raise`, `catch`, `try`, `Result`, `Ok`, `Err`, `Error`, `first!`, `last!`, `get!`, `oks` und `and-then`. Sichtbar wird es in [[COLL-35]], [[COLL-51]], [[EACH-17]], [[EACH-35]] bis [[EACH-38]], [[INCR-25]], [[MATCH-06]], [[MATCH-07]], [[TYPE-06]], [[TYPE-07]], [[PURE-29]] bis [[PURE-31]], [[PURE-47]], [[GPU-18]] bis [[GPU-20]] und [[RASTER-24]]: Ihre Beispiele halten heute an und bekommen ein Ergebnis.
+- Neues Kapitel `88-failure` mit den Sätzen oben als Regeln; die Kästen `holes`, `failure`, `missing-value-entry` und `depth` fallen weg, aus `library` fallen `raise`, `catch`, `try`, `Result`, `Ok`, `Err`, `Error`, `first!`, `last!`, `get!`, `oks` und `and-then`. Ihre Beispiele halten heute an und bekommen ein Ergebnis in [[ENUM-04]], [[REC-11]], [[EFFECT-12]], [[COLL-35]], [[COLL-51]], [[MATCH-06]], [[MATCH-07]], [[FADE-12]], [[TYPE-06]], [[TYPE-07]], [[PREV-05]], [[PREV-06]], [[LET-09]], [[LET-15]], [[FN-02]], [[FN-24]], [[PORT-31]], [[DEFOP-38]], [[PURE-02]], [[PURE-25]], [[PURE-29]] bis [[PURE-32]], [[PURE-46]], [[PURE-47]], [[GPU-18]] bis [[GPU-20]], [[RASTER-23]], [[RASTER-24]], [[RASTER-35]] und [[RASTER-57]], dazu in den Kapiteln [[20-expressions]], [[53-purity]], [[58-match]] und [[63-transitions]]; wo dort noch ein anderer Kasten steht, bleibt der. [[EACH-17]] und [[EACH-35]] bis [[EACH-38]] und [[INCR-25]] bekommen neue Beispiele, weil ihre heutigen an Geräten oder nativen Operatoren anhalten, die dieses Paket nicht bringt.
 - Im Modell muss jede Form, die mehrere Argumente rechnet, alle rechnen, bevor sie wegen eines fehlenden aufgibt: Sonst liefe in `(+ (raise "x") (zaehler))` der Zähler nicht weiter.
 - Der Bau beginnt nach PR 374 (`at!`, Paare) und nach PR 366 (Befunde bei mehreren Fehlern), auf deren Stand er aufsetzt.
 - Vorgemerkte Nummern: ADR-0125 für die Entscheidung, ADR-0126 für P12, NR-165 bis NR-174 für Fragen, die der Bau findet, Hinweise ab der nächsten freien Nummer.
