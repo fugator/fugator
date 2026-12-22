@@ -154,8 +154,6 @@ def scan_type_definition(node, scope, owner, facts):
         facts.malformed.append((node.line, f'{head} ist nicht so geschrieben, wie kern 2 Nr. 3 und 4 es zeigen'))
         return
     facts.note('type-definitions', node)
-    if head == 'defrecord' and len({f.text for f, typ, options in parts[2]}) < len(parts[2]):
-        leave_open(facts, 'NR-94', f'ein Feld steht zweimal in {parts[0].text} in Zeile {node.line}')
     facts.bindings.extend(b for frame in scope if isinstance(frame, TypeNames) for b in frame.defined if b.place == node.path)
 
 
@@ -187,9 +185,11 @@ def type_names_of(facts):
 
 ![[NR-94]]
 
+![[REC-17]]
+
 ## Records
 
-Der Prüfer nimmt die Typen der Felder und der Payloads aus ihren Definitionen ([[TYPE-09]]). Ein Aufruf mit dem Namen eines Records baut ihn, einer mit dem Namen eines Falls baut den Fall; am Feld und am Payload wird ihr Typ erwartet ([[TYPE-05]]). Ein Funktionstyp im Payload ist `E-FUNKTION-02` ([[FN-27]]). Ein Fall ohne Klammern, wo ein Wert steht, ist `E-AUFRUF-02` ([[ENUM-02]]); was der Name eines Records ohne Klammern ist, fragt [[NR-90]]. Ein Feldpfad findet das Feld im Typ des Records ([[REC-04]]); ein Enum ist ein Schlüssel, wenn jeder Teil jedes Payloads einer ist ([[EACH-21]], [[EACH-24]]), und hat `=`, wenn jeder Teil es hat ([[IFACE-08]]).
+Der Prüfer nimmt die Typen der Felder und der Payloads aus ihren Definitionen ([[TYPE-09]]). Ein Aufruf mit dem Namen eines Records baut ihn, einer mit dem Namen eines Falls baut den Fall; am Feld und am Payload wird ihr Typ erwartet ([[TYPE-05]]). Ein Funktionstyp im Payload ist `E-FUNKTION-02` ([[FN-27]]). Ein Fall ohne Klammern, wo ein Wert steht, ist `E-AUFRUF-02` ([[ENUM-02]]); ebenso der Name eines Records ([[REC-16]], [[NR-90]]). Ein Feldpfad findet das Feld im Typ des Records ([[REC-04]]); ein Enum ist ein Schlüssel, wenn jeder Teil jedes Payloads einer ist ([[EACH-21]], [[EACH-24]]), und hat `=`, wenn jeder Teil es hat ([[IFACE-08]]).
 
 ```python
 def declare_types(t):
@@ -209,14 +209,16 @@ def declare_types(t):
             continue
         if node.items[0].text == 'defrecord':
             t.callers[b] = lambda call, t, name=b.name: build_record(name, call, t)
-            t.schemes[b] = lambda use, name=b.name: bare_name(name, use, t, 'NR-90')
+            t.schemes[b] = lambda use, name=b.name: bare_name(name, use, t, f'der Record {name} steht ohne Klammern: ({name} …)')
         else:
             t.callers[b] = lambda call, t, name=b.name: build_case(name, call, t)
-            t.schemes[b] = lambda use, name=b.name: bare_name(name, use, t, 'E-AUFRUF-02')
+            t.schemes[b] = lambda use, name=b.name: bare_name(name, use, t, f'der Fall {name} steht ohne Klammern: ({name})')
 
 
 def contained(node, found):
-    """The records and enums a written type holds directly: not in a List, a function or a type of the library."""
+    """The records and enums a written type holds other than in a List: itself, or in a type of the library such as Option."""
+    if is_call(node) and node.items[0].text in WITH_ONE_TYPE and node.items[0].text != 'List':
+        return {c for x in node.items[1:] for c in contained(x, found)}
     return {node.text} if is_name(node) and (node.text in found.records or node.text in found.enums) else set()
 
 
@@ -250,12 +252,9 @@ def asked_again(typ, t, what, answer):
         asking.discard((typ.name, what))
 
 
-def bare_name(name, use, t, what):
-    """A case without its brackets where a value stands is E-AUFRUF-02 (ENUM-02); a record name alone asks NR-90."""
-    if what == 'E-AUFRUF-02':
-        t.report('E-AUFRUF-02', use.line, f'der Fall {name} steht ohne Klammern: ({name})')
-    else:
-        leave_open(t.facts, 'NR-90', f'der Name des Records {name} steht in Zeile {use.line} ohne Klammern')
+def bare_name(name, use, t, text):
+    """A case or a record without its brackets where a value stands is E-AUFRUF-02 (ENUM-02, REC-16)."""
+    t.report('E-AUFRUF-02', use.line, text)
     return ANY
 
 
@@ -300,11 +299,20 @@ def is_enum(typ, t):
     return isinstance(typ, Con) and typ.name in defined_in(t.facts).enums
 
 
+LIBRARY_RECORDS = {}      # name -> {field: its type}, in their order: a record the library brings (79-poses)
+
+
+def fields_in(typ, t):
+    """The fields of a record with their types: of one the program defines, which hides one of the library (MOD-30), else
+    of one the library brings; None where the type is no record."""
+    if is_record(typ, t):
+        return t.facts.notes['fields'][typ.name]
+    return LIBRARY_RECORDS.get(typ.name) if isinstance(typ, Con) else None
+
+
 def field_type(whole, name, node, t):
     """The field of a record (REC-04): None where the type is no record or has no such field."""
-    if is_record(whole, t):
-        return t.facts.notes['fields'][whole.name].get(name)
-    return None
+    return (fields_in(whole, t) or {}).get(name)
 
 
 def enum_payloads(typ, t):
@@ -335,9 +343,9 @@ DECLARE.append(contains_itself)
 FIELD_TYPES.append(field_type)
 KEYS.append(enum_key)
 EQUALITY.append(enum_equality)
-POOLED.append(is_record)
+POOLED.append(lambda typ, t: fields_in(typ, t) is not None)
 POOLED.append(lambda typ, t: is_enum(typ, t) and not any(enum_payloads(typ, t)))     # a texel type (RASTER-31)
-PARTS.append(lambda typ, t: (list(t.facts.notes['fields'][typ.name].values()) if is_record(typ, t)
+PARTS.append(lambda typ, t: (list(fields_in(typ, t).values()) if fields_in(typ, t) is not None
                              else enum_payloads(typ, t) if is_enum(typ, t) else None))
 ```
 
@@ -406,6 +414,8 @@ Zwei Enums, die sich gegenseitig enthalten, bekommen jedes seinen Befund:
 
 ![[NR-90]]
 
+![[REC-16]]
+
 ## `with`
 
 `with` ist ein eingebauter Operator (`kern.md` 1.3, K13); er gibt den Record mit neuen Werten für die Felder, die er nennt.
@@ -435,10 +445,10 @@ def type_with(node, t):
             for a, word, typ in values:
                 unify(ANY, typ, t.trail)                  # what meets a type only the library knows is fixed by nothing else
             return
-        if not is_record(whole, t):
+        fields = fields_in(whole, t)
+        if fields is None:
             t.report('E-TYP-09', node.line, f'with braucht einen Record, nicht {show_type(whole)}')
             return
-        fields = t.facts.notes['fields'][whole.name]
         if pairs_of(args[1:], [':' + f for f in fields]) is None:
             t.report('E-TYP-04', node.line, f'with nennt jedes Feld von {whole.name} höchstens einmal, und nur seine Felder')
             t.give_up(*[typ for a, word, typ in values])

@@ -61,18 +61,27 @@ fn command(args: &[String]) -> Result<Vec<String>, String> {
     Ok(shown(&run(&Program::new(&text), &Recording::ticks(ticks))))
 }
 
-/// What the engine says, one line for each finding and one for the values or the stop.
+/// What the engine says, one line for each finding, then one for the value of each tick or one
+/// for the stop.
 fn shown(outcome: &Outcome) -> Vec<String> {
-    let (findings, last) = match outcome {
-        Outcome::Error { findings } => (findings, None),
-        Outcome::Values { findings, ticks } => {
-            (findings, Some(format!("values   {} ticks", ticks.len())))
-        }
-        Outcome::Stop { reason, findings } => (findings, Some(format!("stops    {reason}"))),
+    let (findings, rest) = match outcome {
+        Outcome::Error { findings } => (findings, Vec::new()),
+        Outcome::Values { findings, ticks } => (
+            findings,
+            ticks
+                .iter()
+                .enumerate()
+                .map(|(k, tick)| match &tick.value {
+                    Some(value) => format!("tick {}   {value:?}", k + 1),
+                    None => format!("tick {}   no value", k + 1),
+                })
+                .collect(),
+        ),
+        Outcome::Stop { reason, findings } => (findings, vec![format!("stops    {reason}")]),
     };
     findings
         .iter()
         .map(|f| format!("finding  {} line {}", f.code, f.line))
-        .chain(last)
+        .chain(rest)
         .collect()
 }

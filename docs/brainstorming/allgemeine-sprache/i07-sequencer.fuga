@@ -1,0 +1,12 @@
+;; Step-Sequencer mit acht Schritten, Sinus mit Huellkurve, 120 bpm.
+(use core audio)
+(AudioOut boxen :device :default :channels 1 :rate 48000)
+(defop sinus [(freq Float)] -> Float
+  (let [ph (fract (+ (prev ph 0.0) (/ freq tick-rate)))] (sin (* 6.2831853 ph))))
+(defisland klang :tick 48000 :block 256 :out [(ton Float :to boxen)]
+  (let [noten   [60 63 67 70 72 70 67 63]
+        n       (+ (prev n -1) 1)
+        schritt (/ n 6000)
+        note    (or-else (get noten (mod schritt 8)) 60)
+        h       (- 1.0 (/ (float (mod n 6000)) 6000.0))]
+    (send (* 0.3 h (sinus (midi->hz note))) -> ton)))

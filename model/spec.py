@@ -42,7 +42,9 @@ Fenced blocks in chapters and in the notes a chapter embeds:
 A box `> [!missing] word` in a chapter names a part of the language the model does not
 contain yet; what follows it, up to the next box, embed or heading, belongs to it.
 
-    python model/spec.py check    [--vault DIR] [--with NOTE ...] [--sources DIR] [--no-drivers] [-v]
+    python model/spec.py check    [--vault DIR] [--with NOTE ...] [--sources DIR] [--no-drivers] [--no-examples] [-v]
+                                  --no-examples runs neither the examples nor the count of the lines they reach; the
+                                  self-test uses it where a copy has the model code and examples of one it ran (ADR-0102)
     python model/spec.py queue    [--vault DIR]         what waits for a decision
     python model/spec.py register [--vault DIR]         every rule, question, guarantee and assumption
     python model/spec.py sources  [--vault DIR] [--sources DIR]
@@ -55,6 +57,9 @@ contain yet; what follows it, up to the next box, embed or heading, belongs to i
     python model/spec.py risk     --base REF [--vault DIR] [--no-verdicts]
                                   the class of a change (A, B or C) against a git ref or a folder:
                                   what it touches that is decided, and which verdicts it changes
+    python model/spec.py unchanged --base REF [--vault DIR]
+                                  whether what the drivers, mutation.py and the verdicts of risk read is
+                                  the same as at a git ref or a folder; exit code 0 if it is (ADR-0101)
 
 Run from the repository root. Standard library only; Python 3.11 or newer, CPython or PyPy.
 Nothing is written to disk.
@@ -63,6 +68,7 @@ import sys
 
 sys.dont_write_bytecode = True
 
+import _thread        # noqa: E402
 import ast            # noqa: E402
 import contextlib     # noqa: E402
 import dis            # noqa: E402
@@ -75,9 +81,11 @@ import multiprocessing    # noqa: E402
 import os             # noqa: E402
 import re             # noqa: E402
 import runpy          # noqa: E402
+import signal         # noqa: E402
 import subprocess     # noqa: E402
 import tarfile        # noqa: E402
 import tempfile       # noqa: E402
+import threading      # noqa: E402
 import types          # noqa: E402
 from concurrent.futures import ProcessPoolExecutor    # noqa: E402
 from dataclasses import dataclass, field    # noqa: E402
@@ -102,7 +110,7 @@ WAITING = ('proposed', 'interpretation', 'open')              # a status that wa
 SEALED = ('decided', 'rejected', 'superseded')                # a decision whose text no longer changes
 CORPUS = ('korpus', 'probe/v2/neu')                          # the folders of the corpus under brainstorming/ (ADR-0010 sentence 3)
 EXPECTS = re.compile(r'^(\S+) (?:none|(E-[A-Z]+-\d+)@([1-9]\d*)) \[\[([^\]|#\s]+)\]\]$')   # an entry under expects (ADR-0037 sentence 2)
-COVERS = re.compile(r'^kern (\d+(?:\.\d+)?) Nr\. ([1-9]\d*)((?: \[\[[^\]|#\s]+\]\])+)$')   # an entry under covers (ADR-0078 sentence 1)
+COVERS = re.compile(r'^kern (\d+(?:\.\d+)?) Nr\. ([1-9]\d*)((?: \[\[[^\]|#\s]+\]\])+)$')   # an entry under covers (ADR-0078 sentence 1) or outside (ADR-0106 W1)
 CARRIERS = ('rule', 'guarantee', 'assumption')                 # what may carry a sentence of kern.md (ADR-0078 sentence 3)
 ERRATUM = re.compile(r'^(\d{4}-\d\d-\d\d), (.+?): statt „(.+?)“ lies „(.*)“$')   # an entry under errata (ADR-0044 sentence 2)
 ALLOWED_IMPORTS = {'dataclasses', 'typing', 'math', 'struct', 'itertools', 'functools'}
@@ -110,7 +118,7 @@ REFERENCES = {'open_question': ('open', 0), 'not_modelled': ('missing', 0), 'lea
               'rule': ('rule', 0), 'guarantee': ('guarantee', 0)}
 ATTRIBUTES = {'clean', 'finding', 'value', 'effects', 'open', 'ticks', 'size'}
 SIZE = re.compile(r'([1-9][0-9]*)x([1-9][0-9]*)')      # size=BxH: the size of the device main writes to (ADR-0062)
-COMMANDS = ('check', 'queue', 'register', 'sources', 'seal', 'run', 'gaps', 'risk', 'verdicts', 'vendor')
+COMMANDS = ('check', 'queue', 'register', 'sources', 'seal', 'run', 'gaps', 'risk', 'verdicts', 'vendor', 'unchanged')
 
 # ---- what a change may touch: the classes of `risk` ---------------------------------------------------------
 TRACKED = ('docs', 'model', 'engine', 'spikes', '.claude', '.github', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'THIRD-PARTY.md', '.gitattributes',
@@ -619,9 +627,10 @@ class Spec:
         for entry in self.expected():
             if entry[5]:
                 self.problems.append((entry[0].path, 1, entry[5]))
-        for note, key, links, defect in self.covered():
-            if defect:
-                self.problems.append((note.path, 1, defect))
+        for listing in ('covers', 'outside'):
+            for note, key, links, defect in self.covered(listing=listing):
+                if defect:
+                    self.problems.append((note.path, 1, defect))
         for note in self.notes.values():
             for b in note.blocks:
                 if b.lang == 'small' and small_shape(b) is None:
@@ -693,29 +702,35 @@ class Spec:
             return f'expects {code} in line {line} of {file} from {link}, and another entry expects no error'
         return [e[:5] + (against(*e),) for e in out]
 
-    def covered(self, items=None):
+    def covered(self, items=None, listing='covers'):
         """ADR-0078 sentences 1 and 3: every entry under covers of a decision, whatever its status, as
         (decision, (section, number), the names it links to, defect); defect is '' when there is none. Without
-        items, the numbered sentences of brainstorming/kern.md; where there are none, no entry is a defect for its sentence."""
+        items, the numbered sentences of brainstorming/kern.md; where there are none, no entry is a defect for its sentence.
+        With listing outside, the entries under outside (ADR-0106 W1 and W3): also a defect where covers names the sentence."""
         if items is None:
             items = kern_items(self.vault / 'brainstorming' / 'kern.md')
+        listed_too = set()
+        if listing == 'outside':
+            listed_too = {key for _, key, _, _ in self.covered(items) if key is not None}
         out = []
         for note in self.notes.values():
             if note.type != 'decision':
                 continue
             seen = set()
-            for value in listed(note.meta.get('covers')):
+            for value in listed(note.meta.get(listing)):
                 m = COVERS.match(str(value))
                 if not m:
-                    out.append((note, None, [], f'covers "{value}", which is not "kern <X> Nr. <N> [[<rule>]] …"'))
+                    out.append((note, None, [], f'{listing} "{value}", which is not "kern <X> Nr. <N> [[<rule>]] …"'))
                     continue
                 key, links = (m.group(1), int(m.group(2))), [link.strip() for link in LINK.findall(m.group(3))]
-                where = f'covers kern {key[0]} Nr. {key[1]}'
+                where = f'{listing} kern {key[0]} Nr. {key[1]}'
                 defect = ''
                 if items and key not in items:
                     defect = f'{where}, which is no numbered sentence of kern.md'
                 elif key in seen:
                     defect = f'{where} a second time'
+                elif key in listed_too:
+                    defect = f'{where}, which covers names too'
                 else:
                     for link in links:
                         other = self.notes.get(link)
@@ -1001,11 +1016,11 @@ def kern_rules(spec, items):
     return named, through
 
 
-def kern_covered(spec, items):
+def kern_covered(spec, items, listing='covers'):
     """Which numbered sentences of kern.md an entry under covers of a decided decision names, with no defect (ADR-0078
-    sentence 2): (section, number) -> the decisions."""
+    sentence 2), or with listing outside an entry under outside (ADR-0106 W2): (section, number) -> the decisions."""
     out = {}
-    for note, key, links, defect in spec.covered(items):
+    for note, key, links, defect in spec.covered(items, listing):
         if note.status == 'decided' and key in items and not defect:
             out.setdefault(key, []).append(note.name)
     return out
@@ -1241,7 +1256,14 @@ def print_waiting(spec):
 
 
 def cmd_check(args):
-    spec, results = checked(args['vault'], args['with'])
+    if args['no_examples'] and args['with']:
+        print('--no-examples and --with do not go together: --with compares what the examples give')
+        return 2
+    if args['no_examples']:                          # the model is loaded, for its errors and the drivers, and nothing runs
+        spec, results = Spec(args['vault']), None
+        spec.load()
+    else:
+        spec, results = checked(args['vault'], args['with'])
     replaced = spec.check_vault()
     rows = spec.register()
     ok = True
@@ -1258,12 +1280,12 @@ def cmd_check(args):
         ok = False
         print(f'  ERROR {Path(path).name}:{line}: {text}')
     tally = {}
-    for note, b, verdict, detail in results:
+    for note, b, verdict, detail in results or []:
         tally[verdict] = tally.get(verdict, 0) + 1
         if verdict != 'ok' or args['verbose']:
             print(f"  {verdict:8} {note.path.name}:{b.line} [{b.owner.ident if b.owner else '-'}] {detail}")
         ok = ok and verdict in ('ok', 'no expectation')
-    print('Examples: ' + ', '.join(f'{n} {v}' for v, n in sorted(tally.items())))
+    print('Examples: ' + (', '.join(f'{n} {v}' for v, n in sorted(tally.items())) if results is not None else 'not run (--no-examples)'))
     for e, notes in rows:
         for n in notes:
             ok = False
@@ -1281,9 +1303,10 @@ def cmd_check(args):
           'the others only their old source')
     sealed = [n for n in spec.notes.values() if n.type == 'decision' and n.status in SEALED]
     print(f"Seals: {sum(1 for n in sealed if n.meta.get('seal') == seal_of(n))} of {len(sealed)} decided decisions are sealed and unchanged")
-    holes = spec.uncovered(replaced)
+    holes = spec.uncovered(replaced) if results is not None else []
     total = sum(len(v) for v in spec.executable.values())
-    print(f'Code: {total} lines, {sum(len(l) for _, _, l in holes)} of them reached by no example')
+    print(f'Code: {total} lines, ' + (f'{sum(len(l) for _, _, l in holes)} of them reached by no example' if results is not None
+                                      else 'which of them the examples reach is not counted (--no-examples)'))
     for note, ident, lines in holes:
         ok = False
         print(f"  UNREACHED {note.path.name} [{ident}] line {', '.join(map(str, lines))}")
@@ -1343,30 +1366,33 @@ def cmd_register(args):
 
 
 def cmd_sources(args):
-    """Which numbered sentences of kern.md have a rule, by name, through the sources they name (ADR-0072) or through
-    a decision that names the rules carrying them (ADR-0078)."""
+    """Which numbered sentences of kern.md have a rule, by name, through the sources they name (ADR-0072), through
+    a decision that names the rules carrying them (ADR-0078), or whose rest lies outside the model (ADR-0106)."""
     spec = Spec(args['vault'])
     items = kern_items(Path(args['sources']) / 'kern.md')
     named, through = kern_rules(spec, items)
-    decided = kern_covered(spec, items)
+    decided, outside = kern_covered(spec, items), kern_covered(spec, items, 'outside')
     for key in sorted(named):
         if key not in items:
             print(f'  ERROR there is no source kern {key[0]} Nr. {key[1]} ({named[key]})')
     sections = sorted({s for s, _ in items}, key=lambda s: [int(p) for p in s.split('.')])
-    print('| section | sentences | with a rule | through its sources | through a decision | without a rule |')
-    print('| --- | --- | --- | --- | --- | --- |')
+    print('| section | sentences | with a rule | through its sources | through a decision | outside the model | without a rule |')
+    print('| --- | --- | --- | --- | --- | --- | --- |')
+    ways = (named, through, decided, outside)
+
+    def counted(keys):
+        """Each sentence once, on the first way that counts it."""
+        firsts = [[k for k in keys if k in way and not any(k in w for w in ways[:i])] for i, way in enumerate(ways)]
+        return firsts, [k for k in keys if not any(k in w for w in ways)]
+
     for s in sections:
         nrs = sorted(n for sec, n in items if sec == s)
-        have = [n for n in nrs if (s, n) in named]
-        via = [n for n in nrs if (s, n) in through and (s, n) not in named]
-        put = [n for n in nrs if (s, n) in decided and (s, n) not in named and (s, n) not in through]
-        rest = [n for n in nrs if (s, n) not in named and (s, n) not in through and (s, n) not in decided]
-        print(f"| {s} | {len(nrs)} | {len(have)} | {len(via)} | {len(put)} | {', '.join(map(str, rest)) if have or via or put else 'all'} |")
-    have = [k for k in items if k in named]
-    via = [k for k in items if k in through and k not in named]
-    put = [k for k in items if k in decided and k not in named and k not in through]
+        firsts, rest = counted([(s, n) for n in nrs])
+        shown = ', '.join(str(n) for _, n in rest) if any(firsts) else 'all'
+        print(f"| {s} | {len(nrs)} | {' | '.join(str(len(f)) for f in firsts)} | {shown} |")
+    (have, via, put, out), rest = counted(list(items))
     print(f'{len(have)} of {len(items)} numbered sentences have a rule, {len(via)} more through the sources they name, '
-          f'{len(put)} more through a decision; {len(items) - len(have) - len(via) - len(put)} have none.')
+          f'{len(put)} more through a decision, {len(out)} more outside the model; {len(rest)} have none.')
     return 0
 
 
@@ -1415,27 +1441,42 @@ def cmd_run(args):
         print(f'ERROR {Path(path).name}:{line}: {problem}')
     if spec.problems:
         return 1
-    text = as_block(spec.ns, text)
-    findings, undetermined = spec.ns['check_text'](text)
-    for f in findings:
-        print(f'finding  {f.code} line {f.line}: {f.text}')
-    for question in undetermined:
-        print(f'not determined  {question}')
-    if undetermined or any(spec.ns['is_error'](f) for f in findings):
-        return 0
-    try:
-        seen = spec.ns['run_text'](text, int(args['ticks']))
-        print('values   ' + ', '.join(spec.ns['show_value'](v) for v, _ in seen))
-        if any(effects for _, effects in seen):
-            print('effects  ' + ', '.join(shown_effects(spec.ns, effects) for _, effects in seen))
-    except spec.ns['Unspecified'] as stop:
-        print(f'not determined  {stop}')
+    for kind, what in answers(spec.ns, text, args['ticks']):
+        if kind == 'finding':
+            print(f'finding  {what.code} line {what.line}: {what.text}')
+        elif kind == 'not determined':
+            print(f'not determined  {what}')
+        elif kind == 'values':
+            print('values   ' + ', '.join(what))
+        elif any(what):
+            print('effects  ' + ', '.join(in_one_tick(effects) for effects in what))
     return 0
+
+
+def answers(ns, text, ticks=None):
+    """What checker and model say to one program, piece by piece, for `run` and for mcp_server.py: each finding, each
+    question it stops at, then the value and the effects of each tick as the vault shows them. Without ticks only the checker."""
+    text = as_block(ns, text)
+    findings, undetermined = ns['check_text'](text)
+    yield from (('finding', f) for f in findings)
+    yield from (('not determined', question) for question in undetermined)
+    if ticks is None or undetermined or any(ns['is_error'](f) for f in findings):
+        return
+    try:
+        seen = ns['run_text'](text, int(ticks))
+        yield 'values', [ns['show_value'](v) for v, _ in seen]
+        yield 'effects', [[ns['show_effect'](e) for e in effects] for _, effects in seen]
+    except ns['Unspecified'] as stop:
+        yield 'not determined', stop
 
 
 def shown_effects(ns, effects):
     """The effects of one tick as an example names them under effects=: each as the vault shows it, ; between, - for none."""
-    return ';'.join(ns['show_effect'](e) for e in effects) or '-'
+    return in_one_tick([ns['show_effect'](e) for e in effects])
+
+
+def in_one_tick(shown):
+    return ';'.join(shown) or '-'
 
 
 def names_a_file(given):
@@ -1451,7 +1492,7 @@ def cmd_gaps(args):
     """What the specification still lacks; the list work for agents is cut from."""
     spec = Spec(args['vault'])
     items = kern_items(Path(args['sources']) / 'kern.md')
-    cited = set().union(*kern_rules(spec, items), kern_covered(spec, items))
+    cited = set().union(*kern_rules(spec, items), kern_covered(spec, items), kern_covered(spec, items, 'outside'))
     rules = [e for e in spec.entries() if e.kind == 'rule' and e.note.status != 'dropped']
     old = [e.ident for e in rules if not e.get('decisions')]
     boxes = [f'{b.ident} ({n.name})' for n in spec.notes.values() for b in n.boxes]
@@ -1491,6 +1532,39 @@ def as_block(ns, text):
     return ns['Block'](text) if 'Block' in ns else text
 
 
+ENDS = 30                                            # seconds `risk` gives one program of an example or one input of a session
+NO_END = ['open', f'no end within {ENDS} s']         # and what a model says that does not end in them: no verdict, as at a box
+
+
+class NoEnd(Exception):
+    """What ran under in_time did not end."""
+
+
+@contextlib.contextmanager
+def in_time(seconds=ENDS):
+    """Interrupt what runs in it after so many seconds and raise NoEnd: a change that repairs an endless loop brings a
+    program the model before it never answers (#442). It reaches loops in Python, not one long call into C, and only
+    in the main thread of a process that hears an interrupt (cmd_verdicts)."""
+    over = []
+
+    def ring():
+        over.append(True)
+        _thread.interrupt_main()
+
+    clock = threading.Timer(seconds, ring)
+    clock.start()
+    try:
+        try:
+            yield
+        finally:
+            clock.cancel()
+            clock.join()                                 # it has rung in here or never rings
+    except KeyboardInterrupt:
+        if not over:                                     # somebody at the keyboard
+            raise
+        raise NoEnd from None
+
+
 def example_verdict(ns, text, ticks, size=None):
     """What the model says to the program of an example at the size it names, in the form of the verdicts of the drivers."""
     text = as_block(ns, text)
@@ -1524,9 +1598,11 @@ def session_outcomes(spec, name, text):
     out = []
     for example in doctest.DocTestParser().get_examples(text):
         try:
-            with contextlib.redirect_stdout(io.StringIO()):
+            with in_time(), contextlib.redirect_stdout(io.StringIO()):
                 exec(compile(example.source, '<pycon>', 'single'), globs)
             out.append(['result'])
+        except NoEnd:
+            out.append(NO_END)
         except spec.ns.get('Unspecified', ()) as stop:
             out.append(['open', stop.question])
         except Exception as e:                           # noqa: BLE001
@@ -1538,6 +1614,7 @@ def cmd_verdicts(args):
     """For `risk`: what the model says to every case of every driver that offers them, to every program of an example and
     to every input of a session, one JSON line each (ADR-0033). The examples are those `check` runs here and, with
     --examples-of, in that vault too; a program runs as many ticks as its longest example asks, at least four."""
+    signal.signal(signal.SIGINT, signal.default_int_handler)     # started in the background, a process ignores the interrupt
     spec = Spec(args['vault']).load()
     for path, line, problem in spec.problems:
         print(f'ERROR {Path(path).name}:{line}: {problem}', file=sys.stderr)
@@ -1561,7 +1638,12 @@ def cmd_verdicts(args):
                 sessions.add((b.note.name, b.text))
     for (text, size), ticks in sorted(programs.items(), key=lambda kv: (kv[0][0], kv[0][1] or ())):
         case = text if size is None else f'size={size[0]}x{size[1]} {text}'
-        print(json.dumps(['examples', case, example_verdict(spec.ns, text, ticks, size)], ensure_ascii=False))
+        try:
+            with in_time():
+                verdict = example_verdict(spec.ns, text, ticks, size)
+        except NoEnd:
+            verdict = NO_END
+        print(json.dumps(['examples', case, verdict], ensure_ascii=False))
     for name, text in sorted(sessions, key=lambda session: (by_number(session[0]), session[1])):
         sources = [e.source.rstrip('\n') for e in doctest.DocTestParser().get_examples(text)]
         for k, outcome in enumerate(session_outcomes(spec, name, text)):
@@ -1704,7 +1786,7 @@ def cmd_risk(args):
     `check` runs on either side, judged by the model before and by the model after (ADR-0033).
 
     A: growth. Nothing decided is touched, and no verdict the model already gave changes; programs the
-       model did not contain yet, or that stopped at a box, may get a verdict.
+       model did not contain yet, that stopped at a box, or that it did not end within ENDS seconds, may get a verdict.
     B: the judge and the rules of work change, or a verdict already given changes.
     C: something decided is touched, a status is given that only Johannes gives, a program that
        stopped at an open question gets a verdict, or an input of a session that stopped at an open
@@ -1752,6 +1834,7 @@ def cmd_risk(args):
         if before is None or after is None:
             found.append(('B', 'the model does not load on one side, so verdicts cannot be compared', 'model'))
         else:
+            endless = [[case for case, v in side.items() if v == NO_END] for side in (before, after)]
             questions = {Path(rel).stem for rel, text in old.items()
                          if rel.startswith('docs/spec/') and rel.endswith('.md') and re.search(rb'^type: question\s*$', text, re.M)}
             inputs = {case: v for case, v in before.items() if case[0] == 'sessions'}      # sentence 3: only their stops count
@@ -1767,13 +1850,18 @@ def cmd_risk(args):
             cases = sum(1 for case in after if case[0] not in ('examples', 'sessions'))
             lines.append(f'Verdicts: {cases} cases of the drivers, {examples} programs of examples, {len(inputs)} inputs of sessions; '
                          f'{len(new_given)} newly given, {len(changed)} changed, {len(withdrawn)} withdrawn')
-            for case in (answered + told + changed + withdrawn)[:5]:
+
+            def shown(case):
                 if case[0] == 'sessions':
                     note, *so_far = case[1].split('\n')               # its note, then its inputs up to this one
-                    shown = f'{note}: {so_far[-1]}'
-                else:
-                    shown = ' '.join(str(case[1]).split())
-                lines.append(f'  {shown}: before {json.dumps(inputs.get(case, before.get(case, ["open"])), ensure_ascii=False)}, '
+                    return f'{note}: {so_far[-1]}'
+                return ' '.join(str(case[1]).split())
+
+            if any(endless):
+                lines.append(f'  {NO_END[1]}: {len(endless[0])} before, {len(endless[1])} now')
+                lines += [f'    {side}: {shown(case)}' for side, found_there in zip(('before', 'now'), endless) for case in found_there]
+            for case in (answered + told + changed + withdrawn)[:5]:
+                lines.append(f'  {shown(case)}: before {json.dumps(inputs.get(case, before.get(case, ["open"])), ensure_ascii=False)}, '
                              f'now {json.dumps(after.get(case, ["open"]), ensure_ascii=False)}')
             if answered:
                 stops = sorted({before[case][1] for case in answered}, key=by_number)
@@ -1799,10 +1887,70 @@ def cmd_risk(args):
     return 1 if worst == 'STOP' else 0
 
 
+INPUTS = ('model code and examples', 'small programs', 'corpus', 'expectations', 'tools')
+
+
+def inputs(vault):
+    """What the drivers, mutation.py and the verdicts of risk read, as one sum per part (ADR-0101): every block of
+    python, pycon or fuga of every note with its attributes, and what each chapter needs and embeds; every block
+    small; the files of the corpus; the expectations of decided decisions; every file under model/ beside the vault.
+    The wording, the status and every other line of a note are not in it, nor are the notes without such blocks:
+    neither the model nor a driver reads them."""
+    spec = Spec(vault)
+    root = Path(vault).resolve().parent
+    sums = {part: hashlib.sha256() for part in INPUTS}
+
+    def add(part, *words):
+        for word in words:
+            sums[part].update((word if isinstance(word, bytes) else str(word).encode('utf-8')) + b'\0')
+
+    for name, note in sorted(spec.notes.items()):
+        if note.type == 'chapter':                      # its blocks and embeds in their order, which is the order they load in
+            order = sorted([(b.line, 'block', i) for i, b in enumerate(note.blocks) if b.lang in ('python', 'pycon', 'fuga')]
+                           + [(line, 'embed', target) for line, target in note.embeds], key=lambda entry: entry[0])
+            add('model code and examples', 'chapter', name, links_of(note.meta.get('needs')), [entry[1:] for entry in order])
+        for b in note.blocks:
+            if b.lang in ('python', 'pycon', 'fuga'):
+                add('model code and examples', name, note.type, b.lang, b.attrs, b.text)
+            elif b.lang == 'small':
+                add('small programs', name, b.attrs, b.text)
+    home = spec.vault / 'brainstorming'
+    for folder in CORPUS:
+        for path in sorted(p for p in (home / folder).rglob('*') if p.is_file()):
+            add('corpus', path.relative_to(home).as_posix(), path.read_bytes().replace(b'\r\n', b'\n'))
+    add('expectations', sorted(spec.expectations().items()))
+    for path in sorted(p for p in (root / 'model').rglob('*') if p.is_file() and '__pycache__' not in p.parts):
+        add('tools', path.relative_to(root).as_posix(), path.read_bytes().replace(b'\r\n', b'\n'))
+    return {part: s.hexdigest() for part, s in sums.items()}
+
+
+def cmd_unchanged(args):
+    """Whether what the drivers, mutation.py and the verdicts of risk read is the same as at a base (ADR-0101). The model
+    and the drivers are determined, so where it is the same, they give what they gave at the base. Exit code 0 if it is
+    the same, 1 if a part changed or the base cannot be read."""
+    root = Path(args['vault']).resolve().parent
+    if not args['base']:
+        print('unchanged needs --base: a git ref such as origin/main, or a folder')
+        return 2
+    old, name = base_tree(args['base'], root)
+    with tempfile.TemporaryDirectory(prefix='fugator-base-') as tmp:
+        for rel, content in old.items():
+            if rel.startswith(('docs/', 'model/')):
+                (Path(tmp) / rel).parent.mkdir(parents=True, exist_ok=True)
+                (Path(tmp) / rel).write_bytes(content)
+        (Path(tmp) / 'docs').mkdir(exist_ok=True)
+        before = inputs(Path(tmp) / 'docs')
+    after = inputs(args['vault'])
+    changed = [part for part in INPUTS if before[part] != after[part]]
+    print(f'Base: {name}')
+    print('Inputs of the drivers, mutation and the verdicts of risk: ' + (f"changed: {', '.join(changed)}" if changed else 'the same'))
+    return 1 if changed else 0
+
+
 def main(argv):
     cmd = argv[1] if len(argv) > 1 and not argv[1].startswith('-') else 'check'
     valued = ('--vault', '--drivers', '--sources', '--with', '--ticks', '--base', '--examples-of')    # each takes the word after it
-    switches = valued + ('--no-verdicts', '--no-drivers', '-v')                     # only these: a program may begin with -
+    switches = valued + ('--no-verdicts', '--no-drivers', '--no-examples', '-v')    # only these: a program may begin with -
 
     def option(name, default):
         return argv[argv.index(name) + 1] if name in argv else default
@@ -1815,9 +1963,10 @@ def main(argv):
             'names': [a for i, a in enumerate(argv) if i >= 2 and i not in taken and a not in switches],
             'ticks': option('--ticks', '4'), 'base': option('--base', ''), 'examples_of': option('--examples-of', ''),
             'no_verdicts': '--no-verdicts' in argv,
-            'no_drivers': '--no-drivers' in argv, 'verbose': '-v' in argv}
+            'no_drivers': '--no-drivers' in argv, 'no_examples': '--no-examples' in argv, 'verbose': '-v' in argv}
     commands = {'check': cmd_check, 'queue': cmd_queue, 'register': cmd_register, 'sources': cmd_sources, 'seal': cmd_seal,
-                'run': cmd_run, 'gaps': cmd_gaps, 'risk': cmd_risk, 'verdicts': cmd_verdicts, 'vendor': cmd_vendor}
+                'run': cmd_run, 'gaps': cmd_gaps, 'risk': cmd_risk, 'verdicts': cmd_verdicts, 'vendor': cmd_vendor,
+                'unchanged': cmd_unchanged}
     if cmd not in commands:
         print(__doc__)
         return 2

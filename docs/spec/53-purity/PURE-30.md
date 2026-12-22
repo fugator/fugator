@@ -33,7 +33,8 @@ DEPTH = 4                 # so many calls in a circle surely lie below the limit
 def below_the_limit(inst, env):
     """Where the model stops: a call in a circle deeper than the model knows the limit to allow."""
     if inst.path.count(AT) > DEPTH and calls_in_circle(inst, env) > DEPTH:
-        not_modelled('depth', f'{inst.items[1].text} wäre der {calls_in_circle(inst, env)}. Aufruf im Kreis; die Grenze der Tiefe hat noch keine Zahl')
+        name = inst.items[1 if inst.items[0].text == 'defop' else 0].text                 # else a method: (name [p …] body)
+        not_modelled('depth', f'{name} wäre der {calls_in_circle(inst, env)}. Aufruf im Kreis; die Grenze der Tiefe hat noch keine Zahl')
 
 
 CALLING.append(below_the_limit)

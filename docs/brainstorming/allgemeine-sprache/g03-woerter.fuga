@@ -1,0 +1,6 @@
+;; Die haeufigsten Woerter eines Textes
+(let [text    "rot blau rot gruen blau rot"
+      woerter (split text " ")
+      gruppen (group-by woerter (fn [w] w))
+      paare   (for-each [p (entries gruppen)] (pair p.first (count p.second)))]
+  (take (sort-by paare (fn [p] (- p.second))) 2))

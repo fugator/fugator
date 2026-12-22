@@ -89,7 +89,22 @@ Wert-Literale sind Zahlen, Bools und Strings. Hier unterscheidet jeden Aufruf ei
 (+ (schritte 2) (schritte 11))
 ```
 
+Sehen mehrere Aufrufe gleich aus, ordnet sie zuerst die Reihenfolge unter ihnen, dann kommen die übrigen. Fassung B stellt `(schritte k)` vor die beiden; es beginnt neu, und sie zählen weiter ([[ADR-0108]]):
+
+```fuga clean value=-9,-18,-27,-44,-55,-66
+(defop schritte [(d Int)] -> Int
+  (let [n (+ (prev n 0) d)] n))
+(- (schritte 1) (schritte 10))
+;; === swap 3
+(defop schritte [(d Int)] -> Int
+  (let [n (+ (prev n 0) d)] n))
+(let [k 0]
+  (- (schritte k) (+ (schritte 1) (schritte 10))))
+```
+
 ## Modell
+
+`assigned` führt die Schritte einer Zuordnung aus, für Instanzen ([[SWAP-04]]) wie für Formen ([[SWAP-19]]): In jedem Schritt findet, was auf beiden Seiten denselben Schlüssel hat, einander, der Reihe nach oder nur, wo es auf jeder Seite genau eines ist. `by_text` gibt die Schritte für das, was sonst nur eine Nummer unterscheidet: erst der unveränderte Aufruf, dann die Reihenfolge, beides zuerst unter dem, was in derselben Form steht ([[SWAP-20]]).
 
 ```python
 def masked(node):
@@ -97,4 +112,31 @@ def masked(node):
     if isinstance(node, Seq):
         return node.open, tuple(masked(n) for n in node.items)
     return '_' if is_number(node) or is_string(node) or is_bool(node) else node.text
+
+
+def assigned(xs, ys, steps):
+    """Pairs of A and B: in each step, what has the same key on both sides, in order; under `one` only where each side has
+    exactly one with this key. A key may ask for the pairs found before, so after new pairs the first step comes again;
+    a key that is false pairs nothing."""
+    pairs, step = {}, 0
+    while step < len(steps):
+        key, one = steps[step]
+        old = [(key(x, pairs), x) for x in xs if x not in pairs]
+        new = [(key(y, pairs), y) for y in ys if y not in pairs.values()]
+        before = len(pairs)
+        for k in {k for k, x in old if k}:
+            ca, cb = ([z for q, z in zs if q == k] for zs in (old, new))
+            if not one or len(ca) == len(cb) == 1:
+                pairs.update(zip(ca, cb))
+        step = 0 if len(pairs) > before else step + 1
+    return pairs
+
+
+def by_text(around):
+    """The steps for what only a number would tell apart: first what lies in the same form, which `around` gives as B has
+    it (SWAP-20), unchanged and then in order; then what is left, unchanged and then in order."""
+    return [(lambda x, pairs: (x[0], around(x, pairs), masked(x[1].node)), False),
+            (lambda x, pairs: (x[0], around(x, pairs)), False),
+            (lambda x, pairs: (x[0], masked(x[1].node)), False),
+            (lambda x, pairs: x[0], False)]
 ```

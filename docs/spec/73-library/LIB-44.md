@@ -38,14 +38,14 @@ Satz N44 zu P14 ([[ADR-0088]]), mit `kern.md` 2 Nr. 4. `Option` verhält sich wi
 (match (Some 1) ((Trocken) 0) (_ 1))
 ```
 
-Aus einem Fehler im Payload folgt kein zweiter (`give_up` in [[54-types]]):
+Aus einem Fehler im Payload folgt kein zweiter (`give_up` in [[54-types]]). Der Wert von `main` ist hier der `fn`, und das ist `E-FUNKTION-02` in Zeile 1 ([[FN-32]]); das folgt nicht aus dem Fehler:
 
-```fuga finding=E-AUFRUF-02@2
+```fuga finding=E-AUFRUF-02@2,E-FUNKTION-02@1
 (fn [x]
   (Some x x))
 ```
 
-```fuga finding=E-AUFRUF-02@2
+```fuga finding=E-AUFRUF-02@2,E-FUNKTION-02@1
 (fn [x]
   (or-else (None x) 1))
 ```
@@ -67,6 +67,29 @@ Als Typ heißt es `(Option t)`:
 ```fuga finding=E-TYP-02@1
 (for-each [x [1.5 2.5] :key (Some x)]
   (let [n (+ (prev n 0.0) x)] n))
+```
+
+Auch ein Port trägt ein `Option` ([[PORT-17]]). Was die Show schickt, muss dazu passen, auch im Payload; sonst hält das Modell an:
+
+```fuga clean value=0.0,0.25,1.5
+(defisland a :tick 60 :in [(s (Option Float) :init (None))] :out [(n Float :init 0.0)]
+  (send (or-else s 0.25) -> n))
+(port a n)
+;; @ 1 a s (Some 1.5)
+```
+
+```fuga open=signatures
+(defisland a :tick 60 :in [(s (Option Float) :init (None))] :out [(n Float :init 0.0)]
+  (send (or-else s 0.25) -> n))
+(port a n)
+;; @ 1 a s (Some 1)
+```
+
+```fuga open=signatures
+(defisland a :tick 60 :in [(s (Option Float) :init (None))] :out [(n Float :init 0.0)]
+  (send (or-else s 0.25) -> n))
+(port a n)
+;; @ 1 a s 1.5
 ```
 
 ## Modell
@@ -121,9 +144,8 @@ def option_case(case, size):
 BARE['Some'] = BARE['None'] = lambda node, t: bare_name(node.text, t.use_at[node.path], t, 'E-AUFRUF-02')
 LIBRARY_CASES['Some'], LIBRARY_CASES['None'] = option_case('Some', 1), option_case('None', 0)
 CASES.append(lambda typ, t: {'Some': [typ.args[0]], 'None': []} if isinstance(typ, Con) and typ.name == OPTION else None)
-HOLDS[OPTION] = lambda value, args, holds: (isinstance(value, Case) and len(args) == 1 and
-                                            (value.name == 'None' and not value.payload or
-                                             value.name == 'Some' and len(value.payload) == 1 and holds(value.payload[0], args[0])))
+HOLDS[OPTION] = lambda value, args, holds: (isinstance(value, Case) and
+                                            (value.name == 'None' or value.name == 'Some' and holds(value.payload[0], args[0])))
 KEYS.append(lambda typ, t: is_key(resolved(typ.args[0]), t) if isinstance(typ, Con) and typ.name == OPTION else None)
 KEY_PARTS.append(lambda typ, t: typ.args if isinstance(typ, Con) and typ.name == OPTION else None)
 ```
