@@ -119,6 +119,9 @@ PyPy. The tools write nothing to disk.
   `python engine/conformance/model.py CHECKOUT > ../verdicts.jsonl`, then
   `cargo run --release --locked -p conformance -- ../../verdicts.jsonl` in `engine/`. Minutes,
   almost all of them for the model (`engine/conformance/README.md`).
+- `python engine/mutation/run.py ANSWERS`, with the answers of the model as above: would a test or a
+  program notice if the engine were wrong in one place? A run each night on `main` keeps an issue of
+  what nothing notices; no pull request waits for it (ADR-0137, `engine/mutation/README.md`).
 
 15. Start a session with `check --no-drivers` and `queue` (ADR-0096).
 16. A change is done when `check` prints `Result: ok`, if model code changed,
@@ -129,7 +132,8 @@ PyPy. The tools write nothing to disk.
     that a check could enforce, propose the check.
 18. The tools under `model/` are the judge. You MUST NOT change them to make a check pass. A
     change to what is checked is proposed like a decision (`area: tooling`), and every new check
-    comes with a defect in `model/selftest.py` that it must report.
+    comes with a defect in `model/selftest.py` that it must report. The run of `engine/mutation/run.py`
+    has a crate of its own for that, at which it starts each time (ADR-0137).
 
 ## Git
 

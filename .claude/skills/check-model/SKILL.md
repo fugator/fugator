@@ -46,7 +46,7 @@ A changed seal is never repaired by sealing again. Restore the text of the decis
 
 ## Reading `mutation`
 
-At the start of a session, look for the open issue of the nightly full run on `main`: `gh api "repos/fugator/fugator/issues?state=open&labels=kind:bug" --jq '.[] | select(.title | startswith("mutation: ")) | .html_url'`. Its survivors stand on `main`; a pull request that touches their lines fails until an example notices them (ADR-0103).
+At the start of a session, look for the open issue of the nightly full run on `main`: `gh api "repos/fugator/fugator/issues?state=open&labels=kind:bug" --jq '.[] | select(.title | startswith("mutation: ")) | .html_url'`. Its survivors stand on `main`; a pull request that touches their lines fails until an example notices them (ADR-0103). The nightly run of the engine keeps an issue too, with the label `kind:engine` and a title that starts with `engine mutation: `; no pull request fails at what stands there (ADR-0137).
 
 `SURVIVED file:line what` means the model was changed in that place and no example noticed. One of three things is true:
 
