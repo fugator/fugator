@@ -1,0 +1,5 @@
+# The Rust the engine is built and checked with, here and at GitHub; a new one comes in a pull request of its own.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

@@ -1,0 +1,17 @@
+# The engine and, as the second member of the workspace, its comparison with the model (engine/conformance/).
+# No crate from outside this repository without a decision (ADR-0059 sentence 2), so there are no dependencies.
+[package]
+name = "fugator"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace]
+members = ["conformance"]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"          # ADR-0059 sentence 3: the build fails at every block unsafe
+
+[lints]
+workspace = true
