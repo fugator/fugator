@@ -30,6 +30,12 @@ Auch der Kanal `a` ist 0. Die Summe über keine Farbe ist also durchsichtig und 
   [c.r c.g c.b c.a])
 ```
 
+Sieht der Prüfer den Typ der Elemente nicht, wie bei `p` in [[67-rasters]], steht nicht fest, welche Null es ist, und das Modell hält an:
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (sum (for-each [i (range 0)] p.uv.x))))
+```
+
 `mean` hat über eine leere Sammlung seinen Wert von `:else` ([[COLL-49]]):
 
 ```fuga clean value=[9.0|9.0]

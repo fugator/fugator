@@ -59,6 +59,13 @@ Welche Elemente es sind, darf auch erst der Aufruf zeigen, wie bei `+` ([[LIB-34
   (f [true]))
 ```
 
+Den Typ von `p` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]); gerechnet wird auch mit seinen Vektoren:
+
+```fuga clean value=2x1[0.25;0.75] size=2x1
+(generate (rel 1.0)
+          (fn [p] (let [m (mean (for-each [i (range 2)] p.uv) :else p.uv)] m.x)))
+```
+
 `:else` hat den Typ der Elemente; eine Zahl steht dort nicht für einen Vektor:
 
 ```fuga finding=E-TYP-09@1

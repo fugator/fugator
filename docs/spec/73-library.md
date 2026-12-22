@@ -612,8 +612,8 @@ Es reicht, wenn eines der beiden Argumente kein Vektor ist, wie hier an `dot`:
 `sum` und `mean` nehmen dieselben Typen ([[COLL-71]]). Die Summe über eine leere Sammlung hat 0 in jeder Komponente ([[COLL-72]]), und `mean` teilt durch eine Zahl vom Typ der Komponenten ([[LIB-34]]):
 
 ```python
-SUMMED.update({name: (Color((0.0,) * 4) if name == 'Color' else Vector(((0 if part == INT else 0.0),) * n), int if part == INT else float)
-               for name, (part, n) in COMPONENTWISE.items()})
+SUMMED.update({name: Color((0.0,) * 4) if name == 'Color' else Vector((SUMMED[part.name],) * n) for name, (part, n) in COMPONENTWISE.items()})
+INSIDE.update({cls: lambda value: components(value)[0] for cls in (Vector, Color)})
 ```
 
 ![[NR-101]]

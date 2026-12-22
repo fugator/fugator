@@ -46,7 +46,8 @@ OPERATIONS = {            # head: (number of arguments, None for any; the option
     'max-of': (1, (':else',), ()),
 }
 AGGREGATES = ('sum', 'count', 'any', 'all', 'mean', 'min-of', 'max-of')
-SUMMED = {'Int': (0, int), 'Float': (0.0, float)}     # name of a type that sum and mean take -> its sum over nothing (COLL-50, COLL-72), the number that mean divides it by; 73-library adds its own
+SUMMED = {'Int': 0, 'Float': 0.0}      # name of a type that sum and mean take -> its sum over nothing (COLL-50, COLL-72); 73-library adds its own
+INSIDE = {}               # class of a value of a later chapter that sum and mean take -> function giving one of its components (73-library)
 AGGREGATED = []           # functions(node, facts): does the text show here what an aggregate takes besides a collection? (chapter 66)
 
 
