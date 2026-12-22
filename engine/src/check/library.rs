@@ -29,8 +29,9 @@
 //!   point says which type of number it has: the body is right for a `Float` (FN-09), and the
 //!   model finds a missing `Lerp`.
 //!
-//! In which line a finding stands where a call that converts takes a name bound in another line,
-//! no rule says either; that is [`LINE_OF_A_FINDING`].
+//! In which line a finding stands where a call that converts takes a name bound in another line, or
+//! where an argument comes through a call of a `fn`, no rule says either; that is
+//! [`LINE_OF_A_FINDING`].
 
 use std::collections::HashMap;
 
@@ -108,15 +109,15 @@ impl Checker<'_, '_> {
         args: &[Node],
     ) -> Option<Number> {
         let complete = head.takes(args.len());
-        // A finding of a call that converts a name's value: the name may have its type from an
-        // expression in another line, and no rule says in which of the two the finding stands.
-        if converts(head).is_some()
-            && node.names.is_some()
-            && complete
+        // Where a finding stands in another line too, no rule says: a call that converts the value
+        // of a name meets what its expression says, and one over what comes through a call of a
+        // `fn` meets the `fn`.
+        let elsewhere =
+            converts(head).is_some() && node.names.is_some() || args.iter().any(|arg| arg.applied);
+        let found = complete
             && matches!(node.given, Given::Spoiled(_))
-            && args.iter().all(|arg| matches!(arg.given, Given::Typed(_)))
-            && self.in_several_lines()
-        {
+            && args.iter().all(|arg| matches!(arg.given, Given::Typed(_)));
+        if elsewhere && found && self.breaks.last() != Some(&0) {
             self.unstated(LINE_OF_A_FINDING);
         }
         let args = typing(head, args);
@@ -149,11 +150,6 @@ impl Checker<'_, '_> {
                 args.iter().find_map(|arg| arg.anchor)
             }
         }
-    }
-
-    fn in_several_lines(&self) -> bool {
-        let nodes = self.tree.nodes();
-        nodes.iter().any(|node| node.line != nodes[0].line)
     }
 
     fn number(&mut self, kind: Number) -> Type {
