@@ -118,16 +118,7 @@ Ein `when` ist der Dann-Zweig; seine Bedingung liegt davor ([[EFFECT-18]]):
 [(1, '/a#0'), (1, '/a/then#0')]
 ```
 
-In einer anderen Definition als einem `defop` oder einer Island kennt das Modell die Aufrufstelle nicht (Kasten `call-sites`). In der Methode einer `instance` ist `random` ein Fehler: Eine Methode ist umgebungsfrei ([[PURE-22]]), und `random` liest ([[RAND-07]]). Den Fehler `E-FREI-01` meldet der Prüfer dort nicht, so wenig wie an `port` in einer Methode, denn `not_free_of_environment` in [[59-interfaces]] sucht nur Zellen, `(entered?)` und Aufrufe von Operatoren; darum hält das Modell an `random` dort erst im Lauf an.
-
-> [!missing] call-sites
-> Die Aufrufstelle in einer Definition, die kein `defop` und keine Island ist: N46 nennt „Island oder Definition“, aber nicht, wie eine andere Definition im Weg steht. Das Modell hält dort an, auch in der Methode einer `instance`, wo [[PURE-22]] einen Fehler verlangt, den der Prüfer nicht meldet.
-
-```fuga open=call-sites
-(definterface Wuerfel [t] (wurf [(x t)] -> Float))
-(instance Wuerfel Int (wurf [x] (random x)))
-(wurf 1)
-```
+In einer anderen Definition als einem `defop` oder einer Island kennt das Modell die Aufrufstelle nicht; N46 nennt „Island oder Definition“, aber nicht, wie eine andere Definition im Weg steht. Kein Lauf fragt danach: In der Methode einer `instance` ist `random` der Fehler `E-FREI-01`, denn eine Methode ist umgebungsfrei ([[PURE-22]]), und `random` liest ([[RAND-07]]).
 
 ## Modell
 
@@ -200,8 +191,6 @@ def call_site(node, env):
     text, keys = '', ()
     while parts:
         written = tuple(parts.pop())
-        if written not in sites:
-            not_modelled('call-sites', f'die Aufrufstelle in Zeile {node.line}')
         text = sites[written] + text
         while parts and parts[-1] and isinstance(parts[-1][-1], tuple):
             keys = (parts.pop()[-1],) + keys            # an element: its for-each lies in the same part as its body

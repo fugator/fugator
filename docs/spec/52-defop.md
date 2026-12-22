@@ -198,7 +198,7 @@ def scan_defop(node, scope, owner, facts):
 
 ![[DEFOP-37]]
 
-Für die Regeln unten sammelt der Prüfer die Aufrufe eines `defop` und die Orte im Programm, an denen eine Zelle entsteht oder der Kontext gelesen wird: `prev`, `every-when` und `(entered?)`. Ob ein solcher Ort im Körper eines `defop` liegt, fragt er auch durch die Aufrufe im Körper hindurch.
+Für die Regeln unten sammelt der Prüfer die Aufrufe eines `defop` und die Orte im Programm, an denen eine Zelle entsteht oder der Kontext gelesen wird: `prev`, `every-when` und `(entered?)`. Ob ein solcher Ort im Körper eines `defop` liegt, fragt er auch durch die Aufrufe im Körper hindurch. Was sonst liest, etwa `tick-rate` und `(control x)`, kennen erst spätere Kapitel; sie hängen es an `READERS` an ([[PORT-22]]).
 
 ```python
 def operator_calls(facts):
@@ -211,6 +211,14 @@ def state_places(facts):
     """Where a cell arises or the context is read (kern 3 Nr. 1, 4.4 Nr. 1)."""
     return ([p.place for p in facts.notes.get('prevs', [])] + [n.path for n in facts.notes.get('every-whens', [])]
             + [n.path for n in facts.notes.get('entered', [])] + [n.path for n, what in library_cells(facts)])
+
+
+READERS = []              # functions(facts) -> [(line, path, what)]: where the program reads something other than (entered?) (chapter 61)
+
+
+def readings(facts):
+    """Each place where the program reads something other than (entered?): (line, path, what it reads)."""
+    return [entry for reads in READERS for entry in reads(facts)]
 
 
 def in_body(defop, places, facts):
