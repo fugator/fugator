@@ -130,6 +130,13 @@ def arithmetic(typ):
 (min (generate (rel 1.0) (fn [p] 1.0)) (generate (rel 1.0) (fn [p] 2.0)))
 ```
 
+Der Prüfer hält dort an, wo er das Raster sieht, auch wenn der Aufruf nie läuft, wie im Körper einer `fn`, die niemand aufruft:
+
+```fuga clean open=library
+(let [f (fn [] (floor (generate (vox 2 1 1) (fn [p] 0.5))))]
+  1)
+```
+
 Ein Wert auf der GPU ist ein Raster ohne Dimension ([[66-gpu]]) und hat den Typ seines Texels; der Prüfer sieht ihn nicht. Kommt einer beim Rechnen an einen Namen dieses Kapitels, der mit Zahlen der CPU rechnet, hält das Modell dort an, wie über einem Raster, auch im GPU-Körper:
 
 ```fuga clean open=library
