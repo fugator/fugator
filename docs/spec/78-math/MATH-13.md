@@ -32,7 +32,7 @@ Satz N12 zu W1 ([[ADR-0107]]). Unter der Antwort 1 von [[NR-77]] wäre `(log 1.0
 ## Modell
 
 ```python
-TYPERS['log'] = lambda node, t: floats('log', node, t, 1)
+fixed_name('log', (FLOAT,), FLOAT)
 
 
 @form('log')
