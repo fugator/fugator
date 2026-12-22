@@ -30,6 +30,8 @@ Wer sein Feld anders nennt, gibt es mit dem Slot:
 True
 ```
 
+Ebenso ersetzt ein Slot `:pose` das Feld `pose` ([[POSE-22]], [[ADR-0105]]).
+
 ## Modell
 
 ```python

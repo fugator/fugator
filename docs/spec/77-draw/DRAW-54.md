@@ -60,6 +60,8 @@ def type_strokes(node, t):
     type_options(typed, element, node, t)
     type_stroke_fields(typed, element, vertex, node, t)
     type_stroke_slots(typed, element, value, node, t)
+    for reads in STROKE_READS:
+        reads(typed, element, node, t)
     t.facts.note('strokes', (node, element, vertex))
     t.facts.note('stroked', (node, value))
     return RASTER
