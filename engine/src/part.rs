@@ -4,7 +4,9 @@
 //! The engine meets parts in the order of reading (`scope/`): the first node of the tree whose
 //! part it lacks names the reason. The parts it has are the leaves that are values, the calls of
 //! the eight operators, `let`, `do`, the names they bind, `if`, `prev`, `reset-when`,
-//! `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls, and `|>`.
+//! `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls, `|>`,
+//! `send`, `(nothing)`, `when`, `defisland`, `port`, Controls and triggers, the names of time, and
+//! ids, `hash` and `random`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
