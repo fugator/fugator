@@ -836,10 +836,13 @@ IN_PARENTHESES = ('match', 'xfade')                # their branches stand in par
 
 
 def one_of(shapes):
-    """What a value is that is one of these."""
+    """What a value is that is one of these. Where it can be a function that the checker does not follow, or one of more than
+    twenty, it follows none of them."""
     insides = [s.inside for s in shapes if s.inside is not None]
+    functions = frozenset(f for s in shapes for f in s.functions)
     return Shape(frozenset(k for s in shapes for k in s.kinds), one_of(insides) if insides else None,
-                 frozenset(f for s in shapes for f in s.functions), frozenset(w for s in shapes for w in s.passed))
+                 functions if len(functions) <= 20 and not METHOD.functions <= functions else METHOD.functions,
+                 frozenset(w for s in shapes for w in s.passed))
 
 
 def handed(shape, before, now):
@@ -1249,9 +1252,14 @@ Legt ein Programm Funktionen ineinander, folgt der Prüfer derselben `fn` höchs
   (append (g (range 2)) [1]))
 ```
 
-So kommt er auch zu Ende, wo ein `iterate` bei jedem Schritt eine Funktion um die vorige legt. Eine `Seq`, die in einer davon ankommt, meldet er; kommt es sonst auf sie an, hält das Modell an (Kasten `fn-flow` in [[63-transitions]]):
+So kommt er auch zu Ende, wo ein `iterate` bei jedem Schritt eine Funktion um die vorige legt. Kann ein Wert eine Funktion sein, der er nicht folgt, oder eine von mehr als zwanzig, folgt er keiner davon; kommt es auf sie an, hält das Modell an (Kasten `fn-flow` in [[63-transitions]]):
 
-```fuga finding=E-SAMMLUNG-08@1
+```pycon
+>>> [len(one_of([Shape(functions=frozenset([((i,), 0)])) for i in range(n)]).functions) for n in (20, 21)]
+[20, 1]
+```
+
+```fuga clean open=fn-flow
 (let [g (iterate (fn [x] (append x [1])) 2 (fn [a i] (fn [y] (a y))))] (g (range 2)))
 ```
 
