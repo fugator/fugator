@@ -24,7 +24,7 @@ Satz N23 zu P8, Karte 10 ([[ADR-0058]]). Im Dokument kommt `a` aus `(rel (contro
   (+ (generate (rel k) (fn [p] 1.0)) (generate (rel 0.5) (fn [p] 2.0))))
 ```
 
-Schreibt der Text in eine Zelle ein Raster anderer Dimension als ihr Startwert, sieht der Prüfer zwei Raster, deren Typen er nicht kennt, und das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]). Trifft ein Raster aus einer Zelle auf eines derselben Dimension und anderer Größe, ist offen, ob sich seine Größe in der Zelle geändert hat ([[NR-84]]):
+Trifft ein Raster aus einer Zelle auf eines derselben Dimension und anderer Größe, scheitert der Ausdruck ebenso; ohne Swap ändert sich seine Größe in der Zelle nur mit der Bezugsgröße ([[RASTER-76]]). Schreibt der Text in eine Zelle ein Raster anderer Dimension als ihr Startwert, sieht der Prüfer zwei Raster, deren Typen er nicht kennt, und das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]):
 
 ```fuga clean open=raster-signatures ticks=2 size=2x1
 (let [v (generate (vox 2 1 1) (fn [p] 1.0))
@@ -37,12 +37,9 @@ Schreibt der Text in eine Zelle ein Raster anderer Dimension als ihr Startwert, 
 ```python
 def common_size(rasters, what):
     """The size over which a texel operator computes: that of its rasters with dimensions. Where two differ, the
-    expression fails; where one of them comes from a cell and both have the same dimensions, whether the raster in the
-    cell has changed its size is open (NR-84)."""
+    expression fails, also where one of them comes from a cell (RASTER-76)."""
     sized = [r for r in rasters if r.size]
     if len({r.size for r in sized}) > 1:
-        if len({len(r.size) for r in sized}) == 1 and any(r.held for r in sized):
-            open_question('NR-84', f'{what}: ein Raster aus einer Zelle trifft auf eines anderer Größe')
         not_modelled('failure', f'{what} über Raster verschiedener Größe')
     return sized[0].size if sized else ()
 ```
