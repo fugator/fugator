@@ -37,10 +37,11 @@ def weights(t):
 
 def weighted(ws, values):
     """The sum of w·value over the four, in their order; for a vector or a colour component by component."""
-    if isinstance(values[0], (Vector, Color)):
-        return like(values[0], [weighted(ws, [components(v)[k] for v in values]) for k in range(len(components(values[0])))])
-    s = f_mul(ws[0], values[0])
-    for w, v in zip(ws[1:], values[1:]):
+    first, *rest = values
+    if isinstance(first, (Vector, Color)):
+        return like(first, [weighted(ws, list(cs)) for cs in zip(*map(components, values))])
+    s = f_mul(ws[0], first)
+    for w, v in zip(ws[1:], rest):
         s = f_add(s, f_mul(w, v))
     return s
 ```

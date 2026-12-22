@@ -46,6 +46,23 @@ Wo der Text das Ziel nicht zeigt, etwa hinter einem zweiten `let` oder wo `:dept
   (draw m :depth true :into z :fragment (fn [f i] (rgb 1.0 1.0 1.0))))
 ```
 
+Es zählt das Ziel an `:into`, kein anderes `draw` im Programm, auch wenn dessen Ziel ein Feld `depth` hat:
+
+```fuga finding=E-ZEICHNEN-07@5 size=2x2
+(defrecord Tief (depth Float) (color Color))
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      t (draw m :fragment (fn [f i] (Tief :depth 1.0 :color (rgb 1.0 1.0 1.0))))
+      z (draw m :fragment (fn [f i] (rgb 1.0 1.0 1.0)))]
+  (draw m :into z :depth true :fragment (fn [f i] (rgb 1.0 0.0 0.0))))
+```
+
+Ist das `draw` an `:into` selbst falsch geschrieben, zeigt der Text kein Ziel, und es bleibt bei dessen Befund ([[DEFOP-34]]):
+
+```fuga finding=E-AUFRUF-01@2 size=2x2
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])]
+  (draw m :into (draw m :depth) :depth true :fragment (fn [f i] (rgb 1.0 0.0 0.0))))
+```
+
 ## Modell
 
 ```python
