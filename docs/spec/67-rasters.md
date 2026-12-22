@@ -268,7 +268,7 @@ def dims_of_size(node, facts, seen):
     return None if source is None else {'rel': 2, 'vox': 3, 'pixels': 2}[source.items[0].text]
 
 
-GPU_FORMS['generate'] = lambda node, facts, seen: dims_of_size(node.items[1], facts, seen) if len(node.items) > 1 else None
+GPU_FORMS['generate'] = lambda node, facts, seen: next((dims_of_size(size, facts, seen) for size in node.items[1:]), None)
 GPU_FORMS['select'] = lambda node, facts, seen: widest([shown(a, facts, seen) for a in node.items[1:]])
 ```
 
