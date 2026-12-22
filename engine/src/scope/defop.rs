@@ -626,7 +626,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             "Curve" | "Mesh" | "Canvas" => part::of_head("draw"),
             "Raster" | "Size" => part::of_head("rel"),
             // A variable of a type, which interfaces bound.
-            name if name.len() == 1 => part::of_head("definterface"),
+            name if name.chars().count() == 1 => part::of_head("definterface"),
             // A record, or no type at all (TYPE-09).
             _ => part::of_head("defrecord"),
         }

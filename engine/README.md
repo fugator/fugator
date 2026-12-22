@@ -118,7 +118,8 @@ Every other program it stops at. In this order:
      computes, runs through a `prev` (#362);
    - `capital and small letters`: whether a name that begins beyond ASCII begins with a capital or a
      small letter (TICK-05, DEFOP-12), where that letter has no partner of the other kind, such as
-     `ß`, or is a sign or a number that looks like a letter (#454);
+     `ß`, or one whose own partner is another letter, such as `µ`, or where it is both in one, such
+     as `ǅ`, or a sign or a number that looks like a letter (#454);
    - `findings on names`: how many findings a name bound more than twice gives, which binding a
      use of a name bound twice means, and whether anything is checked in a form not written as
      one (#357);
@@ -140,20 +141,21 @@ no compared program needs would fail the comparison (ADR-0054 sentence 7). So tw
 there although the model is never determined at them among those programs, because it is at
 others: `maps` and `call without a name` (#346), where the model reports an error elsewhere in the
 program, as in `1 (1 2)`. And some reasons stand nowhere, although outside the compared programs
-the engine meets them where the model gives a verdict: `unicode`, where a newer Python than 3.11
-runs the model and knows the character, `capital and small letters` (#454), `line of a finding`
-(#342, #357), `line of a reading error` (#330), `literal beyond Float` (#363), where the model
-gives values, `more findings than the engine counts`, `holes` and `field path without a name`
-(#346), each where the program has an error beside the `_` or such a field path, and `rewrites` in
-the same way: the model reports the error, as in `(let [a (+ true 1)] (prev 1 2 3))`, and no
-sentence says that it comes before the box (#362). So do `code of a finding at reset-when or
-every-when` (#373) and `NR-88`, where the program has an error beside the open question, as in
-`(+ (pulse-every 0) 1)` (#362). `NR-93`, `depth`, `fn-flow` and `instances` have no line, as the
-model is not determined
-at them among the programs compared, and neither have the limits of the engine. The stops at
-`non-finite` in a binding nobody needs that holds a `reset-when` with `(entered?)` in its body, or
-a `prev` in a branch that never runs, are what #377 asks (INCR-01, INCR-27). A list line for
-these reasons would fail the comparison, since no compared program needs one.
+the engine meets them where the model gives a verdict: `unicode`, only where a newer Python than
+3.11 runs the model and knows the character, which needs no issue as long as
+`.github/workflows/engine.yml` judges with 3.11, `capital and small letters` (#454),
+`line of a finding` (#342, #357), `line of a reading error` (#330), `literal beyond Float` (#363),
+where the model gives values, `more findings than the engine counts`, `holes` and
+`field path without a name` (#346), each where the program has an error beside the `_` or such a
+field path, and `rewrites` in the same way: the model reports the error, as in
+`(let [a (+ true 1)] (prev 1 2 3))`, and no sentence says that it comes before the box (#362). So
+do `code of a finding at reset-when or every-when` (#373) and `NR-88`, where the program has an
+error beside the open question, as in `(+ (pulse-every 0) 1)` (#362). `NR-93`, `depth`, `fn-flow`
+and `instances` have no line, as the model is not determined at them among the programs compared,
+and neither have the limits of the engine. The stops at `non-finite` in a binding nobody needs that
+holds a `reset-when` with `(entered?)` in its body, or a `prev` in a branch that never runs, are
+what #377 asks (INCR-01, INCR-27). A list line for these reasons would fail the comparison, since
+no compared program needs one.
 
 ```
 Cargo.toml            the workspace: the engine and its comparison; no crate from outside this

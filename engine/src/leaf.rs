@@ -88,9 +88,10 @@ pub(crate) enum Initial {
 }
 
 /// What a name begins with. A letter is a capital or a small one where it has a partner of the
-/// other kind, as `ü` has `Ü`. No rule says what counts beyond that (#454): a letter without a
-/// partner, such as `ß` or `ª`, a sign or a number that looks like a letter, such as `ⓐ` or `ⅻ`,
-/// and `ʕ`, which Unicode led as a small letter until its version 16.
+/// other kind whose partner it is in turn, as `ü` has `Ü`. No rule says what counts beyond that
+/// (#454): a letter without a partner, such as `ß` or `ª`, one whose partner has another, such as
+/// `µ` or `ς`, a capital and a small letter in one, such as `ǅ`, a sign or a number that looks like
+/// a letter, such as `ⓐ` or `ⅻ`, and `ʕ`, which Unicode led as a small letter until its version 16.
 pub(crate) fn initial(name: &str) -> Initial {
     let Some(c) = name.chars().next() else {
         return Initial::Neither;

@@ -122,6 +122,24 @@ fn a_letter_beyond_ascii_counts_like_one_of_ascii() {
     }
 }
 
+/// ADR-0054 sentence 5: where no rule says whether a letter is a capital or a small one, the engine
+/// stops for that reason, at a definition and at a declaration alike (#454).
+#[test]
+fn a_letter_no_rule_speaks_of_stops_the_program() {
+    for letter in ['ß', 'ª', 'µ', 'ς', 'ǅ', 'ⓐ', 'ⅻ', 'ʕ', '𝐀'] {
+        for program in [
+            format!("(defop {letter}x [(n Int)] -> Int n)\n({letter}x 1)"),
+            format!("({letter}x 1)"),
+        ] {
+            let outcome = run(&Program::new(&program), &Recording::ticks(TICKS));
+            assert!(
+                matches!(&outcome, Outcome::Stop { reason, .. } if *reason == "capital and small letters"),
+                "{program:?}: {outcome:?}"
+            );
+        }
+    }
+}
+
 /// TICK-05, DEFOP-12: a call on the top level whose head begins with a capital letter is a
 /// declaration, also where a `defop` has that name, so nothing hangs on what stands in it.
 #[test]

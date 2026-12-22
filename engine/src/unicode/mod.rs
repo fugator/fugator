@@ -61,6 +61,39 @@ mod tests {
         }
     }
 
+    /// READ-13: whoever makes the table anew sees here when a kind of digit is missing: the digits of
+    /// scripts, which come in rows of ten, and those that are raised, lowered, ringed or bracketed.
+    #[test]
+    fn no_kind_of_digit_is_missing() {
+        let rows = [
+            '٠', '۰', '०', '০', '๐', '᠐', '０', '𝟎', '𝟘', '𝟢', '𝟬', '𝟶', '🯰',
+        ];
+        for zero in rows.map(u32::from) {
+            let row = (zero..zero + 10).filter_map(char::from_u32);
+            assert_eq!(row.filter(|&c| is_digit(c)).count(), 10, "U+{zero:04X}");
+        }
+        let others = [
+            '²'..='³',
+            '¹'..='¹',
+            '⁰'..='⁰',
+            '⁴'..='⁹',
+            '₀'..='₉',
+            '①'..='⑨',
+            '⑴'..='⑼',
+            '⒈'..='⒐',
+            '⓪'..='⓪',
+            '⓵'..='⓽',
+            '⓿'..='⓿',
+            '❶'..='❾',
+            '➀'..='➈',
+            '➊'..='➒',
+            '🄀'..='🄊',
+        ];
+        for mut row in others {
+            assert!(row.all(is_digit), "{row:?}");
+        }
+    }
+
     /// Every character of ASCII is known; a control, a space and a character for private use never.
     #[test]
     fn what_stands_for_nothing_seen_is_unsure() {
