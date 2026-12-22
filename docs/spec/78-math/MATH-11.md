@@ -36,7 +36,7 @@ Wo der Winkel feststeht, sagen es [[MATH-22]] und [[MATH-16]]:
 ## Modell
 
 ```python
-TYPERS['atan2'] = lambda node, t: floats('atan2', node, t, 2)
+fixed_name('atan2', (FLOAT, FLOAT), FLOAT)
 
 
 def angle_to(y, x, node):

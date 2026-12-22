@@ -5,6 +5,7 @@
 //! value is, such as one on a type where `Unit` or a parameter reaches into a `fn` (#434).
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use super::types::Type;
 use super::{
@@ -30,6 +31,10 @@ pub(super) struct Functions {
     shared: Vec<usize>,
     /// For each node, and for the end, how many `prev` come before it.
     prevs: Vec<usize>,
+    /// For each node, and for the end, how many calls of the value of a name come before it.
+    applies: Vec<usize>,
+    /// Whether the value of one name is called twice.
+    called_twice: bool,
 }
 
 impl Functions {
@@ -84,6 +89,8 @@ impl Functions {
             prevs: before_each(nodes.len(), |id| {
                 matches!(scoped.roles[id], Role::Prev { .. })
             }),
+            applies: before_each(nodes.len(), |id| matches!(scoped.roles[id], Role::Apply(_))),
+            called_twice: calls_one_twice(scoped, 0..nodes.len()),
         }
     }
 
@@ -95,6 +102,11 @@ impl Functions {
     /// Whether a `prev` stands in this node.
     pub(super) fn holds_a_prev(&self, scoped: &Scoped, id: usize) -> bool {
         self.prevs[scoped.ends[id]] > self.prevs[id]
+    }
+
+    /// Whether a call of the value of a name stands in this node.
+    pub(super) fn holds_a_call(&self, scoped: &Scoped, id: usize) -> bool {
+        self.applies[scoped.ends[id]] > self.applies[id]
     }
 
     /// Whether the node is the name of a `fn` that has another use: whether a finding there is one
@@ -229,7 +241,15 @@ impl Checker<'_, '_> {
         });
         let faults = self.faults.len();
         node.given = self.apply(line, head.given, &args, own, same_line);
-        if own_argument && self.faults.len() > faults {
+        // Where only its uses fix the type of a name in an argument, this call may be one of two
+        // uses that need two types (TYPE-03).
+        let by_uses = given.iter().any(|&k| {
+            let of = &self.known[k];
+            of.names.is_some()
+                && of.anchor.is_none()
+                && matches!(of.given.any_type(), Some(Type::Number(_)))
+        });
+        if (own_argument || by_uses) && self.faults.len() > faults {
             self.unstated(NUMBER_OF_FINDINGS);
         }
         // Where a call of this name is given something with a name in it, the model may name that
@@ -252,6 +272,24 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// Whether a finding at this node may be one of two uses that need two types (TYPE-03), which
+    /// no rule says: it holds two calls of the value of one name, or what stands in it comes
+    /// through a call and some name is called twice.
+    pub(super) fn meets_another_call(&self, id: usize) -> bool {
+        let scoped = self.scoped;
+        self.functions.called_twice && self.over_a_call(id)
+            || calls_one_twice(scoped, id..scoped.ends[id])
+    }
+
+    /// Whether the type of something that stands in this node comes through a call of the value of
+    /// a name.
+    pub(super) fn over_a_call(&self, id: usize) -> bool {
+        match &self.tree.nodes()[id].item {
+            Item::Seq { children, .. } => children.iter().any(|&k| self.known[k].applied),
+            Item::Leaf(_) => false,
+        }
+    }
+
     /// Whether a call of the value of a name has an argument whose type comes through such a call.
     fn calls_over_a_call(&self) -> bool {
         let nodes = self.tree.nodes().iter().zip(&self.scoped.roles);
@@ -267,7 +305,9 @@ impl Checker<'_, '_> {
     pub(super) fn findings_on_calls(&mut self) {
         // In a `fn` with parameters that nothing calls by a name, no rule says what the result of
         // a call in its body has to do with them.
-        if self.faults.iter().any(|f| f.code != "E-TYP-01") && uncalled_with_a_call(self.scoped) {
+        if self.faults.iter().any(|f| f.code != "E-TYP-01")
+            && uncalled_with_a_call(self.scoped, &self.known)
+        {
             self.unstated(FN_FINDINGS);
         }
         // Where a cell gives such a call its type, a finding in the call may be one of the cell
@@ -392,17 +432,17 @@ impl Checker<'_, '_> {
     }
 }
 
-/// Whether the node holds two calls of the value of one name.
-pub(super) fn calls_one_twice(scoped: &Scoped, id: usize) -> bool {
+/// Whether two calls of the value of one name are among these nodes.
+fn calls_one_twice(scoped: &Scoped, nodes: Range<usize>) -> bool {
     let mut called = HashSet::new();
-    scoped.roles[id..scoped.ends[id]]
+    scoped.roles[nodes]
         .iter()
         .any(|role| matches!(role, Role::Apply(used) if !called.insert(scoped.uses[*used].binding)))
 }
 
 /// Whether a `fn` with parameters that no call by a name calls uses one of them and calls a name
-/// whose expression can give a `fn`.
-fn uncalled_with_a_call(scoped: &Scoped) -> bool {
+/// whose expression can give a `fn`, or reads a name whose type comes through such a call.
+fn uncalled_with_a_call(scoped: &Scoped, known: &[Node]) -> bool {
     let called: HashSet<usize> = scoped
         .roles
         .iter()
@@ -412,8 +452,10 @@ fn uncalled_with_a_call(scoped: &Scoped) -> bool {
         })
         .collect();
     let calls = before_each(scoped.roles.len(), |node| {
-        let Role::Apply(used) = scoped.roles[node] else {
-            return false;
+        let used = match scoped.roles[node] {
+            Role::Apply(used) => used,
+            Role::Name(_) => return known[node].applied,
+            _ => return false,
         };
         let expression = scoped.bindings[scoped.uses[used].binding].expression;
         matches!(

@@ -68,6 +68,8 @@ Eine Liste, die der Text nicht als Liste zeigt, etwa der Payload eines Enums, de
   (generate (rel 1.0) (fn [p] (match v ((Viele xs) (sum (bounded xs 4))) ((Keins) 0.0)))))
 ```
 
+Eine Animation gilt im GPU-Körper wie eine Liste wechselnder Länge ([[ANIM-24]], [[ADR-0105]]).
+
 ## Modell
 
 ```python

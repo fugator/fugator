@@ -106,11 +106,14 @@ Every other program it stops at. In this order:
      without a start value (#362);
    - `code of a finding`: a value of another type than its cell, or an `if` or a `prev` before the
      last expression of a body, where the type comes from a name; here the model says something
-     else than PREV-12 and LET-12 (#362);
+     else than PREV-12 and LET-12; and, where no rule says which finding it is, arithmetic over a
+     parameter whose use needs no number, a `fn` with a `prev` in it that does not have the type of
+     its signature, and a cell that gives its type to a call of the value of a name (#362);
    - `type of a start value`: a start value that holds a name from outside it, where that would
      make the cell a `Float` otherwise than by a `Float` literal in it or a bare name, where the
      model does not find its type, or where a finding may carry the type expected around the cell
-     into the name; and two `prev` of one name with start values of two types (#362);
+     into the name, such as an operator over a parameter; and two `prev` of one name with start
+     values of two types (#362);
    - `circle or forward reference`: whether a reference lies on a circle (CYCLE-01) or looks
      forward (LET-03), and how many findings circles give that overlap, or several circles or
      forward references in one line (#357);
@@ -137,25 +140,21 @@ Every other program it stops at. In this order:
 
 Every reason at which the model gives values or reports an error among the programs compared
 stands in `conformance/stops.txt` with the issue that brings its part or asks its question; a line
-no compared program needs would fail the comparison (ADR-0054 sentence 7). So two reasons stand
-there although the model is never determined at them among those programs, because it is at
-others: `maps` and `call without a name` (#346), where the model reports an error elsewhere in the
-program, as in `1 (1 2)`. And some reasons stand nowhere, although outside the compared programs
-the engine meets them where the model gives a verdict: `unicode`, only where a newer Python than
-3.11 runs the model and knows the character, which needs no issue as long as
-`.github/workflows/engine.yml` judges with 3.11, `capital and small letters` (#454),
-`line of a finding` (#342, #357), `line of a reading error` (#330), `literal beyond Float` (#363),
-where the model gives values, `more findings than the engine counts`, `holes` and
-`field path without a name` (#346), each where the program has an error beside the `_` or such a
-field path, and `rewrites` in the same way: the model reports the error, as in
-`(let [a (+ true 1)] (prev 1 2 3))`, and no sentence says that it comes before the box (#362). So
-do `code of a finding at reset-when or every-when` (#373) and `NR-88`, where the program has an
-error beside the open question, as in `(+ (pulse-every 0) 1)` (#362). `NR-93`, `depth`, `fn-flow`
+no compared program needs would fail the comparison (ADR-0054 sentence 7). So some reasons stand
+there although the model is not determined at what they name, because it reports an error elsewhere
+in the program: `maps` and `call without a name` (#346), as in `1 (1 2)`, `holes` and
+`field path without a name` (#346), beside a `_` or such a field path, `swap` (#325), `rewrites`,
+as in `(let [a (+ true 1)] (prev 1 2 3))`, where no sentence says that the error comes before the
+box, and `NR-88`, as in `(+ (pulse-every 0) 1)` (both #362). Most of these programs are broken ones
+(`conformance/README.md`). Four reasons stand nowhere, although outside the compared programs the
+engine meets them where the model gives a verdict: `literal beyond Float` (#363), where the model
+gives values, `more findings than the engine counts`, `capital and small letters` (#454), and
+`unicode`, only where a newer Python than 3.11 runs the model and knows the character, which needs
+no issue as long as `.github/workflows/engine.yml` judges with 3.11. `NR-93`, `depth`, `fn-flow`
 and `instances` have no line, as the model is not determined at them among the programs compared,
 and neither have the limits of the engine. The stops at `non-finite` in a binding nobody needs that
 holds a `reset-when` with `(entered?)` in its body, or a `prev` in a branch that never runs, are
-what #377 asks (INCR-01, INCR-27). A list line for these reasons would fail the comparison, since
-no compared program needs one.
+what #377 asks (INCR-01, INCR-27).
 
 ```
 Cargo.toml            the workspace: the engine and its comparison; no crate from outside this
@@ -184,7 +183,8 @@ src/compute/          one tick: a column for each expression, the instances of t
 src/arithmetic.rs     Int in 32 bits, wrapping
 src/main.rs           fugator run PROGRAM [--ticks N]
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30)
-conformance/          the comparison with the model and the list of reasons to stop
+conformance/          the comparison with the model, on whole and on broken programs, and the list of
+                      reasons to stop
 ```
 
 A program goes through `scope`, then `check`, then `compute` for each tick. Each of the three is a
@@ -214,28 +214,32 @@ clock comes in, so that a run can be computed again from it (ADR-0053 sentence 5
 ## Where a new part of the language goes
 
 A part gets a file of its own in each of the three folders, or a place in one of the files above,
-and one arm in each walk. The arm only calls: what it does stands in the file of the part. In this
-order:
+and one arm in each walk. The arm calls into the file of the part; only what is a single line may
+stand in the arm itself. In this order:
 
-1. `scope/`: the head of the form in `Walk::enter` (`scope/mod.rs`) calls a method that reads the
-   form, gives its node a [`Role`](src/scope/mod.rs) and puts what stands in it on the stack of the
-   walk. A role holds the numbers of the nodes it needs, so that the other two need not read the
-   form again. What brings state says so with `state_in_a_start` and `state_in_a_fn`, and counts in
-   `scope/eager.rs`; what the hints on `reset-when` and `every-when` reach counts in `src/hints.rs`
-   and `src/calls.rs`.
+1. `scope/`: `Walk::enter` (`scope/mod.rs`) calls a method that reads the form, gives its node a
+   [`Role`](src/scope/mod.rs) and puts what stands in it on the stack of the walk. A form with a
+   head gets an arm at its head, a literal in square or curly brackets one at its bracket, before
+   the head is asked for. A role holds the numbers of the nodes it needs, so that the other two need
+   not read the form again. What brings state says so with `state_in_a_start` and `state_in_a_fn`,
+   and counts in `scope/eager.rs`; what the hints on `reset-when` and `every-when` reach counts in
+   `src/hints.rs` and `src/calls.rs`.
 2. `check/`: the role in `Checker::node` (`check/mod.rs`) calls `check_…`, which returns what is
-   known of the node; the compiler asks for this arm. A type that is made of others, such as a list,
-   a record or an option, is a new `ShapeKind` in `check/types.rs` with its parts; the walks over
-   types go over the parts and need nothing new. What depends on types that are not fixed yet is a
-   new `Later`. A type that a signature names is one of `Declared` (`scope/defop.rs`) and gets its
+   known of the node; the compiler asks for this arm. A type that is made of others, such as a list
+   or an option, is a new `ShapeKind` in `check/types.rs` with its parts; the walks over types go
+   over the parts and need nothing new. Compare two types with `can_be_one`, never with `==`, which
+   compares their numbers in the table. What depends on types that are not fixed yet is a new
+   `Later`. A type that a signature names is one of `Declared` (`scope/defop.rs`): `Walk::declared`
+   reads it, `lacking_type` and `part_of_type` give up the reason to stop there, and it gets its
    type in `Checker::of_signature` (`check/defop.rs`).
 3. `compute/`: a node begins once what decides about it is computed (`begin_…`), names what it
    needs (`needs_of_…`) and is computed (`compute_…`). `begin`, `needs` and `compute` in
    `compute/mod.rs` get an arm each, as far as the part has something to say there; the compiler
-   does not ask for these. A new kind of value is a variant of `Data` (`src/column.rs`), and what
-   lives from one tick to the next a map of `Cells` (`compute/cells.rs`), found by instance and
-   place and taken away in `Cells::take_away`. A key that makes several instances of one call goes
-   into `Way`.
+   does not ask for these. A new kind of value is a variant of `Data` (`src/column.rs`); the
+   compiler asks for it wherever lanes are taken apart, in `src/column.rs` and at `=` in
+   `compute/operators.rs`. What lives from one tick to the next is a map of `Cells`
+   (`compute/cells.rs`), found by instance and place and taken away in `Cells::take_away`. A key
+   that makes several instances of one call goes into `Way`.
 4. `src/part.rs`: the heads that the engine now has leave their reason to stop. What the part still
    lacks keeps one, and what no rule says gets one with the number of a question (`AGENTS.md`
    rules 5 and 26); the comment at the top of the file says what it is about.
@@ -243,6 +247,20 @@ order:
    comparison then demands (ADR-0054 sentence 7).
 6. `tests/`: a file for the part, with relations every answer keeps and no expected value
    (`AGENTS.md` rule 30).
+
+A definition on the top level, such as `defrecord`, needs more, as the program may use its names
+before it stands there:
+
+- `Walk::define` (`scope/defop.rs`) reads the definitions before the walk, and `Scoped::main`
+  (`scope/mod.rs`) leaves them out of `main` (TICK-03).
+- A head that a definition of the program makes is asked for in `Walk::enter` where `defined` is,
+  and on the top level a head with a capital letter is a declaration before that (TICK-05).
+- `Declared::of` sees only the name of a type; one that the program defines needs the table of the
+  definitions.
+- A type with a name is a `ShapeKind` that holds the number of its definition, with only that as
+  parts which differs from use to use. So a record that holds a list of itself has no end to reach.
+- A field path gives `E-TYP-11` at every type the engine knows (`check/names.rs`, `check/state.rs`)
+  until the type has fields.
 
 The order in which a walk looks counts where a program has more than one finding or reason to stop,
 as the first reason is the one it stops with. So a change that only moves code leaves the output of
