@@ -29,6 +29,33 @@ Ebenso ein Record, der sich direkt enthält:
 (defrecord Kette (wert Float) (weiter Kette))
 ```
 
+Ein anderer Typ der Bibliothek ist keine Liste, auch wenn er enden kann wie `Option`; ebenso im Kreis über einen zweiten Record:
+
+```fuga finding=E-TYP-15@1
+(defrecord Knoten (wert Int) (links (Option Knoten)))
+1
+```
+
+```fuga finding=E-TYP-15@1,E-TYP-15@2
+(defrecord Halter (teil (Option Teil)))
+(defrecord Teil (halter Halter))
+1
+```
+
+Steht auf dem Weg eine Liste, ist es gültig, innen wie außen:
+
+```fuga clean value=1
+(defrecord Baum (kinder (Option (List Baum))) (nachbarn (List (Option Baum))))
+1
+```
+
+Ein Feld vom Typ einer Funktion enthält keinen Wert der Typen, die sie nimmt und gibt ([[REC-03]]):
+
+```fuga clean value=1
+(defrecord Regel (weiter (Fn [Int] Regel)))
+1
+```
+
 ## Modell
 
 Welche Typen sich enthalten, sieht der Prüfer an den Definitionen der Records und Enums ([[56-records]], `contains_itself`); die Regel gibt den Befund.

@@ -605,6 +605,48 @@ def events_in_every_when(facts):
             not_modelled('signatures', f'ob der Körper des every-when in Zeile {w.line} Events liest')
 ```
 
+Über Events ist jeder solche Zustand ein Fehler ([[EACH-31]], [[EACH-32]]), auch mit `:key`. Dass eine Sammlung Events sind, sagt ihr Typ ([[54-types]]) oder, wo der Prüfer den Typ nicht kennt, wie an einem Port, der Text; wo keiner von beiden es sagt, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Mehrere Zustände in einer Zeile sind ein Befund, wie bei den Typen.
+
+```python
+def shows_events(collection, facts):
+    """Are the elements of this collection events: True, False, or None where neither its type nor the text shows it?"""
+    typ = resolved(typing(facts).types.get(collection.path, ANY))
+    if isinstance(typ, Con) and '?' in show_type(typ):   # a type nothing fixes is that of a fn nobody uses (FN-08)
+        return has_events(collection, facts, island_heads(facts.top))
+    return show_type(typ).startswith('(Events ')
+
+
+def outer_prevs(node, facts):
+    """Each prev in the body of this for-each on a name from outside it: state of the place that binds the name, not of the body."""
+    return [(p.line, 'ein prev auf einen Namen von außerhalb') for p in facts.notes.get('prevs', [])
+            if any(lies_in(p.place, b.path) for b in each_parts(node)[2]) and not own_cell(p, node)]
+
+
+def over_events(states, facts):
+    """The findings at these states, functions(for-each, facts) -> [(line, what)], in the body of a for-each over events."""
+    found = {}
+    for node in facts.notes.get('for-eachs', []):
+        there, events = states(node, facts), either([shows_events(c, facts) for name, c in each_parts(node)[0]])
+        if events:
+            found.update(there)
+        elif there and events is None:
+            leave_open(facts, 'signatures', f'ob die Sammlung des for-each in Zeile {node.line} Events sind')
+    return [Finding('E-ZUSTAND-01', line, f'Zustand im Körper eines for-each über Events: {what}. Events leben einen Tick; '
+                                          'sammle sie mit fold in eine Liste im prev') for line, what in found.items()]
+
+
+@rule('EACH-31')
+def prev_over_the_events(facts):
+    for finding in over_events(outer_prevs, facts):
+        leave_open(facts, 'NR-201', f'prev in Zeile {finding.line} auf einen Namen von außerhalb')
+    return over_events(lambda node, facts: state_in(node, facts)[0], facts)
+
+
+@rule('EACH-32')
+def state_over_the_events(facts):
+    return over_events(lambda node, facts: state_in(node, facts)[1], facts)
+```
+
 `f` rechnet Events zu einer Zahl, aber das sieht der Prüfer der Form des Aufrufs `(f es)` nicht an:
 
 ```fuga open=signatures

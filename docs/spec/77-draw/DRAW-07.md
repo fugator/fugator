@@ -37,9 +37,9 @@ Ein Record ohne ein Feld `pos`, auch mit einem Feld vom Typ `Vec2` unter anderem
 1
 ```
 
-Oder mit einem Feld `pos`, das eine Kurve ist, auch eine des Records selbst:
+Oder mit einem Feld `pos`, das eine Kurve ist, auch eine des Records selbst, der sich damit zugleich selbst enthält ([[TYPE-11]]):
 
-```fuga finding=E-ZEICHNEN-01@1
+```fuga finding=E-ZEICHNEN-01@1,E-TYP-15@1
 (defrecord P (pos (Curve P)))
 1
 ```

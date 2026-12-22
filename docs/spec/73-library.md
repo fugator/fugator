@@ -62,7 +62,7 @@ def arrived(head, node, values):
     """The values of the arguments of a call. The checker does not know the type of p, of its fields and of a value on
     the GPU; where one of them is not of the type this name wants, the model stops (box raster-signatures in 67-rasters)."""
     for value, wanted in zip(values, WANTED.get(head, ())):
-        if type_seen(value) != wanted.name and not (wanted == FLOAT and is_int(value)):      # an Int may be a literal without a point
+        if type_seen(value) != wanted.name:
             not_modelled('raster-signatures', f'{head} mit {show_value(value)} in Zeile {node.line}')
     return values
 
@@ -70,7 +70,7 @@ def arrived(head, node, values):
 def type_seen(value):
     """The type of a value as the checker names it: a vector by its number of components and their kind."""
     parts = components(value) if isinstance(value, Vector) else None
-    return kind(value) if parts is None else f"{'Vec' if kind(parts[0]) == 'Float' else 'IVec'}{len(parts)}"
+    return kind(value) if parts is None else f"{'Vec' if {kind(x) for x in parts} == {'Float'} else 'IVec'}{len(parts)}"
 
 
 def library_values(head, node, env, run):

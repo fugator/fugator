@@ -228,7 +228,31 @@ Den Hinweis zu `:key` ohne Zustand im Körper, die Warnung ohne `:key` und was h
 
 ## Events
 
+Zustand im Körper eines `for-each` ist, was [[ADR-0042]] Z1 so nennt ([[64-collections]]). Der Prüfer sammelt die Stellen, an denen er entsteht, getrennt nach den zwei Sätzen, die ihn über Events verbieten; ob die Sammlung Events sind, weiß erst [[61-ports]].
+
+```python
+def own_cell(p, node):
+    """A prev over an expression without a name, or on a name bound in this node, makes a cell of its own, as in a fn (FN-02)."""
+    return p.target is None or (p.target.binding is not None and lies_in(p.target.binding.place, node.path))
+
+
+def state_in(node, facts):
+    """Where state arises in the body of this for-each: (line, what) for each prev and each call of an operator with
+    state (EACH-31), and the same for every other state (EACH-32)."""
+    def inside(place):
+        return any(lies_in(place, b.path) for b in each_parts(node)[2])
+    calls = [entry for entry in derived(facts) if inside(entry[0].path)]
+    return ([(p.line, 'ein prev') for p in facts.notes.get('prevs', []) if inside(p.place) and own_cell(p, node)]
+            + [(call_.line, cell) for call_, cell, read in calls if cell is not None],
+            [(n.line, 'ein every-when') for n in facts.notes.get('every-whens', []) if inside(n.path)]
+            + [(n.line, what) for n, what in library_cells(facts) if inside(n.path)]
+            + [(n.line, '(entered?)') for n in facts.notes.get('entered', []) if inside(n.path)]      # the bit of a branch, or of an element (EACH-39)
+            + [(call_.line, read) for call_, cell, read in calls if read is not None])
+```
+
 ![[EACH-31]]
+
+![[NR-201]]
 
 ![[EACH-32]]
 

@@ -5,7 +5,7 @@ title: "Ein prev über Events ist E-ZUSTAND-01, auch in einem aufgerufenen Opera
 status: decided
 decisions:
   - "[[ADR-0052]]"
-implementation: "noch keine: Dass die Sammlung eines `for-each` Events sind, sieht der Prüfer nicht, und dort hält das Modell an (Kasten `signatures` in [[20-expressions]])"
+implementation: "`prev_over_the_events` in [[61-ports]]"
 ---
 # EACH-31 Ein `prev` über Events ist `E-ZUSTAND-01`, auch in einem aufgerufenen Operator
 
@@ -26,9 +26,69 @@ Der erste Satz von Z5 ([[ADR-0052]]), zur Karte Z5, Antwort A: „jeder Zustand 
 
 F08 in `korpus/fehler` erwartet `E-ZUSTAND-01` an `(sum (for-each [n noten :key n.note] (smooth n.vel 0.1)))`.
 
-Das Beispiel kam mit [[ADR-0080]] von [[EACH-30]]. Ein `prev` im Körper eines `for-each` über Events; dass die Sammlung Events sind, sieht der Prüfer noch nicht, und das Modell hält an:
+Das Beispiel kam mit [[ADR-0080]] von [[EACH-30]]. Ein `prev` im Körper eines `for-each` über Events; auch hier ist `stift` ein Gerät, und das Modell hält an:
 
 ```fuga clean open=sources
 (let [pen (port stift pen)]
   (for-each [e pen] (prev e 0)))
 ```
+
+Kommen die Events von einer Island des Programms, meldet der Prüfer das `prev`:
+
+```fuga finding=E-ZUSTAND-01@3
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(for-each [x (port takt e) :key x]
+  (prev x 0))
+```
+
+```fuga finding=E-ZUSTAND-01@2
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(for-each [x (port takt e) :key x] (let [n (+ (prev n 0) x)] n))
+```
+
+Ohne `:key` meldet er es ebenso und hält daneben an, weil die Länge der Sammlung nicht feststeht ([[COLL-57]], [[NR-54]]).
+
+Einen Operator mit Zustand meldet er am Aufruf, auch wenn sein Zustand kein `prev` ist ([[EACH-32]]):
+
+```fuga finding=E-ZUSTAND-01@4
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(defop zaehle [] -> Int (let [n (+ (prev n 0) 1)] n))
+(for-each [x (port takt e) :key x]
+  (+ x (zaehle)))
+```
+
+An einem Parameter vom Typ `(Events Int)` gilt es ohne Aufruf:
+
+```fuga finding=E-ZUSTAND-01@1
+(defop vorher [(es (Events Int))] -> (Events Int) (for-each [x es :key x] (prev x 0)))
+1
+```
+
+Wo weder der Typ noch der Text zeigt, dass die Sammlung Events sind, hält das Modell an, etwa hinter `merge` und über dem Ergebnis eines anderen `for-each` (Kasten `signatures` in [[20-expressions]]):
+
+```fuga clean open=signatures
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(for-each [x (merge (port takt e) (port takt e)) :key x] (prev x 0))
+```
+
+```fuga clean open=signatures
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(for-each [x (for-each [y (port takt e)] (+ y 1)) :key x] (prev x 0))
+```
+
+Eine Liste, an die `append` Events hängt, ist eine Liste, und dort ist Zustand erlaubt:
+
+```fuga clean value=[],[0],[1]
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(for-each [x (append (list Int) (port takt e)) :key x] (prev x 0))
+```
+
+Ebenso ein `prev` außerhalb des Körpers:
+
+```fuga clean value=[],[1],[2]
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(let [n (+ (prev n -1) 1)]
+  (for-each [x (port takt e)] (* x n)))
+```
+
+Ob der Satz auch ein `prev` im Körper auf einen Namen von außerhalb meint, das dort keinen Zustand anlegt, ist offen ([[NR-201]]).

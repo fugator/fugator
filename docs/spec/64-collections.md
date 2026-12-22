@@ -274,9 +274,10 @@ def type_pool(node, t):
     fixed_size(e, node, t)
     t.expect(INT, options.get(':capacity', INT), node.line, ':capacity')
     t.expect(fn_type([INT], e), options.get(':init', fn_type([INT], e)), node.line, ':init')
-    overflow = call_parts(node)[1].get(':overflow')
-    if overflow is not None and text_of(overflow) != ':ring':
-        leave_open(t.facts, 'library', f':overflow {text_of(overflow)} in Zeile {node.line}')    # T4: which keywords, the library says
+    for option, words in ((':domain', (':cpu', ':gpu')), (':overflow', (':ring',))):             # T4: which keywords, the library says
+        given = call_parts(node)[1].get(option)
+        if given is not None and text_of(given) not in words:
+            leave_open(t.facts, 'library', f'{option} {text_of(given)} in Zeile {node.line}')
     return Con('Pool', (e,))
 ```
 
@@ -768,32 +769,15 @@ Eine Zahl ohne Punkt an der Stelle von `:else` ist ein `Float`, wo die Elemente 
 
 ![[NR-54]]
 
-Was im Körper eines `for-each` Zustand hat, sagt [[ADR-0042]] Z1: eine Zelle, also ein `prev` im Körper auf einen Namen, den der `for-each` oder sein Körper bindet, ein `every-when`, `(entered?)` in einem eigenen Zweig und ein Operator mit Zustand. Ein `prev` über einem Ausdruck ohne Namen ist eine Zelle am Ort des `prev` ([[PREV-02]]), also im Körper; ein `prev` auf einen Namen von außerhalb liest dessen Zelle, wie im `fn` ([[FN-02]]). Ob ein Operator Zustand hat und ob er an der Stelle seines Aufrufs liest, leitet der Prüfer ab ([[DEFOP-19]], [[DEFOP-17]]); ein Aufruf eines Operators, der dort liest, zählt wie `(entered?)` an der Stelle des Aufrufs. Liest `(entered?)` das Bit des Elements selbst, direkt oder über einen solchen Aufruf, hat der Körper Zustand ([[EACH-39]]); ein Operator, der so liest, hat Zustand ([[DEFOP-19]]).
+Was im Körper eines `for-each` Zustand hat, sagt [[ADR-0042]] Z1: eine Zelle, also ein `prev` im Körper auf einen Namen, den der `for-each` oder sein Körper bindet, ein `every-when`, `(entered?)` in einem eigenen Zweig und ein Operator mit Zustand. Ein `prev` über einem Ausdruck ohne Namen ist eine Zelle am Ort des `prev` ([[PREV-02]]), also im Körper; ein `prev` auf einen Namen von außerhalb liest dessen Zelle, wie im `fn` ([[FN-02]]). Ob ein Operator Zustand hat und ob er an der Stelle seines Aufrufs liest, leitet der Prüfer ab ([[DEFOP-19]], [[DEFOP-17]]); ein Aufruf eines Operators, der dort liest, zählt wie `(entered?)` an der Stelle des Aufrufs. Liest `(entered?)` das Bit des Elements selbst, direkt oder über einen solchen Aufruf, hat der Körper Zustand ([[EACH-39]]); ein Operator, der so liest, hat Zustand ([[DEFOP-19]]). Die Stellen sammelt [[48-for-each]] (`state_in`).
 
 ```python
 STANDING = []             # functions(node, facts): does something stand per element in the body of this for-each? (chapter 71)
 
 
-def own_cell(p, node):
-    """A prev over an expression without a name, or on a name bound in this node, makes a cell of its own, as in a fn (FN-02)."""
-    return p.target is None or (p.target.binding is not None and lies_in(p.target.binding.place, node.path))
-
-
 def has_state(node, facts):
     """Does a cell arise in the body of this for-each?"""
-    body = each_parts(node)[2]
-    for p in facts.notes.get('prevs', []):
-        if any(lies_in(p.place, b.path) for b in body) and own_cell(p, node):
-            return True
-    if any(lies_in(n.path, b.path) for n in facts.notes.get('every-whens', []) for b in body):
-        return True
-    if any(lies_in(n.path, b.path) for n, what in library_cells(facts) for b in body):
-        return True
-    calls = [(call_, cell, read) for call_, cell, read in derived(facts) if any(lies_in(call_.path, b.path) for b in body)]
-    if any(cell is not None for call_, cell, read in calls):
-        return True
-    reading = facts.notes.get('entered', []) + [call_ for call_, cell, read in calls if read is not None]
-    return any(lies_in(e.path, b.path) for e in reading for b in body)     # the bit of a branch, or of an element (EACH-39)
+    return any(state_in(node, facts))
 ```
 
 Ein Operator, der an der Stelle seines Aufrufs liest, zählt wie `(entered?)` dort. In einem eigenen Zweig des Körpers ist sein Bit Zustand, und `:key` hat etwas, das je Element stehen bleibt ([[COLL-56]]):
