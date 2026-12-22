@@ -130,7 +130,8 @@ PyPy. The tools write nothing to disk.
     that a check could enforce, propose the check.
 18. The tools under `model/` are the judge. You MUST NOT change them to make a check pass. A
     change to what is checked is proposed like a decision (`area: tooling`), and every new check
-    comes with a defect in `model/selftest.py` that it must report.
+    comes with a defect in `model/selftest.py` that it must report. The run of `engine/mutation/run.py`
+    has a crate of its own for that, at which it starts each time (ADR-0137).
 
 ## Git
 

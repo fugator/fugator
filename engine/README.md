@@ -44,6 +44,7 @@ src/part.rs           the reasons to stop: the part a program needs next
 src/main.rs           fugator run PROGRAM [--ticks N]
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30)
 conformance/          the comparison with the model and the list of reasons to stop
+mutation/             a run each night on main: which single faults in the engine would nothing notice (ADR-0137)
 ```
 
 Every tick comes through a recording of what came in (`Recording`), even while nothing but the

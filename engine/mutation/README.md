@@ -13,15 +13,17 @@ what is left, "engine mutation: n faults nobody notices on main at ...". No pull
 
 A fault is noticed if, with it, a test of the workspace fails, the tests take more than five times as long as
 without it (at least 20 seconds) or use more than 1.5 GB, or the report of the comparison is not the same, line for
-line, as without it. The last is more than the comparison of a pull request asks for: that one lets the engine stop at
+line, as without it. How many only the time gave away is printed apart. A fault that cannot be built is counted, not
+listed. The last is more than the comparison of a pull request asks for: that one lets the engine stop at
 more programs or at fewer, as long as the reason stands in `../conformance/stops.txt`.
 
 Each fault goes through two stages. The first runs the tests and the comparison on the examples and the corpus, which
 takes a few seconds; exactly what it leaves goes through the comparison on every program.
 
-Before that the run shows on the crate `probe/` that it still tells the two kinds apart: every fault in one of its
-functions is noticed, none in the other. If that fails, or the engine does not pass its own checks without a fault, the
-run says so, prints no `Result: complete` and says nothing about the engine.
+The run must be able to say both. So it starts at the crate `probe/`, where every fault in one function is noticed and
+none in the other; the comparison must fail at a changed report; and a copy of the engine without a fault, outside the
+repository like the copies with one, must build and pass before each stage and once more at the end. If one of these
+fails, or no fault at all can be built, the run says so, prints no `Result: complete` and says nothing about the engine.
 
 ## How to run it
 
@@ -34,7 +36,8 @@ python engine/mutation/run.py ../verdicts.jsonl --only 'src/read.rs'
 
 `--only` takes a regular expression over the names of the faults, such as a file, a file with a line or the name of a
 function. Without it the run takes every fault: minutes for a small engine, more than an hour for a large one;
-`--part 1/4` takes a quarter of them.
+`--part 1/4` takes a quarter of them. The list of a night names what is new since the run before by the file and by what
+the fault does, not by its line; where a file has several alike, the place it names as new can be that of an older one.
 
 ## What to do with a fault nobody notices
 
@@ -42,5 +45,6 @@ function. Without it the run takes every fault: minutes for a small engine, more
   once `../spec-commit` names a commit that has it.
 - If the code it changes makes no difference, take that code away.
 - If the fault itself changes nothing anyone could see, name it in `../.cargo/mutants.toml` under `exclude_re`, with a
-  comment that says why.
+  comment that says why. An attribute in the Rust code, `mutants::skip`, ends the run: it would leave a fault out
+  without a reason that Johannes sees.
 - If it shows that the code decides what no rule says, it needs a question (`AGENTS.md` rule 5).

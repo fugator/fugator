@@ -1,23 +1,23 @@
-# Faults built into the engine and its comparison with the model, one at a time, every night at 03:00 UTC on main
+# Faults built into the engine and its comparison with the model, one at a time, every night at 04:00 UTC on main
 # and by hand (ADR-0137): which of them does neither a test nor any compared program notice? The work is done by
 # engine/mutation/run.py, in four parts; engine/mutation/README.md says how, also for a run at home. No pull
 # request waits for this run.
 #
 # The run keeps one issue up to date, "engine mutation: n faults nobody notices on main at <commit>" (kind:engine),
 # with the whole list and what is new in it. Such a fault does not fail the run; it fails only where it could not
-# come to its end, and then the issue stays as it is. A night when engine/ and this file read the same as at the last
+# come to its end, and then the issue stays as it is. It starts two hours after the mutation run of the model,
+# which takes about that long. A night when engine/ and this file read the same as at the last
 # run that came to its end does not compute again; a run by hand always does.
 name: engine mutation nightly
 
 on:
   schedule:
-    - cron: "0 3 * * *"
+    - cron: "0 4 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
   actions: read
-  issues: write
 
 concurrency:
   group: engine-mutation-nightly
@@ -32,6 +32,7 @@ env:
 
 jobs:
   since:
+    if: github.ref == 'refs/heads/main'      # the issue speaks of main; without this job none of the others runs
     runs-on: ubuntu-latest
     outputs:
       same: ${{ steps.since.outputs.same }}
@@ -45,11 +46,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          runs="repos/${{ github.repository }}/actions"
-          for run in $(gh api "$runs/workflows/engine-mutation-nightly.yml/runs?branch=main&status=success&per_page=30" --jq '.workflow_runs[] | "\(.id):\(.head_sha)"'); do
-            ended=$(gh api "$runs/runs/${run%%:*}/artifacts?per_page=100" --jq '[.artifacts[] | select(.name == "engine-mutation-parts" and (.expired | not))] | length')
-            if [ "$ended" -gt 0 ]; then last=$run; break; fi
-          done
+          # Only a run that came to its end leaves this artifact; a night without a change leaves none.
+          last=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=engine-mutation-parts&per_page=100" \
+            --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main")] | sort_by(.created_at) | last // empty | "\(.workflow_run.id):\(.workflow_run.head_sha)"')
           echo "The last run that came to its end: ${last:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "last=${last%%:*}" >> "$GITHUB_OUTPUT"
           if [ "$GITHUB_EVENT_NAME" = schedule ] && [ -n "${last:-}" ] && git cat-file -e "${last##*:}^{commit}" &&
@@ -158,6 +157,10 @@ jobs:
   issue:
     needs: [since, part]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      issues: write
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
@@ -198,7 +201,9 @@ jobs:
             --jq '[.[] | select(.title | startswith("engine mutation: "))][0].number // empty')
           if [ -n "$open" ]; then
             gh api -X PATCH "repos/$REPO/issues/$open" -f title="$title" -F body=@body.md > /dev/null
-            if [ "${new:-0}" -gt 0 ]; then
+            if [ "$n" = 0 ]; then
+              gh api -X POST "repos/$REPO/issues/$open/comments" -f body="Every fault is noticed now ($RUN)." > /dev/null
+            elif [ "${new:-0}" -gt 0 ]; then
               gh api -X POST "repos/$REPO/issues/$open/comments" -f body="$new new since the last run, at the top of the list ($RUN)." > /dev/null
             fi
             echo "Issue #$open: $n faults, ${new:-0} new" | tee -a "$GITHUB_STEP_SUMMARY"
