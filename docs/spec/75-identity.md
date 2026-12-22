@@ -13,12 +13,12 @@ Das Kapitel bringt aus dem Paket „Kurve, Id und Zufall“ ([[ADR-0092]]) `kern
 
 ## Der Lauf
 
-`new-id` und `event-id` hängen an der Sitzung, und die Sitzung ist der Lauf ([[ADR-0092]], P13), im Modell eine `Session` ([[65-stored]]). Einen Lauf erkennt das Modell an dem, was er über die Leser seiner Islands behält (`starts` in [[61-ports]]): Ein Swap nimmt es mit, ein Neustart beginnt es neu ([[69-swap]], [[65-stored]]). Dort merkt er sich auch den ersten Tick jeder Island in ihm: Nach jedem Tick sagt ihm `compute`, welcher es war (`TOLD`). Eine Island, die nach einem Neustart wieder aufnimmt, bringt ihren ersten Tick mit, denn sie rechnet weiter, als hätte sie nicht angehalten ([[STORE-23]]); das sagt ihm `restart` (`RESUMED`). Rechnet `main` allein, wie die Treiber es tun, hat der Tick keine Nummer und keinen Lauf; dort hält das Modell an, wie an `now` (Kasten `time-values` in [[60-islands]]).
+`new-id` und `event-id` hängen an der Sitzung, und die Sitzung ist der Lauf ([[ADR-0092]], P13), im Modell eine `Session` ([[65-stored]]). Einen Lauf erkennt das Modell an dem, was er behält (`starts` in [[61-ports]]): Ein Swap nimmt es mit, ein Neustart beginnt es neu ([[69-swap]], [[65-stored]]). Dort merkt er sich auch den ersten Tick jeder Island in ihm: Nach jedem Tick sagt ihm `compute`, welcher es war (`TOLD`). Eine Island, die nach einem Neustart wieder aufnimmt, bringt ihren ersten Tick mit, denn sie rechnet weiter, als hätte sie nicht angehalten ([[STORE-23]]); das sagt ihm `restart` (`RESUMED`). Rechnet `main` allein, wie die Treiber es tun, hat der Tick keine Nummer und keinen Lauf; dort hält das Modell an, wie an `now` (Kasten `time-values` in [[60-islands]]).
 
 ```python
 import struct
 
-FIRST = 'first tick'          # beside the readers of a run (starts): the first tick of each island in it
+FIRST = 'first tick'          # in what a run keeps (starts): the first tick of each island in it
 
 
 def run_of(node, run, what):

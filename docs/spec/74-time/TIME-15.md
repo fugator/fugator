@@ -11,7 +11,7 @@ implementation: "`time_pair` und `time_value` in [[TIME-05]]: `+` mit einer `Dur
 
 > `(+ d t)` mit einer `Duration` `d` und einer `ShowTime` `t` ist `(+ t d)`.
 
-Aus F1, Teil 1, Antwort (a) ([[ADR-0099]], ohne Karte; beantwortet [[NR-68]] mit): Bei `+` meint ein Mensch dasselbe in beiden Reihenfolgen. [[TIME-05]] nennt die Reihenfolge nicht; mit `-` gilt [[TIME-16]].
+Aus F1, Teil 1, Antwort (a) ([[ADR-0099]], ohne Karte; beantwortet Teil 1 von [[NR-68]]): Bei `+` meint ein Mensch dasselbe in beiden Reihenfolgen. [[TIME-05]] nennt die Reihenfolge nicht; mit `-` gilt [[TIME-16]].
 
 ```fuga clean value=0.01666666753590107,0.03333333507180214,0.05000000074505806
 (seconds (+ tick-dt now))

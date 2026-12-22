@@ -51,13 +51,20 @@ Events an den eigenen Ausgang gehen ohne `:offset` ein Sample später, wie mit B
 ```
 
 ```fuga clean value=0,6,14,22
+(defisland a :tick 480 :block 2 :out [(e (Events Int)) (n Int :init 0)]
+  (let [c (+ (prev c 0) (count (port a e)))]
+    (do (send 1 -> e) (send c -> n))))
+(port a n)
+```
+
+```fuga clean value=0,6,14,22
 (defisland a :tick 480 :block 1 :out [(e (Events Int)) (n Int :init 0)]
   (let [c (+ (prev c 0) (count (port a e)))]
     (do (send 1 -> e) (send c -> n))))
 (port a n)
 ```
 
-Was eine andere Island von `a` liest, hängt weiter an der Blockgröße ([[ISLAND-32]]): `main` liest oben, was bis zum Beginn seines Ticks gesendet war.
+Was eine andere Island von `a` liest, sagen weiter [[ISLAND-22]], [[ISLAND-03]] und [[ISLAND-05]]: `main` liest oben, was bis zum Beginn seines Ticks gesendet war.
 
 ## Modell
 

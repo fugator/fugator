@@ -29,6 +29,16 @@ Aus F1, Teil 2, Antwort (a) ([[ADR-0099]], ohne Karte): wie [[LIB-25]] für eine
 (< (seconds -40000000) (seconds -36310200))
 ```
 
+```fuga clean value=-36310200.0
+(seconds (seconds -40000000))
+```
+
+Die Grenzen sind die einer `Duration` ([[TIME-07]]): Die obere liegt um eine Einheit näher an der Null als die untere, und beide zusammen sind minus eine Einheit, ein Viertel einer Billionstel Sekunde:
+
+```fuga clean value=true
+(= (+ (seconds 40000000) (seconds -40000000)) (seconds -0.000000000004))
+```
+
 Innerhalb des Bereichs bleibt es bei x Sekunden ([[TIME-09]]):
 
 ```fuga clean value=false
@@ -38,7 +48,7 @@ Innerhalb des Bereichs bleibt es bei x Sekunden ([[TIME-09]]):
 ## Modell
 
 ```python
-def duration_of_int(n, node):
+def duration_of_int(n):
     """n seconds as a Duration; outside its range the nearer bound."""
     return Duration(max(-2**63, min(2**63 - 1, n * SECOND)))
 ```

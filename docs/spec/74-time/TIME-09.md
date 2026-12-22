@@ -20,6 +20,12 @@ Satz N66, die Antwort A auf Karte 1 ([[ADR-0088]]). Ein `Int` ist genau; eine `F
 (= (seconds 2) (+ (seconds 1) (seconds 1)))
 ```
 
+Genau auch dort, wo eine `Float` nicht mehr jede ganze Zahl trägt:
+
+```fuga clean value=true
+(< (seconds 16777216) (seconds 16777217))
+```
+
 ```fuga finding=E-TYP-09@1
 (seconds true)
 ```
@@ -53,7 +59,7 @@ def eval_seconds(node, env, run):
     if isinstance(x, (ShowTime, Duration)):
         return in_seconds(x)
     if is_int(x):
-        return duration_of_int(x, node)
+        return duration_of_int(x)
     return duration_of_float(x)
 
 ```

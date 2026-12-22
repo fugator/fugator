@@ -38,15 +38,32 @@ Mit 30 Hz kommt nicht in jedem Tick von `main` ein Event an; dann liest er keine
 
 ## Modell
 
-Events sind im Modell eine Sammlung, aber keine Liste ([[48-for-each]]): die Werte in der Folge, in der der Tick sie liest. Ein `prev` über Events ist `E-ZUSTAND-01` ([[PREV-13]]). Sieht das Modell der Form des Ziels an, dass es Events sind (`has_events` in [[61-ports]]), meldet der Prüfer es, auch wo das `prev` nie rechnet. Sieht es der Form nicht an, dass es Events sind, etwa hinter einem Aufruf `(f es)`, meldet der Prüfer nichts. Dort hält das Modell an, sobald ein `prev` Events aus einem früheren Tick liest (`CARRIED` in [[TICK-01]]), am Kasten `signatures` in [[20-expressions]], an dem es auch hält, wo der Prüfer die Sammlung eines `for-each` nicht sieht ([[EACH-32]]). Liest das `prev` nie Events aus einem früheren Tick, etwa weil es im Zweig eines `if` steht, der nicht läuft, gibt das Modell einen Wert, wo der Satz einen Fehler verlangt; diesen Zweig rechnet es nur probeweise, und der Tick behält davon nichts außer den Arten, die die Probe einem `fn` gibt ([[ADR-0046]]). Das ist einer der bekannten Mängel im Kasten `signatures`. Was das Modell sonst mit Events tut, steht in [[61-ports]] unter „Lesen“.
+Events sind im Modell eine Sammlung, aber keine Liste ([[48-for-each]]): die Werte in der Folge, in der der Tick sie liest. Ein `prev` über Events ist `E-ZUSTAND-01` ([[PREV-13]]). Sieht das Modell der Form des Ziels an, dass es Events sind (`has_events` in [[61-ports]]), meldet der Prüfer es, auch wo das `prev` nie rechnet. Sieht es der Form nicht an, dass es Events sind, etwa hinter einem Aufruf `(f es)`, meldet der Prüfer nichts. Für den Lauf schreibt er in dessen Typen, welche Zelle jedes `prev` liest: die des Namens, auf den es zurückblickt, sonst seine eigene ([[PREV-02]]). Trägt eine solche Zelle zu Beginn eines Ticks Events aus einem früheren, hält das Modell an (`CARRIED` in [[TICK-01]]), am Kasten `signatures` in [[20-expressions]], an dem es auch hält, wo der Prüfer die Sammlung eines `for-each` nicht sieht ([[EACH-32]]). Das gilt auch, wo das `prev` im Zweig eines `if` steht, der nicht läuft, denn die Zelle eines Namens schreibt das `let` in jedem Tick. Nur die eigene Zelle eines `prev` über einem Ausdruck ohne Namen schreibt allein dieses `prev`; steht es in einem Zweig, der nicht läuft, gibt das Modell einen Wert, wo der Satz einen Fehler verlangt. Das ist einer der bekannten Mängel im Kasten `signatures`. Was das Modell sonst mit Events tut, steht in [[61-ports]] unter „Lesen“.
 
 ```python
-def carried_events(value):
-    """A prev reads events of an earlier tick, which the checker did not see (PREV-13)."""
-    if isinstance(value, Events):
-        not_modelled('signatures', f'ein prev liest die Events {show_value(value)} aus einem früheren Tick')
+READ_BY_PREV = 'read by a prev'  # the run's types name each cell a prev reads, by its written place and name
 
 
+def read_cell(p):
+    """The cell a prev reads, as written: that of the name it looks back at, else its own (PREV-02)."""
+    if p.target is not None and p.target.binding is not None:
+        return p.target.binding.place, p.target.binding.name
+    return p.place, None
 
+
+@functools.lru_cache(maxsize=32)
+def read_cells(trees):
+    """For the run: each cell a prev reads (PREV-13)."""
+    return {(READ_BY_PREV, read_cell(p)): True for p in gather(trees).notes.get('prevs', [])}
+
+
+def carried_events(run):
+    """At the start of a tick: a cell a prev reads holds events of an earlier tick (PREV-13), where the checker did not see them."""
+    for (place, name), value in run.cells.items():
+        if isinstance(value, Events) and run.types.get((READ_BY_PREV, (written(place), name))):
+            not_modelled('signatures', f'ein prev liest die Events {show_value(value)} aus einem früheren Tick')
+
+
+TYPED.append(read_cells)
 CARRIED.append(carried_events)
 ```

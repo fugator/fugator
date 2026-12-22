@@ -32,8 +32,8 @@ Satz N62 zu P20 ([[ADR-0088]]). `ShowTime` plus `ShowTime` gibt es nicht, ebenso
 (* tick-dt 2)
 ```
 
-```fuga clean value=true,true
-(= (+ tick-dt now) (+ now tick-dt))
+```fuga clean
+(+ tick-dt now)
 ```
 
 ```fuga clean value=true,true
