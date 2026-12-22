@@ -150,6 +150,19 @@ Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufste
 
 ![[PURE-29]]
 
+Wie [[TICK-01]] einen Tick rechnet, sieht das Programm nur über seine Definitionen; ob ein Aufruf in einem Kreis liegt, sagt erst das ganze Programm. Jeder Tick legt es deshalb unter einen Namen, den kein Wort tragen kann ([[READ-01]]).
+
+```python
+PROGRAM = '{program}'         # no word carries a curly bracket (READ-01)
+
+
+def keep_program(trees, env):
+    env.values[PROGRAM] = trees
+
+
+DEFINED.append(keep_program)
+```
+
 ![[PURE-30]]
 
 ![[PURE-31]]

@@ -58,6 +58,6 @@ def field_without_raster(facts):
     for node, value in drawn_values(facts):
         whole = seen(value, t)
         bad = [name for name, typ in fields_drawn(value, t).items() if known_type(typ) and not raster_type(typ, t)]
-        if is_record(whole, t) and bad:
+        if fields_in(whole, t) is not None and bad:
             yield Finding('E-ZEICHNEN-08', node.line, f'das Feld {bad[0]} von {whole.name} trägt kein Raster: es ist keine Color, keine Zahl, kein Vektor, kein Bool und kein Enum ohne Payload')
 ```

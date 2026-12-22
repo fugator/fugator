@@ -31,9 +31,9 @@ Zwei Namen sind zwei Aufrufstellen, und unter demselben Namen zählt die Nummer,
 [(2, '/main/x/case:A#0'), (2, '/main/x/case:B#0')]
 ```
 
-Darum gibt `(random 1)` unter `a` an zwei Stellen zwei Zahlen. Ob `check` dazu den Hinweis `W-KOSTEN-02` gibt, leitet das Modell nicht ab (Kasten `rates` in [[71-incremental]]); ohne den Prüfer gerechnet:
+Darum gibt `(random 1)` unter `a` an zwei Stellen zwei Zahlen. Die Liste ist nicht klein und hat die Rate „in jedem Tick“, und `check` gibt dazu den Hinweis `W-KOSTEN-02` ([[INCR-28]]); gerechnet:
 
-```fuga clean open=rates
+```fuga finding=W-KOSTEN-02@1
 (let [a [(random 1) (random 1)]] a)
 ```
 
@@ -69,7 +69,7 @@ Die Folge des Texts ist die des Ausdrucks, den ein `|>` ausschreibt ([[DEFOP-31]
 
 Ein Element eines `for-each` gehört nicht dazu (F7): Ohne Salz geben alle Elemente dieselbe Zahl, mit dem Index als Salz verschiedene.
 
-```fuga clean open=rates
+```fuga finding=W-KOSTEN-02@1
 (for-each [i (range 3)] (random))
 ```
 
