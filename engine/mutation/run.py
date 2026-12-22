@@ -189,8 +189,9 @@ def run(args):
     count = collections.Counter(summary for _, _, summary in faults.values())
     if count['Unviable'] == len(faults):
         raise Stop(f'none of the {len(faults)} faults can be built')
-    print(f'Faults: {len(faults)}, cannot be built: {count["Unviable"]}, noticed by a failure: {count["CaughtMutant"]}, '
-          f'noticed by the time: {count["Timeout"]}, unnoticed: {len(chosen)}')
+    print(f'Faults: {len(faults)}, cannot be built: {count["Unviable"]}, '
+          f'noticed by a failure: {count["CaughtMutant"]}, noticed by the time: {count["Timeout"]}, '
+          f'unnoticed: {len(chosen)}')
     print('Minutes: ' + ' + '.join(f'{seconds / 60:.1f}' for seconds in after))
     for name in chosen:
         print(f'{UNNOTICED}{faults[name][0]} {name}')
@@ -235,7 +236,7 @@ def listed(folder, before):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Faults built into the engine that nothing notices; README.md says how.')
+    parser = argparse.ArgumentParser(description='Faults in the engine that nothing notices; README.md says how.')
     parser.add_argument('answers', nargs='?', help='what the model says, from engine/conformance/model.py')
     parser.add_argument('--part', metavar='K/N', help='part K of N of the faults, from 1/N to N/N')
     parser.add_argument('--jobs', type=int, default=2)
