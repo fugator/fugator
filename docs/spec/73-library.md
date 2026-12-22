@@ -361,6 +361,7 @@ def one_type(head, arg, node, t, wants):
 def mismatched(head, a, item, t):
     """The name of the library takes no value of this type; the item is the argument."""
     t.report('E-TYP-09', t.origin(item).line, f'{head} mit {show_type(a)}')
+    t.give_up(a)                                          # TYPE-20
     return ANY
 
 

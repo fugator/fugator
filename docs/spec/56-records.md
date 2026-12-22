@@ -430,6 +430,7 @@ def type_with(node, t):
             return
         if not is_record(whole, t):
             t.report('E-TYP-09', t.origin(args[0]).line, f'with braucht einen Record, nicht {show_type(whole)}')
+            t.give_up(whole)                              # TYPE-20
             return
         fields = t.facts.notes['fields'][whole.name]
         if pairs_of(args[1:], [':' + f for f in fields]) is None:

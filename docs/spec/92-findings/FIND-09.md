@@ -60,3 +60,20 @@ Ein Aufruf mit zu vielen oder zu wenigen Argumenten ist richtig geschrieben, fal
 (defop f [(x Int)] -> Int x)
 (f 1 :k (not 1))
 ```
+
+Ebenso neben einer Angabe ohne Wert; ein Typ am Kopf eines `pool` ist dabei kein Ausdruck ([[COLL-14]]):
+
+```fuga finding=E-AUFRUF-01@2,E-TYP-09@2
+(let [x 1]
+  (count [(not x)] :k))
+```
+
+```fuga finding=E-AUFRUF-01@1
+(pool Int 3 :k)
+```
+
+Fehlt ein Argument, kommt zu ihm nichts dazu:
+
+```fuga finding=E-AUFRUF-01@1
+(range)
+```

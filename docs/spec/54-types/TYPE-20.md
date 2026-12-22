@@ -19,6 +19,20 @@ Satz S2a zu P2 ([[ADR-0109]]); so stand es als Lesart in [[ADR-0063]]. Aus einem
                    (= v true))) 1.0)
 ```
 
+Ebenso, wo die Stelle keinen einzelnen Typ nennt, sondern mehrere nimmt oder jeden Record. Welchen Typ die Elemente der leeren Liste haben, ist dann keine Frage mehr:
+
+```fuga finding=E-TYP-09@1
+(hash (list))
+```
+
+```fuga finding=E-TYP-09@1
+(with (list) :x 1)
+```
+
+```fuga finding=E-TYP-09@1
+(xfade (list) (_ 1.0))
+```
+
 Zwei Fehler, die nichts miteinander zu tun haben, sind zwei Befunde. Die `0` müsste `0.0` heißen; die Zelle ist wegen ihr ein `Int`, und das passt weder zu `0.9` noch zum Ergebnis von `f`:
 
 ```fuga finding=E-TYP-09@2,E-TYP-09@3
