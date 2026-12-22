@@ -1,7 +1,8 @@
-//! Names, `let`, `if` and `prev` (`30-names`, `35-if`, `40-state`): which expressions a program
-//! has, which binding each name means, where its cells are, and the findings that need no types
+//! Names, `let`, `if`, `prev`, `reset-when`, `every-when` and `(entered?)` (`30-names`, `35-if`,
+//! `40-state`, `42-reset-when`, `44-every-when`, `46-entered`): which expressions a program has,
+//! which binding each name means, where its state is, and the findings that need no types
 //! (FORM-01, IF-01, PREV-01, PREV-05, PREV-06, LET-02, LET-03, LET-04, LET-10, CYCLE-01,
-//! CYCLE-02).
+//! CYCLE-02, RESET-01, RESET-05, EVERY-01, EVERY-03, EVERY-14, EVERY-15, ENTER-09, DEFOP-34).
 //!
 //! The walk is in reading order and keeps its own stack, so that no program, however deep, makes
 //! it recurse (ADR-0053 sentence 5). It stops at the first node whose part the engine lacks.
@@ -23,11 +24,15 @@
 //!   what stands in it begin in two lines, and what is found in an `if` not written as one.
 //! - [`LINE_OF_A_FINDING`]: in which line a finding stands, where a binding and its expression
 //!   begin in two lines (`E-KAUSAL-01`, `E-NAME-02`, `E-NAME-04`; #357).
+//! - [`RENEWED`]: what the checker reports in a `reset-when` or `every-when` not written as one,
+//!   in the arguments of a call of `(entered?)` or `pulse-every` that takes fewer, in an `every`
+//!   without a body, and in which line a finding stands where such a form spans two (#373).
 
 use std::collections::{HashMap, HashSet};
 
 use crate::Finding;
-use crate::check::{FINDINGS_ON_PREV_AND_IF, LINE_OF_A_FINDING};
+use crate::check::{FINDINGS_ON_PREV_AND_IF, LINE_OF_A_FINDING, RENEWED};
+use crate::hints;
 use crate::leaf::{self, Kind};
 use crate::op::Op;
 use crate::part;
@@ -102,6 +107,27 @@ pub(crate) enum Role {
         target: Target,
         start: Option<usize>,
     },
+    /// A `reset-when` with its condition and its body (RESET-01).
+    ResetWhen { condition: usize, body: Vec<usize> },
+    /// An `every-when` with its condition and its body (EVERY-01), and the branch of an `if` it
+    /// stands in, if it stands in one. An `every` is one whose condition is the `pulse-every`
+    /// at the place of its `n` (REWRITE-02).
+    EveryWhen {
+        condition: usize,
+        body: Vec<usize>,
+        branch: Option<usize>,
+    },
+    /// A `pulse-every` that counts to `n` (EVERY-14): the call, or the `n` of an `every`.
+    Pulse(u32),
+    /// `(entered?)`: the branch of an `if` that is its context, none on the top level
+    /// (ENTER-02, ENTER-03), and the innermost `every-when` in whose body it stands inside that
+    /// context (ENTER-08).
+    Entered {
+        branch: Option<usize>,
+        reader: Option<usize>,
+    },
+    /// A call of `(entered?)` or `pulse-every` with arguments it does not take (DEFOP-34).
+    Misused,
     /// Not written as its form says (FORM-01), or without an argument it needs (DEFOP-34).
     Broken,
 }
@@ -175,6 +201,9 @@ pub(crate) struct Scoped {
     pub(crate) eager: Vec<bool>,
     /// Why the findings cannot be given: no rule says what they are.
     pub(crate) unstated: Option<&'static str>,
+    /// For each node the place after the last node in it: the nodes are numbered in reading
+    /// order, so what lies in a node is a range.
+    pub(crate) ends: Vec<usize>,
     /// For the expression of a binding with a cell, the leaf of its name.
     cell_names: Vec<Option<usize>>,
 }
@@ -193,6 +222,10 @@ struct Context {
     owner: Option<usize>,
     enclosing: Option<usize>,
     under_prev: bool,
+    /// The innermost branch of an `if` around.
+    branch: Option<usize>,
+    /// The innermost `every-when` inside that branch in whose body the walk is.
+    reader: Option<usize>,
 }
 
 enum Step {
@@ -383,6 +416,13 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Ok(())
             }
             "prev" => self.state_form(node, children, context),
+            "reset-when" | "every-when" => {
+                self.renewing_form(node, head, children, context);
+                Ok(())
+            }
+            "every" => self.every_form(node, children, context),
+            "pulse-every" => self.pulse_call(node, children, context),
+            "entered?" => self.entered_call(node, children, context),
             // (do a …) stands for (let [] a …) (LET-14).
             "do" if children.len() > 1 => {
                 self.out.roles[node] = Role::Body {
@@ -466,7 +506,16 @@ impl<'t, 'a> Walk<'t, 'a> {
                 otherwise,
             };
             self.one_line(node, items);
-            self.children(node, items, context);
+            self.steps.push(Step::Leave(node));
+            for &branch in [otherwise, then].iter() {
+                let inside = Context {
+                    branch: Some(branch),
+                    reader: None,
+                    ..context
+                };
+                self.steps.push(Step::Enter(branch, inside));
+            }
+            self.steps.push(Step::Enter(condition, context));
             return;
         }
         self.broken(node, "E-FORM-02");
@@ -483,6 +532,185 @@ impl<'t, 'a> Walk<'t, 'a> {
         if !plain {
             self.unstated(FINDINGS_ON_PREV_AND_IF);
         }
+    }
+
+    /// `reset-when` and `every-when` have a condition and a body (RESET-01, EVERY-01, FORM-01).
+    fn renewing_form(&mut self, node: usize, head: &str, children: &[usize], context: Context) {
+        let [_, condition, body @ ..] = children else {
+            return self.malformed(node, "E-FORM-03", &children[1..]);
+        };
+        let (condition, body) = (*condition, body.to_vec());
+        if body.is_empty() {
+            return self.malformed(node, "E-FORM-03", &children[1..]);
+        }
+        let every = head == "every-when";
+        self.out.roles[node] = if every {
+            self.state_in_a_start(node, self.starts.len(), self.all_in_line(node, children));
+            Role::EveryWhen {
+                condition,
+                body: body.clone(),
+                branch: context.branch,
+            }
+        } else {
+            Role::ResetWhen {
+                condition,
+                body: body.clone(),
+            }
+        };
+        let inside = Context {
+            reader: if every { Some(node) } else { context.reader },
+            ..context
+        };
+        self.steps.push(Step::Leave(node));
+        for &expression in body.iter().rev() {
+            self.steps.push(Step::Enter(expression, inside));
+        }
+        self.steps.push(Step::Enter(condition, context));
+    }
+
+    /// `(every n k)` is `(every-when (pulse-every n) k)`, the body at its written places and the
+    /// beat at the place of `n` (REWRITE-01, REWRITE-02).
+    fn every_form(
+        &mut self,
+        node: usize,
+        children: &[usize],
+        context: Context,
+    ) -> Result<(), &'static str> {
+        let [_, count, body @ ..] = children else {
+            self.unstated(RENEWED);
+            self.malformed(node, "E-FORM-03", &children[1..]);
+            return Ok(());
+        };
+        if body.is_empty() {
+            // FORM-01 speaks of the core forms, and `every` is none.
+            self.unstated(RENEWED);
+            self.malformed(node, "E-FORM-03", &children[1..]);
+            return Ok(());
+        }
+        let count = *count;
+        let n = self.counted(count)?;
+        let one_line = self.all_in_line(node, children);
+        self.out.roles[count] = Role::Pulse(n);
+        self.out.roles[node] = Role::EveryWhen {
+            condition: count,
+            body: body.to_vec(),
+            branch: context.branch,
+        };
+        // Its run is state (EVERY-03), and so is the count of its beat (EVERY-14).
+        self.state_in_a_start(node, self.starts.len(), one_line);
+        self.state_in_a_start(count, self.starts.len(), one_line);
+        let inside = Context {
+            reader: Some(node),
+            ..context
+        };
+        self.steps.push(Step::Leave(node));
+        for &expression in body.iter().rev() {
+            self.steps.push(Step::Enter(expression, inside));
+        }
+        self.steps.push(Step::Leave(count));
+        Ok(())
+    }
+
+    /// The `n` of a `pulse-every`: an `Int` of at least 1 in the text. What else it may be, the
+    /// question NR-88 asks.
+    fn counted(&self, node: usize) -> Result<u32, &'static str> {
+        self.leaf(node)
+            .filter(|text| leaf::kind(text) == Kind::Number)
+            .and_then(|text| text.parse::<i32>().ok())
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|&n| n >= 1)
+            .ok_or(part::PULSE_COUNT)
+    }
+
+    /// `(pulse-every n)` takes `n`, and `:phase`, which is the library's (EVERY-14).
+    fn pulse_call(
+        &mut self,
+        node: usize,
+        children: &[usize],
+        context: Context,
+    ) -> Result<(), &'static str> {
+        match children {
+            [_, count] => {
+                let n = self.counted(*count)?;
+                self.out.roles[node] = Role::Pulse(n);
+                self.out.order.push(node);
+                self.state_in_a_start(node, self.starts.len(), self.all_in_line(node, children));
+                Ok(())
+            }
+            [_, _, phase, _] if self.leaf(*phase) == Some(":phase") => Err(part::LIBRARY),
+            _ => {
+                // What such a call counts, no rule says, so it is state nowhere.
+                if !self.starts.is_empty() {
+                    self.unstated(RENEWED);
+                }
+                self.misused(node, children, context);
+                Ok(())
+            }
+        }
+    }
+
+    /// `(entered?)` takes no argument (ENTER-01, DEFOP-34). In a branch of a start value it is
+    /// state of its own (ENTER-09).
+    fn entered_call(
+        &mut self,
+        node: usize,
+        children: &[usize],
+        context: Context,
+    ) -> Result<(), &'static str> {
+        if children.len() > 1 {
+            self.misused(node, children, context);
+            return Ok(());
+        }
+        self.out.roles[node] = Role::Entered {
+            branch: context.branch,
+            reader: context.reader,
+        };
+        self.out.order.push(node);
+        // The starts that the branch stands in.
+        let places = context.branch.map_or(0, |branch| {
+            self.starts.partition_point(|&start| start < branch)
+        });
+        self.state_in_a_start(node, places, self.all_in_line(node, children));
+        Ok(())
+    }
+
+    /// A call of a built-in value or function with arguments it does not take: `E-AUFRUF-01`.
+    /// What the checker reports in arguments that are more than values, no rule says.
+    fn misused(&mut self, node: usize, children: &[usize], context: Context) {
+        let plain = children[1..].iter().all(|&item| {
+            self.leaf(item).is_some_and(|text| {
+                matches!(
+                    leaf::kind(text),
+                    Kind::Bool | Kind::Number | Kind::String | Kind::Keyword
+                )
+            })
+        });
+        if !plain || !self.all_in_line(node, children) || context.under_prev {
+            self.unstated(RENEWED);
+        }
+        self.out.roles[node] = Role::Misused;
+        self.out.order.push(node);
+        self.out
+            .findings
+            .push(finding("E-AUFRUF-01", self.line(node)));
+    }
+
+    /// A form not written as one. No rule says what the checker reports under it, so only where
+    /// it holds nothing, or a `Bool`, is there nothing it could report.
+    fn malformed(&mut self, node: usize, code: &str, items: &[usize]) {
+        self.broken(node, code);
+        let plain = items.len() <= 1
+            && items.iter().all(|&item| {
+                self.leaf(item)
+                    .is_some_and(|text| leaf::kind(text) == Kind::Bool)
+            });
+        if !plain || !self.all_in_line(node, items) {
+            self.unstated(RENEWED);
+        }
+    }
+
+    fn all_in_line(&self, node: usize, parts: &[usize]) -> bool {
+        parts.iter().all(|&k| self.line(k) == self.line(node))
     }
 
     /// Stops where a finding on this form has no sure line: its parts begin in other lines.
@@ -563,7 +791,16 @@ impl<'t, 'a> Walk<'t, 'a> {
                 .findings
                 .push(finding("E-ZUSTAND-02", self.line(node)));
         }
-        self.state_in_a_start(node, looked, one_line);
+        // A cell that arises in a start value: that of a `prev` without a name, or of a name
+        // bound in it.
+        let places = match looked {
+            Target::Expression(_) => self.starts.len(),
+            Target::Name(used) => {
+                let form = self.out.bindings[self.out.uses[used].binding].form;
+                self.starts.partition_point(|&start| start <= form)
+            }
+        };
+        self.state_in_a_start(node, places, one_line);
         self.out.roles[node] = Role::Prev {
             target: looked,
             start,
@@ -580,17 +817,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         Ok(())
     }
 
-    /// A start value has no state of its own (PREV-06): a cell that arises in it, that of a
-    /// `prev` without a name or of a name bound in it, has its finding, one for each start value
-    /// it lies in (PURE-09).
-    fn state_in_a_start(&mut self, node: usize, target: Target, one_line: bool) {
-        let places = match target {
-            Target::Expression(_) => self.starts.len(),
-            Target::Name(used) => {
-                let form = self.out.bindings[self.out.uses[used].binding].form;
-                self.starts.partition_point(|&start| start <= form)
-            }
-        };
+    /// A start value has no state of its own (PREV-06, EVERY-03, ENTER-09): the state that arises
+    /// at `node` has its finding, one for each of the `places` start values it arises in (PURE-09).
+    fn state_in_a_start(&mut self, node: usize, places: usize, one_line: bool) {
         if places == 0 {
             return;
         }
@@ -600,7 +829,12 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         self.in_starts += places;
         if !one_line {
-            self.unstated(FINDINGS_ON_PREV_AND_IF);
+            let prev = matches!(self.out.roles[node], Role::Prev { .. } | Role::Other);
+            self.unstated(if prev {
+                FINDINGS_ON_PREV_AND_IF
+            } else {
+                RENEWED
+            });
         }
         let found = finding("E-REIN-05", self.line(node));
         for _ in 1..places {
@@ -711,8 +945,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         let mut contexts = vec![
             Context {
                 owner: None,
-                enclosing: context.enclosing,
                 under_prev: false,
+                ..context
             };
             pairs.len()
         ];
@@ -735,6 +969,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 owner: Some(binding),
                 enclosing: Some(binding),
                 under_prev: false,
+                ..context
             };
             names.push(binding);
             self.sight
@@ -886,30 +1121,57 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 }
 
-/// For each expression of a binding, whether a cell runs with it (INCR-01, INCR-27): a `prev`
-/// looks back at its name, or a cell arises in it, at a `prev` over an expression or at one over
-/// a name bound in it.
+/// For each expression of a binding, whether state runs with it (INCR-01, INCR-27): a `prev`
+/// looks back at its name, or state arises in it: a cell at a `prev` over an expression or at one
+/// over a name bound in it, the run of an `every-when`, the count of a `pulse-every`, or the bit
+/// of a branch in which `(entered?)` stands.
+///
+/// A `reset-when` with `(entered?)` in its body counts too. No rule says that state runs there; the
+/// model computes such a binding, and computing it can only stop where the model stops.
 fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
     let nodes = tree.nodes();
+    let mut watched = vec![false; nodes.len()];
+    for role in &scoped.roles {
+        if let Role::Entered {
+            branch: Some(branch),
+            ..
+        } = *role
+        {
+            watched[branch] = true;
+        }
+    }
     // For each node the cells in it: 0 for none, else one more than the innermost `let` a cell
-    // belongs to, or the greatest number for a cell of a `prev` itself. The nodes are numbered in
+    // belongs to, or the greatest number for state of the node itself. The nodes are numbered in
     // reading order, so a `let` inside a node has a greater number than the node, and one around
     // it a smaller one.
     let mut cells = vec![0usize; nodes.len()];
+    let mut entered = vec![false; nodes.len()];
     for id in (0..nodes.len()).rev() {
         let mut most = match scoped.roles[id] {
             Role::Prev {
                 target: Target::Expression(_),
                 ..
-            } => usize::MAX,
+            }
+            | Role::EveryWhen { .. }
+            | Role::Pulse(_) => usize::MAX,
             Role::Prev {
                 target: Target::Name(used),
                 ..
             } => scoped.bindings[scoped.uses[used].binding].form + 1,
+            Role::If {
+                then, otherwise, ..
+            } if watched[then] || watched[otherwise] => usize::MAX,
             _ => 0,
         };
+        entered[id] = matches!(scoped.roles[id], Role::Entered { .. });
         if let Item::Seq { children, .. } = &nodes[id].item {
             most = children.iter().fold(most, |most, &k| most.max(cells[k]));
+            entered[id] |= children.iter().any(|&k| entered[k]);
+        }
+        if let Role::ResetWhen { body, .. } = &scoped.roles[id]
+            && body.iter().any(|&k| entered[k])
+        {
+            most = usize::MAX;
         }
         cells[id] = most;
     }
@@ -925,6 +1187,20 @@ fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
         eager[binding.expression] |= binding.looked;
     }
     eager
+}
+
+/// For each node the place after the last node in it. Found once: a walk down for each
+/// `reset-when` in each tick would make a tick quadratic in the depth of a program.
+fn ends(tree: &Tree<'_>) -> Vec<usize> {
+    let nodes = tree.nodes();
+    let mut ends = vec![0; nodes.len()];
+    for id in (0..nodes.len()).rev() {
+        ends[id] = match &nodes[id].item {
+            Item::Seq { children, .. } => children.last().map_or(id + 1, |&last| ends[last]),
+            Item::Leaf(_) => id + 1,
+        };
+    }
+    ends
 }
 
 /// For each node of a graph the circle it lies on, named by one of its members; none for a node
@@ -993,6 +1269,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
             repeated: Vec::new(),
             eager: Vec::new(),
             unstated: None,
+            ends: Vec::new(),
             cell_names: Vec::new(),
         },
         frames: Vec::new(),
@@ -1008,7 +1285,9 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
     };
     walk.walk()?;
     walk.circles();
+    hints::add(tree, &mut walk.out);
     walk.out.eager = eager(tree, &walk.out);
+    walk.out.ends = ends(tree);
     walk.out.cell_names = vec![None; count];
     for binding in walk.out.bindings.iter().filter(|binding| binding.looked) {
         walk.out.cell_names[binding.expression] = Some(binding.name);

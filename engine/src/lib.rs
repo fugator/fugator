@@ -6,8 +6,8 @@
 //! issue brings each reason away.
 //!
 //! So far the engine reads every program and computes those of values, calls of the eight
-//! operators, `let`, `do`, names, `if` and `prev`: it checks them and computes `main` for each
-//! tick. A program
+//! operators, `let`, `do`, names, `if`, `prev`, `reset-when`, `every-when`, `every`,
+//! `pulse-every` and `(entered?)`: it checks them and computes `main` for each tick. A program
 //! that cannot be read gets `E-READ-01` where its line is sure, and every other stops at the first
 //! part of it that the engine cannot compute yet (`README.md` says in which order).
 
@@ -16,6 +16,7 @@ mod block;
 mod check;
 mod column;
 mod compute;
+mod hints;
 pub mod leaf;
 mod op;
 mod part;
@@ -238,7 +239,7 @@ fn checked_and_computed(
         return stop(reason, findings);
     }
     let mut ticks = Vec::new();
-    let mut cells = compute::Cells::empty(tree);
+    let mut cells = compute::Cells::default();
     for input in recording.inputs() {
         match input {
             Input::Tick => match compute::tick(tree, scoped, &checked.floats, &mut cells) {
