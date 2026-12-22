@@ -7,6 +7,7 @@ needs:
   - "[[30-names]]"
   - "[[61-ports]]"
   - "[[62-effects]]"
+  - "[[63-transitions]]"
   - "[[64-collections]]"
   - "[[65-stored]]"
   - "[[66-gpu]]"
@@ -367,6 +368,10 @@ L S  [3]
 
 ![[INCR-31]]
 
+![[NR-130]]
+
+![[NR-131]]
+
 ## Was das Modell noch nicht enthält
 
 > [!missing] memory
@@ -376,38 +381,23 @@ L S  [3]
 > „Klein“ gilt je Ausprägung (kern 9.4): Ob im Körper eines Operators oder eines `for-each` etwas steht, das nicht klein ist, kann an der Funktion hängen, die ein Aufruf als Argument gibt, und daran, wo der Körper läuft. Das Modell leitet „klein“ je Definition ab. Wo es fragt, ob der Körper eines Operators oder eines `for-each` etwas rechnet, das nicht klein ist, und der Körper eine Funktion aufruft, die ein Parameter, ein Binder oder ein anderer Wert nennt als ein `fn` oder ein Operator, den ein `let` an den Namen bindet, hält es an ([[INCR-18]]). Ebenso, wo [[COLL-56]] fragt, ob im Körper eines `for-each` etwas je Element stehen bleibt, und der `for-each` im Körper eines `fn` oder eines Operators steht, der als Wert weitergeht: an einen Parameter, an einen anderen Namen oder an etwas anderes als eine Form über eine Sammlung.
 
 > [!missing] rates
-> Die Raten, nach denen `check` den Hinweis `W-KOSTEN-02` gibt ([[INCR-28]], [[INCR-29]], [[INCR-30]]), leitet das Modell nicht ab. Sie beginnen bei `now`, `random`, `new-id` und nativem Code ([[INCR-13]]); an nativem Code hält das Modell ohnehin an (Kasten `library` in [[20-expressions]]). Welche Rate `tick-dt` und `tick-rate` haben, sagt kein Text. Liest ein Programm `now`, `tick-dt`, `tick-rate`, `random`, `random2`, `random3` oder `new-id` und steht darin etwas, das nicht klein ist, hält das Modell deshalb an, auch im Körper eines `every-when`: eine Liste, eine Form über eine Sammlung oder ein Aufruf eines rekursiven Operators ([[INCR-18]]). Was der Körper eines Operators oder eines `fn` rechnet, steht selbst im Programm; ob ein Operator der Bibliothek klein ist, fragt das Modell dafür nicht, denn an einem, den es nicht kennt, hält es ohnehin an. Eine Liste genügt, und die Meldung nennt sie:
+> Die Raten leitet das Modell je Name ab, nicht je Ausprägung ([[INCR-28]]): Einem Parameter gibt es die Raten aller Argumente, mit denen seine Funktion aufgerufen wird. Hat etwas, das nicht klein ist, eine Rate nur über einen Parameter, und läuft seine Funktion an einer Stelle im Körper eines `every-when` und an einer anderen außerhalb, weiß es nicht, ob die Rate zu einem Aufruf außerhalb gehört. Ruft eine Form über eine Sammlung die Funktion auf, oder steht beim Aufruf ein `|>` oder ein Schlüsselwort, gibt es jedem Parameter die Raten aller Argumente, mehr als nötig. Geht die Funktion als Wert weiter, an einen Parameter oder an etwas anderes als einen Aufruf, weiß es nicht, wo sie läuft und was sie bekommt; ebenso bei einem Namen, dessen Wert es nicht herleitet, wie der Methode eines Interface. Wo davon abhängt, ob etwas, das nicht klein ist, die Rate „in jedem Tick“ hat, hält es an, und die Meldung nennt den Ausdruck. Hier rechnet `g` mit `now` nur im Körper des `every-when`:
 
 ```fuga clean open=rates
-[(seconds now)]
+(defop g [(k Int)] -> Int (count [k]))
+(+ (g 1) (every-when true (g (round-int (seconds now)))))
 ```
 
 ```pycon
->>> gather(read('[(seconds now)]')).undetermined
-['rates: ob [(seconds now)] in Zeile 1 in jedem Tick läuft']
->>> gather(read('[(random)]')).undetermined
-['rates: ob [(random)] in Zeile 1 in jedem Tick läuft']
+>>> facts = gather(read('(defop g [(k Int)] -> Int (count [k]))\n(+ (g 1) (every-when true (g (round-int (seconds now)))))'))
+>>> list(every_tick(facts)), facts.undetermined
+([], ['rates: ob (count [k]) in Zeile 1 in jedem Tick läuft', 'rates: ob [k] in Zeile 1 in jedem Tick läuft'])
 ```
 
-```python
-RATED = ('random', 'random2', 'random3', 'new-id')      # calls whose value changes in every tick (INCR-13, RAND-07)
+Im `fold` hat `x` nur die Rate der Liste, aber das Modell gibt ihm auch die des Startwerts `(seconds now)`:
 
-
-def rates(facts):
-    """Where the model stops: a program that reads now, tick-dt, tick-rate, random or new-id and has something that
-    is not small (INCR-28)."""
-    if not any(u.name in READ_NAMES and u.binding is None for u in facts.uses) and not any(
-            is_call(n) and n.items[0].text in RATED for tree in facts.top for n in nodes_in(tree)):
-        return
-    calls = {u.path for u, d in operator_names(facts) if recursive(d, facts)}
-    for node in (n for tree in facts.top for n in nodes_in(tree)):
-        if any(v is node for v in facts.notes.get('vectors', [])) or is_call(node) and (
-                node.items[0].text in LOOPS or node.items[0].path in calls):
-            leave_open(facts, 'rates', f'ob {text_of(node)} in Zeile {node.line} in jedem Tick läuft')
-            return
-
-
-AFTER.append(rates)
+```fuga finding=W-KOSTEN-02@1 open=rates
+(fold (seconds now) [1.0 2.0] (fn [a x] (+ a (fold 0.0 [x] (fn [b y] (+ b y))))))
 ```
 
 > [!missing] uploads

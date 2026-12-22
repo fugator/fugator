@@ -23,9 +23,9 @@ Der Satz verlangt 8:
 (hoch 3)
 ```
 
-`schritte` liest `tick-dt` und ist rein, also erlaubt. `tick-dt` ist eine `Duration` ([[TIME-04]]), und `seconds` zeigte die Summe dreier Perioden in Sekunden ([[TIME-10]]); das Modell hält aber an, denn `schritte` ist rekursiv und damit nicht klein ([[INCR-18]]), und ob `check` dazu `W-KOSTEN-02` gibt, hängt an der Rate von `tick-dt` (Kasten `rates` in [[71-incremental]]):
+`schritte` liest `tick-dt` und ist rein, also erlaubt. `tick-dt` ist eine `Duration` ([[TIME-04]]), und `seconds` zeigte die Summe dreier Perioden in Sekunden ([[TIME-10]]); das Modell hält aber an, denn `schritte` ist rekursiv und damit nicht klein ([[INCR-18]]), und ob `check` dazu `W-KOSTEN-02` gibt, hängt an der Rate von `tick-dt` ([[NR-130]]):
 
-```fuga clean open=rates
+```fuga clean open=NR-130
 (defop schritte [(n Int)] -> Duration (if (< n 1) (seconds 0.0) (+ tick-dt (schritte (- n 1)))))
 (seconds (schritte 3))
 ```

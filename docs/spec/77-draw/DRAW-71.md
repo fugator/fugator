@@ -11,7 +11,7 @@ decisions:
 
 > Liest kein Salz eines `random` in `:fragment` von `draw` oder `draw-strokes` den ersten Parameter des Slots, ist es `E-ZUFALL-01`.
 
-Satz N57 aus dem Nachtrag vom 19.12.2026, 13:41 UTC ([[ADR-0094]]; [[ADR-0092]], Nachtrag vom 19.12.2026, 12:20 UTC: „`:fragment` kommt mit `draw` im Paket „Zeichnen in 3D“ dazu“). Wie im Delegate von `generate` ([[RAND-08]]): Ohne ein Salz, das `f` liest, gäbe `random` jedem Pixel dieselbe Zahl. Die Beispiele stehen im Körper eines Operators, der das Mesh oder die Striche als Parameter bekommt: Ein Programm, das `random` liest und eine Liste anlegt, hält an den Raten an (Kasten `rates` in [[71-incremental]]), und der Prüfer prüft den Körper eines Operators auch, wo niemand ihn aufruft ([[ADR-0019]]).
+Satz N57 aus dem Nachtrag vom 19.12.2026, 13:41 UTC ([[ADR-0094]]; [[ADR-0092]], Nachtrag vom 19.12.2026, 12:20 UTC: „`:fragment` kommt mit `draw` im Paket „Zeichnen in 3D“ dazu“). Wie im Delegate von `generate` ([[RAND-08]]): Ohne ein Salz, das `f` liest, gäbe `random` jedem Pixel dieselbe Zahl. Die Beispiele stehen im Körper eines Operators, der das Mesh oder die Striche als Parameter bekommt; der Prüfer prüft den Körper eines Operators auch, wo niemand ihn aufruft ([[ADR-0019]]).
 
 ```fuga finding=E-ZUFALL-01@2 size=2x2
 (defrecord Spur (curve (Curve Vec2)) (width Float) (color Color))
