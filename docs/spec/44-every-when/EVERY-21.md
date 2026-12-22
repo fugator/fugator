@@ -6,7 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0099]]"
 diagnostic: E-FORM-03
-implementation: "`count_in_text` in [[EVERY-21]] meldet jedes `(pulse-every n)` ohne `:phase`, dessen `n` keine ganze Zahl im Text ist, mindestens 1; `(every n k)` kommt als `(every-when (pulse-every n) k)` dorthin ([[REWRITE-01]])"
+implementation: "`count_in_text` hier meldet jedes `(every n k)` und jedes `(pulse-every n)`, dessen `n` keine ganze Zahl im Text ist, mindestens 1; aufgeschrieben haben sie `scan_every` in [[44-every-when]] und `scan_pulse_every` in [[EVERY-14]]"
 ---
 # EVERY-21 `n` in `every` und `pulse-every`
 

@@ -56,7 +56,7 @@ Mit einem Kleinbuchstaben am Anfang hat das Programm keinen Befund. Was danach k
 (xAchse 3)
 ```
 
-Heißt ein `defop` wie eine Kernform, die mit `def` beginnt, verstößt er auch gegen [[LET-10]], und der Prüfer meldet `E-NAME-04` zweimal: nach [[LET-10]] am Namen, nach diesem Satz an der Definition. Am Kopf von `(defrecord 1)` steht die Kernform, die das Modell nicht kennt, und den `defop` ruft niemand auf; das Modell hält deshalb an, und das Beispiel steht als Python-Sitzung:
+Heißt ein `defop` wie eine Kernform, die mit `def` beginnt, verstößt er auch gegen [[LET-10]], und der Prüfer meldet `E-NAME-04` zweimal: nach [[LET-10]] am Namen, nach diesem Satz an der Definition. Am Kopf von `(defrecord 1)` steht die Kernform, die das Modell nicht kennt, und den `defop` ruft niemand auf; das Modell hält deshalb an. Die Sitzung zeigt, welche Regel welchen Befund gibt:
 
 ```pycon
 >>> facts = gather(read('(defop defrecord [(x Int)] -> Int x)\n(defrecord 1)'))

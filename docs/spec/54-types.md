@@ -57,6 +57,14 @@ def resolved(t):
     return t
 
 
+def fixed_by(t):
+    """The place that fixed a type (Var.by), where one did."""
+    by = None
+    while isinstance(t, Var) and t.to is not None:
+        by, t = t.by or by, t.to
+    return by
+
+
 def seen(typ, t):
     """A type as far as it is known now: an open use of a name shows the type of the name, which its uses meet only
     at the end (TYPE-02)."""
@@ -91,6 +99,7 @@ def unify(a, b, trail, holes=True):
 
 
 def joined(a, b, trail, holes):
+    by = fixed_by(a) or fixed_by(b)
     a, b = resolved(a), resolved(b)
     if a is b or not holes and ANY in (a, b):
         return True
@@ -102,6 +111,7 @@ def joined(a, b, trail, holes):
         if occurs(a, b) or a.number and not isinstance(b, Var) and b not in (INT, FLOAT, ANY):
             return False
         bind(a, 'to', b, trail)
+        bind(a, 'by', a.by or by, trail)                  # what stands for the type now knows the place that fixed it too
         return True
     if a == ANY or b == ANY:
         for v in open_vars(b if a == ANY else a):       # what meets a hole or the library is fixed by nothing else

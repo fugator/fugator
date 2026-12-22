@@ -72,7 +72,11 @@ Ein Argument, das kein Typ neben einem anderen haben darf, ist falsch, was das a
 @typer('cycle')
 def type_cycle(node, t):
     takes = lambda k, x: x in ((SHOW_TIME, DURATION), (DURATION,))[k]         # TIME-19
-    return library_typed('cycle', node, t, 2, 2, lambda args: FLOAT if not wrong_ones(args, node, t, takes) else FLOAT, takes)
+
+    def typed(args):
+        wrong_ones(args, node, t, takes)
+        return FLOAT
+    return library_typed('cycle', node, t, 2, 2, typed, takes)
 
 
 @form('cycle')
