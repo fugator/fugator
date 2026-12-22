@@ -28,7 +28,7 @@ versions #325
 stored #325
 transitions #325
 library #326
-gpu #327
+gpu #393
 rasters #392
 lifting #392
 types of rasters #361
