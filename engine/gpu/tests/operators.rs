@@ -249,6 +249,20 @@ fn computations(kind: Kind) -> Vec<Tree> {
             vec![Call("*", vec![a(), b()]), Call("+", vec![b(), c()])],
         )],
     ));
+    // A compiler for shaders could take these for less work, such as the first one for `a`.
+    for (outer, inner) in [("+", "-"), ("-", "+"), ("/", "*"), ("<", "*"), ("=", "/")] {
+        all.push(Call(outer, vec![Call(inner, vec![a(), b()]), b()]));
+    }
+    all.push(Call("-", vec![Call("-", vec![a(), b()])]));
+    all.push(Call("*", vec![a(), Call("/", vec![c(), b()])]));
+    all.push(Call(
+        "+",
+        vec![Call("*", vec![a(), b()]), Call("*", vec![a(), c()])],
+    ));
+    all.push(Call(
+        "+",
+        vec![Call("/", vec![a(), b()]), Call("/", vec![c(), b()])],
+    ));
     if kind == Kind::Int {
         all.push(Call("mod", vec![a(), b()]));
         all.push(Call("/", vec![a(), Call("mod", vec![b(), c()])]));

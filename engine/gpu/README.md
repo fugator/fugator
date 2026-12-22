@@ -21,6 +21,13 @@ tests/operators.rs the same computations on the GPU and on the CPU, compared bit
 ../deny.toml       the licences a crate may carry (ADR-0083)
 ```
 
+## One step after the other
+
+WGSL lets the compiler of a shader reorder steps over `Float` and draw them together, and the
+compilers of Mesa and Windows do: `(+ (- a b) b)` came out as `a`, with other bits than the CPU gives,
+which rounds after each step. So the shader hides the value of every step that rounds from its
+compiler (`rounded` in `src/wgsl.rs`). What that costs on a graphics card is not measured.
+
 ## The comparison with the CPU
 
 Each computation goes to the GPU as a kernel over some 8 000 lanes, and to the engine as a program
@@ -51,9 +58,8 @@ cargo deny check licenses
 
 `--nocapture` shows how many lanes each computation compared and set aside. With `--release` the
 shaders are compiled as in use; without it, wgpu asks the compiler of Windows for no optimisation.
-A computer without a
-graphics card needs a GPU made of software: under Debian and Ubuntu the package
-`mesa-vulkan-drivers`; Windows brings one. The last line needs
+A computer without a graphics card needs a GPU made of software: under Debian and Ubuntu the
+package `mesa-vulkan-drivers`; Windows brings one. The last line needs
 [cargo-deny](https://github.com/EmbarkStudios/cargo-deny), a tool and no crate of the engine.
 
 At GitHub, `.github/workflows/engine-gpu.yml` runs the first three on Linux and Windows, and the

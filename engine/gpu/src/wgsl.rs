@@ -25,11 +25,12 @@ pub(crate) fn operator(head: &str, kinds: &[Kind], names: &[String]) -> Option<(
         rest.iter().fold(first.clone(), step)
     };
     let infix = |sign: &str| from_the_left(&|so_far, next| format!("({so_far} {sign} {next})"));
+    let rounded =
+        |sign: &str| from_the_left(&|so_far, next| format!("rounded({so_far} {sign} {next})"));
     let text = match (head, kind, names.len()) {
-        ("+" | "*", Kind::Int | Kind::Float, 2..) => infix(head),
-        ("-", Kind::Int | Kind::Float, 2..) => infix(head),
+        ("+" | "-" | "*", Kind::Int, 2..) => infix(head),
+        ("+" | "-" | "*" | "/", Kind::Float, 2..) => rounded(head),
         ("-", Kind::Int | Kind::Float, 1) => format!("-{}", names[0]),
-        ("/", Kind::Float, 2..) => infix(head),
         ("/", Kind::Int, 2..) => {
             from_the_left(&|so_far, next| format!("quotient({so_far}, {next})"))
         }
@@ -47,6 +48,11 @@ pub(crate) fn operator(head: &str, kinds: &[Kind], names: &[String]) -> Option<(
 ///
 /// WGSL divides an `Int` by zero too, and gives the divided number; the CPU gives 0 (NUM-15). Its
 /// remainder there is 0, as on the CPU.
+///
+/// WGSL lets a compiler reorder steps over `Float` and draw them together, and compilers do: they
+/// make `a` of `(a - b) + b`, which rounds twice on the CPU. So the value of every step that rounds
+/// goes through `rounded`. That changes no bit, since `nothing` is 0, but only the call that starts
+/// the kernel says so (gpu.rs), where no compiler of a shader sees it.
 pub(crate) fn shader(kernel: &Kernel) -> String {
     let mut body = String::new();
     for (k, (what, kind)) in kernel.steps.iter().enumerate() {
@@ -67,10 +73,14 @@ pub(crate) fn shader(kernel: &Kernel) -> String {
         "@group(0) @binding(0) var<storage, read> inputs: array<u32>;
 @group(0) @binding(1) var<storage, read_write> result: array<u32>;
 
+var<private> nothing: u32;
+
+fn rounded(x: f32) -> f32 {{ return bitcast<f32>(bitcast<u32>(x) ^ nothing); }}
 fn quotient(a: i32, b: i32) -> i32 {{ return select(a / b, 0, b == 0); }}
 
 @compute @workgroup_size({WORKGROUP})
 fn compute(@builtin(global_invocation_id) place: vec3u) {{
+  nothing = place.y;
   let lane = place.x;
   let lanes = arrayLength(&result);
   if lane >= lanes {{ return; }}
