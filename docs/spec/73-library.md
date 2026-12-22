@@ -52,10 +52,24 @@ def library_typed(head, node, t, least, most, typed):
     return ANY if args is None else typed(args)
 
 
+ON_THE_CPU = set()        # the names of the library that compute with numbers of the CPU (library_values)
+
+
 def library_values(head, node, env, run):
-    """The values of the arguments of a call of a name of the library. A raster does not come here: the checker stops
-    at it (library_types), and one of another island stops earlier (box island-rasters in 67-rasters)."""
-    return [evaluate(a, env, run) for a in node.items[1:]]
+    """The values of the arguments of a call of a name of the library. A raster the checker sees does not come here:
+    it stops at it (library_types), and one of another island stops earlier (box island-rasters in 67-rasters). A value
+    on the GPU is a raster with no dimension of the type of its texel (66-gpu), and the checker does not see it; where
+    one comes, also as a component of a vector or a colour, to a name that computes with numbers of the CPU, the model
+    stops, as over a raster."""
+    values = [evaluate(a, env, run) for a in node.items[1:]]
+    if head in ON_THE_CPU and any(on_the_gpu(v) for v in values):
+        not_modelled('library', f'{head} über einem Wert auf der GPU in Zeile {node.line}')
+    return values
+
+
+def on_the_gpu(value):
+    """Is the value a raster, or a vector or a colour with one among its components?"""
+    return isinstance(value, Raster) or any(isinstance(c, Raster) for c in components(value) or ())
 
 
 def scan_arguments(node, scope, owner, facts):
@@ -114,6 +128,24 @@ def arithmetic(typ):
 
 ```fuga clean open=library size=2x1
 (min (generate (rel 1.0) (fn [p] 1.0)) (generate (rel 1.0) (fn [p] 2.0)))
+```
+
+Ein Wert auf der GPU ist ein Raster ohne Dimension ([[66-gpu]]) und hat den Typ seines Texels; der Prüfer sieht ihn nicht. Kommt einer beim Rechnen an einen Namen dieses Kapitels, der mit Zahlen der CPU rechnet, hält das Modell dort an, wie über einem Raster, auch im GPU-Körper:
+
+```fuga clean open=library
+(let [q (generate (vox 2 1 1) (fn [p] 0.75))]
+  (generate (vox 2 1 1) (fn [p] (max (texel q (ivec3 p.px.x 0 0)) 0.5))))
+```
+
+```fuga clean open=library
+(max (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 0.1)
+```
+
+Ebenso, wo der Wert auf der GPU eine Komponente eines Vektors ist:
+
+```fuga clean open=library
+(let [w (max (vec2 (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 1.0) (vec2 0.1 0.5))]
+  w.x)
 ```
 
 Aus der falschen Zahl folgt kein zweiter Fehler, auch wo nichts den Typ eines Arguments festlegt (`give_up` in [[54-types]]):
@@ -287,6 +319,8 @@ Was eine Island liest, hat jeden Typ (Kasten `signatures` in [[20-expressions]])
 ```python
 library_calls('min', 'max', 'clamp', 'abs', 'sqrt', 'floor', 'ceil', 'round', 'fract', 'floor-int', 'ceil-int',
               'round-int', 'int', 'float')
+ON_THE_CPU.update({'min', 'max', 'clamp', 'abs', 'sqrt', 'floor', 'ceil', 'round', 'fract', 'floor-int', 'ceil-int',
+                   'round-int', 'int', 'float'})
 SCALAR = {}               # head -> what it computes from one number, or from two for min and max (LIB-14 to LIB-28)
 COMPONENTWISE = {}        # name of a type of the library -> (the type of its components, how many), where the library computes per component (LIB-30, LIB-43)
 PER_COMPONENT = []        # the names that compute per component (LIB-33)
@@ -407,6 +441,7 @@ def per_component(head, a, b):
 PAIR_VALUES = {head: BASE[head] for head in BASE}
 PAIR_VALUES.update({'min': lambda a, b: SCALAR['min'](a, b), 'max': lambda a, b: SCALAR['max'](a, b)})
 library_calls('rgba')
+ON_THE_CPU.update({'length', 'distance', 'normalize'})    # LIB-37 to LIB-39
 
 
 @typer('rgba')
@@ -443,6 +478,12 @@ def eval_rgba(node, env, run):
 ![[LIB-38]]
 
 ![[LIB-39]]
+
+`length`, `distance` und `normalize` rechnen mit Zahlen der CPU; über einem Wert auf der GPU hält das Modell an ihnen an (`ON_THE_CPU` oben):
+
+```fuga clean open=library
+(length (vec2 (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 1.0))
+```
 
 ![[LIB-40]]
 

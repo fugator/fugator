@@ -476,7 +476,8 @@ def script_value(islands, line, own):
         if open_ not in own:
             box, _, what = open_.partition(': ')
             not_modelled(box, what)
-    return evaluate(value, defined_env(islands.trees), Run({}, {}, island=turn_of(islands, 'show', line.k, ())))
+    trees = tuple(islands.trees) + (written,)          # the types tell [7], a list, from (list Int), a type (COLL-05)
+    return evaluate(value, defined_env(islands.trees), Run({}, {}, types=types_of(trees), island=turn_of(islands, 'show', line.k, ())))
 
 
 def checked(trees):
@@ -493,6 +494,14 @@ Der Prüfer liest einen Wert wie einen Ausdruck des Programms in der Zeile des D
 ```pycon
 >>> island_values('(defop doppelt [(x Float)] -> Float (* 2.0 x))\n(Control c :default 0.0)\n(control c)\n;; @ 1 c (let [h 0.125] (doppelt h))', 'main', 2)
 [0.0, 0.25]
+```
+
+Eine Liste mit einem Element ist eine Liste wie in einem Ausdruck des Programms ([[COLL-05]]), kein Typ:
+
+```fuga clean value=0,1,1
+(Control leute :default (list Int))
+(count (control leute))
+;; @ 1 leute [7]
 ```
 
 

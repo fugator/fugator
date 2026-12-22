@@ -519,7 +519,7 @@ def bound_events(b, facts, heads, seen):
     if entry is not None:
         return is_events(entry) or all_read(entry.options)
     if b in seen:
-        return None
+        return False                                     # back on its own way, as through (prev n 0) to n: no events but what the rest gives
     head = owner.items[0].text if is_call(owner) else None   # a branch of a match has its pattern first
     if head == 'let' and b.index is not None:
         return has_events(let_parts(owner)[1][b.index], facts, heads, seen + (b,))
@@ -582,6 +582,16 @@ Ein `if`, dessen Zweige keine Events geben, gibt keine, auch wenn ein Zweig eine
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
 (defop f [] -> Int 1)
 (+ (count (port takt e)) (every-when true (f)))
+```
+
+Ein Name, dessen Wert über sein `prev` auf ihn selbst zurückblickt, gibt auf diesem Weg keine Events; er gibt sie nur, wo der Rest seines Werts sie gibt. So zählt ein `every-when` die Auslösungen eines Triggers, beim ersten Lauf und in den Ticks 4 und 8 ([[EVERY-02]], [[SRC-20]]):
+
+```fuga clean value=1,1,1,2,2,2,2,3
+(Trigger tap)
+(every-when (fired? tap)
+  (let [n (+ (prev n 0) 1)] n))
+;; @ 4 tap
+;; @ 12 tap
 ```
 
 Die Typen der Parameter liest der Prüfer nicht (Kasten `signatures`). Ob `x` Events trägt, weiß er also nicht, auch nicht in einem Zweig eines `if`:
