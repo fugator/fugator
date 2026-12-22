@@ -62,6 +62,8 @@ pub struct Node<'a> {
     from: usize,
     /// Its text, from its first character to its last.
     written: &'a str,
+    /// The line in which the chain begins that writes it, where one does (DEFOP-31).
+    chain: Option<u32>,
     /// What it is.
     pub item: Item<'a>,
 }
@@ -70,6 +72,11 @@ impl<'a> Node<'a> {
     /// The node as it is written, from its first character to its last.
     pub fn written(&self) -> &'a str {
         self.written
+    }
+
+    /// The line in which the chain begins that writes this bracket, where one does (DEFOP-31).
+    pub(crate) fn chain(&self) -> Option<u32> {
+        self.chain
     }
 }
 
@@ -143,6 +150,7 @@ impl<'a> Tree<'a> {
                 Item::Leaf(text) => text,
                 Item::Seq { .. } => "",
             },
+            chain: None,
             item,
         });
         id
@@ -262,8 +270,8 @@ impl<'a> Tree<'a> {
             return self;
         }
         let mut out = Tree::default();
-        // The stages met so far, each with the value written into it.
-        let mut stages: Vec<(usize, Option<usize>, Source)> = Vec::new();
+        // The stages met so far, each with the value written into it and the line of its chain.
+        let mut stages: Vec<(usize, Option<usize>, Source, u32)> = Vec::new();
         // What is still to write, the next on top; none closes the bracket that is open.
         let mut todo: Vec<Option<Source>> = self
             .tops
@@ -283,7 +291,7 @@ impl<'a> Tree<'a> {
             {
                 let mut written = Source::Old(value);
                 for (stage, at) in chain {
-                    stages.push((stage, at, written));
+                    stages.push((stage, at, written, self.nodes[id].line));
                     written = Source::Stage(stages.len() - 1);
                 }
                 source = written;
@@ -299,7 +307,7 @@ impl<'a> Tree<'a> {
                     (id, parts)
                 }
                 Source::Stage(k) => {
-                    let (stage, at, value) = stages[k];
+                    let (stage, at, value, _) = stages[k];
                     let old = self.entries(stage, Bracket::Round).expect("a stage");
                     let mut parts = vec![Source::Old(old[0])];
                     match at {
@@ -327,8 +335,10 @@ impl<'a> Tree<'a> {
             };
             let id = out.add(&open, old.line, old.from, item);
             // A bracket that a chain writes has no text of its own.
-            if matches!(source, Source::Old(_)) {
-                out.nodes[id].written = old.written;
+            match source {
+                Source::Old(_) => out.nodes[id].written = old.written,
+                Source::Stage(k) => out.nodes[id].chain = Some(stages[k].3),
+                Source::Binders(..) => {}
             }
             if whole.is_some() {
                 open.push(id);

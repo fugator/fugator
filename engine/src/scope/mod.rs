@@ -47,7 +47,7 @@ pub(crate) use defop::{Declared, Defop};
 pub(crate) use function::FN_FINDINGS;
 pub(crate) use names::{CIRCLE, NAMES};
 pub(crate) use raster::{Dimensions, GPU_BODIES, RASTER_TYPES};
-pub(crate) use state::{CIRCLE_THROUGH_PREV, MANY_FINDINGS};
+use state::{CIRCLE_THROUGH_PREV, MANY_FINDINGS};
 
 /// The names of the seventeen core forms, which no program binds (LET-10).
 pub(crate) const CORE_FORMS: [&str; 17] = [
@@ -284,6 +284,8 @@ pub(crate) struct Scoped {
     cell_names: Vec<Option<usize>>,
     /// The `defop` on the top level, in reading order.
     pub(crate) defops: Vec<Defop>,
+    /// The defaults of their parameters, which stand in the definitions (DEFOP-30).
+    defaults: HashSet<usize>,
     /// The `defop` on the top level that are not read: no expressions of `main` either.
     unread: HashSet<usize>,
     /// The `fn` that are the delegates of a `generate`, each with the dimensions of its size.
@@ -300,6 +302,12 @@ impl Scoped {
             !matches!(self.roles[top], Role::Defop(_)) && !self.unread.contains(&top)
         })
         .collect()
+    }
+
+    /// Whether the node is the default of a parameter, which stands in the definition and not in
+    /// the call that leaves it out (DEFOP-30).
+    pub(crate) fn is_default(&self, node: usize) -> bool {
+        self.defaults.contains(&node)
     }
 
     /// The place of the cell that the value of this expression goes into: the name it is bound
@@ -456,8 +464,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         if !CORE_FORMS.contains(&head)
             && let Some(used) = self.resolve(children[0], head, context, false)
         {
-            self.out.roles[node] = Role::Apply(used);
-            self.children(node, &children[1..], context);
+            self.call_of_a_value(node, used, children, context);
             return Ok(());
         }
         // A `defop` hides what is built in and what the library names (DEFOP-08).
@@ -465,6 +472,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             && let Some(&defop) = self.defined.get(head)
         {
             let defop = defop?;
+            // `derive` is a definition (TICK-03): whether a call on the top level is one where a
+            // `defop` has that name, no rule says.
+            if head == "derive" && self.tree.tops().binary_search(&node).is_ok() {
+                return Err(FN_FINDINGS);
+            }
             return self.call(node, defop, children, context);
         }
         match head {
@@ -618,6 +630,7 @@ pub(crate) fn resolve(tree: &Tree<'_>, size: Size) -> Result<Scoped, &'static st
             ends: Vec::new(),
             cell_names: Vec::new(),
             defops: Vec::new(),
+            defaults: HashSet::new(),
             unread: HashSet::new(),
             delegates: HashMap::new(),
             gpu_bodies: Vec::new(),

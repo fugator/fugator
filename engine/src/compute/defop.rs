@@ -7,11 +7,6 @@ use super::{Task, Walk};
 use crate::column::Code;
 
 impl Walk<'_, '_> {
-    /// Whether this argument is a default, which stands in the definition (DEFOP-30).
-    fn is_default(&self, defop: usize, arg: usize) -> bool {
-        self.scoped.defops[defop].defaults.contains(&Some(arg))
-    }
-
     /// A call begins once the arguments that are written are computed.
     pub(super) fn begin_call(
         &mut self,
@@ -22,7 +17,7 @@ impl Walk<'_, '_> {
         active: &[bool],
     ) -> Result<bool, &'static str> {
         let (instance, _) = at;
-        let missing = |k: usize| !self.is_default(defop, k) && !self.has((instance, k), active);
+        let missing = |k: usize| !self.scoped.is_default(k) && !self.has((instance, k), active);
         if args.iter().any(|&k| missing(k)) {
             return Ok(false);
         }
@@ -37,17 +32,11 @@ impl Walk<'_, '_> {
         Ok(true)
     }
 
-    pub(super) fn needs_of_call(
-        &self,
-        at: Key,
-        defop: usize,
-        args: &[usize],
-        active: &[bool],
-    ) -> Vec<Task> {
+    pub(super) fn needs_of_call(&self, at: Key, args: &[usize], active: &[bool]) -> Vec<Task> {
         let (instance, _) = at;
         self.needs_of_the_callee(at, active).unwrap_or_else(|| {
             let args = args.iter().copied();
-            let written = args.filter(|&k| !self.is_default(defop, k));
+            let written = args.filter(|&k| !self.scoped.is_default(k));
             Task::each(instance, written, active)
         })
     }

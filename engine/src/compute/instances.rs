@@ -204,13 +204,9 @@ impl<'t> Walk<'t, '_> {
     ) -> Result<(), &'static str> {
         let (instance, _) = at;
         let scoped = self.scoped;
-        // A default stands in the definition, in no instance, and is a literal (DEFOP-30).
-        let defaults = match of.code {
-            Code::Defop(defop) => &scoped.defops[defop].defaults[..],
-            Code::Fn(_) => &[],
-        };
         let given = args.iter().map(|&arg| match self.tree.nodes()[arg].item {
-            Item::Leaf(text) if defaults.contains(&Some(arg)) => {
+            // A default stands in no instance, and is a literal (DEFOP-30).
+            Item::Leaf(text) if scoped.is_default(arg) => {
                 literal(text, self.floats[arg], active.to_vec())
             }
             _ => Column {

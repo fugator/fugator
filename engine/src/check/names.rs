@@ -123,14 +123,13 @@ impl Checker<'_, '_> {
                     }
                     // Over the call of a name, the model may carry `Unit` into the `fn` and give the
                     // finding there, with another code.
-                    let mut inside = scoped.roles[k..scoped.ends[k]].iter();
-                    if inside.any(|r| matches!(r, Role::Apply(_))) {
+                    if self.functions.holds_a_call(scoped, k) {
                         self.unstated(FN_FINDINGS);
                     }
                     // The line of a chain (DEFOP-31): that of the `|>` or of the call it writes
                     // last, no rule says.
-                    let nodes = tree.nodes();
-                    if nodes[k].written().is_empty() && nodes.iter().any(|n| n.line != line) {
+                    let chain = tree.nodes()[k].chain();
+                    if chain.is_some_and(|begins| begins != line || !self.in_one_line(k)) {
                         self.unstated(LINE_OF_A_FINDING);
                     }
                     self.fault("E-TYP-08", line);
@@ -158,7 +157,12 @@ impl Checker<'_, '_> {
                 let alike = a.anchor == b.anchor
                     && match (self.now(a.given), self.now(b.given)) {
                         (Given::Typed(Type::Number(_)), Given::Typed(Type::Number(_))) => true,
-                        (Given::Typed(a), Given::Typed(b)) => a == b,
+                        (Given::Typed(a), Given::Typed(b)) if a == b => true,
+                        // Of two functions a call fixes the one it means.
+                        (Given::Typed(a), Given::Typed(b)) => {
+                            let mut sure = |t| !self.types.is_open(t) && !self.types.is_function(t);
+                            sure(a) && sure(b) && self.can_be_one(a, b)
+                        }
                         _ => false,
                     };
                 if !alike {
@@ -223,9 +227,10 @@ impl Checker<'_, '_> {
             })
             .count();
         // Whether an operator over the call with the conflict has a finding of its own, no rule says.
-        // Through a `fn` a type reaches names it does not show at, and which of them needs two, no
-        // rule says.
-        let through_fn = scoped.roles.iter().any(|r| matches!(r, Role::Fn { .. }));
+        // Through a `fn`, or a call of the value of a name, a type reaches names it does not show
+        // at, and which of them needs two, no rule says.
+        let through = |role: &Role| matches!(role, Role::Fn { .. } | Role::Apply(_));
+        let through_fn = scoped.roles.iter().any(through);
         let others = !self.findings.is_empty();
         if others || through_fn || !self.faults.is_empty() || self.passed_over || names != 1 {
             self.unstated(NUMBER_OF_FINDINGS);

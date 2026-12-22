@@ -260,7 +260,7 @@ impl<'t> Walk<'t, '_> {
                 condition, body, ..
             } => self.needs_of_every_when(at, *condition, body, active),
             Role::Apply(used) => self.needs_of_apply(at, *used, active),
-            Role::Call { defop, args, .. } => self.needs_of_call(at, *defop, args, active),
+            Role::Call { args, .. } => self.needs_of_call(at, args, active),
             Role::Rel(k) => Task::each(instance, [*k], active),
             Role::Vox(sides) => Task::each(instance, *sides, active),
             Role::SizeOf(raster) => Task::each(instance, [*raster], active),

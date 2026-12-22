@@ -67,7 +67,8 @@ Ein `fn`, den niemand ruft, rechnet nichts; der Prüfer gibt seinem Parameter de
 ## Modell
 
 ```python
-TYPERS['sin'] = TYPERS['cos'] = TYPERS['tan'] = lambda node, t: floats(node.items[0].text, node, t, 1)
+for head in ('sin', 'cos', 'tan'):
+    fixed_name(head, (FLOAT,), FLOAT)
 
 
 @form('sin')

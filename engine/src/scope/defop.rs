@@ -302,6 +302,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             // What a call of its name means.
             let meaning = match header {
                 Header::Read(defop) => {
+                    let defaults = defop.defaults.iter().flatten();
+                    self.out.defaults.extend(defaults);
                     self.out.defops.push(defop);
                     self.out.roles[top] = Role::Defop(self.out.defops.len() - 1);
                     Ok(self.out.defops.len() - 1)

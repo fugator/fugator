@@ -33,7 +33,7 @@ Sonst hält das Modell an [[NR-77]] an; unter dessen Antwort 1 wäre `(angle-of 
 ## Modell
 
 ```python
-TYPERS['angle-of'] = lambda node, t: typed_call('angle-of', node, t, (VEC2,), FLOAT)
+fixed_name('angle-of', (VEC2,), FLOAT)
 
 
 @form('angle-of')
