@@ -37,6 +37,7 @@ model/                 lässt die Spezifikation laufen
   spec.py              laden, prüfen, berichten
   mutation.py          Gegenprobe: Sind die Beispiele scharf genug?
   selftest.py          Gegenprobe: Meldet das Werkzeug, was es melden soll?
+  mcp_server.py        das Modell über MCP fragen: prüfen, rechnen, eine Notiz lesen
   drivers/             Prüfungen über viele Programme oder Abläufe
 engine/                die Engine: Code in Rust, ihre Tests und ihr Vergleich mit dem Modell; sagt nichts über Fuga oder Fugator
   README.md            was hier liegt
@@ -251,11 +252,13 @@ Außerhalb von Obsidian gibt `python model/spec.py register` dieselbe Liste aus.
 
 `python model/mutation.py` (Minuten): ändert am Modell jeweils eine Kleinigkeit und sieht nach, ob ein Beispiel es bemerkt.
 
-`python model/selftest.py` (etwa eine Minute, weniger als `check`, denn in seinen Kopien rechnet er die kleinen Programme nur bis zu der Zahl von Knoten, die er nennt): baut in eine Kopie des Ordners je einen Mangel ein und sieht nach, ob `check` ihn meldet, und macht je eine Änderung und sieht nach, ob `risk` ihr die richtige Klasse gibt. Zuletzt ruft der Selbsttest `spec.py` auf: mit Befehlszeilen, die das Werkzeug einmal falsch gelesen hat, und für Berichte, für die er vorher etwas in eine Kopie legt; er sieht nach, ob jede Antwort die Zeile enthält, die sie enthalten muss, oder die Zeilen, die in ihr aufeinander folgen müssen.
+`python model/selftest.py` (etwa eine Minute, weniger als `check`, denn in seinen Kopien rechnet er die kleinen Programme nur bis zu der Zahl von Knoten, die er nennt): baut in eine Kopie des Ordners je einen Mangel ein und sieht nach, ob `check` ihn meldet, und macht je eine Änderung und sieht nach, ob `risk` ihr die richtige Klasse gibt. Zuletzt ruft der Selbsttest `spec.py` auf: mit Befehlszeilen, die das Werkzeug einmal falsch gelesen hat, und für Berichte, für die er vorher etwas in eine Kopie legt; er sieht nach, ob jede Antwort die Zeile enthält, die sie enthalten muss, oder die Zeilen, die in ihr aufeinander folgen müssen. Ebenso fragt er `mcp_server.py` mit den Zeilen, die ein Client schreibt.
 
 `python model/spec.py risk --base origin/main`: die Klasse einer Änderung und ihre Gründe, dazu, wie viele Urteile über die kleinen Programme, den Korpus und die Programme der Beispiele neu gegeben, geändert oder zurückgenommen sind ([[ADR-0033]]).
 
 `python model/spec.py gaps`: was der Spezifikation noch fehlt.
+
+`python model/mcp_server.py`: ein Server für das Model Context Protocol über die Standardeingabe, damit ein Programm, das MCP spricht, etwa eine Chat-Anwendung, das Modell fragen kann. `check` und `run` geben als Daten, was `python model/spec.py run` druckt, `rule` gibt eine Notiz oder die Notizen, die ein Wort nennen. Wie man ihn einträgt, steht am Anfang der Datei.
 
 `python model/spec.py sources`: welche nummerierten Sätze von `brainstorming/kern.md` schon eine Regel haben, mit „kern X Nr. N“ als Quelle; in einer eigenen Spalte auch, welche weiteren eine über ihre Quellen haben: wo eine Regel eine Quelle mit Nummer nennt, die der Satz in seinen Klammern nennt, etwa „E9 Regel 11“, oder ihr Wortlaut wörtlich im Satz steht ([[ADR-0072]]). In einer dritten Spalte steht, welche weiteren ein Eintrag unter `covers` einer entschiedenen Entscheidung nennt ([[ADR-0078]]). `gaps` zählt einen Satz nur dann als ohne Regel, wenn er auf keinem dieser Wege eine hat.
 

@@ -41,6 +41,7 @@ import sys
 
 sys.dont_write_bytecode = True
 
+import json                                          # noqa: E402
 import os                                            # noqa: E402
 import re                                            # noqa: E402
 import shutil                                        # noqa: E402
@@ -1947,7 +1948,55 @@ def another_tool(root):
     path.write_text(path.read_text(encoding='utf-8') + '\n# selftest\n', encoding='utf-8')
 
 
+def never_ends(root):
+    """The checker does not come back from a program with the head `selftest`."""
+    sub(planted(root, 'SELFTEST-02'), r"^    leave_open\(facts, 'NR-98', 'nur im Selbsttest'\)$", '    while True:\n        pass')
+
+
+def model_crashes(root):
+    """The checker raises what is no stop at a program with the head `selftest`."""
+    sub(planted(root, 'SELFTEST-02'), r"^    leave_open\(facts, 'NR-98', 'nur im Selbsttest'\)$", "    raise LookupError('selftest')")
+
+
+REVISION = '2026-07-28'                                  # of the protocol mcp_server.py speaks
+
+
+def typed(method, id=1, revision=REVISION, **params):
+    """A line a client writes to mcp_server.py; an older client names no revision."""
+    meta = {'_meta': {'io.modelcontextprotocol/protocolVersion': revision}} if revision else {}
+    return json.dumps({'jsonrpc': '2.0', 'id': id, 'method': method, 'params': {**params, **meta}})
+
+
+def replied(data, id=1):
+    """The line mcp_server.py answers a call of a tool with: data, or the text of a fault."""
+    text = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
+    result = {'resultType': 'complete', 'content': [{'type': 'text', 'text': text}],
+              **({'isError': True} if data is text else {'structuredContent': data, 'isError': False}),
+              '_meta': {'io.modelcontextprotocol/serverInfo': {'name': 'fuga-model', 'version': '0.1.0'}}}
+    return json.dumps({'jsonrpc': '2.0', 'id': id, 'result': result})
+
+
 CALLS = [
+    ('mcp_server.py gives what the checker says to a program as data',
+     ['mcp_server.py', typed('tools/call', name='run', arguments={'program': '(selftest)'})],
+     replied({'findings': [], 'not_determined': ['NR-98: nur im Selbsttest']}), unchanged),
+    ('mcp_server.py says what a part is that the model leaves out',
+     ['mcp_server.py', typed('tools/call', name='rule', arguments={'name': 'selftest'})],
+     replied({'name': 'selftest', 'type': 'missing part', 'in': '99-selftest', 'text': 'Ein Teil, der nur im Selbsttest fehlt.'}), unchanged),
+    ('mcp_server.py ends a program that never ends, and answers the next call meanwhile',
+     ['mcp_server.py', '--limit', '10', typed('tools/call', name='check', arguments={'program': '(selftest)'}),
+      typed('tools/call', 2, name='check', arguments={'program': ''})],
+     replied('check needs "program", a text that is not empty', 2) + '\n'
+     + replied('no answer within 10 seconds: try fewer ticks or a smaller program'), never_ends),
+    ('mcp_server.py answers a call that crashes the model',
+     ['mcp_server.py', typed('tools/call', name='check', arguments={'program': '(selftest)'})],
+     replied('the model crashed, which is a fault of the model and not of the program: LookupError: selftest'), model_crashes),
+    ('mcp_server.py refuses a revision of the protocol it does not speak, and names the one it does',
+     ['mcp_server.py', typed('server/discover', revision='1900-01-01')],
+     json.dumps({'jsonrpc': '2.0', 'id': 1, 'error': {'code': -32022, 'message': 'Unsupported protocol version',
+                                                      'data': {'supported': [REVISION], 'requested': '1900-01-01'}}}), None),
+    ('mcp_server.py answers an older client, which names no revision, without what the revision adds', ['mcp_server.py', typed('ping', 'a', None)],
+     json.dumps({'jsonrpc': '2.0', 'id': 'a', 'result': {}}), None),
     ('mutation gives a change as long as a multiple of the time the unchanged model takes, so one no example notices '
      'survives also where the examples run longer than the least limit', ['mutation.py', '--only', 'SELFTEST-06', '--least', '1'],
      'Changes: 1 in 1 notes, noticed: 0, survived: 1', kept_value),
@@ -2158,12 +2207,13 @@ def main(argv):
                 build(work)
             except NotApplicable as reason:
                 return name, 'MISSED', f'cannot plant what the call needs: {reason}'
-        words = [word.replace('{work}', str(work)) for word in words]
+        written = ''.join(word + '\n' for word in words if word.startswith('{"'))    # what a client writes to mcp_server.py
+        words = [word.replace('{work}', str(work)) for word in words if not word.startswith('{"')]
         if words[0].endswith('.py'):                     # another tool than spec.py
             cmd = [sys.executable, '-I', str(REPO / 'model' / words[0]), '--vault', str(work / 'docs'), *words[1:]]
         else:
             cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), words[0], '--vault', str(work / 'docs'), *words[1:]]
-        out = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        out = subprocess.run(cmd, input=written, capture_output=True, text=True, encoding='utf-8', errors='replace')
         text = out.stdout + out.stderr
         if f'\n{line}\n' in f'\n{text}\n':                   # one line, or several one after the other
             return name, 'reported', line
