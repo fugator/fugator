@@ -17,12 +17,18 @@ Satz N13 zu P4, Karte 7 „A: :size vor dem ersten Ausgang“ ([[ADR-0058]]). �
 (rel 1.0)
 ```
 
-Den Ausgang selbst und die Bezugsgröße einer Island außer `main` kennt das Modell nicht: Am Ausgang hält es am Kasten `outputs` ([[62-effects]]), an `:size` am Kopf einer Island am Kasten `island-rasters` ([[67-rasters]]):
+Den Ausgang selbst und die Bezugsgröße einer Island außer `main` kennt das Modell nicht: Am Ausgang hält es am Kasten `outputs` ([[62-effects]]), an `:size` am Kopf einer Island am Kasten `island-rasters` ([[67-rasters]]). Eine feste Größe schreibt sich dort `(pixels 640 360)` ([[RASTER-65]]); als Liste `[640 360]`, wie das Beispiel hier vor [[ADR-0104]] schrieb, ist sie `E-TYP-09` ([[RASTER-67]]):
 
 ```fuga clean open=outputs size=2x1
 (output main (generate (rel 1.0) (fn [p] 1.0)))
 ```
 
 ```fuga clean open=island-rasters
-(defisland bild :tick 60 :size [640 360] (generate (rel 1.0) (fn [p] 1.0)))
+(defisland bild :tick 60 :size (pixels 640 360) (generate (rel 1.0) (fn [p] 1.0)))
+```
+
+```pycon
+>>> facts = gather(read('(defisland bild :tick 60 :size [640 360] (generate (rel 1.0) (fn [p] 1.0)))'))
+>>> [(f.code, f.line) for f in RULES['RASTER-67'](facts)]
+[('E-TYP-09', 1)]
 ```

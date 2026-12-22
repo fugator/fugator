@@ -21,9 +21,11 @@ Satz N35c ([[ADR-0094]]). Zuerst das Dreieck aus [[DRAW-21]] mit `:depth true`, 
 '(:depth 2x2[8.0;8.0|8.0;9.0] :color 2x2[(1.0 1.0 1.0 1.0);(0.375 0.375 0.375 0.375)|(0.375 0.375 0.375 0.375);(1.0 0.0 0.0 1.0)])'
 ```
 
-Die Tiefe aus `:into` ist auch die des Ergebnisses, wo nichts näher liegt. Ohne `:depth true` beginnt das Ziel mit den Feldern von `z`, `depth` eingeschlossen, und der Wert von `:fragment` passt nicht zu ihnen; was dann gilt, sagt kein Satz, und das Modell hält an ([[NR-03]]):
+Die Tiefe aus `:into` ist auch die des Ergebnisses, wo nichts näher liegt. Ohne `:depth true` beginnt das Ziel mit den Feldern von `z`, `depth` eingeschlossen; die `Color` mischt in das Feld `color`, ohne Tiefentest, und `depth` bleibt, wie es ist ([[DRAW-91]]). Das rote Dreieck deckt dieselben Probepunkte wie das weiße; an der Diagonalen beginnen alle 16 mit dem Grau des Texels, und Rot deckt 6 davon:
 
-```fuga clean open=NR-03 size=2x2
-(let [z (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :depth true :fragment (fn [f i] (rgb 1.0 1.0 1.0)))]
-  (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :into z :fragment (fn [f i] (rgb 1.0 0.0 0.0))))
+```pycon
+>>> zweimal = '''(let [z (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :depth true :fragment (fn [f i] (rgb 1.0 1.0 1.0)))]
+...   (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :into z :fragment (fn [f i] (rgb 1.0 0.0 0.0))))'''
+>>> picture(zweimal, 2, 2)
+'(:depth 2x2[8.0;8.0|8.0;1000.0] :color 2x2[(1.0 0.0 0.0 1.0);(0.609375 0.234375 0.234375 0.609375)|(0.609375 0.234375 0.234375 0.609375);(0.0 0.0 0.0 0.0)])'
 ```

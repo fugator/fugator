@@ -157,7 +157,27 @@ pub enum Judgement {
 /// What the model shows of a value, for the values the engine computes. A Float is shown as its
 /// value in 64 bits, which holds it exactly, so that `same_shown` compares its bits.
 pub fn shown_value(value: &Value) -> String {
-    match *value {}
+    match value {
+        Value::Int(n) => n.to_string(),
+        Value::Float(x) => format!("{:?}", f64::from(*x)),
+        Value::Bool(b) => b.to_string(),
+        Value::String(text) => {
+            let mut out = String::from("\"");
+            for c in text.chars() {
+                match c {
+                    '"' => out.push_str("\\\""),
+                    '\\' => out.push_str("\\\\"),
+                    '\n' => out.push_str("\\n"),
+                    '\r' => out.push_str("\\r"),
+                    '\t' => out.push_str("\\t"),
+                    c => out.push(c),
+                }
+            }
+            out.push('"');
+            out
+        }
+        Value::Keyword(text) => text.clone(),
+    }
 }
 
 /// What the model shows of an effect, for the effects the engine computes.

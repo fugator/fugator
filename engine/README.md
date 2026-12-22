@@ -11,8 +11,13 @@ Nothing in this folder says anything about Fuga or Fugator; that stands in the v
 ([ADR-0055](../docs/decisions/ADR-0055.md)). The rules for the code here are `AGENTS.md` rules 26
 to 30, and its work comes as issues of the kind `engine`.
 
-So far the engine only reads, and stops at every program it reads, at the first part of it that it
-cannot compute yet. In this order:
+So far the engine reads every program and computes those that are only values (`Int`, `Float`,
+`Bool`, strings, keywords) and calls of the eight operators `+ - * / mod < = not`: it checks them,
+gives the findings, and computes `main` for each tick (`20-expressions`). It computes in columns
+with masks (ADR-0053 sentence 5); a program without `for-each` is a column of length 1. The warnings
+at run time (NUM-04, NUM-16) it does not give yet, and the model does not show them either.
+
+Every other program it stops at. In this order:
 
 1. A block with a line `;; ===` stops before reading, for `versions`: each of its versions is a
    program of its own (ADR-0076), and which of them are read comes with #325.
@@ -23,11 +28,24 @@ cannot compute yet. In this order:
 3. A block of modules (`;; ---`) stops for `modules`, a block with a script (`;; @`) for `sources`.
 4. A leaf that begins beyond ASCII stops it for `unicode`: whether it is a digit (READ-13,
    READ-15) needs the tables of Unicode, which the engine does not have yet (#328).
-5. Otherwise the part of the first node in reading order names the reason.
+5. Otherwise the first node in reading order whose part the engine lacks names the reason.
+6. A program of which it lacks no part is checked. It stops for `number of findings` where no rule
+   says how many findings there are (two of one code in one line; a finding that follows from
+   another), and for `line of a finding` where a call with a finding and its arguments begin in
+   different lines and no rule says which line counts. In both, only the code of the model says it;
+   #342 asks both.
+7. Without an error it is computed. It stops where the program is not determined: for `non-finite`
+   at a number that is infinity or NaN, for `NR-92` at a literal of type `Int` outside its range,
+   for `library` at `<` between two values that are no numbers.
 
-Every reason at which the model gives values or reports an error stands in
-`conformance/stops.txt` with the issue that brings its part. A reason at which the model is never
-determined among the programs compared, such as `maps` and `swap`, stands there only once it is.
+Every reason at which the model gives values or reports an error among the programs compared
+stands in `conformance/stops.txt` with the issue that brings its part; a line no compared program
+needs would fail the comparison (ADR-0054 sentence 7). So two reasons stand there although the
+model is never determined at them among those programs, because it is at others: `maps` and
+`call without a name` (#346), where the model reports an error elsewhere in the program, as in
+`1 (1 2)`. And two reasons stand nowhere, although outside the compared programs the engine meets
+them where the model reports an error: `line of a reading error` (#330) and `line of a finding`
+(#342). A list line for them would fail the comparison, since no compared program reaches them.
 
 ```
 Cargo.toml            the workspace: the engine and its comparison; no crate from outside this
@@ -41,6 +59,11 @@ src/read.rs           the reader: from the text a tree of leaves and brackets, e
 src/leaf.rs           what a leaf is, by its text
 src/block.rs          the lines of a block that say how it is taken: ;; ===, ;; --- and ;; @
 src/part.rs           the reasons to stop: the part a program needs next
+src/op.rs             the eight operators and how many arguments each takes
+src/check.rs          the checker of values and operators: types and findings
+src/column.rs         columns of values with their masks
+src/compute.rs        one tick: a column for each expression
+src/arithmetic.rs     Int in 32 bits, wrapping
 src/main.rs           fugator run PROGRAM [--ticks N]
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30)
 conformance/          the comparison with the model and the list of reasons to stop

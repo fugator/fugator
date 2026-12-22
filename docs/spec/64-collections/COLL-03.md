@@ -11,13 +11,13 @@ decisions:
 
 > Wer eine Sammlung übergibt, wo ein Element erwartet wird, bekommt `E-TYP-06` mit dem Vorschlag `for-each`: `(sin (list 0.0 1.0))`.
 
-Der erste Satz von Z8 ([[ADR-0052]]); er gibt dem Fehler aus [[COLL-02]] seinen Code. Für das Beispiel im Satz gab das Dokument `E-TYP-06`. Das Modell kennt `sin` nicht (Kasten `library` in [[20-expressions]]) und hält an:
+Der erste Satz von Z8 ([[ADR-0052]]); er gibt dem Fehler aus [[COLL-02]] seinen Code. Das Beispiel im Satz:
 
-```fuga clean open=library
+```fuga finding=E-TYP-06@1
 (sin (list 0.0 1.0))
 ```
 
-An einem Operator, den es kennt, gibt es den Code:
+An einem Vergleich ebenso:
 
 ```fuga finding=E-TYP-06@1
 (< (list 0.0 1.0) 0.5)
