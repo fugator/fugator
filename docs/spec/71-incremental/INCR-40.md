@@ -1,12 +1,12 @@
 ---
 type: rule
-id: INCR-35
+id: INCR-40
 title: "Was der Swap wiederfindet, steht weiter"
 status: decided
 decisions:
   - "[[ADR-0108]]"
 ---
-# INCR-35 Was der Swap wiederfindet, steht weiter
+# INCR-40 Was der Swap wiederfindet, steht weiter
 
 > Was von einem Ausdruck steht, ordnet der Swap zu wie den Zustand einer Form.
 

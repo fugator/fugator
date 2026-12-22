@@ -154,7 +154,7 @@ L S L S  (fold 0 [1 2 4] (fn [a x] (+ a x)))
 L S L S  [1 2 4]
 ```
 
-Nach einem Swap findet das Modell einen Ausdruck in seinem Körper und in seinem Kontext wieder ([[INCR-35]]): in `main` unter den Ausdrücken der obersten Ebene, denn Definitionen und Deklarationen gehören nicht zu `main` ([[TICK-03]], [[TICK-05]]), im Körper eines Operators in der Instanz, die der Swap findet ([[SWAP-04]]). Was der Swap dort nicht ändert, steht ([[SWAP-15]], [[SWAP-16]]); was es dort nicht gab, läuft zum ersten Mal, denn bei ihm steht noch nichts ([[INCR-19]]). Kommt vor dem `fold` ein Operator dazu, steht der `fold` weiter, ebenso ein Aufruf und sein Körper, wenn sein Operator dadurch weiter unten steht:
+Nach einem Swap findet das Modell einen Ausdruck in seinem Körper und in seinem Kontext wieder ([[INCR-40]]): in `main` unter den Ausdrücken der obersten Ebene, denn Definitionen und Deklarationen gehören nicht zu `main` ([[TICK-03]], [[TICK-05]]), im Körper eines Operators in der Instanz, die der Swap findet ([[SWAP-04]]). Was der Swap dort nicht ändert, steht ([[SWAP-15]], [[SWAP-16]]); was es dort nicht gab, läuft zum ersten Mal, denn bei ihm steht noch nichts ([[INCR-19]]). Kommt vor dem `fold` ein Operator dazu, steht der `fold` weiter, ebenso ein Aufruf und sein Körper, wenn sein Operator dadurch weiter unten steht:
 
 ```fuga clean value=6,6,6,6
 (fold 0 [1 2 3] (fn [a x] (+ a x)))
@@ -202,7 +202,7 @@ L S S S  (range k)  (im Aufruf (summe 3 0))
 L S L S  (summe 3 0)
 ```
 
-Hat die alte Fassung den Text eines Ausdrucks nur an einer anderen Stelle, findet der Swap ihn, wie er den Zustand einer Form findet ([[INCR-35]]); hier steht er:
+Hat die alte Fassung den Text eines Ausdrucks nur an einer anderen Stelle, findet der Swap ihn, wie er den Zustand einer Form findet ([[INCR-40]]); hier steht er:
 
 ```pycon
 >>> report('''(let [n (+ (prev n 0) 1)] (+ n (count [1 2])))
