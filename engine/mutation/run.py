@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 
 HERE = pathlib.Path(__file__).resolve().parent
 ENGINE = HERE.parent
@@ -68,11 +69,15 @@ def mutants(folder, out, chosen, everything, *args, **variables):
     if done.returncode not in (0, 2, 3):      # 2: some are missed, 3: some ran out of time
         raise Stop(f'cargo mutants ended with {done.returncode}')
     found = {}
+    # In every other case, such as a compiler that was killed, nothing was found out about the fault.
+    known = {'CaughtMutant', 'MissedMutant', 'Timeout', 'Unviable'}
     for outcome in json.loads((out / 'mutants.out' / 'outcomes.json').read_text(encoding='utf-8'))['outcomes']:
         if outcome['scenario'] == 'Baseline':
             continue
         fault = outcome['scenario']['Mutant']
         function = (fault['function'] or {}).get('function_name', '')
+        if outcome['summary'] not in known:
+            raise Stop(f'cargo mutants says {outcome["summary"]} to {fault["name"]}')
         found[fault['name']] = (fault['package'], function, outcome['summary'])
     if set(found) != set(chosen):
         raise Stop(f'cargo mutants ran on {len(found)} faults, not on the {len(chosen)} chosen')
@@ -88,6 +93,13 @@ def probe(out):
         seen[function].add(summary)
     if seen != {function: {summary} for function, summary in PROBE.items()}:
         raise Stop(f'the faults in probe/ are not told apart: {dict(seen)}')
+
+
+def left_out():
+    """What `.cargo/mutants.toml` leaves out. cargo-mutants does it too, but not for a fault that deletes a field."""
+    file = ENGINE / '.cargo' / 'mutants.toml'
+    entries = tomllib.loads(file.read_text(encoding='utf-8')) if file.exists() else {}
+    return [re.compile(entry) for entry in entries.get('exclude_re', [])]
 
 
 def nothing_hidden():
@@ -155,7 +167,9 @@ def run(args):
         raise Stop(f'this is {version}, not {VERSION}')
     nothing_hidden()
     everything = names(ENGINE, '--workspace')
-    chosen = [name for name in everything if re.search(args.only or '', name)]
+    without = left_out()
+    chosen = [name for name in everything
+              if re.search(args.only or '', name) and not any(entry.search(name) for entry in without)]
     if args.part:
         k, n = map(int, args.part.split('/'))
         chosen = chosen[k - 1::n]
@@ -176,9 +190,12 @@ def run(args):
             began = time.time()
             limit = max(20, math.ceil(SLOWER * unchanged.seconds(stage)))
             # The tests of the whole workspace on every fault: the comparison finds what the engine does wrong.
-            faults |= mutants(ENGINE, out / 'engine', chosen, everything, '--workspace', '--test-workspace', 'true',
-                              *FEATURES, '--baseline', 'skip', '--jobs', str(args.jobs), '--timeout', str(limit),
-                              **settings, **stage)
+            found = mutants(ENGINE, out / 'engine', chosen, everything, '--workspace', '--test-workspace', 'true',
+                            *FEATURES, '--baseline', 'skip', '--jobs', str(args.jobs), '--timeout', str(limit),
+                            **settings, **stage)
+            if faults and any(summary == 'Unviable' for _, _, summary in found.values()):
+                raise Stop('a fault that could be built in the first stage cannot be built in the second')
+            faults |= found
             after.append(time.time() - began)
             chosen = missed(faults)
             if not chosen:
@@ -224,7 +241,10 @@ def listed(folder, before):
     print(', '.join(f'{what}: {n}' for what, n in total.items()))
     known, new, old = None, [], []
     if before:
-        known = collections.Counter(map(without_place, parts_of(before)[1]))
+        try:
+            known = collections.Counter(map(without_place, parts_of(before)[1]))
+        except Stop as stop:
+            print(f'The run before cannot be read, so nothing is called new: {stop}', file=sys.stderr)
     for name in left:
         there = known is None or known[without_place(name)] > 0
         if known and there:
