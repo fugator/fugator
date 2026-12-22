@@ -47,7 +47,7 @@
         wort  (wachse [(Vor)] n p.saat)
         start (Gang :k (Kroete :pos p.ort :winkel 0.0 :tiefe 0)
                     :stapel (list Kroete) :striche (list Strich))
-        ende  (fold start wort (fn [g z] (gehe g z (* 0.16 (pow 0.45 n)) 0.42)))]
+        ende  (fold start wort (fn [g z] (gehe g z (* 0.16 (pow 0.45 (float n))) 0.42)))]
     ende.striche))
 
 ;; der Wind biegt einen Punkt, je höher über dem Boden, desto mehr

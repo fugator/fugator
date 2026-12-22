@@ -1,0 +1,9 @@
+;; Ein Mikrofon macht das Licht heller. Wie man es schreiben wuerde.
+(use core input)
+(AudioIn mic   :device :default :channels 1 :rate 48000)
+(DmxOut  licht :universe 1)
+(defisland ohr :tick (block 512 :of 48000)
+  :in [(ton (Block Float 512) :from mic)] :out [(laut Float :init 0.0)]
+  (send (rms ton) -> laut))
+(let [hell (smooth (min 1.0 (* 4.0 (port ohr laut))) 0.2)]
+  (send (dmx-level hell) -> licht))

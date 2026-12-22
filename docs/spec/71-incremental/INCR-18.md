@@ -187,7 +187,7 @@ Geht der `fn` als Wert weiter, an einen Parameter oder an einen anderen Namen, w
 Ob ein Operator der Bibliothek klein ist, den das Modell nicht kennt, weiß es nicht; dort hält es an (Kasten `library` in [[20-expressions]]):
 
 ```fuga clean open=library
-(for-each [x [1 2] :key x] (noise2 x))
+(for-each [x [1 2] :key x] (no-such-op x))
 ```
 
 ## Modell

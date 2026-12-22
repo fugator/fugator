@@ -36,7 +36,7 @@
 
 ;; Farbe aus der Menge von b
 (defop farbe [(b Float)] -> Color
-  (gradient-map (clamp (* 3.0 b) 0.0 1.0) :korall))
+  (gradient-map (clamp (* 3.0 b) 0.0 1.0) (rgb 0.0 0.1 0.15) (rgb 1.0 0.35 0.3) (rgb 1.0 0.85 0.75)))
 
 (let [f      (control zufuhr)
       k      (control abbau)

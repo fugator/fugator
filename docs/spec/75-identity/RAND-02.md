@@ -118,15 +118,14 @@ Ein `when` ist der Dann-Zweig; seine Bedingung liegt davor ([[EFFECT-18]]):
 [(1, '/a#0'), (1, '/a/then#0')]
 ```
 
-In einer anderen Definition als einem `defop` oder einer Island kennt das Modell die Aufrufstelle nicht (Kasten `call-sites`). In der Methode einer `instance` ist `random` ein Fehler: Eine Methode ist umgebungsfrei ([[PURE-22]]), und `random` liest ([[RAND-07]]). Den Fehler `E-FREI-01` meldet der Prüfer dort nicht, so wenig wie an `port` in einer Methode, denn `not_free_of_environment` in [[59-interfaces]] sucht nur Zellen, `(entered?)` und Aufrufe von Operatoren; darum hält das Modell an `random` dort erst im Lauf an.
+In einer anderen Definition als einem `defop` oder einer Island kennt das Modell die Aufrufstelle nicht: N46 nennt „Island oder Definition“, aber nicht, wie eine andere Definition im Weg steht. In der Methode einer `instance` fragt kein Lauf danach, denn dort ist `random` der Fehler `E-FREI-01` ([[PURE-22]], [[RAND-07]]).
 
 > [!missing] call-sites
-> Die Aufrufstelle in einer Definition, die kein `defop` und keine Island ist: N46 nennt „Island oder Definition“, aber nicht, wie eine andere Definition im Weg steht. Das Modell hält dort an, auch in der Methode einer `instance`, wo [[PURE-22]] einen Fehler verlangt, den der Prüfer nicht meldet.
+> Die Aufrufstelle, wo ein Operator über seinen bloßen Namen läuft: Der Name steht für den `fn`, der den Operator dort aufruft ([[FN-05]]), aber N46 sagt nicht, ob er unter den Aufrufen derselben Art mitzählt. Das Modell hält an, wenn in einem solchen Operator `random` oder `new-id` rechnet, ebenso in jeder Definition, die kein `defop` und keine Island ist.
 
-```fuga open=call-sites
-(definterface Wuerfel [t] (wurf [(x t)] -> Float))
-(instance Wuerfel Int (wurf [x] (random x)))
-(wurf 1)
+```fuga clean open=call-sites
+(defop wuerfel [(y Int)] -> Float (random y))
+(let [g wuerfel] (g 3))
 ```
 
 ## Modell
