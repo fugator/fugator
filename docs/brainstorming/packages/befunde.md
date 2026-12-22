@@ -6,30 +6,31 @@ Paket Befunde, [Issue #360](https://github.com/fugator/fugator/issues/360). Stan
 
 1. Ein Programm mit mehr als einem Fehler ist beim Live-Coding der Normalfall. Welche Meldungen es dann bekommt, mit welchem Code und in welcher Zeile, sagt heute an vielen Stellen nur der Code des Modells. Die Engine darf daraus nichts ableiten (ADR-0054 Satz 5) und hält dort an.
 2. Mein Maß für jede Empfehlung: **eine Meldung je Fehler, in der Zeile, in der man repariert, und keine Meldung, die mit der Reparatur eines anderen Fehlers von selbst verschwindet.**
-3. **Eine Karte:** Gilt ein Fehler auch dann, wenn das Modell an einer anderen Stelle des Programms anhält? Ich empfehle ja. Sonst verlieren 91 von 192 Programmen des Korpus ihre Fehlermeldung, solange der Spezifikation Teile fehlen.
+3. **Eine Karte:** Gilt ein Fehler auch dann, wenn das Modell an einer anderen Stelle des Programms anhält? Ich empfehle ja. Entschiedener Text geht schon in diese Richtung. Ohne den Satz verlören 91 von 192 Programmen des Korpus ihre Fehlermeldung, solange der Spezifikation Teile fehlen.
 4. Die acht übrigen Punkte bekommen keine Karte: Das Programm hat unter jeder Antwort einen Fehler, nur Code, Zeile oder Zahl der Meldungen sind anders ([[ADR-0079]] Satz 1). Willst du zu einem doch eine Karte, bekommt er eine (Satz 5).
 5. Meist empfehle ich als Satz, was das Modell heute tut. Wo sich etwas ändert, ist es heute uneinheitlich: Zum Beispiel steht der Fehler eines falschen Arguments bei einem eigenen `defop` in der Zeile des Arguments, bei `+` in der Zeile des Aufrufs.
-6. Beim Prüfen fiel ein Fehler des Modells auf: Führt ein Verweis von einem Kreis zu einem anderen, der später kommt, fehlt `E-NAME-01`, obwohl [[CYCLE-02]] ihn verlangt. Der Bau repariert das.
+6. An einer Stelle geht die Empfehlung weiter als das Modell: Ein leeres `(list)`, das nur ein unbekannter Operator benutzt, bekommt keinen Fehler mehr, denn der Operator könnte sagen, was hineingehört (P1-f).
+7. Beim Prüfen fiel ein Fehler des Modells auf: Führt ein Verweis von einem Kreis zu einem anderen, der später kommt, fehlt `E-NAME-01`, obwohl [[CYCLE-02]] ihn verlangt. Der Bau repariert das.
 
 ## Die neun auf einen Blick
 
 | | Frage | Empfehlung | heute |
 | --- | --- | --- | --- |
 | P1 | Fehler und Halt im selben Programm | der Fehler gilt, und ein Halt nimmt anderen Stellen nichts | gilt, aber manche Regel hört beim ersten Halt auf |
-| P2 | Was aus einem Fehler folgt | keine Folgemeldung; bei Typen je Code und Zeile eine Meldung | ebenso, außer am Namen, der zweimal gebunden ist |
+| P2 | Was aus einem Fehler folgt | keine Folgemeldung; bei Typen je Code und Zeile eine Meldung | fast ebenso |
 | P3 | Zwei Codes passen | der Code der Stelle, die den Typ erwartet | hängt davon ab, wie der Ausdruck geschrieben ist |
 | P4 | In welcher Zeile | wo das beginnt, was nicht passt; beim Aufruf also am Argument | mal Argument, mal Aufruf |
-| P5 | Fehler in einer falsch geschriebenen Form | erst die Form reparieren, darunter wird nichts geprüft; ihr Name gilt | ebenso, außer bei `if`, `every` und `pulse-every`; der Name gilt nur bei manchen |
-| P6 | Kreis oder Vorwärtsverweis | wie das Modell, mit der Reparatur aus „Kurz“ 6 | nur im Code |
+| P5 | Fehler in einer falsch geschriebenen Form | werden gemeldet, außer in einer Form, die Namen bindet | je Form verschieden |
+| P6 | Kreis oder Vorwärtsverweis | wie das Modell, mit der Reparatur aus „Kurz“ 7 | nur im Code |
 | P7 | Ein Name dreimal gebunden | jede Bindung nach der ersten ist `E-NAME-02` | ebenso |
 | P8 | `:max 4.5` auf der GPU | nur `E-TYP-09` | `E-TYP-09` und `E-SCHLEIFE-02` |
 | P9 | Werkzeug: ein Beispiel mit Fehler und Halt | `finding=` und `open=` in einem Block | das Werkzeug stürzt ab |
 
 ## Worum es geht
 
-**Umfang.** Johannes hat es am 22.12.2026 um 14:34 UTC so gewollt: „Alles drei“ auf den Vorschlag des Koordinators, unter anderem „Meldungen bei mehreren Fehlern vorbereiten“. Anlass ist der Blindtest des Regeltexts vom selben Tag: Von 318 Programmen, deren Ergebnis Leser ohne den Code des Modells vorhersagten, wichen 15 ab, 12 davon wegen einer Lücke im Text, und die meisten dieser Lücken liegen hier. Das Paket beantwortet auch die Issues [#330](https://github.com/fugator/fugator/issues/330) (Zeile eines Lesefehlers), [#342](https://github.com/fugator/fugator/issues/342) (Zahl und Zeile der Typfehler) und [#357](https://github.com/fugator/fugator/issues/357) (Kreise, Vorwärtsverweise, Befunde an Namen).
+**Umfang.** Johannes hat es am 22.12.2026 um 14:34 UTC so gewollt: „Alles drei“ auf den Vorschlag des Koordinators, unter anderem „Meldungen bei mehreren Fehlern vorbereiten“. Anlass ist der Blindtest des Regeltexts vom selben Tag: Von 318 Programmen, deren Ergebnis Leser ohne den Code des Modells vorhersagten, wichen 15 ab, 12 davon wegen einer Lücke im Text, und die meisten dieser Lücken liegen hier. Das Paket beantwortet auch die Issues [#330](https://github.com/fugator/fugator/issues/330) (Zeile eines Lesefehlers), [#342](https://github.com/fugator/fugator/issues/342) (Zahl und Zeile der Typfehler) und [#357](https://github.com/fugator/fugator/issues/357) (Kreise, Vorwärtsverweise, Befunde an Namen). Von [#362](https://github.com/fugator/fugator/issues/362) (`prev` und `if`) beantwortet es die Punkte 2, 3, 6 und 7, von Punkt 5 die Zeile und von Punkt 4 nichts; Punkt 1, der Typ eines Startwerts, gehört nicht hierher.
 
-**Was die Engine davon hat.** „Meldet das Modell einen Fehler, meldet die Engine dieselben Befunde und gibt keinen Wert und keine Wirkung.“ (ADR-0054 Satz 3). Der Vergleich prüft Code und Zeile jedes Befunds; die Reihenfolge und den Wortlaut der Meldung prüft er nicht. Mit dem Paket können fünf ihrer Gründe anzuhalten wegfallen: `number of findings`, `line of a finding`, `line of a reading error`, `circle or forward reference` und `findings on names`.
+**Was die Engine davon hat.** „Meldet das Modell einen Fehler, meldet die Engine dieselben Befunde und gibt keinen Wert und keine Wirkung.“ (ADR-0054 Satz 3). Der Vergleich prüft Code und Zeile jedes Befunds; die Reihenfolge und den Wortlaut der Meldung prüft er nicht. Mit dem Paket können Gründe wegfallen, aus denen sie heute anhält: `line of a reading error` auf `main` und in den offenen Zweigen der Engine `number of findings`, `line of a finding`, `code of a finding`, `circle or forward reference` und `findings on names`.
 
 **Stand.** „Heute“ heißt: das Urteil des Modells auf `main` bei 7563afa. Was unter einer Antwort herauskäme, habe ich von Hand aus ihrem Satz gerechnet; Code dafür gibt es noch nicht.
 
@@ -37,7 +38,7 @@ Paket Befunde, [Issue #360](https://github.com/fugator/fugator/issues/360). Stan
 
 **Karten.** Welche Punkte eine Karte bekommen, sagt [[ADR-0079]]: nur, wenn man die Antwort beim Schreiben oder auf der Bühne spürt.
 
-**Zusagen.** [[ZS-10]] (Noch einmal gleich) hält: Kein Satz hängt an Zeit oder Zufall, und S1c nimmt den Befunden sogar eine Abhängigkeit von der Reihenfolge im Text. Die Gesetze [[ZS-20]] bis [[ZS-23]] verlangen „dieselben Werte und Fehler“ für `p` und eine Fassung mit etwas darum herum; keine der Fassungen setzt `p` an eine Stelle mit eigenem Code (P3), macht aus einer richtig geschriebenen Form eine falsche (P5) oder schließt einen Kreis (P6). [[ZS-24]] spricht nur von Programmen, die Werte geben. Die Treiber dieser Gesetze laufen beim Bau. [[ZS-25]] und die Zusagen zum Swap, [[ZS-26]] bis [[ZS-30]], handeln von Läufen, und ein Programm mit einem Fehler läuft nicht.
+**Zusagen.** [[ZS-10]] (Noch einmal gleich) hält: Kein Satz hängt an Zeit oder Zufall, und S1b nimmt den Befunden sogar eine Abhängigkeit von der Reihenfolge im Text. Die Gesetze [[ZS-20]] bis [[ZS-23]] verlangen „dieselben Werte und Fehler“ für `p` und eine Fassung mit etwas darum herum; ihr Treiber vergleicht die Codes ohne Zeile und Zahl, also berühren P2, P4 und P7 sie nicht. Keine der Fassungen setzt `p` an eine Stelle mit eigenem Code (P3), macht aus einer richtig geschriebenen Form eine falsche (P5) oder schließt einen Kreis (P6). [[ZS-24]] spricht nur von Programmen, die Werte geben. Die Treiber laufen beim Bau. [[ZS-25]] und die Zusagen zum Swap, [[ZS-26]] bis [[ZS-30]], handeln von Läufen, und ein Programm mit einem Fehler läuft nicht.
 
 ## Einteilung: welche Punkte eine Karte bekommen
 
@@ -46,8 +47,8 @@ Paket Befunde, [Issue #360](https://github.com/fugator/fugator/issues/360). Stan
 | P1 | **Wurzel** | **ja** | F01 aus dem Korpus bekommt unter A seinen Fehler und unter B keinen (Satz 1) |
 | P2 | Wurzel | keine | unter jeder Antwort hat das Programm einen Fehler, nur die Zahl der Meldungen ist anders |
 | P3 | Wurzel | keine | nur der Code ist anders |
-| P4 | Wurzel | keine | nur die Zeile ist anders |
-| P5 | kleine Frage; ändert ein Beispiel in [[54-types]] (siehe „Wurzeln und Konflikte“) | keine | die Form ist unter jeder Antwort ein Fehler |
+| P4 | Wurzel, mit einem Konflikt (siehe „Wurzeln und Konflikte“) | keine | nur die Zeile ist anders |
+| P5 | kleine Frage | keine | die Form ist unter jeder Antwort ein Fehler |
 | P6 | kleine Frage, mit einem Fehler des Modells gegen [[CYCLE-02]] | keine | nur Code und Zahl sind anders |
 | P7 | kleine Frage | keine | nur die Zahl ist anders |
 | P8 | Lesart von [[GPU-43]] | keine | nur die Zahl ist anders |
@@ -55,13 +56,19 @@ Paket Befunde, [Issue #360](https://github.com/fugator/fugator/issues/360). Stan
 
 ## Wurzeln und Konflikte
 
+**P1: Antwort B stünde gegen entschiedenen Text.** ADR-0010 Satz 1 endet: „Was außerhalb steht, prüft er weiter.“ Und nach [[ADR-0037]] Satz 4 „bekommt“ eine Datei des Korpus, für die Fehler eingetragen sind, „als Fehler genau die Paare aus Code und Zeile, die diese Einträge zusammen nennen“. `korpus/fehler/F12-kreis-ueber-operator.fuga` ist so eingetragen und hält zugleich an der Bibliothek an. Unter B fielen solche Einträge weg. Einen Satz, der es für jedes Programm sagt, gibt es aber nicht.
+
 **P1 trägt alles andere.** Gilt der Halt vor dem Fehler, zählen P2 bis P8 nur in Programmen, die nirgends anhalten.
 
-**P2 macht aus einer Lesart eine Regel.** ADR-0063 hält unter „Beim Eintrag festgelegt“ fest, was das Modell tut, und sagt zweimal dazu „kein Satz sagt das“. Die Sätze S2a bis S2c nehmen diese Worte. Dort steht auch: „So folgt aus einem Befund kein zweiter in einer anderen Zeile“. Das stimmt für Befunde, die aus einem anderen folgen. Es heißt nicht, dass eine falsche Zahl im Text immer nur eine Meldung gibt (Beispiel P2-g).
+**P2 macht aus einer Lesart eine Regel.** ADR-0063 hält unter „Beim Eintrag festgelegt“ fest, was das Modell tut, und sagt zweimal dazu, dass kein Satz es sagt. Dort steht auch: „So folgt aus einem Befund kein zweiter in einer anderen Zeile“. Das stimmt für Befunde, die aus einem anderen folgen. Es heißt nicht, dass eine falsche Zahl im Text immer nur eine Meldung gibt (Beispiel P2-g).
 
 **P2 und die Reinheit gehen verschieden vor.** Die Typen melden je Code und Zeile einmal, die Reinheit meldet jede Stelle: „Liegt eine Stelle in einer anderen, bekommt jede ihren Befund“ ([[PURE-09]]). Beides ist entschieden, und beides bleibt.
 
-**P5 widerspricht einem Satz im Kapitel, keiner Regel.** [[54-types]] sagt: „Auch die Teile einer Form, die falsch geschrieben ist, bekommen ihre Typen“, mit einem Beispiel am `if`. Bei fast allen anderen Formen tut das Modell das nicht. Unter der Empfehlung fällt der Satz weg, und das Beispiel verliert einen von zwei Befunden.
+**P4 führt aus, was ADR-0063 sagt, und das Modell weicht davon ab.** Dort steht unter T1, „wo ein Fehler der Typen steht: in der Zeile der Stelle, an der der Typ nicht passt“. Die Empfehlung folgt dem auch dort, wo das Modell heute die Zeile des Aufrufs nimmt. Drei Texte ändern sich dadurch:
+
+- Ein Eintrag unter `expects` an ADR-0063: `korpus/18-klang.fuga E-TYP-07@63`. Der Aufruf von `append` beginnt in Zeile 63, das falsche Argument `(Voice …)` in Zeile 64. Es wird `@64`. Der Eintrag steht außerhalb des Siegels, und dein Merge entscheidet ihn ([[ADR-0037]]).
+- Ein Beispiel in [[54-types]]: `(let [c (prev c` ⏎ `[])]` ⏎ `(count c))` gibt `E-TYP-01@1`, „am `prev`“. Falsch ist der Startwert `[]`. Es wird `@2`.
+- Die Erklärung in [[54-types]], `E-TYP-06` stehe „in der Zeile des Operators“, wird falsch; das Beispiel dazu bleibt.
 
 ## Die neun Punkte
 
@@ -69,7 +76,13 @@ Paket Befunde, [Issue #360](https://github.com/fugator/fugator/issues/360). Stan
 
 > Ein Programm hat an einer Stelle einen Fehler, und an einer anderen kennt das Modell die Antwort nicht. Bekommt es den Fehler?
 
-**Woher.** Das Modell kennt drei Urteile: „Befund, kein Befund und "nicht bestimmt"“ ([[00-foundations]]). Was gilt, wenn zwei davon zutreffen, sagt kein Satz. Für das Lesen ist es geklärt: „Ein Fehler beim Lesen kommt vor allem, was der Prüfer danach mit den Bäumen tut, auch vor einem Halt an einem Blatt wie `1٫5`.“ (Erklärung zu [[READ-17]]). ADR-0054 beschreibt „nicht bestimmt“ so: „es hält an einem Kasten oder an einer offenen Frage, manchmal nach Befunden“. Im Blindtest betraf das 28 von 318 Programmen.
+**Woher.** Das Modell kennt drei Urteile: „Befund, kein Befund und "nicht bestimmt"“ ([[00-foundations]]). Was gilt, wenn zwei davon zutreffen, sagt kein Satz für jedes Programm. Drei entschiedene Texte sagen es für Teile:
+
+- ADR-0010 Satz 1: „Unter einer Form, die das Modell nicht kennt, urteilt es nicht. Der Prüfer liest dort nichts und sagt "nicht bestimmt" mit dem fehlenden Teil, auch in einem Zweig, der nie läuft. Was außerhalb steht, prüft er weiter.“
+- [[ADR-0037]] Satz 4 für die eingetragenen Dateien des Korpus (oben).
+- Zu [[READ-17]]: „Ein Fehler beim Lesen kommt vor allem, was der Prüfer danach mit den Bäumen tut, auch vor einem Halt an einem Blatt wie `1٫5`.“
+
+Im Blindtest fehlte der Satz bei 28 von 318 Programmen.
 
 **Antworten.** A: Der Fehler gilt, auch neben einem Halt. B: Der Halt gilt vor jedem Fehler, das Programm ist „nicht bestimmt“.
 
@@ -105,25 +118,46 @@ P1-c. Dasselbe Programm, nur in anderer Reihenfolge:
 
 A: `E-SAMMLUNG-08@3`. B: nicht bestimmt. Heute: nicht bestimmt. Die Regel [[COLL-65]] hört beim ersten `append` auf, dessen Ziel sie nicht kennt ([[NR-89]]), und sieht den Fehler dahinter nicht. Ob das Programm einen Fehler hat, hängt heute also an der Reihenfolge der Zeilen.
 
-P1-d. Was an der offenen Stelle selbst hängt:
+P1-d. Was unter der unbekannten Form steht, liest der Prüfer nicht (ADR-0010):
 
 ```
-(+ (punkte 1) true)
+(let [a (punkte a (+ 1 true))]
+  a)
 ```
 
-A: nicht bestimmt. B: nicht bestimmt. Heute: nicht bestimmt. Was `punkte` liefert, gilt dem Prüfer wie ein Loch, und `true` trifft auf nichts, das feststeht. Ebenso ist es bei einem echten Loch, `(+ _ true)`.
+A: nicht bestimmt, kein Kreis und kein Typfehler. B: nicht bestimmt. Heute: nicht bestimmt.
+
+P1-e. Was aus ihr herauskommt, passt an jede Stelle. Hier erwartet `f` an der zweiten Stelle trotzdem ein `Int`:
+
+```
+(defop f [(x Int) (y Int)] -> Int x)
+(f (punkte 1) true)
+```
+
+A: `E-TYP-09@2`. B: nicht bestimmt. Heute: `E-TYP-09@2`. In `(+ (punkte 1) true)` dagegen erwartet niemand etwas Festes, und es bleibt unter jeder Antwort bei „nicht bestimmt“, wie bei `(+ _ true)`.
+
+P1-f. Was in sie hineingeht:
+
+```
+(let [xs (list)]
+  (punkte xs))
+```
+
+A: nicht bestimmt. B: nicht bestimmt. Heute: `E-TYP-01@1`, „nichts legt den Typ fest“. Nimmt `punkte` eine `(List Float)`, ist das Programm richtig, so wie `(count (append xs [0.5]))` es heute ist. Dasselbe gilt für eine große Zahl: `(let [n 2147483648] (punkte n))` ist heute `E-TYP-09@1`, und mit einem `Float` als Parameter wäre sie erlaubt.
 
 **Was B kostet.** Im Korpus halten 187 von 192 Programmen irgendwo an, meist an der Bibliothek. 91 davon haben daneben einen Fehler und verlören ihn, darunter 46 der 48 Programme im Fehlerkorpus, denen das Modell heute einen Fehler gibt. Von 112 020 kleinen Programmen (jedes zwanzigste) wären es 51 020. Für B spricht: „Nicht bestimmt“ hieße dann immer, dass das Modell zu diesem Programm noch gar nichts sagt.
 
-**Empfehlung: A.**
+**Empfehlung: A.** Ein Fehler wird gemeldet, wenn er unter jeder Antwort auf die offene Stelle einer bleibt.
 
 > S1a: Hat ein Programm einen Fehler, ist es falsch, auch wenn der Prüfer an einer anderen Stelle nicht bestimmt ist.
 
-> S1b: Was an einer Stelle herauskommt, an der der Prüfer nicht bestimmt ist, gilt ihm wie ein Loch.
+> S1b: Ist der Prüfer an einer Stelle nicht bestimmt, prüft er trotzdem jede andere, die nicht unter einer Form steht, die er nicht kennt.
 
-> S1c: Ist der Prüfer an einer Stelle nicht bestimmt, prüft er jede andere trotzdem.
+> S1c: Was an einer Stelle herauskommt, an der der Prüfer nicht bestimmt ist, gilt ihm wie ein Loch.
 
-S1b nimmt, was entschieden ist: „Ein Loch passt an jede Stelle“ ([[TYPE-06]]) und „Wo kein Typ erwartet wird, prüft das Modell nicht weiter, was vom Loch abhängt.“ ([[TYPE-07]]). So kommt kein Fehler, den die Antwort auf die offene Frage wieder aufheben könnte. Beim Schreiben heißt A: Den Kreis siehst du sofort, auch wenn die Engine `fill` noch nicht kann.
+> S1d: Eine Form, die der Prüfer nicht kennt, kann den Typ eines Namens festlegen, der unter ihr steht; dass sonst nichts ihn festlegt, ist dann kein Fehler.
+
+S1c nimmt, was entschieden ist: „Ein Loch passt an jede Stelle“ ([[TYPE-06]]) und „Wo kein Typ erwartet wird, prüft das Modell nicht weiter, was vom Loch abhängt.“ ([[TYPE-07]]). S1d ist neu und nimmt manchen Programmen einen Fehler, den sie heute haben. F05 aus dem Fehlerkorpus, `(prev strokes (list))`, behält seinen: „Der Startwert allein bestimmt den Typ der Zelle“ ([[PREV-07]]), also kann kein Gebrauch dem leeren `(list)` dort helfen. Beim Schreiben heißt A: Den Kreis siehst du sofort, auch wenn die Engine `fill` noch nicht kann.
 
 **Karte: ja.** Zu entscheiden ist A oder B an F01.
 
@@ -131,14 +165,14 @@ S1b nimmt, was entschieden ist: „Ein Loch passt an jede Stelle“ ([[TYPE-06]]
 
 > Ein Fehler kann weitere Stellen unpassend machen. Bekommen sie eigene Meldungen?
 
-**Woher.** ADR-0063, „Beim Eintrag festgelegt“: „Je Code und Zeile meldet der Prüfer der Typen einen Befund ([[54-types]]), auch wo in einer Zeile zwei Fehler gleicher Art stehen; kein Satz sagt das.“ Und: „Passen zwei Typen nicht zueinander, bleibt vom Versuch nichts, und was in beiden offen ist, legt danach nichts anderes mehr fest“, „Ein Name, dessen Gebräuche nicht zueinander passen, behält den Typ der früheren, die passten, und jeder weitere, der nicht passt, bekommt `E-TYP-10`. Ein Name vor seiner Bindung oder auf einem Kreis hat schon seinen Befund ([[LET-03]], [[CYCLE-01]]), und kein Befund der Typen kommt dazu.“
+**Woher.** ADR-0063, „Beim Eintrag festgelegt“: „Je Code und Zeile meldet der Prüfer der Typen einen Befund ([[54-types]]), auch wo in einer Zeile zwei Fehler gleicher Art stehen; kein Satz sagt das.“ Und: „Passen zwei Typen nicht zueinander, bleibt vom Versuch nichts, und was in beiden offen ist, legt danach nichts anderes mehr fest“, „Ein Name, dessen Gebräuche nicht zueinander passen, behält den Typ der früheren, die passten, und jeder weitere, der nicht passt, bekommt `E-TYP-10`. Ein Name vor seiner Bindung oder auf einem Kreis hat schon seinen Befund ([[LET-03]], [[CYCLE-01]]), und kein Befund der Typen kommt dazu.“ Für doppelte Parameter: „Bei drei gleichen Namen bekommt jeder spätere einen eigenen Befund“ (zu [[FN-07]] und [[DEFOP-10]]).
 
 **Antworten.** A: So bleibt es, und ein zweimal gebundener Name kommt dazu. B: Jede Stelle meldet für sich, auch zweimal in einer Zeile, wie bei der Reinheit. C: Nur der erste Fehler des Programms, wie beim Lesen.
 
 P2-a. Zwei Fehler gleicher Art in einer Zeile:
 
 ```
-(+ (not 1) (not 2))
+(= (not 1) (not 2))
 ```
 
 A: `E-TYP-09@1`, einmal; nach der ersten Reparatur kommt der zweite. B: zweimal `E-TYP-09@1`. C: `E-TYP-09@1`. Heute: `E-TYP-09@1`.
@@ -146,7 +180,7 @@ A: `E-TYP-09@1`, einmal; nach der ersten Reparatur kommt der zweite. B: zweimal 
 P2-b. Dieselben Fehler in zwei Zeilen:
 
 ```
-(+ (not 1)
+(= (not 1)
    (not 2))
 ```
 
@@ -163,7 +197,7 @@ P2-c. Ein Name mit unpassenden Gebräuchen:
 
 A: `E-TYP-10@3, E-TYP-10@4`. B: ebenso. C: `E-TYP-10@3`. Heute: `E-TYP-10@3, E-TYP-10@4`.
 
-P2-d. Ein Name vor seiner Bindung, der dazu nicht passt:
+P2-d. Ein Gebrauch vor der Bindung, der dazu nicht passt:
 
 ```
 (let [a b
@@ -171,7 +205,7 @@ P2-d. Ein Name vor seiner Bindung, der dazu nicht passt:
   (+ a 1))
 ```
 
-A: `E-NAME-01@1`. B: `E-NAME-01@1` und ein Befund der Typen in Zeile 3. C: `E-NAME-01@1`. Heute: `E-NAME-01@1`.
+A: `E-NAME-01@1`. B: `E-NAME-01@1` und ein Befund der Typen in Zeile 3. C: `E-NAME-01@1`. Heute: `E-NAME-01@1`. Stünde in Zeile 3 `(+ b 1)`, wäre das unter A und heute dazu `E-TYP-09@3`: Dort ist `b` schon gebunden, und der Fehler bleibt nach der Reparatur.
 
 P2-e. Ein Name, zweimal gebunden:
 
@@ -181,7 +215,7 @@ P2-e. Ein Name, zweimal gebunden:
   (not a))
 ```
 
-A: `E-NAME-02@2`. B: `E-NAME-02@2, E-TYP-09@3`. C: `E-NAME-02@2`. Heute: `E-NAME-02@2, E-TYP-09@3`. Das Modell nimmt für `a` die erste Bindung. Ist die erste die falsche, führt die zweite Meldung in die Irre: Nimmt man sie weg, stimmt `(not a)`.
+A: `E-NAME-02@2`. B: `E-NAME-02@2, E-TYP-09@3`. C: `E-NAME-02@2`. Heute: `E-NAME-02@2, E-TYP-09@3`. Das Modell nimmt für `a` die erste Bindung. Ist die erste die falsche, führt die zweite Meldung in die Irre: Ohne `a 1` stimmt `(not a)`. Dasselbe gilt für zwei gleiche Parameter und zwei gleiche Namen im `for-each`.
 
 P2-f. Zwei Fehler, die nichts miteinander zu tun haben (Beispiel zu [[FORM-01]]):
 
@@ -203,17 +237,42 @@ P2-g. Eine falsche Zahl, zwei Zeilen. Die `0` müsste `0.0` heißen:
 
 A: `E-TYP-09@2, E-TYP-09@3`. B: ebenso. C: `E-TYP-09@2`. Heute: `E-TYP-09@2, E-TYP-09@3`. Die Zelle ist wegen der `0` ein `Int`. Das passt weder zu `0.9` noch zum Ergebnis von `f`. Keiner der zwei Befunde folgt aus dem anderen: Welche Seite falsch ist, weiß der Prüfer nicht.
 
-**Empfehlung: A.** B bringt bei Typen Dopplungen zurück, die ADR-0063 vermeidet, und ändert entschiedene Beispiele wie `(mod 0.5 0.25)` ([[NUM-14]], ein Befund für zwei falsche Argumente). C macht das Aufräumen nach einer größeren Änderung zu einem Fehler nach dem anderen.
+P2-h. Was in einem Fehler offen bleibt, gibt keinen zweiten (Beispiel aus [[54-types]]). Der `fn` passt nicht, und für sein `v` kommt kein `E-TYP-01` dazu:
+
+```
+(defop zweimal [(f (Fn [Float] Float)) (x Float)] -> Float (f (f x)))
+(zweimal (fn [v] (if true false
+                   (= v true))) 1.0)
+```
+
+A: `E-TYP-09@2`. B: ebenso, dazu `E-TYP-01@2`. C: `E-TYP-09@2`. Heute: `E-TYP-09@2`.
+
+P2-i. Zwei Verweise nach vorn in einer Zeile:
+
+```
+(let [a (+ b b)
+      b 1]
+  a)
+```
+
+A: `E-NAME-01@1, E-NAME-01@1`. B: ebenso. C: `E-NAME-01@1`. Heute: `E-NAME-01@1, E-NAME-01@1`.
+
+**Empfehlung: A.** B bringt bei Typen Dopplungen zurück, die ADR-0063 vermeidet, und ändert Beispiele wie `(mod 0.5 0.25)` (bei [[NUM-14]], ein Befund für zwei falsche Argumente). C macht das Aufräumen nach einer größeren Änderung zu einem Fehler nach dem anderen.
 
 > S2a: Passen zwei Typen nicht zueinander, bleibt vom Versuch nichts, und was in beiden offen ist, legt danach nichts anderes mehr fest.
 
-> S2b: Je Code und Zeile meldet der Prüfer der Typen einen Befund, auch wo in einer Zeile zwei Fehler gleicher Art stehen.
+> S2b: Je Code und Zeile gibt es höchstens einen Befund der Typen, auch wo in einer Zeile zwei Fehler gleicher Art stehen.
 
-> S2c: Ein Name, dessen Gebräuche nicht zueinander passen, behält den Typ der früheren, die passten, und jeder weitere, der nicht passt, bekommt `E-TYP-10`.
+> S2c: Passt ein Gebrauch eines Namens zu dessen Ausdruck, aber nicht zu einem Gebrauch, der im Text davor steht, bekommt er `E-TYP-10`, und der Name behält den Typ der früheren.
 
-> S2d: Ein Name vor seiner Bindung, auf einem Kreis oder mit mehr als einer Bindung im selben `let` hat schon seinen Befund, und kein Befund der Typen kommt dazu.
+> S2d: Ein Gebrauch, der vor der Bindung seines Namens steht, und jeder Gebrauch eines Namens, der auf einem Kreis liegt oder im selben `let`, unter denselben Parametern oder im selben `for-each` zweimal gebunden ist, gilt für die Typen wie ein Loch.
 
-S2a bis S2c stehen wörtlich in ADR-0063, ohne die Verweise. In S2d ist „oder mit mehr als einer Bindung im selben `let`“ neu.
+> S2e: `E-FORM-…`, `E-NAME-…` und `E-MUSTER-01` stehen an jeder Stelle, die falsch ist, auch mehrmals in einer Zeile.
+
+- **S2a** steht wörtlich in ADR-0063, ohne den Verweis. S2b und S2c sagen dasselbe wie ADR-0063, nur ohne „der Prüfer der Typen“ und mit der Bedingung, die in [[54-types]] daneben steht.
+- **Zu S2b.** Befunde der Typen sind die Codes `E-TYP-…`, `E-AUFRUF-…`, `E-FUNKTION-…`, `E-MUSTER-02`, `E-MUSTER-03`, `E-SAMMLUNG-07`, `E-SPEICHER-01` und `E-ZEICHNEN-01`. Die Liste steht dann bei der Regel.
+- **Zu S2c.** „Davor“ ist neu genau: Das Modell nimmt die Reihenfolge, in der es rechnet, und liest Argumente vor dem Kopf eines Aufrufs. In `(let [f (fn [x] 1)]` ⏎ `(f` ⏎ `(count [(f true)])))` steht `E-TYP-10` darum heute in Zeile 2 und nach S2c in Zeile 3.
+- **Zu S2d.** Der Kreis steht so in ADR-0063; das Modell weicht ab, wo der Typ trotz des Kreises feststeht: `(let [a (count [a 1])]` ⏎ `(not a))` gibt heute `E-KAUSAL-01@1, E-TYP-09@2`, nach S2d nur den Kreis. Neu ist der zweimal gebundene Name.
 
 **Karte: keine.**
 
@@ -221,7 +280,7 @@ S2a bis S2c stehen wörtlich in ADR-0063, ohne die Verweise. In S2d ist „oder 
 
 > Manche Stelle erwartet einen Typ und hat dafür einen eigenen Code. Gilt er auch, wenn der falsche Typ erst weiter innen entsteht?
 
-**Woher.** [[PREV-12]]: „An dem Ausdruck, dessen Wert ein `prev` in seine Zelle schreibt, wird der Typ der Zelle erwartet.“ Der Code ist `E-TYP-05`; die Erklärung nennt ihn für einen Namen. [[LET-12]]: „Hat ein Ausdruck vor dem letzten eines Körpers nicht den Typ `Unit`, ist das ein Fehler.“ Der Code ist `E-TYP-08`. [[62-effects]] zu einem `if` mit verschiedenen Zweigen: „einen zweiten Befund nach [[LET-12]] gibt es dort nicht“.
+**Woher.** [[PREV-12]]: „An dem Ausdruck, dessen Wert ein `prev` in seine Zelle schreibt, wird der Typ der Zelle erwartet.“ ADR-0063 dazu: „An einer Zelle heißt der Fehler `E-TYP-05`, auch wo [[NUM-05]] oder [[NUM-06]] ihn begründen, an jeder anderen Stelle `E-TYP-09`“. [[LET-12]]: „Hat ein Ausdruck vor dem letzten eines Körpers nicht den Typ `Unit`, ist das ein Fehler.“ Der Code ist `E-TYP-08`. [[62-effects]] zu einem `if` mit verschiedenen Zweigen: „einen zweiten Befund nach [[LET-12]] gibt es dort nicht“.
 
 **Antworten.** A: Es gilt der Code der Stelle, und es zählt der Typ, den der ganze Ausdruck für sich hat. B: Es gilt `E-TYP-09` an dem Teil innen, an dem der Prüfer den Widerspruch zuerst bemerkt. C: Beide Codes.
 
@@ -259,7 +318,7 @@ P3-d. Ein `Int` in eine Zelle für `Float`; das Ergebnis der Zelle passt dann ni
 
 A: `E-TYP-05@1, E-TYP-09@1`. B: `E-TYP-09@1`. C: `E-TYP-05@1, E-TYP-09@1`. Heute: `E-TYP-09@1`.
 
-P3-e. Der Ausdruck passt in sich schon nicht (aus [[62-effects]]):
+P3-e. Die Zweige passen schon zueinander nicht (aus [[62-effects]]):
 
 ```
 (let [a 1]
@@ -269,13 +328,23 @@ P3-e. Der Ausdruck passt in sich schon nicht (aus [[62-effects]]):
 
 A: `E-TYP-09@2`. B: `E-TYP-09@2`. C: `E-TYP-08@2, E-TYP-09@2`; das Beispiel änderte sich. Heute: `E-TYP-09@2`.
 
+P3-f. Dasselbe mit einem anderen ersten Zweig:
+
+```
+(let [a 1]
+  (if true true 2)
+  a)
+```
+
+A: `E-TYP-09@2`. B: `E-TYP-09@2`. C: `E-TYP-08@2, E-TYP-09@2`. Heute: `E-TYP-08@2, E-TYP-09@2`. Ob der zweite Befund kommt, hängt heute am ersten Zweig.
+
 **Empfehlung: A.** Der Code sagt, gegen welche Regel man verstößt: „Die Zelle ist ein `Bool`“ hilft mehr als „`x` ist kein `Bool`“, denn `x` ist richtig. Und derselbe Fehler hat denselben Code, ob ein Teil einen Namen hat oder nicht.
 
 > S3a: Passt der Typ eines Ausdrucks nicht zu dem, den seine Stelle erwartet, hat der Befund den Code dieser Stelle, auch wenn der Typ aus einem Namen oder einem Teil des Ausdrucks kommt.
 
-> S3b: Ein Ausdruck, der schon in sich einen Fehler im Typ hat, passt danach an jede Stelle.
+> S3b: Passen die Zweige eines Ausdrucks nicht zueinander, meldet der Prüfer nur das und nicht auch, dass der ganze Ausdruck nicht an seine Stelle passt.
 
-Eine Stelle ohne eigenen Code behält, was heute gilt: `E-TYP-06` und `E-TYP-07` für Sammlung und Element ([[COLL-03]], [[COLL-27]]), sonst `E-TYP-09`. S3b folgt aus S2a und steht als eigener Satz, weil P3-e an ihm hängt.
+**Was zuerst gilt.** `E-TYP-10` geht vor (S2c): Passt ein Name nur zu einem früheren Gebrauch nicht, nennt die Meldung beide Zeilen, und das hilft mehr als der Code der Stelle. `(let [n 2 a (+ n 0.5) b (prev n 0)] b)` bleibt also `E-TYP-10`. Eine Stelle ohne eigenen Code behält, was heute gilt: `E-TYP-06` und `E-TYP-07` für Sammlung und Element ([[COLL-03]], [[COLL-27]]), sonst `E-TYP-09`. S3b sagt nichts über andere Fehler im Inneren: P2-g behält seine zwei Befunde, und `E-FUNKTION-02` „kommt auch neben einen anderen Fehler“ ([[FN-32]]).
 
 **Karte: keine.**
 
@@ -283,7 +352,7 @@ Eine Stelle ohne eigenen Code behält, was heute gilt: `E-TYP-06` und `E-TYP-07`
 
 > Was nicht passt, und die Form, in der es steht, können in verschiedenen Zeilen beginnen. Welche nennt der Befund?
 
-**Woher.** Für viele Codes zeigen Beispiele die Zeile, aber fast immer in Programmen, in denen beide Zeilen gleich sind. In Worten steht sie nur an einzelnen Stellen: „Der Befund steht in der Zeile des Backslashs“ (zu [[READ-10]]), `E-NAME-04` „an der Bindung“ ([[LET-10]]), ein Kreis in der Zeile, „der ersten des Kreises“ (ADR-0039), und bei `every-when` „in seinem Körper, in Zeile 2 an der `2`, nicht am `every-when`“ ([[62-effects]]). Von den 84 Stellen im Modell, die einen erwarteten Typ prüfen, nehmen 61 die Zeile der ganzen Form und 23 die eines Teils.
+**Woher.** ADR-0063 sagt es für die Typen in einem Halbsatz, T1: „wo ein Fehler der Typen steht: in der Zeile der Stelle, an der der Typ nicht passt“. Ob „die Stelle“ das Argument oder der Aufruf ist, bleibt offen. Für andere Codes steht die Zeile einzeln: „an der Zeile des späteren Parameters, wie bei [[LET-02]] an der Zeile der späteren Bindung“ (zu [[FN-07]]), „Der Befund steht in der Zeile des Backslashs“ (zu [[READ-10]]), `E-NAME-04` „an der Bindung“ ([[LET-10]]) und „an der Definition“ ([[DEFOP-12]]), ein Kreis in der Zeile, „der ersten des Kreises“ (ADR-0039), und bei `every-when` „in seinem Körper, in Zeile 2 an der `2`, nicht am `every-when`“ ([[62-effects]]). Von den 84 Stellen im Modell, die einen erwarteten Typ prüfen, nehmen 61 die Zeile der ganzen Form und 23 die eines Teils.
 
 **Antworten.** A: Die Zeile, in der beginnt, was nicht passt. B: Die Zeile, in der die Form beginnt, die den Typ erwartet, etwa der Aufruf. C: Wie heute, je Operator verschieden; dann bräuchte jeder einen eigenen Satz.
 
@@ -315,6 +384,17 @@ P4-c. Zwei Werte, die nur zueinander nicht passen:
 
 A: `E-TYP-09@2`, am späteren. B: `E-TYP-09@1`. Heute: `E-TYP-09@1`.
 
+P4-c, noch einmal. Dasselbe mit Namen:
+
+```
+(let [b true
+      a 1.5]
+  (= a
+     b))
+```
+
+A: `E-TYP-09@4`. B: `E-TYP-09@3`. Heute: `E-TYP-09@3`. Vertauscht man die zwei Bindungen, nennt das Modell heute Zeile 4, obwohl der Vergleich derselbe ist.
+
 P4-d. Eine Sammlung neben einem Element:
 
 ```
@@ -332,7 +412,7 @@ P4-e. Die Zweige eines `if`:
   false)
 ```
 
-A: `E-TYP-09@3`. B: `E-TYP-09@1`. Heute: `E-TYP-09@3`.
+A: `E-TYP-09@3`. B: `E-TYP-09@1`. Heute: `E-TYP-09@3`. Mit `[1]` und `1` als Zweigen ist es `E-TYP-07@3`, umgekehrt `E-TYP-06@3`: Der frühere sagt, was erwartet wird.
 
 P4-f. Das Ergebnis eines Operators kommt aus einem `let`:
 
@@ -369,19 +449,19 @@ Beim letzten Text nimmt der Backslash kein Zeichen mehr, denn der Text ist zu En
 
 **Empfehlung: A.** Man springt in die Zeile und sieht, was zu ändern ist. Beim vergessenen `)` in Zeile 2 von vierzig nennt das Modell die Zeile der Klammer und nicht das Ende des Textes.
 
-> S4a: Wo eine Regel nichts anderes sagt, steht ein Befund in der Zeile, in der beginnt, was falsch ist; bei einer Bindung ist das ihr Name.
+> S4a: Wo eine Regel nichts anderes sagt, steht ein Befund in der Zeile, in der beginnt, was falsch ist; bei einer Bindung, einem Parameter und einem Binder ist das der Name, bei einer Definition und einer Deklaration ihre Klammer.
 
 > S4b: Passt ein Ausdruck nicht zu dem Typ, den seine Stelle erwartet, ist er falsch und nicht die Form, in der er steht.
 
-> S4c: Passen zwei Ausdrücke nur zueinander nicht, ist der spätere falsch, bei `E-TYP-06` die Sammlung.
+> S4c: Passen zwei Ausdrücke nur zueinander nicht, etwa zwei Zweige, zwei Elemente einer Liste oder die zwei Seiten von `=`, ist der spätere falsch, in einer Rechnung oder einem Vergleich aber die Sammlung, die neben einem Element steht.
 
-> S4d: Kommt der Wert eines Ausdrucks aus seinem Körper, wie bei `let` und `do`, ist der letzte Ausdruck des Körpers falsch.
+> S4d: Kommt der Wert eines Ausdrucks aus seinem Körper, bei `let`, `do`, `reset-when`, `every-when` und `every`, ist der letzte Ausdruck des Körpers falsch.
 
 > S4e: Ein Fehler beim Lesen steht in der Zeile des Zeichens, an dem das Lesen ihn findet.
 
 > S4f: Was am Ende des Textes noch offen ist, steht in der Zeile, in der es beginnt, bei mehreren Klammern die innerste.
 
-Ein `if` ist unter S4d kein Körper: Passt sein Typ als Ganzes nicht, steht der Befund am `if`. Bei P3-c in vier Zeilen wäre das eine Meldung am `if` statt heute zwei, eine je Zweig. `reset-when` und `every-when` haben einen Körper wie `let`.
+**Was S4d nicht trifft.** Ein `if`, ein `match`, ein `when` und ein `for-each` haben keinen Körper in diesem Sinn: Passt ihr Typ als Ganzes nicht, steht der Befund an ihnen. Bei P3-c in vier Zeilen wäre das eine Meldung am `if` statt heute zwei, eine je Zweig. [[FN-32]] sagt die Zeile selbst („in der Zeile seines letzten Ausdrucks“) und bleibt, wie es ist.
 
 **Karte: keine.**
 
@@ -389,16 +469,19 @@ Ein `if` ist unter S4d kein Körper: Passt sein Typ als Ganzes nicht, steht der 
 
 > Eine Form ist nicht so geschrieben, wie sie muss. Prüft der Prüfer, was in ihr steht?
 
-**Woher.** [[FORM-01]]: „Jede Kernform hat genau die Schreibweise, die ihr Kapitel nennt; alles andere ist ein Fehler.“ [[ISLAND-09]] zeigt an `(defisland a)`, dass der Name trotzdem gilt: „Auch so ist `a` eine Island des Programms.“ [[54-types]] sagt: „Auch die Teile einer Form, die falsch geschrieben ist, bekommen ihre Typen“, mit einem Beispiel am `if`; ebenso liest es dort die Zahl in `every` und `pulse-every`, wo sie falsch ist.
+**Woher.** [[FORM-01]]: „Jede Kernform hat genau die Schreibweise, die ihr Kapitel nennt; alles andere ist ein Fehler.“ Zu [[PREV-01]]: „Der Prüfer liest auch, was in einem `prev` steht.“ [[54-types]]: „Auch die Teile einer Form, die falsch geschrieben ist, bekommen ihre Typen“, mit einem Beispiel am `if`. [[ISLAND-09]] zeigt an `(defisland a)`, dass der Name trotzdem gilt: „Auch so ist `a` eine Island des Programms.“ Das Modell hält es je Form anders: Im `if` prüft es alles, im `prev` ohne Startwert und im `reset-when` ohne Körper nur die Namen, im `let` nichts.
 
-**Antworten.** A: Nichts darin wird geprüft, aber der Name einer Definition gilt. B: Was darin ein Ausdruck ist, wird geprüft.
+**Antworten.** A: Die Ausdrücke in ihr werden geprüft, außer die Form bindet Namen. B: Nichts in ihr wird geprüft. C: Alles in ihr wird geprüft, was ein Ausdruck sein kann.
 
-| Programm | A | B | heute |
-| --- | --- | --- | --- |
-| `(if (+ true 1) 2)` | `E-FORM-02@1` | `E-FORM-02@1, E-TYP-09@1` | `E-FORM-02@1, E-TYP-09@1` |
-| `(let a (+ true 1))` | `E-FORM-03@1` | `E-FORM-03@1, E-TYP-09@1` | `E-FORM-03@1` |
-| `(prev (+ true 1))` | `E-ZUSTAND-02@1` | `E-ZUSTAND-02@1, E-TYP-09@1` | `E-ZUSTAND-02@1` |
-| `(+ (if true) 1)` | `E-FORM-02@1` | `E-FORM-02@1` | `E-FORM-02@1` |
+| Programm | A | B | C | heute |
+| --- | --- | --- | --- | --- |
+| `(if (+ true 1) 2)` | `E-FORM-02@1, E-TYP-09@1` | `E-FORM-02@1` | wie A | `E-FORM-02@1, E-TYP-09@1` |
+| `(prev (+ true 1))` | `E-ZUSTAND-02@1, E-TYP-09@1` | `E-ZUSTAND-02@1` | wie A | `E-ZUSTAND-02@1` |
+| `(reset-when (+ true 1))` | `E-FORM-03@1, E-TYP-09@1` | `E-FORM-03@1` | wie A | `E-FORM-03@1` |
+| `(if 1 2)` | `E-FORM-02@1` | `E-FORM-02@1` | dazu `E-TYP-09@1` an der `1` | `E-FORM-02@1` |
+| `(let [a 1 b] (+ b 1))` | `E-FORM-03@1` | `E-FORM-03@1` | wie A, dazu ein Befund an `b` | `E-FORM-03@1` |
+| `(let a (+ true 1))` | `E-FORM-03@1` | `E-FORM-03@1` | `E-FORM-03@1, E-TYP-09@1` | `E-FORM-03@1` |
+| `(+ (if true) 1)` | `E-FORM-02@1` | `E-FORM-02@1` | `E-FORM-02@1` | `E-FORM-02@1` |
 
 P5-a. Der Name einer falsch geschriebenen Island (aus dem Blindtest). Die `60.5` ist falsch, und `a` heißt schon das Control:
 
@@ -408,7 +491,7 @@ P5-a. Der Name einer falsch geschriebenen Island (aus dem Blindtest). Die `60.5`
 (control a)
 ```
 
-A: `E-FORM-03@2, E-NAME-02@2`. B: ebenso. Heute: `E-FORM-03@2`; mit `:tick 60` meldet das Modell `E-NAME-02@2` ([[MOD-15]]).
+A: `E-FORM-03@2, E-NAME-02@2`. B, C: ebenso. Heute: `E-FORM-03@2`; mit `:tick 60` meldet das Modell `E-NAME-02@2` ([[MOD-15]]).
 
 P5-b. Ein Operator, einmal falsch und einmal richtig geschrieben:
 
@@ -418,21 +501,29 @@ P5-b. Ein Operator, einmal falsch und einmal richtig geschrieben:
 (f 1)
 ```
 
-A: `E-FORM-03@1, E-NAME-02@2`. B: ebenso. Heute: `E-FORM-03@1`.
+A: `E-FORM-03@1, E-NAME-02@2`. B, C: ebenso. Heute: `E-FORM-03@1`.
 
-**Für B** spricht: Der Fehler in `(+ true 1)` ist echt, und man sähe beide auf einmal. **Dagegen** spricht, dass der Prüfer in einer falschen Form raten müsste, was die Teile sind: In `(let [a 1 b] (+ b 1))` fehlt der Ausdruck für `b`, und jede Meldung über `b` verschwindet mit der Reparatur. Eine Regel, die je Form aufzählt, welche Teile sicher sind, wäre länger als der Nutzen.
+P5-c. Ein Operator mit dem Namen einer Form, dazu falsch geschrieben:
 
-**Empfehlung: A.**
+```
+(defop if [x] -> Int 1)
+```
 
-> S5a: Ist eine Form nicht so geschrieben, wie ihre Regel es verlangt, prüft der Prüfer nichts, was in ihr steht.
+A: `E-FORM-03@1, E-NAME-04@1`. B, C: ebenso. Heute: `E-FORM-03@1`. [[LET-10]] verlangt `E-NAME-04`, wo ein Programm „an irgendeiner Stelle“ so einen Namen bindet, „auch als Namen eines `defop`“.
 
-> S5b: Der Name, den eine falsch geschriebene Definition oder Deklaration nennt, ist trotzdem vergeben.
+**Empfehlung: A.** Der Fehler in `(+ true 1)` ist echt und bleibt, wenn das `if` repariert ist. Fehlt aber einem `let` ein Ausdruck, weiß der Prüfer nicht, was die Namen in seinem Körper sind, und jede Meldung dort könnte mit der Reparatur verschwinden. A trennt genau das, und es hält sich an die Sätze bei [[PREV-01]] und in [[54-types]]; B stünde gegen beide.
 
-> S5c: Eine falsch geschriebene Form und jeder Gebrauch ihres Namens gelten dem Prüfer wie ein Loch.
+> S5a: Ist eine Form falsch geschrieben, die keine Namen bindet, prüft der Prüfer die Ausdrücke in ihr, jeden für sich.
 
-Ein Aufruf mit zu vielen oder zu wenigen Argumenten (`E-AUFRUF-01`) ist keine falsch geschriebene Form: Seine Argumente prüft der Prüfer weiter, wie im Beispiel `(entered? (+ 1 true))` in [[54-types]]. Bei `prev` ohne Startwert fällt unter A auch die Warnung `W-ZUSTAND-03` weg.
+> S5b: In einer falsch geschriebenen Form, die Namen bindet, prüft der Prüfer nichts.
 
-Der Preis: Ein Tippfehler im Kopf einer Island verdeckt die Fehler in ihrem Körper, bis er behoben ist. So ist es schon heute.
+> S5c: Der Name, den eine falsch geschriebene Definition oder Deklaration nennt, ist trotzdem vergeben.
+
+> S5d: Eine falsch geschriebene Form und jeder Gebrauch des Namens, den sie nennt, gelten dem Prüfer wie ein Loch.
+
+- **Namen binden** `let`, `fn`, `for-each`, `match`, `xfade` und jede Definition und Deklaration. Ein Tippfehler im Kopf einer Island verdeckt also die Fehler in ihrem Körper, bis er behoben ist, wie schon heute.
+- **Falsch geschrieben** heißt `E-FORM-02`, `E-FORM-03` oder `E-ZUSTAND-02`. Ein `defop` am falschen Ort (`E-FORM-04`) zählt dazu, und in ihm prüft auch das Modell heute nichts. Ein Aufruf mit zu vielen oder zu wenigen Argumenten (`E-AUFRUF-01`) ist richtig geschrieben: Seine Argumente prüft der Prüfer weiter, wie im Beispiel `(entered? (+ 1 true))` in [[54-types]].
+- **„Jeden für sich“** heißt: Die Form erwartet von ihren Teilen nichts mehr. `(if 1 2)` meldet nicht dazu, dass `1` keine Bedingung ist, denn vielleicht fehlt gerade die Bedingung.
 
 **Karte: keine.**
 
@@ -442,7 +533,7 @@ Der Preis: Ein Tippfehler im Kopf einer Island verdeckt die Fehler in ihrem Kör
 
 **Woher.** [[CYCLE-01]]: „Ein Kreis im Graph muss durch ein `prev` oder ein `readback` laufen.“ [[CYCLE-02]]: „Liegt ein Vorwärtsverweis auf einem Kreis, meldet der Prüfer den Kreis und nicht den Vorwärtsverweis.“ [[LET-06]]: „Ein Name, der im selben `let` erst später kommt, verdeckt den äußeren noch nicht.“ ADR-0039: „die Wege eines Kreises trennt das Modell nicht“.
 
-**Antworten.** A: Eine Bindung hängt an den Namen in ihrem eigenen Ausdruck, und eine innere Bindung steht für sich. B: Eine Bindung hängt an jedem Namen in ihrem Ausdruck, auch in inneren Bindungen.
+**Antworten.** A: Eine Bindung hängt an dem, worauf ihr eigener Ausdruck verweist, und eine innere Bindung steht für sich. B: Eine Bindung hängt auch an dem, worauf ihre inneren Bindungen verweisen.
 
 | | Programm | A | B | heute |
 | --- | --- | --- | --- | --- |
@@ -452,8 +543,10 @@ Der Preis: Ein Tippfehler im Kopf einer Island verdeckt die Fehler in ihrem Kör
 | d | `(let [x (let [x x] 1)] 1)` | `E-KAUSAL-01@1` | `E-KAUSAL-01@1` | `E-KAUSAL-01@1` |
 | e | `(let [a (+ b c) b a c a] 1)` | `E-KAUSAL-01@1` | `E-KAUSAL-01@1` | `E-KAUSAL-01@1` |
 | f | `(let [f (fn [x] (f x))] 1)` | `E-KAUSAL-01@1` | `E-KAUSAL-01@1` | `E-KAUSAL-01@1` |
+| g | `(let [a (prev (+ a 1) 0)] a)` | `E-KAUSAL-01@1` | `E-KAUSAL-01@1` | `E-KAUSAL-01@1` |
+| h | `(let [x (prev x x)] 1)` | `E-KAUSAL-01@1` | `E-KAUSAL-01@1` | `E-KAUSAL-01@1` |
 
-In b läuft kein Wert im Kreis: `a` ist 1, und niemand braucht `b`. Falsch ist nur, dass `b` ein `a` liest, das es noch nicht gibt.
+In b läuft kein Wert im Kreis: `a` ist 1, und niemand braucht `b`. Falsch ist nur, dass `b` ein `a` liest, das es noch nicht gibt. In g rechnet das `prev` seinen Ausdruck `(+ a 1)` in diesem Tick, und in h braucht der erste Tick den Startwert `x`; nur ein bloßer Name oder Feldpfad an der ersten Stelle blickt zurück ([[LET-03]]).
 
 P6-a. Ein Verweis von einem Kreis auf einen anderen, der später kommt:
 
@@ -475,15 +568,28 @@ P6-b. Ein Name, der innen und außen erst später kommt:
 
 A: `E-KAUSAL-01@1`, `x` meint das innere. Meinte es das äußere, wäre es `E-NAME-01@1`. Heute: `E-KAUSAL-01@1`. In einem `prev` ist so ein Name schon entschieden mehrdeutig, `E-NAME-03` ([[LET-04]]); hier ist das Programm ohnehin falsch, und der nächste Name liegt am nächsten. Steht `x 5` vor `y`, gibt das Programm 6.
 
+P6-c. Ein Name, der später zweimal kommt:
+
+```
+(let [a x
+      x a
+      x 2]
+  a)
+```
+
+A: `E-KAUSAL-01@1, E-NAME-02@3`, `x` meint die erste Bindung. B: ebenso. Heute: `E-KAUSAL-01@1, E-NAME-02@3`. Stehen `x 2` und `x a` vertauscht, ist es `E-NAME-01@1, E-NAME-02@3`.
+
 **Empfehlung: A.** So nennt der Prüfer einen Kreis nur, wo wirklich ein Wert in sich zurückläuft und ein `prev` helfen kann.
 
-> S6a: Im Graph hängt eine Bindung an jeder Bindung, deren Name in ihrem Ausdruck steht; steht er dort in einer inneren Bindung, hängt diese daran.
+> S6a: Im Graph hängt eine Bindung an jeder Bindung, auf die ein Name in ihrem Ausdruck verweist, außer an der, auf deren Namen ein `prev` oder `readback` zurückblickt; was in einer inneren Bindung steht, zählt zu dieser.
 
 > S6b: Außerhalb von `prev` und `readback` meint ein Name, von dem an seiner Stelle noch keine Bindung sichtbar ist, die im innersten `let`, das ihn bindet.
 
-> S6c: Bindungen, die einander brauchen, sind zusammen ein Kreis, und jeder Kreis bekommt einen Befund, in der Zeile seiner ersten Bindung.
+> S6c: Bindet ein `let` einen Namen mehr als einmal, meint jeder Gebrauch die erste dieser Bindungen.
 
-> S6d: Ein Vorwärtsverweis liegt nur dann auf einem Kreis, wenn seine beiden Bindungen zum selben Kreis gehören.
+> S6d: Bindungen, die einander brauchen, sind zusammen ein Kreis, und jeder Kreis bekommt einen Befund, in der Zeile seiner ersten Bindung.
+
+> S6e: Ein Vorwärtsverweis liegt nur dann auf einem Kreis, wenn die Bindung, in der er steht, und die, auf die er zeigt, zum selben Kreis gehören.
 
 **Karte: keine.**
 
@@ -497,7 +603,7 @@ A: `E-KAUSAL-01@1`, `x` meint das innere. Meinte es das äußere, wäre es `E-NA
 
 A, jede nach der ersten: `E-NAME-02@1, E-NAME-02@1`. B, einer je Name: `E-NAME-02@1`. Heute: `E-NAME-02@1, E-NAME-02@1`.
 
-**Empfehlung: A.** Zwei Bindungen müssen weg oder anders heißen, und in drei Zeilen geschrieben zeigen die zwei Befunde auf beide.
+**Empfehlung: A.** Für Parameter ist es entschieden: „Bei drei gleichen Namen bekommt jeder spätere einen eigenen Befund“ ([[FN-07]], [[DEFOP-10]]). Zwei Bindungen müssen weg oder anders heißen, und in drei Zeilen geschrieben zeigen die zwei Befunde auf beide.
 
 > S7: Jede Bindung eines Namens nach der ersten im selben `let` ist `E-NAME-02`.
 
@@ -507,7 +613,7 @@ A, jede nach der ersten: `E-NAME-02@1, E-NAME-02@1`. B, einer je Name: `E-NAME-0
 
 > Die Grenze steht als Zahl im Text, ist aber kein `Int`. Ist das ein Fehler oder zwei?
 
-**Woher.** [[GPU-43]] verlangt „eine Zahl im Text als Schrittzahl oder als `:max`“, sonst ist es `E-SCHLEIFE-02`. Dass `:max` ein `Int` ist, steht als Lesart bei [[GPU-44]], mit `(range 2 :max 4.0)` als `E-TYP-09`.
+**Woher.** [[GPU-43]] verlangt „eine Zahl im Text als Schrittzahl oder als `:max`“, sonst ist es `E-SCHLEIFE-02`. Dass `:max` ein `Int` ist, steht als Lesart bei [[GPU-44]], mit `(range 2 :max 4.0)` als `E-TYP-09`. Über Raster verlangt [[GPU-46]] dasselbe mit demselben Code.
 
 ```
 (let [n 2]
@@ -518,7 +624,7 @@ A: `E-TYP-09@2`. B: `E-SCHLEIFE-02@2, E-TYP-09@2`. Heute: `E-SCHLEIFE-02@2, E-TY
 
 **Empfehlung: A.** `4.5` ist eine Zahl im Text. „Eine Schleife braucht eine Zahl im Text als Grenze“ ist hier die falsche Hilfe.
 
-> S8: Auch eine Zahl mit Punkt ist eine Zahl im Text ([[GPU-43]]); dass sie kein `Int` ist, meldet allein `E-TYP-09`.
+> S8: Auch eine Zahl mit Punkt ist eine Zahl im Text nach [[GPU-43]] und ein Literal nach [[GPU-46]]; dass sie kein `Int` ist, meldet allein `E-TYP-09`.
 
 **Karte: keine.**
 
@@ -528,21 +634,21 @@ A: `E-TYP-09@2`. B: `E-SCHLEIFE-02@2, E-TYP-09@2`. Heute: `E-SCHLEIFE-02@2, E-TY
 
 Die Beispiele zu S1a bis S1c wären lauter solche Programme. In einer Python-Sitzung sieht sie der Vergleich mit der Engine nicht, denn er liest nur die Blöcke `fuga`.
 
-**Empfehlung:** Ein Block darf `finding=` und `open=` zugleich tragen. Er verlangt dann genau diese Befunde und einen Halt an dieser Frage oder diesem Kasten. Das ist eine Änderung am Prüfwerkzeug: Sie kommt als eigene Entscheidung, `area: tooling`, voraussichtlich ADR-0110, im selben Pull Request, mit einem Defekt in `model/selftest.py`, den sie melden muss (AGENTS.md Regel 18). **Gegenposition:** Es bleibt bei der Python-Sitzung; dann prüft die Engine S1a bis S1c nur an den kleinen Programmen und am Korpus.
+**Empfehlung:** Ein Block darf einen Fehler unter `finding=` und dazu `open=` nennen; mit einer Warnung geht das schon heute. P1-b stünde dann als Block mit `finding=E-SAMMLUNG-08@1 open=library`; heute stürzt das Werkzeug daran ab (`CRASH`). Das ist eine Änderung am Prüfwerkzeug: Sie kommt als eigene Entscheidung, `area: tooling`, voraussichtlich ADR-0110, im selben Pull Request, mit einem Defekt in `model/selftest.py`, den sie melden muss (AGENTS.md Regel 18). **Gegenposition:** Es bleibt bei der Python-Sitzung; dann prüft die Engine S1a bis S1d nur an den kleinen Programmen und am Korpus.
 
-> S9: Ein Beispiel darf `finding=` und `open=` zugleich nennen; dann hat das Programm genau diese Befunde, und das Modell hält zugleich an dieser Frage oder diesem Kasten an.
+> S9: Ein Beispiel darf einen Fehler unter `finding=` und zugleich `open=` nennen; dann hat das Programm genau diese Befunde, und das Modell hält zugleich an dieser Frage oder diesem Kasten an.
 
 **Karte: keine.**
 
 ## Was der Bau ändert
 
 - Neu: die Entscheidung `docs/decisions/ADR-0109.md` mit den Sätzen S1a bis S8, jeder Punkt einzeln (ADR-0047 Satz 4), gesiegelt zuletzt, und ADR-0110 für S9.
-- Neue Regeln, je ein Satz: S1a bis S1c, S4a und S5a bis S5c in einem neuen Kapitel `92-findings` (Vorsatz `FIND`); S2a bis S2c, S3a, S3b und S4b bis S4d in [[54-types]]; S2d, S6a bis S6d und S7 in [[30-names]]; S4e und S4f in [[10-reading]]; S8 in [[66-gpu]].
-- Code im Modell: Eine Regel, die an einer Stelle anhält, geht zur nächsten weiter. Im Korpus, in den Beispielen und in der Stichprobe hielten 13 Regeln auf diese Weise an, am häufigsten [[COLL-57]] und [[COLL-65]]. Die Zeile eines Typfehlers kommt vom Ausdruck, der nicht passt. Der Code kommt von der Stelle. `if`, `every` und `pulse-every` lassen ihre Teile liegen, wenn sie falsch geschrieben sind.
-- Beispiele im Vault, die sich ändern, soweit ich sie gefunden habe: `(if (+ 1 true)` ⏎ `1)` in [[54-types]] verliert `E-TYP-09` (P5), und die Python-Sitzung daneben zu `(every (+ 1 true) 1)` und `(pulse-every (+ 1 true))` ändert sich ebenso. Beides steht im Kapitel, nicht in einer Regel. Für P2, P3, P4, P6 und P8 habe ich unter 3835 Programmen in Beispielen keines gefunden, dessen Ergebnis sich ändert.
-- S4a gilt für jeden Code. Geprüft habe ich ihn an Typen, Namen, Kreisen und am Lesen. Zeigt der Bau ein entschiedenes Beispiel mit einer anderen Zeile, bleibt das Beispiel, und seine Regel sagt die Zeile selbst.
+- Neue Regeln, je ein Satz: S1a bis S1d, S2e, S4a und S5a bis S5d in einem neuen Kapitel `92-findings` (Vorsatz `FIND`); S2a bis S2d, S3a, S3b und S4b bis S4d in [[54-types]]; S6a bis S6e und S7 in [[30-names]]; S4e und S4f in [[10-reading]]; S8 in [[66-gpu]].
+- Code im Modell: Eine Regel, die an einer Stelle anhält, geht zur nächsten weiter. Im Korpus, in den Beispielen und in der Stichprobe brachen 13 Regeln so ab, am häufigsten [[COLL-57]] und [[COLL-65]]. Die Zeile eines Typfehlers kommt vom Ausdruck, der nicht passt, sein Code von der Stelle. Ein Name unter einer unbekannten Form bleibt offen. `prev` ohne Startwert, `reset-when` und `every-when` ohne Körper prüfen ihre Teile auch auf Typen.
+- Texte, die sich ändern: die drei unter „Wurzeln und Konflikte“, P4. Außer dem Beispiel dort habe ich unter 3835 Programmen in Beispielen keines gefunden, dessen Ergebnis sich ändert. Gesucht habe ich nach dem Bau der Programme und nach ihren Befunden, nicht mit einem geänderten Modell; der Bau kann noch welche finden.
+- S4a gilt für jeden Code. Geprüft habe ich ihn an Typen, Namen, Kreisen und am Lesen. Zeigt der Bau eine entschiedene Regel mit einem Beispiel, das eine andere Zeile nennt, bleibt das Beispiel, und die Regel sagt ihre Zeile selbst.
 - Wie viele Urteile der kleinen Programme sich ändern, zählt der Bau. `risk` gibt Klasse C.
-- Kein Text einer versiegelten Entscheidung ändert sich.
+- Kein Text einer versiegelten Entscheidung ändert sich, nur ein Eintrag unter `expects` an ADR-0063.
 
 ## Nicht in diesem Paket
 
@@ -552,6 +658,8 @@ Die Beispiele zu S1a bis S1c wären lauter solche Programme. In einer Python-Sit
 | Wortlaut der Meldung | Bei `(let [a (+ b c) b a c a] 1)` nennt das Modell „a -> b -> c -> a“, und diesen Weg gibt es nicht | ein kleiner Fehler im Modell, kein Urteil hängt daran |
 | Ein Tippfehler im Namen | [[SZ-06]] verspricht: Tippfehler `mite`, „der Fehler steht im Editor“. Heute hält das Modell an, denn ein unbekannter Name könnte zur Bibliothek gehören | löst sich, wenn die Bibliothek feststeht; P1 hilft hier nicht |
 | Welcher Code für ein Raster an falscher Stelle | das Paket „Rechnen mit Bildern“, das daneben vorbereitet wird | dort; was gilt, wenn daneben noch etwas falsch ist, sagt P1 |
+| Zahl der Befunde bei den Codes der GPU | Das Modell gibt sie je Zeile einmal | mit der GPU in der Engine; bis dahin fragt niemand danach |
+| Hinweise und `E-REIN-05` | wie viele es an verschachtelten `prev` sind (#362 Punkt 4) | eine eigene Frage |
 | Halte bei Rastern und GPU, veraltete Prosa, der Typ eines Startwerts | Abschnitte 3 und 4 des Blindtests | nicht hier |
 
 ## Belege
@@ -560,9 +668,10 @@ Die Beispiele zu S1a bis S1c wären lauter solche Programme. In einer Python-Sit
 - „Heute“: jedes Programm einzeln mit dem Prüfer des Modells auf `main` bei 7563afa, P8 mit einem Gerät von 2x1.
 - Der Korpus: 192 Programme, wie der Treiber des Korpus sie liest. 91 haben einen Fehler und einen Halt, 2 nur einen Fehler, 96 nur einen Halt, 3 keines von beidem. Im Fehlerkorpus (89 Programme in `korpus/fehler/` und `probe/v2/neu/fehler/`) sind es 46, 2, 40 und 1.
 - Kleine Programme: jedes zwanzigste, zusammen 112 020. 51 020 haben einen Fehler und einen Halt, 28 552 nur einen Fehler, 30 872 nur einen Halt, 1576 keines von beidem.
-- Beispiele: 3835 verschiedene Programme in Blöcken `fuga`. Fünf davon haben eine falsch geschriebene Form und noch einen Befund; bei vier steht der zweite neben der Form und bleibt.
+- Beispiele: 3835 verschiedene Paare aus Programm und Gerät in Blöcken `fuga`.
 - Die Stellen, die einen erwarteten Typ prüfen: die Aufrufe von `expect` in den Notizen, 61 mit der Zeile der ganzen Form und 23 mit einer anderen.
 - Der Blindtest: https://claude.ai/artifact/XR3JiXMVvFH6LWz9Gm1x54. Seine Aussage, an [[PURE-58]] gebe das Modell weniger Befunde, als der Text verlangt, stimmt so nicht: Auch ohne den Typfehler meldet das Modell dort nichts, weil es `OscRoutes` nicht kennt.
+- Eine Durchsicht mit frischem Kontext hat das Dokument im Stand 209f67c gegen den entschiedenen Text gehalten (23 Einwände, 13 davon Muss); alle sind eingearbeitet, der Pull Request nennt jeden.
 
 ## Was danach passiert
 
