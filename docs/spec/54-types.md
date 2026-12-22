@@ -54,9 +54,10 @@ def resolved(t):
 
 def seen(typ, t):
     """A type as far as it is known now: an open use of a name shows the type of the name, which its uses meet only
-    at the end (TYPE-02)."""
-    typ = resolved(typ)
-    while isinstance(typ, Var) and typ.use and typ.use in t.own and resolved(t.own[typ.use]) is not typ:
+    at the end (TYPE-02). Names that stand for each other can lead back to a use; then nothing has fixed the type yet."""
+    typ, passed = resolved(typ), []
+    while isinstance(typ, Var) and typ.use in t.own and typ not in passed:
+        passed.append(typ)
         typ = resolved(t.own[typ.use])
     return typ
 
@@ -555,6 +556,8 @@ def settle(t):
     for node, v in t.literals:
         if isinstance(resolved(v), Var):
             unify(v, INT, t.trail)
+        if resolved(v) == FLOAT:
+            literal_finite(node, t.facts)
         if resolved(v) == INT and not INT_MIN <= integer(node.text) <= INT_MAX:
             leave_open(t.facts, 'NR-92', f'Literal {node.text} in Zeile {node.line} ist ein Int außerhalb des Bereichs')    # NUM-12
     waiting(t)
