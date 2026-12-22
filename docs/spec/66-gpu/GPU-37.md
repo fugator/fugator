@@ -29,9 +29,9 @@ Ebenso, wo ein Aufruf über ein Raster den Operator liftet ([[RASTER-31]]):
   (potenz a 3))
 ```
 
-Ebenso, wo der bloße Name des Operators im GPU-Körper steht; der Fehler steht am Namen ([[FN-05]]):
+Ebenso, wo der bloße Name des Operators im GPU-Körper steht; er steht für den `fn`, der ihn dort aufruft ([[FN-05]]). Der Fehler steht wie bei diesem `fn` an seinem Aufruf des Operators, also am Namen, und am Aufruf `(g …)`, der zu ihm führt:
 
-```fuga finding=E-GPU-06@3 size=2x1
+```fuga finding=E-GPU-06@3,E-GPU-06@4 size=2x1
 (defop halb [(x Float)] -> Float (if (< x 0.5) x (halb (* x 0.5))))
 (generate (rel 1.0) (fn [p]
   (let [g halb]

@@ -51,6 +51,13 @@ Ist der Delegate der bloße Name eines Operators mit Zustand, stehen beide am Na
 (generate (rel 1.0) zaehler)
 ```
 
+Ebenso, wenn der Name im Körper des Delegate steht:
+
+```fuga finding=E-LIFT-02@2,E-REIN-01@2 size=2x1
+(defop zaehler [] -> Float (let [n (+ (prev n 0.0) 1.0)] n))
+(generate (rel 1.0) (fn [p] (let [g zaehler] (g))))
+```
+
 Eine Wirkung im Delegate meldet das Modell nicht als Zustand; es hält an ihr an wie an jeder Wirkung in einem `fn` (Kasten `effect-purity` in [[62-effects]]). Ein `send` dort ist schon `E-GPU-12` ([[GPU-36]]):
 
 ```pycon

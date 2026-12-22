@@ -364,6 +364,11 @@ def bare_operator_names(facts):
     return [(use, defop) for use, defop in operator_names(facts) if id(use) not in heads]
 
 
+def calls_and_names(facts):
+    """The calls of operators, and their bare names, each of which stands for a fn that calls the operator there (FN-05)."""
+    return operator_calls(facts) + bare_operator_names(facts)
+
+
 @dataclass
 class Bare:
     """The bare name of a defop: the fn that calls the operator at the place of the name (FN-16)."""
@@ -390,7 +395,7 @@ def stateful_name_as_value(facts):
     effects = [e.path for e in facts.notes.get('effects', [])]
     for use, defop in bare_operator_names(facts):
         cell = way_to_cell(defop, facts)
-        if cell is not None:
+        if cell is not None and not any(lies_in(use.path, fn.path) for fn, owner in facts.notes.get('fns', [])):    # in a fn FN-13 reports it
             yield Finding('E-REIN-01', use.line, f'der Name {use.name} steht als Funktionswert für einen Operator mit Zustand: {cell}')
         if in_body(defop, effects, facts):
             leave_open(facts, 'effect-purity', f'{use.name} in Zeile {use.line} steht als Funktionswert für einen Operator mit Wirkung')
@@ -401,12 +406,11 @@ def hint_at_bound_name(facts):
     """W-HINWEIS-03 where a name, whose expression in a let holds the bare name of a defop that reads at its call, is called
     in another context than the bare name stands (FN-16, FN-17), as for a fn (hint_elsewhere)."""
     for use, defop in bare_operator_names(facts):
-        what = reads_at_call(defop, facts)
-        if what is None:
+        what, owner = reads_at_call(defop, facts), use.owner
+        if what is None or owner is None:                # owner: the name of a let whose expression holds the bare name
             continue
-        holders = [use.owner] + [owner for fn, owner in facts.notes.get('fns', []) if lies_in(use.path, fn.path)]    # the names of the let around it, and of the fn
         for call, head in facts.notes.get('calls', []):
-            if head.binding is not None and any(head.binding is h for h in holders) and any(not lies_in(use.path, k.path) for k in contexts_between(facts.top[call.path[0]], call, facts)):
+            if head.binding is owner and any(not lies_in(use.path, k.path) for k in contexts_between(facts.top[call.path[0]], call, facts)):
                 yield Finding('W-HINWEIS-03', call.line, f'der Name {use.name} aus Zeile {use.line} liest {what} dort, wo er steht, nicht hier')
 
 

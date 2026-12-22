@@ -436,11 +436,8 @@ Eine Bedingung in einem solchen Körper steht nicht auf der obersten Ebene und d
 
 ```python
 def delegate_of(node, facts):
-    """The fn a generate computes with: as written, or the fn a let binds to its name, also through further names."""
-    d = node.items[2]
-    for use in facts.uses:                               # no way through names is longer, also where they lie on a circle
-        d = (bound_expression(d, facts) if is_name(d) else None) or d
-    return d
+    """The fn a generate computes with: as written, or what its name stands for."""
+    return behind_names(node.items[2], facts)
 
 
 def takes_raster(defop):

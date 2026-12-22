@@ -21,7 +21,7 @@ class Var:
     """A type that is not known yet."""
     line: int
     number: bool              # only Int or Float may stand for it: a number literal without a point, an operand of + - * / <
-    use: object = None        # for the type one use of a name needs, the Binding, and for what a call of a name gives, CALLED; it gets its meaning when the uses meet (TYPE-02)
+    use: object = None        # for the type one use of a name needs, the Binding; it gets its meaning when the uses meet (TYPE-02)
     to: object = None         # the type it stands for, once known
     expected: int = None      # the line of the first place that expected it while it was not known (late_line)
 
@@ -155,6 +155,7 @@ class Typing:
     exempt: list = field(default_factory=list)              # paths of fn that nobody uses: what they leave open is no error (N1)
     bound: dict = field(default_factory=dict)               # (place, index) -> the Binding of a name there
     codes: dict = field(default_factory=dict)               # path -> the code of a name that does not fit there, where it is not E-TYP-09
+    cells: list = field(default_factory=list)               # (type of the start value, type of the cell) for each prev
     main: object = None                                     # the type of the value of main
     besides: list = field(default_factory=list)             # ([node], line, what) where the types of these nodes must fit together
 
@@ -206,7 +207,6 @@ class Typing:
 
 
 CALL = 'call'             # the code at the head of a call: E-TYP-09, but E-AUFRUF-01 where the number of arguments differs
-CALLED = 'the call of a name'     # for the use of a Var
 
 
 def mismatch(want, got, code):
@@ -390,7 +390,7 @@ def of_call(node, t):
     args = [type_of(a, t) for a in node.items[1:]]
     if head.binding is None:
         return operator(text, node, args, t)
-    result = t.var(node.line, use=CALLED)
+    result = t.var(node.line)
     t.expect(of_name(node.items[0], t, CALL), fn_type(args, result), node.line, f'der Aufruf von {text}', CALL)
     return result
 
@@ -564,6 +564,10 @@ def settle(t):
         if resolved(v) == INT and not INT_MIN <= integer(node.text) <= INT_MAX:
             t.report('E-TYP-09', node.line, f'das Literal {node.text} ist ein Int außerhalb von -2147483648 bis 2147483647')    # NUM-12, NUM-19
     waiting(t)
+    for own, cell in t.cells:
+        if open_vars(seen(own, t)):                       # the start value has no whole type: E-TYP-01 stands there alone
+            t.give_up(cell)
+    waiting(t)
     unused(t)
     for path, typ in t.types.items():
         if not any(lies_in(path, place) for place in t.exempt):
@@ -654,7 +658,7 @@ Was erst ein `Int` geworden ist, prüft er danach: Ein `Int` hat kein Feld `x` (
   n.x)
 ```
 
-Die Formen aus [[30-names]] bis [[50-fn]]: `let` und `do` haben den Typ ihres Körpers, `if` den seiner Zweige ([[TYPE-04]]), deren Bedingung ein `Bool` ist ([[IF-04]]); `prev` den seiner Zelle, die ihr Startwert allein festlegt ([[PREV-07]], [[PREV-08]]); ein `fn` ist eine Funktion; ein `for-each` gibt seinen Namen die Elemente seiner Sammlungen. Steht der Typ seines Körpers erst später fest, wartet die Prüfung seines Ergebnisses darauf; ihr Befund steht an der Stelle, die das Ergebnis zuerst erwartet hat, wie er dort stünde, wäre der Typ gleich bekannt (`late_line`).
+Die Formen aus [[30-names]] bis [[50-fn]]: `let` und `do` haben den Typ ihres Körpers, `if` den seiner Zweige ([[TYPE-04]]), deren Bedingung ein `Bool` ist ([[IF-04]]); `prev` den seiner Zelle, die ihr Startwert allein festlegt ([[PREV-07]], [[PREV-08]]): Nennt er einen Namen von außerhalb, steht sein Typ erst fest, wenn dessen Gebräuche sich treffen, und die Zelle bekommt ihn dann; ein `fn` ist eine Funktion; ein `for-each` gibt seinen Namen die Elemente seiner Sammlungen. Steht der Typ seines Körpers erst später fest, wartet die Prüfung seines Ergebnisses darauf; ihr Befund steht an der Stelle, die das Ergebnis zuerst erwartet hat, wie er dort stünde, wäre der Typ gleich bekannt (`late_line`).
 
 Auch die Teile einer Form, die falsch geschrieben ist, bekommen ihre Typen:
 
@@ -708,12 +712,18 @@ Die Gebräuche eines Namens, den der Startwert bindet, treffen sich dort einmal;
   1)
 ```
 
-Hat der Startwert keinen ganzen Typ, steht der Befund am `prev`, nicht noch einmal am Startwert:
+Hat der Startwert keinen ganzen Typ, steht der Befund am `prev`, nicht noch einmal am Startwert; liegt es an einem Namen von außerhalb, steht er nur dort ([[TYPE-13]]):
 
 ```fuga finding=E-TYP-01@1
 (let [c (prev c
            [])]
   (count c))
+```
+
+```fuga finding=E-TYP-01@1
+(let [xs []
+      c (prev c xs)]
+  (count (append c [1])))
 ```
 
 Ebenso nach einem Schlüssel, der keiner ist ([[EACH-22]]):
@@ -794,28 +804,36 @@ def has_function(typ):
 @typer('prev')
 def type_prev(node, t):
     """The start value alone gives the cell its type (PREV-07, PREV-08); what the prev writes into it is expected to
-    have that type (N5), and its finding is E-TYP-05."""
+    have that type (N5), and its finding is E-TYP-05. The cell has a type of its own, which gets that of the start value
+    once it is known: what happens with the cell does not work back."""
     if len(node.items) != 3:
         return ANY                                        # E-ZUSTAND-02 (PREV-01)
     target, start = node.items[1:]
-    cell = type_of(start, t)
+    own, cell = type_of(start, t), t.var(node.line)
     for b in list(t.own):                                 # the names bound in the start meet their uses there
         if lies_in(b.place, start.path):
             meet(b, t)
             t.met.add(b)
     waiting(t)
-    if has_function(seen(cell, t)):
-        t.report('E-FUNKTION-02', node.line, 'prev hält eine Funktion in einer Zelle')
-        t.give_up(cell)
-    for v in open_vars(cell):
-        if v.number:
-            unify(v, INT, t.trail)                        # a number literal without a point is an Int here (PREV-08)
-        elif not v.use:                                   # what a name needs or gives, its own type says when the uses meet (TYPE-02)
-            t.report('E-TYP-01', node.line, f'der Startwert {text_of(start)} hat keinen ganzen Typ')
-            unify(v, ANY, t.trail)
+    if not any(u.binding is not None and lies_in(u.path, start.path) and not lies_in(u.binding.place, start.path) for u in t.facts.uses):
+        for v in open_vars(own):                          # no name from outside, whose uses could say more (TYPE-02)
+            if v.number:
+                unify(v, INT, t.trail)                    # a number literal without a point is an Int here (PREV-08)
+            elif not has_function(own):
+                t.report('E-TYP-01', node.line, f'der Startwert {text_of(start)} hat keinen ganzen Typ')
+                unify(v, ANY, t.trail)
     written = of_name(target, t, 'E-TYP-05') if is_name(target) else type_of(target, t)
     t.unknown_beside([start, target], node.line, 'was prev in die Zelle schreibt')
-    t.expect(cell, written, node.line, 'was prev in die Zelle schreibt', 'E-TYP-05')
+
+    def known():
+        whole = seen(own, t)
+        if has_function(whole):
+            t.report('E-FUNKTION-02', node.line, 'prev hält eine Funktion in einer Zelle')
+            t.give_up(whole)
+        t.expect(cell, whole, late_line(cell, node.line), 'die Zelle eines prev')
+        t.expect(whole, written, node.line, 'was prev in die Zelle schreibt', 'E-TYP-05')
+    t.soon(known, lambda: has_function(seen(own, t)) or not open_vars(seen(own, t)))
+    t.cells.append((own, cell))
     return cell
 
 

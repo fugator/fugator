@@ -44,9 +44,9 @@ Ein String ist ein Wert ([[TYPE-19]]). Im GPU-Körper ist er `E-GPU-04`, ob er d
   (generate (rel 1.0) (fn [p] (if (= s "a") 1.0 2.0))))
 ```
 
-Auch in einem Operator, dessen bloßer Name im GPU-Körper steht: Der Name steht für den `fn`, der den Operator dort aufruft ([[FN-05]]), und der Befund steht am Namen, hier an einem `let` und als Argument:
+Auch in einem Operator, dessen bloßer Name im GPU-Körper steht: Der Name steht für den `fn`, der den Operator dort aufruft ([[FN-05]]), und der Befund steht am Namen, hier in einem `let` und als Argument; am `let` dazu am Aufruf `(g …)`, der zu ihm führt, wie bei einem `fn` dort:
 
-```fuga finding=E-GPU-04@3 size=2x1
+```fuga finding=E-GPU-04@3,E-GPU-04@4 size=2x1
 (defop pruef [(x Float)] -> Float (if (= "a" "a") x 1.0))
 (generate (rel 1.0) (fn [p]
   (let [g pruef]
@@ -58,6 +58,21 @@ Auch in einem Operator, dessen bloßer Name im GPU-Körper steht: Der Name steht
 (defop wende [(g (Fn [Float] Float)) (x Float)] -> Float (g x))
 (generate (rel 1.0) (fn [p]
   (wende pruef p.uv.x)))
+```
+
+Bindet ein `let` außerhalb des GPU-Körpers den Namen, steht der Befund allein am Aufruf im GPU-Körper, auch über einen zweiten Namen und ebenso bei einem `fn`:
+
+```fuga finding=E-GPU-04@4 size=2x1
+(defop pruef [(x Float)] -> Float (if (= "a" "a") x 1.0))
+(let [g pruef
+      h g]
+  (generate (rel 1.0) (fn [p] (h p.uv.x))))
+```
+
+```fuga finding=E-GPU-04@3 size=2x1
+(let [g (fn [x] (if (= "a" "a") x 1.0))
+      h g]
+  (generate (rel 1.0) (fn [p] (h p.uv.x))))
 ```
 
 Außerhalb des GPU-Körpers ist er erlaubt:

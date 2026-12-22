@@ -165,7 +165,7 @@ AGGREGATED.append(shows_raster)
 
 ![[GPU-05]]
 
-Ein GPU-Körper rechnet, was in ihm steht, und was er aufruft: den Körper eines `defop`, auch über seinen bloßen Namen ([[FN-05]]), und eines `fn`, dessen Namen ein `let` bindet. Was dort nicht geht, meldet der Prüfer am Aufruf im GPU-Körper ([[GPU-23]], [[GPU-25]]); was im GPU-Körper selbst steht, an seiner Stelle. Der Prüfer sammelt deshalb zu jedem GPU-Körper die Körper, die er erreicht, jeden mit der Zeile des Aufrufs, über den er ihn erreicht.
+Ein GPU-Körper rechnet, was in ihm steht, und was er aufruft: den Körper eines `defop` und den einer Funktion, für die ein Name in ihm steht, ob ein `let` in ihm oder außerhalb ihn bindet und über wie viele Namen: eines `fn` oder des `defop`, dessen bloßer Name sie ist ([[FN-05]]). Was dort nicht geht, meldet der Prüfer am Aufruf im GPU-Körper ([[GPU-23]], [[GPU-25]]); was im GPU-Körper selbst steht, an seiner Stelle. Der Prüfer sammelt deshalb zu jedem GPU-Körper die Körper, die er erreicht, jeden mit der Zeile des Aufrufs, über den er ihn erreicht.
 
 ```python
 GPU_BODIES = []           # functions(facts) giving (the place of a GPU body, the line of a call to report at, or None) (chapter 67)
@@ -186,12 +186,20 @@ def gpu_bodies(facts):
     return found
 
 
+def behind_names(node, facts, seen=()):
+    """The expression a name stands for, which a let binds to it, also through further names; any other node is itself."""
+    e = bound_expression(node, facts) if is_name(node) and node.path not in seen else None
+    return node if e is None else behind_names(e, facts, seen + (node.path,))
+
+
 def called_from(place, facts):
-    """The bodies a call at this place reaches, each with the line of the call: of a defop, also where its bare name stands
-    for a fn that calls it (FN-05), and of a fn whose name a let binds."""
-    named = [(node, owner) for node, owner in facts.notes.get('fns', []) if owner is not None]
-    return ([(defop.path, at.line) for at, defop in [*operator_calls(facts), *bare_operator_names(facts)] if lies_in(at.path, place)]
-            + [(node.path, u.line) for node, owner in named for u in facts.uses if u.binding is owner and lies_in(u.path, place)])
+    """The bodies a call at this place reaches, each with the line of the call: of a defop, and of a function a name there
+    stands for, a fn or the bare name of a defop, which is a fn that calls it (FN-05)."""
+    functions = {fn.path: fn.path for fn, owner in facts.notes.get('fns', [])}
+    functions |= {use.path: defop.path for use, defop in bare_operator_names(facts)}
+    named = [(behind_names(node_at(facts, u.path), facts).path, u.line) for u in facts.uses if lies_in(u.path, place)]
+    return ([(defop.path, call.line) for call, defop in operator_calls(facts) if lies_in(call.path, place)]
+            + [(functions[path], line) for path, line in named if path in functions])
 
 
 def calls_of(facts, wanted):
