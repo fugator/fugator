@@ -70,6 +70,6 @@ fn errors_and_values_exclude_each_other() {
 fn a_recording_keeps_its_inputs_in_order() {
     let mut recording = Recording::ticks(2);
     recording.push(Input::Tick);
-    assert_eq!(recording.inputs(), &[Input::Tick; 3]);
+    assert_eq!(recording.inputs(), &[Input::Tick, Input::Tick, Input::Tick]);
     assert_eq!(Recording::default().inputs(), &[]);
 }

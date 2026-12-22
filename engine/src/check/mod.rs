@@ -71,16 +71,17 @@ use std::collections::{HashMap, HashSet};
 use crate::Finding;
 use crate::port::Element;
 use crate::read::{Item, Tree};
-use crate::scope::{CIRCLE, NAMES, Role, Scoped};
+use crate::scope::{CIRCLE, FN_FINDINGS, NAMES, Role, Scoped};
 use effect::Sent;
-use function::Functions;
+use function::{Functions, calls_one_twice};
 use later::Later;
 use renew::RENEWED_CODE;
-use types::{LARGE_TYPES, MOST_VISITED, Number, Numbers, Type, Types};
+use types::{MOST_VISITED, Number, Numbers, Type, Types};
 
 pub(crate) use literal::NON_FINITE;
 pub(crate) use port::check;
 pub(crate) use renew::RENEWED;
+pub(crate) use types::LARGE_TYPES;
 
 /// The reason to stop where no rule says how many findings there are.
 pub(crate) const NUMBER_OF_FINDINGS: &str = "number of findings";
@@ -155,6 +156,9 @@ struct Node {
     /// Its type comes from a name: behind `let`, `if`, `prev` and `+ - * /` without a literal
     /// with a point.
     named: bool,
+    /// Its type comes through a call of the value of a name, or through a cell whose start value is
+    /// a bare name: it is one of them, a name for one, or `+ - * /` or an `if` over one.
+    applied: bool,
     /// It holds a name whose own type comes from a name.
     deep: bool,
     /// It holds an operator over such a name.
@@ -189,6 +193,7 @@ const UNSEEN: Node = Node {
     pointed: false,
     bare: false,
     named: false,
+    applied: false,
     deep: false,
     chained: false,
     chosen: false,
@@ -241,6 +246,11 @@ struct Checker<'t, 'a> {
     torn: Vec<(usize, usize)>,
     /// The groups of numbers of two types that each side has by itself.
     clashed: Vec<(usize, usize)>,
+    /// The type of the result of each `fn` whose last expression has a finding, and the type that
+    /// expression has by itself.
+    lost: Vec<(Type, Type)>,
+    /// Whether a cell gave its type to what a call of the value of a name brings.
+    fixed_by_a_cell: bool,
     /// Whether an operator was passed over because an argument has no type.
     passed_over: bool,
     /// The types that met one that is not known: the model does not see to the end what they are.
@@ -273,6 +283,8 @@ fn check_with(tree: &Tree<'_>, scoped: &Scoped, ports: Option<&[(Element, bool)]
         faults: Vec::new(),
         torn: Vec::new(),
         clashed: Vec::new(),
+        lost: Vec::new(),
+        fixed_by_a_cell: false,
         passed_over: false,
         beside: Vec::new(),
         apart: 0,
@@ -287,13 +299,23 @@ fn check_with(tree: &Tree<'_>, scoped: &Scoped, ports: Option<&[(Element, bool)]
 impl Checker<'_, '_> {
     /// Gives each expression its type, each after what stands in it.
     fn walk(&mut self) {
-        for &id in &self.scoped.order {
+        let scoped = self.scoped;
+        // A default is a literal of the definition, and a call may stand before that (DEFOP-07,
+        // DEFOP-30).
+        let mut default = vec![false; self.known.len()];
+        for &id in scoped.defops.iter().flat_map(|of| &of.defaults).flatten() {
+            default[id] = true;
+        }
+        let defaults = (0..default.len()).filter(|&id| default[id]);
+        let others = scoped.order.iter().copied().filter(|&id| !default[id]);
+        for id in defaults.chain(others) {
             let before = self.faults.len();
             let mut node = self.node(id);
             self.in_a_head(id, before);
             // A body counts those of its own in `unit_before_last`.
             let apart = match self.scoped.roles[id] {
-                Role::Apply(_) => true,
+                // The type of a parameter may reach the start value of a `prev` given to it.
+                Role::Apply(_) => !self.functions.holds_a_prev(self.scoped, id),
                 Role::Param(_) | Role::Defop(_) | Role::Island(_) => false,
                 Role::Body { .. } | Role::ResetWhen { .. } | Role::EveryWhen { .. } => false,
                 _ => node.names.is_none(),
@@ -309,6 +331,11 @@ impl Checker<'_, '_> {
                 // that need two types (TYPE-03), which no rule says.
                 if self.faults.len() > before && self.functions.shares(self.scoped, id) {
                     self.unstated(NUMBER_OF_FINDINGS);
+                }
+                // Where it holds two calls of one name, no rule says whether they are two uses
+                // that need two types.
+                if before == 0 && calls_one_twice(self.scoped, id) {
+                    self.unstated(FN_FINDINGS);
                 }
                 self.spoil_at(id);
             }
@@ -401,6 +428,7 @@ impl Checker<'_, '_> {
         self.calls_in_starts();
         self.written_at_last();
         self.solve();
+        self.lost_results();
         self.open_types();
         self.starts();
         self.bound_twice();

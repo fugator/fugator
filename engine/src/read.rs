@@ -163,7 +163,6 @@ impl<'a> Tree<'a> {
     }
 }
 
-/// Why a text has no tree.
 /// What the tree with its chains written out holds at one place.
 #[derive(Clone, Copy)]
 enum Source {
@@ -343,6 +342,7 @@ impl<'a> Tree<'a> {
     }
 }
 
+/// Why a text has no tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
     /// The text cannot be read, for the first time in this line: `E-READ-01`.

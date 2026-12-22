@@ -180,12 +180,17 @@ impl Walk<'_, '_, '_> {
             slower: of.slower,
             call: Some(at),
         };
+        // A default stands in the definition, in no instance, and is a literal (DEFOP-30).
+        let defaults = match of.code {
+            Code::Defop(defop) => &scoped.defops[defop].defaults[..],
+            Code::Fn(_) => &[],
+        };
         for (&arg, &param) in args.iter().zip(params) {
-            // A default stands in the definition and is a literal (DEFOP-30).
-            let column = match (self.column((instance, arg)), &self.tree.nodes()[arg].item) {
-                (Some(column), _) => column.clone(),
-                (None, Item::Leaf(text)) => literal(text, self.floats[arg], active.to_vec()),
-                (None, Item::Seq { .. }) => unreachable!("computed"),
+            let column = match self.tree.nodes()[arg].item {
+                Item::Leaf(text) if defaults.contains(&Some(arg)) => {
+                    literal(text, self.floats[arg], active.to_vec())
+                }
+                _ => self.column((instance, arg)).expect("computed").clone(),
             };
             // The cell of a parameter belongs to the instance and runs with it (DEFOP-03).
             if let Some(name) = scoped.cell_of(param) {

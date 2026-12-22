@@ -6,7 +6,7 @@
 //! Where the value of a `fn` goes another way to its calls than through names, parameters and
 //! results, the engine does not know which body it belongs to: in a program with both forms it
 //! gives neither hint and, without an error, no value (box `fn-flow`). It stops where a function
-//! is the bare name of a `defop`.
+//! is the bare name of a `defop`, and where a chain gives one to a call it writes out.
 //!
 //! Every body is looked at by itself, so the work is that of the bodies times the program; it is
 //! counted, and too much of it stops the engine.
@@ -19,7 +19,7 @@ use crate::read::{Item, Tree};
 use crate::scope::{FN_FINDINGS, NAMES, Role, Scoped, Target};
 
 /// How many nodes the two hints visit for one program before the engine stops.
-const MOST_VISITED: usize = 1 << 23;
+const MOST_VISITED: usize = 1 << 26;
 
 /// The reason to stop at more.
 pub(crate) const LARGE: &str = "more calls than the hints follow";
@@ -45,6 +45,12 @@ struct Program<'s> {
     named: Vec<Vec<usize>>,
     /// For each `defop` of [`Scoped::defops`], the calls of it.
     called: Vec<Vec<usize>>,
+    /// Which nodes a chain wrote out (DEFOP-31).
+    stage: Vec<bool>,
+    /// Which uses are what a `prev` looks back at.
+    looked: Vec<bool>,
+    /// Whether a `fn` is an argument of a call that a chain wrote out.
+    chained: bool,
     visited: usize,
 }
 
@@ -115,6 +121,13 @@ impl<'s> Program<'s> {
                 found.push(up);
                 continue;
             }
+            // The call has the value of the chain as its first argument (DEFOP-31). The model
+            // counts the arguments without it here, and follows another parameter; the value of
+            // such a call it does not follow.
+            if self.stage[up] || self.stage[at] {
+                self.chained = true;
+                return Ok(None);
+            }
             // A value given to `_` is bound to nothing and goes nowhere (LET-09, DEFOP-36).
             let unused = match &self.scoped.roles[up] {
                 // One argument too many has no parameter; that is a finding of its own (DEFOP-34).
@@ -159,6 +172,7 @@ impl<'s> Program<'s> {
     /// What belongs to the places.
     fn belonging(&mut self, places: &[usize]) -> Inside {
         let mut inside = vec![false; self.parent.len()];
+        self.visited += inside.len();
         let mut roots = Vec::new();
         let mut todo = places.to_vec();
         while let Some(root) = todo.pop() {
@@ -200,23 +214,10 @@ impl<'s> Program<'s> {
     /// names bound inside, and whether it reads a name bound elsewhere. With `through_prev` it
     /// follows what a `prev` looks back at, too.
     fn read_by(&mut self, node: usize, inside: &Inside, through_prev: bool) -> (Vec<usize>, bool) {
-        let looked: std::collections::HashSet<usize> = self
-            .scoped
-            .roles
-            .iter()
-            .filter_map(|role| match role {
-                Role::Prev {
-                    target: Target::Name(used),
-                    ..
-                } => Some(*used),
-                _ => None,
-            })
-            .collect();
-        let mut seen = vec![false; self.parent.len()];
+        let mut seen = std::collections::HashSet::from([node]);
         let mut places = vec![node];
         let mut todo = vec![node];
         let mut outer = false;
-        seen[node] = true;
         while let Some(place) = todo.pop() {
             for leaf in place..self.scoped.ends[place] {
                 self.visited += 1;
@@ -229,11 +230,11 @@ impl<'s> Program<'s> {
                     outer = true;
                     continue;
                 }
-                if looked.contains(&used) && !through_prev {
+                if self.looked[used] && !through_prev {
                     continue;
                 }
                 for value in self.values_of(binding, inside) {
-                    if !std::mem::replace(&mut seen[value], true) {
+                    if seen.insert(value) {
                         places.push(value);
                         todo.push(value);
                     }
@@ -376,7 +377,7 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     let mut found = Vec::new();
     let mut unsure = false;
     let mut problem = None;
-    let lost;
+    let (lost, chained);
     {
         let nodes = tree.nodes();
         let mut program = Program {
@@ -390,8 +391,20 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
             calls: HashMap::new(),
             named: vec![Vec::new(); scoped.bindings.len()],
             called: vec![Vec::new(); scoped.defops.len()],
+            stage: nodes.iter().map(|n| n.written().is_empty()).collect(),
+            looked: vec![false; scoped.uses.len()],
+            chained: false,
             visited: 0,
         };
+        for role in &scoped.roles {
+            if let Role::Prev {
+                target: Target::Name(used),
+                ..
+            } = *role
+            {
+                program.looked[used] = true;
+            }
+        }
         for (id, node) in nodes.iter().enumerate() {
             if let Item::Seq { children, .. } = &node.item {
                 program.children[id] = children;
@@ -520,11 +533,15 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
         if program.visited > MOST_VISITED {
             problem = Some(LARGE);
         }
+        chained = program.chained;
     }
     // Where a `fn` goes to its calls in such a way, no rule says which body it belongs to: the
     // two hints are not given, and a program without an error stops as the model does.
     if lost {
         scoped.boxed.get_or_insert(FN_FLOW);
+    }
+    if chained {
+        scoped.unstated.get_or_insert(FN_FINDINGS);
     }
     if let Some(problem) = problem {
         scoped.unstated.get_or_insert(problem);

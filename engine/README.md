@@ -77,14 +77,14 @@ Every other program it stops at. In this order:
    reports, which only the code of the model says, or where the code of the model says something
    else than a rule (the files of `src/scope/` and `src/check/` list the places):
    - `number of findings`: whether there are two findings of a type or one, or whether one follows
-     from another, also in a `:pure` body with two `prev` of one name (#342);
+     from another (#342);
    - `line of a finding`: a finding whose parts stand in different lines, other than at a `prev`
      or an `if` (#342, #357);
    - `condition of reset-when`: a condition that is no `Bool`, for which no rule gives a finding
      (#373);
    - `findings on fn and defop`: what the checker reports on a `fn`, a `defop` or a function
-     value, or what it means, where no rule says so or the model says something else than a rule
-     (#434);
+     value, or what it means, where no rule says so or the model says something else than a rule,
+     also in a `:pure` body with two `prev` of one name (#434);
    - `default that is no literal`: a default of a parameter that is no literal (#435);
    - `chain beside a bound head of a rewrite`: a `|>` in a program that may bind the head of a
      rewrite (LET-11) (#435);

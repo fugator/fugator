@@ -22,7 +22,10 @@ impl Walk<'_, '_, '_> {
     ) -> Vec<Task> {
         let (instance, _) = at;
         let (place, mut needs) = match target {
-            Target::Name(used) => ((instance, self.cell_name(used)), Vec::new()),
+            Target::Name(used) => {
+                let name = self.cell_name(used);
+                ((self.owner(instance, name), name), Vec::new())
+            }
             Target::Expression(k) | Target::Given(k) => (at, Task::each(instance, [k], active)),
         };
         // The start value only where no value is held (PREV-06).
