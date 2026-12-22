@@ -389,3 +389,7 @@ Die Klasse ist C (neue Entscheidung, Werte für Programme, die heute an `match-e
 - Gesucht nach jedem Lesen von `(port …)` und `:from` an einer Deklaration, die kein `Trigger` und kein `Control` ist, in allen `.fuga` unter `korpus/`, `korpus/neu/` und `korpus/projekt/`, und nach `(entered?)` in allen `.fuga` dort. Wert-Ports wie `bodies` eines `Tracker` oder `touches` eines `Touch` liefern Listen, keine Events.
 
 ## Nachträge
+
+### Nachtrag vom 22.12.2026, 13:08 UTC: kern 3 Nr. 9 hat noch keinen Ort
+
+Der Thread des Pakets „Swap und Übergänge“ ([[ADR-0108]]) hat den Punkt zu [[SWAP-05]] und kern 3 Nr. 9 geprüft und nimmt ihn nicht in sein Paket auf; er nennt ihn dort als eigene Frage zu einem entschiedenen Satz. Die Zeile zu 3 Nr. 9 unter „Nicht in diesem Paket“ gilt darum so: Der Satz gehört zu keinem Paket, das jetzt vorbereitet wird; was fehlt, ist eine Frage (`AGENTS.md` Regel 5) oder ein Fehler des Modells, mit dem Programm unter der Tabelle. Sonst ändert sich nichts: keine Empfehlung, keine Zahl.
