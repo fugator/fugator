@@ -1438,27 +1438,42 @@ def cmd_run(args):
         print(f'ERROR {Path(path).name}:{line}: {problem}')
     if spec.problems:
         return 1
-    text = as_block(spec.ns, text)
-    findings, undetermined = spec.ns['check_text'](text)
-    for f in findings:
-        print(f'finding  {f.code} line {f.line}: {f.text}')
-    for question in undetermined:
-        print(f'not determined  {question}')
-    if undetermined or any(spec.ns['is_error'](f) for f in findings):
-        return 0
-    try:
-        seen = spec.ns['run_text'](text, int(args['ticks']))
-        print('values   ' + ', '.join(spec.ns['show_value'](v) for v, _ in seen))
-        if any(effects for _, effects in seen):
-            print('effects  ' + ', '.join(shown_effects(spec.ns, effects) for _, effects in seen))
-    except spec.ns['Unspecified'] as stop:
-        print(f'not determined  {stop}')
+    for kind, what in answers(spec.ns, text, args['ticks']):
+        if kind == 'finding':
+            print(f'finding  {what.code} line {what.line}: {what.text}')
+        elif kind == 'not determined':
+            print(f'not determined  {what}')
+        elif kind == 'values':
+            print('values   ' + ', '.join(what))
+        elif any(what):
+            print('effects  ' + ', '.join(in_one_tick(effects) for effects in what))
     return 0
+
+
+def answers(ns, text, ticks=None):
+    """What checker and model say to one program, piece by piece, for `run` and for mcp_server.py: each finding, each
+    question it stops at, then the value and the effects of each tick as the vault shows them. Without ticks only the checker."""
+    text = as_block(ns, text)
+    findings, undetermined = ns['check_text'](text)
+    yield from (('finding', f) for f in findings)
+    yield from (('not determined', question) for question in undetermined)
+    if ticks is None or undetermined or any(ns['is_error'](f) for f in findings):
+        return
+    try:
+        seen = ns['run_text'](text, int(ticks))
+        yield 'values', [ns['show_value'](v) for v, _ in seen]
+        yield 'effects', [[ns['show_effect'](e) for e in effects] for _, effects in seen]
+    except ns['Unspecified'] as stop:
+        yield 'not determined', stop
 
 
 def shown_effects(ns, effects):
     """The effects of one tick as an example names them under effects=: each as the vault shows it, ; between, - for none."""
-    return ';'.join(ns['show_effect'](e) for e in effects) or '-'
+    return in_one_tick([ns['show_effect'](e) for e in effects])
+
+
+def in_one_tick(shown):
+    return ';'.join(shown) or '-'
 
 
 def names_a_file(given):
