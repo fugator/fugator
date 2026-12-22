@@ -29,3 +29,13 @@ Der Satz aus E9 Regel 15, wörtlich ([[ADR-0058]], Z1.40). Ein Texel vom Typ `Fl
 ```fuga clean open=raster-signatures size=2x1
 (generate (rel 1.0) (fn [p] (rgb 0.1 0.1 0.1)))
 ```
+
+Ein Raster aus `Color` gibt `draw` ([[DRAW-37]]). Das Modell hält es, zeigt es und gibt es weiter; was seine Texel liest, hält an, denn die Texel haben 16 Bit, und dort rundet das Modell nicht: `texel` ([[RASTER-42]]) und ein Aggregat ([[RASTER-33]]) wie ein Texel-Operator ([[DRAW-37]]):
+
+```fuga clean open=raster-signatures size=1x1
+(texel (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 0.1 0.0))) (ivec2 0 0))
+```
+
+```fuga clean open=raster-signatures size=1x1
+(sum (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 0.1 0.0))))
+```

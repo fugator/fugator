@@ -33,6 +33,18 @@ Kleiner wird es ebenso: Die eine Mitte von 1 × 1 liest bei 0.5, genau zwischen 
 2x1[1.0;1.0]
 ```
 
+Ein Raster aus `Color`, wie `draw` es gibt ([[DRAW-37]]), rechnet das Modell nicht um: Seine Texel haben 16 Bit ([[RASTER-50]]), und dort rundet es nicht (Kasten `raster-signatures` in [[67-rasters]]):
+
+```pycon
+>>> farbig = run_ticks(read('(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 0.1 0.0)))'), 1, (2, 1))[0][0]
+>>> print(farbig)
+2x1[(0.3125 0.03125 0.0 0.3125);(0.0625 0.00624847412109375 0.0 0.0625)]
+>>> resized(farbig, (4, 1))
+Traceback (most recent call last):
+    ...
+NotModelled: raster-signatures: eine Zelle, deren Größe sich ändert, liest ein Raster aus (0.3125 0.03125 0.0 0.3125)
+```
+
 Im Modell hat ein Lauf eine Bezugsgröße; eine andere Größe entsteht hier, weil `k` von 0.5 auf 1.0 wechselt. Ob sich damit die Größe des Rasters in der Zelle ändert, ist die offene Frage:
 
 ```fuga clean open=NR-84 ticks=2 size=4x1
@@ -49,7 +61,7 @@ def resized(r, size):
     """A raster from a cell at another size of the same dimensions: each texel of the new size reads the old value at its
     place p.uv, a Float with the filter, any other texel with :filter :nearest, both with :clamp. When this happens is
     open (NR-84); the model stops there (common_size), so only this function shows the rule."""
-    known_texels(r, 'eine Zelle, deren Größe sich ändert')
+    known_texels(r, 'eine Zelle, deren Größe sich ändert,')
     places = [tuple(middle(i, n) for i, n in zip(px, size)) for px in positions(size)]
     if isinstance(r.texels[0], float):
         return Raster(size, tuple(sampled(r, uv, ':clamp') for uv in places))

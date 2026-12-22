@@ -819,6 +819,14 @@ Beim Rechnen hält es an, wo ein Wert ankommt, den ein Typ verböte:
 (append [(generate (rel 1.0) (fn [p] 1))] [(generate (rel 1.0) (fn [p] 1.0))])
 ```
 
+Ein Raster aus `Vec2` neben einem aus `Vec3`, wie `draw` sie in einem Record geben kann ([[DRAW-38]]):
+
+```fuga clean open=raster-signatures size=1x1
+(defrecord Lage (a Vec2) (b Vec3))
+(let [d (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend :replace :fragment (fn [f i] (Lage :a (vec2 1.0 0.0) :b (vec3 1.0 0.0 0.0))))]
+  (append [d.a] [d.b]))
+```
+
 ```fuga clean open=raster-signatures size=2x1
 (let [f (fn [x] [x 1.0])]
   (count (f (generate (rel 1.0) (fn [p] 1.0)))))

@@ -76,6 +76,16 @@ Ein Record, ein Enum mit Payload, eine Sammlung, ein `Id` und alles andere ist k
 (hash (first [1 2]))
 ```
 
+`hash` gibt ein `Int` und `hash-float` eine `Float`: Mit einem Wert des anderen Typs zusammen ist jedes ein Fehler des Typs ([[NUM-05]]):
+
+```fuga finding=E-TYP-09@1
+(+ (hash 7) 0.5)
+```
+
+```fuga finding=E-TYP-09@1
+(+ (hash-float 7) (hash 7))
+```
+
 `x…` heißt ein Argument oder mehr:
 
 ```fuga finding=E-AUFRUF-01@1
