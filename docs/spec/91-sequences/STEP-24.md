@@ -57,7 +57,7 @@ def go_repeat(node, ago, env, run):
     cell = (node.path, LEFT)
     left = run.cells.get(cell)
     if times is not None and left is None:                # it comes to the repeat now, or a swap wrote it around the step (STEP-35)
-        left = go(times, ago or 0, env, run).answer - 1
+        left = go(times, ago, env, run).answer - 1
         if left < 0 and ago is not None:
             return Past(ago)
     while True:

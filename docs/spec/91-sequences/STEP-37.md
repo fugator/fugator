@@ -33,6 +33,22 @@ Ein Operator, der `(entered?)` liest, fragt nach dem Schritt, in dem sein Aufruf
 (sequence (repeat (stay (frisch) :for 0.0333)))
 ```
 
+Auch in einem Schritt, der dauert, tritt der Kontext mit dem Schritt ein. In dem Tick, in dem er endet, läuft er noch, und der nächste beginnt in demselben:
+
+```fuga clean effects=1->p,2->p,2->p;1->p,2->p
+(sequence
+  (repeat
+    (reset-when false
+      (do (send (if (entered?) 1 2) -> p) (sequence (wait 0.03))))))
+```
+
+Ein `fn` liest `(entered?)` dort, wo er steht, und nicht in dem Schritt, der ihn aufruft; der Prüfer sagt es wie bei einem Zweig ([[FN-18]]):
+
+```fuga finding=W-HINWEIS-03@2 value=true,false,false
+(let [f (fn [] (entered?))]
+  (sequence (stay (f))))
+```
+
 ## Modell
 
 ```python
@@ -41,7 +57,6 @@ def context_of_step(node, run):
     run.fresh[(node.path, ENTRY)] = True
 
 
-BRANCHES.append(lambda node, k, facts: k > 0 and noted(node, 'sequences', facts))
-BEGINS_ANEW.append(lambda node, facts: noted(node, 'sequences', facts) or any(
-    node is n and what not in ('waits', 'lasts', None) for s, steps in sequences(facts) for what, n in steps))    # STEP-18
+BRANCHES.append(lambda node, k, facts: noted(node, 'sequences', facts))
+BEGINS_ANEW.append(lambda node, facts: noted(node, 'sequences', facts) or any(node is n for s, steps in sequences(facts) for what, n in steps))    # STEP-18
 ```

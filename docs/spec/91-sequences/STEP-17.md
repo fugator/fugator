@@ -42,3 +42,24 @@ Eine Funktion ist als Wert ausgeschlossen, wie an einem `if` ([[IF-04]]):
 ```fuga finding=E-FUNKTION-01@1
 (let [g (sequence (stay (fn [x] (+ x 1))))] (g 1))
 ```
+
+Ein Schritt, der dauert, hat keinen Wert, den er weitergäbe; solange der Ablauf in ihm steht, ist sein Wert `()` ([[STEP-28]]):
+
+```fuga finding=E-TYP-09@1
+(sequence (sequence (wait 0.05)) (stay 1))
+```
+
+Auch ein Raster kann der Wert sein. Ob zwei Raster einen gleichen Typ haben, sieht der Prüfer nur, wo der Text ihn zeigt, und sonst hält das Modell an ([[67-rasters]]). Das Bild ist hier drei Ticks lang weiß und dann schwarz; `readback` liefert jedes einen Tick später:
+
+```fuga clean value=0.0,1.0,1.0,1.0,0.0 size=2x1
+(readback
+  (mean (sequence (stay (generate (rel 1.0) (fn [p] 1.0)) :for 0.05)
+                  (stay (generate (rel 1.0) (fn [p] 0.0))))
+    :else 0.0)
+  0.0 :latest)
+```
+
+```fuga clean open=raster-signatures size=2x1
+(sequence (stay (generate (rel 1.0) (fn [p] 1.0)) :for 0.05)
+          (stay (generate (vox 2 1 1) (fn [p] 1.0))))
+```

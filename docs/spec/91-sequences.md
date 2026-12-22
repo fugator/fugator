@@ -22,21 +22,20 @@ needs:
   - "[[65-stored]]"
   - "[[66-gpu]]"
   - "[[69-swap]]"
-  - "[[70-modules]]"
-  - "[[71-incremental]]"
   - "[[73-library]]"
   - "[[74-time]]"
+  - "[[71-incremental]]"
 ---
 # Abläufe
 
 Ein Ablauf ist „tu das, warte, tu das“: Licht an, zwei Sekunden warten, Tür auf. Das Kapitel bringt die Regeln des Pakets Abläufe ([[ADR-0134]]) und mit ihnen die Form `sequence`; `kern.md` 10.3 führte das Thema als offene Gruppe NI. Ein Ablauf darf auch einen Wert haben. Dann sagt er, was gerade gilt, und der Rest des Programms leitet Licht und Bild daraus ab, mit den Formen, die es gibt; hier geht das Licht, während der Film läuft, in drei Bildern aus und danach wieder an:
 
-```fuga clean value=1.0,1.0,1.0,0.6666666865348816,0.3333333432674408,0.0,0.0,0.3333333432674408,0.6666666865348816,1.0
+```fuga clean value=1.0,1.0,1.0,0.6666666269302368,0.3333333134651184,0.0,0.0,0.0,0.0,0.3333333730697632,0.6666667461395264,1.0,0.6666666269302368
 (defenum Phase (Bereit) (Film))
 (let [phase (sequence
               (repeat
-                (stay (Bereit) :for 0.03333)
-                (stay (Film) :for 0.0666)))]
+                (stay (Bereit) :for 0.05)
+                (stay (Film) :for 0.1)))]
   (xfade phase :time 0.05
     ((Bereit) 1.0)
     ((Film) 0.0)))
@@ -84,13 +83,13 @@ def waiting_parts(node):
 
 
 def repeat_parts(node):
-    """The expression behind :times, or None, and the steps of a repeat; None where it is not written as (repeat :times n s …)."""
+    """The expression behind :times, or None, and the steps of a repeat; None where a word does not stand as in (repeat :times n s …)."""
     times, steps = None, node.items[1:]
     if steps and is_keyword(steps[0]):
-        if steps[0].text != ':times' or len(steps) < 2:
+        if steps[0].text != ':times' or len(steps) < 3:
             return None
         times, steps = steps[1], steps[2:]
-    return (times, steps) if steps else None
+    return times, steps
 
 
 def expressions_of(node):
@@ -123,18 +122,8 @@ def scan_group(node, scope, owner, facts):
         malformed_step(node, facts)
         return
     facts.note(head, node)
-    times, steps = repeat_parts(node) if head == 'repeat' else (None, node.items[1:])
-    for e in ([] if times is None else [times]) + list(steps):
+    for e in node.items[1:]:
         scan(e, scope, owner, facts)
-
-
-@form('wait')
-@form('wait-for')
-@form('stay')
-@form('repeat')
-@form('together')
-def eval_step_elsewhere(node, env, run):
-    raise AssertionError(f'{node.items[0].text} has no value of its own; the checker reports it outside a sequence (STEP-03)')
 
 
 KERN_FORMS.extend([*STEP_WORDS, 'repeat', 'together'])    # they stand in no chain of |> (DEFOP-32)
@@ -168,7 +157,7 @@ def ways(node, facts):
     head = head_of(node) if noted(node, 'forms', facts) else None
     if head == 'let' and let_parts(node):
         return let_parts(node)[1], (let_parts(node)[2],)
-    if head == 'do' and len(node.items) > 1:
+    if head == 'do':
         return (), (node.items[1:],)
     if head == 'if' and len(node.items) == 4:
         return node.items[1:2], (node.items[2:3], node.items[3:])
@@ -231,7 +220,6 @@ PLACE = '(sequence)'      # the cell of a sequence that has begun: RUNNING_ON, a
 RUNNING_ON = 'läuft'
 STANDS = '(stands)'       # the cell of a step a sequence stands in: the time since the step began
 LEFT = '(left)'           # the cell of a repeat with :times: how many rounds come after this one
-LATEST = '(latest)'       # the cell of a together: how long ago the last of the parts that have ended did
 FROM = '(from)'           # what a step that lasts tells its sequence in the tick in which it begins: how long before the tick (STEP-28)
 
 
@@ -251,7 +239,7 @@ class Stands:
 @functools.lru_cache(maxsize=32)
 def roles(trees):
     """For the run: ('role', the place of a step) -> its role, and for one that lasts the place of its sequence."""
-    if not any(is_call(n) and n.items[0].text == 'sequence' for tree in trees for n in nodes_in(tree)):
+    if 'sequence' not in {n.items[0].text for tree in trees for n in nodes_in(tree) if is_call(n)}:
         return {}
     facts = facts_of(trees)
     return {('role', written_at(node, facts)): (what, lasting(node, facts) if what == 'lasts' else None)
@@ -286,8 +274,8 @@ def through(steps, ago, env, run):
 
 
 def still_in(node, run):
-    """Does the sequence stand in this node since an earlier tick?"""
-    return any(name == STANDS and lies_in(place, node.path) for place, name in run.cells)
+    """Does the sequence stand in this node since an earlier tick? Only then does a cell lie in it (STEP-18)."""
+    return any(lies_in(place, node.path) for place, name in run.cells)
 
 
 def go(step, ago, env, run):
@@ -375,7 +363,6 @@ def type_step(step, value, stays, t):
             gives(UNIT_TYPE, node, value, stays, t)
     else:
         type_ways(node, what, value, stays, t)
-        t.types[node.path] = UNIT_TYPE
 
 
 def gives(typ, node, value, stays, t):
@@ -396,7 +383,7 @@ def type_ways(node, what, value, stays, t):
         elif what == 'match':
             type_patterns(node, got, t)
         else:
-            t.expect(INT if what == 'repeat' else BOOL, got, a.line, ':times' if what == 'repeat' else f'die Bedingung von {what}')
+            t.expect(*((INT, got, a.line, ':times') if what == 'repeat' else (BOOL, got, a.line, f'die Bedingung von {what}')))
     for way in on:
         for s in way:
             type_step(s, value, stays, t)
@@ -413,7 +400,7 @@ def type_waiting(node, value, stays, t):
     """A waiting step: its times are Float, what it waits for is a Bool or an Option; its type is that of its answer."""
     first, options = waiting_parts(node)
     head = node.items[0].text
-    gives(type_of(first, t) if head == 'stay' else UNIT_TYPE, first if head == 'stay' else node, value, stays, t)
+    gives(*((type_of(first, t), first) if head == 'stay' else (UNIT_TYPE, node)), value, stays, t)
     for e in [first] if head == 'wait' else [options[w] for w in (':for', ':timeout') if w in options]:
         t.expect(FLOAT, type_of(e, t), e.line, f'die Zeit von {head}')
     until = first if head == 'wait-for' else options.get(':until')

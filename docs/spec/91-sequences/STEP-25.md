@@ -75,6 +75,12 @@ Von einem `repeat :times` im Inneren weiß der Prüfer nur bei einer Zahl im Tex
 (sequence (repeat (repeat :times 1 (send 1 -> p) (wait 0.0))))
 ```
 
+Ein `repeat` ohne `:times` geht immer durch seine Schritte:
+
+```fuga clean value=1,1,1,2,2,2,1
+(sequence (repeat (repeat (stay 1 :for 0.05) (stay 2 :for 0.05))))
+```
+
 Ein Aufruf zählt mit den Schritten seines Ablaufs ([[STEP-28]]):
 
 ```fuga clean effects=1->p,-,1->p

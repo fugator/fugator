@@ -53,7 +53,7 @@ Weil er in jedem Tick läuft, sieht ein `reset-when` um ihn jedes Mal seine Bedi
 def go_on(node, sequence, ago, env, run):
     """A step that lasts: it runs in this tick like any expression, and ends with its sequence, which stands at this place."""
     context_of_step(node, run)
-    run.fresh[(node.path, STANDS)] = 0
+    run.fresh[(node.path, STANDS)] = RUNNING_ON
     if ago is not None:
         run.fresh[(sequence, FROM)] = ago
     evaluate(node, env, run)

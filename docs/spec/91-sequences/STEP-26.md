@@ -40,9 +40,7 @@ Ein Teil, der nicht wartet, hat gleich geendet; ohne Warteschritt in irgendeinem
 
 ```python
 def go_together(node, ago, env, run):
-    cell, ends, still = (node.path, LATEST), [], False
-    if ago is None and cell in run.cells:
-        ends.append(run.cells[cell] + tick_dt(node.path, run))
+    ends, still = [], False
     for part in node.items[1:]:
         if ago is None and not still_in(part, run):      # it has ended
             continue
@@ -51,9 +49,5 @@ def go_together(node, ago, env, run):
             still = True
         else:
             ends.append(end.ago)
-    if not still:
-        return Past(min(ends))
-    if ends:
-        run.fresh[cell] = min(ends)
-    return Stands()
+    return Stands() if still else Past(min(ends))
 ```

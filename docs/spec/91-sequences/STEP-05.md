@@ -67,6 +67,12 @@ Ein Warteschritt in der Bedingung zählt ebenso als Schritt, der warten kann; mi
 
 Was in keinem Zweig warten kann, ist eine Handlung ([[STEP-06]]).
 
+Fehlt dem `match` ein Zweig, hält das Modell an wie sonst auch ([[MATCH-06]]):
+
+```fuga clean open=holes
+(sequence (match (Some 1) ((Some x) (wait 1.0))))
+```
+
 ## Modell
 
 ```python
@@ -83,7 +89,7 @@ def go_if(node, ago, env, run):
 
 def go_do(node, ago, env, run):
     if head_of(node) == '|>':                            # a chain that ends in a do (REWRITE-02)
-        node = piped(node, lambda e: e.items[0].text in KERN_FORMS and e.items[0].text not in env.places)
+        node = chained(node, env)
     return through(node.items[1:], ago, env, run)
 
 

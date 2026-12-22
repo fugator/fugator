@@ -69,6 +69,21 @@ Als Anzahl eines `repeat` steht auch keiner:
 (sequence (repeat :times (wait-for (Some 2)) (wait 0.0)))
 ```
 
+Was in einem Schritt am falschen Ort steht, prüft `check` trotzdem, und eine Folge des ersten Fehlers meldet er nicht:
+
+```fuga finding=E-ABLAUF-01@1,E-TYP-09@2
+(+ 1 (repeat
+  (+ 1 true)))
+```
+
+```fuga finding=E-ABLAUF-01@1,E-AUFRUF-02@1
+(wait None)
+```
+
+```fuga finding=E-ABLAUF-01@1,E-AUFRUF-02@1
+(repeat None)
+```
+
 ## Modell
 
 ```python

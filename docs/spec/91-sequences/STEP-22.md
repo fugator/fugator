@@ -50,6 +50,13 @@ Ein `prev` auf den Namen liest in dem Tick, in dem er an der Bindung ankommt, de
       (stay (send (prev x 9) -> p) :for 0.05))))
 ```
 
+Ein `prev` auf den Namen liest seine Zelle wie sonst ([[PREV-02]]), auch wo ein Muster ihn bindet und außerhalb ein anderes `x` steht; im ersten Tick steht darin noch nichts:
+
+```fuga clean value=5,55,55
+(let [x 9]
+  (sequence (match (Some 5) ((Some x) (stay (+ x (* 10 (prev x 0))))) ((None) (stay 0)))))
+```
+
 ## Modell
 
 ```python
@@ -64,7 +71,7 @@ def go_let(node, ago, env, run):
         if ago is None and not still_in(e, run):
             if is_blank(n):
                 continue
-            value = run.cells[cell] if cell in run.cells else go(e, 0, inner, run).answer    # STEP-35
+            value = run.cells[cell] if cell in run.cells else go(e, ago, inner, run).answer    # STEP-35
         else:
             end = go(e, ago, inner, run)
             if isinstance(end, Stands):

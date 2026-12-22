@@ -32,6 +32,14 @@ Ein Körper dauert, wenn sein letzter Ausdruck dauert; hier rechnet der Operator
 (sequence (huelle 0.0333) (send 1 -> p))
 ```
 
+Ein `do` mit einem einzigen Ausdruck ist dieser Ausdruck:
+
+```fuga clean effects=-,-,-,1->p,-
+(defop kurz [] -> Unit
+  (do (sequence (wait 0.05))))
+(sequence (kurz) (send 1 -> p))
+```
+
 Steht der Ablauf nicht am Ende des Körpers, dauert der Aufruf nicht, und der Ablauf liefe nicht weiter ([[STEP-29]]):
 
 ```fuga finding=E-ABLAUF-01@3
@@ -66,7 +74,7 @@ def lasting(node, facts, seen=()):
     if noted(node, 'sequences', facts):
         return node.path
     head = head_of(node) if noted(node, 'forms', facts) else None
-    if head == 'let' and let_parts(node) or head in ('do', 'reset-when') and len(node.items) > 2:
+    if head == 'let' and let_parts(node) or head in ('do', 'reset-when') and len(node.items) > 1:
         return lasting(written_out(node.items[-1], facts), facts, seen)
     callee = next((defop for call, defop in operator_calls(facts) if call is node), None)
     if callee is None or callee.path in seen:

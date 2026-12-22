@@ -55,3 +55,21 @@ Auch was in einem Schritt steht und nicht neu gerechnet werden muss, findet er s
 - - L S S S  (count [1 2])
 - - L S S S  [1 2]
 ```
+
+Zustand außerhalb des Ablaufs und Zustand in einem Schritt verwechselt der Swap nicht, auch wo beide gleich heißen. Mit dem Schritt verliert der Ablauf seinen Zähler `x`, und der andere zählt weiter:
+
+```fuga clean value=11,22,33,40,50,60
+(+ (sequence (stay (let [x (+ (prev x 0) 1)] x)))
+   (let [x (+ (prev x 0) 10)] x))
+;; === swap 3 confirm
+(+ (sequence (stay 0))
+   (let [x (+ (prev x 0) 10)] (+ x 0)))
+```
+
+Ebenso ein Name, den der Ablauf hält, und derselbe Name in einem seiner Schritte:
+
+```fuga clean value=1,2,5,50,50
+(sequence (stay (let [x (+ (prev x 0) 1)] x) :for 0.0333) (let [x 5] (stay x :step b)))
+;; === swap 3
+(sequence (stay 0 :for 0.0333) (let [x 5] (stay (* 10 x) :step b)))
+```

@@ -42,7 +42,21 @@ Mit einem Schritt endet auch sein Zustand; was außerhalb des Ablaufs steht und 
 (sequence (stay (zaehler) :for 0.05) (stay (zaehler)))
 ```
 
-Ein `if` in einem Schritt ist ein Zweig wie sonst:
+Ebenso wenig ist es der Zweig eines `if`, das ein Schritt ist oder in einer Handlung steht:
+
+```fuga clean value=1,2,3,1,2
+(defop zaehler [] -> Int
+  (let [k (+ (prev k 0) 1)] k))
+(sequence (if true (stay (zaehler) :for 0.05) (stay 0 :for 0.05)) (stay (zaehler)))
+```
+
+```fuga finding=W-HINWEIS-26@3 effects=1->p,-
+(defop zaehler [] -> Int
+  (let [k (+ (prev k 0) 1)] k))
+(sequence (if true (send (zaehler) -> p) (send (zaehler) -> p)))
+```
+
+Ein `if` in einem Warteschritt ist ein Zweig wie sonst:
 
 ```fuga clean open=instances
 (defop zaehler [] -> Int

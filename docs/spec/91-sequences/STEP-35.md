@@ -48,6 +48,16 @@ Auf ein Warten, das nie begonnen hat, gibt es keine Antwort. Der Swap braucht ei
   (sequence (let [f (wait-for (if (> n 2) (Some 5) (None)))] (wait 0.05) (send f -> p))))
 ```
 
+Stehen mehrere Abläufe im Programm, zählt für jeden sein eigener Weg; hier fehlt dem zweiten die Antwort, und die alte Fassung läuft weiter:
+
+```fuga clean effects=-,-,-,7->p,-
+(let [a (sequence (wait 0.05) (wait 1.0))]
+  (sequence (wait 0.05) (send 7 -> p)))
+;; === swap 2
+(let [a (sequence (wait 0.05) (wait 1.0))]
+  (sequence (let [f (wait-for (Some 8))] (wait 0.05) (send f -> p))))
+```
+
 ## Modell
 
 ```python
@@ -63,7 +73,7 @@ def names_known(place, cells, side):
         if what == 'let' and lies_in(step, node.path):
             names, exprs, body = let_parts(node)
             needed += [(node.path, n.text) for n, e in zip(names, exprs) if not is_blank(n) and noted(e, 'waiting-steps', side.facts)
-                       and not lies_in(step, e.path) and (step[len(node.path)] > 1 or e.path < step)]
+                       and e.path < step and not lies_in(step, e.path)]
         if what == 'match':
             needed += [(branch_place(node, k), n.text) for k, (pattern, e) in enumerate(match_parts(node)[1])
                        if lies_in(step, branch_place(node, k)) for n in pattern_names(pattern)]

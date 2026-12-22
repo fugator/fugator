@@ -104,30 +104,37 @@ Kommt sein Text zweimal vor, zählt nur die Stelle:
 
 Im letzten Beispiel steht vor ihm nicht mehr dasselbe, und die alte Fassung läuft weiter.
 
+Haben zwei Schritte denselben Namen, sind sie ein Paar, auch wenn aus dem Warten auf eine Zeit eines auf eine Bedingung wird:
+
+```fuga clean effects=-,-,-,-,-,-,-,1->p,-
+(let [n (+ (prev n -1) 1)]
+  (sequence (wait 0.05) (wait 0.1 :step a) (send 1 -> p)))
+;; === swap 5
+(let [n (+ (prev n -1) 1)]
+  (sequence (send 9 -> p) (wait 0.05) (wait-for (= n 7) :step a) (send 1 -> p)))
+```
+
+Fehlt in der neuen Fassung der ganze Ablauf, ist auch seine Stelle verloren; kommt er wieder, beginnt er von vorn:
+
+```fuga clean value=0,0,0,1,7,7,0,0,0
+(sequence (stay 0 :for 0.05) (stay 1))
+;; === swap 4 confirm
+7
+;; === swap 6
+(sequence (stay 0 :for 0.05) (stay 1))
+```
+
 ## Modell
 
 ```python
 APART['sequence'] = 1
-HOLDING.extend(['repeat', 'together'])
 OF_BRANCH.append(STANDS)
 KEPT.append(lambda facts: {(place, name) for place, name, e in held_names(facts)})
 
 
 def before_it(whole, step):
-    """What stands before the step in this sequence: its leaves and brackets, in the order of the text."""
-    out = []
-
-    def reads_to(node):
-        if node.path == step.path:
-            return True
-        out.append(node.open if isinstance(node, Seq) else node.text)
-        if isinstance(node, Seq):
-            if any(reads_to(item) for item in node.items):
-                return True
-            out.append(CLOSING[node.open])
-        return False
-    reads_to(whole)
-    return out
+    """What stands before the step in this sequence: each bracket and leaf with its place in it, in the order of the text."""
+    return [(n.path[len(whole.path):], n.open if isinstance(n, Seq) else n.text) for n in nodes_in(whole) if n.path < step.path]
 
 
 def keys_of_steps(place, side):

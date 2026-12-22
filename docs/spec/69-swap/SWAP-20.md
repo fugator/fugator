@@ -236,7 +236,7 @@ Fallen die äußeren Formen weg, bleibt den inneren die Reihenfolge:
 ## Modell
 
 ```python
-HOLDING = ['let', 'if', 'when', 'match', 'xfade', 'prev', 'every-when', 'pulse-every', 'retain']    # the forms whose state a Stelle may fail to tell
+HOLDING = ('let', 'if', 'when', 'match', 'xfade', 'prev', 'every-when', 'pulse-every', 'retain')    # the forms whose state a Stelle may fail to tell
 
 
 def home(around, forms, pairs):

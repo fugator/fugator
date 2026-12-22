@@ -59,6 +59,12 @@ Ein `prev` auf einen Namen von außerhalb ist kein Zustand des Ablaufs, und eine
 
 Der Ausdruck eines Warteschritts rechnet weiter, solange er wartet, und bekommt keinen Hinweis ([[STEP-12]]).
 
+Stehen mehrere Zustände in einer Handlung, bleibt es ein Hinweis:
+
+```fuga finding=W-HINWEIS-26@1 effects=2->p,-
+(sequence (send (+ (let [a (+ (prev a 0) 1)] a) (let [b (+ (prev b 0) 1)] b)) -> p))
+```
+
 ## Modell
 
 ```python

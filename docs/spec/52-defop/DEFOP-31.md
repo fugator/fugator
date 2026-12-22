@@ -140,7 +140,12 @@ def scan_pipe(node, scope, owner, facts):
     scan(whole, scope, owner, facts)
 
 
+def chained(node, env):
+    """The call a chain stands for in the run."""
+    return piped(node, lambda e: e.items[0].text in KERN_FORMS and e.items[0].text not in env.places)    # no program binds a core form (LET-10)
+
+
 @form('|>')
 def eval_pipe(node, env, run):
-    return evaluate(piped(node, lambda e: e.items[0].text in KERN_FORMS and e.items[0].text not in env.places), env, run)    # no program binds a core form (LET-10)
+    return evaluate(chained(node, env), env, run)
 ```

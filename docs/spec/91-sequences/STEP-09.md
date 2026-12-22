@@ -40,6 +40,12 @@ In einer Island mit 30 Ticks je Sekunde sind 0.1 Sekunden drei Ticks, also sechs
 (port a o)
 ```
 
+Eine Zeit ist ein `Float`:
+
+```fuga finding=E-TYP-09@1
+(sequence (wait true))
+```
+
 ## Modell
 
 ```python

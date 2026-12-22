@@ -35,7 +35,7 @@ Nach einem `together` zählt der Teil, dessen Zeit zuletzt abläuft, gleich an w
 [0, 7, 15, 22, 30, 37]
 ```
 
-Endet ein Warteschritt durch sein `c`, beginnt der nächste mit dem Tick. Hier endet der erste in Tick 2, und 0.025 Sekunden sind gut anderthalb Bilder, also zwei; ein Rest zählt nicht mit:
+Endet ein Warteschritt durch sein `c`, beginnt der nächste mit dem Tick. Hier endet der erste in Tick 2, und 0.026 Sekunden sind gut anderthalb Bilder, also zwei; ein Rest zählt nicht mit:
 
 ```fuga clean effects=-,-,-,-,1->p
 (let [n (+ (prev n -1) 1)]
@@ -47,4 +47,16 @@ Mehr als ein `tick-dt` holt er nicht auf. Hier fällt die Zeit in Tick 5 auf 0 (
 ```fuga clean effects=-,-,-,-,-,1->p,-,2->p,-
 (let [n (+ (prev n -1) 1)]
   (sequence (wait (if (< n 5) 1.0 0.0)) (send 1 -> p) (wait 0.05) (send 2 -> p)))
+```
+
+Ein Ablauf beginnt mit seinem ersten Tick, und nach einem `c` beginnt der nächste Schritt genau mit dem Tick, ohne Rest:
+
+```pycon
+>>> trees, cells = read('(sequence (wait-for true) (stay 1))'), {}
+>>> for k in range(3):
+...     wert, cells, wirkungen = tick(trees, cells)
+...     print([seit for (stelle, name), seit in cells.items() if name == STANDS])
+[0]
+[0]
+[4233600000]
 ```
