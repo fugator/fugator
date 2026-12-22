@@ -252,6 +252,18 @@ GPU_BODIES.append(pool_bodies)
 
 Wie weit eine Rechnung auf der GPU von dieser Bedeutung abweichen darf, sagt die Annahme [[AN-03]] in [[80-guarantees]].
 
+Geht eine Rechnung in einen Vergleich, kann eine winzige Abweichung viel ausmachen. Wo sie das darf, sagen die nächsten fünf:
+
+![[GPU-74]]
+
+![[GPU-75]]
+
+![[GPU-76]]
+
+![[GPU-77]]
+
+![[GPU-78]]
+
 ![[NR-100]]
 
 ![[GPU-17]]
