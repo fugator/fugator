@@ -228,7 +228,8 @@ def on_gpu(cells, side):
     """A swap does not take over a value on the GPU yet (box gpu-state)."""
     for (place, name), value in cells.items():
         if isinstance(value, Raster):
-            raise Unspecified('gpu-state', f'die Zelle in Zeile {node_at(side.facts, written(place)).line} hält einen Wert auf der GPU')
+            at = tuple(k for k in written(place) if not isinstance(k, tuple))     # the cell of an element: its for-each
+            raise Unspecified('gpu-state', f'die Zelle in Zeile {node_at(side.facts, at).line} hält einen Wert auf der GPU')
 
 
 def called(places, facts):
@@ -337,6 +338,14 @@ Ein Wert auf der GPU in einer Zelle hält am Kasten `gpu-state` an:
 ;; === swap 2
 (let [s (+ (prev s (generate (rel 1.0) (fn [p] 0.0))) 2.0)]
   s)
+```
+
+Ebenso die Zelle eines Elements, das ein `for-each` über einer Liste von Rastern hält:
+
+```fuga clean open=gpu-state size=2x2 ticks=4
+(for-each [r [(generate (rel 1.0) (fn [p] 1.0))]] r)
+;; === swap 2
+(for-each [r [(generate (rel 1.0) (fn [p] 1.0))]] r)
 ```
 
 ## Was ein Swap ändert

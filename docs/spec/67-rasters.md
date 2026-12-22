@@ -587,6 +587,16 @@ Ebenso im `:default` eines `Control`, auch wenn niemand es liest:
 1
 ```
 
+Ebenso ein `draw` mit `:depth true`, auch wo der Text an seinem Wert kein Raster zeigt ([[DRAW-21]]):
+
+```fuga open=island-rasters size=2x1
+(Control c :default
+  (let [b (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :depth true
+                :fragment (fn [f i] (rgb 1.0 1.0 1.0)))]
+    b.depth))
+(control c)
+```
+
 In `main` rechnet dasselbe:
 
 ```fuga clean value=2x1[0.5;0.5] size=2x1
@@ -635,10 +645,13 @@ def in_uncalled_defop(node, facts):
             and not any(lies_in(node.path, place) for place in main_reach(facts)))
 
 
+ON_GPU = set()            # heads whose value lies on the GPU also where the text shows no raster in it (77-draw)
+
+
 def rasters_in_islands(facts):
     for _, places in island_reach(facts):
         found = [n for n in calls_of(facts, lambda head: True) if any(lies_in(n.path, place) for place in places)
-                 and (built_in(n, facts) in ('rel', 'readback') or shown(n, facts) is not None)]
+                 and (built_in(n, facts) in ('rel', 'readback') or built_in(n, facts) in ON_GPU or shown(n, facts) is not None)]
         if found:
             leave_open(facts, 'island-rasters', f'eine Island außer main oder der :default eines Control erreicht in Zeile {found[0].line} (rel k), einen Wert auf der GPU oder readback')
 

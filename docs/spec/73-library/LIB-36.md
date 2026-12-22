@@ -77,6 +77,8 @@ def dot_type(args, node, t):
 
 
 def dot(a, b):
+    if components(a) is None or components(b) is None:      # the type of p in a delegate the checker does not know
+        not_modelled('raster-signatures', f'dot mit {show_value(a)} und {show_value(b)}')
     products = [BASE['*'](x, y) for x, y in zip(components(a), components(b))]
     total = products[0]
     for p in products[1:]:

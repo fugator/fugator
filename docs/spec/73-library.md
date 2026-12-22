@@ -53,9 +53,13 @@ def library_typed(head, node, t, least, most, typed):
 
 
 def library_values(head, node, env, run):
-    """The values of the arguments of a call of a name of the library. A raster does not come here: the checker stops
-    at it (library_types), and one of another island stops earlier (box island-rasters in 67-rasters)."""
-    return [evaluate(a, env, run) for a in node.items[1:]]
+    """The values of the arguments of a call of a name of the library. Over a raster the checker stops (library_types),
+    and one of another island stops earlier (box island-rasters in 67-rasters); where the checker does not see the
+    raster, as at the value of sample, the model stops the same way."""
+    values = [evaluate(a, env, run) for a in node.items[1:]]
+    if any(isinstance(v, Raster) for v in values):
+        not_modelled('library', f'{head} über einem Raster in Zeile {node.line}')
+    return values
 
 
 def scan_arguments(node, scope, owner, facts):
@@ -135,6 +139,16 @@ Auch wo der Prüfer den Typ eines Arguments erst kennt, wenn die Gebräuche eine
 ```fuga clean open=library size=2x1
 (let [f (fn [x] (abs x))]
   (f (generate (rel 1.0) (fn [p] 1.0))))
+```
+
+Wo der Prüfer den Typ nicht kennt, etwa am Wert von `sample` (Kasten `raster-signatures` in [[67-rasters]]), hält das Modell beim Rechnen ebenso an:
+
+```fuga clean open=library size=2x1
+(abs (sample (generate (rel 1.0) (fn [p] (- p.uv.x 1.5))) (vec2 0.5 0.5)))
+```
+
+```fuga clean open=library size=2x1
+(max 0.0 (sample (generate (rel 1.0) (fn [p] p.uv.x)) (vec2 0.5 0.5)))
 ```
 
 Ist der Typ dann einer, den nur die Bibliothek kennt, prüft der Prüfer dort nicht weiter. Hier hält das Modell erst am Gerät an (Kasten `sources` in [[61-ports]]):
