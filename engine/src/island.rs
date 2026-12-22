@@ -13,6 +13,7 @@ use crate::effect::Goal;
 use crate::port::{Entry, Owner, Post, Turn};
 use crate::read::Tree;
 use crate::scope::Scoped;
+use crate::source::{Script, Show};
 use crate::{Input, Recording, Tick};
 
 /// The units of show time in a second (ISLAND-01).
@@ -36,7 +37,6 @@ impl Clock {
     /// The clock of a screen, and without one 60 ticks in a second (ISLAND-23).
     pub(crate) const DISPLAY: Clock = Clock::raster(60);
     /// The clock of the island `show` (PORT-27).
-    #[expect(dead_code)]
     pub(crate) const SHOW: Clock = Clock::raster(120);
 
     pub(crate) const fn raster(rate: i128) -> Clock {
@@ -110,7 +110,7 @@ pub(crate) struct Island {
     pub(crate) body: Vec<usize>,
 }
 
-/// One island in a run, `main` and `show` among them.
+/// One island in a run, `main` among them; `show` is a [`Show`].
 struct Running<'s> {
     owner: Owner,
     name: &'s str,
@@ -130,6 +130,7 @@ pub(crate) fn run(
     scoped: &Scoped,
     checked: &Checked,
     recording: &Recording,
+    script: &Script<'_>,
 ) -> Result<Vec<Tick>, &'static str> {
     let main = Running {
         owner: Owner::Main,
@@ -154,20 +155,26 @@ pub(crate) fn run(
         });
     }
     running.sort_by_key(|island| island.name);
+    let mut show = Show::begin(tree, scoped, checked, script)?;
     let mut post = Post::new(tree, scoped)?;
     let mut ticks = Vec::new();
     let mut wanted = 0;
     for input in recording.inputs() {
         match input {
             Input::Tick => wanted += 1,
+            Input::Script(_) => continue,
         }
         // Every tick that begins before the next one of `main` does.
         let end = Clock::DISPLAY.begins(wanted);
         loop {
             let begins = |island: &Running<'_>| island.clock.begins(island.begun);
             let now = running.iter().map(begins).min().expect("main runs");
+            let now = show.iter().map(Show::begins).fold(now, i128::min);
             if now >= end {
                 break;
+            }
+            if let Some(show) = show.as_mut().filter(|show| show.begins() == now) {
+                show.turn(&mut post)?;
             }
             for island in &mut running {
                 while begins(island) == now {

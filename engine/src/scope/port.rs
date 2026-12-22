@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 
 use super::effect::{is_declaration, is_output};
+use super::source::is_source;
 use super::{Context, Role, Scoped, Step, Walk, finding};
 use crate::Finding;
 use crate::calls::LARGE;
@@ -12,7 +13,10 @@ use crate::effect::{SIGNATURES, head_of};
 use crate::island::Island;
 use crate::leaf::{self, Kind};
 use crate::part;
-use crate::port::{Element, Entry, How, Options, Output, Owner, Read, TYPE_AT_A_PORT, to_input};
+use crate::port::{
+    ALL_AT_A_CONTROL, AT_A_TRIGGER, Element, Entry, How, Options, Output, Owner, Read,
+    TYPE_AT_A_PORT, to_input,
+};
 use crate::read::{Bracket, Item, Tree};
 
 /// How many nodes the walks along calls visit for one program before the engine stops.
@@ -32,6 +36,9 @@ impl Walk<'_, '_> {
             };
             if head == Some("defisland") || is_declaration(tree, top) {
                 self.out.unread.insert(top);
+                if let Some(head) = head.filter(|head| is_source(head)) {
+                    self.source(top, head, children);
+                }
             } else if head != Some("defop") {
                 mains.push(top);
             }
@@ -182,7 +189,7 @@ impl Walk<'_, '_> {
     }
 
     /// Pairs of a keyword and a value.
-    fn pairs(&self, rest: &[usize]) -> Option<Vec<(&str, usize)>> {
+    pub(super) fn pairs(&self, rest: &[usize]) -> Option<Vec<(&str, usize)>> {
         rest.chunks(2)
             .map(|pair| {
                 let &[word, value] = pair else {
@@ -194,7 +201,7 @@ impl Walk<'_, '_> {
             .collect()
     }
 
-    fn reader_options(&self, pairs: &[(&str, usize)], known: &[&str]) -> Options {
+    pub(super) fn reader_options(&self, pairs: &[(&str, usize)], known: &[&str]) -> Options {
         let mut out = Options::default();
         let mut words = HashSet::new();
         for &(word, value) in pairs {
@@ -248,7 +255,9 @@ impl Walk<'_, '_> {
         };
         let options = self.reader_options(&pairs, &[":read", ":init", ":offset"]);
         self.open_options(&options);
-        if !self.out.outside.knows(source) {
+        if self.out.outside.sources.triggers.contains_key(source) {
+            self.open(AT_A_TRIGGER);
+        } else if !self.out.outside.knows(source) {
             self.open(part::SOURCES);
         }
         self.reader(node, node, source, port, &options, None);
@@ -256,14 +265,14 @@ impl Walk<'_, '_> {
     }
 
     /// A read that is not written as one: nothing in it is read.
-    fn unread(&mut self, node: usize) {
+    pub(super) fn unread(&mut self, node: usize) {
         self.open(SIGNATURES);
         self.out.roles[node] = Role::Broken;
         self.out.order.push(node);
     }
 
     /// What stands under `:init` at a reader counts as the start value of a `prev` does (PORT-31).
-    fn start_value(&mut self, node: usize, init: Option<usize>, context: Context) {
+    pub(super) fn start_value(&mut self, node: usize, init: Option<usize>, context: Context) {
         self.steps.push(Step::Leave(node));
         if let Some(init) = init {
             self.steps.push(Step::Started);
@@ -290,13 +299,19 @@ impl Walk<'_, '_> {
         self.open_options(&entry.options);
         let source = entry.from.map(|from| self.leaf(from).unwrap_or(""));
         let typed = Some((entry.element, entry.events));
+        let triggers = &self.out.outside.sources.triggers;
+        let trigger = source.filter(|&source| triggers.contains_key(source));
         let known = source.is_none_or(|source| self.out.outside.knows(source));
-        if entry.elsewhere || !known {
+        if entry.elsewhere || !known && trigger.is_none() {
             self.open(part::SOURCES);
         }
         match source {
+            // SRC-22.
             Some(source) => {
-                let port = entry.word.clone();
+                let (source, port) = match trigger {
+                    Some(trigger) => ("show", trigger.to_string()),
+                    None => (source, entry.word.clone()),
+                };
                 self.reader(entry.name, entry.node, source, &port, &entry.options, typed);
             }
             // SRC-08.
@@ -341,12 +356,17 @@ impl Walk<'_, '_> {
         let line = self.line(at);
         let output = self.out.outside.output(source, port);
         let mut found = Vec::new();
-        if output.is_none() && self.out.outside.is_island(source) {
-            // PORT-18, PORT-19.
+        if output.is_none() && self.out.outside.has_outputs(source) {
+            // PORT-18, PORT-19, SRC-02.
             found.push(finding("E-PORT-03", line));
         }
         let mut unsure = false;
         let all = options.how == How::All;
+        // A Control read as an output of `show` (PORT-26).
+        let sources = &self.out.outside.sources;
+        if all && output.is_some_and(|output| sources.control(output).is_some()) {
+            self.open(ALL_AT_A_CONTROL);
+        }
         let mut events = all;
         if let Some(output) = output.map(|k| &self.out.outside.outputs[k]) {
             events |= output.events;
@@ -368,7 +388,7 @@ impl Walk<'_, '_> {
             self.unstated(TYPE_AT_A_PORT);
         }
         self.out.roles[node] = Role::Read(self.out.outside.reads.len());
-        self.out.outside.reads.push(Read {
+        self.reads(Read {
             node,
             output,
             events,
@@ -441,7 +461,7 @@ impl Walk<'_, '_> {
                 _ => found.append(&mut more),
             }
         }
-        if paths.visited > MOST_VISITED {
+        if paths.is_large() {
             unsure = Some(LARGE);
         }
         self.out.repeated.append(&mut found);
@@ -455,7 +475,7 @@ impl Walk<'_, '_> {
 }
 
 /// The ways from a body into what it calls.
-struct Paths<'s> {
+pub(super) struct Paths<'s> {
     scoped: &'s Scoped,
     /// For each leaf that is a use of a name, its binding.
     used: Vec<Option<usize>>,
@@ -465,7 +485,7 @@ struct Paths<'s> {
 }
 
 impl<'s> Paths<'s> {
-    fn new(tree: &Tree<'_>, scoped: &'s Scoped) -> Self {
+    pub(super) fn new(tree: &Tree<'_>, scoped: &'s Scoped) -> Self {
         let mut used = vec![None; tree.nodes().len()];
         for of in &scoped.uses {
             used[of.node] = Some(of.binding);
@@ -498,7 +518,7 @@ impl<'s> Paths<'s> {
 
     /// The nodes in these places and in what they reach: the operators they call and the `fn` whose
     /// names they read, also through those.
-    fn reached(&mut self, places: &[usize]) -> Vec<bool> {
+    pub(super) fn reached(&mut self, places: &[usize]) -> Vec<bool> {
         let mut inside = vec![false; self.used.len()];
         let mut todo = places.to_vec();
         while let Some(root) = todo.pop() {
@@ -521,6 +541,11 @@ impl<'s> Paths<'s> {
         }
         inside
     }
+
+    /// Whether the walks have visited too many nodes to say more.
+    pub(super) fn is_large(&self) -> bool {
+        self.visited > MOST_VISITED
+    }
 }
 
 /// The calls that read what is outside or act on it.
@@ -542,28 +567,38 @@ fn starts_in_heads(
             let Some(init) = entry.init else {
                 continue;
             };
-            let has_state = |node: usize| match scoped.roles[node] {
-                Role::Prev { .. } | Role::EveryWhen { .. } | Role::Pulse(_) => true,
-                Role::Call { defop, .. } => scoped.defops[defop].stateful,
-                _ => false,
-            };
-            let mut free = !(init..scoped.ends[init]).any(has_state);
-            let inside = paths.reached(&[init]);
-            for node in (0..inside.len()).filter(|&node| inside[node]) {
-                let role = &scoped.roles[node];
-                let outside = head_of(tree, node).is_some_and(|head| OUTSIDE.contains(&head));
-                if outside && matches!(role, Role::Apply(_) | Role::Call { .. }) {
-                    // A name of the program that is written like such a call.
-                    return Err(SIGNATURES);
-                }
-                free &= !outside && !matches!(role, Role::Entered { .. } | Role::Moment(_));
-            }
-            if !free {
+            if !is_free(tree, scoped, paths, init).ok_or(SIGNATURES)? {
                 found.push(finding("E-FREI-01", tree.nodes()[entry.node].line));
             }
         }
     }
     Ok(found)
+}
+
+/// Whether an expression neither reads nor acts nor has state, and neither does what it calls; none
+/// where a name of the program is written like a call that does.
+pub(super) fn is_free(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    paths: &mut Paths<'_>,
+    of: usize,
+) -> Option<bool> {
+    let has_state = |node: usize| match scoped.roles[node] {
+        Role::Prev { .. } | Role::EveryWhen { .. } | Role::Pulse(_) => true,
+        Role::Call { defop, .. } => scoped.defops[defop].stateful,
+        _ => false,
+    };
+    let mut free = !(of..scoped.ends[of]).any(has_state);
+    let inside = paths.reached(&[of]);
+    for node in (0..inside.len()).filter(|&node| inside[node]) {
+        let role = &scoped.roles[node];
+        let outside = head_of(tree, node).is_some_and(|head| OUTSIDE.contains(&head));
+        if outside && matches!(role, Role::Apply(_) | Role::Call { .. }) {
+            return None;
+        }
+        free &= !outside && !matches!(role, Role::Entered { .. } | Role::Moment(_));
+    }
+    Some(free)
 }
 
 /// EVERY-11: an `every-when` in whose body the tick reads events. The model does not always see
@@ -582,7 +617,11 @@ fn events_in_every_when(
             read || paths.used[node].is_some()
         })
         .collect();
-    if !looked.iter().any(|&node| events[node] == Some(true)) {
+    // A `fired?` reads the events of its trigger, whatever it gives (SRC-20).
+    let fired: Vec<usize> = (0..tree.nodes().len())
+        .filter(|&node| matches!(scoped.roles[node], Role::Fired(_)))
+        .collect();
+    if fired.is_empty() && !looked.iter().any(|&node| events[node] == Some(true)) {
         return (Vec::new(), true);
     }
     let (mut found, mut sure) = (Vec::new(), true);
@@ -592,7 +631,9 @@ fn events_in_every_when(
         };
         let inside = paths.reached(body);
         let mut reads = looked.iter().filter(|&&node| inside[node]);
-        if reads.clone().any(|&node| events[node] == Some(true)) {
+        if fired.iter().any(|&node| inside[node])
+            || reads.clone().any(|&node| events[node] == Some(true))
+        {
             found.push(finding("E-TAKT-01", tree.nodes()[node].line));
         } else if reads.any(|&node| events[node].is_none()) {
             sure = false;

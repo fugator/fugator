@@ -23,6 +23,7 @@ const STORED: &str = "stored";
 /// A block with lines `;; ===`: versions of a program and their runs (ADR-0076).
 pub(crate) const VERSIONS: &str = "versions";
 pub(crate) const MODULES: &str = "modules";
+/// What the packages of the devices and the outputs bring (box `sources` of `61-ports`).
 pub(crate) const SOURCES: &str = "sources";
 /// What `n` of `(pulse-every n)` may be other than an `Int` of at least 1 in the text: the
 /// question NR-88 asks it (`44-every-when`).
@@ -41,8 +42,6 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         "defrecord" | "defenum" | "with" => "records",
         "match" => "match",
         "definterface" | "instance" | "derive" => "interfaces",
-        "defisland" => "islands",
-        "port" | "control" | "Control" => "ports",
         "xfade" | "lerp" | "retain" => "transitions",
         "list" | "range" | "bounded" | "pool" | "count" | "append" | "filter" | "iterate"
         | "fold" | "iterate-until" | "iterate-all" | "any" | "all" | "sum" | "mean" | "min-of"
@@ -52,10 +51,12 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         "generate" | "size-of" | "rel" | "vox" | "select" | "texel" | "sample" => "rasters",
         "Keep" | "Moved" => "swap",
         "module" | "use" => MODULES,
-        "Pen" | "Trigger" | "fired?" => SOURCES,
         // A core form, or a name of the library, without a call: no value the rules give.
         "reset-when" | "every-when" | "every" | "pulse-every" | "entered?" | "fn" | "defop"
-        | "|>" | "send" | "emit" | "nothing" | "when" | "output" => LIBRARY,
+        | "|>" | "send" | "emit" | "nothing" | "when" | "output" | "defisland" | "port"
+        | "control" | "fired?" => LIBRARY,
+        // A declaration that does not stand on the top level.
+        "Control" | "Trigger" | "Pen" => LIBRARY,
         "or" | "and" | ">" | ">=" | "<=" | "min" | "max" | "clamp" | "abs" | "fract" | "round"
         | "ceil" | "floor" | "sqrt" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "rgb" | "rgba" | "vec2" | "vec3" | "ivec2" | "ivec3" | "dot" | "length"

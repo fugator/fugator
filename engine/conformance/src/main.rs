@@ -122,7 +122,7 @@ fn compare_all(verdicts: &str, stops: &str) -> Result<Vec<String>, String> {
             size: case.size,
         };
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            run(&program, &Recording::ticks(case.ticks))
+            run(&program, &Recording::of_block(program.text, case.ticks))
         }));
         let judgement = match outcome {
             Ok(outcome) => judge(&case.said, &outcome),

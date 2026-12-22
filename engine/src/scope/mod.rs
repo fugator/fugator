@@ -13,6 +13,7 @@
 //! - [`effect`]: `send`, `emit`, `output`, `(nothing)` and `when` (`62-effects`);
 //! - [`island`]: `defisland` (`60-islands`);
 //! - [`port`]: `port`, and what goes in and out of an island (`61-ports`);
+//! - [`source`]: Controls, triggers and devices, `control` and `fired?` (`72-sources`);
 //! - [`time`]: `now`, `tick-dt`, `tick-rate`, `seconds` and `cycle` (`74-time`);
 //! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
 //! - [`eager`]: which bindings a tick computes though nobody reads them (`INCR-01`, `INCR-27`).
@@ -34,6 +35,7 @@ mod names;
 mod port;
 mod purity;
 mod renew;
+mod source;
 mod state;
 mod time;
 
@@ -57,6 +59,7 @@ use purity::Named;
 pub(crate) use defop::{Declared, Defop};
 pub(crate) use function::FN_FINDINGS;
 pub(crate) use names::{CIRCLE, NAMES};
+pub(crate) use source::{declared_name, values_compute};
 pub(crate) use state::{CIRCLE_THROUGH_PREV, MANY_FINDINGS};
 
 /// The names of the seventeen core forms, which no program binds (LET-10).
@@ -189,6 +192,11 @@ pub(crate) enum Role {
     Read(usize),
     /// `(count e)` over the events that `e` gives.
     Count(usize),
+    /// A declaration on the top level that the engine reads: for a Control this one of
+    /// [`Sources::controls`](crate::source::Sources).
+    Source(Option<usize>),
+    /// `(fired? t)`: this one of [`Outside::reads`].
+    Fired(usize),
     /// `now`, `tick-dt` or `tick-rate` (TIME-03, TIME-04, ISLAND-30), also at the head of a field
     /// path.
     Moment(Moment),
@@ -492,7 +500,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         // A declaration, whatever is defined: a call on the top level whose head begins with a
         // capital letter (TICK-05).
         if effect::is_declaration(tree, node) && tree.tops().binary_search(&node).is_ok() {
-            return Err(part::of_head(head));
+            if !source::is_source(head) {
+                return Err(part::of_head(head));
+            }
+            self.source_form(node, children, context);
+            return Ok(());
         }
         // A core form is meant at the head whatever is bound (LET-10); every other name is a name
         // like any other, and a binding hides it (LET-08, LET-11).
@@ -545,6 +557,14 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             "port" => {
                 self.port_form(node, children, context);
+                Ok(())
+            }
+            "control" => {
+                self.control_form(node, children, context);
+                Ok(())
+            }
+            "fired?" => {
+                self.fired_form(node, children);
                 Ok(())
             }
             _ if self.is_timed(node, head) || self.is_made(node, head) => {
@@ -612,6 +632,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 before
             }
             Kind::Blank => return Err(part::HOLES),
+            Kind::NoNumber if self.in_a_declaration(node) => {
+                self.unknown_leaf(node);
+                return Ok(());
+            }
             _ => {
                 self.out.roles[node] = Role::Literal;
                 self.out.order.push(node);
@@ -689,6 +713,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
         steps: tree
             .tops()
             .iter()
+            .chain(tree.values())
             .rev()
             .map(|&top| Step::Enter(top, Context::default()))
             .collect(),
@@ -708,6 +733,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
     walk.circles();
     walk.purity()?;
     walk.readers();
+    walk.sources();
     effect::add(tree, &mut walk.out);
     let called = walk.out.roles.iter().any(|role| {
         matches!(

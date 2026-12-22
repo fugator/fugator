@@ -55,7 +55,7 @@ impl Checker<'_, '_> {
             }
             Kind::Number => (Given::Typed(Type::Number(self.numbers.group(None))), None),
             Kind::NoNumber => {
-                // READ-20: no declaration is among the parts the engine has.
+                // READ-20.
                 self.findings.push(Finding {
                     code: "E-BLATT-01".to_string(),
                     line,

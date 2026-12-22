@@ -179,10 +179,22 @@ impl<'t> Checker<'t, '_> {
         same_line: bool,
     ) -> bool {
         let wanted = self.declared(declared);
+        self.of_one_type(line, of, wanted.given, of.anchor.is_some(), same_line)
+    }
+
+    /// An expression where one of this type stands. `by_themselves` as in [`Self::join`].
+    pub(super) fn of_one_type(
+        &mut self,
+        line: u32,
+        of: Node,
+        wanted: Given,
+        by_themselves: bool,
+        same_line: bool,
+    ) -> bool {
         let before = (self.faults.len(), self.torn.len());
-        let fits = match (self.now(of.given), wanted.given) {
+        let fits = match (self.now(of.given), self.now(wanted)) {
             (Given::Typed(Type::Number(a)), Given::Typed(Type::Number(b))) => {
-                self.join(line, a, b, of.anchor.is_some())
+                self.join(line, a, b, by_themselves)
             }
             (Given::Typed(a), Given::Typed(b)) => {
                 let fits = self.unify(a, b);

@@ -13,6 +13,7 @@
 //! - [`defop`]: definitions and their calls (`52-defop`);
 //! - [`effect`]: `send`, `(nothing)` and `when` (`62-effects`);
 //! - [`island`] and [`port`]: `defisland`, readers of ports and events (`60-islands`, `61-ports`);
+//! - [`source`]: Controls, triggers and `fired?` (`72-sources`);
 //! - [`time`]: times, `seconds` and `cycle` (`74-time`);
 //! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
 //! - [`types`]: the types themselves, and how two become one;
@@ -60,6 +61,7 @@ mod names;
 mod operators;
 mod port;
 mod renew;
+mod source;
 mod state;
 mod time;
 mod types;
@@ -356,6 +358,8 @@ impl Checker<'_, '_> {
             Role::Island(island) => self.check_island(*island),
             Role::Read(read) => self.check_read(id, *read),
             Role::Count(of) => self.check_count(*of),
+            Role::Source(control) => self.check_source(*control),
+            Role::Fired(_) => self.check_fired(),
             Role::Moment(moment) => self.check_moment(id, *moment),
             Role::Timed(timed) => self.check_timed(id, *timed),
             Role::Make(maker) => self.check_made(id, *maker),

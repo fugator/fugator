@@ -1,4 +1,4 @@
-//! Readers of ports and `count` over events (`61-ports`).
+//! Readers of ports, `count` over events (`61-ports`) and `fired?` (`72-sources`).
 
 use super::cells::Key;
 use super::{Task, Walk};
@@ -55,6 +55,15 @@ impl Walk<'_, '_, '_> {
             self.written.push(((instance, name), value.clone()));
         }
         Ok(value)
+    }
+
+    /// `(fired? t)`: whether the tick reads an event of the trigger (SRC-20).
+    pub(super) fn compute_fired(&self, at: Key, active: Vec<bool>) -> Column {
+        let Some(Data::Events(events)) = self.read[&at].as_ref().map(|read| &read.data) else {
+            unreachable!("a trigger gives events")
+        };
+        let fired = events.iter().map(|events| !events.is_empty()).collect();
+        Column::new(Data::Bool(fired), active)
     }
 
     pub(super) fn compute_count(&self, of: Key, active: Vec<bool>) -> Result<Column, &'static str> {

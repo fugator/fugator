@@ -78,6 +78,8 @@ impl<'a> Node<'a> {
 pub struct Tree<'a> {
     nodes: Vec<Node<'a>>,
     tops: Vec<usize>,
+    /// The expressions behind the program that a script gives (`source.rs`).
+    values: Vec<usize>,
     depth: usize,
     /// Somewhere `|>` or the head of a rewrite stands other than at the head of a bracket, so a
     /// program may bind it, in a program with `|>`.
@@ -93,6 +95,18 @@ impl<'a> Tree<'a> {
     /// The nodes on the top level, in their order.
     pub fn tops(&self) -> &[usize] {
         &self.tops
+    }
+
+    /// Takes what stands on the top level behind the first `count` forms as the values of a script,
+    /// which are no part of the program.
+    pub(crate) fn with_values_behind(mut self, count: usize) -> Self {
+        self.values = self.tops.split_off(count);
+        self
+    }
+
+    /// The values of a script.
+    pub(crate) fn values(&self) -> &[usize] {
+        &self.values
     }
 
     /// The place of a node: the way from the root, the numbers of the children through which one

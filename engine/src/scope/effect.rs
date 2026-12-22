@@ -191,9 +191,11 @@ fn second<'a>(tree: &Tree<'a>, node: usize) -> Option<&'a str> {
     }
 }
 
-/// The form on the top level in which the node stands.
-fn top_of(tree: &Tree<'_>, node: usize) -> usize {
-    let tops = tree.tops();
+/// The form on the top level in which the node stands, or the value of a script.
+pub(super) fn top_of(tree: &Tree<'_>, node: usize) -> usize {
+    let values = tree.values();
+    let behind = values.first().is_some_and(|&first| first <= node);
+    let tops = if behind { values } else { tree.tops() };
     tops[tops.partition_point(|&top| top <= node) - 1]
 }
 

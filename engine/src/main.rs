@@ -58,7 +58,10 @@ fn command(args: &[String]) -> Result<Vec<String>, String> {
     } else {
         std::fs::read_to_string(given.as_str()).map_err(|e| format!("{given}: {e}"))?
     };
-    Ok(shown(&run(&Program::new(&text), &Recording::ticks(ticks))))
+    Ok(shown(&run(
+        &Program::new(&text),
+        &Recording::of_block(&text, ticks),
+    )))
 }
 
 /// What the engine says, one line for each finding, then one for the value and the effects of each

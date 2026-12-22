@@ -28,6 +28,7 @@ mod part;
 mod port;
 pub mod read;
 mod scope;
+mod source;
 mod time;
 
 pub use identity::Id;
@@ -81,10 +82,14 @@ pub enum Size {
 }
 
 /// One thing that comes in from outside, in the order it came.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Input {
     /// The clock of the program has ticked: the engine computes one tick.
     Tick,
+    /// A line `;; @ k …` of a script (ADR-0091): what happens outside in tick `k` of the island
+    /// `show`. It names its tick itself, so where in a recording it stands says nothing; the
+    /// lines of one stand in the order of their ticks.
+    Script(String),
 }
 
 /// Everything that came in during a run, in its order. Every tick the engine computes comes through
@@ -100,6 +105,15 @@ impl Recording {
         Recording {
             inputs: vec![Input::Tick; count],
         }
+    }
+
+    /// A recording of the script that a block writes in its comments, and of this many ticks.
+    /// Without it the engine reads such a line as Fuga does: as a comment.
+    pub fn of_block(text: &str, count: usize) -> Self {
+        let lines = block::script(text);
+        let mut inputs: Vec<Input> = lines.map(|line| Input::Script(line.to_string())).collect();
+        inputs.resize(inputs.len() + count, Input::Tick);
+        Recording { inputs }
     }
 
     /// Records one more input at the end.
@@ -211,30 +225,35 @@ pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
         },
         Err(read::Failure::Unplaced) => stop(UNPLACED, Vec::new()),
         Err(read::Failure::Lines) => stop(LINES, Vec::new()),
+        Ok(_) if block::has_modules(text) => stop(part::MODULES, Vec::new()),
         Ok(tree) => {
             let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
-            let leaves = || {
-                tree.nodes().iter().filter_map(|node| match node.item {
-                    read::Item::Leaf(leaf) => Some(leaf),
-                    read::Item::Seq { .. } => None,
-                })
-            };
-            let lacked = if block::has_modules(text) {
-                Some(part::MODULES)
-            } else if block::has_script(text) {
-                Some(part::SOURCES)
-            } else if leaves().any(has_prefix) {
-                Some(part::MODULES)
-            } else if leaves().any(|leaf| leaf::kind(leaf) == leaf::Kind::Beyond) {
-                Some(UNICODE)
-            } else {
-                None
-            };
-            match lacked.map_or_else(|| scope::resolve(&tree), Err) {
+            let scoped = resolved(&tree);
+            let script = |scoped| Ok((source::Script::of(&tree, &scoped, recording)?, scoped));
+            match scoped.and_then(script) {
                 Err(reason) => stop(reason, Vec::new()),
-                Ok(scoped) => checked_and_computed(&tree, &scoped, recording),
+                Ok((script, scoped)) => {
+                    checked_and_computed(text, &tree, &scoped, &script, recording)
+                }
             }
         }
+    }
+}
+
+/// Resolves a program, or names the reason to stop: a part of it that the engine lacks.
+fn resolved(tree: &read::Tree<'_>) -> Result<scope::Scoped, &'static str> {
+    let leaves = || {
+        tree.nodes().iter().filter_map(|node| match node.item {
+            read::Item::Leaf(leaf) => Some(leaf),
+            read::Item::Seq { .. } => None,
+        })
+    };
+    if leaves().any(has_prefix) {
+        Err(part::MODULES)
+    } else if leaves().any(|leaf| leaf::kind(leaf) == leaf::Kind::Beyond) {
+        Err(UNICODE)
+    } else {
+        scope::resolve(tree)
     }
 }
 
@@ -248,8 +267,10 @@ fn has_prefix(text: &str) -> bool {
 
 /// Checks a program of which the engine lacks no part and, without an error, computes it.
 fn checked_and_computed(
+    text: &str,
     tree: &read::Tree<'_>,
     scoped: &scope::Scoped,
+    script: &source::Script<'_>,
     recording: &Recording,
 ) -> Outcome {
     let checked = check::check(tree, scoped);
@@ -263,9 +284,43 @@ fn checked_and_computed(
     if let Some(reason) = checked.open {
         return stop(reason, findings);
     }
-    match island::run(tree, scoped, &checked, recording) {
+    let ticks = if script.is_empty() {
+        island::run(tree, scoped, &checked, recording, script)
+    } else {
+        with_script(text, tree.tops().len(), script, recording)
+    };
+    match ticks {
         Ok(ticks) => Outcome::Values { findings, ticks },
         Err(reason) => stop(reason, findings),
+    }
+}
+
+/// Computes a program without an error, of this many forms, with its script: the values of the
+/// script are checked and computed with its definitions, as expressions behind it.
+fn with_script(
+    text: &str,
+    forms: usize,
+    script: &source::Script<'_>,
+    recording: &Recording,
+) -> Result<Vec<Tick>, &'static str> {
+    let behind = script.behind(text);
+    let tree = read::read(&behind).map_err(|_| source::NO_LINE)?;
+    let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
+    let tree = tree.with_values_behind(forms);
+    let scoped = resolved(&tree)?;
+    let checked = check::check(&tree, &scoped);
+    // What has a finding, reads, acts or has state is no value of a script.
+    let first = tree.values().first().map(|&value| tree.nodes()[value].line);
+    if (checked.findings.iter()).any(|f| first.is_some_and(|first| f.line >= first)) {
+        return Err(source::NO_LINE);
+    }
+    if let Some(reason) = checked.unstated.or(checked.open) {
+        return Err(reason);
+    }
+    match scope::values_compute(&tree, &scoped, &checked.floats) {
+        Some(true) => island::run(&tree, &scoped, &checked, recording, script),
+        Some(false) => Err(source::NO_LINE),
+        None => Err(effect::SIGNATURES),
     }
 }
 

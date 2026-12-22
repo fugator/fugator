@@ -19,6 +19,7 @@ use crate::effect::{Goal, SIGNATURES};
 use crate::island::{Clock, Island};
 use crate::read::{Item, Tree};
 use crate::scope::{Declared, Scoped};
+use crate::source::Sources;
 
 /// The questions of the model that stop a run: a start value that changes, an island on the sample
 /// clock that reads its own output, a `prev` that carries events, `port` at a trigger, `:all` at a
@@ -26,8 +27,8 @@ use crate::scope::{Declared, Scoped};
 const START_CHANGES: &str = "NR-74";
 const OWN_OUTPUT: &str = "NR-76";
 pub(crate) const CARRIED: &str = "NR-86";
-const AT_A_TRIGGER: &str = "NR-69";
-const ALL_AT_A_CONTROL: &str = "NR-75";
+pub(crate) const AT_A_TRIGGER: &str = "NR-69";
+pub(crate) const ALL_AT_A_CONTROL: &str = "NR-75";
 /// The reason to stop at an `:offset` of more samples than the engine counts.
 const FAR: &str = "later events than the engine counts";
 
@@ -43,11 +44,17 @@ pub(crate) enum Element {
     Bool,
     String,
     Unit,
+    /// These four only a Control has: a port of an island that names one, the model does not know.
+    Keyword,
+    ShowTime,
+    Duration,
+    Id,
     /// A type whose values the model does not carry through a port (box `signatures`).
     Other,
 }
 
 impl Element {
+    /// The type that an entry in the head of an island names.
     pub(crate) fn of(name: &str) -> Element {
         match name {
             "Int" => Element::Int,
@@ -66,12 +73,24 @@ impl Element {
             Element::Bool => Declared::Bool,
             Element::String => Declared::String,
             Element::Unit => Declared::Unit,
+            Element::Keyword => Declared::Keyword,
+            Element::ShowTime => Declared::ShowTime,
+            Element::Duration => Declared::Duration,
+            Element::Id => Declared::Id,
             Element::Other => return None,
         })
     }
 
+    /// Whether a port of an island can have it, as far as the model knows.
+    pub(crate) fn is_of_a_port(self) -> bool {
+        !matches!(
+            self,
+            Element::Keyword | Element::ShowTime | Element::Duration | Element::Id
+        )
+    }
+
     /// Whether the column holds values of this type.
-    fn holds(self, data: &Data) -> bool {
+    pub(crate) fn holds(self, data: &Data) -> bool {
         matches!(
             (self, data),
             (Element::Int, Data::Int(_))
@@ -79,6 +98,10 @@ impl Element {
                 | (Element::Bool, Data::Bool(_))
                 | (Element::String, Data::String(_))
                 | (Element::Unit, Data::Unit(_))
+                | (Element::Keyword, Data::Keyword(_))
+                | (Element::ShowTime, Data::ShowTime(_))
+                | (Element::Duration, Data::Duration(_))
+                | (Element::Id, Data::Id(_))
         )
     }
 }
@@ -90,6 +113,8 @@ pub(crate) enum Owner {
     Show,
     /// This one of [`Outside::islands`].
     Island(usize),
+    /// A device, which computes nothing.
+    Device,
 }
 
 /// An entry under `:in` or `:out` of an island (PORT-01).
@@ -139,9 +164,11 @@ pub(crate) struct Output {
     /// For an output of `main` it is what the first `send` to it gives (PORT-34).
     pub(crate) element: Element,
     pub(crate) events: bool,
-    /// Its `:init`.
+    /// Its `:init`, at a Control its `:default` (PORT-29).
     pub(crate) init: Option<usize>,
-    /// For an output of `main` what its first `send` sends.
+    /// Where no one names the type, the expression that gives it: for an output of `main` what its
+    /// first `send` sends, for a Control its `:default` or, without one, the `:init` of its first
+    /// reader.
     pub(crate) first: Option<usize>,
 }
 
@@ -175,13 +202,16 @@ pub(crate) struct Outside {
     pub(crate) reads: Vec<Read>,
     /// What stands under `:init` in the heads of the islands, in reading order.
     pub(crate) heads: Vec<usize>,
+    pub(crate) sources: Sources,
 }
 
 impl Outside {
     /// The output `port` of `source`; of two islands with one name the first is meant (ISLAND-16).
     pub(crate) fn output(&self, source: &str, port: &str) -> Option<usize> {
         let key = (source.to_string(), port.to_string());
-        self.names.get(&key).copied()
+        let device = || self.sources.device(source, port);
+        let output = self.names.get(&key).copied();
+        output.or_else(|| device().filter(|_| !self.is_island(source)))
     }
 
     pub(crate) fn add(&mut self, source: &str, output: Output) {
@@ -190,7 +220,7 @@ impl Outside {
             Owner::Island(k) => {
                 source == "main" || self.islands[..k].iter().any(|i| i.name == source)
             }
-            Owner::Main | Owner::Show => false,
+            Owner::Main | Owner::Show | Owner::Device => false,
         };
         if !hidden {
             self.names.entry(key).or_insert(self.outputs.len());
@@ -198,14 +228,19 @@ impl Outside {
         self.outputs.push(output);
     }
 
-    /// Whether the engine knows what has this name (ISLAND-16, PORT-24, PORT-32).
+    /// Whether the engine knows what has this name (ISLAND-16, PORT-24, PORT-32, SRC-01).
     pub(crate) fn knows(&self, source: &str) -> bool {
-        matches!(source, "main" | "show") || self.written.contains(source)
+        let island = matches!(source, "main" | "show") || self.written.contains(source);
+        island || self.sources.is_device(source)
     }
 
-    /// Whether it is an island that is written as one, `main` or `show`: then what outputs it has
-    /// is known (PORT-18, PORT-19).
-    pub(crate) fn is_island(&self, source: &str) -> bool {
+    /// Whether it is known which outputs it has (PORT-18, PORT-19, SRC-02).
+    pub(crate) fn has_outputs(&self, source: &str) -> bool {
+        self.is_island(source) || self.sources.is_device(source)
+    }
+
+    /// Whether it is an island that is written as one, `main` or `show`.
+    fn is_island(&self, source: &str) -> bool {
         matches!(source, "main" | "show") || self.islands.iter().any(|i| i.name == source)
     }
 
@@ -347,6 +382,21 @@ pub(crate) struct Turn<'r> {
     pub(crate) post: &'r mut Post,
 }
 
+impl<'r> Turn<'r> {
+    /// A tick of `show` that computes an expression of a declaration or a script: it reads nothing.
+    pub(crate) fn of_show(post: &'r mut Post) -> Self {
+        Turn {
+            owner: Owner::Show,
+            k: 0,
+            clock: Clock::SHOW,
+            samples: false,
+            exact: false,
+            elements: &[],
+            post,
+        }
+    }
+}
+
 impl Turn<'_> {
     /// `tick-dt` of the island (ISLAND-27, ISLAND-28).
     pub(crate) fn tick_dt(&self) -> i128 {
@@ -369,8 +419,15 @@ impl Turn<'_> {
         let letters = self.post.letters[output].iter().rev();
         if !read.events {
             let mut read = letters.filter(|l| self.clock.arrival(l.sent, l.leaves, 0) <= self.k);
-            let last = read.next();
-            return Ok(last.map(|l| Column::of(&l.value, active)));
+            let last = read.next().map(|l| Column::of(&l.value, active));
+            // Which type a Control without a `:default` has, no rule says (NR-134).
+            if last
+                .as_ref()
+                .is_some_and(|last| !self.elements[output].0.holds(&last.data))
+            {
+                return Err(TYPE_AT_A_PORT);
+            }
+            return Ok(last);
         }
         // ISLAND-33: on the sample clock the events of a port come a block later, or as many
         // samples as `:offset` says.

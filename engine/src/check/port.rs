@@ -9,12 +9,13 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::source::add_findings;
 use super::types::{Number, Type};
 use super::{Checked, Checker, Given, Node, UNSEEN, check_with};
 use crate::Finding;
 use crate::effect::Goal;
 use crate::part;
-use crate::port::{Element, TYPE_AT_A_PORT};
+use crate::port::{Element, Owner, TYPE_AT_A_PORT};
 use crate::read::Tree;
 use crate::scope::{Declared, Role, Scoped};
 
@@ -27,6 +28,7 @@ const ROUNDS: usize = 4;
 pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     let outside = &scoped.outside;
     let mut first = check_with(tree, scoped, None);
+    add_findings(tree, scoped, &mut first);
     let mut elements: Vec<(Element, bool)> = outside
         .outputs
         .iter()
@@ -38,6 +40,10 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             if let Some(value) = output.first.filter(|_| element.0 == Element::Other) {
                 let of = checked.sent.get(&value).copied();
                 let (of, seen) = of.unwrap_or((Element::Other, false));
+                let of = match output.owner {
+                    Owner::Main if !of.is_of_a_port() => Element::Other,
+                    _ => of,
+                };
                 changed |= of != Element::Other;
                 *element = (of, element.1 && seen);
             }
@@ -140,7 +146,8 @@ impl Checker<'_, '_> {
         node
     }
 
-    /// For what each `send` sends its type, as a port has one, and whether the model sees it.
+    /// For what each `send` sends, and for what gives a Control its type, that type, as a port has
+    /// one, and whether the model sees it.
     pub(super) fn elements_sent(&mut self) -> HashMap<usize, (Element, bool)> {
         let mut beside = HashSet::new();
         for t in std::mem::take(&mut self.beside) {
@@ -153,7 +160,9 @@ impl Checker<'_, '_> {
             Role::Send { value, .. } => Some(*value),
             _ => None,
         });
+        let outputs = scoped.outside.outputs.iter();
         sends
+            .chain(outputs.filter_map(|output| output.first))
             .map(|value| (value, self.element(value, &beside)))
             .collect()
     }
@@ -171,6 +180,10 @@ impl Checker<'_, '_> {
             Given::Typed(Type::Bool) => Element::Bool,
             Given::Typed(Type::String) => Element::String,
             Given::Typed(Type::Unit) => Element::Unit,
+            Given::Typed(Type::Keyword) => Element::Keyword,
+            Given::Typed(Type::ShowTime) => Element::ShowTime,
+            Given::Typed(Type::Duration) => Element::Duration,
+            Given::Typed(Type::Id) => Element::Id,
             _ => Element::Other,
         };
         (element, element != Element::Other)

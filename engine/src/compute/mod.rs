@@ -12,7 +12,7 @@
 //! - [`function`]: `fn` and calls of its value (`50-fn`);
 //! - [`defop`]: calls of a `defop` (`52-defop`);
 //! - [`effect`]: `send` and `(nothing)` (`62-effects`);
-//! - [`port`]: readers of ports and `count` over events (`61-ports`);
+//! - [`port`]: readers of ports, `count` over events (`61-ports`) and `fired?` (`72-sources`);
 //! - [`time`]: `now`, `tick-dt`, `tick-rate`, `seconds` and `cycle` (`74-time`);
 //! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
 //! - [`instances`]: the instances that calls make;
@@ -46,7 +46,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::check::NON_FINITE;
 use crate::column::{Code, Column, Data};
 use crate::effect::Goal;
-use crate::port::Turn;
+use crate::port::{Post, Turn};
 use crate::read::{Item, Tree};
 use crate::scope::{Role, Scoped};
 use crate::{Effect, Value};
@@ -161,6 +161,20 @@ pub(crate) fn tick(
     Ok((value, effects))
 }
 
+/// The value of an expression of the top level that reads nothing, has no state and does not act:
+/// one of a declaration (NR-73) or of a script.
+pub(crate) fn alone(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    floats: &[bool],
+    node: usize,
+    post: &mut Post,
+) -> Result<Value, &'static str> {
+    let (mut cells, mut turn) = (Cells::default(), Turn::of_show(post));
+    let (value, _) = tick(tree, scoped, floats, &[node], &mut cells, &mut turn)?;
+    Ok(value.expect("it has one expression"))
+}
+
 impl<'t> Walk<'t, '_, '_> {
     /// Computes these expressions of the top level, in their order, and all they need.
     fn walk(&mut self, roots: &[usize]) -> Result<(), &'static str> {
@@ -221,7 +235,7 @@ impl<'t> Walk<'t, '_, '_> {
                 branch,
                 reader,
             } => self.begin_call(at, *defop, args, (*branch, *reader), active)?,
-            Role::Read(read) => self.begin_read(at, *read, active)?,
+            Role::Read(read) | Role::Fired(read) => self.begin_read(at, *read, active)?,
             _ => false,
         };
         if begun {
@@ -256,7 +270,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Apply(used) => self.needs_of_apply(at, *used, active),
             Role::Call { defop, args, .. } => self.needs_of_call(at, *defop, args, active),
             Role::Send { value, .. } | Role::Count(value) => Task::each(instance, [*value], active),
-            Role::Read(read) => self.needs_of_read(at, *read, active),
+            Role::Read(read) | Role::Fired(read) => self.needs_of_read(at, *read, active),
             _ => Vec::new(),
         }
     }
@@ -299,6 +313,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Send { value, goal } => self.compute_send(at, *value, *goal, active)?,
             Role::Read(read) => self.compute_read(at, *read, active)?,
             Role::Count(of) => self.compute_count((instance, *of), active)?,
+            Role::Fired(_) => self.compute_fired(at, active),
             Role::Moment(moment) => self.compute_moment(at, *moment, active)?,
             Role::Timed(timed) => self.compute_timed(at, *timed, active)?,
             Role::Make(maker) => self.compute_made(at, *maker, active)?,
