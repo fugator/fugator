@@ -123,10 +123,13 @@ fn program(args: &[&str]) -> Ran {
 fn compared(name: &str, lines: &str, stops: &str, more: &[&str]) -> Ran {
     let verdicts = file(&format!("{name}.jsonl"), lines);
     let stops = file(&format!("{name}.stops"), stops);
+    let crashes = file(&format!("{name}.crashes"), "");
     let mut args = vec![
         verdicts.to_str().unwrap(),
         "--stops",
         stops.to_str().unwrap(),
+        "--crashes",
+        crashes.to_str().unwrap(),
     ];
     args.extend(more);
     program(&args)
