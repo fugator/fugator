@@ -37,7 +37,7 @@ Bei `Float` ist es 0.0, bei `Bool` `false`; dass es bei `Bool` `false` ist, ist 
   (texel r (ivec3 0 -1 0) :edge :zero))
 ```
 
-Bei Vektoren, Farben und Records kommen die Werte mit ihren Typen; bei einem Enum fragt [[NR-80]].
+Bei Vektoren, Farben und Records kommen die Werte mit ihren Typen; bei einem Enum ist es sein erster Fall ([[RASTER-69]]).
 
 ## Modell
 

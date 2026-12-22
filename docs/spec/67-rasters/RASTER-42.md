@@ -61,14 +61,16 @@ def edge_of(options, node):
     return edge
 
 
-def texel_at(r, place, edge):
-    """The texel of a raster at a place; outside the raster as the edge rule says, None from it meaning the neutral value."""
-    known_texels(r, f'texel und sample mit der Randregel {edge}')
+def texel_at(r, place, edge, run=None):
+    """The texel of a raster at a place; outside the raster as the edge rule says, None from it meaning the neutral value
+    (neutral in RASTER-69). A raster of cases is read as it is; only a texel with 16 bits stops (known_texels)."""
+    if not (r.texels and isinstance(r.texels[0], Case)):
+        known_texels(r, f'texel und sample mit der Randregel {edge}')
     index, step = 0, 1
     for i, n in zip(place, r.size):
         j = EDGES[edge](i, n)
         if j is None:
-            return type(r.texels[0])()
+            return neutral(r, run)
         index, step = index + j * step, step * n
     return r.texels[index]
 ```
