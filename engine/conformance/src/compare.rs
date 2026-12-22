@@ -353,8 +353,8 @@ fn number(word: &str) -> Option<Token<'_>> {
     if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
         return Some(Token::Int(word));
     }
-    let numeric = digits.starts_with(|c: char| c.is_ascii_digit() || c == '.')
-        || matches!(digits, "inf" | "nan");
+    let numeric =
+        digits.starts_with(|c: char| c.is_ascii_digit()) || matches!(digits, "inf" | "nan");
     if numeric && let Ok(value) = word.parse::<f64>() {
         return Some(Token::Float(value));
     }
@@ -590,6 +590,8 @@ mod tests {
             ("100000002004087730000.0", "1.0000000200408773e+20"),
             ("0.30000001192092896", "3.0000001192092896e-1"),
             ("[1 2.5 :a \"x 1.0\"]", "[1 2.50 :a \"x 1.0\"]"),
+            ("([:a]2.5)", "([:a]2.50)"),
+            ("(\"\\\\\" 2.5)", "(\"\\\\\" 2.50)"),
             ("-inf", "-inf"),
             ("true", "true"),
         ] {
@@ -602,6 +604,7 @@ mod tests {
             ("\"x 1.0\"", "\"x 1.00\""),
             ("[1 2]", "[1 2 3]"),
             (":a", ":b"),
+            (":1.0", ":1.00"),
             ("1", "01"),
         ] {
             assert!(!same_shown(model, engine), "{model} against {engine}");
