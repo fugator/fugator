@@ -15,7 +15,8 @@
 # How long a job may run: every job up to 360 minutes, the most GitHub allows on its own runners, so
 # that only a run that hangs is ended; Johannes chose on a card on 2026-12-16 that a time no longer
 # turns a check red. Each job that does work ends with a step that writes its minutes into the summary
-# of the run and gives a warning when they pass its budget: spec.py check 60, the self-test 45, each
+# of the run and gives a warning when they pass its budget: spec.py check 60, each part of the self-test 30 (45 for
+# the whole until ADR-0102), each
 # part of mutation 60, risk 20; the warning changes no result. Until then a job was ended at a limit
 # and failed, and the limits grew with the specification: check and the self-test 150 minutes each,
 # where the self-test runs the drivers in its copies only over the small programs up to the number of
@@ -120,26 +121,28 @@ jobs:
             echo "::warning title=Time budget::$LABEL ran $minutes minutes, its budget is $BUDGET. Only reported: the result stays as it is."
           fi
 
+  # The self-test in two parts on each system at the same time; each part makes every second case, and
+  # each part with defects checks the unchanged copy first (ADR-0102).
   selftest:
     if: ${{ !github.event.pull_request.draft }}
-    name: selftest (${{ matrix.os }}, ${{ matrix.python }})
+    name: selftest (${{ matrix.os }}, ${{ matrix.python }}, part ${{ matrix.part }} of 2)
     strategy:
       fail-fast: false
-      matrix: &systems
-        include:
-          - {os: ubuntu-latest, python: "3.13"}
-          - {os: windows-latest, python: "3.13"}
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.13"]
+        part: [1, 2]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 360
     env:
-      LABEL: selftest (${{ matrix.os }}, ${{ matrix.python }})
-      BUDGET: 45
+      LABEL: selftest (${{ matrix.os }}, ${{ matrix.python }}, part ${{ matrix.part }} of 2)
+      BUDGET: 30
     steps:
       - *begin
       - *checkout
       - *merge-main
       - *setup-python
-      - run: python model/selftest.py
+      - run: python model/selftest.py --part ${{ matrix.part }}/2
       - *report
 
   # The two names the ruleset of main requires, check (ubuntu-latest, 3.13) and check (windows-latest,
@@ -153,7 +156,10 @@ jobs:
     needs: [spec-check, selftest]
     strategy:
       fail-fast: false
-      matrix: *systems
+      matrix:
+        include:
+          - {os: ubuntu-latest, python: "3.13"}
+          - {os: windows-latest, python: "3.13"}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:

@@ -12,7 +12,15 @@ the vault of the repository itself, or a copy with what the case plants first, a
 answer must hold rests on no rule of Fuga: the rules may change, the reading of a command line and
 what a report counts in what was planted must not.
 
-    python model/selftest.py [--sources DIR] [--jobs N] [--only WORD] [-v]
+    python model/selftest.py [--sources DIR] [--jobs N] [--only WORD] [--part K/N] [-v]
+
+--part K/N makes every N-th of the cases, defects, changes and command lines in this order, starting with the
+K-th; the N parts together make each case once (ADR-0102).
+
+A copy whose model code and examples are those of the unchanged copy gives the verdicts of its examples and
+the lines they reach that the unchanged copy gives, for the model is determined. So check runs there with
+--no-examples, and risk with --no-verdicts where both of its copies read what the other reads; `spec.py
+unchanged` tells which. The unchanged copy itself runs everything, in every part that has a defect (ADR-0102).
 
 What every vault holds is taken from the vault, the first note that fits (the first rule with a
 diagnostic, the first sealed decision, …), so the defects keep working while the specification
@@ -1740,6 +1748,11 @@ def another_example(root):
     sub(planted(root, 'SELFTEST-01'), rf'^{FENCE}fuga clean value=1$', f'{FENCE}fuga clean value=1,1')
 
 
+def failing_example(root):
+    """The example of the rule of the fixture expects a value the program does not give."""
+    sub(planted(root, 'SELFTEST-01'), rf'^{FENCE}fuga clean value=1$', f'{FENCE}fuga clean value=2')
+
+
 def another_small_block(root):
     """The first block small of the copy holds one pattern more."""
     unchanged_base(root)
@@ -1782,6 +1795,11 @@ CALLS = [
      'Inputs of the drivers, mutation and the verdicts of risk: changed: corpus', another_corpus),
     ('unchanged calls a change of a file under model/ a change of the tools', ['unchanged', '--base', '{work}/unchanged-base-selftest'],
      'Inputs of the drivers, mutation and the verdicts of risk: changed: tools', another_tool),
+    ('check --no-examples runs no example, also not one that fails, and says so (ADR-0102)',
+     ['check', '--no-drivers', '--no-examples'], 'Examples: not run (--no-examples)', failing_example),
+    ('check --no-examples does not go with --with, which compares what the examples give (ADR-0102)',
+     ['check', '--no-drivers', '--no-examples', '--with', 'SELFTEST-01'],
+     '--no-examples and --with do not go together: --with compares what the examples give', None),
     ('mutation runs a change from a chapter only where the examples from there go the way they go after the ones before',
      ['mutation.py', '--only', 'SELFTEST-04'], 'Changes: 8 in 1 notes, noticed: 6, survived: 2', cache_of_an_earlier_chapter),
     ('mutation tells a change only a later example notices, through what an earlier one left behind, from one nobody '
@@ -1858,8 +1876,27 @@ def main(argv):
         return argv[argv.index(name) + 1] if name in argv else default
 
     sources, only, verbose = option('--sources', None), option('--only', ''), '-v' in argv
+    try:
+        part, parts = (int(n) for n in option('--part', '1/1').split('/'))
+    except ValueError:
+        part, parts = 0, 0
+    if not 1 <= part <= parts:
+        print(f"--part {option('--part', '')}: give K/N with 1 <= K <= N, such as 2/2")
+        return 2
     local = threading.local()
     roots = []
+    reference = Path(tempfile.mkdtemp(prefix='fugator-selftest-'))   # the unchanged copy, which a copy is compared with
+    taken, same = [], []                             # the defects checked with --no-examples, the changes without verdicts
+    roots.append(reference)
+
+    def unchanged_parts(base, vault):
+        """What `spec.py unchanged` finds changed between a copy and a base, as a list of its parts; None if it cannot say."""
+        cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), 'unchanged', '--base', str(base), '--vault', str(vault)]
+        out = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        found = re.search(r'^Inputs of the drivers, mutation and the verdicts of risk: (?:the same|changed: (.*))$', out.stdout, re.M)
+        if out.returncode not in (0, 1) or not found:
+            return None
+        return found.group(1).split(', ') if found.group(1) else []
 
     def trial(defect):
         name, build, expect, drivers = defect
@@ -1880,6 +1917,10 @@ def main(argv):
         cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), 'check', '--vault', str(work / 'docs')]
         cmd += ['--drivers', str(work / 'model' / 'drivers')] if drivers else ['--no-drivers']
         cmd += ['--sources', sources] if sources else []
+        changed = None if build is unchanged else unchanged_parts(reference, work / 'docs')
+        if changed is not None and 'model code and examples' not in changed:
+            cmd += ['--no-examples']                     # its examples give what those of the unchanged copy give
+            taken.append(name)
         out = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
         text = out.stdout + out.stderr
         hits = [line.strip() for line in text.split('\n') if any(e in line for e in expect)]
@@ -1908,6 +1949,9 @@ def main(argv):
         except NotApplicable as reason:
             return name, 'SKIPPED', str(reason)
         cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), 'risk', '--base', str(base), '--vault', str(head / 'docs')]
+        if compare and unchanged_parts(base, head / 'docs') == []:
+            compare = False                              # both copies read the same: the verdicts cannot differ (ADR-0101)
+            same.append(name)
         out = subprocess.run(cmd + ([] if compare else ['--no-verdicts']), capture_output=True, text=True, encoding='utf-8', errors='replace')
         text = out.stdout + out.stderr
         got = (re.findall(r'^Class: (\S+)', text, re.M) or ['?'])[-1]
@@ -1939,9 +1983,17 @@ def main(argv):
             return name, 'reported', line
         return name, 'MISSED', f'expected the line {line!r}\n' + text.strip()[-900:]
 
-    chosen = [d for d in DEFECTS if only in d[0]]
-    risks = [r for r in RISKS if only in r[0]]
-    calls = [c for c in CALLS if only in c[0]]
+    control = [d for d in DEFECTS if d[1] is unchanged]   # it shows that the unchanged copy passes, which --no-examples rests on
+    cases = [('defect', d) for d in DEFECTS if only in d[0] and d[1] is not unchanged] + \
+        [('risk', r) for r in RISKS if only in r[0]] + [('call', c) for c in CALLS if only in c[0]]
+    mine = cases[part - 1::parts]
+    chosen = [c for kind, c in mine if kind == 'defect']
+    chosen = control + chosen if chosen or any(only in d[0] for d in control) else chosen
+    risks = [c for kind, c in mine if kind == 'risk']
+    calls = [c for kind, c in mine if kind == 'call']
+    if chosen:
+        fresh(reference)
+        small_world(reference)
     try:
         with ThreadPoolExecutor(int(option('--jobs', '6'))) as pool:
             results = list(pool.map(trial, chosen))
@@ -1965,12 +2017,17 @@ def main(argv):
             print(f"{'answered' if verdict == 'reported' else verdict:9} {name}")
             for line in detail.split('\n'):
                 print(f'            {line[:200]}')
+    if parts > 1:
+        print(f'Part {part} of {parts}: {len(mine)} of the {len(cases)} cases, numbers {part}, {part + parts}, {part + 2 * parts} and so on, '
+              'and the unchanged copy in every part with defects')
     tally = {v: sum(1 for _, verdict, _ in results if verdict == v) for v in ('reported', 'MISSED', 'SKIPPED')}
     print(f"Self-test of check: {len(results)} defects, {tally['reported']} reported, {tally['MISSED']} missed, {tally['SKIPPED']} skipped")
     right = sum(1 for _, verdict, _ in classes if verdict == 'reported')
     wrong = sum(1 for _, verdict, _ in classes if verdict == 'MISSED')
     skipped = len(classes) - right - wrong
     print(f'Self-test of risk: {len(classes)} changes, {right} in the right class, {wrong} in the wrong one, {skipped} skipped')
+    print(f'Not computed again (ADR-0102): the examples of {len(taken)} copies with a defect, whose model code and examples are '
+          f'those of the unchanged copy; the verdicts of {len(same)} changes, whose two sides read the same')
     heard = sum(1 for _, verdict, _ in answers if verdict == 'reported')
     print(f'Self-test of the command line: {len(answers)} calls, {heard} answered as they must, {len(answers) - heard} not')
     ok = tally['MISSED'] == 0 and tally['SKIPPED'] == 0 and wrong == 0 and skipped == 0 and heard == len(answers)

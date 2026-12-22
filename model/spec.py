@@ -42,7 +42,9 @@ Fenced blocks in chapters and in the notes a chapter embeds:
 A box `> [!missing] word` in a chapter names a part of the language the model does not
 contain yet; what follows it, up to the next box, embed or heading, belongs to it.
 
-    python model/spec.py check    [--vault DIR] [--with NOTE ...] [--sources DIR] [--no-drivers] [-v]
+    python model/spec.py check    [--vault DIR] [--with NOTE ...] [--sources DIR] [--no-drivers] [--no-examples] [-v]
+                                  --no-examples runs neither the examples nor the count of the lines they reach; the
+                                  self-test uses it where a copy has the model code and examples of one it ran (ADR-0102)
     python model/spec.py queue    [--vault DIR]         what waits for a decision
     python model/spec.py register [--vault DIR]         every rule, question, guarantee and assumption
     python model/spec.py sources  [--vault DIR] [--sources DIR]
@@ -1240,7 +1242,14 @@ def print_waiting(spec):
 
 
 def cmd_check(args):
-    spec, results = checked(args['vault'], args['with'])
+    if args['no_examples'] and args['with']:
+        print('--no-examples and --with do not go together: --with compares what the examples give')
+        return 2
+    if args['no_examples']:                          # the model is loaded, for its errors and the drivers, and nothing runs
+        spec, results = Spec(args['vault']), None
+        spec.load()
+    else:
+        spec, results = checked(args['vault'], args['with'])
     replaced = spec.check_vault()
     rows = spec.register()
     ok = True
@@ -1257,12 +1266,12 @@ def cmd_check(args):
         ok = False
         print(f'  ERROR {Path(path).name}:{line}: {text}')
     tally = {}
-    for note, b, verdict, detail in results:
+    for note, b, verdict, detail in results or []:
         tally[verdict] = tally.get(verdict, 0) + 1
         if verdict != 'ok' or args['verbose']:
             print(f"  {verdict:8} {note.path.name}:{b.line} [{b.owner.ident if b.owner else '-'}] {detail}")
         ok = ok and verdict in ('ok', 'no expectation')
-    print('Examples: ' + ', '.join(f'{n} {v}' for v, n in sorted(tally.items())))
+    print('Examples: ' + (', '.join(f'{n} {v}' for v, n in sorted(tally.items())) if results is not None else 'not run (--no-examples)'))
     for e, notes in rows:
         for n in notes:
             ok = False
@@ -1280,9 +1289,10 @@ def cmd_check(args):
           'the others only their old source')
     sealed = [n for n in spec.notes.values() if n.type == 'decision' and n.status in SEALED]
     print(f"Seals: {sum(1 for n in sealed if n.meta.get('seal') == seal_of(n))} of {len(sealed)} decided decisions are sealed and unchanged")
-    holes = spec.uncovered(replaced)
+    holes = spec.uncovered(replaced) if results is not None else []
     total = sum(len(v) for v in spec.executable.values())
-    print(f'Code: {total} lines, {sum(len(l) for _, _, l in holes)} of them reached by no example')
+    print(f'Code: {total} lines, ' + (f'{sum(len(l) for _, _, l in holes)} of them reached by no example' if results is not None
+                                      else 'which of them the examples reach is not counted (--no-examples)'))
     for note, ident, lines in holes:
         ok = False
         print(f"  UNREACHED {note.path.name} [{ident}] line {', '.join(map(str, lines))}")
@@ -1848,7 +1858,7 @@ def cmd_unchanged(args):
 def main(argv):
     cmd = argv[1] if len(argv) > 1 and not argv[1].startswith('-') else 'check'
     valued = ('--vault', '--drivers', '--sources', '--with', '--ticks', '--base', '--examples-of')    # each takes the word after it
-    switches = valued + ('--no-verdicts', '--no-drivers', '-v')                     # only these: a program may begin with -
+    switches = valued + ('--no-verdicts', '--no-drivers', '--no-examples', '-v')    # only these: a program may begin with -
 
     def option(name, default):
         return argv[argv.index(name) + 1] if name in argv else default
@@ -1861,7 +1871,7 @@ def main(argv):
             'names': [a for i, a in enumerate(argv) if i >= 2 and i not in taken and a not in switches],
             'ticks': option('--ticks', '4'), 'base': option('--base', ''), 'examples_of': option('--examples-of', ''),
             'no_verdicts': '--no-verdicts' in argv,
-            'no_drivers': '--no-drivers' in argv, 'verbose': '-v' in argv}
+            'no_drivers': '--no-drivers' in argv, 'no_examples': '--no-examples' in argv, 'verbose': '-v' in argv}
     commands = {'check': cmd_check, 'queue': cmd_queue, 'register': cmd_register, 'sources': cmd_sources, 'seal': cmd_seal,
                 'run': cmd_run, 'gaps': cmd_gaps, 'risk': cmd_risk, 'verdicts': cmd_verdicts, 'vendor': cmd_vendor,
                 'unchanged': cmd_unchanged}
