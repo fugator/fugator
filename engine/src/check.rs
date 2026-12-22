@@ -1870,6 +1870,11 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     if checker.faults.iter().any(|f| f.code != "E-TYP-01") && uncalled_with_a_call(scoped) {
         checker.unstated(FN_FINDINGS);
     }
+    // Where the value of a call goes back into the same `fn`, a finding around it may be the
+    // one of two uses that need two types (TYPE-03), which no rule says.
+    if checker.faults.iter().any(|f| f.code == "E-TYP-09") && calls_into_itself(scoped) {
+        checker.unstated(FN_FINDINGS);
+    }
     let mut once = HashSet::new();
     findings.append(&mut checker.faults);
     // Two of one code in one line: no rule says whether they are one. A leaf that is no number is
@@ -1916,6 +1921,24 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         open: checker.open,
         floats,
     }
+}
+
+/// Whether an argument of a call of a name holds a call of that name.
+fn calls_into_itself(scoped: &Scoped) -> bool {
+    let mut calls: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (id, role) in scoped.roles.iter().enumerate() {
+        if let Role::Apply(used) = role {
+            calls
+                .entry(scoped.uses[*used].binding)
+                .or_default()
+                .push(id);
+        }
+    }
+    // The calls stand in reading order: the next one of a name stands in the one before it, or
+    // none of the later ones does.
+    calls
+        .values()
+        .any(|of| of.windows(2).any(|pair| pair[1] < scoped.ends[pair[0]]))
 }
 
 /// For each node, and for the end, how many nodes before it are `wanted`.
