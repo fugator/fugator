@@ -243,6 +243,14 @@ Ruft sie niemand auf, zeigt der Text nur eine Liste ohne Länge:
 1
 ```
 
+Was eine Methode gibt, sieht der Prüfer nicht. Ist es eine Liste, hält das Modell an (Kasten `fn-flow` in [[63-transitions]]), denn ihre Länge kann feststehen, wie hier:
+
+```fuga clean open=fn-flow size=2x1
+(definterface Folge [t] (folge [(n t)] -> (List Float)))
+(instance Folge Int (folge [n] (bounded [0.5 0.25] 2)))
+(readback (mean (generate (rel 1.0) (fn [p] (sum (folge 3)))) :else 0.0) 0.75)
+```
+
 Eine Animation gilt im GPU-Körper wie eine Liste wechselnder Länge ([[ANIM-24]], [[ADR-0105]]).
 
 ## Modell
@@ -259,11 +267,15 @@ def entry(way, facts):
 
 def lines_unbounded(node, facts):
     """Where a list that need not be a Seq arrives at this expression in a GPU body (COLL-69): its own line in the body itself,
-    else the line of each call in a GPU body on a way to it."""
-    ways = following(facts).at.get(node.path, {(): UNSEEN})
+    else the line of each call in a GPU body on a way to it. The model stops where that hangs on what the checker does not
+    follow."""
+    found = following(facts)
+    ways = found.at.get(node.path, {(): UNSEEN})
 
     def seq(way):                                        # what the way does not tell, each longer one tells
         longer = [w for w in ways if len(w) == len(way) + 1 and w[1:] == way]
+        if not longer and False not in ways[way].kinds and found.lost(node, ways[way]):
+            not_modelled('fn-flow', f'ob in Zeile {node.line} eine Seq ankommt')
         return ways[way].kinds == {True} or UNHEARD.kinds <= ways[way].kinds or longer != [] and all(seq(w) for w in longer)
     if any(lies_in(node.path, place) for place in bodies_only(facts)):
         return set() if seq(()) else {node.line}
@@ -316,15 +328,16 @@ def list_on_the_gpu(facts):
         return set(reported(node, bodies)) if kind == 'list' else set() if kind == 'seq' else lines_unbounded(node, facts)
     lines, written = set(), steps(facts)
     for node in [written.get(path) or node_at(facts, path) for path in t.types if any(lies_in(path, place) for place, line in bodies)]:
-        here = set() if is_field_path(node) or is_made(node, facts) else loose(node)
-        if here and not any(is_made(e, facts) or loose(e) for e in gives_on(node, facts)):
-            lines |= here
+        with place(facts):
+            here = set() if is_field_path(node) or is_made(node, facts) else loose(node)
+            if here and not any(is_made(e, facts) or loose(e) for e in gives_on(node, facts)):
+                lines |= here
     for line in sorted(lines):
         yield Finding('E-GPU-04', line, 'eine Liste wechselnder Länge im GPU-Körper; (bounded liste n)')
     strings = set()
     for path, typ in typing(facts).types.items():
-        for place, line in bodies:
-            if lies_in(path, place) and resolved(typ) == STRING:
+        for body, line in bodies:
+            if lies_in(path, body) and resolved(typ) == STRING:
                 strings.add(node_at(facts, path).line if line is None else line)
     for line in sorted(strings):
         yield Finding('E-GPU-04', line, 'ein String im GPU-Körper')

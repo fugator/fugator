@@ -822,13 +822,13 @@ class Shape:
     """What the checker derives of a value (COLL-69): whether it is a Seq, its elements, and the functions it can be."""
     kinds: frozenset = frozenset([False])    # True: a Seq; False: none; both: a branch decides; empty: not known here; None: what a method gives; '?': what an operator the model does not have gives
     inside: object = None                    # the Shape of its elements, where one of them can be a collection or a function
-    functions: frozenset = frozenset()       # each the path of a fn or defop, with the Shapes of the names around it
+    functions: frozenset = frozenset()       # each the path of a fn or defop, with the number of the names around it (Following.fn)
     passed: frozenset = field(default=frozenset(), compare=False)    # for each Seq the first call that passes it on to
                                                                      # where it is now, as a way; None where none does
 
 
 PLAIN, UNSEEN = Shape(), Shape(frozenset())
-METHOD = Shape(functions=frozenset([(None, frozenset())]))      # which instance it is, the checker does not follow
+METHOD = Shape(functions=frozenset([(None, 0)]))      # which instance it is, the checker does not follow
 LOST = Shape(frozenset([None]))              # what the checker does not follow
 UNHEARD = Shape(frozenset(['?']))            # from an operator the model does not have; there it stops at the box library anyway
 LAST = ('do', 'reset-when', 'every-when')    # they give what their last expression gives
@@ -846,6 +846,23 @@ def handed(shape, before, now):
     """This Shape where each Seq in it that the call `before` passed on is passed on by `now`; None is no call."""
     return Shape(shape.kinds, None if shape.inside is None else handed(shape.inside, before, now), shape.functions,
                  frozenset(now if w == before else w for w in shape.passed))
+
+
+def passes(shape):
+    """The calls that passed on each Seq in this Shape, level by level; two Shapes are the same without them."""
+    return () if shape is None else (shape.passed, *passes(shape.inside))
+
+
+def may_carry(shape):
+    """Can this Shape bring a Seq to where the checker does not follow it: as itself, as an element or in a function?"""
+    return bool(shape.kinds & {True, None} or shape.functions) or shape.inside is not None and may_carry(shape.inside)
+
+
+def cut(shape, levels=10):
+    """This Shape as so many lists in each other: with an error of the types a list can lie in itself without end."""
+    if shape.inside is None:
+        return shape
+    return Shape(shape.kinds, cut(shape.inside, levels - 1) if levels > 1 else LOST, shape.functions, shape.passed)
 
 
 def element_shape(shape):
@@ -866,22 +883,30 @@ def parameter_places(f):
 class Following:
     """Follows each value through the program (see the text above): self.at[path][way] is what arrives at the expression at
     this path on this way, the way being the paths of the calls."""
+    most = 20000                                         # calls that it follows in a program
 
     def __init__(self, facts):
-        self.facts, self.gives, self.endless, before = facts, {}, set(), None
+        self.facts, self.gives, self.endless, self.around, self.numbers, self.depths = facts, {}, set(), [{}], {}, {}
+        self.calls = 0
         self.meant = {use.path: use.binding for use in facts.uses if use.binding is not None}
         self.defops = {node.path for node in facts.notes.get('defop-bodies', [])}
         self.pipes = {node.path: whole for node, whole in facts.notes.get('pipes', [])}
         self.heard = {node.path for node in facts.notes.get('forms', []) + [node for node, head in facts.notes.get('calls', [])]}
+        before = None
         while before != (self.gives, self.endless):      # until what the functions give no longer changes
             before, self.at, self.open, self.gone = (dict(self.gives), set(self.endless)), {}, [], False
             for node in facts.top:
                 self.follow(node, {}, ())
 
     def follow(self, node, names, way):
-        shape, ways = self.shape(node, names, way), self.at.setdefault(node.path, {})
+        shape, ways = cut(self.shape(node, names, way)), self.at.setdefault(node.path, {})
         ways[way] = one_of([ways[way], shape]) if way in ways else shape
         return ways[way]
+
+    def lost(self, node, shape):
+        """Can something arrive at this expression that the checker does not follow?"""
+        return (None in shape.kinds or self.gone and not shape.kinds
+                or any(lies_in(node.path, path) for path in self.endless))
 
     def each(self, nodes, names, way):
         return [self.follow(n, names, way) for n in nodes]
@@ -901,7 +926,7 @@ class Following:
             return self.each(let_parts(node)[2], names, way)[-1]
         if known == 'fn' and fn_parts(node) is not None:
             self.each(fn_parts(node)[1], names, way)
-            return Shape(functions=frozenset([(node.path, frozenset(names.items()))]))
+            return self.fn(node.path, names)
         if known == 'for-each' and each_parts(node) is not None:
             return self.elements(node, names, way)
         if known in IN_PARENTHESES:
@@ -923,13 +948,33 @@ class Following:
             return one_of([PLAIN, given[1]])
         return self.operation(known, given, node, way) if node.path in self.heard else UNHEARD
 
+    def fn(self, path, names):
+        """The fn or defop at this path, with the names around it. The same names have the same number, so that it takes one
+        step to compare two functions, however many lie in the names around them."""
+        key = frozenset((place, s, passes(s)) for place, s in names.items())
+        if key not in self.numbers:
+            self.numbers[key] = len(self.around)
+            self.around.append(names)
+        if self.depth(path, self.numbers[key]) < 5:
+            return Shape(functions=frozenset([(path, self.numbers[key])]))
+        called = [call[0][0] for call in self.open]      # who calls itself here hands on another function each time
+        self.endless |= {p for p in called if called.count(p) > 1}
+        return METHOD
+
+    def depth(self, path, number):
+        """How often functions from this path lie in each other among the names with this number."""
+        if (path, number) not in self.depths:
+            self.depths[path, number] = max([(p == path) + self.depth(path, n) for s in self.around[number].values()
+                                             for p, n in s.functions], default=0)
+        return self.depths[path, number]
+
     def name(self, node, names):
         """What a name is, or a field path that begins with it: what stands in a field or a payload is stored there."""
         b = self.meant[node.path]
         if not is_name(node):
             return PLAIN
         if b.index is None and b.place in self.defops:
-            return Shape(functions=frozenset([(b.place, frozenset())]))
+            return self.fn(b.place, {})
         binder = node_at(self.facts, b.place)
         if is_call(binder) and binder.items[0].text == 'definterface':
             return METHOD
@@ -969,8 +1014,9 @@ class Following:
         call and they do not fit the parameters, nothing arrives there (FIND-16)."""
         results, here = [], way + (node.path,)
         for path, around in called.functions:
-            if path is None:
-                self.gone = self.gone or any(True in s.kinds or s.functions or s.inside is not None for s in given.values())
+            self.calls += 1
+            if path is None or self.calls > self.most:
+                self.gone = self.gone or any(may_carry(s) for s in given.values())
                 results.append(LOST)
                 continue
             f, inner = node_at(self.facts, path), way if lies_in(path, node.path) else here
@@ -979,7 +1025,7 @@ class Following:
             if written and (len(taken) < len(places) or any(k not in places for k in given)):
                 results.append(UNSEEN)
                 continue
-            names = {**dict(around), **{(path, i): handed(s, None, here) for i, s in taken.items()}}
+            names = {**self.around[around], **{(path, i): handed(s, None, here) for i, s in taken.items()}}
             key, again = (path, frozenset(names.items())), [call for call in self.open if call[0][0] == path]
             same = [call for call in again if call[0] == key]
             if same:
@@ -990,7 +1036,7 @@ class Following:
             else:
                 self.open.append((key, here))
                 body = fn_parts(f)[1] if f.items[0].text == 'fn' else split_options(defop_parts(f)[3])[1]
-                self.gives[key, here] = self.each(body, names, inner)[-1]
+                self.gives[key, here] = one_of([self.gives.get((key, here), UNSEEN), self.each(body, names, inner)[-1]])
                 self.open.pop()
                 results.append(handed(self.gives[key, here], here, None))
         return one_of(results)
@@ -1010,9 +1056,7 @@ def seq_ways(node, facts):
         return []
     found = following(facts)
     ways = found.at.get(node.path, {})
-    lost = (any(None in s.kinds or found.gone and not s.kinds for s in ways.values())
-            or any(lies_in(node.path, path) for path in found.endless))
-    if lost and not any(True in s.kinds for s in ways.values()):
+    if any(found.lost(node, s) for s in ways.values()) and not any(True in s.kinds for s in ways.values()):
         not_modelled('fn-flow', f'ob in Zeile {node.line} eine Seq ankommt')
     return [way for way, s in ways.items() if True in s.kinds]
 
@@ -1153,6 +1197,16 @@ Das gilt auch, wenn sie keine bekommt und selbst eine bildet:
 (append (folge 3) [1])
 ```
 
+Ebenso, wenn eine Methode bekommt, was eine andere gibt:
+
+```fuga clean open=fn-flow
+(definterface Folge [t] (folge [(n t)] -> (List Int)))
+(instance Folge Int (folge [n] (range n)))
+(definterface Wachsen [t] (wachsen [(x t)] -> t))
+(instance Wachsen (List Int) (wachsen [x] (append x [1])))
+(wachsen (folge 3))
+```
+
 Gibt es im Programm keine `Seq`, kommt es nicht darauf an:
 
 ```fuga clean value=[1|1|2]
@@ -1179,6 +1233,85 @@ Ineinander folgt der Prüfer höchstens vierzig Aufrufen. Der Operator hier schi
 ...             f"  (if (= k 0) [1] (f {' '.join(namen[1:])} (range k) (- k 1))))\n(append (f {'[1] ' * n}3) [2])")
 >>> [len(following(gather(read(schieben(n)))).endless) for n in (38, 39)]
 [0, 1]
+```
+
+Legt ein Programm Funktionen ineinander, folgt der Prüfer derselben `fn` höchstens fünfmal in sich selbst:
+
+```fuga finding=E-SAMMLUNG-08@3
+(let [w (fn [f] (fn [x] (f x)))
+      g (w (w (w (w (w (fn [x] x))))))]
+  (append (g (range 2)) [1]))
+```
+
+```fuga clean open=fn-flow
+(let [w (fn [f] (fn [x] (f x)))
+      g (w (w (w (w (w (w (fn [x] x)))))))]
+  (append (g (range 2)) [1]))
+```
+
+So kommt er auch zu Ende, wo ein `iterate` bei jedem Schritt eine Funktion um die vorige legt. Eine `Seq`, die in einer davon ankommt, meldet er; kommt es sonst auf sie an, hält das Modell an (Kasten `fn-flow` in [[63-transitions]]):
+
+```fuga finding=E-SAMMLUNG-08@1
+(let [g (iterate (fn [x] (append x [1])) 2 (fn [a i] (fn [y] (a y))))] (g (range 2)))
+```
+
+```fuga clean open=fn-flow
+(let [g (iterate (fn [x] x) 2 (fn [a i] (fn [y] (a y))))] (append (g [1]) (range 2)))
+```
+
+Den Rest eines Operators, in dem das steht, stört es nicht:
+
+```fuga clean value=3
+(defop f [(xs (List Int)) (n Int)] -> Int
+  (let [g (iterate (fn [x] x) n (fn [a i] (fn [y] (a y))))] (g (count (append xs [1])))))
+(f [0 0] (count (range 2)))
+```
+
+Zwei Aufrufe, die derselben `fn` verschiedene `Seq` mitgeben, hält er auseinander:
+
+```fuga finding=E-SAMMLUNG-08@2,E-SAMMLUNG-08@3
+(let [mit (fn [xs] (fn [y] (append xs y)))
+      a (mit (range 2))
+      b (mit (range 3))]
+  (+ (count (a [1])) (count (b [1]))))
+```
+
+Mit einem Typfehler kann eine Liste bei jedem Schritt in sich selbst liegen. Der Prüfer folgt einem Wert deshalb höchstens zehn Listen tief und kommt auch hier zu Ende:
+
+```fuga finding=E-TYP-07@1
+(append (iterate [1] 3 (fn [a i] [a])) (range 3))
+```
+
+```fuga finding=E-TYP-09@1
+(defop f [(n Int)] -> (List Int) [(f n)])
+(append (f 2) (range 3))
+```
+
+Was in der zehnten liegt, kennt er nicht mehr:
+
+```pycon
+>>> def darin(n):
+...     facts = gather(read('[' * n + '(range 2)' + ']' * n))
+...     shape = following(facts).at[facts.top[0].path][()]
+...     for _ in range(n):
+...         shape = shape.inside
+...     return shape.kinds
+>>> darin(9) == {True}, darin(10) == LOST.kinds
+(True, True)
+```
+
+Im ganzen Programm folgt er höchstens 20 000 Aufrufen, damit er auch dort zu Ende kommt, wo sich die Wege immer weiter verzweigen. Danach kennt er keinen Wert mehr, den ein Aufruf gibt. Das Programm hier liest er zweimal und folgt dabei jedes Mal einem Aufruf:
+
+```pycon
+>>> Following.most
+20000
+>>> def bei(n):
+...     class Kurz(Following):
+...         most = n
+...     facts = gather(read('(let [f (fn [] (range 2))] (f))'))
+...     return Kurz(facts).at[facts.top[0].path][()].kinds
+>>> bei(2) == {True}, bei(1) == LOST.kinds
+(True, True)
 ```
 
 ## Was der Prüfer an einem `for-each` sieht
