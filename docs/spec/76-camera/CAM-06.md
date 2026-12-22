@@ -45,6 +45,8 @@ Eine Kamera aus `camera` braucht `tan`, dessen Bits offen sind; an ihr hält das
           :fragment (fn [f i] (rgb 1.0 1.0 1.0))))
 ```
 
+Das Kreuzprodukt gibt die Bibliothek seit [[ADR-0105]] auch einem Programm, als `cross` ([[POSE-01]]).
+
 ## Modell
 
 ```python

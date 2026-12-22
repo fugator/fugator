@@ -73,5 +73,6 @@ def octaves_sum(p, seed, n):
 @form('fbm')
 def eval_fbm(node, env, run):
     (p,), options = named_values(node, env, run)
+    one_kind('fbm', (p,), ('Vector',))
     return octaves_sum(p, seed_of(options), octave_count(options))
 ```

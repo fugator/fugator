@@ -30,6 +30,12 @@ Was `bounded` mit einem `Float` macht, sagen die Typen, und das Modell hält an:
 (bounded [1 2 3] 1.5)
 ```
 
+Einen Wert auf der GPU sieht der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+
+```fuga clean open=raster-signatures
+(bounded (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 5)
+```
+
 ## Modell
 
 ```python
@@ -37,5 +43,5 @@ Was `bounded` mit einem `Float` macht, sagen die Typen, und das Modell hält an:
 def eval_bounded(node, env, run):
     xs, n = [evaluate(a, env, run) for a in call_parts(node)[0]]
     no_events(xs, f'bounded in Zeile {node.line}')
-    return Items(xs[:bound(n)])
+    return Items(elements(xs, node)[:bound(n)])
 ```
