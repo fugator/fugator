@@ -554,3 +554,9 @@ Noch keine gestellt. Die Antworten stehen, sobald sie da sind, im Text des Pull 
 Die beiden Karten gingen am 22.12.2026 um 19:24 UTC an Johannes, zum Stand des Dokuments bei 61c3039.
 
 **Karte 1 (P1).** Frage: „Schreibt man bei Result (Wert oder Fehler) auch den Typ des Fehlers hin?“ Johannes hat um 19:26:53 UTC „A: Nur, wenn man will“ gewählt, die Empfehlung. Damit gelten für den Bau S1a, S1b und S1c, wie sie unter P1 stehen: `(Result Wetter)` heißt `(Result Wetter Error)`, eigene Gründe stehen als zweiter Typ dabei, `(Result Wetter Grund)`. Auf der Karte stand nur der Name des Typs; S1c, der Typ des Fehlers bei einem Wert wie `(Ok 1)`, folgt daraus und war nicht einzeln genannt.
+
+## Nachtrag vom 22.12.2026, 19:27 UTC: Antwort auf Karte 2
+
+**Karte 2 (P2).** Frage: „Braucht ein eigener Operator ein ! im Namen, wenn darin etwas scheitern kann?“ Johannes hat um 19:27:10 UTC „A: Nein“ gewählt, die Empfehlung. Damit gelten für den Bau S2a, S2b und S2c, wie sie unter P2 stehen: `bloom` heißt `bloom`, und `check` zeigt an ihm, dass er scheitern kann und woran. Auf der Karte standen nur der Name und die Anzeige; wann ein Aufruf scheitern kann (S2a) und wie die Bibliothek ihre Namen schreibt (S2c), war nicht einzeln genannt.
+
+Damit sind beide Karten beantwortet. Die übrigen Punkte, W1 bis W6 und P3 bis P13, entscheidet der Merge des Pull Requests.
