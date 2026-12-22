@@ -67,19 +67,38 @@ def type_stored(node, t):
     return t.facts.notes.get('stored-types', {}).get(text_of(node.items[1]), ANY)
 ```
 
-Zur Laufzeit hat ein Inhalt den Typ, den sein `Stored` hatte, als er gespeichert wurde (`saved` in [[STORE-01]]). Hat das `Stored` jetzt einen anderen, nach einem Neustart oder Swap oder über `:was` ([[STORE-18]]), sagt E17, was gilt, und das Modell hält an (Kasten `shapes` in [[69-swap]]):
+Zur Laufzeit hat ein Inhalt den Typ, den sein `Stored` hatte, als er gespeichert wurde (`saved` in [[STORE-01]]). Hat das `Stored` jetzt einen anderen, nach einem Neustart oder Swap oder über `:was` ([[STORE-18]]), sagt E17, was gilt, und das Modell hält an (Kasten `shapes` in [[69-swap]]). Nennt der Typ einen Record oder ein Enum des Programms, gehört dessen Definition dazu, wie bei einer Zelle ([[SWAP-11]]):
 
 ```python
 def type_text(trees, name):
-    """The type of a Stored as its :type writes it."""
-    return text_of(option(read_parts(declarations(trees)[name], 1)[1], ':type'))
+    """The type of a Stored as its :type writes it, and the definitions it names (named_definitions)."""
+    typ = text_of(option(read_parts(declarations(trees)[name], 1)[1], ':type'))
+    return typ, tuple(sorted(named_definitions(trees, typ).items()))
 
 
 def typed(trees, name, held):
     """A content (type, value) as the Stored gives it now; where it was saved under another type, E17 decides."""
-    if held[0] != type_text(trees, name):
-        raise Unspecified('shapes', f'im Stored {name} liegt ein Wert, der nicht unter dem Typ {type_text(trees, name)} gespeichert wurde')
+    now = type_text(trees, name)
+    if held[0] != now:
+        raise Unspecified('shapes', f'im Stored {name} liegt ein Wert, der nicht unter dem Typ {now[0]}, wie das Programm ihn jetzt schreibt, gespeichert wurde')
     return held[1]
+
+
+def named_definitions(trees, typ):
+    """The text of each definition of a record or an enum of the program that a type names, also of those their fields
+    and cases name."""
+    defined = {text_of(t.items[1]): t for t in trees if is_call(t) and t.items[0].text in ('defrecord', 'defenum')}
+    found, names = {}, words_in(typ or '')
+    while names:
+        name = names.pop()
+        if name in defined and name not in found:
+            found[name] = text_of(defined[name])
+            names += words_in(found[name])
+    return found
+
+
+def words_in(text):
+    return text.replace('(', ' ').replace(')', ' ').replace('[', ' ').replace(']', ' ').split()
 ```
 
 ```fuga clean open=shapes ticks=3
@@ -100,6 +119,21 @@ def typed(trees, name, held):
 ;; === restart 1
 (Stored b :type Float :else 0.0 :was [a])
 (stored b)
+```
+
+Ebenso, wo der Record, den der Typ nennt, nach dem Neustart ein Feld mehr hat:
+
+```fuga clean open=shapes ticks=3
+(defrecord Lauf (t Float))
+(Stored s :type Lauf :else (Lauf :t 0.0))
+(let [v (stored s)]
+  (Save s (Lauf :t 5.0))
+  v.t)
+;; === restart 1
+(defrecord Lauf (t Float) (nr Int))
+(Stored s :type Lauf :else (Lauf :t 0.0 :nr 0))
+(let [v (stored s)]
+  v.nr)
 ```
 
 Derselbe Typ, anders geschrieben, ist derselbe:

@@ -113,25 +113,8 @@ def fits(p, here, there):
     ta, tb = p.a.types.get(here and here.path), p.b.types.get(there and there.path)
     if ta != tb:
         raise Unspecified('shapes', f'die Zelle in Zeile {here.line} hat in der neuen Fassung den Typ {tb}, nicht {ta}')
-    da, db = definitions(p.a, ta), definitions(p.b, tb)
+    da, db = named_definitions(p.a.trees, ta), named_definitions(p.b.trees, tb)    # STORE-14
     if da != db:
         name = min(n for n in da.keys() | db.keys() if da.get(n) != db.get(n))
         raise Unspecified('shapes', f'die Zelle in Zeile {here.line} hat den Typ {ta}, und die neue Fassung ändert die Definition von {name}')
-
-
-def definitions(side, typ):
-    """The text of each definition of a record or an enum the type names, also of those their fields and cases name."""
-    found, names = {}, words_in(typ or '')
-    trees = {text_of(t.items[1]): t for t in side.facts.notes.get('type-definitions', [])}    # 56-records
-    while names:
-        name = names.pop()
-        tree = trees.get(name)
-        if tree is not None and name not in found:
-            found[name] = text_of(tree)
-            names += words_in(text_of(tree))
-    return found
-
-
-def words_in(text):
-    return text.replace('(', ' ').replace(')', ' ').replace('[', ' ').replace(']', ' ').split()
 ```
