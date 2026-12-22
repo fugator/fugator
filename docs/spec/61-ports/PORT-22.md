@@ -56,6 +56,21 @@ Liest der Operator, liest das `:init`, das ihn aufruft:
 (port b m)
 ```
 
+Der bloße Name von `r` steht für den `fn`, der `r` dort aufruft ([[FN-05]]), und liest, wo er steht ([[FN-16]]); ebenso liest `s`, das den Namen in seinem Körper weitergibt:
+
+```fuga finding=E-FREI-01@2
+(defop r [(x Float)] -> Float (* x tick-rate))
+(defisland b :tick 60 :out [(m Float :init (let [g (fn [h] (h 1.0))] (g r)))] (send 7.0 -> m))
+(port b m)
+```
+
+```fuga finding=E-FREI-01@3
+(defop r [(x Float)] -> Float (* x tick-rate))
+(defop s [] -> Float (let [g (fn [h] (h 1.0))] (g r)))
+(defisland b :tick 60 :out [(m Float :init (s))] (send 7.0 -> m))
+(port b m)
+```
+
 Ein Operator mit Zustand ([[DEFOP-19]]): Der Satz verlangt `E-FREI-01` in Zeile 2:
 
 ```fuga finding=E-FREI-01@2
@@ -96,30 +111,39 @@ Ein `:init`, das ein `Stored` liest, liest ([[65-stored]]):
 (port a o)
 ```
 
-Ein Name, den das Programm bindet, meint die Bindung ([[LET-08]]). Heißt eine eigene Funktion `random`, liest ihr Aufruf nichts:
+Ein Name, den das Programm bindet, meint die Bindung ([[LET-08]]). Heißt eine eigene Funktion `random`, liest ihr Aufruf nichts, und ein Parameter, der `port` oder `send` heißt, liest und wirkt nicht:
 
 ```fuga clean value=2,1,1
 (defisland a :tick 60 :out [(n Int :init (let [random (fn [x] (+ x 1))] (random 1)))] (send 1 -> n))
 (port a n)
 ```
 
+```fuga clean value=3,1,1
+(defop f [(port Int) (send Int)] -> Int (+ port send))
+(defisland a :tick 60 :out [(n Int :init (f 1 2))] (send 1 -> n))
+(port a n)
+```
+
 ## Modell
 
-Was liest oder wirkt, sucht der Prüfer im `:init` selbst und in den Operatoren, die es aufruft (`in_body` in [[52-defop]]): `port`, `control`, `stored`, `send`, `emit`, `Save` ([[65-stored]]), die Namen `tick-rate`, `tick-dt` und `now` und `(entered?)`. Zustand sucht er im `:init` selbst an den Orten, an denen eine Zelle entsteht, und an jedem Aufruf eines Operators, der nach [[DEFOP-19]] Zustand hat (`DERIVED` in [[20-expressions]]). Was außer `(entered?)` liest, gibt er mit Zeile und Namen auch an die Methoden weiter (`READERS` in [[52-defop]], [[PURE-22]]).
+Was liest oder wirkt, sucht der Prüfer im `:init` selbst und in den Operatoren, die es aufruft oder als Funktionswert nennt (`in_body` in [[52-defop]]): `port`, `control`, `stored`, `send`, `emit`, `Save` ([[65-stored]]), die Namen `tick-rate`, `tick-dt` und `now` und `(entered?)`. Zustand sucht er im `:init` selbst an den Orten, an denen eine Zelle entsteht, und an jedem Aufruf eines Operators, der nach [[DEFOP-19]] Zustand hat (`DERIVED` in [[20-expressions]]). Was außer `(entered?)` liest, gibt er mit Zeile und Namen auch an die Methoden weiter (`READERS` in [[52-defop]], [[PURE-22]]).
 
 ```python
+def forms_of(facts, *heads):
+    """The forms with one of these heads that the checker read as such: not a name the program binds or declares (LET-08)."""
+    return [n for n in facts.notes.get('forms', []) if n.items[0].text in heads]
+
+
 def effect_places(facts):
     """Where the program acts: send, emit and Save (65-stored)."""
-    return [n.path for t in facts.top for n in inside(t) if is_call(n) and n.items[0].text in ('send', 'emit', 'Save')]
+    return [n.path for n in forms_of(facts, 'send', 'emit', 'Save')]
 
 
 def reads_by_name(facts):
     """Where the program reads ports, controls, Stored (65-stored), triggers (SRC-20) and the time, also through random
-    and new-id (RAND-07): (line, path, what); a name the program binds is none of them (LET-08)."""
-    own = [call.path for call, head in facts.notes.get('calls', []) if head.binding is not None]
-    calls = [(n.line, n.path, text_of(n)) for t in facts.top for n in inside(t) if is_call(n) and n.path not in own and n.items[0].text in (
-        'port', 'control', 'stored', 'fired?', 'random', 'random2', 'random3', 'new-id')]
-    return calls + [(u.line, u.path, u.name) for u in facts.uses if u.binding is None and u.name in ('tick-rate',) + TIME]
+    and new-id (RAND-07): (line, path, what)."""
+    forms = forms_of(facts, 'port', 'control', 'stored', 'fired?', 'random', 'random2', 'random3', 'new-id')
+    return [(n.line, n.path, text_of(n)) for n in forms] + [(u.line, u.path, u.name) for u in facts.uses if u.binding is None and u.name in ('tick-rate',) + TIME]
 
 
 READERS.append(reads_by_name)
@@ -136,9 +160,9 @@ def environment_places(facts):
 
 
 def found_in(node, places, facts):
-    """Does one of the places lie in the node or in the body of an operator it calls (in_body in 52-defop)?"""
+    """Does one of the places lie in the node or in the body of an operator it calls or names as a value (in_body in 52-defop)?"""
     return any(lies_in(p, node.path) for p in places) or any(
-        lies_in(call.path, node.path) and in_body(defop, places, facts) for call, defop in operator_calls(facts))
+        lies_in(use.path, node.path) and in_body(defop, places, facts) for use, defop in operator_names(facts))
 
 
 @rule('PORT-22')

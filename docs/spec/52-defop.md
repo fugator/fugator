@@ -198,7 +198,7 @@ def scan_defop(node, scope, owner, facts):
 
 ![[DEFOP-37]]
 
-Für die Regeln unten sammelt der Prüfer die Aufrufe eines `defop` und die Orte im Programm, an denen eine Zelle entsteht oder der Kontext gelesen wird: `prev`, `every-when` und `(entered?)`. Ob ein solcher Ort im Körper eines `defop` liegt, fragt er auch durch die Aufrufe im Körper hindurch. Was sonst liest, etwa `tick-rate` und `(control x)`, kennen erst spätere Kapitel; sie hängen es an `READERS` an ([[PORT-22]]).
+Für die Regeln unten sammelt der Prüfer die Aufrufe eines `defop` und die Orte im Programm, an denen eine Zelle entsteht oder der Kontext gelesen wird: `prev`, `every-when` und `(entered?)`. Ob ein solcher Ort im Körper eines `defop` liegt, fragt er auch durch die Aufrufe im Körper hindurch und durch die bloßen Namen dort, die für einen Aufruf stehen ([[FN-05]]). Was sonst liest, etwa `tick-rate` und `(control x)`, kennen erst spätere Kapitel; sie hängen es an `READERS` an ([[PORT-22]]).
 
 ```python
 def operator_calls(facts):
@@ -222,7 +222,7 @@ def readings(facts):
 
 
 def in_body(defop, places, facts):
-    """Does one of these places lie in the body of the defop or in the body of a defop it calls?"""
+    """Does one of these places lie in the body of the defop or in the body of a defop it calls or names as a value (FN-05)?"""
     todo, seen = [defop], set()
     while todo:
         node = todo.pop()
@@ -231,7 +231,7 @@ def in_body(defop, places, facts):
         seen.add(id(node))
         if any(lies_in(place, node.path) for place in places):
             return True
-        todo += [callee for call, callee in operator_calls(facts) if lies_in(call.path, node.path)]
+        todo += [callee for use, callee in operator_names(facts) if lies_in(use.path, node.path)]
     return False
 ```
 

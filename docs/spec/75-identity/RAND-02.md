@@ -118,7 +118,15 @@ Ein `when` ist der Dann-Zweig; seine Bedingung liegt davor ([[EFFECT-18]]):
 [(1, '/a#0'), (1, '/a/then#0')]
 ```
 
-In einer anderen Definition als einem `defop` oder einer Island kennt das Modell die Aufrufstelle nicht; N46 nennt „Island oder Definition“, aber nicht, wie eine andere Definition im Weg steht. Kein Lauf fragt danach: In der Methode einer `instance` ist `random` der Fehler `E-FREI-01`, denn eine Methode ist umgebungsfrei ([[PURE-22]]), und `random` liest ([[RAND-07]]).
+In einer anderen Definition als einem `defop` oder einer Island kennt das Modell die Aufrufstelle nicht: N46 nennt „Island oder Definition“, aber nicht, wie eine andere Definition im Weg steht. In der Methode einer `instance` fragt kein Lauf danach, denn dort ist `random` der Fehler `E-FREI-01` ([[PURE-22]], [[RAND-07]]).
+
+> [!missing] call-sites
+> Die Aufrufstelle, wo ein Operator über seinen bloßen Namen läuft: Der Name steht für den `fn`, der den Operator dort aufruft ([[FN-05]]), aber N46 sagt nicht, ob er unter den Aufrufen derselben Art mitzählt. Das Modell hält an, wenn in einem solchen Operator `random` oder `new-id` rechnet, ebenso in jeder Definition, die kein `defop` und keine Island ist.
+
+```fuga clean open=call-sites
+(defop wuerfel [(y Int)] -> Float (random y))
+(let [g wuerfel] (g 3))
+```
 
 ## Modell
 
@@ -191,6 +199,8 @@ def call_site(node, env):
     text, keys = '', ()
     while parts:
         written = tuple(parts.pop())
+        if written not in sites:
+            not_modelled('call-sites', f'die Aufrufstelle in Zeile {node.line}')
         text = sites[written] + text
         while parts and parts[-1] and isinstance(parts[-1][-1], tuple):
             keys = (parts.pop()[-1],) + keys            # an element: its for-each lies in the same part as its body

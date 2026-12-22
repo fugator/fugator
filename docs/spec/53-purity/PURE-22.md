@@ -62,6 +62,15 @@ Der bloße Name eines Operators steht für den `fn`, der ihn dort aufruft ([[FN-
 (pruef 1.0)
 ```
 
+Heißt etwas im Programm nur so wie eine Form, die liest, liest es nichts: hier ein Parameter von `f` und eine eigene Methode `control`.
+
+```fuga clean value=3
+(defop f [(port Int)] -> Int port)
+(definterface Pruef [t] (control [(x t)] -> Int))
+(instance Pruef Int (control [x] (f x)))
+(control 3)
+```
+
 Ohne den Aufruf liest die Methode nichts und ist umgebungsfrei; `(pruef 1)` ergibt true:
 
 ```fuga clean value=true

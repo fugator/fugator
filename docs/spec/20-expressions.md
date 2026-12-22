@@ -100,6 +100,7 @@ def scan(node, scope, owner, facts):
             leave_open(facts, 'library', f'Form {text} in Zeile {node.line}')
             return                                       # what stands under a form the model does not know is not read
         if text in CORE_FORMS or (text in SCANNERS and head.binding is None):
+            facts.note('forms', node)
             SCANNERS[text](node, scope, owner, facts)    # a core form always; any other form only where no binding hides it
             return
         if text not in OPERATORS and (head.binding is None or head.name != text):
