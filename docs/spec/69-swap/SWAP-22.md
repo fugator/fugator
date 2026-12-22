@@ -118,9 +118,39 @@ Mit `confirm` ist `Absturz` ein neuer Zweig und tritt ein ([[ENTER-14]]):
   bild)
 ```
 
-Ein Zweig kommt dazu oder rückt, und die anderen bleiben. Der Swap fügt die Szene `Rauch` ein, während `Shader` läuft (FP-09 aus `07-szenen`), oder stellt `Shader` nach vorn (FP-10); beide Male läuft `Shader` weiter:
+Ein Zweig kommt dazu oder rückt, und die anderen bleiben. Der Swap fügt die Szene `Rauch` ein, während `Shader` läuft, und `Shader` läuft weiter (FP-09 aus `07-szenen`, hier ohne `:time`):
 
-```fuga clean value=10.0,20.0,47.5,120.0,237.5,400.0,500.0,600.0,700.0
+```fuga clean value=10.0,20.0,100.0,200.0,300.0,400.0,500.0,600.0,700.0
+(defenum Szene (Malen) (Partikel) (Shader))
+(defop malen [] -> Float (let [m (+ (prev m 0.0) 1.0)] m))
+(defop partikel [] -> Float (let [p (+ (prev p 0.0) 10.0)] p))
+(defop shader [] -> Float (let [s (+ (prev s 0.0) 100.0)] s))
+(let [n     (+ (prev n 0) 1)
+      szene (if (< n 3) (Partikel) (Shader))
+      pic   (xfade szene :inactive :freeze
+              ((Malen)    (malen))
+              ((Partikel) (partikel))
+              ((Shader)   (shader)))]
+  pic)
+;; === swap 6
+(defenum Szene (Malen) (Partikel) (Rauch) (Shader))
+(defop malen [] -> Float (let [m (+ (prev m 0.0) 1.0)] m))
+(defop partikel [] -> Float (let [p (+ (prev p 0.0) 10.0)] p))
+(defop rauch [] -> Float (let [r (+ (prev r 0.0) 1000.0)] r))
+(defop shader [] -> Float (let [s (+ (prev s 0.0) 100.0)] s))
+(let [n     (+ (prev n 0) 1)
+      szene (if (< n 3) (Partikel) (Shader))
+      pic   (xfade szene :inactive :freeze
+              ((Malen)    (malen))
+              ((Partikel) (partikel))
+              ((Rauch)    (rauch))
+              ((Shader)   (shader)))]
+  pic)
+```
+
+Mit `:time` hält das `xfade` seine Gewichte in einer Zelle, und deren Typ ist das Enum `Szene` ([[FADE-29]]). Bekommt es einen Fall, entscheidet E17, ob die Zelle bleibt ([[SWAP-11]]); das kennt das Modell noch nicht und hält an:
+
+```fuga clean open=shapes ticks=9
 (defenum Szene (Malen) (Partikel) (Shader))
 (defop malen [] -> Float (let [m (+ (prev m 0.0) 1.0)] m))
 (defop partikel [] -> Float (let [p (+ (prev p 0.0) 10.0)] p))
@@ -147,6 +177,8 @@ Ein Zweig kommt dazu oder rückt, und die anderen bleiben. Der Swap fügt die Sz
               ((Shader)   (shader)))]
   pic)
 ```
+
+Rückt `Shader` nur nach vorn, bleibt das Enum, und `Shader` läuft auch mit `:time` weiter (FP-10):
 
 ```fuga clean value=10.0,20.0,47.5,120.0,237.5,400.0,500.0,600.0,700.0
 (defenum Szene (Malen) (Partikel) (Shader))

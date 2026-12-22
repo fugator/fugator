@@ -207,9 +207,8 @@ def frame(place, p):
 def moved(cell, top):
     """The cell in B that takes over a cell of A in an island, with a type that fits; None where B has none."""
     there = follows(cell, top)
-    ours, theirs = type_from(cell, top.a), there and type_from(there, top.b)
-    if ours and theirs:
-        type_stays(top, ours, theirs)
+    if there:
+        type_stays(top, cell, there)
     return there
 
 
@@ -259,23 +258,21 @@ def partner(s, name, p):
     return there if there and (name != ':time' or name in xfade_parts(there.node)[1]) else None    # without :time it holds none
 
 
-def type_from(cell, side):
-    """An expression that has the type of a cell: the form itself where the cell has no name, the value a let gives the
-    name, else a prev that reads it; None for a bit and where no prev reads it."""
-    node, name = side.nodes.get(written(cell[0])), cell[1]
-    if name is None or name == head_of(node) == 'retain':
-        return node
+def cell_type(cell, side):
+    """The type of what a cell holds: that of the form where the cell has no name, for the weights behind :time that of
+    what the xfade looks at, else that of the name; None for a bit."""
+    place, name = written(cell[0]), cell[1]
     if name == ':time':
-        return node.items[1]                             # the operator behind :time holds values of the first argument
-    return bound_value(node, name) or next(
-        (side.nodes[q] for q, b in named_prevs(side.facts).items() if node and (cell_place(b, side.facts), b.name) == (node.path, name)), None)
+        return side.types[side.nodes[place].items[1].path]
+    if name is None or name == head_of(side.nodes.get(place)) == 'retain':
+        return side.types[place]
+    own = typing(side.facts).own
+    return next((show_type(own[b]) for b in side.facts.bindings if (cell_place(b, side.facts), b.name) == (place, name)), None)
 
 
 def named_prevs(facts):
-    """The binding whose cell each prev on a name reads, by the place of the prev; a prev on a field path keeps a cell of
-    its own (cell_of in PREV-02)."""
-    reads = [(node_at(facts, p.place), p.target.binding) for p in facts.notes.get('prevs', []) if p.target and p.target.binding]
-    return {node.path: b for node, b in reads if node.items[1].text == b.name}
+    """The places of the prevs that read the cell of a name, also behind a field path (cell_of in PREV-02)."""
+    return {p.place for p in facts.notes.get('prevs', []) if p.target and p.target.binding}
 
 
 def bound_value(node, name):
@@ -331,7 +328,8 @@ def on_gpu(cells, side):
     """A swap does not take over a value on the GPU yet (box gpu-state)."""
     for (place, name), value in cells.items():
         if isinstance(value, Raster):
-            raise Unspecified('gpu-state', f'die Zelle in Zeile {side.nodes[written(place)].line} hält einen Wert auf der GPU')
+            at = tuple(k for k in written(place) if not isinstance(k, tuple))     # the cell of an element: its for-each
+            raise Unspecified('gpu-state', f'die Zelle in Zeile {side.nodes[at].line} hält einen Wert auf der GPU')
 
 
 def called(places, facts):
@@ -442,6 +440,14 @@ Ein Wert auf der GPU in einer Zelle hält am Kasten `gpu-state` an:
   s)
 ```
 
+Ebenso die Zelle eines Elements, das ein `for-each` über einer Liste von Rastern hält:
+
+```fuga clean open=gpu-state size=2x2 ticks=4
+(for-each [r [(generate (rel 1.0) (fn [p] 1.0))]] r)
+;; === swap 2
+(for-each [r [(generate (rel 1.0) (fn [p] 1.0))]] r)
+```
+
 ## Was ein Swap ändert
 
 ![[SWAP-15]]
@@ -459,7 +465,7 @@ Ein Wert auf der GPU in einer Zelle hält am Kasten `gpu-state` an:
 > Zustand auf der GPU über einen Swap oder einen Neustart: „GPU-Zustand auf Wunsch“ (kern 4.2 Nr. 4), was B1 Regel 1 flüchtig nennt. Das Modell hält an einer Zelle, die einen Wert auf der GPU hält, wenn ein Swap sie übernehmen soll; eine Island außer `main` mit einem Wert auf der GPU kennt es schon vorher nicht ([[67-rasters]]).
 
 > [!missing] shapes
-> Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt ([[SWAP-11]]). Das Modell hält an, wo eine Zelle in der neuen Fassung einen anderen Typ hat.
+> Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt ([[SWAP-11]]). Das Modell hält an, wo eine Zelle in der neuen Fassung einen anderen Typ hat oder wo die neue Fassung die Definition eines Records oder Enums ändert, den ihr Typ nennt.
 
 > [!missing] probation
 > Die Bewährungszeit, das Zurücknehmen eines Swaps, der Rückfall, Nachzügler und die Ablage, aus der ein Zweig zurückkommt (kern 7 Nr. 19, N19, E16 Regel 6). Im Modell gilt ein Swap, sobald er nicht abgelehnt ist, und nichts wird nachgespielt ([[STORE-27]]).

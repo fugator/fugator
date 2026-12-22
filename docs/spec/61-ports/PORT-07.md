@@ -5,6 +5,7 @@ title: "Ohne Startwert: E-PORT-02"
 status: decided
 decisions:
   - "[[ADR-0056]]"
+  - "[[ADR-0107]]"
 diagnostic: E-PORT-02
 ---
 # PORT-07 Ohne Startwert: E-PORT-02

@@ -186,18 +186,18 @@ Ein `prev` auf einen Namen liest dessen Zelle und hat keine eigene ([[PREV-02]])
   (+ (prev t 0) (prev (+ t t) 0)))
 ```
 
-Auch ein `prev` auf ein Feld eines Namens gibt nach dem Swap den Wert aus dem Tick davor:
+Ebenso ein `prev` auf ein Feld: Es liest die Zelle des Namens und aus ihr das Feld. Der Swap stellt `(prev p.x 0)` davor, und das andere findet die 6:
 
-```fuga clean value=0,1,2,103,104,105
+```fuga finding=W-ZUSTAND-03@4,W-ZUSTAND-03@9 value=1,4,7,6,16,20
 (defrecord Punkt (x Int))
 (let [t (+ (prev t 0) 1)
       p (Punkt :x t)]
-  (+ 0 (prev p.x 0)))
+  (+ p.x (prev (* 2 t) 0)))
 ;; === swap 3
 (defrecord Punkt (x Int))
 (let [t (+ (prev t 0) 1)
       p (Punkt :x t)]
-  (+ 100 (prev p.x 0)))
+  (+ (prev p.x 0) (prev (* 3 t) 0)))
 ```
 
 Steht in B keine Form dieser Art mehr, ist der Zustand verloren ([[SWAP-12]]), und ohne `confirm` lehnt der Swap ab; Fassung A rechnet weiter:

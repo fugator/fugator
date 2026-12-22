@@ -1,13 +1,17 @@
 //! The parts of Fuga that the engine cannot compute yet, as reasons to stop: one for each issue
 //! that is cut, and beyond those one for each chapter of `docs/spec/`.
 //!
-//! The engine meets parts in the order of reading. Since it computes nothing yet, the first node of
-//! the tree is the first whose part it lacks.
+//! The engine meets parts in the order of reading: the first node of the tree whose part it lacks
+//! names the reason. The parts it has are the leaves that are values and the calls of the eight
+//! operators.
 
 use crate::leaf::{self, Kind};
-use crate::read::{Bracket, Item, Tree};
+use crate::op::Op;
+use crate::read::{Bracket, Item, Node, Tree};
 
-pub(crate) const VALUES: &str = "values and operators";
+/// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
+/// `20-expressions`).
+const HEADLESS: &str = "call without a name";
 pub(crate) const NAMES: &str = "names and let";
 pub(crate) const TICK: &str = "tick, prev and if";
 const RESETS: &str = "reset-when, every-when and entered?";
@@ -18,11 +22,12 @@ const STORED: &str = "stored";
 pub(crate) const VERSIONS: &str = "versions";
 pub(crate) const MODULES: &str = "modules";
 pub(crate) const SOURCES: &str = "sources";
+/// What only the library knows.
+pub(crate) const LIBRARY: &str = "library";
 
 /// The part a name brings at the head of a call.
 fn of_head(head: &str) -> &'static str {
     match head {
-        "+" | "-" | "*" | "/" | "mod" | "<" | "=" | "not" => VALUES,
         "if" | "prev" => TICK,
         "reset-when" | "every-when" | "every" | "pulse-every" | "entered?" => RESETS,
         "fn" | "defop" | "|>" => DEFINITIONS,
@@ -48,7 +53,7 @@ fn of_head(head: &str) -> &'static str {
         | "mix" | "rgb" | "rgba" | "vec2" | "vec3" | "ivec2" | "ivec3" | "dot" | "length"
         | "distance" | "normalize" | "Some" | "None" | "or-else" | "first" | "last"
         | "remove-where" | "update-where" | "flatten" | "take" | "take-last" | "drop-last"
-        | "find" | "find-last" | "is" | "merge" => "library",
+        | "find" | "find-last" | "is" | "merge" => LIBRARY,
         "seconds" | "cycle" | "now" | "tick-dt" => "time",
         "new-id" | "id-of" | "event-id" | "hash" | "hash-float" | "random" | "random2"
         | "random3" => "identity",
@@ -59,31 +64,57 @@ fn of_head(head: &str) -> &'static str {
     }
 }
 
-/// The reason to stop at a program the engine has read: the part of its first node. A program with
-/// no node has an empty `main` (TICK-04), which only the tick brings.
-pub(crate) fn first(tree: &Tree<'_>) -> &'static str {
-    let Some(node) = tree.nodes().first() else {
-        return TICK;
-    };
+/// The part the engine lacks to compute one node; none for a node it has.
+fn of_node(node: &Node<'_>, tree: &Tree<'_>) -> Option<&'static str> {
     match &node.item {
         Item::Leaf(text) => match leaf::kind(text) {
-            Kind::Name | Kind::FieldPath | Kind::Blank => NAMES,
-            _ => VALUES,
+            Kind::Name | Kind::FieldPath | Kind::Blank => Some(NAMES),
+            _ => None,
         },
         Item::Seq {
             bracket: Bracket::Square,
             ..
-        } => COLLECTIONS,
+        } => Some(COLLECTIONS),
         Item::Seq {
             bracket: Bracket::Curly,
             ..
-        } => "maps",
+        } => Some("maps"),
         Item::Seq {
             bracket: Bracket::Round,
             children,
         } => match children.first().map(|&k| &tree.nodes()[k].item) {
-            Some(Item::Leaf(head)) if matches!(leaf::kind(head), Kind::Name) => of_head(head),
-            _ => VALUES,
+            Some(Item::Leaf(head)) => match leaf::kind(head) {
+                Kind::Name if Op::of(head).is_some() => None,
+                Kind::Name => Some(of_head(head)),
+                Kind::FieldPath => Some(NAMES),
+                _ => Some(HEADLESS),
+            },
+            _ => Some(HEADLESS),
         },
     }
+}
+
+/// The reason to stop at a program the engine has read: the part of the first node, in reading
+/// order, that it lacks; none where it has them all. A program with no node has an empty `main`
+/// (TICK-04), which only the tick brings.
+pub(crate) fn lacked(tree: &Tree<'_>) -> Option<&'static str> {
+    if tree.nodes().is_empty() {
+        return Some(TICK);
+    }
+    // The names at the heads of the calls the engine has are no expressions of their own.
+    let mut heads = vec![false; tree.nodes().len()];
+    for (id, node) in tree.nodes().iter().enumerate() {
+        if heads[id] {
+            continue;
+        }
+        if let Some(part) = of_node(node, tree) {
+            return Some(part);
+        }
+        if let Item::Seq { children, .. } = &node.item
+            && let Some(&head) = children.first()
+        {
+            heads[head] = true;
+        }
+    }
+    None
 }

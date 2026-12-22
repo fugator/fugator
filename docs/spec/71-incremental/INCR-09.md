@@ -43,6 +43,43 @@ L L S L  (for-each [i [1 2]] (* i (prev k 0)))
 L S S S  [1 2]
 ```
 
+Ebenso, wo das `prev` auf den Namen der Bindung blickt, deren Wert der Ausdruck ist: Die Bindung liegt außerhalb des `fold`, und ihr voriger Wert ist ein Eingang. Er ändert sich in jedem Tick, also läuft der `fold` in jedem Tick:
+
+```fuga clean value=3,6,9,12
+(let [s (fold (prev s 0) [1 2] (fn [a x] (+ a x)))]
+  s)
+```
+
+```pycon
+>>> report('(let [s (fold (prev s 0) [1 2] (fn [a x] (+ a x)))] s)')
+L L L L  (fold (prev s 0) [1 2] (fn [a x] (+ a x)))
+L S S S  [1 2]
+```
+
+Ebenso, wo das `prev` auf einen Namen blickt, den das `let` erst später bindet ([[LET-03]]): Auch dessen voriger Wert ist ein Eingang, und der `fold` läuft in jedem Tick:
+
+```fuga clean value=3,4,5,6
+(let [a (fold (prev b 0) [1 2] (fn [x y] (+ x y)))
+      b (+ (prev b 0) 1)]
+  a)
+```
+
+```pycon
+>>> report('(let [a (fold (prev b 0) [1 2] (fn [x y] (+ x y))) b (+ (prev b 0) 1)] a)')
+L L L L  (fold (prev b 0) [1 2] (fn [x y] (+ x y)))
+L S S S  [1 2]
+```
+
+So sammelt ein Programm mit `append`, wie [[PREV-08]] es für Striche zeigt: Das `append` läuft in jedem Tick, und die Liste wächst:
+
+```pycon
+>>> report('(let [xs (append (prev xs (list Int)) [1])] (count xs))')
+L L L L  (append (prev xs (list Int)) [1])
+L - - -  (list Int)
+L S S S  [1]
+L L L L  (count xs)
+```
+
 Gelesen ist auch, was `(entered?)` liest: das Bit eines Kontexts, der außerhalb des Ausdrucks entsteht (P12, [[PURE-49]]). Auf oberster Ebene ist es nur im ersten Tick wahr ([[ENTER-03]]); der `count` läuft im zweiten Tick, weil es sich geändert hat, und steht danach:
 
 ```fuga clean value=1,2,2,2
@@ -179,7 +216,7 @@ Argumente zeigt [[INCR-18]], Eingefangenes [[INCR-12]].
 
 ## Modell
 
-Die Eingänge eines Ausdrucks sind sein Text mit den Literalen darin, der Text jedes Operators, den er aufruft oder als Funktion nennt, auch über andere, und der Text jeder Deklaration, die eine Form darin nennt, die liest ([[INCR-12]]); dazu der Wert jedes Namens, den er liest und der außerhalb von ihm gebunden ist, und wo ein `prev` auf den Namen zurückblickt, was dessen Zelle hält. Gelesen ist außerdem, was beim Rechnen ein `port`, ein `control`, ein `stored`, `(entered?)`, `random`, `random2`, `random3` und `new-id` geben ([[RAND-07]]) und was `now`, `tick-dt` und `tick-rate` sind, je Stelle des Lesens und Kontext (`Report.read` in [[71-incremental]]); was eine Deklaration ändert, ändert, was dort gelesen wird ([[INCR-12]]). Was gelesen ist, vergleicht der Bericht in der Folge, in der es gelesen wurde.
+Die Eingänge eines Ausdrucks sind sein Text mit den Literalen darin, der Text jedes Operators, den er aufruft oder als Funktion nennt, auch über andere, und der Text jeder Deklaration, die eine Form darin nennt, die liest ([[INCR-12]]); dazu der Wert jedes Namens, den er liest und der außerhalb von ihm gebunden ist, und wo ein `prev` auf den Namen zurückblickt, was dessen Zelle hält, auch wo der Name noch keinen Wert hat, weil der Ausdruck selbst ihn rechnet oder weil er erst später im `let` steht ([[LET-03]]). Gelesen ist außerdem, was beim Rechnen ein `port`, ein `control`, ein `stored`, `(entered?)`, `random`, `random2`, `random3` und `new-id` geben ([[RAND-07]]) und was `now`, `tick-dt` und `tick-rate` sind, je Stelle des Lesens und Kontext (`Report.read` in [[71-incremental]]); was eine Deklaration ändert, ändert, was dort gelesen wird ([[INCR-12]]). Was gelesen ist, vergleicht der Bericht in der Folge, in der es gelesen wurde.
 
 ```python
 READING = ('port', 'control', 'stored', 'entered?', 'random', 'random2', 'random3', 'new-id')     # what reads what no name of the program holds (RAND-07)
@@ -192,7 +229,7 @@ def inputs(report, node, env, run):
     out = {'code': code_of(report.trees, w)}
     for u in facts.uses:
         name = u.name.split('.')[0]
-        if lies_in(u.path, w) and u.binding is not None and not lies_in(u.binding.place, w) and name in env.values:
+        if lies_in(u.path, w) and u.binding is not None and not lies_in(u.binding.place, w) and name in env.places:
             cell = (env.places[name], name)
             out[(name, u.in_prev)] = value_of(
                 report, run.cells.get(cell, START) if u.in_prev else env.values[name], run)

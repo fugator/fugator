@@ -1,0 +1,7 @@
+;; Mittel, Streuung, Median
+(let [xs     [4.0 8.0 15.0 16.0 23.0 42.0]
+      m      (mean xs :else 0.0)
+      s      (sqrt (mean (for-each [x xs] (* (- x m) (- x m))) :else 0.0))
+      sort   (sort-by xs (fn [x] x))
+      median (or-else (at sort (/ (count xs) 2)) 0.0)]
+  [m s median])
