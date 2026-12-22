@@ -80,7 +80,7 @@ def resets(node):
     return INACTIVE in xfade_parts(node)[1] and text_of(xfade_parts(node)[1][INACTIVE]) == ':reset'
 ```
 
-Der Prüfer liest das erste Argument und den Wert hinter `:time`, wo das `xfade` steht. Jeder Zweig bindet die Namen seines Musters an der Stelle des Zweigs, wie ein Zweig von `match` ([[MATCH-02]]); die Muster sind die von `match`, mit ihren Regeln ([[MATCH-01]], [[MATCH-10]]). Ein Name als ganzes Muster hält das Modell an [[NR-91]].
+Der Prüfer liest das erste Argument und den Wert hinter `:time`, wo das `xfade` steht. Jeder Zweig bindet die Namen seines Musters an der Stelle des Zweigs, wie ein Zweig von `match` ([[MATCH-02]]); die Muster sind die von `match`, mit ihren Regeln ([[MATCH-01]], [[MATCH-10]]). Ein Name als ganzes Muster ist hier ein Fehler ([[FADE-49]]).
 
 ```python
 @scanner('xfade')
@@ -98,7 +98,7 @@ def scan_xfade(node, scope, owner, facts):
         pattern, expression = pair.items
         names = pattern_names(pattern)
         if is_name(pattern):
-            leave_open(facts, 'NR-91', f'der Name {pattern.text} als ganzes Muster eines Zweigs von xfade in Zeile {pattern.line}')
+            facts.note('xfade-names', pattern)            # E-MUSTER-04 (FADE-49)
         frame = Frame([Binding(n.text, n.line, pair.path, i) for i, n in enumerate(names)], len(names))
         facts.bindings.extend(frame.bindings)
         facts.note('pattern-literals', literals_in(pattern))
@@ -147,11 +147,13 @@ Den Wert hinter `:time` liest der Prüfer wie jeden anderen Ausdruck, dort, wo d
 
 ![[FADE-23]]
 
+![[FADE-49]]
+
 ![[NR-91]]
 
 ## Welcher Zweig rechnet
 
-Jeder Eintrag der Gewichte gehört zum ersten Zweig, dessen Muster seinen Wert trifft; ein Zweig läuft, wenn er einen Eintrag hat, und sein Gewicht ist die Summe seiner Einträge ([[FADE-10]]). Bevor die Zweige laufen, sagt das `xfade` jeder Funktion in `BRANCHING` ([[35-if]]) für jeden Zweig, ob er läuft; dann rechnet jeder Zweig, der läuft, in der Folge im Text, mit den Namen seines Musters an seiner Stelle ([[MATCH-02]]). Mehrere Einträge treffen einen Zweig nur, wo `_` oder ein Name das ganze Muster ist, und ein Name hält vorher an [[NR-91]].
+Jeder Eintrag der Gewichte gehört zum ersten Zweig, dessen Muster seinen Wert trifft; ein Zweig läuft, wenn er einen Eintrag hat, und sein Gewicht ist die Summe seiner Einträge ([[FADE-10]]). Bevor die Zweige laufen, sagt das `xfade` jeder Funktion in `BRANCHING` ([[35-if]]) für jeden Zweig, ob er läuft; dann rechnet jeder Zweig, der läuft, in der Folge im Text, mit den Namen seines Musters an seiner Stelle ([[MATCH-02]]). Mehrere Einträge treffen einen Zweig nur, wo `_` das ganze Muster ist; ein Name ist dort ein Fehler ([[FADE-49]]).
 
 ```python
 @form('xfade')
@@ -314,6 +316,10 @@ Steht in einem Zweig ein Raster neben einem Wert, dessen Typ der Prüfer dazu ni
 ![[FADE-47]]
 
 ![[FADE-48]]
+
+![[FADE-50]]
+
+![[FADE-51]]
 
 ![[NR-97]]
 
