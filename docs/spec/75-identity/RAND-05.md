@@ -76,6 +76,16 @@ Ein Record, ein Enum mit Payload, eine Sammlung, ein `Id` und alles andere ist k
 (hash (first [1 2]))
 ```
 
+`hash` gibt ein `Int`; wo eine `Float` erwartet wird, ist es ein Fehler des Typs ([[NUM-05]]), neben `0.5` wie neben `hash-float`:
+
+```fuga finding=E-TYP-09@1
+(+ (hash 7) 0.5)
+```
+
+```fuga finding=E-TYP-09@1
+(+ (hash-float 7) (hash 7))
+```
+
 `x…` heißt ein Argument oder mehr:
 
 ```fuga finding=E-AUFRUF-01@1
@@ -97,10 +107,12 @@ def hashed(typ, t):
 
 
 def hash_typed(head, node, t, least, result):
-    """The type of a call of hash, hash-float or random: each argument a type hash computes from, else E-TYP-09."""
+    """The type of a call of hash, hash-float or random: each argument a type hash computes from, else E-TYP-09, over a
+    collection too (P12)."""
     args = library_types(head, node, t, least, None)
     for a in args or ():
-        t.known(a, lambda a=a: hashed(seen(a, t), t) or seen(a, t) == ANY or mismatched(head, seen(a, t), node, t))
+        t.known(a, lambda a=a: hashed(seen(a, t), t) or seen(a, t) == ANY
+                or t.report('E-TYP-09', node.line, f'{head} mit {show_type(seen(a, t))}'))
     return ANY if args is None else result
 
 
@@ -119,12 +131,12 @@ def fraction(word):
 
 @form('hash')
 def eval_hash(node, env, run):
-    return signed(hash_of(library_values('hash', node, env, run), env))
+    return signed(hash_of(mixed_values('hash', node, env, run), env))
 
 
 @form('hash-float')
 def eval_hash_float(node, env, run):
-    return fraction(hash_of(library_values('hash-float', node, env, run), env))
+    return fraction(hash_of(mixed_values('hash-float', node, env, run), env))
 
 
 def hash_of(values, env):

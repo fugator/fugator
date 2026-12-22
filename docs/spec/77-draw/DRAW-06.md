@@ -33,7 +33,7 @@ Ein Typparameter steht für den Eckpunkt, den der Aufruf bringt:
 
 ## Modell
 
-Der Prüfer liest das Feld `pos` aus der Definition des Records: Eine Signatur kann vor den Feldern stehen, deren Typen er noch bestimmt.
+Der Prüfer liest das Feld `pos` aus der Definition des Records: Eine Signatur kann vor den Feldern stehen, deren Typen er noch bestimmt. Er liest dort nur einen Typ, der ein Name ist, wie `Vec2` und `Vec3` es sind; eine Kurve des Records selbst, `(pos (Curve P))`, fragte sonst wieder nach `P`.
 
 ```python
 def vertex_named(typ, t):
@@ -42,7 +42,7 @@ def vertex_named(typ, t):
     if typ == ANY or typ in (VEC2, VEC3) or isinstance(typ, Con) and typ.name[0].islower():
         return True
     if is_record(typ, t):
-        return any(f.text == 'pos' and seen(type_from(written, t), t) in (VEC2, VEC3)
+        return any(f.text == 'pos' and is_name(written) and seen(type_from(written, t), t) in (VEC2, VEC3)
                    for f, written, options in defined_in(t.facts).records[typ.name][1])
     return False
 ```

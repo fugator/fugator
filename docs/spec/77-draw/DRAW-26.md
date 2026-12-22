@@ -40,6 +40,16 @@ Events sind eine Sammlung, die der Satz nicht nennt; dort hält das Modell an:
 1.0
 ```
 
+Weil das Modell dort anhält, kommt kein Befund dazu, der nur daraus folgt: Den Typ von `i` ließe erst der Kasten wissen, und auch wo das Bild gebraucht wird, hier als Ziel eines zweiten `draw`, ist das kein `E-TYP-01` ([[TYPE-13]]):
+
+```fuga clean open=signatures size=2x2
+(defop bild [(m (Mesh Vec2)) (e (Events Float))] -> Float
+  (let [b (draw m :instances e :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
+        c (draw m :into b :fragment (fn [f i] (rgb 1.0 0.0 0.0)))]
+    1.0))
+1.0
+```
+
 ## Modell
 
 ```python

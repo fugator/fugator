@@ -38,4 +38,4 @@ Zweimal ausgelöst, zwei Events:
 ;; @ 4 leeren
 ```
 
-Was `port` sonst an einem Trigger liest, sagt kein Satz; das Modell hält an [[NR-69]] an.
+`(port t n)` mit dem Trigger selbst vorn ist `E-PORT-03` ([[SRC-23]]).

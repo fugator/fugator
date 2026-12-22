@@ -78,11 +78,11 @@ Hinter `:key` steht es nicht ([[COLL-58]]):
 
 ## Modell
 
-Die Zahl liegt in einer Zelle am Ort der Form; jede Aktivierung, in der die Form rechnet, zählt eins dazu. Ein Reset leert die Zelle mit allem anderen im Körper ([[RESET-02]]). Wo `n` keine ganze Zahl im Text ist, mindestens 1, hält das Modell an [[NR-88]]. Den Typ gibt [[54-types]]; den Zustand sehen die Regeln über `fn`, Startwert und Operator ([[40-state]]).
+Die Zahl liegt in einer Zelle am Ort der Form; jede Aktivierung, in der die Form rechnet, zählt eins dazu. Ein Reset leert die Zelle mit allem anderen im Körper ([[RESET-02]]). Wo `n` keine ganze Zahl im Text ist, mindestens 1, meldet der Prüfer `E-FORM-03` ([[EVERY-21]]). Den Typ gibt [[54-types]]; den Zustand sehen die Regeln über `fn`, Startwert und Operator ([[40-state]]).
 
 ```python
 def counted(n):
-    """An Int in the text, at least 1: the n with which the model computes (NR-88)."""
+    """An Int in the text, at least 1: the n with which the model computes (EVERY-21)."""
     return is_number(n) and '.' not in n.text and integer(n.text) >= 1
 
 
@@ -98,8 +98,6 @@ def scan_pulse_every(node, scope, owner, facts):
         scan(item, scope, owner, facts)
     if phased(node):
         leave_open(facts, 'library', f':phase an pulse-every in Zeile {node.line}')
-    elif len(node.items) == 2 and not counted(node.items[1]):
-        leave_open(facts, 'NR-88', f'pulse-every mit {text_of(node.items[1])} in Zeile {node.line}')
 
 
 CELLS.append(lambda facts: [(n, 'pulse-every zählt die Aktivierungen') for n in facts.notes.get('pulses', [])])
