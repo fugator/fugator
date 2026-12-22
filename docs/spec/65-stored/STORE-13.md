@@ -35,13 +35,6 @@ Ebenso, wo als erstes Argument von `Save` ein Ausdruck steht, auch einer, der de
 (let [v 1] (Save (if true n n) v) v)
 ```
 
-Fehlt der Name hinter `stored` ganz, ist es kein `(stored x)`, und das Modell hält an wie bei einem Namen zu viel (Kasten `signatures` in [[20-expressions]], [[STORE-01]]):
-
-```fuga clean open=signatures
-(Stored n :type Int :else 0)
-(stored)
-```
-
 ## Modell
 
 ```python

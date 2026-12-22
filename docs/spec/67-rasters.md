@@ -674,17 +674,6 @@ Wo der Text ein Raster neben einem anderen Wert zeigt, hält das Modell an, eben
 [(generate (rel 1.0) (fn [p] 1.0)) 1.0]
 ```
 
-Ebenso, wo ein Argument fehlt oder der Delegate nicht einen Parameter hat, der die Lage bekommt:
-
-```fuga clean open=raster-signatures
-(let [i (generate)]
-  (generate (vox 2 2 1) (fn [p] (if (= i i) 1.0 0.0))))
-```
-
-```fuga clean open=raster-signatures
-(generate (vox 1 1 4) (fn [a p] p.uv.x))
-```
-
 ```fuga clean open=raster-signatures size=2x1
 (defenum Stufe (Hoch) (Tief))
 (match (Hoch) ((Hoch) (generate (rel 1.0) (fn [p] 1.0))) ((Tief) 2.0))
@@ -712,6 +701,13 @@ Ebenso, wo der Delegate das Ergebnis eines Aufrufs ist: Welche Texel er gibt, ze
 ```fuga clean open=raster-signatures size=2x1
 (let [mache (fn [] (fn [p] 1.0))]
   (if true (generate (rel 1.0) (mache)) (generate (rel 1.0) (fn [p] 1.0))))
+```
+
+Fehlt `generate` ein Argument, zeigt der Text an ihm kein Raster, und was es dort neben dem Vergleich ist, sagen die Typen:
+
+```fuga clean open=raster-signatures
+(let [i (generate)]
+  (generate (vox 2 2 1) (fn [p] (if (= i i) 1.0 0.0))))
 ```
 
 Ein Name, den nichts bindet, hält das Modell an `library` an, auch als Delegate und vor einem Feld:

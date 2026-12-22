@@ -60,6 +60,11 @@ Anders geschrieben kennt das Modell `stored` und `Save` nicht (Kasten `signature
 
 ```fuga clean open=signatures
 (Stored n :type Int :else 0)
+(stored)
+```
+
+```fuga clean open=signatures
+(Stored n :type Int :else 0)
 (let [a 1]
   (Save n)
   a)

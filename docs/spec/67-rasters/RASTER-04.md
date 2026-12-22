@@ -35,6 +35,16 @@ Eine Größe, die weder `(rel …)` noch `(vox …)` ist, nimmt `generate` nicht
 (generate 3 (fn [p] 1.0))
 ```
 
+Ebenso ein Delegate, der nicht genau einen Parameter hat, der die Lage bekommt:
+
+```fuga clean open=raster-signatures
+(generate (vox 1 1 4) (fn [a p] p.uv.x))
+```
+
+```fuga clean open=raster-signatures
+(generate (vox 1 1 4) (fn [] 1.0))
+```
+
 ## Modell
 
 ```python

@@ -68,7 +68,8 @@ def type_read(node, t):
 
 
 def type_entry_starts(t):
-    """The :init of an entry under :in or :out of an island is typed like the :init of a reader."""
+    """The :init of an entry under :in or :out of an island is typed like any expression, as the :init of a reader is
+    (PORT-09, PORT-22)."""
     for node in t.facts.notes.get('islands', []):
         head = island_head(node)
         for e in entries(head, ':in') + entries(head, ':out'):
@@ -79,7 +80,7 @@ def type_entry_starts(t):
 DEFINE.append(type_entry_starts)
 ```
 
-Das `:init` eines Lesers liest der Prüfer der Typen wie jeden Ausdruck, auch an einem `control` und an einem Eintrag unter `:in` oder `:out` einer Island; ein Name, den dort nichts bindet, hält an `library`. Ein Control, das das Programm nicht deklariert, wäre `E-PORT-03` ([[PORT-18]]):
+Das `:init` eines Lesers, auch an einem `control`, und das `:init` eines Eintrags unter `:in` oder `:out` einer Island liest der Prüfer der Typen wie jeden Ausdruck; ein Name, den dort nichts bindet, hält an `library`. Ein Control, das das Programm nicht deklariert, wäre `E-PORT-03` ([[PORT-18]]):
 
 ```fuga clean open=library
 (Control hue)
@@ -90,6 +91,13 @@ Ebenso am Eintrag einer Island:
 
 ```fuga clean open=library
 (defisland a :tick 60 :out [(n Int :init e)] (send 1 -> n))
+(port a n)
+```
+
+Was dort nicht passt, meldet der Prüfer der Typen wie an jedem Ausdruck, hier `+` an einem `Bool` (die Signatur von `+` in [[54-types]]):
+
+```fuga finding=E-TYP-09@1
+(defisland a :tick 60 :out [(n Int :init (+ 1 true))] (send 1 -> n))
 (port a n)
 ```
 
