@@ -649,6 +649,17 @@ Ebenso ein `draw` mit `:depth true`, auch wo der Text an seinem Wert kein Raster
 (control c)
 ```
 
+Und ein `draw-strokes` mit `:depth true` ([[DRAW-54]]):
+
+```fuga open=island-rasters size=2x1
+(defrecord Spur (curve (Curve Vec2)) (width Float) (color Color))
+(Control c :default
+  (let [p (vec2 0.0 0.0)
+        b (draw-strokes [(Spur :curve (curve [p p p p]) :width 1.0 :color (rgb 1.0 1.0 1.0))] :depth true)]
+    b.depth))
+(control c)
+```
+
 In `main` rechnet dasselbe:
 
 ```fuga clean value=2x1[0.5;0.5] size=2x1
