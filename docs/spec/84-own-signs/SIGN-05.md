@@ -348,7 +348,7 @@ Was in einem Argument falsch ist, wird dort gemeldet, wo es steht, auch im dritt
 (defop + [(a Meter) (b Meter)] -> Meter (Meter :wert (+ a.wert b.wert)))
 ```
 
-Der Befund steht, wo er ohne eigenes Zeichen stünde, und nennt, was das Programm hat, oder die Zeile, die fehlt:
+Der Befund steht, wo er ohne eigenes Zeichen stünde, und nennt, was das Programm hat, oder die Zeile, die fehlt; bei mehr als zwei Argumenten nennt er jeden Schritt, der nicht geht:
 
 ```pycon
 >>> text = '(defrecord Meter (wert Float))\n(let [m (Meter :wert 1.0)]\n  (+ 1.0\n     m))'
@@ -357,6 +357,9 @@ Der Befund steht, wo er ohne eigenes Zeichen stünde, und nennt, was das Program
 >>> text = '(defop + [(a Meter) (b Meter)] -> Meter a)\n(defrecord Meter (wert Float))\n(let [m (Meter :wert 1.0)]\n  (+\n    m\n    1.0))'
 >>> [(f.code, f.line, f.text) for f in typing(gather(read(text))).found.values()]
 [('E-TYP-09', 5, '+ mit Meter und Float gibt es nicht; das Programm hat (+ Meter Meter)')]
+>>> text = '(defrecord Meter (wert Float))\n(let [m (Meter :wert 1.0)]\n  (+ m\n     1.0\n     m))'
+>>> [(f.line, f.text.partition(';')[0]) for f in typing(gather(read(text))).found.values()]
+[(3, '+ mit Meter und Float gibt es nicht'), (5, '+ mit Float und Meter gibt es nicht')]
 ```
 
 ## Modell
@@ -376,7 +379,7 @@ def own_call(head, args, node, t):
         return [sig for sig in own_signatures(head, len(args), t) if fits(fn_type(sig.positional, UNIT_TYPE), given, t.trail)]
     if not fitting():
         for item in node.items[1:]:
-            t.texts['E-TYP-09', item.line if is_name(item) else node.line] = no_own_sign(head, args, t)
+            t.texts.setdefault(('E-TYP-09', item.line if is_name(item) else node.line), no_own_sign(head, args, t))
         return None
     expect_float(head, args, node, t)
     out = t.var(node.line)

@@ -181,7 +181,7 @@ def sign_types(defop):
     positional, named = param_parts(parts[1])
     types = [p.items[1] for p in positional]
     counts = (1, 2) if text_of(parts[0]) == '-' else (2,)
-    variables = [n for typ in types for n in lower_names(typ) if n.text.rpartition('/')[2][:1].islower()]    # g/Meter is a type (MOD-22)
+    variables = [n for typ in types for n in lower_names(typ) if '/' not in n.text]    # g/Meter is a type (MOD-22)
     if named or len(types) not in counts or variables:
         return None
     return types
