@@ -145,6 +145,56 @@ Eine Zahl mit einem Namen ist überall dieselbe. `k` steht neben `(* 3 b)`, eine
   (+ k z q))
 ```
 
+Ebenso, wo eine Zelle sagt, was die Zahl ist: `y` hält einen `Float`, also ist auch `k` einer, das hineingeschrieben wird, auch in einem Programm, das Events liest:
+
+```fuga clean value=200.5
+(defrecord Bruch (z Int) (n Int))
+(defop / [(k Int) (b Bruch)] -> Float 100.0)
+(defop / [(k Float) (b Bruch)] -> Float 200.0)
+(defisland uhr :tick 60 :out [(schlag (Events Int))]
+  (send 1 -> schlag))
+(let [n (count (port uhr schlag))
+      k 2
+      y (prev k 0.5)
+      q (/ k (Bruch :z 1 :n 2))]
+  (+ y q))
+```
+
+Ob eine Zahl ohne Punkt an einem Port vom Typ `Float` einer ist, fragt [[NR-136]]. Solange das offen ist, wählt das Modell nach ihr kein Zeichen, auch wo es nur eines gibt:
+
+```fuga clean open=NR-136
+(defrecord Bruch (z Int) (n Int))
+(defop / [(k Int) (b Bruch)] -> Float 100.0)
+(defop / [(k Float) (b Bruch)] -> Float 200.0)
+(defisland a :tick 60 :out [(n Float :init 0.0) (q Float :init 0.0)]
+  (let [k 2]
+    (send k -> n)
+    (send (/ k (Bruch :z 1 :n 2)) -> q)))
+(port a q)
+```
+
+```fuga clean open=NR-136
+(defrecord Bruch (z Int) (n Int))
+(defop / [(k Int) (b Bruch)] -> Float 100.0)
+(defisland a :tick 60 :out [(n Float :init 0.0) (q Float :init 0.0)]
+  (let [k 2]
+    (send k -> n)
+    (send (/ k (Bruch :z 1 :n 2)) -> q)))
+(port a q)
+```
+
+Macht das Zeichen sie zu einem `Float`, ist nichts offen:
+
+```fuga clean value=0.0,2.0
+(defrecord Bruch (z Int) (n Int))
+(defop / [(k Float) (b Bruch)] -> Float 200.0)
+(defisland a :tick 60 :out [(n Float :init 0.0) (q Float :init 0.0)]
+  (let [k 2]
+    (send k -> n)
+    (send (/ k (Bruch :z 1 :n 2)) -> q)))
+(port a n)
+```
+
 ## Modell
 
 ```python

@@ -203,9 +203,12 @@ def type_effect(node, t):
 
 @typer('send')
 def type_send(node, t):
-    """send has the type Unit (EFFECT-19); its value has any type, at an output of main the type of the sends before it."""
+    """send has the type Unit (EFFECT-19); its value has the type of the port at an own output of an island (PORT-17),
+    at an output of main the type of the sends before it, and any type at another target."""
     if any(s is node for s, target in t.facts.notes.get('sends', [])):
-        main_port_type(node, type_of(node.items[1], t), t)
+        got = type_of(node.items[1], t)
+        main_port_type(node, got, t)
+        own_port_type(node, got, t)
     return UNIT_TYPE
 
 
@@ -236,7 +239,7 @@ def type_when_effect(node, t):
   (when true (nothing)))
 ```
 
-Die Bedingung eines `when` ist ein `Bool` wie die eines `if`; der Fehler steht in ihrer Zeile. Was `send` sendet und was `output` zeigt, prüft der Prüfer wie jeden anderen Ausdruck. Neben dem Fehler ist `p` ein Ausgang von `main` ([[PORT-32]]); an `output` hält das Modell an:
+Die Bedingung eines `when` ist ein `Bool` wie die eines `if`; der Fehler steht in ihrer Zeile. Was `send` sendet und was `output` zeigt, prüft der Prüfer wie jeden anderen Ausdruck; an einem eigenen Ausgang einer Island hat der Wert den Typ des Ports ([[PORT-17]]). Neben dem Fehler ist `p` ein Ausgang von `main` ([[PORT-32]]); an `output` hält das Modell an:
 
 ```pycon
 >>> facts = gather(read('(let [a 2]\n  (when\n    1\n    (send a -> p))\n  a)'))
