@@ -420,7 +420,7 @@ def kinds_of(node, facts, seen=()):
             return {None}
         return kinds_of(each_parts(node)[0][0][1], facts, seen)
     if head in ('filter', 'append') and args:
-        return {None if head == 'append' and k == 'seq' else k for k in kinds_of(args[0], facts, seen)}
+        return kinds_of(args[0], facts, seen)
     if head == 'prev' and len(args) == 2:
         return {'list' if k == 'seq' else k for k in kinds_of(args[1], facts, seen)}
     if head == 'if':
@@ -515,6 +515,19 @@ Liegt ein Pool des Programms auf der GPU, kann es auch dieser sein, und das Mode
 ```fuga clean open=pool-domains
 (let [q (pool Int :capacity 2)]
   (for-each [p (do (append (pool Int :capacity 2 :domain :cpu) [1 2])) :key p] (prev p 0)))
+```
+
+Führt der Text zu dem Pool, weiß der Prüfer es auch dann, durch `for-each`, `filter`, `append`, `prev`, `if` und `let`:
+
+```pycon
+>>> zwei = """(let [a (pool Int :capacity 2 :domain :cpu)
+...       b (pool Int :capacity 2)
+...       c (append a [4])
+...       t (prev t true)]
+...   (for-each [x {} :key x] (prev x 0)))"""
+>>> wege = ['(for-each [y a] (+ y 1))', '(filter a (fn [y] (< 1 y)))', '(append a [5])', '(prev c a)', '(if t a c)', '(let [d a] d)']
+>>> [[(f.code, f.line) for f in RULES['COLL-19'](gather(read(zwei.format(w))))] for w in wege]
+[[('E-SAMMLUNG-03', 5)], [('E-SAMMLUNG-03', 5)], [('E-SAMMLUNG-03', 5)], [('E-SAMMLUNG-03', 5)], [('E-SAMMLUNG-03', 5)], [('E-SAMMLUNG-03', 5)]]
 ```
 
 Benutzt niemand den `fn`, legt nichts den Typ seines Parameters fest ([[FN-08]]); der Prüfer sieht dort keine Sammlung und meldet zum `:key` nichts. Den Zustand im Körper eines `fn` meldet [[FN-02]]:
@@ -809,14 +822,11 @@ class Following:
         if known == 'fn' and fn_parts(node) is not None:
             self.each(fn_parts(node)[1], names, way)
             return Shape(functions=frozenset([(node.path, frozenset(names.items()))]))
-        if known == 'defop' and node.path in self.defops:
-            self.each(list(parameter_places(node)[1].values()) + list(split_options(defop_parts(node)[3])[1]), {}, ())
-            return PLAIN
         if known == 'for-each' and each_parts(node) is not None:
             return self.elements(node, names, way)
         if known in IN_PARENTHESES:
-            whole = self.each(args[:1], names, way)      # a name as the whole pattern is the value itself (MATCH-02)
-            return one_of([self.follow(e.items[1], {**names, (e.path, 0): whole[0]} if is_name(e.items[0]) else names, way)
+            whole = self.follow(args[0], names, way)     # a name as the whole pattern is the value itself (MATCH-02)
+            return one_of([self.follow(e.items[1], {**names, (e.path, 0): whole} if is_name(e.items[0]) else names, way)
                            for e in args[1:] if isinstance(e, Seq) and len(e.items) == 2])
         given = self.each(args, names, way)
         if known is None:
@@ -847,7 +857,7 @@ class Following:
         pairs, options, body = each_parts(node)
         over = self.each([c for name, c in pairs], names, way)
         names = {**names, **{(node.path, i): element_shape(s) for i, s in enumerate(over)}}
-        self.each([v for w, v in options.items() if w == ':key'], names, way)
+        self.each(options.values(), names, way)
         inside = self.each(body, names, way)[-1]
         return Shape(over[0].kinds, inside, passed=over[0].passed) if gives_collection(node, self.facts) else PLAIN
 
@@ -863,8 +873,7 @@ class Following:
             state, before = first, None
             while before != state:                       # the state of a fold or an iterate, until it no longer changes
                 before = state
-                second = element_shape(given[1]) if name == 'fold' else PLAIN
-                steps = [self.call(given[d], {0: state, 1: second}, node, way) for d in delegates]
+                steps = [self.call(given[d], {0: state, 1: element_shape(given[1])}, node, way) for d in delegates]
                 state = one_of([state, steps[0]])
             return Shape(inside=state) if name == 'iterate-all' else state
         inside = one_of([element_shape(s) for s in given])
@@ -888,7 +897,7 @@ class Following:
             same = [call for call in again if call[0] == key]
             if same:
                 results.append(self.gives.get(same[0], UNSEEN))
-            elif again and path in self.endless or len(self.open) > 40:
+            elif again and path in self.endless or len(self.open) >= 40:
                 self.endless.add(path)                   # each call of itself hands on another function
                 results.append(LOST)
             else:
@@ -942,6 +951,49 @@ Der Prüfer folgt einer `Seq` auch durch eine Kette aus `|>`, durch die Formen, 
 (append (or-else (first [[1]]) (range 2)) [3])
 ```
 
+Ebenso durch einen Namen, der als ganzes Muster den Wert selbst bekommt ([[MATCH-02]]), und durch das, was `fold` und `iterate` geben. Ein Delegate bekommt auch die Elemente einer Liste, wie sie sind, und das Ergebnis von `iterate-all` ist eine Liste, auch wenn darin Folgen liegen:
+
+```fuga finding=E-SAMMLUNG-08@1
+(let [s (range 2)] (match s (xs (append xs [1]))))
+```
+
+```fuga finding=E-SAMMLUNG-08@1
+(append (fold (range 3) [1 2] (fn [a x] a)) [1])
+```
+
+```fuga finding=E-SAMMLUNG-08@1
+(fold [1] [(range 2)] (fn [a x] (append x a)))
+```
+
+```fuga clean value=[[0|1]|[0|1]|[0|1]|[1]]
+(let [f (fn [xs] (append xs [[1]]))]
+  (f (iterate-all (range 2) 2 (fn [s i] s))))
+```
+
+Er liest dazu jeden Ausdruck, auch hinter `:key` und in einem Operator, den niemand aufruft, und jedes Argument eines Aufrufs:
+
+```fuga finding=E-SAMMLUNG-08@1
+(for-each [x [1 2] :key (count (append (range x) [1]))] (prev x 0))
+```
+
+```fuga finding=E-SAMMLUNG-08@1
+(defop f [(n Int)] -> (List Int) (append (range n) [1]))
+1
+```
+
+```fuga finding=E-SAMMLUNG-08@3
+(defop f [(a (List Int)) (xs (List Int))] -> (List Int) (append xs a))
+(let [x 3 s (range 2)]
+  (f [x 4] s))
+```
+
+Ein Operator, der sich mit einer neuen `Seq` wieder aufruft, übergibt bei jedem Aufruf dasselbe, nämlich eine `Seq`; der Prüfer kommt damit zu Ende und sieht, dass `f` hier eine Liste gibt:
+
+```fuga clean value=[1|3]
+(defop f [(xs (List Int)) (n Int)] -> (List Int) (if (= n 0) [1] (f (range n) (- n 1))))
+(append (f [5] 2) [3])
+```
+
 Baut ein Operator bei jedem Aufruf seiner selbst eine neue Funktion um die alte, nimmt der Weg kein Ende, und der Prüfer geht ihn nicht weiter. Kommt schon auf dem Stück davor eine `Seq` an, meldet er den Fehler:
 
 ```fuga finding=E-SAMMLUNG-08@3
@@ -984,6 +1036,26 @@ Welche Instanz ein Interface an einem Aufruf nimmt, sieht der Prüfer hier nicht
 (definterface Wachsen [t] (wachsen [(x t)] -> t))
 (instance Wachsen (List Int) (wachsen [x] x))
 (append (wachsen (range 2)) [1])
+```
+
+Bekommt sie keine und keine Funktion, stört sie nicht, auch neben einem Operator, den niemand aufruft:
+
+```fuga clean value=3
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell Float (hell [x] x))
+(defop f [(xs (List Int))] -> (List Int) (append xs [1]))
+(let [a (hell 1.0)] (sum (range 3)))
+```
+
+Ineinander folgt der Prüfer höchstens vierzig Aufrufen. Der Operator hier schiebt bei jedem Aufruf eine `Seq` weiter. Mit 38 Parametern ändert sich nach dem vierzigsten Aufruf nichts mehr; mit einem mehr geht der Prüfer den Weg nicht zu Ende:
+
+```pycon
+>>> def schieben(n):
+...     namen = [f'p{i}' for i in range(n)]
+...     return (f"(defop f [{' '.join(f'({p} (List Int))' for p in namen)} (k Int)] -> (List Int)\n"
+...             f"  (if (= k 0) [1] (f {' '.join(namen[1:])} (range k) (- k 1))))\n(append (f {'[1] ' * n}3) [2])")
+>>> [len(following(gather(read(schieben(n)))).endless) for n in (38, 39)]
+[0, 1]
 ```
 
 ## Was der Prüfer an einem `for-each` sieht

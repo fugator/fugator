@@ -90,6 +90,16 @@ Er steht nur einmal da, wo die Liste entsteht, und nicht noch einmal, wo eine Ke
             (filter a (fn [x] (< 1.5 x)))))))))
 ```
 
+Ein `filter` über einem `filter` gibt die Elemente des inneren weiter, also steht der Fehler nur dort:
+
+```fuga finding=E-GPU-04@4 size=2x1
+(let [a [1.0 2.0]]
+  (generate (rel 1.0) (fn [p]
+    (sum (filter
+           (filter a (fn [x] (< 1.5 x)))
+           (fn [x] (< x 3.0)))))))
+```
+
 Eine `Seq` ist begrenzt und bleibt es nach `filter`, `for-each` und in beiden Zweigen eines `if`; ist nur ein Zweig eine, ist es der Fehler ([[COLL-70]]):
 
 ```fuga clean value=2x1[2.0;12.0] size=2x1
