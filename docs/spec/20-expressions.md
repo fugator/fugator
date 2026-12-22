@@ -113,7 +113,7 @@ def scan(node, scope, owner, facts):
         literal_finite(node, facts)
     elif is_blank(node):
         leave_open(facts, 'holes', f'_ in Zeile {node.line}')
-    elif begins_with_digit(node) or begins_with_other_digit(node):
+    elif begins_with_digit(node) or begins_with_other_digit(node) or begins_with_other_minus(node):
         leaf_no_number(node, facts)
     elif isinstance(node, Seq) and node.open in BRACKETS:
         BRACKETS[node.open][0](node, scope, owner, facts)
@@ -122,7 +122,7 @@ def scan(node, scope, owner, facts):
 
 
 def leaf_no_number(node, facts):
-    """A leaf that begins with a digit and is no number (READ-20, READ-21): in a declaration, what it reads there only
+    """A leaf that begins with a digit and is no number (READ-20, READ-21, READ-23): in a declaration, what it reads there only
     the library knows; anywhere else it is E-BLATT-01."""
     if is_declaration(facts.top[node.path[0]]):
         leave_open(facts, 'library', f'Blatt {node.text} in der Deklaration in Zeile {node.line}')
@@ -168,7 +168,7 @@ Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operato
 
 Am Kopf eines Aufrufs meint der Name einer der siebzehn Kernformen aus kern 1.1 immer die Form, denn kein Programm darf ihn binden ([[LET-10]]). Kennt das Modell die Form nicht, liest der Prüfer nichts darunter (Kasten `library`). Jeder andere Kopf ist ein Name wie jeder andere, auch der Kopf einer Umschreibung wie `every` und ein eingebauter Name wie `entered?`, die das Modell als Form liest: Verdeckt ihn eine Bindung in Sicht, ist der Aufruf der Aufruf ihres Werts ([[LET-08]], [[LET-11]]).
 
-Ein Blatt, das mit einer Ziffer beginnt und keine Zahl ist, wie `08:00`, meldet der Prüfer mit `E-BLATT-01` ([[READ-20]], [[READ-21]]). Steht es in einer Deklaration, liest sie es vielleicht; was sie dort liest, weiß erst die Bibliothek, und das Modell hält an (Kasten `library`).
+Ein Blatt, das mit einer Ziffer beginnt und keine Zahl ist, wie `08:00`, meldet der Prüfer mit `E-BLATT-01` ([[READ-20]], [[READ-21]], [[READ-23]]). Steht es in einer Deklaration, liest sie es vielleicht; was sie dort liest, weiß erst die Bibliothek, und das Modell hält an (Kasten `library`).
 
 ![[FORM-01]]
 

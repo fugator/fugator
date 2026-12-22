@@ -11,7 +11,7 @@ decisions:
 
 > Zustand oder eine Wirkung im Delegate von `generate` ist `E-LIFT-02`, und weil der Delegate ein `fn` ist, kommt dessen Code dazu, `E-REIN-01` oder `E-REIN-02`.
 
-Folgerung Z11 ([[ADR-0058]]): Zustand oder eine Wirkung im Delegate von `generate` ist `E-LIFT-02`, und der Delegate ist ein `fn`, also kommt dessen Code dazu ([[FN-02]]). Dass ein Körper, der zwei Stellen zugleich ist, beide Befunde bekommt, ist Lesart. Beide stehen an der Zelle:
+Folgerung Z11 ([[ADR-0058]]): Zustand oder eine Wirkung im Delegate von `generate` ist `E-LIFT-02`, und der Delegate ist ein `fn`, also kommt dessen Code dazu ([[FN-02]]). Dass ein Körper, der zwei Stellen zugleich ist, beide Befunde bekommt, sagt [[PURE-56]] ([[ADR-0098]]). Beide stehen an der Zelle:
 
 ```fuga finding=E-LIFT-02@1,E-REIN-01@1 size=2x1
 (generate (rel 1.0) (fn [p] (let [n (+ (prev n 0.0) 1.0)] n)))
