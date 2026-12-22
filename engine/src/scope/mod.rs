@@ -271,6 +271,8 @@ pub(crate) struct Scoped {
     cell_names: Vec<Option<usize>>,
     /// The `defop` on the top level, in reading order.
     pub(crate) defops: Vec<Defop>,
+    /// The defaults of their parameters, which stand in the definitions (DEFOP-30).
+    defaults: HashSet<usize>,
     /// The `defop` on the top level that are not read: no expressions of `main` either.
     unread: HashSet<usize>,
 }
@@ -283,6 +285,12 @@ impl Scoped {
             !matches!(self.roles[top], Role::Defop(_)) && !self.unread.contains(&top)
         })
         .collect()
+    }
+
+    /// Whether the node is the default of a parameter, which stands in the definition and not in
+    /// the call that leaves it out (DEFOP-30).
+    pub(crate) fn is_default(&self, node: usize) -> bool {
+        self.defaults.contains(&node)
     }
 
     /// The place of the cell that the value of this expression goes into: the name it is bound
@@ -446,6 +454,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             && let Some(&defop) = self.defined.get(head)
         {
             let defop = defop?;
+            // `derive` is a definition (TICK-03): whether a call on the top level is one where a
+            // `defop` has that name, no rule says.
+            if head == "derive" && self.tree.tops().binary_search(&node).is_ok() {
+                return Err(FN_FINDINGS);
+            }
             return self.call(node, defop, children, context);
         }
         match head {
@@ -596,6 +609,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
             ends: Vec::new(),
             cell_names: Vec::new(),
             defops: Vec::new(),
+            defaults: HashSet::new(),
             unread: HashSet::new(),
         },
         frames: Vec::new(),
