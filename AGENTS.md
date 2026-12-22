@@ -146,7 +146,9 @@ PyPy. The tools write nothing to disk.
     gives a result or a fault of the program makes a change C too (ADR-0033).
     For the engine, A is its Rust code, its READMEs and a reason struck from its list of reasons
     to stop; B is everything else of it, such as its comparison with the model, the commit it is
-    judged against and what it is built from (ADR-0060).
+    judged against and what it is built from (ADR-0060). For the spikes, A is their Rust code in a
+    folder `src`, `tests`, `benches` or `examples` and their READMEs; B is everything else of them,
+    such as what a spike is built from (ADR-0087).
     You MUST NOT split or reshape a change to lower its class.
 24. You merge a pull request, of any class, only when Johannes asks you for exactly that one by
     its number ("merge PR 17") or with "merge all" for the open merge list you showed him and it
