@@ -159,6 +159,7 @@ class Typing:
     bound: dict = field(default_factory=dict)               # (place, index) -> the Binding of a name there
     codes: dict = field(default_factory=dict)               # path -> the code of a name that does not fit there, where it is not E-TYP-09
     starts: dict = field(default_factory=dict)              # path of a prev -> the type of its start value, as an earlier round found it (typing)
+    next: dict = field(default_factory=dict)                # the same as this round finds it
     cells: list = field(default_factory=list)               # (the prev, type of its start value, of the cell, of what it writes) where the start value names something from outside
     main: object = None                                     # the type of the value of main
     besides: list = field(default_factory=list)             # ([node], line, what) where the types of these nodes must fit together
@@ -512,9 +513,9 @@ def typing(facts):
         left = len(facts.undetermined)
         t = one_round(facts, {})
         for _ in t.cells:                               # a round finds the type of one more start value, or none changes
-            if start_types(t) != t.starts:
+            if t.next != t.starts:
                 del facts.undetermined[left:]
-                t = one_round(facts, start_types(t))
+                t = one_round(facts, t.next)
         facts.notes['typing'] = t
         beside_unknown(t)                               # what the text shows may ask for the types (chapter 66)
     return facts.notes['typing']
@@ -535,14 +536,15 @@ def one_round(facts, starts):
     return t
 
 
-def start_types(t):
-    """The types of the start values this round knows whole, by the path of their prev."""
-    return {node.path: whole(own, t) for node, own, cell, written in t.cells if closed(own, t)}
-
-
 def closed(typ, t):
     """Is the type known, so far as a cell needs it: whole, or a function in it, which no cell holds (FN-27)?"""
     return has_function(seen(typ, t)) or not open_vars(seen(typ, t))
+
+
+def settled(typ):
+    """Does the next round type a cell with this type of its start value? One with a hole in it does not count, for a
+    finding of this round may have left the hole (give_up); a raster, whose type the checker never knows, and a function do."""
+    return has_function(typ) or is_raster(typ) or '?' not in show_type(typ)
 
 
 def whole(typ, t):
@@ -596,17 +598,24 @@ def settle(t):
         if resolved(v) == INT and not INT_MIN <= integer(node.text) <= INT_MAX:
             t.report('E-TYP-09', node.line, f'das Literal {node.text} ist ein Int außerhalb von -2147483648 bis 2147483647')    # NUM-12, NUM-19
     waiting(t)
+    unused(t)
+    t.next = t.starts | {node.path: whole(own, t) for node, own, cell, written in t.cells if settled(seen(own, t))}
     for node, own, cell, written in t.cells:
         if open_vars(seen(own, t)):                       # the start value has no whole type, and E-TYP-01 stands where it is open
             if not fits(own, written, t.trail):
                 t.expect(own, written, node.line, 'was prev in die Zelle schreibt', 'E-TYP-05')
-            t.give_up(cell)
+            still_open(node.items[2].path, own, t)
+        t.give_up(cell)
     waiting(t)
-    unused(t)
     for path, typ in t.types.items():
-        if not any(lies_in(path, place) for place in t.exempt):
-            for v in open_vars(typ):
-                t.report('E-TYP-01', v.line, 'nichts legt den Typ fest')
+        still_open(path, typ, t)
+
+
+def still_open(path, typ, t):
+    """E-TYP-01 for what nothing has fixed in the type at this place, unless it lies in a fn that nobody uses (N1)."""
+    if not any(lies_in(path, place) for place in t.exempt):
+        for v in open_vars(typ):
+            t.report('E-TYP-01', v.line, 'nichts legt den Typ fest')
 
 
 def waiting(t):
@@ -786,6 +795,21 @@ Was in die Zelle kommt, passt vielleicht zu keinem Typ, den der Startwert noch b
   1)
 ```
 
+Legt nichts den Typ des Startwerts fest, legt auch die Zelle ihn nicht fest, in die derselbe Name geschrieben wird:
+
+```fuga finding=E-TYP-01@1
+(let [k []
+      n (prev k k)]
+  1)
+```
+
+```fuga finding=E-TYP-01@1
+(let [k []
+      n (prev n k)
+      j (if true n k)]
+  1)
+```
+
 Die Zelle bekommt ihren Typ in Runden: Nennt der Startwert etwas von außerhalb, dessen Typ noch offen ist, kennt der Prüfer ihn erst, wenn alle Gebräuche sich getroffen haben. Dann bestimmt er die Typen des Programms noch einmal, mit diesem Typ für die Zelle, bis sich keiner mehr ändert; was die letzte Runde meldet, gilt. So steht jeder Befund, wo er bei einem Literal als Startwert stünde. Hier kennt erst die zweite Runde den Typ von `m`, damit macht `(+ k (float m))` `k` zum `Float`, und erst die dritte weiß es an `n`:
 
 ```fuga clean value=2.0
@@ -795,6 +819,28 @@ Die Zelle bekommt ihren Typ in Runden: Nennt der Startwert etwas von außerhalb,
       j (+ k (float m))
       n (prev n k)]
   (+ n 1))
+```
+
+Ein Zahlliteral ohne Punkt ist als Startwert gleich ein `Int` ([[PREV-08]]) und braucht keine zweite Runde:
+
+```pycon
+>>> typing(gather(read('(let [n (+ (prev n 0) 1)] n)'))).starts, typing(gather(read('(let [k 0 n (+ (prev n k) 1)] n)'))).starts
+({}, {(0, 1, 3, 1): Con(name='Int', args=(), raster=False)})
+```
+
+Findet eine Runde einen Fehler, bleibt an seinen Stellen offen, was er nicht festlegt (`give_up`); eine Zelle bekommt daraus keinen Typ, und einen, den sie schon hat, behält sie. So bleibt der Befund bis zur letzten Runde. Hier braucht die Bedingung `n` als `Bool`, der Zweig daneben als das, was `k` ist, und das sind zwei Typen ([[TYPE-03]]); unten ist `k` eine Liste, und die Zelle hielte eine `Option`:
+
+```fuga finding=E-TYP-10@3
+(let [k 1
+      n (prev n k)
+      a (if n n k)]
+  k)
+```
+
+```fuga finding=E-TYP-05@2
+(let [k [1 2]
+      v (prev k (first k))]
+  2.5)
 ```
 
 Woran eine frühere Runde anhielt, zählt nicht:
@@ -909,7 +955,8 @@ def type_prev(node, t):
     t.unknown_beside([start, target], node.line, 'was prev in die Zelle schreibt')
     if not closed(own, t):
         t.cells.append((node, own, cell, written))
-    t.expect(cell, written, node.line, 'was prev in die Zelle schreibt', 'E-TYP-05')
+    if not isinstance(cell, Var):                         # a type no round has found yet expects nothing (settle)
+        t.expect(cell, written, node.line, 'was prev in die Zelle schreibt', 'E-TYP-05')
     return cell
 
 
