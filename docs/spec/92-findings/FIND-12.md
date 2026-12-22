@@ -28,3 +28,19 @@ Satz S5d zu P5 ([[ADR-0109]]). Ein Loch passt an jede Stelle ([[TYPE-06]]). Kein
 (defop f [x] -> Int 1)
 (f (+ true 1))
 ```
+
+Ein falsch geschriebenes Interface verlangt nichts, und keine Instanz passt nicht zu ihm; ihre Körper prüft der Prüfer:
+
+```fuga finding=E-FORM-03@1
+(definterface Form)
+(derive Form Bool)
+(defop f [(x t)] -> Int :where [(Form t)] 1)
+(f 1)
+```
+
+```fuga finding=E-FORM-03@1,E-TYP-09@3
+(definterface Form)
+(instance Form Float (flaeche [x] (* x x)))
+(instance Form Bool (flaeche [x] (+ true 1)))
+2
+```

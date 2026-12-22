@@ -253,6 +253,8 @@ def declare_where(t):
     for node, b in t.facts.notes.get('defops', []):
         value = option_value(node, ':where') if b in t.signatures else None
         for iface, var in where_parts(value) or ():
+            if iface.text in t.facts.notes.get('like-holes', ()):
+                continue                                 # it asks for nothing (FIND-12)
             if iface.text not in interfaces_of(t) and iface.text not in [i for i, typ in LIBRARY_INSTANCES]:
                 leave_open(t.facts, 'library', f'das Interface {iface.text} in Zeile {iface.line}')
             else:
@@ -296,6 +298,9 @@ def declare_instances(t):
     table = t.facts.notes['instance-of'] = {}
     for node in t.facts.notes.get('instance-forms', []):
         iface, typ_node, methods = instance_parts(node)
+        if iface.text in t.facts.notes.get('like-holes', ()):
+            t.facts.note('instances-of-a-hole', node)
+            continue
         if iface.text not in interfaces_of(t):
             leave_open(t.facts, 'library', f'das Interface {iface.text} in Zeile {iface.line}')
             t.facts.notes.setdefault('instances-elsewhere', set()).add((iface.text, show_type(type_from(typ_node, t))))
@@ -317,6 +322,8 @@ def declare_derives(t):
         if iface.text == 'Eq' and is_record(typ, t) and typ.name not in derived:
             derived[typ.name] = node
     for node, iface, typ in entries:
+        if iface.text in t.facts.notes.get('like-holes', ()):
+            continue                                     # FIND-12
         if iface.text != 'Eq':
             leave_open(t.facts, 'library', f'derive {iface.text} in Zeile {node.line}')
         elif typ != ANY and derived.get(typ.name) is not node:
@@ -427,6 +434,11 @@ def define_instances(t):
             for i, p in enumerate(params):
                 t.own[t.binding(m.path, i)] = substituted(sig.positional[i], fresh)
             t.expect(substituted(sig.result, fresh), body_type(body, t), body[-1], f'das Ergebnis von {sig.name}')
+    for node in t.facts.notes.get('instances-of-a-hole', []):
+        for m, params, body in instance_parts(node)[2]:
+            for i in [i for i, p in enumerate(params) if is_name(p)]:
+                t.own[t.binding(m.path, i)] = ANY        # no interface says what they are (FIND-12)
+            body_type(body, t)
 
 
 DEFOP_FAULTS.append(where_fault)

@@ -5,7 +5,7 @@ title: "Je Form ein Hinweis"
 status: decided
 decisions:
   - "[[ADR-0109]]"
-implementation: "kein eigener Code: Die Regeln dieser Codes geben je Form einen Befund, [[RESET-05]] und [[RESET-06]] je Zeile einen"
+implementation: "kein eigener Code: Die Regeln dieser Codes geben je Form einen Befund, [[RESET-05]] und [[EVERY-15]] je Zeile einen"
 ---
 # FIND-06 Je Form ein Hinweis
 
