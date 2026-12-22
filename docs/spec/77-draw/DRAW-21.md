@@ -104,4 +104,5 @@ def flat(node, facts, seen):
 
 
 GPU_FORMS['draw'] = flat
+ON_GPU.add('draw')        # with :depth true too: the depth and the colour lie on the GPU
 ```

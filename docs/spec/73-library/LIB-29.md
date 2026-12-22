@@ -51,6 +51,10 @@ def type_mix(node, t):
 
 @form('mix')
 def eval_mix(node, env, run):
-    """What lerp gives (FADE-18)."""
-    return FORMS['lerp'](node, env, run)
+    """What lerp gives (FADE-18); over a raster the checker did not see, a value on the GPU too, the model stops, as at
+    the other names of ADR-0088 (library_values in 73-library)."""
+    value = FORMS['lerp'](node, env, run)
+    if isinstance(value, Raster):
+        not_modelled('library', f'mix über einem Raster in Zeile {node.line}')
+    return value
 ```
