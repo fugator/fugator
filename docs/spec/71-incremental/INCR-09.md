@@ -229,7 +229,7 @@ def inputs(report, node, env, run):
     out = {'code': code_of(report.trees, w)}
     for u in facts.uses:
         name = u.name.split('.')[0]
-        if lies_in(u.path, w) and u.binding is not None and not lies_in(u.binding.place, w) and (name in env.values or u.in_prev and name in env.places):
+        if lies_in(u.path, w) and u.binding is not None and not lies_in(u.binding.place, w) and name in env.places:
             cell = (env.places[name], name)
             out[(kept(report.trees, cell[0]), name, u.in_prev)] = value_of(
                 report, run.cells.get(cell, START) if u.in_prev else env.values[name], run)
