@@ -114,11 +114,14 @@ Every other program it stops at. In this order:
      without a start value (#362);
    - `code of a finding`: a value of another type than its cell, or an `if` or a `prev` before the
      last expression of a body, where the type comes from a name; here the model says something
-     else than PREV-12 and LET-12 (#362);
+     else than PREV-12 and LET-12; and, where no rule says which finding it is, arithmetic over a
+     parameter whose use needs no number, a `fn` with a `prev` in it that does not have the type of
+     its signature, and a cell that gives its type to a call of the value of a name (#362);
    - `type of a start value`: a start value that holds a name from outside it, where that would
      make the cell a `Float` otherwise than by a `Float` literal in it or a bare name, where the
      model does not find its type, or where a finding may carry the type expected around the cell
-     into the name; and two `prev` of one name with start values of two types (#362);
+     into the name, such as an operator over a parameter; and two `prev` of one name with start
+     values of two types (#362);
    - `circle or forward reference`: whether a reference lies on a circle (CYCLE-01) or looks
      forward (LET-03), and how many findings circles give that overlap, or several circles or
      forward references in one line (#357);
