@@ -303,6 +303,15 @@ Es sei denn, das Zeichen ist für die Sammlung festgelegt:
   summe.wert)
 ```
 
+```fuga clean value=6.0
+(defrecord Meter (wert Float))
+(defop + [(m Meter) (ms (List Meter))] -> Meter (Meter :wert (* m.wert (float (count ms)))))
+(let [m (Meter :wert 2.0)
+      f (fn [x] (+ x [m m m]))
+      summe (f m)]
+  summe.wert)
+```
+
 Auch eine Funktion darf neben dem Wert stehen. Der Prüfer muss ihren Typ kennen, bevor er das Zeichen findet; der Name eines Operators nennt ihn, ein `fn` ohne Typen nicht:
 
 ```fuga clean value=9.0

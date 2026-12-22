@@ -48,6 +48,19 @@ Satz N33 zu W2 und P11 ([[ADR-0088]]). Die Tabelle der Bibliothek nennt, welche 
 (+ (vec2 1.0 2.0) true)
 ```
 
+Ist die Zahl neben dem Vektor falsch, steht der Befund an ihr, an welcher Stelle sie auch steht ([[TYPE-26]]):
+
+```fuga finding=E-TYP-09@2
+(+ (vec2 1.0 2.0)
+   (count [1]))
+```
+
+```fuga finding=E-TYP-09@2
+(+
+  (count [1])
+  (vec2 1.0 2.0))
+```
+
 Nach dem ersten Fehler rechnet der Prüfer von links nicht weiter ([[LIB-04]]):
 
 ```fuga finding=E-TYP-09@1
