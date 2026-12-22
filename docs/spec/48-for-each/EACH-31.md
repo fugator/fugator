@@ -101,7 +101,7 @@ An einem `match` liest er es wie am `if`, an einer Kette am letzten Schritt, und
 ```fuga finding=E-ZUSTAND-01@4
 (defenum Wahl (Fest (n Int)) (Offen))
 (defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
-(for-each [x (match (Offen) ((Offen) (port takt e)) ((Fest n) [7])) :key x]
+(for-each [x (match (Offen) ((Offen) (port takt e)) ((Fest n) (merge (port takt e) (port takt e)))) :key x]
   (prev x 0))
 ```
 
@@ -117,13 +117,28 @@ An einem `match` liest er es wie am `if`, an einer Kette am letzten Schritt, und
   (for-each [x r.es :key x] (prev x 0)))
 ```
 
+Ebenso sagt es der Typ hinter dem Aufruf eines `fn`, der die Events von außen nimmt, denn was ein Port trägt, hat seinen Typ ([[PORT-17]]):
+
+```fuga finding=E-ZUSTAND-01@4
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(let [es (port takt e)
+      f  (fn [] es)]
+  (for-each [x (f) :key x] (prev x 0)))
+```
+
+```fuga finding=E-ZUSTAND-01@3
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(let [f (fn [] (for-each [y (port takt e)] 1))]
+  (for-each [x (f) :key x] (prev x 0)))
+```
+
 Ein `for-each` über einem anderen, das nicht so geschrieben ist, bekommt nur dessen Befund:
 
 ```fuga finding=E-FORM-03@1
 (for-each [x (for-each [y] y) :key x] (prev x 0))
 ```
 
-Wo weder der Text noch der Typ zeigt, ob die Sammlung Events sind, hält das Modell an, etwa hinter `merge` und hinter dem Aufruf eines `fn`, der sie von außen nimmt (Kasten `signatures` in [[20-expressions]]):
+Wo weder der Text noch der Typ zeigt, ob die Sammlung Events sind, hält das Modell an, etwa hinter `merge` (Kasten `signatures` in [[20-expressions]]):
 
 ```fuga clean open=signatures
 (defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
@@ -137,9 +152,8 @@ Wo weder der Text noch der Typ zeigt, ob die Sammlung Events sind, hält das Mod
 
 ```fuga clean open=signatures
 (defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
-(let [es (port takt e)
-      f  (fn [] es)]
-  (for-each [x (f) :key x] (prev x 0)))
+(let [xs (for-each [y (merge (port takt e) (port takt e))] 1)]
+  (for-each [x xs :key x] (prev x 0)))
 ```
 
 Eine Liste, an die `append` Events hängt, ist eine Liste, und dort ist Zustand erlaubt:

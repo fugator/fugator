@@ -169,6 +169,8 @@ class Typing:
     types: dict = field(default_factory=dict)               # path -> the type of the expression there
     literals: list = field(default_factory=list)            # (node, Var) for each number literal without a point
     later: list = field(default_factory=list)               # (ready, check): a check that waits until ready() says its type is known
+    at_end: list = field(default_factory=list)              # checks that run once the uses of all names have met, before a literal nothing fixes is an Int (settle)
+    asked: set = field(default_factory=set)                # numbers of which an open question asks whether they are a Float: no own sign is chosen by them (chapter 84)
     found: dict = field(default_factory=dict)               # (code, line) -> Finding, one per line and code
     trail: list = field(default_factory=list)
     met: set = field(default_factory=set)                   # the bindings whose uses have met (in a start value)
@@ -214,9 +216,14 @@ class Typing:
         return False
 
     def misplaced(self, want, got, node, text, code):
-        """The finding that the type of this expression is not the one its place expects."""
+        """The finding that the type of this expression is not the one its place expects; whether events fit where a list
+        or a pool stands, no decided text says, and the model stops (box signatures)."""
         node, code = self.blamed(node, code)
-        self.report(mismatch(want, got, code), node.line, f'{text}: erwartet {show_type(want)}, ist {show_type(got)}')
+        text = f'{text}: erwartet {show_type(want)}, ist {show_type(got)}'
+        if events_beside_list(want, got):
+            leave_open(self.facts, 'signatures', f'{text} (Zeile {node.line})')
+        else:
+            self.report(mismatch(want, got, code), node.line, text)
 
     def origin(self, node):
         """The expression that is wrong where this one does not fit its place (blamed)."""
@@ -288,6 +295,16 @@ class Typing:
         for typ in types:
             for v in open_vars(typ):
                 unify(v, ANY, self.trail)
+
+
+def events_beside_list(a, b):
+    """Do events stand in one of two types where the other has a list or a pool?"""
+    a, b = resolved(a), resolved(b)
+    if not isinstance(a, Con) or not isinstance(b, Con):
+        return False
+    if 'Events' in (a.name, b.name) and {a.name, b.name} & {'List', 'Pool'}:
+        return True
+    return a.name == b.name and len(a.args) == len(b.args) and any(events_beside_list(x, y) for x, y in zip(a.args, b.args))
 
 
 def mismatch(want, got, code):
@@ -680,6 +697,9 @@ def settle(t):
         if b not in t.met:
             meet(b, t)
             waiting(t)
+    for check in t.at_end:
+        check()
+        waiting(t)
     under = [t.own.get(b, ANY) for b in t.facts.notes.get('under-unknown', []) + t.unseen]
     alone = [t.types[node.path] for node in t.unplaced if node.path in t.types]
     either_number(under + alone, t)
@@ -971,8 +991,22 @@ def type_prev(node, t):
             unify(v, ANY, t.trail)
     written = type_of(target, t)
     t.unknown_beside([start, target], node.line, 'was prev in die Zelle schreibt')
-    t.expect(cell, written, target, 'was prev in die Zelle schreibt', 'E-TYP-05')
+    if any(reads(t) for reads in READS_EVENTS):
+        t.at_end.append(lambda: fits_cell(cell, written, target, t))
+    else:
+        fits_cell(cell, written, target, t)
     return cell
+
+
+READS_EVENTS = []         # functions(typing) -> does the program read events: then a prev may stand over some (chapter 61)
+
+
+def fits_cell(cell, written, target, t):
+    """What a prev writes has the type of its cell (N5); of events PREV-13 says what holds, and their type nothing
+    more."""
+    whole = seen(written, t)
+    if not (isinstance(whole, Con) and whole.name == 'Events'):
+        t.expect(cell, written, target, 'was prev in die Zelle schreibt', 'E-TYP-05')
 
 
 def each_alone(items, t):

@@ -25,15 +25,27 @@ Aus P2 ([[ADR-0090]]), als Satz N8, mit ADR-0056 F1 Folge 3: „er bekommt dann 
 [0, 0, 2, 2]
 ```
 
-Das Beispiel von P2 schickt Fälle eines Enums. Die Art eines solchen Ports kennt das Modell nicht ([[PORT-17]]); es hält an, wenn der Lauf beginnt. Von Hand gibt `welt` 0, 0, 2, 2:
+Das Beispiel von P2 schickt Fälle eines Enums. Ein Port trägt sie wie jeden Typ, den das Modell kennt ([[PORT-17]]), und `welt` gibt 0, 0, 2, 2:
+
+```pycon
+>>> text = '''(defenum Befehl (Leeren))
+... (defisland welt :tick 120
+...   :in [(cmd (Events Befehl))]
+...   (let [z (+ (prev z 0) (count cmd))] z))
+... ;; @ 1 welt cmd (Leeren)
+... ;; @ 1 welt cmd (Leeren)'''
+>>> island_values(text, 'welt', 4)
+[0, 0, 2, 2]
+```
+
+Schickt das Drehbuch an diesen Eingang eine Zahl, sieht das der Prüfer der Typen nicht, denn was das Drehbuch schreibt, ist kein Ausdruck des Programms ([[ADR-0091]]); das Modell hält an, wenn der Lauf beginnt (Kasten `signatures` in [[20-expressions]]):
 
 ```fuga clean open=signatures
 (defenum Befehl (Leeren))
 (defisland welt :tick 120
   :in [(cmd (Events Befehl))]
   (let [z (+ (prev z 0) (count cmd))] z))
-;; @ 1 welt cmd (Leeren)
-;; @ 1 welt cmd (Leeren)
+;; @ 1 welt cmd 7
 ```
 
 Ein Wert-Eingang liest vor der ersten Nachricht sein `:init`, danach mit `:latest`:
