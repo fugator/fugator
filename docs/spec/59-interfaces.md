@@ -523,15 +523,15 @@ MEANINGS.append(lambda value, node, called, run: value.at(node) if isinstance(va
 
 ## Methoden sind umgebungsfrei
 
-Eine Methode ist umgebungsfrei ([[PURE-44]], [[PURE-45]]): Liest sie etwas, auch über einen Aufruf, oder hat sie Zustand oder eine Wirkung, steht E-FREI-01 in der Instanz ([[PURE-21]], [[PURE-22]]), an dem, was liest oder Zustand hat, oder am Aufruf, der dorthin führt, und der Satz der Meldung nennt den Weg ([[PURE-24]], [[PURE-10]]). Weil Gelesenes und Zustand hier denselben Code haben, fragt der Prüfer bei einem `(entered?)` in der Methode nicht, ob es eine Zelle ist oder liest; jedes ist ein Befund, auch im Körper eines Elements ([[EACH-39]]). Ein Aufruf steht einmal da ([[PURE-57]]), mit dem Weg zur Zelle, auch zum Bit eines Elements, oder zum Gelesenen ([[DEFOP-19]], [[DEFOP-17]]). Was außer `(entered?)` liest, sagen spätere Kapitel (`READERS` in [[52-defop]], [[PORT-22]]). Der bloße Name eines Operators zählt wie sein Aufruf, denn er steht für den `fn`, der den Operator dort aufruft ([[FN-05]], [[FN-16]]). Ruft die Methode eine Funktion auf, die sie als Argument bekommt, liest die Funktion dort, wo sie steht, und die Methode bekommt keinen Befund ([[PURE-23]]). Ein `prev` auf einen Namen, den die Methode nicht bindet, hat seine Zelle dort, wo der Name definiert ist, wie im Körper eines Operators ([[DEFOP-20]]); die Methode liest ihn nur. An einer Wirkung in einer Methode hält das Modell an (Kasten `effect-purity` in [[62-effects]]).
+Eine Methode ist umgebungsfrei ([[PURE-44]], [[PURE-45]]): Liest sie etwas, auch über einen Aufruf, oder hat sie Zustand oder eine Wirkung, steht E-FREI-01 in der Instanz ([[PURE-21]], [[PURE-22]]), an dem, was liest oder Zustand hat, oder am Aufruf, der dorthin führt, und der Satz der Meldung nennt den Weg ([[PURE-24]], [[PURE-10]]). Weil Gelesenes und Zustand hier denselben Code haben, fragt der Prüfer bei einem `(entered?)` in der Methode nicht, ob es eine Zelle ist oder liest; jedes ist ein Befund, auch im Körper eines Elements ([[EACH-39]]). Ein Aufruf steht einmal da ([[PURE-57]]), mit dem Weg zur Zelle, auch zum Bit eines Elements, oder zum Gelesenen ([[DEFOP-19]], [[DEFOP-17]]). Was außer `(entered?)` liest, sagen spätere Kapitel (`READERS` in [[52-defop]], [[PORT-22]]). Der bloße Name eines Operators zählt wie sein Aufruf, denn er steht für den `fn`, der den Operator dort aufruft ([[FN-05]], [[FN-16]]), auch im Innern eines Operators, den die Methode aufruft. Ruft die Methode eine Funktion auf, die sie als Argument bekommt, liest die Funktion dort, wo sie steht, und die Methode bekommt keinen Befund ([[PURE-23]]). Ein `prev` auf einen Namen, den die Methode nicht bindet, hat seine Zelle dort, wo der Name definiert ist, wie im Körper eines Operators ([[DEFOP-20]]); die Methode liest ihn nur. An einer Wirkung in einer Methode hält das Modell an (Kasten `effect-purity` in [[62-effects]]).
 
 ```python
 def way_to_read(defop, facts, seen=()):
-    """The way from the defop to what it reads other than at (entered?), as a text; None if there is none."""
+    """The way from the defop to what it reads, as a text; None if there is none."""
     if id(defop) in seen:
         return None
     name = defop.items[1].text
-    for line, path, what in readings(facts):
+    for line, path, what in readings(facts) + [(e.line, e.path, '(entered?)') for e in facts.notes.get('entered', [])]:
         if lies_in(path, defop.path):
             return f'{name}: {what} in Zeile {line}'
     for use, callee in operator_names(facts):
@@ -555,7 +555,7 @@ def not_free_of_environment(facts):
                       if lies_in(e.path, m.path) and not branch_between(m, e, facts)]
             sites += [(line, f'{what} in Zeile {line}') for line, path, what in readings(facts) if lies_in(path, m.path)]
             for use, defop in operator_names(facts):
-                what = way_to_cell(defop, facts) or reads_at_call(defop, facts) or way_to_read(defop, facts)
+                what = way_to_cell(defop, facts) or way_to_read(defop, facts)
                 if what and lies_in(use.path, m.path):
                     sites.append((lines.get(id(use), use.line), what))
             for line, what in sites:
@@ -601,6 +601,19 @@ Führt ein Aufruf über mehrere Operatoren zum Gelesenen, nennt der Satz der Mel
 ... (pruef 1)'''))
 >>> [(f.code, f.line, f.text) for f in not_free_of_environment(facts)]
 [('E-FREI-01', 6, 'die Methode pruef der Instanz Pruef Int ist nicht umgebungsfrei: kreis, liest: (control z) in Zeile 2')]
+```
+
+Der Weg führt auch über den bloßen Namen eines Operators im Innern eines anderen, hier `frisch` in `innen`:
+
+```pycon
+>>> facts = gather(read('''(defop frisch [(y Float)] -> Float (if (entered?) y 0.0))
+... (defop wende [(g (Fn [Float] Float)) (x Float)] -> Float (g x))
+... (defop innen [(x Float)] -> Float (wende frisch x))
+... (definterface Pruef [t] (pruef [(x t)] -> Float))
+... (instance Pruef Float (pruef [x] (innen x)))
+... (pruef 3.0)'''))
+>>> [(f.code, f.line, f.text) for f in not_free_of_environment(facts)]
+[('E-FREI-01', 5, 'die Methode pruef der Instanz Pruef Float ist nicht umgebungsfrei: innen, frisch: (entered?) in Zeile 1')]
 ```
 
 ## `:where`
