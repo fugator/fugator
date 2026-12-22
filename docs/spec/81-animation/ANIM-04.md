@@ -60,7 +60,7 @@ In einer Signatur steht ein Typparameter für den Schlüssel, den der Aufruf mit
 (match (jetzt (anim (list (Schwung :t (seconds 0) :winkel 2.0)))) ((Some k) k.winkel) (_ 0.0))
 ```
 
-Wo `anim` aus Werten eines Typparameters baut, sagt nichts, dass sie ein `t` haben; ein Typparameter hat kein Feld ([[REC-04]]):
+Wo `anim` oder `fit-anim` eine Animation mit einem Typparameter als Schlüssel baut, auch eine leere, sagt nichts, dass der Schlüssel ein `t` hat; ein Typparameter hat kein Feld ([[REC-04]]):
 
 ```fuga finding=E-ANIMATION-01@2
 (defrecord Schwung (t Duration) (winkel Float))
@@ -79,7 +79,7 @@ Mit einem Schlüssel ist es keiner:
 ## Modell
 
 ```python
-def key_of(key, node, t):
+def animated_key(key, node, t):
     """The key of an animation, once its type is known: another than ANIM-03 names is E-ANIMATION-01."""
     def check():
         whole = seen(key, t)
@@ -97,7 +97,7 @@ BARE_TYPES[ANIM] = bare_anim
 def written_anim(typ, node, t):
     """(Anim k) in a signature: the call brings the key, with an animation that has one."""
     if typ.name == ANIM and not is_variable(typ.args[0]):
-        key_of(typ.args[0], node, t)
+        animated_key(typ.args[0], node, t)
 
 
 WRITTEN.append(written_anim)

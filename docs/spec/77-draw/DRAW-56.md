@@ -42,7 +42,7 @@ def type_stroke_fields(typed, element, vertex, node, t):
 
     def check():
         whole = seen(element, t)
-        fields = fields_in(whole, t) or {}
+        fields = t.facts.notes['fields'].get(whole.name, {}) if is_record(whole, t) else {}
         for name, want in wants.items():
             if ':' + name not in typed and name in fields:
                 t.expect(want, fields[name], node.line, f'das Feld {name} des Elements von draw-strokes')

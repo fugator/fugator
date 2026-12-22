@@ -346,8 +346,8 @@ KEYS.append(enum_key)
 EQUALITY.append(enum_equality)
 POOLED.append(lambda typ, t: fields_in(typ, t) is not None)
 POOLED.append(lambda typ, t: is_enum(typ, t) and not any(enum_payloads(typ, t)))     # a texel type (RASTER-31)
-PARTS.append(lambda typ, t: enum_payloads(typ, t) if is_enum(typ, t) else
-             list(fields_in(typ, t).values()) if fields_in(typ, t) is not None else None)
+PARTS.append(lambda typ, t: (list(fields_in(typ, t).values()) if fields_in(typ, t) is not None
+                             else enum_payloads(typ, t) if is_enum(typ, t) else None))
 ```
 
 Ein Typ, der sich selbst enthält, bekommt seinen Befund an der Definition ([[TYPE-11]]). Ob er ein Schlüssel ist, ein `=` hat, in einem Pool feste Größe hat und ob die Zweige eines `match` ihn abdecken, fragt der Prüfer an seinen übrigen Teilen; wo er dabei wieder auf sich selbst trifft, zählt er nicht gegen sich, sonst fragte der Prüfer ohne Ende ([[ADR-0063]]). Hier hat `T` außer sich selbst keinen Teil, und es bleibt der eine Befund:
