@@ -311,3 +311,12 @@ Mit einem Typ, den die Signatur offen lässt, ändert sich nichts: `(defop doppe
 - WGSL: [die Spezifikation des W3C](https://www.w3.org/TR/WGSL/): Überladen sind dort nur vordefinierte Operatoren und Funktionen, und zwei Deklarationen auf oberster Ebene dürfen nicht gleich heißen.
 - Swift: [Exponential time complexity in the Swift type checker](https://www.cocoawithlove.com/blog/2016/07/12/type-checker-issues.html), 2016, über Swift 3; neuere Fassungen habe ich nicht gemessen.
 - vvvv gamma: [Language, Adaptive Nodes](https://thegraybook.vvvv.org/reference/language/language.html).
+
+## Nachtrag 1, 22.12.2026, 19:35 UTC: die Antworten auf beide Karten
+
+- **Karte 1:** Johannes hat um 19:29:15 UTC „Ja, jedes Paar mit eigenem Typ“ gewählt. Das ist Antwort C.
+- **Karte 2:** Johannes hat um 19:30:31 UTC „Wie einen eigenen Operator“ gewählt. Das ist Antwort A. Die Frage stand mit kürzeren Antworten auf einer Karte im Projektchat; als Preis nannte sie: „Von defop * darf es mehrere geben, von anderen Namen nicht.“
+
+Damit gelten für den Bau die Sätze N1 bis N9 und N11, dazu N10 aus P11. N1b und I1 bis I4 entfallen. Nicht auf den Karten standen P1 bis P11, die Konflikte W1 bis W4 und die Folgerungen Z1 bis Z6, darunter die elf Regeln über Namen in W2. Über sie entscheidet der Merge des Pull Requests, und die Entscheidung nennt sie einzeln. An P6 (`sum` über eigene Typen) und P11 (ein Interface über zwei Typen) bleibt der Zweifel stehen; eine Karte dazu hat Johannes bisher nicht verlangt.
+
+Gebaut wird erst auf sein Wort.
