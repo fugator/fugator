@@ -87,9 +87,9 @@ Im Delegate von `iterate` zeigt der bisherige Wert, was der Startwert zeigt; der
 (iterate (generate (rel 1.0) (fn [p] true)) 2 (fn [t i] (if (< i 1) (not t) t)))
 ```
 
-Der Parameter eines `fn`, der in keiner Schleife steht, zeigt nichts; hier ist der `fn` der Wert von `main`, und dort hält das Modell an ([[NR-93]]):
+Der Parameter eines `fn`, der in keiner Schleife steht, zeigt nichts; hier ist der `fn` der Wert von `main`, und das ist `E-FUNKTION-02` ([[FN-32]]), ohne einen Befund dieses Kapitels:
 
-```fuga clean open=NR-93
+```fuga finding=E-FUNKTION-02@1
 (fn [t] (if t 1.0 2.0))
 ```
 

@@ -35,5 +35,6 @@ Bei einem Raster aus `Int` ist es dasselbe wie ohne `:resize`, denn [[RASTER-58]
 ```python
 def resized_nearest(r, size):
     """Each texel of the new size reads the old value at its place p.uv with :filter :nearest and :clamp."""
+    read_texels(r, 'eine Zelle, deren Größe sich ändert,')
     return Raster(size, tuple(texel_at(r, nearest_place(uv, r.size), ':clamp') for uv in uv_places(size)))
 ```

@@ -23,20 +23,20 @@ Bei einem Literal ohne Punkt hängt es an [[NUM-08]]: Wo ein `Float` erwartet wi
 (+ 2147483648 0.0)
 ```
 
-Sonst ist es ein `Int` und nach dem Satz ein Fehler. Welchen Code er bekommt, sagt kein Text; das fragt [[NR-92]], und bis dahin hält das Modell an, auch in einem Zweig, der nie läuft:
+Sonst ist es ein `Int` und nach dem Satz ein Fehler, auch in einem Zweig, der nie läuft. Den Code sagt [[NUM-19]]: `E-TYP-09` am Literal.
 
-```fuga clean open=NR-92
+```fuga finding=E-TYP-09@1
 2147483648
 ```
 
-```fuga clean open=NR-92
+```fuga finding=E-TYP-09@1
 -2147483649
 ```
 
-```fuga clean open=NR-92
+```fuga finding=E-TYP-09@1
 (if false 2147483648 0)
 ```
 
 ## Modell
 
-Welchen Typ das Literal hat, weiß erst der Prüfer der Typen ([[54-types]], `settle`); dort hält das Modell an einem `Int` außerhalb des Bereichs an.
+Welchen Typ das Literal hat, weiß erst der Prüfer der Typen ([[54-types]], `settle`); dort meldet er ein `Int` außerhalb des Bereichs ([[NUM-19]]).

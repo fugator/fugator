@@ -77,10 +77,11 @@ def final_texel(values, kind):
 
 
 def probe_mean(values):
-    if components(values[0]) is not None:
-        return like(values[0], [probe_mean([components(v)[c] for v in values]) for c in range(len(components(values[0])))])
-    s = values[0]
-    for v in values[1:]:
+    first, *rest = values
+    if components(first) is not None:
+        return like(first, [probe_mean(list(cs)) for cs in zip(*map(components, values))])
+    s = first
+    for v in rest:
         s = f_add(s, v)
     return f_mul(s, 0.0625)
 ```

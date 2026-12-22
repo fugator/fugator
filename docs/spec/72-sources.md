@@ -107,7 +107,7 @@ HEAD_PARTS.append(with_sources)
 
 ## Controls
 
-Von einer Deklaration `(Control name angaben…)` kennt das Modell `:default` ([[PORT-29]]), `:range`, `:slew` und `:owner`. Jede andere Angabe, etwa `:persist`, `:combine` oder `:release`, hält am Kasten `library` an, bis ihr Paket sie bringt (Z5 in [[ADR-0090]]); ebenso ein `:range`, dessen Grenzen nicht als `[lo hi]` dastehen oder dessen Control keinen `:default` hat, ein `:range` an einem `:default`, der keine Zahl ist, ein `:slew` an einem `:default`, der kein `Float` ist, und ein `:owner`, hinter dem kein Schlüsselwort steht. Lesen die Grenzen oder der Schritt, haben sie Zustand oder wirken sie, hält das Modell an [[NR-73]] an wie an einem solchen `:default` ([[61-ports]]).
+Von einer Deklaration `(Control name angaben…)` kennt das Modell `:default` ([[PORT-29]]), `:range`, `:slew` und `:owner`. Jede andere Angabe, etwa `:persist`, `:combine` oder `:release`, hält am Kasten `library` an, bis ihr Paket sie bringt (Z5 in [[ADR-0090]]); ebenso ein `:range`, dessen Grenzen nicht als `[lo hi]` dastehen oder dessen Control keinen `:default` hat, ein `:range` an einem `:default`, der keine Zahl ist, ein `:slew` an einem `:default`, der kein `Float` ist, und ein `:owner`, hinter dem kein Schlüsselwort steht. Den `:default`, die Grenzen und `:slew` wertet der Host außerhalb eines Ticks aus ([[PORT-37]], [[PORT-38]], [[PORT-39]]); was in ihnen liest, Zustand hat oder wirkt, ist `E-FREI-01` ([[PURE-58]]).
 
 ```python
 OPTIONS = (':default', ':range', ':slew', ':owner')
@@ -119,8 +119,7 @@ def bounds_of(written):
 
 
 def option_stops(facts):
-    """What the model does not know of a declaration Control (Z5, SRC-10, SRC-14, SRC-18; NR-73)."""
-    places = environment_places(facts)
+    """What the model does not know of a declaration Control (Z5, SRC-10, SRC-14, SRC-18)."""
     for node in facts.notes.get('controls', []):
         pairs = read_parts(node, 1)[1]
         default, bounds, slew, owner = (option(pairs, word) for word in OPTIONS)
@@ -131,9 +130,6 @@ def option_stops(facts):
             leave_open(facts, 'library', f':range {what}')
         if owner is not None and not is_keyword(owner):
             leave_open(facts, 'library', f':owner {what}')
-        for x in bounds_of(bounds) + ((slew,) if slew is not None else ()):
-            if found_in(x, places, facts):
-                leave_open(facts, 'NR-73', f'{text_of(x)} {what}')
 
 
 AFTER.append(option_stops)
@@ -159,17 +155,23 @@ AFTER.append(option_stops)
 (Control hell :range [0 1] :slew 0.2)
 ```
 
-```fuga open=NR-73
+```fuga finding=E-FREI-01@2
 (defisland a :tick 60 :out [(n Float :init 0.0)] (send 1.0 -> n))
 (Control hell :default 0.5 :range [0 (port a n)])
 ```
 
-Den `:default`, die Grenzen und `:slew` rechnet der Prüfer, wo ihre Typen passen ([[SRC-12]], [[SRC-13]], [[SRC-17]]); `numbers_of` gibt ihre Werte oder nichts. Wo `:range` oder `:slew` steht, ist der `:default` eine Zahl; sonst hält das Modell an.
+Den `:default`, die Grenzen und `:slew` rechnet der Prüfer, wo ihre Typen passen ([[SRC-12]], [[SRC-13]], [[SRC-17]]); `numbers_of` gibt ihre Werte oder nichts. Wo `:range` oder `:slew` steht, ist der `:default` eine Zahl; sonst hält das Modell an. Ohne beide kann er auch etwas anderes sein, etwa ein Enum wie im Korpus ([[ENUM-02]]); vor der ersten Nachricht aus `show` liest `control` ihn ([[PORT-29]]):
+
+```fuga clean value=(Ruhe),(Ruhe),(Ruhe)
+(defenum Modus (Ruhe) (Sturm))
+(Control modus :default (Ruhe))
+(control modus)
+```
 
 ```python
 def numbers_of(node, facts):
     """The values of :default, the bounds and :slew of a control, None for what is not written, where the checker
-    computes them: no finding of the types in the declaration and nothing that stops (option_stops, NR-73)."""
+    computes them: no finding of the types in the declaration and nothing that stops (option_stops)."""
     key = ('numbers', node.path)
     if key not in facts.notes:
         facts.notes[key] = computed_options(node, facts)
@@ -217,7 +219,7 @@ def stops_in(lines, facts):
 
 ![[SRC-18]]
 
-Was `show` in einem Tick von einem Control sendet, rechnet `control_value` aus dem Fader, dem `:default`, `:range` und `:slew`; `show_sends` sendet es, wenn es sich gegen das vorige ändert ([[PORT-24]]). Den `:default` und die Angaben rechnet das Modell einmal im Lauf, denn sie lesen nichts ([[NR-73]]). Ein Fader, der einen Wert einer anderen Art hat als der `:default`, hält an wie ein gesendeter Wert ([[PORT-17]]).
+Was `show` in einem Tick von einem Control sendet, rechnet `control_value` aus dem Fader, dem `:default`, `:range` und `:slew`; `show_sends` sendet es, wenn es sich gegen das vorige ändert ([[PORT-24]]). Den `:default` und die Angaben rechnet das Modell einmal im Lauf, denn sie lesen nichts ([[PORT-37]] bis [[PORT-39]]). Ein Fader, der einen Wert einer anderen Art hat als der `:default`, hält an wie ein gesendeter Wert ([[PORT-17]]).
 
 ```python
 def control_value(islands, declared, k):
@@ -237,7 +239,7 @@ def control_value(islands, declared, k):
     f = clamped(f, lo, hi)
     if slew is None:
         return f
-    return slewed(islands.shown.get(name, start), f, step_of(lo, hi, once(islands, slew, turn)))
+    return slewed(slew_from(islands, name, start), f, step_of(lo, hi, once(islands, slew, turn)))
 
 
 def show_sends(islands, k):
@@ -249,7 +251,6 @@ def show_sends(islands, k):
         name = declared.items[1].text
         value = control_value(islands, declared, k)
         if not same_value(islands.shown.get(name), value):
-            swapped_slew(islands, declared, value)
             sent.append((name, value))
         islands.shown[name] = value
     for line in islands.script:
@@ -262,22 +263,24 @@ def same_value(before, value):
     return show_value(before) == show_value(value)
 
 
-def swapped_slew(islands, declared, value):
-    """Where show begins after a swap with a control under :slew whose value is other than what it sent before, no
-    sentence says whether it moves from that value or from the :default (NR-99)."""
-    name, earlier = declared.items[1].text, islands.letters.get(('show', declared.items[1].text))
-    if name not in islands.shown and earlier and option(read_parts(declared, 1)[1], ':slew') is not None and not same_value(earlier[-1].value, value):
-        open_question('NR-99', f'wohin :slew das Control {name} nach dem Swap führt')
-
-
 SHOW_SENDS.append(show_sends)
 ```
 
-Beginnt `show` nach einem Swap mit einem anderen Wert eines Controls unter `:slew`, als sie zuletzt gesendet hat, sagt kein Satz, ob er von dort oder vom `:default` ausgeht ([[SRC-16]]); das Modell hält an dieser Frage an:
+Nach einem Swap geht `:slew` von dem aus, was `show` zuletzt von dem Control gesendet hat:
+
+![[SRC-24]]
 
 ![[NR-99]]
 
-Dass `show` ein Control nur sendet, wenn sich sein Wert ändert, ändert nicht, was ein Leser liest: Mit `:latest` liest er die letzte Nachricht, und `:read :all` an einem Control hält an [[NR-75]] ([[ADR-0091]], T3).
+Dass `show` ein Control nur sendet, wenn sich sein Wert ändert, ändert nicht, was ein Leser liest: Mit `:latest` liest er die letzte Nachricht, und `:read :all` gibt es an einem Control nicht ([[PORT-41]]; [[ADR-0091]], T3).
+
+Sehen lässt es sich nur an dem, was `show` sendet: das Control in seinem ersten Tick, danach erst wieder, wenn der Fader es bewegt, hier in Tick 2 ([[PORT-24]]):
+
+```pycon
+>>> islands = islands_of(read('(Control c :default 0.5) (control c)'), {'c': {2: 0.75}})
+>>> [show_sends(islands, k) for k in range(4)]
+[[('c', 0.5)], [], [('c', 0.75)], []]
+```
 
 ## Trigger
 
@@ -318,6 +321,8 @@ def type_fired(node, t):
 ```
 
 ![[SRC-19]]
+
+![[SRC-23]]
 
 ![[NR-69]]
 

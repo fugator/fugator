@@ -47,7 +47,5 @@ def eval_prev(node, env, run):
         run.fresh[cell] = evaluate(target, env, run)
     if cell not in run.cells:
         return evaluate(start, env, run)
-    for carried in CARRIED:                               # what a prev may not read from an earlier tick, such as events (PORT-05)
-        carried(run.cells[cell])
     return run.cells[cell]
 ```

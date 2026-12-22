@@ -50,15 +50,9 @@ def kind_of_type(typ, t):
     return typ.name if typ in (FLOAT, VEC2, VEC3, COLOR, INT, BOOL) else None
 
 
-def mentions(node, names):
-    return node.text in names if isinstance(node, Atom) else any(mentions(item, names) for item in node.items)
-
-
 @functools.lru_cache(maxsize=32)
 def targets(trees):
     """For the run: the fields of a new target of each draw and draw-strokes, by the written place of the call."""
-    if not any(mentions(tree, ('draw', 'draw-strokes')) for tree in trees):
-        return {}
     t = typing(gather(trees))
     return {(TARGET, node.path): {name: kind_of_type(typ, t) for name, typ in fields_drawn(value, t).items()}
             for node, value in drawn_values(t.facts)}

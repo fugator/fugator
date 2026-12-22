@@ -204,7 +204,7 @@ Die Bedingung `(pulse-every n)` hat ihre eigene Stelle, die von `n`. Ein `pulse-
 (every 2 (pulse-every 2))
 ```
 
-Was `n` sein darf, fragt [[NR-88]]; das Modell rechnet nur mit einer ganzen Zahl im Text, mindestens 1.
+`n` ist eine ganze Zahl im Text, mindestens 1 ([[EVERY-21]]).
 
 Den Körper liest der Prüfer wie den eines `every-when`, hier ein `prev` ohne Namen ([[PREV-05]]). Es blickt auf den vorigen Lauf des Körpers:
 
@@ -215,6 +215,8 @@ Den Körper liest der Prüfer wie den eines `every-when`, hier ein `prev` ohne N
 ![[EVERY-14]]
 
 ![[NR-52]]
+
+![[EVERY-21]]
 
 ![[NR-88]]
 

@@ -6,7 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0042]]"
   - "[[ADR-0080]]"
-implementation: "noch keine: Von den Deklarationen kennt das Modell nur `Control` ([[PORT-29]]); wo dessen `:default` liest, Zustand hat oder wirkt, hält es an der Frage [[NR-73]] an, wer ihn auswertet. Jede andere Deklaration hält am Kasten `library` in [[20-expressions]]. Für den Ort steht der Kasten `pure-places` in [[53-purity]]"
+implementation: "noch keine: Von den Deklarationen kennt das Modell nur `Control` ([[PORT-29]]); das wertet der Host außerhalb eines Ticks aus ([[PORT-37]] bis [[PORT-39]]), und dort gilt [[PURE-58]]. Jede andere Deklaration hält am Kasten `library` in [[20-expressions]]. Für den Ort steht der Kasten `pure-places` in [[53-purity]]"
 ---
 # PURE-13 Ausdrücke in Deklarationen
 

@@ -49,7 +49,12 @@ Mit zwei Achsen ist es gültig:
 '2x2[1.0;0.375|0.375;0.0]'
 ```
 
-Wo der Text die Achsen nicht zeigt, hält das Modell an (Kasten `raster-signatures` in [[67-rasters]], [[DRAW-22]]).
+Wo der Text die Achsen nicht zeigt, etwa hinter einem Aufruf, hält das Modell an (Kasten `raster-signatures` in [[67-rasters]], [[DRAW-22]]):
+
+```fuga clean open=raster-signatures size=2x2
+(let [tief (fn [k] (generate (vox 2 2 2) (fn [p] 0.5)))]
+  (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :into (tief 1) :fragment (fn [f i] 1.0)))
+```
 
 ## Modell
 
