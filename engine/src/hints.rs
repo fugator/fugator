@@ -223,6 +223,8 @@ struct Flow<'s> {
     uses: Vec<Vec<usize>>,
     /// For each leaf that is a use, its binding.
     binding: Vec<Option<usize>>,
+    /// For each node the innermost binding in whose expression it stands.
+    within: Vec<Option<usize>>,
 }
 
 /// What a place does with a function.
@@ -258,11 +260,12 @@ impl Flow<'_> {
     }
 
     /// Whether the `defop` calls the parameter in another context than its body, or passes it on
-    /// to one that does; none where it does something else with it.
+    /// to one that does; none where it does something else with it, or passes it on in another
+    /// context to one that never calls it: FN-24 speaks of a call, and the model gives the hint.
     fn calls(&self, defop: usize, param: usize) -> Option<bool> {
         let mut todo = vec![(defop, param, false)];
         let mut seen = HashSet::new();
-        let mut other = false;
+        let (mut other, mut passed) = (false, false);
         while let Some((defop, param, outside)) = todo.pop() {
             if !seen.insert((defop, param, outside)) {
                 continue;
@@ -275,13 +278,15 @@ impl Flow<'_> {
                 match self.goes(used) {
                     Goes::Called(call) => other |= outside || self.elsewhere(call, of.node),
                     Goes::Passed(defop, k, call) => {
-                        todo.push((defop, k, outside || self.elsewhere(call, of.node)));
+                        let outside = outside || self.elsewhere(call, of.node);
+                        passed |= outside;
+                        todo.push((defop, k, outside));
                     }
                     Goes::Away => return None,
                 }
             }
         }
-        Some(other)
+        (other || !passed).then_some(other)
     }
 }
 
@@ -351,13 +356,13 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
     if !sources.is_empty() && scoped.in_a_match(called) {
         scoped.unstated.get_or_insert(RECORD_FINDINGS);
     }
-    // Without a context in the program, no call stands in another one, and without a call of
-    // the value of a name no function is called at all.
+    // Without a context in the program, no call stands in another one. Without a call of the value
+    // of a name no function is called at all, and what counts is only whether one is passed on.
     let applied = scoped
         .roles
         .iter()
         .any(|role| matches!(role, Role::Apply(_)));
-    if sources.is_empty() || !any || !applied {
+    if sources.is_empty() || !any {
         return;
     }
     let mut flow = Flow {
@@ -366,7 +371,14 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
         context: vec![None; nodes.len()],
         uses: vec![Vec::new(); scoped.bindings.len()],
         binding: vec![None; nodes.len()],
+        within: vec![None; nodes.len()],
     };
+    let mut bound = vec![None; nodes.len()];
+    for (binding, of) in scoped.bindings.iter().enumerate() {
+        bound[of.expression] = Some(binding);
+        flow.binding[of.name] = Some(binding);
+        flow.within[of.expression] = Some(binding);
+    }
     // A node comes before what stands in it.
     for (id, node) in nodes.iter().enumerate() {
         let Item::Seq { children, .. } = &node.item else {
@@ -375,6 +387,7 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
         for &child in children {
             flow.parent[child] = Some(id);
             flow.context[child] = flow.context[id];
+            flow.within[child] = flow.within[child].or(flow.within[id]);
         }
         match &scoped.roles[id] {
             Role::If {
@@ -393,11 +406,6 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
     }
     for used in &scoped.uses {
         flow.uses[used.binding].push(used.node);
-    }
-    let mut bound = vec![None; nodes.len()];
-    for (binding, of) in scoped.bindings.iter().enumerate() {
-        bound[of.expression] = Some(binding);
-        flow.binding[of.name] = Some(binding);
     }
     // The calls that get the hint, one finding each (FN-21).
     let mut calls = Vec::new();
@@ -418,17 +426,26 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
                         let other = flow.calls(defop, k);
                         unsure |= other != Some(false) || flow.elsewhere(call, source);
                     }
-                    Goes::Away => unsure = true,
+                    Goes::Away => unsure |= applied,
                 }
             }
         } else {
             match flow.goes(source) {
-                Goes::Passed(defop, k, call) => match flow.calls(defop, k) {
-                    Some(true) => calls.push(call),
-                    Some(false) => {}
-                    None => unsure = true,
-                },
-                _ => unsure = true,
+                Goes::Passed(defop, k, call) => {
+                    match flow.calls(defop, k) {
+                        Some(true) => calls.push(call),
+                        Some(false) => {}
+                        None => unsure = true,
+                    }
+                    // Whether a call of the name in whose expression it stands is one of its
+                    // calls, no rule says.
+                    let uses = flow.within[source].map_or(&[][..], |of| &flow.uses[of]);
+                    unsure |= uses.iter().any(|&used| match flow.goes(used) {
+                        Goes::Called(call) => flow.elsewhere(call, source),
+                        _ => false,
+                    });
+                }
+                _ => unsure |= applied,
             }
         }
         unsure |= !reads[source] && calls.len() > before;

@@ -59,6 +59,7 @@ impl Checker<'_, '_> {
             },
             names: span(node.names, of.names),
             bare: false,
+            applied: of.applied || of.bare && of.outer < start,
             chosen: of.named,
             flawed: node.flawed || of.flawed,
             ..of
@@ -132,6 +133,13 @@ impl Checker<'_, '_> {
         let mut written = written;
         cell.given = self.now(cell.given);
         written.given = self.now(written.given);
+        // An operator over a parameter that nothing has fixed yet: what is written would give the
+        // cell its type here, and the start value does (PREV-07).
+        if matches!(scoped.roles[start], Role::Operator(_))
+            && matches!(cell.given, Given::Typed(Type::Var(_)))
+        {
+            self.unstated(TYPE_OF_A_START);
+        }
         let same_line = nodes[start].line == line
             && nodes[target_node].line == line
             && within(self.known[id].names, line)
@@ -160,13 +168,17 @@ impl Checker<'_, '_> {
                     }
                 }
                 (Given::Typed(a), Given::Typed(b)) => {
+                    self.fixed_by_a_cell |= matches!(b, Type::Var(_)) && written.applied;
                     if !self.unify(a, b) {
                         self.fault("E-TYP-05", line);
                     }
                 }
                 (a, b) => {
                     self.passed_over = true;
-                    if !self.alike(a.any_type(), b.any_type()) {
+                    // Whether what stands in a `fn` beside a start value with a finding is looked
+                    // at, no rule says.
+                    let function = b.any_type().is_some_and(|t| self.types.is_function(t));
+                    if function || !self.alike(a.any_type(), b.any_type()) {
                         self.unstated(NUMBER_OF_FINDINGS);
                     }
                 }
@@ -185,7 +197,7 @@ impl Checker<'_, '_> {
             // PREV-12 gives the code at the expression that is written. Where that is no bare name
             // and its type comes from one, the model gives the finding at the name's uses, with
             // another code, and no rule does.
-            if matches!(target, Target::Expression(_)) && written.named {
+            if matches!(target, Target::Expression(_)) && (written.named || written.applied) {
                 self.unstated(code_of_a(written));
             }
         }
@@ -213,7 +225,7 @@ impl Checker<'_, '_> {
             // type of an operator in a start value.
             let number = matches!(shape, Some(Type::Number(_)));
             if float && !of.pointed && !(of.bare && of.anchor == Some(Number::Float))
-                || number && of.chained
+                || number && (of.chained || of.applied && !of.bare)
                 || of.named && self.faults.len() > self.apart
             {
                 self.unstated(TYPE_OF_A_START);

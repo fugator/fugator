@@ -4,6 +4,7 @@
 //! What no rule says stops for [`FN_FINDINGS`]; a default that is no literal and a chain beside a
 //! bound head of a rewrite have reasons of their own (#435).
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use super::{CORE_FORMS, Context, FN_FINDINGS, Frame, Role, Step, Walk, finding};
@@ -342,6 +343,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
                 Header::Wrong(line) => {
                     self.out.unread.insert(top);
+                    // Whether a name twice among its parameters is a finding too (DEFOP-10), no
+                    // rule says.
+                    if self.twice_a_parameter(children) {
+                        self.unstated(FN_FINDINGS);
+                    }
                     self.unread.insert(top, Header::Wrong(line));
                     // No rule says what a call of it is.
                     Err(FN_FINDINGS)
@@ -395,6 +401,25 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
             }
         }
+    }
+
+    /// Whether two parameters of a `defop` that is written wrong have one name.
+    fn twice_a_parameter(&self, children: &[usize]) -> bool {
+        let Some(Item::Seq {
+            bracket: Bracket::Square,
+            children: entries,
+        }) = children.get(2).map(|&k| &self.tree.nodes()[k].item)
+        else {
+            return false;
+        };
+        let mut names = HashSet::new();
+        entries.iter().any(|&entry| {
+            let Item::Seq { children, .. } = &self.tree.nodes()[entry].item else {
+                return false;
+            };
+            let name = children.first().and_then(|&k| self.leaf(k));
+            name.is_some_and(|text| leaf::kind(text) == Kind::Name && !names.insert(text))
+        })
     }
 
     /// A type as a definition writes it: one of the plain ones, a record or an enum of the program,

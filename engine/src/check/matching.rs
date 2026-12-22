@@ -158,6 +158,7 @@ impl Checker<'_, '_> {
             node.pointed |= of.pointed;
             node.bare &= of.bare;
             node.named |= of.named;
+            node.applied |= of.applied;
             node.renewed |= of.renewed;
         }
         node.chosen = node.named;

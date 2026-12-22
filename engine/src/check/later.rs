@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use super::renew::RESET_CONDITION;
 use super::types::{ShapeKind, Type};
-use super::{Checker, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
+use super::{CODE_OF_A_FINDING, Checker, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
 use crate::part::LIBRARY;
 use crate::scope::{FN_FINDINGS, Role};
 
@@ -135,6 +135,9 @@ impl Checker<'_, '_> {
         if let Some(group) = group
             && !self.unify(result, Type::Number(group))
         {
+            // What fixed the result by now is no number: whether the finding stands there or here,
+            // and with which code, no rule says.
+            self.unstated(CODE_OF_A_FINDING);
             self.fault("E-TYP-09", line);
         }
         if (self.faults.len(), self.torn.len()) != before {
@@ -256,6 +259,24 @@ impl Checker<'_, '_> {
             }
         }
         let mut exempt = vec![false; nodes.len()];
+        // A `fn` before the last expression of a body: nobody uses it (TYPE-13).
+        let bodies = scoped.roles.iter().filter_map(|role| match role {
+            Role::Body { body, .. }
+            | Role::Fn { body, .. }
+            | Role::ResetWhen { body, .. }
+            | Role::EveryWhen { body, .. } => Some(&body[..]),
+            Role::Defop(defop) => Some(&scoped.defops[*defop].body[..]),
+            _ => None,
+        });
+        let main = scoped.main(tree);
+        for body in bodies.chain([&main[..]]) {
+            let before_last = body.split_last().map_or(&[][..], |(_, before)| before);
+            for &id in before_last {
+                if matches!(scoped.roles[id], Role::Fn { .. }) {
+                    exempt[id..scoped.ends[id]].fill(true);
+                }
+            }
+        }
         for (binding, of) in scoped.bindings.iter().enumerate() {
             if !used[binding] && matches!(scoped.roles[of.expression], Role::Fn { .. }) {
                 exempt[of.expression..scoped.ends[of.expression]].fill(true);

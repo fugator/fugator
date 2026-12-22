@@ -162,6 +162,8 @@ fn a_value_is_of_the_kind_of_its_operator() {
                     Value::Bool(_) => "Bool",
                     Value::String(_) => "String",
                     Value::Keyword(_) => "Keyword",
+                    Value::Record { .. } => "Record",
+                    Value::Case { .. } => "Case",
                 };
                 assert_eq!(kind, wanted, "{text}");
             }

@@ -30,6 +30,7 @@ impl Checker<'_, '_> {
             pointed: a.pointed || b.pointed,
             bare: a.bare && b.bare,
             named,
+            applied: a.applied || b.applied,
             deep: c.deep || a.deep || b.deep,
             chained: c.chained || a.chained || b.chained,
             chosen: named,

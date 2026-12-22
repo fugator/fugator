@@ -46,6 +46,7 @@ impl Checker<'_, '_> {
                 given => given,
             };
             node.anchor = of.anchor;
+            node.applied = of.applied;
             node.deep = of.named;
             node.chained = of.chained;
             node.flawed = of.flawed;
@@ -99,6 +100,12 @@ impl Checker<'_, '_> {
                     let mut inside = scoped.roles[k..scoped.ends[k]].iter();
                     if inside.any(|r| matches!(r, Role::Apply(_))) {
                         self.unstated(FN_FINDINGS);
+                    }
+                    // The line of a chain (DEFOP-31): that of the `|>` or of the call it writes
+                    // last, no rule says.
+                    let nodes = tree.nodes();
+                    if nodes[k].written().is_empty() && nodes.iter().any(|n| n.line != line) {
+                        self.unstated(LINE_OF_A_FINDING);
                     }
                     self.fault("E-TYP-08", line);
                     self.apart += usize::from(self.known[k].names.is_none());
