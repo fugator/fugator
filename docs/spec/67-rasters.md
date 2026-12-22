@@ -312,6 +312,8 @@ Ein `select` zeigt ein Raster, sobald seine Bedingung oder eine seiner Seiten ei
 
 ![[RASTER-22]]
 
+![[RASTER-79]]
+
 ![[RASTER-23]]
 
 ![[RASTER-24]]
@@ -598,6 +600,8 @@ Ein `prev` mit anderen Angaben als `:resize` bleibt beim Kasten `rewrites` ([[40
 ![[NR-82]]
 
 ![[NR-84]]
+
+![[RASTER-78]]
 
 ![[NR-106]]
 
