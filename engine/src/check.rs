@@ -1482,7 +1482,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             }
             Role::Fn { params, body, .. } => {
                 let (&last, before_last) = body.split_last().expect("a body has an expression");
-                unit_before_last(&mut checker, tree, &known, before_last);
+                unit_before_last(&mut checker, tree, scoped, &known, before_last);
                 let of = known[last];
                 for &k in body {
                     node.names = span(node.names, known[k].names);
@@ -1522,7 +1522,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             }
             Role::Body { bound, body } => {
                 let (last, before_last) = body.split_last().expect("a body has an expression");
-                unit_before_last(&mut checker, tree, &known, before_last);
+                unit_before_last(&mut checker, tree, scoped, &known, before_last);
                 node = known[*last];
                 for &k in bound.iter().chain(body) {
                     node.names = span(node.names, known[k].names);
@@ -1624,7 +1624,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             } => {
                 let every = matches!(scoped.roles[id], Role::EveryWhen { .. });
                 let (last, before_last) = body.split_last().expect("a body has an expression");
-                unit_before_last(&mut checker, tree, &known, before_last);
+                unit_before_last(&mut checker, tree, scoped, &known, before_last);
                 let c = known[*condition];
                 node = known[*last];
                 for &k in before_last.iter().chain([condition]) {
@@ -1727,7 +1727,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             Role::Defop(defop) => {
                 let of = &scoped.defops[*defop];
                 let (&last, before_last) = of.body.split_last().expect("a body has an expression");
-                unit_before_last(&mut checker, tree, &known, before_last);
+                unit_before_last(&mut checker, tree, scoped, &known, before_last);
                 let one_line = nodes[id..scoped.ends[id]].iter().all(|n| n.line == line);
                 if known[last].tainted {
                     checker.unstated(NUMBER_OF_FINDINGS);
@@ -1799,7 +1799,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     // Several expressions of `main` are a body (TICK-06), and a definition is none of them
     // (TICK-03).
     if let Some((_, before_last)) = scoped.main(tree).split_last() {
-        unit_before_last(&mut checker, tree, &known, before_last);
+        unit_before_last(&mut checker, tree, scoped, &known, before_last);
     }
     two_starts(&mut checker, scoped, &known);
     calls_in_starts(&mut checker, scoped, &known);
@@ -1865,6 +1865,11 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     if !checker.torn.is_empty() {
         two_types(&mut checker, tree, scoped, &known, !findings.is_empty());
     }
+    // In a `fn` with parameters that nothing calls by a name, no rule says what the result of a
+    // call in its body has to do with them.
+    if checker.faults.iter().any(|f| f.code != "E-TYP-01") && uncalled_with_a_call(scoped) {
+        checker.unstated(FN_FINDINGS);
+    }
     let mut once = HashSet::new();
     findings.append(&mut checker.faults);
     // Two of one code in one line: no rule says whether they are one. A leaf that is no number is
@@ -1911,6 +1916,56 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         open: checker.open,
         floats,
     }
+}
+
+/// For each node, and for the end, how many nodes before it are `wanted`.
+fn before_each(nodes: usize, mut wanted: impl FnMut(usize) -> bool) -> Vec<usize> {
+    let mut before = vec![0];
+    for node in 0..nodes {
+        before.push(before[node] + usize::from(wanted(node)));
+    }
+    before
+}
+
+/// Whether a `fn` with parameters that no call by a name calls uses one of them and calls a name
+/// whose expression can give a `fn`.
+fn uncalled_with_a_call(scoped: &Scoped) -> bool {
+    let called: HashSet<usize> = scoped
+        .roles
+        .iter()
+        .filter_map(|role| match role {
+            Role::Apply(used) => Some(scoped.bindings[scoped.uses[*used].binding].expression),
+            _ => None,
+        })
+        .collect();
+    let calls = before_each(scoped.roles.len(), |node| {
+        let Role::Apply(used) = scoped.roles[node] else {
+            return false;
+        };
+        let expression = scoped.bindings[scoped.uses[used].binding].expression;
+        matches!(
+            scoped.roles[expression],
+            Role::Fn { .. }
+                | Role::Body { .. }
+                | Role::If { .. }
+                | Role::Apply(_)
+                | Role::Bare { .. }
+        )
+    });
+    // For each parameter of such a `fn`, that `fn`.
+    let mut of: HashMap<usize, usize> = HashMap::new();
+    for (id, role) in scoped.roles.iter().enumerate() {
+        if let Role::Fn { params, .. } = role
+            && !called.contains(&id)
+            && calls[scoped.ends[id]] > calls[id]
+        {
+            of.extend(params.iter().map(|&p| (p, id)));
+        }
+    }
+    scoped.uses.iter().any(|used| {
+        let fn_of = of.get(&scoped.bindings[used.binding].expression);
+        fn_of.is_some_and(|&id| (id..scoped.ends[id]).contains(&used.node))
+    })
 }
 
 /// The value that goes into the cell of the `prev` at `id` is expected to have the type of the
@@ -2087,6 +2142,23 @@ fn prevs_of_names(scoped: &Scoped) -> Vec<Vec<(usize, usize)>> {
 /// where the signature of that function gives it one: no rule says so. Nor for one whose type
 /// nothing fixes, such as in a `fn` that no one calls.
 fn calls_in_starts(checker: &mut Checker, scoped: &Scoped, known: &[Node]) {
+    let params: HashSet<usize> = scoped
+        .roles
+        .iter()
+        .filter_map(|role| match role {
+            Role::Fn { params, .. } => Some(params),
+            _ => None,
+        })
+        .flatten()
+        .copied()
+        .collect();
+    let used: HashSet<usize> = scoped
+        .uses
+        .iter()
+        .filter(|used| params.contains(&scoped.bindings[used.binding].expression))
+        .map(|used| used.node)
+        .collect();
+    let of_params = before_each(scoped.roles.len(), |node| used.contains(&node));
     for role in &scoped.roles {
         if let Role::Prev {
             start: Some(start), ..
@@ -2096,7 +2168,13 @@ fn calls_in_starts(checker: &mut Checker, scoped: &Scoped, known: &[Node]) {
             if inside.any(|r| matches!(r, Role::Apply(_))) {
                 checker.unstated(TYPE_OF_A_START);
             }
+            // In a `fn`, the model may type a start value before anything fixes the parameters.
             let open = known[start].given.shape();
+            let through = matches!(scoped.roles[start], Role::Name(_) | Role::Call { .. });
+            let number = open.is_some_and(|t| matches!(checker.types.now(t), Type::Number(_)));
+            if number && !through && of_params[scoped.ends[start]] > of_params[start] {
+                checker.unstated(TYPE_OF_A_START);
+            }
             if open.is_some_and(|t| matches!(checker.types.now(t), Type::Var(_))) {
                 checker.unstated(TYPE_OF_A_START);
             }
@@ -2221,7 +2299,13 @@ fn name(scoped: &Scoped, known: &[Node], used: usize, line: u32) -> Node {
 
 /// Each expression of a body before the last has the type `Unit` (LET-12), and no value the engine
 /// has is of that type.
-fn unit_before_last(checker: &mut Checker, tree: &Tree<'_>, known: &[Node], before: &[usize]) {
+fn unit_before_last(
+    checker: &mut Checker,
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    known: &[Node],
+    before: &[usize],
+) {
     for &k in before {
         let line = tree.nodes()[k].line;
         match checker.now(known[k].given) {
@@ -2234,6 +2318,12 @@ fn unit_before_last(checker: &mut Checker, tree: &Tree<'_>, known: &[Node], befo
                 // finding at the name's uses, with another code, and no rule does.
                 if known[k].chosen {
                     checker.unstated(code_of_a(known[k]));
+                }
+                // Over the call of a name, the model may carry `Unit` into the `fn` and give the
+                // finding there, with another code.
+                let mut inside = scoped.roles[k..scoped.ends[k]].iter();
+                if inside.any(|r| matches!(r, Role::Apply(_))) {
+                    checker.unstated(FN_FINDINGS);
                 }
                 checker.fault("E-TYP-08", line);
                 checker.apart += usize::from(known[k].names.is_none());

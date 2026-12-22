@@ -314,6 +314,9 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
         reads[id] =
             matches!(scoped.roles[id], Role::Entered { branch: None, .. }) || called == Some(false);
         through_state[id] = called == Some(true);
+        // Naming an operator does not call it: what a `fn` reads only by holding its name, the
+        // engine does not know.
+        let named = |k: usize| matches!(scoped.roles[k], Role::Bare { .. }) && reads[k];
         if let Item::Seq { children, .. } = &nodes[id].item {
             // What stands in a branch is read there, also behind a `fn` in the branch.
             let branches = match scoped.roles[id] {
@@ -326,8 +329,10 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
                 let all = children.iter().copied();
                 all.filter(|k| !branches.is_some_and(|b| b.contains(k)))
             };
-            reads[id] |= here().any(|k| reads[k]);
-            through_state[id] |= here().any(|k| through_state[k]);
+            let held = here().any(named);
+            let read = here().any(|k| reads[k] && !named(k));
+            reads[id] |= read;
+            through_state[id] |= held || here().any(|k| through_state[k]);
         }
         let source = matches!(scoped.roles[id], Role::Fn { .. } | Role::Bare { .. })
             && (reads[id] || through_state[id]);
