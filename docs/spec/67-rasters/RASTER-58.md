@@ -33,7 +33,7 @@ Kleiner wird es ebenso: Die eine Mitte von 1 × 1 liest bei 0.5, genau zwischen 
 2x1[1.0;1.0]
 ```
 
-Ein Raster aus `Color`, wie `draw` es gibt ([[DRAW-37]]), rechnet das Modell nicht um: Seine Texel haben 16 Bit ([[RASTER-50]]), und dort rundet es nicht (Kasten `raster-signatures` in [[67-rasters]]):
+Ein Raster aus `Color`, wie `draw` es gibt ([[DRAW-37]]), rechnet das Modell nicht um, denn einen Texel daraus zu lesen kennt es nicht ([[RASTER-50]]; Kasten `raster-signatures` in [[67-rasters]]):
 
 ```pycon
 >>> farbig = run_ticks(read('(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 0.1 0.0)))'), 1, (2, 1))[0][0]
