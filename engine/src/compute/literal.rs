@@ -1,21 +1,21 @@
 //! Leaves that are values (NUM-10, READ-05, READ-10).
 
-use super::LANES;
 use crate::column::{Column, Data};
 use crate::leaf::{self, Kind};
 
 /// The column of a leaf that is a value.
 pub(super) fn literal(text: &str, float: bool, active: Vec<bool>) -> Column {
+    let lanes = active.len();
     let data = match leaf::kind(text) {
         // binary32, rounded to nearest, ties to even (NUM-10).
-        Kind::Number if float => Data::Float(vec![text.parse().expect("digits"); LANES]),
+        Kind::Number if float => Data::Float(vec![text.parse().expect("digits"); lanes]),
         Kind::Number => Data::Int(vec![
             text.parse().expect("the checker saw the range");
-            LANES
+            lanes
         ]),
-        Kind::Bool => Data::Bool(vec![text == "true"; LANES]),
-        Kind::String => Data::String(vec![string_of(text); LANES]),
-        Kind::Keyword => Data::Keyword(vec![text.to_string(); LANES]),
+        Kind::Bool => Data::Bool(vec![text == "true"; lanes]),
+        Kind::String => Data::String(vec![string_of(text); lanes]),
+        Kind::Keyword => Data::Keyword(vec![text.to_string(); lanes]),
         _ => unreachable!("the checker passes only leaves that are values"),
     };
     Column::new(data, active)

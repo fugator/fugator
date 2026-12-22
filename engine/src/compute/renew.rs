@@ -8,7 +8,7 @@
 //! tick.
 
 use super::cells::Key;
-use super::{LANES, Task, Walk};
+use super::{Task, Walk, add, both, over, put};
 use crate::column::{Column, Data};
 
 /// The context of `(entered?)` on the top level, among the contexts: it lies in no body.
@@ -38,9 +38,9 @@ impl Walk<'_, '_> {
         body: &[usize],
         active: &[bool],
     ) -> Vec<Task> {
-        match self.column((instance, condition)) {
-            None => Task::each(instance, [condition], active),
-            Some(_) => Task::each(instance, body.last().copied(), active),
+        match self.has((instance, condition), active) {
+            false => Task::each(instance, [condition], active),
+            true => Task::each(instance, body.last().copied(), active),
         }
     }
 
@@ -63,17 +63,20 @@ impl Walk<'_, '_> {
             .collect();
         if runs.contains(&true) {
             let (branch, _) = self.context(instance, branch, None);
-            let context = branch.unwrap_or(OUTERMOST);
-            let entries: Vec<u64> = match branch.and_then(|b| self.cells.branches.get(&b)) {
-                Some(bits) => bits.iter().map(|bit| bit.entries).collect(),
+            let entries: Vec<u64> = match &branch {
+                Some((branch, lanes)) => match self.cells.branches.get(branch) {
+                    Some(bits) => over(bits, lanes).iter().map(|bit| bit.entries).collect(),
+                    None => vec![0; active.len()],
+                },
                 None => vec![0; active.len()],
             };
+            let context = branch.map_or(OUTERMOST, |(branch, _)| branch);
             let seen = self
                 .cells
                 .seen
                 .entry((context, at))
                 .or_insert_with(|| vec![None; active.len()]);
-            let since = seen
+            let since: Vec<bool> = seen
                 .iter_mut()
                 .enumerate()
                 .map(|(lane, seen)| {
@@ -84,9 +87,9 @@ impl Walk<'_, '_> {
                     since
                 })
                 .collect();
-            self.since.insert(at, since);
+            put(self.since.entry(at).or_default(), &since, active);
         }
-        self.runs.insert(at, runs);
+        add(self.runs.entry(at).or_default(), &runs);
         true
     }
 
@@ -98,9 +101,12 @@ impl Walk<'_, '_> {
         active: &[bool],
     ) -> Vec<Task> {
         let (instance, _) = at;
-        match self.runs.get(&at) {
-            None => Task::each(instance, [condition], active),
-            Some(runs) => Task::each(instance, body.last().copied(), runs),
+        match self.has_begun(at, active) {
+            false => Task::each(instance, [condition], active),
+            true => {
+                let runs = both(&self.runs[&at], active);
+                Task::each(instance, body.last().copied(), &runs)
+            }
         }
     }
 
@@ -111,17 +117,17 @@ impl Walk<'_, '_> {
         active: &[bool],
     ) -> Column {
         let (instance, _) = at;
-        let runs = &self.runs[&at];
+        let runs = both(&self.runs[&at], active);
         let last = *body.last().expect("a body has an expression");
         let value = Column::select(
-            runs,
+            &runs,
             self.column((instance, last)),
             self.cells.values.get(&at),
             active,
         );
         if runs.contains(&true) {
             let held = Column {
-                active: runs.clone(),
+                active: runs,
                 ..value.clone()
             };
             self.written.push((at, held));
@@ -132,7 +138,7 @@ impl Walk<'_, '_> {
     /// The beat of a `pulse-every` that counts to `n`.
     pub(super) fn compute_pulse(&mut self, at: Key, n: u32, active: Vec<bool>) -> Column {
         let counts = &mut self.cells.counts;
-        let counts = counts.entry(at).or_insert_with(|| vec![0; LANES]);
+        let counts = counts.entry(at).or_insert_with(|| vec![0; active.len()]);
         let beats = counts
             .iter_mut()
             .zip(&active)
@@ -155,10 +161,10 @@ impl Walk<'_, '_> {
         active: Vec<bool>,
     ) -> Column {
         let entered = match self.context(instance, branch, reader) {
-            (_, Some(reader)) => self.since[&reader].clone(),
-            (Some(branch), None) => self.entering[&branch].clone(),
+            (_, Some((reader, lanes))) => over(&self.since[&reader], &lanes),
+            (Some((branch, lanes)), None) => over(&self.entering[&branch], &lanes),
             // True in the first tick (ENTER-03).
-            (None, None) => vec![!self.cells.ran; LANES],
+            (None, None) => vec![!self.cells.ran; active.len()],
         };
         Column::new(Data::Bool(entered), active)
     }

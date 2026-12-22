@@ -2,14 +2,27 @@
 //! comes to the cells at its end (TICK-02).
 
 use super::cells::Key;
+use super::instances::Lanes;
 use super::{Task, Walk};
 use crate::column::Column;
 use crate::scope::Target;
 
 impl Walk<'_, '_> {
-    /// The leaf of the name that the cell of a `prev` on a name belongs to.
-    fn cell_name(&self, used: usize) -> usize {
-        self.scoped.bindings[self.scoped.uses[used].binding].name
+    /// The place of the cell that a `prev` on this name reads, at the leaf of the name, and the
+    /// lanes there where it is bound in an instance around.
+    fn cell_of_name(&self, instance: usize, used: usize) -> (Key, Option<Lanes>) {
+        let name = self.scoped.bindings[self.scoped.uses[used].binding].name;
+        let (owner, lanes) = self.owner(instance, name);
+        ((owner, name), lanes)
+    }
+
+    /// What the cell holds, seen from these lanes.
+    fn cell(&self, (place, lanes): &(Key, Option<Lanes>)) -> Option<Column> {
+        let cell = self.cells.values.get(place)?;
+        Some(match lanes {
+            None => cell.clone(),
+            Some(lanes) => cell.over(lanes),
+        })
     }
 
     pub(super) fn needs_of_prev(
@@ -21,18 +34,22 @@ impl Walk<'_, '_> {
     ) -> Vec<Task> {
         let (instance, _) = at;
         let (place, mut needs) = match target {
-            Target::Name(used) => {
-                let name = self.cell_name(used);
-                ((self.owner(instance, name), name), Vec::new())
-            }
-            Target::Expression(k) => (at, Task::each(instance, [k], active)),
+            Target::Name(used) => (self.cell_of_name(instance, used), Vec::new()),
+            Target::Expression(k) => ((at, None), Task::each(instance, [k], active)),
         };
         // The start value only where no value is held (PREV-06).
         if let Some(start) = start {
-            let held = self.cells.held(place, active);
+            let active = match self.cell(&place) {
+                Some(cell) => active
+                    .iter()
+                    .zip(&cell.active)
+                    .map(|(&a, &held)| a && !held)
+                    .collect(),
+                None => active.to_vec(),
+            };
             needs.push(Task {
                 at: (instance, start),
-                active: active.iter().zip(held).map(|(&a, h)| a && !h).collect(),
+                active,
             });
         }
         needs
@@ -47,22 +64,18 @@ impl Walk<'_, '_> {
     ) -> Column {
         let (instance, _) = at;
         let place = match target {
-            Target::Name(used) => {
-                let name = self.cell_name(used);
-                (self.owner(instance, name), name)
-            }
+            Target::Name(used) => self.cell_of_name(instance, used),
             Target::Expression(k) => {
                 let written = self.computed((instance, k)).clone();
                 self.written.push((at, written));
-                at
+                (at, None)
             }
         };
         let start = start.expect("the checker passes no prev without a start value");
-        Column::select(
-            &self.cells.held(place, active),
-            self.cells.values.get(&place),
-            self.column((instance, start)),
-            active,
-        )
+        let start = self.column((instance, start));
+        match self.cell(&place) {
+            Some(cell) => Column::select(&cell.active, Some(&cell), start, active),
+            None => start.expect("computed before").clone(),
+        }
     }
 }

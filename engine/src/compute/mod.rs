@@ -21,6 +21,10 @@
 //!
 //! What one tick computes is kept for each instance apart, and the walk keeps its own stack: no
 //! program makes it recurse, however deep its calls go (ADR-0053 sentence 5).
+//!
+//! A node is computed in the lanes that need it and in no others (IF-02, INCR-01). Where more lanes
+//! need it later, such as a name read in both branches of an `if`, it goes through the three steps
+//! again for those alone, and its column takes them over.
 
 mod branch;
 mod cells;
@@ -33,7 +37,7 @@ mod operators;
 mod renew;
 mod state;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::Value;
 use crate::check::NON_FINITE;
@@ -41,12 +45,9 @@ use crate::column::{Code, Column, Data};
 use crate::read::{Item, Tree};
 use crate::scope::{Role, Scoped};
 use cells::Key;
-use instances::{Frame, TOP};
+use instances::{Frame, Lanes, TOP};
 
 pub(crate) use cells::Cells;
-
-/// The number of instances of a program without `for-each` (ADR-0053 sentence 5).
-const LANES: usize = 1;
 
 /// What one tick computes a column for, and under which lanes.
 struct Task {
@@ -80,8 +81,11 @@ struct Walk<'t, 'a> {
     places: usize,
     /// What the cells hold once the tick has ended.
     written: Vec<(Key, Column)>,
-    /// The nodes that have done what they do once their condition or arguments are computed.
-    begun: BTreeSet<Key>,
+    /// How many instances without state it has made.
+    stateless: usize,
+    /// The lanes in which a node has done what it does once its condition or arguments are
+    /// computed.
+    begun: BTreeMap<Key, Vec<bool>>,
     /// For an `every-when`, the lanes in which its body runs.
     runs: BTreeMap<Key, Vec<bool>>,
     /// For a branch, the lanes that enter it in this tick (ENTER-01).
@@ -101,9 +105,6 @@ struct Walk<'t, 'a> {
 /// name is first read, or with its `let` where a cell runs with it, once in the tick (LET-05);
 /// the expression at `_` only where a cell arises in it (LET-16). A call computes every argument,
 /// and a call of an operator with state is computed where its value is not needed.
-///
-/// With one lane, what a node needs is computed under the lanes of the first that needs it; more
-/// lanes come with `for-each` (#322).
 pub(crate) fn tick(
     tree: &Tree<'_>,
     scoped: &Scoped,
@@ -121,7 +122,8 @@ pub(crate) fn tick(
         frames: BTreeMap::from([(TOP, Frame::top(tree.nodes().len()))]),
         places: 0,
         written: Vec::new(),
-        begun: BTreeSet::new(),
+        stateless: 0,
+        begun: BTreeMap::new(),
         runs: BTreeMap::new(),
         entering: BTreeMap::new(),
         since: BTreeMap::new(),
@@ -137,25 +139,26 @@ impl<'t> Walk<'t, '_> {
     /// Computes this expression of the top level and all it needs.
     fn walk(&mut self, last: usize) -> Result<(), &'static str> {
         // What is still to compute, the next on top; each needs what is put above it.
-        let mut todo = Task::each(TOP, [last], &[true; LANES]);
+        let mut todo = Task::each(TOP, [last], &[true]);
         while let Some(task) = todo.last() {
             let at = task.at;
-            if self.column(at).is_some() {
+            let active = self.missing(at, &task.active);
+            if !active.contains(&true) {
                 todo.pop();
                 continue;
             }
-            let active = task.active.clone();
             self.begin(at, &active)?;
-            let mut needs = self.needs(at, &active);
-            for task in &mut needs {
-                task.at.0 = self.owner(task.at.0, task.at.1);
-            }
-            needs.retain(|task| self.column(task.at).is_none() && task.active.contains(&true));
+            let needs = self.needs(at, &active).into_iter();
+            let mut needs: Vec<Task> = needs.map(|task| self.of_the_owner(task)).collect();
+            needs.retain(|task| self.missing(task.at, &task.active).contains(&true));
             if !needs.is_empty() {
                 todo.extend(needs.into_iter().rev());
                 continue;
             }
-            let column = self.compute(at, active);
+            let column = Column {
+                active: active.clone(),
+                ..self.compute(at, active)
+            };
             if !column.is_finite() {
                 return Err(NON_FINITE);
             }
@@ -169,11 +172,17 @@ impl<'t> Walk<'t, '_> {
 
     /// What a node does once its condition or its arguments are computed, before anything else in
     /// it: an `if` sets the bits of its branches, a `reset-when` takes state away, an `every-when`
-    /// decides whether its body runs, a call makes its instance. Once in the tick.
+    /// decides whether its body runs, a call makes its instance. In each lane once in the tick.
     fn begin(&mut self, at: Key, active: &[bool]) -> Result<(), &'static str> {
-        if self.begun.contains(&at) {
+        let begun = self.begun.get(&at);
+        let active: Vec<bool> = match begun {
+            Some(begun) => active.iter().zip(begun).map(|(&a, &b)| a && !b).collect(),
+            None => active.to_vec(),
+        };
+        if !active.contains(&true) {
             return Ok(());
         }
+        let active = &active[..];
         let begun = match &self.scoped.roles[at.1] {
             Role::If {
                 condition,
@@ -196,9 +205,16 @@ impl<'t> Walk<'t, '_> {
             _ => false,
         };
         if begun {
-            self.begun.insert(at);
+            add(self.begun.entry(at).or_default(), active);
         }
         Ok(())
+    }
+
+    /// Whether the node has begun in all of these lanes.
+    fn has_begun(&self, at: Key, active: &[bool]) -> bool {
+        self.begun
+            .get(&at)
+            .is_some_and(|begun| within(active, begun))
     }
 
     /// What the node needs before it can be computed under these lanes, as far as that can be said
@@ -238,7 +254,7 @@ impl<'t> Walk<'t, '_> {
                 };
                 literal::literal(text, self.floats[id], active)
             }
-            Role::Operator(op) => self.compute_operator(at, *op),
+            Role::Operator(op) => self.compute_operator(at, *op, active),
             Role::Name(used) => self.compute_name(instance, *used, active),
             Role::Body { bound, body } => self.compute_body(instance, bound, body),
             Role::If {
@@ -276,13 +292,50 @@ impl<'t> Walk<'t, '_> {
         self.cells.ran = true;
     }
 
-    /// The column of a node, seen from this instance, if it has been computed.
+    /// The column of a node of the code of this instance, if it has been computed in any lane.
     fn column(&self, (instance, node): Key) -> Option<&Column> {
-        self.frames[&self.owner(instance, node)].column(node)
+        self.frames[&instance].column(node)
     }
 
     fn computed(&self, at: Key) -> &Column {
         self.column(at).expect("computed before")
+    }
+
+    /// The lanes of `active` in which this node of the code of the instance is not computed.
+    fn missing(&self, at: Key, active: &[bool]) -> Vec<bool> {
+        match self.column(at) {
+            Some(column) => {
+                let lanes = active.iter().zip(&column.active);
+                lanes.map(|(&a, &computed)| a && !computed).collect()
+            }
+            None => active.to_vec(),
+        }
+    }
+
+    /// Whether this node of the code of the instance is computed in all of these lanes.
+    fn has(&self, at: Key, active: &[bool]) -> bool {
+        self.column(at)
+            .is_some_and(|column| within(active, &column.active))
+    }
+
+    /// The task for the instance whose code holds the node, in the lanes there that these need.
+    fn of_the_owner(&self, task: Task) -> Task {
+        let (instance, node) = task.at;
+        let (owner, lanes) = self.owner(instance, node);
+        let active = match lanes {
+            None => task.active,
+            Some(lanes) => {
+                let mut there = vec![false; self.frames[&owner].lanes()];
+                for (&lane, _) in lanes.iter().zip(&task.active).filter(|&(_, &a)| a) {
+                    there[lane] = true;
+                }
+                there
+            }
+        };
+        Task {
+            at: (owner, node),
+            active,
+        }
     }
 
     /// The value of a body.
@@ -299,9 +352,12 @@ impl<'t> Walk<'t, '_> {
     }
 
     /// The lanes of `active` in which the condition holds, and those in which it does not; none
-    /// while it is not computed.
+    /// while it is not computed in all of them.
     fn taken(&self, condition: Key, active: &[bool]) -> Option<[Vec<bool>; 2]> {
-        let Data::Bool(holds) = &self.column(condition)?.data else {
+        if !self.has(condition, active) {
+            return None;
+        }
+        let Data::Bool(holds) = &self.computed(condition).data else {
             unreachable!("the checker gives a condition the type Bool")
         };
         Some([true, false].map(|taken| {
@@ -309,4 +365,40 @@ impl<'t> Walk<'t, '_> {
             lanes.map(|(&a, &h)| a && h == taken).collect()
         }))
     }
+}
+
+/// Whether every lane that is on here is on there, too.
+fn within(these: &[bool], those: &[bool]) -> bool {
+    these.iter().zip(those).all(|(&a, &b)| b || !a)
+}
+
+/// The lanes that are on in both.
+fn both(these: &[bool], those: &[bool]) -> Vec<bool> {
+    these.iter().zip(those).map(|(&a, &b)| a && b).collect()
+}
+
+/// Turns on the lanes that are on in `more`; no lanes stand for as many that are off.
+fn add(lanes: &mut Vec<bool>, more: &[bool]) {
+    lanes.resize(more.len(), false);
+    for (lane, &more) in lanes.iter_mut().zip(more) {
+        *lane |= more;
+    }
+}
+
+/// Takes over the values of these lanes; no values stand for as many of no meaning.
+fn put<T: Clone + Default>(held: &mut Vec<T>, values: &[T], lanes: &[bool]) {
+    held.resize(values.len(), T::default());
+    for ((held, value), _) in held
+        .iter_mut()
+        .zip(values)
+        .zip(lanes)
+        .filter(|&(_, &on)| on)
+    {
+        *held = value.clone();
+    }
+}
+
+/// The values that these lanes have in another instance.
+fn over<T: Copy>(values: &[T], lanes: &Lanes) -> Vec<T> {
+    lanes.iter().map(|&lane| values[lane]).collect()
 }
