@@ -75,6 +75,13 @@ Steht sie nur in einem Typ, der falsch geschrieben ist, kommt dessen `E-TYP-03` 
 (f [1])
 ```
 
+Kleingeschrieben ist auch ein Name mit einem Großbuchstaben darin, wie `eL` in [[TYPE-16]] ([[TYPE-08]]):
+
+```fuga clean open=library
+(defop f [(q (Volume eL))] -> Int :where [(Lerp eL)] 1)
+1
+```
+
 ## Modell
 
 Die Typvariablen einer Signatur sammelt `type_from` in [[54-types]], auch aus einem Typ der Bibliothek, den es sonst nicht weiter liest.

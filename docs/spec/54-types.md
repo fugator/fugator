@@ -684,6 +684,8 @@ def settle(t):
     for node, v in t.literals:
         if isinstance(resolved(v), Var):
             unify(v, INT, t.trail)
+        if resolved(v) == FLOAT:
+            literal_finite(node, t.facts)
         if resolved(v) == INT and not INT_MIN <= integer(node.text) <= INT_MAX:
             t.report('E-TYP-09', node.line, f'das Literal {node.text} ist ein Int außerhalb von -2147483648 bis 2147483647')    # NUM-12, NUM-19
     waiting(t)
@@ -809,7 +811,7 @@ Was erst ein `Int` geworden ist, prüft er danach: Ein `Int` hat kein Feld `x` (
   n.x)
 ```
 
-Die Formen aus [[30-names]] bis [[50-fn]]: `let` und `do` haben den Typ ihres Körpers, `if` den seiner Zweige ([[TYPE-04]]), deren Bedingung ein `Bool` ist ([[IF-04]]); `prev` den seiner Zelle, die ihr Startwert allein festlegt ([[PREV-07]], [[PREV-08]]); ein `fn` ist eine Funktion; ein `for-each` gibt seinen Namen die Elemente seiner Sammlungen.
+Die Formen aus [[30-names]] bis [[50-fn]]: `let` und `do` haben den Typ ihres Körpers, `if` den seiner Zweige ([[TYPE-04]]), deren Bedingung ein `Bool` ist ([[IF-04]]); `prev` den seiner Zelle, die ihr Startwert allein festlegt ([[PREV-07]], [[PREV-08]]); ein `fn` ist eine Funktion; ein `for-each` gibt seinen Namen die Elemente seiner Sammlungen. Steht der Typ seines Körpers erst später fest, wartet die Prüfung seines Ergebnisses darauf; ihr Befund steht an der Stelle, die festgelegt hat, was das Ergebnis sein müsste, wie er dort stünde, wäre der Typ gleich bekannt (`against`).
 
 Auch die Teile einer Form, die falsch geschrieben ist, bekommen ihre Typen, wenn sie keine Namen bindet ([[FIND-09]], [[FIND-10]]):
 
@@ -1112,9 +1114,10 @@ def key(got, node, t):
 PARTS = []                # functions(type, typing) -> the types of its fields or payloads, None for a type not theirs (chapter 56)
 
 
-def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Curve', 'Mesh')):
-    """A part of the type without a fixed size: a collection, a function, a curve or a mesh (DRAW-01, DRAW-16), also in a field or a payload; None if
-    there is none. A type that holds itself has its finding already (TYPE-11)."""
+def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Curve', 'Mesh', 'Anim')):
+    """A part of the type without a fixed size: a collection, a function, a curve, a mesh or an animation (DRAW-01,
+    DRAW-16, ANIM-01), also in a field or a payload; None if there is none. A type that holds itself has its finding
+    already (TYPE-11)."""
     typ = resolved(typ)
     if not isinstance(typ, Con) or typ.name in met:
         return None

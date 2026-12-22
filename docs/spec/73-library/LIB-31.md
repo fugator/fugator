@@ -32,6 +32,18 @@ Satz N31 zu P11 ([[ADR-0088]]); so liest sich K1 Regel 3, die `vec3` unter den O
 (ivec2 1 2.5)
 ```
 
+Auch `p.uv` im Delegate von `generate` ([[RASTER-09]]) ist ein Vektor aus zwei `Float` und bringt zwei Komponenten:
+
+```fuga clean value=2x1[0.5;0.5] size=2x1
+(generate (rel 1.0) (fn [p] (let [v (vec3 p.uv 0.5)] v.z)))
+```
+
+Mehr Argumente als Komponenten sind es zu viele, was `p.uv.x` auch ist:
+
+```fuga finding=E-AUFRUF-01@1 size=2x1
+(generate (rel 1.0) (fn [p] (let [v (vec2 p.uv.x 0.5 1.0)] v.y)))
+```
+
 Ein `Vec2` sind zwei Komponenten, nicht drei:
 
 ```fuga finding=E-AUFRUF-01@1
@@ -98,7 +110,8 @@ def of_kind(typ, kind):
 def built_type(head, whole, kind, n, args, node, t):
     vectors = [of_kind(seen(a, t), kind) for a in args]
     count = sum(COMPONENTWISE[seen(a, t).name][1] if vector else 1 for a, vector in zip(args, vectors))    # 1 also where it is not of this kind: that is its only fault
-    if count != n and not (len(args) == 1 and count == 1):
+    unseen = any(seen(a, t) == ANY for a in args)
+    if count != n and not (len(args) == 1 and count == 1) and not (unseen and count < n):     # an argument of any type may be a vector
         t.miscalled(node, f'{head} hat {n} Komponenten, nicht {count}')
         return whole                                      # and nothing of its arguments (FIND-16)
     for a, vector, item in zip(args, vectors, node.items[1:]):
@@ -115,6 +128,8 @@ def eval_build(node, env, run):
     head = node.items[0].text
     values = library_values(head, node, env, run)
     parts = [c for v in values for c in (components(v) or (v,))]
-    n = COMPONENTWISE[BUILDS[head].name][1]
+    kind, n = COMPONENTWISE[BUILDS[head].name]
+    if len(parts) not in (1, n) or not all(is_int(c) if kind == INT else isinstance(c, float) for c in parts):
+        not_modelled('raster-signatures', f'{head} mit {" ".join(show_value(c) for c in parts)} in Zeile {node.line}')     # from p, whose type the checker does not know
     return Vector(tuple(parts * n if len(parts) == 1 else parts))
 ```

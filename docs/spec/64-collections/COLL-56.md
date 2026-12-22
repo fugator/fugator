@@ -17,6 +17,12 @@ Der erste Satz von Z4 ([[ADR-0052]]), nach dem Nachtrag vom 03.12.2026 zu kern 9
   (fold 0 (range x) (fn [a i] (+ a i))))
 ```
 
+Ebenso `take` aus der Bibliothek ([[INCR-17]]):
+
+```fuga clean value=[[1]|[1|2]]
+(let [xs [1 2 3]] (for-each [x [1 2] :key x] (take xs x)))
+```
+
 Ohne `:key` gibt es den Hinweis nicht:
 
 ```fuga clean value=[0|1]

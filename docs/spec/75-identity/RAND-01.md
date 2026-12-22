@@ -75,17 +75,17 @@ def drawn(node, env, run, *salt):
 
 @form('random')
 def eval_random(node, env, run):
-    return drawn(node, env, run, *library_values('random', node, env, run))
+    return drawn(node, env, run, *mixed_values('random', node, env, run))
 
 
 @form('random2')
 def eval_random2(node, env, run):
-    salt = library_values('random2', node, env, run)
+    salt = mixed_values('random2', node, env, run)
     return Vector(tuple(drawn(node, env, run, *salt, n) for n in range(2)))
 
 
 @form('random3')
 def eval_random3(node, env, run):
-    salt = library_values('random3', node, env, run)
+    salt = mixed_values('random3', node, env, run)
     return Vector(tuple(drawn(node, env, run, *salt, n) for n in range(3)))
 ```

@@ -64,7 +64,7 @@ library_calls('and', 'or')
 @typer('and', 'or')
 def type_logic(node, t):
     head = node.items[0].text
-    return library_each(head, node, t, *MANY[head], BOOL, BOOL)
+    return library_placed(head, node, t, *MANY[head], [BOOL] * len(node.items))
 
 
 @form('and')

@@ -60,6 +60,6 @@ def eval_seconds(node, env, run):
         return in_seconds(x)
     if is_int(x):
         return duration_of_int(x)
-    return duration_of_float(x)
+    return duration_of_float(a_number(x, 'seconds', node))
 
 ```

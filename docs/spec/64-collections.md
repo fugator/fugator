@@ -109,13 +109,26 @@ def scan_vector(node, scope, owner, facts):
 
 
 def call(f, args, run, node):
-    """Call a delegate: a fn or a defop takes the arguments like a call of its name."""
+    """Call a delegate: a fn or a defop takes the arguments like a call of its name. A value on the GPU, whose type the
+    checker does not know, is none (box raster-signatures in 67-rasters)."""
+    if not callable(f):
+        not_modelled('raster-signatures', f'{show_value(f)} als Delegate in Zeile {node.line}')
     return f(list(args), run, node)
 
 
 def elements(collection, node):
     """The values of a collection in its order: of a pool those of its filled places."""
     return [v for i, v in members(collection, node)]
+```
+
+Einen Wert auf der GPU und `p` im Delegate von `generate` sieht der Prüfer an der Stelle eines Delegates nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+
+```fuga clean open=raster-signatures
+(fold 0 [1 2] (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
+```
+
+```fuga clean open=raster-signatures
+(generate (vox 2 1 1) (fn [p] (iterate 0 3 p)))
 ```
 
 Die Typen der Operationen nimmt der Prüfer aus den Sätzen, die sie nennen ([[ADR-0063]], T4): ein Element hat einen Typ in einer Liste ([[COLL-05]]), `range` und `bounded` nehmen ein `Int` ([[COLL-10]], [[COLL-12]]), ein Pool trägt den Typ an seinem Kopf und Werte fester Größe, ohne Sammlung und ohne Funktion, auch nicht im Feld eines Records oder im Payload eines Enums ([[COLL-14]], [[COLL-15]]); Texel-Typen sind Zahlen und Enums ohne Payload ([[RASTER-31]]), und an einem anderen Typ als Zahlen, `Bool`, `Id`, `Unit`, Enums ohne Payload und Records daraus hält das Modell dort an (Kasten `texel-types`); `append` hängt eine Sammlung desselben Elementtyps an ([[COLL-22]], [[COLL-27]]), ein Delegate ist eine Funktion mit den Typen, die sein Operator ihm gibt, und `sum`, `mean`, `min-of` und `max-of` gehen über Zahlen, `any` und `all` über `Bool` ([[COLL-50]]). Passt ein Aufruf nicht zur Tabelle, ist es `E-AUFRUF-01` ([[DEFOP-34]]), außer wo [[COLL-42]], [[COLL-46]] und [[COLL-48]] einen anderen Code nennen.
@@ -145,6 +158,9 @@ def expect_option(want, options, word, node, t):
         t.expect(want, options[word], call_parts(node)[1][word], word)
 
 
+WORDED = (':domain', ':overflow')      # options that take a word (COLL-14), which has no type
+
+
 def take(node, t, words=()):
     """Type the arguments and the options of a call of an operation, checked against its table: what does not fit is
     E-AUFRUF-01 (DEFOP-34), except where COLL-42, COLL-46 and COLL-49 name another code. None where it does not fit; then
@@ -165,7 +181,7 @@ def take(node, t, words=()):
         if more and not with_delegate(node):             # with a fn or a name bound to one COLL-46 has said it
             delegate_by_type(t.types[args[-1].path], node, t)
         return None
-    return [None if written_type_arg(a, t) else type_of(a, t) for a in args], {w: type_of(v, t) for w, v in options.items() if not is_keyword(v)}
+    return [None if written_type_arg(a, t) else type_of(a, t) for a in args], {w: type_of(v, t) for w, v in options.items() if w not in WORDED or not is_keyword(v)}
 
 
 def delegate_by_type(got, node, t):
@@ -198,6 +214,7 @@ def type_operation(node, t):
     args, options = got
     if head == 'list':
         return items_type(args, node, t)
+    args = [ANY if a is None else a for a in args]                    # what is missing is E-AUFRUF-01 (take)
     if head == 'range':
         t.expect(INT, args[0], argument(node, 0), 'range')
         expect_option(INT, options, ':max', node, t)
@@ -272,9 +289,10 @@ def type_pool(node, t):
     options = got[1]
     expect_option(INT, options, ':capacity', node, t)
     expect_option(fn_type([INT], e), options, ':init', node, t)
-    overflow = call_parts(node)[1].get(':overflow')
-    if overflow is not None and text_of(overflow) != ':ring':
-        leave_open(t.facts, 'library', f':overflow {text_of(overflow)} in Zeile {node.line}')    # T4: which keywords, the library says
+    for option, words in ((':domain', (':cpu', ':gpu')), (':overflow', (':ring',))):             # T4: which keywords, the library says
+        given = call_parts(node)[1].get(option)
+        if given is not None and text_of(given) not in words:
+            leave_open(t.facts, 'library', f'{option} {text_of(given)} in Zeile {node.line}')
     return Con('Pool', (e,))
 ```
 
@@ -283,6 +301,13 @@ Ein `pool` ohne Typ und ohne `:capacity` passt nicht zu seinen Parametern (E-AUF
 ```pycon
 >>> [(f.code, f.line) for f in typed_findings(gather(read('(pool)')), 'E-AUFRUF-01')]
 [('E-AUFRUF-01', 1)]
+```
+
+Hinter `:domain` und `:overflow` steht ein Schlüsselwort; steht dort ein anderer Ausdruck, prüft der Prüfer ihn wie jeden:
+
+```pycon
+>>> [(f.code, f.line) for f in typed_findings(gather(read('(pool Int :capacity 2 :domain (+ 1 true))')), 'E-TYP-09')]
+[('E-TYP-09', 1)]
 ```
 
 Ebenso ohne `:capacity`; der Typ am Kopf wird trotzdem gelesen, und eine Liste hat keine feste Größe ([[COLL-15]]):
@@ -316,6 +341,20 @@ Nach `E-AUFRUF-01` legt ein Argument oder eine Angabe zu viel keinen Typ mehr fe
 (range 3 [])
 ```
 
+Ebenso ein Aufruf, an dem noch alles fehlt; an `iterate-until` fehlt daneben `:max` ([[COLL-42]]):
+
+```fuga finding=E-AUFRUF-01@1
+(fold )
+```
+
+```fuga finding=E-AUFRUF-01@1
+(iterate-all )
+```
+
+```fuga finding=E-AUFRUF-01@1,E-SCHLEIFE-01@1
+(iterate-until )
+```
+
 ```fuga finding=E-AUFRUF-01@1
 (range 3 :foo [])
 ```
@@ -344,6 +383,20 @@ Nach `E-AUFRUF-01` legt ein Argument oder eine Angabe zu viel keinen Typ mehr fe
 
 ```fuga finding=E-TYP-09@1
 (mean [1.0 2.0] :else true)
+```
+
+Ein Keyword ist an diesen Angaben ein Wert wie jeder andere ([[TYPE-19]]), ebenso an `:capacity` und `:init`; ein Wort nehmen nur `:domain` und `:overflow`:
+
+```fuga finding=E-TYP-09@1
+(iterate 1 3 (fn [s i] 2) :max :m)
+```
+
+```fuga finding=E-TYP-09@1
+(mean [1.0 2.0] :else :m)
+```
+
+```fuga finding=E-TYP-09@1
+(count (pool Int :capacity 3 :domain :cpu :init :m))
 ```
 
 ![[COLL-01]]
@@ -391,14 +444,19 @@ Zeigen beide Zweige eines `if` eine Liste, ist das Ziel eines `append` eine List
   (count (append (if true [1] [2]) [n])))
 ```
 
+An einem Namen folgt der Prüfer nur einem `let`. Heißt eine Methode in einer Instanz `let`, binden ihre Parameter nichts an einen Ausdruck; das Interface kennt hier nur die Bibliothek:
+
+```fuga clean open=library
+(instance Lerp Ton (let [a b w] (< w )))
+```
+
 ```python
 def bound_expression(node, facts):
     """The expression a let binds to the name at this node; None where a let does not bind it."""
     for use in facts.uses:
         if use.path == node.path and use.binding is not None:
-            owner = node_at(facts, use.binding.place)
-            if is_call(owner) and owner.items[0].text == 'let':
-                return let_parts(owner)[1][use.binding.index]
+            if bound_by_let(use.binding, facts):
+                return let_parts(node_at(facts, use.binding.place))[1][use.binding.index]
     return None
 
 
@@ -732,32 +790,15 @@ Eine Zahl ohne Punkt an der Stelle von `:else` ist ein `Float`, wo die Elemente 
 
 ![[NR-54]]
 
-Was im Körper eines `for-each` Zustand hat, sagt [[ADR-0042]] Z1: eine Zelle, also ein `prev` im Körper auf einen Namen, den der `for-each` oder sein Körper bindet, ein `every-when`, `(entered?)` in einem eigenen Zweig und ein Operator mit Zustand. Ein `prev` über einem Ausdruck ohne Namen ist eine Zelle am Ort des `prev` ([[PREV-02]]), also im Körper; ein `prev` auf einen Namen von außerhalb liest dessen Zelle, wie im `fn` ([[FN-02]]). Ob ein Operator Zustand hat und ob er an der Stelle seines Aufrufs liest, leitet der Prüfer ab ([[DEFOP-19]], [[DEFOP-17]]); ein Aufruf eines Operators, der dort liest, zählt wie `(entered?)` an der Stelle des Aufrufs. Liest `(entered?)` das Bit des Elements selbst, direkt oder über einen solchen Aufruf, hat der Körper Zustand ([[EACH-39]]); ein Operator, der so liest, hat Zustand ([[DEFOP-19]]).
+Was im Körper eines `for-each` Zustand hat, sagt [[ADR-0042]] Z1: eine Zelle, also ein `prev` im Körper auf einen Namen, den der `for-each` oder sein Körper bindet, ein `every-when`, `(entered?)` in einem eigenen Zweig und ein Operator mit Zustand. Ein `prev` über einem Ausdruck ohne Namen ist eine Zelle am Ort des `prev` ([[PREV-02]]), also im Körper; ein `prev` auf einen Namen von außerhalb liest dessen Zelle, wie im `fn` ([[FN-02]]). Ob ein Operator Zustand hat und ob er an der Stelle seines Aufrufs liest, leitet der Prüfer ab ([[DEFOP-19]], [[DEFOP-17]]); ein Aufruf eines Operators, der dort liest, zählt wie `(entered?)` an der Stelle des Aufrufs. Liest `(entered?)` das Bit des Elements selbst, direkt oder über einen solchen Aufruf, hat der Körper Zustand ([[EACH-39]]); ein Operator, der so liest, hat Zustand ([[DEFOP-19]]). Die Stellen sammelt [[48-for-each]] (`state_in`).
 
 ```python
 STANDING = []             # functions(node, facts): does something stand per element in the body of this for-each? (chapter 71)
 
 
-def own_cell(p, node):
-    """A prev over an expression without a name, or on a name bound in this node, makes a cell of its own, as in a fn (FN-02)."""
-    return p.target is None or (p.target.binding is not None and lies_in(p.target.binding.place, node.path))
-
-
 def has_state(node, facts):
     """Does a cell arise in the body of this for-each?"""
-    body = each_parts(node)[2]
-    for p in facts.notes.get('prevs', []):
-        if any(lies_in(p.place, b.path) for b in body) and own_cell(p, node):
-            return True
-    if any(lies_in(n.path, b.path) for n in facts.notes.get('every-whens', []) for b in body):
-        return True
-    if any(lies_in(n.path, b.path) for n, what in library_cells(facts) for b in body):
-        return True
-    calls = [(call_, cell, read) for call_, cell, read in derived(facts) if any(lies_in(call_.path, b.path) for b in body)]
-    if any(cell is not None for call_, cell, read in calls):
-        return True
-    reading = facts.notes.get('entered', []) + [call_ for call_, cell, read in calls if read is not None]
-    return any(lies_in(e.path, b.path) for e in reading for b in body)     # the bit of a branch, or of an element (EACH-39)
+    return any(state_in(node, facts))
 ```
 
 Ein Operator, der an der Stelle seines Aufrufs liest, zählt wie `(entered?)` dort. In einem eigenen Zweig des Körpers ist sein Bit Zustand, und `:key` hat etwas, das je Element stehen bleibt ([[COLL-56]]):

@@ -126,6 +126,58 @@ Auch wo die Zahl der Argumente nicht stimmt, bleibt der Typ, den der Name immer 
   (not b))
 ```
 
+Ebenso bei den Namen mit Angaben und bei denen aus [[78-math]] und [[79-poses]]:
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@2
+(let [b (camera)]
+  (not b))
+```
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@2
+(let [b (pose 1.0)]
+  (not b))
+```
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@2
+(let [b (project)]
+  (not b))
+```
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@2
+(let [b (place)]
+  (not b))
+```
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@2
+(let [b (cross)]
+  (not b))
+```
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@2
+(let [b (sin)]
+  (not b))
+```
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@2
+(let [b (noise2)]
+  (not b))
+```
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@2
+(let [b (fbm)]
+  (not b))
+```
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@2
+(let [b (not= 1)]
+  (+ 1 b))
+```
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@2
+(let [b (gradient-map)]
+  (not b))
+```
+
 Steht am Kopf eines Pools kein Typ, ist trotzdem bekannt, dass ein Pool herauskommt und was seine Angaben sind; nur der Typ seiner Elemente gilt wie ein Loch. `i` ist darum ein `Int`, ein falsches `:capacity` ist ein zweiter Fehler, und ein Pool in einer Rechnung auch:
 
 ```fuga finding=E-TYP-03@1

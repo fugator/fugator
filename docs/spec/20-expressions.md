@@ -171,6 +171,7 @@ def scan(node, scope, owner, facts):
         if text in CORE_FORMS and text not in SCANNERS:
             return unread(node, scope, facts, 'library', f'Form {text} in Zeile {node.line}')
         if text in CORE_FORMS or (text in SCANNERS and head.binding is None):
+            facts.note('forms', node)
             SCANNERS[text](node, scope, owner, facts)    # a core form always; any other form only where no binding hides it
             return
         if text not in OPERATORS and (head.binding is None or head.name != text):
@@ -181,7 +182,8 @@ def scan(node, scope, owner, facts):
         for item in node.items[1:]:
             scan(item, scope, owner, facts)
     elif is_number(node):
-        literal_finite(node, facts)
+        if '.' in node.text:                             # one without a point once its type is known (54-types)
+            literal_finite(node, facts)
     elif is_blank(node):
         leave_open(facts, 'holes', f'_ in Zeile {node.line}')
     elif begins_with_digit(node) or begins_with_other_digit(node) or begins_with_other_minus(node):
@@ -262,8 +264,8 @@ def integer(text):
 
 
 def exact(text):
-    """The value of a literal with a point as a fraction: (numerator >= 0, denominator, negative)."""
-    whole_part, fraction = text.lstrip('-').split('.')
+    """The value of a literal as a fraction: (numerator >= 0, denominator, negative)."""
+    whole_part, _, fraction = text.lstrip('-').partition('.')
     return digits(whole_part + fraction), 10 ** len(fraction), text.startswith('-')
 
 
@@ -483,7 +485,7 @@ Was `sin`, `exp` und die anderen Funktionen der Bibliothek auf der CPU ergeben, 
 ![[NR-77]]
 
 > [!missing] library
-> Der Korpus benutzt 558 verschiedene Köpfe (`abgleich.md` Abschnitt 1). Das Modell kennt die Formen seiner Kapitel, diese acht Operatoren und die Namen, die [[73-library]] und [[74-time]] bringen. Ein Programm, das etwas anderes benutzt, ist nicht bestimmt. Unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts, auch keinen Namen ([[ADR-0010]]).
+> Der Korpus benutzt 558 verschiedene Köpfe (`abgleich.md` Abschnitt 1). Das Modell kennt die Formen seiner Kapitel, diese acht Operatoren und die Namen, die [[73-library]], [[74-time]] und [[78-math]] bringen. Ein Programm, das etwas anderes benutzt, ist nicht bestimmt. Unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts, auch keinen Namen ([[ADR-0010]]).
 
 ```fuga clean open=library
 (smooth 3)
@@ -507,7 +509,7 @@ Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Pro
 ```
 
 ```fuga clean open=library size=2x1
-(let [p (generate (rel 1.0) (fn [p] (fbm p)))]
+(let [p (generate (rel 1.0) (fn [p] (no-such-op p)))]
   p)
 ```
 
@@ -668,7 +670,7 @@ _
 ```
 
 > [!missing] warnings
-> Meldungen zur Laufzeit (`ne-abschluss.md` 9 Nr. 3). Das Modell gibt Werte aus, aber keine Meldungen; die Warnungen nach [[NUM-04]], [[NUM-16]], [[LIB-10]], [[LIB-27]], [[TIME-08]], [[TIME-14]], [[CAM-09]], [[DRAW-11]] und [[DRAW-20]] zeigt es nicht.
+> Meldungen zur Laufzeit (`ne-abschluss.md` 9 Nr. 3). Das Modell gibt Werte aus, aber keine Meldungen; die Warnungen nach [[NUM-04]], [[NUM-16]], [[LIB-10]], [[LIB-27]], [[TIME-08]], [[TIME-14]], [[CAM-09]], [[DRAW-11]], [[DRAW-20]], [[POSE-26]], [[ANIM-14]] und [[ANIM-15]] zeigt es nicht.
 
 ## Der Tick
 

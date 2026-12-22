@@ -293,6 +293,8 @@ Ein Fall, dessen Payload keinen Wert haben kann, braucht keinen Zweig, denn kein
 
 Der erste Zweig, dessen Muster zum Wert passt, gibt den Wert des `match` ([[MATCH-03]]); seine Namen haben dort die Werte, die das Muster aus dem Wert nimmt.
 
+Bevor der Zweig läuft, sagt das `match` jeder Funktion in `BRANCHING` ([[35-if]]), welcher es ist, wie ein `if`. So bekommt jeder Zweig sein Bit für `(entered?)` ([[ENTER-04]], [[ENTER-16]]).
+
 Ein Name im Muster ist dort definiert, im Zweig; ein `prev` auf ihn liest, was er hatte, als der Zweig zuletzt lief ([[PREV-01]], [[PREV-02]]), auch wenn das `prev` selbst damals nicht gerechnet wurde:
 
 ```fuga clean value=1,1,3
@@ -331,6 +333,8 @@ def eval_match(node, env, run):
     fitting = [(k, matched(pattern, v)) for k, (pattern, expression) in enumerate(branches)]
     k, got = next((k, got) for k, got in fitting if got is not None)       # one fits: the checker saw to it (MATCH-06)
     pattern, expression = branches[k]
+    for note in BRANCHING:
+        note(node, node.items[2:][k], run)              # the branch is the pair of pattern and expression (ENTER-16)
     inner = Env(dict(env.values), dict(env.places))
     place = branch_place(node, k)
     for name, w in zip(pattern_names(pattern), got):
@@ -344,19 +348,31 @@ def eval_match(node, env, run):
 
 ![[NR-40]]
 
-## Was das Modell noch nicht enthält
+## Zweige für `(entered?)`
 
-Ein Zweig von `match` ist ein Kontext wie ein Zweig von `if` (kern 4.4 Nr. 1); das Modell schreibt für ihn aber kein Bit. Wo ein `(entered?)` in einem Zweig von `match` steht, oder der Aufruf oder der bloße Name eines Operators, der am Ort seines Aufrufs liest ([[DEFOP-17]], [[FN-16]]), hält es deshalb an (Kasten `match-entry` in [[46-entered]]).
+Ein Zweig von `match` ist ein Kontext wie ein Zweig von `if` (kern 4.4 Nr. 1, [[ENTER-02]]); derselbe Zweig mit anderem Payload ist kein Eintritt ([[ENTER-16]]). Dem Prüfer sagt das `match` deshalb, dass jeder seiner Zweige ein Zweig ist (`BRANCHES` in [[ENTER-09]]): Ein `(entered?)` in einem Zweig eines `match` im Startwert ist `E-REIN-05`, und der Hinweis aus [[FN-18]] gilt an einem Zweig von `match` wie an einem von `if`. Der Wert, auf den das `match` blickt, ist kein Zweig.
 
 ```python
-def match_entry(facts):
-    """(entered?) in a branch of a match, itself or through an operator that reads it at its call: match-entry."""
-    bodies = [b.items[1] for node in facts.notes.get('matches', []) for b in node.items[2:]]
-    reads = facts.notes.get('entered', []) + [use for use, defop in operator_names(facts) if reads_at_call(defop, facts)]
-    for node in reads:
-        if any(lies_in(node.path, b.path) for b in bodies):
-            leave_open(facts, 'match-entry', f'(entered?) in einem Zweig von match, Zeile {node.line}')
+def match_branches(node, k, facts):
+    """Is item k of this call a branch of a match the scanner read? Each item after the value is one (MATCH-09)."""
+    return k >= 2 and any(n is node for n in facts.notes.get('matches', []))
 
 
-AFTER.append(match_entry)
+BRANCHES.append(match_branches)
+```
+
+Der `fn` liest das Bit der obersten Ebene, wo er steht, aufgerufen wird er im Zweig `(A)`; den Hinweis gibt `check` am Aufruf in Zeile 3:
+
+```fuga finding=W-HINWEIS-03@3 value=true,false,false
+(defenum Phase (A) (B))
+(let [f (fn [] (entered?))]
+  (match (A) ((A) (f)) ((B) false)))
+```
+
+Steht der Aufruf im Wert, auf den das `match` blickt, gibt es keinen Hinweis:
+
+```fuga clean value=1,2,2
+(defenum Phase (A) (B))
+(let [f (fn [] (entered?))]
+  (match (if (f) (A) (B)) ((A) 1) ((B) 2)))
 ```

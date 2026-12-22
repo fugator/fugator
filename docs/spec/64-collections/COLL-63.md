@@ -48,10 +48,17 @@ Eine Grenze über null bleibt, wie sie ist:
 (bounded [1 2 3] 2)
 ```
 
+Den Typ von `p` im Delegate von `generate` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+
+```fuga clean open=raster-signatures
+(generate (vox 2 1 1) (fn [p] (iterate 1 3 (fn [x i] x) :max p)))
+```
+
 ## Modell
 
 ```python
 def bound(n):
     """A bound below zero counts like zero: the n of bounded, :max and :capacity (COLL-63)."""
+    one_kind('eine Grenze', (n,), ('Int',))
     return max(n, 0)
 ```

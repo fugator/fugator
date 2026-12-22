@@ -60,6 +60,11 @@ Anders geschrieben kennt das Modell `stored` und `Save` nicht (Kasten `signature
 
 ```fuga clean open=signatures
 (Stored n :type Int :else 0)
+(stored)
+```
+
+```fuga clean open=signatures
+(Stored n :type Int :else 0)
 (let [a 1]
   (Save n)
   a)
@@ -126,7 +131,7 @@ def saved(islands, name, k, effects):
     clock = islands.clock(name)
     for n, (target, value, line) in enumerate(effects):
         if isinstance(target, Store):
-            held = (type_text(islands.trees, target.name), value)
+            held = (saved_type(islands.trees, target.name), value)
             islands.saves.append(Letter(Message(name, k, n, clock.time(k)), target.name, held, clock.begins(k)))
 
 

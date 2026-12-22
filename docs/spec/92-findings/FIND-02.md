@@ -53,6 +53,16 @@ Ebenso, wo eine Zahl neben etwas Unbekanntem steht. `fold` gibt die `1` oder ein
 (any (fold 1 werte (fn [summe wert] wert)))
 ```
 
+Hat jedes Argument eines Namens der Bibliothek seinen festen Typ, meldet er das falsche auch neben einem unbekannten, bei einem Namen mit Angaben auch dort:
+
+```fuga finding=E-TYP-09@1 open=library
+(smoothstep (punkte 1) true 1.0)
+```
+
+```fuga finding=E-TYP-09@1 open=library
+(noise2 (punkte 1) :seed 1.5)
+```
+
 Was nur für ein `Int` falsch wäre, meldet er nicht:
 
 ```fuga clean open=library

@@ -200,7 +200,7 @@ def scan_defop(node, scope, owner, facts):
 
 ![[DEFOP-37]]
 
-Für die Regeln unten sammelt der Prüfer die Aufrufe eines `defop` und die Orte im Programm, an denen eine Zelle entsteht oder der Kontext gelesen wird: `prev`, `every-when` und `(entered?)`. Ob ein solcher Ort im Körper eines `defop` liegt, fragt er auch durch die Aufrufe im Körper hindurch.
+Für die Regeln unten sammelt der Prüfer die Aufrufe eines `defop` und die Orte im Programm, an denen eine Zelle entsteht oder der Kontext gelesen wird: `prev`, `every-when` und `(entered?)`. Ob ein solcher Ort im Körper eines `defop` liegt, fragt er auch durch die Aufrufe im Körper hindurch und durch die bloßen Namen dort, die für einen Aufruf stehen ([[FN-05]]). Was sonst liest, etwa `tick-rate` und `(control x)`, kennen erst spätere Kapitel; sie hängen es an `READERS` an ([[PORT-22]]).
 
 ```python
 def operator_calls(facts):
@@ -215,8 +215,16 @@ def state_places(facts):
             + [n.path for n in facts.notes.get('entered', [])] + [n.path for n, what in library_cells(facts)])
 
 
+READERS = []              # functions(facts) -> [(line, path, what)]: where the program reads something other than (entered?) (chapter 61)
+
+
+def readings(facts):
+    """Each place where the program reads something other than (entered?): (line, path, what it reads)."""
+    return [entry for reads in READERS for entry in reads(facts)]
+
+
 def in_body(defop, places, facts):
-    """Does one of these places lie in the body of the defop or in the body of a defop it calls?"""
+    """Does one of these places lie in the body of the defop or in the body of a defop it calls or names as a value (FN-05)?"""
     todo, seen = [defop], set()
     while todo:
         node = todo.pop()
@@ -225,7 +233,7 @@ def in_body(defop, places, facts):
         seen.add(id(node))
         if any(lies_in(place, node.path) for place in places):
             return True
-        todo += [callee for call, callee in operator_calls(facts) if lies_in(call.path, node.path)]
+        todo += [callee for use, callee in operator_names(facts) if lies_in(use.path, node.path)]
     return False
 ```
 
@@ -334,6 +342,16 @@ def reached(places, facts):
 ## Der bloße Name als Funktionswert
 
 Der bloße Name eines Operators, anders als am Kopf eines Aufrufs, ist ein Funktionswert (kern 3 Nr. 4, [[FN-05]]): Er steht für den `fn`, der den Operator an diesem Ort aufruft, und liest dort, wo der Name steht ([[FN-16]]). Der Lauf legt die Instanz deshalb an den Ort des Namens, nicht an den Ort, an dem der Wert aufgerufen wird. Hat der Operator Zustand, ist der Name `E-REIN-01` ([[FN-15]]); hat er eine Wirkung, hält das Modell an (Kasten `effect-purity` in [[62-effects]]). Ruft der Wert, den ein `let` an den Namen bindet, ihn in einem anderen Kontext auf, als der Name steht, gibt `check` den Hinweis aus [[FN-17]] ([[FN-16]]); ebenso am Aufruf eines `defop`, der eine Funktion übergibt, die er in einem anderen Kontext aufruft ([[FN-24]]). Als Aufruf und als Funktionswert zählt der Name auch für einen Kreis ([[PURE-25]]).
+
+Wie ein `fn` schreibt der bloße Name das Bit der obersten Ebene, wenn er ausgewertet wird ([[FN-03]]): Seine Instanz kann es in einem späteren Tick lesen. Hier ruft `spaeter` den Operator `frisch` erst im zweiten Tick auf. Die Instanz liegt am Ort des Namens auf oberster Ebene, und ihr `(entered?)` ist dort nach dem ersten Tick nicht mehr wahr ([[ENTER-03]]); wer das Bit erst beim ersten Aufruf schriebe, bekäme im zweiten Tick `true`. Den Hinweis gibt [[FN-24]]:
+
+```fuga finding=W-HINWEIS-03@5 value=false,false,false
+(defop frisch [] -> Bool (entered?))
+(defop spaeter [(g (Fn [] Bool)) (k Int)] -> Bool
+  (if (> k 1) (g) false))
+(let [n (+ (prev n 0) 1)]
+  (spaeter frisch n))
+```
 
 ```python
 def operator_names(facts):

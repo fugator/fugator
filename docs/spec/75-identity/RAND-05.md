@@ -76,6 +76,16 @@ Ein Record, ein Enum mit Payload, eine Sammlung, ein `Id` und alles andere ist k
 (hash (first [1 2]))
 ```
 
+`hash` gibt ein `Int`; wo eine `Float` erwartet wird, ist es ein Fehler des Typs ([[NUM-05]]), neben `0.5` wie neben `hash-float`:
+
+```fuga finding=E-TYP-09@1
+(+ (hash 7) 0.5)
+```
+
+```fuga finding=E-TYP-09@1
+(+ (hash-float 7) (hash 7))
+```
+
 `x…` heißt ein Argument oder mehr:
 
 ```fuga finding=E-AUFRUF-01@1
@@ -101,10 +111,15 @@ ALWAYS.update({'hash': INT, 'hash-float': FLOAT, 'random': FLOAT, 'random2': VEC
 
 def hash_typed(head, node, t, least):
     """The type of a call of hash, hash-float or random, which it has whatever its arguments are: each a type hash
-    computes from, else E-TYP-09."""
+    computes from, else E-TYP-09, over a collection too (P12)."""
     args = library_types(head, node, t, least, None)
+
+    def check(a, item):
+        if not hashed(seen(a, t), t) and seen(a, t) != ANY:
+            t.report('E-TYP-09', t.origin(item).line, f'{head} mit {show_type(seen(a, t))}')
+            t.give_up(a)                                  # TYPE-20
     for a, item in zip(args or (), node.items[1:]):
-        t.known(a, lambda a=a, item=item: hashed(seen(a, t), t) or seen(a, t) == ANY or mismatched(head, seen(a, t), item, t))
+        t.known(a, lambda a=a, item=item: check(a, item))
     return ALWAYS[head]
 
 
@@ -123,12 +138,12 @@ def fraction(word):
 
 @form('hash')
 def eval_hash(node, env, run):
-    return signed(hash_of(library_values('hash', node, env, run), env))
+    return signed(hash_of(mixed_values('hash', node, env, run), env))
 
 
 @form('hash-float')
 def eval_hash_float(node, env, run):
-    return fraction(hash_of(library_values('hash-float', node, env, run), env))
+    return fraction(hash_of(mixed_values('hash-float', node, env, run), env))
 
 
 def hash_of(values, env):

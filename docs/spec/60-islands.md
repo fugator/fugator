@@ -181,6 +181,14 @@ def scan_defisland(node, scope, owner, facts):
 
 ![[ISLAND-19]]
 
+Logik mit Zustand über Nachrichten von außen steht auf oberster Ebene einer Island auf dem Raster (kern 7 Nr. 11, W5 Regeln 4 und 5). Steht sie in einem Zweig oder in einer Island im Bildtakt, gibt `check` einen Hinweis; den Code dafür bringt [[61-ports]], das die Ports kennt.
+
+![[ISLAND-37]]
+
+![[ISLAND-38]]
+
+![[ISLAND-39]]
+
 ## Der Takt
 
 ![[ISLAND-01]]

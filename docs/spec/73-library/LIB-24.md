@@ -57,7 +57,7 @@ def type_to_int(node, t):
 def eval_to_int(node, env, run):
     head = node.items[0].text
     (x,) = library_values(head, node, env, run)
-    return into_int(TO_INT[head](x))
+    return into_int(TO_INT[head](a_number(x, head, node)))
 
 
 TO_INT = {'floor-int': math.floor, 'ceil-int': math.ceil, 'round-int': nearest_int, 'int': math.trunc}

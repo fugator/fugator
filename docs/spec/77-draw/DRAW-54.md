@@ -46,6 +46,18 @@ Die Sammlung ist eine Sammlung, und weitere Argumente ohne Namen hat `draw-strok
 (draw-strokes (list Spur) (list Spur))
 ```
 
+`:camera` nimmt wie bei `draw` eine Kamera ([[CAM-03]], [[CAM-08]]), und das Ergebnis ist wie dort ein Raster, als Bedingung eines `if` auf der Ebene seiner Form ([[GPU-30]]):
+
+```fuga finding=E-TYP-09@2 size=2x2
+(defrecord Spur (curve (Curve Vec2)) (width Float) (color Color))
+(draw-strokes [(Spur :curve (curve [(vec2 -1.0 0.0) (vec2 -1.0 0.0) (vec2 1.0 0.0) (vec2 1.0 0.0)]) :width 1.0 :color (rgb 1.0 1.0 1.0))] :camera 1.0)
+```
+
+```fuga finding=E-LIFT-01@2 size=2x2
+(defrecord Spur (curve (Curve Vec2)) (width Float) (color Color))
+(if (draw-strokes [(Spur :curve (curve [(vec2 -1.0 0.0) (vec2 -1.0 0.0) (vec2 1.0 0.0) (vec2 1.0 0.0)]) :width 1.0 :color (rgb 1.0 1.0 1.0))]) 1 2)
+```
+
 ## Modell
 
 ```python
@@ -60,6 +72,8 @@ def type_strokes(node, t):
     type_options(typed, element, node, t)
     type_stroke_fields(typed, element, vertex, node, t)
     type_stroke_slots(typed, element, value, node, t)
+    for reads in STROKE_READS:
+        reads(typed, element, node, t)
     t.facts.note('strokes', (node, element, vertex))
     t.facts.note('stroked', (node, value))
     return RASTER
@@ -78,4 +92,5 @@ def eval_strokes(node, env, run):
 
 
 GPU_FORMS['draw-strokes'] = flat
+ON_GPU.add('draw-strokes')
 ```

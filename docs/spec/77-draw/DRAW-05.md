@@ -54,6 +54,16 @@ Ein Raster aus Farben kennt das Modell nicht, denn ein Texel ist dort eine Zahl 
   (over a (rgb 0.0 0.0 1.0)))
 ```
 
+Kommt beim Rechnen etwas an, das keine Farbe ist, hält das Modell an:
+
+```fuga clean open=raster-signatures
+(generate (vox 2 1 1) (fn [p] (over p (rgb 0.0 0.0 1.0))))
+```
+
+```fuga clean open=raster-signatures
+(over (rgb 0.0 0.0 1.0) (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
+```
+
 ## Modell
 
 ```python
@@ -70,6 +80,9 @@ def type_over(node, t):
         leave_open(t.facts, 'texel-types', f'over über einem Raster in Zeile {node.line}: ein Raster aus Color')
         return ANY
     return each_of(COLOR, args, node, t)
+
+
+WANTED['over'] = (COLOR, COLOR)
 
 
 @form('over')
