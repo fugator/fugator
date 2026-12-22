@@ -72,4 +72,38 @@ Den Namen einer Form darf auch eine Definition nicht nehmen, und dort sagt [[LET
 2
 ```
 
+Bei `E-FORM-02` und `E-FORM-03` ist die Form falsch geschrieben, nicht ein Teil von ihr, auch wenn der Grund in einer späteren Zeile steht; an `every` ([[EVERY-21]]) sieht man es an der Zahl, an einer Island ([[ISLAND-14]]) an einer Angabe. Nur bei den Angaben eines `defop` sagt [[DEFOP-21]] die Zeile selbst: an der Angabe.
+
+```fuga finding=E-FORM-03@1
+(every
+  2.5 1)
+```
+
+```fuga finding=E-FORM-03@1
+(defisland a
+  :tick 60 :foo 1 :out [(n Int :init 0)]
+  (send 1 -> n))
+(port a n)
+```
+
+Bei `E-AUFRUF-01` ([[DEFOP-34]]), `E-AUFRUF-02` ([[ENUM-05]]) und `E-SAMMLUNG-07` ([[COLL-46]]) passt der Aufruf nicht zu dem, was er ruft; ob ein Argument weg soll oder eines fehlt, zeigt erst die Reparatur ([[FIND-16]]). Sie stehen darum am Aufruf:
+
+```fuga finding=E-AUFRUF-01@2
+(defop f [(x Int)] -> Int x)
+(f 1
+  :k 1)
+```
+
+```fuga finding=E-SAMMLUNG-07@1
+(sum [1]
+  (fn [x] x))
+```
+
+Ist ein bestimmtes Argument das falsche, steht der Befund bei ihm, wie das Ziel von `append` ([[COLL-65]]):
+
+```fuga finding=E-SAMMLUNG-08@2
+(append
+  (range 3) [1])
+```
+
 Was bei den Typen falsch ist, sagen [[TYPE-26]] bis [[TYPE-29]], beim Lesen [[READ-24]] und [[READ-25]], bei einem Kreis [[CYCLE-04]].

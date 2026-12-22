@@ -120,7 +120,8 @@ Der Befund steht am Namen, auch bei einem Parameter eines `defop`, der in der nÃ
 
 ```fuga finding=E-NAME-04@2
 (defop f [(
-      if Int)] -> Int 1)
+      if
+      Int)] -> Int 1)
 (f 1)
 ```
 

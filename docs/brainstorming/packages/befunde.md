@@ -801,3 +801,80 @@ Im Korpus ändert sich neben `18-klang` eine zweite Zeile unter `expects` von AD
 ### S9 in den Beispielen
 
 Beispiele, die einen Fehler und einen Halt haben und bisher als Python-Sitzung standen, sind jetzt Blöcke `fuga`, damit auch die Engine sie sieht: bei [[LET-12]], [[NR-38]], [[DEFOP-17]], [[PURE-11]], [[PURE-19]], [[PURE-27]], [[PURE-33]], [[PURE-46]], [[PURE-57]], [[NR-80]], [[RASTER-32]], [[RASTER-34]] und in [[64-collections]]. Das Programm ist überall dasselbe. Zwei davon halten nicht mehr an: [[NR-38]], und das Beispiel bei [[DEFOP-06]], denn ein `defop` am falschen Ort vergibt nach S5c seinen Namen.
+
+## Nachtrag vom 22.12.2026, 19:11 UTC: was die Durchsicht des Baus ändert
+
+Eine Durchsicht mit frischem Kontext hat den Bau im Stand e9f6652 gegen dieses Dokument gelesen: 28 Einwände, 20 davon zwingend. Danach habe ich fehlerfreie Beispielprogramme mit Absicht kaputt gemacht, rund 70 000 an einer Stelle und 28 000 an zwei, und jede Meldung angesehen, die mit der Reparatur eines anderen Fehlers verschwindet. Das meiste waren Fehler im Code: Er hielt einen Satz von oben nicht ein, und das ist behoben. An sechs Stellen fehlte ein Satz, oder man konnte ihn auf zwei Arten lesen. Sie stehen hier.
+
+Auch das ändert nur Zahl, Zeile oder Code der Meldungen. Falsch ist jedes Programm hier unter jeder Antwort, eine Karte bekommt darum nichts davon ([[ADR-0079]] Satz 1). Dein Merge entscheidet es, und bis dahin kannst du zu jedem Punkt etwas anderes sagen. Diese Sätze hat nach mir noch niemand mit frischem Kontext gelesen.
+
+### Der Punkt, den du dir ansehen solltest: ein Aufruf mit falscher Zahl von Argumenten
+
+> S5i: Bekommt ein Aufruf `E-AUFRUF-01`, `E-AUFRUF-02` oder `E-SAMMLUNG-07`, prüft der Prüfer seine Argumente jedes für sich, nicht gegen die Parameter.
+
+`(f true 1)` für ein `(defop f [(x Int)] …)`: Ist das `true` das falsche Argument, oder ist es das, das weg soll? Das weiß niemand, bevor der Aufruf repariert ist. Der Prüfer tat bisher mal das eine, mal das andere: Bei einem `defop` meldete er beides, bei `mod` und bei einem `fn` nur den Aufruf. Mit S5i ist es überall eine Meldung. Was in einem Argument für sich falsch ist, wie `(+ 1 true)`, meldet er weiter.
+
+**Das ändert zwei entschiedene Beispiele** bei [[DEFOP-24]], die mit dem Paket Typen kamen (Z1.16, F42 im Fehlerkorpus):
+
+| Programm, nach `(defop mische [(a Float) (b Float) :gewicht …] …)` | vorher | jetzt |
+| --- | --- | --- |
+| `(mische 0.2 :gewicht 0.3)` | `E-AUFRUF-01`, `E-TYP-09` | `E-AUFRUF-01` |
+| `(mische :gewicht 0.25 0.5 1.0)` | `E-AUFRUF-01`, `E-TYP-09` | `E-AUFRUF-01` |
+
+Das `E-TYP-09` sagte dort, dass das Schlüsselwort `:gewicht` kein `Float` ist; fehlt nur das `b`, verschwindet es mit der Reparatur. Die andere Antwort wäre, jedes Argument an seiner Stelle zu prüfen, überall, auch bei `mod` und `fn`. Dann blieben die zwei Beispiele, und ein Aufruf hätte öfter zwei Meldungen für einen Fehler. Willst du das lieber, sag es, dann baue ich es um.
+
+### Ein Satz, anders als im Nachtrag von 17:30 UTC
+
+> S5f: Steht ein Ausdruck unmittelbar in einer falsch geschriebenen Form oder ist er ein Argument eines Aufrufs, der `E-AUFRUF-01`, `E-AUFRUF-02` oder `E-SAMMLUNG-07` bekommt, ist es kein Fehler, dass nichts seinen Typ festlegt.
+
+„In einer Form“ konnte auch „irgendwo darin“ heißen. In `(if (count (list)) 1)` ist die Stelle, die der leeren Liste einen Typ geben müsste, das richtige `count`. Mit jeder Reparatur des `if` bleibt der Typ offen, also bleibt `E-TYP-01`. Die zwei anderen Codes sagen ebenso, dass der Aufruf nicht passt.
+
+### Vier Sätze mehr
+
+> S5g: Ein Gebrauch eines Namens, den der Prüfer nicht prüft oder der wie ein Loch gilt, kann den Typ des Namens festlegen; dass sonst nichts ihn festlegt, ist dann kein Fehler.
+
+Das ist S1d, aber für Stellen in einer falsch geschriebenen Form und für doppelt gebundene Namen. `(let [xs (list)]` ⏎ `(let [a] (append xs [1])))` hat einen Fehler, das innere `let`. Ist es repariert, legt das `append` den Typ von `xs` fest. Ein `E-TYP-01` an der Liste kommt darum nicht dazu.
+
+> S5h: Ob ein Typ eine Instanz hat, die eine falsch geschriebene `instance` oder ein falsch geschriebenes `derive` nennt, prüft der Prüfer nicht.
+
+Sonst gibt ein Schreibfehler in einer `instance` ein `E-TYP-12` an jedem Aufruf ihrer Methode. Das war der häufigste Folgefehler, den die Durchsicht fand. Für andere Typen und andere Interfaces bleibt eine fehlende Instanz ein Fehler.
+
+> S4i: Bekommt ein Parameter eines `fn` seinen Typ erst durch einen Aufruf oder durch eine Stelle, an der der Name des `fn` steht, und passt er damit im Körper nicht, ist das Argument oder dieser Name falsch und nicht der Gebrauch im Körper.
+
+Bei `(let [f (fn [x] (+ x 1))]` ⏎ `(f` ⏎ `true))` stand der Befund in Zeile 1, mit `(mod x 2)` als Körper in Zeile 3. Jetzt steht er immer beim `true`, denn dort repariert man. Bekommt der `fn` seinen Typ von der Stelle, an der er selbst steht, wie in `(filter [true] (fn [x] (< x 1)))`, bleibt der Gebrauch im Körper der falsche.
+
+> S2h: Jeder Gebrauch eines Namens, den zwei Definitionen definieren, und eines Feldes, das zweimal in seinem Record steht, gilt für die Typen wie ein Loch.
+
+Das ist S2d für Definitionen und Felder. Stehen ein `f` für `Int` und ein `f` für `Bool` da, weiß niemand, welches `(f true)` meint. Es bleibt bei `E-NAME-02`.
+
+### Zeilen
+
+- **`E-NAME-04` am Namen einer Form steht am Namen,** auch bei einem `defop` und seinen Parametern, die in der nächsten Zeile stehen. S4a nennt für eine Definition die Klammer; [[LET-10]] zeigt es aber am Namen, und das Beispiel bleibt.
+- **`E-AUFRUF-01`, `E-AUFRUF-02` und `E-SAMMLUNG-07` stehen am Aufruf,** nicht am überzähligen Argument, denn welches überzählig ist, zeigt erst die Reparatur. Vorher stand ein unbekanntes Schlüsselwort an einem `defop` in seiner eigenen Zeile.
+- **`E-SAMMLUNG-08` steht am Ziel von `append`,** das die `Seq` ist, und nicht mehr am `append`.
+- **Eine falsche Angabe hinter `:resume`** steht jetzt an der Island wie jede andere Angabe ihres Kopfes. Bei den Angaben eines `defop` sagt [[DEFOP-21]] die Zeile selbst.
+
+### Weitere Beispiele und der Korpus
+
+| Programm | vorher | jetzt | warum |
+| --- | --- | --- | --- |
+| `(range 2.5 [])` in [[64-collections]] | `E-AUFRUF-01@1, E-TYP-09@1` | `E-AUFRUF-01@1` | S5i |
+| `(let [f (fn [xs] (mean xs (fn [x] x) :else 0))]` ⏎ `(f [1 2]))` in [[RASTER-54]] | hält an | `E-SAMMLUNG-07@1` | S5i: Der Prüfer liest jetzt die Sammlung und kennt ihren Typ. Das Beispiel dort endet nun mit `1` statt mit `(f [1 2])` und hält weiter an |
+
+- Im Korpus verlieren `projekt/pult.fuga` (Zeile 13), `projekt/show.fuga` (Zeile 127) und `projekt/tests/szenen.fuga` (Zeile 17, zweimal) ein `E-NAME-07`. Es stand unter einer Form, die das Modell nicht kennt, und dort prüft der Prüfer nichts (S1b). Kein Eintrag unter `expects` nannte es.
+- `(prev (+ true 1))` steht oben mit zwei Fehlern. Das stimmt; dazu kommt der Hinweis `W-ZUSTAND-03`, den das Dokument wie überall weglässt.
+
+### Was dazu festgelegt ist
+
+- **`prev` ohne Startwert in einem `fn`** bekommt `E-ZUSTAND-02` und `E-REIN-01`. Es sind zwei Fehler, und der zweite bleibt nach der Reparatur des ersten.
+- **`(is Some)` und `(|> (+ 1))`** bekommen nur `E-FORM-03`, denn vielleicht fehlt gerade der Wert und nicht der Fall oder der Schritt.
+- **Ein Pool ohne Typ am Kopf** ist trotzdem ein Pool (S3c): `(+ (pool 1 :capacity 4) 1)` hat zwei Fehler.
+- **Weniger Abstürze.** Auf `main` stürzt das Modell noch an fünf weiteren Stellen ab, zum Beispiel an `(Save (if true) v)` und an `(let [pen (port stift)] pen)`. Jetzt meldet es dort den Fehler oder hält an. Der Bau selbst hatte dazu drei eigene Abstürze, einen davon an einem richtigen Programm mit einem `defop` namens `_`; sie sind behoben.
+
+### Wo ein Fehler weiter zwei Meldungen hat
+
+Gefunden und gelassen, weil jede davon stimmt und ein weiterer Satz mehr kostet, als er bringt:
+
+- `(mean [1 2] 0)`, das `:else` vergessen: `E-AUFRUF-01` und `E-SAMMLUNG-01`, der sagt, was fehlt.
+- Ein falscher Startwert: `(let [c (not (prev c []))] c)` bekommt mehrere Befunde. Welchen Typ ein Startwert hat, ist #362 Punkt 1 und nicht in diesem Paket.
+- `(let [v []] v.x)`: `E-TYP-11`, weil eine Liste kein Feld hat, und `E-TYP-01`, weil ihr Typ offen ist ([[TYPE-29]]).

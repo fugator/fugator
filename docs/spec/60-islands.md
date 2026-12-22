@@ -147,7 +147,7 @@ def scan_defisland(node, scope, owner, facts):
         facts.malformed.append((node.line, fault))
         return apart(node, (), scope, owner, facts)
     if any(wrong(head, read_heads(facts.top)) for wrong in HEAD_FAULTS):
-        facts.note('faulty-heads', head)
+        facts.note('faulty-heads', (node, head))
         return apart(node, (), scope, owner, facts)
     facts.note('islands', node)
     words_elsewhere(head, facts)

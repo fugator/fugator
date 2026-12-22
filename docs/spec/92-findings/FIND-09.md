@@ -42,6 +42,19 @@ Bei `|>` sind es der Wert vorn und die Argumente in den Schritten; der letzte Sc
   3)
 ```
 
+Der Wert vorn ist ein ganzer Ausdruck. Ein Schritt ist keiner, denn `(+ 1)` fehlt noch der Wert, der hineinkommt:
+
+```fuga finding=E-FORM-03@1,E-TYP-09@1
+(|> (+ true 1)
+  5)
+```
+
+```fuga finding=E-FORM-03@1
+(|> 1
+  (+ 1)
+  5)
+```
+
 „Jeden für sich“ heißt: Die Form erwartet von ihren Teilen nichts mehr. Dass `1` keine Bedingung ist, kommt nicht dazu, denn vielleicht fehlt gerade die Bedingung:
 
 ```fuga finding=E-FORM-02@1

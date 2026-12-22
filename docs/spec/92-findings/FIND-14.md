@@ -18,6 +18,13 @@ Satz S5g aus dem Nachtrag des Pakets ([[ADR-0109]]). Er sagt von einem Gebrauch 
   (let [a] (append xs [1])))
 ```
 
+Auch wer von dem Namen nur ein Feld nimmt ([[LET-07]]), gebraucht ihn; ob es dieses Feld gibt, prüft der Prüfer nach der Reparatur:
+
+```fuga finding=E-FORM-03@2
+(let [xs (list)]
+  (let [a] xs.x))
+```
+
 Ebenso ein Literal, das nur als `Float` erlaubt wäre:
 
 ```fuga finding=E-FORM-03@2

@@ -98,7 +98,7 @@ def offset_elsewhere(facts):
         fault = option(pairs, ':offset') and offset_fault(option(pairs, ':offset'), output_of(heads, q.text, n.text), receivers)
         if fault:
             yield Finding('E-FORM-03', node.line, fault)
-    for head in facts.notes.get('faulty-heads', []):
+    for node, head in facts.notes.get('faulty-heads', []):
         for line, fault in offsets_in_head(head, read_heads(facts.top)):
             yield Finding('E-FORM-03', line, fault)
 ```

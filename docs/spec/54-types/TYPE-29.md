@@ -25,6 +25,18 @@ Satz S4h aus dem Nachtrag des Pakets ([[ADR-0109]]). Die Liste in Zeile 2 ist es
   (count c))
 ```
 
+Kein zweiter Fehler ist es, wo zwei Typen nicht zueinander passten ([[TYPE-20]]), und an den Stellen, die [[FIND-04]], [[FIND-13]] und [[FIND-14]] nennen. Wo die Regel einer Stelle etwas anderes verlangt als einen Typ, bleibt `E-TYP-01` daneben stehen: neben `E-FUNKTION-03`, `E-FUNKTION-04`, `E-TYP-11` und `E-TYP-12`. Hier ist `t` eine Funktion, und welche, legt niemand fest; dort hat die leere Liste kein Feld, und ihr Typ ist offen:
+
+```fuga finding=E-FUNKTION-03@2,E-TYP-01@2
+(defop f [(x t)] -> Int 1)
+(f (fn [y] 1))
+```
+
+```fuga finding=E-TYP-01@1,E-TYP-11@2
+(let [v []]
+  v.x)
+```
+
 Teilen zwei leere Listen einen Typ, ist es einer, an der ersten:
 
 ```fuga finding=E-TYP-01@2
