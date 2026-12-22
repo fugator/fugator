@@ -56,6 +56,21 @@ Liest der Operator, liest das `:init`, das ihn aufruft:
 (port b m)
 ```
 
+Der bloße Name von `r` steht für den `fn`, der `r` dort aufruft ([[FN-05]]), und liest, wo er steht ([[FN-16]]); ebenso liest `s`, das den Namen in seinem Körper weitergibt:
+
+```fuga finding=E-FREI-01@2
+(defop r [(x Float)] -> Float (* x tick-rate))
+(defisland b :tick 60 :out [(m Float :init (let [g (fn [h] (h 1.0))] (g r)))] (send 7.0 -> m))
+(port b m)
+```
+
+```fuga finding=E-FREI-01@3
+(defop r [(x Float)] -> Float (* x tick-rate))
+(defop s [] -> Float (let [g (fn [h] (h 1.0))] (g r)))
+(defisland b :tick 60 :out [(m Float :init (s))] (send 7.0 -> m))
+(port b m)
+```
+
 Ein Operator mit Zustand ([[DEFOP-19]]): Der Satz verlangt `E-FREI-01` in Zeile 2:
 
 ```fuga finding=E-FREI-01@2
@@ -105,7 +120,7 @@ Ein Name, den das Programm bindet, meint die Bindung ([[LET-08]]). Heißt eine e
 
 ## Modell
 
-Was liest oder wirkt, sucht der Prüfer im `:init` selbst und in den Operatoren, die es aufruft (`in_body` in [[52-defop]]): `port`, `control`, `stored`, `send`, `emit`, `Save` ([[65-stored]]), die Namen `tick-rate`, `tick-dt` und `now` und `(entered?)`. Zustand sucht er im `:init` selbst an den Orten, an denen eine Zelle entsteht, und an jedem Aufruf eines Operators, der nach [[DEFOP-19]] Zustand hat (`DERIVED` in [[20-expressions]]). Was außer `(entered?)` liest, gibt er mit Zeile und Namen auch an die Methoden weiter (`READERS` in [[52-defop]], [[PURE-22]]).
+Was liest oder wirkt, sucht der Prüfer im `:init` selbst und in den Operatoren, die es aufruft oder als Funktionswert nennt (`in_body` in [[52-defop]]): `port`, `control`, `stored`, `send`, `emit`, `Save` ([[65-stored]]), die Namen `tick-rate`, `tick-dt` und `now` und `(entered?)`. Zustand sucht er im `:init` selbst an den Orten, an denen eine Zelle entsteht, und an jedem Aufruf eines Operators, der nach [[DEFOP-19]] Zustand hat (`DERIVED` in [[20-expressions]]). Was außer `(entered?)` liest, gibt er mit Zeile und Namen auch an die Methoden weiter (`READERS` in [[52-defop]], [[PURE-22]]).
 
 ```python
 def effect_places(facts):
@@ -136,9 +151,9 @@ def environment_places(facts):
 
 
 def found_in(node, places, facts):
-    """Does one of the places lie in the node or in the body of an operator it calls (in_body in 52-defop)?"""
+    """Does one of the places lie in the node or in the body of an operator it calls or names as a value (in_body in 52-defop)?"""
     return any(lies_in(p, node.path) for p in places) or any(
-        lies_in(call.path, node.path) and in_body(defop, places, facts) for call, defop in operator_calls(facts))
+        lies_in(use.path, node.path) and in_body(defop, places, facts) for use, defop in operator_names(facts))
 
 
 @rule('PORT-22')
