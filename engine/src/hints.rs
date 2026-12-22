@@ -10,8 +10,9 @@
 //!
 //! Two points no rule says, and the engine stops there for [`RENEWED`] (#373): whether the
 //! condition of a `reset-when` reads the name from outside where it reads it only through a `prev`
-//! on a name of the body, and whether a form not written as one, or a call with a wrong number of
-//! arguments, is state that the condition of an `every-when` reads.
+//! on a name of the body, and whether a form not written as one, a call with a wrong number of
+//! arguments, or a `prev` that looks back at what nobody knows, is state that the condition of an
+//! `every-when` reads.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet};
@@ -166,7 +167,7 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     let state = spread(&places, state, in_body);
     // What may be state, where it is written wrong.
     let odd = scoped.roles.iter().enumerate();
-    let odd = odd.filter(|(_, role)| matches!(role, Role::Misused | Role::Broken));
+    let odd = odd.filter(|(_, role)| role.may_be_state());
     let odd = spread(&places, odd.map(|(id, _)| (id, 0)).collect(), in_body);
 
     // EVERY-15: how far out the names lie that a node reads.

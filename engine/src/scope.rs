@@ -45,6 +45,8 @@ use crate::op::Op;
 use crate::part;
 use crate::read::{Bracket, Item, Tree};
 
+mod unknown;
+
 /// The reason to stop where no rule says whether a reference is a circle or looks forward.
 pub(crate) const CIRCLE: &str = "circle or forward reference";
 
@@ -208,12 +210,25 @@ pub(crate) enum Role {
         branch: Option<usize>,
         reader: Option<usize>,
     },
+    /// What nobody knows: nothing under it is read (ADR-0010).
+    Unknown,
+    /// A `prev` that looks back at what nobody knows, and its start value.
+    PrevOfUnknown { start: Option<usize> },
 }
 
 impl Role {
     /// Whether it is a `let`, or a `do`, which stands for one (LET-14).
     pub(crate) fn is_let(&self) -> bool {
         matches!(self, Role::Body { .. })
+    }
+
+    /// Whether no rule says that it is state or that it is none: it is written wrong, or it looks
+    /// back at what nobody knows.
+    pub(crate) fn may_be_state(&self) -> bool {
+        matches!(
+            self,
+            Role::Misused | Role::Broken | Role::PrevOfUnknown { .. }
+        )
     }
 }
 
@@ -403,6 +418,9 @@ pub(crate) struct Scoped {
     pub(crate) unstated: Option<&'static str>,
     /// The box of the model that the program stops at, where the checker finds no error in it.
     pub(crate) boxed: Option<&'static str>,
+    /// The first part, in reading order, that nobody knows: without an error the program is not
+    /// computed.
+    pub(crate) unknown: Option<&'static str>,
     /// For each node the place after the last node in it: the nodes are numbered in reading
     /// order, so what lies in a node is a range.
     pub(crate) ends: Vec<usize>,
@@ -415,11 +433,14 @@ pub(crate) struct Scoped {
 }
 
 impl Scoped {
-    /// The expressions of `main`: the forms on the top level that are no `defop` (TICK-03).
+    /// The expressions of `main`: the forms on the top level that are no `defop` (TICK-03) and no
+    /// declaration (TICK-05).
     pub(crate) fn main(&self, tree: &Tree<'_>) -> Vec<usize> {
         let tops = tree.tops().iter().copied();
         tops.filter(|&top| {
-            !matches!(self.roles[top], Role::Defop(_)) && !self.unread.contains(&top)
+            !matches!(self.roles[top], Role::Defop(_))
+                && !self.unread.contains(&top)
+                && !unknown::declares(tree, top)
         })
         .collect()
     }
@@ -510,6 +531,8 @@ struct Walk<'t, 'a> {
     /// it, or where the name is defined twice. A name of a `defop` holds in the whole program
     /// (DEFOP-07).
     defined: HashMap<&'a str, Result<usize, &'static str>>,
+    /// The core forms that a `defop` has as its name (LET-10).
+    core_names: HashSet<&'a str>,
     /// The `defop` on the top level that are not read, by their node.
     unread: HashMap<usize, Header>,
     /// The `fn` the walk is in, the outermost first.
@@ -634,22 +657,22 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         match bracket {
             Bracket::Square => return Err(part::COLLECTIONS),
-            Bracket::Curly => return Err(part::MAPS),
+            Bracket::Curly => return self.pass_over(node, part::MAPS),
             Bracket::Round => {}
         }
         let Some(head) = children.first().and_then(|&k| self.leaf(k)) else {
-            return Err(part::HEADLESS);
+            return self.pass_over(node, part::HEADLESS);
         };
         match leaf::kind(head) {
             Kind::Name => {}
             // A field path at the head is no name that a `let` binds (20-expressions).
-            Kind::FieldPath => return Err(part::UNKNOWN),
-            _ => return Err(part::HEADLESS),
+            Kind::FieldPath => return self.pass_over(node, part::UNKNOWN),
+            _ => return self.pass_over(node, part::HEADLESS),
         }
         // A declaration, whatever is defined: a call on the top level whose head begins with a
         // capital letter (TICK-05).
         if head.starts_with(char::is_uppercase) && self.tree.tops().binary_search(&node).is_ok() {
-            return Err(part::of_head(head));
+            return self.call_of_unbound(node, head);
         }
         // A core form is meant at the head whatever is bound (LET-10); every other name is a name
         // like any other, and a binding hides it (LET-08, LET-11).
@@ -725,7 +748,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     self.children(node, &children[1..], context);
                     Ok(())
                 }
-                None => Err(part::of_head(head)),
+                None => self.call_of_unbound(node, head),
             },
         }
     }
@@ -771,11 +794,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             Kind::FieldPath => {
                 let before = text.split('.').next().unwrap_or("");
                 if before.is_empty() || leaf::kind(before) != Kind::Name {
-                    return Err(part::NAMELESS_PATH);
+                    return self.pass_over(node, part::NAMELESS_PATH);
                 }
                 before
             }
-            Kind::Blank => return Err(part::HOLES),
+            Kind::Blank => return self.pass_over(node, part::HOLES),
             _ => {
                 self.out.roles[node] = Role::Literal;
                 self.out.order.push(node);
@@ -807,7 +830,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             // No rule says what a field path on the name of a `defop` means.
             None if self.defined.contains_key(name) => Err(FN_FINDINGS),
             // What a name means that nothing binds, the part of its name says.
-            None => Err(part::of_head(name)),
+            None => self.unbound(node, name),
         }
     }
 
@@ -1151,6 +1174,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.out.findings.push(finding("E-NAME-04", line));
             }
             if core {
+                self.core_names.insert(name);
                 continue;
             }
             match self.defined.get_mut(name) {
@@ -1934,22 +1958,19 @@ impl<'t, 'a> Walk<'t, 'a> {
             Some((text, Kind::FieldPath)) => {
                 let before = text.split('.').next().unwrap_or("");
                 if before.is_empty() || leaf::kind(before) != Kind::Name {
-                    return Err(part::NAMELESS_PATH);
+                    return self.prev_of_unknown(node, part::NAMELESS_PATH, start, inside);
                 }
                 Some(before)
             }
-            Some((_, Kind::Blank)) => return Err(part::HOLES),
+            Some((_, Kind::Blank)) => {
+                return self.prev_of_unknown(node, part::HOLES, start, inside);
+            }
             _ => None,
         };
         let looked = match name {
             Some(name) => {
                 let Some(used) = self.resolve(target, name, context, true) else {
-                    // What a `prev` on the name of a `defop` looks back at, no rule says.
-                    return Err(if self.defined.contains_key(name) {
-                        FN_FINDINGS
-                    } else {
-                        part::of_head(name)
-                    });
+                    return self.prev_of_unbound(node, name, start, inside);
                 };
                 let binding = self.out.uses[used].binding;
                 self.out.bindings[binding].looked = true;
@@ -2520,6 +2541,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
             eager: Vec::new(),
             unstated: None,
             boxed: None,
+            unknown: None,
             ends: Vec::new(),
             cell_names: Vec::new(),
             defops: Vec::new(),
@@ -2536,6 +2558,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
         starts: Vec::new(),
         in_starts: 0,
         defined: HashMap::new(),
+        core_names: HashSet::new(),
         unread: HashMap::new(),
         fns: Vec::new(),
         in_fns: 0,

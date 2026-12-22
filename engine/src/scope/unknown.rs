@@ -1,0 +1,115 @@
+//! What nobody knows (ADR-0010): the walk passes over it and goes on around it. Nothing under it
+//! is read, so nothing under it has a finding, and what it gives is a hole for the checker
+//! (`check/unknown.rs`). A program with such a part has no value.
+//!
+//! Passed over are a bracket without a name at its head, a map, a field path with no name before
+//! its first point, `_` where an expression stands, and a name that nothing binds and that names
+//! no part of Fuga. At a part that Fuga has and the engine lacks, the walk still stops
+//! (`part.rs`): what the checker says around it depends on what the part means.
+
+use super::{Context, FN_FINDINGS, Role, Step, Walk, finding};
+use crate::check::FINDINGS_ON_PREV_AND_IF;
+use crate::leaf::{self, Kind};
+use crate::part;
+use crate::read::{Bracket, Item, Tree};
+
+impl Walk<'_, '_> {
+    /// Passes over a node, whatever stands in it.
+    pub(super) fn pass_over(
+        &mut self,
+        node: usize,
+        reason: &'static str,
+    ) -> Result<(), &'static str> {
+        self.out.roles[node] = Role::Unknown;
+        self.out.order.push(node);
+        self.out.unknown.get_or_insert(reason);
+        Ok(())
+    }
+
+    /// A call whose head is a name that nothing binds.
+    pub(super) fn call_of_unbound(&mut self, node: usize, head: &str) -> Result<(), &'static str> {
+        match part::of_head(head) {
+            part::UNKNOWN => self.pass_over(node, part::UNKNOWN),
+            lacked => Err(lacked),
+        }
+    }
+
+    /// A name that nothing binds, as a value.
+    pub(super) fn unbound(&mut self, node: usize, name: &str) -> Result<(), &'static str> {
+        // Whether the name of a core form means the `defop` that has it, no rule says: LET-10 keeps
+        // it for a call.
+        if self.core_names.contains(name) {
+            return Err(FN_FINDINGS);
+        }
+        self.call_of_unbound(node, name)
+    }
+
+    /// A `prev` that looks back at a name nothing binds.
+    pub(super) fn prev_of_unbound(
+        &mut self,
+        node: usize,
+        name: &str,
+        start: Option<usize>,
+        inside: Context,
+    ) -> Result<(), &'static str> {
+        // What a `prev` on the name of a `defop` looks back at, no rule says.
+        if self.defined.contains_key(name) || self.core_names.contains(name) {
+            return Err(FN_FINDINGS);
+        }
+        match part::of_head(name) {
+            part::UNKNOWN => self.prev_of_unknown(node, part::UNKNOWN, start, inside),
+            lacked => Err(lacked),
+        }
+    }
+
+    /// A `prev` that looks back at what may be a name and may be none: whose cell it reads is
+    /// open, so it has neither the hint of a `prev` without a name (PREV-05) nor a cell of its own
+    /// in a start value or a `fn` (PREV-06, FN-02). That it needs a start value holds of every
+    /// `prev` (PREV-01), and the start value is read.
+    pub(super) fn prev_of_unknown(
+        &mut self,
+        node: usize,
+        reason: &'static str,
+        start: Option<usize>,
+        inside: Context,
+    ) -> Result<(), &'static str> {
+        self.out.unknown.get_or_insert(reason);
+        self.out.roles[node] = Role::PrevOfUnknown { start };
+        self.steps.push(Step::Leave(node));
+        match start {
+            Some(start) => {
+                self.steps.push(Step::Started);
+                self.steps.push(Step::Enter(start, inside));
+                self.steps.push(Step::Start(start));
+            }
+            None => {
+                let line = self.line(node);
+                let nodes = self.tree.nodes();
+                if nodes[node..self.out.ends[node]]
+                    .iter()
+                    .any(|n| n.line != line)
+                {
+                    self.unstated(FINDINGS_ON_PREV_AND_IF);
+                }
+                self.out.findings.push(finding("E-ZUSTAND-02", line));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether a form on the top level is a declaration, which is no expression of `main` (TICK-05):
+/// its head is a name with a capital letter first.
+pub(super) fn declares(tree: &Tree<'_>, top: usize) -> bool {
+    let Item::Seq {
+        bracket: Bracket::Round,
+        children,
+    } = &tree.nodes()[top].item
+    else {
+        return false;
+    };
+    children.first().is_some_and(|&head| {
+        matches!(tree.nodes()[head].item, Item::Leaf(text)
+            if leaf::kind(text) == Kind::Name && text.starts_with(char::is_uppercase))
+    })
+}
