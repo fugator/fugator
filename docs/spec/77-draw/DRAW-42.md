@@ -57,13 +57,15 @@ def paint(canvas, view, parts):
 
 
 def finished(canvas):
-    """What draw gives: a raster of Color, or a record of rasters (DRAW-38, DRAW-48)."""
-    rasters = [(name, Raster(canvas.size, tuple(final_texel(values, kind) for values in canvas.probes[name])))
-               for name, kind in canvas.kinds.items()]
-    if canvas.depths is None and [name for name, _ in rasters] == [None]:
-        return rasters[0][1]
-    depth = [] if canvas.depths is None else [('depth', Raster(canvas.size, tuple(min(d[:MIDDLE]) for d in canvas.depths)))]
-    return Layers(tuple(depth + [('color' if name is None else name, r) for name, r in rasters]))
+    """What draw gives: a raster, or a record of rasters with the fields of the target in their order (DRAW-38,
+    DRAW-48, DRAW-91)."""
+    made = {name: Raster(canvas.size, tuple(final_texel(values, kind) for values in canvas.probes[name]))
+            for name, kind in canvas.kinds.items()}
+    if canvas.order is None:
+        return made[None]
+    if canvas.depths is not None:
+        made['depth'] = Raster(canvas.size, tuple(min(d[:MIDDLE]) for d in canvas.depths))
+    return Layers(tuple((name, made[name] if name in made else canvas.kept[name]) for name in canvas.order))
 
 
 def final_texel(values, kind):

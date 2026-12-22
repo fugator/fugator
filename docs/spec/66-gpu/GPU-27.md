@@ -57,6 +57,12 @@ Mit `readback` erlaubt, einen Tick später: Im ersten Tick ist die Zahl der Schr
   (iterate a (readback (count a) 0) (fn [t i] (* t 0.5)) :max 8))
 ```
 
+Ist die Bedingung nicht als `fn` geschrieben, ist das `E-FORM-03` ([[FORM-01]]), und an ihr zeigt der Text keine Schrittzahl:
+
+```fuga finding=E-FORM-03@1
+(iterate-until 0 (fn [x i] (+ x 1)) (fn [3 x] (< 3 x)) :max 5)
+```
+
 ## Modell
 
 ```python
@@ -70,7 +76,7 @@ def count_on_the_gpu(facts):
     for node in facts.notes.get('operations', []):
         head, (args, options) = node.items[0].text, call_parts(node)
         at = [args[COUNTS[head]]] if head in COUNTS and len(args) > COUNTS[head] else []
-        if head == 'iterate-until' and len(args) == 3 and built_in(args[2], facts) == 'fn':
+        if head == 'iterate-until' and len(args) == 3 and built_in(args[2], facts) == 'fn' and fn_parts(args[2]) is not None:
             at.append(fn_parts(args[2])[1][-1])
         at += [options[':max']] if ':max' in options else []
         if any(shown(a, facts) is not None for a in at) and on_top(node, bodies):

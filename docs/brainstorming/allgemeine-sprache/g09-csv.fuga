@@ -1,0 +1,7 @@
+;; Eine CSV-Datei lesen: name;punkte
+(Stored daten :file "punkte.csv" :type String :else "Anna;12\nBen;7\nCem;31")
+(defrecord Zeile (name String) (punkte Int))
+(let [zeilen (for-each [z (split (stored daten) "\n")]
+               (let [teile (split z ";")]
+                 (Zeile :name (at! teile 0) :punkte (or-else (parse-int (at! teile 1)) 0))))]
+  (join (for-each [z (sort-by zeilen (fn [z] (- z.punkte)))] (format "{}: {}" z.name z.punkte)) ", "))

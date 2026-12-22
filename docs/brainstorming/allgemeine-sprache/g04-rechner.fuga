@@ -1,0 +1,8 @@
+;; Ein Rechenbaum, rekursiv ausgewertet: (2 + 3) * -4
+(defenum Baum (Zahl (x Float)) (Plus (a Baum) (b Baum)) (Mal (a Baum) (b Baum)))
+(defop wert [(b Baum)] -> Float
+  (match b
+    ((Zahl x)   x)
+    ((Plus a c) (+ (wert a) (wert c)))
+    ((Mal a c)  (* (wert a) (wert c)))))
+(wert (Mal (Plus (Zahl 2.0) (Zahl 3.0)) (Zahl -4.0)))

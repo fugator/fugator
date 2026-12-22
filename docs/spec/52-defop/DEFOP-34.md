@@ -7,6 +7,7 @@ diagnostic: E-AUFRUF-01
 decisions:
   - "[[ADR-0063]]"
   - "[[ADR-0092]]"
+  - "[[ADR-0107]]"
 ---
 # DEFOP-34 Argumente, die nicht passen
 
@@ -16,6 +17,12 @@ N10 zu P5 ([[ADR-0063]]). Ein Argument zu viel an `range` ([[COLL-01]]):
 
 ```fuga finding=E-AUFRUF-01@1
 (range 0 6)
+```
+
+Ebenso an `append`, das zwei nimmt ([[COLL-22]]):
+
+```fuga finding=E-AUFRUF-01@1
+(append [1] [2] [3])
 ```
 
 Ein benannter Parameter ohne Vorgabe, der fehlt:
