@@ -116,13 +116,15 @@ KINDS = (bracket_gone, bracket_changed, literal_changed, leaf_changed, leaf_gone
 
 def breakable(text):
     """(what may be damaged, what stays): in a block of modules or versions only what stands before its first line
-    `;; ---` or `;; ===`, in a block with a script `;; @` nothing. These lines are no Fuga: the tool that reads the
-    block rejects one that does not fit the rest, so such a copy would be no program at all."""
+    `;; ---` or `;; ===` and the line end before that, in a block with a script `;; @` nothing. These lines are no
+    Fuga: the tool that reads the block rejects one that does not fit the rest, so such a copy would be no program."""
     lines = text.splitlines(keepends=True)
     if any(line.strip().startswith(';; @') for line in lines):
         return '', text
     first = next((k for k, line in enumerate(lines) if line.strip().startswith((';; ---', ';; ==='))), len(lines))
-    return ''.join(lines[:first]), ''.join(lines[first:])
+    before, after = ''.join(lines[:first]), ''.join(lines[first:])
+    whole = len(before.rstrip('\r\n')) if after else len(before)
+    return before[:whole], before[whole:] + after
 
 
 def copies(program, seed=SEED, rounds=ROUNDS):

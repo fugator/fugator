@@ -26,6 +26,7 @@ one of
     ["open", question, findings]             the model is not determined: it stops at a box or an open question
     ["crash", text]                          the model itself failed on the program; the text begins with the
                                              error and the function it came from, "KeyError in f: ..."
+    ["left out", why]                        a damaged copy the model comes to no end with, below
 
 findings is a list of [code, line], values a list of what the model shows of the value of each tick, effects a
 list per tick of what it shows of each effect. Values and effects are shown as the model shows them (show_value,
@@ -33,7 +34,7 @@ show_effect); a Float so shown reads back to the same 32 bits. The small program
 (ADR-0057, "Folgen"), so for them none are compared.
 
 A damaged copy can make a size so large that the model does not come to an end; no rule bounds sizes. A copy the
-model needs more than LIMIT seconds for is left out, and the script says how many it left out.
+model needs more than LIMIT seconds for, or more memory than there is, is left out, and the comparison counts it.
 
 Nothing here judges: the script only asks the model, the way spec.py verdicts and the drivers do, and keeps the
 line of each finding, which spec.py verdicts leaves out. A file of the corpus is asked as the program its block
@@ -70,9 +71,9 @@ def too_long(*_):
 
 
 def failure(e):
-    """An error of the model itself: its kind, the function it came from and its text. A lambda or a comprehension
-    counts to the function around it. How deep a recursion went before it ended is chance, so there the function is
-    left out."""
+    """An error of the model itself: its kind, the function it came from and its text. A frame without a name of its
+    own, such as that of a lambda or a comprehension, is skipped for the one that called it, since PyPy 3.11 has more
+    of them than CPython. How deep a recursion went before it ended is chance, so there the function is left out."""
     if isinstance(e, RecursionError):
         return f'RecursionError: {e}'
     names = [frame.name for frame in traceback.extract_tb(e.__traceback__) if not frame.name.startswith('<')]
@@ -102,15 +103,17 @@ class Model:
     def judge(self, source, text, ticks, size):
         """What the model says to one program, as the driver of its source or spec.py verdicts asks it: an example
         with the size it names or, without one, with (); a program of a driver with none (RASTER-17). A damaged copy
-        is asked as the program it was made from, a kept program as an example; None if it takes too long."""
+        is asked as the program it was made from, a kept program as an example."""
         if source == 'damaged' and hasattr(signal, 'SIGALRM'):         # Windows has none and waits
             signal.signal(signal.SIGALRM, too_long)
             signal.alarm(LIMIT)
         try:
             return self.judge_small(text) if source == 'small' else self.judge_block(text, ticks, size)
         except TooLong:
-            return None
+            return ['left out', f'more than {LIMIT} seconds']
         except Exception as e:                         # noqa: BLE001 (the model failed; the comparison says so)
+            if source == 'damaged' and isinstance(e, MemoryError):
+                return ['left out', 'more memory than there is']
             return ['crash', failure(e)]
         finally:
             if source == 'damaged' and hasattr(signal, 'SIGALRM'):
@@ -183,7 +186,7 @@ class Model:
         """The same for the programs that are written down or generated, all but the damaged copies."""
         spec, ns = self.spec, self.ns
         if 'kept' in sources:
-            for line in KEPT.read_text(encoding='utf-8').splitlines():
+            for line in KEPT.read_text(encoding='utf-8').strip().split('\n'):
                 yield 'kept', json.loads(line)[0], None, 4, []
         if 'examples' in sources:
             programs = {}
@@ -238,15 +241,10 @@ def main(argv):
             verdicts = pool.map(judge_share, shares)
     else:
         verdicts = map(judge_share, shares)
-    out, left_out = sys.stdout, 0
+    out = sys.stdout
     for share, judged in zip(shares, verdicts):
         for (source, case, program, ticks, size), verdict in zip(share, judged):
-            if verdict is None:
-                left_out += 1
-                continue
             out.write(json.dumps([source, case, program, ticks, size, verdict], ensure_ascii=False) + '\n')
-    if left_out:
-        print(f'{left_out} damaged copies left out: the model took more than {LIMIT} seconds for each', file=sys.stderr)
     return 0
 
 

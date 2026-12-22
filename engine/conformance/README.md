@@ -28,21 +28,24 @@ written twice, two tokens swapped, a character gone or added. The model is asked
 each copy, and the engine must say the same, as to any other program. Where the damage falls is
 drawn from the seed and the text of the program alone, so the same commit gives the same copies on
 every machine. In a block of modules or versions only what stands before its first separating line
-is damaged, and a block with a script not at all, because the tool that reads the block would
+is damaged, and a block with a script not at all, because the tool that reads the block could
 reject the copy.
 
 - `kept.jsonl` holds the programs worth keeping, one JSON array per line: the program, as small as
-  it still shows the difference, and what it once showed. They are compared in every run. The file
-  says nothing about what a program gives: that says the model (`AGENTS.md` rule 30). Whoever
-  finds a difference at a damaged copy adds its smallest program here.
+  it still shows the difference, and why it is kept. They are compared in every run. What they give
+  says the model, not this file (`AGENTS.md` rule 30), and nothing reads the reason. Whoever finds a
+  difference at a damaged copy adds its smallest program here.
 - `crashes.txt` lists how the model fails itself at broken programs, one line per failure in the
   form of `stops.txt`: the error of Python, the function it came from and the issue that repairs
   it. At such a program nothing is compared, except that the engine must not panic. A failure
   that is not in the list fails the comparison, and so does a line at which the model fails
-  nowhere any more; it is struck when `../spec-commit` moves to a model that is repaired. At
-  any other program every failure of the model fails the comparison.
+  nowhere any more; it is struck when `../spec-commit` moves to a model that is repaired. A line
+  names a place, not a cause: a second fault that fails in the same function with the same error
+  hides behind it until the first is repaired. At any other program every failure of the model
+  fails the comparison.
 - No rule bounds how large a size may be, and damage can make one very large. A copy that keeps the
-  model busy for more than ten seconds is left out, and `model.py` says how many it left out.
+  model busy for more than ten seconds, or for which it runs out of memory, is left out, and the
+  comparison counts it as `left out`. Today it leaves out none.
 
 To hunt with other copies, and more of them:
 
@@ -91,6 +94,7 @@ One JSON array per program, `[source, case, program, ticks, size, verdict]`:
 | `["error", findings]` | reports an error |
 | `["open", question, findings]` | is not determined: it stops at a box or an open question, maybe after findings |
 | `["crash", text]` | failed itself; the text begins with the error and the function it came from, such as `KeyError in id_on_the_gpu: …` |
+| `["left out", why]` | came to no end with a damaged copy, as said above; nothing is compared |
 
 A finding is `[code, line]`. A value or an effect is written as the model shows it (`show_value`,
 `show_effect`). The comparison takes two such texts as the same where they are the same apart from
@@ -114,6 +118,7 @@ Where `main` has no expression, a tick of the model has no value, and it shows t
 | gives values or reports an error | stops, with only findings the model gives | a stop: it holds only if its reason stands in `stops.txt` (sentence 6) |
 | anything | anything else, or a finding the model does not give, an error without a finding that is an error, or a panic | a deviation |
 | fails itself | anything | a deviation: the comparison cannot judge the program; at a broken program allowed if the failure stands in `crashes.txt` and the engine does not panic |
+| came to no end with a damaged copy | is not asked | allowed and counted |
 
 Findings are compared as a list without their order: the same codes in the same lines, each as
 often. The comparison fails at every deviation, at every stop whose reason the list does not name,

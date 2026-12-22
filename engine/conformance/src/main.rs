@@ -127,11 +127,15 @@ fn compare_all(verdicts: &str, stops: &str, crashes: &str) -> Result<Vec<String>
             Said::Error { .. } => "error",
             Said::Open { .. } => "open",
             Said::Crash { .. } => "crash",
+            Said::LeftOut { .. } => "left out",
         };
         *tally
             .programs
             .entry((case.source.clone(), kind))
             .or_default() += 1;
+        if matches!(case.said, Said::LeftOut { .. }) && case.source == "damaged" {
+            continue;
+        }
         let program = Program {
             text: &case.program,
             size: case.size,
@@ -204,7 +208,7 @@ fn summary(
         .into_iter()
         .collect();
     for source in sources {
-        let counts: Vec<String> = ["values", "error", "open", "crash"]
+        let counts: Vec<String> = ["values", "error", "open", "crash", "left out"]
             .iter()
             .filter_map(|kind| {
                 tally
