@@ -11,9 +11,9 @@ implementation: "`new-id` nimmt den Schritt des Elements mit Schlüssel und Rang
 
 > Der Rang zählt überall, wo ein Satz den Element-Schlüssel nennt: `new-id` gibt zwei Gleichen verschiedene Ids, und beim Swap bekommt das zweite Element mit einem Schlüssel, was das zweite vorher hatte.
 
-Antwort A auf die Karte zu N3 ([[ADR-0052]]): „Rang zählt überall“. E8 bildet `(new-id salz…)` „aus Session, logischer Island, Aufrufstelle samt Element-Schlüssel, Tick und Salz“; der Rang gehört nun zum Element-Schlüssel, und zwei Elemente mit demselben Schlüssel bekommen im selben Tick verschiedene Ids. Das ändert, was E8 gibt. Der Körper hat keinen Zustand, und `check` gibt den Hinweis `W-HINWEIS-01` ([[COLL-56]]); ob auch `W-KOSTEN-02`, leitet das Modell nicht ab (Kasten `rates` in [[71-incremental]]):
+Antwort A auf die Karte zu N3 ([[ADR-0052]]): „Rang zählt überall“. E8 bildet `(new-id salz…)` „aus Session, logischer Island, Aufrufstelle samt Element-Schlüssel, Tick und Salz“; der Rang gehört nun zum Element-Schlüssel, und zwei Elemente mit demselben Schlüssel bekommen im selben Tick verschiedene Ids. Das ändert, was E8 gibt. Der Körper hat keinen Zustand, und `check` gibt den Hinweis `W-HINWEIS-01` ([[COLL-56]]), und weil `new-id` den Tick liest, auch `W-KOSTEN-02` ([[INCR-28]]):
 
-```fuga finding=W-HINWEIS-01@1 open=rates
+```fuga finding=W-HINWEIS-01@1,W-KOSTEN-02@1
 (for-each [x [1 2 2] :key x]
   (new-id x))
 ```

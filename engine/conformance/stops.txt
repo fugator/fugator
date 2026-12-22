@@ -1,5 +1,4 @@
 number of findings #342
-line of a finding #342
 types beside an unknown part #447
 code of a finding #362
 type of a start value #362
@@ -10,6 +9,10 @@ findings on names #357
 condition of reset-when #373
 findings on reset-when, every-when and entered? #373
 code of a finding at reset-when or every-when #373
+line of a reading error #330
+line of a finding #342
+rewrites #362
+NR-88 #362
 findings on fn and defop #434
 default that is no literal #435
 chain beside a bound head of a rewrite #435
@@ -28,6 +31,7 @@ modules #325
 versions #325
 stored #325
 transitions #325
+swap #325
 library #326
 gpu #327
 rasters #327
