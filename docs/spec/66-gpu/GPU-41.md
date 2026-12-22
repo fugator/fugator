@@ -71,7 +71,19 @@ Auch eine Liste, die erst im GPU-Körper keine feste Länge mehr hat, ist der Fe
   (generate (rel 1.0) (fn [p] (sum (bounded (|> a (filter (fn [x] (< 1.5 x)))) 3)))))
 ```
 
-Er steht nur einmal da, wo die Liste entsteht, und nicht noch einmal, wo eine Kette aus `|>` oder ein `match` sie weitergibt:
+Auch ein `let` um eine solche Liste hat keine feste Länge; der Name, den es bindet, hat sie:
+
+```fuga finding=E-GPU-04@2 size=2x1
+(let [a [1.0 2.0]]
+  (generate (rel 1.0) (fn [p] (sum (let [b a] b)))))
+```
+
+```fuga clean value=2x1[3.0;3.0] size=2x1
+(let [a [1.0 2.0]]
+  (generate (rel 1.0) (fn [p] (let [b a] (sum b)))))
+```
+
+Der Fehler steht nur einmal da, wo die Liste entsteht, und nicht noch einmal, wo eine Kette aus `|>` oder ein `match` sie weitergibt:
 
 ```fuga finding=E-GPU-04@5 size=2x1
 (let [a [1.0 2.0]]
@@ -268,7 +280,7 @@ def gives_on(node, facts):
         return [c for name, c in each_parts(node)[0]]
     if head in IN_PARENTHESES:
         return [e.items[1] for e in args[1:]]
-    return args
+    return args[-1:] if head == 'let' else args
 
 
 def steps(facts):

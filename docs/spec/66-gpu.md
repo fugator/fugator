@@ -368,6 +368,12 @@ Ein `readback` ohne Wert hat nicht die Schreibweise seiner Form ([[FORM-01]]):
 (readback)
 ```
 
+Fehlt nur der Startwert, meldet er das und sonst nichts:
+
+```fuga finding=E-GPU-13@1
+(readback [])
+```
+
 ```python
 def readback_parts(node):
     """(g, the start value or None, the options by name or None where they do not work out); :latest stands alone."""
@@ -416,6 +422,7 @@ def type_readback(node, t):
     start = readback_parts(node)[1]
     read, *_ = [type_of(a, t) for a in node.items[1:] if a is not start]     # a keyword has the type Keyword (TYPE-19)
     if start is None:
+        t.give_up(read)
         return ANY
     cell = type_of(start, t)
     for v in open_vars(cell):
