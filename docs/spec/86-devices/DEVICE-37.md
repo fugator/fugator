@@ -35,7 +35,7 @@ Satz N37 zu F2 ([[ADR-0124]]). Was ein Gerät von selbst mitbringt, braucht kein
 ```python
 def no_image(tree):
     """The start value of the image of a Camera: a form no program can write."""
-    return Seq('(', (hidden('Bild{leer}'), *(hidden(str(n)) for n in image_size(tree) or (1, 1))), 0)
+    return Seq('(', (hidden('Bild{leer}'), *(hidden(str(n)) for n in image_size(tree) or ())), None)
 
 
 @form('Bild{leer}')

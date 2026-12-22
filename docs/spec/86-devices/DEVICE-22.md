@@ -40,6 +40,6 @@ Satz N22 zu P4 ([[ADR-0124]]).
 @rule('DEVICE-22')
 def one_or_two_channels(facts):
     for d in facts.notes.get('devices', []):
-        if d.items[0].text in ('AudioIn', 'AudioOut') and number_option(d, ':channels', 1) not in (1, 2, None):
-            yield Finding('E-GERAET-02', d.line, f'{d.items[1].text} hat 1 oder 2 Kanäle')
+        if d.items[0].text in ('AudioIn', 'AudioOut') and number_option(d, ':channels') not in (1, 2, None):
+            yield Finding('E-GERAET-02', d.line, f'{given_name(d)} hat 1 oder 2 Kanäle')
 ```

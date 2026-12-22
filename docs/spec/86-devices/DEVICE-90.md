@@ -32,6 +32,19 @@ Satz N90 zu P16 ([[ADR-0124]]). Jedes `send` ist eine Nachricht, keine fällt we
   (send (osc "/go") -> raus))
 ```
 
+Auch in einer Island, die daneben an ihren eigenen Ausgang sendet, und mit einem Wert auf der GPU ([[GPU-11]]):
+
+```fuga finding=E-TYP-09@4
+(OscOut qlab :address "10.0.0.5" :port 53000)
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (send 1 -> n)
+  (send 1.0 -> qlab))
+```
+```fuga finding=E-TYP-09@2 size=2x1
+(OscOut qlab :address "10.0.0.5" :port 53000)
+(send (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) -> qlab)
+```
+
 Zwei Drücke geben zwei Nachrichten, auch in einem Tick:
 
 ```fuga clean value=(),(),(),() effects=-,-,/cue/3/go->qlab;/cue/3/go->qlab,-
@@ -56,7 +69,7 @@ def for_a_device(sink, value, got, node, t):
     def check():
         typ = seen(got, t)
         if typ != ANY and show_type(typ) not in MESSAGES[kind]:
-            t.report('E-TYP-09', node.line, f'{sink.node.items[1].text} nimmt {" oder ".join(MESSAGES[kind])}, nicht {show_type(typ)}')
+            t.report('E-TYP-09', node.line, f'{given_name(sink.node)} nimmt {" oder ".join(MESSAGES[kind])}, nicht {show_type(typ)}')
     t.at_end.append(check)
 
 

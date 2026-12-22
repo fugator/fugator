@@ -31,6 +31,12 @@ Es liegt im Modul `input` ([[LIB-01]], [[MOD-21]]), und ein eigener Fall gleiche
 (use input :as in)
 (match (in/NoteOff 60) ((NoteOn n s) 0) ((NoteOff n) n))
 ```
+```fuga clean value=60
+(use input :only [NoteEvent])
+(defop nummer [(e NoteEvent)] -> Int
+  (match e ((NoteOn n s) n) ((NoteOff n) n)))
+(nummer (NoteOff 60))
+```
 ```fuga clean value=2
 (defenum Note (NoteOn) (NoteOff))
 (let [e (NoteOff)] (match e ((NoteOn) 1) ((NoteOff) 2)))

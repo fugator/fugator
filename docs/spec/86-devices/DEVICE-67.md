@@ -39,6 +39,10 @@ Ein Raster aus `Int` oder `Bool` und ein Volumen, auch über einen Namen:
 (let [maske (generate (rel 1.0) (fn [p] true))]
   (output main maske))
 ```
+```fuga finding=E-TYP-09@2 size=2x1
+(let [feld (generate (rel 1.0) (fn [p] (vec2 1.0 0.0)))]
+  (output main feld))
+```
 ```fuga finding=E-TYP-09@1
 (output main (generate (vox 1 1 1) (fn [p] 1.0)))
 ```
@@ -61,6 +65,10 @@ Eine Farbe, die aus etwas entsteht, das nur die Bibliothek kennt, kann über ein
 (let [bild (film "wolken.mp4")]
   (output main (over bild (rgb 1.0 0.0 0.0))))
 ```
+```fuga open=library size=2x1
+(let [bild (film "wolken.mp4")]
+  (output main (over (over bild (rgb 1.0 0.0 0.0)) (rgb 0.0 1.0 0.0))))
+```
 
 ## Modell
 
@@ -69,7 +77,7 @@ def for_a_picture(sink, value, got, node, t):
     """A raster of Color or Float with two axes; where the text does not show its texels, the run looks at them."""
     def check():
         typ, dims = seen(got, t), shown(value, t.facts) if value is not None else None
-        raster = is_raster(typ) or dims in (2, 3)
+        raster = is_raster(typ)
         texel = generated_by(value, t) if raster else None
         if not raster and value is not None and rests_on_unknown(value, t):
             return
@@ -90,8 +98,8 @@ def rests_on_unknown(node, t):
 def generated_by(node, t):
     """The type of the texels, where the text shows the generate or the kind of the texels; None where it does not."""
     source = bound_expression(node, t.facts) if is_name(node) else node
-    kind = (raster_shown(node, t.facts) or (0, None))[1]
-    return {int: INT, bool: BOOL}.get(kind) or generated(source, t.facts, t)
+    shown_ = raster_shown(node, t.facts)
+    return shown_ and {int: INT, bool: BOOL}.get(shown_[1]) or generated(source, t.facts, t)
 
 
 def of_a_picture(islands, name, k, effects):

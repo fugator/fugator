@@ -38,5 +38,5 @@ def opened_again(islands, g, now):
     """At the time of the swap the device disappears and comes back, with the declaration it has now, if that says enough (DEVICE-58)."""
     k = first_from(SHOW, now)
     for written_ in (':gone', ':back') if set_up(islands.heads.devices[g]) else (':gone',):
-        deliver(islands, ScriptLine(k, 0, 'device', g, written_, None))
+        deliver(islands, ScriptLine(k, None, 'device', g, written_, None))
 ```

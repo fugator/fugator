@@ -23,7 +23,7 @@ Ein Gerät ist eine Deklaration `(Art name angaben…)` auf oberster Ebene, mit 
 ```python
 def type_tree(written):
     """A type or a start value the model gives a device, from its text or as a tree; it has no place in the program."""
-    return placed(read(written)[0] if isinstance(written, str) else written, (-1,))
+    return placed(read(written)[0] if isinstance(written, str) else written, (-math.inf,))
 
 
 def outputs_named(**outputs):
@@ -40,16 +40,21 @@ def outputs_named(**outputs):
 ![[SRC-03]]
 
 ```python
+def given_name(declaration):
+    """The name of a device or of another declaration (Art name …)."""
+    return declaration.items[1].text
+
+
 def scan_device(node, scope, owner, facts):
     """(Art name angaben…) on the top level: its name, its kind and its options; the :init of its own entries is an
     expression."""
     parts = read_parts(node, 1)
     if parts is None or len(node.path) != 1:
-        leave_open(facts, 'library', f'{node.items[0].text} in Zeile {node.line}')
+        leave_open(facts, 'library', f'{text_of(node)} in Zeile {node.line}')
         return
     facts.note('devices', node)
     if twice(parts[1]) is not None:
-        leave_open(facts, 'signatures', f'{twice(parts[1])} zweimal an {node.items[1].text} in Zeile {node.line}')
+        leave_open(facts, 'signatures', f'{twice(parts[1])} zweimal an {given_name(node)} in Zeile {node.line}')
     for entry in own_entries(node) or ():
         if entry.get(':init') is not None:
             scan(entry.get(':init'), scope, owner, facts)
@@ -73,6 +78,11 @@ Eine Angabe ohne Wert und eine, die zweimal dasteht:
 ```fuga clean open=signatures
 (Pen stift :api :wintab :api :ink)
 (count (port stift pen))
+```
+
+```pycon
+>>> gather(read('(Pen stift :api :wintab :api :ink)')).undetermined
+['signatures: :api zweimal an stift in Zeile 1']
 ```
 
 ```fuga open=library
@@ -532,7 +542,7 @@ def deliver(islands, line):
         raise ValueError(f'Zeile {line.line}: {g} ist nicht eingerichtet und kommt nicht wieder')
     there = ([islands.present[g]] + [l.value for l in islands.letters.get((g, THERE), [])])[-1]
     if port in (':gone', ':back'):
-        goes = port == ':gone' and there and (line.k > 0 or (g, HEARD) in islands.letters)      # missing from the start, it holds nothing
+        goes = port == ':gone' and there and (g, HEARD) in islands.letters      # before its first message it holds nothing
         last = [sent for letting_go in LETTING_GO for sent in letting_go(islands, g)] if goes else []
         if line.k == 0:
             islands.present[g] = port == ':back'
@@ -552,7 +562,7 @@ def deliver(islands, line):
 
 def post_from(islands, sender, k, port, value):
     """A letter of a device, sent in tick k of show after those it sent there already."""
-    n = sum(l.message.tick == k for (who, _), letters in islands.letters.items() if who == sender for l in letters)
+    n = sum(map(len, islands.letters.values()))
     islands.post(Letter(Message(sender, k, n, SHOW.time(k)), port, value, SHOW.begins(k)))
 
 

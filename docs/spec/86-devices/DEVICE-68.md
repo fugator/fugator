@@ -24,6 +24,6 @@ def on_screen(texel):
     """The light an output for a picture shows for a texel: red, green and blue, linear; black where nothing was given,
     where the texel is transparent, for a Color holds its channels multiplied with a (RASTER-53), and where a number is
     not finite."""
-    channels_ = (0.0,) if texel is None else texel.channels if isinstance(texel, Color) else (texel,) * 3
+    channels_ = texel.channels if isinstance(texel, Color) else (texel, texel, texel)
     return channels_[:3] if texel is not None and all(math.isfinite(c) for c in channels_) else (0.0, 0.0, 0.0)
 ```

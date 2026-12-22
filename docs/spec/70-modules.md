@@ -133,7 +133,7 @@ def carried(module):
             name, params, methods = interface_parts(t)
             out += [(name.text, 'interface', None)] + [(m.items[0].text, 'method', name.text) for m, ps, r in methods]
     heads = island_heads(module.forms)
-    shown_at = [target for target, sink in heads.sinks.items() if sink.node is not None and '.' not in target]
+    shown_at = [target for target, sink in heads.sinks.items() if sink.node is not None]
     return out + [(name, 'device', None) for name in dict.fromkeys([*heads.devices, *shown_at])]
 
 

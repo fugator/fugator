@@ -34,6 +34,15 @@ Was schon losgelassen ist, lässt es nicht noch einmal los, und was zweimal gedr
 ;; @ 5 tasten :gone
 ```
 
+```fuga clean value=0,3,0,2
+(MidiIn tasten)
+(count (port tasten notes))
+;; @ 1 tasten notes (NoteOn 60 0.9)
+;; @ 1 tasten notes (NoteOn 62 0.9)
+;; @ 1 tasten notes (NoteOn 60 0.9)
+;; @ 5 tasten :gone
+```
+
 Tasten, Finger und Taster ebenso; ein Taster, der nicht gehalten ist, liefert nichts:
 
 ```fuga clean value=0,0,2

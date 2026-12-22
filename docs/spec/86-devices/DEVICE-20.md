@@ -54,10 +54,10 @@ def islands_reaching(facts):
 
 def audio_reads(facts):
     """(the island, the line, the device) for each place that reads the output audio of an AudioIn."""
-    mics = {d.items[1].text: d for d in facts.notes.get('devices', []) if d.items[0].text == 'AudioIn'}
+    mics = {given_name(d): d for d in facts.notes.get('devices', []) if d.items[0].text == 'AudioIn'}
     for name, places in islands_reaching(facts):
         for node in facts.notes.get('port-reads', []):
-            if [i.text for i in node.items[2:3]] == ['audio'] and node.items[1].text in mics and any(lies_in(node.path, p) for p in places):
+            if node.items[2].text == 'audio' and node.items[1].text in mics and any(lies_in(node.path, p) for p in places):
                 yield name, node.line, mics[node.items[1].text]
     for node in facts.notes.get('islands', []):
         for e in entries(island_head(node), ':in'):
@@ -68,8 +68,8 @@ def audio_reads(facts):
 def audio_stops(facts):
     for name, line, mic in audio_reads(facts):
         how = sample_clocked(name, facts)
-        if how == 'block' or how and number_option(mic, ':channels', 1) == 2:
-            leave_open(facts, 'sound-types', f'{mic.items[1].text} in Zeile {line}')
+        if how == 'block' or how and number_option(mic, ':channels') == 2:
+            leave_open(facts, 'sound-types', f'{given_name(mic)} in Zeile {line}')
 
 
 AFTER.append(audio_stops)

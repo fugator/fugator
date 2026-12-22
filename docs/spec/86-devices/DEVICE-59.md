@@ -62,7 +62,7 @@ def identity(tree):
 def one_device_twice(facts):
     ready = [d for d in facts.notes.get('devices', []) if set_up(d)]
     for d in ready:
-        others = [o.items[1].text for o in ready if o is not d and identity(o) == identity(d)]
+        others = [given_name(o) for o in ready if o is not d and identity(o) == identity(d)]
         if others:
-            yield Finding('E-GERAET-04', d.line, f'{d.items[1].text} und {others[0]} öffnen dasselbe Gerät')
+            yield Finding('E-GERAET-04', d.line, f'{given_name(d)} und {others[0]} öffnen dasselbe Gerät')
 ```

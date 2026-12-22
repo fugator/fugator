@@ -35,6 +35,14 @@ Eine Zahl ohne Punkt ist ein `Int`, wie überall, wo niemand einen `Float` erwar
 (osc)
 ```
 
+Nennt ein Programm einen eigenen Typ `OscMessage`, ist das ein anderer ([[MOD-05]]):
+
+```fuga finding=E-TYP-09@3
+(defrecord OscMessage (text String))
+(defop lies [(m OscMessage)] -> String m.text)
+(lies (osc "/a"))
+```
+
 Ein Raster und ein Wert auf der GPU gehen nicht hinein; zurück kommt ein Wert nur mit `readback` ([[GPU-11]]):
 
 ```fuga finding=E-TYP-09@1 size=2x1
@@ -66,7 +74,7 @@ class OscMessage:
         return self.address + (f"[{'|'.join(show_value(a) for a in self.arguments)}]" if self.arguments else '')
 
 
-HOLDS['OscMessage'] = lambda value, args, holds: isinstance(value, OscMessage) and not args
+HOLDS['OscMessage'] = lambda value, args, holds: isinstance(value, OscMessage)
 
 
 @typer('osc')

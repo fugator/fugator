@@ -20,6 +20,10 @@ Satz N83 zu F6, P13 ([[ADR-0124]]). `(par Color :at 1 :count 12)` belegt die Kan
 >>> channels(islands, 'licht', 0)[:4]
 [51, 102, 255, 0]
 ```
+```fuga clean value=() effects=[0.5]->licht.reihe
+(DmxOut licht :universe 1 :in [(reihe Float :at 1 :count 1)])
+(output licht.reihe (list 0.5))
+```
 ```fuga finding=E-TYP-07@2
 (DmxOut licht :universe 1 :in [(reihe Float :at 1 :count 3)])
 (output licht.reihe 0.5)

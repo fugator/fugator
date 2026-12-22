@@ -28,6 +28,13 @@ Satz N21 zu P4 ([[ADR-0124]]). Eine Island mit 120 Hz und `main` lesen `level`.
   (port mic audio))
 (hoeren)
 ```
+```fuga finding=E-TYP-09@3
+(AudioIn mic)
+(defop hoeren [] -> Float
+  (port mic audio))
+(defisland a :tick 60 :out [(x Float :init 0.0)] (send (hoeren) -> x))
+(hoeren)
+```
 ```fuga clean value=0.0
 (AudioIn mic)
 (port mic level)
@@ -42,5 +49,5 @@ def audio_elsewhere(facts):
     for name, line, mic in audio_reads(facts):
         if sample_clocked(name, facts) is None and line not in seen_:
             seen_.append(line)
-            yield Finding('E-TYP-09', line, f'audio liest nur eine Island im Sample- oder Block-Takt; hier liest man (port {mic.items[1].text} level)')
+            yield Finding('E-TYP-09', line, f'audio liest nur eine Island im Sample- oder Block-Takt; hier liest man (port {given_name(mic)} level)')
 ```

@@ -392,7 +392,7 @@ FITS = (':stretch', ':contain', ':cover')
 @scanner('output')
 def scan_output(node, scope, owner, facts):
     items = node.items
-    if len(items) not in (3, 5) or is_keyword(items[2]) or not (is_name(items[1]) or begins_with_name(items[1])) or items[3:] and not (
+    if len(items) not in (3, 5) or is_keyword(items[2]) or not (is_name(items[1]) or begins_with_name(items[1])) or len(items) == 5 and not (
             items[3].text == ':fit' and text_of(items[4]) in FITS):
         leave_open(facts, 'signatures', f'output in Zeile {node.line} ist nicht (output ziel wert) oder (output ziel wert :fit art)')
         return                                           # what stands under it is not read

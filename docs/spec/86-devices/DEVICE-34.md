@@ -21,6 +21,14 @@ Satz N34 zu P8 ([[ADR-0124]]). Die Bilder einer Kamera schreibt ein Drehbuch noc
 [[('1x1[(0.0 0.0 0.0 0.0)]', 'main')]]
 ```
 
+Eine Zeile des Drehbuchs mit etwas anderem als einem Bild kennt das Modell nicht:
+
+```fuga clean open=signatures ticks=2 size=2x1
+(Camera kamera :size [1 1])
+(output main (port kamera image))
+;; @ 1 kamera image 0.5
+```
+
 Ein Bild ist kein Wert für eine Lampe:
 
 ```fuga finding=E-LIFT-01@2
@@ -38,5 +46,5 @@ def image_shown(node, facts, seen_):
 
 
 GPU_FORMS['port'] = image_shown
-HOLDS[IMAGE] = lambda value, args, holds: isinstance(value, Raster) and len(value.size) == 2 and isinstance(value.texels[0], Color)
+HOLDS[IMAGE] = lambda value, args, holds: isinstance(value, Raster)
 ```

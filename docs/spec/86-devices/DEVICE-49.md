@@ -40,6 +40,13 @@ Satz N49 zu P11 ([[ADR-0124]]). Andere Quellen sind Filme und Dateien; bis sie d
 (ok? boxen)
 ```
 
+`ok?` und `ready?` sind `Bool`:
+
+```fuga finding=E-TYP-09@2
+(AudioIn mic)
+(+ 1 (ok? mic))
+```
+
 Eine Lampe ist kein Gerät, das Gerät heißt `licht`; und ein Bild-Ausgang liefert nichts. Was `ok?` an ihm sagt, ist offen (Kasten `output-status` in [[86-devices]]):
 
 ```fuga finding=E-GERAET-03@2

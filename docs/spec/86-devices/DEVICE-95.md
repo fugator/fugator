@@ -36,5 +36,5 @@ def entries_of_one_name(facts):
         names = [e.name.text for e in own_entries(d) or ()]
         for k, e in enumerate(own_entries(d) or ()):
             if e.name.text in names[:k]:
-                yield Finding('E-NAME-02', e.node.line, f'{d.items[1].text} hat schon einen Eintrag {e.name.text}')
+                yield Finding('E-NAME-02', e.node.line, f'{given_name(d)} hat schon einen Eintrag {e.name.text}')
 ```

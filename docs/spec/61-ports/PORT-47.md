@@ -38,6 +38,17 @@ Unter `:out` steht nichts, an das man ausgibt:
 (OscIn sensor :port 9000 :out [(abstand Float :init 3.0)])
 (output sensor.abstand 0.5)
 ```
+```fuga finding=E-PORT-04@2
+(Control hell :default 0.5)
+(output hell.wert 0.5)
+```
+
+An einer Deklaration, deren Art das Modell nicht kennt, hält es an:
+
+```fuga clean open=library
+(Fixture par :profile "par64")
+(output par.dimmer 0.5)
+```
 ```fuga finding=E-MODUL-01@1
 (use buehne)
 (output licht.front 0.5)
@@ -59,7 +70,7 @@ def no_such_entry(facts):
     devices = heads_in(facts).devices
     for node, target, how in named_targets(facts):
         device = target.partition('.')[0]
-        waits = device in devices and unfinished(devices[device]) or device not in devices and declaration_of(device, facts) is not None and not of_known_kind(device, facts)
+        waits = device in devices and unfinished(devices[device]) or declaration_of(device, facts) is not None and not of_known_kind(device, facts)
         if '.' in target and target not in heads_in(facts).sinks and not waits and not from_outside(node, facts):
             yield Finding('E-PORT-04', node.line, f'das Ziel {target} gibt es nicht')
 ```

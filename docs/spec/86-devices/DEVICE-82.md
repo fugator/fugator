@@ -22,6 +22,10 @@ Satz N82 zu P13 ([[ADR-0124]]).
 (ok? licht)
 ```
 ```fuga finding=E-GERAET-02@1
+(DmxOut licht :universe 1 :in [(front Bool :at 1) (hinten Float :at 2)])
+(ok? licht)
+```
+```fuga finding=E-GERAET-02@1
 (DmxOut licht :universe 1 :in [(front (Events Float) :at 1)])
 (ok? licht)
 ```
@@ -35,6 +39,13 @@ Was man an die Lampe ausgibt, hat ihren Typ:
 ```fuga clean value=() effects=1.0->licht.front
 (DmxOut licht :universe 1 :in [(front Float :at 1)])
 (output licht.front 1)
+```
+
+Das gilt auch für den Ausgang einer Island, der mit `:to` an die Lampe geht ([[PORT-45]]):
+
+```fuga finding=E-TYP-09@2
+(DmxOut licht :universe 1 :in [(front Float :at 1)])
+(defisland a :tick 60 :out [(hell String :to licht.front)] (send "an" -> hell))
 ```
 
 Ein Raster und ein Wert auf der GPU gehen an keine Lampe; zurück kommt ein Wert nur mit `readback` ([[GPU-11]]). Wo der Text es nicht zeigt, hält erst der Lauf an (Kasten `raster-signatures` in [[67-rasters]]):

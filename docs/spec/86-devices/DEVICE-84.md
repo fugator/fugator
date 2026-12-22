@@ -40,7 +40,8 @@ def channels(islands, device, time):
             for value in (v for when, v in islands.given.get(target, []) if when <= time):
                 lamps_ = list(value) if isinstance(value, Items) else [value]
                 levels = [x for lamp in lamps_ for x in levels_of(lamp)]
-                for c, x in zip(channels_of(sink.entry), levels + [0] * 512):
+                numbers = channels_of(sink.entry)
+                for c, x in zip(numbers, levels + [0] * len(numbers)):
                     out[c - 1] = out[c - 1] if x is None else x      # one that is not finite changes nothing (DEVICE-99)
     return out
 ```

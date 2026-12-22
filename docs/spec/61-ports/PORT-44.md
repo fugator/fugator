@@ -32,6 +32,10 @@ An einer Deklaration, deren Art das Modell nicht kennt, hält es an (Kasten `lib
 (Tracker kinect :device 1)
 (count (port kinect bodies))
 ```
+```fuga clean open=library
+(Venue Foyer (Surface boden) (Surface) (Output wand :display 1))
+(port boden lage)
+```
 ```fuga finding=E-MODUL-01@1
 (use sensorik)
 (port kinect bodies)

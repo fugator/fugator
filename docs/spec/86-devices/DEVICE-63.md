@@ -21,3 +21,16 @@ Auch ohne Angabe kann ein `:fallback` gelten: Im Modus `:installation` ist „di
 >>> [stands(islands, 'licht.front', SHOW.time(k)) for k in (0, 2, 4, 118)]
 [1.0, 0.5, 0.5, 0.5]
 ```
+
+Auch nach einem Swap, der nichts mehr an die Lampe ausgibt:
+
+```pycon
+>>> licht = '(DmxOut licht :universe 1 :in [(front Float :at 1)])\n'
+>>> s = begin(read(licht + '(output licht.front 0.5)'), {})
+>>> for k in range(2):
+...     if k == 1:
+...         s = SWAPS[0](s, read(licht + '1'), False)
+...     ticks = next_instant(s.islands, s.cells, s.done)
+>>> ticks, stands(s.islands, 'licht.front', SHOW.time(9))
+([('main', 1, [])], 0.5)
+```

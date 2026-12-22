@@ -57,5 +57,5 @@ def not_set_up(facts):
     for d in facts.notes.get('devices', []):
         missing = [word for word in DEVICES[d.items[0].text].needed if option(read_parts(d, 1)[1], word) is None]
         if missing:
-            yield Finding('W-HINWEIS-23', d.line, f'{d.items[1].text} ist nicht eingerichtet und darum nicht da; es fehlt {", ".join(missing)}')
+            yield Finding('W-HINWEIS-23', d.line, f'{given_name(d)} ist nicht eingerichtet und darum nicht da; es fehlt {", ".join(missing)}')
 ```

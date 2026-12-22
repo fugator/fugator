@@ -19,6 +19,13 @@ Satz N72 zu F5 ([[ADR-0124]]).
 (output wand (generate (rel 1.0) (fn [p] 1.0)))
 ```
 
+Mit einer `Venue` gibt es nur, was sie nennt, auch wenn sie nichts nennt:
+
+```fuga finding=E-PORT-04@2 size=1x1
+(Venue saal)
+(output main (generate (rel 1.0) (fn [p] 1.0)))
+```
+
 ## Modell
 
 ```python

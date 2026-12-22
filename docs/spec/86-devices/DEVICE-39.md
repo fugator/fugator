@@ -28,6 +28,11 @@ Satz N39 zu P5, P7 ([[ADR-0124]]).
 (defrecord TouchPoint (n Int))
 (let [t (TouchPoint :n 7)] t.n)
 ```
+```fuga clean value=8
+(use input :as in)
+(defrecord TouchPoint (n Int))
+(let [t (TouchPoint :n 7) finger (in/TouchPoint :id 1 :pos (vec2 0.5 0.5))] (+ t.n finger.id))
+```
 
 ## Modell
 

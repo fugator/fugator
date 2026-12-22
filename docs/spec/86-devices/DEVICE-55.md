@@ -31,6 +31,23 @@ Satz N55 zu E18 Regel 2 ([[ADR-0124]]). Ein Eintrag, der bleibt, behält seinen 
 ['0.5', '0.5']
 ```
 
+Auch einer, den ein Swap entfernt und der nächste wieder bringt, beginnt neu:
+
+```pycon
+>>> def after_swaps(programs, lines):
+...     s = begin(read(programs[0]), {}, text=programs[0] + lines)
+...     for program in programs[1:]:
+...         done = s.done['main'] + 2
+...         while s.done['main'] < done:
+...             next_instant(s.islands, s.cells, s.done)
+...         s = SWAPS[0](s, read(program), False)
+...     return [show_value(v) for _ in range(4) for n, v, e in next_instant(s.islands, s.cells, s.done) if n == 'main'][:2]
+>>> ohne = '(OscIn s :port 9000 :out [(x Float :init 3.0)])\n(port s x)'
+>>> mit = '(OscIn s :port 9000 :out [(x Float :init 3.0) (y Int :init 7)])\n[(port s x) (port s y)]'
+>>> after_swaps([mit, ohne, mit], '\n;; @ 1 s x 0.5\n;; @ 1 s y 4'), after_swaps([mit, mit, mit], '\n;; @ 1 s x 0.5\n;; @ 1 s y 4')
+(['[0.5|7]', '[0.5|7]'], ['[0.5|4]', '[0.5|4]'])
+```
+
 ## Modell
 
 ```python

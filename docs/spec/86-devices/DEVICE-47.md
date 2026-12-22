@@ -42,5 +42,5 @@ Eine `Duration` ist keine Zahl ([[TIME-05]]); eine Zahl in Sekunden macht `secon
 def eval_age(node, env, run):
     turn, g = run.island, node.items[1].text
     heard = since_heard(turn, g)
-    return Duration(turn.clock.time(turn.k) - turn.islands.since.get(g, 0) if heard is None else heard)
+    return Duration(turn.clock.time(turn.k) - turn.islands.since[g] if heard is None else heard)
 ```

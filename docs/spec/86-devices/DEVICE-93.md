@@ -13,8 +13,8 @@ decisions:
 Satz N93 zu P7 ([[ADR-0124]]). Eine Note mit der Stärke 0 wäre ein Loslassen ([[DEVICE-24]]); eine sehr leise wird darum nie zur 0.
 
 ```pycon
->>> [to_midi(m) for m in (Case('NoteOn', (60, 1.0)), Case('NoteOn', (60, 0.0)), Case('NoteOff', (60,)))]
-[('note-on', 60, 127), ('note-on', 60, 1), ('note-off', 60, 0)]
+>>> [to_midi(m) for m in (Case('NoteOn', (60, 1.0)), Case('NoteOn', (60, 0.0)), Case('NoteOff', (60,)), Case('NoteOff', (0,)))]
+[('note-on', 60, 127), ('note-on', 60, 1), ('note-off', 60, 0), ('note-off', 0, 0)]
 >>> [to_midi(Record('ControlChange', (('number', 7), ('value', x)))) for x in (0.0, 0.5, 2.0)]
 [('control', 7, 0), ('control', 7, 64), ('control', 7, 127)]
 >>> to_midi(Case('NoteOn', (128, 1.0)))

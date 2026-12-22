@@ -21,6 +21,10 @@ Satz N11 zu P1 ([[ADR-0124]]). Eine `Color` füllen die vier Zahlen ihrer Kanäl
 ['[]']
 >>> [str(v) for name, v in delivered(trees, '/farbe', [1.0, 0.5, 0.25, 1.0])], delivered(trees, '/farbe', [1.0, 0.5, 0.25])
 (['(1.0 0.5 0.25 1.0)'], [])
+>>> trees = read('''(OscIn a :port 9000 :out [(farbe Color :init (rgb 0.0 0.0 0.0)) (v Vec3 :init (vec3 0.0 0.0 0.0))
+...   (p IVec2 :init (ivec2 0 0)) (q IVec3 :init (ivec3 0 0 0))])''')
+>>> [(type(v).__name__, str(v)) for m in (('/farbe', [1, 0, 0, 1]), ('/v', [0.5, 1.0, 1.5]), ('/p', [1, 2]), ('/q', [1, 2, 3])) for name, v in delivered(trees, *m)]
+[('Color', '(1.0 0.0 0.0 1.0)'), ('Vector', '(0.5 1.0 1.5)'), ('Vector', '(1 2)'), ('Vector', '(1 2 3)')]
 ```
 
 Ein Port trägt den Vektor:
@@ -29,6 +33,11 @@ Ein Port trägt den Vektor:
 (OscIn tisch :port 9000 :out [(ort Vec2 :init (vec2 0.0 0.0))])
 (let [o (port tisch ort)] (+ o.x o.y))
 ;; @ 1 tisch ort (vec2 0.5 0.25)
+```
+```fuga clean open=signatures ticks=2
+(OscIn tisch :port 9000 :out [(ort Vec2 :init (vec2 0.0 0.0))])
+(let [o (port tisch ort)] (+ o.x o.y))
+;; @ 1 tisch ort (vec3 0.5 0.25 0.0)
 ```
 
 ## Modell
@@ -61,7 +70,7 @@ def filled(typ, args, found):
         return Items(items), args
     if name in NUMBERS:
         n, kind = NUMBERS[name]
-        parts = filled_in_order([Atom(kind, 0)] * n, args, found)
+        parts = filled_in_order([hidden(kind)] * n, args, found)
         return parts and ((Color if name == 'Color' else Vector)(tuple(parts[0])), parts[1])
     value = as_kind(args[0], name) if args else None
     return None if value is None else (value, args[1:])
