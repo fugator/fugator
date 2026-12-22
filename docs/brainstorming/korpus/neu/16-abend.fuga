@@ -6,7 +6,7 @@
 ;; Trifft: Hierarchie, History, Uebergang "von ueberall" mit Prioritaet, Zeit im Zustand mit Pause,
 ;;         parallele Automaten, Abstimmung zwischen Automaten, Reset einer ganzen Region.
 ;; Form:   nach Gruppe 1 (prev, fold, merge, for-each :key).
-;; Heutige Fassung von korpus/16-abend.fuga (16.12.2026): ein eigener Modulname; :init (Aus) am Port betrieb (PORT-07).
+;; Heutige Fassung von korpus/16-abend.fuga (16.12.2026): ein eigener Modulname; :init (Aus) am Port betrieb (PORT-07); seit ADR-0124 kein :from an op und ton-fertig, denn pult und klang deklariert nichts, dafuer :init false.
 (module neu.abend)
 (use core stage show)
 
@@ -65,8 +65,8 @@
 (defenum Saal (Auto) (Putzlicht))
 
 (defisland ablauf :tick 60
-  :in  [(op         (Events OpCmd) :from pult)
-        (ton-fertig Bool           :from klang)]     ; Kreis ueber zwei Islands: immer >= 1 Tick
+  :in  [(op         (Events OpCmd))
+        (ton-fertig Bool           :init false)]     ; Kreis ueber zwei Islands: immer >= 1 Tick
   :out [(betrieb Betrieb :init (Aus))
         (saal-level Float)]
 

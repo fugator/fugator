@@ -29,6 +29,13 @@ Mit einem Wert der CPU geht es:
 (glatt 1.0)
 ```
 
+Ein Operator, dessen Parameter selbst ein Raster ist, wird nicht geliftet ([[RASTER-31]]); er trägt sein `prev` auf dem Raster. Den Typ `(Texture Float)` kennt das Modell nicht, und es hält an (Kasten `library` in [[20-expressions]]):
+
+```fuga clean open=library size=2x1
+(defop echo [(bild (Texture Float))] -> (Texture Float) (let [x (max bild (prev x bild))] x))
+(echo (generate (rel 1.0) (fn [p] 1.0)))
+```
+
 So auch `abdunkeln` aus [[ENTER-05]], wenn es ein Raster bekommt; das zeigt die Regel dort.
 
 ## Modell
@@ -37,6 +44,6 @@ So auch `abdunkeln` aus [[ENTER-05]], wenn es ein Raster bekommt; das zeigt die 
 @rule('GPU-31')
 def lifted_state(facts):
     for call, defop in operator_calls(facts):
-        if any(shows_raster(a, facts) for a in call.items[1:]) and in_body(defop, state_places(facts), facts):
+        if any(shows_raster(a, facts) for a in call.items[1:]) and not takes_raster(defop) and in_body(defop, state_places(facts), facts):
             yield Finding('E-LIFT-02', call.line, 'ein Operator mit Zustand wird nicht geliftet; prev auf dem Raster')
 ```

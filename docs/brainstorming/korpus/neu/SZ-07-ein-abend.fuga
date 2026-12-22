@@ -4,10 +4,10 @@
      szenario.partikel szenario.rueckkopplung szenario.cues-und-takt szenario.live)
 ;; glut-akt, malen-akt und ringe-akt: die Akte als Operatoren aus diesen Modulen, ausgeschrieben in SZ-03, SZ-04 und SZ-06
 
-(OscIn  pult :port 8000)                       ; Inspizienz: Go, Anhalten, Weiter, Stop, Alarm, Entwarnung, Putz
-(DmxOut saal :universe 1)
+(OscIn  pult :port 8000 :out [(op (Events OpCmd) :at "/pult")])   ; Inspizienz: Go, Anhalten, Weiter, Stop, Alarm, Entwarnung, Putz
+(DmxOut saal :universe 1 :in [(licht Float :at 1)])
 (Camera kamera :device 0)
-
+(AudioOut speakers)
 (defenum OpCmd (Go) (Anhalten) (Weiter) (Stop) (Alarm) (Entwarnung) (Putz))
 (defenum Akt (Intro) (Malen) (Finale))
 (defrecord Lauf (akt Akt) (t Duration))        ; Zeit im Akt: ein Zähler, er steht in der Pause
@@ -72,7 +72,7 @@
                (let [v (if laeuft
                          (match akt
                            ((Intro)  (glut-akt zeit))                                         ; Szenario 3
-                           ((Malen)  (malen-akt (if (ok? kamera) (texture kamera) (blank (rel 1.0)))))  ; 4, ohne Kamera weiter
+                           ((Malen)  (malen-akt (if (ok? kamera) (port kamera image) (blank (rel 1.0)))))  ; 4, ohne Kamera weiter
                            ((Finale) (ringe-akt zeit)))                                       ; 1 und 6
                          (prev v (blank (rel 1.0))))]
                  v))
@@ -81,5 +81,5 @@
                ((Pause _) (|> show (dim 0.4) (over (text "Pause" :size 0.08))))
                ((Notfall) (fill (rel 1.0) (rgb 1.0 1.0 1.0)))
                (_         (fill (rel 1.0) (rgb 0.0 0.0 0.0))))]
-  (send (dmx-level (port ablauf licht)) -> saal)
+  (output saal.licht (port ablauf licht))
   (output main bild))

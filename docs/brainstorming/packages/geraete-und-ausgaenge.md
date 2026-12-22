@@ -742,3 +742,14 @@ Die Sätze zu den neun Karten gelten so, wie sie oben unter A stehen. Karte 1 ha
 ## Nachtrag 2, 22.12.2026, 19:33 UTC: der Bau
 
 Auf die Karte „Soll ich ‚Geräte und Ausgänge‘ jetzt bauen, mit deinen neun Antworten?“ hast du um 19:30:14 UTC „Ja, bauen“ gewählt. Regeln, Beispiele und Code kommen in den Pull Request 403. Die Karte fragte nur nach dem Bau; was ohne Karte entschieden wird, entscheidet weiter dein Merge.
+
+## Nachtrag 3, 22.12.2026, 21:00 UTC: vier Sätze, die der Bau gebraucht hat
+
+Beim Bauen fehlte an vier Stellen ein Satz. Jeder folgt aus Entschiedenem oder aus den Sätzen oben, hat keine Karte und steht in der Entscheidung einzeln; dein Merge entscheidet ihn.
+
+- **N105 (P9, P10)** „Was ein Gerät beim Verschwinden liefert, zählt für `ready?` und `age` nicht.“ Sonst wäre ein Mikrofon, das nie etwas sagte, nach dem Ausstecken `ready?`, denn nach N43 liefert es dann noch einmal Stille.
+- **N106 (W2)** „Liest `port` oder `:from` eine Deklaration, die keinen solchen Ausgang hat, meldet der Prüfer `E-PORT-03`.“ N60 nennt nur Namen, die nichts deklariert. `(port hell wert)` an einem Control und `(port boxen audio)` an einem `AudioOut` hielten sonst weiter an.
+- **N107 (F2)** „Ein `:init` unter `:out` eines Geräts ist umgebungsfrei; was dort liest, Zustand hat oder wirkt, meldet der Prüfer mit `E-FREI-01`.“ So gilt es an einer Island ([[PORT-22]]).
+- **N108 (F1, F6)** „Nennt ein Gerät zwei Einträge gleich, meldet der Prüfer `E-NAME-02`.“ So gilt es an einer Island ([[PORT-02]]).
+
+Eine Frage bleibt offen, [[NR-155]]: was `MidiOut` mit einer Note tut, deren Nummer über 127 oder unter 0 liegt. Das Modell hält dort an, wo es die Nachricht für das Kabel macht; was ein Programm rechnet, hängt daran nicht. Empfohlen ist: Sie geht nicht hinaus.

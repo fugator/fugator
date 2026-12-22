@@ -337,9 +337,17 @@ def main_outputs(trees, types=None):
     return out
 
 
+def declaring(trees):
+    """The declarations among these trees that have a name (TICK-05), and what a Venue names beside its Outputs, such
+    as (Surface wand …): what that is, the model does not know, and it stops at the Venue (box library)."""
+    own = [t for t in trees if is_declaration(t) and len(t.items) > 1]
+    inner = [e for t in own if t.items[0].text == 'Venue' for e in t.items[2:] if is_declaration(e) and len(e.items) > 1]
+    return own + [e for e in inner if e.items[0].text != 'Output']
+
+
 def declared_names(trees):
     """The names the declarations among these trees declare."""
-    return {text_of(t.items[1]) for t in trees if is_declaration(t) and len(t.items) > 1}
+    return {text_of(t.items[1]) for t in declaring(trees)}
 
 
 def with_main(trees, heads):
@@ -633,15 +641,15 @@ def shows(target, facts):
 
 
 def declaration_of(name, facts):
-    """The first declaration of this name on the top level (TICK-05)."""
-    return next((t for t in facts.top if is_declaration(t) and len(t.items) > 1 and text_of(t.items[1]) == name), None)
+    """The first declaration of this name (declaring)."""
+    return next((t for t in declaring(facts.top) if text_of(t.items[1]) == name), None)
 
 
 def of_known_kind(name, facts):
     """Does a declaration of a kind the model knows have this name, written as one? At any other it stops already (box
     library)."""
-    declared_as = declaration_of(name, facts)
-    return declared_as is not None and declared_as.items[0].text in SCANNERS and read_parts(declared_as, 1) is not None
+    found = declaration_of(name, facts)
+    return found is not None and len(found.path) == 1 and found.items[0].text in SCANNERS and read_parts(found, 1) is not None
 
 
 def named_targets(facts):

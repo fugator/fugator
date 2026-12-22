@@ -34,8 +34,8 @@ BUILTIN_TARGETS = ('show', 'system')
 
 
 def declared(target, facts):
-    """Is there a declaration of this name on the top level (TICK-05)?"""
-    return any(is_declaration(tree) and len(tree.items) > 1 and text_of(tree.items[1]) == target for tree in facts.top)
+    """Is there a declaration of this name (declaring in 61-ports)?"""
+    return target in declared_names(facts.top)
 
 
 def in_operator(node, facts):

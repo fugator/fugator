@@ -107,12 +107,6 @@ class NotLifted(Operator):
         return Operator.__call__(self, args, run, call)
 
 
-def typed_params(node):
-    """The parameters of a defop, positional and named, each as (name type ...)."""
-    positional, named = param_parts(defop_parts(node)[1])
-    return positional + [p for _, p in named]
-
-
 def liftable(node):
     """Are the types of the parameters and of the result of the defop written as Int, Float or Bool?"""
     types = [p.items[1] for p in typed_params(node)] + [defop_parts(node)[2]]

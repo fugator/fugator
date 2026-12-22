@@ -158,6 +158,17 @@ def shows_raster(node, facts, seen=()):
     return shown(node, facts, seen) in (2, 3)
 
 
+def typed_params(node):
+    """The parameters of a defop, positional and named, each as (name type ...)."""
+    positional, named = param_parts(defop_parts(node)[1])
+    return positional + [p for _, p in named]
+
+
+def takes_raster(defop):
+    """Has the defop a parameter of type Texture or Volume? Then a call does not lift it (RASTER-31)."""
+    return any(is_call(p.items[1]) and text_of(p.items[1].items[0]) in ('Texture', 'Volume') for p in typed_params(defop))
+
+
 AGGREGATED.append(shows_raster)
 ```
 

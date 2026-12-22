@@ -54,6 +54,13 @@ Zeigt der Text nicht, woraus das Raster ist, hält erst der Lauf an (Kasten `ras
 (output main (reset-when false (generate (rel 1.0) (fn [p] 1))))
 ```
 
+Eine Farbe, die aus etwas entsteht, das nur die Bibliothek kennt, kann über einem Raster ein Raster sein; darum meldet der Prüfer sie nicht:
+
+```fuga open=library size=2x1
+(let [bild (film "wolken.mp4")]
+  (output main (over bild (rgb 1.0 0.0 0.0))))
+```
+
 ## Modell
 
 ```python
@@ -63,9 +70,20 @@ def for_a_picture(sink, value, got, node, t):
         typ, dims = seen(got, t), shown(value, t.facts) if value is not None else None
         raster = is_raster(typ) or dims in (2, 3)
         texel = generated_by(value, t) if raster else None
+        if not raster and value is not None and rests_on_unknown(value, t):
+            return
         if not (raster or typ == ANY and dims is None) or dims == 3 or texel is not None and texel not in (FLOAT, COLOR, ANY):
             t.report('E-TYP-09', node.line, 'ein Bild-Ausgang nimmt ein Raster aus Color oder Float mit zwei Achsen')
     t.at_end.append(check)
+
+
+def rests_on_unknown(node, t):
+    """Has an argument of this value a type only the library knows? Lifted over it, the value may be a raster."""
+    source = bound_expression(node, t.facts) if is_name(node) else node
+    if not is_call(source):
+        return False
+    args = [(a, seen(t.types[a.path], t)) for a in source.items[1:] if a.path in t.types and shown(a, t.facts) is None]
+    return any(typ == ANY or not is_raster(typ) and rests_on_unknown(a, t) for a, typ in args)
 
 
 def generated_by(node, t):
