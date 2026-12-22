@@ -771,7 +771,9 @@ Wo der Text ein Raster neben einem anderen Wert zeigt, hält das Modell an, eben
 
 ```fuga clean open=raster-signatures size=2x1
 (if false
-  (let [s (prev (generate (rel 1.0) (fn [p] 1.0)) 0.0)] 1)
+  (let [r (generate (rel 1.0) (fn [p] 1.0))
+        s (prev r 0.0)]
+    1)
   2)
 ```
 

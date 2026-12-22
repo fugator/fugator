@@ -500,6 +500,15 @@ Ebenso bei den Namen aus [[78-math]], [[79-poses]] und [[81-animation]] und bei 
   (list 1.0))
 ```
 
+Ebenso an einem Port ([[PORT-17]]):
+
+```fuga finding=E-TYP-09@3
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (send
+    0.5 -> n))
+(port a n)
+```
+
 Bei benannten Parametern ebenso, je Paar am Wert:
 
 ```fuga finding=E-TYP-09@3
