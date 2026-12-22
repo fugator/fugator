@@ -33,6 +33,6 @@ Die Seiten sind `Int`; ein `Float` nehmen die Typen nicht an:
 def eval_vox(node, env, run):
     sides = [evaluate(a, env, run) for a in node.items[1:]]
     if not all(is_int(n) for n in sides):
-        not_modelled('raster-signatures', f'vox in Zeile {node.line} mit {", ".join(show_value(n) for n in sides)}')
+        not_modelled('raster-signatures', f'{node.items[0].text} in Zeile {node.line} mit {", ".join(show_value(n) for n in sides)}')
     return Size(tuple(max(1, n) for n in sides))
 ```

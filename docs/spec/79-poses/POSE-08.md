@@ -62,6 +62,7 @@ Steht der Typ des Punkts erst später fest und kennt ihn nur die Bibliothek, sag
 
 ```python
 library_calls('place')
+TAKES['place'] = (POSE, (VEC2, VEC3))
 
 
 @typer('place')
@@ -82,7 +83,7 @@ def point_type(v, node, t):
 
 @form('place')
 def eval_place(node, env, run):
-    e, v = library_values('place', node, env, run)
+    e, v = typed_values('place', node, env, run)
     return Vector(at_pose(e, in_space(v)))
 
 

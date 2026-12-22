@@ -38,7 +38,7 @@ fixed_call('turn', (VEC3, FLOAT), QUAT)
 
 @form('turn')
 def eval_turn(node, env, run):
-    axis, w = library_values('turn', node, env, run)
+    axis, w = typed_values('turn', node, env, run)
     q = turn_about_nothing(axis)
     if q is None:
         open_question('NR-77', f'sin und cos für turn in Zeile {node.line}')

@@ -84,6 +84,42 @@ An einer Kurve aus `Pose`, deren `pos` ein `Vec3` ist, gibt es darum auch kein `
   r.x)
 ```
 
+Dasselbe gilt für ein Ziel aus `:into`, das aus einem `Quat` entstand ([[DRAW-91]], [[DRAW-92]]), und mit `:depth true`: Er ist ein Record, also hat jeder seiner Werte einen Namen ([[DRAW-88]]):
+
+```fuga clean value=2x2[0.21875;0.21875|0.46875;0.46875] size=2x2
+(let [q (Quat :w 1.0 :x 0.5 :y 0.25 :z 0.0)
+      m (mesh [(vec2 -1.0 -1.0) (vec2 1.0 -1.0) (vec2 0.0 1.0)])
+      z (draw m :fragment (fn [f i] q))
+      y (draw m :into z :fragment (fn [f i] q))]
+  y.x)
+```
+
+```fuga finding=E-ZEICHNEN-08@4 size=2x2
+(let [q (Quat :w 1.0 :x 0.5 :y 0.25 :z 0.0)
+      m (mesh [(vec2 -1.0 -1.0) (vec2 1.0 -1.0) (vec2 0.0 1.0)])
+      z (draw m :fragment (fn [f i] q))]
+  (draw m :into z :fragment (fn [f i] 1.0)))
+```
+
+```fuga clean value=2x2[8.0;8.0|8.0;8.0] size=2x2
+(let [q (Quat :w 1.0 :x 0.5 :y 0.25 :z 0.0)
+      r (draw (mesh [(vec2 -1.0 -1.0) (vec2 1.0 -1.0) (vec2 0.0 1.0)]) :depth true :fragment (fn [f i] q))]
+  r.depth)
+```
+
+Das Feld `rot` einer `Pose` trägt kein Raster ([[DRAW-86]]):
+
+```fuga finding=E-ZEICHNEN-08@1 size=2x2
+(draw (mesh [(vec2 -1.0 -1.0) (vec2 1.0 -1.0) (vec2 0.0 1.0)]) :fragment (fn [f i] (pose)))
+```
+
+Eine eigene Instanz von `Lerp` für `Quat` übergeht `sample` wie die für einen eigenen Record ([[RASTER-75]]):
+
+```fuga finding=W-HINWEIS-17@2 open=library size=2x1
+(instance Lerp Quat (lerp [a b w] (if (< w 0.5) a b)))
+(sample (generate (rel 1.0) (fn [p] (Quat :w 1.0 :x 0.5 :y 0.25 :z 0.0))) (vec2 0.5 0.5))
+```
+
 Ein `Quat` hat kein `pos` und ist darum kein Eckpunkt ([[DRAW-07]]):
 
 ```fuga finding=E-ZEICHNEN-01@1

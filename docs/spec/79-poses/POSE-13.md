@@ -36,7 +36,7 @@ fixed_call('invert', (POSE,), POSE)
 
 @form('invert')
 def eval_invert(node, env, run):
-    return inverted(*library_values('invert', node, env, run))
+    return inverted(*typed_values('invert', node, env, run))
 
 
 def inverted(e):

@@ -160,7 +160,13 @@ AFTER.append(option_stops)
 (Control hell :default 0.5 :range [0 (port a n)])
 ```
 
-Den `:default`, die Grenzen und `:slew` rechnet der Prüfer, wo ihre Typen passen ([[SRC-12]], [[SRC-13]], [[SRC-17]]); `numbers_of` gibt ihre Werte oder nichts. Wo `:range` oder `:slew` steht, ist der `:default` eine Zahl; sonst hält das Modell an.
+Den `:default`, die Grenzen und `:slew` rechnet der Prüfer, wo ihre Typen passen ([[SRC-12]], [[SRC-13]], [[SRC-17]]); `numbers_of` gibt ihre Werte oder nichts. Wo `:range` oder `:slew` steht, ist der `:default` eine Zahl; sonst hält das Modell an. Ohne beide kann er auch etwas anderes sein, etwa ein Enum wie im Korpus ([[ENUM-02]]); vor der ersten Nachricht aus `show` liest `control` ihn ([[PORT-29]]):
+
+```fuga clean value=(Ruhe),(Ruhe),(Ruhe)
+(defenum Modus (Ruhe) (Sturm))
+(Control modus :default (Ruhe))
+(control modus)
+```
 
 ```python
 def numbers_of(node, facts):
@@ -267,6 +273,14 @@ Nach einem Swap geht `:slew` von dem aus, was `show` zuletzt von dem Control ges
 ![[NR-99]]
 
 Dass `show` ein Control nur sendet, wenn sich sein Wert ändert, ändert nicht, was ein Leser liest: Mit `:latest` liest er die letzte Nachricht, und `:read :all` gibt es an einem Control nicht ([[PORT-41]]; [[ADR-0091]], T3).
+
+Sehen lässt es sich nur an dem, was `show` sendet: das Control in seinem ersten Tick, danach erst wieder, wenn der Fader es bewegt, hier in Tick 2 ([[PORT-24]]):
+
+```pycon
+>>> islands = islands_of(read('(Control c :default 0.5) (control c)'), {'c': {2: 0.75}})
+>>> [show_sends(islands, k) for k in range(4)]
+[[('c', 0.5)], [], [('c', 0.75)], []]
+```
 
 ## Trigger
 
@@ -384,8 +398,10 @@ def script_line(n, line, words, before):
     port = None
     if kind in ('device', 'island'):
         port, _, rest = rest.strip().partition(' ')
-        names = DEVICES[tree.items[0].text] if kind == 'device' else [e.name.text for e in entries(island_head(tree), ':in')]
-        if port not in names:
+        head = island_head(tree) if kind == 'island' else None
+        inputs = entries(head, ':in') if head is not None else None    # an island not written so has E-FORM-03 (FORM-01)
+        names = DEVICES[tree.items[0].text] if kind == 'device' else None if inputs is None else [e.name.text for e in inputs]
+        if names is not None and port not in names:
             raise ValueError(f'Zeile {n}: {word} hat keinen ' + ('Ausgang ' if kind == 'device' else 'Eingang ') + port)
     try:
         written = read('\n' * (n - 1) + rest)
@@ -435,6 +451,14 @@ Traceback (most recent call last):
 ValueError: Zeile 5: ein Drehbuch steht nicht in einem Block mit Trennzeilen
 ```
 
+Ist der Kopf der Island nicht so geschrieben, wie [[60-islands]] ihn liest, prüft die Zeile ihren Eingang nicht; den Fehler meldet der Prüfer an der Island (`E-FORM-03`, [[FORM-01]]):
+
+```fuga finding=E-FORM-03@2
+(defisland a :tick 60 :out [(x Int :init 0)] (send 1 -> x))
+(defisland b :tick 60 :in [(x Int :from )a] x)
+;; @ 1 b x 5
+```
+
 Wenn ein Lauf beginnt, rechnet das Modell die Werte des Drehbuchs: Ein Fader steht ab Tick `k` auf seinem Wert, und was `show` an einen Eingang schickt oder ein Trigger auslöst, sendet `show` in ihrem Tick `k` (`show_sends`). Was `faders=` an `island_values` sagt, gilt wie eine Zeile für einen Fader ([[61-ports]]); was dort steht, liest das Modell wie ein Literal ([[NUM-10]]). Ein Wert hat die Art des Ports, an den er geht, wie ein gesendeter Wert ([[PORT-17]]).
 
 Was ein Gerät liefert, kann das Modell noch nicht zustellen: Der einzige Ausgang, den es kennt, ist `pen` vom Typ `(Events PenEvent)`, und Werte dieses Typs kennt das Modell erst mit den Typen von [[SRC-04]]; die Art eines solchen Ports kennt das Modell nicht ([[PORT-17]]). An einer Zeile für ein Gerät hält der Lauf darum an ([[SRC-06]]).
@@ -476,7 +500,8 @@ def script_value(islands, line, own):
         if open_ not in own:
             box, _, what = open_.partition(': ')
             not_modelled(box, what)
-    return evaluate(value, defined_env(islands.trees), Run({}, {}, island=turn_of(islands, 'show', line.k, ())))
+    trees = tuple(islands.trees) + (written,)          # the types tell [7], a list, from (list Int), a type (COLL-05)
+    return evaluate(value, defined_env(islands.trees), Run({}, {}, types=types_of(trees), island=turn_of(islands, 'show', line.k, ())))
 
 
 def checked(trees):
@@ -493,6 +518,14 @@ Der Prüfer liest einen Wert wie einen Ausdruck des Programms in der Zeile des D
 ```pycon
 >>> island_values('(defop doppelt [(x Float)] -> Float (* 2.0 x))\n(Control c :default 0.0)\n(control c)\n;; @ 1 c (let [h 0.125] (doppelt h))', 'main', 2)
 [0.0, 0.25]
+```
+
+Eine Liste mit einem Element ist eine Liste wie in einem Ausdruck des Programms ([[COLL-05]]), kein Typ:
+
+```fuga clean value=0,1,1
+(Control leute :default (list Int))
+(count (control leute))
+;; @ 1 leute [7]
 ```
 
 

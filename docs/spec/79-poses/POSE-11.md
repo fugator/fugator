@@ -40,7 +40,7 @@ fixed_call('compose', (POSE, POSE), POSE)
 
 @form('compose')
 def eval_compose(node, env, run):
-    return composed(*library_values('compose', node, env, run))
+    return composed(*typed_values('compose', node, env, run))
 
 
 def composed(a, b):

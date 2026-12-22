@@ -68,6 +68,6 @@ def type_project(node, t):
 @form('project')
 def eval_project(node, env, run):
     (p, e), options = call_parts(node)
-    camera = evaluate(options[':camera'], env, run) if ':camera' in options else None
-    return met(view_for(camera, node), evaluate(p, env, run), evaluate(e, env, run))
+    camera = arrived(evaluate(options[':camera'], env, run), CAMERA, node) if ':camera' in options else None
+    return met(view_for(camera, node), arrived(evaluate(p, env, run), VEC2, node), arrived(evaluate(e, env, run), POSE, node))
 ```

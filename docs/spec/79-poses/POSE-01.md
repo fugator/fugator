@@ -46,6 +46,6 @@ fixed_call('cross', (VEC3, VEC3), VEC3)
 
 @form('cross')
 def eval_cross(node, env, run):
-    a, b = library_values('cross', node, env, run)
+    a, b = typed_values('cross', node, env, run)
     return Vector(v_cross(a.components, b.components))
 ```

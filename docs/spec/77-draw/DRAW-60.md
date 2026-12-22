@@ -55,6 +55,6 @@ def grown(points, g):
 
 def point_between(p, q, s):
     """The point at s on the straight piece from p to q: place, width, colour and length linear between them."""
-    color = None if p[2] is None else Color(tuple(f_add(a, f_mul(f_sub(b, a), s)) for a, b in zip(p[2].channels, q[2].channels)))
+    color = Color(tuple(f_add(a, f_mul(f_sub(b, a), s)) for a, b in zip(p[2].channels, q[2].channels)))
     return (on_line(p[0], q[0], s), f_add(p[1], f_mul(f_sub(q[1], p[1]), s)), color, f_add(p[3], f_mul(f_sub(q[3], p[3]), s)))
 ```

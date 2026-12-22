@@ -52,14 +52,14 @@ Zeigt der Text nicht, mit welcher Art `draw` mischt, weiß der Prüfer nicht, ob
 @rule('DRAW-44')
 def one_probe_replaces(facts):
     t = typing(facts)
-    for node, value in facts.notes.get('drawn', []):
+    for node, value in drawn_values(facts):
         kinds = {name: kind_of_type(typ, t) for name, typ in fields_drawn(value, t).items()}
         ones = [name for name, kind in kinds.items() if kind is not None and one_probe(kind)]
         blend = blend_shown(node, facts)
         if ones and blend is None:
             leave_open(facts, 'raster-signatures', f'mit welcher Art draw in Zeile {node.line} mischt')
         elif ones and blend != ':replace':
-            yield Finding('E-ZEICHNEN-03', node.line, f'das Feld {ones[0]} hat einen Probepunkt und geht nur mit :blend :replace')
+            yield Finding('E-ZEICHNEN-03', node.line, f'{"das Raster" if ones[0] is None else "das Feld " + ones[0]} hat einen Probepunkt und geht nur mit :blend :replace')
 
 
 def blend_shown(node, facts):

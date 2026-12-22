@@ -4,7 +4,7 @@ description: Merge pull requests of the Fugator repository because Johannes aske
 ---
 # Merge a change on Johannes' word
 
-An agent merges a pull request of any class when Johannes asks for exactly that one by its number (`docs/decisions/ADR-0015.md`), or with "merge all" for the open merge list it stands on (`docs/decisions/ADR-0034.md`). The sentences of these decisions hold; this skill is the way to keep them, and where they disagree with it, the decisions hold. A merge that keeps their sentences counts as Johannes' merge, and for class C it is the decision. Any other merge by an agent is not his and decides nothing: if you made one, tell him at once.
+An agent merges a pull request of any class when Johannes asks for exactly that one by its number (`docs/decisions/ADR-0015.md`), or with "merge all" for the open merge list it stands on (`docs/decisions/ADR-0034.md`). Several that he asked for may go to `main` together (`docs/decisions/ADR-0116.md`). The sentences of these decisions hold; this skill is the way to keep them, and where they disagree with it, the decisions hold. A merge that keeps their sentences counts as Johannes' merge, and for class C it is the decision. Any other merge by an agent is not his and decides nothing: if you made one, tell him at once.
 
 ## Name it
 
@@ -68,3 +68,30 @@ These steps keep `docs/decisions/ADR-0034.md`; the sentences named are its own. 
     His word no longer covers a pull request that dropped out, even if its checks pass later; it can go on a later list. Go on with the rest (sentence 14).
 21. **`main` fails** (sentence 15). If during the run a run of a check on the last commit of `main` ends with any conclusion other than `success`, even if a later attempt passed, or one hour after that commit came onto `main` not every check that runs there has finished without error, every pull request not yet merged drops out: tell Johannes at once. Read every attempt with `?filter=all` as in step 20; the checks are the jobs named in step 19, a `skipped` one such as `risk` did not run, and `recheck` does not count.
 22. **Trace and report** (sentences 14 and 16). Comment and commit message (steps 10 and 11) give his wording as he wrote or chose it, its date and time, and when you showed him the list. If you commented and then did not merge, say so on the pull request. When every pull request of the list is merged or has dropped out, the run ends: name each one that dropped out, with its reason. Only then show a new list.
+
+## Several pull requests together
+
+These steps keep `docs/decisions/ADR-0116.md`; the sentences named are its own. Steps 1 to 6, 10, 13 and 14 hold for each pull request that is brought, steps 7 and 9 for the one that brings them. Step 8 does not hold: if `main` moved, build again (step 25).
+
+23. **Collect** (sentences 2 and 3). Take pull requests that are finished but for the checks on their last commit: what `work-on-issue` steps 9 to 13 ask for has run, the full `check` before the pull request included; the review is worked in, the seal is set, the class is computed, the text is complete. A draft is fine. Each must merge without conflict into `main` and those before it (`git merge-tree --write-tree --name-only <commit> <commit>` lists the files in conflict). One that stands on another comes after it, and never without it; otherwise the smaller number comes first. One with a conflict waits until whoever owns it has resolved it and named the new commit.
+24. **His word comes first,** because the message of each commit gives it (sentence 4). Each pull request is named to him as step 1 says, by you or by the agent that owns it. One card may ask for all, if its answer names every number, such as "merge PR 343, 347 und 349"; say that he can leave one out by writing the others.
+25. **Build** a branch on the last commit of `main` with one commit for each. First look at each pull request at GitHub: it is open, its last commit, its class and its section "For Johannes" are those named to him, and he has not taken his word back; otherwise it drops out (sentence 5). The trees come from real merges, so a pull request that stands on another gives no conflict. `<commit>` is the one named to him:
+
+    ```
+    git fetch origin main <branch of each pull request>
+    git switch --detach origin/main; last=$(git rev-parse HEAD)
+    # for each pull request, in order:
+    git rev-list --no-merges <commit> --not HEAD   # only its own commits, or it brings another's: leave it out
+    git merge --no-edit <commit>                   # a conflict: git merge --abort, leave it out, skip the next line
+    last=$(git commit-tree 'HEAD^{tree}' -p "$last" -F <message>)
+    # at the end:
+    git switch -c merge/<date>-<slug> "$last"
+    ```
+
+    The first line of a message is `<title of the pull request> (#<n>)`; then follow what step 10 says, with the commit named to him, and `Closes #<issue>`.
+26. Run `python model/spec.py check --no-drivers`, push the branch and open a pull request that is not a draft. Its title begins with `merge:` and names the numbers; its text lists each with commit, class and his words, and says that it brings nothing else.
+27. **While it runs,** no agent brings anything else to `main` (sentence 6). If a check fails, find the pull request it comes from; if several fail only together, take the last of them. Compare also what `risk` says with what each of them named to him. That one drops out, and with it what stands on it (sentence 5): tell Johannes which and why, close the pull request that brings them, and build a new branch and a new pull request without it. His word for one that dropped out goes on only as step 6 says.
+28. **Merge** when step 7 holds and, for each pull request that is brought, what you looked at in step 25 still holds. Comment on each as step 10 says, then
+    `gh api -X PUT repos/{owner}/{repo}/pulls/<n>/merge -f merge_method=rebase -f sha=<head sha>`.
+    GitHub writes the commits anew, with the same messages.
+29. Close each pull request that was brought with a comment that names its commit on `main`; it counts as merged (sentence 4). Tell the agents that own them, and tell Johannes.

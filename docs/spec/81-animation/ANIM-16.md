@@ -37,6 +37,14 @@ Satz N37 ([[ADR-0105]], F8), wie `fit-curve` ([[DRAW-73]]). Aus vielen Schlüsse
 (fit-anim (list 1.0 2.0) :tolerance 0.1)
 ```
 
+Einen Wert auf der GPU als `:tolerance` sieht der Prüfer nicht; das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]):
+
+```fuga clean open=raster-signatures
+(defrecord Wert (t Duration) (v Float))
+(fit-anim (list (Wert :t (seconds 0) :v 0.0) (Wert :t (seconds 1) :v 1.0))
+          :tolerance (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
+```
+
 ```fuga clean
 (defrecord Wert (t Duration) (v Float))
 (fit-anim (list (Wert :t (seconds 0) :v 0.0) (Wert :t (seconds 1) :v 1.0)) :tolerance 0.1)
@@ -64,7 +72,8 @@ def type_fit_anim(node, t):
 @form('fit-anim')
 def eval_fit_anim(node, env, run):
     (xs,), options = call_parts(node)
-    return Anim(tuple(fitted_keys(elements(evaluate(xs, env, run), node), evaluate(options[':tolerance'], env, run))))
+    e = arrived(evaluate(options[':tolerance'], env, run), FLOAT, node)
+    return Anim(tuple(fitted_keys(elements(evaluate(xs, env, run), node), e)))
 
 
 def fitted_keys(xs, e):

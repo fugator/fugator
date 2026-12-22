@@ -47,6 +47,18 @@ Was `(Some k)` hält, liest ein `match`:
 (match (anim-at (anim (list (Wert :t (seconds 0) :v 1.0))) (seconds 2)) ((Some k) k.v) (_ 0.0))
 ```
 
+Im Delegate von `generate` kennt der Prüfer den Typ von `p` nicht, und einen Wert auf der GPU sieht er nicht; ist eines davon keine Animation oder keine `Duration`, hält das Modell beim Rechnen an, wie bei den Posen ([[79-poses]]):
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (match (anim-at p (seconds 1)) ((Some k) 1.0) (_ 0.0))))
+```
+
+```fuga clean open=raster-signatures
+(defrecord Wert (t Duration) (v Float))
+(let [q (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0)]
+  (match (anim-at (anim [(Wert :t (seconds 0) :v 1.0)]) q) ((Some k) k.v) (_ 0.0)))
+```
+
 ## Modell
 
 ```python
@@ -66,6 +78,8 @@ def type_anim_at(node, t):
 @form('anim-at')
 def eval_anim_at(node, env, run):
     a, x = library_values('anim-at', node, env, run)
+    if not isinstance(a, Anim) or not isinstance(x, Duration):      # the type of p in a delegate the checker does not know
+        not_modelled('raster-signatures', f'anim-at mit {show_value(a)} und {show_value(x)} in Zeile {node.line}')
     if not a.keys:
         return Case('None', ())
     piece = piece_at(a, x)
