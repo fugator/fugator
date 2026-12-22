@@ -131,7 +131,7 @@ Der Prüfer hält dort an, wo er das Raster sieht, auch wenn der Aufruf nie läu
   1)
 ```
 
-Ein Wert auf der GPU ist ein Raster ohne Dimension ([[66-gpu]]) und hat den Typ seines Texels; der Prüfer sieht ihn nicht. Über einem Raster kennen die Namen des Pakets von [[ADR-0088]], die keine Operatoren aus [[20-expressions]] sind, nur die Bibliothek, und ob sie Texel-Operatoren sind ([[RASTER-31]]), sagt kein Satz. Kommt beim Rechnen ein Wert auf der GPU an einen von ihnen, der mit ihm rechnet, in diesem Kapitel oder in [[74-time]], hält das Modell darum an, wie über einem Raster, auch im GPU-Körper; `Some` und `or-else` rechnen nicht mit ihm, sie halten ihn, wie ein Raster ([[LIB-44]]):
+Ein Wert auf der GPU ist ein Raster ohne Dimension ([[66-gpu]]) und hat den Typ seines Texels; der Prüfer sieht ihn nicht. Über einem Raster kennen die Namen des Pakets von [[ADR-0088]], die keine Operatoren aus [[20-expressions]] sind, nur die Bibliothek, und ob sie Texel-Operatoren sind ([[RASTER-31]]), sagt kein Satz. Kommt beim Rechnen ein Wert auf der GPU an einen von ihnen, der mit ihm rechnet, in diesem Kapitel oder in [[74-time]], hält das Modell darum an, wie über einem Raster, auch im GPU-Körper; `Some` rechnet nicht mit ihm, es hält ihn nur, und `or-else` gibt ihn wieder heraus:
 
 ```fuga clean open=library
 (let [q (generate (vox 2 1 1) (fn [p] 0.75))]
@@ -157,6 +157,12 @@ Ebenso an `mix`, das rechnet wie `lerp` ([[LIB-29]]):
 
 ```fuga clean open=library
 (mix (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 1.0 0.5)
+```
+
+Als Gewicht von `mix` sieht der Prüfer auch ein Raster nicht; das Modell hält ebenso an:
+
+```fuga clean open=library
+(mix 0.0 1.0 (generate (vox 2 1 1) (fn [p] 0.5)))
 ```
 
 Ebenso am Wert von `sample`, auch er ein Wert auf der GPU:
@@ -524,6 +530,12 @@ Im Delegate von `generate` kennt der Prüfer den Typ von `p` nicht (Kasten `rast
 ![[LIB-44]]
 
 ![[LIB-45]]
+
+Den Typ eines Werts auf der GPU kennt der Prüfer nicht. Kommt einer an `or-else` an, wo eine `Option` stehen muss, hält das Modell beim Rechnen an (Kasten `raster-signatures` in [[67-rasters]]):
+
+```fuga clean open=raster-signatures
+(or-else (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 0.5)
+```
 
 ## Listen
 
