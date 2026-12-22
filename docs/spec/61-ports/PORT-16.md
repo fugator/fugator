@@ -5,7 +5,7 @@ title: "Den eigenen Ausgang lesen"
 status: decided
 decisions:
   - "[[ADR-0056]]"
-implementation: "`own_output`, das `read_port` in [[PORT-04]] zuerst aufruft, hält im Sample-Takt mit Blöcken an [[NR-76]] an; sonst geht jede Nachricht an jede Island, auch an ihren Sender, und [[ISLAND-03]] stellt sie an einen späteren Tick zu"
+implementation: "jede Nachricht geht an jede Island, auch an ihren Sender, und [[ISLAND-03]] stellt sie an einen späteren Tick zu; im Sample-Takt mit Blöcken nimmt `arrival` für die eigene Nachricht die Uhr aus [[ISLAND-36]]"
 ---
 # PORT-16 Den eigenen Ausgang lesen
 
@@ -21,14 +21,4 @@ Das Beispiel des Dokuments: `a` sendet 1, 2, 3; `main` liest es jeweils einen Ti
 (port a n)
 ```
 
-## Modell
-
-Rechnet die Island im Sample-Takt mit Blöcken von mehr als einem Sample ([[ISLAND-22]]), ginge ihre Nachricht nach [[ISLAND-32]] erst an das erste Sample des nächsten Blocks; nach E13 ändert die Blockgröße innerhalb der Island nichts am Ergebnis. Was ein Sample dann von ihrem eigenen Ausgang liest, fragt [[NR-76]], und das Modell hält an, sobald es ihn liest:
-
-```python
-def own_output(turn, sender, port, reader):
-    """NR-76: an island on the sample clock with blocks of more than one sample reads its own output."""
-    if sender == turn.name and turn.clock.block > 1:
-        open_question('NR-76', f'die Island {sender} liest in Zeile {reader.line} ihren eigenen Ausgang {port}, '
-                               f'in Blöcken von {turn.clock.block} Samples')
-```
+Rechnet die Island im Sample-Takt mit Blöcken von mehr als einem Sample ([[ISLAND-22]]), liest sie ihren eigenen Ausgang so, wie sie ihn mit Blöcken von einem Sample läse ([[ISLAND-36]]).

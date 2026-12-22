@@ -551,7 +551,7 @@ SCANNERS['prev'] = resizing(SCANNERS['prev'])
 
 ## Islands außer `main`
 
-Das Modell kennt Islands ([[60-islands]]), aber eine Bezugsgröße nur für `main`, und ob eine `:exact`-Island GPU-Zustand, einen GPU-Pool oder `readback` hat, prüft es nicht. Ebenso wenig kennt es die Bezugsgröße dort, wo der `:default` eines `Control` gerechnet wird ([[NR-73]]).
+Das Modell kennt Islands ([[60-islands]]), aber eine Bezugsgröße nur für `main`, und ob eine `:exact`-Island GPU-Zustand, einen GPU-Pool oder `readback` hat, prüft es nicht. Ebenso wenig kennt es die Bezugsgröße dort, wo der Host den `:default` eines `Control` auswertet ([[PORT-37]]).
 
 > [!missing] island-rasters
 > Raster und GPU in einer Island außer `main`: ihre Bezugsgröße aus `:size` am Kopf oder aus ihrem ersten Ausgang ([[RASTER-16]], [[ISLAND-12]]), `(rel k)` in ihr ([[RASTER-17]]) und was in einer `:exact`-Island nicht geht ([[GPU-32]], [[GPU-52]], [[GPU-64]], [[GPU-65]], [[GPU-66]]). Das Modell hält an `:size` am Kopf einer Island an und an jeder Island außer `main` und jedem `:default` eines `Control`, die in ihrem Kopf, in ihrem Körper oder über einen Aufruf ein `(rel k)`, einen Wert auf der GPU oder `readback` erreichen. Wo der Text einen Befund verlangt, etwa `E-GROESSE-02` an `(rel k)` in einer Island ohne `:size` und ohne Ausgang ([[RASTER-17]]), zeigt ihn das Modell deshalb nicht.
@@ -817,6 +817,14 @@ Beim Rechnen hält es an, wo ein Wert ankommt, den ein Typ verböte:
 
 ```fuga clean open=raster-signatures size=2x1
 (append [(generate (rel 1.0) (fn [p] 1))] [(generate (rel 1.0) (fn [p] 1.0))])
+```
+
+Ein Raster aus `Vec2` neben einem aus `Vec3`, wie `draw` sie in einem Record geben kann ([[DRAW-38]]). Das Modell hält hier schon, weil es die Texel eines Rasters aus Vektoren nicht liest (`known_texels` oben); an den Texeln allein sähe es die beiden nicht auseinander:
+
+```fuga clean open=raster-signatures size=1x1
+(defrecord Lage (a Vec2) (b Vec3))
+(let [d (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend :replace :fragment (fn [f i] (Lage :a (vec2 1.0 0.0) :b (vec3 1.0 0.0 0.0))))]
+  (append [d.a] [d.b]))
 ```
 
 ```fuga clean open=raster-signatures size=2x1

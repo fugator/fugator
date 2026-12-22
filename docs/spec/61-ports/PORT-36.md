@@ -27,3 +27,14 @@ Ohne die Deklaration:
 (defisland welt :tick 60 :out [(wetter Int :init 0)] (send 1 -> wetter))
 (port welt wetter)
 ```
+
+Ein Control kennt das Modell. Heißt es wie der Ausgang `n` von `a`, sendet `a` an den Ausgang, und der Eingang von `b` liest ihn wie im ersten Beispiel von [[PORT-20]]: Mit `:read :all` zählt `b` in jedem Tick, was `a` seit dem vorigen Tick von `b` sandte ([[PORT-03]]). `main` liest im ersten Tick das `:init` von `m`, danach, was `b` im Tick davor sandte:
+
+```fuga clean value=0,0,2,2
+(Control n :default 0.5)
+(defisland a :tick 120 :out [(n Int :init -1)]
+  (let [k (+ (prev k -1) 1)] (send k -> n)))
+(defisland b :tick 60 :in [(n Int :from a :read :all)] :out [(m Int :init 0)]
+  (send (count n) -> m))
+(port b m)
+```

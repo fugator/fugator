@@ -35,6 +35,14 @@ Was vor `near` oder hinter `far` liegt, deckt nicht: Ein Punkt bei z = 7.995 lie
 '2x2[0.0;0.0|0.0;0.0]'
 ```
 
+Was über `far` hinausreicht, deckt nur, wo der Strahl die Röhre vor `far` trifft: Die Achse dieses Strichs liegt bei der Tiefe 1038, hinter `far`, und seine Röhre mit der Breite 100 reicht nach vorn bis 988. Auf 1 × 1 treffen die Strahlen der mittleren zwei Reihen sie vor `far`, bei `far` 31.25 über oder unter und 38 vor der Achse, also näher als 50; die der äußeren Reihen nicht. Das Kleinste liegt dort am Rand t = `far`:
+
+```pycon
+>>> picture('''(defrecord Spur (curve (Curve Vec3)) (width Float) (color Color))
+... (let [a (vec3 -400.0 0.0 -1030.0) b (vec3 400.0 0.0 -1030.0)] (draw-strokes [(Spur :curve (curve [a a b b]) :width 100.0 :color (rgb 1.0 1.0 1.0))]))''', 1, 1)
+'1x1[0.5]'
+```
+
 ## Modell
 
 ```python
@@ -61,11 +69,7 @@ def least(piece, view, e):
     for t in ((view.near, view.far) if A > 0.0 else ()):
         s = clamp_to(f_div(-f_add(f_mul(B, t), D), A), 0.0, 1.0)
         found.append((tube_gap(piece, view.eye, e, s, t), s, t))
-    best = found[0]
-    for candidate in found[1:]:
-        if candidate[0] < best[0]:
-            best = candidate
-    return best
+    return min(found, key=lambda candidate: candidate[0])
 
 
 def meets(piece, view, e):

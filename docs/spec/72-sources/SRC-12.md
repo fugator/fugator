@@ -11,7 +11,7 @@ diagnostic: E-QUELLE-01
 
 > Liegt der `:default` eines Controls außerhalb seines `:range`, meldet der Prüfer `E-QUELLE-01`.
 
-Aus P4 ([[ADR-0090]]), als Satz N12. Den `:default` und die Grenzen rechnet der Prüfer, wo ihre Typen passen und nichts liest ([[NR-73]]); `numbers_of` in [[72-sources]]. Im Korpus liegt kein `:default` außerhalb seines Bereichs.
+Aus P4 ([[ADR-0090]]), als Satz N12. Den `:default` und die Grenzen rechnet der Prüfer, wo ihre Typen passen und nichts liest ([[PORT-37]], [[PORT-38]]); `numbers_of` in [[72-sources]]. Im Korpus liegt kein `:default` außerhalb seines Bereichs.
 
 ```fuga finding=E-QUELLE-01@1
 (Control hell :default 1.5 :range [0 1])
