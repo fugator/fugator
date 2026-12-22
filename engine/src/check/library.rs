@@ -124,6 +124,7 @@ impl Checker<'_, '_> {
             self.library.mixes_names |= head == Head::Mix && complete;
             self.library.converts_names |= converts(head).is_some();
         }
+        node.applied = gives(head) != Gives::Bool && args.iter().any(|arg| arg.applied);
         // While the call waits for its argument, its type comes from there.
         let waits = matches!(node.given, Given::Typed(Type::Var(_)));
         match gives(head) {
@@ -133,7 +134,7 @@ impl Checker<'_, '_> {
                 node.named = waits;
                 Some(Number::Int)
             }
-            // As sure as a literal with a point.
+            // As a literal with a point, unless it is `applied`.
             Gives::Float => {
                 node.pointed = !waits;
                 node.named = waits;
@@ -321,6 +322,11 @@ impl Checker<'_, '_> {
         let mut anchored = anchors[0].is_some();
         let mut fits = true;
         for (&arg, &anchor) in args.iter().zip(anchors).skip(1) {
+            // `clamp` is `min` over `max` (LIB-16): what an argument is fixed to beside a call
+            // with a finding, no rule says.
+            if !fits && matches!(self.types.now(arg), Type::Var(_)) {
+                self.unstated(NUMBER_OF_FINDINGS);
+            }
             fits &= match (self.types.now(args[0]), self.types.now(arg)) {
                 (Type::Number(a), Type::Number(b)) => {
                     self.join(line, a, b, anchored && anchor.is_some())
