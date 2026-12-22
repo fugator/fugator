@@ -1,4 +1,4 @@
-# Scratch, never to be merged: does wgpu find a device on the free runners, and which bits does it give?
+# Scratch, never to be merged: the tests of engine/gpu/ of pull request 399 on Linux, Windows and macOS.
 name: gpu-probe
 on:
   push:
@@ -6,23 +6,23 @@ on:
 permissions:
   contents: read
 jobs:
-  probe:
+  operators:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, windows-11-arm, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults:
       run:
         shell: bash
-        working-directory: probe
+        working-directory: engine/gpu
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: 8355bc26fa3b6f6402e2e3a1a9d384ea98a31c42
       - if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && time sudo apt-get install -y -qq mesa-vulkan-drivers
-      - run: rustc -vV; time cargo build --release --locked
-      - run: |
-          cargo run -q --release --locked > ../probe.txt 2>&1 || echo "exit $?" >> ../probe.txt
-          cat ../probe.txt
-          { echo '```'; cut -c1-300 ../probe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers
+      - run: rustup toolchain install && rustc -vV
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --release --locked -- --nocapture
