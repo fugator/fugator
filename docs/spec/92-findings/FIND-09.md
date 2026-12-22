@@ -33,6 +33,13 @@ Satz S5a zu P5 ([[ADR-0109]]). Falsch geschrieben heißt `E-FORM-02`, `E-FORM-03
 (every (+ 1 true))
 ```
 
+Bei einem `send` ohne Namen als Ziel ist es der Wert, den es senden soll:
+
+```fuga finding=E-FORM-03@1,E-TYP-09@1
+(send (+ true 1)
+  -> 5)
+```
+
 Bei `|>` sind es der Wert vorn und die Argumente in den Schritten; der letzte Schritt hier ist kein Aufruf ([[DEFOP-31]]):
 
 ```fuga finding=E-FORM-03@1,E-TYP-09@2,E-TYP-09@3

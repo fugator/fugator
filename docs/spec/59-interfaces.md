@@ -469,9 +469,7 @@ def define_instances(t):
             t.expect(substituted(sig.result, fresh), body_type(body, t), body[-1], f'das Ergebnis von {sig.name}')
     for node in t.facts.notes.get('instances-of-a-hole', []):
         for m, params, body in instance_parts(node)[2]:
-            for i in [i for i, p in enumerate(params) if is_name(p)]:
-                t.own[t.binding(m.path, i)] = ANY        # no interface says what they are (FIND-12)
-            body_type(body, t)
+            body_type(body, t)                           # no interface says what the parameters are (FIND-12)
 
 
 DEFOP_FAULTS.append(where_fault)

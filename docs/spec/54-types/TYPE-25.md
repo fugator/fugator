@@ -25,7 +25,14 @@ Satz S3b zu P3 ([[ADR-0109]]). Vor dem letzten Ausdruck müsste das `if` `Unit` 
   a)
 ```
 
-Bei `match` und `xfade` ebenso:
+Bei `match` und `xfade` ebenso, gleich ob der erste Zweig einen Typ festlegt oder ein Zahlliteral ohne Punkt ist:
+
+```fuga finding=E-TYP-09@4
+(defenum E (A) (B))
+(not (match (A)
+       ((A) 1.5)
+       ((B) true)))
+```
 
 ```fuga finding=E-TYP-09@4
 (defenum E (A) (B))

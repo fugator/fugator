@@ -19,6 +19,20 @@ Satz S5c zu P5 ([[ADR-0109]]). Die `60.5` ist falsch, und `a` heißt schon das C
 (control a)
 ```
 
+Auch wenn hinter dem Namen nichts mehr steht:
+
+```fuga finding=E-FORM-03@2,E-NAME-02@2
+(Control a :default 0.0)
+(defisland a)
+(control a)
+```
+
+```fuga finding=E-FORM-03@2,E-NAME-02@2
+(defrecord Form (x Int))
+(definterface Form)
+1
+```
+
 Ein Operator, einmal falsch und einmal richtig geschrieben:
 
 ```fuga finding=E-FORM-03@1,E-NAME-02@2
@@ -44,5 +58,10 @@ Nennt sie keinen Namen, ist keiner vergeben:
 (defop)
 (definterface)
 (defrecord)
+2
+```
+
+```fuga finding=E-FORM-03@1
+(defisland)
 2
 ```

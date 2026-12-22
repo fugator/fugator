@@ -19,6 +19,15 @@ N33 zu F9, Karte 9 ([[ADR-0073]]).
 (send true -> p)
 ```
 
+Der Befund steht in der Zeile des Werts ([[TYPE-26]]):
+
+```fuga finding=E-TYP-09@3
+(send 1 -> p)
+(send
+  true
+  -> p)
+```
+
 An zwei Ausgänge darf `main` verschiedene Typen senden:
 
 ```fuga clean value=() effects=1->p;true->q ticks=1

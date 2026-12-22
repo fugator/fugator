@@ -29,6 +29,15 @@ Auch durch mehrere Körper hindurch:
        true)))
 ```
 
+`do` ist kein Name einer Kernform, und ein Programm darf ihn binden ([[LET-10]]). Dann ist `(do 1 2)` ein Aufruf und hat keinen Körper; der Befund steht am Aufruf:
+
+```fuga finding=E-TYP-09@3
+(let [do (fn [a b] true)]
+  (+ 1
+     (do 1
+         2)))
+```
+
 Ein `if`, ein `match`, ein `when` und ein `for-each` haben keinen Körper in diesem Sinn. Passt ihr Typ als Ganzes nicht, steht der Befund an ihnen:
 
 ```fuga finding=E-TYP-08@2

@@ -33,6 +33,16 @@ Ebenso, wo die Stelle keinen einzelnen Typ nennt, sondern mehrere nimmt oder jed
 (xfade (list) (_ 1.0))
 ```
 
+Was offen war, kann auch erst danach feststehen. `not` will einen `Bool`, und solange der Prüfer nur das weiß, wäre `a` einer. Dass `(* x 0.5)` eine Zahl braucht, zeigt den Fehler am `iterate`; für `a` gilt der `Bool` dann nicht mehr, und die `1.0` in Zeile 5 ist richtig:
+
+```fuga finding=E-TYP-09@2
+(let [f (fn [a]
+          (not (iterate a 3 (fn [x i]
+                              (* x 0.5)))))]
+  (f
+    1.0))
+```
+
 Zwei Fehler, die nichts miteinander zu tun haben, sind zwei Befunde. Die `0` müsste `0.0` heißen; die Zelle ist wegen ihr ein `Int`, und das passt weder zu `0.9` noch zum Ergebnis von `f`:
 
 ```fuga finding=E-TYP-09@2,E-TYP-09@3

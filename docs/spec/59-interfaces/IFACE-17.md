@@ -44,6 +44,15 @@ Steht die Typvariable im Typ eines Parameters oder im Ergebnis, gilt der Satz ni
 (f (list 1 2))
 ```
 
+Auch im Typ eines benannten Parameters:
+
+```fuga clean value=1
+(definterface Mischen [t] (mische [(a t)] -> t))
+(instance Mischen Int (mische [a] a))
+(defop f [(x Int) :y (y q)] -> Int :where [(Mischen q)] x)
+(f 1 :y 2)
+```
+
 Auch in einem Typ der Bibliothek, wie in `advect` aus `17-rauch`. Was `Volume` ist, weiß das Modell nicht, und dort hält es an; die Typvariable `t` darin findet es trotzdem:
 
 ```fuga clean open=library

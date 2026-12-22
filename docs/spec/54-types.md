@@ -60,19 +60,15 @@ def resolved(t):
 def fixed_by(t):
     """The place that fixed a type (Var.by), where one did."""
     by = None
-    while isinstance(t, Var) and t.to is not None:
+    while isinstance(t, Var):
         by, t = t.by or by, t.to
     return by
 
 
 def seen(typ, t):
-    """A type as far as it is known now: an open use of a name shows the type of the name, which its uses meet only
-    at the end (TYPE-02)."""
-    typ, met = resolved(typ), []
-    while isinstance(typ, Var) and typ not in met:
-        met.append(typ)
-        typ = resolved(typ.of or t.own.get(typ.use) or typ)
-    return typ
+    """A type as far as it is known now. A use of a name has from the start what is known of the type of the name (copied);
+    what was open there the uses give it when they meet (TYPE-02)."""
+    return resolved(typ)
 
 
 def copied(typ, copies):
@@ -200,7 +196,7 @@ class Typing:
 
     def miscalled(self, node, text):
         """A call whose arguments do not fit the parameters is E-AUFRUF-01 (DEFOP-34); which of them is one too many,
-        or stands in the place of a missing one, the checker does not know (FIND-13)."""
+        or stands in the place of a missing one, the checker does not know (FIND-16)."""
         self.report('E-AUFRUF-01', node.line, text)
         self.unplaced += node.items[1:]
 
@@ -252,22 +248,18 @@ class Typing:
         """A type that something had before it was known turns out to be another: a finding of the place that fixed it
         (expect), or at the node where no place did; of two functions each parameter and the result by itself. What it
         returns: the pairs of types that did fit, and the types of which nothing more is fixed after the finding."""
-        by = None
-        while isinstance(want, Var):
-            by = want.by or by
-            if want.to is None:
-                break
-            want = want.to
-        own = resolved(own)
+        by, want, own = fixed_by(want), resolved(want), resolved(own)
         if by is None and isinstance(own, Con) and isinstance(want, Con) and own.name == want.name == 'Fn' and len(own.args) == len(want.args):
             held, dropped = [], []
             for a, b in zip(own.args, want.args):
                 more = ([(a, b)], []) if unify(a, b, self.trail) else self.against(a, b, node)
                 held, dropped = held + more[0], dropped + more[1]
             return held, dropped
-        code, place, given = by or ('E-TYP-09', node, True)
-        wanted, is_ = (want, own) if given else (own, want)
+        code, place = by[:2] if by else ('E-TYP-09', node)
+        wanted, is_ = (own, want) if by and not by[2] else (want, own)
         self.misplaced(wanted, is_, place, text_of(place), code)
+        for v in [v for v, slot, _ in self.trail if by and slot == 'to' and v.by is by]:
+            bind(v, 'to', ANY, self.trail)                # what the place with this finding fixed, nothing else fixes (TYPE-23)
         return [], [want, own]
 
     def becomes(self, typ, out, node):
@@ -535,8 +527,9 @@ def operator(head, node, args, t):
         return next((seen(a, t) for a in args if is_raster(seen(a, t))), ANY)    # a raster stays one (RASTER-31)
     if head in OPERATOR_TYPES:
         return OPERATOR_TYPES[head](head, node, args, t)      # + - * / the library types (chapter 73)
-    if alike(args, node, t):                              # = and <
-        (equality if head == '=' else ordering)(args[0], node, t)
+    both = alike(args, node, t)                           # = and <
+    if both is not None:
+        (equality if head == '=' else ordering)(both, node, t)
     return BOOL
 
 
@@ -551,9 +544,9 @@ def each_of(want, args, node, t, result=None):
 
 def alike(args, node, t):
     """The two arguments have one type: where they have not, the later one is wrong, or the collection that stands beside
-    an element, which is E-TYP-06 (TYPE-27, COLL-03)."""
+    an element, which is E-TYP-06 (TYPE-27, COLL-03); None then, else their type."""
     (first, a), (second, b) = sorted(zip(args, node.items[1:]), key=lambda arg: getattr(seen(arg[0], t), 'name', '') in ('List', 'Pool'))
-    return t.expect(first, second, b, node.items[0].text)
+    return first if t.expect(first, second, b, node.items[0].text) else None
 
 
 EQUALITY = []             # functions(type, node, typing) -> True where the type has =, False where not, ONLY_LIBRARY where only the library knows, None for a type not theirs (chapters 56, 59)
@@ -688,7 +681,6 @@ def settle(t):
     alone = [t.types[node.path] for node in t.unplaced if node.path in t.types]
     either_number(under + alone, t)
     t.give_up(*under, *alone)                             # what the checker does not know there may fix them (FIND-04, FIND-13)
-    waiting(t)
     for node, v in t.literals:
         if isinstance(resolved(v), Var):
             unify(v, INT, t.trail)
@@ -926,9 +918,10 @@ def type_if(node, t):
     return no_function(got, node, t)
 
 
-def no_function(got, node, t, code='E-FUNKTION-01'):
+def no_function(got, node, t, code='E-FUNKTION-01', element=None):
     """What if, match and the other forms that choose a value give is no function (E-FUNKTION-01); a function is no
-    element, no value in a cell and no payload (E-FUNKTION-02): the check waits until the type is known."""
+    element, no value in a cell and no payload (E-FUNKTION-02): the check waits until the type is known. The collection
+    around an element with this finding has elements of any type, so that nothing outside it finds the function again."""
     def ready():
         whole = seen(got, t)
         return not isinstance(whole, Var) and (code == 'E-FUNKTION-01' or has_function(whole) or not open_vars(whole))
@@ -938,6 +931,8 @@ def no_function(got, node, t, code='E-FUNKTION-01'):
         if code == 'E-FUNKTION-01' and whole.name == 'Fn' or code != 'E-FUNKTION-01' and has_function(whole):
             t.report(code, (node if code == 'E-FUNKTION-01' else t.origin(node)).line, f'{text_of(node)} gibt eine Funktion')
             t.give_up(whole)
+            if element:
+                bind(element, 'to', ANY, t.trail)
     t.soon(check, ready)
     return got
 
@@ -1073,8 +1068,8 @@ def type_for_each(node, t):
         t.own[b] = INT
     if ':key' in options:
         key(type_of(options[':key'], t), options[':key'], t)
-    inner = body_type(body, t)
-    result = t.var(node.line, left=WAITS)
+    inner, element, result = body_type(body, t), t.var(node.line), t.var(node.line, left=WAITS)
+    unify(element, inner, t.trail)
 
     def ready():
         whole = seen(inner, t)
@@ -1085,13 +1080,13 @@ def type_for_each(node, t):
         if whole == UNIT_TYPE:
             t.becomes(UNIT_TYPE, result, node)
         elif first:
-            t.becomes(Con(first if first in ('Pool', 'Events') else 'List', (inner,)), result, node)
+            t.becomes(Con(first if first in ('Pool', 'Events') else 'List', (element,)), result, node)
         else:
             t.give_up(result)                             # E-TYP-07 (element_of), and no kind for the result (TYPE-30)
         if whole != UNIT_TYPE and first == 'Pool':
             fixed_size(whole, body[-1], t)
     t.soon(check, ready)
-    no_function(inner, body[-1], t, 'E-FUNKTION-02')
+    no_function(inner, body[-1], t, 'E-FUNKTION-02', element)
     return result
 
 

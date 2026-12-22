@@ -244,7 +244,7 @@ def items_type(args, node, t):
     t.unknown_beside(items, node.line, 'die Elemente der Liste')
     for a, item in zip(args, items):
         if t.expect(e, a, item, 'ein Element der Liste'):
-            no_function(a, item, t, 'E-FUNKTION-02')
+            no_function(a, item, t, 'E-FUNKTION-02', e)
     return list_type(e)
 
 

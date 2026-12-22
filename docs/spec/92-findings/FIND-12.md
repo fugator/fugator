@@ -17,6 +17,16 @@ Satz S5d zu P5 ([[ADR-0109]]). Ein Loch passt an jede Stelle ([[TYPE-06]]). Kein
 (+ (if true) 1)
 ```
 
+Ein Loch legt auch nicht fest, welchen Typ der Parameter von `f` hat. Das tut `(f 1)`, und `true` und `false` passen nicht dazu:
+
+```fuga finding=E-FORM-02@2,E-TYP-10@4,E-TYP-10@5
+(let [f (fn [x] 1)]
+  (+ (f (if true))
+     (+ (f 1)
+        (+ (f true)
+           (f false)))))
+```
+
 `f` ist falsch geschrieben, und sein Aufruf bekommt keinen Befund, gleich mit welchen Argumenten; was in den Argumenten steht, prüft der Prüfer weiter:
 
 ```fuga finding=E-FORM-03@1
@@ -27,6 +37,20 @@ Satz S5d zu P5 ([[ADR-0109]]). Ein Loch passt an jede Stelle ([[TYPE-06]]). Kein
 ```fuga finding=E-FORM-03@1,E-TYP-09@2
 (defop f [x] -> Int 1)
 (f (+ true 1))
+```
+
+Auch ob `f` Events liest oder gibt ([[EVERY-11]]), weiß der Prüfer nicht, und er fragt nicht danach:
+
+```fuga finding=E-FORM-03@1
+(defop f [x] -> Int 1)
+(every-when true (f 1))
+```
+
+Ebenso, wenn nur sein `:where` falsch geschrieben ist:
+
+```fuga finding=E-FORM-03@1
+(defop f [(x t)] -> Int :where [(Eq)] 1)
+(not (f 1 2))
 ```
 
 Ein falsch geschriebenes Interface verlangt nichts, und keine Instanz passt nicht zu ihm; ihre Körper prüft der Prüfer:
