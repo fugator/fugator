@@ -4,28 +4,28 @@ Paket Abläufe, [Issue #422](https://github.com/fugator/fugator/issues/422). Sta
 
 ## Kurz
 
-1. Ein Ablauf ist „tu das, warte, tu das“: Licht an, 2 Sekunden warten, Tür auf. Heute zählt man dafür selbst Ticks und Schritte.
-2. Ich empfehle eine Form, `(sequence …)`. Ihre Schritte stehen untereinander, und zwischen ihnen darf gewartet werden: auf eine Zeit, auf ein Ereignis oder auf eine Bedingung.
-3. Ein Ablauf darf auch einen Wert haben: `(stay (Gelb) :for 1.0)` heißt „bleib eine Sekunde bei Gelb“. Der Rest des Programms leitet daraus Licht und Bild ab, mit den Formen, die es gibt.
-4. Der Museumsablauf aus dem Bericht über die Lücken braucht so 72 Wörter statt 157, und im Graph ist er ein Streifen von Kästen statt 73 Knoten.
-5. Acht Karten (K1 bis K8). Gebaut wird erst auf dein Wort.
+1. Ein Ablauf ist „tu das, warte, tu das“: Licht an, 2 Sekunden warten, Tür auf. Heute zählt man dafür Ticks und Schritte selbst.
+2. Ich empfehle eine Form, `(sequence …)`. Ihre Schritte stehen untereinander, und zwischen ihnen darf man warten: auf eine Zeit, auf ein Ereignis oder darauf, dass etwas wahr wird.
+3. Ein Ablauf darf auch einen Wert haben: `(stay (Intro) :for 20.0)` heißt „bleib 20 Sekunden beim Intro“. Licht und Bild leitet der Rest des Programms daraus ab, mit den Formen, die es gibt.
+4. Der Museumsablauf unten braucht rund halb so viele Wörter wie heute, und im Graph ist er ein Streifen von Kästen.
+5. Sieben Karten. Gebaut wird erst auf dein Wort.
 
 ## Worum es geht
 
-**Auftrag.** Johannes hat am 22.12.2026 um 19:22:22 UTC auf die Karte „Sollen wir diese vier Lücken jetzt angehen?“ mit „Ja, alle vier“ geantwortet. Für Abläufe heißt das nach dem Text der Karte: vorbereiten, also dieses Dokument und die Karten; wie sie genau aussehen, entscheidet er auf den Karten.
+**Auftrag.** Johannes hat am 22.12.2026 um 19:22:22 UTC auf die Karte „Sollen wir diese vier Lücken jetzt angehen?“ mit „Ja, alle vier“ geantwortet. Zu Abläufen sagte die Karte, dass sie nur vorbereitet werden und dass er auf Karten entscheidet, wie sie genau aussehen. Dieses Dokument und die Karten sind die Vorbereitung.
+
+**Woher die Lücke kommt.** Aus dem Bericht über die Lücken vom 22.12.2026 (Projektablage, nicht im Repository) und aus zwei Programmen des Korpus, die Abläufe schreiben, ohne dass jemand gesagt hat, was sie bedeuten: `21-ablauf` und `39-kalibrierung`. `kern.md` 10.3 führt das Thema als offene Gruppe NI, „Form und Schritte von Abläufen (`defprocess` im Korpus)“, und Entscheidung K3 im selben Dokument sagt: „Welche Schritte ein Ablauf kennt (`repeat` in `21`), entscheidet NI.“
 
 **Was entschieden ist** und hier nicht zur Wahl steht:
 
 - Es gibt eine Definitionsform. `korpus/befunde.md`, W3 Regel 1: „Es gibt eine Definitionsform, `defop`. `defprocess` in der Bedeutung der Spezifikation v0.2 (Node mit State) entfällt.“
-- Die Stelle, an der ein Ablauf steht, ist Zustand und überlebt einen Swap. E16 Regel 8: „**Die Prozess-Position ist eine Zelle.** Sie ist sicher, wenn alle Schritte vor dem laufenden unverändert sind, oder wenn der laufende Schritt unverändert und sein Inhalt eindeutig ist, oder wenn der Schritt einen Namen trägt (`:step name`). Sonst: Flüchtiges beginnt von vorn, Bestand wird abgelehnt. Durchlaufene Schritte laufen nicht erneut.“ Dazu `nd-abschluss.md` N9: „Benannte Schritte eines Ablaufs (`:step`) haben noch keine Schreibweise. E16 Regel 8 gilt als Grundsatz; die Form kommt aus NI.“
+- Die Stelle, an der ein Ablauf steht, ist Zustand und überlebt einen Swap. Dort E16 Regel 8: „**Die Prozess-Position ist eine Zelle.** Sie ist sicher, wenn alle Schritte vor dem laufenden unverändert sind, oder wenn der laufende Schritt unverändert und sein Inhalt eindeutig ist, oder wenn der Schritt einen Namen trägt (`:step name`). Sonst: Flüchtiges beginnt von vorn, Bestand wird abgelehnt. Durchlaufene Schritte laufen nicht erneut.“ Der vorletzte Satz ist überholt; B1 im selben Dokument: „Die Position eines Prozesses ist fest; "Flüchtiges beginnt von vorn" in E16 Regel 8 entfällt dort.“ Ihr Verlust braucht also eine Bestätigung. `nd-abschluss.md`, N9: „Benannte Schritte eines Ablaufs (`:step`) haben noch keine Schreibweise. E16 Regel 8 gilt als Grundsatz; die Form kommt aus NI.“
 - Ein Schritt, der scheitert, hält nichts auf. `ne-abschluss.md` 5.2b: „Scheitert die Aktion eines Schritts in einem Ablauf, bleibt sie aus, und der Ablauf geht weiter, außer seine Bedingung hängt selbst am Fehler (folgt aus Regel 6).“
-- Eine abgelaufene Frist ist kein Fehler. `ne-abschluss.md`: „Ein Zeitlimit ist ein Wert (`Option`); `21` schreibt `match` oder `or-else`; die Form des Wartens bleibt NI (N21.4, P6).“ Mehr dazu in K5.
+- Eine abgelaufene Frist ist kein Fehler. `ne-abschluss.md`: „Ein Zeitlimit ist ein Wert (`Option`); `21` schreibt `match` oder `or-else`; die Form des Wartens bleibt NI (N21.4, P6).“ Mehr dazu auf Karte 5.
 - In einem Zweig, der nicht läuft, steht die Zeit ([[EVERY-12]], [[EVERY-13]]), und `(reset-when c …)` beginnt allen Zustand neu ([[RESET-02]]).
 - Ein Event ist nur in dem Tick da, dem es zugestellt ist ([[PORT-05]], [[SRC-20]]).
 
-**Was offen ist.** `kern.md` 10.3 führt unter NI „Form und Schritte von Abläufen (`defprocess` im Korpus)“, und K3 sagt: „Welche Schritte ein Ablauf kennt (`repeat` in `21`), entscheidet NI.“ Das ist dieses Paket. Aus dem Korpus kommen dazu die Befunde N21.2, N21.4, N21.6 und N21.7.
-
-**Wie gerechnet ist.** `sequence` kennt das Modell nicht. Die Ergebnisse unter den Empfehlungen habe ich so gerechnet: Ein Wegwerfprogramm schreibt den Ablauf nach den Sätzen unten in `let`, `match`, `if` und `prev` um, und das Modell an `main` rechnet diese Umschreibung. Zur Probe habe ich dieselben Sätze ein zweites Mal gebaut, als Generator in Python, und beide an 122 zufälligen Abläufen über je 60 Ticks verglichen: dieselben Wirkungen in derselben Reihenfolge. Was unter einer anderen Antwort herauskäme, ist von Hand gerechnet, außer wo „gerechnet“ dabeisteht. Ticks zählen ab 0, `main` hat 60 je Sekunde.
+**Wie gerechnet ist.** `sequence` kennt das Modell nicht. „Gerechnet“ heißt hier: Ein Wegwerfprogramm schreibt den Ablauf nach den Sätzen unten in `let`, `if`, `prev` und `reset-when` um, und das Modell an `main` rechnet diese Umschreibung. Zur Probe habe ich die Sätze ein zweites Mal gebaut, als Generatoren in Python, und beide an 69 zufälligen Abläufen über je 60 Ticks verglichen: dieselben Wirkungen in derselben Reihenfolge. Die Abläufe darin bestehen aus Handlungen, `wait`, `wait-for`, `stay`, `repeat`, `if` und `:timeout`. „Python“ heißt: nur mit den Generatoren gerechnet, so bei `together` und bei einer `Option`. Alles andere, vor allem Swap, Löcher und die Befunde des Prüfers, ist von Hand aus den Sätzen gerechnet. Ticks zählen ab 0, `main` hat 60 je Sekunde.
 
 ## So sieht es aus
 
@@ -51,9 +51,9 @@ Das Museum: Jemand drückt Start, die Tür geht zu, das Licht aus, der Film läu
   phase)
 ```
 
-Der Ablauf sagt nur, in welcher Phase der Raum ist. Das Licht blendet `xfade` in 2 Sekunden, auch beim Abbruch. Gerechnet, mit Start nach 1 s und „Tür ist zu“ nach 3 s:
+Der Ablauf sagt nur, in welcher Phase der Raum ist. Das Licht blendet `xfade` in 2 Sekunden, auch beim Abbruch. Gerechnet, mit Start nach 1 s und „Tür ist zu“ nach 3 s, auf ein Bild genau:
 
-| | Phase | Licht |
+| Zeit | Phase | Licht |
 | --- | --- | --- |
 | 0 s | `Bereit`, `1.0 -> tuer` | 1.0 |
 | 1 s, Start | `Schliessen`, `0.0 -> tuer` | 1.0 |
@@ -63,11 +63,13 @@ Der Ablauf sagt nur, in welcher Phase der Raum ist. Das Licht blendet `xfade` in
 | Halt bei 7 s statt des Endes | sofort `Bereit`, `1.0 -> tuer` | steigt ab dort in 2 s auf 1 |
 | die Tür geht nie zu | `Schliessen` bis 11 s, dann `Bereit`, `1.0 -> tuer` | bleibt 1.0 |
 
-**Die Schritte**, alle neu:
+Das Programm hat 72 Wörter. Die Fassung im Bericht, die heute läuft, hat 157; sie führt auch das Aufblenden als eigene Phase.
+
+**Die Schritte:**
 
 | Schritt | was er tut |
 | --- | --- |
-| eine Wirkung, etwa `(send 1.0 -> tuer)` | geschieht einmal, ohne Zeit zu brauchen |
+| eine Handlung, etwa `(send 1.0 -> tuer)` | geschieht einmal und braucht keine Zeit |
 | `(wait 2.0)` | wartet 2 Sekunden |
 | `(wait-for c)` | wartet, bis `c` wahr ist |
 | `(stay k :for 2.0)`, `(stay k :until c)`, `(stay k)` | wartet ebenso, und solange ist `k` der Wert des Ablaufs; ohne Angabe für immer |
@@ -75,57 +77,58 @@ Der Ablauf sagt nur, in welcher Phase der Raum ist. Das Licht blendet `xfade` in
 | `(together a b)` | lässt `a` und `b` zugleich laufen und geht weiter, wenn beide fertig sind |
 | `let`, `do`, `if`, `when`, `match` | wie sonst, und in ihnen dürfen Schritte stehen |
 
+`wait`, `wait-for` und `stay` heißen unten zusammen Warteschritte.
+
 ## Einteilung: welche Punkte eine Karte bekommen
 
-Eine Karte bekommt, was man beim Schreiben oder auf der Bühne spürt (ADR-0079 Satz 1).
+Eine Karte bekommt, was man beim Schreiben oder auf der Bühne spürt, gezeigt an einem Programm eines Szenarios oder des Korpus (ADR-0079 Satz 1).
 
 | Karte | Frage | Programm | was die Antworten daraus machen | entschiedener Text, den sie berührt |
 | --- | --- | --- | --- | --- |
-| K1 | Wie sagt ein Ablauf, was gerade gilt? | Ampel (Bericht, `31`) | A: eine Zeile je Phase. B: zwei Schritte je Phase, und einer lässt sich vergessen. C: Der Ablauf hat keinen Wert, `licht` ist `E-TYP-09` | keiner |
-| K2 | Was geschieht am Ende? | Tür und Licht (Bericht, `d1`) | A: Der zweite Besucher drückt vergeblich, bis `repeat` dasteht. B: Es geht von selbst von vorn los | keiner |
-| K3 | Hält ein Name im Ablauf seinen Wert? | Farbe vom Regler | A: Boden und Wand bekommen dieselbe Farbe. B: Der Boden bekommt die von jetzt | N21.2 („Lokale Namen muessen ueber wait hinweg leben“) |
-| K4 | Wie bricht man ab? | Museum (Bericht, `32`) | A: `reset-when`, zurück an den Anfang. B: eine Form mehr, und es geht dahinter weiter | N21.6 („Abbruch, wenn die Szene verlassen wird (reset-when)“) |
-| K5 | Wie sagt man, was bei Zeitablauf geschieht? | Museum, die Tür klemmt | A: `if`, beide Wege stehen da. B: Der Film läuft bei offener Tür. C: `match` auf `Some` und `None` | `ne-abschluss.md` („Ein Zeitlimit ist ein Wert (`Option`)“) |
-| K6 | Beginnt ein Schritt jedes Mal neu? | Museum, zweite Besucherin | A: Der Film beginnt von vorn. B: Er läuft bei Bild 300 weiter | [[PREV-03]], [[FADE-24]] |
-| K7 | Darf ein Ablauf Schritt eines anderen sein? | dreimal blinken (`21-ablauf`) | A: blinkt dreimal, dann geht die Tür auf. B: `E-ABLAUF-01`. C: Alles beginnt zugleich | keiner |
-| K8 | Bleibt ein Ablauf im Takt der Zeit? | Blitz auf Sechzehntel | A: 480 Blitze je Minute. B: 450, nach einer Minute 4 s zu spät | keiner |
+| 1 | Wie sagt ein Ablauf, was gerade gilt? | SZ-07, die Akte des Abends | A und B: das Saallicht folgt dem Akt. C: `E-TYP-09` | keiner |
+| 2 | Was geschieht am Ende? | `21-ablauf`, das Intro | A: Der Titel erscheint einmal. B: immer wieder | keiner |
+| 3 | Hält ein Name im Ablauf seinen Wert? | `39-kalibrierung`; Farbe vom Regler | A: Wand und Boden gleich. B: verschieden | [[LET-06]]; Befund N21.2 |
+| 4 | Wie bricht man ab? | SZ-07, Stop | A: `reset-when`, zurück an den Anfang. B: eine Form mehr, und es geht dahinter weiter | keiner; Befund N21.6 |
+| 5 | Was geschieht, wenn die Zeit abläuft? | `21-ablauf` Zeile 28, „kein Schlag, weiter ohne“ | A: `if`. B: `:else`. C: `match` | `ne-abschluss.md`: „Ein Zeitlimit ist ein Wert (`Option`)“ |
+| 6 | Beginnt ein Schritt jedes Mal neu? | `21-ablauf`, dreimal blitzen | A: drei Blitze. B: einer, dann fast nichts | [[PREV-03]], [[FADE-24]] |
+| 7 | Darf ein Ablauf Schritt eines anderen sein? | `21-ablauf`, `(fade title :to 1.0 :in 2.0)` | A: Man schreibt sich `fade` selbst. B: `E-ABLAUF-01`. C: Es läuft nebenher | keiner |
 
-Ohne Karte bleiben die Wurzeln und Konflikte W1 bis W6, die kleinen Fragen P1 bis P12 und die Folgerungen Z1 bis Z10. Der Merge des Pull Requests beantwortet sie, und die Entscheidung nennt jede einzeln (ADR-0047 Satz 4). Willst du zu einem davon doch eine Karte, sag es.
+Ohne Karte bleiben die Wurzeln und Konflikte R1 bis R7, die kleinen Fragen P1 bis P14 und die Folgerungen Z1 bis Z10. Der Merge des Pull Requests beantwortet sie, und die Entscheidung nennt jede einzeln (ADR-0047 Satz 4). An zweien zweifle ich, ob man sie nicht doch spürt: P1 (Takt) und P11 (Loch). Kein Szenario und kein Programm des Korpus trennt dort die Antworten. Willst du eine Karte, sag es.
 
 ## Wurzeln und Konflikte
 
-**W1. Eine eigene Form, keine Umschreibung.** Ein Ablauf lässt sich in vorhandene Formen umschreiben, so habe ich gerechnet. Für die Werte im laufenden Programm reicht das. An drei Stellen reicht es nicht:
+**R1. `sequence` wird eine Kernform, die achtzehnte.** Ein Ablauf lässt sich in vorhandene Formen umschreiben; so habe ich gerechnet. Für die Werte im laufenden Programm reicht das. An zwei Stellen reicht es nicht:
 
 - *Swap.* In der Umschreibung ist die Stelle eine Zahl. Ein Ablauf steht bei `(stay (Gelb) :for 1.0)`, dem zweiten Schritt, und du fügst ganz vorn einen Schritt ein. Gerechnet springt die Umschreibung zurück auf Grün, weil Schritt 2 jetzt Grün heißt. E16 Regel 8 verlangt, dass er bei Gelb bleibt.
-- *Reihenfolge.* Am Ende eines `repeat` laufen im selben Tick die letzten und die ersten Schritte, siehe W2.
 - *Doppelter Text.* Was hinter einem `if` mit Schritten kommt, stünde in beiden Zweigen, und jeder Zustand darin wäre zweimal da.
 
-Die Umschreibung bleibt für den Bau nützlich: als zweite Rechnung, die mit der ersten übereinstimmen muss.
+`kern.md` 1.1 zählt siebzehn Kernformen, und [[LET-10]] schützt „den Namen einer der siebzehn Kernformen“ vor eigenen Bindungen. ADR-0134 nimmt `sequence` in die Liste auf; ein Programm darf den Namen dann nicht binden (`E-NAME-04`). Die Umschreibung bleibt für den Bau nützlich, als zweite Rechnung, die mit der ersten übereinstimmen muss.
 
-**W2. Wirkungen folgen der Reihenfolge, in der der Ablauf sie erreicht (N25).** [[EFFECT-14]] sagt: „Die Wirkungen eines Ticks folgen ihrer Stelle im Text des umgeschriebenen Programms, gleich in welcher Reihenfolge gerechnet wird.“ In `(repeat (send 1.0 -> licht) (wait 0.1) (send 0.0 -> licht))` gehen nach dem Warten beide `send` im selben Tick hinaus: erst 0.0 vom Ende, dann 1.0 vom neuen Anfang. Nach dem Text wäre es umgekehrt, und die Lampe bliebe aus. ADR-0134 nimmt deshalb die Schritte eines Ablaufs von diesem Satz aus: Der ganze Ablauf steht an seiner Stelle im Text, und darin gilt die Reihenfolge der Schritte.
+**R2. `wait`, `wait-for`, `stay`, `repeat` und `together` sind keine Kernformen (S2).** Entscheidung K3 in `kern.md` hat `repeat` als Form gestrichen und die Schritte an NI gegeben. Sie bedeuten nur in einem Ablauf etwas. Wer einen eigenen Operator `wait` hat, behält ihn.
 
-**W3. Kein `defprocess`, kein Name, keine Priorität.** Der Korpus schreibt `(defprocess intro [] :priority 200 …)`. Ein Ablauf ist hier ein Ausdruck wie jeder andere: Er steht, wo ein Wert oder eine Wirkung stehen darf, und wer ihm einen Namen geben will, schreibt `(defop intro [] -> Unit (sequence …))`. Wer gewinnt, wenn zwei auf denselben Fader schreiben (N21.3), ist eine Frage an die Ausgänge und Controls, nicht an den Ablauf.
+**R3. Wirkungen folgen der Reihenfolge, in der der Ablauf an ihnen ankommt (S32).** [[EFFECT-14]] sagt: „Die Wirkungen eines Ticks folgen ihrer Stelle im Text des umgeschriebenen Programms, gleich in welcher Reihenfolge gerechnet wird.“ Als eigene Form hat ein Ablauf keinen umgeschriebenen Text, und sein eigener hat die falsche Folge: In `(repeat (send 1.0 -> licht) (wait 0.1) (send 0.0 -> licht))` gehen nach dem Warten beide `send` im selben Tick hinaus, erst 0.0 vom Ende, dann 1.0 vom neuen Anfang. Nach dem Text bliebe die Lampe aus. ADR-0134 ergänzt [[EFFECT-14]] um diesen Fall. Eine Karte gibt es nicht, weil die andere Antwort jedes Blinken zerstört.
 
-**W4. Wie ein Swap den laufenden Schritt findet (N26, N27).** E16 Regel 8 nennt drei Wege und keine Rangfolge. Sie können sich widersprechen: Du fügst direkt vor dem laufenden Schritt einen neuen ein. Alle Schritte davor sind unverändert, das zeigt auf den neuen; der Text des laufenden ist eindeutig, das zeigt auf den alten. Ich empfehle: zuerst der Name, dann der Text, dann die Zahl der Schritte davor. So läuft der alte Schritt weiter, und der neue gilt als durchlaufen. Findet keiner der drei Wege den Schritt, ist die Stelle verloren. Das ist ein Verlust und braucht eine Bestätigung ([[SWAP-12]], [[SWAP-14]]); mit ihr beginnt der Ablauf von vorn.
+**R4. Eine Handlung geschieht einmal (S6).** [[EFFECT-09]] sagt: „Eine Wirkung geschieht in jedem Tick, in dem ihr Kontext läuft, auch wenn sich ihr Wert nicht geändert hat“. Das bleibt wahr: Der Kontext einer Handlung ist ihr Schritt, und der läuft nur in dem Tick, in dem der Ablauf ankommt. [[LET-12]] und [[IF-01]] gelten ebenso, weil ein Warteschritt als Ausdruck den Typ `Unit` hat (S14).
 
-**W5. `repeat` ist ein Schritt, keine Form des Kerns.** K3 hat `repeat` als Form gestrichen und die Schritte an NI gegeben. `wait`, `wait-for`, `stay`, `repeat` und `together` gibt es nur in einem `sequence`; wo es keines gibt, bleiben es freie Namen (N1).
+**R5. Ein Ablauf hat keinen Namen in der Show.** Zwei entschiedene Texte rechnen damit, dass er einen hat: `kern.md` 1.3 zählt „die Ausgänge von Deklarationen (Quellen und Geräte, Abläufe, `Stored`, Inhalte, die Venue; K22)“ zu dem, was in der Show einen Namen hat, und nach N11 in `nd-abschluss.md` startet `:start` an einem Cue Abläufe. Beides stammt von `(defprocess intro [] :priority 200 …)`. Hier ist ein Ablauf ein Ausdruck: Er steht, wo ein Wert oder eine Wirkung stehen darf, und wer ihm einen Namen geben will, schreibt `(defop intro [] -> Unit (sequence …))`. Ein Cue startet ihn über einen `Trigger`, auf den er wartet: `(wait-for (fired? intro))`. Ob `:start` an einem Cue so einen Trigger auslöst, entscheidet das Paket der Cues (Gruppe NK). Wer gewinnt, wenn zwei auf denselben Fader schreiben (Befund N21.3), ist ebenso eine Frage an die Controls.
 
-**W6. Verengungen durch Karten.** Zwei Empfehlungen weichen von entschiedenem Text ab: K5 A gibt `Bool` statt `Option`, wo auf eine Bedingung gewartet wird, und K6 A nimmt Schritte vom Einfrieren aus. Beide stehen auf ihrer Karte.
+**R6. Wie ein Swap den laufenden Schritt findet (S33 bis S35).** E16 Regel 8 nennt drei Wege: Name, Text, unveränderte Schritte davor. S34 macht daraus eine Zuordnung in dieser Reihenfolge, in der jeder Schritt höchstens ein Gegenstück hat. Fügst du direkt vor dem laufenden Schritt einen neuen ein, läuft der alte weiter, denn sein Text ist unverändert; der neue kommt in der nächsten Runde. Das folgt aus dem entschiedenen Satz, deshalb keine Karte. Neu ist, was E16 offenlässt: Löschst du den laufenden Schritt, ist die Stelle verloren. Das braucht eine Bestätigung ([[SWAP-12]], [[SWAP-14]]), und mit ihr beginnt der Ablauf von vorn.
 
-## K1. Wie sagt ein Ablauf, was gerade gilt?
+**R7. Abweichungen durch Karten.** Drei Empfehlungen weichen von entschiedenem Text oder von einer Gewohnheit ab, die er stiftet: Karte 3 A (ein Name hält), Karte 5 A (`Bool` statt `Option`) und Karte 6 A (kein Einfrieren). Es steht jeweils auf der Karte.
 
-Die Fußgängerampel: Grün, bis jemand drückt, dann noch 2 s Grün, 1 s Gelb, 5 s Rot, 1 s Rot-Gelb.
+## Karte 1. Wie sagt ein Ablauf, was gerade gilt?
 
-**A, empfohlen: `stay`, eine Zeile je Phase.**
+Der Theaterabend aus SZ-07: Auf Go beginnt das Intro. Nach 20 Sekunden, oder wenn die Inspizienz vorher Go gibt, kommt der Akt Malen, auf das nächste Go das Finale, und es endet mit der Musik. Das Saallicht hängt davon ab, welcher Akt läuft.
+
+**A, empfohlen: `stay`, eine Zeile je Akt.**
 
 ```fuga
 (sequence
   (repeat
-    (stay (Gruen) :until (fired? knopf))
-    (stay (Gruen) :for 2.0)
-    (stay (Gelb) :for 1.0)
-    (stay (Rot) :for 5.0)
-    (stay (RotGelb) :for 1.0)))
+    (stay (Standby) :until go)
+    (stay (Intro) :for 20.0 :until go)
+    (stay (Malen) :until go)
+    (stay (Finale) :until fertig)))
 ```
 
 **B: erst sagen, was gilt, dann warten.**
@@ -133,63 +136,60 @@ Die Fußgängerampel: Grün, bis jemand drückt, dann noch 2 s Grün, 1 s Gelb, 
 ```fuga
 (sequence
   (repeat
-    (show (Gruen)) (wait-for (fired? knopf)) (wait 2.0)
-    (show (Gelb)) (wait 1.0)
-    (show (Rot)) (wait 5.0)
-    (show (RotGelb)) (wait 1.0)))
+    (set (Standby)) (wait-for go)
+    (set (Intro)) (wait 20.0 :until go)
+    (set (Malen)) (wait-for go)
+    (set (Finale)) (wait-for fertig)))
 ```
 
-**C: Ein Ablauf tut nur etwas.** Er hat keinen Wert; die Ampel ist ein Port, an den er sendet.
+**C: Ein Ablauf tut nur etwas.** Er hat keinen Wert und sendet den Akt an einen Port.
 
 ```fuga
 (sequence
   (repeat
-    (send (Gruen) -> ampel) (wait-for (fired? knopf)) (wait 2.0)
-    (send (Gelb) -> ampel) (wait 1.0)
-    (send (Rot) -> ampel) (wait 5.0)
-    (send (RotGelb) -> ampel) (wait 1.0)))
+    (send (Standby) -> akt) (wait-for go)
+    (send (Intro) -> akt) (wait 20.0 :until go)
+    (send (Malen) -> akt) (wait-for go)
+    (send (Finale) -> akt) (wait-for fertig)))
 ```
 
 | | A | B | C |
 | --- | --- | --- | --- |
-| Knopf bei 1 s | Gelb ab 3 s, Rot ab 4 s, Rot-Gelb ab 9 s, Grün ab 10 s (gerechnet) | ebenso | ebenso, an dem Port |
-| `(let [licht (sequence …)] …)` | `licht` ist der Wert der Phase | ebenso | `licht` ist `()`; wer es als `Licht` benutzt, bekommt `E-TYP-09` |
-| ein vergessenes Warten | eine Phase hat immer ihre Dauer | `(show (Gelb)) (show (Rot))`: Gelb erscheint nie, ohne Fehler | ebenso |
-| ein Bild, das sich bewegt, 5 s lang | `(stay (film t) :for 5.0)` | `(show (film t)) (wait 5.0)` | geht nicht; ein `send` geschieht einmal |
+| Go bei 1 s und 30 s, Musik zu Ende bei 40 s | Intro ab 1 s, Malen ab 21 s, Finale ab 30 s, Standby ab 40 s (gerechnet) | ebenso | ebenso, am Port |
+| Go schon bei 5 s | Malen ab 5 s (gerechnet) | ebenso | ebenso |
+| `(let [akt (sequence …)] (match akt …))` für das Saallicht, in derselben Island wie in SZ-07 | geht | geht | `E-TYP-09`: Der Ablauf gibt `()`; das Licht muss in eine andere Island und liest den Akt einen Tick später |
+| `:until` oder das Warten vergessen | `(stay (Malen))` bleibt für immer stehen; es gibt den Hinweis `W-HINWEIS-25`, weil dahinter noch Schritte kommen | `(set (Malen)) (set (Finale))`: Malen erscheint nie; einen Hinweis könnte es auch hier geben | wie B, ohne Hinweis |
+| der Akt soll über mehrere Schritte gelten | der Wert steht an jedem Warteschritt noch einmal | er steht einmal | er steht einmal |
 
-**Sätze unter A:** N12 und N13. Unter B treten an ihre Stelle „`(show k)` macht `k` zum Wert des Ablaufs, bis das nächste `show` kommt“ und „Vor dem ersten Warten eines Ablaufs mit Werten steht ein `show`“. Unter C fallen sie weg, und `stay` gibt es nur mit einer Wirkung darin.
+**Sätze unter A:** S15 bis S17. Unter B treten an ihre Stelle „`(set k)` macht `k` zum Wert des Ablaufs, bis das nächste `set` kommt“ und „Vor dem ersten Warten eines Ablaufs mit Werten steht ein `set`“. Unter C fallen sie weg, und `stay` gibt es nur mit einer Wirkung darin.
 
-**Warum A.** Dauer und Phase stehen beieinander, im Text und im Kasten des Graphs. **Gegenposition.** Unter B gibt es nur ein Warten statt dreier Angaben an `stay`, und Grün steht nur einmal da. C hält die Sprache kleiner, aber dann muss jeder Ablauf, der ein Bild steuert, über einen Port gehen, und den liest das eigene Programm erst einen Tick später.
+**Warum A.** Was gilt und wie lange, steht beieinander, im Text und im Kasten des Graphs. **Gegenposition.** Unter A darf in einem Ablauf mit Werten kein bloßes `wait` stehen, kein `together` und kein Aufruf wie `(blinken 0.2)`, weil dann niemand sagt, welcher Wert gilt. Unter B geht das alles. C hält die Sprache kleiner.
 
-## K2. Was geschieht am Ende eines Ablaufs?
+## Karte 2. Was geschieht am Ende eines Ablaufs?
+
+Das Intro aus `21-ablauf`, gekürzt: Der Titel erscheint, bleibt drei Sekunden und verschwindet.
 
 ```fuga
 (sequence
-  (wait-for (fired? start))
-  (send 1.0 -> licht)
-  (wait 2.0)
-  (send 1.0 -> tuer)
+  (send 1.0 -> titel)
   (wait 3.0)
-  (send 0.0 -> licht)
-  (send 0.0 -> tuer))
+  (send 0.0 -> titel)
+  (wait 2.0))
 ```
-
-Der erste Besucher drückt nach 1 s, der zweite nach 8 s.
 
 | | A, empfohlen: Er ist fertig und steht still | B: Er beginnt von selbst von vorn |
 | --- | --- | --- |
-| erster Besucher | Licht 1 s, Tür 3 s, beides aus 6 s (gerechnet) | ebenso |
-| zweiter Besucher | nichts geschieht | Licht 8 s, Tür 10 s, aus 13 s (gerechnet) |
+| der Titel | an bei 0 s, aus bei 3 s, danach nichts mehr | an bei 0, 5, 10 s und so weiter |
+| der Abend aus SZ-07 ohne `repeat` | `E-ABLAUF-03`: Welcher Akt nach dem Finale gilt, muss dastehen, mit `(stay (Standby))` oder `(repeat …)` | nach dem Finale wieder Standby |
 | was man für das andere schreibt | `(repeat …)` um die Schritte | `(stay (nothing))` als letzten Schritt |
-| ein Ablauf mit Werten, etwa `(sequence (stay 0.0 :for 3.0) (stay 1.0 :for 2.0))` | `E-ABLAUF-03`, bis er mit `(stay k)` oder `(repeat …)` endet: Welcher Wert danach gilt, muss dastehen | nach 5 s wieder 0.0 |
 
-**Sätze unter A:** N15 und N16. Unter B: „Nach seinem letzten Schritt beginnt ein Ablauf im selben Tick wieder beim ersten“, und `(repeat …)` ohne `:times` fällt weg.
+**Sätze unter A:** S19 und S20. Unter B: „Nach seinem letzten Schritt beginnt ein Ablauf im selben Tick wieder beim ersten“, und `(repeat …)` ohne `:times` fällt weg.
 
-**Warum A.** Es geschieht, was dasteht, und ein Intro läuft nur einmal. **Gegenposition.** Ampel, Museum und Anfrage aus dem Bericht wiederholen sich; B spart dort eine Klammer. Vergisst man unter A das `repeat`, fällt es erst beim zweiten Druck auf. Vergisst man unter B das Anhalten, läuft das Intro in der Show ein zweites Mal.
+**Warum A.** Es geschieht, was dasteht, und ein Intro läuft einmal. **Gegenposition.** Der Abend, das Museum und eine Ampel wiederholen sich, und B spart dort eine Klammer. Vergisst man unter A das `repeat` in einem Ablauf ohne Werte, merkt man es erst beim zweiten Druck auf den Knopf. Vergisst man unter B das Anhalten, läuft das Intro mitten in der Show noch einmal.
 
-## K3. Hält ein Name im Ablauf seinen Wert?
+## Karte 3. Hält ein Name im Ablauf seinen Wert?
 
-Auf Knopfdruck bekommt erst die Wand die Farbe vom Regler, eine Sekunde später der Boden. Dazwischen bewegt jemand den Regler von 0.2 auf 0.9.
+`39-kalibrierung` nimmt Bilder auf, rechnet daraus eine Verzerrung und legt sie ab, alles über viele Ticks. Dafür müssen Namen über das Warten hinweg gelten. Dieselbe Frage an einem kürzeren Ablauf: Auf Knopfdruck bekommt erst die Wand die Farbe vom Regler, eine Sekunde später der Boden. Dazwischen bewegt jemand den Regler von 0.2 auf 0.9.
 
 ```fuga
 (sequence
@@ -199,30 +199,31 @@ Auf Knopfdruck bekommt erst die Wand die Farbe vom Regler, eine Sekunde später 
     (send f -> boden)))
 ```
 
-| | A, empfohlen: Er merkt sich, was beim Erreichen galt | B: Er gilt immer jetzt |
+| | A, empfohlen: Er merkt sich, was bei der Ankunft galt | B: Er gilt immer jetzt |
 | --- | --- | --- |
 | Wand | 0.2 | 0.2 |
 | Boden | 0.2 (gerechnet) | 0.9 |
-| was man für das andere schreibt | `(control farbe)` statt `f`, oder das `let` außen um den Ablauf | nichts; man baut sich mit `prev` ein Gedächtnis |
+| `(let [warp (wait-for (first (port rechner warp)))] (wait 1.0) (send warp -> datei))`, wie in 39 | die Antwort des Wartens hält | sie muss auch hier halten, denn das Event ist nach einem Tick weg; es gäbe also zwei Arten von Namen |
+| was man für das andere schreibt | `(control farbe)` statt `f`, oder das `let` außen um den Ablauf | ein eigenes Gedächtnis mit `prev` |
 
-**Sätze unter A:** N17 und N18. Unter B entfallen beide.
+**Sätze unter A:** S22 und S23. Unter B: „Ein Name in einem Ablauf wird in jedem Tick gerechnet, außer sein Ausdruck ist ein Warteschritt; dann behält er dessen Antwort“, und S23 entfällt.
 
-**Warum A.** Das `let` ist ein Schritt wie die anderen und geschieht einmal. **Gegenposition.** Überall sonst in Fuga ist ein Name lebendig, und A macht im Ablauf eine Ausnahme. Die Falle: `(let [h (smooth pegel 0.1)] (stay (balken h) :for 5.0))` zeigt unter A fünf Sekunden lang denselben Balken. Dafür gibt es unter A den Hinweis `W-HINWEIS-24` an einem Namen, dessen Ausdruck Zustand hat. Richtig steht das `let` dort im `stay`; was darin steht, ist lebendig.
+**Warum A.** Das `let` ist ein Schritt wie die anderen und geschieht einmal. **Gegenposition.** Überall sonst in Fuga ist ein Name lebendig, und A macht im Ablauf eine Ausnahme. Die Falle: `(let [h (smooth pegel 0.1)] (stay (balken h) :for 5.0))` zeigt unter A fünf Sekunden lang denselben Balken. Dafür gibt es den Hinweis `W-HINWEIS-24`. Richtig steht das `let` dort im `stay`; was darin steht, ist lebendig.
 
-## K4. Wie bricht man einen Ablauf ab?
+## Karte 4. Wie bricht man einen Ablauf ab?
 
-Im Museum läuft der Film, die Aufsicht drückt Halt. Die Tür muss auf, das Licht an, und der nächste Besucher muss wieder starten können.
+In SZ-07 bringt Stop den Abend aus jedem Akt zurück auf Standby.
 
-**A, empfohlen: mit `reset-when`, das es gibt.** Der Ablauf steht danach wieder am Anfang, und seine ersten Schritte sind die Grundstellung:
+**A, empfohlen: mit `reset-when`, das es gibt.** Der Ablauf steht danach wieder an seinem Anfang:
 
 ```fuga
-(reset-when (fired? halt)
+(reset-when stop
   (sequence
     (repeat
-      (send 1.0 -> tuer)
-      (stay (Bereit) :until (fired? start))
-      (send 0.0 -> tuer)
-      …)))
+      (stay (Standby) :until go)
+      (stay (Intro) :for 20.0 :until go)
+      (stay (Malen) :until go)
+      (stay (Finale) :until fertig))))
 ```
 
 **B: ein eigener Schritt `until`.** Er bricht ab, was in ihm steht, und danach geht es dahinter weiter:
@@ -230,91 +231,74 @@ Im Museum läuft der Film, die Aufsicht drückt Halt. Die Tür muss auf, das Lic
 ```fuga
 (sequence
   (repeat
-    (stay (Bereit) :until (fired? start))
-    (until (fired? halt)
-      (send 0.0 -> tuer)
-      …)
-    (send 1.0 -> tuer)))
+    (stay (Standby) :until go)
+    (until stop
+      (stay (Intro) :for 20.0 :until go)
+      (stay (Malen) :until go)
+      (stay (Finale) :until fertig))))
 ```
 
 | | A | B |
 | --- | --- | --- |
-| Halt im Film, bei 7 s | im selben Tick `1.0 -> tuer` und `Bereit`, das Licht kommt in 2 s (gerechnet) | ebenso |
-| beim Start des Programms | die Tür bekommt einmal `1.0`, die Grundstellung | nichts; die Tür steht, wie sie steht |
-| Halt, während niemand den Film sieht | die Grundstellung geht noch einmal hinaus | nichts |
-| nur den Film überspringen, dann weiter | `(stay (Film) :until (fired? weiter) :timeout 60.0)` für einen Schritt; über mehrere Schritte geht es nicht | `until` um diese Schritte |
+| Stop bei 25 s | sofort Standby (gerechnet) | ebenso |
+| nach dem Abbruch aufräumen, etwa im Museum die Tür öffnen | Die Grundstellung steht am Anfang: `(send 1.0 -> tuer)` als erster Schritt. Sie geht auch beim Start des Programms hinaus | Sie steht hinter dem `until` und geht nur nach einer Vorstellung hinaus |
+| nur den Film überspringen, dann weiter | ein Schritt: `(stay (Film) :for 60.0 :until weiter)`. Über mehrere Schritte geht es nicht | `until` um diese Schritte |
 
-**Satz unter A:** keiner, es folgt aus [[RESET-02]] und N3. Unter B kommt dazu: „`(until c s …)` beendet seine Schritte in dem Tick, in dem `c` wahr ist, frühestens im Tick nach ihrem Beginn, und der Ablauf geht dahinter weiter.“
+**Satz unter A:** keiner, es folgt aus [[RESET-02]] und S4. Unter B kommt dazu: „`(until c s …)` beendet seine Schritte in dem Tick, in dem `c` wahr ist, frühestens im Tick nach ihrem Beginn, und der Ablauf geht dahinter weiter.“
 
-**Warum A.** Keine neue Form, und die Grundstellung stimmt auch nach einem Neustart. **Gegenposition.** B kann einen Teil abbrechen und den Rest behalten. Es lässt sich später dazunehmen, ohne dass ein Programm sich ändert.
+**Warum A.** Es braucht keine neue Form, und die Grundstellung stimmt auch nach einem Neustart. **Gegenposition.** B kann einen Teil abbrechen und den Rest behalten. Es lässt sich später dazunehmen, ohne dass ein Programm sich ändert.
 
-Unter beiden Antworten bleibt nach dem Abbruch stehen, was zuletzt gesendet oder ausgegeben wurde (N21.7): Der Ablauf nimmt nichts von selbst zurück.
+Unter beiden Antworten bleibt nach dem Abbruch stehen, was zuletzt gesendet oder ausgegeben wurde (Befund N21.7): Der Ablauf nimmt nichts von selbst zurück.
 
-## K5. Wie sagt man, was bei Zeitablauf geschieht?
+## Karte 5. Was geschieht, wenn die Zeit abläuft?
 
-Die Tür klemmt und meldet nie „zu“. Nach 10 s soll sie wieder aufgehen, und die Aufsicht bekommt eine Meldung.
+`21-ablauf` wartet auf den nächsten Schlag der Musik, höchstens fünf Sekunden. Kommt keiner, gibt es eine Warnung, und es geht trotzdem weiter:
 
-**A, empfohlen: Das Warten antwortet mit ja oder nein.**
+> `(try (wait-for (port ohr beat) :timeout 5.0)`
+> `  :else (emit (Warn "kein Schlag, weiter ohne")))`
 
-```fuga
-(if (wait-for zu :timeout 10.0)
-  (do (send 0.0 -> licht) (wait 60.0))
-  (send "Tür klemmt" -> regie))
-```
+Unten steht `schlag` für das Warten auf den Schlag.
 
-**B: Die Frist hat eigene Schritte, danach geht es weiter.**
-
-```fuga
-(wait-for zu :timeout 10.0
-  :else (send "Tür klemmt" -> regie))
-(send 0.0 -> licht)
-(wait 60.0)
-```
-
-**C: Das Warten antwortet immer mit `Option`**, wie `ne-abschluss.md` es sagt.
-
-```fuga
-(match (wait-for zu :timeout 10.0)
-  ((Some _) (do (send 0.0 -> licht) (wait 60.0)))
-  ((None) (send "Tür klemmt" -> regie)))
-```
-
-| | A | B | C |
+| | A, empfohlen: Das Warten antwortet mit ja oder nein | B: Die Frist hat eigene Schritte | C: Die Antwort ist immer eine `Option` |
 | --- | --- | --- | --- |
-| die Tür geht zu | Licht aus, 60 s Film | ebenso | ebenso |
-| die Tür klemmt | Meldung, kein Film (gerechnet: Meldung und Tür auf im selben Tick) | Meldung, und der Film läuft bei offener Tür | wie A |
-| die Frist steht da, aber niemand fragt nach der Antwort | `E-TYP-08`, weil der `Bool` übrig bleibt ([[LET-12]]) | es geht nach 10 s still weiter | `E-TYP-08` |
+| kein Schlag: warnen und weiter | `(if (wait-for schlag :timeout 5.0) (nothing) (emit (Warn "…")))` | `(wait-for schlag :timeout 5.0 :else (emit (Warn "…")))` | `(match (wait-for schlag :timeout 5.0) ((Some _) (nothing)) ((None) (emit (Warn "…"))))` |
+| was geschieht | nach 5 s die Warnung und im selben Tick der nächste Schritt (gerechnet) | ebenso | ebenso |
+| die Tür im Museum klemmt: kein Film, sondern eine Meldung | `(if (wait-for zu :timeout 10.0) film meldung)` | geht nicht direkt: Nach der Meldung läuft der Film | `match` mit zwei Fällen |
+| Frist gesetzt, Antwort vergessen | `E-TYP-08`, weil der `Bool` übrig bleibt ([[LET-12]]) | es geht nach der Frist still weiter | `E-TYP-08` |
+| warten auf etwas mit Inhalt | `(Some x)` oder `(None)`, also `match` oder `or-else` | der Inhalt, und unter `:else` keiner | ebenso wie A |
 
-Wer auf etwas wartet, das einen Inhalt hat, bekommt unter A und C ohnehin die `Option`: `(match (wait-for antwort :timeout 5.0) ((Some a) …) ((None) …))`.
+**Sätze unter A:** S13 und S14. Unter C ist der Typ in S14 `(Option Unit)`. Unter B: „`:else` steht hinter `:timeout` und nennt die Schritte, die laufen, wenn die Zeit abläuft.“
 
-**Satz unter A:** N9. Unter C lautet er „… ist sein Wert `(Some ())`, wenn `c` wahr wurde, sonst `(None)`“. Unter B: „`:else` steht hinter `:timeout` und nennt die Schritte, die laufen, wenn die Zeit abläuft.“
+**Warum A.** Man kann beide Fälle getrennt weiterführen, und wer eine Frist setzt, muss sagen, was dann ist. **Gegenposition.** Für „warnen und trotzdem weiter“ ist B kürzer, denn A braucht einen leeren Zweig. A weicht außerdem von der `Option` im entschiedenen Satz ab; dessen Sinn bleibt, die Frist ist ein Wert und kein Fehler. Wem der Ausgang egal ist, der schreibt unter A keine Frist, sondern `(stay k :for 60.0 :until c)`: bis zum ersten von beiden, ohne Antwort.
 
-**Warum A.** Beide Wege stehen da, und `if` liest sich wie die Frage. **Gegenposition.** A weicht von der `Option` im entschiedenen Satz ab. Der Sinn bleibt: Die Frist ist ein Wert und kein Fehler.
+## Karte 6. Beginnt ein Schritt jedes Mal neu?
 
-## K6. Beginnt ein Schritt jedes Mal neu?
-
-Der Film zählt seine Bilder. Die erste Besucherin drückt nach 1 s und sieht ihn 5 s lang, die zweite drückt nach 8 s.
+`21-ablauf` blitzt dreimal, und jeder Blitz klingt aus. Der Ausklang hat ein Gedächtnis: Jedes Bild ist etwas dunkler als das davor.
 
 ```fuga
+(defop ausklang [] -> Float
+  (let [h (* 0.8 (prev h 1.25))] h))
 (sequence
   (repeat
-    (stay (Warten) :until (fired? start))
-    (stay (film) :for 5.0)))
+    (stay (ausklang) :for 0.2)
+    (stay 0.0 :for 0.2)))
 ```
 
 | | A, empfohlen: Jeder Schritt beginnt neu | B: Er macht weiter, wo er stand |
 | --- | --- | --- |
-| erste Besucherin | Bild 0 bis 299 (gerechnet) | ebenso |
-| zweite Besucherin | Bild 0 bis 299 (gerechnet) | Bild 300 bis 599 (gerechnet) |
-| was man für das andere schreibt | den Film außen an einen Namen binden; er läuft dann immer | `(stay (reset-when (entered?) (film)) :for 5.0)` |
+| erster Blitz | 1.0, 0.8, 0.64, … (gerechnet) | ebenso |
+| zweiter Blitz | 1.0, 0.8, 0.64, … (gerechnet) | 0.07, 0.05, 0.04, … (gerechnet) |
+| dritter Blitz | 1.0, 0.8, 0.64, … (gerechnet) | 0.005, fast schwarz (gerechnet) |
+| ein Film in einem Schritt, zweiter Besucher | beginnt bei Bild 0 (gerechnet) | beginnt bei Bild 300, wo der erste ging (gerechnet) |
+| was man für das andere schreibt | den Ablauf nur die Phase geben lassen und den Film außen in ein `match` stellen | `(stay (reset-when (entered?) (film)) :for 5.0)` |
 
-**Satz unter A:** N14. Unter B: „Zustand in einem Schritt friert ein, wenn der Schritt endet, und läuft weiter, wenn er wieder beginnt.“
+**Satz unter A:** S18. Unter B: „Zustand in einem Schritt friert ein, wenn der Schritt endet, und läuft weiter, wenn er wieder beginnt.“
 
-**Warum A.** Ein Schritt hat einen Anfang und ein Ende, wie ein Element, das verschwindet und wiederkommt ([[PREV-03]]: „ein Element-Körper, solange der Schlüssel vorkommt“). **Gegenposition.** Ein Zweig von `if` und `match` macht weiter, und `xfade` ebenso ([[FADE-24]]: „`:inactive :freeze` (Standard) oder `:reset`“). Wer die Regel für Zweige kennt, erwartet B.
+**Warum A.** Ein Schritt hat einen Anfang und ein Ende, wie ein Element, das verschwindet und wiederkommt ([[PREV-03]]: „ein Element-Körper, solange der Schlüssel vorkommt“). **Gegenposition.** Ein Zweig von `if` und `match` macht weiter, wo er stand, und `xfade` ebenso ([[FADE-24]]: „`:inactive :freeze` (Standard) oder `:reset`“). Das gilt auch unter A für alles, was außerhalb des Ablaufs aus der Phase gerechnet wird. Es kommt also darauf an, ob der Film im Schritt steht oder im `match` daneben.
 
-## K7. Darf ein Ablauf Schritt eines anderen sein?
+## Karte 7. Darf ein Ablauf Schritt eines anderen sein?
 
-Dreimal blinken, dann geht die Tür auf.
+`21-ablauf` schreibt `(fade title :to 1.0 :in 2.0)` als Schritt, und der nächste beginnt, wenn die Blende fertig ist. Kann man sich so einen Schritt selbst schreiben? Am Blinken gezeigt:
 
 ```fuga
 (defop blinken [(t Float)] -> Unit
@@ -326,83 +310,120 @@ Dreimal blinken, dann geht die Tür auf.
   (send 1.0 -> tuer))
 ```
 
-| | A, empfohlen: Ja, und der äußere wartet, bis er fertig ist | B: Nein, Schritte stehen im Ablauf selbst | C: Ja, er läuft nebenher |
+| | A, empfohlen: Ja, und der äußere wartet, bis er fertig ist | B: Nein, Schritte stehen im Ablauf selbst | C: Ja, aber er läuft nebenher |
 | --- | --- | --- | --- |
-| was geschieht | an bei 0, 0.4 und 0.8 s, Tür bei 1.2 s (gerechnet) | `E-ABLAUF-01` am Aufruf; man schreibt die vier Schritte hin | alle drei beginnen bei 0 s, es blinkt einmal, und die Tür geht bei 0 s auf |
+| was geschieht | Licht an bei 0, 0.4 und 0.8 s, Tür bei 1.2 s (gerechnet) | `E-ABLAUF-01` am Aufruf; man schreibt die vier Schritte hin | `E-ABLAUF-02`: Der Aufruf braucht keine Zeit, also wartet in dem `repeat` niemand |
+| `(sequence (blinken 0.2) (send 1.0 -> tuer))` | Tür bei 0.4 s | `E-ABLAUF-01` | Tür bei 0 s, das Licht blinkt daneben |
 
-**Sätze unter A:** N19 und N20. Unter B entfällt N19. Unter C: „Der Aufruf eines Operators mit einem Ablauf startet ihn und braucht keine Zeit.“
+**Sätze unter A:** S27 bis S29. Unter B bleibt davon nur `E-ABLAUF-01`. Unter C: „Der Aufruf eines Operators mit einem Ablauf startet ihn und braucht keine Zeit.“
 
-`licht` und `tuer` sind hier Geräte; an einen Port von `main` darf ein Operator nicht senden ([[EFFECT-07]]).
+A gilt nur für Abläufe ohne Wert: Einer mit Werten endet nie (S20), also käme nichts mehr dahinter. `licht` und `tuer` sind hier Geräte, denn an einen Port von `main` darf ein Operator nicht senden ([[EFFECT-07]]).
 
-**Warum A.** `(blinken 0.2)` liest sich wie seine Schritte. C braucht man auch, und es gibt es: Zwei `sequence` nebeneinander im `let` laufen nebenher, und `(together …)` wartet auf beide. **Gegenposition.** Unter A sieht man einem Aufruf nicht an, ob er Zeit braucht; im Graph steht es am Kasten.
-
-## K8. Bleibt ein Ablauf im Takt der Zeit?
-
-Ein Blitz auf jede Sechzehntel bei 120 BPM, also alle 0.125 s. Das sind siebeneinhalb Bilder.
-
-```fuga
-(sequence
-  (repeat (send 1.0 -> blitz) (wait 0.125)))
-```
-
-| | A, empfohlen: Er zählt ab dem Zeitpunkt | B: Jedes Warten zählt ab seinem Bild |
-| --- | --- | --- |
-| Blitze in den Ticks | 0, 7, 15, 22, 30, 37 (gerechnet) | 0, 8, 16, 24, 32, 40 |
-| je Minute | 480 | 450 |
-| nach einer Minute Musik | auf dem Schlag, höchstens ein halbes Bild daneben | 4 s zu spät |
-
-**Sätze unter A:** N7 und N8. Unter B lautet N7 „… endet in dem ersten Tick, in dem mindestens t Sekunden vergangen sind“, und N8 entfällt.
-
-**Warum A.** Über Minuten bleibt der Ablauf bei der Musik. Dazu kommt eine Kleinigkeit: 0.2 ist als `Float` ein wenig größer als zwölf Bilder, und unter B dauert `(wait 0.2)` deshalb 13 Bilder statt 12. **Gegenposition.** Unter A dauert dasselbe Warten einmal 7 und einmal 8 Bilder. Ein Ablauf, der auf die Musik hören soll, wartet besser auf ihren Schlag als auf eine Zahl. Céu, eine Sprache für Abläufe in Geräten, rechnet wie A: „the residual `dt` from the preceding timer is reduced from the timer in sequence“ ([Handbuch 0.30](https://ceu-lang.github.io/ceu/out/manual/v0.30/statements)).
+**Warum A.** `(blinken 0.2)` liest sich wie seine Schritte, und `fade` wird ein gewöhnlicher Operator. Was C kann, gibt es auch so: Zwei `sequence` nebeneinander laufen nebenher, und `(together …)` wartet auf beide. **Gegenposition.** Unter A sieht man einem Aufruf nicht an, ob er Zeit braucht. Im Graph steht es am Kasten.
 
 ## Kleine Fragen ohne Karte
 
-- **P1 Im selben Tick.** Endet ein Warten, laufen die Handlungen dahinter im selben Tick, und das nächste Warten beginnt (N4). Ein Ablauf verliert keine Bilder zwischen den Schritten.
-- **P2 Mindestens ein Tick.** Ob ein Warten endet, entscheidet sich frühestens im Tick nach seinem Beginn (N5). Sonst ginge ein einziger Druck durch zwei `(wait-for (fired? knopf))` hintereinander, und ein `repeat` könnte in einem Tick endlos laufen. `(wait 0.0)` heißt „einen Tick warten“.
-- **P3 Die Bedingung rechnet ab dem Beginn mit (N6).** So zählt `(wait-for (> (time-true still) (seconds 2.0)))` ab dem Bild, in dem der Schritt beginnt. Gefragt wird ab dem nächsten.
-- **P4 Eine Dauer darf sich ändern (N11).** `(wait (control dauer))` liest den Regler in jedem Tick. Zieht man ihn unter die Zeit, die schon vergangen ist, endet das Warten.
-- **P5 Beides im selben Tick.** Wird `c` in dem Tick wahr, in dem die Frist abläuft, zählt `c` (N9).
-- **P6 Zeiten sind `Float` in Sekunden**, wie bei `(xfade … :time 2.0)`. Eine `Duration` nimmt `wait` nicht; man schreibt `(wait (seconds d))`.
-- **P7 Ein `repeat` ohne Warten ist ein Fehler (N22),** `E-ABLAUF-02`, auch mit `:times`. Mehrmals in einem Tick tut man etwas mit `for-each`.
-- **P8 Die Frist und die Bedingung in einem Wert (N10).** Wartet man auf eine `Option`, ist der Inhalt gleich da: `(let [a (wait-for antwort)] …)`.
-- **P9 `together` (N23)** beginnt alle Teile im selben Tick, in der Folge im Text, und endet mit dem letzten. Einen Wert hat es nicht; für zwei Werte zugleich schreibt man zwei Abläufe.
-- **P10 Wo ein Warten stehen darf (N2):** als Schritt, als Ausdruck einer Bindung und als Bedingung von `if` und `when` oder Gegenstand von `match`. In einem Argument, im Körper von `fn` und `for-each` und außerhalb eines Ablaufs ist es `E-ABLAUF-01`.
-- **P11 Ein Weg ohne Wert (N24).** Hat die Bedingung eines `if` oder der Gegenstand eines `match` mit Schritten keinen Wert, weil sie gescheitert ist, wartet der Ablauf dort, bis sie einen hat. Der Satz aus NE sagt nur, dass er dann nicht weitergeht.
-- **P12 Die Namen.** `sequence` und nicht `process`, weil „Process“ aus VL etwas anderes heißt (`korpus/befunde.md`, Vorgabe an NI). `stay`, weil `hold` in `hold-when` schon „Wert halten“ heißt. `together` statt `parallel`, weil es das Warten auf beide mitsagt. `Seq` ist etwas anderes, eine Sammlung; ich halte die Verwechslung für klein, weil sie nur in Typen steht.
+- **P1 Im Takt der Zeit (S9, S10).** Ein Ablauf zählt seine Zeiten ab dem Zeitpunkt, an dem die vorige abgelaufen ist, nicht ab dem Bild, in dem er es merkt. `(repeat (send 1.0 -> blitz) (wait 0.125))` blitzt gerechnet in den Ticks 0, 7, 15, 22, 30, 37, das sind 480 Blitze je Minute. Zählte jedes Warten ab seinem Bild, wären es 450, und nach einer Minute Musik fehlten vier Sekunden. Ich zweifle, ob das eine Karte braucht: In SZ-01 sind es 120 Schläge je Minute, genau 30 Bilder, und dort klingt beides gleich. Céu, eine Sprache für Abläufe in Geräten, rechnet wie hier: „the residual `dt` from the preceding timer is reduced from the timer in sequence“ ([Handbuch 0.30](https://ceu-lang.github.io/ceu/out/manual/v0.30/statements)). Nach einem langen Aussetzer hilft auch das nicht, weil `tick-dt` auf 100 ms begrenzt ist ([[ISLAND-28]]); wer auf Musik hören will, wartet auf ihren Schlag.
+- **P2 Das nächste Bild, nicht das nächste danach (S9).** `(wait 0.2)` sind zwölf Bilder. 0.2 ist als `Float` ein wenig größer; ohne das halbe Bild in S9 würden es dreizehn.
+- **P3 Im selben Tick (S7).** Endet ein Warteschritt, geschehen die Handlungen dahinter im selben Tick, und der nächste Warteschritt beginnt.
+- **P4 Mindestens ein Tick (S8, S12).** Sonst ginge ein einziger Druck durch zwei `(wait-for (fired? knopf))` hintereinander, und ein `repeat` könnte in einem Tick endlos laufen. `(wait 0.0)` heißt „einen Tick warten“.
+- **P5 Eine Dauer darf sich ändern (S11).** `(wait (control dauer))` liest den Regler in jedem Tick. Zieht man ihn unter die Zeit, die schon vergangen ist, endet das Warten. Kein Programm des Korpus wartet auf einen Regler.
+- **P6 Ein Weg wird einmal gewählt (S5).** `(if (> (control x) 0.5) (stay (A) :for 5.0) (stay (B) :for 5.0))` fragt den Regler, wenn der Ablauf ankommt. Fiele er danach mitten ins andere `stay`, stünde er in einem Schritt, an dem er nie angekommen ist.
+- **P7 Zeiten sind `Float` in Sekunden**, wie bei `(xfade … :time 2.0)`. Eine `Duration` `d` schreibt man als `(wait (seconds d))`.
+- **P8 Ein `repeat` ohne Warteschritt ist ein Fehler (S25),** `E-ABLAUF-02`, auch mit `:times`. Mehrmals in einem Tick tut man etwas mit `for-each`.
+- **P9 `together` (S26)** hat keinen Wert; für zwei Werte zugleich schreibt man zwei Abläufe. Kommen zwei Teile im selben Tick an einer Handlung an, gilt die Folge im Text.
+- **P10 Ein Weg ohne Wert (S30).** Fehlt einer Bedingung, die über den Weg entscheidet, der Wert, etwa weil ein Sensor noch nichts gemeldet hat, wartet der Ablauf dort.
+- **P11 Ein Loch (S31).** Steht in einem Schritt ein `_`, wartet der Ablauf davor, bis du es füllst. Eine Handlung, die aus einem anderen Grund scheitert, bleibt aus, und er geht weiter. `ne-abschluss.md` gibt die Frage an NI: „was ein Ablauf tut, dessen Schritt auf eine Baustelle trifft (warten liegt näher als weitergehen)“. So kann man die nächsten Schritte schreiben, während er läuft.
+- **P12 Auf einen Port warten.** `(wait-for (first (port ohr beat)))` wartet auf das erste Event und gibt seinen Inhalt; `first` gibt eine `Option` (S12). Auf einen Trigger wartet man mit `(fired? t)`.
+- **P13 Nicht auf der GPU (S36).** Ein Ablauf je Pixel hieße Zustand und Zeit je Pixel; `Duration` liegt nicht auf der GPU.
+- **P14 Die Namen.** `sequence` und nicht `process`, weil das an den Process aus VL erinnert (W3 in `korpus/befunde.md`). `stay`, weil `hold` in `hold-when` schon „Wert halten“ heißt. `together` statt `parallel`, weil es das Warten auf beide mitsagt. `(repeat :times 3 …)` statt `(repeat 3 …)` aus `21`, damit die Zahl nicht wie ein Schritt aussieht. `Seq` ist eine Sammlung und steht nur in Typen.
 
 ## Folgerungen ohne eigenen Satz
 
-- **Z1 Ein zweiter Druck, während der Ablauf läuft, geht verloren.** Ein Event lebt einen Tick, und niemand wartet darauf. Gerechnet an der Ampel: Ein Druck bei 5 s, während Rot ist, ändert nichts. So hält es QLab auch: „QLab-Cues ignorieren standardmäßig weitere Startbefehle, solange sie laufen“ (`research-showcontrol.md` A5). Wer ihn behalten will, merkt ihn sich außerhalb, `gemerkt (and (or (fired? knopf) (prev gemerkt false)) (not (= (prev licht (Rot)) (Gelb))))`, und wartet auf `gemerkt`; dann folgt gerechnet auf Grün bei 10 s Gelb bei 12 s.
-- **Z2 Ein Ablauf in einem Zweig macht Pause.** `(if (= szene (Museum)) (sequence …) …)`: Verlässt man die Szene, steht er samt seiner Zeit. Kommt man zurück, geht es an derselben Stelle weiter. Gerechnet: Licht an, nach 1 s verlässt man die Szene für 4 s, und das Licht geht bei 6 s aus statt bei 2 s. Wer von vorn beginnen will, schreibt `(reset-when (entered?) (sequence …))`.
+- **Z1 Ein zweiter Druck, während der Ablauf läuft, geht verloren.** Ein Event lebt einen Tick, und niemand wartet darauf. So hält es auch QLab: „QLab-Cues ignorieren standardmäßig weitere Startbefehle, solange sie laufen.“ (`research-showcontrol.md` A5) Wer ihn behalten will, merkt ihn sich außerhalb: `gemerkt (or (fired? knopf) (and (prev gemerkt false) (not fertig)))`.
+- **Z2 Ein Ablauf in einem Zweig macht Pause.** `(if (= szene (Museum)) (sequence …) …)`: Verlässt man die Szene, steht er samt seiner Zeit; kommt man zurück, geht es an derselben Stelle weiter. Gerechnet: Licht an, 2 s warten, Licht aus; nach 1 s verlässt man die Szene für 4 s, und das Licht geht bei 6 s aus. Wer von vorn beginnen will, schreibt `(reset-when (entered?) (sequence …))`.
 - **Z3 Je Element ein Ablauf.** In einem `for-each` mit `:key` hat jedes Element seinen eigenen und verliert ihn, wenn es verschwindet.
 - **Z4 Neustart.** Mit `:resume true` geht es am selben Schritt mit derselben Restzeit weiter ([[STORE-23]]), ohne beginnt der Ablauf von vorn ([[STORE-21]]).
 - **Z5 Aus dem Journal** läuft er gleich noch einmal: Er rechnet nur mit `tick-dt` und mit dem, was der Tick liest. In `:exact` ist er erlaubt.
 - **Z6 Eine geänderte Dauer beim Swap** ist eine Wertänderung ([[SWAP-02]]). Gerechnet: Aus 1 s Gelb werden während Gelb 3 s, und Gelb dauert 3 s ab seinem Beginn.
 - **Z7 Wo kein Zustand sein darf**, ist auch kein Ablauf: im `fn` `E-REIN-01`, im Startwert `E-REIN-05`, in einer Methode `E-FREI-01`, in einem Operator, der sich selbst aufruft, `E-REKURSION-01`.
-- **Z8 In einem `every-when`** rechnet der Ablauf nur, wenn der Körper läuft, mit der Summe der Zeit.
+- **Z8 In einem `every-when`** rechnet der Ablauf nur, wenn der Körper läuft, mit der Summe der Zeit. Auf Events kann er dort nicht warten; das ist `E-TAKT-01` wie jedes Lesen von Events dort.
 - **Z9 `(stay (send x -> y) :for 2.0)`** sendet zwei Sekunden lang in jedem Tick, weil sein Körper so lange läuft ([[EFFECT-09]]).
-- **Z10 Ein Zustandsautomat bleibt ein `match` auf einem Enum.** Ein Aufzug, der von jeder Etage zu jeder fährt, wird als Ablauf nicht kürzer.
+- **Z10 Ein Zustandsautomat bleibt ein `match` auf einem Enum.** Von SZ-07 wird nur die Folge der Akte ein Ablauf. Pause, Notfall und Putzlicht, die von überall kommen und dorthin zurückkehren, stehen besser weiter im Automaten.
+
+## Beispiele zu den Sätzen
+
+`n` zählt die Ticks ab 0. „3: 2“ heißt: In Tick 3 geht 2 an `p`. Bei Abläufen mit Werten stehen die Werte.
+
+| Satz | Programm | Ergebnis | |
+| --- | --- | --- | --- |
+| S1 | `(sequence)` | `E-FORM-03` | Hand |
+| S1 | `(let [sequence 1] sequence)` | `E-NAME-04` | Hand |
+| S2 | `(defop wait [(x Int)] -> Int x)` und `(wait 3)` | 3 | Hand |
+| S3 | `(+ 1 (wait 1.0))`, auch in einem Ablauf | `E-ABLAUF-01` | Hand |
+| S4, S6 | `(sequence (send 1 -> p) (wait 0.05) (send 2 -> p))` | 0: 1; 3: 2 | gerechnet |
+| S5 | `(sequence (if (< n 1) (do (wait 0.05) (send 1 -> p)) (do (send 2 -> p) (wait 0.05))))` | 3: 1, obwohl `n` dann 3 ist | gerechnet |
+| S7 | `(sequence (wait 0.05) (send 1 -> p) (send 2 -> p) (wait 0.05) (send 3 -> p))` | 3: 1 und 2; 6: 3 | gerechnet |
+| S8 | `(sequence (wait 0.0) (send 1 -> p) (wait 0.0) (send 2 -> p))` | 1: 1; 2: 2 | gerechnet |
+| S9 | `(sequence (repeat (send 1 -> p) (wait 0.2)))` | 1 in 0, 12, 24, 36 | gerechnet |
+| S10 | dasselbe mit `(wait 0.125)` | 1 in 0, 7, 15, 22, 30, 37 | gerechnet |
+| S10 | `(sequence (repeat (send 1 -> p) (together (wait 0.125) (wait 0.05))))` | 1 in 0, 7, 15, 22, 30, 37 | Python |
+| S11 | `(sequence (wait (if (< n 3) 1.0 0.0)) (send 1 -> p))` | 3: 1 | gerechnet |
+| S12 | `(sequence (wait-for (= n 3)) (send 1 -> p))` | 3: 1 | gerechnet |
+| S12 | dasselbe mit `(= n 0)` | nie | gerechnet |
+| S12, S14 | `(sequence (let [x (wait-for (if (= n 3) (Some 7) (None)))] (send x -> p)))` | 3: 7 | Python |
+| S13, S14 | `(sequence (if (wait-for (= n 6) :timeout 0.1) (send 1 -> p) (send 0 -> p)))` | 6: 1 | gerechnet |
+| S13, S14 | dasselbe mit `(= n 9)` | 6: 0 | gerechnet |
+| S14 | `(sequence (wait-for (= n 6) :timeout 0.1) (send 1 -> p))` | `E-TYP-08` | Hand |
+| S15, S16 | `(sequence (stay 1 :for 0.05) (stay 2))` | 1, 1, 1, 2, 2, … | gerechnet |
+| S15 | `(sequence (stay 1 :for 0.2 :until (= n 4)) (stay 2))` | 1, 1, 1, 1, 2, … | gerechnet |
+| S17 | `(sequence (stay 1 :for 0.05) (wait 0.05) (stay 2))` | `E-TYP-09`, wie `(if true 1 (nothing))` | Hand |
+| S18 | `ausklang` auf Karte 6 | jeder Blitz beginnt bei 1.0 | gerechnet |
+| S19 | `(sequence (wait 0.05) (send 1 -> p))` | 3: 1, danach nichts | gerechnet |
+| S20 | `(sequence (stay 1 :for 0.05) (stay 2 :for 0.05))` | `E-ABLAUF-03` | Hand |
+| S21 | `(sequence (stay 1) (stay 2))` | 1, 1, 1, … und `W-HINWEIS-25` | Hand |
+| S22 | die Farbe auf Karte 3 | Boden 0.2 | gerechnet |
+| S22 | `(sequence (let [a (wait-for (= n 3) :timeout 1.0) b n] (send b -> p)))` | 3: 3, denn an `b` kommt er erst nach dem Warten an | Hand |
+| S23 | `(sequence (let [h (ausklang)] (stay h :for 0.05) (stay 0.0)))` | 1.0, 1.0, 1.0, 0.0, … und `W-HINWEIS-24` | Hand |
+| S24 | `(sequence (repeat :times 2 (send 1 -> p) (wait 0.05)) (send 2 -> p))` | 0: 1; 3: 1; 6: 2 | gerechnet |
+| S25 | `(sequence (repeat (send 1 -> p)))` | `E-ABLAUF-02` | Hand |
+| S25 | `(sequence (repeat (repeat :times k (wait 1.0))))` mit gerechnetem `k` | `E-ABLAUF-02` | Hand |
+| S26 | `(sequence (together (do (send 1 -> a) (wait 0.1) (send 2 -> a)) (do (send 1 -> b) (wait 0.2) (send 2 -> b))) (send 1 -> c))` | 0: `1 -> a`, `1 -> b`; 6: `2 -> a`; 12: `2 -> b`, `1 -> c` | Python |
+| S27, S28 | `blinken` auf Karte 7 | Licht an in 0, 24, 48, Tür in 72 | gerechnet |
+| S28 | `(sequence (reset-when stop (blinken 0.2)) (send 1 -> p))`, `stop` in Tick 6 | Licht an in 0 und 6, `p` in 30 | Hand |
+| S29 | `(sequence (send (sequence (stay 1)) -> p))` | `E-ABLAUF-01` | Hand |
+| S30 | `(sequence (if (< (if (= n 0) _ 1) 2) (do (wait 0.05) (send 1 -> p)) (nothing)))` | 4: 1; in Tick 0 steht er vor dem `if` | Hand |
+| S31 | `(sequence (send (if (< n 3) _ 5) -> p) (send 6 -> p))` | 3: 5 und 6 | Hand |
+| S31 | dasselbe mit `(raise "x")` aus Pull Request 407 statt `_` | 0: 6 | Hand |
+| S32 | `(sequence (repeat (send 1.0 -> licht) (wait 0.1) (send 0.0 -> licht)))` | 0: 1.0; 6: 0.0, dann 1.0; 12: ebenso | gerechnet |
+| S33 | `(sequence (stay 1 :for 1.0 :step a) (stay 2 :for 1.0 :step a) (stay 3))` | `E-NAME-02` | Hand |
+| S34 | läuft: `(stay (Gelb) :for 1.0)` nach `(stay (Gruen) :for 1.0)`; neu: ganz vorn oder dazwischen ein Schritt mehr | bleibt bei Gelb, mit seiner Restzeit | Hand |
+| S34 | dasselbe, neu: Gelb gelöscht, dahinter steht `(stay (Rot) :for 2.0)` wie vorher | Stelle verloren, der Swap braucht eine Bestätigung | Hand |
+| S34 | dasselbe, neu: aus Gelb wird `(stay (Blau) :for 1.0)` | läuft als Blau weiter, mit der Restzeit | Hand |
+| S35 | läuft: `(wait 1.0)`; neu: `(let [f (control farbe)] (wait 1.0) (send f -> p))` | `f` ist die Farbe im ersten Tick nach dem Swap | Hand |
+| S36 | ein Ablauf im Delegate von `generate` | `E-ABLAUF-01` | Hand |
 
 ## Zusagen
 
 - [[ZS-10]] und [[ZS-29]] halten: Der Zustand eines Ablaufs ist seine Stelle, eine Zeit und seine Namen, und er rechnet nur mit `tick-dt` und dem, was der Tick liest.
-- [[ZS-20]] bis [[ZS-24]]: Ein Ablauf unter `(every-when true p)`, `(reset-when false p)`, `(let [w p] w)` und `(if true p p)` läuft in denselben Ticks mit demselben `tick-dt` und gibt dasselbe.
-- [[ZS-26]] bis [[ZS-28]] (Swap) halten mit W4: Dieselbe Fassung findet jeden Schritt über den Text oder über die Zahl der Schritte davor. Hin und zurück ergibt dieselbe Stelle, weil jeder der drei Wege in beide Richtungen gleich fragt. Was er nicht findet, beginnt wie beim Start.
+- [[ZS-20]] bis [[ZS-24]]: Unter `(every-when true p)`, `(reset-when false p)`, `(let [w p] w)`, `(if true p p)` und als `v` in `(let [v p] (prev v s))` läuft ein Ablauf in denselben Ticks mit demselben `tick-dt` und gibt dasselbe.
+- [[ZS-26]] (gleichbedeutende Fassung) hält, weil S34 den umgeschriebenen Text vergleicht: Jeder Schritt findet sich über seinen Text oder über das, was vor ihm steht.
+- [[ZS-28]] (hin und zurück) hält, weil S34 paart: Hat der laufende Schritt ein Gegenstück, ist er auf dem Rückweg dessen Gegenstück. Eine frühere Fassung dieses Dokuments nahm bloß die Zahl der Schritte davor und verletzte das: von Grün, Gelb nach Gelb, Rot und zurück.
+- [[ZS-27]] hält: Was der Swap nicht findet, beginnt wie beim Start.
 - [[ZS-30]] hält: Ein Ablauf ist Zustand und läuft mit seinem Kontext, auch wenn niemand seinen Wert braucht.
-- [[ZS-19]] und [[ZS-25]] berührt das Paket nicht. Eine neue Zusage schlage ich nicht vor. Der Bau vergleicht statt dessen jeden kleinen Ablauf mit seiner Umschreibung (W1).
+- [[ZS-19]] und [[ZS-25]] berührt das Paket nicht. Eine neue Zusage schlage ich nicht vor. Der Bau vergleicht statt dessen jeden kleinen Ablauf mit seiner Umschreibung (R1).
 
 ## Wie es im Graph aussieht
 
-Ein Ablauf ist ein Streifen von Kästen, von links nach rechts, einer je Schritt. Im Kasten steht, was gilt und wie lange: „Film, 5 s“. Der laufende ist hell und zeigt die Restzeit. Handlungen sind schmale Striche zwischen den Kästen. `repeat` ist ein Bogen zurück an den Anfang, `if` eine Gabel, `together` zwei Streifen übereinander. Einen Kasten zieht man breiter, und die Dauer im Text ändert sich. Das ist eine Vorgabe für das Werkzeug, keine Regel über Fuga.
+Ein Ablauf ist ein Streifen von Kästen, von links nach rechts, einer je Warteschritt. Im Kasten steht, was gilt und wie lange: „Film, 5 s“. Der laufende ist hell und zeigt die Restzeit. Handlungen sind schmale Striche zwischen den Kästen. `repeat` ist ein Bogen zurück an den Anfang, `if` eine Gabel, `together` zwei Streifen übereinander. Zieht man einen Kasten breiter, ändert sich die Dauer im Text. Das ist eine Vorgabe für das Werkzeug, keine Regel über Fuga. Der Museumsablauf von heute hat im Graph 73 Knoten, und ihre Reihenfolge sieht man nicht.
 
 ## Nicht in diesem Paket
 
-- Springen auf einer Timeline und `on-seek`, Rechnen ohne Echtzeit, Cue-Listen: bleiben in NI.
-- `collect` und `grab` aus `39-kalibrierung`, also Werte über viele Schritte einsammeln.
-- Warten in Schlägen, `(wait (beats 1 :clock takt))` (N21.5): kommt mit der Uhr. Bis dahin wartet man auf das Event des Schlags.
-- Ein `repeat`, das man vorzeitig verlässt, etwa „höchstens dreimal, bis es klappt“. Dafür wäre `until` aus K4 B der Weg.
-- `(fade title :to 1.0 :in 2.0)` aus `21-ablauf` als Schritt. Mit `stay` und `xfade` braucht man es selten; als Operator lässt es sich unter K7 A schreiben, sobald das Paket Geräte und Ausgänge entschieden ist.
-- Ablauf-Operatoren mit Werten als Schritt: `(defop gelbphase [] -> Licht …)` endet nach K2 A nie, und dahinter käme nichts mehr.
+- Springen auf einer Timeline und `on-seek`, Rechnen ohne Echtzeit, Cue-Listen und `:start` an einem Cue.
+- `collect`, `grab` und `(wait-frames 6)` aus `39-kalibrierung`. Sechs Bilder wartet man bis dahin mit `(repeat :times 6 (wait 0.0))`.
+- Warten in Schlägen, `(wait (beats 1 :clock takt))` (Befund N21.5): kommt mit der Uhr.
+- Ein `repeat`, das man vorzeitig verlässt, etwa „höchstens dreimal, bis es klappt“. Dafür wäre `until` von Karte 4 B der Weg.
+- `fade` und `set` auf Controls aus `21-ablauf`: Unter Karte 7 A schreibt man sie als Operator, sobald entschieden ist, wie ein Programm einen Regler bewegt.
 
 ## Wortlaut der neuen Sätze
 
@@ -410,49 +431,57 @@ Unter der jeweiligen Empfehlung. In Klammern die Karte oder der Punkt.
 
 **Form**
 
-- **N1** (W1, W5) „`(sequence s …)` ist eine Form mit mindestens einem Schritt; `wait`, `wait-for`, `stay`, `repeat` und `together` haben ihre Bedeutung nur in ihr.“
-- **N2** (P10) „Ein Warten, ein `repeat` oder ein `together` steht als Schritt eines Ablaufs, ein Warten auch als Ausdruck einer Bindung, als Bedingung eines `if` oder `when` oder als Gegenstand eines `match`, die Schritt sind; anderswo meldet der Prüfer `E-ABLAUF-01`.“
-- **N3** (W1) „Ein Ablauf ist Zustand seines Kontexts: Er hält seine Stelle, die Zeit seit deren Beginn und seine Namen, und in dem Tick, in dem dieser Zustand beginnt, beginnt er beim ersten Schritt.“
-- **N4** (P1) „Jeder andere Schritt ist eine Handlung vom Typ `Unit`: Sie geschieht einmal, in dem Tick, in dem der Ablauf sie erreicht; endet ein Warten, erreicht er in demselben Tick alles bis zum nächsten Warten, und dieses beginnt.“
+- **S1** (R1) „`sequence` ist eine Kernform, `(sequence s …)`, mit mindestens einem Schritt.“
+- **S2** (R2) „`wait`, `wait-for` und `stay` sind Warteschritte; sie, `repeat` und `together` haben ihre Bedeutung nur, wo das Programm ihren Namen nicht selbst bindet oder definiert.“
+- **S3** (R4) „Ein Warteschritt, ein `repeat` und ein `together` stehen als Schritt eines Ablaufs, ein Warteschritt auch als Ausdruck einer Bindung, als Bedingung eines `if` oder `when` oder als Gegenstand eines `match`, wenn dieses `let`, `if`, `when` oder `match` selbst ein Schritt ist; anderswo meldet der Prüfer `E-ABLAUF-01`.“
+- **S4** (Karte 4) „Ein Ablauf ist Zustand seines Kontexts; in dem Tick, in dem dieser Zustand beginnt, beginnt der Ablauf beim ersten Schritt.“
+- **S5** (P6) „Steht in einem `let`, `do`, `if`, `when` oder `match` ein Schritt desselben Ablaufs, der warten kann, geht der Ablauf darin Schritt für Schritt und wählt einen Zweig einmal, wenn er ankommt.“
+- **S6** (R4) „Jeder andere Schritt ist eine Handlung vom Typ `Unit`; sie geschieht einmal, in dem Tick, in dem der Ablauf an ihr ankommt.“
+- **S7** (P3) „Endet ein Warteschritt, kommt der Ablauf in demselben Tick an allem an, was bis zum nächsten Warteschritt folgt, und dieser beginnt.“
 
 **Warten**
 
-- **N5** (P2) „Ein Warten dauert mindestens einen Tick.“
-- **N6** (P3) „`(wait-for c)` endet in dem ersten Tick nach seinem Beginn, in dem `c` wahr ist; gerechnet wird `c` ab dem Tick, in dem es beginnt.“
-- **N7** (K8) „`(wait t)` endet in dem Tick, der dem Zeitpunkt t Sekunden nach seinem Beginn am nächsten liegt, bei Gleichstand in dem früheren.“
-- **N8** (K8) „Endet ein Warten, weil seine Zeit abgelaufen ist, beginnt die Zeit des nächsten an diesem Zeitpunkt, höchstens einen Tick vor dem Tick, in dem es beginnt.“
-- **N9** (K5, P5) „Mit `:timeout t` endet ein `wait-for` oder ein `stay` mit `:until` auch nach t Sekunden; sein Wert ist `true`, wenn `c` wahr wurde, auch im selben Tick, sonst `false`.“
-- **N10** (K5) „Ist `c` vom Typ `(Option T)`, endet das Warten mit dem ersten `(Some x)`; sein Wert ist x, mit `:timeout` `(Some x)` oder `(None)`.“
-- **N11** (P4) „Eine Zeit in einem Schritt gilt in jedem Tick, wie sie in ihm gerechnet wird.“
+- **S8** (P4) „Ein Warteschritt dauert mindestens einen Tick.“
+- **S9** (P1, P2) „`(wait t)` endet in dem ersten Tick, dem bis zu dem Zeitpunkt t Sekunden nach seinem Beginn höchstens ein halbes `tick-dt` fehlt.“
+- **S10** (P1) „Endet ein Warteschritt durch seine Zeit, beginnt der nächste an dem Zeitpunkt, an dem sie abläuft, höchstens ein `tick-dt` vor dem Tick; nach einem `together` ist es der späteste Zeitpunkt, an dem ein Teil endet.“
+- **S11** (P5) „Die Zeit eines Warteschritts wird in jedem Tick gerechnet und gilt sofort.“
+- **S12** (P4, P12) „`(wait-for c)` endet in dem ersten Tick nach seinem Beginn, in dem `c` wahr oder ein `(Some x)` ist; gerechnet wird `c` ab dem Tick seines Beginns.“
+- **S13** (Karte 5) „Mit `:timeout t` endet ein `wait-for` oder ein `stay` mit `:until` spätestens, wenn `(wait t)` endete; ist `c` in demselben Tick wahr oder ein `(Some x)`, zählt `c`.“
+- **S14** (Karte 5) „Als Ausdruck hat ein Warteschritt den Typ `Unit`, mit `:timeout` den Typ `Bool`, wahr, wenn er mit `c` endete; ist `c` vom Typ `(Option T)`, ist er vom Typ T mit dem Wert x, mit `:timeout` vom Typ `(Option T)`.“
 
 **Werte**
 
-- **N12** (K1) „`(stay k :for t)`, `(stay k :until c)` und `(stay k)` warten wie `(wait t)`, wie `(wait-for c)` und für immer; `k` rechnet in jedem Tick des Wartens und ist in ihm der Wert des Ablaufs.“
-- **N13** (K1) „Alle Warten eines Ablaufs geben denselben Typ, `wait`, `wait-for` und `together` den Typ `Unit`; anderes ist derselbe Fehler wie an den Zweigen eines `if`.“
-- **N14** (K6) „Zustand in einem Schritt beginnt neu, so oft der Schritt beginnt.“
-- **N15** (K2) „Ein Ablauf, dessen Typ nicht `Unit` ist, endet auf jedem Weg mit `(stay k)` oder `(repeat …)` ohne `:times`; sonst meldet der Prüfer `E-ABLAUF-03`.“
-- **N16** (K2) „Nach seinem letzten Schritt tut ein Ablauf nichts mehr, bis sein Zustand neu beginnt.“
+- **S15** (Karte 1) „`(stay k :for t)` wartet wie `(wait t)`, `(stay k :until c)` wie `(wait-for c)`, mit beidem bis zum ersten von beiden, und `(stay k)` endet nie.“
+- **S16** (Karte 1) „`k` rechnet in jedem Tick vom Beginn des `stay` bis vor den, in dem es endet, und ist dort der Wert des Ablaufs.“
+- **S17** (Karte 1) „Alle Warteschritte eines Ablaufs geben ihm Werte eines Typs, `wait` und `wait-for` den Wert `()`; ein anderer Typ ist der Fehler zweier Zweige eines `if`.“
+- **S18** (Karte 6) „Zustand in einem Schritt beginnt neu, so oft der Ablauf an ihm ankommt.“
+- **S19** (Karte 2) „Nach seinem letzten Schritt tut ein Ablauf nichts mehr, bis sein Zustand neu beginnt.“
+- **S20** (Karte 2) „Ein Ablauf, der andere Werte als `()` gibt, endet auf jedem Weg mit `(stay k)` oder einem `repeat` ohne `:times`; sonst meldet der Prüfer `E-ABLAUF-03`.“
+- **S21** (Karte 1) „Folgt auf `(stay k)` oder ein `repeat` ohne `:times` noch ein Schritt, gibt `check` den Hinweis `W-HINWEIS-25`.“
 
 **Namen**
 
-- **N17** (K3) „Ein Name, den ein `let` mit Schritten im Körper bindet, wird gerechnet, wenn der Ablauf das `let` erreicht, und behält diesen Wert.“
-- **N18** (K3) „Hat der Ausdruck einer solchen Bindung Zustand, gibt `check` den Hinweis `W-HINWEIS-24`.“
+- **S22** (Karte 3) „In einem `let` nach S5 rechnet der Ablauf eine Bindung nach der anderen, jede, wenn er an ihr ankommt, und der Name behält diesen Wert.“
+- **S23** (Karte 3) „Hat der Ausdruck einer solchen Bindung Zustand und ist er kein Warteschritt, oder hat eine Handlung Zustand, gibt `check` den Hinweis `W-HINWEIS-24`.“
 
 **Aufbau**
 
-- **N19** (K7) „Ist ein Schritt selbst ein `sequence` vom Typ `Unit` oder ruft er einen Operator auf, dessen Körper eines ist, laufen dessen Schritte an dieser Stelle, und der Ablauf geht weiter, wenn sie enden.“
-- **N20** (K7) „Ein Ablauf in einer Handlung, der nicht selbst der Schritt ist, ist `E-ABLAUF-01`.“
-- **N21** (W5) „`(repeat s …)` beginnt nach seinem letzten Schritt wieder beim ersten; mit `:times n` läuft es n-mal, mit dem Wert, den `n` beim Beginn hat.“
-- **N22** (P7) „Steht auf einem Weg durch ein `repeat` kein Warten, meldet der Prüfer `E-ABLAUF-02`.“
-- **N23** (P9) „`(together a b …)` beginnt alle seine Teile in demselben Tick und endet, wenn alle geendet haben.“
-- **N24** (P11) „Hat eine Bedingung oder ein Gegenstand, nach dem der Ablauf seinen Weg wählt, in einem Tick keinen Wert, fragt er im nächsten wieder.“
-- **N25** (W2) „Die Wirkungen eines Ablaufs in einem Tick folgen der Reihenfolge, in der er die Schritte erreicht; zusammen stehen sie an der Stelle des `sequence`.“
+- **S24** (R2) „`(repeat s …)` beginnt nach seinem letzten Schritt in demselben Tick wieder beim ersten; mit `:times n` geht er seine Schritte n-mal, mit dem Wert, den `n` bei der Ankunft hat.“
+- **S25** (P8) „Auf jedem Weg durch ein `repeat` steht ein Warteschritt, sonst meldet der Prüfer `E-ABLAUF-02`; einer in einem `repeat :times` zählt dafür nur, wenn `n` eine Zahl im Text und mindestens 1 ist.“
+- **S26** (P9) „`(together a b …)` beginnt alle seine Teile in demselben Tick und endet, wenn alle geendet haben; in jedem Tick kommen sie in der Folge im Text voran.“
+- **S27** (Karte 7) „Ein Ausdruck dauert, wenn er ein Ablauf vom Typ `Unit` ist, ein `let`, `do` oder `reset-when`, dessen Körper dauert, oder der Aufruf eines Operators, dessen Körper dauert.“
+- **S28** (Karte 7) „Ein Schritt, der dauert, läuft in jedem Tick, bis sein Ablauf geendet hat; dann geht der äußere weiter, als stünden dessen Schritte an seiner Stelle.“
+- **S29** (Karte 7) „Steht ein Ablauf in einer Handlung, auch durch einen Aufruf hindurch, meldet der Prüfer `E-ABLAUF-01`.“
+- **S30** (P10) „Hat eine Bedingung, ein Gegenstand oder der Ausdruck einer Bindung, an dem der Ablauf ankommt, keinen Wert, bleibt er dort und fragt im nächsten Tick wieder; einen Wert hat ein Ablauf in diesen Ticks nur, wenn er vom Typ `Unit` ist.“
+- **S31** (P11) „Eine Handlung, die scheitert, bleibt aus, und der Ablauf geht weiter; fehlt ihr ein Wert wegen eines Lochs, bleibt er vor ihr, bis der Wert da ist.“
+- **S32** (R3) „Die Wirkungen eines Ablaufs in einem Tick folgen der Reihenfolge, in der er an ihnen ankommt, und stehen zusammen an der Stelle des `sequence`.“
 
-**Swap**
+**Swap und Ort**
 
-- **N26** (W4) „`:step name` an einem Warten gibt ihm einen Namen, der im Ablauf nur einmal vorkommt; sonst ist es `E-NAME-02`.“
-- **N27** (W4) „Ein Swap findet den laufenden Schritt über seinen Namen, sonst über seinen Text, wenn der in beiden Fassungen genau einmal im Ablauf steht, sonst über die Zahl der Schritte davor, wenn alle davor unverändert sind; in jedem Teil eines `together` für sich.“
-- **N28** „In einem GPU-Körper ist ein Ablauf `E-ABLAUF-01`.“
+- **S33** (R6) „`:step name` an einem Warteschritt gibt ihm einen Namen, der in seinem Ablauf nur einmal vorkommt; sonst ist es `E-NAME-02`.“
+- **S34** (R6) „Ein Swap paart die Warteschritte eines Ablaufs, jeden höchstens einmal: zuerst über gleiche Namen, dann über gleichen umgeschriebenen Text, der in beiden Fassungen einmal vorkommt, dann den laufenden mit dem an seiner Stelle, wenn vor ihm in beiden Fassungen dasselbe steht; ohne Partner ist die Stelle des laufenden ein Verlust.“
+- **S35** (R6) „Bindet die neue Fassung einen Namen an einer Stelle, die der Ablauf schon hinter sich hat, und die alte nicht, wird er im ersten Tick nach dem Swap gerechnet; ist sein Ausdruck ein Warteschritt, ist die Stelle des laufenden ein Verlust.“
+- **S36** (P13) „Ein Ablauf in einem GPU-Körper ist `E-ABLAUF-01`.“
 
 ## Belege
 
@@ -473,12 +502,10 @@ Die Umschreibung an einem kleinen Ablauf, `(sequence (repeat (stay (Gelb) :for 1
   (if (= lauf.schritt 0) (Gelb) (Rot)))
 ```
 
-Alle anderen mit „gerechnet“ bezeichneten Ergebnisse stammen aus derselben Umschreibung, die ein Programm in Python schreibt; für die Tasten standen dort Zähler oder ein Drehbuch mit Zeilen `;; @`.
-
 ## Was der Bau ändert
 
-Auf Johannes' Wort. Ein Kapitel `87-sequences` mit den Regeln `STEP-01` ff. aus N1 bis N28, die Formen im Prüfer und im Modell, die Stelle eines Schritts im Swap, die Umschreibung als zweite Rechnung in einem Treiber, und ADR-0134. Vorher auf `main` sein muss Pull Request 350 (Swap und Übergänge). `(since-enter)` und `(time-true …)` aus Pull Request 380 kommen in Beispielen vor, der Bau braucht sie nicht. Der Pull Request ist heute Klasse A, weil er nur dieses Dokument bringt; mit dem Bau wird er Klasse C.
+Auf Johannes' Wort. Ein Kapitel `87-sequences` mit den Regeln `STEP-01` ff. aus S1 bis S36 (Sätze, die zwei Dinge sagen, werden dort zwei Regeln), die Formen im Prüfer und im Modell, die Stelle eines Schritts im Swap, die Umschreibung als zweite Rechnung in einem Treiber, und ADR-0134. Vorher auf `main` sein muss Pull Request 350 (Swap und Übergänge). S31 braucht das Loch aus Pull Request 407 (Löcher und Fehler) nur für den Unterschied zu `raise`. Der Pull Request ist heute Klasse A, weil er nur dieses Dokument bringt; mit dem Bau wird er Klasse C.
 
 ## Karten
 
-Alle acht kommen zusammen, keine hängt an einer anderen. Sagst du bei K1 C, betrifft K6 nur noch Bedingungen und gesendete Werte.
+Die sieben Karten kommen zusammen, in der Reihenfolge von oben; jede steht für sich. Unter Karte 1 C bleibt Karte 6 eine Frage, denn auch `(stay (send (ausklang) -> blitz) :for 0.2)` beginnt jedes Mal neu oder nicht. Die Antworten stehen dann als Nachtrag unten und im Text des Pull Requests.
