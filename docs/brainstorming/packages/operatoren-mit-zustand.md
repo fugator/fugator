@@ -722,3 +722,38 @@ Jeder Satz ist eine Regel. Wo eine Karte ihn ändert, steht es dabei.
 | 6 Wann schaltet `debounce` um? | „A: Wenn der neue Wert t Sekunden steht“ (empfohlen) | 18:39:53 |
 
 Als du gewählt hast, stand kein Nachtrag im Dokument. Karte 1 kam um 18:29 UTC, die anderen fünf um 18:38 UTC auf einmal, weil du sie alle sehen wolltest. An allen sechs hast du gewählt, was ich empfohlen habe: Die Sätze gelten so, wie sie oben unter A stehen, und kein Wortlaut ändert sich. Die Karten kamen damit nicht in der Reihenfolge „eine nach der anderen“, die das Dokument oben ankündigt; keine hing an der Antwort einer anderen.
+
+## Nachtrag 2, 22.12.2026, 21:32 UTC: was der Bau gezeigt hat
+
+Du hast um 18:41:33 UTC „Ja, bauen“ gewählt. Alle 47 Sätze sind jetzt Regeln, und das Modell rechnet sie. Was es zu den Programmen aus den Tabellen oben sagt, stimmt mit dem überein, was ich dort von Hand oder mit einem `defop` ausgerechnet habe, bis auf das Folgende. Ein Satz bekommt ein Wort dazu, eine Frage bleibt offen, und an einer Stelle hält das Modell an, wo oben ein Ergebnis steht. Eine Karte braucht nichts davon: Kein Programm in `korpus/neu/` und keines auf einer Seite eines Szenarios läuft unter einer anderen Antwort anders.
+
+**N41 bekommt „oder `:resize`“.** Der Satz oben sagt, hinter dem Startwert eines `prev` stehe nichts oder genau `:reset`. [[RASTER-59]] ist aber entschieden und nennt an einer Zelle auch `:resize`; was es annimmt, fragt [[NR-82]]. Der Satz heißt deshalb:
+
+- N41 (neu): Steht hinter dem Startwert eines `prev` etwas anderes als `:reset` mit einem Ausdruck oder `:resize`, ist es `E-FORM-03`.
+
+**Eine offene Frage: `changed?` und `debounce` über einem Pool auf der GPU, [[NR-121]].** N7 sagt „über einem Raster“, und ein Pool ist kein Raster. Der Grund ist derselbe, der Code könnte ein anderer sein. Das Modell hält dort an. Empfohlen ist `E-LIFT-02` wie über einem Bild.
+
+**Dasselbe Wort an zwei Stellen, eine davon in einem Zweig.** [[EACH-34]] verlangt dort die Warnung `W-ZUSTAND-01`. Das Modell gibt sie heute für keinen Operator; an einem eigenen Operator mit Zustand hält es deshalb an ([[DEFOP-04]]), und an denen dieses Pakets nun auch. Das Beispiel in [[EACH-34]] gibt darum nicht 0.5 und -0.5, wie oben unter „Entschiedene Beispiele“ steht, sondern hält am Kasten `instances` an. Rechnen könnte es das Modell; es fehlt nur die Warnung. Sie gehört in ein kleines Issue für alle Operatoren zugleich.
+
+**Nicht als Text in Fuga.** Ich hatte angekündigt, das Modell rechne die Operatoren „als Texte in Fuga, soweit das geht“. Es rechnet sie jetzt in einem Schritt je Aktivierung, aus dem, was ihre Zelle hält, und den Argumenten. Das ist kürzer, ein Fehler zeigt auf die Zeile des Programms und nicht auf eine in der Bibliothek, und `changed?`, `history` und `gather` nehmen jeden Typ, was ein `defop` heute nicht könnte.
+
+**Kleinigkeiten, die kein Satz oben sagt:**
+
+- Bei `(prev x start :reset c)` steht der Startwert nach N40 zweimal im Baum. Ist in ihm ein Fehler, meldet `check` ihn zweimal, in derselben Zeile.
+- `(since-enter)` nach einem Reset ohne neuen Eintritt beginnt mit dem `tick-dt` dieses Ticks, nicht mit null. So rechnet auch der `defop` unter „Belege“; N22 zählt genau genommen seit dem letzten Eintritt, aber ein Reset nimmt dem Operator, was er sich gemerkt hat ([[RESET-02]]).
+- „Mindestens t Sekunden“ in `debounce` ist genau gerechnet, mit der `Float`, die da steht: 0.05 ist dort ein wenig mehr als 0.05, und `(debounce x 0.05)` schaltet bei 60 Ticks in der Sekunde im vierten Tick nach der Änderung, nicht im dritten. Ebenso ist `:max-dt 0.1` ein wenig mehr als die 100 ms, die ohne Angabe gelten.
+- Ändert ein Swap die Tiefe von `history`, behält die Liste, was passt: Größer steht auf den neuen Plätzen der älteste Wert, kleiner fallen die ältesten weg.
+- `changed?`, `debounce` und `history` über Events sind `E-ZUSTAND-01`, wie `prev` ([[PREV-13]]). `(changed? f)` mit einer Funktion ist `E-FUNKTION-02`, wie oben gesagt; `debounce` und `history` ebenso.
+- `W-HINWEIS-21` kommt nur an einem Namen, nicht an einem Feld: `p.an` ist kein Name. `W-HINWEIS-22` kommt auch an einem Feld eines äußeren Namens, denn dort steht der Name.
+- `hold-when` steht in keiner Pipe, wie jede Form außer `for-each` ([[DEFOP-32]]).
+- `(pulse-rate t)` mit einem `Int` gibt zwei Befunde, `E-FORM-03` und `E-TYP-09`; mit einem `Float` nur den ersten.
+- `time-true`, `since-enter`, `debounce` und `pulse-rate` in einem `for-each` über einen Pool auf der GPU sind noch kein Fehler: Dass eine `Duration` dort nicht liegen darf, sagt erst das Paket „Rechnen mit Bildern“ (Pull Request 365). Bis dahin hält das Modell an. Ebenso hält es an `smooth` und den drei `ease-` über einem Bild.
+
+**Der Korpus.** Die fünf Zeilen sind umgeschrieben, wie oben vorgeschlagen. Drei alte Dateien und eine aus der Probe bekommen jetzt einen Fehler, weil der Prüfer erst jetzt so weit kommt:
+
+| Datei | Zeile | Befund |
+| --- | --- | --- |
+| `korpus/18-klang` (die alte Fassung) | 86 `(history mix 256)` | `E-AUFRUF-01`, wie W7 es sagt |
+| `korpus/32-scopes` | 37 `(> (time-true dunkel) 10.0)` | `E-TYP-09`, wie Karte 3 A es sagt |
+| `korpus/projekt/szenen/finale` | 10 `(* 0.05 t)`, `t` ist `(since-enter)` | `E-TYP-09`: Auch `(since-enter)` ist eine Dauer |
+| Probe `G08-zustand-ueber-range-und-geschachtelt` | 9 `(control ziel)` | `E-PORT-03`: Das Control ist nicht deklariert; bisher hielt der Prüfer davor an `smooth` an |

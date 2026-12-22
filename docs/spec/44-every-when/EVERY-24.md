@@ -11,7 +11,7 @@ diagnostic: E-FORM-03
 
 > Die Zahl hinter `:phase` ist eine ganze Zahl im Text, mindestens 0; anderes meldet der Prüfer mit `E-FORM-03`.
 
-Satz N35 zu P8 ([[ADR-0113]]), wie n in [[EVERY-21]].
+Satz N35 zu P6 ([[ADR-0113]]), wie n in [[EVERY-21]].
 
 ```fuga clean value=true,false,true
 (pulse-every 2 :phase 0)

@@ -11,7 +11,7 @@ implementation: "`eval_pulse_every` in [[EVERY-14]]"
 
 > `(pulse-every n :phase k)` ist wahr, wenn die Zahl der Aktivierungen seines Kontexts weniger 1 und weniger k durch n teilbar ist.
 
-Satz N34 zu P8 ([[ADR-0113]]). `:phase` verschiebt die Pulse um k Aktivierungen; ohne die Angabe ist k 0 ([[EVERY-14]]):
+Satz N34 zu P6 ([[ADR-0113]]). `:phase` verschiebt die Pulse um k Aktivierungen; ohne die Angabe ist k 0 ([[EVERY-14]]):
 
 ```fuga clean value=true,false,false,true,false,false
 (pulse-every 3 :phase 0)
