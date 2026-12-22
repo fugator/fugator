@@ -605,12 +605,17 @@ fn begin(
             branch,
             reader,
         };
+        // A default stands in the definition, in no instance, and is a literal (DEFOP-30).
+        let defaults = match code {
+            Code::Defop(defop) => &scoped.defops[defop].defaults[..],
+            Code::Fn(_) => &[],
+        };
         for (&arg, &param) in args.iter().zip(params) {
-            // A default stands in the definition and is a literal (DEFOP-30).
-            let column = match (found.column((instance, arg)), &tree.nodes()[arg].item) {
-                (Some(column), _) => column.clone(),
-                (None, Item::Leaf(text)) => literal(text, floats[arg], active.to_vec()),
-                (None, Item::Seq { .. }) => unreachable!("computed"),
+            let column = match tree.nodes()[arg].item {
+                Item::Leaf(text) if defaults.contains(&Some(arg)) => {
+                    literal(text, floats[arg], active.to_vec())
+                }
+                _ => found.column((instance, arg)).expect("computed").clone(),
             };
             // The cell of a parameter belongs to the instance and runs with it (DEFOP-03).
             if let Some(name) = scoped.cell_of(param) {
@@ -765,7 +770,8 @@ fn needed(
             let (place, mut needs) = match *target {
                 Target::Name(used) => {
                     let binding = &scoped.bindings[scoped.uses[used].binding];
-                    ((instance, binding.name), Vec::new())
+                    let owner = found.owner(instance, binding.name);
+                    ((owner, binding.name), Vec::new())
                 }
                 Target::Expression(k) => (at, vec![under(k)]),
             };

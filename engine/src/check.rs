@@ -126,7 +126,7 @@ struct Types {
 const MOST_VISITED: usize = 1 << 22;
 
 /// The reason to stop at more.
-const LARGE_TYPES: &str = "larger types than the engine counts";
+pub(crate) const LARGE_TYPES: &str = "larger types than the engine counts";
 
 /// What waits until the types are known.
 #[derive(Debug)]
@@ -438,6 +438,9 @@ struct Checker {
     torn: Vec<(usize, usize)>,
     /// The groups of numbers of two types that each side has by itself.
     clashed: Vec<(usize, usize)>,
+    /// The type of the result of each `fn` whose last expression has a finding, and the type that
+    /// expression has by itself.
+    lost: Vec<(Type, Type)>,
     /// Whether an operator was passed over because an argument has no type.
     passed_over: bool,
     /// How many of the faults cannot reach a name or a cell: those of calling the value of a
@@ -1197,6 +1200,24 @@ impl Checker {
             }
         }
         let mut exempt = vec![false; nodes.len()];
+        // A `fn` before the last expression of a body: nobody uses it (TYPE-13).
+        let bodies = scoped.roles.iter().filter_map(|role| match role {
+            Role::Body { body, .. }
+            | Role::Fn { body, .. }
+            | Role::ResetWhen { body, .. }
+            | Role::EveryWhen { body, .. } => Some(&body[..]),
+            Role::Defop(defop) => Some(&scoped.defops[*defop].body[..]),
+            _ => None,
+        });
+        let main = scoped.main(tree);
+        for body in bodies.chain([&main[..]]) {
+            let before_last = body.split_last().map_or(&[][..], |(_, before)| before);
+            for &id in before_last {
+                if matches!(scoped.roles[id], Role::Fn { .. }) {
+                    exempt[id..scoped.ends[id]].fill(true);
+                }
+            }
+        }
         for (binding, of) in scoped.bindings.iter().enumerate() {
             if !used[binding] && matches!(scoped.roles[of.expression], Role::Fn { .. }) {
                 exempt[of.expression..scoped.ends[of.expression]].fill(true);
@@ -1313,6 +1334,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         clashed: Vec::new(),
         passed_over: false,
         apart: 0,
+        lost: Vec::new(),
         unstated: scoped.unstated,
         open: None,
     };
@@ -1373,7 +1395,15 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         shared[k] += shared[k - 1];
     }
     let shares = |id: usize| shared[scoped.ends[id]] > shared[id];
-    for &id in &scoped.order {
+    // A default is a literal of the definition, and a call may stand before that (DEFOP-07,
+    // DEFOP-30).
+    let mut default = vec![false; nodes.len()];
+    for &id in scoped.defops.iter().flat_map(|of| &of.defaults).flatten() {
+        default[id] = true;
+    }
+    let defaults = (0..nodes.len()).filter(|&id| default[id]);
+    let others = scoped.order.iter().copied().filter(|&id| !default[id]);
+    for id in defaults.chain(others) {
         let line = nodes[id].line;
         let before = checker.faults.len();
         let mut node = UNSEEN;
@@ -1512,6 +1542,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                         checker.types.spoil(result);
                         if let Some(t) = other.shape() {
                             checker.types.spoil(t);
+                            checker.lost.push((result, t));
                         }
                         result
                     }
@@ -1703,12 +1734,28 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                     && within(node.names, line);
                 let mut fits = args.len() == of.params.len();
                 if fits {
-                    for (&arg, &param) in given.iter().zip(&of.params) {
+                    for ((&arg, &k), &param) in given.iter().zip(args).zip(&of.params) {
                         let Role::Param(declared) = &scoped.roles[param] else {
                             unreachable!("a parameter of a defop")
                         };
                         checker.follows(arg, declared);
-                        fits &= checker.expected(line, arg, declared, same_line);
+                        let fitted = checker.expected(line, arg, declared, same_line);
+                        fits &= fitted;
+                        // Whether a form that a function is expected of is a finding of its own
+                        // too (FN-29), no rule says.
+                        let form = !matches!(
+                            scoped.roles[k],
+                            Role::Literal
+                                | Role::Name(_)
+                                | Role::Operator(_)
+                                | Role::Apply(_)
+                                | Role::Call { .. }
+                                | Role::Bare { .. }
+                                | Role::Fn { .. }
+                        );
+                        if !fitted && form && matches!(declared, Declared::Function(_)) {
+                            checker.unstated(NUMBER_OF_FINDINGS);
+                        }
                     }
                 } else {
                     // DEFOP-34, also where the call never runs. Whether an argument of the wrong
@@ -1826,6 +1873,15 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     if checker.faults.len() > before_later && shared[nodes.len()] > 0 {
         checker.unstated(NUMBER_OF_FINDINGS);
     }
+    // Whether the result of a `fn` whose last expression has a finding is checked where the `fn`
+    // goes, no rule says.
+    for (result, own) in std::mem::take(&mut checker.lost) {
+        if !matches!(checker.types.now(result), Type::Var(_))
+            && !checker.alike(Some(result), Some(own))
+        {
+            checker.unstated(NUMBER_OF_FINDINGS);
+        }
+    }
     checker.open_types(tree, scoped, &known);
     starts(&mut checker, scoped, &known);
     // A name bound twice has one kind of value, whichever binding a use means; no rule says which.
@@ -1882,7 +1938,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     }
     // Where the value of a call goes back into the same `fn`, a finding around it may be the
     // one of two uses that need two types (TYPE-03), which no rule says.
-    if checker.faults.iter().any(|f| f.code == "E-TYP-09") && calls_into_itself(scoped) {
+    if checker.faults.iter().any(|f| f.code == "E-TYP-09") && calls_into_itself(scoped, &uses_of) {
         checker.unstated(FN_FINDINGS);
     }
     let mut once = HashSet::new();
@@ -1933,22 +1989,18 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     }
 }
 
-/// Whether an argument of a call of a name holds a call of that name.
-fn calls_into_itself(scoped: &Scoped) -> bool {
-    let mut calls: HashMap<usize, Vec<usize>> = HashMap::new();
-    for (id, role) in scoped.roles.iter().enumerate() {
-        if let Role::Apply(used) = role {
-            calls
-                .entry(scoped.uses[*used].binding)
-                .or_default()
-                .push(id);
-        }
-    }
-    // The calls stand in reading order: the next one of a name stands in the one before it, or
-    // none of the later ones does.
-    calls
-        .values()
-        .any(|of| of.windows(2).any(|pair| pair[1] < scoped.ends[pair[0]]))
+/// Whether an argument of a call of a name holds that name, as a call or as a value.
+fn calls_into_itself(scoped: &Scoped, uses_of: &[Vec<usize>]) -> bool {
+    scoped.roles.iter().enumerate().any(|(id, role)| {
+        let Role::Apply(used) = role else {
+            return false;
+        };
+        let used = &scoped.uses[*used];
+        // The use at the head is the first one in the call.
+        let uses = &uses_of[used.binding];
+        let next = uses.partition_point(|&at| at <= used.node);
+        uses.get(next).is_some_and(|&at| at < scoped.ends[id])
+    })
 }
 
 /// For each node, and for the end, how many nodes before it are `wanted`.

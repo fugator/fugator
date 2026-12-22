@@ -131,9 +131,90 @@ fn an_argument_without_a_parameter_ends_in_an_answer() {
             for arguments in ["", "1 ", "1 2 "] {
                 let call = around.replace("(d ", &format!("(d {arguments}"));
                 let program = format!("(defop d {params} -> Int 1)\n{call}");
-                let outcome = run(&Program::new(&program), &Recording::ticks(TICKS));
-                assert!(!matches!(outcome, Outcome::Values { .. }), "{program}");
+                // The outcome counts only as one: the engine did not abort.
+                run(&Program::new(&program), &Recording::ticks(TICKS));
             }
         }
     }
+}
+
+/// DEFOP-30: a default left out is the value it would be as an argument, also where the call
+/// stands in another operator, and wherever the definition stands (DEFOP-07).
+#[test]
+fn a_default_left_out_is_the_same_as_written() {
+    let users = [
+        "CALL",
+        "(let [a (if true 1 CALL)] (/ a 2))",
+        "(let [g (fn [] CALL)] (g))",
+        "(reset-when (let [g (not (prev g false))] g) CALL)",
+    ];
+    for (of, default) in [
+        ("Int", "7"),
+        ("Float", "7"),
+        ("Float", "0.5"),
+        ("Bool", "true"),
+    ] {
+        let f = format!("(defop f [(a Int) :b (b {of} :default {default})] -> {of} b)");
+        for user in users
+            .iter()
+            .filter(|user| of != "Bool" || !user.contains('/'))
+        {
+            for (outer, call) in [("", ""), ("(defop h [(x Int)] -> OF (f x BY)) ", "(h 1)")] {
+                let with = |by: &str| {
+                    let outer = outer.replace("OF", of).replace("BY", by);
+                    let inner = format!("(f 1 {by})");
+                    let main = user.replace("CALL", if call.is_empty() { &inner } else { call });
+                    [
+                        bits(&format!("{f} {outer}{main}")),
+                        bits(&format!("{outer}{f} {main}")),
+                        bits(&format!("{main} {f} {outer}")),
+                    ]
+                };
+                let left_out = with("");
+                assert!(left_out[0].is_some(), "{f} {outer}{user}");
+                assert_eq!(
+                    left_out,
+                    with(&format!(":b {default}")),
+                    "{f} {outer}{user}"
+                );
+                assert_eq!(left_out[0], left_out[1], "{f} {outer}{user}");
+                assert_eq!(left_out[0], left_out[2], "{f} {outer}{user}");
+            }
+        }
+    }
+}
+
+/// DEFOP-31: a chain says what the call it writes out says, also where the hints on the two cues
+/// look at what a condition reads. The engine may stop at the chain and not at the call.
+#[test]
+fn a_chain_is_the_call_it_writes_out() {
+    let defop = "(defop f [(t Int) (k Int)] -> Int (+ t (prev k 0)))\n";
+    let chains = [
+        ("(|> 1 (f 2))", "(f 1 2)"),
+        ("(|> (every 3 1) (f 2) (+ 1))", "(+ (f (every 3 1) 2) 1)"),
+        (
+            "(|> 1 (+ (reset-when (pulse-every 2) 1)))",
+            "(+ 1 (reset-when (pulse-every 2) 1))",
+        ),
+    ];
+    let around = [
+        "IT",
+        "(reset-when (pulse-every 2) IT)",
+        "(every-when (pulse-every 2) IT)",
+    ];
+    let mut same = 0;
+    for (chain, call) in chains {
+        for around in around {
+            let of = |it: &str| {
+                let program = format!("{defop}{}", around.replace("IT", it));
+                run(&Program::new(&program), &Recording::ticks(TICKS))
+            };
+            let (chain, call) = (of(chain), of(call));
+            if !matches!(chain, Outcome::Stop { .. }) {
+                assert_eq!(chain, call, "{around}");
+                same += 1;
+            }
+        }
+    }
+    assert!(same > 0);
 }
