@@ -874,3 +874,14 @@ Gerechnet am 22.12.2026 auf `main` bei a08912d, zuerst bei c2fef68; zwischen bei
 1. Du liest das Dokument, am besten erst die Lesefassung.
 2. Wenn du so weit bist, kommen die zwei Karten, K1 zuerst, eine nach der anderen. Die Punkte ohne Karte entscheidet dein Merge.
 3. Dann baue ich in diesem Pull Request, mit einer Durchsicht mit frischem Blick, und nenne ihn dir mit Nummer, Klasse und letztem Commit. Gemergt wird nur auf dein „merge PR“ mit seiner Nummer.
+
+## Nachtrag vom 22.12.2026, 15:42 UTC: Was ein Wert-Literal ist, ist schon entschieden
+
+Nach der Antwort zu K1, vor der zu K2. Unter „Nicht in diesem Paket“ sage ich, ob eine Strukturstelle ein Wert-Literal ist, sage kein Text. Das stimmt nicht; ich hatte die Tabelle der Wörter nicht gelesen. Zwei entschiedene Texte sagen es:
+
+- `nd-abschluss.md`, Block 4 („entschieden am 01.12.2026“), N23, Tabelle: „strukturell; das Literal dort ist ein Struktur-Literal, jedes andere ein Wert-Literal“, für die „Eigenschaft eines Parameters oder einer Angabe: Ein Literal dort ist Struktur (W8 Regeln 2 und 4, K6)“.
+- `korpus/befunde.md`, W8 Regel 4 („entschieden“): „Dazu gehören Typen, Größen, Kapazitäten und Obergrenzen (`:capacity`, `:max`, Tiefe von `history`), Takte, Schrittzahlen, …“ und „für Operatoren in Fuga folgt es aus dem Körper“.
+
+In `(teile 2)` ist die 2 also ein Struktur-Literal, denn `n` geht in `:capacity`, und [[SWAP-05]] zählt sie mit: Jeder der beiden Aufrufe findet seinen unveränderten wieder. Mit einem Pool auf der CPU (`(pool Teil :capacity n :domain :cpu)`) ergibt das Programm dann 0, 0, -1, 2, 3; das Modell gibt 0, 0, -1, -2, -3. Der Satz „Wert-Literale sind Zahlen, Bools und Strings.“ in der Notiz von [[SWAP-05]] ist Erläuterung, kein Wortlaut, und hier zu weit; ihre entschiedenen Beispiele gelten unter beiden Lesarten, denn keines hat ein Struktur-Literal.
+
+Es ist also ein Fehler des Modells und keine offene Frage; eine Notiz `NR-…` dazu gibt es nicht, sondern Issue #369 (Art `bug`). Für dieses Paket ändert sich nichts: SWAP-19 übernimmt „Wert-Literale nicht mitgezählt“ wörtlich und damit auch diese Bedeutung, und in keinem Paar und keiner Probe hier unterscheiden sich zwei Formen in einem Struktur-Literal. Unter der Antwort zu K1 findet der Swap damit auch zwei Formen, die sich nur in einem Struktur-Literal unterscheiden, am unveränderten Text wieder; ihren Zustand tauschen nur solche, die sich allein in Wert-Literalen unterscheiden.
