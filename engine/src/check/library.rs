@@ -126,19 +126,21 @@ impl Checker<'_, '_> {
             self.library.converts_names |= converts(head).is_some();
         }
         node.applied = gives(head) != Gives::Bool && args.iter().any(|arg| arg.applied);
-        // While the call waits for its argument, its type comes from there.
-        let waits = matches!(node.given, Given::Typed(Type::Var(_)));
+        // While the call waits for its argument, its type comes from there; and so it does where a
+        // literal without a point stands beside a name, as in `(floor-int (max 1 x))`.
+        let by_a_name = matches!(node.given, Given::Typed(Type::Var(_)))
+            || args.iter().any(|arg| arg.named && arg.anchor.is_none());
         match gives(head) {
             Gives::Bool => None,
             Gives::Int => {
                 node.pointed = false;
-                node.named = waits;
+                node.named = by_a_name;
                 Some(Number::Int)
             }
             // As a literal with a point, unless it is `applied`.
             Gives::Float => {
-                node.pointed = !waits;
-                node.named = waits;
+                node.pointed = !by_a_name;
+                node.named = by_a_name;
                 Some(Number::Float)
             }
             Gives::TheirType => {
