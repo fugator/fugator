@@ -13,11 +13,17 @@ to 30, and its work comes as issues of the kind `engine`.
 
 So far the engine reads every program and computes those of values (`Int`, `Float`, `Bool`,
 strings, keywords), calls of the eight operators `+ - * / mod < = not` (`20-expressions`), `let`,
-`do` and the names they bind (`30-names`). It checks them, gives the findings, and computes `main`
-for each tick: a binding only where the value of `main` needs it (INCR-01), once in the tick. It
-computes in columns with masks (ADR-0053 sentence 5); a program without `for-each` is a column of
-length 1. The warnings at run time (NUM-04, NUM-16) it does not give yet, and the model does not
-show them either.
+`do` and the names they bind (`30-names`), `if` (`35-if`) and `prev` (`40-state`). It checks
+them, gives the findings, and computes `main` for each tick (`20-expressions`, "Der Tick"); where
+`main` has no expression, a tick has no value (TICK-04). It computes a binding only where the
+value of `main` or a cell needs it (INCR-01), once in the tick. It computes in columns with masks
+(ADR-0053 sentence 5); a program without `for-each` is a column of length 1. The warnings at run
+time (NUM-04, NUM-16) it does not give yet, and the model does not show them either.
+
+An `if` computes its condition and each branch that a lane takes; in the other a cell keeps what it
+holds (IF-02, PREV-03). A cell is found by its place in the program: the name it belongs to, or
+the `prev` itself where it looks back at no name (PREV-02, PREV-04). Cells change at the end of
+the tick (TICK-02).
 
 Every other program it stops at. In this order:
 
@@ -34,32 +40,56 @@ Every other program it stops at. In this order:
 5. Otherwise the first node in reading order whose part the engine lacks names the reason. A name
    that no `let` binds brings the part of that name: `library` for a function of the library, and
    `unknown name` for a name of no part and for a field path at the head of a call, which the model
-   passes over (ADR-0010) and the engine does not yet (#346).
+   passes over (ADR-0010) and the engine does not yet (#346). A `prev` with more than its
+   expression and start value stops for `rewrites`, as the model is not determined there.
 6. A program of which it lacks no part is checked. It stops where no rule says what the checker
-   reports, which only the code of the model says (`src/scope.rs` and `src/check.rs` list the
-   places):
-   - `number of findings`: whether there are two findings or one, or whether a finding follows
+   reports, which only the code of the model says, or where the code of the model says something
+   else than a rule (`src/scope.rs` and `src/check.rs` list the places):
+   - `number of findings`: whether there are two findings of a type or one, or whether one follows
      from another (#342);
-   - `line of a finding`: a finding whose parts stand in different lines (#342, #357);
+   - `line of a finding`: a finding whose parts stand in different lines, other than at a `prev`
+     or an `if` (#342, #357);
+   - `findings on prev and if`: how many findings, and in which line, a `prev` or an `if` gives
+     (PREV-04, PURE-09), whether two start values that are the same expression in another text are
+     written alike (PREV-04), what is found under an `if` not written as one or beside a `prev` without
+     a start value (#362);
+   - `code of a finding`: a value of another type than its cell, or an `if` or a `prev` before the
+     last expression of a body, where the type comes from a name; here the model says something
+     else than PREV-12 and LET-12 (#362);
+   - `type of a start value`: a start value that holds a name from outside it, where that would
+     make the cell a `Float` otherwise than by a `Float` literal in it or a bare name, where the
+     model does not find its type, or where a finding may carry the type expected around the cell
+     into the name; and two `prev` of one name with start values of two types (#362);
    - `circle or forward reference`: whether a reference lies on a circle (CYCLE-01) or looks
-     forward (LET-03), and how many circles overlapping circles are (#357);
+     forward (LET-03), and how many findings circles give that overlap, or several circles or forward
+     references in one line (#357);
+   - `circle through prev`: whether a circle through a start value, or through what a `prev`
+     computes, runs through a `prev` (#362);
    - `findings on names`: how many findings a name bound more than twice gives, which binding a
      use of a name bound twice means, and whether anything is checked in a form not written as
-     one (#357).
+     one (#357);
+   - `more findings than the engine counts`: more than 10 000 findings of states in start values
+     (PURE-09).
 7. Without an error it is computed. It stops where the program is not determined: for `non-finite`
-   at a number that is infinity or NaN, for `NR-92` at a literal of type `Int` outside its range,
-   for `library` at `<` between two values that are no numbers.
+   at a number that is infinity or NaN, or at a literal with a point that rounds to infinity
+   wherever it stands (NUM-10), for `NR-92` at a literal of type `Int` outside its range, for
+   `library` at `<` between two values that are no numbers. And it stops for `literal beyond Float`
+   at a literal of type `Float` without a point that rounds to infinity: NUM-10 makes the program
+   undetermined, but the model gives values there, as its check looks only at literals with a point
+   (#363).
 
-Every reason at which the model gives values or reports an error among the programs compared
-stands in `conformance/stops.txt` with the issue that brings its part; a line no compared program
-needs would fail the comparison (ADR-0054 sentence 7). So two reasons stand there although the
-model is never determined at them among those programs, because it is at others: `maps` and
-`call without a name` (#346), where the model reports an error elsewhere in the program, as in
-`1 (1 2)`. And some reasons stand nowhere, although outside the compared programs the engine meets
-them where the model gives a verdict: `line of a reading error` (#330), `line of a finding` (#342,
-#357), and `holes` and `field path without a name` (#346), each where the program has an error
-beside the `_` or such a field path. A list line for them would fail the comparison, since no
-compared program reaches them.
+Every reason at which the model gives values or reports an error among the programs compared stands
+in `conformance/stops.txt` with the issue that brings its part or asks its question; a line no
+compared program needs would fail the comparison (ADR-0054 sentence 7). So two reasons stand there
+although the model is never determined at them among those programs, because it is at others:
+`maps` and `call without a name` (#346), where the model reports an error elsewhere in the program,
+as in `1 (1 2)`. And some reasons stand nowhere, although outside the compared programs the engine
+meets them where the model gives a verdict: `line of a finding` (#342, #357), `line of a reading
+error` (#330), `literal beyond Float` (#363), where the model gives values, `more findings than
+the engine counts`, `holes` and `field path without a name` (#346), each where the program has an
+error beside the `_` or such a field path, and `rewrites` in the same way: the model reports the
+error, as in `(let [a (+ true 1)] (prev 1 2 3))`, and no sentence says that it comes before the box
+(#362). A list line for them would fail the comparison, since no compared program reaches them.
 
 ```
 Cargo.toml            the workspace: the engine and its comparison; no crate from outside this
@@ -73,12 +103,12 @@ src/read.rs           the reader: from the text a tree of leaves and brackets, e
 src/leaf.rs           what a leaf is, by its text
 src/block.rs          the lines of a block that say how it is taken: ;; ===, ;; --- and ;; @
 src/part.rs           the reasons to stop: the part a program needs next
-src/scope.rs          names and let: the expressions of a program, what each name means, and the
-                      findings that need no types
+src/scope.rs          names, let, if and prev: the expressions of a program, what each name means,
+                      where the cells are, and the findings that need no types
 src/op.rs             the eight operators and how many arguments each takes
 src/check.rs          the checker of types, and all findings together
 src/column.rs         columns of values with their masks
-src/compute.rs        one tick: a column for each expression
+src/compute.rs        one tick: a column for each expression, and the cells
 src/arithmetic.rs     Int in 32 bits, wrapping
 src/main.rs           fugator run PROGRAM [--ticks N]
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30)
