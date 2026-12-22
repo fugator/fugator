@@ -621,6 +621,14 @@ Ein Fader, der einen Wert eines anderen Typs hat als der `:default`, hält an, a
 ;; @ 1 c (Some 1)
 ```
 
+Wo das Modell die Werte eines Typs nicht kennt ([[PORT-17]]), hier `Keyword`, zählt ihre Art:
+
+```fuga value=:rot,:rot,:blau
+(Control c :default :rot)
+(control c)
+;; @ 2 c :blau
+```
+
 Ein Eingang mit `:from` bekommt nichts aus dem Drehbuch:
 
 ```fuga open=show-engine
