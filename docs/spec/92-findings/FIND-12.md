@@ -45,16 +45,10 @@ Ein falsch geschriebenes Interface verlangt nichts, und keine Instanz passt nich
 2
 ```
 
-Auch einen Halt gibt der Name nicht, denn seine Definition steht ja da, nur falsch geschrieben:
+Auch ein Typ, dessen Definition falsch geschrieben ist, passt an jede Stelle, und der Prüfer hält nicht an ihm an:
 
-```pycon
->>> def judged(program):
-...     findings, undetermined = check_text(program)
-...     return [(f.code, f.line) for f in findings], undetermined
->>> judged('(defop f [x] -> Int 1)\n(f 1 2 3)')
-([('E-FORM-03', 1)], [])
->>> judged('(definterface Form)\n(derive Form Bool)\n(instance Form Float (flaeche [x] x))\n(defop f [(x t)] -> Int :where [(Form t)] 1)\n(f 1)')
-([('E-FORM-03', 1)], [])
->>> judged('(defrecord Punkt x)\n(defop f [(p Punkt)] -> Punkt p)\n1')
-([('E-FORM-03', 1)], [])
+```fuga finding=E-FORM-03@1
+(defrecord Punkt x)
+(defop f [(p Punkt)] -> Int 1)
+(f 2)
 ```

@@ -165,7 +165,7 @@ def type_names_of(facts):
     chapter 59 adds; enum is the name of the enum of a case, else None; the line is that of the definition (FIND-07)."""
     out = []
     for node in facts.notes.get('type-definitions', []):
-        out.append((node.items[1], 'record' if node.items[0].text == 'defrecord' else 'enum', None, node.line))
+        out.append((node.items[1], 'type', None, node.line))
         if node.items[0].text == 'defenum' and node.path not in facts.notes.get('apart', {}):
             out += [(c.items[0], 'case', node.items[1].text, c.line) for c in node.items[2:]]
     return out + [entry for more in TYPE_NAMES for entry in more(facts)]

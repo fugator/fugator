@@ -17,6 +17,12 @@ N16 zu P11 ([[ADR-0063]]). `kern.md` 2 Nr. 4 sagt „Fälle großgeschrieben“,
 (defrecord punkt (x Float))
 ```
 
+Auch ohne Felder:
+
+```fuga finding=E-NAME-04@1
+(defrecord leer)
+```
+
 Ein Enum, das klein heißt, und einer seiner Fälle:
 
 ```fuga finding=E-NAME-04@1,E-NAME-04@1
