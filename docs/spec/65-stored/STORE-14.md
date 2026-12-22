@@ -62,6 +62,8 @@ DEFINE.append(declare_stored)
 
 @typer('stored')
 def type_stored(node, t):
+    if len(node.items) != 2:
+        return ANY                                        # not (stored x): signatures (STORE-01)
     return t.facts.notes.get('stored-types', {}).get(text_of(node.items[1]), ANY)
 ```
 

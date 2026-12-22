@@ -65,13 +65,32 @@ def type_read(node, t):
     if parts is not None and option(parts[1], ':init') is not None:
         type_of(option(parts[1], ':init'), t)
     return ANY
+
+
+def type_entry_starts(t):
+    """The :init of an entry under :in or :out of an island is typed like the :init of a reader."""
+    for node in t.facts.notes.get('islands', []):
+        head = island_head(node)
+        for e in entries(head, ':in') + entries(head, ':out'):
+            if e.get(':init') is not None:
+                type_of(e.get(':init'), t)
+
+
+DEFINE.append(type_entry_starts)
 ```
 
-Das `:init` eines Lesers liest der Prüfer der Typen wie jeden Ausdruck, auch an einem `control`; ein Name, den dort nichts bindet, hält an `library`. Ein Control, das das Programm nicht deklariert, wäre `E-PORT-03` ([[PORT-18]]):
+Das `:init` eines Lesers liest der Prüfer der Typen wie jeden Ausdruck, auch an einem `control` und an einem Eintrag unter `:in` oder `:out` einer Island; ein Name, den dort nichts bindet, hält an `library`. Ein Control, das das Programm nicht deklariert, wäre `E-PORT-03` ([[PORT-18]]):
 
 ```fuga clean open=library
 (Control hue)
 (control hue :init (prev zz 0.0))
+```
+
+Ebenso am Eintrag einer Island:
+
+```fuga clean open=library
+(defisland a :tick 60 :out [(n Int :init e)] (send 1 -> n))
+(port a n)
 ```
 
 Steht ein Leser nicht so da, sagt die Signatur von `port`, was gilt, und die kennt das Modell nicht (Kasten `signatures` in [[20-expressions]]):
@@ -485,8 +504,11 @@ def all_read(pairs):
 
 
 def events_read(node, heads):
-    """Does this read of a port give events?"""
-    (q, n), pairs = read_parts(node, 2)
+    """Does this read of a port give events? None where it is not written so: there the model does not see it."""
+    parts = read_parts(node, 2)
+    if parts is None:
+        return None
+    (q, n), pairs = parts
     entry = output_of(heads, q.text, n.text)
     return entry is not None and (is_events(entry) or all_read(pairs))
 
@@ -553,6 +575,13 @@ def events_in_every_when(facts):
       es (port takt e)
       n (f es)]
   (every-when true n))
+```
+
+Ein Leser, der nicht so geschrieben ist, wie das Kapitel ihn liest, hat eine Art, die das Modell nicht sieht, auch wo ein `let` ihn an einen Namen bindet; dort hält es an wie am Leser selbst (Kasten `signatures` in [[20-expressions]]):
+
+```fuga clean open=signatures
+(let [s (port w)]
+  s)
 ```
 
 Ein Name steht für Events, wenn gibt, woran das `let` ihn bindet: ein `if`, dessen Zweige Events geben, oder ein `let`, dessen Wert Events sind:

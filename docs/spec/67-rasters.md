@@ -247,17 +247,17 @@ def size_source(node, facts, seen=()):
     if head in ('size-of', 'generate'):
         return size_source(args[0], facts, seen) if args else None
     if head in OPERATORS or head == 'select' or any(c.path == node.path for c, _ in operator_calls(facts)):
-        return next((size_source(a, facts, seen) for a in args if shows_raster(a, facts)), None)
+        return next((size_source(a, facts, seen) for a in args if shows_raster(a, facts, seen)), None)
     return None
 
 
 def dims_of_size(node, facts, seen):
     """A raster of (rel …) has two dimensions, one of (vox …) three (RASTER-04)."""
-    source = size_source(node, facts)
+    source = size_source(node, facts, seen)
     return None if source is None else {'rel': 2, 'vox': 3}[source.items[0].text]
 
 
-GPU_FORMS['generate'] = lambda node, facts, seen: dims_of_size(node.items[1], facts, seen)
+GPU_FORMS['generate'] = lambda node, facts, seen: dims_of_size(node.items[1], facts, seen) if len(node.items) > 1 else None
 GPU_FORMS['select'] = lambda node, facts, seen: widest([shown(a, facts, seen) for a in node.items[1:]])
 ```
 
@@ -672,6 +672,17 @@ Wo der Text ein Raster neben einem anderen Wert zeigt, hält das Modell an, eben
 
 ```fuga clean open=raster-signatures size=2x1
 [(generate (rel 1.0) (fn [p] 1.0)) 1.0]
+```
+
+Ebenso, wo ein Argument fehlt oder der Delegate nicht einen Parameter hat, der die Lage bekommt:
+
+```fuga clean open=raster-signatures
+(let [i (generate)]
+  (generate (vox 2 2 1) (fn [p] (if (= i i) 1.0 0.0))))
+```
+
+```fuga clean open=raster-signatures
+(generate (vox 1 1 4) (fn [a p] p.uv.x))
 ```
 
 ```fuga clean open=raster-signatures size=2x1

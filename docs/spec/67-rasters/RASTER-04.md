@@ -45,6 +45,8 @@ def eval_generate(node, env, run):
         open_question('NR-79', f'generate in Zeile {node.line} mit der Liste {show_value(size)} als Größe')
     if not isinstance(size, Size):
         not_modelled('raster-signatures', f'generate in Zeile {node.line} mit der Größe {show_value(size)}')
+    if isinstance(f, Function) and len(fn_parts(f.node)[0]) != 1:
+        not_modelled('raster-signatures', f'generate in Zeile {node.line} mit einem Delegate, der nicht einen Parameter hat')
     texels = tuple(texel_value(call(f, [Place(px, size.dims)], run, node), node) for px in positions(size.dims))
     return Raster(size.dims, texels)
 

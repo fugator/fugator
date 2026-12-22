@@ -384,8 +384,10 @@ def script_line(n, line, words, before):
     port = None
     if kind in ('device', 'island'):
         port, _, rest = rest.strip().partition(' ')
-        names = DEVICES[tree.items[0].text] if kind == 'device' else [e.name.text for e in entries(island_head(tree), ':in')]
-        if port not in names:
+        head = island_head(tree) if kind == 'island' else None
+        inputs = entries(head, ':in') if head is not None else None    # an island not written so has E-FORM-03 (FORM-01)
+        names = DEVICES[tree.items[0].text] if kind == 'device' else None if inputs is None else [e.name.text for e in inputs]
+        if names is not None and port not in names:
             raise ValueError(f'Zeile {n}: {word} hat keinen ' + ('Ausgang ' if kind == 'device' else 'Eingang ') + port)
     try:
         written = read('\n' * (n - 1) + rest)
@@ -433,6 +435,14 @@ ValueError: Zeile 2: w hat keinen Eingang y
 Traceback (most recent call last):
     ...
 ValueError: Zeile 5: ein Drehbuch steht nicht in einem Block mit Trennzeilen
+```
+
+Ist der Kopf der Island nicht so geschrieben, wie [[60-islands]] ihn liest, prüft die Zeile ihren Eingang nicht; den Fehler meldet der Prüfer an der Island (`E-FORM-03`, [[FORM-01]]):
+
+```fuga finding=E-FORM-03@2
+(defisland a :tick 60 :out [(x Int :init 0)] (send 1 -> x))
+(defisland b :tick 60 :in [(x Int :from )a] x)
+;; @ 1 b x 5
 ```
 
 Wenn ein Lauf beginnt, rechnet das Modell die Werte des Drehbuchs: Ein Fader steht ab Tick `k` auf seinem Wert, und was `show` an einen Eingang schickt oder ein Trigger auslöst, sendet `show` in ihrem Tick `k` (`show_sends`). Was `faders=` an `island_values` sagt, gilt wie eine Zeile für einen Fader ([[61-ports]]); was dort steht, liest das Modell wie ein Literal ([[NUM-10]]). Ein Wert hat die Art des Ports, an den er geht, wie ein gesendeter Wert ([[PORT-17]]).
