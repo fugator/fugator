@@ -31,8 +31,10 @@
 //!   without a body, and in which line a finding stands where such a form spans two (#373).
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use crate::Finding;
+use crate::calls;
 use crate::check::{FINDINGS_ON_PREV_AND_IF, LINE_OF_A_FINDING, RENEWED};
 use crate::hints;
 use crate::leaf::{self, Kind};
@@ -42,6 +44,10 @@ use crate::read::{Bracket, Item, Tree};
 
 /// The reason to stop where no rule says whether a reference is a circle or looks forward.
 pub(crate) const CIRCLE: &str = "circle or forward reference";
+
+/// The reason to stop where no rule says what the checker reports on a `fn`, a `defop` or a
+/// function value, or what it means.
+pub(crate) const FN_FINDINGS: &str = "findings on fn and defop";
 
 /// The reason to stop where no rule says whether a circle runs through a `prev`.
 pub(crate) const CIRCLE_THROUGH_PREV: &str = "circle through prev";
@@ -56,9 +62,6 @@ pub(crate) const MANY_FINDINGS: &str = "more findings than the engine counts";
 /// The reason to stop where the model does not compute an operator with state at several places
 /// (box `instances` of `52-defop`).
 const INSTANCES: &str = "instances";
-
-/// The reason to stop where no rule says how many findings a `:pure` body has.
-const NUMBER_IN_PURE: &str = "number of findings";
 
 /// How many `E-REIN-05` a program may have before the engine stops with [`MANY_FINDINGS`]: each
 /// place has its finding (PURE-09), so their number can grow with the square of the depth. So many
@@ -95,6 +98,22 @@ pub(crate) enum Role {
     Other,
     /// A leaf that is no name.
     Literal,
+    /// A `fn` (FN-01): the leaves of its parameters, its body, and the context it stands in,
+    /// where it reads (FN-04): the branch and the `every-when` as for [`Role::Entered`].
+    Fn {
+        params: Vec<usize>,
+        body: Vec<usize>,
+        branch: Option<usize>,
+        reader: Option<usize>,
+    },
+    /// The leaf of a parameter of a `fn`, the expression of its binding.
+    Arg,
+    /// The bare name of a `defop`, a function value (FN-16), and the context it stands in.
+    Bare {
+        defop: usize,
+        branch: Option<usize>,
+        reader: Option<usize>,
+    },
     /// A name, or a field path that begins with one (LET-07): this use.
     Name(usize),
     /// A call of an operator over the other children.
@@ -155,15 +174,28 @@ pub(crate) enum Role {
     },
 }
 
+impl Role {
+    /// Whether it is a `let`, or a `do`, which stands for one (LET-14).
+    pub(crate) fn is_let(&self) -> bool {
+        matches!(self, Role::Body { .. })
+    }
+}
+
 /// A type that a signature of a `defop` names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Declared {
     Int,
     Float,
     Bool,
     String,
     Keyword,
+    /// `(Fn [A] B)` (FN-28): the types of the arguments and that of the result.
+    Function(Rc<(Vec<Declared>, Declared)>),
 }
+
+/// How deep the engine reads function types in one another; a signature with more it does not
+/// read. So no walk over such a type is deep.
+const DEEPEST_TYPE: usize = 8;
 
 impl Declared {
     fn of(name: &str) -> Option<Declared> {
@@ -193,7 +225,7 @@ pub(crate) struct Defop {
     /// State arises in it or in what it calls (DEFOP-19).
     pub(crate) stateful: bool,
     /// It reads `(entered?)` in the context of its call (DEFOP-17).
-    reads: bool,
+    pub(crate) reads: bool,
 }
 
 /// What a `prev` looks back at.
@@ -212,7 +244,7 @@ pub(crate) enum Target {
 pub(crate) struct Binding {
     /// The leaf of the name.
     pub(crate) name: usize,
-    /// Its `let`.
+    /// Its `let`, or the `fn` or `defop` whose parameter it is.
     form: usize,
     /// A `prev` looks back at it: it has a cell.
     pub(crate) looked: bool,
@@ -222,6 +254,13 @@ pub(crate) struct Binding {
     outer: Option<usize>,
     /// Another binding of the same `let` has this name (LET-02).
     pub(crate) twice: Option<usize>,
+}
+
+impl Binding {
+    /// The form that binds the name.
+    pub(crate) fn form(&self) -> usize {
+        self.form
+    }
 }
 
 /// A reference of a name to a binding.
@@ -301,6 +340,9 @@ struct Context {
     branch: Option<usize>,
     /// The innermost `every-when` inside that branch in whose body the walk is.
     reader: Option<usize>,
+    /// The innermost branch of an `if` around, also one outside the `fn` the walk is in, where
+    /// `branch` begins anew.
+    through: Option<usize>,
 }
 
 enum Step {
@@ -314,6 +356,10 @@ enum Step {
     Start(usize),
     /// The start value is behind.
     Started,
+    /// What follows is in the body of this `fn`.
+    Function(usize),
+    /// The body of the `fn` is behind.
+    FunctionDone,
 }
 
 /// A `let` the walk is in.
@@ -340,6 +386,14 @@ struct Circle {
     references: HashSet<(usize, usize)>,
 }
 
+/// A place that names a `defop` and may bring its state or what it reads.
+struct Named {
+    node: usize,
+    starts: Vec<usize>,
+    fns: Vec<usize>,
+    through: Option<usize>,
+}
+
 struct Walk<'t, 'a> {
     tree: &'t Tree<'a>,
     out: Scoped,
@@ -355,8 +409,12 @@ struct Walk<'t, 'a> {
     /// it, or where the name is defined twice. A name of a `defop` holds in the whole program
     /// (DEFOP-07).
     defined: HashMap<&'a str, Option<usize>>,
-    /// Each call of a `defop` in a start value: the call and the start values around it.
-    started: Vec<(usize, Vec<usize>)>,
+    /// The `fn` the walk is in, the outermost first.
+    fns: Vec<usize>,
+    /// How many places the `fn` around the states of a program have together.
+    in_fns: usize,
+    /// Each call and bare name of a `defop` in a start value or a `fn`, and each bare name.
+    named: Vec<Named>,
 }
 
 fn finding(code: &str, line: u32) -> Finding {
@@ -450,6 +508,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Step::Started => {
                     self.starts.pop();
                 }
+                Step::Function(node) => self.fns.push(node),
+                Step::FunctionDone => {
+                    self.fns.pop();
+                }
                 Step::Exit(frame) => {
                     for binding in std::mem::take(&mut self.frames[frame].names) {
                         let name = self.leaf(self.out.bindings[binding].name).expect("a name");
@@ -499,6 +561,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         match head {
             "defop" => self.definition(node),
+            "fn" => {
+                self.function_form(node, children, context);
+                Ok(())
+            }
             "let" => self.binding_form(node, children, context),
             "if" => {
                 self.condition_form(node, children, context);
@@ -573,6 +639,18 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Ok(())
             }
             // A bare name of a `defop` is a function value (FN-16).
+            None if self.defined.contains_key(name) && name == text => {
+                let defop = self.defined[name].ok_or(part::DEFINITIONS)?;
+                self.out.roles[node] = Role::Bare {
+                    defop,
+                    branch: context.branch,
+                    reader: context.reader,
+                };
+                self.out.order.push(node);
+                self.name_of_defop(node, context);
+                Ok(())
+            }
+            // No rule says what a field path on the name of a `defop` means.
             None if self.defined.contains_key(name) => Err(part::DEFINITIONS),
             // What a name means that nothing binds, the part of its name says.
             None => Err(part::of_head(name)),
@@ -588,8 +666,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         context: Context,
     ) -> Result<(), &'static str> {
         let args = children[1..].to_vec();
-        if !self.starts.is_empty() {
-            self.started.push((node, self.starts.clone()));
+        if !self.starts.is_empty() || !self.fns.is_empty() {
+            self.name_of_defop(node, context);
         }
         self.out.roles[node] = Role::Call {
             defop,
@@ -599,6 +677,131 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         self.children(node, &args, context);
         Ok(())
+    }
+
+    fn name_of_defop(&mut self, node: usize, context: Context) {
+        if self.starts.len() + self.fns.len() > MOST_IN_STARTS - self.in_fns {
+            self.unstated(MANY_FINDINGS);
+            return;
+        }
+        self.in_fns += self.starts.len() + self.fns.len();
+        self.named.push(Named {
+            node,
+            starts: self.starts.clone(),
+            fns: self.fns.clone(),
+            through: context.through,
+        });
+    }
+
+    /// `(fn [name …] body…)` (FN-01): the parameters are names of the innermost level.
+    fn function_form(&mut self, node: usize, children: &[usize], context: Context) {
+        let parts = match children {
+            [_, vector, body @ ..] if !body.is_empty() => match &self.tree.nodes()[*vector].item {
+                Item::Seq {
+                    bracket: Bracket::Square,
+                    children: entries,
+                } if entries.iter().all(|&k| {
+                    self.leaf(k)
+                        .is_some_and(|text| matches!(leaf::kind(text), Kind::Name | Kind::Blank))
+                }) =>
+                {
+                    Some((entries.clone(), body.to_vec()))
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some((params, body)) = parts else {
+            self.broken(node, "E-FORM-03");
+            self.hidden(children);
+            return;
+        };
+        for &param in &params {
+            self.out.roles[param] = Role::Arg;
+            self.out.order.push(param);
+        }
+        let frame = self.frames.len();
+        // FN-07: each later parameter of a name has a finding.
+        let names = self.parameters(node, &params, frame);
+        self.out.roles[node] = Role::Fn {
+            params,
+            body: body.clone(),
+            branch: context.branch,
+            reader: context.reader,
+        };
+        self.frames.push(Frame {
+            ready: usize::MAX,
+            in_body: false,
+            names,
+        });
+        let inside = Context {
+            branch: None,
+            reader: None,
+            ..context
+        };
+        self.steps.push(Step::Exit(frame));
+        self.steps.push(Step::Leave(node));
+        self.steps.push(Step::FunctionDone);
+        for &expression in body.iter().rev() {
+            self.steps.push(Step::Enter(expression, inside));
+        }
+        self.steps.push(Step::Function(node));
+    }
+
+    /// Brings the parameters of a `fn` or a `defop` into sight (DEFOP-13).
+    fn parameters(&mut self, form: usize, params: &[usize], frame: usize) -> Vec<usize> {
+        let mut names = Vec::new();
+        let mut bound: HashMap<&str, (usize, u32)> = HashMap::new();
+        for &param in params {
+            let text = self.leaf(param).expect("a name or _");
+            // _ binds nothing (LET-09, DEFOP-36).
+            if leaf::kind(text) == Kind::Blank {
+                continue;
+            }
+            let binding = self.out.bindings.len();
+            self.out.bindings.push(Binding {
+                name: param,
+                expression: param,
+                form,
+                looked: false,
+                outer: None,
+                twice: None,
+            });
+            names.push(binding);
+            self.sight
+                .entry(text)
+                .or_default()
+                .push((frame, 0, binding));
+            if CORE_FORMS.contains(&text) {
+                self.out
+                    .findings
+                    .push(finding("E-NAME-04", self.line(param)));
+            }
+            match bound.get_mut(text) {
+                None => {
+                    bound.insert(text, (binding, 1));
+                }
+                // FN-07, DEFOP-10: at the line of the later parameter.
+                Some((first, count)) => {
+                    let first = *first;
+                    *count += 1;
+                    if *count > 2 && self.tree.nodes()[form].written().starts_with("(defop") {
+                        self.unstated(NAMES);
+                    }
+                    let found = finding("E-NAME-02", self.line(param));
+                    if *count > 2 {
+                        // FN-07 gives each later one its finding.
+                        self.out.repeated.push(found);
+                    } else {
+                        self.out.findings.push(found);
+                    }
+                    // Which of the two a use means, no rule says.
+                    self.out.bindings[first].twice = Some(binding);
+                    self.out.bindings[binding].twice = Some(first);
+                }
+            }
+        }
+        names
     }
 
     /// A `defop` the walk meets. On the top level it has its place in [`Scoped::defops`] already,
@@ -616,53 +819,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             defop.body.clone(),
         );
         let frame = self.frames.len();
-        let mut names = Vec::new();
-        let mut bound = HashSet::new();
-        for (&param, &declared) in params.iter().zip(&types) {
-            self.out.roles[param] = Role::Param(declared);
+        for (&param, declared) in params.iter().zip(&types) {
+            self.out.roles[param] = Role::Param(declared.clone());
             self.out.order.push(param);
-            let text = self.leaf(param).expect("a name or _");
-            // _ binds nothing (DEFOP-36).
-            if leaf::kind(text) == Kind::Blank {
-                continue;
-            }
-            let binding = self.out.bindings.len();
-            self.out.bindings.push(Binding {
-                name: param,
-                expression: param,
-                form: node,
-                looked: false,
-                outer: None,
-                twice: None,
-            });
-            names.push(binding);
-            self.sight
-                .entry(text)
-                .or_default()
-                .push((frame, 0, binding));
-            if CORE_FORMS.contains(&text) {
-                self.out
-                    .findings
-                    .push(finding("E-NAME-04", self.line(param)));
-            }
-            // DEFOP-10: at the line of the later parameter.
-            if !bound.insert(text) {
-                if bound.len() + 1 < names.len() {
-                    self.unstated(NAMES);
-                }
-                self.out
-                    .findings
-                    .push(finding("E-NAME-02", self.line(param)));
-                // Which of the two a use means, no rule says.
-                let first = names
-                    .iter()
-                    .copied()
-                    .find(|&b| self.leaf(self.out.bindings[b].name) == Some(text))
-                    .expect("bound before");
-                self.out.bindings[first].twice = Some(binding);
-                self.out.bindings[binding].twice = Some(first);
-            }
         }
+        let names = self.parameters(node, &params, frame);
         self.frames.push(Frame {
             ready: usize::MAX,
             in_body: false,
@@ -738,6 +899,35 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
+    /// A type as a signature writes it: one of the plain ones or `(Fn [A …] B)` (FN-28).
+    fn declared(&self, node: usize, depth: usize) -> Option<Declared> {
+        let children = match &self.tree.nodes()[node].item {
+            Item::Leaf(name) => return Declared::of(name),
+            Item::Seq {
+                bracket: Bracket::Round,
+                children,
+            } => children,
+            Item::Seq { .. } => return None,
+        };
+        let &[head, arguments, result] = children.as_slice() else {
+            return None;
+        };
+        let Item::Seq {
+            bracket: Bracket::Square,
+            children: entries,
+        } = &self.tree.nodes()[arguments].item
+        else {
+            return None;
+        };
+        if self.leaf(head) != Some("Fn") || depth >= DEEPEST_TYPE {
+            return None;
+        }
+        let arguments = entries.iter().map(|&k| self.declared(k, depth + 1));
+        let arguments = arguments.collect::<Option<Vec<_>>>()?;
+        let result = self.declared(result, depth + 1)?;
+        Some(Declared::Function(Rc::new((arguments, result))))
+    }
+
     /// `(defop name [(p Type) …] -> Type [:pure] body…)`, as far as the engine reads it
     /// (DEFOP-01, DEFOP-21).
     fn header(&self, node: usize, children: &[usize]) -> Option<Defop> {
@@ -754,7 +944,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         if self.leaf(arrow) != Some("->") {
             return None;
         }
-        let result = Declared::of(self.leaf(result)?)?;
+        let result = self.declared(result, 0)?;
         let (mut params, mut types) = (Vec::new(), Vec::new());
         for &entry in entries {
             let Item::Seq {
@@ -771,7 +961,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 return None;
             }
             params.push(name);
-            types.push(Declared::of(self.leaf(declared)?)?);
+            types.push(self.declared(declared, 0)?);
         }
         let pure = rest.first().and_then(|&k| self.leaf(k)) == Some(":pure");
         let body = rest[usize::from(pure)..].to_vec();
@@ -801,7 +991,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let mut callers = vec![0usize; count];
         let mut branched = vec![false; count];
         for (node, role) in self.out.roles.iter().enumerate() {
-            if let Role::Call { defop, branch, .. } = *role {
+            if let Role::Call { defop, branch, .. } | Role::Bare { defop, branch, .. } = *role {
                 callers[defop] += 1;
                 branched[defop] |= branch.is_some();
                 if let Some(of) = self.lies_in(node) {
@@ -838,16 +1028,35 @@ impl<'t, 'a> Walk<'t, 'a> {
             let (first, end) = (self.out.defops[defop].node, self.out.defops[defop].node);
             let end = self.ends_of(end);
             let (mut stateful, mut reads) = (false, false);
+            // The innermost branch around each `fn` of this body, looking through the `fn`.
+            let mut around: Vec<(usize, Option<usize>)> = Vec::new();
             for node in first..end {
+                around.retain(|&(f, _)| node < self.out.ends[f]);
+                let outside = around.last().and_then(|&(_, branch)| branch);
                 match self.out.roles[node] {
                     Role::Prev { .. } | Role::EveryWhen { .. } | Role::Pulse(_) => stateful = true,
+                    Role::Fn { branch, .. } => around.push((node, branch.or(outside))),
+                    // DEFOP-19: in an own branch it is state, also behind a `fn` (FN-02).
                     Role::Entered { branch, .. } => {
-                        stateful |= branch.is_some();
-                        reads |= branch.is_none();
+                        stateful |= branch.or(outside).is_some();
+                        reads |= branch.or(outside).is_none();
+                    }
+                    // A bare name reads where it stands (FN-16). Whether that in an own branch
+                    // is state of this operator, DEFOP-18 does not say.
+                    Role::Bare { defop, branch, .. } => {
+                        let callee = &self.out.defops[defop];
+                        if callee.reads && branch.or(outside).is_some() {
+                            self.out.unstated.get_or_insert(FN_FINDINGS);
+                        }
+                        reads |= callee.reads;
                     }
                     Role::Call { defop, branch, .. } => {
                         let callee = &self.out.defops[defop];
-                        // DEFOP-18: the bit of an own branch is state of this operator.
+                        // DEFOP-18: the bit of an own branch is state of this operator. It says
+                        // so of a call without a `fn` in between.
+                        if callee.reads && branch.is_none() && outside.is_some() {
+                            self.out.unstated.get_or_insert(FN_FINDINGS);
+                        }
                         stateful |= callee.stateful || callee.reads && branch.is_some();
                         reads |= callee.reads && branch.is_none();
                     }
@@ -864,24 +1073,78 @@ impl<'t, 'a> Walk<'t, 'a> {
         if (0..count).any(|d| self.out.defops[d].stateful && callers[d] > 1 && branched[d]) {
             self.out.boxed = Some(INSTANCES);
         }
-        // PREV-09, DEFOP-18: a call that brings state into a start value, once for each start
-        // value it lies in (PURE-09, PURE-57).
-        for (node, starts) in std::mem::take(&mut self.started) {
-            let Role::Call { defop, branch, .. } = self.out.roles[node] else {
-                continue;
-            };
-            let callee = &self.out.defops[defop];
-            let places = if callee.stateful {
-                starts.len()
-            } else if callee.reads {
-                branch.map_or(0, |branch| starts.partition_point(|&start| start < branch))
-            } else {
-                0
-            };
-            self.state_in_a_start(node, places, true);
-        }
+        self.named_places();
         self.under_pure();
         Ok(())
+    }
+
+    /// PREV-09, DEFOP-18, FN-12, FN-13, FN-15: what a call or a bare name of a `defop` brings
+    /// into the start values and the `fn` around it, once for each it lies in (PURE-09,
+    /// PURE-57).
+    fn named_places(&mut self) {
+        for named in std::mem::take(&mut self.named) {
+            let node = named.node;
+            let (defop, branch, called) = match self.out.roles[node] {
+                Role::Call { defop, branch, .. } => (defop, branch, true),
+                Role::Bare { defop, branch, .. } => (defop, branch, false),
+                _ => continue,
+            };
+            let callee = &self.out.defops[defop];
+            let (stateful, reads) = (callee.stateful, callee.reads);
+            // The starts and the `fn` that the branch stands in, from the branch around the
+            // node, also behind a `fn`.
+            let through = |places: &[usize]| {
+                let branch = named.through;
+                branch.map_or(0, |branch| places.partition_point(|&p| p < branch))
+            };
+            if !called {
+                // FN-15: a finding at the name itself.
+                if stateful {
+                    self.out
+                        .findings
+                        .push(finding("E-REIN-01", self.line(node)));
+                    // Whether a start value, a `fn` or a `:pure` body around the name has a
+                    // finding of its own for it, no rule says.
+                    if !named.starts.is_empty() || !named.fns.is_empty() {
+                        self.unstated(FN_FINDINGS);
+                    }
+                } else if reads && (through(&named.starts) > 0 || through(&named.fns) > 0) {
+                    self.unstated(FN_FINDINGS);
+                }
+                continue;
+            }
+            let places = |around: &[usize], sure: bool| {
+                if stateful {
+                    (around.len(), true)
+                } else if reads {
+                    // DEFOP-18 speaks of a call in a start value without a `fn` in between.
+                    let own = branch.map_or(0, |b| around.partition_point(|&p| p < b));
+                    (own, sure || through(around) == own)
+                } else {
+                    (0, true)
+                }
+            };
+            let (in_starts, mut sure) = places(&named.starts, false);
+            let (in_fns, _) = places(&named.fns, true);
+            // FN-12 reaches through an inner `fn`: the bit of a branch around it.
+            let in_fns = if reads && !stateful {
+                through(&named.fns)
+            } else {
+                in_fns
+            };
+            sure &= in_starts == 0 || in_fns == 0 || stateful;
+            if !sure {
+                self.unstated(FN_FINDINGS);
+            }
+            self.state_in_a_start(node, in_starts, true);
+            self.state_in_a_fn(node, in_fns, true);
+        }
+    }
+
+    /// A `fn` has no state of its own (FN-02): what arises at `node` has its finding, one for
+    /// each of the `places` `fn` it arises in (PURE-09).
+    fn state_in_a_fn(&mut self, node: usize, places: usize, one_line: bool) {
+        self.state_finding("E-REIN-01", node, places, one_line);
     }
 
     /// The `defop` in whose body a node lies, if it lies in one.
@@ -913,7 +1176,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     } => {
                         // Whether two `prev` of one name are one place or two, no rule says.
                         if !names.insert(self.out.uses[used].binding) {
-                            self.out.unstated.get_or_insert(NUMBER_IN_PURE);
+                            self.out.unstated.get_or_insert(FN_FINDINGS);
                         }
                         true
                     }
@@ -941,30 +1204,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// Whether a hint of a cue could depend on what lies in an operator that is called
-    /// (RESET-05, EVERY-15, `52-defop` "Was ein Körper erreicht"): a program with both forms of a
-    /// cue that calls an operator with state, one that reads at its call or one with a
-    /// `reset-when`.
-    fn hints_through_calls(&self) -> bool {
-        let has = |wanted: fn(&Role) -> bool| self.out.roles.iter().any(wanted);
-        if !has(|role| matches!(role, Role::ResetWhen { .. }))
-            || !has(|role| matches!(role, Role::EveryWhen { .. }))
-        {
-            return false;
-        }
-        let resets: HashSet<usize> = (0..self.out.roles.len())
-            .filter(|&node| matches!(self.out.roles[node], Role::ResetWhen { .. }))
-            .filter_map(|node| self.lies_in(node))
-            .collect();
-        self.out.roles.iter().any(|role| match *role {
-            Role::Call { defop, .. } => {
-                let callee = &self.out.defops[defop];
-                callee.stateful || callee.reads || resets.contains(&defop)
-            }
-            _ => false,
-        })
-    }
-
     /// A form that is not written as its chapter says, or lacks an argument: a finding, and
     /// nothing under it is read.
     fn broken(&mut self, node: usize, code: &str) {
@@ -988,6 +1227,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 let inside = Context {
                     branch: Some(branch),
                     reader: None,
+                    through: Some(branch),
                     ..context
                 };
                 self.steps.push(Step::Enter(branch, inside));
@@ -1022,7 +1262,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let every = head == "every-when";
         self.out.roles[node] = if every {
-            self.state_in_a_start(node, self.starts.len(), self.all_in_line(node, children));
+            let one_line = self.all_in_line(node, children);
+            self.state_in_a_start(node, self.starts.len(), one_line);
+            self.state_in_a_fn(node, self.fns.len(), one_line);
             Role::EveryWhen {
                 condition,
                 body: body.clone(),
@@ -1076,6 +1318,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         // Its run is state (EVERY-03), and so is the count of its beat (EVERY-14).
         self.state_in_a_start(node, self.starts.len(), one_line);
         self.state_in_a_start(count, self.starts.len(), one_line);
+        // One form, one finding in each `fn` around it (PURE-57 speaks of a call).
+        self.state_in_a_fn(node, self.fns.len(), one_line);
         let inside = Context {
             reader: Some(node),
             ..context
@@ -1111,13 +1355,15 @@ impl<'t, 'a> Walk<'t, 'a> {
                 let n = self.counted(*count)?;
                 self.out.roles[node] = Role::Pulse(n);
                 self.out.order.push(node);
-                self.state_in_a_start(node, self.starts.len(), self.all_in_line(node, children));
+                let one_line = self.all_in_line(node, children);
+                self.state_in_a_start(node, self.starts.len(), one_line);
+                self.state_in_a_fn(node, self.fns.len(), one_line);
                 Ok(())
             }
             [_, _, phase, _] if self.leaf(*phase) == Some(":phase") => Err(part::LIBRARY),
             _ => {
                 // What such a call counts, no rule says, so it is state nowhere.
-                if !self.starts.is_empty() {
+                if !self.starts.is_empty() || !self.fns.is_empty() {
                     self.unstated(RENEWED);
                 }
                 self.misused(node, children, context);
@@ -1143,11 +1389,18 @@ impl<'t, 'a> Walk<'t, 'a> {
             reader: context.reader,
         };
         self.out.order.push(node);
-        // The starts that the branch stands in.
-        let places = context.branch.map_or(0, |branch| {
-            self.starts.partition_point(|&start| start < branch)
-        });
-        self.state_in_a_start(node, places, self.all_in_line(node, children));
+        // The starts and the `fn` that the branch stands in. A `fn` in a branch reads the
+        // bit of that branch, which is state of a `fn` around the branch (FN-02).
+        let inside = |places: &[usize], branch: Option<usize>| {
+            branch.map_or(0, |branch| places.partition_point(|&p| p < branch))
+        };
+        let places = inside(&self.starts, context.branch);
+        if inside(&self.starts, context.through) != places {
+            self.unstated(FN_FINDINGS);
+        }
+        let one_line = self.all_in_line(node, children);
+        self.state_in_a_start(node, places, one_line);
+        self.state_in_a_fn(node, inside(&self.fns, context.through), one_line);
         Ok(())
     }
 
@@ -1236,8 +1489,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         let looked = match name {
             Some(name) => {
                 let Some(used) = self.resolve(target, name, context, true) else {
+                    // What a `prev` on the name of a `defop` looks back at, no rule says.
                     return Err(if self.defined.contains_key(name) {
-                        part::DEFINITIONS
+                        FN_FINDINGS
                     } else {
                         part::of_head(name)
                     });
@@ -1282,6 +1536,14 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
         };
         self.state_in_a_start(node, places, one_line);
+        let places = match looked {
+            Target::Expression(_) => self.fns.len(),
+            Target::Name(used) => {
+                let form = self.out.bindings[self.out.uses[used].binding].form;
+                self.fns.partition_point(|&f| f <= form)
+            }
+        };
+        self.state_in_a_fn(node, places, one_line);
         self.out.roles[node] = Role::Prev {
             target: looked,
             start,
@@ -1301,6 +1563,10 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// A start value has no state of its own (PREV-06, EVERY-03, ENTER-09): the state that arises
     /// at `node` has its finding, one for each of the `places` start values it arises in (PURE-09).
     fn state_in_a_start(&mut self, node: usize, places: usize, one_line: bool) {
+        self.state_finding("E-REIN-05", node, places, one_line);
+    }
+
+    fn state_finding(&mut self, code: &str, node: usize, places: usize, one_line: bool) {
         if places == 0 {
             return;
         }
@@ -1317,7 +1583,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 RENEWED
             });
         }
-        let found = finding("E-REIN-05", self.line(node));
+        let found = finding(code, self.line(node));
         for _ in 1..places {
             self.out.repeated.push(found.clone());
         }
@@ -1622,6 +1888,11 @@ fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
                 defop,
                 branch: Some(branch),
                 ..
+            }
+            | Role::Bare {
+                defop,
+                branch: Some(branch),
+                ..
             } if scoped.defops[defop].reads => watched[branch] = true,
             _ => {}
         }
@@ -1650,6 +1921,9 @@ fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
             _ => 0,
         };
         entered[id] = matches!(scoped.roles[id], Role::Entered { .. });
+        if let Role::Bare { defop, .. } = scoped.roles[id] {
+            entered[id] = scoped.defops[defop].reads;
+        }
         if let Role::Call { defop, .. } = scoped.roles[id] {
             entered[id] = scoped.defops[defop].reads;
             // The state of the operator runs with its call (INCR-27).
@@ -1660,6 +1934,17 @@ fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
         if let Item::Seq { children, .. } = &nodes[id].item {
             most = children.iter().fold(most, |most, &k| most.max(cells[k]));
             entered[id] |= children.iter().any(|&k| entered[k]);
+        }
+        // A `fn` reads the bit where it stands, also where it is called elsewhere (FN-04): the
+        // bit of its branch is written whenever the `if` is computed. The branch is before the
+        // `fn` in reading order, so it is seen later here.
+        if let Role::Fn {
+            branch: Some(branch),
+            ..
+        } = scoped.roles[id]
+            && entered[id]
+        {
+            watched[branch] = true;
         }
         if let Role::ResetWhen { body, .. } = &scoped.roles[id]
             && body.iter().any(|&k| entered[k])
@@ -1778,18 +2063,27 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
         starts: Vec::new(),
         in_starts: 0,
         defined: HashMap::new(),
-        started: Vec::new(),
+        fns: Vec::new(),
+        in_fns: 0,
+        named: Vec::new(),
     };
     walk.out.ends = ends(tree);
     walk.define();
     walk.walk()?;
     walk.circles();
     walk.purity()?;
-    // What the two hints of a cue follow through a call, the engine does not follow yet.
-    if walk.hints_through_calls() {
-        return Err(part::DEFINITIONS);
+    let called = walk.out.roles.iter().any(|role| {
+        matches!(
+            role,
+            Role::Call { .. } | Role::Fn { .. } | Role::Bare { .. } | Role::Apply(_)
+        )
+    });
+    if called {
+        calls::add(tree, &mut walk.out);
+    } else {
+        hints::add(tree, &mut walk.out);
     }
-    hints::add(tree, &mut walk.out);
+    hints::add_elsewhere(tree, &mut walk.out);
     walk.out.eager = eager(tree, &walk.out);
     walk.out.cell_names = vec![None; count];
     for binding in walk.out.bindings.iter().filter(|binding| binding.looked) {

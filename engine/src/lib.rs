@@ -14,6 +14,7 @@
 
 mod arithmetic;
 mod block;
+mod calls;
 mod check;
 mod column;
 mod compute;

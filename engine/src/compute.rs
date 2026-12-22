@@ -33,7 +33,7 @@ use std::ops::Range;
 use crate::Value;
 use crate::arithmetic;
 use crate::check::NON_FINITE;
-use crate::column::{Column, Data};
+use crate::column::{Code, Column, Data, Function};
 use crate::leaf::{self, Kind};
 use crate::op::Op;
 use crate::read::{Item, Tree};
@@ -168,8 +168,11 @@ struct Task {
 
 /// One instance in one tick.
 struct Frame {
-    /// The first node of its code: the `defop`, or 0 for the top level.
+    /// The first node of its code: the `defop`, the `fn`, or 0 for the top level.
     base: usize,
+    /// For the call of a `fn`, the instance the `fn` stands in: what its code does not hold is
+    /// found there (FN-03).
+    around: Option<usize>,
     /// A column for each node of its code that has been computed.
     columns: Vec<Option<Column>>,
     /// The branch of an `if` that is the context of `(entered?)` around the call, none on the top
@@ -212,8 +215,21 @@ struct Found {
 }
 
 impl Found {
+    /// The instance whose code holds the node, as seen from `instance`: itself, or one around
+    /// the `fn` it computes.
+    fn owner(&self, mut instance: usize, node: usize) -> usize {
+        loop {
+            let frame = &self.frames[&instance];
+            let inside = node >= frame.base && node - frame.base < frame.columns.len();
+            match frame.around {
+                Some(around) if !inside => instance = around,
+                _ => return instance,
+            }
+        }
+    }
+
     fn column(&self, (instance, node): Key) -> Option<&Column> {
-        self.frames[&instance].column(node)
+        self.frames[&self.owner(instance, node)].column(node)
     }
 
     /// The context of what stands in `branch` and in the body of `reader` in this instance, as
@@ -262,6 +278,7 @@ pub(crate) fn tick(
         TOP,
         Frame {
             base: 0,
+            around: None,
             columns: vec![None; nodes.len()],
             branch: None,
             reader: None,
@@ -280,9 +297,13 @@ pub(crate) fn tick(
             continue;
         }
         let active = task.active.clone();
-        begin(scoped, cells, &mut found, at, &active)?;
+        begin(tree, scoped, cells, &mut found, at, &active)?;
         let needs: Vec<Task> = needed(tree, scoped, cells, &found, at, &active)
             .into_iter()
+            .map(|mut task| {
+                task.at.0 = found.owner(task.at.0, task.at.1);
+                task
+            })
             .filter(|task| found.column(task.at).is_none() && task.active.contains(&true))
             .collect();
         if !needs.is_empty() {
@@ -290,6 +311,16 @@ pub(crate) fn tick(
             continue;
         }
         let computed = |k: usize| found.column((instance, k)).expect("computed before");
+        let function = |code, branch, reader| {
+            let (branch, reader) = found.context(instance, branch, reader);
+            let of = Function {
+                code,
+                instance,
+                branch,
+                reader,
+            };
+            Column::new(Data::Function(vec![of; LANES]), active.clone())
+        };
         let mut written = Vec::new();
         let column = match (&scoped.roles[id], &nodes[id].item) {
             (Role::Literal, Item::Leaf(text)) => literal(text, floats[id], active),
@@ -335,7 +366,7 @@ pub(crate) fn tick(
                 let (place, expression) = match *target {
                     Target::Name(used) => {
                         let binding = &scoped.bindings[scoped.uses[used].binding];
-                        ((instance, binding.name), None)
+                        ((found.owner(instance, binding.name), binding.name), None)
                     }
                     Target::Expression(k) => (at, Some(computed(k).clone())),
                 };
@@ -396,11 +427,19 @@ pub(crate) fn tick(
                 };
                 Column::new(Data::Bool(entered), active)
             }
+            (Role::Fn { branch, reader, .. }, _) => function(Code::Fn(id), *branch, *reader),
+            (
+                Role::Bare {
+                    defop,
+                    branch,
+                    reader,
+                },
+                _,
+            ) => function(Code::Defop(*defop), *branch, *reader),
             // The value of the body in the instance of the call.
-            (Role::Call { defop, .. }, _) => {
+            (Role::Call { .. } | Role::Apply(_), _) => {
                 let callee = found.called[&at];
-                let body = &scoped.defops[*defop].body;
-                let last = *body.last().expect("a body has an expression");
+                let last = last_of(scoped, found.frames[&callee].base, at);
                 Column {
                     active,
                     ..found
@@ -430,6 +469,28 @@ pub(crate) fn tick(
         .map(|column| column.value(0)))
 }
 
+/// The last expression of the body that the call at `at` computes in an instance whose code
+/// begins at `base`: that of a `fn` or of a `defop`.
+fn last_of(scoped: &Scoped, base: usize, at: Key) -> usize {
+    let body = match (&scoped.roles[at.1], &scoped.roles[base]) {
+        (Role::Call { defop, .. }, _) => &scoped.defops[*defop].body,
+        (_, Role::Fn { body, .. }) => body,
+        (_, Role::Defop(defop)) => &scoped.defops[*defop].body,
+        _ => unreachable!("a call computes a body"),
+    };
+    *body.last().expect("a body has an expression")
+}
+
+/// The function that the call of the value of a name at `at` calls.
+fn called_function(scoped: &Scoped, found: &Found, at: Key, used: usize) -> Option<Function> {
+    let expression = scoped.bindings[scoped.uses[used].binding].expression;
+    let column = found.column((at.0, expression))?;
+    let Data::Function(of) = &column.data else {
+        unreachable!("the checker calls only functions")
+    };
+    Some(of[0])
+}
+
 /// The lanes of `active` in which the cell at this place holds a value.
 fn held(cells: &Cells, place: Key, active: &[bool]) -> Vec<bool> {
     let cell = cells.values.get(&place);
@@ -456,6 +517,7 @@ fn lanes(column: &Column, active: &[bool], taken: bool) -> Vec<bool> {
 /// it: an `if` sets the bits of its branches, a `reset-when` takes state away, an `every-when`
 /// decides whether its body runs, a call makes its instance. Once in the tick.
 fn begin(
+    tree: &Tree<'_>,
     scoped: &Scoped,
     cells: &mut Cells,
     found: &mut Found,
@@ -466,32 +528,64 @@ fn begin(
     if found.begun.contains(&at) {
         return Ok(());
     }
-    if let Role::Call {
-        defop,
-        args,
-        branch,
-        reader,
-    } = &scoped.roles[id]
-    {
-        if args.iter().any(|&k| found.column((instance, k)).is_none()) {
-            return Ok(());
+    // A call of a `defop`, or of the value of a name: its instance, with the arguments as the
+    // values of the parameters.
+    let call = match &scoped.roles[id] {
+        Role::Call {
+            defop,
+            args,
+            branch,
+            reader,
+        } => {
+            if args.iter().any(|&k| found.column((instance, k)).is_none()) {
+                return Ok(());
+            }
+            let (branch, reader) = found.context(instance, *branch, *reader);
+            Some((Code::Defop(*defop), None, branch, reader, args.clone()))
         }
+        Role::Apply(used) => {
+            let Some(of) = called_function(scoped, found, at, *used) else {
+                return Ok(());
+            };
+            let Item::Seq { children, .. } = &tree.nodes()[id].item else {
+                unreachable!("a call is a bracket")
+            };
+            let args = children[1..].to_vec();
+            if args.iter().any(|&k| found.column((instance, k)).is_none()) {
+                return Ok(());
+            }
+            Some((of.code, Some(of.instance), of.branch, of.reader, args))
+        }
+        _ => None,
+    };
+    if let Some((code, around, branch, reader, args)) = call {
         found.begun.insert(at);
         let callee = cells.instance((instance, id));
-        let defop = &scoped.defops[*defop];
-        let places = scoped.ends[defop.node] - defop.node;
+        let (base, params, around) = match code {
+            Code::Defop(defop) => {
+                let defop = &scoped.defops[defop];
+                (defop.node, &defop.params, None)
+            }
+            Code::Fn(node) => {
+                let Role::Fn { params, .. } = &scoped.roles[node] else {
+                    unreachable!("the code of a fn")
+                };
+                (node, params, around)
+            }
+        };
+        let places = scoped.ends[base] - base;
         found.places += places;
         if found.frames.len() >= MOST_INSTANCES || found.places > MOST_PLACES {
             return Err(INSTANCES);
         }
-        let (branch, reader) = found.context(instance, *branch, *reader);
         let mut frame = Frame {
-            base: defop.node,
+            base,
+            around,
             columns: vec![None; places],
             branch,
             reader,
         };
-        for (&arg, &param) in args.iter().zip(&defop.params) {
+        for (&arg, &param) in args.iter().zip(params) {
             let column = found.column((instance, arg)).expect("computed").clone();
             // The cell of a parameter belongs to the instance and runs with it (DEFOP-03).
             if let Some(name) = scoped.cell_of(param) {
@@ -656,16 +750,27 @@ fn needed(
             needs.extend(start.map(|start| task(start, without)));
             needs
         }
-        Role::Call { defop, args, .. } => match found.called.get(&at) {
+        Role::Call { args, .. } => match found.called.get(&at) {
             None => args.iter().map(|&k| under(k)).collect(),
-            Some(&callee) => {
-                let body = &scoped.defops[*defop].body;
-                let last = *body.last().expect("a body has an expression");
-                vec![Task {
-                    at: (callee, last),
-                    active: active.to_vec(),
-                }]
+            Some(&callee) => vec![Task {
+                at: (callee, last_of(scoped, found.frames[&callee].base, at)),
+                active: active.to_vec(),
+            }],
+        },
+        Role::Apply(used) => match found.called.get(&at) {
+            None => {
+                let expression = scoped.bindings[scoped.uses[*used].binding].expression;
+                let Item::Seq { children, .. } = &tree.nodes()[id].item else {
+                    unreachable!("a call is a bracket")
+                };
+                let mut needs = vec![under(expression)];
+                needs.extend(children[1..].iter().map(|&k| under(k)));
+                needs
             }
+            Some(&callee) => vec![Task {
+                at: (callee, last_of(scoped, found.frames[&callee].base, at)),
+                active: active.to_vec(),
+            }],
         },
         _ => Vec::new(),
     }

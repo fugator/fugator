@@ -19,7 +19,7 @@ use std::collections::{BinaryHeap, HashSet};
 use crate::Finding;
 use crate::check::RENEWED;
 use crate::read::{Item, Tree};
-use crate::scope::{NAMES, Role, Scoped, Target};
+use crate::scope::{FN_FINDINGS, NAMES, Role, Scoped, Target};
 
 /// Where a node stands: how many bodies of a `reset-when` and of an `every-when` are around it.
 #[derive(Clone, Copy, Default)]
@@ -209,4 +209,216 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
             code: code.to_string(),
             line,
         }));
+}
+
+/// Where the value of a function that reads where it stands goes.
+struct Flow<'s> {
+    scoped: &'s Scoped,
+    parent: Vec<Option<usize>>,
+    /// For each node the innermost body around it that is a context for `(entered?)`: a branch
+    /// of an `if`, an expression of the body of an `every-when` or `reset-when` (FN-18).
+    context: Vec<Option<usize>>,
+    /// For each binding the leaves of its uses.
+    uses: Vec<Vec<usize>>,
+    /// For each leaf that is a use, its binding.
+    binding: Vec<Option<usize>>,
+}
+
+/// What a place does with a function.
+enum Goes {
+    /// It calls it, in the call at this node.
+    Called(usize),
+    /// It passes it to this parameter of a `defop`, in the call at this node.
+    Passed(usize, usize, usize),
+    /// Anything else.
+    Away,
+}
+
+impl Flow<'_> {
+    fn goes(&self, node: usize) -> Goes {
+        let Some(parent) = self.parent[node] else {
+            return Goes::Away;
+        };
+        match &self.scoped.roles[parent] {
+            Role::Call { defop, args, .. } => match args.iter().position(|&a| a == node) {
+                Some(k) if k < self.scoped.defops[*defop].params.len() => {
+                    Goes::Passed(*defop, k, parent)
+                }
+                _ => Goes::Away,
+            },
+            Role::Apply(used) if self.scoped.uses[*used].node == node => Goes::Called(parent),
+            _ => Goes::Away,
+        }
+    }
+
+    /// Whether the node stands in a context that does not hold `of`.
+    fn elsewhere(&self, node: usize, of: usize) -> bool {
+        self.context[node].is_some_and(|context| of < context || of >= self.scoped.ends[context])
+    }
+
+    /// Whether the `defop` calls the parameter in another context than its body, or passes it on
+    /// to one that does; none where it does something else with it.
+    fn calls(&self, defop: usize, param: usize) -> Option<bool> {
+        let mut todo = vec![(defop, param, false)];
+        let mut seen = HashSet::new();
+        let mut other = false;
+        while let Some((defop, param, outside)) = todo.pop() {
+            if !seen.insert((defop, param, outside)) {
+                continue;
+            }
+            let of = &self.scoped.defops[defop];
+            let Some(binding) = self.binding[of.params[param]] else {
+                continue;
+            };
+            for &used in &self.uses[binding] {
+                match self.goes(used) {
+                    Goes::Called(call) => other |= outside || self.elsewhere(call, of.node),
+                    Goes::Passed(defop, k, call) => {
+                        todo.push((defop, k, outside || self.elsewhere(call, of.node)));
+                    }
+                    Goes::Away => return None,
+                }
+            }
+        }
+        Some(other)
+    }
+}
+
+/// Adds the hints on a function that reads something of its context and is called in another one
+/// than it stands in (FN-17, FN-18, FN-21, FN-24, FN-26; FN-16 for the bare name of a `defop`).
+/// Where such a function goes another way than to the head of a call of its name or to a
+/// parameter of a `defop`, the engine stops.
+pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
+    let nodes = tree.nodes();
+    // Which nodes read the context they stand in: `(entered?)` outside an own branch, a call
+    // that reads at its call, a bare name of such a `defop`, and what holds one.
+    let mut reads = vec![false; nodes.len()];
+    let mut sources = Vec::new();
+    let mut any = false;
+    for id in (0..nodes.len()).rev() {
+        reads[id] = match scoped.roles[id] {
+            Role::Entered { branch: None, .. } => true,
+            Role::Call {
+                defop,
+                branch: None,
+                ..
+            } => scoped.defops[defop].reads,
+            Role::Bare { defop, .. } => scoped.defops[defop].reads,
+            _ => false,
+        };
+        if let Item::Seq { children, .. } = &nodes[id].item {
+            reads[id] |= children.iter().any(|&k| reads[k]);
+        }
+        let source = matches!(scoped.roles[id], Role::Fn { .. } | Role::Bare { .. }) && reads[id];
+        if source {
+            sources.push(id);
+        }
+        any |= matches!(
+            scoped.roles[id],
+            Role::If { .. } | Role::ResetWhen { .. } | Role::EveryWhen { .. }
+        );
+    }
+    // Without a context in the program, no call stands in another one, and without a call of
+    // the value of a name no function is called at all.
+    let applied = scoped
+        .roles
+        .iter()
+        .any(|role| matches!(role, Role::Apply(_)));
+    if sources.is_empty() || !any || !applied {
+        return;
+    }
+    let mut flow = Flow {
+        scoped,
+        parent: vec![None; nodes.len()],
+        context: vec![None; nodes.len()],
+        uses: vec![Vec::new(); scoped.bindings.len()],
+        binding: vec![None; nodes.len()],
+    };
+    // A node comes before what stands in it.
+    for (id, node) in nodes.iter().enumerate() {
+        let Item::Seq { children, .. } = &node.item else {
+            continue;
+        };
+        for &child in children {
+            flow.parent[child] = Some(id);
+            flow.context[child] = flow.context[id];
+        }
+        match &scoped.roles[id] {
+            Role::If {
+                then, otherwise, ..
+            } => {
+                flow.context[*then] = Some(*then);
+                flow.context[*otherwise] = Some(*otherwise);
+            }
+            Role::ResetWhen { body, .. } | Role::EveryWhen { body, .. } => {
+                for &k in body {
+                    flow.context[k] = Some(k);
+                }
+            }
+            _ => {}
+        }
+    }
+    for used in &scoped.uses {
+        flow.uses[used.binding].push(used.node);
+    }
+    let mut bound = vec![None; nodes.len()];
+    for (binding, of) in scoped.bindings.iter().enumerate() {
+        bound[of.expression] = Some(binding);
+        flow.binding[of.name] = Some(binding);
+    }
+    // The calls that get the hint, one finding each (FN-21).
+    let mut calls = Vec::new();
+    let mut unsure = false;
+    for &source in sources.iter().rev() {
+        if let Some(binding) = bound[source] {
+            for &used in &flow.uses[binding] {
+                match flow.goes(used) {
+                    Goes::Called(call) => {
+                        if flow.elsewhere(call, source) {
+                            calls.push(call);
+                        }
+                    }
+                    // FN-24 speaks of the function, wherever its name stands; the model follows
+                    // no name, and no example does.
+                    Goes::Passed(defop, k, call) => {
+                        let other = flow.calls(defop, k);
+                        unsure |= other != Some(false) || flow.elsewhere(call, source);
+                    }
+                    Goes::Away => unsure = true,
+                }
+            }
+            continue;
+        }
+        match flow.goes(source) {
+            Goes::Passed(defop, k, call) => match flow.calls(defop, k) {
+                Some(true) => calls.push(call),
+                Some(false) => {}
+                None => unsure = true,
+            },
+            _ => unsure = true,
+        }
+    }
+    if unsure {
+        scoped.unstated.get_or_insert(FN_FINDINGS);
+    }
+    calls.sort_unstable();
+    let mut seen = HashSet::new();
+    let mut lines = HashSet::new();
+    for call in calls {
+        let found = Finding {
+            code: "W-HINWEIS-03".to_string(),
+            line: nodes[call].line,
+        };
+        // Two calls in a line have a finding each; two functions at one call, no rule says how
+        // many.
+        if seen.insert(call) {
+            if !lines.insert(found.line) {
+                scoped.repeated.push(found);
+            } else {
+                scoped.findings.push(found);
+            }
+        } else {
+            scoped.unstated.get_or_insert(FN_FINDINGS);
+        }
+    }
 }

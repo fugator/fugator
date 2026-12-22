@@ -48,13 +48,13 @@
 //! name with such a finding goes on into another call, and neither of two clashing types of number
 //! is one that the uses of a name fix.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::Finding;
 use crate::leaf::{self, Kind};
 use crate::op::Op;
 use crate::read::{Item, Tree};
-use crate::scope::{self, Declared, Role, Scoped, Target};
+use crate::scope::{self, Declared, FN_FINDINGS, Role, Scoped, Target};
 
 /// The reason to stop where no rule says how many findings there are.
 pub(crate) const NUMBER_OF_FINDINGS: &str = "number of findings";
@@ -91,8 +91,165 @@ const LITERAL_BEYOND: &str = "literal beyond Float";
 /// the question NR-92 asks with which code.
 const INT_RANGE: &str = "NR-92";
 
+/// The reason to stop where the value of `main` is a function.
+const MAIN_FUNCTION: &str = "NR-93";
+
 /// The reason to stop where a number is not finite (box `non-finite` of `20-expressions`).
 pub(crate) const NON_FINITE: &str = "non-finite";
+
+/// A type that is not known yet.
+#[derive(Clone, Copy)]
+struct Variable {
+    /// What it stands for, once that is known.
+    bound: Option<Type>,
+    /// The line of the value it is the type of.
+    line: u32,
+    /// A finding touches it: whether another follows where nothing else fixes it, no rule says.
+    spoiled: bool,
+}
+
+/// The types of variables and functions. A function type is kept once and named by its number, so
+/// that no walk over types is deeper than its own stack.
+#[derive(Default)]
+struct Types {
+    vars: Vec<Variable>,
+    /// The types of the parameters and that of the result.
+    functions: Vec<(Vec<Type>, Type)>,
+    /// How many types the walks have visited, to bound them.
+    visited: usize,
+}
+
+/// How many types the checker visits for one program before the engine stops: types that share
+/// their parts can be exponentially large written out.
+const MOST_VISITED: usize = 1 << 22;
+
+/// The reason to stop at more.
+const LARGE_TYPES: &str = "larger types than the engine counts";
+
+/// What waits until the types are known.
+#[derive(Debug)]
+enum Later {
+    /// `+ - * /` over an argument whose type nothing had fixed: the arguments and the result are
+    /// numbers, where they are fixed at all.
+    Arithmetic {
+        args: Vec<Type>,
+        result: Type,
+        line: u32,
+    },
+    /// `=` or `<` over two values of this type.
+    Compared { of: Type, less: bool, line: u32 },
+    /// A form that yields no function (FN-29), or a cell that holds none (FN-27).
+    NoFunction {
+        of: Type,
+        code: &'static str,
+        line: u32,
+    },
+    /// The condition of a `reset-when`.
+    Reset { of: Type },
+    /// The value of a `do`, at which the model and LET-14 differ where it is a function.
+    Do { of: Type },
+}
+
+impl Types {
+    fn var(&mut self, line: u32) -> Type {
+        self.vars.push(Variable {
+            bound: None,
+            line,
+            spoiled: false,
+        });
+        Type::Var(self.vars.len() - 1)
+    }
+
+    fn function(&mut self, params: Vec<Type>, result: Type) -> Type {
+        self.functions.push((params, result));
+        Type::Function(self.functions.len() - 1)
+    }
+
+    /// What a type stands for, as far as it is known: no variable that stands for another.
+    fn now(&mut self, t: Type) -> Type {
+        let mut at = t;
+        while let Type::Var(v) = at {
+            let Some(next) = self.vars[v].bound else {
+                break;
+            };
+            // Shortens the way for the next time.
+            if let Type::Var(w) = next
+                && let Some(after) = self.vars[w].bound
+            {
+                self.vars[v].bound = Some(after);
+            }
+            at = next;
+        }
+        at
+    }
+
+    /// The variables that nothing has fixed and that lie in the type.
+    fn open(&mut self, t: Type, seen: &mut HashSet<usize>, out: &mut Vec<usize>) {
+        let mut todo = vec![t];
+        while let Some(t) = todo.pop() {
+            self.visited += 1;
+            match self.now(t) {
+                Type::Var(v) if !out.contains(&v) => out.push(v),
+                Type::Function(f) if seen.insert(f) => {
+                    let (params, result) = &self.functions[f];
+                    todo.push(*result);
+                    todo.extend(params.iter().copied());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Marks every open variable of the type as touched by a finding.
+    fn spoil(&mut self, t: Type) {
+        let mut open = Vec::new();
+        self.open(t, &mut HashSet::new(), &mut open);
+        for v in open {
+            self.vars[v].spoiled = true;
+        }
+    }
+
+    /// Whether the variable lies in the type.
+    fn holds(&mut self, t: Type, variable: usize) -> bool {
+        let mut open = Vec::new();
+        self.open(t, &mut HashSet::new(), &mut open);
+        open.contains(&variable)
+    }
+
+    /// The same type with variables and numbers of its own.
+    fn copy(&mut self, numbers: &mut Numbers, t: Type, made: &mut HashMap<Type, Type>) -> Type {
+        // Each type after its parts.
+        let mut todo = vec![(t, false)];
+        while let Some((t, ready)) = todo.pop() {
+            self.visited += 1;
+            let at = self.now(t);
+            if made.contains_key(&at) || self.visited > MOST_VISITED {
+                continue;
+            }
+            let new = match at {
+                Type::Var(v) => self.var(self.vars[v].line),
+                Type::Number(group) => Type::Number(numbers.group(numbers.peek(group))),
+                Type::Function(f) => {
+                    let (params, result) = self.functions[f].clone();
+                    if !ready {
+                        todo.push((at, true));
+                        todo.push((result, false));
+                        todo.extend(params.iter().map(|&p| (p, false)));
+                        continue;
+                    }
+                    let of = |types: &mut Types, t: Type| made.get(&types.now(t)).copied();
+                    let params = params.iter().map(|&p| of(self, p).unwrap_or(p)).collect();
+                    let result = of(self, result).unwrap_or(result);
+                    self.function(params, result)
+                }
+                plain => plain,
+            };
+            made.insert(at, new);
+        }
+        let at = self.now(t);
+        made.get(&at).copied().unwrap_or(at)
+    }
+}
 
 /// What the checker says to a program.
 pub(crate) struct Checked {
@@ -107,13 +264,19 @@ pub(crate) struct Checked {
 }
 
 /// The type of an expression with a value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Type {
     /// `Int` or `Float`; which of the two, its group of numbers says.
     Number(usize),
     Bool,
     String,
     Keyword,
+    /// The type of an expression before the last of a body (LET-12).
+    Unit,
+    /// A function: this one of [`Types::functions`].
+    Function(usize),
+    /// A type that is not known yet, or that another stands for: this one of [`Types::vars`].
+    Var(usize),
 }
 
 /// What the checker knows of an expression.
@@ -248,6 +411,14 @@ impl Numbers {
         self.fixed[root].get_or_insert(Number::Int);
     }
 
+    /// As [`Numbers::kind`], without shortening any way.
+    fn peek(&self, mut group: usize) -> Option<Number> {
+        while self.parent[group] != group {
+            group = self.parent[group];
+        }
+        self.fixed[group]
+    }
+
     fn kind(&mut self, group: usize) -> Option<Number> {
         let root = self.root(group);
         self.fixed[root]
@@ -255,6 +426,9 @@ impl Numbers {
 }
 
 struct Checker {
+    types: Types,
+    /// What can only be told once every type that is fixed is known.
+    later: Vec<Later>,
     numbers: Numbers,
     /// The findings of the types, as often as they come.
     faults: Vec<Finding>,
@@ -283,9 +457,81 @@ impl Checker {
         self.unstated.get_or_insert(reason);
     }
 
+    /// What is known of an expression, as far as its type is fixed by now.
+    fn now(&mut self, given: Given) -> Given {
+        match given {
+            Given::Typed(t) => Given::Typed(self.types.now(t)),
+            Given::Spoiled(t) => Given::Spoiled(t.map(|t| self.types.now(t))),
+            Given::NoValue => Given::NoValue,
+        }
+    }
+
+    /// Makes two types one. Whether they could be one; where not, the finding is the caller's.
+    fn unify(&mut self, a: Type, b: Type) -> bool {
+        let mut todo = vec![(a, b)];
+        let mut met = HashSet::new();
+        while let Some((a, b)) = todo.pop() {
+            self.types.visited += 1;
+            if self.types.visited > MOST_VISITED {
+                self.unstated(LARGE_TYPES);
+                return true;
+            }
+            let (a, b) = (self.types.now(a), self.types.now(b));
+            match (a, b) {
+                _ if a == b => {}
+                (Type::Var(v), t) | (t, Type::Var(v)) => {
+                    // No type holds itself.
+                    if self.types.holds(t, v) {
+                        return false;
+                    }
+                    if self.types.vars[v].spoiled {
+                        self.types.spoil(t);
+                    }
+                    self.types.vars[v].bound = Some(t);
+                }
+                (Type::Number(g), Type::Number(h)) => {
+                    if !self.numbers.join(g, h) {
+                        return false;
+                    }
+                }
+                (Type::Function(f), Type::Function(g)) => {
+                    if !met.insert((f, g)) {
+                        continue;
+                    }
+                    let (in_f, to_f) = &self.types.functions[f];
+                    let (in_g, to_g) = &self.types.functions[g];
+                    if in_f.len() != in_g.len() {
+                        return false;
+                    }
+                    todo.push((*to_f, *to_g));
+                    todo.extend(in_f.iter().copied().zip(in_g.iter().copied()));
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// The type that a signature names, with numbers of its own.
+    fn of_signature(&mut self, declared: &Declared) -> Type {
+        match declared {
+            Declared::Int => Type::Number(self.numbers.group(Some(Number::Int))),
+            Declared::Float => Type::Number(self.numbers.group(Some(Number::Float))),
+            Declared::Bool => Type::Bool,
+            Declared::String => Type::String,
+            Declared::Keyword => Type::Keyword,
+            // At most `DEEPEST_TYPE` in one another.
+            Declared::Function(of) => {
+                let params = of.0.iter().map(|p| self.of_signature(p)).collect();
+                let result = self.of_signature(&of.1);
+                self.types.function(params, result)
+            }
+        }
+    }
+
     /// What a call of an operator over these arguments is.
     fn call(&mut self, op: Op, line: u32, args: &[Node], same_line: bool) -> Given {
-        let givens: Vec<Given> = args.iter().map(|arg| arg.given).collect();
+        let givens: Vec<Given> = args.iter().map(|arg| self.now(arg.given)).collect();
         if !op.takes(args.len()) {
             self.fault("E-AUFRUF-01", line);
             // Whether an argument of the wrong type is a finding here too, no rule says.
@@ -315,7 +561,7 @@ impl Checker {
         };
         let before = (self.faults.len(), self.torn.len());
         let anchors: Vec<Option<Number>> = args.iter().map(|arg| arg.anchor).collect();
-        let given = self.typed(op, line, &known, &anchors);
+        let given = self.typed_or_later(op, line, known, &anchors);
         if (self.faults.len(), self.torn.len()) != before && !same_line {
             self.unstated(LINE_OF_A_FINDING);
         }
@@ -326,8 +572,11 @@ impl Checker {
     /// type for both branches (IF-01, TYPE-04).
     fn condition(&mut self, line: u32, c: Node, a: Node, b: Node, same_line: bool) -> Given {
         let before = (self.faults.len(), self.torn.len());
-        match c.given {
+        match self.now(c.given) {
             Given::Typed(Type::Bool) => {}
+            Given::Typed(t @ Type::Var(_)) => {
+                self.unify(t, Type::Bool);
+            }
             Given::Typed(_) => self.fault("E-TYP-09", line),
             _ => {
                 self.passed_over = true;
@@ -336,13 +585,25 @@ impl Checker {
                 }
             }
         }
-        let given = match (a.given, b.given) {
+        let given = match (self.now(a.given), self.now(b.given)) {
             (Given::Typed(x), Given::Typed(y)) => {
                 let fits = match (x, y) {
                     (Type::Number(g), Type::Number(h)) => {
                         self.join(line, g, h, a.anchor.is_some() && b.anchor.is_some())
                     }
                     (x, y) if x == y => true,
+                    (Type::Var(_), _)
+                    | (_, Type::Var(_))
+                    | (Type::Function(_), Type::Function(_))
+                        if self.unify(x, y) =>
+                    {
+                        true
+                    }
+                    // Whether the branches and FN-29 give a finding each, no rule says.
+                    (Type::Function(_), _) | (_, Type::Function(_)) => {
+                        self.unstated(NUMBER_OF_FINDINGS);
+                        false
+                    }
                     _ => {
                         self.fault("E-TYP-09", line);
                         false
@@ -371,8 +632,12 @@ impl Checker {
     /// The condition of a `reset-when` or an `every-when`. That it is a `Bool`, an example of
     /// EVERY-02 shows for `every-when`; no rule says it of `reset-when`.
     fn renewing(&mut self, every: bool, line: u32, c: Node, same_line: bool) {
-        match c.given {
+        match self.now(c.given) {
             Given::Typed(Type::Bool) => {}
+            Given::Typed(t @ Type::Var(_)) if every => {
+                self.unify(t, Type::Bool);
+            }
+            Given::Typed(of @ Type::Var(_)) => self.later.push(Later::Reset { of }),
             Given::Typed(_) if every => {
                 self.fault("E-TYP-09", line);
                 if !same_line {
@@ -395,7 +660,8 @@ impl Checker {
 
     /// Whether two types, as far as the engine knows them, can be one.
     fn alike(&mut self, a: Option<Type>, b: Option<Type>) -> bool {
-        match (a, b) {
+        match (a.map(|t| self.types.now(t)), b.map(|t| self.types.now(t))) {
+            (Some(Type::Var(_)), _) | (_, Some(Type::Var(_))) => true,
             (Some(Type::Number(g)), Some(Type::Number(h))) => {
                 match (self.numbers.kind(g), self.numbers.kind(h)) {
                     (Some(x), Some(y)) => x == y,
@@ -417,7 +683,7 @@ impl Checker {
             Op::Add | Op::Subtract | Op::Multiply | Op::Divide => {
                 let mut number = None;
                 for arg in args {
-                    let Some(Type::Number(group)) = arg.shape() else {
+                    let Some(Type::Number(group)) = arg.shape().map(|t| self.types.now(t)) else {
                         continue;
                     };
                     if self.numbers.kind(group).is_some() {
@@ -437,6 +703,10 @@ impl Checker {
         let mut first = None;
         let mut fixed = (op == Op::Modulo).then_some(Number::Int);
         args.iter().filter_map(|arg| arg.shape()).all(|arg| {
+            let arg = self.types.now(arg);
+            if matches!(arg, Type::Var(_)) {
+                return true;
+            }
             if op == Op::Not {
                 return arg == Type::Bool;
             }
@@ -466,6 +736,60 @@ impl Checker {
             }
         }
         joined
+    }
+
+    /// A call with the right number of arguments, each with a type, some of which nothing may
+    /// have fixed yet. `not` takes a `Bool`, `mod` two `Int`, `=` and `<` two values of one type;
+    /// `+ - * /` wait, as more than the numbers have them.
+    fn typed_or_later(
+        &mut self,
+        op: Op,
+        line: u32,
+        mut args: Vec<Type>,
+        anchors: &[Option<Number>],
+    ) -> Given {
+        let open = args.iter().any(|t| matches!(t, Type::Var(_)));
+        match op {
+            Op::Not if open => {
+                self.unify(args[0], Type::Bool);
+                args[0] = Type::Bool;
+            }
+            Op::Modulo if open => {
+                for arg in &mut args {
+                    if matches!(arg, Type::Var(_)) {
+                        let int = Type::Number(self.numbers.group(Some(Number::Int)));
+                        self.unify(*arg, int);
+                        *arg = int;
+                    }
+                }
+            }
+            Op::Equal | Op::Less if open || args.iter().any(|t| matches!(t, Type::Function(_))) => {
+                if self.unify(args[0], args[1]) {
+                    self.later.push(Later::Compared {
+                        of: args[0],
+                        less: op == Op::Less,
+                        line,
+                    });
+                } else {
+                    self.fault("E-TYP-09", line);
+                }
+                return Given::Typed(Type::Bool);
+            }
+            Op::Add | Op::Subtract | Op::Multiply | Op::Divide if open => {
+                if args
+                    .iter()
+                    .any(|t| !matches!(t, Type::Var(_) | Type::Number(_)))
+                {
+                    self.fault("E-TYP-09", line);
+                    return Given::Spoiled(None);
+                }
+                let result = self.types.var(line);
+                self.later.push(Later::Arithmetic { args, result, line });
+                return Given::Typed(result);
+            }
+            _ => {}
+        }
+        self.typed(op, line, &args, anchors)
     }
 
     /// A call with the right number of arguments, each with a type.
@@ -545,40 +869,35 @@ impl Checker {
 
 impl Checker {
     /// What an expression of the type that a signature names is, as far as it is its own.
-    fn declared(&mut self, declared: Declared) -> Node {
+    fn declared(&mut self, declared: &Declared) -> Node {
         let kind = match declared {
             Declared::Int => Some(Number::Int),
             Declared::Float => Some(Number::Float),
             _ => None,
         };
-        let of = match declared {
-            Declared::Bool => Type::Bool,
-            Declared::String => Type::String,
-            Declared::Keyword => Type::Keyword,
-            Declared::Int | Declared::Float => Type::Number(self.numbers.group(kind)),
-        };
         Node {
-            given: Given::Typed(of),
+            given: Given::Typed(self.of_signature(declared)),
             anchor: kind,
-            pointed: declared == Declared::Float,
+            pointed: *declared == Declared::Float,
             ..UNSEEN
         }
     }
 
     /// An expression where a signature names its type: an argument at its parameter, the body of
     /// a `defop` at its result (TYPE-05). Another type is `E-TYP-09` (TYPE-04). Whether it fits.
-    fn expected(&mut self, line: u32, of: Node, declared: Declared, same_line: bool) -> bool {
+    fn expected(&mut self, line: u32, of: Node, declared: &Declared, same_line: bool) -> bool {
         let wanted = self.declared(declared);
         let before = (self.faults.len(), self.torn.len());
-        let fits = match (of.given, wanted.given) {
+        let fits = match (self.now(of.given), wanted.given) {
             (Given::Typed(Type::Number(a)), Given::Typed(Type::Number(b))) => {
                 self.join(line, a, b, of.anchor.is_some())
             }
             (Given::Typed(a), Given::Typed(b)) => {
-                if a != b {
+                let fits = self.unify(a, b);
+                if !fits {
                     self.fault("E-TYP-09", line);
                 }
-                a == b
+                fits
             }
             (given, wanted) => {
                 self.passed_over = true;
@@ -592,6 +911,340 @@ impl Checker {
             self.unstated(LINE_OF_A_FINDING);
         }
         fits
+    }
+}
+
+impl Checker {
+    /// A call of the value of a name (20-expressions, FN-05): the value is a function of as many
+    /// parameters as there are arguments, and they have its types. `own` is the type of the
+    /// name's expression before any use, where that is a function.
+    fn apply(
+        &mut self,
+        line: u32,
+        head: Given,
+        args: &[Given],
+        own: Option<Type>,
+        same_line: bool,
+    ) -> Given {
+        let head = self.now(head);
+        let Given::Typed(of) = head else {
+            // No rule says what a call of what has no type brings.
+            if head.shape().is_some() {
+                self.unstated(NUMBER_OF_FINDINGS);
+            }
+            self.passed_over = true;
+            for arg in args {
+                if let Some(t) = arg.shape() {
+                    self.types.spoil(t);
+                }
+            }
+            return Given::Spoiled(None);
+        };
+        let mut types = Vec::new();
+        for &arg in args {
+            types.push(match arg {
+                Given::Typed(t) => t,
+                _ => {
+                    self.passed_over = true;
+                    let open = self.types.var(line);
+                    self.types.spoil(open);
+                    open
+                }
+            });
+        }
+        let before = (self.faults.len(), self.torn.len());
+        let given = match of {
+            Type::Function(f) => {
+                let (params, result) = self.types.functions[f].clone();
+                if params.len() != types.len() {
+                    // DEFOP-34. Where another use fixed the number, the finding could be that of
+                    // two uses (TYPE-03).
+                    if own.is_none() {
+                        self.unstated(NUMBER_OF_FINDINGS);
+                    }
+                    self.fault("E-AUFRUF-01", line);
+                    Given::Spoiled(None)
+                } else {
+                    let fits = params
+                        .iter()
+                        .zip(&types)
+                        .fold(true, |fits, (&p, &a)| fits && self.unify(p, a));
+                    if fits {
+                        Given::Typed(result)
+                    } else {
+                        self.misfit(line, &types, own);
+                        Given::Spoiled(None)
+                    }
+                }
+            }
+            Type::Var(_) => {
+                let result = self.types.var(line);
+                let wanted = self.types.function(types.clone(), result);
+                if self.unify(of, wanted) {
+                    Given::Typed(result)
+                } else {
+                    self.unstated(NUMBER_OF_FINDINGS);
+                    Given::Spoiled(None)
+                }
+            }
+            // A value that is no function (TYPE-04).
+            _ => {
+                self.fault("E-TYP-09", line);
+                Given::Spoiled(None)
+            }
+        };
+        if (self.faults.len(), self.torn.len()) != before {
+            for &t in &types {
+                self.types.spoil(t);
+            }
+            self.types.spoil(of);
+            if !same_line {
+                self.unstated(LINE_OF_A_FINDING);
+            }
+        }
+        given
+    }
+
+    /// Arguments that do not have the types of the parameters. Where the expression of the name
+    /// takes them by itself, another use needs other types: `E-TYP-10` (FN-10, TYPE-03). Else
+    /// `E-TYP-09` (TYPE-04).
+    fn misfit(&mut self, line: u32, args: &[Type], own: Option<Type>) {
+        let Some(own) = own else {
+            // A parameter, or a name whose expression is another name: which of the uses the
+            // finding names, no rule says.
+            self.unstated(NUMBER_OF_FINDINGS);
+            return;
+        };
+        let mut made = HashMap::new();
+        let own = self.types.copy(&mut self.numbers, own, &mut made);
+        let args: Vec<Type> = args
+            .iter()
+            .map(|&a| self.types.copy(&mut self.numbers, a, &mut made))
+            .collect();
+        let result = self.types.var(line);
+        let wanted = self.types.function(args, result);
+        if self.unify(own, wanted) {
+            self.fault("E-TYP-10", line);
+        } else {
+            self.fault("E-TYP-09", line);
+        }
+    }
+
+    /// Marks the types at this node and at what stands in it as touched by a finding.
+    fn spoil_at(&mut self, tree: &Tree<'_>, scoped: &Scoped, known: &[Node], id: usize) {
+        let mut at = vec![id];
+        if let Item::Seq { children, .. } = &tree.nodes()[id].item {
+            at.extend(children);
+        }
+        if let Role::Apply(used) = scoped.roles[id] {
+            at.push(scoped.bindings[scoped.uses[used].binding].expression);
+        }
+        for k in at {
+            if let Some(t) = known[k].given.shape() {
+                self.types.spoil(t);
+            }
+        }
+    }
+
+    /// What waited for the types, until none of it gets further.
+    fn solve(&mut self, tree: &Tree<'_>) {
+        let one_line = tree.nodes().iter().all(|n| n.line == tree.nodes()[0].line);
+        let mut waiting = std::mem::take(&mut self.later);
+        loop {
+            let count = waiting.len();
+            let mut still = Vec::new();
+            for later in waiting {
+                let Later::Arithmetic { args, result, line } = later else {
+                    still.push(later);
+                    continue;
+                };
+                let types: Vec<Type> = args.iter().map(|&t| self.types.now(t)).collect();
+                if types.iter().any(|t| matches!(t, Type::Var(_))) {
+                    still.push(Later::Arithmetic { args, result, line });
+                    continue;
+                }
+                let before = (self.faults.len(), self.torn.len());
+                let mut group = None;
+                for &t in &types {
+                    match (t, group) {
+                        (Type::Number(g), None) => group = Some(g),
+                        (Type::Number(g), Some(first)) => {
+                            self.join(line, first, g, false);
+                        }
+                        _ => self.fault("E-TYP-09", line),
+                    }
+                }
+                if let Some(group) = group
+                    && !self.unify(result, Type::Number(group))
+                {
+                    self.fault("E-TYP-09", line);
+                }
+                if (self.faults.len(), self.torn.len()) != before {
+                    for &t in &types {
+                        self.types.spoil(t);
+                    }
+                    self.types.spoil(result);
+                    if !one_line {
+                        self.unstated(LINE_OF_A_FINDING);
+                    }
+                }
+            }
+            waiting = still;
+            if waiting.len() == count {
+                break;
+            }
+        }
+        // `+ - * /` beside a number fix nothing (LIB-34); the arguments that are numbers are of
+        // one type.
+        for later in &waiting {
+            if let Later::Arithmetic { args, result, line } = later {
+                let mut group = None;
+                for &t in args {
+                    if let Type::Number(g) = self.types.now(t) {
+                        match group {
+                            None => group = Some(g),
+                            Some(first) => {
+                                self.join(*line, first, g, false);
+                            }
+                        }
+                    }
+                }
+                // What the result is where an argument stays open, no rule says once something
+                // else fixes it.
+                match self.types.now(*result) {
+                    Type::Var(_) => {}
+                    _ => self.unstated(NUMBER_OF_FINDINGS),
+                }
+            }
+        }
+        for later in waiting {
+            let before = self.faults.len();
+            let (of, line) = match later {
+                Later::Arithmetic { .. } => continue,
+                Later::Compared { of, less, line } => {
+                    match self.types.now(of) {
+                        Type::Function(_) => self.fault("E-FUNKTION-04", line),
+                        Type::Number(_) | Type::Var(_) => {}
+                        Type::Bool | Type::String | Type::Keyword if !less => {}
+                        Type::Bool | Type::String | Type::Keyword => {
+                            self.open = Some(crate::part::LIBRARY);
+                        }
+                        Type::Unit => self.unstated(NUMBER_OF_FINDINGS),
+                    }
+                    (of, line)
+                }
+                Later::NoFunction { of, code, line } => {
+                    if matches!(self.types.now(of), Type::Function(_)) {
+                        self.fault(code, line);
+                    }
+                    (of, line)
+                }
+                Later::Do { of } => {
+                    if matches!(self.types.now(of), Type::Function(_)) {
+                        self.unstated(FN_FINDINGS);
+                    }
+                    continue;
+                }
+                Later::Reset { of } => {
+                    if self.types.now(of) != Type::Bool {
+                        self.unstated(RESET_CONDITION);
+                    }
+                    continue;
+                }
+            };
+            if self.faults.len() != before {
+                self.types.spoil(of);
+                let spans = tree.nodes().iter().any(|n| n.line != line && !one_line);
+                if spans {
+                    self.unstated(LINE_OF_A_FINDING);
+                }
+            }
+        }
+    }
+
+    /// A value whose type nothing fixes is `E-TYP-01`, except in a `fn` that no one uses
+    /// (TYPE-13, FN-08).
+    fn open_types(&mut self, tree: &Tree<'_>, scoped: &Scoped, known: &[Node]) {
+        if self.types.vars.is_empty() {
+            return;
+        }
+        let nodes = tree.nodes();
+        let mut used = vec![false; scoped.bindings.len()];
+        let mut early = vec![false; scoped.bindings.len()];
+        for of in &scoped.uses {
+            if of.forward {
+                early[of.binding] = true;
+            } else {
+                used[of.binding] = true;
+            }
+        }
+        let mut exempt = vec![false; nodes.len()];
+        for (binding, of) in scoped.bindings.iter().enumerate() {
+            if !used[binding] && matches!(scoped.roles[of.expression], Role::Fn { .. }) {
+                exempt[of.expression..scoped.ends[of.expression]].fill(true);
+            }
+        }
+        let (mut open, mut seen) = (Vec::new(), HashSet::new());
+        for &id in &scoped.order {
+            if !exempt[id]
+                && !matches!(scoped.roles[id], Role::Defop(_))
+                && let Some(t) = known[id].given.shape()
+            {
+                self.types.open(t, &mut seen, &mut open);
+            }
+            // Types can be large; the walk over them is bounded.
+            if open.len() > 8 {
+                break;
+            }
+        }
+        // A function no one uses inside the expression of a name no one uses: whether it is one
+        // of those that TYPE-13 leaves open, the rules do not say.
+        let unread = scoped.bindings.iter().enumerate().any(|(binding, of)| {
+            // A name that only a use before its binding reads: whether that is a use, no
+            // rule says.
+            !used[binding]
+                && (early[binding] || !exempt[of.expression])
+                && (of.expression..scoped.ends[of.expression])
+                    .any(|k| matches!(scoped.roles[k], Role::Fn { .. }))
+        });
+        if open.is_empty() {
+            return;
+        }
+        if unread || open.iter().any(|&v| self.types.vars[v].spoiled) {
+            self.unstated(NUMBER_OF_FINDINGS);
+            return;
+        }
+        // One finding for one value: two that are open apart from each other may be two.
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        for (id, role) in scoped.roles.iter().enumerate() {
+            if !matches!(role, Role::Arg) || exempt[id] {
+                continue;
+            }
+            let mut mine = Vec::new();
+            if let Some(t) = known[id].given.shape() {
+                self.types.open(t, &mut HashSet::new(), &mut mine);
+            }
+            if mine.is_empty() {
+                continue;
+            }
+            let (meet, apart): (Vec<_>, Vec<_>) = groups
+                .into_iter()
+                .partition(|group| group.iter().any(|v| mine.contains(v)));
+            mine.extend(meet.into_iter().flatten());
+            groups = apart;
+            groups.push(mine);
+            if groups.len() > 8 {
+                break;
+            }
+        }
+        if groups.len() > 1 || groups.is_empty() && open.len() > 1 {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
+        let line = self.types.vars[open[0]].line;
+        if nodes.iter().any(|node| node.line != line) {
+            self.unstated(LINE_OF_A_FINDING);
+        }
+        self.fault("E-TYP-01", line);
     }
 }
 
@@ -634,6 +1287,8 @@ fn literal(
 pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     let nodes = tree.nodes();
     let mut checker = Checker {
+        types: Types::default(),
+        later: Vec::new(),
         numbers: Numbers::default(),
         faults: Vec::new(),
         torn: Vec::new(),
@@ -650,6 +1305,41 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     let mut floats = vec![false; nodes.len()];
     // The `prev` with a start value, in the order they are checked.
     let mut cells = Vec::new();
+    // For the expression of a binding that is a function, its type before any use.
+    let mut own: HashMap<usize, Type> = HashMap::new();
+    let mut expressions = vec![false; nodes.len()];
+    for binding in &scoped.bindings {
+        expressions[binding.expression] = true;
+    }
+    // Which nodes stand in a `fn`, and which are uses of a parameter of a `fn` that is used
+    // more than once.
+    let mut in_fn = vec![false; nodes.len()];
+    for (id, role) in scoped.roles.iter().enumerate() {
+        if matches!(role, Role::Fn { .. }) {
+            in_fn[id..scoped.ends[id]].fill(true);
+        }
+    }
+    // For each binding the leaves of its uses, in reading order.
+    let mut uses_of: Vec<Vec<usize>> = vec![Vec::new(); scoped.bindings.len()];
+    for used in &scoped.uses {
+        uses_of[used.binding].push(used.node);
+    }
+    for uses in &mut uses_of {
+        uses.sort_unstable();
+    }
+    // For each node, how many uses of a parameter used more than once come before it.
+    let mut shared = vec![0usize; nodes.len() + 1];
+    for used in &scoped.uses {
+        let binding = &scoped.bindings[used.binding];
+        if uses_of[used.binding].len() > 1 && matches!(scoped.roles[binding.expression], Role::Arg)
+        {
+            shared[used.node + 1] += 1;
+        }
+    }
+    for k in 1..shared.len() {
+        shared[k] += shared[k - 1];
+    }
+    let shares = |id: usize| shared[scoped.ends[id]] > shared[id];
     for &id in &scoped.order {
         let line = nodes[id].line;
         let before = checker.faults.len();
@@ -728,28 +1418,75 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                 node.names = children[1..]
                     .iter()
                     .fold(head.names, |all, &k| span(all, known[k].names));
-                node.given = Given::Spoiled(None);
                 node.flawed = children[1..].iter().any(|&k| known[k].flawed);
-                if head.tainted {
+                if head.tainted || children[1..].iter().any(|&k| known[k].tainted) {
                     checker.unstated(NUMBER_OF_FINDINGS);
                 }
-                match head.given {
-                    // No value the engine has is a function (TYPE-04).
-                    Given::Typed(_) => {
-                        checker.fault("E-TYP-09", line);
-                        if !within(node.names, line)
-                            || children.iter().any(|&k| nodes[k].line != line)
-                        {
-                            checker.unstated(LINE_OF_A_FINDING);
-                        }
-                    }
-                    Given::Spoiled(shape) => {
-                        if shape.is_some() {
-                            checker.unstated(NUMBER_OF_FINDINGS);
-                        }
-                    }
-                    Given::NoValue => checker.unstated(NUMBER_OF_FINDINGS),
+                let same_line =
+                    within(node.names, line) && children.iter().all(|&k| nodes[k].line == line);
+                let args: Vec<Given> = children[1..]
+                    .iter()
+                    .map(|&k| checker.now(known[k].given))
+                    .collect();
+                let binding = scoped.uses[*used].binding;
+                let expression = scoped.bindings[binding].expression;
+                let own = own.get(&expression).copied();
+                // A `fn` given to itself: which of its uses a finding names, no rule says.
+                let own_argument = children[1..].iter().any(|&k| {
+                    let uses = &uses_of[binding];
+                    let first = uses.partition_point(|&use_at| use_at < k);
+                    uses.get(first)
+                        .is_some_and(|&use_at| use_at < scoped.ends[k])
+                });
+                let faults = checker.faults.len();
+                node.given = checker.apply(line, head.given, &args, own, same_line);
+                if own_argument && checker.faults.len() > faults {
+                    checker.unstated(NUMBER_OF_FINDINGS);
                 }
+                node.named = true;
+                node.outer = children[1..]
+                    .iter()
+                    .fold(head.outer, |all, &k| all.min(known[k].outer));
+            }
+            Role::Fn { params, body, .. } => {
+                let (&last, before_last) = body.split_last().expect("a body has an expression");
+                unit_before_last(&mut checker, tree, &known, before_last);
+                let of = known[last];
+                for &k in body {
+                    node.names = span(node.names, known[k].names);
+                    node.outer = node.outer.min(known[k].outer);
+                    node.flawed |= known[k].flawed;
+                    node.deep |= known[k].deep;
+                    node.chained |= known[k].chained;
+                }
+                let params: Vec<Type> = params
+                    .iter()
+                    .map(|&p| known[p].given.shape().expect("a parameter has a variable"))
+                    .collect();
+                let result = match checker.now(of.given) {
+                    Given::Typed(t) => t,
+                    other => {
+                        let result = checker.types.var(line);
+                        checker.types.spoil(result);
+                        if let Some(t) = other.shape() {
+                            checker.types.spoil(t);
+                        }
+                        result
+                    }
+                };
+                node.given = Given::Typed(checker.types.function(params, result));
+            }
+            Role::Bare { defop, .. } => {
+                let of = &scoped.defops[*defop];
+                let mut params = Vec::new();
+                for &param in &of.params {
+                    let Role::Param(declared) = &scoped.roles[param] else {
+                        unreachable!("a parameter of a defop")
+                    };
+                    params.push(checker.of_signature(declared));
+                }
+                let result = checker.of_signature(&of.result);
+                node.given = Given::Typed(checker.types.function(params, result));
             }
             Role::Body { bound, body } => {
                 let (last, before_last) = body.split_last().expect("a body has an expression");
@@ -765,6 +1502,14 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                 // A name bound here is no name from outside: the body is as bare as what it
                 // binds.
                 node.bare &= bound.iter().all(|&k| known[k].bare);
+                // `do` stands for a `let` (LET-14), which may give a function (FN-29); the
+                // model says `E-FUNKTION-01` there.
+                if matches!(&nodes[id].item, Item::Seq { children, .. }
+                    if matches!(nodes[children[0]].item, Item::Leaf("do")))
+                    && let Given::Typed(of) = node.given
+                {
+                    checker.later.push(Later::Do { of });
+                }
             }
             Role::If {
                 condition,
@@ -781,6 +1526,10 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                     checker.unstated(NUMBER_OF_FINDINGS);
                 }
                 node.given = checker.condition(line, c, a, b, same_line);
+                if let Given::Typed(of) = node.given {
+                    let code = "E-FUNKTION-01";
+                    checker.later.push(Later::NoFunction { of, code, line });
+                }
                 node.anchor = a.anchor.or(b.anchor);
                 node.outer = a.outer.min(b.outer);
                 node.pointed = a.pointed || b.pointed;
@@ -831,6 +1580,10 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                         node.anchor = checker.numbers.kind(group);
                     }
                     cells.push(id);
+                    if let Given::Typed(of) = node.given {
+                        let code = "E-FUNKTION-02";
+                        checker.later.push(Later::NoFunction { of, code, line });
+                    }
                 }
             }
             Role::ResetWhen { condition, body }
@@ -857,10 +1610,22 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                 node.bare = false;
                 node.chosen = node.named;
                 node.renewed = true;
+                if let Given::Typed(of) = node.given {
+                    // How many findings an `every` and its forms give where its body is a
+                    // function, no rule says beyond one.
+                    let code = "E-FUNKTION-01";
+                    checker.later.push(Later::NoFunction { of, code, line });
+                }
             }
             Role::Pulse(_) | Role::Entered { .. } => node.given = Given::Typed(Type::Bool),
+            Role::Arg => {
+                node.given = Given::Typed(checker.types.var(line));
+                node.bare = true;
+                node.outer = id;
+                node.names = Some((line, line));
+            }
             Role::Param(declared) => {
-                node = checker.declared(*declared);
+                node = checker.declared(declared);
                 node.bare = true;
                 node.outer = id;
                 node.names = Some((line, line));
@@ -871,7 +1636,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                 if given.iter().any(|arg| arg.tainted) {
                     checker.unstated(NUMBER_OF_FINDINGS);
                 }
-                node = checker.declared(of.result);
+                node = checker.declared(&of.result);
                 node.flawed = given.iter().any(|arg| arg.flawed);
                 node.names = given.iter().fold(None, |all, arg| span(all, arg.names));
                 node.outer = given.iter().fold(usize::MAX, |all, arg| all.min(arg.outer));
@@ -881,7 +1646,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                 let mut fits = args.len() == of.params.len();
                 if fits {
                     for (&arg, &param) in given.iter().zip(&of.params) {
-                        let Role::Param(declared) = scoped.roles[param] else {
+                        let Role::Param(declared) = &scoped.roles[param] else {
                             unreachable!("a parameter of a defop")
                         };
                         fits &= checker.expected(line, arg, declared, same_line);
@@ -891,7 +1656,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                     // type is a finding here too, no rule says.
                     checker.fault("E-AUFRUF-01", line);
                     for (&arg, &param) in given.iter().zip(&of.params) {
-                        let Role::Param(declared) = scoped.roles[param] else {
+                        let Role::Param(declared) = &scoped.roles[param] else {
                             unreachable!("a parameter of a defop")
                         };
                         let wanted = checker.declared(declared).given.shape();
@@ -918,7 +1683,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                 if known[last].tainted {
                     checker.unstated(NUMBER_OF_FINDINGS);
                 }
-                checker.expected(line, known[last], of.result, one_line);
+                checker.expected(line, known[last], &of.result, one_line);
                 node.names = known[last].names;
                 node.named = known[last].named;
                 node.flawed = known[last].flawed;
@@ -938,6 +1703,39 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         }
         node.flawed |= checker.faults.len() > before;
         known[id] = node;
+        // In a `fn` what a `prev` writes is expected where it stands, before the uses of the
+        // `fn` fix more.
+        if let Role::Prev {
+            target,
+            start: Some(_),
+        } = scoped.roles[id]
+            && in_fn[id]
+            && !matches!(target, Target::Name(used) if scoped.uses[used].forward)
+        {
+            cells.pop();
+            written(&mut checker, tree, scoped, &known, id);
+        }
+        if checker.faults.len() > before || !checker.torn.is_empty() {
+            // Where two uses of a parameter meet in a finding, it may be the one of two uses
+            // that need two types (TYPE-03), which no rule says.
+            if checker.faults.len() > before && shares(id) {
+                checker.unstated(NUMBER_OF_FINDINGS);
+            }
+            checker.spoil_at(tree, scoped, &known, id);
+        }
+        if expressions[id]
+            && let Given::Typed(of) = checker.now(node.given)
+            && matches!(of, Type::Function(_))
+        {
+            let copied = checker
+                .types
+                .copy(&mut checker.numbers, of, &mut HashMap::new());
+            own.insert(id, copied);
+        }
+        if checker.types.visited > MOST_VISITED {
+            checker.unstated(LARGE_TYPES);
+            break;
+        }
     }
     // Several expressions of `main` are a body (TICK-06), and a definition is none of them
     // (TICK-03).
@@ -953,6 +1751,12 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     if before_cells != checker.faults.len() && before_cells > 0 {
         checker.unstated(NUMBER_OF_FINDINGS);
     }
+    let before_later = checker.faults.len();
+    checker.solve(tree);
+    if checker.faults.len() > before_later && shared[nodes.len()] > 0 {
+        checker.unstated(NUMBER_OF_FINDINGS);
+    }
+    checker.open_types(tree, scoped, &known);
     starts(&mut checker, scoped, &known);
     // A name bound twice has one kind of value, whichever binding a use means; no rule says which.
     for used in &scoped.uses {
@@ -963,7 +1767,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                 known[scoped.bindings[other].expression],
             );
             let alike = a.anchor == b.anchor
-                && match (a.given, b.given) {
+                && match (checker.now(a.given), checker.now(b.given)) {
                     (Given::Typed(Type::Number(_)), Given::Typed(Type::Number(_))) => true,
                     (Given::Typed(a), Given::Typed(b)) => a == b,
                     _ => false,
@@ -1017,6 +1821,13 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     hints(&mut checker, tree, scoped, &mut findings);
     findings.sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
     let wrong = findings.iter().any(Finding::is_error);
+    // Whether `main` may give a function, the question NR-93 asks.
+    if !wrong
+        && let Some(&last) = scoped.main(tree).last()
+        && let Given::Typed(Type::Function(_)) = checker.now(known[last].given)
+    {
+        checker.open = Some(MAIN_FUNCTION);
+    }
     // A box of the model at which a program without an error stops: which findings the model has
     // given by then, no rule says.
     if !wrong && let Some(boxed) = scoped.boxed {
@@ -1054,7 +1865,7 @@ fn written(checker: &mut Checker, tree: &Tree<'_>, scoped: &Scoped, known: &[Nod
         unreachable!("a prev with a start value")
     };
     let line = nodes[id].line;
-    let (cell, of) = (known[id], known[start]);
+    let (mut cell, of) = (known[id], known[start]);
     let (written, target_node) = match target {
         Target::Expression(k) => (known[k], k),
         Target::Name(used) => {
@@ -1063,6 +1874,9 @@ fn written(checker: &mut Checker, tree: &Tree<'_>, scoped: &Scoped, known: &[Nod
             (known[expression], used.node)
         }
     };
+    let mut written = written;
+    cell.given = checker.now(cell.given);
+    written.given = checker.now(written.given);
     let same_line = nodes[start].line == line
         && nodes[target_node].line == line
         && within(known[id].names, line)
@@ -1090,7 +1904,7 @@ fn written(checker: &mut Checker, tree: &Tree<'_>, scoped: &Scoped, known: &[Nod
                 }
             }
             (Given::Typed(a), Given::Typed(b)) => {
-                if a != b {
+                if !checker.unify(a, b) {
                     checker.fault("E-TYP-05", line);
                 }
             }
@@ -1103,6 +1917,12 @@ fn written(checker: &mut Checker, tree: &Tree<'_>, scoped: &Scoped, known: &[Nod
         }
     }
     if checker.faults.len() != before {
+        for t in [cell.given.shape(), written.given.shape()]
+            .into_iter()
+            .flatten()
+        {
+            checker.types.spoil(t);
+        }
         if !same_line {
             checker.unstated(FINDINGS_ON_PREV_AND_IF);
         }
@@ -1173,11 +1993,12 @@ fn starts(checker: &mut Checker, scoped: &Scoped, known: &[Node]) {
         if of.outer >= start {
             continue;
         }
-        let float = matches!(of.given.shape(), Some(Type::Number(group))
+        let shape = of.given.shape().map(|t| checker.types.now(t));
+        let float = matches!(shape, Some(Type::Number(group))
             if checker.numbers.kind(group) == Some(Number::Float));
         // Over a name whose type comes from another one, the model does not always find the
         // type of an operator in a start value.
-        let number = matches!(of.given.shape(), Some(Type::Number(_)));
+        let number = matches!(shape, Some(Type::Number(_)));
         if float && !of.pointed && !(of.bare && of.anchor == Some(Number::Float))
             || number && of.chained
             || of.named && checker.faults.len() > checker.apart
@@ -1317,7 +2138,11 @@ fn name(scoped: &Scoped, known: &[Node], used: usize, line: u32) -> Node {
 fn unit_before_last(checker: &mut Checker, tree: &Tree<'_>, known: &[Node], before: &[usize]) {
     for &k in before {
         let line = tree.nodes()[k].line;
-        match known[k].given {
+        match checker.now(known[k].given) {
+            Given::Typed(of @ Type::Var(_)) if !known[k].tainted => {
+                checker.unify(of, Type::Unit);
+            }
+            Given::Typed(Type::Unit) => {}
             Given::Typed(_) if !known[k].tainted => {
                 // Where an `if` or a `prev` takes its type from a name, the model gives the
                 // finding at the name's uses, with another code, and no rule does.
