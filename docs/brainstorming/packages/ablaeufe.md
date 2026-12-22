@@ -606,3 +606,30 @@ Zehn Sekunden nach dem Start schreibst du die nächsten Schritte darunter und ü
 **Sätze unter A:** „Ein fertiger Ablauf geht nach einem Swap mit dem weiter, was in der neuen Fassung hinter dem Partner seines letzten Schritts kommt; hat dieser keinen oder endet er nicht, ist die Stelle ein Verlust.“ und „Kommt bei einem Swap in ein `together`, in dem der Ablauf steht, ein Teil neu hinzu, beginnt er im ersten Tick nach dem Swap.“ Der Partner ist der aus S34: derselbe Name oder Text, sonst dieselbe Stelle, wenn davor dasselbe steht. Änderst du an dem fertigen Intro nur etwas und hängst nichts an, geschieht nichts. Unter B: „Ein fertiger Ablauf bleibt nach einem Swap fertig.“ und „… beginnt er, wenn der Ablauf das nächste Mal zu dem `together` kommt.“
 
 **Warum A.** So schreibt man einen Ablauf auf der Bühne: Schritt für Schritt, während er läuft. Unter B hängt es an einem Augenblick, ob ein neuer Schritt geschieht: Übernimmst du ihn, bevor der letzte vorbei ist, kommt er, danach nicht mehr, und niemand sagt es dir. **Gegenposition.** Unter A geschieht etwas in dem Augenblick, in dem du übernimmst. Wer das Intro nur für die nächste Vorstellung ergänzen will, löst den Nebel jetzt schon aus; er müsste die neuen Schritte hinter ein `(wait-for …)` setzen.
+
+## Nachtrag 4, 22.12.2026, 23:13 UTC: was das Gegenlesen des Baus ergab
+
+Der Bau ist einmal mit frischem Blick gelesen worden: 17 Einwände, 10 davon `must`. Sie sind eingearbeitet. Ohne Swap stimmte alles bis auf die Folge der Wirkungen in einem Warteschritt und einen Rest der Zeit nach einem `together`; bei Swaps konnte ein Ablauf an Stellen geraten, an denen kein Lauf je steht.
+
+**Die Regeln zu Karte 8**, gebaut mit A: **STEP-50** und **STEP-51** haben den Wortlaut aus Nachtrag 3.
+
+**Neue Sätze**, die Johannes nicht genannt hat:
+
+- **STEP-52** „Stehen die Partner zweier laufender Schritte in der neuen Fassung nicht in zwei Teilen eines `together`, ist die Stelle ein Verlust.“ Nur in einem `together` steht ein Ablauf in zwei Schritten zugleich. Macht ein Swap aus dem `together` ein `if`, wären sonst beide Zweige gelaufen.
+- **STEP-53** „Einen Namen und die Runden eines `repeat :times` übernimmt ein Swap nur, wenn der laufende Schritt auch in der neuen Fassung hinter der Bindung des Namens und in diesem `repeat` steht; sonst sind sie ein Verlust.“ Sonst verschwänden sie, ohne dass der Swap fragt ([[SWAP-12]]).
+- **STEP-54** „Ebenso meldet der Prüfer `E-ABLAUF-01`, wenn ein Ablauf in einer Bindung, einer Bedingung, einem Gegenstand oder einer Zahl hinter `:times` steht, die ein anderer Ablauf nur bei der Ankunft rechnet; in einem Warteschritt an dieser Stelle darf er stehen.“ Der Grund ist der von S29: Er täte seinen ersten Schritt und nie den zweiten. `(let [_ (pause 0.05)] …)` gab bisher nur den Hinweis `W-HINWEIS-26`.
+
+**Anderer Wortlaut** für drei Sätze aus Nachtrag 2; „Partner“ heißt jetzt überall, was S34 so nennt:
+
+- **STEP-41** „Ein Swap ordnet Zustand in einem Warteschritt oder in einem Schritt, der dauert, dem Partner dieses Schritts zu.“
+- **STEP-42** „Jeden anderen Schritt paart ein Swap wie einen Warteschritt, aber nur mit einem derselben Art: eine Handlung mit einer Handlung, einen Schritt, der dauert, mit einem, der dauert, eine Form, durch die der Ablauf geht, mit derselben Form.“ Nachtrag 2 sprach nur von Schritten, die dauern; ein fertiger Ablauf steht aber oft hinter einer Handlung.
+- **STEP-43** „Hat ein Schritt, in dem der Ablauf steht, keinen Partner, ist aller Zustand dieses Ablaufs ein Verlust, und nach der Bestätigung beginnt er von vorn.“
+
+**Wie der Bau weitere Sätze liest:**
+
+- S9, S16, S32: In einem Warteschritt folgen die Wirkungen dem Text ([[EFFECT-14]]), obwohl `c` vor der Zeit zählt und `k` nur rechnet, wenn der Schritt nicht endet. S32 ordnet nur, woran der Ablauf nacheinander ankommt.
+- S10: Nach einem `together` zählt auch ein Teil mit, der in einem früheren Tick geendet hat, dessen Zeit aber später ablief.
+- S21: Ein Schritt, der dauert, endet nicht, wenn sein Ablauf nicht endet. Auch hinter ihm gibt es den Hinweis `W-HINWEIS-27`.
+- [[EFFECT-01]] fragte, ob die Schritte eines Ablaufs Wirkungen sind: Keiner ist eine, außer er enthält eine. `(wait 1.0)` allein ist also keine Wirkung.
+
+**Was sich für ein Programm ohne `sequence` ändert:** `wait`, `wait-for`, `stay`, `repeat` und `together` waren Namen, die das Modell nicht kannte, und es hielt an. Jetzt ist `(wait 1.0)` außerhalb eines Ablaufs `E-ABLAUF-01` und `(|> 1.0 (wait))` `E-FORM-03` (S3, STEP-49). Wer einen eigenen Operator so nennt, behält ihn (S2).

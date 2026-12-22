@@ -35,6 +35,17 @@ Nach einem `together` zählt der Teil, dessen Zeit zuletzt abläuft, gleich an w
 [0, 7, 15, 22, 30, 37]
 ```
 
+Das gilt auch, wo der Teil, dessen Zeit zuletzt abläuft, in einem früheren Tick geendet hat als der andere. Hier endet der erste in Tick 7, seine Zeit läuft aber erst ein halbes Bild danach ab; der zweite endet in Tick 8, mit einer Zeit, die in Tick 7 ablief. 0.04 Sekunden sind 2,4 Bilder, und 7,5 und 2,4 gibt 9,9, also Tick 10; mit 0.045 Sekunden sind es 10,2, auch Tick 10:
+
+```pycon
+>>> def ticks_mit(text, ticks=40):
+...     return [k for k, (wert, wirkungen) in enumerate(run_ticks(read(text), ticks)) if wirkungen]
+>>> ticks_mit('(sequence (together (wait 0.125) (do (wait 0.11) (wait 0.0))) (send 1 -> p) (wait 0.04) (send 2 -> p))')
+[8, 10]
+>>> ticks_mit('(sequence (together (wait 0.125) (do (wait 0.11) (wait 0.0))) (send 1 -> p) (wait 0.045) (send 2 -> p))')
+[8, 10]
+```
+
 Endet ein Warteschritt durch sein `c`, beginnt der nächste mit dem Tick. Hier endet der erste in Tick 2, und 0.026 Sekunden sind gut anderthalb Bilder, also zwei; ein Rest zählt nicht mit:
 
 ```fuga clean effects=-,-,-,-,1->p

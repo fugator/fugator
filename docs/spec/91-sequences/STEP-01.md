@@ -6,6 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0134]]"
 diagnostic: E-FORM-03
+implementation: "`scan_sequence`; ihren Befund meldet [[FORM-01]]"
 ---
 # STEP-01 Eine Kernform
 

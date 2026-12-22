@@ -9,7 +9,7 @@ implementation: "`in_sequence` in [[STEP-34]]"
 ---
 # STEP-41 Zustand in einem Schritt beim Swap
 
-> Ein Swap ordnet Zustand in einem Warteschritt oder in einem Schritt, der dauert, dem Gegenstück dieses Schritts zu.
+> Ein Swap ordnet Zustand in einem Warteschritt oder in einem Schritt, der dauert, dem Partner dieses Schritts zu.
 
 Aus dem Bau des Pakets ([[ADR-0134]], Nachtrag 2), zu S34. In dem Schritt gilt, was für den Körper eines Operators gilt ([[SWAP-04]] bis [[SWAP-20]]). Der Zähler steht im zweiten Schritt; vorn kommt einer mit demselben Zähler dazu, und er zählt weiter:
 
@@ -24,7 +24,7 @@ Aus dem Bau des Pakets ([[ADR-0134]], Nachtrag 2), zu S34. In dem Schritt gilt, 
   (stay (let [h (+ (prev h 0) 2)] h)))
 ```
 
-Hat der Schritt sein Gegenstück, fehlt darin aber der Zustand, ist nur dieser ein Verlust ([[SWAP-12]]); mit der Bestätigung bleibt der Ablauf, wo er war:
+Hat der Schritt seinen Partner, fehlt darin aber der Zustand, ist nur dieser ein Verlust ([[SWAP-12]]); mit der Bestätigung bleibt der Ablauf, wo er war:
 
 ```fuga clean value=0,0,0,1,2,8,8,8
 (sequence

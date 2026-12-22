@@ -103,8 +103,7 @@ def surely_waits(node, facts, seen=()):
         return True
     if what == 'lasts':                                  # the steps of its sequence stand in its place (STEP-28)
         place = written(lasting(node, facts))
-        inner = next(s for s in facts.notes['sequences'] if s.path == place)
-        return place in seen or any(surely_waits(written_out(s, facts), facts, seen + (place,)) for s in inner.items[1:])
+        return place in seen or any(surely_waits(written_out(s, facts), facts, seen + (place,)) for s in steps_of(place, facts))
     if what is None:
         return False
     asked, on = ((), [(s,) for s in node.items[1:]]) if what == 'together' else ways(node, facts)

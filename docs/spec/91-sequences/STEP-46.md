@@ -22,6 +22,17 @@ Aus dem Bau des Pakets ([[ADR-0134]], Nachtrag 2), zu S22. Events leben einen Ti
     (wait 0.05) (send (count e) -> p)))
 ```
 
+Trägt erst der Inhalt einer `Option` sie, sieht es der Prüfer noch nicht, wie überall sonst ([[61-ports]]), und das Modell hält im Lauf an:
+
+```fuga clean open=signatures ticks=3
+(defisland a :tick 60 :out [(schlag (Events Int))]
+  (let [k (+ (prev k 0) 1)]
+    (when (= k 1) (send k -> schlag))))
+(sequence
+  (let [e (wait-for (Some (port a schlag)))]
+    (wait 0.0) (send (count e) -> p)))
+```
+
 Was man aus ihnen rechnet, hält der Name:
 
 ```fuga clean effects=-,-,1->p,-

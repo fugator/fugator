@@ -11,3 +11,102 @@ implementation: "`eval_sequence` und `go` in [[91-sequences]], `kept_by_sequence
 
 > Ein fertiger Ablauf geht nach einem Swap mit dem weiter, was in der neuen Fassung hinter dem Partner seines letzten Schritts kommt; hat dieser keinen oder endet er nicht, ist die Stelle ein Verlust.
 
+Aus dem Bau des Pakets ([[ADR-0134]], Karte 8). Das Intro ist seit zwei Ticks fertig; wer live zwei Schritte darunter schreibt, bekommt sie, von dem Swap an gezählt:
+
+```fuga clean effects=1->titel,-,-,0->titel,-,-,-,1->nebel,-
+(sequence
+  (send 1 -> titel) (wait 0.05) (send 0 -> titel))
+;; === swap 5
+(sequence
+  (send 1 -> titel) (wait 0.05) (send 0 -> titel)
+  (wait 0.0333) (send 1 -> nebel))
+```
+
+Ändert man an ihm etwas und hängt nichts an, geschieht nichts, auch nicht am letzten Schritt; seinen Partner findet er dann über die Stelle ([[STEP-34]], [[STEP-42]]):
+
+```fuga clean value=5,5,5,5,6,6 effects=1->p,-,2->p,-,-,-
+(do (sequence (send 1 -> p) (wait 0.0333) (send 2 -> p)) 5)
+;; === swap 4
+(do (sequence (send 1 -> p) (wait 0.0333) (send 9 -> p)) 6)
+```
+
+```fuga clean value=5,5,5,5,6,6 effects=1->p,-,2->p,-,-,-
+(do (sequence (send 1 -> p) (wait 0.0333) (send 2 -> p)) 5)
+;; === swap 4
+(do (sequence (send 7 -> p) (wait 0.0333) (send 2 -> p)) 6)
+```
+
+Ändert man ihn und hängt etwas an, zählt nur, was dahinter steht:
+
+```fuga clean effects=1->p,-,2->p,-,-,3->p
+(sequence (send 1 -> p) (wait 0.0333) (send 2 -> p))
+;; === swap 4
+(sequence (send 1 -> p) (wait 0.0333) (send 9 -> p) (wait 0.0) (send 3 -> p))
+```
+
+Auch an einem `let` mit anderen Namen ist es dieselbe Form an derselben Stelle:
+
+```fuga clean effects=-,1->p,-,3->p,-
+(sequence (let [x 1] (wait 0.0) (send x -> p)))
+;; === swap 3
+(sequence (let [y 2] (wait 0.0) (send y -> p)) (send 3 -> p))
+```
+
+Der erste neue Schritt beginnt genau mit dem ersten Tick nach dem Swap:
+
+```pycon
+>>> trees = read('(sequence (send 1 -> p) (stay 5))')
+>>> wert, cells, wirkungen = tick(trees, {((0,), PLACE): 0, ((0, 1), ENDED): 0})
+>>> wert, wirkungen, cells[((0, 2), STANDS)]
+(5, [], 0)
+```
+
+Hinter dem letzten Schritt eines `repeat` kommt dessen erster. Legt der Swap eines um den fertigen Ablauf, beginnt die nächste Runde; mit `:times` war die alte die erste ([[STEP-44]]):
+
+```fuga clean effects=1->p,-,-,-,-,1->p,-,1->p,-
+(sequence (send 1 -> p) (wait 0.0333))
+;; === swap 5
+(sequence (repeat (send 1 -> p) (wait 0.0333)))
+```
+
+```fuga clean effects=1->p,-,-,-,-,1->p,-,2->p,-
+(sequence (send 1 -> p) (wait 0.0333))
+;; === swap 5
+(sequence (repeat :times 2 (send 1 -> p) (wait 0.0333)) (send 2 -> p))
+```
+
+Ohne Partner braucht der Swap eine Bestätigung, und mit ihr beginnt der Ablauf von vorn ([[STEP-43]]):
+
+```fuga clean effects=1->p,-,-,-,-
+(sequence (send 1 -> p))
+;; === swap 2
+(sequence (wait 0.0) (send 2 -> p))
+```
+
+```fuga clean effects=1->p,-,-,2->p,-
+(sequence (send 1 -> p))
+;; === swap 2 confirm
+(sequence (wait 0.0) (send 2 -> p))
+```
+
+Ebenso, wenn sein letzter Schritt nicht mehr endet, denn dahinter kommt der Ablauf nie:
+
+```fuga clean effects=1->p,1->p,-,-,-,-
+(sequence (repeat :times 2 (send 1 -> p) (wait 0.0)))
+;; === swap 4
+(sequence (repeat (send 1 -> p) (wait 0.0)))
+```
+
+```fuga clean effects=1->p,1->p,-,-,1->p,1->p
+(sequence (repeat :times 2 (send 1 -> p) (wait 0.0)))
+;; === swap 4 confirm
+(sequence (repeat (send 1 -> p) (wait 0.0)))
+```
+
+Gibt der Ablauf nach dem Swap Werte, ist er nicht mehr fertig, denn ein solcher endet nie ([[STEP-20]]):
+
+```fuga clean value=(),(),5,5 effects=1->p,-,-,-
+(sequence (send 1 -> p))
+;; === swap 2
+(sequence (send 1 -> p) (stay 5))
+```

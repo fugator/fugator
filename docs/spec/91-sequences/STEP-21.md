@@ -52,6 +52,28 @@ Ob einer nicht endet, sieht der Prüfer auch durch `let`, `do`, `if`, `when`, `m
               (send 1 -> p)))
 ```
 
+Ein Schritt, der dauert, endet nicht, wenn sein Ablauf nicht endet; dessen Schritte stehen an seiner Stelle ([[STEP-28]]):
+
+```fuga finding=W-HINWEIS-27@4
+(defop puls [] -> Unit
+  (sequence (repeat (wait 0.05))))
+(sequence (puls)
+          (send 2 -> p))
+```
+
+```fuga finding=W-HINWEIS-27@2
+(sequence (reset-when false (sequence (repeat (wait 0.05))))
+          (send 2 -> p))
+```
+
+Ruft ein Operator sich selbst, sieht der Prüfer nur seine anderen Schritte:
+
+```fuga finding=E-REKURSION-01@2
+(defop kreis [] -> Unit
+  (sequence (wait 0.05) (kreis)))
+(sequence (kreis) (send 2 -> p))
+```
+
 Der Hinweis steht einmal, an dem Schritt gleich dahinter.
 
 ## Modell

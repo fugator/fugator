@@ -8,7 +8,7 @@ decisions:
 ---
 # STEP-43 Die Stelle ist verloren
 
-> Hat ein Schritt, in dem der Ablauf steht, kein Gegenstück, ist aller Zustand dieses Ablaufs ein Verlust, und nach der Bestätigung beginnt er von vorn.
+> Hat ein Schritt, in dem der Ablauf steht, keinen Partner, ist aller Zustand dieses Ablaufs ein Verlust, und nach der Bestätigung beginnt er von vorn.
 
 Aus dem Bau des Pakets ([[ADR-0134]], Nachtrag 2), zu R6 und S34. Sonst hielte der Ablauf Namen und Runden aus einem Weg, den er noch einmal geht. Hier beginnt nach der Bestätigung auch das `repeat` wieder mit der ersten von drei Runden:
 
@@ -26,7 +26,7 @@ Steht der Ablauf in einem `together` in zwei Schritten und findet der Swap nur e
 (sequence (together (do (wait 0.05) (send 1 -> p)) (do (send 3 -> p) (wait 0.0833) (send 2 -> p))))
 ```
 
-Ein äußerer Ablauf bleibt, wo er war, wenn sein Schritt ein Gegenstück hat; nur der innere beginnt von vorn:
+Ein äußerer Ablauf bleibt, wo er war, wenn sein Schritt einen Partner hat; nur der innere beginnt von vorn:
 
 ```fuga clean effects=1->p,4->p,-,2->p;3->p,-
 (sequence (send 1 -> p) (sequence (wait 0.05) (send 2 -> p)) (send 3 -> p))
@@ -39,7 +39,9 @@ Ein äußerer Ablauf bleibt, wo er war, wenn sein Schritt ein Gegenstück hat; n
 ```python
 def kept_by_sequences(there, p):
     """Each sequence of A keeps in B what a run of B could hold: the steps it stands in and all it holds, or nothing."""
-    for whole in [place for place, name in there if name == PLACE and there[(place, name)]]:
+    for whole in [place for place, name in there if name == PLACE]:
+        if not there[(whole, PLACE)]:                    # lost, by itself or with a sequence around it
+            continue
         old, now = written(whole), there[(whole, PLACE)][0]
         prefix, steps, pairs = now[:len(now) - len(written(now))], steps_at(written(now), p.b), partners(old, written(now), p)
         around = whole[:len(whole) - len(old)]
