@@ -31,6 +31,13 @@ Satz N29 zu P10 ([[ADR-0088]]), für jeden Typ mit einer Instanz von `Lerp` ([[F
 (mix (generate (rel 1.0) (fn [p] 0.0)) (generate (rel 1.0) (fn [p] 1.0)) 0.5)
 ```
 
+Der Prüfer hält schon an dem Typ an, auch wo niemand den Wert braucht:
+
+```fuga clean open=library size=2x1
+(let [m (mix (generate (rel 1.0) (fn [p] 0.0)) (generate (rel 1.0) (fn [p] 1.0)) 0.5)]
+  1)
+```
+
 ## Modell
 
 ```python
