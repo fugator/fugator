@@ -54,6 +54,26 @@ Ein Dreieck, das hinter die Kamera reicht, wird an der Ebene von `near` geschnit
 '4x4[1.0;1.0;1.0;0.375|1.0;1.0;0.375;0.0|1.0;0.375;0.0;0.0|0.375;0.0;0.0;0.0]'
 ```
 
+Eine Kante, die bei `far` endet, schneidet das Modell von ihrer Ecke aus, die bleibt (P22 Nr. 1); so liegt der Schnitt bei `far`, auch wo die andere Ecke sehr weit dahinter liegt. Hier liegt die untere Ecke 10¹⁸ hinter dem Auge; die Kanten zu ihr enden bei `far` weit unter dem Ziel, bei y ≈ 4.46, und was davor liegt, deckt das ganze Ziel von 1 × 1. Liegt eine Ecke genau auf `far` und die nächste dahinter, ist der Schnitt die Ecke selbst und zählt einmal: Das zweite Dreieck hat die Ecke (250, −250, −992) bei der Tiefe 1000, die Ecke (−500, −500, −1992) dahinter, und deckt unter der Diagonalen 6 der 16 Probepunkte; die 4 auf ihr nicht, denn dort ist sie weder eine obere noch eine linke Kante:
+
+```pycon
+>>> weiss = ':fragment (fn [f i] (rgb 1.0 1.0 1.0))'
+>>> picture(f'(draw (mesh [(vec3 -1.0 1.0 0.0) (vec3 1.0 1.0 0.0) (vec3 0.0 -1000000000000000000.0 -1000000000000000000.0)]) {weiss})', 1, 1)
+'1x1[1.0]'
+>>> picture(f'(draw (mesh [(vec3 -1.0 1.0 0.0) (vec3 250.0 -250.0 -992.0) (vec3 -500.0 -500.0 -1992.0)]) {weiss})', 1, 1)
+'1x1[0.375]'
+```
+
+Auf einer Kante heißt genau auf ihr, auch an einer Ecke und bei einer Kante, die kürzer ist als der Abstand zweier Probepunkte. Die Lage (−0.25, 0.25) liegt auf 1 × 1 auf dem Probepunkt (0.375, 0.375) ([[CAM-08]]). Das erste Dreieck hat dort seine Ecke oben links: Seine obere und seine linke Kante, je 2⁻²⁰ lang im Raum des Ziels, treffen sich auf dem Probepunkt, und es deckt ihn, 1 der 16. Das zweite ist dasselbe, gespiegelt; dort treffen sich seine untere und seine rechte Kante, und es deckt nichts:
+
+```pycon
+>>> weiss = ':fragment (fn [f i] (rgb 1.0 1.0 1.0))'
+>>> picture(f'(draw (mesh [(vec2 -0.25 0.25) (vec2 -0.2499980926513671875 0.25) (vec2 -0.25 0.2499980926513671875)]) {weiss})', 1, 1)
+'1x1[0.0625]'
+>>> picture(f'(draw (mesh [(vec2 -0.25 0.25) (vec2 -0.2500019073486328125 0.25) (vec2 -0.25 0.2500019073486328125)]) {weiss})', 1, 1)
+'1x1[0.0]'
+```
+
 Was vor `near` oder hinter `far` liegt, zeigt [[CAM-07]].
 
 ## Modell
@@ -76,15 +96,20 @@ def cut(view, corners):
     polygon = list(corners)
     for bound, keep in ((view.near, lambda d: d >= view.near), (view.far, lambda d: d <= view.far)):
         out = []
-        for p, q in zip(polygon, polygon[1:] + polygon[:1]):
+        for p, q in edges(polygon):
             dp, dq = depth_of(view, p), depth_of(view, q)
             if keep(dp):
                 out.append(p)
             if keep(dp) != keep(dq):
                 (a, da), (b, db) = ((p, dp), (q, dq)) if keep(dp) else ((q, dq), (p, dp))
                 out.append(v_add(a, v_mul(v_sub(b, a), f_div(f_sub(bound, da), f_sub(db, da)))))
-        polygon = [p for k, p in enumerate(out) if p != out[k - 1]] if len(out) > 1 else out
+        polygon = [p for k, p in enumerate(out) if p != out[k - 1]]
     return polygon
+
+
+def edges(polygon):
+    """The edges of a polygon, each from the corner before to its corner, in the order of the corners."""
+    return [(polygon[k - 1], p) for k, p in enumerate(polygon)]
 
 
 def scaled(*xs):
@@ -101,7 +126,7 @@ def oriented(polygon):
         return []
     c = scaled(*[v for p in polygon for v in p])
     corners = list(zip(c[0::2], c[1::2]))
-    area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(corners, corners[1:] + corners[:1]))
+    area = sum(a[0] * b[1] - b[0] * a[1] for a, b in edges(corners))
     return [] if area == 0 else polygon if area > 0 else polygon[::-1]
 
 
@@ -110,7 +135,7 @@ def inside_polygon(polygon, x, y):
     inside, in the space of the target with x to the right and y downwards; a top edge has the inside below it. The edge
     functions are exact, of the corners and the probe as binary32 gives them: in Float an edge would not be the same edge
     for the two triangles that share it, and a probe on it could lie in neither."""
-    for a, b in zip(polygon, polygon[1:] + polygon[:1]):
+    for a, b in edges(polygon):
         a0, a1, b0, b1, px, py = scaled(a[0], a[1], b[0], b[1], x, y)
         n = (a1 - b1, b0 - a0)
         e = n[0] * (px - a0) + n[1] * (py - a1)

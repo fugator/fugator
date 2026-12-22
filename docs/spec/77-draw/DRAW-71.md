@@ -45,6 +45,16 @@ Liest das Salz einen Namen, den in `:fragment` etwas anderes als ein `let` binde
 (defop bild [(m (Mesh Vec2))] -> Float (let [b (draw m :fragment (fn [f i] (let [g (fn [y] (random y))] (rgb (g f.x) 0.0 0.0))))] 1.0))
 ```
 
+Ein Salz, das `f` liest, genügt, auch neben einem, dem der Prüfer nicht folgt; ein Salz, das gerechnet wird, ohne `f` zu lesen, genügt nicht:
+
+```fuga finding=W-HINWEIS-03@1 size=2x2
+(defop bild [(m (Mesh Vec2))] -> Float (let [b (draw m :fragment (fn [f i] (let [g (fn [y] (random y f.x))] (rgb (g 1.0) 0.0 0.0))))] 1.0))
+```
+
+```fuga finding=E-ZUFALL-01@1 size=2x2
+(defop bild [(m (Mesh Vec2))] -> Float (let [b (draw m :fragment (fn [f i] (rgb (random (+ 1 2)) 0.0 0.0)))] 1.0))
+```
+
 ## Modell
 
 ```python
