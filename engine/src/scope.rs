@@ -226,6 +226,10 @@ pub(crate) struct Defop {
     pub(crate) stateful: bool,
     /// It reads `(entered?)` in the context of its call (DEFOP-17).
     pub(crate) reads: bool,
+    /// The circle of calls and bare names it lies on, if it is recursive (PURE-25).
+    pub(crate) circle: Option<usize>,
+    /// A cell arises in its own body (DEFOP-19).
+    cells: bool,
 }
 
 /// What a `prev` looks back at.
@@ -979,6 +983,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             pure,
             stateful: false,
             reads: false,
+            circle: None,
+            cells: false,
         })
     }
 
@@ -999,10 +1005,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
             }
         }
-        // A `defop` on a circle of calls is recursive (PURE-25); the engine does not compute those
-        // yet.
-        if circles(&calls).iter().any(Option::is_some) {
-            return Err(part::DEFINITIONS);
+        // A `defop` on a circle of calls is recursive (PURE-25).
+        for (defop, circle) in circles(&calls).iter().enumerate() {
+            self.out.defops[defop].circle = *circle;
         }
         // Each after those it calls.
         let mut order = Vec::with_capacity(count);
@@ -1024,21 +1029,32 @@ impl<'t, 'a> Walk<'t, 'a> {
                 path.pop();
             }
         }
-        for &defop in &order {
+        // Who calls each, to look again where what a callee brings has grown.
+        let mut callers_of = vec![Vec::new(); count];
+        for (caller, callees) in calls.iter().enumerate() {
+            for &callee in callees {
+                callers_of[callee].push(caller);
+            }
+        }
+        let mut queued = vec![true; count];
+        let mut queue: std::collections::VecDeque<usize> = order.into_iter().collect();
+        // Each of the two facts of a `defop` only ever grows, so this ends.
+        while let Some(defop) = queue.pop_front() {
+            queued[defop] = false;
             let (first, end) = (self.out.defops[defop].node, self.out.defops[defop].node);
             let end = self.ends_of(end);
-            let (mut stateful, mut reads) = (false, false);
+            let (mut stateful, mut reads, mut cells) = (false, false, false);
             // The innermost branch around each `fn` of this body, looking through the `fn`.
             let mut around: Vec<(usize, Option<usize>)> = Vec::new();
             for node in first..end {
                 around.retain(|&(f, _)| node < self.out.ends[f]);
                 let outside = around.last().and_then(|&(_, branch)| branch);
                 match self.out.roles[node] {
-                    Role::Prev { .. } | Role::EveryWhen { .. } | Role::Pulse(_) => stateful = true,
+                    Role::Prev { .. } | Role::EveryWhen { .. } | Role::Pulse(_) => cells = true,
                     Role::Fn { branch, .. } => around.push((node, branch.or(outside))),
                     // DEFOP-19: in an own branch it is state, also behind a `fn` (FN-02).
                     Role::Entered { branch, .. } => {
-                        stateful |= branch.or(outside).is_some();
+                        cells |= branch.or(outside).is_some();
                         reads |= branch.or(outside).is_none();
                     }
                     // A bare name reads where it stands (FN-16). Whether that in an own branch
@@ -1063,10 +1079,17 @@ impl<'t, 'a> Walk<'t, 'a> {
                     _ => {}
                 }
             }
-            (
-                self.out.defops[defop].stateful,
-                self.out.defops[defop].reads,
-            ) = (stateful, reads);
+            let of = &mut self.out.defops[defop];
+            of.cells = cells;
+            stateful |= cells;
+            if (of.stateful, of.reads) != (stateful, reads) {
+                (of.stateful, of.reads) = (stateful, reads);
+                for &caller in &callers_of[defop] {
+                    if !std::mem::replace(&mut queued[caller], true) {
+                        queue.push_back(caller);
+                    }
+                }
+            }
         }
         // DEFOP-04: an operator with state that is called at more than one place, one of them in a
         // branch, is what the model does not compute (box `instances`).
@@ -1074,7 +1097,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.out.boxed = Some(INSTANCES);
         }
         self.named_places();
-        self.under_pure();
+        self.places_of_a_defop();
         Ok(())
     }
 
@@ -1160,14 +1183,18 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// PURE-19, PURE-10: what is not pure in the body of a `defop` that promises to be, at the
-    /// cell or at the call that leads to one.
-    fn under_pure(&mut self) {
+    /// cell or at the call that leads to one. PURE-27, PURE-24: the same places in a recursive
+    /// operator with state. A body that is both has a finding for each (PURE-56), a call one of
+    /// each (PURE-57).
+    fn places_of_a_defop(&mut self) {
         let mut found = Vec::new();
         for defop in &self.out.defops {
-            if !defop.pure {
+            let recursive = defop.circle.is_some() && defop.stateful;
+            if !defop.pure && !recursive {
                 continue;
             }
             let mut names = HashSet::new();
+            let mut unsure = false;
             for node in defop.node..self.ends_of(defop.node) {
                 let impure = match self.out.roles[node] {
                     Role::Prev {
@@ -1183,23 +1210,42 @@ impl<'t, 'a> Walk<'t, 'a> {
                     Role::Prev { .. } | Role::EveryWhen { .. } => true,
                     Role::Pulse(_) => true,
                     Role::Entered { branch, .. } => branch.is_some(),
-                    Role::Call { defop, branch, .. } => {
-                        let callee = &self.out.defops[defop];
-                        callee.stateful || callee.reads && branch.is_some()
+                    Role::Call {
+                        defop: called,
+                        branch,
+                        ..
+                    } => {
+                        let callee = &self.out.defops[called];
+                        // A call that stays on the circle leads to a cell where the callee holds
+                        // one itself. Where its state is only that of this operator, it is no
+                        // place of its own; where it may be that of a third, no rule says.
+                        let stays = defop.circle.is_some() && callee.circle == defop.circle;
+                        let state = if stays && callee.node != defop.node {
+                            unsure |= callee.stateful && !callee.cells;
+                            callee.cells
+                        } else {
+                            !stays && callee.stateful
+                        };
+                        state || callee.reads && branch.is_some()
                     }
                     _ => false,
                 };
                 if impure {
-                    found.push(self.line(node));
+                    let line = self.line(node);
+                    found.extend(defop.pure.then_some(("E-REIN-06", line)));
+                    found.extend(recursive.then_some(("E-REKURSION-01", line)));
                 }
+            }
+            if unsure {
+                self.out.unstated.get_or_insert(FN_FINDINGS);
             }
         }
         found.sort_unstable();
-        for (k, &line) in found.iter().enumerate() {
-            if k > 0 && found[k - 1] == line {
-                self.out.repeated.push(finding("E-REIN-06", line));
+        for (k, &(code, line)) in found.iter().enumerate() {
+            if k > 0 && found[k - 1] == (code, line) {
+                self.out.repeated.push(finding(code, line));
             } else {
-                self.out.findings.push(finding("E-REIN-06", line));
+                self.out.findings.push(finding(code, line));
             }
         }
     }

@@ -58,6 +58,13 @@ type Way = (usize, usize);
 /// expressions have together. Calls of calls multiply, so a short program can ask for more than
 /// any memory holds.
 const MOST_INSTANCES: usize = 4096;
+
+/// How many calls of recursive operators may lie in one another before the engine stops. No rule
+/// says where the limit is (PURE-30 says it is generous); this many the example of PURE-26 needs.
+const MOST_DEEP: usize = 4;
+
+/// The reason to stop at more.
+const DEPTH: &str = "depth";
 const MOST_PLACES: usize = 1 << 22;
 
 /// The reason to stop at more instances than that.
@@ -168,6 +175,8 @@ struct Task {
 
 /// One instance in one tick.
 struct Frame {
+    /// How many calls of recursive operators lead to it (PURE-31).
+    deep: usize,
     /// The first node of its code: the `defop`, the `fn`, or 0 for the top level.
     base: usize,
     /// For the call of a `fn`, the instance the `fn` stands in: what its code does not hold is
@@ -277,6 +286,7 @@ pub(crate) fn tick(
     found.frames.insert(
         TOP,
         Frame {
+            deep: 0,
             base: 0,
             around: None,
             columns: vec![None; nodes.len()],
@@ -578,7 +588,13 @@ fn begin(
         if found.frames.len() >= MOST_INSTANCES || found.places > MOST_PLACES {
             return Err(INSTANCES);
         }
+        let recursive = matches!(code, Code::Defop(d) if scoped.defops[d].circle.is_some());
+        let deep = found.frames[&instance].deep + usize::from(recursive);
+        if deep > MOST_DEEP {
+            return Err(DEPTH);
+        }
         let mut frame = Frame {
+            deep,
             base,
             around,
             columns: vec![None; places],
