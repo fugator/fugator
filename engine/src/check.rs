@@ -65,7 +65,7 @@ pub(crate) const TYPE_OF_A_START: &str = "type of a start value";
 
 /// The reason to stop at a `Float` literal without a point that rounds to infinity. NUM-10 makes
 /// the program undetermined there; the model gives values, as its check looks only at literals
-/// with a point (#NUM10).
+/// with a point (#363).
 const LITERAL_BEYOND: &str = "literal beyond Float";
 
 /// The reason to stop at a literal of type `Int` outside its range: it is an error (NUM-12), and

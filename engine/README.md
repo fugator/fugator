@@ -76,7 +76,7 @@ Every other program it stops at. In this order:
    `library` at `<` between two values that are no numbers. And it stops for `literal beyond Float`
    at a literal of type `Float` without a point that rounds to infinity: NUM-10 makes the program
    undetermined, but the model gives values there, as its check looks only at literals with a point
-   (#NUM10).
+   (#363).
 
 Every reason at which the model gives values or reports an error among the programs compared stands
 in `conformance/stops.txt` with the issue that brings its part or asks its question; a line no
@@ -85,7 +85,7 @@ although the model is never determined at them among those programs, because it 
 `maps` and `call without a name` (#346), where the model reports an error elsewhere in the program,
 as in `1 (1 2)`. And some reasons stand nowhere, although outside the compared programs the engine
 meets them where the model gives a verdict: `line of a finding` (#342, #357), `line of a reading
-error` (#330), `literal beyond Float` (#NUM10), where the model gives values, `more findings than
+error` (#330), `literal beyond Float` (#363), where the model gives values, `more findings than
 the engine counts`, `holes` and `field path without a name` (#346), each where the program has an
 error beside the `_` or such a field path, and `rewrites` in the same way: the model reports the
 error, as in `(let [a (+ true 1)] (prev 1 2 3))`, and no sentence says that it comes before the box
