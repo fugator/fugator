@@ -283,3 +283,14 @@ Alles mit `python model/spec.py run` auf `main` bei 83a459c.
 - Die Form für Abläufe („tu dies, warte, tu das“), die auf derselben Karte stand; sie hat ihr eigenes Paket.
 - Was `(entered?)` im Zweig eines `match` im Modell gibt: Der Text ist entschieden, das Modell hält dort noch an ([[46-entered]]).
 - Der Node im Editor; er gehört zum Editor.
+
+## Nachtrag vom 22.12.2026, 19:57 UTC: die zwei Karten
+
+Johannes hat am 22.12.2026 beide Karten beantwortet, wie empfohlen. Bei seinen Antworten stand das Dokument am Commit 576f199, ohne Nachtrag.
+
+| Karte | Frage auf der Karte | Antwort | Zeit (UTC) |
+| --- | --- | --- | --- |
+| 1 | Wie schreibt man bei cond (mehrere Fälle untereinander) den letzten Fall, das „sonst“? | „A: :else 0.8, ohne Klammern“ | 19:56:00 |
+| 2 | Muss bei cond (mehrere Fälle untereinander) immer ein letzter Fall „sonst“ dastehen? | „A: Ja, immer“ | 19:56:11 |
+
+Damit bleiben S1 und S2, wie sie oben stehen. Die Wurzel (S3) und die Punkte ohne Karte entscheidet sein Merge.
