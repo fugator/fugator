@@ -49,7 +49,7 @@ Kanäle über 1, eine lineare Farbe heller als Weiß, dreht es ebenso:
 ## Modell
 
 ```python
-TYPERS['shift-hue'] = lambda node, t: typed_call('shift-hue', node, t, (COLOR, FLOAT), COLOR)
+fixed_name('shift-hue', (COLOR, FLOAT), COLOR)
 
 
 def hue_turned(c, k):

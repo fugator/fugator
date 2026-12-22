@@ -40,7 +40,8 @@ Außerhalb von −1 bis 1 geben `asin` und `acos` NaN ([[MATH-15]]):
 ## Modell
 
 ```python
-TYPERS['asin'] = TYPERS['acos'] = TYPERS['atan'] = lambda node, t: floats(node.items[0].text, node, t, 1)
+for head in ('asin', 'acos', 'atan'):
+    fixed_name(head, (FLOAT,), FLOAT)
 
 
 @form('asin')

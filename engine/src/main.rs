@@ -71,7 +71,10 @@ fn shown(outcome: &Outcome) -> Vec<String> {
             ticks
                 .iter()
                 .enumerate()
-                .map(|(k, tick)| format!("tick {}   {:?}", k + 1, tick.value))
+                .map(|(k, tick)| match &tick.value {
+                    Some(value) => format!("tick {}   {value:?}", k + 1),
+                    None => format!("tick {}   no value", k + 1),
+                })
                 .collect(),
         ),
         Outcome::Stop { reason, findings } => (findings, vec![format!("stops    {reason}")]),

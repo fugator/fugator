@@ -1,0 +1,1296 @@
+//! Names, `let`, `if`, `prev`, `reset-when`, `every-when` and `(entered?)` (`30-names`, `35-if`,
+//! `40-state`, `42-reset-when`, `44-every-when`, `46-entered`): which expressions a program has,
+//! which binding each name means, where its state is, and the findings that need no types
+//! (FORM-01, IF-01, PREV-01, PREV-05, PREV-06, LET-02, LET-03, LET-04, LET-10, CYCLE-01,
+//! CYCLE-02, RESET-01, RESET-05, EVERY-01, EVERY-03, EVERY-14, EVERY-15, ENTER-09, DEFOP-34).
+//!
+//! The walk is in reading order and keeps its own stack, so that no program, however deep, makes
+//! it recurse (ADR-0053 sentence 5). It stops at the first node whose part the engine lacks.
+//!
+//! Where no rule says what the checker reports, it names a reason to stop instead (ADR-0054
+//! sentence 5, `AGENTS.md` rule 26). Issue #357 asks the first two, #362 the next two:
+//!
+//! - [`CIRCLE`]: whether a reference is one that looks forward or lies on a circle, where a
+//!   reference goes from one circle to another (CYCLE-02 speaks of a reference on a circle), where
+//!   the binding it stands in and the graph of "which binding needs which" differ (a name used
+//!   under `_` or in an inner binding, inside the expression of the binding it means), where
+//!   two later bindings of one name could be the one a reference means, and how many findings
+//!   circles give that overlap, or several circles or forward references in one line.
+//! - [`NAMES`]: how many findings a name bound more than twice gives, which binding a use of a
+//!   name bound twice means, and whether anything is checked in a form not written as one.
+//! - [`CIRCLE_THROUGH_PREV`]: whether a circle through a start value, or through what a `prev`
+//!   computes (not the bare name it looks back at), runs through a `prev` (CYCLE-01).
+//! - [`FINDINGS_ON_PREV_AND_IF`]: in which line a finding stands, where an `if` or a `prev` and
+//!   what stands in it begin in two lines, and what is found in an `if` not written as one.
+//! - [`LINE_OF_A_FINDING`]: in which line a finding stands, where a binding and its expression
+//!   begin in two lines (`E-KAUSAL-01`, `E-NAME-02`, `E-NAME-04`; #357).
+//! - [`RENEWED`]: what the checker reports in a `reset-when` or `every-when` not written as one,
+//!   in the arguments of a call of `(entered?)` or `pulse-every` that takes fewer, in an `every`
+//!   without a body, and in which line a finding stands where such a form spans two (#373).
+
+use std::collections::{HashMap, HashSet};
+
+use crate::Finding;
+use crate::check::{FINDINGS_ON_PREV_AND_IF, LINE_OF_A_FINDING, RENEWED};
+use crate::hints;
+use crate::leaf::{self, Kind};
+use crate::op::Op;
+use crate::part;
+use crate::read::{Bracket, Item, Tree};
+
+/// The reason to stop where no rule says whether a reference is a circle or looks forward.
+pub(crate) const CIRCLE: &str = "circle or forward reference";
+
+/// The reason to stop where no rule says whether a circle runs through a `prev`.
+pub(crate) const CIRCLE_THROUGH_PREV: &str = "circle through prev";
+
+/// The reason to stop where no rule says what the checker reports on a name bound twice or in a
+/// form not written as one.
+pub(crate) const NAMES: &str = "findings on names";
+
+/// The reason to stop where an `E-REIN-05` would be given more often than the engine counts.
+pub(crate) const MANY_FINDINGS: &str = "more findings than the engine counts";
+
+/// How many `E-REIN-05` a program may have before the engine stops with [`MANY_FINDINGS`]: each
+/// place has its finding (PURE-09), so their number can grow with the square of the depth. So many
+/// take less than a megabyte.
+const MOST_IN_STARTS: usize = 10_000;
+
+/// The names of the seventeen core forms, which no program binds (LET-10).
+const CORE_FORMS: [&str; 17] = [
+    "module",
+    "use",
+    "defop",
+    "defrecord",
+    "defenum",
+    "definterface",
+    "instance",
+    "defisland",
+    "fn",
+    "let",
+    "if",
+    "match",
+    "for-each",
+    "prev",
+    "reset-when",
+    "every-when",
+    "catch",
+];
+
+/// What a node is for the checker and the tick.
+#[derive(Clone, Debug, Default)]
+pub(crate) enum Role {
+    /// No expression of its own: a name a `let` binds, the vector of its bindings, the head of
+    /// a call of an operator.
+    #[default]
+    Other,
+    /// A leaf that is no name.
+    Literal,
+    /// A name, or a field path that begins with one (LET-07): this use.
+    Name(usize),
+    /// A call of an operator over the other children.
+    Operator(Op),
+    /// A call of the value of a name (20-expressions): the use at its head.
+    Apply(usize),
+    /// A body: a `let` or a `do` (LET-05, LET-14). The expressions of the bindings, then those of
+    /// the body.
+    Body { bound: Vec<usize>, body: Vec<usize> },
+    /// An `if` with its condition and two branches (IF-01).
+    If {
+        condition: usize,
+        then: usize,
+        otherwise: usize,
+    },
+    /// A `prev` (PREV-01): what it looks back at, and its start value; without one it is an
+    /// error (`E-ZUSTAND-02`).
+    Prev {
+        target: Target,
+        start: Option<usize>,
+    },
+    /// A `reset-when` with its condition and its body (RESET-01).
+    ResetWhen { condition: usize, body: Vec<usize> },
+    /// An `every-when` with its condition and its body (EVERY-01), and the branch of an `if` it
+    /// stands in, if it stands in one. An `every` is one whose condition is the `pulse-every`
+    /// at the place of its `n` (REWRITE-02).
+    EveryWhen {
+        condition: usize,
+        body: Vec<usize>,
+        branch: Option<usize>,
+    },
+    /// A `pulse-every` that counts to `n` (EVERY-14): the call, or the `n` of an `every`.
+    Pulse(u32),
+    /// `(entered?)`: the branch of an `if` that is its context, none on the top level
+    /// (ENTER-02, ENTER-03), and the innermost `every-when` in whose body it stands inside that
+    /// context (ENTER-08).
+    Entered {
+        branch: Option<usize>,
+        reader: Option<usize>,
+    },
+    /// A call of `(entered?)` or `pulse-every` with arguments it does not take (DEFOP-34).
+    Misused,
+    /// Not written as its form says (FORM-01), or without an argument it needs (DEFOP-34).
+    Broken,
+}
+
+/// What a `prev` looks back at.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Target {
+    /// A name, or a field path that begins with one: this use. The cell is that of the name,
+    /// one for all who look back at it (PREV-02, PREV-04). The model gives a field path a cell of
+    /// its own (#312); the engine never computes one, as no type it has holds a field.
+    Name(usize),
+    /// Any other expression: the cell is at the place of the `prev` (PREV-02).
+    Expression(usize),
+}
+
+/// A name a `let` binds.
+#[derive(Debug)]
+pub(crate) struct Binding {
+    /// The leaf of the name.
+    pub(crate) name: usize,
+    /// Its `let`.
+    form: usize,
+    /// A `prev` looks back at it: it has a cell.
+    pub(crate) looked: bool,
+    /// Its expression.
+    pub(crate) expression: usize,
+    /// The binding in whose expression its `let` stands.
+    outer: Option<usize>,
+    /// Another binding of the same `let` has this name (LET-02).
+    pub(crate) twice: Option<usize>,
+}
+
+/// A reference of a name to a binding.
+#[derive(Debug)]
+pub(crate) struct Use {
+    /// The leaf.
+    pub(crate) node: usize,
+    pub(crate) binding: usize,
+    /// The binding comes later than the reference (LET-03).
+    pub(crate) forward: bool,
+    /// It is what a `prev` looks back at: no path of this tick goes over it (CYCLE-01).
+    in_prev: bool,
+    /// A `prev` stands between the reference and the binding whose expression it is in.
+    under_prev: bool,
+    /// It can mean the later name of a `let` or one further out (LET-04).
+    pub(crate) ambiguous: bool,
+    /// The binding whose expression the reference is in; none in a body of `main` and under `_`
+    /// (LET-09).
+    owner: Option<usize>,
+    /// The innermost binding in whose expression the reference stands, also over `_`.
+    enclosing: Option<usize>,
+}
+
+/// A program of which the engine lacks no part, with its names resolved.
+#[derive(Debug)]
+pub(crate) struct Scoped {
+    pub(crate) roles: Vec<Role>,
+    /// The expressions, each after what stands in it, and what stands before before what follows.
+    pub(crate) order: Vec<usize>,
+    pub(crate) bindings: Vec<Binding>,
+    pub(crate) uses: Vec<Use>,
+    /// For each binding, whether it lies on a circle.
+    pub(crate) on_circle: Vec<bool>,
+    /// The findings that need no types.
+    pub(crate) findings: Vec<Finding>,
+    /// Findings of one code in one line that are several for sure: a warning for each `prev` over
+    /// an expression without a name (PREV-05), an `E-REIN-05` for each further place (PURE-09).
+    pub(crate) repeated: Vec<Finding>,
+    /// For the expression of a binding, whether it is computed with its `let` although no one may
+    /// read it: a cell of its name, or one that arises in it, runs (INCR-01, INCR-27).
+    pub(crate) eager: Vec<bool>,
+    /// Why the findings cannot be given: no rule says what they are.
+    pub(crate) unstated: Option<&'static str>,
+    /// For each node the place after the last node in it: the nodes are numbered in reading
+    /// order, so what lies in a node is a range.
+    pub(crate) ends: Vec<usize>,
+    /// For the expression of a binding with a cell, the leaf of its name.
+    cell_names: Vec<Option<usize>>,
+}
+
+impl Scoped {
+    /// The place of the cell that the value of this expression goes into: the name it is bound
+    /// to, where a `prev` looks back at that name.
+    pub(crate) fn cell_of(&self, expression: usize) -> Option<usize> {
+        self.cell_names[expression]
+    }
+}
+
+/// Where a part of the walk stands.
+#[derive(Clone, Copy, Default)]
+struct Context {
+    owner: Option<usize>,
+    enclosing: Option<usize>,
+    under_prev: bool,
+    /// The innermost branch of an `if` around.
+    branch: Option<usize>,
+    /// The innermost `every-when` inside that branch in whose body the walk is.
+    reader: Option<usize>,
+}
+
+enum Step {
+    Enter(usize, Context),
+    Leave(usize),
+    /// The expressions of this many pairs of a `let` are behind.
+    Ready(usize, usize),
+    Body(usize),
+    Exit(usize),
+    /// What follows is in the start value that begins with this node.
+    Start(usize),
+    /// The start value is behind.
+    Started,
+}
+
+/// A `let` the walk is in.
+struct Frame {
+    /// The number of pairs whose names have their value (LET-06).
+    ready: usize,
+    in_body: bool,
+    /// The names it binds, with their bindings.
+    names: Vec<usize>,
+}
+
+/// The pairs of name and expression of a `let`, and its body.
+struct Parts {
+    pairs: Vec<(usize, usize)>,
+    body: Vec<usize>,
+}
+
+/// What a circle holds.
+struct Circle {
+    /// Its binding in the first line.
+    first: usize,
+    members: usize,
+    /// The references among its members.
+    references: HashSet<(usize, usize)>,
+}
+
+struct Walk<'t, 'a> {
+    tree: &'t Tree<'a>,
+    out: Scoped,
+    frames: Vec<Frame>,
+    /// For each name the bindings of it in sight, the innermost last: frame, pair, binding.
+    sight: HashMap<&'a str, Vec<(usize, usize, usize)>>,
+    steps: Vec<Step>,
+    /// The start values the walk is in, the outermost first.
+    starts: Vec<usize>,
+    /// How many `E-REIN-05` there are.
+    in_starts: usize,
+}
+
+fn finding(code: &str, line: u32) -> Finding {
+    Finding {
+        code: code.to_string(),
+        line,
+    }
+}
+
+impl<'t, 'a> Walk<'t, 'a> {
+    fn leaf(&self, node: usize) -> Option<&'a str> {
+        match self.tree.nodes()[node].item {
+            Item::Leaf(text) => Some(text),
+            Item::Seq { .. } => None,
+        }
+    }
+
+    fn line(&self, node: usize) -> u32 {
+        self.tree.nodes()[node].line
+    }
+
+    fn unstated(&mut self, reason: &'static str) {
+        self.out.unstated.get_or_insert(reason);
+    }
+
+    /// The use a name makes, or none where no `let` in sight binds it. What a `prev` looks back
+    /// at means the innermost `let` that binds the name, also where its binding comes later
+    /// (LET-03, LET-04).
+    fn resolve(
+        &mut self,
+        node: usize,
+        name: &str,
+        context: Context,
+        in_prev: bool,
+    ) -> Option<usize> {
+        let entries = self.sight.get(name)?;
+        let (mut ready, mut later, mut both) = (None, None, false);
+        let mut ambiguous = false;
+        if in_prev {
+            let &(innermost, ..) = entries.last()?;
+            let first = entries.partition_point(|&(frame, ..)| frame < innermost);
+            let &(frame, pair, binding) = &entries[first];
+            if pair < self.frames[frame].ready {
+                ready = Some((frame, binding));
+            } else {
+                later = Some((frame, binding));
+                ambiguous = first > 0;
+            }
+        } else {
+            for &(frame, pair, binding) in entries.iter().rev() {
+                if pair < self.frames[frame].ready {
+                    ready = Some((frame, binding));
+                    break;
+                }
+                match later {
+                    None => later = Some((frame, binding)),
+                    Some((inner, _)) => both |= inner != frame,
+                }
+            }
+        }
+        let forward = ready.is_none() && !ambiguous;
+        let (frame, binding) = ready.or(later)?;
+        if forward && both {
+            self.unstated(CIRCLE);
+        }
+        // Which of two bindings of one name is meant, no rule says (LET-02 names only the error).
+        if self.out.bindings[binding].twice.is_some() && !self.frames[frame].in_body {
+            self.unstated(NAMES);
+        }
+        self.out.uses.push(Use {
+            node,
+            binding,
+            forward,
+            in_prev,
+            under_prev: context.under_prev,
+            ambiguous,
+            owner: context.owner,
+            enclosing: context.enclosing,
+        });
+        Some(self.out.uses.len() - 1)
+    }
+
+    fn walk(&mut self) -> Result<(), &'static str> {
+        while let Some(step) = self.steps.pop() {
+            match step {
+                Step::Enter(node, context) => self.enter(node, context)?,
+                Step::Leave(node) => self.out.order.push(node),
+                Step::Ready(frame, pairs) => self.frames[frame].ready = pairs,
+                Step::Body(frame) => self.frames[frame].in_body = true,
+                Step::Start(start) => self.starts.push(start),
+                Step::Started => {
+                    self.starts.pop();
+                }
+                Step::Exit(frame) => {
+                    for binding in std::mem::take(&mut self.frames[frame].names) {
+                        let name = self.leaf(self.out.bindings[binding].name).expect("a name");
+                        self.sight.get_mut(name).expect("it is in sight").pop();
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn enter(&mut self, node: usize, context: Context) -> Result<(), &'static str> {
+        let tree = self.tree;
+        let (bracket, children) = match &tree.nodes()[node].item {
+            Item::Leaf(text) => return self.name_or_value(node, text, context),
+            Item::Seq { bracket, children } => (*bracket, children),
+        };
+        match bracket {
+            Bracket::Square => return Err(part::COLLECTIONS),
+            Bracket::Curly => return Err(part::MAPS),
+            Bracket::Round => {}
+        }
+        let Some(head) = children.first().and_then(|&k| self.leaf(k)) else {
+            return Err(part::HEADLESS);
+        };
+        match leaf::kind(head) {
+            Kind::Name => {}
+            // A field path at the head is no name that a `let` binds (20-expressions).
+            Kind::FieldPath => return Err(part::UNKNOWN),
+            _ => return Err(part::HEADLESS),
+        }
+        // A core form is meant at the head whatever is bound (LET-10); every other name is a name
+        // like any other, and a binding hides it (LET-08, LET-11).
+        if !CORE_FORMS.contains(&head)
+            && let Some(used) = self.resolve(children[0], head, context, false)
+        {
+            self.out.roles[node] = Role::Apply(used);
+            self.children(node, &children[1..], context);
+            return Ok(());
+        }
+        match head {
+            "let" => self.binding_form(node, children, context),
+            "if" => {
+                self.condition_form(node, children, context);
+                Ok(())
+            }
+            "prev" => self.state_form(node, children, context),
+            "reset-when" | "every-when" => {
+                self.renewing_form(node, head, children, context);
+                Ok(())
+            }
+            "every" => self.every_form(node, children, context),
+            "pulse-every" => self.pulse_call(node, children, context),
+            "entered?" => self.entered_call(node, children, context),
+            // (do a …) stands for (let [] a …) (LET-14).
+            "do" if children.len() > 1 => {
+                self.out.roles[node] = Role::Body {
+                    bound: Vec::new(),
+                    body: children[1..].to_vec(),
+                };
+                self.children(node, &children[1..], context);
+                Ok(())
+            }
+            "do" => {
+                self.broken(node, "E-AUFRUF-01");
+                Ok(())
+            }
+            _ => match Op::of(head) {
+                Some(op) => {
+                    self.out.roles[node] = Role::Operator(op);
+                    self.children(node, &children[1..], context);
+                    Ok(())
+                }
+                None => Err(part::of_head(head)),
+            },
+        }
+    }
+
+    fn children(&mut self, node: usize, children: &[usize], context: Context) {
+        self.steps.push(Step::Leave(node));
+        for &child in children.iter().rev() {
+            self.steps.push(Step::Enter(child, context));
+        }
+    }
+
+    fn name_or_value(
+        &mut self,
+        node: usize,
+        text: &'a str,
+        context: Context,
+    ) -> Result<(), &'static str> {
+        let name = match leaf::kind(text) {
+            Kind::Name => text,
+            // A field path refers to the name before its first point (LET-07).
+            Kind::FieldPath => {
+                let before = text.split('.').next().unwrap_or("");
+                if before.is_empty() || leaf::kind(before) != Kind::Name {
+                    return Err(part::NAMELESS_PATH);
+                }
+                before
+            }
+            Kind::Blank => return Err(part::HOLES),
+            _ => {
+                self.out.roles[node] = Role::Literal;
+                self.out.order.push(node);
+                return Ok(());
+            }
+        };
+        match self.resolve(node, name, context, false) {
+            Some(used) => {
+                self.out.roles[node] = Role::Name(used);
+                self.out.order.push(node);
+                Ok(())
+            }
+            // What a name means that nothing binds, the part of its name says.
+            None => Err(part::of_head(name)),
+        }
+    }
+
+    /// A form that is not written as its chapter says, or lacks an argument: a finding, and
+    /// nothing under it is read.
+    fn broken(&mut self, node: usize, code: &str) {
+        self.out.roles[node] = Role::Broken;
+        self.out.order.push(node);
+        self.out.findings.push(finding(code, self.line(node)));
+    }
+
+    /// An `if` has its condition and two branches (IF-01); every one is read (IF-03).
+    fn condition_form(&mut self, node: usize, children: &[usize], context: Context) {
+        let items = &children[1..];
+        if let &[condition, then, otherwise] = items {
+            self.out.roles[node] = Role::If {
+                condition,
+                then,
+                otherwise,
+            };
+            self.one_line(node, items);
+            self.steps.push(Step::Leave(node));
+            for &branch in [otherwise, then].iter() {
+                let inside = Context {
+                    branch: Some(branch),
+                    reader: None,
+                    ..context
+                };
+                self.steps.push(Step::Enter(branch, inside));
+            }
+            self.steps.push(Step::Enter(condition, context));
+            return;
+        }
+        self.broken(node, "E-FORM-02");
+        self.one_line(node, items);
+        // No rule says what the checker reports in an `if` that is not written as one; only
+        // where it holds values alone, and a `Bool` first, there is nothing it could report.
+        let plain = items.iter().enumerate().all(|(k, &item)| {
+            self.leaf(item).is_some_and(|text| match leaf::kind(text) {
+                Kind::Bool => true,
+                Kind::Number | Kind::String | Kind::Keyword => k > 0,
+                _ => false,
+            })
+        });
+        if !plain {
+            self.unstated(FINDINGS_ON_PREV_AND_IF);
+        }
+    }
+
+    /// `reset-when` and `every-when` have a condition and a body (RESET-01, EVERY-01, FORM-01).
+    fn renewing_form(&mut self, node: usize, head: &str, children: &[usize], context: Context) {
+        let [_, condition, body @ ..] = children else {
+            return self.malformed(node, "E-FORM-03", &children[1..]);
+        };
+        let (condition, body) = (*condition, body.to_vec());
+        if body.is_empty() {
+            return self.malformed(node, "E-FORM-03", &children[1..]);
+        }
+        let every = head == "every-when";
+        self.out.roles[node] = if every {
+            self.state_in_a_start(node, self.starts.len(), self.all_in_line(node, children));
+            Role::EveryWhen {
+                condition,
+                body: body.clone(),
+                branch: context.branch,
+            }
+        } else {
+            Role::ResetWhen {
+                condition,
+                body: body.clone(),
+            }
+        };
+        let inside = Context {
+            reader: if every { Some(node) } else { context.reader },
+            ..context
+        };
+        self.steps.push(Step::Leave(node));
+        for &expression in body.iter().rev() {
+            self.steps.push(Step::Enter(expression, inside));
+        }
+        self.steps.push(Step::Enter(condition, context));
+    }
+
+    /// `(every n k)` is `(every-when (pulse-every n) k)`, the body at its written places and the
+    /// beat at the place of `n` (REWRITE-01, REWRITE-02).
+    fn every_form(
+        &mut self,
+        node: usize,
+        children: &[usize],
+        context: Context,
+    ) -> Result<(), &'static str> {
+        let [_, count, body @ ..] = children else {
+            self.unstated(RENEWED);
+            self.malformed(node, "E-FORM-03", &children[1..]);
+            return Ok(());
+        };
+        if body.is_empty() {
+            // FORM-01 speaks of the core forms, and `every` is none.
+            self.unstated(RENEWED);
+            self.malformed(node, "E-FORM-03", &children[1..]);
+            return Ok(());
+        }
+        let count = *count;
+        let n = self.counted(count)?;
+        let one_line = self.all_in_line(node, children);
+        self.out.roles[count] = Role::Pulse(n);
+        self.out.roles[node] = Role::EveryWhen {
+            condition: count,
+            body: body.to_vec(),
+            branch: context.branch,
+        };
+        // Its run is state (EVERY-03), and so is the count of its beat (EVERY-14).
+        self.state_in_a_start(node, self.starts.len(), one_line);
+        self.state_in_a_start(count, self.starts.len(), one_line);
+        let inside = Context {
+            reader: Some(node),
+            ..context
+        };
+        self.steps.push(Step::Leave(node));
+        for &expression in body.iter().rev() {
+            self.steps.push(Step::Enter(expression, inside));
+        }
+        self.steps.push(Step::Leave(count));
+        Ok(())
+    }
+
+    /// The `n` of a `pulse-every`: an `Int` of at least 1 in the text. What else it may be, the
+    /// question NR-88 asks.
+    fn counted(&self, node: usize) -> Result<u32, &'static str> {
+        self.leaf(node)
+            .filter(|text| leaf::kind(text) == Kind::Number)
+            .and_then(|text| text.parse::<i32>().ok())
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|&n| n >= 1)
+            .ok_or(part::PULSE_COUNT)
+    }
+
+    /// `(pulse-every n)` takes `n`, and `:phase`, which is the library's (EVERY-14).
+    fn pulse_call(
+        &mut self,
+        node: usize,
+        children: &[usize],
+        context: Context,
+    ) -> Result<(), &'static str> {
+        match children {
+            [_, count] => {
+                let n = self.counted(*count)?;
+                self.out.roles[node] = Role::Pulse(n);
+                self.out.order.push(node);
+                self.state_in_a_start(node, self.starts.len(), self.all_in_line(node, children));
+                Ok(())
+            }
+            [_, _, phase, _] if self.leaf(*phase) == Some(":phase") => Err(part::LIBRARY),
+            _ => {
+                // What such a call counts, no rule says, so it is state nowhere.
+                if !self.starts.is_empty() {
+                    self.unstated(RENEWED);
+                }
+                self.misused(node, children, context);
+                Ok(())
+            }
+        }
+    }
+
+    /// `(entered?)` takes no argument (ENTER-01, DEFOP-34). In a branch of a start value it is
+    /// state of its own (ENTER-09).
+    fn entered_call(
+        &mut self,
+        node: usize,
+        children: &[usize],
+        context: Context,
+    ) -> Result<(), &'static str> {
+        if children.len() > 1 {
+            self.misused(node, children, context);
+            return Ok(());
+        }
+        self.out.roles[node] = Role::Entered {
+            branch: context.branch,
+            reader: context.reader,
+        };
+        self.out.order.push(node);
+        // The starts that the branch stands in.
+        let places = context.branch.map_or(0, |branch| {
+            self.starts.partition_point(|&start| start < branch)
+        });
+        self.state_in_a_start(node, places, self.all_in_line(node, children));
+        Ok(())
+    }
+
+    /// A call of a built-in value or function with arguments it does not take: `E-AUFRUF-01`.
+    /// What the checker reports in arguments that are more than values, no rule says.
+    fn misused(&mut self, node: usize, children: &[usize], context: Context) {
+        let plain = children[1..].iter().all(|&item| {
+            self.leaf(item).is_some_and(|text| {
+                matches!(
+                    leaf::kind(text),
+                    Kind::Bool | Kind::Number | Kind::String | Kind::Keyword
+                )
+            })
+        });
+        if !plain || !self.all_in_line(node, children) || context.under_prev {
+            self.unstated(RENEWED);
+        }
+        self.out.roles[node] = Role::Misused;
+        self.out.order.push(node);
+        self.out
+            .findings
+            .push(finding("E-AUFRUF-01", self.line(node)));
+    }
+
+    /// A form not written as one. No rule says what the checker reports under it, so only where
+    /// it holds nothing, or a `Bool`, is there nothing it could report.
+    fn malformed(&mut self, node: usize, code: &str, items: &[usize]) {
+        self.broken(node, code);
+        let plain = items.len() <= 1
+            && items.iter().all(|&item| {
+                self.leaf(item)
+                    .is_some_and(|text| leaf::kind(text) == Kind::Bool)
+            });
+        if !plain || !self.all_in_line(node, items) {
+            self.unstated(RENEWED);
+        }
+    }
+
+    fn all_in_line(&self, node: usize, parts: &[usize]) -> bool {
+        parts.iter().all(|&k| self.line(k) == self.line(node))
+    }
+
+    /// Stops where a finding on this form has no sure line: its parts begin in other lines.
+    fn one_line(&mut self, node: usize, parts: &[usize]) {
+        let broken = matches!(self.out.roles[node], Role::Broken);
+        if broken && parts.iter().any(|&k| self.line(k) != self.line(node)) {
+            self.unstated(FINDINGS_ON_PREV_AND_IF);
+        }
+    }
+
+    /// `(prev e start)` (PREV-01). With more than these, it is a rewrite (`40-state`).
+    fn state_form(
+        &mut self,
+        node: usize,
+        children: &[usize],
+        context: Context,
+    ) -> Result<(), &'static str> {
+        let (target, start) = match children {
+            [_] => {
+                self.broken(node, "E-FORM-03");
+                return Ok(());
+            }
+            [_, target] => (*target, None),
+            [_, target, start] => (*target, Some(*start)),
+            _ => return Err(part::REWRITES),
+        };
+        let inside = Context {
+            under_prev: true,
+            ..context
+        };
+        let one_line = children.iter().all(|&k| self.line(k) == self.line(node));
+        // A bare name or a field path is what the `prev` looks back at; anything else is an
+        // expression without a name (PREV-02, PREV-05).
+        let name = match self.leaf(target).map(|text| (text, leaf::kind(text))) {
+            Some((text, Kind::Name)) => Some(text),
+            Some((text, Kind::FieldPath)) => {
+                let before = text.split('.').next().unwrap_or("");
+                if before.is_empty() || leaf::kind(before) != Kind::Name {
+                    return Err(part::NAMELESS_PATH);
+                }
+                Some(before)
+            }
+            Some((_, Kind::Blank)) => return Err(part::HOLES),
+            _ => None,
+        };
+        let looked = match name {
+            Some(name) => {
+                let Some(used) = self.resolve(target, name, context, true) else {
+                    return Err(part::of_head(name));
+                };
+                let binding = self.out.uses[used].binding;
+                self.out.bindings[binding].looked = true;
+                if self.out.uses[used].ambiguous {
+                    if !one_line {
+                        self.unstated(FINDINGS_ON_PREV_AND_IF);
+                    }
+                    self.out
+                        .findings
+                        .push(finding("E-NAME-03", self.line(target)));
+                }
+                Target::Name(used)
+            }
+            None => {
+                if !one_line {
+                    self.unstated(FINDINGS_ON_PREV_AND_IF);
+                }
+                self.out
+                    .repeated
+                    .push(finding("W-ZUSTAND-03", self.line(node)));
+                Target::Expression(target)
+            }
+        };
+        if start.is_none() {
+            if !one_line {
+                self.unstated(FINDINGS_ON_PREV_AND_IF);
+            }
+            self.out
+                .findings
+                .push(finding("E-ZUSTAND-02", self.line(node)));
+        }
+        // A cell that arises in a start value: that of a `prev` without a name, or of a name
+        // bound in it.
+        let places = match looked {
+            Target::Expression(_) => self.starts.len(),
+            Target::Name(used) => {
+                let form = self.out.bindings[self.out.uses[used].binding].form;
+                self.starts.partition_point(|&start| start <= form)
+            }
+        };
+        self.state_in_a_start(node, places, one_line);
+        self.out.roles[node] = Role::Prev {
+            target: looked,
+            start,
+        };
+        self.steps.push(Step::Leave(node));
+        if let Some(start) = start {
+            self.steps.push(Step::Started);
+            self.steps.push(Step::Enter(start, inside));
+            self.steps.push(Step::Start(start));
+        }
+        if let Target::Expression(target) = looked {
+            self.steps.push(Step::Enter(target, inside));
+        }
+        Ok(())
+    }
+
+    /// A start value has no state of its own (PREV-06, EVERY-03, ENTER-09): the state that arises
+    /// at `node` has its finding, one for each of the `places` start values it arises in (PURE-09).
+    fn state_in_a_start(&mut self, node: usize, places: usize, one_line: bool) {
+        if places == 0 {
+            return;
+        }
+        if places > MOST_IN_STARTS - self.in_starts {
+            self.unstated(MANY_FINDINGS);
+            return;
+        }
+        self.in_starts += places;
+        if !one_line {
+            let prev = matches!(self.out.roles[node], Role::Prev { .. } | Role::Other);
+            self.unstated(if prev {
+                FINDINGS_ON_PREV_AND_IF
+            } else {
+                RENEWED
+            });
+        }
+        let found = finding("E-REIN-05", self.line(node));
+        for _ in 1..places {
+            self.out.repeated.push(found.clone());
+        }
+        self.out.findings.push(found);
+    }
+
+    /// The pairs and the body of a `let` that is written as one (LET-01, LET-13).
+    fn parts(&self, children: &[usize]) -> Option<Parts> {
+        let [_, vector, body @ ..] = children else {
+            return None;
+        };
+        let Item::Seq {
+            bracket: Bracket::Square,
+            children: entries,
+        } = &self.tree.nodes()[*vector].item
+        else {
+            return None;
+        };
+        let named = entries.iter().step_by(2).all(|&k| {
+            self.leaf(k)
+                .is_some_and(|text| matches!(leaf::kind(text), Kind::Name | Kind::Blank))
+        });
+        if body.is_empty() || !entries.len().is_multiple_of(2) || !named {
+            return None;
+        }
+        let expressions = entries.iter().skip(1).step_by(2);
+        Some(Parts {
+            pairs: entries
+                .iter()
+                .step_by(2)
+                .copied()
+                .zip(expressions.copied())
+                .collect(),
+            body: body.to_vec(),
+        })
+    }
+
+    /// What a form that is not written as one holds: no rule says whether the checker reports
+    /// anything in it, so where it holds what could bring a finding if it were read as a `let`,
+    /// the engine stops: a name twice among the names of its vector (LET-02), an expression in
+    /// its body before the last (LET-12), a name where an expression of the vector stands
+    /// (LET-03, CYCLE-01), and anywhere a call, the name of a core form (LET-10) or a leaf that
+    /// is no value.
+    fn hidden(&mut self, children: &[usize]) {
+        if children.len() > 3 {
+            self.unstated(NAMES);
+        }
+        // Each node still to see, and whether it stands where an expression of the vector does.
+        let mut todo = Vec::new();
+        for (k, &child) in children.iter().enumerate().skip(1) {
+            match &self.tree.nodes()[child].item {
+                Item::Seq {
+                    bracket: Bracket::Square,
+                    children: entries,
+                } if k == 1 => {
+                    let mut names = HashSet::new();
+                    let twice = entries.iter().step_by(2).any(|&e| {
+                        self.leaf(e)
+                            .is_some_and(|text| text != "_" && !names.insert(text))
+                    });
+                    if twice {
+                        self.unstated(NAMES);
+                    }
+                    todo.extend(entries.iter().enumerate().map(|(i, &e)| (e, i % 2 == 1)));
+                }
+                _ => todo.push((child, false)),
+            }
+        }
+        while let Some((node, expression)) = todo.pop() {
+            match &self.tree.nodes()[node].item {
+                Item::Leaf(text) => {
+                    let plain = match leaf::kind(text) {
+                        Kind::Number | Kind::Bool | Kind::String | Kind::Keyword | Kind::Blank => {
+                            true
+                        }
+                        Kind::Name => !expression && !CORE_FORMS.contains(text),
+                        _ => false,
+                    };
+                    if !plain {
+                        self.unstated(NAMES);
+                    }
+                }
+                Item::Seq {
+                    bracket: Bracket::Square,
+                    children,
+                } => todo.extend(children.iter().map(|&k| (k, expression))),
+                Item::Seq { .. } => self.unstated(NAMES),
+            }
+        }
+    }
+
+    fn binding_form(
+        &mut self,
+        node: usize,
+        children: &[usize],
+        context: Context,
+    ) -> Result<(), &'static str> {
+        let Some(Parts { pairs, body }) = self.parts(children) else {
+            self.broken(node, "E-FORM-03");
+            self.hidden(children);
+            return Ok(());
+        };
+        let frame = self.frames.len();
+        let mut names = Vec::new();
+        let mut bound: HashMap<&str, (usize, u32)> = HashMap::new();
+        let mut contexts = vec![
+            Context {
+                owner: None,
+                under_prev: false,
+                ..context
+            };
+            pairs.len()
+        ];
+        for (pair, &(name, expression)) in pairs.iter().enumerate() {
+            let text = self.leaf(name).expect("a name or _");
+            // _ binds nothing (LET-09), and its expression belongs to no binding.
+            if leaf::kind(text) == Kind::Blank {
+                continue;
+            }
+            let binding = self.out.bindings.len();
+            self.out.bindings.push(Binding {
+                name,
+                expression,
+                form: node,
+                looked: false,
+                outer: context.enclosing,
+                twice: None,
+            });
+            contexts[pair] = Context {
+                owner: Some(binding),
+                enclosing: Some(binding),
+                under_prev: false,
+                ..context
+            };
+            names.push(binding);
+            self.sight
+                .entry(text)
+                .or_default()
+                .push((frame, pair, binding));
+            let line = self.line(name);
+            if CORE_FORMS.contains(&text) {
+                // LET-10 says "at the binding"; its name and its expression may stand in two lines.
+                if line != self.line(expression) {
+                    self.unstated(LINE_OF_A_FINDING);
+                }
+                self.out.findings.push(finding("E-NAME-04", line));
+            }
+            match bound.get_mut(text) {
+                None => {
+                    bound.insert(text, (binding, 1));
+                }
+                Some((first, count)) => {
+                    let first = *first;
+                    *count += 1;
+                    // Of three bindings of a name, how many findings there are, no rule says.
+                    if *count > 2 {
+                        self.unstated(NAMES);
+                    }
+                    self.out.bindings[first].twice = Some(binding);
+                    self.out.bindings[binding].twice = Some(first);
+                    // LET-02 names no line; the name and its expression may stand in two.
+                    if line != self.line(expression) {
+                        self.unstated(LINE_OF_A_FINDING);
+                    }
+                    self.out.findings.push(finding("E-NAME-02", line));
+                }
+            }
+        }
+        self.out.roles[node] = Role::Body {
+            bound: pairs.iter().map(|p| p.1).collect(),
+            body: body.clone(),
+        };
+        self.frames.push(Frame {
+            ready: 0,
+            in_body: false,
+            names,
+        });
+        self.steps.push(Step::Exit(frame));
+        self.steps.push(Step::Leave(node));
+        for &expression in body.iter().rev() {
+            self.steps.push(Step::Enter(expression, context));
+        }
+        self.steps.push(Step::Body(frame));
+        for (pair, &(_, expression)) in pairs.iter().enumerate().rev() {
+            self.steps.push(Step::Ready(frame, pair + 1));
+            self.steps.push(Step::Enter(expression, contexts[pair]));
+        }
+        Ok(())
+    }
+
+    /// The findings that need the whole graph: circles and references that look forward.
+    fn circles(&mut self) {
+        let count = self.out.bindings.len();
+        // A binding needs what a reference in its own expression means (CYCLE-01).
+        let mut own = vec![Vec::new(); count];
+        // The graph in which a binding also needs what stands anywhere in its expression.
+        let mut all = vec![Vec::new(); count];
+        // The graph without what a `prev` computes, apart from the bare name it looks back at.
+        let mut direct = vec![Vec::new(); count];
+        for used in self.out.uses.iter().filter(|used| !used.in_prev) {
+            if let Some(owner) = used.owner {
+                own[owner].push(used.binding);
+                if !used.under_prev {
+                    direct[owner].push(used.binding);
+                }
+            }
+            if let Some(enclosing) = used.enclosing {
+                all[enclosing].push(used.binding);
+            }
+        }
+        for (binding, of) in self.out.bindings.iter().enumerate() {
+            if let Some(outer) = of.outer {
+                all[outer].push(binding);
+            }
+        }
+        let circle = circles(&own);
+        if circle != circles(&all) {
+            self.unstated(CIRCLE);
+        } else if circle != circles(&direct) {
+            self.unstated(CIRCLE_THROUGH_PREV);
+        }
+        self.out.on_circle = circle.iter().map(Option::is_some).collect();
+
+        // Each circle with its first binding by line and what runs through it.
+        let mut found: HashMap<usize, Circle> = HashMap::new();
+        for (binding, group) in circle.iter().enumerate() {
+            let Some(group) = *group else { continue };
+            let entry = found.entry(group).or_insert_with(|| Circle {
+                first: binding,
+                members: 0,
+                references: HashSet::new(),
+            });
+            if self.line(self.out.bindings[binding].name)
+                < self.line(self.out.bindings[entry.first].name)
+            {
+                entry.first = binding;
+            }
+            entry.members += 1;
+            for &needed in &own[binding] {
+                if circle[needed] == Some(group) {
+                    entry.references.insert((binding, needed));
+                }
+            }
+        }
+        let mut found: Vec<Circle> = found.into_values().collect();
+        found.sort_unstable_by_key(|circle| circle.first);
+        for circle in found {
+            // More references than bindings: more than one circle runs through them.
+            if circle.references.len() > circle.members {
+                self.unstated(CIRCLE);
+            }
+            let binding = &self.out.bindings[circle.first];
+            let line = self.line(binding.name);
+            if line != self.line(binding.expression) {
+                self.unstated(LINE_OF_A_FINDING);
+            }
+            self.out.findings.push(finding("E-KAUSAL-01", line));
+        }
+
+        // A reference that looks forward is an error (LET-03), unless it lies on a circle, which
+        // is reported instead (CYCLE-02).
+        let mut forward = Vec::new();
+        let mut between = false;
+        for used in self
+            .out
+            .uses
+            .iter()
+            .filter(|used| used.forward && !used.in_prev)
+        {
+            let from = used.owner.and_then(|owner| circle[owner]);
+            let to = circle[used.binding];
+            if from.is_some() && from == to {
+                continue;
+            }
+            between |= from.is_some() && to.is_some();
+            forward.push(finding("E-NAME-01", self.tree.nodes()[used.node].line));
+        }
+        if between {
+            self.unstated(CIRCLE);
+        }
+        self.out.findings.append(&mut forward);
+    }
+}
+
+/// For each expression of a binding, whether state runs with it (INCR-01, INCR-27): a `prev`
+/// looks back at its name, or state arises in it: a cell at a `prev` over an expression or at one
+/// over a name bound in it, the run of an `every-when`, the count of a `pulse-every`, or the bit
+/// of a branch in which `(entered?)` stands.
+///
+/// A `reset-when` with `(entered?)` in its body counts too. No rule says that state runs there; the
+/// model computes such a binding, and computing it can only stop where the model stops.
+fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
+    let nodes = tree.nodes();
+    let mut watched = vec![false; nodes.len()];
+    for role in &scoped.roles {
+        if let Role::Entered {
+            branch: Some(branch),
+            ..
+        } = *role
+        {
+            watched[branch] = true;
+        }
+    }
+    // For each node the cells in it: 0 for none, else one more than the innermost `let` a cell
+    // belongs to, or the greatest number for state of the node itself. The nodes are numbered in
+    // reading order, so a `let` inside a node has a greater number than the node, and one around
+    // it a smaller one.
+    let mut cells = vec![0usize; nodes.len()];
+    let mut entered = vec![false; nodes.len()];
+    for id in (0..nodes.len()).rev() {
+        let mut most = match scoped.roles[id] {
+            Role::Prev {
+                target: Target::Expression(_),
+                ..
+            }
+            | Role::EveryWhen { .. }
+            | Role::Pulse(_) => usize::MAX,
+            Role::Prev {
+                target: Target::Name(used),
+                ..
+            } => scoped.bindings[scoped.uses[used].binding].form + 1,
+            Role::If {
+                then, otherwise, ..
+            } if watched[then] || watched[otherwise] => usize::MAX,
+            _ => 0,
+        };
+        entered[id] = matches!(scoped.roles[id], Role::Entered { .. });
+        if let Item::Seq { children, .. } = &nodes[id].item {
+            most = children.iter().fold(most, |most, &k| most.max(cells[k]));
+            entered[id] |= children.iter().any(|&k| entered[k]);
+        }
+        if let Role::ResetWhen { body, .. } = &scoped.roles[id]
+            && body.iter().any(|&k| entered[k])
+        {
+            most = usize::MAX;
+        }
+        cells[id] = most;
+    }
+    let mut eager = vec![false; nodes.len()];
+    for role in &scoped.roles {
+        if let Role::Body { bound, .. } = role {
+            for &expression in bound {
+                eager[expression] = cells[expression] > expression;
+            }
+        }
+    }
+    for binding in &scoped.bindings {
+        eager[binding.expression] |= binding.looked;
+    }
+    eager
+}
+
+/// For each node the place after the last node in it. Found once: a walk down for each
+/// `reset-when` in each tick would make a tick quadratic in the depth of a program.
+fn ends(tree: &Tree<'_>) -> Vec<usize> {
+    let nodes = tree.nodes();
+    let mut ends = vec![0; nodes.len()];
+    for id in (0..nodes.len()).rev() {
+        ends[id] = match &nodes[id].item {
+            Item::Seq { children, .. } => children.last().map_or(id + 1, |&last| ends[last]),
+            Item::Leaf(_) => id + 1,
+        };
+    }
+    ends
+}
+
+/// For each node of a graph the circle it lies on, named by one of its members; none for a node
+/// on no circle. Tarjan's way through the strongly connected parts, with a stack of its own.
+fn circles(edges: &[Vec<usize>]) -> Vec<Option<usize>> {
+    let count = edges.len();
+    let (mut number, mut low) = (vec![usize::MAX; count], vec![0; count]);
+    let (mut open, mut is_open) = (Vec::new(), vec![false; count]);
+    let mut out = vec![None; count];
+    let mut next = 0;
+    for start in 0..count {
+        if number[start] != usize::MAX {
+            continue;
+        }
+        let mut path = vec![(start, 0)];
+        while let Some(&(node, edge)) = path.last() {
+            if edge == 0 {
+                (number[node], low[node]) = (next, next);
+                next += 1;
+                open.push(node);
+                is_open[node] = true;
+            }
+            if let Some(&to) = edges[node].get(edge) {
+                path.last_mut().expect("the node").1 += 1;
+                if number[to] == usize::MAX {
+                    path.push((to, 0));
+                } else if is_open[to] {
+                    low[node] = low[node].min(number[to]);
+                }
+                continue;
+            }
+            path.pop();
+            if let Some(&(from, _)) = path.last() {
+                low[from] = low[from].min(low[node]);
+            }
+            if low[node] == number[node] {
+                let at = open.iter().rposition(|&o| o == node).expect("it is open");
+                let part = open.split_off(at);
+                let circle = part.len() > 1 || edges[node].contains(&node);
+                let name = part.iter().copied().min();
+                for member in part {
+                    is_open[member] = false;
+                    if circle {
+                        out[member] = name;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Resolves the names of a program the engine has read, or names the part of the first node, in
+/// reading order, that it lacks. A program with no node has an empty `main` (TICK-04).
+pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
+    let count = tree.nodes().len();
+    let mut walk = Walk {
+        tree,
+        out: Scoped {
+            roles: vec![Role::Other; count],
+            order: Vec::new(),
+            bindings: Vec::new(),
+            uses: Vec::new(),
+            on_circle: Vec::new(),
+            findings: Vec::new(),
+            repeated: Vec::new(),
+            eager: Vec::new(),
+            unstated: None,
+            ends: Vec::new(),
+            cell_names: Vec::new(),
+        },
+        frames: Vec::new(),
+        sight: HashMap::new(),
+        steps: tree
+            .tops()
+            .iter()
+            .rev()
+            .map(|&top| Step::Enter(top, Context::default()))
+            .collect(),
+        starts: Vec::new(),
+        in_starts: 0,
+    };
+    walk.walk()?;
+    walk.circles();
+    hints::add(tree, &mut walk.out);
+    walk.out.eager = eager(tree, &walk.out);
+    walk.out.ends = ends(tree);
+    walk.out.cell_names = vec![None; count];
+    for binding in walk.out.bindings.iter().filter(|binding| binding.looked) {
+        walk.out.cell_names[binding.expression] = Some(binding.name);
+    }
+    Ok(walk.out)
+}

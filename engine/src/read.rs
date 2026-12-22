@@ -58,8 +58,19 @@ pub struct Node<'a> {
     parent: Option<usize>,
     /// Its number among the nodes of its parent, or among those on the top level.
     number: usize,
+    /// Where its text begins.
+    from: usize,
+    /// Its text, from its first character to its last.
+    written: &'a str,
     /// What it is.
     pub item: Item<'a>,
+}
+
+impl<'a> Node<'a> {
+    /// The node as it is written, from its first character to its last.
+    pub fn written(&self) -> &'a str {
+        self.written
+    }
 }
 
 /// The tree of a text. Its nodes are numbered in reading order: a bracket before what stands in it.
@@ -107,7 +118,7 @@ impl<'a> Tree<'a> {
     }
 
     /// Adds a node after all others, as the next one in the innermost open bracket.
-    fn add(&mut self, open: &[usize], line: u32, item: Item<'a>) -> usize {
+    fn add(&mut self, open: &[usize], line: u32, from: usize, item: Item<'a>) -> usize {
         let id = self.nodes.len();
         let parent = open.last().copied();
         let siblings = match parent {
@@ -124,6 +135,11 @@ impl<'a> Tree<'a> {
             line,
             parent,
             number,
+            from,
+            written: match item {
+                Item::Leaf(text) => text,
+                Item::Seq { .. } => "",
+            },
             item,
         });
         id
@@ -298,16 +314,17 @@ fn walk<'a>(cursor: &mut Cursor<'a>) -> Result<Tree<'a>, Failure> {
                 bracket,
                 children: Vec::new(),
             };
-            let id = tree.add(&open, cursor.line, item);
+            let id = tree.add(&open, cursor.line, cursor.at, item);
             open.push(id);
             cursor.step(c);
         } else if let Some(closed) = Bracket::closing(c) {
             // READ-04: every bracket is closed by its own kind.
-            match open.pop().map(|k| &tree.nodes[k]) {
-                Some(Node {
-                    item: Item::Seq { bracket, .. },
-                    ..
-                }) if *bracket == closed => cursor.step(c),
+            match open.pop().map(|k| &mut tree.nodes[k]) {
+                Some(node) if matches!(node.item, Item::Seq { bracket, .. } if bracket == closed) =>
+                {
+                    cursor.step(c);
+                    node.written = &text[node.from..cursor.at];
+                }
                 // A bracket of another kind: the error touches its line and this one.
                 Some(node) => return Err(Failure::placed(node.line, cursor.line)),
                 None => return Err(cursor.error()),
@@ -319,7 +336,7 @@ fn walk<'a>(cursor: &mut Cursor<'a>) -> Result<Tree<'a>, Failure> {
             } else {
                 cursor.atom();
             }
-            tree.add(&open, line, Item::Leaf(&text[from..cursor.at]));
+            tree.add(&open, line, from, Item::Leaf(&text[from..cursor.at]));
         }
     }
     // Brackets that never close: the error touches the line of each.

@@ -27,6 +27,12 @@ Satz N13a ([[ADR-0094]], P1). Sechs Eckpunkte sind zwei Dreiecke:
 (let [g (mesh [])] 1)
 ```
 
+Einen Wert auf der GPU sieht der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]); wo er keine Liste ist, hält das Modell beim Rechnen an:
+
+```fuga clean open=raster-signatures
+(mesh (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
+```
+
 ## Modell
 
 ```python
@@ -43,7 +49,7 @@ def type_mesh(node, t):
 @form('mesh')
 def eval_mesh(node, env, run):
     (xs,) = library_values('mesh', node, env, run)
-    return Mesh(tuple(xs))
+    return Mesh(tuple(elements(xs, node)))
 
 
 def triangles(vertices):
