@@ -23,17 +23,7 @@ fn apply(op: Op, args: &[&Column]) -> Column {
         .collect();
     let data = match (op, &args[0].data) {
         (Op::Not, Data::Bool(a)) => Data::Bool(a.iter().map(|&x| !x).collect()),
-        // IFACE-01: numbers, `Bool`, `String` and `Keyword` compare by themselves.
-        (Op::Equal, a) => Data::Bool(match (a, &args[1].data) {
-            (Data::Int(a), Data::Int(b)) => zip(a, b, |a, b| a == b),
-            // NUM-17: equal by IEEE 754.
-            (Data::Float(a), Data::Float(b)) => zip(a, b, |a, b| a == b),
-            (Data::Bool(a), Data::Bool(b)) => zip(a, b, |a, b| a == b),
-            (Data::String(a), Data::String(b)) | (Data::Keyword(a), Data::Keyword(b)) => {
-                a.iter().zip(b).map(|(a, b)| a == b).collect()
-            }
-            _ => unreachable!("the checker gives both sides one type"),
-        }),
+        (Op::Equal, a) => Data::Bool(a.equal(&args[1].data)),
         (Op::Less, a) => Data::Bool(match (a, &args[1].data) {
             (Data::Int(a), Data::Int(b)) => zip(a, b, |a, b| a < b),
             // NUM-18: less by IEEE 754.

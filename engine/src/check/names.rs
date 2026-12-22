@@ -16,28 +16,11 @@ impl Checker<'_, '_> {
     /// A name, or a field path that begins with one (LET-07).
     pub(super) fn check_name(&mut self, id: usize, used: usize) -> Node {
         let line = self.line(id);
-        let mut node = self.name(used, line);
-        if let Item::Leaf(text) = self.tree.nodes()[id].item
-            && leaf::kind(text) == Kind::FieldPath
-        {
-            // No type the engine has holds a field (REC-04).
-            node.given = match node.given {
-                Given::Typed(_) => {
-                    self.fault("E-TYP-11", line);
-                    Given::Spoiled(None)
-                }
-                Given::Spoiled(shape) => {
-                    if shape.is_some() {
-                        self.unstated(NUMBER_OF_FINDINGS);
-                    }
-                    Given::Spoiled(None)
-                }
-                Given::NoValue => Given::Spoiled(None),
-            };
-            node.anchor = None;
-            node.tainted = false;
+        let node = self.name(used, line);
+        match self.tree.nodes()[id].item {
+            Item::Leaf(text) if leaf::kind(text) == Kind::FieldPath => self.check_path(id, node),
+            _ => node,
         }
-        node
     }
 
     /// What a use of a name is: what its expression is (TYPE-02), except where the reference looks

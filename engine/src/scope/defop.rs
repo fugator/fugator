@@ -7,7 +7,7 @@
 use std::rc::Rc;
 
 use super::{CORE_FORMS, Context, FN_FINDINGS, Frame, Role, Step, Walk, finding};
-use crate::check::{LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
+use crate::check::{LARGE_TYPES, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
 use crate::leaf::{self, Kind};
 use crate::part;
 use crate::read::{Bracket, Item};
@@ -26,6 +26,10 @@ pub(crate) enum Declared {
     Keyword,
     /// `(Fn [A] B)` (FN-28): the types of the arguments and that of the result.
     Function(Rc<(Vec<Declared>, Declared)>),
+    /// A record or an enum: this one of [`super::Scoped::types`].
+    Named(usize),
+    /// No type stands there, which has its finding (TYPE-09).
+    Untyped,
 }
 
 /// How deep the engine reads function types in one another; a signature with more it does not
@@ -72,6 +76,30 @@ pub(super) enum Header {
     Wrong(u32),
     /// It holds a part the engine lacks.
     Lacks(&'static str),
+}
+
+/// The part that a type of this name brings, which the engine lacks.
+fn lacking_type(name: &str) -> &'static str {
+    match name {
+        "List" | "Range" | "Array" | "Map" | "Set" | "Seq" | "Pool" => part::COLLECTIONS,
+        "Unit" | "Events" => part::of_head("send"),
+        "Time" | "ShowTime" | "Duration" => part::of_head("now"),
+        "Id" => part::of_head("new-id"),
+        "Camera" => part::of_head("camera"),
+        "Curve" | "Mesh" | "Canvas" => part::of_head("draw"),
+        "Raster" | "Size" => part::of_head("rel"),
+        // One of the library, or none at all (TYPE-09).
+        _ => part::LIBRARY,
+    }
+}
+
+/// What the types of one definition are read with.
+#[derive(Default)]
+pub(super) struct Reading {
+    /// It is a signature, in which a name that begins small is a variable of a type (TYPE-08).
+    signature: bool,
+    /// Where no type stands (TYPE-09, TYPE-14, FN-30).
+    pub(super) wrong: Vec<usize>,
 }
 
 /// The options of a `defop` (DEFOP-21) and where its body begins.
@@ -295,12 +323,19 @@ impl<'t, 'a> Walk<'t, 'a> {
             if children.first().and_then(|&k| self.leaf(k)) != Some("defop") {
                 continue;
             }
-            let header = self.header(top, children);
+            let mut reading = Reading {
+                signature: true,
+                ..Reading::default()
+            };
+            let header = self.header(top, children, &mut reading);
             let name = children.get(1).and_then(|&k| self.leaf(k));
             let name = name.filter(|text| matches!(leaf::kind(text), Kind::Name | Kind::Blank));
             // What a call of its name means.
             let meaning = match header {
                 Header::Read(defop) => {
+                    for node in reading.wrong {
+                        self.at_the_definition("E-TYP-03", node, top);
+                    }
                     self.out.defops.push(defop);
                     self.out.roles[top] = Role::Defop(self.out.defops.len() - 1);
                     Ok(self.out.defops.len() - 1)
@@ -362,42 +397,78 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// A type as a signature writes it: one of the plain ones or `(Fn [A …] B)` (FN-28).
-    fn declared(&self, node: usize, depth: usize) -> Option<Declared> {
+    /// A type as a definition writes it: one of the plain ones, a record or an enum of the program,
+    /// or `(Fn [A …] B)` (FN-28); else the part that the engine lacks.
+    pub(super) fn declared(
+        &self,
+        node: usize,
+        depth: usize,
+        reading: &mut Reading,
+    ) -> Result<Declared, &'static str> {
+        let mut no_type = || {
+            reading.wrong.push(node);
+            Ok(Declared::Untyped)
+        };
         let children = match &self.tree.nodes()[node].item {
-            Item::Leaf(name) => return Declared::of(name),
+            Item::Leaf(name) => {
+                return match (self.types.get(name), Declared::of(name)) {
+                    (Some(&of), _) => Ok(Declared::Named(of?)),
+                    (None, Some(plain)) => Ok(plain),
+                    _ if leaf::kind(name) != Kind::Name || *name == "Op" => no_type(),
+                    // TYPE-08: a variable of a type.
+                    _ if !name.starts_with(char::is_uppercase) && reading.signature => {
+                        Err(part::of_head("definterface"))
+                    }
+                    _ if !name.starts_with(char::is_uppercase) => no_type(),
+                    _ => Err(lacking_type(name)),
+                };
+            }
             Item::Seq {
                 bracket: Bracket::Round,
                 children,
             } => children,
-            Item::Seq { .. } => return None,
+            Item::Seq {
+                bracket: Bracket::Square,
+                ..
+            } => return no_type(),
+            Item::Seq { .. } => return Err(part::MAPS),
         };
-        let &[head, arguments, result] = children.as_slice() else {
-            return None;
+        let head = children.first().and_then(|&k| self.leaf(k)).unwrap_or("");
+        if head != "Fn" {
+            let known = self.types.contains_key(head) || Declared::of(head).is_some();
+            if known || head == "Op" || !head.starts_with(char::is_uppercase) {
+                return no_type();
+            }
+            return Err(lacking_type(head));
+        }
+        let &[_, arguments, result] = children.as_slice() else {
+            return no_type();
         };
         let Item::Seq {
             bracket: Bracket::Square,
             children: entries,
         } = &self.tree.nodes()[arguments].item
         else {
-            return None;
+            return no_type();
         };
-        if self.leaf(head) != Some("Fn") || depth >= DEEPEST_TYPE {
-            return None;
+        if depth >= DEEPEST_TYPE {
+            return Err(LARGE_TYPES);
         }
-        let arguments = entries.iter().map(|&k| self.declared(k, depth + 1));
-        let arguments = arguments.collect::<Option<Vec<_>>>()?;
-        let result = self.declared(result, depth + 1)?;
-        Some(Declared::Function(Rc::new((arguments, result))))
+        let mut arguments = Vec::new();
+        for &entry in entries {
+            arguments.push(self.declared(entry, depth + 1, reading)?);
+        }
+        let result = self.declared(result, depth + 1, reading)?;
+        Ok(Declared::Function(Rc::new((arguments, result))))
     }
 
     /// `(defop name [(p Type) …] -> Type [:pure] body…)` (DEFOP-01, DEFOP-21).
-    fn header(&self, node: usize, children: &[usize]) -> Header {
+    fn header(&self, node: usize, children: &[usize], reading: &mut Reading) -> Header {
         match self.options(node, children) {
-            Ok(options) => self.signature(node, children, options),
+            Ok(options) => self.signature(node, children, options, reading),
             // An option is wrong. Where the rest of the form is wrong too, in another line, no
             // rule says which of the two lines the finding names.
-            Err(line) => match self.signature(node, children, Options::default()) {
+            Err(line) => match self.signature(node, children, Options::default(), reading) {
                 Header::Wrong(other) if other != line => Header::Lacks(FN_FINDINGS),
                 _ => Header::Wrong(line),
             },
@@ -437,8 +508,14 @@ impl<'t, 'a> Walk<'t, 'a> {
         })
     }
 
-    /// The form of a `defop` with these options.
-    fn signature(&self, node: usize, children: &[usize], options: Options) -> Header {
+    /// The form of a `defop` with these options, and where in it no type stands.
+    fn signature(
+        &self,
+        node: usize,
+        children: &[usize],
+        options: Options,
+        reading: &mut Reading,
+    ) -> Header {
         let form = self.line(node);
         let Options {
             pure,
@@ -516,15 +593,16 @@ impl<'t, 'a> Walk<'t, 'a> {
         if bounded {
             return Header::Lacks(part::of_head("definterface"));
         }
-        let Some(result) = self.declared(result, 0) else {
-            return Header::Lacks(self.lacking_type(result));
+        let result = match self.declared(result, 0, reading) {
+            Ok(result) => result,
+            Err(part) => return Header::Lacks(part),
         };
         let (mut types, mut defaults) = (Vec::new(), Vec::new());
         for (declared, default) in written {
-            let Some(of) = self.declared(declared, 0) else {
-                return Header::Lacks(self.lacking_type(declared));
-            };
-            types.push(of);
+            match self.declared(declared, 0, reading) {
+                Ok(of) => types.push(of),
+                Err(part) => return Header::Lacks(part),
+            }
             if let Some(default) = default {
                 match self.leaf(default).map(leaf::kind) {
                     Some(
@@ -552,28 +630,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             circle: None,
             cells: false,
         })
-    }
-
-    /// The part that a type brings which [`Walk::declared`] does not read.
-    fn lacking_type(&self, node: usize) -> &'static str {
-        let name = match &self.tree.nodes()[node].item {
-            Item::Leaf(name) => Some(*name),
-            Item::Seq { children, .. } => children.first().and_then(|&k| self.leaf(k)),
-        };
-        match name.unwrap_or("") {
-            "List" | "Range" | "Array" | "Map" | "Set" | "Seq" | "Pool" => part::COLLECTIONS,
-            "Vec2" | "Vec3" | "Vec4" | "IVec2" | "IVec3" | "Color" => part::LIBRARY,
-            "Unit" | "Events" => part::of_head("send"),
-            "Time" | "ShowTime" | "Duration" => part::of_head("now"),
-            "Id" => part::of_head("new-id"),
-            "Camera" => part::of_head("camera"),
-            "Curve" | "Mesh" | "Canvas" => part::of_head("draw"),
-            "Raster" | "Size" => part::of_head("rel"),
-            // A variable of a type, which interfaces bound.
-            name if name.len() == 1 => part::of_head("definterface"),
-            // A record, or no type at all (TYPE-09).
-            _ => part::of_head("defrecord"),
-        }
     }
 
     /// The bare name of a `defop` is a function value (FN-16).

@@ -136,6 +136,20 @@ pub enum Value {
     String(String),
     /// A keyword as it is written, with its `:` (READ-03).
     Keyword(String),
+    /// A value of a record of the program (REC-01).
+    Record {
+        /// The name of the record.
+        name: String,
+        /// Each field with its value, in the order of the definition.
+        fields: Vec<(String, Value)>,
+    },
+    /// A value of an enum of the program.
+    Case {
+        /// The name of the case.
+        name: String,
+        /// The values of its payload (ENUM-05).
+        payload: Vec<Value>,
+    },
 }
 
 /// An effect of a tick. There is none yet.

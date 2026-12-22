@@ -20,6 +20,22 @@ pub(super) enum Later {
         result: Type,
         line: u32,
     },
+    /// A field path that goes on from a value of this type, by its last `left` fields, to one of
+    /// the type `result`.
+    Field {
+        of: Type,
+        id: usize,
+        left: usize,
+        result: Type,
+    },
+    /// `with` over a value of this type.
+    With {
+        of: Type,
+        id: usize,
+        record: usize,
+        values: Vec<(Option<usize>, usize)>,
+        paired: bool,
+    },
     /// `=` or `<` over two values of this type.
     Compared { of: Type, less: bool, line: u32 },
     /// A form that yields no function (FN-29), or a cell that holds none (FN-27).
@@ -40,7 +56,7 @@ impl Checker<'_, '_> {
         let before = self.faults.len();
         let nodes = self.tree.nodes();
         let one_line = nodes.iter().all(|n| n.line == nodes[0].line);
-        let waiting = self.arithmetic(one_line);
+        let waiting = self.settle(one_line);
         self.beside_an_open_type(&waiting);
         for later in waiting {
             self.known_at_last(later, one_line);
@@ -50,54 +66,81 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// `+ - * /` whose arguments have their types by now, until none of it gets further. What
+    /// What gives a type once those before it are known, until none of it gets further. What
     /// still waits then.
-    fn arithmetic(&mut self, one_line: bool) -> Vec<Later> {
+    fn settle(&mut self, one_line: bool) -> Vec<Later> {
         let mut waiting = std::mem::take(&mut self.later);
         loop {
             let count = waiting.len();
             let mut still = Vec::new();
             for later in waiting {
-                let Later::Arithmetic { args, result, line } = later else {
-                    still.push(later);
-                    continue;
+                let before = self.faults.len();
+                let settled = match &later {
+                    Later::Arithmetic { args, result, line } => {
+                        self.arithmetic(args, *result, *line, one_line)
+                    }
+                    Later::Field {
+                        of,
+                        id,
+                        left,
+                        result,
+                    } => self.rest_of_a_path(*id, *of, *left, *result),
+                    Later::With {
+                        of,
+                        id,
+                        record,
+                        values,
+                        paired,
+                    } => self.with(*id, *of, *record, values, *paired),
+                    _ => false,
                 };
-                let types: Vec<Type> = args.iter().map(|&t| self.types.now(t)).collect();
-                if types.iter().any(|t| matches!(t, Type::Var(_))) {
-                    still.push(Later::Arithmetic { args, result, line });
-                    continue;
-                }
-                let before = (self.faults.len(), self.torn.len());
-                let mut group = None;
-                for &t in &types {
-                    match (t, group) {
-                        (Type::Number(g), None) => group = Some(g),
-                        (Type::Number(g), Some(first)) => {
-                            self.join(line, first, g, false);
-                        }
-                        _ => self.fault("E-TYP-09", line),
-                    }
-                }
-                if let Some(group) = group
-                    && !self.unify(result, Type::Number(group))
-                {
-                    self.fault("E-TYP-09", line);
-                }
-                if (self.faults.len(), self.torn.len()) != before {
-                    for &t in &types {
-                        self.types.spoil(t);
-                    }
-                    self.types.spoil(result);
-                    if !one_line {
-                        self.unstated(LINE_OF_A_FINDING);
-                    }
+                if !settled {
+                    still.push(later);
+                } else if self.faults.len() > before && !one_line {
+                    self.unstated(LINE_OF_A_FINDING);
                 }
             }
+            // A path that got further may wait anew.
+            still.append(&mut self.later);
             waiting = still;
             if waiting.len() == count {
                 return waiting;
             }
         }
+    }
+
+    /// `+ - * /` over arguments of these types, once they are known; whether they are.
+    fn arithmetic(&mut self, args: &[Type], result: Type, line: u32, one_line: bool) -> bool {
+        let types: Vec<Type> = args.iter().map(|&t| self.types.now(t)).collect();
+        if types.iter().any(|t| matches!(t, Type::Var(_))) {
+            return false;
+        }
+        let before = (self.faults.len(), self.torn.len());
+        let mut group = None;
+        for &t in &types {
+            match (t, group) {
+                (Type::Number(g), None) => group = Some(g),
+                (Type::Number(g), Some(first)) => {
+                    self.join(line, first, g, false);
+                }
+                _ => self.fault("E-TYP-09", line),
+            }
+        }
+        if let Some(group) = group
+            && !self.unify(result, Type::Number(group))
+        {
+            self.fault("E-TYP-09", line);
+        }
+        if (self.faults.len(), self.torn.len()) != before {
+            for &t in &types {
+                self.types.spoil(t);
+            }
+            self.types.spoil(result);
+            if !one_line {
+                self.unstated(LINE_OF_A_FINDING);
+            }
+        }
+        true
     }
 
     /// `+ - * /` beside a number fix nothing (LIB-34); the arguments that are numbers are of one
@@ -131,6 +174,11 @@ impl Checker<'_, '_> {
         let before = self.faults.len();
         let (of, line) = match later {
             Later::Arithmetic { .. } => return,
+            // Its type stays open, which has its finding, unless no one uses it (TYPE-13).
+            Later::Field { id, .. } | Later::With { id, .. } => {
+                self.unsettled.push(id);
+                return;
+            }
             Later::Compared { of, less, line } => {
                 self.compared(of, less, line);
                 (of, line)
@@ -172,6 +220,7 @@ impl Checker<'_, '_> {
             // What `<` does at another type than a number, only the library says.
             Type::Bool | Type::String | Type::Keyword => self.open = Some(LIBRARY),
             Type::Unit => self.unstated(NUMBER_OF_FINDINGS),
+            Type::Defined(of) => self.compared_values(of, less, line),
             Type::Made(shape) => match self.types.shapes[shape].kind {
                 ShapeKind::Function => self.fault("E-FUNKTION-04", line),
             },
@@ -201,6 +250,11 @@ impl Checker<'_, '_> {
             if !used[binding] && matches!(scoped.roles[of.expression], Role::Fn { .. }) {
                 exempt[of.expression..scoped.ends[of.expression]].fill(true);
             }
+        }
+        // What a field path or a `with` over a value without a type has beside its finding, no
+        // rule says.
+        if self.unsettled.iter().any(|&id| !exempt[id]) {
+            self.unstated(NUMBER_OF_FINDINGS);
         }
         let (mut open, mut seen) = (Vec::new(), HashSet::new());
         for &id in &scoped.order {

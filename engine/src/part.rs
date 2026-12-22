@@ -38,7 +38,6 @@ pub(crate) const UNKNOWN: &str = "unknown name";
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
         "for-each" => "for-each",
-        "defrecord" | "defenum" | "with" => "records",
         "match" => "match",
         "definterface" | "instance" | "derive" => "interfaces",
         "defisland" | "tick-rate" => "islands",

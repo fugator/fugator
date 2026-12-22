@@ -141,6 +141,12 @@ impl<'t> Checker<'t, '_> {
             Declared::Bool => Type::Bool,
             Declared::String => Type::String,
             Declared::Keyword => Type::Keyword,
+            Declared::Named(of) => Type::Defined(*of),
+            Declared::Untyped => {
+                let open = self.types.var(0);
+                self.types.spoil(open);
+                open
+            }
             // At most `DEEPEST_TYPE` in one another.
             Declared::Function(of) => {
                 let params: Vec<Type> = of.0.iter().map(|p| self.of_signature(p)).collect();
@@ -151,8 +157,15 @@ impl<'t> Checker<'t, '_> {
     }
 
     /// What an expression of the type that a signature names is, as far as it is its own.
-    fn declared(&mut self, declared: &Declared) -> Node {
+    pub(super) fn declared(&mut self, declared: &Declared) -> Node {
         let kind = match declared {
+            // The definition has the finding (TYPE-09); what follows from it, no rule says.
+            Declared::Untyped => {
+                return Node {
+                    given: Given::Spoiled(None),
+                    ..UNSEEN
+                };
+            }
             Declared::Int => Some(Number::Int),
             Declared::Float => Some(Number::Float),
             _ => None,
@@ -167,7 +180,13 @@ impl<'t> Checker<'t, '_> {
 
     /// An expression where a signature names its type: an argument at its parameter, the body of
     /// a `defop` at its result (TYPE-05). Another type is `E-TYP-09` (TYPE-04). Whether it fits.
-    fn expected(&mut self, line: u32, of: Node, declared: &Declared, same_line: bool) -> bool {
+    pub(super) fn expected(
+        &mut self,
+        line: u32,
+        of: Node,
+        declared: &Declared,
+        same_line: bool,
+    ) -> bool {
         let wanted = self.declared(declared);
         let before = (self.faults.len(), self.torn.len());
         let fits = match (self.now(of.given), wanted.given) {
@@ -197,7 +216,7 @@ impl<'t> Checker<'t, '_> {
 
     /// Where a function is expected and a finding stands in the one given, the model may find
     /// its type to differ, too: what follows from a finding, no rule says.
-    fn follows(&mut self, given: Node, declared: &Declared) {
+    pub(super) fn follows(&mut self, given: Node, declared: &Declared) {
         if given.flawed && matches!(declared, Declared::Function(_)) {
             self.unstated(NUMBER_OF_FINDINGS);
         }

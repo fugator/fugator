@@ -177,6 +177,17 @@ pub fn shown_value(value: &Value) -> String {
             out
         }
         Value::Keyword(text) => text.clone(),
+        Value::Record { name, fields } => {
+            let fields = fields.iter();
+            let fields = fields.map(|(field, value)| format!(" :{field} {}", shown_value(value)));
+            format!("({name}{})", fields.collect::<String>())
+        }
+        Value::Case { name, payload } => {
+            let payload = payload
+                .iter()
+                .map(|value| format!(" {}", shown_value(value)));
+            format!("({name}{})", payload.collect::<String>())
+        }
     }
 }
 

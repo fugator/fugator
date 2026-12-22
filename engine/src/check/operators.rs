@@ -172,8 +172,17 @@ impl Checker<'_, '_> {
                     }
                 }
             }
-            Op::Equal | Op::Less if open || args.iter().any(|t| matches!(t, Type::Made(_))) => {
+            Op::Equal | Op::Less
+                if open
+                    || args
+                        .iter()
+                        .any(|t| matches!(t, Type::Made(_) | Type::Defined(_))) =>
+            {
                 if self.unify(args[0], args[1]) {
+                    if let Type::Defined(of) = self.types.now(args[0]) {
+                        self.compared_values(of, op == Op::Less, line);
+                        return Given::Typed(Type::Bool);
+                    }
                     self.later.push(Later::Compared {
                         of: args[0],
                         less: op == Op::Less,

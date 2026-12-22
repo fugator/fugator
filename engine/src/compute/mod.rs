@@ -11,6 +11,7 @@
 //!   `44-every-when`, `46-entered`);
 //! - [`function`]: `fn` and calls of its value (`50-fn`);
 //! - [`defop`]: calls of a `defop` (`52-defop`);
+//! - [`record`]: the values of records and enums, and `with` (`56-records`);
 //! - [`instances`]: the instances that calls make;
 //! - [`cells`]: the state between two ticks.
 //!
@@ -30,6 +31,7 @@ mod instances;
 mod literal;
 mod names;
 mod operators;
+mod record;
 mod renew;
 mod state;
 
@@ -47,6 +49,13 @@ pub(crate) use cells::Cells;
 
 /// The number of instances of a program without `for-each` (ADR-0053 sentence 5).
 const LANES: usize = 1;
+
+/// Of how many plain values a value may be made before the engine stops: records that hold a value
+/// twice, in one another, can be exponentially large.
+const MOST_IN_A_VALUE: usize = 1 << 16;
+
+/// The reason to stop at more.
+const LARGE_VALUES: &str = "larger values than the engine counts";
 
 /// What one tick computes a column for, and under which lanes.
 struct Task {
@@ -159,6 +168,9 @@ impl<'t> Walk<'t, '_> {
             if !column.is_finite() {
                 return Err(NON_FINITE);
             }
+            if column.data.size() > MOST_IN_A_VALUE {
+                return Err(LARGE_VALUES);
+            }
             let (instance, id) = at;
             let frame = self.frames.get_mut(&instance).expect("it computes");
             frame.set(id, column);
@@ -224,6 +236,14 @@ impl<'t> Walk<'t, '_> {
             } => self.needs_of_every_when(at, *condition, body, active),
             Role::Apply(used) => self.needs_of_apply(at, *used, active),
             Role::Call { defop, args, .. } => self.needs_of_call(at, *defop, args, active),
+            Role::Record { values, .. } => {
+                Task::each(instance, values.iter().map(|&(_, value)| value), active)
+            }
+            Role::Case { parts, .. } => Task::each(instance, parts.iter().copied(), active),
+            Role::With { record, values, .. } => {
+                let values = values.iter().map(|&(_, value)| value);
+                Task::each(instance, [*record].into_iter().chain(values), active)
+            }
             _ => Vec::new(),
         }
     }
@@ -239,7 +259,7 @@ impl<'t> Walk<'t, '_> {
                 literal::literal(text, self.floats[id], active)
             }
             Role::Operator(op) => self.compute_operator(at, *op),
-            Role::Name(used) => self.compute_name(instance, *used, active),
+            Role::Name(used) => self.compute_name(at, *used, active),
             Role::Body { bound, body } => self.compute_body(instance, bound, body),
             Role::If {
                 condition,
@@ -262,6 +282,11 @@ impl<'t> Walk<'t, '_> {
                 reader,
             } => self.compute_function(instance, Code::Defop(*defop), *branch, *reader, active),
             Role::Call { .. } | Role::Apply(_) => self.compute_called(at, active),
+            Role::Record { of, values, .. } => self.compute_record(instance, *of, values, active),
+            Role::Case { of, case, parts } => {
+                self.compute_case(instance, (*of, *case), parts, active)
+            }
+            Role::With { record, values, .. } => self.compute_with(at, *record, values, active),
             _ => unreachable!("the checker passes no other expression"),
         }
     }

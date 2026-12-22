@@ -11,6 +11,7 @@
 //! - [`renew`]: `reset-when` and `every-when` (`42-reset-when`, `44-every-when`);
 //! - [`function`]: `fn` and calls of its value (`50-fn`);
 //! - [`defop`]: definitions and their calls (`52-defop`);
+//! - [`record`]: what builds a record or an enum, field paths and `with` (`56-records`);
 //! - [`types`]: the types themselves, and how two become one;
 //! - [`later`]: what can only be told once every type that is fixed is known.
 //!
@@ -51,6 +52,7 @@ mod later;
 mod literal;
 mod names;
 mod operators;
+mod record;
 mod renew;
 mod state;
 mod types;
@@ -63,10 +65,11 @@ use crate::scope::{CIRCLE, NAMES, Role, Scoped};
 use function::Functions;
 use later::Later;
 use renew::RENEWED_CODE;
-use types::{LARGE_TYPES, MOST_VISITED, Number, Numbers, Type, Types};
+use types::{MOST_VISITED, Number, Numbers, Type, Types};
 
 pub(crate) use literal::NON_FINITE;
 pub(crate) use renew::RENEWED;
+pub(crate) use types::LARGE_TYPES;
 
 /// The reason to stop where no rule says how many findings there are.
 pub(crate) const NUMBER_OF_FINDINGS: &str = "number of findings";
@@ -203,6 +206,8 @@ struct Checker<'t, 'a> {
     numbers: Numbers,
     /// What can only be told once every type that is fixed is known.
     later: Vec<Later>,
+    /// The field paths and `with` over a value whose type nothing fixes.
+    unsettled: Vec<usize>,
     /// The `prev` with a start value, in the order they are checked.
     cells: Vec<usize>,
     /// For the expression of a binding that is a function, its type before any use.
@@ -237,6 +242,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         types: Types::default(),
         numbers: Numbers::default(),
         later: Vec::new(),
+        unsettled: Vec::new(),
         cells: Vec::new(),
         own: HashMap::new(),
         pointless: Vec::new(),
@@ -294,7 +300,7 @@ impl Checker<'_, '_> {
     fn node(&mut self, id: usize) -> Node {
         let given = |given| Node { given, ..UNSEEN };
         match &self.scoped.roles[id] {
-            Role::Other => UNSEEN,
+            Role::Other | Role::Definition => UNSEEN,
             Role::Literal => self.check_literal(id),
             Role::Name(used) => self.check_name(id, *used),
             Role::Operator(op) => self.check_operator(id, *op),
@@ -319,6 +325,17 @@ impl Checker<'_, '_> {
             Role::Param(declared) => self.check_param(id, declared),
             Role::Call { defop, args, .. } => self.check_call(id, *defop, args),
             Role::Defop(defop) => self.check_defop(id, *defop),
+            Role::Record {
+                of,
+                values,
+                complete,
+            } => self.check_record(id, *of, values, *complete),
+            Role::Case { of, case, parts } => self.check_case(id, *of, *case, parts),
+            Role::With {
+                record,
+                values,
+                paired,
+            } => self.check_with(id, *record, values, *paired),
         }
     }
 

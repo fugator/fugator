@@ -19,6 +19,9 @@ pub(super) enum Type {
     Keyword,
     /// The type of an expression before the last of a body (LET-12).
     Unit,
+    /// A record or an enum of the program: this one of [`crate::scope::Scoped::types`]. Each is a
+    /// type of its own (REC-08).
+    Defined(usize),
     /// One made of others: this one of [`Types::shapes`].
     Made(usize),
     /// A type that is not known yet, or that another stands for: this one of [`Types::vars`].
@@ -64,7 +67,7 @@ pub(super) enum ShapeKind {
 pub(super) const MOST_VISITED: usize = 1 << 22;
 
 /// The reason to stop at more.
-pub(super) const LARGE_TYPES: &str = "larger types than the engine counts";
+pub(crate) const LARGE_TYPES: &str = "larger types than the engine counts";
 
 impl Types {
     pub(super) fn var(&mut self, line: u32) -> Type {

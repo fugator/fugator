@@ -9,6 +9,7 @@
 //!   (`42-reset-when`, `44-every-when`, `46-entered`);
 //! - [`function`]: `fn` (`50-fn`);
 //! - [`defop`]: definitions, their signatures and their calls (`52-defop`);
+//! - [`record`]: records and enums, what builds a value of one, and `with` (`56-records`);
 //! - [`purity`]: where state arises over the calls (`53-purity`);
 //! - [`eager`]: which bindings a tick computes though nobody reads them (`INCR-01`, `INCR-27`).
 //!
@@ -24,6 +25,7 @@ mod eager;
 mod function;
 mod names;
 mod purity;
+mod record;
 mod renew;
 mod state;
 
@@ -38,10 +40,12 @@ use crate::part;
 use crate::read::{Bracket, Item, Tree};
 use defop::Header;
 use purity::Named;
+use record::Builder;
 
 pub(crate) use defop::{Declared, Defop};
 pub(crate) use function::FN_FINDINGS;
 pub(crate) use names::{CIRCLE, NAMES};
+pub(crate) use record::{Defined, KEYWORD_AS_VALUE, Parts, RECORD_FINDINGS};
 pub(crate) use state::{CIRCLE_THROUGH_PREV, MANY_FINDINGS};
 
 /// The names of the seventeen core forms, which no program binds (LET-10).
@@ -166,6 +170,29 @@ pub(crate) enum Role {
     /// A `defop` on the top level: this one of [`Scoped::defops`]. It gives no value and is no
     /// expression of `main` (TICK-03).
     Defop(usize),
+    /// A definition of a type on the top level: it gives no value and is no expression of `main`
+    /// (REC-14).
+    Definition,
+    /// A value of a record is built (REC-01): its type, and each value with the number of the field
+    /// before it, in the order of the fields where every field has its value once.
+    Record {
+        of: usize,
+        values: Vec<(Option<usize>, usize)>,
+        complete: bool,
+    },
+    /// A value of an enum is built (ENUM-05): its type, its case and the parts of its payload.
+    Case {
+        of: usize,
+        case: usize,
+        parts: Vec<usize>,
+    },
+    /// `with` (REC-09): the record, and each value with the keyword before it; whether they are
+    /// pairs of a keyword and a value.
+    With {
+        record: usize,
+        values: Vec<(Option<usize>, usize)>,
+        paired: bool,
+    },
     /// The leaf of a parameter of a `defop`, the expression of its binding: every call gives its
     /// instance the value.
     Param(Declared),
@@ -191,7 +218,7 @@ impl Role {
 pub(crate) enum Target {
     /// A name, or a field path that begins with one: this use. The cell is that of the name,
     /// one for all who look back at it (PREV-02, PREV-04). The model gives a field path a cell of
-    /// its own (#312); the engine never computes one, as no type it has holds a field.
+    /// its own (#312), so the checker passes none.
     Name(usize),
     /// Any other expression: the cell is at the place of the `prev` (PREV-02).
     Expression(usize),
@@ -271,16 +298,19 @@ pub(crate) struct Scoped {
     cell_names: Vec<Option<usize>>,
     /// The `defop` on the top level, in reading order.
     pub(crate) defops: Vec<Defop>,
-    /// The `defop` on the top level that are not read: no expressions of `main` either.
+    /// The definitions on the top level that are not read: no expressions of `main` either.
     unread: HashSet<usize>,
+    /// The records and enums, in reading order.
+    pub(crate) types: Vec<Defined>,
 }
 
 impl Scoped {
-    /// The expressions of `main`: the forms on the top level that are no `defop` (TICK-03).
+    /// The expressions of `main`: the forms on the top level that are no definition (TICK-03).
     pub(crate) fn main(&self, tree: &Tree<'_>) -> Vec<usize> {
         let tops = tree.tops().iter().copied();
         tops.filter(|&top| {
-            !matches!(self.roles[top], Role::Defop(_)) && !self.unread.contains(&top)
+            !matches!(self.roles[top], Role::Defop(_) | Role::Definition)
+                && !self.unread.contains(&top)
         })
         .collect()
     }
@@ -348,8 +378,13 @@ struct Walk<'t, 'a> {
     /// it, or where the name is defined twice. A name of a `defop` holds in the whole program
     /// (DEFOP-07).
     defined: HashMap<&'a str, Result<usize, &'static str>>,
-    /// The `defop` on the top level that are not read, by their node.
+    /// The definitions on the top level that are not read, by their node.
     unread: HashMap<usize, Header>,
+    /// The types that records and enums define, by their names, which hold in the whole program
+    /// (REC-14); none where the engine does not know which one is meant.
+    types: HashMap<&'a str, Result<usize, &'static str>>,
+    /// The names that build a value: those of the records and of the cases.
+    builders: HashMap<&'a str, Result<Builder, &'static str>>,
     /// The `fn` the walk is in, the outermost first.
     fns: Vec<usize>,
     /// How many places the `fn` around the states of a program have together.
@@ -448,11 +483,23 @@ impl<'t, 'a> Walk<'t, 'a> {
             let defop = defop?;
             return self.call(node, defop, children, context);
         }
+        // A type or a case hides a name of the library (MOD-30).
+        if !CORE_FORMS.contains(&head)
+            && let Some(&builder) = self.builders.get(head)
+        {
+            self.build(node, builder?, &children[1..], context);
+            return Ok(());
+        }
         match head {
             // A chain that is written as DEFOP-31 shows it stands written out already, so
             // this one is not (DEFOP-31, DEFOP-32), unless a program may bind a head of a chain.
             "|>" => self.broken_chain(node),
             "defop" => self.definition(node),
+            "defrecord" | "defenum" => self.type_definition(node),
+            "with" => {
+                self.with_form(node, children, context);
+                Ok(())
+            }
             "fn" => {
                 self.function_form(node, children, context);
                 Ok(())
@@ -544,6 +591,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Ok(())
             }
             None if self.defined.contains_key(name) => self.bare_name(node, name, text, context),
+            None if let Some(&builder) = self.builders.get(name) => {
+                self.bare_builder(node, builder?, name != text)
+            }
             // What a name means that nothing binds, the part of its name says.
             None => Err(part::of_head(name)),
         }
@@ -597,6 +647,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
             cell_names: Vec::new(),
             defops: Vec::new(),
             unread: HashSet::new(),
+            types: Vec::new(),
         },
         frames: Vec::new(),
         sight: HashMap::new(),
@@ -610,11 +661,14 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
         in_starts: 0,
         defined: HashMap::new(),
         unread: HashMap::new(),
+        types: HashMap::new(),
+        builders: HashMap::new(),
         fns: Vec::new(),
         in_fns: 0,
         named: Vec::new(),
     };
     walk.out.ends = ends(tree);
+    walk.define_types();
     walk.define();
     walk.walk()?;
     walk.unread_parts();

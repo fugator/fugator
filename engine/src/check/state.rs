@@ -24,6 +24,10 @@ use crate::scope::{FN_FINDINGS, Role, Scoped, Target};
 /// The reason to stop where no rule says which type a start value gives its cell.
 const TYPE_OF_A_START: &str = "type of a start value";
 
+/// The reason to stop at a `prev` that looks back at a field of a record. By PREV-04 its cell is
+/// that of the name; the model gives it one of its own (#312).
+const PREV_OF_A_FIELD: &str = "prev on a field path";
+
 impl Checker<'_, '_> {
     /// A `prev`: what its start value is (PREV-07).
     pub(super) fn check_prev(&mut self, id: usize, target: Target, start: Option<usize>) -> Node {
@@ -137,8 +141,9 @@ impl Checker<'_, '_> {
         if let Item::Leaf(text) = nodes[target_node].item
             && leaf::kind(text) == Kind::FieldPath
         {
-            // No type the engine has holds a field (REC-04).
             match written.given {
+                Given::Typed(Type::Defined(_) | Type::Var(_)) => self.unstated(PREV_OF_A_FIELD),
+                // No other type holds a field (REC-04).
                 Given::Typed(_) => self.fault("E-TYP-11", line),
                 _ => self.unstated(NUMBER_OF_FINDINGS),
             }
