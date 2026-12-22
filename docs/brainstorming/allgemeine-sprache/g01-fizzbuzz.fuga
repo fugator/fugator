@@ -1,0 +1,6 @@
+;; FizzBuzz: Zahlen als Text
+(defop wort [(n Int)] -> String
+  (if (= (mod n 15) 0) "FizzBuzz"
+    (if (= (mod n 3) 0) "Fizz"
+      (if (= (mod n 5) 0) "Buzz" (str n)))))
+(for-each [i (range 15)] (wort (+ i 1)))

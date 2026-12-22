@@ -28,15 +28,44 @@ Zwei `let` an verschiedenen Orten haben zwei Zellen, auch wenn Name und Text gle
    (let [n (+ (prev n 0) 10)] n))
 ```
 
+Ein Feldpfad verweist auf den Namen vor seinem ersten Punkt ([[LET-07]]); sein Kontext ist der Ort, an dem dieser Name definiert ist. `prev` liest also die Zelle des Namens und aus ihr die Felder. So liest ein Record ein eigenes Feld aus dem Tick davor:
+
+```fuga clean value=1.0,2.0,3.0,4.0
+(defrecord Dot (id Int) (x Float))
+(let [s (Dot :id 1 :x (+ (prev s.x 0.0) 1.0))]
+  s.x)
+```
+
+Im Zweig eines `if`, der nur in jedem zweiten Tick läuft, liest `(prev s.x 0)` die Zelle von `s`, die in jedem Tick läuft ([[PREV-03]]). Es gibt `s.x` aus dem Tick davor, nicht aus dem letzten Tick, in dem der Zweig lief:
+
+```fuga clean value=-1,1,-1,3
+(defrecord D (id Int) (x Int))
+(let [t (+ (prev t 0) 1)
+      s (D :id 1 :x t)
+      a (if (= (mod t 2) 0) (prev s.x 0) -1)]
+  a)
+```
+
 ## Modell
 
 ```python
 def cell_of(node, env):
-    """The cell a prev reads: (place, name); without a name the cell belongs to the prev itself."""
+    """The cell a prev reads: (place, name) of the name it looks back at, as a bare name or a field path (LET-07);
+    without a name the cell belongs to the prev itself."""
     target = node.items[1]
-    if is_name(target) and target.text in env.places:
-        return env.places[target.text], target.text
+    name = target.text.split('.')[0] if is_name(target) or begins_with_name(target) else None
+    if name in env.places:
+        return env.places[name], name
     return node.path, None
+
+
+def read_from_cell(node, cell, value):
+    """What a prev reads from the value a cell held: from the cell of a name, behind a field path the fields after
+    the name (LET-07); its own cell holds what the whole expression gave."""
+    if cell[1] is not None:
+        for f in node.items[1].text.split('.')[1:]:
+            value = field_of(value, f, node)
+    return value
 
 
 @form('prev')
@@ -47,7 +76,5 @@ def eval_prev(node, env, run):
         run.fresh[cell] = evaluate(target, env, run)
     if cell not in run.cells:
         return evaluate(start, env, run)
-    for carried in CARRIED:                               # what a prev may not read from an earlier tick, such as events (PORT-05)
-        carried(run.cells[cell])
-    return run.cells[cell]
+    return read_from_cell(node, cell, run.cells[cell])
 ```

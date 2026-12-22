@@ -30,6 +30,17 @@ class Duration:
 
 
 library_calls('seconds', 'cycle')
+OF_THE_PACKAGE.update({'seconds', 'cycle'})    # over a value on the GPU, the model stops (library_values in 73-library)
+```
+
+Über einem Wert auf der GPU hält das Modell an `seconds` und `cycle` an wie an den Namen von [[73-library]]:
+
+```fuga clean open=library
+(seconds (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
+```
+
+```fuga clean open=library
+(cycle (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) (seconds 2.0))
 ```
 
 ## Typen
@@ -50,6 +61,10 @@ Den Wert von `now` in einem Tick ohne Nummer, wie ihn ein Treiber allein rechnet
 
 ![[TIME-05]]
 
+![[TIME-15]]
+
+![[TIME-16]]
+
 ![[TIME-06]]
 
 ![[TIME-07]]
@@ -60,6 +75,10 @@ Den Wert von `now` in einem Tick ohne Nummer, wie ihn ein Treiber allein rechnet
 
 ![[TIME-09]]
 
+![[TIME-17]]
+
+![[TIME-18]]
+
 ![[TIME-10]]
 
 ![[TIME-11]]
@@ -67,6 +86,10 @@ Den Wert von `now` in einem Tick ohne Nummer, wie ihn ein Treiber allein rechnet
 ## `cycle`
 
 ![[TIME-12]]
+
+![[TIME-19]]
+
+![[TIME-20]]
 
 ![[TIME-13]]
 

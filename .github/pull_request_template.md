@@ -8,8 +8,8 @@ Closes #
 
 <!-- The last line of each. Say what did not run; never report a check that did not run as passed. -->
 
-- [ ] `python model/spec.py check`, the full one; `check --no-drivers` does not count (AGENTS.md rule 37). After a push to the open pull request, the full run on its last commit, at GitHub or locally, with that commit (AGENTS.md rule 38)
-- [ ] `python model/mutation.py` (if model code changed)
+- [ ] `python model/spec.py check`, the full one; `check --no-drivers` does not count (AGENTS.md rule 37), unless `python model/spec.py unchanged --base origin/main` says the same (ADR-0101). After a push to the open pull request, the full run on its last commit, at GitHub or locally, with that commit (AGENTS.md rule 38)
+- [ ] `python model/mutation.py --base origin/main` (if model code changed; ADR-0103)
 - [ ] `python model/selftest.py` (if `model/` changed)
 - [ ] the checks of the engine (if `engine/` changed; AGENTS.md rules 26 to 30)
 

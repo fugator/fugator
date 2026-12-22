@@ -1,0 +1,4 @@
+(defop prim? [(n Int)] -> Bool
+  (and (> n 1)
+       (not (any (for-each [t (range n)] (and (> t 1) (= (mod n t) 0)))))))
+(filter (range 30) prim?)

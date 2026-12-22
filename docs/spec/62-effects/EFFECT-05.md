@@ -82,6 +82,13 @@ Hier ist er `Unit`, und der Wert ist `()`:
 (for-each [x (list Int)] (nothing))
 ```
 
+Steht der Typ des Körpers erst später fest, weil er eine Funktion aufruft, deren Typ erst ihr Aufruf festlegt, gilt der Satz ebenso; als Bedingung eines `if`, die ein `Bool` ist, ist der `for-each` dann ein Fehler ([[IF-04]]):
+
+```fuga finding=E-TYP-09@2
+(let [g (fn [q] (nothing))]
+  (if (for-each [q [1 2]] (g q)) 1 2))
+```
+
 ## Modell
 
 Der Prüfer liest den Typ eines `for-each` am letzten Ausdruck seines Körpers: Hat der den Typ `Unit`, hat ihn der `for-each` auch, sonst ist sein Ergebnis eine Sammlung ([[EACH-03]]). Den Wert `Unit` gibt das Modell dem `for-each` beim Rechnen ([[EACH-03]]).

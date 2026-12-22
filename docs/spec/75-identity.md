@@ -13,12 +13,12 @@ Das Kapitel bringt aus dem Paket „Kurve, Id und Zufall“ ([[ADR-0092]]) `kern
 
 ## Der Lauf
 
-`new-id` und `event-id` hängen an der Sitzung, und die Sitzung ist der Lauf ([[ADR-0092]], P13), im Modell eine `Session` ([[65-stored]]). Einen Lauf erkennt das Modell an dem, was er über die Leser seiner Islands behält (`starts` in [[61-ports]]): Ein Swap nimmt es mit, ein Neustart beginnt es neu ([[69-swap]], [[65-stored]]). Dort merkt er sich auch den ersten Tick jeder Island in ihm: Nach jedem Tick sagt ihm `compute`, welcher es war (`TOLD`). Eine Island, die nach einem Neustart wieder aufnimmt, bringt ihren ersten Tick mit, denn sie rechnet weiter, als hätte sie nicht angehalten ([[STORE-23]]); das sagt ihm `restart` (`RESUMED`). Rechnet `main` allein, wie die Treiber es tun, hat der Tick keine Nummer und keinen Lauf; dort hält das Modell an, wie an `now` (Kasten `time-values` in [[60-islands]]).
+`new-id` und `event-id` hängen an der Sitzung, und die Sitzung ist der Lauf ([[ADR-0092]], P13), im Modell eine `Session` ([[65-stored]]). Einen Lauf erkennt das Modell an dem, was er behält (`starts` in [[61-ports]]): Ein Swap nimmt es mit, ein Neustart beginnt es neu ([[69-swap]], [[65-stored]]). Dort merkt er sich auch den ersten Tick jeder Island in ihm: Nach jedem Tick sagt ihm `compute`, welcher es war (`TOLD`). Eine Island, die nach einem Neustart wieder aufnimmt, bringt ihren ersten Tick mit, denn sie rechnet weiter, als hätte sie nicht angehalten ([[STORE-23]]); das sagt ihm `restart` (`RESUMED`). Rechnet `main` allein, wie die Treiber es tun, hat der Tick keine Nummer und keinen Lauf; dort hält das Modell an, wie an `now` (Kasten `time-values` in [[60-islands]]).
 
 ```python
 import struct
 
-FIRST = 'first tick'          # beside the readers of a run (starts): the first tick of each island in it
+FIRST = 'first tick'          # in what a run keeps (starts): the first tick of each island in it
 
 
 def run_of(node, run, what):
@@ -107,6 +107,41 @@ MASK = 2**WORD - 1
 ![[RAND-05]]
 
 ![[RAND-06]]
+
+Ein Raster an `hash`, `random`, `id-of` oder `new-id` sieht der Prüfer und hält an (`library_types` in [[73-library]]). Einen Wert auf der GPU, etwa den von `texel` oder `sample`, sieht er nicht ([[66-gpu]]). Kommt einer beim Rechnen an, rechnet das Modell ihn nicht als seinen Texel, auch nicht in einem GPU-Körper, in dem `hash` und `random` gehen ([[ADR-0092]]), und hält an (Kasten `raster-signatures` in [[67-rasters]]):
+
+```python
+def mixed_values(head, node, env, run):
+    """The values that hash, hash-float, random, id-of and new-id take (library_values); over a raster the checker did not see,
+    the model stops (66-gpu)."""
+    values = library_values(head, node, env, run)
+    if any(isinstance(v, Raster) for v in values):
+        not_modelled('raster-signatures', f'{head} über einem Raster in Zeile {node.line}')
+    return values
+```
+
+```fuga clean open=raster-signatures
+(let [q (generate (vox 2 1 1) (fn [p] 0.75))]
+  (generate (vox 2 1 1) (fn [p] (hash (texel q (ivec3 p.px.x 0 0))))))
+```
+
+```fuga clean open=raster-signatures size=2x1
+(random (sample (generate (rel 1.0) (fn [p] p.uv.x)) (vec2 0.5 0.5)))
+```
+
+```fuga clean open=raster-signatures
+(id-of (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
+```
+
+```fuga clean open=raster-signatures
+(new-id (sample (generate (vox 2 1 1) (fn [p] 0.5)) (vec3 0.5 0.5 0.5)))
+```
+
+Den Typ von `p` im Delegate von `generate` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]); `p` hat keine Wörter, und das Modell hält beim Rechnen an:
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (hash-float p)))
+```
 
 ## Zufall
 

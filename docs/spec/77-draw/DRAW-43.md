@@ -38,9 +38,9 @@ Mit `:max` nimmt ein Feld aus `Float` je Probepunkt das Größere; auf dem leere
   b.h)
 ```
 
-Hat ein Feld des Werts eine andere Art als dasselbe Feld des Ziels, hier `Vec2` statt `Float`, sagt kein Satz, wie es sich mischt; dort hält das Modell an ([[NR-03]]):
+Hat ein Feld des Werts einen anderen Typ als dasselbe Feld des Ziels, hier `Vec2` statt `Float`, ist es `E-ZEICHNEN-08` ([[DRAW-92]]):
 
-```fuga clean open=NR-03 size=2x2
+```fuga finding=E-ZEICHNEN-08@5 size=2x2
 (defrecord Wert (farbe Color) (h Float))
 (defrecord Anders (farbe Color) (h Vec2))
 (let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
@@ -48,9 +48,9 @@ Hat ein Feld des Werts eine andere Art als dasselbe Feld des Ziels, hier `Vec2` 
   (draw m :into z :fragment (fn [f i] (Anders :farbe (rgb 1.0 1.0 1.0) :h (vec2 0.5 0.5)))))
 ```
 
-Eine andere Art zu mischen kennt kein Satz; dort hält das Modell an ([[NR-05]]):
+Eine andere Art zu mischen ist `E-ZEICHNEN-10` ([[DRAW-95]]):
 
-```fuga clean open=NR-05 size=2x2
+```fuga finding=E-ZEICHNEN-10@1 size=2x2
 (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend :mix :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
 ```
 
@@ -58,18 +58,12 @@ Eine andere Art zu mischen kennt kein Satz; dort hält das Modell an ([[NR-05]])
 
 ```python
 def mix(canvas, k, n, value):
-    """The value of a shape into the probe n of the texel k of each field that has that probe; a value whose fields
-    are not those of the target the model does not mix (NR-03)."""
-    fields = dict(value.fields) if isinstance(value, Record) else {None: value}
-    if set(fields) != set(canvas.kinds) or not all(same_kind(fields[name], kind) for name, kind in canvas.kinds.items()):
-        open_question('NR-03', f'{show_value(value)} passt nicht zu den Feldern des Ziels')
+    """The value of a shape into the probe n of the texel k of each field it mixes into that has that probe: each field
+    of a record into its own, any other value into the one field (DRAW-91)."""
+    fields = dict(value.fields) if isinstance(value, Record) else dict.fromkeys(canvas.kinds, value)
     for name, kind in canvas.kinds.items():
         if one_probe(kind) == (n == MIDDLE):
             canvas.probes[name][k][n] = blended(canvas.blend, kind, canvas.probes[name][k][n], fields[name])
-
-
-def same_kind(value, kind):
-    return isinstance(kind, tuple) if isinstance(value, Case) else not isinstance(kind, tuple) and kind_of(value) == kind
 
 
 def blended(blend, kind, z, s):
@@ -81,9 +75,7 @@ def blended(blend, kind, z, s):
         out = [f_add(c, f_mul(d, f_sub(1.0, s.channels[3]))) for c, d in zip(ss, zs)]
     elif blend == ':add':
         out = [f_add(d, c) for c, d in zip(ss, zs)]
-    elif blend == ':max':
+    else:                                                  # :max; no other comes so far (DRAW-96)
         out = [max(c, d) for c, d in zip(ss, zs)]
-    else:
-        open_question('NR-05', f'die Art zu mischen {blend}')
     return like(z, out) if components(z) is not None else out[0]
 ```
