@@ -30,13 +30,18 @@ def numeric(typ):
     return typ in (INT, FLOAT) or isinstance(typ, Var) and typ.number
 
 
+def right_number(args, least, most):
+    """Whether a call may have so many arguments: least to most of them; most None: as many as it likes."""
+    return least <= len(args) and (most is None or len(args) <= most)
+
+
 def library_types(head, node, t, least, most):
     """The types of the arguments of a call of a name of the library that takes least to most of them (most None: as
     many as it likes). Another number is E-AUFRUF-01 (DEFOP-34). None where the call has another number, or where it
     depends on a hole, on what only the library knows or on a raster: over a raster only the library knows the names
     of this chapter."""
     args = [type_of(a, t) for a in node.items[1:]]
-    if len(args) < least or most is not None and len(args) > most:
+    if not right_number(args, least, most):
         t.miscalled(node, f'{head} mit {len(args)} Argumenten')
         return None
     if any(is_raster(seen(a, t)) for a in args):
@@ -47,11 +52,9 @@ def library_types(head, node, t, least, most):
 def library_each(head, node, t, least, most, want, result):
     """The type of a call of a name of the library whose every argument has the type want; beside a hole or a raster too
     (each_of), where library_types reads the call no further."""
-    known = library_types(head, node, t, least, most) is not None
+    library_types(head, node, t, least, most)
     args = [t.types[a.path] for a in node.items[1:]]
-    if known or least <= len(args) and (most is None or len(args) <= most):
-        return each_of(want, args, node, t, result)
-    return always(head, args, t)
+    return each_of(want, args, node, t, result) if right_number(args, least, most) else always(head, args, t)
 
 
 def wrong_ones(args, node, t, takes):
