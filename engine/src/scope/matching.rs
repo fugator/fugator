@@ -5,7 +5,7 @@
 //!
 //! - [`RECORD_FINDINGS`]: what a call is in a pattern whose head is no case of the program and of
 //!   the library, whether anything is found in a `match` that is not written as one, and what the
-//!   checker reports on `(entered?)` in a branch beside another error (#ISSUE).
+//!   checker reports on `(entered?)` in a branch beside another error (#456).
 //! - [`NAMES`]: how many findings a name has that stands more than twice in a pattern (#357).
 
 use std::collections::HashMap;

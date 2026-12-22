@@ -345,6 +345,17 @@ impl<'t> Checker<'t, '_> {
         true
     }
 
+    /// Whether values of this type have `=` or, for `less`, `<`, as far as the type is known.
+    pub(super) fn compares(&mut self, t: Type, less: bool) -> bool {
+        match self.types.now(t) {
+            Type::Made(_) => !self.types.is_function(t),
+            Type::Defined(of) => {
+                !less && self.scoped.has_equality(&Declared::Named(of)) == Equality::Has
+            }
+            _ => true,
+        }
+    }
+
     /// `=` or `<` over two values of a record or an enum: without `=`, `E-TYP-12` (IFACE-01).
     pub(super) fn compared_values(&mut self, of: usize, less: bool, line: u32) {
         match self.scoped.has_equality(&Declared::Named(of)) {

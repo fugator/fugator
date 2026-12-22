@@ -336,6 +336,8 @@ pub(crate) struct Scoped {
     unread: HashSet<usize>,
     /// The records and enums, in reading order.
     pub(crate) types: Vec<Defined>,
+    /// Whether each of them has `=`.
+    equalities: Vec<Equality>,
 }
 
 impl Scoped {
@@ -481,7 +483,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Step::Enter(node, context) => self.enter(node, context)?,
                 Step::Leave(node) => self.out.order.push(node),
                 Step::Method(node) => self.operator(node),
-                Step::Branch(node, value, context) => self.branch_of_a_match(node, value, context)?,
+                Step::Branch(node, value, context) => {
+                    self.branch_of_a_match(node, value, context)?
+                }
                 Step::Ready(frame, pairs) => self.frames[frame].ready = pairs,
                 Step::Body(frame) => self.frames[frame].in_body = true,
                 Step::Start(start) => self.starts.push(start),
@@ -717,6 +721,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
             wrong_instances: false,
             unread: HashSet::new(),
             types: Vec::new(),
+            equalities: Vec::new(),
         },
         frames: Vec::new(),
         sight: HashMap::new(),

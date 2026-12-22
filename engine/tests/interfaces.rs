@@ -1,0 +1,174 @@
+//! Relations between the answers to programs with interfaces and type variables (AGENTS.md rule
+//! 30). What such a program gives is not stated here; the comparison with the model judges that.
+
+use fugator::{Outcome, Program, Recording, Value, run};
+
+const TICKS: usize = 7;
+
+fn answer(text: &str) -> Outcome {
+    run(&Program::new(text), &Recording::ticks(TICKS))
+}
+
+/// The value of each tick; `None` where there are no values.
+fn values(text: &str) -> Option<Vec<Option<Value>>> {
+    match answer(text) {
+        Outcome::Values { ticks, .. } => Some(ticks.into_iter().map(|tick| tick.value).collect()),
+        _ => None,
+    }
+}
+
+fn alike(one: &str, other: &str) {
+    let first = values(one);
+    assert!(first.is_some(), "{one}");
+    assert_eq!(first, values(other), "{one}\n{other}");
+}
+
+/// Types with an argument of each and bodies over it, free of state (PURE-22).
+const INSTANCES: &[(&str, &[&str], &[&str])] = &[
+    (
+        "Int",
+        &["7", "(let [n (+ (prev n 0) 1)] n)"],
+        &["x", "(+ x 1)", "(if (< x 3) x (* x x))"],
+    ),
+    (
+        "Float",
+        &["0.5", "(let [n (+ (prev n 0.0) 0.25)] n)"],
+        &["x", "(/ x 3)", "(let [y (* x x)] (- y x))"],
+    ),
+    (
+        "Bool",
+        &["true", "(let [g (not (prev g false))] g)"],
+        &["x", "(not x)"],
+    ),
+    (
+        "P",
+        &["(P :a 1 :b 2)", "(P :a (let [n (+ (prev n 0) 1)] n) :b 0)"],
+        &["x", "(with x :a (+ x.a x.b))"],
+    ),
+];
+
+const TYPES: &str = "(defrecord P (a Int) (b Int))\n";
+
+/// `main` over an expression, which is not a record's constructor on the top level (REC-15).
+fn main(of: &str) -> String {
+    format!("(let [it {of}] it)")
+}
+
+/// IFACE-11: a method gives what a `defop` with the body of the instance gives, called by its name
+/// and as a value (FN-16).
+#[test]
+fn a_method_is_the_body_of_its_instance() {
+    for (of, arguments, bodies) in INSTANCES {
+        for argument in *arguments {
+            for body in *bodies {
+                let interface = format!(
+                    "{TYPES}(definterface Z [t] (z [(x t)] -> t))\n(instance Z {of} (z [x] {body}))"
+                );
+                let defop = format!("{TYPES}(defop z [(x {of})] -> {of} {body})");
+                for call in ["(z ARG)", "(let [f z] (f ARG))", "(z (z ARG))"] {
+                    let main = main(&call.replace("ARG", argument));
+                    alike(&format!("{interface}\n{main}"), &format!("{defop}\n{main}"));
+                }
+            }
+        }
+    }
+}
+
+/// IFACE-11: which instances an interface has for other types changes nothing, nor where they
+/// stand.
+#[test]
+fn other_instances_change_nothing() {
+    let interface = "(definterface Z [t] (z [(x t)] -> t))";
+    let instances: Vec<String> = INSTANCES
+        .iter()
+        .map(|(of, _, bodies)| format!("(instance Z {of} (z [x] {}))", bodies[1]))
+        .collect();
+    let all = instances.join("\n");
+    for ((_, arguments, _), instance) in INSTANCES.iter().zip(&instances) {
+        for argument in *arguments {
+            let main = main(&format!("(z {argument})"));
+            let alone = format!("{TYPES}{interface}\n{instance}\n{main}");
+            alike(&alone, &format!("{TYPES}{interface}\n{all}\n{main}"));
+            alike(&alone, &format!("{main}\n{all}\n{interface}\n{TYPES}"));
+        }
+    }
+}
+
+/// TYPE-16, TYPE-18, IFACE-03: a generic operator gives at each call what the operator with the
+/// type of its argument gives, through a second generic operator too, with cells of its own
+/// (DEFOP-03).
+#[test]
+fn a_generic_operator_is_one_for_each_type() {
+    let interface = "(definterface Z [t] (z [(x t)] -> t))";
+    for (of, arguments, bodies) in INSTANCES {
+        for body in *bodies {
+            let instance = format!("{TYPES}{interface}\n(instance Z {of} (z [x] {body}))");
+            for inner in [
+                "(z x)",
+                "(prev x x)",
+                "(let [y (z x)] (prev y x))",
+                "(if (entered?) x (z x))",
+                "(let [f (fn [q] (z q))] (f x))",
+            ] {
+                let generic = format!(
+                    "{instance}\n(defop g [(x t)] -> t :where [(Z t)] {inner})
+                    (defop h [(x s)] -> s :where [(Z s)] (g (g x)))"
+                );
+                let typed = format!(
+                    "{instance}\n(defop g [(x {of})] -> {of} {inner})
+                    (defop h [(x {of})] -> {of} (g (g x)))"
+                );
+                for argument in *arguments {
+                    for call in ["g", "h"] {
+                        let main = main(&format!("({call} {argument})"));
+                        alike(&format!("{generic}\n{main}"), &format!("{typed}\n{main}"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// TYPE-18: two calls of a generic operator take two types.
+#[test]
+fn each_call_fixes_its_own_types() {
+    let generic = "(defop pick [(c Bool) (x t) (y t)] -> t (if c x y))";
+    for condition in ["true", "(let [g (not (prev g false))] g)"] {
+        let calls = "(pick (pick k true false) 1.5 (pick k 0.5 2.5))";
+        let written = "(if (if k true false) 1.5 (if k 0.5 2.5))";
+        alike(
+            &format!("{generic}\n(let [k {condition}] {calls})"),
+            &format!("(let [k {condition}] {written})"),
+        );
+    }
+}
+
+/// ADR-0053 sentence 5: generic operators and methods that call one another, and types in one
+/// another, however deep, and a recursion without an end end in an answer.
+#[test]
+fn no_depth_aborts_the_engine() {
+    let interface = "(definterface Z [t] (z [(x t)] -> t))\n";
+    let instance = format!("{interface}(instance Z Int (z [x] x))\n");
+    for depth in [10, 100, 20_000] {
+        let chain: String = (1..depth)
+            .map(|n| {
+                let of = n - 1;
+                format!("(defop g{n} [(x t)] -> t :where [(Z t)] (g{of} x))\n")
+            })
+            .collect();
+        let (heads, ends) = ("(Fn [".repeat(depth), "] Int)".repeat(depth));
+        for program in [
+            format!("{instance}{}1{}", "(z ".repeat(depth), ")".repeat(depth)),
+            format!(
+                "{instance}(defop g0 [(x t)] -> t :where [(Z t)] (z x))\n{chain}(g{} 1)",
+                depth - 1
+            ),
+            format!("(definterface Y [t] (y [(x {heads}t{ends})] -> t))\n1"),
+            format!("{interface}(instance Z {heads}Int{ends} (z [x] x))\n1"),
+            format!("{interface}(instance Z Int (z [x] (z x)))\n(z 1)"),
+        ] {
+            // The outcome counts only as one: the engine did not abort.
+            answer(&program);
+        }
+    }
+}

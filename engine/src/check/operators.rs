@@ -120,7 +120,9 @@ impl Checker<'_, '_> {
             if op == Op::Not {
                 return arg == Type::Bool;
             }
-            if op != Op::Equal && !matches!(arg, Type::Number(_)) {
+            if op != Op::Equal && !matches!(arg, Type::Number(_))
+                || op == Op::Equal && !self.compares(arg, false)
+            {
                 return false;
             }
             match (*first.get_or_insert(arg), arg) {
@@ -175,9 +177,9 @@ impl Checker<'_, '_> {
             }
             Op::Equal | Op::Less
                 if open
-                    || args
-                        .iter()
-                        .any(|t| matches!(t, Type::Made(_) | Type::Defined(_) | Type::Rigid(_))) =>
+                    || args.iter().any(|t| {
+                        matches!(t, Type::Made(_) | Type::Defined(_) | Type::Rigid(_))
+                    }) =>
             {
                 if self.unify(args[0], args[1]) {
                     if let Type::Defined(of) = self.types.now(args[0]) {
@@ -190,9 +192,10 @@ impl Checker<'_, '_> {
                         line,
                     });
                 } else {
-                    // Whether a function beside another value is two findings, that of the
-                    // comparison (FN-27) and that of the types (TYPE-04), or one, no rule says.
-                    if args.iter().any(|&t| self.types.is_function(t)) {
+                    // Whether a value that does not compare, beside one of another type, is two
+                    // findings, that of the comparison (FN-27, IFACE-12) and that of the types
+                    // (TYPE-04), or one, no rule says.
+                    if args.iter().any(|&t| !self.compares(t, op == Op::Less)) {
                         self.unstated(NUMBER_OF_FINDINGS);
                     }
                     self.fault("E-TYP-09", line);

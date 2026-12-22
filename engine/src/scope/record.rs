@@ -5,11 +5,11 @@
 //! The reasons to stop here:
 //!
 //! - [`RECORD_FINDINGS`]: what the checker reports on a record, an enum, a `match` or an interface,
-//!   or what it means, where no rule says so (#ISSUE).
+//!   or what it means, where no rule says so (#456).
 //! - [`NAMES`]: how many findings a name of a type or a case has that is wrong in two ways, or that
 //!   is defined more than twice (#357).
 //! - [`KEYWORD_AS_VALUE`]: a keyword where a field or a part of a payload takes its value. The model
-//!   does not look at its type there (TYPE-05), and takes no keyword as a part (#FAULT).
+//!   does not look at its type there (TYPE-05), and takes no keyword as a part (#457).
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -68,34 +68,55 @@ pub(crate) enum Equality {
 }
 
 impl Scoped {
-    /// Whether the values of a type compare with `=`: those of an enum where every part of every
-    /// payload does, also where it holds itself (IFACE-01, IFACE-08); those of a record after
-    /// `(derive Eq …)`, which has the finding where a field lacks `=` (IFACE-14).
+    /// Whether the values of a type compare with `=` (IFACE-01).
     pub(crate) fn has_equality(&self, of: &Declared) -> Equality {
-        let mut seen = HashSet::new();
-        let mut todo = vec![of];
-        let mut unknown = false;
-        while let Some(of) = todo.pop() {
-            match of {
-                Declared::Int
-                | Declared::Float
-                | Declared::Bool
-                | Declared::String
-                | Declared::Keyword => {}
-                Declared::Named(of) if !seen.insert(*of) => {}
-                Declared::Named(of) => match &self.types[*of].parts {
-                    Parts::Record(_) if self.types[*of].derived.is_some() => {}
-                    Parts::Record(_) => return Equality::Lacks,
-                    Parts::Enum(cases) => todo.extend(cases.iter().flatten()),
-                },
-                Declared::Function(_) => return Equality::Lacks,
-                // What `=` does at a type variable, NR-95 asks.
-                Declared::Untyped | Declared::Variable(_) => unknown = true,
+        match of {
+            Declared::Int
+            | Declared::Float
+            | Declared::Bool
+            | Declared::String
+            | Declared::Keyword => Equality::Has,
+            Declared::Named(of) => self.equalities[*of],
+            Declared::Function(_) => Equality::Lacks,
+            // What `=` does at a type variable, NR-95 asks.
+            Declared::Untyped | Declared::Variable(_) => Equality::Unknown,
+        }
+    }
+
+    /// Finds out which types have `=`, once every `derive` is read: an enum where every part of
+    /// every payload does, also where it holds itself (IFACE-01, IFACE-08); a record after
+    /// `(derive Eq …)`, which has the finding where a field lacks `=` (IFACE-14).
+    pub(super) fn find_equalities(&mut self) {
+        self.equalities = vec![Equality::Has; self.types.len()];
+        // For each type the enums that hold it.
+        let mut holders = vec![Vec::new(); self.types.len()];
+        let mut found = Vec::new();
+        for (of, defined) in self.types.iter().enumerate() {
+            match &defined.parts {
+                Parts::Record(_) if defined.derived.is_none() => found.push((of, Equality::Lacks)),
+                Parts::Record(_) => {}
+                Parts::Enum(cases) => {
+                    for held in cases.iter().flatten() {
+                        match held {
+                            Declared::Named(held) => holders[*held].push(of),
+                            other => found.push((of, self.has_equality(other))),
+                        }
+                    }
+                }
             }
         }
-        match unknown {
-            true => Equality::Unknown,
-            false => Equality::Has,
+        // One part that lacks it counts more than one that is unknown.
+        for equality in [Equality::Unknown, Equality::Lacks] {
+            let mut todo: Vec<usize> = found
+                .iter()
+                .filter_map(|&(of, found)| (found == equality).then_some(of))
+                .collect();
+            while let Some(of) = todo.pop() {
+                if self.equalities[of] != equality {
+                    self.equalities[of] = equality;
+                    todo.extend(&holders[of]);
+                }
+            }
         }
     }
 }

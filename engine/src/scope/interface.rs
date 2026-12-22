@@ -10,7 +10,7 @@
 //! - [`RECORD_FINDINGS`]: what the checker reports on an instance that is wrong in two lines, or
 //!   whose methods have other parameters than names and `(name Type)`; what else it reports on the
 //!   methods of a wrong instance; what an instance of an interface that is written wrong is
-//!   (#ISSUE).
+//!   (#456).
 //! - [`LIBRARY`]: interfaces of the library (IFACE-07).
 
 use std::collections::HashMap;
@@ -69,13 +69,21 @@ pub(crate) struct Variable {
     pub(crate) bounded: bool,
 }
 
-/// An interface as it is written: its name, its type parameter, and each method with its form, its
-/// name, its parameters with their types and the type of its result.
+/// An interface as it is written: its name, its type parameter and its methods.
 pub(super) struct WrittenInterface<'a> {
     pub(super) definition: usize,
     pub(super) name: usize,
     parameter: &'a str,
-    methods: Vec<(usize, usize, Vec<(usize, usize)>, usize)>,
+    methods: Vec<WrittenMethod>,
+}
+
+/// A method in an interface: its form, its name, its parameters with their types, and the type of
+/// its result.
+struct WrittenMethod {
+    node: usize,
+    name: usize,
+    params: Vec<(usize, usize)>,
+    result: usize,
 }
 
 /// A method in an instance: its form, its name, its parameters and its body.
@@ -123,10 +131,13 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Err(part) => part,
             };
             self.out.unread.insert(top);
-            self.unread.insert(top, match reason {
-                Some(part) => Header::Lacks(part),
-                None => Header::Wrong(self.line(top)),
-            });
+            self.unread.insert(
+                top,
+                match reason {
+                    Some(part) => Header::Lacks(part),
+                    None => Header::Wrong(self.line(top)),
+                },
+            );
             if reason.is_none() {
                 self.names_in_a_wrong_form(children);
             }
@@ -168,7 +179,12 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.name(param).ok_or(None)?;
                 params.push((param, of));
             }
-            methods.push((form, method, params, result));
+            methods.push(WrittenMethod {
+                node: form,
+                name: method,
+                params,
+                result,
+            });
         }
         let parameter = match parameters {
             &[parameter] => self.name(parameter),
@@ -188,12 +204,17 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.out.roles[top] = Role::Definition;
         let interface = self.out.interfaces.len();
         let mut methods = Vec::new();
-        for (node, name, params, result) in written.methods {
+        for method in written.methods {
+            let WrittenMethod {
+                node,
+                name,
+                params,
+                result,
+            } = method;
             let mut reading = Reading::signature([written.parameter]);
             let types = params.iter().map(|&(_, of)| of).chain([result]);
-            let types: Result<Vec<Declared>, _> = types
-                .map(|of| self.declared(of, 0, &mut reading))
-                .collect();
+            let types: Result<Vec<Declared>, _> =
+                types.map(|of| self.declared(of, 0, &mut reading)).collect();
             for &node in &reading.wrong {
                 self.at_the_definition("E-TYP-03", node, top);
             }
@@ -252,12 +273,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             let defop = Defop {
                 method: Some((interface, number)),
                 variables: of.variables.clone(),
-                ..Defop::new(
-                    node,
-                    of.params.clone(),
-                    of.types.clone(),
-                    of.result.clone(),
-                )
+                ..Defop::new(node, of.params.clone(), of.types.clone(), of.result.clone())
             };
             self.out.defops.push(defop);
             let meaning = Ok(self.out.defops.len() - 1);
@@ -368,7 +384,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         let whole = !twice && defined.iter().all(Option::is_some);
         if !whole || !unfitting.is_empty() {
             self.out.wrong_instances = true;
-            if !self.all_in_line(top, &unfitting) {
+            // Whether a second instance has this finding too, no rule says.
+            if second || !self.all_in_line(top, &unfitting) {
                 self.unstated(RECORD_FINDINGS);
             }
             self.out.findings.push(finding("E-TYP-16", line));
@@ -377,7 +394,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             let instances = &mut self.out.interfaces[interface].instances;
             instances.insert(of, defined);
         }
-        self.methods.insert(top, written.iter().map(|m| m.node).collect());
+        self.methods
+            .insert(top, written.iter().map(|m| m.node).collect());
     }
 
     fn number_of(&self, interface: usize, name: usize) -> Option<usize> {
@@ -414,9 +432,9 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn define_derive(&mut self, top: usize, items: &[usize]) {
         self.out.roles[top] = Role::Definition;
         let names = items.iter().all(|&item| self.name(item).is_some());
-        let header = match items {
+        let header = match *items {
             _ if !names || items.len() < 2 => Header::Wrong(self.line(top)),
-            &[interface, of]
+            [interface, of]
                 if self.leaf(interface) == Some("Eq") && !self.interfaces.contains_key("Eq") =>
             {
                 let of = self.type_at(of, top);
@@ -430,7 +448,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
                 return;
             }
-            &[interface, _] => {
+            [interface, _] => {
                 Header::Lacks(self.leaf(interface).map_or(LIBRARY, part_of_interface))
             }
             _ => Header::Lacks(LIBRARY),
@@ -442,6 +460,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// The findings on `derive`, once every one is read: a type that has `=` already gets no second
     /// one (IFACE-05), and every field of a record needs `=` (IFACE-14).
     pub(super) fn derived(&mut self) {
+        self.out.find_equalities();
         for (top, of) in std::mem::take(&mut self.derives) {
             match self.out.has_equality(&of) {
                 // The type has its finding (TYPE-09).
@@ -507,7 +526,8 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn instance_form(&mut self, node: usize) -> Result<(), &'static str> {
         self.type_definition(node)?;
         let methods = self.methods.remove(&node).unwrap_or_default();
-        self.steps.extend(methods.into_iter().rev().map(Step::Method));
+        self.steps
+            .extend(methods.into_iter().rev().map(Step::Method));
         Ok(())
     }
 }

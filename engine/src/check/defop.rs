@@ -199,11 +199,10 @@ impl<'t> Checker<'t, '_> {
             }
             // At most `DEEPEST_TYPE` in one another.
             Declared::Function(of) => {
-                let params: Vec<Type> = of
-                    .0
-                    .iter()
-                    .map(|part| self.of_signature(part, fresh))
-                    .collect();
+                let params: Vec<Type> =
+                    of.0.iter()
+                        .map(|part| self.of_signature(part, fresh))
+                        .collect();
                 let result = self.of_signature(&of.1, fresh);
                 self.types.function(&params, result)
             }
@@ -253,22 +252,21 @@ impl<'t> Checker<'t, '_> {
 
     /// An expression where a signature names its type: an argument at its parameter, the body of
     /// a `defop` at its result (TYPE-05). Another type is `E-TYP-09` (TYPE-04). Whether it fits.
-    pub(super) fn expected(
-        &mut self,
-        line: u32,
-        of: Node,
-        wanted: Node,
-        same_line: bool,
-    ) -> bool {
+    pub(super) fn expected(&mut self, line: u32, of: Node, wanted: Node, same_line: bool) -> bool {
         let before = (self.faults.len(), self.torn.len());
         let fits = match (self.now(of.given), wanted.given) {
             (Given::Typed(Type::Number(a)), Given::Typed(Type::Number(b))) => {
-                self.join(line, a, b, of.anchor.is_some() && wanted.anchor.is_some())
+                let fits = self.join(line, a, b, of.anchor.is_some() && wanted.anchor.is_some());
+                if !fits {
+                    self.unlike.push(line);
+                }
+                fits
             }
             (Given::Typed(a), Given::Typed(b)) => {
                 let fits = self.unify(a, b);
                 if !fits {
                     self.fault("E-TYP-09", line);
+                    self.unlike.push(line);
                 }
                 fits
             }

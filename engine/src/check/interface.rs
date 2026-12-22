@@ -5,7 +5,7 @@
 //! The reason to stop here is [`RECORD_FINDINGS`]: which instance a use takes where the type
 //! parameter stands in no parameter and not in the result, or where an interface of the program is
 //! named like one of the library, and what a method of an instance says of a type variable of its
-//! own (#ISSUE).
+//! own (#456).
 
 use std::collections::HashSet;
 
@@ -90,16 +90,20 @@ impl Checker<'_, '_> {
         let line = self.line(id);
         let before = self.faults.len();
         let mut fixed = Vec::new();
+        let mut asked = false;
         for (variable, &t) in of.variables.clone().zip(types) {
             let t = self.types.now(t);
-            if self.types.is_function(t) {
+            let is_function = self.types.is_function(t);
+            if is_function {
                 self.fault("E-FUNKTION-03", line);
             }
+            let needs = &scoped.variables[variable].needs;
+            asked |= of.result.holds(variable) && (is_function || !needs.is_empty());
             let named = of.types.iter().chain([&of.result]);
             if matches!(t, Type::Var(_)) && !named.into_iter().any(|of| of.holds(variable)) {
                 self.unstated(RECORD_FINDINGS);
             }
-            for &interface in &scoped.variables[variable].needs {
+            for &interface in needs {
                 self.needed(line, interface, t);
             }
             fixed.push(self.as_declared(t).unwrap_or(Declared::Untyped));
@@ -107,6 +111,16 @@ impl Checker<'_, '_> {
         // What follows from a call whose arguments do not fit, no rule says.
         if !fit && self.faults.len() > before {
             self.unstated(NUMBER_OF_FINDINGS);
+        }
+        // Where the result has the type of the variable and a signature another one for it, the
+        // variable may stand for either.
+        if asked && !self.unlike.is_empty() {
+            let tops = self.tree.tops();
+            let top = tops[tops.partition_point(|&top| top <= id) - 1];
+            let lines = self.line(top)..=self.line(scoped.ends[top] - 1);
+            if self.unlike.iter().any(|line| lines.contains(line)) {
+                self.unstated(NUMBER_OF_FINDINGS);
+            }
         }
         self.fixed.insert(id, fixed);
     }

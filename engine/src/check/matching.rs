@@ -71,7 +71,13 @@ impl Checker<'_, '_> {
                     }
                     for (k, &part) in parts.iter().enumerate().rev() {
                         let given = match payload.get(k) {
-                            Some(declared) if fits && whole => self.declared(declared),
+                            Some(declared) if whole => {
+                                let mut of = self.declared(declared);
+                                if !fits {
+                                    of.given = Given::Spoiled(of.given.any_type());
+                                }
+                                of
+                            }
                             _ => Node {
                                 given: Given::Spoiled(None),
                                 ..UNSEEN
@@ -125,7 +131,8 @@ impl Checker<'_, '_> {
         };
         let defined = &self.scoped.types[of];
         let name = self.leaf(leaf).expect("a name");
-        matches!(defined.parts, Parts::Enum(_)) && defined.names.parts.iter().any(|case| case == name)
+        matches!(defined.parts, Parts::Enum(_))
+            && defined.names.parts.iter().any(|case| case == name)
     }
 
     /// A single word in a pattern over a value of this type, once the type is known: that of a case

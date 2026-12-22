@@ -9,9 +9,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use super::interface::Variable;
-use super::{
-    CORE_FORMS, Context, FN_FINDINGS, Frame, RECORD_FINDINGS, Role, Step, Walk, finding,
-};
+use super::{CORE_FORMS, Context, FN_FINDINGS, Frame, RECORD_FINDINGS, Role, Step, Walk, finding};
 use crate::check::{LARGE_TYPES, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
 use crate::leaf::{self, Kind};
 use crate::part;

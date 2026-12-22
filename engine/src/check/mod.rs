@@ -244,6 +244,8 @@ struct Checker<'t, 'a> {
     findings: Vec<Finding>,
     /// The findings of the types, as often as they come.
     faults: Vec<Finding>,
+    /// The lines of the findings that a signature gives, which names another type.
+    unlike: Vec<u32>,
     /// The groups of numbers in which two uses need two types (TYPE-03).
     torn: Vec<(usize, usize)>,
     /// The groups of numbers of two types that each side has by itself.
@@ -282,6 +284,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         missing: HashSet::new(),
         findings: scoped.findings.clone(),
         faults: Vec::new(),
+        unlike: Vec::new(),
         torn: Vec::new(),
         clashed: Vec::new(),
         lost: Vec::new(),

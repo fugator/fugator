@@ -15,8 +15,9 @@ So far the engine reads every program and computes those of values (`Int`, `Floa
 strings, keywords), calls of the eight operators `+ - * / mod < = not` (`20-expressions`), `let`,
 `do` and the names they bind (`30-names`), `if` (`35-if`), `prev`, `reset-when`, `every-when`,
 `every`, `pulse-every` and `(entered?)` (`40-state`, `42-reset-when`, `44-every-when`,
-`46-entered`), and `defop` with its calls as far as said below (`52-defop`, `53-purity`). It checks
-them, gives the findings, and computes `main` for each tick
+`46-entered`), `defop` with its calls as far as said below (`52-defop`, `53-purity`), and
+`defrecord`, `defenum`, `with`, `match`, `definterface`, `instance` and `derive` (`56-records`,
+`58-match`, `59-interfaces`). It checks them, gives the findings, and computes `main` for each tick
 (`20-expressions`, "Der Tick"); where `main` has no expression, a tick has no value (TICK-04). It
 computes a binding only where the value of `main` or a cell needs it (INCR-01), once in the tick.
 It computes in columns with masks (ADR-0053 sentence 5); a program without `for-each` is a column
@@ -49,9 +50,24 @@ without state up to four calls of recursive operators in one another, which the 
 PURE-26 needs. A type of another part stops the program under that part. In a program with both
 `reset-when` and `every-when`, their hints follow the calls (RESET-05, EVERY-15).
 
+It computes the records and enums that a program defines: their constructors, a field path, `with`,
+and `=` as IFACE-01 and IFACE-14 say; a cell holds such a value whole. The options of a record and
+of a field (REC-06) it reads and uses for nothing. A `match` computes its value and then the branch
+that a lane takes (MATCH-03); in the others a cell keeps what it holds, as in an `if`. It stops for
+`holes` at a `match` that has no branch for some value of its type (MATCH-06), and for
+`match-entry` where `(entered?)` reads the bit of a branch of a `match` (box of `46-entered`).
+
+An own interface may have one type parameter; at more the engine stops for `NR-41`. The checker
+finds out what the type variables of an operator or a method stand for at each use (TYPE-18): a
+type, or a type variable of the operator around it. With that a call of a method takes the body of
+the instance for its type (IFACE-11). Of the interfaces of the library it knows only `Eq`, by
+`(derive Eq …)` for a record; every other `derive`, and an `instance` of one of them, stops for the
+part of that interface.
+
 The engine keeps its own stack over the calls, so no program makes it recurse with them. It stops
 for `depth` at recursion that goes further (PURE-30), for `more instances than the engine counts`
-where a tick would hold more than 4096 instances or 4 194 304 places in their columns, for
+where a tick would hold more than 4096 instances or 4 194 304 places in their columns, for `larger
+values than the engine counts` at a value made of more than 65 536 plain ones, for
 `instances` where a program without an error calls an operator with state at more than one place,
 one of them in a branch (box of `52-defop`, DEFOP-04), and for `fn-flow` where a program with
 both forms gives the value of a `fn` another way to its calls than the hints follow.
@@ -88,8 +104,16 @@ Every other program it stops at. In this order:
    - `default that is no literal`: a default of a parameter that is no literal (#435);
    - `chain beside a bound head of a rewrite`: a `|>` in a program that may bind the head of a
      rewrite (LET-11) (#435);
-   - `more calls than the hints follow` and `larger types than the engine counts`: limits of the
-     engine (ADR-0053 sentence 5);
+   - `findings on records, match and interfaces`: what the checker reports on a record, an enum, a
+     `match` or an interface, or what it means, where no rule says so, such as an instance that is
+     wrong in several lines, a record in a pattern, an own interface named like one of the library,
+     and the hints of `reset-when` and `every-when` in a program with an interface (#456);
+   - `keyword as the value of a field`: a keyword that `with` gives a field; the model does not
+     look at its type (#457);
+   - `prev on a field path`: its cell is that of the name by PREV-04, and the model gives it one of
+     its own (#312);
+   - `more calls than the hints follow` and `larger types than the engine counts`, the second also
+     where types hold one another more than 64 deep: limits of the engine (ADR-0053 sentence 5);
    - `findings on reset-when, every-when and entered?`: how many findings, and in which line, the
      three forms and `every` give where no rule says so, such as two hints of one code in one line,
      a form not written as one, an `every` without a body, or a condition that reads a name only
@@ -123,7 +147,10 @@ Every other program it stops at. In this order:
    wherever it stands (NUM-10), for `NR-92` at a literal of type `Int` outside its range, for
    `library` at `<` between two values that are no numbers and at a `pulse-every` with `:phase`,
    and for `NR-88` at a `(pulse-every n)` or `(every n k)` whose `n` is no `Int` of at least 1
-   written in the text, and for `NR-93` where the value of `main` is a function. And it stops
+   written in the text, and for `NR-93` where the value of `main` is a function. So it does for
+   `NR-90` at the name of a record without its brackets, for `NR-94` at a record with two fields of
+   one name, for `NR-95` at `=` and `<` between values of a type variable, and for `NR-96` at a
+   `:where` that names a type variable of no parameter and not of the result. And it stops
    for `literal beyond Float` at a literal of type `Float` without a point that rounds to infinity: NUM-10 makes the program
    undetermined, but the model gives values there, as its check looks only at literals with a point
    (#363).
@@ -135,11 +162,12 @@ there although the model is never determined at them among those programs, becau
 others: `maps` and `call without a name` (#346), where the model reports an error elsewhere in the
 program, as in `1 (1 2)`. And some reasons stand nowhere, although outside the compared programs
 the engine meets them where the model gives a verdict: `line of a finding` (#342, #357), `line of
-a reading error` (#330), `literal beyond Float` (#363), where the model gives values, `more
-findings than the engine counts`, `holes` and `field path without a name` (#346), each where the
-program has an error beside the `_` or such a field path, and `rewrites` in the same way: the
-model reports the error, as in `(let [a (+ true 1)] (prev 1 2 3))`, and no sentence says that it
-comes before the box (#362). So do `code of a finding at reset-when or every-when` (#373) and
+a reading error` (#330), `literal beyond Float` (#363), where the model gives values, `findings on
+records, match and interfaces` (#456), `keyword as the value of a field` (#457), `prev on a field
+path` (#312), `more findings than the engine counts`, `holes` and `field path without a name`
+(#346), each where the program has an error beside the `_` or such a field path, and `rewrites` in
+the same way: the model reports the error, as in `(let [a (+ true 1)] (prev 1 2 3))`, and no
+sentence says that it comes before the box (#362). So do `code of a finding at reset-when or every-when` (#373) and
 `NR-88`, where the program has an error beside the open question, as in `(+ (pulse-every 0) 1)`
 (#362). `NR-93`, `depth`, `fn-flow` and `instances` have no line, as the model is not determined
 at them among the programs compared, and neither have the limits of the engine. The stops at
@@ -184,12 +212,15 @@ same name in all three:
 | --- | --- | --- | --- | --- |
 | `literal.rs` | leaves that are values | | x | x |
 | `operators.rs` | the eight operators | | x | x |
-| `names.rs` | names, `let`, `do` | x | x | x |
+| `names.rs` | names, field paths, `let`, `do` | x | x | x |
 | `branch.rs` | `if` | x | x | x |
 | `state.rs` | `prev` | x | x | x |
 | `renew.rs` | `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)` | x | x | x |
 | `function.rs` | `fn` and the calls of its value | x | x | x |
-| `defop.rs` | definitions, signatures and calls | x | x | x |
+| `defop.rs` | definitions, signatures and calls, also of a method | x | x | x |
+| `record.rs` | records, enums, what builds a value of one, `with` | x | x | x |
+| `matching.rs` | `match` and its patterns | x | x | x |
+| `interface.rs` | interfaces, instances, `derive`, and what type variables stand for | x | x | |
 
 Beside them, `scope/purity.rs` finds where state arises over the calls and `scope/eager.rs` which
 bindings are computed though nobody reads them; `check/types.rs` holds the types and
