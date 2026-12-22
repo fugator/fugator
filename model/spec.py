@@ -68,6 +68,7 @@ import sys
 
 sys.dont_write_bytecode = True
 
+import _thread        # noqa: E402
 import ast            # noqa: E402
 import contextlib     # noqa: E402
 import dis            # noqa: E402
@@ -80,9 +81,11 @@ import multiprocessing    # noqa: E402
 import os             # noqa: E402
 import re             # noqa: E402
 import runpy          # noqa: E402
+import signal         # noqa: E402
 import subprocess     # noqa: E402
 import tarfile        # noqa: E402
 import tempfile       # noqa: E402
+import threading      # noqa: E402
 import types          # noqa: E402
 from concurrent.futures import ProcessPoolExecutor    # noqa: E402
 from dataclasses import dataclass, field    # noqa: E402
@@ -1529,6 +1532,39 @@ def as_block(ns, text):
     return ns['Block'](text) if 'Block' in ns else text
 
 
+ENDS = 30                                            # seconds `risk` gives one program of an example or one input of a session
+NO_END = ['open', f'no end within {ENDS} s']         # and what a model says that does not end in them: no verdict, as at a box
+
+
+class NoEnd(Exception):
+    """What ran under in_time did not end."""
+
+
+@contextlib.contextmanager
+def in_time(seconds=ENDS):
+    """Interrupt what runs in it after so many seconds and raise NoEnd: a change that repairs an endless loop brings a
+    program the model before it never answers (#442). It reaches loops in Python, not one long call into C, and only
+    in the main thread of a process that hears an interrupt (cmd_verdicts)."""
+    over = []
+
+    def ring():
+        over.append(True)
+        _thread.interrupt_main()
+
+    clock = threading.Timer(seconds, ring)
+    clock.start()
+    try:
+        try:
+            yield
+        finally:
+            clock.cancel()
+            clock.join()                                 # it has rung in here or never rings
+    except KeyboardInterrupt:
+        if not over:                                     # somebody at the keyboard
+            raise
+        raise NoEnd from None
+
+
 def example_verdict(ns, text, ticks, size=None):
     """What the model says to the program of an example at the size it names, in the form of the verdicts of the drivers."""
     text = as_block(ns, text)
@@ -1562,9 +1598,11 @@ def session_outcomes(spec, name, text):
     out = []
     for example in doctest.DocTestParser().get_examples(text):
         try:
-            with contextlib.redirect_stdout(io.StringIO()):
+            with in_time(), contextlib.redirect_stdout(io.StringIO()):
                 exec(compile(example.source, '<pycon>', 'single'), globs)
             out.append(['result'])
+        except NoEnd:
+            out.append(NO_END)
         except spec.ns.get('Unspecified', ()) as stop:
             out.append(['open', stop.question])
         except Exception as e:                           # noqa: BLE001
@@ -1576,6 +1614,7 @@ def cmd_verdicts(args):
     """For `risk`: what the model says to every case of every driver that offers them, to every program of an example and
     to every input of a session, one JSON line each (ADR-0033). The examples are those `check` runs here and, with
     --examples-of, in that vault too; a program runs as many ticks as its longest example asks, at least four."""
+    signal.signal(signal.SIGINT, signal.default_int_handler)     # started in the background, a process ignores the interrupt
     spec = Spec(args['vault']).load()
     for path, line, problem in spec.problems:
         print(f'ERROR {Path(path).name}:{line}: {problem}', file=sys.stderr)
@@ -1599,7 +1638,12 @@ def cmd_verdicts(args):
                 sessions.add((b.note.name, b.text))
     for (text, size), ticks in sorted(programs.items(), key=lambda kv: (kv[0][0], kv[0][1] or ())):
         case = text if size is None else f'size={size[0]}x{size[1]} {text}'
-        print(json.dumps(['examples', case, example_verdict(spec.ns, text, ticks, size)], ensure_ascii=False))
+        try:
+            with in_time():
+                verdict = example_verdict(spec.ns, text, ticks, size)
+        except NoEnd:
+            verdict = NO_END
+        print(json.dumps(['examples', case, verdict], ensure_ascii=False))
     for name, text in sorted(sessions, key=lambda session: (by_number(session[0]), session[1])):
         sources = [e.source.rstrip('\n') for e in doctest.DocTestParser().get_examples(text)]
         for k, outcome in enumerate(session_outcomes(spec, name, text)):
@@ -1742,7 +1786,7 @@ def cmd_risk(args):
     `check` runs on either side, judged by the model before and by the model after (ADR-0033).
 
     A: growth. Nothing decided is touched, and no verdict the model already gave changes; programs the
-       model did not contain yet, or that stopped at a box, may get a verdict.
+       model did not contain yet, that stopped at a box, or that it did not end within ENDS seconds, may get a verdict.
     B: the judge and the rules of work change, or a verdict already given changes.
     C: something decided is touched, a status is given that only Johannes gives, a program that
        stopped at an open question gets a verdict, or an input of a session that stopped at an open
@@ -1790,6 +1834,7 @@ def cmd_risk(args):
         if before is None or after is None:
             found.append(('B', 'the model does not load on one side, so verdicts cannot be compared', 'model'))
         else:
+            endless = [[case for case, v in side.items() if v == NO_END] for side in (before, after)]
             questions = {Path(rel).stem for rel, text in old.items()
                          if rel.startswith('docs/spec/') and rel.endswith('.md') and re.search(rb'^type: question\s*$', text, re.M)}
             inputs = {case: v for case, v in before.items() if case[0] == 'sessions'}      # sentence 3: only their stops count
@@ -1805,13 +1850,18 @@ def cmd_risk(args):
             cases = sum(1 for case in after if case[0] not in ('examples', 'sessions'))
             lines.append(f'Verdicts: {cases} cases of the drivers, {examples} programs of examples, {len(inputs)} inputs of sessions; '
                          f'{len(new_given)} newly given, {len(changed)} changed, {len(withdrawn)} withdrawn')
-            for case in (answered + told + changed + withdrawn)[:5]:
+
+            def shown(case):
                 if case[0] == 'sessions':
                     note, *so_far = case[1].split('\n')               # its note, then its inputs up to this one
-                    shown = f'{note}: {so_far[-1]}'
-                else:
-                    shown = ' '.join(str(case[1]).split())
-                lines.append(f'  {shown}: before {json.dumps(inputs.get(case, before.get(case, ["open"])), ensure_ascii=False)}, '
+                    return f'{note}: {so_far[-1]}'
+                return ' '.join(str(case[1]).split())
+
+            if any(endless):
+                lines.append(f'  {NO_END[1]}: {len(endless[0])} before, {len(endless[1])} now')
+                lines += [f'    {side}: {shown(case)}' for side, found_there in zip(('before', 'now'), endless) for case in found_there]
+            for case in (answered + told + changed + withdrawn)[:5]:
+                lines.append(f'  {shown(case)}: before {json.dumps(inputs.get(case, before.get(case, ["open"])), ensure_ascii=False)}, '
                              f'now {json.dumps(after.get(case, ["open"]), ensure_ascii=False)}')
             if answered:
                 stops = sorted({before[case][1] for case in answered}, key=by_number)
