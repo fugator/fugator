@@ -46,7 +46,8 @@ impl Walk<'_, '_, '_> {
             None => {
                 let start = self.column(read.start(self.scoped, instance));
                 let start = start.expect("computed before").clone();
-                self.turn.begin(self.scoped, read, &start)?;
+                let calls = self.calls_to(instance);
+                self.turn.begin(self.scoped, (calls, read), &start)?;
                 Column { active, ..start }
             }
         };

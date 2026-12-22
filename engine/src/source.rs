@@ -318,13 +318,13 @@ impl Show {
             if let Some(value) = &value
                 && fader.shown.as_ref().is_none_or(|shown| !same(shown, value))
             {
-                post.send(fader.output, at, at, value);
+                post.send(fader.output, at, at, value)?;
             }
             fader.shown = value;
         }
         let from = self.sends.partition_point(|send| send.0 < k);
         for (_, output, value) in self.sends[from..].iter().take_while(|send| send.0 == k) {
-            post.send(*output, at, at, value);
+            post.send(*output, at, at, value)?;
         }
         Ok(())
     }

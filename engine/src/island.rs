@@ -3,8 +3,9 @@
 //!
 //! Each island has a clock of its own ([`Clock`]) and state of its own (ISLAND-19). The run takes
 //! the ticks in the order of their begin, those that begin at one time in the order of the names
-//! of their islands (ISLAND-25); what a tick sends leaves when it begins, and a tick reads what
-//! was sent before it (ISLAND-03, `port.rs`). So the order among ticks of one time has no effect
+//! of their islands (ISLAND-25). In this run a tick takes no time: it is done when it begins, and
+//! so what it sends leaves then (ISLAND-07), and a tick reads what was sent before it (ISLAND-03,
+//! `port.rs`). So the order among ticks of one time has no effect
 //! on what they read. A run ends with the last tick of `main` that its recording holds.
 
 use crate::check::Checked;
@@ -184,7 +185,7 @@ pub(crate) fn run(
                     }
                 }
             }
-            post.forget(&counts(&running));
+            post.forget(|| counts(&running));
         }
     }
     Ok(ticks)
@@ -222,7 +223,7 @@ fn turn(
     for (goal, effect) in sent {
         if let Goal::Main(output) | Goal::Own(output) = goal {
             let (sent, leaves) = (island.clock.time(k), island.clock.begins(k));
-            post.send(output, sent, leaves, &effect.value);
+            post.send(output, sent, leaves, &effect.value)?;
         }
         effects.push(effect);
     }

@@ -31,6 +31,11 @@ pub(crate) const AT_A_TRIGGER: &str = "NR-69";
 pub(crate) const ALL_AT_A_CONTROL: &str = "NR-75";
 /// The reason to stop at an `:offset` of more samples than the engine counts.
 const FAR: &str = "later events than the engine counts";
+/// The reason to stop where more than [`MOST_LETTERS`] messages are on their way.
+const MANY_LETTERS: &str = "more messages than the engine keeps";
+/// How many messages a run keeps at most (ADR-0053 sentence 5): those of the ticks that begin at one
+/// time and those that some tick may still read.
+const MOST_LETTERS: usize = 1 << 20;
 
 /// The reason to stop where only the types of the ports, or of what stands under `:init` in the head
 /// of an island, show an error: the model does not see them yet (#356).
@@ -289,9 +294,12 @@ struct Letter {
 /// they were sent, and the start value each reader read first.
 pub(crate) struct Post {
     letters: Vec<VecDeque<Letter>>,
-    starts: HashMap<(Owner, usize), Value>,
+    starts: HashMap<(Owner, Vec<usize>, usize), Value>,
     /// The latest `:offset` of the program.
     latest: u64,
+    /// How many messages it holds, and at how many it looks next for some to drop.
+    held: usize,
+    full: usize,
 }
 
 impl Post {
@@ -304,20 +312,39 @@ impl Post {
             letters: vec![VecDeque::new(); scoped.outside.outputs.len()],
             starts: HashMap::new(),
             latest,
+            held: 0,
+            full: 0,
         })
     }
 
     /// A message leaves (ISLAND-04).
-    pub(crate) fn send(&mut self, output: usize, sent: i128, leaves: i128, value: &Value) {
+    pub(crate) fn send(
+        &mut self,
+        output: usize,
+        sent: i128,
+        leaves: i128,
+        value: &Value,
+    ) -> Result<(), &'static str> {
+        if self.held >= MOST_LETTERS {
+            return Err(MANY_LETTERS);
+        }
+        self.held += 1;
         self.letters[output].push_back(Letter {
             sent,
             leaves,
             value: value.clone(),
         });
+        Ok(())
     }
 
-    /// Drops what no tick reads again: a message before one that every island has behind it.
-    pub(crate) fn forget(&mut self, islands: &[(Clock, u64)]) {
+    /// Drops what no tick reads again: a message before one that every island has behind it,
+    /// whether it reads it or not. It looks only once there are twice as many as it left, so that
+    /// a run looks at each message a few times.
+    pub(crate) fn forget(&mut self, islands: impl Fn() -> Vec<(Clock, u64)>) {
+        if self.held < self.full {
+            return;
+        }
+        let islands = islands();
         for letters in &mut self.letters {
             let behind = |letter: &Letter| {
                 islands.iter().all(|&(clock, begun)| {
@@ -329,12 +356,14 @@ impl Post {
                 letters.pop_front();
             }
         }
+        self.held = self.letters.iter().map(VecDeque::len).sum();
+        self.full = 2 * self.held + self.letters.len();
     }
 }
 
 impl Read {
     /// Whether it is an input that names another type than what it reads has: no rule says what that
-    /// gives (NR-135).
+    /// gives (#388).
     pub(crate) fn differs(&self, outside: &Outside, elements: &[(Element, bool)]) -> bool {
         let Some((output, named)) = self.output.zip(self.input) else {
             return false;
@@ -416,11 +445,15 @@ impl Turn<'_> {
         if of.owner == self.owner && self.clock.block() > 1 {
             return Err(OWN_OUTPUT);
         }
-        let letters = self.post.letters[output].iter().rev();
+        let letters = &self.post.letters[output];
+        // A later message never arrives at an earlier tick.
+        let arrived = |by: u64, offset: u64| {
+            letters.partition_point(|l| self.clock.arrival(l.sent, l.leaves, offset) <= by)
+        };
         if !read.events {
-            let mut read = letters.filter(|l| self.clock.arrival(l.sent, l.leaves, 0) <= self.k);
-            let last = read.next().map(|l| Column::of(&l.value, active));
-            // Which type a Control without a `:default` has, no rule says (NR-134).
+            let last = arrived(self.k, 0).checked_sub(1);
+            let last = last.map(|last| Column::of(&letters[last].value, active));
+            // Which type a Control without a `:default` has, no rule says (#388).
             if last
                 .as_ref()
                 .is_some_and(|last| !self.elements[output].0.holds(&last.data))
@@ -435,30 +468,23 @@ impl Turn<'_> {
             true => read.samples(tree)?.unwrap_or(self.clock.block()),
             false => 0,
         };
-        let mut here = Vec::new();
-        for letter in letters {
-            let tick = self.clock.arrival(letter.sent, letter.leaves, offset);
-            if tick < self.k {
-                break;
-            }
-            if tick == self.k {
-                here.push(letter.value.clone());
-            }
-        }
+        let before = self.k.checked_sub(1).map_or(0, |k| arrived(k, offset));
+        let here = letters.range(before..arrived(self.k, offset));
+        let here: Vec<Value> = here.map(|letter| letter.value.clone()).collect();
         if !here.is_empty() && self.elements[output].0 == Element::Other {
             return Err(TYPE_AT_A_PORT);
         }
-        here.reverse();
         let events = Data::Events(vec![here; active.len()]);
         Ok(Some(Column::new(events, active.to_vec())))
     }
 
     /// A start value has the type of its port (PORT-17), and what it is when a reader reads it
-    /// later than at first, no rule says.
+    /// later than at first, no rule says. The reader is found by the calls of operators that lead
+    /// to it and then by its place in the program (DEFOP-03).
     pub(crate) fn begin(
         &mut self,
         scoped: &Scoped,
-        read: &Read,
+        (calls, read): (Vec<usize>, &Read),
         start: &Column,
     ) -> Result<(), &'static str> {
         let output = read.output.expect("the checker saw the output");
@@ -468,7 +494,7 @@ impl Turn<'_> {
             return Err(SIGNATURES);
         }
         let value = start.value(0);
-        let first = self.post.starts.entry((self.owner, read.node));
+        let first = self.post.starts.entry((self.owner, calls, read.node));
         if *first.or_insert_with(|| value.clone()) != value {
             return Err(START_CHANGES);
         }

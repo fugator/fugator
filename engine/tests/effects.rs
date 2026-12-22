@@ -39,16 +39,15 @@ const CONDITIONS: &[&str] = &[
 #[test]
 fn a_send_sends_what_its_value_gives() {
     let nothing = ticks("(nothing)");
-    for value in VALUES {
-        let sent = ticks(&format!("(send {value} -> p)"));
+    for (value, target) in VALUES.iter().zip(["p", "q", "a-b"].iter().cycle()) {
+        let sent = ticks(&format!("(send {value} -> {target})"));
         for ((sent, alone), nothing) in sent.iter().zip(ticks(value)).zip(&nothing) {
             let [effect] = sent.effects.as_slice() else {
                 panic!("{value}: {sent:?}")
             };
-            assert_eq!(effect.target, "p");
+            assert_eq!(effect.target, *target);
             assert_eq!(Some(&effect.value), alone.value.as_ref(), "{value}");
             assert_eq!(sent.value, nothing.value, "{value}");
-            assert_eq!(sent.value, Some(Value::Unit), "{value}");
         }
     }
 }
@@ -97,9 +96,12 @@ fn effects_come_in_the_order_of_the_text() {
 /// EFFECT-15: what an argument sends comes before what the call around it sends.
 #[test]
 fn effects_of_an_argument_come_first() {
-    for tick in ticks("(send (do (send 1 -> p) 2) -> q)") {
-        let targets: Vec<&str> = tick.effects.iter().map(|e| e.target.as_str()).collect();
-        assert_eq!(targets, ["p", "q"]);
+    for (first, second) in [("p", "q"), ("q", "p")] {
+        let (sent, then) = (format!("(send 1 -> {first})"), format!("-> {second})"));
+        assert_eq!(
+            ticks(&format!("(send (do {sent} 2) {then}")),
+            ticks(&format!("{sent} (send 2 {then}")),
+        );
     }
 }
 

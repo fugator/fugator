@@ -54,7 +54,7 @@ PURE-26 needs. A type of another part stops the program under that part. In a pr
 
 Each island has a clock (ISLAND-10, ISLAND-20 to ISLAND-23) and state of its own (ISLAND-19). A run
 takes the ticks of all islands in the order of their begin (ISLAND-01) and ends with the last tick
-of `main`. A message lies at its output until every reader that can still ask for it has had it; a
+of `main`. A message lies at its output until every island is past the tick that could read it; a
 tick finds by the clock what is delivered to it (ISLAND-03, ISLAND-08, ISLAND-32, ISLAND-33) and
 reads it as PORT-03 to PORT-09 say. The effects of a tick are the messages `main` sends to its
 outputs (EFFECT-01, PORT-32), in the order EFFECT-14 and EFFECT-15 name. `show` is an island at
@@ -137,7 +137,10 @@ Every other program it stops at. In this order:
      one (#357);
    - `type at a port`: what a port reads has the type of the port (PORT-17), but the model of
      `spec-commit` does not know it when it checks, so it finds an error only where a tick
-     computes it, or not at all; #356 and #388 bring the types and the answers of Johannes on them;
+     computes it, or not at all. The engine stops where the types of the ports would show an error
+     or make another number of a literal, and where a Control without a `:default` gets a value
+     of another type than its first reader has under `:init`. #356 and #388 bring the types and
+     the answers of Johannes on them;
    - `function as a message`: a `send` whose value is a function, for which no rule gives a
      finding (#434);
    - `more findings than the engine counts`: more than 10 000 findings of states in start values
@@ -160,7 +163,8 @@ and at its time; `sources` and `show-engine` at devices and at what the show sen
 `call-sites` at ids; and the questions NR-68, NR-69, NR-73, NR-74, NR-75, NR-76 and NR-86. Where
 the program has an error as well, the engine gives the findings it is sure of beside the reason. Its
 own limits are `faster clocks than the engine counts`, `later events than the engine counts`,
-`longer times than the engine counts` and `more events than an Int counts`.
+`longer times than the engine counts`, `more events than an Int counts` and `more messages than the
+engine keeps`, at more than 1 048 576 on their way.
 
 Every reason at which the model gives values or reports an error among the programs compared
 stands in `conformance/stops.txt` with the issue that brings its part or asks its question; a line
@@ -177,8 +181,9 @@ comes before the box (#362). So do `code of a finding at reset-when or every-whe
 `NR-88`, where the program has an error beside the open question, as in `(+ (pulse-every 0) 1)`
 (#362). `type at a port` (#356, #388) and `function as a message` (#434) are such reasons too; `no
 line of a script`, where the model gives a verdict only if it never comes to the script; and
-`signatures`, at a script that sends a number without a point to a `Float` and at an output of
-`main` to which only what is read of it is sent (#356). `NR-93`, `depth`, `fn-flow` and `instances` have no line, as the model is not determined
+`signatures` (#356): at a script that sends a number without a point to a `Float`, and at an output
+of `main` that also gets a message read from an output of `main` or from a Control, as in
+`(send (count (port main q :read :all)) -> q) (send (port main q :init 2) -> q)`. `NR-93`, `depth`, `fn-flow` and `instances` have no line, as the model is not determined
 at them among the programs compared, and neither have the limits of the engine. The stops at
 `non-finite` in a binding nobody needs that holds a `reset-when` with `(entered?)` in its body, or
 a `prev` in a branch that never runs, are what #377 asks (INCR-01, INCR-27). A list line for

@@ -119,6 +119,23 @@ impl Walk<'_, '_, '_> {
         }
     }
 
+    /// The calls of operators that lead to this instance. A `fn` has no place of its own (FN-03):
+    /// what it computes stands where the `fn` does.
+    pub(super) fn calls_to(&self, mut instance: usize) -> Vec<usize> {
+        let mut calls = Vec::new();
+        loop {
+            let frame = &self.frames[&instance];
+            instance = match (frame.around, frame.call) {
+                (Some(around), _) => around,
+                (None, Some((caller, call))) => {
+                    calls.push(call);
+                    caller
+                }
+                (None, None) => return calls,
+            };
+        }
+    }
+
     /// The context of what stands in `branch` and in the body of `reader` in this instance, as
     /// far as they are its own; else that of its call.
     pub(super) fn context(

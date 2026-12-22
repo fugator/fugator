@@ -1,7 +1,7 @@
 //! Relations between ways to write to a port and to read it (AGENTS.md rule 30). What a program
 //! reads is not stated here; the comparison with the model judges that.
 
-use fugator::{Outcome, Program, Recording, Tick, run};
+use fugator::{Outcome, Program, Recording, Tick, Value, run};
 
 const TICKS: usize = 9;
 
@@ -128,4 +128,44 @@ fn two_readers_of_one_tick_agree() {
         let same = ticks(&format!("{SENDER} (= {read} (port a n))"));
         assert_eq!(same, ticks("true"), "{read}");
     }
+}
+
+/// PORT-03, PORT-04, ISLAND-06: `:all` reads the messages in the order they were sent, so the last
+/// of them is what `:latest` reads.
+#[test]
+fn the_last_of_all_is_the_latest() {
+    for clock in ["7", "45", "60", "90", "240"] {
+        let island = format!(
+            "(defisland a :tick {clock} :out [(n Int :init 0)] \
+               (let [c (+ (prev c 0) 2)] (send c -> n) (send (+ c 1) -> n)))"
+        );
+        let all = ticks(&format!("{island} (port a n :read :all)"));
+        let latest = ticks(&format!("{island} (port a n)"));
+        let mut read = 0;
+        for (all, latest) in all.iter().zip(&latest) {
+            let Some(Value::Events(all)) = &all.value else {
+                panic!("{clock}: {all:?}")
+            };
+            if let Some(last) = all.last() {
+                assert_eq!(Some(last), latest.value.as_ref(), "{clock}");
+                read += 1;
+            }
+        }
+        assert!(read > 0, "{clock}");
+    }
+}
+
+/// PORT-31, DEFOP-03: a reader in an operator is one of its own at each call, so the call is as if
+/// the reader stood there.
+#[test]
+fn a_reader_in_an_operator_has_its_own_start() {
+    let program = |first: &str, second: &str| {
+        ticks(&format!(
+            "(defisland a :tick 30 :out [(n Int)] (send 1 -> n)) \
+             (defop r [(d Int)] -> Int (port a n :init d)) (+ {first} (* 10 {second}))"
+        ))
+    };
+    let written = program("(port a n :init 5)", "(port a n :init 6)");
+    assert_eq!(program("(r 5)", "(r 6)"), written);
+    assert_eq!(program("(r 5)", "(port a n :init 6)"), written);
 }

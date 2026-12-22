@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use super::{CORE_FORMS, Context, Role, Scoped, Step, Target, Walk, finding, identity};
+use super::{Context, Role, Scoped, Step, Target, Walk, finding, identity};
 use crate::calls::LARGE;
 use crate::part;
 use crate::read::{Item, Tree};
@@ -68,7 +68,6 @@ impl<'a> Walk<'_, 'a> {
     /// Whether a call with this head at `node` is one of `seconds` or `cycle`, whose arguments the
     /// walk reads like those of an operator.
     pub(super) fn is_timed(&mut self, node: usize, head: &str) -> bool {
-        debug_assert!(!CORE_FORMS.contains(&head));
         let timed = Timed::of(head);
         if let Some(timed) = timed {
             self.out.roles[node] = Role::Timed(timed);
@@ -106,12 +105,18 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &mut HashSet<usi
     if !reads && !identity::changes(tree) {
         return;
     }
-    // Neither is a recursive operator small nor what goes over a collection (INCR-18).
+    // Neither is a recursive operator small nor what goes over a collection nor a list, and the
+    // bounds of a Control are written as one (INCR-18).
     let not_small = scoped.roles.iter().any(|role| match role {
         Role::Call { defop, .. } => scoped.defops[*defop].circle.is_some(),
         Role::Count(_) => true,
         _ => false,
-    });
+    }) || scoped
+        .outside
+        .sources
+        .controls
+        .iter()
+        .any(|of| of.has_range);
     if not_small {
         scoped.open.get_or_insert(RATES);
     }

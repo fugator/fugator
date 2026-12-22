@@ -487,12 +487,6 @@ impl Checker<'_, '_> {
         {
             self.open = Some(MAIN_FUNCTION);
         }
-        // A box of the model at which a program without an error stops: which findings the model
-        // has given by then, no rule says.
-        if !wrong && let Some(boxed) = self.scoped.boxed {
-            self.findings.clear();
-            self.open = Some(boxed);
-        }
         self.pointless_literals(wrong);
         let sent = self.elements_sent();
         Checked {

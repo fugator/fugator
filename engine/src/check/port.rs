@@ -29,6 +29,14 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     let outside = &scoped.outside;
     let mut first = check_with(tree, scoped, None);
     add_findings(tree, scoped, &mut first);
+    // A box of the model at which a program without an error stops: which findings the model has
+    // given by then, no rule says.
+    if let Some(boxed) = scoped.boxed
+        && !first.findings.iter().any(Finding::is_error)
+    {
+        first.findings.clear();
+        first.open = Some(boxed);
+    }
     let mut elements: Vec<(Element, bool)> = outside
         .outputs
         .iter()
@@ -45,7 +53,12 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                     _ => of,
                 };
                 changed |= of != Element::Other;
-                *element = (of, element.1 && seen);
+                // The model takes any start value at a Control without a `:default`.
+                let seen = match output.owner {
+                    Owner::Show => of != Element::Other,
+                    _ => element.1 && seen,
+                };
+                *element = (of, seen);
             }
         }
         changed
@@ -168,13 +181,19 @@ impl Checker<'_, '_> {
     }
 
     /// The type of a message. Of a number written without a point the model does not see it where
-    /// that meets a type it does not know (NUM-08): the groups `beside`.
+    /// that meets a type it does not know (NUM-08): the groups `beside`. It does see what a
+    /// definition or `count` names, whatever a call gets.
     fn element(&mut self, value: usize, beside: &HashSet<usize>) -> (Element, bool) {
         let of = self.known[value];
-        let element = match self.now(of.given) {
+        let given = match (self.now(of.given), &self.scoped.roles[value]) {
+            (Given::Spoiled(Some(named)), Role::Call { .. }) => Given::Typed(named),
+            (given, _) => given,
+        };
+        let element = match given {
             Given::Typed(Type::Number(group)) => {
                 let float = self.numbers.kind(group) == Some(Number::Float);
-                let seen = float && of.pointed || !beside.contains(&self.numbers.root(group));
+                let said = float && of.pointed || of.anchor.is_some();
+                let seen = said || !beside.contains(&self.numbers.root(group));
                 return (if float { Element::Float } else { Element::Int }, seen);
             }
             Given::Typed(Type::Bool) => Element::Bool,

@@ -1,7 +1,7 @@
 //! Relations between programs with islands (AGENTS.md rule 30). What an island gives is not stated
 //! here; the comparison with the model judges that.
 
-use fugator::{Outcome, Program, Recording, Tick, run};
+use fugator::{Outcome, Program, Recording, Tick, Value, run};
 
 const TICKS: usize = 9;
 
@@ -154,4 +154,46 @@ fn nothing_is_read_before_it_was_sent() {
         let waits = |ticks: &[Tick]| ticks.iter().filter(|t| **t == near[0]).count();
         assert!(waits(&far) >= waits(&near), "{clock}");
     }
+}
+
+/// ISLAND-02, ISLAND-03: an island reads what its twin with the same clock sends one tick later,
+/// never in the tick that begins with it, also where the ticks do not lie evenly.
+#[test]
+fn a_twin_is_read_one_tick_later() {
+    for clock in CLOCKS.iter().chain(&["11", "13", "165", "59"]) {
+        let program = |sent: &str| {
+            let count = "(let [c (+ (prev c 0) 1)]";
+            ticks(&format!(
+                "(defisland a :tick {clock} :out [(n Int :init 0)] {count} (send c -> n))) \
+                 (defisland b :tick {clock} :in [(n Int :from a)] :out [(m Int :init 0)] \
+                   {count} (send {sent} -> m))) \
+                 (port b m)"
+            ))
+        };
+        assert_eq!(program("n"), program("(- c 1)"), "{clock}");
+    }
+}
+
+/// ISLAND-22, ISLAND-32: the samples of a block are computed when it begins, so a reader with
+/// smaller blocks gets them no later than from an island that computes sample by sample, and some
+/// of them sooner.
+#[test]
+fn a_block_leaves_when_it_begins() {
+    let read = |block: &str| -> Vec<i32> {
+        let text = format!(
+            "(defisland a :tick 480 :block {block} :out [(n Int :init 0)] \
+               (let [c (+ (prev c 0) 1)] (send c -> n))) \
+             (defisland b :tick 480 :block 4 :in [(n Int :from a)] :out [(m Int :init 0)] \
+               (send n -> m)) \
+             (port b m)"
+        );
+        let int = |tick: Tick| match tick.value {
+            Some(Value::Int(n)) => n,
+            other => panic!("{text}: {other:?}"),
+        };
+        ticks(&text).into_iter().map(int).collect()
+    };
+    let (blocks, samples) = (read("10"), read("1"));
+    assert!(blocks.iter().zip(&samples).all(|(a, b)| a >= b));
+    assert_ne!(blocks, samples);
 }
