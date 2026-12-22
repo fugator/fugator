@@ -53,9 +53,10 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::Finding;
-use crate::effect::Sent;
+use crate::effect::{SIGNATURES, Sent};
 use crate::leaf::{self, Kind};
 use crate::op::Op;
+use crate::port::{self, Element};
 use crate::read::{Item, Tree};
 use crate::scope::{self, Declared, FN_FINDINGS, Role, Scoped, Target};
 
@@ -264,6 +265,11 @@ pub(crate) struct Checked {
     pub(crate) open: Option<&'static str>,
     /// For each node, whether it is a number literal of type `Float` (NUM-08, NUM-09).
     pub(crate) floats: Vec<bool>,
+    /// For what each `send` sends its type, and whether the model sees it.
+    pub(crate) sent: HashMap<usize, (Element, bool)>,
+    /// For each output of [`Scoped::outside`] the type of its values, and whether the model sees
+    /// it.
+    pub(crate) elements: Vec<(Element, bool)>,
 }
 
 /// The type of an expression with a value.
@@ -276,6 +282,8 @@ pub(crate) enum Type {
     Keyword,
     /// The type of an expression before the last of a body (LET-12).
     Unit,
+    /// The events of a port, of values of this type (PORT-17).
+    Events(Element),
     /// A function: this one of [`Types::functions`].
     Function(usize),
     /// A type that is not known yet, or that another stands for: this one of [`Types::vars`].
@@ -345,6 +353,19 @@ impl Node {
             given: Given::Typed(of),
             ..UNSEEN
         }
+    }
+
+    /// An expression whose type the checker does not know.
+    pub(crate) const UNKNOWN: Node = Node {
+        given: Given::Spoiled(None),
+        ..UNSEEN
+    };
+
+    /// It is the expression of the name that this leaf binds, as that of a parameter.
+    pub(crate) fn name_of(&mut self, leaf: usize, line: u32) {
+        self.bare = true;
+        self.outer = leaf;
+        self.names = Some((line, line));
     }
 }
 
@@ -451,6 +472,8 @@ pub(crate) struct Checker {
     clashed: Vec<(usize, usize)>,
     /// Whether an operator was passed over because an argument has no type.
     passed_over: bool,
+    /// The types that met one that is not known: the model does not see to the end what they are.
+    beside: Vec<Type>,
     /// How many of the faults cannot reach a name or a cell: those of calling the value of a
     /// name, and those in an expression with no name and no `prev` in it.
     apart: usize,
@@ -482,6 +505,37 @@ impl Checker {
 
     pub(crate) fn unstated(&mut self, reason: &'static str) {
         self.unstated.get_or_insert(reason);
+    }
+
+    /// The program cannot be computed, for this reason.
+    pub(crate) fn open_at(&mut self, reason: &'static str) {
+        self.open.get_or_insert(reason);
+    }
+
+    /// Takes the findings of the types after the first `count` away.
+    pub(crate) fn take_back(&mut self, count: usize) {
+        self.faults.truncate(count);
+    }
+
+    /// The groups of numbers that met a type that is not known.
+    fn beside_unknown(&mut self) -> HashSet<usize> {
+        let mut groups = HashSet::new();
+        for t in std::mem::take(&mut self.beside) {
+            if let Type::Number(group) = self.types.now(t) {
+                groups.insert(self.numbers.root(group));
+            }
+        }
+        groups
+    }
+
+    /// Whether this group of numbers is one of these.
+    pub(crate) fn is_among(&mut self, group: usize, groups: &HashSet<usize>) -> bool {
+        groups.contains(&self.numbers.root(group))
+    }
+
+    /// Whether this group of numbers is `Float`.
+    pub(crate) fn is_float(&mut self, group: usize) -> bool {
+        self.numbers.kind(group) == Some(Number::Float)
     }
 
     /// What is known of an expression, as far as its type is fixed by now.
@@ -589,7 +643,13 @@ impl Checker {
         };
         let before = (self.faults.len(), self.torn.len());
         let anchors: Vec<Option<Number>> = args.iter().map(|arg| arg.anchor).collect();
+        let unlike = known.iter().any(|&t| t == Type::Unit) && known.iter().any(|&t| t != Type::Unit);
         let given = self.typed_or_later(op, line, known, &anchors);
+        // Where a name stands beside a value without `=`, the model finds that, too: what follows
+        // from the first finding, no rule says.
+        if op == Op::Equal && unlike && args.iter().any(|arg| arg.names.is_some()) {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
         if (self.faults.len(), self.torn.len()) != before && !same_line {
             self.unstated(LINE_OF_A_FINDING);
         }
@@ -652,6 +712,7 @@ impl Checker {
             }
             (x, y) => {
                 self.passed_over = true;
+                self.beside.extend(x.shape().into_iter().chain(y.shape()));
                 if !self.alike(x.shape(), y.shape()) {
                     self.unstated(NUMBER_OF_FINDINGS);
                 }
@@ -886,8 +947,8 @@ impl Checker {
                         // What `<` does at another type than a number, only the library says.
                         if op == Op::Less {
                             self.open = Some(crate::part::LIBRARY);
-                        } else if a == Type::Unit {
-                            // `Unit` has no `=` (IFACE-01).
+                        } else if matches!(a, Type::Unit | Type::Events(_)) {
+                            // `Unit` has no `=` (IFACE-01), and no rule gives events one.
                             self.fault("E-TYP-12", line);
                         }
                     }
@@ -907,7 +968,7 @@ impl Checker {
 
 impl Checker {
     /// What an expression of the type that a signature names is, as far as it is its own.
-    fn declared(&mut self, declared: &Declared) -> Node {
+    pub(crate) fn declared(&mut self, declared: &Declared) -> Node {
         let kind = match declared {
             Declared::Int => Some(Number::Int),
             Declared::Float => Some(Number::Float),
@@ -992,6 +1053,7 @@ impl Checker {
                     self.passed_over = true;
                     let open = self.types.var(line);
                     self.types.spoil(open);
+                    self.beside.push(open);
                     open
                 }
             });
@@ -1173,8 +1235,8 @@ impl Checker {
                         Type::Bool | Type::String | Type::Keyword => {
                             self.open = Some(crate::part::LIBRARY);
                         }
-                        Type::Unit if !less => self.fault("E-TYP-12", line),
-                        Type::Unit => self.open = Some(crate::part::LIBRARY),
+                        Type::Unit | Type::Events(_) if !less => self.fault("E-TYP-12", line),
+                        Type::Unit | Type::Events(_) => self.open = Some(crate::part::LIBRARY),
                     }
                     (of, line)
                 }
@@ -1328,8 +1390,9 @@ fn literal(
     }
 }
 
-/// Checks a program of which the engine lacks no part (`scope::resolve`).
-pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
+/// Checks a program of which the engine lacks no part (`scope::resolve`), with the types of the
+/// values of its ports where they are given (`port::check`).
+pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped, ports: Option<&[(Element, bool)]>) -> Checked {
     let nodes = tree.nodes();
     let mut checker = Checker {
         types: Types::default(),
@@ -1339,6 +1402,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         torn: Vec::new(),
         clashed: Vec::new(),
         passed_over: false,
+        beside: Vec::new(),
         apart: 0,
         unstated: scoped.unstated,
         open: None,
@@ -1656,8 +1720,14 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                         checker.numbers.fix_int(group);
                         node.anchor = checker.numbers.kind(group);
                     }
-                    cells.push(id);
+                    // What stands in the head of an island the model does not type.
+                    if !port::is_in_a_head(scoped, id) {
+                        cells.push(id);
+                    }
                     if let Given::Typed(of) = node.given {
+                        if matches!(of, Type::Events(_)) {
+                            checker.open_at(port::CARRIED);
+                        }
                         let code = "E-FUNKTION-02";
                         checker.later.push(Later::NoFunction { of, code, line });
                     }
@@ -1794,14 +1864,21 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             }
             Role::Misused => node.given = Given::Spoiled(Some(Type::Bool)),
             Role::Broken => node.given = Given::Spoiled(None),
+            Role::Read(read) => {
+                let read = &scoped.outside.reads[*read];
+                node = checker.read(id, line, read, ports, &known);
+            }
+            Role::Count(of) => node = checker.counted(known[*of], ports.is_some()),
+            Role::Island(island) => checker.island(tree, scoped, *island, &known),
             Role::Nothing | Role::Act | Role::Send { .. } => {
                 node = checker.act(tree, &scoped.roles[id], id, &known, &mut sent);
             }
         }
+        checker.in_a_head(scoped, id, before);
         // A body counts those of its own in `unit_before_last`.
         let apart = match scoped.roles[id] {
             Role::Apply(_) => true,
-            Role::Param(_) | Role::Defop(_) => false,
+            Role::Param(_) | Role::Defop(_) | Role::Island(_) => false,
             Role::Body { .. } | Role::ResetWhen { .. } | Role::EveryWhen { .. } => false,
             _ => node.names.is_none(),
         };
@@ -1958,6 +2035,9 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     for (id, text, group) in pointless {
         if checker.numbers.kind(group) == Some(Number::Float) {
             floats[id] = true;
+            if !wrong && port::is_in_a_head(scoped, id) {
+                checker.open_at(SIGNATURES);
+            }
             // Beyond the finite numbers it is as a literal with a point (NUM-10).
             if !text.parse::<f32>().is_ok_and(f32::is_finite) {
                 checker.open.get_or_insert(LITERAL_BEYOND);
@@ -1966,11 +2046,21 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             checker.open = Some(INT_RANGE);
         }
     }
+    let sends = scoped.roles.iter().filter_map(|role| match role {
+        Role::Send { value, .. } => Some(*value),
+        _ => None,
+    });
+    let beside = checker.beside_unknown();
+    let sent = sends
+        .map(|value| (value, checker.element(known[value], &beside)))
+        .collect();
     Checked {
         findings,
         unstated: checker.unstated,
         open: checker.open,
         floats,
+        sent,
+        elements: Vec::new(),
     }
 }
 
@@ -2373,7 +2463,7 @@ fn name(scoped: &Scoped, known: &[Node], used: usize, line: u32) -> Node {
 
 /// Each expression of a body before the last has the type `Unit` (LET-12), and no value the engine
 /// has is of that type.
-fn unit_before_last(
+pub(crate) fn unit_before_last(
     checker: &mut Checker,
     tree: &Tree<'_>,
     scoped: &Scoped,

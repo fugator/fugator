@@ -44,6 +44,7 @@ use crate::hints;
 use crate::leaf::{self, Kind};
 use crate::op::Op;
 use crate::part;
+use crate::port::Outside;
 use crate::read::{Bracket, Item, Tree};
 
 /// The reason to stop where no rule says whether a reference is a circle or looks forward.
@@ -201,6 +202,13 @@ pub(crate) enum Role {
     Send { value: usize, goal: Goal },
     /// Another call of the type `Unit` (EFFECT-19) that the engine does not compute.
     Act,
+    /// A reader of a port (PORT-13): this one of [`Outside::reads`]; for an input the leaf of its
+    /// name, the expression of its binding.
+    Read(usize),
+    /// `(count e)` over the events that `e` gives.
+    Count(usize),
+    /// A `defisland` on the top level: this one of [`Outside::islands`].
+    Island(usize),
     /// A `defop` on the top level: this one of [`Scoped::defops`]. It gives no value and is no
     /// expression of `main` (TICK-03).
     Defop(usize),
@@ -388,6 +396,8 @@ pub(crate) struct Scoped {
     pub(crate) open: Option<&'static str>,
     /// The effects of the program and where they stand.
     pub(crate) effects: Effects,
+    /// The islands of the program and its ports.
+    pub(crate) outside: Outside,
     /// For each node the place after the last node in it: the nodes are numbered in reading
     /// order, so what lies in a node is a range.
     pub(crate) ends: Vec<usize>,
@@ -395,8 +405,9 @@ pub(crate) struct Scoped {
     cell_names: Vec<Option<usize>>,
     /// The `defop` on the top level, in reading order.
     pub(crate) defops: Vec<Defop>,
-    /// The `defop` on the top level that are not read: no expressions of `main` either.
-    unread: HashSet<usize>,
+    /// The islands and declarations on the top level, and the `defop` there that are not read: no
+    /// expressions of `main` either (TICK-03, TICK-05).
+    pub(crate) unread: HashSet<usize>,
 }
 
 impl Scoped {
@@ -707,6 +718,14 @@ impl<'t, 'a> Walk<'t, 'a> {
             "send" | "emit" | "nothing" | "when" | "output" => {
                 self.effect(node, head, children, context)
             }
+            "defisland" | "port" => {
+                self.of_outside(node, head, children, context);
+                Ok(())
+            }
+            "count" if self.counts_events(node, children) => {
+                self.children(node, &children[1..], context);
+                Ok(())
+            }
             _ => match Op::of(head) {
                 Some(op) => {
                     self.out.roles[node] = Role::Operator(op);
@@ -956,6 +975,22 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.steps.push(Step::Function(node));
     }
 
+    /// Enters the body of a form on the top level, which sees these names.
+    pub(crate) fn sequence(&mut self, node: usize, names: &[usize], body: &[usize]) {
+        let frame = self.frames.len();
+        let names = self.parameters(node, names, frame);
+        self.frames.push(Frame {
+            ready: usize::MAX,
+            in_body: false,
+            names,
+        });
+        self.steps.push(Step::Exit(frame));
+        self.steps.push(Step::Leave(node));
+        for &expression in body.iter().rev() {
+            self.steps.push(Step::Enter(expression, Context::default()));
+        }
+    }
+
     /// Brings the parameters of a `fn` or a `defop` into sight (DEFOP-13).
     fn parameters(&mut self, form: usize, params: &[usize], frame: usize) -> Vec<usize> {
         let mut names = Vec::new();
@@ -1038,22 +1073,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             defop.types.clone(),
             defop.body.clone(),
         );
-        let frame = self.frames.len();
         for (&param, declared) in params.iter().zip(&types) {
             self.out.roles[param] = Role::Param(declared.clone());
             self.out.order.push(param);
         }
-        let names = self.parameters(node, &params, frame);
-        self.frames.push(Frame {
-            ready: usize::MAX,
-            in_body: false,
-            names,
-        });
-        self.steps.push(Step::Exit(frame));
-        self.steps.push(Step::Leave(node));
-        for &expression in body.iter().rev() {
-            self.steps.push(Step::Enter(expression, Context::default()));
-        }
+        self.sequence(node, &params, &body);
         // A default is a literal; it is checked at the definition (DEFOP-30).
         let defaults = self.out.defops[index].defaults.clone();
         for default in defaults.into_iter().flatten() {
@@ -1602,7 +1626,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// A form that is not written as its chapter says, or lacks an argument: a finding, and
     /// nothing under it is read.
-    fn broken(&mut self, node: usize, code: &str) {
+    pub(crate) fn broken(&mut self, node: usize, code: &str) {
         self.out.roles[node] = Role::Broken;
         self.out.order.push(node);
         self.out.findings.push(finding(code, self.line(node)));
@@ -2469,6 +2493,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
             boxed: None,
             open: None,
             effects: Effects::default(),
+            outside: Outside::default(),
             ends: Vec::new(),
             cell_names: Vec::new(),
             defops: Vec::new(),
@@ -2491,10 +2516,12 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
         named: Vec::new(),
     };
     walk.out.ends = ends(tree);
+    walk.outside()?;
     walk.define();
     walk.walk()?;
     walk.circles();
     walk.purity()?;
+    walk.readers();
     effect::add(tree, &mut walk.out);
     let called = walk.out.roles.iter().any(|role| {
         matches!(

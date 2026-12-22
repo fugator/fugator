@@ -30,15 +30,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use crate::Tick;
 use crate::arithmetic;
 use crate::check::NON_FINITE;
 use crate::column::{Code, Column, Data, Function};
-use crate::effect;
+use crate::effect::{self, Goal};
 use crate::leaf::{self, Kind};
 use crate::op::Op;
+use crate::port::{CARRIED, Turn};
 use crate::read::{Item, Tree};
 use crate::scope::{Role, Scoped, Target};
+use crate::{Effect, Value};
 
 /// The number of instances of a program without `for-each` (ADR-0053 sentence 5).
 const LANES: usize = 1;
@@ -67,6 +68,9 @@ const MOST_DEEP: usize = 4;
 /// The reason to stop at more.
 const DEPTH: &str = "depth";
 const MOST_PLACES: usize = 1 << 22;
+
+/// The reason to stop where a tick reads more events than an `Int` counts.
+const MANY_EVENTS: &str = "more events than an Int counts";
 
 /// The reason to stop at more instances than that.
 const INSTANCES: &str = "more instances than the engine counts";
@@ -222,6 +226,8 @@ struct Found {
     since: BTreeMap<Key, Vec<bool>>,
     /// For a call, the instance it calls.
     called: BTreeMap<Key, usize>,
+    /// For a reader what it reads; none where that is its start value.
+    read: BTreeMap<Key, Option<Column>>,
 }
 
 impl Found {
@@ -262,9 +268,9 @@ impl Found {
     }
 }
 
-/// The value of `main` in one tick, none where `main` is empty (TICK-04), or the reason to stop.
-/// The program has no finding that is an error, so the last expression of `main` gives its value
-/// (TICK-06, LET-12).
+/// The value of `main` or an island in one tick, that of the last of these expressions, none where
+/// there is none (TICK-04), and its effects in their order; or the reason to stop. The program has
+/// no finding that is an error, so the last expression gives the value (TICK-06, LET-12).
 ///
 /// Only what this value and the cells need is computed (INCR-01, INCR-27): a binding when its
 /// name is first read, or with its `let` where a cell runs with it, once in the tick (LET-05);
@@ -277,10 +283,11 @@ pub(crate) fn tick(
     tree: &Tree<'_>,
     scoped: &Scoped,
     floats: &[bool],
+    roots: &[usize],
     cells: &mut Cells,
-) -> Result<Tick, &'static str> {
+    turn: &mut Turn<'_>,
+) -> Result<(Option<Value>, Vec<(Goal, Effect)>), &'static str> {
     let nodes = tree.nodes();
-    let main = scoped.main(tree);
     let mut found = Found::default();
     found.frames.insert(
         TOP,
@@ -294,7 +301,7 @@ pub(crate) fn tick(
         },
     );
     // What is still to compute, the next on top; each needs what is put above it.
-    let mut todo: Vec<Task> = main
+    let mut todo: Vec<Task> = roots
         .iter()
         .rev()
         .map(|&expression| Task {
@@ -314,6 +321,12 @@ pub(crate) fn tick(
         }
         let active = task.active.clone();
         begin(tree, scoped, floats, cells, &mut found, at, &active)?;
+        if let Role::Read(read) = scoped.roles[id]
+            && !found.read.contains_key(&at)
+        {
+            let read = turn.read(tree, scoped, &scoped.outside.reads[read], &active)?;
+            found.read.insert(at, read);
+        }
         let needs: Vec<Task> = needed(tree, scoped, cells, &found, at, &active)
             .into_iter()
             .map(|mut task| {
@@ -391,6 +404,9 @@ pub(crate) fn tick(
                 }
                 let start = start.expect("the checker passes no prev without a start value");
                 let held = held(cells, place, &active);
+                if let Some(Data::Events(_)) = cells.values.get(&place).map(|cell| &cell.data) {
+                    return Err(CARRIED);
+                }
                 Column::select(
                     &held,
                     cells.values.get(&place),
@@ -466,9 +482,39 @@ pub(crate) fn tick(
                 }
             }
             (Role::Nothing, _) => Column::new(Data::Unit(vec![(); LANES]), active),
-            (Role::Send { value, .. }, _) => {
-                effects.push((scoped.ends[id], effect::of_send(tree, id, computed(*value))));
+            (Role::Send { value, goal }, _) => {
+                turn.fits(*goal, computed(*value))?;
+                let effect = effect::of_send(tree, id, computed(*value));
+                effects.push((scoped.ends[id], (*goal, effect)));
                 Column::new(Data::Unit(vec![(); LANES]), active)
+            }
+            (Role::Read(read), _) => {
+                let read = &scoped.outside.reads[*read];
+                let value = match &found.read[&at] {
+                    Some(value) => value.clone(),
+                    None => {
+                        let start = found.column(read.start(scoped, instance));
+                        let start = start.expect("computed before");
+                        turn.begin(scoped, read, start)?;
+                        Column {
+                            active,
+                            ..start.clone()
+                        }
+                    }
+                };
+                // The cell of an input runs in every tick (PREV-03).
+                if let Some(name) = scoped.cell_of(id).filter(|_| read.input.is_some()) {
+                    written.push(((instance, name), value.clone()));
+                }
+                value
+            }
+            (Role::Count(of), _) => {
+                let Data::Events(events) = &computed(*of).data else {
+                    unreachable!("the checker lets it count events")
+                };
+                let count = |events: &Vec<Value>| i32::try_from(events.len()).ok();
+                let counts = events.iter().map(count).collect::<Option<Vec<i32>>>();
+                Column::new(Data::Int(counts.ok_or(MANY_EVENTS)?), active)
             }
             _ => unreachable!("the checker passes no other expression"),
         };
@@ -487,13 +533,12 @@ pub(crate) fn tick(
     }
     cells.ran = true;
     effects.sort_by_key(|&(end, _)| end);
-    Ok(Tick {
-        value: main
-            .last()
-            .and_then(|&last| found.frames[&TOP].column(last))
-            .map(|column| column.value(0)),
-        effects: effects.into_iter().map(|(_, effect)| effect).collect(),
-    })
+    let last = roots.last();
+    let value = last.and_then(|&last| found.frames[&TOP].column(last));
+    Ok((
+        value.map(|column| column.value(0)),
+        effects.into_iter().map(|(_, effect)| effect).collect(),
+    ))
 }
 
 /// The body that the call at `at` computes in an instance whose code begins at `base`: that of a
@@ -740,7 +785,17 @@ fn needed(
         Role::Name(used) => vec![under(
             scoped.bindings[scoped.uses[*used].binding].expression,
         )],
-        Role::Send { value, .. } => vec![under(*value)],
+        Role::Send { value, .. } | Role::Count(value) => vec![under(*value)],
+        Role::Read(read) => match found.read.get(&at) {
+            Some(None) => {
+                let start = scoped.outside.reads[*read].start(scoped, instance);
+                vec![Task {
+                    at: start,
+                    active: active.to_vec(),
+                }]
+            }
+            _ => Vec::new(),
+        },
         Role::Operator(_) => match &tree.nodes()[id].item {
             Item::Seq { children, .. } => children[1..].iter().map(|&k| under(k)).collect(),
             Item::Leaf(_) => unreachable!("a call is a bracket"),

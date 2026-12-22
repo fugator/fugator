@@ -27,6 +27,8 @@ pub(crate) enum Data {
     Function(Vec<Function>),
     /// The one value of the type `Unit` (EFFECT-03).
     Unit(Vec<()>),
+    /// The events that a tick reads from a port, in their order (PORT-05).
+    Events(Vec<Vec<Value>>),
 }
 
 /// A function value (FN-05): its code, which is fixed by the text, and where it stands, where it
@@ -78,6 +80,21 @@ impl Column {
         }
     }
 
+    /// One value in each of these lanes.
+    pub(crate) fn of(value: &Value, active: &[bool]) -> Column {
+        let lanes = active.len();
+        let data = match value {
+            Value::Int(x) => Data::Int(vec![*x; lanes]),
+            Value::Float(x) => Data::Float(vec![*x; lanes]),
+            Value::Bool(x) => Data::Bool(vec![*x; lanes]),
+            Value::String(x) => Data::String(vec![x.clone(); lanes]),
+            Value::Keyword(x) => Data::Keyword(vec![x.clone(); lanes]),
+            Value::Unit => Data::Unit(vec![(); lanes]),
+            Value::Events(x) => Data::Events(vec![x.clone(); lanes]),
+        };
+        Column::new(data, active.to_vec())
+    }
+
     /// In each lane the value of `a` where the condition holds there and else that of `b`, in the
     /// lanes of `active`. A branch that no lane takes is not computed and has no column.
     pub(crate) fn select(
@@ -121,6 +138,7 @@ impl Column {
             Data::Keyword(_) => of!(Keyword),
             Data::Function(_) => of!(Function),
             Data::Unit(_) => of!(Unit),
+            Data::Events(_) => of!(Events),
         };
         Column::new(data, active.to_vec())
     }
@@ -158,6 +176,7 @@ impl Column {
             Data::String(v) => Value::String(v[lane].clone()),
             Data::Keyword(v) => Value::Keyword(v[lane].clone()),
             Data::Unit(_) => Value::Unit,
+            Data::Events(v) => Value::Events(v[lane].clone()),
             Data::Function(_) => unreachable!("the checker lets no function be a value of main"),
         }
     }

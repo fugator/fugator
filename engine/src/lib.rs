@@ -20,9 +20,11 @@ mod column;
 mod compute;
 mod effect;
 mod hints;
+mod island;
 pub mod leaf;
 mod op;
 mod part;
+mod port;
 pub mod read;
 mod scope;
 
@@ -139,6 +141,8 @@ pub enum Value {
     Keyword(String),
     /// The one value of the type `Unit` (EFFECT-03).
     Unit,
+    /// The events that a tick reads from a port, in their order (PORT-05).
+    Events(Vec<Value>),
 }
 
 /// An effect of a tick: a message that `main` sends to one of its outputs (EFFECT-01, PORT-32).
@@ -238,28 +242,21 @@ fn checked_and_computed(
     scoped: &scope::Scoped,
     recording: &Recording,
 ) -> Outcome {
-    let checked = check::check(tree, scoped);
+    let checked = port::check(tree, scoped);
     if let Some(reason) = checked.unstated {
         return stop(reason, Vec::new());
     }
-    let findings = checked.findings;
+    let findings = checked.findings.clone();
     if findings.iter().any(Finding::is_error) {
         return Outcome::Error { findings };
     }
     if let Some(reason) = checked.open {
         return stop(reason, findings);
     }
-    let mut ticks = Vec::new();
-    let mut cells = compute::Cells::default();
-    for input in recording.inputs() {
-        match input {
-            Input::Tick => match compute::tick(tree, scoped, &checked.floats, &mut cells) {
-                Ok(tick) => ticks.push(tick),
-                Err(reason) => return stop(reason, findings),
-            },
-        }
+    match island::run(tree, scoped, &checked, recording) {
+        Ok(ticks) => Outcome::Values { findings, ticks },
+        Err(reason) => stop(reason, findings),
     }
-    Outcome::Values { findings, ticks }
 }
 
 fn unreadable(line: u32) -> Finding {

@@ -18,6 +18,7 @@ use crate::check::{
 use crate::column::Column;
 use crate::leaf::{self, Kind};
 use crate::part;
+use crate::port;
 use crate::read::{Item, Tree};
 use crate::scope::{Context, Declared, Role, Scoped, Step, Walk, finding};
 
@@ -40,8 +41,10 @@ const BUILT_IN: [&str; 2] = ["show", "system"];
 /// What the target of a `send` is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Goal {
-    /// An output of `main` (PORT-32).
-    Main,
+    /// An output of `main` (PORT-32): this one of [`Outside::outputs`](crate::port::Outside).
+    Main(usize),
+    /// An output of the island in whose body the `send` stands (PORT-13).
+    Own(usize),
     /// None that the program has, or one that the engine does not know.
     None,
 }
@@ -162,14 +165,29 @@ impl Walk<'_, '_> {
             self.open(TARGETS);
             return Goal::None;
         }
+        let top = top_of(self.tree, node);
+        // Under `:init` in the head of an island it is wrong because it acts (PORT-22); beside that
+        // only an island is no target (PORT-33).
+        let in_a_head = port::is_in_a_head(&self.out, node);
+        if in_a_head && !self.out.outside.is_written(name) {
+            return Goal::None;
+        }
+        let island = self.out.outside.island_at(top).filter(|_| !in_a_head);
+        // The own output, also where a declaration has its name (PORT-36).
+        if let Some(output) = island.and_then(|island| self.out.outside.own(island, name)) {
+            return Goal::Own(output);
+        }
         if declared(self.tree, name) {
             self.open(part::SOURCES);
             return Goal::None;
         }
-        // In the body of an operator such a target does not exist (EFFECT-20), and an island takes
-        // no message (PORT-33).
-        let operator = head_of(self.tree, top_of(self.tree, node)) == Some("defop");
-        if operator || is_island(self.tree, name) {
+        // In the body of an operator (EFFECT-20) and of an island (PORT-15) such a target does not
+        // exist, and an island takes no message (PORT-33).
+        let output = match head_of(self.tree, top) {
+            Some("defop" | "defisland") => None,
+            _ => self.out.outside.of_main(name),
+        };
+        let Some(output) = output else {
             if self.line(target) != self.line(node) {
                 self.unstated(LINE_OF_A_FINDING);
             }
@@ -178,8 +196,8 @@ impl Walk<'_, '_> {
                 .repeated
                 .push(finding("E-PORT-04", self.line(node)));
             return Goal::None;
-        }
-        Goal::Main
+        };
+        Goal::Main(output)
     }
 }
 
@@ -226,6 +244,11 @@ pub(crate) fn is_declaration(tree: &Tree<'_>, top: usize) -> bool {
     head_of(tree, top).is_some_and(|head| {
         leaf::kind(head) == Kind::Name && head.starts_with(|c: char| c.is_ascii_uppercase())
     })
+}
+
+/// Whether a target that `main` names is an output of `main` (PORT-32).
+pub(crate) fn is_output(tree: &Tree<'_>, name: &str) -> bool {
+    !BUILT_IN.contains(&name) && !declared(tree, name) && !is_island(tree, name)
 }
 
 /// Whether the program writes an island with this name.
@@ -436,8 +459,13 @@ impl Checker {
         if of.tainted {
             self.unstated(NUMBER_OF_FINDINGS);
         }
+        // An island sends what its port takes; a tick sees that.
+        if matches!(goal, Goal::Own(_)) {
+            return;
+        }
         sent.messages.push(of.given);
-        let Some(target) = target_of(tree, id).filter(|_| goal == Goal::Main) else {
+        let main = matches!(goal, Goal::Main(_));
+        let Some(target) = target_of(tree, id).filter(|_| main) else {
             return;
         };
         let Some(&before) = sent.outputs.get(target) else {
