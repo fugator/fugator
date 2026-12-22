@@ -22,11 +22,12 @@ const TEXTS: &[&str] = &[
 ];
 
 /// Texts to take values from, for every kind of value the engine gives, one that changes from tick to
-/// tick and none at all. Which values they are does not matter here either, as long as it computes
-/// each text.
+/// tick, one with a warning and none at all. Which values they are does not matter here either, as
+/// long as it computes each text.
 const VALUES: &[&str] = &[
     "",
     "(let [n (+ (prev n 0) 1)] n)",
+    "(let [t (+ (prev t 0) 1)]\n  (reset-when (= t 6) (every 2 t)))",
     "7",
     "-7",
     "true",
@@ -37,6 +38,7 @@ const VALUES: &[&str] = &[
     "(+ 1 2)",
     "(* 0.1 0.1)",
     ":k",
+    ":1.0",
     "\"\"",
     "\"7\"",
     "\"π 7.0\"",
@@ -77,13 +79,18 @@ fn line(text: &str, verdict: &str) -> String {
     format!("[\"small\", {text:?}, null, 4, null, {verdict}]\n")
 }
 
-/// The verdict of a model that reports an error with these findings.
-fn error(findings: &[(String, u32)]) -> String {
+/// Findings as `model.py` writes them.
+fn listed(findings: &[(String, u32)]) -> String {
     let findings: Vec<String> = findings
         .iter()
         .map(|(code, line)| format!("[{code:?}, {line}]"))
         .collect();
-    format!("[\"error\", [{}]]", findings.join(", "))
+    format!("[{}]", findings.join(", "))
+}
+
+/// The verdict of a model that reports an error with these findings.
+fn error(findings: &[(String, u32)]) -> String {
+    format!("[\"error\", {}]", listed(findings))
 }
 
 /// A string of JSON. A string of Fuga is shown with the same signs (READ-10).
@@ -101,19 +108,22 @@ fn json(text: &str) -> String {
     out + "\""
 }
 
-/// The verdict of a model that gives these values, and these effects where it names any.
-fn values(shown: &[String], effects: Option<&str>) -> String {
+/// The verdict of a model that gives these findings and values, and these effects where it names any.
+fn values(findings: &[(String, u32)], shown: &[String], effects: Option<&str>) -> String {
     let shown: Vec<String> = shown.iter().map(|v| json(v)).collect();
     let effects = effects.map_or(String::new(), |e| format!(", {e}"));
-    format!("[\"values\", [], [{}]{effects}]", shown.join(", "))
+    let findings = listed(findings);
+    format!("[\"values\", {findings}, [{}]{effects}]", shown.join(", "))
 }
 
-/// The values the engine gives a text in four ticks, `None` in a tick without one.
-fn given(text: &str) -> Vec<Option<Value>> {
+/// The findings and values the engine gives a text in four ticks, `None` in a tick without a value.
+/// It gives no effect at any of these texts: the test below says so to the comparison.
+fn given(text: &str) -> (Vec<(String, u32)>, Vec<Option<Value>>) {
     match run(&Program::new(text), &Recording::ticks(4)) {
-        Outcome::Values { findings, ticks } if findings.is_empty() => {
-            ticks.into_iter().map(|tick| tick.value).collect()
-        }
+        Outcome::Values { findings, ticks } if ticks.iter().all(|t| t.effects.is_empty()) => (
+            findings.into_iter().map(|f| (f.code, f.line)).collect(),
+            ticks.into_iter().map(|tick| tick.value).collect(),
+        ),
         other => panic!("the engine gives no values to {text:?}: {other:?}"),
     }
 }
@@ -151,7 +161,13 @@ fn others(value: &Option<Value>) -> Vec<String> {
             text.clone() + ".",
         ],
         Some(Value::Keyword(text)) => {
-            vec![format!("{text}2"), text[1..].to_string(), json(text)]
+            // So it is in a keyword: :1.0 and :1.00 are two.
+            vec![
+                format!("{text}2"),
+                format!("{text}0"),
+                text[1..].to_string(),
+                json(text),
+            ]
         }
     };
     others.retain(|other| *other != shown(value));
@@ -278,41 +294,58 @@ fn the_same_answer_passes_and_every_other_fails() {
 #[test]
 fn the_same_values_pass_and_every_other_fails() {
     let (mut same, mut count) = (String::new(), 0);
+    let (mut warned, mut changed) = (false, false);
     for text in VALUES {
-        let values_given = given(text);
+        let (found, values_given) = given(text);
         let texts: Vec<String> = values_given.iter().map(shown).collect();
         for effects in [None, Some("[[], [], [], []]")] {
-            same += &line(text, &values(&texts, effects));
+            same += &line(text, &values(&found, &texts, effects));
             count += 1;
         }
+        let mut more = found.clone();
+        more.push(("W-X".to_string(), 1));
         let mut wrong = vec![
-            values(&texts[1..], None),
-            values(&[&texts[..], &texts[..1]].concat(), None),
-            values(&texts, Some("[[], [], [\"e\"], []]")),
-            values(&texts, Some("[[], [], []]")),
-            values(&texts, None).replacen("[]", "[[\"W-X\", 1]]", 1),
-            error(&[]),
+            values(&found, &texts[1..], None),
+            values(&found, &[&texts[..], &texts[..1]].concat(), None),
+            values(&found, &texts, Some("[[], [], [\"e\"], []]")),
+            values(&found, &texts, Some("[[], [], []]")),
+            values(&found, &texts, Some("[[], [], [], [], [\"e\"]]")),
+            values(&more, &texts, None),
+            error(&found),
             error(&[("E-X".to_string(), 1)]),
             "[\"open\", \"box\", []]".to_string(),
         ];
+        if !found.is_empty() {
+            warned = true;
+            wrong.push(values(&found[1..], &texts, None));
+        }
         if values_given.windows(2).any(|w| w[0] != w[1]) {
+            changed = true;
             let mut turned = texts.clone();
             turned.reverse();
-            wrong.push(values(&turned, None));
+            wrong.push(values(&found, &turned, None));
         }
         for tick in 0..texts.len() {
             for other in others(&values_given[tick]) {
                 let mut texts = texts.clone();
                 texts[tick] = other;
-                wrong.push(values(&texts, None));
+                wrong.push(values(&found, &texts, None));
             }
         }
         for verdict in wrong {
             let ran = compared("wrong", &line(text, &verdict), "", &[]);
-            ran.failed();
-            ran.says("deviations: 1");
+            assert!(
+                ran.code == Some(1) && ran.said.lines().any(|l| l == "deviations: 1"),
+                "the comparison lets {verdict} through at {text:?}:\n{}",
+                ran.said
+            );
         }
     }
+    assert!(warned, "the engine warns at one of the texts");
+    assert!(
+        changed,
+        "a value changes from tick to tick at one of the texts"
+    );
     let ran = compared("right", &same, "", &[]);
     ran.passed();
     ran.says(&format!("the engine: says what the model says {count}, stops 0, gives nothing else where the model is not determined 0"));

@@ -231,6 +231,15 @@ pub fn judge(said: &Said, outcome: &Outcome) -> Judgement {
                     ticks.len()
                 ));
             }
+            if let Some(effects) = effects
+                && effects.len() != ticks.len()
+            {
+                return Judgement::Deviation(format!(
+                    "the model gives the effects of {} ticks, the engine {}",
+                    effects.len(),
+                    ticks.len()
+                ));
+            }
             for (k, (tick, value)) in ticks.iter().zip(values).enumerate() {
                 // Where `main` is empty, the model's tick has no value either, and it shows
                 // that as `None` (TICK-04).
@@ -307,7 +316,8 @@ enum Token<'a> {
     Text(&'a str),
 }
 
-/// The text cut into strings, words and single characters; a word that is a number is that number.
+/// The text cut into strings, keywords, words and single characters; a word that is a number is that
+/// number. In a keyword it is not: `:1.0` and `:1.00` are two keywords.
 fn tokens(text: &str) -> Vec<Token<'_>> {
     let word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-' | '_');
     let mut out = Vec::new();
@@ -323,6 +333,9 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
                     close
                 })
                 .map_or(rest.len(), |(k, _)| k + 2)
+        } else if c == ':' {
+            rest.find(|d: char| d.is_whitespace() || "()[]{}\"".contains(d))
+                .unwrap_or(rest.len())
         } else if word(c) {
             rest.find(|d: char| !word(d)).unwrap_or(rest.len())
         } else {
