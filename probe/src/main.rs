@@ -3,9 +3,26 @@ use wgpu::util::DeviceExt;
 
 const N: usize = 1 << 20;
 
+/// Waits for a future with the standard library alone.
+fn block_on<F: Future>(future: F) -> F::Output {
+    struct Unpark(std::thread::Thread);
+    impl std::task::Wake for Unpark { fn wake(self: std::sync::Arc<Self>) { self.0.unpark() } }
+    let waker = std::sync::Arc::new(Unpark(std::thread::current())).into();
+    let mut context = std::task::Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    loop {
+        if let std::task::Poll::Ready(value) = future.as_mut().poll(&mut context) { return value }
+        std::thread::park();
+    }
+}
+
+type Zero = fn(f32) -> f32;     // what becomes of a number on the way in, between and out: itself, or zero when it is subnormal
+fn keep(x: f32) -> f32 { x }
+fn flush(x: f32) -> f32 { if x.is_subnormal() { 0f32.copysign(x) } else { x } }
+
 fn main() {
     let instance = wgpu::Instance::default();
-    let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
+    let adapters = block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
     println!("{} adapters", adapters.len());
     for adapter in &adapters { on(adapter); }
 }
@@ -13,7 +30,7 @@ fn main() {
 fn on(adapter: &wgpu::Adapter) {
     let info = adapter.get_info();
     println!("\n## {} ({:?}, {:?}, {} {})", info.name, info.backend, info.device_type, info.driver, info.driver_info);
-    let (device, queue) = match pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())) { Ok(both) => both, Err(e) => { println!("no device: {e}"); return } };
+    let (device, queue) = match block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())) { Ok(both) => both, Err(e) => { println!("no device: {e}"); return } };
 
     let mut s: u64 = 0x9E3779B97F4A7C15;
     let mut next = move || { s ^= s << 13; s ^= s >> 7; s ^= s << 17; (s >> 16) as u32 };
@@ -32,34 +49,35 @@ fn on(adapter: &wgpu::Adapter) {
     }).collect();
 
     let f = f32::from_bits;
-    type Cpu = Box<dyn Fn([u32; 3]) -> u32>;
+    type Cpu = Box<dyn Fn([u32; 3], Zero) -> u32>;
     let cases: Vec<(&str, bool, &str, Cpu)> = vec![
-        ("Int +", false, "bitcast<u32>(bitcast<i32>(a) + bitcast<i32>(b))", Box::new(|[a, b, _]| a.wrapping_add(b))),
-        ("Int -", false, "bitcast<u32>(bitcast<i32>(a) - bitcast<i32>(b))", Box::new(|[a, b, _]| a.wrapping_sub(b))),
-        ("Int *", false, "bitcast<u32>(bitcast<i32>(a) * bitcast<i32>(b))", Box::new(|[a, b, _]| a.wrapping_mul(b))),
-        ("Int / plain", false, "bitcast<u32>(bitcast<i32>(a) / bitcast<i32>(b))", Box::new(|[a, b, _]| if b == 0 { 0 } else { (a as i32).wrapping_div(b as i32) as u32 })),
-        ("Int / guarded", false, "select(bitcast<u32>(bitcast<i32>(a) / bitcast<i32>(b)), 0u, b == 0u)", Box::new(|[a, b, _]| if b == 0 { 0 } else { (a as i32).wrapping_div(b as i32) as u32 })),
-        ("Int mod guarded", false, "select(bitcast<u32>(bitcast<i32>(a) % bitcast<i32>(b)), 0u, b == 0u)", Box::new(|[a, b, _]| if b == 0 { 0 } else { (a as i32).wrapping_rem(b as i32) as u32 })),
-        ("Int <", false, "u32(bitcast<i32>(a) < bitcast<i32>(b))", Box::new(|[a, b, _]| ((a as i32) < (b as i32)) as u32)),
-        ("Float +", true, "bitcast<u32>(bitcast<f32>(a) + bitcast<f32>(b))", Box::new(move |[a, b, _]| (f(a) + f(b)).to_bits())),
-        ("Float -", true, "bitcast<u32>(bitcast<f32>(a) - bitcast<f32>(b))", Box::new(move |[a, b, _]| (f(a) - f(b)).to_bits())),
-        ("Float *", true, "bitcast<u32>(bitcast<f32>(a) * bitcast<f32>(b))", Box::new(move |[a, b, _]| (f(a) * f(b)).to_bits())),
-        ("Float /", true, "bitcast<u32>(bitcast<f32>(a) / bitcast<f32>(b))", Box::new(move |[a, b, _]| (f(a) / f(b)).to_bits())),
-        ("Float mod %", true, "bitcast<u32>(bitcast<f32>(a) % bitcast<f32>(b))", Box::new(move |[a, b, _]| (f(a) % f(b)).to_bits())),
-        ("Float <", true, "u32(bitcast<f32>(a) < bitcast<f32>(b))", Box::new(move |[a, b, _]| (f(a) < f(b)) as u32)),
-        ("Float =", true, "u32(bitcast<f32>(a) == bitcast<f32>(b))", Box::new(move |[a, b, _]| (f(a) == f(b)) as u32)),
-        ("a*b+c two steps", true, "bitcast<u32>(bitcast<f32>(a) * bitcast<f32>(b) + bitcast<f32>(c))", Box::new(move |[a, b, c]| (f(a) * f(b) + f(c)).to_bits())),
-        ("sqrt", true, "bitcast<u32>(sqrt(abs(bitcast<f32>(a))))", Box::new(move |[a, _, _]| f(a).abs().sqrt().to_bits())),
-        ("floor", true, "bitcast<u32>(floor(bitcast<f32>(a)))", Box::new(move |[a, _, _]| f(a).floor().to_bits())),
+        ("Int +", false, "bitcast<u32>(bitcast<i32>(a) + bitcast<i32>(b))", Box::new(|[a, b, _], _| a.wrapping_add(b))),
+        ("Int -", false, "bitcast<u32>(bitcast<i32>(a) - bitcast<i32>(b))", Box::new(|[a, b, _], _| a.wrapping_sub(b))),
+        ("Int *", false, "bitcast<u32>(bitcast<i32>(a) * bitcast<i32>(b))", Box::new(|[a, b, _], _| a.wrapping_mul(b))),
+        ("Int / plain", false, "bitcast<u32>(bitcast<i32>(a) / bitcast<i32>(b))", Box::new(|[a, b, _], _| if b == 0 { 0 } else { (a as i32).wrapping_div(b as i32) as u32 })),
+        ("Int / guarded", false, "select(bitcast<u32>(bitcast<i32>(a) / bitcast<i32>(b)), 0u, b == 0u)", Box::new(|[a, b, _], _| if b == 0 { 0 } else { (a as i32).wrapping_div(b as i32) as u32 })),
+        ("Int mod guarded", false, "select(bitcast<u32>(bitcast<i32>(a) % bitcast<i32>(b)), 0u, b == 0u)", Box::new(|[a, b, _], _| if b == 0 { 0 } else { (a as i32).wrapping_rem(b as i32) as u32 })),
+        ("Int <", false, "u32(bitcast<i32>(a) < bitcast<i32>(b))", Box::new(|[a, b, _], _| ((a as i32) < (b as i32)) as u32)),
+        ("Float +", true, "bitcast<u32>(bitcast<f32>(a) + bitcast<f32>(b))", Box::new(move |[a, b, _], z| z(z(f(a)) + z(f(b))).to_bits())),
+        ("Float -", true, "bitcast<u32>(bitcast<f32>(a) - bitcast<f32>(b))", Box::new(move |[a, b, _], z| z(z(f(a)) - z(f(b))).to_bits())),
+        ("Float *", true, "bitcast<u32>(bitcast<f32>(a) * bitcast<f32>(b))", Box::new(move |[a, b, _], z| z(z(f(a)) * z(f(b))).to_bits())),
+        ("Float /", true, "bitcast<u32>(bitcast<f32>(a) / bitcast<f32>(b))", Box::new(move |[a, b, _], z| z(z(f(a)) / z(f(b))).to_bits())),
+        ("Float mod %", true, "bitcast<u32>(bitcast<f32>(a) % bitcast<f32>(b))", Box::new(move |[a, b, _], z| z(z(f(a)) % z(f(b))).to_bits())),
+        ("Float <", true, "u32(bitcast<f32>(a) < bitcast<f32>(b))", Box::new(move |[a, b, _], z| (z(f(a)) < z(f(b))) as u32)),
+        ("Float =", true, "u32(bitcast<f32>(a) == bitcast<f32>(b))", Box::new(move |[a, b, _], z| (z(f(a)) == z(f(b))) as u32)),
+        ("a*b+c two steps", true, "bitcast<u32>(bitcast<f32>(a) * bitcast<f32>(b) + bitcast<f32>(c))", Box::new(move |[a, b, c], z| z(z(z(f(a)) * z(f(b))) + z(f(c))).to_bits())),
+        ("sqrt", true, "bitcast<u32>(sqrt(abs(bitcast<f32>(a))))", Box::new(move |[a, _, _], z| z(z(f(a)).abs().sqrt()).to_bits())),
+        ("floor", true, "bitcast<u32>(floor(bitcast<f32>(a)))", Box::new(move |[a, _, _], z| z(z(f(a)).floor()).to_bits())),
     ];
     for (name, float, expression, cpu) in &cases {
         let input = if *float { &floats } else { &ints };
         let began = std::time::Instant::now();
         let given = run(&device, &queue, expression, input);
         let took = began.elapsed();
-        let (mut off, mut subnormal, mut beyond, mut worst, mut first) = (0, 0, 0, 0u32, None);
+        let (mut off, mut subnormal, mut beyond, mut flushed, mut worst, mut first) = (0, 0, 0, 0, 0u32, None);
         for (x, &g) in input.iter().zip(&given) {
-            let want = cpu(*x);
+            let want = cpu(*x, keep);
+            if *float && cpu(*x, flush) != g { flushed += 1; }
             if want == g { continue; }
             if *float && !name.ends_with('<') && !name.ends_with('=') {
                 let (w, v) = (f(want), f(g));
@@ -71,7 +89,7 @@ fn on(adapter: &wgpu::Adapter) {
             } else if first.is_none() { first = Some(format!("{x:?} -> cpu {want} gpu {g}")); }
             off += 1;
         }
-        println!("{name:16} other bits {off:7} (worst {worst} ulp), subnormal or zero {subnormal:6}, cpu not finite {beyond:6}, {took:?} {}", first.unwrap_or_default());
+        println!("{name:16} other bits {off:7} (worst {worst} ulp), subnormal or zero {subnormal:6}, cpu not finite {beyond:6}, other than a cpu that flushes {flushed:6}, {took:?} {}", first.unwrap_or_default());
     }
 }
 
