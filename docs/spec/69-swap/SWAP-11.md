@@ -73,6 +73,22 @@ Nennt der Typ einer Zelle einen Record oder ein Enum des Programms, nimmt das Mo
   (+ l.t (float l.nr)))
 ```
 
+Ebenso, wo ein Enum, das ein Feld nennt, einen Fall bekommt, auch wenn `Lauf` selbst bleibt:
+
+```fuga clean open=shapes ticks=4
+(defenum Akt (Eins) (Zwei))
+(defrecord Lauf (t Float) (akt Akt))
+(let [a (prev l (Lauf :t 0.0 :akt (Eins)))
+      l (with a :t (+ a.t 1.0))]
+  l.t)
+;; === swap 3
+(defenum Akt (Eins) (Zwei) (Drei))
+(defrecord Lauf (t Float) (akt Akt))
+(let [a (prev l (Lauf :t 0.0 :akt (Eins)))
+      l (with a :t (+ a.t 1.0))]
+  l.t)
+```
+
 Bleibt die Definition, behält die Zelle ihren Wert, und der Zähler läuft weiter; nach dem Swap zeigt `main` das Doppelte:
 
 ```fuga clean value=1.0,2.0,3.0,8.0 ticks=4
@@ -105,17 +121,17 @@ def fits(p, here, there):
 
 def definitions(side, typ):
     """The text of each definition of a record or an enum the type names, also of those their fields and cases name."""
-    found, names = {}, words(typ or '')
+    found, names = {}, words_in(typ or '')
     trees = {text_of(t.items[1]): t for t in side.facts.notes.get('type-definitions', [])}    # 56-records
     while names:
         name = names.pop()
         tree = trees.get(name)
         if tree is not None and name not in found:
             found[name] = text_of(tree)
-            names += words(text_of(tree))
+            names += words_in(text_of(tree))
     return found
 
 
-def words(text):
+def words_in(text):
     return text.replace('(', ' ').replace(')', ' ').replace('[', ' ').replace(']', ' ').split()
 ```
