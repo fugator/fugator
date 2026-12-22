@@ -33,6 +33,20 @@ Auch wenn hinter dem Namen nichts mehr steht:
 1
 ```
 
+Ebenso in einem Modul: `glow` kommt aus `fx` und aus `licht` ([[MOD-12]]), auch wenn es in `fx` nur angefangen ist:
+
+```fuga finding=E-NAME-06@3,E-FORM-03@6
+(module haupt)
+(use fx licht)
+(glow 1.0)
+;; ---
+(module fx)
+(defop glow)
+;; ---
+(module licht)
+(defop glow [(x Float)] -> Float (+ x 0.5))
+```
+
 Ein Operator, einmal falsch und einmal richtig geschrieben:
 
 ```fuga finding=E-FORM-03@1,E-NAME-02@2
