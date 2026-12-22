@@ -29,17 +29,26 @@ Bei `match` und `xfade` ebenso:
 
 ```fuga finding=E-TYP-09@4
 (defenum E (A) (B))
-(+ 1.5
-   (match (A) ((A) 1)
-     ((B) true)))
+(not (match (A)
+       ((A) 1)
+       ((B) true)))
 ```
 
-```fuga finding=E-TYP-09@5
+```fuga finding=E-TYP-09@4
 (defenum E (A) (B))
-(+ 1
-   (xfade (A) :time 1.0
-     ((A) 1.0)
-     ((B) true)))
+(not (xfade (A) :time 1.0
+       ((A) 1.0)
+       ((B) true)))
+```
+
+Passen die Zweige zueinander, zählt der Typ des Ganzen, und der Befund steht am `match` ([[TYPE-28]]):
+
+```fuga finding=E-TYP-09@3
+(defenum E (A) (B))
+(not
+  (match (A)
+    ((A) 1)
+    ((B) 2)))
 ```
 
 Andere Fehler im Inneren bleiben daneben stehen, hier die Bedingung:

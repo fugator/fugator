@@ -26,6 +26,14 @@ Bei einem eigenen Operator ebenso:
    true)
 ```
 
+Bei einer Form, die einen Record braucht, ebenso ([[REC-11]]):
+
+```fuga finding=E-TYP-09@2
+(with
+  1
+  :x 2)
+```
+
 Beginnt das Argument in der Zeile des Aufrufs, steht der Befund dort:
 
 ```fuga finding=E-TYP-09@1

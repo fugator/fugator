@@ -54,4 +54,9 @@ Richtig geschrieben ist dasselbe `if` ein Fehler der Typen:
 (if 1 2 3)
 ```
 
-Ein Aufruf mit zu vielen oder zu wenigen Argumenten ist richtig geschrieben, falsch ist seine Zahl ([[DEFOP-34]]). Seine Argumente prüft der Prüfer weiter, wie `(entered? (+ 1 true))` in [[54-types]] zeigt.
+Ein Aufruf mit zu vielen oder zu wenigen Argumenten ist richtig geschrieben, falsch ist seine Zahl ([[DEFOP-34]]). Seine Argumente prüft der Prüfer weiter, wie `(entered? (+ 1 true))` in [[54-types]] zeigt, auch die, zu denen kein Parameter gehört:
+
+```fuga finding=E-AUFRUF-01@2,E-TYP-09@2
+(defop f [(x Int)] -> Int x)
+(f 1 :k (not 1))
+```
