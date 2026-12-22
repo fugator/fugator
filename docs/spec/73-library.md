@@ -131,7 +131,7 @@ Der Prüfer hält dort an, wo er das Raster sieht, auch wenn der Aufruf nie läu
   1)
 ```
 
-Ein Wert auf der GPU ist ein Raster ohne Dimension ([[66-gpu]]) und hat den Typ seines Texels; der Prüfer sieht ihn nicht. Über einem Raster kennen die Namen des Pakets von [[ADR-0088]], die keine Operatoren aus [[20-expressions]] sind, nur die Bibliothek, und ob sie Texel-Operatoren sind ([[RASTER-31]]), sagt kein Satz. Kommt beim Rechnen ein Wert auf der GPU an einen von ihnen, in diesem Kapitel oder in [[74-time]], hält das Modell darum an, wie über einem Raster, auch im GPU-Körper:
+Ein Wert auf der GPU ist ein Raster ohne Dimension ([[66-gpu]]) und hat den Typ seines Texels; der Prüfer sieht ihn nicht. Über einem Raster kennen die Namen des Pakets von [[ADR-0088]], die keine Operatoren aus [[20-expressions]] sind, nur die Bibliothek, und ob sie Texel-Operatoren sind ([[RASTER-31]]), sagt kein Satz. Kommt beim Rechnen ein Wert auf der GPU an einen von ihnen, der mit ihm rechnet, in diesem Kapitel oder in [[74-time]], hält das Modell darum an, wie über einem Raster, auch im GPU-Körper; `Some` und `or-else` rechnen nicht mit ihm, sie halten ihn, wie ein Raster ([[LIB-44]]):
 
 ```fuga clean open=library
 (let [q (generate (vox 2 1 1) (fn [p] 0.75))]
@@ -151,6 +151,12 @@ Ebenso an `>=` und an `vec2`:
 ```fuga clean open=library
 (let [w (vec2 (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 1.0)]
   w.y)
+```
+
+Ebenso an `mix`, das rechnet wie `lerp` ([[LIB-29]]):
+
+```fuga clean open=library
+(mix (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 1.0 0.5)
 ```
 
 Ebenso am Wert von `sample`, auch er ein Wert auf der GPU:
@@ -494,6 +500,12 @@ def eval_rgba(node, env, run):
 ![[LIB-38]]
 
 ![[LIB-39]]
+
+Im Delegate von `generate` kennt der Prüfer den Typ von `p` nicht (Kasten `raster-signatures` in [[67-rasters]]). Kommt dort beim Rechnen an `dot`, `length`, `distance` oder `normalize` etwas an, das kein Vektor ist, hält das Modell an (`dot` in [[LIB-36]]):
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (length (- p.uv.x 1.5))))
+```
 
 ![[LIB-40]]
 

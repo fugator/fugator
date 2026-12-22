@@ -22,12 +22,6 @@ Satz N37 zu P12 ([[ADR-0088]]).
 (length (ivec2 3 4))
 ```
 
-Im Delegate von `generate` kennt der Prüfer den Typ von `p` nicht (Kasten `raster-signatures` in [[67-rasters]]); kommt dort an `length` etwas an, das kein Vektor ist, hält das Modell beim Rechnen an:
-
-```fuga clean open=raster-signatures size=2x1
-(generate (rel 1.0) (fn [p] (length (- p.uv.x 1.5))))
-```
-
 ## Modell
 
 ```python

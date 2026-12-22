@@ -108,12 +108,12 @@ MASK = 2**WORD - 1
 
 ![[RAND-06]]
 
-Ein Raster an `hash` oder `random` sieht der Prüfer und hält an (`library_types` in [[73-library]]). Einen Wert auf der GPU, etwa den von `texel` oder `sample`, sieht er nicht ([[66-gpu]]). Kommt einer beim Rechnen an, sagen die Typen, was gilt, auch in einem GPU-Körper, in dem `hash` und `random` gehen ([[ADR-0092]]), und das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]):
+Ein Raster an `hash`, `random` oder `id-of` sieht der Prüfer und hält an (`library_types` in [[73-library]]). Einen Wert auf der GPU, etwa den von `texel` oder `sample`, sieht er nicht ([[66-gpu]]). Kommt einer beim Rechnen an, rechnet das Modell ihn nicht als seinen Texel, auch nicht in einem GPU-Körper, in dem `hash` und `random` gehen ([[ADR-0092]]), und hält an (Kasten `raster-signatures` in [[67-rasters]]):
 
 ```python
 def mixed_values(head, node, env, run):
-    """The values that hash, hash-float and random mix in (library_values); over a raster the checker did not see, the
-    model stops (66-gpu)."""
+    """The values that hash, hash-float, random and id-of take (library_values); over a raster the checker did not see,
+    the model stops (66-gpu)."""
     values = library_values(head, node, env, run)
     if any(isinstance(v, Raster) for v in values):
         not_modelled('raster-signatures', f'{head} über einem Raster in Zeile {node.line}')
@@ -127,6 +127,10 @@ def mixed_values(head, node, env, run):
 
 ```fuga clean open=raster-signatures size=2x1
 (random (sample (generate (rel 1.0) (fn [p] p.uv.x)) (vec2 0.5 0.5)))
+```
+
+```fuga clean open=raster-signatures
+(id-of (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
 ```
 
 ## Zufall

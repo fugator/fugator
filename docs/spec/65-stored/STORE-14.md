@@ -71,16 +71,19 @@ Zur Laufzeit hat ein Inhalt den Typ, den sein `Stored` hatte, als er gespeichert
 
 ```python
 def type_text(trees, name):
-    """The type of a Stored as its :type writes it, and the definitions it names (named_definitions)."""
-    typ = text_of(option(read_parts(declarations(trees)[name], 1)[1], ':type'))
-    return typ, tuple(sorted(named_definitions(trees, typ).items()))
+    """The type of a Stored as its :type writes it."""
+    return text_of(option(read_parts(declarations(trees)[name], 1)[1], ':type'))
+
+
+def saved_type(trees, name):
+    """What a content keeps of the type of its Stored: its text and the definitions it names (named_definitions)."""
+    return type_text(trees, name), tuple(sorted(named_definitions(trees, type_text(trees, name)).items()))
 
 
 def typed(trees, name, held):
     """A content (type, value) as the Stored gives it now; where it was saved under another type, E17 decides."""
-    now = type_text(trees, name)
-    if held[0] != now:
-        raise Unspecified('shapes', f'im Stored {name} liegt ein Wert, der nicht unter dem Typ {now[0]}, wie das Programm ihn jetzt schreibt, gespeichert wurde')
+    if held[0] != saved_type(trees, name):
+        raise Unspecified('shapes', f'im Stored {name} liegt ein Wert, der nicht unter dem Typ {type_text(trees, name)}, wie das Programm ihn jetzt schreibt, gespeichert wurde')
     return held[1]
 
 

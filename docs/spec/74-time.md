@@ -39,6 +39,10 @@ OF_THE_PACKAGE.update({'seconds', 'cycle'})    # over a value on the GPU, the mo
 (seconds (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
 ```
 
+```fuga clean open=library
+(cycle (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) (seconds 2.0))
+```
+
 ## Typen
 
 ![[TIME-01]]
