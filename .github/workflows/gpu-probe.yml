@@ -1,4 +1,5 @@
-# Scratch, never to be merged: engine/gpu/ of the branch of #391 on Windows: how often does the test process die?
+# Scratch, never to be merged: engine/gpu/ of the branch of #391 on Windows: do the tests die only where devices live
+# beside each other?
 name: gpu-probe
 on:
   push:
@@ -10,8 +11,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: ['60ae36f6', '4e18943c050a4079c102061f085576cc38dba1ee']
-        test: ['rasters', 'operators']
+        threads: [1, 4]
+        n: [1, 2, 3, 4]
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -21,12 +22,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - run: git worktree add --detach branch ${{ matrix.ref }}
+      - run: git worktree add --detach branch 4e18943c050a4079c102061f085576cc38dba1ee
       - run: cd branch/engine && rustup toolchain install && rustc -vV
       - run: |
           cd branch/engine/gpu
-          sed -i 's/let before = compared.rasters;/eprintln!("run {text}"); &/; s/let on_the_gpu = run_on(&program, &recording, &mut compared);/eprintln!("go"); &/' tests/rasters.rs
           cargo test --release --locked --no-run
+          exe=$(find ../target -name 'rasters-*.exe' | head -1)
           died=0
-          for k in $(seq 60); do cargo test --release --locked --test ${{ matrix.test }} -- --nocapture > out.txt 2>&1 || { died=$((died+1)); echo "== $k died"; tail -14 out.txt | cut -c1-600; }; done
-          echo "DIED $died of 60"
+          for k in $(seq 250); do "$exe" --nocapture --test-threads=${{ matrix.threads }} > out.txt 2>&1 || { died=$((died+1)); echo "== $k died $?"; tail -4 out.txt | cut -c1-300; }; done
+          echo "DIED $died of 250"
