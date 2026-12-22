@@ -38,9 +38,12 @@ Every other program it stops at. In this order:
    places):
    - `number of findings`: whether there are two findings or one, or whether a finding follows
      from another (#342);
-   - `line of a finding`: a finding whose parts stand in different lines (#342);
+   - `line of a finding`: a finding whose parts stand in different lines (#342, #357);
    - `circle or forward reference`: whether a reference lies on a circle (CYCLE-01) or looks
-     forward (LET-03).
+     forward (LET-03), and how many circles overlapping circles are (#357);
+   - `findings on names`: how many findings a name bound more than twice gives, which binding a
+     use of a name bound twice means, and whether anything is checked in a form not written as
+     one (#357).
 7. Without an error it is computed. It stops where the program is not determined: for `non-finite`
    at a number that is infinity or NaN, for `NR-92` at a literal of type `Int` outside its range,
    for `library` at `<` between two values that are no numbers.
@@ -51,9 +54,9 @@ needs would fail the comparison (ADR-0054 sentence 7). So two reasons stand ther
 model is never determined at them among those programs, because it is at others: `maps` and
 `call without a name` (#346), where the model reports an error elsewhere in the program, as in
 `1 (1 2)`. And some reasons stand nowhere, although outside the compared programs the engine meets
-them where the model gives a verdict: `line of a reading error` (#330), `line of a finding` (#342),
-`holes` and `field path without a name`, each where the program has an error beside the `_` or
-such a field path. A list line for them would fail the comparison, since no compared program
+them where the model gives a verdict: `line of a reading error` (#330), `line of a finding` (#342,
+#357), and `holes` and `field path without a name` (#346), each where the program has an error
+beside the `_` or such a field path. A list line for them would fail the comparison, since no compared program
 reaches them.
 
 ```

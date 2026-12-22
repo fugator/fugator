@@ -5,18 +5,23 @@
 //! it recurse (ADR-0053 sentence 5). It stops at the first node whose part the engine lacks.
 //!
 //! Where no rule says what the checker reports, it names a reason to stop instead (ADR-0054
-//! sentence 5, `AGENTS.md` rule 26). Beside [`NUMBER_OF_FINDINGS`] and [`LINE_OF_A_FINDING`]:
+//! sentence 5, `AGENTS.md` rule 26). Issue #357 asks the first two; the third it shares with #342:
 //!
 //! - [`CIRCLE`]: whether a reference is one that looks forward or lies on a circle, where a
 //!   reference goes from one circle to another (CYCLE-02 speaks of a reference on a circle), where
 //!   the binding it stands in and the graph of "which binding needs which" differ (a name used
-//!   under `_` or in an inner binding, inside the expression of the binding it means), and where
-//!   two later bindings of one name could be the one a reference means.
+//!   under `_` or in an inner binding, inside the expression of the binding it means), where
+//!   two later bindings of one name could be the one a reference means, and how many circles
+//!   overlapping circles are.
+//! - [`NAMES`]: how many findings a name bound more than twice gives, which binding a use of a
+//!   name bound twice means, and whether anything is checked in a form not written as one.
+//! - [`LINE_OF_A_FINDING`]: in which line a finding on a binding stands, where its name and its
+//!   expression stand in two lines.
 
 use std::collections::{HashMap, HashSet};
 
 use crate::Finding;
-use crate::check::{LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
+use crate::check::LINE_OF_A_FINDING;
 use crate::leaf::{self, Kind};
 use crate::op::Op;
 use crate::part;
@@ -24,6 +29,10 @@ use crate::read::{Bracket, Item, Tree};
 
 /// The reason to stop where no rule says whether a reference is a circle or looks forward.
 pub(crate) const CIRCLE: &str = "circle or forward reference";
+
+/// The reason to stop where no rule says what the checker reports on a name bound twice or in a
+/// form not written as one.
+pub(crate) const NAMES: &str = "findings on names";
 
 /// The names of the seventeen core forms, which no program binds (LET-10).
 const CORE_FORMS: [&str; 17] = [
@@ -204,7 +213,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         // Which of two bindings of one name is meant, no rule says (LET-02 names only the error).
         if self.out.bindings[binding].twice.is_some() && !self.frames[frame].in_body {
-            self.unstated(NUMBER_OF_FINDINGS);
+            self.unstated(NAMES);
         }
         self.out.uses.push(Use {
             node,
@@ -385,7 +394,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     .is_some_and(|text| text != "_" && !names.insert(text))
             });
             if twice {
-                self.unstated(NUMBER_OF_FINDINGS);
+                self.unstated(NAMES);
             }
         }
         let mut todo = children[1..].to_vec();
@@ -401,14 +410,14 @@ impl<'t, 'a> Walk<'t, 'a> {
                         _ => false,
                     };
                     if !plain {
-                        self.unstated(NUMBER_OF_FINDINGS);
+                        self.unstated(NAMES);
                     }
                 }
                 Item::Seq {
                     bracket: Bracket::Square,
                     children,
                 } => todo.extend(children),
-                Item::Seq { .. } => self.unstated(NUMBER_OF_FINDINGS),
+                Item::Seq { .. } => self.unstated(NAMES),
             }
         }
     }
@@ -469,7 +478,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     *count += 1;
                     // Of three bindings of a name, how many findings there are, no rule says.
                     if *count > 2 {
-                        self.unstated(NUMBER_OF_FINDINGS);
+                        self.unstated(NAMES);
                     }
                     self.out.bindings[first].twice = Some(binding);
                     self.out.bindings[binding].twice = Some(first);
@@ -555,7 +564,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         for circle in found {
             // More references than bindings: more than one circle runs through them.
             if circle.references.len() > circle.members {
-                self.unstated(NUMBER_OF_FINDINGS);
+                self.unstated(CIRCLE);
             }
             let binding = &self.out.bindings[circle.first];
             let line = self.line(binding.name);
