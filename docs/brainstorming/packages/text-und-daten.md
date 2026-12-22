@@ -896,3 +896,11 @@ W7 bekommt nun doch eine Karte. Du hast um 18:37:48 „Mehr Karten“ geschriebe
 | `(match (parse-int "zwölf") ((Some n) (str n)) ((None) "keine Zahl"))` | `"keine Zahl"` | ein Fehler: man schreibt `((Ok n) …)` und `((Err e) …)`, und `e` nennt den Grund |
 
 Unter A bleiben N73 bis N75, wie sie stehen. Unter B heißt es in ihnen `(Ok n)` und `(Ok x)` statt `(Some n)` und `(Some x)` und `(Err …)` statt `(None)`; was in dem `Err` steht, entscheidet dann das Paket Fehler.
+
+## Nachtrag 4, 22.12.2026, 18:42 UTC: deine Antwort zu W7
+
+| Karte | Antwort | Uhrzeit (UTC) |
+| --- | --- | --- |
+| 7 Was gibt `parse-int`, wenn der Text keine Zahl ist? | „A: Option, also (Some 12) oder (None)“ (empfohlen) | 18:40:29 |
+
+Damit gelten N73, N74 und N75, wie sie in Nachtrag 1 stehen, und die Zeile „Text von außen lesen | nein: `Result`“ aus `ne-abschluss.md` 6.2 gilt für `parse-int` und `parse-float` nicht. Die Überschrift von Nachtrag 3 nennt eine falsche Uhrzeit: Er wurde um 18:38 UTC geschrieben, vor der Karte.
