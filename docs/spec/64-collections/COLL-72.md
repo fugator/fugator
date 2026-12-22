@@ -11,7 +11,7 @@ implementation: "`SUMMED` in [[64-collections]] und [[73-library]], `eval_sum` i
 
 > Über eine leere Sammlung von Vektoren oder Farben ergibt `sum` den Wert, bei dem jede Komponente und jeder Kanal 0 ist.
 
-Satz 2 von [[ADR-0136]]; über Zahlen sagt es [[COLL-50]].
+Satz 2 von [[ADR-0136]]. [[COLL-50]] sagt, dass `sum` über eine leere Sammlung 0 ergibt, und stammt aus der Zeit, als `sum` nur Zahlen nahm. Dieser Satz sagt, welcher Wert bei Vektoren und Farben die 0 ist.
 
 ```fuga clean value=[0.0|0.0]
 (let [s (sum (list Vec2))]
@@ -30,10 +30,19 @@ Auch der Kanal `a` ist 0. Die Summe über keine Farbe ist also durchsichtig und 
   [c.r c.g c.b c.a])
 ```
 
-Sieht der Prüfer den Typ der Elemente nicht, wie bei `p` in [[67-rasters]], steht nicht fest, welche Null es ist, und das Modell hält an:
+```fuga clean value=true
+(= (sum (list Color)) (rgba 0 0 0 0))
+```
+
+Sieht der Prüfer den Typ der Elemente nicht, wie bei `p` in [[67-rasters]] oder an einem Port, steht nicht fest, welche Null es ist, und das Modell hält an:
 
 ```fuga clean open=raster-signatures size=2x1
 (generate (rel 1.0) (fn [p] (sum (for-each [i (range 0)] p.uv.x))))
+```
+
+```fuga clean open=raster-signatures
+(defisland a :tick 60 :out [(n Float :init 2.0)] (send 2.0 -> n))
+(sum (filter [(port a n)] (fn [x] (< x 1.0))))
 ```
 
 `mean` hat über eine leere Sammlung seinen Wert von `:else` ([[COLL-49]]):

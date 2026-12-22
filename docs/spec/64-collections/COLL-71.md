@@ -5,7 +5,7 @@ title: "sum und mean nehmen Vektoren und Farben"
 status: proposed
 decisions:
   - "[[ADR-0136]]"
-implementation: "`SUMMED` und `type_operation` in [[64-collections]], `eval_sum` in [[COLL-52]], `eval_mean` in [[COLL-53]]"
+implementation: "`summed` in [[73-library]], `added` in [[COLL-52]], `eval_mean` in [[COLL-53]]"
 ---
 # COLL-71 `sum` und `mean` nehmen Vektoren und Farben
 
@@ -21,6 +21,11 @@ Satz 1 von [[ADR-0136]]. Das Beispiel von Johannes' Karte; die Mitte liegt zwisc
 ```fuga clean value=[4.5|6.5]
 (let [s (sum [(vec2 1 2) (vec2 3 4) (vec2 0.5 0.5)])]
   [s.x s.y])
+```
+
+```fuga clean value=[4.0|6.0|8.0]
+(let [s (sum [(vec3 1 2 3) (vec3 3 4 5)])]
+  [s.x s.y s.z])
 ```
 
 Bei einer Farbe rechnet auch der Kanal `a` mit, wie bei `+` ([[LIB-43]]). Die Mitte zwischen einem deckenden Rot und nichts ist ein halb durchsichtiges Rot:
@@ -59,6 +64,23 @@ Welche Elemente es sind, darf auch erst der Aufruf zeigen, wie bei `+` ([[LIB-34
   (f [true]))
 ```
 
+Eine Zahl, ein Vektor oder eine Farbe kommt immer heraus. Als Bedingung ist die Summe darum falsch, was auch in der Liste steht, und der richtige Aufruf in Zeile 2 bekommt keinen zweiten Befund:
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [x] (if (sum [x]) 1 2))]
+  (f 1))
+```
+
+Legt nichts fest, was die Sammlung trägt, sind es nicht mehr von selbst Zahlen: Neben einer Zahl kann auch die Summe von Vektoren stehen. `(sum [])` allein war schon bisher `E-TYP-01` ([[TYPE-13]]), `(+ 1 (sum []))` ergab 1. Wer den Typ hinschreibt, bekommt die 1 weiter:
+
+```fuga finding=E-TYP-01@1
+(+ 1 (sum []))
+```
+
+```fuga clean value=1
+(+ 1 (sum (list Int)))
+```
+
 Den Typ von `p` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]); gerechnet wird auch mit seinen Vektoren:
 
 ```fuga clean value=2x1[0.25;0.75] size=2x1
@@ -66,10 +88,39 @@ Den Typ von `p` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rast
           (fn [p] (let [m (mean (for-each [i (range 2)] p.uv) :else p.uv)] m.x)))
 ```
 
+Eine Liste trägt nur einen Typ ([[COLL-05]]). Anders als bei `+` steht in ihr darum keine Zahl neben einem Vektor:
+
+```fuga finding=E-TYP-09@1
+(sum [(vec2 1 2) 1])
+```
+
+Wo der Prüfer den Typ eines Elements nicht sieht, wie an einem Port oder bei `p`, vergleicht das Modell beim Rechnen, und es hält an, statt Verschiedenes zu addieren:
+
+```fuga clean open=raster-signatures
+(defisland a :tick 60 :out [(n Float :init 0.5)] (send 2.0 -> n))
+(let [s (sum [(vec2 1 2) (port a n)])]
+  s.x)
+```
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0)
+          (fn [p] (let [s (sum (for-each [i (range 2)] (if (< i 1) p.uv (vec3 1 1 1))))] s.x)))
+```
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0)
+          (fn [p] (let [m (mean (for-each [i (range 2)] (if (< i 1) p.uv (ivec2 1 1))) :else p.uv)] m.x)))
+```
+
 `:else` hat den Typ der Elemente; eine Zahl steht dort nicht für einen Vektor:
 
 ```fuga finding=E-TYP-09@1
 (mean [(vec2 0 0)] :else 0)
+```
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [xs] (mean xs :else (vec2 9 9)))]
+  (f [1.5]))
 ```
 
 `min-of` und `max-of` vergleichen, und Vektoren haben kein `<`. Eine Dauer nehmen `sum` und `mean` nicht, obwohl `+` es tut ([[TIME-05]]); danach hat die Karte nicht gefragt:

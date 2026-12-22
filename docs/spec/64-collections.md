@@ -47,7 +47,7 @@ OPERATIONS = {            # head: (number of arguments, None for any; the option
 }
 AGGREGATES = ('sum', 'count', 'any', 'all', 'mean', 'min-of', 'max-of')
 SUMMED = {'Int': 0, 'Float': 0.0}      # name of a type that sum and mean take -> its sum over nothing (COLL-50, COLL-72); 73-library adds its own
-INSIDE = {}               # class of a value of a later chapter that sum and mean take -> function giving one of its components (73-library)
+INSIDE = {}               # class of a vector or a color -> function giving its components, for sum and mean (73-library)
 AGGREGATED = []           # functions(node, facts): does the text show here what an aggregate takes besides a collection? (chapter 66)
 
 
@@ -237,12 +237,17 @@ def type_operation(node, t):
     if head in ('any', 'all'):
         t.expect(BOOL, e, node.line, head)
         return BOOL
-    if head in ('sum', 'mean'):
-        t.known(e, lambda: seen(e, t).name in SUMMED or t.expect(t.var(node.line, number=True), e, node.line, head))    # COLL-71
-    else:
-        t.expect(t.var(node.line, number=True), e, node.line, head)
     t.expect(e, options.get(':else', e), node.line, ':else')
+    return COMPUTING.get(head, over_numbers)(head, e, node, t)
+
+
+def over_numbers(head, e, node, t):
+    """The type of an aggregate that computes: that of the elements, which are numbers."""
+    t.expect(t.var(node.line, number=True), e, node.line, head)
     return e
+
+
+COMPUTING = {}            # head of an aggregate -> its type from that of the elements, where they may be more than numbers (73-library: COLL-71)
 
 
 def items_type(args, node, t):
@@ -767,6 +772,18 @@ Mit welchen Elementen ein Aggregat rechnet, sagen die Typen ([[COLL-50]], [[ADR-
 
 ```fuga finding=E-TYP-09@1
 (all (list Int))
+```
+
+Zeigt erst ein Aufruf, was die Sammlung trägt, hält der Prüfer es dann gegen `:else` und gegen alles, was schon feststeht; das gilt auch für die Namen eines `for-each`:
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [xs] (max-of xs :else 0))]
+  (f [true]))
+```
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [xs] (for-each [x xs] (if x 1 2)))]
+  (f [1]))
 ```
 
 Eine Zahl ohne Punkt an der Stelle von `:else` ist ein `Float`, wo die Elemente es sind ([[NUM-08]]):

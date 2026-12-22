@@ -1021,7 +1021,7 @@ def element_of(collection, node, t, out):
     def check():
         whole = seen(collection, t)
         if whole.name in ('List', 'Pool', 'Events'):
-            unify(out, whole.args[0], t.trail)
+            t.expect(out, whole.args[0], node.line, 'die Elemente der Sammlung')
             return
         if whole != ANY:
             t.report('E-TYP-07', node.line, f'{show_type(whole)} ist keine Sammlung')

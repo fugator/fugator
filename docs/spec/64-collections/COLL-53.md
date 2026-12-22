@@ -35,7 +35,7 @@ def eval_mean(node, env, run):
     vs, otherwise = aggregated(node, env, run)
     if not vs:
         return otherwise
-    total = tree(vs, lambda a, b: apply_operator('+', [a, b]))
-    part = INSIDE.get(type(total), lambda v: v)(total)                # LIB-34: the number beside a vector has the type of its components
+    total = added('mean', vs)
+    *_, part = INSIDE.get(type(total), lambda v: (v,))(total)         # LIB-34: the number beside a vector has the type of its components
     return apply_operator('/', [total, type(part)(len(vs)) if isinstance(part, (int, float)) else len(vs)])
 ```
