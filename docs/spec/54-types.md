@@ -23,6 +23,7 @@ class Var:
     number: bool              # only Int or Float may stand for it: a number literal without a point, an operand of + - * / <
     use: object = None        # for the type one use of a name needs, the Binding; it gets its meaning when the uses meet (TYPE-02)
     to: object = None         # the type it stands for, once known
+    expected: int = None      # the line of the first place that expected it while it was not known (late_line)
 
 
 @dataclass(frozen=True)
@@ -168,7 +169,11 @@ class Typing:
         self.found.setdefault((code, line), Finding(code, line, text))
 
     def expect(self, want, got, line, text, code='E-TYP-09'):
-        """At this place a type is expected; is it another, that is a finding."""
+        """At this place a type is expected; is it another, that is a finding. A type not known yet remembers the line
+        of this place, for a check that waits for it (late_line)."""
+        for v in (resolved(want), resolved(got)):
+            if isinstance(v, Var) and v.expected is None:
+                v.expected = line
         if not unify(want, got, self.trail):
             code = mismatch(want, got, code)
             self.report(code, line, f'{text}: erwartet {show_type(want)}, ist {show_type(got)}')
@@ -643,7 +648,7 @@ Was erst ein `Int` geworden ist, prüft er danach: Ein `Int` hat kein Feld `x` (
   n.x)
 ```
 
-Die Formen aus [[30-names]] bis [[50-fn]]: `let` und `do` haben den Typ ihres Körpers, `if` den seiner Zweige ([[TYPE-04]]), deren Bedingung ein `Bool` ist ([[IF-04]]); `prev` den seiner Zelle, die ihr Startwert allein festlegt ([[PREV-07]], [[PREV-08]]); ein `fn` ist eine Funktion; ein `for-each` gibt seinen Namen die Elemente seiner Sammlungen.
+Die Formen aus [[30-names]] bis [[50-fn]]: `let` und `do` haben den Typ ihres Körpers, `if` den seiner Zweige ([[TYPE-04]]), deren Bedingung ein `Bool` ist ([[IF-04]]); `prev` den seiner Zelle, die ihr Startwert allein festlegt ([[PREV-07]], [[PREV-08]]); ein `fn` ist eine Funktion; ein `for-each` gibt seinen Namen die Elemente seiner Sammlungen. Steht der Typ seines Körpers erst später fest, wartet die Prüfung seines Ergebnisses darauf; ihr Befund steht an der Stelle, die das Ergebnis zuerst erwartet hat, wie er dort stünde, wäre der Typ gleich bekannt (`late_line`).
 
 Auch die Teile einer Form, die falsch geschrieben ist, bekommen ihre Typen:
 
@@ -886,7 +891,8 @@ KEY_PARTS = []            # functions(type, typing) -> the types in it whose typ
 def type_for_each(node, t):
     """The names get the elements of their collections (EACH-02), the index is an Int (EACH-09), the key is a key
     (EACH-20 to EACH-24); the result is Unit where the body is (EFFECT-05), else of the kind of the first collection (EACH-03).
-    That waits until the type of the body is known; what the place of the for-each expects by then must fit it (TYPE-04)."""
+    That waits until the type of the body is known; what the place of the for-each expects by then must fit it, and
+    a finding stands where that place is (late_line)."""
     if not any(n is node for n in t.facts.notes.get('for-eachs', [])):
         return ANY                                        # where scan stops at it, or E-FORM-03 (FORM-01)
     pairs, options, body = each_parts(node)
@@ -910,15 +916,26 @@ def type_for_each(node, t):
 
     def check():
         whole, first = seen(inner, t), seen(kinds[0], t)
+        line = late_line(result, node.line)
         if whole == UNIT_TYPE:
-            t.expect(result, UNIT_TYPE, node.line, 'das Ergebnis des for-each')
+            t.expect(result, UNIT_TYPE, line, 'das Ergebnis des for-each')
         elif first.name == 'Pool':
-            t.expect(result, Con('Pool', (inner,)), node.line, 'das Ergebnis des for-each über einen Pool')
+            t.expect(result, Con('Pool', (inner,)), line, 'das Ergebnis des for-each über einen Pool')
             fixed_size(whole, node, t)
         else:
-            t.expect(result, Con('Events' if first.name == 'Events' else 'List', (inner,)), node.line, 'das Ergebnis des for-each')
+            t.expect(result, Con('Events' if first.name == 'Events' else 'List', (inner,)), line, 'das Ergebnis des for-each')
     t.soon(check, ready)
     return no_function(result, node, t, 'E-FUNKTION-02', 'hat eine Funktion als Element')
+
+
+def late_line(typ, line):
+    """Where a check that waits for a type reports: at the first place that expected the type while it was not known,
+    as that place would have reported had the type been known (54-types); else at line."""
+    while isinstance(typ, Var):
+        if typ.expected is not None:
+            return typ.expected
+        typ = typ.to
+    return line
 
 
 def is_key(whole, t):
