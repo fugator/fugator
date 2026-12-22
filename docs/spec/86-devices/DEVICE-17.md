@@ -1,13 +1,13 @@
 ---
 type: rule
-id: DEVICE-107
+id: DEVICE-17
 title: "Ein Startwert am Gerät ist umgebungsfrei"
 status: decided
 decisions:
   - "[[ADR-0124]]"
 diagnostic: E-FREI-01
 ---
-# DEVICE-107 Ein Startwert am Gerät ist umgebungsfrei
+# DEVICE-17 Ein Startwert am Gerät ist umgebungsfrei
 
 > Ein `:init` unter `:out` eines Geräts ist umgebungsfrei; was dort liest, Zustand hat oder wirkt, meldet der Prüfer mit `E-FREI-01`.
 
@@ -31,7 +31,7 @@ Satz N107 ([[ADR-0124]]). Wie an einer Island ([[PORT-22]]).
 ## Modell
 
 ```python
-@rule('DEVICE-107')
+@rule('DEVICE-17')
 def start_of_a_device(facts):
     places = environment_places(facts)
     for d in facts.notes.get('devices', []):

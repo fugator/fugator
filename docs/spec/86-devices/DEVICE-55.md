@@ -27,6 +27,8 @@ Satz N55 zu E18 Regel 2 ([[ADR-0124]]). Ein Eintrag, der bleibt, behält seinen 
 >>> b = '(defrecord R (n Int))\n(OscIn s :port 9000 :out [(r R :init (R :n 1))])\n(let [r (port s r)] r.n)'
 >>> after_swap(b, b.replace('(n Int)', '(n Int) (m Int)').replace(':n 1', ':n 5 :m 6'), '\n;; @ 1 s r (R :n 2)', 2)
 ['5', '5']
+>>> after_swap(a.replace(')])', ') (y Int :init 1)])'), a, '\n;; @ 1 s x 0.5\n;; @ 1 s y 4', 2)
+['0.5', '0.5']
 ```
 
 ## Modell
@@ -35,7 +37,7 @@ Satz N55 zu E18 Regel 2 ([[ADR-0124]]). Ein Eintrag, der bleibt, behält seinen 
 def same_output(s, new, key):
     """Has an output of a device the same type in both versions, the records and enums it names included?"""
     before, after = s.islands.heads.outside.get(key), new.islands.heads.outside.get(key)
-    if before is None or after is None:
+    if after is None:
         return False
     typ = text_of(after.type)
     return text_of(before.type) == typ and named_definitions(s.islands.trees, typ) == named_definitions(new.islands.trees, typ)

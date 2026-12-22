@@ -20,7 +20,7 @@ Satz N93 zu P7 ([[ADR-0124]]). Eine Note mit der Stärke 0 wäre ein Loslassen (
 >>> to_midi(Case('NoteOn', (128, 1.0)))
 Traceback (most recent call last):
     ...
-NotModelled: NR-155: die Nummer 128 an MIDI
+Unspecified: NR-155: die Nummer 128 an MIDI
 ```
 
 ## Modell
@@ -31,7 +31,7 @@ def to_midi(message):
     kind = {'NoteOn': 'note-on', 'NoteOff': 'note-off', 'ControlChange': 'control'}[message.name]
     number, *rest = message.payload if isinstance(message, Case) else [v for f, v in message.fields]
     if not 0 <= number <= 127:
-        not_modelled('NR-155', f'die Nummer {number} an MIDI')
+        open_question('NR-155', f'die Nummer {number} an MIDI')
     strength = nearest_int(single(127.0 * min(1.0, max(0.0, rest[0])))) if rest else 0
     return kind, number, max(1, strength) if kind == 'note-on' else strength
 ```

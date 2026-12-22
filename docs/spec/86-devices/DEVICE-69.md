@@ -11,7 +11,9 @@ implementation: "`on_screen` in [[DEVICE-68]]"
 
 > Ein Bild-Ausgang ist vor dem ersten Bild schwarz.
 
-Satz N69 zu P15, 6.3 ([[ADR-0124]]). ```pycon
+Satz N69 zu P15, 6.3 ([[ADR-0124]]).
+
+```pycon
 >>> islands = run_until('1', 1)
 >>> stands(islands, 'main', 0), on_screen(stands(islands, 'main', 0))
 (None, (0.0, 0.0, 0.0))

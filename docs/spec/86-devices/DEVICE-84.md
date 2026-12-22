@@ -10,7 +10,9 @@ decisions:
 
 > Ist die Liste kürzer als n, sind die übrigen Lampen aus; ist sie länger, fallen die letzten Elemente weg.
 
-Satz N84 zu P13 ([[ADR-0124]]). ```pycon
+Satz N84 zu P13 ([[ADR-0124]]).
+
+```pycon
 >>> lampen = '(DmxOut licht :universe 1 :in [(reihe Float :at 1 :count 3) (dahinter Float :at 4)])\n'
 >>> channels(run_until(lampen + '(output licht.reihe (list 1.0 1.0))', 1), 'licht', 0)[:4]
 [255, 255, 0, 0]

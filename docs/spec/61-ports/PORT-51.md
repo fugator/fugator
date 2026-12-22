@@ -25,6 +25,10 @@ Satz N106 ([[ADR-0124]]). Ein Control ist ein Ausgang von `show`; man liest es m
 (Stored punkte :type Int :else 0)
 (defisland a :tick 60 :in [(n Int :from punkte :init 0)] :out [(m Int :init 0)] (send n -> m))
 ```
+```fuga clean value=0.5
+(Control hell :default 0.5)
+(control hell)
+```
 
 ## Modell
 

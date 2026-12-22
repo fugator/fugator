@@ -1,13 +1,13 @@
 ---
 type: rule
-id: DEVICE-100
+id: DEVICE-60
 title: "Ein fehlendes Ausgabegerät"
 status: decided
 decisions:
   - "[[ADR-0124]]"
 implementation: "keiner: Der Lauf fragt nur in `ok?`, ob ein Gerät da ist ([[DEVICE-44]])"
 ---
-# DEVICE-100 Ein fehlendes Ausgabegerät
+# DEVICE-60 Ein fehlendes Ausgabegerät
 
 > Ob ein Gerät für Ton, Licht oder Nachrichten da ist, ändert außer `(ok? g)` nichts an dem, was ein Programm rechnet.
 

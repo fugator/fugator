@@ -1,12 +1,12 @@
 ---
 type: rule
-id: DEVICE-102
+id: DEVICE-75
 title: "Nachrichten an ein Gerät, das nicht da ist"
 status: decided
 decisions:
   - "[[ADR-0124]]"
 ---
-# DEVICE-102 Nachrichten an ein Gerät, das nicht da ist
+# DEVICE-75 Nachrichten an ein Gerät, das nicht da ist
 
 > Eine Nachricht an ein Gerät, das nicht da ist, ist verloren.
 

@@ -5,7 +5,7 @@ title: "Was ein Bild-Ausgang nimmt"
 status: decided
 decisions:
   - "[[ADR-0124]]"
-diagnostic: E-TYP-09
+implementation: "`for_a_picture` meldet `E-TYP-09` wie jeden Typfehler ([[TYPE-04]])"
 ---
 # DEVICE-67 Was ein Bild-Ausgang nimmt
 
@@ -46,6 +46,12 @@ Ein Wert auf der GPU ist ein Wert, kein Raster ([[RASTER-49]]):
 
 ```fuga finding=E-TYP-09@1 size=2x1
 (output main (sample (generate (rel 1.0) (fn [p] 1.0)) (vec2 0.5 0.5)))
+```
+
+Zeigt der Text nicht, woraus das Raster ist, hält erst der Lauf an (Kasten `raster-signatures` in [[67-rasters]]):
+
+```fuga clean open=raster-signatures size=2x1
+(output main (reset-when false (generate (rel 1.0) (fn [p] 1))))
 ```
 
 ## Modell

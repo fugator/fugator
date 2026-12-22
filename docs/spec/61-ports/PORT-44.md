@@ -17,6 +17,10 @@ Satz N60 zu W2 ([[ADR-0124]]). Der Wortlaut setzt um, was `nd-abschluss.md` (Zei
 (OscIn sensor :port 9000 :out [(abstand Float :init 3.0)])
 (port sensr abstand)
 ```
+```fuga clean value=3.0
+(OscIn sensor :port 9000 :out [(abstand Float :init 3.0)])
+(port sensor abstand)
+```
 ```fuga finding=E-PORT-03@1
 (defisland a :tick 60 :in [(finger Int :from tisch :init 0)] :out [(n Int :init 0)] (send finger -> n))
 (port a n)

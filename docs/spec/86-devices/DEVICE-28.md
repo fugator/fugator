@@ -11,7 +11,9 @@ implementation: "`DEVICES` in [[86-devices]]"
 
 > Ein Gerät der Art `Keyboard` hat die Ausgänge `pressed`, `released` und `text` vom Typ `(Events String)` und `held` vom Typ `(List String)`.
 
-Satz N28 zu P5 ([[ADR-0124]]). ```fuga clean value=0,1,1
+Satz N28 zu P5 ([[ADR-0124]]).
+
+```fuga clean value=0,1,1
 (Keyboard tasten)
 (count (port tasten held))
 ;; @ 1 tasten pressed "a"

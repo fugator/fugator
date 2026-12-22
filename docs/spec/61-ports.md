@@ -253,6 +253,16 @@ def all_from_show(pairs, facts, what, entry):
 AFTER.append(reading_stops)
 ```
 
+Was `system` liefert und was es nimmt, auch über `:to`, kennt das Modell nicht (Kasten `builtin-targets` in [[62-effects]]):
+
+```fuga clean open=builtin-targets
+(port system x)
+```
+
+```fuga clean open=builtin-targets
+(defisland a :tick 60 :out [(x (Events Int) :to system)] (send 1 -> x))
+```
+
 Eine Lese-Art, die es nicht gibt, eine Angabe zum zweiten Mal und ein `:offset`, das keine Zahl ist:
 
 ```fuga open=signatures

@@ -11,7 +11,9 @@ diagnostic: E-GERAET-02
 
 > Der Typ eines Eintrags unter `:in` ist `Float`, `Color` oder `Int`; ein anderer ist `E-GERAET-02`.
 
-Satz N82 zu P13 ([[ADR-0124]]). ```fuga clean value=() effects=128->licht.roh
+Satz N82 zu P13 ([[ADR-0124]]).
+
+```fuga clean value=() effects=128->licht.roh
 (DmxOut licht :universe 1 :in [(front Float :at 1) (wand Color :at 4) (roh Int :at 9)])
 (output licht.roh 128)
 ```

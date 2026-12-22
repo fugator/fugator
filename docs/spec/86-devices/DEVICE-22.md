@@ -11,7 +11,9 @@ diagnostic: E-GERAET-02
 
 > Eine Zahl hinter `:channels`, die nicht 1 oder 2 ist, meldet der Prüfer mit `E-GERAET-02`.
 
-Satz N22 zu P4 ([[ADR-0124]]). ```fuga finding=E-GERAET-02@1
+Satz N22 zu P4 ([[ADR-0124]]).
+
+```fuga finding=E-GERAET-02@1
 (AudioIn mic :channels 4)
 (port mic level)
 ```

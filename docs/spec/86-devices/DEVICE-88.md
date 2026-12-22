@@ -11,7 +11,9 @@ implementation: "`channels` in [[DEVICE-84]]"
 
 > Ein Kanal, an den noch nichts ausgegeben ist, steht auf 0.
 
-Satz N88 zu P13 ([[ADR-0124]]). ```pycon
+Satz N88 zu P13 ([[ADR-0124]]).
+
+```pycon
 >>> islands = run_until('(DmxOut licht :universe 1 :in [(front Float :at 512)])\n1', 1)
 >>> len(channels(islands, 'licht', 0)), set(channels(islands, 'licht', 0))
 (512, {0})

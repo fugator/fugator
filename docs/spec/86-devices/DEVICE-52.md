@@ -11,7 +11,9 @@ implementation: "`deliver` in [[72-sources]]"
 
 > Ob ein Gerät da ist, wenn das Programm beginnt, gilt ab Tick 0.
 
-Satz N52 zu P19 ([[ADR-0124]]). ```fuga clean value=false,false,true
+Satz N52 zu P19 ([[ADR-0124]]).
+
+```fuga clean value=false,false,true
 (Gpio knopf :pin 17)
 (ok? knopf)
 ;; @ 0 knopf :gone

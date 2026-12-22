@@ -5,7 +5,7 @@ title: "osc"
 status: decided
 decisions:
   - "[[ADR-0124]]"
-diagnostic: E-TYP-09
+implementation: "`type_osc` meldet `E-TYP-09` wie jeden Typfehler ([[TYPE-04]])"
 ---
 # DEVICE-91 osc
 

@@ -10,7 +10,9 @@ decisions:
 
 > Ein Programm ohne `Venue` hat einen Bild-Ausgang, `main`.
 
-Satz N72 zu F5 ([[ADR-0124]]). ```fuga clean value=() effects=1x1[1.0]->main size=1x1
+Satz N72 zu F5 ([[ADR-0124]]).
+
+```fuga clean value=() effects=1x1[1.0]->main size=1x1
 (output main (generate (rel 1.0) (fn [p] 1.0)))
 ```
 ```fuga finding=E-PORT-04@1 size=1x1

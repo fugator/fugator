@@ -11,7 +11,9 @@ diagnostic: E-PORT-04
 
 > Ein `output` an einen Namen, der kein Ausgang für Bild, Ton oder Licht ist, meldet der Prüfer mit `E-PORT-04`.
 
-Satz N96 zu F5 ([[ADR-0124]]). ```fuga finding=E-PORT-04@2
+Satz N96 zu F5 ([[ADR-0124]]).
+
+```fuga finding=E-PORT-04@2
 (OscOut qlab :address "10.0.0.5" :port 53000)
 (output qlab 0.5)
 ```

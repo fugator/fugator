@@ -1,13 +1,13 @@
 ---
 type: rule
-id: DEVICE-108
+id: DEVICE-95
 title: "Zwei Einträge mit einem Namen"
 status: decided
 decisions:
   - "[[ADR-0124]]"
 diagnostic: E-NAME-02
 ---
-# DEVICE-108 Zwei Einträge mit einem Namen
+# DEVICE-95 Zwei Einträge mit einem Namen
 
 > Nennt ein Gerät zwei Einträge gleich, meldet der Prüfer `E-NAME-02`.
 
@@ -30,7 +30,7 @@ Satz N108 ([[ADR-0124]]). Wie an einer Island ([[PORT-02]]).
 ## Modell
 
 ```python
-@rule('DEVICE-108')
+@rule('DEVICE-95')
 def entries_of_one_name(facts):
     for d in facts.notes.get('devices', []):
         names = [e.name.text for e in own_entries(d) or ()]

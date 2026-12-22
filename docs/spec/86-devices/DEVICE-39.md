@@ -10,7 +10,9 @@ decisions:
 
 > Das Modul `input` der Bibliothek hat die Records `ControlChange` mit den Feldern `number Int` und `value Float` und `TouchPoint` mit den Feldern `id Int` und `pos Vec2`.
 
-Satz N39 zu P5, P7 ([[ADR-0124]]). ```fuga clean value=0.75
+Satz N39 zu P5, P7 ([[ADR-0124]]).
+
+```fuga clean value=0.75
 (let [c (ControlChange :number 7 :value 0.75)] c.value)
 ```
 ```fuga clean value=0.25

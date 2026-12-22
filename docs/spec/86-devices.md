@@ -86,7 +86,7 @@ def delivered_by(**outputs):
 
 
 def written_out(tree):
-    """The outputs a declaration names itself (DEVICE-01), each once: of two of one name the first (DEVICE-108)."""
+    """The outputs a declaration names itself (DEVICE-01), each once: of two of one name the first (DEVICE-95)."""
     return {e.name.text: e for e in reversed(own_entries(tree) or ())}
 
 
@@ -240,9 +240,9 @@ AFTER.append(device_stops)
 
 ![[DEVICE-01]]
 
-![[DEVICE-108]]
+![[DEVICE-95]]
 
-![[DEVICE-107]]
+![[DEVICE-17]]
 
 ![[DEVICE-08]]
 
@@ -422,7 +422,7 @@ def since_heard(turn, device):
 
 ![[DEVICE-43]]
 
-![[DEVICE-105]]
+![[DEVICE-81]]
 
 ### Nach einem Swap oder Neustart
 
@@ -509,9 +509,9 @@ Hier gibt `a` über `:to` an die Lampe aus und `main` sendet eine Zeile; ein Aus
 
 ![[DEVICE-66]]
 
-![[DEVICE-100]]
+![[DEVICE-60]]
 
-![[DEVICE-101]]
+![[DEVICE-74]]
 
 ### Bild
 
@@ -581,4 +581,4 @@ Hier gibt `a` über `:to` an die Lampe aus und `main` sendet eine Zeile; ein Aus
 
 ![[DEVICE-94]]
 
-![[DEVICE-102]]
+![[DEVICE-75]]

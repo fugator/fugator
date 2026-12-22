@@ -11,7 +11,9 @@ implementation: "`for_a_device` in [[DEVICE-90]]"
 
 > Ein Gerät der Art `Serial` nimmt `String`, eine Zeile je Nachricht.
 
-Satz N94 zu P3 ([[ADR-0124]]). ```fuga clean value=() effects=-
+Satz N94 zu P3 ([[ADR-0124]]).
+
+```fuga clean value=() effects=-
 (Serial arduino :device "COM3" :out [(wert Float :init 0.0)])
 (when (< 1.0 (port arduino wert)) (send "an" -> arduino))
 ```

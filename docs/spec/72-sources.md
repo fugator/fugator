@@ -120,6 +120,10 @@ HEAD_PARTS.append(with_sources)
 
 ![[SRC-07]]
 
+![[SRC-26]]
+
+![[SRC-27]]
+
 ## Was die Show an einen Eingang schickt
 
 ![[SRC-08]]
@@ -536,9 +540,8 @@ def deliver(islands, line):
     if not there:
         raise ValueError(f'Zeile {line.line}: {g} ist nicht da und liefert nichts')
     entry = islands.heads.outside[(g, port)]
-    if text_of(carried(entry)) in UNTYPED:
-        not_modelled('signatures', f'ein {text_of(carried(entry))} in Zeile {line.line} am Port {port}')
-    of_port(entry, value, f'Zeile {line.line}: {g} liefert', islands.trees)
+    known = () if entry.node is islands.heads.devices[g] else islands.trees        # its kind names types of the library
+    of_port(entry, value, f'Zeile {line.line}: {g} liefert', known)
     post_from(islands, g, line.k, port, value)
     post_from(islands, g, line.k, HEARD, UNIT)
 
