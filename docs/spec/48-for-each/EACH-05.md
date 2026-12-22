@@ -47,7 +47,7 @@ def members(collection, node):
     of events by their position in the tick."""
     if isinstance(collection, Pool):
         return [(i, v) for i, v in enumerate(collection.places) if v is not EMPTY]
-    if not isinstance(collection, tuple):                # a raster, whose type the checker does not know (67-rasters)
-        not_modelled('raster-signatures', f'eine Sammlung in Zeile {node.line} ist ein Raster')
+    if not isinstance(collection, tuple):                # a raster or p, whose type the checker does not know (67-rasters)
+        not_modelled('raster-signatures', f'{show_value(collection)} als Sammlung in Zeile {node.line}')
     return list(enumerate(collection))
 ```
