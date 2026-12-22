@@ -77,7 +77,7 @@ Was ein `for-each` über Events liefert, sind Events ([[EACH-03]]), auch wo sein
   (for-each [x ys :key x] (prev x 0)))
 ```
 
-Ebenso, wo ein Zweig eines `if` Events zeigt, denn beide Zweige haben einen Typ ([[TYPE-07]]), und am Eingang einer Island:
+Ebenso, wo ein Zweig eines `if` Events zeigt, denn die Zweige haben zusammen einen Typ ([[TYPE-01]]), und am Eingang einer Island:
 
 ```fuga finding=E-ZUSTAND-01@2
 (defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
