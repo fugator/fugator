@@ -5,7 +5,7 @@ title: "Der Startwert allein"
 status: decided
 decisions:
   - "[[ADR-0036]]"
-implementation: "`type_prev` im Prüfer der Typen ([[54-types]]): Die Zelle hat einen eigenen Typ und bekommt den des Startwerts, sobald er feststeht"
+implementation: "`type_prev` im Prüfer der Typen ([[54-types]]): Der Startwert gibt der Zelle ihren Typ; kennt der Prüfer ihn erst am Ende, bestimmt er die Typen mit ihm noch einmal (`typing`)"
 ---
 # PREV-07 Der Startwert allein
 
@@ -71,7 +71,33 @@ Ein anderer Gebrauch von `k` wirkt auf `k` zurück ([[TYPE-02]]) und damit auf d
   n)
 ```
 
-Braucht eine Stelle die Zelle mit einem anderen Typ, steht der Befund an dieser Stelle, auch wenn der Typ von `(f 1)` erst später feststeht, hier am `not` in Zeile 2. In die Zelle käme dazu ein `Bool` ([[PREV-12]]), und das ist der Befund in Zeile 3:
+Ist die Zelle ein `Int`, macht `float` daraus einen `Float`, und die `1` daneben ist auch einer ([[NUM-08]]). `n` ist 4, 5, 6, 7:
+
+```fuga clean value=5.0,6.0,7.0,8.0
+(let [k 3
+      n (+ (prev n k) 1)]
+  (+ (float n) 1))
+```
+
+Braucht eine Stelle die Zelle mit einem anderen Typ, steht der Befund an dieser Stelle, wie bei einem Literal als Startwert; hier am Gebrauch von `n` in Zeile 3:
+
+```fuga finding=E-TYP-09@3
+(let [k 1
+      n (prev n k)]
+  (= n 1.0))
+```
+
+Ein anderer Gebrauch, der passt, bekommt keinen:
+
+```fuga finding=E-TYP-09@3
+(let [f (fn [x] x)
+      n (prev n (f 1))
+      a (if n 1 2)
+      b (= n 1)]
+  b)
+```
+
+Hier steht er am `not` in Zeile 2. In die Zelle käme dazu ein `Bool` ([[PREV-12]]), und das ist der Befund in Zeile 3:
 
 ```fuga finding=E-TYP-09@2,E-TYP-05@3
 (let [f (fn [x] x)

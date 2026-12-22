@@ -13,9 +13,12 @@ Woher ein Ausdruck seinen Typ bekommt, wo ein Typ erwartet wird und was an der S
 
 ## Wie das Modell Typen bestimmt
 
-Der Prüfer bestimmt die Typen eines Programms einmal, bevor es läuft, nach [[TYPE-01]] und [[TYPE-02]]: Innerhalb eines Ausdrucks werden sie gemeinsam bestimmt, und ein Name hat einen Typ für alle seine Gebräuche. Ein Typ, den noch nichts festlegt, ist eine Variable (`Var`); ein bekannter Typ hat einen Namen und Argumente (`Con`), etwa `(List Int)`. Zwei Typen werden eins (`unify`), oder sie passen nicht zueinander; dann gibt es einen Befund an der Stelle, an der ein Typ erwartet wird. Je Code und Zeile meldet der Prüfer der Typen einen Befund, auch wo in einer Zeile zwei Fehler gleicher Art stehen; kein Satz sagt das, es ist eine Lesart ([[ADR-0063]]). So kommt, was aus einem Fehler folgt, etwa der Typ der Zweige nach einem falschen `not` in `(if true 1 (not 3))`, nicht dazu, denn es steht in derselben Zeile. Das gilt nur für die Befunde des Prüfers der Typen; was andere Regeln melden, fasst er nicht zusammen. Ein Loch und was nur die Bibliothek kennt, haben den Typ `ANY`: Er passt zu jedem und legt keinen fest ([[TYPE-06]], Kasten `library` in [[20-expressions]]).
+Der Prüfer bestimmt die Typen eines Programms, bevor es läuft, nach [[TYPE-01]] und [[TYPE-02]]: Innerhalb eines Ausdrucks werden sie gemeinsam bestimmt, und ein Name hat einen Typ für alle seine Gebräuche. Ein Typ, den noch nichts festlegt, ist eine Variable (`Var`); ein bekannter Typ hat einen Namen und Argumente (`Con`), etwa `(List Int)`. Zwei Typen werden eins (`unify`), oder sie passen nicht zueinander; dann gibt es einen Befund an der Stelle, an der ein Typ erwartet wird. Je Code und Zeile meldet der Prüfer der Typen einen Befund, auch wo in einer Zeile zwei Fehler gleicher Art stehen; kein Satz sagt das, es ist eine Lesart ([[ADR-0063]]). So kommt, was aus einem Fehler folgt, etwa der Typ der Zweige nach einem falschen `not` in `(if true 1 (not 3))`, nicht dazu, denn es steht in derselben Zeile. Das gilt nur für die Befunde des Prüfers der Typen; was andere Regeln melden, fasst er nicht zusammen. Ein Loch und was nur die Bibliothek kennt, haben den Typ `ANY`: Er passt zu jedem und legt keinen fest ([[TYPE-06]], Kasten `library` in [[20-expressions]]).
 
 ```python
+from dataclasses import replace
+
+
 @dataclass(eq=False)
 class Var:
     """A type that is not known yet."""
@@ -155,7 +158,8 @@ class Typing:
     exempt: list = field(default_factory=list)              # paths of fn that nobody uses: what they leave open is no error (N1)
     bound: dict = field(default_factory=dict)               # (place, index) -> the Binding of a name there
     codes: dict = field(default_factory=dict)               # path -> the code of a name that does not fit there, where it is not E-TYP-09
-    cells: list = field(default_factory=list)               # (type of the start value, type of the cell) for each prev
+    starts: dict = field(default_factory=dict)              # path of a prev -> the type of its start value, as an earlier round found it (typing)
+    cells: list = field(default_factory=list)               # (the prev, type of its start value, of the cell, of what it writes) where the start value names something from outside
     main: object = None                                     # the type of the value of main
     besides: list = field(default_factory=list)             # ([node], line, what) where the types of these nodes must fit together
 
@@ -501,22 +505,50 @@ UNKNOWN = []              # functions(node, facts) -> what the text shows of a r
 
 
 def typing(facts):
-    """The types of the program, once for all rules: (findings, the number literals that are Float)."""
+    """The types of the program, once for all rules: (findings, the number literals that are Float). The start value alone
+    types a cell (PREV-07); where it names something, its type is known only at the end of a round, and the next round
+    types the program with it, until none changes. The last round is the one that holds."""
     if 'typing' not in facts.notes:
-        t = Typing(facts, {use.path: use for use in facts.uses})
-        for step in DECLARE + DEFINE:
-            step(t)
-        main = t.main = body_type(expressions(facts.top), t)
-        for body in facts.notes.get('bodies', []):     # the bodies of the other islands, each a body like main (60-islands)
-            body_type(body, t)
-        settle(t)
-        if isinstance(resolved(main), Con) and resolved(main).name == 'Fn':    # FN-32
-            t.report('E-FUNKTION-02', expressions(facts.top)[-1].line, f'der Wert von main ist eine Funktion, {show_type(main)}')
-        elif has_function(main) and not t.found:        # a function inside it, where the checker finds no error (box in chapter 50)
-            leave_open(facts, 'function-inside', f'im Wert von main steckt eine Funktion, {show_type(main)}')
+        left = len(facts.undetermined)
+        t = one_round(facts, {})
+        for _ in t.cells:                               # a round finds the type of one more start value, or none changes
+            if start_types(t) != t.starts:
+                del facts.undetermined[left:]
+                t = one_round(facts, start_types(t))
         facts.notes['typing'] = t
         beside_unknown(t)                               # what the text shows may ask for the types (chapter 66)
     return facts.notes['typing']
+
+
+def one_round(facts, starts):
+    t = Typing(facts, {use.path: use for use in facts.uses}, starts=starts)
+    for step in DECLARE + DEFINE:
+        step(t)
+    main = t.main = body_type(expressions(facts.top), t)
+    for body in facts.notes.get('bodies', []):         # the bodies of the other islands, each a body like main (60-islands)
+        body_type(body, t)
+    settle(t)
+    if isinstance(resolved(main), Con) and resolved(main).name == 'Fn':    # FN-32
+        t.report('E-FUNKTION-02', expressions(facts.top)[-1].line, f'der Wert von main ist eine Funktion, {show_type(main)}')
+    elif has_function(main) and not t.found:            # a function inside it, where the checker finds no error (box in chapter 50)
+        leave_open(facts, 'function-inside', f'im Wert von main steckt eine Funktion, {show_type(main)}')
+    return t
+
+
+def start_types(t):
+    """The types of the start values this round knows whole, by the path of their prev."""
+    return {node.path: whole(own, t) for node, own, cell, written in t.cells if closed(own, t)}
+
+
+def closed(typ, t):
+    """Is the type known, so far as a cell needs it: whole, or a function in it, which no cell holds (FN-27)?"""
+    return has_function(seen(typ, t)) or not open_vars(seen(typ, t))
+
+
+def whole(typ, t):
+    """The type for another round, with a hole for what is open in it."""
+    typ = seen(typ, t)
+    return ANY if isinstance(typ, Var) else replace(typ, args=tuple(whole(a, t) for a in typ.args))
 
 
 def beside_unknown(t):
@@ -564,8 +596,10 @@ def settle(t):
         if resolved(v) == INT and not INT_MIN <= integer(node.text) <= INT_MAX:
             t.report('E-TYP-09', node.line, f'das Literal {node.text} ist ein Int außerhalb von -2147483648 bis 2147483647')    # NUM-12, NUM-19
     waiting(t)
-    for own, cell in t.cells:
-        if open_vars(seen(own, t)):                       # the start value has no whole type: E-TYP-01 stands there alone
+    for node, own, cell, written in t.cells:
+        if open_vars(seen(own, t)):                       # the start value has no whole type, and E-TYP-01 stands where it is open
+            if not fits(own, written, t.trail):
+                t.expect(own, written, node.line, 'was prev in die Zelle schreibt', 'E-TYP-05')
             t.give_up(cell)
     waiting(t)
     unused(t)
@@ -658,7 +692,7 @@ Was erst ein `Int` geworden ist, prüft er danach: Ein `Int` hat kein Feld `x` (
   n.x)
 ```
 
-Die Formen aus [[30-names]] bis [[50-fn]]: `let` und `do` haben den Typ ihres Körpers, `if` den seiner Zweige ([[TYPE-04]]), deren Bedingung ein `Bool` ist ([[IF-04]]); `prev` den seiner Zelle, die ihr Startwert allein festlegt ([[PREV-07]], [[PREV-08]]): Nennt er einen Namen von außerhalb, steht sein Typ erst fest, wenn dessen Gebräuche sich treffen, und die Zelle bekommt ihn dann; ein `fn` ist eine Funktion; ein `for-each` gibt seinen Namen die Elemente seiner Sammlungen. Steht der Typ seines Körpers erst später fest, wartet die Prüfung seines Ergebnisses darauf; ihr Befund steht an der Stelle, die das Ergebnis zuerst erwartet hat, wie er dort stünde, wäre der Typ gleich bekannt (`late_line`).
+Die Formen aus [[30-names]] bis [[50-fn]]: `let` und `do` haben den Typ ihres Körpers, `if` den seiner Zweige ([[TYPE-04]]), deren Bedingung ein `Bool` ist ([[IF-04]]); `prev` den seiner Zelle, die ihr Startwert allein festlegt ([[PREV-07]], [[PREV-08]]); ein `fn` ist eine Funktion; ein `for-each` gibt seinen Namen die Elemente seiner Sammlungen. Steht der Typ seines Körpers erst später fest, wartet die Prüfung seines Ergebnisses darauf; ihr Befund steht an der Stelle, die das Ergebnis zuerst erwartet hat, wie er dort stünde, wäre der Typ gleich bekannt (`late_line`).
 
 Auch die Teile einer Form, die falsch geschrieben ist, bekommen ihre Typen:
 
@@ -744,6 +778,33 @@ Auch eine Rechnung mit der Zelle bekommt dann keinen Befund, hier in Zeile 3:
   1)
 ```
 
+Was in die Zelle kommt, passt vielleicht zu keinem Typ, den der Startwert noch bekommen kann; dann ist es `E-TYP-05` ([[PREV-12]]), auch in einem `fn`, den niemand ruft ([[FN-09]]). Hier ist der Startwert eine Liste, was `y` auch ist; der `prev` im `fn` ist dazu `E-REIN-01` ([[FN-02]]):
+
+```fuga finding=E-TYP-05@2,E-REIN-01@2,W-ZUSTAND-03@2
+(let [g (fn [y]
+          (let [n (prev true [y])] 1))]
+  1)
+```
+
+Die Zelle bekommt ihren Typ in Runden: Nennt der Startwert etwas von außerhalb, dessen Typ noch offen ist, kennt der Prüfer ihn erst, wenn alle Gebräuche sich getroffen haben. Dann bestimmt er die Typen des Programms noch einmal, mit diesem Typ für die Zelle, bis sich keiner mehr ändert; was die letzte Runde meldet, gilt. So steht jeder Befund, wo er bei einem Literal als Startwert stünde. Hier kennt erst die zweite Runde den Typ von `m`, damit macht `(+ k (float m))` `k` zum `Float`, und erst die dritte weiß es an `n`:
+
+```fuga clean value=2.0
+(let [l 2
+      m (prev m l)
+      k 1
+      j (+ k (float m))
+      n (prev n k)]
+  (+ n 1))
+```
+
+Woran eine frühere Runde anhielt, zählt nicht:
+
+```pycon
+>>> facts = gather(read('(let [k [1] n (prev n k)] (= n n))'))
+>>> typing(facts).found, facts.undetermined
+({}, ['library: = an (List Int) in Zeile 1'])
+```
+
 Ebenso nach einem Schlüssel, der keiner ist ([[EACH-22]]):
 
 ```fuga finding=E-TYP-02@1
@@ -822,36 +883,33 @@ def has_function(typ):
 @typer('prev')
 def type_prev(node, t):
     """The start value alone gives the cell its type (PREV-07, PREV-08); what the prev writes into it is expected to
-    have that type (N5), and its finding is E-TYP-05. The cell has a type of its own, which gets that of the start value
-    once it is known: what happens with the cell does not work back."""
+    have that type (N5), and its finding is E-TYP-05. Where the start value names something from outside whose type is
+    still open, the cell has the type an earlier round found, or none yet (typing)."""
     if len(node.items) != 3:
         return ANY                                        # E-ZUSTAND-02 (PREV-01)
     target, start = node.items[1:]
-    own, cell = type_of(start, t), t.var(node.line)
+    own = type_of(start, t)
     for b in list(t.own):                                 # the names bound in the start meet their uses there
         if lies_in(b.place, start.path):
             meet(b, t)
             t.met.add(b)
     waiting(t)
     if not any(u.binding is not None and lies_in(u.path, start.path) and not lies_in(u.binding.place, start.path) for u in t.facts.uses):
-        for v in open_vars(own):                          # no name from outside, whose uses could say more (TYPE-02)
+        for v in open_vars(own):
             if v.number:
                 unify(v, INT, t.trail)                    # a number literal without a point is an Int here (PREV-08)
             elif not has_function(own):
                 t.report('E-TYP-01', node.line, f'der Startwert {text_of(start)} hat keinen ganzen Typ')
                 unify(v, ANY, t.trail)
+    cell = seen(own, t) if closed(own, t) else t.starts.get(node.path) or t.var(node.line)
+    if has_function(cell):
+        t.report('E-FUNKTION-02', node.line, 'prev hält eine Funktion in einer Zelle')
+        t.give_up(seen(own, t), cell)
     written = of_name(target, t, 'E-TYP-05') if is_name(target) else type_of(target, t)
     t.unknown_beside([start, target], node.line, 'was prev in die Zelle schreibt')
-
-    def known():
-        whole = seen(own, t)
-        if has_function(whole):
-            t.report('E-FUNKTION-02', node.line, 'prev hält eine Funktion in einer Zelle')
-            t.give_up(whole)
-        t.expect(cell, whole, late_line(cell, node.line), 'die Zelle eines prev')
-        t.expect(whole, written, node.line, 'was prev in die Zelle schreibt', 'E-TYP-05')
-    t.soon(known, lambda: has_function(seen(own, t)) or not open_vars(seen(own, t)))
-    t.cells.append((own, cell))
+    if not closed(own, t):
+        t.cells.append((node, own, cell, written))
+    t.expect(cell, written, node.line, 'was prev in die Zelle schreibt', 'E-TYP-05')
     return cell
 
 
