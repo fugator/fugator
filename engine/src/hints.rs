@@ -293,23 +293,33 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
     // Which nodes read the context they stand in: `(entered?)` outside an own branch, a call
     // that reads at its call, a bare name of such a `defop`, and what holds one.
     let mut reads = vec![false; nodes.len()];
+    // The same through an operator with state that reads at its call. A function that calls one
+    // is an error (FN-13); whether it reads what the hint speaks of, no rule says.
+    let mut through_state = vec![false; nodes.len()];
     let mut sources = Vec::new();
     let mut any = false;
     for id in (0..nodes.len()).rev() {
-        reads[id] = match scoped.roles[id] {
-            Role::Entered { branch: None, .. } => true,
+        let called = match scoped.roles[id] {
             Role::Call {
                 defop,
                 branch: None,
                 ..
-            } => scoped.defops[defop].reads,
-            Role::Bare { defop, .. } => scoped.defops[defop].reads,
-            _ => false,
+            }
+            | Role::Bare { defop, .. } => {
+                let of = &scoped.defops[defop];
+                Some(of.reads).filter(|&r| r).map(|_| of.stateful)
+            }
+            _ => None,
         };
+        reads[id] =
+            matches!(scoped.roles[id], Role::Entered { branch: None, .. }) || called == Some(false);
+        through_state[id] = called == Some(true);
         if let Item::Seq { children, .. } = &nodes[id].item {
             reads[id] |= children.iter().any(|&k| reads[k]);
+            through_state[id] |= children.iter().any(|&k| through_state[k]);
         }
-        let source = matches!(scoped.roles[id], Role::Fn { .. } | Role::Bare { .. }) && reads[id];
+        let source = matches!(scoped.roles[id], Role::Fn { .. } | Role::Bare { .. })
+            && (reads[id] || through_state[id]);
         if source {
             sources.push(id);
         }
@@ -370,6 +380,7 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
     let mut calls = Vec::new();
     let mut unsure = false;
     for &source in sources.iter().rev() {
+        let before = calls.len();
         if let Some(binding) = bound[source] {
             for &used in &flow.uses[binding] {
                 match flow.goes(used) {
@@ -387,16 +398,17 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
                     Goes::Away => unsure = true,
                 }
             }
-            continue;
+        } else {
+            match flow.goes(source) {
+                Goes::Passed(defop, k, call) => match flow.calls(defop, k) {
+                    Some(true) => calls.push(call),
+                    Some(false) => {}
+                    None => unsure = true,
+                },
+                _ => unsure = true,
+            }
         }
-        match flow.goes(source) {
-            Goes::Passed(defop, k, call) => match flow.calls(defop, k) {
-                Some(true) => calls.push(call),
-                Some(false) => {}
-                None => unsure = true,
-            },
-            _ => unsure = true,
-        }
+        unsure |= !reads[source] && calls.len() > before;
     }
     if unsure {
         scoped.unstated.get_or_insert(FN_FINDINGS);

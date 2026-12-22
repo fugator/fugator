@@ -1503,7 +1503,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             let mut names = HashSet::new();
             let mut unsure = false;
+            // The innermost branch around each `fn` of this body, looking through the `fn`.
+            let mut around: Vec<(usize, Option<usize>)> = Vec::new();
             for node in defop.node..self.ends_of(defop.node) {
+                around.retain(|&(f, _)| node < self.out.ends[f]);
+                let outside = around.last().and_then(|&(_, branch)| branch);
                 let impure = match self.out.roles[node] {
                     Role::Prev {
                         target: Target::Name(used),
@@ -1517,7 +1521,12 @@ impl<'t, 'a> Walk<'t, 'a> {
                     }
                     Role::Prev { .. } | Role::EveryWhen { .. } => true,
                     Role::Pulse(_) => true,
-                    Role::Entered { branch, .. } => branch.is_some(),
+                    Role::Fn { branch, .. } => {
+                        around.push((node, branch.or(outside)));
+                        false
+                    }
+                    // DEFOP-19: in an own branch it is state, also behind a `fn` (FN-02).
+                    Role::Entered { branch, .. } => branch.or(outside).is_some(),
                     Role::Call {
                         defop: called,
                         branch,

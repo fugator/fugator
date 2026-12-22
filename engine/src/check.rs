@@ -2239,7 +2239,10 @@ fn two_types(
         })
         .count();
     // Whether an operator over the call with the conflict has a finding of its own, no rule says.
-    if others || !checker.faults.is_empty() || checker.passed_over || names != 1 {
+    // Through a `fn` a type reaches names it does not show at, and which of them needs two, no
+    // rule says.
+    let through_fn = scoped.roles.iter().any(|r| matches!(r, Role::Fn { .. }));
+    if others || through_fn || !checker.faults.is_empty() || checker.passed_over || names != 1 {
         checker.unstated(NUMBER_OF_FINDINGS);
     }
     let line = tree.nodes()[0].line;
