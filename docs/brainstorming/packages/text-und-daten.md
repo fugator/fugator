@@ -1022,3 +1022,11 @@ Neu sind:
 - N95: `(remove m k)` ist die Map `m` ohne den Eintrag zum Schlüssel `k` und `m` selbst, wenn sie keinen hat.
 - N96: `(from-entries ps)` ist die Map, die zu jedem Paar der Liste `ps` dessen ersten Teil als Schlüssel und dessen zweiten als Wert hält, in der Folge von `ps`.
 - N97: Kommt in `ps` ein Schlüssel mehrmals vor, gilt in `(from-entries ps)` der letzte Wert am Platz des ersten, und die Runtime warnt.
+
+## Nachtrag 6, 22.12.2026, 19:31 UTC: deine Antwort auf Karte 8
+
+| Karte | Antwort | Uhrzeit (UTC) |
+| --- | --- | --- |
+| 8 Wo steht ein Eintrag einer Map, nachdem du seinen Wert geändert hast? | „A: Er bleibt an seinem Platz“ (empfohlen) | 19:31:23 |
+
+Damit gilt N93, wie er in Nachtrag 5 steht.
