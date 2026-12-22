@@ -567,7 +567,7 @@ def settle(t):
             waiting(t)
     for check in t.at_end:
         check()
-    waiting(t)
+        waiting(t)
     for node, v in t.literals:
         if isinstance(resolved(v), Var):
             unify(v, INT, t.trail)
@@ -825,14 +825,14 @@ def type_prev(node, t):
             unify(v, ANY, t.trail)
     written = of_name(target, t, 'E-TYP-05') if is_name(target) else type_of(target, t)
     t.unknown_beside([start, target], node.line, 'was prev in die Zelle schreibt')
-    if any(may(target, t) for may in MAY_BE_EVENTS):
+    if any(reads(t) for reads in READS_EVENTS):
         t.at_end.append(lambda: fits_cell(cell, written, target.line if is_name(target) else node.line, t))
     else:
         fits_cell(cell, written, node.line, t)
     return cell
 
 
-MAY_BE_EVENTS = []        # functions(node, typing) -> may the target of this prev be events (chapter 61)
+READS_EVENTS = []         # functions(typing) -> does the program read events: then a prev may stand over some (chapter 61)
 
 
 def fits_cell(cell, written, line, t):

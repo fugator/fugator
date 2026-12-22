@@ -414,6 +414,23 @@ Ein `prev` über Events ist ein Fehler, denn Events leben einen Tick; wo der Pr�
 
 ![[PREV-13]]
 
+Auch wo der Name, über dem das `prev` steht, erst danach an die Events gebunden ist, ist das der einzige Befund; der Typ der Zelle sagt nichts dazu:
+
+```fuga finding=E-ZUSTAND-01@2
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(let [z  (prev es 0)
+      es (port takt e)]
+  (count es))
+```
+
+```fuga finding=E-ZUSTAND-01@3
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(defisland b :tick 60 :in [(e (Events Int) :from takt)] :out [(n Int :init 0)]
+  (let [z  (prev es 0)
+        es e]
+    (send (count es) -> n)))
+```
+
 ![[NR-86]]
 
 ![[PORT-06]]

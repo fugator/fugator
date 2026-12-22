@@ -281,7 +281,7 @@ def sent_typed(s, b):
 def named_definitions(trees, typ):
     """The text of each definition of a record or an enum of the program that a type names, also of those their fields
     and cases name."""
-    defined = {text_of(t.items[1]): t for t in trees if is_call(t) and t.items[0].text in ('defrecord', 'defenum')}
+    defined = {text_of(t.items[1]): t for t in trees if head_of(t) in ('defrecord', 'defenum')}
     found, names = {}, words_in(typ or '')
     while names:
         name = names.pop()

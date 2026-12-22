@@ -25,11 +25,19 @@ Der Ausgang `n` hat den Typ `Float`. Ob die `1` dort ein `Float` ist, wie an ein
 (port a n)
 ```
 
-Ein `Bool` an diesem Ausgang ist ein Typfehler:
+Ein `Bool` an diesem Ausgang ist ein Typfehler, in der Zeile des `send`, und wo ein Name steht, in dessen Zeile:
 
 ```fuga finding=E-TYP-09@2
 (defisland a :tick 60 :out [(n Float :init 0.0)]
   (send true -> n))
+```
+
+```fuga finding=E-TYP-09@4
+(defisland a :tick 60 :out [(n Float :init 0.0)]
+  (let [x true]
+    (send
+      x
+      -> n)))
 ```
 
 Auch ein Startwert am Leser hat den Typ des Ports; ob die `0` dort 0.0 ist, fragt wieder [[NR-136]]:
@@ -146,6 +154,28 @@ Der Name eines Eingangs hat den Typ dessen, was er liest ([[PORT-20]]); hier ist
 (port licht hell)
 ```
 
+```fuga finding=E-TYP-09@4
+(defisland a :tick 60 :out [(n Float :init 0.0)]
+  (send 1.0 -> n))
+(defisland b :tick 60 :in [(n Float :from a)] :out [(m Bool :init false)]
+  (send (not n) -> m))
+```
+
+Auch das `:init` eines Eingangs hat den Typ des Ports; liest er ein Control ([[NR-137]]), prüft der Prüfer es wie jeden Ausdruck:
+
+```fuga finding=E-TYP-09@3
+(defisland a :tick 60 :out [(n Float)]
+  (send 1.0 -> n))
+(defisland b :tick 60 :in [(n Float :from a :init true)]
+  (nothing))
+```
+
+```fuga finding=E-TYP-09@2
+(Control c :default 0.5)
+(defisland a :tick 60 :in [(c Float :from show :init (+ 1 true))]
+  (nothing))
+```
+
 Nennt ein Eingang einen anderen Typ als der Ausgang, den er liest, fragt [[NR-135]], was gilt.
 
 Der Typ im Eintrag ist ein Typ wie jeder, auch wenn niemand den Port liest; einer `List` fehlt hier ihr Argument ([[TYPE-09]]):
@@ -159,12 +189,25 @@ Einen Port, dessen Typ eine Funktion ist, kennt das Modell nicht; dort hält es 
 
 ```fuga clean open=signatures
 (defisland a :tick 60 :out [(f (Fn [Int] Int) :init (fn [x] x))]
-  (send (fn [x] (+ x 1)) -> f))
+  (nothing))
+0
 ```
 
 ## Modell
 
-Den Typ eines Ports liest der Prüfer der Typen aus seinem Eintrag, wie den eines Parameters ([[54-types]]), einmal je Eintrag; ein Event-Port hat den Typ `(Events T)`, und ein Wert, den eine Island an ihn sendet, ist ein Event vom Typ `T`. Diesen Typ gibt er einem Leser, der einen Ausgang einer Island des Programms liest, und dem Namen eines Eingangs, der von einer Island liest oder an den die Show sendet ([[PORT-20]], [[SRC-08]]), mit `:read :all` als `(Events T)`; wohin Events kommen dürfen, sagt [[61-ports]]. Am Wert eines `send` an einen eigenen Ausgang und am `:init` eines Wert-Ports erwartet er den Typ des Ports; was nicht passt, ist `E-TYP-09` ([[TYPE-04]]). Er wartet damit, bis alles, was das Programm sonst mit dem Wert tut, dessen Typ bestimmt hat; ist es dann noch eine Zahl ohne Punkt und der Port ein `Float`, hält das Modell an ([[NR-136]]). Steht ein `prev` über einem Wert, der Events sein kann, wartet auch die Prüfung seiner Zelle so lange, denn Events meldet dort [[PREV-13]]. Nennt ein Kopf zwei Ausgänge gleich, ist das `E-NAME-02` ([[PORT-02]]), und ihr Typ sagt nichts. Ein Funktionstyp an einem Port hält das Modell an, ebenso ein Eingang, der einen anderen Typ nennt als der Port, den er liest ([[NR-135]]). Was ein Leser von `main`, von `show`, von einem Control, einem Trigger oder einem Gerät liest, hat für den Prüfer jeden Typ; das sagt [[72-sources]] nicht.
+Den Typ eines Ports liest der Prüfer der Typen aus seinem Eintrag, wie den eines Parameters ([[54-types]]), einmal je Eintrag; ein Event-Port hat den Typ `(Events T)`, und ein Wert, den eine Island an ihn sendet, ist ein Event vom Typ `T`. Diesen Typ gibt er einem Leser, der einen Ausgang einer Island des Programms liest, und dem Namen eines Eingangs, der von einer Island liest oder an den die Show sendet ([[PORT-20]], [[SRC-08]]), mit `:read :all` als `(Events T)`; wohin Events kommen dürfen, sagt [[61-ports]]. Am Wert eines `send` an einen eigenen Ausgang und am `:init` eines Wert-Ports erwartet er den Typ des Ports; was nicht passt, ist `E-TYP-09` ([[TYPE-04]]). Er wartet damit, bis alles, was das Programm sonst mit dem Wert tut, dessen Typ bestimmt hat; ist es dann noch eine Zahl ohne Punkt und der Port ein `Float`, hält das Modell an ([[NR-136]]). In einem Programm, das Events liest, wartet auch die Prüfung der Zelle eines `prev` so lange, denn über Events meldet [[PREV-13]] das `prev`. Nennt ein Kopf zwei Ausgänge gleich, ist das `E-NAME-02` ([[PORT-02]]), und ihr Typ sagt nichts. Ein Funktionstyp an einem Port hält das Modell an, ebenso ein Eingang, der einen anderen Typ nennt als der Port, den er liest ([[NR-135]]). Was ein Leser von `main`, von `show`, von einem Control, einem Trigger oder einem Gerät liest, hat für den Prüfer jeden Typ; das sagt [[72-sources]] nicht.
+
+Hier legt erst das erste `send` fest, dass `xs` eine Liste von `Punkt` ist; damit ist `p.x` ein `Float` und die `1` daneben auch ([[NUM-07]]):
+
+```fuga clean value=0.5,0.0,0.0
+(defrecord Punkt (x Float))
+(defisland a :tick 60 :out [(ps (List Punkt) :init []) (n Float :init 0.5)]
+  (let [xs []
+        s  (sum (for-each [p xs] (+ p.x 1)))]
+    (send xs -> ps)
+    (send s -> n)))
+(port a n)
+```
 
 ```python
 def port_type(entry, t):
@@ -184,7 +227,7 @@ def value_type(entry, t):
     typ = resolved(port_type(entry, t))
     if not is_events(entry):
         return typ
-    return typ.args[0] if isinstance(typ, Con) and typ.name == 'Events' and len(typ.args) == 1 else ANY
+    return typ.args[0] if typ.args else ANY               # none where the checker does not know the type
 
 
 def read_type(entry, pairs, t):
@@ -282,18 +325,28 @@ def input_port(head, e, t):
 DEFINE.append(type_entries)
 
 
-def may_be_events(node, t):
-    """May the target of a prev be events, in a program that reads some?"""
+def reads_events(t):
+    """Does the program read events, with port or at an input?"""
     if 'reads-events' not in t.facts.notes:
         t.facts.notes['reads-events'] = (any(events_read(n, heads_of(t)) for n in t.facts.notes.get('port-reads', []))
                                          or any(is_events(e) or all_read(e.options) for b, e in t.facts.notes.get('inputs', [])))
-    return t.facts.notes['reads-events'] and has_events(node, t.facts, heads_of(t)) is not False
+    return t.facts.notes['reads-events']
 
 
-MAY_BE_EVENTS.append(may_be_events)
+READS_EVENTS.append(reads_events)
 ```
 
-Im Lauf hält ein Port Werte jedes Typs, den das Modell kennt: `Int`, `Float`, `Bool`, `String` und `Unit`, Records und Enums des Programms ([[56-records]]), Listen und Events davon; was ein späteres Kapitel von einem Typ der Bibliothek kennt, trägt es in `HOLDS` ein. Ein Wert, den der Prüfer der Typen nicht sah, weil er aus einem Leser kommt, der jeden Typ hat, oder weil das Drehbuch ihn schickt ([[SRC-08]]), kann einen anderen Typ haben als der Port, und einen Port, dessen Typ es nicht kennt, kann das Modell nicht prüfen; dort hält es an. Ein Ausgang von `main` hat keinen Eintrag, der einen Typ nennt; bis der Prüfer den Typ dessen kennt, was ein Leser von `main` liest ([[PORT-34]]), trägt er nur die Typen aus `KINDS`, und an einem Record hält das Modell an:
+Im Lauf hält ein Port Werte jedes Typs, den das Modell kennt: `Int`, `Float`, `Bool`, `String` und `Unit`, Records und Enums des Programms ([[56-records]]), Listen und Events davon; was ein späteres Kapitel von einem Typ der Bibliothek kennt, trägt es in `HOLDS` ein. Ein Wert, den der Prüfer der Typen nicht sah, weil er aus einem Leser kommt, der jeden Typ hat, oder weil das Drehbuch ihn schickt ([[SRC-08]]), kann einen anderen Typ haben als der Port, und einen Port, dessen Typ es nicht kennt, kann das Modell nicht prüfen; dort hält es an. Hier ist der Wert aus `(control c)` ein `Float` in einem Feld vom Typ `Int`, und kein `:default` nennt dem Prüfer seinen Typ ([[NR-137]]):
+
+```fuga clean open=signatures ticks=2
+(Control c)
+(defrecord Punkt (x Int))
+(defisland a :tick 60 :out [(ps (List Punkt) :init [])]
+  (send [(Punkt :x (control c :init 0.5))] -> ps))
+(count (port a ps))
+```
+
+Ein Ausgang von `main` hat keinen Eintrag, der einen Typ nennt; bis der Prüfer den Typ dessen kennt, was ein Leser von `main` liest ([[PORT-34]]), trägt er nur die Typen aus `KINDS`, und an einem Record hält das Modell an:
 
 ```fuga clean open=signatures ticks=2
 (defrecord Punkt (x Int))
@@ -308,17 +361,20 @@ KINDS = {'Int': int, 'Float': float, 'Bool': bool, 'String': str, 'Unit': Unit} 
 HOLDS = {}                # name of a type of the library -> function(value, arguments, holds): has the value this type (chapters 73, 74)
 
 
+def carried(entry):
+    """The type of one value of a port, as it is written."""
+    return entry.type.items[1] if is_events(entry) else entry.type
+
+
 def port_kind(entry):
     """The kind of the values of a port; None where it is none of KINDS."""
-    typ = entry.type.items[1] if is_events(entry) and len(entry.type.items) == 2 else entry.type
-    return KINDS.get(typ.text) if is_name(typ) else None
+    return KINDS.get(text_of(carried(entry)))
 
 
 def of_port(entry, value, what, trees):
     """The value, where it has the type of the port; else the model stops. trees: those whose records and enums the
     port carries; None for a port of main, which carries only KINDS (carried_from)."""
-    typ = entry.type.items[1] if is_events(entry) and len(entry.type.items) == 2 else entry.type
-    if (type(value) is not port_kind(entry)) if trees is None else holds(value, typ, program_types(trees)) is not True:
+    if (type(value) is not port_kind(entry)) if trees is None else holds(value, carried(entry), program_types(trees)) is not True:
         not_modelled('signatures', f'{what}: {show_value(value)} an den Port {entry.name.text} vom Typ {text_of(entry.type)}')
     return value
 
@@ -336,7 +392,7 @@ def program_types(trees):
 def holds(value, typ, found):
     """Has the value the type written there? None where the model does not know the type. found: the records and
     enums of the program, which come before a type of the library of the same name."""
-    head, args = (typ.text, ()) if is_name(typ) else (typ.items[0].text, typ.items[1:]) if is_call(typ) and is_name(typ.items[0]) else (None, ())
+    head, args = (typ.text, ()) if is_name(typ) else (typ.items[0].text, typ.items[1:])
     if head in found.records and not args:
         fields = found.records[head][1]
         return isinstance(value, Record) and value.name == head and every_of(holds(v, f[1], found) for f, (_, v) in zip(fields, value.fields))
