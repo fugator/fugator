@@ -37,6 +37,13 @@ Ein Record ohne ein Feld `pos`, auch mit einem Feld vom Typ `Vec2` unter anderem
 1
 ```
 
+Oder mit einem Feld `pos`, das eine Kurve ist, auch eine des Records selbst:
+
+```fuga finding=E-ZEICHNEN-01@1
+(defrecord P (pos (Curve P)))
+1
+```
+
 Mit dem Feld `pos` ist derselbe Record ein Eckpunkt ([[DRAW-06]]):
 
 ```fuga clean value=1
@@ -51,9 +58,28 @@ Mit dem Feld `pos` ist derselbe Record ein Eckpunkt ([[DRAW-06]]):
 def vertex_of(vertex, node, t):
     """The vertex of a curve or a mesh, once its type is known: another is E-ZEICHNEN-01 (DRAW-07, DRAW-18)."""
     def check():
-        if not vertex_named(vertex, t):
+        if from_the_call(vertex, node, t) is False:
+            leave_open(t.facts, 'NR-133', f'eine Kurve oder ein Mesh über dem Typparameter {show_type(seen(vertex, t))} in Zeile {node.line}')
+        elif not vertex_named(vertex, t):
             t.report('E-ZEICHNEN-01', node.line, f'{show_type(seen(vertex, t))} ist kein Eckpunkt: Vec2, Vec3 oder ein Record mit pos')
     t.known(vertex, check)
+
+
+def from_the_call(vertex, node, t):
+    """Does an argument bring the vertex that this type variable of a defop stands for, as (Curve v) or (Mesh v) at a
+    parameter (DRAW-06)? None where it is no type variable of a defop (NR-133)."""
+    name = seen(vertex, t)
+    defop = next((d for d, b in t.facts.notes.get('defops', []) if d.path == node.path[:1]), None)
+    if defop is None or not isinstance(name, Con) or not name.name[0].islower():
+        return None
+    return any(brings_vertex(p, name.name) for p in defop_parts(defop)[1])
+
+
+def brings_vertex(node, name):
+    """Does (Curve name) or (Mesh name) stand somewhere in this parameter?"""
+    if is_call(node) and node.items[0].text in (CURVE, MESH) and [i.text for i in node.items[1:]] == [name]:
+        return True
+    return any(brings_vertex(i, name) for i in getattr(node, 'items', ()))
 
 
 WRITTEN.append(lambda typ, node, t: vertex_of(typ.args[0], node, t) if typ.name in (CURVE, MESH) else None)

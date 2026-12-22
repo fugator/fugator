@@ -831,6 +831,12 @@ Beim Rechnen hält es an, wo ein Wert ankommt, den ein Typ verböte:
 ```
 
 ```fuga clean open=raster-signatures size=2x1
+(defrecord Bild (r Float))
+(let [b (with (Bild :r 1.0) :r (generate (rel 1.0) (fn [p] 1.0)))]
+  (fract b.r))
+```
+
+```fuga clean open=raster-signatures size=2x1
 (pool Int :capacity (generate (rel 1.0) (fn [p] 1)) :domain :cpu)
 ```
 

@@ -162,6 +162,14 @@ def named_call(head, node, t, positional, required, optional):
 
 ![[CAM-04]]
 
+Den Typ eines Rasters sieht der Prüfer an `camera` nicht. Kommt dort eines an, hält das Modell beim Rechnen an, wie bei einem Record, den das Programm baut (Kasten `raster-signatures` in [[67-rasters]]):
+
+```fuga clean open=raster-signatures
+(let [c (camera :eye (vec3 0.0 0.0 8.0) :target (vec3 0.0 0.0 0.0) :up (vec3 0.0 1.0 0.0)
+                :fov (generate (vox 2 1 1) (fn [p] 40.0)))]
+  c.fov)
+```
+
 ![[CAM-05]]
 
 ![[CAM-06]]
