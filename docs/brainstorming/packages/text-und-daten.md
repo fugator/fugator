@@ -677,3 +677,169 @@ Jeder Satz ist eine Regel. Wo eine Karte ihn ändert, steht es dabei.
 - N68: `(points c)` ist die Liste der Eckpunkte der Kurve `c` in ihrer Reihenfolge.
 - N69: `(length-of c)` ist die Summe der Längen der geraden Stücke der Kurve `c` nach [[DRAW-15]], vom Anfang an addiert, als `Float`.
 - N70 (Karte 6 A): In einem GPU-Körper eine Geometrie zu lesen ist ein Fehler, in einem `fn` auf der CPU nicht. Der Satz tritt an die Stelle von [[GPU-39]]. Unter B bleibt GPU-39, und der Satz lautet „Ein `fn` liest eine Geometrie auch dann, wenn ein Operator, den er aufruft, sie liest.“
+
+## Nachtrag 1, 22.12.2026, 18:09 UTC: Namen, die gewöhnliche Programme brauchen
+
+**Anlass.** Der Thread „Fuga als allgemeine Sprache planen“ hat heute 20 kleine Programme ohne Malen geschrieben. Ihnen fehlten `split`, `parse-int`, `parse-float`, `sort`, `reverse`, `drop`, `contains?`, `distinct`, `keys`, `values` und eine Zahl der Stellen in `format`; keinen davon bringt das Dokument bisher. `keys`, `values`, `sort`, `split` und die Stellen stehen unter „Nicht in diesem Paket“ mit „wenn ein Programm sie braucht“. Jetzt brauchen Programme sie. Der Koordinator hat mich gebeten, sie hier vorzuschlagen; von dir kommt der Auftrag nicht. Die Programme liegen noch nicht im Repository; was der Nachtrag aus ihnen braucht, steht hier.
+
+**Warum hier und nicht als eigenes Paket.** Es sind dieselben zwei Kapitel, `82-text` und `85-data`, und jeder Name steht auf einem, den dieses Paket schon bringt: `split` ist die Umkehrung von `join`, `sort` ist `sort-by`, `keys` und `values` lesen `entries`. Ein eigenes Paket brauchte eine zweite Entscheidung und einen zweiten Bau.
+
+**Was sich am Dokument ändert.** Dazu kommen N71 bis N88, W7 und P16 bis P20. N5, N9 und N10 bekommen einen neuen Wortlaut; er steht unten. Der Zweifel in P4 (Zahl der Stellen) ist damit erledigt. Von der Zeile „`keys`, `values`, `lower`, `is-some`, `sort`, `split`, Zahl der Stellen in `format`“ bleiben nur `lower` und `is-some` draußen. Die sechs Karten ändern sich nicht. Eine neue Karte gibt es nicht: Kein Programm aus `korpus/neu/` und keines der 20 bekommt unter einer anderen Antwort einen anderen Fehler oder zeigt etwas anderes; nur hielte `g09-csv` unter W7 B an, bis das Paket Fehler da ist, und rechnete dann dasselbe. An W7 zweifle ich, weil es ein Konflikt mit einer entschiedenen Zeile ist; du kannst dafür eine Karte verlangen (ADR-0079 Satz 5). Die Ergebnisse habe ich wieder von Hand aus den Sätzen berechnet.
+
+### Was die Programme damit schreiben
+
+Eine CSV-Datei lesen, sortieren und zeigen (`g09-csv`, gekürzt um die Deklaration):
+
+```fuga
+(defrecord Zeile (name String) (punkte Int))
+(let [zeilen (for-each [z (split "Anna;12\nBen;7\nCem;31" "\n")]
+               (let [teile (split z ";")]
+                 (Zeile :name (at! teile 0) :punkte (or-else (parse-int (at! teile 1)) 0))))]
+  (join (for-each [z (sort-by zeilen (fn [z] (- z.punkte)))] (format "{}: {}" z.name z.punkte)) ", "))
+```
+
+Das ergibt `"Cem: 31, Anna: 12, Ben: 7"`.
+
+Die häufigsten Wörter eines Textes (`g03-woerter`):
+
+```fuga
+(let [woerter (split "rot blau rot gruen blau rot" " ")
+      gruppen (group-by woerter (fn [w] w))
+      paare   (for-each [p (entries gruppen)] (pair p.first (count p.second)))]
+  (take (sort-by paare (fn [p] (- p.second))) 2))
+```
+
+Das ergibt die Paare `"rot"` 3 und `"blau"` 2.
+
+| Programm | heute von Hand | mit dem Nachtrag |
+| --- | --- | --- |
+| `g07-labyrinth` | `(defop kennt [(xs (List Int)) (x Int)] -> Bool (any (for-each [y xs] (= x y))))` | `(contains? xs x)` |
+| `g08-statistik` | `(sort-by xs (fn [x] x))` | `(sort xs)` |
+| `g12-snake`, der Schwanz rückt nach | `(take-last s.leib (- (count s.leib) 1))` | `(drop s.leib 1)` |
+| `g12-snake`, sie beißt sich | `(any (for-each [q s.leib] (= q k)))` | `(contains? s.leib k)` |
+
+`reverse`, `distinct`, `keys`, `values`, `parse-float` und die Stellen schreibt keines der 20 Programme selbst; sie stehen auf der Liste, die der Thread aus ihnen gezogen hat. `reverse` kommt im alten Korpus vor (`27-bloom`).
+
+### W7: Was `parse-int` und `parse-float` geben, wenn der Text keine Zahl ist
+
+**Der Konflikt.** NE1 Punkt 1 sagt: „Daten können falsch sein oder fehlen (Text von außen, Zugriff in eine Liste, Suche): Das sind Werte, `Result` und `Option`. Der Compiler verlangt, dass sie behandelt werden.“ Welches von beiden, sagt erst die Tabelle in `ne-abschluss.md` 6.2, Teil A: „Text von außen lesen | nein: `Result` | entschieden“. Eine Zahl aus einer Datei oder aus einem Eingabefeld ist Text von außen.
+
+**A (Empfehlung): `Option`.** `(Some 12)` oder `(None)`, wie bei `at`, `get`, `find` und `first`. Das ist eine Ausnahme von der Zeile der Tabelle, nur für diese beiden Operatoren. Bei einer Zahl gibt es einen einzigen Grund, warum es nicht geht: Der Text ist keine Zahl. Den Text hat das Programm noch in der Hand und kann ihn melden. Für Formate, bei denen man wissen will, wo der Fehler sitzt (JSON, ein Protokoll), bleibt die Zeile, wie sie ist.
+
+**B: `Result`.** `(Ok 12)` oder `(Err …)`, wie die Zeile es sagt. `Result` bringt erst das Paket Fehler ([[LIB-45]]: „`or-else` über `Result` gehört zum Paket Fehler.“), und was in dem `Err` steht, ist nicht entschieden. Bis dahin hielte jede Zeile an, die eine Zahl liest.
+
+| Programm | A | B |
+| --- | --- | --- |
+| `(or-else (parse-int "12") 0)` | 12 | hält am Kasten `library` an, bis das Paket Fehler kommt; dann 12 |
+| `(or-else (parse-int "zwölf") 0)` | 0 | ebenso; dann 0 |
+| `(match (parse-int "7") ((Some n) n) ((None) -1))` | 7 | ein Fehler: man schreibt `(Ok n)` und `(Err e)` |
+| `(+ (parse-int "7") 1)` | `E-TYP-09`: eine `Option` ist keine Zahl | ein Fehler, ebenso |
+
+**Gegenposition.** Wer eine Datei prüft, will oft die Zeile mit dem Fehler melden, und unter B trüge der Wert sie schon bei sich. Unter A schreibt man es selbst: `(match (parse-int t) ((Some n) …) ((None) (format "keine Zahl: {}" t)))`.
+
+**Sätze:** N73, N74, N75.
+
+### Kleine Fragen
+
+**P16 `split`.** `(split s t)` schneidet `s` überall, wo `t` steht, und wirft keinen Teil weg, auch keinen leeren (N71). So stimmt die Zahl der Spalten, wenn in einer Zeile eine leer ist, und für jeden Trenner ist `(join (split s t) t)` wieder `s`. Der Preis: Endet eine Datei mit einem Zeilenumbruch, ist der letzte Teil leer; man schreibt `(split (trim datei) "\n")`. Verglichen werden Codepunkte, wie bei `=` (Karte 5). Ein leerer Trenner schneidet nichts (N72); den Text in Zeichen zu zerlegen braucht kein Programm, und was ein Zeichen ist, entscheidet erst Karte 4.
+
+| Programm | ergibt |
+| --- | --- |
+| `(split "Anna;12" ";")` | `["Anna" "12"]` |
+| `(split "Anna;;12" ";")` | `["Anna" "" "12"]` |
+| `(split "a\nb\n" "\n")`, `(split (trim "a\nb\n") "\n")` | `["a" "b" ""]`, `["a" "b"]` |
+| `(split "foyer, bar" ", ")` | `["foyer" "bar"]` |
+| `(split "aaa" "aa")` | `["" "a"]`: von links |
+| `(split "Anna" ";")`, `(split "" ";")` | `["Anna"]`, `[""]` |
+| `(split "Anna" "")` | `["Anna"]` |
+| `(join (split "1,5" ",") ".")` | `"1.5"` |
+| `(split "Anna" 1)`, `(split "Anna")` | `E-TYP-09`, `E-AUFRUF-01` |
+
+**P17 Was eine Zahl ist.** Dasselbe wie im Text eines Programms ([[READ-06]]): Ziffern, höchstens ein Punkt dazwischen, höchstens ein Minus davor (N73, N74). Es gibt so nur eine Schreibweise für Zahlen, und `parse-float` liest jede endliche `Float` zurück, die `str` geschrieben hat (N13, N14). Leerraum an den Enden zählt nicht: Eine Datei von einem Windows-Rechner lässt an jeder Zeile ein U+000D stehen, das niemand sieht, und ein strenges `parse-int` machte daraus still eine 0. Eine Zahl, die nicht in ihren Typ passt, ist `(None)` (N75) und nicht die nächste Grenze; ein Unendlich kommt so nicht von außen herein.
+
+| Programm | ergibt |
+| --- | --- |
+| `(parse-int "12")`, `(parse-int "-3")`, `(parse-int "007")` | `(Some 12)`, `(Some -3)`, `(Some 7)` |
+| `(parse-int " 12\r")` | `(Some 12)` |
+| `(parse-int "12.0")`, `(parse-int "1 000")`, `(parse-int "+5")`, `(parse-int "")` | jedes Mal `(None)` |
+| `(parse-int "2147483648")` | `(None)`: zu groß |
+| `(parse-float "0.5")`, `(parse-float "12")` | `(Some 0.5)`, `(Some 12.0)` |
+| `(parse-float "1,5")`, `(parse-float ".5")`, `(parse-float "1e5")`, `(parse-float "NaN")` | jedes Mal `(None)` |
+| `(parse-float (join (split "1,5" ",") "."))` | `(Some 1.5)` |
+| `(parse-int 12)` | `E-TYP-09` |
+
+Ein Messgerät kann `1.5e-3` oder `+12` schicken; das liest `parse-float` nicht. Ich lasse es weg, bis ein Programm es braucht: Wer es später erlaubt, macht aus einem `(None)` ein `(Some …)`.
+
+**P18 Zahl der Stellen in `format`.** `{:.1}` schreibt eine `Float` mit einer Stelle hinter dem Punkt, wie in Rust (N76). Zwischen Punkt und Klammer steht genau eine Ziffer, 0 bis 9; mehr als neun Stellen trägt eine `Float` selten, und alle gibt `str`. Gerundet wird die `Float`, wie sie ist, bei Gleichstand zur geraden Ziffer, wie bei `round` ([[LIB-22]]) (N77). Eine gerundete Null trägt kein Minus (N79): Rust schreibt für -0.04 `-0.0`, und eine Anzeige, die um null zittert, wechselte dann ständig ihr Vorzeichen.
+
+| Programm | ergibt |
+| --- | --- |
+| `(format "{:.1} s" 12.283334)` | `"12.3 s"` |
+| `(format "{:.2}" 0.5)`, `(format "{:.0}" 3.7)` | `"0.50"`, `"4"` |
+| `(format "{:.2}" 0.125)`, `(format "{:.0}" 2.5)` | `"0.12"`, `"2"`: Gleichstand, die gerade Ziffer |
+| `(format "{:.1}" 99.96)` | `"100.0"` |
+| `(format "{:.1}" -0.04)` | `"0.0"` |
+| `(format "{}: {:.1} m" "Julia" 1.25)` | `"Julia: 1.2 m"` |
+| `(format "{:.1}" 3)` | `"3.0"`: Das Literal ist dort eine `Float` ([[NUM-08]]) |
+| `(let [n (count [1 2])] (format "{:.1}" n))`, `(format "{:.1}" "a")` | `E-TYP-09` |
+| `(format "{:.10}" 0.5)`, `(format "{:.}" 0.5)`, `(format "{:1}" 0.5)` | `E-FORM-03` |
+| `(format "{:.1}")` | `E-AUFRUF-01` |
+
+**P19 `sort`, `reverse`, `drop`.** `sort` ist `sort-by` mit dem Element selbst als Schlüssel (N81), also aufsteigend, mit NaN am Ende und `E-TYP-12` ohne `Ord`. Absteigend schreibt man `(reverse (sort xs))`. `drop` ist das Gegenstück zu `take` ([[LIB-50]]) mit derselben Regel am Rand (N83): `(append (take xs n) (drop xs n))` ist für jedes `n` wieder `xs`.
+
+| Programm | ergibt |
+| --- | --- |
+| `(sort [3 1 2])`, `(sort ["hof" "bar"])` | `[1 2 3]`, `["bar" "hof"]` |
+| `(sort [(vec2 1.0 0.0)])` | `E-TYP-12` |
+| `(reverse [1 2 3])`, `(reverse (list Int))` | `[3 2 1]`, `[]` |
+| `(reverse (sort [3 1 2]))` | `[3 2 1]` |
+| `(drop [1 2 3] 1)`, `(drop [1 2 3] 5)`, `(drop [1 2 3] -1)` | `[2 3]`, `[]`, `[1 2 3]` |
+| `(reverse "Anna")`, `(drop "Anna" 1)` | `E-TYP-07`: ein String ist keine Liste, wie bei `take` |
+
+**P20 `contains?`, `distinct`, `keys`, `values`.** `contains?` fragt eine Liste, ob ein gleiches Element darin steht (N84), `distinct` behält von gleichen Elementen das erste (N85). Beide brauchen `=` (N86). Das Fragezeichen tragen auch `ok?` und `ready?` in `ne-abschluss.md`. Eine Map fragt man mit `get`: `(contains? m k)` ist `E-TYP-07`, denn sie ist keine Sammlung (W1), und ob Schlüssel oder Werte gemeint sind, sähe man nicht. `keys` und `values` stehen in der Folge von `entries` (N87, N88), also in der, die Karte 3 festlegt.
+
+| Programm | ergibt |
+| --- | --- |
+| `(contains? [1 2 3] 2)`, `(contains? (list Int) 2)` | wahr, falsch |
+| `(contains? [1.0 2.0] 2)` | wahr: Die 2 ist dort eine `Float` |
+| `(contains? ["foyer"] 1)` | `E-TYP-09` |
+| `(contains? {"a" 1} "a")` | `E-TYP-07`, mit dem Vorschlag `(entries m)` (N37) |
+| `(defrecord K (n Int)) (contains? [(K :n 1)] (K :n 1))` | `E-TYP-12`: `K` hat kein `=` |
+| `(distinct ["rot" "blau" "rot"])` | `["rot" "blau"]` |
+| `(distinct [0.0 -0.0])` | `[0.0]`: Beide sind gleich ([[NUM-17]]) |
+| `(keys {"rot" 3 "blau" 2})`, `(values {"rot" 3 "blau" 2})` | `["rot" "blau"]`, `[3 2]` (Karte 3 A) |
+| `(sum (values {"rot" 3 "blau" 2}))` | 5 |
+| `(keys [1 2])` | `E-TYP-09`: eine Liste ist keine Map |
+
+**Wer die Namen schon benutzt.** `18-klang` nennt sein Keyboard `keys`, `g08-statistik` bindet im `let` den Namen `sort`. Beides bleibt richtig: Was das Programm selbst benennt, verdeckt einen Namen der Bibliothek.
+
+**Zusagen.** [[ZS-10]] hält auch hier: N74 rundet wie ein Literal ([[NUM-10]]), N77 sagt die Ziffern genau, und die Folge von `distinct`, `keys` und `values` steht im Satz. Nichts davon hat Zustand oder eine Wirkung, und keiner der Namen scheitert (N2 bis N4 gelten auch für sie). Was eine Liste oder einen String gibt, ist in einem GPU-Körper `E-GPU-04` wie in P1.
+
+### Wortlaut der Sätze aus Nachtrag 1
+
+Drei Sätze ersetzen ihren alten Wortlaut:
+
+- N5: `pair`, `is-none`, `at`, `contains?` und die Instanzen, die `derive` schreibt, gehen auch in einem GPU-Körper.
+- N9: In `muster` stehen `{{` und `}}` für `{` und `}`, und jede andere geschweifte Klammer, die nicht zu einem `{}` oder zu einem `{:.n}` mit genau einer Ziffer `n` gehört, ist `E-FORM-03`.
+- N10: Stehen hinter einem `muster` ohne falsche Klammer nicht so viele Argumente, wie es Stellen `{}` und `{:.n}` hat, ist das `format` `E-AUFRUF-01`.
+
+Neu sind:
+
+- N71: `(split s t)` ist die Liste der Teile von `s` vor, zwischen und hinter den Stellen, an denen `t` in `s` steht, von links gesucht und ohne Überlappung, auch der leeren.
+- N72: `(split s "")` ist die Liste, in der nur `s` steht.
+- N73 (W7 A): `(parse-int s)` ist `(Some n)`, wenn `(trim s)` eine Zahl ohne Punkt nach [[READ-06]] ist und `n` ihr Wert, und sonst `(None)`.
+- N74 (W7 A): `(parse-float s)` ist `(Some x)`, wenn `(trim s)` eine Zahl nach [[READ-06]] ist und `x` ihr Wert nach [[NUM-10]], und sonst `(None)`.
+- N75 (W7 A): Liegt die Zahl außerhalb des Bereichs von `Int` oder von `Float`, geben `parse-int` und `parse-float` `(None)`.
+- N76: Ein `{:.n}` in `muster`, mit einer Ziffer `n`, wird durch das nächste Argument ersetzt, eine `Float`, gerundet auf `n` Stellen hinter dem Punkt.
+- N77: Gerundet wird dort der genaue Wert der `Float` zur nächsten Zahl mit so vielen Stellen und bei Gleichstand zu der mit gerader letzter Ziffer.
+- N78: Mit `{:.0}` steht kein Punkt im Text.
+- N79: Ist die gerundete Zahl null, steht kein Minus davor.
+- N80: NaN und Unendlich stehen an einer Stelle `{:.n}` mit ihrem Text nach N15.
+- N81: `(sort xs)` ist `(sort-by xs (fn [x] x))`.
+- N82: `(reverse xs)` ist die Liste `xs` in umgekehrter Folge.
+- N83: `(drop xs n)` ist die Liste `xs` ohne ihre ersten `n` Elemente, leer, wenn sie nicht mehr hat, und ganz, wenn `n` kleiner als 1 ist.
+- N84: `(contains? xs x)` ist wahr, wenn ein Element der Liste `xs` gleich `x` ist, und sonst falsch.
+- N85: `(distinct xs)` ist die Liste der Elemente von `xs`, vor denen kein gleiches steht, in ihrer Folge.
+- N86: Hat der Typ der Elemente kein `=`, sind `contains?` und `distinct` `E-TYP-12`.
+- N87: `(keys m)` ist die Liste der Schlüssel der Map `m`, in der Folge von `(entries m)`.
+- N88: `(values m)` ist die Liste der Werte der Map `m`, in der Folge von `(entries m)`.
