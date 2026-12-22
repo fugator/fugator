@@ -1,0 +1,382 @@
+//! `fn` and the calls of its value (`50-fn`): FN-05, FN-08, FN-10, TYPE-03, TYPE-04, TYPE-13,
+//! DEFOP-34.
+//!
+//! The reason to stop here is [`FN_FINDINGS`]: what a finding over a `fn`, a `defop` or a function
+//! value is, such as one on a type where `Unit` or a parameter reaches into a `fn` (#434).
+
+use std::collections::{HashMap, HashSet};
+
+use super::types::Type;
+use super::{
+    Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN, before_each, span, within,
+};
+use crate::read::{Item, Tree};
+use crate::scope::{FN_FINDINGS, Role, Scoped};
+
+/// What the whole program says about its functions before any type is known.
+pub(super) struct Functions {
+    /// Whether this node is the expression of a binding.
+    expressions: Vec<bool>,
+    /// For each binding, whether a call of its value is given something with a name or a call in
+    /// it.
+    named_argument: Vec<bool>,
+    /// Which nodes stand in a `fn`.
+    pub(super) in_fn: Vec<bool>,
+    /// For each binding the leaves of its uses, in reading order.
+    uses_of: Vec<Vec<usize>>,
+    /// For each node, and for the end, how many uses of a parameter used more than once come
+    /// before it.
+    shared: Vec<usize>,
+}
+
+impl Functions {
+    pub(super) fn of(tree: &Tree<'_>, scoped: &Scoped) -> Functions {
+        let nodes = tree.nodes();
+        let mut expressions = vec![false; nodes.len()];
+        for binding in &scoped.bindings {
+            expressions[binding.expression] = true;
+        }
+        let mut named_argument = vec![false; scoped.bindings.len()];
+        let mut in_fn = vec![false; nodes.len()];
+        for (id, role) in scoped.roles.iter().enumerate() {
+            if let (Role::Apply(used), Item::Seq { children, .. }) = (role, &nodes[id].item) {
+                let named = |&k: &usize| {
+                    scoped.roles[k..scoped.ends[k]].iter().any(|r| {
+                        matches!(
+                            r,
+                            Role::Name(_) | Role::Apply(_) | Role::Call { .. } | Role::Bare { .. }
+                        )
+                    })
+                };
+                named_argument[scoped.uses[*used].binding] |= children[1..].iter().any(named);
+            }
+            if matches!(role, Role::Fn { .. }) {
+                in_fn[id..scoped.ends[id]].fill(true);
+            }
+        }
+        let mut uses_of: Vec<Vec<usize>> = vec![Vec::new(); scoped.bindings.len()];
+        for used in &scoped.uses {
+            uses_of[used.binding].push(used.node);
+        }
+        for uses in &mut uses_of {
+            uses.sort_unstable();
+        }
+        let mut several = vec![0usize; nodes.len()];
+        for used in &scoped.uses {
+            let expression = scoped.bindings[used.binding].expression;
+            if uses_of[used.binding].len() > 1 && matches!(scoped.roles[expression], Role::Arg) {
+                several[used.node] += 1;
+            }
+        }
+        let mut shared = vec![0];
+        for (node, uses) in several.into_iter().enumerate() {
+            shared.push(shared[node] + uses);
+        }
+        Functions {
+            expressions,
+            named_argument,
+            in_fn,
+            uses_of,
+            shared,
+        }
+    }
+
+    /// Whether a use of a parameter that is used more than once stands in this node.
+    pub(super) fn shares(&self, scoped: &Scoped, id: usize) -> bool {
+        self.shared[scoped.ends[id]] > self.shared[id]
+    }
+
+    /// Whether any parameter is used more than once.
+    pub(super) fn any_shared(&self) -> bool {
+        self.shared.last().is_some_and(|&uses| uses > 0)
+    }
+}
+
+impl Checker<'_, '_> {
+    /// A `fn` (FN-01): a function of its parameters that gives the last expression of its body.
+    pub(super) fn check_fn(&mut self, id: usize, params: &[usize], body: &[usize]) -> Node {
+        let line = self.line(id);
+        let (&last, before_last) = body.split_last().expect("a body has an expression");
+        self.unit_before_last(before_last);
+        let of = self.known[last];
+        let mut node = UNSEEN;
+        for &k in body {
+            node.take(self.known[k]);
+        }
+        let params: Vec<Type> = params
+            .iter()
+            .map(|&p| {
+                let given = self.known[p].given;
+                given.any_type().expect("a parameter has a variable")
+            })
+            .collect();
+        let result = match self.now(of.given) {
+            Given::Typed(t) => t,
+            other => {
+                let result = self.types.var(line);
+                self.types.spoil(result);
+                if let Some(t) = other.any_type() {
+                    self.types.spoil(t);
+                }
+                result
+            }
+        };
+        node.given = Given::Typed(self.types.function(&params, result));
+        node
+    }
+
+    /// The leaf of a parameter of a `fn`.
+    pub(super) fn check_arg(&mut self, id: usize) -> Node {
+        let line = self.line(id);
+        Node {
+            given: Given::Typed(self.types.var(line)),
+            names: Some((line, line)),
+            outer: id,
+            bare: true,
+            ..UNSEEN
+        }
+    }
+
+    /// A call of the value of a name.
+    pub(super) fn check_apply(&mut self, id: usize, used: usize) -> Node {
+        let nodes = self.tree.nodes();
+        let scoped = self.scoped;
+        let line = nodes[id].line;
+        let Item::Seq { children, .. } = &nodes[id].item else {
+            unreachable!("a call is a bracket")
+        };
+        let head = self.name(used, nodes[children[0]].line);
+        let given = &children[1..];
+        let mut node = Node {
+            names: head.names,
+            outer: head.outer,
+            named: true,
+            ..UNSEEN
+        };
+        for &k in given {
+            node.names = span(node.names, self.known[k].names);
+            node.outer = node.outer.min(self.known[k].outer);
+            node.flawed |= self.known[k].flawed;
+        }
+        if head.tainted || given.iter().any(|&k| self.known[k].tainted) {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
+        let same_line = within(node.names, line) && children.iter().all(|&k| nodes[k].line == line);
+        let args: Vec<Given> = given
+            .iter()
+            .map(|&k| self.now(self.known[k].given))
+            .collect();
+        let binding = scoped.uses[used].binding;
+        let expression = scoped.bindings[binding].expression;
+        let own = self.own.get(&expression).copied();
+        // A `fn` given to itself: which of its uses a finding names, no rule says.
+        let own_argument = given.iter().any(|&k| {
+            let uses = &self.functions.uses_of[binding];
+            let first = uses.partition_point(|&use_at| use_at < k);
+            uses.get(first)
+                .is_some_and(|&use_at| use_at < scoped.ends[k])
+        });
+        let faults = self.faults.len();
+        node.given = self.apply(line, head.given, &args, own, same_line);
+        if own_argument && self.faults.len() > faults {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
+        // Where a call of this name is given something with a name in it, the model may name that
+        // name with `E-TYP-09` where FN-10 speaks of two uses: no rule says which it is.
+        let two = self.faults[faults..].iter().any(|f| f.code == "E-TYP-10");
+        if two && self.functions.named_argument[binding] {
+            self.unstated(FN_FINDINGS);
+        }
+        node
+    }
+
+    /// Keeps the type of a function that is the expression of a binding, as it is before any use.
+    pub(super) fn keep_own(&mut self, id: usize) {
+        if self.functions.expressions[id]
+            && let Given::Typed(of) = self.now(self.known[id].given)
+            && self.types.is_function(of)
+        {
+            let copied = self.types.copy(&mut self.numbers, of, &mut HashMap::new());
+            self.own.insert(id, copied);
+        }
+    }
+
+    /// Where a finding may be one that the model gives at another place or with another code.
+    pub(super) fn findings_on_calls(&mut self) {
+        // In a `fn` with parameters that nothing calls by a name, no rule says what the result of
+        // a call in its body has to do with them.
+        if self.faults.iter().any(|f| f.code != "E-TYP-01") && uncalled_with_a_call(self.scoped) {
+            self.unstated(FN_FINDINGS);
+        }
+        // Where the value of a call goes back into the same `fn`, a finding around it may be the
+        // one of two uses that need two types (TYPE-03), which no rule says.
+        if self.faults.iter().any(|f| f.code == "E-TYP-09") && calls_into_itself(self.scoped) {
+            self.unstated(FN_FINDINGS);
+        }
+    }
+
+    /// A call of the value of a name (20-expressions, FN-05): the value is a function of as many
+    /// parameters as there are arguments, and they have its types. `own` is the type of the
+    /// name's expression before any use, where that is a function.
+    fn apply(
+        &mut self,
+        line: u32,
+        head: Given,
+        args: &[Given],
+        own: Option<Type>,
+        same_line: bool,
+    ) -> Given {
+        let head = self.now(head);
+        let Given::Typed(of) = head else {
+            // No rule says what a call of what has no type brings.
+            if head.any_type().is_some() {
+                self.unstated(NUMBER_OF_FINDINGS);
+            }
+            self.passed_over = true;
+            for arg in args {
+                if let Some(t) = arg.any_type() {
+                    self.types.spoil(t);
+                }
+            }
+            return Given::Spoiled(None);
+        };
+        let mut types = Vec::new();
+        for &arg in args {
+            types.push(match arg {
+                Given::Typed(t) => t,
+                _ => {
+                    self.passed_over = true;
+                    let open = self.types.var(line);
+                    self.types.spoil(open);
+                    open
+                }
+            });
+        }
+        let before = (self.faults.len(), self.torn.len());
+        let function = self.types.as_function(of);
+        let function = function.map(|(params, result)| (params.to_vec(), result));
+        let given = if let Some((params, result)) = function {
+            if params.len() != types.len() {
+                // DEFOP-34. Where another use fixed the number, the finding could be that of two
+                // uses (TYPE-03).
+                if own.is_none() {
+                    self.unstated(NUMBER_OF_FINDINGS);
+                }
+                self.fault("E-AUFRUF-01", line);
+                Given::Spoiled(None)
+            } else if params.iter().zip(&types).all(|(&p, &a)| self.unify(p, a)) {
+                Given::Typed(result)
+            } else {
+                self.misfit(line, &types, own);
+                Given::Spoiled(None)
+            }
+        } else if let Type::Var(_) = of {
+            let result = self.types.var(line);
+            let wanted = self.types.function(&types, result);
+            if self.unify(of, wanted) {
+                Given::Typed(result)
+            } else {
+                self.unstated(NUMBER_OF_FINDINGS);
+                Given::Spoiled(None)
+            }
+        } else {
+            // A value that is no function (TYPE-04).
+            self.fault("E-TYP-09", line);
+            Given::Spoiled(None)
+        };
+        if (self.faults.len(), self.torn.len()) != before {
+            for &t in &types {
+                self.types.spoil(t);
+            }
+            self.types.spoil(of);
+            if !same_line {
+                self.unstated(LINE_OF_A_FINDING);
+            }
+        }
+        given
+    }
+
+    /// Arguments that do not have the types of the parameters. Where the expression of the name
+    /// takes them by itself, another use needs other types: `E-TYP-10` (FN-10, TYPE-03). Else
+    /// `E-TYP-09` (TYPE-04).
+    fn misfit(&mut self, line: u32, args: &[Type], own: Option<Type>) {
+        let Some(own) = own else {
+            // A parameter, or a name whose expression is another name: which of the uses the
+            // finding names, no rule says.
+            self.unstated(NUMBER_OF_FINDINGS);
+            return;
+        };
+        let mut made = HashMap::new();
+        let own = self.types.copy(&mut self.numbers, own, &mut made);
+        let args: Vec<Type> = args
+            .iter()
+            .map(|&a| self.types.copy(&mut self.numbers, a, &mut made))
+            .collect();
+        let result = self.types.var(line);
+        let wanted = self.types.function(&args, result);
+        if self.unify(own, wanted) {
+            self.fault("E-TYP-10", line);
+        } else {
+            self.fault("E-TYP-09", line);
+        }
+    }
+}
+
+/// Whether an argument of a call of a name holds a call of that name.
+fn calls_into_itself(scoped: &Scoped) -> bool {
+    let mut calls: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (id, role) in scoped.roles.iter().enumerate() {
+        if let Role::Apply(used) = role {
+            calls
+                .entry(scoped.uses[*used].binding)
+                .or_default()
+                .push(id);
+        }
+    }
+    // The calls stand in reading order: the next one of a name stands in the one before it, or
+    // none of the later ones does.
+    calls
+        .values()
+        .any(|of| of.windows(2).any(|pair| pair[1] < scoped.ends[pair[0]]))
+}
+
+/// Whether a `fn` with parameters that no call by a name calls uses one of them and calls a name
+/// whose expression can give a `fn`.
+fn uncalled_with_a_call(scoped: &Scoped) -> bool {
+    let called: HashSet<usize> = scoped
+        .roles
+        .iter()
+        .filter_map(|role| match role {
+            Role::Apply(used) => Some(scoped.bindings[scoped.uses[*used].binding].expression),
+            _ => None,
+        })
+        .collect();
+    let calls = before_each(scoped.roles.len(), |node| {
+        let Role::Apply(used) = scoped.roles[node] else {
+            return false;
+        };
+        let expression = scoped.bindings[scoped.uses[used].binding].expression;
+        matches!(
+            scoped.roles[expression],
+            Role::Fn { .. }
+                | Role::Body { .. }
+                | Role::If { .. }
+                | Role::Apply(_)
+                | Role::Bare { .. }
+        )
+    });
+    // For each parameter of such a `fn`, that `fn`.
+    let mut of: HashMap<usize, usize> = HashMap::new();
+    for (id, role) in scoped.roles.iter().enumerate() {
+        if let Role::Fn { params, .. } = role
+            && !called.contains(&id)
+            && calls[scoped.ends[id]] > calls[id]
+        {
+            of.extend(params.iter().map(|&p| (p, id)));
+        }
+    }
+    scoped.uses.iter().any(|used| {
+        let fn_of = of.get(&scoped.bindings[used.binding].expression);
+        fn_of.is_some_and(|&id| (id..scoped.ends[id]).contains(&used.node))
+    })
+}

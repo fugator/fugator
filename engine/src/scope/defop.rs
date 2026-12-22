@@ -230,7 +230,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         Ok(())
     }
 
-    /// A `defop` the walk meets. On the top level it has its place in [`Scoped::defops`] already,
+    /// A `defop` the walk meets. On the top level it has its place in [`super::Scoped::defops`] already,
     /// or the engine does not read it.
     pub(super) fn definition(&mut self, node: usize) -> Result<(), &'static str> {
         let Role::Defop(index) = self.out.roles[node] else {
