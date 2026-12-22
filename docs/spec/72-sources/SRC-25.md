@@ -153,7 +153,7 @@ def declared_type(node, t):
             t.expect(typ, type_of(b, t), b.line, 'eine Grenze von :range')
         meet_in(node.path, t)
         if has_function(seen(typ, t)):
-            leave_open(t.facts, 'signatures', f'das Control {node.items[1].text} in Zeile {node.line} hat einen Funktionstyp')
+            leave_open(t.facts, 'signatures', f'das Control in Zeile {node.line} hat einen Funktionstyp')
             typ = ANY
         elif default is not None:
             fixed_alone(typ, default.line, f'der :default {text_of(default)}', t)

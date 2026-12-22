@@ -69,6 +69,13 @@ Ein Ausgang von `main` hat den Typ, den die `send` an ihn liefern ([[PORT-34]]).
 (send 1 -> n)
 ```
 
+```fuga finding=E-TYP-09@1
+(defisland a :tick 60 :in [(n Int :from main :init 0)]
+  (nothing))
+(let [x 1.5]
+  (send x -> n))
+```
+
 ```fuga clean value=1.5 effects=1.0->n ticks=1
 (defisland a :tick 60 :in [(n Float :from main :init 0.5)]
   (nothing))
@@ -100,6 +107,12 @@ Nach dem Befund sagt der Name nichts mehr, und aus ihm folgt kein zweiter in ein
 
 Was ein Gerät liefert, ist von einem Typ der Bibliothek, den der Prüfer nicht kennt (`PenEvent`, [[72-sources]]). Nennt der Eingang ihn, wie das Gerät ihn nennt, liest er Events; nennt er einen anderen, ist das der Befund, und an `PenEvent` hält das Modell dazu an (Kasten `library` in [[20-expressions]]):
 
+```fuga finding=E-TYP-09@3
+(Pen stift)
+(defisland a :tick 60 :in [(pen (Events PenEvent) :from stift)] :out [(m Bool :init false)]
+  (send (not pen) -> m))
+```
+
 ```pycon
 >>> facts = gather(read('(Pen stift)\n(defisland a :tick 60 :in [(pen Int :from stift)] (nothing))'))
 >>> list(typing(facts).found), facts.undetermined
@@ -116,12 +129,10 @@ def type_of_source(source, e, t):
         return t.expect(typ, port_type(e, t), e.node.line, f'der Typ des Eingangs {e.name.text}')
 
     if sender == 'main':
-        sent = lambda: seen(t.facts.notes.get('main-port-types', {}).get(port, SENT_LATER), t)
-        t.soon(lambda: names(sent()), lambda: not isinstance(sent(), Var))
+        sent = lambda: t.facts.notes.get('main-port-types', {}).get(port)
+        t.soon(lambda: names(seen(sent(), t)), lambda: sent() is not None and not isinstance(seen(sent(), t), Var))
     elif entry is not None and entry is not e:
         return names(CONTROL_TYPES[0](port, t) if text_of(entry.type) == 'Control' else type_from(entry.type, t))
     return True
 
-
-SENT_LATER = Var(0, False)                                # what a port of main has before its sends are typed
 ```

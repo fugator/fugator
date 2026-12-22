@@ -35,6 +35,13 @@ Ein `Bool` an diesem Ausgang ist ein Typfehler, in der Zeile des `send`, und wo 
       -> n)))
 ```
 
+```fuga finding=E-TYP-09@3
+(defisland a :tick 60 :out [(b Bool :init false)]
+  (send
+    tick-rate
+    -> b))
+```
+
 Auch ein Startwert hat den Typ des Ports. Einer von einem anderen passt nicht, am Ausgang wie am Leser:
 
 ```fuga finding=E-TYP-09@1
@@ -154,6 +161,12 @@ Auch das `:init` eines Eingangs hat den Typ des Ports:
 (defisland a :tick 60 :out [(n Float)]
   (send 1.0 -> n))
 (defisland b :tick 60 :in [(n Float :from a :init true)]
+  (nothing))
+```
+
+```fuga finding=E-TYP-09@2
+(Control c :default 0.5)
+(defisland a :tick 60 :in [(c Float :from show :init (+ 1 true))]
   (nothing))
 ```
 
