@@ -175,6 +175,8 @@ pub(crate) struct Defop {
     pub(crate) stateful: bool,
     /// It reads `(entered?)` in the context of its call (DEFOP-17).
     pub(crate) reads: bool,
+    /// It does so otherwise than through the bare name of an operator that reads it (FN-16).
+    pub(super) reads_itself: bool,
     /// The circle of calls and bare names it lies on, if it is recursive (PURE-25).
     pub(crate) circle: Option<usize>,
     /// A cell arises in its own body (DEFOP-19).
@@ -203,6 +205,7 @@ impl Defop {
             free: false,
             stateful: false,
             reads: false,
+            reads_itself: false,
             circle: None,
             cells: false,
         }
@@ -288,7 +291,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             let value = self.leaf(arg).and_then(literal_type);
             value.is_some_and(|value| of.types.get(param) == Some(&value))
         };
-        let mut plain = self.tree.tops().binary_search(&node).is_ok()
+        // Whether what a type variable stands for is a finding of its own there, no rule says.
+        let mut plain = of.variables.is_empty()
+            && self.tree.tops().binary_search(&node).is_ok()
             && written.iter().all(|&k| self.tree.nodes()[k].line == line);
         let (first, rest) = written.split_at(positional.min(written.len()));
         plain &= first.iter().enumerate().all(|(k, &arg)| fits(k, arg));
@@ -425,6 +430,13 @@ impl<'t, 'a> Walk<'t, 'a> {
                 // rule says.
                 if self.twice_a_parameter(children) {
                     self.unstated(FN_FINDINGS);
+                }
+                // Nor whether a `:where` that is written wrong too is another one (IFACE-06).
+                let mut wheres = children.windows(2);
+                if wheres.any(|pair| {
+                    self.leaf(pair[0]) == Some(":where") && self.needs(pair[1], &[]).is_none()
+                }) {
+                    self.unstated(RECORD_FINDINGS);
                 }
                 self.unread.insert(top, Header::Wrong(line));
                 // No rule says what a call of it is.

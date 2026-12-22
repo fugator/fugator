@@ -170,10 +170,10 @@ in the program: `maps` and `call without a name` (#346), as in `1 (1 2)`, `holes
 without a name` (#346), beside a `_` or such a field path, `swap` (#325), `rewrites`, as in
 `(let [a (+ true 1)] (prev 1 2 3))`, where no sentence says that the error comes before the box,
 `NR-88`, as in `(+ (pulse-every 0) 1)` (both #362), and `NR-41`, `NR-90`, `NR-94` and `NR-96`
-(#456). Most of these programs are broken ones (`conformance/README.md`). Two reasons stand
-nowhere, although outside the compared programs the engine meets them where the model gives a
-verdict: `literal beyond Float` (#363), where the model gives values, and `more findings than the
-engine counts`. `NR-93`, `depth`, `fn-flow` and `instances` have no line, as the model is not
+(#456). Most of these programs are broken ones (`conformance/README.md`). Two reasons stand nowhere,
+although outside the compared programs the engine meets them where the model gives a verdict:
+`literal beyond Float` (#363), where the model gives values, and `more findings than the engine
+counts`. `NR-93`, `NR-95`, `depth`, `fn-flow` and `instances` have no line, as the model is not
 determined at them among the programs compared, and neither have the limits of the engine. The stops
 at `non-finite` in a binding nobody needs that holds a `reset-when` with `(entered?)` in its body,
 or a `prev` in a branch that never runs, are what #377 asks (INCR-01, INCR-27).

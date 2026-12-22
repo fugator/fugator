@@ -110,6 +110,14 @@ impl Checker<'_, '_> {
                 if value.named {
                     self.unstated(CODE_OF_A_FINDING);
                 }
+                // Whether a number that is no `Int` and no `Float` yet fits a second pattern after
+                // it did not fit the first, no rule says.
+                if let Type::Number(group) = of
+                    && self.numbers.kind(group).is_none()
+                    && !self.refused.insert(group)
+                {
+                    self.unstated(NUMBER_OF_FINDINGS);
+                }
                 self.fault("E-MUSTER-02", self.line(at));
                 self.types.spoil(of);
                 false

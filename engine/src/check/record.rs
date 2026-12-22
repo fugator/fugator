@@ -233,8 +233,11 @@ impl<'t> Checker<'t, '_> {
                 self.fault("E-TYP-04", line);
                 self.beside_a_wrong_field(fields, &numbered);
             }
-            _ => {
+            other => {
                 self.fault("E-TYP-09", line);
+                if matches!(other, Type::Number(_)) {
+                    self.with_a_number.insert(id);
+                }
                 self.beside_a_wrong_field(&[], values);
             }
         }

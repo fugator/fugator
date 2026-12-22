@@ -89,12 +89,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let mut queued = vec![true; count];
         let mut queue: std::collections::VecDeque<usize> = order.into_iter().collect();
-        // Each of the two facts of a `defop` only ever grows, so this ends.
+        // Each of the three facts of a `defop` only ever grows, so this ends.
         while let Some(defop) = queue.pop_front() {
             queued[defop] = false;
             let (first, end) = (self.out.defops[defop].node, self.out.defops[defop].node);
             let end = self.ends_of(end);
             let (mut stateful, mut reads, mut cells) = (false, false, false);
+            let mut reads_itself = false;
             // The innermost branch around each `fn` of this body, looking through the `fn`.
             let mut around: Vec<(usize, Option<usize>)> = Vec::new();
             for node in first..end {
@@ -105,8 +106,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                     Role::Fn { branch, .. } => around.push((node, branch.or(outside))),
                     // DEFOP-19: in an own branch it is state, also behind a `fn` (FN-02).
                     Role::Entered { branch, .. } => {
-                        cells |= branch.or(outside).is_some();
-                        reads |= branch.or(outside).is_none();
+                        let own = branch.or(outside).is_some();
+                        cells |= own;
+                        reads |= !own;
+                        reads_itself |= !own;
                     }
                     // A bare name reads where it stands (FN-16). Whether that in an own branch
                     // is state of this operator, DEFOP-18 does not say.
@@ -126,6 +129,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                         }
                         stateful |= callee.stateful || callee.reads && branch.is_some();
                         reads |= callee.reads && branch.is_none();
+                        reads_itself |= callee.reads_itself && branch.is_none();
                     }
                     _ => {}
                 }
@@ -133,8 +137,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             let of = &mut self.out.defops[defop];
             of.cells = cells;
             stateful |= cells;
-            if (of.stateful, of.reads) != (stateful, reads) {
-                (of.stateful, of.reads) = (stateful, reads);
+            let facts = (stateful, reads, reads_itself);
+            if (of.stateful, of.reads, of.reads_itself) != facts {
+                (of.stateful, of.reads, of.reads_itself) = facts;
                 for &caller in &callers_of[defop] {
                     if !std::mem::replace(&mut queued[caller], true) {
                         queue.push_back(caller);
@@ -276,7 +281,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     // DEFOP-19: in an own branch it is state, also behind a `fn` (FN-02).
                     Role::Entered { branch, .. } => defop.free || branch.or(outside).is_some(),
                     // Whether a bare name that reads where it stands (FN-16) is what a method may
-                    // not have, no rule says.
+                    // not have, no rule says; nor whether one in a `defop` that it calls is.
                     Role::Bare { defop: named, .. } => {
                         if defop.free && self.out.defops[named].reads {
                             self.out.unstated.get_or_insert(RECORD_FINDINGS);
@@ -299,6 +304,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                         } else {
                             !stays && callee.stateful
                         };
+                        let by_a_name = callee.reads && !callee.reads_itself;
+                        if defop.free && by_a_name && !state {
+                            self.out.unstated.get_or_insert(RECORD_FINDINGS);
+                        }
                         state || callee.reads && (defop.free || branch.is_some())
                     }
                     _ => false,

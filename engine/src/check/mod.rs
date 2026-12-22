@@ -65,7 +65,7 @@ mod renew;
 mod state;
 mod types;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::Finding;
 use crate::read::{Item, Tree};
@@ -260,6 +260,10 @@ struct Checker<'t, 'a> {
     lost: Vec<(Type, Type)>,
     /// Whether a cell gave its type to what a call of the value of a name brings.
     fixed_by_a_cell: bool,
+    /// The `with` over a number, which is no record.
+    with_a_number: BTreeSet<usize>,
+    /// The groups of numbers without a type yet that did not fit a pattern.
+    refused: HashSet<usize>,
     /// Whether an operator was passed over because an argument has no type.
     passed_over: bool,
     /// How many of the faults cannot reach a name or a cell: those of calling the value of a
@@ -296,6 +300,8 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         clashed: Vec::new(),
         lost: Vec::new(),
         fixed_by_a_cell: false,
+        with_a_number: BTreeSet::new(),
+        refused: HashSet::new(),
         passed_over: false,
         apart: 0,
         unstated: scoped.unstated,

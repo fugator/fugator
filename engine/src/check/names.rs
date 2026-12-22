@@ -106,6 +106,11 @@ impl Checker<'_, '_> {
                     if chain.is_some_and(|begins| begins != line || !self.in_one_line(k)) {
                         self.unstated(LINE_OF_A_FINDING);
                     }
+                    // Whether a `with` over a number is a finding of its own there, no rule says.
+                    let mut withs = self.with_a_number.range(k..scoped.ends[k]);
+                    if withs.next().is_some() {
+                        self.unstated(NUMBER_OF_FINDINGS);
+                    }
                     self.fault("E-TYP-08", line);
                     self.apart += usize::from(self.known[k].names.is_none());
                     if !within(self.known[k].names, line) {
