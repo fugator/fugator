@@ -197,7 +197,7 @@ def called_from(place, facts):
 
 
 def calls_of(facts, wanted):
-    """Every call whose head, where no binding hides it, the function accepts, in the order of the text."""
+    """Every call whose head the function accepts (built_in), in the order of the text."""
     found, todo = [], list(facts.top)
     while todo:
         node = todo.pop()

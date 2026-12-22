@@ -172,25 +172,68 @@ def numbers_of(node, facts):
     return facts.notes[key]
 
 
-def computed_options(node, facts):
+def computed_options(declaration, program):
+    node, facts = by_itself(declaration, program)
     pairs = read_parts(node, 1)[1]
     default, bounds, slew = (option(pairs, word) for word in OPTIONS[:3])
     t, places, lines = typing(facts), environment_places(facts), {n.line for n in inside(node)}
     parts = [x for x in (default, slew) + bounds_of(bounds) if x is not None]
-    if default is None or bounds is None and slew is None or any(line in lines for code, line in t.found) or stops_in(lines, facts) or any(found_in(x, places, facts) for x in parts):
+    if (default is None or bounds is None and slew is None or any(line in lines for code, line in t.found) or stops_in(lines, facts)
+            or incomplete(node, facts) or any(found_in(x, places, facts) for x in parts)):
         return None
     typ = final_type(default, t)
     if typ not in (INT, FLOAT) or slew is not None and typ != FLOAT:
-        leave_open(facts, 'library', f'der :default des Control in Zeile {node.line} ist keine Zahl, die :range oder :slew kennt')
+        leave_open(program, 'library', f'der :default des Control in Zeile {declaration.line} ist keine Zahl, die :range oder :slew kennt')
         return None
     run = Run({}, {}, types=types_of(tuple(facts.top)))
     value = lambda x: None if x is None else evaluate(x, defined_env(facts.top), run)
     return (value(default),) + tuple(value(b) for b in bounds_of(bounds) or (None, None)) + (value(slew),)
 
 
+def by_itself(node, facts):
+    """The declaration beside the definitions alone and on lines of its own: what else is wrong in the program or stops
+    the checker there does not matter, not even in the same line (FIND-02)."""
+    trees = [t for t in facts.top if is_call(t) and t.items[0].text in DEFINITIONS]
+    below = max(n.line for t in facts.top for n in inside(t))
+    trees.append(moved(node, below))
+    trees = tuple(placed(t, (k,)) for k, t in enumerate(trees))
+    return trees[-1], gather(trees)
+
+
+def moved(node, by):
+    """The same tree, so many lines further down."""
+    if isinstance(node, Atom):
+        return Atom(node.text, node.line + by)
+    return Seq(node.open, tuple(moved(item, by) for item in node.items), node.line + by)
+
+
 def stops_in(lines, facts):
     """Whether the checker stops in one of the lines: a stop in an expression ends with its line."""
     return any(stop.endswith(f' in Zeile {line}') for stop in facts.undetermined for line in lines)
+```
+
+Eine Angabe, die falsch geschrieben ist, rechnet das Modell nicht aus; der Befund steht an ihr:
+
+```fuga finding=E-FORM-02@1
+(Control w :default 0.25 :range [0 1] :slew (if 0.2 1))
+```
+
+```fuga finding=E-FORM-03@1
+(Control w :default 0.25 :range [0 1] :slew (prev))
+```
+
+```fuga finding=E-FORM-03@1
+(Control w :default 0.25 :range [0 (every 1)])
+```
+
+Ob eine Deklaration für sich stimmt, hängt nicht davon ab, was neben ihr steht, auch nicht in derselben Zeile ([[FIND-02]]):
+
+```fuga finding=E-QUELLE-01@1 open=library
+(punkte 1) (Control hell :default 1.5 :range [0 1])
+```
+
+```fuga finding=E-TYP-09@1,E-QUELLE-01@1
+(+ 1 true) (Control hell :default 1.5 :range [0 1])
 ```
 
 ![[SRC-09]]

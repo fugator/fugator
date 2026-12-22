@@ -17,7 +17,7 @@ Satz S5a zu P5 ([[ADR-0109]]). Falsch geschrieben heißt `E-FORM-02`, `E-FORM-03
 (if (+ true 1) 2)
 ```
 
-```fuga finding=E-ZUSTAND-02@1,E-TYP-09@1
+```fuga finding=E-ZUSTAND-02@1,E-TYP-09@1,W-ZUSTAND-03@1
 (prev (+ true 1))
 ```
 
@@ -76,4 +76,24 @@ Fehlt ein Argument, kommt zu ihm nichts dazu:
 
 ```fuga finding=E-AUFRUF-01@1
 (range)
+```
+
+Auch dass ein Raster keine Bedingung ist ([[GPU-30]]), kommt nicht dazu:
+
+```fuga finding=E-FORM-02@1 size=2x1
+(if (generate (rel 1.0) (fn [p] 1.0)) 2)
+```
+
+Fehlt in einem `is` der Wert oder in einem `|>` jeder Schritt, ist nicht sicher, dass der eine Teil ein Ausdruck ist. `Some` kann der Fall sein und `(+ 1)` ein Schritt, dem sein Wert noch fehlt:
+
+```fuga finding=E-FORM-03@1
+(is Some)
+```
+
+```fuga finding=E-FORM-03@1
+(|> (+ 1))
+```
+
+```fuga finding=E-FORM-03@1,E-TYP-09@1
+(|> (+ 1 (not 1)))
 ```

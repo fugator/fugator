@@ -57,12 +57,15 @@ Ein Raster aus Farben kennt das Modell nicht, denn ein Texel ist dort eine Zahl 
 ## Modell
 
 ```python
+ALWAYS['over'] = COLOR
+
+
 @typer('over')
 def type_over(node, t):
     args = [type_of(a, t) for a in node.items[1:]]
     if len(args) != 2:
         t.miscalled(node, f'over mit {len(args)} Argumenten')
-        return ANY
+        return always('over', args, t)
     if any(is_raster(seen(a, t)) for a in args):
         leave_open(t.facts, 'texel-types', f'over über einem Raster in Zeile {node.line}: ein Raster aus Color')
         return ANY

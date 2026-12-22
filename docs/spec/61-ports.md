@@ -521,6 +521,8 @@ def either(found):
 
 def has_events(node, facts, heads, seen=()):
     """True if the value of this expression is events, False if it is not, None if the model does not see it."""
+    if unchecked(node, facts):
+        return False                                     # like a hole (FIND-03, FIND-12)
     head = node.items[0].text if is_call(node) else None
     if head == 'port':
         return events_read(node, heads)

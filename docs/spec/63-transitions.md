@@ -102,8 +102,7 @@ def scan_xfade(node, scope, owner, facts):
         frame = Frame([Binding(n.text, n.line, pair.path, i) for i, n in enumerate(names)], len(names))
         facts.bindings.extend(frame.bindings)
         facts.note('pattern-literals', literals_in(pattern))
-        if len({n.text for n in names}) < len(names):
-            facts.note('pattern-twice', pattern)          # E-NAME-02 (MATCH-10)
+        note_twice(names, facts)
         scan(expression, scope + (frame,), owner, facts)
 ```
 

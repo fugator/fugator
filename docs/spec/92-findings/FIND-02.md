@@ -26,3 +26,31 @@ Unter einer Form, die das Modell nicht kennt, liest der Prüfer nichts ([[ADR-00
 (let [a (punkte a (+ 1 true))]
   a)
 ```
+
+Was `punkte` aus `n` macht, weiß das Modell nicht. Aber `n` ist eine Zahl, ob `Int` oder `Float`, und eine Zahl hat kein Feld und ist kein Record ([[FIND-04]]):
+
+```fuga finding=E-TYP-11@3 open=library
+(let [n 1
+      a (punkte n)]
+  n.x)
+```
+
+```fuga finding=E-TYP-09@3 open=library
+(let [n 1
+      a (punkte n)]
+  (with n :x 1))
+```
+
+```fuga finding=E-TYP-09@3 open=library
+(let [n 1
+      a (punkte n)]
+  (xfade n (_ 1.0)))
+```
+
+Was nur für ein `Int` falsch wäre, meldet er nicht:
+
+```fuga clean open=library
+(let [n 1
+      a (punkte n)]
+  (+ n 0.5))
+```

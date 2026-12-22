@@ -116,6 +116,14 @@ Keine der siebzehn sind `frame`, das kern 1.1 getrennt führt, `try` aus dem Nac
 
 Ein Feld eines Records ist keine Bindung ([[READ-11]]).
 
+Der Befund steht am Namen, auch bei einem Parameter eines `defop`, der in der nächsten Zeile steht:
+
+```fuga finding=E-NAME-04@2
+(defop f [(
+      if Int)] -> Int 1)
+(f 1)
+```
+
 ## Modell
 
 ```python

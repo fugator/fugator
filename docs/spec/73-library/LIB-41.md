@@ -46,6 +46,9 @@ Beide geben eine `Color`:
 library_calls('rgb')
 
 
+ALWAYS.update({'rgb': COLOR, 'rgba': COLOR})
+
+
 @typer('rgb')
 def type_rgb(node, t):
     return library_each('rgb', node, t, 3, 3, FLOAT, COLOR)

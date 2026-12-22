@@ -101,10 +101,19 @@ class Heads(dict):
 
 
 HEAD_PARTS = []           # functions(trees, heads): what a later chapter adds to the heads (61-ports: the outputs of main)
+HEAD_FAULTS = []          # functions(head, heads) -> True where a later chapter finds a fault in the head, which its rule reports (chapters 61, 65)
 
 
 def island_heads(trees):
-    """The heads of the islands written on the top level, by name; of two with the same name the first (ISLAND-16)."""
+    """The heads of the islands written on the top level, by name; of two with the same name the first (ISLAND-16). An
+    island whose head has a fault is not among them: what one reads from it is like a hole (FIND-12)."""
+    heads = read_heads(trees)
+    for name in [name for name, head in heads.items() if any(wrong(head, heads) for wrong in HEAD_FAULTS)]:
+        del heads[name]
+    return heads
+
+
+def read_heads(trees):
     heads = Heads()
     for tree in trees:
         if is_call(tree) and tree.items[0].text == 'defisland':
@@ -121,7 +130,6 @@ def written_islands(trees):
     return [node.items[1].text for node in definitions(trees, 'defisland')]
 
 
-HEAD_FAULTS = []          # functions(head, facts) -> True where a later chapter finds a fault in the head, which its rule reports (chapters 61, 65)
 
 
 @scanner('defisland')
@@ -138,7 +146,8 @@ def scan_defisland(node, scope, owner, facts):
     if fault is not None:
         facts.malformed.append((node.line, fault))
         return apart(node, (), scope, owner, facts)
-    if any([wrong(head, facts) for wrong in HEAD_FAULTS]):
+    if any(wrong(head, read_heads(facts.top)) for wrong in HEAD_FAULTS):
+        facts.note('faulty-heads', head)
         return apart(node, (), scope, owner, facts)
     facts.note('islands', node)
     words_elsewhere(head, facts)

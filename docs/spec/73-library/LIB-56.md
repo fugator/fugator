@@ -72,7 +72,7 @@ def scan_is(node, scope, owner, facts):
     whole = is_rewritten(node, facts)
     if whole is None:
         facts.malformed.append((node.line, 'is ist nicht als (is wert Fall) geschrieben'))
-        return apart(node, node.items[1:2], scope, owner, facts)
+        return apart(node, tuple(i for i in node.items[1:2] if not (is_name(i) and i.text[:1].isupper())), scope, owner, facts)    # that may be the case
     facts.note('rewritten-is', (node, whole))
     scan(whole, scope, owner, facts)
 

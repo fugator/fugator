@@ -3,12 +3,7 @@ type: chapter
 title: "Befunde: was der Prüfer meldet, wenn mehreres zutrifft"
 status: draft
 date: 2026-12-22
-needs:
-  - "[[00-foundations]]"
-  - "[[20-expressions]]"
-  - "[[30-names]]"
-  - "[[54-types]]"
-  - "[[90-program]]"
+needs: []
 ---
 # Befunde: was der Prüfer meldet, wenn mehreres zutrifft
 
@@ -51,3 +46,11 @@ Der Prüfer kennt drei Urteile: Befund, kein Befund und „nicht bestimmt“ ([[
 ![[FIND-12]]
 
 ![[FIND-13]]
+
+![[FIND-14]]
+
+![[FIND-15]]
+
+## In einem falschen Aufruf
+
+![[FIND-16]]

@@ -44,3 +44,84 @@ Ebenso ein `if`, dessen Zweige nicht zueinander passen ([[TYPE-25]]):
 (let [b (if true 1 false)]
   (vec2 b b))
 ```
+
+Bei der Bibliothek ebenso. `floor-int` gibt ein `Int` ([[LIB-24]]), `float` ein `Float` ([[LIB-28]]):
+
+```fuga finding=E-TYP-09@1,E-TYP-09@2
+(let [b (floor-int true)]
+  (+ 1.5 b))
+```
+
+```fuga finding=E-TYP-09@1,E-TYP-09@2
+(let [b (float true)]
+  (not b))
+```
+
+`seconds` macht aus einer Zahl eine Dauer und aus einer Dauer eine Zahl ([[TIME-09]]), `dot` gibt, was die Vektoren tragen ([[LIB-36]]). Ohne das Argument nennt nichts den Typ:
+
+```fuga finding=E-TYP-09@1
+(let [b (seconds true)]
+  (not b))
+```
+
+```fuga finding=E-TYP-09@1
+(let [b (dot true true)]
+  (not b))
+```
+
+Auch wo die Zahl der Argumente nicht stimmt, bleibt der Typ, den der Name immer gibt:
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@2
+(let [b (mod 1 2 3)]
+  (not b))
+```
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@2
+(let [b (not 1 2)]
+  (+ 1 b))
+```
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@2
+(let [b (= 1 2 3)]
+  (+ 1 b))
+```
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@2
+(let [b (rgba 1.0)]
+  (not b))
+```
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@2
+(let [b (float 1 2)]
+  (not b))
+```
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@2
+(let [b (count [1] :k)]
+  (not b))
+```
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@2
+(let [b (cycle (seconds 1.0))]
+  (not b))
+```
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@2
+(let [b (hash)]
+  (not b))
+```
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@2
+(let [b (id-of)]
+  (+ 1 b))
+```
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@2
+(let [b (over)]
+  (not b))
+```
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@2
+(let [b (vec2)]
+  (not b))
+```

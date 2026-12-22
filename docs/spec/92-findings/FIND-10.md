@@ -34,3 +34,33 @@ Daneben prüft der Prüfer weiter ([[FIND-02]] sagt dasselbe von einem Halt):
 (= (let a 1)
    (+ true 1))
 ```
+
+Das gilt für jede Regel, auch für die der GPU, für den Zufall und für Namen von Modulen ([[GPU-30]], [[RAND-08]], [[MOD-23]]):
+
+```fuga finding=E-FORM-03@1 size=2x1
+(let [a] (if (generate (rel 1.0) (fn [p] 1.0)) 1 2))
+```
+
+```fuga finding=E-FORM-03@1 size=2x1
+(defop f [x] -> Float (if (generate (rel 1.0) (fn [p] 1.0)) 1.0 2.0))
+```
+
+```fuga finding=E-FORM-03@1 size=2x1
+(generate (rel 1.0) (fn [p] (let [a] (random 1.0))))
+```
+
+```fuga finding=E-FORM-03@1
+(let [a] m/foo)
+```
+
+```fuga finding=E-FORM-03@1
+(let [l/glow 1.5])
+```
+
+```fuga finding=E-FORM-03@1
+(iterate-until 0 (fn [x i] (+ x 1)) (fn [x]) :max 5)
+```
+
+```fuga finding=E-FORM-03@1 size=2x1
+(sample (generate (rel 1.0) (fn [p])) (vec2 0.5 0.5))
+```

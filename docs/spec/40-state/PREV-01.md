@@ -59,6 +59,13 @@ Eine Meldung, die von einem Rückblick über einem Ausdruck ohne Namen spricht, 
 ['prev über einem Ausdruck ohne Namen', 'readback']
 ```
 
+Ein `prev` ohne Startwert bleibt Zustand. Dass ein `fn` keinen eigenen haben darf ([[FN-12]]), ist ein zweiter Fehler und bleibt nach der Reparatur des ersten:
+
+```fuga finding=E-ZUSTAND-02@1,E-REIN-01@1
+(let [f (fn [x] (prev x))]
+  (f 1))
+```
+
 ## Modell
 
 Der Prüfer schreibt zu jedem `prev` auf, worauf es zurückblickt, mit welchem Startwert und wo es steht. Ebenso schreibt er ein `readback` auf, mit seinem Kopf ([[GPU-54]]); ohne Startwert ist es nicht `E-ZUSTAND-02`, sondern `E-GPU-13` ([[GPU-49]]).
@@ -89,12 +96,11 @@ def scan_prev(node, scope, owner, facts):
     else:
         scan(items[1], scope, owner, facts)
         unclear = is_blank(items[1]) or is_field_path(items[1])
-    if len(items) == 2:                                  # like a hole (FIND-12), but what stands in it is read
-        facts.note('startless', node)
+    facts.note('prevs', PrevNote(node.line, node.path, target, items[2] if len(items) == 3 else None, unclear))
+    if len(items) == 3:
+        scan(items[2], scope, owner, facts)
+    else:                                                # E-ZUSTAND-02 (PREV-01); it is like a hole (FIND-12), but what stands in it is read
         facts.notes.setdefault('apart', {})[node.path] = items[1:]
-        return
-    facts.note('prevs', PrevNote(node.line, node.path, target, items[2], unclear))
-    scan(items[2], scope, owner, facts)
 
 
 def unnamed(p):
@@ -104,6 +110,7 @@ def unnamed(p):
 
 @rule('PREV-01')
 def prev_without_start(facts):
-    for node in facts.notes.get('startless', []):
-        yield Finding('E-ZUSTAND-02', node.line, 'prev ohne Startwert')
+    for p in facts.notes.get('prevs', []):
+        if p.start is None and p.head == 'prev':
+            yield Finding('E-ZUSTAND-02', p.line, 'prev ohne Startwert')
 ```

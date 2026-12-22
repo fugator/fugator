@@ -51,7 +51,7 @@ def library_each(head, node, t, least, most, want, result):
     args = [t.types[a.path] for a in node.items[1:]]
     if known or least <= len(args) and (most is None or len(args) <= most):
         return each_of(want, args, node, t, result)
-    return ANY
+    return always(head, args, t)
 
 
 def wrong_ones(args, node, t, takes):
@@ -63,16 +63,23 @@ def wrong_ones(args, node, t, takes):
 
 
 def library_typed(head, node, t, least, most, typed, takes=None):
-    """The type of a call of a name of the library: typed(args) gives it from the types of the arguments; any type
-    where library_types gives none. Its arguments must be known first, where takes says what they may be (waiting_type)."""
+    """The type of a call of a name of the library: typed(args) gives it from the types of the arguments; where
+    library_types gives none, what the name says of itself (always). Its arguments must be known first, where takes says
+    what they may be (waiting_type)."""
     args = library_types(head, node, t, least, most)
-    return ANY if args is None else waiting_type(node, t, args, lambda: typed(args), takes) if takes else typed(args)
+    if args is None:
+        return always(head, [t.types[a.path] for a in node.items[1:]], t)
+    return waiting_type(node, t, args, lambda: typed(args), takes) if takes else typed(args)
 
 
 def library_values(head, node, env, run):
     """The values of the arguments of a call of a name of the library. A raster does not come here: the checker stops
     at it (library_types), and one of another island stops earlier (box island-rasters in 67-rasters)."""
     return [evaluate(a, env, run) for a in node.items[1:]]
+
+
+ALWAYS.update({'and': BOOL, 'or': BOOL, '>': BOOL, '<=': BOOL, '>=': BOOL, 'floor-int': INT, 'ceil-int': INT, 'round-int': INT,
+               'int': INT, 'float': FLOAT, 'length': FLOAT, 'distance': FLOAT})    # what a call gives whatever its arguments are
 
 
 def scan_arguments(node, scope, owner, facts):
@@ -105,7 +112,7 @@ def waiting_type(node, t, args, typed, takes=None):
         return typed()
     if wrong_ones(args, node, t, takes):
         t.give_up(*args)
-        return ANY
+        return ALWAYS.get(head, ANY)                      # TYPE-30
     out = t.var(node.line, left=WAITS)
     t.soon(lambda: t.becomes(typed(), out, node), lambda: not any(plain(seen(a, t)) for a in args))
 
@@ -362,7 +369,7 @@ def mismatched(head, a, item, t):
     """The name of the library takes no value of this type; the item is the argument."""
     t.report('E-TYP-09', t.origin(item).line, f'{head} mit {show_type(a)}')
     t.give_up(a)                                          # TYPE-20
-    return ANY
+    return ALWAYS.get(head, ANY)                          # TYPE-30
 
 
 def float_in(a, t, node, head):

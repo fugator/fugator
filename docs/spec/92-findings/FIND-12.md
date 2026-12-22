@@ -52,3 +52,25 @@ Auch ein Typ, dessen Definition falsch geschrieben ist, passt an jede Stelle, un
 (defop f [(p Punkt)] -> Int 1)
 (f 2)
 ```
+
+Auch was für eine Sammlung sie ist, sagt eine falsch geschriebene Form nicht ([[COLL-65]], [[COLL-13]]):
+
+```fuga finding=E-FORM-02@1
+(append (if true (range 3)) [2])
+```
+
+```fuga finding=E-FORM-02@1
+(for-each [x (if true (range 3)) :key x] (prev x 0))
+```
+
+Ein Leser einer Island mit einem Fehler im Kopf bekommt keinen Befund, auch nicht für einen Ausgang, den ihr Kopf nicht nennt ([[PORT-18]]):
+
+```fuga finding=E-FORM-03@1
+(defisland z :tick 60 :resume :out [(n Int :init 0)] (send 1 -> n))
+(port z n)
+```
+
+```fuga finding=E-FORM-03@1
+(defisland z :tick 60 :resume 3 :out [(n Int :init 0)] (send 1 -> n))
+(port z m)
+```

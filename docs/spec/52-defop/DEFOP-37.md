@@ -40,3 +40,16 @@ Seinen Körper prüft der Prüfer wie jeden anderen:
 (defop _ [] -> Int (let [b 1 b 2] b))
 1
 ```
+
+Auch seine Typen, bei jedem für sich, und neben einem Aufruf, den er nicht betrifft:
+
+```fuga finding=E-TYP-09@1
+(defop _ [] -> Int true)
+(+ 1 2)
+```
+
+```fuga clean value=3
+(defop _ [] -> Int 1)
+(defop _ [] -> Bool true)
+(+ 1 2)
+```

@@ -496,10 +496,17 @@ def names_island(place, facts):
     return any(len(place) > d and place[-d:] in island_refs(node_at(facts, place[:-d])) for d in (1, 3))
 
 
+def looked_at(place, facts):
+    """Does the checker look at the name at this place? The head of a form it does not know it does see (FIND-02)."""
+    form = node_at(facts, place[:-1]) if len(place) > 1 else None
+    return not unchecked(form if place[-1] == 0 and is_call(form) else node_at(facts, place), facts, False)
+
+
 def forced_findings(facts, code, prefixed):
     """A finding of the code at each place where the reader wrote a word on a name the module does not see (FIND-05)."""
     places = sorted({place for c, place, word, m in (facts.modules.forced if facts.modules else ())
-                     if c == code and is_prefixed(word) == prefixed and meant_here(place, node_at(facts, place).text, facts)})
+                     if c == code and is_prefixed(word) == prefixed and looked_at(place, facts)
+                     and meant_here(place, node_at(facts, place).text, facts)})
     return [Finding(code, node_at(facts, place).line, 'ein Name, den das Modul so nicht sieht') for place in places]
 ```
 

@@ -69,6 +69,9 @@ Ein Argument, das kein Typ neben einem anderen haben darf, ist falsch, was das a
 ## Modell
 
 ```python
+ALWAYS['cycle'] = FLOAT
+
+
 @typer('cycle')
 def type_cycle(node, t):
     takes = lambda k, x: x in ((SHOW_TIME, DURATION), (DURATION,))[k]         # TIME-19

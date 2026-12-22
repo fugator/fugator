@@ -44,6 +44,13 @@ def literals_in(pattern):
     return [] if is_name(pattern) or is_blank(pattern) else [pattern]
 
 
+def note_twice(names, facts):
+    """Note each name that stands in its pattern before: E-NAME-02 at each (MATCH-10)."""
+    for i, n in enumerate(names):
+        if any(o.text == n.text for o in names[:i]):
+            facts.note('pattern-twice', n)
+
+
 @scanner('match')
 def scan_match(node, scope, owner, facts):
     parts = match_parts(node)
@@ -59,8 +66,7 @@ def scan_match(node, scope, owner, facts):
         frame = Frame([Binding(n.text, n.line, place, i) for i, n in enumerate(names)], len(names))
         facts.bindings.extend(frame.bindings)
         facts.note('pattern-literals', literals_in(pattern))
-        if len({n.text for n in names}) < len(names):
-            facts.note('pattern-twice', pattern)          # E-NAME-02 (MATCH-10)
+        note_twice(names, facts)
         scan(expression, scope + (frame,), owner, facts)
 ```
 

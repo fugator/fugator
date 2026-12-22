@@ -63,7 +63,7 @@ Ohne Sitzung heißt: Was den Lauf erkennt (`run_of`), geht nicht in die Zahl ein
 
 ```python
 for head in ('random', 'random2', 'random3'):
-    typer(head)(lambda node, t, head=head: hash_typed(head, node, t, 0, {'random': FLOAT, 'random2': VEC2, 'random3': VEC3}[head]))
+    typer(head)(lambda node, t, head=head: hash_typed(head, node, t, 0))
 
 
 def drawn(node, env, run, *salt):

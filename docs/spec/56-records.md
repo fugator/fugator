@@ -186,10 +186,16 @@ def type_names_of(facts):
 Der Prüfer nimmt die Typen der Felder und der Payloads aus ihren Definitionen ([[TYPE-09]]). Ein Aufruf mit dem Namen eines Records baut ihn, einer mit dem Namen eines Falls baut den Fall; am Feld und am Payload wird ihr Typ erwartet ([[TYPE-05]]). Ein Funktionstyp im Payload ist `E-FUNKTION-02` ([[FN-27]]). Ein Fall ohne Klammern, wo ein Wert steht, ist `E-AUFRUF-02` ([[ENUM-02]]); ebenso der Name eines Records ([[REC-16]], [[NR-90]]). Ein Feldpfad findet das Feld im Typ des Records ([[REC-04]]); ein Enum ist ein Schlüssel, wenn jeder Teil jedes Payloads einer ist ([[EACH-21]], [[EACH-24]]), und hat `=`, wenn jeder Teil es hat ([[IFACE-08]]).
 
 ```python
+def written_twice(fields):
+    """The fields a record names twice (REC-17): each use is like a hole (TYPE-33)."""
+    names = [f.text for f, typ, options in fields]
+    return {name: ANY for name in names if names.count(name) > 1}
+
+
 def declare_types(t):
     """The types of the fields and of the payloads, as their definitions write them (TYPE-09)."""
     found = defined_in(t.facts)
-    t.facts.notes['fields'] = {name: {f.text: type_from(typ, t) for f, typ, options in fields}
+    t.facts.notes['fields'] = {name: {f.text: type_from(typ, t) for f, typ, options in fields} | written_twice(fields)
                                for name, (node, fields) in found.records.items()}
     t.facts.notes['payloads'] = {case: [type_from(typ, t) for typ in found.enums[enum][1][case]]
                                  for case, enum in found.cases.items()}

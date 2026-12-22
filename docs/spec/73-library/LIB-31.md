@@ -77,6 +77,7 @@ Eine Zahl oder ein Vektor seiner Art kann neben `y` stehen, denn `y` kann eine K
 ```python
 BUILDS = {'vec2': VEC2, 'vec3': VEC3, 'ivec2': IVEC2, 'ivec3': IVEC3}
 library_calls(*BUILDS)
+ALWAYS.update(BUILDS)
 
 
 @typer(*BUILDS)
@@ -95,16 +96,14 @@ def of_kind(typ, kind):
 
 
 def built_type(head, whole, kind, n, args, node, t):
-    count = 0
-    for a, item in zip(args, node.items[1:]):
-        got = seen(a, t)
-        if of_kind(got, kind):
-            count += COMPONENTWISE[got.name][1]
-        else:
-            t.expect(kind, a, item, f'eine Komponente von {head}')
-            count += 1                                   # also where it is not of this kind: that is its only fault
+    vectors = [of_kind(seen(a, t), kind) for a in args]
+    count = sum(COMPONENTWISE[seen(a, t).name][1] if vector else 1 for a, vector in zip(args, vectors))    # 1 also where it is not of this kind: that is its only fault
     if count != n and not (len(args) == 1 and count == 1):
         t.miscalled(node, f'{head} hat {n} Komponenten, nicht {count}')
+        return whole                                      # and nothing of its arguments (FIND-16)
+    for a, vector, item in zip(args, vectors, node.items[1:]):
+        if not vector:
+            t.expect(kind, a, item, f'eine Komponente von {head}')
     return whole
 
 

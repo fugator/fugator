@@ -77,20 +77,34 @@ class place:
 
 def apart(node, parts, scope, owner, facts):
     """A form that is not written as it must be: the checker looks at these parts of it, each for itself (FIND-09,
-    FIND-10), and the form is like a hole (FIND-12)."""
+    FIND-10), and the form is like a hole (FIND-12). What stands in it elsewhere may fix the type of a name (FIND-04)."""
     facts.notes.setdefault('apart', {})[node.path] = parts
     for part in parts:
         scan(part, scope, owner, facts)
+    under = [resolve(n, scope, None).binding for n in atoms(node) if (is_name(n) or begins_with_name(n)) and unchecked(n, facts)]
+    facts.notes.setdefault('under-unknown', []).extend(b for b in under if b is not None)
+
+
+def unchecked(node, facts, itself=True):
+    """Is this a form the checker does not know or that is not written as it must be (itself), or does it stand in one
+    where the checker does not look (FIND-02, FIND-10)?"""
+    return any(node.path[:len(form)] == form and (itself or form != node.path) and not any(node.path[:len(p.path)] == p.path for p in parts)
+               for form, parts in facts.notes.get('apart', {}).items())
+
+
+def incomplete(node, facts):
+    """Does something stand in this node that is like a hole (FIND-03, FIND-12)? Then nothing can be missing in it."""
+    names = facts.notes.get('like-holes', ())
+    return (any(lies_in(form, node.path) for form in facts.notes.get('apart', {}))
+            or any(u.name in names and lies_in(u.path, node.path) for u in facts.uses))
 
 
 def unread(node, scope, facts, question=None, what=None):
-    """A form the model does not know: it reads nothing under it, and the form is like a hole (FIND-03). It may be what
-    fixes the type of a name that stands under it (FIND-04). Without a question, a rule or a box says why."""
+    """A form the model does not know: it reads nothing under it, and the form is like a hole (FIND-03). Without a
+    question, a rule or a box says why."""
     if question is not None:
         leave_open(facts, question, what)
     apart(node, (), scope, None, facts)
-    under = [resolve(n, scope, None).binding for n in atoms(node) if is_name(n) or begins_with_name(n)]
-    facts.notes.setdefault('under-unknown', []).extend(b for b in under if b is not None)
 
 
 def definitions(trees, *heads):

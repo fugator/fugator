@@ -32,12 +32,9 @@ Aus P12 ([[ADR-0074]], Satz N25), wie andere Angaben am Kopf einer Island ([[ISL
 ## Modell
 
 ```python
-def resume_fault(head, facts):
+def resume_fault(head, heads):
     value = head.get(':resume')
-    if value is None or text_of(value) in ('true', 'false'):
-        return False
-    facts.note('resume-faults', head)
-    return True
+    return value is not None and text_of(value) not in ('true', 'false')
 
 
 HEAD_FAULTS.append(resume_fault)
@@ -45,7 +42,8 @@ HEAD_FAULTS.append(resume_fault)
 
 @rule('STORE-25')
 def resume_word(facts):
-    for head in facts.notes.get('resume-faults', []):
+    for head in facts.notes.get('faulty-heads', []):
         value = head.get(':resume')
-        yield Finding('E-FORM-03', value.line, f':resume {text_of(value)} an der Island {head.name.text}')
+        if resume_fault(head, None):
+            yield Finding('E-FORM-03', value.line, f':resume {text_of(value)} an der Island {head.name.text}')
 ```

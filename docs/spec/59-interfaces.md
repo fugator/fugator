@@ -76,14 +76,30 @@ def scan_interface(node, scope, owner, facts):
     facts.bindings.extend(b for frame in scope if isinstance(frame, Methods) for b in frame.defined if b.place == node.path)
 
 
+def not_given(node, scope, owner, facts):
+    """An instance or a derive the checker does not look at: which one it names, may_give asks (FIND-15)."""
+    facts.note('not-given', node)
+    apart(node, (), scope, owner, facts)
+
+
+def may_give(interface, typ, facts):
+    """Does an instance or a derive that is not written as it must be, or does not stand on the top level, name this
+    interface or this type, and no other (FIND-15)?"""
+    for node in facts.notes.get('not-given', []):
+        named = {text_of(i) for i in node.items[1:3] if not (is_call(i) and i.items[0].text[:1].islower())}    # not a method
+        if named and named <= {interface, show_type(typ)}:
+            return True
+    return False
+
+
 def scan_instance(node, scope, owner, facts):
     if len(node.path) > 1:
         facts.note('nested-definitions', node)
-        return apart(node, (), scope, owner, facts)
+        return not_given(node, scope, owner, facts)
     parts = instance_parts(node)
     if parts is None:
         facts.malformed.append((node.line, 'instance ist nicht als (instance Name Typ (methode [p …] körper) …) geschrieben'))
-        return apart(node, (), scope, owner, facts)
+        return not_given(node, scope, owner, facts)
     facts.note('instance-forms', node)
     for m, params, body in parts[2]:
         frame = Frame([Binding(p.text, p.line, m.path, i) for i, p in enumerate(params) if is_name(p)], len(params))
@@ -95,14 +111,14 @@ def scan_instance(node, scope, owner, facts):
 def scan_derive(node, scope, owner, facts):
     if len(node.path) > 1:
         facts.note('nested-definitions', node)
-        return apart(node, (), scope, owner, facts)
+        return not_given(node, scope, owner, facts)
     if len(node.items) > 3 and all(is_name(i) for i in node.items[1:]):
         leave_open(facts, 'library', f'derive mit mehreren Interfaces in Zeile {node.line}')    # NM
         facts.note('derives-many', node)
         return
     if derive_parts(node) is None:
         facts.malformed.append((node.line, 'derive ist nicht als (derive Interface Typ) geschrieben'))
-        return apart(node, (), scope, owner, facts)
+        return not_given(node, scope, owner, facts)
     facts.note('derives', node)
 
 
@@ -201,6 +217,18 @@ def interface_names(facts):
 AROUND.append(method_names)
 LOOKUPS.append(lookup_method)        # after let, defop and the names of types
 TYPE_NAMES.append(interface_names)
+
+
+def named_twice(facts):
+    """A name that two definitions define: which one a use means shows only the repair, so it is like a hole (TYPE-33)."""
+    places = {}
+    named = [(b.name, node) for node, b in facts.notes.get('defop-names', [])] + [(n.text, n) for n, *_ in type_names_of(facts)]
+    for name, node in named + [(m.items[0].text, m) for m in methods_of(facts)]:
+        places.setdefault(name, set()).add(node.path[0])
+    facts.notes.setdefault('like-holes', set()).update(name for name, found in places.items() if len(found) > 1)
+
+
+AFTER.append(named_twice)
 ```
 
 ![[IFACE-10]]
@@ -240,7 +268,7 @@ def declare_interfaces(t):
             sig = Signature(m.items[0].text, [type_from(p.items[1], t, rigid) for p in params], {}, type_from(result, t, rigid),
                             rigid, [(name.text, param.text)])
             b = t.binding(node.path, k)
-            sigs[sig.name] = t.signatures[b] = sig
+            sigs[sig.name] = sig
             t.schemes[b] = lambda use, sig=sig: substituted(fn_type(sig.positional, sig.result), instantiate(sig, use, t))
             t.callers[b] = lambda call, t, sig=sig: call_with(sig, call, t)
         found[name.text] = (param.text, sigs)
@@ -251,14 +279,14 @@ def declare_where(t):
     interface of the library the model has (Lerp, 63-transitions) like one of the program; any other interface of the
     library, such as Eq, only the library knows (NM)."""
     for node, b in t.facts.notes.get('defops', []):
-        value = option_value(node, ':where') if b in t.signatures else None
+        value = option_value(node, ':where') if node.path in t.signatures else None
         for iface, var in where_parts(value) or ():
             if iface.text in t.facts.notes.get('like-holes', ()):
                 continue                                 # it asks for nothing (FIND-12)
             if iface.text not in interfaces_of(t) and iface.text not in [i for i, typ in LIBRARY_INSTANCES]:
                 leave_open(t.facts, 'library', f'das Interface {iface.text} in Zeile {iface.line}')
             else:
-                t.signatures[b].where.append((iface.text, var.text))
+                t.signatures[node.path].where.append((iface.text, var.text))
 
 
 def where_parts(value):
@@ -389,7 +417,7 @@ def record_equality(whole, node, t):
         return None
     if any(n.items[-1].text == whole.name for n in t.facts.notes.get('derives-many', [])):
         return ONLY_LIBRARY                              # what (derive Eq Hash T) gives only the library knows
-    return whole.name in t.facts.notes['derived-eq']
+    return whole.name in t.facts.notes['derived-eq'] or may_give('Eq', whole, t.facts)
 
 
 LIBRARY_INSTANCES = []    # (interface, type) for each instance the library has (63-transitions: Lerp for Float); an instance
@@ -408,9 +436,9 @@ def where_holds(interface, typ, node, t):
         whole = seen(typ, t)
         if is_variable(whole):
             for d, b in t.facts.notes.get('defops', []):
-                if lies_in(node.path, d.path) and (interface, whole.name) not in t.signatures[b].where:
+                if lies_in(node.path, d.path) and (interface, whole.name) not in t.signatures[d.path].where:
                     wants_where(interface, whole, d, t)
-        elif whole != ANY and not any((interface, show_type(whole)) in known for known in
+        elif whole != ANY and not may_give(interface, whole, t.facts) and not any((interface, show_type(whole)) in known for known in
                                       (t.facts.notes['instance-of'], LIBRARY_INSTANCES, t.facts.notes.get('instances-elsewhere', ()))):
             t.report('E-TYP-12', node.line, f'es gibt keine Instanz ({interface} {show_type(whole)})')
     t.soon(check, ready)

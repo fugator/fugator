@@ -41,3 +41,21 @@ Zwei Fehler, die nichts miteinander zu tun haben, sind zwei Befunde. Die `0` mü
     y))
 (f 1.0)
 ```
+
+Steht eine Typvariable eines `defop` für einen Typ, zu dem ein anderes Argument nicht passt, ist auch das ein Versuch. Ob dieser Typ die Instanz hat, die `:where` verlangt, fragt der Prüfer dann nicht. Das `true` ist hier der Fehler, und dass `Bool` kein `Lerp` hat, folgt nur aus ihm:
+
+```fuga finding=E-TYP-09@1
+(mix true 1.0 2.0)
+```
+
+```fuga finding=E-TYP-07@3
+(mix
+  [1.0]
+  1.0 0.5)
+```
+
+Passen die Argumente zueinander, fragt er:
+
+```fuga finding=E-TYP-12@1
+(mix true false 0.5)
+```
