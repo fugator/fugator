@@ -215,10 +215,10 @@ def typed_together(facts):
     notes = {k: list(v) if isinstance(v, list) else v for k, v in facts.notes.items() if k not in ('typing', 'control-types', 'main-port-types')}
     again = replace(facts, notes=notes | {'open-controls': bare}, undetermined=[])
     second = typing(again)
-    floats = [{n.path for n, v in t.literals if resolved(v) == FLOAT} for t in (first, second)]
+    kinds = {n.path: resolved(v) for n, v in second.literals}
     found = [{(code, line) for code, line in t.found} for t in (first, second)]
     differs = ([f'{code} in Zeile {line}' for code, line in found[0] - found[1] | {f for f in found[1] - found[0] if f[0] != 'E-TYP-01'}]
-               + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if (n.path in floats[0]) != (n.path in floats[1])]
+               + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if (resolved(v) == FLOAT) != (kinds[n.path] == FLOAT)]
                + [stop for stop in again.undetermined if stop not in facts.undetermined])
     if differs:
         leave_open(facts, 'NR-134', f'an dem Typ eines Controls ohne :default hängt: {min(differs)}')
