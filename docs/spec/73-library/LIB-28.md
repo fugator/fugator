@@ -52,7 +52,7 @@ Die Null hat kein Vorzeichen:
 ```python
 @typer('float')
 def type_float(node, t):
-    return type_one('float', node, t, lambda a: FLOAT if t.expect(INT, a, node.line, 'float') else ANY)
+    return type_one('float', node, t, lambda a: FLOAT if t.expect(INT, a, node.items[1], 'float') else ANY)
 
 
 @form('float')

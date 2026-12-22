@@ -56,7 +56,7 @@ Was der Eckpunkt ist, legt die Liste fest; legt nichts ihn fest, ist es `E-TYP-0
 def type_curve(node, t):
     def typed(args):
         vertex = t.var(node.line)
-        t.expect(list_type(vertex), args[0], node.line, 'curve')
+        t.expect(list_type(vertex), args[0], node.items[1], 'curve')
         vertex_of(vertex, node, t)
         return Con(CURVE, (vertex,))
     return library_typed('curve', node, t, 1, 1, typed)

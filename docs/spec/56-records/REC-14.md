@@ -71,8 +71,8 @@ def type_named_twice(facts):
     """Two records, enums or interfaces of one name, and two cases of one name in one enum, are E-NAME-02 (N17); a case
     named like a case of another enum or like a type, and a name of the language, are chapter 70's (ADR-0073)."""
     names = type_names_of(facts)
-    for k, (name, kind, enum) in enumerate(names):
-        before = [(kd, e) for n, kd, e in names[:k] if n.text == name.text]
+    for k, (name, kind, enum, line) in enumerate(names):
+        before = [(kd, e) for n, kd, e, _ in names[:k] if n.text == name.text]
         if any(kd != 'case' and kind != 'case' or kd == kind == 'case' and e == enum for kd, e in before):
-            yield Finding('E-NAME-02', name.line, f'{name.text} ist schon definiert')
+            yield Finding('E-NAME-02', line, f'{name.text} ist schon definiert')
 ```

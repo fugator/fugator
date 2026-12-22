@@ -41,7 +41,9 @@ def type_clamp(node, t):
 
 
 def clamped_type(x, lo, hi, node, t):
-    return smaller_or_larger('min', smaller_or_larger('max', x, lo, node, t), hi, node, t)
+    """(clamp x lo hi) is (min (max x lo) hi); a finding names the arguments of these calls."""
+    inner = Seq('(', node.items[:3], node.line, node.path)
+    return smaller_or_larger('min', smaller_or_larger('max', x, lo, inner, t), hi, Seq('(', (node.items[0], inner, node.items[3]), node.line, node.path), t)
 
 
 @form('clamp')

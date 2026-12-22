@@ -67,9 +67,7 @@ def type_over(node, t):
     if any(is_raster(seen(a, t)) for a in args):
         leave_open(t.facts, 'texel-types', f'over über einem Raster in Zeile {node.line}: ein Raster aus Color')
         return ANY
-    for a in args:
-        t.expect(COLOR, a, node.line, 'over')
-    return COLOR
+    return each_of(COLOR, args, node, t)
 
 
 @form('over')

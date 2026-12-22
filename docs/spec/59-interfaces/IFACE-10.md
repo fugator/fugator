@@ -65,17 +65,18 @@ Bindet ein `let` denselben Namen, verdeckt die Bindung die Methode ([[LET-08]]);
 
 ```python
 def methods_of(facts):
-    """The names of the methods of the interfaces of the program, in the order of the text."""
-    return [m.items[0] for node in facts.notes.get('interfaces', []) for m, params, result in interface_parts(node)[2]]
+    """The methods of the interfaces of the program, as they are written, in the order of the text."""
+    return [m for node in facts.notes.get('interfaces', []) for m, params, result in interface_parts(node)[2]]
 
 
 @rule('IFACE-10')
 def method_name(facts):
     """Small letter first and not def… (DEFOP-12); a second method of the same name is E-NAME-02 (DEFOP-11)."""
-    names = methods_of(facts)
-    for k, name in enumerate(names):
+    methods = methods_of(facts)
+    for k, method in enumerate(methods):
+        name = method.items[0]
         if not name.text[:1].islower() or name.text.startswith('def'):
-            yield Finding('E-NAME-04', name.line, f"Der Name der Methode '{name.text}' beginnt nicht mit einem Kleinbuchstaben oder beginnt mit def")
-        if any(o.text == name.text for o in names[:k]):
-            yield Finding('E-NAME-02', name.line, f"die Methode '{name.text}' ist weiter oben schon definiert")
+            yield Finding('E-NAME-04', method.line, f"Der Name der Methode '{name.text}' beginnt nicht mit einem Kleinbuchstaben oder beginnt mit def")
+        if any(o.items[0].text == name.text for o in methods[:k]):
+            yield Finding('E-NAME-02', method.line, f"die Methode '{name.text}' ist weiter oben schon definiert")
 ```

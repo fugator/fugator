@@ -41,8 +41,7 @@ def option(pairs, word):
 def scan_read(node, scope, owner, facts, count, key):
     parts = read_parts(node, count)
     if parts is None:
-        leave_open(facts, 'signatures', f'Zeile {node.line}: das Lesen ist nicht als (port q n angaben…) oder (control c angaben…) geschrieben')
-        return
+        return unread(node, scope, facts, 'signatures', f'Zeile {node.line}: das Lesen ist nicht als (port q n angaben…) oder (control c angaben…) geschrieben')
     facts.note(key, node)
     if option(parts[1], ':init') is not None:
         scan(option(parts[1], ':init'), scope, owner, facts)
@@ -545,6 +544,8 @@ def bound_events(b, facts, heads, seen):
         return is_events(entry) or all_read(entry.options)
     if b in seen:
         return None
+    if owner.path in facts.notes.get('apart', {}):
+        return False                                     # like a hole: the form is not written as it must be (FIND-12)
     head = owner.items[0].text if is_call(owner) else None   # a branch of a match has its pattern first
     if head == 'let' and b.index is not None:
         return has_events(let_parts(owner)[1][b.index], facts, heads, seen + (b,))
@@ -567,7 +568,7 @@ def events_in_every_when(facts):
         if True in found:
             yield Finding('E-TAKT-01', w.line, 'im Körper eines every-when liest der Tick Events; sammle sie außen')
         elif None in found:
-            not_modelled('signatures', f'ob der Körper des every-when in Zeile {w.line} Events liest')
+            leave_open(facts, 'signatures', f'ob der Körper des every-when in Zeile {w.line} Events liest')
 ```
 
 `f` rechnet Events zu einer Zahl, aber das sieht der Prüfer der Form des Aufrufs `(f es)` nicht an:

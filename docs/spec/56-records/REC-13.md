@@ -44,7 +44,7 @@ Ein Interface, das klein heißt ([[59-interfaces]]):
 @rule('REC-13')
 def type_named_capital(facts):
     """Records, enums, cases and interfaces are named with a capital letter first (N16)."""
-    for name, kind, enum in type_names_of(facts):
+    for name, kind, enum, line in type_names_of(facts):
         if not name.text[:1].isupper():
-            yield Finding('E-NAME-04', name.line, f'{name.text} beginnt nicht mit einem Großbuchstaben')
+            yield Finding('E-NAME-04', line, f'{name.text} beginnt nicht mit einem Großbuchstaben')
 ```

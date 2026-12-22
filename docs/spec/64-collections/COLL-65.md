@@ -54,7 +54,7 @@ def append_to_seq(facts):
         if kinds == {'seq'}:
             yield Finding('E-SAMMLUNG-08', node.line, 'eine Seq als Ziel von append; sie erst an eine leere Liste hängen')
         elif 'seq' in kinds or None in kinds and seqs:
-            open_question('NR-89', f'append in Zeile {node.line}: das Ziel kann eine Seq sein')
+            leave_open(facts, 'NR-89', f'append in Zeile {node.line}: das Ziel kann eine Seq sein')
 ```
 
 Ein Ziel, das nur ein Zweig zur `Seq` macht, und ein Parameter, den das Programm neben einer `Seq` hat:

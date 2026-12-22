@@ -85,13 +85,10 @@ def type_minus(head, node, args, t):
     if plain(a):
         return waiting_type(node, t, args, lambda: type_minus(head, node, args, t))
     if not from_library(a):
-        number = t.var(node.line, number=True)
-        t.expect(number, args[0], node.line, '-')
-        return number
+        return args[0] if t.expect(t.var(node.line, number=True), args[0], node.items[1], '-') else ANY
     if any(negates(a) for negates in NEGATION_TYPES):
         return a
-    t.report('E-TYP-09', node.line, f'- mit {show_type(a)}')
-    return ANY
+    return mismatched('-', a, node.items[1], t)
 
 
 OPERATORS['-'] = lifted('-', MANY['-'], minus)

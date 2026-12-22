@@ -62,18 +62,16 @@ library_calls('dot', 'length', 'distance', 'normalize')
 
 @typer('dot')
 def type_dot(node, t):
-    return library_typed('dot', node, t, 2, 2, lambda args: waiting_type(node, t, args, lambda: dot_type(args, node, t),
-                                                                       lambda k, x: x in (VEC2, VEC3, IVEC2, IVEC3)))
+    return library_typed('dot', node, t, 2, 2, lambda args: dot_type(args, node, t), lambda k, x: x in (VEC2, VEC3, IVEC2, IVEC3))
 
 
 def dot_type(args, node, t):
     if any_of('dot', args, node, t):
         return ANY
-    A = seen(args[0], t)
-    if A not in (VEC2, VEC3, IVEC2, IVEC3):
-        return mismatched('dot', A, node, t)
-    t.expect(A, args[1], node.line, 'dot')
-    return COMPONENTWISE[A.name][0]
+    if wrong_ones(args, node, t, lambda k, x: x in (VEC2, VEC3, IVEC2, IVEC3)):
+        return ANY
+    alike(args, node, t)
+    return COMPONENTWISE[seen(args[0], t).name][0]
 
 
 def dot(a, b):
@@ -91,17 +89,15 @@ def eval_dot(node, env, run):
 
 def float_vector(head, node, t, count):
     """length, distance and normalize take a Vec2 or a Vec3: the type of the vector, or any type."""
-    return library_typed(head, node, t, count, count, lambda args: waiting_type(node, t, args, lambda: vector_type(head, args, node, t),
-                                                                               lambda k, x: x in (VEC2, VEC3)))
+    return library_typed(head, node, t, count, count, lambda args: vector_type(head, args, node, t), lambda k, x: x in (VEC2, VEC3))
 
 
 def vector_type(head, args, node, t):
     if any_of(head, args, node, t):
         return ANY
-    A = seen(args[0], t)
-    if A not in (VEC2, VEC3):
-        return mismatched(head, A, node, t)
-    for a in args[1:]:
-        t.expect(A, a, node.line, head)
-    return A
+    if wrong_ones(args, node, t, lambda k, x: x in (VEC2, VEC3)):
+        return ANY
+    if len(args) == 2:
+        alike(args, node, t)
+    return seen(args[0], t)
 ```

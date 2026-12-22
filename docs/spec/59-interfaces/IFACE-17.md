@@ -66,9 +66,6 @@ Die Typvariablen einer Signatur sammelt `type_from` in [[54-types]], auch aus ei
 @rule('IFACE-17')
 def where_names_unbound(facts):
     """A type variable that :where names stands in the type of a parameter or in the result."""
-    t = typing(facts)
-    for node, b in facts.notes.get('defops', []):
-        for iface, var in (where_parts(option_value(node, ':where')) if b in t.signatures else None) or ():
-            if var.text not in t.signatures[b].rigid:
-                yield Finding('E-FORM-03', node.line, f':where von {b.name} nennt {var.text}, das in keinem Typ eines Parameters und nicht im Ergebnis steht')
+    for node, var in facts.notes.get('where-unbound', []):
+        yield Finding('E-FORM-03', node.line, f':where von {node.items[1].text} nennt {var.text}, das in keinem Typ eines Parameters und nicht im Ergebnis steht')
 ```

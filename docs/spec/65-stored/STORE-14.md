@@ -42,6 +42,9 @@ Aus Z1 ([[ADR-0074]], Satz N14). Die Befunde gibt der Prüfer wie jeden anderen 
 def declare_stored(t):
     """The type of each Stored is what its :type says; its :else has that type."""
     kinds = t.facts.notes.setdefault('stored-types', {})
+    for node in t.facts.notes.get('stored-written', []):
+        if node.path in t.facts.notes.get('apart', {}):
+            kinds[stored_name(node)] = ANY               # whatever its name means is like a hole (FIND-12)
     for node in t.facts.notes.get('stored', []):
         pairs, name = read_parts(node, 1)[1], node.items[1].text
         written = option(pairs, ':type')
@@ -53,8 +56,9 @@ def declare_stored(t):
             t.report('E-SPEICHER-01', node.line, f'ein Stored hält keine Events: {text_of(written)}')
             typ = ANY
         kinds.setdefault(name, typ)
-        if option(pairs, ':else') is not None:
-            t.expect(typ, type_of(option(pairs, ':else'), t), node.line, f':else des Stored {name}')
+        otherwise = option(pairs, ':else')
+        if otherwise is not None:
+            t.expect(typ, type_of(otherwise, t), otherwise, f':else des Stored {name}')
 
 
 DEFINE.append(declare_stored)

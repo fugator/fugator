@@ -45,11 +45,29 @@ def library_types(head, node, t, least, most):
     return None if any(seen(a, t) == ANY for a in args) else args
 
 
-def library_typed(head, node, t, least, most, typed):
+def library_each(head, node, t, least, most, want, result):
+    """The type of a call of a name of the library whose every argument has the type want; beside a hole or a raster too
+    (each_of), where library_types reads the call no further."""
+    known = library_types(head, node, t, least, most) is not None
+    args = [t.types[a.path] for a in node.items[1:]]
+    if known or least <= len(args) and (most is None or len(args) <= most):
+        return each_of(want, args, node, t, result)
+    return ANY
+
+
+def wrong_ones(args, node, t, takes):
+    """The arguments that takes says the call may not have there, whatever stands beside them: each is E-TYP-09."""
+    wrong = [k for k, a in enumerate(args) if takes and seen(a, t) != ANY and not plain(seen(a, t)) and not takes(k, seen(a, t))]
+    for k in wrong:
+        mismatched(node.items[0].text, seen(args[k], t), argument(node, k), t)
+    return wrong
+
+
+def library_typed(head, node, t, least, most, typed, takes=None):
     """The type of a call of a name of the library: typed(args) gives it from the types of the arguments; any type
-    where library_types gives none."""
+    where library_types gives none. Its arguments must be known first, where takes says what they may be (waiting_type)."""
     args = library_types(head, node, t, least, most)
-    return ANY if args is None else typed(args)
+    return ANY if args is None else waiting_type(node, t, args, lambda: typed(args), takes) if takes else typed(args)
 
 
 def library_values(head, node, env, run):
@@ -86,18 +104,16 @@ def waiting_type(node, t, args, typed, takes=None):
     head = node.items[0].text
     if not any(plain(seen(a, t)) for a in args):
         return typed()
-    wrong = [seen(a, t) for k, a in enumerate(args) if takes and not plain(seen(a, t)) and not takes(k, seen(a, t))]
-    if wrong:
+    if wrong_ones(args, node, t, takes):
         t.give_up(*args)
-        return mismatched(head, wrong[0], node, t)
-    out = t.var(node.line)
-    t.soon(lambda: t.expect(out, typed(), node.line, head), lambda: not any(plain(seen(a, t)) for a in args))
+        return ANY
+    out = t.var(node.line, left=WAITS)
+    t.soon(lambda: t.becomes(typed(), out, node), lambda: not any(plain(seen(a, t)) for a in args))
 
     def result():
         got = seen(out, t)
         if got != ANY and not arithmetic(got):
-            t.give_up(*args)
-            t.report('E-TYP-09', node.line, f'{head} ergibt nie {show_type(got)}')
+            t.give_up(*args, *t.against(t.var(node.line, number=True), out, node)[1])
     t.known(out, result)
     return out
 
@@ -180,10 +196,17 @@ def pair_type(head, a, b, node, t):
             return waiting_type(node, t, (a, b), lambda: pair_type(head, a, b, node, t))
     elif from_library(A) or from_library(B):
         return in_table(head, a, b, node, t)
-    number = t.var(node.line, number=True)
-    for x in (a, b):
-        t.expect(number, x, node.line, head)
-    return number
+    if not all([t.expect(t.var(node.line, number=True), x, argument(node, k), head) for k, x in enumerate((a, b)) if not plain(seen(x, t))]):
+        t.give_up(a, b)
+        return ANY
+    t.expect(a, b, argument(node, 1), head)               # two numbers of one type (NUM-05)
+    return a
+
+
+def beside(a, b, t):
+    """What a call gives whose two arguments do not have one type: the type of the first where both are numbers (TYPE-31),
+    else any type (TYPE-30)."""
+    return a if numeric(seen(a, t)) and numeric(seen(b, t)) else ANY
 
 
 def in_table(head, a, b, node, t):
@@ -193,7 +216,8 @@ def in_table(head, a, b, node, t):
         got = typed(head, a, b, node, t)
         if got is not None:
             return got
-    t.report('E-TYP-09', node.line, f'{head} mit {show_type(seen(a, t))} und {show_type(seen(b, t))}')
+    if not wrong_ones((a, b), node, t, lambda k, typ: arithmetic(typ)):    # each may stand there, but not the two together: the later (TYPE-27)
+        t.report('E-TYP-09', t.origin(argument(node, 1)).line, f'{head} mit {show_type(seen(a, t))} und {show_type(seen(b, t))}')
     return ANY
 
 
@@ -328,21 +352,22 @@ def one_type(head, arg, node, t, wants):
         return ANY
     a = seen(arg, t)
     if isinstance(a, Con) and a.name in COMPONENTWISE and head in PER_COMPONENT:
-        return a if wants(COMPONENTWISE[a.name][0]) is not None else mismatched(head, a, node, t)
+        return a if wants(COMPONENTWISE[a.name][0]) is not None else mismatched(head, a, argument(node, 0), t)
     if from_library(a):
-        return mismatched(head, a, node, t)
+        return mismatched(head, a, argument(node, 0), t)
     got = wants(a)
-    return got if got is not None else mismatched(head, a, node, t)
+    return got if got is not None else mismatched(head, a, argument(node, 0), t)
 
 
-def mismatched(head, a, node, t):
-    t.report('E-TYP-09', node.line, f'{head} mit {show_type(a)}')
+def mismatched(head, a, item, t):
+    """The name of the library takes no value of this type; the item is the argument."""
+    t.report('E-TYP-09', t.origin(item).line, f'{head} mit {show_type(a)}')
     return ANY
 
 
 def float_in(a, t, node, head):
     """The argument is a Float; a literal without a point becomes one (NUM-08)."""
-    return FLOAT if t.expect(FLOAT, a, node.line, head) else ANY
+    return FLOAT if t.expect(FLOAT, a, argument(node, 0), head) else ANY
 
 
 def zero_with_sign(value, x):
@@ -413,10 +438,7 @@ library_calls('rgba')
 
 @typer('rgba')
 def type_rgba(node, t):
-    args = library_types('rgba', node, t, 4, 4)
-    for a in args or ():
-        t.expect(FLOAT, a, node.line, 'rgba')
-    return COLOR if args is not None else ANY
+    return library_each('rgba', node, t, 4, 4, FLOAT, COLOR)
 
 
 @form('rgba')

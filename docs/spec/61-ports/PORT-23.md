@@ -75,6 +75,21 @@ def offset_fault(offset, entry, receivers):
     return None
 
 
+def offset_in_head(head, facts):
+    """An :offset at an input of an island, where it does not belong."""
+    heads, wrong = island_heads(facts.top), False
+    for e in entries(head, ':in'):
+        source = text_of(e.get(':from')) if e.get(':from') is not None else None
+        fault = e.get(':offset') and offset_fault(e.get(':offset'), output_of(heads, source, e.name.text), [head])
+        if fault:
+            facts.note('offset-faults', (e.node.line, fault))
+            wrong = True
+    return wrong
+
+
+HEAD_FAULTS.append(offset_in_head)
+
+
 @rule('PORT-23')
 def offset_elsewhere(facts):
     heads, bodies = island_heads(facts.top), island_bodies(facts.top, facts)
@@ -84,9 +99,6 @@ def offset_elsewhere(facts):
         fault = option(pairs, ':offset') and offset_fault(option(pairs, ':offset'), output_of(heads, q.text, n.text), receivers)
         if fault:
             yield Finding('E-FORM-03', node.line, fault)
-    for b, e in facts.notes.get('inputs', []):
-        source = text_of(e.get(':from')) if e.get(':from') is not None else None
-        fault = e.get(':offset') and offset_fault(e.get(':offset'), output_of(heads, source, e.name.text), [heads.get(tree_at(facts, b.place).items[1].text)])
-        if fault:
-            yield Finding('E-FORM-03', e.node.line, fault)
+    for line, fault in facts.notes.get('offset-faults', []):
+        yield Finding('E-FORM-03', line, fault)
 ```

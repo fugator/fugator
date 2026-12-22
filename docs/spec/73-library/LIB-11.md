@@ -57,11 +57,10 @@ def type_compared(node, t):
 
 
 def compared_type(head, args, node, t):
-    a, b = args
-    if t.expect(a, b, node.line, head):
-        ordering(a, node, t)
+    if alike(args, node, t):
+        ordering(args[0], node, t)
         if head != '>':
-            equality(a, node, t)
+            equality(args[0], node, t)
     return BOOL
 
 

@@ -32,17 +32,13 @@ Jeder `defop` auf oberster Ebene definiert einen Namen, der im ganzen Programm g
 ```python
 @dataclass
 class TopLevel(Frame):
-    defined: list = field(default_factory=list)     # one Binding per defop on the top level; its place is the defop
+    defined: list = field(default_factory=list)     # one Binding per defop that names something; its place is the defop
 
 
 def top_level(trees):
     """The names the defops on the top level define, around every tree."""
-    frame = TopLevel([])
-    for tree in trees:
-        if is_call(tree) and tree.items[0].text == 'defop' and defop_parts(tree) is not None:
-            name = tree.items[1]
-            frame.defined.append(Binding(name.text, name.line, tree.path, None))    # its only name, in no vector; the binding stands at the name
-    return (frame,) if frame.defined else ()
+    found = [Binding(node.items[1].text, node.items[1].line, node.path, None) for node in definitions(trees, 'defop')]
+    return (TopLevel([], defined=found),) if found else ()    # its only name, in no vector; the binding stands at the name
 
 
 AROUND.append(top_level)
@@ -140,29 +136,35 @@ def param_parts(params):
     return positional, named
 
 
+DEFOP_FAULTS = []         # functions(defop, facts) -> True where a later chapter finds that it is not written as it must be, which they note (chapter 59)
+
+
 @scanner('defop')
 def scan_defop(node, scope, owner, facts):
+    binding = next((b for frame in scope if isinstance(frame, TopLevel) for b in frame.defined if b.place == node.path), None)
+    if binding is not None:
+        facts.bindings.append(binding)
+        facts.note('defop-names', (node, binding))
     if len(node.path) > 1:
         facts.note('nested-defops', node)
-        return
+        return nameless(node, facts)
     parts = defop_parts(node)
     if parts is None:
         facts.malformed.append((node.line, 'defop ist nicht als (defop name [(p Typ) …] -> Typ körper) geschrieben'))
-        return
+        return nameless(node, facts)
     name, params, result, body = parts
-    binding = next(b for frame in scope if isinstance(frame, TopLevel) for b in frame.defined if b.place == node.path)
-    facts.bindings.append(binding)
-    facts.note('defops', (node, binding))
     if options_fault(body) is not None:
         line, text = options_fault(body)
         facts.malformed.append((line, f'defop {name.text}: {text}'))
-        return
+        return nameless(node, facts)
     if param_parts(params) is None:
         facts.malformed.append((node.line, f'die Parameter von {name.text} sind nicht als (p Typ) oder :p (p Typ :default wert) geschrieben'))
-        return
+        return nameless(node, facts)
+    if any(fault(node, facts) for fault in DEFOP_FAULTS):
+        return nameless(node, facts)
+    facts.note('defops', (node, binding))
     if split_options(body) is None:
-        leave_open(facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben, die das Modell nicht kennt')
-        return
+        return unread(node, scope, facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben, die das Modell nicht kennt')
     frame = Frame([Binding(p.items[0].text, p.line, node.path, i) for i, p in enumerate(params) if not is_keyword(p)], len(params))
     facts.bindings.extend(frame.bindings)
     facts.note('defop-bodies', node)

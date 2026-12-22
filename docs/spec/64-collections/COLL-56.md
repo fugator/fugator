@@ -55,6 +55,7 @@ Ob etwas je Element stehen bleibt, sagt [[71-incremental]] über die Liste `STAN
 @rule('COLL-56')
 def key_without_state(facts):
     for node in facts.notes.get('for-eachs', []):
-        if ':key' in each_parts(node)[1] and not has_state(node, facts) and not any(stands(node, facts) for stands in STANDING):
-            yield Finding('W-HINWEIS-01', node.line, 'der Körper hat keinen Zustand, und nichts bleibt je Element stehen; :key ändert hier nichts')
+        with place(facts):
+            if ':key' in each_parts(node)[1] and not has_state(node, facts) and not any(stands(node, facts) for stands in STANDING):
+                yield Finding('W-HINWEIS-01', node.line, 'der Körper hat keinen Zustand, und nichts bleibt je Element stehen; :key ändert hier nichts')
 ```

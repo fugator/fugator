@@ -34,7 +34,7 @@ Satz N13a ([[ADR-0094]], P1). Sechs Eckpunkte sind zwei Dreiecke:
 def type_mesh(node, t):
     def typed(args):
         vertex = t.var(node.line)
-        t.expect(list_type(vertex), args[0], node.line, 'mesh')
+        t.expect(list_type(vertex), args[0], node.items[1], 'mesh')
         vertex_of(vertex, node, t)
         return Con(MESH, (vertex,))
     return library_typed('mesh', node, t, 1, 1, typed)

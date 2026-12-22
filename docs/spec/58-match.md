@@ -49,7 +49,7 @@ def scan_match(node, scope, owner, facts):
     parts = match_parts(node)
     if parts is None:
         facts.malformed.append((node.line, 'match ist nicht als (match wert (muster ausdruck) …) geschrieben'))
-        return
+        return apart(node, (), scope, owner, facts)
     value, branches = parts
     scan(value, scope, owner, facts)
     facts.note('matches', node)
@@ -114,18 +114,16 @@ Ein Literal im Payload ist ein Literal im Muster ([[MATCH-01]]), auch an der ers
 def type_match(node, t):
     """The value has the type of the cases in its patterns (MATCH-04); the branches get their type together, the one
     the match has (TYPE-04); a branch that is missing is a hole (MATCH-06)."""
-    if match_parts(node) is None:
-        return ANY                                        # E-FORM-03 (MATCH-09)
     value, branches = match_parts(node)
-    got, result = type_of(value, t), t.var(node.line)
+    got, result, fit = type_of(value, t), t.var(node.line), True
     for k, (pattern, expression) in enumerate(branches):
         place = branch_place(node, k)
         names = iter(range(len(pattern_names(pattern))))
         pattern_type(pattern, got, place, names, t)
-        t.expect(result, type_of(expression, t), expression.line, 'die Zweige des match')
+        fit = t.expect(result, type_of(expression, t), expression, 'die Zweige des match') and fit
     t.unknown_beside([e for _, e in branches], node.line, 'die Zweige des match')
     t.known(got, lambda: covered(node, got, t))
-    return no_function(result, node, t)
+    return no_function(result, node, t) if fit else ANY   # where the branches do not fit, only that (TYPE-25)
 
 
 def pattern_type(pattern, got, place, names, t):
@@ -153,7 +151,7 @@ def pattern_type(pattern, got, place, names, t):
             return
         else:
             whole, payload = Con(enum), t.facts.notes['payloads'][case]
-        if not t.expect(got, whole, pattern.line, f'der Fall {case}', 'E-MUSTER-02'):
+        if not t.expect(got, whole, pattern, f'der Fall {case}', 'E-MUSTER-02'):
             payload = [ANY] * len(payload)
         if len(pattern.items) - 1 != len(payload):
             t.report('E-MUSTER-02', pattern.line, f'{case} hat {len(payload)} Teile im Payload')

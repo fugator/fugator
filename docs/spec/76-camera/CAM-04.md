@@ -54,7 +54,7 @@ def type_camera(node, t):
     if parts is None:
         return ANY
     for word, value in parts[1].items():
-        t.expect(CAMERA_FIELDS[word[1:]], type_of(value, t), value.line, f'{word} von camera')
+        t.expect(CAMERA_FIELDS[word[1:]], type_of(value, t), value, f'{word} von camera')
     return CAMERA
 
 

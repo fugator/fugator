@@ -50,7 +50,7 @@ def seconds_type(arg, node, t):
         return FLOAT
     if numeric(a):
         return DURATION
-    return mismatched('seconds', a, node, t)
+    return mismatched('seconds', a, node.items[1], t)
 
 
 @form('seconds')

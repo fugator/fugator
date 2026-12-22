@@ -79,10 +79,9 @@ def scan_prev(node, scope, owner, facts):
     items = node.items
     if len(items) < 2:
         facts.malformed.append((node.line, 'prev ohne Ausdruck'))
-        return
+        return apart(node, (), scope, owner, facts)
     if len(items) > 3:
-        leave_open(facts, 'rewrites', f'prev mit Optionen in Zeile {node.line}')
-        return
+        return unread(node, scope, facts, 'rewrites', f'prev mit Optionen in Zeile {node.line}')
     target, unclear = None, False
     if is_name(items[1]) or begins_with_name(items[1]):  # as a bare name or a field path (LET-03, LET-07)
         target = resolve(items[1], scope, owner, True)
@@ -90,9 +89,12 @@ def scan_prev(node, scope, owner, facts):
     else:
         scan(items[1], scope, owner, facts)
         unclear = is_blank(items[1]) or is_field_path(items[1])
-    facts.note('prevs', PrevNote(node.line, node.path, target, items[2] if len(items) == 3 else None, unclear))
-    for start in items[2:]:
-        scan(start, scope, owner, facts)
+    if len(items) == 2:                                  # like a hole (FIND-12), but what stands in it is read
+        facts.note('startless', node)
+        facts.notes.setdefault('apart', {})[node.path] = items[1:]
+        return
+    facts.note('prevs', PrevNote(node.line, node.path, target, items[2], unclear))
+    scan(items[2], scope, owner, facts)
 
 
 def unnamed(p):
@@ -102,7 +104,6 @@ def unnamed(p):
 
 @rule('PREV-01')
 def prev_without_start(facts):
-    for p in facts.notes.get('prevs', []):
-        if p.start is None and p.head == 'prev':
-            yield Finding('E-ZUSTAND-02', p.line, 'prev ohne Startwert')
+    for node in facts.notes.get('startless', []):
+        yield Finding('E-ZUSTAND-02', node.line, 'prev ohne Startwert')
 ```

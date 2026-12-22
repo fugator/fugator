@@ -61,12 +61,14 @@ def derive_parts(node):
 
 
 def scan_interface(node, scope, owner, facts):
+    if len(node.items) > 1 and is_name(node.items[1]):
+        facts.note('interface-names', node)
     if len(node.path) > 1:
         facts.note('nested-definitions', node)           # E-FORM-04 (REC-12)
-        return
+        return nameless(node, facts)
     if interface_parts(node) is None:
         facts.malformed.append((node.line, 'definterface ist nicht als (definterface Name [t] (methode [(p Typ) …] -> Typ) …) geschrieben'))
-        return
+        return nameless(node, facts)
     if not one_parameter(node):
         leave_open(facts, 'NR-41', f'die Typparameter von {node.items[1].text} in Zeile {node.line}')
         return
@@ -77,11 +79,11 @@ def scan_interface(node, scope, owner, facts):
 def scan_instance(node, scope, owner, facts):
     if len(node.path) > 1:
         facts.note('nested-definitions', node)
-        return
+        return apart(node, (), scope, owner, facts)
     parts = instance_parts(node)
     if parts is None:
         facts.malformed.append((node.line, 'instance ist nicht als (instance Name Typ (methode [p …] körper) …) geschrieben'))
-        return
+        return apart(node, (), scope, owner, facts)
     facts.note('instance-forms', node)
     for m, params, body in parts[2]:
         frame = Frame([Binding(p.text, p.line, m.path, i) for i, p in enumerate(params) if is_name(p)], len(params))
@@ -93,14 +95,14 @@ def scan_instance(node, scope, owner, facts):
 def scan_derive(node, scope, owner, facts):
     if len(node.path) > 1:
         facts.note('nested-definitions', node)
-        return
+        return apart(node, (), scope, owner, facts)
     if len(node.items) > 3 and all(is_name(i) for i in node.items[1:]):
         leave_open(facts, 'library', f'derive mit mehreren Interfaces in Zeile {node.line}')    # NM
         facts.note('derives-many', node)
         return
     if derive_parts(node) is None:
         facts.malformed.append((node.line, 'derive ist nicht als (derive Interface Typ) geschrieben'))
-        return
+        return apart(node, (), scope, owner, facts)
     facts.note('derives', node)
 
 
@@ -193,7 +195,7 @@ def lookup_method(name, scope, in_prev):
 
 
 def interface_names(facts):
-    return [(node.items[1], 'interface', None) for node in facts.notes.get('interfaces', [])]
+    return [(node.items[1], 'interface', None, node.line) for node in facts.notes.get('interface-names', [])]
 
 
 AROUND.append(method_names)
@@ -253,7 +255,7 @@ def declare_where(t):
         for iface, var in where_parts(value) or ():
             if iface.text not in interfaces_of(t) and iface.text not in [i for i, typ in LIBRARY_INSTANCES]:
                 leave_open(t.facts, 'library', f'das Interface {iface.text} in Zeile {iface.line}')
-            elif var.text in t.signatures[b].rigid:          # else E-FORM-03 (IFACE-17)
+            else:
                 t.signatures[b].where.append((iface.text, var.text))
 
 
@@ -267,12 +269,26 @@ def where_parts(value):
     return [(w.items[0], w.items[1]) for w in value.items]
 
 
-def where_written(facts):
-    """:where carries a vector of (Interface t) (kern 2 Nr. 2); else E-FORM-03 (IFACE-06)."""
-    for node, b in facts.notes.get('defops', []):
-        value = option_value(node, ':where')
-        if value is not None and where_parts(value) is None:
-            facts.malformed.append((node.line, f':where von {b.name} ist nicht als [(Interface t) …] geschrieben'))
+def where_fault(node, facts):
+    """:where carries a vector of (Interface t) (kern 2 Nr. 2), else E-FORM-03 (IFACE-06), and each t stands in the type
+    of a parameter or in the result (IFACE-17)."""
+    value = option_value(node, ':where')
+    if value is None:
+        return False
+    if where_parts(value) is None:
+        facts.malformed.append((node.line, f':where von {node.items[1].text} ist nicht als [(Interface t) …] geschrieben'))
+        return True
+    name, params, result, body = defop_parts(node)
+    shown = {n.text for typ in [p.items[1] for part in param_parts(params) for p in part_nodes(part)] + [result] for n in lower_names(typ)}
+    unbound = [var for iface, var in where_parts(value) if var.text not in shown]
+    for var in unbound:
+        facts.note('where-unbound', (node, var))
+    return bool(unbound)
+
+
+def part_nodes(part):
+    """The parameters as they are written, of the positional or of the named ones (param_parts)."""
+    return [p[1] if isinstance(p, tuple) else p for p in part]
 
 
 def declare_instances(t):
@@ -410,10 +426,10 @@ def define_instances(t):
                 continue
             for i, p in enumerate(params):
                 t.own[t.binding(m.path, i)] = substituted(sig.positional[i], fresh)
-            t.expect(substituted(sig.result, fresh), body_type(body, t), body[-1].line, f'das Ergebnis von {sig.name}')
+            t.expect(substituted(sig.result, fresh), body_type(body, t), body[-1], f'das Ergebnis von {sig.name}')
 
 
-AFTER.append(where_written)
+DEFOP_FAULTS.append(where_fault)
 EQUALITY.append(variable_equality)
 ORDER.append(variable_order)
 VALUED.append(':where')

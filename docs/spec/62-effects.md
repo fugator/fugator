@@ -58,11 +58,10 @@ def stop_at_target(node, target, facts, scope=()):
 @scanner('send')
 def scan_send(node, scope, owner, facts):
     if len(node.items) != 4 or text_of(node.items[2]) != '->':
-        leave_open(facts, 'signatures', f'send in Zeile {node.line} ist nicht (send wert -> ziel)')
-        return                                           # what stands under it is not read
+        return unread(node, scope, facts, 'signatures', f'send in Zeile {node.line} ist nicht (send wert -> ziel)')
     if not is_name(node.items[3]):
         facts.malformed.append((node.line, f'hinter -> steht {text_of(node.items[3])}, kein Name eines Ziels'))
-        return
+        return apart(node, node.items[1:2], scope, owner, facts)
     scan(node.items[1], scope, owner, facts)
     facts.note('sends', (node, node.items[3].text))
     facts.note('effects', node)
@@ -224,8 +223,8 @@ def type_when_effect(node, t):
     if len(args) != 2:
         t.report('E-AUFRUF-01', node.line, f'when mit {len(args)} Argumenten')
         return UNIT_TYPE
-    t.expect(BOOL, args[0], node.items[1].line, 'die Bedingung von when')
-    t.expect(UNIT_TYPE, args[1], node.items[2].line, 'die Wirkung von when')
+    t.expect(BOOL, args[0], node.items[1], 'die Bedingung von when')
+    t.expect(UNIT_TYPE, args[1], node.items[2], 'die Wirkung von when')
     return UNIT_TYPE
 ```
 

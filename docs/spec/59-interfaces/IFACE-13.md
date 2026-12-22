@@ -27,8 +27,8 @@ N22 zu P8 ([[ADR-0063]]). ADR-0040 sagt es nur von zwei `defop`; ein Aufruf sieh
 ```python
 @rule('IFACE-13')
 def defop_and_method(facts):
-    for node, b in facts.notes.get('defops', []):
-        for name in methods_of(facts):
-            if name.text == b.name:
-                yield Finding('E-NAME-02', max(name.line, node.line), f"'{b.name}' ist ein defop und eine Methode")
+    for node, b in facts.notes.get('defop-names', []):
+        for method in methods_of(facts):
+            if method.items[0].text == b.name:
+                yield Finding('E-NAME-02', max(method.line, node.line), f"'{b.name}' ist ein defop und eine Methode")
 ```

@@ -377,7 +377,7 @@ def readback_parts(node):
 def scan_readback(node, scope, owner, facts):
     if len(node.items) < 2:
         facts.malformed.append((node.line, 'readback ohne Wert'))
-        return
+        return apart(node, (), scope, owner, facts)
     g, start, options = readback_parts(node)
     if options is None:
         leave_open(facts, 'raster-signatures', f'readback in Zeile {node.line} mit einer Angabe, die kein Text nennt')
@@ -399,8 +399,6 @@ def type_readback(node, t):
     """The type of a readback: what it reads gets its type, which the checker does not know for a value on the GPU
     (box raster-signatures in 67-rasters); the readback is a prev, and its start value alone gives it its type
     (PREV-07). A number literal without a point there is an Int (PREV-08)."""
-    if not any(n.path == node.path for n in t.facts.notes.get('readbacks', [])):
-        return ANY
     start = readback_parts(node)[1]
     t.give_up(*[type_of(a, t) for a in node.items[1:] if a is not start])     # a keyword has the type Keyword (TYPE-19)
     if start is None:

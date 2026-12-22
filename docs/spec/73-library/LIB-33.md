@@ -68,10 +68,10 @@ def vector_pair(head, a, b, node, t):
         return None
     if A == B:
         return A
-    whole, number = (A, b) if isinstance(A, Con) and A.name in COMPONENTWISE else (B, a)
+    whole, number, k = (A, b, 1) if isinstance(A, Con) and A.name in COMPONENTWISE else (B, a, 0)
     if not numeric(seen(number, t)):
         return None
-    t.expect(COMPONENTWISE[whole.name][0], number, node.line, f'eine Zahl neben {whole.name}')
+    t.expect(COMPONENTWISE[whole.name][0], number, argument(node, k), f'eine Zahl neben {whole.name}')
     return whole
 
 

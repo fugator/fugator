@@ -35,14 +35,13 @@ Die Typen nimmt der Prüfer aus dem Slot, der das Element bekommt, sonst, sobald
 def type_stroke_fields(typed, element, vertex, node, t):
     wants = {'curve': Con(CURVE, (vertex,)), 'width': FLOAT, 'color': COLOR, 'id': t.var(node.line)}
     for name, want in wants.items():
-        if ':' + name in typed:
-            t.expect(fn_type([element], want), typed[':' + name], node.line, f':{name} von draw-strokes')
+        expect_option(fn_type([element], want), typed, ':' + name, node, t)
 
     def check():
         whole = seen(element, t)
         fields = t.facts.notes['fields'].get(whole.name, {}) if is_record(whole, t) else {}
         for name, want in wants.items():
             if ':' + name not in typed and name in fields:
-                t.expect(want, fields[name], node.line, f'das Feld {name} des Elements von draw-strokes')
+                t.expect(want, fields[name], node, f'das Feld {name} des Elements von draw-strokes')
     t.known(element, check)
 ```

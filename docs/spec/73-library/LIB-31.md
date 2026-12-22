@@ -85,8 +85,8 @@ def type_build(node, t):
     head = node.items[0].text
     whole = BUILDS[head]
     kind, n = COMPONENTWISE[whole.name]
-    return library_typed(head, node, t, 1, None, lambda args: waiting_type(node, t, args, lambda: built_type(head, whole, kind, n, args, node, t),
-                                                                           lambda k, x: x == kind or isinstance(x, Var) or of_kind(x, kind)))
+    return library_typed(head, node, t, 1, None, lambda args: built_type(head, whole, kind, n, args, node, t),
+                         lambda k, x: isinstance(x, Var) or x == kind or of_kind(x, kind))
 
 
 def of_kind(typ, kind):
@@ -100,10 +100,9 @@ def built_type(head, whole, kind, n, args, node, t):
         got = seen(a, t)
         if of_kind(got, kind):
             count += COMPONENTWISE[got.name][1]
-        elif t.expect(kind, a, item.line, f'eine Komponente von {head}'):
-            count += 1
         else:
-            return whole
+            t.expect(kind, a, item, f'eine Komponente von {head}')
+            count += 1                                   # also where it is not of this kind: that is its only fault
     if count != n and not (len(args) == 1 and count == 1):
         t.report('E-AUFRUF-01', node.line, f'{head} hat {n} Komponenten, nicht {count}')
     return whole

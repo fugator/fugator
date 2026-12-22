@@ -88,7 +88,7 @@ def scan_xfade(node, scope, owner, facts):
     parts = xfade_parts(node)
     if parts is None:
         facts.malformed.append((node.line, 'xfade ist nicht als (xfade gewichte :time t :inactive :freeze (muster k) …) geschrieben'))
-        return
+        return apart(node, (), scope, owner, facts)
     weights, options, branches = parts
     facts.note('xfades', node)
     scan(weights, scope, owner, facts)
@@ -230,19 +230,19 @@ Das erste Argument hat den Typ des Enums, dessen Fälle die Muster nennen; die Z
 ```python
 @typer('xfade')
 def type_xfade(node, t):
-    if xfade_parts(node) is None:
-        return ANY                                        # E-FORM-03 (FADE-22)
     weights, options, branches = xfade_parts(node)
-    got, cases, result = type_of(weights, t), t.var(node.line), t.var(node.line)
+    got, cases, result, fit = type_of(weights, t), t.var(node.line), t.var(node.line), True
     if TIME in options:
-        t.expect(FLOAT, type_of(options[TIME], t), options[TIME].line, ':time von xfade')
+        t.expect(FLOAT, type_of(options[TIME], t), options[TIME], ':time von xfade')
     for pair in branches:
         pattern, expression = pair.items
         pattern_type(pattern, cases, pair.path, iter(range(len(pattern_names(pattern)))), t)
-        t.expect(result, type_of(expression, t), expression.line, 'die Zweige des xfade')
-    t.expect(cases, got, node.line, 'das erste Argument von xfade')
+        fit = t.expect(result, type_of(expression, t), expression, 'die Zweige des xfade') and fit
+    t.expect(cases, got, weights, 'das erste Argument von xfade')
     t.unknown_beside([pair.items[1] for pair in branches], node.line, 'die Zweige des xfade')
     t.known(got, lambda: fading(node, got, cases, branches, t))
+    if not fit:
+        return ANY                                        # only that (TYPE-25)
     lerped(result, node, t)
     return no_function(result, node, t)
 ```

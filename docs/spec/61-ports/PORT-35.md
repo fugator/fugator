@@ -42,5 +42,5 @@ def main_port_type(node, got, t):
     if any(n is node for n in t.facts.notes.get('main-targets', [])):
         target = node.items[3].text
         want = t.facts.notes.setdefault('main-port-types', {}).setdefault(target, got)
-        t.expect(want, got, node.line, f'was main an {target} sendet')
+        t.expect(want, got, node.items[1], f'was main an {target} sendet')
 ```

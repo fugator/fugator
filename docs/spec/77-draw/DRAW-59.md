@@ -55,12 +55,9 @@ SLOTS['draw-strokes'] = {':curve': 'cpu', ':width': 'cpu', ':color': 'cpu', ':id
 def type_stroke_slots(typed, element, value, node, t):
     """:grow gives a Float for the element; :offset a Float for the element, a place and a share; :fragment the value
     of a pixel for f and the element; without :fragment the value is the colour of the stroke (DRAW-69)."""
-    if ':grow' in typed:
-        t.expect(fn_type([element], FLOAT), typed[':grow'], node.line, ':grow von draw-strokes')
-    if ':offset' in typed:
-        t.expect(fn_type([element, VEC2, FLOAT], FLOAT), typed[':offset'], node.line, ':offset von draw-strokes')
-    if ':fragment' in typed:
-        t.expect(fn_type([STROKE_POINT, element], value), typed[':fragment'], node.line, ':fragment von draw-strokes')
-    else:
-        t.expect(value, COLOR, node.line, 'die Farbe des Strichs, der Wert ohne :fragment')
+    expect_option(fn_type([element], FLOAT), typed, ':grow', node, t)
+    expect_option(fn_type([element, VEC2, FLOAT], FLOAT), typed, ':offset', node, t)
+    expect_option(fn_type([STROKE_POINT, element], value), typed, ':fragment', node, t)
+    if ':fragment' not in typed:
+        t.expect(value, COLOR, node, 'die Farbe des Strichs, der Wert ohne :fragment')
 ```

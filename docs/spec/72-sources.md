@@ -291,8 +291,7 @@ def scan_trigger(node, scope, owner, facts):
 @scanner('fired?')
 def scan_fired(node, scope, owner, facts):
     if len(node.items) != 2 or not is_name(node.items[1]):
-        leave_open(facts, 'signatures', f'Zeile {node.line}: fired? ist nicht als (fired? t) geschrieben')
-        return
+        return unread(node, scope, facts, 'signatures', f'Zeile {node.line}: fired? ist nicht als (fired? t) geschrieben')
     facts.note('fired-reads', node)
 
 

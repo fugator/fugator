@@ -50,9 +50,9 @@ def type_fit(node, t):
         return ANY
     (xs,), options = parts
     vertex = t.var(node.line)
-    t.expect(list_type(vertex), type_of(xs, t), node.line, 'fit-curve')
+    t.expect(list_type(vertex), type_of(xs, t), xs, 'fit-curve')
     vertex_of(vertex, node, t)
-    t.expect(FLOAT, type_of(options[':tolerance'], t), node.line, ':tolerance von fit-curve')
+    t.expect(FLOAT, type_of(options[':tolerance'], t), options[':tolerance'], ':tolerance von fit-curve')
     return Con(CURVE, (vertex,))
 
 

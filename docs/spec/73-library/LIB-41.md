@@ -48,10 +48,7 @@ library_calls('rgb')
 
 @typer('rgb')
 def type_rgb(node, t):
-    args = library_types('rgb', node, t, 3, 3)
-    for a in args or ():
-        t.expect(FLOAT, a, node.line, 'rgb')
-    return COLOR if args is not None else ANY
+    return library_each('rgb', node, t, 3, 3, FLOAT, COLOR)
 
 
 @form('rgb')

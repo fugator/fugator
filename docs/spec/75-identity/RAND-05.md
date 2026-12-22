@@ -99,8 +99,8 @@ def hashed(typ, t):
 def hash_typed(head, node, t, least, result):
     """The type of a call of hash, hash-float or random: each argument a type hash computes from, else E-TYP-09."""
     args = library_types(head, node, t, least, None)
-    for a in args or ():
-        t.known(a, lambda a=a: hashed(seen(a, t), t) or seen(a, t) == ANY or mismatched(head, seen(a, t), node, t))
+    for a, item in zip(args or (), node.items[1:]):
+        t.known(a, lambda a=a, item=item: hashed(seen(a, t), t) or seen(a, t) == ANY or mismatched(head, seen(a, t), item, t))
     return ANY if args is None else result
 
 

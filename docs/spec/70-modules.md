@@ -119,19 +119,18 @@ def carried(module):
     out = []
     for t in module.forms:
         head = t.items[0].text if is_call(t) else None
-        if head == 'defop' and defop_parts(t) is not None:
-            out.append((t.items[1].text, 'defop', None))
-        elif head == 'defisland':
-            out += [(n, 'island', None) for n in written_islands([t])]
-        elif head == 'defrecord' and record_parts(t) is not None:
-            out.append((t.items[1].text, 'type', None))
-        elif head == 'defenum' and enum_parts(t) is not None:
-            name, cases = enum_parts(t)
-            out += [(name.text, 'type', None)] + [(c.text, 'case', name.text) for c, payload in cases]
+        if head not in CARRIED or len(t.items) < 2 or not is_name(t.items[1]):
+            continue
+        name = t.items[1].text                            # also where the definition is not written as it must be (FIND-11)
+        out.append((name, CARRIED[head], None))
+        if head == 'defenum' and enum_parts(t) is not None:
+            out += [(c.text, 'case', name) for c, payload in enum_parts(t)[1]]
         elif head == 'definterface' and interface_parts(t) is not None:
-            name, params, methods = interface_parts(t)
-            out += [(name.text, 'interface', None)] + [(m.items[0].text, 'method', name.text) for m, ps, r in methods]
+            out += [(m.items[0].text, 'method', name) for m, params, result in interface_parts(t)[2]]
     return out
+
+
+CARRIED = {'defop': 'defop', 'defisland': 'island', 'defrecord': 'type', 'defenum': 'type', 'definterface': 'interface'}
 
 
 def private(module):
@@ -431,8 +430,8 @@ SCANNERS['use'] = scan_module
 
 
 def module_of(tree, facts):
-    """The module in which a form on the top level of the program stands."""
-    return next(m for m in facts.modules.program if tree.path in m.places)
+    """The module in which a form of the program stands."""
+    return next(m for m in facts.modules.program if tree.path[:1] in m.places)
 
 
 def own_words(m, form):

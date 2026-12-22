@@ -83,10 +83,9 @@ def written_as_type(node, scope, owner, facts):
 def scan_operation(node, scope, owner, facts):
     head = node.items[0].text
     parts = call_parts(node)
-    if parts is None:
-        return                                           # E-AUFRUF-01 (DEFOP-34): nothing under it is read
-    args, options = parts
-    facts.note('operations', node)
+    args, options = parts or ([a for a in node.items[1:] if not is_keyword(a)], {})    # None is E-AUFRUF-01 (take)
+    if parts is not None:
+        facts.note('operations', node)
     facts.notes.setdefault('delegates', []).extend(args[i].path for i in OPERATIONS[head][2] if i < len(args))
     if ':init' in options:
         facts.note('delegates', options[':init'].path)
@@ -123,7 +122,18 @@ Die Typen der Operationen nimmt der Prüfer aus den Sätzen, die sie nennen ([[A
 ```python
 def element_type(collection, node, t):
     """The element type of a collection, once its type is known (N23)."""
-    return element_of(collection, node, t, t.var(node.line))
+    return element_of(collection, node, t, t.var(node.line, left=WAITS))
+
+
+def argument(node, k):
+    """The k-th argument of a call, from 0; the call itself where it has none."""
+    return node.items[k + 1] if k + 1 < len(node.items) else node
+
+
+def expect_option(want, options, word, node, t):
+    """The value of an option of a call, where it names it, has this type."""
+    if word in options:
+        t.expect(want, options[word], call_parts(node)[1][word], word)
 
 
 def take(node, t, words=()):
@@ -133,6 +143,7 @@ def take(node, t, words=()):
     parts = call_parts(node)
     if parts is None:
         t.report('E-AUFRUF-01', node.line, f'{head} mit einer Angabe ohne Wert oder zweimal')
+        each_alone([a for a in node.items[1:] if not is_keyword(a) and not written_type_arg(a, t)], t)
         return None
     args, options = parts
     count, known, _ = OPERATIONS[head]
@@ -185,51 +196,52 @@ def type_operation(node, t):
     if head == 'list':
         return items_type(args, node, t)
     if head == 'range':
-        t.expect(INT, args[0] or ANY, node.line, 'range')
-        t.expect(INT, options.get(':max', INT), node.line, ':max')
+        t.expect(INT, args[0] or ANY, argument(node, 0), 'range')
+        expect_option(INT, options, ':max', node, t)
         return list_type(INT)
     if head == 'bounded':
-        t.expect(INT, args[1] or ANY, node.line, 'die Grenze von bounded')
-        t.expect(list_type(t.var(node.line)), args[0] or ANY, node.line, 'bounded')
+        t.expect(INT, args[1] or ANY, argument(node, 1), 'die Grenze von bounded')
+        t.expect(list_type(t.var(node.line)), args[0] or ANY, argument(node, 0), 'bounded')
         return args[0] or ANY
     if head == 'append':
         return type_append(args, node, t)
     if head in ('filter', 'fold'):
-        xs = args[0] if head == 'filter' else args[1]
-        e = element_type(xs or ANY, node, t)
+        k = 0 if head == 'filter' else 1
+        e = element_type(args[k] or ANY, argument(node, k), t)
         if head == 'filter':
-            t.expect(fn_type([e], BOOL), args[1] or ANY, node.line, 'der Delegate von filter')
-            return xs or ANY
-        t.expect(fn_type([args[0], e], args[0]), args[2] or ANY, node.line, 'der Delegate von fold')
+            t.expect(fn_type([e], BOOL), args[1] or ANY, argument(node, 1), 'der Delegate von filter')
+            return args[0] or ANY
+        t.expect(fn_type([args[0], e], args[0]), args[2] or ANY, argument(node, 2), 'der Delegate von fold')
         return args[0]
     if head in ('iterate', 'iterate-all'):
-        t.expect(INT, args[1] or ANY, node.line, f'die Schrittzahl von {head}')
-        t.expect(fn_type([args[0], INT], args[0]), args[2] or ANY, node.line, f'der Delegate von {head}')
-        t.expect(INT, options.get(':max', INT), node.line, ':max')
+        t.expect(INT, args[1] or ANY, argument(node, 1), f'die Schrittzahl von {head}')
+        t.expect(fn_type([args[0], INT], args[0]), args[2] or ANY, argument(node, 2), f'der Delegate von {head}')
+        expect_option(INT, options, ':max', node, t)
         return list_type(args[0]) if head == 'iterate-all' else args[0]
     if head == 'iterate-until':
-        t.expect(fn_type([args[0], INT], args[0]), args[1] or ANY, node.line, 'der Schritt von iterate-until')
-        t.expect(fn_type([args[0]], BOOL), args[2] or ANY, node.line, 'die Bedingung von iterate-until')
-        t.expect(INT, options.get(':max', INT), node.line, ':max')
+        t.expect(fn_type([args[0], INT], args[0]), args[1] or ANY, argument(node, 1), 'der Schritt von iterate-until')
+        t.expect(fn_type([args[0]], BOOL), args[2] or ANY, argument(node, 2), 'die Bedingung von iterate-until')
+        expect_option(INT, options, ':max', node, t)
         return args[0]
-    e = element_type(args[0] or ANY, node, t)                         # the aggregates
+    e = element_type(args[0] or ANY, argument(node, 0), t)            # the aggregates
     if head == 'count':
         return INT
     if head in ('any', 'all'):
-        t.expect(BOOL, e, node.line, head)
+        t.expect(BOOL, e, argument(node, 0), head)
         return BOOL
-    t.expect(t.var(node.line, number=True), e, node.line, head)
-    t.expect(e, options.get(':else', e), node.line, ':else')
+    t.expect(t.var(node.line, number=True), e, argument(node, 0), head)
+    expect_option(e, options, ':else', node, t)
     return e
 
 
 def items_type(args, node, t):
     """A list written out: its elements have one type (COLL-05), and a function is no element (FN-27)."""
-    e, items = t.var(node.line), node.items[1:] if node.open == '(' else node.items
+    items = node.items[1:] if node.open == '(' else node.items
+    e = t.var(node.line, left=None if items else 'empty')
     t.unknown_beside(items, node.line, 'die Elemente der Liste')
     for a, item in zip(args, items):
-        t.expect(e, a, item.line, 'ein Element der Liste')
-    no_function(list_type(e), node, t, 'E-FUNKTION-02', 'hat eine Funktion als Element')
+        if t.expect(e, a, item, 'ein Element der Liste'):
+            no_function(a, t.origin(item), t, 'E-FUNKTION-02')
     return list_type(e)
 
 
@@ -239,8 +251,8 @@ TYPERS['['] = lambda node, t: items_type([type_of(item, t) for item in node.item
 def type_append(args, node, t):
     """append: a collection to a list or a pool, both of one element type (COLL-22, COLL-24, COLL-27)."""
     xs, ys = args
-    e = element_type(xs or ANY, node, t)
-    t.expect(e, element_type(ys or ANY, node, t), node.line, 'die Elemente von append')
+    e = element_type(xs or ANY, argument(node, 0), t)
+    t.expect(e, element_type(ys or ANY, argument(node, 1), t), argument(node, 1), 'die Elemente von append')
     return xs or ANY
 
 
@@ -251,12 +263,12 @@ def type_pool(node, t):
         return ANY                                        # E-AUFRUF-01 (take)
     args, options = got
     if not written_type_arg(node.items[1], t):
-        t.report('E-TYP-03', node.line, 'am Kopf des Pools steht kein Typ')
+        t.report('E-TYP-03', node.items[1].line, 'am Kopf des Pools steht kein Typ')
         return ANY
     e = type_from(node.items[1], t)
-    fixed_size(e, node, t)
-    t.expect(INT, options.get(':capacity', INT), node.line, ':capacity')
-    t.expect(fn_type([INT], e), options.get(':init', fn_type([INT], e)), node.line, ':init')
+    fixed_size(e, node.items[1], t)
+    expect_option(INT, options, ':capacity', node, t)
+    expect_option(fn_type([INT], e), options, ':init', node, t)
     overflow = call_parts(node)[1].get(':overflow')
     if overflow is not None and text_of(overflow) != ':ring':
         leave_open(t.facts, 'library', f':overflow {text_of(overflow)} in Zeile {node.line}')    # T4: which keywords, the library says

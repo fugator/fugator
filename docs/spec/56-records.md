@@ -117,15 +117,11 @@ class TypeNames(Frame):
 
 
 def type_names(trees):
-    """One binding per record and per case on the top level; a record's lies at its defrecord, a case's at its
-    defenum with its number among the cases."""
-    found = []
+    """One binding per record that names itself and per case on the top level; a record's lies at its defrecord, a case's
+    at its defenum with its number among the cases."""
+    found = [Binding(node.items[1].text, node.items[1].line, node.path, None) for node in definitions(trees, 'defrecord')]
     for tree in trees:
-        head = tree.items[0].text if is_call(tree) else None
-        if head == 'defrecord' and record_parts(tree) is not None:
-            name = record_parts(tree)[0]
-            found.append(Binding(name.text, name.line, tree.path, None))
-        if head == 'defenum' and enum_parts(tree) is not None:
+        if is_call(tree) and tree.items[0].text == 'defenum' and enum_parts(tree) is not None:
             found += [Binding(c.text, c.line, tree.path, k) for k, (c, payload) in enumerate(enum_parts(tree)[1])]
     return (TypeNames([], defined=found),) if found else ()
 
@@ -145,35 +141,33 @@ LOOKUPS.append(lookup_type_name)       # after let and defop: a let of the same 
 
 
 def scan_type_definition(node, scope, owner, facts):
+    if len(node.items) > 1 and is_name(node.items[1]):
+        facts.note('type-definitions', node)
+    facts.bindings.extend(b for frame in scope if isinstance(frame, TypeNames) for b in frame.defined if b.place == node.path)
     if len(node.path) > 1:
         facts.note('nested-definitions', node)           # E-FORM-04 (REC-12)
-        return
+        return nameless(node, facts)
     head = node.items[0].text
-    parts = record_parts(node) if head == 'defrecord' else enum_parts(node)
-    if parts is None:
+    if (record_parts(node) if head == 'defrecord' else enum_parts(node)) is None:
         facts.malformed.append((node.line, f'{head} ist nicht so geschrieben, wie kern 2 Nr. 3 und 4 es zeigen'))
-        return
-    facts.note('type-definitions', node)
-    facts.bindings.extend(b for frame in scope if isinstance(frame, TypeNames) for b in frame.defined if b.place == node.path)
+        nameless(node, facts)
 
 
 SCANNERS['defrecord'] = scan_type_definition
 SCANNERS['defenum'] = scan_type_definition
 
 
-TYPE_NAMES = []           # functions(facts) -> (name, kind, None) for each interface the program defines (chapter 59)
+TYPE_NAMES = []           # functions(facts) -> (name, kind, None, line) for each interface the program defines (chapter 59)
 
 
 def type_names_of(facts):
-    """(name, kind, enum) for each record, enum and case on the top level, in the order of the text, and what chapter 59 adds;
-    enum is the name of the enum of a case, else None."""
+    """(name, kind, enum, line) for each record, enum and case that a definition names, in the order of the text, and what
+    chapter 59 adds; enum is the name of the enum of a case, else None; the line is that of the definition (FIND-07)."""
     out = []
     for node in facts.notes.get('type-definitions', []):
-        if node.items[0].text == 'defrecord':
-            out.append((node.items[1], 'record', None))
-        else:
-            name, cases = enum_parts(node)
-            out += [(name, 'enum', None)] + [(c, 'case', name.text) for c, payload in cases]
+        out.append((node.items[1], 'record' if node.items[0].text == 'defrecord' else 'enum', None, node.line))
+        if node.items[0].text == 'defenum' and node.path not in facts.notes.get('apart', {}):
+            out += [(c.items[0], 'case', node.items[1].text, c.line) for c in node.items[2:]]
     return out + [entry for more in TYPE_NAMES for entry in more(facts)]
 ```
 
@@ -266,7 +260,7 @@ def build_record(name, call, t):
             got = type_of(a, t)
             if given is not None:
                 word = args[k - 1].text[1:]
-                t.expect(fields[word], got, a.line, f'das Feld {word} von {name}')
+                t.expect(fields[word], got, a, f'das Feld {word} von {name}')
             else:
                 t.give_up(got)
     if given is None or len(given) != len(fields):
@@ -285,7 +279,7 @@ def build_case(case, call, t):
         t.give_up(*args)
     else:
         for want, got, a in zip(payload, args, parts):
-            t.expect(want, got, a.line, f'der Payload von {case}')
+            t.expect(want, got, a, f'der Payload von {case}')
     return Con(defined_in(t.facts).cases[case])
 
 
@@ -435,7 +429,7 @@ def type_with(node, t):
                 unify(ANY, typ, t.trail)                  # what meets a type only the library knows is fixed by nothing else
             return
         if not is_record(whole, t):
-            t.report('E-TYP-09', node.line, f'with braucht einen Record, nicht {show_type(whole)}')
+            t.report('E-TYP-09', t.origin(args[0]).line, f'with braucht einen Record, nicht {show_type(whole)}')
             return
         fields = t.facts.notes['fields'][whole.name]
         if pairs_of(args[1:], [':' + f for f in fields]) is None:
@@ -444,7 +438,7 @@ def type_with(node, t):
             return
         for a, word, typ in values:
             name = word.text[1:]
-            t.expect(fields[name], typ, a.line, f'das Feld {name} von {whole.name}')
+            t.expect(fields[name], typ, a, f'das Feld {name} von {whole.name}')
     t.known(got, check)
     return got
 ```
