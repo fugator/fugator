@@ -153,7 +153,12 @@ impl Checker<'_, '_> {
                 let alike = a.anchor == b.anchor
                     && match (self.now(a.given), self.now(b.given)) {
                         (Given::Typed(Type::Number(_)), Given::Typed(Type::Number(_))) => true,
-                        (Given::Typed(a), Given::Typed(b)) => a == b,
+                        (Given::Typed(a), Given::Typed(b)) if a == b => true,
+                        // Of two functions a call fixes the one it means.
+                        (Given::Typed(a), Given::Typed(b)) => {
+                            let mut sure = |t| !self.types.is_open(t) && !self.types.is_function(t);
+                            sure(a) && sure(b) && self.can_be_one(a, b)
+                        }
                         _ => false,
                     };
                 if !alike {
