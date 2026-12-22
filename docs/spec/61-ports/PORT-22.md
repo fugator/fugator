@@ -96,9 +96,16 @@ Ein `:init`, das ein `Stored` liest, liest ([[65-stored]]):
 (port a o)
 ```
 
+Ein Name, den das Programm bindet, meint die Bindung ([[LET-08]]). Heißt eine eigene Funktion `random`, liest ihr Aufruf nichts:
+
+```fuga clean value=2,1,1
+(defisland a :tick 60 :out [(n Int :init (let [random (fn [x] (+ x 1))] (random 1)))] (send 1 -> n))
+(port a n)
+```
+
 ## Modell
 
-Was liest oder wirkt, sucht der Prüfer im `:init` selbst und in den Operatoren, die es aufruft (`in_body` in [[52-defop]]): `port`, `control`, `stored`, `send`, `emit`, `Save` ([[65-stored]]), die Namen `tick-rate`, `tick-dt` und `now` und `(entered?)`. Zustand sucht er im `:init` selbst an den Orten, an denen eine Zelle entsteht, und an jedem Aufruf eines Operators, der nach [[DEFOP-19]] Zustand hat (`DERIVED` in [[20-expressions]]).
+Was liest oder wirkt, sucht der Prüfer im `:init` selbst und in den Operatoren, die es aufruft (`in_body` in [[52-defop]]): `port`, `control`, `stored`, `send`, `emit`, `Save` ([[65-stored]]), die Namen `tick-rate`, `tick-dt` und `now` und `(entered?)`. Zustand sucht er im `:init` selbst an den Orten, an denen eine Zelle entsteht, und an jedem Aufruf eines Operators, der nach [[DEFOP-19]] Zustand hat (`DERIVED` in [[20-expressions]]). Was außer `(entered?)` liest, gibt er mit Zeile und Namen auch an die Methoden weiter (`READERS` in [[52-defop]], [[PURE-22]]).
 
 ```python
 def effect_places(facts):
@@ -106,13 +113,21 @@ def effect_places(facts):
     return [n.path for t in facts.top for n in inside(t) if is_call(n) and n.items[0].text in ('send', 'emit', 'Save')]
 
 
-def read_places(facts):
-    """Where the program reads (kern 3 Nr. 8): ports, controls, Stored (65-stored), triggers (SRC-20), the time and
-    the context of the call, also through random and new-id (RAND-07)."""
-    reads = [n.path for t in facts.top for n in inside(t) if is_call(n) and n.items[0].text in (
+def reads_by_name(facts):
+    """Where the program reads ports, controls, Stored (65-stored), triggers (SRC-20) and the time, also through random
+    and new-id (RAND-07): (line, path, what); a name the program binds is none of them (LET-08)."""
+    own = [call.path for call, head in facts.notes.get('calls', []) if head.binding is not None]
+    calls = [(n.line, n.path, text_of(n)) for t in facts.top for n in inside(t) if is_call(n) and n.path not in own and n.items[0].text in (
         'port', 'control', 'stored', 'fired?', 'random', 'random2', 'random3', 'new-id')]
-    context = [n.path for n in facts.notes.get('entered', [])]
-    return reads + context + [u.path for u in facts.uses if u.binding is None and u.name in ('tick-rate',) + TIME]
+    return calls + [(u.line, u.path, u.name) for u in facts.uses if u.binding is None and u.name in ('tick-rate',) + TIME]
+
+
+READERS.append(reads_by_name)
+
+
+def read_places(facts):
+    """Where the program reads (kern 3 Nr. 8), the context of the call through (entered?) included."""
+    return [path for line, path, what in readings(facts)] + [n.path for n in facts.notes.get('entered', [])]
 
 
 def environment_places(facts):
