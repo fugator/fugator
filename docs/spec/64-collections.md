@@ -1141,6 +1141,23 @@ Was ein Operator gibt, hängt auch davon ab, was er sich selbst gibt. Hier gibt 
 (append (f 1) [[2]])
 ```
 
+Passen die Argumente eines Aufrufs nicht zu den Parametern, folgt er ihm nicht: Es bleibt bei dem einen Fehler ([[FIND-16]]), und was an den Parametern ankäme, meldet er nicht:
+
+```fuga finding=E-AUFRUF-01@2
+(let [g (fn [q r] (append q r))]
+  (g (range 2)))
+```
+
+```fuga finding=E-AUFRUF-01@2
+(let [g (fn [q] (append q [1]))]
+  (g (range 2) 3))
+```
+
+```fuga finding=E-AUFRUF-01@2
+(defop g [(q (List Int))] -> (List Int) (append q [1]))
+(g (range 2) :q)
+```
+
 Ein falsch geschriebener Zweig eines `match` hält ihn nicht auf:
 
 ```fuga finding=E-FORM-03@2,E-SAMMLUNG-08@1
