@@ -35,19 +35,19 @@ Was ein Argument ergibt, wird nicht noch einmal gelesen:
 
 ```python
 def pattern_parts(text):
-    """The pattern read from the left: texts and between them the places, None for {} and n for {:.n}; None where a
-    brace is wrong (TEXT-14)."""
+    """The pattern read from the left: texts and between them the places, as '' for {}, '.n' for {:.n} and '0n' for
+    {:0n}; None where a brace is wrong (TEXT-14)."""
     parts, i = [''], 0
     while i < len(text):
-        two = text[i:i + 2]
+        two, how = text[i:i + 2], text[i + 2:i + 4]
         if two in ('{{', '}}'):
             parts[-1] += two[0]
             i += 2
         elif two == '{}':
-            parts += [None, '']
+            parts += ['', '']
             i += 2
-        elif text[i:i + 3] == '{:.' and of_digits(text[i + 3:i + 4]) and text[i + 4:i + 5] == '}':
-            parts += [int(text[i + 3]), '']
+        elif two == '{:' and text[i + 4:i + 5] == '}' and of_digits(how[1]) and (how[0] == '.' or how[0] == '0' < how[1]):
+            parts += [how, '']
             i += 5
         elif text[i] in '{}':
             return None
@@ -67,7 +67,8 @@ def pattern_of(node):
 def eval_format(node, env, run):
     parts, values = pattern_of(node), iter(evaluate(a, env, run) for a in node.items[2:])
     out = parts[0]
-    for places, text in zip(parts[1::2], parts[2::2]):
-        out += (shown(next(values)) if places is None else fixed(next(values), places)) + text
+    for how, text in zip(parts[1::2], parts[2::2]):
+        value = next(values)
+        out += (shown(value) if not how else fixed(value, int(how[1])) if how[0] == '.' else padded(value, int(how[1]))) + text
     return out
 ```

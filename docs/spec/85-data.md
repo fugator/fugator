@@ -20,8 +20,10 @@ Das Kapitel bringt aus dem Paket „Text und Daten“ ([[ADR-0112]]) die Paare, 
 Ein Name dieses Kapitels ist ein Name wie die aus [[73-library]]: Bindet ein `let` oder ein Parameter ihn, ist der Aufruf der Aufruf ihres Werts ([[LET-08]]); nimmt er eine andere Zahl von Argumenten, als seine Regel sagt, ist es `E-AUFRUF-01` ([[DEFOP-34]]). Wo eine Liste erwartet wird und etwas anderes steht, ist es `E-TYP-07` ([[COLL-61]]). Was über eine Liste, eine Map oder eine Kurve läuft oder eine Liste baut, ist nicht klein ([[INCR-17]]), und was eine Liste baut, legt in einem GPU-Körper etwas an ([[GPU-29]]). `at`, `get`, `pair` und `is-none` nehmen nur, was schon da ist.
 
 ```python
-LOOPS.extend(('entries', 'keys', 'values', 'group-by', 'sort-by', 'sort', 'reverse', 'drop', 'set-at', 'contains?', 'distinct', 'points', 'length-of'))
-MADE.extend(('entries', 'keys', 'values', 'group-by', 'sort-by', 'sort', 'reverse', 'drop', 'set-at', 'distinct', 'split'))
+LOOPS.extend(('entries', 'keys', 'values', 'put', 'remove', 'from-entries', 'group-by', 'sort-by', 'sort', 'reverse', 'drop', 'set-at',
+              'contains?', 'distinct', 'points', 'length-of'))
+MADE.extend(('entries', 'keys', 'values', 'put', 'remove', 'from-entries', 'group-by', 'sort-by', 'sort', 'reverse', 'drop', 'set-at',
+             'distinct', 'split', 'chars'))
 
 A_T, B_T, K_T, V_T = Con('a'), Con('b'), Con('k'), Con('v')    # type variables of the signatures below, beside T
 
@@ -95,6 +97,14 @@ def map_of(k, v):
 ![[DATA-17]]
 
 ![[DATA-18]]
+
+![[DATA-41]]
+
+![[DATA-42]]
+
+![[DATA-43]]
+
+![[DATA-44]]
 
 ![[DATA-15]]
 

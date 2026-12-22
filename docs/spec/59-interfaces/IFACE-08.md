@@ -69,9 +69,9 @@ Eine Liste hat `=`, wenn ihre Elemente es haben ([[DATA-38]]); ein Payload aus e
 (= (Nirgends) (Nirgends))
 ```
 
-Was `=` an einem Pool ist, kennt nur die Bibliothek ([[IFACE-12]]), und dort hält das Modell an:
+Was `=` an einer Kurve ist, kennt nur die Bibliothek ([[IFACE-12]]), und dort hält das Modell an:
 
 ```fuga clean open=library
-(defenum Spur (Bei (Pool Int)) (Nirgends))
+(defenum Spur (Bei (Curve Vec2)) (Nirgends))
 (= (Nirgends) (Nirgends))
 ```

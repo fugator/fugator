@@ -33,3 +33,19 @@ Ein Interface, das weder das Programm noch die Menge kennt, kennt nur die Biblio
 (defrecord L (x Float))
 (derive Show L)
 ```
+
+```fuga clean open=library
+(instance Show Int (show [x] x))
+```
+
+```fuga clean open=library
+(defop zeige [(x t)] -> Int :where [(Show t)] 1)
+(zeige 1)
+```
+
+Ob ein Typ, den ein `:where` prüft, sein `=` nur aus der Bibliothek hat, sagt ebenfalls erst sie:
+
+```fuga clean open=library
+(defop gleich [(a t) (b t)] -> Bool :where [(Eq t)] (= a b))
+(let [k (curve [(vec2 0.0 0.0) (vec2 1.0 0.0)])] (gleich k k))
+```

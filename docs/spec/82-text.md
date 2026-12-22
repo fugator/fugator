@@ -12,12 +12,13 @@ needs:
 ---
 # Bibliothek, Teil 2: Text
 
-Das Kapitel bringt aus dem Paket „Text und Daten“ ([[ADR-0112]]), was aus Werten Text macht (`str`, `format`), was an einem Text rechnet (`upper`, `trim`, `join`, `split`, `graphemes`, `drop-last-grapheme`), was aus einem Text eine Zahl liest (`parse-int`, `parse-float`), und wann zwei Texte gleich sind und welcher vorn steht. Paare, Maps und Listen stehen in [[85-data]]; die ersten fünf Regeln gelten für beide Kapitel.
+Das Kapitel bringt aus dem Paket „Text und Daten“ ([[ADR-0112]]), was aus Werten Text macht (`str`, `format`), was an einem Text rechnet (`upper`, `lower`, `trim`, `join`, `split`, `starts-with?`, `chars`, `graphemes`, `drop-last-grapheme`), was aus einem Text eine Zahl liest (`parse-int`, `parse-float`), und wann zwei Texte gleich sind und welcher vorn steht. Paare, Maps und Listen stehen in [[85-data]]; die ersten fünf Regeln gelten für beide Kapitel.
 
 Ein Name dieses Kapitels ist ein Name wie die aus [[73-library]]: Bindet ein `let` oder ein Parameter ihn, ist der Aufruf der Aufruf ihres Werts ([[LET-08]]); nimmt er eine andere Zahl von Argumenten, als seine Regel sagt, ist es `E-AUFRUF-01` ([[DEFOP-34]]). Einen Text zu bauen oder zu durchsuchen ist nie klein ([[INCR-07]], [[INCR-15]]): Er bleibt stehen, solange seine Eingänge gleich sind.
 
 ```python
-LOOPS.extend(('str', 'format', 'upper', 'trim', 'join', 'split', 'parse-int', 'parse-float', 'graphemes', 'drop-last-grapheme'))
+LOOPS.extend(('str', 'format', 'upper', 'trim', 'join', 'split', 'parse-int', 'parse-float', 'graphemes', 'drop-last-grapheme', 'chars',
+              'starts-with?', 'lower'))
 ```
 
 ```fuga clean value=["ANNA"|"BEN"]
@@ -70,6 +71,8 @@ LOOPS.extend(('str', 'format', 'upper', 'trim', 'join', 'split', 'parse-int', 'p
 
 ![[TEXT-20]]
 
+![[TEXT-37]]
+
 ## Zeichen und Unicode
 
 Welche Zeichen es gibt, weiß das Modell nur aus den Tabellen seines Python. An einem Zeichen, das sie nicht kennen, hält es am Kasten `unicode` in [[10-reading]] an.
@@ -92,11 +95,15 @@ def known(s, node):
 
 ![[TEXT-21]]
 
+![[TEXT-36]]
+
 ![[TEXT-22]]
 
 ![[TEXT-29]]
 
 ![[TEXT-30]]
+
+![[TEXT-34]]
 
 ## Zusammensetzen und zerlegen
 
@@ -105,6 +112,8 @@ def known(s, node):
 ![[TEXT-24]]
 
 ![[TEXT-25]]
+
+![[TEXT-35]]
 
 ## Zahlen lesen
 

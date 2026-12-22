@@ -48,9 +48,14 @@ Ein Feld aus einer Liste hat `=` wie sie ([[DATA-38]]):
 (= (Spur :punkte [1.0 2.0]) (Spur :punkte [1.0]))
 ```
 
-An einem Feld, dessen `=` nur die Bibliothek kennt, wie einem Pool ([[IFACE-12]]), hält das Modell an:
+An einem Feld, dessen `=` nur die Bibliothek kennt, wie einer Kurve ([[IFACE-12]]), hält das Modell an, und an einem Enum mit einem solchen Payload auch:
 
 ```fuga clean open=library
-(defrecord Spur (punkte (Pool Float)))
+(defrecord Spur (punkte (Curve Vec2)))
+(derive Eq Spur)
+```
+
+```fuga clean open=library
+(defenum Spur (Bei (Curve Vec2)) (Nirgends))
 (derive Eq Spur)
 ```
