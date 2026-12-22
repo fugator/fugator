@@ -316,6 +316,8 @@ Wie weit eine Rechnung auf der GPU von dieser Bedeutung abweichen darf, sagt die
 
 ![[GPU-42]]
 
+![[GPU-70]]
+
 ![[NR-85]]
 
 ![[GPU-43]]
