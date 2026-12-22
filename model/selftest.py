@@ -570,6 +570,34 @@ def covers_twice(root):
     cover(planted(root, 'ADR-9999'), 'kern 2 Nr. 1 [[SELFTEST-01]]', 'kern 2 Nr. 1 [[SELFTEST-01]]')
 
 
+def put_outside(path, *entries):
+    """Entries under outside of a decision (ADR-0106 W1)."""
+    sub(path, r'^(status: \w+\s*\n)', lambda m: m.group(1) + 'outside:\n' + ''.join(f'  - "{e}"\n' for e in entries))
+
+
+def outside_no_sentence(root):
+    # ADR-0106 W3: kern.md has no section 99; the entry stands at a proposal, which check reads too
+    put_outside(planted(root, 'ADR-9999'), 'kern 99 Nr. 1 [[SELFTEST-01]]')
+
+
+def outside_a_question(root):
+    put_outside(planted(root, 'ADR-9999'), 'kern 2 Nr. 1 [[NR-98]]')
+
+
+def outside_without_a_rule(root):
+    put_outside(planted(root, 'ADR-9999'), 'kern 2 Nr. 1')
+
+
+def outside_twice(root):
+    put_outside(planted(root, 'ADR-9999'), 'kern 2 Nr. 1 [[SELFTEST-01]]', 'kern 2 Nr. 1 [[SELFTEST-01]]')
+
+
+def outside_and_covers(root):
+    path = planted(root, 'ADR-9999')
+    cover(path, 'kern 2 Nr. 1 [[SELFTEST-01]]')
+    put_outside(path, 'kern 2 Nr. 1 [[SELFTEST-01]]')
+
+
 def syntax_error(root):
     sub(one(root, 'rule', r'^def \w+\('), r'^def (\w+)\(', r'def \g<1>((')
 
@@ -1021,6 +1049,14 @@ DEFECTS = [
      ['covers kern 2 Nr. 1 with ADR-9999, which is a decision that is proposed'], False),
     ('an entry under covers without a rule', covers_without_a_rule, ['covers "kern 2 Nr. 1", which is not'], False),
     ('the same sentence twice under covers of one decision', covers_twice, ['covers kern 2 Nr. 1 a second time'], False),
+    ('an entry under outside names a sentence kern.md does not have', outside_no_sentence,
+     ['outside kern 99 Nr. 1, which is no numbered sentence of kern.md'], False),
+    ('an entry under outside names a question', outside_a_question,
+     ['outside kern 2 Nr. 1 with NR-98, which is a question that is open'], False),
+    ('an entry under outside without a rule', outside_without_a_rule, ['outside "kern 2 Nr. 1", which is not'], False),
+    ('the same sentence twice under outside of one decision', outside_twice, ['outside kern 2 Nr. 1 a second time'], False),
+    ('an entry under outside names a sentence an entry under covers names', outside_and_covers,
+     ['outside kern 2 Nr. 1, which covers names too'], False),
     ('a syntax error in model code', syntax_error, ['not valid Python', 'does not load'], False),
     ('a rule that raises an error', rule_raises, ['CRASH'], False),
     ('model code no example reaches', line_unreached, ['UNREACHED'], False),
@@ -1657,6 +1693,21 @@ def kern_through_a_decision(root):
           'kern 99 Nr. 1 [[SELFTEST-01]]')
 
 
+def kern_outside_the_model(root):
+    """The kern.md of kern_through_sources, and a decided decision whose outside names the rule of the fixture for the
+    third sentence, which has none, and for the second, which has it by name (ADR-0106). So the third counts outside
+    the model, the second only by name."""
+    kern_through_sources(root)
+    put_outside(root / 'docs' / 'decisions' / f'{other_decided(root)}.md', 'kern 99 Nr. 3 [[SELFTEST-01]]', 'kern 99 Nr. 2 [[SELFTEST-01]]')
+
+
+def kern_not_outside_the_model(root):
+    """The kern.md of kern_through_sources; the proposal of the fixture names the rule of the fixture under outside for
+    the third sentence (ADR-0106). It does not count."""
+    kern_through_sources(root)
+    put_outside(planted(root, 'ADR-9999'), 'kern 99 Nr. 3 [[SELFTEST-01]]')
+
+
 def kern_not_through_a_decision(root):
     """The kern.md of kern_through_sources; the proposal of the fixture names the rule of the fixture for the third
     sentence, and a decided decision names the interpretation of the fixture for it (ADR-0078). Neither counts."""
@@ -1781,16 +1832,24 @@ CALLS = [
      '-x: there is no such note', None),
     ('sources counts a kern sentence once, through a numbered rule of a source it names in its parentheses or the wording of a '
      'rule, never through a bare source or an interpretation', ['sources', '--sources', '{work}/kern-selftest'],
-     '| 99 | 5 | 1 | 3 | 0 | 3 |', kern_through_sources),
+     '| 99 | 5 | 1 | 3 | 0 | 0 | 3 |', kern_through_sources),
     ('gaps counts a kern sentence without a rule only if it has none either way', ['gaps', '--sources', '{work}/kern-selftest'],
      '  1 of 5 numbered sentences of kern.md have no rule yet (python model/spec.py sources)', kern_through_sources),
     ('sources counts a kern sentence through an entry under covers of a decided decision, once, and only where it has no '
-     'rule otherwise', ['sources', '--sources', '{work}/kern-selftest'], '| 99 | 5 | 1 | 3 | 1 |  |', kern_through_a_decision),
+     'rule otherwise', ['sources', '--sources', '{work}/kern-selftest'], '| 99 | 5 | 1 | 3 | 1 | 0 |  |', kern_through_a_decision),
     ('gaps does not count a kern sentence that an entry under covers of a decided decision names',
      ['gaps', '--sources', '{work}/kern-selftest'],
      '  0 of 5 numbered sentences of kern.md have no rule yet (python model/spec.py sources)', kern_through_a_decision),
     ('sources counts no entry under covers of a proposal or one that names an interpretation',
-     ['sources', '--sources', '{work}/kern-selftest'], '| 99 | 5 | 1 | 3 | 0 | 3 |', kern_not_through_a_decision),
+     ['sources', '--sources', '{work}/kern-selftest'], '| 99 | 5 | 1 | 3 | 0 | 0 | 3 |', kern_not_through_a_decision),
+    ('sources counts a kern sentence through an entry under outside of a decided decision in its own column, once, and only '
+     'where it has no rule otherwise', ['sources', '--sources', '{work}/kern-selftest'], '| 99 | 5 | 1 | 3 | 0 | 1 |  |',
+     kern_outside_the_model),
+    ('gaps does not count a kern sentence that an entry under outside of a decided decision names',
+     ['gaps', '--sources', '{work}/kern-selftest'],
+     '  0 of 5 numbered sentences of kern.md have no rule yet (python model/spec.py sources)', kern_outside_the_model),
+    ('sources counts no entry under outside of a proposal', ['sources', '--sources', '{work}/kern-selftest'],
+     '| 99 | 5 | 1 | 3 | 0 | 0 | 3 |', kern_not_outside_the_model),
     ('check takes a question whose number has three digits', ['check', '--no-drivers'], 'Result: ok', question_three_digits),
     ('register puts a question with three digits after one with two, by the value of the number', ['register'],
      '| NR-98 | open | Eine Frage, die nur der Selbsttest stellt | 99-selftest |  |  |  |\n'

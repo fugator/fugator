@@ -595,6 +595,121 @@ Die Typen der Parameter liest der Prüfer nicht (Kasten `signatures`). Ob `x` Ev
 (+ (count (port takt e)) (g 1))
 ```
 
+## Zustand aus Nachrichten von außen
+
+Logik mit Zustand über Nachrichten von außen steht auf oberster Ebene einer Island auf dem Raster (kern 7 Nr. 11); in einem Zweig oder im Bildtakt gibt `check` einen Hinweis ([[ISLAND-37]] bis [[ISLAND-39]] in [[60-islands]]). Von außen kommen die Events eines Geräts ([[72-sources]]); eine Island des Programms, `main` und `show` mit ihren Controls und Triggern sind keine Quelle von außen. Andere Deklarationen wie `WebSocket`, `OscIn` oder `Tracker` kennt das Modell nicht und hält vorher an (Kasten `library`).
+
+Der Prüfer sucht die Stellen, an denen Events von außen in die Rechnung kommen: einen Leser einer solchen Quelle, den Namen eines Eingangs, der von einer liest, einen Namen, den ein `let` an einen solchen Wert bindet, und einen Aufruf, dessen Operator oder Funktion eine solche Stelle erreicht (`reached` in [[52-defop]]). Wie bei [[EVERY-11]] sieht das Modell die Art eines Ausdrucks nur an seiner Form; wo ein Name an einen Aufruf gebunden ist, der Events bekommt, sieht es sie nicht. Steht eine Stelle in der Bindung eines Namens, dessen Zelle ein `prev` liest, rechnet sie Zustand aus Nachrichten von außen, und mit ihr der Aufruf jedes Operators, in dessen Körper sie steht. Den Hinweis gibt `check` an jeder solchen Stelle, die in einem Zweig steht (`branch_between` in [[ENTER-09]]) oder in einer Island im Bildtakt, also auch in `main`. Wo das Modell an einer solchen Stelle nicht sieht, ob Events von außen kommen, hält es an (Kasten `signatures` in [[20-expressions]]).
+
+```python
+def sent_from_outside(sender, heads):
+    """Is this sender a source outside the program: no island of it, not main and not show (ISLAND-38)? A trigger and a
+    Control send through show (72-sources)."""
+    return sender not in heads and sender not in ('main', 'show')
+
+
+def outside_events(node, facts, heads, calls=True, seen=()):
+    """True if the value of this expression is events from outside, False if not, None if the model does not see it.
+    With calls False, a call does not look into what it calls."""
+    head = node.items[0].text if is_call(node) else None
+    if head == 'port':
+        return events_read(node, heads) and sent_from_outside(read_parts(node, 2)[0][0].text, heads)
+    if is_name(node):
+        b = next((u.binding for u in facts.uses if u.path == node.path), None)
+        return False if b is None or b in seen else bound_outside(b, facts, heads, calls, seen + (b,))
+    if head == 'if':
+        return either([outside_events(x, facts, heads, calls, seen) for x in node.items[2:]])
+    if head in ('count', 'control', 'fn') or not is_call(node):
+        return False
+    if any(outside_events(x, facts, heads, calls, seen) is not False for x in node.items[1:]):
+        return None
+    return gives_events(node, facts) if calls and reads_outside(node, facts, heads) else False
+
+
+def bound_outside(b, facts, heads, calls, seen):
+    """Is the value of a name events from outside: an input that reads them, a name a let binds to them?"""
+    entry = next((e for i, e in facts.notes.get('inputs', []) if i is b), None)
+    owner = tree_at(facts, b.place)
+    if entry is not None:
+        sender = input_source(heads, island_head(owner).name.text, entry)[0]
+        return (is_events(entry) or all_read(entry.options)) and sent_from_outside(sender, heads)
+    if is_call(owner) and owner.items[0].text == 'let' and b.index is not None:
+        return outside_events(let_parts(owner)[1][b.index], facts, heads, calls, seen)
+    return False
+
+
+def gives_events(node, facts):
+    """Does this call give events: a defop whose type says so; of a fn the model does not see it."""
+    defop = next((d for call, d in operator_calls(facts) if call is node), None)
+    return None if defop is None else text_of(defop_parts(defop)[2]).startswith('(Events')
+
+
+def event_places(facts):
+    """Every reader of a port and every name that means a binding."""
+    return facts.notes.get('port-reads', []) + [tree_at(facts, u.path) for u in facts.uses if u.binding is not None]
+
+
+def reads_outside(node, facts, heads):
+    """Does this call reach events from outside: in the body of the defop it calls, or of the fn whose name is its head?"""
+    use = next((u for u in facts.uses if u.path == node.items[0].path), None)
+    called = [d.path for call, d in operator_calls(facts) if call is node]
+    called += [fn.path for fn, owner in facts.notes.get('fns', []) if owner is not None and use is not None and use.binding is owner]
+    places = reached(called, facts)
+    return any(outside_events(n, facts, heads, False) is True for n in event_places(facts) if any(lies_in(n.path, p) for p in places))
+
+
+def cell_bindings(facts):
+    """The expressions a let binds to the names whose cell a prev reads."""
+    out = []
+    for p in facts.notes.get('prevs', []):
+        b = p.target.binding if p.target is not None else None
+        owner = tree_at(facts, b.place) if b is not None else None
+        if is_call(owner) and owner.items[0].text == 'let' and b.index is not None:
+            out.append(let_parts(owner)[1][b.index].path)
+    return out
+
+
+def outside_state(facts, heads):
+    """(the expressions that compute state from messages from outside, those of which the model does not see it)."""
+    cells = cell_bindings(facts)
+    found, unclear = [], []
+    for n in event_places(facts) + [call for call, head in facts.notes.get('calls', [])]:
+        if any(lies_in(n.path, c) for c in cells) and not any(n is m for m in found + unclear):
+            got = outside_events(n, facts, heads) if not is_call(n) or n.items[0].text == 'port' else reads_outside(n, facts, heads)
+            found += [n] if got else []
+            unclear += [n] if got is None else []
+    for group in (found, unclear):
+        grown = True
+        while grown:
+            more = [call for call, d in operator_calls(facts) if not any(call is m for m in found + unclear)
+                    and any(lies_in(n.path, d.path) for n in group)]
+            group += more
+            grown = bool(more)
+    return found, unclear
+
+
+def hinted_place(node, facts):
+    """Does this expression stand in a branch of an if or a match, or in an island on the display clock, main included?"""
+    unit = facts.top[node.path[0]]
+    if branch_between(unit, node, facts):
+        return True
+    if is_call(unit) and unit.items[0].text == 'defisland':
+        return clock_written(island_head(unit).get(':tick')) == ('display',)
+    return any(unit is t for t in expressions(facts.top))
+
+
+@rule('ISLAND-37')
+def outside_state_hint(facts):
+    if not facts.notes.get('devices'):
+        return                                           # the only source from outside the model knows (72-sources)
+    found, unclear = outside_state(facts, island_heads(facts.top))
+    for n in unclear:
+        if hinted_place(n, facts):
+            not_modelled('signatures', f'ob der Ausdruck in Zeile {n.line} Events von außen liest')
+    for line in sorted({n.line for n in found if hinted_place(n, facts)}):
+        yield Finding('W-HINWEIS-20', line, 'Zustand aus Nachrichten von außen in einem Zweig oder im Bildtakt; er gehört auf die oberste Ebene einer Island auf dem Raster')
+```
+
 ## Der Lauf der Islands
 
 Eine Nachricht, wie der Lauf sie trägt, hat außer Sender, Tick, Nummer und Sendezeit ([[60-islands]]) einen Port, einen Wert und den Augenblick, in dem sie abgeht: Im Modell ist das der Beginn des Ticks, der sie sendet.
