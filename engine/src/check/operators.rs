@@ -133,7 +133,7 @@ impl Checker<'_, '_> {
                     Some(kind) => *fixed.get_or_insert(kind) == kind,
                     None => true,
                 },
-                (a, b) => a == b,
+                (a, b) => self.can_be_one(a, b),
             }
         })
     }

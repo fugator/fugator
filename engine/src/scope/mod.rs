@@ -42,7 +42,7 @@ use purity::Named;
 pub(crate) use defop::{Declared, Defop};
 pub(crate) use function::FN_FINDINGS;
 pub(crate) use names::{CIRCLE, NAMES};
-pub(crate) use state::{CIRCLE_THROUGH_PREV, MANY_FINDINGS};
+use state::{CIRCLE_THROUGH_PREV, MANY_FINDINGS};
 
 /// The names of the seventeen core forms, which no program binds (LET-10).
 pub(crate) const CORE_FORMS: [&str; 17] = [
@@ -445,8 +445,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         if !CORE_FORMS.contains(&head)
             && let Some(used) = self.resolve(children[0], head, context, false)
         {
-            self.out.roles[node] = Role::Apply(used);
-            self.children(node, &children[1..], context);
+            self.call_of_a_value(node, used, children, context);
             return Ok(());
         }
         // A `defop` hides what is built in and what the library names (DEFOP-08).

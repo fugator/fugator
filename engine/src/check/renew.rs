@@ -1,5 +1,6 @@
 //! `reset-when` and `every-when` (`42-reset-when`, `44-every-when`): the condition, and the value
-//! of the body, which is no function (FN-29).
+//! of the body, which is no function (FN-29). And `pulse-every` and `(entered?)` (`46-entered`),
+//! which give a `Bool`.
 //!
 //! The reasons to stop here, which #373 asks:
 //!
@@ -12,7 +13,8 @@
 
 use super::later::Later;
 use super::types::Type;
-use super::{Checker, Given, NUMBER_OF_FINDINGS, Node, within};
+use super::{Checker, Given, NUMBER_OF_FINDINGS, Node, UNSEEN, within};
+use crate::scope::Role;
 
 /// The reason to stop where no rule says what the checker reports on a `reset-when`, an
 /// `every-when` or `(entered?)`.
@@ -26,6 +28,15 @@ pub(super) const RESET_CONDITION: &str = "condition of reset-when";
 pub(super) const RENEWED_CODE: &str = "code of a finding at reset-when or every-when";
 
 impl Checker<'_, '_> {
+    /// A `pulse-every` or an `(entered?)`: a `Bool`, where it is written as one.
+    pub(super) fn check_cue(&self, id: usize) -> Node {
+        let given = match self.scoped.roles[id] {
+            Role::Misused => Given::Spoiled(Some(Type::Bool)),
+            _ => Given::Typed(Type::Bool),
+        };
+        Node { given, ..UNSEEN }
+    }
+
     /// A `reset-when`, or an `every-when` where `every` holds.
     pub(super) fn check_renewing(
         &mut self,
