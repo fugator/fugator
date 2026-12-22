@@ -51,8 +51,6 @@ Ebenso ein Delegate, der nicht genau einen Parameter hat, der die Lage bekommt:
 @form('generate')
 def eval_generate(node, env, run):
     size, f = [evaluate(a, env, run) for a in call_parts(node)[0]]
-    if isinstance(size, Items):
-        open_question('NR-79', f'generate in Zeile {node.line} mit der Liste {show_value(size)} als Größe')
     if not isinstance(size, Size):
         not_modelled('raster-signatures', f'generate in Zeile {node.line} mit der Größe {show_value(size)}')
     if isinstance(f, Function) and len(fn_parts(f.node)[0]) != 1:

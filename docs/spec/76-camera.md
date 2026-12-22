@@ -117,7 +117,7 @@ def picture(text, width, height, channel='a'):
     found = [f.code for check in RULES.values() for f in check(facts)] + list(facts.undetermined)
     if found:
         return ', '.join(found)
-    value = run_ticks(trees, 1, (width, height))[0][0]
+    [(value, _)] = run_ticks(trees, 1, (width, height))
     if channel is not None and isinstance(value, Raster) and value.texels and isinstance(value.texels[0], Color):
         value = Raster(value.size, tuple(c.channels['rgba'.index(channel)] for c in value.texels))
     return show_value(value)

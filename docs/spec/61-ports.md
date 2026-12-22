@@ -196,8 +196,6 @@ def reading_stops(facts):
     for node in facts.notes.get('port-reads', []):
         (q, n), pairs = read_parts(node, 2)
         options_known(pairs, READS, facts, f'port in Zeile {node.line}')
-        if q.text in heads.triggers:
-            continue                            # E-PORT-03 (SRC-23)
         if not known_source(heads, q.text, written):
             leave_open(facts, 'sources', f'(port {q.text} {n.text}) in Zeile {node.line}')
         elif q.text == 'show':

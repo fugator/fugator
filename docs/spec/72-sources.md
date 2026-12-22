@@ -160,7 +160,13 @@ AFTER.append(option_stops)
 (Control hell :default 0.5 :range [0 (port a n)])
 ```
 
-Den `:default`, die Grenzen und `:slew` rechnet der Prüfer, wo ihre Typen passen ([[SRC-12]], [[SRC-13]], [[SRC-17]]); `numbers_of` gibt ihre Werte oder nichts. Wo `:range` oder `:slew` steht, ist der `:default` eine Zahl; sonst hält das Modell an.
+Den `:default`, die Grenzen und `:slew` rechnet der Prüfer, wo ihre Typen passen ([[SRC-12]], [[SRC-13]], [[SRC-17]]); `numbers_of` gibt ihre Werte oder nichts. Wo `:range` oder `:slew` steht, ist der `:default` eine Zahl; sonst hält das Modell an. Ohne beide kann er auch etwas anderes sein, etwa ein Enum wie im Korpus ([[ENUM-02]]); vor der ersten Nachricht aus `show` liest `control` ihn ([[PORT-29]]):
+
+```fuga clean value=(Ruhe),(Ruhe),(Ruhe)
+(defenum Modus (Ruhe) (Sturm))
+(Control modus :default (Ruhe))
+(control modus)
+```
 
 ```python
 def numbers_of(node, facts):
@@ -267,6 +273,14 @@ Nach einem Swap geht `:slew` von dem aus, was `show` zuletzt von dem Control ges
 ![[NR-99]]
 
 Dass `show` ein Control nur sendet, wenn sich sein Wert ändert, ändert nicht, was ein Leser liest: Mit `:latest` liest er die letzte Nachricht, und `:read :all` gibt es an einem Control nicht ([[PORT-41]]; [[ADR-0091]], T3).
+
+Sehen lässt es sich nur an dem, was `show` sendet: das Control in seinem ersten Tick, danach erst wieder, wenn der Fader es bewegt, hier in Tick 2 ([[PORT-24]]):
+
+```pycon
+>>> islands = islands_of(read('(Control c :default 0.5) (control c)'), {'c': {2: 0.75}})
+>>> [show_sends(islands, k) for k in range(4)]
+[[('c', 0.5)], [], [('c', 0.75)], []]
+```
 
 ## Trigger
 
