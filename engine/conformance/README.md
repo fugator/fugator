@@ -14,6 +14,7 @@ The comparison of the engine with the model ([ADR-0054](../../docs/decisions/ADR
   file it was reached from ([ADR-0075](../../docs/decisions/ADR-0075.md)); that is how the driver
   reports, not what the model says to the program, so the comparison takes the model's own answer.
 - `src/` is the program `conformance`: it runs the engine on every line and judges each answer.
+  `tests/` runs that program on answers made up there, to see that it fails where it has to.
 
 Nothing here says what a program gives: every value, finding and effect the engine must give
 comes from the model of the commit `../spec-commit` names, through `model.py` (`AGENTS.md` rule 30).

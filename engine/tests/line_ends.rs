@@ -12,6 +12,12 @@ const TEXTS: &[&str] = &[
     "; one\n(a ; two\n [b\n\n c])\n; three",
     "\"a\" \"b\"\n\"c\"\n",
     "{\n}\n\n(\n)",
+    "(f \"a\n\nb\"\n c)",
+    // And some that cannot be read.
+    "(\n",
+    "\n)\n",
+    "(\n]",
+    "\"a\n",
 ];
 
 /// What stands in a tree: the line, the place and the text or the bracket of each node.
@@ -30,12 +36,20 @@ fn nodes(tree: &Tree<'_>) -> Vec<(u32, Vec<usize>, String)> {
 }
 
 /// READ-16, READ-19: a text whose lines end in U+000D and U+000A reads to the same nodes in the same
-/// lines as with U+000A alone.
+/// lines as with U+000A alone, or fails in the same line. Only a string that goes over the end of a
+/// line differs: it holds the end that stands in the text.
 #[test]
 fn both_ends_of_a_line_read_the_same() {
     for text in TEXTS {
         let windows = text.replace('\n', "\r\n");
-        let (one, other) = (read(text).unwrap(), read(&windows).unwrap());
-        assert_eq!(nodes(&one), nodes(&other), "{text:?}");
+        let one = read(text).map(|tree| {
+            let mut nodes = nodes(&tree);
+            for (_, _, item) in &mut nodes {
+                *item = item.replace('\n', "\r\n");
+            }
+            nodes
+        });
+        let other = read(&windows).map(|tree| nodes(&tree));
+        assert_eq!(one, other, "{text:?}");
     }
 }
