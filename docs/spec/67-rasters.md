@@ -292,6 +292,26 @@ Ein `select` zeigt ein Raster, sobald seine Bedingung oder eine seiner Seiten ei
 
 ![[RASTER-17]]
 
+> [!missing] output-size
+> Wie groß der Ausgang ist, an den `main` als Erstes ein Raster schreibt ([[RASTER-16]]), wo niemand seine Größe nennt ([[RASTER-17]]). Der Prüfer meldet dort nichts; im Lauf hält das Modell an, sobald es die Größe braucht: an `(rel k)` und an einem `draw` ohne `:size` und `:into` ([[DRAW-22]]).
+
+```pycon
+>>> run_program(read('(output main (generate (rel 0.5) (fn [p] 1.0)))'), 1)
+Traceback (most recent call last):
+    ...
+NotModelled: output-size: rel in Zeile 1
+>>> run_program(read('(output main (generate (pixels 2 1) (fn [p] 1.0)))'), 1)
+[()]
+```
+
+```python
+def reference_size(node, run):
+    """The reference size of main (RASTER-15)."""
+    if run.size is None:                                  # no one names a size: main has the one of its first output
+        not_modelled('output-size', f'{node.items[0].text} in Zeile {node.line}')
+    return run.size
+```
+
 ![[RASTER-62]]
 
 ![[RASTER-63]]
