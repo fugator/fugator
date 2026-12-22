@@ -38,21 +38,23 @@ branch entered anew does not make it run (EVERY-05); `(every n k)` is that with
 `(pulse-every n)` as its condition (EVERY-14, REWRITE-02). `(entered?)` is read as ENTER-02 to
 ENTER-11 say.
 
-A `defop` it computes where it stands on the top level with positional parameters `(p Type)`, the
-types `Int`, `Float`, `Bool`, `String` and `Keyword`, a result of one of them, at most the option
-`:pure`, and a body. A call computes the body with the values of the arguments (DEFOP-02) and with
-cells of its own (DEFOP-03): a cell is found by the way of calls that leads to it and then by its
-place in the program, so that `for-each` (#322) can add a key to that way. The engine keeps its
-own stack over the calls, so no program makes it recurse with them; where a tick would hold more
-than 4096 instances or 4 194 304 places in their columns, it stops for `more instances than the
-engine counts` (#0). A program without an error stops for `instances` where an operator with state
-is called at more than one place, one of them in a branch (box of `52-defop`, DEFOP-04).
+A `defop` it computes where it stands on the top level, with positional and named parameters,
+defaults that are a literal, the types `Int`, `Float`, `Bool`, `String`, `Keyword` and `Fn` over
+them, at most the option `:pure`, and a body. A call computes the body with the values of the
+arguments (DEFOP-02) and with cells of its own (DEFOP-03): a cell is found by the way of calls
+that leads to it and then by its place in the program, so that `for-each` (#322) can add a key to
+that way. It computes `fn` and the values that are functions, also the bare name of a `defop`
+(`50-fn`), a chain with `|>`, which it writes out before it checks (`52-defop`), and recursion
+without state up to four calls of recursive operators in one another, which the example of
+PURE-26 needs. A type of another part stops the program under that part. In a program with both
+`reset-when` and `every-when`, their hints follow the calls (RESET-05, EVERY-15).
 
-Still to come under #309, all as `fn and defop`: `fn` and function values, a bare name of a `defop`,
-recursion (PURE-25 to PURE-47), named parameters and other options, defaults, generics and other
-types, a `defop` below the top level or with a name defined twice, `|>`, and a program with both
-`reset-when` and `every-when` that calls an operator which holds or reads state, as their hints are
-not followed through a call (RESET-05, EVERY-15).
+The engine keeps its own stack over the calls, so no program makes it recurse with them. It stops
+for `depth` at recursion that goes further (PURE-30), for `more instances than the engine counts`
+(#0) where a tick would hold more than 4096 instances or 4 194 304 places in their columns, for
+`instances` where a program without an error calls an operator with state at more than one place,
+one of them in a branch (box of `52-defop`, DEFOP-04), and for `fn-flow` where a program with
+both forms gives the value of a `fn` another way to its calls than the hints follow.
 
 Every other program it stops at. In this order:
 
@@ -80,6 +82,14 @@ Every other program it stops at. In this order:
      or an `if` (#342, #357);
    - `condition of reset-when`: a condition that is no `Bool`, for which no rule gives a finding
      (#373);
+   - `findings on fn and defop`: what the checker reports on a `fn`, a `defop` or a function
+     value, or what it means, where no rule says so or the model says something else than a rule
+     (#0);
+   - `default that is no literal`: a default of a parameter that is no literal (#0);
+   - `chain beside a bound head of a rewrite`: a `|>` in a program that may bind the head of a
+     rewrite (LET-11) (#0);
+   - `more calls than the hints follow` and `larger types than the engine counts`: limits of the
+     engine (#0);
    - `findings on reset-when, every-when and entered?`: how many findings, and in which line, the
      three forms and `every` give where no rule says so, such as two hints of one code in one line,
      a form not written as one, an `every` without a body, or a condition that reads a name only
@@ -113,8 +123,8 @@ Every other program it stops at. In this order:
    wherever it stands (NUM-10), for `NR-92` at a literal of type `Int` outside its range, for
    `library` at `<` between two values that are no numbers and at a `pulse-every` with `:phase`,
    and for `NR-88` at a `(pulse-every n)` or `(every n k)` whose `n` is no `Int` of at least 1
-   written in the text. And it stops for `literal beyond Float`
-   at a literal of type `Float` without a point that rounds to infinity: NUM-10 makes the program
+   written in the text, and for `NR-93` where the value of `main` is a function. And it stops
+   for `literal beyond Float` at a literal of type `Float` without a point that rounds to infinity: NUM-10 makes the program
    undetermined, but the model gives values there, as its check looks only at literals with a point
    (#363).
 
@@ -131,7 +141,11 @@ program has an error beside the `_` or such a field path, and `rewrites` in the 
 model reports the error, as in `(let [a (+ true 1)] (prev 1 2 3))`, and no sentence says that it
 comes before the box (#362). So do `code of a finding at reset-when or every-when` (#373) and
 `NR-88`, where the program has an error beside the open question, as in `(+ (pulse-every 0) 1)`
-(#362). A list line for them would fail the comparison, since no compared program needs one.
+(#362). `NR-93`, `depth`, `fn-flow` and `instances` have no line, as the model is not determined
+at them among the programs compared, and neither have the limits of the engine. The stops at
+`non-finite` in a binding nobody needs that holds a `reset-when` with `(entered?)` in its body, or
+a `prev` in a branch that never runs, are what #377 asks (INCR-01, INCR-27). A list line for
+these reasons would fail the comparison, since no compared program needs one.
 
 ```
 Cargo.toml            the workspace: the engine and its comparison; no crate from outside this
@@ -140,14 +154,16 @@ Cargo.lock
 rust-toolchain.toml   the Rust the engine is built and checked with
 spec-commit           the commit of main whose model judges the engine (ADR-0054 sentence 8)
 src/lib.rs            fugator::run(program, recording): what the engine says to a program
-src/read.rs           the reader: from the text a tree of leaves and brackets, each with its line and place,
-                      and the counters of its size and depth (ADR-0053 sentence 5)
+src/read.rs           the reader: from the text a tree of leaves and brackets, each with its
+                      line and place, and the counters of its size and depth (ADR-0053 sentence 5)
 src/leaf.rs           what a leaf is, by its text
 src/block.rs          the lines of a block that say how it is taken: ;; ===, ;; --- and ;; @
 src/part.rs           the reasons to stop: the part a program needs next
 src/scope.rs          names, let, if and the forms of state: the expressions of a program, what each
                       name means, where the cells are, and the findings that need no types
-src/hints.rs          the hints of reset-when and every-when (RESET-05, EVERY-15)
+src/hints.rs          the hints of reset-when and every-when (RESET-05, EVERY-15) and of what
+                      a fn reads elsewhere (FN-17)
+src/calls.rs          the two hints of reset-when and every-when where a body reaches into calls
 src/op.rs             the eight operators and how many arguments each takes
 src/check.rs          the checker of types, and all findings together
 src/column.rs         columns of values with their masks

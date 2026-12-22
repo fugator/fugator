@@ -29,6 +29,9 @@
 //! - [`RENEWED`]: what the checker reports in a `reset-when` or `every-when` not written as one,
 //!   in the arguments of a call of `(entered?)` or `pulse-every` that takes fewer, in an `every`
 //!   without a body, and in which line a finding stands where such a form spans two (#373).
+//! - [`FN_FINDINGS`]: what the checker reports on a `fn`, a `defop` or a function value, or what
+//!   it means, where no rule says so (#0); a default that is no literal and a chain beside a bound
+//!   head of a rewrite have reasons of their own.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -68,11 +71,11 @@ const INSTANCES: &str = "instances";
 /// take less than a megabyte.
 const MOST_IN_STARTS: usize = 10_000;
 
-/// The names of the seventeen core forms, which no program binds (LET-10).
 /// The reason to stop at a chain in a program that may bind the head of a rewrite (LET-11): the
 /// engine writes chains out before it knows what is bound where.
 const BOUND_HEAD: &str = "chain beside a bound head of a rewrite";
 
+/// The names of the seventeen core forms, which no program binds (LET-10).
 pub(crate) const CORE_FORMS: [&str; 17] = [
     "module",
     "use",

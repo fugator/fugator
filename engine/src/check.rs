@@ -15,6 +15,8 @@
 //!   argument of a call with the wrong number of arguments, or where a value that is written into
 //!   a cell does not have its type beside an expression without one. `54-types` and ADR-0063
 //!   record what the model does there as a reading that no sentence says (issue #342).
+//! - [`FN_FINDINGS`]: what a finding over a `fn`, a `defop` or a function value is, such as one
+//!   on a type where `Unit` or a parameter reaches into a `fn` (#0).
 //! - [`LINE_OF_A_FINDING`]: in which line a finding of a type stands, where a call and its
 //!   arguments, or a name, begin in different lines (#342, #357).
 //! - [`FINDINGS_ON_PREV_AND_IF`]: what the checker reports on a `prev` or an `if`: how many hints
