@@ -268,6 +268,14 @@ Nach einem Swap geht `:slew` von dem aus, was `show` zuletzt von dem Control ges
 
 Dass `show` ein Control nur sendet, wenn sich sein Wert ändert, ändert nicht, was ein Leser liest: Mit `:latest` liest er die letzte Nachricht, und `:read :all` gibt es an einem Control nicht ([[PORT-41]]; [[ADR-0091]], T3).
 
+Sehen lässt es sich nur an dem, was `show` sendet: das Control in seinem ersten Tick, danach erst wieder, wenn der Fader es bewegt, hier in Tick 2 ([[PORT-24]]):
+
+```pycon
+>>> islands = islands_of(read('(Control c :default 0.5) (control c)'), {'c': {2: 0.75}})
+>>> [show_sends(islands, k) for k in range(4)]
+[[('c', 0.5)], [], [('c', 0.75)], []]
+```
+
 ## Trigger
 
 Ein Trigger ist eine Deklaration `(Trigger name)` auf oberster Ebene; eine mit Angaben kennt das Modell nicht (Kasten `library`).
