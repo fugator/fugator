@@ -31,3 +31,27 @@ Mit `0` und ganzen Zahlen bleibt sie ein `Int`:
 (let [n (+ (prev n 0) 1)]
   n)
 ```
+
+Auch der Aufruf eines Namens, an den ein `fn` gebunden ist, gibt der Zelle ihren Typ: `f` gibt für `3` ein `Int`, wie [[TYPE-02]] es aus dem `fn` und seinen Gebräuchen bestimmt. Die Zelle beginnt mit 3:
+
+```fuga clean value=4,5,6,7
+(let [f (fn [x] x)
+      n (+ (prev n (f 3)) 1)]
+  n)
+```
+
+Ebenso ein Parameter mit dem Typ einer Funktion:
+
+```fuga clean value=4,5,6,7
+(defop zaehle [(f (Fn [Int] Int))] -> Int
+  (let [n (+ (prev n (f 3)) 1)] n))
+(zaehle (fn [x] x))
+```
+
+Gibt der `fn` etwas, dessen Typ nichts festlegt, steht der Befund dort ([[TYPE-13]]), hier an der leeren Liste in Zeile 1:
+
+```fuga finding=E-TYP-01@1
+(let [f (fn [x] [])
+      n (prev n (f 3))]
+  1)
+```

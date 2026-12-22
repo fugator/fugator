@@ -108,16 +108,23 @@ def waiting_type(node, t, args, typed, takes=None):
     """The type of a call whose arguments must be known first: at once, or once no argument is a type nothing has fixed.
     What is wrong whatever they become is E-TYP-09 at once, also in a fn that no one uses (FN-09): an argument that
     takes(k, type) says its k-th may not have beside others, and a result of a type that none of these calls gives,
-    for each gives a number, a vector, a colour or a time."""
+    for each takes and gives a number, a vector, a colour or a time; an argument of another type is wrong as soon as it is known."""
     head = node.items[0].text
     if not any(plain(seen(a, t)) for a in args):
         return typed()
     wrong = [seen(a, t) for k, a in enumerate(args) if takes and not plain(seen(a, t)) and not takes(k, seen(a, t))]
-    if wrong:
+
+    def refused(typ):
         t.give_up(*args)
-        return mismatched(head, wrong[0], node, t)
+        return mismatched(head, typ, node, t)
+
+    def no_number():
+        return [seen(a, t) for a in args if not plain(seen(a, t)) and seen(a, t) != ANY and not arithmetic(seen(a, t))]
+    if wrong:
+        return refused(wrong[0])
     out = t.var(node.line)
-    t.soon(lambda: t.expect(out, typed(), node.line, head), lambda: not any(plain(seen(a, t)) for a in args))
+    t.soon(lambda: t.expect(out, refused(no_number()[0]) if no_number() else typed(), node.line, head),
+           lambda: no_number() or not any(plain(seen(a, t)) for a in args))
 
     def result():
         got = seen(out, t)
@@ -253,9 +260,8 @@ def pair_type(head, a, b, node, t):
     if ANY in (A, B):
         return ANY
     if plain(A) or plain(B):
-        if all(plain(X) or arithmetic(X) for X in (A, B)):
-            return waiting_type(node, t, (a, b), lambda: pair_type(head, a, b, node, t))
-    elif from_library(A) or from_library(B):
+        return waiting_type(node, t, (a, b), lambda: pair_type(head, a, b, node, t), lambda k, typ: arithmetic(typ))
+    if from_library(A) or from_library(B):
         return in_table(head, a, b, node, t)
     number = t.var(node.line, number=True)
     for x in (a, b):
@@ -297,6 +303,14 @@ Steht neben einem Typ, den nichts festlegt, einer, der in keiner Zeile der Tabel
 
 ```fuga finding=E-TYP-09@1
 (let [f (fn [y] (+ (Some 1) y))]
+  1)
+```
+
+Kennt er den Typ erst, wenn die Gebräuche eines Namens sich getroffen haben, meldet er es dann:
+
+```fuga finding=E-TYP-09@2
+(let [wahr (fn [] true)
+      f    (fn [y] (- y (wahr)))]
   1)
 ```
 

@@ -401,11 +401,12 @@ def hint_at_bound_name(facts):
     """W-HINWEIS-03 where a name, whose expression in a let holds the bare name of a defop that reads at its call, is called
     in another context than the bare name stands (FN-16, FN-17), as for a fn (hint_elsewhere)."""
     for use, defop in bare_operator_names(facts):
-        what, owner = reads_at_call(defop, facts), use.owner
-        if what is None or owner is None:                # owner: the name of a let whose expression holds the bare name
+        what = reads_at_call(defop, facts)
+        if what is None:
             continue
+        holders = [use.owner] + [owner for fn, owner in facts.notes.get('fns', []) if lies_in(use.path, fn.path)]    # the names of the let around it, and of the fn
         for call, head in facts.notes.get('calls', []):
-            if head.binding is owner and any(not lies_in(use.path, k.path) for k in contexts_between(facts.top[call.path[0]], call, facts)):
+            if head.binding is not None and any(head.binding is h for h in holders) and any(not lies_in(use.path, k.path) for k in contexts_between(facts.top[call.path[0]], call, facts)):
                 yield Finding('W-HINWEIS-03', call.line, f'der Name {use.name} aus Zeile {use.line} liest {what} dort, wo er steht, nicht hier')
 
 

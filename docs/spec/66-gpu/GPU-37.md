@@ -29,6 +29,15 @@ Ebenso, wo ein Aufruf über ein Raster den Operator liftet ([[RASTER-31]]):
   (potenz a 3))
 ```
 
+Ebenso, wo der bloße Name des Operators im GPU-Körper steht; der Fehler steht am Namen ([[FN-05]]):
+
+```fuga finding=E-GPU-06@3 size=2x1
+(defop halb [(x Float)] -> Float (if (< x 0.5) x (halb (* x 0.5))))
+(generate (rel 1.0) (fn [p]
+  (let [g halb]
+    (g p.uv.x))))
+```
+
 Auf der CPU rechnet derselbe Operator ([[PURE-26]]), und `iterate` geht auch im GPU-Körper:
 
 ```fuga clean value=8.0

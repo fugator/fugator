@@ -165,7 +165,7 @@ AGGREGATED.append(shows_raster)
 
 ![[GPU-05]]
 
-Ein GPU-Körper rechnet, was in ihm steht, und was er aufruft: den Körper eines `defop` und eines `fn`, dessen Namen ein `let` bindet. Was dort nicht geht, meldet der Prüfer am Aufruf im GPU-Körper ([[GPU-23]], [[GPU-25]]); was im GPU-Körper selbst steht, an seiner Stelle. Der Prüfer sammelt deshalb zu jedem GPU-Körper die Körper, die er erreicht, jeden mit der Zeile des Aufrufs, über den er ihn erreicht.
+Ein GPU-Körper rechnet, was in ihm steht, und was er aufruft: den Körper eines `defop`, auch über seinen bloßen Namen ([[FN-05]]), und eines `fn`, dessen Namen ein `let` bindet. Was dort nicht geht, meldet der Prüfer am Aufruf im GPU-Körper ([[GPU-23]], [[GPU-25]]); was im GPU-Körper selbst steht, an seiner Stelle. Der Prüfer sammelt deshalb zu jedem GPU-Körper die Körper, die er erreicht, jeden mit der Zeile des Aufrufs, über den er ihn erreicht.
 
 ```python
 GPU_BODIES = []           # functions(facts) giving (the place of a GPU body, the line of a call to report at, or None) (chapter 67)
@@ -187,9 +187,10 @@ def gpu_bodies(facts):
 
 
 def called_from(place, facts):
-    """The bodies a call at this place reaches, each with the line of the call: of a defop, and of a fn whose name a let binds."""
+    """The bodies a call at this place reaches, each with the line of the call: of a defop, also where its bare name stands
+    for a fn that calls it (FN-05), and of a fn whose name a let binds."""
     named = [(node, owner) for node, owner in facts.notes.get('fns', []) if owner is not None]
-    return ([(defop.path, call.line) for call, defop in operator_calls(facts) if lies_in(call.path, place)]
+    return ([(defop.path, at.line) for at, defop in [*operator_calls(facts), *bare_operator_names(facts)] if lies_in(at.path, place)]
             + [(node.path, u.line) for node, owner in named for u in facts.uses if u.binding is owner and lies_in(u.path, place)])
 
 

@@ -21,7 +21,7 @@ class Var:
     """A type that is not known yet."""
     line: int
     number: bool              # only Int or Float may stand for it: a number literal without a point, an operand of + - * / <
-    use: object = None        # for the type one use of a name needs, the Binding; it gets its meaning when the uses meet (TYPE-02)
+    use: object = None        # for the type one use of a name needs, the Binding, and for what a call of a name gives, CALLED; it gets its meaning when the uses meet (TYPE-02)
     to: object = None         # the type it stands for, once known
     expected: int = None      # the line of the first place that expected it while it was not known (late_line)
 
@@ -206,6 +206,7 @@ class Typing:
 
 
 CALL = 'call'             # the code at the head of a call: E-TYP-09, but E-AUFRUF-01 where the number of arguments differs
+CALLED = 'the call of a name'     # for the use of a Var
 
 
 def mismatch(want, got, code):
@@ -389,7 +390,7 @@ def of_call(node, t):
     args = [type_of(a, t) for a in node.items[1:]]
     if head.binding is None:
         return operator(text, node, args, t)
-    result = t.var(node.line)
+    result = t.var(node.line, use=CALLED)
     t.expect(of_name(node.items[0], t, CALL), fn_type(args, result), node.line, f'der Aufruf von {text}', CALL)
     return result
 
@@ -809,7 +810,7 @@ def type_prev(node, t):
     for v in open_vars(cell):
         if v.number:
             unify(v, INT, t.trail)                        # a number literal without a point is an Int here (PREV-08)
-        elif not v.use:                                   # what a name needs, its own type gives when the uses meet (TYPE-02)
+        elif not v.use:                                   # what a name needs or gives, its own type says when the uses meet (TYPE-02)
             t.report('E-TYP-01', node.line, f'der Startwert {text_of(start)} hat keinen ganzen Typ')
             unify(v, ANY, t.trail)
     written = of_name(target, t, 'E-TYP-05') if is_name(target) else type_of(target, t)

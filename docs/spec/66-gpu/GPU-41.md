@@ -44,6 +44,22 @@ Ein String ist ein Wert ([[TYPE-19]]). Im GPU-Körper ist er `E-GPU-04`, ob er d
   (generate (rel 1.0) (fn [p] (if (= s "a") 1.0 2.0))))
 ```
 
+Auch in einem Operator, dessen bloßer Name im GPU-Körper steht: Der Name steht für den `fn`, der den Operator dort aufruft ([[FN-05]]), und der Befund steht am Namen, hier an einem `let` und als Argument:
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defop pruef [(x Float)] -> Float (if (= "a" "a") x 1.0))
+(generate (rel 1.0) (fn [p]
+  (let [g pruef]
+    (g p.uv.x))))
+```
+
+```fuga finding=E-GPU-04@4 size=2x1
+(defop pruef [(x Float)] -> Float (if (= "a" "a") x 1.0))
+(defop wende [(g (Fn [Float] Float)) (x Float)] -> Float (g x))
+(generate (rel 1.0) (fn [p]
+  (wende pruef p.uv.x)))
+```
+
 Außerhalb des GPU-Körpers ist er erlaubt:
 
 ```fuga clean value=2x1[1.0;1.0] size=2x1
