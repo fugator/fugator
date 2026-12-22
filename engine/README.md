@@ -5,7 +5,9 @@ the CPU, without a window and without a GPU ([ADR-0053](../docs/decisions/ADR-00
 of the specification judges it ([ADR-0054](../docs/decisions/ADR-0054.md)): where the model gives
 values or reports an error, the engine says the same, to the bit, or stops for a reason that its
 list names with the number of an issue; where the model is not determined, the engine gives no
-value, no effect and no finding the model does not give.
+value, no effect and no finding the model does not give. Beside it, [gpu/](gpu/README.md) computes
+on the GPU what this part already computes on the CPU
+([ADR-0119](../docs/decisions/ADR-0119.md)); no program reaches it yet.
 
 Nothing in this folder says anything about Fuga or Fugator; that stands in the vault `docs/`
 ([ADR-0055](../docs/decisions/ADR-0055.md)). The rules for the code here are `AGENTS.md` rules 26
@@ -67,6 +69,9 @@ src/arithmetic.rs     Int in 32 bits, wrapping
 src/main.rs           fugator run PROGRAM [--ticks N]
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30)
 conformance/          the comparison with the model and the list of reasons to stop
+gpu/                  the part that computes on the GPU, a workspace of its own and the only one with
+                      crates from outside (ADR-0117)
+deny.toml             the licences those crates may carry (ADR-0083)
 ```
 
 Every tick comes through a recording of what came in (`Recording`), even while nothing but the

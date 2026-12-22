@@ -1,0 +1,91 @@
+# The checks of the part of the engine that computes on the GPU (ADR-0117, ADR-0119).
+#
+# On a pull request that changes that part, the engine it is compared with, or this file: on Linux and on Windows,
+# each with the GPU made of software that Mesa and Windows bring, engine/gpu/ must build without a warning, and the
+# GPU must give the same bits as the engine on the CPU. That shows whether values are right. It shows neither how
+# fast they come nor how a real graphics card rounds.
+#
+# Beside that, every crate in its Cargo.lock must carry a licence of engine/deny.toml (ADR-0083).
+#
+# As in engine.yml, the pull request is checked as its head merged with main as main is when the job starts.
+name: engine-gpu
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'engine/gpu/**'
+      - 'engine/src/**'
+      - 'engine/Cargo.*'
+      - 'engine/deny.toml'
+      - 'engine/rust-toolchain.toml'
+      - '.github/workflows/engine-gpu.yml'
+
+concurrency:
+  group: engine-gpu-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: engine/gpu
+
+jobs:
+  gpu:
+    if: ${{ !github.event.pull_request.draft }}
+    name: engine on the GPU (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - name: Merge the current main
+        working-directory: .
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          echo "Pull request head $(git rev-parse --short HEAD), $BASE now $(git rev-parse --short "origin/$BASE")"
+          git -c user.name=engine -c user.email=engine@localhost merge --no-edit "origin/$BASE" ||
+            { echo "::error::This branch conflicts with $BASE. Merge $BASE into it."; exit 1; }
+      - name: A GPU made of software
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mesa-vulkan-drivers
+      - name: Install the Rust of engine/rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          rustc -vV
+      - name: The licences of the crates
+        if: runner.os == 'Linux'
+        env:
+          VERSION: 0.22.3
+          SUM: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+        run: |
+          name="cargo-deny-$VERSION-x86_64-unknown-linux-musl"
+          curl -sSfL -o "$RUNNER_TEMP/deny.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/$VERSION/$name.tar.gz"
+          echo "$SUM  $RUNNER_TEMP/deny.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/deny.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/$name/cargo-deny" --locked check licenses
+      - name: cargo fmt
+        run: cargo fmt --check
+      - name: cargo clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: The GPU against the CPU
+        env:
+          OS: ${{ matrix.os }}
+        run: |
+          status=0
+          cargo test --locked -- --nocapture > "$RUNNER_TEMP/gpu.txt" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/gpu.txt"
+          { echo "### The GPU against the CPU on $OS"; echo '```'; grep -E ' lanes compared|^test |^error' "$RUNNER_TEMP/gpu.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

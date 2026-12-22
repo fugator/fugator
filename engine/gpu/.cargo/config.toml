@@ -1,0 +1,3 @@
+# What Cargo builds here goes where git and `risk` already leave it out: into the folder target of the engine.
+[build]
+target-dir = "../target/gpu"

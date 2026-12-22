@@ -1,0 +1,21 @@
+# The part of the engine that computes on the GPU, and the only one that depends on wgpu (ADR-0117 sentence 3).
+# A workspace of its own with its own Cargo.lock, so the engine in the folder above builds without a crate from outside.
+[package]
+name = "fugator-gpu"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace]
+
+# No other crate from outside without a decision (ADR-0059 sentence 2, ADR-0117 sentence 2).
+[dependencies]
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "vulkan", "dx12", "metal"] }
+
+# The CPU is what the GPU is compared with (ADR-0119 sentence 2).
+[dev-dependencies]
+fugator = { path = ".." }
+
+[lints.rust]
+unsafe_code = "forbid"          # ADR-0059 sentence 3: the build fails at every block unsafe
