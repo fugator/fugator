@@ -216,7 +216,9 @@ def declare_types(t):
 
 
 def contained(node, found):
-    """The records and enums a written type holds directly: not in a List, a function or a type of the library."""
+    """The records and enums a written type holds other than in a List: itself, or in a type of the library such as Option."""
+    if is_call(node) and node.items[0].text in WITH_ONE_TYPE and node.items[0].text != 'List':
+        return {c for x in node.items[1:] for c in contained(x, found)}
     return {node.text} if is_name(node) and (node.text in found.records or node.text in found.enums) else set()
 
 
@@ -297,11 +299,20 @@ def is_enum(typ, t):
     return isinstance(typ, Con) and typ.name in defined_in(t.facts).enums
 
 
+LIBRARY_RECORDS = {}      # name -> {field: its type}, in their order: a record the library brings (79-poses)
+
+
+def fields_in(typ, t):
+    """The fields of a record with their types: of one the program defines, which hides one of the library (MOD-30), else
+    of one the library brings; None where the type is no record."""
+    if is_record(typ, t):
+        return t.facts.notes['fields'][typ.name]
+    return LIBRARY_RECORDS.get(typ.name) if isinstance(typ, Con) else None
+
+
 def field_type(whole, name, node, t):
     """The field of a record (REC-04): None where the type is no record or has no such field."""
-    if is_record(whole, t):
-        return t.facts.notes['fields'][whole.name].get(name)
-    return None
+    return (fields_in(whole, t) or {}).get(name)
 
 
 def enum_payloads(typ, t):
@@ -332,9 +343,9 @@ DECLARE.append(contains_itself)
 FIELD_TYPES.append(field_type)
 KEYS.append(enum_key)
 EQUALITY.append(enum_equality)
-POOLED.append(is_record)
+POOLED.append(lambda typ, t: fields_in(typ, t) is not None)
 POOLED.append(lambda typ, t: is_enum(typ, t) and not any(enum_payloads(typ, t)))     # a texel type (RASTER-31)
-PARTS.append(lambda typ, t: (list(t.facts.notes['fields'][typ.name].values()) if is_record(typ, t)
+PARTS.append(lambda typ, t: (list(fields_in(typ, t).values()) if fields_in(typ, t) is not None
                              else enum_payloads(typ, t) if is_enum(typ, t) else None))
 ```
 
@@ -434,10 +445,10 @@ def type_with(node, t):
             for a, word, typ in values:
                 unify(ANY, typ, t.trail)                  # what meets a type only the library knows is fixed by nothing else
             return
-        if not is_record(whole, t):
+        fields = fields_in(whole, t)
+        if fields is None:
             t.report('E-TYP-09', node.line, f'with braucht einen Record, nicht {show_type(whole)}')
             return
-        fields = t.facts.notes['fields'][whole.name]
         if pairs_of(args[1:], [':' + f for f in fields]) is None:
             t.report('E-TYP-04', node.line, f'with nennt jedes Feld von {whole.name} höchstens einmal, und nur seine Felder')
             t.give_up(*[typ for a, word, typ in values])

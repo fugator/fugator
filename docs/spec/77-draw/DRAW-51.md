@@ -19,16 +19,43 @@ Satz N35d ([[ADR-0094]]). Der Prüfer sieht das Ziel, wo der Text es zeigt: ein 
   (draw m :into z :depth true :fragment (fn [f i] (rgb 1.0 0.0 0.0))))
 ```
 
-```fuga finding=E-ZEICHNEN-07@2 size=2x2
+```fuga finding=E-ZEICHNEN-07@2,E-ZEICHNEN-08@2 size=2x2
 (let [z (generate (rel 1.0) (fn [p] 0.5))]
   (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :into z :depth true :fragment (fn [f i] (rgb 1.0 0.0 0.0))))
 ```
+
+Das Raster aus `generate` hat `Float` als Texel; eine Farbe passt nicht hinein, und das ist seit [[ADR-0104]] dazu `E-ZEICHNEN-08` ([[DRAW-93]]).
 
 Mit `:depth true` am ersten `draw` hat das Ziel das Feld:
 
 ```fuga clean size=2x2
 (let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
       z (draw m :depth true :fragment (fn [f i] (rgb 1.0 1.0 1.0)))]
+  (draw m :into z :depth true :fragment (fn [f i] (rgb 1.0 0.0 0.0))))
+```
+
+Ein `draw` mit `:into` hat die Felder seines Ziels ([[DRAW-91]]); der Prüfer folgt ihm:
+
+```fuga clean size=2x2
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      z (draw m :depth true :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
+      y (draw m :into z :fragment (fn [f i] (rgb 0.0 0.0 1.0)))]
+  (draw m :into y :depth true :fragment (fn [f i] (rgb 1.0 0.0 0.0))))
+```
+
+```fuga finding=E-ZEICHNEN-07@4 size=2x2
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      z (draw m :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
+      y (draw m :into z :fragment (fn [f i] (rgb 0.0 0.0 1.0)))]
+  (draw m :into y :depth true :fragment (fn [f i] (rgb 1.0 0.0 0.0))))
+```
+
+Im Kreis folgt er nicht; dort bleibt es beim Befund für den Kreis ([[CYCLE-01]]):
+
+```fuga finding=E-KAUSAL-01@2 size=2x2
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      y (draw m :into z :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
+      z (draw m :into y :fragment (fn [f i] (rgb 0.0 0.0 1.0)))]
   (draw m :into z :depth true :fragment (fn [f i] (rgb 1.0 0.0 0.0))))
 ```
 
@@ -76,10 +103,10 @@ def into_without_depth(facts):
             yield Finding('E-ZEICHNEN-07', node.line, ':depth true mit :into auf ein Ziel ohne Feld depth')
 
 
-def has_depth(z, facts, t):
+def has_depth(z, facts, t, seen=()):
     """Has the target the text shows here a field depth? None where the text does not show it."""
     e = bound_expression(z, facts) if is_name(z) else z
-    head = None if e is None else built_in(e, facts)
+    head = None if e is None or e.path in seen else built_in(e, facts)
     if head == 'generate':
         return False
     if head not in ('draw', 'draw-strokes') or call_parts(e) is None:
@@ -89,6 +116,8 @@ def has_depth(z, facts, t):
         return None
     if depth is not None and text_of(depth) == 'true':
         return True
-    value = next((v for n, v in facts.notes.get('drawn', []) + facts.notes.get('stroked', []) if n is e), None)
+    if ':into' in call_parts(e)[1]:                       # the target has the fields of z (DRAW-91)
+        return has_depth(call_parts(e)[1][':into'], facts, t, seen + (e.path,))
+    value = next((v for n, v in drawn_values(facts) if n is e), None)
     return None if value is None else 'depth' in fields_drawn(value, t)
 ```

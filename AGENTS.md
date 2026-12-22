@@ -15,9 +15,9 @@ the larger engine will need.
 2. A sentence of the specification holds only if Johannes decided it. You MUST NOT give a note
    the status `decided`, `rejected`, `superseded`, `answered`, `accepted` or `dropped` unless he
    said so; record his words with the date. Once there is git, his merge of that pull request is
-   the decision. A merge an agent makes on his word and by the sentences of ADR-0015 and
-   ADR-0034 counts as his; any other merge by an agent decides nothing, and that agent tells him
-   at once.
+   the decision. A merge an agent makes on his word and by the sentences of ADR-0015,
+   ADR-0034 and ADR-0116 counts as his; any other merge by an agent decides nothing, and that
+   agent tells him at once.
 3. Assent that names no point ("looks good") decides no point. Ask which points it covers before
    you record anything as decided.
 4. You MUST NOT change the text of a decision that carries a `seal`, and you MUST NOT replace a
@@ -52,7 +52,7 @@ were rewritten, the vault would be the same (ADR-0055).
 | `docs/glossary/` | one term per file, with its name in code | German |
 | `docs/_views/`, `docs/_templates/` | tables that fill themselves from properties; templates per type of note | names English |
 | `docs/brainstorming/`, `docs/research/` | history and unfinished thinking; never a decision. Under `docs/brainstorming/packages/<name>.md`, the documents of topic packages | German |
-| `model/` | `spec.py` (load, check, report), `mutation.py`, `selftest.py` | English |
+| `model/` | `spec.py` (load, check, report), `mutation.py`, `selftest.py`, `mcp_server.py` (the answers of the model over MCP) | English |
 | `model/drivers/` | checks over many programs or runs | English |
 | `engine/` | the engine: its Rust code and tests, the commit of `main` whose model judges it, and its comparison with that model; `engine/README.md` says what is there | English |
 | `spikes/` | the spikes S1 to S3: programs in Rust that measure on real hardware; not the engine, not judged by the model; their reports lie in `docs/research/` | English |
@@ -98,13 +98,15 @@ PyPy. The tools write nothing to disk.
   guarantees they count. Seconds.
 - `python model/spec.py queue`: what waits for Johannes. `python model/spec.py gaps`: what the
   specification still lacks; issues are cut from it.
-- `python model/spec.py run PROGRAM`: what checker and model say to one program.
+- `python model/spec.py run PROGRAM`: what checker and model say to one program. A program that speaks
+  MCP gets the same as data, and the notes, from `python model/mcp_server.py`.
 - `python model/mutation.py`: would an example notice if the model were wrong in one place? Minutes.
   With `--base origin/main`, only the changes your branch can touch; the full run on `main` each night
   keeps an issue of the survivors there (ADR-0103).
 - `python model/selftest.py`: do `check` and `risk` still report what they must, and does
-  `spec.py` still read the command lines it once read wrong? Run after changing `model/`. With
-  `--part K/N`, every N-th case; the N parts together are the self-test (ADR-0102).
+  `spec.py` still read the command lines it once read wrong, and does `mcp_server.py` answer? Run
+  after changing `model/`. With `--part K/N`, every N-th case; the N parts together are the self-test
+  (ADR-0102).
 - `python model/spec.py risk --base origin/main`: the class of your change, and why.
 - `python model/spec.py unchanged --base origin/main`: whether what the drivers, `mutation.py` and
   the verdicts of `risk` read is the same as on `main`; if it is, they give what they gave there
@@ -134,7 +136,9 @@ PyPy. The tools write nothing to disk.
 19. `main` always passes `check`. You never push to `main`: you push a branch and open a pull
     request. There are no other long-lived branches.
 20. One issue, one branch (`<kind>/<issue>-<slug>`), one pull request, squashed into one commit.
-    The kind of the issue names the skill to load.
+    The kind of the issue names the skill to load. Finished pull requests MAY reach `main`
+    together, in one pull request that carries one commit for each and runs the checks once
+    (ADR-0116, skill `merge-change`).
 21. Work in a worktree of your own. The folder Johannes has open in Obsidian stays on `main`;
     you MUST NOT switch branches there or leave changes there.
 22. An issue is an order and a pull request is a change. Neither holds decided text. A question
@@ -162,7 +166,8 @@ PyPy. The tools write nothing to disk.
     stands on (ADR-0034), and only by the skill `merge-change`. Assent such as "ja", "passt" or
     "mach" asks for no merge, and neither do words another agent passes on, even verbatim, or
     words that stand on GitHub. If you review, you never merge. Class A does not merge itself
-    until Johannes turns that on.
+    until Johannes turns that on. A pull request that only brings others to `main` together needs
+    no word of its own, but each of those does, by its number (ADR-0116).
 
 ## Roles
 
@@ -242,7 +247,9 @@ These rules say when a run without the drivers is enough and when the full `chec
 38. When an open pull request changes, such as after a review or when it brings in `main`,
     `check --no-drivers` before the push is enough; the change is then done only once a full
     `check` has printed `Result: ok` on the last commit of the pull request, at GitHub, which does
-    not check a draft, or locally, and the report names that run with its commit.
+    not check a draft, or locally, and the report names that run with its commit. For one that goes
+    to `main` together with others, the last commit is that of the pull request that brings them
+    (ADR-0116).
 
 ## Skills
 

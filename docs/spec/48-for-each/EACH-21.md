@@ -48,9 +48,9 @@ Ein Enum kommt aus `defenum` ([[ENUM-01]]); hier hat jedes Element seinen eigene
   (let [n (+ (prev n 0) x)] n))
 ```
 
-Eine `Id` kommt etwa aus `new-id` ([[ID-03]]). Ob `check` hier den Hinweis `W-KOSTEN-02` gibt, leitet das Modell nicht ab (Kasten `rates` in [[71-incremental]]):
+Eine `Id` kommt etwa aus `new-id` ([[ID-03]]). Weil `new-id` den Tick liest, hat der `for-each` die Rate „in jedem Tick“, und `check` gibt hier den Hinweis `W-KOSTEN-02` ([[INCR-28]]):
 
-```fuga clean open=rates
+```fuga finding=W-KOSTEN-02@1
 (for-each [x [5 6] :key (new-id x)]
   (let [n (+ (prev n 0) x)] n))
 ```

@@ -21,6 +21,8 @@ Satz N2 ([[ADR-0094]], F10). Ein Strich aus `Vec3` mit z = 0 zeichnet dasselbe w
 (True, '8x2[0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0|0.9375;1.0;1.0;1.0;1.0;1.0;1.0;0.9375]')
 ```
 
+Hat ein Element von `draw-strokes` eine Pose, ist (x, y, 0) ein Punkt der Ebene seines Bilds, und erst die Pose legt ihn in die Welt ([[POSE-24]], [[ADR-0105]]).
+
 ## Modell
 
 `position` in [[77-draw]] macht aus einem Eckpunkt aus `Vec2` den Punkt (x, y, 0).

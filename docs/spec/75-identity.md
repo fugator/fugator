@@ -48,18 +48,7 @@ def resumed_first(before, after, names):
 RESUMED.append(resumed_first)
 ```
 
-Wie [[TICK-01]] einen Tick rechnet, sieht das Programm nur über seine Definitionen; die Aufrufstelle und die Nummer eines Falls ([[RAND-05]]) brauchen das ganze Programm. Jeder Tick legt es deshalb unter einen Namen, den kein Wort tragen kann ([[READ-01]]).
-
-```python
-PROGRAM = '{program}'         # no word carries a curly bracket (READ-01)
-
-
-def keep_program(trees, env):
-    env.values[PROGRAM] = trees
-
-
-DEFINED.append(keep_program)
-```
+Die Aufrufstelle und die Nummer eines Falls ([[RAND-05]]) brauchen das ganze Programm; jeder Tick legt es unter `PROGRAM` ab ([[53-purity]]).
 
 ## `Id`
 
@@ -107,6 +96,41 @@ MASK = 2**WORD - 1
 ![[RAND-05]]
 
 ![[RAND-06]]
+
+Ein Raster an `hash`, `random`, `id-of` oder `new-id` sieht der Prüfer und hält an (`library_types` in [[73-library]]). Einen Wert auf der GPU, etwa den von `texel` oder `sample`, sieht er nicht ([[66-gpu]]). Kommt einer beim Rechnen an, rechnet das Modell ihn nicht als seinen Texel, auch nicht in einem GPU-Körper, in dem `hash` und `random` gehen ([[ADR-0092]]), und hält an (Kasten `raster-signatures` in [[67-rasters]]):
+
+```python
+def mixed_values(head, node, env, run):
+    """The values that hash, hash-float, random, id-of and new-id take (library_values); over a raster the checker did not see,
+    the model stops (66-gpu)."""
+    values = library_values(head, node, env, run)
+    if any(isinstance(v, Raster) for v in values):
+        not_modelled('raster-signatures', f'{head} über einem Raster in Zeile {node.line}')
+    return values
+```
+
+```fuga clean open=raster-signatures
+(let [q (generate (vox 2 1 1) (fn [p] 0.75))]
+  (generate (vox 2 1 1) (fn [p] (hash (texel q (ivec3 p.px.x 0 0))))))
+```
+
+```fuga clean open=raster-signatures size=2x1
+(random (sample (generate (rel 1.0) (fn [p] p.uv.x)) (vec2 0.5 0.5)))
+```
+
+```fuga clean open=raster-signatures
+(id-of (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
+```
+
+```fuga clean open=raster-signatures
+(new-id (sample (generate (vox 2 1 1) (fn [p] 0.5)) (vec3 0.5 0.5 0.5)))
+```
+
+Den Typ von `p` im Delegate von `generate` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]); `p` hat keine Wörter, und das Modell hält beim Rechnen an:
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (hash-float p)))
+```
 
 ## Zufall
 
