@@ -42,6 +42,7 @@ class Module:
     index: int            # its place in the block; 0 is the root module
     places: list = field(default_factory=list)     # the places of its forms in the program, (k,) each
     dropped: list = field(default_factory=list)    # its expressions on the top level, where it is not the root (MOD-25)
+    nameless: list = field(default_factory=list)   # its defops whose name is no name (NAMELESS)
 
 
 @dataclass
@@ -119,7 +120,7 @@ def carried(module):
     out = []
     for t in module.forms:
         head = t.items[0].text if is_call(t) else None
-        if head not in CARRIED or len(t.items) < 2 or not is_name(t.items[1]):
+        if head not in CARRIED or len(t.items) < 2 or not is_name(t.items[1]) or t in module.nameless:
             continue
         name = t.items[1].text                            # also where the definition is not written as it must be (FIND-11)
         out.append((name, CARRIED[head], None))
@@ -322,6 +323,9 @@ def definition(tree):
     return is_call(tree) and tree.items[0].text in DEFINITIONS or is_declaration(tree)
 
 
+NAMELESS = []             # functions(defop, owned) -> True for a defop whose name is no name, so that no rule of this chapter holds for it (84-own-signs); owned(word) says whether a word for a type means a record or an enum of the program
+
+
 def modules_read(text, trees):
     """The trees of the program a text writes: the root module and what use reaches from it, with the names of the
     program; and what the reader found about the modules."""
@@ -329,6 +333,11 @@ def modules_read(text, trees):
     program = reached(block)
     many, flat, forced, outside = len(program) > 1, [], [], []
     islands = {n: u for u in program for n, kind, owner in carried(u) if kind == 'island'}
+    for m in program:
+        def owned(word, m=m):
+            types = {in_program(u, n, kind, many) for u in program for n, kind, owner in carried(u) if kind == 'type'}
+            return meaning(word, sight(m, program, many), m, program, many)[0] in types
+        m.nameless = [t for t in m.forms if any(nameless(t, owned) for nameless in NAMELESS)]
     for m in program:
         s = sight(m, program, many)
         if s.outside:

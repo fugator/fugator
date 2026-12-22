@@ -666,6 +666,9 @@ def is_raster(typ):
     return isinstance(typ, Con) and typ.raster
 
 
+NUMBERS = []              # functions(typing): the literals that are Int before the others are (chapter 84)
+
+
 def settle(t):
     """The uses of each name meet (TYPE-02), the checks that wait run, literals nothing fixes are Int (NUM-08), and
     what is still open is E-TYP-01 (N1)."""
@@ -681,6 +684,8 @@ def settle(t):
     alone = [t.types[node.path] for node in t.unplaced if node.path in t.types]
     either_number(under + alone, t)
     t.give_up(*under, *alone)                             # what the checker does not know there may fix them (FIND-04, FIND-13)
+    for first in NUMBERS:
+        first(t)
     for node, v in t.literals:
         if isinstance(resolved(v), Var):
             unify(v, INT, t.trail)

@@ -45,7 +45,7 @@ Was wartet und in der Tabelle oben fehlt, weil es noch keine Notiz ist:
 
 ## Was gilt
 
-Die Spezifikation in Lesereihenfolge: [[00-foundations]], [[10-reading]], [[20-expressions]], [[30-names]], [[35-if]], [[40-state]], [[42-reset-when]], [[44-every-when]], [[46-entered]], [[48-for-each]], [[50-fn]], [[52-defop]], [[53-purity]], [[54-types]], [[56-records]], [[58-match]], [[59-interfaces]], [[60-islands]], [[61-ports]], [[62-effects]], [[63-transitions]], [[64-collections]], [[65-stored]], [[66-gpu]], [[67-rasters]], [[69-swap]], [[70-modules]], [[71-incremental]], [[72-sources]], [[73-library]], [[74-time]], [[75-identity]], [[76-camera]], [[77-draw]], [[78-math]], [[79-poses]], [[81-animation]], [[80-guarantees]], [[90-program]], [[92-findings]].
+Die Spezifikation in Lesereihenfolge: [[00-foundations]], [[10-reading]], [[20-expressions]], [[30-names]], [[35-if]], [[40-state]], [[42-reset-when]], [[44-every-when]], [[46-entered]], [[48-for-each]], [[50-fn]], [[52-defop]], [[53-purity]], [[54-types]], [[56-records]], [[58-match]], [[59-interfaces]], [[60-islands]], [[61-ports]], [[62-effects]], [[63-transitions]], [[64-collections]], [[65-stored]], [[66-gpu]], [[67-rasters]], [[69-swap]], [[70-modules]], [[71-incremental]], [[72-sources]], [[73-library]], [[74-time]], [[75-identity]], [[76-camera]], [[77-draw]], [[78-math]], [[79-poses]], [[81-animation]], [[80-guarantees]], [[84-own-signs]], [[90-program]], [[92-findings]].
 
 ![[rules.base#All]]
 

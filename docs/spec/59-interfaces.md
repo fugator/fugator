@@ -34,7 +34,7 @@ def interface_parts(node):
 
 
 def one_parameter(node):
-    """Is the definterface written so, with one type parameter (IFACE-04)? Of more, NR-41 asks."""
+    """Is the definterface written so, with one type parameter (IFACE-34)?"""
     parts = interface_parts(node)
     return parts is not None and len(parts[1]) == 1 and is_name(parts[1][0])
 
@@ -75,7 +75,7 @@ def scan_interface(node, scope, owner, facts):
         facts.malformed.append((node.line, 'definterface ist nicht als (definterface Name [t] (methode [(p Typ) …] -> Typ) …) geschrieben'))
         return nameless(node, facts)
     if not one_parameter(node):
-        leave_open(facts, 'NR-41', f'die Typparameter von {node.items[1].text} in Zeile {node.line}')
+        facts.malformed.append((node.line, f'das Interface {node.items[1].text} hat nicht genau einen Typparameter; für jeden anderen Typ schreibe einen Operator mit Namen'))
         return
     facts.note('interfaces', node)
     facts.bindings.extend(b for frame in scope if isinstance(frame, Methods) for b in frame.defined if b.place == node.path)
@@ -237,6 +237,8 @@ AFTER.append(named_twice)
 ```
 
 ![[IFACE-10]]
+
+![[IFACE-33]]
 
 ![[IFACE-13]]
 
@@ -485,7 +487,7 @@ EQUALITY.append(record_equality)
 WHERE.append(where_holds)
 ```
 
-![[IFACE-04]]
+![[IFACE-34]]
 
 ![[NR-41]]
 

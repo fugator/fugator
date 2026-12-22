@@ -10,7 +10,7 @@ decisions:
 
 > `+`, `-`, `*`, `/`, `min`, `max`, `clamp`, `abs`, `floor`, `ceil`, `round`, `fract` und `sqrt` rechnen über Vektoren je Komponente, und eine Zahl neben einem Vektor rechnen sie mit jeder Komponente, auf welcher Seite sie auch steht.
 
-Satz N33 zu W2 und P11 ([[ADR-0088]]). Die Tabelle der Bibliothek nennt, welche Typen diese Operatoren nehmen und was herauskommt (W2); was nicht in ihr steht, ist `E-TYP-09`. Über einen Typparameter rechnen sie nicht anders als vorher ([[NR-41]]).
+Satz N33 zu W2 und P11 ([[ADR-0088]]). Die Tabelle der Bibliothek nennt, welche Typen diese Operatoren nehmen und was herauskommt (W2); was nicht in ihr steht, ist `E-TYP-09`. Über einen Typparameter rechnen sie nicht anders als vorher, denn ein Interface für sie gibt es nicht ([[IFACE-33]]). Über einen Typ des Programms rechnen `+`, `-`, `*` und `/`, was es für ihn festlegt ([[SIGN-05]]).
 
 ```fuga clean value=2.5
 (let [v (+ (vec2 1.0 2.0) (vec2 0.5 0.5))] v.y)

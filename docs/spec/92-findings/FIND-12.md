@@ -116,3 +116,38 @@ Ein Leser einer Island mit einem Fehler im Kopf bekommt keinen Befund, auch nich
 (defisland z :tick 60 :resume 3 :out [(n Int :init 0)] (send 1 -> n))
 (port z m)
 ```
+
+Auch ein Rechenzeichen, das nicht so geschrieben ist, wie es muss, ändert an Zahlen nichts. Ob es ein eigenes ist und für welche Typen, zeigt erst die Reparatur; ein Aufruf mit einem eigenen Typ gilt darum wie ein Loch ([[FIND-12]]), und `E-NAME-04` kommt nicht dazu. Hier fehlt der Pfeil; dass `(+ 1 true)` falsch ist, bleibt:
+
+```fuga finding=E-FORM-03@2,E-TYP-09@4
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] Meter a)
+(+ (Meter :wert 1.0) (Meter :wert 2.0))
+(+ 1 true)
+```
+
+Ebenso, wo ein Parameter falsch geschrieben ist, wo ein Zeichen an der falschen Stelle steht und wo der Typ falsch geschrieben ist, für den es ist:
+
+```fuga finding=E-FORM-03@2
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter Float)] -> Meter a)
+(+ (Meter :wert 1.0) (Meter :wert 2.0))
+```
+
+```fuga finding=E-FORM-04@2
+(defrecord Meter (wert Float))
+(let [] (defop + [(a Meter) (b Meter)] -> Meter a))
+(+ (Meter :wert 1.0) (Meter :wert 2.0))
+```
+
+```fuga finding=E-FORM-03@1
+(defrecord Meter wert Float)
+(defop + [(a Meter) (b Meter)] -> Meter a)
+(+ (Meter :wert 1.0) (Meter :wert 2.0))
+```
+
+```fuga finding=E-FORM-03@1,E-FORM-03@2
+(defop + [(a Meter) (b Meter)] Meter a)
+(defop + [(a Meter) (b Meter)] Meter a)
+(+ 1 2)
+```

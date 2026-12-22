@@ -134,11 +134,12 @@ def any_of(head, args, node, t):
     return any(a == ANY for a in known)
 
 
-def waiting_type(node, t, args, typed, takes=None):
+def waiting_type(node, t, args, typed, takes=None, results=()):
     """The type of a call whose arguments must be known first: at once, or once no argument is a type nothing has fixed.
     What is wrong whatever they become is E-TYP-09 at once, also in a fn that no one uses (FN-09): an argument that
     takes(k, type) says its k-th may not have beside others, and a result of a type that none of these calls gives,
-    for each gives a number, a vector, a colour or a time."""
+    for each gives a number, a vector, a colour or a time, or one of the results the program itself writes for the sign
+    (84-own-signs)."""
     head = node.items[0].text
     if not any(plain(seen(a, t)) for a in args):
         return typed()
@@ -146,11 +147,12 @@ def waiting_type(node, t, args, typed, takes=None):
         t.give_up(*args)
         return ALWAYS.get(head, ANY)                      # TYPE-30
     out = t.var(node.line, left=WAITS)
+    t.facts.notes.setdefault('waits', []).append((args, out))
     t.soon(lambda: t.becomes(typed(), out, node), lambda: not any(plain(seen(a, t)) for a in args))
 
     def result():
         got = seen(out, t)
-        if got != ANY and not arithmetic(got):
+        if got != ANY and not arithmetic(got) and not any(fits(r, got, t.trail) for r in results):
             t.give_up(*args, *t.against(t.var(node.line, number=True), out, node)[1])
     t.known(out, result)
     return out
@@ -272,17 +274,45 @@ PAIRS = []                # functions(head, a, b) -> the value of (head a b) for
 BASE = {head: OPERATORS[head][1] for head in ('+', '-', '*', '/')}    # what chapter 20 computes with two numbers
 
 
+OWN = []                  # functions(head, args, node, typing) -> the type of a call of + - * / where an argument has a type of the program, None where none has (84-own-signs)
+
+
+def own_type(head, args, node, t):
+    return next((got for got in (typed(head, args, node, t) for typed in OWN) if got is not None), None)
+
+
+def own_signatures(head, count, t):
+    """The signatures of the definitions the program itself gives + - * / with so many parameters (84-own-signs)."""
+    return [t.signatures[node.path] for node, b in t.facts.notes.get('defops', [])
+            if node.path in t.signatures and b.name.startswith(head + '(') and len(t.signatures[node.path].positional) == count]
+
+
+def in_a_row(head, k, typ, count, t):
+    """May a value of this type be the k-th of so many arguments of + - * /, whatever stands beside it? A type nothing has
+    fixed, a number, a type of the library with rows (ARITHMETIC), or one an own sign has there (84-own-signs)."""
+    return plain(typ) or arithmetic(typ) or any(fits(sig.positional[k], typ, t.trail) for sig in own_signatures(head, count, t))
+
+
+def own_result(sig, node, t):
+    """What such a definition gives at one call: a type variable in its result is a fresh one there (Z4)."""
+    return substituted(sig.result, {name: t.var(node.line) for name in sig.rigid})
+
+
 def pair_type(head, a, b, node, t):
     """The type of (head a b) for + - * / (W2): with numbers alone as chapter 20 says (NUM-05 to NUM-08); where a
     type of the library stands, as the library's table says, and what is not in it is E-TYP-09; a type nothing has fixed
     waits until it is known, for it may be a number or a type of the library. Beside a type in no row of the table it
-    is wrong whatever it becomes (FN-09), and the checker says so as with numbers alone."""
+    is wrong whatever it becomes (FN-09), and the checker says so as with numbers alone. A type of the program stands in
+    the rows the program itself writes (84-own-signs)."""
     A, B = seen(a, t), seen(b, t)
     if ANY in (A, B):
         return ANY
+    own = own_type(head, (a, b), node, t)
+    if own is not None:
+        return own
     if plain(A) or plain(B):
-        if all(plain(X) or arithmetic(X) for X in (A, B)):
-            return waiting_type(node, t, (a, b), lambda: pair_type(head, a, b, node, t))
+        if in_a_row(head, 0, A, 2, t) and in_a_row(head, 1, B, 2, t):
+            return waiting_type(node, t, (a, b), lambda: pair_type(head, a, b, node, t), results=[own_result(sig, node, t) for sig in own_signatures(head, 2, t)])
     elif from_library(A) or from_library(B):
         return in_table(head, a, b, node, t)
     if not all([t.expect(t.var(node.line, number=True), x, argument(node, k), head) for k, x in enumerate((a, b)) if not plain(seen(x, t))]):
