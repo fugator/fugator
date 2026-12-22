@@ -247,17 +247,17 @@ def size_source(node, facts, seen=()):
     if head in ('size-of', 'generate'):
         return size_source(args[0], facts, seen) if args else None
     if head in OPERATORS or head == 'select' or any(c.path == node.path for c, _ in operator_calls(facts)):
-        return next((size_source(a, facts, seen) for a in args if shows_raster(a, facts)), None)
+        return next((size_source(a, facts, seen) for a in args if shows_raster(a, facts, seen)), None)
     return None
 
 
 def dims_of_size(node, facts, seen):
     """A raster of (rel …) has two dimensions, one of (vox …) three (RASTER-04)."""
-    source = size_source(node, facts)
+    source = size_source(node, facts, seen)
     return None if source is None else {'rel': 2, 'vox': 3}[source.items[0].text]
 
 
-GPU_FORMS['generate'] = lambda node, facts, seen: dims_of_size(node.items[1], facts, seen)
+GPU_FORMS['generate'] = lambda node, facts, seen: dims_of_size(node.items[1], facts, seen) if len(node.items) > 1 else None
 GPU_FORMS['select'] = lambda node, facts, seen: widest([shown(a, facts, seen) for a in node.items[1:]])
 ```
 
@@ -587,6 +587,16 @@ Ebenso im `:default` eines `Control`, auch wenn niemand es liest:
 1
 ```
 
+Ebenso ein `draw` mit `:depth true`, auch wo der Text an seinem Wert kein Raster zeigt ([[DRAW-21]]):
+
+```fuga open=island-rasters size=2x1
+(Control c :default
+  (let [b (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :depth true
+                :fragment (fn [f i] (rgb 1.0 1.0 1.0)))]
+    b.depth))
+(control c)
+```
+
 In `main` rechnet dasselbe:
 
 ```fuga clean value=2x1[0.5;0.5] size=2x1
@@ -635,10 +645,13 @@ def in_uncalled_defop(node, facts):
             and not any(lies_in(node.path, place) for place in main_reach(facts)))
 
 
+ON_GPU = set()            # heads whose value lies on the GPU also where the text shows no raster in it (77-draw)
+
+
 def rasters_in_islands(facts):
     for _, places in island_reach(facts):
         found = [n for n in calls_of(facts, lambda head: True) if any(lies_in(n.path, place) for place in places)
-                 and (built_in(n, facts) in ('rel', 'readback') or shown(n, facts) is not None)]
+                 and (built_in(n, facts) in ('rel', 'readback') or built_in(n, facts) in ON_GPU or shown(n, facts) is not None)]
         if found:
             leave_open(facts, 'island-rasters', f'eine Island außer main oder der :default eines Control erreicht in Zeile {found[0].line} (rel k), einen Wert auf der GPU oder readback')
 
@@ -701,6 +714,13 @@ Ebenso, wo der Delegate das Ergebnis eines Aufrufs ist: Welche Texel er gibt, ze
 ```fuga clean open=raster-signatures size=2x1
 (let [mache (fn [] (fn [p] 1.0))]
   (if true (generate (rel 1.0) (mache)) (generate (rel 1.0) (fn [p] 1.0))))
+```
+
+Fehlt `generate` ein Argument, zeigt der Text an ihm kein Raster, und was es dort neben dem Vergleich ist, sagen die Typen:
+
+```fuga clean open=raster-signatures
+(let [i (generate)]
+  (generate (vox 2 2 1) (fn [p] (if (= i i) 1.0 0.0))))
 ```
 
 Ein Name, den nichts bindet, hält das Modell an `library` an, auch als Delegate und vor einem Feld:

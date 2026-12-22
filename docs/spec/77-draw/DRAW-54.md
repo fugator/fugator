@@ -78,4 +78,5 @@ def eval_strokes(node, env, run):
 
 
 GPU_FORMS['draw-strokes'] = flat
+ON_GPU.add('draw-strokes')
 ```
