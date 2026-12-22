@@ -32,8 +32,8 @@ Der Mittelwert ist die Summe der 16 Werte, Reihe für Reihe, mal 1/16 (P9); ein 
 
 ```python
 def one_probe(kind):
-    """A field of Int, Bool or an enum has one probe, the middle of the texel (DRAW-44)."""
-    return kind in ('Int', 'Bool') or isinstance(kind, tuple)
+    """A field of Int, Bool, an enum (DRAW-44) or a vector of Int (DRAW-98) has one probe, the middle of the texel."""
+    return kind in ('Int', 'Bool', 'IVec2', 'IVec3') or isinstance(kind, tuple)
 
 
 def paint(canvas, view, parts):
