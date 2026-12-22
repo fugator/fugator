@@ -860,7 +860,7 @@ Beim Rechnen hält es an, wo ein Wert ankommt, den ein Typ verböte:
 ```fuga clean open=raster-signatures size=2x1
 (defrecord Bild (r Float))
 (let [b (with (Bild :r 1.0) :r (generate (rel 1.0) (fn [p] 1.0)))]
-  (fract b.r))
+  b.r)
 ```
 
 Auch ein Raster in einer Liste oder in einem Fall, die im Feld stehen, hat den Typ nicht, den das Feld verlangt:
@@ -868,13 +868,13 @@ Auch ein Raster in einer Liste oder in einem Fall, die im Feld stehen, hat den T
 ```fuga clean open=raster-signatures size=2x1
 (defrecord Bild (rs (List Float)))
 (let [b (Bild :rs [(generate (rel 1.0) (fn [p] 1.0))])]
-  (count (for-each [r b.rs] (fract r))))
+  (count b.rs))
 ```
 
 ```fuga clean open=raster-signatures size=2x1
 (defrecord Bild (o (Option Float)))
 (let [b (Bild :o (Some (generate (rel 1.0) (fn [p] 1.0))))]
-  (match b.o ((Some r) (fract r)) ((None) 0.0)))
+  (match b.o ((Some r) 1) ((None) 0)))
 ```
 
 `Some` verlangt keinen Typ für seinen Payload ([[LIB-44]]); dort rechnet das Modell weiter:
