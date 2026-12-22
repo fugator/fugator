@@ -1428,7 +1428,7 @@ def cmd_run(args):
         print(f'ERROR {Path(path).name}:{line}: {problem}')
     if spec.problems:
         return 1
-    for kind, what in answers(spec.ns, text, int(args['ticks'])):
+    for kind, what in answers(spec.ns, text, args['ticks']):
         if kind == 'finding':
             print(f'finding  {what.code} line {what.line}: {what.text}')
         elif kind == 'not determined':
@@ -1436,7 +1436,7 @@ def cmd_run(args):
         elif kind == 'values':
             print('values   ' + ', '.join(what))
         elif any(what):
-            print('effects  ' + ', '.join(';'.join(effects) or '-' for effects in what))
+            print('effects  ' + ', '.join(in_one_tick(effects) for effects in what))
     return 0
 
 
@@ -1450,7 +1450,7 @@ def answers(ns, text, ticks=None):
     if ticks is None or undetermined or any(ns['is_error'](f) for f in findings):
         return
     try:
-        seen = ns['run_text'](text, ticks)
+        seen = ns['run_text'](text, int(ticks))
         yield 'values', [ns['show_value'](v) for v, _ in seen]
         yield 'effects', [[ns['show_effect'](e) for e in effects] for _, effects in seen]
     except ns['Unspecified'] as stop:
@@ -1459,7 +1459,11 @@ def answers(ns, text, ticks=None):
 
 def shown_effects(ns, effects):
     """The effects of one tick as an example names them under effects=: each as the vault shows it, ; between, - for none."""
-    return ';'.join(ns['show_effect'](e) for e in effects) or '-'
+    return in_one_tick([ns['show_effect'](e) for e in effects])
+
+
+def in_one_tick(shown):
+    return ';'.join(shown) or '-'
 
 
 def names_a_file(given):
