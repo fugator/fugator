@@ -645,8 +645,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 {
                     self.unstated(LINE_OF_A_FINDING);
                 }
-                // What follows from it where a name holds it, no rule says.
-                if self.out.bindings.iter().any(|b| b.expression == node) {
+                // What follows from it inside another form, no rule says.
+                if self.tree.tops().binary_search(&node).is_err() {
                     self.unstated(crate::check::NUMBER_OF_FINDINGS);
                 }
                 self.broken(node, "E-FORM-03");

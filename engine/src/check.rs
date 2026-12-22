@@ -446,6 +446,14 @@ struct Checker {
 }
 
 impl Checker {
+    /// Where a function is expected and a finding stands in the one given, the model may find
+    /// its type to differ, too: what follows from a finding, no rule says.
+    fn follows(&mut self, given: Node, declared: &Declared) {
+        if given.flawed && matches!(declared, Declared::Function(_)) {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
+    }
+
     fn fault(&mut self, code: &str, line: u32) {
         self.faults.push(Finding {
             code: code.to_string(),
@@ -1689,6 +1697,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                         let Role::Param(declared) = &scoped.roles[param] else {
                             unreachable!("a parameter of a defop")
                         };
+                        checker.follows(arg, declared);
                         fits &= checker.expected(line, arg, declared, same_line);
                     }
                 } else {
@@ -1723,6 +1732,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                 if known[last].tainted {
                     checker.unstated(NUMBER_OF_FINDINGS);
                 }
+                checker.follows(known[last], &of.result);
                 checker.expected(line, known[last], &of.result, one_line);
                 for (&param, default) in of.params.iter().zip(&of.defaults) {
                     let Role::Param(declared) = &scoped.roles[param] else {

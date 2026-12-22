@@ -432,11 +432,11 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
                 program.applied.entry(call).or_default().push(f);
             }
             program.calls.insert(f, calls);
-            // The name of a `let` in whose expression the `fn` stands.
+            // The name of the innermost `let` in whose expression the `fn` stands.
             let mut at = f;
             while let Some(up) = program.parent[at] {
                 if let Some(binding) = program.bound[at]
-                    && scoped.roles[up].is_let()
+                    && scoped.roles[scoped.bindings[binding].form()].is_let()
                 {
                     program.named[binding].push(f);
                     break;
