@@ -693,3 +693,43 @@ Jeder Satz ist eine Regel. Wo eine Karte ihn ändert, steht es dabei.
 - N45: `(paper-grain img k)` nimmt eine `(Texture Color)` und eine `Float` und gibt eine `(Texture Color)` derselben Größe.
 - N46: In jedem Texel bleibt `a`, und r, g und b werden mit `(- 1.0 (* k (* 0.5 (- 1.0 g))))` multipliziert, mit `k` auf 0 bis 1 begrenzt und g gleich `(noise2 q)`.
 - N47: q ist je Komponente (p.px + 0.5)·s/H, aus dem genauen Bruch einmal gerundet, mit H der Höhe des Rasters in Texeln und s dem Wert von `:scale`, ohne Angabe 400.
+
+## Nachtrag vom 22.12.2026, 14:35 UTC: die Karten
+
+Johannes hat am 22.12.2026 um 14:04:23 UTC im Projekt-Chat „Ja“ dazu gesagt, dass die Karten kommen. Sie kamen eine nach der anderen; vor jeder Wahl stand in diesem Dokument noch kein Nachtrag. Seine Antworten, jede durch Tippen auf der Karte:
+
+| Karte | Antwort | Zeit (UTC) | Empfehlung |
+| --- | --- | --- | --- |
+| 1 Einheit der Winkel | „A: Bogenmaß, Kreis in Umdrehungen“ | 14:06:01 | A, gefolgt |
+| 2 `noise2` | zuerst „B: Wertrauschen, 0 bis 1“ (14:06:58); dann schrieb er um 14:07:43 im Projekt-Chat „Karte 2 nochmal“, und die Karte kam ein zweites Mal, mit denselben drei Antworten und in einfacheren Worten dazu, was die Striche in SZ-16 unter jeder tun; dort „A: Gradientenrauschen, -1 bis 1“ | 14:12:39 | A, gefolgt; die zweite Wahl ersetzt die erste |
+| 3 `shift-hue` | „A: HSV auf den linearen Kanälen“ | 14:13:14 | A, gefolgt |
+| 4 `gradient-map` | „A: Farben als Argumente“ | 14:14:55 | B; er hat anders gewählt |
+| 5 `pow` mit `Int` | „A: nur Float“ | 14:29:38 | A, gefolgt |
+| 6 Farben und Richtung der Verläufe | nicht gesendet: Sie fragte nur unter Karte 4 B | | |
+
+Was Karte 4 A gegenüber dem Text bis hier ändert; alles andere bleibt, wie es steht, weil die übrigen Karten wie empfohlen ausgingen.
+
+- **N42** lautet, wie unter Karte 4 A angegeben: „`(gradient-map x c₀ c₁ …)` nimmt eine `Float` und zwei oder mehr Farben.“ Das ist ein Operator mit einer festen Stelle vorn und beliebig vielen am Ende, ohne benannte Parameter, wie `kern.md` K1 Regel 3 ihn zulässt. Mit nur einer Farbe ist es `E-AUFRUF-01`, wie `(+ 1)` nach [[LIB-03]]; das Keyword eines Verlaufs an der Stelle einer Farbe, etwa `(gradient-map 0.5 :fire :ocean)`, ist `E-TYP-09`.
+- **N43** fällt weg; seine Nummer bleibt frei. **N44** bleibt und rechnet mit den Farben des Aufrufs.
+- **W4** fällt weg: Es gibt keinen Namen eines Verlaufs mehr, den der Prüfer kennen müsste, und damit auch keine Verengung von `kern.md` K1 Regel 2.
+- **P15** gilt ohne die Verläufe der Bibliothek: Die Farben stehen in gleichen Abständen, `x` wird auf 0 bis 1 begrenzt, ein NaN gibt die erste Farbe, und zwischen zwei Farben mischt `lerp` nach [[LIB-40]]. Die Tabelle der vier Verläufe ist kein Satz mehr; sie bleibt als Vorschlag für die Farben, die SZ-03, SZ-09 und 24 nun ausschreiben. Der Gedanke eines gemeinsamen Codes für „ein Keyword außerhalb seiner Menge“ betrifft dieses Paket nicht mehr.
+- Die Beispiele aus P15 werden:
+
+| Programm | ergibt |
+| --- | --- |
+| `(gradient-map 0.5 (rgb 0 0 0) (rgb 1 1 1))` | (0.5, 0.5, 0.5, 1.0) |
+| `(gradient-map 0.75 (rgb 0.0 0.1 0.15) (rgb 1.0 0.35 0.3) (rgb 1.0 0.85 0.75))`, die Farben von `:coral` | (1.0, 0.60000002, 0.52499998, 1.0) |
+| `(gradient-map (/ 0.0 0.0) (rgb 0 0 0) (rgb 1 1 1))`, von Hand | (0, 0, 0, 1), die erste Farbe |
+| `(gradient-map 2.0 (rgb 0 0 0) (rgb 1 1 1))`, außerhalb | (1.0, 1.0, 1.0, 1.0), die letzte Farbe |
+| `(gradient-map 0.5 (rgb 1 0 0))` | `E-AUFRUF-01`, eine Farbe zu wenig |
+| `(gradient-map 0.5 :fire)` | `E-AUFRUF-01`: Die Zahl der Argumente prüft der Prüfer vor ihren Typen |
+| `(gradient-map 0.5 (list (rgb 0 0 0) (rgb 1 1 1)))` | `E-AUFRUF-01`, wie unter Karte 4 |
+
+- **Der Korpus.** In der Tabelle „Der Korpus unter den Empfehlungen“ gilt für die drei Aufrufe in `korpus/neu/`: Jeder bekommt `E-AUFRUF-01` und schreibt seine Farben aus. Vorschläge, aus der Tabelle in P15:
+  - `neu/SZ-03-partikel-modul.fuga` Zeile 54: `(gradient-map (/ t.alter t.leben) (rgb 1 1 1) (rgb 1 0.9 0.2) (rgb 1 0.35 0) (rgb 0.5 0 0) (rgb 0 0 0))`. So glühen neue Teilchen weiß und erkalten zu Schwarz, wie der Text es meint; die Zeile zu Karte 6 A, `(- 1.0 …)`, entfällt.
+  - `neu/SZ-09-gpu-simulation.fuga` Zeile 39: `(gradient-map (clamp (* 3.0 b) 0.0 1.0) (rgb 0.0 0.1 0.15) (rgb 1.0 0.35 0.3) (rgb 1.0 0.85 0.75))` statt `:korall`.
+  - `neu/24-delegates.fuga` Zeile 52: im Vorschlag zu Karte 2 statt `:sunset` die Farben `(rgb 0.05 0.02 0.2) (rgb 0.4 0.05 0.35) (rgb 1 0.4 0.1) (rgb 1 0.85 0.4)`; `E-AUFRUF-01` an `noise2` und `E-TYP-09` an `(+ 2.0 x)` bleiben, wie sie dort stehen.
+  - Im alten Korpus, der bleibt, wie er ist, bekommen alle sieben Aufrufe `E-AUFRUF-01`, sobald das Modell bis dorthin liest, auch `(gradient-map :fire x)` in 02 und 20b.
+- **Einleitung und Einteilung.** Wo oben „sechs Punkte bekommen eine Karte“ steht: Fünf Karten gingen hinaus, die sechste fragte nur unter Karte 4 B.
+
+Gebaut wird erst auf sein Wort: Sein „Ja“ galt den Karten. Der Bau kommt in diesen Pull Request, wie „Was danach passiert“ es sagt, mit der Entscheidung ADR-0107.
