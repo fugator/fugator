@@ -33,16 +33,15 @@ Kleiner wird es ebenso: Die eine Mitte von 1 × 1 liest bei 0.5, genau zwischen 
 2x1[1.0;1.0]
 ```
 
-Ein Raster aus `Color`, wie `draw` es gibt ([[DRAW-37]]), rechnet das Modell nicht um, denn einen Texel daraus zu lesen kennt es nicht ([[RASTER-50]]; Kasten `raster-signatures` in [[67-rasters]]):
+Ein Raster aus `Color`, wie `draw` es gibt ([[DRAW-37]]), rechnet das Modell nicht um, denn einen Texel daraus zu lesen kennt es nicht ([[RASTER-50]]). Hier hat es zwei Texel aus `rgb`, und der Halt nennt den ersten:
 
 ```pycon
->>> farbig = run_ticks(read('(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 0.1 0.0)))'), 1, (2, 1))[0][0]
->>> print(farbig)
-2x1[(0.3125 0.03125 0.0 0.3125);(0.0625 0.00624847412109375 0.0 0.0625)]
->>> resized(farbig, (4, 1))
+>>> rot = run_ticks(read('(rgb 1.0 0.0 0.0)'), 1)[0][0]
+>>> blau = run_ticks(read('(rgb 0.0 0.0 1.0)'), 1)[0][0]
+>>> resized(Raster((2, 1), (rot, blau)), (4, 1))
 Traceback (most recent call last):
     ...
-NotModelled: raster-signatures: eine Zelle, deren Größe sich ändert, liest ein Raster aus (0.3125 0.03125 0.0 0.3125)
+NotModelled: raster-signatures: eine Zelle, deren Größe sich ändert, liest ein Raster aus (1.0 0.0 0.0 1.0)
 ```
 
 Im Modell hat ein Lauf eine Bezugsgröße; eine andere Größe entsteht hier, weil `k` von 0.5 auf 1.0 wechselt. Ob sich damit die Größe des Rasters in der Zelle ändert, ist die offene Frage:

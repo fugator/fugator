@@ -164,11 +164,12 @@ AFTER.append(option_stops)
 (Control hell :default 0.5 :range [0 (port a n)])
 ```
 
-Den `:default`, die Grenzen und `:slew` rechnet der Prüfer, wo ihre Typen passen ([[SRC-12]], [[SRC-13]], [[SRC-17]]); `numbers_of` gibt ihre Werte oder nichts. Wo `:range` oder `:slew` steht, ist der `:default` eine Zahl; sonst hält das Modell an. Ohne beide kann er auch etwas anderes sein, etwa ein `Bool`:
+Den `:default`, die Grenzen und `:slew` rechnet der Prüfer, wo ihre Typen passen ([[SRC-12]], [[SRC-13]], [[SRC-17]]); `numbers_of` gibt ihre Werte oder nichts. Wo `:range` oder `:slew` steht, ist der `:default` eine Zahl; sonst hält das Modell an. Ohne beide kann er auch etwas anderes sein, etwa ein Enum wie im Korpus ([[ENUM-02]]); vor der ersten Nachricht aus `show` liest `control` ihn ([[PORT-29]]):
 
-```fuga clean value=true,true,true
-(Control an :default true)
-(control an)
+```fuga clean value=(Ruhe),(Ruhe),(Ruhe)
+(defenum Modus (Ruhe) (Sturm))
+(Control modus :default (Ruhe))
+(control modus)
 ```
 
 ```python
