@@ -77,7 +77,7 @@ def type_limit_length(node, t):
 @form('limit-length')
 def eval_limit_length(node, env, run):
     v, m = library_values('limit-length', node, env, run)
-    m, n = not_below_zero(m), length(v)
+    m, n = not_below_zero(a_number(m, 'limit-length', node)), length(v)
     if not n > m:
         return v
     return like(v, [f_times(f_over(c, n), m) for c in components(v)])

@@ -36,6 +36,12 @@ Mit `:max 0` liefert es keines:
 (range 10 :max :m)
 ```
 
+Den Typ von `p` im Delegate von `generate` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+
+```fuga clean open=raster-signatures
+(generate (vox 2 1 1) (fn [p] (range 10 :max p)))
+```
+
 ## Modell
 
 ```python
@@ -46,7 +52,7 @@ def capped(original):
         xs = original(node, env, run)
         if ':max' not in options:
             return xs
-        return type(xs)(list(xs)[:max(evaluate(options[':max'], env, run), 0)])
+        return type(xs)(list(xs)[:bound(evaluate(options[':max'], env, run))])
     return evaluate_range
 
 

@@ -109,13 +109,26 @@ def scan_vector(node, scope, owner, facts):
 
 
 def call(f, args, run, node):
-    """Call a delegate: a fn or a defop takes the arguments like a call of its name."""
+    """Call a delegate: a fn or a defop takes the arguments like a call of its name. A value on the GPU, whose type the
+    checker does not know, is none (box raster-signatures in 67-rasters)."""
+    if not callable(f):
+        not_modelled('raster-signatures', f'{show_value(f)} als Delegate in Zeile {node.line}')
     return f(list(args), run, node)
 
 
 def elements(collection, node):
     """The values of a collection in its order: of a pool those of its filled places."""
     return [v for i, v in members(collection, node)]
+```
+
+Einen Wert auf der GPU und `p` im Delegate von `generate` sieht der Prüfer an der Stelle eines Delegates nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+
+```fuga clean open=raster-signatures
+(fold 0 [1 2] (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
+```
+
+```fuga clean open=raster-signatures
+(generate (vox 2 1 1) (fn [p] (iterate 0 3 p)))
 ```
 
 Die Typen der Operationen nimmt der Prüfer aus den Sätzen, die sie nennen ([[ADR-0063]], T4): ein Element hat einen Typ in einer Liste ([[COLL-05]]), `range` und `bounded` nehmen ein `Int` ([[COLL-10]], [[COLL-12]]), ein Pool trägt den Typ an seinem Kopf und Werte fester Größe, ohne Sammlung und ohne Funktion, auch nicht im Feld eines Records oder im Payload eines Enums ([[COLL-14]], [[COLL-15]]); Texel-Typen sind Zahlen und Enums ohne Payload ([[RASTER-31]]), und an einem anderen Typ als Zahlen, `Bool`, `Id`, `Unit`, Enums ohne Payload und Records daraus hält das Modell dort an (Kasten `texel-types`); `append` hängt eine Sammlung desselben Elementtyps an ([[COLL-22]], [[COLL-27]]), ein Delegate ist eine Funktion mit den Typen, die sein Operator ihm gibt, und `sum`, `mean`, `min-of` und `max-of` gehen über Zahlen, `any` und `all` über `Bool` ([[COLL-50]]). Passt ein Aufruf nicht zur Tabelle, ist es `E-AUFRUF-01` ([[DEFOP-34]]), außer wo [[COLL-42]], [[COLL-46]] und [[COLL-48]] einen anderen Code nennen.

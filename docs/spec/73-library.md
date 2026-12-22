@@ -55,6 +55,24 @@ def library_typed(head, node, t, least, most, typed):
 OF_THE_PACKAGE = set()    # the names of ADR-0088 that library_values computes, in this chapter and in 74-time
 
 
+WANTED = {}               # the types of the arguments of a name, in their order, where arrived asks for them
+
+
+def arrived(head, node, values):
+    """The values of the arguments of a call. The checker does not know the type of p, of its fields and of a value on
+    the GPU; where one of them is not of the type this name wants, the model stops (box raster-signatures in 67-rasters)."""
+    for value, wanted in zip(values, WANTED.get(head, ())):
+        if type_seen(value) != wanted.name and not (wanted == FLOAT and is_int(value)):      # an Int may be a literal without a point
+            not_modelled('raster-signatures', f'{head} mit {show_value(value)} in Zeile {node.line}')
+    return values
+
+
+def type_seen(value):
+    """The type of a value as the checker names it: a vector by its number of components and their kind."""
+    parts = components(value) if isinstance(value, Vector) else None
+    return kind(value) if parts is None else f"{'Vec' if kind(parts[0]) == 'Float' else 'IVec'}{len(parts)}"
+
+
 def library_values(head, node, env, run):
     """The values of the arguments of a call of a name of the library. A raster the checker sees does not come here:
     it stops at it (library_types), and one of another island stops earlier (box island-rasters in 67-rasters). A value
@@ -63,7 +81,7 @@ def library_values(head, node, env, run):
     values = [evaluate(a, env, run) for a in node.items[1:]]
     if head in OF_THE_PACKAGE and any(isinstance(v, Raster) and not v.size for v in values):
         not_modelled('library', f'{head} über einem Wert auf der GPU in Zeile {node.line}')
-    return values
+    return arrived(head, node, values)
 
 
 def scan_arguments(node, scope, owner, facts):
