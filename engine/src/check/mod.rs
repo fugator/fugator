@@ -66,10 +66,11 @@ use crate::scope::{CIRCLE, Dimensions, NAMES, RASTER_TYPES, Role, Scoped};
 use function::Functions;
 use later::Later;
 use renew::RENEWED_CODE;
-use types::{LARGE_TYPES, MOST_VISITED, Number, Numbers, Type, Types};
+use types::{MOST_VISITED, Number, Numbers, Type, Types};
 
 pub(crate) use literal::NON_FINITE;
 pub(crate) use renew::RENEWED;
+pub(crate) use types::LARGE_TYPES;
 
 /// The reason to stop where no rule says how many findings there are.
 pub(crate) const NUMBER_OF_FINDINGS: &str = "number of findings";
@@ -224,6 +225,9 @@ struct Checker<'t, 'a> {
     torn: Vec<(usize, usize)>,
     /// The groups of numbers of two types that each side has by itself.
     clashed: Vec<(usize, usize)>,
+    /// The type of the result of each `fn` whose last expression has a finding, and the type that
+    /// expression has by itself.
+    lost: Vec<(Type, Type)>,
     /// Whether an operator was passed over because an argument has no type.
     passed_over: bool,
     /// How many of the faults cannot reach a name or a cell: those of calling the value of a
@@ -252,6 +256,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         faults: Vec::new(),
         torn: Vec::new(),
         clashed: Vec::new(),
+        lost: Vec::new(),
         passed_over: false,
         apart: 0,
         unstated: scoped.unstated,
@@ -265,7 +270,16 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
 impl Checker<'_, '_> {
     /// Gives each expression its type, each after what stands in it.
     fn walk(&mut self) {
-        for &id in &self.scoped.order {
+        let scoped = self.scoped;
+        // A default is a literal of the definition, and a call may stand before that (DEFOP-07,
+        // DEFOP-30).
+        let mut default = vec![false; self.known.len()];
+        for &id in scoped.defops.iter().flat_map(|of| &of.defaults).flatten() {
+            default[id] = true;
+        }
+        let defaults = (0..default.len()).filter(|&id| default[id]);
+        let others = scoped.order.iter().copied().filter(|&id| !default[id]);
+        for id in defaults.chain(others) {
             let before = self.faults.len();
             let mut node = self.node(id);
             // A body counts those of its own in `unit_before_last`.
@@ -345,6 +359,7 @@ impl Checker<'_, '_> {
         self.calls_in_starts();
         self.written_at_last();
         self.solve();
+        self.lost_results();
         self.open_types();
         self.starts();
         self.bound_twice();

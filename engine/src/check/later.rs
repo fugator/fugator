@@ -211,6 +211,24 @@ impl Checker<'_, '_> {
             }
         }
         let mut exempt = vec![false; nodes.len()];
+        // A `fn` before the last expression of a body: nobody uses it (TYPE-13).
+        let bodies = scoped.roles.iter().filter_map(|role| match role {
+            Role::Body { body, .. }
+            | Role::Fn { body, .. }
+            | Role::ResetWhen { body, .. }
+            | Role::EveryWhen { body, .. } => Some(&body[..]),
+            Role::Defop(defop) => Some(&scoped.defops[*defop].body[..]),
+            _ => None,
+        });
+        let main = scoped.main(tree);
+        for body in bodies.chain([&main[..]]) {
+            let before_last = body.split_last().map_or(&[][..], |(_, before)| before);
+            for &id in before_last {
+                if matches!(scoped.roles[id], Role::Fn { .. }) {
+                    exempt[id..scoped.ends[id]].fill(true);
+                }
+            }
+        }
         for (binding, of) in scoped.bindings.iter().enumerate() {
             if !used[binding] && matches!(scoped.roles[of.expression], Role::Fn { .. }) {
                 exempt[of.expression..scoped.ends[of.expression]].fill(true);

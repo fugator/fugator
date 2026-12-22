@@ -77,10 +77,26 @@ impl<'t> Checker<'t, '_> {
             args.iter().all(|&k| defaulted(k) || self.line(k) == line) && within(node.names, line);
         let mut fits = args.len() == of.params.len();
         if fits {
-            for (&arg, &param) in given.iter().zip(&of.params) {
+            for ((&arg, &k), &param) in given.iter().zip(args).zip(&of.params) {
                 let declared = self.signed(param);
                 self.follows(arg, declared);
-                fits &= self.expected(line, arg, declared, same_line);
+                let fitted = self.expected(line, arg, declared, same_line);
+                fits &= fitted;
+                // Whether a form that a function is expected of is a finding of its own too
+                // (FN-29), no rule says.
+                let form = !matches!(
+                    self.scoped.roles[k],
+                    Role::Literal
+                        | Role::Name(_)
+                        | Role::Operator(_)
+                        | Role::Apply(_)
+                        | Role::Call { .. }
+                        | Role::Bare { .. }
+                        | Role::Fn { .. }
+                );
+                if !fitted && form && matches!(declared, Declared::Function(_)) {
+                    self.unstated(NUMBER_OF_FINDINGS);
+                }
             }
         } else {
             // DEFOP-34, also where the call never runs. Whether an argument of the wrong type is a

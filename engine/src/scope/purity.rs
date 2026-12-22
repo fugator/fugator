@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use super::names::circles;
 use super::state::MOST_IN_STARTS;
 use super::{Context, FN_FINDINGS, MANY_FINDINGS, Role, Target, Walk, finding};
+use crate::check::RENEWED;
 
 /// The reason to stop where the model does not compute an operator with state at several places
 /// (box `instances` of `52-defop`).
@@ -253,8 +254,18 @@ impl<'t, 'a> Walk<'t, 'a> {
                         }
                         true
                     }
-                    Role::Prev { .. } | Role::EveryWhen { .. } => true,
-                    Role::Pulse(_) => true,
+                    // The beat of an `every` stands at the place of its `n`. In which of two lines
+                    // its finding stands, no rule says.
+                    Role::EveryWhen { condition, .. } => {
+                        if self.leaf(condition).is_some()
+                            && matches!(self.out.roles[condition], Role::Pulse(_))
+                            && self.line(condition) != self.line(node)
+                        {
+                            self.out.unstated.get_or_insert(RENEWED);
+                        }
+                        true
+                    }
+                    Role::Prev { .. } | Role::Pulse(_) => true,
                     Role::Fn { branch, .. } => {
                         around.push((node, branch.or(outside)));
                         false

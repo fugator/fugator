@@ -4,10 +4,11 @@
 //! What no rule says stops for [`FN_FINDINGS`]; a default that is no literal and a chain beside a
 //! bound head of a rewrite have reasons of their own (#435).
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use super::{CORE_FORMS, Context, FN_FINDINGS, Frame, Role, Step, Walk, finding};
-use crate::check::{LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
+use crate::check::{LARGE_TYPES, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
 use crate::leaf::{self, Kind};
 use crate::part;
 use crate::read::{Bracket, Item};
@@ -307,6 +308,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
                 Header::Wrong(line) => {
                     self.out.unread.insert(top);
+                    // Whether a name twice among its parameters is a finding too (DEFOP-10), no
+                    // rule says.
+                    if self.twice_a_parameter(children) {
+                        self.unstated(FN_FINDINGS);
+                    }
                     self.unread.insert(top, Header::Wrong(line));
                     // No rule says what a call of it is.
                     Err(FN_FINDINGS)
@@ -360,6 +366,25 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
             }
         }
+    }
+
+    /// Whether two parameters of a `defop` that is written wrong have one name.
+    fn twice_a_parameter(&self, children: &[usize]) -> bool {
+        let Some(Item::Seq {
+            bracket: Bracket::Square,
+            children: entries,
+        }) = children.get(2).map(|&k| &self.tree.nodes()[k].item)
+        else {
+            return false;
+        };
+        let mut names = HashSet::new();
+        entries.iter().any(|&entry| {
+            let Item::Seq { children, .. } = &self.tree.nodes()[entry].item else {
+                return false;
+            };
+            let name = children.first().and_then(|&k| self.leaf(k));
+            name.is_some_and(|text| leaf::kind(text) == Kind::Name && !names.insert(text))
+        })
     }
 
     /// A type as a signature writes it: one of the plain ones or `(Fn [A …] B)` (FN-28).
@@ -554,13 +579,41 @@ impl<'t, 'a> Walk<'t, 'a> {
         })
     }
 
-    /// The part that a type brings which [`Walk::declared`] does not read.
+    /// The part that a type brings which [`Walk::declared`] does not read: the first one in it.
     fn lacking_type(&self, node: usize) -> &'static str {
-        let name = match &self.tree.nodes()[node].item {
-            Item::Leaf(name) => Some(*name),
-            Item::Seq { children, .. } => children.first().and_then(|&k| self.leaf(k)),
-        };
-        match name.unwrap_or("") {
+        let mut todo = vec![(node, 0)];
+        while let Some((node, depth)) = todo.pop() {
+            let children = match &self.tree.nodes()[node].item {
+                Item::Leaf(name) if Declared::of(name).is_some() => continue,
+                Item::Leaf(name) => return Self::part_of_type(name),
+                Item::Seq { children, .. } => children,
+            };
+            let head = children.first().and_then(|&k| self.leaf(k)).unwrap_or("");
+            if head != "Fn" {
+                return Self::part_of_type(head);
+            }
+            if depth >= DEEPEST_TYPE {
+                return LARGE_TYPES;
+            }
+            let &[_, arguments, result] = children.as_slice() else {
+                break;
+            };
+            let Item::Seq {
+                bracket: Bracket::Square,
+                children: entries,
+            } = &self.tree.nodes()[arguments].item
+            else {
+                break;
+            };
+            let parts = entries.iter().chain([&result]).rev();
+            todo.extend(parts.map(|&part| (part, depth + 1)));
+        }
+        // Not written as a type (TYPE-09).
+        Self::part_of_type("")
+    }
+
+    fn part_of_type(name: &str) -> &'static str {
+        match name {
             "List" | "Range" | "Array" | "Map" | "Set" | "Seq" | "Pool" => part::COLLECTIONS,
             "Vec2" | "Vec3" | "Vec4" | "IVec2" | "IVec3" | "Color" => part::LIBRARY,
             "Unit" | "Events" => part::of_head("send"),
