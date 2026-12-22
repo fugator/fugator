@@ -120,7 +120,7 @@ impl Gpu {
             return Err(Error::TooLarge);
         }
         let given = inputs.iter().flat_map(Lanes::bits);
-        let given: Vec<u32> = std::iter::once(0).chain(given).collect();
+        let given: Vec<u32> = [0, 0].into_iter().chain(given).collect();
         let (words, _) = self.run(wgsl::shader(kernel, 0), &given, lanes)?;
         Ok(Lanes::from_bits(kind, words.into_iter()))
     }
@@ -130,8 +130,8 @@ impl Gpu {
         bytes > limits.max_storage_buffer_binding_size || bytes > limits.max_buffer_size
     }
 
-    /// Runs a shader for each lane over these words, of which the first is 0, and gives the word of
-    /// each lane and whether a number that one needs left the finite ones.
+    /// Runs a shader for each lane over these words, of which the first two are 0, and gives the
+    /// word of each lane and whether a number that one needs left the finite ones.
     fn run(
         &mut self,
         shader: String,
@@ -256,8 +256,8 @@ impl Device for Gpu {
             return Err(Refusal::TooLarge);
         }
         let of = Kernel::of_a_raster(kernel, outside);
-        let mut given = vec![0, 1, 1, 1];
-        given[1..=sides.len()].copy_from_slice(sides);
+        let mut given = vec![0, 0, 1, 1, 1];
+        given[2..][..sides.len()].copy_from_slice(sides);
         given.extend(outside.iter().map(|&value| bits(value)));
         let shader = wgsl::shader(&of, outside.len());
         let (words, not_finite) = self

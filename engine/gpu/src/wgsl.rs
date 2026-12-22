@@ -76,7 +76,10 @@ pub(crate) fn operator(op: Op, kinds: &[Kind], names: &[String]) -> Option<(What
     };
     let what = match (op, kind, names.len()) {
         (Op::Add | Op::Subtract | Op::Multiply, Kind::Int, 2..) => infix(sign),
-        (Op::Add | Op::Subtract | Op::Multiply | Op::Divide, Kind::Float, 2..) => rounded(sign),
+        (Op::Add | Op::Subtract | Op::Multiply, Kind::Float, 2..) => rounded(sign),
+        (Op::Divide, Kind::Float, 2..) => What::Rounded(from_the_left(&|so_far, next| {
+            format!("rounded({so_far} / other({next}))")
+        })),
         (Op::Subtract, Kind::Int | Kind::Float, 1) | (Op::Not, Kind::Bool, 1) => {
             What::Computed(format!("{sign}{}", names[0]))
         }
@@ -92,9 +95,9 @@ pub(crate) fn operator(op: Op, kinds: &[Kind], names: &[String]) -> Option<(What
     Some((what, kind))
 }
 
-/// A shader that computes the kernel for every lane. One buffer holds first a 0, then the values that
-/// are the same in every lane, those of a raster its three sides before them, and behind them the
-/// inputs, all lanes of the first, then all of the second.
+/// A shader that computes the kernel for every lane. One buffer holds first two 0, then the values
+/// that are the same in every lane, those of a raster its three sides before them, and behind them
+/// the inputs, all lanes of the first, then all of the second.
 ///
 /// WGSL divides an `Int` by zero too, and gives the divided number; the CPU gives 0 (NUM-15). Its
 /// remainder there is 0, as on the CPU.
@@ -104,7 +107,9 @@ pub(crate) fn operator(op: Op, kinds: &[Kind], names: &[String]) -> Option<(What
 /// goes through `rounded`. That changes no bit, since `nothing` is 0, but only the buffer says so,
 /// which no compiler of a shader sees. A literal goes the same way: Mesa makes `0.0` of `x * 0.0`,
 /// where the CPU gives `-0.0` for a negative `x`. A number of the dispatch that is always 0 does
-/// not hide it: with that, Windows still did so.
+/// not hide it: with that, Windows still did so. And Windows makes 1 of `x / x`, also where `x` is
+/// 0; so what is divided by goes through `other`, after which nothing says that the two are the
+/// same.
 ///
 /// Of a raster it says too whether a number that a texel needs left the finite ones, where the
 /// engine stops. WGSL lets a compiler take for granted that none does; the bits that `beyond` reads
@@ -112,11 +117,11 @@ pub(crate) fn operator(op: Op, kinds: &[Kind], names: &[String]) -> Option<(What
 pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
     let mut body = String::new();
     if kernel.raster.is_some() {
-        body += "  let sides = vec3u(given[1], given[2], given[3]);
+        body += "  let sides = vec3u(given[2], given[3], given[4]);
   let texel = vec3u(lane % sides.x, lane / sides.x % sides.y, lane / sides.x / sides.y);
 ";
     }
-    let same_before = if kernel.raster.is_some() { 4 } else { 1 };
+    let same_before = if kernel.raster.is_some() { 5 } else { 2 };
     let inputs = same_before + same;
     let last = kernel.steps.len() - 1;
     for (k, (what, kind)) in kernel.steps.iter().enumerate() {
@@ -151,8 +156,10 @@ pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
 @group(0) @binding(2) var<storage, read_write> not_finite: atomic<u32>;
 
 var<private> nothing: u32;
+var<private> zero: u32;
 
 fn rounded(x: f32) -> f32 {{ return bitcast<f32>(bitcast<u32>(x) ^ nothing); }}
+fn other(x: f32) -> f32 {{ return bitcast<f32>(bitcast<u32>(x) ^ zero); }}
 fn quotient(a: i32, b: i32) -> i32 {{ return select(a / b, 0, b == 0); }}
 fn beyond(x: f32) -> bool {{ return (bitcast<u32>(x) & 0x7f800000u) == 0x7f800000u; }}
 
@@ -162,6 +169,7 @@ fn compute(
   @builtin(num_workgroups) groups: vec3u,
 ) {{
   nothing = given[0];
+  zero = given[1];
   let lane = place.x + place.y * groups.x * {WORKGROUP}u;
   let lanes = arrayLength(&result);
   if lane >= lanes {{ return; }}

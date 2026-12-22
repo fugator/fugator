@@ -36,6 +36,9 @@ const BODIES: &[&str] = &[
     "(* (- p.uvw.x 2.0) 0.0)",
     "(+ (* p.uvw.x 0.1) 0.7)",
     "(- (* p.uvw.x p.uvw.y) (* p.uvw.y p.uvw.x))",
+    "(let [a (- p.uvw.x 0.5)] (if (= p.uvw.x 0.5) 0.0 (/ a a)))",
+    "(let [a (- p.uvw.x 0.5)] (/ a a))",
+    "(let [a (- p.uvw.x 0.5)] (- (- a) (- 0.5 p.uvw.x)))",
     "(+ (* p.uvw.x 0.0) (* p.uvw.x -0.0))",
     // A division that leaves the finite numbers in a branch that no texel takes, in one that some
     // take, in an argument that nobody reads, and in a binding that nobody reads.
