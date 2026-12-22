@@ -722,3 +722,19 @@ Gerechnet am 22.12.2026 mit `python model/spec.py run`, eine Island mit 120 Hz a
 | F9 B | `(Go)` bei k = 2 und k = 5 | 0 0 1 2 2 2 |
 
 Alle anderen Ergebnisse sind von Hand gerechnet. Eine Prüfung mit frischem Blick hat sie am 22.12.2026 nachgerechnet und 34 Einwände gegen die erste Fassung (fa860ec) erhoben, 10 davon zwingend; sie sind eingearbeitet, und keiner hat ein Ergebnis eines Beispiels umgestoßen außer F9, dem ein Satz fehlte (N14).
+
+## Nachtrag 1, 22.12.2026, 19:30 UTC: deine Antworten
+
+| Karte | Antwort | Uhrzeit (UTC) |
+| --- | --- | --- |
+| 1 Wo steht, was ein Sensor liefert, etwa sein Abstand? | „Oben, bei der Deklaration“ (A, empfohlen) | 19:28:24 |
+| 2 Was gilt, bevor ein Sensor seinen ersten Wert schickt? | „Ein Startwert muss dastehen“ (A, empfohlen) | 19:24:20 |
+| 3 Was misst `level` am Mikrofon? | „Den mittleren Pegel“ (A, empfohlen) | 19:24:38 |
+| 4 Das Keyboard-Kabel rutscht heraus, eine Taste ist gedrückt. Was nun? | „Das Gerät lässt los“ (A, empfohlen) | 19:24:47 |
+| 5 Schreibt man Licht mit `output` wie ein Bild oder mit `send`? | „Mit output, wie Bild und Ton“ (A, empfohlen) | 19:25:03 |
+| 6 Wo steht, welche Lampe auf welchem DMX-Kanal liegt? | „Einmal oben, mit Namen“ (A, empfohlen) | 19:25:14 |
+| 7 Ein Foto 3:2 auf 1920 × 1080, nichts dazu geschrieben: Was sieht man? | „Das ganze Foto, mit Balken“ (A, empfohlen) | 19:25:28 |
+| 8 Zu Hause fehlt der Sensor. Woher kommen die Werte zum Proben? | „Aus Zeilen am Ende der Datei“ (A, empfohlen) | 19:25:41 |
+| 9 Ein Knopf schickt 1 beim Drücken, 0 beim Loslassen: ein Go oder zwei? | „Ein Go, die 0 zählt nicht“ (A, empfohlen) | 19:25:56 |
+
+Die Sätze zu den neun Karten gelten so, wie sie oben unter A stehen. Karte 1 hast du im Projekt-Chat beantwortet, auf einer Karte mit derselben Frage und denselben drei Antworten in kürzeren Worten.
