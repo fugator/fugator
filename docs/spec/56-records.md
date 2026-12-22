@@ -308,7 +308,7 @@ def fields_in(typ, t):
     of one the library brings; None where the type is no record."""
     if is_record(typ, t):
         return t.facts.notes['fields'][typ.name]
-    return LIBRARY_RECORDS.get(typ.name) if isinstance(typ, Con) and not is_enum(typ, t) else None
+    return LIBRARY_RECORDS.get(typ.name) if isinstance(typ, Con) else None
 
 
 def field_type(whole, name, node, t):
