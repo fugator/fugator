@@ -11,7 +11,23 @@ Nothing in this folder says anything about Fuga or Fugator; that stands in the v
 ([ADR-0055](../docs/decisions/ADR-0055.md)). The rules for the code here are `AGENTS.md` rules 26
 to 30, and its work comes as issues of the kind `engine`.
 
-So far the engine reads nothing: it stops at every program, for the reason `reading`.
+So far the engine only reads, and stops at every program it reads, at the first part of it that it
+cannot compute yet. In this order:
+
+1. A block with a line `;; ===` stops before reading, for `versions`: each of its versions is a
+   program of its own (ADR-0076), and which of them are read comes with #325.
+2. A text that cannot be read gets `E-READ-01` in the line of its first error (`10-reading`).
+   Where that error touches two lines and no rule says which one counts, such as a bracket of
+   one line closed by another kind in a later one, the engine stops for `line of a reading
+   error` instead: only the model's code chooses there (`AGENTS.md` rule 26; the question is #330).
+3. A block of modules (`;; ---`) stops for `modules`, a block with a script (`;; @`) for `sources`.
+4. A leaf that begins beyond ASCII stops it for `unicode`: whether it is a digit (READ-13,
+   READ-15) needs the tables of Unicode, which the engine does not have yet (#328).
+5. Otherwise the part of the first node in reading order names the reason.
+
+Every reason at which the model gives values or reports an error stands in
+`conformance/stops.txt` with the issue that brings its part. A reason at which the model is never
+determined among the programs compared, such as `maps` and `swap`, stands there only once it is.
 
 ```
 Cargo.toml            the workspace: the engine and its comparison; no crate from outside this
@@ -20,6 +36,11 @@ Cargo.lock
 rust-toolchain.toml   the Rust the engine is built and checked with
 spec-commit           the commit of main whose model judges the engine (ADR-0054 sentence 8)
 src/lib.rs            fugator::run(program, recording): what the engine says to a program
+src/read.rs           the reader: from the text a tree of leaves and brackets, each with its line and place,
+                      and the counters of its size and depth (ADR-0053 sentence 5)
+src/leaf.rs           what a leaf is, by its text
+src/block.rs          the lines of a block that say how it is taken: ;; ===, ;; --- and ;; @
+src/part.rs           the reasons to stop: the part a program needs next
 src/main.rs           fugator run PROGRAM [--ticks N]
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30)
 conformance/          the comparison with the model and the list of reasons to stop

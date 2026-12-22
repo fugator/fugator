@@ -86,7 +86,7 @@ The list of reasons to stop: one line per reason, the reason and then a space, `
 of the issue that brings the part the engine lacks, such as
 
 ```
-reading #304
+names and let #306
 ```
 
 A reason is what the engine names when it stops; it holds no ` #` and begins and ends with no
