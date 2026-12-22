@@ -30,10 +30,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use crate::Value;
+use crate::Tick;
 use crate::arithmetic;
 use crate::check::NON_FINITE;
 use crate::column::{Code, Column, Data, Function};
+use crate::effect;
 use crate::leaf::{self, Kind};
 use crate::op::Op;
 use crate::read::{Item, Tree};
@@ -277,11 +278,9 @@ pub(crate) fn tick(
     scoped: &Scoped,
     floats: &[bool],
     cells: &mut Cells,
-) -> Result<Option<Value>, &'static str> {
+) -> Result<Tick, &'static str> {
     let nodes = tree.nodes();
-    let Some(&last) = scoped.main(tree).last() else {
-        return Ok(None);
-    };
+    let main = scoped.main(tree);
     let mut found = Found::default();
     found.frames.insert(
         TOP,
@@ -295,10 +294,17 @@ pub(crate) fn tick(
         },
     );
     // What is still to compute, the next on top; each needs what is put above it.
-    let mut todo = vec![Task {
-        at: (TOP, last),
-        active: vec![true; LANES],
-    }];
+    let mut todo: Vec<Task> = main
+        .iter()
+        .rev()
+        .map(|&expression| Task {
+            at: (TOP, expression),
+            active: vec![true; LANES],
+        })
+        .collect();
+    // The effects of the tick, each with the end of the `send` it comes from: what stands in an
+    // argument comes before the call (EFFECT-15), and else the text gives the order (EFFECT-14).
+    let mut effects = Vec::new();
     while let Some(task) = todo.last() {
         let at = task.at;
         let (instance, id) = at;
@@ -449,7 +455,8 @@ pub(crate) fn tick(
             // The value of the body in the instance of the call.
             (Role::Call { .. } | Role::Apply(_), _) => {
                 let callee = found.called[&at];
-                let last = last_of(scoped, found.frames[&callee].base, at);
+                let body = body_of(scoped, found.frames[&callee].base, at);
+                let last = *body.last().expect("a body has an expression");
                 Column {
                     active,
                     ..found
@@ -457,6 +464,11 @@ pub(crate) fn tick(
                         .expect("computed before")
                         .clone()
                 }
+            }
+            (Role::Nothing, _) => Column::new(Data::Unit(vec![(); LANES]), active),
+            (Role::Send { value, .. }, _) => {
+                effects.push((scoped.ends[id], effect::of_send(tree, id, computed(*value))));
+                Column::new(Data::Unit(vec![(); LANES]), active)
             }
             _ => unreachable!("the checker passes no other expression"),
         };
@@ -474,21 +486,25 @@ pub(crate) fn tick(
         cells.values.extend(cell.map(|cell| (place, cell)));
     }
     cells.ran = true;
-    Ok(found.frames[&TOP]
-        .column(last)
-        .map(|column| column.value(0)))
+    effects.sort_by_key(|&(end, _)| end);
+    Ok(Tick {
+        value: main
+            .last()
+            .and_then(|&last| found.frames[&TOP].column(last))
+            .map(|column| column.value(0)),
+        effects: effects.into_iter().map(|(_, effect)| effect).collect(),
+    })
 }
 
-/// The last expression of the body that the call at `at` computes in an instance whose code
-/// begins at `base`: that of a `fn` or of a `defop`.
-fn last_of(scoped: &Scoped, base: usize, at: Key) -> usize {
-    let body = match (&scoped.roles[at.1], &scoped.roles[base]) {
+/// The body that the call at `at` computes in an instance whose code begins at `base`: that of a
+/// `fn` or of a `defop`.
+fn body_of(scoped: &Scoped, base: usize, at: Key) -> &[usize] {
+    match (&scoped.roles[at.1], &scoped.roles[base]) {
         (Role::Call { defop, .. }, _) => &scoped.defops[*defop].body,
         (_, Role::Fn { body, .. }) => body,
         (_, Role::Defop(defop)) => &scoped.defops[*defop].body,
         _ => unreachable!("a call computes a body"),
-    };
-    *body.last().expect("a body has an expression")
+    }
 }
 
 /// The function that the call of the value of a name at `at` calls.
@@ -724,6 +740,7 @@ fn needed(
         Role::Name(used) => vec![under(
             scoped.bindings[scoped.uses[*used].binding].expression,
         )],
+        Role::Send { value, .. } => vec![under(*value)],
         Role::Operator(_) => match &tree.nodes()[id].item {
             Item::Seq { children, .. } => children[1..].iter().map(|&k| under(k)).collect(),
             Item::Leaf(_) => unreachable!("a call is a bracket"),
@@ -731,7 +748,7 @@ fn needed(
         Role::Body { bound, body } => bound
             .iter()
             .filter(|&&k| scoped.eager[k])
-            .chain(body.last())
+            .chain(body)
             .map(|&k| under(k))
             .collect(),
         Role::If {
@@ -749,17 +766,13 @@ fn needed(
         }
         Role::ResetWhen { condition, body } => match column(*condition) {
             None => vec![under(*condition)],
-            Some(_) => body.last().map(|&k| under(k)).into_iter().collect(),
+            Some(_) => body.iter().map(|&k| under(k)).collect(),
         },
         Role::EveryWhen {
             condition, body, ..
         } => match found.runs.get(&at) {
             None => vec![under(*condition)],
-            Some(runs) => body
-                .last()
-                .map(|&k| task(k, runs.clone()))
-                .into_iter()
-                .collect(),
+            Some(runs) => body.iter().map(|&k| task(k, runs.clone())).collect(),
         },
         Role::Prev { target, start } => {
             let (place, mut needs) = match *target {
@@ -781,10 +794,13 @@ fn needed(
                 let written = args.iter().filter(|&&k| !defaults.contains(&Some(k)));
                 written.map(|&k| under(k)).collect()
             }
-            Some(&callee) => vec![Task {
-                at: (callee, last_of(scoped, found.frames[&callee].base, at)),
-                active: active.to_vec(),
-            }],
+            Some(&callee) => body_of(scoped, found.frames[&callee].base, at)
+                .iter()
+                .map(|&k| Task {
+                    at: (callee, k),
+                    active: active.to_vec(),
+                })
+                .collect(),
         },
         Role::Apply(used) => match found.called.get(&at) {
             None => {
@@ -796,10 +812,13 @@ fn needed(
                 needs.extend(children[1..].iter().map(|&k| under(k)));
                 needs
             }
-            Some(&callee) => vec![Task {
-                at: (callee, last_of(scoped, found.frames[&callee].base, at)),
-                active: active.to_vec(),
-            }],
+            Some(&callee) => body_of(scoped, found.frames[&callee].base, at)
+                .iter()
+                .map(|&k| Task {
+                    at: (callee, k),
+                    active: active.to_vec(),
+                })
+                .collect(),
         },
         _ => Vec::new(),
     }

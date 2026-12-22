@@ -177,12 +177,13 @@ pub fn shown_value(value: &Value) -> String {
             out
         }
         Value::Keyword(text) => text.clone(),
+        Value::Unit => "()".to_string(),
     }
 }
 
 /// What the model shows of an effect, for the effects the engine computes.
 pub fn shown_effect(effect: &Effect) -> String {
-    match *effect {}
+    format!("{}->{}", shown_value(&effect.value), effect.target)
 }
 
 /// Judges the engine's answer against what the model says.

@@ -53,6 +53,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::Finding;
+use crate::effect::Sent;
 use crate::leaf::{self, Kind};
 use crate::op::Op;
 use crate::read::{Item, Tree};
@@ -267,7 +268,7 @@ pub(crate) struct Checked {
 
 /// The type of an expression with a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Type {
+pub(crate) enum Type {
     /// `Int` or `Float`; which of the two, its group of numbers says.
     Number(usize),
     Bool,
@@ -283,7 +284,7 @@ enum Type {
 
 /// What the checker knows of an expression.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Given {
+pub(crate) enum Given {
     /// It has this type.
     Typed(Type),
     /// No rule gives it a type: it has a finding, or it depends on a name that looks forward or
@@ -294,7 +295,7 @@ enum Given {
 }
 
 impl Given {
-    fn shape(self) -> Option<Type> {
+    pub(crate) fn shape(self) -> Option<Type> {
         match self {
             Given::Typed(t) => Some(t),
             Given::Spoiled(t) => t,
@@ -305,17 +306,17 @@ impl Given {
 
 /// What the checker has found out about one node.
 #[derive(Clone, Copy, Debug)]
-struct Node {
-    given: Given,
+pub(crate) struct Node {
+    pub(crate) given: Given,
     /// The type of number that the expression has by what stands in it alone, whatever stands
     /// around it.
-    anchor: Option<Number>,
+    pub(crate) anchor: Option<Number>,
     /// The first and the last line of the names in it.
-    names: Option<(u32, u32)>,
+    pub(crate) names: Option<(u32, u32)>,
     /// The first node of a name bound that a name in it means.
-    outer: usize,
+    pub(crate) outer: usize,
     /// A literal with a point reaches it through the operators and branches alone.
-    pointed: bool,
+    pub(crate) pointed: bool,
     /// It is a name, or names behind `let` and `if`, with no operator and no literal, and so is
     /// all that a `let` in it binds.
     bare: bool,
@@ -323,18 +324,28 @@ struct Node {
     /// with a point.
     named: bool,
     /// It holds a name whose own type comes from a name.
-    deep: bool,
+    pub(crate) deep: bool,
     /// It holds an operator over such a name.
-    chained: bool,
+    pub(crate) chained: bool,
     /// An `if`, a `prev`, a `reset-when` or an `every-when` gives its value, and its type comes
     /// from a name.
     chosen: bool,
     /// Its value can be that of a `reset-when` or an `every-when`.
     renewed: bool,
     /// A finding of a type is in it, or in the expression of a name in it.
-    flawed: bool,
+    pub(crate) flawed: bool,
     /// Its value is that of a name whose expression has such a finding.
-    tainted: bool,
+    pub(crate) tainted: bool,
+}
+
+impl Node {
+    /// An expression of this type of which nothing else is known.
+    pub(crate) fn typed(of: Type) -> Node {
+        Node {
+            given: Given::Typed(of),
+            ..UNSEEN
+        }
+    }
 }
 
 const UNSEEN: Node = Node {
@@ -353,7 +364,7 @@ const UNSEEN: Node = Node {
     tainted: false,
 };
 
-fn span(a: Option<(u32, u32)>, b: Option<(u32, u32)>) -> Option<(u32, u32)> {
+pub(crate) fn span(a: Option<(u32, u32)>, b: Option<(u32, u32)>) -> Option<(u32, u32)> {
     match (a, b) {
         (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.max(b.1))),
         (a, b) => a.or(b),
@@ -361,12 +372,12 @@ fn span(a: Option<(u32, u32)>, b: Option<(u32, u32)>) -> Option<(u32, u32)> {
 }
 
 /// Whether every name in it stands in this line.
-fn within(names: Option<(u32, u32)>, line: u32) -> bool {
+pub(crate) fn within(names: Option<(u32, u32)>, line: u32) -> bool {
     names.is_none_or(|names| names == (line, line))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Number {
+pub(crate) enum Number {
     Int,
     Float,
 }
@@ -427,7 +438,7 @@ impl Numbers {
     }
 }
 
-struct Checker {
+pub(crate) struct Checker {
     types: Types,
     /// What can only be told once every type that is fixed is known.
     later: Vec<Later>,
@@ -456,19 +467,25 @@ impl Checker {
         }
     }
 
-    fn fault(&mut self, code: &str, line: u32) {
+    pub(crate) fn fault(&mut self, code: &str, line: u32) {
         self.faults.push(Finding {
             code: code.to_string(),
             line,
         });
     }
 
-    fn unstated(&mut self, reason: &'static str) {
+    /// How many findings of the types there are so far, and how many places where two uses of a
+    /// name need two types.
+    pub(crate) fn count(&self) -> (usize, usize) {
+        (self.faults.len(), self.torn.len())
+    }
+
+    pub(crate) fn unstated(&mut self, reason: &'static str) {
         self.unstated.get_or_insert(reason);
     }
 
     /// What is known of an expression, as far as its type is fixed by now.
-    fn now(&mut self, given: Given) -> Given {
+    pub(crate) fn now(&mut self, given: Given) -> Given {
         match given {
             Given::Typed(t) => Given::Typed(self.types.now(t)),
             Given::Spoiled(t) => Given::Spoiled(t.map(|t| self.types.now(t))),
@@ -530,6 +547,7 @@ impl Checker {
             Declared::Bool => Type::Bool,
             Declared::String => Type::String,
             Declared::Keyword => Type::Keyword,
+            Declared::Unit => Type::Unit,
             // At most `DEEPEST_TYPE` in one another.
             Declared::Function(of) => {
                 let params = of.0.iter().map(|p| self.of_signature(p)).collect();
@@ -580,7 +598,14 @@ impl Checker {
 
     /// What an `if` over a condition and two branches is: a `Bool` as condition (IF-04), one
     /// type for both branches (IF-01, TYPE-04).
-    fn condition(&mut self, line: u32, c: Node, a: Node, b: Node, same_line: bool) -> Given {
+    pub(crate) fn condition(
+        &mut self,
+        line: u32,
+        c: Node,
+        a: Node,
+        b: Node,
+        same_line: bool,
+    ) -> Given {
         let before = (self.faults.len(), self.torn.len());
         match self.now(c.given) {
             Given::Typed(Type::Bool) => {}
@@ -861,6 +886,9 @@ impl Checker {
                         // What `<` does at another type than a number, only the library says.
                         if op == Op::Less {
                             self.open = Some(crate::part::LIBRARY);
+                        } else if a == Type::Unit {
+                            // `Unit` has no `=` (IFACE-01).
+                            self.fault("E-TYP-12", line);
                         }
                     }
                     _ => self.fault("E-TYP-09", line),
@@ -895,7 +923,13 @@ impl Checker {
 
     /// An expression where a signature names its type: an argument at its parameter, the body of
     /// a `defop` at its result (TYPE-05). Another type is `E-TYP-09` (TYPE-04). Whether it fits.
-    fn expected(&mut self, line: u32, of: Node, declared: &Declared, same_line: bool) -> bool {
+    pub(crate) fn expected(
+        &mut self,
+        line: u32,
+        of: Node,
+        declared: &Declared,
+        same_line: bool,
+    ) -> bool {
         let wanted = self.declared(declared);
         let before = (self.faults.len(), self.torn.len());
         let fits = match (self.now(of.given), wanted.given) {
@@ -1139,7 +1173,8 @@ impl Checker {
                         Type::Bool | Type::String | Type::Keyword => {
                             self.open = Some(crate::part::LIBRARY);
                         }
-                        Type::Unit => self.unstated(NUMBER_OF_FINDINGS),
+                        Type::Unit if !less => self.fault("E-TYP-12", line),
+                        Type::Unit => self.open = Some(crate::part::LIBRARY),
                     }
                     (of, line)
                 }
@@ -1317,6 +1352,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     let mut cells = Vec::new();
     // For the expression of a binding that is a function, its type before any use.
     let mut own: HashMap<usize, Type> = HashMap::new();
+    let mut sent = Sent::default();
     let mut expressions = vec![false; nodes.len()];
     for binding in &scoped.bindings {
         expressions[binding.expression] = true;
@@ -1549,6 +1585,13 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                 condition,
                 then,
                 otherwise,
+            } if otherwise < condition => {
+                node = checker.when(tree, &known, *condition, *then);
+            }
+            Role::If {
+                condition,
+                then,
+                otherwise,
             } => {
                 let parts = [*condition, *then, *otherwise];
                 let [c, a, b] = parts.map(|k| known[k]);
@@ -1751,6 +1794,9 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             }
             Role::Misused => node.given = Given::Spoiled(Some(Type::Bool)),
             Role::Broken => node.given = Given::Spoiled(None),
+            Role::Nothing | Role::Act | Role::Send { .. } => {
+                node = checker.act(tree, &scoped.roles[id], id, &known, &mut sent);
+            }
         }
         // A body counts those of its own in `unit_before_last`.
         let apart = match scoped.roles[id] {
@@ -1893,6 +1939,9 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     hints(&mut checker, tree, scoped, &mut findings);
     findings.sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
     let wrong = findings.iter().any(Finding::is_error);
+    if !wrong && let Some(open) = scoped.open.or_else(|| checker.functions_sent(&sent)) {
+        checker.open.get_or_insert(open);
+    }
     // Whether `main` may give a function, the question NR-93 asks.
     if !wrong
         && let Some(&last) = scoped.main(tree).last()

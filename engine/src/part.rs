@@ -43,7 +43,6 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         "definterface" | "instance" | "derive" => "interfaces",
         "defisland" | "tick-rate" => "islands",
         "port" | "control" | "Control" => "ports",
-        "send" | "emit" | "nothing" | "when" | "output" => "effects",
         "xfade" | "lerp" | "retain" => "transitions",
         "list" | "range" | "bounded" | "pool" | "count" | "append" | "filter" | "iterate"
         | "fold" | "iterate-until" | "iterate-all" | "any" | "all" | "sum" | "mean" | "min-of"
@@ -56,7 +55,7 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         "Pen" | "Trigger" | "fired?" => SOURCES,
         // A core form, or a name of the library, without a call: no value the rules give.
         "reset-when" | "every-when" | "every" | "pulse-every" | "entered?" | "fn" | "defop"
-        | "|>" => LIBRARY,
+        | "|>" | "send" | "emit" | "nothing" | "when" | "output" => LIBRARY,
         "or" | "and" | ">" | ">=" | "<=" | "min" | "max" | "clamp" | "abs" | "fract" | "round"
         | "ceil" | "floor" | "sqrt" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "rgb" | "rgba" | "vec2" | "vec3" | "ivec2" | "ivec3" | "dot" | "length"

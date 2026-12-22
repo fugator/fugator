@@ -18,6 +18,7 @@ mod calls;
 mod check;
 mod column;
 mod compute;
+mod effect;
 mod hints;
 pub mod leaf;
 mod op;
@@ -136,11 +137,18 @@ pub enum Value {
     String(String),
     /// A keyword as it is written, with its `:` (READ-03).
     Keyword(String),
+    /// The one value of the type `Unit` (EFFECT-03).
+    Unit,
 }
 
-/// An effect of a tick. There is none yet.
+/// An effect of a tick: a message that `main` sends to one of its outputs (EFFECT-01, PORT-32).
 #[derive(Clone, Debug, PartialEq)]
-pub enum Effect {}
+pub struct Effect {
+    /// The name of the output.
+    pub target: String,
+    /// The value it sends.
+    pub value: Value,
+}
 
 /// What one tick gives: the value of the program and its effects in their order.
 #[derive(Clone, Debug, PartialEq)]
@@ -246,10 +254,7 @@ fn checked_and_computed(
     for input in recording.inputs() {
         match input {
             Input::Tick => match compute::tick(tree, scoped, &checked.floats, &mut cells) {
-                Ok(value) => ticks.push(Tick {
-                    value,
-                    effects: Vec::new(),
-                }),
+                Ok(tick) => ticks.push(tick),
                 Err(reason) => return stop(reason, findings),
             },
         }

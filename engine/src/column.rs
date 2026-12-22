@@ -25,6 +25,8 @@ pub(crate) enum Data {
     String(Vec<String>),
     Keyword(Vec<String>),
     Function(Vec<Function>),
+    /// The one value of the type `Unit` (EFFECT-03).
+    Unit(Vec<()>),
 }
 
 /// A function value (FN-05): its code, which is fixed by the text, and where it stands, where it
@@ -118,6 +120,7 @@ impl Column {
             Data::String(_) => of!(String),
             Data::Keyword(_) => of!(Keyword),
             Data::Function(_) => of!(Function),
+            Data::Unit(_) => of!(Unit),
         };
         Column::new(data, active.to_vec())
     }
@@ -154,6 +157,7 @@ impl Column {
             Data::Bool(v) => Value::Bool(v[lane]),
             Data::String(v) => Value::String(v[lane].clone()),
             Data::Keyword(v) => Value::Keyword(v[lane].clone()),
+            Data::Unit(_) => Value::Unit,
             Data::Function(_) => unreachable!("the checker lets no function be a value of main"),
         }
     }

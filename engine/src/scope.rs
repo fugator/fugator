@@ -39,6 +39,7 @@ use std::rc::Rc;
 use crate::Finding;
 use crate::calls;
 use crate::check::{FINDINGS_ON_PREV_AND_IF, LINE_OF_A_FINDING, RENEWED};
+use crate::effect::{self, Effects, Goal};
 use crate::hints;
 use crate::leaf::{self, Kind};
 use crate::op::Op;
@@ -194,6 +195,12 @@ pub(crate) enum Role {
     Misused,
     /// Not written as its form says (FORM-01), or without an argument it needs (DEFOP-34).
     Broken,
+    /// `(nothing)`, also the one that `when` stands for (EFFECT-03, EFFECT-18).
+    Nothing,
+    /// A `send` with its value (PORT-13).
+    Send { value: usize, goal: Goal },
+    /// Another call of the type `Unit` (EFFECT-19) that the engine does not compute.
+    Act,
     /// A `defop` on the top level: this one of [`Scoped::defops`]. It gives no value and is no
     /// expression of `main` (TICK-03).
     Defop(usize),
@@ -225,6 +232,7 @@ pub(crate) enum Declared {
     Bool,
     String,
     Keyword,
+    Unit,
     /// `(Fn [A] B)` (FN-28): the types of the arguments and that of the result.
     Function(Rc<(Vec<Declared>, Declared)>),
 }
@@ -241,6 +249,7 @@ impl Declared {
             "Bool" => Declared::Bool,
             "String" => Declared::String,
             "Keyword" => Declared::Keyword,
+            "Unit" => Declared::Unit,
             _ => return None,
         })
     }
@@ -286,7 +295,7 @@ pub(crate) struct Defop {
     pub(crate) result: Declared,
     pub(crate) body: Vec<usize>,
     /// It promises to be pure (PURE-16).
-    pure: bool,
+    pub(crate) pure: bool,
     /// State arises in it or in what it calls (DEFOP-19).
     pub(crate) stateful: bool,
     /// It reads `(entered?)` in the context of its call (DEFOP-17).
@@ -375,6 +384,10 @@ pub(crate) struct Scoped {
     pub(crate) unstated: Option<&'static str>,
     /// The box of the model that the program stops at, where the checker finds no error in it.
     pub(crate) boxed: Option<&'static str>,
+    /// As `boxed`, where the findings hold beside the box.
+    pub(crate) open: Option<&'static str>,
+    /// The effects of the program and where they stand.
+    pub(crate) effects: Effects,
     /// For each node the place after the last node in it: the nodes are numbered in reading
     /// order, so what lies in a node is a range.
     pub(crate) ends: Vec<usize>,
@@ -405,20 +418,20 @@ impl Scoped {
 
 /// Where a part of the walk stands.
 #[derive(Clone, Copy, Default)]
-struct Context {
+pub(crate) struct Context {
     owner: Option<usize>,
     enclosing: Option<usize>,
     under_prev: bool,
     /// The innermost branch of an `if` around.
-    branch: Option<usize>,
+    pub(crate) branch: Option<usize>,
     /// The innermost `every-when` inside that branch in whose body the walk is.
-    reader: Option<usize>,
+    pub(crate) reader: Option<usize>,
     /// The innermost branch of an `if` around, also one outside the `fn` the walk is in, where
     /// `branch` begins anew.
-    through: Option<usize>,
+    pub(crate) through: Option<usize>,
 }
 
-enum Step {
+pub(crate) enum Step {
     Enter(usize, Context),
     Leave(usize),
     /// The expressions of this many pairs of a `let` are behind.
@@ -467,15 +480,15 @@ struct Named {
     through: Option<usize>,
 }
 
-struct Walk<'t, 'a> {
-    tree: &'t Tree<'a>,
-    out: Scoped,
+pub(crate) struct Walk<'t, 'a> {
+    pub(crate) tree: &'t Tree<'a>,
+    pub(crate) out: Scoped,
     frames: Vec<Frame>,
     /// For each name the bindings of it in sight, the innermost last: frame, pair, binding.
     sight: HashMap<&'a str, Vec<(usize, usize, usize)>>,
-    steps: Vec<Step>,
+    pub(crate) steps: Vec<Step>,
     /// The start values the walk is in, the outermost first.
-    starts: Vec<usize>,
+    pub(crate) starts: Vec<usize>,
     /// How many `E-REIN-05` there are.
     in_starts: usize,
     /// The names the `defop` define, each with its `defop`; none where the engine does not read
@@ -485,14 +498,14 @@ struct Walk<'t, 'a> {
     /// The `defop` on the top level that are not read, by their node.
     unread: HashMap<usize, Header>,
     /// The `fn` the walk is in, the outermost first.
-    fns: Vec<usize>,
+    pub(crate) fns: Vec<usize>,
     /// How many places the `fn` around the states of a program have together.
     in_fns: usize,
     /// Each call and bare name of a `defop` in a start value or a `fn`, and each bare name.
     named: Vec<Named>,
 }
 
-fn finding(code: &str, line: u32) -> Finding {
+pub(crate) fn finding(code: &str, line: u32) -> Finding {
     Finding {
         code: code.to_string(),
         line,
@@ -500,19 +513,24 @@ fn finding(code: &str, line: u32) -> Finding {
 }
 
 impl<'t, 'a> Walk<'t, 'a> {
-    fn leaf(&self, node: usize) -> Option<&'a str> {
+    pub(crate) fn leaf(&self, node: usize) -> Option<&'a str> {
         match self.tree.nodes()[node].item {
             Item::Leaf(text) => Some(text),
             Item::Seq { .. } => None,
         }
     }
 
-    fn line(&self, node: usize) -> u32 {
+    pub(crate) fn line(&self, node: usize) -> u32 {
         self.tree.nodes()[node].line
     }
 
-    fn unstated(&mut self, reason: &'static str) {
+    pub(crate) fn unstated(&mut self, reason: &'static str) {
         self.out.unstated.get_or_insert(reason);
+    }
+
+    /// The model is not determined here: without an error, the engine stops, too.
+    pub(crate) fn open(&mut self, reason: &'static str) {
+        self.out.open.get_or_insert(reason);
     }
 
     /// The use a name makes, or none where no `let` in sight binds it. What a `prev` looks back
@@ -686,6 +704,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.broken(node, "E-AUFRUF-01");
                 Ok(())
             }
+            "send" | "emit" | "nothing" | "when" | "output" => {
+                self.effect(node, head, children, context)
+            }
             _ => match Op::of(head) {
                 Some(op) => {
                     self.out.roles[node] = Role::Operator(op);
@@ -697,7 +718,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    fn children(&mut self, node: usize, children: &[usize], context: Context) {
+    pub(crate) fn children(&mut self, node: usize, children: &[usize], context: Context) {
         self.steps.push(Step::Leave(node));
         for &child in children.iter().rev() {
             self.steps.push(Step::Enter(child, context));
@@ -1295,7 +1316,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         match name.unwrap_or("") {
             "List" | "Range" | "Array" | "Map" | "Set" | "Seq" | "Pool" => part::COLLECTIONS,
             "Vec2" | "Vec3" | "Vec4" | "IVec2" | "IVec3" | "Color" => part::LIBRARY,
-            "Unit" | "Events" => part::of_head("send"),
+            "Events" => part::of_head("port"),
             "Time" | "ShowTime" | "Duration" => part::of_head("now"),
             "Id" => part::of_head("new-id"),
             "Camera" => part::of_head("camera"),
@@ -1596,17 +1617,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 then,
                 otherwise,
             };
-            self.one_line(node, items);
             self.steps.push(Step::Leave(node));
-            for &branch in [otherwise, then].iter() {
-                let inside = Context {
-                    branch: Some(branch),
-                    reader: None,
-                    through: Some(branch),
-                    ..context
-                };
-                self.steps.push(Step::Enter(branch, inside));
-            }
+            self.branch(otherwise, context);
+            self.branch(then, context);
             self.steps.push(Step::Enter(condition, context));
             return;
         }
@@ -1624,6 +1637,17 @@ impl<'t, 'a> Walk<'t, 'a> {
         if !plain {
             self.unstated(FINDINGS_ON_PREV_AND_IF);
         }
+    }
+
+    /// Enters a branch of an `if` (ENTER-02).
+    pub(crate) fn branch(&mut self, branch: usize, context: Context) {
+        let inside = Context {
+            branch: Some(branch),
+            reader: None,
+            through: Some(branch),
+            ..context
+        };
+        self.steps.push(Step::Enter(branch, inside));
     }
 
     /// `reset-when` and `every-when` have a condition and a body (RESET-01, EVERY-01, FORM-01).
@@ -2295,7 +2319,9 @@ fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
                 ..
             }
             | Role::EveryWhen { .. }
-            | Role::Pulse(_) => usize::MAX,
+            | Role::Pulse(_)
+            // An effect is a root of what is computed (EFFECT-08).
+            | Role::Send { .. } => usize::MAX,
             Role::Prev {
                 target: Target::Name(used),
                 ..
@@ -2441,6 +2467,8 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
             eager: Vec::new(),
             unstated: None,
             boxed: None,
+            open: None,
+            effects: Effects::default(),
             ends: Vec::new(),
             cell_names: Vec::new(),
             defops: Vec::new(),
@@ -2467,6 +2495,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
     walk.walk()?;
     walk.circles();
     walk.purity()?;
+    effect::add(tree, &mut walk.out);
     let called = walk.out.roles.iter().any(|role| {
         matches!(
             role,
