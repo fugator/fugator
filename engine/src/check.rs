@@ -1,27 +1,44 @@
 //! The checker for the parts the engine computes: values, calls of the eight operators, `let`,
-//! `do` and names. It gives each expression its type and collects the findings. A name has one
-//! type for all its uses, which its expression and every use fix together (TYPE-02).
+//! `do`, names, `if` and `prev`. It gives each expression its type and collects the findings. A
+//! name has one type for all its uses, which its expression and every use fix together
+//! (TYPE-02). The two branches of an `if` have one type (IF-01, TYPE-04), its condition is a
+//! `Bool` (IF-04). The start value alone gives a cell its type (PREV-07, PREV-11), and what is
+//! written into the cell is expected to have it (PREV-12).
 //!
-//! Where no rule says what the checker reports, it names that as a reason to stop instead
-//! (ADR-0054 sentence 5, `AGENTS.md` rule 26). That is so in two places:
+//! Where no rule says what the checker reports, it names a reason to stop instead (ADR-0054
+//! sentence 5, `AGENTS.md` rule 26):
 //!
-//! - [`NUMBER_OF_FINDINGS`]: whether two findings of one code in one line are two or one, and
-//!   whether a finding follows from another, at a call over a call with a finding or at an
-//!   argument of a call with the wrong number of arguments. `54-types` and ADR-0063 record what
-//!   the model does there as a reading that no sentence says.
-//! - [`LINE_OF_A_FINDING`]: in which line a finding at a call stands, where the call and its
-//!   arguments begin in different lines.
+//! - [`NUMBER_OF_FINDINGS`]: whether two findings of one type code in one line are two or one, and
+//!   whether a finding of a type follows from another, at a call over a call with a finding, at an
+//!   argument of a call with the wrong number of arguments, or where a value that is written into
+//!   a cell does not have its type beside an expression without one. `54-types` and ADR-0063
+//!   record what the model does there as a reading that no sentence says (issue #342).
+//! - [`LINE_OF_A_FINDING`]: in which line a finding of a type stands, where a call and its
+//!   arguments, or a name, begin in different lines (#342, #357).
+//! - [`FINDINGS_ON_PREV_AND_IF`]: what the checker reports on a `prev` or an `if`: how many hints
+//!   more than two `prev` of one name give, whether two start values that are the same expression
+//!   in another text are written alike (PREV-04), in which line a finding stands where the form
+//!   spans two, and what is found beside a `prev` without a start value (#362).
+//! - [`TYPE_OF_A_START`]: which type a start value gives its cell, where that is a `Float` that
+//!   no literal with a point or bare name in it makes, where two `prev` of one name have start
+//!   values of two types, or where the type expected around the cell may reach into a name in
+//!   the start value. No rule says whether what is done with a cell may reach into the name
+//!   (PREV-07 against TYPE-02), and the model decides it by the order in which its code looks
+//!   (#362).
+//! - [`CODE_OF_A_FINDING`]: what is written into a cell has another type, is no bare name, and
+//!   takes its type from a name; or an `if` or a `prev` that takes its type from a name stands in
+//!   a body before the last expression. Here a rule does speak (PREV-12, LET-12) and the model
+//!   gives the finding at the uses of the name, with another code; the engine stops because the
+//!   model judges it (#362).
 //!
-//! A name brings more such places. A call with a finding and a name in it that stands in another
-//! line has no sure line. Where two uses of a name need two types (TYPE-03), the engine gives
-//! `E-TYP-10` only for a program of one line with one name of the two types and nothing else to
-//! report, and not at a call of more than two arguments. And in a program that uses names, a
+//! A name brings more places of the first two. A call with a finding and a name in it that stands
+//! in another line has no sure line. Where two uses of a name need two types (TYPE-03), the engine
+//! gives `E-TYP-10` only for a program of one line with one name of the two types and nothing else
+//! to report, and not at a call of more than two arguments. And in a program that uses names, a
 //! finding of a type leaves open what follows from it for them: the engine gives it only where it
 //! is the only one, no call was passed over because an argument of it has no type, no value of a
-//! name with such a finding goes on into another call, and neither of two clashing types of
-//! number is one that the uses of a name fix.
-//!
-//! Issue #342 asks the two reasons.
+//! name with such a finding goes on into another call, and neither of two clashing types of number
+//! is one that the uses of a name fix.
 
 use std::collections::HashSet;
 
@@ -29,13 +46,27 @@ use crate::Finding;
 use crate::leaf::{self, Kind};
 use crate::op::Op;
 use crate::read::{Item, Tree};
-use crate::scope::{self, Role, Scoped};
+use crate::scope::{self, Role, Scoped, Target};
 
 /// The reason to stop where no rule says how many findings there are.
 pub(crate) const NUMBER_OF_FINDINGS: &str = "number of findings";
 
 /// The reason to stop where no rule says in which line a finding stands.
 pub(crate) const LINE_OF_A_FINDING: &str = "line of a finding";
+
+/// The reason to stop where no rule says which code a finding has.
+pub(crate) const CODE_OF_A_FINDING: &str = "code of a finding";
+
+/// The reason to stop where no rule says what the checker reports on a `prev` or an `if`.
+pub(crate) const FINDINGS_ON_PREV_AND_IF: &str = "findings on prev and if";
+
+/// The reason to stop where no rule says which type a start value gives its cell.
+pub(crate) const TYPE_OF_A_START: &str = "type of a start value";
+
+/// The reason to stop at a `Float` literal without a point that rounds to infinity. NUM-10 makes
+/// the program undetermined there; the model gives values, as its check looks only at literals
+/// with a point (#363).
+const LITERAL_BEYOND: &str = "literal beyond Float";
 
 /// The reason to stop at a literal of type `Int` outside its range: it is an error (NUM-12), and
 /// the question NR-92 asks with which code.
@@ -97,6 +128,22 @@ struct Node {
     anchor: Option<Number>,
     /// The first and the last line of the names in it.
     names: Option<(u32, u32)>,
+    /// The first node of a name bound that a name in it means.
+    outer: usize,
+    /// A literal with a point reaches it through the operators and branches alone.
+    pointed: bool,
+    /// It is a name, or names behind `let` and `if`, with no operator and no literal, and so is
+    /// all that a `let` in it binds.
+    bare: bool,
+    /// Its type comes from a name: behind `let`, `if`, `prev` and `+ - * /` without a literal
+    /// with a point.
+    named: bool,
+    /// It holds a name whose own type comes from a name.
+    deep: bool,
+    /// It holds an operator over such a name.
+    chained: bool,
+    /// An `if` or a `prev` gives its value, and its type comes from a name.
+    chosen: bool,
     /// A finding of a type is in it, or in the expression of a name in it.
     flawed: bool,
     /// Its value is that of a name whose expression has such a finding.
@@ -107,6 +154,13 @@ const UNSEEN: Node = Node {
     given: Given::NoValue,
     anchor: None,
     names: None,
+    outer: usize::MAX,
+    pointed: false,
+    bare: false,
+    named: false,
+    deep: false,
+    chained: false,
+    chosen: false,
     flawed: false,
     tainted: false,
 };
@@ -165,6 +219,12 @@ impl Numbers {
         }
     }
 
+    /// Makes a group that nothing fixes `Int`.
+    fn fix_int(&mut self, group: usize) {
+        let root = self.root(group);
+        self.fixed[root].get_or_insert(Number::Int);
+    }
+
     fn kind(&mut self, group: usize) -> Option<Number> {
         let root = self.root(group);
         self.fixed[root]
@@ -181,6 +241,9 @@ struct Checker {
     clashed: Vec<(usize, usize)>,
     /// Whether an operator was passed over because an argument has no type.
     passed_over: bool,
+    /// How many of the faults cannot reach a name or a cell: those of calling the value of a
+    /// name, and those in an expression with no name and no `prev` in it.
+    apart: usize,
     unstated: Option<&'static str>,
     open: Option<&'static str>,
 }
@@ -234,6 +297,66 @@ impl Checker {
             self.unstated(LINE_OF_A_FINDING);
         }
         given
+    }
+
+    /// What an `if` over a condition and two branches is: a `Bool` as condition (IF-04), one
+    /// type for both branches (IF-01, TYPE-04).
+    fn condition(&mut self, line: u32, c: Node, a: Node, b: Node, same_line: bool) -> Given {
+        let before = (self.faults.len(), self.torn.len());
+        match c.given {
+            Given::Typed(Type::Bool) => {}
+            Given::Typed(_) => self.fault("E-TYP-09", line),
+            _ => {
+                self.passed_over = true;
+                if c.given.shape().is_some_and(|t| t != Type::Bool) {
+                    self.unstated(NUMBER_OF_FINDINGS);
+                }
+            }
+        }
+        let given = match (a.given, b.given) {
+            (Given::Typed(x), Given::Typed(y)) => {
+                let fits = match (x, y) {
+                    (Type::Number(g), Type::Number(h)) => {
+                        self.join(line, g, h, a.anchor.is_some() && b.anchor.is_some())
+                    }
+                    (x, y) if x == y => true,
+                    _ => {
+                        self.fault("E-TYP-09", line);
+                        false
+                    }
+                };
+                if fits {
+                    Given::Typed(x)
+                } else {
+                    Given::Spoiled(Some(x))
+                }
+            }
+            (x, y) => {
+                self.passed_over = true;
+                if !self.alike(x.shape(), y.shape()) {
+                    self.unstated(NUMBER_OF_FINDINGS);
+                }
+                Given::Spoiled(x.shape().or(y.shape()))
+            }
+        };
+        if (self.faults.len(), self.torn.len()) != before && !same_line {
+            self.unstated(FINDINGS_ON_PREV_AND_IF);
+        }
+        given
+    }
+
+    /// Whether two types, as far as the engine knows them, can be one.
+    fn alike(&mut self, a: Option<Type>, b: Option<Type>) -> bool {
+        match (a, b) {
+            (Some(Type::Number(g)), Some(Type::Number(h))) => {
+                match (self.numbers.kind(g), self.numbers.kind(h)) {
+                    (Some(x), Some(y)) => x == y,
+                    _ => true,
+                }
+            }
+            (Some(a), Some(b)) => a == b,
+            _ => true,
+        }
     }
 
     /// The type a call of this operator gives: `mod` an `Int`, the comparisons and `not` a `Bool`,
@@ -416,6 +539,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         torn: Vec::new(),
         clashed: Vec::new(),
         passed_over: false,
+        apart: 0,
         unstated: scoped.unstated,
         open: None,
     };
@@ -424,6 +548,8 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     // The number literals without a point: each may become a `Float` (NUM-08).
     let mut pointless = Vec::new();
     let mut floats = vec![false; nodes.len()];
+    // The `prev` with a start value, in the order they are checked.
+    let mut cells = Vec::new();
     for &id in &scoped.order {
         let line = nodes[id].line;
         let before = checker.faults.len();
@@ -435,6 +561,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                     unreachable!("a literal is a leaf")
                 };
                 (node.given, node.anchor) = literal(&mut checker, text, line, &mut findings);
+                node.pointed = node.anchor == Some(Number::Float);
                 if let Given::Typed(Type::Number(group)) = node.given {
                     if node.anchor == Some(Number::Float) {
                         floats[id] = true;
@@ -476,6 +603,12 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                 }
                 node.flawed = args.iter().any(|arg| arg.flawed);
                 node.names = args.iter().fold(None, |all, arg| span(all, arg.names));
+                node.outer = args.iter().fold(usize::MAX, |all, arg| all.min(arg.outer));
+                node.pointed = *op != Op::Modulo && args.iter().any(|arg| arg.pointed);
+                let arithmetic = matches!(op, Op::Add | Op::Subtract | Op::Multiply | Op::Divide);
+                node.named = arithmetic && !node.pointed && args.iter().any(|arg| arg.named);
+                node.deep = args.iter().any(|arg| arg.deep);
+                node.chained = args.iter().any(|arg| arg.deep || arg.chained);
                 let same_line = children[1..].iter().all(|&k| nodes[k].line == line)
                     && within(node.names, line);
                 node.given = checker.call(*op, line, &args, same_line);
@@ -524,10 +657,90 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                 node = known[*last];
                 for &k in bound.iter().chain(body) {
                     node.names = span(node.names, known[k].names);
+                    node.outer = node.outer.min(known[k].outer);
+                    node.deep |= known[k].deep;
+                    node.chained |= known[k].chained;
                     node.flawed |= known[k].flawed;
+                }
+                // A name bound here is no name from outside: the body is as bare as what it
+                // binds.
+                node.bare &= bound.iter().all(|&k| known[k].bare);
+            }
+            Role::If {
+                condition,
+                then,
+                otherwise,
+            } => {
+                let parts = [*condition, *then, *otherwise];
+                let [c, a, b] = parts.map(|k| known[k]);
+                node.names = span(c.names, span(a.names, b.names));
+                let same_line =
+                    parts.iter().all(|&k| nodes[k].line == line) && within(node.names, line);
+                node.flawed = c.flawed || a.flawed || b.flawed;
+                if c.tainted || a.tainted || b.tainted {
+                    checker.unstated(NUMBER_OF_FINDINGS);
+                }
+                node.given = checker.condition(line, c, a, b, same_line);
+                node.anchor = a.anchor.or(b.anchor);
+                node.outer = a.outer.min(b.outer);
+                node.pointed = a.pointed || b.pointed;
+                node.bare = a.bare && b.bare;
+                node.named = a.named || b.named;
+                node.chosen = node.named;
+                node.deep = c.deep || a.deep || b.deep;
+                node.chained = c.chained || a.chained || b.chained;
+            }
+            Role::Prev { target, start } => {
+                // What it looks back at may be checked later; it is compared with the type of
+                // the cell once every expression has its type.
+                let target_node = match target {
+                    Target::Name(used) => scoped.uses[*used].node,
+                    Target::Expression(k) => *k,
+                };
+                node.names = Some((nodes[target_node].line, nodes[target_node].line));
+                if let Target::Expression(k) = target {
+                    node.names = span(node.names, known[*k].names);
+                    node.flawed = known[*k].flawed;
+                }
+                node.given = Given::Spoiled(None);
+                if let Some(start) = *start {
+                    let of = known[start];
+                    node.given = match of.given {
+                        Given::NoValue => Given::Spoiled(None),
+                        given => given,
+                    };
+                    node.anchor = of.anchor;
+                    node.outer = of.outer;
+                    node.pointed = of.pointed;
+                    node.named = of.named;
+                    node.chosen = of.named;
+                    node.deep = of.deep;
+                    node.chained = of.chained;
+                    node.names = span(node.names, of.names);
+                    node.flawed |= of.flawed;
+                    node.tainted = of.tainted;
+                    // A number that neither it nor a name from outside makes a `Float` is an
+                    // `Int` (PREV-08, NUM-08).
+                    if let Some(Type::Number(group)) = of.given.shape()
+                        && of.anchor.is_none()
+                        && of.outer >= start
+                    {
+                        checker.numbers.fix_int(group);
+                        node.anchor = checker.numbers.kind(group);
+                    }
+                    cells.push(id);
                 }
             }
             Role::Broken => node.given = Given::Spoiled(None),
+        }
+        // A body counts those of its own in `unit_before_last`.
+        let apart = match scoped.roles[id] {
+            Role::Apply(_) => true,
+            Role::Body { .. } => false,
+            _ => node.names.is_none(),
+        };
+        if apart {
+            checker.apart += checker.faults.len() - before;
         }
         node.flawed |= checker.faults.len() > before;
         known[id] = node;
@@ -536,6 +749,16 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     if let Some((_, before_last)) = tree.tops().split_last() {
         unit_before_last(&mut checker, tree, &known, before_last);
     }
+    two_starts(&mut checker, scoped, &known);
+    // What is written into each cell (PREV-12).
+    let before_cells = checker.faults.len();
+    for &id in &cells {
+        written(&mut checker, tree, scoped, &known, id);
+    }
+    if before_cells != checker.faults.len() && before_cells > 0 {
+        checker.unstated(NUMBER_OF_FINDINGS);
+    }
+    starts(&mut checker, scoped, &known);
     // A name bound twice has one kind of value, whichever binding a use means; no rule says which.
     for used in &scoped.uses {
         let binding = &scoped.bindings[used.binding];
@@ -562,6 +785,19 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     {
         checker.unstated(NUMBER_OF_FINDINGS);
     }
+    // Which of two bindings a reference means that is ambiguous (LET-04), no rule says.
+    if !checker.faults.is_empty() && scoped.uses.iter().any(|used| used.ambiguous) {
+        checker.unstated(scope::NAMES);
+    }
+    // What a `prev` without a start value looks back at has no cell and no type that a rule names.
+    if !checker.faults.is_empty()
+        && scoped
+            .roles
+            .iter()
+            .any(|role| matches!(role, Role::Prev { start: None, .. }))
+    {
+        checker.unstated(FINDINGS_ON_PREV_AND_IF);
+    }
     if !checker.clashed.is_empty() {
         clashes_with_names(&mut checker, scoped, &known);
     }
@@ -572,18 +808,25 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     findings.append(&mut checker.faults);
     // Two of one code in one line: no rule says whether they are one. A leaf that is no number is
     // a finding for each leaf (READ-20).
-    if !findings
+    let second = findings
         .iter()
         .filter(|f| f.code != "E-BLATT-01")
-        .all(|f| once.insert(f))
-    {
-        checker.unstated(NUMBER_OF_FINDINGS);
+        .find(|&f| !once.insert(f));
+    if let Some(second) = second {
+        checker.unstated(of_a_second(tree, scoped, second));
     }
+    findings.extend(scoped.repeated.iter().cloned());
+    two_starts(&mut checker, scoped, &known);
+    hints(&mut checker, tree, scoped, &mut findings);
     findings.sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
     let wrong = findings.iter().any(Finding::is_error);
     for (id, text, group) in pointless {
         if checker.numbers.kind(group) == Some(Number::Float) {
             floats[id] = true;
+            // Beyond the finite numbers it is as a literal with a point (NUM-10).
+            if !text.parse::<f32>().is_ok_and(f32::is_finite) {
+                checker.open.get_or_insert(LITERAL_BEYOND);
+            }
         } else if !wrong && text.parse::<i32>().is_err() {
             checker.open = Some(INT_RANGE);
         }
@@ -596,6 +839,223 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     }
 }
 
+/// The value that goes into the cell of the `prev` at `id` is expected to have the type of the
+/// cell (PREV-12).
+fn written(checker: &mut Checker, tree: &Tree<'_>, scoped: &Scoped, known: &[Node], id: usize) {
+    let nodes = tree.nodes();
+    let Role::Prev {
+        target,
+        start: Some(start),
+    } = scoped.roles[id]
+    else {
+        unreachable!("a prev with a start value")
+    };
+    let line = nodes[id].line;
+    let (cell, of) = (known[id], known[start]);
+    let (written, target_node) = match target {
+        Target::Expression(k) => (known[k], k),
+        Target::Name(used) => {
+            let used = &scoped.uses[used];
+            let expression = scoped.bindings[used.binding].expression;
+            (known[expression], used.node)
+        }
+    };
+    let same_line = nodes[start].line == line
+        && nodes[target_node].line == line
+        && within(known[id].names, line)
+        && within(of.names, line)
+        && within(written.names, line);
+    let before = checker.faults.len();
+    if let Item::Leaf(text) = nodes[target_node].item
+        && leaf::kind(text) == Kind::FieldPath
+    {
+        // No type the engine has holds a field (REC-04).
+        match written.given {
+            Given::Typed(_) => checker.fault("E-TYP-11", line),
+            _ => checker.unstated(NUMBER_OF_FINDINGS),
+        }
+    } else {
+        match (cell.given, written.given) {
+            (Given::Typed(Type::Number(a)), Given::Typed(Type::Number(b))) => {
+                if !checker.numbers.join(a, b) {
+                    // Where only its uses fix the type of what is written, the finding could be
+                    // theirs (TYPE-03).
+                    if written.anchor.is_none() {
+                        checker.unstated(NUMBER_OF_FINDINGS);
+                    }
+                    checker.fault("E-TYP-05", line);
+                }
+            }
+            (Given::Typed(a), Given::Typed(b)) => {
+                if a != b {
+                    checker.fault("E-TYP-05", line);
+                }
+            }
+            (a, b) => {
+                checker.passed_over = true;
+                if !checker.alike(a.shape(), b.shape()) {
+                    checker.unstated(NUMBER_OF_FINDINGS);
+                }
+            }
+        }
+    }
+    if checker.faults.len() != before {
+        if !same_line {
+            checker.unstated(FINDINGS_ON_PREV_AND_IF);
+        }
+        // PREV-12 gives the code at the expression that is written. Where that is no bare name
+        // and its type comes from one, the model gives the finding at the name's uses, with
+        // another code, and no rule does.
+        if matches!(target, Target::Expression(_)) && written.named {
+            checker.unstated(CODE_OF_A_FINDING);
+        }
+    }
+}
+
+/// The reason to stop at a second finding of one code in one line: which question it is.
+fn of_a_second(tree: &Tree<'_>, scoped: &Scoped, second: &Finding) -> &'static str {
+    let at_a_prev = || {
+        tree.nodes().iter().enumerate().any(|(id, node)| {
+            matches!(scoped.roles[id], Role::Broken)
+                && node.line == second.line
+                && matches!(&node.item, Item::Seq { children, .. }
+                    if matches!(tree.nodes()[children[0]].item, Item::Leaf("prev")))
+        })
+    };
+    match second.code.as_str() {
+        "E-KAUSAL-01" | "E-NAME-01" => scope::CIRCLE,
+        "E-NAME-02" | "E-NAME-04" => scope::NAMES,
+        "E-FORM-03" if !at_a_prev() => scope::NAMES,
+        "E-FORM-02" | "E-FORM-03" | "E-NAME-03" | "E-REIN-05" | "E-ZUSTAND-02" => {
+            FINDINGS_ON_PREV_AND_IF
+        }
+        _ => NUMBER_OF_FINDINGS,
+    }
+}
+
+/// Stops where a name from outside a start value makes its cell a `Float` and no rule says that
+/// it may, and where a finding may carry the type expected around the cell into such a name.
+fn starts(checker: &mut Checker, scoped: &Scoped, known: &[Node]) {
+    for role in &scoped.roles {
+        let Role::Prev {
+            start: Some(start), ..
+        } = *role
+        else {
+            continue;
+        };
+        let of = known[start];
+        if of.outer >= start {
+            continue;
+        }
+        let float = matches!(of.given.shape(), Some(Type::Number(group))
+            if checker.numbers.kind(group) == Some(Number::Float));
+        // Over a name whose type comes from another one, the model does not always find the
+        // type of an operator in a start value.
+        let number = matches!(of.given.shape(), Some(Type::Number(_)));
+        if float && !of.pointed && !(of.bare && of.anchor == Some(Number::Float))
+            || number && of.chained
+            || of.named && checker.faults.len() > checker.apart
+        {
+            checker.unstated(TYPE_OF_A_START);
+        }
+    }
+}
+
+/// For each binding the `prev` that look back at it with a start value, in reading order.
+fn prevs_of_names(scoped: &Scoped) -> Vec<Vec<(usize, usize)>> {
+    let mut of: Vec<Vec<(usize, usize)>> = vec![Vec::new(); scoped.bindings.len()];
+    for (id, role) in scoped.roles.iter().enumerate() {
+        if let Role::Prev {
+            target: Target::Name(used),
+            start: Some(start),
+        } = *role
+        {
+            of[scoped.uses[used].binding].push((id, start));
+        }
+    }
+    of
+}
+
+/// One cell has one type: where two `prev` of a name have start values of two types, no rule says
+/// which one gives it.
+fn two_starts(checker: &mut Checker, scoped: &Scoped, known: &[Node]) {
+    for prevs in prevs_of_names(scoped) {
+        let Some((&(first, _), others)) = prevs.split_first() else {
+            continue;
+        };
+        for &(id, _) in others {
+            if !checker.alike(known[first].given.shape(), known[id].given.shape()) {
+                checker.unstated(TYPE_OF_A_START);
+            }
+        }
+    }
+}
+
+/// Two `prev` of one name whose start values are not written alike are a hint (PREV-04), at the
+/// later one.
+fn hints(checker: &mut Checker, tree: &Tree<'_>, scoped: &Scoped, findings: &mut Vec<Finding>) {
+    for prevs in prevs_of_names(scoped) {
+        let Some((&(first, start), others)) = prevs.split_first() else {
+            continue;
+        };
+        let mut differ = false;
+        for &(_, other) in others {
+            // One difference is enough: two nested start values are alike for a long way.
+            if differ || tree.nodes()[start].written() == tree.nodes()[other].written() {
+                continue;
+            }
+            // The same expression in another text: whether that is written alike, no rule says.
+            if same_expression(tree, start, other) {
+                checker.unstated(FINDINGS_ON_PREV_AND_IF);
+            } else {
+                differ = true;
+            }
+        }
+        if !differ {
+            continue;
+        }
+        if others.len() > 1 {
+            checker.unstated(FINDINGS_ON_PREV_AND_IF);
+        }
+        let later = others[0].0;
+        let line = tree.nodes()[later].line;
+        if tree.nodes()[first].line != line {
+            checker.unstated(FINDINGS_ON_PREV_AND_IF);
+        }
+        findings.push(Finding {
+            code: "W-HINWEIS-02".to_string(),
+            line,
+        });
+    }
+}
+
+/// Whether the two nodes begin the same expression: the same brackets with the same leaves. A
+/// node and what stands in it are numbered in a row.
+fn same_expression(tree: &Tree<'_>, a: usize, b: usize) -> bool {
+    let nodes = tree.nodes();
+    let mut open = 1;
+    let (mut a, mut b) = (a, b);
+    while open > 0 {
+        match (&nodes[a].item, &nodes[b].item) {
+            (Item::Leaf(x), Item::Leaf(y)) if x == y => {}
+            (
+                Item::Seq {
+                    bracket: x,
+                    children: in_x,
+                },
+                Item::Seq {
+                    bracket: y,
+                    children: in_y,
+                },
+            ) if x == y && in_x.len() == in_y.len() => open += in_x.len(),
+            _ => return false,
+        }
+        open -= 1;
+        (a, b) = (a + 1, b + 1);
+    }
+    true
+}
+
 /// What a use of a name is: what its expression is (TYPE-02), except where the reference looks
 /// forward or means a binding on a circle.
 fn name(scoped: &Scoped, known: &[Node], used: usize, line: u32) -> Node {
@@ -603,6 +1063,9 @@ fn name(scoped: &Scoped, known: &[Node], used: usize, line: u32) -> Node {
     let of = known[scoped.bindings[used.binding].expression];
     let mut node = Node {
         names: Some((line, line)),
+        outer: scoped.bindings[used.binding].name,
+        bare: true,
+        named: true,
         ..UNSEEN
     };
     if used.forward {
@@ -615,6 +1078,8 @@ fn name(scoped: &Scoped, known: &[Node], used: usize, line: u32) -> Node {
             given => given,
         };
         node.anchor = of.anchor;
+        node.deep = of.named;
+        node.chained = of.chained;
         node.flawed = of.flawed;
         node.tainted = of.flawed;
     }
@@ -628,7 +1093,13 @@ fn unit_before_last(checker: &mut Checker, tree: &Tree<'_>, known: &[Node], befo
         let line = tree.nodes()[k].line;
         match known[k].given {
             Given::Typed(_) if !known[k].tainted => {
+                // Where an `if` or a `prev` takes its type from a name, the model gives the
+                // finding at the name's uses, with another code, and no rule does.
+                if known[k].chosen {
+                    checker.unstated(CODE_OF_A_FINDING);
+                }
                 checker.fault("E-TYP-08", line);
+                checker.apart += usize::from(known[k].names.is_none());
                 if !within(known[k].names, line) {
                     checker.unstated(LINE_OF_A_FINDING);
                 }

@@ -6,7 +6,8 @@
 //! issue brings each reason away.
 //!
 //! So far the engine reads every program and computes those of values, calls of the eight
-//! operators, `let`, `do` and names: it checks them and computes `main` for each tick. A program
+//! operators, `let`, `do`, names, `if` and `prev`: it checks them and computes `main` for each
+//! tick. A program
 //! that cannot be read gets `E-READ-01` where its line is sure, and every other stops at the first
 //! part of it that the engine cannot compute yet (`README.md` says in which order).
 
@@ -141,8 +142,8 @@ pub enum Effect {}
 /// What one tick gives: the value of the program and its effects in their order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tick {
-    /// The value of the program in this tick.
-    pub value: Value,
+    /// The value of the program in this tick; none where `main` has no expression (TICK-04).
+    pub value: Option<Value>,
     /// The effects of this tick, in their order.
     pub effects: Vec<Effect>,
 }
@@ -237,9 +238,10 @@ fn checked_and_computed(
         return stop(reason, findings);
     }
     let mut ticks = Vec::new();
+    let mut cells = compute::Cells::empty(tree);
     for input in recording.inputs() {
         match input {
-            Input::Tick => match compute::tick(tree, scoped, &checked.floats) {
+            Input::Tick => match compute::tick(tree, scoped, &checked.floats, &mut cells) {
                 Ok(value) => ticks.push(Tick {
                     value,
                     effects: Vec::new(),

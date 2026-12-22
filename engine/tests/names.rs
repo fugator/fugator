@@ -33,7 +33,7 @@ fn bits(outcome: &Outcome) -> Option<Vec<String>> {
             ticks
                 .iter()
                 .map(|t| match t.value {
-                    Value::Float(x) => format!("Float {:08x}", x.to_bits()),
+                    Some(Value::Float(x)) => format!("Float {:08x}", x.to_bits()),
                     ref other => format!("{other:?}"),
                 })
                 .collect(),
