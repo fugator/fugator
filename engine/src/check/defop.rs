@@ -44,7 +44,7 @@ impl<'t> Checker<'t, '_> {
         let line = self.line(id);
         let of = &self.scoped.defops[defop];
         // A default is checked at the definition (DEFOP-30).
-        let defaulted = |k: usize| of.defaults.contains(&Some(k));
+        let defaulted = |k: usize| self.scoped.is_default(k);
         let given: Vec<Node> = args
             .iter()
             .map(|&k| match defaulted(k) {
@@ -102,8 +102,9 @@ impl<'t> Checker<'t, '_> {
                     if self.functions.holds_a_prev(self.scoped, k) {
                         self.unstated(CODE_OF_A_FINDING);
                     }
-                    // Whether it is one of two uses of a name in the `fn` that need two types
-                    // (FN-10), no rule says either.
+                    // A name from outside that the `fn` gives: whether the parameter of the
+                    // signature is one of two uses of it that need two types (TYPE-03), no rule
+                    // says.
                     if arg.outer < k {
                         self.unstated(FN_FINDINGS);
                     }
@@ -152,19 +153,23 @@ impl<'t> Checker<'t, '_> {
         let of = &self.scoped.defops[defop];
         let (&last, before_last) = of.body.split_last().expect("a body has an expression");
         self.unit_before_last(before_last);
-        let one_line = nodes[id..self.scoped.ends[id]]
-            .iter()
-            .all(|n| n.line == line);
+        let one_line = self.in_one_line(id);
         let value = self.known[last];
         if value.tainted {
             self.unstated(NUMBER_OF_FINDINGS);
         }
         self.follows(value, &of.result);
         let wanted = self.declared(&of.result);
-        if !self.expected(line, value, wanted, one_line)
-            && self.functions.used_again(self.scoped, last)
-        {
-            self.unstated(FN_FINDINGS);
+        if !self.expected(line, value, wanted, one_line) {
+            if self.functions.used_again(self.scoped, last) {
+                self.unstated(FN_FINDINGS);
+            }
+            // As at an argument: whether the types of the signature hold in a `fn` before what a
+            // `prev` in it writes, no rule says (PREV-12).
+            let function = matches!(self.scoped.roles[last], Role::Fn { .. });
+            if function && self.functions.holds_a_prev(self.scoped, last) {
+                self.unstated(CODE_OF_A_FINDING);
+            }
         }
         for (declared, default) in of.types.iter().zip(&of.defaults) {
             if let &Some(default) = default {

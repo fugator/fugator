@@ -145,12 +145,11 @@ impl Walk<'_, '_> {
         let scoped = self.scoped;
         let callee = self.cells.instance(at);
         let base = of.node;
-        // A default stands in the definition, in no instance, and is a literal (DEFOP-30).
-        let (params, defaults, recursive) = match &scoped.roles[base] {
-            Role::Fn { params, .. } => (params, &[][..], false),
+        let (params, recursive) = match &scoped.roles[base] {
+            Role::Fn { params, .. } => (params, false),
             Role::Defop(defop) => {
                 let defop = &scoped.defops[*defop];
-                (&defop.params, &defop.defaults[..], defop.circle.is_some())
+                (&defop.params, defop.circle.is_some())
             }
             _ => unreachable!("a call computes a body"),
         };
@@ -174,7 +173,8 @@ impl Walk<'_, '_> {
         };
         for (&arg, &param) in args.iter().zip(params) {
             let column = match self.tree.nodes()[arg].item {
-                Item::Leaf(text) if defaults.contains(&Some(arg)) => {
+                // A default stands in no instance, and is a literal (DEFOP-30).
+                Item::Leaf(text) if scoped.is_default(arg) => {
                     literal(text, self.typed.floats[arg], active.to_vec())
                 }
                 _ => self.column((instance, arg)).expect("computed").clone(),

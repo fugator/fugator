@@ -112,7 +112,7 @@ impl Checker<'_, '_> {
                 if !settled {
                     still.push(later);
                 } else if self.faults.len() > before
-                    && !self.one_line
+                    && self.one_line.is_none()
                     && !matches!(later, Later::Word { .. })
                 {
                     self.unstated(LINE_OF_A_FINDING);
@@ -157,7 +157,7 @@ impl Checker<'_, '_> {
                 self.types.spoil(t);
             }
             self.types.spoil(result);
-            if !self.one_line {
+            if self.one_line.is_none() {
                 self.unstated(LINE_OF_A_FINDING);
             }
         }
@@ -240,7 +240,7 @@ impl Checker<'_, '_> {
         };
         if self.faults.len() != before {
             self.types.spoil(of);
-            if !self.one_line {
+            if self.one_line.is_none() {
                 self.unstated(LINE_OF_A_FINDING);
             }
         }
@@ -373,7 +373,7 @@ impl Checker<'_, '_> {
             self.unstated(NUMBER_OF_FINDINGS);
         }
         let line = self.types.vars[open[0]].line;
-        if !self.one_line {
+        if self.one_line.is_none() {
             self.unstated(LINE_OF_A_FINDING);
         }
         self.fault("E-TYP-01", line);

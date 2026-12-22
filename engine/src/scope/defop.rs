@@ -170,7 +170,7 @@ pub(crate) struct Defop {
     /// It promises to be pure (PURE-16).
     pub(super) pure: bool,
     /// It is a method of an instance: it reads nothing and has no state (PURE-22).
-    pub(super) free: bool,
+    pub(crate) free: bool,
     /// State arises in it or in what it calls (DEFOP-19).
     pub(crate) stateful: bool,
     /// It reads `(entered?)` in the context of its call (DEFOP-17).
@@ -412,6 +412,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 for &node in &reading.wrong {
                     self.at_the_definition("E-TYP-03", node, top);
                 }
+                let defaults = defop.defaults.iter().flatten();
+                self.out.defaults.extend(defaults);
                 self.out.defops.push(defop);
                 self.out.roles[top] = Role::Defop(self.out.defops.len() - 1);
                 self.bounds(top, children, reading.variables())

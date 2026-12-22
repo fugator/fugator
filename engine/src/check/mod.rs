@@ -37,6 +37,10 @@
 //!   a body before the last expression. Here a rule does speak (PREV-12, LET-12) and the model
 //!   gives the finding at the uses of the name, with another code; the engine stops because the
 //!   model judges it (#362).
+//!   And three places where no rule says which of two findings it is: arithmetic over a parameter
+//!   whose use needs another type than a number, as in `(not (+ x x))`; a `fn` with a `prev` in it
+//!   that does not have the type a signature names; and any finding where a cell gives its type to
+//!   what a call of the value of a name brings (#362).
 //!
 //! A name brings more places of the first two. A call with a finding and a name in it that stands
 //! in another line has no sure line. Where two uses of a name need two types (TYPE-03), the engine
@@ -68,7 +72,7 @@ use crate::read::{Item, Tree};
 use crate::scope::{
     CIRCLE, Declared, FN_FINDINGS, MATCH_ENTRY, NAMES, RECORD_FINDINGS, Role, Scoped,
 };
-use function::{Functions, calls_one_twice};
+use function::Functions;
 use later::Later;
 use renew::RENEWED_CODE;
 use types::{MOST_VISITED, Number, Numbers, Type, Types};
@@ -216,11 +220,14 @@ fn within(names: Option<(u32, u32)>, line: u32) -> bool {
 struct Checker<'t, 'a> {
     tree: &'t Tree<'a>,
     scoped: &'t Scoped,
-    /// Whether every expression of the program stands in one line; the definitions of records and
-    /// enums hold none.
-    one_line: bool,
+    /// The line in which every expression of the program stands, if it is one; the definitions of
+    /// records, enums and interfaces hold none.
+    one_line: Option<u32>,
     /// What the whole program says about its functions before any type is known.
     functions: Functions,
+    /// For each node, and for the end, how many nodes before it begin in another line than the
+    /// one before them.
+    breaks: Vec<usize>,
     /// What is known of each node, once the walk has seen it.
     known: Vec<Node>,
     types: Types,
@@ -269,8 +276,11 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     let mut checker = Checker {
         tree,
         scoped,
-        one_line: in_one_line(tree, scoped),
+        one_line: line_of_all(tree, scoped),
         functions: Functions::of(tree, scoped),
+        breaks: before_each(tree.nodes().len(), |id| {
+            id > 0 && tree.nodes()[id].line != tree.nodes()[id - 1].line
+        }),
         known: vec![UNSEEN; tree.nodes().len()],
         types: Types::default(),
         numbers: Numbers::default(),
@@ -305,13 +315,9 @@ impl Checker<'_, '_> {
         let scoped = self.scoped;
         // A default is a literal of the definition, and a call may stand before that (DEFOP-07,
         // DEFOP-30).
-        let mut default = vec![false; self.known.len()];
-        for &id in scoped.defops.iter().flat_map(|of| &of.defaults).flatten() {
-            default[id] = true;
-        }
-        let defaults = (0..default.len()).filter(|&id| default[id]);
-        let others = scoped.order.iter().copied().filter(|&id| !default[id]);
-        for id in defaults.chain(others) {
+        let defaults = (0..self.known.len()).filter(|&id| scoped.is_default(id));
+        let others = scoped.order.iter().copied();
+        for id in defaults.chain(others.filter(|&id| !scoped.is_default(id))) {
             let before = self.faults.len();
             let mut node = self.node(id);
             // A body counts those of its own in `unit_before_last`.
@@ -334,9 +340,7 @@ impl Checker<'_, '_> {
                 if self.faults.len() > before && self.functions.shares(self.scoped, id) {
                     self.unstated(NUMBER_OF_FINDINGS);
                 }
-                // Where it holds two calls of one name, no rule says whether they are two uses
-                // that need two types.
-                if before == 0 && calls_one_twice(self.scoped, id) {
+                if before == 0 && self.faults.len() > before && self.meets_another_call(id) {
                     self.unstated(FN_FINDINGS);
                 }
                 self.spoil_at(id);
@@ -483,6 +487,11 @@ impl Checker<'_, '_> {
         self.tree.nodes()[node].line
     }
 
+    /// Whether all that stands in the node begins in its line.
+    fn in_one_line(&self, node: usize) -> bool {
+        self.breaks[self.scoped.ends[node]] == self.breaks[node + 1]
+    }
+
     fn fault(&mut self, code: &str, line: u32) {
         self.faults.push(Finding {
             code: code.to_string(),
@@ -537,13 +546,16 @@ impl Checker<'_, '_> {
     }
 }
 
-/// Whether everything but the definitions of types stands in one line.
-fn in_one_line(tree: &Tree<'_>, scoped: &Scoped) -> bool {
-    let tops = tree.tops().iter();
-    let tops = tops.filter(|&&top| !matches!(scoped.roles[top], Role::Definition));
-    let mut lines = tops.flat_map(|&top| &tree.nodes()[top..scoped.ends[top]]);
-    let first = lines.next().map(|node| node.line);
-    lines.all(|node| Some(node.line) == first)
+/// The line in which every expression of the program stands, if it is one.
+fn line_of_all(tree: &Tree<'_>, scoped: &Scoped) -> Option<u32> {
+    let main = tree.tops().iter().copied();
+    let main = main.filter(|&top| !matches!(scoped.roles[top], Role::Definition));
+    // The methods of the instances stand in definitions.
+    let methods = scoped.defops.iter().filter(|of| of.free).map(|of| of.node);
+    let nodes = main.chain(methods);
+    let mut lines = nodes.flat_map(|node| &tree.nodes()[node..scoped.ends[node]]);
+    let first = lines.next()?.line;
+    lines.all(|node| node.line == first).then_some(first)
 }
 
 /// The reason to stop at a second finding of one code in one line: which question it is.

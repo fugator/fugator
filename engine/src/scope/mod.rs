@@ -325,6 +325,8 @@ pub(crate) struct Scoped {
     cell_names: Vec<Option<usize>>,
     /// The `defop` on the top level and the methods of interfaces and instances, in reading order.
     pub(crate) defops: Vec<Defop>,
+    /// The defaults of their parameters, which stand in the definitions (DEFOP-30).
+    defaults: HashSet<usize>,
     /// The variables of the types in their signatures (TYPE-08).
     pub(crate) variables: Vec<Variable>,
     /// The interfaces, in reading order.
@@ -361,6 +363,12 @@ impl Scoped {
             }
             node < end && wanted(role)
         })
+    }
+
+    /// Whether the node is the default of a parameter, which stands in the definition and not in
+    /// the call that leaves it out (DEFOP-30).
+    pub(crate) fn is_default(&self, node: usize) -> bool {
+        self.defaults.contains(&node)
     }
 
     /// The place of the cell that the value of this expression goes into: the name it is bound
@@ -719,6 +727,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
             variables: Vec::new(),
             interfaces: Vec::new(),
             wrong_instances: false,
+            defaults: HashSet::new(),
             unread: HashSet::new(),
             types: Vec::new(),
             equalities: Vec::new(),
