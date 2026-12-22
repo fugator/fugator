@@ -7,7 +7,7 @@ Paket Befunde, [Issue #360](https://github.com/fugator/fugator/issues/360). Stan
 1. Ein Programm mit mehr als einem Fehler ist beim Live-Coding der Normalfall. Welche Meldungen es dann bekommt, mit welchem Code und in welcher Zeile, sagt heute an vielen Stellen nur der Code des Modells. Die Engine darf daraus nichts ableiten (ADR-0054 Satz 5) und hält dort an.
 2. Mein Maß für jede Empfehlung: **eine Meldung je Fehler, in der Zeile, in der man repariert, und keine Meldung, die mit der Reparatur eines anderen Fehlers von selbst verschwindet.**
 3. **Eine Karte:** Gilt ein Fehler auch dann, wenn das Modell an einer anderen Stelle des Programms anhält? Ich empfehle ja. Entschiedener Text geht schon in diese Richtung. Ohne den Satz verlören 91 von 192 Programmen des Korpus ihre Fehlermeldung, solange der Spezifikation Teile fehlen.
-4. Die acht übrigen Punkte bekommen keine Karte: Das Programm hat unter jeder Antwort einen Fehler, nur Code, Zeile oder Zahl der Meldungen sind anders ([[ADR-0079]] Satz 1). Willst du zu einem doch eine Karte, bekommt er eine (Satz 5).
+4. Die acht übrigen Punkte bekommen keine Karte: Das Programm hat unter jeder Antwort einen Fehler, nur Code, Zeile oder Zahl der Meldungen sind anders ([[ADR-0079]] Satz 1). Bei den Hinweisen bleiben unter jeder Antwort die Werte gleich. Willst du zu einem doch eine Karte, bekommt er eine (Satz 5).
 5. Meist empfehle ich als Satz, was das Modell heute tut. Wo sich etwas ändert, ist es heute uneinheitlich: Zum Beispiel steht der Fehler eines falschen Arguments bei einem eigenen `defop` in der Zeile des Arguments, bei `+` in der Zeile des Aufrufs.
 6. An einer Stelle geht die Empfehlung weiter als das Modell: Ein leeres `(list)`, das nur ein unbekannter Operator benutzt, bekommt keinen Fehler mehr, denn der Operator könnte sagen, was hineingehört (P1-f).
 7. Beim Prüfen fiel ein Fehler des Modells auf: Führt ein Verweis von einem Kreis zu einem anderen, der später kommt, fehlt `E-NAME-01`, obwohl [[CYCLE-02]] ihn verlangt. Der Bau repariert das.
@@ -28,13 +28,13 @@ Paket Befunde, [Issue #360](https://github.com/fugator/fugator/issues/360). Stan
 
 ## Worum es geht
 
-**Umfang.** Johannes hat es am 22.12.2026 um 14:34 UTC so gewollt: „Alles drei“ auf den Vorschlag des Koordinators, unter anderem „Meldungen bei mehreren Fehlern vorbereiten“. Anlass ist der Blindtest des Regeltexts vom selben Tag: Von 318 Programmen, deren Ergebnis Leser ohne den Code des Modells vorhersagten, wichen 15 ab, 12 davon wegen einer Lücke im Text, und die meisten dieser Lücken liegen hier. Das Paket beantwortet auch die Issues [#330](https://github.com/fugator/fugator/issues/330) (Zeile eines Lesefehlers), [#342](https://github.com/fugator/fugator/issues/342) (Zahl und Zeile der Typfehler) und [#357](https://github.com/fugator/fugator/issues/357) (Kreise, Vorwärtsverweise, Befunde an Namen). Von [#362](https://github.com/fugator/fugator/issues/362) (`prev` und `if`) beantwortet es die Punkte 2, 3, 6 und 7, von Punkt 5 die Zeile und von Punkt 4 nichts; Punkt 1, der Typ eines Startwerts, gehört nicht hierher.
+**Umfang.** Johannes hat es am 22.12.2026 um 14:34 UTC so gewollt: „Alles drei“ auf den Vorschlag des Koordinators, unter anderem „Meldungen bei mehreren Fehlern vorbereiten“. Anlass ist der Blindtest des Regeltexts vom selben Tag: Von 318 Programmen, deren Ergebnis Leser ohne den Code des Modells vorhersagten, wichen 15 ab, 12 davon wegen einer Lücke im Text, und die meisten dieser Lücken liegen hier. Das Paket beantwortet auch die Issues [#330](https://github.com/fugator/fugator/issues/330) (Zeile eines Lesefehlers), [#342](https://github.com/fugator/fugator/issues/342) (Zahl und Zeile der Typfehler) und [#357](https://github.com/fugator/fugator/issues/357) (Kreise, Vorwärtsverweise, Befunde an Namen). Von [#362](https://github.com/fugator/fugator/issues/362) (`prev` und `if`) beantwortet es die Punkte 2, 3, 6 und 7, dazu Punkt 4 (Zahl der Hinweise) und Punkt 5 (Zeile); Punkt 1, der Typ eines Startwerts, gehört nicht hierher. Von [#373](https://github.com/fugator/fugator/issues/373) (`reset-when`, `every-when`, `every`) beantwortet es die Punkte 2 bis 5; Punkt 1, dass ihre Bedingung ein `Bool` ist, gehört in deren Kapitel.
 
 **Was die Engine davon hat.** „Meldet das Modell einen Fehler, meldet die Engine dieselben Befunde und gibt keinen Wert und keine Wirkung.“ (ADR-0054 Satz 3). Der Vergleich prüft Code und Zeile jedes Befunds; die Reihenfolge und den Wortlaut der Meldung prüft er nicht. Mit dem Paket können Gründe wegfallen, aus denen sie heute anhält: `line of a reading error` auf `main` und in den offenen Zweigen der Engine `number of findings`, `line of a finding`, `code of a finding`, `circle or forward reference` und `findings on names`.
 
 **Stand.** „Heute“ heißt: das Urteil des Modells auf `main` bei 7563afa. Was unter einer Antwort herauskäme, habe ich von Hand aus ihrem Satz gerechnet; Code dafür gibt es noch nicht.
 
-**So liest du es.** `E-TYP-09@2` heißt wie in den Beispielen des Vaults: der Befund `E-TYP-09` in Zeile 2. Die Zeilen zählen im gezeigten Programm. Warnungen lasse ich weg. A ist immer die Empfehlung. Die Sätze, die Regeln würden, heißen S1a, S1b und so weiter; ihre Nummern vergibt der Bau. Entschiedenen Text zitiere ich wörtlich mit seiner Stelle.
+**So liest du es.** `E-TYP-09@2` heißt wie in den Beispielen des Vaults: der Befund `E-TYP-09` in Zeile 2. Die Zeilen zählen im gezeigten Programm. Warnungen und Hinweise lasse ich weg, außer in P2-j, P2-k, P4-h und P4-i, wo es um sie geht. A ist immer die Empfehlung. Die Sätze, die Regeln würden, heißen S1a, S1b und so weiter; ihre Nummern vergibt der Bau. Entschiedenen Text zitiere ich wörtlich mit seiner Stelle.
 
 **Karten.** Welche Punkte eine Karte bekommen, sagt [[ADR-0079]]: nur, wenn man die Antwort beim Schreiben oder auf der Bühne spürt.
 
@@ -257,6 +257,23 @@ P2-i. Zwei Verweise nach vorn in einer Zeile:
 
 A: `E-NAME-01@1, E-NAME-01@1`. B: ebenso. C: `E-NAME-01@1`. Heute: `E-NAME-01@1, E-NAME-01@1`.
 
+P2-j. Zwei Hinweise in einer Zeile. Beide `every` lesen mit ihrer Bedingung Zustand, den der Cue neu beginnen lässt ([[RESET-05]]):
+
+```
+(let [t (+ (prev t 0) 1)]
+  (reset-when (= t 5) (every 2 (every 3 t))))
+```
+
+A: `W-HINWEIS-13@2, W-HINWEIS-13@2`, einer je `every`. B: ebenso. C: ebenso, denn Hinweise sind keine Fehler. Heute: `W-HINWEIS-13@2`.
+
+P2-k. Zwei verschiedene Startwerte in einer Zeile:
+
+```
+(let [x 1] (+ (prev x 0) (+ (prev x 1) (prev x 2))))
+```
+
+A: `W-HINWEIS-02@1, W-HINWEIS-02@1`, am zweiten und am dritten `prev`. B, C: ebenso. Heute: `W-HINWEIS-02@1, W-HINWEIS-02@1`. Bei P2-j zählt das Modell also je Zeile, hier je Stelle.
+
 **Empfehlung: A.** B bringt bei Typen Dopplungen zurück, die ADR-0063 vermeidet, und ändert Beispiele wie `(mod 0.5 0.25)` (bei [[NUM-14]], ein Befund für zwei falsche Argumente). C macht das Aufräumen nach einer größeren Änderung zu einem Fehler nach dem anderen.
 
 > S2a: Passen zwei Typen nicht zueinander, bleibt vom Versuch nichts, und was in beiden offen ist, legt danach nichts anderes mehr fest.
@@ -267,12 +284,19 @@ A: `E-NAME-01@1, E-NAME-01@1`. B: ebenso. C: `E-NAME-01@1`. Heute: `E-NAME-01@1,
 
 > S2d: Ein Gebrauch, der vor der Bindung seines Namens steht, und jeder Gebrauch eines Namens, der auf einem Kreis liegt oder im selben `let`, unter denselben Parametern oder im selben `for-each` zweimal gebunden ist, gilt für die Typen wie ein Loch.
 
-> S2e: `E-FORM-…`, `E-NAME-…` und `E-MUSTER-01` stehen an jeder Stelle, die falsch ist, auch mehrmals in einer Zeile.
+> S2e: `E-FORM-…`, `E-NAME-…`, `E-REIN-…` und `E-MUSTER-01` stehen an jeder Stelle, die falsch ist, auch mehrmals in einer Zeile.
+
+> S2f: `W-ZUSTAND-…` und `W-HINWEIS-…` stehen an jeder Form, zu der sie etwas sagen, je Form einmal und auch mehrmals in einer Zeile.
+
+> S2g: `W-HINWEIS-02` steht an jedem `prev`, dessen Startwert anders geschrieben ist als der des ersten `prev` auf denselben Namen im Text.
 
 - **S2a** steht wörtlich in ADR-0063, ohne den Verweis. S2b und S2c sagen dasselbe wie ADR-0063, nur ohne „der Prüfer der Typen“ und mit der Bedingung, die in [[54-types]] daneben steht.
 - **Zu S2b.** Befunde der Typen sind die Codes `E-TYP-…`, `E-AUFRUF-…`, `E-FUNKTION-…`, `E-MUSTER-02`, `E-MUSTER-03`, `E-SAMMLUNG-07`, `E-SPEICHER-01` und `E-ZEICHNEN-01`. Die Liste steht dann bei der Regel.
 - **Zu S2c.** „Davor“ ist neu genau: Das Modell nimmt die Reihenfolge, in der es rechnet, und liest Argumente vor dem Kopf eines Aufrufs. In `(let [f (fn [x] 1)]` ⏎ `(f` ⏎ `(count [(f true)])))` steht `E-TYP-10` darum heute in Zeile 2 und nach S2c in Zeile 3.
 - **Zu S2d.** Der Kreis steht so in ADR-0063; das Modell weicht ab, wo der Typ trotz des Kreises feststeht: `(let [a (count [a 1])]` ⏎ `(not a))` gibt heute `E-KAUSAL-01@1, E-TYP-09@2`, nach S2d nur den Kreis. Neu ist der zweimal gebundene Name.
+- **Zu S2e.** Für `E-REIN-…` sagt [[PURE-09]] es, wo eine Stelle in einer anderen liegt; hier gilt es auch nebeneinander.
+- **Zu S2f.** „Je Form einmal“ heißt: Steht ein `every-when` in zwei Resets, kommt der Hinweis einmal, wie im Beispiel in [[63-transitions]].
+- **Zu S2g.** [[PREV-04]] sagt „einen Hinweis“ und lässt offen, an welchem Leser. Leerzeichen, Kommas und Kommentare zählen beim Vergleich nicht: `(+ 0 0)` und `(+  0 0)` sind gleich geschrieben.
 
 **Karte: keine.**
 
@@ -435,6 +459,26 @@ P4-g. Namen, deren Ausdruck in der nächsten Zeile steht:
 
 A: `E-NAME-02@1`. B: `E-NAME-02@1`. Heute: `E-NAME-02@1`. Ebenso `E-KAUSAL-01` und `E-NAME-04`, an der Zeile des Namens.
 
+P4-h. Ein Hinweis an einem `prev` über zwei Zeilen ([[PREV-05]]):
+
+```
+(prev
+  (+ 1 2) 0)
+```
+
+A: `W-ZUSTAND-03@1`, am `prev`. B: ebenso. Andere Antwort: Zeile 2, am Ausdruck ohne Namen. Heute: `W-ZUSTAND-03@1`.
+
+P4-i. Ein Hinweis, dessen Grund in einer anderen Zeile steht:
+
+```
+(let [t (+ (prev t 0) 1)]
+  (reset-when (= t 5)
+    (every 2
+      t)))
+```
+
+A: `W-HINWEIS-13@3`, am `every`, wie [[RESET-05]] es erklärt. B: ebenso. Andere Antwort: Zeile 2, am Reset, der den Schlag verschiebt. Heute: `W-HINWEIS-13@3`.
+
 Für das Lesen (#330) geht es um Fehler über zwei Zeilen. `⏎` heißt hier: neue Zeile.
 
 | Text | A | andere Antwort | heute |
@@ -461,6 +505,10 @@ Beim letzten Text nimmt der Backslash kein Zeichen mehr, denn der Text ist zu En
 
 > S4f: Was am Ende des Textes noch offen ist, steht in der Zeile, in der es beginnt, bei mehreren Klammern die innerste.
 
+> S4g: Ein Hinweis steht in der Zeile, in der die Form beginnt, zu der er etwas sagt, auch wenn der Grund in einer anderen Zeile steht.
+
+**Zu S4g.** Bei einem Hinweis ist nichts falsch, darum hilft S4a dort nicht. Welche Form es ist, sagt seine Regel: bei `W-ZUSTAND-03` und `W-HINWEIS-02` das `prev`, bei `W-HINWEIS-13` das `every-when` oder `every`, bei `W-HINWEIS-14` das `reset-when`, bei `W-HINWEIS-03` der Aufruf ([[FN-21]]).
+
 **Was S4d nicht trifft.** Ein `if`, ein `match`, ein `when` und ein `for-each` haben keinen Körper in diesem Sinn: Passt ihr Typ als Ganzes nicht, steht der Befund an ihnen. Bei P3-c in vier Zeilen wäre das eine Meldung am `if` statt heute zwei, eine je Zweig. [[FN-32]] sagt die Zeile selbst („in der Zeile seines letzten Ausdrucks“) und bleibt, wie es ist.
 
 **Karte: keine.**
@@ -478,6 +526,7 @@ Beim letzten Text nimmt der Backslash kein Zeichen mehr, denn der Text ist zu En
 | `(if (+ true 1) 2)` | `E-FORM-02@1, E-TYP-09@1` | `E-FORM-02@1` | wie A | `E-FORM-02@1, E-TYP-09@1` |
 | `(prev (+ true 1))` | `E-ZUSTAND-02@1, E-TYP-09@1` | `E-ZUSTAND-02@1` | wie A | `E-ZUSTAND-02@1` |
 | `(reset-when (+ true 1))` | `E-FORM-03@1, E-TYP-09@1` | `E-FORM-03@1` | wie A | `E-FORM-03@1` |
+| `(every (+ 1 true))` | `E-FORM-03@1, E-TYP-09@1` | `E-FORM-03@1` | wie A | `E-FORM-03@1` |
 | `(if 1 2)` | `E-FORM-02@1` | `E-FORM-02@1` | dazu `E-TYP-09@1` an der `1` | `E-FORM-02@1` |
 | `(let [a 1 b] (+ b 1))` | `E-FORM-03@1` | `E-FORM-03@1` | wie A, dazu ein Befund an `b` | `E-FORM-03@1` |
 | `(let a (+ true 1))` | `E-FORM-03@1` | `E-FORM-03@1` | `E-FORM-03@1, E-TYP-09@1` | `E-FORM-03@1` |
@@ -520,6 +569,10 @@ A: `E-FORM-03@1, E-NAME-04@1`. B, C: ebenso. Heute: `E-FORM-03@1`. [[LET-10]] ve
 > S5c: Der Name, den eine falsch geschriebene Definition oder Deklaration nennt, ist trotzdem vergeben.
 
 > S5d: Eine falsch geschriebene Form und jeder Gebrauch des Namens, den sie nennt, gelten dem Prüfer wie ein Loch.
+
+> S5e: Ein `every` hat genau die Schreibweise, die sein Kapitel nennt; alles andere ist `E-FORM-03`.
+
+- **S5e** fehlt heute: [[FORM-01]] spricht von einer „Kernform“, und `every` ist keine ([[LET-11]]). `(every 2)` steht nur als Beispiel in [[44-every-when]]. Für `xfade` und `|>` gibt es so einen Satz schon ([[FADE-22]], [[DEFOP-31]]). „Form“ meint in S5a bis S5d auch diese drei.
 
 - **Namen binden** `let`, `fn`, `for-each`, `match`, `xfade` und jede Definition und Deklaration. Ein Tippfehler im Kopf einer Island verdeckt also die Fehler in ihrem Körper, bis er behoben ist, wie schon heute.
 - **Falsch geschrieben** heißt `E-FORM-02`, `E-FORM-03` oder `E-ZUSTAND-02`. Ein `defop` am falschen Ort (`E-FORM-04`) zählt dazu, und in ihm prüft auch das Modell heute nichts. Ein Aufruf mit zu vielen oder zu wenigen Argumenten (`E-AUFRUF-01`) ist richtig geschrieben: Seine Argumente prüft der Prüfer weiter, wie im Beispiel `(entered? (+ 1 true))` in [[54-types]].
@@ -643,8 +696,8 @@ Die Beispiele zu S1a bis S1c wären lauter solche Programme. In einer Python-Sit
 ## Was der Bau ändert
 
 - Neu: die Entscheidung `docs/decisions/ADR-0109.md` mit den Sätzen S1a bis S8, jeder Punkt einzeln (ADR-0047 Satz 4), gesiegelt zuletzt, und ADR-0110 für S9.
-- Neue Regeln, je ein Satz: S1a bis S1d, S2e, S4a und S5a bis S5d in einem neuen Kapitel `92-findings` (Vorsatz `FIND`); S2a bis S2d, S3a, S3b und S4b bis S4d in [[54-types]]; S6a bis S6e und S7 in [[30-names]]; S4e und S4f in [[10-reading]]; S8 in [[66-gpu]].
-- Code im Modell: Eine Regel, die an einer Stelle anhält, geht zur nächsten weiter. Im Korpus, in den Beispielen und in der Stichprobe brachen 13 Regeln so ab, am häufigsten [[COLL-57]] und [[COLL-65]]. Die Zeile eines Typfehlers kommt vom Ausdruck, der nicht passt, sein Code von der Stelle. Ein Name unter einer unbekannten Form bleibt offen. `prev` ohne Startwert, `reset-when` und `every-when` ohne Körper prüfen ihre Teile auch auf Typen.
+- Neue Regeln, je ein Satz: S1a bis S1d, S2e, S2f, S4a, S4g und S5a bis S5d in einem neuen Kapitel `92-findings` (Vorsatz `FIND`); S2a bis S2d, S3a, S3b und S4b bis S4d in [[54-types]]; S6a bis S6e und S7 in [[30-names]]; S4e und S4f in [[10-reading]]; S2g in [[40-state]]; S5e in [[44-every-when]]; S8 in [[66-gpu]].
+- Code im Modell: Eine Regel, die an einer Stelle anhält, geht zur nächsten weiter. Im Korpus, in den Beispielen und in der Stichprobe brachen 13 Regeln so ab, am häufigsten [[COLL-57]] und [[COLL-65]]. Die Zeile eines Typfehlers kommt vom Ausdruck, der nicht passt, sein Code von der Stelle. Ein Name unter einer unbekannten Form bleibt offen. `prev` ohne Startwert, `reset-when`, `every-when` und `every` ohne Körper prüfen ihre Teile auch auf Typen. `W-HINWEIS-13` und `W-HINWEIS-14` kommen je Form statt je Zeile.
 - Texte, die sich ändern: die drei unter „Wurzeln und Konflikte“, P4. Außer dem Beispiel dort habe ich unter 3835 Programmen in Beispielen keines gefunden, dessen Ergebnis sich ändert. Gesucht habe ich nach dem Bau der Programme und nach ihren Befunden, nicht mit einem geänderten Modell; der Bau kann noch welche finden.
 - S4a gilt für jeden Code. Geprüft habe ich ihn an Typen, Namen, Kreisen und am Lesen. Zeigt der Bau eine entschiedene Regel mit einem Beispiel, das eine andere Zeile nennt, bleibt das Beispiel, und die Regel sagt ihre Zeile selbst.
 - Wie viele Urteile der kleinen Programme sich ändern, zählt der Bau. `risk` gibt Klasse C.
@@ -658,8 +711,8 @@ Die Beispiele zu S1a bis S1c wären lauter solche Programme. In einer Python-Sit
 | Wortlaut der Meldung | Bei `(let [a (+ b c) b a c a] 1)` nennt das Modell „a -> b -> c -> a“, und diesen Weg gibt es nicht | ein kleiner Fehler im Modell, kein Urteil hängt daran |
 | Ein Tippfehler im Namen | [[SZ-06]] verspricht: Tippfehler `mite`, „der Fehler steht im Editor“. Heute hält das Modell an, denn ein unbekannter Name könnte zur Bibliothek gehören | löst sich, wenn die Bibliothek feststeht; P1 hilft hier nicht |
 | Welcher Code für ein Raster an falscher Stelle | das Paket „Rechnen mit Bildern“, das daneben vorbereitet wird | dort; was gilt, wenn daneben noch etwas falsch ist, sagt P1 |
-| Zahl der Befunde bei den Codes der GPU | Das Modell gibt sie je Zeile einmal | mit der GPU in der Engine; bis dahin fragt niemand danach |
-| Hinweise und `E-REIN-05` | wie viele es an verschachtelten `prev` sind (#362 Punkt 4) | eine eigene Frage |
+| Zahl der Befunde bei den Codes der GPU und bei `W-KOSTEN-…` | Das Modell gibt sie je Zeile einmal | mit der GPU in der Engine; bis dahin fragt niemand danach |
+| Die Bedingung von `reset-when` und `every-when` ist ein `Bool` | [[54-types]] sagt es, aber keine Regel (#373 Punkt 1) | eine eigene Regel in deren Kapiteln |
 | Halte bei Rastern und GPU, veraltete Prosa, der Typ eines Startwerts | Abschnitte 3 und 4 des Blindtests | nicht hier |
 
 ## Belege
@@ -671,7 +724,7 @@ Die Beispiele zu S1a bis S1c wären lauter solche Programme. In einer Python-Sit
 - Beispiele: 3835 verschiedene Paare aus Programm und Gerät in Blöcken `fuga`.
 - Die Stellen, die einen erwarteten Typ prüfen: die Aufrufe von `expect` in den Notizen, 61 mit der Zeile der ganzen Form und 23 mit einer anderen.
 - Der Blindtest: https://claude.ai/artifact/XR3JiXMVvFH6LWz9Gm1x54. Seine Aussage, an [[PURE-58]] gebe das Modell weniger Befunde, als der Text verlangt, stimmt so nicht: Auch ohne den Typfehler meldet das Modell dort nichts, weil es `OscRoutes` nicht kennt.
-- Eine Durchsicht mit frischem Kontext hat das Dokument im Stand 209f67c gegen den entschiedenen Text gehalten (23 Einwände, 13 davon Muss); alle sind eingearbeitet, der Pull Request nennt jeden.
+- Eine Durchsicht mit frischem Kontext hat das Dokument im Stand 209f67c gegen den entschiedenen Text gehalten (23 Einwände, 13 davon Muss); alle sind eingearbeitet, der Pull Request nennt jeden. Danach hat die Arbeit an der Engine die Sätze gegen ihre Gründe anzuhalten gehalten; daraus kamen S2f, S2g, S4g und S5e, und diese vier hat noch niemand mit frischem Kontext gelesen.
 
 ## Was danach passiert
 
