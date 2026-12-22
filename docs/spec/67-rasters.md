@@ -420,9 +420,9 @@ FORMS['fn'] = fn_over_rasters(FORMS['fn'])
 BUILDING.append(raster_built)
 ```
 
-Der Delegate von `generate` ist ein GPU-Körper, ebenso der Körper eines Operators, den ein Aufruf über einen Wert der GPU liftet ([[GPU-05]]). Steht als Delegate ein Name, den ein `let` an einen `fn` bindet, ist dessen Körper der GPU-Körper; eine Liste, die er dort liest, hält an [[NR-54]] ([[GPU-41]]):
+Der Delegate von `generate` ist ein GPU-Körper, ebenso der Körper eines Operators, den ein Aufruf über einen Wert der GPU liftet ([[GPU-05]]). Steht als Delegate ein Name, den ein `let` an einen `fn` bindet, ist dessen Körper der GPU-Körper; eine Liste liest er dort, wenn ihre Länge feststeht ([[GPU-41]]):
 
-```fuga clean open=NR-54 size=2x1
+```fuga clean value=2x1[3.0;3.0] size=2x1
 (let [xs [1.0 2.0]
       g (fn [p] (sum xs))]
   (generate (rel 1.0) g))

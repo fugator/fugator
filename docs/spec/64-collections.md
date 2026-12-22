@@ -367,7 +367,7 @@ Nach `E-AUFRUF-01` legt ein Argument oder eine Angabe zu viel keinen Typ mehr fe
 
 ## Was der Text über eine Sammlung zeigt
 
-Für einige Regeln muss der Prüfer wissen, was für eine Sammlung an einer Stelle steht und wie lang sie ist, bevor das Programm läuft. Er sieht es nur, wo der Text es zeigt: an einer Liste in eckigen Klammern oder aus `list` oder `iterate-all`, an `range` und `bounded`, die eine `Seq` liefern ([[COLL-06]]), an einem Pool, an einem Namen, den ein `let` an so etwas bindet, und an `for-each`, `filter`, `append`, `prev`, `if` und `let`, die die Art weitergeben ([[EACH-03]], [[COLL-08]], [[COLL-09]]). Ein `for-each` gibt die Art seiner ersten Sammlung nur weiter, wo der Prüfer sieht, dass sein Körper nicht den Typ `Unit` hat ([[LET-12]]); sonst ist er keine Sammlung, oder der Prüfer weiß es nicht ([[EFFECT-05]]). Ein `if` kann zwei Arten haben, eine je Zweig; eine Art hat die Sammlung dort nur, wenn beide Zweige dieselbe zeigen. Wo der Text es nicht zeigt, etwa an einem Parameter, nimmt der Prüfer den Typ der Sammlung ([[54-types]]): Ein Pool hat den Typ `Pool`, eine Liste und eine `Seq` haben beide den Typ einer Liste ([[COLL-06]]). Am Typ `Pool` ist es ein Pool; am Typ einer Liste ist es eine Liste, wenn sie aus einem Feld kommt, wo eine `Seq` gespeichert wird ([[COLL-08]]), oder wenn das Programm nirgends mit `range` oder `bounded` eine `Seq` bildet. Sonst sagt der Text nicht, was der Compiler dort ableitet, und das Modell hält an ([[NR-89]]). Am Ziel eines `append` hält es dort nur an, wenn das Programm irgendwo mit `range` oder `bounded` eine `Seq` bildet; sonst rechnet es mit dem Wert, der ankommt ([[COLL-22]], [[COLL-65]]). Eine Länge kennt der Prüfer nur, wo der Text sie hinschreibt: an einer Liste und an `range` mit einer Zahl.
+Für einige Regeln muss der Prüfer wissen, was für eine Sammlung an einer Stelle steht und wie lang sie ist, bevor das Programm läuft. Er sieht es nur, wo der Text es zeigt: an einer Liste in eckigen Klammern oder aus `list` oder `iterate-all`, an `range` und `bounded`, die eine `Seq` liefern ([[COLL-06]]), an einem Pool, an einem Namen, den ein `let` an so etwas bindet, und an `for-each`, `filter`, `append`, `prev`, `if` und `let`, die die Art weitergeben ([[EACH-03]], [[COLL-08]], [[COLL-09]]). Ein `for-each` gibt die Art seiner ersten Sammlung nur weiter, wo der Prüfer sieht, dass sein Körper nicht den Typ `Unit` hat ([[LET-12]]); sonst ist er keine Sammlung, oder der Prüfer weiß es nicht ([[EFFECT-05]]). Ein `if` kann zwei Arten haben, eine je Zweig; eine Art hat die Sammlung dort nur, wenn beide Zweige dieselbe zeigen. Wo der Text es nicht zeigt, etwa an einem Parameter, nimmt der Prüfer den Typ der Sammlung ([[54-types]]): Ein Pool hat den Typ `Pool`, eine Liste und eine `Seq` haben beide den Typ einer Liste ([[COLL-06]]). Am Typ `Pool` ist es ein Pool, am Typ einer Liste eine Liste; ob dort eine `Seq` ankommt, leitet er aus dem Programm ab ([[COLL-69]], Abschnitt „Wo eine `Seq` ankommt“). Eine Länge kennt der Prüfer, wo der Text sie hinschreibt ([[COLL-66]]), und nach einem `for-each` darüber ([[COLL-67]]).
 
 Zeigen beide Zweige eines `if` eine Liste, ist das Ziel eines `append` eine Liste, auch wo das Programm anderswo mit `range` eine `Seq` bildet:
 
@@ -416,8 +416,8 @@ def kinds_of(node, facts, seen=()):
         parts = call_parts(node)
         return {'pool' if parts and ':domain' in parts[1] and text_of(parts[1][':domain']) == ':cpu' else 'gpu-pool'}
     if head == 'for-each' and each_parts(node) is not None:
-        if resolved(typing(facts).types.get(each_parts(node)[2][-1].path, ANY)) in (UNIT_TYPE, ANY):
-            return {None}                                # a collection only where its body is not Unit (EACH-03, EFFECT-05)
+        if not gives_collection(node, facts):
+            return {None}
         return kinds_of(each_parts(node)[0][0][1], facts, seen)
     if head in ('filter', 'append') and args:
         return {None if head == 'append' and k == 'seq' else k for k in kinds_of(args[0], facts, seen)}
@@ -438,7 +438,7 @@ def collection_kind(node, facts):
 
 
 def fixed_length(node, facts, seen=()):
-    """The length of a collection where the text writes it down; None where it does not."""
+    """The length of a collection where it is fixed at compile time (COLL-66, COLL-67); None where it is not (COLL-68)."""
     if node.path in seen:
         return None
     seen += (node.path,)
@@ -455,7 +455,16 @@ def fixed_length(node, facts, seen=()):
         return written_length(args, facts)
     if head == 'range' and len(args) == 1 and is_number(args[0]) and '.' not in args[0].text:
         return max(integer(args[0].text), 0)
+    if head == 'for-each' and each_parts(node) is not None and gives_collection(node, facts):
+        pairs, options, body = each_parts(node)
+        lengths = [fixed_length(c, facts, seen) for name, c in pairs]
+        return None if None in lengths else lengths[0] if ':wrap' in options and all(lengths) else min(lengths)
     return None
+
+
+def gives_collection(node, facts):
+    """Is this for-each a collection? Only where the checker sees that its body is not Unit (EACH-03, EFFECT-05)."""
+    return resolved(typing(facts).types.get(each_parts(node)[2][-1].path, ANY)) not in (UNIT_TYPE, ANY)
 
 
 def written_length(items, facts):
@@ -474,24 +483,18 @@ def known(node, kinds, facts):
 
 
 def kind_by_type(collection, node, facts):
-    """A pool on the CPU or on the GPU where the type says Pool and every pool the program makes lies there; a list where the type says List and
-    the program forms no Seq (COLL-06: a Seq has the type of a list) or the collection is read from a field, where a Seq
-    is stored (COLL-08); otherwise the model stops. None where the
+    """A pool on the CPU or on the GPU where the type says Pool and every pool the program makes lies there; a list where
+    the type says List: a Seq has that type too (COLL-06), and where one arrives, seq_ways says. None where the
     collection has no type of a collection: there the checker has reported an error, or the model stopped earlier."""
     typ = resolved(typing(facts).types.get(collection.path, ANY))
     if not isinstance(typ, Con):
         return None
-    operations = facts.notes.get('operations', [])
     if typ.name == 'Pool':
-        domains = {kind for n in operations if n.items[0].text == 'pool' for kind in kinds_of(n, facts)}
+        domains = {kind for n in facts.notes.get('operations', []) if n.items[0].text == 'pool' for kind in kinds_of(n, facts)}
         if len(domains) != 1:
             not_modelled('pool-domains', f'die Sammlung des for-each in Zeile {node.line} kann ein Pool auf der CPU oder der GPU sein')
         return domains.pop()
-    if typ.name == 'List':
-        if not is_field_path(collection) and any(n.items[0].text in ('range', 'bounded') for n in operations):
-            open_question('NR-89', f'die Sammlung des for-each in Zeile {node.line} kann eine Seq sein')
-        return 'list'
-    return None
+    return 'list' if typ.name == 'List' else None
 ```
 
 An einem `do` zeigt der Text keine Sammlung, der Typ aber einen Pool. Liegt jeder Pool des Programms auf der CPU, ist es dieser, und ein `:key` über ihm ist ein Fehler ([[COLL-19]]):
@@ -534,28 +537,23 @@ Ein `let` im Körper eines `for-each` zeigt, was es bindet, wie jedes andere:
     (for-each [x xs] (prev x 0))))
 ```
 
-An einem Parameter zeigt erst der Typ, was für eine Sammlung es ist ([[NR-89]]), ebenso am Aufruf eines Namens, den ein `let` bindet, auch wenn er `range` heißt ([[LET-08]]). Wie lang sie ist, zeigt der Text dort nicht, und das Modell hält an ([[NR-54]]):
+An einem Parameter zeigt erst der Typ, was für eine Sammlung es ist, ebenso am Aufruf eines Namens, den ein `let` bindet, auch wenn er `range` heißt ([[LET-08]]). Wie lang sie ist, zeigt der Text dort nicht ([[COLL-68]]):
 
-```fuga clean open=NR-54
+```fuga finding=W-ZUSTAND-02@1 value=[0|0],[1|2]
 (defop f [(xs (List Int))] -> (List Int) (for-each [x xs] (prev x 0)))
 (f [1 2])
 ```
 
-```fuga clean open=NR-54
+```fuga finding=W-ZUSTAND-02@2 value=[0|0|0],[1|2|3]
 (let [range (fn [n] [1 2 3])]
   (for-each [i (range 2)] (prev i 0)))
 ```
 
-Ein `if`, dessen Zweige einen Pool und eine Liste geben, ist `E-TYP-09`: Die Zweige bekommen ihren Typ mit dem Ausdruck ([[TYPE-04]]). Ob die Länge beim Übersetzen feststeht, sieht der Prüfer auch hier nicht, und [[COLL-57]] hält an [[NR-54]] an; beides zeigt die Sitzung:
+Ein `if`, dessen Zweige einen Pool und eine Liste geben, ist `E-TYP-09`: Die Zweige bekommen ihren Typ mit dem Ausdruck ([[TYPE-04]]). Was für eine Sammlung es ist, weiß der Prüfer dann nicht, und zur Länge meldet er nichts:
 
-```pycon
->>> facts = gather(read('''(let [t (+ (prev t -1) 1)]
-...   (for-each [x (if (< t 1) (append (pool Int :capacity 2 :domain :cpu) [5]) [5 6])] (prev x 0)))'''))
->>> [(f.code, f.line) for f in typed_findings(facts, 'E-TYP-09')]
-[('E-TYP-09', 2)]
->>> list(RULES['COLL-57'](facts))
-Traceback (most recent call last):
-Unspecified: NR-54: die Länge der Sammlung des for-each in Zeile 2
+```fuga finding=E-TYP-09@2
+(let [t (+ (prev t -1) 1)]
+  (for-each [x (if (< t 1) (append (pool Int :capacity 2 :domain :cpu) [5]) [5 6])] (prev x 0)))
 ```
 
 Ein `for-each`, dessen Körper den Typ `Unit` hat, hat ihn selbst ([[EFFECT-05]]) und ist keine Sammlung. Ein `for-each` über ihn läuft über keine Sammlung, und was dann gilt, sagen die Typen ([[EACH-05]]); hier sähe der Prüfer sonst einen `:key` über einer `Seq`:
@@ -712,9 +710,252 @@ Eine Zahl ohne Punkt an der Stelle von `:else` ist ein `Float`, wo die Elemente 
 (count [true])
 ```
 
+## Wo eine `Seq` ankommt
+
+![[COLL-69]]
+
+![[COLL-70]]
+
+Der Prüfer folgt dazu jedem Wert von dort, wo er entsteht, dorthin, wo er ankommt: durch Namen, Aufrufe und Delegates. Den Körper jedes `fn` und jedes `defop` liest er einmal ohne Aufruf, mit Parametern, von denen er nichts weiß, und einmal für jeden Aufruf. Der Weg zu einem Ausdruck sind die Aufrufe, durch die der Prüfer es erreicht, von außen nach innen; ein `fn`, der im Aufruf seines Operators steht, macht den Weg nicht länger. Ruft ein Operator sich mit denselben Argumenten wieder auf, folgt der Prüfer ihm nicht noch einmal; er liest das Programm so oft, bis sich nicht mehr ändert, was die Funktionen geben. Eine `Seq` geben `range` und `bounded`, dazu `for-each` und `filter` über einer `Seq` ([[COLL-06]], [[COLL-09]]); aus einem `prev`, einem Feld und einem Payload kommt eine Liste ([[COLL-08]]). Ein Element einer Liste wird dort nicht gespeichert und bleibt, was es ist.
+
+```python
+@dataclass(frozen=True)
+class Shape:
+    """What the checker derives of a value (COLL-69): whether it is a Seq, its elements, and the functions it can be."""
+    kinds: frozenset = frozenset([False])    # True: a Seq; False: none; both: a branch decides; empty: not known here; None: what a method gives
+    inside: object = None                    # the Shape of its elements, where one of them can be a collection or a function
+    functions: frozenset = frozenset()       # each the path of a fn or defop, with the Shapes of the names around it
+    made: frozenset = field(default=frozenset(), compare=False)    # the ways on which the program makes the Seq
+
+
+PLAIN, UNSEEN = Shape(), Shape(frozenset())
+METHOD = Shape(functions=frozenset([(None, frozenset())]))      # which instance it is, the checker does not follow
+LAST = ('do', 'reset-when', 'every-when')    # they give what their last expression gives
+IN_PARENTHESES = ('match', 'xfade')                # their branches stand in parentheses: (muster ausdruck)
+
+
+def one_of(shapes):
+    """What a value is that is one of these."""
+    insides = [s.inside for s in shapes if s.inside is not None]
+    return Shape(frozenset(k for s in shapes for k in s.kinds), one_of(insides) if insides else None,
+                 frozenset(f for s in shapes for f in s.functions), frozenset(w for s in shapes for w in s.made))
+
+
+def element_shape(shape):
+    """What an element of this collection is."""
+    return Shape(shape.kinds & PLAIN.kinds) if shape.inside is None else shape.inside
+
+
+def parameter_places(f):
+    """Where a fn or defop binds each parameter, by its position or the word of a named one, and the defaults by that place."""
+    if f.items[0].text == 'fn':
+        return {i: i for i in range(len(fn_parts(f)[0]))}, {}
+    params = defop_parts(f)[1]
+    (positional, named), at = param_parts(params), {id(p): i for i, p in enumerate(params)}
+    return ({**{i: at[id(p)] for i, p in enumerate(positional)}, **{w.text: at[id(p)] for w, p in named}},
+            {at[id(p)]: p.items[3] for w, p in named if len(p.items) == 4})
+
+
+class Following:
+    """Follows each value through the program (see the text above): self.at[path][way] is what arrives at the expression at
+    this path on this way, the way being the paths of the calls."""
+
+    def __init__(self, facts):
+        self.facts, self.gives, before = facts, {}, None
+        self.meant = {use.path: use.binding for use in facts.uses if use.binding is not None}
+        self.defops = {node.path for node in facts.notes.get('defop-bodies', [])}
+        self.pipes = {node.path: whole for node, whole in facts.notes.get('pipes', [])}
+        while before != self.gives:                      # until what the functions give no longer changes
+            before, self.at, self.open, self.gone = dict(self.gives), {}, [], False
+            for node in facts.top:
+                self.follow(node, {}, ())
+
+    def follow(self, node, names, way):
+        shape, ways = self.shape(node, names, way), self.at.setdefault(node.path, {})
+        ways[way] = one_of([ways[way], shape]) if way in ways else shape
+        return ways[way]
+
+    def each(self, nodes, names, way):
+        return [self.follow(n, names, way) for n in nodes]
+
+    def shape(self, node, names, way):
+        if node.path in self.pipes:
+            return self.follow(self.pipes[node.path], names, way)
+        if not isinstance(node, Seq):
+            return self.name(node, names) if node.path in self.meant else PLAIN
+        if not is_call(node):
+            return Shape(inside=one_of(self.each(node.items, names, way)))
+        head, args = node.items[0], node.items[1:]
+        known = None if head.path in self.meant else head.text
+        if known == 'let' and let_parts(node) is not None:
+            for i, e in enumerate(let_parts(node)[1]):
+                names = {**names, (node.path, i): self.follow(e, names, way)}
+            return self.each(let_parts(node)[2], names, way)[-1]
+        if known == 'fn' and fn_parts(node) is not None:
+            self.each(fn_parts(node)[1], names, way)
+            return Shape(functions=frozenset([(node.path, frozenset(names.items()))]))
+        if known == 'defop' and node.path in self.defops:
+            self.each(list(parameter_places(node)[1].values()) + list(split_options(defop_parts(node)[3])[1]), {}, ())
+            return PLAIN
+        if known == 'for-each' and each_parts(node) is not None:
+            return self.elements(node, names, way)
+        if known in IN_PARENTHESES:
+            whole = self.each(args[:1], names, way)      # a name as the whole pattern is the value itself (MATCH-02)
+            return one_of([self.follow(e.items[1], {**names, (e.path, 0): whole[0]} if is_name(e.items[0]) else names, way)
+                           for e in args[1:] if isinstance(e, Seq) and len(e.items) == 2])
+        given = self.each(args, names, way)
+        if known is None:
+            words = {a.text: s for a, s in zip(args, given[1:]) if is_keyword(a)}
+            return self.call(self.name(head, names), {**dict(enumerate(given)), **words}, node, way)
+        if known == 'if' and len(given) == 3:
+            return one_of(given[1:])
+        if known in LAST and given:
+            return given[-1]
+        if known == 'or-else' and len(given) == 2:       # what is in the Some is stored there
+            return one_of([PLAIN, given[1]])
+        return self.operation(known, given, node, way)
+
+    def name(self, node, names):
+        """What a name is, or a field path that begins with it: what stands in a field or a payload is stored there."""
+        b = self.meant[node.path]
+        if not is_name(node):
+            return PLAIN
+        if b.index is None and b.place in self.defops:
+            return Shape(functions=frozenset([(b.place, frozenset())]))
+        binder = node_at(self.facts, b.place)
+        if is_call(binder) and binder.items[0].text == 'definterface':
+            return METHOD
+        return names.get((b.place, b.index), UNSEEN if is_call(binder) else PLAIN)      # a parameter, where no call is followed
+
+    def elements(self, node, names, way):
+        """A for-each: each name is an element of its collection, and the kind is that of the first (COLL-09)."""
+        pairs, options, body = each_parts(node)
+        over = self.each([c for name, c in pairs], names, way)
+        names = {**names, **{(node.path, i): element_shape(s) for i, s in enumerate(over)}}
+        self.each([v for w, v in options.items() if w == ':key'], names, way)
+        inside = self.each(body, names, way)[-1]
+        return Shape(over[0].kinds, inside, made=over[0].made) if gives_collection(node, self.facts) else PLAIN
+
+    def operation(self, name, given, node, way):
+        """What an operation of the language gives, and what its delegates get from it."""
+        first = given[0] if given else PLAIN
+        if name in ('range', 'bounded'):
+            return Shape(frozenset([True]), first.inside, made=frozenset([way]))
+        if name == 'prev':
+            return PLAIN
+        delegates = OPERATIONS[name][2] if name in OPERATIONS else ()
+        if delegates and len(given) > max(delegates):
+            state, before = first, None
+            while before != state:                       # the state of a fold or an iterate, until it no longer changes
+                before = state
+                second = element_shape(given[1]) if name == 'fold' else PLAIN
+                steps = [self.call(given[d], {0: state, 1: second}, node, way) for d in delegates]
+                state = one_of([state, steps[0]])
+            return Shape(inside=state) if name == 'iterate-all' else state
+        inside = one_of([element_shape(s) for s in given])
+        for s in given:                                  # another delegate gets elements of the collections beside it
+            self.call(s, {i: inside for i in range(len(given))}, node, way)
+        return first if name == 'filter' else Shape(inside=inside)
+
+    def call(self, called, given, node, way):
+        """What a call of these functions gives, for the arguments by position and by word."""
+        results = []
+        for path, around in called.functions:
+            if path is None:
+                self.gone = self.gone or any(True in s.kinds or s.functions or s.inside is not None for s in given.values())
+                results.append(Shape(frozenset([None])))
+                continue
+            f, inner = node_at(self.facts, path), way if lies_in(path, node.path) else way + (node.path,)
+            places, defaults = parameter_places(f)
+            names = {**dict(around), **{(path, i): self.follow(e, {}, way) for i, e in defaults.items()},
+                     **{(path, places[k]): s for k, s in given.items() if k in places}}
+            key = (path, frozenset(names.items()))
+            if key not in self.open:
+                if len(self.open) > 40:
+                    not_modelled('fn-flow', f'der Aufruf in Zeile {node.line} gibt eine Funktion immer weiter')
+                self.open.append(key)
+                body = fn_parts(f)[1] if f.items[0].text == 'fn' else split_options(defop_parts(f)[3])[1]
+                self.gives[key] = one_of([self.gives.get(key, UNSEEN), self.each(body, names, inner)[-1]])
+                self.open.pop()
+            results.append(self.gives.get(key, UNSEEN))
+        return one_of(results)
+
+
+def following(facts):
+    if 'following' not in facts.notes:
+        facts.notes['following'] = Following(facts)
+    return facts.notes['following']
+
+
+def seq_ways(node, facts):
+    """The ways on which a Seq arrives at this expression, in one branch at least. The model stops where none does and it
+    can depend on what a method gets or gives."""
+    if not any(n.items[0].text in ('range', 'bounded') for n in facts.notes.get('operations', [])):
+        return []
+    found = following(facts)
+    ways = found.at.get(node.path, {})
+    lost = any(None in s.kinds or found.gone and not s.kinds for s in ways.values())
+    if lost and not any(True in s.kinds for s in ways.values()):
+        not_modelled('fn-flow', f'ob in Zeile {node.line} eine Seq ankommt')
+    return [way for way, s in ways.items() if True in s.kinds]
+
+
+def seq_lines(collection, node, facts):
+    """Where the checker reports what is an error over a Seq (COLL-69): in the line of the call that passes the Seq on, the
+    first of the way here that does not lie on the way to where it is made; in the line of the node where there is none."""
+    lines = set()
+    for way in seq_ways(collection, facts):
+        for made in following(facts).at[collection.path][way].made:
+            passes = [call for k, call in enumerate(way) if made[:k + 1] != way[:k + 1]]
+            lines.add(node_at(facts, passes[0]).line if passes else node.line)
+    return sorted(lines)
+```
+
+Der Prüfer folgt einer `Seq` auch durch eine Kette aus `|>`, durch die Formen, die ihren letzten Ausdruck geben, und durch `or-else`:
+
+```fuga finding=E-SAMMLUNG-06@1
+(|> (range 2) (for-each [x :key x] (prev x 0)))
+```
+
+```fuga finding=E-SAMMLUNG-08@1
+(append (do (every-when true (range 2))) [1])
+```
+
+```fuga finding=E-SAMMLUNG-08@1
+(append (or-else (first [[1]]) (range 2)) [3])
+```
+
+Baut ein Operator bei jedem Aufruf seiner selbst eine neue Funktion um die alte, nimmt der Weg kein Ende, und das Modell hält an (Kasten `fn-flow` in [[63-transitions]]):
+
+```fuga clean open=fn-flow
+(defop f [(g (Fn [(List Int)] (List Int))) (n Int)] -> (List Int)
+  (if (= n 0) (g (range 2)) (f (fn [xs] (g xs)) (- n 1))))
+(append (f (fn [xs] xs) 1) [1])
+```
+
+Welche Instanz ein Interface an einem Aufruf nimmt, sieht der Prüfer hier nicht. Bekommt eine Methode eine `Seq`, und kommt es in einem Körper mit unbekanntem Parameter darauf an, hält das Modell an, ebenso wo es auf das Ergebnis einer Methode ankommt (Kasten `fn-flow` in [[63-transitions]]):
+
+```fuga clean open=fn-flow
+(definterface Wachsen [t] (wachsen [(x t)] -> t))
+(instance Wachsen (List Int) (wachsen [x] (append x [1])))
+(wachsen (range 2))
+```
+
+```fuga clean open=fn-flow
+(definterface Wachsen [t] (wachsen [(x t)] -> t))
+(instance Wachsen (List Int) (wachsen [x] x))
+(append (wachsen (range 2)) [1])
+```
+
 ## Was der Prüfer an einem `for-each` sieht
 
 ![[COLL-54]]
+
+![[COLL-66]]
+
+![[COLL-67]]
+
+![[COLL-68]]
 
 ![[NR-54]]
 

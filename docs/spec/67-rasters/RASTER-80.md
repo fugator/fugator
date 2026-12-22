@@ -59,6 +59,12 @@ Ein Wert mit null Dimensionen, ein Pool und ein `Int` hinter `:scale` passen nic
 (readback (pool Float :capacity 2) [] :scale 0.5)
 ```
 
+```fuga open=raster-signatures size=2x1
+(let [a (generate (rel 1.0) (fn [p] 1.0))
+      f (fn [] (mean a :else 0.0))]
+  (readback (f) 0.0 :scale 0.5))
+```
+
 ```pycon
 >>> run_ticks(read('(readback (generate (rel 1.0) (fn [p] p.uv.x)) 0.0 :scale 1)'), 2, size=(2, 1))
 Traceback (most recent call last):

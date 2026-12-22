@@ -45,6 +45,6 @@ def key_at_seq(facts):
     for node in facts.notes.get('for-eachs', []):
         if ':key' not in each_parts(node)[1]:
             continue
-        if kind_at_key(node, facts) == 'seq':
-            yield Finding('E-SAMMLUNG-06', node.line, ':key an einem for-each über eine Seq; über die Liste laufen, aus der sie kommt')
+        for line in seq_lines(each_parts(node)[0][0][1], node, facts):
+            yield Finding('E-SAMMLUNG-06', line, ':key an einem for-each über eine Seq; über die Liste laufen, aus der sie kommt')
 ```
