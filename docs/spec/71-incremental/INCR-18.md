@@ -45,6 +45,26 @@ Ein Operator, dessen Körper klein ist, steht nicht im Bericht:
 >>> report('(defop doppelt [(k Int)] -> Int (* k 2))\n(let [n (+ (prev n 0) 1)] (doppelt n))')
 ```
 
+Das Muster eines Zweigs von `match` und `xfade` rechnet nichts ([[MATCH-02]]), und ein Fall eines Enums und ein Record rechnen nichts als ihre Argumente; ein Operator, der nur so rechnet, ist klein, und `:key` ändert nichts:
+
+```fuga finding=W-HINWEIS-01@3 value=[1|1]
+(defenum E (A) (B))
+(defop f [(e E)] -> Int (match e ((A) 1) ((B) 2)))
+(for-each [x [1 2] :key x] (f (A)))
+```
+
+```fuga finding=W-HINWEIS-01@3 value=[1.0|1.0]
+(defenum E (A) (B))
+(defop f [(e E)] -> Float (xfade e ((A) 1.0) ((B) 2.0)))
+(for-each [x [1 2] :key x] (f (A)))
+```
+
+```fuga finding=W-HINWEIS-01@3
+(defrecord P (x Int))
+(defop f [(k Int)] -> P (P :x k))
+(for-each [x [1 2] :key x] (f x))
+```
+
 Ob im Körper eines `for-each` etwas je Element stehen bleibt, braucht [[COLL-56]] schon beim Prüfen: wenn im Körper ein Ausdruck steht, der nicht klein ist, auch im Körper eines Operators, den er aufruft. Ob ein Operator der Bibliothek klein ist, weiß das Modell nicht; dort hält es an (Kasten `library`), wie bei `new-id` unter [[EACH-29]]. Eine Liste als Literal im Körper bleibt je Element stehen, und `:key` gibt keinen Hinweis; die eckigen Klammern eines `let` binden Namen und sind keine Liste:
 
 ```fuga clean value=[[1|1]|[2|2]]
@@ -188,22 +208,32 @@ def not_small(node, facts):
                for u, d in operator_names(facts) if u.path == head.path)
 
 
-def computing(node):
-    """The node and what computes where it computes, but not the body of a fn, which computes where it is called."""
+def computing(node, patterns=()):
+    """The node and what computes where it computes, but not the body of a fn, which computes where it is called, and
+    not the pattern of a branch of a match or an xfade, which computes nothing (MATCH-02, FADE-22)."""
+    if any(node is p for p in patterns):
+        return
     yield node
-    if not (is_call(node) and node.items[0].text == 'fn'):
-        for kid in getattr(node, 'items', ()):
-            yield from computing(kid)
+    if is_call(node) and node.items[0].text == 'fn':
+        return
+    if is_call(node) and node.items[0].text == 'match' and match_parts(node) is not None:
+        patterns = patterns + tuple(p for p, e in match_parts(node)[1])
+    if is_call(node) and node.items[0].text == 'xfade' and xfade_parts(node) is not None:
+        patterns = patterns + tuple(b.items[0] for b in xfade_parts(node)[2])
+    for kid in getattr(node, 'items', ()):
+        yield from computing(kid, patterns)
 
 
 def body_called(use, facts, seen):
     """The body that a call computes where it stands (INCR-20), by the name at its head: of a defop, or of the fn that
-    a let binds to the name, also through a name that a let binds to another. Which function a parameter or another
-    value names, only an instance knows (kern 9.4)."""
+    a let binds to the name, also through a name that a let binds to another; a record or a case of an enum has none.
+    Which function a parameter or another value names, only an instance knows (kern 9.4)."""
     defop = next((d for u, d in operator_names(facts) if u is use), None)
     if defop is not None:
         return defop_parts(defop)[3]
     form = node_at(facts.top, use.binding.place)
+    if is_call(form) and form.items[0].text in ('defrecord', 'defenum'):
+        return []
     if is_call(form) and form.items[0].text == 'let' and use.binding.place not in seen:
         value = let_parts(form)[1][use.binding.index]
         if is_call(value) and value.items[0].text == 'fn' and fn_parts(value):

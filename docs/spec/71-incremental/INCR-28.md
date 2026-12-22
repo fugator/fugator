@@ -65,6 +65,12 @@ Ein Binder von `match` und von `xfade` hat die Rate des Werts, den die Form ansi
 (xfade (An (seconds now)) ((An s) (fold 0.0 [s] (fn [a x] (+ a x)))) ((Aus) 0.0))
 ```
 
+Ein Schritt eines `|>` liest den Wert der Schritte vor ihm, denn er bekommt ihn als erstes Argument ([[INCR-09]]); hier läuft der `for-each` über eine Liste, die `now` liest, und sein Binder hat ihre Rate:
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1,W-KOSTEN-02@1
+(|> [1.0 (seconds now)] (for-each [t] [t]))
+```
+
 Ob ein Aufruf eines Operators klein ist, kann an einem Operator der Bibliothek hängen, den das Modell nicht kennt; hat der Aufruf eine Rate, hält es dort an (Kasten `library` in [[20-expressions]]):
 
 ```pycon
@@ -73,7 +79,7 @@ Ob ein Aufruf eines Operators klein ist, kann an einem Operator der Bibliothek h
 ([], ['library: Operator wackeln in Zeile 1', 'library: ob wackeln in Zeile 1 klein ist'])
 ```
 
-Wo nur der Körper eines `every-when` etwas rechnet, gibt es keinen Hinweis ([[INCR-30]]). Wo eine Rate an `tick-dt` oder `tick-rate` hängt, hält das Modell an [[NR-130]], wo sie über einen Port, ein `Stored` oder `(entered?)` kommt, an [[NR-131]], und wo es die Rate je Ausprägung bräuchte, am Kasten `rates` in [[71-incremental]].
+Wo nur der Körper eines `every-when` etwas rechnet, gibt es keinen Hinweis ([[INCR-30]]). Wo eine Rate an `tick-dt` oder `tick-rate` hängt, hält das Modell an [[NR-130]], wo sie über einen Port, ein `Stored`, `(entered?)` oder die Bedingung eines `reset-when` kommt, an [[NR-131]], und wo es die Rate je Ausprägung bräuchte, am Kasten `rates` in [[71-incremental]].
 
 
 ## Modell
@@ -81,7 +87,8 @@ Wo nur der Körper eines `every-when` etwas rechnet, gibt es keinen Hinweis ([[I
 ```python
 RATED = ('random', 'random2', 'random3', 'new-id')      # forms whose value changes in every tick (INCR-13, RAND-07)
 TICKING = ('now',) + RATED                               # the rate "in jedem Tick" (INCR-13)
-OPEN_RATES = {'tick-dt': 'NR-130', 'tick-rate': 'NR-130', 'port': 'NR-131', 'stored': 'NR-131', 'entered?': 'NR-131'}
+OPEN_RATES = {'tick-dt': 'NR-130', 'tick-rate': 'NR-130', 'port': 'NR-131', 'stored': 'NR-131', 'entered?': 'NR-131',
+              'reset': 'NR-131'}
 
 
 @rule('INCR-28')
@@ -132,9 +139,10 @@ def costly(facts):
 
 
 def rate_parts(node, facts):
-    """What the rate of an expression comes from: what it reads that has a rate of its own, and the names, ports and
-    Stored whose rate it gets, a port by what its island sends to it, a Stored by what is saved in it. A control, a
-    device, a trigger and the show give none (nf-abschluss.md Abschnitt 5, Punkt 11; F3a in ADR-0085)."""
+    """What the rate of an expression comes from: what it reads that has a rate of its own, and the names, ports,
+    Stored and resets whose rate it gets, a port by what its island sends to it, a Stored by what is saved in it, the
+    state in the body of a reset-when by its condition; a step of a |> reads the steps before it. A control, a device,
+    a trigger and the show give none (nf-abschluss.md Abschnitt 5, Punkt 11; F3a in ADR-0085)."""
     own, names, islands = set(), set(), written_islands(facts.top) + ['main']
     for u in facts.uses:
         if lies_in(u.path, node.path) and u.binding is None and u.name in READ_NAMES:
@@ -148,7 +156,25 @@ def rate_parts(node, facts):
             names.add((('port', text_of(n.items[1]), text_of(n.items[2])), 'port'))
         elif is_call(n) and n.items[0].text == 'stored' and len(n.items) > 1:
             names.add((('stored', text_of(n.items[1])), 'stored'))
+    for k in range(1, len(node.path)):
+        around = node_at(facts.top, node.path[:k])
+        if is_call(around) and around.items[0].text == 'reset-when' and node.path[k] >= 2 and holds_state(node, facts):
+            names.add((('reset', around.path), 'reset'))
+    holder = node_at(facts.top, node.path[:-1]) if len(node.path) > 1 else None
+    if is_call(holder) and holder.items[0].text == '|>' and node.path[-1] >= 2:
+        for before in holder.items[1:node.path[-1]]:
+            o, n = rate_parts(before, facts)
+            own, names = own | o, names | n
     return own, names
+
+
+def holds_state(node, facts):
+    """Does state arise in this part: a cell, an every-when, the bit of a context, a form with state, or a call of a
+    defop that has state or reads the bit where it is called (ADR-0042 Z1)?"""
+    places = [p.place for p in facts.notes.get('prevs', [])] + [n.path for n, what in library_cells(facts)] + [
+        n.path for n in facts.notes.get('every-whens', []) + facts.notes.get('entered', [])] + [
+        c.path for c, cell, read in derived(facts) if cell is not None or read is not None]
+    return any(lies_in(p, node.path) for p in places)
 
 
 def name_key(b):
@@ -179,6 +205,8 @@ def rates_of(facts, joined):
             equations[('port', text_of(n.items[1]), text_of(n.items[2]))] = [(sent(text_of(n.items[1]), text_of(n.items[2]), facts), None)]
         if is_call(n) and n.items[0].text == 'Save' and len(n.items) > 2:
             equations.setdefault(('stored', text_of(n.items[1])), []).append((n.items[2:], None))
+        if is_call(n) and n.items[0].text == 'reset-when' and len(n.items) > 2:
+            equations[('reset', n.path)] = [([n.items[1]], None)]
     equations = {k: [(parts_of(nodes, facts), word) for nodes, word in groups] for k, groups in equations.items()}
     rates, changed = {}, True
     while changed:
@@ -233,6 +261,8 @@ def name_parts(b, facts, islands, joined):
         return [([xfade_parts(around)[0]], None)]
     if head == 'let':
         return [([let_parts(form)[1][b.index]], None)]
+    if head == 'for-each' and each_parts(form) is None and is_call(around) and around.items[0].text == '|>' and b.place[-1] >= 2:
+        return [(list(around.items[1:b.place[-1]]), None)]
     if head == 'for-each' and each_parts(form) is not None:
         pairs = each_parts(form)[0]
         return [([c for i, (n, c) in enumerate(pairs) if b.index in (i, len(pairs))], None)]
