@@ -59,7 +59,53 @@ Ebenso eine Nachricht an einen Ausgang von `main`, dessen Typ die Typprüfung au
 (port w y)
 ```
 
+Nennt der Typ einer Zelle einen Record oder ein Enum des Programms, nimmt das Modell sie nur, wo auch dessen Definition bleibt; ob ein Record mit einem Feld mehr verträglich ist, entscheidet E17. Bekommt der Record `Lauf` ein Feld, hält das Modell an:
+
+```fuga clean open=shapes ticks=4
+(defrecord Lauf (t Float))
+(let [a (prev l (Lauf :t 0.0))
+      l (with a :t (+ a.t 1.0))]
+  l.t)
+;; === swap 3
+(defrecord Lauf (t Float) (nr Int))
+(let [a (prev l (Lauf :t 0.0 :nr 0))
+      l (with a :t (+ a.t 1.0))]
+  (+ l.t (float l.nr)))
+```
+
+Ebenso, wo ein Enum, das ein Feld nennt, einen Fall bekommt, auch wenn `Lauf` selbst bleibt:
+
+```fuga clean open=shapes ticks=4
+(defenum Akt (Eins) (Zwei))
+(defrecord Lauf (t Float) (akt Akt))
+(let [a (prev l (Lauf :t 0.0 :akt (Eins)))
+      l (with a :t (+ a.t 1.0))]
+  l.t)
+;; === swap 3
+(defenum Akt (Eins) (Zwei) (Drei))
+(defrecord Lauf (t Float) (akt Akt))
+(let [a (prev l (Lauf :t 0.0 :akt (Eins)))
+      l (with a :t (+ a.t 1.0))]
+  l.t)
+```
+
+Bleibt die Definition, behält die Zelle ihren Wert, und der Zähler läuft weiter; nach dem Swap zeigt `main` das Doppelte:
+
+```fuga clean value=1.0,2.0,3.0,8.0 ticks=4
+(defrecord Lauf (t Float))
+(let [a (prev l (Lauf :t 0.0))
+      l (with a :t (+ a.t 1.0))]
+  l.t)
+;; === swap 3
+(defrecord Lauf (t Float))
+(let [a (prev l (Lauf :t 0.0))
+      l (with a :t (+ a.t 1.0))]
+  (* 2.0 l.t))
+```
+
 ## Modell
+
+Der Typ einer Zelle steht für jede Fassung so, wie [[54-types]] ihn schreibt. Nennt er einen Record oder ein Enum des Programms, vergleicht das Modell auch dessen Definition und die der Typen in ihren Feldern und Fällen, als Text.
 
 ```python
 def fits(p, here, there):
@@ -67,4 +113,8 @@ def fits(p, here, there):
     ta, tb = p.a.types.get(here and here.path), p.b.types.get(there and there.path)
     if ta != tb:
         raise Unspecified('shapes', f'die Zelle in Zeile {here.line} hat in der neuen Fassung den Typ {tb}, nicht {ta}')
+    da, db = named_definitions(p.a.trees, ta), named_definitions(p.b.trees, tb)    # STORE-14
+    if da != db:
+        name = min(n for n in da.keys() | db.keys() if da.get(n) != db.get(n))
+        raise Unspecified('shapes', f'die Zelle in Zeile {here.line} hat den Typ {ta}, und die neue Fassung ändert die Definition von {name}')
 ```

@@ -65,13 +65,40 @@ def type_read(node, t):
     if parts is not None and option(parts[1], ':init') is not None:
         type_of(option(parts[1], ':init'), t)
     return ANY
+
+
+def type_entry_starts(t):
+    """The :init of an entry under :in or :out of an island is typed like any expression, as the :init of a reader is
+    (PORT-09, PORT-22)."""
+    for node in t.facts.notes.get('islands', []):
+        head = island_head(node)
+        for e in entries(head, ':in') + entries(head, ':out'):
+            if e.get(':init') is not None:
+                type_of(e.get(':init'), t)
+
+
+DEFINE.append(type_entry_starts)
 ```
 
-Das `:init` eines Lesers liest der Prüfer der Typen wie jeden Ausdruck, auch an einem `control`; ein Name, den dort nichts bindet, hält an `library`. Ein Control, das das Programm nicht deklariert, wäre `E-PORT-03` ([[PORT-18]]):
+Das `:init` eines Lesers, auch an einem `control`, und das `:init` eines Eintrags unter `:in` oder `:out` einer Island liest der Prüfer der Typen wie jeden Ausdruck; ein Name, den dort nichts bindet, hält an `library`. Ein Control, das das Programm nicht deklariert, wäre `E-PORT-03` ([[PORT-18]]):
 
 ```fuga clean open=library
 (Control hue)
 (control hue :init (prev zz 0.0))
+```
+
+Ebenso am Eintrag einer Island:
+
+```fuga clean open=library
+(defisland a :tick 60 :out [(n Int :init e)] (send 1 -> n))
+(port a n)
+```
+
+Was dort nicht passt, meldet der Prüfer der Typen wie an jedem Ausdruck, hier `+` an einem `Bool` (die Signatur von `+` in [[54-types]]):
+
+```fuga finding=E-TYP-09@1
+(defisland a :tick 60 :out [(n Int :init (+ 1 true))] (send 1 -> n))
+(port a n)
 ```
 
 Steht ein Leser nicht so da, sagt die Signatur von `port`, was gilt, und die kennt das Modell nicht (Kasten `signatures` in [[20-expressions]]):
@@ -508,8 +535,11 @@ def all_read(pairs):
 
 
 def events_read(node, heads):
-    """Does this read of a port give events?"""
-    (q, n), pairs = read_parts(node, 2)
+    """Does this read of a port give events? None where it is not written so: there the model does not see it."""
+    parts = read_parts(node, 2)
+    if parts is None:
+        return None
+    (q, n), pairs = parts
     entry = output_of(heads, q.text, n.text)
     return entry is not None and (is_events(entry) or all_read(pairs))
 
@@ -542,7 +572,7 @@ def bound_events(b, facts, heads, seen):
     if entry is not None:
         return is_events(entry) or all_read(entry.options)
     if b in seen:
-        return None
+        return False                                     # back on its own way, as through (prev n 0) to n: no events but what the rest gives
     head = owner.items[0].text if is_call(owner) else None   # a branch of a match has its pattern first
     if head == 'let' and b.index is not None:
         return has_events(let_parts(owner)[1][b.index], facts, heads, seen + (b,))
@@ -578,6 +608,13 @@ def events_in_every_when(facts):
   (every-when true n))
 ```
 
+Ein Leser, der nicht so geschrieben ist, wie das Kapitel ihn liest, hat eine Art, die das Modell nicht sieht, auch wo ein `let` ihn an einen Namen bindet; dort hält es an wie am Leser selbst (Kasten `signatures` in [[20-expressions]]):
+
+```fuga clean open=signatures
+(let [s (port w)]
+  s)
+```
+
 Ein Name steht für Events, wenn gibt, woran das `let` ihn bindet: ein `if`, dessen Zweige Events geben, oder ein `let`, dessen Wert Events sind:
 
 ```fuga finding=E-TAKT-01@3
@@ -605,6 +642,16 @@ Ein `if`, dessen Zweige keine Events geben, gibt keine, auch wenn ein Zweig eine
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
 (defop f [] -> Int 1)
 (+ (count (port takt e)) (every-when true (f)))
+```
+
+Ein Name, dessen Wert über sein `prev` auf ihn selbst zurückblickt, gibt auf diesem Weg keine Events; er gibt sie nur, wo der Rest seines Werts sie gibt. So zählt ein `every-when` die Auslösungen eines Triggers, beim ersten Lauf und in den Ticks 4 und 8 ([[EVERY-02]], [[SRC-20]]):
+
+```fuga clean value=1,1,1,2,2,2,2,3
+(Trigger tap)
+(every-when (fired? tap)
+  (let [n (+ (prev n 0) 1)] n))
+;; @ 4 tap
+;; @ 12 tap
 ```
 
 Die Typen der Parameter liest der Prüfer nicht (Kasten `signatures`). Ob `x` Events trägt, weiß er also nicht, auch nicht in einem Zweig eines `if`:

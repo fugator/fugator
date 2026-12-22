@@ -153,9 +153,9 @@ def loop_start(node, facts):
     return loop.items[1]
 
 
-def shows_raster(node, facts):
+def shows_raster(node, facts, seen=()):
     """Does the text show a texture or a volume here? An aggregate takes it as it takes a collection (RASTER-54)."""
-    return shown(node, facts) in (2, 3)
+    return shown(node, facts, seen) in (2, 3)
 
 
 AGGREGATED.append(shows_raster)

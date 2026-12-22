@@ -100,6 +100,7 @@ def scan(node, scope, owner, facts):
             leave_open(facts, 'library', f'Form {text} in Zeile {node.line}')
             return                                       # what stands under a form the model does not know is not read
         if text in CORE_FORMS or (text in SCANNERS and head.binding is None):
+            facts.note('forms', node)
             SCANNERS[text](node, scope, owner, facts)    # a core form always; any other form only where no binding hides it
             return
         if text not in OPERATORS and (head.binding is None or head.name != text):
@@ -111,7 +112,8 @@ def scan(node, scope, owner, facts):
         for item in node.items[1:]:
             scan(item, scope, owner, facts)
     elif is_number(node):
-        literal_finite(node, facts)
+        if '.' in node.text:                             # one without a point once its type is known (54-types)
+            literal_finite(node, facts)
     elif is_blank(node):
         leave_open(facts, 'holes', f'_ in Zeile {node.line}')
     elif begins_with_digit(node) or begins_with_other_digit(node) or begins_with_other_minus(node):
@@ -192,8 +194,8 @@ def integer(text):
 
 
 def exact(text):
-    """The value of a literal with a point as a fraction: (numerator >= 0, denominator, negative)."""
-    whole_part, fraction = text.lstrip('-').split('.')
+    """The value of a literal as a fraction: (numerator >= 0, denominator, negative)."""
+    whole_part, _, fraction = text.lstrip('-').partition('.')
     return digits(whole_part + fraction), 10 ** len(fraction), text.startswith('-')
 
 
