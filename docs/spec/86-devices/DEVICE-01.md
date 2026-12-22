@@ -5,7 +5,7 @@ title: "Ein Gerät nennt seine Ausgänge selbst"
 status: decided
 decisions:
   - "[[ADR-0124]]"
-implementation: "`DEVICES` und `device_stops` in [[86-devices]], `own_entries` in [[72-sources]]"
+implementation: "`DEVICES` und `device_stops` in [[86-devices]], `own_entries` in [[61-ports]]"
 ---
 # DEVICE-01 Ein Gerät nennt seine Ausgänge selbst
 

@@ -28,6 +28,10 @@ Satz N89 zu P14 ([[ADR-0124]]). Zwei Lampen auf einem Kanal streiten sich; der P
 (ok? licht)
 ```
 ```fuga finding=E-GERAET-02@1
+(DmxOut licht :universe 1 :in [(front Float :at -3)])
+(ok? licht)
+```
+```fuga finding=E-GERAET-02@1
 (DmxOut licht :universe 1 :in [(wand Color :at 511)])
 (ok? licht)
 ```

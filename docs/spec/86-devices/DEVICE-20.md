@@ -42,8 +42,9 @@ Satz N20 zu P4 ([[ADR-0124]]). Im Modell ist `audio` still ([[ADR-0124]], T3); e
 def sample_clocked(name, facts):
     """How this island ticks: 'sample' on the sample clock, 'block' on the block clock, else None."""
     head = heads_in(facts).get(name)
-    clock = clock_of(head) if head is not None else DISPLAY
-    return 'block' if clock.step > 1 else 'sample' if clock.block > 1 else None
+    if head is None:
+        return None
+    return 'block' if clock_written(head.get(':tick'))[0] == 'block' else 'sample' if head.get(':block') is not None else None
 
 
 def islands_reaching(facts):

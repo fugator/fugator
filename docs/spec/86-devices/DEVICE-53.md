@@ -36,7 +36,7 @@ OPENED_ANEW = (':out', ':in', ':timeout')      # what a swap may change without 
 
 def opening(tree):
     """The kind of a device and what the host opens it with."""
-    return tree.items[0].text, sorted((key.text, text_of(value)) for key, value in read_parts(tree, 1)[1] if key.text not in OPENED_ANEW)
+    return tree.items[0].text, {word: value for word, value in options_of(tree).items() if word not in OPENED_ANEW}
 
 
 def devices_after_swap(s, new):

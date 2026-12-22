@@ -23,14 +23,20 @@ Satz N54 zu E18 Regel 3 ([[ADR-0124]]). Es lässt los, was gehalten war ([[DEVIC
 ['[0|1|1]', '[1|0|1]', '[0|0|1]', '[0|0|1]']
 >>> after_swap('(Gpio k :pin 17)\n(port k held)', '(Gpio k :pin 17 :timeout 2.0)\n(count (port k released))', '\n;; @ 1 k held true')
 ['0', '0', '0', '0']
+>>> after_swap('(Keyboard t)\n(count (port t held))', '(Keyboard t :device :default)\n(count (port t held))', '\n;; @ 1 t held ["A"]')
+['1', '1', '1', '1']
+>>> after_swap('(AudioIn m)\n(port m level)', '(AudioIn m :channels 1 :rate 48000)\n(port m level)', '\n;; @ 1 m level 0.5')
+['0.5', '0.5', '0.5', '0.5']
 ```
+
+Eine Angabe, die dasteht wie das, was ohne sie gilt, etwa `:device :default` oder `:channels 1`, ändert nichts ([[86-devices]]).
 
 ## Modell
 
 ```python
 def opened_again(islands, g, now):
-    """At the time of the swap the device disappears and comes back, with the declaration it has now."""
+    """At the time of the swap the device disappears and comes back, with the declaration it has now, if that says enough (DEVICE-58)."""
     k = first_from(SHOW, now)
-    for written_ in (':gone', ':back'):
+    for written_ in (':gone', ':back') if set_up(islands.heads.devices[g]) else (':gone',):
         deliver(islands, ScriptLine(k, 0, 'device', g, written_, None))
 ```

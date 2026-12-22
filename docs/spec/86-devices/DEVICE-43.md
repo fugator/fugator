@@ -25,6 +25,15 @@ Satz N43 zu F4 ([[ADR-0124]]). Ein Licht, das dem Mikrofon folgt, geht damit aus
 ;; @ 3 tasten :gone
 ```
 
+Auch wenn beides vor dem ersten Tick geschieht:
+
+```fuga clean value=false,false
+(Gpio knopf :pin 17)
+(port knopf held)
+;; @ 0 knopf held true
+;; @ 0 knopf :gone
+```
+
 Ein anderer Ausgang behält seinen letzten Wert ([[DEVICE-40]]).
 
 ## Modell

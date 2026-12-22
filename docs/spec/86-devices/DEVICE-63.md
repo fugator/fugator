@@ -13,6 +13,8 @@ implementation: "`stands` in [[DEVICE-62]]"
 
 Satz N63 zu F5, 6.3 ([[ADR-0124]]). So steht es für Geräte in NE 6.3: „Strom mit Zustand: Bild nach außen (NDI, Spout), DMX“. `:fallback` bringt ein anderes Paket (Kasten `fallback` in [[86-devices]]).
 
+Auch ohne Angabe kann ein `:fallback` gelten: Im Modus `:installation` ist „die Vorgabe dort“ nach `ne-abschluss.md` 6.3 Punkt 2 „die Kette `[:last-frame 30.0 :black]`“; ein Bild bleibt dort also 30 Sekunden stehen und blendet dann nach Schwarz. Der Satz nimmt das nicht zurück. Modi kennt das Modell nicht; hier gilt, was in `:develop`, `:rehearsal` und `:show` ohne Angabe gilt.
+
 ```pycon
 >>> islands = run_until('''(DmxOut licht :universe 1 :in [(front Float :at 1)])
 ... (let [n (+ (prev n 0) 1)] (when (< n 3) (output licht.front (if (= n 1) 1.0 0.5))))''', 60)

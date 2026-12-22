@@ -66,7 +66,7 @@
 
 (defisland ablauf :tick 60
   :in  [(op         (Events OpCmd))
-        (ton-fertig Bool           :init false)]     ; Kreis ueber zwei Islands: immer >= 1 Tick
+        (ton-fertig Bool           :init false)]     ; schickt die Show: immer >= 1 Tick
   :out [(betrieb Betrieb :init (Aus))
         (saal-level Float)]
 

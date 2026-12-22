@@ -520,7 +520,7 @@ def set_up(tree):
     return set(DEVICES[tree.items[0].text].needed) <= {key.text for key, value in read_parts(tree, 1)[1]}
 
 
-THERE, HEARD = ':there', ':heard'     # two outputs no program reads by name: is the device there, and that it delivered (86-devices)
+THERE, HEARD = ':there', ':heard'     # two outputs no program reads by name: is the device there; that it delivered, and whether an event (86-devices)
 LETTING_GO = []           # functions(islands, device) -> [(output, value)]: what a device delivers last when it disappears (86-devices)
 
 
@@ -528,13 +528,17 @@ def deliver(islands, line):
     """A line for a device: in tick k of show it delivers a value, disappears or comes back. Before its first tick it
     only says whether the device is there when the run begins (DEVICE-52)."""
     g, port, value = line.word, line.port, line.value
+    if port == ':back' and not set_up(islands.heads.devices[g]):
+        raise ValueError(f'Zeile {line.line}: {g} ist nicht eingerichtet und kommt nicht wieder')
     there = ([islands.present[g]] + [l.value for l in islands.letters.get((g, THERE), [])])[-1]
     if port in (':gone', ':back'):
+        goes = port == ':gone' and there and (line.k > 0 or (g, HEARD) in islands.letters)      # missing from the start, it holds nothing
+        last = [sent for letting_go in LETTING_GO for sent in letting_go(islands, g)] if goes else []
         if line.k == 0:
             islands.present[g] = port == ':back'
-            return
-        last = [sent for letting_go in LETTING_GO for sent in letting_go(islands, g)] if there and port == ':gone' else []
-        for out, v in last + [(THERE, port == ':back')]:
+        else:
+            last.append((THERE, port == ':back'))
+        for out, v in last:
             post_from(islands, g, line.k, out, v)
         return
     if not there:
@@ -543,7 +547,7 @@ def deliver(islands, line):
     known = () if entry.node is islands.heads.devices[g] else islands.trees        # its kind names types of the library
     of_port(entry, value, f'Zeile {line.line}: {g} liefert', known)
     post_from(islands, g, line.k, port, value)
-    post_from(islands, g, line.k, HEARD, UNIT)
+    post_from(islands, g, line.k, HEARD, is_events(entry))
 
 
 def post_from(islands, sender, k, port, value):

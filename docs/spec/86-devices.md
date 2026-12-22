@@ -62,7 +62,11 @@ def number_option(tree, word, otherwise):
     written = option(read_parts(tree, 1)[1], word)
     if written is None:
         return otherwise
-    return int(written.text) if isinstance(written, Atom) and written.text.isdecimal() else None
+    return number_of(written) if is_number(written) else None
+
+
+def is_whole(node):
+    return is_number(node) and '.' not in node.text
 
 
 def image_size(tree):
@@ -71,7 +75,7 @@ def image_size(tree):
     if size is None:
         return 1920, 1080
     numbers = [n.text for n in size.items] if isinstance(size, Seq) and size.open == '[' and len(size.items) == 2 else ['']
-    return tuple(int(n) for n in numbers) if all(n and n.isdecimal() for n in numbers) else None
+    return tuple(int(n) for n in numbers) if all(n.isdecimal() and int(n) > 0 for n in numbers) else None
 
 
 def audio_type(tree):
@@ -102,8 +106,8 @@ def takes(what):
 EVENTS_UNIT, EVENTS_STRING = ('(Events Unit)',), ('(Events String)',)
 DEVICES.update({
     'OscIn': Kind((':port', ':out', ':timeout'), (':port',), (':port',), {}, ':out', (':at', ':init'), written_out),
-    'Serial': Kind((':device', ':baud', ':out', ':timeout'), (':device',), (':device',), {}, ':out', (':init',), written_out, takes('messages')),
-    'AudioIn': Kind((':device', ':channels', ':rate', ':timeout'), delivers=delivered_by(level=('Float', '0.0'), audio=(audio_type, '0.0'))),
+    'Serial': Kind((':device', ':baud', ':out', ':timeout'), (':device',), (':device',), {':baud': '9600'}, ':out', (':init',), written_out, takes('messages')),
+    'AudioIn': Kind((':device', ':channels', ':rate', ':timeout'), left_out={':channels': '1', ':rate': '48000'}, delivers=delivered_by(level=('Float', '0.0'), audio=(audio_type, '0.0'))),
     'MidiIn': Kind((':device', ':channel', ':timeout'), known_by=(':device', ':channel'),
                    delivers=outputs_named(notes=('(Events NoteEvent)',), controls=('(Events ControlChange)',))),
     'Gpio': Kind((':pin', ':invert', ':timeout'), (':pin',), (':pin',),
@@ -113,7 +117,7 @@ DEVICES.update({
     'Touch': Kind((':device', ':output', ':timeout'), delivers=outputs_named(
         pressed=('(Events TouchPoint)',), released=('(Events TouchPoint)',), held=('(List TouchPoint)', '(list TouchPoint)'))),
     'Camera': Kind((':device', ':size', ':fps', ':timeout'), delivers=lambda tree: outputs_named(image=(hidden(IMAGE), no_image(tree)))(tree)),
-    'AudioOut': Kind((':device', ':channels', ':rate'), takes=takes('sound')),
+    'AudioOut': Kind((':device', ':channels', ':rate'), left_out={':channels': '2', ':rate': '48000'}, takes=takes('sound')),
     'DmxOut': Kind((':universe', ':protocol', ':address', ':in'), (':universe',), (':universe', ':address'), {}, ':in', (':at', ':count'), takes=lamps),
     'OscOut': Kind((':address', ':port'), (':address', ':port'), (':address', ':port'), takes=takes('messages')),
     'MidiOut': Kind((':device', ':channel'), (':device',), (':device', ':channel'), {':channel': '1'}, takes=takes('messages')),
@@ -122,7 +126,7 @@ for name in DEVICES:
     SCANNERS[name] = scan_device
 ```
 
-Wo eine Angabe nicht so dasteht, wie das Kapitel sie liest, hält das Modell an: eine Zahl von Kanälen, die keine ist, ein `:size`, das nicht `[breite höhe]` ist, ein `:timeout`, das keine Zahl ist, und an einem Eintrag ein `:at`, das weder Text noch Zahl ist, ein `:count`, das keine Zahl ist, und eine Angabe, die zweimal dasteht. Ein Eintrag, der nicht als `(name Typ angaben…)` dasteht, ist `E-FORM-03` ([[FORM-01]]) wie unter `:out` einer Island.
+Wo eine Angabe nicht so dasteht, wie das Kapitel sie liest, hält das Modell an: eine Zahl von Kanälen, die keine ist, ein `:size`, das nicht `[breite höhe]` mit zwei positiven Zahlen ist, ein `:timeout`, das keine Zahl ist, und an einem Eintrag ein `:at`, das weder Text noch ganze Zahl ist, ein `:count`, das keine positive ganze Zahl ist, und eine Angabe, die zweimal dasteht. Ein Eintrag, der nicht als `(name Typ angaben…)` dasteht, ist `E-FORM-03` ([[FORM-01]]) wie unter `:out` einer Island.
 
 ```python
 FALLBACK = (':fallback', ':guard', ':arm')     # what another package brings
@@ -141,9 +145,9 @@ def option_faults(tree):
     for e in own_entries(tree) or ():
         words = [key.text for key, value in e.options]
         at = e.get(':at')
-        if at is not None and not (at.text.isdecimal() if kind == 'DmxOut' else is_string(at)):
+        if at is not None and not (is_whole(at) if kind == 'DmxOut' else is_string(at)):
             yield ':at'
-        if e.get(':count') is not None and not e.get(':count').text.isdecimal():
+        if e.get(':count') is not None and not (is_whole(e.get(':count')) and integer(e.get(':count').text) > 0):
             yield ':count'
         if len(set(words)) < len(words):
             yield 'eine Angabe zweimal'
@@ -184,6 +188,11 @@ AFTER.append(device_stops)
 ```
 
 ```fuga clean open=signatures
+(Camera kamera :size [1920 0])
+(ok? kamera)
+```
+
+```fuga clean open=signatures
 (OscIn sensor :port 9000 :timeout "bald" :out [(abstand Float :init 3.0)])
 (ok? sensor)
 ```
@@ -205,6 +214,16 @@ AFTER.append(device_stops)
 
 ```fuga clean open=signatures
 (DmxOut licht :universe 1 :in [(front Float :at 1 :count viele)])
+(ok? licht)
+```
+
+```fuga clean open=signatures
+(DmxOut licht :universe 1 :in [(front Float :at 1.5)])
+(ok? licht)
+```
+
+```fuga clean open=signatures
+(DmxOut licht :universe 1 :in [(front Float :at 1 :count 0)])
 (ok? licht)
 ```
 
@@ -371,7 +390,7 @@ STATUS = ('ok?', 'ready?', 'age')
 
 
 def scan_status(node, scope, owner, facts):
-    if len(node.items) != 2 or not is_name(node.items[1]):
+    if len(node.items) != 2 or not (is_name(node.items[1]) or begins_with_name(node.items[1])):
         leave_open(facts, 'signatures', f'Zeile {node.line}: {node.items[0].text} ist nicht als ({node.items[0].text} gerät) geschrieben')
         return
     facts.note('status-reads', node)
@@ -379,14 +398,31 @@ def scan_status(node, scope, owner, facts):
 
 for word in STATUS:
     SCANNERS[word] = scan_status
+
+
+def is_shown_on(name, facts):
+    """Is this an output for a picture?"""
+    sink = heads_in(facts).sinks.get(name)
+    return sink is not None and sink.what == 'image'
+
+
+def output_status(facts):
+    for node in facts.notes.get('status-reads', []):
+        if node.items[0].text == 'ok?' and is_shown_on(node.items[1].text, facts):
+            leave_open(facts, 'output-status', f'{node.items[1].text} in Zeile {node.line}')
+
+
+AFTER.append(output_status)
 TYPERS['ok?'] = TYPERS['ready?'] = lambda node, t: BOOL
 TYPERS['age'] = lambda node, t: DURATION
 
 
 def last_arrived(turn, device, port):
-    """The last letter of an output of a device that a tick of this island has read or reads now; None before the first."""
+    """The last letter of an output of a device that a tick of this island has read or reads now; None before the first.
+    That a device delivered an event arrives with the event, on the sample clock a block later (ISLAND-33)."""
     letters = turn.islands.letters.get((device, port), [])
-    return next((l for l in reversed(letters) if turn.islands.arrival(l, turn, 0) <= turn.k), None)
+    late = offset_of(turn.head, None) if port == HEARD else 0
+    return next((l for l in reversed(letters) if turn.islands.arrival(l, turn, late if l.value else 0) <= turn.k), None)
 
 
 def since_heard(turn, device):
@@ -398,6 +434,14 @@ def since_heard(turn, device):
 ```fuga clean open=signatures
 (Gpio knopf :pin 17)
 (ok? knopf 1)
+```
+
+> [!missing] output-status
+> Was `ok?` an einem Bild-Ausgang sagt, etwa wenn der Beamer aus ist. Das gehört zu den Fenstern („Grenze“ im Dokument zu [[ADR-0124]]); bis dahin hält das Modell an.
+
+```fuga clean open=output-status
+(Venue Foyer (Output wand :display 1))
+(ok? wand)
 ```
 
 ![[DEVICE-49]]
@@ -454,6 +498,8 @@ def gave(islands, name, k, effects):
     for port, value, line in effects:
         target = str(port) if isinstance(port, Shown) or port not in own else text_of(own[port]) if own[port] is not None else None
         if target in islands.heads.sinks:
+            if islands.heads.sinks[target].what != 'image' and raster_inside(value):
+                not_modelled('raster-signatures', f'{target} bekommt in Zeile {line} {show_value(value)}')
             islands.given.setdefault(target, []).append((islands.clock(name).time(k), value))
 
 
@@ -468,11 +514,19 @@ def run_until(text, ticks):
     return s.islands
 
 
+def from_the_gpu(value, typ, t):
+    """Does the text show a raster or a value on the GPU here? To the CPU only readback brings it (GPU-11)."""
+    return is_raster(seen(typ, t)) or shown(value, t.facts) is not None
+
+
 def type_of_given(target, value, got, node, t):
     """What a program gives an output or a device has a type it takes (DEVICE-67, DEVICE-76, DEVICE-82, DEVICE-90 and further)."""
     sink, how = heads_in(t.facts).sinks.get(target), node.items[0].text
-    if sink is not None and how != ('output' if sink.what == 'messages' else 'send'):    # else PORT-48 or PORT-49 reports it
-        TAKEN[sink.what](sink, value, got, node, t)
+    if sink is None or how == ('output' if sink.what == 'messages' else 'send'):         # PORT-48 or PORT-49 reports it
+        return
+    TAKEN[sink.what](sink, value, got, node, t)
+    if sink.what != 'image' and value is not None:
+        t.at_end.append(lambda: from_the_gpu(value, got, t) and t.report('E-TYP-09', node.line, f'{text_of(value)} liegt auf der GPU; {target} nimmt einen Wert der CPU'))
 
 
 TAKEN = {}                # what a Sink is -> function(sink, value, its type, form, typing)

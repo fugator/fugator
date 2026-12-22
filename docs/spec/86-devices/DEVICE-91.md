@@ -19,6 +19,12 @@ Satz N91 zu P16 ([[ADR-0124]]). Ein Vektor gibt je Richtung ein Argument, eine `
 >>> str(run_ticks(read('(osc "/blob" 3 (vec2 0.5 0.25))'), 1)[0][0])
 '/blob[3|0.5|0.25]'
 ```
+Eine Zahl ohne Punkt ist ein `Int`, wie überall, wo niemand einen `Float` erwartet ([[NUM-08]]), auch hinter einem Namen:
+
+```fuga clean value=() effects=/y[3|2]->q
+(OscOut q :address "10.0.0.5" :port 9000)
+(let [n 3] (send (osc "/y" n (+ 1 1)) -> q))
+```
 ```fuga finding=E-TYP-09@1
 (osc "/a" (list 1 2))
 ```
@@ -27,6 +33,19 @@ Satz N91 zu P16 ([[ADR-0124]]). Ein Vektor gibt je Richtung ein Argument, eine `
 ```
 ```fuga finding=E-AUFRUF-01@1
 (osc)
+```
+
+Ein Raster und ein Wert auf der GPU gehen nicht hinein; zurück kommt ein Wert nur mit `readback` ([[GPU-11]]):
+
+```fuga finding=E-TYP-09@1 size=2x1
+(osc "/bild" (generate (rel 1.0) (fn [p] 1.0)))
+```
+```fuga finding=E-TYP-09@1 size=2x1
+(osc "/hell" (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0))
+```
+```fuga clean open=raster-signatures size=2x1
+(defop hell [] -> Float (generate (rel 1.0) (fn [p] 1.0)))
+(osc "/hell" (hell))
 ```
 
 ## Modell
@@ -59,8 +78,10 @@ def type_osc(node, t):
     t.expect(Con('String'), address, node.items[1].line, 'die Adresse von osc')
 
     def check():
-        for got in (seen(v, t) for v in values):
-            if got != ANY and show_type(got) not in ONE_VALUE and show_type(got) not in NUMBERS:
+        for arg, got in ((a, seen(v, t)) for a, v in zip(node.items[2:], values)):
+            if from_the_gpu(arg, got, t):
+                t.report('E-TYP-09', node.line, f'{text_of(arg)} liegt auf der GPU und geht nicht in eine OscMessage')
+            elif not isinstance(got, Var) and got != ANY and show_type(got) not in ONE_VALUE and show_type(got) not in NUMBERS:
                 t.report('E-TYP-09', node.line, f'{show_type(got)} geht nicht in eine OscMessage')
     t.at_end.append(check)
     return OSC_MESSAGE
@@ -69,6 +90,8 @@ def type_osc(node, t):
 @form('osc')
 def eval_osc(node, env, run):
     address, *values = [evaluate(a, env, run) for a in node.items[1:]]
+    if any(raster_inside(v) for v in values):
+        not_modelled('raster-signatures', f'osc in Zeile {node.line} mit einem Raster')
     return OscMessage(address, tuple(x for v in values for x in (
         v.components if isinstance(v, Vector) else v.channels if isinstance(v, Color) else (v,))))
 ```

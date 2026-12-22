@@ -26,6 +26,29 @@ Satz N58 zu P17 ([[ADR-0124]]). So kann das Programm fertig sein, bevor die Tech
 (ok? sensor)
 ```
 
+Es kommt auch nicht wieder, und nach einem Swap, der die Angabe streicht, ist es weg ([[DEVICE-54]]):
+
+```pycon
+>>> run_session('(OscIn s :out [(x Float :init 3.0)])\n(ok? s)\n;; @ 1 s :back', 2)
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 3: s ist nicht eingerichtet und kommt nicht wieder
+```
+```fuga finding=W-HINWEIS-23@4 value=true,true,true,false
+(OscIn s :port 9000 :out [(x Float :init 3.0)])
+(ok? s)
+;; === swap 2
+(OscIn s :out [(x Float :init 3.0)])
+(ok? s)
+```
+```fuga finding=W-HINWEIS-23@1 value=false,false,false,true
+(OscIn s :out [(x Float :init 3.0)])
+(ok? s)
+;; === swap 2
+(OscIn s :port 9000 :out [(x Float :init 3.0)])
+(ok? s)
+```
+
 ## Modell
 
 ```python

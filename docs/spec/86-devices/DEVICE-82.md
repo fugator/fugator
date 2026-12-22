@@ -37,6 +37,23 @@ Was man an die Lampe ausgibt, hat ihren Typ:
 (output licht.front 1)
 ```
 
+Ein Raster und ein Wert auf der GPU gehen an keine Lampe; zurück kommt ein Wert nur mit `readback` ([[GPU-11]]). Wo der Text es nicht zeigt, hält erst der Lauf an (Kasten `raster-signatures` in [[67-rasters]]):
+
+```fuga finding=E-TYP-09@2 size=2x1
+(DmxOut licht :universe 1 :in [(front Float :at 1)])
+(output licht.front (generate (rel 1.0) (fn [p] 1.0)))
+```
+```fuga finding=E-TYP-09@3 size=2x1
+(DmxOut licht :universe 1 :in [(front Float :at 1)])
+(let [hell (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0)]
+  (output licht.front hell))
+```
+```fuga clean open=raster-signatures size=2x1
+(DmxOut licht :universe 1 :in [(front Float :at 1)])
+(defop hell [] -> Float (generate (rel 1.0) (fn [p] 1.0)))
+(output licht.front (hell))
+```
+
 ## Modell
 
 ```python

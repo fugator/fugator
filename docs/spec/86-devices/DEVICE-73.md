@@ -22,7 +22,7 @@ Satz N73 zu F5 ([[ADR-0124]]).
 (output main (generate (rel 1.0) (fn [p] 1.0)))
 ```
 
-Was eine `Venue` sonst sagt, etwa ihre Lampen oder wie ein Bild verzerrt wird, kennt das Modell nicht (Kasten `library` in [[20-expressions]]):
+Was eine `Venue` sonst sagt, etwa ihre Lampen oder wie ein Bild verzerrt wird, kennt das Modell nicht (Kasten `library` in [[20-expressions]]), und auch nicht, was zwei `Venue` in einem Programm bedeuten; das bringt das Paket zur Show-Engine:
 
 ```fuga open=library size=1x1
 (Venue Foyer (Output wand :display 1 :warp "wand.json"))
@@ -34,4 +34,9 @@ Was eine `Venue` sonst sagt, etwa ihre Lampen oder wie ein Bild verzerrt wird, k
 ```
 ```fuga open=library
 (Venue)
+```
+```fuga open=library size=1x1
+(Venue Foyer (Output wand :display 1))
+(Venue Saal (Output wand :display 1))
+(output wand (generate (rel 1.0) (fn [p] 1.0)))
 ```

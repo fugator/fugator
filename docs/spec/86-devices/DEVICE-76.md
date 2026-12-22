@@ -55,6 +55,19 @@ Aus `main` und aus einer Island mit 60 Hz, auch über einen Operator und über `
   (output boxen 0.5))
 ```
 
+Was der Kopf sagt, zählt, nicht wie groß der Block ist:
+
+```fuga clean value=1
+(AudioOut boxen)
+(defisland klang :tick 48000 :block 1 (output boxen 0.5))
+1
+```
+```fuga clean open=sound-types
+(AudioOut boxen)
+(defisland klang :tick (block 1 :of 48000) (output boxen 0.5))
+1
+```
+
 ## Modell
 
 ```python

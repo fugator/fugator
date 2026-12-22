@@ -15,6 +15,6 @@ Satz N7 zu P3 ([[ADR-0124]]). Beim Einstecken kommt oft eine halbe Zeile an.
 
 ```pycon
 >>> arduino, = read('(Serial a :device "COM3" :out [(wert Float :init 0.0) (taste Bool :init false)])')
->>> [line_delivered(arduino, line) for line in ('0.4', '0.4 1 2', '0.4 2', 'x 1', '0.4.1 1', '')]
-[[], [], [], [], [], []]
+>>> [line_delivered(arduino, line) for line in ('0.4', '0.4 1 2', '0.4 2', 'x 1', '0.4.1 1', '1_0 1', '٣ 1', '')]
+[[], [], [], [], [], [], [], []]
 ```

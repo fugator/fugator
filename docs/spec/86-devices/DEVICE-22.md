@@ -21,6 +21,14 @@ Satz N22 zu P4 ([[ADR-0124]]).
 (AudioOut boxen :channels 0)
 (ok? boxen)
 ```
+```fuga finding=E-GERAET-02@1
+(AudioIn mic :channels -1)
+(port mic level)
+```
+```fuga finding=E-GERAET-02@1
+(AudioIn mic :channels 1.5)
+(port mic level)
+```
 ```fuga clean value=0.0
 (AudioIn mic :channels 2)
 (port mic level)

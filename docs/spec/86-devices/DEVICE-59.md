@@ -46,11 +46,16 @@ Eine andere Art, ein anderer Kanal und ein Gerät, das nicht eingerichtet ist, s
 ## Modell
 
 ```python
+def options_of(tree):
+    """The options of a device by their word; one left out and what stands for it are the same."""
+    written = {key.text: text_of(value) for key, value in read_parts(tree, 1)[1]}
+    return {':device': ':default', **DEVICES[tree.items[0].text].left_out, **written}
+
+
 def identity(tree):
-    """What the host tells two devices of one kind apart by; none written and what stands for it are the same."""
-    kind, pairs = DEVICES[tree.items[0].text], read_parts(tree, 1)[1]
-    left_out = {':device': ':default', **kind.left_out}
-    return (tree.items[0].text, *(left_out.get(word) if option(pairs, word) is None else text_of(option(pairs, word)) for word in kind.known_by))
+    """What the host tells two devices of one kind apart by."""
+    kind, options = tree.items[0].text, options_of(tree)
+    return (kind, *(options.get(word) for word in DEVICES[kind].known_by))
 
 
 @rule('DEVICE-59')

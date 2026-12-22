@@ -39,6 +39,8 @@ def filled_from_text(entry, word):
     """A word of a line as the value of an entry; None where it does not fit."""
     if text_of(carried(entry)) == 'String':
         return word
+    if '_' in word or not word.isascii():                  # Python reads 1_0 and digits of other scripts as a number
+        return None
     try:
         number = float(word) if '.' in word or 'e' in word.lower() else int(word)
     except ValueError:

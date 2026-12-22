@@ -40,6 +40,17 @@ Satz N49 zu P11 ([[ADR-0124]]). Andere Quellen sind Filme und Dateien; bis sie d
 (ok? boxen)
 ```
 
+Eine Lampe ist kein Gerät, das Gerät heißt `licht`; und ein Bild-Ausgang liefert nichts. Was `ok?` an ihm sagt, ist offen (Kasten `output-status` in [[86-devices]]):
+
+```fuga finding=E-GERAET-03@2
+(DmxOut licht :universe 1 :in [(front Float :at 1)])
+(ok? licht.front)
+```
+```fuga finding=E-GERAET-03@2
+(Venue Foyer (Output wand :display 1))
+(ready? wand)
+```
+
 Kann der Name aus einem Modul kommen, das nicht im Programm steht, meldet ihn der Prüfer nicht ([[MOD-52]]):
 
 ```fuga finding=E-MODUL-01@1
@@ -59,6 +70,6 @@ def no_status(facts):
         if name in devices:
             if head != 'ok?' and ':timeout' not in DEVICES[devices[name].items[0].text].options:
                 yield Finding('E-GERAET-03', node.line, f'{name} liefert nichts; {head} gibt es nur an einem Gerät, das etwas liefert')
-        elif (declared_ is None or of_known_kind(name, facts)) and not from_outside(node, facts):
+        elif (declared_ is None or of_known_kind(name, facts)) and not from_outside(node, facts) and not (head == 'ok?' and is_shown_on(name, facts)):
             yield Finding('E-GERAET-03', node.line, f'{name} ist kein Gerät')
 ```

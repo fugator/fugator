@@ -41,6 +41,12 @@ def scan_venue(node, scope, owner, facts):
     if len(node.path) != 1 or not found or len(found[0]) != len(node.items) - 2 or any(
             key.text != ':display' for o in found[0] for key, value in read_parts(o, 1)[1]):
         leave_open(facts, 'library', f'Venue in Zeile {node.line}')
+        return
+    if facts.notes.get('venues'):                          # its outputs may name the same places again: no text says so
+        leave_open(facts, 'library', f'eine zweite Venue in Zeile {node.line}')
+        found = [[]]
+    for named in (node, *found[0]):
+        facts.note('venues', named)
 
 
 SOURCES.append(for_pictures)

@@ -33,6 +33,14 @@ Auch eine Liste am Ende eines Records steht vor dem Feld danach:
 (ok? a)
 ```
 
+Der Satz spricht von Records. In der Nutzlast eines Falls meldet der Prüfer es nicht; die Liste nimmt dort nach [[DEVICE-11]] alles, für den Wert danach bleibt nichts, und das Gerät liefert nie etwas ([[DEVICE-12]]):
+
+```pycon
+>>> trees = read('(defenum Befehl (Tu (xs (List Float)) (n Int)))\n(OscIn pult :port 8000 :out [(b (Events Befehl))])')
+>>> delivered(trees, '/b/Tu', [0.5, 0.25, 3])
+[]
+```
+
 ## Modell
 
 ```python

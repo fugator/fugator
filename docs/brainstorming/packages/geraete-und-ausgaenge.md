@@ -753,3 +753,10 @@ Beim Bauen fehlte an vier Stellen ein Satz. Jeder folgt aus Entschiedenem oder a
 - **N108 (F1, F6)** „Nennt ein Gerät zwei Einträge gleich, meldet der Prüfer `E-NAME-02`.“ So gilt es an einer Island ([[PORT-02]]).
 
 Eine Frage bleibt offen, [[NR-155]]: was `MidiOut` mit einer Note tut, deren Nummer über 127 oder unter 0 liegt. Das Modell hält dort an, wo es die Nachricht für das Kabel macht; was ein Programm rechnet, hängt daran nicht. Empfohlen ist: Sie geht nicht hinaus.
+
+## Nachtrag 4, 22.12.2026, 22:45 UTC: was die Durchsicht des Baus ergab
+
+Kein Satz kommt dazu und keiner ändert sich. Zwei Dinge gehören in dieses Dokument:
+
+- **N63 und 6.3.** N63 sagt: „Ein Ausgang für Bild oder Licht bleibt bei dem, was zuletzt an ihn ausgegeben wurde, solange kein `:fallback` etwas anderes sagt.“ Entschieden ist seit dem 02.12. aber auch, dass ein Bild in `:installation` ohne Angabe nur 30 Sekunden stehen bleibt und dann nach Schwarz blendet; „die Vorgabe dort ist also die Kette `[:last-frame 30.0 :black]`“ (`ne-abschluss.md` 6.3 Punkt 2). Beides gilt: Diese Vorgabe ist ein `:fallback`, das etwas anderes sagt. Für deine kleine Installation heißt das: Liefert das Programm kein Bild mehr, ist die Wand gut eine halbe Minute später schwarz, und das Licht bleibt, wie es war.
+- **Eine Frage bleibt offen, [[NR-156]]:** ob ein Gerät, ein Control oder ein Trigger `main`, `show` oder `system` heißen darf. Kein Text sagt es. Empfohlen ist nein, wie bei einer Island. Das Modell hält bis dahin an einer solchen Deklaration an.

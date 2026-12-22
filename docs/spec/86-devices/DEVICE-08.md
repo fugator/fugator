@@ -60,6 +60,14 @@ Einen Typ, den weder das Programm noch das Modell kennt, meldet diese Regel nich
 (count (port a l))
 ```
 
+Eine Zeitspanne und eine Kamera kommen auch nicht über OSC:
+
+```fuga finding=E-GERAET-02@1,E-GERAET-02@2
+(OscIn a :port 9000 :out [(dauer Duration :init (seconds 1.0))
+  (blick (Events Camera))])
+(ok? a)
+```
+
 ## Modell
 
 ```python
@@ -77,7 +85,7 @@ def for_a_message(typ, found, lists=True, inside=()):
         return True
     if is_call(typ) and typ.items[0].text == 'List' and len(typ.items) == 2:
         return lists and for_a_message(typ.items[1], found, False, inside)
-    return False if is_call(typ) or name in found.enums or name in KNOWN else None
+    return False if is_call(typ) or name in found.enums or name in KNOWN or name in LIBRARY_TYPES else None
 
 
 def for_an_event(typ, found):
