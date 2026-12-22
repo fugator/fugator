@@ -431,3 +431,16 @@ Jeder Satz ist eine Regel, außer N48 und N49, die nur in der Entscheidung stehe
 
 - N48 (Karte 3 A): Im ersten Bau bringt nur Fugator selbst native Operatoren mit.
 - N49 (Karte 3 A): Danach kommen zuerst WASM-Komponenten aus Projekten, dann Rust-Crates aus dem Quelltext.
+
+## Nachtrag 1, 22.12.2026, 19:56 UTC: Deine Antworten auf die vier Karten
+
+Alle vier Karten sind beantwortet, jede wie empfohlen, am Stand ea39e07 dieses Dokuments:
+
+| Karte | Antwort | Zeit (UTC) | Was daraus wird |
+| --- | --- | --- | --- |
+| 1: Zählt `delay` in Sekunden oder in Ticks? | A: Sekunden | 19:54:52 | N6, N7 und N11, wie sie oben stehen |
+| 2: Darf ein Regler die Zeit von `delay` stellen? | A: ja, mit `:max` | 19:55:00 | N12, N13 und N14, wie sie oben stehen |
+| 3: Wer darf am Anfang native Operatoren schreiben? | A: nur Fugator selbst | 19:55:31 | N48 und N49, wie sie oben stehen |
+| 4: Heißt eine Angabe `:pure` oder `:pure true`? | A: nur das Wort | 19:55:44 | N25, wie es oben steht; `23-auswege`, F32, F39, F67 und das Beispiel in PURE-43 werden beim Bau umgeschrieben |
+
+Kein Satz ändert sich dadurch. Alles ohne Karte (W1 bis W4, P1 bis P9, Z1 bis Z6) entscheidet erst dein Merge.
