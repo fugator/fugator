@@ -117,6 +117,9 @@ PyPy. The tools write nothing to disk.
   `python engine/conformance/model.py CHECKOUT > ../verdicts.jsonl`, then
   `cargo run --release --locked -p conformance -- ../../verdicts.jsonl` in `engine/`. Minutes,
   almost all of them for the model (`engine/conformance/README.md`).
+- `python engine/mutation/run.py ANSWERS`, with the answers of the model as above: would a test or a
+  program notice if the engine were wrong in one place? A run each night on `main` keeps an issue of
+  what nothing notices; no pull request waits for it (ADR-0137, `engine/mutation/README.md`).
 
 15. Start a session with `check --no-drivers` and `queue` (ADR-0096).
 16. A change is done when `check` prints `Result: ok`, if model code changed,
