@@ -12,7 +12,9 @@ Nothing in this folder says anything about Fuga or Fugator; that stands in the v
 to 30, and its work comes as issues of the kind `engine`.
 
 So far the engine reads every program and computes those of values (`Int`, `Float`, `Bool`,
-strings, keywords), calls of the eight operators `+ - * / mod < = not` (`20-expressions`), `let`,
+strings, keywords), calls of the eight operators `+ - * / mod < = not` (`20-expressions`) and of
+the names of the library that compute with single numbers and `Bool` (`73-library`: `and or > >= <=
+min max clamp abs sqrt floor ceil round fract floor-int ceil-int round-int int float mix`), `let`,
 `do` and the names they bind (`30-names`), `if` (`35-if`), `prev`, `reset-when`, `every-when`,
 `every`, `pulse-every` and `(entered?)` (`40-state`, `42-reset-when`, `44-every-when`,
 `46-entered`), and `defop` with its calls as far as said below (`52-defop`, `53-purity`). It checks
@@ -20,8 +22,13 @@ them, gives the findings, and computes `main` for each tick
 (`20-expressions`, "Der Tick"); where `main` has no expression, a tick has no value (TICK-04). It
 computes a binding only where the value of `main` or a cell needs it (INCR-01), once in the tick.
 It computes in columns with masks (ADR-0053 sentence 5); a program without `for-each` is a column
-of length 1. The warnings at run time (NUM-04, NUM-16) it does not give yet, and the model does
-not show them either.
+of length 1. The warnings at run time (NUM-04, NUM-16, LIB-10, LIB-27) it does not give yet, and
+the model does not show them either.
+
+Of the library it lacks what vectors, colours, `Option` and lists bring (LIB-30 on), also in the
+names above where such a value stands in them (LIB-33). `sin`, `exp`, `pow` and their like wait for
+the decision on their bits (NR-77), and `lerp` comes with `63-transitions` (#325); `mix`, which is
+`lerp` by LIB-29, is computed step by step as FADE-18 writes it.
 
 An `if` computes its condition and each branch that a lane takes; in the other a cell keeps what it
 holds (IF-02, PREV-03). A cell is found by its place in the program: the name it belongs to, or
@@ -69,7 +76,8 @@ Every other program it stops at. In this order:
 4. A leaf that begins beyond ASCII stops it for `unicode`: whether it is a digit (READ-13,
    READ-15) needs the tables of Unicode, which the engine does not have yet (#328).
 5. Otherwise the first node in reading order whose part the engine lacks names the reason. A name
-   that no `let` binds brings the part of that name: `library` for a function of the library, and
+   that no `let` binds brings the part of that name: `library` for a function of the library that
+   it does not have yet, or for one that stands as a value and not at the head of a call, and
    `unknown name` for a name of no part and for a field path at the head of a call, which the model
    passes over (ADR-0010) and the engine does not yet (#346). A `prev` with more than its
    expression and start value stops for `rewrites`, as the model is not determined there.
@@ -85,6 +93,9 @@ Every other program it stops at. In this order:
    - `findings on fn and defop`: what the checker reports on a `fn`, a `defop` or a function
      value, or what it means, where no rule says so or the model says something else than a rule
      (#434);
+   - `findings on calls of the library`: whether `int`, `float` and their like fix the type of
+     their argument, which code two types for one name have there, and whether `mix` lacks `Lerp`
+     (`E-TYP-12`) beside another finding (#440);
    - `default that is no literal`: a default of a parameter that is no literal (#435);
    - `chain beside a bound head of a rewrite`: a `|>` in a program that may bind the head of a
      rewrite (LET-11) (#435);
@@ -121,7 +132,8 @@ Every other program it stops at. In this order:
 7. Without an error it is computed. It stops where the program is not determined: for `non-finite`
    at a number that is infinity or NaN, or at a literal with a point that rounds to infinity
    wherever it stands (NUM-10), for `NR-92` at a literal of type `Int` outside its range, for
-   `library` at `<` between two values that are no numbers and at a `pulse-every` with `:phase`,
+   `library` at `<` and what is said by it, such as `min`, between two values that are no numbers
+   and at a `pulse-every` with `:phase`,
    and for `NR-88` at a `(pulse-every n)` or `(every n k)` whose `n` is no `Int` of at least 1
    written in the text, and for `NR-93` where the value of `main` is a function. And it stops
    for `literal beyond Float` at a literal of type `Float` without a point that rounds to infinity: NUM-10 makes the program
@@ -139,7 +151,8 @@ a reading error` (#330), `literal beyond Float` (#363), where the model gives va
 findings than the engine counts`, `holes` and `field path without a name` (#346), each where the
 program has an error beside the `_` or such a field path, and `rewrites` in the same way: the
 model reports the error, as in `(let [a (+ true 1)] (prev 1 2 3))`, and no sentence says that it
-comes before the box (#362). So do `code of a finding at reset-when or every-when` (#373) and
+comes before the box (#362). So do `findings on calls of the library` (#440), `code of a finding at
+reset-when or every-when` (#373) and
 `NR-88`, where the program has an error beside the open question, as in `(+ (pulse-every 0) 1)`
 (#362). `NR-93`, `depth`, `fn-flow` and `instances` have no line, as the model is not determined
 at them among the programs compared, and neither have the limits of the engine. The stops at
@@ -165,11 +178,13 @@ src/hints.rs          the hints of reset-when and every-when (RESET-05, EVERY-15
                       a fn reads elsewhere (FN-17)
 src/calls.rs          the two hints of reset-when and every-when where a body reaches into calls
 src/op.rs             the eight operators and how many arguments each takes
+src/library.rs        the names of the library over single numbers and Bool, and what they compute
 src/check.rs          the checker of types, and all findings together
+src/check/library.rs  the types of the calls of the library
 src/column.rs         columns of values with their masks
 src/compute.rs        one tick: a column for each expression, the instances of the calls and their
                       cells
-src/arithmetic.rs     Int in 32 bits, wrapping
+src/arithmetic.rs     Int in 32 bits, wrapping, and the way from a Float to one
 src/main.rs           fugator run PROGRAM [--ticks N]
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30)
 conformance/          the comparison with the model and the list of reasons to stop

@@ -6,7 +6,7 @@
 //! issue brings each reason away.
 //!
 //! So far the engine reads every program and computes those of values, calls of the eight
-//! operators, `let`, `do`, names, `if`, `prev`, `reset-when`, `every-when`, `every`,
+//! operators and of the names of the library over single numbers and `Bool`, `let`, `do`, names, `if`, `prev`, `reset-when`, `every-when`, `every`,
 //! `pulse-every`, `(entered?)` and, in part, `defop`, `fn` and calls, also recursive ones, and
 //! `|>`: it checks them and computes `main` for each tick. A program
 //! that cannot be read gets `E-READ-01` where its line is sure, and every other stops at the first
@@ -20,6 +20,7 @@ mod column;
 mod compute;
 mod hints;
 pub mod leaf;
+mod library;
 mod op;
 mod part;
 pub mod read;

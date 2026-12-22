@@ -41,6 +41,8 @@
 //! - [`RENEWED_CODE`]: as [`CODE_OF_A_FINDING`], where the value of a `reset-when` or
 //!   `every-when` takes its type from a name (#373).
 //!
+//! What it does at the names of the library, `check/library.rs` says.
+//!
 //! A name brings more places of the first two. A call with a finding and a name in it that stands
 //! in another line has no sure line. Where two uses of a name need two types (TYPE-03), the engine
 //! gives `E-TYP-10` only for a program of one line with one name of the two types and nothing else
@@ -50,10 +52,13 @@
 //! name with such a finding goes on into another call, and neither of two clashing types of number
 //! is one that the uses of a name fix.
 
+mod library;
+
 use std::collections::{HashMap, HashSet};
 
 use crate::Finding;
 use crate::leaf::{self, Kind};
+use crate::library::Head;
 use crate::op::Op;
 use crate::read::{Item, Tree};
 use crate::scope::{self, Declared, FN_FINDINGS, Role, Scoped, Target};
@@ -146,6 +151,15 @@ enum Later {
         code: &'static str,
         line: u32,
     },
+    /// A call of a name of the library over an argument whose type nothing had fixed.
+    Library {
+        head: Head,
+        arg: Type,
+        result: Type,
+        line: u32,
+    },
+    /// The type `mix` asks for `Lerp`.
+    Lerp { of: Type, line: u32 },
     /// The condition of a `reset-when`.
     Reset { of: Type },
     /// The value of a `do`, at which the model and LET-14 differ where it is a function.
@@ -438,6 +452,8 @@ struct Checker {
     torn: Vec<(usize, usize)>,
     /// The groups of numbers of two types that each side has by itself.
     clashed: Vec<(usize, usize)>,
+    /// What it keeps of the calls of the library.
+    library: library::Seen,
     /// Whether an operator was passed over because an argument has no type.
     passed_over: bool,
     /// How many of the faults cannot reach a name or a cell: those of calling the value of a
@@ -691,6 +707,7 @@ impl Checker {
     /// already, so that a call over this one meets what its arguments say (NUM-07).
     fn result(&mut self, op: Op, args: &[Given]) -> Option<Type> {
         Some(match op {
+            Op::Library(head) => return self.library_result(head, args),
             Op::Modulo => Type::Number(self.numbers.group(Some(Number::Int))),
             Op::Less | Op::Equal | Op::Not => Type::Bool,
             Op::Add | Op::Subtract | Op::Multiply | Op::Divide => {
@@ -713,6 +730,9 @@ impl Checker {
     /// Whether every argument whose type the engine knows is one the operator can take beside the
     /// others, whatever their number. It fixes no type.
     fn fits(&mut self, op: Op, args: &[Given]) -> bool {
+        if let Op::Library(head) = op {
+            return self.library_fits(head, args);
+        }
         let mut first = None;
         let mut fixed = (op == Op::Modulo).then_some(Number::Int);
         args.iter().filter_map(|arg| arg.shape()).all(|arg| {
@@ -763,6 +783,7 @@ impl Checker {
     ) -> Given {
         let open = args.iter().any(|t| matches!(t, Type::Var(_)));
         match op {
+            Op::Library(head) => return self.library_call(head, line, args, anchors),
             Op::Not if open => {
                 self.unify(args[0], Type::Bool);
                 args[0] = Type::Bool;
@@ -813,6 +834,7 @@ impl Checker {
     /// A call with the right number of arguments, each with a type.
     fn typed(&mut self, op: Op, line: u32, args: &[Type], anchors: &[Option<Number>]) -> Given {
         match op {
+            Op::Library(_) => unreachable!("library_call takes it"),
             // Two numbers of one type (NUM-05, NUM-06, NUM-07), more of them from the left
             // (LIB-04), one for the negation (LIB-08).
             Op::Add | Op::Subtract | Op::Multiply | Op::Divide => {
@@ -1073,7 +1095,7 @@ impl Checker {
             let mut still = Vec::new();
             for later in waiting {
                 let Later::Arithmetic { args, result, line } = later else {
-                    still.push(later);
+                    still.extend(self.library_solve(later, one_line));
                     continue;
                 };
                 let types: Vec<Type> = args.iter().map(|&t| self.types.now(t)).collect();
@@ -1135,10 +1157,21 @@ impl Checker {
                 }
             }
         }
+        self.library_in_vain(&waiting);
         for later in waiting {
             let before = self.faults.len();
             let (of, line) = match later {
                 Later::Arithmetic { .. } => continue,
+                Later::Library {
+                    head, arg, result, ..
+                } => {
+                    self.library_open(head, arg, result);
+                    continue;
+                }
+                Later::Lerp { of, line } => {
+                    self.library_lerp(of, line);
+                    (of, line)
+                }
                 Later::Compared { of, less, line } => {
                     match self.types.now(of) {
                         Type::Function(_) => self.fault("E-FUNKTION-04", line),
@@ -1228,6 +1261,7 @@ impl Checker {
         if open.is_empty() {
             return;
         }
+        self.library_unfixed(&open);
         if unread || open.iter().any(|&v| self.types.vars[v].spoiled) {
             self.unstated(NUMBER_OF_FINDINGS);
             return;
@@ -1311,6 +1345,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         faults: Vec::new(),
         torn: Vec::new(),
         clashed: Vec::new(),
+        library: library::Seen::default(),
         passed_over: false,
         apart: 0,
         unstated: scoped.unstated,
@@ -1436,6 +1471,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                     && within(node.names, line);
                 node.given = checker.call(*op, line, &args, same_line);
                 node.anchor = match op {
+                    Op::Library(head) => library::note(&mut checker, &mut node, *head, &args),
                     Op::Modulo => Some(Number::Int),
                     Op::Add | Op::Subtract | Op::Multiply | Op::Divide => {
                         args.iter().find_map(|arg| arg.anchor)
@@ -1869,6 +1905,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     {
         checker.unstated(FINDINGS_ON_PREV_AND_IF);
     }
+    checker.library_beside(arity);
     if !checker.clashed.is_empty() {
         clashes_with_names(&mut checker, scoped, &known);
     }

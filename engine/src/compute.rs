@@ -35,6 +35,7 @@ use crate::arithmetic;
 use crate::check::NON_FINITE;
 use crate::column::{Code, Column, Data, Function};
 use crate::leaf::{self, Kind};
+use crate::library;
 use crate::op::Op;
 use crate::read::{Item, Tree};
 use crate::scope::{Role, Scoped, Target};
@@ -849,6 +850,7 @@ fn apply(op: Op, args: &[&Column]) -> Column {
         .map(|k| args.iter().all(|a| a.active[k]))
         .collect();
     let data = match (op, &args[0].data) {
+        (Op::Library(head), _) => library::apply(head, args),
         (Op::Not, Data::Bool(a)) => Data::Bool(a.iter().map(|&x| !x).collect()),
         // IFACE-01: numbers, `Bool`, `String` and `Keyword` compare by themselves.
         (Op::Equal, a) => Data::Bool(match (a, &args[1].data) {
@@ -914,6 +916,6 @@ fn apply(op: Op, args: &[&Column]) -> Column {
     Column::new(data, active)
 }
 
-fn zip<T: Copy, R>(a: &[T], b: &[T], operation: impl Fn(T, T) -> R) -> Vec<R> {
+pub(crate) fn zip<T: Copy, R>(a: &[T], b: &[T], operation: impl Fn(T, T) -> R) -> Vec<R> {
     a.iter().zip(b).map(|(&a, &b)| operation(a, b)).collect()
 }
