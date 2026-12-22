@@ -560,3 +560,90 @@ Die beiden Karten gingen am 22.12.2026 um 19:24 UTC an Johannes, zum Stand des D
 **Karte 2 (P2).** Frage: „Braucht ein eigener Operator ein ! im Namen, wenn darin etwas scheitern kann?“ Johannes hat um 19:27:10 UTC „A: Nein“ gewählt, die Empfehlung. Damit gelten für den Bau S2a, S2b und S2c, wie sie unter P2 stehen: `bloom` heißt `bloom`, und `check` zeigt an ihm, dass er scheitern kann und woran. Auf der Karte standen nur der Name und die Anzeige; wann ein Aufruf scheitern kann (S2a) und wie die Bibliothek ihre Namen schreibt (S2c), war nicht einzeln genannt.
 
 Damit sind beide Karten beantwortet. Die übrigen Punkte, W1 bis W6 und P3 bis P13, entscheidet der Merge des Pull Requests.
+
+## Nachtrag vom 22.12.2026, 20:03 UTC: P14, was ein Ausgang ohne Wert zeigt (`:fallback`)
+
+**Woher.** Dieses Dokument gab `:fallback` an „Geräte und Ausgänge“ (PR 403), und jenes gab es an dieses. Es kommt hierher, weil es zu den Fehlern gehört. Diese Einteilung ist von Claude, nicht von dir. Unter „Nicht in diesem Paket“ gilt der Punkt über Geräte damit nur noch für `_` in Feldern von Geräten und für das, was ein Gerät ohne `:fallback` tut; das zweite steht in PR 403 (dort N63, N64, N69 und N88).
+
+**Keine Karte.** Kein Programm des Korpus, keines der Szenarien und keines der zwanzig Programme aus PR 395 schreibt `:fallback` ([[ADR-0079]] Satz 1 und 4). Entschieden hast du die Sache am 02.12.2026 in `ne-abschluss.md` 6.3; offen sind nur Schreibweisen und zwei Zahlen. Sie entscheidet dein Merge, und willst du zu einer eine Karte, bekommst du sie (Satz 5).
+
+**Entschieden (6.3).**
+
+- „Eine Regel für jede Ursache. Es zählt nur, seit wann der Ausgang kein neues Bild bekommen hat.“ (Punkt 1)
+- „`:fallback` am Ausgang (in der Venue) ist eine Kette aus Schritten mit Dauer: `:last-frame t`, `(still datei)`, `:black`; der letzte Schritt gilt ohne Ende. Übergänge blenden (Vorgabe eine halbe Sekunde). Die Kette gilt in `:rehearsal`, `:show` und `:installation` gleich; in `:develop` hält der Ausgang immer, damit beim Patchen kein Notbild aufspringt.“ (Punkt 3)
+- „die Vorgabe dort ist also die Kette `[:last-frame 30.0 :black]`“ (Punkt 2, von `:installation`)
+- „Kommt wieder ein Bild, blendet der Ausgang zurück (W9), kein harter Schnitt.“ (Punkt 4)
+- „Andere Senken tragen dasselbe Wort `:fallback` an ihrer Deklaration.“ (Punkt 7) Offen blieb dazu die „Schreibweise der Kette an Geräten“.
+
+**So steht es im Programm.**
+
+```fuga
+(Venue Foyer
+  (Output wand :display 1
+    :fallback [:last-frame 2.0 (still "pause.png") :black]))
+
+(DmxOut buehne :universe 0
+  :in [(nebel    Float :at 40 :fallback [:hold 2.0 (value 0.0)])
+       (notlicht Float :at 41 :fallback [:hold 5.0 (value 1.0)])])
+```
+
+Bekommt die Wand kein neues Bild, steht zwei Sekunden lang das letzte, dann blendet `pause.png` ein. Fehlt die Datei, wird die Wand schwarz. Der Nebel geht nach zwei Sekunden aus, das Notlicht nach fünf Sekunden an.
+
+**Sätze.**
+
+> S14a: `:fallback` steht an einem `Output` in der `Venue` oder an einem Eintrag unter `:in` eines Geräts der Art `DmxOut`; dahinter steht eine Kette, ein Vektor aus mindestens einem Schritt.
+>
+> S14b: Ein Schritt eines `Output` ist `:last-frame`, `(still datei)` oder `:black`, ein Schritt eines Eintrags `:hold` oder `(value x)`.
+>
+> S14c: Hinter einem Schritt darf seine Dauer in Sekunden stehen, eine Zahl über 0; ohne sie gilt er ohne Ende.
+>
+> S14d: Es zählt nur, seit wann der Ausgang kein neues Bild oder der Eintrag keinen neuen Wert bekommen hat, gleich aus welchem Grund.
+>
+> S14e: Gab es noch kein Bild, ist `:last-frame` schwarz, und gab es noch keinen Wert, ist `:hold` aus (0, bei `Color` schwarz).
+>
+> S14f: Lässt sich die Datei eines `(still datei)` nicht zeigen, gilt an seiner Stelle der nächste Schritt, und nach dem letzten Schwarz.
+>
+> S14g: Von einem Schritt zum nächsten blendet ein `Output` eine halbe Sekunde; ein Eintrag springt.
+>
+> S14h: Kommt wieder ein Bild, blendet der `Output` zurück, so lange, wie er ohne Bild war, höchstens eine halbe Sekunde.
+>
+> S14i: In `:develop` hält ein `Output` immer sein letztes Bild; in `:installation` gilt ohne Angabe `[:last-frame 30.0 :black]`.
+>
+> S14j: Die Kette eines Eintrags gilt in jedem Modus.
+>
+> S14k: `x` in `(value x)` hat den Typ des Eintrags, bei `:count` den einer Lampe, und ist umgebungsfrei wie ein `:init` im Kopf einer Island ([[PORT-22]]).
+>
+> S14l: Steht hinter `:fallback` etwas anderes, ist es `E-GERAET-02`.
+>
+> S14m: Sendet eine Island an ein Gerät der Art `MidiOut` und rechnet sie eine Sekunde lang nicht, oder fehlt ihrem `send` so lange der Wert, endet dort jede gehaltene Note.
+
+| Kette | nach 1 s | nach 10 s | nach 60 s |
+| --- | --- | --- | --- |
+| `[:last-frame 2.0 (still "pause.png")]` | letztes Bild | `pause.png` | `pause.png` |
+| `[:last-frame 2.0 (still "pause.png") 30.0 :black]` | letztes Bild | `pause.png` | schwarz |
+| `[:last-frame 2.0 (still "pause.png") :black]`, die Datei fehlt | letztes Bild | schwarz | schwarz |
+| keine, in `:show` | letztes Bild | letztes Bild | letztes Bild |
+| keine, in `:installation` | letztes Bild | letztes Bild | schwarz |
+| `[:last-frame 2.0 :black]`, in `:develop` | letztes Bild | letztes Bild | letztes Bild |
+| `[:hold 2.0 (value 0.0)]` am Nebel, in jedem Modus | letzter Wert | 0.0 | 0.0 |
+
+| Was dasteht | Befund |
+| --- | --- |
+| `:fallback []`, `:fallback :black`, `[:last-frame -1.0 :black]`, `[(still 3)]`, `[:hold 2.0]` an einem `Output` | je `E-GERAET-02` |
+| `(nebel Float :at 40 :fallback [:hold 2.0 (value (rgb 1.0 0.0 0.0))])` | `E-TYP-09` |
+| `(nebel Float :at 40 :fallback [:hold 2.0 (value (control dunst))])` | `E-FREI-01` |
+
+**Was davon neu ist und warum.**
+
+- **Die Dauer hinter jedem Schritt (S14c, S14f).** In 6.3 steht eine Dauer nur bei `:last-frame`. `[:last-frame 2.0 (still "notbild.png") :black]` aus v0.2 lässt offen, wann das Schwarz kommt. Unter S14f kommt es, wenn das Standbild nicht zu zeigen ist. So liest es auch Punkt 9: Nach einem Absturz zeigt der Fallback-Prozess „das Standbild oder Schwarz aus der Kette“.
+- **`:hold` und `(value x)` an einer Lampe (S14b).** 6.3 skizziert `[(hold 5.0) (scene notlicht)]` mit „Schreibweise offen“. Eine Szene kennt erst die Show-Engine; ein Wert genügt für Nebel und Notlicht. Die Angabe steht am Eintrag und nicht am Gerät, weil der sichere Wert je Lampe ein anderer ist.
+- **Das Zurückblenden (S14h).** Eine feste halbe Sekunde legte nach jedem Fehler von einem Tick das alte Bild über das laufende. So lange, wie das Bild fehlte, ist nach einem Tick nicht zu sehen und nach einem langen Ausfall weich.
+- **Eine halbe Sekunde auch in `:installation` (S14g, S14i).** Punkt 2 sagt „blendet dann langsam nach Schwarz“, nennt die Vorgabe aber eine Kette, und für deren Übergänge sagt Punkt 3 eine halbe Sekunde. Ich nehme die Zahl. Die 30 Sekunden sind in 6.3 vorläufig und bleiben es.
+- **Die Lampe auch in `:develop` (S14j).** 6.3 nimmt `:develop` aus, „damit beim Patchen kein Notbild aufspringt“. An einer Nebelmaschine wäre Halten dort so falsch wie in der Show.
+- **Eine Sekunde für MIDI-Noten (S14m).** 6.3 sagt „nach kurzer Zeit "alle Noten aus"“ und nennt keine Zahl.
+
+**Zusagen.** Das Programm sieht nicht, was die Kette tut; kein Wert und keine Wirkung eines Ticks hängt an ihr. [[ZS-10]] und die Gesetze berührt sie nicht.
+
+**Nicht dabei.** Die Ausgangsstufe von Hand (Punkt 5), der Prozess für den Absturz (Punkte 8 und 9), der Hinweis zu den Zeiten der Leiter (Punkt 10), die Hinweise im Preflight (Punkte 11 b und 12), eine Form für unabhängige Ebenen und ein Film als Schritt (NK). Eine Ebene einzeln fangen kann man mit P8: `(over hintergrund (try funken :else leer))`. Laser, Motoren und andere gefährliche Geräte müssen nach Punkt 7 einen sicheren Zustand nennen; das kommt mit diesen Arten. Was an einem DMX-Kanal hängt, kann `check` nicht wissen; dort musst du die Kette selbst hinschreiben. An den übrigen Arten hält das Modell an `:fallback` weiter an.
+
+**Bau.** Mit dem Thread von PR 403 ist abgestimmt, wo die Angabe steht: Sein Bau nimmt `:fallback` an beiden Stellen an und hält dort an einem eigenen Kasten, `fallback`; diesen füllt P14. P14 baut auf den Regeln aus PR 403 auf, also auf `Output`, `DmxOut` und `MidiOut`. Dieser Pull Request geht deshalb erst nach PR 366, PR 374 und PR 403 auf `main`. Welcher Schritt wann gilt, rechnet das Modell mit einer kleinen Funktion aus Kette, Sekunden und Modus; das Blenden selbst ist Sache des Hosts und steht nur als Satz da.
