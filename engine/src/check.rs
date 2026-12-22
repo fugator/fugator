@@ -1311,6 +1311,14 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     for binding in &scoped.bindings {
         expressions[binding.expression] = true;
     }
+    // For each binding, whether a call of its value is given a bare name.
+    let mut named_argument = vec![false; scoped.bindings.len()];
+    for (id, role) in scoped.roles.iter().enumerate() {
+        if let (Role::Apply(used), Item::Seq { children, .. }) = (role, &nodes[id].item) {
+            let bare = |&k: &usize| matches!(scoped.roles[k], Role::Name(_));
+            named_argument[scoped.uses[*used].binding] |= children[1..].iter().any(bare);
+        }
+    }
     // Which nodes stand in a `fn`, and which are uses of a parameter of a `fn` that is used
     // more than once.
     let mut in_fn = vec![false; nodes.len()];
@@ -1442,6 +1450,14 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                 node.given = checker.apply(line, head.given, &args, own, same_line);
                 if own_argument && checker.faults.len() > faults {
                     checker.unstated(NUMBER_OF_FINDINGS);
+                }
+                // Where a call of this name is given a bare name, the model names that name with
+                // `E-TYP-09` where FN-10 speaks of two uses: no rule says which it is.
+                let two = checker.faults[faults..]
+                    .iter()
+                    .any(|f| f.code == "E-TYP-10");
+                if two && named_argument[binding] {
+                    checker.unstated(FN_FINDINGS);
                 }
                 node.named = true;
                 node.outer = children[1..]
