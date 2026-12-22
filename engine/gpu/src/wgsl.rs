@@ -92,18 +92,19 @@ pub(crate) fn operator(op: Op, kinds: &[Kind], names: &[String]) -> Option<(What
     Some((what, kind))
 }
 
-/// A shader that computes the kernel for every lane. One buffer holds first the values that are the
-/// same in every lane, those of a raster its three sides before them, and behind them the inputs,
-/// all lanes of the first, then all of the second.
+/// A shader that computes the kernel for every lane. One buffer holds first a 0, then the values that
+/// are the same in every lane, those of a raster its three sides before them, and behind them the
+/// inputs, all lanes of the first, then all of the second.
 ///
 /// WGSL divides an `Int` by zero too, and gives the divided number; the CPU gives 0 (NUM-15). Its
 /// remainder there is 0, as on the CPU.
 ///
 /// WGSL lets a compiler reorder steps over `Float` and draw them together, and compilers do: they
 /// make `a` of `(a - b) + b`, which rounds twice on the CPU. So the value of every step that rounds
-/// goes through `rounded`. That changes no bit, since `nothing` is 0, but only the call that starts
-/// the kernel says so (gpu.rs), where no compiler of a shader sees it. A literal goes the same way:
-/// Mesa makes `0.0` of `x * 0.0`, where the CPU gives `-0.0` for a negative `x`.
+/// goes through `rounded`. That changes no bit, since `nothing` is 0, but only the buffer says so,
+/// which no compiler of a shader sees. A literal goes the same way: Mesa makes `0.0` of `x * 0.0`,
+/// where the CPU gives `-0.0` for a negative `x`. A number of the dispatch that is always 0 does
+/// not hide it: with that, Windows still did so.
 ///
 /// Of a raster it says too whether a number that a texel needs left the finite ones, where the
 /// engine stops. WGSL lets a compiler take for granted that none does; the bits that `beyond` reads
@@ -111,11 +112,11 @@ pub(crate) fn operator(op: Op, kinds: &[Kind], names: &[String]) -> Option<(What
 pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
     let mut body = String::new();
     if kernel.raster.is_some() {
-        body += "  let sides = vec3u(given[0], given[1], given[2]);
+        body += "  let sides = vec3u(given[1], given[2], given[3]);
   let texel = vec3u(lane % sides.x, lane / sides.x % sides.y, lane / sides.x / sides.y);
 ";
     }
-    let same_before = if kernel.raster.is_some() { 3 } else { 0 };
+    let same_before = if kernel.raster.is_some() { 4 } else { 1 };
     let inputs = same_before + same;
     let last = kernel.steps.len() - 1;
     for (k, (what, kind)) in kernel.steps.iter().enumerate() {
@@ -160,7 +161,7 @@ fn compute(
   @builtin(global_invocation_id) place: vec3u,
   @builtin(num_workgroups) groups: vec3u,
 ) {{
-  nothing = place.z;
+  nothing = given[0];
   let lane = place.x + place.y * groups.x * {WORKGROUP}u;
   let lanes = arrayLength(&result);
   if lane >= lanes {{ return; }}

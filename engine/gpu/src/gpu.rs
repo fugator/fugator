@@ -119,7 +119,8 @@ impl Gpu {
         if self.is_too_large(4 * lanes as u64 * inputs.len() as u64) {
             return Err(Error::TooLarge);
         }
-        let given: Vec<u32> = inputs.iter().flat_map(Lanes::bits).collect();
+        let given = inputs.iter().flat_map(Lanes::bits);
+        let given: Vec<u32> = std::iter::once(0).chain(given).collect();
         let (words, _) = self.run(wgsl::shader(kernel, 0), &given, lanes)?;
         Ok(Lanes::from_bits(kind, words.into_iter()))
     }
@@ -129,8 +130,8 @@ impl Gpu {
         bytes > limits.max_storage_buffer_binding_size || bytes > limits.max_buffer_size
     }
 
-    /// Runs a shader over these words for each lane, and gives the word of each lane and whether a
-    /// number that one needs left the finite ones.
+    /// Runs a shader for each lane over these words, of which the first is 0, and gives the word of
+    /// each lane and whether a number that one needs left the finite ones.
     fn run(
         &mut self,
         shader: String,
@@ -150,9 +151,7 @@ impl Gpu {
             return Err(Error::TooLarge);
         }
         let device = &self.device;
-        // No buffer is empty.
-        let given = given.iter().copied().chain([0]);
-        let given: Vec<u8> = given.flat_map(u32::to_le_bytes).collect();
+        let given: Vec<u8> = given.iter().copied().flat_map(u32::to_le_bytes).collect();
         let given = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("given"),
             contents: &given,
@@ -195,7 +194,6 @@ impl Gpu {
             let mut pass = encoder.begin_compute_pass(&Default::default());
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &group, &[]);
-            // One layer only: `rounded` in wgsl.rs rests on it.
             pass.dispatch_workgroups(across, down as u32, 1);
         }
         encoder.copy_buffer_to_buffer(&result, 0, &back, 0, bytes);
@@ -258,8 +256,8 @@ impl Device for Gpu {
             return Err(Refusal::TooLarge);
         }
         let of = Kernel::of_a_raster(kernel, outside);
-        let mut given = vec![1; 3];
-        given[..sides.len()].copy_from_slice(sides);
+        let mut given = vec![0, 1, 1, 1];
+        given[1..=sides.len()].copy_from_slice(sides);
         given.extend(outside.iter().map(|&value| bits(value)));
         let shader = wgsl::shader(&of, outside.len());
         let (words, not_finite) = self
