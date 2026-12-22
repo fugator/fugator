@@ -30,7 +30,14 @@ Wer sein Feld anders nennt, gibt es mit dem Slot:
 True
 ```
 
-Ebenso ersetzt ein Slot `:pose` das Feld `pose` ([[POSE-22]], [[ADR-0105]]).
+Ebenso ersetzt ein Slot `:pose` das Feld `pose` ([[POSE-22]], [[ADR-0105]]): Das Feld legt den Strich doppelt so weit weg, der Slot holt ihn zurück:
+
+```pycon
+>>> spur = '''(defrecord Spur (curve (Curve Vec2)) (width Float) (color Color) (pose Pose))
+... (draw-strokes [(Spur :curve (curve [(vec2 -3.5 -0.5) (vec2 -3.5 -0.5) (vec2 3.5 -0.5) (vec2 3.5 -0.5)]) :width 1.0 :color (rgb 1.0 1.0 1.0) :pose (pose :pos (vec3 0.0 0.0 -8.0)))]{})'''
+>>> picture(spur.format(''), 8, 2), picture(spur.format(' :pose (fn [s] (pose))'), 8, 2)
+('8x2[0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0|0.0;0.0;0.5;0.5;0.5;0.5;0.0;0.0]', '8x2[0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0|0.9375;1.0;1.0;1.0;1.0;1.0;1.0;0.9375]')
+```
 
 ## Modell
 

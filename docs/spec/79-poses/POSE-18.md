@@ -25,6 +25,13 @@ Eine Ebene, in der das Auge liegt, trifft der Strahl am Auge, in der Tiefe 0, vo
 ('(None)', '(None)')
 ```
 
+Ebenso die Ebene, die die Vierteldrehung um x aufstellt: Bei (0.5, 0.25) trifft der Strahl sie nahe am Auge, vor `near`:
+
+```pycon
+>>> first_value('(project (vec2 0.5 0.25) (pose :rot (Quat :w 0.70710677 :x 0.70710677 :y 0.0 :z 0.0)))')
+'(None)'
+```
+
 Was `(None)` heißt, sagt das Programm; SZ-17 lässt den Punkt dann weg:
 
 ```fuga clean value=0.0

@@ -19,6 +19,15 @@ Satz N32 ([[ADR-0105]], F6), wie die Felder einer Kurve ([[DRAW-12]]). Die Anima
 ['0.15625', '0.5']
 ```
 
+`wuchs` aus SZ-17, (0 s, 1.0), (1 s, 1.0), (2 s, 2.0), (3 s, 2.0), lässt den Mond in drei Sekunden auf das Doppelte wachsen:
+
+```pycon
+>>> wert = '(defrecord Wert (t Duration) (v Float))\n'
+>>> at = lambda keys, x: first_value(wert + f'(match (anim-at (anim (list {keys})) (seconds {x})) ((Some k) k.v) (_ -1.0))')
+>>> [at('(Wert :t (seconds 0) :v 1.0) (Wert :t (seconds 1) :v 1.0) (Wert :t (seconds 2) :v 2.0) (Wert :t (seconds 3) :v 2.0)', x) for x in ('0.5', 1, '1.5', 3)]
+['1.0740740299224854', '1.2592591047286987', '1.5', '2.0']
+```
+
 Mit Vektoren je Komponente: Schlüssel (0 s, (0, 0, 0)), (1 s, (1, 1, 0)), (2 s, (2, 1, 0)), (3 s, (3, 0, 0)) geben zu 1.5 s (1.5, 0.75, 0.0):
 
 ```pycon
