@@ -118,16 +118,7 @@ Eine Definition desselben Namens daneben ändert daran nichts:
 1
 ;; ---
 (module technik)
-(Trigger foyer)
-```
-```fuga clean value=0.75
-(module haupt)
-(use technik)
-(defop hell [] -> Float 0.25)
-(+ (hell) (control hell))
-;; ---
-(module technik)
-(Control hell :default 0.5)
+(Camera foyer)
 ```
 
 ## Modell
