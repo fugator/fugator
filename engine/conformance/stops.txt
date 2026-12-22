@@ -5,8 +5,8 @@ findings on prev and if #362
 circle or forward reference #357
 circle through prev #362
 findings on names #357
-condition of reset-when #0
-findings on reset-when, every-when and entered? #0
+condition of reset-when #373
+findings on reset-when, every-when and entered? #373
 fn and defop #309
 collections #322
 for-each #322

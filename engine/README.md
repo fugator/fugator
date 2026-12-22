@@ -60,13 +60,13 @@ Every other program it stops at. In this order:
    - `line of a finding`: a finding whose parts stand in different lines, other than at a `prev`
      or an `if` (#342, #357);
    - `condition of reset-when`: a condition that is no `Bool`, for which no rule gives a finding
-     (#0);
+     (#373);
    - `findings on reset-when, every-when and entered?`: how many findings, and in which line, the
      three forms and `every` give where no rule says so, such as two hints of one code in one line,
-     a form not written as one, or an `every` without a body (#0);
+     a form not written as one, or an `every` without a body (#373);
    - `code of a finding at reset-when or every-when`: a value of another type than its cell, where
      its type comes from a name before the last expression of the body of one of the two forms;
-     here the model says something else than PREV-12 and LET-12 (#0);
+     here the model says something else than PREV-12 and LET-12 (#373);
    - `findings on prev and if`: how many findings, and in which line, a `prev` or an `if` gives
      (PREV-04, PURE-09), whether two start values that are the same expression in another text are
      written alike (PREV-04), what is found under an `if` not written as one or beside a `prev` without
@@ -109,7 +109,7 @@ error` (#330), `literal beyond Float` (#363), where the model gives values, `mor
 the engine counts`, `holes` and `field path without a name` (#346), each where the program has an
 error beside the `_` or such a field path, and `rewrites` in the same way: the model reports the
 error, as in `(let [a (+ true 1)] (prev 1 2 3))`, and no sentence says that it comes before the box
-(#362). So do `code of a finding at reset-when or every-when` (#0) and `NR-88`, for which the model
+(#362). So do `code of a finding at reset-when or every-when` (#373) and `NR-88`, for which the model
 is not determined at every compared program that reaches it. A list line for them would fail the
 comparison, since no compared program needs one.
 

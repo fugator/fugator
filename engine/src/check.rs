@@ -32,11 +32,11 @@
 //!   gives the finding at the uses of the name, with another code; the engine stops because the
 //!   model judges it (#362).
 //! - [`RESET_CONDITION`]: a condition of a `reset-when` that is no `Bool`: no rule says it must
-//!   be one, as IF-04 does for `if` and an example of EVERY-02 shows for `every-when` (#0).
+//!   be one, as IF-04 does for `if` and an example of EVERY-02 shows for `every-when` (#373).
 //! - [`RENEWED`]: in which line a finding stands where an `every-when` and its condition begin in
-//!   two lines (#0).
+//!   two lines (#373).
 //! - [`RENEWED_CODE`]: as [`CODE_OF_A_FINDING`], where the value of a `reset-when` or
-//!   `every-when` takes its type from a name (#0).
+//!   `every-when` takes its type from a name (#373).
 //!
 //! A name brings more places of the first two. A call with a finding and a name in it that stands
 //! in another line has no sure line. Where two uses of a name need two types (TYPE-03), the engine

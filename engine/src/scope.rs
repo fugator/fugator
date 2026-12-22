@@ -26,7 +26,7 @@
 //!   begin in two lines (`E-KAUSAL-01`, `E-NAME-02`, `E-NAME-04`; #357).
 //! - [`RENEWED`]: what the checker reports in a `reset-when` or `every-when` not written as one,
 //!   in the arguments of a call of `(entered?)` or `pulse-every` that takes fewer, in an `every`
-//!   without a body, and in which line a finding stands where such a form spans two (#0).
+//!   without a body, and in which line a finding stands where such a form spans two (#373).
 
 use std::collections::{HashMap, HashSet};
 
