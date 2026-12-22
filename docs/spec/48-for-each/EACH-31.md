@@ -145,6 +145,12 @@ Wo weder der Text noch der Typ zeigt, ob die Sammlung Events sind, hält das Mod
 (for-each [x (for-each [y (merge (port takt e) (port takt e))] 1) :key x] (prev x 0))
 ```
 
+```fuga clean open=signatures
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(let [xs (for-each [y (merge (port takt e) (port takt e))] 1)]
+  (for-each [x xs :key x] (prev x 0)))
+```
+
 Eine Liste, an die `append` Events hängt, ist eine Liste, und dort ist Zustand erlaubt:
 
 ```fuga clean value=[],[0],[1]
