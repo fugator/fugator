@@ -52,7 +52,7 @@ Zwei Bindungen desselben Namens an derselben Stelle schreibt kein Programm; `kor
 - [[ZS-27]] hält, denn was keine Antwort zuordnet, beginnt weiter wie bei einem frischen Start.
 - [[ZS-28]] („Von A nach B und zurück nach A ist jede Zelle wieder dieselbe, die es auf beiden Seiten gab.“) hält unter A, denn die Zuordnung von K1 ist in beide Richtungen dieselbe: Ein Paar über den unveränderten Text ist es von beiden Seiten aus, und die übrigen ordnet die Reihenfolge, die auf beiden Seiten dieselbe ist.
 - [[ZS-30]] hält, denn ein Ausdruck steht nur, wo seine Eingänge gleich sind, und zu ihnen gehört sein Text mit den Literalen darin ([[INCR-09]]); INCR-35 findet einen verschobenen Ausdruck nur unter derselben Stelle wieder, wie SWAP-19 eine Form. Dass [[ZS-30]] heute bei einem `prev` auf den eigenen Namen nicht hält, ist ein Fehler des Modells ohne Swap (Issue #352).
-- [[ZS-10]], [[ZS-19]], [[ZS-20]] bis [[ZS-25]], [[ZS-29]] und [[AN-01]] bis [[AN-03]] berührt das Paket nicht: Keine davon spricht über einen Swap, ein `xfade` oder ein `retain`.
+- [[ZS-10]], [[ZS-19]], [[ZS-20]] bis [[ZS-25]], [[ZS-29]] und [[AN-01]] bis [[AN-03]] halten unverändert. Keine spricht über einen Swap; wo [[ZS-20]] bis [[ZS-24]] für jeden Ausdruck gelten, auch für ein `xfade` oder ein `retain`, ändern FADE-49 bis FADE-51 beide Seiten des Gesetzes gleich.
 
 Heute ist der Pull Request Klasse A, weil er nur dieses Dokument bringt; mit dem Bau wird er Klasse C, denn Beispiele, die heute an einer offenen Frage anhalten, bekommen Werte.
 
@@ -267,7 +267,7 @@ Dasselbe Programm. Nach dem vierten Tick, während `Drop` läuft, kommt vor `Dro
 | Position mit K1 A | 0.5, 0.5, 1.0, 2.0, **2.0, 4.0, 6.0** (`Drop` beginnt neu) |
 | Position mit K1 B | abgelehnt |
 
-Wie es unter „Position“ dazu kommt: `Intro` und `Break` finden ihr altes `if` über den Text. Unter den übrigen, dem alten `Drop` und den neuen `Warmup` und `Drop`, geht die Reihenfolge: Das alte `Drop` paart mit `Warmup`, das umgebaute `Drop` hat kein altes Gegenstück, tritt ein und beginnt neu. `Break` spielt dabei keine Rolle. So kommt es nur, wenn die neue Szene vor dem laufenden Zweig steht und der im selben Swap seinen Text ändert: Steht `Warmup` hinter `Drop`, läuft `Drop` unter beiden Lesarten weiter (6.0, 8.0, 10.0). Fügt der Swap nur die Szene ein, oder ändert er dazu nur eine Zahl in `Drop`, geben beide Lesarten ebenfalls dasselbe, und ebenso beim bloßen Umstellen der Zweige.
+Wie es unter „Position“ dazu kommt: `Intro` und `Break` finden ihr altes `if` über den Text. Unter den übrigen, dem alten `Drop` und den neuen `Warmup` und `Drop`, geht die Reihenfolge: Das alte `Drop` paart mit `Warmup`, das umgebaute `Drop` hat kein altes Gegenstück, tritt ein und beginnt neu. Nachgeprüft mit einer Szene `Warmup`, die gleich nach dem Swap läuft und `(entered?)` liest: Unter „Position“ tritt sie nicht ein, weil sie das Bit von `Drop` geerbt hat, unter „Fall“ tritt sie ein. `Break` spielt dabei keine Rolle. So kommt es nur, wenn die neue Szene vor dem laufenden Zweig steht und der im selben Swap seinen Text ändert: Steht `Warmup` hinter `Drop`, läuft `Drop` unter beiden Lesarten weiter (6.0, 8.0, 10.0). Fügt der Swap nur die Szene ein, oder ändert er dazu nur eine Zahl in `Drop`, geben beide Lesarten ebenfalls dasselbe, und ebenso beim bloßen Umstellen der Zweige.
 
 ### FP-08 SZ-01: einen Fall umbenennen
 
@@ -383,7 +383,7 @@ Herkunft: SZ-07 `main`, Zeilen 79 bis 83: `bild (match b ((Show _) show) ((Pause
 
 ### FP-12 SZ-07: einen Zweig vor `_` einfügen
 
-Dasselbe Programm; nach dem dritten Tick kommt `((Standby) 5)` vor den Zweig `_`. Unter jeder Antwort von [[NR-40]]: 0, 0, 0, 0, 5, 6, 7. Unter Antwort C (die Nummer des Zweigs) rückt `_` von 3 auf 4; das ändert hier nichts, weil `_` keine Zelle hält, sonst ginge sein Zustand an `Standby`.
+Dasselbe Programm; nach dem dritten Tick kommt `((Standby) 5)` vor den Zweig `_`. Unter jeder Antwort von [[NR-40]]: 0, 0, 0, 0, 5, 6, 7. Unter Antwort C (die Nummer des Zweigs) rückt `_` von 3 auf 4; das ändert hier nichts, weil `_` keine Zelle hält. Hielte er eine, und hieße im Körper noch eine andere so, fände C sie nicht unter ihrem alten Zweig wieder.
 
 ### FP-13 15-strich-leben: einen Befehl ergänzen
 
@@ -647,7 +647,7 @@ Schreibt die neue Fassung die Schwelle des zweiten `if` als `(> t 5)`, untersche
 
 **Die Antworten.**
 
-- **Fall (Empfehlung).** Der Zweig eines `xfade` ist wie der eines `match` sein Fall, mit dem Satz von P1 für geschachtelte Muster; `_` ist der Rest. Kosten: Wer einen Fall umbenennt, verliert den Zustand seines Zweigs, außer ein Hinweis wie `:was` hält ihn (Kasten `hints`); so ist es bei `match` schon.
+- **Fall (Empfehlung).** Der Zweig eines `xfade` ist wie der eines `match` sein Fall, mit dem Satz von P1 für geschachtelte Muster; `_` ist der Rest. Kosten: Wer einen Fall umbenennt, verliert das Bit seines Zweigs und jede Zelle darin, deren Name im Körper nicht eindeutig ist ([[SWAP-10]]), außer ein Hinweis wie `:was` hält sie (Kasten `hints`); so ist es bei `match` schon.
 - **Position.** Die Zweige sind die `if` des umgeschriebenen Baums, und K1 ordnet sie: erst über den unveränderten Zweig, dann nach der Reihenfolge. Kosten: Wer vor dem laufenden Zweig eine Szene einfügt und ihn im selben Swap umbaut, gibt seinen Zustand der neuen Szene, und er selbst beginnt neu; unter K1 B ist jeder Swap eines solchen `xfade` ein Verlust.
 
 **Was die Antworten aus den Paaren machen.**
@@ -674,22 +674,22 @@ Schreibt die neue Fassung die Schwelle des zweiten `if` als `(> t 5)`, untersche
 
 **Was sie aus den Paaren machen.** Nichts Verschiedenes: FP-11, FP-12, FP-13 und FP-17 geben unter A, B und C dasselbe. Im Korpus stehen geschachtelte Muster und `_` fast nur in einem `fn` eines `fold`, wo kein Zweig eine Zelle hält, und in SZ-07 an Zweigen ohne eigenen Zustand.
 
-**Empfehlung: A, mit einer Verfeinerung.** Wo der Fall einen Zweig nicht allein nennt, nennt ihn sein ganzes Muster, und jeder Name darin zählt als `_`: `((Kommando (Weg id)) …)` heißt `(Kommando (Weg _))`, `(anders (zeige anders))` heißt `_`. Wo der Fall ihn allein nennt, wie bei `((Weg id) …)`, bleibt es beim Fall, wie heute. Die Frage schrieb unter A: „ein Zweig mit einem Namen oder `_` heißt nach diesem“. Nach der Verfeinerung verliert keine Zelle ihren Zustand, wenn jemand nur einen Namen im Muster umbenennt, und ein Name als ganzes Muster ist der Rest wie `_` ([[MATCH-01]] nennt beides „Muster“). Ein innerer Fall, der sich umbenennt, ist ein Verlust wie heute ein äußerer. C widerspricht [[SWAP-09]] („nicht seine Position“); B hängt den Zustand an die Reihenfolge der Zweige mit demselben äußeren Fall. Der Satz sagt nicht, was „Fall“ heißt, das bleibt bei [[MATCH-01]]; er sagt nur, wie ein Zweig heißt, den sein Fall nicht allein nennt.
+**Empfehlung: A, mit einer Verfeinerung.** Wo der Fall einen Zweig nicht allein nennt, nennt ihn sein ganzes Muster, und jeder Name darin zählt als `_`: `((Kommando (Weg id)) …)` heißt `(Kommando (Weg _))`, `(anders (zeige anders))` heißt `_`. Wo der Fall ihn allein nennt, wie bei `((Weg id) …)`, bleibt es beim Fall, wie heute. Die Frage schrieb unter A: „ein Zweig mit einem Namen oder `_` heißt nach diesem“. Nach der Verfeinerung verliert keine Zelle ihren Zustand, wenn jemand nur einen Namen im Muster umbenennt; ohne sie bliebe die Zelle nur, wo [[SWAP-10]] sie über ihren eindeutigen Namen findet. Und ein Name als ganzes Muster ist der Rest wie `_` ([[MATCH-01]] nennt beides „Muster“). Benennt jemand einen inneren Fall um, ist das ein Verlust wie heute bei einem äußeren, außer der Name der Zelle ist im Körper auf beiden Seiten eindeutig ([[SWAP-10]]). C widerspricht [[SWAP-09]] („nicht seine Position“); B hängt den Zustand an die Reihenfolge der Zweige mit demselben äußeren Fall. Der Satz sagt nicht, was „Fall“ heißt, das bleibt bei [[MATCH-01]]; er sagt nur, wie ein Zweig heißt, den sein Fall nicht allein nennt.
 
-**Probe: ein Name im Muster und ein Name als ganzes Muster.** Nach dem zweiten Tick heißt `id` jetzt `x`, und der Zweig zählt in Zwanzigerschritten statt in Zweierschritten:
+**Probe: ein Name im Muster und ein Name als ganzes Muster.** Jeweils heißen zwei Zellen im Körper `n`, damit [[SWAP-10]] die Zelle nicht schon über ihren Namen findet. Nach dem zweiten Tick heißt `id` jetzt `x`, und der Zweig zählt in Zwanzigerschritten statt in Zweierschritten:
 
 ```fuga
 (defenum Befehl (Leeren) (Weg (id Int)))
 (defenum Eingang (Stift (x Float)) (Kommando Befehl))
 (match (Kommando (Weg 2))
-  ((Kommando (Leeren)) 0)
+  ((Kommando (Leeren)) (let [n (+ (prev n 0) 1)] n))
   ((Kommando (Weg id)) (let [n (+ (prev n 0) id)] n))
   (anders 0))
 ;; === swap 2
 (defenum Befehl (Leeren) (Weg (id Int)))
 (defenum Eingang (Stift (x Float)) (Kommando Befehl))
 (match (Kommando (Weg 2))
-  ((Kommando (Leeren)) 0)
+  ((Kommando (Leeren)) (let [n (+ (prev n 0) 1)] n))
   ((Kommando (Weg x)) (let [n (+ (prev n 0) (* 10 x))] n))
   (anders 0))
 ```
@@ -701,14 +701,14 @@ Und ein Rest-Zweig, der `anders` heißt und nach dem zweiten Tick `rest`, mit Ze
 (let [t (+ (prev t 0) 1)
       l (if (< t 100) (Rot) (Hell))]
   (match l
-    ((Hell) 0)
+    ((Hell) (let [n (+ (prev n 0) 5)] n))
     (anders (let [n (+ (prev n 0) 1)] n))))
 ;; === swap 2
 (defenum Licht (Hell) (Dunkel) (Rot))
 (let [t (+ (prev t 0) 1)
       l (if (< t 100) (Rot) (Hell))]
   (match l
-    ((Hell) 0)
+    ((Hell) (let [n (+ (prev n 0) 5)] n))
     (rest (let [n (+ (prev n 0) 10)] n))))
 ```
 
@@ -716,9 +716,10 @@ Und ein Rest-Zweig, der `anders` heißt und nach dem zweiten Tick `rest`, mit Ze
 | --- | --- | --- |
 | heute | hält an [[NR-40]] an | hält an [[NR-40]] an |
 | A mit Verfeinerung | 2, 4, **24, 44**: Die Zelle bleibt | 1, 2, **12, 22**: Die Zelle bleibt; ebenso mit `_` statt `rest` |
-| A, wie die Frage es schrieb | nach dem Wortlaut ein Verlust: abgelehnt, mit `confirm` beginnt die Zelle neu | ebenso |
+| A, wie die Frage es schrieb | abgelehnt; mit `confirm` 2, 4, **20, 40**: Die Zelle beginnt neu | abgelehnt; mit `confirm` 1, 2, **10, 20** |
+| B und C | wie A mit Verfeinerung | wie A mit Verfeinerung |
 
-Die letzte Zeile habe ich aus dem Wortlaut abgeleitet, nicht gerechnet.
+Benennt derselbe Swap stattdessen den inneren Fall um, `Weg` in `Pfad`, lehnt A ihn ab, und mit `confirm` beginnt die Zelle neu (2, 4, 20, 40); unter B und C bleibt sie (2, 4, 24, 44). Das ist der Preis von A, den die Frage nennt.
 
 **Satz, den der Bau bringt.**
 
@@ -734,7 +735,7 @@ Die letzte Zeile habe ich aus dem Wortlaut abgeleitet, nicht gerechnet.
 
 **Satz, den der Bau bringt.**
 
-- **RAND-09** „Hat ein Zweig eines `match` keinen Fall, der ihn allein nennt, schreibt die Aufrufstelle nach `case:` sein ganzes Muster, mit `_` für jeden Namen darin.“ Beispiele aus dem Wortlaut: In `(let [x (match (Kommando (Weg 2)) ((Kommando (Leeren)) 0) ((Kommando (Weg id)) (random)) (_ (random)))] x)` haben die beiden Aufrufe die Wege `/main/x/case:(Kommando (Weg _))#0` und `/main/x/case:_#0`; mit `anders` statt `_` ebenso `case:_`. Das entschiedene Beispiel von [[RAND-02]] mit `case:A` und `case:B` bleibt.
+- **RAND-09** „Hat ein Zweig eines `match` keinen Fall, der ihn allein nennt, schreibt die Aufrufstelle nach `case:` sein ganzes Muster, mit `_` für jeden Namen darin.“ Beispiele: Mit den zwei Enums der Probe bei P1 haben in `(let [x (match (Kommando (Weg 2)) ((Kommando (Leeren)) 0.0) ((Kommando (Weg id)) (random)) (_ (random)))] x)` die beiden Aufrufe die Wege `/main/x/case:(Kommando (Weg _))#0` und `/main/x/case:_#0`; mit `anders` statt `_` ebenso `case:_`. Das entschiedene Beispiel von [[RAND-02]] mit `case:A` und `case:B` bleibt.
 
 ## P2 [[NR-42]]: die Zelle unter `_`
 
@@ -864,8 +865,8 @@ Gerechnet am 22.12.2026 auf `main` bei a08912d, zuerst bei c2fef68; zwischen bei
 
 - **Heute:** `python model/spec.py run PROGRAMM --ticks N` für jedes Paar; die Meldungen oben sind seine Ausgabe.
 - **Je Antwort:** Ein Werkzeug im Container, nicht im Pull Request, lädt das Modell (`Spec(...).load()`) und tauscht im Modul von [[69-swap]] `case_of`, `walk`, `found` und `moved` je Antwort aus, für K1 B, für P2 und für die Lesarten von K2; für [[NR-91]] `eval_xfade` und `scan_xfade`. Dann rechnet es jedes Paar mit dem Swap des Modells (`run_session`). Für [[NR-97]] rechnet es die Gewichte mit dem `-` und `/` des Modells in binary32 und die Zeit mit `tick-dt` als ganzer Zahl, wie [[FADE-43]] sie summiert. Die Zählung, wo es heute anhält, liest jedes Programm unter `brainstorming/korpus/` über den Treiber des Korpus und prüft je Körper mit Zustand die Formen der fünf Fragen; ebenso die Zählung zu P7 (12 Aufrufe von `random` und `new-id` in 192 Programmen).
-- **Von Hand:** Der Skill `run-package` verlangt, die Ergebnisse von Hand auszurechnen. Hier rechnete sie das Werkzeug; von Hand nachgerechnet habe ich FP-01 unter A (der zweite Besucher in Tick 7), FP-07 unter beiden Lesarten und die erste Probe bei K1. Jeder Wert, der eine Antwort von einer anderen trennt, stammt aus dem Modell, nicht aus einer eigenen Rechnung.
-- **[[ZS-26]]:** jedes Paar, seine alte Fassung auf sich selbst, jedes Leerzeichen verdoppelt, wie `null_swap` in [[ZS-26]] es baut, mit `confirm` nach dem dritten Tick und ohne `confirm` nach dem zweiten.
+- **Von Hand:** Der Skill `run-package` verlangt, die Ergebnisse von Hand auszurechnen. Hier rechnete sie das Werkzeug; von Hand nachgerechnet habe ich FP-01 unter A (der zweite Besucher in Tick 7), FP-07 unter beiden Lesarten und die erste Probe bei K1. Alle anderen Werte stammen allein aus dem Werkzeug. Für die Wege unter RAND-09 tauscht es `case_of` in `site_texts` ([[RAND-02]]) aus.
+- **[[ZS-26]]:** jedes Paar, seine alte Fassung auf sich selbst, jedes Leerzeichen verdoppelt, wie `null_swap` in [[ZS-26]] es baut, mit `confirm` nach dem dritten Tick und ohne `confirm` nach dem zweiten; nach der Durchsicht unter den Empfehlungen noch einmal für jeden `fuga`-Block hier, auch die Proben.
 - **Offene Pull Requests und Issues:** Keiner ändert die fünf Fragen, [[69-swap]], [[63-transitions]], [[71-incremental]] oder [[RAND-02]]. Berührt werden nahe Stellen: PR 343 (Kern-Rest) gibt in [[58-match]] jedem Zweig eines `match` ein Bit für `(entered?)` und verweist für dessen Stelle über einen Swap auf dieses Paket; das ändert keine Empfehlung, denn SWAP-21 nennt auch diesen Zweig. PR 345 lässt ein `prev` auf einen Feldpfad die Zelle seines Namens lesen ([[PREV-02]]); ein solches `prev` ist danach keine Zelle ohne eigenen Namen mehr, und K1 trifft es nicht. PRs 321 und 334 ändern [[RAND-05]] in [[75-identity]], nicht [[RAND-02]]. Issue #353 ändert den Code von [[69-swap]] (siehe „Nicht in diesem Paket“), Issue #352 den von [[INCR-09]] ohne Swap. Keiner nimmt die Nummern ADR-0108, SWAP-19 bis SWAP-23, INCR-35, FADE-49 bis FADE-51, RAND-09 oder `E-MUSTER-04`; PR 343 nennt ADR-0108 als die Nummer dieses Pakets.
 
 ## Was danach passiert
