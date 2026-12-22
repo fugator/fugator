@@ -3,7 +3,7 @@
 //! (TYPE-06), and an operator over it is not checked and gives a value of that type (TYPE-07).
 //! A value whose type nothing but it fixes is no `E-TYP-01` (TYPE-13).
 //!
-//! What it leaves of a type that is open where the two meet, no rule says (#360): the parameter of
+//! What it leaves of a type that is open where the two meet, no rule says (#447): the parameter of
 //! a `fn` that is called with a hole and with a `true`, a number behind a name in one branch of an
 //! `if` whose other branch is a hole, that `if` itself. So such a program is checked in two
 //! readings: in [`Reading::Least`] what meets the unknown type is unknown itself and gives no
@@ -13,7 +13,8 @@
 
 use std::collections::HashSet;
 
-use super::{Checked, Checker, Given, Number, Type};
+use super::types::{Number, Type};
+use super::{Checked, Checker, Given, Node, UNSEEN};
 
 /// The reason to stop where no rule says what a type has become beside one that nobody knows.
 pub(super) const BESIDE_UNKNOWN: &str = "types beside an unknown part";
@@ -28,7 +29,7 @@ pub(super) enum Reading {
     Most,
 }
 
-impl Checker {
+impl Checker<'_, '_> {
     /// What a type stands for, as far as it is known. A number that met the unknown type is
     /// unknown in [`Reading::Least`].
     pub(super) fn seen(&mut self, t: Type) -> Type {
@@ -61,11 +62,9 @@ impl Checker {
                         self.numbers.fixed[root] = Some(Number::Unknown);
                     }
                 }
-                Type::Function(f) if seen.insert(f) => {
-                    self.types.lost.insert(f);
-                    let (params, result) = &self.types.functions[f];
-                    todo.push(*result);
-                    todo.extend(params.iter().copied());
+                Type::Made(shape) if seen.insert(shape) => {
+                    self.types.lost.insert(shape);
+                    todo.extend(&self.types.shapes[shape].parts);
                 }
                 _ => {}
             }
@@ -137,9 +136,10 @@ impl Checker {
         }
     }
 
-    /// The same for two branches that are functions: where one of them takes or gives the unknown
-    /// type and the other one does not, what the `if` takes or gives there, no reading says.
-    pub(super) fn functions_beside_unknown(&mut self, a: Type, b: Type) {
+    /// The same for two branches whose types are made of others, such as functions: where one of
+    /// them has the unknown type as a part and the other one does not, what the `if` has there, no
+    /// reading says.
+    pub(super) fn parts_beside_unknown(&mut self, a: Type, b: Type) {
         let mut seen = HashSet::new();
         let mut todo = vec![(a, b)];
         while let Some((a, b)) = todo.pop() {
@@ -147,20 +147,37 @@ impl Checker {
             match (self.seen(a), self.seen(b)) {
                 (a, b) if a == b => {}
                 (Type::Unknown, _) | (_, Type::Unknown) => self.unstated(BESIDE_UNKNOWN),
-                (Type::Function(f), Type::Function(g)) if seen.insert((f, g)) => {
-                    let (in_f, to_f) = &self.types.functions[f];
-                    let (in_g, to_g) = &self.types.functions[g];
-                    todo.push((*to_f, *to_g));
-                    todo.extend(in_f.iter().copied().zip(in_g.iter().copied()));
+                (Type::Made(f), Type::Made(g)) if seen.insert((f, g)) => {
+                    let (f, g) = (&self.types.shapes[f], &self.types.shapes[g]);
+                    todo.extend(f.parts.iter().copied().zip(g.parts.iter().copied()));
                 }
                 _ => {}
             }
         }
     }
 
-    /// What a `prev` that looks back at an unknown part is, whose start value reads a name from
-    /// outside.
-    pub(super) fn start_beside_unknown(&mut self, start: Given) -> Given {
+    /// A `prev` that looks back at an unknown part: what its start value is (PREV-07). It writes
+    /// nothing into a cell that the engine knows.
+    pub(super) fn check_prev_of_unknown(&mut self, id: usize, start: Option<usize>) -> Node {
+        let line = self.line(id);
+        let node = Node {
+            given: Given::Spoiled(None),
+            names: Some((line, line)),
+            ..UNSEEN
+        };
+        let Some(start) = start else {
+            return node;
+        };
+        let mut node = self.started(node, start);
+        if self.known[start].outer < start {
+            node.given = self.start_beside_unknown(node.given);
+        }
+        self.holds_no_function(node, line);
+        node
+    }
+
+    /// What such a `prev` is whose start value reads a name from outside.
+    fn start_beside_unknown(&mut self, start: Given) -> Given {
         match start {
             Given::Typed(of) if self.seen(of) != Type::Unknown => {
                 self.meet_unknown(of);
@@ -175,8 +192,8 @@ impl Checker {
     }
 
     /// Whether a function behind a name is unknown in this reading, as it met the unknown type.
-    pub(super) fn lost(&mut self, function: usize) -> bool {
-        let met = self.types.lost.contains(&function);
+    pub(super) fn lost_behind_a_name(&mut self, function: Type) -> bool {
+        let met = matches!(function, Type::Made(shape) if self.types.lost.contains(&shape));
         self.apart_in_readings |= met;
         met && self.reading == Reading::Least
     }

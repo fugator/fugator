@@ -1,12 +1,13 @@
 //! The parts of Fuga that the engine cannot compute yet, as reasons to stop: one for each issue
 //! that is cut, and beyond those one for each chapter of `docs/spec/`.
 //!
-//! The engine meets parts in the order of reading (`scope.rs`): the first node of the tree whose
-//! part it lacks names the reason. Over what nobody knows ([`HEADLESS`], [`MAPS`],
-//! [`NAMELESS_PATH`], [`HOLES`], [`UNKNOWN`]) it passes (`scope/unknown.rs`); that is the reason
-//! only of a program without an error, which has no value (ADR-0010). The parts it has are the leaves that are values, the calls of
-//! the eight operators, `let`, `do`, the names they bind, `if`, `prev`, `reset-when`,
-//! `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls, and `|>`.
+//! The engine meets parts in the order of reading (`scope/`): the first node of the tree whose part
+//! it lacks names the reason. Over what nobody knows ([`HEADLESS`], [`MAPS`], [`NAMELESS_PATH`],
+//! [`HOLES`], [`UNKNOWN`]) it passes (`scope/unknown.rs`); that is a reason only for a program
+//! without an error, which has no value (ADR-0010). The parts it has are the leaves that are
+//! values, the calls of the eight operators, `let`, `do`, the names they bind, `if`, `prev`,
+//! `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls,
+//! and `|>`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).

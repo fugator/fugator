@@ -75,27 +75,29 @@ Every other program it stops at. In this order:
    What nobody knows is no such part. The engine passes over it, reads nothing in it and checks
    what stands around it (ADR-0010): a map, a bracket without a name at its head, a field path
    with no name before its first point or at the head of a call, a `_` where an expression stands,
-   and a name of no part, as a value or at the head of a call. A form on the top level whose head
-   begins with a capital letter and that no `defop` has as its name is a declaration, in which
-   nothing is read either (TICK-05). For the checker such a part has a type that fits every place
-   and fixes none (TYPE-06, TYPE-07, TYPE-13; `src/check/unknown.rs`).
+   and a name of no part, as a value or at the head of a call. For the checker such a part has a
+   type that fits every place and fixes none (TYPE-06, TYPE-07, TYPE-13; `src/check/unknown.rs`).
+   A call on the top level whose head begins with a capital letter is a declaration and no
+   expression of `main` (TICK-05); it is passed over in the same way. Where a `defop` has that name
+   and more than values stand in the call, and where a chain writes the call out, no rule says what
+   is read in it or whether it is a declaration, and the engine stops for `findings on fn and
+   defop` (#434).
 6. A program of which it lacks no part is checked. It stops where no rule says what the checker
    reports, which only the code of the model says, or where the code of the model says something
-   else than a rule (`src/scope.rs` and `src/check.rs` list the places):
+   else than a rule (the files of `src/scope/` and `src/check/` list the places):
    - `number of findings`: whether there are two findings of a type or one, or whether one follows
-     from another, also in a `:pure` body with two `prev` of one name (#342);
+     from another (#342);
    - `types beside an unknown part`: what a type is that only its meeting with an unknown part would
      fix, such as that of a parameter which is called with a `_` and with a `true`. The engine
      checks such a program twice, once as if that type were unknown itself and once as if the
-     unknown part said nothing, and stops where the findings differ (#360, whose package answers
-     it);
+     unknown part said nothing, and stops where the findings differ (#447);
    - `line of a finding`: a finding whose parts stand in different lines, other than at a `prev`
      or an `if` (#342, #357);
    - `condition of reset-when`: a condition that is no `Bool`, for which no rule gives a finding
      (#373);
    - `findings on fn and defop`: what the checker reports on a `fn`, a `defop` or a function
-     value, or what it means, where no rule says so or the model says something else than a rule
-     (#434);
+     value, or what it means, where no rule says so or the model says something else than a rule,
+     also in a `:pure` body with two `prev` of one name (#434);
    - `default that is no literal`: a default of a parameter that is no literal (#435);
    - `chain beside a bound head of a rewrite`: a `|>` in a program that may bind the head of a
      rewrite (LET-11) (#435);
@@ -129,16 +131,16 @@ Every other program it stops at. In this order:
      one (#357);
    - `more findings than the engine counts`: more than 10 000 findings of states in start values
      (PURE-09).
-7. Without an error a program with a part that nobody knows stops for `maps`, `call without a
-   name`, `field path without a name`, `holes` or `unknown name`, by the first one in reading
-   order: it has no value (ADR-0010). Every other one is computed. It stops where the program is
-   not determined: for `non-finite`
-   at a number that is infinity or NaN, or at a literal with a point that rounds to infinity
-   wherever it stands (NUM-10), for `NR-92` at a literal of type `Int` outside its range, for
-   `library` at `<` between two values that are no numbers and at a `pulse-every` with `:phase`,
-   and for `NR-88` at a `(pulse-every n)` or `(every n k)` whose `n` is no `Int` of at least 1
-   written in the text, and for `NR-93` where the value of `main` is a function. And it stops
-   for `literal beyond Float` at a literal of type `Float` without a point that rounds to infinity: NUM-10 makes the program
+7. Without an error a program with a part that nobody knows has no value (ADR-0010). It stops for
+   `maps`, `call without a name`, `field path without a name`, `holes` or `unknown name`, by the
+   first one in reading order, if it does not stop for one of the reasons that follow.
+   Every other one is computed. It stops where the program is not determined: for `non-finite` at
+   a number that is infinity or NaN, or at a literal with a point that rounds to infinity wherever
+   it stands (NUM-10), for `NR-92` at a literal of type `Int` outside its range, for `library` at
+   `<` between two values that are no numbers and at a `pulse-every` with `:phase`, and for `NR-88`
+   at a `(pulse-every n)` or `(every n k)` whose `n` is no `Int` of at least 1 written in the text,
+   and for `NR-93` where the value of `main` is a function. And it stops for `literal beyond Float`
+   at a literal of type `Float` without a point that rounds to infinity: NUM-10 makes the program
    undetermined, but the model gives values there, as its check looks only at literals with a point
    (#363).
 
@@ -169,17 +171,15 @@ src/read.rs           the reader: from the text a tree of leaves and brackets, e
 src/leaf.rs           what a leaf is, by its text
 src/block.rs          the lines of a block that say how it is taken: ;; ===, ;; --- and ;; @
 src/part.rs           the reasons to stop: the part a program needs next
-src/scope.rs          names, let, if and the forms of state: the expressions of a program, what each
-                      name means, where the cells are, and the findings that need no types
-src/scope/unknown.rs  what nobody knows, over which it passes (ADR-0010)
+src/scope/            the expressions of a program: what each node is, what each name means, where
+                      the state is, and the findings that need no types
 src/hints.rs          the hints of reset-when and every-when (RESET-05, EVERY-15) and of what
                       a fn reads elsewhere (FN-17)
 src/calls.rs          the two hints of reset-when and every-when where a body reaches into calls
 src/op.rs             the eight operators and how many arguments each takes
-src/check.rs          the checker of types, and all findings together
-src/check/unknown.rs  the type of what nobody knows, and the types that meet it
+src/check/            the checker of types, and all findings together
 src/column.rs         columns of values with their masks
-src/compute.rs        one tick: a column for each expression, the instances of the calls and their
+src/compute/          one tick: a column for each expression, the instances of the calls and their
                       cells
 src/arithmetic.rs     Int in 32 bits, wrapping
 src/main.rs           fugator run PROGRAM [--ticks N]
@@ -187,8 +187,67 @@ tests/                relations every answer keeps, whatever the program (AGENTS
 conformance/          the comparison with the model and the list of reasons to stop
 ```
 
+A program goes through `scope`, then `check`, then `compute` for each tick. Each of the three is a
+folder: its `mod.rs` holds what the parts of the language share and the walk over the program,
+which matches the head or the role of a node and calls into the file of its part. A part has the
+same name in all three:
+
+| File | The part | scope | check | compute |
+| --- | --- | --- | --- | --- |
+| `literal.rs` | leaves that are values | | x | x |
+| `operators.rs` | the eight operators | | x | x |
+| `names.rs` | names, `let`, `do` | x | x | x |
+| `branch.rs` | `if` | x | x | x |
+| `state.rs` | `prev` | x | x | x |
+| `renew.rs` | `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)` | x | x | x |
+| `function.rs` | `fn` and the calls of its value | x | x | x |
+| `defop.rs` | definitions, signatures and calls | x | x | x |
+
+Beside them, `scope/unknown.rs` passes over what nobody knows and `check/unknown.rs` holds its type
+and what meets it; `scope/purity.rs` finds where state arises over the calls and `scope/eager.rs`
+which bindings are computed though nobody reads them; `check/types.rs` holds the types and
+`check/later.rs` what can only be told once they are known; `compute/instances.rs` holds the
+instances of the calls and `compute/cells.rs` the state between two ticks.
+
 Every tick comes through a recording of what came in (`Recording`), even while nothing but the
 clock comes in, so that a run can be computed again from it (ADR-0053 sentence 5).
+
+## Where a new part of the language goes
+
+A part gets a file of its own in each of the three folders, or a place in one of the files above,
+and one arm in each walk. The arm only calls: what it does stands in the file of the part. In this
+order:
+
+1. `scope/`: the head of the form in `Walk::enter` (`scope/mod.rs`) calls a method that reads the
+   form, gives its node a [`Role`](src/scope/mod.rs) and puts what stands in it on the stack of the
+   walk. A role holds the numbers of the nodes it needs, so that the other two need not read the
+   form again. What brings state says so with `state_in_a_start` and `state_in_a_fn`, and counts in
+   `scope/eager.rs`; what the hints on `reset-when` and `every-when` reach counts in `src/hints.rs`
+   and `src/calls.rs`.
+2. `check/`: the role in `Checker::node` (`check/mod.rs`) calls `check_…`, which returns what is
+   known of the node; the compiler asks for this arm. A type that is made of others, such as a list,
+   a record or an option, is a new `ShapeKind` in `check/types.rs` with its parts; the walks over
+   types go over the parts and need nothing new. What depends on types that are not fixed yet is a
+   new `Later`. A type that a signature names is one of `Declared` (`scope/defop.rs`) and gets its
+   type in `Checker::of_signature` (`check/defop.rs`).
+3. `compute/`: a node begins once what decides about it is computed (`begin_…`), names what it
+   needs (`needs_of_…`) and is computed (`compute_…`). `begin`, `needs` and `compute` in
+   `compute/mod.rs` get an arm each, as far as the part has something to say there; the compiler
+   does not ask for these. A new kind of value is a variant of `Data` (`src/column.rs`), and what
+   lives from one tick to the next a map of `Cells` (`compute/cells.rs`), found by instance and
+   place and taken away in `Cells::take_away`. A key that makes several instances of one call goes
+   into `Way`.
+4. `src/part.rs`: the heads that the engine now has leave their reason to stop. What the part still
+   lacks keeps one, and what no rule says gets one with the number of a question (`AGENTS.md`
+   rules 5 and 26); the comment at the top of the file says what it is about.
+5. `conformance/stops.txt`: the line of a reason goes once no compared program needs it, as the
+   comparison then demands (ADR-0054 sentence 7).
+6. `tests/`: a file for the part, with relations every answer keeps and no expected value
+   (`AGENTS.md` rule 30).
+
+The order in which a walk looks counts where a program has more than one finding or reason to stop,
+as the first reason is the one it stops with. So a change that only moves code leaves the output of
+the comparison as it was, to the byte.
 
 ## Checks
 

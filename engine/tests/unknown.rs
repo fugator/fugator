@@ -103,6 +103,27 @@ fn an_unknown_declaration_changes_no_finding() {
     }
 }
 
+/// TICK-05, DEFOP-12, DEFOP-31: whether a chain that writes out a call with a capital letter is a
+/// declaration, and what is read in such a call where a `defop` has its name, no rule says (#434).
+/// So the engine gives no findings there, and none that a repair of the call would change.
+#[test]
+fn a_call_that_may_be_a_declaration_has_no_verdict() {
+    for program in [
+        "1 (|> 1 (Nobody 1))",
+        "(not 1) (|> 1 (+ 2) (Nobody))",
+        "(defop Foo [(x Int)] -> Int x) (|> 1 (Foo))",
+        "(defop Foo [(x Int)] -> Int x) (Foo (prev 1))",
+        "(defop Foo [(x Int)] -> Int x) 1 (Foo (+ 1 true))",
+        "(defop Foo [(x Int)] -> Int (prev x 0)) (Foo Foo)",
+    ] {
+        let outcome = outcome(program);
+        assert!(
+            matches!(outcome, Outcome::Stop { .. }),
+            "{program}: {outcome:?}"
+        );
+    }
+}
+
 /// PREV-01, PREV-05: a `prev` needs a start value, whatever it looks back at; that it looks back at
 /// a call, and at no name, shows without knowing the call.
 #[test]

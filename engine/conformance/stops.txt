@@ -1,6 +1,6 @@
 number of findings #342
 line of a finding #342
-types beside an unknown part #360
+types beside an unknown part #447
 code of a finding #362
 type of a start value #362
 findings on prev and if #362

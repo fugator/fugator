@@ -34,6 +34,36 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// A call on the top level whose head begins with a capital letter (TICK-05). What it means,
+    /// the chapter of its form says; no rule says of another one that it has a finding.
+    pub(super) fn declaration(
+        &mut self,
+        node: usize,
+        head: &str,
+        arguments: &[usize],
+    ) -> Result<(), &'static str> {
+        // A chain "is" the call it writes out (DEFOP-31), and its own head is no name with a
+        // capital letter: whether it is a declaration, no rule says (#434).
+        if self.tree.nodes()[node].written().is_empty() {
+            return Err(FN_FINDINGS);
+        }
+        // Whether what stands in it is read where a `defop` has that name, no rule says (#434).
+        // In a value there is nothing to find.
+        if self.defined.contains_key(head) && !arguments.iter().all(|&k| self.is_value(k)) {
+            return Err(FN_FINDINGS);
+        }
+        self.call_of_unbound(node, head)
+    }
+
+    fn is_value(&self, node: usize) -> bool {
+        self.leaf(node).is_some_and(|text| {
+            matches!(
+                leaf::kind(text),
+                Kind::Number | Kind::Bool | Kind::String | Kind::Keyword
+            )
+        })
+    }
+
     /// A name that nothing binds, as a value.
     pub(super) fn unbound(&mut self, node: usize, name: &str) -> Result<(), &'static str> {
         // Whether the name of a core form means the `defop` that has it, no rule says: LET-10 keeps
