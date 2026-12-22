@@ -103,8 +103,6 @@ def type_none(node, t):
 @form('Some')
 def eval_some(node, env, run):
     (x,) = [evaluate(a, env, run) for a in node.items[1:]]
-    for check in BUILDING:
-        check('Some', (x,), node)
     return Case('Some', (x,))
 
 

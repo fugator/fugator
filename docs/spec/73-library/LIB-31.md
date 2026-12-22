@@ -130,8 +130,8 @@ def eval_build(node, env, run):
     head = node.items[0].text
     values = library_values(head, node, env, run)
     parts = [c for v in values for c in (components(v) or (v,))]
-    n = COMPONENTWISE[BUILDS[head].name][1]
-    if len(parts) not in (1, n):        # the checker did not see the type of p in the delegate of generate, nor of its fields
-        not_modelled('raster-signatures', f'{head} mit {len(parts)} Komponenten in Zeile {node.line}')
-    return Vector(tuple(a_number(c, head, node) for c in (parts * n if len(parts) == 1 else parts)))
+    kind, n = COMPONENTWISE[BUILDS[head].name]
+    if len(parts) not in (1, n) or not all(is_int(c) if kind == INT else isinstance(c, float) for c in parts):
+        not_modelled('raster-signatures', f'{head} mit {" ".join(show_value(c) for c in parts)} in Zeile {node.line}')     # from p, whose type the checker does not know
+    return Vector(tuple(parts * n if len(parts) == 1 else parts))
 ```

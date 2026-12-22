@@ -390,7 +390,7 @@ def zero_with_sign(value, x):
 
 ![[LIB-29]]
 
-Den Typ von `p` im Delegate von `generate` und den seiner Felder kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]). Kommt dort beim Rechnen an einem Namen, der mit einer Zahl rechnet, etwas anderes an, hält das Modell an:
+Den Typ von `p` im Delegate von `generate` und den seiner Felder kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]). Kommt dort beim Rechnen an einem Namen, der mit einer Zahl oder einem Vektor rechnet, etwas anderes an, hält das Modell an:
 
 ```fuga clean open=raster-signatures size=2x1
 (generate (rel 1.0) (fn [p] (floor p)))
@@ -398,6 +398,10 @@ Den Typ von `p` im Delegate von `generate` und den seiner Felder kennt der Prüf
 
 ```fuga clean open=raster-signatures size=2x1
 (generate (rel 1.0) (fn [p] (int p.uv)))
+```
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (length p)))
 ```
 
 ```fuga clean open=raster-signatures size=2x1
@@ -452,7 +456,7 @@ def eval_rgba(node, env, run):
 
 ![[LIB-31]]
 
-Wo der Prüfer an `vec2`, `vec3`, `ivec2` oder `ivec3` den Typ eines Arguments nicht kennt, zählt er nicht, ob die Komponenten reichen; reichen sie beim Rechnen nicht oder ist eine keine Zahl, hält das Modell an (Kasten `raster-signatures` in [[67-rasters]]):
+Wo der Prüfer an `vec2`, `vec3`, `ivec2` oder `ivec3` den Typ eines Arguments nicht kennt, zählt er nicht, ob die Komponenten reichen; passen beim Rechnen ihre Zahl oder ihre Art nicht, hält das Modell an (Kasten `raster-signatures` in [[67-rasters]]):
 
 ```fuga clean open=raster-signatures size=2x1
 (generate (rel 1.0) (fn [p] (let [v (vec3 p.uv)] v.x)))
@@ -460,6 +464,14 @@ Wo der Prüfer an `vec2`, `vec3`, `ivec2` oder `ivec3` den Typ eines Arguments n
 
 ```fuga clean open=raster-signatures size=2x1
 (generate (rel 1.0) (fn [p] (let [v (vec2 p 1.0)] v.y)))
+```
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (let [v (vec3 p.px 0.5)] v.x)))
+```
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (let [v (ivec3 p.uv 1)] v.x)))
 ```
 
 ![[LIB-32]]
