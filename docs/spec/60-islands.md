@@ -101,10 +101,19 @@ class Heads(dict):
 
 
 HEAD_PARTS = []           # functions(trees, heads): what a later chapter adds to the heads (61-ports: the outputs of main)
+HEAD_FAULTS = []          # functions(head, heads) -> True where a later chapter finds a fault in the head, which its rule reports (chapters 61, 65)
 
 
 def island_heads(trees):
-    """The heads of the islands written on the top level, by name; of two with the same name the first (ISLAND-16)."""
+    """The heads of the islands written on the top level, by name; of two with the same name the first (ISLAND-16). An
+    island whose head has a fault is not among them: what one reads from it is like a hole (FIND-12)."""
+    heads = read_heads(trees)
+    for name in [name for name, head in heads.items() if any(wrong(head, heads) for wrong in HEAD_FAULTS)]:
+        del heads[name]
+    return heads
+
+
+def read_heads(trees):
     heads = Heads()
     for tree in trees:
         if is_call(tree) and tree.items[0].text == 'defisland':
@@ -117,22 +126,29 @@ def island_heads(trees):
 
 
 def written_islands(trees):
-    """The names of the islands written on the top level, also of those not written as one."""
-    return [t.items[1].text for t in trees if is_call(t) and t.items[0].text == 'defisland' and len(t.items) > 1 and is_name(t.items[1])]
+    """The names of the islands of the program, also of those not written as one (FIND-11)."""
+    return [node.items[1].text for node in definitions(trees, 'defisland')]
+
+
 
 
 @scanner('defisland')
 def scan_defisland(node, scope, owner, facts):
+    if len(node.items) > 1 and is_name(node.items[1]):
+        facts.note('island-names', node)
     if len(node.path) > 1:
         facts.note('nested-islands', node)
-        return
+        return apart(node, (), scope, owner, facts)
     head = island_head(node)
     fault = 'defisland ist nicht als (defisland name :tick … körper) geschrieben' if head is None else head_fault(head)
     if fault is None and None in (entries(head, ':in'), entries(head, ':out')):
         fault = f'ein Eintrag unter :in oder :out der Island {head.name.text} ist nicht als (name Typ angaben…) geschrieben'
     if fault is not None:
         facts.malformed.append((node.line, fault))
-        return
+        return apart(node, (), scope, owner, facts)
+    if any(wrong(head, read_heads(facts.top)) for wrong in HEAD_FAULTS):
+        facts.note('faulty-heads', (node, head))
+        return apart(node, (), scope, owner, facts)
     facts.note('islands', node)
     words_elsewhere(head, facts)
     replicate_elsewhere(head, facts)

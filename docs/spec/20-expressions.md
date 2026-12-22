@@ -57,6 +57,78 @@ class Facts:
 
 def leave_open(facts, question, what):
     facts.undetermined.append(f'{question}: {what}')
+
+
+class place:
+    """with place(facts): one of the places a rule looks at. Where the checker cannot say what holds there, that is a
+    third verdict, and the rule goes on with the next place (FIND-02)."""
+
+    def __init__(self, facts):
+        self.facts = facts
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, stop, trace):
+        if isinstance(stop, Unspecified):
+            self.facts.undetermined.append(str(stop))
+        return isinstance(stop, Unspecified)
+
+
+def apart(node, parts, scope, owner, facts):
+    """A form that is not written as it must be: the checker looks at these parts of it, each for itself (FIND-09,
+    FIND-10), and the form is like a hole (FIND-12). What stands in it elsewhere may fix the type of a name (FIND-04)."""
+    facts.notes.setdefault('apart', {})[node.path] = parts
+    for part in parts:
+        scan(part, scope, owner, facts)
+    under = [resolve(n, scope, None).binding for n in atoms(node) if (is_name(n) or begins_with_name(n)) and unchecked(n, facts)]
+    facts.notes.setdefault('under-unknown', []).extend(b for b in under if b is not None)
+
+
+def unchecked(node, facts, itself=True):
+    """Is this a form the checker does not know or that is not written as it must be (itself), or does it stand in one
+    where the checker does not look (FIND-02, FIND-10)?"""
+    return any(node.path[:len(form)] == form and (itself or form != node.path) and not any(node.path[:len(p.path)] == p.path for p in parts)
+               for form, parts in facts.notes.get('apart', {}).items())
+
+
+def incomplete(node, facts):
+    """Does something stand in this node that is like a hole (FIND-03, FIND-12)? Then nothing can be missing in it."""
+    names = facts.notes.get('like-holes', ())
+    return (any(lies_in(form, node.path) for form in facts.notes.get('apart', {}))
+            or any(u.name in names and lies_in(u.path, node.path) for u in facts.uses))
+
+
+def unread(node, scope, facts, question=None, what=None):
+    """A form the model does not know: it reads nothing under it, and the form is like a hole (FIND-03). Without a
+    question, a rule or a box says why."""
+    if question is not None:
+        leave_open(facts, question, what)
+    apart(node, (), scope, None, facts)
+
+
+def definitions(trees, *heads):
+    """Each form with one of these heads that names something, in the order of the text, also one that is not written as
+    it must be or does not stand on the top level: its name is taken all the same (FIND-11)."""
+    for tree in trees:
+        if is_call(tree) and tree.items[0].text in heads and len(tree.items) > 1 and is_name(tree.items[1]):
+            yield tree
+        yield from definitions(getattr(tree, 'items', ()), *heads)
+
+
+def nameless(node, facts):
+    """A definition the checker does not look at: whatever its name means is like a hole (FIND-12)."""
+    if len(node.items) > 1 and is_name(node.items[1]):
+        facts.notes.setdefault('like-holes', set()).add(node.items[1].text)
+    apart(node, (), (), None, facts)
+
+
+def atoms(node):
+    """The leaves of a tree, in the order of the text."""
+    if isinstance(node, Atom):
+        yield node
+    for item in getattr(node, 'items', ()):
+        yield from atoms(item)
 ```
 
 Spätere Kapitel hängen sich an sechs Stellen ein: wie ein Name gefunden wird (`LOOKUPS`), in welchem Aufruf eines Namens, den nichts bindet und der keine Kernform nennt, der Prüfer nichts liest (`WAITING`, [[70-modules]]), was die oberste Ebene um jeden Baum legt (`AROUND`), was sich den ganzen Gang ansieht, wenn er fertig ist (`AFTER`), welche Klammer ohne Kopf ein Wert ist (`BRACKETS`, [[64-collections]]) und was der Prüfer an jedem Aufruf eines Operators ableitet, den das Programm definiert (`DERIVED`): ob der Operator Zustand hat und ob er an der Stelle des Aufrufs liest, jeweils mit dem Weg dorthin ([[DEFOP-19]], [[DEFOP-17]]). Die Regeln über Startwert und `fn` stehen in früheren Kapiteln als die Operatoren und fragen deshalb hier.
@@ -95,17 +167,15 @@ def scan(node, scope, owner, facts):
         text = node.items[0].text
         head = resolve(node.items[0], scope, owner)           # the head of a call is a name like any other
         if text not in CORE_FORMS and head.binding is None and any(waits(head.name, scope) for waits in WAITING):
-            return                                       # nothing under it is read; a rule or a box says why
+            return unread(node, scope, facts)            # a rule or a box says why
         if text in CORE_FORMS and text not in SCANNERS:
-            leave_open(facts, 'library', f'Form {text} in Zeile {node.line}')
-            return                                       # what stands under a form the model does not know is not read
+            return unread(node, scope, facts, 'library', f'Form {text} in Zeile {node.line}')
         if text in CORE_FORMS or (text in SCANNERS and head.binding is None):
             facts.note('forms', node)
             SCANNERS[text](node, scope, owner, facts)    # a core form always; any other form only where no binding hides it
             return
         if text not in OPERATORS and (head.binding is None or head.name != text):
-            leave_open(facts, 'library', f'Operator {text} in Zeile {node.line}')
-            return                                       # what stands under a head the model does not know is not read
+            return unread(node, scope, facts, 'library', f'Operator {text} in Zeile {node.line}')
         facts.uses.append(head)
         facts.note('called', head)
         facts.note('calls', (node, head))
@@ -121,7 +191,7 @@ def scan(node, scope, owner, facts):
     elif isinstance(node, Seq) and node.open in BRACKETS:
         BRACKETS[node.open][0](node, scope, owner, facts)
     elif isinstance(node, Seq):
-        leave_open(facts, 'values', f'Klammer {node.open} in Zeile {node.line}')
+        unread(node, scope, facts, 'values', f'Klammer {node.open} in Zeile {node.line}')
 
 
 def leaf_no_number(node, facts):

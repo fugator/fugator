@@ -84,10 +84,9 @@ def written_as_type(node, scope, owner, facts):
 def scan_operation(node, scope, owner, facts):
     head = node.items[0].text
     parts = call_parts(node)
-    if parts is None:
-        return                                           # E-AUFRUF-01 (DEFOP-34): nothing under it is read
-    args, options = parts
-    facts.note('operations', node)
+    args, options = parts or ([a for a in node.items[1:] if not is_keyword(a)], {})    # None is E-AUFRUF-01 (take)
+    if parts is not None:
+        facts.note('operations', node)
     facts.notes.setdefault('delegates', []).extend(args[i].path for i in OPERATIONS[head][2] if i < len(args))
     if ':init' in options:
         facts.note('delegates', options[':init'].path)
@@ -101,6 +100,7 @@ def scan_operation(node, scope, owner, facts):
 
 for head in OPERATIONS:
     SCANNERS[head] = scan_operation
+ALWAYS.update({'count': INT, 'any': BOOL, 'all': BOOL, 'range': list_type(INT)})    # what a call gives whatever its arguments are
 
 
 def scan_vector(node, scope, owner, facts):
@@ -137,7 +137,26 @@ Die Typen der Operationen nimmt der Prüfer aus den Sätzen, die sie nennen ([[A
 ```python
 def element_type(collection, node, t):
     """The element type of a collection, once its type is known (N23)."""
-    return element_of(collection, node, t, t.var(node.line))
+    return element_of(collection, node, t, t.var(node.line, left=WAITS))
+
+
+def same_collection(collection, node, t):
+    """What an operation gives that has the type of its collection; any type where that is none (TYPE-30)."""
+    out = t.var(node.line, left=WAITS)
+    t.soon(lambda: t.becomes(collection if collection_kind_of(collection, t) else ANY, out, node),
+           lambda: collection_kind_of(collection, t) is not None)
+    return out
+
+
+def argument(node, k):
+    """The k-th argument of a call, from 0."""
+    return node.items[k + 1]
+
+
+def expect_option(want, options, word, node, t):
+    """The value of an option of a call, where it names it, has this type."""
+    if word in options:
+        t.expect(want, options[word], call_parts(node)[1][word], word)
 
 
 WORDED = (':domain', ':overflow')      # options that take a word (COLL-14), which has no type
@@ -145,41 +164,36 @@ WORDED = (':domain', ':overflow')      # options that take a word (COLL-14), whi
 
 def take(node, t, words=()):
     """Type the arguments and the options of a call of an operation, checked against its table: what does not fit is
-    E-AUFRUF-01 (DEFOP-34), except where COLL-42, COLL-46 and COLL-49 name another code; None where the call is not read."""
+    E-AUFRUF-01 (DEFOP-34), except where COLL-42, COLL-46 and COLL-49 name another code. None where it does not fit; then
+    each argument is looked at for itself (FIND-16)."""
     head = node.items[0].text
     parts = call_parts(node)
-    if parts is None:
-        t.report('E-AUFRUF-01', node.line, f'{head} mit einer Angabe ohne Wert oder zweimal')
-        return None
-    args, options = parts
     count, known, _ = OPERATIONS[head]
-    if with_delegate(node):                              # E-SAMMLUNG-07 (COLL-46); the delegate is no argument
-        if any(w not in known for w in options):
-            t.report('E-AUFRUF-01', node.line, f'{head} passt nicht zu seinen Parametern')
+    args, options = parts or ((), {})
+    more = head in AGGREGATES and len(args) == count + 1  # perhaps a delegate (delegate_by_type)
+    wrong = ('mit einer Angabe ohne Wert oder zweimal' if parts is None else
+             next((f'braucht {word}' for word in words if word not in options), None) or
+             ('passt nicht zu seinen Parametern' if any(w not in known for w in options)
+              or count is not None and len(args) != count and not more else None))
+    if wrong is not None:
+        t.miscalled(node, f'{head} {wrong}')
+    if wrong is not None or more:
+        each_alone([a for a in node.items[1:] if not is_keyword(a) and not written_type_arg(a, t)], t)
+        if more and not with_delegate(node):             # with a fn or a name bound to one COLL-46 has said it
+            delegate_by_type(t.types[args[-1].path], node, t)
         return None
-    if head in AGGREGATES and len(args) == count + 1:
-        delegate_by_type(type_of(args[-1], t), node, t)
-        args = args[:-1]
-    for word in words:
-        if word not in options:
-            t.report('E-AUFRUF-01', node.line, f'{head} braucht {word}')
-    typed = [None if written_type_arg(a, t) else type_of(a, t) for a in args]
-    given = {w: type_of(v, t) for w, v in options.items() if w not in WORDED or not is_keyword(v)}
-    if count is not None and len(args) != count or any(w not in known for w in options):
-        t.report('E-AUFRUF-01', node.line, f'{head} passt nicht zu seinen Parametern')
-        t.give_up(*[x for x in typed[count:] if x is not None], *[x for w, x in given.items() if w not in known])
-    return (typed[:count] + [None] * (count - len(typed)) if count else typed), given    # what is too many is typed, then left
+    return [None if written_type_arg(a, t) else type_of(a, t) for a in args], {w: type_of(v, t) for w, v in options.items() if w not in WORDED or not is_keyword(v)}
 
 
 def delegate_by_type(got, node, t):
     """An aggregate with one argument after its collection: is it a function, a name bound to one or a function
-    parameter, it is a delegate, E-SAMMLUNG-07 (COLL-47); else E-AUFRUF-01 (DEFOP-34)."""
+    parameter, it is a delegate, E-SAMMLUNG-07 (COLL-47); else E-AUFRUF-01 (DEFOP-34). A number is none, Int or Float."""
     def check():
-        if seen(got, t).name == 'Fn':
+        if getattr(seen(got, t), 'name', None) == 'Fn':
             t.report('E-SAMMLUNG-07', node.line, f'{node.items[0].text} nimmt genau eine Sammlung und keinen Delegate; for-each davor')
         else:
-            t.report('E-AUFRUF-01', node.line, f'{node.items[0].text} passt nicht zu seinen Parametern')
-    t.known(got, check)
+            t.miscalled(node, f'{node.items[0].text} passt nicht zu seinen Parametern')
+    t.soon(check, lambda: not isinstance(seen(got, t), Var) or seen(got, t).number)
 
 
 def written_type_arg(node, t):
@@ -197,57 +211,58 @@ def type_operation(node, t):
         return type_pool(node, t)
     got = take(node, t)
     if got is None:
-        return ANY
+        return ALWAYS.get(head, ANY)                                  # TYPE-30
     args, options = got
     if head == 'list':
         return items_type(args, node, t)
     args = [ANY if a is None else a for a in args]                    # what is missing is E-AUFRUF-01 (take)
     if head == 'range':
-        t.expect(INT, args[0], node.line, 'range')
-        t.expect(INT, options.get(':max', INT), node.line, ':max')
+        t.expect(INT, args[0], argument(node, 0), 'range')
+        expect_option(INT, options, ':max', node, t)
         return list_type(INT)
     if head == 'bounded':
-        t.expect(INT, args[1], node.line, 'die Grenze von bounded')
-        t.expect(list_type(t.var(node.line)), args[0], node.line, 'bounded')
-        return args[0]
+        t.expect(INT, args[1], argument(node, 1), 'die Grenze von bounded')
+        t.expect(list_type(t.var(node.line)), args[0], argument(node, 0), 'bounded')
+        return same_collection(args[0], node, t)
     if head == 'append':
         return type_append(args, node, t)
     if head in ('filter', 'fold'):
-        xs = args[0] if head == 'filter' else args[1]
-        e = element_type(xs, node, t)
+        k = 0 if head == 'filter' else 1
+        e = element_type(args[k], argument(node, k), t)
         if head == 'filter':
-            t.expect(fn_type([e], BOOL), args[1], node.line, 'der Delegate von filter')
-            return xs
-        t.expect(fn_type([args[0], e], args[0]), args[2], node.line, 'der Delegate von fold')
+            t.expect(fn_type([e], BOOL), args[1], argument(node, 1), 'der Delegate von filter')
+            return same_collection(args[0], node, t)
+        t.expect(fn_type([args[0], e], args[0]), args[2], argument(node, 2), 'der Delegate von fold')
         return args[0]
     if head in ('iterate', 'iterate-all'):
-        t.expect(INT, args[1], node.line, f'die Schrittzahl von {head}')
-        t.expect(fn_type([args[0], INT], args[0]), args[2], node.line, f'der Delegate von {head}')
-        t.expect(INT, options.get(':max', INT), node.line, ':max')
+        t.expect(INT, args[1], argument(node, 1), f'die Schrittzahl von {head}')
+        t.expect(fn_type([args[0], INT], args[0]), args[2], argument(node, 2), f'der Delegate von {head}')
+        expect_option(INT, options, ':max', node, t)
         return list_type(args[0]) if head == 'iterate-all' else args[0]
     if head == 'iterate-until':
-        t.expect(fn_type([args[0], INT], args[0]), args[1], node.line, 'der Schritt von iterate-until')
-        t.expect(fn_type([args[0]], BOOL), args[2], node.line, 'die Bedingung von iterate-until')
-        t.expect(INT, options.get(':max', INT), node.line, ':max')
+        t.expect(fn_type([args[0], INT], args[0]), args[1], argument(node, 1), 'der Schritt von iterate-until')
+        t.expect(fn_type([args[0]], BOOL), args[2], argument(node, 2), 'die Bedingung von iterate-until')
+        expect_option(INT, options, ':max', node, t)
         return args[0]
-    e = element_type(args[0], node, t)                                # the aggregates
+    e = element_type(args[0], argument(node, 0), t)            # the aggregates
     if head == 'count':
         return INT
     if head in ('any', 'all'):
-        t.expect(BOOL, e, node.line, head)
+        t.expect(BOOL, e, argument(node, 0), head)
         return BOOL
-    t.expect(t.var(node.line, number=True), e, node.line, head)
-    t.expect(e, options.get(':else', e), node.line, ':else')
-    return e
+    fits = t.expect(t.var(node.line, number=True), e, argument(node, 0), head)
+    expect_option(e, options, ':else', node, t)
+    return e if fits else ANY                                         # TYPE-30
 
 
 def items_type(args, node, t):
     """A list written out: its elements have one type (COLL-05), and a function is no element (FN-27)."""
-    e, items = t.var(node.line), node.items[1:] if node.open == '(' else node.items
+    items = node.items[1:] if node.open == '(' else node.items
+    e = t.var(node.line, left=None if items else 'empty')
     t.unknown_beside(items, node.line, 'die Elemente der Liste')
     for a, item in zip(args, items):
-        t.expect(e, a, item.line, 'ein Element der Liste')
-    no_function(list_type(e), node, t, 'E-FUNKTION-02', 'hat eine Funktion als Element')
+        if t.expect(e, a, item, 'ein Element der Liste'):
+            no_function(a, item, t, 'E-FUNKTION-02', e)
     return list_type(e)
 
 
@@ -257,24 +272,24 @@ TYPERS['['] = lambda node, t: items_type([type_of(item, t) for item in node.item
 def type_append(args, node, t):
     """append: a collection to a list or a pool, both of one element type (COLL-22, COLL-24, COLL-27)."""
     xs, ys = args
-    e = element_type(xs, node, t)
-    t.expect(e, element_type(ys, node, t), node.line, 'die Elemente von append')
-    return xs
+    e = element_type(xs, argument(node, 0), t)
+    t.expect(e, element_type(ys, argument(node, 1), t), argument(node, 1), 'die Elemente von append')
+    return same_collection(xs, node, t)
 
 
 def type_pool(node, t):
     """pool: its type first, :capacity an Int, :init a function of the place (COLL-14); it carries values of a fixed size (COLL-15)."""
-    got = take(node, t, (':capacity',))
-    if got is None or len(node.items) < 2:
-        return ANY                                        # E-AUFRUF-01 (take)
-    args, options = got
-    if not written_type_arg(node.items[1], t):
-        t.report('E-TYP-03', node.line, 'am Kopf des Pools steht kein Typ')
-        return ANY
-    e = type_from(node.items[1], t)
-    fixed_size(e, node, t)
-    t.expect(INT, options.get(':capacity', INT), node.line, ':capacity')
-    t.expect(fn_type([INT], e), options.get(':init', fn_type([INT], e)), node.line, ':init')
+    got, e = take(node, t, (':capacity',)), ANY
+    if len(node.items) > 1 and written_type_arg(node.items[1], t):
+        e = type_from(node.items[1], t)
+        fixed_size(e, node.items[1], t)
+    elif got is not None:
+        t.report('E-TYP-03', node.items[1].line, 'am Kopf des Pools steht kein Typ')
+    if got is None:
+        return Con('Pool', (e,))                          # E-AUFRUF-01 (take), which says nothing against its type (TYPE-30)
+    options = got[1]
+    expect_option(INT, options, ':capacity', node, t)
+    expect_option(fn_type([INT], e), options, ':init', node, t)
     for option, words in ((':domain', (':cpu', ':gpu')), (':overflow', (':ring',))):             # T4: which keywords, the library says
         given = call_parts(node)[1].get(option)
         if given is not None and text_of(given) not in words:
@@ -321,7 +336,7 @@ Ein Argument zu viel passt nicht zu den Parametern; was es enthält, liest der P
 ([('E-AUFRUF-01', 1)], ['library: Name y in Zeile 1'])
 ```
 
-Nach `E-AUFRUF-01` legt ein Argument oder eine Angabe zu viel keinen Typ mehr fest; die Argumente an ihrer Stelle prüft der Prüfer weiter:
+Nach `E-AUFRUF-01` legt ein Argument oder eine Angabe zu viel keinen Typ mehr fest ([[FIND-13]]), und kein Argument prüft der Prüfer gegen seinen Parameter ([[FIND-16]]):
 
 ```fuga finding=E-AUFRUF-01@1
 (range 3 [])
@@ -345,7 +360,7 @@ Ebenso ein Aufruf, an dem noch alles fehlt; an `iterate-until` fehlt daneben `:m
 (range 3 :foo [])
 ```
 
-```fuga finding=E-AUFRUF-01@1,E-TYP-09@1
+```fuga finding=E-AUFRUF-01@1
 (range 2.5 [])
 ```
 
@@ -447,16 +462,20 @@ def bound_expression(node, facts):
 
 
 def built_in(node, facts):
-    """The operation a call calls, where no binding hides its name; None for anything else."""
-    if is_call(node) and not bound_here(node.items[0], facts):
+    """The operation a call calls, where no binding hides its name; None for anything else, also for a form that is not
+    written as it must be and where the checker does not look (unchecked)."""
+    if is_call(node) and not bound_here(node.items[0], facts) and not unchecked(node, facts, node.items[0].text in SCANNERS):
         return node.items[0].text
     return None
 
 
 def kinds_of(node, facts, seen=()):
-    """The kinds a collection here may have, 'list', 'seq', 'pool' or 'gpu-pool', as far as the text shows them; None where it does not."""
+    """The kinds a collection here may have, 'list', 'seq', 'pool' or 'gpu-pool', as far as the text shows them; None where it
+    does not, and nothing at a form that is like a hole (FIND-12)."""
     if node.path in seen:
         return {None}
+    if unchecked(node, facts):
+        return set()
     seen += (node.path,)
     if isinstance(node, Seq) and node.open == '[':
         return {'list'}
@@ -891,8 +910,11 @@ class Following:
                            for e in args[1:] if isinstance(e, Seq) and len(e.items) == 2])
         given = self.each(args, names, way)
         if known is None:
-            words = {a.text: s for a, s in zip(args, given[1:]) if is_keyword(a)}
-            return self.call(self.name(head, names), {**dict(enumerate(given)), **words}, node, way)
+            parts, shapes = call_parts(node), {a.path: s for a, s in zip(args, given)}
+            if parts is None:
+                return UNSEEN                            # E-AUFRUF-01 (DEFOP-34)
+            given = {k: shapes[a.path] for k, a in [*enumerate(parts[0]), *parts[1].items()]}
+            return self.call(self.name(head, names), given, node, way, written=True)
         if known == 'if' and len(given) == 3:
             return one_of(given[1:])
         if known in LAST and given:
@@ -942,8 +964,9 @@ class Following:
             self.call(s, {i: inside for i in range(len(given))}, node, way)
         return first if name == 'filter' else Shape(inside=inside)
 
-    def call(self, called, given, node, way):
-        """What a call of these functions gives, for the arguments by position and by word."""
+    def call(self, called, given, node, way, written=False):
+        """What a call of these functions gives, for the arguments by position and by word. Where the program writes the
+        call and they do not fit the parameters, nothing arrives there (FIND-16)."""
         results, here = [], way + (node.path,)
         for path, around in called.functions:
             if path is None:
@@ -953,6 +976,9 @@ class Following:
             f, inner = node_at(self.facts, path), way if lies_in(path, node.path) else here
             places, defaults = parameter_places(f)
             taken = {**{i: self.follow(e, {}, way) for i, e in defaults.items()}, **{places[k]: s for k, s in given.items() if k in places}}
+            if written and (len(taken) < len(places) or any(k not in places for k in given)):
+                results.append(UNSEEN)
+                continue
             names = {**dict(around), **{(path, i): handed(s, None, here) for i, s in taken.items()}}
             key, again = (path, frozenset(names.items())), [call for call in self.open if call[0][0] == path]
             same = [call for call in again if call[0] == key]
@@ -991,10 +1017,10 @@ def seq_ways(node, facts):
     return [way for way, s in ways.items() if True in s.kinds]
 
 
-def seq_lines(collection, node, facts):
+def seq_lines(collection, line, facts):
     """Where the checker reports what is an error over a Seq (COLL-69): in the line of the call that passes the Seq on, and
-    in the line of the node where no call does."""
-    return sorted({node.line if call is None else node_at(facts, call[-1]).line for way in seq_ways(collection, facts)
+    in this line where no call does."""
+    return sorted({line if call is None else node_at(facts, call[-1]).line for way in seq_ways(collection, facts)
                    for call in following(facts).at[collection.path][way].passed})
 ```
 

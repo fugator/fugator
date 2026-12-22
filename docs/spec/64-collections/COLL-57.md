@@ -100,7 +100,8 @@ def index_with_state(facts):
         pairs, options, body = each_parts(node)
         if ':key' in options or None not in [fixed_length(c, facts) for name, c in pairs] or not has_state(node, facts):
             continue
-        kind = known(node, kinds_in(node, facts), facts)[0]
-        if kind in ('list', 'seq') or shows_events(pairs[0][1], facts):
-            yield Finding('W-ZUSTAND-02', node.line, 'Zustand im Körper, und die Länge der Sammlung steht nicht fest; ohne :key hängt er am Index')
+        with place(facts):
+            kind = known(node, kinds_in(node, facts), facts)[0]
+            if kind in ('list', 'seq') or shows_events(pairs[0][1], facts):
+                yield Finding('W-ZUSTAND-02', node.line, 'Zustand im Körper, und die Länge der Sammlung steht nicht fest; ohne :key hängt er am Index')
 ```

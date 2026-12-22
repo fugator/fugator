@@ -56,12 +56,12 @@ library_calls('project')
 def type_project(node, t):
     parts = named_call('project', node, t, 2, (), (':camera',))
     if parts is None:
-        return ANY
+        return option(HIT)
     (p, e), options = parts
-    t.expect(VEC2, type_of(p, t), p.line, 'der Punkt von project')
-    t.expect(POSE, type_of(e, t), e.line, 'die Pose von project')
+    t.expect(VEC2, type_of(p, t), p, 'der Punkt von project')
+    t.expect(POSE, type_of(e, t), e, 'die Pose von project')
     if ':camera' in options:
-        t.expect(CAMERA, type_of(options[':camera'], t), node.line, ':camera von project')
+        t.expect(CAMERA, type_of(options[':camera'], t), options[':camera'], ':camera von project')
     return option(HIT)
 
 

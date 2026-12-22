@@ -46,12 +46,12 @@ Beide geben eine `Color`:
 library_calls('rgb')
 
 
+ALWAYS.update({'rgb': COLOR, 'rgba': COLOR})
+
+
 @typer('rgb')
 def type_rgb(node, t):
-    args = library_types('rgb', node, t, 3, 3)
-    for a in args or ():
-        t.expect(FLOAT, a, node.line, 'rgb')
-    return COLOR if args is not None else ANY
+    return library_placed('rgb', node, t, 3, 3, (FLOAT,) * 3)
 
 
 @form('rgb')

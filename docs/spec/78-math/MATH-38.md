@@ -51,14 +51,14 @@ Die Zahl der Oktaven steht hinter ihrem Namen, nicht als zweites Argument ([[MAT
 ```python
 @typer('fbm')
 def type_fbm(node, t):
-    found = named_types('fbm', node, t, 1, (':seed', ':octaves'))
-    if found is None:
-        return ANY
-    (p,), options = found
-    seed_type('fbm', options, node, t)
-    octaves_type(options, node, t)
-    waiting_type(node, t, [p], lambda: vector_type('fbm', [p], node, t))
-    return FLOAT
+    args = named_types('fbm', node, t, (ANY,), {':seed': INT, ':octaves': INT})
+    if args:
+        alone = Seq('(', (node.items[0], call_parts(node)[0][0]), node.line, node.path)
+        waiting_type(alone, t, args[:1], lambda: vector_type('fbm', args[:1], alone, t))
+    return always('fbm', args, t)
+
+
+ALWAYS['fbm'] = FLOAT
 
 
 def octaves_sum(p, seed, n):

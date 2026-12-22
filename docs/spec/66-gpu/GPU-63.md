@@ -69,7 +69,7 @@ def state_over_a_seq_on_the_gpu(facts):
         lines = set()
         for name, collection in each_parts(node)[0] if reached and has_state(node, facts) else []:
             ways = seq_ways(collection, facts)
-            lines |= set(seq_lines(collection, node, facts)) if None in reached else set()
+            lines |= set(seq_lines(collection, node.line, facts)) if None in reached else set()
             lines |= {entry(way, facts).line for way in ways if entry(way, facts) is not None}
         for line in sorted(lines - {None}):
             yield Finding('E-GPU-15', line, 'Zustand im Körper eines for-each über eine Seq geht nur auf der CPU')

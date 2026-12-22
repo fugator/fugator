@@ -1,0 +1,153 @@
+---
+type: rule
+id: FIND-12
+title: "Eine falsch geschriebene Form ist ein Loch"
+status: decided
+decisions:
+  - "[[ADR-0109]]"
+implementation: "`apart` und `nameless` in [[20-expressions]]; der Typ ist `ANY` ([[54-types]])"
+---
+# FIND-12 Eine falsch geschriebene Form ist ein Loch
+
+> Eine falsch geschriebene Form und jeder Gebrauch des Namens, den sie nennt, gelten dem Prüfer wie ein Loch.
+
+Satz S5d zu P5 ([[ADR-0109]]). Ein Loch passt an jede Stelle ([[TYPE-06]]). Kein zweiter Befund sagt, dass das `if` keine Zahl ist:
+
+```fuga finding=E-FORM-02@1
+(+ (if true) 1)
+```
+
+Ein Loch legt auch nicht fest, welchen Typ der Parameter von `f` hat. Das tut `(f 1)`, und `true` und `false` passen nicht dazu:
+
+```fuga finding=E-FORM-02@2,E-TYP-10@4,E-TYP-10@5
+(let [f (fn [x] 1)]
+  (+ (f (if true))
+     (+ (f 1)
+        (+ (f true)
+           (f false)))))
+```
+
+`f` ist falsch geschrieben, und sein Aufruf bekommt keinen Befund, gleich mit welchen Argumenten; was in den Argumenten steht, prüft der Prüfer weiter:
+
+```fuga finding=E-FORM-03@1
+(defop f [x] -> Int 1)
+(not (f 1 2 3))
+```
+
+```fuga finding=E-FORM-03@1,E-TYP-09@2
+(defop f [x] -> Int 1)
+(f (+ true 1))
+```
+
+Auch ob `f` Events liest oder gibt ([[EVERY-11]]), weiß der Prüfer nicht, und er fragt nicht danach:
+
+```fuga finding=E-FORM-03@1
+(defop f [x] -> Int 1)
+(every-when true (f 1))
+```
+
+Ebenso, wenn nur sein `:where` falsch geschrieben ist:
+
+```fuga finding=E-FORM-03@1
+(defop f [(x t)] -> Int :where [(Eq)] 1)
+(not (f 1 2))
+```
+
+Ein falsch geschriebenes Interface verlangt nichts, und keine Instanz passt nicht zu ihm; ihre Körper prüft der Prüfer:
+
+```fuga finding=E-FORM-03@1
+(definterface Form)
+(derive Form Bool)
+(defop f [(x t)] -> Int :where [(Form t)] 1)
+(f 1)
+```
+
+```fuga finding=E-FORM-03@1,E-TYP-09@3
+(definterface Form)
+(instance Form Float (flaeche [x] (* x x)))
+(instance Form Bool (flaeche [x] (+ true 1)))
+2
+```
+
+Auch ein Typ, dessen Definition falsch geschrieben ist, passt an jede Stelle, und der Prüfer hält nicht an ihm an:
+
+```fuga finding=E-FORM-03@1
+(defrecord Punkt x)
+(defop f [(p Punkt)] -> Int 1)
+(f 2)
+```
+
+Ebenso ein `Stored`, dem eine Angabe fehlt oder dessen Angaben nicht stimmen, auch wenn sein `:type` dasteht ([[STORE-09]], [[STORE-10]], [[STORE-11]]). Im dritten Programm ist offen, welches der beiden `Stored` gemeint ist:
+
+```fuga finding=E-FORM-03@1
+(Stored n :type Int)
+(not (stored n))
+```
+
+```fuga finding=E-FORM-03@1
+(Stored n :type Int :else 0 :file 3)
+(not (stored n))
+```
+
+```fuga finding=E-FORM-03@1,E-NAME-02@2
+(Stored n :type Int :else 0 :const true)
+(Stored n :type Int :else 0)
+(not (stored n))
+```
+
+Auch was für eine Sammlung sie ist, sagt eine falsch geschriebene Form nicht ([[COLL-65]], [[COLL-13]]):
+
+```fuga finding=E-FORM-02@1
+(append (if true (range 3)) [2])
+```
+
+```fuga finding=E-FORM-02@1
+(for-each [x (if true (range 3)) :key x] (prev x 0))
+```
+
+Ein Leser einer Island mit einem Fehler im Kopf bekommt keinen Befund, auch nicht für einen Ausgang, den ihr Kopf nicht nennt ([[PORT-18]]):
+
+```fuga finding=E-FORM-03@1
+(defisland z :tick 60 :resume :out [(n Int :init 0)] (send 1 -> n))
+(port z n)
+```
+
+```fuga finding=E-FORM-03@1
+(defisland z :tick 60 :resume 3 :out [(n Int :init 0)] (send 1 -> n))
+(port z m)
+```
+
+Auch ein Rechenzeichen, das nicht so geschrieben ist, wie es muss, ändert an Zahlen nichts. Ob es ein eigenes ist und für welche Typen, zeigt erst die Reparatur; ein Aufruf mit einem eigenen Typ gilt darum wie ein Loch ([[FIND-12]]), und `E-NAME-04` kommt nicht dazu. Hier fehlt der Pfeil; dass `(+ 1 true)` falsch ist, bleibt:
+
+```fuga finding=E-FORM-03@2,E-TYP-09@4
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] Meter a)
+(+ (Meter :wert 1.0) (Meter :wert 2.0))
+(+ 1 true)
+```
+
+Ebenso, wo ein Parameter falsch geschrieben ist, wo ein Zeichen an der falschen Stelle steht und wo der Typ falsch geschrieben ist, für den es ist:
+
+```fuga finding=E-FORM-03@2
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter Float)] -> Meter a)
+(+ (Meter :wert 1.0) (Meter :wert 2.0))
+```
+
+```fuga finding=E-FORM-04@2
+(defrecord Meter (wert Float))
+(let [] (defop + [(a Meter) (b Meter)] -> Meter a))
+(+ (Meter :wert 1.0) (Meter :wert 2.0))
+```
+
+```fuga finding=E-FORM-03@1
+(defrecord Meter wert Float)
+(defop + [(a Meter) (b Meter)] -> Meter a)
+(+ (Meter :wert 1.0) (Meter :wert 2.0))
+```
+
+```fuga finding=E-FORM-03@1,E-FORM-03@2
+(defop + [(a Meter) (b Meter)] Meter a)
+(defop + [(a Meter) (b Meter)] Meter a)
+(+ 1 2)
+```

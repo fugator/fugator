@@ -48,8 +48,7 @@ def scan_raster_call(node, scope, owner, facts):
     head = node.items[0].text
     parts = call_parts(node)
     if parts is None or len(parts[0]) != CALLS[head][0] or set(parts[1]) - set(CALLS[head][1]):
-        leave_open(facts, 'raster-signatures', f'{head} in Zeile {node.line} mit anderen Argumenten oder Angaben')
-        return
+        return unread(node, scope, facts, 'raster-signatures', f'{head} in Zeile {node.line} mit anderen Argumenten oder Angaben')
     facts.note(head, node)
     if head == 'generate':
         facts.note('delegates', parts[0][1].path)

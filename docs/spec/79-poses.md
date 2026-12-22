@@ -80,14 +80,8 @@ def fixed_call(head, wants, result):
     """A name of this chapter whose arguments have these types, in their order, and whose call has this type."""
     library_calls(head)
     TAKES[head] = wants
-
-    def typed(node, t):
-        def check(args):
-            for want, got, a in zip(wants, args, node.items[1:]):
-                t.expect(want, got, a.line, head)
-            return result
-        return library_typed(head, node, t, len(wants), len(wants), check)
-    TYPERS[head] = typed
+    ALWAYS[head] = result
+    TYPERS[head] = lambda node, t: library_placed(head, node, t, len(wants), len(wants), wants)
 
 
 def first_value(text):

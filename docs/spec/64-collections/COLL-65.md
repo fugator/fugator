@@ -39,6 +39,14 @@ Als Angehängtes ist eine `Seq` erlaubt, und gespeichert ist sie eine Liste ([[C
 (let [xs (prev xs (range 3))] (append xs [9]))
 ```
 
+Falsch ist das Ziel, also steht der Befund dort ([[FIND-07]]):
+
+```fuga finding=E-SAMMLUNG-08@2
+(append
+  (range 3)
+  [1])
+```
+
 ## Modell
 
 Wo eine `Seq` ankommt, leitet der Prüfer ab, auch an einem Parameter ([[COLL-69]]) und an einem `if`, dessen einer Zweig eine gibt ([[COLL-70]]; Abschnitt „Wo eine `Seq` ankommt“ in [[64-collections]]).
@@ -48,8 +56,9 @@ Wo eine `Seq` ankommt, leitet der Prüfer ab, auch an einem Parameter ([[COLL-69
 def append_to_seq(facts):
     for node in facts.notes.get('operations', []):
         args = call_parts(node)[0]
-        for line in seq_lines(args[0], node, facts) if node.items[0].text == 'append' and args else []:
-            yield Finding('E-SAMMLUNG-08', line, 'eine Seq als Ziel von append; sie erst an eine leere Liste hängen')
+        with place(facts):
+            for line in seq_lines(args[0], args[0].line, facts) if node.items[0].text == 'append' and args else []:
+                yield Finding('E-SAMMLUNG-08', line, 'eine Seq als Ziel von append; sie erst an eine leere Liste hängen')
 ```
 
 Ein Ziel, das nur ein Zweig zur `Seq` macht, und ein Parameter, den das Programm neben einer `Seq` hat:

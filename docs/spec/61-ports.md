@@ -41,8 +41,7 @@ def option(pairs, word):
 def scan_read(node, scope, owner, facts, count, key):
     parts = read_parts(node, count)
     if parts is None:
-        leave_open(facts, 'signatures', f'Zeile {node.line}: das Lesen ist nicht als (port q n angaben…) oder (control c angaben…) geschrieben')
-        return
+        return unread(node, scope, facts, 'signatures', f'Zeile {node.line}: das Lesen ist nicht als (port q n angaben…) oder (control c angaben…) geschrieben')
     facts.note(key, node)
     if option(parts[1], ':init') is not None:
         scan(option(parts[1], ':init'), scope, owner, facts)
@@ -542,10 +541,10 @@ def all_read(pairs):
 
 
 def events_read(node, heads):
-    """Does this read of a port give events? None where it is not written so: there the model does not see it."""
+    """Does this read of a port give events? One that is not written so is like a hole (FIND-12)."""
     parts = read_parts(node, 2)
     if parts is None:
-        return None
+        return False
     (q, n), pairs = parts
     entry = output_of(heads, q.text, n.text)
     return entry is not None and (is_events(entry) or all_read(pairs))
@@ -557,6 +556,8 @@ def either(found):
 
 def has_events(node, facts, heads, seen=()):
     """True if the value of this expression is events, False if it is not, None if the model does not see it."""
+    if unchecked(node, facts):
+        return False                                     # like a hole (FIND-03, FIND-12)
     head = node.items[0].text if is_call(node) else None
     if head == 'port':
         return events_read(node, heads)
@@ -580,6 +581,8 @@ def bound_events(b, facts, heads, seen):
         return is_events(entry) or all_read(entry.options)
     if b in seen:
         return False                                     # back on its own way, as through (prev n 0) to n: no events but what the rest gives
+    if owner.path in facts.notes.get('apart', {}):
+        return False                                     # like a hole: the form is not written as it must be (FIND-12)
     head = owner.items[0].text if is_call(owner) else None   # a branch of a match has its pattern first
     if bound_by_let(b, facts):
         return has_events(let_parts(owner)[1][b.index], facts, heads, seen + (b,))
@@ -602,7 +605,7 @@ def events_in_every_when(facts):
         if True in found:
             yield Finding('E-TAKT-01', w.line, 'im Körper eines every-when liest der Tick Events; sammle sie außen')
         elif None in found:
-            not_modelled('signatures', f'ob der Körper des every-when in Zeile {w.line} Events liest')
+            leave_open(facts, 'signatures', f'ob der Körper des every-when in Zeile {w.line} Events liest')
 ```
 
 Über Events ist jeder solche Zustand ein Fehler ([[EACH-31]], [[EACH-32]]), auch mit `:key`. Ob eine Sammlung Events sind, sagt der Text, wo der Prüfer ihm folgen kann: an einem Leser, am Namen eines Eingangs oder eines `let`, an den Zweigen eines `if` oder `match`, am letzten Ausdruck eines `let`, am letzten Schritt einer Kette und an der Sammlung eines `for-each` ([[EACH-03]]). An allem anderen, auch an einem Feld, sagt es der Typ ([[54-types]]), und wo der Prüfer ihn nicht kennt, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Eine Lücke bleibt: Einen Leser typt der Prüfer nicht, und der Typ eines `for-each` darüber sagt `List`. Reicht erst ein Aufruf solche Events weiter, wie `(f)` mit `(fn [] (for-each [y (port takt e)] 1))` hinter `f`, rechnet das Modell den Zustand, statt ihn zu melden, bis die Leser einen Typ haben. Mehrere Zustände in einer Zeile sind für jede der zwei Regeln ein Befund.
@@ -726,6 +729,19 @@ Die Typen der Parameter liest der Prüfer nicht (Kasten `signatures`). Ob `x` Ev
 (+ (count (port takt e)) (g 1))
 ```
 
+Ein Leser, der nicht so geschrieben ist, wie das Kapitel ihn liest, gilt wie ein Loch ([[FIND-12]]); über ihm meldet der Prüfer weder Zustand aus Nachrichten noch Zustand über Events:
+
+```fuga clean open=signatures
+(Pen stift)
+(let [s (+ (prev s 0) (count (port stift)))]
+  s)
+```
+
+```fuga clean open=signatures
+(for-each [e (port takt)]
+  (let [s (+ (prev s 0) 1)] s))
+```
+
 ## Zustand aus Nachrichten von außen
 
 Logik mit Zustand über Nachrichten von außen steht auf oberster Ebene einer Island auf dem Raster (kern 7 Nr. 11); in einem Zweig oder im Bildtakt gibt `check` einen Hinweis ([[ISLAND-37]] bis [[ISLAND-39]] in [[60-islands]]). Von außen kommen die Events eines Geräts ([[72-sources]]); eine Island des Programms, `main` und `show` mit ihren Controls und Triggern sind keine Quelle von außen. Andere Deklarationen wie `WebSocket`, `OscIn` oder `Tracker` kennt das Modell nicht und hält vorher an (Kasten `library`).
@@ -843,9 +859,10 @@ def outside_state_hint(facts):
     found, unclear = outside_state(facts, island_heads(facts.top))
     for n in unclear:
         if hinted_place(n, facts):
-            not_modelled('signatures', f'ob der Ausdruck in Zeile {n.line} Events von außen liest')
-    for line in sorted({n.line for n in found if hinted_place(n, facts)}):
-        yield Finding('W-HINWEIS-20', line, 'Zustand aus Nachrichten von außen in einem Zweig oder im Bildtakt; er gehört auf die oberste Ebene einer Island auf dem Raster')
+            leave_open(facts, 'signatures', f'ob der Ausdruck in Zeile {n.line} Events von außen liest')
+    for n in found:                                      # each place once, also several in a line (FIND-06)
+        if hinted_place(n, facts):
+            yield Finding('W-HINWEIS-20', n.line, 'Zustand aus Nachrichten von außen in einem Zweig oder im Bildtakt; er gehört auf die oberste Ebene einer Island auf dem Raster')
 ```
 
 ## Der Lauf der Islands

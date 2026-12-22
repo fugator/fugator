@@ -152,8 +152,8 @@ def named_call(head, node, t, positional, required, optional):
     parts = call_parts(node)
     if (parts is None or len(parts[0]) != positional or set(parts[1]) - set(required) - set(optional)
             or set(required) - set(parts[1])):
-        t.report('E-AUFRUF-01', node.line, f'{head} mit Argumenten, die nicht zu seinen Parametern passen')
-        t.give_up(*[type_of(a, t) for a in node.items[1:] if not is_keyword(a)])
+        t.miscalled(node, f'{head} mit Argumenten, die nicht zu seinen Parametern passen')
+        each_alone([a for a in node.items[1:] if not is_keyword(a)], t)
         return None
     return parts
 ```

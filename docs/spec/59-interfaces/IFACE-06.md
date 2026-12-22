@@ -6,7 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0063]]"
   - "[[ADR-0080]]"
-implementation: "`interface_parts`, `instance_parts`, `derive_parts` und `where_written` in [[59-interfaces]]; den Befund gibt [[FORM-01]]"
+implementation: "`interface_parts`, `instance_parts`, `derive_parts` und `where_fault` in [[59-interfaces]]; den Befund gibt [[FORM-01]]"
 ---
 # IFACE-06 Die Schreibweise von Interface, Instanz und derive
 
