@@ -228,6 +228,17 @@ Ein Control, das das Programm nicht deklariert, ist kein Ausgang von `show`, und
 (control c)
 ```
 
+Ein Eingang mit `:from` liest die Island, die er nennt, auch wenn ein Control so heißt wie er. Mit `:read :all` zählt `b` in jedem Tick, was `a` seit dem vorigen Tick von `b` sandte ([[PORT-03]]), 0, 2 und 2; `main` liest jeweils, was `b` im Tick davor sandte:
+
+```fuga clean value=0,0,2
+(Control n :default 0.5)
+(defisland a :tick 120 :out [(n Int :init -1)]
+  (let [k (+ (prev k -1) 1)] (send k -> n)))
+(defisland b :tick 60 :in [(n Int :from a :read :all)] :out [(m Int :init 0)]
+  (send (count n) -> m))
+(port b m)
+```
+
 Ein Leser liest den Ausgang einer Island. Für die Regeln unten findet der Prüfer zu jedem Leser den Eintrag, den er liest, und zu jedem Namen, was an seiner Stelle steht.
 
 ```python

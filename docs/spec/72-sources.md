@@ -164,7 +164,12 @@ AFTER.append(option_stops)
 (Control hell :default 0.5 :range [0 (port a n)])
 ```
 
-Den `:default`, die Grenzen und `:slew` rechnet der Prüfer, wo ihre Typen passen ([[SRC-12]], [[SRC-13]], [[SRC-17]]); `numbers_of` gibt ihre Werte oder nichts. Wo `:range` oder `:slew` steht, ist der `:default` eine Zahl; sonst hält das Modell an.
+Den `:default`, die Grenzen und `:slew` rechnet der Prüfer, wo ihre Typen passen ([[SRC-12]], [[SRC-13]], [[SRC-17]]); `numbers_of` gibt ihre Werte oder nichts. Wo `:range` oder `:slew` steht, ist der `:default` eine Zahl; sonst hält das Modell an. Ohne beide kann er auch etwas anderes sein, etwa ein `Bool`:
+
+```fuga clean value=true,true,true
+(Control an :default true)
+(control an)
+```
 
 ```python
 def numbers_of(node, facts):
