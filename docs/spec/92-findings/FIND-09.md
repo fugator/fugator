@@ -26,7 +26,20 @@ Satz S5a zu P5 ([[ADR-0109]]). Falsch geschrieben heißt `E-FORM-02`, `E-FORM-03
 ```
 
 ```fuga finding=E-FORM-03@1,E-TYP-09@1
+(every-when (+ true 1))
+```
+
+```fuga finding=E-FORM-03@1,E-TYP-09@1
 (every (+ 1 true))
+```
+
+Bei `|>` sind es der Wert vorn und die Argumente in den Schritten; der letzte Schritt hier ist kein Aufruf ([[DEFOP-31]]):
+
+```fuga finding=E-FORM-03@1,E-TYP-09@2,E-TYP-09@3
+(|> 1
+  (count [(not 1)])
+  (count [(+ true 1)] 2)
+  3)
 ```
 
 „Jeden für sich“ heißt: Die Form erwartet von ihren Teilen nichts mehr. Dass `1` keine Bedingung ist, kommt nicht dazu, denn vielleicht fehlt gerade die Bedingung:

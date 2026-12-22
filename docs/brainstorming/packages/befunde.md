@@ -735,3 +735,69 @@ Zu P1 kommt eine Karte, wenn du so weit bist. Willst du zu einem anderen Punkt e
 Auf die Karte „Soll ein Fehler auch gelten, wenn das Modell woanders im Programm anhält?“ hast du am 22.12.2026 um 16:26:04 UTC „A: Ja, der Fehler gilt“ gewählt (empfohlen). Auf der Karte stand dazu: „(let [a (+ b 1.0) b (* a 0.5)] (output main (fill (rel 1.0) a))): Du siehst den Kreis a, b sofort, auch wenn das Modell fill noch nicht ganz kennt.“ Die andere Antwort war „B: Nein, der Halt geht vor“. Als du gewählt hast, stand kein Nachtrag in diesem Dokument; es galt der Stand 80634d7.
 
 Damit gehen S1a bis S1d so in den Bau, wie sie oben stehen. Kein Satz ändert sich, und eine weitere Karte hat das Paket nicht. Die Punkte P2 bis P9 entscheidet dein Merge.
+
+## Nachtrag vom 22.12.2026, 17:30 UTC: was der Bau an den Sätzen ändert
+
+Du hast am 22.12.2026 um 16:28:22 UTC „Ja, bauen“ gewählt, auf die Karte „Soll ich das Paket "Befunde bei mehreren Fehlern" (PR 366) jetzt bauen?“. Beim Bau zeigten sich an einigen Stellen Lücken in den Sätzen, und zwei Sätze widersprachen einem entschiedenen Text oder reichten nicht weit genug. Alles hier ändert nur Zahl, Zeile oder Code der Meldungen; ob ein Programm falsch ist, ändert sich nur bei S5f (unten) und bei S1d (oben, P1-f). Eine Karte bekommt darum nichts davon ([[ADR-0079]] Satz 1). Dein Merge entscheidet es, und bis dahin kannst du zu jedem Punkt etwas anderes sagen.
+
+### Zwei Sätze, anders als oben
+
+S2d, die neue Fassung ersetzt die alte:
+
+> S2d: Ein Gebrauch, der `E-NAME-01` bekommt, und jeder Gebrauch eines Namens, der auf einem Kreis liegt oder im selben `let`, unter denselben Parametern, im selben `for-each` oder im selben Muster mehr als einmal gebunden ist, gilt für die Typen wie ein Loch.
+
+- „Der vor der Bindung seines Namens steht“ traf auch `(prev n 0)` vor `n`, und das ist richtig geschrieben. Gemeint war der Gebrauch, der schon seinen Befund hat.
+- Das Muster fehlte: In `(match (P 1 true) ((P a a) (+ a 1.5)))` ist `a` zweimal gebunden (`E-NAME-02`), und ob `a` das `Int` oder das `Bool` ist, weiß niemand.
+- „Zweimal“ heißt jetzt „mehr als einmal“, damit auch ein dreimal gebundener Name dazugehört.
+
+S2f, die neue Fassung ersetzt die alte:
+
+> S2f: `W-ZUSTAND-…` und `W-HINWEIS-…` stehen an jeder Form, zu der sie etwas sagen, je Form einmal und auch mehrmals in einer Zeile; nur `W-HINWEIS-13` und `W-HINWEIS-14` stehen je Zeile einmal.
+
+- Für diese zwei sagt [[ADR-0070]] schon: „Je Zeile kommt ein Hinweis.“ Das habe ich beim Schreiben von P2-j übersehen. **P2-j ist damit falsch:** Richtig ist `W-HINWEIS-13@2`, einmal, wie heute. In „Was der Bau ändert“ fällt der Satz „`W-HINWEIS-13` und `W-HINWEIS-14` kommen je Form statt je Zeile“ weg.
+
+### Vier Sätze mehr
+
+Ohne sie hinge ein Ergebnis weiter daran, wie der Prüfer gebaut ist.
+
+> S3c: Hat ein Ausdruck einen Befund der Typen, hat er trotzdem den Typ, den die Regel seiner Form auch ohne die falschen Teile nennt; nennt sie ihm keinen, gilt er wie ein Loch.
+
+> S3d: Passen in einer Rechnung zwei Zahlen nicht zueinander, hat sie den Typ der ersten; ist eines der Argumente keine Zahl, gilt sie wie ein Loch.
+
+Diese zwei gehören zu P2: Was wird aus einem Ausdruck, der schon seinen Fehler hat? `(= 1 true)` ist ein `Bool`, was auch immer seine Seiten sind; steht es an der Stelle einer Zahl, ist das ein zweiter Fehler, und er bleibt nach der Reparatur des ersten. `(+ 1.5 true)` dagegen könnte alles werden, und es kommt nichts dazu. S3d nimmt bei `(+ (count [1]) 2.5)` das `Int`, denn nach S4c ist das spätere Argument das falsche.
+
+> S4h: Bleibt ein Typ offen, ist das ein `E-TYP-01`, bei der ersten leeren Liste oder dem ersten `(None)`, deren Typ er ist, sonst beim ersten Aufruf, sonst beim ersten Parameter; was nur auf einen anderen offenen Typ wartet, bekommt keinen eigenen.
+
+S4h gehört zu P4: `(let [xs` ⏎ `(list)]` ⏎ `(count xs))` gibt `E-TYP-01@2`, an der leeren Liste. S4a sagt nur „wo beginnt, was falsch ist“, und bei einem Typ, den nichts festlegt, könnte das auch der Name oder das `count` sein.
+
+> S5f: Steht ein Ausdruck in einer falsch geschriebenen Form oder ist er ein Argument eines Aufrufs, der `E-AUFRUF-01` bekommt, ist es kein Fehler, dass nichts seinen Typ festlegt.
+
+S5f gehört zu P5: In `(if (list) 2)` und in `(count [1 2] (list))` bekäme das leere `(list)` sonst ein `E-TYP-01`, das mit der Reparatur der Form verschwindet. Das Programm bleibt falsch, es hat ja den Fehler der Form. Eine Meldung weniger gibt es auch, wo heute am `(list)` in `(entered? (list))` eine steht.
+
+### Beispiele im Vault, die sich ändern
+
+„Was der Bau ändert“ nannte eines. Es sind fünf in [[54-types]] und [[MOD-12]], und jedes folgt aus einem Satz:
+
+| Programm | vorher | jetzt | warum |
+| --- | --- | --- | --- |
+| `(let [f (fn [x] (count [x [x]]))]` ⏎ `(f 1))` | `E-TYP-10@1, E-TYP-09@2` | `E-TYP-10@1, E-TYP-07@2` | S3a: `f` erwartet eine Sammlung, und eine `1` neben einer Sammlung ist `E-TYP-07` |
+| `(not (filter 1 (fn [x] (x x))))` | `E-TYP-09@1` | `E-TYP-07@1` | S3a: `filter` erwartet eine Sammlung |
+| `(let [c (prev c` ⏎ `[])]` ⏎ `(count c))` | `E-TYP-01@1` | `E-TYP-01@2` | S4h, wie oben angekündigt |
+| `(let [n (sum (fn [y] 1))] n)` | `E-TYP-01@1, E-TYP-07@1` | `E-TYP-07@1` | S2a: Was in dem Fehler offen bleibt, gibt keinen zweiten |
+| `(match (Pause) ((Pause) 1) (_ 2))` in [[MOD-12]] | `E-NAME-06@3` | `E-NAME-06@3, E-NAME-06@3` | S2e: Der Name steht zweimal da |
+
+Im Korpus ändert sich neben `18-klang` eine zweite Zeile unter `expects` von ADR-0063: `korpus/fehler/F18-liste-im-gpu-koerper.fuga E-TYP-09@12` wird `@14`. Das `for-each` beginnt in Zeile 12, das falsche `(Boid2 …)` am Ende seines `let` in Zeile 14 (S4b, S4d).
+
+### Was der Bau dazu festlegt
+
+- **P2, Namen von Modulen.** `E-NAME-04`, `E-NAME-06` und `E-NAME-07` gab das Modell bei Modulen je Zeile einmal; nach S2e steht jeder an seiner Stelle.
+- **P2, `W-HINWEIS-03`** steht am Aufruf und dort einmal, auch wenn der Aufruf zwei Funktionen übergeht.
+- **P4, der Name in einer anderen Zeile als seine Klammer.** Bei einer Definition gilt die Zeile der Klammer (S4a). Das Modell nahm bei Records, Enums, Interfaces und Methoden die Zeile des Namens. Kein Beispiel zeigt einen Unterschied.
+- **P5, ein Interface.** Wer ein falsch geschriebenes `definterface` nennt, in `instance`, `derive` oder `:where`, bekommt nichts dazu (S5d). Was in den Methoden einer solchen Instanz steht, prüft der Prüfer.
+- **P5, die Fälle eines falsch geschriebenen `defenum`** sind nicht der Name, den es nennt. An `(Go)` hält das Modell an wie an jedem Namen, den es nicht kennt; ein zweiter Fehler wird daraus nicht (S1c).
+- **S2g, Kommas.** Die Erklärung oben sagt, Kommas zählten beim Vergleich der Startwerte nicht. Ein Komma ist in Fuga kein Leerraum, sondern ein Fehler beim Lesen (`E-BLATT-01`). Es zählen Leerraum und Kommentare nicht. Der Satz S2g bleibt.
+- **Ein Absturz weniger.** `(append [1] [2] [3])` ließ das Modell abstürzen; jetzt ist es `E-AUFRUF-01@1`.
+
+### S9 in den Beispielen
+
+Beispiele, die einen Fehler und einen Halt haben und bisher als Python-Sitzung standen, sind jetzt Blöcke `fuga`, damit auch die Engine sie sieht: bei [[LET-12]], [[NR-38]], [[DEFOP-17]], [[PURE-11]], [[PURE-19]], [[PURE-27]], [[PURE-33]], [[PURE-46]], [[PURE-57]], [[NR-80]], [[RASTER-32]], [[RASTER-34]] und in [[64-collections]]. Das Programm ist überall dasselbe. Zwei davon halten nicht mehr an: [[NR-38]], und das Beispiel bei [[DEFOP-06]], denn ein `defop` am falschen Ort vergibt nach S5c seinen Namen.

@@ -224,9 +224,9 @@ class Typing:
         return node
 
     def against(self, own, want, node):
-        """A type that something had before it was known turns out to be another: each part that does not fit is a
-        finding of the place that fixed it (expect), or at the node where no place did. What it returns: the pairs of
-        types that did fit, and the types of which nothing more is fixed after the finding."""
+        """A type that something had before it was known turns out to be another: a finding of the place that fixed it
+        (expect), or at the node where no place did; of two functions each parameter and the result by itself. What it
+        returns: the pairs of types that did fit, and the types of which nothing more is fixed after the finding."""
         by = None
         while isinstance(want, Var):
             by = want.by or by
@@ -234,7 +234,7 @@ class Typing:
                 break
             want = want.to
         own = resolved(own)
-        if by is None and isinstance(own, Con) and isinstance(want, Con) and own.name == want.name and len(own.args) == len(want.args) > 0:
+        if by is None and isinstance(own, Con) and isinstance(want, Con) and own.name == want.name == 'Fn' and len(own.args) == len(want.args):
             held, dropped = [], []
             for a, b in zip(own.args, want.args):
                 more = ([(a, b)], []) if unify(a, b, self.trail) else self.against(a, b, node)
@@ -415,7 +415,7 @@ def circled(b, t):
 
 def bound_twice_there(b, t):
     """Does the same let, for-each or pattern, or the same list of parameters, bind the name more than once?"""
-    if b in t.schemes or b in t.callers:                 # a definition on the top level, such as a case of an enum
+    if b in t.schemes:                                   # a definition on the top level, such as a case of an enum
         return False
     return sum(o.name == b.name and o.place == b.place and o.index is not None for o in t.facts.bindings) > 1
 
@@ -878,8 +878,7 @@ def no_function(got, node, t, code='E-FUNKTION-01'):
     element, no value in a cell and no payload (E-FUNKTION-02): the check waits until the type is known."""
     def ready():
         whole = seen(got, t)
-        return (not (isinstance(resolved(got), Var) and (resolved(got).use or resolved(got).of))    # a use of a name: known once its uses meet (TYPE-02)
-                and not isinstance(whole, Var) and (code == 'E-FUNKTION-01' or has_function(whole) or not open_vars(whole)))
+        return not isinstance(whole, Var) and (code == 'E-FUNKTION-01' or has_function(whole) or not open_vars(whole))
 
     def check():
         whole = seen(got, t)

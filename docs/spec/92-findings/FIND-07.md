@@ -56,4 +56,20 @@ Bei einer Definition ist es ihre Klammer, auch wo der Name in der nächsten Zeil
 (f)
 ```
 
+Den Namen einer Form darf auch eine Definition nicht nehmen, und dort sagt [[LET-10]] die Zeile selbst: am Namen. Bei einem Record steht daneben der Befund aus [[REC-13]], an der Klammer:
+
+```fuga finding=E-NAME-04@2
+(defop
+  if
+  [] -> Int 1)
+2
+```
+
+```fuga finding=E-NAME-04@1,E-NAME-04@2
+(defrecord
+  if
+  (x Int))
+2
+```
+
 Was bei den Typen falsch ist, sagen [[TYPE-26]] bis [[TYPE-29]], beim Lesen [[READ-24]] und [[READ-25]], bei einem Kreis [[CYCLE-04]].

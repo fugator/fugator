@@ -39,3 +39,10 @@ Nennt sie keinen Namen, ist keiner vergeben:
 (defop [] -> Int 1)
 2
 ```
+
+```fuga finding=E-FORM-03@1,E-FORM-03@2,E-FORM-03@3
+(defop)
+(definterface)
+(defrecord)
+2
+```

@@ -57,3 +57,10 @@ Ebenso zwei gleiche Parameter und zwei gleiche Namen im `for-each` und im Muster
 (defenum Paar (P Int Bool))
 (match (P 1 true) ((P a a) (+ a 1.5)))
 ```
+
+Zwei Fälle desselben Namens zählt der Satz nicht auf ([[REC-14]]). `(A)` ist ein `E`, welcher von beiden es auch ist, und eine Zahl wird es mit keiner Reparatur:
+
+```fuga finding=E-NAME-02@1,E-TYP-09@2
+(defenum E (A) (A))
+(+ 1 (A))
+```
