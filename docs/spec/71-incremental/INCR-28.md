@@ -135,6 +135,35 @@ In der Funktion eines `fold` hat das Element die Rate der Sammlung, der Wert bis
   (sum [a]))))
 ```
 
+Liegt `now` in der Sammlung, haben beide die Rate. Liest die Funktion selbst `now`, hat sie nur `a`, denn dorthin geht ihr Wert:
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1,W-KOSTEN-02@2,W-KOSTEN-02@2,W-KOSTEN-02@3,W-KOSTEN-02@3
+(fold 0.0 [(seconds now)] (fn [a x] (+
+  (sum [x])
+  (sum [a]))))
+```
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@3,W-KOSTEN-02@3
+(fold 0.0 [1.0] (fn [a x] (+ (seconds now) (+
+  (sum [x])
+  (sum [a])))))
+```
+
+In der Funktion von `filter`, `find`, `find-last`, `remove-where` und `update-where` hat das Element die Rate der Sammlung. Liest die Sammlung `now`, stehen Hinweise in Zeile 1 an der Form und an der Liste, in Zeile 2 an `(sum [x])` und `[x]`; liest es nur die Funktion, steht einer an der Form:
+
+```pycon
+>>> def lines(text):
+...     return [f.line for f in every_tick(gather(read(text)))]
+>>> for form, more in ('filter', ''), ('find', ''), ('find-last', ''), ('remove-where', ''), ('update-where', ' (fn [x] x)'):
+...     print(form, lines(f'({form} [1.0 (seconds now)] (fn [x] (< 0.0\n (sum [x]))){more})'),
+...           lines(f'({form} [1.0 2.0] (fn [x] (< (seconds now)\n (sum [x]))){more})'))
+filter [1, 1, 2, 2] [1]
+find [1, 1, 2, 2] [1]
+find-last [1, 1, 2, 2] [1]
+remove-where [1, 1, 2, 2] [1]
+update-where [1, 1, 2, 2] [1]
+```
+
 Bekommt ein `fold` nichts, was eine Rate hat, haben auch die Parameter seiner Funktion keine:
 
 ```fuga clean
@@ -189,11 +218,11 @@ def every_tick(facts):
     """W-KOSTEN-02 where something that is not small has the rate "in jedem Tick" and computes outside the body of an
     every-when (INCR-30) and the start value of a prev: in each instance, by what it reads itself, or in some
     instance, where all run outside. A program that reads nothing with a rate of its own has no rate."""
-    if not parts_of(facts.top, facts, True)[0]:
+    if not parts_of(facts.top, facts)[0]:
         return
     joined, alone = rates_of(facts, True), rates_of(facts, False)
     for node in costly(facts):
-        rate = rate_now(rate_parts(node, facts, True), joined)
+        rate = rate_now(rate_parts(node, facts), joined)
         runs = runs_where(node.path, facts)
         if not rate or runs == {'in'}:
             continue
@@ -205,7 +234,7 @@ def every_tick(facts):
             facts.undetermined.append(str(stop))
             continue
         exact = runs == {'out'} and not {'instance', 'over'} & rate
-        alone_rate = rate_now(rate_parts(node, facts, False), alone)
+        alone_rate = rate_now(rate_parts(node, facts), alone)
         sure = [r for r in TICKING if r in alone_rate and 'out' in runs or r in rate and exact]
         if sure:
             yield Finding('W-KOSTEN-02', node.line, f'{text_of(node)} läuft nach den Raten in jedem Tick, wegen '
@@ -228,10 +257,10 @@ def costly(facts):
                 yield n
 
 
-def rate_parts(node, facts, joined):
+def rate_parts(node, facts):
     """What the rate of an expression comes from: what it reads that has a rate of its own, and the names, ports,
-    Stored, bits of contexts and resets whose rate it gets (INCR-36 to INCR-39); a step of a |> reads the step before it; joined,
-    a reset around a call of the function it stands in counts too. The start value
+    Stored, bits of contexts and state whose rate it gets (INCR-36 to INCR-39); a step of a |> reads the step before
+    it. The start value
     of a prev gives none, since it runs in one tick only (PREV-06); neither does a control, a device, a trigger or
     the show (nf-abschluss.md Abschnitt 5, Punkt 11; F3a in ADR-0085), nor tick-dt, tick-rate and what computes with
     them (INCR-35)."""
@@ -252,11 +281,9 @@ def rate_parts(node, facts, joined):
         elif head == 'stored' and len(n.items) > 1:
             names.add(('stored', text_of(n.items[1])))
     if node.path != defop_around(node.path, facts):      # what the text of a defop reads by its contexts, each call of it reads
-        names |= {('entered?', s) for s in entry_sites(facts) if lies_in(s, node.path) and not any(lies_in(s, p) for p in starts)}
-    if holds_state(node, facts):
-        names |= {('reset', p) for form, k in forms_through(node.path, facts, joined) for p in reset_places(form)
-                  if p == form.path and k >= 2 or p == form.items[k].path}
-    before, given = parts_of(step_before(node, facts), facts, joined)
+        names |= {(word, s) for word, sites in (('entered?', entry_sites), ('state', state_sites)) for s in sites(facts)
+                  if lies_in(s, node.path) and not any(lies_in(s, p) for p in starts)}
+    before, given = parts_of(step_before(node, facts), facts)
     return own | before, names | given
 
 
@@ -299,14 +326,17 @@ def defop_around(path, facts):
     return top.path if is_call(top) and top.items[0].text == 'defop' else ()
 
 
-def reset_places(form):
-    """Where state begins anew by this form: in its body for a reset-when, in each branch for an xfade with
-    :inactive :reset, whose branch k stands for (reset-when (entered?) k) (FADE-25)."""
-    if form.items[0].text == 'reset-when' and len(form.items) > 1:
-        return [form.path]
-    if form.items[0].text == 'xfade' and xfade_parts(form) is not None and resets(form):
-        return [b.path for b in xfade_parts(form)[2]]
-    return []
+def resetting(path, facts, joined):
+    """What decides whether the state at this place begins anew: the condition of each reset-when around it, and for
+    the branch k of an xfade with :inactive :reset, which stands for (reset-when (entered?) k), what decides whether
+    that branch runs (FADE-25)."""
+    out = []
+    for form, k in forms_through(path, facts, joined):
+        if form.items[0].text == 'reset-when' and k >= 2:
+            out.append(form.items[1])
+        elif form.items[0].text == 'xfade' and xfade_parts(form) is not None and resets(form) and form.items[k] in xfade_parts(form)[2]:
+            out += deciding(form.items[k].path, facts, joined)
+    return out
 
 
 def step_before(node, facts):
@@ -315,12 +345,11 @@ def step_before(node, facts):
     return [holder.items[k - 1]] if is_call(holder) and holder.items[0].text == '|>' and k > 1 else []
 
 
-def holds_state(node, facts):
-    """Does state arise in this part: a cell, an every-when, a form with state, or a call of a defop that has state
-    (ADR-0042 Z1)? The bit of a context has a word of its own among the rates."""
-    places = [p.place for p in facts.notes.get('prevs', [])] + [n.path for n in facts.notes.get('every-whens', [])] + [
-        n.path for n, what in library_cells(facts)] + [c.path for c, cell, read in derived(facts) if cell is not None]
-    return any(lies_in(p, node.path) for p in places)
+def state_sites(facts):
+    """The places where state arises: a cell, an every-when, a form with state, a call of a defop that has state
+    (ADR-0042 Z1). The bit of a context has sites of its own."""
+    return {p.place for p in facts.notes.get('prevs', [])} | {n.path for n in facts.notes.get('every-whens', [])} | {
+        n.path for n, what in library_cells(facts)} | {c.path for c, cell, read in derived(facts) if cell is not None}
 
 
 def name_key(b):
@@ -334,7 +363,7 @@ def rate_now(parts, rates):
 
 
 def rates_of(facts, joined):
-    """The rate of each name, each port, each Stored, the bit of each context and each reset: the least rates the
+    """The rate of each name, each port, each Stored, the bit of each context and all state: the least rates the
     equations allow, so that the rate of a cell does not count its own previous value (INCR-29). Joined, a parameter
     has the rates its arguments have in any instance; alone, none. Each comes from groups of expressions; beside one
     where the model joins more than it must stands the word 'over', and it goes into the rate."""
@@ -346,11 +375,9 @@ def rates_of(facts, joined):
             equations[('port', island, port)] = [(sent(island, port, facts, joined), None)]
         elif head == 'Save' and len(n.items) > 2:
             equations.setdefault(('stored', text_of(n.items[1])), []).append(([n.items[2]] + deciding(n.path, facts, joined), None))
-        for place in reset_places(n):
-            equations[('reset', place)] = [([n.items[1]] if place == n.path else deciding(place + (1,), facts, joined), None)]
-    for site in entry_sites(facts):
-        equations[('entered?', site)] = [(deciding(site, facts, joined), None)]
-    equations = {k: [(parts_of(nodes, facts, joined), word) for nodes, word in groups] for k, groups in equations.items()}
+    equations |= {('entered?', s): [(deciding(s, facts, joined), None)] for s in entry_sites(facts)}
+    equations |= {('state', s): [(resetting(s, facts, joined), None)] for s in state_sites(facts)}
+    equations = {k: [(parts_of(nodes, facts), word) for nodes, word in groups] for k, groups in equations.items()}
     rates, changed = {}, True
     while changed:
         changed = False
@@ -362,10 +389,10 @@ def rates_of(facts, joined):
     return rates
 
 
-def parts_of(nodes, facts, joined):
+def parts_of(nodes, facts):
     """What the rate of these expressions together comes from; the word 'instance' stands for a value only an instance
     knows."""
-    parts = [({n}, set()) if isinstance(n, str) else rate_parts(n, facts, joined) for n in nodes]
+    parts = [({n}, set()) if isinstance(n, str) else rate_parts(n, facts) for n in nodes]
     return set().union(*(p[0] for p in parts)), set().union(*(p[1] for p in parts))
 
 
@@ -432,7 +459,7 @@ def arguments_at(place, function, index, facts):
     if holder is None:
         return ['instance'], None
     arguments = list(filled(holder, facts).items[1:])
-    given = GIVEN.get(holder.items[0].text, ()) if place[-1] != 0 else ()
+    given = GIVEN.get(built_in(holder, facts), ())
     if index < len(given):
         return [arguments[i] for i in given[index] if i < len(arguments)], None
     params = defop_parts(function)[1] if function.items[0].text == 'defop' else ()     # a fn has no keywords

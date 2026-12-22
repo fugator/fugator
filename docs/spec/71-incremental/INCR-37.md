@@ -45,3 +45,10 @@ Hängt nichts davon an einer Rate, hat das `Stored` keine, auch wenn das Program
 (Stored a :type Float :else 0.0)
 (do (Save a 1.0) (+ (seconds now) (fold 0.0 [(stored a)] (fn [b x] (+ b x)))))
 ```
+
+Dasselbe gilt, wo ein anderes `a` neben `now` steht; hier bindet es ein `let`:
+
+```fuga clean
+(Stored a :type Float :else 0.0)
+(let [a 1.0] (+ (+ a (seconds now)) (float (count [(stored a)]))))
+```

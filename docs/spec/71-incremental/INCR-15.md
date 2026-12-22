@@ -68,6 +68,25 @@ Zeigt der Text nicht, dass die Sammlung ein Pool auf der GPU ist, sagt es ihr Ty
   (for-each [p (do ps)] (* p (seconds now))))
 ```
 
+Steht im Delegate etwas, das nicht klein ist, ist auch der `filter` nicht klein, hier wegen der Liste `[p]`; ebenso, wo ein Name den Delegate nennt:
+
+```fuga finding=W-KOSTEN-02@2
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.5))]
+  (filter ps (fn [p] (< (sum [p]) (seconds now)))))
+```
+
+```fuga finding=W-KOSTEN-02@3
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.5))
+      f (fn [p] (< (sum [p]) (seconds now)))]
+  (filter ps f))
+```
+
+```fuga clean
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.5))
+      f (fn [p] (< p (seconds now)))]
+  (filter ps f))
+```
+
 Ein `for-each`, der nicht so geschrieben ist, wie ihn [[48-for-each]] verlangt, bekommt nur diesen Befund, keinen über seine Kosten:
 
 ```fuga finding=E-FORM-03@1

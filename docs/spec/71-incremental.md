@@ -438,6 +438,13 @@ Ebenso bekommt `x` hier auch die Rate der Zeit, die nicht zu ihm gehört, denn `
 (f (seconds now) 1)
 ```
 
+Hat keines der Argumente eine Rate, hat auch der Parameter keine:
+
+```fuga clean
+(defop f [(y Float) (x Int) :k (k Float :default 1.0)] -> Int (count [x]))
+(+ (round-int (seconds now)) (f 2.0 1))
+```
+
 Hier geht ein `fn` als Wert an `ruf`, und hier kommt ein Wert aus der Methode eines Interface:
 
 ```fuga clean open=rates
