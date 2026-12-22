@@ -415,7 +415,7 @@ def type_with(node, t):
     """(with r :feld wert …) has the type of r, a record (N8, N21); an unknown field or one twice is E-TYP-04 (N9)."""
     args = node.items[1:]
     if not args:
-        t.report('E-AUFRUF-01', node.line, 'with ohne Record')
+        t.miscalled(node, 'with ohne Record')
         return ANY
     got, values = type_of(args[0], t), []
     for k, a in enumerate(args[1:]):

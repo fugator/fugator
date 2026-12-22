@@ -150,27 +150,26 @@ def take(node, t, words=()):
     head = node.items[0].text
     parts = call_parts(node)
     if parts is None:
-        t.report('E-AUFRUF-01', node.line, f'{head} mit einer Angabe ohne Wert oder zweimal')
+        t.miscalled(node, f'{head} mit einer Angabe ohne Wert oder zweimal')
         each_alone([a for a in node.items[1:] if not is_keyword(a) and not written_type_arg(a, t)], t)
         return None
     args, options = parts
     count, known, _ = OPERATIONS[head]
     if with_delegate(node):                              # E-SAMMLUNG-07 (COLL-46); the delegate is no argument
         if any(w not in known for w in options):
-            t.report('E-AUFRUF-01', node.line, f'{head} passt nicht zu seinen Parametern')
+            t.miscalled(node, f'{head} passt nicht zu seinen Parametern')
         return None
     if head in AGGREGATES and len(args) == count + 1:
         delegate_by_type(type_of(args[-1], t), node, t)
         args = args[:-1]
     for word in words:
         if word not in options:
-            t.report('E-AUFRUF-01', node.line, f'{head} braucht {word}')
+            t.miscalled(node, f'{head} braucht {word}')
     typed = [None if written_type_arg(a, t) else type_of(a, t) for a in args]
     given = {w: type_of(v, t) for w, v in options.items() if not is_keyword(v)}
     if count is not None and len(args) != count or any(w not in known for w in options):
-        t.report('E-AUFRUF-01', node.line, f'{head} passt nicht zu seinen Parametern')
-        t.give_up(*[x for x in typed[count:] if x is not None], *[x for w, x in given.items() if w not in known])
-    return typed + ([None] * (count - len(args)) if count else []), given
+        t.miscalled(node, f'{head} passt nicht zu seinen Parametern')
+    return (typed + [None] * count)[:count] if count is not None else typed, given
 
 
 def delegate_by_type(got, node, t):
@@ -180,7 +179,7 @@ def delegate_by_type(got, node, t):
         if seen(got, t).name == 'Fn':
             t.report('E-SAMMLUNG-07', node.line, f'{node.items[0].text} nimmt genau eine Sammlung und keinen Delegate; for-each davor')
         else:
-            t.report('E-AUFRUF-01', node.line, f'{node.items[0].text} passt nicht zu seinen Parametern')
+            t.miscalled(node, f'{node.items[0].text} passt nicht zu seinen Parametern')
     t.known(got, check)
 
 

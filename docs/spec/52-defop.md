@@ -433,8 +433,6 @@ def hint_at_passing_call(facts):
     fns = {id(fn): fn for fn, owner in facts.notes.get('fns', [])}
     bare = {use.path: defop for use, defop in bare_operator_names(facts)}
     for call, defop in operator_calls(facts):
-        if defop_parts(defop) is None or param_parts(defop_parts(defop)[1]) is None:
-            continue
         for param, arg in passed(call, defop):
             what = (reads_where_it_stands(arg, facts) if id(arg) in fns
                     else reads_at_call(bare[arg.path], facts) if arg.path in bare else None)

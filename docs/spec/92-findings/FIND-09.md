@@ -1,0 +1,44 @@
+---
+type: rule
+id: FIND-09
+title: "In einer falsch geschriebenen Form"
+status: decided
+decisions:
+  - "[[ADR-0109]]"
+implementation: "`apart` in [[20-expressions]] liest die Teile, `each_alone` in [[54-types]] bestimmt ihre Typen"
+---
+# FIND-09 In einer falsch geschriebenen Form
+
+> Ist eine Form falsch geschrieben, die keine Namen bindet, prüft der Prüfer die Ausdrücke in ihr, jeden für sich.
+
+Satz S5a zu P5 ([[ADR-0109]]). Falsch geschrieben heißt `E-FORM-02`, `E-FORM-03`, `E-FORM-04` oder `E-ZUSTAND-02`. Der Fehler in `(+ true 1)` bleibt, wenn das `if` repariert ist:
+
+```fuga finding=E-FORM-02@1,E-TYP-09@1
+(if (+ true 1) 2)
+```
+
+```fuga finding=E-ZUSTAND-02@1,E-TYP-09@1
+(prev (+ true 1))
+```
+
+```fuga finding=E-FORM-03@1,E-TYP-09@1
+(reset-when (+ true 1))
+```
+
+```fuga finding=E-FORM-03@1,E-TYP-09@1
+(every (+ 1 true))
+```
+
+„Jeden für sich“ heißt: Die Form erwartet von ihren Teilen nichts mehr. Dass `1` keine Bedingung ist, kommt nicht dazu, denn vielleicht fehlt gerade die Bedingung:
+
+```fuga finding=E-FORM-02@1
+(if 1 2)
+```
+
+Richtig geschrieben ist dasselbe `if` ein Fehler der Typen:
+
+```fuga finding=E-TYP-09@1
+(if 1 2 3)
+```
+
+Ein Aufruf mit zu vielen oder zu wenigen Argumenten ist richtig geschrieben, falsch ist seine Zahl ([[DEFOP-34]]). Seine Argumente prüft der Prüfer weiter, wie `(entered? (+ 1 true))` in [[54-types]] zeigt.

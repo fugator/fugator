@@ -179,11 +179,7 @@ def eval_every(node, env, run):
     return run_slower(whole, FORMS['pulse-every'](whole.items[1], env, run), env, run)
 ```
 
-Ohne Körper ist `every` falsch geschrieben, wie ein `every-when` ohne Körper ([[EVERY-01]]):
-
-```fuga finding=E-FORM-03@1
-(every 2)
-```
+![[EVERY-22]]
 
 Auf oberster Ebene läuft der Kontext in jedem Tick; `(every 2 t)` läuft in den Ticks 1, 3 und 5 und hält dazwischen:
 

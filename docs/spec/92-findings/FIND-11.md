@@ -1,0 +1,41 @@
+---
+type: rule
+id: FIND-11
+title: "Der Name ist vergeben"
+status: decided
+decisions:
+  - "[[ADR-0109]]"
+implementation: "`definitions` in [[20-expressions]] nennt die Definitionen mit ihrem Namen, auch die falsch geschriebenen"
+---
+# FIND-11 Der Name ist vergeben
+
+> Der Name, den eine falsch geschriebene Definition oder Deklaration nennt, ist trotzdem vergeben.
+
+Satz S5c zu P5 ([[ADR-0109]]). Die `60.5` ist falsch, und `a` heißt schon das Control ([[MOD-15]]):
+
+```fuga finding=E-FORM-03@2,E-NAME-02@2
+(Control a :default 0.0)
+(defisland a :tick 60.5 :out [(n Int :init 0)] (send 1 -> n))
+(control a)
+```
+
+Ein Operator, einmal falsch und einmal richtig geschrieben:
+
+```fuga finding=E-FORM-03@1,E-NAME-02@2
+(defop f [x] -> Int 1)
+(defop f [(x Int)] -> Int 2)
+(f 1)
+```
+
+Den Namen einer Form darf auch eine falsch geschriebene Definition nicht nehmen ([[LET-10]]):
+
+```fuga finding=E-FORM-03@1,E-NAME-04@1
+(defop if [x] -> Int 1)
+```
+
+Nennt sie keinen Namen, ist keiner vergeben:
+
+```fuga finding=E-FORM-03@1
+(defop [] -> Int 1)
+2
+```

@@ -37,8 +37,7 @@ def library_types(head, node, t, least, most):
     of this chapter."""
     args = [type_of(a, t) for a in node.items[1:]]
     if len(args) < least or most is not None and len(args) > most:
-        t.report('E-AUFRUF-01', node.line, f'{head} mit {len(args)} Argumenten')
-        t.give_up(*args)
+        t.miscalled(node, f'{head} mit {len(args)} Argumenten')
         return None
     if any(is_raster(seen(a, t)) for a in args):
         leave_open(t.facts, 'library', f'{head} über einem Raster in Zeile {node.line}')

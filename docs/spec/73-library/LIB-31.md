@@ -104,7 +104,7 @@ def built_type(head, whole, kind, n, args, node, t):
             t.expect(kind, a, item, f'eine Komponente von {head}')
             count += 1                                   # also where it is not of this kind: that is its only fault
     if count != n and not (len(args) == 1 and count == 1):
-        t.report('E-AUFRUF-01', node.line, f'{head} hat {n} Komponenten, nicht {count}')
+        t.miscalled(node, f'{head} hat {n} Komponenten, nicht {count}')
     return whole
 
 

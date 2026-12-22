@@ -1,0 +1,30 @@
+---
+type: rule
+id: FIND-12
+title: "Eine falsch geschriebene Form ist ein Loch"
+status: decided
+decisions:
+  - "[[ADR-0109]]"
+implementation: "`apart` und `nameless` in [[20-expressions]]; der Typ ist `ANY` ([[54-types]])"
+---
+# FIND-12 Eine falsch geschriebene Form ist ein Loch
+
+> Eine falsch geschriebene Form und jeder Gebrauch des Namens, den sie nennt, gelten dem Prüfer wie ein Loch.
+
+Satz S5d zu P5 ([[ADR-0109]]). Ein Loch passt an jede Stelle ([[TYPE-06]]). Kein zweiter Befund sagt, dass das `if` keine Zahl ist:
+
+```fuga finding=E-FORM-02@1
+(+ (if true) 1)
+```
+
+`f` ist falsch geschrieben, und sein Aufruf bekommt keinen Befund, gleich mit welchen Argumenten; was in den Argumenten steht, prüft der Prüfer weiter:
+
+```fuga finding=E-FORM-03@1
+(defop f [x] -> Int 1)
+(not (f 1 2 3))
+```
+
+```fuga finding=E-FORM-03@1,E-TYP-09@2
+(defop f [x] -> Int 1)
+(f (+ true 1))
+```

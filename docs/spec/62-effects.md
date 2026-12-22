@@ -197,7 +197,7 @@ def type_effect(node, t):
     """(nothing) takes nothing and emit one value (EFFECT-02, EFFECT-03); both have the type Unit (EFFECT-19)."""
     args = [type_of(item, t) for item in node.items[1:]]
     if len(args) != (1 if node.items[0].text == 'emit' else 0):
-        t.report('E-AUFRUF-01', node.line, f'{node.items[0].text} mit {len(args)} Argumenten')
+        t.miscalled(node, f'{node.items[0].text} mit {len(args)} Argumenten')
     return UNIT_TYPE
 
 
@@ -221,7 +221,7 @@ def type_when_effect(node, t):
     """when: its condition is a Bool and its effect has the type Unit, like (if c k (nothing)) (EFFECT-18)."""
     args = [type_of(item, t) for item in node.items[1:]]
     if len(args) != 2:
-        t.report('E-AUFRUF-01', node.line, f'when mit {len(args)} Argumenten')
+        t.miscalled(node, f'when mit {len(args)} Argumenten')
         return UNIT_TYPE
     t.expect(BOOL, args[0], node.items[1], 'die Bedingung von when')
     t.expect(UNIT_TYPE, args[1], node.items[2], 'die Wirkung von when')

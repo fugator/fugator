@@ -61,8 +61,7 @@ Ein Raster aus Farben kennt das Modell nicht, denn ein Texel ist dort eine Zahl 
 def type_over(node, t):
     args = [type_of(a, t) for a in node.items[1:]]
     if len(args) != 2:
-        t.report('E-AUFRUF-01', node.line, f'over mit {len(args)} Argumenten')
-        t.give_up(*args)
+        t.miscalled(node, f'over mit {len(args)} Argumenten')
         return ANY
     if any(is_raster(seen(a, t)) for a in args):
         leave_open(t.facts, 'texel-types', f'over über einem Raster in Zeile {node.line}: ein Raster aus Color')

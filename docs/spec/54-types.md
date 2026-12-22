@@ -171,7 +171,7 @@ class Typing:
     vars: list = field(default_factory=list)                # every Var that says what leaves it open (left)
     main: object = None                                     # the type of the value of main
     besides: list = field(default_factory=list)             # ([node], line, what) where the types of these nodes must fit together
-    unplaced: list = field(default_factory=list)            # the types of the expressions whose place expects nothing (each_alone)
+    unplaced: list = field(default_factory=list)            # the expressions whose place expects nothing (each_alone, miscalled)
 
     def binding(self, place, index):
         if not self.bound:
@@ -186,6 +186,12 @@ class Typing:
 
     def report(self, code, line, text):
         self.found.setdefault((code, line), Finding(code, line, text))    # one per code and line (TYPE-21)
+
+    def miscalled(self, node, text):
+        """A call whose arguments do not fit the parameters is E-AUFRUF-01 (DEFOP-34); which of them is one too many,
+        or stands in the place of a missing one, the checker does not know (FIND-13)."""
+        self.report('E-AUFRUF-01', node.line, text)
+        self.unplaced += node.items[1:]
 
     def expect(self, want, got, node, text, code='E-TYP-09'):
         """A type is expected at the place of this expression, in the type got; is it another, that is a finding with the
@@ -456,8 +462,8 @@ def called(f, args, node, t):
         return result if t.expect(fn_type(args, result), whole, head, f'der Aufruf von {head.text}') else ANY
     *params, given = whole.args
     if len(params) != len(args):
-        t.report('E-AUFRUF-01', node.line, f'{head.text} hat {len(params)} Parameter')
-        t.give_up(whole, *args)
+        t.miscalled(node, f'{head.text} hat {len(params)} Parameter')
+        t.give_up(whole)
         return given
     for want, got, a in zip(params, args, node.items[1:]):
         t.expect(want, got, a, f'ein Argument von {head.text}')
@@ -477,8 +483,7 @@ def operator(head, node, args, t):
     on two values of one type, < on numbers and = where the type has it, not on a Bool (IF-03 in ADR-0063). How many
     arguments each takes, the library says (chapter 73); another number is E-AUFRUF-01 (DEFOP-34)."""
     if not takes(OPERATORS[head][0], len(args)):
-        t.report('E-AUFRUF-01', node.line, f'{head} mit {len(args)} Argumenten')
-        t.give_up(*args)
+        t.miscalled(node, f'{head} mit {len(args)} Argumenten')
         return ANY
     if head in ('not', 'mod'):
         return each_of(BOOL if head == 'not' else INT, args, node, t)
@@ -636,7 +641,8 @@ def settle(t):
             meet(b, t)
             waiting(t)
     under = [t.own.get(b, ANY) for b in t.facts.notes.get('under-unknown', [])]
-    t.give_up(*under, *t.unplaced)                        # what the checker does not know there may fix them (FIND-04, FIND-13)
+    alone = [t.types[node.path] for node in t.unplaced if node.path in t.types]
+    t.give_up(*under, *alone)                             # what the checker does not know there may fix them (FIND-04, FIND-13)
     waiting(t)
     for node, v in t.literals:
         if isinstance(resolved(v), Var):
@@ -841,7 +847,7 @@ def type_let(node, t):
 @typer('do')
 def type_do(node, t):
     if len(node.items) < 2:
-        t.report('E-AUFRUF-01', node.line, 'do ohne Ausdruck')
+        t.miscalled(node, 'do ohne Ausdruck')
     return no_function(body_type(node.items[1:], t), node, t)
 
 
@@ -907,8 +913,10 @@ def type_prev(node, t):
 
 def each_alone(items, t):
     """Expressions whose place expects nothing: the parts of a form that is not written as it must be (apart in
-    20-expressions), which is like a hole (FIND-12), and the arguments a call has no place for."""
-    t.unplaced += [type_of(item, t) for item in items]
+    20-expressions), which is like a hole (FIND-12), and the arguments of a call that has no place for them."""
+    for item in items:
+        type_of(item, t)
+    t.unplaced += items
     return ANY
 
 
@@ -933,7 +941,7 @@ def type_pulse_every(node, t):
     for item in node.items[1:]:
         type_of(item, t)
     if len(node.items) != 2 and not phased(node):
-        t.report('E-AUFRUF-01', node.line, 'pulse-every nimmt n und sonst nur :phase')
+        t.miscalled(node, 'pulse-every nimmt n und sonst nur :phase')
     return BOOL
 
 
@@ -943,7 +951,7 @@ def type_entered(node, t):
     for item in node.items[1:]:
         type_of(item, t)
     if len(node.items) > 1:
-        t.report('E-AUFRUF-01', node.line, 'entered? nimmt kein Argument')
+        t.miscalled(node, 'entered? nimmt kein Argument')
     return BOOL
 
 
@@ -1215,12 +1223,12 @@ def call_with(sig, node, t):
     for a, p in zip(args, sig.positional):
         t.expect(substituted(p, fresh), type_of(a, t), a, f'ein Argument von {sig.name}')
     if len(args) < n:
-        t.report('E-AUFRUF-01', node.line, f'{sig.name} hat {n} positionelle Parameter')
+        t.miscalled(node, f'{sig.name} hat {n} positionelle Parameter')
     rest, given = list(args[n:]), []
     while rest:
         word = rest[0]
         if not is_keyword(word) or word.text not in sig.named or word.text in given or len(rest) < 2:
-            t.report('E-AUFRUF-01', node.line, f'{text_of(word)} passt nicht zu den Parametern von {sig.name}')
+            t.miscalled(node, f'{text_of(word)} passt nicht zu den Parametern von {sig.name}')
             break
         given.append(word.text)
         t.expect(substituted(sig.named[word.text][0], fresh), type_of(rest[1], t), rest[1], f'{word.text} von {sig.name}')
@@ -1228,7 +1236,7 @@ def call_with(sig, node, t):
     each_alone([a for a in rest if not is_keyword(a)], t)    # what fits no parameter
     for word, (typ, default) in sig.named.items():
         if default is None and word not in given:
-            t.report('E-AUFRUF-01', node.line, f'{sig.name} braucht {word}')
+            t.miscalled(node, f'{sig.name} braucht {word}')
     return substituted(sig.result, fresh)
 
 

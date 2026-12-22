@@ -61,6 +61,8 @@ def scan_let(node, scope, owner, facts):
 
 ![[LET-02]]
 
+![[LET-19]]
+
 ![[LET-06]]
 
 ![[LET-03]]
@@ -70,6 +72,10 @@ def scan_let(node, scope, owner, facts):
 ![[LET-04]]
 
 ![[LET-08]]
+
+![[LET-17]]
+
+![[LET-18]]
 
 ![[NR-31]]
 
@@ -91,7 +97,13 @@ ELSEWHERE = []    # functions(group, facts) -> True where a later rule judges th
 
 ![[CYCLE-01]]
 
+![[CYCLE-03]]
+
+![[CYCLE-04]]
+
 ![[CYCLE-02]]
+
+![[CYCLE-05]]
 
 ## Wert
 

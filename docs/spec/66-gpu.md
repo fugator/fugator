@@ -329,6 +329,8 @@ Wie weit eine Rechnung auf der GPU von dieser Bedeutung abweichen darf, sagt die
 
 ![[GPU-46]]
 
+![[GPU-69]]
+
 ![[GPU-47]]
 
 ![[GPU-48]]
