@@ -346,11 +346,14 @@ def variable_order(whole, node, t):
 
 def wants_where(interface, whole, node, t):
     """E-TYP-13 at the defop the node stands in, with the suggestion of every interface it lacks there (IFACE-03): one
-    finding per line, whose text grows with each interface; a :where not written so has its finding already (IFACE-06)."""
+    finding per line, that of the first defop there, whose text grows with each interface; a :where not written so has
+    its finding already (IFACE-06)."""
     for d, b in t.facts.notes.get('defops', []):
         written = option_value(d, ':where')
         if lies_in(node.path, d.path) and (written is None or where_parts(written) is not None):
-            lacking = t.facts.notes.setdefault('lacking', {}).setdefault(d.line, [])
+            first, lacking = t.facts.notes.setdefault('lacking', {}).setdefault(d.line, (d, []))
+            if first is not d:
+                continue                                 # one finding per code and line (54-types)
             if (interface, whole.name) not in lacking:
                 lacking.append((interface, whole.name))
             named = ' '.join(f'({i} {v})' for i, v in lacking)

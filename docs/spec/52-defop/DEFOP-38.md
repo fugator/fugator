@@ -93,3 +93,26 @@ Eine Wirkung; das Ziel `p` gibt es für einen Operator nicht, und das ist dazu `
 (defop f [(x Int) :k (k Int :default (do (send 1 -> p) 0))] -> Int (+ x k))
 (f 1)
 ```
+
+Eine Methode ist ohnehin umgebungsfrei ([[PURE-22]]). Ruft ein Vorgabewert eine Methode auf, die Zustand hat, steht der Befund deshalb dort, wo [[PURE-22]] ihn hinstellt, in der Instanz, und der Vorgabewert bekommt keinen zweiten; wie das `:init` einer Island ([[PORT-22]]) und das `:else` eines `Stored` ([[65-stored]]) folgt der Prüfer hier nur den Aufrufen von Operatoren:
+
+```fuga finding=E-FREI-01@2
+(definterface Z [t] (z [(x t)] -> Int))
+(instance Z Int (z [x] (let [c (+ (prev c 0) 1)] (+ c x))))
+(defop f [(x Int) :k (k Int :default (z 1))] -> Int (+ x k))
+(f 1)
+```
+
+Seinen eigenen Operator darf ein Vorgabewert aufrufen, wenn der nichts liest; der Aufruf rechnet wie jeder andere:
+
+```fuga clean value=4.0
+(defop g [(x Float) :k (k Float :default (g 1.0 :k 2.0))] -> Float (+ x k))
+(g 1.0)
+```
+
+Ruft er ihn so auf, dass wieder der Vorgabewert gilt, endet das nie; das Modell hält beim fünften Aufruf an der Grenze der Tiefe an (Kasten `depth` in [[53-purity]]):
+
+```fuga clean open=depth
+(defop g [(x Float) :k (k Float :default (g 1.0))] -> Float (+ x k))
+(g 1.0)
+```

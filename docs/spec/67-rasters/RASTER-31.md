@@ -86,7 +86,10 @@ class Lifted(Operator):
         declared = {p.items[0].text: p.items[1].text for p in typed_params(self.node)}
 
         def compute(values):
-            for name, value in arguments(self.node, values, self.env, run).items():
+            inst = instance(self.node, call)
+            for before in CALLING:                       # first, as at any call: a default may call the operator again (PURE-30)
+                before(inst, self.env)
+            for name, value in arguments(inst, values, self.env, run).items():
                 if kind(value) != declared[name]:
                     not_modelled('raster-signatures', f'der Aufruf in Zeile {call.line} gibt {name} ein Texel {show_value(value)}')
             return Operator.__call__(self, values, run, call)

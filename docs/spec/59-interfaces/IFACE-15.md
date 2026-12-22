@@ -27,6 +27,13 @@ Der Vorschlag nennt das Interface:
 ['gleich braucht (Eq t); schreibe :where [(Eq t)]']
 ```
 
+Der Prüfer der Typen meldet je Code und Zeile einen Befund ([[54-types]]). Stehen zwei `defop` in einer Zeile, ist es der des ersten, und sein Vorschlag nennt nur, was diesem fehlt:
+
+```pycon
+>>> [f.text for f in typing(gather(read('(defop f [(x t) (y t)] -> Bool (= x y)) (defop g [(x t) (y t)] -> Bool (< x y))\n1'))).found.values()]
+['f braucht (Eq t); schreibe :where [(Eq t)]']
+```
+
 So geht auch ein Record ohne `(derive Eq …)` über eine Typvariable nicht an seinem fehlenden `=` vorbei ([[IFACE-08]]); der Befund steht an `gleich`, in Zeile 2:
 
 ```fuga finding=E-TYP-13@2
