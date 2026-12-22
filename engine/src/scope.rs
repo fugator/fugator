@@ -1690,8 +1690,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         // Its run is state (EVERY-03), and so is the count of its beat (EVERY-14).
         self.state_in_a_start(node, self.starts.len(), one_line);
         self.state_in_a_start(count, self.starts.len(), one_line);
-        // One form, one finding in each `fn` around it (PURE-57 speaks of a call).
+        // The two places in each `fn` around it (FN-02, PURE-09).
         self.state_in_a_fn(node, self.fns.len(), one_line);
+        self.state_in_a_fn(count, self.fns.len(), one_line);
         let inside = Context {
             reader: Some(node),
             ..context
@@ -2273,6 +2274,15 @@ fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
     // belongs to, or the greatest number for state of the node itself. The nodes are numbered in
     // reading order, so a `let` inside a node has a greater number than the node, and one around
     // it a smaller one.
+    // Which recursive operators hold `(entered?)`.
+    let with_bits: Vec<bool> = scoped
+        .defops
+        .iter()
+        .map(|d| {
+            let body = &scoped.roles[d.node..scoped.ends[d.node]];
+            d.circle.is_some() && body.iter().any(|r| matches!(r, Role::Entered { .. }))
+        })
+        .collect();
     let mut cells = vec![0usize; nodes.len()];
     let mut entered = vec![false; nodes.len()];
     for id in (0..nodes.len()).rev() {
@@ -2306,6 +2316,14 @@ fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
         if let Item::Seq { children, .. } = &nodes[id].item {
             most = children.iter().fold(most, |most, &k| most.max(cells[k]));
             entered[id] |= children.iter().any(|&k| entered[k]);
+        }
+        // The model computes a binding that writes a bit, needed or not (#377). Where it holds a
+        // call of a recursive operator with a bit, the model then stops at its depth (PURE-30),
+        // so the engine computes it, too, and stops there.
+        if let Role::Call { defop, .. } = scoped.roles[id]
+            && with_bits[defop]
+        {
+            most = usize::MAX;
         }
         // A `fn` reads the bit where it stands, also where it is called elsewhere (FN-04): the
         // bit of its branch is written whenever the `if` is computed. The branch is before the

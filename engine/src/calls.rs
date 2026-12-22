@@ -115,6 +115,17 @@ impl<'s> Program<'s> {
                 found.push(up);
                 continue;
             }
+            // A value given to `_` is bound to nothing and goes nowhere (LET-09, DEFOP-36).
+            let unused = match &self.scoped.roles[up] {
+                Role::Call { defop, args, .. } => args
+                    .iter()
+                    .position(|&a| a == at)
+                    .is_some_and(|k| self.bound[self.scoped.defops[*defop].params[k]].is_none()),
+                _ => false,
+            };
+            if unused {
+                continue;
+            }
             let holder = self.bound[at]
                 .filter(|_| !matches!(self.scoped.roles[at], Role::Arg | Role::Param(_)))
                 .or_else(|| self.parameter(at));

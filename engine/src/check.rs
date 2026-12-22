@@ -1802,6 +1802,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         unit_before_last(&mut checker, tree, &known, before_last);
     }
     two_starts(&mut checker, scoped, &known);
+    calls_in_starts(&mut checker, scoped, &known);
     // What is written into each cell (PREV-12).
     let before_cells = checker.faults.len();
     for &id in &cells {
@@ -2080,6 +2081,27 @@ fn prevs_of_names(scoped: &Scoped) -> Vec<Vec<(usize, usize)>> {
         }
     }
     of
+}
+
+/// The model finds no whole type for a start value that holds a call of the value of a name, also
+/// where the signature of that function gives it one: no rule says so. Nor for one whose type
+/// nothing fixes, such as in a `fn` that no one calls.
+fn calls_in_starts(checker: &mut Checker, scoped: &Scoped, known: &[Node]) {
+    for role in &scoped.roles {
+        if let Role::Prev {
+            start: Some(start), ..
+        } = *role
+        {
+            let mut inside = scoped.roles[start..scoped.ends[start]].iter();
+            if inside.any(|r| matches!(r, Role::Apply(_))) {
+                checker.unstated(TYPE_OF_A_START);
+            }
+            let open = known[start].given.shape();
+            if open.is_some_and(|t| matches!(checker.types.now(t), Type::Var(_))) {
+                checker.unstated(TYPE_OF_A_START);
+            }
+        }
+    }
 }
 
 /// One cell has one type: where two `prev` of a name have start values of two types, no rule says
