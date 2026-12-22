@@ -65,6 +65,14 @@ Ein Zweig von `match` und `xfade` rechnet nur seinen Ausdruck, nicht sein Muster
 (for-each [x [1 2] :key x] (f x))
 ```
 
+Was ein `xfade` ansieht, rechnet dagegen; hier steht dort `(count [k])`, und je Element bleibt etwas stehen:
+
+```fuga clean value=[2.0|2.0]
+(defenum E (A) (B))
+(defop f [(k Int)] -> Float (xfade (if (< (count [k]) 1) (A) (B)) ((A) 1.0) ((B) 2.0)))
+(for-each [x [1 2] :key x] (f x))
+```
+
 Ob im Körper eines `for-each` etwas je Element stehen bleibt, braucht [[COLL-56]] schon beim Prüfen: wenn im Körper ein Ausdruck steht, der nicht klein ist, auch im Körper eines Operators, den er aufruft. Ob ein Operator der Bibliothek klein ist, weiß das Modell nicht; dort hält es an (Kasten `library`), wie bei `new-id` unter [[EACH-29]]. Eine Liste als Literal im Körper bleibt je Element stehen, und `:key` gibt keinen Hinweis; die eckigen Klammern eines `let` binden Namen und sind keine Liste:
 
 ```fuga clean value=[[1|1]|[2|2]]
@@ -218,7 +226,8 @@ def computing(node):
     if is_call(node) and node.items[0].text == 'match' and match_parts(node) is not None:
         kids = node.items[:2] + tuple(e for p, e in match_parts(node)[1])
     elif is_call(node) and node.items[0].text == 'xfade' and xfade_parts(node) is not None:
-        kids = [k for k in kids if not any(k is b for b in xfade_parts(node)[2])] + [b.items[1] for b in xfade_parts(node)[2]]
+        weights, options, branches = xfade_parts(node)
+        kids = [weights, *options.values()] + [b.items[1] for b in branches]
     for kid in kids:
         yield from computing(kid)
 

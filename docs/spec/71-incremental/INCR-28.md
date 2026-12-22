@@ -32,6 +32,19 @@ Die Rate kommt über einen Namen, hier `t`; die Liste unter `xs` hat keine:
   (for-each [x xs] (* x t)))
 ```
 
+Eine Liste, die direkt in einer Liste steht, zählt mit ihr ([[INCR-06]]) und bekommt keinen eigenen Hinweis:
+
+```fuga finding=W-KOSTEN-02@1
+[[(seconds now)] [1.0]]
+```
+
+Der Text des Hinweises nennt, was die Rate gibt; liest der Ausdruck daneben etwas, dessen Rate offen ist, ändert das nichts:
+
+```pycon
+>>> [f.text for f in every_tick(gather(read('[(+ (seconds now) (seconds tick-dt))]')))]
+['[(+ (seconds now) (seconds tick-dt))] läuft nach den Raten in jedem Tick, wegen now']
+```
+
 Über ein Control kommt keine:
 
 ```fuga clean
@@ -69,6 +82,29 @@ Ein Schritt eines `|>` liest den Wert der Schritte vor ihm, denn er bekommt ihn 
 
 ```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1,W-KOSTEN-02@1
 (|> [1.0 (seconds now)] (for-each [t] [t]))
+```
+
+Ebenso bekommt ein Operator dort den Wert als ersten Parameter, hier `j`; der zweite, `k`, hat keine Rate:
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1,W-KOSTEN-02@3 value=2
+(defop g [(j Int) (k Int)] -> Int (+ (count [j])
+  (count [k])))
+(|> (round-int (seconds now)) (g 2))
+```
+
+Läuft ein `for-each` über mehrere Sammlungen, hat jeder Binder die Rate der seinen; hier hat `t` sie, `x` nicht:
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@2,W-KOSTEN-02@4,W-KOSTEN-02@4 value=[2|2]
+(for-each [x [1.0 2.0]
+           t [(seconds now) 1.0]]
+  (+ (count [x])
+     (count [t])))
+```
+
+Bekommt ein `fold` nichts, was eine Rate hat, haben auch die Parameter seiner Funktion keine:
+
+```fuga clean
+(+ (seconds now) (fold 0.0 [1.0] (fn [a x] (+ a (fold 0.0 [x] (fn [b y] (+ b y)))))))
 ```
 
 Ob ein Aufruf eines Operators klein ist, kann an einem Operator der Bibliothek hängen, den das Modell nicht kennt; hat der Aufruf eine Rate, hält es dort an (Kasten `library` in [[20-expressions]]):
@@ -141,7 +177,7 @@ def costly(facts):
 def rate_parts(node, facts):
     """What the rate of an expression comes from: what it reads that has a rate of its own, and the names, ports,
     Stored and resets whose rate it gets, a port by what its island sends to it, a Stored by what is saved in it, the
-    state in the body of a reset-when by its condition; a step of a |> reads the steps before it. A control, a device,
+    state in the body of a reset-when by its condition; a step of a |> reads the step before it. A control, a device,
     a trigger and the show give none (nf-abschluss.md Abschnitt 5, Punkt 11; F3a in ADR-0085)."""
     own, names, islands = set(), set(), written_islands(facts.top) + ['main']
     for u in facts.uses:
@@ -160,20 +196,21 @@ def rate_parts(node, facts):
         around = node_at(facts.top, node.path[:k])
         if is_call(around) and around.items[0].text == 'reset-when' and node.path[k] >= 2 and holds_state(node, facts):
             names.add((('reset', around.path), 'reset'))
+    before, given = parts_of(step_before(node, facts), facts)
+    return own | before, names | given
+
+
+def step_before(node, facts):
+    """The step of a |> before this one, whose value it gets as its first argument; none anywhere else."""
     holder = node_at(facts.top, node.path[:-1]) if len(node.path) > 1 else None
-    if is_call(holder) and holder.items[0].text == '|>' and node.path[-1] >= 2:
-        for before in holder.items[1:node.path[-1]]:
-            o, n = rate_parts(before, facts)
-            own, names = own | o, names | n
-    return own, names
+    return list(holder.items[1:node.path[-1]][-1:]) if is_call(holder) and holder.items[0].text == '|>' else []
 
 
 def holds_state(node, facts):
-    """Does state arise in this part: a cell, an every-when, the bit of a context, a form with state, or a call of a
-    defop that has state or reads the bit where it is called (ADR-0042 Z1)?"""
-    places = [p.place for p in facts.notes.get('prevs', [])] + [n.path for n, what in library_cells(facts)] + [
-        n.path for n in facts.notes.get('every-whens', []) + facts.notes.get('entered', [])] + [
-        c.path for c, cell, read in derived(facts) if cell is not None or read is not None]
+    """Does state arise in this part: a cell, an every-when, a form with state, or a call of a defop that has state
+    (ADR-0042 Z1)? The bit of a context has a word of its own among the rates."""
+    places = [p.place for p in facts.notes.get('prevs', [])] + [n.path for n in facts.notes.get('every-whens', [])] + [
+        n.path for n, what in library_cells(facts)] + [c.path for c, cell, read in derived(facts) if cell is not None]
     return any(lies_in(p, node.path) for p in places)
 
 
@@ -241,7 +278,7 @@ def sent(island, port, facts):
         for n in nodes_in(e):
             if is_call(n) and n.items[0].text == 'send' and len(n.items) == 4 and text_of(n.items[3]) == port:
                 around = [node_at(facts.top, n.path[:k]) for k in range(len(e.path), len(n.path))]
-                out += [n.items[1]] + [a.items[1] for a in around if is_call(a) and len(a.items) > 1 and a.items[0].text in
+                out += [n.items[1]] + [a.items[1] for a in around if is_call(a) and a.items[0].text in
                                        ('if', 'when', 'match', 'xfade', 'for-each', 'every-when', 'every', 'reset-when')]
     return out or island_body(island, facts)
 
@@ -254,18 +291,15 @@ def name_parts(b, facts, islands, joined):
     form = node_at(facts.top, b.place)
     around = node_at(facts.top, b.place[:-1]) if len(b.place) > 1 else None
     head = form.items[0].text if is_call(form) else None
-    if is_call(around) and around.items[0].text == 'match' and b.place[-1] >= 2:
-        return [([around.items[1]], None)]
-    if is_call(around) and around.items[0].text == 'xfade' and xfade_parts(around) is not None and any(
-            p is form for p in xfade_parts(around)[2]):
-        return [([xfade_parts(around)[0]], None)]
     if head == 'let':
         return [([let_parts(form)[1][b.index]], None)]
-    if head == 'for-each' and each_parts(form) is None and is_call(around) and around.items[0].text == '|>' and b.place[-1] >= 2:
-        return [(list(around.items[1:b.place[-1]]), None)]
     if head == 'for-each' and each_parts(form) is not None:
         pairs = each_parts(form)[0]
         return [([c for i, (n, c) in enumerate(pairs) if b.index in (i, len(pairs))], None)]
+    if head == 'for-each':
+        return [(step_before(form, facts), None)]
+    if is_call(around) and around.items[0].text in ('match', 'xfade'):
+        return [([around.items[1]], None)]
     if head == 'defop' and b.index is None:
         return [([form], None)]
     if head in ('defrecord', 'defenum'):
@@ -291,17 +325,18 @@ def calling(place, facts):
 
 def arguments_at(place, function, index, facts):
     """What the call that runs the function named at this place gives its parameter with this number: the argument
-    at its place; where a form over a collection calls it, or a |> or a keyword stands in the way, all arguments,
-    more than it must."""
+    at its place, after the value of the step of a |> before the call; where a form over a collection calls it, or
+    the call or the parameters have a keyword, all arguments and defaults, more than it must."""
     holder = calling(place, facts)
     if holder is None:
         return 'instance', None
-    around = node_at(facts.top, holder.path[:-1]) if len(holder.path) > 1 else None
     params = fn_parts(function)[0] if function.items[0].text == 'fn' else defop_parts(function)[1]
-    if is_call(around) and around.items[0].text == '|>' or place[-1] != 0 or any(
-            is_keyword(a) for a in list(holder.items[1:]) + list(params)):
-        return list(holder.items[1:]) + (list(around.items[1:]) if is_call(around) and around.items[0].text == '|>' else []), 'over'
-    return list(holder.items[1 + index:2 + index]), None
+    arguments, before = [[a] for a in holder.items[1:]], step_before(holder, facts)
+    if before:
+        arguments = [before] + arguments
+    if place[-1] != 0 or any(is_keyword(a) for a in (*holder.items, *params)):
+        return [a for group in arguments for a in group] + list(params), 'over'
+    return [a for group in arguments[index:index + 1] for a in group], None
 
 
 def runs_where(path, facts):

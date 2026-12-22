@@ -31,3 +31,17 @@ Kommt der neue Wert aus `now`, hat die Zelle die Rate, und was an ihr hängt, au
 (let [s (+ (prev s 0.0) (seconds now))]
   (for-each [x [1.0 2.0]] (* x s)))
 ```
+
+Lesen zwei Zellen einander im vorigen Tick, geht die Rate von der einen zur anderen. Hier liest `a` die Uhr und `b` nur `a`:
+
+```fuga finding=W-KOSTEN-02@2,W-KOSTEN-02@2 value=1,1,2,2
+(let [a (+ (prev b 0) (round-int (seconds now))) b (+ (prev a 0) 1)]
+  (count (range b)))
+```
+
+Zählen beide nur, hat keine eine Rate, denn Raten beginnen bei dem, was [[INCR-13]] nennt, und davon steht hier nichts im Ring:
+
+```fuga clean value=1.0,2.0166666507720947,3.0333333015441895
+(let [a (+ (prev b 0) 1) b (+ (prev a 0) 1)]
+  (+ (seconds now) (fold 0.0 (range a) (fn [s i] (+ s 1.0)))))
+```

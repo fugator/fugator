@@ -381,7 +381,7 @@ L S  [3]
 > „Klein“ gilt je Ausprägung (kern 9.4): Ob im Körper eines Operators oder eines `for-each` etwas steht, das nicht klein ist, kann an der Funktion hängen, die ein Aufruf als Argument gibt, und daran, wo der Körper läuft. Das Modell leitet „klein“ je Definition ab. Wo es fragt, ob der Körper eines Operators oder eines `for-each` etwas rechnet, das nicht klein ist, und der Körper eine Funktion aufruft, die ein Parameter, ein Binder oder ein anderer Wert nennt als ein `fn` oder ein Operator, den ein `let` an den Namen bindet, hält es an ([[INCR-18]]). Ebenso, wo [[COLL-56]] fragt, ob im Körper eines `for-each` etwas je Element stehen bleibt, und der `for-each` im Körper eines `fn` oder eines Operators steht, der als Wert weitergeht: an einen Parameter, an einen anderen Namen oder an etwas anderes als eine Form über eine Sammlung.
 
 > [!missing] rates
-> Die Raten leitet das Modell je Name ab, nicht je Ausprägung ([[INCR-28]]): Einem Parameter gibt es die Raten aller Argumente, mit denen seine Funktion aufgerufen wird. Hat etwas, das nicht klein ist, eine Rate nur über einen Parameter, und läuft seine Funktion an einer Stelle im Körper eines `every-when` und an einer anderen außerhalb, weiß es nicht, ob die Rate zu einem Aufruf außerhalb gehört. Ruft eine Form über eine Sammlung die Funktion auf, oder steht beim Aufruf ein `|>` oder ein Schlüsselwort, gibt es jedem Parameter die Raten aller Argumente, mehr als nötig. Geht die Funktion als Wert weiter, an einen Parameter oder an etwas anderes als einen Aufruf, weiß es nicht, wo sie läuft und was sie bekommt; ebenso bei einem Namen, dessen Wert es nicht herleitet, wie der Methode eines Interface. Wo davon abhängt, ob etwas, das nicht klein ist, die Rate „in jedem Tick“ hat, hält es an, und die Meldung nennt den Ausdruck. Hier rechnet `g` mit `now` nur im Körper des `every-when`:
+> Die Raten leitet das Modell je Name ab, nicht je Ausprägung ([[INCR-28]]): Einem Parameter gibt es die Raten aller Argumente, mit denen seine Funktion aufgerufen wird. Hat etwas, das nicht klein ist, eine Rate nur über einen Parameter, und läuft seine Funktion an einer Stelle im Körper eines `every-when` und an einer anderen außerhalb, weiß es nicht, ob die Rate zu einem Aufruf außerhalb gehört. Ruft eine Form über eine Sammlung die Funktion auf, oder haben der Aufruf oder die Parameter ein Schlüsselwort, gibt es jedem Parameter die Raten aller Argumente, mehr als nötig. Geht die Funktion als Wert weiter, an einen Parameter oder an etwas anderes als einen Aufruf, weiß es nicht, wo sie läuft und was sie bekommt; ebenso bei einem Namen, dessen Wert es nicht herleitet, wie der Methode eines Interface. Wo davon abhängt, ob etwas, das nicht klein ist, die Rate „in jedem Tick“ hat, hält es an, und die Meldung nennt den Ausdruck. Hier rechnet `g` mit `now` nur im Körper des `every-when`:
 
 ```fuga clean open=rates
 (defop g [(k Int)] -> Int (count [k]))
@@ -398,6 +398,26 @@ Im `fold` hat `x` nur die Rate der Liste, aber das Modell gibt ihm auch die des 
 
 ```fuga finding=W-KOSTEN-02@1 open=rates
 (fold (seconds now) [1.0 2.0] (fn [a x] (+ a (fold 0.0 [x] (fn [b y] (+ b y))))))
+```
+
+Ebenso bekommt `x` hier auch die Rate der Zeit, die nicht zu ihm gehört, denn `f` hat einen Parameter mit Schlüsselwort:
+
+```fuga finding=W-KOSTEN-02@2 open=rates
+(defop f [(y Float) (x Int) :k (k Float :default 1.0)] -> Int (count [x]))
+(f (seconds now) 1)
+```
+
+Hier geht ein `fn` als Wert an `ruf`, und hier kommt ein Wert aus der Methode eines Interface:
+
+```fuga clean open=rates
+(defop ruf [(f (Fn [Int] Int))] -> Int (f 1))
+(+ (round-int (seconds now)) (ruf (fn [k] (count [k]))))
+```
+
+```fuga clean open=rates
+(definterface Groesse [t] (groesse [(x t)] -> Int))
+(instance Groesse Int (groesse [x] x))
+(+ (round-int (seconds now)) (count [(groesse 3)]))
 ```
 
 > [!missing] uploads
