@@ -599,7 +599,7 @@ Die Typen der Parameter liest der Prüfer nicht (Kasten `signatures`). Ob `x` Ev
 
 Logik mit Zustand über Nachrichten von außen steht auf oberster Ebene einer Island auf dem Raster (kern 7 Nr. 11); in einem Zweig oder im Bildtakt gibt `check` einen Hinweis ([[ISLAND-37]] bis [[ISLAND-39]] in [[60-islands]]). Von außen kommen die Events eines Geräts ([[72-sources]]); eine Island des Programms, `main` und `show` mit ihren Controls und Triggern sind keine Quelle von außen. Andere Deklarationen wie `WebSocket`, `OscIn` oder `Tracker` kennt das Modell nicht und hält vorher an (Kasten `library`).
 
-Der Prüfer sucht die Stellen, an denen Events von außen in die Rechnung kommen: einen Leser einer solchen Quelle, den Namen eines Eingangs, der von einer liest, einen Namen, den ein `let` an einen solchen Wert bindet, und einen Aufruf, dessen Operator oder Funktion eine solche Stelle erreicht (`reached` in [[52-defop]]). Wie bei [[EVERY-11]] sieht das Modell die Art eines Ausdrucks nur an seiner Form; wo ein Name an einen Aufruf gebunden ist, der Events bekommt, sieht es sie nicht. Steht eine Stelle in der Bindung eines Namens, dessen Zelle ein `prev` liest, rechnet sie Zustand aus Nachrichten von außen, und mit ihr der Aufruf jedes Operators, in dessen Körper sie steht. Den Hinweis gibt `check` an jeder solchen Stelle, die in einem Zweig steht (`branch_between` in [[ENTER-09]]) oder in einer Island im Bildtakt, also auch in `main`. Wo das Modell an einer solchen Stelle nicht sieht, ob Events von außen kommen, hält es an (Kasten `signatures` in [[20-expressions]]).
+Der Prüfer sucht die Stellen, an denen Events von außen in die Rechnung kommen: einen Leser einer solchen Quelle, den Namen eines Eingangs, der von einer liest, einen Namen, den ein `let` an einen solchen Wert bindet, und einen Aufruf, dessen Operator oder Funktion eine solche Stelle erreicht (`reached` in [[52-defop]]). Ein `if` und ein `match` geben Events von außen, wenn einer ihrer Zweige es tut. Wie bei [[EVERY-11]] sieht das Modell die Art eines Ausdrucks sonst nur an seiner Form; wo ein Name an einen Aufruf gebunden ist, der Events bekommt, oder an eine andere Form um sie herum, etwa ein `let`, sieht es sie nicht. Steht eine Stelle in der Bindung eines Namens, dessen Zelle ein `prev` liest, rechnet sie Zustand aus Nachrichten von außen, und mit ihr der Aufruf jedes Operators, in dessen Körper sie steht. Den Hinweis gibt `check` an jeder solchen Stelle, die in einem Zweig steht (`branch_between` in [[ENTER-09]]) oder in einer Island im Bildtakt, also auch in `main`. Wo das Modell an einer solchen Stelle nicht sieht, ob Events von außen kommen, hält es an (Kasten `signatures` in [[20-expressions]]).
 
 ```python
 def sent_from_outside(sender, heads):
@@ -619,6 +619,8 @@ def outside_events(node, facts, heads, calls=True, seen=()):
         return False if b is None or b in seen else bound_outside(b, facts, heads, calls, seen + (b,))
     if head == 'if':
         return either([outside_events(x, facts, heads, calls, seen) for x in node.items[2:]])
+    if any(n is node for n in facts.notes.get('matches', [])):
+        return either([outside_events(pair.items[1], facts, heads, calls, seen) for pair in node.items[2:]])
     if head in ('count', 'control', 'fn') or not is_call(node):
         return False
     if any(outside_events(x, facts, heads, calls, seen) is not False for x in node.items[1:]):

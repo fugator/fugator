@@ -44,6 +44,16 @@ Ein Name, den ein `let` an die Events bindet, liest sie dort, wo er steht, in Ze
   s)
 ```
 
+Ein Name, den ein `let` an ein `match` bindet, dessen Zweige die Events geben, liest sie ebenso, in Zeile 4:
+
+```fuga finding=W-HINWEIS-20@4 value=0,0,0,0
+(Pen stift)
+(defenum Phase (A) (B))
+(let [es (match (A) ((A) (port stift pen)) ((B) (port stift pen)))
+      s (+ (prev s 0) (count es))]
+  s)
+```
+
 Über den Aufruf einer Funktion, die die Events liest:
 
 ```fuga finding=W-HINWEIS-20@3 value=0,0,0,0
@@ -69,6 +79,15 @@ Wo ein `let` einen Namen an einen Aufruf bindet, der Events bekommt, sieht das M
 (Pen stift)
 (let [f (fn [x] x)
       es (f (port stift pen))
+      s (+ (prev s 0) (count es))]
+  s)
+```
+
+Ebenso, wo eine andere Form die Events umgibt, etwa ein `let`:
+
+```fuga open=signatures
+(Pen stift)
+(let [es (let [a 1] (port stift pen))
       s (+ (prev s 0) (count es))]
   s)
 ```
