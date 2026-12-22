@@ -39,9 +39,7 @@ def fields_drawn(value, t):
     whole = seen(value, t)
     if whole == COLOR:
         return {None: COLOR}
-    if is_record(whole, t):
-        return {name: seen(typ, t) for name, typ in t.facts.notes['fields'][whole.name].items()}
-    return {}
+    return {name: seen(typ, t) for name, typ in (fields_in(whole, t) or {}).items()}
 
 
 def kind_of_type(typ, t):

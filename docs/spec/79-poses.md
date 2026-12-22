@@ -18,18 +18,15 @@ Gerechnet wird wie beim Zeichnen ([[76-camera]], „Rechnen beim Zeichnen“): j
 
 ```python
 QUAT, POSE, HIT = Con('Quat'), Con('Pose'), Con('Hit')
-POSE_RECORDS = {}         # name of a record of the library from this chapter -> {field: its type}, in their order
 
 
 def library_record(name, fields):
     """A record the library brings (POSE-02, POSE-05, POSE-14): a type of the library with these fields."""
-    POSE_RECORDS[name] = fields
+    LIBRARY_RECORDS[name] = fields
     LIBRARY_TYPES[name] = Con(name)
 
 
-FIELD_TYPES.append(lambda whole, name, node, t: POSE_RECORDS[whole.name].get(name)
-                   if isinstance(whole, Con) and whole.name in POSE_RECORDS else None)
-EQUALITY.append(lambda whole, node, t: ONLY_LIBRARY if isinstance(whole, Con) and whole.name in POSE_RECORDS else None)
+EQUALITY.append(lambda whole, node, t: ONLY_LIBRARY if isinstance(whole, Con) and whole.name in LIBRARY_RECORDS else None)
 
 
 def quat_of(q):

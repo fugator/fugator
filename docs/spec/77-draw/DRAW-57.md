@@ -59,7 +59,7 @@ def stroke_without_field(facts):
 def has_field(typ, name, t):
     """Has a value of this type this field? None where the checker does not know the type."""
     whole = seen(typ, t)
-    if is_record(whole, t):
-        return name in t.facts.notes['fields'][whole.name]
-    return None if whole == ANY or isinstance(whole, Var) else False
+    if whole == ANY or isinstance(whole, Var):
+        return None
+    return name in (fields_in(whole, t) or {})
 ```

@@ -47,12 +47,12 @@ def type_pose(node, t):
     if parts is None:
         return ANY
     for word, value in parts[1].items():
-        t.expect(POSE_RECORDS['Pose'][word[1:]], type_of(value, t), value.line, f'{word} von pose')
+        t.expect(LIBRARY_RECORDS['Pose'][word[1:]], type_of(value, t), value.line, f'{word} von pose')
     return POSE
 
 
 @form('pose')
 def eval_pose(node, env, run):
     given = {word[1:]: evaluate(value, env, run) for word, value in call_parts(node)[1].items()}
-    return Record('Pose', tuple((name, given[name] if name in given else UNPOSED[name]) for name in POSE_RECORDS['Pose']))
+    return Record('Pose', tuple((name, given[name] if name in given else UNPOSED[name]) for name in LIBRARY_RECORDS['Pose']))
 ```

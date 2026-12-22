@@ -22,12 +22,12 @@ Satz N42 ([[ADR-0105]], F8), wie [[DRAW-78]]. Mit `e` = 1.0 bleibt (0 s, 0), (1 
 10
 ```
 
-Innerhalb von `e` bleibt der Fit an der Aufnahme, aber nicht auf ihr: Zwischen 2 s und 3 s schwingt der Wert ein wenig unter 0, am tiefsten bei 2⅓ s, weil er bei 2 s noch fällt:
+Innerhalb von `e` bleibt der Fit an der Aufnahme, aber nicht auf ihr: Zwischen 2 s und 3 s schwingt der Wert ein wenig unter 0, am tiefsten bei 2⅓ s, weil er bei 2 s noch fällt. 2⅓ s lässt sich mit `seconds` nicht genau schreiben; dieselbe Aufnahme, dreimal so langsam, hat ihr Tal genau bei 7 s:
 
 ```pycon
 >>> wert = '(defrecord Wert (t Duration) (v Float))\n'
->>> first_value(wert + '(match (anim-at (fit-anim (list (Wert :t (seconds 0) :v 0.0) (Wert :t (seconds 1) :v 1.0) (Wert :t (seconds 2) :v 0.0) (Wert :t (seconds 3) :v 0.0)) :tolerance 0.1) (seconds 2.3333333)) ((Some k) k.v) (_ 0.0))')
-'-0.07407407462596893'
+>>> first_value(wert + '(match (anim-at (fit-anim (list (Wert :t (seconds 0) :v 0.0) (Wert :t (seconds 3) :v 1.0) (Wert :t (seconds 6) :v 0.0) (Wert :t (seconds 9) :v 0.0)) :tolerance 0.1) (seconds 7)) ((Some k) k.v) (_ 0.0))')
+'-0.07407406717538834'
 ```
 
 ## Modell

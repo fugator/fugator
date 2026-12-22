@@ -23,7 +23,7 @@ Satz N33 ([[ADR-0105]], F6, P12, P20). Ein Feld aus `Int`, `Bool`, `String`, ein
 ## Modell
 
 ```python
-def timed(key, x):
+def timed_key(key, x):
     """The key with x as its t."""
     return Record(key.name, tuple((name, x if name == 't' else value) for name, value in key.fields))
 ```

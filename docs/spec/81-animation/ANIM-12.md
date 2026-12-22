@@ -30,7 +30,7 @@ Wer eine Schleife will, rechnet die Zeit selbst, mit `cycle` ([[TIME-12]], [[TIM
 ## Modell
 
 ```python
-def held(a, x):
+def held_key(a, x):
     first = a.keys[0]
-    return timed(first if x < key_time(first) else last_anchor(a), x)
+    return timed_key(first if x < key_time(first) else last_anchor(a), x)
 ```

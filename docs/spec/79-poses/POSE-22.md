@@ -54,7 +54,7 @@ def type_stroke_pose(typed, element, node, t):
 
     def check():
         whole = seen(element, t)
-        fields = t.facts.notes['fields'].get(whole.name, {}) if is_record(whole, t) else {}
+        fields = fields_in(whole, t) or {}
         if 'pose' in fields:
             t.expect(POSE, fields['pose'], node.line, 'das Feld pose des Elements von draw-strokes')
     t.known(element, check)

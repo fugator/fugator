@@ -52,6 +52,22 @@ Auch eine Animation, die `anim` aus etwas anderem baut ([[ANIM-05]]), hat keinen
 (anim (list 1.0 2.0))
 ```
 
+In einer Signatur steht ein Typparameter für den Schlüssel, den der Aufruf mit seiner Animation bringt, wie beim Eckpunkt einer Kurve ([[DRAW-06]]):
+
+```fuga clean value=2.0
+(defrecord Schwung (t Duration) (winkel Float))
+(defop jetzt [(a (Anim k))] -> (Option k) (anim-at a (seconds 1)))
+(match (jetzt (anim (list (Schwung :t (seconds 0) :winkel 2.0)))) ((Some k) k.winkel) (_ 0.0))
+```
+
+Wo `anim` aus Werten eines Typparameters baut, sagt nichts, dass sie ein `t` haben; ein Typparameter hat kein Feld ([[REC-04]]):
+
+```fuga finding=E-ANIMATION-01@2
+(defrecord Schwung (t Duration) (winkel Float))
+(defop baue [(xs (List k))] -> (Anim k) (anim xs))
+(baue (list (Schwung :t (seconds 0) :winkel 2.0)))
+```
+
 Mit einem Schlüssel ist es keiner:
 
 ```fuga clean value=()
@@ -78,7 +94,13 @@ def bare_anim(node, t):
 
 
 BARE_TYPES[ANIM] = bare_anim
-WRITTEN.append(lambda typ, node, t: key_of(typ.args[0], node, t) if typ.name == ANIM else None)
+def written_anim(typ, node, t):
+    """(Anim k) in a signature: the call brings the key, with an animation that has one."""
+    if typ.name == ANIM and not is_variable(typ.args[0]):
+        key_of(typ.args[0], node, t)
+
+
+WRITTEN.append(written_anim)
 
 
 @rule('ANIM-04')

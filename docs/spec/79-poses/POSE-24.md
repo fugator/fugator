@@ -35,6 +35,27 @@ Die Breite bleibt in Einheiten der Welt (Karte K2 B, [[DRAW-14]], [[DRAW-70]]): 
 '8x8[0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0|0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0|0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0|0.0;0.0625;0.25;0.25;0.25;0.25;0.0625;0.0|0.0;0.0625;0.25;0.25;0.25;0.25;0.0625;0.0|0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0|0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0|0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0]'
 ```
 
+Mit der Größe 0 liegen alle Punkte auf `pos`, und der Strich ist ein runder Punkt seiner Breite, hier 0.5:
+
+```pycon
+>>> punkt = '''(defrecord Bild (curve (Curve Vec2)) (width Float) (color Color) (pose Pose))
+... (let [a (vec2 -4.0 0.0) b (vec2 4.0 0.0)]
+...   (draw-strokes [(Bild :curve (curve [a a b b]) :width 0.5 :color (rgb 1.0 1.0 1.0) :pose (pose :scale 0.0))]))'''
+>>> picture(punkt, 8, 8)
+'8x8[0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0|0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0|0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0|0.0;0.0;0.0;0.8125;0.8125;0.0;0.0;0.0|0.0;0.0;0.0;0.8125;0.8125;0.0;0.0;0.0|0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0|0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0|0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0]'
+```
+
+Anders als die Breite wächst `:offset` mit der Größe, denn es schiebt vor dem Legen: Unter `(pose :scale 2.0)` schiebt `(fn [s p u] 0.25)` den Strich um 0.5 in der Welt, zwei Zeilen statt einer:
+
+```pycon
+>>> versatz = '''(defrecord Bild (curve (Curve Vec2)) (width Float) (color Color) (pose Pose))
+... (let [a (vec2 -4.0 0.0) b (vec2 4.0 0.0)]
+...   (draw-strokes [(Bild :curve (curve [a a b b]) :width 0.5 :color (rgb 1.0 1.0 1.0) :pose (pose :scale 2.0))]
+...     :offset (fn [s p u] 0.25)))'''
+>>> picture(versatz, 8, 8)
+'8x8[0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0|1.0;1.0;1.0;1.0;1.0;1.0;1.0;1.0|1.0;1.0;1.0;1.0;1.0;1.0;1.0;1.0|0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0|0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0|0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0|0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0|0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0]'
+```
+
 `:grow` schneidet in der Ebene des Bilds, vor dem Legen: Die erste Hälfte des Strichs von (−4, 0) nach (4, 0) liegt mit 180° um y rechts, und ihre runde Kappe bei x = 0 reicht ein Stück in die Spalte links der Mitte ([[DRAW-53]]):
 
 ```pycon

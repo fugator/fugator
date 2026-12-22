@@ -46,6 +46,7 @@ def key_at(piece, x):
     """The key of a piece at x: its Float, vector and Color fields by DRAW-09 with u, the others from the anchor at its
     start (ANIM-11)."""
     ws = weights(share_in(piece, x))
-    return timed(Record(piece[0].name, tuple((name, weighted(ws, [dict(k.fields)[name] for k in piece]) if along(value) else value)
-                                            for name, value in piece[0].fields)), x)
+    fields = tuple((name, weighted(ws, [dict(k.fields)[name] for k in piece]) if along(value) else value)
+                   for name, value in piece[0].fields)
+    return timed_key(Record(piece[0].name, fields), x)
 ```

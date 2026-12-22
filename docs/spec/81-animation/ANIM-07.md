@@ -26,7 +26,7 @@ Satz N29 ([[ADR-0105]], F6). x ist eine Spanne, die Zeit seit dem Start der Anim
 (defop zu [(z ShowTime)] -> Int (match (anim-at (anim (list Wert)) z) (_ 1)))
 ```
 
-Ein Programm, das `now` liest und eine Liste baut, hält das Modell an `rates` an ([[INCR-28]]); darum steht der Zeitpunkt hier als Parameter. Eine Liste ist keine Animation, und wie überall, wo eine Sammlung statt eines Elements steht, ist es `E-TYP-06` ([[COLL-03]]):
+Der Zeitpunkt steht hier als Parameter, weil ein Programm, das `now` liest und eine Liste baut, neben seinem Befund auch am Kasten `rates` anhält ([[INCR-28]]). Eine Liste ist keine Animation, und wie überall, wo eine Sammlung statt eines Elements steht, ist es `E-TYP-06` ([[COLL-03]]):
 
 ```fuga finding=E-TYP-06@2
 (defrecord Wert (t Duration) (v Float))
@@ -62,5 +62,5 @@ def eval_anim_at(node, env, run):
     if not a.keys:
         return Case('None', ())
     piece = piece_at(a, x)
-    return Case('Some', (key_at(piece, x) if piece is not None else held(a, x),))
+    return Case('Some', (key_at(piece, x) if piece is not None else held_key(a, x),))
 ```
