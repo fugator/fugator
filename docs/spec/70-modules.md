@@ -49,7 +49,7 @@ class Modules:
     block: list           # every module of the block, the root first
     program: list         # the root and every module use reaches from it (MOD-33)
     forced: list          # (code, place, word, module) where a word means a name the module does not see
-    outside: list         # the modules whose sight is not known: a use names a module that is not in the program (MOD-52), or has :only and :as (NR-59)
+    outside: list         # the modules whose sight is not known: a use names a module that is not in the program (MOD-52)
 
 
 class Program(tuple):
@@ -163,8 +163,9 @@ class Sight:
     brought: dict         # name -> [name in the program, …], one for each module whose use brings it without a prefix
     prefixed: dict        # x -> module, for each (use m :as x); None where m is not in the program
     islands: set          # the islands it sees (MOD-14)
-    outside: bool = False     # a use names a module that is not in the program nor in the library (MOD-52), or has :only and :as (NR-59)
+    outside: bool = False     # a use names a module that is not in the program nor in the library (MOD-52)
     library: dict = field(default_factory=dict)    # x -> m, for each (use m :as x) where m is a module of the library (chapter 73)
+    chosen: dict = field(default_factory=dict)     # x -> the names behind :only, for each (use m :only [a …] :as x) (MOD-53)
 
 
 def sight(m, program, many):
@@ -175,7 +176,7 @@ def sight(m, program, many):
         pairs = dict(options_of(use, 1 + len(named(use))) or ())
         only = pairs.get(':only')
         if only is not None and ':as' in pairs:
-            s.outside = True                              # what such a use brings is open (NR-59)
+            s.chosen[text_of(pairs[':as'])] = {text_of(x) for x in getattr(only, 'items', ())}
         for name in named(use):
             found = [u for u in program if u.name == name]
             s.outside = s.outside or not found and name not in LIBRARY_MODULES
@@ -228,6 +229,8 @@ def meaning(word, s, m, program, many):
         return s.own[word], None                          # a definition of a name with a prefix: MOD-24 reports it
     if is_prefixed(word):
         alias, _, name = word.partition('/')
+        if name not in s.chosen.get(alias, {name}):       # :only leaves it out (MOD-53)
+            return word, None if s.outside else 'E-NAME-07'
         if alias in s.library:
             return library_word(name, s.library[alias], word)
         u = s.prefixed.get(alias)
@@ -422,9 +425,6 @@ ValueError: das 2. Modul des Blocks hat kein (module …), und kein use kann es 
 def scan_module(node, scope, owner, facts):
     if len(node.path) > 1:
         facts.note('nested-modules', node)
-    words = {text_of(x) for x in node.items}
-    if node.items[0].text == 'use' and ':only' in words and ':as' in words:
-        leave_open(facts, 'NR-59', f'use mit :only und :as in Zeile {node.line}')
 
 
 SCANNERS['use'] = scan_module
@@ -464,6 +464,8 @@ def own_words(m, form):
 ![[MOD-44]]
 
 ![[MOD-45]]
+
+![[MOD-53]]
 
 ![[NR-59]]
 
