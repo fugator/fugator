@@ -1,6 +1,7 @@
 //! The checker for the parts the engine computes: values, calls of the eight operators, `let`,
-//! `do`, names, `if` and `prev`. It gives each expression its type and collects the findings. A
-//! name has one type for all its uses, which its expression and every use fix together
+//! `do`, names, `if`, `prev`, `reset-when`, `every-when`, `pulse-every` and `(entered?)`. It gives
+//! each expression its type and collects the findings. A name has one type for all its uses,
+//! which its expression and every use fix together
 //! (TYPE-02). The two branches of an `if` have one type (IF-01, TYPE-04), its condition is a
 //! `Bool` (IF-04). The start value alone gives a cell its type (PREV-07, PREV-11), and what is
 //! written into the cell is expected to have it (PREV-12).
@@ -30,6 +31,12 @@
 //!   a body before the last expression. Here a rule does speak (PREV-12, LET-12) and the model
 //!   gives the finding at the uses of the name, with another code; the engine stops because the
 //!   model judges it (#362).
+//! - [`RESET_CONDITION`]: a condition of a `reset-when` that is no `Bool`: no rule says it must
+//!   be one, as IF-04 does for `if` and an example of EVERY-02 shows for `every-when` (#0).
+//! - [`RENEWED`]: in which line a finding stands where an `every-when` and its condition begin in
+//!   two lines (#0).
+//! - [`RENEWED_CODE`]: as [`CODE_OF_A_FINDING`], where the value of a `reset-when` or
+//!   `every-when` takes its type from a name (#0).
 //!
 //! A name brings more places of the first two. A call with a finding and a name in it that stands
 //! in another line has no sure line. Where two uses of a name need two types (TYPE-03), the engine
@@ -59,6 +66,17 @@ pub(crate) const CODE_OF_A_FINDING: &str = "code of a finding";
 
 /// The reason to stop where no rule says what the checker reports on a `prev` or an `if`.
 pub(crate) const FINDINGS_ON_PREV_AND_IF: &str = "findings on prev and if";
+
+/// The reason to stop where no rule says what the checker reports on a `reset-when`, an
+/// `every-when` or `(entered?)`.
+pub(crate) const RENEWED: &str = "findings on reset-when, every-when and entered?";
+
+/// The reason to stop where the condition of a `reset-when` is no `Bool`.
+const RESET_CONDITION: &str = "condition of reset-when";
+
+/// The reason to stop where the model gives another code than a rule at the value of a
+/// `reset-when` or `every-when`.
+const RENEWED_CODE: &str = "code of a finding at reset-when or every-when";
 
 /// The reason to stop where no rule says which type a start value gives its cell.
 pub(crate) const TYPE_OF_A_START: &str = "type of a start value";
@@ -142,8 +160,11 @@ struct Node {
     deep: bool,
     /// It holds an operator over such a name.
     chained: bool,
-    /// An `if` or a `prev` gives its value, and its type comes from a name.
+    /// An `if`, a `prev`, a `reset-when` or an `every-when` gives its value, and its type comes
+    /// from a name.
     chosen: bool,
+    /// Its value can be that of a `reset-when` or an `every-when`.
+    renewed: bool,
     /// A finding of a type is in it, or in the expression of a name in it.
     flawed: bool,
     /// Its value is that of a name whose expression has such a finding.
@@ -161,6 +182,7 @@ const UNSEEN: Node = Node {
     deep: false,
     chained: false,
     chosen: false,
+    renewed: false,
     flawed: false,
     tainted: false,
 };
@@ -343,6 +365,31 @@ impl Checker {
             self.unstated(FINDINGS_ON_PREV_AND_IF);
         }
         given
+    }
+
+    /// The condition of a `reset-when` or an `every-when`. That it is a `Bool`, an example of
+    /// EVERY-02 shows for `every-when`; no rule says it of `reset-when`.
+    fn renewing(&mut self, every: bool, line: u32, c: Node, same_line: bool) {
+        match c.given {
+            Given::Typed(Type::Bool) => {}
+            Given::Typed(_) if every => {
+                self.fault("E-TYP-09", line);
+                if !same_line {
+                    self.unstated(RENEWED);
+                }
+            }
+            Given::Typed(_) => self.unstated(RESET_CONDITION),
+            _ => {
+                self.passed_over = true;
+                if c.given.shape().is_some_and(|t| t != Type::Bool) {
+                    self.unstated(if every {
+                        NUMBER_OF_FINDINGS
+                    } else {
+                        RESET_CONDITION
+                    });
+                }
+            }
+        }
     }
 
     /// Whether two types, as far as the engine knows them, can be one.
@@ -687,6 +734,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                 node.bare = a.bare && b.bare;
                 node.named = a.named || b.named;
                 node.chosen = node.named;
+                node.renewed = a.renewed || b.renewed;
                 node.deep = c.deep || a.deep || b.deep;
                 node.chained = c.chained || a.chained || b.chained;
             }
@@ -714,6 +762,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                     node.pointed = of.pointed;
                     node.named = of.named;
                     node.chosen = of.named;
+                    node.renewed = of.renewed;
                     node.deep = of.deep;
                     node.chained = of.chained;
                     node.names = span(node.names, of.names);
@@ -731,12 +780,39 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                     cells.push(id);
                 }
             }
+            Role::ResetWhen { condition, body }
+            | Role::EveryWhen {
+                condition, body, ..
+            } => {
+                let every = matches!(scoped.roles[id], Role::EveryWhen { .. });
+                let (last, before_last) = body.split_last().expect("a body has an expression");
+                unit_before_last(&mut checker, tree, &known, before_last);
+                let c = known[*condition];
+                node = known[*last];
+                for &k in before_last.iter().chain([condition]) {
+                    node.names = span(node.names, known[k].names);
+                    node.outer = node.outer.min(known[k].outer);
+                    node.deep |= known[k].deep;
+                    node.chained |= known[k].chained;
+                    node.flawed |= known[k].flawed;
+                }
+                if c.tainted {
+                    checker.unstated(NUMBER_OF_FINDINGS);
+                }
+                let same_line = nodes[*condition].line == line && within(c.names, line);
+                checker.renewing(every, line, c, same_line);
+                node.bare = false;
+                node.chosen = node.named;
+                node.renewed = true;
+            }
+            Role::Pulse(_) | Role::Entered { .. } => node.given = Given::Typed(Type::Bool),
+            Role::Misused => node.given = Given::Spoiled(Some(Type::Bool)),
             Role::Broken => node.given = Given::Spoiled(None),
         }
         // A body counts those of its own in `unit_before_last`.
         let apart = match scoped.roles[id] {
             Role::Apply(_) => true,
-            Role::Body { .. } => false,
+            Role::Body { .. } | Role::ResetWhen { .. } | Role::EveryWhen { .. } => false,
             _ => node.names.is_none(),
         };
         if apart {
@@ -790,7 +866,9 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         checker.unstated(scope::NAMES);
     }
     // What a `prev` without a start value looks back at has no cell and no type that a rule names.
-    if !checker.faults.is_empty()
+    // `E-AUFRUF-01` of a call that the walk found is one of those of the types.
+    let arity = findings.iter().any(|f| f.code == "E-AUFRUF-01");
+    if (arity || !checker.faults.is_empty())
         && scoped
             .roles
             .iter()
@@ -907,24 +985,47 @@ fn written(checker: &mut Checker, tree: &Tree<'_>, scoped: &Scoped, known: &[Nod
         // and its type comes from one, the model gives the finding at the name's uses, with
         // another code, and no rule does.
         if matches!(target, Target::Expression(_)) && written.named {
-            checker.unstated(CODE_OF_A_FINDING);
+            checker.unstated(code_of_a(written));
         }
+    }
+}
+
+/// The reason to stop where the model gives another code than a rule at this expression.
+fn code_of_a(node: Node) -> &'static str {
+    if node.renewed {
+        RENEWED_CODE
+    } else {
+        CODE_OF_A_FINDING
     }
 }
 
 /// The reason to stop at a second finding of one code in one line: which question it is.
 fn of_a_second(tree: &Tree<'_>, scoped: &Scoped, second: &Finding) -> &'static str {
-    let at_a_prev = || {
+    // Whether a form with one of these heads, not written as one, stands in this line.
+    let at = |heads: &[&str]| {
         tree.nodes().iter().enumerate().any(|(id, node)| {
             matches!(scoped.roles[id], Role::Broken)
                 && node.line == second.line
                 && matches!(&node.item, Item::Seq { children, .. }
-                    if matches!(tree.nodes()[children[0]].item, Item::Leaf("prev")))
+                    if matches!(tree.nodes()[children[0]].item,
+                        Item::Leaf(head) if heads.contains(&head)))
         })
     };
+    let at_a_prev = || at(&["prev"]);
+    let at_a_renewing = || at(&["reset-when", "every-when", "every"]);
     match second.code.as_str() {
+        "W-HINWEIS-13" | "W-HINWEIS-14" => RENEWED,
+        "E-AUFRUF-01"
+            if scoped
+                .roles
+                .iter()
+                .any(|role| matches!(role, Role::Misused)) =>
+        {
+            RENEWED
+        }
         "E-KAUSAL-01" | "E-NAME-01" => scope::CIRCLE,
         "E-NAME-02" | "E-NAME-04" => scope::NAMES,
+        "E-FORM-03" if at_a_renewing() => RENEWED,
         "E-FORM-03" if !at_a_prev() => scope::NAMES,
         "E-FORM-02" | "E-FORM-03" | "E-NAME-03" | "E-REIN-05" | "E-ZUSTAND-02" => {
             FINDINGS_ON_PREV_AND_IF
@@ -1096,7 +1197,7 @@ fn unit_before_last(checker: &mut Checker, tree: &Tree<'_>, known: &[Node], befo
                 // Where an `if` or a `prev` takes its type from a name, the model gives the
                 // finding at the name's uses, with another code, and no rule does.
                 if known[k].chosen {
-                    checker.unstated(CODE_OF_A_FINDING);
+                    checker.unstated(code_of_a(known[k]));
                 }
                 checker.fault("E-TYP-08", line);
                 checker.apart += usize::from(known[k].names.is_none());
