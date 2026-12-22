@@ -71,6 +71,25 @@ Auch eine Liste, die erst im GPU-Körper keine feste Länge mehr hat, ist der Fe
   (generate (rel 1.0) (fn [p] (sum (bounded (|> a (filter (fn [x] (< 1.5 x)))) 3)))))
 ```
 
+Er steht nur einmal da, wo die Liste entsteht, und nicht noch einmal, wo eine Kette aus `|>` oder ein `match` sie weitergibt:
+
+```fuga finding=E-GPU-04@5 size=2x1
+(let [a [1.0 2.0]]
+  (generate (rel 1.0) (fn [p]
+    (sum (|> a
+             (for-each [x] (* x 2.0))
+             (filter (fn [x] (< 1.5 x))))))))
+```
+
+```fuga finding=E-GPU-04@6 size=2x1
+(let [a [1.0 2.0] w (Some 1.0)]
+  (generate (rel 1.0) (fn [p]
+    (sum (match w
+           ((Some x) a)
+           ((None)
+            (filter a (fn [x] (< 1.5 x)))))))))
+```
+
 Eine `Seq` ist begrenzt und bleibt es nach `filter`, `for-each` und in beiden Zweigen eines `if`; ist nur ein Zweig eine, ist es der Fehler ([[COLL-70]]):
 
 ```fuga clean value=2x1[2.0;12.0] size=2x1
