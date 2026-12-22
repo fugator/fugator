@@ -80,5 +80,5 @@ def eval_paper_grain(node, env, run):
     if len(img.size) != 2 or not all(isinstance(c, Color) for c in img.texels):
         not_modelled('raster-signatures', f'paper-grain in Zeile {node.line} über {show_value(img)}')
     s = options.get(':scale', 400.0)
-    return Raster(img.size, tuple(grained(c, k, grain_at(i, img.size, s)) for i, c in enumerate(img.texels)), img.held)
+    return Raster(img.size, tuple(grained(c, k, grain_at(i, img.size, s)) for i, c in enumerate(img.texels)))
 ```

@@ -4,6 +4,9 @@ title: "Raster"
 status: draft
 date: 2026-12-14
 needs:
+  - "[[56-records]]"
+  - "[[58-match]]"
+  - "[[59-interfaces]]"
   - "[[66-gpu]]"
 ---
 # Raster
@@ -30,14 +33,14 @@ Das Kapitel bringt die Regeln des Pakets Raster und GPU ([[ADR-0058]]) zu den Ra
 
 ## `generate` und `p`
 
-Die Formen dieses Kapitels haben eine feste Zahl von Argumenten und, wo sie welche haben, Angaben: `(generate größe delegate)`, `(rel k)`, `(vox x y z)`, `(size-of raster)`, `(select bedingung a b)`, `(texel raster lage :edge regel)` und `(sample raster lage :edge regel :filter :nearest)`; dazu die Lagen `(vec2 x y)`, `(vec3 x y z)` und `(ivec3 x y z)` ([[RASTER-12]]). Was anders geschrieben ist, sagen die Typen, und das Modell hält an. Der Prüfer merkt sich jeden dieser Aufrufe für die Regeln, und das zweite Argument von `generate` ist ein Delegate wie die Delegates der Operatoren über Sammlungen ([[FN-05]]).
+Die Formen dieses Kapitels haben eine feste Zahl von Argumenten und, wo sie welche haben, Angaben: `(generate größe delegate)`, `(rel k)`, `(vox x y z)`, `(pixels x y)`, `(size-of raster)`, `(select bedingung a b)`, `(texel raster lage :edge regel)` und `(sample raster lage :edge regel :filter :nearest)`; dazu die Lagen `(vec2 x y)`, `(vec3 x y z)` und `(ivec3 x y z)` ([[RASTER-12]]). Was anders geschrieben ist, sagen die Typen, und das Modell hält an. Der Prüfer merkt sich jeden dieser Aufrufe für die Regeln, und das zweite Argument von `generate` ist ein Delegate wie die Delegates der Operatoren über Sammlungen ([[FN-05]]).
 
 ```python
 import itertools
 import math
 from dataclasses import dataclass, replace
 
-CALLS = {'generate': (2, ()), 'rel': (1, ()), 'vox': (3, ()), 'size-of': (1, ()), 'select': (3, ()),
+CALLS = {'generate': (2, ()), 'rel': (1, ()), 'vox': (3, ()), 'pixels': (2, ()), 'size-of': (1, ()), 'select': (3, ()),
          'texel': (2, (':edge',)), 'sample': (2, (':edge', ':filter'))}    # head: (number of arguments, the options it takes)
 
 
@@ -99,6 +102,13 @@ def delegate_fn(node, facts):
     """The fn written as a delegate here, or the one a let binds to the name written here; None for anything else."""
     e = bound_expression(node, facts) if is_name(node) else node
     return e if built_in(e, facts) == 'fn' and fn_parts(e) is not None else None     # built_in(None) is None
+
+
+def generated(node, facts, t):
+    """The type of the texels of the generate written here, that of the body of its delegate; None for anything else."""
+    if built_in(node, facts) == 'generate' and len(node.items) == 3 and delegate_fn(node.items[2], facts) is not None:
+        return final_type(fn_parts(delegate_fn(node.items[2], facts))[1][-1], t)
+    return None
 
 
 def field_of_place(node, facts):
@@ -206,7 +216,7 @@ Eine Größe ist im Modell die Zahl der Texel je Richtung. In den Beispielen ste
 ```python
 @dataclass(frozen=True)
 class Size:
-    """The value of (rel k), (vox x y z) and (size-of r): how many texels in each direction."""
+    """The value of (rel k), (vox x y z), (pixels x y) and (size-of r): how many texels in each direction."""
     dims: tuple
 
     def __str__(self):
@@ -225,7 +235,7 @@ def eval_size_of(node, env, run):
 (size-of 3)
 ```
 
-Wie viele Dimensionen ein Raster hat und welche Größe es hat, sieht der Prüfer am Text, wo der Text die Größe als `(rel …)` oder `(vox …)` zeigt: an `generate` durch seine Größe, an einem Texel-Operator und an `select` durch ein Raster unter ihren Argumenten, an `size-of` durch sein Raster und durch Namen, die ein `let` bindet ([[RASTER-21]]). Anderswo, etwa an einem Raster aus einer Zelle, sieht er die Größe nicht; dort prüft die Laufzeit ([[RASTER-23]]). Einem Namen folgt er dabei nur einmal, auch in einem Kreis, den [[CYCLE-01]] meldet:
+Wie viele Dimensionen ein Raster hat und welche Größe es hat, sieht der Prüfer am Text, wo der Text die Größe als `(rel …)`, `(vox …)` oder `(pixels …)` zeigt: an `generate` durch seine Größe, an einem Texel-Operator und an `select` durch ein Raster unter ihren Argumenten, an `size-of` durch sein Raster und durch Namen, die ein `let` bindet ([[RASTER-21]]). Anderswo, etwa an einem Raster aus einer Zelle, sieht er die Größe nicht; dort prüft die Laufzeit ([[RASTER-23]]). Einem Namen folgt er dabei nur einmal, auch in einem Kreis, den [[CYCLE-01]] meldet:
 
 ```fuga finding=E-KAUSAL-01@1 size=2x1
 (let [a (generate (size-of a) (fn [p] 1.0))] (+ a 1.0))
@@ -233,7 +243,8 @@ Wie viele Dimensionen ein Raster hat und welche Größe es hat, sieht der Prüfe
 
 ```python
 def size_source(node, facts, seen=()):
-    """The (rel …) or (vox …) that a size or the size of a raster is, as far as the text shows it; None where it does not."""
+    """The (rel …), (vox …) or (pixels …) that a size or the size of a raster is, as far as the text shows it; None
+    where it does not."""
     if node.path in seen:
         return None
     seen += (node.path,)
@@ -242,7 +253,7 @@ def size_source(node, facts, seen=()):
         return None if e is None else size_source(e, facts, seen)
     head = built_in(node, facts)
     args = node.items[1:] if is_call(node) else ()
-    if head in ('rel', 'vox'):
+    if head in ('rel', 'vox', 'pixels'):
         return node
     if head in ('size-of', 'generate'):
         return size_source(args[0], facts, seen) if args else None
@@ -252,9 +263,9 @@ def size_source(node, facts, seen=()):
 
 
 def dims_of_size(node, facts, seen):
-    """A raster of (rel …) has two dimensions, one of (vox …) three (RASTER-04)."""
+    """A raster of (rel …) or (pixels …) has two dimensions, one of (vox …) three (RASTER-04)."""
     source = size_source(node, facts)
-    return None if source is None else {'rel': 2, 'vox': 3}[source.items[0].text]
+    return None if source is None else {'rel': 2, 'vox': 3, 'pixels': 2}[source.items[0].text]
 
 
 GPU_FORMS['generate'] = lambda node, facts, seen: dims_of_size(node.items[1], facts, seen)
@@ -275,13 +286,27 @@ Ein `select` zeigt ein Raster, sobald seine Bedingung oder eine seiner Seiten ei
 
 ![[RASTER-16]]
 
+![[RASTER-67]]
+
+![[RASTER-68]]
+
 ![[RASTER-17]]
+
+![[RASTER-62]]
+
+![[RASTER-63]]
+
+![[RASTER-64]]
 
 ![[RASTER-18]]
 
 ![[RASTER-19]]
 
 ![[RASTER-20]]
+
+![[RASTER-65]]
+
+![[RASTER-66]]
 
 ![[RASTER-21]]
 
@@ -301,9 +326,11 @@ Ein `select` zeigt ein Raster, sobald seine Bedingung oder eine seiner Seiten ei
 
 ![[NR-79]]
 
+![[NR-107]]
+
 ## Lifting
 
-Ein Texel-Operator, der Raster bekommt, rechnet Texel für Texel über ihre gemeinsame Größe ([[RASTER-30]]). Sind zwei verschieden, scheitert der Ausdruck ([[RASTER-24]]); hat eines davon eine Zelle gelesen, ist offen, ob sich seine Größe dort geändert hat ([[NR-84]]), und wie dann umgerechnet wird, sagt [[RASTER-58]].
+Ein Texel-Operator, der Raster bekommt, rechnet Texel für Texel über ihre gemeinsame Größe ([[RASTER-30]]). Sind zwei verschieden, scheitert der Ausdruck ([[RASTER-24]]), auch wo eines davon eine Zelle gelesen hat: Ohne Swap ändert sich die Größe eines Rasters in einer Zelle nur mit der Bezugsgröße ([[RASTER-76]]), und wie dann umgerechnet wird, sagen [[RASTER-58]] und [[RASTER-77]].
 
 ```python
 def over_texels(args, compute, node=None):
@@ -324,6 +351,12 @@ def known_texels(r, where):
     (RASTER-50) and the model does not round there."""
     if r.texels and not isinstance(r.texels[0], (bool, int, float)):
         not_modelled('raster-signatures', f'{where or "ein Texel-Operator"} liest ein Raster aus {show_value(r.texels[0])}')
+
+
+def read_texels(r, where):
+    """What reads a texel at a place takes a raster of cases as it is; only a texel with 16 bits stops (known_texels)."""
+    if not (r.texels and isinstance(r.texels[0], Case)):
+        known_texels(r, where)
 
 
 def texel_of(value, k):
@@ -462,7 +495,7 @@ def eval_texel(node, env, run):
     if not (isinstance(r, Raster) and isinstance(at, Vector) and len(at.components) == len(r.size)
             and all(is_int(i) for i in at.components)):
         not_modelled('raster-signatures', f'texel in Zeile {node.line} an {show_value(at)}')
-    return Raster((), (texel_at(r, at.components, edge_of(options, node)),))
+    return Raster((), (texel_at(r, at.components, edge_of(options, node), run),))
 
 
 EDGES = {}                # edge rule -> function(index, number of texels) giving the index read, None for the neutral value
@@ -487,6 +520,8 @@ Was `texel` und `sample` lesen, ist ein Wert auf der GPU; im Delegate von `gener
 
 ![[RASTER-44]]
 
+![[RASTER-69]]
+
 ![[NR-80]]
 
 ![[RASTER-45]]
@@ -500,6 +535,10 @@ Was `texel` und `sample` lesen, ist ein Wert auf der GPU; im Delegate von `gener
 ![[RASTER-49]]
 
 ![[RASTER-61]]
+
+![[RASTER-74]]
+
+![[RASTER-75]]
 
 ![[NR-83]]
 
@@ -531,35 +570,37 @@ Was `texel` und `sample` lesen, ist ein Wert auf der GPU; im Delegate von `gener
 
 ![[RASTER-60]]
 
-Was `:resize` an der Zelle annimmt, ist offen ([[NR-82]]). Der Prüfer hält an jedem `prev`, hinter dessen Startwert `:resize` steht; ein `prev` mit anderen Angaben bleibt beim Kasten `rewrites` ([[40-state]]):
+![[RASTER-76]]
+
+![[RASTER-77]]
+
+![[RASTER-70]]
+
+![[RASTER-71]]
+
+![[RASTER-72]]
+
+![[RASTER-73]]
+
+Ein `prev` mit anderen Angaben als `:resize` bleibt beim Kasten `rewrites` ([[40-state]]):
 
 ```fuga clean open=rewrites size=2x1
 (let [s (prev s (generate (rel 1.0) (fn [p] 1.0)) :reset)]
   s)
 ```
 
-```python
-def resizing(original):
-    def scan_prev(node, scope, owner, facts):
-        if ':resize' in [text_of(item) for item in node.items[3:]]:
-            leave_open(facts, 'NR-82', f'prev in Zeile {node.line} mit :resize')
-        original(node, scope, owner, facts)
-    return scan_prev
-
-
-SCANNERS['prev'] = resizing(SCANNERS['prev'])
-```
-
 ![[NR-82]]
 
 ![[NR-84]]
 
+![[NR-106]]
+
 ## Islands außer `main`
 
-Das Modell kennt Islands ([[60-islands]]), aber eine Bezugsgröße nur für `main`, und ob eine `:exact`-Island GPU-Zustand, einen GPU-Pool oder `readback` hat, prüft es nicht. Ebenso wenig kennt es die Bezugsgröße dort, wo der `:default` eines `Control` gerechnet wird ([[NR-73]]).
+Das Modell kennt Islands ([[60-islands]]), aber eine Bezugsgröße nur für `main`, und ob eine `:exact`-Island GPU-Zustand, einen GPU-Pool oder `readback` hat, prüft es nicht. Ebenso wenig kennt es die Bezugsgröße dort, wo der Host den `:default` eines `Control` auswertet ([[PORT-37]]).
 
 > [!missing] island-rasters
-> Raster und GPU in einer Island außer `main`: ihre Bezugsgröße aus `:size` am Kopf oder aus ihrem ersten Ausgang ([[RASTER-16]], [[ISLAND-12]]), `(rel k)` in ihr ([[RASTER-17]]) und was in einer `:exact`-Island nicht geht ([[GPU-32]], [[GPU-52]], [[GPU-64]], [[GPU-65]], [[GPU-66]]). Das Modell hält an `:size` am Kopf einer Island an und an jeder Island außer `main` und jedem `:default` eines `Control`, die in ihrem Kopf, in ihrem Körper oder über einen Aufruf ein `(rel k)`, einen Wert auf der GPU oder `readback` erreichen. Wo der Text einen Befund verlangt, etwa `E-GROESSE-02` an `(rel k)` in einer Island ohne `:size` und ohne Ausgang ([[RASTER-17]]), zeigt ihn das Modell deshalb nicht.
+> Raster und GPU in einer Island außer `main`: ihre Bezugsgröße aus `:size` am Kopf oder aus ihrem ersten Ausgang ([[RASTER-16]], [[ISLAND-12]]), `(rel k)` in ihr ([[RASTER-17]]) und was in einer `:exact`-Island nicht geht ([[GPU-32]], [[GPU-52]], [[GPU-64]], [[GPU-65]], [[GPU-66]]). Das Modell hält an einer Größe hinter `:size` am Kopf einer Island an (was dort sonst steht, melden [[RASTER-67]] und [[RASTER-68]]) und an jeder Island außer `main` und jedem `:default` eines `Control`, die in ihrem Kopf, in ihrem Körper oder über einen Aufruf ein `(rel k)`, einen Wert auf der GPU oder `readback` erreichen. Wo der Text einen Befund verlangt, etwa `E-GROESSE-02` an `(rel k)` in einer Island ohne `:size` und ohne Ausgang ([[RASTER-17]]), zeigt ihn das Modell deshalb nicht.
 
 ```fuga open=island-rasters size=2x1
 (defisland a :tick 60 :out [(n Int :init 0)]
@@ -635,14 +676,25 @@ def main_reach(facts):
 
 def in_uncalled_defop(node, facts):
     """Does this node lie in the body of a defop that main does not reach? Where no other island reaches it either,
-    the answer to NR-06 decides whether it is measured at all."""
+    nothing measures it (RASTER-64)."""
     return (any(lies_in(node.path, d.path) for d, _ in facts.notes.get('defops', []))
             and not any(lies_in(node.path, place) for place in main_reach(facts)))
 
 
+def head_sizes(facts):
+    """What stands behind :size at the head of each island."""
+    heads = [island_head(node) for node in facts.notes.get('islands', [])]
+    return [head.get(':size') for head in heads if head is not None and head.get(':size') is not None]
+
+
 def rasters_in_islands(facts):
+    """What stands behind :size, RASTER-67 and RASTER-68 check; the box holds only where it is a size."""
+    for value in head_sizes(facts):
+        if not no_size_at(value, facts) and rel_at(value, facts) is None:
+            leave_open(facts, 'island-rasters', f':size in Zeile {value.line}')
     for _, places in island_reach(facts):
         found = [n for n in calls_of(facts, lambda head: True) if any(lies_in(n.path, place) for place in places)
+                 and not any(lies_in(n.path, value.path) for value in head_sizes(facts))
                  and (built_in(n, facts) in ('rel', 'readback') or shown(n, facts) is not None)]
         if found:
             leave_open(facts, 'island-rasters', f'eine Island außer main oder der :default eines Control erreicht in Zeile {found[0].line} (rel k), einen Wert auf der GPU oder readback')
@@ -822,6 +874,14 @@ Beim Rechnen hält es an, wo ein Wert ankommt, den ein Typ verböte:
 
 ```fuga clean open=raster-signatures size=2x1
 (append [(generate (rel 1.0) (fn [p] 1))] [(generate (rel 1.0) (fn [p] 1.0))])
+```
+
+Ein Raster aus `Vec2` neben einem aus `Vec3`, wie `draw` sie in einem Record geben kann ([[DRAW-38]]). Das Modell hält hier schon, weil es die Texel eines Rasters aus Vektoren nicht liest (`known_texels` oben); an den Texeln allein sähe es die beiden nicht auseinander:
+
+```fuga clean open=raster-signatures size=1x1
+(defrecord Lage (a Vec2) (b Vec3))
+(let [d (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend :replace :fragment (fn [f i] (Lage :a (vec2 1.0 0.0) :b (vec3 1.0 0.0 0.0))))]
+  (append [d.a] [d.b]))
 ```
 
 ```fuga clean open=raster-signatures size=2x1

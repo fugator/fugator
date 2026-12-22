@@ -22,6 +22,14 @@ Satz N34 ([[ADR-0094]], Karte K9). Die Tiefe eines Dreiecks an einem Probepunkt 
 '(:depth 2x2[7.0;7.0|7.0;7.0] :color 2x2[(0.0 0.0 1.0 1.0);(0.0 0.0 1.0 1.0)|(0.0 0.0 1.0 1.0);(0.0 0.0 1.0 1.0)])'
 ```
 
+In welchen Schritten das Modell die Tiefe in `Float` rechnet, sagt [[ADR-0094]], P22 Nr. 2: n = (c1 − c0) × (c2 − c0) und t = (n·(c0 − eye))/(n·e). Ein schräges Dreieck, dessen Ecken nicht in binary32 aufgehen, auf 1 × 1: Es deckt 5 der 16 Probepunkte, und das Texel hat die kleinste ihrer Tiefen ([[DRAW-49]]):
+
+```pycon
+>>> picture('''(draw (mesh [(vec3 -1.0 1.0 -0.1) (vec3 30.3 57.7 -90.6) (vec3 -1.0 -1.0 -0.9)]) :depth true
+...   :fragment (fn [f i] (rgb 1.0 1.0 1.0)))''', 1, 1)
+'(:depth 1x1[8.802030563354492] :color 1x1[(0.3125 0.3125 0.3125 0.3125)])'
+```
+
 Bei gleicher Tiefe bleibt der frühere: „kleiner“, nicht „kleiner oder gleich“.
 
 ```pycon

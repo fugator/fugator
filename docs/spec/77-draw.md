@@ -116,7 +116,7 @@ Eine Kurve besteht aus kubischen Bezier-Stücken ([[DRAW-08]], [[DRAW-09]]); fü
 
 ## `draw`
 
-`draw` und `draw-strokes` zeichnen nach demselben Ablauf: Das Ziel beginnt leer oder mit dem Inhalt von `:into` ([[DRAW-22]]); jede Form, ein Dreieck oder ein Strich, deckt Probepunkte ([[DRAW-41]], [[DRAW-53]]) und mischt ihren Wert hinein, in der Reihenfolge der Instanzen ([[DRAW-42]]); das Texel bekommt den Mittelwert seiner Probepunkte. Die Typen der Raster kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]): Ein Aufruf von `draw` hat für ihn einen Typ, der zu jedem passt, und wo ein Argument zur Laufzeit nicht die Art hat, die eine Regel verlangt, hält das Modell an. Ein Ziel, dessen Felder der Wert von `:fragment` nicht hat, ein Ziel mit drei Achsen und eine andere Art zu mischen kennt kein Satz ([[NR-03]], [[NR-04]], [[NR-05]]). Ein Raster aus `Color` oder aus Vektoren, wie `draw` es gibt, hält und zeigt das Modell und gibt es an `:into` weiter; wo eine Form von [[67-rasters]] seine Texel liest, hält es an.
+`draw` und `draw-strokes` zeichnen nach demselben Ablauf: Das Ziel beginnt leer oder mit dem Inhalt von `:into` ([[DRAW-22]]); jede Form, ein Dreieck oder ein Strich, deckt Probepunkte ([[DRAW-41]], [[DRAW-53]]) und mischt ihren Wert hinein, in der Reihenfolge der Instanzen ([[DRAW-42]]); das Texel bekommt den Mittelwert seiner Probepunkte. Die Typen der Raster kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]): Ein Aufruf von `draw` hat für ihn einen Typ, der zu jedem passt, und wo ein Argument zur Laufzeit nicht die Art hat, die eine Regel verlangt, hält das Modell an. Wo der Text ein Ziel aus `:into` zeigt, prüft der Prüfer, ob der Wert von `:fragment` zu ihm passt ([[DRAW-92]], [[DRAW-93]]), und wo er eine Größe oder ein Ziel mit drei Achsen zeigt, meldet er es ([[DRAW-94]]). Ein Raster aus `Color` oder aus Vektoren, wie `draw` es gibt, hält und zeigt das Modell und gibt es an `:into` weiter; wo eine Form von [[67-rasters]] seine Texel liest, hält es an. Ein Raster aus Zahlen oder `Bool` liest sie wie jedes.
 
 ```python
 DRAW_OPTIONS = (':instances', ':size', ':into', ':vertex', ':fragment', ':blend', ':order', ':depth', ':camera')
@@ -139,6 +139,14 @@ def slot_value(options, word, args, run, node):
 ![[DRAW-21]]
 
 ![[DRAW-22]]
+
+![[DRAW-91]]
+
+![[DRAW-92]]
+
+![[DRAW-93]]
+
+![[DRAW-94]]
 
 ![[NR-03]]
 
@@ -180,6 +188,20 @@ def slot_value(options, word, args, run, node):
 
 ![[DRAW-38]]
 
+![[DRAW-84]]
+
+![[DRAW-85]]
+
+![[DRAW-86]]
+
+![[DRAW-87]]
+
+![[DRAW-88]]
+
+![[NR-104]]
+
+![[NR-105]]
+
 ![[NR-01]]
 
 ![[DRAW-39]]
@@ -194,13 +216,17 @@ MIDDLE = 16               # the index of the middle of a texel among its probes,
 
 @dataclass
 class Canvas:
-    """The target while draw or draw-strokes paints: its size; for each field its kind and per texel the values of
-    its 16 probes and of its middle; per texel the depths of the same 17, None without :depth; the way to mix."""
+    """The target while draw or draw-strokes paints: its size; for each field the value of :fragment mixes into its
+    kind and per texel the values of its 16 probes and of its middle; per texel the depths of the same 17, None without
+    :depth; the way to mix; the other fields of a target from :into, as they are (DRAW-91); the names of all fields of
+    the target in their order, None for a raster that is no record."""
     size: tuple
-    kinds: dict           # name of the field -> its kind; None names the one field of a raster of Color
+    kinds: dict           # name of the field -> its kind; None names the one field of a raster that is no record
     probes: dict          # name of the field -> per texel a list of 17 values
     depths: list
     blend: str
+    kept: dict            # name of a field -> its raster
+    order: tuple
 
     @property
     def aspect(self):
@@ -224,11 +250,17 @@ class Part:
 
 ![[DRAW-43]]
 
+![[DRAW-95]]
+
+![[DRAW-96]]
+
 ![[NR-05]]
 
 ![[DRAW-44]]
 
 ![[DRAW-45]]
+
+![[DRAW-90]]
 
 ![[NR-02]]
 
@@ -253,6 +285,8 @@ class Part:
 ![[DRAW-53]]
 
 ![[DRAW-54]]
+
+![[DRAW-89]]
 
 ![[DRAW-55]]
 
