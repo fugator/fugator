@@ -258,7 +258,7 @@ class Typing:
         code, place = by[:2] if by else ('E-TYP-09', node)
         wanted, is_ = (own, want) if by and not by[2] else (want, own)
         self.misplaced(wanted, is_, place, text_of(place), code)
-        for v in [v for v, slot, _ in self.trail if by and slot == 'to' and v.by is by]:
+        for v in [v for v, *_ in self.trail if by and v.by is by]:
             bind(v, 'to', ANY, self.trail)                # what the place with this finding fixed, nothing else fixes (TYPE-20)
         return [], [want, own]
 

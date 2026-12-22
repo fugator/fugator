@@ -64,6 +64,13 @@ Ein Argument, das kein Typ neben einem anderen haben darf, ist falsch, was das a
   1)
 ```
 
+Passen die zwei Vektoren nicht zueinander, zählt für das Ergebnis von `dot` der erste ([[TYPE-27]], [[TYPE-30]]), hier also ein `Float`, den `mod` nicht nimmt:
+
+```fuga finding=E-TYP-09@1,E-TYP-09@2
+(let [d (dot (vec2 1.0 2.0) (ivec2 1 2))]
+  (mod d 2))
+```
+
 ## Modell
 
 ```python

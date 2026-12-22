@@ -53,8 +53,9 @@ Die Zahl der Oktaven steht hinter ihrem Namen, nicht als zweites Argument ([[MAT
 def type_fbm(node, t):
     args = named_types('fbm', node, t, (ANY,), {':seed': INT, ':octaves': INT})
     if args:
-        alone = Seq('(', (node.items[0], call_parts(node)[0][0]), node.line, node.path)
-        waiting_type(alone, t, args[:1], lambda: vector_type('fbm', args[:1], alone, t))
+        (point, *_), (written, *_) = args, call_parts(node)[0]
+        alone = Seq('(', (node.items[0], written), node.line, node.path)
+        waiting_type(alone, t, [point], lambda: vector_type('fbm', [point], alone, t))
     return always('fbm', args, t)
 
 

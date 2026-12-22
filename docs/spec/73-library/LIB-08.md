@@ -53,6 +53,17 @@ Den Namen `neg` gibt dieses Paket nicht; an ihm hält das Modell an (W4):
 (- true)
 ```
 
+Was falsch ist, hat einen Befund: `(- 1)` ist ein `Int` und kein `Bool`, und was `(- true)` ergibt, weiß der Prüfer nicht ([[TYPE-30]]):
+
+```fuga finding=E-TYP-09@1
+(not (- 1))
+```
+
+```fuga finding=E-TYP-09@1
+(let [a (- true)]
+  (+ 1 a))
+```
+
 ## Modell
 
 ```python

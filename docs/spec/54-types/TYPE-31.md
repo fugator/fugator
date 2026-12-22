@@ -36,3 +36,10 @@ Neben einem `Bool` weiß der Prüfer nicht, was gemeint war:
 (let [b (max true 1)]
   (+ 1.5 b))
 ```
+
+Ebenso, wo die Zahl vorn steht:
+
+```fuga finding=E-TYP-09@1
+(let [b (max 1.5 true)]
+  (mod b 1))
+```

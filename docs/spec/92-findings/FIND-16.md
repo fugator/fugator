@@ -49,6 +49,11 @@ Was in einem Argument falsch ist, bleibt falsch:
   1)
 ```
 
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@2
+(camera
+  (+ 1 true))
+```
+
 Auch neben einem Delegate, den ein Aggregat nicht nimmt ([[COLL-46]]), und in ihm:
 
 ```fuga finding=E-SAMMLUNG-07@1,E-TYP-09@2

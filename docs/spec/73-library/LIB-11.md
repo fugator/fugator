@@ -57,10 +57,11 @@ def type_compared(node, t):
 
 
 def compared_type(head, args, node, t):
-    if alike(args, node, t):
-        ordering(args[0], node, t)
+    typ = alike(args, node, t)
+    if typ is not None:
+        ordering(typ, node, t)
         if head != '>':
-            equality(args[0], node, t)
+            equality(typ, node, t)
     return BOOL
 
 

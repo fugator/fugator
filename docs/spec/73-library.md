@@ -153,7 +153,7 @@ def waiting_type(node, t, args, typed, takes=None, results=()):
     def result():
         got = seen(out, t)
         if got != ANY and not arithmetic(got) and not any(fits(r, got, t.trail) for r in results):
-            t.give_up(*args, *t.against(t.var(node.line, number=True), out, node)[1])
+            t.give_up(*args, *t.against(t.var(node.line), out, node)[1])
     t.known(out, result)
     return out
 
@@ -366,6 +366,13 @@ Steht neben einem Typ, den nichts festlegt, einer, der in keiner Zeile der Tabel
   1)
 ```
 
+Den Typ von `y` legt nach diesem Fehler nichts mehr fest, und auch das ist kein zweiter ([[TYPE-20]]); `E-FUNKTION-02` gibt der Wert von `main` ([[FN-32]]):
+
+```fuga finding=E-TYP-09@2,E-FUNKTION-02@1
+(fn [y]
+  (+ true y))
+```
+
 Neben einer Zahl, einem Vektor oder einer Farbe wartet er, bis er bekannt ist; legt ihn nichts fest, bleibt es in einem `fn`, den niemand benutzt, ohne Befund ([[FN-08]]):
 
 ```fuga clean value=1
@@ -463,8 +470,7 @@ def one_number(head, node, env, run):
 
 
 def type_one(head, node, t, wants):
-    """A call with one argument: wants gives the type of the result for the type of its argument, or None where it is
-    E-TYP-09."""
+    """A call with one argument: wants looks at the type of the argument and gives the type of the result."""
     return library_typed(head, node, t, 1, 1, lambda args: waiting_type(node, t, args, lambda: one_type(head, args[0], node, t, wants)))
 
 
@@ -473,11 +479,11 @@ def one_type(head, arg, node, t, wants):
         return ANY
     a = seen(arg, t)
     if isinstance(a, Con) and a.name in COMPONENTWISE and head in PER_COMPONENT:
-        return a if wants(COMPONENTWISE[a.name][0]) is not None else mismatched(head, a, argument(node, 0), t)
+        wants(COMPONENTWISE[a.name][0])
+        return a
     if from_library(a):
         return mismatched(head, a, argument(node, 0), t)
-    got = wants(a)
-    return got if got is not None else mismatched(head, a, argument(node, 0), t)
+    return wants(a)
 
 
 def mismatched(head, a, item, t):
@@ -588,7 +594,7 @@ OF_THE_PACKAGE.update({'rgba', 'and', 'or', '>', '<=', '>=', 'vec2', 'vec3', 'iv
 
 @typer('rgba')
 def type_rgba(node, t):
-    return library_placed('rgba', node, t, 4, 4, (FLOAT,) * 4)
+    return library_placed('rgba', node, t, 4, 4, [FLOAT] * len(node.items))
 
 
 @form('rgba')
