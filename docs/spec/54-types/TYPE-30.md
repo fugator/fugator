@@ -132,9 +132,10 @@ Steht am Kopf eines Pools kein Typ, ist trotzdem bekannt, dass ein Pool herausko
 (count (pool 1 :capacity 4 :domain :cpu :init (fn [i] i)))
 ```
 
-```fuga finding=E-TYP-03@1,E-TYP-09@2
-(count (pool 1 :domain :cpu
-  :capacity 1.5))
+```fuga finding=E-TYP-03@2,E-TYP-09@3
+(count (pool
+  1
+  :capacity 1.5 :domain :cpu))
 ```
 
 ```fuga finding=E-TYP-03@1,E-TYP-06@1

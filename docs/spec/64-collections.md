@@ -135,8 +135,8 @@ def same_collection(collection, node, t):
 
 
 def argument(node, k):
-    """The k-th argument of a call, from 0; the call itself where it has none."""
-    return node.items[k + 1] if k + 1 < len(node.items) else node
+    """The k-th argument of a call, from 0."""
+    return node.items[k + 1]
 
 
 def expect_option(want, options, word, node, t):

@@ -77,6 +77,24 @@ Auch ein Typ, dessen Definition falsch geschrieben ist, passt an jede Stelle, un
 (f 2)
 ```
 
+Ebenso ein `Stored`, dem eine Angabe fehlt oder dessen Angaben nicht stimmen, auch wenn sein `:type` dasteht ([[STORE-09]], [[STORE-10]], [[STORE-11]]). Im dritten Programm ist offen, welches der beiden `Stored` gemeint ist:
+
+```fuga finding=E-FORM-03@1
+(Stored n :type Int)
+(not (stored n))
+```
+
+```fuga finding=E-FORM-03@1
+(Stored n :type Int :else 0 :file 3)
+(not (stored n))
+```
+
+```fuga finding=E-FORM-03@1,E-NAME-02@2
+(Stored n :type Int :else 0 :const true)
+(Stored n :type Int :else 0)
+(not (stored n))
+```
+
 Auch was für eine Sammlung sie ist, sagt eine falsch geschriebene Form nicht ([[COLL-65]], [[COLL-13]]):
 
 ```fuga finding=E-FORM-02@1

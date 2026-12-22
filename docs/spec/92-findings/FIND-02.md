@@ -47,6 +47,12 @@ Was `punkte` aus `n` macht, weiß das Modell nicht. Aber `n` ist eine Zahl, ob `
   (xfade n (_ 1.0)))
 ```
 
+Ebenso, wo eine Zahl neben etwas Unbekanntem steht. `fold` gibt die `1` oder einen `wert`, und die `1` ist keine Sammlung, was auch immer `werte` ist:
+
+```fuga finding=E-TYP-07@1 open=library
+(any (fold 1 werte (fn [summe wert] wert)))
+```
+
 Was nur für ein `Int` falsch wäre, meldet er nicht:
 
 ```fuga clean open=library
