@@ -64,13 +64,12 @@ Ebenso bei einer Instanz eines anderen Interface:
 
 ```python
 def texel_type_shown(node, facts, t, visited=()):
-    """The type of the texels of a raster where the text shows it: the type of the body of the delegate of a generate,
-    also through a name a let binds; None elsewhere."""
+    """The type of the texels of a raster where the text shows it: of a generate, also through a name a let binds; None
+    elsewhere."""
     if is_name(node):
         e = bound_expression(node, facts)
         return None if e is None or e.path in visited else texel_type_shown(e, facts, t, visited + (e.path,))
-    f = delegate_fn(node.items[2], facts) if built_in(node, facts) == 'generate' and len(node.items) == 3 else None
-    return None if f is None else final_type(fn_parts(f)[1][-1], t)
+    return generated(node, facts, t)
 
 
 def own_lerp(facts):

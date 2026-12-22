@@ -46,6 +46,16 @@ Ein Record mit weniger Feldern als das Ziel mischt nur in seine; das Feld `wet` 
   y.wet)
 ```
 
+Ebenso ein Record, der nur `color` hat, in das Ziel eines `draw` mit `:depth true`; `depth` bleibt:
+
+```fuga clean value=2x2[8.0;8.0|8.0;1000.0] size=2x2
+(defrecord Nur (color Color))
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      z (draw m :depth true :fragment (fn [f i] (rgb 0.0 0.0 1.0)))
+      y (draw m :into z :fragment (fn [f i] (Nur :color (rgb 1.0 1.0 1.0))))]
+  y.depth)
+```
+
 `draw-strokes` hat `:into` wie `draw` ([[DRAW-54]]); dort gilt dasselbe.
 
 Aus einer Zelle sieht der Prüfer das Ziel nicht ([[DRAW-92]], [[DRAW-93]]); wo der Wert dann nicht passt, hält das Modell an (Kasten `raster-signatures` in [[67-rasters]]):
@@ -53,6 +63,15 @@ Aus einer Zelle sieht der Prüfer das Ziel nicht ([[DRAW-92]], [[DRAW-93]]); wo 
 ```fuga clean open=raster-signatures size=2x2
 (let [z (prev z (generate (rel 1.0) (fn [p] 0.5)))]
   (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :into z :fragment (fn [f i] (rgb 1.0 1.0 1.0))))
+```
+
+Auch wo erst der Lauf sagt, ob ein `draw` im Ziel `:depth true` hat, sieht er es nicht:
+
+```fuga clean open=raster-signatures size=2x2
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      an true
+      z (draw m :depth an :fragment (fn [f i] (rgb 1.0 1.0 1.0)))]
+  (draw m :into z :fragment (fn [f i] 1.0)))
 ```
 
 Passt er, rechnet es:
@@ -87,9 +106,8 @@ def target_shown(z, facts, t, visited=()):
     :into of a draw, and the delegate of generate."""
     e = bound_expression(z, facts) if is_name(z) else z
     head = None if e is None or e.path in visited else built_in(e, facts)
-    if head == 'generate' and len(e.items) == 3 and delegate_fn(e.items[2], facts) is not None:
-        typ = final_type(fn_parts(delegate_fn(e.items[2], facts))[1][-1], t)
-        return typ if raster_type(typ, t) else None
+    if head == 'generate':
+        return generated(e, facts, t) if raster_type(generated(e, facts, t), t) else None
     if head not in ('draw', 'draw-strokes') or call_parts(e) is None:
         return None
     options, value = call_parts(e)[1], next((v for n, v in drawn_values(facts) if n is e), None)

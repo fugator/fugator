@@ -50,6 +50,15 @@ Ein `draw` mit `:into` hat die Felder seines Ziels ([[DRAW-91]]); der Prüfer fo
   (draw m :into y :depth true :fragment (fn [f i] (rgb 1.0 0.0 0.0))))
 ```
 
+Im Kreis folgt er nicht; dort bleibt es beim Befund für den Kreis ([[CYCLE-01]]):
+
+```fuga finding=E-KAUSAL-01@2 size=2x2
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      y (draw m :into z :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
+      z (draw m :into y :fragment (fn [f i] (rgb 0.0 0.0 1.0)))]
+  (draw m :into z :depth true :fragment (fn [f i] (rgb 1.0 0.0 0.0))))
+```
+
 Wo der Text das Ziel nicht zeigt, etwa hinter einem zweiten `let` oder wo `:depth` erst im Lauf `true` oder `false` wird, meldet der Prüfer nichts; fehlt dem Ziel im Lauf das Feld, hält das Modell an ([[DRAW-22]]):
 
 ```fuga clean open=raster-signatures size=2x2

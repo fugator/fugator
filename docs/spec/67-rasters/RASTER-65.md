@@ -32,6 +32,13 @@ Die Seiten sind `Int`; eine `Float` nehmen die Typen nicht an, und eine Liste is
 (pixels 2.0 1)
 ```
 
+```pycon
+>>> run_ticks(read('(pixels 2.0 1)'), 1)
+Traceback (most recent call last):
+    ...
+NotModelled: raster-signatures: pixels in Zeile 1 mit 2.0, 1
+```
+
 ```fuga clean open=raster-signatures
 (generate [2 1] (fn [p] 1.0))
 ```

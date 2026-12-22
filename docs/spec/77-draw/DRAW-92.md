@@ -62,6 +62,14 @@ Passt jedes Feld, ist es gültig, auch mit Feldern, die nur das Ziel hat ([[DRAW
   y.art)
 ```
 
+Kennt der Prüfer den Typ eines Felds im Ziel nicht, meldet er nichts; hier hält das Modell am unbekannten Operator an:
+
+```fuga clean open=library size=2x2
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      z (draw m :depth true :fragment (fn [f i] (paper-grain f.uv)))]
+  (draw m :into z :fragment (fn [f i] (rgb 1.0 1.0 1.0))))
+```
+
 ## Modell
 
 ```python

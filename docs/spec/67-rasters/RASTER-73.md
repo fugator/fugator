@@ -32,8 +32,19 @@ Der Prüfer sieht den Wert, wo der Text ihn zeigt, wie hinter `:blend` ([[DRAW-9
   s)
 ```
 
+```fuga finding=E-GROESSE-03@2 size=2x1
+(let [c (< 1 0)
+      s (prev s (generate (rel 1.0) (fn [p] p.uv.x)) :resize (if c :linear :nearest))]
+  s)
+```
+
 ```fuga finding=E-GROESSE-03@1 size=2x1
 (let [s (prev s (generate (rel 1.0) (fn [p] p.uv.x)) :resize 1)]
+  s)
+```
+
+```fuga finding=E-GROESSE-03@1 size=2x1
+(let [s (prev s (generate (rel 1.0) (fn [p] p.uv.x)) :resize (let [k :linear] k))]
   s)
 ```
 
@@ -61,6 +72,15 @@ Was erst im Lauf hinter `:resize` steht, etwa was ein Aufruf gibt, sagt kein Sat
 ```fuga clean open=NR-106 size=2x1
 (let [art (fn [k] k)
       s (prev s (generate (rel 1.0) (fn [p] p.uv.x)) :resize (art :nearest))]
+  s)
+```
+
+Zeigt der Text daneben einen anderen Wert, ist es schon deshalb `E-GROESSE-03`:
+
+```fuga finding=E-GROESSE-03@3 size=2x1
+(let [art (fn [k] k)
+      c (< 1 0)
+      s (prev s (generate (rel 1.0) (fn [p] p.uv.x)) :resize (if c (art :nearest) :linear))]
   s)
 ```
 
@@ -112,14 +132,21 @@ def values_shown(node, facts, visited=()):
     if is_name(node):
         e = bound_expression(node, facts)
         return [None] if e is None else values_shown(e, facts, visited)
-    head, parts = built_in(node, facts), let_parts(node)
+    head = built_in(node, facts)
+    if head not in ('if', 'match', 'let'):
+        return [None]
     if head == 'if':
-        return [v for branch in node.items[2:] for v in values_shown(branch, facts, visited)]
-    if head == 'match' and match_parts(node) is not None:
-        return [v for _, branch in match_parts(node)[1] for v in values_shown(branch, facts, visited)]
-    if head == 'let' and parts is not None:
-        return values_shown(parts[2][-1], facts, visited)
-    return [None]
+        ends = node.items[2:]
+    elif head == 'match':                                 # one not written as a match has no branches here,
+        ends = [branch for _, branch in (match_parts(node) or ((), ()))[1]]
+    else:                                                 # and a let not written as one ends in itself, so it shows nothing
+        ends = [(let_parts(node) or ((), (), [node]))[2][-1]]
+    return [v for end in ends for v in values_shown(end, facts, visited)]
+
+
+def not_resizes(shown):
+    """Of the values behind :resize that the text shows, those that are neither :nearest nor :reset."""
+    return [v for v in shown if v is not None and not (is_keyword(v) and v.text in RESIZES)]
 
 
 @rule('RASTER-73')
@@ -127,8 +154,7 @@ def resize_fault(facts):
     t = typing(facts)
     for node in facts.notes.get('resizes', []):
         r, cell = node.items[4], final_type(node.items[2], t)
-        shown = values_shown(r, facts)
-        other = [v for v in shown if v is not None and not (is_keyword(v) and v.text in RESIZES)]
+        other = not_resizes(values_shown(r, facts))
         if other:
             yield Finding('E-GROESSE-03', r.line, f'hinter :resize steht :nearest oder :reset, nicht {text_of(other[0])}')
         elif isinstance(cell, Con) and not cell.args and cell.name in NO_RASTER or is_enum(cell, t):
@@ -139,7 +165,7 @@ def resize_in_run(facts):
     """What stands behind :resize only in the run, no sentence says (NR-106)."""
     for node in facts.notes.get('resizes', []):
         shown = values_shown(node.items[4], facts)
-        if None in shown and all(v is None or is_keyword(v) and v.text in RESIZES for v in shown):
+        if None in shown and not not_resizes(shown):
             leave_open(facts, 'NR-106', f'was hinter :resize in Zeile {node.items[4].line} erst im Lauf steht')
 
 

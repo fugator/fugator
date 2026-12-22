@@ -104,6 +104,13 @@ def delegate_fn(node, facts):
     return e if built_in(e, facts) == 'fn' and fn_parts(e) is not None else None     # built_in(None) is None
 
 
+def generated(node, facts, t):
+    """The type of the texels of the generate written here, that of the body of its delegate; None for anything else."""
+    if built_in(node, facts) == 'generate' and len(node.items) == 3 and delegate_fn(node.items[2], facts) is not None:
+        return final_type(fn_parts(delegate_fn(node.items[2], facts))[1][-1], t)
+    return None
+
+
 def field_of_place(node, facts):
     """The kind of a field of the place a delegate of generate gets: Int at px and size, Float at uv and uvw; None elsewhere,
     also at a fn that a let binds, which may be called as well."""
