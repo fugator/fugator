@@ -85,12 +85,12 @@ def control_beside(facts):
     """A reader of a Control with a :default, (control c) or (port show c), as an argument of + - * / < = beside a
     value, as a branch of an if beside the other, or in a list beside an element, whose type does not fit the type of
     the :default: whether the read has that type, NR-137 asks, and the answer would change what the checker says."""
-    t = typing(facts)
     for node in facts.notes.get('control-reads', []) + facts.notes.get('port-reads', []):
         name = node.items[1] if node.items[0].text == 'control' else node.items[2] if node.items[1].text == 'show' else None
         control = island_heads(facts.top).outside.get(('show', name.text)) if is_name(name) else None
         if control is None or text_of(control.type) != 'Control' or control.get(':init') is None or len(node.path) < 2:
             continue
+        t = typing(facts)
         want = resolved(t.types.get(control.get(':init').path, ANY))
         if isinstance(want, Con) and want != ANY and any(not fits(other_type(s, t), want, t.trail) for s in beside(tree_at(facts, node.path[:-1]), node)):
             leave_open(facts, 'NR-137', f'der Leser des Controls {name.text} in Zeile {node.line} neben einem Wert eines anderen Typs als sein :default')
