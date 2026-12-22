@@ -88,6 +88,7 @@ fn apply(op: Op, args: &[Column]) -> Column {
         .collect();
     let data = match (op, &args[0].data) {
         (Op::Not, Data::Bool(a)) => Data::Bool(a.iter().map(|&x| !x).collect()),
+        // IFACE-01: numbers, `Bool`, `String` and `Keyword` compare by themselves.
         (Op::Equal, a) => Data::Bool(match (a, &args[1].data) {
             (Data::Int(a), Data::Int(b)) => zip(a, b, |a, b| a == b),
             // NUM-17: equal by IEEE 754.

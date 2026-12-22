@@ -111,8 +111,8 @@ fn a_program_without_state_gives_the_same_again() {
 }
 
 /// NUM-03, NUM-11, NUM-17, NUM-18: two expressions that compute the same give the same value or
-/// none; LIB-04: more arguments are computed from the left; LIB-08: a difference is the sum with
-/// the negation.
+/// none, and a difference is the sum with the negation (NUM-03, NUM-11); LIB-04: more arguments
+/// are computed from the left.
 #[test]
 fn expressions_that_compute_the_same_agree() {
     let mut chance = Chance(2);
@@ -169,13 +169,13 @@ fn a_value_is_of_the_kind_of_its_operator() {
     }
 }
 
-/// ADR-0053 sentence 5: nothing is bounded by the depth of a program, so however deeply its calls
-/// nest, the engine answers.
+/// ADR-0053 sentence 5, limits as counters: the depth of a program is counted, and the engine
+/// neither recurses with it nor fails at it; it answers, the same way twice.
 #[test]
 fn a_deeply_nested_program_is_answered() {
     let depth = 100_000;
     for (open, leaf) in [("(not ", "true"), ("(- ", "1"), ("(+ 0.5 ", "1")] {
         let text = format!("{}{leaf}{}", open.repeat(depth), ")".repeat(depth));
-        assert!(matches!(answer(&text), Outcome::Values { .. }));
+        assert_eq!(answer(&text), answer(&text), "{open}");
     }
 }

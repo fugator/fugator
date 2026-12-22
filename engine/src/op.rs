@@ -31,8 +31,8 @@ impl Op {
     }
 
     /// Whether the operator takes this many arguments: `+`, `*` and `/` two or more (LIB-03), `-`
-    /// one or more (LIB-07), `mod`, `<` and `=` two, `not` one, as the examples of
-    /// `20-expressions` show. Another number is `E-AUFRUF-01` (DEFOP-34).
+    /// one or more (LIB-07), `mod`, `<` and `=` two, `not` one, as ADR-0088 sets them "Beim
+    /// Eintrag" and the prose of LIB-03 quotes. Another number is `E-AUFRUF-01` (DEFOP-34).
     pub(crate) fn takes(self, count: usize) -> bool {
         match self {
             Op::Add | Op::Multiply | Op::Divide => count >= 2,

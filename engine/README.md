@@ -32,14 +32,20 @@ Every other program it stops at. In this order:
 6. A program of which it lacks no part is checked. It stops for `number of findings` where no rule
    says how many findings there are (two of one code in one line; a finding that follows from
    another), and for `line of a finding` where a call with a finding and its arguments begin in
-   different lines and no rule says which line counts. In both, only the code of the model says it.
+   different lines and no rule says which line counts. In both, only the code of the model says it;
+   #342 asks both.
 7. Without an error it is computed. It stops where the program is not determined: for `non-finite`
    at a number that is infinity or NaN, for `NR-92` at a literal of type `Int` outside its range,
    for `library` at `<` between two values that are no numbers.
 
-Every reason at which the model gives values or reports an error stands in
-`conformance/stops.txt` with the issue that brings its part. A reason at which the model is never
-determined among the programs compared, such as `maps` and `swap`, stands there only once it is.
+Every reason at which the model gives values or reports an error among the programs compared
+stands in `conformance/stops.txt` with the issue that brings its part; a line no compared program
+needs would fail the comparison (ADR-0054 sentence 7). So two reasons stand there although the
+model is never determined at them among those programs, because it is at others: `maps` and
+`call without a name` (#346), where the model reports an error elsewhere in the program, as in
+`1 (1 2)`. And two reasons stand nowhere, although outside the compared programs the engine meets
+them where the model reports an error: `line of a reading error` (#330) and `line of a finding`
+(#342). A list line for them would fail the comparison, since no compared program reaches them.
 
 ```
 Cargo.toml            the workspace: the engine and its comparison; no crate from outside this

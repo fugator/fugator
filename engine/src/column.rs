@@ -2,7 +2,16 @@
 //! instance; a program without `for-each` is a column of length 1. Which instances there are
 //! comes with `for-each` (#322), so every column built today has one lane.
 //!
-//! Every column carries two masks. ADR-0053 leaves open which.
+//! Every column carries two masks. ADR-0053 leaves open which; this is the proposal, and the merge
+//! of #305 decides it:
+//!
+//! - `active`: which lanes compute. An `if` (#307) and later a `for-each` (#322) turn lanes off, and
+//!   a lane that does not compute keeps what it holds (IF-02, PREV-03). Today every lane is active.
+//! - `finite`: which lanes hold a finite number (NUM-02). The engine stops at an active lane that
+//!   does not, because no rule says what such a program gives (box `non-finite` of `20-expressions`).
+//!
+//! There is no mask `valid`: no value among these parts can be missing. A hole comes with the box
+//! `holes` and would bring it.
 
 use crate::Value;
 
