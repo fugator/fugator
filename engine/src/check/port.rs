@@ -1,0 +1,188 @@
+//! Readers of ports and `count` over events (`61-ports`): their types (PORT-17).
+//!
+//! What a reader reads has the type of the port, but the model does not know that when it checks a
+//! program (box `signatures` of `20-expressions`): it finds nothing where such a value stands wrong,
+//! and its number literals stay as they are beside it. So the engine checks such a program twice
+//! ([`check`]): once as the model does, and that gives the findings; then with the types of the
+//! ports. Where the second one finds more or another type for a number, the model is not
+//! determined, and the engine stops.
+
+use std::collections::{HashMap, HashSet};
+
+use super::types::{Number, Type};
+use super::{Checked, Checker, Given, Node, UNSEEN, check_with};
+use crate::Finding;
+use crate::effect::Goal;
+use crate::part;
+use crate::port::{Element, TYPE_AT_A_PORT};
+use crate::read::Tree;
+use crate::scope::{Declared, Role, Scoped};
+
+/// How often the checker looks for the types of the outputs of `main`: one of them can have the type
+/// of what `main` reads from another.
+const ROUNDS: usize = 4;
+
+/// Checks a program of which the engine lacks no part: as the model does, which does not know what
+/// a reader reads, and then with the types of the ports.
+pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
+    let outside = &scoped.outside;
+    let mut first = check_with(tree, scoped, None);
+    let mut elements: Vec<(Element, bool)> = outside
+        .outputs
+        .iter()
+        .map(|output| (output.element, true))
+        .collect();
+    let of_main = |checked: &Checked, elements: &mut Vec<(Element, bool)>| {
+        let mut changed = false;
+        for (element, output) in elements.iter_mut().zip(&outside.outputs) {
+            if let Some(value) = output.first.filter(|_| element.0 == Element::Other) {
+                let of = checked.sent.get(&value).copied();
+                let (of, seen) = of.unwrap_or((Element::Other, false));
+                changed |= of != Element::Other;
+                *element = (of, element.1 && seen);
+            }
+        }
+        changed
+    };
+    of_main(&first, &mut elements);
+    // Beside a message whose type the model does not know it sees only what a literal says by itself.
+    for role in &scoped.roles {
+        let &Role::Send {
+            value,
+            goal: Goal::Main(output),
+        } = role
+        else {
+            continue;
+        };
+        let known = first
+            .sent
+            .get(&value)
+            .is_none_or(|of| of.0 != Element::Other);
+        let of = outside.outputs[output].first.expect("an output of main");
+        let literal = matches!(scoped.roles[of], Role::Literal);
+        elements[output].1 &= known || literal && elements[output].0 != Element::Int;
+    }
+    let stops = first.unstated.is_some()
+        || first.open.is_some()
+        || first.findings.iter().any(Finding::is_error);
+    if outside.reads.is_empty() || stops {
+        first.elements = elements;
+        return first;
+    }
+    let mut second = check_with(tree, scoped, Some(&elements));
+    for _ in 0..ROUNDS {
+        if !of_main(&second, &mut elements) {
+            break;
+        }
+        second = check_with(tree, scoped, Some(&elements));
+    }
+    first.open = if second.unstated.is_some()
+        || second.findings != first.findings
+        || second.floats != first.floats
+        || outside
+            .reads
+            .iter()
+            .any(|read| read.differs(outside, &elements))
+    {
+        Some(TYPE_AT_A_PORT)
+    } else {
+        second.open
+    };
+    first.elements = elements;
+    first
+}
+
+impl Checker<'_, '_> {
+    /// What a reader is: with the types of the ports it has that of its port, or events of it
+    /// (PORT-17), and without them none that is known.
+    pub(super) fn check_read(&mut self, id: usize, read: usize) -> Node {
+        let read = &self.scoped.outside.reads[read];
+        let element = self.ports.zip(read.output).map(|(of, k)| of[k].0);
+        let mut node = Node {
+            given: Given::Spoiled(None),
+            ..UNSEEN
+        };
+        match element {
+            Some(of) if read.events => node.given = Given::Typed(Type::Events(of)),
+            Some(of) => {
+                if let Some(declared) = of.declared() {
+                    node = self.declared(&declared);
+                }
+            }
+            None => {}
+        }
+        if read.input.is_some() {
+            // As a parameter it is the expression of the name that this leaf binds.
+            let line = self.line(id);
+            node.bare = true;
+            node.outer = id;
+            node.names = Some((line, line));
+        } else if let Some(init) = read.init {
+            let of = self.known[init];
+            node.names = of.names;
+            node.outer = of.outer;
+            node.flawed = of.flawed;
+        }
+        node
+    }
+
+    /// `(count e)` over events is how many there are (LIB-31); over anything else it is of the
+    /// part that brings the collections.
+    pub(super) fn check_count(&mut self, of: usize) -> Node {
+        let of = self.known[of];
+        match self.now(of.given) {
+            Given::Typed(Type::Events(_)) => {}
+            Given::Spoiled(None) if self.ports.is_none() => {}
+            _ => self.unstated(part::COLLECTIONS),
+        }
+        let mut node = self.declared(&Declared::Int);
+        node.take(of);
+        node
+    }
+
+    /// For what each `send` sends its type, as a port has one, and whether the model sees it.
+    pub(super) fn elements_sent(&mut self) -> HashMap<usize, (Element, bool)> {
+        let mut beside = HashSet::new();
+        for t in std::mem::take(&mut self.beside) {
+            if let Type::Number(group) = self.types.now(t) {
+                beside.insert(self.numbers.root(group));
+            }
+        }
+        let scoped = self.scoped;
+        let sends = scoped.roles.iter().filter_map(|role| match role {
+            Role::Send { value, .. } => Some(*value),
+            _ => None,
+        });
+        sends
+            .map(|value| (value, self.element(value, &beside)))
+            .collect()
+    }
+
+    /// The type of a message. Of a number written without a point the model does not see it where
+    /// that meets a type it does not know (NUM-08): the groups `beside`.
+    fn element(&mut self, value: usize, beside: &HashSet<usize>) -> (Element, bool) {
+        let of = self.known[value];
+        let element = match self.now(of.given) {
+            Given::Typed(Type::Number(group)) => {
+                let float = self.numbers.kind(group) == Some(Number::Float);
+                let seen = float && of.pointed || !beside.contains(&self.numbers.root(group));
+                return (if float { Element::Float } else { Element::Int }, seen);
+            }
+            Given::Typed(Type::Bool) => Element::Bool,
+            Given::Typed(Type::String) => Element::String,
+            Given::Typed(Type::Unit) => Element::Unit,
+            _ => Element::Other,
+        };
+        (element, element != Element::Other)
+    }
+
+    /// What stands under `:init` in the head of an island the model does not type: it gives no
+    /// finding of a type in it, and what it computes there is not determined. Takes the findings
+    /// after the first `before` away again.
+    pub(super) fn in_a_head(&mut self, id: usize, before: usize) {
+        if self.scoped.is_in_a_head(id) && self.faults.len() > before {
+            self.faults.truncate(before);
+            self.open.get_or_insert(TYPE_AT_A_PORT);
+        }
+    }
+}

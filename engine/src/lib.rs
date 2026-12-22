@@ -242,7 +242,7 @@ fn checked_and_computed(
     scoped: &scope::Scoped,
     recording: &Recording,
 ) -> Outcome {
-    let checked = port::check(tree, scoped);
+    let checked = check::check(tree, scoped);
     if let Some(reason) = checked.unstated {
         return stop(reason, Vec::new());
     }

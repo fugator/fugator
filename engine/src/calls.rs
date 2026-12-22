@@ -117,10 +117,12 @@ impl<'s> Program<'s> {
             }
             // A value given to `_` is bound to nothing and goes nowhere (LET-09, DEFOP-36).
             let unused = match &self.scoped.roles[up] {
+                // One argument too many has no parameter; that is a finding of its own (DEFOP-34).
                 Role::Call { defop, args, .. } => args
                     .iter()
                     .position(|&a| a == at)
-                    .is_some_and(|k| self.bound[self.scoped.defops[*defop].params[k]].is_none()),
+                    .and_then(|k| self.scoped.defops[*defop].params.get(k))
+                    .is_some_and(|&param| self.bound[param].is_none()),
                 _ => false,
             };
             if unused {

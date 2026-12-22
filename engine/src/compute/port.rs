@@ -1,0 +1,68 @@
+//! Readers of ports and `count` over events (`61-ports`).
+
+use super::cells::Key;
+use super::{Task, Walk};
+use crate::Value;
+use crate::column::{Column, Data};
+
+/// The reason to stop where a tick reads more events than an `Int` counts.
+const MANY_EVENTS: &str = "more events than an Int counts";
+
+impl Walk<'_, '_, '_> {
+    /// Looks what the tick reads.
+    pub(super) fn begin_read(
+        &mut self,
+        at: Key,
+        read: usize,
+        active: &[bool],
+    ) -> Result<bool, &'static str> {
+        let read = &self.scoped.outside.reads[read];
+        let read = self.turn.read(self.tree, self.scoped, read, active)?;
+        self.read.insert(at, read);
+        Ok(true)
+    }
+
+    /// The start value, where the tick reads that.
+    pub(super) fn needs_of_read(&self, at: Key, read: usize, active: &[bool]) -> Vec<Task> {
+        match self.read[&at] {
+            Some(_) => Vec::new(),
+            None => vec![Task {
+                at: self.scoped.outside.reads[read].start(self.scoped, at.0),
+                active: active.to_vec(),
+            }],
+        }
+    }
+
+    pub(super) fn compute_read(
+        &mut self,
+        at: Key,
+        read: usize,
+        active: Vec<bool>,
+    ) -> Result<Column, &'static str> {
+        let (instance, id) = at;
+        let read = &self.scoped.outside.reads[read];
+        let value = match &self.read[&at] {
+            Some(value) => value.clone(),
+            None => {
+                let start = self.column(read.start(self.scoped, instance));
+                let start = start.expect("computed before").clone();
+                self.turn.begin(self.scoped, read, &start)?;
+                Column { active, ..start }
+            }
+        };
+        // The cell of an input runs in every tick (PREV-03).
+        if let Some(name) = self.scoped.cell_of(id).filter(|_| read.input.is_some()) {
+            self.written.push(((instance, name), value.clone()));
+        }
+        Ok(value)
+    }
+
+    pub(super) fn compute_count(&self, of: Key, active: Vec<bool>) -> Result<Column, &'static str> {
+        let Data::Events(events) = &self.computed(of).data else {
+            unreachable!("the checker lets it count events")
+        };
+        let count = |events: &Vec<Value>| i32::try_from(events.len()).ok();
+        let counts = events.iter().map(count).collect::<Option<Vec<i32>>>();
+        Ok(Column::new(Data::Int(counts.ok_or(MANY_EVENTS)?), active))
+    }
+}

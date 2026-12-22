@@ -1,0 +1,391 @@
+//! `prev` (`40-state`): the start value alone gives a cell its type (PREV-07, PREV-11), and what
+//! is written into the cell is expected to have it (PREV-12).
+//!
+//! The reason to stop here alone, which #362 asks: [`TYPE_OF_A_START`], which type a start value
+//! gives its cell, where that is a `Float` that no literal with a point or bare name in it makes,
+//! where two `prev` of one name have start values of two types, or where the type expected around
+//! the cell may reach into a name in the start value. No rule says whether what is done with a cell
+//! may reach into the name (PREV-07 against TYPE-02), and the model decides it by the order in which
+//! its code looks.
+
+use std::collections::HashSet;
+
+use super::later::Later;
+use super::types::{Number, Type};
+use super::{
+    Checker, FINDINGS_ON_PREV_AND_IF, Given, NUMBER_OF_FINDINGS, Node, UNSEEN, before_each,
+    code_of_a, span, within,
+};
+use crate::Finding;
+use crate::leaf::{self, Kind};
+use crate::port;
+use crate::read::{Item, Tree};
+use crate::scope::{FN_FINDINGS, Role, Scoped, Target};
+
+/// The reason to stop where no rule says which type a start value gives its cell.
+const TYPE_OF_A_START: &str = "type of a start value";
+
+impl Checker<'_, '_> {
+    /// A `prev`: what its start value is (PREV-07).
+    pub(super) fn check_prev(&mut self, id: usize, target: Target, start: Option<usize>) -> Node {
+        let nodes = self.tree.nodes();
+        let line = nodes[id].line;
+        // What it looks back at may be checked later; it is compared with the type of the cell
+        // once every expression has its type.
+        let target_node = match target {
+            Target::Name(used) => self.scoped.uses[used].node,
+            Target::Expression(k) => k,
+        };
+        let mut node = Node {
+            given: Given::Spoiled(None),
+            names: Some((nodes[target_node].line, nodes[target_node].line)),
+            ..UNSEEN
+        };
+        if let Target::Expression(k) = target {
+            node.names = span(node.names, self.known[k].names);
+            node.flawed = self.known[k].flawed;
+        }
+        let Some(start) = start else {
+            return node;
+        };
+        let of = self.known[start];
+        node = Node {
+            given: match of.given {
+                Given::NoValue => Given::Spoiled(None),
+                given => given,
+            },
+            names: span(node.names, of.names),
+            bare: false,
+            chosen: of.named,
+            flawed: node.flawed || of.flawed,
+            ..of
+        };
+        // A number that neither it nor a name from outside makes a `Float` is an `Int` (PREV-08,
+        // NUM-08).
+        if let Some(Type::Number(group)) = of.given.any_type()
+            && of.anchor.is_none()
+            && of.outer >= start
+        {
+            self.numbers.fix_int(group);
+            node.anchor = self.numbers.kind(group);
+        }
+        // What stands in the head of an island the model does not type.
+        if !self.scoped.is_in_a_head(id) {
+            self.cells.push(id);
+        }
+        if let Given::Typed(of) = node.given {
+            if matches!(of, Type::Events(_)) {
+                self.open.get_or_insert(port::CARRIED);
+            }
+            let code = "E-FUNKTION-02";
+            self.later.push(Later::NoFunction { of, code, line });
+        }
+        node
+    }
+
+    /// In a `fn` what a `prev` writes is expected where it stands, before the uses of the `fn` fix
+    /// more.
+    pub(super) fn written_in_a_fn(&mut self, id: usize) {
+        if let Role::Prev {
+            target,
+            start: Some(_),
+        } = self.scoped.roles[id]
+            && self.functions.in_fn[id]
+            && !matches!(target, Target::Name(used) if self.scoped.uses[used].forward)
+        {
+            if self.cells.last() == Some(&id) {
+                self.cells.pop();
+            }
+            self.written(id);
+        }
+    }
+
+    /// What is written into each cell (PREV-12).
+    pub(super) fn written_at_last(&mut self) {
+        let before = self.faults.len();
+        for id in std::mem::take(&mut self.cells) {
+            self.written(id);
+        }
+        if before != self.faults.len() && before > 0 {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
+    }
+
+    /// The value that goes into the cell of the `prev` at `id` is expected to have the type of the
+    /// cell (PREV-12).
+    fn written(&mut self, id: usize) {
+        let scoped = self.scoped;
+        let tree = self.tree;
+        let nodes = tree.nodes();
+        let Role::Prev {
+            target,
+            start: Some(start),
+        } = scoped.roles[id]
+        else {
+            unreachable!("a prev with a start value")
+        };
+        let line = nodes[id].line;
+        let (mut cell, of) = (self.known[id], self.known[start]);
+        let (written, target_node) = match target {
+            Target::Expression(k) => (self.known[k], k),
+            Target::Name(used) => {
+                let used = &scoped.uses[used];
+                let expression = scoped.bindings[used.binding].expression;
+                (self.known[expression], used.node)
+            }
+        };
+        let mut written = written;
+        cell.given = self.now(cell.given);
+        written.given = self.now(written.given);
+        let same_line = nodes[start].line == line
+            && nodes[target_node].line == line
+            && within(self.known[id].names, line)
+            && within(of.names, line)
+            && within(written.names, line);
+        let before = self.faults.len();
+        if let Item::Leaf(text) = nodes[target_node].item
+            && leaf::kind(text) == Kind::FieldPath
+        {
+            // No type the engine has holds a field (REC-04).
+            match written.given {
+                Given::Typed(_) => self.fault("E-TYP-11", line),
+                _ => self.unstated(NUMBER_OF_FINDINGS),
+            }
+        } else {
+            match (cell.given, written.given) {
+                (Given::Typed(Type::Number(a)), Given::Typed(Type::Number(b))) => {
+                    if !self.numbers.join(a, b) {
+                        // Where only its uses fix the type of what is written, the finding could be
+                        // theirs (TYPE-03).
+                        if written.anchor.is_none() {
+                            self.unstated(NUMBER_OF_FINDINGS);
+                        }
+                        self.fault("E-TYP-05", line);
+                    }
+                }
+                (Given::Typed(a), Given::Typed(b)) => {
+                    if !self.unify(a, b) {
+                        self.fault("E-TYP-05", line);
+                    }
+                }
+                (a, b) => {
+                    self.passed_over = true;
+                    if !self.alike(a.any_type(), b.any_type()) {
+                        self.unstated(NUMBER_OF_FINDINGS);
+                    }
+                }
+            }
+        }
+        if self.faults.len() != before {
+            for t in [cell.given.any_type(), written.given.any_type()]
+                .into_iter()
+                .flatten()
+            {
+                self.types.spoil(t);
+            }
+            if !same_line {
+                self.unstated(FINDINGS_ON_PREV_AND_IF);
+            }
+            // PREV-12 gives the code at the expression that is written. Where that is no bare name
+            // and its type comes from one, the model gives the finding at the name's uses, with
+            // another code, and no rule does.
+            if matches!(target, Target::Expression(_)) && written.named {
+                self.unstated(code_of_a(written));
+            }
+        }
+    }
+
+    /// Stops where a name from outside a start value makes its cell a `Float` and no rule says that
+    /// it may, and where a finding may carry the type expected around the cell into such a name.
+    pub(super) fn starts(&mut self) {
+        let scoped = self.scoped;
+        for role in &scoped.roles {
+            let Role::Prev {
+                start: Some(start), ..
+            } = *role
+            else {
+                continue;
+            };
+            let of = self.known[start];
+            if of.outer >= start {
+                continue;
+            }
+            let shape = of.given.any_type().map(|t| self.types.now(t));
+            let float = matches!(shape, Some(Type::Number(group))
+                if self.numbers.kind(group) == Some(Number::Float));
+            // Over a name whose type comes from another one, the model does not always find the
+            // type of an operator in a start value.
+            let number = matches!(shape, Some(Type::Number(_)));
+            if float && !of.pointed && !(of.bare && of.anchor == Some(Number::Float))
+                || number && of.chained
+                || of.named && self.faults.len() > self.apart
+            {
+                self.unstated(TYPE_OF_A_START);
+            }
+        }
+    }
+
+    /// The model finds no whole type for a start value that holds a call of the value of a name, also
+    /// where the signature of that function gives it one: no rule says so. Nor for one whose type
+    /// nothing fixes, such as in a `fn` that no one calls.
+    pub(super) fn calls_in_starts(&mut self) {
+        let scoped = self.scoped;
+        let params: HashSet<usize> = scoped
+            .roles
+            .iter()
+            .filter_map(|role| match role {
+                Role::Fn { params, .. } => Some(params),
+                _ => None,
+            })
+            .flatten()
+            .copied()
+            .collect();
+        let used: HashSet<usize> = scoped
+            .uses
+            .iter()
+            .filter(|used| params.contains(&scoped.bindings[used.binding].expression))
+            .map(|used| used.node)
+            .collect();
+        let of_params = before_each(scoped.roles.len(), |node| used.contains(&node));
+        for role in &scoped.roles {
+            if let Role::Prev {
+                start: Some(start), ..
+            } = *role
+            {
+                let mut inside = scoped.roles[start..scoped.ends[start]].iter();
+                if inside.any(|r| matches!(r, Role::Apply(_))) {
+                    self.unstated(TYPE_OF_A_START);
+                }
+                // In a `fn`, the model may type a start value before anything fixes the parameters.
+                let open = self.known[start].given.any_type();
+                let through = matches!(scoped.roles[start], Role::Name(_) | Role::Call { .. });
+                let number = open.is_some_and(|t| matches!(self.types.now(t), Type::Number(_)));
+                if number && !through && of_params[scoped.ends[start]] > of_params[start] {
+                    self.unstated(TYPE_OF_A_START);
+                }
+                if open.is_some_and(|t| matches!(self.types.now(t), Type::Var(_))) {
+                    self.unstated(TYPE_OF_A_START);
+                }
+            }
+        }
+    }
+
+    /// One cell has one type: where two `prev` of a name have start values of two types, no rule says
+    /// which one gives it.
+    pub(super) fn two_starts(&mut self) {
+        let scoped = self.scoped;
+        for prevs in prevs_of_names(scoped) {
+            let Some((&(first, _), others)) = prevs.split_first() else {
+                continue;
+            };
+            for &(id, _) in others {
+                if !self.alike(
+                    self.known[first].given.any_type(),
+                    self.known[id].given.any_type(),
+                ) {
+                    self.unstated(TYPE_OF_A_START);
+                }
+            }
+        }
+    }
+
+    /// What a `prev` without a start value looks back at has no cell and no type that a rule names.
+    pub(super) fn without_a_start(&mut self) {
+        // `E-AUFRUF-01` of a call that the walk found is one of those of the types.
+        let arity = self.findings.iter().any(|f| f.code == "E-AUFRUF-01");
+        let mut roles = self.scoped.roles.iter();
+        if (arity || !self.faults.is_empty())
+            && roles.any(|role| matches!(role, Role::Prev { start: None, .. }))
+        {
+            self.unstated(FINDINGS_ON_PREV_AND_IF);
+        }
+    }
+
+    /// Two `prev` of one name whose start values are not written alike are a hint (PREV-04), at the
+    /// later one.
+    pub(super) fn hints(&mut self) {
+        let scoped = self.scoped;
+        let tree = self.tree;
+        for prevs in prevs_of_names(scoped) {
+            let Some((&(first, start), others)) = prevs.split_first() else {
+                continue;
+            };
+            let mut differ = false;
+            for &(_, other) in others {
+                // One difference is enough: two nested start values are alike for a long way.
+                // Whether a value that a chain writes out is written like another, no rule says.
+                if tree.nodes()[start].written().is_empty()
+                    || tree.nodes()[other].written().is_empty()
+                {
+                    self.unstated(FN_FINDINGS);
+                }
+                if differ || tree.nodes()[start].written() == tree.nodes()[other].written() {
+                    continue;
+                }
+                // The same expression in another text: whether that is written alike, no rule says.
+                if same_expression(tree, start, other) {
+                    self.unstated(FINDINGS_ON_PREV_AND_IF);
+                } else {
+                    differ = true;
+                }
+            }
+            if !differ {
+                continue;
+            }
+            if others.len() > 1 {
+                self.unstated(FINDINGS_ON_PREV_AND_IF);
+            }
+            let later = others[0].0;
+            let line = tree.nodes()[later].line;
+            if tree.nodes()[first].line != line {
+                self.unstated(FINDINGS_ON_PREV_AND_IF);
+            }
+            self.findings.push(Finding {
+                code: "W-HINWEIS-02".to_string(),
+                line,
+            });
+        }
+    }
+}
+
+/// For each binding the `prev` that look back at it with a start value, in reading order.
+fn prevs_of_names(scoped: &Scoped) -> Vec<Vec<(usize, usize)>> {
+    let mut of: Vec<Vec<(usize, usize)>> = vec![Vec::new(); scoped.bindings.len()];
+    for (id, role) in scoped.roles.iter().enumerate() {
+        if let Role::Prev {
+            target: Target::Name(used),
+            start: Some(start),
+        } = *role
+        {
+            of[scoped.uses[used].binding].push((id, start));
+        }
+    }
+    of
+}
+
+/// Whether the two nodes begin the same expression: the same brackets with the same leaves. A
+/// node and what stands in it are numbered in a row.
+fn same_expression(tree: &Tree<'_>, a: usize, b: usize) -> bool {
+    let nodes = tree.nodes();
+    let mut open = 1;
+    let (mut a, mut b) = (a, b);
+    while open > 0 {
+        match (&nodes[a].item, &nodes[b].item) {
+            (Item::Leaf(x), Item::Leaf(y)) if x == y => {}
+            (
+                Item::Seq {
+                    bracket: x,
+                    children: in_x,
+                },
+                Item::Seq {
+                    bracket: y,
+                    children: in_y,
+                },
+            ) if x == y && in_x.len() == in_y.len() => open += in_x.len(),
+            _ => return false,
+        }
+        open -= 1;
+        (a, b) = (a + 1, b + 1);
+    }
+    true
+}
