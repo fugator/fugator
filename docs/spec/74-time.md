@@ -30,10 +30,10 @@ class Duration:
 
 
 library_calls('seconds', 'cycle')
-ON_THE_CPU.add('seconds')                # with numbers of the CPU (library_values in 73-library)
+OF_THE_PACKAGE.update({'seconds', 'cycle'})    # over a value on the GPU, the model stops (library_values in 73-library)
 ```
 
-Über einem Wert auf der GPU hält das Modell an `seconds` an wie an den Namen von [[73-library]], die mit Zahlen der CPU rechnen:
+Über einem Wert auf der GPU hält das Modell an `seconds` und `cycle` an wie an den Namen von [[73-library]]:
 
 ```fuga clean open=library
 (seconds (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
