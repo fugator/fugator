@@ -59,8 +59,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::Finding;
 use crate::read::{Item, Tree};
-use crate::scope::{CIRCLE, NAMES, Role, Scoped};
-use function::Functions;
+use crate::scope::{CIRCLE, FN_FINDINGS, NAMES, Role, Scoped};
+use function::{Functions, calls_one_twice};
 use later::Later;
 use renew::RENEWED_CODE;
 use types::{MOST_VISITED, Number, Numbers, Type, Types};
@@ -138,6 +138,9 @@ struct Node {
     /// Its type comes from a name: behind `let`, `if`, `prev` and `+ - * /` without a literal
     /// with a point.
     named: bool,
+    /// Its type comes through a call of the value of a name, or through a cell whose start value is
+    /// a bare name: it is one of them, a name for one, or `+ - * /` or an `if` over one.
+    applied: bool,
     /// It holds a name whose own type comes from a name.
     deep: bool,
     /// It holds an operator over such a name.
@@ -172,6 +175,7 @@ const UNSEEN: Node = Node {
     pointed: false,
     bare: false,
     named: false,
+    applied: false,
     deep: false,
     chained: false,
     chosen: false,
@@ -222,6 +226,8 @@ struct Checker<'t, 'a> {
     /// The type of the result of each `fn` whose last expression has a finding, and the type that
     /// expression has by itself.
     lost: Vec<(Type, Type)>,
+    /// Whether a cell gave its type to what a call of the value of a name brings.
+    fixed_by_a_cell: bool,
     /// Whether an operator was passed over because an argument has no type.
     passed_over: bool,
     /// How many of the faults cannot reach a name or a cell: those of calling the value of a
@@ -250,6 +256,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         torn: Vec::new(),
         clashed: Vec::new(),
         lost: Vec::new(),
+        fixed_by_a_cell: false,
         passed_over: false,
         apart: 0,
         unstated: scoped.unstated,
@@ -277,7 +284,8 @@ impl Checker<'_, '_> {
             let mut node = self.node(id);
             // A body counts those of its own in `unit_before_last`.
             let apart = match self.scoped.roles[id] {
-                Role::Apply(_) => true,
+                // The type of a parameter may reach the start value of a `prev` given to it.
+                Role::Apply(_) => !self.functions.holds_a_prev(self.scoped, id),
                 Role::Param(_) | Role::Defop(_) => false,
                 Role::Body { .. } | Role::ResetWhen { .. } | Role::EveryWhen { .. } => false,
                 _ => node.names.is_none(),
@@ -293,6 +301,11 @@ impl Checker<'_, '_> {
                 // that need two types (TYPE-03), which no rule says.
                 if self.faults.len() > before && self.functions.shares(self.scoped, id) {
                     self.unstated(NUMBER_OF_FINDINGS);
+                }
+                // Where it holds two calls of one name, no rule says whether they are two uses
+                // that need two types.
+                if before == 0 && calls_one_twice(self.scoped, id) {
+                    self.unstated(FN_FINDINGS);
                 }
                 self.spoil_at(id);
             }

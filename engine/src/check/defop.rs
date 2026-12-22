@@ -3,8 +3,11 @@
 //! function (FN-16).
 
 use super::types::{Number, Type};
-use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN, span, within};
-use crate::scope::{Declared, Role};
+use super::{
+    CODE_OF_A_FINDING, Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN, span,
+    within,
+};
+use crate::scope::{Declared, FN_FINDINGS, Role};
 
 impl<'t> Checker<'t, '_> {
     /// The bare name of a `defop`: a function of the type that its signature names (FN-16).
@@ -75,10 +78,16 @@ impl<'t> Checker<'t, '_> {
         let mut fits = args.len() == of.params.len();
         if fits {
             for ((&arg, &k), &param) in given.iter().zip(args).zip(&of.params) {
+                if defaulted(k) {
+                    continue;
+                }
                 let declared = self.signed(param);
                 self.follows(arg, declared);
                 let fitted = self.expected(line, arg, declared, same_line);
                 fits &= fitted;
+                if !fitted && self.functions.used_again(self.scoped, k) {
+                    self.unstated(FN_FINDINGS);
+                }
                 // Whether a form that a function is expected of is a finding of its own too
                 // (FN-29), no rule says.
                 let form = !matches!(
@@ -94,6 +103,18 @@ impl<'t> Checker<'t, '_> {
                 if !fitted && form && matches!(declared, Declared::Function(_)) {
                     self.unstated(NUMBER_OF_FINDINGS);
                 }
+                if !fitted && matches!(self.scoped.roles[k], Role::Fn { .. }) {
+                    // Whether the types of the signature hold in the `fn` before what a `prev` in
+                    // it writes, no rule says, and the code hangs on it (PREV-12).
+                    if self.functions.holds_a_prev(self.scoped, k) {
+                        self.unstated(CODE_OF_A_FINDING);
+                    }
+                    // Whether it is one of two uses of a name in the `fn` that need two types
+                    // (FN-10), no rule says either.
+                    if arg.outer < k {
+                        self.unstated(FN_FINDINGS);
+                    }
+                }
             }
         } else {
             // DEFOP-34, also where the call never runs. Whether an argument of the wrong type is a
@@ -101,7 +122,8 @@ impl<'t> Checker<'t, '_> {
             self.fault("E-AUFRUF-01", line);
             for (&arg, &param) in given.iter().zip(&of.params) {
                 let wanted = self.declared(self.signed(param)).given.any_type();
-                if !self.alike(arg.given.any_type(), wanted) {
+                let open = matches!(self.now(arg.given), Given::Typed(Type::Var(_)));
+                if open || !self.alike(arg.given.any_type(), wanted) {
                     self.unstated(NUMBER_OF_FINDINGS);
                 }
             }
@@ -134,7 +156,11 @@ impl<'t> Checker<'t, '_> {
             self.unstated(NUMBER_OF_FINDINGS);
         }
         self.follows(value, &of.result);
-        self.expected(line, value, &of.result, one_line);
+        if !self.expected(line, value, &of.result, one_line)
+            && self.functions.used_again(self.scoped, last)
+        {
+            self.unstated(FN_FINDINGS);
+        }
         for (&param, default) in of.params.iter().zip(&of.defaults) {
             if let &Some(default) = default {
                 let at = nodes[default].line;
