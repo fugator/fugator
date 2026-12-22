@@ -92,6 +92,14 @@ Ebenso bekommt ein Operator dort den Wert als ersten Parameter, hier `j`; der zw
 (|> (round-int (seconds now)) (g 2))
 ```
 
+Steht `now` im anderen Argument, ist es umgekehrt:
+
+```fuga finding=W-KOSTEN-02@2,W-KOSTEN-02@2,W-KOSTEN-02@3 value=2
+(defop g [(j Int) (k Int)] -> Int (+ (count [j])
+  (count [k])))
+(|> 2 (g (round-int (seconds now))))
+```
+
 Läuft ein `for-each` über mehrere Sammlungen, hat jeder Binder die Rate der seinen; hier hat `t` sie, `x` nicht:
 
 ```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@2,W-KOSTEN-02@4,W-KOSTEN-02@4 value=[2|2]
@@ -138,7 +146,7 @@ def every_tick(facts):
     joined, alone = rates_of(facts, True), rates_of(facts, False)
     for node in costly(facts):
         rate = rate_now(rate_parts(node, facts), joined)
-        runs = runs_where(node.path, facts) if rate else None
+        runs = runs_where(node.path, facts)
         if not rate or runs == {'in'}:
             continue
         try:
@@ -202,8 +210,8 @@ def rate_parts(node, facts):
 
 def step_before(node, facts):
     """The step of a |> before this one, whose value it gets as its first argument; none anywhere else."""
-    holder = node_at(facts.top, node.path[:-1]) if len(node.path) > 1 else None
-    return list(holder.items[1:node.path[-1]][-1:]) if is_call(holder) and holder.items[0].text == '|>' else []
+    holder, k = node_at(facts.top, node.path[:-1]) if len(node.path) > 1 else None, node.path[-1]
+    return [holder.items[k - 1]] if is_call(holder) and holder.items[0].text == '|>' and k > 1 else []
 
 
 def holds_state(node, facts):
@@ -330,7 +338,7 @@ def arguments_at(place, function, index, facts):
     holder = calling(place, facts)
     if holder is None:
         return 'instance', None
-    params = fn_parts(function)[0] if function.items[0].text == 'fn' else defop_parts(function)[1]
+    params = defop_parts(function)[1] if function.items[0].text == 'defop' else ()     # a fn has no keywords
     arguments, before = [[a] for a in holder.items[1:]], step_before(holder, facts)
     if before:
         arguments = [before] + arguments
