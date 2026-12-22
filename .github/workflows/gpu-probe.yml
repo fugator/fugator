@@ -1,0 +1,28 @@
+# Scratch, never to be merged: does wgpu find a device on the free runners, and which bits does it give?
+name: gpu-probe
+on:
+  push:
+    branches: ['claude/project-thread-rq1b36']
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, windows-11-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: probe
+    steps:
+      - uses: actions/checkout@v7
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && time sudo apt-get install -y -qq mesa-vulkan-drivers
+      - run: rustc -vV; time cargo build --release --locked
+      - run: |
+          cargo run -q --release --locked > ../probe.txt 2>&1 || echo "exit $?" >> ../probe.txt
+          cat ../probe.txt
+          { echo '```'; cut -c1-300 ../probe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
