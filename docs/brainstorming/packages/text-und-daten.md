@@ -885,3 +885,14 @@ Der Vektor aus zwei Namen steht jetzt auch im `let` und an den Parametern eines 
 - N27: Ein anderer Vektor an einer dieser Stellen ist `E-FORM-03`.
 - N28: Die Namen in einem solchen Vektor sind dort gebunden wie jeder andere Name des `for-each`, des `let` oder des `fn`.
 - N89, an der Stelle von [[LET-01]]: Ein `let` hat die Gestalt `(let [name ausdruck …] körper)`: einen Vektor aus Paaren von Name und Ausdruck, danach einen Körper; statt eines Namens darf ein Vektor aus zwei Namen stehen, der ein Paar zerlegt.
+
+## Nachtrag 3, 22.12.2026, 18:41 UTC: eine Karte zu W7
+
+W7 bekommt nun doch eine Karte. Du hast um 18:37:48 „Mehr Karten“ geschrieben, und der Koordinator hat daraufhin um diese gebeten, weil A eine Ausnahme von einer entschiedenen Zeile ist. In Nachtrag 1 stand, dass kein Programm der Bühne die Antwort zeigt; für `g09-csv` stimmt das nicht ganz: Unter B hält es an, bis das Paket Fehler `Result` und `or-else` darüber bringt. Was jede Antwort aus den Programmen macht, steht in der Tabelle zu W7; dazu eine Zeile, wie sie in einer Besucherzählung aus einer Datei steht:
+
+| Programm | A | B |
+| --- | --- | --- |
+| `(sum (for-each [t (split "12,,7" ",")] (or-else (parse-int t) 0)))` | 19: Die leere Spalte zählt als 0 | hält am Kasten `library` an, bis das Paket Fehler kommt; dann 19 |
+| `(match (parse-int "zwölf") ((Some n) (str n)) ((None) "keine Zahl"))` | `"keine Zahl"` | ein Fehler: man schreibt `((Ok n) …)` und `((Err e) …)`, und `e` nennt den Grund |
+
+Unter A bleiben N73 bis N75, wie sie stehen. Unter B heißt es in ihnen `(Ok n)` und `(Ok x)` statt `(Some n)` und `(Some x)` und `(Err …)` statt `(None)`; was in dem `Err` steht, entscheidet dann das Paket Fehler.
