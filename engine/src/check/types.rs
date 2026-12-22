@@ -3,7 +3,8 @@
 //! A type is a number, a plain type, a variable that something else fixes, or one made of others,
 //! its parts: this one of a table of shapes ([`Types::shapes`]). Every walk over a type goes over
 //! the parts and asks for no kind, so a list, a record or an option is a new [`ShapeKind`] with its
-//! parts in an order of its own, and the walks stay as they are.
+//! parts in an order of its own, and the walks stay as they are. As the table may hold one type
+//! twice, `==` does not compare types: [`Checker::can_be_one`] does.
 
 use std::collections::{HashMap, HashSet};
 
@@ -154,6 +155,13 @@ impl Types {
         }
     }
 
+    /// Whether something that nothing has fixed lies in the type.
+    pub(super) fn is_open(&mut self, t: Type) -> bool {
+        let mut open = Vec::new();
+        self.open(t, &mut HashSet::new(), &mut open);
+        !open.is_empty()
+    }
+
     /// Whether the variable lies in the type.
     fn holds(&mut self, t: Type, variable: usize) -> bool {
         let mut open = Vec::new();
@@ -202,6 +210,43 @@ impl Types {
 }
 
 impl Checker<'_, '_> {
+    /// Whether two types can be one, as far as they are fixed by now. It fixes nothing. Two types
+    /// are never compared with `==`: one made of others is a number of the table, and two numbers
+    /// can be one type.
+    pub(super) fn can_be_one(&mut self, a: Type, b: Type) -> bool {
+        let mut todo = vec![(a, b)];
+        let mut met = HashSet::new();
+        while let Some((a, b)) = todo.pop() {
+            self.types.visited += 1;
+            if self.types.visited > MOST_VISITED {
+                self.unstated(LARGE_TYPES);
+                return true;
+            }
+            match (self.seen(a), self.seen(b)) {
+                (Type::Var(_) | Type::Unknown, _) | (_, Type::Var(_) | Type::Unknown) => {}
+                (Type::Number(g), Type::Number(h)) => {
+                    let kinds = (self.numbers.kind(g), self.numbers.kind(h));
+                    if matches!(kinds, (Some(x), Some(y)) if x != y) {
+                        return false;
+                    }
+                }
+                (Type::Made(f), Type::Made(g)) => {
+                    if f == g || !met.insert((f, g)) {
+                        continue;
+                    }
+                    let (f, g) = (&self.types.shapes[f], &self.types.shapes[g]);
+                    if f.kind != g.kind || f.parts.len() != g.parts.len() {
+                        return false;
+                    }
+                    todo.extend(f.parts.iter().copied().zip(g.parts.iter().copied()));
+                }
+                (a, b) if a != b => return false,
+                _ => {}
+            }
+        }
+        true
+    }
+
     /// Makes two types one. Whether they could be one; where not, the finding is the caller's.
     pub(super) fn unify(&mut self, a: Type, b: Type) -> bool {
         let mut todo = vec![(a, b)];
