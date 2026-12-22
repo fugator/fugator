@@ -843,3 +843,45 @@ Neu sind:
 - N86: Hat der Typ der Elemente kein `=`, sind `contains?` und `distinct` `E-TYP-12`.
 - N87: `(keys m)` ist die Liste der Schlüssel der Map `m`, in der Folge von `(entries m)`.
 - N88: `(values m)` ist die Liste der Werte der Map `m`, in der Folge von `(entries m)`.
+
+## Nachtrag 2, 22.12.2026, 18:27 UTC: deine Antworten
+
+| Karte | Antwort | Uhrzeit (UTC) |
+| --- | --- | --- |
+| 1 Wie liest man die beiden Teile eines Paars, etwa Zone und Summe? | „A: p.first und p.second“ (empfohlen) | 18:02:23 |
+| 2 Darf ein for-each ein Paar gleich in zwei Namen zerlegen? | „C: Überall, auch im let und fn“ (empfohlen war A) | 18:22:35 |
+| 3 In welcher Reihenfolge stehen die Einträge einer Map? | „A: Wie zuerst vorgekommen“ (empfohlen) | 18:22:54 |
+| 4 Was zählt in einem Text als ein Zeichen? | „A: Was man als eins sieht“ (empfohlen) | 18:25:18 |
+| 5 Wann sind zwei Texte gleich, etwa „Süd“ mit zwei Schreibweisen des ü? | „A: Bei denselben Codepunkten“ (empfohlen) | 18:25:52 |
+| 6 Darf eine Funktion auf der CPU die Punkte einer Kurve lesen? | „A: Ja, nur auf der GPU nicht“ (empfohlen) | 18:27:19 |
+
+An fünf Karten hast du gewählt, was ich empfohlen habe; ihre Sätze gelten so, wie sie oben unter A stehen. Karte 2 ist die Ausnahme.
+
+### Karte 2 C: Ein Paar zerlegen, überall, wo ein Name gebunden wird
+
+Der Vektor aus zwei Namen steht jetzt auch im `let` und an den Parametern eines `fn`. Ein `defop` bleibt draußen: Seine Parameter tragen einen Typ, und die Karte nannte nur `let` und `fn`. Auch hinter `:index` steht weiter ein einzelner Name.
+
+| Programm | ergibt |
+| --- | --- |
+| `(let [[k v] (pair "a" 1)] v)`, `(let [[_ v] (pair "a" 1)] v)` | 1 |
+| `(fold 0 (entries {"a" 1 "b" 2}) (fn [s [k v]] (+ s v)))` | 3 |
+| `(sort-by [(pair "bar" 2) (pair "hof" 1)] (fn [[z s]] s))` | die Paare `"hof"` 1 und `"bar"` 2 |
+| `(let [f (fn [[a b]] a)] (f (pair 1 2)))` | 1 |
+| `(let [[a b] (pair (+ (prev a 0) 1) 0)] a)`, Ticks 1 bis 3 | 1, 2, 3: Ein Name im Vektor hat eine Zelle wie jeder andere |
+| `(let [[a b] (pair 1 a)] b)` | `E-KAUSAL-01`, ein Kreis wie bei `(let [x x] x)`: Beide Namen hängen am ganzen Paar |
+| `(let [[a a] (pair 1 2)] a)`, `(let [a 1 [a b] (pair 2 3)] a)` | `E-NAME-02` |
+| `(fold 0 (entries {"a" 1}) (fn [s [s v]] v))` | `E-NAME-02` |
+| `(let [[a b] 1] a)`, `(let [[x y] (vec2 1.0 2.0)] x)` | `E-TYP-09`: kein Paar. Heute ist es `E-FORM-03` |
+| `(let [[a b c] (pair 1 2)] a)`, `(let [[a [b c]] (pair 1 (pair 2 3))] a)` | `E-FORM-03`: genau zwei Teile, jeder ein Name oder `_` |
+| `(defop f [[a b]] -> Int a)`, `(for-each [x [1 2] :index [a b]] x)` | `E-FORM-03`, wie heute |
+
+**Was sich an entschiedenem Text ändert.** Auf der Karte stand, dass sich zwei entschiedene Sätze ändern. Beim Ausarbeiten ist es einer: [[LET-01]] sagt „einen Vektor aus Paaren von Name und Ausdruck“ und bekommt den neuen Wortlaut unten. [[FN-01]] („`fn` hat nur positionelle Parameter, ohne Typ.“) stimmt weiter, denn auch ein zerlegter Parameter steht an seinem Platz und trägt keinen Typ. [[LET-02]], [[LET-06]], [[FN-07]] und [[EACH-40]] gelten für die Namen im Vektor wörtlich mit.
+
+**Im Korpus.** 31 Zeile 47 bleibt wie geschrieben. Für die Zeilen 49 und 50 gibt es damit zwei Schreibweisen, `(fn [p] (- p.second))` und `(fn [[zone s]] (- s))`; der Bau nimmt die erste, wie oben gesagt.
+
+**Neuer Wortlaut:**
+
+- N26: Im Binder eines `for-each`, im Vektor eines `let` und an der Stelle eines Parameters eines `fn` darf statt eines Namens ein Vektor aus zwei Teilen stehen, jeder ein Name oder `_`; der Wert dort ist dann ein Paar, und die Namen sind sein erster und sein zweiter Teil.
+- N27: Ein anderer Vektor an einer dieser Stellen ist `E-FORM-03`.
+- N28: Die Namen in einem solchen Vektor sind dort gebunden wie jeder andere Name des `for-each`, des `let` oder des `fn`.
+- N89, an der Stelle von [[LET-01]]: Ein `let` hat die Gestalt `(let [name ausdruck …] körper)`: einen Vektor aus Paaren von Name und Ausdruck, danach einen Körper; statt eines Namens darf ein Vektor aus zwei Namen stehen, der ein Paar zerlegt.
