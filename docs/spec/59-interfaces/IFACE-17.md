@@ -58,6 +58,14 @@ Auch tiefer darin:
 1
 ```
 
+Steht sie nur in einem Typ, der falsch geschrieben ist, kommt dessen `E-TYP-03` und kein zweiter Befund, auch nicht am Aufruf (nach dem Paket [[ADR-0109]]):
+
+```fuga finding=E-TYP-03@2
+(definterface Mischen [t] (mische [(a t)] -> t))
+(defop f [(xs (1 q))] -> Int :where [(Mischen q)] (count xs))
+(f [1])
+```
+
 ## Modell
 
 Die Typvariablen einer Signatur sammelt `type_from` in [[54-types]], auch aus einem Typ der Bibliothek, den es sonst nicht weiter liest.

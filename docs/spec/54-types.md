@@ -228,8 +228,8 @@ class Typing:
 
     def blamed(self, node, code='E-TYP-09'):
         """The expression that gives the value of this one, and the code of its place: of a form with a body the last
-        expression of the body (TYPE-28); of a parameter of a fn whose type came from outside its body, the argument or
-        the fn that brought it (TYPE-32)."""
+        expression of the body (TYPE-28); of a parameter of a fn whose type came from outside, the argument or the name
+        that brought it (TYPE-32)."""
         while (is_call(node) and node.items[0].text in ('let', 'do', 'reset-when', 'every-when', 'every')
                and node.items[0].path not in self.use_at):
             node = node.items[-1]
@@ -237,15 +237,16 @@ class Typing:
         return (node, code) if by is None else self.blamed(by[1], by[0])
 
     def brought(self, node):
-        """The place (Var.by) that gave this parameter of a fn its type from outside its body: the argument of a call or the
-        fn at its place; None where the body gave it, or where this is no such parameter."""
+        """The place (Var.by) that gave this parameter of a fn its type from outside the fn: the argument of a call or the name
+        of the fn where a fn is expected; None where the body gave it or the place where the fn itself stands, or where this
+        is no such parameter."""
         use = self.use_at.get(node.path)
         if not is_name(node) or '.' in node.text or use is None or use.binding is None or use.binding not in self.own:
             return None
         form, by = node_at(self.facts, use.binding.place), fixed_by(self.own[use.binding])
         if by is None or not is_call(form) or form.items[0].text != 'fn':
             return None
-        return by if by[1].path == form.path or not lies_in(by[1].path, form.path) else None
+        return None if lies_in(by[1].path, form.path) else by
 
     def against(self, own, want, node):
         """A type that something had before it was known turns out to be another: a finding of the place that fixed it
@@ -758,9 +759,6 @@ def meet(b, t):
         if alone:
             hint = ', Vorschlag: defop' if b in t.fns else ''
             t.report('E-TYP-10', node.line, f"'{b.name}' wird in Zeile {uses[0][1].line} und in Zeile {node.line} mit zwei Typen gebraucht{hint}")
-            dropped.append(want)
-        elif t.brought(node) is not None:                 # the body is right, and what came from outside does not fit (TYPE-32)
-            t.misplaced(want, own, node, text_of(node), 'E-TYP-09')
             dropped.append(want)
         else:
             more = t.against(own, want, node)
@@ -1278,8 +1276,9 @@ def answer_for(sig, fresh, node, t):
                 t.report('E-FUNKTION-03', node.line, f'die Typvariable {name} von {sig.name} steht für eine Funktion')
         t.known(v, check)
     for interface, name in sig.where:
-        for need in WHERE:
-            need(interface, fresh[name], node, t)
+        if name in fresh:                                 # else it stands only in a type written wrong (E-TYP-03)
+            for need in WHERE:
+                need(interface, fresh[name], node, t)
 
 
 def misfit(sig, args):

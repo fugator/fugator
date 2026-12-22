@@ -261,13 +261,12 @@ def type_append(args, node, t):
 
 def type_pool(node, t):
     """pool: its type first, :capacity an Int, :init a function of the place (COLL-14); it carries values of a fixed size (COLL-15)."""
-    got = take(node, t, (':capacity',))
-    if len(node.items) < 2 or not written_type_arg(node.items[1], t):
-        if got is not None:
-            t.report('E-TYP-03', node.items[1].line, 'am Kopf des Pools steht kein Typ')
-        return ANY
-    e = type_from(node.items[1], t)
-    fixed_size(e, node.items[1], t)
+    got, e = take(node, t, (':capacity',)), ANY
+    if len(node.items) > 1 and written_type_arg(node.items[1], t):
+        e = type_from(node.items[1], t)
+        fixed_size(e, node.items[1], t)
+    elif got is not None:
+        t.report('E-TYP-03', node.items[1].line, 'am Kopf des Pools steht kein Typ')
     if got is None:
         return Con('Pool', (e,))                          # E-AUFRUF-01 (take), which says nothing against its type (TYPE-30)
     options = got[1]

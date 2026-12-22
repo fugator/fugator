@@ -1,15 +1,15 @@
 ---
 type: rule
 id: TYPE-32
-title: "Ein Parameter, der im Körper nicht passt"
+title: "Ein Parameter, der seinen Typ erst von außen hat"
 status: decided
 decisions:
   - "[[ADR-0109]]"
 implementation: "`brought` und `blamed` in [[54-types]]"
 ---
-# TYPE-32 Ein Parameter, der im Körper nicht passt
+# TYPE-32 Ein Parameter, der seinen Typ erst von außen hat
 
-> Passt ein Parameter eines `fn` in dessen Körper nicht, weil erst ein Aufruf oder die Stelle des `fn` ihm seinen Typ gibt, ist das Argument oder der `fn` falsch und nicht der Gebrauch im Körper.
+> Bekommt ein Parameter eines `fn` seinen Typ erst durch einen Aufruf oder durch eine Stelle, an der der Name des `fn` steht, und passt er damit im Körper nicht, ist das Argument oder dieser Name falsch und nicht der Gebrauch im Körper.
 
 Satz S4i aus dem Nachtrag des Pakets ([[ADR-0109]]). Einem Operator im Körper genügt manchmal, dass `x` eine Zahl ist, ein anderer verlangt gleich ein `Int`. Der Fehler ist beide Male das `true`:
 
@@ -53,19 +53,27 @@ Geht der Wert durch zwei Aufrufe, steht der Befund am ersten, bei dem Wert:
     true))
 ```
 
-Bei einem Delegate ist die Stelle des `fn` sein Aufruf. `filter` gibt ihm die Elemente seiner Sammlung, und der `fn` nimmt sie nicht:
-
-```fuga finding=E-TYP-09@2
-(filter [true]
-  (fn [x]
-    (< x 1)))
-```
+Wo ein Operator eine Funktion erwartet und der Name des `fn` steht, ist es der Name:
 
 ```fuga finding=E-TYP-09@4
 (let [g (fn [x] (+ x 1))]
   (filter
     [true]
     g))
+```
+
+Steht der `fn` selbst dort, hat er seine Typen von dieser Stelle, und falsch ist der Gebrauch im Körper, wie bei einem `defop`, dessen Parameter ihren Typ nennen:
+
+```fuga finding=E-TYP-09@3
+(filter [true]
+  (fn [x]
+    (< x 1)))
+```
+
+```fuga finding=E-TYP-09@3
+(filter [true]
+  (fn [x]
+    (< (+ x 1) 2)))
 ```
 
 Eine Funktion ist kein Element einer Liste ([[FN-27]]), auch wenn sie als Argument kommt:

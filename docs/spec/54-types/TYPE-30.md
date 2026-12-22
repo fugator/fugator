@@ -125,3 +125,18 @@ Auch wo die Zahl der Argumente nicht stimmt, bleibt der Typ, den der Name immer 
 (let [b (vec2)]
   (not b))
 ```
+
+Steht am Kopf eines Pools kein Typ, ist trotzdem bekannt, dass ein Pool herauskommt und was seine Angaben sind; nur der Typ seiner Elemente gilt wie ein Loch. `i` ist darum ein `Int`, ein falsches `:capacity` ist ein zweiter Fehler, und ein Pool in einer Rechnung auch:
+
+```fuga finding=E-TYP-03@1
+(count (pool 1 :capacity 4 :domain :cpu :init (fn [i] i)))
+```
+
+```fuga finding=E-TYP-03@1,E-TYP-09@2
+(count (pool 1 :domain :cpu
+  :capacity 1.5))
+```
+
+```fuga finding=E-TYP-03@1,E-TYP-06@1
+(+ (pool 1 :capacity 4 :domain :cpu) 1)
+```

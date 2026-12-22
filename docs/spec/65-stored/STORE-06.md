@@ -71,6 +71,6 @@ def two_savers(facts):
     first = {}
     for node, islands in savers(facts):
         for island in islands:
-            if first.setdefault(node.items[1].text, island) != island:
+            if first.setdefault(text_of(node.items[1]), island) != island:
                 yield Finding('E-SPEICHER-03', node.line, f'auch die Island {island} speichert in das Stored {stored_name(node)}')
 ```
