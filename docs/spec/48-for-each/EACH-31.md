@@ -71,6 +71,26 @@ Was ein `for-each` über Events liefert, sind Events ([[EACH-03]]), auch wo sein
 (for-each [x (for-each [y (port takt e)] 1) :key x] (prev x 0))
 ```
 
+```fuga finding=E-ZUSTAND-01@3
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(let [ys (for-each [y (port takt e)] 1)]
+  (for-each [x ys :key x] (prev x 0)))
+```
+
+Ebenso, wo ein Zweig eines `if` Events zeigt, denn beide Zweige haben einen Typ ([[TYPE-07]]), und am Eingang einer Island:
+
+```fuga finding=E-ZUSTAND-01@2
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(for-each [x (if true (port takt e) (merge (port takt e) (port takt e))) :key x] (prev x 0))
+```
+
+```fuga finding=E-ZUSTAND-01@3
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(defisland zaehler :tick 60 :in [(e (Events Int) :from takt)] :out [(n Int :init 0)]
+  (let [alt (for-each [x e :key x] (prev x 0))] (send (count alt) -> n)))
+(port zaehler n)
+```
+
 Wo weder der Text noch der Typ zeigt, ob die Sammlung Events sind, hält das Modell an, etwa hinter `merge` und hinter dem Aufruf eines `fn`, der sie von außen nimmt (Kasten `signatures` in [[20-expressions]]):
 
 ```fuga clean open=signatures

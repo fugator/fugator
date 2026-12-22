@@ -625,7 +625,7 @@ def shows_events(node, facts, seen=()):
     typ = resolved(typing(facts).types.get(node.path, ANY))
     if typ != ANY:                                       # one that nothing fixes is that of a fn nobody uses (FN-08)
         return isinstance(typ, Con) and typ.name == 'Events'
-    return bound_events(b, facts, heads, seen) if b is not None and b not in seen else None
+    return None if b is None else bound_events(b, facts, heads, seen)
 
 
 def outer_prevs(node, facts):
