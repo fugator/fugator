@@ -125,7 +125,7 @@ Mit einer Typvariable, auch in einem größeren Typ:
 (defop * [(k (List t)) (m Meter)] -> Meter m)
 ```
 
-Ein Typ mit Vorsatz ist keine ([[MOD-22]]):
+Ein Typ mit Vorsatz ist keine Typvariable ([[MOD-22]]):
 
 ```fuga clean value=3.0
 (module haupt)
@@ -157,6 +157,16 @@ Ein anderer Operator, etwa `min`, ist kein Rechenzeichen und bleibt ein Name (P1
 (defrecord Meter (wert Float))
 (defop min [(a Meter) (b Meter)] -> Meter a)
 (defop min [(a Int) (b Int)] -> Int a)
+```
+
+Fehlt der eigene Typ, sagt der Befund, was ein eigenes Rechenzeichen braucht:
+
+```pycon
+>>> facts = gather(read('(defop * [(a Vec2) (b Vec2)] -> Vec2 a)'))
+>>> [(f.code, f.text.partition('; ')[2]) for f in defop_name_lower(facts)]
+[('E-NAME-04', 'ein eigenes Rechenzeichen hat zwei positionelle Parameter ohne Typvariable, bei - auch einen, und an einem davon einen Typ des Programms')]
+>>> [f.text.partition('; ')[2] for f in defop_name_lower(gather(read('(defop Glow [(x Int)] -> Int x)')))]
+['']
 ```
 
 ## Modell

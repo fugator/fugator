@@ -155,6 +155,7 @@ class Typing:
     codes: dict = field(default_factory=dict)               # path -> the code of a name that does not fit there, where it is not E-TYP-09
     main: object = None                                     # the type of the value of main
     besides: list = field(default_factory=list)             # ([node], line, what) where the types of these nodes must fit together
+    texts: dict = field(default_factory=dict)               # (code, line) -> what a finding says there, where a chapter can say it better (84-own-signs)
 
     def binding(self, place, index):
         if not self.bound:
@@ -165,7 +166,7 @@ class Typing:
         return Var(line, number, use)
 
     def report(self, code, line, text):
-        self.found.setdefault((code, line), Finding(code, line, text))
+        self.found.setdefault((code, line), Finding(code, line, self.texts.get((code, line), text)))
 
     def expect(self, want, got, line, text, code='E-TYP-09'):
         """At this place a type is expected; is it another, that is a finding."""
@@ -538,6 +539,9 @@ def is_raster(typ):
     return isinstance(typ, Con) and typ.raster
 
 
+NUMBERS = []              # functions(typing): the literals that are Int before the others are (chapter 84)
+
+
 def settle(t):
     """The uses of each name meet (TYPE-02), the checks that wait run, literals nothing fixes are Int (NUM-08), and
     what is still open is E-TYP-01 (N1)."""
@@ -549,6 +553,8 @@ def settle(t):
         if b not in t.met:
             meet(b, t)
             waiting(t)
+    for first in NUMBERS:
+        first(t)
     for node, v in t.literals:
         if isinstance(resolved(v), Var):
             unify(v, INT, t.trail)

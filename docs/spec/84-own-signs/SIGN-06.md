@@ -91,6 +91,47 @@ Was für einen anderen Typ festgelegt ist, zählt nicht:
 (* 2 (Meter :wert 3.0))
 ```
 
+Was ein Zeichen ergibt, zählt daneben wie jeder Wert. 3 mal 1/2 ist hier ein `Float`, also ist auch die 1 einer ([[NUM-05]]); und ist es ein `Bruch`, sagt das `+` für ihn, was die 1 ist:
+
+```fuga clean value=2.5
+(defrecord Bruch (z Int) (n Int))
+(defop * [(k Int) (b Bruch)] -> Float (/ (float (* k b.z)) (float b.n)))
+(+ 1 (* 3 (Bruch :z 1 :n 2)))
+```
+
+```fuga clean value=2.5
+(defrecord Bruch (z Int) (n Int))
+(defop * [(k Int) (b Bruch)] -> Bruch (Bruch :z (* k b.z) :n b.n))
+(defop + [(x Float) (b Bruch)] -> Float (+ x (/ (float b.z) (float b.n))))
+(+ 1 (* 3 (Bruch :z 1 :n 2)))
+```
+
+Eine Zahl mit einem Namen ist überall dieselbe. `k` steht neben `(* 3 b)`, einem `Float`, also ist `k` einer, und `(/ k b)` meint die Festlegung mit `Float`; in welcher Reihenfolge die Zeilen stehen, ändert nichts:
+
+```fuga clean value=203.5
+(defrecord Bruch (z Int) (n Int))
+(defop * [(k Int) (b Bruch)] -> Float (/ (float (* k b.z)) (float b.n)))
+(defop / [(k Int) (b Bruch)] -> Float 100.0)
+(defop / [(k Float) (b Bruch)] -> Float 200.0)
+(let [b (Bruch :z 1 :n 2)
+      k 2
+      q (/ k b)
+      z (* 3 b)]
+  (+ k z q))
+```
+
+```fuga clean value=202.0
+(defrecord Bruch (z Int) (n Int))
+(defop * [(k Int) (b Bruch)] -> Float (/ (float (* k b.z)) (float b.n)))
+(defop / [(k Int) (b Bruch)] -> Float 100.0)
+(defop / [(k Float) (b Bruch)] -> Float 200.0)
+(let [b (Bruch :z 1 :n 2)
+      k 2
+      q (/ k b)
+      z (if true k (* 3 b))]
+  (+ z q))
+```
+
 ## Modell
 
 ```python

@@ -113,16 +113,32 @@ Was außen steht, beim Aufrufer, ist davon nicht berührt:
   m.wert)
 ```
 
+Der Befund nennt, was dort steht, und an einem Aufruf den Weg ([[PURE-10]]):
+
+```pycon
+>>> text = """(defrecord Meter (wert Float))
+... (defop frisch [] -> Bool (entered?))
+... (defop + [(a Meter) (b Meter)] -> Meter
+...   (if (entered?)
+...     (if (frisch) a b)
+...     b))"""
+>>> [(f.line, f.text) for f in sign_not_free(gather(read(text)))]
+[(4, 'das Rechenzeichen (+ Meter Meter) ist nicht umgebungsfrei: (entered?)'), (5, 'das Rechenzeichen (+ Meter Meter) ist nicht umgebungsfrei: frisch: (entered?) in Zeile 2')]
+```
+
 ## Modell
 
 ```python
 @rule('SIGN-07')
 def sign_not_free(facts):
-    """E-FREI-01 where the body of an own sign reads, holds state or acts, or names an operator that does; once per line."""
+    """E-FREI-01 where the body of an own sign reads, holds state or acts, or names an operator that does; once per line,
+    and at a call with the way that leads there (PURE-10)."""
     places = environment_places(facts) + [n.path for n in facts.notes.get('whens', [])]
     leading = [use.path for use, defop in operator_names(facts) if in_body(defop, places, facts)]
+    ways = {call.path + (0,): next(filter(None, found), None) for call, *found in derived(facts)}
     for node, b in facts.notes.get('defops', []):
         if is_sign(b.name):
-            for line in sorted({n.line for n in inside(node) if n.path in places + leading}):
-                yield Finding('E-FREI-01', line, f'das Rechenzeichen {written_sign(b.name)} ist nicht umgebungsfrei')
+            for line, n in sorted({n.line: n for n in inside(node) if n.path in places + leading}.items()):
+                way = ways.get(n.path) or text_of(n)
+                yield Finding('E-FREI-01', line, f'das Rechenzeichen {written_sign(b.name)} ist nicht umgebungsfrei: {way}')
 ```

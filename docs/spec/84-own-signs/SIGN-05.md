@@ -187,45 +187,191 @@ Ein Typ, den die Signatur offen lässt, ist kein eigener. Über ihm bleibt ein R
 (defop doppelt [(x t)] -> t (+ x x))
 ```
 
+Was herauskommt, sagt die Signatur. Der Prüfer hält sich daran, auch wo er auf den Typ einer Zahl wartet; ein `Bruch` ist kein `Float`:
+
+```fuga finding=E-TYP-09@3
+(defrecord Bruch (z Int) (n Int))
+(defop * [(k Int) (b Bruch)] -> Bruch (Bruch :z (* k b.z) :n b.n))
+(defop wert [(b Bruch)] -> Float (* 2 b))
+(wert (Bruch :z 1 :n 2))
+```
+
+Eine Typvariable im Ergebnis ist an jedem Aufruf neu, wie bei jedem `defop` ([[TYPE-05]]), hier einmal `Int` und einmal `Float`:
+
+```fuga clean value=1
+(defrecord Meter (wert Float))
+(defop - [(a Meter) (b Meter)] -> (List t) [])
+(let [m (Meter :wert 1.0)
+      ints (if true (- m m) [1])
+      floats (if false (- m m) [2.5])]
+  (+ (count ints) (count floats)))
+```
+
+Auch der Startwert eines `prev` darf mit einem eigenen Zeichen gerechnet sein. 3 mal 1/2 ist 3/2, mal 5 sind es 15/2:
+
+```fuga clean value=15
+(defrecord Bruch (z Int) (n Int))
+(defop * [(k Int) (b Bruch)] -> Bruch (Bruch :z (* k b.z) :n b.n))
+(let [b (Bruch :z 1 :n 2)
+      s (prev s (* 3 b))
+      t (* 5 s)]
+  t.z)
+```
+
+Passt keine Festlegung, was auch immer aus dem wird, was noch offen ist, steht der Befund gleich da, auch in einem `fn`, den niemand ruft ([[FN-09]]):
+
+```fuga finding=E-TYP-09@4
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter (Meter :wert (+ a.wert b.wert)))
+(let [m (Meter :wert 1.0)
+      f (fn [x] (* x m))]
+  1)
+```
+
+```fuga finding=E-TYP-09@3
+(defrecord Meter (wert Float))
+(defop * [(m Meter) (k Float)] -> Meter (Meter :wert (* k m.wert)))
+(let [f (fn [x] (* x (Meter :wert 1.0)))]
+  1)
+```
+
+Eine Sammlung, wo ein Element erwartet wird, behält ihren Code `E-TYP-06` mit dem Vorschlag `for-each` ([[COLL-03]]), ob der Prüfer ihren Typ gleich kennt oder erst durch den Aufruf eines `fn`:
+
+```fuga finding=E-TYP-06@4
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter (Meter :wert (+ a.wert b.wert)))
+(let [m (Meter :wert 1.0)]
+  (+ [m] m))
+```
+
+```fuga finding=E-TYP-06@4
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter (Meter :wert (+ a.wert b.wert)))
+(let [m (Meter :wert 1.0)
+      f (fn [x] (+ m x))]
+  (f []))
+```
+
+Es sei denn, das Zeichen ist für die Sammlung festgelegt:
+
+```fuga clean value=6.0
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter (Meter :wert (+ a.wert b.wert)))
+(defop + [(ms (List Meter)) (m Meter)] -> Meter (fold m ms (fn [a b] (+ a b))))
+(let [m (Meter :wert 2.0)
+      summe (+ [m m] m)]
+  summe.wert)
+```
+
+Auch eine Funktion darf neben dem Wert stehen. Der Prüfer muss ihren Typ kennen, bevor er das Zeichen findet; der Name eines Operators nennt ihn, ein `fn` ohne Typen nicht:
+
+```fuga clean value=9.0
+(defrecord Meter (wert Float))
+(defop quadrat [(x Float)] -> Float (* x x))
+(defop * [(m Meter) (f (Fn [Float] Float))] -> Meter (Meter :wert (f m.wert)))
+(let [m (* (Meter :wert 3.0) quadrat)]
+  m.wert)
+```
+
+```fuga finding=E-TYP-01@3
+(defrecord Meter (wert Float))
+(defop * [(m Meter) (f (Fn [Float] Float))] -> Meter (Meter :wert (f m.wert)))
+(* (Meter :wert 3.0) (fn [x] (* x x)))
+```
+
+Was hinter einem Loch steht, weiß der Prüfer nicht. Passen dazu zwei Festlegungen, nimmt er keine von beiden an:
+
+```fuga clean open=holes
+(defrecord Meter (wert Float))
+(defop * [(m Meter) (ms (List Meter))] -> Meter m)
+(defop * [(m Meter) (ks (List Float))] -> Float m.wert)
+(+ 1.0 (* (Meter :wert 1.0) [_]))
+```
+
+Mit `:gpu` am Zeichen hält das Modell an, wie an jedem `defop` damit (Kasten `options` in [[52-defop]]), und meldet am Aufruf nichts:
+
+```fuga clean open=options
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter :gpu "plus" a)
+(+ (Meter :wert 1.0) (Meter :wert 2.0))
+```
+
+Der Befund steht, wo er ohne eigenes Zeichen stünde, und nennt, was das Programm hat, oder die Zeile, die fehlt:
+
+```pycon
+>>> text = '(defrecord Meter (wert Float))\n(let [m (Meter :wert 1.0)]\n  (+ 1.0\n     m))'
+>>> [(f.code, f.line, f.text) for f in typing(gather(read(text))).found.values()]
+[('E-TYP-09', 4, '+ mit Float und Meter gibt es nicht; schreibe (defop + [(a Float) (b Meter)] -> … …)')]
+>>> text = '(defop + [(a Meter) (b Meter)] -> Meter a)\n(defrecord Meter (wert Float))\n(+ 1.0\n   (Meter :wert 1.0))'
+>>> [(f.code, f.line, f.text) for f in typing(gather(read(text))).found.values()]
+[('E-TYP-09', 3, '+ mit Float und Meter gibt es nicht; das Programm hat (+ Meter Meter)')]
+```
+
 ## Modell
 
 ```python
 def own_call(head, args, node, t):
     """The type of a call of + - * / where an argument has a type of the program: the result of the own sign for the
-    types of the arguments, once they are known whole; none is E-TYP-09. None where no argument has such a type."""
+    types of the arguments, once they are known whole. None where no argument has such a type, and where no own sign
+    fits what is known of them, whatever the rest becomes (FN-09): there the sign takes numbers alone, as without one."""
     if not any(is_record(seen(a, t), t) or is_enum(seen(a, t), t) for a in args):
+        return None
+    if any(b.name.startswith(head) and b not in t.signatures for node, b in t.facts.notes.get('defops', [])):
+        return ANY                                        # one with :gpu, which the checker does not read (box options)
+
+    def fitting():
+        given = fn_type([seen(a, t) for a in args], UNIT_TYPE)
+        return [sig for sig in own_signatures(head, len(args), t) if fits(fn_type(sig.positional, UNIT_TYPE), given, t.trail)]
+    if not fitting():
+        for item in node.items[1:]:
+            t.texts['E-TYP-09', item.line if is_name(item) else node.line] = no_own_sign(head, args, t)
         return None
     expect_float(head, args, node, t)
     out = t.var(node.line)
+    t.facts.notes.setdefault('own-waits', []).append((args, out))
 
     def check():
-        types = [show_type(seen(a, t)) for a in args]
-        found = {tuple(show_type(typ) for typ in sig.positional): sig for sig in own_signatures(head, len(args), t)}
-        if tuple(types) in found:
-            t.facts.notes.setdefault('own-calls', {})[(node.path, len(node.items))] = found[tuple(types)].name
-            unify(out, found[tuple(types)].result, t.trail)
+        found = fitting()
+        if not found:
+            t.report(sign_code(args, t), node.line, no_own_sign(head, args, t))
+            t.give_up(*args, out)
+        elif len(found) == 1:                             # else a type is a hole, or two definitions have the same types (SIGN-03)
+            t.facts.notes.setdefault('own-calls', {})[(node.path, len(node.items))] = found[0].name
+            unify(out, own_result(found[0], node, t), t.trail)
         else:
-            t.report('E-TYP-09', node.line, no_own_sign(head, types, found))
             t.give_up(out)
-    t.soon(check, lambda: not any(open_vars(seen(a, t)) for a in args))
+    t.soon(check, lambda: not fitting() or not any(open_vars(seen(a, t)) for a in args))
     return out
 
 
-def no_own_sign(head, types, found):
+def numbers_first(t):
+    """A literal beside an own type that nothing fixes is an Int (NUM-08) before the others are, for what its sign then gives may fix
+    another. Not yet one that may still become a Float: it is what such a call gives, or an open type stands beside it."""
+    waits, own = ([([v for a in args for v in open_vars(seen(a, t))], open_vars(out)) for args, out in t.facts.notes.get(key, [])]
+                  for key in ('waits', 'own-waits'))
+    late = {v for args, out in own if args for v in out} | {v for args, out in waits if not all(v.number for v in args) for v in args}
+    first = [v for args, out in own for v in args if v.number and v not in late]
+    for v in first:
+        unify(v, INT, t.trail)
+    if first:
+        waiting(t)
+        numbers_first(t)
+
+
+def sign_code(args, t):
+    """E-TYP-06 where a collection stands beside the value (COLL-03), else E-TYP-09."""
+    return next((code for a in args for code in [mismatch(FLOAT, seen(a, t), 'E-TYP-09')] if code == 'E-TYP-06'), 'E-TYP-09')
+
+
+def no_own_sign(head, args, t):
     """What the finding says: what the program has for the sign, or how to write what is missing."""
+    types = [show_type(seen(a, t)) for a in args]
     params = ' '.join(f'({name} {typ})' for name, typ in zip('ab', types))
-    has = ', '.join(written_sign(sig.name) for sig in found.values())
-    return written_name(f"{head} mit {' und '.join(types)} gibt es nicht; "
-                        + (f'das Programm hat {has}' if has else f'schreibe (defop {head} [{params}] -> … …)'))
-
-
-def typed_like_its_sign(t):
-    """A call the reader wrote with the name of an own sign has the type the sign has there."""
-    for node, b in t.facts.notes.get('defops', []):
-        if is_sign(b.name):
-            t.callers[b] = lambda call, t, sign=b.name[0]: operator(sign, call, [type_of(a, t) for a in call.items[1:]], t)
+    has = ', '.join(written_sign(sig.name) for sig in own_signatures(head, len(args), t))
+    way = f'das Programm hat {has}' if has else f'schreibe (defop {head} [{params}] -> … …)'
+    return written_name(f"{head} mit {' und '.join(types)} gibt es nicht; {way}")
 
 
 OWN.append(own_call)
-DECLARE.append(typed_like_its_sign)
+NUMBERS.append(numbers_first)
 ```

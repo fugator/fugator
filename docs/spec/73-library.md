@@ -92,6 +92,7 @@ def waiting_type(node, t, args, typed, takes=None, results=()):
         t.give_up(*args)
         return mismatched(head, wrong[0], node, t)
     out = t.var(node.line)
+    t.facts.notes.setdefault('waits', []).append((args, out))
     t.soon(lambda: t.expect(out, typed(), node.line, head), lambda: not any(plain(seen(a, t)) for a in args))
 
     def result():
@@ -171,14 +172,19 @@ BASE = {head: OPERATORS[head][1] for head in ('+', '-', '*', '/')}    # what cha
 OWN = []                  # functions(head, args, node, typing) -> the type of a call of + - * / where an argument has a type of the program, None where none has (84-own-signs)
 
 
+def own_type(head, args, node, t):
+    return next((got for got in (typed(head, args, node, t) for typed in OWN) if got is not None), None)
+
+
 def own_signatures(head, count, t):
     """The signatures of the definitions the program itself gives + - * / with so many parameters (84-own-signs)."""
     return [t.signatures[b] for node, b in t.facts.notes.get('defops', [])
             if b in t.signatures and b.name.startswith(head + '(') and len(t.signatures[b].positional) == count]
 
 
-def own_type(head, args, node, t):
-    return next((got for got in (typed(head, args, node, t) for typed in OWN) if got is not None), None)
+def own_result(sig, node, t):
+    """What such a definition gives at one call: a type variable in its result is a fresh one there (Z4)."""
+    return substituted(sig.result, {name: t.var(node.line) for name in sig.rigid})
 
 
 def pair_type(head, a, b, node, t):
@@ -190,16 +196,15 @@ def pair_type(head, a, b, node, t):
     A, B = seen(a, t), seen(b, t)
     if ANY in (A, B):
         return ANY
+    own = own_type(head, (a, b), node, t)
+    if own is not None:
+        return own
     if plain(A) or plain(B):
         own = own_signatures(head, 2, t)
         if all(plain(X) or arithmetic(X) or any(fits(sig.positional[k], X, t.trail) for sig in own) for k, X in enumerate((A, B))):
-            return waiting_type(node, t, (a, b), lambda: pair_type(head, a, b, node, t), results=[sig.result for sig in own])
-    else:
-        own = own_type(head, (a, b), node, t)
-        if own is not None:
-            return own
-        if from_library(A) or from_library(B):
-            return in_table(head, a, b, node, t)
+            return waiting_type(node, t, (a, b), lambda: pair_type(head, a, b, node, t), results=[own_result(sig, node, t) for sig in own])
+    elif from_library(A) or from_library(B):
+        return in_table(head, a, b, node, t)
     number = t.var(node.line, number=True)
     for x in (a, b):
         t.expect(number, x, node.line, head)

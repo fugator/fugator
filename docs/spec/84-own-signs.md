@@ -33,7 +33,7 @@ Ein Programm darf `+`, `-`, `*` und `/` für seine eigenen Typen festlegen, mit 
 
 ## Der Aufruf
 
-Welches `defop` ein Zeichen meint, hängt an den Typen seiner Argumente. Deshalb liest der Leser ein Programm mit eigenen Rechenzeichen zweimal: Erst gibt er jedem seinen Namen, etwa `*(Meter Meter)`, und fragt den Prüfer der Typen ([[54-types]]) an jedem `+`, `-`, `*` und `/`, welches gemeint ist ([[SIGN-05]]). Dann schreibt er den Aufruf auf diesen Namen um. Danach ist er ein Aufruf eines `defop` wie jeder andere: Rekursion, Zustand, die GPU und die Tiefe lesen alle anderen Kapitel an ihm, wie sie es an jedem Aufruf tun. Ein Zeichen mit mehr als zwei Argumenten schreibt er dabei als die Schritte von links, die es ist ([[LIB-04]]), und ein `|>` als den Aufruf, für den es steht ([[DEFOP-31]]). Was kein eigenes Rechenzeichen meint, bleibt, wie es geschrieben ist.
+Welches `defop` ein Zeichen meint, hängt an den Typen seiner Argumente. Deshalb liest der Leser ein Programm mit eigenen Rechenzeichen mehrmals: Erst gibt er jedem seinen Namen, etwa `*(Meter Meter)`, und fragt den Prüfer der Typen ([[54-types]]) an jedem `+`, `-`, `*` und `/`, welches gemeint ist ([[SIGN-05]]). Dann schreibt er den Aufruf auf diesen Namen um. Danach ist er ein Aufruf eines `defop` wie jeder andere: Rekursion, Zustand, die GPU und die Tiefe lesen alle anderen Kapitel an ihm, wie sie es an jedem Aufruf tun. Ein Zeichen mit mehr als zwei Argumenten schreibt er dabei als die Schritte von links, die es ist ([[LIB-04]]), und jedes `|>` als den Aufruf, für den es steht ([[DEFOP-31]]); sonst bleibt alles, wie es geschrieben ist. So geht er vor, bis er keinen solchen Aufruf mehr findet, denn was einer ergibt, sagt manchmal erst, was der nächste meint.
 
 ```python
 from dataclasses import replace
@@ -87,8 +87,16 @@ def signs_read(text, trees):
         return trees
     named = Program(named_sign(tree, sign_types(tree)) if own_sign(tree, owned) else tree for tree in trees)
     named.modules = trees.modules
-    notes = typing(gather(named)).facts.notes
-    written = [called(tree, notes.get('own-calls', {}), {n.path: whole for n, whole in notes.get('pipes', [])}) for tree in named]
+    while True:                                           # the type a call gives may tell what the next one means
+        notes = typing(gather(named)).facts.notes
+        if 'own-calls' not in notes:
+            return named
+        named = with_names(named, notes['own-calls'], {n.path: whole for n, whole in notes.get('pipes', [])})
+
+
+def with_names(trees, calls, pipes):
+    """The program with these calls written with the names of their own signs, each part at its new place."""
+    written = [called(tree, calls, pipes) for tree in trees]
     now = dict(pair for k, tree in enumerate(written) for pair in places(tree, (k,)))
     out = Program(placed(tree, (k,)) for k, tree in enumerate(written))
     out.modules = replace(trees.modules, forced=[(code, now[place], word, m) for code, place, word, m in trees.modules.forced])

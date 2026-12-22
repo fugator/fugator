@@ -70,6 +70,9 @@ Heißt ein `defop` wie eine Kernform, die mit `def` beginnt, verstößt er auch 
 ## Modell
 
 ```python
+OWN_SIGN = '; ein eigenes Rechenzeichen hat zwei positionelle Parameter ohne Typvariable, bei - auch einen, und an einem davon einen Typ des Programms'
+
+
 @rule('DEFOP-12')
 def defop_name_lower(facts):
     """A defop is named with a lowercase letter first and not def… (kern 1.4)."""
@@ -77,5 +80,6 @@ def defop_name_lower(facts):
         if is_blank(node.items[1]) or is_sign(b.name):       # a defop named _ defines no name (DEFOP-37), nor does an own sign (SIGN-02)
             continue
         if not b.name[:1].islower() or b.name.startswith('def'):
-            yield Finding('E-NAME-04', node.line, f"Der Name des defop '{b.name}' beginnt nicht mit einem Kleinbuchstaben oder beginnt mit def")
+            yield Finding('E-NAME-04', node.line, f"Der Name des defop '{b.name}' beginnt nicht mit einem Kleinbuchstaben oder beginnt mit def"
+                          + (OWN_SIGN if b.name in ('+', '-', '*', '/') else ''))
 ```

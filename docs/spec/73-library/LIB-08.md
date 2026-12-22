@@ -83,7 +83,7 @@ def type_minus(head, node, args, t):
         return typed_from_left(head, node, args, t)
     a = seen(args[0], t)
     if plain(a):
-        return waiting_type(node, t, args, lambda: type_minus(head, node, args, t), results=[sig.result for sig in own_signatures('-', 1, t)])
+        return waiting_type(node, t, args, lambda: type_minus(head, node, args, t), results=[own_result(sig, node, t) for sig in own_signatures('-', 1, t)])
     own = own_type(head, args, node, t)                   # the program itself may write - for its types (84-own-signs)
     if own is not None:
         return own

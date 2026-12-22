@@ -11,7 +11,7 @@ implementation: "`NAMELESS` in [[70-modules]], `is_sign` in [[52-defop]] und `si
 
 > Ein eigenes Rechenzeichen ist kein Name: Was eine Regel über den Namen eines `defop` sagt, gilt für es nicht.
 
-Satz N3 zu Karte 2 ([[ADR-0130]]). Daraus folgt: `use` bringt ein eigenes Rechenzeichen nicht, `:private` nennt es nicht, und es verdeckt weder das eingebaute noch ein anderes. Es ist damit von diesen Regeln ausgenommen, deren Wortlaut bleibt: [[DEFOP-08]], [[DEFOP-11]], [[DEFOP-12]], [[MOD-01]], [[MOD-03]], [[MOD-07]], [[MOD-10]], [[MOD-11]], [[MOD-12]] und [[MOD-27]].
+Satz N3 zu Karte 2 ([[ADR-0130]]). Daraus folgt: `use` bringt ein eigenes Rechenzeichen nicht, `:private` nennt es nicht, und es verdeckt weder das eingebaute noch ein anderes. Es ist damit von diesen Regeln ausgenommen, deren Wortlaut bleibt: [[DEFOP-07]], [[DEFOP-08]], [[DEFOP-11]], [[DEFOP-12]], [[IFACE-13]], [[MOD-01]], [[MOD-02]], [[MOD-03]], [[MOD-07]], [[MOD-10]], [[MOD-11]], [[MOD-12]] und [[MOD-27]]. Wo es gilt, sagt statt [[DEFOP-07]] und [[MOD-02]] die Regel [[SIGN-04]].
 
 Ein Wert vom Typ `Int` rechnet weiter wie ohne das `defop` ([[DEFOP-08]]):
 
