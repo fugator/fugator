@@ -1,4 +1,4 @@
-# Scratch, never to be merged: engine/gpu/ of the branch of #391 on Windows: why does the test process die?
+# Scratch, never to be merged: engine/gpu/ of the branch of #391 on Windows: how often does the test process die?
 name: gpu-probe
 on:
   push:
@@ -10,7 +10,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        how: ['--test-threads=1', '--test-threads=3', 'random']
+        ref: ['60ae36f6', '4e18943c050a4079c102061f085576cc38dba1ee']
+        test: ['rasters', 'operators']
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -18,20 +19,14 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
         with:
-          ref: 4e18943c050a4079c102061f085576cc38dba1ee
-          path: branch
+          fetch-depth: 0
+      - run: git worktree add --detach branch ${{ matrix.ref }}
       - run: cd branch/engine && rustup toolchain install && rustc -vV
-      - if: matrix.how != 'random'
-        run: |
+      - run: |
           cd branch/engine/gpu
           sed -i 's/let before = compared.rasters;/eprintln!("run {text}"); &/; s/let on_the_gpu = run_on(&program, &recording, &mut compared);/eprintln!("go"); &/' tests/rasters.rs
-          git diff --stat
           cargo test --release --locked --no-run
-          for k in 1 2 3 4 5 6; do echo "== $k"; cargo test --release --locked --test rasters -- --nocapture ${{ matrix.how }} > out.txt 2>&1 || { echo "died"; tail -30 out.txt; }; done
-      - if: matrix.how == 'random'
-        run: |
-          cp branch/engine/rust-toolchain.toml probe/flatgpu/
-          python probe/gen3.py 78 30000 > "$RUNNER_TEMP/random.txt"
-          cd probe/flatgpu && cargo run --release < "$RUNNER_TEMP/random.txt"
+          died=0
+          for k in $(seq 60); do cargo test --release --locked --test ${{ matrix.test }} -- --nocapture > out.txt 2>&1 || { died=$((died+1)); echo "== $k died"; tail -14 out.txt | cut -c1-600; }; done
+          echo "DIED $died of 60"
