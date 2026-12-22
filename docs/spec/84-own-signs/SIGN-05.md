@@ -346,6 +346,18 @@ Was hinter einem Loch steht, weiß der Prüfer nicht. Passen dazu zwei Festlegun
 (+ 1.0 (* (Meter :wert 1.0) [_]))
 ```
 
+Auch was der Aufruf ergibt, weiß er dann nicht, so wenig wie bei einem Namen, den nur die Bibliothek kennt ([[TYPE-06]]):
+
+```fuga clean open=holes
+(defrecord Meter (wert Float))
+(defop * [(m Meter) (ms (List Meter))] -> Meter m)
+(defop * [(m Meter) (ks (List Float))] -> Float m.wert)
+(let [x (* (Meter :wert 1.0) [_])]
+  (if (= x 1.0)
+    (= x (Meter :wert 1.0))
+    true))
+```
+
 Mit `:gpu` am Zeichen hält das Modell an, wie an jedem `defop` damit (Kasten `options` in [[52-defop]]), und meldet am Aufruf nichts:
 
 ```fuga clean open=options
