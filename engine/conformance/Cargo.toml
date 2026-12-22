@@ -1,0 +1,13 @@
+# The comparison of the engine with the model (ADR-0054, ADR-0055 sentence 3, ADR-0060 sentence 1).
+[package]
+name = "conformance"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[dependencies]
+fugator = { path = ".." }
+
+[lints]
+workspace = true

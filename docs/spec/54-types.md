@@ -671,7 +671,7 @@ Die Bedingung von `reset-when` und `every-when` ist ein `Bool` ([[RESET-01]], [[
 (every 2 (+ 1 true))
 ```
 
-Auch `n`, wo das Modell danach an [[NR-88]] anhält; die Sitzung fragt nur die Prüfung der Typen:
+Auch `n`, wo der Prüfer dazu `E-FORM-03` meldet ([[EVERY-21]]); die Sitzung fragt nur die Prüfung der Typen:
 
 ```pycon
 >>> list(typing(gather(read('(every (+ 1 true) 1)'))).found)

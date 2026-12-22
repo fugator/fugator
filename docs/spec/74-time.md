@@ -50,6 +50,10 @@ Den Wert von `now` in einem Tick ohne Nummer, wie ihn ein Treiber allein rechnet
 
 ![[TIME-05]]
 
+![[TIME-15]]
+
+![[TIME-16]]
+
 ![[TIME-06]]
 
 ![[TIME-07]]
@@ -60,6 +64,10 @@ Den Wert von `now` in einem Tick ohne Nummer, wie ihn ein Treiber allein rechnet
 
 ![[TIME-09]]
 
+![[TIME-17]]
+
+![[TIME-18]]
+
 ![[TIME-10]]
 
 ![[TIME-11]]
@@ -67,6 +75,10 @@ Den Wert von `now` in einem Tick ohne Nummer, wie ihn ein Treiber allein rechnet
 ## `cycle`
 
 ![[TIME-12]]
+
+![[TIME-19]]
+
+![[TIME-20]]
 
 ![[TIME-13]]
 

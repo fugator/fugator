@@ -7,7 +7,7 @@ and the spikes that measure on real hardware what the engine assumes.
 - `docs/` is an Obsidian vault. Open the folder in Obsidian and start at `index`.
   The specification, the decisions and the product notes are written in German.
 - `model/` runs the specification: `python model/spec.py check` (Python 3.11 or newer, CPython or PyPy, no packages).
-- `engine/` is the engine in Rust, judged by that model; there is no code there yet.
+- `engine/` is the engine in Rust, judged by that model; it does not read a program yet.
 - `AGENTS.md` says how coding agents work here; their procedures are in `.claude/skills/`.
 
 ## Try it

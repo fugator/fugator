@@ -27,19 +27,21 @@ Eine Definition auf oberster Ebene gehört nicht zu diesen Ausdrücken ([[TICK-0
 
 ## Modell
 
-Jeder Tick bekommt die Typen mit, die der Prüfer gefunden hat (`types_of`, [[54-types]]); an ihnen sieht er, welches Zahlliteral ohne Punkt ein `Float` ist ([[NUM-08]]). Was ein `prev` nicht aus einem früheren Tick lesen darf, ohne dass das Modell anhält, nennen die Haken in `CARRIED`: Events ([[PORT-05]]). Außer dem Wert und den Zellen gibt ein Tick seine Wirkungen zurück, in ihrer Folge ([[EFFECT-14]]); `run_ticks` sammelt beides je Tick von `main`. Nennt der Lauf die Bezugsgröße von `main`, kennt jeder Tick von `main` sie, für `(rel k)` ([[RASTER-18]]); ein Beispiel nennt sie mit `size=` ([[ADR-0062]]).
+Jeder Tick bekommt die Typen mit, die der Prüfer gefunden hat (`types_of`, [[54-types]]); an ihnen sieht er, welches Zahlliteral ohne Punkt ein `Float` ist ([[NUM-08]]). Was ein Tick nicht aus einem früheren lesen darf, ohne dass das Modell anhält, prüfen zu seinem Beginn die Haken in `CARRIED`: Events in einer Zelle, die ein `prev` liest ([[PORT-05]]). Außer dem Wert und den Zellen gibt ein Tick seine Wirkungen zurück, in ihrer Folge ([[EFFECT-14]]); `run_ticks` sammelt beides je Tick von `main`. Nennt der Lauf die Bezugsgröße von `main`, kennt jeder Tick von `main` sie, für `(rel k)` ([[RASTER-18]]); ein Beispiel nennt sie mit `size=` ([[ADR-0062]]).
 
 `main` rechnet neben den anderen Islands des Programms, und wann welche Island einen Tick rechnet, sagt [[61-ports]]; `tick` rechnet einen Tick einer von ihnen. Ihr Körper sind die Ausdrücke, die sie rechnet, und zu Beginn gibt sie ihm die Namen ihrer Eingänge ([[PORT-20]]). Rechnet `tick` ohne Island, ist es ein Tick von `main`, das allein läuft, wie die Treiber es rechnen: mit seinem Takt ([[ISLAND-23]]), ohne Eingang und ohne zugestellte Nachricht.
 
 ```python
 ALONE = []                # what a tick of main reads when it runs alone, as the drivers run it: its clock, no message (61-ports)
 SCHEDULE = []             # how the islands of a program run side by side: function(trees, island, ticks) -> what each tick of it gives (61-ports)
-CARRIED = []              # what a prev may not read from an earlier tick: function(value) that stops the model there (61-ports: events)
+CARRIED = []              # what a tick may not read from an earlier one: function(run) that stops the model there (61-ports: events)
 
 
 def tick(trees, cells, island=None, size=None):
     island = island or ALONE[0]
     run, env = Run(cells, {}, types=types_of(trees), island=island, size=size), Env({}, {})
+    for carried in CARRIED:
+        carried(run)
     for define in DEFINED:
         define(trees, env)
     island.enter(env, run)                               # the names of its inputs (PORT-20)

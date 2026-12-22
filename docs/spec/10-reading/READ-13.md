@@ -10,7 +10,7 @@ decisions:
 
 > Ein Blatt, das mit einem anderen Zeichen, das Unicode als Ziffer führt, oder mit einem Minus und einem solchen Zeichen beginnt, ist auch kein Name.
 
-Als Ziffer führt Unicode ein Zeichen, dessen Numeric_Type Decimal oder Digit ist: die Zeichen anderer Schriften für 0 bis 9 (`١٢` arabisch-indisch, `१२` Devanagari) und die breiten (`１２`), hochgestellten (`²`) und eingekreisten (`①`) Formen. Zahlzeichen wie `½` und `Ⅻ` führt es nicht als Ziffer. Welche Fassung von Unicode gilt, legt [[READ-15]] aus. Ein solches Blatt ist keine Zahl ([[READ-12]]) und kein Name, also ein Blatt wie `08:00`; in einem Ausdruck ist es `E-BLATT-01` ([[READ-21]]).
+Als Ziffer führt Unicode ein Zeichen, dessen Numeric_Type Decimal oder Digit ist: die Zeichen anderer Schriften für 0 bis 9 (`١٢` arabisch-indisch, `१२` Devanagari) und die breiten (`１２`), hochgestellten (`²`) und eingekreisten (`①`) Formen. Zahlzeichen wie `½` und `Ⅻ` führt es nicht als Ziffer. Welche Fassung von Unicode gilt, sagt [[READ-15]]. Ein solches Blatt ist keine Zahl ([[READ-12]]) und kein Name, also ein Blatt wie `08:00`; in einem Ausdruck ist es `E-BLATT-01` ([[READ-21]]).
 
 ```pycon
 >>> [is_name(Atom(t, 1)) for t in ('١٢', '²', '१२', '１２', '①', '-١', '²x', '١a', '-²x')]
@@ -86,7 +86,7 @@ def know_digits(text, trees):
     if text.isascii():                                   # no leaf begins with a character beyond ASCII
         return
     for node in leaves(trees):
-        first = node.text.removeprefix('-')[:1]
+        first = after_minus(node.text)[:1]               # after -, or after another minus sign (READ-22)
         if first and not (first.isascii() or first.isprintable()):
             not_modelled('unicode', f'Zeichen U+{ord(first):04X} am Anfang eines Blattes in Zeile {node.line}')
 

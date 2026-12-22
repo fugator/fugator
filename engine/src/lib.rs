@@ -1,0 +1,199 @@
+//! The engine of Fugator: it reads a program, checks it and computes it tick by tick on the CPU.
+//!
+//! What a program gives is not written here; it comes from the rules in `docs/spec/`, and the
+//! comparison in `conformance/` measures the engine against the model of those rules. Where the
+//! engine cannot go on, it stops and names its reason; the list `conformance/stops.txt` says which
+//! issue brings each reason away.
+//!
+//! So far the engine only reads: a program that cannot be read gets `E-READ-01` where its line is
+//! sure, and every other stops at the first part of it that the engine cannot compute yet
+//! (`README.md` says in which order).
+
+mod block;
+pub mod leaf;
+mod part;
+pub mod read;
+
+/// The code of a text that cannot be read (READ-04, READ-05, READ-10, READ-17, READ-19).
+const UNREADABLE: &str = "E-READ-01";
+
+/// The reason to stop at a leaf that begins beyond ASCII: whether it is a digit (READ-13, READ-15)
+/// needs the tables of Unicode, which the engine does not have yet. Where such a character cannot be
+/// printed, the model is not determined either (box `unicode` of `10-reading`).
+const UNICODE: &str = "unicode";
+
+/// The reason to stop where the first error of reading touches two lines and no rule says in which
+/// of them `E-READ-01` stands (`read::Failure::Unplaced`): only the model's code says it, so the
+/// engine does not (ADR-0054 sentence 5, `AGENTS.md` rule 26). Issue #330 asks it as a question.
+const UNPLACED: &str = "line of a reading error";
+
+/// The reason to stop at a text with more lines than a line of a finding counts.
+const LINES: &str = "more lines than the engine counts";
+
+/// A program as the tools give it: its text, and what the run says about the size of its picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Program<'a> {
+    /// The text of the program, every module of it in one block.
+    pub text: &'a str,
+    /// What the run says about the size of the device `main` writes to (RASTER-16, RASTER-17).
+    pub size: Size,
+}
+
+impl<'a> Program<'a> {
+    /// A program of a run that names no size.
+    pub fn new(text: &'a str) -> Self {
+        Program {
+            text,
+            size: Size::Unknown,
+        }
+    }
+}
+
+/// What a run says about the size of the device `main` writes to. The rules tell three cases apart
+/// (RASTER-16, RASTER-17): a run that names the size, a run that says `main` has none, and a run in
+/// which no one names a size, where `main` has the size of the device it writes to with `output`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Size {
+    /// The run names the size: width and height.
+    Of(u32, u32),
+    /// The run says `main` has no size of reference.
+    Without,
+    /// No one names a size.
+    Unknown,
+}
+
+/// One thing that comes in from outside, in the order it came.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Input {
+    /// The clock of the program has ticked: the engine computes one tick.
+    Tick,
+}
+
+/// Everything that came in during a run, in its order. Every tick the engine computes comes through
+/// a recording, so a run can be computed again from it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Recording {
+    inputs: Vec<Input>,
+}
+
+impl Recording {
+    /// A recording of this many ticks and nothing else.
+    pub fn ticks(count: usize) -> Self {
+        Recording {
+            inputs: vec![Input::Tick; count],
+        }
+    }
+
+    /// Records one more input at the end.
+    pub fn push(&mut self, input: Input) {
+        self.inputs.push(input);
+    }
+
+    /// The inputs in the order they came.
+    pub fn inputs(&self) -> &[Input] {
+        &self.inputs
+    }
+}
+
+/// What the checker reports about a place of the program: its code and its line.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Finding {
+    /// The code, such as a code beginning with `E-` for an error or `W-` for a warning.
+    pub code: String,
+    /// The line of the program, counted from 1.
+    pub line: u32,
+}
+
+impl Finding {
+    /// Whether the finding is an error: then the program has no meaning and nothing is computed.
+    pub fn is_error(&self) -> bool {
+        self.code.starts_with("E-")
+    }
+}
+
+/// A value the engine computes. There is none yet.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {}
+
+/// An effect of a tick. There is none yet.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Effect {}
+
+/// What one tick gives: the value of the program and its effects in their order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tick {
+    /// The value of the program in this tick.
+    pub value: Value,
+    /// The effects of this tick, in their order.
+    pub effects: Vec<Effect>,
+}
+
+/// What the engine says to a program.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Outcome {
+    /// The checker reports an error; the program is not computed.
+    Error {
+        /// Every finding, the errors among them.
+        findings: Vec<Finding>,
+    },
+    /// The program is computed: one tick for each tick of the recording.
+    Values {
+        /// The findings of the checker; none of them is an error.
+        findings: Vec<Finding>,
+        /// What each tick gives, in order.
+        ticks: Vec<Tick>,
+    },
+    /// The engine cannot go on, for a reason it names.
+    Stop {
+        /// What the engine lacks to go on.
+        reason: String,
+        /// The findings the engine has given before it stopped.
+        findings: Vec<Finding>,
+    },
+}
+
+/// Reads, checks and computes a program for each tick of the recording.
+pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
+    let _ = recording;
+    let text = program.text;
+    if block::has_versions(text) {
+        // Each version of the block is a program of its own (ADR-0076); what is checked between
+        // them and which of them are read comes with the part that brings `;; ===`.
+        return stop(part::VERSIONS, Vec::new());
+    }
+    match read::read(text) {
+        Err(read::Failure::Error { line }) => Outcome::Error {
+            findings: vec![unreadable(line)],
+        },
+        Err(read::Failure::Unplaced) => stop(UNPLACED, Vec::new()),
+        Err(read::Failure::Lines) => stop(LINES, Vec::new()),
+        Ok(tree) => {
+            let reason = if block::has_modules(text) {
+                part::MODULES
+            } else if block::has_script(text) {
+                part::SOURCES
+            } else if tree.nodes().iter().any(
+                |node| matches!(node.item, read::Item::Leaf(leaf) if leaf::kind(leaf) == leaf::Kind::Beyond),
+            ) {
+                UNICODE
+            } else {
+                part::first(&tree)
+            };
+            stop(reason, Vec::new())
+        }
+    }
+}
+
+fn unreadable(line: u32) -> Finding {
+    Finding {
+        code: UNREADABLE.to_string(),
+        line,
+    }
+}
+
+fn stop(reason: &str, findings: Vec<Finding>) -> Outcome {
+    Outcome::Stop {
+        reason: reason.to_string(),
+        findings,
+    }
+}

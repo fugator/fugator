@@ -1,22 +1,65 @@
 # engine
 
-The engine of Fugator, in Rust. There is no code here yet.
-
-Its first step reads, checks and runs a Fuga program tick by tick on the CPU, without a window and
-without a GPU ([ADR-0053](../docs/decisions/ADR-0053.md)). The model of the specification judges
-it ([ADR-0054](../docs/decisions/ADR-0054.md)): where the model gives values or reports an error,
-the engine says the same, to the bit, or stops for a reason that its list names with the number
-of an issue; where the model is not determined, the engine gives no value either.
+The engine of Fugator, in Rust. It reads a Fuga program, checks it and computes it tick by tick on
+the CPU, without a window and without a GPU ([ADR-0053](../docs/decisions/ADR-0053.md)). The model
+of the specification judges it ([ADR-0054](../docs/decisions/ADR-0054.md)): where the model gives
+values or reports an error, the engine says the same, to the bit, or stops for a reason that its
+list names with the number of an issue; where the model is not determined, the engine gives no
+value, no effect and no finding the model does not give.
 
 Nothing in this folder says anything about Fuga or Fugator; that stands in the vault `docs/`
 ([ADR-0055](../docs/decisions/ADR-0055.md)). The rules for the code here are `AGENTS.md` rules 26
 to 30, and its work comes as issues of the kind `engine`.
 
-The first pull request with code brings, roughly:
+So far the engine only reads, and stops at every program it reads, at the first part of it that it
+cannot compute yet. In this order:
+
+1. A block with a line `;; ===` stops before reading, for `versions`: each of its versions is a
+   program of its own (ADR-0076), and which of them are read comes with #325.
+2. A text that cannot be read gets `E-READ-01` in the line of its first error (`10-reading`).
+   Where that error touches two lines and no rule says which one counts, such as a bracket of
+   one line closed by another kind in a later one, the engine stops for `line of a reading
+   error` instead: only the model's code chooses there (`AGENTS.md` rule 26; the question is #330).
+3. A block of modules (`;; ---`) stops for `modules`, a block with a script (`;; @`) for `sources`.
+4. A leaf that begins beyond ASCII stops it for `unicode`: whether it is a digit (READ-13,
+   READ-15) needs the tables of Unicode, which the engine does not have yet (#328).
+5. Otherwise the part of the first node in reading order names the reason.
+
+Every reason at which the model gives values or reports an error stands in
+`conformance/stops.txt` with the issue that brings its part. A reason at which the model is never
+determined among the programs compared, such as `maps` and `swap`, stands there only once it is.
 
 ```
-Cargo.toml        the Cargo workspace of the engine
-spec-commit       the commit of main whose model judges the engine
-src/              read, check, run
-conformance/      the comparison with the model and the list of reasons to stop
+Cargo.toml            the workspace: the engine and its comparison; no crate from outside this
+                      repository (ADR-0059 sentence 2), and the build fails at `unsafe` (sentence 3)
+Cargo.lock
+rust-toolchain.toml   the Rust the engine is built and checked with
+spec-commit           the commit of main whose model judges the engine (ADR-0054 sentence 8)
+src/lib.rs            fugator::run(program, recording): what the engine says to a program
+src/read.rs           the reader: from the text a tree of leaves and brackets, each with its line and place,
+                      and the counters of its size and depth (ADR-0053 sentence 5)
+src/leaf.rs           what a leaf is, by its text
+src/block.rs          the lines of a block that say how it is taken: ;; ===, ;; --- and ;; @
+src/part.rs           the reasons to stop: the part a program needs next
+src/main.rs           fugator run PROGRAM [--ticks N]
+tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30)
+conformance/          the comparison with the model and the list of reasons to stop
 ```
+
+Every tick comes through a recording of what came in (`Recording`), even while nothing but the
+clock comes in, so that a run can be computed again from it (ADR-0053 sentence 5).
+
+## Checks
+
+In this folder; Cargo builds into `target/`, which git and `risk` leave out:
+
+```
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo run --locked -- run PROGRAM --ticks 4
+```
+
+The comparison with the model is described in [conformance/README.md](conformance/README.md). At
+GitHub, `.github/workflows/engine.yml` runs all of it on Linux and Windows, each on x64 and ARM, and
+on macOS on ARM, for every pull request that changes something here.
