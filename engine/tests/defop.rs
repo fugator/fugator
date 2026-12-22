@@ -131,8 +131,8 @@ fn an_argument_without_a_parameter_ends_in_an_answer() {
             for arguments in ["", "1 ", "1 2 "] {
                 let call = around.replace("(d ", &format!("(d {arguments}"));
                 let program = format!("(defop d {params} -> Int 1)\n{call}");
-                // The outcome counts only as one: the engine did not abort.
-                run(&Program::new(&program), &Recording::ticks(TICKS));
+                let outcome = run(&Program::new(&program), &Recording::ticks(TICKS));
+                assert!(!matches!(outcome, Outcome::Values { .. }), "{program}");
             }
         }
     }
@@ -217,4 +217,36 @@ fn a_chain_is_the_call_it_writes_out() {
         }
     }
     assert!(same > 0);
+}
+
+/// FN-16: the bare name of a `defop` is a function value, so a call through another name is the
+/// call of the `defop`. Where the engine answers both programs, it answers the same.
+#[test]
+fn a_name_for_a_defop_is_called_like_the_defop() {
+    let mut answered = 0;
+    for (of, value) in [("Int", "2"), ("Float", "1.5"), ("Bool", "true")] {
+        for user in [
+            "CALL",
+            "(+ CALL 1)",
+            "(mod CALL 2)",
+            "(not CALL)",
+            "(let [b CALL] (mod b 2))",
+            "(let [b CALL] (+ b 0.5))",
+            "(let [b CALL] (if b 1 2))",
+            "(let [b 1 c (mod b 2)] (= CALL b))",
+        ] {
+            let with = |call: &str, name: &str| {
+                let main = user.replace("CALL", call);
+                let program = format!("(defop h [(x Int)] -> {of} {value}) (let [{name}] {main})");
+                run(&Program::new(&program), &Recording::ticks(TICKS))
+            };
+            let (direct, named) = (with("(h 1)", "g 1"), with("(g 1)", "g h"));
+            if matches!(direct, Outcome::Stop { .. }) || matches!(named, Outcome::Stop { .. }) {
+                continue;
+            }
+            answered += 1;
+            assert_eq!(direct, named, "{of} {user}");
+        }
+    }
+    assert!(answered > 0);
 }

@@ -549,9 +549,10 @@ fn begin(
             reader,
         } => {
             let defaults = &scoped.defops[*defop].defaults;
-            let missing =
-                |k: usize| !defaults.contains(&Some(k)) && found.column((instance, k)).is_none();
-            if args.iter().any(|&k| missing(k)) {
+            let missing = |(&k, &default): (&usize, &Option<usize>)| {
+                default != Some(k) && found.column((instance, k)).is_none()
+            };
+            if args.iter().zip(defaults).any(missing) {
                 return Ok(());
             }
             let (branch, reader) = found.context(instance, *branch, *reader);
@@ -610,9 +611,9 @@ fn begin(
             Code::Defop(defop) => &scoped.defops[defop].defaults[..],
             Code::Fn(_) => &[],
         };
-        for (&arg, &param) in args.iter().zip(params) {
+        for (index, (&arg, &param)) in args.iter().zip(params).enumerate() {
             let column = match tree.nodes()[arg].item {
-                Item::Leaf(text) if defaults.contains(&Some(arg)) => {
+                Item::Leaf(text) if defaults.get(index) == Some(&Some(arg)) => {
                     literal(text, floats[arg], active.to_vec())
                 }
                 _ => found.column((instance, arg)).expect("computed").clone(),
@@ -784,8 +785,9 @@ fn needed(
         Role::Call { defop, args, .. } => match found.called.get(&at) {
             None => {
                 let defaults = &scoped.defops[*defop].defaults;
-                let written = args.iter().filter(|&&k| !defaults.contains(&Some(k)));
-                written.map(|&k| under(k)).collect()
+                let args = args.iter().zip(defaults);
+                let written = args.filter(|&(&k, &default)| default != Some(k));
+                written.map(|(&k, _)| under(k)).collect()
             }
             Some(&callee) => vec![Task {
                 at: (callee, last_of(scoped, found.frames[&callee].base, at)),

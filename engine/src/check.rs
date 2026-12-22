@@ -33,7 +33,11 @@
 //!   takes its type from a name; or an `if` or a `prev` that takes its type from a name stands in
 //!   a body before the last expression. Here a rule does speak (PREV-12, LET-12) and the model
 //!   gives the finding at the uses of the name, with another code; the engine stops because the
-//!   model judges it (#362).
+//!   model judges it (#362). And three places where no rule says which of two findings it is:
+//!   arithmetic over a parameter whose use needs another type than a number, as in
+//!   `(not (+ x x))`; a `fn` with a `prev` in it that does not have the type a signature names;
+//!   and any finding where a cell gives its type to what a call of the value of a name brings
+//!   (#362).
 //! - [`RESET_CONDITION`]: a condition of a `reset-when` that is no `Bool`: no rule says it must
 //!   be one, as IF-04 does for `if` and an example of EVERY-02 shows for `every-when` (#373).
 //! - [`RENEWED`]: in which line a finding stands where an `every-when` and its condition begin in
@@ -51,6 +55,7 @@
 //! is one that the uses of a name fix.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use crate::Finding;
 use crate::leaf::{self, Kind};
@@ -1408,6 +1413,13 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     let prevs = before_each(nodes.len(), |id| {
         matches!(scoped.roles[id], Role::Prev { .. })
     });
+    let counts = Before {
+        applies: before_each(nodes.len(), |id| matches!(scoped.roles[id], Role::Apply(_))),
+        breaks: before_each(nodes.len(), |id| {
+            id > 0 && nodes[id].line != nodes[id - 1].line
+        }),
+    };
+    let called_twice = calls_one_twice(scoped, 0..nodes.len());
     // A default is a literal of the definition, and a call may stand before that (DEFOP-07,
     // DEFOP-30).
     let mut default = vec![false; nodes.len()];
@@ -1522,7 +1534,16 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                 });
                 let faults = checker.faults.len();
                 node.given = checker.apply(line, head.given, &args, own, same_line);
-                if own_argument && checker.faults.len() > faults {
+                // Where only its uses fix the type of a name in an argument, this call may be one
+                // of two uses that need two types (TYPE-03).
+                let by_uses = |k: &usize| {
+                    known[*k].names.is_some()
+                        && known[*k].anchor.is_none()
+                        && matches!(known[*k].given.shape(), Some(Type::Number(_)))
+                };
+                if checker.faults.len() > faults
+                    && (own_argument || children[1..].iter().any(by_uses))
+                {
                     checker.unstated(NUMBER_OF_FINDINGS);
                 }
                 // Where a call of this name is given something with a name in it, the model may
@@ -1542,7 +1563,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             }
             Role::Fn { params, body, .. } => {
                 let (&last, before_last) = body.split_last().expect("a body has an expression");
-                unit_before_last(&mut checker, tree, scoped, &known, before_last);
+                unit_before_last(&mut checker, tree, scoped, &known, &counts, before_last);
                 let of = known[last];
                 for &k in body {
                     node.names = span(node.names, known[k].names);
@@ -1583,7 +1604,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             }
             Role::Body { bound, body } => {
                 let (last, before_last) = body.split_last().expect("a body has an expression");
-                unit_before_last(&mut checker, tree, scoped, &known, before_last);
+                unit_before_last(&mut checker, tree, scoped, &known, &counts, before_last);
                 node = known[*last];
                 for &k in bound.iter().chain(body) {
                     node.names = span(node.names, known[k].names);
@@ -1687,7 +1708,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             } => {
                 let every = matches!(scoped.roles[id], Role::EveryWhen { .. });
                 let (last, before_last) = body.split_last().expect("a body has an expression");
-                unit_before_last(&mut checker, tree, scoped, &known, before_last);
+                unit_before_last(&mut checker, tree, scoped, &known, &counts, before_last);
                 let c = known[*condition];
                 node = known[*last];
                 for &k in before_last.iter().chain([condition]) {
@@ -1728,7 +1749,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             Role::Call { defop, args, .. } => {
                 let of = &scoped.defops[*defop];
                 // A default is checked at the definition (DEFOP-30).
-                let defaulted = |k: usize| of.defaults.contains(&Some(k));
+                let defaulted = |k: usize| default[k];
                 let given: Vec<Node> = args
                     .iter()
                     .map(|&k| match defaulted(k) {
@@ -1792,8 +1813,9 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
                         {
                             checker.unstated(CODE_OF_A_FINDING);
                         }
-                        // Whether it is one of two uses of a name in the `fn` that need two types
-                        // (FN-10), no rule says either.
+                        // A name from outside that the `fn` gives: whether the parameter of the
+                        // signature is one of two uses of it that need two types (TYPE-03), no
+                        // rule says.
                         if !fitted && matches!(scoped.roles[k], Role::Fn { .. }) && arg.outer < k {
                             checker.unstated(FN_FINDINGS);
                         }
@@ -1826,16 +1848,23 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             Role::Defop(defop) => {
                 let of = &scoped.defops[*defop];
                 let (&last, before_last) = of.body.split_last().expect("a body has an expression");
-                unit_before_last(&mut checker, tree, scoped, &known, before_last);
+                unit_before_last(&mut checker, tree, scoped, &known, &counts, before_last);
                 let one_line = nodes[id..scoped.ends[id]].iter().all(|n| n.line == line);
                 if known[last].tainted {
                     checker.unstated(NUMBER_OF_FINDINGS);
                 }
                 checker.follows(known[last], &of.result);
-                if !checker.expected(line, known[last], &of.result, one_line)
-                    && used_again(scoped, &uses_of, last)
-                {
-                    checker.unstated(FN_FINDINGS);
+                if !checker.expected(line, known[last], &of.result, one_line) {
+                    if used_again(scoped, &uses_of, last) {
+                        checker.unstated(FN_FINDINGS);
+                    }
+                    // As at an argument: whether the types of the signature hold in a `fn` before
+                    // what a `prev` in it writes, no rule says (PREV-12).
+                    if matches!(scoped.roles[last], Role::Fn { .. })
+                        && prevs[scoped.ends[last]] > prevs[last]
+                    {
+                        checker.unstated(CODE_OF_A_FINDING);
+                    }
                 }
                 for (&param, default) in of.params.iter().zip(&of.defaults) {
                     let Role::Param(declared) = &scoped.roles[param] else {
@@ -1884,9 +1913,10 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             if checker.faults.len() > before && shares(id) {
                 checker.unstated(NUMBER_OF_FINDINGS);
             }
-            // Where it holds two calls of one name, no rule says whether they are two uses that
-            // need two types.
-            if before == 0 && calls_one_twice(scoped, id) {
+            if before == 0
+                && checker.faults.len() > before
+                && meets_another_call(tree, scoped, &known, called_twice, id)
+            {
                 checker.unstated(FN_FINDINGS);
             }
             checker.spoil_at(tree, scoped, &known, id);
@@ -1908,7 +1938,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     // Several expressions of `main` are a body (TICK-06), and a definition is none of them
     // (TICK-03).
     if let Some((_, before_last)) = scoped.main(tree).split_last() {
-        unit_before_last(&mut checker, tree, scoped, &known, before_last);
+        unit_before_last(&mut checker, tree, scoped, &known, &counts, before_last);
     }
     two_starts(&mut checker, scoped, &known);
     calls_in_starts(&mut checker, scoped, &known);
@@ -1985,7 +2015,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     }
     // In a `fn` with parameters that nothing calls by a name, no rule says what the result of a
     // call in its body has to do with them.
-    if checker.faults.iter().any(|f| f.code != "E-TYP-01") && uncalled_with_a_call(scoped) {
+    if checker.faults.iter().any(|f| f.code != "E-TYP-01") && uncalled_with_a_call(scoped, &known) {
         checker.unstated(FN_FINDINGS);
     }
     // Where a cell gives such a call its type, a finding in the call may be one of the cell
@@ -2049,10 +2079,27 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     }
 }
 
-/// Whether the node holds two calls of the value of one name.
-fn calls_one_twice(scoped: &Scoped, id: usize) -> bool {
+/// Whether a finding at this node may be one of two uses that need two types (TYPE-03), which no
+/// rule says: it holds two calls of the value of one name, or what stands in it comes through a
+/// call and some name is `called_twice`.
+fn meets_another_call(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    known: &[Node],
+    called_twice: bool,
+    id: usize,
+) -> bool {
+    let through = match &tree.nodes()[id].item {
+        Item::Seq { children, .. } => children.iter().any(|&k| known[k].applied),
+        Item::Leaf(_) => false,
+    };
+    through && called_twice || calls_one_twice(scoped, id..scoped.ends[id])
+}
+
+/// Whether two calls of the value of one name are among these nodes.
+fn calls_one_twice(scoped: &Scoped, nodes: Range<usize>) -> bool {
     let mut called = HashSet::new();
-    scoped.roles[id..scoped.ends[id]]
+    scoped.roles[nodes]
         .iter()
         .any(|role| matches!(role, Role::Apply(used) if !called.insert(scoped.uses[*used].binding)))
 }
@@ -2093,6 +2140,14 @@ fn calls_into_itself(scoped: &Scoped, uses_of: &[Vec<usize>]) -> bool {
     })
 }
 
+/// For each node, and for the end, how many of a kind come before it.
+struct Before {
+    /// Calls of the value of a name.
+    applies: Vec<usize>,
+    /// Nodes that begin in another line than the node before them.
+    breaks: Vec<usize>,
+}
+
 /// For each node, and for the end, how many nodes before it are `wanted`.
 fn before_each(nodes: usize, mut wanted: impl FnMut(usize) -> bool) -> Vec<usize> {
     let mut before = vec![0];
@@ -2103,8 +2158,8 @@ fn before_each(nodes: usize, mut wanted: impl FnMut(usize) -> bool) -> Vec<usize
 }
 
 /// Whether a `fn` with parameters that no call by a name calls uses one of them and calls a name
-/// whose expression can give a `fn`.
-fn uncalled_with_a_call(scoped: &Scoped) -> bool {
+/// whose expression can give a `fn`, or reads a name whose type comes through such a call.
+fn uncalled_with_a_call(scoped: &Scoped, known: &[Node]) -> bool {
     let called: HashSet<usize> = scoped
         .roles
         .iter()
@@ -2114,8 +2169,10 @@ fn uncalled_with_a_call(scoped: &Scoped) -> bool {
         })
         .collect();
     let calls = before_each(scoped.roles.len(), |node| {
-        let Role::Apply(used) = scoped.roles[node] else {
-            return false;
+        let used = match scoped.roles[node] {
+            Role::Apply(used) => used,
+            Role::Name(_) => return known[node].applied,
+            _ => return false,
         };
         let expression = scoped.bindings[scoped.uses[used].binding].expression;
         matches!(
@@ -2492,9 +2549,10 @@ fn unit_before_last(
     tree: &Tree<'_>,
     scoped: &Scoped,
     known: &[Node],
-    before: &[usize],
+    counts: &Before,
+    expressions: &[usize],
 ) {
-    for &k in before {
+    for &k in expressions {
         let line = tree.nodes()[k].line;
         match checker.now(known[k].given) {
             Given::Typed(of @ Type::Var(_)) if !known[k].tainted => {
@@ -2509,14 +2567,16 @@ fn unit_before_last(
                 }
                 // Over the call of a name, the model may carry `Unit` into the `fn` and give the
                 // finding there, with another code.
-                let mut inside = scoped.roles[k..scoped.ends[k]].iter();
-                if inside.any(|r| matches!(r, Role::Apply(_))) {
+                let end = scoped.ends[k];
+                if counts.applies[end] > counts.applies[k] {
                     checker.unstated(FN_FINDINGS);
                 }
                 // The line of a chain (DEFOP-31): that of the `|>` or of the call it writes last,
                 // no rule says.
-                let node = &tree.nodes()[k];
-                if node.written().is_empty() && tree.nodes().iter().any(|n| n.line != line) {
+                let chain = tree.nodes()[k].chain();
+                if chain.is_some_and(|begins| {
+                    begins != line || counts.breaks[end] > counts.breaks[k + 1]
+                }) {
                     checker.unstated(LINE_OF_A_FINDING);
                 }
                 checker.fault("E-TYP-08", line);
@@ -2579,9 +2639,10 @@ fn two_types(
         })
         .count();
     // Whether an operator over the call with the conflict has a finding of its own, no rule says.
-    // Through a `fn` a type reaches names it does not show at, and which of them needs two, no
-    // rule says.
-    let through_fn = scoped.roles.iter().any(|r| matches!(r, Role::Fn { .. }));
+    // Through a `fn`, or a call of the value of a name, a type reaches names it does not show at,
+    // and which of them needs two, no rule says.
+    let through = |role: &Role| matches!(role, Role::Fn { .. } | Role::Apply(_));
+    let through_fn = scoped.roles.iter().any(through);
     if others || through_fn || !checker.faults.is_empty() || checker.passed_over || names != 1 {
         checker.unstated(NUMBER_OF_FINDINGS);
     }

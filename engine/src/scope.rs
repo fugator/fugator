@@ -665,6 +665,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             && let Some(&defop) = self.defined.get(head)
         {
             let defop = defop?;
+            // `derive` is a definition (TICK-03): whether a call on the top level is one where a
+            // `defop` has that name, no rule says.
+            if head == "derive" && self.tree.tops().binary_search(&node).is_ok() {
+                return Err(FN_FINDINGS);
+            }
             return self.call(node, defop, children, context);
         }
         match head {
