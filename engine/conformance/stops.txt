@@ -1,5 +1,5 @@
 number of findings #342
-names and let #306
+circle or forward reference #0
 tick, prev and if #307
 reset-when, every-when and entered? #308
 fn and defop #309

@@ -11,11 +11,13 @@ Nothing in this folder says anything about Fuga or Fugator; that stands in the v
 ([ADR-0055](../docs/decisions/ADR-0055.md)). The rules for the code here are `AGENTS.md` rules 26
 to 30, and its work comes as issues of the kind `engine`.
 
-So far the engine reads every program and computes those that are only values (`Int`, `Float`,
-`Bool`, strings, keywords) and calls of the eight operators `+ - * / mod < = not`: it checks them,
-gives the findings, and computes `main` for each tick (`20-expressions`). It computes in columns
-with masks (ADR-0053 sentence 5); a program without `for-each` is a column of length 1. The warnings
-at run time (NUM-04, NUM-16) it does not give yet, and the model does not show them either.
+So far the engine reads every program and computes those of values (`Int`, `Float`, `Bool`,
+strings, keywords), calls of the eight operators `+ - * / mod < = not` (`20-expressions`), `let`,
+`do` and the names they bind (`30-names`). It checks them, gives the findings, and computes `main`
+for each tick: a binding only where the value of `main` needs it (INCR-01), once in the tick. It
+computes in columns with masks (ADR-0053 sentence 5); a program without `for-each` is a column of
+length 1. The warnings at run time (NUM-04, NUM-16) it does not give yet, and the model does not
+show them either.
 
 Every other program it stops at. In this order:
 
@@ -25,15 +27,20 @@ Every other program it stops at. In this order:
    Where that error touches two lines and no rule says which one counts, such as a bracket of
    one line closed by another kind in a later one, the engine stops for `line of a reading
    error` instead: only the model's code chooses there (`AGENTS.md` rule 26; the question is #330).
-3. A block of modules (`;; ---`) stops for `modules`, a block with a script (`;; @`) for `sources`.
+3. A block of modules (`;; ---`) stops for `modules`, a block with a script (`;; @`) for `sources`,
+   and a name or field path with a `/` in it, other than the operator `/`, for `modules` again.
 4. A leaf that begins beyond ASCII stops it for `unicode`: whether it is a digit (READ-13,
    READ-15) needs the tables of Unicode, which the engine does not have yet (#328).
-5. Otherwise the first node in reading order whose part the engine lacks names the reason.
-6. A program of which it lacks no part is checked. It stops for `number of findings` where no rule
-   says how many findings there are (two of one code in one line; a finding that follows from
-   another), and for `line of a finding` where a call with a finding and its arguments begin in
-   different lines and no rule says which line counts. In both, only the code of the model says it;
-   #342 asks both.
+5. Otherwise the first node in reading order whose part the engine lacks names the reason. A name
+   that no `let` binds brings the part of that name, `library` where only the library knows it.
+6. A program of which it lacks no part is checked. It stops where no rule says what the checker
+   reports, which only the code of the model says (`src/scope.rs` and `src/check.rs` list the
+   places):
+   - `number of findings`: whether there are two findings or one, or whether a finding follows
+     from another (#342);
+   - `line of a finding`: a finding whose parts stand in different lines (#342);
+   - `circle or forward reference`: whether a reference lies on a circle (CYCLE-01) or looks
+     forward (LET-03).
 7. Without an error it is computed. It stops where the program is not determined: for `non-finite`
    at a number that is infinity or NaN, for `NR-92` at a literal of type `Int` outside its range,
    for `library` at `<` between two values that are no numbers.
@@ -43,9 +50,11 @@ stands in `conformance/stops.txt` with the issue that brings its part; a line no
 needs would fail the comparison (ADR-0054 sentence 7). So two reasons stand there although the
 model is never determined at them among those programs, because it is at others: `maps` and
 `call without a name` (#346), where the model reports an error elsewhere in the program, as in
-`1 (1 2)`. And two reasons stand nowhere, although outside the compared programs the engine meets
-them where the model reports an error: `line of a reading error` (#330) and `line of a finding`
-(#342). A list line for them would fail the comparison, since no compared program reaches them.
+`1 (1 2)`. And some reasons stand nowhere, although outside the compared programs the engine meets
+them where the model gives a verdict: `line of a reading error` (#330), `line of a finding` (#342),
+`holes` and `field path without a name`, each where the program has an error beside the `_` or
+such a field path. A list line for them would fail the comparison, since no compared program
+reaches them.
 
 ```
 Cargo.toml            the workspace: the engine and its comparison; no crate from outside this
@@ -59,8 +68,10 @@ src/read.rs           the reader: from the text a tree of leaves and brackets, e
 src/leaf.rs           what a leaf is, by its text
 src/block.rs          the lines of a block that say how it is taken: ;; ===, ;; --- and ;; @
 src/part.rs           the reasons to stop: the part a program needs next
+src/scope.rs          names and let: the expressions of a program, what each name means, and the
+                      findings that need no types
 src/op.rs             the eight operators and how many arguments each takes
-src/check.rs          the checker of values and operators: types and findings
+src/check.rs          the checker of types, and all findings together
 src/column.rs         columns of values with their masks
 src/compute.rs        one tick: a column for each expression
 src/arithmetic.rs     Int in 32 bits, wrapping

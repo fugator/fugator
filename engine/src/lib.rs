@@ -5,8 +5,8 @@
 //! engine cannot go on, it stops and names its reason; the list `conformance/stops.txt` says which
 //! issue brings each reason away.
 //!
-//! So far the engine reads every program and computes those that are only values and calls of the
-//! eight operators: it checks them and computes `main` for each tick. A program that cannot be read
+//! So far the engine reads every program and computes those of values, calls of the eight
+//! operators, `let`, `do` and names: it checks them and computes `main` for each tick. A program that cannot be read
 //! gets `E-READ-01` where its line is sure, and every other stops at the first part of it that the
 //! engine cannot compute yet (`README.md` says in which order).
 
@@ -19,6 +19,7 @@ pub mod leaf;
 mod op;
 mod part;
 pub mod read;
+mod scope;
 
 /// The code of a text that cannot be read (READ-04, READ-05, READ-10, READ-17, READ-19).
 const UNREADABLE: &str = "E-READ-01";
@@ -189,24 +190,38 @@ pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
                 Some(part::MODULES)
             } else if block::has_script(text) {
                 Some(part::SOURCES)
+            } else if tree.nodes().iter().any(|node| matches!(node.item, read::Item::Leaf(leaf) if has_prefix(leaf))) {
+                Some(part::MODULES)
             } else if tree.nodes().iter().any(
                 |node| matches!(node.item, read::Item::Leaf(leaf) if leaf::kind(leaf) == leaf::Kind::Beyond),
             ) {
                 Some(UNICODE)
             } else {
-                part::lacked(&tree)
+                None
             };
-            match lacked {
-                Some(reason) => stop(reason, Vec::new()),
-                None => checked_and_computed(&tree, recording),
+            match lacked.map_or_else(|| scope::resolve(&tree), Err) {
+                Err(reason) => stop(reason, Vec::new()),
+                Ok(scoped) => checked_and_computed(&tree, &scoped, recording),
             }
         }
     }
 }
 
+/// Whether a leaf is a name or a field path with a `/` in it, other than the operator `/`: such a
+/// name may carry the prefix of a module (`70-modules`).
+fn has_prefix(text: &str) -> bool {
+    matches!(leaf::kind(text), leaf::Kind::Name | leaf::Kind::FieldPath)
+        && text != "/"
+        && text.contains('/')
+}
+
 /// Checks a program of which the engine lacks no part and, without an error, computes it.
-fn checked_and_computed(tree: &read::Tree<'_>, recording: &Recording) -> Outcome {
-    let checked = check::check(tree);
+fn checked_and_computed(
+    tree: &read::Tree<'_>,
+    scoped: &scope::Scoped,
+    recording: &Recording,
+) -> Outcome {
+    let checked = check::check(tree, scoped);
     if let Some(reason) = checked.unstated {
         return stop(reason, Vec::new());
     }
@@ -220,7 +235,7 @@ fn checked_and_computed(tree: &read::Tree<'_>, recording: &Recording) -> Outcome
     let mut ticks = Vec::new();
     for input in recording.inputs() {
         match input {
-            Input::Tick => match compute::tick(tree, &checked.floats) {
+            Input::Tick => match compute::tick(tree, scoped, &checked.floats) {
                 Ok(value) => ticks.push(Tick {
                     value,
                     effects: Vec::new(),
