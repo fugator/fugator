@@ -100,6 +100,8 @@ PyPy. The tools write nothing to disk.
   specification still lacks; issues are cut from it.
 - `python model/spec.py run PROGRAM`: what checker and model say to one program.
 - `python model/mutation.py`: would an example notice if the model were wrong in one place? Minutes.
+  With `--base origin/main`, only the changes your branch can touch; the full run on `main` each night
+  keeps an issue of the survivors there (ADR-0103).
 - `python model/selftest.py`: do `check` and `risk` still report what they must, and does
   `spec.py` still read the command lines it once read wrong? Run after changing `model/`. With
   `--part K/N`, every N-th case; the N parts together are the self-test (ADR-0102).
@@ -109,9 +111,9 @@ PyPy. The tools write nothing to disk.
   and run neither at GitHub nor for you (ADR-0101). Seconds.
 
 15. Start a session with `check --no-drivers` and `queue` (ADR-0096).
-16. A change is done when `check` prints `Result: ok` and, if model code changed, `mutation.py`
-    reports no survivor. Say what ran and what did not. You MUST NOT report a check that did not
-    run as passed.
+16. A change is done when `check` prints `Result: ok` and, if model code changed,
+    `mutation.py --base origin/main` reports no survivor among the changes it makes (ADR-0103).
+    Say what ran and what did not. You MUST NOT report a check that did not run as passed.
 17. What a check can find is not repeated here as a rule. If you find yourself wanting a rule
     that a check could enforce, propose the check.
 18. The tools under `model/` are the judge. You MUST NOT change them to make a check pass. A

@@ -1,0 +1,132 @@
+# The full run of mutation.py on main, every night at 02:00 UTC and by hand (ADR-0103). A pull request makes
+# only the changes it can touch (mutation.py --base, spec.yml); this run makes all of them, in four parts as
+# spec.yml did until then, and keeps one issue up to date: with a survivor it opens "mutation: n survivors on
+# main at <commit>" (kind:bug), or gives the open one the new list, and fails; with none it says so in that
+# issue and closes nothing. A night when main reads the same as at the last run that finished does not compute
+# again (spec.py unchanged, ADR-0101). The job may run up to 360 minutes and reports a time past its budget of
+# 150 minutes per part, as spec.yml does.
+name: mutation nightly
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: mutation-nightly
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  since:
+    runs-on: ubuntu-latest
+    outputs:
+      same: ${{ steps.since.outputs.same }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - id: since
+        name: Ask whether main changed since the last run that finished
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh api "repos/${{ github.repository }}/actions/workflows/mutation-nightly.yml/runs?branch=main&status=completed&per_page=30" \
+            --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")][0].head_sha // empty')
+          echo "The last run that finished: ${last:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "${{ github.event_name }}" = schedule ] && [ -n "$last" ] && python model/spec.py unchanged --base "$last" | tee -a "$GITHUB_STEP_SUMMARY"; then
+            echo "same=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  part:
+    needs: since
+    if: needs.since.outputs.same != 'true'
+    name: mutation part ${{ matrix.part }} of 4
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      LABEL: mutation part ${{ matrix.part }} of 4, full
+      BUDGET: 150
+    steps:
+      - name: Note when the job began
+        run: echo "BEGAN=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python model/mutation.py --part ${{ matrix.part }}/4 | tee mutation-${{ matrix.part }}.txt
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mutation-${{ matrix.part }}
+          path: mutation-${{ matrix.part }}.txt
+      - name: Report the time
+        if: ${{ !cancelled() }}
+        run: |
+          minutes=$(( ($(date +%s) - ${BEGAN:?}) / 60 ))
+          echo "$LABEL: $minutes minutes, budget $BUDGET" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$minutes" -gt "$BUDGET" ]; then
+            echo "::warning title=Time budget::$LABEL ran $minutes minutes, its budget is $BUDGET. Only reported: the result stays as it is."
+          fi
+
+  issue:
+    needs: [since, part]
+    if: ${{ always() && needs.since.outputs.same != 'true' && !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: mutation-*
+          merge-multiple: true
+      - name: Keep the issue of the survivors up to date
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          for k in 1 2 3 4; do
+            if ! grep -q '^Result: ' "mutation-$k.txt" 2>/dev/null; then
+              echo "Part $k did not finish, so the issue stays as it is." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+          done
+          cat mutation-*.txt | grep '^  SURVIVED ' | sort > survivors.txt || true
+          n=$(wc -l < survivors.txt)
+          at=${GITHUB_SHA::10}
+          open=$(gh api "repos/$REPO/issues?state=open&labels=kind:bug&creator=github-actions%5Bbot%5D&per_page=100" \
+            --jq '[.[] | select(.title | startswith("mutation: "))][0].number // empty')
+          if [ "$n" -gt 0 ]; then
+            { echo "The full run of \`mutation.py\` on \`main\` at \`$at\` ($RUN) found $n changes no example notices:"
+              echo; echo '```'; sed 's/^  //' survivors.txt; echo '```'; echo
+              echo "Each needs an example that notices it, or the code it changes goes (AGENTS.md rule 16, ADR-0103)."
+            } > body.md
+            if [ -n "$open" ]; then
+              gh api -X PATCH "repos/$REPO/issues/$open" -f title="mutation: $n survivors on main at $at" > /dev/null
+              gh api -X POST "repos/$REPO/issues/$open/comments" -F body=@body.md > /dev/null
+              echo "Issue #$open: $n survivors at $at" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              gh api -X POST "repos/$REPO/issues" -f title="mutation: $n survivors on main at $at" -F body=@body.md \
+                -f "labels[]=kind:bug" --jq '"Issue #\(.number): opened"' | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+            exit 1
+          fi
+          echo "No survivor at $at." | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ -n "$open" ]; then
+            gh api -X POST "repos/$REPO/issues/$open/comments" \
+              -f body="The full run of \`mutation.py\` on \`main\` at \`$at\` ($RUN) found no survivor." > /dev/null
+          fi

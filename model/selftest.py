@@ -1727,6 +1727,67 @@ KEPT = 1
     sub(planted(root, '99-selftest'), r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-06]]')
 
 
+def shared_code(root):
+    """SELFTEST-07 has a function and no example; the one example of SELFTEST-08 reaches it through a function of its own
+    (ADR-0103)."""
+    for ident, title, body in (
+            ('SELFTEST-07', 'Eine Funktion, die nur ein Beispiel einer anderen Notiz erreicht', f"""
+## Modell
+
+{FENCE}python
+def doubled(x):
+    return x + x
+{FENCE}
+"""),
+            ('SELFTEST-08', 'Ein Beispiel, das die Funktion einer anderen Notiz erreicht', f"""
+{FENCE}pycon
+>>> four()
+4
+{FENCE}
+
+## Modell
+
+{FENCE}python
+def four():
+    return doubled(2)
+{FENCE}
+""")):
+        (root / 'docs' / 'spec' / '99-selftest' / f'{ident}.md').write_text(f'''---
+type: rule
+id: {ident}
+title: "{title}"
+status: interpretation
+source: "model/selftest.py"
+---
+# {ident} {title}
+
+> Diese Auslegung kennt nur der Selbsttest.
+{body}''', encoding='utf-8')
+    sub(planted(root, '99-selftest'), r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-07]]\n\n![[SELFTEST-08]]')
+
+
+def shared_code_changed(root):
+    """The function of SELFTEST-08 changes and gives the same: the change in SELFTEST-07 that its example notices, through
+    it, is one the branch can touch."""
+    shared_code(root)
+    unchanged_base(root)
+    sub(root / 'docs' / 'spec' / '99-selftest' / 'SELFTEST-08.md', r'^    return doubled\(2\)$', '    return doubled(1) + 2')
+
+
+def shared_code_new_example(root):
+    """SELFTEST-08 gets a second example: an example that is new can only notice more, so the branch touches nothing in
+    SELFTEST-07."""
+    shared_code(root)
+    unchanged_base(root)
+    sub(root / 'docs' / 'spec' / '99-selftest' / 'SELFTEST-08.md', r'^## Modell$', f'{FENCE}pycon\n>>> four() + 1\n5\n{FENCE}\n\n## Modell')
+
+
+def shared_code_other_tool(root):
+    """A file under model/ changes: every change is made."""
+    shared_code(root)
+    another_tool(root)
+
+
 def unchanged_base(root):
     """The copy as it is, as the base of `unchanged`, in a folder it does not read as part of the copy: docs/ and model/."""
     base = root / 'unchanged-base-selftest'
@@ -1800,6 +1861,15 @@ CALLS = [
     ('check --no-examples does not go with --with, which compares what the examples give (ADR-0102)',
      ['check', '--no-drivers', '--no-examples', '--with', 'SELFTEST-01'],
      '--no-examples and --with do not go together: --with compares what the examples give', None),
+    ('mutation --base makes a change that only an example of another note notices, through code the branch changes (ADR-0103)',
+     ['mutation.py', '--only', 'SELFTEST-07', '--base', '{work}/unchanged-base-selftest'],
+     'Changes: 1 in 1 notes, noticed: 1, survived: 0', shared_code_changed),
+    ('mutation --base leaves out a change the branch cannot touch, here where only a new example came (ADR-0103)',
+     ['mutation.py', '--only', 'SELFTEST-07', '--base', '{work}/unchanged-base-selftest'],
+     'Changes: 0 in 1 notes, noticed: 0, survived: 0', shared_code_new_example),
+    ('mutation --base makes every change where a file under model/ changed (ADR-0103)',
+     ['mutation.py', '--only', 'SELFTEST-07', '--base', '{work}/unchanged-base-selftest'],
+     'Changes made: all 1; a file under model/ is not the same as at the base', shared_code_other_tool),
     ('mutation runs a change from a chapter only where the examples from there go the way they go after the ones before',
      ['mutation.py', '--only', 'SELFTEST-04'], 'Changes: 8 in 1 notes, noticed: 6, survived: 2', cache_of_an_earlier_chapter),
     ('mutation tells a change only a later example notices, through what an earlier one left behind, from one nobody '
