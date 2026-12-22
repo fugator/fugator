@@ -4,14 +4,14 @@ Paket Zeichnen und Raster, [Issue #336](https://github.com/fugator/fugator/issue
 
 ## Kurz
 
-1. Auf `main` warten elf offene Fragen zu `draw`, `draw-strokes` und Rastern, die keine Messung auf einer GPU brauchen. Dieses Paket legt sie dir gemeinsam vor, jede mit Beispielen und einer Empfehlung. An ihnen halten heute 20 Beispiele der Spezifikation und zwei Dateien des Korpus an.
+1. Auf `main` warten elf offene Fragen zu `draw`, `draw-strokes` und Rastern, die keine Messung auf einer GPU brauchen. Dieses Paket legt sie dir gemeinsam vor, jede mit Beispielen und einer Empfehlung. An ihnen halten heute 20 Beispiele der Spezifikation und drei Dateien des Korpus an.
 2. **Drei Karten**, weil ein Programm des Korpus unter den Antworten verschieden ausgeht ([[ADR-0079]] Satz 1):
    - **F1 Teil 4 ([[NR-01]])**: `korpus/neu/15-strich-leben.fuga` lässt `draw-strokes` in Zeile 117 einen Record aus Farbe und Nässe zeichnen. Unter der Empfehlung geht das wie bei `draw`, unter der anderen Antwort ist es ein Fehler.
    - **F6 ([[NR-06]])**: `korpus/projekt/lib/pinsel.fuga` zeichnet in einem `defop` eines Moduls ohne Island. Unter der Empfehlung zeichnet es in der Größe dessen, der es aufruft; unter der anderen Antwort ist die Datei ein Fehler in Zeile 13, und die ganze Show startet nicht.
    - **F7 ([[NR-79]])**: `korpus/projekt/tests/szenen.fuga` schreibt in Zeile 9 `:size [640 360]`. Unter der Empfehlung heißt es `:size (pixels 640 360)`; unter einer anderen Antwort geht es, wie es dasteht.
 3. **Die übrigen acht ohne Karte.** Kein Programm eines Szenarios oder des Korpus schreibt, was ihre Antworten trennt. Willst du zu einer doch eine Karte, bekommt sie eine (Satz 5).
-4. **Wo ich von der Frage abweiche:** Bei [[NR-80]] empfahl die Notiz einen Fehler; ich empfehle den ersten Fall des Enums, weil [[DRAW-24]] ein leeres Ziel schon so füllt. Bei [[NR-83]] empfahl die Notiz einen Fehler; ich empfehle, dass `sample` Feld für Feld filtert und einen Hinweis gibt, weil [[RASTER-08]] jede Rechnung über einem Raster aus Records Feld für Feld rechnet. Bei [[NR-82]] lasse ich `:linear` weg: Es ist schon die Vorgabe, und `sample` kennt das Wort nicht. Bei den übrigen acht empfehle ich, was die Notiz der Frage empfiehlt.
-5. **Konflikte**, je ohne Karte, im Abschnitt „Wurzeln und Konflikte“: F3 ([[DRAW-22]] gegen [[DRAW-37]]), F6 (was „in ihr“ in [[RASTER-17]] heißt), F10 ([[RASTER-08]] gegen das Wort „Meldung“ in E9) und F11 (ein Startwert, der nach [[PREV-06]] „nur“ beim ersten Mal rechnet). Eine Wurzel: F11 sagt, wann eine Zelle umrechnet, und F9 trägt daran.
+4. **Wo ich von der Frage abweiche:** Bei [[NR-80]] empfahl die Notiz einen Fehler; ich empfehle den ersten Fall des Enums, weil [[DRAW-24]] ein leeres Ziel schon so füllt. Bei [[NR-83]] empfahl die Notiz einen Fehler; ich empfehle, dass `sample` über einem Raster aus Records Feld für Feld filtert und einen Hinweis gibt, weil [[RASTER-08]] jede Rechnung über einem Raster aus Records Feld für Feld rechnet; die Notiz nennt diese Antwort eine Warnung. Bei [[NR-82]] lasse ich `:linear` weg: Es ist schon die Vorgabe, und `sample` kennt das Wort nicht. Bei den übrigen acht empfehle ich, was die Notiz der Frage empfiehlt.
+5. **Konflikte**, im Abschnitt „Wurzeln und Konflikte“: F3 ([[DRAW-22]] gegen [[DRAW-37]], [[DRAW-38]] und [[DRAW-48]]), F6 (was „in ihr“ in [[RASTER-17]] heißt), F7 (Beispiele entschiedener Regeln mit `:size [640 360]`), F10 ([[RASTER-08]] gegen das Wort „Meldung“ in E9) und F11 (ein Startwert, der nach [[PREV-06]] „nur“ beim ersten Mal rechnet). F6 und F7 haben ihre Karte ohnehin, die übrigen keine. Eine Wurzel: F11 sagt, wann eine Zelle umrechnet, und F9 trägt daran.
 6. Der Bau: die Entscheidung ADR-0104, 29 neue Regeln, vier neue Fehlercodes und ein Hinweis, die elf Fragen werden `answered`, und das Modell rechnet, wo es heute anhält.
 
 ## Die elf auf einen Blick
@@ -53,29 +53,31 @@ Eine Karte bekommt ein Punkt nur, wenn ein Programm eines Szenarios oder des Kor
 | Punkt | Art | Karte | warum |
 | --- | --- | --- | --- |
 | F1 [[NR-01]] Teil 1 bis 3 | kleine Fragen | keine | `:fragment` steht im Korpus nur in `15-strich-leben` (alt und neu), mit einem Record aus `Color` und `Float`; keine Zahl, kein Vektor, kein Feld, das kein Raster trägt, kein Feld `depth` (Satz 1) |
-| F1 Teil 4 | kleine Frage | **ja** | `korpus/neu/15-strich-leben.fuga` Zeile 116 und 117 (und `korpus/15-strich-leben.fuga` Zeile 115 und 116) bekommen unter Antwort B einen Fehler, unter A nicht (Satz 1) |
+| F1 Teil 4 | kleine Frage | **ja** | `korpus/neu/15-strich-leben.fuga` Zeile 116 und 117 (und `korpus/15-strich-leben.fuga` Zeile 115 und 116, die heute ebenso anhält) bekommen unter Antwort B einen Fehler, unter A nicht (Satz 1) |
 | F2 [[NR-02]] | kleine Frage | keine | alle neun Aufrufe von `draw-strokes` stehen auf oberster Ebene oder in einem `defop`, das dort gerufen wird, keiner in einem GPU-Körper (Satz 1) |
 | F3 [[NR-03]] | Konflikt | keine | kein Programm schreibt `:into` (Satz 1 und 4) |
 | F4 [[NR-04]] | kleine Frage | keine | `vox` steht nur in `17-rauch`, an `generate` und `fill`, nie an `draw` (Satz 1) |
 | F5 [[NR-05]] | kleine Frage | keine | `:blend` steht nur an `Surface` (`EdgeBlend`), nie an `draw` (Satz 1) |
 | F6 [[NR-06]] | Konflikt | **ja** | `korpus/projekt/lib/pinsel.fuga` Zeile 13 ist unter Antwort B `E-GROESSE-02`, unter A nicht; die Show in `projekt/` startet unter B nicht (Satz 1) |
-| F7 [[NR-79]] | kleine Frage | **ja** | `korpus/projekt/tests/szenen.fuga` Zeile 9 ist unter A und C ein Fehler, unter B nicht (Satz 1) |
+| F7 [[NR-79]] | Konflikt | **ja** | `korpus/projekt/tests/szenen.fuga` Zeile 9 ist unter A und C ein Fehler, unter B nicht (Satz 1) |
 | F8 [[NR-80]] | kleine Frage | keine | `:edge :zero` steht nur in `SZ-04`, an einem Raster aus `Color` (Satz 1) |
 | F9 [[NR-82]] | kleine Frage, hängt an F11 | keine | kein Programm schreibt `:resize` (Satz 1) |
 | F10 [[NR-83]] | Konflikt | keine | eigene Instanzen von `Lerp` gibt es in `08-smooth` (für `Float` und `Vec2`) und `22-pga` (für `Motor`), aber kein Raster aus ihnen; `17-rauch` filtert über `(Volume t)` mit `:where [(Lerp t)]` und ruft es mit `Vec3` und `Float`, deren Instanzen die Bibliothek hat (Satz 1 und 4) |
-| F11 [[NR-84]] | Wurzel und Konflikt | keine | in allen 15 Programmen mit einem `prev` über einem Raster (13 mit `fill` oder `blank` im Startwert, dazu `17-rauch` alt und neu über einen Record) trifft das Raster der Zelle nur Raster seiner eigenen Größe, und keines ändert eine Größe im Text; `37-last` ändert seine Größe im Lauf, hält aber kein Raster in einer Zelle (Satz 1 und 4) |
+| F11 [[NR-84]] | Wurzel und Konflikt | keine | in allen 18 Programmen mit einem `prev` über einem Raster (darunter `06-reaktion`, `SZ-09` und `17-rauch` alt und neu über einen Record) trifft das Raster der Zelle nur Raster seiner eigenen Größe, und keines ändert eine Größe im Text; `37-last` ändert seine Größe im Lauf, hält aber kein Raster in einer Zelle (Satz 1 und 4) |
 
 Eine Durchsicht mit frischem Kontext hat diese Einteilung und jeden Punkt gegen den entschiedenen Text geprüft, bevor die erste Karte kommt; was sie fand und wie es eingearbeitet ist, steht im Pull Request.
 
 ## Wurzeln und Konflikte
 
-**F3, [[NR-03]]: [[DRAW-22]] gegen [[DRAW-37]] und [[DRAW-38]].** [[DRAW-22]] ([[ADR-0094]], N15): „Das Ziel von `draw` ist ein neues Raster der Größe `:size` oder, mit `:into z`, ein neues Raster mit dem Inhalt von `z`; ohne beide ist die Größe `(rel 1.0)`.“ Danach hat das Ziel die Felder von `z`. [[DRAW-37]] (N26a): „Gibt `:fragment` eine `Color`, ist das Ziel ein Raster aus `Color`.“ [[DRAW-38]] (N26b): „Gibt `:fragment` einen Record, ist das Ziel ein Record aus Rastern, eines je Feld.“ Danach hat das Ziel die Felder des Werts. Wo `z` andere Felder hat als der Wert, geben die Sätze verschiedene Ziele, und keiner sagt, welcher gilt. Die Empfehlung lässt [[DRAW-22]] gelten und liest [[DRAW-37]] und [[DRAW-38]] für das neue Ziel ohne `:into`.
+**F3, [[NR-03]]: [[DRAW-22]] gegen [[DRAW-37]] und [[DRAW-38]].** [[DRAW-22]] ([[ADR-0094]], N15): „Das Ziel von `draw` ist ein neues Raster der Größe `:size` oder, mit `:into z`, ein neues Raster mit dem Inhalt von `z`; ohne beide ist die Größe `(rel 1.0)`.“ Danach hat das Ziel die Felder von `z`. [[DRAW-37]] (N26a): „Gibt `:fragment` eine `Color`, ist das Ziel ein Raster aus `Color`.“ [[DRAW-38]] (N26b): „Gibt `:fragment` einen Record, ist das Ziel ein Record aus Rastern, eines je Feld.“ Danach hat das Ziel die Felder des Werts. Ebenso [[DRAW-48]] (N35a): „Mit `:depth true` ergibt `draw` einen Record aus Rastern mit dem Feld `depth` und den Feldern des Werts von `:fragment`, bei einer `Color` dem Feld `color`.“ Wo `z` andere Felder hat als der Wert, geben die Sätze verschiedene Ziele, und keiner sagt, welcher gilt. Die Empfehlung lässt [[DRAW-22]] gelten und liest [[DRAW-37]], [[DRAW-38]] und [[DRAW-48]] für das neue Ziel ohne `:into`; mit `:into` engt sie die drei ein: Das Ziel hat dann die Felder von `z`, auch die, die der Wert nicht hat.
 
 **F6, [[NR-06]]: was „in ihr“ in [[RASTER-17]] heißt.** [[RASTER-17]] ([[ADR-0058]]): „Hat eine Island keine Bezugsgröße, ist ein `(rel k)` in ihr `E-GROESSE-02`.“ Die Empfehlung liest „in ihr“ als „in einer Rechnung dieser Island“, auch im Körper eines `defop`, das die Island ruft, nicht als „im Text dieser Island“. Für sie spricht [[RASTER-16]]: „Die Bezugsgröße einer Island ist ihr `:size`; ohne `:size` die Größe des ersten Ausgangs, an den sie mit `output` ein Raster schreibt.“ Eine Bezugsgröße hat danach eine Island, nicht ein Text.
 
-**F10, [[NR-83]]: [[RASTER-08]] gegen das Wort „Meldung“ in E9 Regel 14.** E9 Regel 14 (`korpus/befunde.md`, Gruppe NC, 30.11.2026): „`sample` filtert nur komponentenweise mischbare Typen, liest die Grundstufe; Mips nur mit `(mips a)`. Int, Bool, Enum: `texel` oder `:filter :nearest`. Typen mit eigener `Lerp`-Instanz: Meldung.“ [[RASTER-08]] ([[ADR-0058]]): „Ein Raster von Records ist ein Record aus Rastern: Ein Feld daraus ist ein Raster, und jede Rechnung, jede Randregel und jedes Format gilt Feld für Feld.“ Ein Texel-Typ mit eigener Instanz ist ein Record aus Zahlen ([[RASTER-31]]: „feste Größe aus Zahlen, Enums ohne Payload“), und nach [[RASTER-08]] filtert `sample` ihn Feld für Feld, ohne die Instanz. „Meldung“ sagt nicht, ob es ein Fehler, eine Warnung oder ein Hinweis ist. Die Empfehlung lässt [[RASTER-08]] gelten und liest „Meldung“ als Hinweis. Unter Antwort 1 hätte [[RASTER-08]] eine Ausnahme, unter Antwort 3 auch, und für Antwort 3 spräche [[RASTER-32]]: „Direkt passende Typen (Instanzen) gehen vor.“ Der Satz steht dort aber beim Liften über Raster (E9 Regel 7), nicht bei `sample`.
+**F7, [[NR-79]]: Beispiele entschiedener Regeln und ein entschiedener Test.** Unter Antwort A und C ist `[640 360]` hinter `:size` keine Größe. So schreiben es zwei Beispiele entschiedener Regeln, [[RASTER-16]] und [[ISLAND-12]], die heute am Kasten `island-rasters` anhalten; die Beispiele einer entschiedenen Regel ändern sich „nur durch eine Entscheidung; weitere Beispiele dürfen dazukommen“ (`conventions.md`, Status `decided`). NF Schritt 2 Nr. 12 (`nf-abschluss.md` Abschnitt 4, entschieden am 03.12.2026) sagt von einem Test „`:size` die Bezugsgröße“, und U1 dort zeigt es an genau dem Test, der die Karte trägt: „Auch `:size` gehört zu dem, was ein Test liefert; so steht es in `malen-zeigt-striche`.“ Keiner dieser Texte entscheidet die Schreibweise `[640 360]`; sie steht dort, weil es keine andere gab. Unter A ändert ADR-0104 die beiden Beispiele auf `(pixels 640 360)` und nennt es, und `tests/szenen.fuga` bekommt `E-TYP-09` in Zeile 9 als erwarteten Befund. [[ADR-0058]] nennt dasselbe Programm in seinen Belegen; sein Text bleibt, er sagt, wo das Modell damals anhielt.
 
-**F11, [[NR-84]]: eine Wurzel, und ein Startwert, der „nur“ beim ersten Mal rechnet.** Von F11 hängt ab, wann F9 gilt: `:resize` sagt, wie eine Zelle umrechnet, F11, wann. Die Empfehlung gibt der Zelle bei einer neuen Bezugsgröße die Größe ihres Startwerts mit dieser neuen Bezugsgröße. Dafür muss die Runtime die Größe des Startwerts noch einmal bestimmen. [[PREV-06]]: „Der Startwert ist ein fauler Ausdruck ohne eigenen Zustand. Er wird nur berechnet, wenn ein Leser keinen vorigen Wert findet.“ Die Empfehlung rechnet nur seine Größe, nicht seine Texel; die Größe ist ein Wert der CPU (E10: „Zahl und Reihenfolge der Passes, Größen und Formate liegen auf der CPU.“). Gegen „nur“ steht sie trotzdem, wo die Größe des Startwerts an einem anderen Wert hängt, etwa an `(size-of quelle)`. E17 Regel 10 legt den Neubeginn schon nahe: „`:resize` an der Zelle ändert das, auch auf Neubeginn“.
+**F10, [[NR-83]]: [[RASTER-08]] gegen das Wort „Meldung“ in E9 Regel 14.** E9 Regel 14 (`korpus/befunde.md`, Gruppe NC, 30.11.2026): „`sample` filtert nur komponentenweise mischbare Typen, liest die Grundstufe; Mips nur mit `(mips a)`. Int, Bool, Enum: `texel` oder `:filter :nearest`. Typen mit eigener `Lerp`-Instanz: Meldung.“ [[RASTER-08]] ([[ADR-0058]]): „Ein Raster von Records ist ein Record aus Rastern: Ein Feld daraus ist ein Raster, und jede Rechnung, jede Randregel und jedes Format gilt Feld für Feld.“ Ein Record als Texel-Typ ist eine „feste Größe aus Zahlen“ ([[RASTER-31]]), und nach [[RASTER-08]] filtert `sample` ihn Feld für Feld, ohne die Instanz. „Meldung“ sagt nicht, ob es ein Fehler, eine Warnung oder ein Hinweis ist. E9 Regel 14 lässt sich auch anders lesen: Sie nennt die Typen mit eigener Instanz neben `Int`, `Bool` und Enums, also als Typen, die nicht „komponentenweise mischbar“ sind; dann spräche [[RASTER-47]] für Antwort 1, und „Meldung“ hieße Fehler. Die Empfehlung liest es so: Ein Record aus Zahlen ist komponentenweise mischbar, mit oder ohne Instanz; die Instanz sagt, wie `lerp` mischt, nicht, ob seine Felder mischbar sind. Sie lässt [[RASTER-08]] gelten und liest „Meldung“ als Hinweis. Für `Int`, `Bool` und Enums gilt [[GPU-40]] weiter, mit welcher Instanz auch immer; auch ein Programm, das `(instance Lerp Int …)` schreibt, bekommt dort `E-GPU-14`. Unter Antwort 1 hätte [[RASTER-08]] eine Ausnahme, unter Antwort 3 auch, und für Antwort 3 spräche [[RASTER-32]]: „Direkt passende Typen (Instanzen) gehen vor.“ Der Satz steht dort aber beim Liften über Raster (E9 Regel 7), nicht bei `sample`.
+
+**F11, [[NR-84]]: eine Wurzel, und ein Startwert, der „nur“ beim ersten Mal rechnet.** Von F11 hängt ab, wann F9 gilt: `:resize` sagt, wie eine Zelle umrechnet, F11, wann. Die Empfehlung gibt der Zelle bei einer neuen Bezugsgröße die Größe ihres Startwerts mit dieser neuen Bezugsgröße. Dafür muss die Runtime die Größe des Startwerts noch einmal bestimmen. [[PREV-06]]: „Der Startwert ist ein fauler Ausdruck ohne eigenen Zustand. Er wird nur berechnet, wenn ein Leser keinen vorigen Wert findet.“ Die Empfehlung rechnet nur seine Größe, nicht seine Texel; die Größe ist ein Wert der CPU (E10: „Zahl und Reihenfolge der Passes, Größen und Formate liegen auf der CPU.“). Gegen „nur“ steht sie trotzdem, wo die Größe des Startwerts an einem anderen Wert hängt, etwa an `(size-of quelle)`. E17 Regel 10 legt den Neubeginn schon nahe: „`:resize` an der Zelle ändert das, auch auf Neubeginn“. Die Empfehlung spricht nur vom Lauf ohne Swap, wie [[RASTER-60]] („auch ohne Swap“). Beim Swap rechnet E17 lebende Werte um (Regel 1: „Beim Swap werden lebende Werte umgerechnet“), auch ein „kleineres Raster“ (Regel 9); welche Größe eine Zelle nach einem Swap hat, der ihren Startwert ändert, sagt kein Text. Das gehört zum Swap: Dort hält das Modell an jedem Raster in einer Zelle am Kasten `gpu-state` an ([[69-swap]]), und dabei bleibt es.
 
 ## Die Fragen mit Karte
 
@@ -99,7 +101,7 @@ Die Notiz der Frage hat drei Antworten: 1 ein Raster des Typs und sonst ein Fehl
 
 Empfehlung (a): Sie liest [[DRAW-37]] und [[DRAW-38]], wie `generate` seinen Delegate liest: Das Raster hat den Typ dessen, was je Texel herauskommt. Unter (b) schreibt, wer ein Raster aus `Float` will, einen Record mit einem Feld und liest es heraus. Neue Sätze, Regeln DRAW-84 und DRAW-85 in 77-draw:
 
-> S1. Gibt `:fragment` eine Zahl, einen Vektor, ein `Bool` oder ein Enum, ist das Ziel ein Raster dieses Typs.
+> S1. Gibt `:fragment` eine Zahl, einen Vektor, ein `Bool` oder ein Enum ohne Payload, ist das Ziel ein Raster dieses Typs.
 
 > S2. Ein solches Raster mischt wie ein Feld seines Typs.
 
@@ -114,7 +116,7 @@ S2 holt [[DRAW-43]] und [[DRAW-44]] herüber, die von Feldern sprechen; deshalb 
 
 Empfehlung (a): Ein Raster trägt, was [[RASTER-50]] ein Format gibt. Ein Record in einem Record geht später, ohne dass ein Programm bricht; umgekehrt nicht. Neuer Satz, Regel DRAW-86:
 
-> S3. Hat der Record, den `:fragment` gibt, ein Feld, dessen Typ keine `Color`, keine Zahl, kein Vektor, kein `Bool` und kein Enum ist, ist es `E-ZEICHNEN-08`.
+> S3. Hat der Record, den `:fragment` gibt, ein Feld, dessen Typ keine `Color`, keine Zahl, kein Vektor, kein `Bool` und kein Enum ohne Payload ist, ist es `E-ZEICHNEN-08`.
 
 **Teil 3: `:depth true` und ein Feld `depth`, oder ein Wert ohne Namen.** Nach [[DRAW-48]] hätte das Ergebnis zwei Felder `depth`, und eine Zahl hätte keinen Namen.
 
@@ -197,7 +199,7 @@ Die Szene `szenen/malen.fuga` ruft es in einem `defop` ohne Island, `(defop male
 | A | an der Island, die es aufruft | nichts | die Striche haben die Größe von `wand`, dem ersten Ausgang von `main` | die Striche haben 640 × 360 Texel, die Größe des Tests |
 | B | am Text: ein `defop` im Wurzelmodul misst an `main`, eines in einem Modul ohne Island braucht `:size` oder `:into` | `E-GROESSE-02` in Zeile 13, auch wenn nichts es aufruft | startet nicht, weil `pinsel.fuga` dazugehört | ebenso |
 
-Unter B gibt man `zeichne-striche` ein Ziel, `[(ziel (Texture Color)) (strokes (List Stroke)) …]` mit `(draw-strokes strokes :into ziel …)`. Das Ziel kann aber auch `malen` nicht anlegen, denn `szenen/malen.fuga` hat ebenso keine Island; erst `show.fuga` kann `(fill (rel 1.0) (rgb 0.0 0.0 0.0 0.0))` schreiben und es durch `malen` hindurchreichen.
+Unter B gibt man `zeichne-striche` ein Ziel, `[(ziel (Texture Color)) (strokes (List Stroke)) …]` mit `(draw-strokes strokes :into ziel …)`. Das Ziel kann aber auch `malen` nicht anlegen, denn `szenen/malen.fuga` hat ebenso keine Island; erst `show.fuga` kann `(fill (rel 1.0) (rgba 0.0 0.0 0.0 0.0))` schreiben und es durch `malen` hindurchreichen.
 
 Kleine Programme dazu, aus der Notiz der Frage:
 
@@ -239,7 +241,7 @@ S16 folgt fast aus S14; ein eigener Satz ist er, weil das Modell heute genau dor
   :expect (golden "tests/golden/malen.png" :tolerance 0.01))
 ```
 
-Ein Test hat eine eigene Island ([[PURE-13]]: „außer im Körper einer Deklaration mit eigener Island (`Test … :run`)“), und `:size` gibt ihr die Bezugsgröße wie im Kopf einer Island. Was `Test` sonst nimmt, sagt die Bibliothek. Größen als Liste schreibt das Korpus auch an Geräten, `(VideoFormat :size [1920 1080] :fps 30)` in fünf Dateien und `(LedWall … :pixels [768 432] …)` in `28-ledraum`; ob dort eine Größe oder eine Liste steht, sagt ebenso die Bibliothek.
+Ein Test hat eine eigene Island ([[PURE-13]]: „außer im Körper einer Deklaration mit eigener Island (`Test … :run`)“), und NF Schritt 2 Nr. 12 (`nf-abschluss.md` Abschnitt 4, entschieden am 03.12.2026) sagt: „Ein `Test` ist eine eigene Island mit eigener Umgebung: `:with` liefert Ports, `:set` Controls, `:ticks` und `:tick-rate` die Zeit, `:size` die Bezugsgröße.“ Was `Test` sonst nimmt, sagt die Bibliothek. Größen als Liste schreibt das Korpus auch an Geräten, `(VideoFormat :size [1920 1080] :fps 30)` in fünf Dateien und `(LedWall … :pixels [768 432] …)` in `28-ledraum`; ob dort eine Größe oder eine Liste steht, sagt ebenso die Bibliothek.
 
 **Die Antworten und was sie aus dem Programm machen.**
 
@@ -249,7 +251,7 @@ Ein Test hat eine eigene Island ([[PURE-13]]: „außer im Körper einer Deklara
 | B | eine Liste aus zwei `Int` ist eine Größe, wo eine Größe erwartet wird | geht, wie es dasteht: 640 × 360 | `(generate [2 1] …)` gibt `2x1[1.0;1.0]` | entweder eine Größe, dann ist `[2 1]` je nach Stelle zweierlei, oder die Liste `[2 1]` |
 | C | eine Schreibweise im Leser: `640x360` | `E-TYP-09` in Zeile 9; richtig ist `:size 640x360` | `(generate 2x1 …)` gibt `2x1[1.0;1.0]` | eine Größe, die sich `2x1` schreibt |
 
-Unter jeder Antwort gibt `(generate (vox 2 1 1) (fn [p] 1.0))` wie heute `2x1x1[1.0;1.0]` ([[RASTER-20]]). In der Spezifikation schreiben zwei Beispiele entschiedener Regeln `:size [640 360]` im Kopf einer Island, [[RASTER-16]] und [[ISLAND-12]]; heute halten sie am Kasten `island-rasters` an, weil das Modell Bezugsgrößen nur von `main` kennt. Unter A und C ist dort `[640 360]` keine Größe. [[ADR-0058]] nennt dasselbe Programm in seinen Belegen; sein Text bleibt, er sagt, wo das Modell damals anhielt.
+Unter jeder Antwort gibt `(generate (vox 2 1 1) (fn [p] 1.0))` wie heute `2x1x1[1.0;1.0]` ([[RASTER-20]]). In der Spezifikation schreiben zwei Beispiele entschiedener Regeln `:size [640 360]` im Kopf einer Island, [[RASTER-16]] und [[ISLAND-12]]; heute halten sie am Kasten `island-rasters` an, weil das Modell Bezugsgrößen nur von `main` kennt. Unter A und C ist dort `[640 360]` keine Größe; siehe „Wurzeln und Konflikte“.
 
 **Empfehlung: Antwort A, mit dem Namen `pixels`.** Sie passt zu `vox`, ändert den Leser nicht und lässt eine Liste eine Liste ([[COLL-05]]). Den Namen nehme ich aus dem Korpus: `(pixels-of wand)` gibt dort die Größe eines Ausgangs in Pixeln (`38-ausfall`, `39-kalibrierung`, `28-ledraum`), und `LedWall` nennt seine Größe `:pixels`. `px` wäre kürzer, heißt aber schon die Lage eines Texels, `p.px` ([[RASTER-10]]). Willst du einen anderen Namen, sag ihn in Worten. Kostet: einen Namen und eine Zeile im Test. Unter B hinge an der Stelle, ob `[640 360]` eine Liste ist, und `(size-of r)` hätte keinen eigenen Wert; unter C käme eine Regel zum Lesen dazu, die eine Größe von jeder Zahl trennt.
 
@@ -259,7 +261,7 @@ Unter jeder Antwort gibt `(generate (vox 2 1 1) (fn [p] 1.0))` wie heute `2x1x1[
 
 > S18. In `(pixels x y)` zählt eine Seite unter 1 wie 1.
 
-> S19. Hinter `:size` im Kopf einer Island steht eine Größe mit zwei Achsen.
+> S19. Hinter `:size` im Kopf einer Island und an einem `Test` steht eine Größe mit zwei Achsen.
 
 > S20. Ein `(rel k)` hinter `:size` im Kopf einer Island ist `E-GROESSE-02`.
 
@@ -288,10 +290,12 @@ Im zweiten Programm zeichnet ein zweites Dreieck, `dreieck2` mit den Ecken (−1
 
 | Programm | 1: die Felder des Werts mischen, die übrigen bleiben | 2: jede Abweichung ist ein Fehler |
 | --- | --- | --- |
-| `(draw dreieck :into (generate (rel 1.0) (fn [p] 0.5)) :fragment (fn [f i] weiss))` | `E-ZEICHNEN-08` in Zeile 1: eine `Color` in ein Raster aus `Float` | ebenso |
+| `(draw dreieck :into (generate (rel 1.0) (fn [p] 0.5)) :fragment (fn [f i] weiss))` | `E-ZEICHNEN-08` in Zeile 1: eine `Color` in ein Raster aus `Float` (S10) | ebenso |
 | `(let [z (draw dreieck :depth true :fragment (fn [f i] (rgb 0.0 0.0 1.0)))]` `(draw dreieck2 :into z :fragment (fn [f i] weiss)))` | `(:depth 2x2[8.0;8.0|8.0;1000.0] :color 2x2[(0.625 0.625 1.0 1.0);(1.0 1.0 1.0 1.0)|(0.0 0.0 0.375 0.375);(0.625 0.625 0.625 0.625)])`: weiß über blau, die Tiefe des ersten Durchgangs bleibt | `E-ZEICHNEN-08` in Zeile 2; man schreibt `:depth true` oder zeichnet `:into z.color` |
-| `(defrecord Lage (color Color) (wet Float))` `(draw dreieck :into (draw dreieck :fragment (fn [f i] weiss)) :fragment (fn [f i] (Lage :color weiss :wet 0.5)))` | `E-ZEICHNEN-08` in Zeile 2: Das Ziel ist ein Raster aus `Color` und hat kein Feld `wet` | ebenso |
-| ein Ziel `(:color … :wet …)` aus `Lage` und ein Wert `weiss` | `color` mischt, `wet` bleibt | `E-ZEICHNEN-08` |
+| `(defrecord Lage (color Color) (wet Float))` `(draw dreieck :into (draw dreieck :fragment (fn [f i] weiss)) :fragment (fn [f i] (Lage :color weiss :wet 0.5)))` | `E-ZEICHNEN-08` in Zeile 2: Das Ziel ist ein Raster aus `Color`, kein Record, und der Wert ist keine `Color` (S10) | ebenso |
+| `(defrecord Lage (color Color) (wet Float))` `(let [z (draw dreieck :depth true :fragment (fn [f i] weiss))]` `(draw dreieck2 :into z :fragment (fn [f i] (Lage :color weiss :wet 0.5))))` | `E-ZEICHNEN-08` in Zeile 3: Das Ziel hat die Felder `depth` und `color`, aber kein `wet` (S9) | ebenso |
+| `(let [z (draw dreieck :depth true :fragment (fn [f i] weiss))]` `(draw dreieck2 :into z :fragment (fn [f i] 1.0)))` | `E-ZEICHNEN-08` in Zeile 2: eine Zahl in einen Record aus Rastern (S9) | ebenso |
+| ein Ziel `(:color … :wet …)` aus `Lage` und ein Wert `weiss` | `color` mischt, `wet` bleibt (S8) | `E-ZEICHNEN-08` |
 | `(let [z (draw dreieck :fragment (fn [f i] (rgb 0.0 0.0 1.0)))]` `(draw dreieck :into z :fragment (fn [f i] weiss)))` | wie heute: `2x2[(1.0 1.0 1.0 1.0);(0.375 0.375 0.609375 0.609375)|(0.375 0.375 0.609375 0.609375);(0.0 0.0 0.0 0.0)]` | ebenso |
 
 Im zweiten Programm ist das Feld `color` unter Antwort 1 genau das Raster, das `(draw dreieck2 :into z.color :fragment (fn [f i] weiss))` heute schon gibt. Die letzte Zeile rechnet das Modell schon heute; dort sagen beide Sätze dasselbe. In ihr mischt Weiß nur in die 6 von 16 Probepunkten, die Blau schon hat: 0.375 + 0.375 · 0.625 = 0.609375 in Blau und Deckung.
@@ -300,7 +304,7 @@ Im zweiten Programm ist das Feld `color` unter Antwort 1 genau das Raster, das `
 
 > S8. Ist das Ziel aus `:into` ein Record aus Rastern, mischt `draw` jedes Feld des Werts von `:fragment` in das Feld des Ziels gleichen Namens, eine `Color` in das Feld `color`, und die übrigen Felder des Ziels bleiben, wie sie sind.
 
-> S9. Hat ein Record aus Rastern als Ziel ein Feld des Werts von `:fragment` nicht oder mit einem anderen Typ, ist es `E-ZEICHNEN-08`.
+> S9. Ist das Ziel aus `:into` ein Record aus Rastern und fehlt ihm ein Feld, in das S8 mischt, oder hat es dieses mit einem anderen Typ, oder ist der Wert von `:fragment` weder ein Record noch eine `Color`, ist es `E-ZEICHNEN-08`.
 
 > S10. Ist das Ziel aus `:into` kein Record, ist ein Wert von `:fragment`, der nicht den Typ seiner Texel hat, `E-ZEICHNEN-08`.
 
@@ -313,12 +317,12 @@ Mit `:depth true` gelten [[DRAW-47]] bis [[DRAW-51]] wie bisher; S8 sagt dann nu
 | Programm | 1: ein Fehler | 2: jede Schicht dasselbe Bild |
 | --- | --- | --- |
 | `(draw dreieck :size (vox 2 2 1) :fragment (fn [f i] weiss))` | `E-ZEICHNEN-09` in Zeile 1 | `2x2x1[…]` mit dem Bild von `dreieck` |
-| `(draw dreieck :into (generate (vox 2 2 2) (fn [p] (rgb 0.0 0.0 0.0 0.0))) :fragment (fn [f i] weiss))` | `E-ZEICHNEN-09` in Zeile 1 | zwei Schichten mit demselben Bild |
+| `(draw dreieck :into (generate (vox 2 2 2) (fn [p] (rgba 0.0 0.0 0.0 0.0))) :fragment (fn [f i] weiss))` | `E-ZEICHNEN-09` in Zeile 1 | zwei Schichten mit demselben Bild |
 | `(draw dreieck :size (rel 1.0) :fragment (fn [f i] weiss))` | wie heute, `2x2[(1.0 1.0 1.0 1.0);…]` | ebenso |
 
 **Empfehlung: Antwort 1.** Volumen kommen in ein eigenes Paket, und dort kann ein Satz sie erlauben, ohne dass ein Programm bricht. Antwort 2 wäre ein Satz für etwas, das kein Programm des Korpus will. Neuer Satz, Regel DRAW-94:
 
-> S11. `draw` und `draw-strokes` zeichnen nur in ein Raster mit zwei Achsen; eine Größe aus `(vox …)` oder ein Ziel aus `:into` mit drei Achsen ist `E-ZEICHNEN-09`.
+> S11. `draw` und `draw-strokes` zeichnen nur in ein Raster mit zwei Achsen; eine Größe mit drei Achsen hinter `:size` oder ein Ziel aus `:into` mit drei Achsen ist `E-ZEICHNEN-09`.
 
 Der Befund steht in der Zeile des Aufrufs, wie `E-ZEICHNEN-02` ([[DRAW-23]]). Die Dimension steht beim Übersetzen fest, denn sie folgt aus dem Typ der Größe ([[RASTER-04]]).
 
@@ -389,7 +393,7 @@ Hält die Zelle einen Record mit mehreren Rastern, wie `fluid` in `17-rauch`, gi
 
 ### F10 [[NR-83]] `sample` mit Filter auf einem Typ mit eigener `Lerp`-Instanz
 
-**Was der Text sagt.** E9 Regel 14 und [[RASTER-08]] wie oben, unter „Wurzeln und Konflikte“. [[RASTER-47]]: „`sample` filtert nur komponentenweise mischbare Typen, liest die Grundstufe; Mips nur mit `(mips a)`.“ [[RASTER-49]] sagt, wie: „gemischt werden die Texel i und i + 1 als `a · (1 − f) + b · f`, alles in binary32“. [[GPU-40]] gibt `E-GPU-14` nur für „ein `sample` mit Filter auf einem Raster aus `Int`, `Bool` oder einem Enum“; die Zeile von kern 9.2 nennt nur diese. [[FADE-19]]: „Die Bibliothek hat das Interface `Lerp` aus kern 2 Nr. 6 mit einer Instanz für `Float`.“ [[LIB-40]]: „Die Bibliothek hat Instanzen von `Lerp` für `Vec2`, `Vec3` und `Color`, die je Komponente rechnen wie die für `Float`.“ Eine eigene Instanz kann ein Programm also nur für einen eigenen Typ schreiben, als Texel einen Record aus Zahlen.
+**Was der Text sagt.** E9 Regel 14 und [[RASTER-08]] wie oben, unter „Wurzeln und Konflikte“. [[RASTER-47]]: „`sample` filtert nur komponentenweise mischbare Typen, liest die Grundstufe; Mips nur mit `(mips a)`.“ [[RASTER-49]] sagt, wie: „gemischt werden die Texel i und i + 1 als `a · (1 − f) + b · f`, alles in binary32“. [[GPU-40]], mit dem Code `E-GPU-14`: „Ein `sample` mit Filter auf einem Raster aus `Int`, `Bool` oder einem Enum ist ein Fehler.“ Die Zeile von kern 9.2 nennt nur diese. [[FADE-19]]: „Die Bibliothek hat das Interface `Lerp` aus kern 2 Nr. 6 mit einer Instanz für `Float`.“ [[LIB-40]]: „Die Bibliothek hat Instanzen von `Lerp` für `Vec2`, `Vec3` und `Color`, die je Komponente rechnen wie die für `Float`.“ Eine eigene Instanz kann ein Programm also für einen eigenen Record schreiben, und für `Int`, `Bool` oder ein Enum, für die die Bibliothek keine hat ([[IFACE-05]] verbietet nur eine zweite); bei den drei gilt [[GPU-40]] weiter. Offen ist also der Record.
 
 Ein Farbton, der über 1 auf 0 zurückspringt; die eigene Instanz nimmt hier der Kürze halber den näheren Wert:
 
@@ -408,15 +412,15 @@ Bei 2 × 1 liegt (0.5, 0.5) genau zwischen den beiden Texeln, f = 0.5 in x und f
 | 2 (Empfehlung) | Feld für Feld, die Instanz gilt nicht | `gpu[(Ton :h 0.5 :s 1.0)]` | `W-HINWEIS-17` in Zeile 4 |
 | 3 | mit `lerp` der Instanz, je Richtung wie [[RASTER-49]] | `gpu[(Ton :h 0.1 :s 1.0)]`: in x `(lerp t0 t1 0.5)`, in y `(lerp x x 0.0)` | ein Hinweis in Zeile 4 |
 
-Ohne `instance` gibt dasselbe Programm unter jeder Antwort `gpu[(Ton :h 0.5 :s 1.0)]` ohne Befund. Mit `(derive Lerp Ton)` statt `instance` ebenso: `derive` schreibt die Instanz „feldweise“ (kern 2 Nr. 6, [[59-interfaces]]), wie `sample` filtert. `17-rauch` ändert sich unter keiner Antwort: Sein `advect` filtert über `(Volume t)` mit `:where [(Lerp t)]`, und `main` ruft es mit `Vec3` und `Float` ([[LIB-40]], [[FADE-19]]).
+Ohne `instance` gibt dasselbe Programm unter jeder Antwort `gpu[(Ton :h 0.5 :s 1.0)]` ohne Befund. Mit `(derive Lerp Ton)` statt `instance` ebenso: [[IFACE-07]] sagt „`derive` ist eine Umschreibung auf `instance`, feldweise, …“, und feldweise filtert auch `sample`. `17-rauch` ändert sich unter keiner Antwort: Sein `advect` filtert über `(Volume t)` mit `:where [(Lerp t)]`, und `main` ruft es mit `Vec3` und `Float` ([[LIB-40]], [[FADE-19]]).
 
 **Empfehlung: Antwort 2**, anders als die Notiz der Frage, die Antwort 1 empfiehlt. [[RASTER-08]] rechnet jede Rechnung über einem Raster aus Records Feld für Feld, und [[RASTER-47]] sagt, `sample` filtert „komponentenweise“; Antwort 2 nimmt beide wörtlich. E9 sagt bei `Int`, `Bool` und Enums, was man stattdessen schreibt, und kern 9.2 macht nur daraus einen Fehler; bei der eigenen Instanz sagt E9 „Meldung“. Der Hinweis sagt, was ein Mensch übersehen kann: dass seine Instanz hier nicht gilt. Wer sie will, liest die vier Texel mit `texel` und mischt selbst. Antwort 1 wäre die strengere; sie bricht kein Programm, lässt aber [[RASTER-08]] eine Ausnahme. Antwort 3 wäre die bequemere; sie ließe auf der GPU je Texel eine Funktion des Programms laufen, wo sonst die Hardware filtert, und machte von [[RASTER-08]] und [[RASTER-47]] eine Ausnahme. Neue Sätze, Regeln RASTER-74 und RASTER-75:
 
-> S26. Ein `sample` mit Filter auf einem Raster, für dessen Texel-Typ das Programm mit `instance` eine Instanz von `Lerp` schreibt, filtert Feld für Feld wie jedes andere und übergeht die Instanz.
+> S26. Ein `sample` mit Filter auf einem Raster aus Records, für deren Typ das Programm mit `instance`, nicht mit `derive`, eine Instanz von `Lerp` schreibt, filtert Feld für Feld wie jedes andere und übergeht die Instanz.
 
 > S27. Ein solches `sample` gibt den Hinweis `W-HINWEIS-17`.
 
-Unter Antwort 1 hieße der Satz „Ein `sample` mit Filter auf einem Raster, für dessen Texel-Typ das Programm mit `instance` eine Instanz von `Lerp` schreibt, ist `E-GPU-14`.“, unter Antwort 3 „…mischt mit `lerp` dieser Instanz, je Richtung in der Folge von [[RASTER-49]].“ Dasselbe gilt dann beim Umrechnen einer Zelle ([[RASTER-58]]), das mit `sample` liest.
+Antwort 2 der Notiz nennt den Befund eine Warnung; ein Code mit `W` ist eine Warnung oder ein Hinweis (Glossar „Befund“), und ich nehme die Art `HINWEIS`, weil das Programm nichts falsch macht. Unter Antwort 1 hieße der Satz „Ein `sample` mit Filter auf einem Raster aus Records, für deren Typ das Programm mit `instance`, nicht mit `derive`, eine Instanz von `Lerp` schreibt, ist `E-GPU-14`.“, unter Antwort 3 „…mischt mit `lerp` dieser Instanz, je Richtung in der Folge von [[RASTER-49]].“ Dasselbe gilt dann beim Umrechnen einer Zelle ([[RASTER-58]]), das mit `sample` liest.
 
 ### F11 [[NR-84]] Wann sich die Größe eines Rasters in einer Zelle ändert
 
@@ -434,15 +438,15 @@ Programm C ist der Fall, den [[RASTER-60]] meint; dort sagen alle drei dasselbe.
 
 **Empfehlung: Antwort 2.** Sie lässt [[RASTER-24]] und [[RASTER-25]] für jede Größe gelten, die der Text ändert, und [[RASTER-60]] für eine neue Bezugsgröße. Sie hält die Vorgabe aus E17: Eine Auflösung, die unter Last wechselt, fasst keine Zelle an; wer das versucht, bekommt einen Ausdruck, der scheitert, statt eines Bildes, das mit jedem Wechsel unschärfer wird. Antwort 1 ließe zwei Größen, die nicht zusammenpassen, je nach Herkunft einmal scheitern und einmal umrechnen, versteckt gegen [[RASTER-25]]. Antwort 3 rechnet einen Startwert in jedem Tick, der nach [[PREV-01]] nur beim ersten Mal gilt. Für die neue Größe unter Antwort 2 siehe „Wurzeln und Konflikte“. Neue Sätze, Regeln RASTER-76 und RASTER-77:
 
-> S28. Die Größe eines Rasters in einer Zelle ändert sich nur, wenn sich die Bezugsgröße ihrer Island ändert.
+> S28. Ohne Swap ändert sich die Größe eines Rasters in einer Zelle nur, wenn sich die Bezugsgröße ihrer Island ändert.
 
-> S29. Dann liest `prev` jedes Raster der Zelle in der Größe, die es im Startwert mit der neuen Bezugsgröße hat.
+> S29. Dann liest `prev` in diesem Tick jedes Raster der Zelle in der Größe, die es im Startwert in diesem Tick hätte.
 
 Hat das Raster im Startwert eine Größe, die nicht an der Bezugsgröße hängt, etwa `(vox 96 96 96)` in `17-rauch` oder `(pixels 640 360)`, ändert S29 nichts. Unter Antwort 1 hieße der Satz „Trifft ein Raster aus einer Zelle in einem Texel-Operator auf eines derselben Dimension und anderer Größe, nimmt es dessen Größe an.“, unter Antwort 3 „In jedem Tick hat ein Raster in einer Zelle die Größe, die es im Startwert in diesem Tick hätte.“
 
 ## Neue Codes
 
-- `E-ZEICHNEN-08`: Der Wert von `:fragment` passt nicht zum Ziel: ein Feld, das kein Raster trägt (S3), ein Feld `depth` oder ein Wert ohne Namen mit `:depth true` (S4, S5), ein Feld, das das Ziel aus `:into` nicht hat oder anders hat, oder ein Wert, der nicht zu einem Ziel ohne Felder passt (S9, S10). Unter Antwort B von F1 Teil 4 auch ein Wert von `:fragment` an `draw-strokes`, der keine `Color` ist.
+- `E-ZEICHNEN-08`: Der Wert von `:fragment` passt nicht zum Ziel: ein Feld, das kein Raster trägt (S3), ein Feld `depth` oder ein Wert ohne Namen mit `:depth true` (S4, S5), ein Feld, das das Ziel aus `:into` nicht hat oder anders hat, ein Wert, der weder Record noch `Color` ist, auf einem Record aus Rastern, oder ein Wert, der nicht zu einem Ziel ohne Felder passt (S9, S10). Unter Antwort B von F1 Teil 4 auch ein Wert von `:fragment` an `draw-strokes`, der keine `Color` ist.
 - `E-ZEICHNEN-09`: `draw` oder `draw-strokes` in ein Raster mit drei Achsen (S11).
 - `E-ZEICHNEN-10`: ein anderes Keyword hinter `:blend` (S12).
 - `E-GROESSE-03`: ein anderer Wert hinter `:resize`, oder `:resize` an einer Zelle ohne Raster (S25).
@@ -463,9 +467,9 @@ Hat das Raster im Startwert eine Größe, die nicht an der Bezugsgröße hängt,
 ## Belege
 
 - Gelesen: die elf Fragen in `docs/spec/`; [[ADR-0058]], [[ADR-0079]], [[ADR-0080]], [[ADR-0092]], [[ADR-0094]] (Entscheidung, Karten, Nachträge); die Regeln [[DRAW-21]] bis [[DRAW-24]], [[DRAW-37]] bis [[DRAW-51]], [[DRAW-54]] bis [[DRAW-59]], [[DRAW-69]], [[DRAW-72]], [[RASTER-04]], [[RASTER-08]] bis [[RASTER-12]], [[RASTER-15]] bis [[RASTER-25]], [[RASTER-31]], [[RASTER-32]], [[RASTER-42]] bis [[RASTER-50]], [[RASTER-57]] bis [[RASTER-61]], [[GPU-07]], [[GPU-16]], [[GPU-17]], [[GPU-23]], [[GPU-24]], [[GPU-29]], [[GPU-40]], [[CAM-06]], [[CAM-08]], [[COLL-05]], [[FADE-19]], [[LIB-40]], [[IFACE-03]], [[PREV-01]], [[PREV-06]], [[PURE-13]], [[TYPE-04]] und die Zusagen [[ZS-10]], [[ZS-20]] bis [[ZS-26]]; `kern.md` 6 und 9.2; E9, E10, E12 und E17 in `korpus/befunde.md`; das Dokument `zeichnen-in-3d.md`.
-- Korpus: `python model/spec.py run` an `korpus/neu/15-strich-leben.fuga` (hält an [[NR-01]] in Zeile 116), `korpus/projekt/lib/pinsel.fuga` (an [[NR-06]] in Zeile 13), `korpus/projekt/tests/szenen.fuga` (an `library`, `Operator Test`), `korpus/neu/17-rauch.fuga`, `korpus/38-ausfall.fuga` und `korpus/07-szenen.fuga` (an keiner der elf). Die übrigen Stellen am Text, mit der Suche oben: `draw-strokes` in `01-julia`, `07-szenen`, `15-strich-leben` (alt und neu), `38-ausfall`, `SZ-16`, `pinsel` und den Fehlerkorpus-Dateien `F05` und `F17`, nie in einem GPU-Körper; ein `prev` über einem Raster in `19-fehler`, `29-springen`, `20a`, `20b`, `38-ausfall`, `40-modell`, `16-abend` (alt und neu), `F07`, `SZ-05`, `SZ-06`, `SZ-07`, `projekt/lib/fx` und, über einen Record, `17-rauch`.
+- Korpus: `python model/spec.py run` an `korpus/neu/15-strich-leben.fuga` (hält an [[NR-01]] in Zeile 116), `korpus/projekt/lib/pinsel.fuga` (an [[NR-06]] in Zeile 13), `korpus/15-strich-leben.fuga` (an [[NR-01]] in Zeile 115), `korpus/projekt/tests/szenen.fuga` (an `library`, `Operator Test`), `korpus/neu/17-rauch.fuga`, `korpus/38-ausfall.fuga` und `korpus/07-szenen.fuga` (an keiner der elf). Die übrigen Stellen am Text, mit der Suche oben: `draw-strokes` in `01-julia`, `07-szenen`, `15-strich-leben` (alt und neu), `38-ausfall`, `SZ-16`, `pinsel` und den Fehlerkorpus-Dateien `F05` und `F17`, nie in einem GPU-Körper; ein `prev` über einem Raster in `19-fehler`, `29-springen`, `20a`, `20b`, `38-ausfall`, `40-modell`, `16-abend` (alt und neu), `F07`, `SZ-04` (Modul), `SZ-05`, `SZ-06`, `SZ-07`, `projekt/lib/fx` und, über einen Record, `06-reaktion`, `SZ-09` und `17-rauch` (alt und neu).
 - Am Modell auf c2fef68 gerechnet, mit `picture` aus [[76-camera]] bei 2 × 2: das Bild von `dreieck` und `dreieck2` in Weiß; F1 Teil 1 an Nachbarn, die die Zahl in ein Feld eines Records legen und es herauslesen, `(let [r (draw dreieck :fragment (fn [f i] (V :v 1.0)))] r.v)`, ebenso für `Vec2` und für `Int` mit `:blend :replace` und mit `:over` (`E-ZEICHNEN-03`); F1 Teil 3 mit dem Feld `tiefe`; F1 Teil 4 der Strich mit `:fragment` `(rgb 0.5 0.5 0.5)`, dessen Kanal r die Nässe ist (0.25), und mit `(rgb 0.0 1.0 0.0)`; F3 der erste Durchgang mit Tiefe und `(draw dreieck2 :into z.color …)`; F9 und F11 mit `resized` aus [[RASTER-58]] (`2x1[0.25;0.75]` und `2x1[1.0;1.0]` auf 4 × 1) und `(generate (rel 1.0) (fn [p] p.uv.x))` bei 4 × 1; F10 `(sample … (vec2 0.5 0.5))` über `0.9` und `0.1` bei 2 × 1 (0.5, auch in binary32 genau). Von Hand: F8, die Werte unter den Antworten, die das Modell nicht rechnet, und F10 unter Antwort 3.
-- Die Nummern DRAW-84 bis DRAW-96 und RASTER-62 bis RASTER-77 sind die nächsten freien auf `main` bei c2fef68 und in keinem offenen Zweig vergeben (Pull Request 319 nimmt PREV-13). Die Codes `E-ZEICHNEN-08` bis `E-ZEICHNEN-10`, `E-GROESSE-03`, `E-GPU-16` und `W-HINWEIS-17` sind frei. ADR-0099 nimmt Ports und Controls (Pull Request 319), ADR-0100 Typen-Restcodes (Pull Request 316), ADR-0101 bis ADR-0103 die Arbeit an den Prüfzeiten (Pull Requests 321 und 333, Issue #320); dieses Paket nimmt ADR-0104.
+- Die Nummern DRAW-84 bis DRAW-96 und RASTER-62 bis RASTER-77 sind die nächsten freien auf `main` bei c2fef68 und in keinem offenen Zweig vergeben (Pull Request 319 nimmt PREV-13). Die Codes `E-ZEICHNEN-08` bis `E-ZEICHNEN-10`, `E-GROESSE-03`, `E-GPU-16` und `W-HINWEIS-17` sind frei. ADR-0099 nimmt Ports und Controls (Pull Request 319), ADR-0100 Typen-Restcodes (Pull Request 316), ADR-0101 bis ADR-0103 die Arbeit an den Prüfzeiten (Pull Requests 321, 333 und 335, Issue #320); dieses Paket nimmt ADR-0104.
 
 ## Was nicht in dieses Paket kommt
 
