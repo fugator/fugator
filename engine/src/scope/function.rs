@@ -127,7 +127,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 None => {
                     bound.insert(text, (binding, 1));
                 }
-                // FN-07 and DEFOP-10 speak of a `fn` and a `defop`, no rule of a method.
+                // FN-07 and DEFOP-10 speak of a `fn` and a `defop`. That a method has the finding
+                // too says IFACE-18, which the model of `spec-commit` does not have yet.
                 Some((first, _)) if method => {
                     self.out.bindings[*first].twice = Some(binding);
                     self.out.bindings[binding].twice = Some(*first);

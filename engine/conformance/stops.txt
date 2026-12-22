@@ -1,5 +1,4 @@
 number of findings #342
-line of a finding #342
 code of a finding #362
 type of a start value #362
 findings on prev and if #362
@@ -9,9 +8,22 @@ findings on names #357
 condition of reset-when #373
 findings on reset-when, every-when and entered? #373
 code of a finding at reset-when or every-when #373
+line of a reading error #330
+line of a finding #342
+holes #346
+field path without a name #346
+rewrites #362
+NR-88 #362
 findings on fn and defop #434
 default that is no literal #435
 chain beside a bound head of a rewrite #435
+findings on records, match and interfaces #456
+NR-41 #456
+NR-90 #456
+NR-94 #456
+NR-96 #456
+keyword as the value of a field #457
+prev on a field path #312
 collections #322
 for-each #322
 islands #324
@@ -24,6 +36,7 @@ modules #325
 versions #325
 stored #325
 transitions #325
+swap #325
 library #326
 gpu #327
 rasters #327

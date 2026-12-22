@@ -5,7 +5,8 @@
 //! The reason to stop here is [`RECORD_FINDINGS`]: which instance a use takes where the type
 //! parameter stands in no parameter and not in the result, or where an interface of the program is
 //! named like one of the library, and what a method of an instance says of a type variable of its
-//! own (#456).
+//! own (#456). The first is an error of the definition by IFACE-19, which the model of
+//! `spec-commit` does not have yet.
 
 use std::collections::HashSet;
 
