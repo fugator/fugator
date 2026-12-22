@@ -116,6 +116,15 @@ Ein eigener Record desselben Namens verdeckt den der Bibliothek ([[MOD-30]]), wi
 (let [q (Quat :a 0.5 :b 1.0)] q.a)
 ```
 
+Verdeckt ist nur der Name: Was `pose` gibt, ist weiter die Pose der Bibliothek, auch neben einem eigenen Record, der `Pose` heißt:
+
+```fuga clean value=1.5
+(defrecord Pose (a Float))
+(let [e (pose)
+      f (Pose :a 0.5)]
+  (+ e.scale f.a))
+```
+
 Ebenso ein eigenes Enum; seine Werte haben keine Felder ([[REC-04]]):
 
 ```fuga finding=E-TYP-11@2
