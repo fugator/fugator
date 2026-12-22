@@ -178,6 +178,8 @@ pub fn shown_value(value: &Value) -> String {
         }
         Value::Keyword(text) => text.clone(),
         Value::Unit => "()".to_string(),
+        Value::ShowTime(units) => format!("(ShowTime {units})"),
+        Value::Duration(units) => format!("(Duration {units})"),
         // Events as the model shows them: its values between bars.
         Value::Events(values) => {
             let values: Vec<String> = values.iter().map(shown_value).collect();

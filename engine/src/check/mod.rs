@@ -13,6 +13,7 @@
 //! - [`defop`]: definitions and their calls (`52-defop`);
 //! - [`effect`]: `send`, `(nothing)` and `when` (`62-effects`);
 //! - [`island`] and [`port`]: `defisland`, readers of ports and events (`60-islands`, `61-ports`);
+//! - [`time`]: times, `seconds` and `cycle` (`74-time`);
 //! - [`types`]: the types themselves, and how two become one;
 //! - [`later`]: what can only be told once every type that is fixed is known.
 //!
@@ -58,6 +59,7 @@ mod operators;
 mod port;
 mod renew;
 mod state;
+mod time;
 mod types;
 
 use std::collections::{HashMap, HashSet};
@@ -352,6 +354,8 @@ impl Checker<'_, '_> {
             Role::Island(island) => self.check_island(*island),
             Role::Read(read) => self.check_read(id, *read),
             Role::Count(of) => self.check_count(*of),
+            Role::Moment(moment) => self.check_moment(id, *moment),
+            Role::Timed(timed) => self.check_timed(id, *timed),
         }
     }
 

@@ -20,6 +20,10 @@ pub(super) enum Type {
     Keyword,
     /// The type of an expression before the last of a body (LET-12).
     Unit,
+    /// A point of show time (TIME-02).
+    ShowTime,
+    /// A span of show time (TIME-02).
+    Duration,
     /// The events of a port, of values of this type (PORT-05).
     Events(Element),
     /// One made of others: this one of [`Types::shapes`].

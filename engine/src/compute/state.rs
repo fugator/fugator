@@ -23,7 +23,7 @@ impl Walk<'_, '_, '_> {
         let (instance, _) = at;
         let (place, mut needs) = match target {
             Target::Name(used) => ((instance, self.cell_name(used)), Vec::new()),
-            Target::Expression(k) => (at, Task::each(instance, [k], active)),
+            Target::Expression(k) | Target::Given(k) => (at, Task::each(instance, [k], active)),
         };
         // The start value only where no value is held (PREV-06).
         if let Some(start) = start {
@@ -49,7 +49,7 @@ impl Walk<'_, '_, '_> {
                 let name = self.cell_name(used);
                 (self.owner(instance, name), name)
             }
-            Target::Expression(k) => {
+            Target::Expression(k) | Target::Given(k) => {
                 let written = self.computed((instance, k)).clone();
                 self.written.push((at, written));
                 at

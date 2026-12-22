@@ -34,7 +34,7 @@ impl Checker<'_, '_> {
         // once every expression has its type.
         let target_node = match target {
             Target::Name(used) => self.scoped.uses[used].node,
-            Target::Expression(k) => k,
+            Target::Expression(k) | Target::Given(k) => k,
         };
         let mut node = Node {
             given: Given::Spoiled(None),
@@ -127,7 +127,7 @@ impl Checker<'_, '_> {
         let line = nodes[id].line;
         let (mut cell, of) = (self.known[id], self.known[start]);
         let (written, target_node) = match target {
-            Target::Expression(k) => (self.known[k], k),
+            Target::Expression(k) | Target::Given(k) => (self.known[k], k),
             Target::Name(used) => {
                 let used = &scoped.uses[used];
                 let expression = scoped.bindings[used.binding].expression;
@@ -145,6 +145,7 @@ impl Checker<'_, '_> {
         let before = self.faults.len();
         if let Item::Leaf(text) = nodes[target_node].item
             && leaf::kind(text) == Kind::FieldPath
+            && !matches!(target, Target::Given(_))
         {
             // No type the engine has holds a field (REC-04).
             match written.given {

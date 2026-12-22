@@ -27,6 +27,10 @@ pub(crate) enum Data {
     Function(Vec<Function>),
     /// The one value of the type `Unit` (EFFECT-03).
     Unit(Vec<()>),
+    /// Points of show time, in its units (TIME-02).
+    ShowTime(Vec<i128>),
+    /// Spans of show time, in its units (TIME-02).
+    Duration(Vec<i64>),
     /// The events that a tick reads from a port, in their order (PORT-05).
     Events(Vec<Vec<Value>>),
 }
@@ -42,6 +46,8 @@ pub(crate) struct Function {
     /// instance.
     pub(crate) branch: Option<(usize, usize)>,
     pub(crate) reader: Option<(usize, usize)>,
+    /// The innermost `every-when` in whose body it stands, for `tick-dt` (EVERY-07).
+    pub(crate) slower: Option<(usize, usize)>,
 }
 
 /// The code of a function value.
@@ -90,6 +96,8 @@ impl Column {
             Value::String(x) => Data::String(vec![x.clone(); lanes]),
             Value::Keyword(x) => Data::Keyword(vec![x.clone(); lanes]),
             Value::Unit => Data::Unit(vec![(); lanes]),
+            Value::ShowTime(x) => Data::ShowTime(vec![*x; lanes]),
+            Value::Duration(x) => Data::Duration(vec![*x; lanes]),
             Value::Events(x) => Data::Events(vec![x.clone(); lanes]),
         };
         Column::new(data, active.to_vec())
@@ -138,6 +146,8 @@ impl Column {
             Data::Keyword(_) => of!(Keyword),
             Data::Function(_) => of!(Function),
             Data::Unit(_) => of!(Unit),
+            Data::ShowTime(_) => of!(ShowTime),
+            Data::Duration(_) => of!(Duration),
             Data::Events(_) => of!(Events),
         };
         Column::new(data, active.to_vec())
@@ -176,6 +186,8 @@ impl Column {
             Data::String(v) => Value::String(v[lane].clone()),
             Data::Keyword(v) => Value::Keyword(v[lane].clone()),
             Data::Unit(_) => Value::Unit,
+            Data::ShowTime(v) => Value::ShowTime(v[lane]),
+            Data::Duration(v) => Value::Duration(v[lane]),
             Data::Events(v) => Value::Events(v[lane].clone()),
             Data::Function(_) => unreachable!("the checker lets no function be a value of main"),
         }

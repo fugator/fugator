@@ -204,6 +204,7 @@ fn turn(
         k,
         clock: island.clock,
         samples: island.samples,
+        exact: matches!(island.owner, Owner::Island(index) if scoped.outside.islands[index].exact),
         elements: &checked.elements,
         post,
     };

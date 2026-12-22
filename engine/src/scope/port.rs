@@ -556,7 +556,7 @@ fn starts_in_heads(
                     // A name of the program that is written like such a call.
                     return Err(SIGNATURES);
                 }
-                free &= !outside && !matches!(role, Role::Entered { .. });
+                free &= !outside && !matches!(role, Role::Entered { .. } | Role::Moment(_));
             }
             if !free {
                 found.push(finding("E-FREI-01", tree.nodes()[entry.node].line));

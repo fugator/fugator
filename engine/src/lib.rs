@@ -27,6 +27,7 @@ mod part;
 mod port;
 pub mod read;
 mod scope;
+mod time;
 
 /// The code of a text that cannot be read (READ-04, READ-05, READ-10, READ-17, READ-19).
 const UNREADABLE: &str = "E-READ-01";
@@ -141,6 +142,10 @@ pub enum Value {
     Keyword(String),
     /// The one value of the type `Unit` (EFFECT-03).
     Unit,
+    /// A point of show time, in units of 1/254016000000 second (TIME-02, ISLAND-01).
+    ShowTime(i128),
+    /// A span of show time, in the same units (TIME-02).
+    Duration(i64),
     /// The events that a tick reads from a port, in their order (PORT-05).
     Events(Vec<Value>),
 }

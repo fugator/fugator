@@ -86,6 +86,7 @@ impl Walk<'_, '_, '_> {
                 .collect();
             self.since.insert(at, since);
         }
+        self.add_up(at, active, &runs);
         self.runs.insert(at, runs);
         true
     }

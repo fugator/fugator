@@ -341,11 +341,18 @@ pub(crate) struct Turn<'r> {
     pub(crate) clock: Clock,
     /// It computes on the sample clock.
     pub(crate) samples: bool,
+    /// It has `:replicate :exact` (ISLAND-28).
+    pub(crate) exact: bool,
     pub(crate) elements: &'r [(Element, bool)],
     pub(crate) post: &'r mut Post,
 }
 
 impl Turn<'_> {
+    /// `tick-dt` of the island (ISLAND-27, ISLAND-28).
+    pub(crate) fn tick_dt(&self) -> i128 {
+        self.clock.tick_dt(self.k, self.exact)
+    }
+
     /// What the tick reads from a port, none where that is the start value (PORT-04, PORT-05).
     pub(crate) fn read(
         &self,

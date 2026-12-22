@@ -41,7 +41,7 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         "defrecord" | "defenum" | "with" => "records",
         "match" => "match",
         "definterface" | "instance" | "derive" => "interfaces",
-        "defisland" | "tick-rate" => "islands",
+        "defisland" => "islands",
         "port" | "control" | "Control" => "ports",
         "xfade" | "lerp" | "retain" => "transitions",
         "list" | "range" | "bounded" | "pool" | "count" | "append" | "filter" | "iterate"
@@ -62,7 +62,8 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "distance" | "normalize" | "Some" | "None" | "or-else" | "first" | "last"
         | "remove-where" | "update-where" | "flatten" | "take" | "take-last" | "drop-last"
         | "find" | "find-last" | "is" | "merge" => LIBRARY,
-        "seconds" | "cycle" | "now" | "tick-dt" => "time",
+        // Called where it is a value, or a function named as one.
+        "seconds" | "cycle" | "now" | "tick-dt" | "tick-rate" => LIBRARY,
         "new-id" | "id-of" | "event-id" | "hash" | "hash-float" | "random" | "random2"
         | "random3" => "identity",
         "camera" => "camera",

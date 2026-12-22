@@ -13,6 +13,7 @@
 //! - [`effect`]: `send`, `emit`, `output`, `(nothing)` and `when` (`62-effects`);
 //! - [`island`]: `defisland` (`60-islands`);
 //! - [`port`]: `port`, and what goes in and out of an island (`61-ports`);
+//! - [`time`]: `now`, `tick-dt`, `tick-rate`, `seconds` and `cycle` (`74-time`);
 //! - [`eager`]: which bindings a tick computes though nobody reads them (`INCR-01`, `INCR-27`).
 //!
 //! The walk is in reading order and keeps its own stack, so that no program, however deep, makes
@@ -32,6 +33,7 @@ mod port;
 mod purity;
 mod renew;
 mod state;
+mod time;
 
 use std::collections::{HashMap, HashSet};
 
@@ -44,6 +46,7 @@ use crate::op::Op;
 use crate::part;
 use crate::port::Outside;
 use crate::read::{Bracket, Item, Tree};
+use crate::time::{Moment, Timed};
 use defop::Header;
 use effect::Effects;
 use purity::Named;
@@ -183,6 +186,11 @@ pub(crate) enum Role {
     Read(usize),
     /// `(count e)` over the events that `e` gives.
     Count(usize),
+    /// `now`, `tick-dt` or `tick-rate` (TIME-03, TIME-04, ISLAND-30), also at the head of a field
+    /// path.
+    Moment(Moment),
+    /// A call of `seconds` or `cycle` over the other children (TIME-09, TIME-12).
+    Timed(Timed),
     /// A `defisland` on the top level: this one of [`Outside::islands`].
     Island(usize),
     /// A `defop` on the top level: this one of [`Scoped::defops`]. It gives no value and is no
@@ -217,6 +225,9 @@ pub(crate) enum Target {
     Name(usize),
     /// Any other expression: the cell is at the place of the `prev` (PREV-02).
     Expression(usize),
+    /// The name at this node, which the language gives a value: the model does not know where its
+    /// cell is (box `time-values`).
+    Given(usize),
 }
 
 /// A name a `let` binds.
@@ -299,6 +310,9 @@ pub(crate) struct Scoped {
     cell_names: Vec<Option<usize>>,
     /// The `defop` on the top level, in reading order.
     pub(crate) defops: Vec<Defop>,
+    /// For each node the innermost `every-when` in whose body it stands, also through a `fn`; empty
+    /// where the program does not read the time (EVERY-07).
+    pub(crate) slower: Vec<Option<usize>>,
     /// The islands and declarations on the top level, and the `defop` there that are not read: no
     /// expressions of `main` either (TICK-03, TICK-05).
     unread: HashSet<usize>,
@@ -525,6 +539,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.port_form(node, children, context);
                 Ok(())
             }
+            _ if self.is_timed(node, head) => {
+                self.children(node, &children[1..], context);
+                Ok(())
+            }
             "count" if self.counts_events(node, children) => {
                 self.children(node, &children[1..], context);
                 Ok(())
@@ -599,8 +617,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Ok(())
             }
             None if self.defined.contains_key(name) => self.bare_name(node, name, text, context),
-            // What a name means that nothing binds, the part of its name says.
-            None => Err(part::of_head(name)),
+            // What a name means that nothing binds, the language or the part of its name says.
+            None => self.given_name(node, name),
         }
     }
 
@@ -654,6 +672,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
             ends: Vec::new(),
             cell_names: Vec::new(),
             defops: Vec::new(),
+            slower: Vec::new(),
             unread: HashSet::new(),
         },
         frames: Vec::new(),
@@ -692,7 +711,8 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
     } else {
         hints::add(tree, &mut walk.out);
     }
-    hints::add_elsewhere(tree, &mut walk.out);
+    let hinted = hints::add_elsewhere(tree, &mut walk.out);
+    time::add(tree, &mut walk.out, &hinted);
     walk.out.eager = eager::eager(tree, &walk.out);
     walk.out.cell_names = vec![None; count];
     for binding in walk.out.bindings.iter().filter(|binding| binding.looked) {

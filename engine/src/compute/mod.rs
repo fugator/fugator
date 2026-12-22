@@ -13,6 +13,7 @@
 //! - [`defop`]: calls of a `defop` (`52-defop`);
 //! - [`effect`]: `send` and `(nothing)` (`62-effects`);
 //! - [`port`]: readers of ports and `count` over events (`61-ports`);
+//! - [`time`]: `now`, `tick-dt`, `tick-rate`, `seconds` and `cycle` (`74-time`);
 //! - [`instances`]: the instances that calls make;
 //! - [`cells`]: the state between two ticks.
 //!
@@ -36,6 +37,7 @@ mod operators;
 mod port;
 mod renew;
 mod state;
+mod time;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -98,6 +100,9 @@ struct Walk<'t, 'a, 'r> {
     /// For an `every-when` that runs, the lanes whose context was entered since its last run
     /// (ENTER-08).
     since: BTreeMap<Key, Vec<bool>>,
+    /// For an `every-when` that is active, the show time since its last run in each lane, which is
+    /// `tick-dt` in its body (EVERY-07).
+    lengths: BTreeMap<Key, Vec<i128>>,
     /// For a call, the instance it calls.
     called: BTreeMap<Key, usize>,
     /// For a reader what it reads; none where that is its start value.
@@ -141,6 +146,7 @@ pub(crate) fn tick(
         runs: BTreeMap::new(),
         entering: BTreeMap::new(),
         since: BTreeMap::new(),
+        lengths: BTreeMap::new(),
         called: BTreeMap::new(),
         read: BTreeMap::new(),
         acts: Vec::new(),
@@ -228,7 +234,9 @@ impl<'t> Walk<'t, '_, '_> {
     fn needs(&self, at: Key, active: &[bool]) -> Vec<Task> {
         let (instance, id) = at;
         match &self.scoped.roles[id] {
-            Role::Operator(_) => Task::each(instance, self.arguments(id).iter().copied(), active),
+            Role::Operator(_) | Role::Timed(_) => {
+                Task::each(instance, self.arguments(id).iter().copied(), active)
+            }
             Role::Name(used) => Task::each(instance, [self.expression(*used)], active),
             Role::Body { bound, body } => self.needs_of_a_body(instance, bound, body, active),
             Role::If {
@@ -277,18 +285,20 @@ impl<'t> Walk<'t, '_, '_> {
                 self.compute_entered(instance, *branch, *reader, active)
             }
             Role::Fn { branch, reader, .. } => {
-                self.compute_function(instance, Code::Fn(id), *branch, *reader, active)
+                self.compute_function(at, Code::Fn(id), *branch, *reader, active)
             }
             Role::Bare {
                 defop,
                 branch,
                 reader,
-            } => self.compute_function(instance, Code::Defop(*defop), *branch, *reader, active),
+            } => self.compute_function(at, Code::Defop(*defop), *branch, *reader, active),
             Role::Call { .. } | Role::Apply(_) => self.compute_called(at, active),
             Role::Nothing => self.compute_nothing(active),
             Role::Send { value, goal } => self.compute_send(at, *value, *goal, active)?,
             Role::Read(read) => self.compute_read(at, *read, active)?,
             Role::Count(of) => self.compute_count((instance, *of), active)?,
+            Role::Moment(moment) => self.compute_moment(at, *moment, active)?,
+            Role::Timed(timed) => self.compute_timed(at, *timed, active)?,
             _ => unreachable!("the checker passes no other expression"),
         })
     }

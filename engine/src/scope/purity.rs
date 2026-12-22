@@ -96,6 +96,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 around.retain(|&(f, _)| node < self.out.ends[f]);
                 let outside = around.last().and_then(|&(_, branch)| branch);
                 match self.out.roles[node] {
+                    // Where its cell is, the model does not know.
+                    Role::Prev {
+                        target: Target::Given(_),
+                        ..
+                    } => {}
                     Role::Prev { .. } | Role::EveryWhen { .. } | Role::Pulse(_) => cells = true,
                     Role::Fn { branch, .. } => around.push((node, branch.or(outside))),
                     // DEFOP-19: in an own branch it is state, also behind a `fn` (FN-02).
@@ -251,7 +256,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                         }
                         true
                     }
-                    Role::Prev { .. } | Role::EveryWhen { .. } => true,
+                    Role::Prev { target, .. } => !matches!(target, Target::Given(_)),
+                    Role::EveryWhen { .. } => true,
                     Role::Pulse(_) => true,
                     Role::Fn { branch, .. } => {
                         around.push((node, branch.or(outside)));

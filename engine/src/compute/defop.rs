@@ -21,7 +21,7 @@ impl Walk<'_, '_, '_> {
         (branch, reader): (Option<usize>, Option<usize>),
         active: &[bool],
     ) -> Result<bool, &'static str> {
-        let (instance, _) = at;
+        let (instance, id) = at;
         let missing = |k: usize| !self.is_default(defop, k) && self.column((instance, k)).is_none();
         if args.iter().any(|&k| missing(k)) {
             return Ok(false);
@@ -32,6 +32,7 @@ impl Walk<'_, '_, '_> {
             around: None,
             branch,
             reader,
+            slower: self.slower(instance, id),
         };
         self.begin_instance(at, callee, args, active)?;
         Ok(true)

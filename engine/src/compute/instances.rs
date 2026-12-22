@@ -11,7 +11,7 @@ use super::literal::literal;
 use super::{Task, Walk};
 use crate::column::{Code, Column};
 use crate::read::Item;
-use crate::scope::Role;
+use crate::scope::{Role, Scoped};
 
 /// The number of the instance of the top level.
 pub(super) const TOP: usize = 0;
@@ -48,6 +48,8 @@ pub(super) struct Frame {
     branch: Option<Key>,
     /// The innermost `every-when` inside that context in whose body the call stands (ENTER-08).
     reader: Option<Key>,
+    /// The innermost `every-when` in whose body the call stands, for `tick-dt` (EVERY-07).
+    slower: Option<Key>,
 }
 
 impl Frame {
@@ -60,7 +62,21 @@ impl Frame {
             columns: vec![None; nodes],
             branch: None,
             reader: None,
+            slower: None,
         }
+    }
+
+    pub(super) fn around(&self) -> Option<usize> {
+        self.around
+    }
+
+    pub(super) fn slower(&self) -> Option<Key> {
+        self.slower
+    }
+
+    /// Whether its code is that of a `fn`.
+    pub(super) fn is_fn(&self, scoped: &Scoped) -> bool {
+        matches!(scoped.roles[self.base], Role::Fn { .. })
     }
 
     pub(super) fn column(&self, node: usize) -> Option<&Column> {
@@ -79,6 +95,7 @@ pub(super) struct Callee {
     pub(super) around: Option<usize>,
     pub(super) branch: Option<Key>,
     pub(super) reader: Option<Key>,
+    pub(super) slower: Option<Key>,
 }
 
 impl Walk<'_, '_, '_> {
@@ -153,6 +170,7 @@ impl Walk<'_, '_, '_> {
             columns: vec![None; places],
             branch: of.branch,
             reader: of.reader,
+            slower: of.slower,
         };
         for (&arg, &param) in args.iter().zip(params) {
             // A default stands in the definition and is a literal (DEFOP-30).

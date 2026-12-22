@@ -2,6 +2,7 @@
 
 use super::Walk;
 use super::cells::Key;
+use super::time::over_times;
 use crate::arithmetic;
 use crate::column::{Column, Data};
 use crate::op::Op;
@@ -21,6 +22,9 @@ fn apply(op: Op, args: &[&Column]) -> Column {
     let active: Vec<bool> = (0..lanes)
         .map(|k| args.iter().all(|a| a.active[k]))
         .collect();
+    if let Some(data) = over_times(op, args) {
+        return Column::new(data, active);
+    }
     let data = match (op, &args[0].data) {
         (Op::Not, Data::Bool(a)) => Data::Bool(a.iter().map(|&x| !x).collect()),
         // IFACE-01: numbers, `Bool`, `String` and `Keyword` compare by themselves.

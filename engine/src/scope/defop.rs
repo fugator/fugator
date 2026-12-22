@@ -25,6 +25,8 @@ pub(crate) enum Declared {
     String,
     Keyword,
     Unit,
+    ShowTime,
+    Duration,
     /// `(Fn [A] B)` (FN-28): the types of the arguments and that of the result.
     Function(Rc<(Vec<Declared>, Declared)>),
 }
@@ -42,6 +44,8 @@ impl Declared {
             "String" => Declared::String,
             "Keyword" => Declared::Keyword,
             "Unit" => Declared::Unit,
+            "ShowTime" => Declared::ShowTime,
+            "Duration" => Declared::Duration,
             _ => return None,
         })
     }
@@ -569,9 +573,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         match name.unwrap_or("") {
             "List" | "Range" | "Array" | "Map" | "Set" | "Seq" | "Pool" => part::COLLECTIONS,
-            "Vec2" | "Vec3" | "Vec4" | "IVec2" | "IVec3" | "Color" => part::LIBRARY,
+            "Vec2" | "Vec3" | "Vec4" | "IVec2" | "IVec3" | "Color" | "Time" => part::LIBRARY,
             "Events" => part::of_head("port"),
-            "Time" | "ShowTime" | "Duration" => part::of_head("now"),
             "Id" => part::of_head("new-id"),
             "Camera" => part::of_head("camera"),
             "Curve" | "Mesh" | "Canvas" => part::of_head("draw"),
