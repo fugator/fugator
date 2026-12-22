@@ -118,8 +118,8 @@ PyPy. The tools write nothing to disk.
   `cargo run --release --locked -p conformance -- ../../verdicts.jsonl` in `engine/`. Minutes,
   almost all of them for the model (`engine/conformance/README.md`). For the part on the GPU, in
   `engine/gpu/`: `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`,
-  `cargo test --locked` and `cargo deny check licenses`; it needs a GPU, one made of software is
-  enough (`engine/gpu/README.md`). Seconds, once wgpu is built.
+  `cargo test --release --locked -- --nocapture` and `cargo deny check licenses`; it needs a GPU,
+  one made of software is enough (`engine/gpu/README.md`). Seconds, once wgpu is built.
 
 15. Start a session with `check --no-drivers` and `queue` (ADR-0096).
 16. A change is done when `check` prints `Result: ok`, if model code changed,

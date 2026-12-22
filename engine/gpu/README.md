@@ -23,16 +23,18 @@ tests/operators.rs the same computations on the GPU and on the CPU, compared bit
 
 ## The comparison with the CPU
 
-Each computation goes to the GPU as a kernel over some 6 000 lanes, and to the engine as a program
+Each computation goes to the GPU as a kernel over some 8 000 lanes, and to the engine as a program
 for each lane. Both have to give the same bits. Two kinds of lanes are counted and set aside:
 
 - a number leaves the finite ones: the engine stops there (box `non-finite` of `20-expressions`);
 - a subnormal number occurs, also between two steps: WGSL lets a GPU take it as zero, some do, and
   what that means at a comparison is an open question (NR-100).
 
-`Int` and `Bool` have to agree on every GPU. `Float` has to agree to the bit on a GPU made of
-software; a graphics card may round otherwise, and there the test says how many lanes differ and
-does not fail. How a card is judged is still to be decided (AN-03, NR-100).
+Where no step rounds a `Float`, every GPU has to agree: over `Int` and `Bool`, and at `<`, `=` and a
+change of the sign on the inputs themselves. Where a step rounds, also before a comparison, only a
+GPU made of software has to agree to the bit; a graphics card may round otherwise, and there the test
+says how many lanes differ and does not fail. How a card is judged is still to be decided (AN-03,
+NR-100).
 
 Without any GPU the tests fail, because then nothing was compared.
 
@@ -43,14 +45,18 @@ In this folder; Cargo builds into `../target/gpu/`, which git and `risk` leave o
 ```
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked -- --nocapture
+cargo test --release --locked -- --nocapture
 cargo deny check licenses
 ```
 
-`--nocapture` shows how many lanes each computation compared and set aside. A computer without a
+`--nocapture` shows how many lanes each computation compared and set aside. With `--release` the
+shaders are compiled as in use; without it, wgpu asks the compiler of Windows for no optimisation.
+A computer without a
 graphics card needs a GPU made of software: under Debian and Ubuntu the package
 `mesa-vulkan-drivers`; Windows brings one. The last line needs
 [cargo-deny](https://github.com/EmbarkStudios/cargo-deny), a tool and no crate of the engine.
 
-At GitHub, `.github/workflows/engine-gpu.yml` runs all of it on Linux and Windows for every pull
-request that changes something here or in the engine it is compared with.
+At GitHub, `.github/workflows/engine-gpu.yml` runs the first three on Linux and Windows, and the
+licences on Linux, for every pull request that changes something here or in the engine it is
+compared with. The check of the licences sees every crate some system builds, not those that only
+stand in `Cargo.lock` because a crate could ask for them.

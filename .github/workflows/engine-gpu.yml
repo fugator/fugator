@@ -5,7 +5,7 @@
 # GPU must give the same bits as the engine on the CPU. That shows whether values are right. It shows neither how
 # fast they come nor how a real graphics card rounds.
 #
-# Beside that, every crate in its Cargo.lock must carry a licence of engine/deny.toml (ADR-0083).
+# Beside that, every crate some system builds for it must carry a licence of engine/deny.toml (ADR-0083).
 #
 # As in engine.yml, the pull request is checked as its head merged with main as main is when the job starts.
 name: engine-gpu
@@ -85,7 +85,7 @@ jobs:
           OS: ${{ matrix.os }}
         run: |
           status=0
-          cargo test --locked -- --nocapture > "$RUNNER_TEMP/gpu.txt" 2>&1 || status=$?
+          cargo test --release --locked -- --nocapture > "$RUNNER_TEMP/gpu.txt" 2>&1 || status=$?
           cat "$RUNNER_TEMP/gpu.txt"
           { echo "### The GPU against the CPU on $OS"; echo '```'; grep -E ' lanes compared|^test |^error' "$RUNNER_TEMP/gpu.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"

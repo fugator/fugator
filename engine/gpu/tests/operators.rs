@@ -9,13 +9,15 @@
 //! - those in which a subnormal number occurs, also between two steps. WGSL lets a GPU take it as
 //!   zero, and what that means at a comparison is open (NR-100; ADR-0119, "Folgen").
 //!
-//! Every GPU of this computer has to agree about `Int` and `Bool` (AN-03). About `Float` only one
-//! made of software has to agree to the bit; of any other, the test says how many lanes differ.
+//! Every GPU of this computer has to agree to the bit where no step rounds a `Float` (AN-03): over
+//! `Int` and `Bool`, and at `<`, `=` and a change of the sign on the inputs themselves. Where a step
+//! rounds, also before a comparison, only a GPU made of software has to agree; of any other, the
+//! test says how many lanes differ.
 
 use fugator::{Outcome, Program, Recording, Value, run};
 use fugator_gpu::{Gpu, Kernel, Kind, Lanes, Step};
 
-/// How many lanes hold numbers by chance, beside the pairs of numbers at the edges.
+/// How many lanes hold numbers by chance, beside those at the edges.
 const BY_CHANCE: usize = 6000;
 
 /// The reason the engine names where a number is not finite.
@@ -51,6 +53,25 @@ impl Tree {
             Call(head, arguments) => {
                 let arguments: Vec<String> = arguments.iter().map(|a| a.text(inputs)).collect();
                 format!("({head} {})", arguments.join(" "))
+            }
+        }
+    }
+
+    /// The inputs it computes with.
+    fn inputs(&self) -> Vec<usize> {
+        match self {
+            Input(n) => vec![*n],
+            Call(_, arguments) => arguments.iter().flat_map(Tree::inputs).collect(),
+        }
+    }
+
+    /// Whether a step of it rounds, over inputs of the type `Float`.
+    fn rounds(&self) -> bool {
+        match self {
+            Input(_) => false,
+            Call(head, arguments) => {
+                matches!((*head, arguments.len()), ("+" | "*" | "/", _) | ("-", 2..))
+                    || arguments.iter().any(Tree::rounds)
             }
         }
     }
@@ -117,8 +138,8 @@ impl Chance {
     }
 }
 
-/// The values of three inputs of this type, for each lane: every pair of numbers at the edges, then
-/// numbers by chance.
+/// The values of three inputs of this type, for each lane: every three of the numbers at the edges,
+/// then numbers by chance.
 fn values(kind: Kind) -> Vec<[Value; 3]> {
     let mut chance = Chance(0x9e37_79b9_7f4a_7c15);
     let edges: Vec<Value> = match kind {
@@ -162,7 +183,7 @@ fn values(kind: Kind) -> Vec<[Value; 3]> {
     let mut lanes = Vec::new();
     for a in &edges {
         for b in &edges {
-            for c in edges.iter().take(2) {
+            for c in &edges {
                 lanes.push([a.clone(), b.clone(), c.clone()]);
             }
         }
@@ -261,6 +282,8 @@ fn compare(kind: Kind) {
         let steps = [0; 3].map(|_| kernel.input(kind));
         tree.step(&mut kernel, &steps);
         let shown = tree.text(&["a", "b", "c"].map(String::from));
+        let used = tree.inputs();
+        let exact = kind != Kind::Float || !tree.rounds();
 
         let (mut not_finite, mut subnormal, mut judged) = (0, 0, Vec::new());
         for (lane, (values, literals)) in given.iter().zip(&literals).enumerate() {
@@ -269,9 +292,12 @@ fn compare(kind: Kind) {
                 .iter()
                 .map(|text| on_the_cpu(text))
                 .collect();
+            let mut given = used.iter().map(|&n| &values[n]);
             match computed {
                 None => not_finite += 1,
-                Some(all) if all.iter().chain(values).any(is_subnormal) => subnormal += 1,
+                Some(all) if given.any(is_subnormal) || all.iter().any(is_subnormal) => {
+                    subnormal += 1;
+                }
                 Some(all) => judged.push((lane, bits(&all[0]))),
             }
         }
@@ -296,7 +322,7 @@ fn compare(kind: Kind) {
                 gpu.name()
             );
             if let Some(&lane) = other.first()
-                && (kind != Kind::Float || gpu.is_software())
+                && (exact || gpu.is_software())
             {
                 panic!(
                     "{} gives the bits {:08x} on {}, other than the CPU",
@@ -350,11 +376,7 @@ fn a_kernel_takes_what_the_checker_takes() {
                 let texts: Vec<&str> = chosen.iter().map(|&(_, text)| text).collect();
                 let text = format!("({})", [&[head], &texts[..]].concat().join(" "));
                 let outcome = run(&Program::new(&text), &Recording::ticks(1));
-                let passed = match &outcome {
-                    Outcome::Values { .. } => true,
-                    Outcome::Stop { reason, .. } => reason == NON_FINITE,
-                    Outcome::Error { .. } => false,
-                };
+                let passed = matches!(outcome, Outcome::Values { .. });
                 assert_eq!(taken, passed, "{text}: {outcome:?}");
             }
         }
@@ -377,17 +399,17 @@ fn every_lane_comes_back() {
     }
 }
 
-/// More lanes than one pass takes are refused, not cut off.
+/// More lanes than one pass takes are refused, or all of them are computed.
 #[test]
-fn too_many_lanes_are_refused() {
+fn no_lane_is_cut_off() {
     for gpu in gpus() {
         let mut kernel = Kernel::new();
         kernel.input(Kind::Bool);
-        // One lane more than a device has to take in one pass (WGSL lets it take more).
+        // One lane more than a device has to take in one pass; it may take more.
         let given = Lanes::Bool(vec![true; 256 * 65_535 + 1]);
-        match gpu.compute(&kernel, &[given]) {
+        match gpu.compute(&kernel, std::slice::from_ref(&given)) {
             Err(error) => assert_eq!(error, fugator_gpu::Error::TooLarge),
-            Ok(back) => assert_eq!(back.len(), 256 * 65_535 + 1),
+            Ok(back) => assert!(back.bits() == given.bits(), "every lane is computed"),
         }
     }
 }

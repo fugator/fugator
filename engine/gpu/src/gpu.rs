@@ -70,8 +70,8 @@ impl Gpu {
     ///
     /// # Panics
     ///
-    /// Where the inputs are not those of the kernel, and where wgpu refuses the shader: both are
-    /// faults of the engine.
+    /// Where the inputs are not those of the kernel and where wgpu refuses the shader, which are
+    /// faults of the engine; and where the device is lost while it computes.
     pub fn compute(&self, kernel: &Kernel, inputs: &[Lanes]) -> Result<Lanes, Error> {
         let kind = kernel.result().expect("a kernel has a step");
         let lanes = inputs.first().map_or(0, Lanes::len);

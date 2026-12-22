@@ -33,7 +33,7 @@ pub(crate) fn operator(head: &str, kinds: &[Kind], names: &[String]) -> Option<(
         ("/", Kind::Int, 2..) => {
             from_the_left(&|so_far, next| format!("quotient({so_far}, {next})"))
         }
-        ("mod", Kind::Int, 2) => format!("remainder({}, {})", names[0], names[1]),
+        ("mod", Kind::Int, 2) => infix("%"),
         ("<", Kind::Int | Kind::Float, 2) => return Some((infix("<"), Kind::Bool)),
         ("=", _, 2) => return Some((infix("=="), Kind::Bool)),
         ("not", Kind::Bool, 1) => format!("!{}", names[0]),
@@ -45,7 +45,8 @@ pub(crate) fn operator(head: &str, kinds: &[Kind], names: &[String]) -> Option<(
 /// A shader that computes the kernel for every lane. The inputs lie in one buffer behind each other,
 /// all lanes of the first, then all of the second.
 ///
-/// WGSL divides by zero too, and gives the divided number; the CPU gives 0 (NUM-15).
+/// WGSL divides an `Int` by zero too, and gives the divided number; the CPU gives 0 (NUM-15). Its
+/// remainder there is 0, as on the CPU.
 pub(crate) fn shader(kernel: &Kernel) -> String {
     let mut body = String::new();
     for (k, (what, kind)) in kernel.steps.iter().enumerate() {
@@ -67,7 +68,6 @@ pub(crate) fn shader(kernel: &Kernel) -> String {
 @group(0) @binding(1) var<storage, read_write> result: array<u32>;
 
 fn quotient(a: i32, b: i32) -> i32 {{ return select(a / b, 0, b == 0); }}
-fn remainder(a: i32, b: i32) -> i32 {{ return select(a % b, 0, b == 0); }}
 
 @compute @workgroup_size({WORKGROUP})
 fn compute(@builtin(global_invocation_id) place: vec3u) {{
