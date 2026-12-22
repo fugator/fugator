@@ -10,6 +10,8 @@
 //!   the model does there as a reading that no sentence says.
 //! - [`LINE_OF_A_FINDING`]: in which line a finding at a call stands, where the call and its
 //!   arguments begin in different lines.
+//!
+//! Issue #342 asks both.
 
 use std::collections::HashSet;
 
