@@ -45,11 +45,11 @@ Ein Operator, dessen Körper klein ist, steht nicht im Bericht:
 >>> report('(defop doppelt [(k Int)] -> Int (* k 2))\n(let [n (+ (prev n 0) 1)] (doppelt n))')
 ```
 
-Das Muster eines Zweigs von `match` und `xfade` rechnet nichts ([[MATCH-02]]), und ein Fall eines Enums und ein Record rechnen nichts als ihre Argumente; ein Operator, der nur so rechnet, ist klein, und `:key` ändert nichts:
+Ein Zweig von `match` und `xfade` rechnet nur seinen Ausdruck, nicht sein Muster ([[MATCH-02]]), und ein Fall eines Enums und ein Record rechnen nichts als ihre Argumente; ein Operator, der nur so rechnet, ist klein, und `:key` ändert nichts:
 
 ```fuga finding=W-HINWEIS-01@3 value=[1|1]
 (defenum E (A) (B))
-(defop f [(e E)] -> Int (match e ((A) 1) ((B) 2)))
+(defop f [(e E)] -> Int (match e ((A) 1) (_ 2)))
 (for-each [x [1 2] :key x] (f (A)))
 ```
 
@@ -208,20 +208,19 @@ def not_small(node, facts):
                for u, d in operator_names(facts) if u.path == head.path)
 
 
-def computing(node, patterns=()):
+def computing(node):
     """The node and what computes where it computes, but not the body of a fn, which computes where it is called, and
-    not the pattern of a branch of a match or an xfade, which computes nothing (MATCH-02, FADE-22)."""
-    if any(node is p for p in patterns):
-        return
+    not a branch of a match or an xfade as such, nor its pattern, which computes nothing (MATCH-02, FADE-22)."""
     yield node
     if is_call(node) and node.items[0].text == 'fn':
         return
+    kids = list(getattr(node, 'items', ()))
     if is_call(node) and node.items[0].text == 'match' and match_parts(node) is not None:
-        patterns = patterns + tuple(p for p, e in match_parts(node)[1])
-    if is_call(node) and node.items[0].text == 'xfade' and xfade_parts(node) is not None:
-        patterns = patterns + tuple(b.items[0] for b in xfade_parts(node)[2])
-    for kid in getattr(node, 'items', ()):
-        yield from computing(kid, patterns)
+        kids = node.items[:2] + tuple(e for p, e in match_parts(node)[1])
+    elif is_call(node) and node.items[0].text == 'xfade' and xfade_parts(node) is not None:
+        kids = [k for k in kids if not any(k is b for b in xfade_parts(node)[2])] + [b.items[1] for b in xfade_parts(node)[2]]
+    for kid in kids:
+        yield from computing(kid)
 
 
 def body_called(use, facts, seen):
