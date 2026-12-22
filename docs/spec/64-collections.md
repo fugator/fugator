@@ -151,7 +151,7 @@ def take(node, t, words=()):
     if count is not None and len(args) != count or any(w not in known for w in options):
         t.report('E-AUFRUF-01', node.line, f'{head} passt nicht zu seinen Parametern')
         t.give_up(*[x for x in typed[count:] if x is not None], *[x for w, x in given.items() if w not in known])
-    return typed + ([None] * (count - len(args)) if count else []), given
+    return (typed[:count] + [None] * (count - len(typed)) if count else typed), given    # what is too many is typed, then left
 
 
 def delegate_by_type(got, node, t):

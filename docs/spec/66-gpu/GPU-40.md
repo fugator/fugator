@@ -73,6 +73,12 @@ Steht als Delegate ein Name, sieht er den Typ nicht; beim Rechnen hält das Mode
   (sample (generate (rel 1.0) g) (vec2 0.5 0.5)))
 ```
 
+Ist der Delegate nicht als `fn` geschrieben, ist das `E-FORM-03` ([[FORM-01]]), und an ihm zeigt der Text keine Art:
+
+```fuga finding=E-FORM-03@1
+(sample (generate (vox 2 2 1) (fn rel [p] true)) (vec2 0.5 0.5))
+```
+
 ## Modell
 
 ```python
@@ -101,7 +107,7 @@ def kind_shown(node, facts, seen=()):
     args = node.items[1:] if is_call(node) else ()
     if head in ('<', '=', 'not'):
         return bool
-    if head == 'generate' and len(args) == 2 and built_in(args[1], facts) == 'fn':
+    if head == 'generate' and len(args) == 2 and built_in(args[1], facts) == 'fn' and fn_parts(args[1]) is not None:
         return kind_shown(fn_parts(args[1])[1][-1], facts, seen)
     if head in ('if', 'select'):
         args = args[1:]

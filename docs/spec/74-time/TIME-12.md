@@ -10,7 +10,7 @@ decisions:
 
 > `(cycle t d)` ist der Anteil, den `t` seit dem letzten ganzzahligen Vielfachen von `d` erreicht hat, als `Float` von 0 bis unter 1, aus dem genauen Bruch einmal gerundet.
 
-Satz N69 zu P23 ([[ADR-0088]]): eine Form, die periodisch auf der ganzzahligen Zeit rechnet, wie ADR-0017 sie verlangt. `t` ist ein Zeitpunkt (`ShowTime`), `d` eine Dauer; was mit einer `Duration` als `t` gilt und was, wenn der Bruch auf 1.0 rundet, fragt [[NR-68]]. Im ersten Tick ist `now` null ([[TIME-03]]):
+Satz N69 zu P23 ([[ADR-0088]]): eine Form, die periodisch auf der ganzzahligen Zeit rechnet, wie ADR-0017 sie verlangt. `t` ist ein Zeitpunkt (`ShowTime`), `d` eine Dauer; `t` darf auch eine `Duration` sein ([[TIME-19]]), und rundet der Bruch auf 1.0, ist das Ergebnis die größte `Float` unter 1 ([[TIME-20]]). Im ersten Tick ist `now` null ([[TIME-03]]):
 
 ```fuga clean value=0.625
 (cycle (+ now (seconds 3.25)) (seconds 2.0))
@@ -26,13 +26,13 @@ Einen Tag später ebenso genau:
 (cycle 1.0 (seconds 2.0))
 ```
 
-```fuga clean open=NR-68
+```fuga clean value=0.008333333767950535
 (cycle tick-dt (seconds 2.0))
 ```
 
-Hier ist die Periode drei Einheiten länger als ein Tick, und im zweiten Tick rundet der Bruch auf 1.0:
+Hier ist die Periode drei Einheiten länger als ein Tick, und im zweiten Tick rundet der Bruch auf 1.0; das Ergebnis ist dann die größte `Float` unter 1 ([[TIME-20]]):
 
-```fuga clean open=NR-68 ticks=2
+```fuga clean value=0.0,0.9999999403953552
 (cycle now (+ tick-dt (seconds 0.00000000001)))
 ```
 
@@ -76,9 +76,7 @@ def type_cycle(node, t):
 
 
 def cycle_type(args, node, t):
-    if seen(args[0], t) == DURATION:
-        leave_open(t.facts, 'NR-68', f'cycle über einer Duration in Zeile {node.line}')
-    elif t.expect(SHOW_TIME, args[0], node.line, 'die Zeit von cycle'):
+    if seen(args[0], t) == DURATION or t.expect(SHOW_TIME, args[0], node.line, 'die Zeit von cycle'):   # TIME-19
         t.expect(DURATION, args[1], node.line, 'die Periode von cycle')
     return FLOAT
 
@@ -89,7 +87,5 @@ def eval_cycle(node, env, run):
     if period.units <= -period.units:                 # not greater than zero (TIME-13)
         return no_period()
     share = rounded(time.units % period.units, period.units, False, f'cycle in Zeile {node.line}')
-    if share == 1.0:
-        open_question('NR-68', f'cycle in Zeile {node.line} rundet auf 1.0')
-    return share
+    return below_one(share)                           # TIME-20
 ```

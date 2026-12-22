@@ -47,8 +47,9 @@ def mixed_vertex(vertices, corners, normal, view, e):
     nn = v_dot(normal, normal)
     a, b, c = corners
     ws = [f_div(v_dot(normal, v_cross(v_sub(q, h), v_sub(r, h))), nn) for q, r in ((b, c), (c, a), (a, b))]
-    if isinstance(vertices[0], Record):
-        return Record(vertices[0].name, tuple((name, weighted(ws, [dict(v.fields)[name] for v in vertices]) if along(value) else value)
-                                              for name, value in vertices[0].fields))
+    first = vertices[0]
+    if isinstance(first, Record):
+        return Record(first.name, tuple((name, weighted(ws, [dict(v.fields)[name] for v in vertices]) if along(value) else value)
+                                        for name, value in first.fields))
     return weighted(ws, list(vertices))
 ```
