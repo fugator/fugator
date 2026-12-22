@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use fugator::{Outcome, Program, Recording, run};
+use fugator::{Outcome, Program, Recording, Value, run};
 
 /// Texts to take answers from. Which of them the engine reports an error at and which it stops at does
 /// not matter here, as long as it does each at one; if it does no longer, another text belongs here.
@@ -19,6 +19,28 @@ const TEXTS: &[&str] = &[
     "(camera)",
     "{}",
     "(\n(",
+];
+
+/// Texts to take values from, for every kind of value the engine gives, one that changes from tick to
+/// tick and none at all. Which values they are does not matter here either, as long as it computes
+/// each text.
+const VALUES: &[&str] = &[
+    "",
+    "(let [n (+ (prev n 0) 1)] n)",
+    "7",
+    "-7",
+    "true",
+    "false",
+    "0.1",
+    "-0.0",
+    "2.0",
+    "(+ 1 2)",
+    "(* 0.1 0.1)",
+    ":k",
+    "\"\"",
+    "\"7\"",
+    "\"π 7.0\"",
+    "\"a\\\" 7.0 \\\\ \\n\\r\\t\"",
 ];
 
 /// The first text the engine reports an error at, with the findings as `model.py` writes them.
@@ -62,6 +84,78 @@ fn error(findings: &[(String, u32)]) -> String {
         .map(|(code, line)| format!("[{code:?}, {line}]"))
         .collect();
     format!("[\"error\", [{}]]", findings.join(", "))
+}
+
+/// A string of JSON. A string of Fuga is shown with the same signs (READ-10).
+fn json(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out + "\""
+}
+
+/// The verdict of a model that gives these values, and these effects where it names any.
+fn values(shown: &[String], effects: Option<&str>) -> String {
+    let shown: Vec<String> = shown.iter().map(|v| json(v)).collect();
+    let effects = effects.map_or(String::new(), |e| format!(", {e}"));
+    format!("[\"values\", [], [{}]{effects}]", shown.join(", "))
+}
+
+/// The values the engine gives a text in four ticks, `None` in a tick without one.
+fn given(text: &str) -> Vec<Option<Value>> {
+    match run(&Program::new(text), &Recording::ticks(4)) {
+        Outcome::Values { findings, ticks } if findings.is_empty() => {
+            ticks.into_iter().map(|tick| tick.value).collect()
+        }
+        other => panic!("the engine gives no values to {text:?}: {other:?}"),
+    }
+}
+
+/// A value as `model.py` writes it (`README.md`), written here a second time. A Float has more than
+/// one text there, so this takes another than the comparison does.
+fn shown(value: &Option<Value>) -> String {
+    match value {
+        None => "None".to_string(),
+        Some(Value::Int(n)) => n.to_string(),
+        Some(Value::Float(x)) => format!("{:.60}", f64::from(*x)),
+        Some(Value::Bool(b)) => b.to_string(),
+        Some(Value::String(text)) => json(text),
+        Some(Value::Keyword(text)) => text.clone(),
+    }
+}
+
+/// Texts that show another value, each as near to this one as its kind has one.
+fn others(value: &Option<Value>) -> Vec<String> {
+    let mut others = match value {
+        None => vec![String::new(), "0".to_string(), json("None")],
+        Some(Value::Int(n)) => vec![(n + 1).to_string(), (-n).to_string(), format!("{n}.0")],
+        Some(Value::Float(x)) => vec![
+            shown(&Some(Value::Float(x.next_up()))),
+            shown(&Some(Value::Float(-x))),
+            format!("{:?}", f64::from(*x).next_down()),
+            format!("{x:.0}"),
+        ],
+        Some(Value::Bool(b)) => vec![(!b).to_string(), json(&b.to_string())],
+        // A number in a string is text: 7.0 and 7.00 are not the same there.
+        Some(Value::String(text)) => vec![
+            json(&format!("{text} ")),
+            json(&format!("{text}0")),
+            json(&text.replace("7.0", "7.00")),
+            text.clone() + ".",
+        ],
+        Some(Value::Keyword(text)) => {
+            vec![format!("{text}2"), text[1..].to_string(), json(text)]
+        }
+    };
+    others.retain(|other| *other != shown(value));
+    others
 }
 
 /// What a run of the comparison gives: its exit code and what it printed.
@@ -179,6 +273,49 @@ fn the_same_answer_passes_and_every_other_fails() {
             ));
         }
     }
+}
+
+#[test]
+fn the_same_values_pass_and_every_other_fails() {
+    let (mut same, mut count) = (String::new(), 0);
+    for text in VALUES {
+        let values_given = given(text);
+        let texts: Vec<String> = values_given.iter().map(shown).collect();
+        for effects in [None, Some("[[], [], [], []]")] {
+            same += &line(text, &values(&texts, effects));
+            count += 1;
+        }
+        let mut wrong = vec![
+            values(&texts[1..], None),
+            values(&[&texts[..], &texts[..1]].concat(), None),
+            values(&texts, Some("[[], [], [\"e\"], []]")),
+            values(&texts, Some("[[], [], []]")),
+            values(&texts, None).replacen("[]", "[[\"W-X\", 1]]", 1),
+            error(&[]),
+            error(&[("E-X".to_string(), 1)]),
+            "[\"open\", \"box\", []]".to_string(),
+        ];
+        if values_given.windows(2).any(|w| w[0] != w[1]) {
+            let mut turned = texts.clone();
+            turned.reverse();
+            wrong.push(values(&turned, None));
+        }
+        for tick in 0..texts.len() {
+            for other in others(&values_given[tick]) {
+                let mut texts = texts.clone();
+                texts[tick] = other;
+                wrong.push(values(&texts, None));
+            }
+        }
+        for verdict in wrong {
+            let ran = compared("wrong", &line(text, &verdict), "", &[]);
+            ran.failed();
+            ran.says("deviations: 1");
+        }
+    }
+    let ran = compared("right", &same, "", &[]);
+    ran.passed();
+    ran.says(&format!("the engine: says what the model says {count}, stops 0, gives nothing else where the model is not determined 0"));
 }
 
 #[test]
