@@ -631,6 +631,11 @@ def engine_path_does_not_exist(root):
     append(root / 'AGENTS.md', 'See `engine/nowhere/file.rs`.')
 
 
+def spike_path_does_not_exist(root):
+    clear(root / 'spikes')                           # also while there is no spike: only the folder spikes/ itself is spared
+    append(root / 'AGENTS.md', 'See `spikes/nowhere/src/main.rs`.')
+
+
 def command_does_not_exist(root):
     append(root / 'AGENTS.md', 'Run `python model/spec.py frobnicate`.')
 
@@ -1033,6 +1038,7 @@ DEFECTS = [
     ('a skill whose name is not its folder', skill_name_differs, ['is not the name of the folder'], False),
     ('AGENTS.md names a path that does not exist', path_does_not_exist, ['names docs/nowhere/file.md'], False),
     ('AGENTS.md names a path under engine/ that does not exist', engine_path_does_not_exist, ['names engine/nowhere/file.rs'], False),
+    ('AGENTS.md names a path under spikes/ that does not exist', spike_path_does_not_exist, ['names spikes/nowhere/src/main.rs'], False),
     ('AGENTS.md names a command that does not exist', command_does_not_exist, ['names the command frobnicate'], False),
     ('a folder the map does not mention', folder_not_in_map, ['what belongs in docs/misc/'], False),
     ('a folder AGENTS.md names only outside the map', folder_named_outside_map, ['what belongs in docs/misc/'], False),
@@ -1450,6 +1456,72 @@ def engine_built(root):
     (root / 'engine' / 'target' / 'debug' / 'fugator').write_bytes(b'\x7fELF')
 
 
+SPIKE_FILES = {                                      # the spikes as their first pull request might bring them (ADR-0084, "Plan der Spikes")
+    'spikes/README.md': '# spikes\n',
+    'spikes/Cargo.toml': '[workspace]\nmembers = ["s1-pen"]\nresolver = "3"\n',
+    'spikes/Cargo.lock': 'version = 4\n',
+    'spikes/deny.toml': '[licenses]\nallow = ["MIT", "Apache-2.0"]\n',
+    'spikes/s1-pen/Cargo.toml': '[package]\nname = "s1-pen"\npublish = false\n',
+    'spikes/s1-pen/src/main.rs': 'fn main() {}\n',
+}
+
+
+def no_spikes(root):
+    clear(root / 'spikes')
+
+
+def spikes_world(root):
+    # as for the engine: the cases bring spikes of their own, so that they hold whatever spikes the repository holds, or none
+    clear(root / 'spikes')
+    for rel, text in SPIKE_FILES.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding='utf-8')
+
+
+def spike_code_changed(root):
+    append(root / 'spikes' / 's1-pen' / 'src' / 'main.rs', 'fn draw() {}')
+
+
+def spike_added(root):
+    (root / 'spikes' / 's2-swap' / 'src').mkdir(parents=True, exist_ok=True)
+    (root / 'spikes' / 's2-swap' / 'src' / 'main.rs').write_text('fn main() {}\n', encoding='utf-8')
+
+
+def spike_text_changed(root):
+    append(root / 'spikes' / 'README.md', 'How to measure.')
+
+
+def spike_crate_added(root):
+    append(root / 'spikes' / 's1-pen' / 'Cargo.toml', '[dependencies]\nwintab_lite = "1"')
+
+
+def spike_lock_changed(root):
+    append(root / 'spikes' / 'Cargo.lock', '[[package]]\nname = "wintab_lite"\nversion = "1.0.1"')
+
+
+def spike_licences_changed(root):
+    sub(root / 'spikes' / 'deny.toml', r'"Apache-2\.0"\]', '"Apache-2.0", "GPL-3.0-only"]')
+
+
+def spike_build_script(root):
+    (root / 'spikes' / 's1-pen' / 'build.rs').write_text('fn main() {}\n', encoding='utf-8')
+
+
+def spike_shader(root):
+    (root / 'spikes' / 's1-pen' / 'shaders').mkdir(exist_ok=True)
+    (root / 'spikes' / 's1-pen' / 'shaders' / 'stroke.wgsl').write_text('@vertex fn vs() {}\n', encoding='utf-8')
+
+
+def spike_shader_in_src(root):
+    # in src, but not Rust: B, so that risk notices when it gives A to every file under src
+    (root / 'spikes' / 's1-pen' / 'src' / 'shader.wgsl').write_text('@vertex fn vs() {}\n', encoding='utf-8')
+
+
+def spike_built(root):
+    (root / 'spikes' / 'target' / 'debug').mkdir(parents=True, exist_ok=True)
+    (root / 'spikes' / 'target' / 'debug' / 's1-pen.exe').write_bytes(b'MZ')
+
+
 RISKS = [
     ('nothing changes', None, unchanged, 'A', True),
     ('a new open question', None, new_question, 'A', False),
@@ -1518,6 +1590,17 @@ RISKS = [
     ('a reason the engine stops for changes', engine_world, engine_stop_changed, 'B', False),
     ('the list of reasons the engine stops for disappears', engine_world, engine_stops_gone, 'B', False),
     ('Cargo builds the engine', engine_world, engine_built, 'A', False),
+    ('the first spike comes, with its workspace, its lock file and its licences', no_spikes, spikes_world, 'B', False),
+    ('the code of a spike changes', spikes_world, spike_code_changed, 'A', False),
+    ('a new spike brings only its code', spikes_world, spike_added, 'A', False),
+    ('the README of the spikes changes', spikes_world, spike_text_changed, 'A', False),
+    ('a crate comes into a spike', spikes_world, spike_crate_added, 'B', False),
+    ('the lock file of the spikes changes', spikes_world, spike_lock_changed, 'B', False),
+    ('the licences the spikes allow change', spikes_world, spike_licences_changed, 'B', False),
+    ('a spike gets a build script', spikes_world, spike_build_script, 'B', False),
+    ('a spike gets a shader in a file of its own', spikes_world, spike_shader, 'B', False),
+    ('a spike gets a shader in its folder src', spikes_world, spike_shader_in_src, 'B', False),
+    ('Cargo builds the spikes', spikes_world, spike_built, 'A', False),
 ]
 
 
@@ -1743,8 +1826,9 @@ def fresh(work, history=True):
     for name in ('.claude', '.github', 'model'):
         if (REPO / name).is_dir():
             shutil.copytree(REPO / name, work / name, ignore=shutil.ignore_patterns('__pycache__', 'worktrees', 'settings.local.json'))
-    if (REPO / 'engine').is_dir():                   # without what Cargo built
-        shutil.copytree(REPO / 'engine', work / 'engine', ignore=lambda folder, names: ['target'] if Path(folder) == REPO / 'engine' else [])
+    for name in ('engine', 'spikes'):                # without what Cargo built
+        if (REPO / name).is_dir():
+            shutil.copytree(REPO / name, work / name, ignore=lambda folder, names, top=REPO / name: ['target'] if Path(folder) == top else [])
     (work / 'docs').mkdir(exist_ok=True)
     for child in (work / 'docs').iterdir():
         if child.name not in HISTORY or not history:

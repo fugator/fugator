@@ -2,15 +2,16 @@
 type: rule
 id: PURE-57
 title: "Ein Befund je Aufruf und Stelle"
-status: interpretation
-source: "Auslegung von PURE-10 (ADR-0042, P2), das den Befund an den Aufruf setzt und „den Weg“ nennen lässt, aber nicht sagt, wie viele Befunde ein Aufruf bekommt, der auf mehr als einem Weg zu Zustand führt"
+status: decided
+decisions:
+  - "[[ADR-0098]]"
 implementation: "kein eigener Code: `sites_of_state` ([[PURE-10]]) nimmt im Körper eines Operators jeden Aufruf einmal, mit dem Weg, den `way_to_cell` ([[DEFOP-19]]) zuerst findet, sonst mit dem Bit eines eigenen Zweigs ([[DEFOP-18]]); im `fn` und im Startwert ebenso [[FN-12]], [[FN-13]] und [[PREV-09]]"
 ---
 # PURE-57 Ein Befund je Aufruf und Stelle
 
 > Ein Aufruf bekommt an einer Stelle nur einen Befund, auch wenn er auf mehr als einem Weg zu Zustand führt.
 
-Eine Auslegung. Kommt der Zustand über einen Aufruf, steht der Befund am Aufruf und nennt den Weg ([[PURE-10]]). Wie viele Befunde ein Aufruf bekommt, der auf mehr als einem Weg zu Zustand führt, sagt kein Satz; die andere Lesart wäre ein Befund je Weg. Ist ein Körper zwei Stellen zugleich, bekommt der Aufruf an jeder der beiden seinen Befund ([[PURE-56]]).
+Der Satz aus [[ADR-0098]]. Kommt der Zustand über einen Aufruf, steht der Befund am Aufruf und nennt den Weg ([[PURE-10]]). Wie viele Befunde ein Aufruf bekommt, der auf mehr als einem Weg zu Zustand führt, sagte kein Satz, und der Satz stand hier als Auslegung, bis [[ADR-0098]] ihn entschied; die andere Lesart war ein Befund je Weg. Welchen Weg der Befund nennt, legt kein Satz fest; das Modell nennt den, den es zuerst findet. Ist ein Körper zwei Stellen zugleich, bekommt der Aufruf an jeder der beiden seinen Befund ([[PURE-56]]).
 
 `beide` hat eine eigene Zelle und ruft `zaehler` auf, der Zustand hat. Der Aufruf `(beide)` im `fn` bekommt E-REIN-01 einmal, in Zeile 3:
 
