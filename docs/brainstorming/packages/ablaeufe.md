@@ -570,7 +570,7 @@ Johannes hat um 21:36:45 UTC auf der Karte „Soll ich die Abläufe jetzt ins Mo
 - [[DEFOP-04]]: Derselbe Operator mit Zustand in zwei Schritten ist kein Fall für die Warnung `W-ZUSTAND-01`, an der das Modell anhält, denn in einem Schritt friert nichts ein.
 - [[INCR-22]]: Was in einem Schritt steht, darf die Runtime neu rechnen, wenn der Ablauf wiederkommt.
 
-## Nachtrag 3, 22.12.2026, 23:25 UTC: Karte 8, Schritte an einen fertigen Ablauf anhängen
+## Nachtrag 3, 22.12.2026, 23:05 UTC: Karte 8, Schritte an einen fertigen Ablauf anhängen
 
 Der Bau ist mit frischem Blick gelesen worden, und dabei fiel eine Frage auf, die kein Satz beantwortet: Was tut ein Ablauf, der fertig ist, wenn ein Swap Schritte hinter seinen letzten setzt? S19 sagt „tut ein Ablauf nichts mehr, bis sein Zustand neu beginnt“, sagt aber nicht, welcher Schritt nach dem Swap der letzte ist. Die Antwort spürt man beim Schreiben auf der Bühne, also bekommt sie eine Karte ([[ADR-0079]], Satz 1).
 
@@ -605,4 +605,4 @@ Zehn Sekunden nach dem Start schreibst du die nächsten Schritte darunter und ü
 
 **Sätze unter A:** „Ein fertiger Ablauf geht nach einem Swap mit dem weiter, was in der neuen Fassung hinter dem Partner seines letzten Schritts kommt; hat dieser keinen oder endet er nicht, ist die Stelle ein Verlust.“ und „Kommt bei einem Swap in ein `together`, in dem der Ablauf steht, ein Teil neu hinzu, beginnt er im ersten Tick nach dem Swap.“ Der Partner ist der aus S34: derselbe Name oder Text, sonst dieselbe Stelle, wenn davor dasselbe steht. Änderst du an dem fertigen Intro nur etwas und hängst nichts an, geschieht nichts. Unter B: „Ein fertiger Ablauf bleibt nach einem Swap fertig.“ und „… beginnt er, wenn der Ablauf das nächste Mal zu dem `together` kommt.“
 
-**Warum A.** So schreibt man einen Ablauf auf der Bühne: Schritt für Schritt, während er läuft. Unter B hängt es an einem Augenblick, ob ein neuer Schritt geschieht: Übernimmst du ihn, bevor der letzte vorbei ist, kommt er, danach nicht mehr, und niemand sagt es dir. **Gegenposition.** Unter A geschieht etwas in dem Augenblick, in dem du übernimmst. Wer das Intro nur für die nächste Vorstellung ergänzen will, löst den Nebel jetzt schon aus; er müsste das Intro vorher neu starten oder die neuen Schritte in ein `(when probe …)` setzen.
+**Warum A.** So schreibt man einen Ablauf auf der Bühne: Schritt für Schritt, während er läuft. Unter B hängt es an einem Augenblick, ob ein neuer Schritt geschieht: Übernimmst du ihn, bevor der letzte vorbei ist, kommt er, danach nicht mehr, und niemand sagt es dir. **Gegenposition.** Unter A geschieht etwas in dem Augenblick, in dem du übernimmst. Wer das Intro nur für die nächste Vorstellung ergänzen will, löst den Nebel jetzt schon aus; er müsste die neuen Schritte hinter ein `(wait-for …)` setzen.
