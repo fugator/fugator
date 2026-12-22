@@ -24,7 +24,7 @@ Der erste Satz von Z7 ([[ADR-0052]]). Über eine Liste nach dem Index:
   (fold (list Int) qs (fn [a q] (append a [q]))))
 ```
 
-Events kommen aus Ports ([[61-ports]]); dass die Sammlung eines `for-each` Events sind, sieht der Prüfer nicht, und er hält dort an (Kasten `signatures` in [[20-expressions]]). Die Wirkungen im Körper legt das Modell in dieser Reihenfolge ab ([[EFFECT-16]]); über den Pool von eben nach dem Platz, 1, 8 und 9, nicht in der Folge des Belegens:
+Events kommen aus Ports; das Modell rechnet sie in der Folge, in der ein Tick sie liest ([[61-ports]], [[PORT-05]]). Die Wirkungen im Körper legt das Modell in dieser Reihenfolge ab ([[EFFECT-16]]); über den Pool von eben nach dem Platz, 1, 8 und 9, nicht in der Folge des Belegens:
 
 ```pycon
 >>> run_ticks(read('(let [ps (append (pool Int :capacity 3 :domain :cpu) [7 8 9])\n      qs (append (filter ps (fn [p] (< 7 p))) [1])]\n  (for-each [q qs] (send q -> r)))'), 1)

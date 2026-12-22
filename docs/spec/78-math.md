@@ -77,6 +77,10 @@ Den Typ eines Werts auf der GPU und den von `p` im Delegate von `generate` kennt
 ```
 
 ```fuga clean open=raster-signatures
+(generate (vox 2 1 1) (fn [p] (let [v (limit-length p.px 2.0)] v.x)))
+```
+
+```fuga clean open=raster-signatures
 (gradient-map 0.5 (rgb 0.0 0.0 0.0) (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
 ```
 

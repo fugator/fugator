@@ -64,7 +64,14 @@ An einem Parameter vom Typ `(Events Int)` gilt es ohne Aufruf:
 1
 ```
 
-Wo weder der Typ noch der Text zeigt, dass die Sammlung Events sind, hält das Modell an, etwa hinter `merge` und über dem Ergebnis eines anderen `for-each` (Kasten `signatures` in [[20-expressions]]):
+Was ein `for-each` über Events liefert, sind Events ([[EACH-03]]), auch wo seine Werte sie nicht nennen; über ihnen gilt der Satz ebenso:
+
+```fuga finding=E-ZUSTAND-01@2
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(for-each [x (for-each [y (port takt e)] 1) :key x] (prev x 0))
+```
+
+Wo weder der Text noch der Typ zeigt, ob die Sammlung Events sind, hält das Modell an, etwa hinter `merge` und hinter dem Aufruf eines `fn`, der sie von außen nimmt (Kasten `signatures` in [[20-expressions]]):
 
 ```fuga clean open=signatures
 (defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
@@ -73,7 +80,9 @@ Wo weder der Typ noch der Text zeigt, dass die Sammlung Events sind, hält das M
 
 ```fuga clean open=signatures
 (defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
-(for-each [x (for-each [y (port takt e)] (+ y 1)) :key x] (prev x 0))
+(let [es (port takt e)
+      f  (fn [] es)]
+  (for-each [x (f) :key x] (prev x 0)))
 ```
 
 Eine Liste, an die `append` Events hängt, ist eine Liste, und dort ist Zustand erlaubt:
@@ -81,6 +90,11 @@ Eine Liste, an die `append` Events hängt, ist eine Liste, und dort ist Zustand 
 ```fuga clean value=[],[0],[1]
 (defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
 (for-each [x (append (list Int) (port takt e)) :key x] (prev x 0))
+```
+
+```fuga clean value=[0],[7|0],[7|1]
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(for-each [x (append [7] (port takt e)) :key x] (prev x 0))
 ```
 
 Ebenso ein `prev` außerhalb des Körpers:

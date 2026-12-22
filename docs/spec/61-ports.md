@@ -605,15 +605,27 @@ def events_in_every_when(facts):
             not_modelled('signatures', f'ob der Körper des every-when in Zeile {w.line} Events liest')
 ```
 
-Über Events ist jeder solche Zustand ein Fehler ([[EACH-31]], [[EACH-32]]), auch mit `:key`. Dass eine Sammlung Events sind, sagt ihr Typ ([[54-types]]) oder, wo der Prüfer den Typ nicht kennt, wie an einem Port, der Text; wo keiner von beiden es sagt, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Mehrere Zustände in einer Zeile sind ein Befund, wie bei den Typen.
+Über Events ist jeder solche Zustand ein Fehler ([[EACH-31]], [[EACH-32]]), auch mit `:key`. Ob eine Sammlung Events sind, sagt der Text, wo der Prüfer ihm folgen kann: an einem Leser, am Namen eines Eingangs oder eines `let`, an den Zweigen eines `if`, am letzten Ausdruck eines `let` und an der Sammlung eines `for-each` ([[EACH-03]]). An allem anderen sagt es der Typ ([[54-types]]), und wo der Prüfer ihn nicht kennt, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Mehrere Zustände in einer Zeile sind für jede der zwei Regeln ein Befund.
 
 ```python
-def shows_events(collection, facts):
-    """Are the elements of this collection events: True, False, or None where neither its type nor the text shows it?"""
-    typ = resolved(typing(facts).types.get(collection.path, ANY))
-    if isinstance(typ, Con) and '?' in show_type(typ):   # a type nothing fixes is that of a fn nobody uses (FN-08)
-        return has_events(collection, facts, island_heads(facts.top))
-    return show_type(typ).startswith('(Events ')
+def shows_events(node, facts, seen=()):
+    """Are the elements of this collection events: True, False, or None where neither the text nor its type shows it?"""
+    heads, head = island_heads(facts.top), node.items[0].text if is_call(node) else None
+    if head == 'port':
+        return events_read(node, heads)
+    if head == 'if':
+        return either([shows_events(x, facts, seen) for x in node.items[2:]])
+    if head == 'let':
+        return shows_events(node.items[-1], facts, seen)
+    if head == 'for-each':
+        return shows_events(each_parts(node)[0][0][1], facts, seen)
+    b = next((u.binding for u in facts.uses if u.path == node.path), None)
+    if b is not None and bound_by_let(b, facts) and b not in seen:
+        return shows_events(let_parts(tree_at(facts, b.place))[1][b.index], facts, seen + (b,))
+    typ = resolved(typing(facts).types.get(node.path, ANY))
+    if typ != ANY:                                       # one that nothing fixes is that of a fn nobody uses (FN-08)
+        return isinstance(typ, Con) and typ.name == 'Events'
+    return bound_events(b, facts, heads, seen) if b is not None and b not in seen else None
 
 
 def outer_prevs(node, facts):

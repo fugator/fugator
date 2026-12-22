@@ -217,7 +217,7 @@ def declare_types(t):
 
 def contained(node, found):
     """The records and enums a written type holds other than in a List: itself, or in a type of the library such as Option."""
-    if is_call(node) and node.items[0].text not in ('List', 'Fn'):
+    if is_call(node) and node.items[0].text in WITH_ONE_TYPE and node.items[0].text != 'List':
         return {c for x in node.items[1:] for c in contained(x, found)}
     return {node.text} if is_name(node) and (node.text in found.records or node.text in found.enums) else set()
 

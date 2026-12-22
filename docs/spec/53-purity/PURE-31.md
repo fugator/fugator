@@ -64,22 +64,62 @@ Beim fünften Aufruf hält das Modell an, auch wenn er der letzte wäre, hier de
 (weiter 2)
 ```
 
+In einem Kreis aus drei Aufrufen, zwei Operatoren und einer Methode, zählt jeder der drei; `(eins 1)` braucht drei, `(eins 2)` bräuchte sechs:
+
+```fuga clean value=1
+(definterface Tief [t] (tief [(x t)] -> t))
+(instance Tief Int (tief [n] (if (< n 1) 0 (eins n))))
+(defop eins [(n Int)] -> Int (zwei n))
+(defop zwei [(n Int)] -> Int (+ 1 (tief (- n 1))))
+(eins 1)
+```
+
+```fuga clean open=depth
+(definterface Tief [t] (tief [(x t)] -> t))
+(instance Tief Int (tief [n] (if (< n 1) 0 (eins n))))
+(defop eins [(n Int)] -> Int (zwei n))
+(defop zwei [(n Int)] -> Int (+ 1 (tief (- n 1))))
+(eins 2)
+```
+
 ## Modell
 
-Eine Instanz liegt am Ort ihres Aufrufs, dann `AT`, dann am Ort ihres `defop` auf oberster Ebene ([[DEFOP-03]]). Wie tief sie im Kreis liegt, zählt das Modell an ihrem Ort: jedes `AT`, nach dem ein `defop` steht, der in einem Kreis liegt ([[PURE-25]]). Welche das sind, fragt es das ganze Programm (`PROGRAM` in [[53-purity]]).
+Eine Instanz liegt am Ort ihres Aufrufs, dann `AT`, dann am Ort ihres `defop` auf oberster Ebene ([[DEFOP-03]]). Wie tief sie im Kreis liegt, zählt das Modell an ihrem Ort: jedes `AT`, nach dem ein `defop` oder eine Methode steht, die in einem Kreis liegt ([[PURE-25]]). Welche das sind, fragt es das ganze Programm (`PROGRAM` in [[53-purity]]): Von einem Namen im Körper geht es zu dem `defop`, den er nennt, und vom Namen einer Methode zu jeder Instanz seines Interfaces, denn welche der Aufruf nimmt, sagt erst der Typ. So zählt es eher einen Aufruf zu viel und hält früher an, nie einen zu wenig.
 
 ```python
+def led_to(use, facts):
+    """The defop on the top level or the methods of the instances the name at this use may lead to, each as its form.
+    Which instance a method takes, its type says only at the call (59-interfaces); here each one counts."""
+    b = use.binding
+    if b is None:
+        return []
+    if b.index is None:
+        return [node for node, defined in facts.notes.get('defops', []) if defined is b]
+    if all(node.path != b.place for node in facts.notes.get('interfaces', [])):            # the name of a parameter or of a let
+        return []
+    return [m for node in facts.notes.get('instance-forms', []) for m in node.items[3:] if m.items[0].text == b.name]
+
+
 def in_circle(env):
-    """The places on the top level of the defops that lie in a circle of calls."""
+    """The places of the defops and of the methods that lie in a circle of calls."""
     facts = gather(env.values[PROGRAM])
-    return {node.path[0] for node, binding in facts.notes.get('defops', []) if recursive_calls(node, facts)}
+    leads = [(use.path, form.path) for use in facts.uses for form in led_to(use, facts)]
+    circle = set()
+    for place in {form for use, form in leads}:
+        seen, todo = set(), [place]
+        while todo:
+            at = todo.pop()
+            new = {form for use, form in leads if lies_in(use, at)} - seen
+            seen |= new
+            todo += new
+        if place in seen:
+            circle.add(place)
+    return circle
 
 
 def calls_in_circle(inst, env):
-    """How many calls of defops that lie in a circle the instance lies in, itself included. Through a method (59-interfaces)
-    the checker sees no circle; there each call lies in one from the first call of the same defop or method on."""
+    """How many calls of defops and methods that lie in a circle the instance lies in, itself included."""
     circle = in_circle(env)
     calls = [inst.path[k + 1:] for k, step in enumerate(inst.path) if step == AT]
-    first = next(k for k, call in enumerate(calls) if call[:len(calls[-1])] == calls[-1])
-    return max(sum(1 for call in calls if call[0] in circle), len(calls) - first)
+    return sum(1 for call in calls if any(call[:len(place)] == place for place in circle))
 ```

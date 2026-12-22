@@ -139,7 +139,7 @@ def element_type(collection, node, t):
     return element_of(collection, node, t, t.var(node.line))
 
 
-WORDED = (':domain', ':overflow')      # options that take a word (COLL-14), no value with a type
+WORDED = (':domain', ':overflow')      # options that take a word (COLL-14), which has no type
 
 
 def take(node, t, words=()):
@@ -163,7 +163,7 @@ def take(node, t, words=()):
         if word not in options:
             t.report('E-AUFRUF-01', node.line, f'{head} braucht {word}')
     typed = [None if written_type_arg(a, t) else type_of(a, t) for a in args]
-    given = {w: type_of(v, t) for w, v in options.items() if w not in WORDED}
+    given = {w: type_of(v, t) for w, v in options.items() if w not in WORDED or not is_keyword(v)}
     if count is not None and len(args) != count or any(w not in known for w in options):
         t.report('E-AUFRUF-01', node.line, f'{head} passt nicht zu seinen Parametern')
         t.give_up(*[x for x in typed[count:] if x is not None], *[x for w, x in given.items() if w not in known])
@@ -286,6 +286,13 @@ Ein `pool` ohne Typ und ohne `:capacity` passt nicht zu seinen Parametern (E-AUF
 ```pycon
 >>> [(f.code, f.line) for f in typed_findings(gather(read('(pool)')), 'E-AUFRUF-01')]
 [('E-AUFRUF-01', 1)]
+```
+
+Hinter `:domain` und `:overflow` steht ein Schlüsselwort; steht dort ein anderer Ausdruck, prüft der Prüfer ihn wie jeden:
+
+```pycon
+>>> [(f.code, f.line) for f in typed_findings(gather(read('(pool Int :capacity 2 :domain (+ 1 true))')), 'E-TYP-09')]
+[('E-TYP-09', 1)]
 ```
 
 Ebenso ohne `:capacity`; der Typ am Kopf wird trotzdem gelesen, und eine Liste hat keine feste Größe ([[COLL-15]]):
