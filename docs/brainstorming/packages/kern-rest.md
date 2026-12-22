@@ -393,3 +393,11 @@ Die Klasse ist C (neue Entscheidung, Werte für Programme, die heute an `match-e
 ### Nachtrag vom 22.12.2026, 13:08 UTC: kern 3 Nr. 9 hat noch keinen Ort
 
 Der Thread des Pakets „Swap und Übergänge“ ([[ADR-0108]]) hat den Punkt zu [[SWAP-05]] und kern 3 Nr. 9 geprüft und nimmt ihn nicht in sein Paket auf; er nennt ihn dort als eigene Frage zu einem entschiedenen Satz. Die Zeile zu 3 Nr. 9 unter „Nicht in diesem Paket“ gilt darum so: Der Satz gehört zu keinem Paket, das jetzt vorbereitet wird; was fehlt, ist eine Frage (`AGENTS.md` Regel 5) oder ein Fehler des Modells, mit dem Programm unter der Tabelle. Sonst ändert sich nichts: keine Empfehlung, keine Zahl.
+
+### Nachtrag vom 22.12.2026, 15:45 UTC: Zu kern 3 Nr. 9 ist entschieden, was strukturell ist
+
+Unter der Tabelle „Nicht in diesem Paket“ steht zu 3 Nr. 9: „Welche Lesart gilt, sagt kein entschiedener Text eindeutig“. Das stimmt nicht; der Thread des Pull Requests 350 hat die Stelle gefunden. N23 (`nd-abschluss.md`, Block 4, „entschieden am 01.12.2026“) sagt von der „Eigenschaft eines Parameters oder einer Angabe: Ein Literal dort ist Struktur (W8 Regeln 2 und 4, K6)“: „strukturell; das Literal dort ist ein Struktur-Literal, jedes andere ein Wert-Literal“. W8 Regel 4 zählt „Kapazitäten und Obergrenzen (`:capacity`, `:max`, Tiefe von `history`)“ zur Struktur, „für Operatoren in Fuga folgt es aus dem Körper“.
+
+Im Programm unter der Tabelle sind `2` und `5` damit Struktur-Literale. „Wert-Literale nicht mitgezählt“ ([[SWAP-05]]) lässt sie nicht weg, jeder Aufruf findet seine Zelle wieder, und das Ergebnis ist `0, 0, -1, 2, 3`. Das Modell gibt `0, 0, -1, -2, -3`; das ist ein Fehler des Modells ([Issue #369](https://github.com/fugator/fugator/issues/369)), keine offene Frage. Dort steht auch, dass erst eine Regel sagen muss, was ein Struktur-Literal und was ein Wert-Literal ist.
+
+Damit gilt für 3 Nr. 9, gegen die Tabelle und gegen den Nachtrag von 13:08 UTC: Was fehlt, ist eine Regel zu diesen Wörtern und der Code dazu, und beides gehört zu Issue #369. Der Satz bleibt außerhalb dieses Pakets; keine Empfehlung und keine Zahl ändert sich.
