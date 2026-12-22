@@ -64,6 +64,9 @@ not, and the engine shows a `Float` by its value in 64 bits, not by the shortest
 small programs and the corpus show no effects (ADR-0057, "Folgen"), so there none are compared
 (ADR-0054, "Entscheidung").
 
+Where `main` has no expression, a tick of the model has no value, and it shows that as `None`
+(TICK-04); the comparison takes a tick of the engine without a value for it.
+
 ## How an answer is judged
 
 | The model | The engine | Judged |
@@ -86,7 +89,7 @@ The list of reasons to stop: one line per reason, the reason and then a space, `
 of the issue that brings the part the engine lacks, such as
 
 ```
-tick, prev and if #307
+collections #322
 ```
 
 A reason is what the engine names when it stops; it holds no ` #` and begins and ends with no

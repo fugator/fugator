@@ -232,7 +232,12 @@ pub fn judge(said: &Said, outcome: &Outcome) -> Judgement {
                 ));
             }
             for (k, (tick, value)) in ticks.iter().zip(values).enumerate() {
-                let shown = shown_value(&tick.value);
+                // Where `main` is empty, the model's tick has no value either, and it shows
+                // that as `None` (TICK-04).
+                let shown = tick
+                    .value
+                    .as_ref()
+                    .map_or_else(|| "None".to_string(), shown_value);
                 if !same_shown(value, &shown) {
                     return Judgement::Deviation(format!(
                         "tick {}: the model gives {value}, the engine {shown}",
@@ -587,6 +592,29 @@ mod tests {
             ("1", "01"),
         ] {
             assert!(!same_shown(model, engine), "{model} against {engine}");
+        }
+    }
+
+    #[test]
+    fn a_tick_without_a_value_is_what_the_model_shows_as_none() {
+        let said = |value: &str| Said::Values {
+            findings: vec![],
+            values: vec![value.into()],
+            effects: None,
+        };
+        let engine = |value: Option<Value>| Outcome::Values {
+            findings: vec![],
+            ticks: vec![fugator::Tick {
+                value,
+                effects: vec![],
+            }],
+        };
+        assert_eq!(judge(&said("None"), &engine(None)), Judgement::Same);
+        for (model, value) in [("None", Some(Value::Int(1))), ("1", None)] {
+            assert!(matches!(
+                judge(&said(model), &engine(value)),
+                Judgement::Deviation(_)
+            ));
         }
     }
 
