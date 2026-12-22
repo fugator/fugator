@@ -190,6 +190,7 @@ pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
         Err(read::Failure::Unplaced) => stop(UNPLACED, Vec::new()),
         Err(read::Failure::Lines) => stop(LINES, Vec::new()),
         Ok(tree) => {
+            let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
             let leaves = || {
                 tree.nodes().iter().filter_map(|node| match node.item {
                     read::Item::Leaf(leaf) => Some(leaf),

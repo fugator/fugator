@@ -79,6 +79,9 @@ pub struct Tree<'a> {
     nodes: Vec<Node<'a>>,
     tops: Vec<usize>,
     depth: usize,
+    /// Somewhere `|>` or the head of a rewrite stands other than at the head of a bracket, so a
+    /// program may bind it, in a program with `|>`.
+    bindable: bool,
 }
 
 impl<'a> Tree<'a> {
@@ -147,6 +150,181 @@ impl<'a> Tree<'a> {
 }
 
 /// Why a text has no tree.
+/// What the tree with its chains written out holds at one place.
+#[derive(Clone, Copy)]
+enum Source {
+    /// A node of the tree as read.
+    Old(usize),
+    /// A stage of a chain, with this value written into it.
+    Stage(usize),
+    /// The vector of binders of a `for-each` in a chain, with the value after the binder at
+    /// this place.
+    Binders(usize, usize, usize),
+}
+
+impl<'a> Tree<'a> {
+    pub(crate) fn bindable(&self) -> bool {
+        self.bindable
+    }
+
+    fn leaf(&self, node: usize) -> Option<&'a str> {
+        match self.nodes[node].item {
+            Item::Leaf(text) => Some(text),
+            Item::Seq { .. } => None,
+        }
+    }
+
+    fn entries(&self, node: usize, of: Bracket) -> Option<&[usize]> {
+        match &self.nodes[node].item {
+            Item::Seq { bracket, children } if *bracket == of => Some(children),
+            _ => None,
+        }
+    }
+
+    /// Where the value of a chain goes among the binders of a `for-each`: after the first binder
+    /// that has no collection (DEFOP-31).
+    fn free_binder(&self, vector: usize) -> Option<usize> {
+        let items = self.entries(vector, Bracket::Square)?;
+        let keyword = |k: usize| self.leaf(items[k]).is_some_and(|t| t.starts_with(':'));
+        let mut k = 0;
+        while k < items.len() {
+            if keyword(k) || k + 1 < items.len() && !keyword(k + 1) {
+                k += 2;
+            } else {
+                return Some(k);
+            }
+        }
+        None
+    }
+
+    /// The value, the stages and, of a `for-each`, the place for the value, of a chain
+    /// `(|> a (f b) …)` that is written as DEFOP-31 shows it. Every other form a stage may not
+    /// be (DEFOP-32), `forms` names them.
+    fn chain(&self, node: usize, forms: &[&str]) -> Option<(usize, Vec<(usize, Option<usize>)>)> {
+        let items = self.entries(node, Bracket::Round)?;
+        let &[head, value, ref stages @ ..] = items else {
+            return None;
+        };
+        if self.leaf(head) != Some("|>") || stages.is_empty() {
+            return None;
+        }
+        let stages = stages.iter().map(|&stage| {
+            let parts = self.entries(stage, Bracket::Round)?;
+            let name = self.leaf(*parts.first()?)?;
+            if crate::leaf::kind(name) != crate::leaf::Kind::Name {
+                return None;
+            }
+            if name == "for-each" {
+                let at = self.free_binder(*parts.get(1)?)?;
+                return Some((stage, Some(at)));
+            }
+            (!forms.contains(&name)).then_some((stage, None))
+        });
+        Some((value, stages.collect::<Option<Vec<_>>>()?))
+    }
+
+    /// The tree with every chain of `|>` written out as the calls it stands for (DEFOP-31), so
+    /// that reading order, lines and places are those of the calls. A chain that is not written
+    /// as DEFOP-31 shows stays. Where `|>` or the head of a rewrite may be bound, the tree
+    /// stays as it is (LET-11).
+    pub(crate) fn pipes_written_out(mut self, forms: &[&str], core: &[&str]) -> Tree<'a> {
+        let pipes: Vec<usize> = (0..self.nodes.len())
+            .filter(|&id| self.leaf(id) == Some("|>"))
+            .collect();
+        if pipes.is_empty() {
+            return self;
+        }
+        // LET-10, LET-11: a core form is never bound, the head of a rewrite may be.
+        self.bindable = (0..self.nodes.len()).any(|id| {
+            let text = self.leaf(id);
+            let rewrite = text.is_some_and(|t| forms.contains(&t) && !core.contains(&t));
+            rewrite
+                && self.nodes[id].parent.is_none_or(|p| {
+                    self.nodes[id].number != 0 || self.entries(p, Bracket::Round).is_none()
+                })
+        });
+        if self.bindable {
+            return self;
+        }
+        let mut out = Tree::default();
+        // The stages met so far, each with the value written into it.
+        let mut stages: Vec<(usize, Option<usize>, Source)> = Vec::new();
+        // What is still to write, the next on top; none closes the bracket that is open.
+        let mut todo: Vec<Option<Source>> = self
+            .tops
+            .iter()
+            .rev()
+            .copied()
+            .map(|id| Some(Source::Old(id)))
+            .collect();
+        let mut open = Vec::new();
+        while let Some(next) = todo.pop() {
+            let Some(mut source) = next else {
+                open.pop();
+                continue;
+            };
+            if let Source::Old(id) = source
+                && let Some((value, chain)) = self.chain(id, forms)
+            {
+                let mut written = Source::Old(value);
+                for (stage, at) in chain {
+                    stages.push((stage, at, written));
+                    written = Source::Stage(stages.len() - 1);
+                }
+                source = written;
+            }
+            let (node, parts) = match source {
+                Source::Old(id) => {
+                    let parts: Vec<Source> = match &self.nodes[id].item {
+                        Item::Leaf(_) => Vec::new(),
+                        Item::Seq { children, .. } => {
+                            children.iter().map(|&k| Source::Old(k)).collect()
+                        }
+                    };
+                    (id, parts)
+                }
+                Source::Stage(k) => {
+                    let (stage, at, value) = stages[k];
+                    let old = self.entries(stage, Bracket::Round).expect("a stage");
+                    let mut parts = vec![Source::Old(old[0])];
+                    match at {
+                        Some(at) => parts.push(Source::Binders(old[1], at, k)),
+                        None => parts.push(value),
+                    }
+                    let rest = 1 + usize::from(at.is_some());
+                    parts.extend(old[rest..].iter().map(|&k| Source::Old(k)));
+                    (stage, parts)
+                }
+                Source::Binders(vector, at, k) => {
+                    let old = self.entries(vector, Bracket::Square).expect("binders");
+                    let mut parts: Vec<Source> = old.iter().map(|&k| Source::Old(k)).collect();
+                    parts.insert(at + 1, stages[k].2);
+                    (vector, parts)
+                }
+            };
+            let old = &self.nodes[node];
+            let (item, whole) = match old.item {
+                Item::Leaf(text) => (Item::Leaf(text), None),
+                Item::Seq { bracket, .. } => {
+                    let children = Vec::new();
+                    (Item::Seq { bracket, children }, Some(()))
+                }
+            };
+            let id = out.add(&open, old.line, old.from, item);
+            // A bracket that a chain writes has no text of its own.
+            if matches!(source, Source::Old(_)) {
+                out.nodes[id].written = old.written;
+            }
+            if whole.is_some() {
+                open.push(id);
+                todo.push(None);
+                todo.extend(parts.into_iter().rev().map(Some));
+            }
+        }
+        out
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
     /// The text cannot be read, for the first time in this line: `E-READ-01`.

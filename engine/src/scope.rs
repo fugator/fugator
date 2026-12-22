@@ -69,7 +69,11 @@ const INSTANCES: &str = "instances";
 const MOST_IN_STARTS: usize = 10_000;
 
 /// The names of the seventeen core forms, which no program binds (LET-10).
-const CORE_FORMS: [&str; 17] = [
+/// The reason to stop at a chain in a program that may bind the head of a rewrite (LET-11): the
+/// engine writes chains out before it knows what is bound where.
+const BOUND_HEAD: &str = "chain beside a bound head of a rewrite";
+
+pub(crate) const CORE_FORMS: [&str; 17] = [
     "module",
     "use",
     "defop",
@@ -87,6 +91,35 @@ const CORE_FORMS: [&str; 17] = [
     "reset-when",
     "every-when",
     "catch",
+];
+
+/// The core forms and the heads of rewrites (kern 1.1 and 1.2, LET-11): no stage of a chain
+/// (DEFOP-32), but for `for-each` (DEFOP-31).
+pub(crate) const KERN_FORMS: [&str; 24] = [
+    "module",
+    "use",
+    "defop",
+    "defrecord",
+    "defenum",
+    "definterface",
+    "instance",
+    "defisland",
+    "fn",
+    "let",
+    "if",
+    "match",
+    "prev",
+    "reset-when",
+    "every-when",
+    "catch",
+    "frame",
+    "try",
+    "when",
+    "hold-when",
+    "every",
+    "xfade",
+    "derive",
+    "|>",
 ];
 
 /// What a node is for the checker and the tick.
@@ -595,6 +628,22 @@ impl<'t, 'a> Walk<'t, 'a> {
             return self.call(node, defop, children, context);
         }
         match head {
+            // A chain that is written as DEFOP-31 shows it stands written out already, so
+            // this one is not (DEFOP-31, DEFOP-32), unless a program may bind a head of a chain.
+            "|>" if self.tree.bindable() => Err(BOUND_HEAD),
+            "|>" => {
+                let line = self.line(node);
+                let inside = node + 1..self.out.ends[node];
+                // At which line, where the chain stands in several, no rule says.
+                if inside
+                    .into_iter()
+                    .any(|k| self.tree.nodes()[k].line != line)
+                {
+                    self.unstated(LINE_OF_A_FINDING);
+                }
+                self.broken(node, "E-FORM-03");
+                Ok(())
+            }
             "defop" => self.definition(node),
             "fn" => {
                 self.function_form(node, children, context);

@@ -2073,6 +2073,11 @@ fn hints(checker: &mut Checker, tree: &Tree<'_>, scoped: &Scoped, findings: &mut
         let mut differ = false;
         for &(_, other) in others {
             // One difference is enough: two nested start values are alike for a long way.
+            // Whether a value that a chain writes out is written like another, no rule says.
+            if tree.nodes()[start].written().is_empty() || tree.nodes()[other].written().is_empty()
+            {
+                checker.unstated(crate::scope::FN_FINDINGS);
+            }
             if differ || tree.nodes()[start].written() == tree.nodes()[other].written() {
                 continue;
             }
