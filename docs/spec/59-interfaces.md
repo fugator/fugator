@@ -308,7 +308,7 @@ def declare_derives(t):
         table = t.facts.notes['instance-of']
         if interface not in HAS:
             if interface in interfaces_of(t):
-                t.report('E-TYP-16', node.line, f'{interface} ist ein Interface des Programms; was derive dafür schriebe, sagt nichts')
+                t.report('E-TYP-16', node.line, 'derive mit einem Interface des Programms; was es dafür schriebe, sagt nichts')
             else:
                 leave_open(t.facts, 'library', f'derive {interface} in Zeile {node.line}')
         elif (interface, show_type(typ)) in table:

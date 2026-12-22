@@ -11,7 +11,7 @@ implementation: "das Modell bildet weder NaN noch Unendlich (Kasten `non-finite`
 
 > NaN und Unendlich stehen an einer Stelle `{:.n}` mit ihrem Text nach N15.
 
-Satz N80 zu P18 ([[ADR-0112]]); das Dokument schrieb statt des Verweises „nach N15“. Das Modell rechnet beide nicht (Kasten `non-finite` in [[20-expressions]]):
+Satz N80 zu P18 ([[ADR-0112]]); mit N15 ist der Satz von [[TEXT-11]] gemeint. Das Modell rechnet beide nicht (Kasten `non-finite` in [[20-expressions]]):
 
 ```fuga clean open=non-finite
 (format "{:.1}" (/ 1.0 0.0))

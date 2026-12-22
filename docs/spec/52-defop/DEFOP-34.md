@@ -7,6 +7,7 @@ diagnostic: E-AUFRUF-01
 decisions:
   - "[[ADR-0063]]"
   - "[[ADR-0092]]"
+  - "[[ADR-0112]]"
 ---
 # DEFOP-34 Argumente, die nicht passen
 
