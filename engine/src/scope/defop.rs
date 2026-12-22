@@ -451,25 +451,30 @@ impl<'t, 'a> Walk<'t, 'a> {
     ) -> Result<(), &'static str> {
         let options = self.options(top, children);
         let bounds = options.ok().and_then(|options| options.bounds);
-        let mut bounded = true;
+        let (mut bounded, mut read) = (true, Ok(()));
         let mut needs = vec![Vec::new(); variables.len()];
         if let Some(bounds) = bounds {
             match self.needs(bounds, variables) {
-                Ok(Some(pairs)) => {
-                    for (interface, variable) in pairs {
+                Some(of) => {
+                    for (interface, variable) in of.needs {
                         needs[variable].push(interface);
                     }
+                    if let Some(part) = of.lacks {
+                        self.out.boxed.get_or_insert(part);
+                        read = Err(part);
+                    }
+                    if let Some(why) = of.unsure {
+                        self.unstated(why);
+                        read = Err(why);
+                    }
                 }
-                Ok(None) => {
+                None => {
                     bounded = false;
                     self.at_the_definition("E-FORM-03", bounds, top);
                 }
-                Err(part) => {
-                    self.unread.insert(top, Header::Lacks(part));
-                    return Err(part);
-                }
             }
         }
+        // The types of the signature name them, whatever is read of the bounds.
         let first = self.out.variables.len();
         self.out
             .variables
@@ -481,7 +486,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let end = self.out.variables.len();
         let defop = self.out.defops.last_mut().expect("it is read");
         defop.variables = first..end;
-        Ok(())
+        read
     }
 
     /// Gives an operator its name, that of a `defop` or a method (IFACE-10): `form` is its

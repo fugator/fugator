@@ -235,6 +235,12 @@ impl Role {
     pub(crate) fn is_let(&self) -> bool {
         matches!(self, Role::Body { .. })
     }
+
+    /// Whether it builds a value of a record or an enum, at whose head stands the name of the type
+    /// or of the case.
+    pub(crate) fn is_built(&self) -> bool {
+        matches!(self, Role::Record { .. } | Role::Case { .. })
+    }
 }
 
 /// What a `prev` looks back at.

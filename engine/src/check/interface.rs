@@ -112,13 +112,14 @@ impl Checker<'_, '_> {
         if !fit && self.faults.len() > before {
             self.unstated(NUMBER_OF_FINDINGS);
         }
-        // Where the result has the type of the variable and a signature another one for it, the
+        // Where the result has the type of the variable and something beside it another one, the
         // variable may stand for either.
-        if asked && !self.unlike.is_empty() {
+        if asked {
             let tops = self.tree.tops();
             let top = tops[tops.partition_point(|&top| top <= id) - 1];
             let lines = self.line(top)..=self.line(scoped.ends[top] - 1);
-            if self.unlike.iter().any(|line| lines.contains(line)) {
+            let mut faults = self.faults.iter();
+            if faults.any(|of| of.code == "E-TYP-09" && lines.contains(&of.line)) {
                 self.unstated(NUMBER_OF_FINDINGS);
             }
         }

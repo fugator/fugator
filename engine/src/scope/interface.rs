@@ -69,6 +69,18 @@ pub(crate) struct Variable {
     pub(crate) bounded: bool,
 }
 
+/// What a `:where` says that the type variables need (IFACE-03).
+pub(super) struct Bounds {
+    /// Each interface of the program with the variable, by its number in the signature.
+    pub(super) needs: Vec<(usize, usize)>,
+    /// The part that an interface brings which is none of the program, or the question that a
+    /// variable asks which the signature does not have: such a program has no value, and its
+    /// findings are those it has anyway.
+    pub(super) lacks: Option<&'static str>,
+    /// Why the engine does not know which interface a name means.
+    pub(super) unsure: Option<&'static str>,
+}
+
 /// An interface as it is written: its name, its type parameter and its methods.
 pub(super) struct WrittenInterface<'a> {
     pub(super) definition: usize,
@@ -490,36 +502,38 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// The needs that `:where` names, each an interface and a type variable among these (IFACE-03,
     /// IFACE-06); none where it is not written as `[(Interface t) …]`.
-    pub(super) fn needs(
-        &self,
-        node: usize,
-        variables: &[&str],
-    ) -> Result<Option<Vec<(usize, usize)>>, &'static str> {
-        let Some(entries) = self.square(node) else {
-            return Ok(None);
-        };
+    pub(super) fn needs(&self, node: usize, variables: &[&str]) -> Option<Bounds> {
+        let entries = self.square(node)?;
         let mut written = Vec::new();
         for &entry in entries {
-            let Some(&[interface, variable]) = self.call_of(entry) else {
-                return Ok(None);
+            let &[interface, variable] = self.call_of(entry)? else {
+                return None;
             };
             match (self.name(interface), self.name(variable)) {
                 (Some(interface), Some(variable)) if variable.starts_with(char::is_lowercase) => {
                     written.push((interface, variable));
                 }
-                _ => return Ok(None),
+                _ => return None,
             }
         }
-        let mut needs = Vec::new();
+        let mut bounds = Bounds {
+            needs: Vec::new(),
+            lacks: None,
+            unsure: None,
+        };
         for (name, variable) in written {
-            let interface = match self.interfaces.get(name) {
-                Some(&interface) => interface?,
-                None => return Err(part_of_interface(name)),
-            };
             let variable = variables.iter().position(|&of| of == variable);
-            needs.push((interface, variable.ok_or(UNKNOWN_VARIABLE)?));
+            if variable.is_none() {
+                bounds.lacks.get_or_insert(UNKNOWN_VARIABLE);
+            }
+            match (self.interfaces.get(name), variable) {
+                (Some(&Ok(interface)), Some(variable)) => bounds.needs.push((interface, variable)),
+                (Some(&Ok(_)), None) => {}
+                (Some(&Err(why)), _) => _ = bounds.unsure.get_or_insert(why),
+                (None, _) => _ = bounds.lacks.get_or_insert(part_of_interface(name)),
+            }
         }
-        Ok(Some(needs))
+        Some(bounds)
     }
 
     /// An instance the walk meets: its methods, each like a `defop`.

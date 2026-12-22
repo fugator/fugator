@@ -381,7 +381,7 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
         return;
     }
     let mut found = Vec::new();
-    let mut unsure = false;
+    let (mut unsure, mut of_a_type) = (false, false);
     let mut problem = None;
     let (lost, chained);
     {
@@ -528,11 +528,18 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
                 if hinted[reset] || !inside.holds(reset) {
                     continue;
                 }
-                if program.read_by(condition, &inside, false).1 {
+                let (places, outer) = program.read_by(condition, &inside, false);
+                if outer {
                     hinted[reset] = true;
                     found.push(("W-HINWEIS-14", nodes[reset].line));
                 } else {
                     unsure |= program.read_by(condition, &inside, true).1;
+                    // Whether the name of a record or a case is one from outside, no rule says.
+                    if program.visited > MOST_VISITED {
+                        break;
+                    }
+                    let mut of_places = places.iter().map(|&p| &scoped.roles[p..scoped.ends[p]]);
+                    of_a_type |= of_places.any(|roles| roles.iter().any(Role::is_built));
                 }
             }
         }
@@ -551,6 +558,9 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     }
     if let Some(problem) = problem {
         scoped.unstated.get_or_insert(problem);
+    }
+    if of_a_type {
+        scoped.unstated.get_or_insert(RECORD_FINDINGS);
     }
     if unsure {
         scoped.unstated.get_or_insert(RENEWED);

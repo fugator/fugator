@@ -75,8 +75,27 @@ impl<'t> Checker<'t, '_> {
                 }
                 self.follows(arg, declared);
                 let wanted = self.wanted(declared, &fresh);
+                let before = (self.faults.len(), self.torn.len());
                 let fitted = self.expected(line, arg, wanted, same_line);
                 fresh.take(declared, arg);
+                if matches!(declared, Declared::Variable(_))
+                    && (self.faults.len(), self.torn.len()) != before
+                {
+                    let of = arg.given.any_type();
+                    // The type variable may stand for what an argument has that does not fit; and
+                    // whether a function there is a finding of its own (FN-27) where it does not
+                    // fit either, no rule says.
+                    if !fits || of.is_some_and(|of| self.types.is_function(of)) {
+                        self.unstated(NUMBER_OF_FINDINGS);
+                    }
+                }
+                // An argument that a finding touches may still say what the variable stands for;
+                // what follows from that, no rule says ([`Checker::stands`]).
+                if let (Declared::Variable(_), Given::Spoiled(Some(of)), Some(wanted)) =
+                    (declared, arg.given, wanted.given.any_type())
+                {
+                    self.unify(of, wanted);
+                }
                 fits &= fitted;
                 if !fitted && self.functions.used_again(self.scoped, k) {
                     self.unstated(FN_FINDINGS);
@@ -264,17 +283,12 @@ impl<'t> Checker<'t, '_> {
         let before = (self.faults.len(), self.torn.len());
         let fits = match (self.now(of.given), wanted.given) {
             (Given::Typed(Type::Number(a)), Given::Typed(Type::Number(b))) => {
-                let fits = self.join(line, a, b, of.anchor.is_some() && wanted.anchor.is_some());
-                if !fits {
-                    self.unlike.push(line);
-                }
-                fits
+                self.join(line, a, b, of.anchor.is_some() && wanted.anchor.is_some())
             }
             (Given::Typed(a), Given::Typed(b)) => {
                 let fits = self.unify(a, b);
                 if !fits {
                     self.fault("E-TYP-09", line);
-                    self.unlike.push(line);
                 }
                 fits
             }

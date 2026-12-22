@@ -143,6 +143,36 @@ fn each_call_fixes_its_own_types() {
     }
 }
 
+/// ADR-0053 sentence 5: definitions that nobody calls end in an answer in every order, also where
+/// a `:where` asks for an interface that the engine does not know.
+#[test]
+fn definitions_nobody_calls_never_abort_the_engine() {
+    let bodies = [
+        "(z a)",
+        "(= a b)",
+        "(y a b)",
+        "(y (z a) b)",
+        "(match a (w w))",
+    ];
+    for bound in ["Eq", "Lerp", "Z", "Unheard"] {
+        let of = |name: &str, body: &str| {
+            format!("(defop {name} [(a t) (b t)] -> t :where [(Z t) ({bound} t)] {body})\n")
+        };
+        for body in bodies {
+            let (one, other) = (of("f", body), of("g", "a"));
+            let types = "(definterface Z [t] (z [(x t)] -> t) (y [(x t) (w t)] -> t))\n";
+            for program in [
+                format!("{types}{one}1"),
+                format!("{one}{types}{other}1"),
+                format!("{other}{types}{one}1"),
+            ] {
+                // The outcome counts only as one: the engine did not abort.
+                answer(&program);
+            }
+        }
+    }
+}
+
 /// ADR-0053 sentence 5: generic operators and methods that call one another, and types in one
 /// another, however deep, and a recursion without an end end in an answer.
 #[test]

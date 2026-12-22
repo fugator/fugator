@@ -8,10 +8,12 @@
 //! body that it reads. Both are found for all forms at once, going up from what is read, so that no
 //! program makes them quadratic.
 //!
-//! Two points no rule says, and the engine stops there for [`RENEWED`] (#373): whether the
-//! condition of a `reset-when` reads the name from outside where it reads it only through a `prev`
-//! on a name of the body, and whether a form not written as one, or a call with a wrong number of
-//! arguments, is state that the condition of an `every-when` reads.
+//! Whether the name of a record or a case is one that the condition of a `reset-when` reads from
+//! outside, where it builds a value there, no rule says (#456): the engine stops for
+//! [`RECORD_FINDINGS`]. Two more points no rule says, and it stops there for [`RENEWED`] (#373):
+//! whether the condition of a `reset-when` reads the name from outside where it reads it only
+//! through a `prev` on a name of the body, and whether a form not written as one, or a call with a
+//! wrong number of arguments, is state that the condition of an `every-when` reads.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet};
@@ -178,9 +180,14 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
         .collect();
     let looked = spread(&places, names.clone(), |_, _| true);
     let names = spread(&places, names, |_, through_prev| !through_prev);
+    let built = scoped.roles.iter().enumerate();
+    let built = built
+        .filter(|(_, role)| role.is_built())
+        .map(|(id, _)| (id, 0));
+    let built = spread(&places, built.collect(), |_, through_prev| !through_prev);
 
     let mut found = Vec::new();
-    let mut unsure = false;
+    let (mut unsure, mut of_a_type) = (false, false);
     for (id, role) in scoped.roles.iter().enumerate() {
         match *role {
             Role::EveryWhen { condition, .. } if depth(id).reset > 0 => {
@@ -196,10 +203,14 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
                     found.push(("W-HINWEIS-14", nodes[id].line));
                 } else {
                     unsure |= outside(looked[condition]);
+                    of_a_type |= outside(built[condition]);
                 }
             }
             _ => {}
         }
+    }
+    if of_a_type {
+        scoped.unstated.get_or_insert(RECORD_FINDINGS);
     }
     if unsure {
         scoped.unstated.get_or_insert(RENEWED);

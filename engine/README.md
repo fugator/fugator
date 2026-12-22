@@ -107,7 +107,8 @@ Every other program it stops at. In this order:
    - `findings on records, match and interfaces`: what the checker reports on a record, an enum, a
      `match` or an interface, or what it means, where no rule says so, such as an instance that is
      wrong in several lines, a record in a pattern, an own interface named like one of the library,
-     and the hints of `reset-when` and `every-when` in a program with an interface (#456);
+     and the hints of `reset-when` and `every-when` in a program with an interface or where a
+     condition builds a record or a case (#456);
    - `keyword as the value of a field`: a keyword that `with` gives a field; the model does not
      look at its type (#457);
    - `prev on a field path`: its cell is that of the name by PREV-04, and the model gives it one of
@@ -170,9 +171,9 @@ records, match and interfaces` (#456), `keyword as the value of a field` (#457),
 path` (#312), `more findings than the engine counts`, `holes` and `field path without a name`
 (#346), each where the program has an error beside the `_` or such a field path, and `rewrites` in
 the same way: the model reports the error, as in `(let [a (+ true 1)] (prev 1 2 3))`, and no
-sentence says that it comes before the box (#362). So do `code of a finding at reset-when or every-when` (#373) and
-`NR-88`, where the program has an error beside the open question, as in `(+ (pulse-every 0) 1)`
-(#362). `NR-93`, `depth`, `fn-flow` and `instances` have no line, as the model is not determined
+sentence says that it comes before the box (#362). So do `code of a finding at reset-when or every-when` (#373) and,
+where the program has an error beside the open question, `NR-88`, as in `(+ (pulse-every 0) 1)`
+(#362), and `NR-94`, `NR-95` and `NR-96` in the same way (#456). `NR-93`, `depth`, `fn-flow` and `instances` have no line, as the model is not determined
 at them among the programs compared, and neither have the limits of the engine. The stops at
 `non-finite` in a binding nobody needs that holds a `reset-when` with `(entered?)` in its body, or
 a `prev` in a branch that never runs, are what #377 asks (INCR-01, INCR-27). A list line for
