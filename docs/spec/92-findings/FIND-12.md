@@ -151,3 +151,8 @@ Ebenso, wo ein Parameter falsch geschrieben ist, wo ein Zeichen an der falschen 
 (defop + [(a Meter) (b Meter)] Meter a)
 (+ 1 2)
 ```
+
+```fuga finding=E-FORM-03@1
+(defop +)
+1
+```
