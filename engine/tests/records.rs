@@ -173,6 +173,33 @@ fn options_of_a_definition_change_no_value() {
     }
 }
 
+/// TYPE-02, NUM-02: definitions of types above a program move its findings by their lines and
+/// change nothing else about them.
+#[test]
+fn definitions_move_a_finding_by_their_lines() {
+    let found = |text: &str| match answer(text) {
+        Outcome::Error { findings } => findings
+            .into_iter()
+            .map(|finding| (finding.code, finding.line))
+            .collect::<Vec<_>>(),
+        other => panic!("{text}: {other:?}"),
+    };
+    for main in [
+        "(let [n 7] (if (< n 0.5) (mod n 2) 1))",
+        "(+ 1 true)",
+        "(if 1 2 3)",
+        "(let [x (prev x 0) y (+ y 1)] y)",
+    ] {
+        let alone = found(main);
+        let below = found(&format!("{TYPES}{main}"));
+        let moved: Vec<_> = below
+            .into_iter()
+            .map(|(code, line)| (code, line - 3))
+            .collect();
+        assert_eq!(moved, alone, "{main}");
+    }
+}
+
 /// ADR-0053 sentence 5: types and values in one another, however deep, end in an answer.
 #[test]
 fn no_depth_aborts_the_engine() {
