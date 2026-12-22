@@ -28,6 +28,16 @@ Events einer Island des Programms kommen nicht von außen:
 (let [s (fold (prev s 0) (port licht e) (fn [a k] (+ a k)))] s)
 ```
 
+Auch nicht über einen Eingang, hier in einer Island im Bildtakt:
+
+```fuga clean value=0,0,2,4
+(Pen stift)
+(defisland licht :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(defisland bild :tick :display :in [(e (Events Int) :from licht)] :out [(summe Int :init 0)]
+  (let [s (+ (prev s 0) (count e))] (send s -> summe)))
+(port bild summe)
+```
+
 Eine Zelle ohne Events:
 
 ```fuga clean value=1,2,3,4
@@ -54,6 +64,26 @@ Ein Name, den ein `let` an ein `match` bindet, dessen Zweige die Events geben, l
   s)
 ```
 
+Ein Zweig, der die Events gibt, genügt, auch wenn das Modell es dem anderen nicht ansieht (dazu die letzten Beispiele); bei einem `if` steht der Hinweis in Zeile 3:
+
+```fuga finding=W-HINWEIS-20@3 value=0,0,0,0
+(Pen stift)
+(let [es (if true (port stift pen) (let [a 1] (port stift pen)))
+      s (+ (prev s 0) (count es))]
+  s)
+```
+
+und bei einem `match` in Zeile 5:
+
+```fuga finding=W-HINWEIS-20@5 value=0,0,0,0
+(Pen stift)
+(defenum Phase (A) (B))
+(let [es (match (A) ((A) (port stift pen))
+                    ((B) (let [a 1] (port stift pen))))
+      s (+ (prev s 0) (count es))]
+  s)
+```
+
 Über den Aufruf einer Funktion, die die Events liest:
 
 ```fuga finding=W-HINWEIS-20@3 value=0,0,0,0
@@ -73,6 +103,17 @@ Ein Name, den ein `let` an ein `match` bindet, dessen Zweige die Events geben, l
   s)
 ```
 
+Fängt eine Funktion einen solchen Namen ein, liest ihr Aufruf die Events, in Zeile 5:
+
+```fuga finding=W-HINWEIS-20@5 open=library
+(Pen stift)
+(defop lies [] -> (Events PenEvent) (port stift pen))
+(let [es (lies)
+      f (fn [] es)
+      s (+ (prev s 0) (count (f)))]
+  s)
+```
+
 Wo ein `let` einen Namen an einen Aufruf bindet, der Events bekommt, sieht das Modell nicht, ob sein Wert Events sind, und hält an (Kasten `signatures` in [[20-expressions]]):
 
 ```fuga open=signatures
@@ -89,5 +130,26 @@ Ebenso, wo eine andere Form die Events umgibt, etwa ein `let`:
 (Pen stift)
 (let [es (let [a 1] (port stift pen))
       s (+ (prev s 0) (count es))]
+  s)
+```
+
+Ebenso, wo der Name an den Aufruf einer Funktion gebunden ist, die Events liest:
+
+```fuga open=signatures
+(Pen stift)
+(let [lies (fn [] (port stift pen))
+      es (lies)
+      s (+ (prev s 0) (count es))]
+  s)
+```
+
+und wo eine Funktion einen Namen einfängt, dem das Modell es nicht ansieht:
+
+```fuga open=signatures
+(Pen stift)
+(let [g (fn [x] x)
+      es (g (port stift pen))
+      f (fn [] es)
+      s (+ (prev s 0) (count (f)))]
   s)
 ```

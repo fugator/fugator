@@ -608,36 +608,41 @@ def sent_from_outside(sender, heads):
     return sender not in heads and sender not in ('main', 'show')
 
 
-def outside_events(node, facts, heads, calls=True, seen=()):
-    """True if the value of this expression is events from outside, False if not, None if the model does not see it.
-    With calls False, a call does not look into what it calls."""
+def outside_events(node, facts, heads, seen=()):
+    """True if the value of this expression is events from outside, False if not, None if the model does not see it."""
     head = node.items[0].text if is_call(node) else None
     if head == 'port':
         return events_read(node, heads) and sent_from_outside(read_parts(node, 2)[0][0].text, heads)
     if is_name(node):
         b = next((u.binding for u in facts.uses if u.path == node.path), None)
-        return False if b is None or b in seen else bound_outside(b, facts, heads, calls, seen + (b,))
+        return False if b is None or b in seen else bound_outside(b, facts, heads, seen + (b,))
     if head == 'if':
-        return either([outside_events(x, facts, heads, calls, seen) for x in node.items[2:]])
+        return either([outside_events(x, facts, heads, seen) for x in node.items[2:]])
     if any(n is node for n in facts.notes.get('matches', [])):
-        return either([outside_events(pair.items[1], facts, heads, calls, seen) for pair in node.items[2:]])
+        return either([outside_events(pair.items[1], facts, heads, seen) for pair in node.items[2:]])
     if head in ('count', 'control', 'fn') or not is_call(node):
         return False
-    if any(outside_events(x, facts, heads, calls, seen) is not False for x in node.items[1:]):
+    if any(outside_events(x, facts, heads, seen) is not False for x in node.items[1:]):
         return None
-    return gives_events(node, facts) if calls and reads_outside(node, facts, heads) else False
+    return reads_outside(node, facts, heads, seen) and gives_events(node, facts)
 
 
-def bound_outside(b, facts, heads, calls, seen):
+def let_value(b, facts):
+    """The expression a let binds to this name; None if another form binds it."""
+    owner = tree_at(facts, b.place)
+    if is_call(owner) and owner.items[0].text == 'let' and b.index is not None:
+        return let_parts(owner)[1][b.index]
+    return None
+
+
+def bound_outside(b, facts, heads, seen):
     """Is the value of a name events from outside: an input that reads them, a name a let binds to them?"""
     entry = next((e for i, e in facts.notes.get('inputs', []) if i is b), None)
-    owner = tree_at(facts, b.place)
     if entry is not None:
-        sender = input_source(heads, island_head(owner).name.text, entry)[0]
+        sender = input_source(heads, island_head(tree_at(facts, b.place)).name.text, entry)[0]
         return (is_events(entry) or all_read(entry.options)) and sent_from_outside(sender, heads)
-    if is_call(owner) and owner.items[0].text == 'let' and b.index is not None:
-        return outside_events(let_parts(owner)[1][b.index], facts, heads, calls, seen)
-    return False
+    value = let_value(b, facts)
+    return False if value is None else outside_events(value, facts, heads, seen)
 
 
 def gives_events(node, facts):
@@ -651,13 +656,14 @@ def event_places(facts):
     return facts.notes.get('port-reads', []) + [tree_at(facts, u.path) for u in facts.uses if u.binding is not None]
 
 
-def reads_outside(node, facts, heads):
-    """Does this call reach events from outside: in the body of the defop it calls, or of the fn whose name is its head?"""
+def reads_outside(node, facts, heads, seen=()):
+    """Does this call reach events from outside: in the body of the defop it calls, or of the fn whose name is its head?
+    None if the model does not see it."""
     use = next((u for u in facts.uses if u.path == node.items[0].path), None)
     called = [d.path for call, d in operator_calls(facts) if call is node]
     called += [fn.path for fn, owner in facts.notes.get('fns', []) if owner is not None and use is not None and use.binding is owner]
     places = reached(called, facts)
-    return any(outside_events(n, facts, heads, False) is True for n in event_places(facts) if any(lies_in(n.path, p) for p in places))
+    return either([outside_events(n, facts, heads, seen) for n in event_places(facts) if any(lies_in(n.path, p) for p in places)])
 
 
 def cell_bindings(facts):
@@ -665,9 +671,8 @@ def cell_bindings(facts):
     out = []
     for p in facts.notes.get('prevs', []):
         b = p.target.binding if p.target is not None else None
-        owner = tree_at(facts, b.place) if b is not None else None
-        if is_call(owner) and owner.items[0].text == 'let' and b.index is not None:
-            out.append(let_parts(owner)[1][b.index].path)
+        value = let_value(b, facts) if b is not None else None
+        out += [value.path] if value is not None else []
     return out
 
 
@@ -676,7 +681,7 @@ def outside_state(facts, heads):
     cells = cell_bindings(facts)
     found, unclear = [], []
     for n in event_places(facts) + [call for call, head in facts.notes.get('calls', [])]:
-        if any(lies_in(n.path, c) for c in cells) and not any(n is m for m in found + unclear):
+        if any(lies_in(n.path, c) for c in cells):
             got = outside_events(n, facts, heads) if not is_call(n) or n.items[0].text == 'port' else reads_outside(n, facts, heads)
             found += [n] if got else []
             unclear += [n] if got is None else []
