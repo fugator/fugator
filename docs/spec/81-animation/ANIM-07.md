@@ -26,7 +26,14 @@ Satz N29 ([[ADR-0105]], F6). x ist eine Spanne, die Zeit seit dem Start der Anim
 (defop zu [(z ShowTime)] -> Int (match (anim-at (anim (list Wert)) z) (_ 1)))
 ```
 
-Der Zeitpunkt steht hier als Parameter, weil ein Programm, das `now` liest und eine Liste baut, neben seinem Befund auch am Kasten `rates` anhält ([[INCR-28]]). Eine Liste ist keine Animation, und wie überall, wo eine Sammlung statt eines Elements steht, ist es `E-TYP-06` ([[COLL-03]]):
+Der Zeitpunkt steht hier als Parameter, weil ein Programm, das `now` liest und eine Liste baut, neben seinem Befund auch am Kasten `rates` anhält ([[INCR-28]]). `anim-at` hat zwei Argumente:
+
+```fuga finding=E-AUFRUF-01@2
+(defrecord Wert (t Duration) (v Float))
+(anim-at (anim (list Wert)) (seconds 1) (seconds 2))
+```
+
+Eine Liste ist keine Animation, und wie überall, wo eine Sammlung statt eines Elements steht, ist es `E-TYP-06` ([[COLL-03]]):
 
 ```fuga finding=E-TYP-06@2
 (defrecord Wert (t Duration) (v Float))

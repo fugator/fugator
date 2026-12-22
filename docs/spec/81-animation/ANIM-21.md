@@ -22,6 +22,19 @@ Satz N42 ([[ADR-0105]], F8), wie [[DRAW-78]]. Mit `e` = 1.0 bleibt (0 s, 0), (1 
 10
 ```
 
+Bei 0, 4, 4 und 0 zu 0, 1, 2 und 3 s mit `e` = 0.5 liegen die Schlüssel bei 1 s und 2 s gleich weit vom einen Stück; der erste teilt, und der zweite liegt dann nah genug. Bei 0, 0, 1, 2 und 0 teilt erst der Schlüssel bei 3 s; vom Stück davor liegen dann beide zu weit, der bei 1 s um 0.63 und der bei 2 s um 0.70, und der mit dem größeren Abstand teilt. Danach liegt der bei 1 s nah genug und wird kein Anker:
+
+```pycon
+>>> wert = '(defrecord Wert (t Duration) (v Float))\n'
+>>> folge = lambda vs: ' '.join(f'(Wert :t (seconds {i}) :v {v})' for i, v in enumerate(vs))
+>>> fit = lambda keys, e: run_ticks(read(wert + f'(fit-anim (list {keys}) :tolerance {e})'), 1, ())[0][0]
+>>> zeiten = lambda a: [in_seconds(dict(k.fields)['t']) for k in a.keys[::3]]
+>>> zeiten(fit(folge(['0.0', '4.0', '4.0', '0.0']), 0.5))
+[0.0, 1.0, 3.0]
+>>> zeiten(fit(folge(['0.0', '0.0', '1.0', '2.0', '0.0']), 0.5))
+[0.0, 2.0, 3.0, 4.0]
+```
+
 Innerhalb von `e` bleibt der Fit an der Aufnahme, aber nicht auf ihr: Zwischen 2 s und 3 s schwingt der Wert ein wenig unter 0, am tiefsten bei 2⅓ s, weil er bei 2 s noch fällt. 2⅓ s lässt sich mit `seconds` nicht genau schreiben; dieselbe Aufnahme, dreimal so langsam, hat ihr Tal genau bei 7 s:
 
 ```pycon

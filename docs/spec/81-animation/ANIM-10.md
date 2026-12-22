@@ -45,8 +45,7 @@ Mit Vektoren je Komponente: Schlüssel (0 s, (0, 0, 0)), (1 s, (1, 1, 0)), (2 s,
 def key_at(piece, x):
     """The key of a piece at x: its Float, vector and Color fields by DRAW-09 with u, the others from the anchor at its
     start (ANIM-11)."""
-    ws = weights(share_in(piece, x))
-    fields = tuple((name, weighted(ws, [dict(k.fields)[name] for k in piece]) if along(value) else value)
-                   for name, value in piece[0].fields)
-    return timed_key(Record(piece[0].name, fields), x)
+    ws, start = weights(share_in(piece, x)), piece[0]
+    return timed_key(Record(start.name, tuple((name, weighted(ws, [dict(k.fields)[name] for k in piece]) if along(value) else value)
+                                              for name, value in start.fields)), x)
 ```
