@@ -59,7 +59,7 @@ Ebenso eine Nachricht an einen Ausgang von `main`, dessen Typ die Typprüfung au
 (port w y)
 ```
 
-Ein Record oder ein Enum des Programms ist nur derselbe Typ, wo seine Definition bleibt. Bekommt der Record `Lauf` ein Feld, hat die Zelle `l` nicht mehr ihren Typ, und das Modell hält an:
+Nennt der Typ einer Zelle einen Record oder ein Enum des Programms, nimmt das Modell sie nur, wo auch dessen Definition bleibt; ob ein Record mit einem Feld mehr verträglich ist, entscheidet E17. Bekommt der Record `Lauf` ein Feld, hält das Modell an:
 
 ```fuga clean open=shapes ticks=4
 (defrecord Lauf (t Float))
