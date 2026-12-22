@@ -1,0 +1,105 @@
+---
+type: rule
+id: SIGN-06
+title: "Eine Zahl neben einem eigenen Typ"
+status: decided
+decisions:
+  - "[[ADR-0130]]"
+---
+# SIGN-06 Eine Zahl neben einem eigenen Typ
+
+> Neben einem Wert von einem eigenen Typ wird an einem Rechenzeichen ein `Float` erwartet, wenn das Zeichen für ihn an dieser Stelle mit `Float` festgelegt ist und nicht mit `Int`.
+
+Satz N5 zu P2 ([[ADR-0130]]), wie neben einem Vektor ([[LIB-34]]). Neben einem `Meter` ist die 2 ein `Float`:
+
+```fuga clean value=6.0
+(defrecord Meter (wert Float))
+(defop * [(k Float) (m Meter)] -> Meter (Meter :wert (* k m.wert)))
+(let [m (* 2 (Meter :wert 3.0))]
+  m.wert)
+```
+
+Auch wo ein Name für die Zahl steht:
+
+```fuga clean value=6.0
+(defrecord Meter (wert Float))
+(defop * [(k Float) (m Meter)] -> Meter (Meter :wert (* k m.wert)))
+(let [k 2
+      m (* k (Meter :wert 3.0))]
+  m.wert)
+```
+
+Und wo eine Rechnung aus Zahlen daneben steht; `(* 2 3)` ist der erste Schritt:
+
+```fuga clean value=18.0
+(defrecord Meter (wert Float))
+(defop * [(k Float) (m Meter)] -> Meter (Meter :wert (* k m.wert)))
+(let [m (* 2 3 (Meter :wert 3.0))]
+  m.wert)
+```
+
+Andere Festlegungen des Zeichens stören nicht, wenn an dieser Stelle keine Zahl steht:
+
+```fuga clean value=6.0
+(defrecord Meter (wert Float))
+(defop * [(k Float) (m Meter)] -> Meter (Meter :wert (* k m.wert)))
+(defop * [(a Meter) (b Meter)] -> Meter (Meter :wert (* a.wert b.wert)))
+(let [m (* 2 (Meter :wert 3.0))]
+  m.wert)
+```
+
+Es zählt die Stelle: Hier fehlt `Meter` mal `Float`, und die 2 ist ein `Int` ([[NUM-08]]):
+
+```fuga finding=E-TYP-09@3
+(defrecord Meter (wert Float))
+(defop * [(k Float) (m Meter)] -> Meter (Meter :wert (* k m.wert)))
+(* (Meter :wert 3.0) 2)
+```
+
+Gibt es das Zeichen an der Stelle mit `Int` und mit `Float`, ist `2` ein `Int` und `2.0` ein `Float`. 2 mal 1/2 ist der Bruch 2/2, 2.0 mal 1/2 ist 1.0:
+
+```fuga clean value=22
+(defrecord Bruch (z Int) (n Int))
+(defop * [(k Int) (b Bruch)] -> Bruch (Bruch :z (* k b.z) :n b.n))
+(defop * [(k Float) (b Bruch)] -> Float (/ (* k (float b.z)) (float b.n)))
+(let [b (* 2 (Bruch :z 1 :n 2))]
+  (+ (* 10 b.z) b.n))
+```
+
+```fuga clean value=1.0
+(defrecord Bruch (z Int) (n Int))
+(defop * [(k Int) (b Bruch)] -> Bruch (Bruch :z (* k b.z) :n b.n))
+(defop * [(k Float) (b Bruch)] -> Float (/ (* k (float b.z)) (float b.n)))
+(* 2.0 (Bruch :z 1 :n 2))
+```
+
+Gibt es das Zeichen dort nur mit `Int`, gilt [[NUM-08]] ebenso:
+
+```fuga clean value=3
+(defrecord Bruch (z Int) (n Int))
+(defop * [(k Int) (b Bruch)] -> Bruch (Bruch :z (* k b.z) :n b.n))
+(let [b (* 3 (Bruch :z 1 :n 2))]
+  b.z)
+```
+
+Was für einen anderen Typ festgelegt ist, zählt nicht:
+
+```fuga finding=E-TYP-09@4
+(defrecord Meter (wert Float))
+(defrecord Lack (rot Float))
+(defop * [(k Float) (l Lack)] -> Lack l)
+(* 2 (Meter :wert 3.0))
+```
+
+## Modell
+
+```python
+def expect_float(head, args, node, t):
+    """A number whose type is still open beside a value of a type of the program becomes a Float where the sign is
+    written there with Float and not with Int; else it is what NUM-08 says."""
+    for k, a in enumerate(args):
+        beside = {show_type(sig.positional[k]) for sig in own_signatures(head, 2, t)
+                  if len(args) == 2 and show_type(sig.positional[1 - k]) == show_type(seen(args[1 - k], t))}
+        if isinstance(seen(a, t), Var) and 'Float' in beside and 'Int' not in beside:
+            t.expect(FLOAT, a, node.line, head)
+```

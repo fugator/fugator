@@ -229,6 +229,14 @@ def in_body(defop, places, facts):
 
 ## Der Name und der Aufruf
 
+Ein eigenes Rechenzeichen, ein `defop` mit dem Namen `+`, `-`, `*` oder `/` für einen Typ des Programms, ist kein Name ([[SIGN-02]]). Der Leser gibt ihm einen Namen, den kein Text schreiben kann, sein Zeichen mit den Typen seiner Parameter ([[84-own-signs]]); an der Klammer darin erkennen es die Regeln, die es ausnehmen.
+
+```python
+def is_sign(name):
+    """The name the reader gives an own sign, such as *(Matrix Vektor) (84-own-signs): no word of a text holds a bracket (READ-01)."""
+    return '(' in name
+```
+
 Bevor eine Instanz rechnet, fragt der Operator die späteren Kapitel, ob das Modell anhalten muss ([[DEFOP-02]]); [[53-purity]] zählt dort die Tiefe der Rekursion.
 
 ```python
@@ -267,7 +275,7 @@ CALLING = []              # functions(instance, env) asked before an instance of
 
 ![[DEFOP-27]]
 
-![[DEFOP-28]]
+![[DEFOP-40]]
 
 ## Parameter und `let` im Körper
 
