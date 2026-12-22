@@ -85,12 +85,6 @@ fn what_is_around_a_call_reaches_into_the_body() {
             ] {
                 let written = bits(&around(condition, body)).expect("values");
                 let called = format!("{defop}{}", around(condition, "(f)"));
-                // The hints of a cue are not followed through a call yet: a program with both
-                // forms of a cue and such a call stops (RESET-05, EVERY-15).
-                let both = |form: &str, other: &str| body.contains(form) && called.contains(other);
-                if both("(reset-when", ") (every-when") || both("(every-when", ") (reset-when") {
-                    continue;
-                }
                 assert_eq!(bits(&called), Some(written), "{called}");
             }
         }
