@@ -28,5 +28,8 @@ L S S S  (filter xs (fn [x] (< 0 x)))
 ## Modell
 
 ```python
-LOOPS = ('for-each',) + tuple(OPERATIONS)     # what runs over a collection or builds one (chapter 64)
+OVER_COLLECTION = tuple(OPERATIONS) + (                  # what runs over a collection or builds one: chapter 64,
+    'take', 'take-last', 'drop-last', 'find', 'find-last', 'remove-where', 'update-where', 'flatten',     # chapter 73,
+    'merge', 'retain', 'curve', 'fit-curve', 'mesh', 'draw', 'draw-strokes')                 # EACH-33, chapters 63 and 77
+LOOPS = ('for-each',) + OVER_COLLECTION
 ```

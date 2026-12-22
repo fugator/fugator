@@ -208,7 +208,7 @@ def not_small(node, facts):
     if not is_call(node):
         return False
     head = node.items[0]
-    if head.text in LOOPS:
+    if built_in(node, facts) in LOOPS:
         return True
     if head.text not in FORMS and head.text not in OPERATORS and not any(u.path == head.path for u in facts.uses):
         not_modelled('library', f'ob {head.text} in Zeile {node.line} klein ist')
@@ -292,7 +292,7 @@ def calls_stand(places, facts, seen):
     an instance knows (kern 9.4)."""
     for p in places:
         holder = node_at(facts.top, p[:-1]) if len(p) > 1 else None
-        if not is_call(holder) or p[-1] != 0 and holder.items[0].text not in OPERATIONS:
+        if not is_call(holder) or p[-1] != 0 and built_in(holder, facts) not in OVER_COLLECTION:
             not_modelled('small-instances', f'wo die Funktion in Zeile {node_at(facts.top, p).line} läuft')
     return not places or any(stands_where(p, facts, seen) for p in places if p[-1] == 0)
 
