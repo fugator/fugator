@@ -51,7 +51,7 @@ PURE-26 needs. A type of another part stops the program under that part. In a pr
 
 The engine keeps its own stack over the calls, so no program makes it recurse with them. It stops
 for `depth` at recursion that goes further (PURE-30), for `more instances than the engine counts`
-(#0) where a tick would hold more than 4096 instances or 4 194 304 places in their columns, for
+where a tick would hold more than 4096 instances or 4 194 304 places in their columns, for
 `instances` where a program without an error calls an operator with state at more than one place,
 one of them in a branch (box of `52-defop`, DEFOP-04), and for `fn-flow` where a program with
 both forms gives the value of a `fn` another way to its calls than the hints follow.
@@ -84,12 +84,12 @@ Every other program it stops at. In this order:
      (#373);
    - `findings on fn and defop`: what the checker reports on a `fn`, a `defop` or a function
      value, or what it means, where no rule says so or the model says something else than a rule
-     (#0);
-   - `default that is no literal`: a default of a parameter that is no literal (#0);
+     (#434);
+   - `default that is no literal`: a default of a parameter that is no literal (#435);
    - `chain beside a bound head of a rewrite`: a `|>` in a program that may bind the head of a
-     rewrite (LET-11) (#0);
+     rewrite (LET-11) (#435);
    - `more calls than the hints follow` and `larger types than the engine counts`: limits of the
-     engine (#0);
+     engine (ADR-0053 sentence 5);
    - `findings on reset-when, every-when and entered?`: how many findings, and in which line, the
      three forms and `every` give where no rule says so, such as two hints of one code in one line,
      a form not written as one, an `every` without a body, or a condition that reads a name only

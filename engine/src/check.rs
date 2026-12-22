@@ -16,7 +16,7 @@
 //!   a cell does not have its type beside an expression without one. `54-types` and ADR-0063
 //!   record what the model does there as a reading that no sentence says (issue #342).
 //! - [`FN_FINDINGS`]: what a finding over a `fn`, a `defop` or a function value is, such as one
-//!   on a type where `Unit` or a parameter reaches into a `fn` (#0).
+//!   on a type where `Unit` or a parameter reaches into a `fn` (#434).
 //! - [`LINE_OF_A_FINDING`]: in which line a finding of a type stands, where a call and its
 //!   arguments, or a name, begin in different lines (#342, #357).
 //! - [`FINDINGS_ON_PREV_AND_IF`]: what the checker reports on a `prev` or an `if`: how many hints
@@ -627,7 +627,10 @@ impl Checker {
             }
             (x, y) => {
                 self.passed_over = true;
-                if !self.alike(x.shape(), y.shape()) {
+                // Whether FN-29 gives a finding for a function beside a branch without a type, no
+                // rule says.
+                let function = |t: Option<Type>| matches!(t, Some(Type::Function(_)));
+                if !self.alike(x.shape(), y.shape()) || function(x.shape()) || function(y.shape()) {
                     self.unstated(NUMBER_OF_FINDINGS);
                 }
                 Given::Spoiled(x.shape().or(y.shape()))
@@ -781,6 +784,11 @@ impl Checker {
                         line,
                     });
                 } else {
+                    // Whether a function beside another value is two findings, that of the
+                    // comparison (FN-27) and that of the types (TYPE-04), or one, no rule says.
+                    if args.iter().any(|t| matches!(t, Type::Function(_))) {
+                        self.unstated(NUMBER_OF_FINDINGS);
+                    }
                     self.fault("E-TYP-09", line);
                 }
                 return Given::Typed(Type::Bool);

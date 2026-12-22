@@ -105,3 +105,35 @@ fn a_parameter_has_the_value_of_its_argument() {
         }
     }
 }
+
+/// TICK-05, DEFOP-12: a call on the top level whose head begins with a capital letter is a
+/// declaration, also where a `defop` has that name, so nothing hangs on what stands in it.
+#[test]
+fn a_declaration_is_no_call_of_a_defop() {
+    let with = |arguments: &str| {
+        let program = format!("(defop Foo [(x Int)] -> Int x)\n(Foo {arguments})");
+        run(&Program::new(&program), &Recording::ticks(TICKS))
+    };
+    for arguments in ["", "1.5", "true", "1 2"] {
+        assert_eq!(with(arguments), with("1"), "{arguments}");
+    }
+}
+
+/// DEFOP-34, DEFOP-36: an argument too many has no parameter; the engine still answers, also where
+/// it is a `fn` whose calls the hints follow.
+#[test]
+fn an_argument_without_a_parameter_ends_in_an_answer() {
+    for around in [
+        "(d (fn [] 1))",
+        "(every-when true (reset-when 2 (d (fn [] 1))))",
+    ] {
+        for params in ["[]", "[(g Int)]", "[(_ Int)]"] {
+            for arguments in ["", "1 ", "1 2 "] {
+                let call = around.replace("(d ", &format!("(d {arguments}"));
+                let program = format!("(defop d {params} -> Int 1)\n{call}");
+                let outcome = run(&Program::new(&program), &Recording::ticks(TICKS));
+                assert!(!matches!(outcome, Outcome::Values { .. }), "{program}");
+            }
+        }
+    }
+}

@@ -30,7 +30,7 @@
 //!   in the arguments of a call of `(entered?)` or `pulse-every` that takes fewer, in an `every`
 //!   without a body, and in which line a finding stands where such a form spans two (#373).
 //! - [`FN_FINDINGS`]: what the checker reports on a `fn`, a `defop` or a function value, or what
-//!   it means, where no rule says so (#0); a default that is no literal and a chain beside a bound
+//!   it means, where no rule says so (#434); a default that is no literal and a chain beside a bound
 //!   head of a rewrite have reasons of their own.
 
 use std::collections::{HashMap, HashSet};
@@ -250,6 +250,11 @@ impl Declared {
 /// function value may (DEFOP-30), which the engine lacks.
 const DEFAULTS: &str = "default that is no literal";
 
+/// Whether a leaf is a literal of a type that a signature names, or a keyword.
+fn is_literal(text: &str) -> bool {
+    literal_type(text).is_some() || leaf::kind(text) == Kind::Keyword
+}
+
 /// The type of a literal.
 fn literal_type(text: &str) -> Option<Declared> {
     match leaf::kind(text) {
@@ -268,6 +273,29 @@ enum Header {
     Wrong(u32),
     /// It holds a part the engine lacks.
     Lacks(&'static str),
+}
+
+/// The options of a `defop` (DEFOP-21) and where its body begins.
+struct Options {
+    pure: bool,
+    gpu: bool,
+    bounded: bool,
+    first_of_body: usize,
+}
+
+/// Where the body of a `defop` without options begins: after its head, name, parameters, `->` and
+/// type.
+const BODY: usize = 5;
+
+impl Default for Options {
+    fn default() -> Options {
+        Options {
+            pure: false,
+            gpu: false,
+            bounded: false,
+            first_of_body: BODY,
+        }
+    }
 }
 
 /// A `defop` on the top level, as far as the engine reads it: parameters with the types of
@@ -618,6 +646,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             Kind::FieldPath => return Err(part::UNKNOWN),
             _ => return Err(part::HEADLESS),
         }
+        // A declaration, whatever is defined: a call on the top level whose head begins with a
+        // capital letter (TICK-05).
+        if head.starts_with(char::is_uppercase) && self.tree.tops().binary_search(&node).is_ok() {
+            return Err(part::of_head(head));
+        }
         // A core form is meant at the head whatever is bound (LET-10); every other name is a name
         // like any other, and a binding hides it (LET-08, LET-11).
         if !CORE_FORMS.contains(&head)
@@ -694,6 +727,28 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
                 None => Err(part::of_head(head)),
             },
+        }
+    }
+
+    /// The findings on `draw` and what else computes on the GPU hold wherever such a call is
+    /// written, also in a form that is written wrong and that the walk does not read
+    /// (`66-gpu`, `77-draw`): there its part names the reason to stop.
+    fn unread_parts(&mut self) {
+        for (node, role) in self.out.roles.iter().enumerate() {
+            let Item::Seq {
+                bracket: Bracket::Round,
+                children,
+            } = &self.tree.nodes()[node].item
+            else {
+                continue;
+            };
+            let head = children.first().and_then(|&k| self.leaf(k));
+            if matches!(role, Role::Other)
+                && let Some(head) = head
+                && let part @ ("draw" | "rasters" | "gpu") = part::of_head(head)
+            {
+                self.out.unstated.get_or_insert(part);
+            }
         }
     }
 
@@ -836,25 +891,20 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         let mut plain = self.tree.tops().binary_search(&node).is_ok()
             && written.iter().all(|&k| self.tree.nodes()[k].line == line);
-        let mut word = None;
-        for (k, &arg) in written.iter().enumerate() {
-            let text = self.leaf(arg);
-            if k >= positional && text.is_some_and(|t| leaf::kind(t) == Kind::Keyword) {
-                word = text;
-                continue;
-            }
-            let param = match word.take() {
-                Some(word) => of
-                    .named
-                    .iter()
-                    .position(|n| n == word)
-                    .map(|n| positional + n),
-                None => Some(k).filter(|&k| k < positional),
-            };
-            plain &= match param {
-                Some(param) => fits(param, arg),
-                // An argument without a parameter has some literal type.
-                None => text.and_then(literal_type).is_some(),
+        let (first, rest) = written.split_at(positional.min(written.len()));
+        plain &= first.iter().enumerate().all(|(k, &arg)| fits(k, arg));
+        for pair in rest.chunks(2) {
+            let word = self.leaf(pair[0]);
+            let keyword = word.is_some_and(|text| leaf::kind(text) == Kind::Keyword);
+            plain &= match *pair {
+                // A keyword and the value of its parameter, which has some literal type where
+                // there is no such parameter.
+                [_, value] if keyword => match of.named.iter().position(|n| Some(&**n) == word) {
+                    Some(k) => fits(positional + k, value),
+                    None => self.leaf(value).is_some_and(is_literal),
+                },
+                [_] => keyword || word.is_some_and(is_literal),
+                _ => false,
             };
         }
         if !plain {
@@ -1154,11 +1204,23 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// `(defop name [(p Type) …] -> Type [:pure] body…)` (DEFOP-01, DEFOP-21).
     fn header(&self, node: usize, children: &[usize]) -> Header {
-        let form = self.line(node);
-        // DEFOP-21: every keyword before the body is an option, and after `:where` its vector.
+        match self.options(node, children) {
+            Ok(options) => self.signature(node, children, options),
+            // An option is wrong. Where the rest of the form is wrong too, in another line, no
+            // rule says which of the two lines the finding names.
+            Err(line) => match self.signature(node, children, Options::default()) {
+                Header::Wrong(other) if other != line => Header::Lacks(FN_FINDINGS),
+                _ => Header::Wrong(line),
+            },
+        }
+    }
+
+    /// DEFOP-21: every keyword before the body is an option, and after `:where` its vector. Else
+    /// the line of the one that is none, stands there twice or has no body behind it.
+    fn options(&self, node: usize, children: &[usize]) -> Result<Options, u32> {
         let (mut pure, mut gpu, mut bounded) = (false, false, false);
-        let mut first_of_body = 5;
-        let mut last = form;
+        let mut first_of_body = BODY;
+        let mut last = self.line(node);
         while let Some(&k) = children.get(first_of_body) {
             let Some(word) = self.leaf(k).filter(|w| leaf::kind(w) == Kind::Keyword) else {
                 break;
@@ -1168,16 +1230,33 @@ impl<'t, 'a> Walk<'t, 'a> {
                 ":pure" => &mut pure,
                 ":gpu" => &mut gpu,
                 ":where" => &mut bounded,
-                _ => return Header::Wrong(last),
+                _ => return Err(last),
             };
             if std::mem::replace(seen, true) {
-                return Header::Wrong(last);
+                return Err(last);
             }
             first_of_body += 1 + usize::from(word == ":where");
         }
-        if first_of_body > 5 && first_of_body >= children.len() {
-            return Header::Wrong(last);
+        if first_of_body > BODY && first_of_body >= children.len() {
+            return Err(last);
         }
+        Ok(Options {
+            pure,
+            gpu,
+            bounded,
+            first_of_body,
+        })
+    }
+
+    /// The form of a `defop` with these options.
+    fn signature(&self, node: usize, children: &[usize], options: Options) -> Header {
+        let form = self.line(node);
+        let Options {
+            pure,
+            gpu,
+            bounded,
+            first_of_body,
+        } = options;
         let &[_, name, vector, arrow, result, ..] = children else {
             return Header::Wrong(form);
         };
@@ -2465,6 +2544,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
     walk.out.ends = ends(tree);
     walk.define();
     walk.walk()?;
+    walk.unread_parts();
     walk.circles();
     walk.purity()?;
     let called = walk.out.roles.iter().any(|role| {
