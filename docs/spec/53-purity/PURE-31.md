@@ -84,7 +84,7 @@ In einem Kreis aus drei Aufrufen, zwei Operatoren und einer Methode, zählt jede
 
 ## Modell
 
-Eine Instanz liegt am Ort ihres Aufrufs, dann `AT`, dann am Ort ihres `defop` auf oberster Ebene ([[DEFOP-03]]). Wie tief sie im Kreis liegt, zählt das Modell an ihrem Ort: jedes `AT`, nach dem ein `defop` oder eine Methode steht, die in einem Kreis liegt ([[PURE-25]]). Welche das sind, fragt es das ganze Programm (`PROGRAM` in [[53-purity]]): Von einem Namen im Körper geht es zu dem `defop`, den er nennt, und vom Namen einer Methode zu jeder Instanz seines Interfaces, denn welche der Aufruf nimmt, sagt erst der Typ. So zählt es eher einen Aufruf zu viel und hält früher an, nie einen zu wenig.
+Eine Instanz liegt am Ort ihres Aufrufs, dann `AT`, dann am Ort ihres `defop` auf oberster Ebene ([[DEFOP-03]]). Wie tief sie im Kreis liegt, zählt das Modell an ihrem Ort: jedes `AT`, nach dem ein `defop` oder eine Methode steht, die in einem Kreis liegt ([[PURE-25]]). Welche das sind, fragt es das ganze Programm (`PROGRAM` in [[53-purity]]): Von einem Namen im Körper geht es zu dem `defop`, den er nennt, und vom Namen einer Methode zu jeder Instanz seines Interfaces, denn welche der Aufruf nimmt, sagt erst der Typ. So zählt es dort eher einen Aufruf zu viel und hält früher an. Dem Aufruf eines Parameters oder eines Namens aus einem `let` folgt es nicht: Führt nur er in den Kreis zurück, zählt der Operator, der ihn aufruft, nicht mit.
 
 ```python
 def led_to(use, facts):

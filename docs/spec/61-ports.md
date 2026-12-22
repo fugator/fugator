@@ -605,7 +605,7 @@ def events_in_every_when(facts):
             not_modelled('signatures', f'ob der Körper des every-when in Zeile {w.line} Events liest')
 ```
 
-Über Events ist jeder solche Zustand ein Fehler ([[EACH-31]], [[EACH-32]]), auch mit `:key`. Ob eine Sammlung Events sind, sagt der Text, wo der Prüfer ihm folgen kann: an einem Leser, am Namen eines Eingangs oder eines `let`, an den Zweigen eines `if`, am letzten Ausdruck eines `let` und an der Sammlung eines `for-each` ([[EACH-03]]). An allem anderen sagt es der Typ ([[54-types]]), und wo der Prüfer ihn nicht kennt, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Mehrere Zustände in einer Zeile sind für jede der zwei Regeln ein Befund.
+Über Events ist jeder solche Zustand ein Fehler ([[EACH-31]], [[EACH-32]]), auch mit `:key`. Ob eine Sammlung Events sind, sagt der Text, wo der Prüfer ihm folgen kann: an einem Leser, am Namen eines Eingangs oder eines `let`, an den Zweigen eines `if` oder `match`, am letzten Ausdruck eines `let`, am letzten Schritt einer Kette und an der Sammlung eines `for-each` ([[EACH-03]]). An allem anderen, auch an einem Feld, sagt es der Typ ([[54-types]]), und wo der Prüfer ihn nicht kennt, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Eine Lücke bleibt: Einen Leser typt der Prüfer nicht, und der Typ eines `for-each` darüber sagt `List`. Reicht erst ein Aufruf solche Events weiter, wie `(f)` mit `(fn [] (for-each [y (port takt e)] 1))` hinter `f`, rechnet das Modell den Zustand, statt ihn zu melden, bis die Leser einen Typ haben. Mehrere Zustände in einer Zeile sind für jede der zwei Regeln ein Befund.
 
 ```python
 def shows_events(node, facts, seen=()):
@@ -615,11 +615,13 @@ def shows_events(node, facts, seen=()):
         return events_read(node, heads)
     if head == 'if':
         return either([shows_events(x, facts, seen) for x in node.items[2:]])
-    if head == 'let':
+    if head == 'match':
+        return either([shows_events(b.items[-1], facts, seen) for b in node.items[2:] if getattr(b, 'items', ())])
+    if head in ('let', '|>'):
         return shows_events(node.items[-1], facts, seen)
-    if head == 'for-each':
-        return shows_events(each_parts(node)[0][0][1], facts, seen)
-    b = next((u.binding for u in facts.uses if u.path == node.path), None)
+    if head == 'for-each':                               # one not written as such is E-FORM-03
+        return any(shows_events(each_parts(e)[0][0][1], facts, seen) for e in facts.notes['for-eachs'] if e.path == node.path)
+    b = next((u.binding for u in facts.uses if u.path == node.path and '.' not in node.text), None)      # a field has a type of its own
     if b is not None and bound_by_let(b, facts) and b not in seen:
         return shows_events(let_parts(tree_at(facts, b.place))[1][b.index], facts, seen + (b,))
     typ = resolved(typing(facts).types.get(node.path, ANY))
