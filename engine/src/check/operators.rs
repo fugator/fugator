@@ -2,11 +2,13 @@
 //! NUM-13, NUM-14, LIB-04, LIB-08, TYPE-04, DEFOP-34).
 
 use super::later::Later;
+use super::raster::LIFTED;
 use super::types::{Number, Type};
 use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN, span, within};
 use crate::op::Op;
 use crate::part::LIBRARY;
 use crate::read::Item;
+use crate::scope::RASTER_TYPES;
 
 impl Checker<'_, '_> {
     /// A call of an operator, with what its arguments bring into it.
@@ -45,6 +47,13 @@ impl Checker<'_, '_> {
     /// What a call of an operator over these arguments is.
     fn call(&mut self, op: Op, line: u32, args: &[Node], same_line: bool) -> Given {
         let givens: Vec<Given> = args.iter().map(|arg| self.now(arg.given)).collect();
+        self.raster_among(&givens, LIFTED);
+        if givens
+            .iter()
+            .any(|arg| matches!(arg, Given::Typed(Type::Size(_) | Type::Place(_))))
+        {
+            self.unstated(RASTER_TYPES);
+        }
         if !op.takes(args.len()) {
             self.fault("E-AUFRUF-01", line);
             // Whether an argument of the wrong type is a finding here too, no rule says.
@@ -267,12 +276,16 @@ impl Checker<'_, '_> {
                             self.open = Some(LIBRARY);
                         }
                     }
-                    _ => self.fault("E-TYP-09", line),
+                    (a, b) => {
+                        self.stranger(&[a, b]);
+                        self.fault("E-TYP-09", line);
+                    }
                 }
                 Given::Typed(Type::Bool)
             }
             Op::Not => {
                 if args[0] != Type::Bool {
+                    self.stranger(args);
                     self.fault("E-TYP-09", line);
                 }
                 Given::Typed(Type::Bool)

@@ -5,10 +5,10 @@
 use std::collections::HashSet;
 
 use super::renew::RESET_CONDITION;
-use super::types::{ShapeKind, Type};
+use super::types::{Number, ShapeKind, Type};
 use super::{Checker, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
 use crate::part::LIBRARY;
-use crate::scope::{FN_FINDINGS, Role};
+use crate::scope::{FN_FINDINGS, RASTER_TYPES, Role};
 
 /// What waits until the types are known.
 #[derive(Debug)]
@@ -32,6 +32,12 @@ pub(super) enum Later {
     Reset { of: Type },
     /// The value of a `do`, at which the model and LET-14 differ where it is a function.
     Do { of: Type },
+    /// What `rel` or `vox` takes: a number of this kind.
+    Side { of: Type, kind: Number },
+    /// What the delegate of a `generate` gives.
+    Texel { of: Type },
+    /// Two expressions that give one value, or go into one cell.
+    Beside { a: usize, b: usize },
 }
 
 impl Checker<'_, '_> {
@@ -75,7 +81,10 @@ impl Checker<'_, '_> {
                         (Type::Number(g), Some(first)) => {
                             self.join(line, first, g, false);
                         }
-                        _ => self.fault("E-TYP-09", line),
+                        _ => {
+                            self.stranger(&[t]);
+                            self.fault("E-TYP-09", line);
+                        }
                     }
                 }
                 if let Some(group) = group
@@ -149,6 +158,9 @@ impl Checker<'_, '_> {
                 }
                 return;
             }
+            Later::Side { of, kind } => return self.side(of, kind),
+            Later::Texel { of } => return self.texel(of),
+            Later::Beside { a, b } => return self.beside_a_raster(a, b),
             Later::Reset { of } => {
                 if self.types.now(of) != Type::Bool {
                     self.unstated(RESET_CONDITION);
@@ -172,8 +184,10 @@ impl Checker<'_, '_> {
             // What `<` does at another type than a number, only the library says.
             Type::Bool | Type::String | Type::Keyword => self.open = Some(LIBRARY),
             Type::Unit => self.unstated(NUMBER_OF_FINDINGS),
+            Type::Size(_) | Type::Place(_) => self.unstated(RASTER_TYPES),
             Type::Made(shape) => match self.types.shapes[shape].kind {
                 ShapeKind::Function => self.fault("E-FUNKTION-04", line),
+                ShapeKind::Raster(_) => self.unstated(RASTER_TYPES),
             },
         }
     }

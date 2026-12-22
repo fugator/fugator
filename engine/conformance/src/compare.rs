@@ -177,6 +177,10 @@ pub fn shown_value(value: &Value) -> String {
             out
         }
         Value::Keyword(text) => text.clone(),
+        Value::Size(sides) => {
+            let sides: Vec<String> = sides.iter().map(u32::to_string).collect();
+            sides.join("x")
+        }
     }
 }
 

@@ -25,6 +25,28 @@ pub(crate) enum Data {
     String(Vec<String>),
     Keyword(Vec<String>),
     Function(Vec<Function>),
+    Size(Vec<Extent>),
+}
+
+/// A size: how many texels in each of its two or three directions (RASTER-04).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Extent {
+    /// The sides, 0 where there is no third one.
+    sides: [u32; 3],
+}
+
+impl Extent {
+    /// A size of these two or three sides, each at least 1.
+    pub(crate) fn of(sides: &[u32]) -> Extent {
+        let mut all = [0; 3];
+        all[..sides.len()].copy_from_slice(sides);
+        Extent { sides: all }
+    }
+
+    pub(crate) fn sides(&self) -> &[u32] {
+        let volume = self.sides[2] > 0;
+        &self.sides[..if volume { 3 } else { 2 }]
+    }
 }
 
 /// A function value (FN-05): its code, which is fixed by the text, and where it stands, where it
@@ -118,6 +140,7 @@ impl Column {
             Data::String(_) => of!(String),
             Data::Keyword(_) => of!(Keyword),
             Data::Function(_) => of!(Function),
+            Data::Size(_) => of!(Size),
         };
         Column::new(data, active.to_vec())
     }
@@ -154,6 +177,7 @@ impl Column {
             Data::Bool(v) => Value::Bool(v[lane]),
             Data::String(v) => Value::String(v[lane].clone()),
             Data::Keyword(v) => Value::Keyword(v[lane].clone()),
+            Data::Size(v) => Value::Size(v[lane].sides().to_vec()),
             Data::Function(_) => unreachable!("the checker lets no function be a value of main"),
         }
     }

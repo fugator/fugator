@@ -125,6 +125,7 @@ impl Checker<'_, '_> {
                 (self.known[expression], used.node)
             }
         };
+        self.beside(start, target_node);
         let mut written = written;
         cell.given = self.now(cell.given);
         written.given = self.now(written.given);
@@ -137,9 +138,12 @@ impl Checker<'_, '_> {
         if let Item::Leaf(text) = nodes[target_node].item
             && leaf::kind(text) == Kind::FieldPath
         {
-            // No type the engine has holds a field (REC-04).
+            // No type the engine has holds a field (REC-04), other than the place of a texel.
             match written.given {
-                Given::Typed(_) => self.fault("E-TYP-11", line),
+                Given::Typed(t) => {
+                    self.stranger(&[t]);
+                    self.fault("E-TYP-11", line);
+                }
                 _ => self.unstated(NUMBER_OF_FINDINGS),
             }
         } else {

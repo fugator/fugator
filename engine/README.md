@@ -49,6 +49,12 @@ without state up to four calls of recursive operators in one another, which the 
 PURE-26 needs. A type of another part stops the program under that part. In a program with both
 `reset-when` and `every-when`, their hints follow the calls (RESET-05, EVERY-15).
 
+Of rasters (`67-rasters`) it reads and checks `rel`, `vox`, `size-of` and `generate`, with what
+computes on the GPU because a `generate` does (`66-gpu`, GPU-05): state in a delegate (RASTER-14),
+recursion and strings there or in what is called from there (GPU-37, GPU-41), a raster as the
+condition of a form (GPU-30, RASTER-41), and a `(rel k)` without a size of reference (RASTER-17).
+It computes the sizes that `rel` and `vox` give (RASTER-18, RASTER-20), and no texels yet.
+
 The engine keeps its own stack over the calls, so no program makes it recurse with them. It stops
 for `depth` at recursion that goes further (PURE-30), for `more instances than the engine counts`
 where a tick would hold more than 4096 instances or 4 194 304 places in their columns, for
@@ -117,8 +123,18 @@ Every other program it stops at. In this order:
      use of a name bound twice means, and whether anything is checked in a form not written as
      one (#357);
    - `more findings than the engine counts`: more than 10 000 findings of states in start values
-     (PURE-09).
-7. Without an error it is computed. It stops where the program is not determined: for `non-finite`
+     (PURE-09), or more than 10 000 bodies that the GPU bodies reach (GPU-25);
+   - `types of rasters`: which types the forms of rasters take and give, and what is found where
+     another one stands there, such as an `Int` in `(rel 1)`, a delegate with two parameters, or
+     two rasters beside each other whose texels the text does not show to be alike. No rule says
+     it; the model stops there or lets the value stand (box `raster-signatures`, #361);
+   - `lifting`: an operator that meets a raster (RASTER-29, #392);
+   - `findings on GPU bodies`: state in a delegate that a name stands for, for which the model
+     gives one finding fewer than RASTER-14 says, and a `defop` that a GPU body names without
+     calling it, which the model does not follow (GPU-37, GPU-41).
+7. Without an error it is computed. It stops for `rasters` where a tick needs a texel or the size
+   of a raster (#390, #392), and for `larger sizes than the engine counts` at a `(rel k)` with a side
+   beyond what 32 bits hold. It stops where the program is not determined: for `non-finite`
    at a number that is infinity or NaN, or at a literal with a point that rounds to infinity
    wherever it stands (NUM-10), for `NR-92` at a literal of type `Int` outside its range, for
    `library` at `<` between two values that are no numbers and at a `pulse-every` with `:phase`,
@@ -142,10 +158,11 @@ model reports the error, as in `(let [a (+ true 1)] (prev 1 2 3))`, and no sente
 comes before the box (#362). So do `code of a finding at reset-when or every-when` (#373) and
 `NR-88`, where the program has an error beside the open question, as in `(+ (pulse-every 0) 1)`
 (#362). `NR-93`, `depth`, `fn-flow` and `instances` have no line, as the model is not determined
-at them among the programs compared, and neither have the limits of the engine. The stops at
-`non-finite` in a binding nobody needs that holds a `reset-when` with `(entered?)` in its body, or
-a `prev` in a branch that never runs, are what #377 asks (INCR-01, INCR-27). A list line for
-these reasons would fail the comparison, since no compared program needs one.
+at them among the programs compared, and neither have the limits of the engine. `findings on GPU
+bodies` has none either: the model gives a verdict there, but no compared program needs the line.
+The stops at `non-finite` in a binding nobody needs that holds a `reset-when` with `(entered?)` in
+its body, or a `prev` in a branch that never runs, are what #377 asks (INCR-01, INCR-27). A list
+line for these reasons would fail the comparison, since no compared program needs one.
 
 ```
 Cargo.toml            the workspace: the engine and its comparison; no crate from outside this
@@ -190,6 +207,7 @@ same name in all three:
 | `renew.rs` | `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)` | x | x | x |
 | `function.rs` | `fn` and the calls of its value | x | x | x |
 | `defop.rs` | definitions, signatures and calls | x | x | x |
+| `raster.rs` | `rel`, `vox`, `size-of`, `generate` and what computes on the GPU | x | x | x |
 
 Beside them, `scope/purity.rs` finds where state arises over the calls and `scope/eager.rs` which
 bindings are computed though nobody reads them; `check/types.rs` holds the types and

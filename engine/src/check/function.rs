@@ -11,7 +11,7 @@ use super::{
     Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN, before_each, span, within,
 };
 use crate::read::{Item, Tree};
-use crate::scope::{FN_FINDINGS, Role, Scoped};
+use crate::scope::{FN_FINDINGS, RASTER_TYPES, Role, Scoped};
 
 /// What the whole program says about its functions before any type is known.
 pub(super) struct Functions {
@@ -128,8 +128,9 @@ impl Checker<'_, '_> {
     /// The leaf of a parameter of a `fn`.
     pub(super) fn check_arg(&mut self, id: usize) -> Node {
         let line = self.line(id);
+        let of = self.place(id).unwrap_or_else(|| self.types.var(line));
         Node {
-            given: Given::Typed(self.types.var(line)),
+            given: Given::Typed(of),
             names: Some((line, line)),
             outer: id,
             bare: true,
@@ -166,6 +167,7 @@ impl Checker<'_, '_> {
             .iter()
             .map(|&k| self.now(self.known[k].given))
             .collect();
+        self.raster_among(&args, RASTER_TYPES);
         let binding = scoped.uses[used].binding;
         let expression = scoped.bindings[binding].expression;
         let own = self.own.get(&expression).copied();
@@ -281,6 +283,7 @@ impl Checker<'_, '_> {
             }
         } else {
             // A value that is no function (TYPE-04).
+            self.stranger(&[of]);
             self.fault("E-TYP-09", line);
             Given::Spoiled(None)
         };

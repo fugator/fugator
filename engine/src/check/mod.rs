@@ -11,6 +11,8 @@
 //! - [`renew`]: `reset-when` and `every-when` (`42-reset-when`, `44-every-when`);
 //! - [`function`]: `fn` and calls of its value (`50-fn`);
 //! - [`defop`]: definitions and their calls (`52-defop`);
+//! - [`raster`]: `rel`, `vox`, `size-of` and `generate`, and what the GPU does not compute
+//!   (`67-rasters`, `66-gpu`);
 //! - [`types`]: the types themselves, and how two become one;
 //! - [`later`]: what can only be told once every type that is fixed is known.
 //!
@@ -51,6 +53,7 @@ mod later;
 mod literal;
 mod names;
 mod operators;
+mod raster;
 mod renew;
 mod state;
 mod types;
@@ -59,7 +62,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::Finding;
 use crate::read::{Item, Tree};
-use crate::scope::{CIRCLE, NAMES, Role, Scoped};
+use crate::scope::{CIRCLE, Dimensions, NAMES, RASTER_TYPES, Role, Scoped};
 use function::Functions;
 use later::Later;
 use renew::RENEWED_CODE;
@@ -210,6 +213,9 @@ struct Checker<'t, 'a> {
     /// The number literals without a point: each may become a `Float` (NUM-08).
     pointless: Vec<(usize, &'a str, usize)>,
     floats: Vec<bool>,
+    /// The parameters of the `fn` that a `generate` computes with, each with the dimensions of
+    /// the place it gets.
+    places: HashMap<usize, Dimensions>,
     /// The findings that need no types.
     findings: Vec<Finding>,
     /// The findings of the types, as often as they come.
@@ -241,6 +247,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         own: HashMap::new(),
         pointless: Vec::new(),
         floats: vec![false; tree.nodes().len()],
+        places: places(scoped),
         findings: scoped.findings.clone(),
         faults: Vec::new(),
         torn: Vec::new(),
@@ -319,6 +326,10 @@ impl Checker<'_, '_> {
             Role::Param(declared) => self.check_param(id, declared),
             Role::Call { defop, args, .. } => self.check_call(id, *defop, args),
             Role::Defop(defop) => self.check_defop(id, *defop),
+            Role::Rel(k) => self.check_size(&[*k], Number::Float, 2),
+            Role::Vox(sides) => self.check_size(sides, Number::Int, 3),
+            Role::SizeOf(raster) => self.check_size_of(*raster),
+            Role::Generate { size, delegate } => self.check_generate(id, *size, *delegate),
         }
     }
 
@@ -350,6 +361,10 @@ impl Checker<'_, '_> {
         self.clashes_with_names();
         self.two_types();
         self.findings_on_calls();
+        self.strings_on_the_gpu();
+        if self.numbers.strangers {
+            self.unstated(RASTER_TYPES);
+        }
     }
 
     /// Every finding, and why the program may not be computed.
@@ -451,6 +466,17 @@ impl Checker<'_, '_> {
             }
         }
     }
+}
+
+/// For each parameter of a `fn` that a `generate` computes with, the dimensions of its place.
+fn places(scoped: &Scoped) -> HashMap<usize, Dimensions> {
+    let mut places = HashMap::new();
+    for (&node, &dimensions) in &scoped.delegates {
+        if let Role::Fn { params, .. } = &scoped.roles[node] {
+            places.extend(params.iter().map(|&param| (param, dimensions)));
+        }
+    }
+    places
 }
 
 /// The reason to stop at a second finding of one code in one line: which question it is.

@@ -16,7 +16,8 @@ impl Checker<'_, '_> {
         if c.tainted || a.tainted || b.tainted {
             self.unstated(NUMBER_OF_FINDINGS);
         }
-        let given = self.condition(line, c, a, b, same_line);
+        let given = self.condition(line, parts, same_line);
+        self.beside(parts[1], parts[2]);
         if let Given::Typed(of) = given {
             let code = "E-FUNKTION-01";
             self.later.push(Later::NoFunction { of, code, line });
@@ -41,14 +42,19 @@ impl Checker<'_, '_> {
 
     /// What an `if` over a condition and two branches is: a `Bool` as condition (IF-04), one
     /// type for both branches (IF-01, TYPE-04).
-    fn condition(&mut self, line: u32, c: Node, a: Node, b: Node, same_line: bool) -> Given {
+    fn condition(&mut self, line: u32, parts: [usize; 3], same_line: bool) -> Given {
+        let [c, a, b] = parts.map(|k| self.known[k]);
         let before = (self.faults.len(), self.torn.len());
         match self.now(c.given) {
             Given::Typed(Type::Bool) => {}
+            Given::Typed(_) if self.lifted_condition(parts[0], line, same_line) => {}
             Given::Typed(t @ Type::Var(_)) => {
                 self.unify(t, Type::Bool);
             }
-            Given::Typed(_) => self.fault("E-TYP-09", line),
+            Given::Typed(t) => {
+                self.stranger(&[t]);
+                self.fault("E-TYP-09", line);
+            }
             _ => {
                 self.passed_over = true;
                 if c.given.any_type().is_some_and(|t| t != Type::Bool) {
@@ -74,6 +80,7 @@ impl Checker<'_, '_> {
                         false
                     }
                     _ => {
+                        self.stranger(&[x, y]);
                         self.fault("E-TYP-09", line);
                         false
                     }

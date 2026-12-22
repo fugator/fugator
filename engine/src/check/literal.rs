@@ -5,6 +5,7 @@ use super::{Checker, Given, Node, UNSEEN};
 use crate::Finding;
 use crate::leaf::{self, Kind};
 use crate::read::Item;
+use crate::scope::RASTER_TYPES;
 
 /// The reason to stop where a number is not finite (box `non-finite` of `20-expressions`).
 pub(crate) const NON_FINITE: &str = "non-finite";
@@ -74,6 +75,10 @@ impl Checker<'_, '_> {
         for (id, text, group) in std::mem::take(&mut self.pointless) {
             if self.numbers.kind(group) == Some(Number::Float) {
                 self.floats[id] = true;
+                // That it is a `Float` may rest on a type of rasters.
+                if self.numbers.is_lent(group) {
+                    self.open.get_or_insert(RASTER_TYPES);
+                }
                 // Beyond the finite numbers it is as a literal with a point (NUM-10).
                 if !text.parse::<f32>().is_ok_and(f32::is_finite) {
                     self.open.get_or_insert(LITERAL_BEYOND);

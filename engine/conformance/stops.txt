@@ -29,7 +29,9 @@ stored #325
 transitions #325
 library #326
 gpu #327
-rasters #327
+rasters #392
+lifting #392
+types of rasters #361
 draw #327
 camera #327
 unicode #328

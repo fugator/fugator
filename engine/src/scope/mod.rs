@@ -9,6 +9,8 @@
 //!   (`42-reset-when`, `44-every-when`, `46-entered`);
 //! - [`function`]: `fn` (`50-fn`);
 //! - [`defop`]: definitions, their signatures and their calls (`52-defop`);
+//! - [`raster`]: `rel`, `vox`, `size-of` and `generate`, and what computes on the GPU
+//!   (`67-rasters`, `66-gpu`);
 //! - [`purity`]: where state arises over the calls (`53-purity`);
 //! - [`eager`]: which bindings a tick computes though nobody reads them (`INCR-01`, `INCR-27`).
 //!
@@ -24,24 +26,27 @@ mod eager;
 mod function;
 mod names;
 mod purity;
+mod raster;
 mod renew;
 mod state;
 
 use std::collections::{HashMap, HashSet};
 
-use crate::Finding;
 use crate::calls;
 use crate::hints;
 use crate::leaf::{self, Kind};
 use crate::op::Op;
 use crate::part;
 use crate::read::{Bracket, Item, Tree};
+use crate::{Finding, Size};
 use defop::Header;
 use purity::Named;
+use raster::GpuBody;
 
 pub(crate) use defop::{Declared, Defop};
 pub(crate) use function::FN_FINDINGS;
 pub(crate) use names::{CIRCLE, NAMES};
+pub(crate) use raster::{Dimensions, RASTER_TYPES};
 pub(crate) use state::{CIRCLE_THROUGH_PREV, MANY_FINDINGS};
 
 /// The names of the seventeen core forms, which no program binds (LET-10).
@@ -177,6 +182,14 @@ pub(crate) enum Role {
         branch: Option<usize>,
         reader: Option<usize>,
     },
+    /// `(rel k)`: the size of reference times `k` (RASTER-18).
+    Rel(usize),
+    /// `(vox x y z)`: a size of three sides (RASTER-20).
+    Vox([usize; 3]),
+    /// `(size-of r)`: the size of a raster.
+    SizeOf(usize),
+    /// `(generate size delegate)`: a raster of this size, each texel from its place (RASTER-09).
+    Generate { size: usize, delegate: usize },
 }
 
 impl Role {
@@ -273,6 +286,10 @@ pub(crate) struct Scoped {
     pub(crate) defops: Vec<Defop>,
     /// The `defop` on the top level that are not read: no expressions of `main` either.
     unread: HashSet<usize>,
+    /// The `fn` that are the delegates of a `generate`, each with the dimensions of its size.
+    pub(crate) delegates: HashMap<usize, Dimensions>,
+    /// The bodies that compute on the GPU, and those their calls reach.
+    pub(crate) gpu_bodies: Vec<GpuBody>,
 }
 
 impl Scoped {
@@ -356,6 +373,8 @@ struct Walk<'t, 'a> {
     in_fns: usize,
     /// Each call and bare name of a `defop` in a start value or a `fn`, and each bare name.
     named: Vec<Named>,
+    /// What stands in each `generate` as its delegate.
+    delegates: HashSet<usize>,
 }
 
 fn finding(code: &str, line: u32) -> Finding {
@@ -474,6 +493,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.do_form(node, children, context);
                 Ok(())
             }
+            "rel" | "vox" | "size-of" | "generate" => {
+                self.raster_form(node, head, children, context)
+            }
             _ => match Op::of(head) {
                 Some(op) => {
                     self.out.roles[node] = Role::Operator(op);
@@ -578,7 +600,7 @@ fn ends(tree: &Tree<'_>) -> Vec<usize> {
 
 /// Resolves the names of a program the engine has read, or names the part of the first node, in
 /// reading order, that it lacks. A program with no node has an empty `main` (TICK-04).
-pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
+pub(crate) fn resolve(tree: &Tree<'_>, size: Size) -> Result<Scoped, &'static str> {
     let count = tree.nodes().len();
     let mut walk = Walk {
         tree,
@@ -597,6 +619,8 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
             cell_names: Vec::new(),
             defops: Vec::new(),
             unread: HashSet::new(),
+            delegates: HashMap::new(),
+            gpu_bodies: Vec::new(),
         },
         frames: Vec::new(),
         sight: HashMap::new(),
@@ -613,6 +637,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
         fns: Vec::new(),
         in_fns: 0,
         named: Vec::new(),
+        delegates: HashSet::new(),
     };
     walk.out.ends = ends(tree);
     walk.define();
@@ -620,6 +645,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
     walk.unread_parts();
     walk.circles();
     walk.purity()?;
+    walk.rasters(size);
     let called = walk.out.roles.iter().any(|role| {
         matches!(
             role,

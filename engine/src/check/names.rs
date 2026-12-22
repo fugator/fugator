@@ -10,7 +10,7 @@ use super::{
 };
 use crate::leaf::{self, Kind};
 use crate::read::Item;
-use crate::scope::{FN_FINDINGS, NAMES, Role};
+use crate::scope::{FN_FINDINGS, NAMES, RASTER_TYPES, Role};
 
 impl Checker<'_, '_> {
     /// A name, or a field path that begins with one (LET-07).
@@ -20,11 +20,14 @@ impl Checker<'_, '_> {
         if let Item::Leaf(text) = self.tree.nodes()[id].item
             && leaf::kind(text) == Kind::FieldPath
         {
-            // No type the engine has holds a field (REC-04).
-            node.given = match node.given {
-                Given::Typed(_) => {
-                    self.fault("E-TYP-11", line);
-                    Given::Spoiled(None)
+            // No type the engine has holds a field (REC-04), other than the place of a texel.
+            node.given = match self.now(node.given) {
+                Given::Typed(of) => {
+                    let field = self.field_of_a_raster(of, text);
+                    field.unwrap_or_else(|| {
+                        self.fault("E-TYP-11", line);
+                        Given::Spoiled(None)
+                    })
                 }
                 Given::Spoiled(shape) => {
                     if shape.is_some() {
@@ -101,6 +104,7 @@ impl Checker<'_, '_> {
         for &k in before {
             let line = tree.nodes()[k].line;
             match self.now(self.known[k].given) {
+                Given::Typed(of) if self.of_rasters(of) => self.unstated(RASTER_TYPES),
                 Given::Typed(of @ Type::Var(_)) if !self.known[k].tainted => {
                     self.unify(of, Type::Unit);
                 }

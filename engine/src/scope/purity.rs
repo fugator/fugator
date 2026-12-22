@@ -206,12 +206,14 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.unstated(FN_FINDINGS);
             }
             self.state_in_a_start(node, in_starts, true);
+            // The `fn` around this place, as they were in the walk.
+            self.fns = named.fns;
             self.state_in_a_fn(node, in_fns, true);
         }
     }
 
     /// The `defop` in whose body a node lies, if it lies in one.
-    fn lies_in(&self, node: usize) -> Option<usize> {
+    pub(super) fn lies_in(&self, node: usize) -> Option<usize> {
         let after = self.out.defops.partition_point(|d| d.node < node);
         let defop = after.checked_sub(1)?;
         (node < self.ends_of(self.out.defops[defop].node)).then_some(defop)

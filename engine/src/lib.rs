@@ -136,6 +136,8 @@ pub enum Value {
     String(String),
     /// A keyword as it is written, with its `:` (READ-03).
     Keyword(String),
+    /// A size: how many texels it has in each direction (RASTER-04).
+    Size(Vec<u32>),
 }
 
 /// An effect of a tick. There is none yet.
@@ -208,9 +210,9 @@ pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
             } else {
                 None
             };
-            match lacked.map_or_else(|| scope::resolve(&tree), Err) {
+            match lacked.map_or_else(|| scope::resolve(&tree, program.size), Err) {
                 Err(reason) => stop(reason, Vec::new()),
-                Ok(scoped) => checked_and_computed(&tree, &scoped, recording),
+                Ok(scoped) => checked_and_computed(&tree, &scoped, program.size, recording),
             }
         }
     }
@@ -228,6 +230,7 @@ fn has_prefix(text: &str) -> bool {
 fn checked_and_computed(
     tree: &read::Tree<'_>,
     scoped: &scope::Scoped,
+    size: Size,
     recording: &Recording,
 ) -> Outcome {
     let checked = check::check(tree, scoped);
@@ -245,7 +248,7 @@ fn checked_and_computed(
     let mut cells = compute::Cells::default();
     for input in recording.inputs() {
         match input {
-            Input::Tick => match compute::tick(tree, scoped, &checked.floats, &mut cells) {
+            Input::Tick => match compute::tick(tree, scoped, &checked.floats, size, &mut cells) {
                 Ok(value) => ticks.push(Tick {
                     value,
                     effects: Vec::new(),
