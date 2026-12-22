@@ -12,7 +12,15 @@ the vault of the repository itself, or a copy with what the case plants first, a
 answer must hold rests on no rule of Fuga: the rules may change, the reading of a command line and
 what a report counts in what was planted must not.
 
-    python model/selftest.py [--sources DIR] [--jobs N] [--only WORD] [-v]
+    python model/selftest.py [--sources DIR] [--jobs N] [--only WORD] [--part K/N] [-v]
+
+--part K/N makes every N-th of the cases, defects, changes and command lines in this order, starting with the
+K-th; the N parts together make each case once (ADR-0102).
+
+A copy whose model code and examples are those of the unchanged copy gives the verdicts of its examples and
+the lines they reach that the unchanged copy gives, for the model is determined. So check runs there with
+--no-examples, and risk with --no-verdicts where both of its copies read what the other reads; `spec.py
+unchanged` tells which. The unchanged copy itself runs everything, in every part that has a defect (ADR-0102).
 
 What every vault holds is taken from the vault, the first note that fits (the first rule with a
 diagnostic, the first sealed decision, …), so the defects keep working while the specification
@@ -1772,7 +1780,211 @@ source: "model/selftest.py"
     sub(chapter, r'^needs:$', 'needs:\n  - "[[98-selftest-cache]]"')
     sub(chapter, r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-05]]')
 
+def kept_value(root):
+    """A note whose model holds a value that no example can tell from another: raising its number by one survives. It
+    is reached while loading, so the change runs every example of the copy, longer than the least limit the call gives
+    (ADR-0101)."""
+    path = root / 'docs' / 'spec' / '99-selftest' / 'SELFTEST-06.md'
+    path.write_text(f'''---
+type: rule
+id: SELFTEST-06
+title: "Ein Wert, den kein Beispiel unterscheidet"
+status: interpretation
+source: "model/selftest.py"
+---
+# SELFTEST-06 Ein Wert, den kein Beispiel unterscheidet
+
+> Diese Auslegung kennt nur der Selbsttest.
+
+{FENCE}pycon
+>>> KEPT > 0
+True
+{FENCE}
+
+## Modell
+
+{FENCE}python
+KEPT = 1
+{FENCE}
+''', encoding='utf-8')
+    sub(planted(root, '99-selftest'), r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-06]]')
+
+
+def shared_code(root):
+    """SELFTEST-07 has a function and no example; the one example of SELFTEST-08 reaches it through a function of its own
+    (ADR-0103)."""
+    for ident, title, body in (
+            ('SELFTEST-07', 'Eine Funktion, die nur ein Beispiel einer anderen Notiz erreicht', f"""
+## Modell
+
+{FENCE}python
+def doubled(x):
+    return x + x
+{FENCE}
+"""),
+            ('SELFTEST-08', 'Ein Beispiel, das die Funktion einer anderen Notiz erreicht', f"""
+{FENCE}pycon
+>>> four()
+4
+{FENCE}
+
+## Modell
+
+{FENCE}python
+def four():
+    return doubled(2)
+{FENCE}
+""")):
+        (root / 'docs' / 'spec' / '99-selftest' / f'{ident}.md').write_text(f'''---
+type: rule
+id: {ident}
+title: "{title}"
+status: interpretation
+source: "model/selftest.py"
+---
+# {ident} {title}
+
+> Diese Auslegung kennt nur der Selbsttest.
+{body}''', encoding='utf-8')
+    sub(planted(root, '99-selftest'), r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-07]]\n\n![[SELFTEST-08]]')
+
+
+def shared_code_changed(root):
+    """The function of SELFTEST-08 changes and gives the same: the change in SELFTEST-07 that its example notices, through
+    it, is one the branch can touch."""
+    shared_code(root)
+    unchanged_base(root)
+    sub(root / 'docs' / 'spec' / '99-selftest' / 'SELFTEST-08.md', r'^    return doubled\(2\)$', '    return doubled(1) + 2')
+
+
+def shared_tuple(root):
+    """SELFTEST-08 binds two names in one statement, and a second example of it reaches a function of SELFTEST-07 that names
+    the second; the statement changes in its first value only. Each line that names what it writes into is one the branch can
+    touch, the second name too (ADR-0103 sentence 2)."""
+    shared_code(root)
+    folder = root / 'docs' / 'spec' / '99-selftest'
+    sub(folder / 'SELFTEST-07.md', r'^    return x \+ x$', '    return x + x\n\n\ndef plus_two(x):\n    return x + TWO')
+    sub(folder / 'SELFTEST-08.md', r'^## Modell$', f'{FENCE}pycon\n>>> plus_two(1)\n3\n{FENCE}\n\n## Modell')
+    sub(folder / 'SELFTEST-08.md', r'^def four\(\):$', 'ONE, TWO = 1, 2\n\n\ndef four():')
+    unchanged_base(root)
+    sub(folder / 'SELFTEST-08.md', r'^ONE, TWO = 1, 2$', 'ONE, TWO = 0, 2')
+
+
+def shared_code_new_example(root):
+    """SELFTEST-08 gets a second example: an example that is new can only notice more, so the branch touches nothing in
+    SELFTEST-07."""
+    shared_code(root)
+    unchanged_base(root)
+    sub(root / 'docs' / 'spec' / '99-selftest' / 'SELFTEST-08.md', r'^## Modell$', f'{FENCE}pycon\n>>> four() + 1\n5\n{FENCE}\n\n## Modell')
+
+
+def shared_code_other_tool(root):
+    """A file under model/ changes: every change is made."""
+    shared_code(root)
+    another_tool(root)
+
+
+def unchanged_base(root):
+    """The copy as it is, as the base of `unchanged`, in a folder it does not read as part of the copy: docs/ and model/."""
+    base = root / 'unchanged-base-selftest'
+    for name in ('docs', 'model'):
+        shutil.copytree(root / name, base / name, symlinks=True)
+    return base
+
+
+def wording_only(root):
+    """The rule of the fixture with another wording and another status: nothing the model or a driver reads."""
+    unchanged_base(root)
+    sub(planted(root, 'SELFTEST-01'), r'^> Diese Regel legt nur der Selbsttest an\.$', '> Diese Regel sagt der Selbsttest anders.')
+    sub(planted(root, 'SELFTEST-01'), r'^status: proposed$', 'status: interpretation')
+
+
+def block_moved(root):
+    """The chapter of the fixture holds a block of code after its first embed at the base and before it in the copy: the
+    same blocks and embeds, loaded in another order."""
+    chapter = planted(root, '99-selftest')
+    embed, block = '![[SELFTEST-01]]', f'{FENCE}python\nSELFTEST_ORDER = 1\n{FENCE}'
+    sub(chapter, r'^!\[\[SELFTEST-01\]\]$', f'{embed}\n\n{block}')
+    unchanged_base(root)
+    text = chapter.read_text(encoding='utf-8')
+    chapter.write_text(text.replace(f'{embed}\n\n{block}', f'{block}\n\n{embed}'), encoding='utf-8')
+
+
+def another_example(root):
+    """The example of the rule of the fixture expects one value more."""
+    unchanged_base(root)
+    sub(planted(root, 'SELFTEST-01'), rf'^{FENCE}fuga clean value=1$', f'{FENCE}fuga clean value=1,1')
+
+
+def failing_example(root):
+    """The example of the rule of the fixture expects a value the program does not give."""
+    sub(planted(root, 'SELFTEST-01'), rf'^{FENCE}fuga clean value=1$', f'{FENCE}fuga clean value=2')
+
+
+def another_small_block(root):
+    """The first block small of the copy holds one pattern more."""
+    unchanged_base(root)
+    for path in sorted((root / 'docs' / 'spec').rglob('*.md')):
+        if re.search(rf'^{FENCE}small$', path.read_text(encoding='utf-8'), re.M):
+            sub(path, rf'^{FENCE}small$', f'{FENCE}small\n(selftest {{}})')
+            return
+    raise NotApplicable('no block small in the copy')
+
+
+def another_corpus(root):
+    """The base lacks a line at the end of the first file of the corpus; the history of the copy itself stays as it is."""
+    base = unchanged_base(root)
+    files = sorted((base / 'docs' / 'brainstorming' / 'korpus').rglob('*.fuga'))
+    if not files:
+        raise NotApplicable('no file in the corpus')
+    files[0].write_text(files[0].read_text(encoding='utf-8') + '\n;; selftest\n', encoding='utf-8')
+
+
+def another_tool(root):
+    """A driver of the copy has a comment more."""
+    unchanged_base(root)
+    path = root / 'model' / 'drivers' / 'small.py'
+    path.write_text(path.read_text(encoding='utf-8') + '\n# selftest\n', encoding='utf-8')
+
+
 CALLS = [
+    ('mutation gives a change as long as a multiple of the time the unchanged model takes, so one no example notices '
+     'survives also where the examples run longer than the least limit', ['mutation.py', '--only', 'SELFTEST-06', '--least', '1'],
+     'Changes: 1 in 1 notes, noticed: 0, survived: 1', kept_value),
+    ('unchanged calls a change of wording and status the same', ['unchanged', '--base', '{work}/unchanged-base-selftest'],
+     'Inputs of the drivers, mutation and the verdicts of risk: the same', wording_only),
+    ('unchanged calls a change of an example a change of model code and examples',
+     ['unchanged', '--base', '{work}/unchanged-base-selftest'],
+     'Inputs of the drivers, mutation and the verdicts of risk: changed: model code and examples', another_example),
+    ('unchanged calls a block of code moved past an embed a change of model code and examples, since it loads in another order',
+     ['unchanged', '--base', '{work}/unchanged-base-selftest'],
+     'Inputs of the drivers, mutation and the verdicts of risk: changed: model code and examples', block_moved),
+    ('unchanged calls a change of a block small a change of the small programs',
+     ['unchanged', '--base', '{work}/unchanged-base-selftest'],
+     'Inputs of the drivers, mutation and the verdicts of risk: changed: small programs', another_small_block),
+    ('unchanged calls a change of a file of the corpus a change of the corpus', ['unchanged', '--base', '{work}/unchanged-base-selftest'],
+     'Inputs of the drivers, mutation and the verdicts of risk: changed: corpus', another_corpus),
+    ('unchanged calls a change of a file under model/ a change of the tools', ['unchanged', '--base', '{work}/unchanged-base-selftest'],
+     'Inputs of the drivers, mutation and the verdicts of risk: changed: tools', another_tool),
+    ('check --no-examples runs no example, also not one that fails, and says so (ADR-0102)',
+     ['check', '--no-drivers', '--no-examples'], 'Examples: not run (--no-examples)', failing_example),
+    ('check --no-examples is ok where only an example that did not run fails (ADR-0102)',
+     ['check', '--no-drivers', '--no-examples'], 'Result: ok', failing_example),
+    ('check --no-examples does not go with --with, which compares what the examples give (ADR-0102)',
+     ['check', '--no-drivers', '--no-examples', '--with', 'SELFTEST-01'],
+     '--no-examples and --with do not go together: --with compares what the examples give', None),
+    ('mutation --base makes a change that only an example of another note notices, through code the branch changes (ADR-0103)',
+     ['mutation.py', '--only', 'SELFTEST-07', '--base', '{work}/unchanged-base-selftest'],
+     'Changes: 1 in 1 notes, noticed: 1, survived: 0', shared_code_changed),
+    ('mutation --base makes a change at a line that names the second name of a tuple a changed statement binds (ADR-0103)',
+     ['mutation.py', '--only', 'SELFTEST-07', '--base', '{work}/unchanged-base-selftest'],
+     'Changes: 1 in 1 notes, noticed: 1, survived: 0', shared_tuple),
+    ('mutation --base leaves out a change the branch cannot touch, here where only a new example came (ADR-0103)',
+     ['mutation.py', '--only', 'SELFTEST-07', '--base', '{work}/unchanged-base-selftest'],
+     'Changes: 0 in 1 notes, noticed: 0, survived: 0', shared_code_new_example),
+    ('mutation --base makes every change where a file under model/ changed (ADR-0103)',
+     ['mutation.py', '--only', 'SELFTEST-07', '--base', '{work}/unchanged-base-selftest'],
+     'Changes made: all 1; a file under model/ is not the same as at the base', shared_code_other_tool),
     ('mutation runs a change from a chapter only where the examples from there go the way they go after the ones before',
      ['mutation.py', '--only', 'SELFTEST-04'], 'Changes: 8 in 1 notes, noticed: 6, survived: 2', cache_of_an_earlier_chapter),
     ('mutation tells a change only a later example notices, through what an earlier one left behind, from one nobody '
@@ -1850,8 +2062,27 @@ def main(argv):
         return argv[argv.index(name) + 1] if name in argv else default
 
     sources, only, verbose = option('--sources', None), option('--only', ''), '-v' in argv
+    try:
+        part, parts = (int(n) for n in option('--part', '1/1').split('/'))
+    except ValueError:
+        part, parts = 0, 0
+    if not 1 <= part <= parts:
+        print(f"--part {option('--part', '')}: give K/N with 1 <= K <= N, such as 2/2")
+        return 2
     local = threading.local()
     roots = []
+    reference = Path(tempfile.mkdtemp(prefix='fugator-selftest-'))   # the unchanged copy, which a copy is compared with
+    taken, same = [], []                             # the defects checked with --no-examples, the changes without verdicts
+    roots.append(reference)
+
+    def unchanged_parts(base, vault):
+        """What `spec.py unchanged` finds changed between a copy and a base, as a list of its parts; None if it cannot say."""
+        cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), 'unchanged', '--base', str(base), '--vault', str(vault)]
+        out = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        found = re.search(r'^Inputs of the drivers, mutation and the verdicts of risk: (?:the same|changed: (.*))$', out.stdout, re.M)
+        if out.returncode not in (0, 1) or not found:
+            return None
+        return found.group(1).split(', ') if found.group(1) else []
 
     def trial(defect):
         name, build, expect, drivers = defect
@@ -1872,6 +2103,10 @@ def main(argv):
         cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), 'check', '--vault', str(work / 'docs')]
         cmd += ['--drivers', str(work / 'model' / 'drivers')] if drivers else ['--no-drivers']
         cmd += ['--sources', sources] if sources else []
+        changed = None if build is unchanged else unchanged_parts(reference, work / 'docs')
+        if changed is not None and 'model code and examples' not in changed:
+            cmd += ['--no-examples']                     # its examples give what those of the unchanged copy give
+            taken.append(name)
         out = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
         text = out.stdout + out.stderr
         hits = [line.strip() for line in text.split('\n') if any(e in line for e in expect)]
@@ -1900,6 +2135,9 @@ def main(argv):
         except NotApplicable as reason:
             return name, 'SKIPPED', str(reason)
         cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), 'risk', '--base', str(base), '--vault', str(head / 'docs')]
+        if compare and unchanged_parts(base, head / 'docs') == []:
+            compare = False                              # both copies read the same: the verdicts cannot differ (ADR-0101)
+            same.append(name)
         out = subprocess.run(cmd + ([] if compare else ['--no-verdicts']), capture_output=True, text=True, encoding='utf-8', errors='replace')
         text = out.stdout + out.stderr
         got = (re.findall(r'^Class: (\S+)', text, re.M) or ['?'])[-1]
@@ -1931,9 +2169,17 @@ def main(argv):
             return name, 'reported', line
         return name, 'MISSED', f'expected the line {line!r}\n' + text.strip()[-900:]
 
-    chosen = [d for d in DEFECTS if only in d[0]]
-    risks = [r for r in RISKS if only in r[0]]
-    calls = [c for c in CALLS if only in c[0]]
+    control = [d for d in DEFECTS if d[1] is unchanged]   # it shows that the unchanged copy passes, which --no-examples rests on
+    cases = [('defect', d) for d in DEFECTS if only in d[0] and d[1] is not unchanged] + \
+        [('risk', r) for r in RISKS if only in r[0]] + [('call', c) for c in CALLS if only in c[0]]
+    mine = cases[part - 1::parts]
+    chosen = [c for kind, c in mine if kind == 'defect']
+    chosen = control + chosen if chosen or any(only in d[0] for d in control) else chosen
+    risks = [c for kind, c in mine if kind == 'risk']
+    calls = [c for kind, c in mine if kind == 'call']
+    if chosen:
+        fresh(reference)
+        small_world(reference)
     try:
         with ThreadPoolExecutor(int(option('--jobs', '6'))) as pool:
             results = list(pool.map(trial, chosen))
@@ -1957,12 +2203,19 @@ def main(argv):
             print(f"{'answered' if verdict == 'reported' else verdict:9} {name}")
             for line in detail.split('\n'):
                 print(f'            {line[:200]}')
+    if parts > 1:
+        print(f'Part {part} of {parts}: {len(mine)} of the {len(cases)} cases, numbers {part}, {part + parts}, {part + 2 * parts} and so on, '
+              'and the unchanged copy in every part with defects')
     tally = {v: sum(1 for _, verdict, _ in results if verdict == v) for v in ('reported', 'MISSED', 'SKIPPED')}
     print(f"Self-test of check: {len(results)} defects, {tally['reported']} reported, {tally['MISSED']} missed, {tally['SKIPPED']} skipped")
     right = sum(1 for _, verdict, _ in classes if verdict == 'reported')
     wrong = sum(1 for _, verdict, _ in classes if verdict == 'MISSED')
     skipped = len(classes) - right - wrong
     print(f'Self-test of risk: {len(classes)} changes, {right} in the right class, {wrong} in the wrong one, {skipped} skipped')
+    compared = sum(1 for kind, c in mine if kind == 'risk' and c[4])
+    print(f'Not computed again (ADR-0102): the examples in {len(taken)} of {sum(1 for kind, _ in mine if kind == "defect")} copies with a defect, '
+          f'which have the model code and examples of the unchanged copy; the verdicts in {len(same)} of {compared} changes '
+          'that compare them, whose two sides read the same')
     heard = sum(1 for _, verdict, _ in answers if verdict == 'reported')
     print(f'Self-test of the command line: {len(answers)} calls, {heard} answered as they must, {len(answers) - heard} not')
     ok = tally['MISSED'] == 0 and tally['SKIPPED'] == 0 and wrong == 0 and skipped == 0 and heard == len(answers)
