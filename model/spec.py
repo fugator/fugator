@@ -25,7 +25,8 @@ Fenced blocks in chapters and in the notes a chapter embeds:
     ```pycon    a Python session, run as a doctest
     ```fuga     a Fuga program; the info string says what is expected:
                 clean (no finding), finding=CODE[@LINE][,CODE…], value=V[,V] (one per tick),
-                open=ID (the model must answer "not determined" with this question),
+                open=ID (the model must answer "not determined" with this question; beside an error
+                under finding= the checker must stop there too, for such a program does not run, ADR-0110),
                 ticks=N (how long to run when value does not say it),
                 size=BxH (the size of the device main writes to, ADR-0062)
     ```small    patterns of small programs the chapter hands to the drivers, one per line;
@@ -549,7 +550,10 @@ class Spec:
             if got != expected:
                 wrong.append(f"expected {','.join(expected)}, got {','.join(got) or 'no finding'}")
         questions = [q.split(':')[0] for q in open_]
-        if not wrong and ({'value', 'effects', 'open'} & set(want)):
+        errors = [f.code for f in findings if self.ns['is_error'](f)]
+        if 'open' in want and 'finding' not in want and errors:
+            wrong.append(f"expected not determined because of {want['open']} and no error, got {','.join(errors)}")
+        if not wrong and ({'value', 'effects'} & set(want) or 'open' in want and not errors):
             expected = {name: want[k].split(',') for k, name in (('value', 'values'), ('effects', 'effects')) if k in want}
             ticks = int(want.get('ticks', max(map(len, expected.values()), default=1)))
             try:

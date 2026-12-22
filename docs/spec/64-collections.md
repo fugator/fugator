@@ -125,6 +125,14 @@ def element_type(collection, node, t):
     return element_of(collection, node, t, t.var(node.line, left=WAITS))
 
 
+def same_collection(collection, node, t):
+    """What an operation gives that has the type of its collection; any type where that is none (TYPE-30)."""
+    out = t.var(node.line, left=WAITS)
+    t.soon(lambda: t.becomes(collection if collection_kind_of(collection, t) else ANY, out, node),
+           lambda: collection_kind_of(collection, t) is not None)
+    return out
+
+
 def argument(node, k):
     """The k-th argument of a call, from 0; the call itself where it has none."""
     return node.items[k + 1] if k + 1 < len(node.items) else node
@@ -202,7 +210,7 @@ def type_operation(node, t):
     if head == 'bounded':
         t.expect(INT, args[1] or ANY, argument(node, 1), 'die Grenze von bounded')
         t.expect(list_type(t.var(node.line)), args[0] or ANY, argument(node, 0), 'bounded')
-        return args[0] or ANY
+        return same_collection(args[0] or ANY, node, t)
     if head == 'append':
         return type_append(args, node, t)
     if head in ('filter', 'fold'):
@@ -210,7 +218,7 @@ def type_operation(node, t):
         e = element_type(args[k] or ANY, argument(node, k), t)
         if head == 'filter':
             t.expect(fn_type([e], BOOL), args[1] or ANY, argument(node, 1), 'der Delegate von filter')
-            return args[0] or ANY
+            return same_collection(args[0] or ANY, node, t)
         t.expect(fn_type([args[0], e], args[0]), args[2] or ANY, argument(node, 2), 'der Delegate von fold')
         return args[0]
     if head in ('iterate', 'iterate-all'):
@@ -229,9 +237,9 @@ def type_operation(node, t):
     if head in ('any', 'all'):
         t.expect(BOOL, e, argument(node, 0), head)
         return BOOL
-    t.expect(t.var(node.line, number=True), e, argument(node, 0), head)
+    fits = t.expect(t.var(node.line, number=True), e, argument(node, 0), head)
     expect_option(e, options, ':else', node, t)
-    return e
+    return e if fits else ANY                                         # TYPE-30
 
 
 def items_type(args, node, t):
@@ -253,7 +261,7 @@ def type_append(args, node, t):
     xs, ys = args
     e = element_type(xs or ANY, argument(node, 0), t)
     t.expect(e, element_type(ys or ANY, argument(node, 1), t), argument(node, 1), 'die Elemente von append')
-    return xs or ANY
+    return same_collection(xs or ANY, node, t)
 
 
 def type_pool(node, t):
@@ -558,16 +566,11 @@ An einem Parameter zeigt erst der Typ, was für eine Sammlung es ist ([[NR-89]])
   (for-each [i (range 2)] (prev i 0)))
 ```
 
-Ein `if`, dessen Zweige einen Pool und eine Liste geben, ist `E-TYP-09`: Die Zweige bekommen ihren Typ mit dem Ausdruck ([[TYPE-04]]). Ob die Länge beim Übersetzen feststeht, sieht der Prüfer auch hier nicht, und [[COLL-57]] hält an [[NR-54]] an; beides zeigt die Sitzung:
+Ein `if`, dessen Zweige einen Pool und eine Liste geben, ist `E-TYP-09`: Die Zweige bekommen ihren Typ mit dem Ausdruck ([[TYPE-04]]). Ob die Länge beim Übersetzen feststeht, sieht der Prüfer auch hier nicht, und [[COLL-57]] hält zugleich an [[NR-54]] an:
 
-```pycon
->>> facts = gather(read('''(let [t (+ (prev t -1) 1)]
-...   (for-each [x (if (< t 1) (append (pool Int :capacity 2 :domain :cpu) [5]) [5 6])] (prev x 0)))'''))
->>> [(f.code, f.line) for f in typed_findings(facts, 'E-TYP-09')]
-[('E-TYP-09', 2)]
->>> list(RULES['COLL-57'](facts))
-Traceback (most recent call last):
-Unspecified: NR-54: die Länge der Sammlung des for-each in Zeile 2
+```fuga finding=E-TYP-09@2 open=NR-54
+(let [t (+ (prev t -1) 1)]
+  (for-each [x (if (< t 1) (append (pool Int :capacity 2 :domain :cpu) [5]) [5 6])] (prev x 0)))
 ```
 
 Ein `for-each`, dessen Körper den Typ `Unit` hat, hat ihn selbst ([[EFFECT-05]]) und ist keine Sammlung. Ein `for-each` über ihn läuft über keine Sammlung, und was dann gilt, sagen die Typen ([[EACH-05]]); hier sähe der Prüfer sonst einen `:key` über einer `Seq`:

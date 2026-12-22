@@ -107,7 +107,7 @@ Auch im Körper eines `fn`, der in `main` steht, ist ein solches Ziel ein Ausgan
   2)
 ```
 
-Ein `send`, das nicht so geschrieben ist, liest der Prüfer nicht. Fehlt `->` oder steht hinter dem Ziel noch etwas, hält das Modell an; steht dahinter kein Name, ist es `E-FORM-03` ([[PORT-13]]):
+Fehlt `->` oder steht hinter dem Ziel noch etwas, hält das Modell an und liest nichts unter dem `send` ([[FIND-02]]). Steht hinter `->` kein Name, ist es `E-FORM-03` ([[PORT-13]]):
 
 ```fuga clean open=signatures
 (send 1 p)

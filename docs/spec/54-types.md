@@ -9,11 +9,11 @@ needs:
 ---
 # Typen
 
-Woher ein Ausdruck seinen Typ bekommt, wo ein Typ erwartet wird und was an der Stelle eines Typs stehen darf. Die Sätze stehen in [[ADR-0036]] und [[ADR-0063]]; welchen Typ eine Zahl hat, sagt [[ADR-0017]] ([[NUM-05]] bis [[NUM-09]]).
+Woher ein Ausdruck seinen Typ bekommt, wo ein Typ erwartet wird und was an der Stelle eines Typs stehen darf. Die Sätze stehen in [[ADR-0036]], [[ADR-0063]] und, was bei mehreren Fehlern gilt, [[ADR-0109]]; welchen Typ eine Zahl hat, sagt [[ADR-0017]] ([[NUM-05]] bis [[NUM-09]]).
 
 ## Wie das Modell Typen bestimmt
 
-Der Prüfer bestimmt die Typen eines Programms einmal, bevor es läuft, nach [[TYPE-01]] und [[TYPE-02]]: Innerhalb eines Ausdrucks werden sie gemeinsam bestimmt, und ein Name hat einen Typ für alle seine Gebräuche. Ein Typ, den noch nichts festlegt, ist eine Variable (`Var`); ein bekannter Typ hat einen Namen und Argumente (`Con`), etwa `(List Int)`. Zwei Typen werden eins (`unify`), oder sie passen nicht zueinander; dann gibt es einen Befund an der Stelle, an der ein Typ erwartet wird. Je Code und Zeile meldet der Prüfer der Typen einen Befund, auch wo in einer Zeile zwei Fehler gleicher Art stehen; kein Satz sagt das, es ist eine Lesart ([[ADR-0063]]). So kommt, was aus einem Fehler folgt, etwa der Typ der Zweige nach einem falschen `not` in `(if true 1 (not 3))`, nicht dazu, denn es steht in derselben Zeile. Das gilt nur für die Befunde des Prüfers der Typen; was andere Regeln melden, fasst er nicht zusammen. Ein Loch und was nur die Bibliothek kennt, haben den Typ `ANY`: Er passt zu jedem und legt keinen fest ([[TYPE-06]], Kasten `library` in [[20-expressions]]).
+Der Prüfer bestimmt die Typen eines Programms einmal, bevor es läuft, nach [[TYPE-01]] und [[TYPE-02]]: Innerhalb eines Ausdrucks werden sie gemeinsam bestimmt, und ein Name hat einen Typ für alle seine Gebräuche. Ein Typ, den noch nichts festlegt, ist eine Variable (`Var`); ein bekannter Typ hat einen Namen und Argumente (`Con`), etwa `(List Int)`. Zwei Typen werden eins (`unify`), oder sie passen nicht zueinander; dann gibt es einen Befund mit dem Code der Stelle, die den Typ erwartet ([[TYPE-24]]), in der Zeile des Ausdrucks, der nicht passt ([[TYPE-26]] bis [[TYPE-28]]). Je Code und Zeile meldet der Prüfer der Typen einen Befund, auch wo in einer Zeile zwei Fehler gleicher Art stehen ([[TYPE-21]]). So kommt, was aus einem Fehler folgt, etwa der Typ der Zweige nach einem falschen `not` in `(if true 1 (not 3))`, nicht dazu, denn es steht in derselben Zeile. Das gilt nur für die Befunde des Prüfers der Typen; was andere Regeln melden, fasst er nicht zusammen. Ein Loch und was nur die Bibliothek kennt, haben den Typ `ANY`: Er passt zu jedem und legt keinen fest ([[TYPE-06]], Kasten `library` in [[20-expressions]]).
 
 ```python
 @dataclass(eq=False)
@@ -273,7 +273,7 @@ def mismatch(want, got, code):
     return code
 ```
 
-Passen zwei Typen nicht zueinander, bleibt vom Versuch nichts: Was dabei schon eins geworden war, trennt der Prüfer wieder, und was in beiden noch offen ist, legt danach nichts anderes mehr fest (`give_up`). So folgt aus einem Fehler kein zweiter Befund in einer anderen Zeile; kein Satz sagt das, es ist eine Lesart ([[ADR-0063]]). Hier passt der `fn` nicht zu `(Fn [Float] Float)`, denn er gibt einen `Bool`. Dass `v` dabei schon `Float` geworden war, gilt nicht, und `(= v true)` in Zeile 3 bekommt keinen Befund:
+Passen zwei Typen nicht zueinander, bleibt vom Versuch nichts: Was dabei schon eins geworden war, trennt der Prüfer wieder, und was in beiden noch offen ist, legt danach nichts anderes mehr fest (`give_up`). So folgt aus einem Fehler kein zweiter Befund in einer anderen Zeile ([[TYPE-20]]). Hier passt der `fn` nicht zu `(Fn [Float] Float)`, denn er gibt einen `Bool`. Dass `v` dabei schon `Float` geworden war, gilt nicht, und `(= v true)` in Zeile 3 bekommt keinen Befund:
 
 ```fuga finding=E-TYP-09@2
 (defop zweimal [(f (Fn [Float] Float)) (x Float)] -> Float (f (f x)))
@@ -289,20 +289,20 @@ Der Befund nennt beide Typen; was offen ist, zeigt er als `?`:
 ['ein Argument von zweimal: erwartet (Fn [Float] Float), ist (Fn [?] Bool)']
 ```
 
-Ein Typ enthält sich nicht selbst (`occurs`). `[x [x]]` verlangte von `x`, eine Liste von `x` zu sein; so passen die zwei Gebräuche von `x` nicht zusammen (`E-TYP-10`). Der erste macht `x` zu einer Liste, und `(f 1)` passt dazu nicht:
+Ein Typ enthält sich nicht selbst (`occurs`). `[x [x]]` verlangte von `x`, eine Liste von `x` zu sein; so passen die zwei Gebräuche von `x` nicht zusammen (`E-TYP-10`). Der erste macht `x` zu einer Liste, und die `1` in `(f 1)` ist keine ([[COLL-27]]):
 
-```fuga finding=E-TYP-10@1,E-TYP-09@2
+```fuga finding=E-TYP-10@1,E-TYP-07@2
 (let [f (fn [x] (count [x [x]]))]
   (f 1))
 ```
 
-Was nicht mehr auf einen Typ wartet, prüft der Prüfer, bevor die Gebräuche sich treffen. Hier steht der Befund an `(filter 1 …)`, und aus ihm folgt keiner an `(x x)`:
+Was nicht mehr auf einen Typ wartet, prüft der Prüfer, bevor die Gebräuche sich treffen. Hier steht der Befund an der `1`, denn sie ist keine Sammlung, und aus ihm folgt keiner an `(x x)` und keiner am `not` ([[TYPE-30]]):
 
-```fuga finding=E-TYP-09@1
+```fuga finding=E-TYP-07@1
 (not (filter 1 (fn [x] (x x))))
 ```
 
-Jeder Ausdruck bekommt seinen Typ, wie `scan` in [[20-expressions]] ihn liest: ein Zahlliteral ohne Punkt einen Typ, für den nur `Int` oder `Float` stehen kann ([[NUM-08]]), ein Name den Typ, den dieser Gebrauch braucht, eine Form oder eine Operation eines späteren Kapitels den, den ihr Eintrag in `TYPERS` sagt, ein Operator aus [[20-expressions]] den seiner Signatur ([[NUM-05]] bis [[NUM-09]]; `not` nimmt einen `Bool`, wie das Dokument zu [[ADR-0063]] am Beispiel `(if true 1 (not 3))` von [[IF-03]] sagt). `=` und `<` vergleichen zwei Werte eines Typs; steht eine Sammlung neben einem Element, ist es `E-TYP-06` ([[COLL-03]]), in der Zeile des Operators oder, ist die Sammlung ein Name, an diesem Namen, wo seine Gebräuche sich treffen ([[TYPE-02]]). `<` vergleicht Zahlen ([[NUM-07]]); an Funktionen ist es wie `=` `E-FUNKTION-04` ([[FN-27]]); was es an einem anderen Typ tut, etwa an `Bool`, an einer Liste oder einem Pool, sagt `Ord` der Bibliothek, und dort hält das Modell an `library` an. An einer Typvariable braucht `=` das Interface `Eq` und `<` das Interface `Ord`; nennt `:where` es nicht, ist das `E-TYP-13` am `defop` ([[IFACE-15]], [[IFACE-16]], [[NR-95]]). Ein Name, den nichts bindet, hält das Modell an `library` an, in jedem Zweig ([[ADR-0063]], F4). Ob ein Typ `=` hat und welches Feld ein Typ hat, prüft der Prüfer erst, wenn er den Typ kennt (`later`).
+Jeder Ausdruck bekommt seinen Typ, wie `scan` in [[20-expressions]] ihn liest: ein Zahlliteral ohne Punkt einen Typ, für den nur `Int` oder `Float` stehen kann ([[NUM-08]]), ein Name den Typ, den dieser Gebrauch braucht, eine Form oder eine Operation eines späteren Kapitels den, den ihr Eintrag in `TYPERS` sagt, ein Operator aus [[20-expressions]] den seiner Signatur ([[NUM-05]] bis [[NUM-09]]; `not` nimmt einen `Bool`, wie das Dokument zu [[ADR-0063]] am Beispiel `(if true 1 (not 3))` von [[IF-03]] sagt). `=` und `<` vergleichen zwei Werte eines Typs; steht eine Sammlung neben einem Element, ist es `E-TYP-06` ([[COLL-03]]), in der Zeile der Sammlung ([[TYPE-27]]). `<` vergleicht Zahlen ([[NUM-07]]); an Funktionen ist es wie `=` `E-FUNKTION-04` ([[FN-27]]); was es an einem anderen Typ tut, etwa an `Bool`, an einer Liste oder einem Pool, sagt `Ord` der Bibliothek, und dort hält das Modell an `library` an. An einer Typvariable braucht `=` das Interface `Eq` und `<` das Interface `Ord`; nennt `:where` es nicht, ist das `E-TYP-13` am `defop` ([[IFACE-15]], [[IFACE-16]], [[NR-95]]). Ein Name, den nichts bindet, hält das Modell an `library` an, in jedem Zweig ([[ADR-0063]], F4). Ob ein Typ `=` hat und welches Feld ein Typ hat, prüft der Prüfer erst, wenn er den Typ kennt (`later`).
 
 Trifft der Typ eines Zahlliterals auf einen, den noch nichts festlegt, kann auch für diesen nur `Int` oder `Float` stehen. Hier steht `y` im `if` neben der `1`, und `(g true)` passt nicht:
 
@@ -555,14 +555,14 @@ def equality(typ, node, t):
     t.known(typ, check)
 ```
 
-Ein Name, der vor seiner Bindung steht oder auf einem Kreis liegt, hat schon seinen Befund ([[LET-03]], [[CYCLE-01]]); sein Typ sagt nichts weiter, und kein Befund der Typen kommt dazu ([[ADR-0063]]). Hier verlangte `(if a 1 2)` von `a` einen `Bool`, obwohl `a` ein `Int` ist:
+Ein Name, der vor seiner Bindung steht, auf einem Kreis liegt oder zweimal gebunden ist, hat schon seinen Befund ([[LET-03]], [[CYCLE-01]], [[LET-02]]); sein Typ sagt nichts weiter, und kein Befund der Typen kommt dazu ([[TYPE-23]]). Hier verlangte `(if a 1 2)` von `a` einen `Bool`, obwohl `a` ein `Int` ist:
 
 ```fuga finding=E-KAUSAL-01@1
 (let [a (count [b 1])
       b (if a 1 2)] a)
 ```
 
-Ein Körper ist eine Folge von Ausdrücken, und jeder vor dem letzten hat den Typ `Unit` ([[LET-12]]). Am Ende treffen sich die Gebräuche jedes Namens mit seinem eigenen Typ ([[TYPE-02]]); passt einer nicht, steht der Befund an seiner Stelle, und passt er nur zum Ausdruck des Namens, nicht zu einem früheren Gebrauch, ist es `E-TYP-10` ([[TYPE-03]], [[FN-10]]). Ein Zahlliteral, dessen Typ dann noch offen ist, ist ein `Int` ([[NUM-08]]); was danach noch offen ist, ist `E-TYP-01` ([[TYPE-13]]).
+Ein Körper ist eine Folge von Ausdrücken, und jeder vor dem letzten hat den Typ `Unit` ([[LET-12]]). Am Ende treffen sich die Gebräuche jedes Namens mit seinem eigenen Typ ([[TYPE-02]]); passt einer nicht, steht der Befund an seiner Stelle, und passt er nur zum Ausdruck des Namens, nicht zu einem Gebrauch, der im Text davor steht, ist es `E-TYP-10` ([[TYPE-03]], [[TYPE-22]], [[FN-10]]). Ein Gebrauch, der auf ein Loch trifft oder auf etwas, das nur die Bibliothek kennt, legt dabei nichts fest ([[TYPE-06]]). Ein Zahlliteral, dessen Typ dann noch offen ist, ist ein `Int` ([[NUM-08]]); was danach noch offen ist, ist `E-TYP-01` ([[TYPE-13]]), einmal je Typ, der offen bleibt ([[TYPE-29]]).
 
 ```python
 def body_type(body, t):
@@ -750,7 +750,7 @@ Was erst ein `Int` geworden ist, prüft er danach: Ein `Int` hat kein Feld `x` (
 
 Die Formen aus [[30-names]] bis [[50-fn]]: `let` und `do` haben den Typ ihres Körpers, `if` den seiner Zweige ([[TYPE-04]]), deren Bedingung ein `Bool` ist ([[IF-04]]); `prev` den seiner Zelle, die ihr Startwert allein festlegt ([[PREV-07]], [[PREV-08]]); ein `fn` ist eine Funktion; ein `for-each` gibt seinen Namen die Elemente seiner Sammlungen.
 
-Auch die Teile einer Form, die falsch geschrieben ist, bekommen ihre Typen:
+Auch die Teile einer Form, die falsch geschrieben ist, bekommen ihre Typen, wenn sie keine Namen bindet ([[FIND-09]], [[FIND-10]]):
 
 ```fuga finding=E-FORM-02@1,E-TYP-09@1
 (if (+ 1 true)
@@ -802,9 +802,9 @@ Die Gebräuche eines Namens, den der Startwert bindet, treffen sich dort einmal;
   1)
 ```
 
-Hat der Startwert keinen ganzen Typ, steht der Befund am `prev`, nicht noch einmal am Startwert:
+Hat der Startwert keinen ganzen Typ, steht der Befund an dem, was ihn offen lässt, hier an der leeren Liste ([[TYPE-29]]), und kein zweiter am `prev`:
 
-```fuga finding=E-TYP-01@1
+```fuga finding=E-TYP-01@2
 (let [c (prev c
            [])]
   (count c))
@@ -960,18 +960,26 @@ def type_fn(node, t):
     return fn_type(types, body_type(body, t))
 
 
+def collection_kind_of(typ, t):
+    """Which collection this type is: List, Pool or Events; ? for a hole, '' for what is none, None as long as nothing says it."""
+    whole = seen(typ, t)
+    if isinstance(whole, Var):
+        return '' if whole.number else None
+    return whole.name if whole.name in ('List', 'Pool', 'Events', ANY.name) else ''
+
+
 def element_of(collection, node, t, out):
     """The element type of a collection, once its type is known: of a list, a pool or events; an element where a
     collection is expected is E-TYP-07 (N23)."""
     def check():
-        whole = seen(collection, t)
-        if whole.name in ('List', 'Pool', 'Events'):
+        whole, kind = seen(collection, t), collection_kind_of(collection, t)
+        if kind and kind != ANY.name:
             t.becomes(whole.args[0], out, node)
             return
-        if whole != ANY:
-            t.report('E-TYP-07', t.origin(node).line, f'{show_type(whole)} ist keine Sammlung')
-        t.give_up(out)
-    t.known(collection, check)
+        if not kind:
+            t.report('E-TYP-07', t.origin(node).line, f'{text_of(node)} ist keine Sammlung')
+        t.give_up(out, *getattr(whole, 'args', ()))
+    t.soon(check, lambda: collection_kind_of(collection, t) is not None)
     return out
 
 
@@ -1000,17 +1008,17 @@ def type_for_each(node, t):
 
     def ready():
         whole = seen(inner, t)
-        return not (isinstance(whole, Var) and not whole.number or isinstance(seen(kinds[0], t), Var))
+        return not (isinstance(whole, Var) and not whole.number) and collection_kind_of(kinds[0], t) is not None
 
     def check():
-        whole, first = seen(inner, t), seen(kinds[0], t)
+        whole, first = seen(inner, t), collection_kind_of(kinds[0], t)
         if whole == UNIT_TYPE:
             t.becomes(UNIT_TYPE, result, node)
-        elif first == ANY or first.name in ('List', 'Pool', 'Events'):
-            t.becomes(Con(first.name if first.name in ('Pool', 'Events') else 'List', (inner,)), result, node)
+        elif first:
+            t.becomes(Con(first if first in ('Pool', 'Events') else 'List', (inner,)), result, node)
         else:
-            t.give_up(result)                             # E-TYP-07 (element_of)
-        if whole != UNIT_TYPE and first.name == 'Pool':
+            t.give_up(result)                             # E-TYP-07 (element_of), and no kind for the result (TYPE-30)
+        if whole != UNIT_TYPE and first == 'Pool':
             fixed_size(whole, t.origin(body[-1]), t)
     t.soon(check, ready)
     no_function(inner, t.origin(body[-1]), t, 'E-FUNKTION-02')
@@ -1313,6 +1321,8 @@ TYPINGS.append(lambda facts: list(typing(facts).found.values()))
 
 ![[TYPE-13]]
 
+![[TYPE-29]]
+
 ![[NR-39]]
 
 ## Wo ein Typ erwartet wird
@@ -1321,15 +1331,41 @@ TYPINGS.append(lambda facts: list(typing(facts).found.values()))
 
 ![[NR-45]]
 
+![[TYPE-24]]
+
+![[TYPE-25]]
+
+## Wo ein Befund der Typen steht
+
+![[TYPE-26]]
+
+![[TYPE-27]]
+
+![[TYPE-28]]
+
+## Was nach einem Fehler gilt
+
+![[TYPE-20]]
+
+![[TYPE-30]]
+
+![[TYPE-31]]
+
+![[TYPE-21]]
+
+![[TYPE-22]]
+
+![[TYPE-23]]
+
 ## Löcher
 
 ![[TYPE-06]]
 
 ![[TYPE-07]]
 
-Ein Name, dessen Ausdruck so einen Typ hat, gibt ihn an jedem Gebrauch; gebraucht ist er trotzdem, und ein `fn` in seinem Ausdruck ist keiner, den niemand benutzt ([[FN-08]]). `(sum (fn [y] 1))` und `(let [n (sum (fn [y] 1))] n)` bekommen dieselben Befunde ([[ZS-22]]):
+Ein Name, dessen Ausdruck so einen Typ hat, gibt ihn an jedem Gebrauch; gebraucht ist er trotzdem, und ein `fn` in seinem Ausdruck ist keiner, den niemand benutzt ([[FN-08]]). `(sum (fn [y] 1))` und `(let [n (sum (fn [y] 1))] n)` bekommen denselben Befund ([[ZS-22]]); für `y` kommt keiner dazu, denn der `fn` hat schon seinen ([[TYPE-20]]):
 
-```fuga finding=E-TYP-01@1,E-TYP-07@1
+```fuga finding=E-TYP-07@1
 (let [n (sum (fn [y] 1))] n)
 ```
 

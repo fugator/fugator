@@ -472,7 +472,7 @@ def own_words(m, form):
 
 ## Welche Namen ein Modul sieht
 
-Wo der Leser ein Wort auf einen Namen umgeschrieben hat, den das Modul nicht sieht, meldet die Regel des Befunds es nur, wo das Wort im Programm einen Namen eines Moduls meint: wo es kein `let`, kein Parameter und kein Muster bindet und keine solche Bindung meint ([[LET-08]]). Je Zeile steht ein Befund eines Codes.
+Wo der Leser ein Wort auf einen Namen umgeschrieben hat, den das Modul nicht sieht, meldet die Regel des Befunds es nur, wo das Wort im Programm einen Namen eines Moduls meint: wo es kein `let`, kein Parameter und kein Muster bindet und keine solche Bindung meint ([[LET-08]]). Er steht an jeder solchen Stelle ([[FIND-05]]).
 
 ```python
 def defines(b, facts):
@@ -497,10 +497,10 @@ def names_island(place, facts):
 
 
 def forced_findings(facts, code, prefixed):
-    """One finding of the code for each line where the reader wrote a word on a name the module does not see."""
-    lines = sorted({node_at(facts, place).line for c, place, word, m in (facts.modules.forced if facts.modules else ())
-                    if c == code and is_prefixed(word) == prefixed and meant_here(place, node_at(facts, place).text, facts)})
-    return [Finding(code, line, 'ein Name, den das Modul so nicht sieht') for line in lines]
+    """A finding of the code at each place where the reader wrote a word on a name the module does not see (FIND-05)."""
+    places = sorted({place for c, place, word, m in (facts.modules.forced if facts.modules else ())
+                     if c == code and is_prefixed(word) == prefixed and meant_here(place, node_at(facts, place).text, facts)})
+    return [Finding(code, node_at(facts, place).line, 'ein Name, den das Modul so nicht sieht') for place in places]
 ```
 
 ![[MOD-01]]

@@ -93,6 +93,6 @@ def forward_outside_prev(facts):
     for use in facts.uses:
         if use.how == 'forward' and not use.in_prev:
             if use.owner is not None and id(use.owner) in circle and circle[id(use.owner)] == circle.get(id(use.binding)):
-                continue                                   # the circle is reported instead (CYCLE-02, CYCLE-07)
+                continue                                   # the circle is reported instead (CYCLE-02, CYCLE-05)
             yield Finding('E-NAME-01', use.line, f"Name '{use.name}' wird vor seiner Definition benutzt; das geht nur in prev und readback")
 ```

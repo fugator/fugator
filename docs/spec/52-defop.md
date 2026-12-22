@@ -439,8 +439,9 @@ def hint_at_passing_call(facts):
             what = (reads_where_it_stands(arg, facts) if id(arg) in fns
                     else reads_at_call(bare[arg.path], facts) if arg.path in bare else None)
             way = called_elsewhere(defop, param, facts) if what is not None else None
-            if way is not None:
+            if way is not None:                          # one hint for the call, also where it passes several (FIND-06)
                 yield Finding('W-HINWEIS-03', call.line, f'die Funktion aus Zeile {arg.line} liest {what} dort, wo sie steht; {way}')
+                break
 ```
 
 ## Die Pipe
