@@ -410,7 +410,11 @@ Wie eine Division mit `Int` rundet, die nicht aufgeht, was `/` und `mod` durch n
 
 ![[NR-25]]
 
-Was `sin`, `exp` und die anderen Funktionen der Bibliothek auf der CPU ergeben, sagt keine dieser Regeln:
+Was `sin`, `exp` und die anderen Funktionen der Bibliothek auf der CPU ergeben, sagen die nächsten beiden:
+
+![[NUM-20]]
+
+![[NUM-21]]
 
 ![[NR-77]]
 

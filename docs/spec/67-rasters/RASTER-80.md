@@ -75,7 +75,7 @@ NotModelled: raster-signatures: :scale in Zeile 1 mit 1
 ## Modell
 
 ```python
-def scaled(r, k, node):
+def read_at_scale(r, k, node):
     """The texture that :scale k reads back: each side times k, rounded like (rel k), and at the middle of each texel
     what sample with a filter reads."""
     if not isinstance(k, float) or not isinstance(r.texels[0], float):
@@ -84,7 +84,7 @@ def scaled(r, k, node):
     return Raster(size, tuple(sampled(r, [middle(i, n) for i, n in zip(px, size)], ':clamp') for px in positions(size)))
 
 
-SMALLER.append(scaled)
+SMALLER.append(read_at_scale)
 
 
 @rule('RASTER-80')

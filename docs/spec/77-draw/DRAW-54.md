@@ -82,7 +82,7 @@ def eval_strokes(node, env, run):
     xs = evaluate(call_parts(node)[0][0], env, run)
     options = draw_options(node, env, run)
     canvas = target_of(options, node, run)
-    view = view_for(options.get(':camera'), node)
+    view = view_for(options.get(':camera'))
     if view is not None:
         for group in by_id(instances_in_order(elements(xs, node), options, run, node), options, run, node):
             paint(canvas, view, [stroke_part(s, view, canvas, options, run, node) for s in group])

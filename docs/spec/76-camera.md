@@ -174,6 +174,8 @@ Den Typ eines Rasters sieht der Prüfer an `camera` nicht. Kommt dort eines an, 
 
 ![[CAM-06]]
 
+![[CAM-11]]
+
 ![[CAM-07]]
 
 ![[CAM-08]]

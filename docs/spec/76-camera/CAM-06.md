@@ -5,7 +5,7 @@ title: "Die Abbildung der Kamera"
 status: decided
 decisions:
   - "[[ADR-0094]]"
-implementation: "`project` und `ray` rechnen mit den Richtungen einer Sicht; die einer Kamera aus `camera` braucht k = 2 tan(`fov`/2), und an `tan` hält das Modell an ([[NR-77]]), nachdem es [[CAM-09]] geprüft hat. f, r und o rechnet es darum nur für die Kamera ohne Angabe, dort sind sie Achsen ([[CAM-08]])."
+implementation: "`project` und `ray` rechnen mit den Richtungen einer Sicht (`View` in [[76-camera]]); die einer Kamera aus `camera` gibt `view_of`, ihr k `k_of` in [[CAM-11]]."
 ---
 # CAM-06 Die Abbildung der Kamera
 
@@ -37,12 +37,24 @@ Der Strahl eines Punkts (x, y) des Ziels hat die Richtung e = f + r·(x − 1/2)
 ((-0.1111111119389534, 0.0625, -1.0), (0.25, 0.25, 16.0))
 ```
 
-Eine Kamera aus `camera` braucht `tan`, dessen Bits offen sind; an ihr hält das Modell an:
+Eine Kamera aus `camera` rechnet ihre Richtungen aus `eye`, `target` und `up`, jeden Schritt in `Float` ([[76-camera]]), und ihr k nach [[CAM-11]]. Hier steht sie fast wie die ohne Angabe; weil ihr k ein wenig unter 1/4 liegt, rückt die schräge Kante des Dreiecks ein wenig nach außen, über die vier Probepunkte, durch die sie dort geht:
 
-```fuga clean open=NR-77 size=2x2
-(let [m (mesh [(vec2 0.0 0.0) (vec2 1.0 0.0) (vec2 0.0 1.0)])]
-  (draw m :camera (camera :eye (vec3 0.0 0.0 8.0) :target (vec3 0.0 0.0 0.0) :up (vec3 0.0 1.0 0.0) :fov 14.25)
-          :fragment (fn [f i] (rgb 1.0 1.0 1.0))))
+```pycon
+>>> picture('''(let [m (mesh [(vec2 0.0 0.0) (vec2 1.0 0.0) (vec2 0.0 1.0)])]
+...   (draw m :camera (camera :eye (vec3 0.0 0.0 8.0) :target (vec3 0.0 0.0 0.0) :up (vec3 0.0 1.0 0.0) :fov 14.25)
+...           :fragment (fn [f i] (rgb 1.0 1.0 1.0))))''', 2, 2)
+'2x2[0.0;0.625|0.0;0.0]'
+```
+
+Eine Kamera, die von der Seite blickt, aus (3, 0, 0) auf den Ursprung, hat −z rechts im Bild; `up` muss dafür weder die Länge 1 haben noch senkrecht zu f stehen:
+
+```pycon
+>>> c = '(camera :eye (vec3 3.0 0.0 0.0) :target (vec3 0.0 0.0 0.0) :up (vec3 1.0 2.0 0.0) :fov 90.0)'
+>>> v = view_of(run_ticks(read(c), 1, ())[0][0])
+>>> v.f == (-1.0, 0.0, 0.0), v.r == (0.0, 0.0, -1.0), v.o == (0.0, 1.0, 0.0), v.k
+(True, True, True, 2.0)
+>>> project(v, (0.0, 1.5, -1.5), 1.0)
+(0.75, 0.25, 3.0)
 ```
 
 ## Modell
@@ -64,9 +76,13 @@ def ray(view, x, y, aspect):
     return v_add(v_add(view.f, v_mul(view.r, sx)), v_mul(view.o, sy))
 
 
-def view_of(camera, node):
+def view_of(camera):
     """The view of a camera value; None where it draws nothing (CAM-09)."""
     if not drawable(camera):
         return None
-    open_question('NR-77', f'tan für die Kamera in Zeile {node.line}: k = 2 tan(fov/2)')
+    c = dict(camera.fields)
+    eye, target, up = (c[name].components for name in ('eye', 'target', 'up'))
+    f = v_unit(v_sub(target, eye))
+    r = v_unit(v_cross(f, up))
+    return View(eye, f, r, v_unit(v_cross(r, f)), k_of(c['fov']), c['near'], c['far'])
 ```
