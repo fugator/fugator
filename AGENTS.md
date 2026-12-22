@@ -94,6 +94,8 @@ PyPy. The tools write nothing to disk.
 
 - `python model/spec.py check`: the vault, every example, wording, seals, coverage, drivers,
   guarantees, and this file with the skills. Minutes, almost all of them for the small programs.
+- `python model/spec.py check --no-drivers`: the same without the drivers and the cases of the
+  guarantees they count. Seconds.
 - `python model/spec.py queue`: what waits for Johannes. `python model/spec.py gaps`: what the
   specification still lacks; issues are cut from it.
 - `python model/spec.py run PROGRAM`: what checker and model say to one program.
@@ -102,7 +104,7 @@ PyPy. The tools write nothing to disk.
   `spec.py` still read the command lines it once read wrong? Run after changing `model/`.
 - `python model/spec.py risk --base origin/main`: the class of your change, and why.
 
-15. Start a session with `check` and `queue`.
+15. Start a session with `check --no-drivers` and `queue` (ADR-0096).
 16. A change is done when `check` prints `Result: ok` and, if model code changed, `mutation.py`
     reports no survivor. Say what ran and what did not. You MUST NOT report a check that did not
     run as passed.
@@ -136,7 +138,9 @@ PyPy. The tools write nothing to disk.
     gives a result or a fault of the program makes a change C too (ADR-0033).
     For the engine, A is its Rust code, its READMEs and a reason struck from its list of reasons
     to stop; B is everything else of it, such as its comparison with the model, the commit it is
-    judged against and what it is built from (ADR-0060).
+    judged against and what it is built from (ADR-0060). For the spikes, A is their Rust code in a
+    folder `src`, `tests`, `benches` or `examples` and their READMEs; B is everything else of them,
+    such as what a spike is built from (ADR-0087).
     You MUST NOT split or reshape a change to lower its class.
 24. You merge a pull request, of any class, only when Johannes asks you for exactly that one by
     its number ("merge PR 17") or with "merge all" for the open merge list you showed him and it
@@ -204,6 +208,24 @@ and each seal costs time and tokens. These rules keep that to once where once is
     request must then change something essential in its rules, examples or code.
 34. Work that would have to be done anew once an open pull request is merged starts after that
     merge; work that would only have to be adapted MAY run beside it.
+
+## Checking while you work
+
+These rules say when a run without the drivers is enough and when the full `check` runs
+(ADR-0096).
+
+35. While you work, check with `check --no-drivers` and `run PROGRAM`. Run the full `check` once,
+    before the pull request and after everything that can still change what it brings,
+    `mutation.py` and `selftest.py` included.
+36. When your work needs what only the drivers show, such as for a new form, a guarantee or a
+    driver, you MAY run the full `check` earlier; after a change under `model/`, also check with
+    `selftest.py --only WORD` while you work.
+37. The `Result: ok` of `check --no-drivers` or of `selftest.py --only WORD` does not show that a
+    change is done; report such a run with its switch, never as `check` or `selftest.py`.
+38. When an open pull request changes, such as after a review or when it brings in `main`,
+    `check --no-drivers` before the push is enough; the change is then done only once a full
+    `check` has printed `Result: ok` on the last commit of the pull request, at GitHub, which does
+    not check a draft, or locally, and the report names that run with its commit.
 
 ## Skills
 
