@@ -140,3 +140,10 @@ Steht am Kopf eines Pools kein Typ, ist trotzdem bekannt, dass ein Pool herausko
 ```fuga finding=E-TYP-03@1,E-TYP-06@1
 (+ (pool 1 :capacity 4 :domain :cpu) 1)
 ```
+
+Ob über etwas, das keine Sammlung ist, eine Liste oder ein Pool herauskommt, sagt die Regel von `for-each` nicht. Der Ausdruck gilt wie ein Loch, und zwei Gebräuche, die nicht zueinander passen, sind kein zweiter Fehler:
+
+```fuga finding=E-TYP-07@1
+(let [r (for-each [x 1] x)]
+  (if (not r) (+ r 1) 2))
+```

@@ -360,3 +360,11 @@ Beginnt das Argument in der Zeile des Aufrufs, steht der Befund dort:
 (+ 1 true
    2)
 ```
+
+Bei benannten Parametern ebenso, je Paar am Wert:
+
+```fuga finding=E-TYP-09@3
+(defop f [(x Int) :a (a Int :default 0) :b (b Int :default 0)] -> Int x)
+(f 1 :a 1
+  :b true)
+```

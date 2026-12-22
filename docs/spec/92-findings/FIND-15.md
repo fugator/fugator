@@ -48,3 +48,36 @@ Ein `derive` in einer anderen Form steht am falschen Ort ([[REC-12]]); auch das 
 (let [a (derive Eq Dot)]
   (= (Dot :id 1) (Dot :id 1)))
 ```
+
+Ein Wort zu viel macht aus dem `derive` keines für einen anderen Typ:
+
+```fuga finding=E-FORM-03@2
+(defrecord Dot (id Int))
+(derive Eq Dot 1)
+(= (Dot :id 1) (Dot :id 1))
+```
+
+Dieselbe Instanz, aber der Aufruf braucht ein anderes Interface:
+
+```fuga finding=E-FORM-03@3,E-TYP-12@4
+(definterface Achse [t] (xwert [(a t)] -> t))
+(definterface Weg [t] (weg [(a t)] -> t))
+(instance Achse Float (xwert a))
+(weg 2.5)
+```
+
+Fehlt einer `instance` der Typ, steht an seiner Stelle eine Methode; so schreibt sich keine Instanz ([[IFACE-06]]), und gemeint sein könnte jeder Typ:
+
+```fuga finding=E-FORM-03@2
+(definterface Achse [t] (xWert [(a t)] -> t))
+(instance Achse
+  (xWert [a] a))
+(xWert 2.5)
+```
+
+Was in einer Instanz am falschen Ort steht, prüft der Prüfer nicht, und es kann den Typ eines Namens festlegen ([[FIND-14]]):
+
+```fuga finding=E-FORM-04@2
+(let [xs (list)]
+  (instance Achse Float (xwert [a] (append xs [a]))))
+```

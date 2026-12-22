@@ -46,6 +46,23 @@ Ebenso ein Fall, den zwei Enums haben ([[MOD-17]]), und eine Methode, die wie ei
 (halb true)
 ```
 
+Auch ein Fall ohne seine Klammern ist ein Gebrauch. Sein `E-AUFRUF-02` ([[ENUM-05]]) ist ein Befund der Typen ([[TYPE-21]]) und kommt, sobald nur noch ein `A` dasteht:
+
+```fuga finding=E-NAME-02@2
+(defenum E (A))
+(defenum F (A) (B))
+(let [x A] 1)
+```
+
+Eine Bindung verdeckt beide Definitionen ([[LET-08]]), und ihr Typ steht fest:
+
+```fuga finding=E-NAME-02@2,E-TYP-09@4
+(defop f [(x Int)] -> Int x)
+(defop f [(x Bool)] -> Bool x)
+(let [f 1]
+  (not f))
+```
+
 Stehen beide Fälle in einem Enum, ist es eine Definition, und der Typ von `(A)` steht fest, wie [[TYPE-23]] zeigt. Der Körper jeder Definition wird geprüft:
 
 ```fuga finding=E-NAME-02@2,E-TYP-09@3

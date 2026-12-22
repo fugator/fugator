@@ -39,11 +39,16 @@ def one_parameter(node):
     return parts is not None and len(parts[1]) == 1 and is_name(parts[1][0])
 
 
+def named_low(node):
+    """Does a method stand here, a call of a name with a small letter (IFACE-10), and so no type?"""
+    return is_call(node) and is_name(node.items[0]) and node.items[0].text[:1].islower()
+
+
 def instance_parts(node):
     """(interface, type, methods) of (instance I Typ (methode [p …] körper) …), each method as (its form, its
     parameters, its body); None where it is not written so (IFACE-06)."""
     items = node.items
-    if len(items) < 3 or not is_name(items[1]):
+    if len(items) < 3 or not is_name(items[1]) or named_low(items[2]):
         return None
     methods = []
     for m in items[3:]:
@@ -86,7 +91,7 @@ def may_give(interface, typ, facts):
     """Does an instance or a derive that is not written as it must be, or does not stand on the top level, name this
     interface or this type, and no other (FIND-15)?"""
     for node in facts.notes.get('not-given', []):
-        named = {text_of(i) for i in node.items[1:3] if not (is_call(i) and i.items[0].text[:1].islower())}    # not a method
+        named = {text_of(i) for i in node.items[1:3] if not named_low(i)}
         if named and named <= {interface, show_type(typ)}:
             return True
     return False
