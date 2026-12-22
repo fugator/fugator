@@ -14,12 +14,13 @@ to 30, and its work comes as issues of the kind `engine`.
 So far the engine reads every program and computes those of values (`Int`, `Float`, `Bool`,
 strings, keywords), calls of the eight operators `+ - * / mod < = not` (`20-expressions`), `let`,
 `do` and the names they bind (`30-names`), `if` (`35-if`), and `prev`, `reset-when`, `every-when`,
-`every`, `pulse-every` and `(entered?)` (`40-state`). It checks
-them, gives the findings, and computes `main` for each tick (`20-expressions`, "Der Tick"); where
-`main` has no expression, a tick has no value (TICK-04). It computes a binding only where the
-value of `main` or a cell needs it (INCR-01), once in the tick. It computes in columns with masks
-(ADR-0053 sentence 5); a program without `for-each` is a column of length 1. The warnings at run
-time (NUM-04, NUM-16) it does not give yet, and the model does not show them either.
+`every`, `pulse-every` and `(entered?)` (`40-state`, `42-reset-when`, `44-every-when`,
+`46-entered`). It checks them, gives the findings, and computes `main` for each tick
+(`20-expressions`, "Der Tick"); where `main` has no expression, a tick has no value (TICK-04). It
+computes a binding only where the value of `main` or a cell needs it (INCR-01), once in the tick.
+It computes in columns with masks (ADR-0053 sentence 5); a program without `for-each` is a column
+of length 1. The warnings at run time (NUM-04, NUM-16) it does not give yet, and the model does
+not show them either.
 
 An `if` computes its condition and each branch that a lane takes; in the other a cell keeps what it
 holds (IF-02, PREV-03). A cell is found by its place in the program: the name it belongs to, or
@@ -30,10 +31,11 @@ A `reset-when` whose condition holds takes what lies in its body, at any depth, 
 is computed: the cells of the `prev`, the counts of `pulse-every`, the values an `every-when` holds
 and the branches of `if`, also in a branch that does not run (RESET-02, RESET-03). A `prev` on a
 name bound outside the body keeps its cell (RESET-04). An `every-when` computes its body in the
-first tick in which it is computed, where its condition holds, and after the branch around it was
-entered anew, and holds the value in between (EVERY-02, EVERY-03); `(every n k)` is that with
+first tick in which it is computed, where its condition holds, and in the tick in which a
+`reset-when` around it fires (EVERY-06), and holds the value in between (EVERY-02, EVERY-03); a
+branch entered anew does not make it run (EVERY-05); `(every n k)` is that with
 `(pulse-every n)` as its condition (EVERY-14, REWRITE-02). `(entered?)` is read as ENTER-02 to
-ENTER-09 say.
+ENTER-11 say.
 
 Every other program it stops at. In this order:
 
@@ -63,14 +65,15 @@ Every other program it stops at. In this order:
      (#373);
    - `findings on reset-when, every-when and entered?`: how many findings, and in which line, the
      three forms and `every` give where no rule says so, such as two hints of one code in one line,
-     a form not written as one, or an `every` without a body (#373);
+     a form not written as one, an `every` without a body, or a condition that reads a name only
+     through a `prev` (#373);
    - `code of a finding at reset-when or every-when`: a value of another type than its cell, where
      its type comes from a name before the last expression of the body of one of the two forms;
      here the model says something else than PREV-12 and LET-12 (#373);
    - `findings on prev and if`: how many findings, and in which line, a `prev` or an `if` gives
      (PREV-04, PURE-09), whether two start values that are the same expression in another text are
-     written alike (PREV-04), what is found under an `if` not written as one or beside a `prev` without
-     a start value (#362);
+     written alike (PREV-04), what is found under an `if` not written as one or beside a `prev`
+     without a start value (#362);
    - `code of a finding`: a value of another type than its cell, or an `if` or a `prev` before the
      last expression of a body, where the type comes from a name; here the model says something
      else than PREV-12 and LET-12 (#362);
@@ -79,8 +82,8 @@ Every other program it stops at. In this order:
      model does not find its type, or where a finding may carry the type expected around the cell
      into the name; and two `prev` of one name with start values of two types (#362);
    - `circle or forward reference`: whether a reference lies on a circle (CYCLE-01) or looks
-     forward (LET-03), and how many findings circles give that overlap, or several circles or forward
-     references in one line (#357);
+     forward (LET-03), and how many findings circles give that overlap, or several circles or
+     forward references in one line (#357);
    - `circle through prev`: whether a circle through a start value, or through what a `prev`
      computes, runs through a `prev` (#362);
    - `findings on names`: how many findings a name bound more than twice gives, which binding a
@@ -98,20 +101,20 @@ Every other program it stops at. In this order:
    undetermined, but the model gives values there, as its check looks only at literals with a point
    (#363).
 
-Every reason at which the model gives values or reports an error among the programs compared stands
-in `conformance/stops.txt` with the issue that brings its part or asks its question; a line no
-compared program needs would fail the comparison (ADR-0054 sentence 7). So two reasons stand there
-although the model is never determined at them among those programs, because it is at others:
-`maps` and `call without a name` (#346), where the model reports an error elsewhere in the program,
-as in `1 (1 2)`. And some reasons stand nowhere, although outside the compared programs the engine
-meets them where the model gives a verdict: `line of a finding` (#342, #357), `line of a reading
-error` (#330), `literal beyond Float` (#363), where the model gives values, `more findings than
-the engine counts`, `holes` and `field path without a name` (#346), each where the program has an
-error beside the `_` or such a field path, and `rewrites` in the same way: the model reports the
-error, as in `(let [a (+ true 1)] (prev 1 2 3))`, and no sentence says that it comes before the box
-(#362). So do `code of a finding at reset-when or every-when` (#373) and `NR-88`, for which the model
-is not determined at every compared program that reaches it. A list line for them would fail the
-comparison, since no compared program needs one.
+Every reason at which the model gives values or reports an error among the programs compared
+stands in `conformance/stops.txt` with the issue that brings its part or asks its question; a line
+no compared program needs would fail the comparison (ADR-0054 sentence 7). So two reasons stand
+there although the model is never determined at them among those programs, because it is at
+others: `maps` and `call without a name` (#346), where the model reports an error elsewhere in the
+program, as in `1 (1 2)`. And some reasons stand nowhere, although outside the compared programs
+the engine meets them where the model gives a verdict: `line of a finding` (#342, #357), `line of
+a reading error` (#330), `literal beyond Float` (#363), where the model gives values, `more
+findings than the engine counts`, `holes` and `field path without a name` (#346), each where the
+program has an error beside the `_` or such a field path, and `rewrites` in the same way: the
+model reports the error, as in `(let [a (+ true 1)] (prev 1 2 3))`, and no sentence says that it
+comes before the box (#362). So do `code of a finding at reset-when or every-when` (#373) and
+`NR-88`, where the program has an error beside the open question, as in `(+ (pulse-every 0) 1)`
+(#362). A list line for them would fail the comparison, since no compared program needs one.
 
 ```
 Cargo.toml            the workspace: the engine and its comparison; no crate from outside this

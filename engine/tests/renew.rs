@@ -130,6 +130,20 @@ fn a_reset_in_every_tick_runs_the_body_in_every_tick() {
     );
 }
 
+/// INCR-01: a binding nobody reads, in which no state runs, changes nothing, whatever the condition
+/// of a `reset-when` in it reads; its value would be no finite number.
+#[test]
+fn a_binding_nobody_needs_is_not_computed() {
+    for body in ["7", COUNTER] {
+        for condition in ["(entered?)", "(not (entered?))", "true"] {
+            for unread in ["(/ 1.0 0.0)", "(let [y (/ 1.0 0.0)] y)"] {
+                let bound = format!("(let [a (reset-when {condition} {unread})] {body})");
+                same(&bound, body);
+            }
+        }
+    }
+}
+
 /// ENTER-03, ENTER-07, ENTER-08: on the top level `(entered?)` holds in the first tick only, also
 /// in a `reset-when` and for the first run of an `every-when` there.
 #[test]

@@ -5,13 +5,19 @@
 //! (`W-HINWEIS-14`).
 //!
 //! Both follow what a node reads: what stands in it, and the expression of each name bound in the
-//! body that it reads other than through a `prev`. Both are found for all forms at once, going up
-//! from what is read, so that no program makes them quadratic.
+//! body that it reads. Both are found for all forms at once, going up from what is read, so that no
+//! program makes them quadratic.
+//!
+//! Two points no rule says, and the engine stops there for [`RENEWED`] (#373): whether the
+//! condition of a `reset-when` reads the name from outside where it reads it only through a `prev`
+//! on a name of the body, and whether a form not written as one, or a call with a wrong number of
+//! arguments, is state that the condition of an `every-when` reads.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet};
 
 use crate::Finding;
+use crate::check::RENEWED;
 use crate::read::{Item, Tree};
 use crate::scope::{NAMES, Role, Scoped, Target};
 
@@ -27,8 +33,8 @@ struct Places {
     depth: Vec<Depth>,
     /// For each node that is the expression of a binding, that binding.
     bound: Vec<Option<usize>>,
-    /// For each binding the leaves of the uses that read it other than through a `prev`.
-    uses: Vec<Vec<usize>>,
+    /// For each binding the leaves of its uses, and whether a `prev` looks back at it there.
+    uses: Vec<Vec<(usize, bool)>>,
 }
 
 fn places(tree: &Tree<'_>, scoped: &Scoped) -> Places {
@@ -77,19 +83,18 @@ fn places(tree: &Tree<'_>, scoped: &Scoped) -> Places {
         })
         .collect();
     for (used, of) in scoped.uses.iter().enumerate() {
-        if !through_prev.contains(&used) {
-            out.uses[of.binding].push(of.node);
-        }
+        out.uses[of.binding].push((of.node, through_prev.contains(&used)));
     }
     out
 }
 
 /// For each node the least value of what it reads: a seed gives a value to its node, a node has
-/// those of what stands in it, and a use that of the expression it reads, where `follow` says so.
+/// those of what stands in it, and a use that of the expression it reads, where `follow` says so
+/// of the binding and of whether a `prev` looks back at it there.
 fn spread(
     places: &Places,
     seeds: Vec<(usize, usize)>,
-    follow: impl Fn(usize) -> bool,
+    follow: impl Fn(usize, bool) -> bool,
 ) -> Vec<Option<usize>> {
     let mut least = vec![None; places.parent.len()];
     let mut queue: BinaryHeap<Reverse<(usize, usize)>> = seeds
@@ -104,11 +109,11 @@ fn spread(
         if let Some(parent) = places.parent[node] {
             queue.push(Reverse((value, parent)));
         }
-        if let Some(binding) = places.bound[node]
-            && follow(binding)
-        {
-            for &used in &places.uses[binding] {
-                queue.push(Reverse((value, used)));
+        if let Some(binding) = places.bound[node] {
+            for &(used, through_prev) in &places.uses[binding] {
+                if follow(binding, through_prev) {
+                    queue.push(Reverse((value, used)));
+                }
             }
         }
     }
@@ -156,31 +161,47 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
             state.push((id, 0));
         }
     }
-    let state = spread(&places, state, |binding| name_depth(binding).reset > 0);
+    let in_body =
+        |binding: usize, through_prev: bool| !through_prev && name_depth(binding).reset > 0;
+    let state = spread(&places, state, in_body);
+    // What may be state, where it is written wrong.
+    let odd = scoped.roles.iter().enumerate();
+    let odd = odd.filter(|(_, role)| matches!(role, Role::Misused | Role::Broken));
+    let odd = spread(&places, odd.map(|(id, _)| (id, 0)).collect(), in_body);
 
     // EVERY-15: how far out the names lie that a node reads.
-    let names = scoped
+    let names: Vec<_> = scoped
         .uses
         .iter()
         .map(|used| (used.node, name_depth(used.binding).every))
         .collect();
-    let names = spread(&places, names, |_| true);
+    let looked = spread(&places, names.clone(), |_, _| true);
+    let names = spread(&places, names, |_, through_prev| !through_prev);
 
     let mut found = Vec::new();
+    let mut unsure = false;
     for (id, role) in scoped.roles.iter().enumerate() {
         match *role {
-            Role::EveryWhen { condition, .. }
-                if depth(id).reset > 0 && state[condition].is_some() =>
-            {
-                found.push(("W-HINWEIS-13", nodes[id].line));
+            Role::EveryWhen { condition, .. } if depth(id).reset > 0 => {
+                if state[condition].is_some() {
+                    found.push(("W-HINWEIS-13", nodes[id].line));
+                } else {
+                    unsure |= odd[condition].is_some();
+                }
             }
-            Role::ResetWhen { condition, .. }
-                if names[condition].is_some_and(|least| least < depth(id).every) =>
-            {
-                found.push(("W-HINWEIS-14", nodes[id].line));
+            Role::ResetWhen { condition, .. } => {
+                let outside = |least: Option<usize>| least.is_some_and(|k| k < depth(id).every);
+                if outside(names[condition]) {
+                    found.push(("W-HINWEIS-14", nodes[id].line));
+                } else {
+                    unsure |= outside(looked[condition]);
+                }
             }
             _ => {}
         }
+    }
+    if unsure {
+        scoped.unstated.get_or_insert(RENEWED);
     }
     scoped
         .findings

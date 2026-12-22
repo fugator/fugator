@@ -10,8 +10,8 @@
 //! An `every-when` runs its body in the lanes where its condition holds or where it has no value
 //! to hold (EVERY-02, EVERY-05), and else gives the value of its last run. Where the condition of
 //! a `reset-when` holds, the state whose place lies in its body is gone before the body is
-//! computed (RESET-02, RESET-04, EVERY-06, ENTER-06, ENTER-07): only what stands in the body
-//! reads it, so to take it away then or at the end of the tick is the same.
+//! computed (RESET-02, RESET-04, EVERY-06, ENTER-06, ENTER-07), as the body reads it in the same
+//! tick.
 //!
 //! The nodes are numbered in reading order, so what lies in a part of the program is a range of
 //! numbers, and the state of each kind is kept in that order.

@@ -1126,7 +1126,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 /// over a name bound in it, the run of an `every-when`, the count of a `pulse-every`, or the bit
 /// of a branch in which `(entered?)` stands.
 ///
-/// A `reset-when` with `(entered?)` in it counts too. No rule says that state runs there; the
+/// A `reset-when` with `(entered?)` in its body counts too. No rule says that state runs there; the
 /// model computes such a binding, and computing it can only stop where the model stops.
 fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
     let nodes = tree.nodes();
@@ -1168,7 +1168,9 @@ fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
             most = children.iter().fold(most, |most, &k| most.max(cells[k]));
             entered[id] |= children.iter().any(|&k| entered[k]);
         }
-        if entered[id] && matches!(scoped.roles[id], Role::ResetWhen { .. }) {
+        if let Role::ResetWhen { body, .. } = &scoped.roles[id]
+            && body.iter().any(|&k| entered[k])
+        {
             most = usize::MAX;
         }
         cells[id] = most;
