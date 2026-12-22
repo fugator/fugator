@@ -51,15 +51,24 @@ pub(crate) struct Record {
     size: usize,
 }
 
-/// The values of an enum: for each lane the number of its case, and for each case that a lane has
-/// its payload, for each part the values of all lanes in a row. A lane of another case has a value
-/// of no meaning there.
+/// The values of an enum: for each lane the number of its case, and for each case that a lane has,
+/// by its number, its payload, for each part the values of all lanes in a row. A lane of another
+/// case has a value of no meaning there.
 #[derive(Debug)]
 pub(crate) struct Cases {
     names: Rc<Names>,
     case: Vec<usize>,
-    payloads: Vec<Option<Vec<Data>>>,
+    payloads: Vec<(usize, Vec<Data>)>,
     size: usize,
+}
+
+impl Cases {
+    fn payload(&self, case: usize) -> Option<&Vec<Data>> {
+        let mut payloads = self.payloads.iter();
+        payloads
+            .find(|(number, _)| *number == case)
+            .map(|(_, payload)| payload)
+    }
 }
 
 impl Data {
@@ -74,18 +83,15 @@ impl Data {
 
     /// The values of an enum, in every lane this case with these values as its payload.
     pub(crate) fn case(names: &Rc<Names>, case: usize, payload: Vec<Data>, lanes: usize) -> Data {
-        let mut payloads: Vec<Option<Vec<Data>>> = names.parts.iter().map(|_| None).collect();
-        payloads[case] = Some(payload);
-        Data::cases(names, vec![case; lanes], payloads)
+        Data::cases(names, vec![case; lanes], vec![(case, payload)])
     }
 
-    fn cases(names: &Rc<Names>, case: Vec<usize>, payloads: Vec<Option<Vec<Data>>>) -> Data {
+    fn cases(names: &Rc<Names>, case: Vec<usize>, payloads: Vec<(usize, Vec<Data>)>) -> Data {
         Data::Case(Rc::new(Cases {
             names: names.clone(),
-            size: payloads
-                .iter()
-                .flatten()
-                .fold(1, |all, payload| usize::saturating_add(all, size(payload))),
+            size: payloads.iter().fold(1, |all, (_, payload)| {
+                usize::saturating_add(all, size(payload))
+            }),
             case,
             payloads,
         }))
@@ -116,7 +122,16 @@ impl Data {
         let Data::Case(of) = self else {
             unreachable!("the checker finds cases only in enums")
         };
-        (&of.case, of.payloads[case].as_deref().unwrap_or(&[]))
+        (&of.case, of.payload(case).map_or(&[], Vec::as_slice))
+    }
+
+    /// Of how many parts it is made itself: a record of its fields, a case of its payload.
+    pub(crate) fn parts(&self) -> usize {
+        match self {
+            Data::Record(of) => of.fields.len(),
+            Data::Case(of) => of.payloads.iter().map(|(_, payload)| payload.len()).sum(),
+            _ => 0,
+        }
     }
 
     /// The record with other values in these fields (REC-09).
@@ -159,12 +174,12 @@ impl Data {
             (Data::Record(a), Data::Record(b)) => all(lanes, &a.fields, &b.fields),
             (Data::Case(a), Data::Case(b)) => {
                 let mut equal = each(&a.case, &b.case);
-                for (case, payloads) in a.payloads.iter().zip(&b.payloads).enumerate() {
-                    let (Some(x), Some(y)) = payloads else {
+                for (case, x) in &a.payloads {
+                    let Some(y) = b.payload(*case) else {
                         continue;
                     };
                     for (lane, same) in all(lanes, x, y).into_iter().enumerate() {
-                        equal[lane] &= same || a.case[lane] != case;
+                        equal[lane] &= same || a.case[lane] != *case;
                     }
                 }
                 equal
@@ -185,7 +200,8 @@ impl Data {
 
     /// In each lane the value of `a` where the condition holds there and else that of `b`. A lane
     /// takes the other one where its own is missing: it does not compute, and its value has no
-    /// meaning.
+    /// meaning. Where all lanes take one of the two, the parts of a value stay the shared ones they
+    /// are.
     fn select(condition: &[bool], a: &Data, b: &Data) -> Data {
         fn pick<T: Clone>(condition: &[bool], a: &[T], b: &[T]) -> Vec<T> {
             let lanes = condition.iter().zip(a.iter().zip(b));
@@ -196,6 +212,12 @@ impl Data {
         fn each(condition: &[bool], a: &[Data], b: &[Data]) -> Vec<Data> {
             let parts = a.iter().zip(b);
             parts.map(|(a, b)| Data::select(condition, a, b)).collect()
+        }
+        if !condition.contains(&false) {
+            return a.clone();
+        }
+        if !condition.contains(&true) {
+            return b.clone();
         }
         match (a, b) {
             (Data::Int(a), Data::Int(b)) => Data::Int(pick(condition, a, b)),
@@ -209,11 +231,15 @@ impl Data {
             }
             (Data::Case(a), Data::Case(b)) => {
                 let case = pick(condition, &a.case, &b.case);
-                let payloads = a.payloads.iter().zip(&b.payloads).enumerate();
-                let payloads = payloads.map(|(number, payloads)| match payloads {
-                    _ if !case.contains(&number) => None,
-                    (Some(a), Some(b)) => Some(each(condition, a, b)),
-                    (one, other) => one.as_ref().or(other.as_ref()).cloned(),
+                let mut numbers = case.clone();
+                numbers.sort_unstable();
+                numbers.dedup();
+                let payloads = numbers.into_iter().map(|number| {
+                    let payload = match (a.payload(number), b.payload(number)) {
+                        (Some(a), Some(b)) => each(condition, a, b),
+                        (one, other) => one.or(other).expect("a lane has the case").clone(),
+                    };
+                    (number, payload)
                 });
                 let payloads = payloads.collect();
                 Data::cases(&a.names, case, payloads)
@@ -243,7 +269,7 @@ impl Data {
                 let case = of.case[lane];
                 Value::Case {
                     name: of.names.parts[case].clone(),
-                    payload: each(of.payloads[case].as_ref().expect("a lane has the case")),
+                    payload: each(of.payload(case).expect("a lane has the case")),
                 }
             }
         }

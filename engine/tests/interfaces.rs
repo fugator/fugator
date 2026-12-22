@@ -94,6 +94,45 @@ fn other_instances_change_nothing() {
     }
 }
 
+/// FN-24 speaks of a `defop` that calls a function in another context than it stands in, no rule of
+/// a method: the engine gives a hint for a `defop` alone, and what it gives for a method is what it
+/// gives for a `defop` with the same body that needs none. The same for two parameters of one name
+/// (DEFOP-10).
+#[test]
+fn what_a_rule_says_of_a_defop_it_does_not_say_of_a_method() {
+    let interface = "(definterface Z [t] (z [(x t) (g (Fn [] Bool))] -> Int))";
+    for body in [
+        "(if (g) x 0)",
+        "(let [b (g)] (if b x 0))",
+        "(if (< x 2) (if (g) x 0) 5)",
+        "(if (w g) x 0)",
+        "(if (< x 2) (if (w g) x 0) 5)",
+        "(if (v g) x 0)",
+    ] {
+        for call in [
+            "(z 1 (fn [] (entered?)))",
+            "(z 1 r)",
+            "(h (fn [] (entered?)))",
+            "(let [n (z 1 (fn [] (entered?)))] n)",
+        ] {
+            let others = "(defop r [] -> Bool (entered?))
+(defop w [(g (Fn [] Bool))] -> Bool (g))
+(defop v [(g (Fn [] Bool))] -> Bool (if true (g) false))
+(defop h [(g (Fn [] Bool))] -> Int (z 1 g))";
+            let defop =
+                format!("{others}\n(defop z [(x Int) (g (Fn [] Bool))] -> Int {body})\n{call}");
+            let method = format!("{others}\n{interface} (instance Z Int (z [x g] {body}))\n{call}");
+            match answer(&defop) {
+                Outcome::Values { findings, .. } if findings.is_empty() => alike(&defop, &method),
+                Outcome::Values { .. } => assert_eq!(values(&method), None, "{method}"),
+                other => panic!("{defop}: {other:?}"),
+            }
+        }
+    }
+    let twice = answer(&format!("{interface} (instance Z Int (z [x x] 1))\n1"));
+    assert!(matches!(twice, Outcome::Stop { .. }), "{twice:?}");
+}
+
 /// TYPE-16, TYPE-18, IFACE-03: a generic operator gives at each call what the operator with the
 /// type of its argument gives, through a second generic operator too, with cells of its own
 /// (DEFOP-03).

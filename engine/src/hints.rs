@@ -248,6 +248,20 @@ enum Goes {
     Away,
 }
 
+/// Whether a `defop` or a method calls a function that a call gives it in another context than its
+/// body, itself or through one that it passes it on to.
+#[derive(Clone, Copy, PartialEq)]
+enum Calls {
+    /// It does not.
+    Here,
+    /// It does.
+    Elsewhere,
+    /// It does, and a method lies on the way.
+    ThroughAMethod,
+    /// The rules do not say what this comes to.
+    Unknown,
+}
+
 impl Flow<'_> {
     fn goes(&self, node: usize) -> Goes {
         let Some(parent) = self.parent[node] else {
@@ -270,25 +284,24 @@ impl Flow<'_> {
         self.context[node].is_some_and(|context| of < context || of >= self.scoped.ends[context])
     }
 
-    /// Whether the `defop` calls the parameter in another context than its body, or passes it on
-    /// to one that does; none where it does something else with it, or passes it on in another
-    /// context to one that never calls it: FN-24 speaks of a call, and the model gives the hint.
-    fn calls(&self, defop: usize, param: usize) -> Option<bool> {
-        let mut todo = vec![(defop, param, false)];
+    /// What the `defop` or the method does with its parameter. Unknown is what it does where it
+    /// neither calls it nor passes it on, or passes it on in another context to one that never
+    /// calls it: FN-24 speaks of a call, and the model gives the hint. Of a method FN-24 does not
+    /// speak at all, FN-17 does without the line of its hint, and the model gives none (#456).
+    fn calls(&self, defop: usize, param: usize) -> Calls {
+        let mut todo = vec![(defop, param, false, false)];
         let mut seen = HashSet::new();
-        let (mut other, mut passed) = (false, false);
-        let mut several = false;
-        while let Some((defop, param, outside)) = todo.pop() {
-            if !seen.insert((defop, param, outside)) {
+        let (mut other, mut passed, mut by_a_method) = (false, false, false);
+        while let Some((defop, param, outside, method)) = todo.pop() {
+            if !seen.insert((defop, param, outside, method)) {
                 continue;
             }
             let of = &self.scoped.defops[defop];
             // Which instance the call takes, its type says (IFACE-11), which is not known here.
             if let Some((interface, number)) = of.method {
                 let instances = self.scoped.interfaces[interface].instances.values();
-                let methods: Vec<usize> = instances.filter_map(|of| of[number]).collect();
-                several |= methods.len() > 1;
-                todo.extend(methods.into_iter().map(|of| (of, param, outside)));
+                let methods = instances.filter_map(|of| of[number]);
+                todo.extend(methods.map(|of| (of, param, outside, true)));
                 continue;
             }
             let Some(binding) = self.binding[of.params[param]] else {
@@ -296,17 +309,29 @@ impl Flow<'_> {
             };
             for &used in &self.uses[binding] {
                 match self.goes(used) {
-                    Goes::Called(call) => other |= outside || self.elsewhere(call, of.node),
+                    Goes::Called(call) => {
+                        let outside = outside || self.elsewhere(call, of.node);
+                        other |= outside && !method;
+                        by_a_method |= outside && method;
+                    }
                     Goes::Passed(defop, k, call) => {
                         let outside = outside || self.elsewhere(call, of.node);
                         passed |= outside;
-                        todo.push((defop, k, outside));
+                        todo.push((defop, k, outside, method));
                     }
-                    Goes::Away => return None,
+                    Goes::Away => return Calls::Unknown,
                 }
             }
         }
-        (if other { !several } else { !passed }).then_some(other)
+        if other {
+            Calls::Elsewhere
+        } else if by_a_method {
+            Calls::ThroughAMethod
+        } else if passed {
+            Calls::Unknown
+        } else {
+            Calls::Here
+        }
     }
 }
 
@@ -429,7 +454,7 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
     }
     // The calls that get the hint, one finding each (FN-21).
     let mut calls = Vec::new();
-    let mut unsure = false;
+    let (mut unsure, mut through_a_method) = (false, false);
     for &source in sources.iter().rev() {
         let before = calls.len();
         if let Some(binding) = bound[source] {
@@ -443,8 +468,8 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
                     // FN-24 speaks of the function, wherever its name stands; the model follows
                     // no name, and no example does.
                     Goes::Passed(defop, k, call) => {
-                        let other = flow.calls(defop, k);
-                        unsure |= other != Some(false) || flow.elsewhere(call, source);
+                        let calls = flow.calls(defop, k);
+                        unsure |= calls != Calls::Here || flow.elsewhere(call, source);
                     }
                     Goes::Away => unsure |= applied,
                 }
@@ -453,9 +478,10 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
             match flow.goes(source) {
                 Goes::Passed(defop, k, call) => {
                     match flow.calls(defop, k) {
-                        Some(true) => calls.push(call),
-                        Some(false) => {}
-                        None => unsure = true,
+                        Calls::Here => {}
+                        Calls::Elsewhere => calls.push(call),
+                        Calls::ThroughAMethod => through_a_method = true,
+                        Calls::Unknown => unsure = true,
                     }
                     // Whether a call of the name in whose expression it stands is one of its
                     // calls, no rule says.
@@ -469,6 +495,9 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
             }
         }
         unsure |= !reads[source] && calls.len() > before;
+    }
+    if through_a_method {
+        scoped.unstated.get_or_insert(RECORD_FINDINGS);
     }
     if unsure {
         scoped.unstated.get_or_insert(FN_FINDINGS);

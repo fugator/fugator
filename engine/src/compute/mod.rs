@@ -42,6 +42,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::Value;
 use crate::check::{NON_FINITE, Typed};
 use crate::column::{Column, Data};
+use crate::op::Op;
 use crate::read::{Item, Tree};
 use crate::scope::{Role, Scoped};
 use cells::Key;
@@ -55,6 +56,11 @@ const LANES: usize = 1;
 /// Of how many plain values a value may be made before the engine stops: records that hold a value
 /// twice, in one another, can be exponentially large.
 const MOST_IN_A_VALUE: usize = 1 << 16;
+
+/// Of how many parts a tick may make values, and how many it may compare, before the engine stops.
+/// Every record and every `with` holds all its fields, and `=` goes over all that lies in two
+/// values, so that a short program can make very many.
+const MOST_IN_A_TICK: usize = 1 << 22;
 
 /// The reason to stop at more.
 const LARGE_VALUES: &str = "larger values than the engine counts";
@@ -88,14 +94,16 @@ struct Walk<'t, 'a> {
     frames: BTreeMap<usize, Frame>,
     /// How many places the expressions of these instances have together.
     places: usize,
+    /// How many parts of values it has made and compared.
+    parts: usize,
     /// What the cells hold once the tick has ended.
     written: Vec<(Key, Column)>,
     /// The nodes that have done what they do once their condition or arguments are computed.
     begun: BTreeSet<Key>,
     /// For an `every-when`, the lanes in which its body runs.
     runs: BTreeMap<Key, Vec<bool>>,
-    /// For a `match`, for each branch the lanes that take it.
-    taken: BTreeMap<Key, Vec<Vec<bool>>>,
+    /// For a `match`, each branch that lanes take, and these lanes.
+    taken: BTreeMap<Key, Vec<(usize, Vec<bool>)>>,
     /// For a branch of an `if`, the lanes that enter it in this tick (ENTER-01).
     entering: BTreeMap<Key, Vec<bool>>,
     /// For an `every-when` that runs, the lanes whose context was entered since its last run
@@ -132,6 +140,7 @@ pub(crate) fn tick(
         cells,
         frames: BTreeMap::from([(TOP, Frame::top(tree.nodes().len()))]),
         places: 0,
+        parts: 0,
         written: Vec::new(),
         begun: BTreeSet::new(),
         runs: BTreeMap::new(),
@@ -168,11 +177,18 @@ impl<'t> Walk<'t, '_> {
                 todo.extend(needs.into_iter().rev());
                 continue;
             }
+            self.parts += self.compared(at);
             let column = self.compute(at, active);
             if !column.is_finite() {
                 return Err(NON_FINITE);
             }
-            if column.data.size() > MOST_IN_A_VALUE {
+            if matches!(
+                self.scoped.roles[at.1],
+                Role::Record { .. } | Role::Case { .. } | Role::With { .. }
+            ) {
+                self.parts += column.data.parts();
+            }
+            if column.data.size() > MOST_IN_A_VALUE || self.parts > MOST_IN_A_TICK {
                 return Err(LARGE_VALUES);
             }
             let (instance, id) = at;
@@ -233,7 +249,7 @@ impl<'t> Walk<'t, '_> {
                 then,
                 otherwise,
             } => self.needs_of_if(at, *condition, [*then, *otherwise], active),
-            Role::Match { value, branches } => self.needs_of_match(at, *value, branches, active),
+            Role::Match { value, .. } => self.needs_of_match(at, *value, active),
             Role::Prev { target, start } => self.needs_of_prev(at, *target, *start, active),
             Role::ResetWhen { condition, body } => {
                 self.needs_of_reset_when(at, *condition, body, active)
@@ -255,6 +271,17 @@ impl<'t> Walk<'t, '_> {
         }
     }
 
+    /// How many parts of values the node compares, once all it needs is computed.
+    fn compared(&self, (instance, id): Key) -> usize {
+        match self.scoped.roles[id] {
+            Role::Operator(Op::Equal) => {
+                let first = self.arguments(id)[0];
+                self.computed((instance, first)).data.size()
+            }
+            _ => 0,
+        }
+    }
+
     /// The column of a node, once all it needs is computed.
     fn compute(&mut self, at: Key, active: Vec<bool>) -> Column {
         let (instance, id) = at;
@@ -273,7 +300,7 @@ impl<'t> Walk<'t, '_> {
                 then,
                 otherwise,
             } => self.compute_if(at, *condition, [*then, *otherwise], &active),
-            Role::Match { branches, .. } => self.compute_match(at, branches, &active),
+            Role::Match { .. } => self.compute_match(at, &active),
             Role::Prev { target, start } => self.compute_prev(at, *target, *start, &active),
             Role::ResetWhen { body, .. } => self.value_of_body(instance, body).clone(),
             Role::EveryWhen { body, .. } => self.compute_every_when(at, body, &active),

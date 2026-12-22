@@ -1,11 +1,14 @@
 //! `fn` (`50-fn`): the form, its parameters, and the state inside it (FN-01, FN-02, FN-07).
 //!
-//! The reason to stop here, which #434 asks: [`FN_FINDINGS`], what the checker reports on a `fn`,
-//! a `defop` or a function value, or what it means, where no rule says so.
+//! The reasons to stop here: [`FN_FINDINGS`], what the checker reports on a `fn`, a `defop` or a
+//! function value, or what it means, where no rule says so (#434); [`RECORD_FINDINGS`], a method
+//! of an instance with two parameters of one name (#456).
 
 use std::collections::HashMap;
 
-use super::{Binding, CORE_FORMS, Context, Frame, NAMES, Role, Step, Walk, finding};
+use super::{
+    Binding, CORE_FORMS, Context, Frame, NAMES, RECORD_FINDINGS, Role, Step, Walk, finding,
+};
 use crate::leaf::{self, Kind};
 use crate::read::{Bracket, Item};
 
@@ -111,6 +114,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn parameters(&mut self, form: usize, params: &[usize], frame: usize) -> Vec<usize> {
         let mut names = Vec::new();
         let mut bound: HashMap<&str, (usize, u32)> = HashMap::new();
+        let method = matches!(self.out.roles[form], Role::Defop(of) if self.out.defops[of].free);
         for &param in params {
             let text = self.leaf(param).expect("a name or _");
             // _ binds nothing (LET-09, DEFOP-36).
@@ -123,7 +127,13 @@ impl<'t, 'a> Walk<'t, 'a> {
                 None => {
                     bound.insert(text, (binding, 1));
                 }
-                // FN-07, DEFOP-10: at the line of the later parameter.
+                // FN-07 and DEFOP-10 speak of a `fn` and a `defop`, no rule of a method.
+                Some((first, _)) if method => {
+                    self.out.bindings[*first].twice = Some(binding);
+                    self.out.bindings[binding].twice = Some(*first);
+                    self.unstated(RECORD_FINDINGS);
+                }
+                // At the line of the later parameter.
                 Some((first, count)) => {
                     let first = *first;
                     *count += 1;

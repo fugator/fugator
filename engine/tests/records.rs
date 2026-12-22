@@ -227,3 +227,38 @@ fn no_depth_aborts_the_engine() {
         }
     }
 }
+
+/// ADR-0053 sentence 5: a short program can make values that are together larger than any memory,
+/// and compare them for hours; it ends in an answer.
+#[test]
+fn no_size_aborts_the_engine() {
+    let mut types = String::from("(defrecord P0 (a Int) (b Int))\n(derive Eq P0)\n");
+    let mut doubled = String::from("p0 (P0 :a 1 :b 2)");
+    for n in 1..15 {
+        let of = n - 1;
+        types += &format!("(defrecord P{n} (a P{of}) (b P{of}))\n(derive Eq P{n})\n");
+        doubled += &format!(" p{n} (P{n} :a p{of} :b p{of})");
+    }
+    let calls: String = (1..11)
+        .map(|n| {
+            let of = n - 1;
+            format!("(defop f{n} [(x P14)] -> Int (+ (f{of} x) (f{of} x)))\n")
+        })
+        .collect();
+    let compared = |condition: &str| {
+        let ifs = format!("(if {condition} ").repeat(100);
+        let first = format!("(defop f0 [(x P14)] -> Int {ifs}1{})", " 0)".repeat(100));
+        format!("{types}{first}\n{calls}(let [{doubled}] (f10 p14))")
+    };
+    let wide: String = (0..300).map(|n| format!(" (a{n} Int)")).collect();
+    let ones: String = (0..300).map(|n| format!(" :a{n} 1")).collect();
+    let withs = format!("{}r{}", "(with ".repeat(300), " :a1 2)".repeat(300));
+    for program in [
+        compared("(= x x)"),
+        compared("(= (prev x x) x)"),
+        format!("(defrecord R{wide})\n(let [r (R{ones}) s {withs}] s.a1)"),
+    ] {
+        // The outcome counts only as one: the engine did not abort.
+        answer(&program);
+    }
+}

@@ -61,16 +61,17 @@ An own interface may have one type parameter; at more the engine stops for `NR-4
 finds out what the type variables of an operator or a method stand for at each use (TYPE-18): a
 type, or a type variable of the operator around it. With that a call of a method takes the body of
 the instance for its type (IFACE-11). Of the interfaces of the library it knows only `Eq`, by
-`(derive Eq …)` for a record; every other `derive`, and an `instance` of one of them, stops for the
-part of that interface.
+`(derive Eq …)`; a `derive` of another one, or for a name that is no type of the program, and an
+`instance` of one of them stop for the part of that interface.
 
 The engine keeps its own stack over the calls, so no program makes it recurse with them. It stops
 for `depth` at recursion that goes further (PURE-30), for `more instances than the engine counts`
 where a tick would hold more than 4096 instances or 4 194 304 places in their columns, for `larger
-values than the engine counts` at a value made of more than 65 536 plain ones, for
-`instances` where a program without an error calls an operator with state at more than one place,
-one of them in a branch (box of `52-defop`, DEFOP-04), and for `fn-flow` where a program with
-both forms gives the value of a `fn` another way to its calls than the hints follow.
+values than the engine counts` at a value made of more than 65 536 plain ones and where a tick
+makes or compares values of more than 4 194 304 parts together, for `instances` where a program
+without an error calls an operator with state at more than one place, one of them in a branch (box
+of `52-defop`, DEFOP-04), and for `fn-flow` where a program with both forms gives the value of a
+`fn` another way to its calls than the hints follow.
 
 Every other program it stops at. In this order:
 
@@ -106,11 +107,13 @@ Every other program it stops at. In this order:
      rewrite (LET-11) (#435);
    - `findings on records, match and interfaces`: what the checker reports on a record, an enum, a
      `match` or an interface, or what it means, where no rule says so, such as an instance that is
-     wrong in several lines, a record in a pattern, an own interface named like one of the library,
-     and the hints of `reset-when` and `every-when` in a program with an interface or where a
-     condition builds a record or a case (#456);
-   - `keyword as the value of a field`: a keyword that `with` gives a field; the model does not
-     look at its type (#457);
+     wrong in several lines, two parameters of one name in a method of an instance, a record in a
+     pattern, an own interface named like one of the library, a function that a method calls in
+     another context than it stands in, and the hints of `reset-when` and `every-when` in a program
+     with an interface or where a condition builds a record or a case (#456);
+   - `keyword as the value of a field`: a keyword written as the value of a field of another type,
+     where the model does not look at its type, or as a part of the payload of a case, where the
+     model reports it whatever the type of the part is (#457);
    - `prev on a field path`: its cell is that of the name by PREV-04, and the model gives it one of
      its own (#312);
    - `more calls than the hints follow` and `larger types than the engine counts`, the second also
@@ -173,7 +176,7 @@ path` (#312), `more findings than the engine counts`, `holes` and `field path wi
 the same way: the model reports the error, as in `(let [a (+ true 1)] (prev 1 2 3))`, and no
 sentence says that it comes before the box (#362). So do `code of a finding at reset-when or every-when` (#373) and,
 where the program has an error beside the open question, `NR-88`, as in `(+ (pulse-every 0) 1)`
-(#362), and `NR-94` and `NR-96` in the same way (#456). `NR-93`, `depth`, `fn-flow` and `instances` have no line, as the model is not determined
+(#362), and `NR-41`, `NR-90`, `NR-94` and `NR-96` in the same way (#456). `NR-93`, `depth`, `fn-flow` and `instances` have no line, as the model is not determined
 at them among the programs compared, and neither have the limits of the engine. The stops at
 `non-finite` in a binding nobody needs that holds a `reset-when` with `(entered?)` in its body, or
 a `prev` in a branch that never runs, are what #377 asks (INCR-01, INCR-27). A list line for

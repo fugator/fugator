@@ -8,8 +8,9 @@
 //!   or what it means, where no rule says so (#456).
 //! - [`NAMES`]: how many findings a name of a type or a case has that is wrong in two ways, or that
 //!   is defined more than twice (#357).
-//! - [`KEYWORD_AS_VALUE`]: a keyword where a field or a part of a payload takes its value. The model
-//!   does not look at its type there (TYPE-05), and takes no keyword as a part (#457).
+//! - [`KEYWORD_AS_VALUE`]: a keyword where a field of another type or a part of a payload takes its
+//!   value. The model does not look at the type of the first (TYPE-05), and reports the second
+//!   whatever the type of the part is (#457).
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
