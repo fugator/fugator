@@ -126,6 +126,9 @@ def element_type(collection, node, t):
     return element_of(collection, node, t, t.var(node.line))
 
 
+WORDED = (':domain', ':overflow')      # options that take a word (COLL-14), no value with a type
+
+
 def take(node, t, words=()):
     """Type the arguments and the options of a call of an operation, checked against its table: what does not fit is
     E-AUFRUF-01 (DEFOP-34), except where COLL-42, COLL-46 and COLL-49 name another code; None where the call is not read."""
@@ -147,7 +150,7 @@ def take(node, t, words=()):
         if word not in options:
             t.report('E-AUFRUF-01', node.line, f'{head} braucht {word}')
     typed = [None if written_type_arg(a, t) else type_of(a, t) for a in args]
-    given = {w: type_of(v, t) for w, v in options.items() if not is_keyword(v)}
+    given = {w: type_of(v, t) for w, v in options.items() if w not in WORDED}
     if count is not None and len(args) != count or any(w not in known for w in options):
         t.report('E-AUFRUF-01', node.line, f'{head} passt nicht zu seinen Parametern')
         t.give_up(*[x for x in typed[count:] if x is not None], *[x for w, x in given.items() if w not in known])
@@ -184,35 +187,36 @@ def type_operation(node, t):
     args, options = got
     if head == 'list':
         return items_type(args, node, t)
+    args = [ANY if a is None else a for a in args]                    # what is missing is E-AUFRUF-01 (take)
     if head == 'range':
-        t.expect(INT, args[0] or ANY, node.line, 'range')
+        t.expect(INT, args[0], node.line, 'range')
         t.expect(INT, options.get(':max', INT), node.line, ':max')
         return list_type(INT)
     if head == 'bounded':
-        t.expect(INT, args[1] or ANY, node.line, 'die Grenze von bounded')
-        t.expect(list_type(t.var(node.line)), args[0] or ANY, node.line, 'bounded')
-        return args[0] or ANY
+        t.expect(INT, args[1], node.line, 'die Grenze von bounded')
+        t.expect(list_type(t.var(node.line)), args[0], node.line, 'bounded')
+        return args[0]
     if head == 'append':
         return type_append(args, node, t)
     if head in ('filter', 'fold'):
         xs = args[0] if head == 'filter' else args[1]
-        e = element_type(xs or ANY, node, t)
+        e = element_type(xs, node, t)
         if head == 'filter':
-            t.expect(fn_type([e], BOOL), args[1] or ANY, node.line, 'der Delegate von filter')
-            return xs or ANY
-        t.expect(fn_type([args[0], e], args[0]), args[2] or ANY, node.line, 'der Delegate von fold')
+            t.expect(fn_type([e], BOOL), args[1], node.line, 'der Delegate von filter')
+            return xs
+        t.expect(fn_type([args[0], e], args[0]), args[2], node.line, 'der Delegate von fold')
         return args[0]
     if head in ('iterate', 'iterate-all'):
-        t.expect(INT, args[1] or ANY, node.line, f'die Schrittzahl von {head}')
-        t.expect(fn_type([args[0], INT], args[0]), args[2] or ANY, node.line, f'der Delegate von {head}')
+        t.expect(INT, args[1], node.line, f'die Schrittzahl von {head}')
+        t.expect(fn_type([args[0], INT], args[0]), args[2], node.line, f'der Delegate von {head}')
         t.expect(INT, options.get(':max', INT), node.line, ':max')
         return list_type(args[0]) if head == 'iterate-all' else args[0]
     if head == 'iterate-until':
-        t.expect(fn_type([args[0], INT], args[0]), args[1] or ANY, node.line, 'der Schritt von iterate-until')
-        t.expect(fn_type([args[0]], BOOL), args[2] or ANY, node.line, 'die Bedingung von iterate-until')
+        t.expect(fn_type([args[0], INT], args[0]), args[1], node.line, 'der Schritt von iterate-until')
+        t.expect(fn_type([args[0]], BOOL), args[2], node.line, 'die Bedingung von iterate-until')
         t.expect(INT, options.get(':max', INT), node.line, ':max')
         return args[0]
-    e = element_type(args[0] or ANY, node, t)                         # the aggregates
+    e = element_type(args[0], node, t)                                # the aggregates
     if head == 'count':
         return INT
     if head in ('any', 'all'):
@@ -239,9 +243,9 @@ TYPERS['['] = lambda node, t: items_type([type_of(item, t) for item in node.item
 def type_append(args, node, t):
     """append: a collection to a list or a pool, both of one element type (COLL-22, COLL-24, COLL-27)."""
     xs, ys = args
-    e = element_type(xs or ANY, node, t)
-    t.expect(e, element_type(ys or ANY, node, t), node.line, 'die Elemente von append')
-    return xs or ANY
+    e = element_type(xs, node, t)
+    t.expect(e, element_type(ys, node, t), node.line, 'die Elemente von append')
+    return xs
 
 
 def type_pool(node, t):
@@ -301,6 +305,20 @@ Nach `E-AUFRUF-01` legt ein Argument oder eine Angabe zu viel keinen Typ mehr fe
 (range 3 [])
 ```
 
+Ebenso ein Aufruf, an dem noch alles fehlt; an `iterate-until` fehlt daneben `:max` ([[COLL-42]]):
+
+```fuga finding=E-AUFRUF-01@1
+(fold )
+```
+
+```fuga finding=E-AUFRUF-01@1
+(iterate-all )
+```
+
+```fuga finding=E-AUFRUF-01@1,E-SCHLEIFE-01@1
+(iterate-until )
+```
+
 ```fuga finding=E-AUFRUF-01@1
 (range 3 :foo [])
 ```
@@ -329,6 +347,20 @@ Nach `E-AUFRUF-01` legt ein Argument oder eine Angabe zu viel keinen Typ mehr fe
 
 ```fuga finding=E-TYP-09@1
 (mean [1.0 2.0] :else true)
+```
+
+Ein Keyword ist an diesen Angaben ein Wert wie jeder andere ([[TYPE-19]]), ebenso an `:capacity` und `:init`; ein Wort nehmen nur `:domain` und `:overflow`:
+
+```fuga finding=E-TYP-09@1
+(iterate 1 3 (fn [s i] 2) :max :m)
+```
+
+```fuga finding=E-TYP-09@1
+(mean [1.0 2.0] :else :m)
+```
+
+```fuga finding=E-TYP-09@1
+(count (pool Int :capacity 3 :domain :cpu :init :m))
 ```
 
 ![[COLL-01]]
@@ -376,14 +408,19 @@ Zeigen beide Zweige eines `if` eine Liste, ist das Ziel eines `append` eine List
   (count (append (if true [1] [2]) [n])))
 ```
 
+An einem Namen folgt der Prüfer nur einem `let`. Heißt eine Methode in einer Instanz `let`, binden ihre Parameter nichts an einen Ausdruck; das Interface kennt hier nur die Bibliothek:
+
+```fuga clean open=library
+(instance Lerp Ton (let [a b w] (< w )))
+```
+
 ```python
 def bound_expression(node, facts):
     """The expression a let binds to the name at this node; None where a let does not bind it."""
     for use in facts.uses:
         if use.path == node.path and use.binding is not None:
-            owner = node_at(facts, use.binding.place)
-            if is_call(owner) and owner.items[0].text == 'let':
-                return let_parts(owner)[1][use.binding.index]
+            if bound_by_let(use.binding, facts):
+                return let_parts(node_at(facts, use.binding.place))[1][use.binding.index]
     return None
 
 

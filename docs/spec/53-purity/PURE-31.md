@@ -29,20 +29,57 @@ Die Aufrufe von `eins` und `weiter` liegen in keinem Kreis und zählen nicht: De
 (hoch 3)
 ```
 
+Wo der `defop` im Programm steht, ist gleich; hier steht ein Record davor:
+
+```fuga clean open=depth
+(defrecord Punkt (x Int))
+(defop tief [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))
+(tief 4)
+```
+
+Auch ein Kreis über eine Methode ist einer. Hier rufen `tief` und `weiter` einander auf; `(aussen 2)` braucht vier Aufrufe im Kreis, und `(aussen 3)` bräuchte sechs:
+
+```fuga clean value=2
+(definterface Tief [t] (tief [(x t)] -> t))
+(instance Tief Int (tief [n] (if (< n 1) 0 (weiter n))))
+(defop weiter [(n Int)] -> Int (+ 1 (tief (- n 1))))
+(defop aussen [(n Int)] -> Int (weiter n))
+(aussen 2)
+```
+
+```fuga clean open=depth
+(definterface Tief [t] (tief [(x t)] -> t))
+(instance Tief Int (tief [n] (if (< n 1) 0 (weiter n))))
+(defop weiter [(n Int)] -> Int (+ 1 (tief (- n 1))))
+(defop aussen [(n Int)] -> Int (weiter n))
+(aussen 3)
+```
+
+Beim fünften Aufruf hält das Modell an, auch wenn er der letzte wäre, hier der dritte von `weiter`:
+
+```fuga clean open=depth
+(definterface Tief [t] (tief [(x t)] -> t))
+(instance Tief Int (tief [n] (weiter n)))
+(defop weiter [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))
+(weiter 2)
+```
+
 ## Modell
 
-Eine Instanz liegt am Ort ihres Aufrufs, dann `AT`, dann am Ort ihres `defop` auf oberster Ebene ([[DEFOP-03]]). Wie tief sie im Kreis liegt, zählt das Modell an ihrem Ort: jedes `AT`, nach dem ein `defop` steht, der in einem Kreis liegt ([[PURE-25]]). Welche das sind, fragt es die Operatoren, die die oberste Ebene kennt.
+Eine Instanz liegt am Ort ihres Aufrufs, dann `AT`, dann am Ort ihres `defop` auf oberster Ebene ([[DEFOP-03]]). Wie tief sie im Kreis liegt, zählt das Modell an ihrem Ort: jedes `AT`, nach dem ein `defop` steht, der in einem Kreis liegt ([[PURE-25]]). Welche das sind, fragt es das ganze Programm (`PROGRAM` in [[53-purity]]).
 
 ```python
 def in_circle(env):
     """The places on the top level of the defops that lie in a circle of calls."""
-    defops = [value.node for value in env.values.values() if isinstance(value, Operator)]
-    facts = gather(defops)
-    return {node.path[0] for node in defops if recursive_calls(node, facts)}
+    facts = gather(env.values[PROGRAM])
+    return {node.path[0] for node, binding in facts.notes.get('defops', []) if recursive_calls(node, facts)}
 
 
 def calls_in_circle(inst, env):
-    """How many calls of defops that lie in a circle the instance lies in, itself included."""
+    """How many calls of defops that lie in a circle the instance lies in, itself included. Through a method (59-interfaces)
+    the checker sees no circle; there each call lies in one from the first call of the same defop or method on."""
     circle = in_circle(env)
-    return sum(1 for k, step in enumerate(inst.path) if step == AT and inst.path[k + 1] in circle)
+    calls = [inst.path[k + 1:] for k, step in enumerate(inst.path) if step == AT]
+    first = next(k for k, call in enumerate(calls) if call[:len(calls[-1])] == calls[-1])
+    return max(sum(1 for call in calls if call[0] in circle), len(calls) - first)
 ```

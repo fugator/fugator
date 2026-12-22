@@ -66,6 +66,14 @@ Wo ein Texel nicht den Typ seines Parameters hat, gilt ein Befund der Typen, den
 (f (generate (rel 1.0) (fn [p] 1)))
 ```
 
+Sind die Parameter eines `defop` nicht so geschrieben, ist das `E-FORM-03` ([[DEFOP-01]]), und die Frage, ob er geliftet wird, stellt sich nicht. Der Prüfer liest den `defop` trotzdem, wo er den `:default` eines Controls rechnet:
+
+```fuga finding=E-FORM-03@2
+(Control c :default 0.0 :range [0 6])
+(defop a [(p p Vec3)] -> 1 2)
+1
+```
+
 Vor [[ADR-0063]] stand hier dieses Beispiel mit `(Fn Float Float)` und hielt an `function-values`; der Typ einer Funktion ist `(Fn [A] B)` ([[FN-28]]):
 
 ```fuga finding=E-TYP-03@1 size=2x2
@@ -114,7 +122,10 @@ def typed_params(node):
 
 
 def liftable(node):
-    """Are the types of the parameters and of the result of the defop written as Int, Float or Bool?"""
+    """Are the types of the parameters and of the result of the defop written as Int, Float or Bool? One whose parameters
+    are not written so is E-FORM-03 (DEFOP-01)."""
+    if param_parts(defop_parts(node)[1]) is None:
+        return False
     types = [p.items[1] for p in typed_params(node)] + [defop_parts(node)[2]]
     return all(is_name(x) and x.text in ('Int', 'Float', 'Bool') for x in types)
 

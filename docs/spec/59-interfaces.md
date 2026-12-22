@@ -518,6 +518,8 @@ class Bound:
 
     def __call__(self, args, run, call):
         inst = placed(self.method, call.path + (AT,) + self.method.path)
+        for before in CALLING:                           # a method that calls itself has a depth like a defop (PURE-30)
+            before(inst, self.env)
         names = [p.text for p in inst.items[1].items]
         return evaluate_body(inst.items[2:], parameters(inst, dict(zip(names, args)), self.env, run), run)
 
@@ -532,6 +534,20 @@ def define_methods(trees, env):
 
 DEFINED.append(define_methods)
 MEANINGS.append(lambda value, node, called, run: value.at(node) if isinstance(value, Method) else value)
+```
+
+Eine Methode, die sich selbst aufruft, liegt so tief wie ein `defop`, der es tut; das Modell zählt sie ebenso und hält beim fünften Aufruf an ([[PURE-30]], [[PURE-31]]):
+
+```fuga clean open=depth
+(definterface Tief [t] (tief [(x t)] -> t))
+(instance Tief Int (tief [n] (if (< n 1) 0 (+ 1 (tief (- n 1))))))
+(tief 4)
+```
+
+```fuga clean value=3
+(definterface Tief [t] (tief [(x t)] -> t))
+(instance Tief Int (tief [n] (if (< n 1) 0 (+ 1 (tief (- n 1))))))
+(tief 3)
 ```
 
 ![[IFACE-11]]

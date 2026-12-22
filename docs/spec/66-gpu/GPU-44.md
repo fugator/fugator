@@ -32,6 +32,10 @@ Mit `:max 0` liefert es keines:
 (range 2 :max 4.0)
 ```
 
+```fuga finding=E-TYP-09@1
+(range 10 :max :m)
+```
+
 ## Modell
 
 ```python
