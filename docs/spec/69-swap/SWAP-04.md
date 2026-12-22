@@ -39,29 +39,46 @@ Im Körper einer Instanz gelten dieselben Schritte, für eine Instanz in einer I
 (let [a (aussen 1)] a)
 ```
 
+Ein Aufruf in einem `|>` ist eine Instanz wie der, für den er steht ([[DEFOP-31]]):
+
+```fuga clean value=1,2,3,5,7,9
+(defop schritte [(d Int)] -> Int
+  (let [n (+ (prev n 0) d)] n))
+(let [s (|> 1 (schritte))] s)
+;; === swap 3
+(defop schritte [(d Int)] -> Int
+  (let [n (+ (prev n 0) d)] n))
+(let [s (|> 2 (schritte))] s)
+```
+
+Steht der Name eines Operators als Funktion da ([[FN-16]]), ist er eine Instanz an dieser Stelle. `zeig` hat Zustand, denn ob ein Zweig eintritt, merkt sich eine Zelle ([[ENTER-12]]); beide Male findet der Swap sie wieder und braucht kein `confirm`:
+
+```fuga clean value=1,2,6,9,11,13
+(defop zeig [(d Int)] -> Int (if (< d 3) d (* 2 d)))
+(let [t (+ (prev t 0) 1) g zeig] (g t))
+;; === swap 3
+(defop zeig [(d Int)] -> Int (if (< d 3) d (* 2 d)))
+(let [t (+ (prev t 0) 1) g zeig] (+ 1 (g t)))
+```
+
+```fuga clean value=3,3,3,6,6,6
+(defop plus [(a Int) (d Int)] -> Int (if (< a 3) (+ a d) (* 2 d)))
+(fold 0 [1 2] plus)
+;; === swap 3
+(defop plus [(a Int) (d Int)] -> Int (if (< a 3) (+ a d) (* 2 d)))
+(fold 0 [1 2 3] plus)
+```
+
 ## Modell
 
-`instances` ordnet die Instanzen eines Körpers zu: je Bindung, die der Swap wiederfindet ([[SWAP-08]]), und je Operator erst über den unveränderten Aufruf ([[SWAP-05]]), dann über die Reihenfolge der übrigen; bleibt an einer Bindung auf beiden Seiten genau eine übrig, ist es dieselbe ([[SWAP-06]]). Eine Instanz ohne Bindung gehört zur Bindung `None`.
+`instances` ordnet die Instanzen eines Körpers zu: je Bindung, die der Swap wiederfindet ([[SWAP-08]]), und je Operator in den Schritten von [[SWAP-05]], zuerst unter den Aufrufen in Formen, die [[SWAP-19]] einander zuordnet ([[SWAP-20]]). Bleibt an einer Bindung auf beiden Seiten genau eine übrig, ist es dieselbe ([[SWAP-06]]). Eine Instanz ohne Bindung gehört zur Bindung `None`.
 
 ```python
 def instances(p):
     """Each instance of A that the swap finds in B, by its place in A."""
-    ia = [(bound and found(bound, p), op, node) for bound, op, node in operators(p.a, p.ra)]
-    ib = operators(p.b, p.rb)
-    pairs = {}
-    for bound in {x[0] for x in ia}:
-        ga, gb = [x for x in ia if x[0] == bound], [x for x in ib if x[0] == bound]
-        for op in {x[1] for x in ga}:
-            ca, cb = [x[2] for x in ga if x[1] == op], [x[2] for x in gb if x[1] == op]
-            for n in ca:
-                same = [m for m in cb if masked(m) == masked(n)]
-                if len(same) == 1 and [masked(m) for m in ca].count(masked(n)) == 1:
-                    pairs[n.path] = same[0]
-            rest = [m for m in cb if all(m is not v for v in pairs.values())]
-            pairs.update(zip([n.path for n in ca if n.path not in pairs], rest))
-        left_a = [x for x in ga if x[2].path not in pairs]
-        left_b = [x for x in gb if all(x[2] is not v for v in pairs.values())]
-        if bound is not None and len(left_a) == len(left_b) == 1:
-            pairs[left_a[0][2].path] = left_b[0][2]
-    return pairs
+    ia, ib = ([((p.bound(s, body), op), s) for s, op in operators(body)] for body in (p.old, p.new))
+    many, mates = twins(p)
+    pairs = assigned(ia, ib, by_text(lambda x, _: home(x[1].around, many, mates)) + [
+        (lambda x, _: x[0][0] and (x[0][0], x[0][1][0]), True)])      # at a binding, whatever its operator (SWAP-06)
+    return {x[1].node.path: y[1].node for x, y in pairs.items()}
 ```

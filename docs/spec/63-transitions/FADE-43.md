@@ -53,7 +53,7 @@ In einer Island mit `:tick 4` und `:replicate :exact` ist `tick-dt` eine Viertel
 
 ## Modell
 
-`retain` hält am Ort seines Aufrufs je fehlendes Element seinen Schlüssel mit Rang, seinen letzten Wert, wie lange es fehlt (in Einheiten der Zeit der Show) und sein Gewicht ([[FADE-44]]). Endet die Zeit nicht im selben Tick wie das Gewicht, hält das Modell an [[NR-97]].
+`retain` hält am Ort seines Aufrufs je fehlendes Element seinen Schlüssel mit Rang, seinen letzten Wert, wie lange es fehlt (in Einheiten der Zeit der Show) und sein Gewicht ([[FADE-44]]). Wann es wegfällt, sagt allein die Zeit ([[FADE-50]]), und ein Gewicht rechnet es nur für ein Element, das bleibt; darum teilt es nie durch null, auch wenn t höchstens 0 ist.
 
 ```python
 @form('retain')
@@ -67,15 +67,10 @@ def eval_retain(node, env, run):
     kept = [(ident, x, 0, 1.0) for ident, x in zip(idents, xs)]
     gone = []
     for ident, x, missing, w in run.cells.get((node.path, 'retain'), ()):
-        if ident in idents:
-            continue
-        if t <= 0.0:
-            open_question('NR-97', f'retain in Zeile {node.line} mit :for {t}')
-        missing, w = missing + dt, apply_operator('-', [w, apply_operator('/', [seconds(dt), t])])     # FADE-44
-        if (missing * den < num * SECOND) != (w > 0.0):
-            open_question('NR-97', f'retain in Zeile {node.line}: Zeit und Gewicht enden nicht im selben Tick')
-        if w > 0.0:
-            gone.append((ident, x, missing, w))
+        missing += dt
+        if ident not in idents and missing * den < num * SECOND:                   # the time alone decides (FADE-50): t is above 0 here
+            w = apply_operator('-', [w, apply_operator('/', [seconds(dt), t])])     # FADE-44
+            gone.append((ident, x, missing, max(w, 0.0)))                           # FADE-51
     entries = kept + sorted(gone, key=lambda e: -e[2])                              # FADE-45
     run.fresh[(node.path, 'retain')] = tuple(entries)
     return Items([Record('Retained', (('value', x), ('alive', missing == 0), ('weight', w))) for ident, x, missing, w in entries])

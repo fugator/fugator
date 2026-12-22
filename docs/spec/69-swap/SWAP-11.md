@@ -33,6 +33,38 @@ Ebenso die Zelle eines `every-when`, die der Bindung folgt, deren ganzer Wert es
   h)
 ```
 
+Es zählt der Typ der Zelle, nicht der der Form, die ihren Namen bindet. Hier gibt das `let` nach dem Swap ein Float statt eines Bool, `t` bleibt ein Int und zählt weiter:
+
+```fuga clean value=true,true,true,5.0,7.0,9.0
+(let [t (+ (prev t 0) 1)] (< t 5))
+;; === swap 3
+(let [t (+ (prev t 0) 2)] (float t))
+```
+
+Auch die Zelle, in der ein `xfade` mit `:time` seine Gewichte hält ([[FADE-29]]), und die eines Namens in einem Muster haben einen Typ: den dessen, worauf das `xfade` blickt, und den des Payloads:
+
+```fuga clean open=shapes ticks=4
+(defenum Look (Hell) (Dunkel))
+(let [l (if (< 0 1) (Hell) (Dunkel))]
+  (+ 1.0 (xfade l :time 0.1 ((Hell) 1.0) ((Dunkel) 0.25))))
+;; === swap 3
+(defenum Licht (Hell) (Dunkel))
+(let [l (if (< 0 1) (Hell) (Dunkel))]
+  (+ 1.0 (xfade l :time 0.1 ((Hell) 1.0) ((Dunkel) 0.25))))
+```
+
+```fuga clean open=shapes ticks=4
+(defenum Befehl (Leeren) (Weg (id Int)))
+(let [t (+ (prev t 0) 1)
+      b (Weg t)]
+  (match b ((Weg id) (< (prev id 0) 5)) (_ true)))
+;; === swap 3
+(defenum Befehl (Leeren) (Weg (id Float)))
+(let [t (+ (prev t 0) 1)
+      b (Weg (float t))]
+  (match b ((Weg id) (< (prev id 0.0) 5.0)) (_ true)))
+```
+
 Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports. Ändert der Swap ihn, liest `main` sie nach dem Swap unter dem neuen; was dann gilt, sagt E17, und das Modell hält an ([[69-swap]]):
 
 ```fuga clean open=shapes ticks=4

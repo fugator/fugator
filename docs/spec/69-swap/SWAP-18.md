@@ -5,7 +5,7 @@ title: "Eine Zelle ohne eigenen Namen"
 status: decided
 decisions:
   - "[[ADR-0098]]"
-implementation: "`moved` ([[69-swap]]) gibt der Zelle eines `prev` oder eines `every-when`, das der ganze Wert einer Bindung ist, die Stelle dieser Bindung, und nur, wenn in B dieselbe Form dort steht; jede andere Zelle ohne Namen hält an [[NR-60]] an"
+implementation: "`partner` ([[69-swap]]) gibt der Zelle einer Form, die der ganze Wert einer Bindung ist, die Form an dieser Bindung in B, und nur, wenn es dieselbe ist (`kind_of` in [[SWAP-19]]); jede andere Zelle ohne Namen ordnet [[SWAP-19]]"
 ---
 # SWAP-18 Eine Zelle ohne eigenen Namen
 
@@ -35,9 +35,9 @@ Dieselbe Form heißt hier: wieder ein `prev`. Es folgt der Bindung auch, wenn si
   (+ t v))
 ```
 
-Steht die Form nur in einem Teil des Werts, nennt kein Text ihre Stelle ([[NR-60]]):
+Steht die Form nur in einem Teil des Werts oder in keiner Bindung, nennt kein Name ihre Zelle; dann ordnet der Swap sie wie Formen derselben Art ([[SWAP-19]]). Hier steht an derselben Stelle nur ein `prev`, und die Zelle nimmt den vorigen Wert auf:
 
-```fuga finding=W-ZUSTAND-03@2,W-ZUSTAND-03@5 open=NR-60 ticks=4
+```fuga finding=W-ZUSTAND-03@2,W-ZUSTAND-03@5 value=1,4,7,10,17,21
 (let [t (+ (prev t 0) 1)]
   (+ t (prev (* 2 t) 0)))
 ;; === swap 3
