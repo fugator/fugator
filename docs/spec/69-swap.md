@@ -92,6 +92,10 @@ class Pair:
 
 def unclear(what):
     raise Unspecified('NR-60', f'{what} hat im Körper keine eindeutige Stelle')
+
+
+UNPLACED = []             # the names of cells that are a form in the text and no name; where such a form is a whole branch, no text says its Stelle (NR-60)
+SHAPED = {}               # head of a form -> the place under it whose type its cell holds as well, beside that of its value
 ```
 
 ![[SWAP-01]]
@@ -155,6 +159,11 @@ def value_in(p, side, key):
     return next((n for n, l, d, role in walk(p.ra if side is p.a else p.rb) if role == 'value' and d == key), None)
 
 
+def around(p, side, key):
+    """The names of the hold-when in the same binding or in this one: each says how many others stand around it (REWRITE-03)."""
+    return {k[2] for k in p.stellen(side) if k[1] in key[1:] and HELD in k[2]}
+
+
 def moved(cell, top):
     """The cell in B that takes over a cell of A in an island; None where B has none."""
     place, name = cell
@@ -172,12 +181,14 @@ def moved(cell, top):
     if keys:                                             # a name the body binds
         key = found(keys[0], p)
         if key:
+            if HELD in name and around(p, p.a, keys[0]) != around(p, p.b, key):
+                unclear('Ein hold-when')
             fits(p, value_in(p, p.a, keys[0]), value_in(p, p.b, key))
         return key and (before + (p.stellen(p.b)[key][0] if last else ()), name)
     if not last:                                         # the context of the island or of an element
         return before, name
     labels, bound, role = next(((l, d, r) for n, l, d, r in walk(p.ra) if n.path == last), (None, None, None))
-    if role == 'branch':
+    if role == 'branch' and name not in UNPLACED:
         mine = (labels, bound and found(bound, p))
         there = [n.path for n, l, d, r in walk(p.rb) if r == 'branch' and (l, d) == mine]
         if len(there) > 1 or [(l, d) for n, l, d, r in walk(p.ra) if r == 'branch'].count((labels, bound)) > 1:
@@ -189,7 +200,10 @@ def moved(cell, top):
     there = key and value_in(p, p.b, key)
     if not there or head_of(there) != head_of(node_at(p.a.facts, last)):
         return None
-    fits(p, node_at(p.a.facts, last), there)
+    here = node_at(p.a.facts, last)
+    fits(p, here, there)
+    if head_of(here) in SHAPED:
+        fits(p, here.items[SHAPED[head_of(here)]], there.items[SHAPED[head_of(here)]])
     return before + there.path, name
 ```
 

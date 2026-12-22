@@ -33,6 +33,14 @@ Mit ihren letzten Werten: Der Gast 7 steht in Tick 2 bei 1.0 und ist in Tick 3 w
   (for-each [g (removed gaeste :key (fn [g] g.nr))] g.x))
 ```
 
+Gibt der Schlüssel nach einem Swap einen anderen Typ, gilt dasselbe wie bei `added` ([[STATE-11]]):
+
+```fuga clean open=shapes ticks=3
+(let [xs (removed [1] :key (fn [x] x))] xs)
+;; === swap 2
+(let [xs (removed [1] :key (fn [x] "eins"))] xs)
+```
+
 ## Modell
 
 ```python

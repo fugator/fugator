@@ -55,7 +55,7 @@ def above_zero(n):
     """A number in the text above 0; one with a point after rounding (NUM-10)."""
     if not is_number(n) or n.text.startswith('-'):
         return False
-    return (nearest(*exact(n.text)[:2]) if '.' in n.text else integer(n.text)) > 0
+    return number_of(n) > 0
 
 
 def limit_fault(head):

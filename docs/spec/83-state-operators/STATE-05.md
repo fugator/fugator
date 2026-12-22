@@ -33,7 +33,7 @@ Satz N5 ([[ADR-0113]]), aus kern 4.4 Nr. 6. Einen Austritt gibt es im Kern nicht
 ## Modell
 
 ```python
-@state_operator(Signature('falling', [BOOL], {}, BOOL, {}), 'hält die vorige Bedingung', not_lifted)
+@state_operator(Signature('falling', [BOOL], {}, BOOL, {}), 'hält die vorige Bedingung')
 def step_falling(before, node, run, c):
     return not c and before is True, c
 ```

@@ -65,10 +65,9 @@ Von zwei `every-when` um das `history` zählt jedes, außerhalb dessen der Name 
 @rule('STATE-32')
 def history_of_an_outer_name(facts):
     bodies = [e for w in facts.notes.get('every-whens', []) for e in every_when_parts(w)[1]]
-    for node, what in facts.notes.get('state-calls', []):
-        use = next((u for u in facts.uses if len(node.items) > 1 and u.path == node.items[1].path and u.binding is not None), None)
-        if node.items[0].text == 'history' and use and any(
-                lies_in(node.path, b.path) and not lies_in(use.binding.place, b.path) for b in bodies):
+    for node, x in over(facts, 'history'):
+        use = next((u for u in facts.uses if u.path == x.path and u.binding is not None), None)
+        if use and any(lies_in(node.path, b.path) and not lies_in(use.binding.place, b.path) for b in bodies):
             yield Finding('W-HINWEIS-22', node.line, f'history sieht {use.name} nur in den Ticks, in denen der Körper läuft; '
                                                      'binde es außen, neben dem Namen')
 ```

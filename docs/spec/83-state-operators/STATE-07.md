@@ -35,12 +35,28 @@ Mit einem `readback` dazwischen liegt der Wert auf der CPU ([[GPU-49]]):
   (changed? (readback (count ps) 0)))
 ```
 
-`rising`, `falling` und `time-true` nehmen ein `Bool` und müssten über ein Raster geliftet werden; das ist derselbe Fehler nach [[GPU-31]] ([[STATE-02]]). Was `changed?` und `debounce` über einem Pool auf der GPU geben, fragt [[NR-121]].
+Eine Liste, die ein `for-each` anlegt, ist kein Raster:
+
+```fuga clean value=false,true,true
+(let [t (+ (prev t 0) 1)]
+  (changed? (for-each [p [1 2]] (* p t))))
+```
+
+`rising`, `falling` und `time-true` nehmen ein `Bool` und müssten über ein Raster geliftet werden; das ist derselbe Fehler nach [[GPU-31]] ([[STATE-02]]). Was `changed?` und `debounce` über einem Pool auf der GPU geben und über einer Liste oder einem `Option`, in dem ein Wert der GPU steckt, fragt [[NR-121]].
 
 ## Modell
 
 ```python
+def over(facts, *heads):
+    """Each call of one of these operators with its first argument."""
+    return [(node, node.items[1]) for node, what in facts.notes.get('state-calls', []) if node.items[0].text in heads and len(node.items) > 1]
+
+
 @rule('STATE-07')
 def state_over_raster(facts):
-    return typed_findings(facts, 'E-LIFT-02')
+    """Also over one with no dimension; for the operators that take a Bool it is GPU-31."""
+    for node, x in over(facts, 'rising', 'falling', 'time-true', 'changed?', 'debounce'):
+        t = typing(facts)
+        if is_raster(seen(t.types.get(x.path, ANY), t)) or isinstance(shown(x, facts), int):
+            yield Finding('E-LIFT-02', node.line, f'{node.items[0].text} über einem Raster; ein Operator mit Zustand wird nicht geliftet')
 ```

@@ -757,3 +757,32 @@ Du hast um 18:41:33 UTC „Ja, bauen“ gewählt. Alle 47 Sätze sind jetzt Rege
 | `korpus/32-scopes` | 37 `(> (time-true dunkel) 10.0)` | `E-TYP-09`, wie Karte 3 A es sagt |
 | `korpus/projekt/szenen/finale` | 10 `(* 0.05 t)`, `t` ist `(since-enter)` | `E-TYP-09`: Auch `(since-enter)` ist eine Dauer |
 | Probe `G08-zustand-ueber-range-und-geschachtelt` | 9 `(control ziel)` | `E-PORT-03`: Das Control ist nicht deklariert; bisher hielt der Prüfer davor an `smooth` an |
+
+## Nachtrag 3, 22.12.2026, 22:07 UTC: was die Durchsicht gefunden hat
+
+Eine Durchsicht mit frischem Blick hat den Bau gegen dieses Dokument gelesen. Sie fand Fehler im Modell, die behoben sind und keinen Satz ändern, und einen Satz, der nicht sagt, was sein eigenes Beispiel zeigt. Eine Karte braucht nichts davon: Kein Programm in `korpus/neu/` und keines auf einer Seite eines Szenarios ruft `since-enter` unter einem Reset oder ändert einen dieser Operatoren in einem Swap.
+
+**N22 sagt jetzt auch, was ein Reset tut.** Oben zählt `(since-enter)` die Zeit „seit dem letzten Tick, in dem `(entered?)` an derselben Stelle wahr war“. Ein Reset ist kein Eintritt; nach dem Satz liefe die Zeit also weiter, obwohl ein Reset dem Operator alles nimmt, was er sich gemerkt hat ([[RESET-02]]). Nachtrag 2 ließ sie dann mit einem `tick-dt` beginnen. Im Tick eines Resets ist aber `(time-true true)` null und `(first?)` wahr, und `(since-enter)` soll dort dasselbe sagen. Der Satz heißt deshalb, gebaut wie N20:
+
+- N22 (neu): `(since-enter)` ist als `Duration` null, wenn `(entered?)` an derselben Stelle wahr ist, bei der ersten Aktivierung und nach einem Reset, und sonst der vorige Wert plus `tick-dt`.
+
+Der Punkt zu `(since-enter)` unter „Kleinigkeiten“ in Nachtrag 2 gilt damit nicht mehr. An den Beispielen oben ändert sich nichts. Mit `t` als Zähler gibt `(reset-when (= t 3) (seconds (since-enter)))` jetzt 0, 1/60, 0, 1/60. Bringt erst ein Swap den Operator in einen Kontext, der schon läuft, beginnt die Zeit mit dem Swap.
+
+**[[NR-121]] fragt mehr.** Nicht nur über einem Pool auf der GPU, auch über einer Liste oder einem `Option`, in dem ein Bild oder ein solcher Pool steckt, müssten `changed?` und `debounce` auf der CPU vergleichen, was auf der GPU liegt: `(changed? [bild bild])`, `(changed? (Some bild))`, `(debounce (history bild :depth 2) 0.03)`. Das Modell hält auch dort an. Empfohlen bleibt `E-LIFT-02`.
+
+**Swap: zwei Fälle, die kein Text sagt, stehen jetzt in [[NR-60]].**
+
+- Ein Operator dieses Pakets ist ein ganzer Zweig eines `if`, und nach dem Swap steht dort derselbe oder ein anderer. Bisher bekam der neue die Zelle des alten, auch wenn beide Verschiedenes darin halten.
+- Der Swap legt ein zweites `hold-when` um ein `hold-when` oder nimmt es weg. Welches von beiden den gehaltenen Wert behält, sagt N38 nicht.
+
+An beiden hält das Modell an. Ändert ein Swap den Typ von `x` in `(changed? x)` oder den des Schlüssels in `added` und `removed`, hält es am Kasten `shapes` an, wie überall, wo eine Zelle ihren Typ wechselt ([[SWAP-11]]).
+
+**Was hinter einem Port steht.** Den Typ dessen, was ein Port liefert, sieht der Prüfer noch nicht. Kommt dort ein `Int` an, wo einer dieser Operatoren ein `Bool`, ein `Float` oder Events nimmt, oder trüge er Events in einen späteren Tick, hält das Modell im Lauf an, statt einen Wert zu geben oder abzustürzen.
+
+**Kleinigkeiten:**
+
+- Der Halt am Kasten `instances` aus Nachtrag 2 gilt für die Operatoren des neuen Kapitels, nicht für `pulse-every` und `prev`. Dort fehlt die Warnung `W-ZUSTAND-01`, wie schon bisher.
+- Eine Zahl hinter `:max-dt`, die so klein ist, dass sie zur Dauer 0 wird, etwa `0.0000000000001`, macht `tick-dt` zu null. Einen Kehrwert hat es dann nicht; wer dort `tick-rate` liest, für den hält das Modell an.
+- Im alten Korpus wird `40-modell` Zeile 31, `(> (age maske) 0.5)`, noch nicht `E-TYP-09`, wie oben unter Karte 3 A steht. Das Modell hält davor an `age` an, das erst das Paket „Geräte und Ausgänge“ bringt.
+- `E-ZUSTAND-01` für diese Operatoren im `for-each` über Events (Z2) meldet das Modell nicht; es hält dort an, wie bei einem `prev` ([[EACH-31]]).
+- `smooth` und was in `Duration` zählt lesen `tick-dt`, ohne dass der Text es zeigt. Welche Rate das ist, sagt kein Text; den Hinweis auf teure Rechnungen in jedem Tick ([[INCR-28]]) leitet das Modell daraus nicht ab.

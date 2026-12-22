@@ -384,7 +384,7 @@ def written_out(text, trees):
         if not isinstance(node, Seq):
             return node
         head = built_in(node, facts)
-        whole = Seq(node.open, tuple(over(item, around + (head == 'hold-when')) for item in node.items), node.line, node.path)
+        whole = Seq(node.open, tuple(over(item, around + 'v' if head == 'hold-when' else around) for item in node.items), node.line, node.path)
         return head in REWRITES and REWRITES[head](whole, around) or whole
 
     def settled(node, path):
@@ -392,7 +392,7 @@ def written_out(text, trees):
         if not isinstance(node, Seq):
             return Atom(node.text, node.line, path)
         return Seq(node.open, tuple(settled(item, path + (i,)) for i, item in enumerate(node.items)), node.line, path)
-    out = type(trees)(settled(over(tree, 0), tree.path) for tree in trees)
+    out = type(trees)(settled(over(tree, 'v'), tree.path) for tree in trees)
     out.modules = trees.modules
     out.modules.forced[:] = [(code, moved[place], word, m) for code, place, word, m in out.modules.forced]
     return out

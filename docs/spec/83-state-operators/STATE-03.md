@@ -19,9 +19,33 @@ Satz N3 zu P2 ([[ADR-0113]]). Zustand steht in einem GPU-Körper nur in einem `f
   (for-each [p ps] (if (rising (< 2 t)) 1.0 0.0)))
 ```
 
+```fuga clean value=gpu<0.0|0.0>,gpu<0.0|0.0>,gpu<1.0|1.0>
+(let [t (+ (prev t 0) 1)
+      ps (pool Float :capacity 2 :init (fn [i] 0.5))]
+  (for-each [p ps] (if (falling (< t 3)) 1.0 0.0)))
+```
+
+```fuga clean value=gpu<0.0|0.0>,gpu<0.0|0.0>,gpu<1.0|1.0>
+(let [t (+ (prev t 0) 1)
+      ps (pool Float :capacity 2 :init (fn [i] 0.5))]
+  (for-each [p ps] (if (changed? (< t 3)) 1.0 0.0)))
+```
+
+```fuga clean value=gpu<0.0|0.0>,gpu<0.0|0.0>,gpu<1.0|1.0>
+(defenum Farbe (Nass) (Trocken))
+(let [t (+ (prev t 0) 1)
+      ps (pool Float :capacity 2 :init (fn [i] 0.5))]
+  (for-each [p ps] (if (became? (if (< t 3) (Nass) (Trocken)) Trocken) 1.0 0.0)))
+```
+
 ```fuga clean value=gpu<1.0|1.0>,gpu<0.0|0.0>
 (let [ps (pool Float :capacity 2 :init (fn [i] 0.5))]
   (for-each [p ps] (if (first?) 1.0 0.0)))
+```
+
+```fuga clean value=gpu<1.0|1.0>,gpu<0.0|0.0>,gpu<1.0|1.0>
+(let [ps (pool Float :capacity 2 :init (fn [i] 0.5))]
+  (for-each [p ps] (if (pulse-every 2) 1.0 0.0)))
 ```
 
 ```fuga clean value=gpu<0.5|0.5>,gpu<0.5|0.5>

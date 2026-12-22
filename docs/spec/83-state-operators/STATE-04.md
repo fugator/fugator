@@ -64,7 +64,7 @@ Es nimmt ein `Bool`:
 ## Modell
 
 ```python
-@state_operator(Signature('rising', [BOOL], {}, BOOL, {}), 'hält die vorige Bedingung', not_lifted)
+@state_operator(Signature('rising', [BOOL], {}, BOOL, {}), 'hält die vorige Bedingung')
 def step_rising(before, node, run, c):
     return c and before is False, c
 ```

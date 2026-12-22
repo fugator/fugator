@@ -10,6 +10,7 @@ needs:
   - "[[54-types]]"
   - "[[63-transitions]]"
   - "[[66-gpu]]"
+  - "[[69-swap]]"
   - "[[70-modules]]"
   - "[[71-incremental]]"
   - "[[73-library]]"
@@ -25,6 +26,9 @@ Jeder dieser Operatoren lässt sich in Fuga selbst schreiben, aus `prev`, `if`, 
 STATE = 'state'           # the name of the cell an operator of this chapter has at the place of its call
 
 
+UNPLACED.append(STATE)
+
+
 def activated(step, node, run, *values):
     """One activation of an operator with state. step(before, node, run, *values) gives its value and what its cell
     holds then, from what it held: None at the first activation and after a reset."""
@@ -36,7 +40,7 @@ def activated(step, node, run, *values):
 def state_operator(sig, what, check=None):
     """An operator of the library with state: its signature, what its cell holds, in words, and what the checker asks
     of a call besides. What stands under it computes one activation (activated); its values are those of the
-    positional arguments, then those of the named ones in the order of the signature."""
+    positional arguments, then that of the named one."""
     def operator(step):
         @scanner(sig.name)
         def scan_state(node, scope, owner, facts):
@@ -54,31 +58,73 @@ def state_operator(sig, what, check=None):
 
         @form(sig.name)
         def eval_state(node, env, run):
-            n = 1 + len(sig.positional)
-            named = {word.text: v for word, v in zip(node.items[n::2], node.items[n + 1::2])}
-            return activated(step, node, run, *[evaluate(e, env, run) for e in node.items[1:n] + tuple(named[word] for word in sig.named)])
+            n = 1 + len(sig.positional)                       # behind them the word of the named argument, where there is one, and its value
+            given = [evaluate(e, env, run) for e in node.items[1:n] + node.items[n + 1:]]
+            types = sig.positional + [typ for typ, default in sig.named.values()]
+            return activated(step, node, run, *[taken(value, typ, node) for value, typ in zip(given, types)])
         return step
     return operator
 
 
-def not_lifted(node, t):
-    """Over a raster, also one with no dimension, an operator with state is E-LIFT-02 (GPU-31, STATE-07)."""
-    for x in node.items[1:2]:
-        typ = t.types[x.path]
-        t.known(typ, lambda: (is_raster(seen(typ, t)) or shown(x, t.facts) in (0, 2, 3)) and t.report(
-            'E-LIFT-02', node.line, f'{node.items[0].text} über einem Raster; ein Operator mit Zustand wird nicht geliftet'))
+def stop(value, node):
+    """The type of what a port gives the checker does not see, nor events or a raster behind a call (boxes signatures
+    in 20-expressions and raster-signatures in 67-rasters)."""
+    not_modelled('raster-signatures' if isinstance(value, Raster) else 'signatures',
+                 f'{node.items[0].text} in Zeile {node.line} mit {show_value(value)}')
+
+
+def taken(value, typ, node):
+    """An argument, once it is a value of the type its parameter names. A type variable takes any value but events,
+    which live for one tick (PREV-13)."""
+    if typ.name in KINDS:
+        fits = type(value) is KINDS[typ.name]
+    elif typ.name in ('List', 'Events'):
+        fits = isinstance(value, Items if typ.name == 'List' else Events)
+    else:
+        fits = not isinstance(value, Events)
+    return value if fits else stop(value, node)
 ```
 
-Wo der Text das Raster nicht zeigt, hält das Modell im Lauf an, wie überall, wo ein Raster an eine Stelle kommt, an der eines ein Fehler ist (Kasten `raster-signatures` in [[67-rasters]]).
+Was ein Port liefert, dessen Typ der Prüfer nicht sieht, und was hinter einem Aufruf steht, prüft das Modell so erst im Lauf (Kasten `signatures` in [[20-expressions]]); ein Raster, das der Text nicht zeigt, hält es ebenso an (Kasten `raster-signatures` in [[67-rasters]]):
 
-`changed?` und `debounce` vergleichen Werte auf der CPU. Über einem Pool auf der GPU hält das Modell an ([[NR-121]]):
+```fuga clean open=signatures ticks=2
+(defisland ohr :tick 60
+  :out [(n Int :init 0)]
+  (send 1 -> n))
+(rising (port ohr n))
+```
 
-```python
-def on_the_cpu(node, t):
-    """What changed? and debounce compare lies on the CPU (STATE-07); over a pool on the GPU the text is silent."""
-    not_lifted(node, t)
-    if any(shown(x, t.facts) == 'pool' for x in node.items[1:2]):
-        leave_open(t.facts, 'NR-121', f'{node.items[0].text} über einem Pool auf der GPU in Zeile {node.line}')
+```fuga clean open=signatures ticks=2
+(defisland ohr :tick 60
+  :out [(n Int :init 0)]
+  (send 1 -> n))
+(gather true (port ohr n))
+```
+
+```fuga clean open=signatures ticks=2
+(defisland ohr :tick 60
+  :out [(beat (Events Int))]
+  (send 1 -> beat))
+(let [f (fn [x] x)]
+  (history (f (port ohr beat)) :depth 2))
+```
+
+```fuga clean open=signatures ticks=2
+(defisland ohr :tick 60
+  :out [(beat (Events Int))]
+  (send 1 -> beat))
+(removed (port ohr beat) :key (fn [x] x))
+```
+
+```fuga clean open=raster-signatures size=2x1
+(defop neu [(xs (List a))] -> Bool
+  (match (first xs) ((Some x) (changed? x)) ((None) false)))
+(neu [(generate (rel 1.0) (fn [p] 1.0))])
+```
+
+```fuga clean open=raster-signatures
+(let [ps (pool Float :capacity 2 :init (fn [i] 0.5))]
+  (match (Some (count ps)) ((Some n) (rising (< n 3))) ((None) false)))
 ```
 
 Was eine Liste anlegt oder über eine rechnet, ist nicht klein ([[INCR-07]]):
@@ -86,6 +132,15 @@ Was eine Liste anlegt oder über eine rechnet, ist nicht klein ([[INCR-07]]):
 ```python
 LOOPS.extend(('added', 'removed', 'history', 'gather'))
 ```
+
+```pycon
+>>> report('(let [xs [1 2]] (count (added xs :key (fn [x] x))))')
+L S S S  [1 2]
+L L L L  (count (added xs :key (fn [x] x)))
+L L L L  (added xs :key (fn [x] x))
+```
+
+Zustand läuft mit seinem Kontext, auch wenn sich die Argumente nicht ändern ([[INCR-23]]).
 
 ## Was für alle gilt
 
@@ -107,7 +162,7 @@ TICK_READS.append(lambda facts: [(node, 'tick-dt') for node, what in facts.notes
                             if node.items[0].text in TIMED + ('smooth',)])
 ```
 
-Derselbe Operator mit Zustand in mehreren Zweigen sind mehrere Instanzen, und `check` warnt ([[EACH-34]]). Die Warnung gibt das Modell für keinen Operator; wie bei einem `defop` ([[DEFOP-04]]) hält es an, wo einer dieser Operatoren an mehr als einer Stelle steht und eine davon in einem Zweig liegt (Kasten `instances` in [[52-defop]]):
+Derselbe Operator mit Zustand in mehreren Zweigen sind mehrere Instanzen, und `check` warnt ([[EACH-34]]). Die Warnung gibt das Modell für keinen Operator; wie bei einem `defop` ([[DEFOP-04]]) hält es an, wo einer der Operatoren dieses Kapitels an mehr als einer Stelle steht und eine davon in einem Zweig liegt (Kasten `instances` in [[52-defop]]). An `pulse-every` und `prev` hält es nicht an; dort fehlt die Warnung, wie bisher:
 
 ```fuga clean open=instances
 (let [t (+ (prev t 0) 1)]

@@ -47,6 +47,13 @@ Ein `hold-when` in einem anderen hält für sich:
   (hold-when (< 1 t) (hold-when (= (mod t 2) 0) t :init 9) :init 0))
 ```
 
+Ein `prev` mit `:reset` darin steht für sein `if` ([[PREV-15]]); hier wird `n` in Tick 3 zurückgesetzt und bleibt ab Tick 5 stehen:
+
+```fuga clean value=1,2,1,2,2,2
+(let [t (+ (prev t 0) 1)]
+  (hold-when (< t 5) (let [n (+ (prev n 0 :reset (= t 3)) 1)] n) :init 0))
+```
+
 Eine Zelle, die `k` anlegt, liegt in dem Zweig, und ein Bild geht wie eine Zahl; so hält `16-abend` das Bild des letzten Akts:
 
 ```fuga clean value=2x1[0.0;0.0],2x1[2.0;2.0],2x1[2.0;2.0] size=2x1
@@ -73,6 +80,12 @@ Befunde stehen dort, wo der Text steht. Die Bedingung ist ein `Bool` ([[IF-04]])
   (hold-when (< 2 t) 0.5 :init 0))
 ```
 
+```fuga finding=E-NAME-07@3
+(use time :as c)
+(hold-when true
+  (if (c/rising true) 1 2) :init 0)
+```
+
 Der Kopf ist ein Name wie die der Bibliothek; eine Bindung verdeckt ihn ([[LET-11]]):
 
 ```fuga clean value=3
@@ -83,13 +96,17 @@ Der Kopf ist ein Name wie die der Bibliothek; eine Bindung verdeckt ihn ([[LET-1
 ## Modell
 
 ```python
-def held(node, around=0):
+HELD = ' von hold-when'    # what the name of its cell ends with
+
+
+def held(node, around=None):
     """(hold-when c k :init start) as (let [v (if c k (prev v start))] v); None where it is written otherwise. The name
-    has a space in it, so no text writes it (READ-01), and says how many hold-when stand around, so none hides another."""
+    has a space in it, so no text writes it (READ-01), and says by its letters how many hold-when stand around, so none
+    hides another."""
     if len(node.items) != 5 or text_of(node.items[3]) != ':init':
         return None
     c, k, _, start = node.items[1:]
-    v = f'v{around} von hold-when'
+    v = f'{around}{HELD}'
 
     def form(opened, *items):
         return Seq(opened, tuple(Atom(i, node.line, node.path) if isinstance(i, str) else i for i in items), node.line, node.path)

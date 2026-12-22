@@ -71,8 +71,8 @@ def step_history(before, node, run, x, depth):
 def kept_events(facts):
     """changed?, debounce and history keep their value for a later tick, as a prev does (PREV-13)."""
     heads = island_heads(facts.top)
-    for node, what in facts.notes.get('state-calls', []):
-        if node.items[0].text in ('changed?', 'debounce', 'history') and len(node.items) > 1 and has_events(node.items[1], facts, heads) is True:
+    for node, x in over(facts, 'changed?', 'debounce', 'history'):
+        if has_events(x, facts, heads) is True:
             yield Finding('E-ZUSTAND-01', node.line, f'{node.items[0].text} trüge Events in einen späteren Tick; Events leben einen Tick. '
                                                      'Sammle sie mit gather.')
 ```

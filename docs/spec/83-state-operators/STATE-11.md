@@ -39,6 +39,14 @@ Ein Element, das nach einer Pause wiederkommt, ist neu:
   (added (if (< t 2) [(Gast :nr 7 :x 0.0)] [(Gast :nr 7 :x 1.0)]) :key (fn [g] g.nr)))
 ```
 
+Gibt der Schlüssel nach einem Swap einen anderen Typ, sagt E17, was mit der Zelle wird ([[SWAP-11]]):
+
+```fuga clean open=shapes ticks=3
+(let [xs (added [1] :key (fn [x] x))] xs)
+;; === swap 2
+(let [xs (added [1] :key (fn [x] "eins"))] xs)
+```
+
 ## Modell
 
 Die Zelle hält je Element sein Zeichen und seinen Wert: den Schlüssel und den Rang unter den Gleichen ([[STATE-14]]).
@@ -65,4 +73,7 @@ def without(ones, others):
 def step_added(before, node, run, xs, f):
     now = named_elements(xs, f, node, run)
     return without(now, now if before is None else before), now
+
+
+SHAPED.update({'added': 3, 'removed': 3})     # their cells hold what :key gives
 ```

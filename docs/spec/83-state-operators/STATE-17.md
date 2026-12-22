@@ -11,7 +11,7 @@ decisions:
 
 > Stehen in einem `and` ein Ausdruck h und ein `(not g)`, und wird der eine aus dem anderen, wenn man Namen `x` durch `(prev x s)` ersetzt, mit einem `s`, das nicht `x` ist, gibt `check` den Hinweis `W-HINWEIS-21`.
 
-Satz N17 zu W3 ([[ADR-0113]]), aus B1 Regel 4: „Für von Hand geschriebene Kanten mit festem Startwert gibt es einen Lint.“ Mit einem festen Startwert feuert die Kante beim ersten Mal, wenn die Bedingung schon gilt. Der Hinweis nennt `rising`, `falling` und `became?` und den Ort: neben der Bindung des Namens, denn in einem Zweig liest `(prev c false)` den vorigen äußeren Tick ([[EVERY-04]]), `(rising c)` den vorigen Lauf des Zweigs.
+Satz N17 zu W3 ([[ADR-0113]]), aus B1 Regel 4: „Für von Hand geschriebene Kanten mit festem Startwert gibt es einen Lint.“ „Der eine aus dem anderen“ meint h und g, nicht h und `(not g)`: Aus `c` wird `(prev c false)`, oder umgekehrt. Mit einem festen Startwert feuert die Kante beim ersten Mal, wenn die Bedingung schon gilt. Der Hinweis nennt `rising`, `falling` und `became?` und den Ort: neben der Bindung des Namens, denn in einem Zweig liest `(prev c false)` den vorigen äußeren Tick ([[EVERY-04]]), `(rising c)` den vorigen Lauf des Zweigs.
 
 ```fuga finding=W-HINWEIS-21@2 value=false,false,true,false
 (let [t (+ (prev t 0) 1)
@@ -85,10 +85,16 @@ Kein Hinweis, wo nichts ersetzt ist, wo etwas anderes abweicht, und an einem Fel
   (and p.an (not (prev p.an false))))
 ```
 
-Auch wo ein `and` des Programms den Namen trägt, meint er nicht die Form:
+Wo ein `and` oder ein `not` des Programms den Namen trägt, meint er nicht das der Sprache:
 
 ```fuga clean value=false,true
 (defop and [(a Bool) (b Bool)] -> Bool (not b))
+(let [c true]
+  (and c (not (prev c false))))
+```
+
+```fuga clean value=false,true
+(defop not [(a Bool)] -> Bool a)
 (let [c true]
   (and c (not (prev c false))))
 ```
@@ -97,16 +103,15 @@ Auch wo ein `and` des Programms den Namen trägt, meint er nicht die Form:
 
 ```python
 def looks_back(a, b):
-    """How often a name x of a is a (prev x s) in b, with an s that is not x; None where b differs from a in anything
-    else."""
+    """Is a name x of a a (prev x s) in b, with an s that is not x? None where b differs from a in anything else."""
     if text_of(a) == text_of(b):
-        return 0
+        return False
     if is_name(a):
         back = is_call(b) and [text_of(i) for i in b.items[:2]] == ['prev', a.text] and len(b.items) == 3
-        return 1 if back and text_of(b.items[2]) != a.text else None
+        return True if back and text_of(b.items[2]) != a.text else None
     if isinstance(a, Seq) and isinstance(b, Seq) and a.open == b.open and len(a.items) == len(b.items):
         found = [looks_back(x, y) for x, y in zip(a.items, b.items)]
-        return None if None in found else sum(found)
+        return None if None in found else any(found)
     return None
 
 
@@ -118,7 +123,7 @@ def edge(a, b):
 @rule('STATE-17')
 def edges_by_hand(facts):
     for node in calls_of(facts, lambda head: head == 'and'):
-        negated = [e.items[1] for e in node.items[1:] if is_call(e) and e.items[0].text == 'not' and len(e.items) == 2]
+        negated = [e.items[1] for e in node.items[1:] if is_call(e) and built_in(e, facts) == 'not' and len(e.items) == 2]
         if any(edge(h, g) for h in node.items[1:] for g in negated):
             yield Finding('W-HINWEIS-21', node.line, 'eine Kante von Hand mit festem Startwert feuert auch beim ersten Mal; '
                           'nimm rising, falling oder became? neben der Bindung des Namens, und (or (entered?) …), wo die Entstehung zählen soll')

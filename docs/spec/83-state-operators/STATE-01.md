@@ -53,6 +53,5 @@ Ein eigener Operator desselben Namens verdeckt den der Bibliothek ([[DEFOP-08]])
 STATE_NAMES = {'rising', 'falling', 'changed?', 'added', 'removed', 'first?', 'time-true', 'since-enter', 'smooth', 'debounce', 'history',
                'gather', 'pulse-every', 'pulse-rate', 'ease-in', 'ease-out', 'ease-in-out'}
 LIBRARY_MODULES['core'].update(STATE_NAMES)
-LIBRARY_NAMES.extend(sorted(STATE_NAMES - set(LIBRARY_NAMES)))
 IN_NO_MODULE.extend(['became?', 'hold-when'])
 ```

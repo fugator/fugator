@@ -50,3 +50,11 @@ Macht ein Swap die Tiefe größer, gibt es für die neuen Plätze keine Werte; a
       h (history t :depth 2)]
   h)
 ```
+
+Ändert er den Typ der Werte, sagt E17, was mit der Zelle wird ([[SWAP-11]]):
+
+```fuga clean open=shapes ticks=3
+(let [h (history 1 :depth 2)] h)
+;; === swap 2
+(let [h (history 1.5 :depth 2)] h)
+```

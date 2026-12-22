@@ -42,5 +42,6 @@ Auf oberster Ebene ist es der erste Tick:
 ```python
 @state_operator(Signature('first?', [], {}, BOOL, {}), 'hält, ob der Kontext schon lief')
 def step_first(before, node, run):
-    return before is None, True
+    first = before is None
+    return first, first
 ```

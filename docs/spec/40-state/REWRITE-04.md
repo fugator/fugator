@@ -41,6 +41,13 @@ Der Startwert ist Pflicht, und das Wort davor auch:
   (hold-when (< 2 t) t :init 0 1))
 ```
 
+Bindet ein `let` in ihm das Wort, meint es dort die Bindung ([[LET-11]]), gleich was dahinter steht:
+
+```fuga finding=E-AUFRUF-01@2
+(hold-when
+  (let [hold-when (fn [a b] (= a b))] (hold-when 1 2 :init 0)) 1 :init 0)
+```
+
 In einer Pipe steht `hold-when` nicht, wie jede Form außer `for-each` ([[DEFOP-32]]):
 
 ```fuga finding=E-FORM-03@1

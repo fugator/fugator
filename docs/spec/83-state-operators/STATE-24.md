@@ -50,6 +50,13 @@ Gemischt wird alles, was `Lerp` hat ([[FADE-19]], [[LIB-40]]); anderes ist `E-TY
 (smooth true 0.1)
 ```
 
+```fuga clean open=signatures ticks=2
+(defisland ohr :tick 60
+  :out [(n Int :init 0)]
+  (send 1 -> n))
+(smooth (port ohr n) 0.1)
+```
+
 Die Zeit ist eine Zahl in Sekunden, keine Dauer, und sie ist Pflicht:
 
 ```fuga finding=E-TYP-09@1
@@ -71,12 +78,14 @@ Die Zeit ist eine Zahl in Sekunden, keine Dauer, und sie ist Pflicht:
 ```python
 def mixes(node, t):
     """What smooth gives over a raster only the library knows (as with mix, LIB-29)."""
-    typ = t.types.get(node.path, ANY) if len(node.items) < 2 else t.types[node.items[1].path]
+    typ = t.facts.notes['instantiated'][node.path]['t']
     t.known(typ, lambda: is_raster(seen(typ, t)) and leave_open(t.facts, 'library', f'smooth über einem Raster in Zeile {node.line}'))
 
 
 @state_operator(Signature('smooth', [Con('t'), FLOAT], {}, Con('t'), {'t': Con('t')}, [('Lerp', 't')]), 'hält das vorige Ergebnis', mixes)
 def step_smooth(before, node, run, x, t):
+    if not isinstance(x, (float, Vector, Color, Record, Case)):    # what has Lerp; the type of what a port gives the checker does not see
+        stop(x, node)
     if before is None or t <= 0.0 or same_bits(before[0], x):      # STATE-25, STATE-26, STATE-27
         return x, (x,)
     open_question('NR-77', f'exp in smooth in Zeile {node.line}')

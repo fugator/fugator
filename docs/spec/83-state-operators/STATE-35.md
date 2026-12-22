@@ -45,8 +45,7 @@ Ohne Rate ist es ein Argument zu wenig:
 ```python
 @rule('STATE-35')
 def rate_in_text(facts):
-    for node, what in facts.notes.get('state-calls', []):
-        for hz in node.items[1:2]:
-            if node.items[0].text == 'pulse-rate' and not above_zero(hz):
-                yield Finding('E-FORM-03', node.line, f'die Rate von pulse-rate ist eine Zahl über 0 im Text, nicht {text_of(hz)}')
+    for node, hz in over(facts, 'pulse-rate'):
+        if not above_zero(hz):
+            yield Finding('E-FORM-03', node.line, f'die Rate von pulse-rate ist eine Zahl über 0 im Text, nicht {text_of(hz)}')
 ```

@@ -75,7 +75,7 @@ Liegt ein Bild in der Zelle, beginnt es neu:
 ## Modell
 
 ```python
-def reset_reader(node, around=0):
+def reset_reader(node, around=None):
     """(prev x start :reset c) as (if c start (prev x start)); None where it is written otherwise."""
     if len(node.items) != 5 or text_of(node.items[3]) != ':reset':
         return None

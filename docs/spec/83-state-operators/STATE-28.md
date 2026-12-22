@@ -58,7 +58,6 @@ Mit t höchstens 0 ist es immer x:
 0.0625 trägt eine `Float` genau. In einer Island mit 48 Ticks in der Sekunde sind das drei Ticks, und dann schaltet es im dritten nach der Änderung um:
 
 ```pycon
->>> facts = 'the time so far, in units: three ticks of 1/48 second'
 >>> three = Duration(3 * SECOND // 48)
 >>> at_least(three, 0.0625), at_least(three, 0.06250000745058060), at_least(NO_TIME, 0.0), at_least(NO_TIME, -1.0)
 (True, False, True, True)
@@ -95,8 +94,9 @@ def at_least(span, t):
 
 
 @state_operator(Signature('debounce', [Con('a'), FLOAT], {}, Con('a'), {'a': Con('a')}, function='E-FUNKTION-02'),
-                'hält den vorigen Wert und seit wann er steht', on_the_cpu)
+                'hält den vorigen Wert und seit wann er steht')
 def step_debounce(before, node, run, x, t):
+    compared(x, node)
     last, stood, result = before or (x, NO_TIME, x)
     stood = longer(stood, node, run) if before and same_bits(last, x) else NO_TIME
     result = x if before is None or at_least(stood, t) else result

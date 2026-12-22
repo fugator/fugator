@@ -48,6 +48,20 @@ Eine Funktion steht in keiner Zelle ([[FN-27]]):
 (changed? (fn [x] (+ x 1.0)))
 ```
 
+Ändert ein Swap den Typ von `x`, sagt E17, was mit der Zelle wird ([[SWAP-11]]):
+
+```fuga clean open=shapes ticks=3
+(let [b (changed? 1)] b)
+;; === swap 2
+(let [b (changed? "a")] b)
+```
+
+```fuga clean value=false,false,true ticks=3
+(let [b (changed? 1)] b)
+;; === swap 2
+(let [b (changed? 2)] b)
+```
+
 NaN rechnet das Modell nicht (Kasten `non-finite` in [[20-expressions]]). Nach dem Satz gibt ein `x`, das 1.0, NaN, NaN, 2.0 ist, falsch, wahr, falsch, wahr: `changed?` behält den Wert, den `x` wirklich hatte. Mit einem `prev` geschrieben wäre es falsch, wahr, wahr, wahr, denn eine Zelle nimmt kein NaN an (kern 4.1 Nr. 8).
 
 ```fuga clean open=non-finite ticks=2
@@ -63,7 +77,26 @@ def same_bits(a, b):
     return repr(a) == repr(b)
 
 
-@state_operator(Signature('changed?', [Con('a')], {}, BOOL, {'a': Con('a')}, function='E-FUNKTION-02'), 'hält den vorigen Wert', on_the_cpu)
+def with_gpu(value):
+    """Is the value one on the GPU, or does a list or a case hold one? In a record the model knows no such type (box library)."""
+    parts = value.payload if isinstance(value, Case) else value if isinstance(value, Items) else ()
+    return isinstance(value, Raster) or isinstance(value, Pool) and value.gpu or any(with_gpu(v) for v in parts)
+
+
+def compared(x, node):
+    """What changed? and debounce compare lies on the CPU (STATE-07); elsewhere the text is silent (NR-121)."""
+    if isinstance(x, Raster):
+        stop(x, node)
+    if with_gpu(x):
+        open_question('NR-121', f'{node.items[0].text} in Zeile {node.line} über einem Wert, in dem einer der GPU steckt')
+    return x
+
+
+@state_operator(Signature('changed?', [Con('a')], {}, BOOL, {'a': Con('a')}, function='E-FUNKTION-02'), 'hält den vorigen Wert')
 def step_changed(before, node, run, x):
+    compared(x, node)
     return before is not None and not same_bits(before[0], x), (x,)
+
+
+SHAPED['changed?'] = 1    # its cell holds x, and its value is a Bool
 ```
