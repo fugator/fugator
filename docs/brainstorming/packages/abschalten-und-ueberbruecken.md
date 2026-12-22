@@ -220,3 +220,9 @@ Beide kommen zusammen; keine ändert die Antworten der anderen.
 
 1. K1 „Wie soll ein überbrückter Knoten im Text stehen?“ mit A, B und C.
 2. K2 „Was soll der zweite Klick auf den Knoten tun?“ mit A und B.
+
+## Nachtrag vom 22.12.2026, 19:55 UTC: Antwort auf Karte 1
+
+Die beiden Karten gingen am 22.12.2026 kurz nach 19:40 UTC an Johannes, zum Stand des Dokuments bei 9ba3027. Eine erste Fassung mit Code in den Antworten wurde vorher ohne Antwort zurückgezogen; Fragen und Antworten waren dieselben. „Hülle“ heißt auf den Karten „Klammer“.
+
+**Karte 1 (K1).** Frage: „Du überbrückst zoom im Klangbild: Wie soll das im Text stehen?“ Johannes hat um 19:54:24 UTC „A: Klammer mit bypass“ gewählt, die Empfehlung. Die Antwort sagte weiter: „Um zoom kommt eine Klammer mit bypass true. Die Kette bleibt, false schaltet wieder ein, und die Balken behalten ihr Gedächtnis, getippt oder geklickt.“ Damit gelten für den Bau S1 bis S7, wie sie unter K1 stehen, und mit ihnen die Ausnahmen R1 und R2. Die einzelnen Sätze standen nicht auf der Karte; sie entscheidet Johannes mit dem Merge.
