@@ -15,11 +15,35 @@ use super::later::Later;
 use super::types::{Number, ShapeKind, Type};
 use super::{Checker, Given, Node, UNSEEN};
 use crate::Finding;
+use crate::op::Op;
 use crate::part::LIBRARY;
-use crate::scope::{Dimensions, RASTER_TYPES, Role};
+use crate::read::Item;
+use crate::scope::{Dimensions, GPU_BODIES, RASTER_TYPES, Role, Target};
 
 /// The reason to stop where an operator computes for each texel of a raster (RASTER-29).
-pub(super) const LIFTED: &str = "lifting";
+const LIFTED: &str = "lifting";
+
+/// The reason to stop at a cell that holds a raster (RASTER-57 to RASTER-60).
+const IN_A_CELL: &str = "rasters in a cell";
+
+/// Where the type of an expression comes from.
+#[derive(Default)]
+struct Origin {
+    /// Each a node of that type.
+    leaves: Vec<(usize, Source)>,
+    /// An operator, an `if` or a `prev` makes the types of several of them one, or asks for a number.
+    joined: bool,
+}
+
+/// What a node is that gives an expression its type.
+#[derive(Clone, Copy)]
+enum Source {
+    Literal,
+    /// A name that a `let` binds to this expression, or a parameter.
+    Name(usize),
+    /// A call of a `fn`.
+    Call,
+}
 
 impl Checker<'_, '_> {
     /// `(rel k)` and `(vox x y z)`: a size of two or of three dimensions (RASTER-04), from a
@@ -152,15 +176,15 @@ impl Checker<'_, '_> {
             (direction, dimensions),
             (Some("x" | "y"), _) | (Some("z"), 0 | 3)
         );
-        match kind {
-            // The vector as a whole is one of the library (LIB-30).
-            Some(_) if direction.is_none() => self.open.get_or_insert(LIBRARY),
-            Some(kind) if known && fields.next().is_none() => {
-                let group = self.numbers.lent(kind);
-                return Some(Given::Typed(Type::Number(group)));
-            }
-            _ => self.open.get_or_insert(RASTER_TYPES),
-        };
+        if let Some(kind) = kind
+            && known
+            && fields.next().is_none()
+        {
+            return Some(Given::Typed(Type::Number(self.numbers.lent(kind))));
+        }
+        // The vector as a whole is one of the library (LIB-30).
+        let vector = kind.is_some() && direction.is_none();
+        self.unstated(if vector { LIBRARY } else { RASTER_TYPES });
         Some(Given::Spoiled(None))
     }
 
@@ -190,14 +214,28 @@ impl Checker<'_, '_> {
         self.types.as_raster(of).is_some()
     }
 
-    /// Stops where one of these arguments of a call is a raster: an operator computes for each texel
-    /// then, a `fn` does not (RASTER-31).
-    pub(super) fn raster_among(&mut self, args: &[Given], reason: &'static str) {
+    /// Stops where one of these arguments of an operator is a raster: it computes for each texel then
+    /// (RASTER-29, RASTER-31).
+    pub(super) fn lifted(&mut self, args: &[usize]) {
+        for &arg in args {
+            let raster = match self.known[arg].given {
+                Given::Typed(of) => self.is_raster(of),
+                // It has no type, such as a name on a circle, but the text may show that it is one.
+                _ => self.scoped.shown_raster(self.tree, arg).is_some(),
+            };
+            if raster {
+                self.unstated(LIFTED);
+            }
+        }
+    }
+
+    /// Stops where one of these arguments of a call of a `fn` is a raster (RASTER-31).
+    pub(super) fn raster_among(&mut self, args: &[Given]) {
         for arg in args {
             if let Given::Typed(of) = *arg
                 && self.is_raster(of)
             {
-                self.unstated(reason);
+                self.unstated(RASTER_TYPES);
             }
         }
     }
@@ -209,15 +247,17 @@ impl Checker<'_, '_> {
         line: u32,
         same_line: bool,
     ) -> bool {
-        let Given::Typed(of) = self.now(self.known[condition].given) else {
-            return false;
-        };
-        if !self.is_raster(of) {
-            return false;
-        }
-        // The model sees a raster only where the text shows it.
-        if !same_line || !self.scoped.shows_raster(self.tree, condition) {
-            self.unstated(RASTER_TYPES);
+        let shown = self.scoped.shown_raster(self.tree, condition).is_some();
+        match self.now(self.known[condition].given) {
+            Given::Typed(of) if self.is_raster(of) => {
+                // The model sees a raster only where the text shows it.
+                if !same_line || !shown {
+                    self.unstated(RASTER_TYPES);
+                }
+            }
+            // It has no type, such as a name on a circle, but the text shows that it is a raster.
+            Given::Spoiled(_) if shown => self.passed_over = true,
+            _ => return false,
         }
         self.findings.push(Finding {
             code: "E-LIFT-01".to_string(),
@@ -228,28 +268,27 @@ impl Checker<'_, '_> {
 
     /// Two expressions whose types must fit together: where one is a raster, the model computes on
     /// only where the text shows two of the same dimensions with texels alike.
-    pub(super) fn beside(&mut self, a: usize, b: usize) {
+    pub(super) fn beside(&mut self, a: usize, b: usize, cell: bool) {
         if !self.places.is_empty() {
-            self.later.push(Later::Beside { a, b });
+            self.later.push(Later::Beside { a, b, cell });
         }
     }
 
-    pub(super) fn beside_a_raster(&mut self, a: usize, b: usize) {
-        let mut rasters = [a, b]
-            .into_iter()
-            .filter_map(|k| self.known[k].given.any_type());
-        let types: Vec<Type> = rasters.by_ref().collect();
-        if !types.into_iter().any(|t| self.is_raster(t)) {
+    /// The same once the types are known. Two rasters alike may stand in the branches of an `if`;
+    /// what a cell with one does, the engine does not compute yet.
+    pub(super) fn beside_a_raster(&mut self, a: usize, b: usize, cell: bool) {
+        let types = [a, b].map(|k| self.known[k].given.any_type());
+        if !types.into_iter().flatten().any(|t| self.is_raster(t)) {
             return;
         }
-        let shown = [a, b].map(|k| {
-            let shown = self.scoped.shows_raster(self.tree, k);
-            shown
-                .then(|| self.scoped.shown_texel(self.tree, k))
-                .flatten()
+        let [a, b] = [a, b].map(|k| {
+            let dimensions = self.scoped.shown_raster(self.tree, k)?;
+            Some((dimensions, self.scoped.shown_texel(self.tree, k)?))
         });
-        if shown[0].is_none() || shown[0] != shown[1] {
+        if a.is_none() || a != b {
             self.open.get_or_insert(RASTER_TYPES);
+        } else if cell {
+            self.open.get_or_insert(IN_A_CELL);
         }
     }
 
@@ -269,6 +308,142 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// Stops where the type of an argument of a form of rasters says more to the engine than to the
+    /// model. The model gives up what is open in the type of such an argument, as nothing else fixes
+    /// it there (box `raster-signatures`): a literal without a point is an `Int` then, whatever stands
+    /// beside it, and a name gets nothing from this use, nor this use from the name. By TYPE-02 and
+    /// NUM-08 they do; until #361 says so, the engine gives no answer that hangs on it.
+    pub(super) fn given_up(&mut self) {
+        let scoped = self.scoped;
+        for role in &scoped.roles {
+            match role {
+                Role::Rel(k) | Role::SizeOf(k) => self.given_up_at(*k),
+                Role::Vox(sides) => sides.iter().for_each(|&k| self.given_up_at(k)),
+                Role::Generate { size, delegate } => {
+                    self.given_up_at(*size);
+                    self.given_up_at(*delegate);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The same at one argument.
+    fn given_up_at(&mut self, arg: usize) {
+        let origin = self.origin(arg);
+        // Whether the model may lack a finding that hangs on the type of a name.
+        let mut hangs = false;
+        let mut lost = None;
+        for &(node, source) in &origin.leaves {
+            let given = self.now(self.known[node].given).any_type();
+            let float = match given {
+                Some(Type::Number(group)) if self.numbers.kind(group) == Some(Number::Float) => {
+                    Some(self.numbers.root(group))
+                }
+                _ => None,
+            };
+            let own = match source {
+                Source::Literal => {
+                    self.given_up[node] = matches!(given, Some(Type::Number(_)));
+                    // That it is a `Float` rests on what stands beside it.
+                    if float.is_some() {
+                        self.open.get_or_insert(RASTER_TYPES);
+                    }
+                    continue;
+                }
+                Source::Name(expression) => self.by_itself(expression),
+                Source::Call => false,
+            };
+            self.given_up[node] = given == Some(Type::String);
+            hangs |= !own || origin.joined;
+            if !own {
+                lost = lost.or(float);
+            }
+        }
+        // A literal that is a `Float` only as the name is one, or the name as the literal is.
+        if let Some(group) = lost
+            && self
+                .pointless
+                .iter()
+                .any(|&(_, _, of)| self.numbers.root(of) == group)
+        {
+            self.open.get_or_insert(RASTER_TYPES);
+        }
+        if hangs && !self.faults.is_empty() {
+            self.unstated(RASTER_TYPES);
+        }
+    }
+
+    /// Whether the expression of a name has its type whatever the uses of the name say.
+    fn by_itself(&mut self, expression: usize) -> bool {
+        let of = self.known[expression];
+        match (&self.scoped.roles[expression], self.now(of.given)) {
+            (Role::Param(_), _) => true,
+            (Role::Arg, _) => self.places.contains_key(&expression),
+            (_, Given::Typed(Type::Number(_))) => of.anchor.is_some(),
+            (_, Given::Typed(Type::Var(_))) => false,
+            (_, Given::Typed(_)) => !of.named && !of.applied,
+            _ => false,
+        }
+    }
+
+    /// Where the type of an argument comes from, unless a literal with a point says it.
+    fn origin(&self, arg: usize) -> Origin {
+        let scoped = self.scoped;
+        let mut origin = Origin::default();
+        let mut todo = vec![arg];
+        let mut seen = HashSet::new();
+        while let Some(node) = todo.pop() {
+            if self.known[node].pointed || !seen.insert(node) {
+                continue;
+            }
+            match &scoped.roles[node] {
+                Role::Body { body, .. }
+                | Role::Fn { body, .. }
+                | Role::ResetWhen { body, .. }
+                | Role::EveryWhen { body, .. } => todo.extend(body.last()),
+                Role::If {
+                    then, otherwise, ..
+                } => {
+                    origin.joined = true;
+                    todo.extend([then, otherwise]);
+                }
+                // What is written into the cell has its type too (PREV-12).
+                Role::Prev {
+                    target,
+                    start: Some(start),
+                } => {
+                    origin.joined = true;
+                    todo.push(*start);
+                    match *target {
+                        Target::Expression(k) => todo.push(k),
+                        Target::Name(used) => {
+                            let of = scoped.bindings[scoped.uses[used].binding].expression;
+                            origin.leaves.push((of, Source::Name(of)));
+                        }
+                    }
+                }
+                Role::Operator(op) if !op.gives_a_bool() && *op != Op::Modulo => {
+                    origin.joined = true;
+                    if let Item::Seq { children, .. } = &self.tree.nodes()[node].item {
+                        todo.extend(&children[1..]);
+                    }
+                }
+                Role::Name(used) => {
+                    let of = scoped.bindings[scoped.uses[*used].binding].expression;
+                    match scoped.roles[of] {
+                        Role::Fn { .. } => todo.push(of),
+                        _ => origin.leaves.push((node, Source::Name(of))),
+                    }
+                }
+                Role::Literal => origin.leaves.push((node, Source::Literal)),
+                Role::Apply(_) => origin.leaves.push((node, Source::Call)),
+                _ => {}
+            }
+        }
+        origin
+    }
+
     /// GPU-41: a `String` in a GPU body, once for each line that has it: the line of the
     /// expression, or that of the call in the GPU body through which it is reached.
     pub(super) fn strings_on_the_gpu(&mut self) {
@@ -278,11 +453,12 @@ impl Checker<'_, '_> {
         }
         let mut strings = Vec::new();
         for &id in &self.scoped.order {
+            let role = &self.scoped.roles[id];
             let given = self.now(self.known[id].given);
-            let bound = matches!(self.scoped.roles[id], Role::Arg | Role::Param(_));
-            if !bound && given == Given::Typed(Type::String) {
-                strings.push(id);
+            if matches!(role, Role::Arg | Role::Param(_)) || given != Given::Typed(Type::String) {
+                continue;
             }
+            strings.push(id);
         }
         strings.sort_unstable();
         let mut lines = BTreeSet::new();
@@ -296,6 +472,17 @@ impl Checker<'_, '_> {
                 }
                 Some(_) => {}
                 None => lines.extend(inside.map(|&id| self.line(id))),
+            }
+        }
+        // Where only the type of a name says that it is a `String`, the model does not see it where it
+        // gave that type up, nor always beside a finding of a type.
+        let named = |&id: &usize| !matches!(self.scoped.roles[id], Role::Literal);
+        if !lines.is_empty() {
+            if strings.iter().any(|&id| self.given_up[id]) {
+                self.unstated(RASTER_TYPES);
+            }
+            if !self.faults.is_empty() && strings.iter().any(named) {
+                self.unstated(GPU_BODIES);
             }
         }
         for line in lines {

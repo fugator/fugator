@@ -17,7 +17,7 @@ impl Checker<'_, '_> {
             self.unstated(NUMBER_OF_FINDINGS);
         }
         let given = self.condition(line, parts, same_line);
-        self.beside(parts[1], parts[2]);
+        self.beside(parts[1], parts[2], false);
         if let Given::Typed(of) = given {
             let code = "E-FUNKTION-01";
             self.later.push(Later::NoFunction { of, code, line });
@@ -48,7 +48,7 @@ impl Checker<'_, '_> {
         let before = (self.faults.len(), self.torn.len());
         match self.now(c.given) {
             Given::Typed(Type::Bool) => {}
-            Given::Typed(_) if self.lifted_condition(parts[0], line, same_line) => {}
+            _ if self.lifted_condition(parts[0], line, same_line) => {}
             Given::Typed(t @ Type::Var(_)) => {
                 self.unify(t, Type::Bool);
             }

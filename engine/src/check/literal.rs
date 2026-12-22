@@ -84,7 +84,11 @@ impl Checker<'_, '_> {
                     self.open.get_or_insert(LITERAL_BEYOND);
                 }
             } else if !wrong && text.parse::<i32>().is_err() {
-                self.open = Some(INT_RANGE);
+                self.open = Some(if self.given_up[id] {
+                    RASTER_TYPES
+                } else {
+                    INT_RANGE
+                });
             }
         }
     }

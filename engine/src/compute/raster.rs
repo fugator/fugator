@@ -81,6 +81,10 @@ impl Walk<'_, '_> {
 /// How many texels a raster has at most: more than one of 7680 × 4320.
 const MOST_TEXELS: usize = 1 << 25;
 
+/// How many texels the rasters of a tick have at most together: rasters computed for the texels of
+/// others are held at once.
+const MOST_IN_A_TICK: usize = 1 << 27;
+
 /// How many texels are computed at once. What a delegate computes on the way to them is gone before
 /// the next ones, so that a large raster takes no more memory than its texels.
 const AT_ONCE: usize = 1 << 10;
@@ -118,7 +122,13 @@ impl Walk<'_, '_> {
         if !self.has((instance, size), active) || !self.has((instance, delegate), active) {
             return Ok(false);
         }
-        let mut generated = self.generated.remove(&at).unwrap_or_default();
+        let mut generated = match self.generated.remove(&at) {
+            Some(generated) => generated,
+            None => {
+                self.enough_memory((instance, size), active)?;
+                Generated::default()
+            }
+        };
         generated.rasters.resize(active.len(), None);
         if let Some(mut current) = generated.current.take() {
             let part = self.computed(self.result_of(current.delegate)).data.clone();
@@ -151,6 +161,22 @@ impl Walk<'_, '_> {
         Ok(done)
     }
 
+    /// Whether the rasters of all lanes have room beside those before them, asked before the first
+    /// of them is computed.
+    fn enough_memory(&self, size: Key, active: &[bool]) -> Result<(), &'static str> {
+        let Data::Size(sizes) = &self.computed(size).data else {
+            unreachable!("the checker gives a generate its size")
+        };
+        let lanes = sizes.iter().zip(active).filter(|&(_, &active)| active);
+        let texels = lanes.fold(self.texels as u128, |sum, (size, _)| {
+            sum.saturating_add(size.texels())
+        });
+        if texels > MOST_IN_A_TICK as u128 {
+            return Err(LARGE);
+        }
+        Ok(())
+    }
+
     /// Makes the instance for the next texels, or puts the raster to the others.
     fn next_part(
         &mut self,
@@ -164,6 +190,12 @@ impl Walk<'_, '_> {
             return Err(LARGE);
         }
         let first = current.texels.as_ref().map_or(0, Data::len);
+        if first == 0 {
+            self.texels += all as usize;
+            if self.texels > MOST_IN_A_TICK {
+                return Err(LARGE);
+            }
+        }
         let lanes = AT_ONCE.min(all as usize - first);
         if lanes == 0 {
             let texels = Rc::new(current.texels.expect("a raster has a texel"));

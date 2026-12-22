@@ -104,6 +104,8 @@ struct Walk<'t, 'a> {
     extents: BTreeMap<Key, Vec<Extent>>,
     /// For a `generate`, the rasters it gives, as far as they are computed.
     generated: BTreeMap<Key, Generated>,
+    /// How many texels these rasters have together, with those that are gone by now.
+    texels: usize,
 }
 
 /// The value of `main` in one tick, none where `main` is empty (TICK-04), or the reason to stop.
@@ -141,6 +143,7 @@ pub(crate) fn tick(
         size,
         extents: BTreeMap::new(),
         generated: BTreeMap::new(),
+        texels: 0,
     };
     walk.walk(last)?;
     let value = walk.computed((TOP, last)).value(0);

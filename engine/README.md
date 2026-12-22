@@ -52,9 +52,10 @@ PURE-26 needs. A type of another part stops the program under that part. In a pr
 Of rasters (`67-rasters`) it reads and checks `rel`, `vox`, `size-of` and `generate`, with what
 computes on the GPU because a `generate` does (`66-gpu`, GPU-05): state in a delegate (RASTER-14),
 recursion and strings there or in what is called from there (GPU-37, GPU-41), a raster as the
-condition of a form (GPU-30, RASTER-41), and a `(rel k)` without a size of reference (RASTER-17).
-It computes the sizes (RASTER-18, RASTER-20) and the texels, each from its place `p` (RASTER-09 to
-RASTER-11), 1024 at a time, so that a large raster takes no more memory than its texels.
+condition of a form (GPU-30, RASTER-41), a raster as a side of a size (RASTER-28), and a
+`(rel k)` without a size of reference (RASTER-17). It computes the sizes (RASTER-18, RASTER-20) and
+the texels, each from its place `p` (RASTER-09 to RASTER-11), 1024 at a time, so that a large raster
+takes no more memory than its texels.
 
 The engine keeps its own stack over the calls, so no program makes it recurse with them. It stops
 for `depth` at recursion that goes further (PURE-30), for `more instances than the engine counts`
@@ -129,13 +130,21 @@ Every other program it stops at. In this order:
    - `types of rasters`: which types the forms of rasters take and give, and what is found where
      another one stands there, such as an `Int` in `(rel 1)`, a delegate with two parameters, or
      two rasters beside each other whose texels the text does not show to be alike. No rule says
-     it; the model stops there or lets the value stand (box `raster-signatures`, #361);
+     it; the model stops there or lets the value stand (box `raster-signatures`, #361). The model
+     also gives up the type of a name from outside in an argument of these forms, although
+     TYPE-02 carries it there: `(let [h 0.5] (generate (rel 1.0) (fn [p] (if false h 1))))` has
+     `Float` texels by NUM-08 and `Int` ones in the model. The engine stops where its answer hangs
+     on such a type;
    - `lifting`: an operator that meets a raster (RASTER-29, #392);
+   - `rasters in a cell`: a `prev` whose cell holds a raster, or may hold one (#393);
    - `findings on GPU bodies` (#449): state in a delegate that a name stands for, for which the model
-     gives one finding fewer than RASTER-14 says, and a `defop` that a GPU body names without
-     calling it, which the model does not follow (GPU-37, GPU-41).
+     gives one finding fewer than RASTER-14 says; a `defop` that a GPU body names without calling
+     it, which the model does not follow (GPU-37, GPU-41); a name from outside with a `fn` in its
+     expression, whose body the model takes for one that the GPU body calls; and a string from
+     outside where another type is expected, for which the model gives only that finding (GPU-41).
 7. Without an error it is computed. It stops for `larger sizes than the engine counts` at a
-   `(rel k)` with a side beyond what 32 bits hold and at a raster of more than 33 554 432 texels.
+   `(rel k)` with a side beyond what 32 bits hold, at a raster of more than 33 554 432 texels, and
+   where the rasters of one tick have more than 134 217 728 texels together.
    It stops where the program is not determined: for `non-finite` at a number that is infinity or
    NaN, or at a literal with a point that rounds to infinity wherever it stands (NUM-10), for
    `NR-92` at a literal of type `Int` outside its range, for `library` at `<` between two values

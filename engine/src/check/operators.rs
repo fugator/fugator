@@ -2,7 +2,6 @@
 //! NUM-13, NUM-14, LIB-04, LIB-08, TYPE-04, DEFOP-34).
 
 use super::later::Later;
-use super::raster::LIFTED;
 use super::types::{Number, Type};
 use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN, span, within};
 use crate::op::Op;
@@ -34,6 +33,7 @@ impl Checker<'_, '_> {
         node.chained = args.iter().any(|arg| arg.deep || arg.chained);
         let same_line =
             children[1..].iter().all(|&k| nodes[k].line == line) && within(node.names, line);
+        self.lifted(&children[1..]);
         node.given = self.call(op, line, &args, same_line);
         node.anchor = match op {
             Op::Modulo => Some(Number::Int),
@@ -48,7 +48,6 @@ impl Checker<'_, '_> {
     /// What a call of an operator over these arguments is.
     fn call(&mut self, op: Op, line: u32, args: &[Node], same_line: bool) -> Given {
         let givens: Vec<Given> = args.iter().map(|arg| self.now(arg.given)).collect();
-        self.raster_among(&givens, LIFTED);
         if givens
             .iter()
             .any(|arg| matches!(arg, Given::Typed(Type::Size(_) | Type::Place(_))))

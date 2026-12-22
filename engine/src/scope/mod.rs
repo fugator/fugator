@@ -46,7 +46,7 @@ use raster::GpuBody;
 pub(crate) use defop::{Declared, Defop};
 pub(crate) use function::FN_FINDINGS;
 pub(crate) use names::{CIRCLE, NAMES};
-pub(crate) use raster::{Dimensions, RASTER_TYPES};
+pub(crate) use raster::{Dimensions, GPU_BODIES, RASTER_TYPES};
 pub(crate) use state::{CIRCLE_THROUGH_PREV, MANY_FINDINGS};
 
 /// The names of the seventeen core forms, which no program binds (LET-10).

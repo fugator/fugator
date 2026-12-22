@@ -19,7 +19,7 @@ use super::{
 use crate::Finding;
 use crate::leaf::{self, Kind};
 use crate::read::{Item, Tree};
-use crate::scope::{FN_FINDINGS, Role, Scoped, Target};
+use crate::scope::{FN_FINDINGS, RASTER_TYPES, Role, Scoped, Target};
 
 /// The reason to stop where no rule says which type a start value gives its cell.
 const TYPE_OF_A_START: &str = "type of a start value";
@@ -71,6 +71,12 @@ impl Checker<'_, '_> {
         }
         self.cells.push(id);
         if let Given::Typed(of) = node.given {
+            // The model finds no type for a start value of the type of a field of a place.
+            if let Type::Number(group) = of
+                && self.numbers.is_lent(group)
+            {
+                self.unstated(RASTER_TYPES);
+            }
             let code = "E-FUNKTION-02";
             self.later.push(Later::NoFunction { of, code, line });
         }
@@ -118,16 +124,15 @@ impl Checker<'_, '_> {
         };
         let line = nodes[id].line;
         let (mut cell, of) = (self.known[id], self.known[start]);
-        let (written, target_node) = match target {
-            Target::Expression(k) => (self.known[k], k),
+        let (expression, target_node) = match target {
+            Target::Expression(k) => (k, k),
             Target::Name(used) => {
                 let used = &scoped.uses[used];
-                let expression = scoped.bindings[used.binding].expression;
-                (self.known[expression], used.node)
+                (scoped.bindings[used.binding].expression, used.node)
             }
         };
-        self.beside(start, target_node);
-        let mut written = written;
+        self.beside(start, expression, true);
+        let mut written = self.known[expression];
         cell.given = self.now(cell.given);
         written.given = self.now(written.given);
         // An operator over a parameter that nothing has fixed yet: what is written would give the

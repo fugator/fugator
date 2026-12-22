@@ -12,7 +12,7 @@ use super::{
     before_each, span, within,
 };
 use crate::read::{Item, Tree};
-use crate::scope::{FN_FINDINGS, RASTER_TYPES, Role, Scoped};
+use crate::scope::{FN_FINDINGS, Role, Scoped};
 
 /// What the whole program says about its functions before any type is known.
 pub(super) struct Functions {
@@ -218,7 +218,7 @@ impl Checker<'_, '_> {
             .iter()
             .map(|&k| self.now(self.known[k].given))
             .collect();
-        self.raster_among(&args, RASTER_TYPES);
+        self.raster_among(&args);
         let binding = scoped.uses[used].binding;
         let expression = scoped.bindings[binding].expression;
         let own = self.own.get(&expression).copied();

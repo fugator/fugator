@@ -9,15 +9,15 @@
 //! - [`RASTER_TYPES`]: no rule says which types the forms take and what the checker reports where an
 //!   argument has another one (box `raster-signatures` of `67-rasters`; the package #361 asks it).
 //! - [`GPU_BODIES`]: where the model reports something else than a rule on what computes on the GPU:
-//!   state in a delegate that a name stands for (RASTER-14), and a `defop` that a GPU body names
-//!   without calling it (GPU-37, GPU-41).
+//!   state in a delegate that a name stands for (RASTER-14), a `defop` that a GPU body names without
+//!   calling it, and a `fn` it does not call in the expression of a name it reads (GPU-37, GPU-41).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use super::{MANY_FINDINGS, Role, Scoped, Target, Walk, finding};
+use super::{MANY_FINDINGS, Role, Scoped, Target, Use, Walk, finding};
 use crate::Size;
 use crate::leaf::{self, Kind};
-use crate::read::{Item, Tree};
+use crate::read::{Item, Node, Tree};
 
 /// The reason to stop where no rule says which type a form of rasters takes or gives, or whether
 /// a raster fits where another type may stand.
@@ -25,7 +25,7 @@ pub(crate) const RASTER_TYPES: &str = "types of rasters";
 
 /// The reason to stop where the model reports something else than a rule on what computes on the
 /// GPU.
-const GPU_BODIES: &str = "findings on GPU bodies";
+pub(crate) const GPU_BODIES: &str = "findings on GPU bodies";
 
 /// The box of the model for a `(rel k)` in a `defop` that no one calls, which the question NR-06
 /// asks.
@@ -113,6 +113,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         self.gpu_bodies();
         self.recursion_on_the_gpu();
+        self.sizes_on_the_gpu();
         if !matches!(size, Size::Of(..)) {
             self.without_a_size(&forms);
         }
@@ -182,7 +183,52 @@ impl<'t, 'a> Walk<'t, 'a> {
         if self.names_a_defop() && found.iter().any(bare) {
             self.unstated(GPU_BODIES);
         }
+        let bodies = calls.keys().copied().collect();
+        if self.reads_beside_a_fn(bodies) {
+            self.unstated(GPU_BODIES);
+        }
         self.out.gpu_bodies = found;
+    }
+
+    /// Whether one of these bodies reads a name in whose expression a `fn` stands that is not the
+    /// value of the name, such as the delegate of a `generate`. The model takes that `fn` for one the
+    /// body calls, and reports there what it finds in it: strings (GPU-41) and recursion (GPU-37).
+    fn reads_beside_a_fn(&self, bodies: Vec<usize>) -> bool {
+        let nodes = self.tree.nodes();
+        let string = |node: &Node<'_>| matches!(node.item, Item::Leaf(text) if leaf::kind(text) == Kind::String);
+        if !nodes.iter().any(string) && self.out.defops.iter().all(|defop| defop.circle.is_none()) {
+            return false;
+        }
+        // The innermost binding around each `fn`, as the nodes are numbered in reading order.
+        let mut starts: Vec<(usize, usize)> = Vec::new();
+        for (binding, of) in self.out.bindings.iter().enumerate() {
+            starts.push((of.expression, binding));
+        }
+        starts.sort_unstable();
+        let mut starts = starts.into_iter().peekable();
+        let mut around: Vec<(usize, usize)> = Vec::new();
+        let mut beside = vec![false; self.out.bindings.len()];
+        for (id, role) in self.out.roles.iter().enumerate() {
+            while around
+                .pop_if(|&mut (at, _)| self.out.ends[at] <= id)
+                .is_some()
+            {}
+            while let Some(start) = starts.next_if(|&(at, _)| at == id) {
+                around.push(start);
+            }
+            if let (Role::Fn { .. }, Some(&(at, binding))) = (role, around.last())
+                && at != id
+            {
+                beside[binding] = true;
+            }
+        }
+        let inside = |used: &Use| {
+            bodies
+                .iter()
+                .any(|&b| (b..self.out.ends[b]).contains(&used.node))
+        };
+        let mut uses = self.out.uses.iter();
+        uses.any(|used| beside[used.binding] && inside(used))
     }
 
     fn names_a_defop(&self) -> bool {
@@ -257,7 +303,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
             }
         }
-        let mut lines = HashSet::new();
+        let mut each = Vec::new();
         for &id in forms {
             if !matches!(self.out.roles[id], Role::Rel(_)) {
                 continue;
@@ -266,7 +312,31 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.out.boxed.get_or_insert(UNCALLED);
                 continue;
             }
-            let found = finding("E-GROESSE-02", self.line(id));
+            each.push(id);
+        }
+        self.found_at_each("E-GROESSE-02", &each);
+    }
+
+    /// RASTER-28: a raster as an argument of `rel` or `vox`, where the text shows one.
+    fn sizes_on_the_gpu(&mut self) {
+        let of_raster = |&side: &usize| self.out.shown_raster(self.tree, side).is_some();
+        let roles = self.out.roles.iter().enumerate();
+        let each: Vec<usize> = roles
+            .filter(|(_, role)| match role {
+                Role::Rel(side) => of_raster(side),
+                Role::Vox(sides) => sides.iter().any(of_raster),
+                _ => false,
+            })
+            .map(|(id, _)| id)
+            .collect();
+        self.found_at_each("E-GPU-02", &each);
+    }
+
+    /// The same finding at each of these forms, also where two begin in one line.
+    fn found_at_each(&mut self, code: &str, forms: &[usize]) {
+        let mut lines = HashSet::new();
+        for &id in forms {
+            let found = finding(code, self.line(id));
             if lines.insert(found.line) {
                 self.out.findings.push(found);
             } else {
@@ -334,30 +404,67 @@ impl Scoped {
         0
     }
 
-    /// Whether the text shows a raster here, whichever branch of an `if` gives it.
-    pub(crate) fn shows_raster(&self, tree: &Tree<'_>, node: usize) -> bool {
-        let mut todo = vec![node];
-        let mut seen = HashSet::new();
-        while let Some(node) = todo.pop() {
-            if !seen.insert(node) {
+    /// The dimensions of the raster that this expression is, where the text shows it one: whichever
+    /// branch of an `if` gives it, through a `let`, a `prev` and the names that a `let` binds. None
+    /// for anything else, and where the text shows a raster less plainly: behind a `do` or a `|>`,
+    /// where the size does not show, or on a way that comes back to itself. The model sees none there
+    /// (box `raster-signatures` of `67-rasters`).
+    pub(crate) fn shown_raster(&self, tree: &Tree<'_>, node: usize) -> Option<Dimensions> {
+        let mut shown = None;
+        let mut todo = vec![(node, true)];
+        // The expressions the walk is in, or has left.
+        let mut inside = HashMap::new();
+        while let Some((node, enter)) = todo.pop() {
+            if !enter {
+                inside.insert(node, false);
                 continue;
             }
+            match inside.insert(node, true) {
+                Some(true) => return None,
+                Some(false) => {
+                    inside.insert(node, false);
+                    continue;
+                }
+                None => todo.push((node, false)),
+            }
+            if tree.is_a_stage(node) {
+                return None;
+            }
             match &self.roles[node] {
-                Role::Generate { .. } => {}
-                Role::Body { body, .. } => todo.extend(body.last()),
+                Role::Generate { size, .. } => {
+                    let of = self.shown_size(tree, *size)?;
+                    if *shown.get_or_insert(of) != of {
+                        return None;
+                    }
+                }
+                Role::Body { body, .. } if tree.head(node) == Some("let") => {
+                    todo.extend(body.last().map(|&last| (last, true)));
+                }
                 Role::If {
                     then, otherwise, ..
-                } => todo.extend([then, otherwise]),
+                } => todo.extend([(*then, true), (*otherwise, true)]),
                 Role::Prev {
                     start: Some(start), ..
-                } => todo.push(*start),
-                _ => match self.expression_of(tree, node) {
-                    Some(expression) => todo.push(expression),
-                    None => return false,
-                },
+                } => todo.push((*start, true)),
+                _ => todo.push((self.expression_of(tree, node)?, true)),
             }
         }
-        true
+        shown
+    }
+
+    /// The dimensions of a size, where names, `size-of` and `generate` alone lead from here to the
+    /// `(rel k)` or the `(vox x y z)` that it is.
+    fn shown_size(&self, tree: &Tree<'_>, mut node: usize) -> Option<Dimensions> {
+        let mut seen = HashSet::new();
+        while seen.insert(node) && !tree.is_a_stage(node) {
+            node = match &self.roles[node] {
+                Role::Rel(_) => return Some(2),
+                Role::Vox(_) => return Some(3),
+                Role::SizeOf(of) | Role::Generate { size: of, .. } => *of,
+                _ => self.expression_of(tree, node)?,
+            };
+        }
+        None
     }
 
     /// What the texels of the raster here are, as far as the text shows it: the first place in
@@ -367,7 +474,7 @@ impl Scoped {
         let mut todo = vec![node];
         let mut seen = HashSet::new();
         while let Some(node) = todo.pop() {
-            if !seen.insert(node) {
+            if !seen.insert(node) || tree.is_a_stage(node) {
                 continue;
             }
             // What is looked at next comes last.
@@ -395,7 +502,9 @@ impl Scoped {
                         todo.extend(body.last());
                     }
                 }
-                Role::Body { body, .. } => todo.extend(body.last()),
+                Role::Body { body, .. } if tree.head(node) == Some("let") => {
+                    todo.extend(body.last());
+                }
                 Role::If {
                     then, otherwise, ..
                 } => todo.extend([otherwise, then]),

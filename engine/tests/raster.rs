@@ -220,6 +220,97 @@ fn on_the_cpu_the_same_operator_is_no_error() {
     }
 }
 
+/// GPU-30, RASTER-28, RASTER-41: a raster as a condition or as a side of a size is the same error
+/// behind a name, in the branches of an `if` and in a `let`. Where the text shows it less plainly the
+/// engine may stop, and it says nothing else.
+#[test]
+fn a_raster_is_as_wrong_behind_a_name() {
+    let places = [
+        "(rel RASTER)",
+        "(vox 1 RASTER 1)",
+        "(generate (rel RASTER) (fn [p] 1))",
+        "(if RASTER 1 2)",
+        "(reset-when RASTER 1)",
+        "(every-when RASTER 1)",
+    ];
+    let written = "(generate (rel 1.0) (fn [p] true))";
+    let plain = [
+        "(let [r RASTER] r)",
+        "(let [s 1] RASTER)",
+        "(if true RASTER RASTER)",
+        "(let [f (fn [p] true)] (generate (rel 1.0) f))",
+        "(let [s (rel 1.0) t s] (generate t (fn [p] true)))",
+    ];
+    let less = [
+        "(do RASTER)",
+        "(|> (rel 1.0) (generate (fn [p] true)))",
+        "(let [s (let [t (rel 1.0)] t)] (generate s (fn [p] true)))",
+        "(if true RASTER (generate (vox 1 1 1) (fn [p] true)))",
+    ];
+    for place in places {
+        let error = errors(&place.replace("RASTER", written), Size::Of(2, 1));
+        for way in plain.iter().chain(&less) {
+            let text = place.replace("RASTER", &way.replace("RASTER", written));
+            match answer(&text, Size::Of(2, 1)) {
+                Outcome::Stop { .. } if less.contains(way) => {}
+                _ => assert_eq!(errors(&text, Size::Of(2, 1)), error, "{text}"),
+            }
+        }
+    }
+    // Also where the name lies on a circle, beside the finding of that.
+    for (place, on_a_circle) in [
+        (
+            "(if RASTER 1 2)",
+            "(generate (rel 1.0) (fn [p] (if r 1 2)))",
+        ),
+        ("(rel RASTER)", "(generate (rel r) (fn [p] true))"),
+    ] {
+        let circle = errors(&format!("(let [r {on_a_circle}] r)"), Size::Of(2, 1));
+        for found in errors(&place.replace("RASTER", written), Size::Of(2, 1)) {
+            assert!(circle.contains(&found), "{on_a_circle}: {circle:?}");
+        }
+    }
+}
+
+/// NUM-08, TYPE-02: a literal without a point beside a `Float` from outside is the same number with
+/// one. Where a form of rasters stands between them the engine may stop (#361), and it gives nothing
+/// else.
+#[test]
+fn a_literal_beside_a_name_is_no_other_number() {
+    let programs = [
+        "(let [h 0.5] (generate (rel 1.0) (fn [p] (* h ONE))))",
+        "(let [h 0.5] (generate (rel 1.0) (fn [p] (+ (* h ONE) 0.5))))",
+        "(let [h 0.5] (generate (rel 1.0) (fn [p] (if false h ONE))))",
+        "(let [h 0.5 f (fn [p] (* h ONE))] (generate (rel 1.0) f))",
+        "(let [h 0.5] (rel (* h ONE)))",
+        "(let [h ONE s (rel h)] (prev h 0.5))",
+        "(let [h ONE r (generate (rel 1.0) (fn [p] h))] (+ h 0.5))",
+        "(let [h 0.5 k ONE] (generate (rel 1.0) (fn [p] (prev k h))))",
+        "(let [w (fn [x] (generate (rel x) (fn [p] (+ x ONE))))] (w 0.5))",
+        "(let [f (fn [x] (* x ONE))] (generate (rel (f 0.5)) (fn [p] (f 2.0))))",
+    ];
+    for program in programs {
+        let pointed = answer(&program.replace("ONE", "1.0"), Size::Of(4, 2));
+        let other = answer(&program.replace("ONE", "1"), Size::Of(4, 2));
+        if !matches!(other, Outcome::Stop { .. }) {
+            assert_eq!(other, pointed, "{program}");
+        }
+    }
+}
+
+/// Rasters for the texels of another one are too many for any memory: the engine stops before.
+#[test]
+fn too_many_texels_in_a_tick_stop_the_program() {
+    let one = |side: u32| {
+        let of = format!("(size-of (generate (vox {side} {side} 1) (fn [q] 1)))");
+        format!("(let [f (fn [s] 1)] (generate (vox 32 32 1) (fn [p] (f {of}))))")
+    };
+    let few = answer(&one(2), Size::Without);
+    assert!(matches!(few, Outcome::Values { .. }), "{few:?}");
+    let many = answer(&one(4096), Size::Without);
+    assert!(matches!(many, Outcome::Stop { .. }), "{many:?}");
+}
+
 /// No program with these forms makes the engine abort, and each gives the same twice; an error of
 /// a program is one whatever its size of reference, and a name in between changes no answer.
 #[test]

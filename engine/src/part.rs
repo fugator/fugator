@@ -53,13 +53,13 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "max-of" => COLLECTIONS,
         "Stored" | "stored" | "Save" => STORED,
         "readback" => "gpu",
-        "generate" | "size-of" | "rel" | "vox" | "select" | "texel" | "sample" => RASTERS,
+        "select" | "texel" | "sample" => RASTERS,
         "Keep" | "Moved" => "swap",
         "module" | "use" => MODULES,
         "Pen" | "Trigger" | "fired?" => SOURCES,
         // A core form, or a name of the library, without a call: no value the rules give.
         "reset-when" | "every-when" | "every" | "pulse-every" | "entered?" | "fn" | "defop"
-        | "|>" => LIBRARY,
+        | "|>" | "generate" | "size-of" | "rel" | "vox" => LIBRARY,
         "or" | "and" | ">" | ">=" | "<=" | "min" | "max" | "clamp" | "abs" | "fract" | "round"
         | "ceil" | "floor" | "sqrt" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "rgb" | "rgba" | "vec2" | "vec3" | "ivec2" | "ivec3" | "dot" | "length"

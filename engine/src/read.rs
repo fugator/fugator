@@ -177,6 +177,18 @@ impl<'a> Tree<'a> {
         }
     }
 
+    /// The leaf at the head of a call.
+    pub(crate) fn head(&self, node: usize) -> Option<&'a str> {
+        let head = self.entries(node, Bracket::Round)?.first()?;
+        self.leaf(*head)
+    }
+
+    /// Whether the node is a stage of a chain with the value written into it, which stands nowhere in
+    /// the text as it is.
+    pub(crate) fn is_a_stage(&self, node: usize) -> bool {
+        self.nodes[node].written.is_empty()
+    }
+
     fn entries(&self, node: usize, of: Bracket) -> Option<&[usize]> {
         match &self.nodes[node].item {
             Item::Seq { bracket, children } if *bracket == of => Some(children),

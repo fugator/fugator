@@ -2,7 +2,6 @@
 //! have the arguments of a call (DEFOP-01, DEFOP-30, DEFOP-34, TYPE-05); the bare name is a
 //! function (FN-16).
 
-use super::raster::LIFTED;
 use super::types::{Number, Type};
 use super::{
     CODE_OF_A_FINDING, Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN, span,
@@ -69,8 +68,7 @@ impl<'t> Checker<'t, '_> {
         if given.iter().any(|arg| arg.tainted) {
             self.unstated(NUMBER_OF_FINDINGS);
         }
-        let types: Vec<Given> = given.iter().map(|arg| arg.given).collect();
-        self.raster_among(&types, LIFTED);
+        self.lifted(args);
         let mut node = self.declared(&of.result);
         node.flawed = given.iter().any(|arg| arg.flawed);
         node.names = given.iter().fold(None, |all, arg| span(all, arg.names));

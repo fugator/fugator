@@ -32,6 +32,7 @@ gpu #393
 rasters #392
 lifting #392
 types of rasters #361
+rasters in a cell #393
 draw #327
 camera #327
 unicode #328

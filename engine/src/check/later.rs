@@ -36,8 +36,8 @@ pub(super) enum Later {
     Side { of: Type, kind: Number },
     /// What the delegate of a `generate` gives.
     Texel { of: Type },
-    /// Two expressions that give one value, or go into one cell.
-    Beside { a: usize, b: usize },
+    /// Two expressions that give one value, or, where `cell` holds, go into one cell.
+    Beside { a: usize, b: usize, cell: bool },
 }
 
 impl Checker<'_, '_> {
@@ -163,7 +163,7 @@ impl Checker<'_, '_> {
             }
             Later::Side { of, kind } => return self.side(of, kind),
             Later::Texel { of } => return self.texel(of),
-            Later::Beside { a, b } => return self.beside_a_raster(a, b),
+            Later::Beside { a, b, cell } => return self.beside_a_raster(a, b, cell),
             Later::Reset { of } => {
                 if self.types.now(of) != Type::Bool {
                     self.unstated(RESET_CONDITION);

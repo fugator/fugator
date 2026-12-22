@@ -221,6 +221,8 @@ struct Checker<'t, 'a> {
     /// The parameters of the `fn` that a `generate` computes with, each with the dimensions of
     /// the place it gets.
     places: HashMap<usize, Dimensions>,
+    /// The leaves whose type the model gives up (`Checker::given_up`).
+    given_up: Vec<bool>,
     /// The findings that need no types.
     findings: Vec<Finding>,
     /// The findings of the types, as often as they come.
@@ -258,6 +260,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         pointless: Vec::new(),
         floats: vec![false; tree.nodes().len()],
         places: places(scoped),
+        given_up: vec![false; tree.nodes().len()],
         findings: scoped.findings.clone(),
         faults: Vec::new(),
         torn: Vec::new(),
@@ -389,6 +392,7 @@ impl Checker<'_, '_> {
         self.clashes_with_names();
         self.two_types();
         self.findings_on_calls();
+        self.given_up();
         self.strings_on_the_gpu();
         if self.numbers.strangers {
             self.unstated(RASTER_TYPES);
