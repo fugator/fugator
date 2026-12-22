@@ -154,8 +154,6 @@ def scan_type_definition(node, scope, owner, facts):
         facts.malformed.append((node.line, f'{head} ist nicht so geschrieben, wie kern 2 Nr. 3 und 4 es zeigen'))
         return
     facts.note('type-definitions', node)
-    if head == 'defrecord' and len({f.text for f, typ, options in parts[2]}) < len(parts[2]):
-        leave_open(facts, 'NR-94', f'ein Feld steht zweimal in {parts[0].text} in Zeile {node.line}')
     facts.bindings.extend(b for frame in scope if isinstance(frame, TypeNames) for b in frame.defined if b.place == node.path)
 
 
@@ -187,9 +185,11 @@ def type_names_of(facts):
 
 ![[NR-94]]
 
+![[REC-17]]
+
 ## Records
 
-Der Prüfer nimmt die Typen der Felder und der Payloads aus ihren Definitionen ([[TYPE-09]]). Ein Aufruf mit dem Namen eines Records baut ihn, einer mit dem Namen eines Falls baut den Fall; am Feld und am Payload wird ihr Typ erwartet ([[TYPE-05]]). Ein Funktionstyp im Payload ist `E-FUNKTION-02` ([[FN-27]]). Ein Fall ohne Klammern, wo ein Wert steht, ist `E-AUFRUF-02` ([[ENUM-02]]); was der Name eines Records ohne Klammern ist, fragt [[NR-90]]. Ein Feldpfad findet das Feld im Typ des Records ([[REC-04]]); ein Enum ist ein Schlüssel, wenn jeder Teil jedes Payloads einer ist ([[EACH-21]], [[EACH-24]]), und hat `=`, wenn jeder Teil es hat ([[IFACE-08]]).
+Der Prüfer nimmt die Typen der Felder und der Payloads aus ihren Definitionen ([[TYPE-09]]). Ein Aufruf mit dem Namen eines Records baut ihn, einer mit dem Namen eines Falls baut den Fall; am Feld und am Payload wird ihr Typ erwartet ([[TYPE-05]]). Ein Funktionstyp im Payload ist `E-FUNKTION-02` ([[FN-27]]). Ein Fall ohne Klammern, wo ein Wert steht, ist `E-AUFRUF-02` ([[ENUM-02]]); ebenso der Name eines Records ([[REC-16]], [[NR-90]]). Ein Feldpfad findet das Feld im Typ des Records ([[REC-04]]); ein Enum ist ein Schlüssel, wenn jeder Teil jedes Payloads einer ist ([[EACH-21]], [[EACH-24]]), und hat `=`, wenn jeder Teil es hat ([[IFACE-08]]).
 
 ```python
 def declare_types(t):
@@ -209,10 +209,10 @@ def declare_types(t):
             continue
         if node.items[0].text == 'defrecord':
             t.callers[b] = lambda call, t, name=b.name: build_record(name, call, t)
-            t.schemes[b] = lambda use, name=b.name: bare_name(name, use, t, 'NR-90')
+            t.schemes[b] = lambda use, name=b.name: bare_name(name, use, t, f'der Record {name} steht ohne Klammern: ({name} …)')
         else:
             t.callers[b] = lambda call, t, name=b.name: build_case(name, call, t)
-            t.schemes[b] = lambda use, name=b.name: bare_name(name, use, t, 'E-AUFRUF-02')
+            t.schemes[b] = lambda use, name=b.name: bare_name(name, use, t, f'der Fall {name} steht ohne Klammern: ({name})')
 
 
 def contained(node, found):
@@ -250,12 +250,9 @@ def asked_again(typ, t, what, answer):
         asking.discard((typ.name, what))
 
 
-def bare_name(name, use, t, what):
-    """A case without its brackets where a value stands is E-AUFRUF-02 (ENUM-02); a record name alone asks NR-90."""
-    if what == 'E-AUFRUF-02':
-        t.report('E-AUFRUF-02', use.line, f'der Fall {name} steht ohne Klammern: ({name})')
-    else:
-        leave_open(t.facts, 'NR-90', f'der Name des Records {name} steht in Zeile {use.line} ohne Klammern')
+def bare_name(name, use, t, text):
+    """A case or a record without its brackets where a value stands is E-AUFRUF-02 (ENUM-02, REC-16)."""
+    t.report('E-AUFRUF-02', use.line, text)
     return ANY
 
 
@@ -405,6 +402,8 @@ Zwei Enums, die sich gegenseitig enthalten, bekommen jedes seinen Befund:
 ![[REC-08]]
 
 ![[NR-90]]
+
+![[REC-16]]
 
 ## `with`
 

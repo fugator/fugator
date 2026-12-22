@@ -76,6 +76,14 @@ Die Kette rechnet, was sie ausschreibt, auch den Zustand: Hier zählt `prev` in 
   n)
 ```
 
+Ebenso über einen Swap: Der `for-each`, den die Kette ausschreibt, findet seine Elemente wieder wie jeder andere ([[SWAP-07]]), und die Zähler laufen weiter:
+
+```fuga clean value=[1|2],[2|4],[3|6],[4|8]
+(|> [1 2] (for-each [x] (let [c (+ (prev c 0) x)] c)))
+;; === swap 2
+(|> [1 2] (for-each [x] (let [c (+ (prev c 0) x)] c)))
+```
+
 Wie jeder Kopf einer Umschreibung verdeckt eine Bindung `|>` ([[LET-11]]); dann ist es der Aufruf ihres Werts, und der Wert ist 3:
 
 ```fuga clean value=3
