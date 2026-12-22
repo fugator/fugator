@@ -61,57 +61,23 @@ def scan_control(node, scope, owner, facts):
 
 @typer('port', 'control')
 def type_read(node, t):
-    """A reader of an output of an island of the program: what it reads and its :init have the type of the port
-    (PORT-17). Of main, show, a Control (control_type), a trigger and a device it reads any type (box signatures in
+    """A reader of an output of an island of the program, or of a Control: what it reads and its :init have the type
+    of the port (PORT-17, PORT-43, SRC-25). Of main, a trigger and a device it reads any type (box signatures in
     20-expressions), or events of any type, and its :init is typed like any expression."""
     parts = read_parts(node, 2 if node.items[0].text == 'port' else 1)
     if parts is None:
         return ANY
-    entry = island_output(parts[0], t) if node.items[0].text == 'port' else None
-    init = option(parts[1], ':init')
-    if entry is None:
-        if init is not None:
-            type_of(init, t)
-        if len(parts[0]) == 2 and events_read(node, heads_of(t)):
-            return SOME_EVENTS
-        return control_type(parts[0][-1].text, t) if parts[0][0].text == 'show' or len(parts[0]) == 1 else ANY
-    if init is not None:
-        init_type(entry, init, init.line, f'das :init am Leser von {entry.name.text}', t)
-    return read_type(entry, parts[1], t)
-```
-
-Welchen Typ hat, was ein Leser von einem Control liest? Das fragt [[NR-137]], und bis zur Antwort hat es für den Prüfer jeden Typ. Damit das Modell an der Frage anhält, wo sie etwas ändert, liest der Prüfer ein Programm mit einem `:default` zweimal: einmal so, und einmal hat, was ein Leser liest, den Typ des `:default`, wie er für sich steht. Kommt beim zweiten Mal ein Befund oder ein Halt dazu, fällt ein Befund weg oder hat eine Zahl ohne Punkt einen anderen Typ, hängt an der Antwort, was das Programm gibt.
-
-```python
-from dataclasses import replace
-
-
-def control_type(name, t):
-    """The type of what a reader of this Control reads: any type, and in the second typing (typed_controls) that of its
-    :default, where it has one."""
-    return t.facts.notes.get('control-types', {}).get(name, ANY)
-
-
-def typed_controls(facts):
-    """Does what the checker says depend on the type of what a reader of a Control reads (NR-137)? It types the program
-    a second time with the type of each :default, which the declaration alone fixes: a finding more or less, a stop
-    more, or a number literal of another type, and the model stops."""
-    defaults = {n.items[1].text: option(read_parts(n, 1)[1], ':default') for n in facts.notes.get('controls', [])}
-    if not any(defaults.values()):
-        return
-    again = replace(facts, notes={k: list(v) if isinstance(v, list) else v for k, v in facts.notes.items()}, undetermined=[])
-    first = typing(facts)
-    again.notes['control-types'] = {name: final_type(d, first) for name, d in defaults.items() if d is not None}
-    second = typing(again)
-    kinds = {n.path: resolved(v) for n, v in second.literals}
-    differs = ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys()]
-               + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if resolved(v) != kinds[n.path]]
-               + [stop for stop in again.undetermined if stop not in facts.undetermined])
-    if differs:
-        leave_open(facts, 'NR-137', f'an dem Typ dessen, was ein Leser eines Controls liest, hängt: {min(differs)}')
-
-
-AFTER.append(typed_controls)
+    names, pairs = parts
+    entry = island_output(names, t) if len(names) == 2 else None
+    if entry is not None:
+        port = port_type(entry, t)
+    elif len(names) == 2 and events_read(node, heads_of(t)):
+        port = SOME_EVENTS
+    else:
+        port = CONTROL_TYPES[0](names[-1].text, t) if len(names) == 1 or names[0].text == 'show' else ANY
+    if option(pairs, ':init') is not None:
+        init_type(port, option(pairs, ':init'), f'das :init am Leser von {names[-1].text}', t)
+    return read_type(port, pairs)
 ```
 
 Liest ein Leser einen Ausgang einer Island des Programms, haben, was er liest, und sein `:init` den Typ des Ports ([[PORT-17]]). Sonst liest der Prüfer der Typen das `:init` eines Lesers wie jeden Ausdruck, auch an einem `control`; ein Name, den dort nichts bindet, hält an `library`. Ein Control, das das Programm nicht deklariert, wäre `E-PORT-03` ([[PORT-18]]):
@@ -445,6 +411,8 @@ Auch wo der Name, über dem das `prev` steht, erst danach an die Events gebunden
 
 ![[PORT-17]]
 
+![[PORT-43]]
+
 ![[NR-136]]
 
 ![[PORT-18]]
@@ -452,6 +420,8 @@ Auch wo der Name, über dem das `prev` steht, erst danach an die Events gebunden
 ![[PORT-19]]
 
 ![[PORT-20]]
+
+![[PORT-42]]
 
 ![[NR-135]]
 

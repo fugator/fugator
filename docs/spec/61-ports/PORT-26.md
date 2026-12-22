@@ -48,11 +48,12 @@ Das Beispiel des Dokuments: Ändert sich der Fader in Tick 5 von `show` (41,667 
 [0.800000011920929, 0.800000011920929, 0.800000011920929, 0.30000001192092896]
 ```
 
-Vor der ersten Nachricht hat der Wert, den ein Leser liest, die Art des `:default`, wie ein Startwert an einem Port einer Island die Art des Ports ([[PORT-17]]). Hat das `:init` am Leser eine andere, hält das Modell am Kasten `signatures` an:
+Vor der ersten Nachricht hat der Wert, den ein Leser liest, den Typ des `:default`, wie ein Startwert an einem Port einer Island den des Ports ([[SRC-25]], [[PORT-43]]). Kommt das `:init` von `main`, dessen Typ der Prüfer nicht kennt ([[PORT-17]]), und hat es im Lauf einen anderen, hält das Modell am Kasten `signatures` an:
 
-```fuga open=signatures
+```fuga clean open=signatures
 (Control helligkeit :default 0.5)
-(control helligkeit :init 1)
+(send 1 -> p)
+(control helligkeit :init (port main p :init 1))
 ```
 
 Ohne Fader liest `main` immer den `:default`:

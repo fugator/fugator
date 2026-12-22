@@ -11,7 +11,7 @@ implementation: "`call_with` und die Rechenzeichen im Prüfer der Typen ([[54-ty
 
 > Ein Typ wird unter anderem erwartet am Parameter eines `defop` und einer Methode, am Ergebnis eines `defop`, an einem Feld im Konstruktor, am Payload eines Falls und an der anderen Zahl einer Rechnung (Satz 7).
 
-Bestätigt als Z7 ([[ADR-0036]]). "Satz 7" ist der von [[ADR-0017]], als Regel [[NUM-07]]. Die Liste ist nicht abgeschlossen; wie weit ein erwarteter Typ wirkt, sagen [[TYPE-01]] und [[TYPE-02]]. An jeder dieser Stellen ist ein Zahlliteral ohne Punkt ein `Float`, wo ein `Float` erwartet wird ([[NUM-08]]).
+Bestätigt als Z7 ([[ADR-0036]]). "Satz 7" ist der von [[ADR-0017]], als Regel [[NUM-07]]. Die Liste ist nicht abgeschlossen; an einem Port sagt es [[PORT-43]], und wie weit ein erwarteter Typ wirkt, sagen [[TYPE-01]] und [[TYPE-02]]. An jeder dieser Stellen ist ein Zahlliteral ohne Punkt ein `Float`, wo ein `Float` erwartet wird ([[NUM-08]]).
 
 Am Parameter eines `defop`: Die `1` ist 1.0, das Ergebnis 2.0.
 

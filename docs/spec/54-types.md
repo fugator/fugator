@@ -809,20 +809,11 @@ def type_prev(node, t):
         return ANY                                        # E-ZUSTAND-02 (PREV-01)
     target, start = node.items[1:]
     cell = type_of(start, t)
-    for b in list(t.own):                                 # the names bound in the start meet their uses there
-        if lies_in(b.place, start.path):
-            meet(b, t)
-            t.met.add(b)
-    waiting(t)
+    meet_in(start.path, t)
     if has_function(seen(cell, t)):
         t.report('E-FUNKTION-02', node.line, 'prev hält eine Funktion in einer Zelle')
         t.give_up(cell)
-    for v in open_vars(cell):
-        if v.number:
-            unify(v, INT, t.trail)                        # a number literal without a point is an Int here (PREV-08)
-        elif not v.use:                                   # what a name needs, its own type gives when the uses meet (TYPE-02)
-            t.report('E-TYP-01', node.line, f'der Startwert {text_of(start)} hat keinen ganzen Typ')
-            unify(v, ANY, t.trail)
+    fixed_alone(cell, node.line, f'der Startwert {text_of(start)}', t)
     written = of_name(target, t, 'E-TYP-05') if is_name(target) else type_of(target, t)
     t.unknown_beside([start, target], node.line, 'was prev in die Zelle schreibt')
     if any(reads(t) for reads in READS_EVENTS):
@@ -830,6 +821,26 @@ def type_prev(node, t):
     else:
         fits_cell(cell, written, node.line, t)
     return cell
+
+
+def meet_in(place, t):
+    """The names bound in the expression at this place meet their uses there."""
+    for b in list(t.own):
+        if lies_in(b.place, place):
+            meet(b, t)
+            t.met.add(b)
+    waiting(t)
+
+
+def fixed_alone(typ, line, what, t):
+    """An expression alone gives this type, of the cell of a prev (PREV-08) or of a Control (SRC-25): nothing outside
+    fixes what is open in it."""
+    for v in open_vars(typ):
+        if v.number:
+            unify(v, INT, t.trail)                        # a number literal without a point is an Int here (PREV-08)
+        elif not v.use:                                   # what a name needs, its own type gives when the uses meet (TYPE-02)
+            t.report('E-TYP-01', line, f'{what} hat keinen ganzen Typ')
+            unify(v, ANY, t.trail)
 
 
 READS_EVENTS = []         # functions(typing) -> does the program read events: then a prev may stand over some (chapter 61)

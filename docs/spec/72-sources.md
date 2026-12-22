@@ -197,6 +197,35 @@ def stops_in(lines, facts):
 
 ![[SRC-10]]
 
+![[SRC-25]]
+
+![[NR-134]]
+
+Bis zur Antwort hat für den Prüfer jeden Typ, was ein Leser von einem Control ohne `:default` liest ([[NR-134]]). Damit das Modell an der Frage anhält, wo sie etwas ändert, liest der Prüfer ein solches Programm ein zweites Mal, und dabei geben alle Leser eines solchen Controls ihm zusammen einen Typ. Kommt beim zweiten Mal ein Befund oder ein Halt dazu, fällt ein Befund weg oder hat eine Zahl ohne Punkt einen anderen Typ, hängt an der Antwort, was das Programm gibt.
+
+```python
+def typed_together(facts):
+    """Does what the checker says depend on the type of a Control without a :default (NR-134)? It types the program a
+    second time, where the readers of such a Control give it one type together: a finding more or less, a stop more,
+    or a number literal of another type, and the model stops."""
+    bare = {n.path: Var(n.line, False) for n in facts.notes.get('controls', []) if option(read_parts(n, 1)[1], ':default') is None}
+    if not bare:
+        return
+    first = typing(facts)
+    notes = {k: list(v) if isinstance(v, list) else v for k, v in facts.notes.items() if k not in ('typing', 'control-types', 'main-port-types')}
+    again = replace(facts, notes=notes | {'open-controls': bare}, undetermined=[])
+    second = typing(again)
+    kinds = {n.path: resolved(v) for n, v in second.literals}
+    differs = ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys() if code != 'E-TYP-01']
+               + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if resolved(v) != kinds[n.path]]
+               + [stop for stop in again.undetermined if stop not in facts.undetermined])
+    if differs:
+        leave_open(facts, 'NR-134', f'an dem Typ eines Controls ohne :default hängt: {min(differs)}')
+
+
+AFTER.append(typed_together)
+```
+
 ![[SRC-11]]
 
 ![[SRC-12]]
