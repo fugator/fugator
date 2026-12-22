@@ -188,7 +188,7 @@ def gpu_bodies(facts):
 
 def behind_names(node, facts, seen=()):
     """The expression a name stands for, which a let binds to it, also through further names; any other node is itself."""
-    e = bound_expression(node, facts) if is_name(node) and node.path not in seen else None
+    e = None if node.path in seen else bound_expression(node, facts)
     return node if e is None else behind_names(e, facts, seen + (node.path,))
 
 

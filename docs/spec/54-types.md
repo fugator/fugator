@@ -705,6 +705,15 @@ Nach einem Befund an einer Funktion legt nichts mehr fest, was in ihr offen ist,
   1)
 ```
 
+Auch kein Gebrauch der Zelle bekommt danach einen, hier mit zwei Typen für `y`:
+
+```fuga finding=E-FUNKTION-02@1
+(let [c (prev c (fn [y] y))
+      a (c 1)
+      b (c true)]
+  1)
+```
+
 Die Gebräuche eines Namens, den der Startwert bindet, treffen sich dort einmal; der Befund an ihnen steht dann, und kein zweiter folgt ihm:
 
 ```fuga finding=E-FUNKTION-02@1,E-TYP-10@1
@@ -724,6 +733,15 @@ Hat der Startwert keinen ganzen Typ, steht der Befund am `prev`, nicht noch einm
 (let [xs []
       c (prev c xs)]
   (count (append c [1])))
+```
+
+Auch eine Rechnung mit der Zelle bekommt dann keinen Befund, hier in Zeile 3:
+
+```fuga finding=E-TYP-01@1
+(let [xs []
+      c (prev c xs)
+      n (+ c 1)]
+  1)
 ```
 
 Ebenso nach einem Schlüssel, der keiner ist ([[EACH-22]]):
