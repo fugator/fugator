@@ -172,19 +172,15 @@ def recursive(defop, facts):
     return any(lies_in(u.path, p) for p in reach(defop.path, facts) for u, d in operator_names(facts) if d is defop)
 
 
-LARGE = []                # names of the library that the model computes, but that do not show themselves as small (78-math)
-
-
 def not_small(node, facts):
-    """Is this expression not small: a list literal, a form that runs over a collection, a name of the library that
-    does not show itself as small, or a call of a defop that is recursive or computes something in its body that is
-    not small?"""
+    """Is this expression not small: a list literal, a form that runs over a collection, or a call of a defop that is
+    recursive or computes something in its body that is not small?"""
     if any(v is node for v in facts.notes.get('vectors', [])):
         return True
     if not is_call(node):
         return False
     head = node.items[0]
-    if head.text in LOOPS or head.text in LARGE:
+    if head.text in LOOPS:
         return True
     if head.text not in FORMS and head.text not in OPERATORS and not any(u.path == head.path for u in facts.uses):
         not_modelled('library', f'ob {head.text} in Zeile {node.line} klein ist')

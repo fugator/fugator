@@ -22,6 +22,10 @@ Satz N25 zu Karte 2 und P10, P11 ([[ADR-0107]]), mit der Antwort A der Karte 2, 
 
 SZ-16 lässt so jeden Punkt eines Strichs zittern, `:offset (fn [s p u] (* 0.02 (control wobble) (noise2 (+ (* p 4.0) t))))`; mit `wobble` 0.8, am Punkt (0.1, 0.2) und bei t = 0:
 
+```fuga clean value=0.3483576774597168
+(noise2 (vec2 0.4 0.8))
+```
+
 ```fuga clean value=0.005573722999542952
 (* 0.02 0.8 (noise2 (+ (* (vec2 0.1 0.2) 4.0) 0.0)))
 ```

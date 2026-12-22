@@ -13,6 +13,11 @@ decisions:
 Satz N1 zu P1 ([[ADR-0107]]), wie die Namen von Teil 1 außer der Zeit und `StrokeId` ([[LIB-02]]). Ohne Vorsatz sieht jedes Modul jeden Namen der Bibliothek ([[MOD-05]]); mit dem Vorsatz eines Moduls der Bibliothek meint ein Name den Namen dieses Moduls, und hält ein anderes Modul ihn, ist es `E-NAME-07` ([[MOD-23]]).
 
 ```fuga clean value=0.5
+(use core)
+(smoothstep 0.0 1.0 0.5)
+```
+
+```fuga clean value=0.5
 (use core :as c)
 (c/smoothstep 0.0 1.0 0.5)
 ```

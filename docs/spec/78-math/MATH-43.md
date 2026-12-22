@@ -31,7 +31,7 @@ Satz N38 zu Karte 3 und P17 ([[ADR-0107]]), mit der Antwort A der Karte 3. H zä
 (let [c (shift-hue (rgb 0 0 1) 0.5)] [c.r c.g c.b c.a])
 ```
 
-Ohne Drehung kommt die Farbe zurück, auch wo H unter 0 läge:
+Ohne Drehung kommt die Farbe bis auf die Rundung zurück, auch wo H unter 0 läge. Hier geht jede Rechnung auf, und sie kommt genau zurück:
 
 ```fuga clean value=[1.0|0.0|0.5|1.0]
 (let [c (shift-hue (rgb 1.0 0.0 0.5) 0.0)] [c.r c.g c.b c.a])

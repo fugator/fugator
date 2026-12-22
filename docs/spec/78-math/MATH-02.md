@@ -11,7 +11,7 @@ implementation: "Kein Name dieses Kapitels zählt zu dem, was liest ([[PORT-22]]
 
 > Die Operatoren dieses Teils sind umgebungsfrei.
 
-Satz N2 zu P1 ([[ADR-0107]]). Ein `:init` muss umgebungsfrei sein ([[PORT-22]]) und darf sie rufen, wie `hash` ([[RAND-07]]); `n` beginnt bei `(noise2 (vec2 0.5 0.5))`, das ist 0.25 ([[MATH-33]]):
+Satz N2 zu P1 ([[ADR-0107]]). Ein `:init` muss umgebungsfrei sein ([[PORT-22]]) und darf sie rufen, wie `hash` ([[RAND-07]]); `n` beginnt bei `(noise2 (vec2 0.5 0.5))`, das ist 0.25 ([[MATH-30]]):
 
 ```fuga clean value=0.25,1.0,1.0
 (defisland a :tick 120 :out [(n Float :init (noise2 (vec2 0.5 0.5)))] (send 1.0 -> n))

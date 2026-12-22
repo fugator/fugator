@@ -18,6 +18,10 @@ Satz N8 zu Karte 1 und W1 ([[ADR-0107]]), mit der Antwort A der Karte 1: „A: B
 ```
 
 ```fuga clean open=NR-77
+(let [w 0.42] (vec2 (sin w) (- 0.0 (cos w))))
+```
+
+```fuga clean open=NR-77
 (tan (* pi (/ 1200.0 48000.0)))
 ```
 

@@ -10,7 +10,7 @@ decisions:
 
 > `(atan2 y x)` ist `pi`, wenn `y` gleich 0.0 und `x` kleiner als 0.0 ist.
 
-Satz N48 zu P19 ([[ADR-0107]]). Dort hat die Funktion keinen reellen Wert, der sich runden ließe, denn ihr Bereich endet bei π ([[MATH-11]]); keine Antwort auf [[NR-77]] sagt, was herauskommt. Eine Null mit Vorzeichen zählt wie die ohne, wie `=` es sagt ([[NUM-17]]); darin weicht der Satz von IEEE 754 ab, das für −0.0 −π gibt.
+Satz N48 zu P19 ([[ADR-0107]]). Auf der negativen x-Achse ist der Winkel π ([[MATH-11]]). Der Satz legt fest, was dort herauskommt, wenn die Null ein Vorzeichen trägt: Sie zählt wie die ohne, wie `=` es sagt ([[NUM-17]]). Darin weicht er von IEEE 754 ab, das für −0.0 −π gibt.
 
 ```fuga clean value=3.1415927410125732
 (atan2 0.0 -1.0)

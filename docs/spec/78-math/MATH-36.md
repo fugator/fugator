@@ -10,7 +10,7 @@ decisions:
 
 > `noise3` teilt das Ergebnis durch 1.5.
 
-Satz N31 zu P11 ([[ADR-0107]]). Mit acht Richtungen (±1, ±1, ±1) liegt der Wert zwischen −1.5 und 1.5; geteilt reicht er wie `noise2` von −1 bis 1. In der Mitte der Zelle gibt die Ecke (1, 1, 1) 1.5, ihr Gewicht ist ein Achtel, und die anderen sieben tragen zusammen 1.5:
+Satz N31 zu P11 ([[ADR-0107]]). Mit acht Richtungen (±1, ±1, ±1) liegt der Wert zwischen −1.5 und 1.5; geteilt reicht er wie `noise2` von −1 bis 1. In der Mitte der Zelle wiegt jede Ecke ein Achtel; die Ecken (0, 0, 1) und (1, 1, 0) geben je 1.5, die anderen sechs heben sich auf. Das macht 3 · 1/8 = 0.375, geteilt durch 1.5 also 0.25:
 
 ```fuga clean value=0.25
 (noise3 (vec3 0.5 0.5 0.5))
