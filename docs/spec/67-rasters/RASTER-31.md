@@ -74,6 +74,13 @@ Sind die Parameter eines `defop` nicht so geschrieben, ist das `E-FORM-03` ([[DE
 1
 ```
 
+Und wo er an einem Aufruf fragt, ob ein Wert auf der GPU den `defop` liftet:
+
+```fuga finding=E-FORM-03@1
+(defop f [(x Float Float)] -> Float x)
+(f (generate (vox 2 1 1) (fn [p] 1.0)))
+```
+
 Vor [[ADR-0063]] stand hier dieses Beispiel mit `(Fn Float Float)` und hielt an `function-values`; der Typ einer Funktion ist `(Fn [A] B)` ([[FN-28]]):
 
 ```fuga finding=E-TYP-03@1 size=2x2
@@ -116,9 +123,9 @@ class NotLifted(Operator):
 
 
 def typed_params(node):
-    """The parameters of a defop, positional and named, each as (name type ...)."""
-    positional, named = param_parts(defop_parts(node)[1])
-    return positional + [p for _, p in named]
+    """The parameters of a defop, positional and named, each as (name type ...); none where they are not written so (DEFOP-01)."""
+    positional, named = param_parts(defop_parts(node)[1]) or ((), ())
+    return [*positional, *(p for _, p in named)]
 
 
 def liftable(node):
@@ -129,7 +136,7 @@ def liftable(node):
 
 def lifted_operators(trees, env):
     for name, value in list(env.values.items()):
-        if type(value) is Operator and param_parts(defop_parts(value.node)[1]) is not None:      # else E-FORM-03 (DEFOP-01)
+        if type(value) is Operator:
             env.values[name] = (Lifted if liftable(value.node) else NotLifted)(value.node, value.env)
 
 
