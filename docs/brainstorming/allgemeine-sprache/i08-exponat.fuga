@@ -1,0 +1,10 @@
+;; Knopf am Exponat zaehlt Besucher, ueberlebt den Neustart, taegliches Protokoll in eine Datei.
+(use core input)
+(Gpio   knopf :pin 17)
+(Stored heute :type Int :else 0)
+(CsvLog protokoll :file "besucher.csv")
+(defisland z :tick 60 :in [(gedrueckt (Events Unit) :from knopf)] :out [(n Int :init 0)]
+  (let [n (+ (prev n (stored heute)) (count gedrueckt))]
+    (when (> (count gedrueckt) 0) (do (Save heute n) (send (Row n) -> protokoll)))
+    (send n -> n)))
+(port z n)
