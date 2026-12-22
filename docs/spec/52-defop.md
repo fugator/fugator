@@ -431,7 +431,7 @@ def called_elsewhere(defop, name, facts, seen=()):
         return None
     own = defop.items[1].text
     for call, head in facts.notes.get('calls', []):
-        if head.name == name and head.binding is not None and head.binding.place == defop.path and contexts_between(defop, call, facts):
+        if head.name == name and lies_in(call.path, defop.path) and head.binding is not None and head.binding.place == defop.path and contexts_between(defop, call, facts):
             return f'{own} ruft {name} in Zeile {call.line} in einem anderen Kontext auf'
     uses = {u.path: u for u in facts.uses}
     for call, callee in operator_calls(facts):
