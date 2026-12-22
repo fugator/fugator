@@ -738,3 +738,7 @@ Alle anderen Ergebnisse sind von Hand gerechnet. Eine Prüfung mit frischem Blic
 | 9 Ein Knopf schickt 1 beim Drücken, 0 beim Loslassen: ein Go oder zwei? | „Ein Go, die 0 zählt nicht“ (A, empfohlen) | 19:25:56 |
 
 Die Sätze zu den neun Karten gelten so, wie sie oben unter A stehen. Karte 1 hast du im Projekt-Chat beantwortet, auf einer Karte mit derselben Frage und denselben drei Antworten in kürzeren Worten.
+
+## Nachtrag 2, 22.12.2026, 19:33 UTC: der Bau
+
+Auf die Karte „Soll ich ‚Geräte und Ausgänge‘ jetzt bauen, mit deinen neun Antworten?“ hast du um 19:30:14 UTC „Ja, bauen“ gewählt. Regeln, Beispiele und Code kommen in den Pull Request 403. Die Karte fragte nur nach dem Bau; was ohne Karte entschieden wird, entscheidet weiter dein Merge.
