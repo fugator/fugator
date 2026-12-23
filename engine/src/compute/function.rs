@@ -1,27 +1,27 @@
 //! `fn`, the values that are functions, and the calls of such a value (`50-fn`).
 
 use super::cells::Key;
-use super::instances::Callee;
+use super::instances::{Callee, Types};
 use super::{LANES, Task, Walk};
-use crate::column::{Code, Column, Data, Function};
+use crate::column::{Column, Data, Function};
+use crate::scope::Role;
 
 impl Walk<'_, '_, '_> {
-    /// A function value: its code, and where it stands (FN-03, FN-04).
+    /// A function value: a `fn` or a bare name, and where it stands (FN-03, FN-04).
     pub(super) fn compute_function(
         &self,
-        (instance, id): Key,
-        code: Code,
+        (instance, node): Key,
         branch: Option<usize>,
         reader: Option<usize>,
         active: Vec<bool>,
     ) -> Column {
         let (branch, reader) = self.context(instance, branch, reader);
         let of = Function {
-            code,
+            node,
             instance,
             branch,
             reader,
-            slower: self.slower(instance, id),
+            slower: self.slower(instance, node),
         };
         Column::new(Data::Function(vec![of; LANES]), active)
     }
@@ -45,8 +45,13 @@ impl Walk<'_, '_, '_> {
         if args.iter().any(|&k| self.column((instance, k)).is_none()) {
             return Ok(false);
         }
+        let (node, types) = match self.scoped.roles[of.node] {
+            Role::Bare { defop, .. } => self.operator_at((of.instance, of.node), defop)?,
+            _ => (of.node, Types::default()),
+        };
         let callee = Callee {
-            code: of.code,
+            node,
+            types,
             around: Some(of.instance),
             branch: of.branch,
             reader: of.reader,

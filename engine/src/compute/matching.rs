@@ -1,0 +1,116 @@
+//! `match` (`58-match`): each lane takes the first branch whose pattern fits its value (MATCH-03),
+//! and the names in that pattern get the parts of the value (MATCH-02).
+
+use super::cells::Key;
+use super::{Task, Walk};
+use crate::column::Column;
+use crate::part::HOLES;
+use crate::scope::Role;
+
+impl Walk<'_, '_, '_> {
+    /// Once the value is computed, each lane takes its branch, and the names of the pattern there
+    /// have their values.
+    pub(super) fn begin_match(
+        &mut self,
+        at: Key,
+        value: usize,
+        branches: &[usize],
+        active: &[bool],
+    ) -> bool {
+        let (instance, _) = at;
+        let Some(value) = self.column((instance, value)) else {
+            return false;
+        };
+        let value = value.data.clone();
+        let mut free = active.to_vec();
+        let mut taken = Vec::new();
+        for &branch in branches {
+            if !free.contains(&true) {
+                break;
+            }
+            let Role::Branch { pattern, .. } = self.scoped.roles[branch] else {
+                unreachable!("a branch")
+            };
+            let mut lanes = free.clone();
+            let mut caught = Vec::new();
+            let mut todo = vec![(pattern, &value)];
+            while let Some((node, of)) = todo.pop() {
+                match &self.scoped.roles[node] {
+                    Role::Caught => caught.push((node, of.clone())),
+                    Role::Pattern { case, parts, .. } => {
+                        let (cases, payload) = of.payload(*case);
+                        for (lane, has) in lanes.iter_mut().zip(cases) {
+                            *lane &= has == case;
+                        }
+                        // No lane has a payload that is not there.
+                        todo.extend(parts.iter().copied().zip(payload));
+                    }
+                    _ => {}
+                }
+            }
+            if !lanes.contains(&true) {
+                continue;
+            }
+            let frame = self.frames.get_mut(&instance).expect("it computes");
+            for (leaf, data) in caught {
+                frame.set(leaf, Column::new(data, lanes.clone()));
+            }
+            for (free, &took) in free.iter_mut().zip(&lanes) {
+                *free &= !took;
+            }
+            taken.push((branch, lanes));
+        }
+        self.taken.insert(at, taken);
+        true
+    }
+
+    pub(super) fn needs_of_match(&self, at: Key, value: usize, active: &[bool]) -> Vec<Task> {
+        let (instance, _) = at;
+        let Some(taken) = self.taken.get(&at) else {
+            return Task::each(instance, [value], active);
+        };
+        let tasks = taken.iter();
+        tasks
+            .map(|(branch, active)| Task {
+                at: (instance, self.expression_of(*branch)),
+                active: active.clone(),
+            })
+            .collect()
+    }
+
+    /// The value of the branch that each lane takes. The cell of a name in its pattern runs with
+    /// the branch (PREV-03, PREV-04). The reason to stop where no branch takes a value: the checker
+    /// computes the numbers of a declaration before the engine stops for that.
+    pub(super) fn compute_match(
+        &mut self,
+        at: Key,
+        active: &[bool],
+    ) -> Result<Column, &'static str> {
+        let (instance, _) = at;
+        let taken = &self.taken[&at];
+        let mut all: Option<Column> = None;
+        for (branch, lanes) in taken.iter().rev() {
+            let expression = self.column((instance, self.expression_of(*branch)));
+            all = Some(Column::select(lanes, expression, all.as_ref(), active));
+        }
+        for (branch, _) in taken {
+            let Role::Branch { pattern, .. } = self.scoped.roles[*branch] else {
+                unreachable!("a branch")
+            };
+            for leaf in pattern..self.scoped.ends[pattern] {
+                if let Some(name) = self.scoped.cell_of(leaf) {
+                    let written = self.computed((instance, leaf)).clone();
+                    self.written.push(((instance, name), written));
+                }
+            }
+        }
+        all.ok_or(HOLES)
+    }
+
+    fn expression_of(&self, branch: usize) -> usize {
+        match self.scoped.roles[branch] {
+            Role::Branch { expression, .. } => expression,
+            _ => unreachable!("a branch"),
+        }
+    }
+}

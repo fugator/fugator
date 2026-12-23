@@ -17,13 +17,14 @@ the names of the library that compute with single numbers and `Bool` (`73-librar
 min max clamp abs sqrt floor ceil round fract floor-int ceil-int round-int int float mix`), `let`,
 `do` and the names they bind (`30-names`), `if` (`35-if`), `prev`, `reset-when`, `every-when`,
 `every`, `pulse-every` and `(entered?)` (`40-state`, `42-reset-when`, `44-every-when`,
-`46-entered`), `defop` with its calls as far as said below (`52-defop`, `53-purity`), islands and
-their ports (`60-islands`, `61-ports`), effects (`62-effects`), Controls, triggers and the script
-of a block (`72-sources`), time (`74-time`), and ids, `hash` and `random` (`75-identity`). It checks
-them, gives the findings, and computes `main` for each tick
-(`20-expressions`, "Der Tick"); where `main` has no expression, a tick has no value (TICK-04). It
-computes a binding only where the value of `main`, a cell or an effect needs it (INCR-01), once in
-the tick.
+`46-entered`), `defop` with its calls as far as said below (`52-defop`, `53-purity`),
+`defrecord`, `defenum`, `with`, `match`, `definterface`, `instance` and `derive` (`56-records`,
+`58-match`, `59-interfaces`), islands and their ports (`60-islands`, `61-ports`), effects
+(`62-effects`), Controls, triggers and the script of a block (`72-sources`), time (`74-time`), and
+ids, `hash` and `random` (`75-identity`). It checks them, gives the findings, and computes `main`
+for each tick (`20-expressions`, "Der Tick"); where `main` has no expression, a tick has no value
+(TICK-04). It computes a binding only where the value of `main`, a cell or an effect needs it
+(INCR-01), once in the tick.
 It computes in columns with masks (ADR-0053 sentence 5); a program without `for-each` is a column
 of length 1. The warnings at run time (NUM-04, NUM-16, TIME-08, TIME-14, LIB-10, LIB-27) it does
 not give yet, and the model does not show them either.
@@ -60,6 +61,21 @@ without state up to four calls of recursive operators in one another, which the 
 PURE-26 needs. A type of another part stops the program under that part. In a program with both
 `reset-when` and `every-when`, their hints follow the calls (RESET-05, EVERY-15).
 
+It computes the records and enums that a program defines: their constructors, a field path, `with`,
+and `=` as IFACE-01 and IFACE-14 say; a cell holds such a value whole, and so does a Control.
+Through the port of another island none goes yet (box `signatures`). The options of a record and
+of a field (REC-06) it reads and uses for nothing. A `match` computes its value and then the branch
+that a lane takes (MATCH-03); in the others a cell keeps what it holds, as in an `if`. It stops for
+`holes` at a `match` that has no branch for some value of its type (MATCH-06), and for
+`match-entry` where `(entered?)` reads the bit of a branch of a `match` (box of `46-entered`).
+
+An own interface may have one type parameter; at more the engine stops for `NR-41`. The checker
+finds out what the type variables of an operator or a method stand for at each use (TYPE-18): a
+type, or a type variable of the operator around it. With that a call of a method takes the body of
+the instance for its type (IFACE-11). Of the interfaces of the library it knows only `Eq`, by
+`(derive Eq …)`; a `derive` of another one, or for a name that is no type of the program, and an
+`instance` of one of them stop for the part of that interface.
+
 Each island has a clock (ISLAND-10, ISLAND-20 to ISLAND-23) and state of its own (ISLAND-19). A run
 takes the ticks of all islands in the order of their begin (ISLAND-01) and ends with the last tick
 of `main`. A message lies at its output until every island is past the tick that could read it; a
@@ -75,10 +91,12 @@ calls to it in the tick.
 
 The engine keeps its own stack over the calls, so no program makes it recurse with them. It stops
 for `depth` at recursion that goes further (PURE-30), for `more instances than the engine counts`
-where a tick would hold more than 4096 instances or 4 194 304 places in their columns, for
-`instances` where a program without an error calls an operator with state at more than one place,
-one of them in a branch (box of `52-defop`, DEFOP-04), and for `fn-flow` where a program with
-both forms gives the value of a `fn` another way to its calls than the hints follow.
+where a tick would hold more than 4096 instances or 4 194 304 places in their columns, for `larger
+values than the engine counts` at a value made of more than 65 536 plain ones and where a tick
+makes or compares values of more than 4 194 304 parts together, for `instances` where a program
+without an error calls an operator with state at more than one place, one of them in a branch (box
+of `52-defop`, DEFOP-04), and for `fn-flow` where a program with both forms gives the value of a
+`fn` another way to its calls than the hints follow.
 
 Every other program it stops at. In this order:
 
@@ -120,8 +138,22 @@ Every other program it stops at. In this order:
    - `default that is no literal`: a default of a parameter that is no literal (#435);
    - `chain beside a bound head of a rewrite`: a `|>` in a program that may bind the head of a
      rewrite (LET-11) (#435);
-   - `more calls than the hints follow` and `larger types than the engine counts`: limits of the
-     engine (ADR-0053 sentence 5);
+   - `findings on records, match and interfaces`: what the checker reports on a record, an enum, a
+     `match` or an interface, or what it means, where no rule says so, such as an instance that is
+     wrong in several lines, two parameters of one name in a method of an instance, a record in a
+     pattern, an own interface named like one of the library, a function that a method calls in
+     another context than it stands in, and the hints of `reset-when` and `every-when` in a program
+     with an interface or where a condition builds a record or a case (#456);
+   - `keyword as the value of a field`: a keyword written as the value of a field of another type,
+     where the model does not look at its type, or as a part of the payload of a case, where the
+     model reports it whatever the type of the part is (#457);
+   - `method that reads`: a method of an instance that reads a port, a Control, a trigger, the time
+     or its place, itself or in what it calls: PURE-22 wants `E-FREI-01` there, and the model of
+     `spec-commit` does not give it; #371 mends that;
+   - `prev on a field path`: its cell is that of the name by PREV-04, and the model gives it one of
+     its own (#312);
+   - `more calls than the hints follow` and `larger types than the engine counts`, the second also
+     where types hold one another more than 64 deep: limits of the engine (ADR-0053 sentence 5);
    - `findings on reset-when, every-when and entered?`: how many findings, and in which line, the
      three forms and `every` give where no rule says so, such as two hints of one code in one line,
      a form not written as one, an `every` without a body, or a condition that reads a name only
@@ -158,9 +190,10 @@ Every other program it stops at. In this order:
    - `type at a port`: what a port reads has the type of the port (PORT-17), but the model of
      `spec-commit` does not know it when it checks, so it finds an error only where a tick
      computes it, or not at all. The engine stops where the types of the ports would show an error
-     or make another number of a literal, and where a Control without a `:default` gets a value
-     of another type than its first reader has under `:init`. #356 and #388 bring the types and
-     the answers of Johannes on them;
+     or make another number of a literal, where a method may meet a reader before anything else says
+     which instance it takes (`check/hidden.rs`), as in `(let [x 1.0] (m x (control d)))`, and where
+     a Control without a `:default` gets a value of another type than its first reader has under
+     `:init`. #356 and #388 bring the types and the answers of Johannes on them;
    - `function as a message`: a `send` whose value is a function, for which no rule gives a
      finding (#434);
    - `more findings than the engine counts`: more than 10 000 findings of states in start values
@@ -171,7 +204,10 @@ Every other program it stops at. In this order:
    `library` at `<` and what is said by it, such as `min`, between two values that are no numbers
    and at a `pulse-every` with `:phase`,
    and for `NR-88` at a `(pulse-every n)` or `(every n k)` whose `n` is no `Int` of at least 1
-   written in the text, and for `NR-93` where the value of `main` is a function. And it stops
+   written in the text, and for `NR-93` where the value of `main` is a function. So it does for
+   `NR-90` at the name of a record without its brackets, for `NR-94` at a record with two fields of
+   one name, for `NR-95` at `=` and `<` between values of a type variable, and for `NR-96` at a
+   `:where` that names a type variable of no parameter and not of the result. And it stops
    for `literal beyond Float` at a literal of type `Float` without a point that rounds to infinity: NUM-10 makes the program
    undetermined, but the model gives values there, as its check looks only at literals with a point
    (#363). It stops for `tick-rate beyond binary32` where the reciprocal of ISLAND-30 is no number a
@@ -181,7 +217,7 @@ Islands, ports, sources, time and ids add the boxes of their chapters, each a pl
 is not determined: `signatures`, `outputs`, `emit-hint`, `builtin-targets` and `effect-purity` at
 effects; `cluster`, `offline`, `time-values`, `rates` and `island-rasters` at the head of an island
 and at its time; `sources` and `show-engine` at devices and at what the show sends; `event-ids` and
-`call-sites` at ids; and the questions NR-68, NR-69, NR-73, NR-74, NR-75, NR-76 and NR-86. Where
+`call-sites` at ids; and the questions NR-40, NR-68, NR-69, NR-73, NR-74, NR-75, NR-76 and NR-86. Where
 the program has an error as well, the engine gives the findings it is sure of beside the reason. Its
 own limits are `faster clocks than the engine counts`, `later events than the engine counts`,
 `longer times than the engine counts`, `more events than an Int counts` and `more messages than the
@@ -194,9 +230,9 @@ there although the model is not determined at what they name, because it reports
 in the program: `maps` and `call without a name` (#346), as in `1 (1 2)`, `holes` and
 `field path without a name` (#346), beside a `_` or such a field path, `swap` (#325), `rewrites`,
 as in `(let [a (+ true 1)] (prev 1 2 3))`, where no sentence says that the error comes before the
-box, and `NR-88`, as in `(+ (pulse-every 0) 1)` (both #362). `type at a port` (#356, #388) stands
-there for a port whose type is no type, as in `(x nt :from a)`. Most of these programs are broken
-ones (`conformance/README.md`).
+box, `NR-88`, as in `(+ (pulse-every 0) 1)` (both #362), and `NR-41`, `NR-90`, `NR-94` and `NR-96`
+(#456). `type at a port` (#356, #388) stands there for a port whose type is no type, as in
+`(x nt :from a)`. Most of these programs are broken ones (`conformance/README.md`).
 
 Some reasons stand nowhere, although outside the compared programs the engine meets them where the
 model gives a verdict:
@@ -207,15 +243,20 @@ model gives a verdict:
 - `unicode`, only where a newer Python than 3.11 runs the model and knows the character, which needs
   no issue as long as `.github/workflows/engine.yml` judges with 3.11;
 - `function as a message` (#434);
+- `bare name that reads` (#371): the bare name of an operator that reads stands under `:init` in the
+  head of an island or in the declaration of a Control. PORT-22 wants `E-FREI-01` there, the model
+  of `spec-commit` gives no finding, and where the operator reads what it starts, there is no end to
+  reach;
 - `no line of a script`, where the model gives a verdict only if it never comes to the script;
-- `signatures` (#356), at a script that sends a number without a point to a `Float`, and at an
-  output of `main` that also gets a message read from an output of `main` or from a Control, as in
+- `signatures` (#356), at a script that sends a number without a point to a `Float`, also in a field
+  of a record or in a case, and at an output of `main` that also gets a message read from an output
+  of `main` or from a Control, as in
   `(send (count (port main q :read :all)) -> q) (send (port main q :init 2) -> q)`.
 
-`NR-93`, `depth`, `fn-flow` and `instances` have no line, as the model is not determined at them
-among the programs compared, and neither have the limits of the engine. The stops at `non-finite`
-in a binding nobody needs that holds a `reset-when` with `(entered?)` in its body, or a `prev` in a
-branch that never runs, are what #377 asks (INCR-01, INCR-27).
+`NR-93`, `NR-95`, `depth`, `fn-flow` and `instances` have no line, as the model is not determined at
+them among the programs compared, and neither have the limits of the engine. The stops at
+`non-finite` in a binding nobody needs that holds a `reset-when` with `(entered?)` in its body, or a
+`prev` in a branch that never runs, are what #377 asks (INCR-01, INCR-27).
 
 ```
 Cargo.toml            the workspace: the engine and its comparison; no crate from outside this
@@ -265,12 +306,15 @@ same name in all three:
 | `literal.rs` | leaves that are values | | x | x |
 | `operators.rs` | the eight operators | | x | x |
 | `library.rs` | the names of the library over single numbers and `Bool` | | x | x |
-| `names.rs` | names, `let`, `do` | x | x | x |
+| `names.rs` | names, field paths, `let`, `do` | x | x | x |
 | `branch.rs` | `if` | x | x | x |
 | `state.rs` | `prev` | x | x | x |
 | `renew.rs` | `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)` | x | x | x |
 | `function.rs` | `fn` and the calls of its value | x | x | x |
-| `defop.rs` | definitions, signatures and calls | x | x | x |
+| `defop.rs` | definitions, signatures and calls, also of a method | x | x | x |
+| `record.rs` | records, enums, what builds a value of one, `with` | x | x | x |
+| `matching.rs` | `match` and its patterns | x | x | x |
+| `interface.rs` | interfaces, instances, `derive`, and what type variables stand for | x | x | |
 | `effect.rs` | `send`, `emit`, `output`, `(nothing)`, `when` | x | x | x |
 | `island.rs` | `defisland` and the words of its head | x | x | |
 | `port.rs` | `port`, `:in`, `:out`, events and their `count` | x | x | x |
@@ -280,8 +324,9 @@ same name in all three:
 
 Beside them, `scope/purity.rs` finds where state arises over the calls and `scope/eager.rs` which
 bindings are computed though nobody reads them; `check/types.rs` holds the types and
-`check/later.rs` what can only be told once they are known; `compute/instances.rs` holds the
-instances of the calls and `compute/cells.rs` the state between two ticks.
+`check/later.rs` what can only be told once they are known, `check/hidden.rs` what the model does not
+see of them beside a reader of a port; `compute/instances.rs` holds the instances of the calls and
+`compute/cells.rs` the state between two ticks.
 
 Every tick comes through a recording of what came in (`Recording`), beside the clock what a script
 says happens at the Controls, triggers and open inputs, so that a run can be computed again from it
@@ -306,16 +351,16 @@ stand in the arm itself. In this order:
    over the parts and need nothing new. Compare two types with `can_be_one`, never with `==`, which
    compares their numbers in the table. What depends on types that are not fixed yet is a new
    `Later`. A type that a signature names is one of `Declared` (`scope/defop.rs`): `Walk::declared`
-   reads it, `lacking_type` and `part_of_type` give up the reason to stop there, and it gets its
-   type in `Checker::of_signature` (`check/defop.rs`).
+   reads it, `lacking_type` gives up the reason to stop there, and it gets its type in
+   `Checker::of_signature` (`check/defop.rs`).
 3. `compute/`: a node begins once what decides about it is computed (`begin_…`), names what it
    needs (`needs_of_…`) and is computed (`compute_…`). `begin`, `needs` and `compute` in
    `compute/mod.rs` get an arm each, as far as the part has something to say there; the compiler
    does not ask for these. A new kind of value is a variant of `Data` (`src/column.rs`); the
-   compiler asks for it wherever lanes are taken apart, in `src/column.rs` and at `=` in
-   `compute/operators.rs`. What lives from one tick to the next is a map of `Cells`
-   (`compute/cells.rs`), found by instance and place and taken away in `Cells::take_away`. A key
-   that makes several instances of one call goes into `Way`.
+   compiler asks for it wherever lanes are taken apart, and at `=`, all in that file. What lives
+   from one tick to the next is a map of `Cells` (`compute/cells.rs`), found by instance and place
+   and taken away in `Cells::take_away`. A key that makes several instances of one call goes into
+   `Way`.
 4. `src/part.rs`: the heads that the engine now has leave their reason to stop. What the part still
    lacks keeps one, and what no rule says gets one with the number of a question (`AGENTS.md`
    rules 5 and 26); the comment at the top of the file says what it is about.
@@ -327,16 +372,20 @@ stand in the arm itself. In this order:
 A definition on the top level, such as `defrecord`, needs more, as the program may use its names
 before it stands there:
 
-- `Walk::define` (`scope/defop.rs`) reads the definitions before the walk, and `Scoped::main`
-  (`scope/mod.rs`) leaves them out of `main` (TICK-03).
-- A head that a definition of the program makes is asked for in `Walk::enter` where `defined` is,
-  and on the top level a head with a capital letter is a declaration before that (TICK-05).
-- `Declared::of` sees only the name of a type; one that the program defines needs the table of the
-  definitions.
-- A type with a name is a `ShapeKind` that holds the number of its definition, with only that as
-  parts which differs from use to use. So a record that holds a list of itself has no end to reach.
-- A field path gives `E-TYP-11` at every type the engine knows (`check/names.rs`, `check/state.rs`)
-  until the type has fields.
+- The definitions are read before the walk: `Walk::define_types` (`scope/record.rs`) reads the
+  records and the enums, then the interfaces, and `Walk::define` (`scope/defop.rs`) what a call of
+  its name means: every `defop` and the methods. `Scoped::main` (`scope/mod.rs`) leaves them out of
+  `main` (TICK-03).
+- A head that a definition of the program makes is asked for in `Walk::enter` where `defined` and
+  `builders` are, and on the top level a head with a capital letter is a declaration before that
+  (TICK-05).
+- `Declared::of` knows the plain types; one that the program defines stands in the table
+  `Walk::types`, which `Walk::declared` asks first.
+- A type with a name is `Type::Defined` with the number of its definition in `Scoped::types`. So a
+  record that holds a list of itself has no end to reach. A kind of type with a name whose parts
+  differ from use to use is a `ShapeKind` that holds that number, with only those parts.
+- What needs the types of the fields, such as a field path or `with`, waits as a `Later` until the
+  type of the record is known (`check/record.rs`).
 
 The order in which a walk looks counts where a program has more than one finding or reason to stop,
 as the first reason is the one it stops with. So a change that only moves code leaves the output of

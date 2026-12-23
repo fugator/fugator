@@ -11,7 +11,9 @@
 //! - [`renew`]: `reset-when`, `every-when`, `pulse-every` and `(entered?)` (`42-reset-when`,
 //!   `44-every-when`, `46-entered`);
 //! - [`function`]: `fn` and calls of its value (`50-fn`);
-//! - [`defop`]: calls of a `defop` (`52-defop`);
+//! - [`defop`]: calls of a `defop` (`52-defop`) or a method (`59-interfaces`);
+//! - [`record`]: the values of records and enums, and `with` (`56-records`);
+//! - [`matching`]: `match` (`58-match`);
 //! - [`effect`]: `send` and `(nothing)` (`62-effects`);
 //! - [`port`]: readers of ports, `count` over events (`61-ports`) and `fired?` (`72-sources`);
 //! - [`time`]: `now`, `tick-dt`, `tick-rate`, `seconds` and `cycle` (`74-time`);
@@ -36,18 +38,21 @@ mod identity;
 mod instances;
 mod library;
 mod literal;
+mod matching;
 mod names;
 mod operators;
 mod port;
+mod record;
 mod renew;
 mod state;
 mod time;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::check::NON_FINITE;
-use crate::column::{Code, Column, Data};
+use crate::check::{NON_FINITE, Typed};
+use crate::column::{Column, Data};
 use crate::effect::Goal;
+use crate::op::Op;
 use crate::port::{Post, Turn};
 use crate::read::{Item, Tree};
 use crate::scope::{Role, Scoped};
@@ -60,6 +65,18 @@ pub(crate) use cells::Cells;
 
 /// The number of instances of a program without `for-each` (ADR-0053 sentence 5).
 const LANES: usize = 1;
+
+/// Of how many plain values a value may be made before the engine stops: records that hold a value
+/// twice, in one another, can be exponentially large.
+const MOST_IN_A_VALUE: usize = 1 << 16;
+
+/// Of how many parts a tick may make values, and how many it may compare, before the engine stops.
+/// Every record and every `with` holds all its fields, and `=` goes over all that lies in two
+/// values, so that a short program can make very many.
+const MOST_IN_A_TICK: usize = 1 << 22;
+
+/// The reason to stop at more.
+const LARGE_VALUES: &str = "larger values than the engine counts";
 
 /// What one tick computes a column for, and under which lanes.
 struct Task {
@@ -84,8 +101,7 @@ impl Task {
 struct Walk<'t, 'a, 'r> {
     tree: &'t Tree<'a>,
     scoped: &'t Scoped,
-    /// For each node, whether it is a number literal of type `Float`.
-    floats: &'t [bool],
+    typed: &'t Typed,
     cells: &'t mut Cells,
     /// The tick of the island that computes: what goes in and out there.
     turn: &'t mut Turn<'r>,
@@ -93,13 +109,17 @@ struct Walk<'t, 'a, 'r> {
     frames: BTreeMap<usize, Frame>,
     /// How many places the expressions of these instances have together.
     places: usize,
+    /// How many parts of values it has made and compared.
+    parts: usize,
     /// What the cells hold once the tick has ended.
     written: Vec<(Key, Column)>,
     /// The nodes that have done what they do once their condition or arguments are computed.
     begun: BTreeSet<Key>,
     /// For an `every-when`, the lanes in which its body runs.
     runs: BTreeMap<Key, Vec<bool>>,
-    /// For a branch, the lanes that enter it in this tick (ENTER-01).
+    /// For a `match`, each branch that lanes take, and these lanes.
+    taken: BTreeMap<Key, Vec<(usize, Vec<bool>)>>,
+    /// For a branch of an `if`, the lanes that enter it in this tick (ENTER-01).
     entering: BTreeMap<Key, Vec<bool>>,
     /// For an `every-when` that runs, the lanes whose context was entered since its last run
     /// (ENTER-08).
@@ -132,7 +152,7 @@ pub(crate) type Given = (Option<Value>, Vec<(Goal, Effect)>);
 pub(crate) fn tick(
     tree: &Tree<'_>,
     scoped: &Scoped,
-    floats: &[bool],
+    typed: &Typed,
     roots: &[usize],
     cells: &mut Cells,
     turn: &mut Turn<'_>,
@@ -140,14 +160,16 @@ pub(crate) fn tick(
     let mut walk = Walk {
         tree,
         scoped,
-        floats,
+        typed,
         cells,
         turn,
         frames: BTreeMap::from([(TOP, Frame::top(tree.nodes().len()))]),
         places: 0,
+        parts: 0,
         written: Vec::new(),
         begun: BTreeSet::new(),
         runs: BTreeMap::new(),
+        taken: BTreeMap::new(),
         entering: BTreeMap::new(),
         since: BTreeMap::new(),
         lengths: BTreeMap::new(),
@@ -168,12 +190,12 @@ pub(crate) fn tick(
 pub(crate) fn alone(
     tree: &Tree<'_>,
     scoped: &Scoped,
-    floats: &[bool],
+    typed: &Typed,
     node: usize,
     post: &mut Post,
 ) -> Result<Value, &'static str> {
     let (mut cells, mut turn) = (Cells::default(), Turn::of_show(post));
-    let (value, _) = tick(tree, scoped, floats, &[node], &mut cells, &mut turn)?;
+    let (value, _) = tick(tree, scoped, typed, &[node], &mut cells, &mut turn)?;
     Ok(value.expect("it has one expression"))
 }
 
@@ -199,9 +221,19 @@ impl<'t> Walk<'t, '_, '_> {
                 todo.extend(needs.into_iter().rev());
                 continue;
             }
+            self.parts += self.compared(at);
             let column = self.compute(at, active)?;
             if !column.is_finite() {
                 return Err(NON_FINITE);
+            }
+            if matches!(
+                self.scoped.roles[at.1],
+                Role::Record { .. } | Role::Case { .. } | Role::With { .. }
+            ) {
+                self.parts += column.data.parts();
+            }
+            if column.data.size() > MOST_IN_A_VALUE || self.parts > MOST_IN_A_TICK {
+                return Err(LARGE_VALUES);
             }
             let (instance, id) = at;
             let frame = self.frames.get_mut(&instance).expect("it computes");
@@ -212,7 +244,8 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// What a node does once its condition or its arguments are computed, before anything else in
-    /// it: an `if` sets the bits of its branches, a `reset-when` takes state away, an `every-when`
+    /// it: an `if` sets the bits of its branches, a `match` gives the names of its patterns their
+    /// values, a `reset-when` takes state away, an `every-when`
     /// decides whether its body runs, a call makes its instance. Once in the tick.
     fn begin(&mut self, at: Key, active: &[bool]) -> Result<(), &'static str> {
         if self.begun.contains(&at) {
@@ -224,6 +257,7 @@ impl<'t> Walk<'t, '_, '_> {
                 then,
                 otherwise,
             } => self.begin_if(at, *condition, [*then, *otherwise], active),
+            Role::Match { value, branches } => self.begin_match(at, *value, branches, active),
             Role::ResetWhen { condition, body } => {
                 self.begin_reset_when(at, *condition, body, active)
             }
@@ -247,7 +281,7 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// What the node needs before it can be computed under these lanes, as far as that can be said
-    /// by now: the branches of an `if` and the body of a `reset-when` or `every-when` once its
+    /// by now: the branches of an `if` or a `match` and the body of a `reset-when` or `every-when` once its
     /// condition is computed, and the body of a call once its arguments are.
     fn needs(&self, at: Key, active: &[bool]) -> Vec<Task> {
         let (instance, id) = at;
@@ -262,6 +296,7 @@ impl<'t> Walk<'t, '_, '_> {
                 then,
                 otherwise,
             } => self.needs_of_if(at, *condition, [*then, *otherwise], active),
+            Role::Match { value, .. } => self.needs_of_match(at, *value, active),
             Role::Prev { target, start } => self.needs_of_prev(at, *target, *start, active),
             Role::ResetWhen { condition, body } => {
                 self.needs_of_reset_when(at, *condition, body, active)
@@ -271,9 +306,28 @@ impl<'t> Walk<'t, '_, '_> {
             } => self.needs_of_every_when(at, *condition, body, active),
             Role::Apply(used) => self.needs_of_apply(at, *used, active),
             Role::Call { args, .. } => self.needs_of_call(at, args, active),
+            Role::Record { values, .. } => {
+                Task::each(instance, values.iter().map(|&(_, value)| value), active)
+            }
+            Role::Case { parts, .. } => Task::each(instance, parts.iter().copied(), active),
+            Role::With { record, values, .. } => {
+                let values = values.iter().map(|&(_, value)| value);
+                Task::each(instance, [*record].into_iter().chain(values), active)
+            }
             Role::Send { value, .. } | Role::Count(value) => Task::each(instance, [*value], active),
             Role::Read(read) | Role::Fired(Some(read)) => self.needs_of_read(at, *read, active),
             _ => Vec::new(),
+        }
+    }
+
+    /// How many parts of values the node compares, once all it needs is computed.
+    fn compared(&self, (instance, id): Key) -> usize {
+        match self.scoped.roles[id] {
+            Role::Operator(Op::Equal) => {
+                let first = self.arguments(id)[0];
+                self.computed((instance, first)).data.size()
+            }
+            _ => 0,
         }
     }
 
@@ -285,16 +339,17 @@ impl<'t> Walk<'t, '_, '_> {
                 let Item::Leaf(text) = self.tree.nodes()[id].item else {
                     unreachable!("a literal is a leaf")
                 };
-                literal::literal(text, self.floats[id], active)
+                literal::literal(text, self.typed.floats[id], active)
             }
             Role::Operator(op) => self.compute_operator(at, *op),
-            Role::Name(used) => self.compute_name(instance, *used, active),
+            Role::Name(used) => self.compute_name(at, *used, active),
             Role::Body { bound, body } => self.compute_body(instance, bound, body),
             Role::If {
                 condition,
                 then,
                 otherwise,
             } => self.compute_if(at, *condition, [*then, *otherwise], &active),
+            Role::Match { .. } => self.compute_match(at, &active)?,
             Role::Prev { target, start } => self.compute_prev(at, *target, *start, &active)?,
             Role::ResetWhen { body, .. } => self.value_of_body(instance, body).clone(),
             Role::EveryWhen { body, .. } => self.compute_every_when(at, body, &active),
@@ -302,15 +357,15 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Entered { branch, reader } => {
                 self.compute_entered(instance, *branch, *reader, active)
             }
-            Role::Fn { branch, reader, .. } => {
-                self.compute_function(at, Code::Fn(id), *branch, *reader, active)
+            Role::Fn { branch, reader, .. } | Role::Bare { branch, reader, .. } => {
+                self.compute_function(at, *branch, *reader, active)
             }
-            Role::Bare {
-                defop,
-                branch,
-                reader,
-            } => self.compute_function(at, Code::Defop(*defop), *branch, *reader, active),
             Role::Call { .. } | Role::Apply(_) => self.compute_called(at, active),
+            Role::Record { of, values, .. } => self.compute_record(instance, *of, values, active),
+            Role::Case { of, case, parts } => {
+                self.compute_case(instance, (*of, *case), parts, active)
+            }
+            Role::With { record, values, .. } => self.compute_with(at, *record, values, active),
             Role::Nothing => self.compute_nothing(active),
             Role::Send { value, goal } => self.compute_send(at, *value, *goal, active)?,
             Role::Read(read) => self.compute_read(at, *read, active)?,

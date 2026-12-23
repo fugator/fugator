@@ -6,16 +6,16 @@ use crate::Value;
 use crate::column::{Column, Data};
 use crate::identity::{Hash, Id, Maker};
 
-/// The box of the model where an operator is called as the value of a name: the way to its calls has
-/// a call that is no call site (RAND-02).
+/// The box of the model where an operator is called as the value of a name, or in a method: the way
+/// to its calls has a call that is no call site (RAND-02).
 const CALL_SITES: &str = "call-sites";
 
 impl Walk<'_, '_, '_> {
     /// The call site of a call (RAND-02): the text of its own place, behind those of the calls of
     /// the operators it stands in. A `fn` makes something of its place where it stands (FN-20).
     fn call_site(&self, (instance, id): Key) -> Result<String, &'static str> {
-        let sites = &self.scoped.sites;
-        let mut parts = vec![sites[&id].as_str()];
+        let sites = self.scoped.sites.as_ref().map_err(|&reason| reason)?;
+        let mut parts = vec![sites.get(&id).ok_or(CALL_SITES)?.as_str()];
         let mut at = instance;
         loop {
             let frame = &self.frames[&at];
@@ -48,9 +48,18 @@ impl Walk<'_, '_, '_> {
         let values = |lane: usize| -> Vec<Value> { args.iter().map(|of| of.value(lane)).collect() };
         // The number of the tick since the start of the island in this run (RAND-03).
         let tick = self.turn.k;
+        let mix = |hash: &mut Hash, lane: usize| {
+            for of in &args {
+                match of.data.cases() {
+                    // An enum without a payload is the number of its case (RAND-05).
+                    Some(cases) => hash.word(cases[lane] as u32),
+                    None => hash.value(&of.value(lane)),
+                }
+            }
+        };
         let mixed = |lane: usize| {
             let mut hash = Hash::default();
-            values(lane).iter().for_each(|value| hash.value(value));
+            mix(&mut hash, lane);
             hash
         };
         let data = match maker {
@@ -63,7 +72,7 @@ impl Walk<'_, '_, '_> {
                     for word in [0, site.bits(), tick as u32, (tick >> 32) as u32] {
                         hash.word(word);
                     }
-                    values(lane).iter().for_each(|value| hash.value(value));
+                    mix(&mut hash, lane);
                     hash.float()
                 });
                 Data::Float(lanes.collect())

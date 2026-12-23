@@ -17,11 +17,16 @@ NR-88 #362
 findings on fn and defop #434
 default that is no literal #435
 chain beside a bound head of a rewrite #435
+findings on records, match and interfaces #456
+NR-41 #456
+NR-90 #456
+NR-94 #456
+NR-96 #456
+keyword as the value of a field #457
+method that reads #371
+prev on a field path #312
 collections #322
 for-each #322
-records #323
-match #323
-interfaces #323
 type at a port #356
 tick-rate beyond binary32 #452
 modules #325

@@ -5,8 +5,9 @@
 //! part it lacks names the reason. The parts it has are the leaves that are values, the calls of
 //! the eight operators, `let`, `do`, the names they bind, `if`, `prev`, `reset-when`,
 //! `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls, `|>`,
-//! `send`, `(nothing)`, `when`, `defisland`, `port`, Controls and triggers, the names of time, and
-//! ids, `hash` and `random`.
+//! `defrecord`, `defenum`, `with`, `match`, `definterface`, `instance` and `derive`, `send`,
+//! `(nothing)`, `when`, `defisland`, `port`, Controls and triggers, the names of time, and ids,
+//! `hash` and `random`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
@@ -41,9 +42,6 @@ pub(crate) const UNKNOWN: &str = "unknown name";
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
         "for-each" => "for-each",
-        "defrecord" | "defenum" | "with" => "records",
-        "match" => "match",
-        "definterface" | "instance" | "derive" => "interfaces",
         "xfade" | "lerp" | "retain" => "transitions",
         "list" | "range" | "bounded" | "pool" | "count" | "append" | "filter" | "iterate"
         | "fold" | "iterate-until" | "iterate-all" | "any" | "all" | "sum" | "mean" | "min-of"
@@ -55,8 +53,8 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         "module" | "use" => MODULES,
         // A core form, or a name of the library, without a call: no value the rules give.
         "reset-when" | "every-when" | "every" | "pulse-every" | "entered?" | "fn" | "defop"
-        | "|>" | "send" | "emit" | "nothing" | "when" | "output" | "defisland" | "port"
-        | "control" | "fired?" => LIBRARY,
+        | "definterface" | "instance" | "derive" | "with" | "match" | "|>" | "send" | "emit"
+        | "nothing" | "when" | "output" | "defisland" | "port" | "control" | "fired?" => LIBRARY,
         // A declaration that does not stand on the top level.
         "Control" | "Trigger" | "Pen" => LIBRARY,
         "or" | "and" | ">" | ">=" | "<=" | "min" | "max" | "clamp" | "abs" | "fract" | "round"

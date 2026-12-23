@@ -241,6 +241,8 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
             ("E-REIN-05", place.in_start),
             ("E-REIN-06", defop.is_some_and(|d| d.pure)),
             ("E-REKURSION-01", defop.is_some_and(|d| d.circle.is_some())),
+            // In a method of an instance.
+            ("E-FREI-01", defop.is_some_and(|d| d.free)),
         ]
         .into_iter()
         .filter_map(|(code, there)| there.then_some(code))
