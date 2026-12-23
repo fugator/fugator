@@ -24,6 +24,29 @@ pub(crate) enum Data {
     Bool(Vec<bool>),
     String(Vec<String>),
     Keyword(Vec<String>),
+    Function(Vec<Function>),
+}
+
+/// A function value (FN-05): its code, which is fixed by the text, and where it stands, where it
+/// takes what it captures (FN-03) and reads its context (FN-04, FN-16).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Function {
+    pub(crate) code: Code,
+    /// The instance it stands in.
+    pub(crate) instance: usize,
+    /// The context of `(entered?)` there: the branch and the `every-when`, each with its
+    /// instance.
+    pub(crate) branch: Option<(usize, usize)>,
+    pub(crate) reader: Option<(usize, usize)>,
+}
+
+/// The code of a function value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Code {
+    /// The `fn` at this node.
+    Fn(usize),
+    /// The `defop` of this number, named as a value (FN-16).
+    Defop(usize),
 }
 
 /// A column with its masks.
@@ -44,7 +67,11 @@ impl Column {
     pub(crate) fn new(data: Data, active: Vec<bool>) -> Column {
         let finite = match &data {
             Data::Float(values) => values.iter().map(|x| x.is_finite()).collect(),
-            _ => vec![true; active.len()],
+            Data::Int(_)
+            | Data::Bool(_)
+            | Data::String(_)
+            | Data::Keyword(_)
+            | Data::Function(_) => vec![true; active.len()],
         };
         Column {
             data,
@@ -94,6 +121,7 @@ impl Column {
             Data::Bool(_) => of!(Bool),
             Data::String(_) => of!(String),
             Data::Keyword(_) => of!(Keyword),
+            Data::Function(_) => of!(Function),
         };
         Column::new(data, active.to_vec())
     }
@@ -130,6 +158,7 @@ impl Column {
             Data::Bool(v) => Value::Bool(v[lane]),
             Data::String(v) => Value::String(v[lane].clone()),
             Data::Keyword(v) => Value::Keyword(v[lane].clone()),
+            Data::Function(_) => unreachable!("the checker lets no function be a value of main"),
         }
     }
 }

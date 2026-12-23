@@ -14,7 +14,9 @@ holes #346
 field path without a name #346
 rewrites #362
 NR-88 #362
-fn and defop #309
+findings on fn and defop #434
+default that is no literal #435
+chain beside a bound head of a rewrite #435
 collections #322
 for-each #322
 records #323
@@ -36,7 +38,6 @@ gpu #327
 rasters #327
 draw #327
 camera #327
-unicode #328
 unknown name #346
 maps #346
 call without a name #346

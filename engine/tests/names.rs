@@ -105,11 +105,14 @@ fn renaming_changes_nothing() {
             let program = |a: &str, b: &str| {
                 format!("(let [{a} {first} {b} {second}] (= {a} (let [{a} {b}] {a})))")
             };
-            assert_eq!(
-                answer(&program("a", "b")),
-                answer(&program("north", "south")),
-                "{first} {second}"
-            );
+            // READ-09: a name may begin with a letter of any script.
+            for (a, b) in [("north", "south"), ("über", "ähnlich"), ("λ", "日本")] {
+                assert_eq!(
+                    answer(&program("a", "b")),
+                    answer(&program(a, b)),
+                    "{first} {second} {a} {b}"
+                );
+            }
         }
     }
 }
