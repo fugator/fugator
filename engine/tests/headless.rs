@@ -10,6 +10,7 @@ use std::process::{Command, Output, Stdio};
 use fugator::command::{Answer, Placed, Rehearsal, in_short, rehearse};
 use fugator::picture::Picture;
 use fugator::project::{File, Project};
+use fugator::shown::{shortened_value, shown_value};
 use fugator::{Outcome, Program, Recording, Size, Tick, run, run_each};
 
 /// Programs with values and effects, islands, a script and several versions, with records of a
@@ -98,6 +99,20 @@ fn a_run_ends_where_it_is_broken_off() {
             let given = each(text, 6, most).0;
             assert_eq!(given, whole[..most.min(whole.len())], "{text:?}");
         }
+    }
+}
+
+/// A raster with more texels than asked for is shown by its size alone, every other value as ever.
+#[test]
+fn a_large_raster_is_shown_by_its_size() {
+    let text = "(generate (rel 1.0) (fn [p] p.uv.x))";
+    let value = each(text, 1, 1).0.remove(0).value.expect("a raster");
+    let whole = shown_value(&value);
+    for (most, is_whole) in [(16, true), (15, true), (14, false), (0, false)] {
+        let shown = shortened_value(&value, most);
+        assert_eq!(shown == whole, is_whole, "{most}");
+        assert_eq!(shown.ends_with("[…]"), !is_whole, "{most}");
+        assert_eq!(shown.split('[').next(), whole.split('[').next());
     }
 }
 
