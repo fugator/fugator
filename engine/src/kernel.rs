@@ -58,15 +58,6 @@ impl Field {
     }
 }
 
-/// Which of the two names of `hash` a step computes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Hashed {
-    /// `hash`
-    Int,
-    /// `hash-float`
-    Float,
-}
-
 /// What a step gives. A number of a step means one before it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
@@ -83,11 +74,14 @@ pub enum Step {
     Read(Read),
     /// A field of the place, and its direction: 0 for `x`, 1 for `y`, 2 for `z`.
     Place(Field, usize),
-    /// An operator over one step or two. A call with more arguments is several steps from the left
-    /// (LIB-04).
+    /// An operator over one step or two, `clamp` over three. A call with more arguments is several
+    /// steps from the left (LIB-04).
     Call(Op, Vec<usize>),
-    /// What `hash` makes of these steps, an `Int`, or `hash-float`, a `Float` (RAND-05, RAND-06).
-    Hash(Vec<usize>, Hashed),
+    /// The `Int` that `hash` has so far, as the first step, with the value of the second one mixed
+    /// in (RAND-05, RAND-06). Before the first value it is 0.
+    Hash(usize, usize),
+    /// What `hash-float` makes of the `Int` that `hash` gives (RAND-06).
+    HashFloat(usize),
     /// An `if`: the second step where the first one holds, else the third. The one that is not
     /// taken has no effect on the run (IF-02).
     If(usize, usize, usize),
@@ -147,9 +141,11 @@ impl Kernel {
                 | Step::Side(..)
                 | Step::Place(..) => {}
                 Step::Read(read) => read.at.iter().for_each(|&(of, _)| need(of, None)),
-                Step::Call(_, arguments) | Step::Hash(arguments, _) => {
-                    arguments.iter().for_each(|&of| need(of, None));
+                Step::Call(_, arguments) => arguments.iter().for_each(|&of| need(of, None)),
+                Step::Hash(before, value) => {
+                    [before, value].iter().for_each(|&&of| need(of, None));
                 }
+                Step::HashFloat(of) => need(*of, None),
                 Step::If(condition, then, otherwise) => {
                     need(*condition, None);
                     need(*then, Some((*condition, true)));

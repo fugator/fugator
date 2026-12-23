@@ -50,6 +50,8 @@ const VALUES: &[&str] = &[
     "(sum (generate (vox 3 1 1) (fn [p] (+ (* p.uvw.x p.uvw.x) 0.1))))",
     "(let [n (+ (prev n 0) 1)] (texel (generate (vox 9 1 1) (fn [p] (* p.px.x p.px.x))) (ivec3 n 0 0)))",
     "(any (generate (vox 3 1 1) (fn [p] (= p.px.x 1))))",
+    "(vec3 0.1 (prev 0.5 -0.0) 7.0)",
+    "(let [n (+ (prev n 0) 1)] [(ivec2 n 2) (ivec2 1)])",
     "(defrecord P (a Int) (b Float))\n(let [n (+ (prev n 0) 1)] (with (P :b 0.1 :a 7) :a n))",
     "(defenum E (A) (B Int (x Float)))\n(if (prev true false) (B 7 0.1) (A))",
     "(defrecord P (a Bool) (b E))\n(defenum E (B String Q))\n(defrecord Q (k Keyword))\n(let [q (Q :k :k)] (P :a true :b (B \"7.0) (\" q)))",
@@ -174,6 +176,10 @@ fn shown(value: &Option<Value>) -> String {
                 .map(|(field, v)| format!(" :{field} {}", one(v)))
                 .collect();
             format!("({name}{fields})")
+        }
+        Some(Value::Vector(components)) => {
+            let components: Vec<String> = components.iter().map(one).collect();
+            format!("({})", components.join(" "))
         }
         Some(Value::Case { name, payload }) => {
             let payload: String = payload.iter().map(|v| format!(" {}", one(v))).collect();
@@ -351,6 +357,18 @@ fn others(value: &Option<Value>) -> Vec<String> {
             let turned = |of: &[String]| of.iter().rev().cloned().collect::<Vec<String>>();
             others.push(whole(name, &turned(&names), &turned(&texts)));
             others.push(whole(name, &turned(&names), &texts));
+            others.push(texts.join(" "));
+            others
+        }
+        Some(Value::Vector(components)) => {
+            let whole = |texts: &[String]| format!("({})", texts.join(" "));
+            let texts: Vec<String> = components.iter().map(one).collect();
+            let mut others = with_another_part(components, whole);
+            others.push(whole(&texts[1..]));
+            others.push(whole(&[&texts[..], &["0".to_string()]].concat()));
+            // As a list, as a record, and without its brackets.
+            others.push(in_a_row(texts.clone()));
+            others.push(format!("(Vec{} {})", texts.len(), texts.join(" ")));
             others.push(texts.join(" "));
             others
         }

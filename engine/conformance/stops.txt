@@ -37,6 +37,7 @@ library #326
 gpu #393
 types of rasters #361
 rasters in a cell #393
+values on the GPU in a list #393
 findings on GPU bodies #449
 lists, ids and effects in a GPU body #394
 draw #327

@@ -68,6 +68,7 @@ mod state;
 mod time;
 mod trace;
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use crate::check::{NON_FINITE, Typed};
@@ -181,7 +182,7 @@ struct Walk<'t, 'a, 'r> {
     texels: usize,
     /// What the aggregates gave over the rasters of this tick, by where their texels lie, with the
     /// texels: a delegate asks it for each of its texels.
-    aggregates: Aggregates,
+    aggregates: RefCell<Aggregates>,
 }
 
 /// What a tick gives: its value, none where there is no expression (TICK-04), and its effects in
@@ -232,7 +233,7 @@ pub(crate) fn tick(
         steps: 0,
         elements: 0,
         texels: 0,
-        aggregates: Aggregates::default(),
+        aggregates: RefCell::default(),
     };
     walk.walk(roots)?;
     let last = roots.last();
@@ -248,7 +249,7 @@ pub(crate) fn tick(
     }
     let value = last.map(|&last| {
         let value = walk.computed((TOP, last)).value(0);
-        match typed.on_the_gpu == Some(last) {
+        match typed.on_the_gpu.contains(&last) {
             true => on_the_gpu(value),
             false => value,
         }

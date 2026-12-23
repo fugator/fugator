@@ -33,8 +33,10 @@ tests/rasters.rs    the same for whole programs with rasters
 The part for the CPU turns the delegate of a `generate`, and what is lifted over rasters, into a flat
 list of steps, the calls in it written out (`../src/kernel.rs`), and here every step becomes a line of
 WGSL. A texel is a lane. Values from outside and the texels of other rasters come through a buffer, so
-the shader stays the same while they change, and each shader is compiled once: one for a delegate, and
-with a `prev` in it another one for the first tick.
+the shader stays the same while they change, and each shader is compiled once: one for a delegate, with
+a `prev` in it another one for the first tick, and with a value of an enum from outside one for each of
+its cases, at the first tick with that case. Compiling takes longer than a tick, so a case that first
+comes up in the middle of a show would be seen; #393 has it.
 
 WGSL chooses with `select`, which computes both branches of an `if`. In the branch that a texel does
 not take, a number may leave the finite ones without any effect (IF-02), so the shader says of each

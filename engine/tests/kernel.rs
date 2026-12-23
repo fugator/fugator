@@ -113,7 +113,9 @@ fn a_step_takes_what_is_there() {
                     | Step::Side(..)
                     | Step::Place(..) => Vec::new(),
                     Step::Read(read) => read.at.iter().map(|&(of, _)| of).collect(),
-                    Step::Call(_, arguments) | Step::Hash(arguments, _) => arguments.clone(),
+                    Step::Call(_, arguments) => arguments.clone(),
+                    Step::Hash(before, value) => vec![*before, *value],
+                    Step::HashFloat(of) => vec![*of],
                     Step::If(condition, then, otherwise) => vec![*condition, *then, *otherwise],
                     Step::With(value, also) => [&[*value], &also[..]].concat(),
                 };
@@ -123,6 +125,64 @@ fn a_step_takes_what_is_there() {
             assert!(needs[needs.len() - 1].is_empty(), "{text}");
         }
     }
+}
+
+/// GPU-09: a kernel that would grow without end is given up in time, and one that fits gives what the
+/// delegate gives. So each program computes the same with a device or stops at a limit of the engine.
+#[test]
+fn a_kernel_does_not_grow_without_end() {
+    let recording = Recording::ticks(2);
+    let rasters = "r (generate (rel 1.0) (fn [p] p.uv.x)) s (generate (rel 1.0) (fn [p] p.uv.y))";
+    // Each name is an `if` over the one before in both branches, and at the end two rasters.
+    let raster = |n: usize| {
+        let names = (1..=n).map(|k| format!(" a{k} (if (< p.px.y 1) a{0} a{0})", k - 1));
+        let names: String = names.collect();
+        format!(
+            "(let [{rasters}] (generate (rel 1.0) (fn [p]
+               (let [a0 (if (< p.px.x 1) r s){names}] (texel a{n} p.px)))))"
+        )
+    };
+    // Each record holds the one before twice, and each function calls the one before twice.
+    let record = |deep: usize, calls: usize| {
+        let types = (1..=deep).map(|k| format!("(defrecord R{k} (a R{0}) (b R{0}))\n", k - 1));
+        let values = (1..=deep).map(|k| format!(" r{k} (R{k} :a r{0} :b r{0})", k - 1));
+        let functions = (1..=calls).map(|k| format!(" f{k} (fn [c] (+ (f{0} c) (f{0} c)))", k - 1));
+        let (types, values): (String, String) = (types.collect(), values.collect());
+        let functions: String = functions.collect();
+        format!(
+            "(defrecord R0 (a String) (b String))\n{types}(let [r0 (R0 :a \"a\" :b \"b\"){values}]
+               (generate (rel 1.0) (fn [p]
+                 (let [f0 (fn [c] (let [r (if c r{deep} r{deep})] 1)){functions}]
+                   (f{calls} (< p.px.x 1))))))"
+        )
+    };
+    let row = |head: &str, n: usize| {
+        let of = " a".repeat(n);
+        format!("(generate (rel 1.0) (fn [p] (let [a p.px.x] ({head}{of}))))")
+    };
+    let mut computed = 0;
+    let programs = [1, 4, 12, 40, 200]
+        .map(raster)
+        .into_iter()
+        .chain([record(2, 2), record(9, 2), record(9, 9)])
+        .chain([1, 5, 300, 4000].map(|n| row("hash", n)))
+        .chain([1, 5, 300].map(|n| row("hash-float", n)));
+    for text in programs {
+        let program = rasters::program(&text);
+        let without = run(&program, &recording);
+        assert!(matches!(without, Outcome::Values { .. }), "{without:?}");
+        let with = run_on(&program, &recording, &mut StepByStep::default());
+        match &with {
+            Outcome::Stop { reason, .. } => {
+                assert_eq!(reason, "larger kernels than the engine counts");
+            }
+            _ => {
+                assert_eq!(shown(&with), shown(&without));
+                computed += 1;
+            }
+        }
+    }
+    assert!(computed > 6, "the small ones have a kernel: {computed}");
 }
 
 /// GPU-09: what has no kernel stops with a reason, and the CPU does not compute it instead. The

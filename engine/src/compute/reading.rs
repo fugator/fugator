@@ -2,10 +2,9 @@
 //! (RASTER-42 to RASTER-49, RASTER-61), and what an aggregate gives over all of them (RASTER-54,
 //! RASTER-55); and the vectors that are such places (LIB-31).
 //!
-//! What they give is a value on the GPU (RASTER-32, RASTER-33). Here it is a value as every other,
+//! What they give is a value on the GPU (RASTER-33). Here it is a value as every other,
 //! and only the value of the program shows where it lies.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -18,8 +17,54 @@ use crate::library::Vector;
 use crate::reading::{Edge, Filter, Reading, between, mixed, texel, under};
 use crate::{Texels, Value};
 
-/// What aggregates gave, by where the texels lie, with these.
-pub(super) type Aggregates = RefCell<HashMap<(*const Data, Operation), (Rc<Data>, Data)>>;
+/// What the aggregates of a tick gave. It holds the texels too: as long as they are there, no others
+/// lie in the same place.
+#[derive(Default)]
+pub(super) struct Aggregates {
+    /// By where the texels lie.
+    given: HashMap<*const Data, Aggregated>,
+    /// How much it holds, and how much of that there was when it last let texels go.
+    holds: usize,
+    held: usize,
+}
+
+/// The texels of a raster, and what each aggregate gave over them.
+struct Aggregated {
+    texels: Rc<Data>,
+    by: Vec<(Operation, Data)>,
+}
+
+/// What a raster of one texel weighs beside its texel, about.
+const RASTER: usize = 32;
+/// How much of texels that no one else has any more may lie there.
+const LEFT: usize = 1 << 20;
+
+impl Aggregates {
+    fn of(&self, of: Operation, texels: &Rc<Data>) -> Option<&Data> {
+        let given = self.given.get(&Rc::as_ptr(texels))?;
+        let mut given = given.by.iter();
+        given.find(|(by, _)| *by == of).map(|(_, data)| data)
+    }
+
+    fn keep(&mut self, of: Operation, texels: &Rc<Data>, data: Data) {
+        let weight = |texels: &Data| texels.len() + RASTER;
+        // A raster that arises for a single texel is gone with that.
+        if self.holds > self.held + LEFT {
+            let is_there = |of: &Aggregated| Rc::strong_count(&of.texels) > 1;
+            self.given.retain(|_, of| is_there(of));
+            self.holds = self.given.values().map(|of| weight(&of.texels)).sum();
+            self.held = self.holds;
+        }
+        let given = self.given.entry(Rc::as_ptr(texels)).or_insert_with(|| {
+            self.holds += weight(texels);
+            Aggregated {
+                texels: Rc::clone(texels),
+                by: Vec::new(),
+            }
+        });
+        given.by.push((of, data));
+    }
+}
 
 /// In each direction the texel before a place, and how far that is on the way to the next one.
 type Corner = ([i64; 3], [f32; 3]);
@@ -120,7 +165,7 @@ impl Walk<'_, '_, '_> {
         let mut values: Vec<Option<Data>> = vec![None; active.len()];
         for lane in (0..active.len()).filter(|&lane| active[lane]) {
             let texels = &rasters[lane].texels;
-            if !self.is_known(of, texels) {
+            if self.aggregates.borrow().of(of, texels).is_none() {
                 self.more_steps(texels.len())?;
             }
             values[lane] = Some(self.aggregate_of_texels(of, texels, float));
@@ -133,28 +178,24 @@ impl Walk<'_, '_, '_> {
         Ok(Column::new(data, active))
     }
 
-    fn is_known(&self, of: Operation, texels: &Rc<Data>) -> bool {
-        let key = (Rc::as_ptr(texels), of);
-        self.aggregates.borrow().contains_key(&key)
-    }
-
-    /// An aggregate over these texels, in one lane; computed once in a tick.
+    /// An aggregate over these texels, in one lane; computed once in a tick, as long as they are
+    /// there.
     pub(super) fn aggregate_of_texels(
         &self,
         of: Operation,
         texels: &Rc<Data>,
         float: bool,
     ) -> Data {
-        let mut known = self.aggregates.borrow_mut();
-        let key = (Rc::as_ptr(texels), of);
-        let (_, value) = known.entry(key).or_insert_with(|| {
-            let list = Lists {
-                spans: vec![(0, texels.len())],
-                of: Rc::clone(texels),
-            };
-            (Rc::clone(texels), aggregate(of, &list, &[true], float))
-        });
-        value.clone()
+        if let Some(given) = self.aggregates.borrow().of(of, texels) {
+            return given.clone();
+        }
+        let list = Lists {
+            spans: vec![(0, texels.len())],
+            of: Rc::clone(texels),
+        };
+        let given = aggregate(of, &list, &[true], float);
+        self.aggregates.borrow_mut().keep(of, texels, given.clone());
+        given
     }
 }
 
@@ -235,7 +276,7 @@ fn filtered(raster: &Raster, texels: &[f32], (index, way): Corner, edge: Edge) -
     values[0]
 }
 
-/// The value of a program that lies on the GPU: a raster of no dimension with one texel (RASTER-32).
+/// The value of a program that lies on the GPU: a raster of no dimension with one texel (RASTER-33).
 pub(super) fn on_the_gpu(value: Value) -> Value {
     let texels = match value {
         Value::Int(of) => Texels::Int(vec![of]),

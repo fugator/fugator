@@ -1,5 +1,5 @@
 //! Values on the GPU and vectors, as far as a raster needs them (`67-rasters`): what `texel` and
-//! `sample` read of one (RASTER-32, RASTER-42 to RASTER-49) and what an aggregate gives over one
+//! `sample` read of one (RASTER-42 to RASTER-49) and what an aggregate gives over one
 //! (RASTER-33, RASTER-54, RASTER-56), the vectors that are places in one (LIB-30 to LIB-32), and the
 //! finding on a `sample` with a filter (GPU-40).
 //!
@@ -8,8 +8,10 @@
 //! `raster-signatures` of `67-rasters`), nor `p.px` and the other vectors of a place; where one of them
 //! stands beside a type that it does not fit, the engine stops for [`RASTER_TYPES`].
 
+use std::collections::HashSet;
+
 use super::later::Later;
-use super::raster::Wanted;
+use super::raster::{IN_A_LIST, Wanted};
 use super::types::{Number, Type};
 use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, within};
 use crate::collection::Operation;
@@ -147,14 +149,9 @@ impl Checker<'_, '_> {
         if self.scoped.comes_from_a_defop(self.tree, raster) {
             self.unstated(RASTER_TYPES);
         }
-        let option = match options {
-            [] => None,
-            &[(word, value)] if self.leaf(word) == of.option() => Some(value),
-            _ => return self.unlike_a_collection(),
-        };
-        if args.len() > 1 {
-            return self.unlike_a_collection();
-        }
+        let known = |&&(word, _): &&(usize, usize)| self.leaf(word) == of.option();
+        let option = options.iter().find(known).map(|&(_, value)| value);
+        let unknown = options.len() > usize::from(option.is_some());
         // Over a value on the GPU the types say what comes out; whether it lacks an `:else` is a
         // question then too.
         if !dimensions.has_sides() {
@@ -167,6 +164,9 @@ impl Checker<'_, '_> {
             let shown = self.scoped.shown_raster(raster).is_some();
             let of = given;
             self.later.push(Later::Else { of, shown, line });
+        }
+        if unknown || args.len() > 1 {
+            return Some(self.not_an_aggregate(line, of, args, options, unknown));
         }
         // As the value of `main` it meets no other type.
         if matches!(of, Operation::Count | Operation::Any | Operation::All)
@@ -210,11 +210,40 @@ impl Checker<'_, '_> {
         })
     }
 
-    /// Stops at an aggregate over a raster with more or other arguments than it takes: what is found
-    /// there, no rule says.
-    fn unlike_a_collection(&mut self) -> Option<Node> {
-        self.unstated(RASTER_TYPES);
-        None
+    /// An aggregate over a raster with more or other arguments than it takes: a function after the
+    /// raster is `E-SAMMLUNG-07` (COLL-46), and else the call does not fit its parameters (DEFOP-34).
+    fn not_an_aggregate(
+        &mut self,
+        line: u32,
+        of: Operation,
+        args: &[usize],
+        options: &[(usize, usize)],
+        unknown: bool,
+    ) -> Node {
+        let options = options.iter().map(|&(_, value)| value);
+        let parts: Vec<usize> = args.iter().copied().chain(options).collect();
+        let sound = |k: &usize| {
+            let node = self.known[*k];
+            !node.flawed && matches!(node.given, Given::Typed(_))
+        };
+        if !parts.iter().all(sound) {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
+        if args.len() == 2 {
+            self.with_a_delegate(line, args, unknown);
+        } else {
+            self.fault("E-AUFRUF-01", line);
+        }
+        let gives = match of {
+            Operation::Count => Some(Type::Number(self.numbers.group(Some(Number::Int)))),
+            Operation::Any | Operation::All => Some(Type::Bool),
+            _ => None,
+        };
+        let node = Node {
+            given: Given::Spoiled(gives),
+            ..self.over(&parts)
+        };
+        self.one_line(node, line, &parts)
     }
 
     /// `(vec2 …)`, `(vec3 …)`, `(ivec2 …)` and `(ivec3 …)`: numbers and vectors of its kind whose
@@ -375,22 +404,24 @@ impl Checker<'_, '_> {
                 && let innermost = self.types.innermost(of)
                 && let Some((Dimensions::Zero, _)) = self.types.as_raster(innermost)
             {
-                return self.unstated(RASTER_TYPES);
+                return self.unstated(IN_A_LIST);
             }
         }
     }
 
-    /// The last expression of `main`, where its value is one on the GPU. The program is not computed
-    /// where that is a vector, or a list of them, which the engine does not show yet.
-    pub(super) fn value_of_main(&mut self, wrong: bool) -> Option<usize> {
-        let &last = self.scoped.main(self.tree).last()?;
-        let Given::Typed(of) = self.now(self.known[last].given) else {
-            return None;
+    /// The expressions whose value the program gives out, as the value of `main` or as an effect,
+    /// and that is one on the GPU.
+    pub(super) fn given_from_the_gpu(&mut self) -> HashSet<usize> {
+        let last = self.scoped.main(self.tree).last().copied();
+        let last = last.filter(|&last| self.is_on_the_gpu(self.known[last].given));
+        last.into_iter().chain(self.sent_from_the_gpu()).collect()
+    }
+
+    /// Whether what has this type is a value on the GPU (RASTER-33).
+    pub(super) fn is_on_the_gpu(&mut self, of: Given) -> bool {
+        let Given::Typed(of) = self.now(of) else {
+            return false;
         };
-        if !wrong && matches!(self.types.innermost(of), Type::Vector { .. }) {
-            self.open.get_or_insert(LIBRARY);
-        }
-        let on_the_gpu = matches!(self.types.as_raster(of), Some((Dimensions::Zero, _)));
-        on_the_gpu.then_some(last)
+        matches!(self.types.as_raster(of), Some((Dimensions::Zero, _)))
     }
 }

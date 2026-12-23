@@ -313,6 +313,22 @@ fn aggregates_over_a_raster_fit_together() {
     }
 }
 
+/// COLL-46, DEFOP-34, RASTER-56: an aggregate over a raster takes no other arguments than one over a
+/// list, and finds the same at a call that does not fit.
+#[test]
+fn a_wrong_aggregate_is_as_wrong_as_over_a_list() {
+    let heads = ["sum", "count", "mean", "min-of", "max-of"];
+    let rest = ["2", "2 3", ":max 2", "2 :max 3", "[1]", "(fn [x] x)"];
+    for head in heads {
+        for rest in rest {
+            let over = |of: &str| errors(&format!("(let [v {of}] ({head} v {rest}))"));
+            let found = over("(generate (vox 2 1 1) (fn [p] p.px.x))");
+            assert!(!found.is_empty(), "{head} {rest}");
+            assert_eq!(found, over("[0 1]"), "{head} {rest}");
+        }
+    }
+}
+
 /// GPU-40, RASTER-48: texels that do not mix are read without a filter that mixes, and the finding on
 /// one that does stands at the `sample`.
 #[test]
@@ -337,6 +353,8 @@ fn a_value_on_the_gpu_decides_nothing() {
     for (value, takes) in [
         ("(any b)", "(if V 1 2)"),
         ("(texel b (ivec2 0 0))", "(if V 1 2)"),
+        ("(any b)", "(match V (x 1))"),
+        ("(sum i)", "(match V (x x))"),
         ("(count f)", "(generate (vox V 1 1) (fn [p] 1))"),
         ("(sum i)", "(generate (vox 1 V 1) (fn [p] 1))"),
         ("(texel f (ivec2 0 0))", "(generate (rel V) (fn [p] 1))"),

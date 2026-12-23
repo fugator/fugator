@@ -603,7 +603,20 @@ impl<'t, 'a> Walk<'t, 'a> {
                 each.push(id);
             }
         }
+        self.not_from_the_gpu(&each);
         self.found_at_each("E-GPU-02", &each);
+    }
+
+    /// Stops where one of these nodes stands in the body of a `defop` or a `fn` that a GPU body calls.
+    /// What holds only on the top level is not found in a GPU body (GPU-07), and by its note such a
+    /// body is one; the model takes only those that are written as one.
+    fn not_from_the_gpu(&mut self, nodes: &[usize]) {
+        if nodes
+            .iter()
+            .any(|&node| self.out.is_called_from_the_gpu(node))
+        {
+            self.unstated(GPU_BODIES);
+        }
     }
 
     /// GPU-46: a loop on the top level that starts with a raster, where the text gives no number for
@@ -617,6 +630,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 start.is_some_and(|start| self.out.shown_raster(start).is_some())
             })
             .collect();
+        self.not_from_the_gpu(&each);
         self.found_at_each("E-SCHLEIFE-02", &each);
     }
 
@@ -733,11 +747,20 @@ impl Role {
 }
 
 impl Scoped {
-    /// Whether the node stands on the top level in the sense of the rules on the GPU: outside every
-    /// body that computes there (GPU-07).
+    /// Whether the node stands outside every body that is written as one of the GPU: on the top level
+    /// in the sense of the rules on the GPU (GPU-07), unless [`Self::is_called_from_the_gpu`].
     pub(crate) fn is_on_top(&self, node: usize) -> bool {
-        let mut bodies = self.gpu_bodies.iter().filter(|body| body.line.is_none());
-        !bodies.any(|body| (body.node..self.ends[body.node]).contains(&node))
+        !self.stands_in(node, |body| body.line.is_none())
+    }
+
+    /// Whether the node stands in a body that a GPU body calls.
+    pub(crate) fn is_called_from_the_gpu(&self, node: usize) -> bool {
+        self.stands_in(node, |body| body.line.is_some())
+    }
+
+    fn stands_in(&self, node: usize, of: impl Fn(&GpuBody) -> bool) -> bool {
+        let mut bodies = self.gpu_bodies.iter().filter(|body| of(body));
+        bodies.any(|body| (body.node..self.ends[body.node]).contains(&node))
     }
 
     /// What a loop on the top level starts with, where the text gives neither its number of steps nor

@@ -23,6 +23,9 @@ const VALUES: &[&str] = &[
     "(let [n (+ (prev n 0) 1)] n)",
     "(+ 0.5 (prev 1.5 0.0))",
     "(if (entered?) 1 2)",
+    "(vec2 0.5 1.0)",
+    "(sum (generate (vox 2 1 1) (fn [p] p.uvw.x)))",
+    "(texel (generate (vox 2 1 1) (fn [p] (< p.px.x 1))) (ivec3 0 0 0))",
 ];
 
 /// Conditions that hold in every, no or some ticks.

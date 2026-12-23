@@ -225,6 +225,10 @@ pub fn shown_value(value: &Value) -> String {
             let fields = fields.map(|(field, value)| format!(" :{field} {}", shown_value(value)));
             format!("({name}{})", fields.collect::<String>())
         }
+        Value::Vector(components) => {
+            let components: Vec<String> = components.iter().map(shown_value).collect();
+            format!("({})", components.join(" "))
+        }
         Value::Case { name, payload } => {
             let payload = payload
                 .iter()

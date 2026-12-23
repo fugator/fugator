@@ -1,7 +1,7 @@
 //! WGSL for a kernel. What an operator means is the same as on the CPU (GPU-16); where WGSL alone
 //! would give another `Int`, the text says what the CPU gives.
 
-use fugator::kernel::{Edge, Field, Hashed, Need, Read, Scalar};
+use fugator::kernel::{Edge, Field, Need, Read, Scalar};
 use fugator::{Head, Op};
 
 use crate::kernel::{self, Kernel, What};
@@ -212,29 +212,23 @@ fn library(head: Head, kind: Kind, names: &[String]) -> Option<(What, Kind)> {
     Some((What::Computed(text), of))
 }
 
-/// The bits of a step that `hash` mixes; 0.0 and -0.0 are equal and mix alike (RAND-06).
-pub(crate) fn word(step: usize, kind: Kind) -> String {
-    let of = name(step);
-    match kind {
-        Kind::Int => format!("bitcast<u32>({of})"),
-        Kind::Float => format!("select(bitcast<u32>({of}), 0u, {of} == 0.0)"),
-        Kind::Bool => format!("u32({of})"),
-    }
+/// What `hash` gives after one more value of this type (RAND-05, RAND-06). 0.0 and -0.0 are equal and
+/// mix alike.
+pub(crate) fn hash(before: usize, value: usize, kind: Kind) -> String {
+    let (before, value) = (name(before), name(value));
+    let word = match kind {
+        Kind::Int => format!("bitcast<u32>({value})"),
+        Kind::Float => format!("select(bitcast<u32>({value}), 0u, {value} == 0.0)"),
+        Kind::Bool => format!("u32({value})"),
+    };
+    format!("bitcast<i32>(pcg(bitcast<u32>({before}) ^ {word}))")
 }
 
-/// What `hash` or `hash-float` makes of these words (RAND-05, RAND-06).
-pub(crate) fn hash(words: impl Iterator<Item = String>, of: Hashed) -> (String, Kind) {
-    let mixed = words.fold(String::from("0u"), |so_far, word| {
-        format!("pcg({so_far} ^ {word})")
-    });
-    match of {
-        Hashed::Int => (format!("bitcast<i32>({mixed})"), Kind::Int),
-        // 24 bits over 2 to the 24: a `Float` holds both exactly, and what comes out.
-        Hashed::Float => (
-            format!("rounded(f32({mixed} >> 8u) / 16777216.0)"),
-            Kind::Float,
-        ),
-    }
+/// What `hash-float` makes of a hash (RAND-06): 24 bits over 2 to the 24. A `Float` holds both
+/// exactly, and what comes out.
+pub(crate) fn hash_float(hash: usize) -> String {
+    let hash = name(hash);
+    format!("rounded(f32(bitcast<u32>({hash}) >> 8u) / 16777216.0)")
 }
 
 /// What the names of the library call. A whole number that a `Float` is rounded to has the sign of

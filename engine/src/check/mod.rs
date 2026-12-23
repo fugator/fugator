@@ -153,8 +153,9 @@ pub(crate) struct Typed {
     pub(crate) fixed: HashMap<usize, Vec<Declared>>,
     /// The `for-each` that give `Unit`, as their bodies do (EFFECT-05).
     pub(crate) units: HashSet<usize>,
-    /// The last expression of `main`, where its value is one on the GPU (RASTER-32, RASTER-33).
-    pub(crate) on_the_gpu: Option<usize>,
+    /// The last expression of `main` and those that are sent, where the value is one on the GPU
+    /// (RASTER-33).
+    pub(crate) on_the_gpu: HashSet<usize>,
 }
 
 /// What the checker knows of an expression.
@@ -633,7 +634,7 @@ impl Checker<'_, '_> {
         {
             self.open = Some(MAIN_FUNCTION);
         }
-        let on_the_gpu = self.value_of_main(wrong);
+        let on_the_gpu = self.given_from_the_gpu();
         self.pointless_literals(wrong);
         self.aggregates();
         // What else is found on a call whose options are not whole, and whether it says of a name

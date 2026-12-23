@@ -1,6 +1,6 @@
 //! `match` (`58-match`): its value has the type of the cases in its patterns (MATCH-04, MATCH-05),
-//! its branches have one type (TYPE-04), it gives no function (FN-29), and a branch fits every value
-//! or the model stops (MATCH-06).
+//! its branches have one type (TYPE-04), it gives no function (FN-29), it does not go over a raster
+//! (GPU-30), and a branch fits every value or the model stops (MATCH-06).
 
 use super::later::Later;
 use super::types::Type;
@@ -204,7 +204,14 @@ impl Checker<'_, '_> {
             let code = "E-FUNKTION-01";
             self.later.push(Later::NoFunction { of, code, line });
         }
-        if let Given::Typed(of) = self.known[value].given {
+        let of = self.known[value];
+        let in_line = within(of.names, line) && self.line(value) == line;
+        // Over a raster it has a finding of its own (GPU-30).
+        if self.scoped.shown_on_the_gpu(value).is_some()
+            && self.lifted_condition(value, line, in_line)
+        {
+            self.passed_over = true;
+        } else if let Given::Typed(of) = of.given {
             self.later.push(Later::Matched { of, id });
         }
         node.given = all.given;

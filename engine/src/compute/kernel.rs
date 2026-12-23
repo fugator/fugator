@@ -29,7 +29,7 @@ use super::{Task, Walk};
 use crate::collection::Operation;
 use crate::column::{Column, Data, Function, Raster};
 use crate::identity::Maker;
-use crate::kernel::{Hashed, Kernel, Read, Scalar, Step};
+use crate::kernel::{Kernel, Read, Scalar, Step};
 use crate::leaf::{self, Kind};
 use crate::library::Head;
 use crate::op::Op;
@@ -48,6 +48,10 @@ pub(super) const NO_KERNEL: &str = "GPU body without a kernel";
 /// The compiler of a shader takes far longer for twice the steps than twice as long: that of Mesa
 /// needs some ten seconds for this many additions, and minutes for as many divisions of an `Int`.
 const MOST: usize = 1 << 12;
+/// How many parts the builder of a kernel looks at in all: expressions, and what a value is made of.
+/// Not every one of them has a step, such as a `String` in a record that no texel reads; so the steps
+/// alone hold neither its time nor its memory.
+const MOST_PARTS: usize = 1 << 18;
 const STEPS: &str = "larger kernels than the engine counts";
 
 /// What a delegate becomes.
@@ -125,6 +129,8 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     /// the field that is read.
     names: BTreeMap<(usize, usize, usize, &'t str), Held>,
     needs: Vec<Task>,
+    /// How many parts it has looked at ([`MOST_PARTS`]).
+    parts: usize,
 }
 
 /// A node of a body.
@@ -219,6 +225,16 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             rasters: Vec::new(),
             names: BTreeMap::new(),
             needs: Vec::new(),
+            parts: 0,
+        }
+    }
+
+    /// Counts what is looked at.
+    pub(super) fn more_parts(&mut self, parts: usize) -> Result<(), &'static str> {
+        self.parts = self.parts.saturating_add(parts);
+        match self.parts > MOST_PARTS {
+            true => Err(STEPS),
+            false => Ok(()),
         }
     }
 
@@ -318,11 +334,13 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         raster: &Held,
         of: &mut dyn FnMut(&mut Self, usize) -> Result<Held, &'static str>,
     ) -> Result<Held, &'static str> {
+        self.more_parts(1)?;
         match &raster.what {
             What::Raster(number) => of(self, *number),
             What::Either(condition, two) => {
-                let [a, b] = [&two[0], &two[1]].map(|raster| self.over_a_raster(raster, of));
-                self.either(*condition, &a?, &b?)
+                let a = self.over_a_raster(&two[0], of)?;
+                let b = self.over_a_raster(&two[1], of)?;
+                self.either(*condition, &a, &b)
             }
             What::Unknown => Ok(What::Unknown.into()),
             _ => Err(NO_KERNEL),
@@ -478,6 +496,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 continue;
             }
             let mut before = self.before(at);
+            self.more_parts(1 + before.len())?;
             before.retain(|&at| self.held(at).is_none());
             if !before.is_empty() {
                 todo.extend(before.into_iter().rev());
@@ -716,23 +735,22 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.with(value, options)?
             }
             Role::Make(maker @ (Maker::Hash | Maker::HashFloat)) => {
-                let mut steps = Vec::new();
+                let mut hash = self.push(Step::Literal(Scalar::Int(0)))?;
                 let mut also = Vec::new();
                 for &arg in walk.arguments(node) {
                     let held = self.given((body, arg));
-                    steps.push(match &held.what {
+                    let value = match &held.what {
                         // An enum without a payload is the number of its case (RAND-05).
                         What::Case(of) => of.case,
                         _ => self.number(&held)?,
-                    });
-                    also.extend(held.step);
+                    };
+                    hash = self.push(Step::Hash(hash, value))?;
+                    also.extend(held.step.filter(|&step| step != value));
                 }
-                let hashed = match maker {
-                    Maker::Hash => Hashed::Int,
-                    _ => Hashed::Float,
-                };
-                let hash = self.value(Step::Hash(steps, hashed))?;
-                self.with(hash, also)?
+                if *maker == Maker::HashFloat {
+                    hash = self.push(Step::HashFloat(hash))?;
+                }
+                self.with(Held::of_step(hash), also)?
             }
             // Sizes and times: no kernel computes with them, but some are there and not read.
             Role::SizeOf(_) | Role::Rel(_) | Role::Vox(_) | Role::Timed(_) | Role::Moment(_) => {

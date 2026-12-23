@@ -8,7 +8,7 @@ use super::reading::read_of;
 use crate::Texels;
 use crate::column::{Column, Data, Extent, TexelPlace};
 use crate::identity::Hash;
-use crate::kernel::{Hashed, Kernel, Outside, Read, Scalar, Slice, Step};
+use crate::kernel::{Kernel, Outside, Read, Scalar, Slice, Step};
 use crate::reading;
 
 /// What the CPU gives in some texels, step by step.
@@ -71,18 +71,17 @@ impl Kernel {
                     let args: Vec<&Column> = args.iter().map(|&k| &columns[k]).collect();
                     apply(*op, &args, on.clone())
                 }
-                Step::Hash(of, hashed) => {
-                    let mixed = |lane: usize| {
-                        let mut hash = Hash::default();
-                        of.iter().for_each(|&k| hash.value(&columns[k].value(lane)));
-                        hash
-                    };
-                    let mixed = (0..lanes).map(mixed);
-                    let data = match hashed {
-                        Hashed::Int => Data::Int(mixed.map(Hash::int).collect()),
-                        Hashed::Float => Data::Float(mixed.map(Hash::float).collect()),
-                    };
-                    Column::new(data, on.clone())
+                Step::Hash(before, value) => {
+                    let before = hashes(&columns[*before]);
+                    let mixed = before.enumerate().map(|(lane, mut hash)| {
+                        hash.value(&columns[*value].value(lane));
+                        hash.int()
+                    });
+                    Column::new(Data::Int(mixed.collect()), on.clone())
+                }
+                Step::HashFloat(of) => {
+                    let floats = hashes(&columns[*of]).map(Hash::float).collect();
+                    Column::new(Data::Float(floats), on.clone())
                 }
                 Step::If(condition, then, otherwise) => {
                     let [then, otherwise] = [then, otherwise].map(|&k| Some(&columns[k]));
@@ -137,4 +136,12 @@ fn texel(read: &Read, sides: &[u32], columns: &[Column], lane: usize) -> Option<
     };
     let at = read.at.iter().copied().zip(sides);
     reading::texel(at.map(|at| index(&at)), sides, read.edge)
+}
+
+/// What `hash` has given so far in each lane.
+fn hashes(given: &Column) -> impl Iterator<Item = Hash> {
+    let Data::Int(given) = &given.data else {
+        unreachable!("a hash is an Int")
+    };
+    given.iter().map(|&given| Hash::after(given))
 }

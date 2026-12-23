@@ -27,6 +27,8 @@ use crate::scope::{Declared, Dimensions, GPU_BODIES, RASTER_TYPES, Role, Target}
 
 /// The reason to stop at a cell that holds a raster (RASTER-57 to RASTER-60).
 const IN_A_CELL: &str = "rasters in a cell";
+/// The reason to stop at a list or a pool of values on the GPU, which the engine does not have yet.
+pub(super) const IN_A_LIST: &str = "values on the GPU in a list";
 
 /// Which types may stand together where something is computed for each texel.
 #[derive(Clone, Copy, Debug)]
@@ -548,6 +550,13 @@ impl Checker<'_, '_> {
                 if !same_line || !shown || found_twice {
                     self.unstated(RASTER_TYPES);
                 }
+                // In a GPU body such a value decides about a texel (GPU-07).
+                let of = self.types.as_raster(of);
+                if matches!(of, Some((Dimensions::Zero, _)))
+                    && self.scoped.is_called_from_the_gpu(condition)
+                {
+                    self.unstated(GPU_BODIES);
+                }
             }
             // It has no type, such as a name on a circle, but the text shows that it is a raster.
             Given::Spoiled(_) if shown => self.passed_over = true,
@@ -580,8 +589,10 @@ impl Checker<'_, '_> {
             Some(self.types.as_raster(of)?.0)
         });
         // Two values on the GPU, as in a GPU body a value on it beside another one.
-        if !cell && on_the_gpu.contains(&Some(Dimensions::Zero)) {
-            if [a, b].map(|k| self.scoped.comes_from_a_select(self.tree, k)) != [false; 2] {
+        if on_the_gpu.contains(&Some(Dimensions::Zero)) {
+            if cell {
+                self.open.get_or_insert(IN_A_CELL);
+            } else if [a, b].map(|k| self.scoped.comes_from_a_select(self.tree, k)) != [false; 2] {
                 self.open.get_or_insert(RASTER_TYPES);
             }
             return;

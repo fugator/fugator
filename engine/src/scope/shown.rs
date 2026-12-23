@@ -15,7 +15,7 @@ use crate::read::{Item, Tree};
 /// says what comes out (RASTER-26, RASTER-34).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Dimensions {
-    /// None: a value on the GPU (RASTER-32, RASTER-33).
+    /// None: a value on the GPU (RASTER-33).
     Zero,
     /// Two or three; which of the two, is not known.
     Unknown,
@@ -273,7 +273,7 @@ impl Text<'_, '_> {
                     Some(_) => is(Dimensions::Three),
                 },
             },
-            // What it reads is a value on the GPU (RASTER-32).
+            // What it reads is a value on the GPU (RASTER-33).
             Role::Texel { .. } if !of_size => is(Dimensions::Zero),
             // So is what an aggregate gives over what lies there (RASTER-33).
             Role::Operation { of, args, .. } if of.is_aggregate() && !of_size => {

@@ -164,6 +164,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         names: Rc<Names>,
         fields: Vec<Held>,
     ) -> Result<Held, &'static str> {
+        self.more_parts(fields.len())?;
         let steps: Vec<usize> = fields.iter().filter_map(|field| field.step).collect();
         let extent = Extent::around(fields.iter())?;
         let of = What::Record(Rc::new(Record {
@@ -181,6 +182,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         payloads: Vec<(usize, Vec<Held>)>,
     ) -> Result<Held, &'static str> {
         let parts = payloads.iter().flat_map(|(_, payload)| payload);
+        self.more_parts(parts.clone().count())?;
         let steps: Vec<usize> = parts.clone().filter_map(|part| part.step).collect();
         let extent = Extent::around(parts)?;
         let of = What::Case(Rc::new(Case {
@@ -254,6 +256,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         a: &Held,
         b: &Held,
     ) -> Result<Held, &'static str> {
+        self.more_parts(1)?;
         let what = match (&a.what, &b.what) {
             (What::Unknown, _) | (_, What::Unknown) => What::Unknown,
             (What::Value, What::Value) | (What::Keyword, What::Keyword) => {
@@ -304,6 +307,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let case = self.push(Step::If(condition, a.case, b.case))?;
         let mut payloads = Vec::new();
         for (of, payload) in &a.payloads {
+            self.more_parts(payload.len())?;
             let payload = match b.payload(*of) {
                 None => payload.clone(),
                 Some(other) => {
@@ -314,8 +318,12 @@ impl<'t> Builder<'_, 't, '_, '_> {
             };
             payloads.push((*of, payload));
         }
-        let others = b.payloads.iter().filter(|(of, _)| a.payload(*of).is_none());
-        payloads.extend(others.cloned());
+        for (of, payload) in &b.payloads {
+            if a.payload(*of).is_none() {
+                self.more_parts(payload.len())?;
+                payloads.push((*of, payload.clone()));
+            }
+        }
         let extent = Extent::around(payloads.iter().flat_map(|(_, payload)| payload))?;
         Ok(What::Case(Rc::new(Case {
             case,
@@ -332,6 +340,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 
     fn equal_step(&mut self, a: &Held, b: &Held) -> Result<usize, &'static str> {
+        self.more_parts(1)?;
         match (&a.what, &b.what) {
             (What::Unknown, _) | (_, What::Unknown) => Ok(0),
             (What::Value, What::Value) | (What::Keyword, What::Keyword) => {
@@ -375,7 +384,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
         match steps.len() {
             0 => self.push(Step::Literal(Scalar::Bool(true))),
             1 => Ok(steps.remove(0)),
-            _ => self.push(Step::Call(Op::Library(Head::And), steps)),
+            _ => {
+                let mut all = steps.remove(0);
+                for step in steps {
+                    all = self.push(Step::Call(Op::Library(Head::And), vec![all, step]))?;
+                }
+                Ok(all)
+            }
         }
     }
 }

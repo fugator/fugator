@@ -176,6 +176,8 @@ pub enum Value {
         /// Each field with its value, in the order of the definition.
         fields: Vec<(String, Value)>,
     },
+    /// A vector: its components, in the order of their names (LIB-30, LIB-32).
+    Vector(Vec<Value>),
     /// A value of an enum of the program.
     Case {
         /// The name of the case.

@@ -79,10 +79,12 @@ impl Kernel {
                     of.call(*op, &arguments)
                         .expect("the checker passes the call");
                 }
-                kernel::Step::Hash(of_these, hashed) => {
-                    let words = of_these.iter().map(|&k| wgsl::word(k, of.steps[k].1));
-                    let (text, kind) = wgsl::hash(words, *hashed);
-                    of.push(What::Computed(text), kind);
+                kernel::Step::Hash(before, value) => {
+                    let text = wgsl::hash(*before, *value, of.steps[*value].1);
+                    of.push(What::Computed(text), Kind::Int);
+                }
+                kernel::Step::HashFloat(hash) => {
+                    of.push(What::Computed(wgsl::hash_float(*hash)), Kind::Float);
                 }
                 kernel::Step::If(condition, then, otherwise) => {
                     let [condition, a, b] = [condition, then, otherwise].map(|&k| wgsl::name(k));
