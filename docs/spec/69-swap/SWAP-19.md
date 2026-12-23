@@ -303,7 +303,7 @@ def twins(p):
     old, new = ([((kind, s.labels, p.bound(s, body)), s) for s in body.spots for kind in kinds(s, body.side)] for body in (p.old, p.new))
     alike = {x[0] for forms in (old, new) for x in forms if sum(x[0] == y[0] for y in forms) > 1}
     many = {x[1]: x for x in old + new if x[0] in alike and head_of(x[1].node) in HOLDING}
-    return many, assigned(old, new, by_text(lambda x, pairs: home(x[1].around, many, pairs)))
+    return many, mated(p, old, new, lambda x, pairs: home(x[1].around, many, pairs))
 
 
 def twin(kind, s, p):
