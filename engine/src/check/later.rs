@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use super::raster::Wanted;
 use super::renew::RESET_CONDITION;
 use super::types::{LARGE_TYPES, MOST_VISITED, Number, ShapeKind, Type};
+use super::unknown::BESIDE_UNKNOWN;
 use super::{CODE_OF_A_FINDING, Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
 use crate::Finding;
 use crate::identity::Maker;
@@ -104,6 +105,8 @@ pub(super) enum Later {
     /// A form that yields no function (FN-29), or a cell or a list that holds none (FN-27).
     NoFunction {
         of: Type,
+        /// Its type comes from a name.
+        named: bool,
         code: &'static str,
         line: u32,
     },
@@ -194,9 +197,15 @@ impl Checker<'_, '_> {
     }
 
     /// The value of a form, a cell or a list, which is no function (FN-27, FN-29).
-    pub(super) fn no_function(&mut self, given: Given, code: &'static str, line: u32) {
+    /// Whether its type comes from a name counts where it met an unknown one.
+    pub(super) fn no_function(&mut self, given: Given, named: bool, code: &'static str, line: u32) {
         match given {
-            Given::Typed(of) => self.later.push(Later::NoFunction { of, code, line }),
+            Given::Typed(of) => self.later.push(Later::NoFunction {
+                of,
+                named,
+                code,
+                line,
+            }),
             Given::Spoiled(Some(of)) => self.later.push(Later::LostFunction { of }),
             _ => {}
         }
@@ -286,7 +295,7 @@ impl Checker<'_, '_> {
             // A path that got further may wait anew.
             still.append(&mut self.later);
             waiting = still;
-            if !further {
+            if !further && !self.left_unknown() {
                 return waiting;
             }
         }
@@ -295,7 +304,11 @@ impl Checker<'_, '_> {
     /// `+ - * /`, `abs`, `seconds` or `cycle` over arguments of these types, once they are known;
     /// whether they are.
     fn arithmetic(&mut self, call: Waiting, args: &[Type], result: Type, line: u32) -> bool {
-        let types: Vec<Type> = args.iter().map(|&t| self.types.now(t)).collect();
+        let types: Vec<Type> = args.iter().map(|&t| self.seen(t)).collect();
+        if types.contains(&Type::Unknown) {
+            self.turned_out_unknown(&types, result, line);
+            return true;
+        }
         if types.iter().any(|t| matches!(t, Type::Var(_))) {
             return false;
         }
@@ -351,10 +364,13 @@ impl Checker<'_, '_> {
         if matches!(collection, Type::Var(_)) {
             return false;
         }
+        if collection == Type::Unknown {
+            return self.unify(collection, element);
+        }
         let Some((_, of)) = self.types.as_collection(collection) else {
             // COLL-61.
             self.over_a_raster(collection);
-            self.fault("E-TYP-07", line);
+            self.fault_on(&[collection], "E-TYP-07", line);
             self.types.give_up(element);
             return true;
         };
@@ -406,7 +422,11 @@ impl Checker<'_, '_> {
         }
         let given = match self.types.now(element) {
             Type::Unit => Type::Unit,
-            element => self.types.collection(kind, element),
+            element => {
+                let all = self.types.collection(kind, element);
+                self.list_or_pool(Some(collection), all);
+                all
+            }
         };
         // Which finding it is where what is done with it needs another type, no rule says.
         if !self.unify(result, given) {
@@ -452,7 +472,8 @@ impl Checker<'_, '_> {
         let mut todo = match self.types.now(of) {
             Type::Made(_) => return Some(Pooled::OfNoFixedSize),
             Type::Events(_) => return Some(Pooled::OfNoFixedSize),
-            Type::Number(_) | Type::Bool | Type::Unit | Type::Id | Type::Var(_) => return None,
+            Type::Number(_) | Type::Bool | Type::Unit | Type::Id => return None,
+            Type::Var(_) | Type::Unknown => return None,
             Type::Defined(of) => vec![of],
             _ => return Some(Pooled::Unknown),
         };
@@ -538,13 +559,18 @@ impl Checker<'_, '_> {
                 self.compared(of, less, line);
                 of
             }
-            Later::NoFunction { of, code, line } => {
+            Later::NoFunction {
+                of,
+                named,
+                code,
+                line,
+            } => {
                 let of = self.types.now(of);
                 let function = match code {
                     "E-FUNKTION-02" => self.types.has_function(of),
                     _ => self.types.is_function(of),
                 };
-                if function {
+                if function && !(named && self.lost_behind_a_name(of)) {
                     self.fault(code, line);
                 }
                 of
@@ -563,8 +589,11 @@ impl Checker<'_, '_> {
             }
             Later::Else { of, line } => {
                 let of = self.types.now(of);
-                // Beside another finding on what it goes over, the model does not give this one.
-                if self.types.is_collection(of) {
+                // Beside another finding on what it goes over, the model does not give this one; and
+                // over what is unknown it gives one where the text shows a collection.
+                if of == Type::Unknown {
+                    self.unstated(BESIDE_UNKNOWN);
+                } else if self.types.is_collection(of) {
                     self.findings.push(Finding {
                         code: "E-SAMMLUNG-01".to_string(),
                         line,
@@ -578,6 +607,8 @@ impl Checker<'_, '_> {
                 let of = self.types.now(of);
                 match of {
                     Type::Var(_) => self.unstated(COLLECTION_FINDINGS),
+                    // Whether it is a function or one argument too many, nobody knows.
+                    Type::Unknown => self.unstated(BESIDE_UNKNOWN),
                     _ if self.types.is_function(of) => self.fault("E-SAMMLUNG-07", line),
                     _ => self.fault("E-AUFRUF-01", line),
                 }
@@ -602,7 +633,7 @@ impl Checker<'_, '_> {
             Later::Texels { of, wanted } => return self.texels(&of, wanted),
             Later::Beside { a, b, cell } => return self.beside_a_raster(a, b, cell),
             Later::Reset { of } => {
-                if self.types.now(of) != Type::Bool {
+                if !matches!(self.seen(of), Type::Bool | Type::Unknown) {
                     self.unstated(RESET_CONDITION);
                 }
                 return;
@@ -619,7 +650,7 @@ impl Checker<'_, '_> {
     /// `=` or `<` over two values of this type: two functions do not compare (FN-27).
     fn compared(&mut self, of: Type, less: bool, line: u32) {
         match self.types.now(of) {
-            Type::Number(_) | Type::Var(_) | Type::ShowTime | Type::Duration => {}
+            Type::Number(_) | Type::Var(_) | Type::ShowTime | Type::Duration | Type::Unknown => {}
             Type::Bool | Type::String | Type::Keyword | Type::Id if !less => {}
             // With an `Id` there is nothing to compute (ID-01).
             Type::Id => self.fault("E-TYP-09", line),
@@ -718,6 +749,10 @@ impl Checker<'_, '_> {
                     .any(|k| matches!(scoped.roles[k], Role::Fn { .. }))
         });
         if open.is_empty() {
+            return;
+        }
+        if open.types.iter().any(|&v| self.types.vars[v].beside) {
+            self.unstated(BESIDE_UNKNOWN);
             return;
         }
         self.library_unfixed(&open.types);

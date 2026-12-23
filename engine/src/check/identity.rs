@@ -23,7 +23,7 @@ impl Checker<'_, '_> {
             },
             Type::Id | Type::Unit | Type::Events(_) | Type::Made(_) => false,
             Type::Size(_) | Type::Place(_) => false,
-            Type::Rigid(_) | Type::Var(_) => false,
+            Type::Rigid(_) | Type::Var(_) | Type::Unknown => false,
         }
     }
 
@@ -45,6 +45,15 @@ impl Checker<'_, '_> {
         } else if maker == Maker::EventId {
             self.open.get_or_insert(EVENT_IDS);
         } else {
+            let types: Vec<Type> = args.iter().filter_map(|arg| arg.given.any_type()).collect();
+            for &of in &types {
+                if self.seen(of) == Type::Unknown {
+                    return Node {
+                        given: self.over_unknown(&types),
+                        ..all
+                    };
+                }
+            }
             for arg in &args {
                 match self.now(arg.given) {
                     Given::Typed(of @ Type::Var(_)) => {

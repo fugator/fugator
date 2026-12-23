@@ -595,7 +595,10 @@ pub(super) fn is_free(
     of: usize,
 ) -> Result<bool, &'static str> {
     let has_state = |node: usize| match scoped.roles[node] {
-        Role::Prev { .. } | Role::EveryWhen { .. } | Role::Pulse(_) => true,
+        Role::Prev { .. }
+        | Role::PrevOfUnknown { .. }
+        | Role::EveryWhen { .. }
+        | Role::Pulse(_) => true,
         Role::Call { defop, .. } => scoped.defops[defop].stateful,
         _ => false,
     };
