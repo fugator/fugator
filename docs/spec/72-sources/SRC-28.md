@@ -44,10 +44,11 @@ An einem Control vom Typ `Int` bleibt sie ein `Int`:
 
 Als `Float` steht sie für ihren gerundeten Wert ([[NUM-10]]), und es gibt sie auch, wo ein `Int` zu groß wäre ([[NUM-12]]):
 
-```fuga clean value=0.0,3000000000.0
+```fuga clean value=0.0,16777216.0,3000000000.0
 (Control c :default 0.0)
 (control c)
-;; @ 1 c 3000000000
+;; @ 1 c 16777217
+;; @ 2 c 3000000000
 ```
 
 Mit `faders=` stellt ein Beispiel den Fader wie mit einer Zeile des Drehbuchs:
@@ -57,7 +58,7 @@ Mit `faders=` stellt ein Beispiel den Fader wie mit einer Zeile des Drehbuchs:
 [0.5, 1.0]
 ```
 
-Der Satz spricht von einer Zahl, die jemand hinschreibt. Was an einem Control sonst nicht zu seinem Typ passt, sagt er nicht, und dort hält das Modell weiter an: eine gerechnete Zahl, eine mit Punkt an einem `Int` und eine in einer Liste:
+Der Satz spricht von einer Zahl, die jemand hinschreibt. Was an einem Control sonst nicht zu seinem Typ passt, sagt er nicht, und dort hält das Modell weiter an: eine gerechnete Zahl und eine in einer Liste, die an einem Port `Float` wären ([[PORT-43]]), und eine mit Punkt an einem `Int`:
 
 ```fuga clean open=signatures
 (Control bpm :default 120.0)
@@ -75,6 +76,14 @@ Der Satz spricht von einer Zahl, die jemand hinschreibt. Was an einem Control so
 (Control farbe :default [0.5 0.5])
 (sum (control farbe))
 ;; @ 1 farbe [1 0]
+```
+
+An einem Control ohne `:default` nennt nichts einen Typ; dort ist auch das offen ([[NR-134]]):
+
+```fuga clean open=NR-134
+(Control bpm)
+(control bpm :init 120.0)
+;; @ 1 bpm 90
 ```
 
 ## Modell

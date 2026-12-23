@@ -163,18 +163,25 @@ Ein Eingang nennt den Typ selbst ([[PORT-42]]), und ein Control hat ihn ([[SRC-2
 (+ (control tempo) (if (port a n) 1 2))
 ```
 
-Liest ein Leser einen Ausgang einer Island des Programms oder ein Control mit `:default`, haben, was er liest, und sein `:init` den Typ des Ports ([[PORT-17]], [[SRC-25]]). Sonst liest der Prüfer der Typen das `:init` eines Lesers wie jeden Ausdruck, auch an einem Control ohne `:default`; ein Name, den dort nichts bindet, hält an `library`. Ein Control, das das Programm nicht deklariert, wäre `E-PORT-03` ([[PORT-18]]):
+Liest ein Leser einen Ausgang einer Island des Programms, den eines Geräts, dessen Typ der Prüfer kennt, oder ein Control mit `:default`, haben, was er liest, und sein `:init` den Typ des Ports ([[PORT-17]], [[SRC-25]]). Sonst liest der Prüfer der Typen das `:init` eines Lesers wie jeden Ausdruck, auch an einem Control ohne `:default`; ein Name, den dort nichts bindet, hält an `library`. Ein Control, das das Programm nicht deklariert, wäre `E-PORT-03` ([[PORT-18]]):
 
 ```fuga clean open=library
 (Control hue)
 (control hue :init (prev zz 0.0))
 ```
 
-Von einem Gerät liest `port` Events, auch wenn der Prüfer nicht weiß, wovon ([[PORT-17]]), und Events sind kein `Bool`:
+Von einem Gerät der Art `Pen` liest `port` Events, auch wenn der Prüfer nicht weiß, wovon ([[PORT-17]]), und Events sind kein `Bool`:
 
 ```fuga finding=E-TYP-06@2
 (Pen stift)
 (not (port stift pen))
+```
+
+Von einem anderen Gerät kennt er den Typ, und die `2` ist hier ein `Float` ([[PORT-43]] sagt dasselbe vom `:init`):
+
+```fuga clean value=2.0,2.0
+(OscIn sensor :port 9000 :out [(abstand Float)])
+(* 2 (port sensor abstand :init 1))
 ```
 
 Ebenso am Eintrag einer Island:
