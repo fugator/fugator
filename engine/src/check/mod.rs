@@ -5,6 +5,7 @@
 //!
 //! - [`literal`]: leaves that are values;
 //! - [`operators`]: calls of the eight operators (`20-expressions`);
+//! - [`library`]: calls of the names of the library over single numbers and `Bool` (`73-library`);
 //! - [`names`]: names, `let` and `do` (`30-names`);
 //! - [`branch`]: `if` (`35-if`);
 //! - [`state`]: `prev` and its cell (`40-state`);
@@ -52,6 +53,7 @@ mod branch;
 mod defop;
 mod function;
 mod later;
+mod library;
 mod literal;
 mod names;
 mod operators;
@@ -233,6 +235,8 @@ struct Checker<'t, 'a> {
     /// The type of the result of each `fn` whose last expression has a finding, and the type that
     /// expression has by itself.
     lost: Vec<(Type, Type)>,
+    /// What it keeps of the calls of the library.
+    library: library::Seen,
     /// Whether a cell gave its type to what a call of the value of a name brings.
     fixed_by_a_cell: bool,
     /// Whether an operator was passed over because an argument has no type.
@@ -266,6 +270,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         torn: Vec::new(),
         clashed: Vec::new(),
         lost: Vec::new(),
+        library: library::Seen::default(),
         fixed_by_a_cell: false,
         passed_over: false,
         apart: 0,
@@ -384,6 +389,7 @@ impl Checker<'_, '_> {
         }
         self.ambiguous_names();
         self.without_a_start();
+        self.library_beside();
         self.clashes_with_names();
         self.two_types();
         self.findings_on_calls();
