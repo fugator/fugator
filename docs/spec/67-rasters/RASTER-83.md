@@ -73,6 +73,14 @@ Nur ein Raster mit zwei oder drei Dimensionen hat Lagen:
   (sample m (vec2 0.5 0.5)))
 ```
 
+Was dort herauskäme, weiß der Prüfer dann nicht, und kein zweiter Befund folgt daraus ([[TYPE-20]]):
+
+```fuga finding=E-TYP-09@2 size=2x1
+(let [m (mean (generate (rel 1.0) (fn [p] p.uv.x)) :else 0.0)
+      x (texel m (ivec2 0 0))]
+  (and x true))
+```
+
 Was hinter `:edge` steht, prüft der Prüfer mit:
 
 ```fuga finding=E-TYP-09@1 size=2x1
@@ -91,6 +99,6 @@ def type_texel_read(node, t):
     got, texel = type_of(r, t), t.var(node.line, left=WAITS)
     t.expect(by_raster(READ_AT[head], got, AN_IMAGE, node, t, r), type_of(at, t), at, f'die Lage von {head}')
     t.give_up(*[type_of(v, t) for v in options.values()])
-    t.known(got, lambda: t.becomes(seen(got, t).args[0], texel, node) if shape(got) else t.give_up(texel))
+    t.known(got, lambda: t.becomes(seen(got, t).args[0], texel, node) if shape(got) in READ_AT[head] else t.give_up(texel))
     return Con('GpuValue', (texel,))
 ```
