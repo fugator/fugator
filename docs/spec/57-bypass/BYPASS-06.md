@@ -127,6 +127,16 @@ Dasselbe gilt für ein `(entered?)` im Körper eines `every-when`, der den Eintr
   (if (< 0 t) (bypass false (+ 0 (every-when (= t 4) (if (entered?) 100 t)))) 0))
 ```
 
+Stehen zwei `bypass` um den Aufruf, bleibt über den Swap auch der Eintritt, den der Körper noch nicht gesehen hat. Hier war der Aufruf in Tick 2 vom inneren und in Tick 4 vom äußeren überbrückt; der Swap nach Tick 5 lässt nur eines stehen, und der Körper sieht den Eintritt aus Tick 5 in Tick 6:
+
+```fuga clean value=100,0,100,0,100,100
+(let [t (+ (prev t 0) 1)]
+  (bypass (= t 4) (bypass (= t 2) (+ 0 (every-when (or (= t 3) (= t 6)) (if (entered?) 100 t))))))
+;; === swap 5
+(let [t (+ (prev t 0) 1)]
+  (bypass false (+ 0 (every-when (or (= t 3) (= t 6)) (if (entered?) 100 t)))))
+```
+
 ## Modell
 
 Der Zweig eines `bypass`, das ein Swap um einen Ausdruck legt, hat noch kein Bit, und ohne eines liest `(entered?)` durch ihn hindurch den Kontext darum ([[BYPASS-09]]). Hatte der Aufruf in Fassung A schon ein `bypass`, geht dessen Bit an das äußerste um denselben Aufruf in Fassung B (`outermost` in [[69-swap]]).
