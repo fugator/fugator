@@ -4,6 +4,7 @@
 //! has; only `hash` asks for its text.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use super::held::{Held, What};
 use super::kernel::{Around, At, Builder, NO_KERNEL, Slower};
@@ -79,7 +80,7 @@ impl Builder<'_, '_, '_, '_> {
                 | Step::While(..)
                 | Step::Next(..)
                 | Step::After(..)
-                | Step::Give(_) => return None,
+                | Step::Give(..) => return None,
                 of => todo.extend(of.takes().into_iter().map(|(step, _)| step)),
             }
         }
@@ -94,7 +95,7 @@ impl Builder<'_, '_, '_, '_> {
         });
         let last = all.len() - 1;
         let kernel = Kernel {
-            steps: steps.chain([Step::Give(vec![last])]).collect(),
+            steps: steps.chain([Step::Give(vec![last], Vec::new())]).collect(),
         };
         let rasters = self.rasters.iter().map(|of| Raster {
             sides: of.size.sides(),
@@ -169,7 +170,12 @@ impl Builder<'_, '_, '_, '_> {
             }
             What::Keyword => {
                 let word = value.step.expect("a value has a step");
+                if let Some(text) = self.stranger(word) {
+                    let same = Held::the_same(Data::Keyword(vec![text]));
+                    return self.mixed(hash, &same);
+                }
                 // One of those that stand in the text.
+                self.looks_up = true;
                 let mut all = BTreeSet::new();
                 let mut mixed = None;
                 for (first, node) in self.walk.tree.nodes().iter().enumerate() {
@@ -199,6 +205,19 @@ impl Builder<'_, '_, '_, '_> {
                 self.push(Step::Hash(hash, value))
             }
         }
+    }
+
+    /// The keyword that this step gives in all texels, if it does not stand in the text.
+    fn stranger(&self, step: usize) -> Option<Rc<str>> {
+        let Step::Outside(value) = self.steps[step] else {
+            return None;
+        };
+        let Scalar::Int(number) = self.outside_of(value) else {
+            return None;
+        };
+        let number = usize::try_from(number).ok()?;
+        let stranger = number.checked_sub(self.walk.tree.nodes().len())?;
+        self.strangers.get(stranger).cloned()
     }
 
     /// The same after a keyword that stands in the text.

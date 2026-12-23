@@ -86,6 +86,36 @@ fn a_swap_finds_the_state_of_a_kernel() {
     assert!(other > 0, "some of the changes show");
 }
 
+/// IF-02, ENTER-01, SWAP-08 to SWAP-10: what an element computed on the way is known after a kernel too,
+/// and nothing else, so that a changed body goes on as without a device.
+#[test]
+fn a_swap_finds_what_the_elements_computed() {
+    for text in pools::swapped(":domain :gpu") {
+        let (outcome, kernels) = on_a_device(&text, 6);
+        assert_eq!(outcome, without(&text, 6), "{text}");
+        assert!(!kernels.is_empty(), "{text}");
+    }
+}
+
+/// ENTER-01: that some body read whether it was entered, or made a function that might, is known after a
+/// kernel too.
+#[test]
+fn what_a_kernel_enters_is_entered() {
+    for body in [
+        "(fold 0 (range 2) (fn [a i] (+ a (+ i q))))",
+        "(if (entered?) t q)",
+    ] {
+        let text = format!(
+            "(let [t (+ (prev t 0) 1) qs (pool Int :capacity 2 :init (fn [i] i))
+                   a (for-each [q qs] (let [n (+ (prev n 0) {body})] n))]
+               (for-each [x (if (< t 2) [] [5]) :key (if (entered?) x 1)] (prev x 0)))"
+        );
+        let (outcome, kernels) = on_a_device(&text, 4);
+        assert_eq!(outcome, without(&text, 4), "{text}");
+        assert!(!kernels.is_empty(), "{text}");
+    }
+}
+
 /// IF-02: a number that is not finite stops the engine where an element needs it, and only there.
 #[test]
 fn what_is_not_finite_stops_where_an_element_needs_it() {
@@ -100,6 +130,11 @@ fn what_is_not_finite_stops_where_an_element_needs_it() {
         "(if (< x 1.0) 1.0 (+ (prev (/ 1.0 x) 0.0) 1.0))",
         "(reset-when (< 0.0 x) (if (< x 1.0) 0.0 (prev (/ 1.0 x) 2.0)))",
         "(every-when (< x 1.0) (if (= t 1) 1.0 (/ 1.0 (- x 1.0))))",
+        "(let [y (reset-when (< (/ 1.0 x) 1.0) 5)] (if (= x 0.0) 0 y))",
+        "(if (< 0.0 x) (if (< (/ 1.0 x) 1.0) (let [n (+ (prev n 0) 1)] n) 1) 0)",
+        "(if (< x 1.0) t (every-when (< (/ 1.0 x) 1.0) t))",
+        "(let [y (if (< (/ 1.0 x) 1.0) 1 2)] t)",
+        "(if (< x 1.0) 0 (let [n t] (prev n (if (< (/ 1.0 x) 1.0) 1 2))))",
     ] {
         let text = with(body);
         assert_eq!(on_a_device(&text, 3).0, without(&text, 3), "{text}");
@@ -109,6 +144,7 @@ fn what_is_not_finite_stops_where_an_element_needs_it() {
         "(let [y (/ 1.0 x)] (+ (prev y 0.0) 1.0))",
         "(+ x (prev (/ 1.0 x) 0.0))",
         "(if (every-when (< x 1.0) (< (/ 1.0 x) 1.0)) x x)",
+        "(let [y (if (< (/ 1.0 x) 1.0) (if (entered?) 1 2) 3)] t)",
     ] {
         let text = with(body);
         let outcome = run(&Program::new(&text), &Recording::ticks(3));
@@ -138,4 +174,22 @@ fn what_has_no_kernel_stops() {
         assert!(outcome.contains("GPU body without a kernel"), "{outcome}");
         assert!(kernels.is_empty(), "{text}");
     }
+}
+
+/// ADR-0054 sentence 2: so does the `hash` of a keyword while a cell still holds one that a swap took out
+/// of the text.
+#[test]
+fn the_hash_of_a_keyword_stops_after_another_went() {
+    let version = |name: &str| {
+        format!(
+            "(let [t (+ (prev t 0) 1) xs (pool Int :capacity 2 :init (fn [i] i))]
+               (for-each [x xs] (let [k (if (= (mod (+ t x) 3) 0) {name} :high)] (hash (prev k :mid) 1))))"
+        )
+    };
+    let text = version(":low");
+    assert_eq!(on_a_device(&text, 6).0, without(&text, 6), "{text}");
+    let text = format!("{text}\n;; === swap 2\n{}", version(":deep"));
+    without(&text, 6);
+    let (outcome, _) = on_a_device(&text, 6);
+    assert!(outcome.contains("GPU body without a kernel"), "{outcome}");
 }

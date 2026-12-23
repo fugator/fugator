@@ -126,19 +126,27 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 
     /// The value of this lane, where a kernel computes with it.
-    pub(super) fn scalar(&self, data: &Data, lane: usize) -> Option<(What, Scalar)> {
+    pub(super) fn scalar(&mut self, data: &Data, lane: usize) -> Option<(What, Scalar)> {
         let value = match data {
             Data::Int(values) => Scalar::Int(values[lane]),
             Data::Float(values) => Scalar::Float(values[lane]),
             Data::Bool(values) => Scalar::Bool(values[lane]),
             // By the place where it stands first in the text: two are equal where that is the same
-            // one.
+            // one. One that stands there no more, since a swap, comes behind the text.
             Data::Keyword(words) => {
-                let mut nodes = self.walk.tree.nodes().iter();
-                let word =
-                    |item: &Item<'_>| matches!(item, Item::Leaf(text) if **text == *words[lane]);
-                let first = nodes.position(|node| word(&node.item))?;
-                return Some((What::Keyword, number_of(first)));
+                let word = &words[lane];
+                let nodes = self.walk.tree.nodes();
+                let is_it = |item: &Item<'_>| matches!(item, Item::Leaf(text) if **text == **word);
+                let first = nodes.iter().position(|node| is_it(&node.item));
+                let number = first.unwrap_or_else(|| {
+                    let known = self.strangers.iter().position(|stranger| stranger == word);
+                    nodes.len()
+                        + known.unwrap_or_else(|| {
+                            self.strangers.push(Rc::clone(word));
+                            self.strangers.len() - 1
+                        })
+                });
+                return Some((What::Keyword, number_of(number)));
             }
             _ => return None,
         };

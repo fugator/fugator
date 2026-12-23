@@ -32,7 +32,7 @@ use super::{Task, Walk, collections, operators, time};
 use crate::collection::Operation;
 use crate::column::{Column, Data, Function, Raster};
 use crate::identity::Maker;
-use crate::kernel::{Kernel, Read, Scalar, Step};
+use crate::kernel::{Kernel, Note, Read, Scalar, Step};
 use crate::leaf::{self, Kind};
 use crate::library::Head;
 use crate::op::Op;
@@ -84,6 +84,8 @@ pub(super) struct Ready {
     pub(super) kernel: Kernel,
     pub(super) values: Vec<Scalar>,
     pub(super) rasters: Vec<Raster>,
+    /// The keywords in it that do not stand in the text, whose numbers come behind those of its nodes.
+    pub(super) strangers: Vec<Rc<str>>,
     /// How many steps a texel makes at most.
     made: u64,
 }
@@ -142,7 +144,7 @@ pub(super) struct Body {
     /// What its nodes give, as far as they are there.
     held: BTreeMap<usize, Held>,
     /// For each call in it the body that it calls.
-    called: BTreeMap<usize, usize>,
+    pub(super) called: BTreeMap<usize, usize>,
     /// For each `match` in it the branches that a texel can take, in their order.
     branches: BTreeMap<usize, Vec<Branch>>,
     /// The round of a loop that computes it.
@@ -159,11 +161,6 @@ pub(super) struct Branch {
 }
 
 impl Body {
-    /// Whether it is known what this node gives.
-    pub(super) fn is_there(&self, node: usize) -> bool {
-        self.held.contains_key(&node)
-    }
-
     /// The branches of this `match` that a texel can take.
     pub(super) fn taken(&self, node: usize) -> &[Branch] {
         self.branches.get(&node).map_or(&[], |branches| branches)
@@ -192,6 +189,10 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) made: u64,
     pub(super) outside: Vec<Scalar>,
     pub(super) rasters: Vec<Raster>,
+    /// The keywords from outside that do not stand in the text.
+    pub(super) strangers: Vec<Rc<str>>,
+    /// Whether the kernel looks a keyword up among those of the text.
+    pub(super) looks_up: bool,
     /// What a name from outside gives: by the instance, the expression, the lane and the path to
     /// the field that is read.
     names: BTreeMap<(usize, usize, usize, &'t str), Held>,
@@ -228,7 +229,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         if !builder.needs.is_empty() {
             return Ok(Built::Needs(builder.needs));
         }
-        builder.ready(vec![texel?]).map(Built::Kernel)
+        builder.ready(vec![texel?], Vec::new()).map(Built::Kernel)
     }
 
     /// The kernel of an operator over these arguments, some of which are rasters in this lane.
@@ -242,7 +243,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         let args = builder.texels_at(args, lane)?;
         let texel = builder.operator(op, &args)?;
         let texel = builder.number(&texel)?;
-        builder.ready(vec![texel])
+        builder.ready(vec![texel], Vec::new())
     }
 
     /// The kernel of a `select` over a condition and two sides. Both sides are there already, so to
@@ -256,7 +257,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         let args = builder.texels_at(args, lane)?;
         let [condition, a, b] = [0, 1, 2].map(|k| builder.number(&args[k]));
         let texel = builder.push(Step::If(condition?, a?, b?))?;
-        builder.ready(vec![texel])
+        builder.ready(vec![texel], Vec::new())
     }
 
     /// The kernel of the operator that this call takes, lifted over these arguments.
@@ -281,7 +282,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         };
         let texel = builder.value_of(callee, args)?;
         let texel = builder.number(&texel)?;
-        builder.ready(vec![texel])
+        builder.ready(vec![texel], Vec::new())
     }
 
     /// Counts the steps that so many texels make on a device.
@@ -330,6 +331,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             made: 0,
             outside: Vec::new(),
             rasters: Vec::new(),
+            strangers: Vec::new(),
+            looks_up: false,
             names: BTreeMap::new(),
             needs: Vec::new(),
             parts: 0,
@@ -346,10 +349,17 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
     }
 
-    /// The kernel that gives the values of these steps for each texel.
-    pub(super) fn ready(mut self, gives: Vec<usize>) -> Result<Ready, &'static str> {
+    /// The kernel that gives the values of these steps for each texel, and these notes.
+    pub(super) fn ready(
+        mut self,
+        gives: Vec<usize>,
+        notes: Vec<Note>,
+    ) -> Result<Ready, &'static str> {
+        if self.looks_up && !self.strangers.is_empty() {
+            return Err(NO_KERNEL);
+        }
         self.round = 0;
-        self.push(Step::Give(gives))?;
+        self.push(Step::Give(gives, notes))?;
         // From here on a step has the number of its place.
         let order = std::mem::take(&mut self.rounds[0].order);
         let mut place = vec![usize::MAX; self.steps.len()];
@@ -366,6 +376,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             kernel: Kernel { steps },
             values: self.outside,
             rasters: self.rasters,
+            strangers: self.strangers,
             made: self.made,
         })
     }
@@ -638,6 +649,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             if !before.is_empty() {
                 todo.extend(before.into_iter().rev());
             } else if let Some(held) = self.give(at)? {
+                let held = self.marked(at, held)?;
                 self.bodies[at.0].held.insert(at.1, held);
                 todo.pop();
             }

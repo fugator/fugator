@@ -46,6 +46,7 @@ const OF_FLOATS: &[&str] = &[
     "(+ i (if (< x h) 1 0))",
     "(Dot :x x :n i :up (< x h))",
     "(prev (* x h) 0.5)",
+    "(reset-when (= (mod t 3) i) (iterate (Dot :x x :n i :up true) 3 (fn [d k] (if (< d.x h) (risen d) d))))",
     "(every-when (= (mod t 2) 0) (+ x h))",
     "(every 3 (let [n (+ (prev n 0) 1)] n))",
     "(every-when (= (mod t 3) i) (if (entered?) 1 (ticks 2)))",
@@ -116,6 +117,51 @@ const IN_A_RASTER: &[&str] = &[
     "(count (filter dots (fn [d] (if d.up true (< p.uvw.x 0.5)))))",
     "(min-of (for-each [x (if (< p.px.x 1) xs born) :index i] (+ x (float i))) :else 0.5)",
 ];
+
+/// Bodies of a `for-each` over floats that go up from 0.0, each before and after a swap that changes
+/// what an element computes: what no one read before is read now, a branch has another one in it, a
+/// condition stands in another that keeps it from numbers that are not finite, a keyword has another name.
+const SWAPPED: &[[&str; 2]] = &[
+    [
+        "(let [y (if (< x 1.0) 1 2)] (if (< x 5.0) 0 y))",
+        "(let [y (if (< x 1.0) (if (entered?) 10 11) 2)] (if (< x 5.0) y 0))",
+    ],
+    [
+        "(let [y (if (< x h) (summed x) (if (entered?) h x))] (if (< i 1) y h))",
+        "(let [y (if (< x h) (summed x) (if (entered?) 7.0 x))] (if (< i 1) h y))",
+    ],
+    [
+        "(if (< 0.0 x) (if (< (/ 1.0 x) 1.0) (let [n (+ (prev n 0) 1)] n) 1) 0)",
+        "(if (< 0.0 x) (if (< (/ 1.0 x) 0.75) (let [n (+ (prev n 0) 2)] n) 1) 0)",
+    ],
+    [
+        "(let [n (every-when (< (mod (+ t i) 3) 1) t)] (if (< x 1.0) 0 n))",
+        "(let [n (every-when (< (mod (+ t i) 3) 1) (+ t 1))] (if (< x 1.0) n 0))",
+    ],
+    [
+        "(let [k (if (< (mod (+ t i) 3) 1) :low :high)] (if (= k (prev k :mid)) 1 2))",
+        "(let [k (if (< (mod (+ t i) 3) 1) :deep :high)] (if (= k (prev k :mid)) 1 2))",
+    ],
+    [
+        "(let [n (+ (prev n 0) (fold 0 (range 2) (fn [a k] (+ a (+ k i)))))] n)",
+        "(let [n (+ (prev n 0) (fold 0 (range 2) (fn [a k] (- a (+ k i)))))] (- n))",
+    ],
+];
+
+/// Programs in whose third tick such a changed body takes over, and two ticks later the one before it
+/// again, with their pool on this side.
+pub fn swapped(side: &str) -> impl Iterator<Item = String> {
+    let version = move |body: &str| {
+        format!(
+            "{DEFINED}(let [{OUTSIDE} up (pool Float :capacity 3 {side} :init (fn [i] (float i)))]
+  (for-each [x up :index i] {body}))"
+        )
+    };
+    SWAPPED.iter().map(move |bodies| {
+        let [before, after] = bodies.map(version);
+        format!("{before}\n;; === swap 2\n{after}\n;; === swap 4\n{before}")
+    })
+}
 
 /// Every program with its pools on this side: `""` or `":domain :gpu"` for the GPU, `":domain :cpu"`
 /// for the CPU.

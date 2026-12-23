@@ -24,7 +24,8 @@ fn every_element_is_the_same_on_the_gpu() {
         };
         format!("{text}\n;; === swap 4\n{other}")
     });
-    let all: Vec<String> = all.iter().cloned().chain(swapped).collect();
+    let changed = pools::swapped(":domain :gpu");
+    let all: Vec<String> = all.iter().cloned().chain(swapped).chain(changed).collect();
     for gpu in gpus() {
         let is_exact = gpu.is_software();
         let mut compared = Compared::on(gpu);

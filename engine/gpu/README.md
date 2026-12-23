@@ -44,8 +44,9 @@ it another one for the first tick. Compiling takes longer than a tick, so none s
 middle of a show.
 
 A lane is an element where the body belongs to a `for-each` over a pool, and there a shader gives
-several values for each: the parts of what the body gives, and what its state becomes
-(`../src/compute/pooled.rs`). Elements that come and go change only the number of lanes.
+several values for each: the parts of what the body gives, and what its state becomes, with a `Bool`
+for each form that says whether the lane needed it (`../src/compute/pooled.rs`). Elements that come and
+go change only the number of lanes.
 
 A loop becomes a loop of WGSL, with a number of rounds that the program knows before (GPU-46), since
 no one can stop a GPU that computes. No shader holds a list: each round computes the element it comes

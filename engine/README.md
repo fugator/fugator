@@ -199,10 +199,14 @@ The elements of a pool are the texels of a raster of one row, one for each fille
 binders and `:index` give lies in rasters from outside. The body may have state (GPU-63), and that lies
 in the cells of the CPU (`src/compute/pooled.rs`). The kernel gets what the cells of each element hold
 and whether they hold something, and gives several values for each element: that of the body, and what
-the cells hold from then on, where a `reset-when` took state away, which branches ran and where an
-`every-when` was due. So an element that comes or goes makes no other kernel, a swap finds the state
-as on the CPU, and the device keeps nothing between two ticks. `:init`, `append`, `filter` and the
-aggregates over a pool are no GPU bodies (GPU-05), so the CPU computes them.
+the CPU writes down for it, such as what the cells hold from then on, where a `reset-when` took state
+away, which branches ran and where an `every-when` was due. The CPU writes that down only where it
+computes the form for the element, which it does not in a branch that the element does not take or for a
+name that nothing reads. The kernel computes everything, and knows of each step whether the element
+needs it, since only what is needed stops the engine where it is not finite; so it says that of each
+such form as well (`Note` in `src/kernel.rs`). So an element that comes or goes makes no other kernel, a
+swap finds the state as on the CPU, and the device keeps nothing between two ticks. `:init`, `append`,
+`filter` and the aggregates over a pool are no GPU bodies (GPU-05), so the CPU computes them.
 
 Nothing falls back to the CPU in silence (GPU-09). With a device the engine stops where
 without one it computes:
@@ -212,8 +216,9 @@ without one it computes:
   texel; at a list, a raster, a time or a function as the value so far of a loop; at a list from
   outside whose elements hold more than numbers, `Bool` and keywords, such as rasters, lists, times or
   records with a text; at a time that a texel or a round computes; at a list with gaps, which a
-  `filter` leaves, beside another one; and at an `xfade` with a `:time` in the body of a `for-each`
-  over a pool;
+  `filter` leaves, beside another one; at an `xfade` with a `:time` in the body of a `for-each` over a
+  pool; and at a `hash` of a keyword that stands in the text, while the kernel gets one from a cell or
+  elsewhere that stands there no more since a swap;
 - for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or
   bodies of calls, so also where a `defop` calls itself, which a delegate reaches only through a name
   outside it (#449), at more than 32 loops in one another, at values from outside whose types have too

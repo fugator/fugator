@@ -187,16 +187,14 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 
     /// The same leaves, but what stands in the payload of a case counts only where the value has that
-    /// case, and all only where the condition holds: elsewhere it has no meaning, and may be no finite
-    /// number, so there another value stands. Beside them the steps that were computed on the way to a
+    /// case: elsewhere it has no meaning, and may be no finite number, so there another value stands. Beside them the steps that were computed on the way to a
     /// part of the value, which count as well (IF-02).
     pub(super) fn leaves_that_count(
         &mut self,
         held: &Held,
-        condition: Option<usize>,
     ) -> Result<Option<LeavesAndMore>, &'static str> {
         let (mut leaves, mut more) = (Vec::new(), Vec::new());
-        let mut todo = vec![(held, condition)];
+        let mut todo = vec![(held, None)];
         while let Some((held, condition)) = todo.pop() {
             self.more_parts(1)?;
             if matches!(held.what, What::Value | What::Keyword) {
@@ -647,10 +645,12 @@ impl<'t> Builder<'_, 't, '_, '_> {
 
 impl Walk<'_, '_, '_> {
     /// The value whose parts have these texels, in the order in which [`Builder::leaves`] names
-    /// them, as a column with so many lanes.
+    /// them, as a column with so many lanes. These keywords have numbers though they do not stand in the
+    /// text.
     pub(super) fn data_of(
         &self,
         held: &Held,
+        strangers: &[Rc<str>],
         texels: &mut dyn Iterator<Item = Rc<Data>>,
         lanes: usize,
     ) -> Data {
@@ -669,19 +669,22 @@ impl Walk<'_, '_, '_> {
             }
             What::Keyword => {
                 let words = ints(texels.next()).into_iter();
-                let words = words.map(|node| self.tree.leaf(node).expect("a keyword is a leaf"));
-                Data::Keyword(words.map(Rc::from).collect())
+                let words = words.map(|node| match node.checked_sub(self.tree.nodes().len()) {
+                    Some(stranger) => Rc::clone(&strangers[stranger]),
+                    None => self.tree.leaf(node).expect("a keyword is a leaf").into(),
+                });
+                Data::Keyword(words.collect())
             }
             What::Record(of) => {
                 let fields = of.fields.iter();
-                let fields = fields.map(|field| self.data_of(field, texels, lanes));
+                let fields = fields.map(|field| self.data_of(field, strangers, texels, lanes));
                 Data::record(&of.names, fields.collect(), lanes)
             }
             What::Case(of) => {
                 let cases = ints(texels.next());
                 let payloads = of.payloads.iter().map(|(case, payload)| {
                     let parts = payload.iter();
-                    let parts = parts.map(|part| self.data_of(part, texels, lanes));
+                    let parts = parts.map(|part| self.data_of(part, strangers, texels, lanes));
                     (*case, parts.collect())
                 });
                 let mut payloads: Vec<(usize, Vec<Data>)> = payloads.collect();

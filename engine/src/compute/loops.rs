@@ -551,7 +551,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         making.does = match does {
             Does::Step(mut stepping) => {
                 self.round = making.around;
-                let leaves = self.leaves_that_count(&stepping.first, None)?;
+                let leaves = self.leaves_that_count(&stepping.first)?;
                 let Some((mut leaves, more)) = leaves else {
                     return Ok(None);
                 };
@@ -902,7 +902,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 _ => unreachable!("a loop begins there"),
             },
             // They give no value.
-            Step::Loop(_) | Step::While(..) | Step::Next(..) | Step::Give(_) => bool,
+            Step::Mark | Step::Loop(_) | Step::While(..) | Step::Next(..) | Step::Give(..) => bool,
         }
     }
 
@@ -976,7 +976,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         self.round = making.round;
         let mut as_ever = |_: &mut Self, part: &Held| Ok(part.clone());
         let wide = self.as_wide_as(next, &value, &mut as_ever)?;
-        let leaves = self.leaves_that_count(wide.as_ref().unwrap_or(next), None)?;
+        let leaves = self.leaves_that_count(wide.as_ref().unwrap_or(next))?;
         let Some((leaves, more)) = leaves else {
             self.close(&making)?;
             return Ok(Some(What::Unknown.into()));

@@ -4,7 +4,7 @@
 use fugator::kernel::{Edge, Field, Read, Scalar};
 use fugator::{Head, Op};
 
-use crate::kernel::{self, Kernel, What};
+use crate::kernel::{self, Gives, Kernel, What};
 use crate::lanes::Kind;
 use crate::watch::Watch;
 
@@ -298,12 +298,11 @@ pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
     if kernel.reads {
         functions += READING;
     }
-    let last = kernel.steps.len() - 1;
     let raster = kernel.raster.as_ref();
-    let watch = raster.map(|(needs, loops)| Watch::of(kernel, needs, loops));
+    let watch = raster.map(|of| Watch::of(kernel, of));
     let watch = watch.as_ref();
     for (k, (what, kind)) in kernel.steps.iter().enumerate() {
-        if k != last && raster.is_some_and(|(needs, _)| needs[k].is_empty()) {
+        if raster.is_some_and(|of| !of.used[k]) {
             continue;
         }
         let word = match what {
@@ -335,7 +334,11 @@ pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
                 body += "  }\n";
                 continue;
             }
-            What::Give(_) => continue,
+            What::Mark => {
+                body += &format!("  let {} = true;\n", name(k));
+                continue;
+            }
+            What::Give(..) => continue,
         };
         let value = match kind {
             Kind::Int => format!("bitcast<i32>({word})"),
@@ -344,12 +347,18 @@ pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
         };
         body += &format!("  let {} = {value};\n", name(k));
     }
-    body += &watch.map_or(String::new(), Watch::at_the_end);
+    let (end, needed) = watch.map_or_else(Default::default, Watch::at_the_end);
+    body += &end;
     let results = kernel.results();
-    for (n, &(k, kind)) in results.iter().enumerate() {
-        let bits = match kind {
+    for (n, (result, kind)) in results.iter().enumerate() {
+        let of_step = |k: usize| match kind {
             Kind::Bool => format!("u32({})", name(k)),
             _ => format!("bitcast<u32>({})", name(k)),
+        };
+        let bits = match *result {
+            Gives::Of(k) => of_step(k),
+            Gives::Needs(mark) => format!("u32({})", needed[&mark]),
+            Gives::Where(mark, k) => format!("select(0u, {}, {})", of_step(k), needed[&mark]),
         };
         body += &format!("  result[{n}u * lanes + lane] = {bits};\n");
     }
