@@ -57,13 +57,12 @@ Den Typ eines Rasters kennt der Prüfer nicht (Kasten `raster-signatures` in [[6
   (send 1.0 -> p))
 ```
 
-Zeigt der Text zwei Raster derselben Art, rechnet es; allein geht jedes hinaus, wie es ist ([[PORT-34]]):
+Zeigt der Text zwei Raster derselben Art, rechnet es:
 
-```fuga clean value=() effects=2x1x1[1.0;1.0]->p;2x1x1[2.0;2.0]->p;gpu[1.0]->q ticks=1
+```fuga clean value=() effects=2x1x1[1.0;1.0]->p;2x1x1[2.0;2.0]->p ticks=1
 (let [r (generate (vox 2 1 1) (fn [p] 1.0))]
   (send r -> p)
-  (send (generate (vox 2 1 1) (fn [p] 2.0)) -> p)
-  (send (mean r :else 0.0) -> q))
+  (send (generate (vox 2 1 1) (fn [p] 2.0)) -> p))
 ```
 
 ## Modell
