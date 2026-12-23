@@ -157,6 +157,7 @@ def take(node, t, words=()):
     if with_delegate(node):                              # E-SAMMLUNG-07 (COLL-46); the delegate is no argument
         if any(w not in known for w in options):
             t.report('E-AUFRUF-01', node.line, f'{head} passt nicht zu seinen Parametern')
+        type_of(args[0], t)                              # a collection? (over_collection)
         return None
     if head in AGGREGATES and len(args) == count + 1:
         delegate_by_type(type_of(args[-1], t), node, t)

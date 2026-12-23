@@ -927,7 +927,7 @@ def no_function(got, node, t, code='E-FUNKTION-01', what='gibt eine Funktion'):
     def check():
         whole = seen(got, t)
         if code == 'E-FUNKTION-01' and whole.name == 'Fn' or code != 'E-FUNKTION-01' and has_function(whole):
-            t.report(code, node.line, f'{text_of(node.items[0])} {what}')
+            t.report(code, node.line, f'{text_of(node.items[0]) if node.open == '(' else 'die Liste'} {what}')
             t.give_up(whole)
     t.soon(check, ready)
     return got

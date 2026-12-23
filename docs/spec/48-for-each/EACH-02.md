@@ -60,7 +60,7 @@ Welche Art das Ergebnis hat, sagt [[EACH-03]]; hat der Körper den Typ `Unit`, g
 
 ## Modell
 
-Der `for-each` rechnet seine Sammlungen und daraus die Zeilen: je Element, was es aus jeder Sammlung nimmt ([[EACH-10]]). Dann bekommt jedes Element seinen Schlüssel ([[EACH-26]]) und seinen Ort ([[EACH-12]], [[EACH-28]]). Für jedes Element bindet er die Namen ([[EACH-13]]), schreibt das Bit des Elements ([[EACH-14]]) und rechnet den Körper unter dem Ort des Elements, Ausdruck für Ausdruck ([[LET-05]]): an dem Ort des Elements, dann `AT`, dann dem Ort, an dem der Körper geschrieben steht, wie bei jeder Instanz ([[20-expressions]]), auch in einem `for-each`, der selbst in einem Element liegt. Was in diesem Lauf fehlt, endet ([[EACH-16]]).
+Der `for-each` rechnet seine Sammlungen und daraus die Zeilen: je Element, was es aus jeder Sammlung nimmt ([[EACH-10]]). Er schreibt das Bit der obersten Ebene, denn der Ausdruck hinter `:key` fragt danach vielleicht erst in einem späteren Tick, wenn das erste Element kommt ([[ENTER-03]]). Dann bekommt jedes Element seinen Schlüssel ([[EACH-26]]) und seinen Ort ([[EACH-12]], [[EACH-28]]). Für jedes Element bindet er die Namen ([[EACH-13]]), schreibt das Bit des Elements ([[EACH-14]]) und rechnet den Körper unter dem Ort des Elements, Ausdruck für Ausdruck ([[LET-05]]): an dem Ort des Elements, dann `AT`, dann dem Ort, an dem der Körper geschrieben steht, wie bei jeder Instanz ([[20-expressions]]), auch in einem `for-each`, der selbst in einem Element liegt. Was in diesem Lauf fehlt, endet ([[EACH-16]]).
 
 ```python
 @form('for-each')
@@ -68,6 +68,7 @@ def eval_for_each(node, env, run):
     pairs, options, body = each_parts(node)
     collections = [evaluate(c, env, run) for name, c in pairs]
     rows = rows_of(node, collections, options)
+    top_level_runs(run)                                  # like a fn: a :key may read the bit of the top level in a later tick
     keys = [key_of(node, row, collections[0], options, env, run) for row in rows]
     places = [element(node, key, rank) for key, rank in zip(keys, ranked(keys))]
     results = []

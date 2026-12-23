@@ -82,9 +82,23 @@ In einem Kreis aus drei Aufrufen, zwei Operatoren und einer Methode, zählt jede
 (eins 2)
 ```
 
+Ein `for-each` zwischen zwei Aufrufen ist kein Aufruf und zählt nicht mit, auch wenn er im Körper des Operators steht. `(blaetter 3)` ist vier Aufrufe tief, `(blaetter 4)` wäre fünf Aufrufe tief:
+
+```fuga clean value=8
+(defop blaetter [(n Int)] -> Int
+  (if (< n 1) 1 (sum (for-each [x [1 2]] (blaetter (- n 1))))))
+(blaetter 3)
+```
+
+```fuga clean open=depth
+(defop blaetter [(n Int)] -> Int
+  (if (< n 1) 1 (sum (for-each [x [1 2]] (blaetter (- n 1))))))
+(blaetter 4)
+```
+
 ## Modell
 
-Eine Instanz liegt am Ort ihres Aufrufs, dann `AT`, dann am Ort ihres `defop` auf oberster Ebene ([[DEFOP-03]]). Wie tief sie im Kreis liegt, zählt das Modell an ihrem Ort: jedes `AT`, nach dem ein `defop` oder eine Methode steht, die in einem Kreis liegt ([[PURE-25]]). Welche das sind, fragt es das ganze Programm (`PROGRAM` in [[53-purity]]): Von einem Namen im Körper geht es zu dem `defop`, den er nennt, und vom Namen einer Methode zu jeder Instanz seines Interfaces, denn welche der Aufruf nimmt, sagt erst der Typ. So zählt es dort eher einen Aufruf zu viel und hält früher an. Dem Aufruf eines Parameters oder eines Namens aus einem `let` folgt es nicht: Führt nur er in den Kreis zurück, zählt der Operator, der ihn aufruft, nicht mit.
+Eine Instanz liegt am Ort ihres Aufrufs, dann `AT`, dann am Ort ihres `defop` auf oberster Ebene ([[DEFOP-03]]). Wie tief sie im Kreis liegt, zählt das Modell an ihrem Ort: jedes `AT`, nach dem ein `defop` oder eine Methode steht, die in einem Kreis liegt ([[PURE-25]]). Auch im Ort eines Elements steht ein `AT`, gleich nach dem Schlüssel und vor dem Körper des `for-each` ([[EACH-02]]); das ist kein Aufruf. Welche das sind, fragt es das ganze Programm (`PROGRAM` in [[53-purity]]): Von einem Namen im Körper geht es zu dem `defop`, den er nennt, und vom Namen einer Methode zu jeder Instanz seines Interfaces, denn welche der Aufruf nimmt, sagt erst der Typ. So zählt es dort eher einen Aufruf zu viel und hält früher an. Dem Aufruf eines Parameters oder eines Namens aus einem `let` folgt es nicht: Führt nur er in den Kreis zurück, zählt der Operator, der ihn aufruft, nicht mit.
 
 ```python
 def led_to(use, facts):
@@ -120,6 +134,6 @@ def in_circle(env):
 def calls_in_circle(inst, env):
     """How many calls of defops and methods that lie in a circle the instance lies in, itself included."""
     circle = in_circle(env)
-    calls = [inst.path[k + 1:] for k, step in enumerate(inst.path) if step == AT]
+    calls = [inst.path[k + 1:] for k, step in enumerate(inst.path) if step == AT and not isinstance(inst.path[k - 1], tuple)]     # after an element, its body (EACH-02)
     return sum(1 for call in calls if any(call[:len(place)] == place for place in circle))
 ```
