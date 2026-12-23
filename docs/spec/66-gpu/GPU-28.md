@@ -84,6 +84,27 @@ Und eines, dessen Liste in einem `Option` steckt, auch in zweien, oder im Payloa
   (generate (rel 1.0) (fn [p] (if (is s.w Keine) 1.0 2.0))))
 ```
 
+Holt der Körper die Liste mit `match` heraus, ist es dieser eine Fehler und nicht auch der an der Liste ([[GPU-41]]):
+
+```fuga finding=E-GPU-03@4 size=2x1
+(defrecord S (xs (Option (List Float))))
+(let [s (S :xs (Some [1.0 2.0]))]
+  (generate (rel 1.0) (fn [p]
+    (match s.xs
+      ((Some l) (sum l))
+      ((None) 0.0)))))
+```
+
+Steht der `match` außerhalb, liest der Körper kein Feld, sondern die Liste, die der Name im Muster ist:
+
+```fuga finding=E-GPU-04@4 size=2x1
+(defrecord S (xs (Option (List Float))))
+(let [s (S :xs (Some [1.0 2.0]))]
+  (match s.xs
+    ((Some l) (generate (rel 1.0) (fn [p] (sum l))))
+    ((None) (fill (rel 1.0) 0.0))))
+```
+
 Welche Felder der Parameter eines `fn` hat, den niemand aufruft, weiß der Prüfer nicht und meldet nichts:
 
 ```fuga clean value=1 size=2x1

@@ -157,17 +157,22 @@ Das gilt auch, wo der Name selbst der Texel ist, und wo ein anderer Typ stehen m
   (generate (rel 1.0) (fn [p] (if s 1.0 2.0))))
 ```
 
-Vergleicht der Körper zwei Werte, die einen String tragen, vergleicht er auch den String, ob er in einem `Some`, im Payload eines eigenen Enums oder in einem Feld steht, und bei `not=` ebenso ([[MATH-26]]):
-
-```fuga finding=E-GPU-04@2 size=2x1
-(let [s (Some "a")]
-  (generate (rel 1.0) (fn [p] (if (= s s) 1.0 2.0))))
-```
+Vergleicht der Körper zwei Werte, die einen String tragen, vergleicht er auch den String, ob er in einem `Some`, im Payload eines eigenen Enums oder in einem Feld steht, und bei `not=` ebenso ([[MATH-26]]). Falsch ist dann der Vergleich, und der Befund steht, wo er beginnt ([[FIND-07]]):
 
 ```fuga finding=E-GPU-04@3 size=2x1
+(let [s (Some "a")]
+  (generate (rel 1.0) (fn [p]
+    (if (= s
+           s) 1.0 2.0))))
+```
+
+```fuga finding=E-GPU-04@4 size=2x1
 (defenum Marke (Name String) (Keine))
 (let [s (Name "a")]
-  (generate (rel 1.0) (fn [p] (if (not= (Keine) s) 1.0 2.0))))
+  (generate (rel 1.0) (fn [p]
+    (if (not=
+           (Keine)
+           s) 1.0 2.0))))
 ```
 
 ```fuga finding=E-GPU-04@5 size=2x1
@@ -178,7 +183,19 @@ Vergleicht der Körper zwei Werte, die einen String tragen, vergleicht er auch d
   (generate (rel 1.0) (fn [p] (if (gleich l l) 1.0 2.0))))
 ```
 
-Benutzen darf er einen solchen Wert, solange er den String weder liest noch vergleicht, wie bei einem `Id` ([[ID-08]]):
+Mit einem Wert zu viel vergleicht er nichts ([[FIND-16]]), und eine Funktion trägt nicht, was sie nimmt oder gibt; dort bleibt der andere Fehler allein:
+
+```fuga finding=E-AUFRUF-01@2 size=2x1
+(let [s (Some "a")]
+  (generate (rel 1.0) (fn [p] (if (= s s s) 1.0 2.0))))
+```
+
+```fuga finding=E-FUNKTION-04@2 size=2x1
+(let [f (fn [x] (is x None)) y (f (Some "a"))]
+  (generate (rel 1.0) (fn [p] (if (= f f) 1.0 2.0))))
+```
+
+Benutzen darf er einen Wert, der einen String trägt, solange er ihn weder liest noch vergleicht, wie einen Record mit einer Liste ([[GPU-28]]) und einen mit einem `Id` ([[ID-08]]):
 
 ```fuga clean value=2x1[0.5;0.5] size=2x1
 (defrecord Lampe (name String) (hell Float))
@@ -370,10 +387,16 @@ def lines_unbounded(node, facts):
     return {entry(way, facts).line for way in ways if entry(way, facts) is not None and not seq(way)}
 
 
+def value_matched(node, facts):
+    """The value of the match whose pattern binds the name at this node; None where none does."""
+    values = {branch_place(m, k): as_read(m.items[1], facts) for m in facts.notes.get('matches', []) for k in range(len(m.items) - 2)}
+    return next((values[use.binding.place] for use in facts.uses if use.path == node.path and use.binding is not None and use.binding.place in values), None)
+
+
 def gives_on(node, facts):
     """The expressions whose value or elements this one gives on, as far as it stands in the same GPU body."""
     if is_name(node):
-        e = bound_expression(node, facts)
+        e = bound_expression(node, facts) or value_matched(node, facts)
         return [] if e is None or not any(lies_in(e.path, b) and lies_in(node.path, b) for b, line in gpu_bodies(facts)) else [e]
     head, args = built_in(node, facts), node.items[1:]
     if head == '|>':
@@ -424,14 +447,10 @@ def list_on_the_gpu(facts):
     for node in [written.get(path) or node_at(facts, path) for path in t.types if any(lies_in(path, place) for place, line in bodies)]:
         with place(facts):
             here = set() if is_field_path(node) or is_made(node, facts) else loose(node)
-            if here and not any(is_made(e, facts) or loose(e) for e in gives_on(node, facts)):
+            if here and not any(is_made(e, facts) or is_field_path(e) or loose(e) for e in gives_on(node, facts)):
                 lines |= here
     for line in sorted(lines):
         yield Finding('E-GPU-04', line, 'eine Liste wechselnder Länge im GPU-Körper; (bounded liste n)')
-    strings, read = set(), compared(facts)
-    for node in [node_at(facts, path) for path in t.types]:
-        if final_type(node, t) == STRING or node.path in read and carries(final_type(node, t), STRING, t):
-            strings |= set(reported(node, bodies))
-    for line in sorted(strings):
+    for line in met_on_the_gpu(STRING, facts):
         yield Finding('E-GPU-04', line, 'ein String im GPU-Körper')
 ```
