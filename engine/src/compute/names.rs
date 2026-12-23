@@ -3,20 +3,65 @@
 //! Only what the value of `main` and the cells need is computed (INCR-01, INCR-27): a binding when
 //! its name is first read, or with its `let` where a cell runs with it, once in the tick (LET-05).
 
+use super::cells::Key;
 use super::{Task, Walk};
 use crate::column::Column;
+use crate::leaf::{self, Kind};
+use crate::read::Item;
 
-impl Walk<'_, '_> {
+impl Walk<'_, '_, '_> {
     /// The expression that a use of a name reads.
     pub(super) fn expression(&self, used: usize) -> usize {
         self.scoped.bindings[self.scoped.uses[used].binding].expression
     }
 
-    pub(super) fn compute_name(&self, instance: usize, used: usize, active: Vec<bool>) -> Column {
-        Column {
-            active,
-            ..self.computed((instance, self.expression(used))).clone()
+    /// The value of a name, or for a field path that of the field at its end (LET-07, REC-04).
+    pub(super) fn compute_name(
+        &self,
+        (instance, id): Key,
+        used: usize,
+        active: Vec<bool>,
+    ) -> Column {
+        let Item::Leaf(text) = self.tree.nodes()[id].item else {
+            unreachable!("a name is a leaf")
+        };
+        if leaf::kind(text) != Kind::FieldPath {
+            return Column {
+                active,
+                ..self.read(instance, used)
+            };
         }
+        let expression = self.expression(used);
+        let (owner, lanes) = self.owner(instance, expression);
+        let of = &self.computed((owner, expression)).data;
+        let field = text.split('.').skip(1).fold(of, |of, name| of.field(name));
+        let data = match lanes {
+            None => field.clone(),
+            Some(lanes) => field.pick(&lanes),
+        };
+        Column::new(data, active)
+    }
+
+    /// What the name has in each lane of this instance, also where it is bound in one around its
+    /// `fn` (FN-03).
+    pub(super) fn read(&self, instance: usize, used: usize) -> Column {
+        let expression = self.expression(used);
+        let (owner, lanes) = self.owner(instance, expression);
+        let column = self.computed((owner, expression));
+        match lanes {
+            None => column.clone(),
+            Some(lanes) => column.over(&lanes),
+        }
+    }
+
+    /// Whether the name is computed in all of these lanes.
+    pub(super) fn has_name(&self, instance: usize, used: usize, active: &[bool]) -> bool {
+        let read = Task {
+            at: (instance, self.expression(used)),
+            active: active.to_vec(),
+        };
+        let there = self.of_the_owner(read);
+        self.has(there.at, &there.active)
     }
 
     pub(super) fn needs_of_a_body(
@@ -27,7 +72,7 @@ impl Walk<'_, '_> {
         active: &[bool],
     ) -> Vec<Task> {
         let eager = bound.iter().filter(|&&k| self.scoped.eager[k]);
-        let nodes = eager.chain(body.last()).copied();
+        let nodes = eager.chain(body).copied();
         Task::each(instance, nodes, active)
     }
 

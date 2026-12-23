@@ -5,7 +5,8 @@
 //!
 //! What it leaves of a type that is open where the two meet, no rule says (#447): the parameter of
 //! a `fn` that is called with a hole and with a `true`, a number behind a name in one branch of an
-//! `if` whose other branch is a hole, that `if` itself. So such a program is checked in two
+//! `if` whose other branch is a hole, that `if` itself, the elements of a list with a hole in it,
+//! what a type variable stands for that a hole and a value bring. So such a program is checked in two
 //! readings: in [`Reading::Least`] what meets the unknown type is unknown itself and gives no
 //! finding any more, in [`Reading::Most`] the unknown type fixes nothing, and everything else that
 //! fixes the type counts. The engine gives the findings only where both readings have the same
@@ -13,7 +14,7 @@
 
 use std::collections::HashSet;
 
-use super::types::{Number, Type};
+use super::types::{Number, ShapeKind, Type};
 use super::{Checked, Checker, Given, Node, UNSEEN};
 
 /// The reason to stop where no rule says what a type has become beside one that nobody knows.
@@ -68,6 +69,30 @@ impl Checker<'_, '_> {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Where one of two values that meet has a finding and the other one is unknown, the finding may
+    /// not stay if it is on a number that nothing has fixed ([`Checker::named_unknown`]).
+    pub(super) fn meet_flawed(&mut self, a: Given, b: Given) {
+        if let (Given::Typed(Type::Unknown), Given::Spoiled(Some(of)))
+        | (Given::Spoiled(Some(of)), Given::Typed(Type::Unknown)) = (a, b)
+        {
+            self.meet_unknown(of);
+        }
+    }
+
+    /// The same for what an operation gives a function, and for what it takes from it.
+    pub(super) fn delegate_flawed(&mut self, params: &[Given], result: Given, function: Type) {
+        let taken = self.types.as_function(function);
+        let taken = taken.map(|(params, result)| params.iter().copied().chain([result]).collect());
+        let taken: Vec<Type> = match function {
+            Type::Unknown => vec![Type::Unknown; params.len() + 1],
+            _ => taken.unwrap_or_default(),
+        };
+        for (&given, of) in params.iter().chain([&result]).zip(taken) {
+            let of = self.seen(of);
+            self.meet_flawed(given, Given::Typed(of));
         }
     }
 
@@ -156,6 +181,19 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// The type that a form has from these parts of it, such as a list from its elements, or a
+    /// type variable from the arguments of a call. Where one part is unknown, or holds something
+    /// unknown, that may stand for the others too: the type of a name or of another call is told
+    /// only later.
+    pub(super) fn type_of_parts(&mut self, parts: &[usize], of: Type) -> Type {
+        let beside = parts.iter().any(|&k| self.is_unknown(k));
+        self.apart_in_readings |= beside;
+        match self.reading {
+            Reading::Least if beside => Type::Unknown,
+            _ => of,
+        }
+    }
+
     /// A `prev` that looks back at an unknown part: what its start value is (PREV-07). It writes
     /// nothing into a cell that the engine knows.
     pub(super) fn check_prev_of_unknown(&mut self, id: usize, start: Option<usize>) -> Node {
@@ -168,11 +206,11 @@ impl Checker<'_, '_> {
         let Some(start) = start else {
             return node;
         };
-        let mut node = self.started(node, start);
+        let mut node = self.started(node, start, line);
         if self.known[start].outer < start {
             node.given = self.start_beside_unknown(node.given);
         }
-        self.holds_no_function(node, line);
+        self.no_function(node.given, node.named, "E-FUNKTION-02", line);
         node
     }
 
@@ -191,20 +229,33 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Whether a function behind a name is unknown in this reading, as it met the unknown type.
-    pub(super) fn lost_behind_a_name(&mut self, function: Type) -> bool {
-        let met = matches!(function, Type::Made(shape) if self.types.lost.contains(&shape));
+    /// Whether a function behind a name, or one in a value behind it, is unknown in this reading, as
+    /// it met the unknown type.
+    pub(super) fn lost_behind_a_name(&mut self, of: Type) -> bool {
+        let (mut todo, mut seen, mut met) = (vec![of], HashSet::new(), false);
+        while let Some(of) = todo.pop() {
+            self.types.visited += 1;
+            if let Type::Made(shape) = self.types.now(of)
+                && seen.insert(shape)
+            {
+                let function = self.types.shapes[shape].kind == ShapeKind::Function;
+                met |= function && self.types.lost.contains(&shape);
+                todo.extend(self.types.parts(shape));
+            }
+        }
         self.apart_in_readings |= met;
         met && self.reading == Reading::Least
     }
 
     /// A finding on values of these types.
     pub(super) fn fault_on(&mut self, of: &[Type], code: &str, line: u32) {
-        for &t in of {
-            if let Type::Number(group) = self.types.now(t)
-                && self.numbers.kind(group).is_none()
-            {
-                self.named.push(group);
+        let (mut todo, mut seen) = (of.to_vec(), HashSet::new());
+        while let Some(t) = todo.pop() {
+            self.types.visited += 1;
+            match self.types.now(t) {
+                Type::Number(group) if self.numbers.kind(group).is_none() => self.named.push(group),
+                Type::Made(shape) if seen.insert(shape) => todo.extend(self.types.parts(shape)),
+                _ => {}
             }
         }
         self.fault(code, line);
@@ -217,6 +268,52 @@ impl Checker<'_, '_> {
         if named.any(|group| self.numbers.kind(group) == Some(Number::Unknown)) {
             self.unstated(BESIDE_UNKNOWN);
         }
+    }
+
+    /// Whether nothing but the unknown type has fixed this one by now.
+    pub(super) fn met_unknown(&mut self, of: Type) -> bool {
+        match self.seen(of) {
+            Type::Var(v) => self.types.vars[v].met,
+            of => of == Type::Unknown,
+        }
+    }
+
+    /// What a `for-each` gives is of the kind of its first collection (EACH-03): over an unknown one
+    /// it is a list or a pool.
+    pub(super) fn list_or_pool(&mut self, first: Option<Type>, all: Type) {
+        if let (Some(Type::Unknown), Type::Made(shape)) = (first, all) {
+            self.types.either.insert(shape);
+        }
+    }
+
+    /// Two types that are made of others meet.
+    pub(super) fn kind_beside_unknown(&mut self, f: usize, g: usize) {
+        let kinds = [f, g].map(|shape| self.types.shapes[shape].kind);
+        let collections = !kinds.contains(&ShapeKind::Function);
+        let either = [f, g].iter().any(|shape| self.types.either.contains(shape));
+        if either && collections && kinds[0] != kinds[1] {
+            self.unstated(BESIDE_UNKNOWN);
+        }
+    }
+
+    /// Whether the unknown type is that of this expression or lies in it.
+    pub(super) fn is_unknown(&mut self, node: usize) -> bool {
+        let of = self.known[node].given.any_type();
+        of.is_some_and(|of| self.holds_unknown(of))
+    }
+
+    /// Whether the unknown type lies in this one.
+    pub(super) fn holds_unknown(&mut self, t: Type) -> bool {
+        let (mut todo, mut seen) = (vec![t], HashSet::new());
+        while let Some(t) = todo.pop() {
+            self.types.visited += 1;
+            match self.seen(t) {
+                Type::Unknown => return true,
+                Type::Made(shape) if seen.insert(shape) => todo.extend(self.types.parts(shape)),
+                _ => {}
+            }
+        }
+        false
     }
 
     /// Once nothing else fixes a type that met the unknown one, it is unknown. Whether there was

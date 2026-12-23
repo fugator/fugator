@@ -35,7 +35,8 @@ reject the copy.
 - `kept.jsonl` holds the programs worth keeping, one JSON array per line: the program, as small as
   it still shows the difference, and why it is kept. They are compared in every run. What they give
   says the model, not this file (`AGENTS.md` rule 30), and nothing reads the reason. Whoever finds a
-  difference at a damaged copy adds its smallest program here.
+  difference at a damaged copy, or at a program that the comparison does not hold, adds its smallest
+  program here.
 - `crashes.txt` lists how the model fails itself at broken programs, one line per failure in the
   form of `stops.txt`: the error of Python, the function it came from and the issue that repairs
   it. At such a program nothing is compared, except that the engine must not panic. A failure
@@ -97,6 +98,9 @@ One JSON array per program, `[source, case, program, ticks, size, verdict]`:
 | `["crash", text]` | failed itself; the text begins with the error and the function it came from, such as `KeyError in id_on_the_gpu: …` |
 | `["left out", why]` | came to no end with a damaged copy, as said above; nothing is compared |
 
+The lines `;; @` of a program (ADR-0091) come into the engine as they do into the model: as the
+script of the block, through the recording of the run (`Recording::of_block`).
+
 A finding is `[code, line]`. A value or an effect is written as the model shows it (`show_value`,
 `show_effect`). The comparison takes two such texts as the same where they are the same apart from
 their numbers, and every number is the same number of the same kind: an `Int` by its digits, a
@@ -132,7 +136,7 @@ The list of reasons to stop: one line per reason, the reason and then a space, `
 of the issue that brings the part the engine lacks, such as
 
 ```
-collections #322
+records #323
 ```
 
 A reason is what the engine names when it stops; it holds no ` #` and begins and ends with no

@@ -182,12 +182,45 @@ pub fn shown_value(value: &Value) -> String {
             out
         }
         Value::Keyword(text) => text.clone(),
+        Value::List(items) => {
+            let items: Vec<String> = items.iter().map(shown_value).collect();
+            format!("[{}]", items.join("|"))
+        }
+        Value::Pool(places) => {
+            let empty = || "_".to_string();
+            let places = places.iter();
+            let places: Vec<String> = places
+                .map(|place| place.as_ref().map_or_else(empty, shown_value))
+                .collect();
+            format!("<{}>", places.join("|"))
+        }
+        Value::Record { name, fields } => {
+            let fields = fields.iter();
+            let fields = fields.map(|(field, value)| format!(" :{field} {}", shown_value(value)));
+            format!("({name}{})", fields.collect::<String>())
+        }
+        Value::Case { name, payload } => {
+            let payload = payload
+                .iter()
+                .map(|value| format!(" {}", shown_value(value)));
+            format!("({name}{})", payload.collect::<String>())
+        }
+        Value::Unit => "()".to_string(),
+        Value::ShowTime(units) => format!("(ShowTime {units})"),
+        Value::Duration(units) => format!("(Duration {units})"),
+        // It shows nothing of what it comes from.
+        Value::Id(_) => "Id".to_string(),
+        // Events as the model shows them: its values between bars.
+        Value::Events(values) => {
+            let values: Vec<String> = values.iter().map(shown_value).collect();
+            format!("[{}]", values.join("|"))
+        }
     }
 }
 
 /// What the model shows of an effect, for the effects the engine computes.
 pub fn shown_effect(effect: &Effect) -> String {
-    match *effect {}
+    format!("{}->{}", shown_value(&effect.value), effect.target)
 }
 
 /// Judges the engine's answer against what the model says.
@@ -236,6 +269,15 @@ pub fn judge(said: &Said, outcome: &Outcome) -> Judgement {
                 return Judgement::Deviation(format!(
                     "the model gives {} ticks, the engine {}",
                     values.len(),
+                    ticks.len()
+                ));
+            }
+            if let Some(effects) = effects
+                && effects.len() != ticks.len()
+            {
+                return Judgement::Deviation(format!(
+                    "the model gives the effects of {} ticks, the engine {}",
+                    effects.len(),
                     ticks.len()
                 ));
             }
@@ -318,7 +360,8 @@ enum Token<'a> {
     Text(&'a str),
 }
 
-/// The text cut into strings, words and single characters; a word that is a number is that number.
+/// The text cut into strings, keywords, words and single characters; a word that is a number is that
+/// number. In a keyword it is not: `:1.0` and `:1.00` are two keywords.
 fn tokens(text: &str) -> Vec<Token<'_>> {
     let word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-' | '_');
     let mut out = Vec::new();
@@ -334,8 +377,16 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
                     close
                 })
                 .map_or(rest.len(), |(k, _)| k + 2)
+        } else if c == ':' {
+            rest.find(|d: char| d.is_whitespace() || "()[]{}\"".contains(d))
+                .unwrap_or(rest.len())
         } else if word(c) {
-            rest.find(|d: char| !word(d)).unwrap_or(rest.len())
+            let end = rest.find(|d: char| !word(d)).unwrap_or(rest.len());
+            // The arrow of an effect (`0.5->p`) is no part of the number before it.
+            match end > 1 && rest[..end].ends_with('-') && rest[end..].starts_with('>') {
+                true => end - 1,
+                false => end,
+            }
         } else {
             c.len_utf8()
         };
@@ -351,8 +402,8 @@ fn number(word: &str) -> Option<Token<'_>> {
     if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
         return Some(Token::Int(word));
     }
-    let numeric = digits.starts_with(|c: char| c.is_ascii_digit() || c == '.')
-        || matches!(digits, "inf" | "nan");
+    let numeric =
+        digits.starts_with(|c: char| c.is_ascii_digit()) || matches!(digits, "inf" | "nan");
     if numeric && let Ok(value) = word.parse::<f64>() {
         return Some(Token::Float(value));
     }
@@ -588,7 +639,11 @@ mod tests {
             ("100000002004087730000.0", "1.0000000200408773e+20"),
             ("0.30000001192092896", "3.0000001192092896e-1"),
             ("[1 2.5 :a \"x 1.0\"]", "[1 2.50 :a \"x 1.0\"]"),
+            ("([:a]2.5)", "([:a]2.50)"),
+            ("(\"\\\\\" 2.5)", "(\"\\\\\" 2.50)"),
             ("-inf", "-inf"),
+            ("0.25->p", "2.5e-1->p"),
+            ("-0.017847061157226562->p", "-0.017847061157226563->p"),
             ("true", "true"),
         ] {
             assert!(same_shown(model, engine), "{model} against {engine}");
@@ -600,7 +655,11 @@ mod tests {
             ("\"x 1.0\"", "\"x 1.00\""),
             ("[1 2]", "[1 2 3]"),
             (":a", ":b"),
+            (":1.0", ":1.00"),
             ("1", "01"),
+            ("0.25->p", "0.5->p"),
+            ("0.25->p", "0.25->q"),
+            ("1->p", "1.0->p"),
         ] {
             assert!(!same_shown(model, engine), "{model} against {engine}");
         }

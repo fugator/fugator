@@ -1,12 +1,60 @@
 //! The calls of a `defop` (`52-defop`): the body with the values of the arguments (DEFOP-02) and
-//! with cells of its own (DEFOP-03).
+//! with cells of its own (DEFOP-03). The call of a method computes the body that the instance for
+//! its type gives it (IFACE-11).
+
+use std::rc::Rc;
 
 use super::cells::Key;
-use super::instances::Callee;
+use super::instances::{Callee, Types};
 use super::{Task, Walk};
-use crate::column::Code;
+use crate::scope::{Declared, RECORD_FINDINGS};
 
-impl Walk<'_, '_> {
+impl Walk<'_, '_, '_> {
+    /// The definition of the operator that a call or a bare name at this place takes, and what its
+    /// type variables stand for there (TYPE-18): for a method the one of the instance for the type
+    /// at the place of the type parameter (IFACE-11).
+    pub(super) fn operator_at(
+        &self,
+        (instance, node): Key,
+        defop: usize,
+    ) -> Result<(usize, Types), &'static str> {
+        let of = &self.scoped.defops[defop];
+        let fixed = self.typed.fixed.get(&node).into_iter().flatten();
+        let types = Types {
+            first: of.variables.start,
+            of: fixed.map(|of| self.stands_for(instance, of)).collect(),
+        };
+        let Some((interface, number)) = of.method else {
+            return Ok((of.node, types));
+        };
+        // Without an instance the checker has a finding or knows no type.
+        let instances = &self.scoped.interfaces[interface].instances;
+        let methods = types.of.first().and_then(|of| instances.get(of));
+        let method = methods.and_then(|methods| methods[number]);
+        let method = method.ok_or(RECORD_FINDINGS)?;
+        Ok((self.scoped.defops[method].node, types))
+    }
+
+    /// The type that this one is in this instance: a type variable stands for what the call of the
+    /// operator around it fixed.
+    fn stands_for(&self, mut instance: usize, of: &Declared) -> Declared {
+        let variable = match of {
+            Declared::Variable(variable) => variable,
+            Declared::List(of) => return Declared::List(Rc::new(self.stands_for(instance, of))),
+            _ => return of.clone(),
+        };
+        loop {
+            let frame = &self.frames[&instance];
+            if let Some(of) = frame.types().get(*variable) {
+                return of.clone();
+            }
+            match frame.around() {
+                Some(&(around, _)) => instance = around,
+                None => return Declared::Untyped,
+            }
+        }
+    }
+
     /// A call begins once the arguments that are written are computed.
     pub(super) fn begin_call(
         &mut self,
@@ -16,19 +64,24 @@ impl Walk<'_, '_> {
         (branch, reader): (Option<usize>, Option<usize>),
         active: &[bool],
     ) -> Result<bool, &'static str> {
-        let (instance, _) = at;
-        let missing = |k: usize| !self.scoped.is_default(k) && self.column((instance, k)).is_none();
+        let (instance, id) = at;
+        let missing = |k: usize| !self.scoped.is_default(k) && !self.has((instance, k), active);
         if args.iter().any(|&k| missing(k)) {
             return Ok(false);
         }
         let (branch, reader) = self.context(instance, branch, reader);
+        let (base, types) = self.operator_at(at, defop)?;
         let callee = Callee {
-            code: Code::Defop(defop),
+            base,
+            types,
+            stateless: false,
             around: None,
             branch,
             reader,
+            slower: self.slower(instance, id),
         };
-        self.begin_instance(at, callee, args, active)?;
+        let given = self.given(instance, args, active);
+        self.enter(at, callee, given, active)?;
         Ok(true)
     }
 

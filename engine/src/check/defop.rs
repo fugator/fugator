@@ -2,7 +2,9 @@
 //! have the arguments of a call (DEFOP-01, DEFOP-30, DEFOP-34, TYPE-05); the bare name is a
 //! function (FN-16).
 
-use super::types::{Number, Type};
+use super::collections::Side;
+use super::interface::Fresh;
+use super::types::{Number, ShapeKind, Type};
 use super::{
     CODE_OF_A_FINDING, Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN, span,
     within,
@@ -11,13 +13,18 @@ use crate::scope::{Declared, FN_FINDINGS, Role};
 
 impl<'t> Checker<'t, '_> {
     /// The bare name of a `defop`: a function of the type that its signature names (FN-16).
-    pub(super) fn check_bare(&mut self, defop: usize) -> Node {
+    pub(super) fn check_bare(&mut self, id: usize, defop: usize) -> Node {
         let of = &self.scoped.defops[defop];
+        let fresh = self.fresh(id, defop);
         let mut params = Vec::new();
-        for &param in &of.params {
-            params.push(self.of_signature(self.signed(param)));
+        for of in &of.types {
+            params.push(self.of_signature(of, &fresh));
         }
-        let result = self.of_signature(&of.result);
+        let result = self.of_signature(&of.result, &fresh);
+        if self.is_beside_a_reader(id) {
+            self.hidden.unseen.insert(id);
+        }
+        self.ask_at_last(id, defop, fresh, true);
         Node {
             given: Given::Typed(self.types.function(&params, result)),
             ..UNSEEN
@@ -33,14 +40,6 @@ impl<'t> Checker<'t, '_> {
             bare: true,
             ..self.declared(declared)
         }
-    }
-
-    /// The type that the signature names for this parameter of a `defop`.
-    fn signed(&self, param: usize) -> &'t Declared {
-        let Role::Param(declared) = &self.scoped.roles[param] else {
-            unreachable!("a parameter of a defop")
-        };
-        declared
     }
 
     /// A call of a `defop`: its arguments have the types of the parameters, its value that of the
@@ -68,45 +67,61 @@ impl<'t> Checker<'t, '_> {
         if given.iter().any(|arg| arg.tainted) {
             self.unstated(NUMBER_OF_FINDINGS);
         }
-        let mut node = self.declared(&of.result);
-        node.flawed = given.iter().any(|arg| arg.flawed);
-        node.names = given.iter().fold(None, |all, arg| span(all, arg.names));
-        node.outer = given.iter().fold(usize::MAX, |all, arg| all.min(arg.outer));
-        node.chained = given.iter().any(|arg| arg.deep || arg.chained);
+        let names = given.iter().fold(None, |all, arg| span(all, arg.names));
         let same_line =
-            args.iter().all(|&k| defaulted(k) || self.line(k) == line) && within(node.names, line);
+            args.iter().all(|&k| defaulted(k) || self.line(k) == line) && within(names, line);
+        let mut fresh = self.fresh(id, defop);
         let mut fits = args.len() == of.params.len();
+        let mut hidden = false;
+        let mut open = self.open_beside_a_reader(id, defop);
         if fits {
-            for ((&arg, &k), &param) in given.iter().zip(args).zip(&of.params) {
+            for ((&arg, &k), declared) in given.iter().zip(args).zip(&of.types) {
                 if defaulted(k) {
                     continue;
                 }
-                let declared = self.signed(param);
+                hidden |= self.meets(id, &mut open, (defop, declared), k);
                 self.follows(arg, declared);
-                let fitted = self.expected(line, arg, declared, same_line);
-                fits &= fitted;
+                let wanted = self.wanted(declared, &fresh);
+                let before = (self.faults.len(), self.torn.len());
+                let fitted = self.expected(line, arg, wanted, same_line);
+                fresh.take(declared, arg);
+                if matches!(declared.innermost(), Declared::Variable(_))
+                    && (self.faults.len(), self.torn.len()) != before
+                {
+                    let of = arg.given.any_type();
+                    // The type variable may stand for what an argument has that does not fit; and
+                    // whether a function there is a finding of its own (FN-27) where it does not
+                    // fit either, no rule says.
+                    if !fits || of.is_some_and(|of| self.types.is_function(of)) {
+                        self.unstated(NUMBER_OF_FINDINGS);
+                    }
+                }
+                // An argument that a finding touches may still say what the variable stands for;
+                // what follows from that, no rule says ([`Checker::stands`]). One that only holds a
+                // reader of a port says nothing while the checker does not know the types of ports,
+                // and fits.
+                let unseen =
+                    self.ports.is_none() && !self.scoped.outside.reads.is_empty() && !arg.flawed;
+                if let (Declared::Variable(_), Given::Spoiled(Some(of)), Some(wanted), false) = (
+                    declared.innermost(),
+                    arg.given,
+                    wanted.given.any_type(),
+                    unseen,
+                ) {
+                    self.unify(of, wanted);
+                }
+                let reader = unseen && self.is_from_a_reader(k);
+                fits &= fitted || reader && matches!(arg.given, Given::Spoiled(_));
                 if !fitted && self.functions.used_again(self.scoped, k) {
                     self.unstated(FN_FINDINGS);
                 }
-                // Whether a form that a function is expected of is a finding of its own too
-                // (FN-29), no rule says.
-                let form = !matches!(
-                    self.scoped.roles[k],
-                    Role::Literal
-                        | Role::Name(_)
-                        | Role::Operator(_)
-                        | Role::Apply(_)
-                        | Role::Call { .. }
-                        | Role::Bare { .. }
-                        | Role::Fn { .. }
-                );
-                if !fitted && form && matches!(declared, Declared::Function(_)) {
-                    self.unstated(NUMBER_OF_FINDINGS);
+                if !fitted {
+                    self.a_function_of_a_form(k, declared);
                 }
                 if !fitted && matches!(self.scoped.roles[k], Role::Fn { .. }) {
                     // Whether the types of the signature hold in the `fn` before what a `prev` in
                     // it writes, no rule says, and the code hangs on it (PREV-12).
-                    if self.functions.holds_a_prev(self.scoped, k) {
+                    if self.functions.holds_a_prev(self.scoped, k) || self.holds_a_unit(k) {
                         self.unstated(CODE_OF_A_FINDING);
                     }
                     // A name from outside that the `fn` gives: whether the parameter of the
@@ -121,14 +136,19 @@ impl<'t> Checker<'t, '_> {
             // DEFOP-34, also where the call never runs. Whether an argument of the wrong type is a
             // finding here too, no rule says.
             self.fault("E-AUFRUF-01", line);
-            for (&arg, &param) in given.iter().zip(&of.params) {
-                let wanted = self.declared(self.signed(param)).given.any_type();
+            for (&arg, declared) in given.iter().zip(&of.types) {
+                let wanted = self.wanted(declared, &fresh).given.any_type();
                 let open = match arg.given {
                     Given::Typed(of) => self.types.is_open(of),
                     _ => false,
                 };
                 if open || !self.alike(arg.given.any_type(), wanted) {
                     self.unstated(NUMBER_OF_FINDINGS);
+                }
+                if let (Declared::Variable(_), Given::Typed(of), Some(wanted)) =
+                    (declared.innermost(), arg.given, wanted)
+                {
+                    self.unify(of, wanted);
                 }
             }
             if given.len() > of.params.len() {
@@ -138,9 +158,21 @@ impl<'t> Checker<'t, '_> {
                 self.unstated(LINE_OF_A_FINDING);
             }
         }
-        if !fits {
+        fresh.types = std::mem::take(&mut fresh.types)
+            .into_iter()
+            .map(|t| self.type_of_parts(args, t))
+            .collect();
+        let mut node = self.wanted(&of.result, &fresh);
+        node.flawed = given.iter().any(|arg| arg.flawed);
+        node.names = names;
+        node.outer = given.iter().fold(usize::MAX, |all, arg| all.min(arg.outer));
+        node.chained = given.iter().any(|arg| arg.deep || arg.chained);
+        self.hidden.hides |= hidden;
+        if !fits || hidden {
             node.given = Given::Spoiled(node.given.any_type());
         }
+        self.wait_for_the_rest(id, defop, &open);
+        self.ask_at_last(id, defop, fresh, fits);
         node
     }
 
@@ -158,21 +190,25 @@ impl<'t> Checker<'t, '_> {
             self.unstated(NUMBER_OF_FINDINGS);
         }
         self.follows(value, &of.result);
-        if !self.expected(line, value, &of.result, one_line) {
+        let wanted = self.declared(&of.result);
+        if !self.expected(line, value, wanted, one_line) {
             if self.functions.used_again(self.scoped, last) {
                 self.unstated(FN_FINDINGS);
             }
             // As at an argument: whether the types of the signature hold in a `fn` before what a
             // `prev` in it writes, no rule says (PREV-12).
             let function = matches!(self.scoped.roles[last], Role::Fn { .. });
-            if function && self.functions.holds_a_prev(self.scoped, last) {
+            let holds = self.functions.holds_a_prev(self.scoped, last) || self.holds_a_unit(last);
+            if function && holds {
                 self.unstated(CODE_OF_A_FINDING);
             }
+            self.a_function_of_a_form(last, &of.result);
         }
-        for (&param, default) in of.params.iter().zip(&of.defaults) {
+        for (declared, default) in of.types.iter().zip(&of.defaults) {
             if let &Some(default) = default {
                 let at = nodes[default].line;
-                self.expected(at, self.known[default], self.signed(param), at == line);
+                let wanted = self.declared(declared);
+                self.expected(at, self.known[default], wanted, at == line);
             }
         }
         Node {
@@ -183,53 +219,92 @@ impl<'t> Checker<'t, '_> {
         }
     }
 
-    /// The type that a signature names, with numbers of its own.
-    fn of_signature(&mut self, declared: &Declared) -> Type {
+    /// The type that a signature names, with numbers of its own, where its type variables stand for
+    /// these types.
+    pub(super) fn of_signature(&mut self, declared: &Declared, fresh: &Fresh) -> Type {
         match declared {
             Declared::Int => Type::Number(self.numbers.group(Some(Number::Int))),
             Declared::Float => Type::Number(self.numbers.group(Some(Number::Float))),
             Declared::Bool => Type::Bool,
             Declared::String => Type::String,
             Declared::Keyword => Type::Keyword,
-            // At most `DEEPEST_TYPE` in one another.
+            // At most `DEEPEST_TYPE` in one another, as the functions.
+            Declared::List(of) => {
+                let element = self.of_signature(of, fresh);
+                self.types.collection(ShapeKind::List, element)
+            }
+            Declared::Unit => Type::Unit,
+            Declared::ShowTime => Type::ShowTime,
+            Declared::Duration => Type::Duration,
+            Declared::Id => Type::Id,
+            Declared::Named(of) => Type::Defined(*of),
+            Declared::Variable(of) => fresh.of(*of).map_or(Type::Rigid(*of), |(of, _)| of),
+            Declared::Untyped => {
+                let open = self.types.var(0);
+                self.types.spoil(open);
+                open
+            }
             Declared::Function(of) => {
-                let params: Vec<Type> = of.0.iter().map(|p| self.of_signature(p)).collect();
-                let result = self.of_signature(&of.1);
+                let params: Vec<Type> =
+                    of.0.iter()
+                        .map(|part| self.of_signature(part, fresh))
+                        .collect();
+                let result = self.of_signature(&of.1, fresh);
                 self.types.function(&params, result)
             }
         }
     }
 
     /// What an expression of the type that a signature names is, as far as it is its own.
-    fn declared(&mut self, declared: &Declared) -> Node {
-        let kind = match declared {
+    pub(super) fn declared(&mut self, declared: &Declared) -> Node {
+        self.wanted(declared, &Fresh::default())
+    }
+
+    /// As [`Checker::declared`], where the type variables of the signature stand for these types:
+    /// what has the type of one is what the arguments with this type are.
+    fn wanted(&mut self, declared: &Declared, fresh: &Fresh) -> Node {
+        let innermost = declared.innermost();
+        let kind = match innermost {
+            Declared::Variable(of) if let Some((_, from)) = fresh.of(*of) => {
+                let from = from.unwrap_or(UNSEEN);
+                let of = self.of_signature(declared, fresh);
+                return Node {
+                    given: Given::Typed(self.types.now(of)),
+                    anchor: from.anchor,
+                    pointed: from.pointed,
+                    named: from.named,
+                    applied: from.applied,
+                    chosen: from.named,
+                    renewed: from.renewed,
+                    ..UNSEEN
+                };
+            }
+            // The definition has the finding (TYPE-09); what follows from it, no rule says.
+            Declared::Untyped if innermost == declared => {
+                return Node {
+                    given: Given::Spoiled(None),
+                    ..UNSEEN
+                };
+            }
             Declared::Int => Some(Number::Int),
             Declared::Float => Some(Number::Float),
             _ => None,
         };
         Node {
-            given: Given::Typed(self.of_signature(declared)),
+            given: Given::Typed(self.of_signature(declared, fresh)),
             anchor: kind,
-            pointed: *declared == Declared::Float,
+            pointed: *innermost == Declared::Float,
             ..UNSEEN
         }
     }
 
     /// An expression where a signature names its type: an argument at its parameter, the body of
     /// a `defop` at its result (TYPE-05). Another type is `E-TYP-09` (TYPE-04). Whether it fits.
-    fn expected(&mut self, line: u32, of: Node, declared: &Declared, same_line: bool) -> bool {
-        let wanted = self.declared(declared);
+    pub(super) fn expected(&mut self, line: u32, of: Node, wanted: Node, same_line: bool) -> bool {
         let before = (self.faults.len(), self.torn.len());
-        let fits = match (self.now(of.given), wanted.given) {
-            (Given::Typed(Type::Number(a)), Given::Typed(Type::Number(b))) => {
-                self.join(line, a, b, of.anchor.is_some())
-            }
+        let fits = match (self.now(of.given), self.now(wanted.given)) {
             (Given::Typed(a), Given::Typed(b)) => {
-                let fits = self.unify(a, b);
-                if !fits {
-                    self.fault_on(&[a, b], "E-TYP-09", line);
-                }
-                fits
+                self.meet(line, Side::wanted(b, wanted), Side::of(a, of))
             }
             (given, wanted) => {
                 self.passed_over = true;
@@ -245,9 +320,27 @@ impl<'t> Checker<'t, '_> {
         fits
     }
 
+    /// Whether a form that a function is expected of, and that gives something else, is a finding of
+    /// its own too (FN-29), no rule says.
+    fn a_function_of_a_form(&mut self, given: usize, declared: &Declared) {
+        let form = !matches!(
+            self.scoped.roles[given],
+            Role::Literal
+                | Role::Name(_)
+                | Role::Operator(_)
+                | Role::Apply(_)
+                | Role::Call { .. }
+                | Role::Bare { .. }
+                | Role::Fn { .. }
+        );
+        if form && matches!(declared, Declared::Function(_)) {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
+    }
+
     /// Where a function is expected and a finding stands in the one given, the model may find
     /// its type to differ, too: what follows from a finding, no rule says.
-    fn follows(&mut self, given: Node, declared: &Declared) {
+    pub(super) fn follows(&mut self, given: Node, declared: &Declared) {
         if given.flawed && matches!(declared, Declared::Function(_)) {
             self.unstated(NUMBER_OF_FINDINGS);
         }

@@ -34,6 +34,18 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// A case in a pattern that the program does not define.
+    pub(super) fn unknown_case(&mut self, node: usize, head: &str) -> Result<(), &'static str> {
+        match part::of_head(head) {
+            part::UNKNOWN => {
+                self.out.roles[node] = Role::Unknown;
+                self.out.unknown.get_or_insert(part::UNKNOWN);
+                Ok(())
+            }
+            lacked => Err(lacked),
+        }
+    }
+
     /// A call on the top level whose head begins with a capital letter (TICK-05). What it means,
     /// the chapter of its form says; no rule says of another one that it has a finding.
     pub(super) fn declaration(
@@ -47,9 +59,10 @@ impl Walk<'_, '_> {
         if self.tree.nodes()[node].written().is_empty() {
             return Err(FN_FINDINGS);
         }
-        // Whether what stands in it is read where a `defop` has that name, no rule says (#434).
-        // In a value there is nothing to find.
-        if self.defined.contains_key(head) && !arguments.iter().all(|&k| self.is_value(k)) {
+        // Whether what stands in it is read where a `defop`, a type or a case has that name, no
+        // rule says (#434). In a value there is nothing to find.
+        let known = self.defined.contains_key(head) || self.builders.contains_key(head);
+        if known && !arguments.iter().all(|&k| self.is_value(k)) {
             return Err(FN_FINDINGS);
         }
         self.call_of_unbound(node, head)
@@ -105,6 +118,17 @@ impl Walk<'_, '_> {
     ) -> Result<(), &'static str> {
         self.out.unknown.get_or_insert(reason);
         self.out.roles[node] = Role::PrevOfUnknown { start };
+        let line = self.line(node);
+        let nodes = self.tree.nodes();
+        let mut inner = nodes[node..self.out.ends[node]].iter();
+        let one_line = inner.all(|n| n.line == line);
+        // No state arises behind `:key` (COLL-58), whatever its cell is. Where that may be the cell
+        // of a name, the model says nothing.
+        if reason != part::UNKNOWN {
+            let keys = self.fns.iter();
+            let keys = keys.filter(|&&of| matches!(self.out.roles[of], Role::ForEach { .. }));
+            self.state_in_a_fn(node, keys.count(), one_line);
+        }
         self.steps.push(Step::Leave(node));
         match start {
             Some(start) => {
@@ -113,12 +137,7 @@ impl Walk<'_, '_> {
                 self.steps.push(Step::Start(start));
             }
             None => {
-                let line = self.line(node);
-                let nodes = self.tree.nodes();
-                if nodes[node..self.out.ends[node]]
-                    .iter()
-                    .any(|n| n.line != line)
-                {
+                if !one_line {
                     self.unstated(FINDINGS_ON_PREV_AND_IF);
                 }
                 self.out.findings.push(finding("E-ZUSTAND-02", line));

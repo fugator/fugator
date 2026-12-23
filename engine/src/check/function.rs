@@ -13,7 +13,7 @@ use super::{
     before_each, span, within,
 };
 use crate::read::{Item, Tree};
-use crate::scope::{FN_FINDINGS, Role, Scoped};
+use crate::scope::{COLLECTION_FINDINGS, FN_FINDINGS, Role, Scoped};
 
 /// What the whole program says about its functions before any type is known.
 pub(super) struct Functions {
@@ -158,6 +158,7 @@ impl Checker<'_, '_> {
             other => {
                 let result = self.types.var(line);
                 self.types.spoil(result);
+                self.beside.push(result);
                 if let Some(t) = other.any_type() {
                     self.types.spoil(t);
                     self.lost.push((result, t));
@@ -173,8 +174,9 @@ impl Checker<'_, '_> {
     /// goes, no rule says.
     pub(super) fn lost_results(&mut self) {
         for (result, own) in std::mem::take(&mut self.lost) {
-            if !matches!(self.types.now(result), Type::Var(_))
-                && !self.alike(Some(result), Some(own))
+            let (result, own) = (self.seen(result), self.seen(own));
+            if !matches!(result, Type::Var(_) | Type::Unknown)
+                && (own == Type::Unknown || !self.alike(Some(result), Some(own)))
             {
                 self.unstated(NUMBER_OF_FINDINGS);
             }
@@ -239,9 +241,8 @@ impl Checker<'_, '_> {
         // uses that need two types (TYPE-03).
         let by_uses = given.iter().any(|&k| {
             let of = &self.known[k];
-            of.names.is_some()
-                && of.anchor.is_none()
-                && matches!(of.given.any_type(), Some(Type::Number(_)))
+            let shape = of.given.any_type().map(|t| self.types.innermost(t));
+            of.names.is_some() && of.anchor.is_none() && matches!(shape, Some(Type::Number(_)))
         });
         if (own_argument || by_uses) && self.faults.len() > faults {
             self.unstated(NUMBER_OF_FINDINGS);
@@ -352,6 +353,14 @@ impl Checker<'_, '_> {
                     self.passed_over = true;
                     let open = self.types.var(line);
                     self.types.spoil(open);
+                    // Whether the parameter has the type that a finding touches, no rule says: it
+                    // must make no difference.
+                    if let Some(t) = arg.any_type().map(|t| self.types.now(t)) {
+                        if matches!(t, Type::Defined(_) | Type::Rigid(_) | Type::Made(_)) {
+                            self.unstated(NUMBER_OF_FINDINGS);
+                        }
+                        self.lost.push((open, t));
+                    }
                     open
                 }
             });
@@ -390,7 +399,11 @@ impl Checker<'_, '_> {
             }
             Given::Typed(Type::Unknown)
         } else {
-            // A value that is no function (TYPE-04).
+            // A value that is no function (TYPE-04). Whether a collection there is one where an
+            // element is expected (COLL-03), no rule says.
+            if self.types.is_collection(of) {
+                self.unstated(COLLECTION_FINDINGS);
+            }
             self.fault_on(&[of], "E-TYP-09", line);
             Given::Spoiled(None)
         };
@@ -416,6 +429,19 @@ impl Checker<'_, '_> {
             self.unstated(NUMBER_OF_FINDINGS);
             return;
         };
+        // Two parameters of one type that is not fixed: whether the type that one of the arguments
+        // brings to both is asked for too, such as for `=` or for an instance, no rule says.
+        let plain = |t: &Type| {
+            let t = self.types.now(*t);
+            matches!(
+                t,
+                Type::Number(_) | Type::Bool | Type::String | Type::Keyword
+            )
+        };
+        let asks = !self.scoped.interfaces.is_empty() || !args.iter().all(plain);
+        if asks && self.has_parameters_of_one_type(own) {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
         let mut made = HashMap::new();
         let own = self.types.copy(&mut self.numbers, own, &mut made);
         let args: Vec<Type> = args
@@ -424,11 +450,29 @@ impl Checker<'_, '_> {
             .collect();
         let result = self.types.var(line);
         let wanted = self.types.function(&args, result);
-        if self.unify(own, wanted) {
-            self.fault("E-TYP-10", line);
-        } else {
-            self.fault("E-TYP-09", line);
+        match self.clash(own, wanted) {
+            None => self.fault("E-TYP-10", line),
+            Some((a, b)) => {
+                self.fault("E-TYP-09", line);
+                // Over a name the model gives the code of a collection for an element, or of an
+                // element for a collection (COLL-03, COLL-61), over anything else it does not.
+                if self.types.is_collection(a) != self.types.is_collection(b) {
+                    self.unstated(COLLECTION_FINDINGS);
+                }
+            }
         }
+    }
+
+    /// Whether something that nothing has fixed lies in the types of two parameters of a function.
+    fn has_parameters_of_one_type(&mut self, function: Type) -> bool {
+        let params = self.types.as_function(function);
+        let params = params.map_or(Vec::new(), |(params, _)| params.to_vec());
+        let mut met = HashSet::new();
+        params.into_iter().any(|param| {
+            let mut open = Vec::new();
+            self.types.open(param, &mut HashSet::new(), &mut open);
+            open.into_iter().any(|of| !met.insert(of))
+        })
     }
 }
 
@@ -500,6 +544,7 @@ fn uncalled_with_a_call(scoped: &Scoped, known: &[Node]) -> bool {
             Role::Fn { .. }
                 | Role::Body { .. }
                 | Role::If { .. }
+                | Role::Caught
                 | Role::Apply(_)
                 | Role::Bare { .. }
         )

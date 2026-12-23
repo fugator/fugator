@@ -62,6 +62,10 @@ fn one_unknown_part_is_as_good_as_another() {
             format!("(defop f [(x Int)] -> Int x) (let [a (f ?)] {wrong})"),
             format!("(reset-when ? {wrong})"),
             format!("(every-when ? {wrong})"),
+            format!("(let [a [? 1]] {wrong})"),
+            format!("(let [a (for-each [x [1 2]] ?)] {wrong})"),
+            format!("(defrecord P (x Float)) (let [a (with ? :x 1.5)] {wrong})"),
+            format!("(do (send ? -> out) {wrong})"),
         ] {
             let first = around.replace('?', UNKNOWN[0]);
             for unknown in UNKNOWN {
@@ -89,6 +93,42 @@ fn an_unknown_part_fits_every_place() {
                 same(&around.replace('?', unknown), &around.replace('?', fitting));
             }
         }
+    }
+}
+
+/// TYPE-06, TYPE-07: the same in lists and over them, in records and cases, and in the library.
+#[test]
+fn an_unknown_part_fits_every_place_of_a_larger_value() {
+    const TYPES: &str = "(defrecord P (x Float)) (defenum E (A (n Int)) (B))";
+    for unknown in UNKNOWN {
+        for wrong in WRONG {
+            for (around, fitting) in [
+                ("(let [a [? 1]] !)", "2"),
+                ("(let [a (append [1] ?)] !)", "[2]"),
+                ("(let [a (count ?)] !)", "[1 2]"),
+                ("(let [a (for-each [x ?] 1)] !)", "[1 2]"),
+                ("(let [a (P :x ?)] !)", "1.5"),
+                ("(let [a (with (P :x 1.5) :x ?)] !)", "2.5"),
+                ("(let [a (match ? ((A n) n) ((B) 0))] !)", "(A 1)"),
+                ("(let [a (match (A 1) ((A n) ?) ((B) 0))] !)", "2"),
+                ("(let [a (min ? 1)] !)", "2"),
+                ("(let [a (mix 1.0 ? 0.5)] !)", "2.0"),
+            ] {
+                let around = format!("{TYPES} {}", around.replace('!', wrong));
+                same(&around.replace('?', unknown), &around.replace('?', fitting));
+            }
+        }
+    }
+}
+
+/// TYPE-06, IFACE-09: a method in an instance may lack a parameter, which is an error; the engine
+/// gives it, and does not abort, whatever stands in the method.
+#[test]
+fn a_method_without_a_parameter_is_an_error() {
+    let interface = "(definterface W [t] (w [(x t) (g (Fn [t] t))] -> t))";
+    for body in ["g", "(g 1)", "_", "(nobody g)"] {
+        let program = format!("{interface} (instance W Int (w [g] {body})) (w 1 (fn [y] y))");
+        assert!(!findings(&program).is_empty(), "{program}");
     }
 }
 
