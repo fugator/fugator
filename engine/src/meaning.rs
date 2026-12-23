@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::leaf::{self, Kind};
+use crate::leaf::{self, Initial, Kind};
 use crate::read::{Bracket, Item, Tree};
 use crate::scope::{CORE_FORMS, TOP_LEVEL_FORMS};
 
@@ -209,13 +209,25 @@ impl<'t, 'a> Meanings<'t, 'a> {
         }
     }
 
+    /// These are expressions of this kind, but for keywords and types.
     fn all(&mut self, nodes: &[usize], slot: Slot) {
         for &node in nodes {
-            self.slots[node] = match self.tree.keyword(node) {
-                Some(_) => Slot::Word,
-                None => slot,
-            };
+            let is_a_word = self.tree.keyword(node).is_some() || self.is_a_type(node);
+            self.slots[node] = if is_a_word { Slot::Word } else { slot };
         }
+    }
+
+    /// Whether a node is a type, as in `(pool Int :capacity 4)` or `(list (List Int))`: a bare name
+    /// that a capital leads (TICK-05) and that nothing binds, or a type over others.
+    fn is_a_type(&self, node: usize) -> bool {
+        if let Some("List" | "Fn" | "Events" | "Op" | "Seq" | "Option") = self.tree.head(node) {
+            return true;
+        }
+        let name = self.tree.name(node);
+        name.is_some_and(|name| {
+            leaf::initial(name) == Initial::Capital
+                && self.seen_from(node, name, false) == Meaning::Free
+        })
     }
 
     /// The expressions of a body of its own, from this number on.
@@ -481,7 +493,12 @@ impl<'t, 'a> Meanings<'t, 'a> {
             };
         }
         let arrow = children.iter().position(|&k| tree.leaf(k) == Some("->"));
-        let body = arrow.map_or(3, |arrow| arrow + 2);
+        let mut body = arrow.map_or(3, |arrow| arrow + 2);
+        // Behind the type of the result may stand more about the definition: `:pure`, `:gpu` and
+        // `:where` with its bounds.
+        while let Some(word) = children.get(body).and_then(|&k| tree.keyword(k)) {
+            body += 1 + usize::from(word == ":where");
+        }
         self.unread(children.get(2..body.min(children.len())).unwrap_or(&[]));
         if let Some(&vector) = children.get(2)
             && tree.square(vector).is_some()

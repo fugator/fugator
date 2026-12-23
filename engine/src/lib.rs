@@ -23,6 +23,7 @@ mod collection;
 mod column;
 pub mod command;
 mod compute;
+pub mod edit;
 mod effect;
 pub mod files;
 mod hints;
