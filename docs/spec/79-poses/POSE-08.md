@@ -49,7 +49,7 @@ Die Pose steht vorn, der Punkt ist ein `Vec3` oder ein `Vec2` ([[POSE-09]]):
 Steht der Typ des Punkts erst später fest und kennt ihn nur die Bibliothek, sagt sie, was `place` ergibt:
 
 ```fuga clean open=library
-(let [f (fn [v] (place (pose) v))] (f (smooth 1.0)))
+(let [f (fn [v] (place (pose) v))] (f (no-such-op 1.0)))
 ```
 
 ```fuga clean value=3.0

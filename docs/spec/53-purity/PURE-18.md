@@ -25,9 +25,9 @@ Beide Programme des Satzes sind gültig; das erste ergibt true, false, false, fa
 (f 1)
 ```
 
-`at!` scheitert, wenn es den Platz nicht gibt; auch das erlaubt `:pure`. Das Modell kennt `at!` nicht (Kasten `library` in [[20-expressions]]):
+`at!` scheitert, wenn es den Platz nicht gibt; auch das erlaubt `:pure` ([[DATA-30]]):
 
-```fuga clean open=library
+```fuga clean value=1
 (defop erstes [(xs (List Int))] -> Int :pure (at! xs 0))
 (erstes (list 1 2))
 ```
