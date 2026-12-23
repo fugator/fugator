@@ -420,10 +420,8 @@ def hints_at_names(facts, reads, between):
     """W-HINWEIS-03 where a name, whose expression in a let holds the bare name of a defop that reads at its call, or a
     further name of it, is called in another context than the bare name stands (FN-16, FN-17), as for a fn (hints_at_calls)."""
     for use, defop in bare_operator_names(facts):
-        what, owner = reads(defop), use.owner
-        if what is None or owner is None:                # owner: the name of a let whose expression holds the bare name
-            continue
-        for call in calls_through(owner, facts):
+        what = reads(defop)
+        for call in calls_through(use.path, facts) if what is not None else ():
             if away_from(use, call, facts, between):
                 yield call.path, use.path, Finding('W-HINWEIS-03', call.line, f'der Name {use.name} aus Zeile {use.line} liest {what} dort, wo er steht, nicht hier')
 
@@ -445,7 +443,7 @@ def passed(call, defop):
 
 def parameter_given(path, facts):
     """The call that gets the expression at this path as an argument, and the parameter it goes to, where the call is one
-    of a defop or of a fn a let binds; else None for the parameter."""
+    of a defop or of a fn a let binds; else None for both."""
     call, head, at = next(((call, head, k) for call, head in facts.notes.get('calls', [])    # a stage of a chain with what the chain puts in (DEFOP-31)
                            for k, e in enumerate(call.items[1:]) if e.path == path), (None, None, None))
     if call is None:
@@ -457,45 +455,52 @@ def parameter_given(path, facts):
     for node, owner in facts.notes.get('fns', []):
         if head.binding is not None and let_binding(node.path, facts) is head.binding:
             return call, next((b for b in facts.bindings if b.place == node.path and b.index == at), None)
-    return call, None
+    return None, None
 
 
-def gives_back(path, facts, seen):
-    """The call that gives back the argument at this path: the value of its parameter arrives at the end of the body of
-    the defop or the fn. seen: the parameters whose way is asked for already; an operator may call itself."""
+def body_end(param, facts):
+    """The place whose value a call of the defop or the fn with this parameter gives."""
+    return read_at(param.place, facts).items[-1].path
+
+
+def gives_back(path, facts):
+    """The call that gives back the argument at this path: the value of its parameter arrives at the end of the body."""
     call, param = parameter_given(path, facts)
-    if param is None or id(param) in seen:
+    if param is None:
         return None
-    seen, end = seen + (id(param),), read_at(param.place, facts).items[-1].path
-    names = names_of([param], facts, seen)
-    return call if any(end in way_of(u.path, facts, seen) for u in facts.uses if any(u.binding is b for b in names)) else None
+    known = facts.notes.setdefault('given-back', {})      # asked once for each parameter
+    if id(param) not in known:
+        known[id(param)] = False                          # an operator that calls itself on the way to the end gives nothing back
+        known[id(param)] = any(body_end(param, facts) in way_of(u.path, facts) for u in uses_of([param], facts))
+    return call if known[id(param)] else None
 
 
 GIVES_BACK.append(gives_back)
 
 
-def called_elsewhere(defop, name, facts, between, away=False, seen=()):
-    """The way on which the parameter of this name is called in another context than the body of the defop, through the
-    names a let binds to it and the defops it is passed on to, as a text; None if there is none. An operator of the
-    library, or what else gets it, counts as calling it there (FN-23), but the defop that only gives it back calls it
-    nowhere. away: the way here went through another context."""
-    if (id(defop), name, away) in seen:
+def called_elsewhere(param, facts, between, away=False, seen=()):
+    """The way on which this parameter is called in another context than the body it belongs to, through the names a let
+    binds to it and the defops and the fns it is passed on to, as a text; None if there is none. An operator of the
+    library, or what else gets it, counts as calling it there (FN-23), but what only gives it back calls it nowhere.
+    away: the way here went through another context."""
+    if (id(param), away) in seen:
         return None
-    own, names = defop.items[1].text, names_of([b for b in facts.bindings if b.place == defop.path and b.name == name and b.index is not None], facts)
+    node = read_at(param.place, facts)
+    own = node.items[1].text if node.items[0].text == 'defop' else f'der fn in Zeile {node.line}'
     calls = {id(head): call for call, head in facts.notes.get('calls', [])}
-    given = {arg.path: (call, callee, param) for call, callee in operator_calls(facts) for param, arg in passed(call, callee)}
-    ways = [(use, place) for use in facts.uses if any(use.binding is b for b in names) for place in way_of(use.path, facts)]
-    for use, place in ways:
-        if let_binding(place, facts) is not None or place == defop.items[-1].path:
-            continue
-        call, callee, param = given.get(place, (calls.get(id(use), use), None, None))
-        there = ' in einem anderen Kontext' if between(defop, call, facts) else ''
-        if callee is not None:
-            rest = called_elsewhere(callee, param, facts, between, away or there != '', seen + ((id(defop), name, away),))
-            if rest is not None:
-                return f'{own} übergibt {name} in Zeile {call.line}{there} an {callee.items[1].text}, {rest}'
-        elif away or there:
-            return f'{own} {"ruft" if id(use) in calls else "gibt"} {name} in Zeile {call.line}{there} {"auf" if id(use) in calls else "weiter"}'
+    for use in uses_of([param], facts):
+        for place in way_of(use.path, facts):
+            if let_binding(place, facts) is not None or place == body_end(param, facts):
+                continue
+            to, its = parameter_given(place, facts)
+            call = calls.get(id(use), use) if its is None else to
+            there = ' in einem anderen Kontext' if between(node, call, facts) else ''
+            if its is not None:
+                rest = called_elsewhere(its, facts, between, away or there != '', seen + ((id(param), away),))
+                if rest is not None:
+                    return f'{own} übergibt {param.name} in Zeile {call.line}{there} an {to.items[0].text}, {rest}'
+            elif away or there:
+                return f'{own} {"ruft" if id(use) in calls else "gibt"} {param.name} in Zeile {call.line}{there} {"auf" if id(use) in calls else "weiter"}'
     return None
 
 
@@ -506,8 +511,9 @@ def hints_at_passing(facts, reads, between):
     parts = [(fn, fn) for fn, owner in facts.notes.get('fns', [])] + bare_operator_names(facts)
     parts = [(at, what, arrivals(at.path, facts)) for at, part in parts for what in [reads(part)] if what is not None]
     for call, defop in operator_calls(facts):
-        for param, arg in passed(call, defop):
-            ways = [(at, what, called_elsewhere(defop, param, facts, between, away_from(at, call, facts, between)))
+        for name, arg in passed(call, defop):
+            param = parameter_given(arg.path, facts)[1]
+            ways = [(at, what, called_elsewhere(param, facts, between, away_from(at, call, facts, between)))
                     for at, what, places in parts if arg.path in places]
             ways = [w for w in ways if w[2] is not None]
             if ways:
