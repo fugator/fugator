@@ -678,12 +678,17 @@ impl Cursor<'_> {
     /// Goes over a leaf that is no string: up to white space, a bracket, a quote or a comment.
     fn atom(&mut self) {
         while let Some(c) = self.peek() {
-            if is_space(c) || matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '"' | ';') {
+            if !is_in_an_atom(c) {
                 break;
             }
             self.step(c);
         }
     }
+}
+
+/// Whether a leaf that is no string goes on over this character.
+pub(crate) fn is_in_an_atom(c: char) -> bool {
+    !is_space(c) && !matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '"' | ';')
 }
 
 /// Whether two texts have the same leaves, or neither can be read.

@@ -624,8 +624,11 @@ state with it. `src/edit/mod.rs` lists the gestures and why one is refused.
   is refused.
 - A node without a name that needs one is called after its operator, with a number: `weich1`
   (`Draft::free_name` in `src/edit/draft.rs`).
-- It takes one module at a time. It deletes no definition and no declaration, and it does not know
-  types: who puts nodes into a `defop` says those of its parameters and its result.
+- It takes one module at a time. It deletes no definition and no declaration, and renames no
+  declaration and no port.
+- It does not know types: who puts nodes into a `defop` says those of its parameters and its
+  result, and who dissolves one has to look at where its signature made a `Float` of an `Int`,
+  because the copy does not.
 
 `tests/edit.rs` holds the texts that gestures are to give, 31 of them first written by hand, and
 random gestures one after another.

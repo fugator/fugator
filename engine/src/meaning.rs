@@ -186,6 +186,11 @@ impl<'t, 'a> Meanings<'t, 'a> {
         (CORE_FORMS.contains(&head) || !bound()).then_some(head)
     }
 
+    /// Whether a node is a `let` with a vector: not every bracket with this head is one.
+    pub(crate) fn is_a_let(&self, node: usize) -> bool {
+        self.binds[node] == Binds::Let
+    }
+
     /// Says of what stands in a bracket what it is there.
     fn within(&mut self, node: usize) {
         let tree = self.tree;
@@ -193,7 +198,15 @@ impl<'t, 'a> Meanings<'t, 'a> {
             return;
         };
         match self.slots[node] {
-            Slot::Part | Slot::Word => {}
+            Slot::Part => {}
+            // What stands in it is no expression either, but for a name that it binds.
+            Slot::Word => {
+                for &child in children {
+                    if self.slots[child] == Slot::Value {
+                        self.slots[child] = Slot::Word;
+                    }
+                }
+            }
             Slot::Pattern => {
                 // MATCH-01, MATCH-02: a case with a pattern for each field, a name or `_`.
                 for (k, &child) in children.iter().enumerate() {
@@ -212,8 +225,10 @@ impl<'t, 'a> Meanings<'t, 'a> {
     /// These are expressions of this kind, but for keywords and types.
     fn all(&mut self, nodes: &[usize], slot: Slot) {
         for &node in nodes {
-            let is_a_word = self.tree.keyword(node).is_some() || self.is_a_type(node);
-            self.slots[node] = if is_a_word { Slot::Word } else { slot };
+            self.slots[node] = slot;
+            if self.tree.keyword(node).is_some() || self.is_a_type(node) {
+                self.unread(&[node]);
+            }
         }
     }
 
@@ -343,7 +358,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
             }
             "reset-when" | "every-when" | "when" | "hold-when" | "every" => self.body(children, 2),
             "frame" => self.body(children, 1),
-            "control" | "fired?" | "stored" => self.words(&children[1..], 1),
+            "control" | "fired?" | "stored" | "Save" => self.words(&children[1..], 1),
             "port" => self.words(&children[1..], 2),
             "output" if children.len() > 2 => self.words(&children[1..], 1),
             "send" => {
@@ -438,7 +453,8 @@ impl<'t, 'a> Meanings<'t, 'a> {
                                 first: k + 1,
                                 last: k + 1,
                             },
-                            _ => value,
+                            // EACH-04 knows only `:wrap true`.
+                            _ => Slot::Word,
                         };
                     }
                     k += 2;
@@ -554,7 +570,10 @@ impl<'t, 'a> Meanings<'t, 'a> {
         let tree = self.tree;
         let is_it = |&k: &usize| self.slots[k] == Slot::Binder && tree.leaf(k) == Some(name);
         // The binding in the innermost `let` that binds the name only at this place or behind it.
+        // LET-04: what a `prev` looks back at is in doubt then where one further out binds it, too,
+        // seen from here or not.
         let mut later = None;
+        let mut doubt = false;
         let mut child = node;
         let mut below = 0;
         while let Some(form) = tree.parent(child) {
@@ -569,6 +588,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
                     first.filter(|&k| {
                         let seen = at > 1 || tree.number(k) + 1 < below;
                         if !seen {
+                            doubt |= later.is_some();
                             later = later.or(first);
                         }
                         seen
@@ -586,11 +606,11 @@ impl<'t, 'a> Meanings<'t, 'a> {
                     names.find(is_it).filter(|_| sees)
                 }
             };
+            if back && (doubt || seen.is_some() && later.is_some()) {
+                return Meaning::Doubt;
+            }
             if let Some(binder) = seen {
-                return match later {
-                    Some(_) if back => Meaning::Doubt,
-                    _ => Meaning::Bound(binder),
-                };
+                return Meaning::Bound(binder);
             }
             below = at;
             child = form;
@@ -672,7 +692,7 @@ mod tests {
             }
             let means = meanings.means(of.node);
             let agrees = match means {
-                Meaning::Bound(node) => node == binder,
+                Meaning::Bound(node) => node == binder && !of.ambiguous,
                 Meaning::Doubt => of.ambiguous,
                 Meaning::Free => false,
             };

@@ -65,7 +65,13 @@ pub(super) fn moved(draft: &Draft<'_, '_>, drawn: &Drawn, now: &Meanings<'_, '_>
         old: Side::new(draft.meanings),
         new: Side::new(now),
     };
-    let tops = draft.tree.tops().iter().map(|&top| (top, true)).collect();
+    // What stood on the top level can stand in a `let` now.
+    let stays = |top: usize| {
+        let image = walk.image(top, false);
+        image.is_none_or(|image| now.tree().parent(image).is_none())
+    };
+    let tops = draft.tree.tops().iter();
+    let tops = tops.map(|&top| (top, stays(top))).collect();
     let mut out = walk.pairs(tops, None);
     if let Some(call) = draft.dissolved
         && let Meaning::Bound(name) = draft.meanings.means(draft.tree.children(call)[0])

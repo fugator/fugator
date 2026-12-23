@@ -18,7 +18,7 @@
 //! It knows one module: a text of several modules or versions, with lines `;; ---` or `;; ===`, is
 //! refused, and where a definition is used in another file, that file is not changed with it.
 //! Neither a definition nor a declaration can be deleted here, and a declaration, such as a
-//! `Control`, not renamed.
+//! `Control`, and a port of an island not renamed.
 
 mod draft;
 mod gestures;
@@ -80,7 +80,7 @@ pub enum Gesture {
         start: String,
     },
     /// Takes the wire off an input and leaves a hole. What was nested there stays, as a node that
-    /// nobody reads.
+    /// nobody reads; so does a list with nodes in it.
     Disconnect {
         /// The input.
         at: Place,
@@ -103,7 +103,9 @@ pub enum Gesture {
         node: String,
     },
     /// Deletes a node, an effect or a value. What was nested in it stays, as nodes that nobody
-    /// reads, but what stands in a body of its own, such as a branch, goes with it.
+    /// reads, but what stands in a body of its own, such as a branch or a `let`, goes with it.
+    /// The first input of a stage of `|>` is what the chain gives before it, and a chain is its
+    /// last stage.
     Delete {
         /// The node.
         node: Place,
@@ -139,7 +141,8 @@ pub enum Gesture {
         /// The default.
         default: String,
     },
-    /// Puts an expression, or several bindings of one `let`, into a definition of their own.
+    /// Puts an expression, or several bindings of one `let`, into a definition of their own. A
+    /// binding that looks back at itself goes with its name.
     Group {
         /// The expression, or the bindings.
         nodes: Vec<Place>,
@@ -150,7 +153,10 @@ pub enum Gesture {
         /// The type of what the selection gives.
         result: String,
     },
-    /// Writes what a definition does into the place of one of its calls.
+    /// Writes what a definition does into the place of one of its calls. A literal without a point
+    /// gets one where the signature makes a `Float` of it. Any other `Int` that the signature makes
+    /// a `Float` of is an `Int` in the copy, and `/` gives another value with it: this part knows
+    /// no types, so who offers the gesture has to look at them.
     Dissolve {
         /// The call.
         call: Place,
@@ -216,8 +222,8 @@ pub enum Refusal {
     Text(String),
     /// This cannot be a name there.
     Name(String),
-    /// With this name, another name would mean something else than before, or it would be bound
-    /// twice.
+    /// Something else has this name: a name would mean another than it should, or it would be
+    /// bound twice.
     Taken(String),
     /// The name is not seen there: the wire would leave the body in which its node stands.
     Reach(String),
@@ -228,7 +234,8 @@ pub enum Refusal {
     /// The node cannot be nested: it is read in as many places as this, and not in one.
     Readers(usize),
     /// The node cannot be nested where it is read: a `prev` or a field path there needs its name,
-    /// or the place has a context of its own, such as a branch, and would compute it at other times.
+    /// or it reads itself, or the place has a context of its own, such as a branch, and would
+    /// compute it at other times.
     Nested,
     /// No definition of this name stands in the text.
     Definition(String),
@@ -250,7 +257,7 @@ impl fmt::Display for Refusal {
             Refusal::Place => write!(f, "nothing stands there that the gesture could take"),
             Refusal::Text(text) => write!(f, "this is not the expression it needs: {text}"),
             Refusal::Name(name) => write!(f, "this cannot be a name there: {name}"),
-            Refusal::Taken(name) => write!(f, "another name would change its meaning: {name}"),
+            Refusal::Taken(name) => write!(f, "something else has this name: {name}"),
             Refusal::Reach(name) => write!(f, "this name is not seen there: {name}"),
             Refusal::Fixed => write!(f, "a declaration or a signature holds no nodes"),
             Refusal::Effect => write!(f, "an effect gives no value"),
