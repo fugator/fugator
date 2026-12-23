@@ -84,8 +84,6 @@ pub(super) struct Ready {
     pub(super) kernel: Kernel,
     pub(super) values: Vec<Scalar>,
     pub(super) rasters: Vec<Raster>,
-    /// The keywords in it that do not stand in the text, whose numbers come behind those of its nodes.
-    pub(super) strangers: Vec<Rc<str>>,
     pub(super) readers: Vec<Reader>,
     /// How many steps a texel makes at most.
     made: u64,
@@ -203,10 +201,6 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) made: u64,
     pub(super) outside: Vec<Scalar>,
     pub(super) rasters: Vec<Raster>,
-    /// The keywords from outside that do not stand in the text.
-    pub(super) strangers: Vec<Rc<str>>,
-    /// Whether the kernel looks a keyword up among those of the text.
-    pub(super) looks_up: bool,
     /// What a name from outside gives: by the instance, the expression, the lane and the path to
     /// the field that is read.
     names: BTreeMap<(usize, usize, usize, &'t str), Held>,
@@ -233,13 +227,27 @@ pub(super) struct Round {
 pub(super) type At = (usize, usize);
 
 impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
+    /// What this builds, and builds anew where it has met another stranger: what it looked up before
+    /// that knows only the others.
+    pub(super) fn built<'w, T>(
+        &'w self,
+        build: impl Fn(Builder<'w, 't, 'a, 'r>) -> Result<T, &'static str>,
+    ) -> Result<T, &'static str> {
+        loop {
+            let known = self.strangers.borrow().len();
+            let built = build(Builder::new(self));
+            if self.strangers.borrow().len() == known {
+                return built;
+            }
+        }
+    }
+
     /// The kernel of this delegate for a raster of so many directions, or what must be computed
     /// before.
     pub(super) fn kernel(&self, of: Function, directions: usize) -> Result<Built, &'static str> {
-        let builder = Builder::new(self);
         let of = self.outside(of)?;
         let places = vec![What::Place(directions).into(); self.params(of.base).len()];
-        builder.one_value(of, places)
+        self.built(|builder| builder.one_value(of.clone(), places.clone()))
     }
 
     /// The kernel of an operator over these arguments, some of which are rasters in this lane.
@@ -279,8 +287,6 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         args: &[&Column],
         lane: usize,
     ) -> Result<Built, &'static str> {
-        let mut builder = Builder::new(self);
-        let args = builder.texels_at(args, lane)?;
         let (base, types) = self.operator_at(at, defop)?;
         let slower = self.slower(at.0, at.1);
         let callee = Callee {
@@ -292,7 +298,10 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             slower: slower.map(|(every, lanes)| Slower::Outside(every, lanes[lane])),
             call: Some(Caller::Outside(at)),
         };
-        builder.one_value(callee, args)
+        self.built(|mut builder| {
+            let args = builder.texels_at(args, lane)?;
+            builder.one_value(callee.clone(), args)
+        })
     }
 
     /// Counts the steps that so many texels make on a device.
@@ -342,8 +351,6 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             made: 0,
             outside: Vec::new(),
             rasters: Vec::new(),
-            strangers: Vec::new(),
-            looks_up: false,
             names: BTreeMap::new(),
             needs: Vec::new(),
             readers: Vec::new(),
@@ -379,9 +386,6 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         gives: Vec<usize>,
         notes: Vec<Note>,
     ) -> Result<Ready, &'static str> {
-        if self.looks_up && !self.strangers.is_empty() {
-            return Err(NO_KERNEL);
-        }
         self.round = 0;
         self.push(Step::Give(gives, notes, Vec::new()))?;
         // From here on a step has the number of its place.
@@ -412,7 +416,6 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             kernel,
             values: self.outside,
             rasters: self.rasters,
-            strangers: self.strangers,
             readers,
             made: self.made,
         })

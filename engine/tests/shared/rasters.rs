@@ -399,7 +399,7 @@ const HEARD_LIFTED: &[&str] = &[
 /// Programs whose Controls give no numbers, also one that has no value before its script sets it.
 const OF_CONTROLS: &[&str] = &[
     "(Control w :default :red) (Control v)
-     (generate (vox 3 2 1) (fn [p] (if (= (control w) (control v :init :green)) p.uvw.x (hash-float (control w)))))
+     (generate (vox 3 2 1) (fn [p] (if (= (control w) (control v :init :green)) p.uvw.x (hash-float (control w) :blue))))
 ;; @ 4 w :blue
 ;; @ 5 v :blue",
     "(defenum E (A) (B Float Int)) (Control w :default (A)) (Control v)

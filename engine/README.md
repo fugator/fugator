@@ -201,8 +201,9 @@ site and the tick (RAND-04). A reader that no texel needs has read nothing: a st
 nothing there and is written down nowhere. So the kernel says as well of each reader in a branch whether
 any texel needs it, once for all of them, and where one reads a start value, it needs what was computed
 on the way to that too. The kernel stays the same from tick to tick while the program does, also when
-the first message comes to a port; only a `prev` in the delegate, which gives its start value in the
-first tick (PREV-06), makes a second one, which a device has to compile.
+the first message comes to a port. Two things make another one, which a device has to compile: a `prev`
+in the delegate, which gives its start value in the first tick (PREV-06), and a keyword that comes in
+and does not stand in the text, where the kernel mixes keywords into a `hash`, as it holds their texts.
 
 The elements of a pool are the texels of a raster of one row, one for each filled place, and what the
 binders and `:index` give lies in rasters from outside. The body may have state (GPU-63), and that lies
@@ -229,11 +230,9 @@ without one it computes:
   `filter` leaves, beside another one; at an `xfade` with a `:time` in the body of a `for-each` over a
   pool, and there at a swap that asks more of a second `for-each` than whether it had elements: where
   its body has an `if`, to which branches they came, and where the pool goes over to the CPU, which ones
-  they were; at a `hash` of a keyword that stands in the text, while the kernel gets one from a cell
-  or elsewhere that stands there no more since a swap; and where a texel needs a reader of a port with
-  an `:init` that the engine does not know to be the same in all of them, whether it is or not: where it
-  is not, it stops for `NR-74` without a device; and at a reader of a port of which nobody knows the
-  type (#356), also where no texel needs it;
+  they were; where a texel needs a reader of a port with an `:init` that the engine does not know to be
+  the same in all of them, whether it is or not: where it is not, it stops for `NR-74` without a device;
+  and at a reader of a port of which nobody knows the type (#356), also where no texel needs it;
 - for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or
   bodies of calls, so also where a `defop` calls itself, which a delegate reaches only through a name
   outside it (#449), at more than 32 loops in one another, at values from outside whose types have too

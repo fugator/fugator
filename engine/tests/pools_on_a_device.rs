@@ -287,22 +287,25 @@ fn what_a_kernel_has_not_told_stops_a_swap() {
     }
 }
 
-/// ADR-0054 sentence 2: so does the `hash` of a keyword while a cell still holds one that a swap took out
-/// of the text, though an option there has its name.
+/// RAND-05: the `hash` of a keyword is the same as without a device, also while a cell still holds one that
+/// a swap took out of the text, though an option there has its name, and where a loop meets that one only
+/// after it has mixed others.
 #[test]
-fn the_hash_of_a_keyword_stops_after_another_went() {
-    let version = |name: &str| {
+fn the_hash_of_a_keyword_goes_on_after_another_went() {
+    let version = |name: &str, hash: &str| {
         format!(
             "(let [t (+ (prev t 0) 1) xs (pool Int :capacity 2 :init (fn [i] i))]
-               (for-each [x xs] (let [k (if (= (mod (+ t x) 3) 0) {name} :high)] (hash (prev k :mid) 1))))"
+               (for-each [x xs] (let [k (if (= (mod (+ t x) 3) 0) {name} :high) old (prev k :mid)] {hash})))"
         )
     };
-    for name in [":low", ":init"] {
-        let text = version(name);
-        assert_eq!(on_a_device(&text, 6).0, without(&text, 6), "{text}");
-        let text = format!("{text}\n;; === swap 2\n{}", version(":deep"));
-        without(&text, 6);
-        let (outcome, _) = on_a_device(&text, 6);
-        assert!(outcome.contains("GPU body without a kernel"), "{outcome}");
+    let in_a_loop = "(let [from :mid]
+        (hash (fold from (range 9) (fn [q i] (if (< (hash-float q x i) 0.7) old from)))))";
+    for hash in ["(hash old 1)", in_a_loop] {
+        for name in [":low", ":init"] {
+            let text = version(name, hash);
+            assert_eq!(on_a_device(&text, 6).0, without(&text, 6), "{text}");
+            let text = format!("{text}\n;; === swap 2\n{}", version(":deep", hash));
+            assert_eq!(on_a_device(&text, 6).0, without(&text, 6), "{text}");
+        }
     }
 }
