@@ -80,7 +80,7 @@ def eval_sample(node, env, run):
     if ':filter' in options:
         if text_of(options[':filter']) != ':nearest':
             not_modelled('raster-signatures', f'der Filter {text_of(options[":filter"])} in Zeile {node.line}')
-        return Raster((), (texel_at(r, nearest_place(at.components, r.size), edge),))
+        return Raster((), (texel_at(r, nearest_place(at.components, r.size), edge, run),))
     if not isinstance(r.texels[0], float):
         not_modelled('raster-signatures', f'sample mit Filter in Zeile {node.line} über {show_value(r.texels[0])}')
     return Raster((), (sampled(r, at.components, edge),))

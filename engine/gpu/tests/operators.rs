@@ -93,7 +93,7 @@ impl Tree {
 /// What the engine gives on the CPU; none where a number is not finite.
 fn on_the_cpu(text: &str) -> Option<Value> {
     match run(&Program::new(text), &Recording::ticks(1)) {
-        Outcome::Values { mut ticks, .. } => Some(ticks.remove(0).value),
+        Outcome::Values { mut ticks, .. } => ticks.remove(0).value,
         Outcome::Stop { reason, .. } if reason == NON_FINITE => None,
         other => panic!("{text} has a value or stops at a number that is not finite: {other:?}"),
     }
