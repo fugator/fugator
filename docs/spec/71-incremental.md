@@ -115,7 +115,7 @@ class Report:
         value, reads = self.within(node, compute)
         s = self.seen.setdefault(key, Seen(node, where(self, place)))
         s.node, s.where = node, where(self, place)        # after a swap, as it is written now
-        if self.tick not in s.letters:
+        if self.tick not in s.letters or freed(self, node, run):    # a step may end and begin anew in one tick (chapter 91)
             letter(self, s, node, run, {**inputs(), 'reads': reads})
         return value
 
