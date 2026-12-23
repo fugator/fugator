@@ -223,7 +223,7 @@ Wie jeder Kopf einer Umschreibung verdeckt eine Bindung `|>` ([[LET-11]]); dann 
 
 ```python
 BINDING = ('let', 'fn', 'for-each', 'match', 'xfade')     # the forms that bind names in an expression (FIND-10)
-KERN_FORMS = CORE_FORMS + ('frame', 'try', 'when', 'hold-when', 'every', 'xfade', 'derive', '|>')    # kern 1.1 and 1.2 (LET-11)
+KERN_FORMS = [*CORE_FORMS, 'frame', 'try', 'when', 'hold-when', 'every', 'xfade', 'derive', '|>']    # kern 1.1 and 1.2 (LET-11), and the steps of a sequence (chapter 91)
 
 
 def piped(node, is_form):
@@ -288,7 +288,12 @@ def scan_pipe(node, scope, owner, facts):
     scan(whole, scope, owner, facts)
 
 
+def chained(node, env):
+    """The call a chain stands for in the run."""
+    return piped(node, lambda e: e.items[0].text in KERN_FORMS and e.items[0].text not in env.places)    # no program binds a core form (LET-10)
+
+
 @form('|>')
 def eval_pipe(node, env, run):
-    return evaluate(piped(node, lambda e: e.items[0].text in KERN_FORMS and e.items[0].text not in env.places), env, run)    # no program binds a core form (LET-10)
+    return evaluate(chained(node, env), env, run)
 ```
