@@ -81,6 +81,18 @@ Liest ihn kein `prev`, darf er anders heißen:
 (for-each [y [1 2]] (* 10 y))
 ```
 
+Ebenso ein Name, den ein Muster bindet. Das `match` mit `(+ x (prev x 0))` in Fassung B findet das erste in A, denn sein Text ist unverändert ([[SWAP-19]]); für das zweite bleibt das, in dem kein `prev` mehr `x` liest:
+
+```fuga clean value=11,22,22,22,22
+(defenum Taste (Druck (staerke Int)))
+(+ (match (Druck 1) ((Druck x) (+ x (prev x 0))))
+   (match (Druck 10) ((Druck x) (+ x (prev x 0)))))
+;; === swap 3
+(defenum Taste (Druck (staerke Int)))
+(+ (match (Druck 1) ((Druck x) (* 100 x)))
+   (match (Druck 10) ((Druck x) (+ x (prev x 0)))))
+```
+
 Der Name eines Eingangs steht für das, was er liest ([[PORT-20]]), und ist hier ein Name wie jeder andere. Liest ihn ein `prev`, hält er eine Zelle, und ohne `prev` in Fassung B ist sie verloren; `b` rechnet weiter wie vorher:
 
 ```fuga clean value=0,0,1,3,5,7
