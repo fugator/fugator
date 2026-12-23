@@ -741,6 +741,16 @@ impl Cursor<'_> {
     }
 }
 
+/// Whether two texts have the same leaves, or neither can be read.
+pub(crate) fn has_the_same_leaves(a: &str, b: &str) -> bool {
+    let leaves = |text: &str| -> Option<Vec<String>> {
+        let tree = read(text).ok()?;
+        let leaves = (0..tree.size()).filter_map(|node| tree.leaf(node));
+        Some(leaves.map(str::to_string).collect())
+    };
+    leaves(a) == leaves(b)
+}
+
 /// Reads a text into its tree, or says why it has none. The first error the reading meets counts.
 pub fn read(text: &str) -> Result<Tree<'_>, Failure> {
     let mut cursor = Cursor {

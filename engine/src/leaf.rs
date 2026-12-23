@@ -71,6 +71,15 @@ pub fn kind(text: &str) -> Kind {
     }
 }
 
+/// Whether a leaf is a value by itself, whatever stands around it: a number, a truth value, a string
+/// or a keyword.
+pub(crate) fn is_value(text: &str) -> bool {
+    matches!(
+        kind(text),
+        Kind::Number | Kind::Bool | Kind::String | Kind::Keyword
+    )
+}
+
 /// Whether the text is a row of the digits 0 to 9, at least one long (READ-12).
 fn of_digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())

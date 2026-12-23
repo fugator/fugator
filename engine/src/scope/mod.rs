@@ -70,6 +70,7 @@ mod time;
 mod unknown;
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use crate::calls;
 use crate::collection::{Operation, PoolKind};
@@ -687,6 +688,17 @@ impl Scoped {
     pub(crate) fn all(&self, wanted: impl Fn(&Role) -> bool) -> Vec<usize> {
         let nodes = 0..self.roles.len();
         nodes.filter(|&node| wanted(&self.roles[node])).collect()
+    }
+
+    /// Takes over the names of the types that the programs before it define alike, so that a value of
+    /// one is a value of the other.
+    pub(crate) fn name_as<'s>(&mut self, before: impl IntoIterator<Item = &'s Scoped> + Clone) {
+        for of in &mut self.types {
+            let mut before = before.clone().into_iter().flat_map(|of| &of.types);
+            if let Some(before) = before.find(|before| before.names == of.names) {
+                of.names = Rc::clone(&before.names);
+            }
+        }
     }
 
     /// The expressions of `main`: the forms on the top level that are no definition (TICK-03) and
