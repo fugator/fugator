@@ -3,12 +3,12 @@
 //! elements of a `Seq` (GPU-63). What the forms alone say is found before
 //! (`crate::scope::raster`).
 //!
-//! What the engine does not know there yet are pools, random numbers and events ([`NO_NUMBERS`]).
+//! What the engine does not know there yet are random numbers and events ([`NO_NUMBERS`]).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::types::{ShapeKind, Type};
-use super::{Checker, Given};
+use super::{Checker, Given, NUMBER_OF_FINDINGS};
 use crate::Finding;
 use crate::collection::Operation;
 use crate::scope;
@@ -17,7 +17,7 @@ use crate::scope::{
 };
 
 /// The reason to stop where a GPU body meets what the engine computes on the CPU alone.
-const NO_NUMBERS: &str = "pools, random numbers and events in a GPU body";
+const NO_NUMBERS: &str = "random numbers and events in a GPU body";
 /// Whether an `Id` stands in a GPU body, the question NR-13 asks.
 const IDS: &str = "NR-13";
 /// Whether a GPU body reads a list whose length the text shows, or one of which it does not show that
@@ -91,7 +91,7 @@ impl Checker<'_, '_> {
         }
         let mut bodies = scoped.gpu_bodies.iter();
         if bodies.any(|body| !scoped.of_those_in(&asked, body.node).is_empty()) {
-            self.open.get_or_insert(RASTER_TYPES);
+            self.stops_later(RASTER_TYPES);
         }
     }
 
@@ -110,7 +110,7 @@ impl Checker<'_, '_> {
                 if given == Some(Type::Id) {
                     self.open.get_or_insert(IDS);
                 }
-                let not_yet = |shape| shape != ShapeKind::List;
+                let not_yet = |shape| !matches!(shape, ShapeKind::List | ShapeKind::Pool);
                 if self.scoped.roles[id].is_of_the_cpu()
                     || given.is_some_and(|of| self.holds(of, not_yet, &mut seen))
                 {
@@ -234,6 +234,19 @@ impl Checker<'_, '_> {
         }
         if scoped.is_beside_the_gpu(&each) {
             self.unstated(GPU_BODIES);
+        }
+        // Whether two of them in one line are two findings, no rule says.
+        let lines_of = |nodes: &[usize]| -> Vec<u32> {
+            nodes.iter().map(|&id| self.tree.nodes()[id].line).collect()
+        };
+        let mut bodies = scoped.gpu_bodies.iter();
+        if bodies.any(|body| {
+            let inside = scoped.of_those_in(&each, body.node);
+            let mut lines = lines_of(inside);
+            lines.sort_unstable();
+            inside.len() > 1 && (body.line.is_some() || lines.windows(2).any(|w| w[0] == w[1]))
+        }) {
+            self.unstated(NUMBER_OF_FINDINGS);
         }
         let lines: Vec<u32> = scoped.lines_on_the_gpu(self.tree, &each).collect();
         self.found_on_the_gpu("E-GPU-15", lines);

@@ -99,7 +99,9 @@ impl Gpu {
     /// Where the inputs are not those of the kernel and where wgpu refuses the shader, which are
     /// faults of the engine; and where the device is lost while it computes.
     pub fn compute(&mut self, kernel: &Kernel, inputs: &[Lanes]) -> Result<Lanes, Error> {
-        let kind = kernel.result().expect("a kernel has a step");
+        let [(_, kind)] = kernel.results()[..] else {
+            panic!("a kernel has a step");
+        };
         let lanes = inputs.first().map_or(0, Lanes::len);
         assert!(
             inputs
@@ -121,7 +123,7 @@ impl Gpu {
         }
         let given = inputs.iter().flat_map(Lanes::bits);
         let given: Vec<u32> = [0, 0].into_iter().chain(given).collect();
-        let (words, _) = self.run(wgsl::shader(kernel, 0), &given, lanes)?;
+        let (words, _) = self.run(wgsl::shader(kernel, 0), &given, lanes, 1)?;
         Ok(Lanes::from_bits(kind, words.into_iter()))
     }
 
@@ -130,13 +132,15 @@ impl Gpu {
         bytes > limits.max_storage_buffer_binding_size || bytes > limits.max_buffer_size
     }
 
-    /// Runs a shader for each lane over these words, of which the first two are 0, and gives the
-    /// word of each lane and whether a number that one needs left the finite ones.
+    /// Runs a shader for each lane over these words, of which the first two are 0, and gives so many
+    /// words for each lane, the first of all lanes first, and whether a number that one needs left the
+    /// finite ones.
     fn run(
         &mut self,
         shader: String,
         given: &[u32],
         lanes: usize,
+        results: usize,
     ) -> Result<(Vec<u32>, bool), Error> {
         let row = self.device.limits().max_compute_workgroups_per_dimension;
         let groups = lanes.div_ceil(WORKGROUP) as u64;
@@ -144,10 +148,10 @@ impl Gpu {
             true => (groups as u32, 1),
             false => (row, groups.div_ceil(row.into())),
         };
-        let bytes = 4 * lanes as u64;
+        let bytes = 4 * (lanes as u64).saturating_mul(results as u64);
         // The result is read back with the word that says whether a number left the finite ones.
         let too_large = [4 * given.len() as u64, bytes].map(|bytes| self.is_too_large(bytes));
-        let read_back = bytes + 4 > self.device.limits().max_buffer_size;
+        let read_back = bytes.saturating_add(4) > self.device.limits().max_buffer_size;
         if too_large.contains(&true) || read_back || down > row.into() {
             return Err(Error::TooLarge);
         }
@@ -246,7 +250,7 @@ impl Device for Gpu {
         kernel: &kernel::Kernel,
         sides: &[u32],
         outside: Outside<'_>,
-    ) -> Result<Texels, Refusal> {
+    ) -> Result<Vec<Texels>, Refusal> {
         let read = outside.rasters.iter().flat_map(|raster| raster.sides);
         if sides.iter().chain(read).any(|&side| side > LARGEST_SIDE) {
             return Err(Refusal::TooLarge);
@@ -283,18 +287,23 @@ impl Device for Gpu {
             }
         }
         let shader = wgsl::shader(&of, outside.values.len());
+        let results = of.results();
         let (words, not_finite) = self
-            .run(shader, &given, lanes)
+            .run(shader, &given, lanes, results.len())
             .map_err(|_| Refusal::TooLarge)?;
         if not_finite {
             return Err(Refusal::NotFinite);
         }
-        let kind = of.result().expect("a kernel has a step");
-        Ok(match Lanes::from_bits(kind, words.into_iter()) {
-            Lanes::Int(texels) => Texels::Int(texels),
-            Lanes::Float(texels) => Texels::Float(texels),
-            Lanes::Bool(texels) => Texels::Bool(texels),
-        })
+        let words = words.chunks(lanes).zip(results);
+        let texels =
+            words.map(
+                |(words, (_, kind))| match Lanes::from_bits(kind, words.iter().copied()) {
+                    Lanes::Int(texels) => Texels::Int(texels),
+                    Lanes::Float(texels) => Texels::Float(texels),
+                    Lanes::Bool(texels) => Texels::Bool(texels),
+                },
+            );
+        Ok(texels.collect())
     }
 }
 

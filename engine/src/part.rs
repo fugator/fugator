@@ -26,8 +26,6 @@ pub(crate) const HOLES: &str = "holes";
 /// `prev` with more than its expression and start value: a rewrite (box `rewrites` of
 /// `40-state`).
 pub(crate) const REWRITES: &str = "rewrites";
-/// A pool without `:domain :cpu` (GPU-03).
-pub(crate) const POOLS_ON_THE_GPU: &str = "pools on the GPU";
 /// What a program says to a swap (box `hints` of `69-swap`).
 pub(crate) const HINTS: &str = "hints";
 /// What the packages of the devices and the outputs bring (box `sources` of `61-ports`).
