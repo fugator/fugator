@@ -51,6 +51,6 @@ def value_without_name(facts):
     t = typing(facts)
     for node, value in drawn_values(facts):
         whole = seen(value, t)
-        if depth_true(node) and known_type(whole) and whole != COLOR and not is_record(whole, t):
+        if depth_true(node) and known_type(whole) and whole != COLOR and fields_in(whole, t) is None:
             yield Finding('E-ZEICHNEN-08', node.line, f'mit :depth true braucht der Wert von :fragment einen Namen: eine Color oder einen Record, nicht {show_type(whole)}')
 ```
