@@ -404,19 +404,19 @@ def perhaps_records(typ, place, t):
 
 
 def many(typ):
-    """Is this a list or a pool, also where the place takes a raster too (Var.texel)?"""
+    """Is this a list, a pool or events, also where the place takes a raster too (Var.texel)?"""
     typ = resolved(typ)
-    return typ.name in ('List', 'Pool') if isinstance(typ, Con) else typ.texel is not None and many(typ.texel)
+    return typ.name in ('List', 'Pool', 'Events') if isinstance(typ, Con) else typ.texel is not None and many(typ.texel)
 
 
 def mismatch(want, got, code):
-    """The code of a type that does not fit: an element where a collection is expected (E-TYP-07), a collection where
-    an element is expected (E-TYP-06), otherwise code.
+    """The code of a type that does not fit: an element where a list or a pool is expected (E-TYP-07), a collection where
+    an element is expected (E-TYP-06), otherwise code, also an element where events are expected (STATE-33).
     A code of its own at the place, such as E-TYP-08 before the last expression, comes first."""
     if code != 'E-TYP-09':
         return code
     if many(want) and not many(got):
-        return 'E-TYP-07'
+        return code if getattr(resolved(want), 'name', '') == 'Events' else 'E-TYP-07'
     return 'E-TYP-06' if many(got) and not many(want) else code
 ```
 
