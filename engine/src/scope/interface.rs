@@ -20,7 +20,7 @@ use std::rc::Rc;
 use super::defop::{Header, Reading};
 use super::record::Equality;
 use super::{Declared, Defop, NAMES, Parts, RECORD_FINDINGS, Role, Step, Walk, finding};
-use crate::part::{self, LIBRARY};
+use crate::part::LIBRARY;
 use crate::read::Tree;
 
 /// The reason to stop at an interface with more than one type parameter: the question NR-41 asks
@@ -31,7 +31,10 @@ const MANY_PARAMETERS: &str = "NR-41";
 /// NR-96 asks what it means.
 const UNKNOWN_VARIABLE: &str = "NR-96";
 
-/// An interface that the program defines.
+/// The interface of `lerp`, `mix` and `xfade` (FADE-19, FADE-20).
+const LERP: &str = "Lerp";
+
+/// An interface that the program defines, or [`LERP`].
 #[derive(Debug)]
 pub(crate) struct Interface {
     definition: usize,
@@ -41,6 +44,12 @@ pub(crate) struct Interface {
     methods: Vec<Method>,
     /// For each type with an instance, the operator that defines each of these methods.
     pub(crate) instances: HashMap<Declared, Vec<Option<usize>>>,
+}
+
+impl Interface {
+    pub(crate) fn has_methods(&self) -> bool {
+        !self.methods.is_empty()
+    }
 }
 
 /// A method as its interface declares it.
@@ -106,14 +115,6 @@ struct Written<'t> {
     name: usize,
     params: &'t [usize],
     body: &'t [usize],
-}
-
-/// The part that an interface of the library belongs to.
-fn part_of_interface(name: &str) -> &'static str {
-    match name {
-        "Lerp" => part::of_head("lerp"),
-        _ => LIBRARY,
-    }
 }
 
 impl<'a> Tree<'a> {
@@ -260,7 +261,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let name = self.leaf(written.name).expect("a name");
         self.out.interfaces.push(Interface {
             definition: top,
-            hides: ["Lerp", "Eq", "Hash", "Ord"].contains(&name),
+            hides: [LERP, "Eq", "Hash", "Ord"].contains(&name),
             methods,
             instances: HashMap::new(),
         });
@@ -269,6 +270,21 @@ impl<'t, 'a> Walk<'t, 'a> {
         if first.is_some() {
             self.interfaces.insert(name, Err(NAMES));
         }
+    }
+
+    /// Behind the interfaces of the program that of the library which `lerp` needs, if anything has
+    /// its name: a `Float` has it (FADE-19).
+    pub(super) fn define_lerp(&mut self) {
+        if !(0..self.tree.size()).any(|node| self.leaf(node) == Some(LERP)) {
+            return;
+        }
+        self.out.lerp = Some(self.out.interfaces.len());
+        self.out.interfaces.push(Interface {
+            definition: usize::MAX,
+            hides: false,
+            methods: Vec::new(),
+            instances: HashMap::from([(Declared::Float, Vec::new())]),
+        });
     }
 
     /// The methods of an interface, by their names, which hold like that of a `defop` (IFACE-10).
@@ -330,7 +346,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let interface = match self.interfaces.get(name) {
             Some(&Ok(interface)) => interface,
             other => {
-                let part = other.map_or(part_of_interface(name), |of| of.unwrap_err());
+                let part = other.map_or(LIBRARY, |of| of.unwrap_err());
                 self.out.unread.insert(top);
                 self.unread.insert(top, Header::Lacks(part));
                 return;
@@ -459,9 +475,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
                 return;
             }
-            [interface, _] => {
-                Header::Lacks(self.leaf(interface).map_or(LIBRARY, part_of_interface))
-            }
             _ => Header::Lacks(LIBRARY),
         };
         self.out.unread.insert(top);
@@ -539,7 +552,13 @@ impl<'t, 'a> Walk<'t, 'a> {
                 (Some(&Ok(interface)), Some(variable)) => bounds.needs.push((interface, variable)),
                 (Some(&Ok(_)), None) => {}
                 (Some(&Err(why)), _) => _ = bounds.unsure.get_or_insert(why),
-                (None, _) => _ = bounds.lacks.get_or_insert(part_of_interface(name)),
+                (None, variable) if name == LERP => {
+                    let lerp = self.out.lerp.expect("the program names it");
+                    bounds
+                        .needs
+                        .extend(variable.map(|variable| (lerp, variable)));
+                }
+                (None, _) => _ = bounds.lacks.get_or_insert(LIBRARY),
             }
         }
         Some(bounds)

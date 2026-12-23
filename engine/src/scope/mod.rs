@@ -473,6 +473,8 @@ pub(crate) struct Scoped {
     pub(crate) variables: Vec<Variable>,
     /// The interfaces, in reading order.
     pub(crate) interfaces: Vec<Interface>,
+    /// Among them that of the library which `lerp` needs, where the program names it.
+    pub(crate) lerp: Option<usize>,
     /// An instance is a second one, or a method of one does not fit (IFACE-05, IFACE-09): whether
     /// what is in it has findings of its own, no rule says.
     pub(crate) wrong_instances: bool,
@@ -999,6 +1001,7 @@ pub(crate) fn resolve(tree: &Tree<'_>, modules: &Modules) -> Result<Scoped, &'st
             defops: Vec::new(),
             variables: Vec::new(),
             interfaces: Vec::new(),
+            lerp: None,
             wrong_instances: false,
             slower: Vec::new(),
             sites: Ok(HashMap::new()),

@@ -260,6 +260,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         for interface in interfaces {
             self.define_interface(interface);
         }
+        self.define_lerp();
         self.types_in_types();
     }
 

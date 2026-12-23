@@ -10,7 +10,8 @@
 //!   waits, as `+` does.
 //! - `floor-int`, `ceil-int`, `round-int` and `int` give an `Int` for a `Float` (LIB-24), `float`
 //!   a `Float` for an `Int` (LIB-28).
-//! - `mix` takes two values of one type that has `Lerp`, and a `Float` (LIB-29). Among the types
+//! - `lerp`, and `mix`, which is the same (LIB-29), take two values of one type that has `Lerp`, and
+//!   a `Float` (FADE-18, FADE-19). Among the types
 //!   the engine has, only `Float` has it (FADE-19); another is `E-TYP-12`.
 //!
 //! Where no rule says what the checker reports, or the model gives another finding than a rule, the
@@ -64,7 +65,9 @@ fn gives(head: Head) -> Gives {
         Head::Sqrt | Head::Floor | Head::Ceil | Head::Round | Head::Fract | Head::Float => {
             Gives::Float
         }
-        Head::Min | Head::Max | Head::Clamp | Head::Abs | Head::Mix => Gives::TheirType,
+        Head::Min | Head::Max | Head::Clamp | Head::Abs | Head::Mix | Head::Lerp => {
+            Gives::TheirType
+        }
     }
 }
 
@@ -94,7 +97,7 @@ pub(super) struct Seen {
 /// The arguments whose type the call gives.
 fn typing<T>(head: Head, args: &[T]) -> &[T] {
     match head {
-        Head::Mix => &args[..args.len().min(2)],
+        Head::Mix | Head::Lerp => &args[..args.len().min(2)],
         _ => args,
     }
 }
@@ -122,7 +125,7 @@ impl Checker<'_, '_> {
         }
         let args = typing(head, args);
         if args.iter().any(|arg| arg.names.is_some()) {
-            self.library.mixes_names |= head == Head::Mix && complete;
+            self.library.mixes_names |= matches!(head, Head::Mix | Head::Lerp) && complete;
             self.library.converts_names |= converts(head).is_some();
         }
         node.applied = gives(head) != Gives::Bool && args.iter().any(|arg| arg.applied);
@@ -209,7 +212,7 @@ impl Checker<'_, '_> {
             }
             // Whether the two values have `Lerp`, too, is told only where one is a `Float` by now,
             // or nothing is known of either.
-            Head::Mix => {
+            Head::Mix | Head::Lerp => {
                 let float = self.number(Number::Float);
                 let (values, weight) = args.split_at(args.len().min(2));
                 let known: Vec<Type> = values.iter().filter_map(|arg| arg.any_type()).collect();
@@ -308,7 +311,7 @@ impl Checker<'_, '_> {
                     false => Given::Spoiled(Some(result)),
                 }
             }
-            Head::Mix => self.mixed(line, &args, anchors, nodes),
+            Head::Mix | Head::Lerp => self.mixed(line, &args, anchors, nodes),
         }
     }
 
@@ -398,7 +401,7 @@ impl Checker<'_, '_> {
         (fits, result)
     }
 
-    /// `(mix a b w)`.
+    /// `(mix a b w)` or `(lerp a b w)`.
     fn mixed(
         &mut self,
         line: u32,

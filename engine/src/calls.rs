@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use crate::Finding;
 use crate::check::RENEWED;
 use crate::read::{Item, Tree};
-use crate::scope::{FN_FINDINGS, NAMES, RECORD_FINDINGS, Role, Scoped, Target};
+use crate::scope::{FN_FINDINGS, Interface, NAMES, RECORD_FINDINGS, Role, Scoped, Target};
 
 /// How many nodes the two hints visit for one program before the engine stops.
 const MOST_VISITED: usize = 1 << 26;
@@ -382,7 +382,7 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     }
     // Which instance a call of a method takes, and so what it brings into a body, its type says,
     // which is not known here.
-    if !scoped.interfaces.is_empty() {
+    if scoped.interfaces.iter().any(Interface::has_methods) {
         scoped.unstated.get_or_insert(RECORD_FINDINGS);
         return;
     }

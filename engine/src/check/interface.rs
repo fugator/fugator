@@ -153,9 +153,10 @@ impl Checker<'_, '_> {
         match t {
             Type::Var(_) => {}
             Type::Rigid(variable) => {
-                if !scoped.variables[variable].needs.contains(&interface) {
-                    self.lacks(variable, Some(interface));
-                }
+                self.lacks(
+                    variable,
+                    Some(interface).filter(|_| scoped.lerp != Some(interface)),
+                );
             }
             Type::Made(_) if self.types.has_function(t) || self.as_declared(t).is_none() => {
                 let mut open = Vec::new();
@@ -182,10 +183,14 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The definition of this type variable does not name an interface that it needs, one of the
-    /// program or `Lerp`: `E-TYP-13` there, once.
+    /// This type variable needs an interface of the program or, where that is none, `Lerp`: where
+    /// its definition does not name it, `E-TYP-13` there, once.
     pub(super) fn lacks(&mut self, variable: usize, interface: Option<usize>) {
         let own = &self.scoped.variables[variable];
+        let needed = interface.or(self.scoped.lerp);
+        if needed.is_some_and(|needed| own.needs.contains(&needed)) {
+            return;
+        }
         // What a `:where` lacks that is written wrong, its own finding says (IFACE-06).
         if own.bounded && self.missing.insert((variable, interface)) {
             self.fault("E-TYP-13", self.line(own.definition));
