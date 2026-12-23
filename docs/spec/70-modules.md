@@ -367,7 +367,7 @@ def modules_read(text, trees):
     return out
 
 
-PROGRAMS.append(modules_read)
+PROGRAMS.insert(0, modules_read)     # the other rewritings read the names of the program (57-bypass)
 ```
 
 Hat der Text keine Trennzeile, ist er ein Modul, und der Leser gibt seine Bäume, wie sie sind. Ebenso, wenn der Text kein Block ist: Dann ist `;; ---` ein Kommentar wie jeder andere ([[READ-02]]):

@@ -11,7 +11,7 @@ source: "Schritt 6"
 
 > Nicht Flüchtiges ist ein Verlust und braucht eine Bestätigung.
 
-Aus Schritt 6, Satz 1, ohne den Teil zum Plan ([[ADR-0074]], Satz N43); den Plan kennt das Modell nicht (Kasten `hints`). Flüchtig ist nach B1 Regel 1 Zustand auf der GPU, den das Modell nicht übernimmt (Kasten `gpu-state` in [[69-swap]]); jede Zelle auf der CPU ist nicht flüchtig (P13 im Dokument des Pakets). Z7, *Umbenannte Bindung*: Die Zelle von `n` geht verloren; mit `confirm` gilt der Swap ([[SWAP-14]]):
+Aus Schritt 6, Satz 1, ohne den Teil zum Plan ([[ADR-0074]], Satz N43); den Plan kennt das Modell nicht (Kasten `hints`). Flüchtig ist nach B1 Regel 1 Zustand auf der GPU, den das Modell nicht übernimmt (Kasten `gpu-state` in [[69-swap]]); jede Zelle auf der CPU ist nicht flüchtig (P13 im Dokument des Pakets). Eine Ausnahme macht [[BYPASS-10]] für das Bit eines entfernten `bypass`. Z7, *Umbenannte Bindung*: Die Zelle von `n` geht verloren; mit `confirm` gilt der Swap ([[SWAP-14]]):
 
 ```fuga clean value=1,2,3,10,20,30
 (let [n (+ (prev n 0) 1)]

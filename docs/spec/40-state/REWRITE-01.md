@@ -5,7 +5,7 @@ title: "Was eine Umschreibung einsetzt"
 status: decided
 decisions:
   - "[[ADR-0040]]"
-implementation: "noch keine: Die meisten Umschreibungen löst das Modell nicht auf (Kasten `rewrites`); `every` setzt das `pulse-every` der Bibliothek ein, was immer den Namen bindet (`rewritten_every` in [[44-every-when]]); `when` setzt `(nothing)` nicht als Namen ein ([[EFFECT-18]]), `derive` und `|>` setzen keinen Namen ein ([[IFACE-07]], [[DEFOP-31]])"
+implementation: "noch keine: Die meisten Umschreibungen löst das Modell nicht auf (Kasten `rewrites`); `every` setzt das `pulse-every` der Bibliothek ein, was immer den Namen bindet (`rewritten_every` in [[44-every-when]]); `when` setzt `(nothing)` nicht als Namen ein ([[EFFECT-18]]), `derive` und `|>` setzen keinen Namen ein ([[IFACE-07]], [[DEFOP-31]]); der Name, den `bypass` bindet, kommt in keinem Programm vor ([[57-bypass]])"
 ---
 # REWRITE-01 Was eine Umschreibung einsetzt
 

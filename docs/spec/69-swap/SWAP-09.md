@@ -12,7 +12,7 @@ implementation: "`walk` ([[69-swap]]) gibt jedem Knoten die Zweige zu ihm: den Z
 
 > Die Stelle enthält den Zweig immer; der Zweig eines `match` ist sein Fall, nicht seine Position.
 
-Aus Schritt 4, Satz 2 ([[ADR-0074]], Satz N40). Z7, *Zweig eines `match`*: Im Fall `Hell` zählt `h`, im Fall `Dunkel` `d`; Fassung B vertauscht die Zweige, und beide zählen weiter, wo sie standen:
+Aus Schritt 4, Satz 2 ([[ADR-0074]], Satz N40). Den Zweig, den ein `bypass` schreibt, nimmt [[BYPASS-05]] aus. Z7, *Zweig eines `match`*: Im Fall `Hell` zählt `h`, im Fall `Dunkel` `d`; Fassung B vertauscht die Zweige, und beide zählen weiter, wo sie standen:
 
 ```fuga clean value=10,1,20,2,30,3
 (defenum Licht (Hell) (Dunkel))

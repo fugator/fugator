@@ -94,26 +94,38 @@ Wie jeder Kopf einer Umschreibung verdeckt eine Bindung `|>` ([[LET-11]]); dann 
 ## Modell
 
 ```python
-KERN_FORMS = CORE_FORMS + ('frame', 'try', 'when', 'hold-when', 'every', 'xfade', 'derive', '|>')    # kern 1.1 and 1.2 (LET-11)
+KERN_FORMS = CORE_FORMS + ('frame', 'try', 'when', 'hold-when', 'every', 'xfade', 'derive', '|>', 'bypass')    # kern 1.1 and 1.2 (LET-11), BYPASS-07
+INSERTING = {}            # head of a form that may stand in a chain -> function(e, value, is_form): the form with the value of the chain in its place, or None (DEFOP-32, BYPASS-04)
 
 
 def piped(node, is_form):
-    """(|> a (f b) (g c)) written out: (g (f a b) c), the value in the first place of each call; in a for-each the
-    collection of the first binder that has none. None where the chain holds no call, a form other than for-each
-    (DEFOP-32), or a for-each with no binder free."""
+    """(|> a (f b) (g c)) written out: (g (f a b) c), the value in the first place of each call; None where the chain
+    holds no call, a form that may not stand in it (DEFOP-32), or one with no place for the value."""
     if len(node.items) < 3:
         return None
     value = node.items[1]
     for e in node.items[2:]:
-        if not (is_call(e) and is_name(e.items[0])):
-            return None
-        if e.items[0].text == 'for-each' and is_form(e) and len(e.items) > 1 and free_binder(e.items[1], value) is not None:
-            value = Seq('(', (e.items[0], free_binder(e.items[1], value)) + e.items[2:], e.line, e.path)
-        elif is_form(e):
-            return None
-        else:
-            value = Seq('(', (e.items[0], value) + e.items[1:], e.line, e.path)
+        value = value and inserted(e, value, is_form)
     return value
+
+
+def inserted(e, value, is_form):
+    """This member of a chain with the value of the chain in its place; None where it has none."""
+    if not (is_call(e) and is_name(e.items[0])):
+        return None
+    if is_form(e):
+        insert = INSERTING.get(e.items[0].text)
+        return insert and insert(e, value, is_form)
+    return Seq('(', (e.items[0], value) + e.items[1:], e.line, e.path)
+
+
+def into_binder(e, value, is_form):
+    """In a for-each, the value is the collection of the first binder that has none."""
+    vector = free_binder(e.items[1], value) if len(e.items) > 1 else None
+    return vector and Seq('(', (e.items[0], vector) + e.items[2:], e.line, e.path)
+
+
+INSERTING['for-each'] = into_binder
 
 
 def free_binder(vector, value):
@@ -130,9 +142,14 @@ def free_binder(vector, value):
     return None
 
 
+def forms_at(scope, owner, heads=KERN_FORMS):
+    """Which calls the scanner reads as a form here, one with a head of these: function(call) -> bool."""
+    return lambda e: e.items[0].text in heads and (e.items[0].text in CORE_FORMS or resolve(e.items[0], scope, owner).binding is None)
+
+
 @scanner('|>')
 def scan_pipe(node, scope, owner, facts):
-    whole = piped(node, lambda e: e.items[0].text in KERN_FORMS and (e.items[0].text in CORE_FORMS or resolve(e.items[0], scope, owner).binding is None))
+    whole = piped(node, forms_at(scope, owner))
     if whole is None:
         facts.malformed.append((node.line, '|> ist nicht als (|> wert (f a …) …) aus Aufrufen und for-each geschrieben'))
         return

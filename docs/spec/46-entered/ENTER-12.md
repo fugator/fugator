@@ -12,7 +12,7 @@ implementation: "kein eigener Code: das Bit eines Kontexts ist eine Zelle seines
 
 > `entered?` ist eine Zelle.
 
-Aus E16 Regel 6, Satz 1 ([[ADR-0074]], Satz N49). Löscht ein Swap einen Zweig, der schon lief, verliert er mit ihm sein Bit (B1 Regel 2); ohne `confirm` wird er abgelehnt ([[SWAP-14]]):
+Aus E16 Regel 6, Satz 1 ([[ADR-0074]], Satz N49). Löscht ein Swap einen Zweig, der schon lief, verliert er mit ihm sein Bit (B1 Regel 2); ohne `confirm` wird er abgelehnt ([[SWAP-14]]). Das Bit eines entfernten `bypass` ist kein Verlust ([[BYPASS-10]]):
 
 ```fuga clean value=100,2,3,4,5,6
 (let [t (+ (prev t 0) 1)]

@@ -11,7 +11,7 @@ source: "Schritt 3b"
 
 > (b) Unterscheidet sie nur eine Nummer (mehrere gleiche an einer Bindung, oder Aufrufe ohne Bindung): erst über den unveränderten Aufruf, Wert-Literale nicht mitgezählt, dann über die Reihenfolge der übrigen.
 
-Aus Schritt 3b ([[ADR-0074]], Satz N36). Z7, *Zwei Aufrufe ohne Bindung*: Fassung B vertauscht die Aufrufe. Literale zählen nicht, also unterscheidet der Aufruf die beiden nicht, und es zählt die Reihenfolge: Der erste Aufruf in B bekommt die Zelle des ersten in A. Weil `+` die Summe nicht ändert, sieht man es hier nicht:
+Aus Schritt 3b ([[ADR-0074]], Satz N36). Z7, *Zwei Aufrufe ohne Bindung*: Fassung B vertauscht die Aufrufe. Literale zählen nicht und ein `bypass` auch nicht ([[BYPASS-08]]), also unterscheidet der Aufruf die beiden nicht, und es zählt die Reihenfolge: Der erste Aufruf in B bekommt die Zelle des ersten in A. Weil `+` die Summe nicht ändert, sieht man es hier nicht:
 
 ```fuga clean value=11,22,33,44,55,66
 (defop schritte [(d Int)] -> Int
@@ -108,7 +108,10 @@ Sehen mehrere Aufrufe gleich aus, ordnet sie zuerst die Reihenfolge unter ihnen,
 
 ```python
 def masked(node):
-    """A call as the swap compares it: each literal of a value left out."""
+    """A call as the swap compares it: each literal of a value left out, and what stands in a bypass as if it stood
+    there without it (BYPASS-08)."""
+    if head_of(node) == HULL:
+        return masked(node.items[2])
     if isinstance(node, Seq):
         return node.open, tuple(masked(n) for n in node.items)
     return '_' if is_number(node) or is_string(node) or is_bool(node) else node.text

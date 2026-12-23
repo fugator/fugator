@@ -8,6 +8,7 @@ needs:
   - "[[46-entered]]"
   - "[[48-for-each]]"
   - "[[52-defop]]"
+  - "[[57-bypass]]"
   - "[[58-match]]"
   - "[[63-transitions]]"
   - "[[65-stored]]"
@@ -21,9 +22,9 @@ Im Modell geschieht ein Swap zwischen zwei Ticks von `main`, nach dem Tick, den 
 
 ## Was der Swap zuordnet
 
-Eine Seite eines Swaps ist eine Fassung des Programms, so wie die Umschreibungen sie lassen ([[REWRITE-02]]): jedes `|>` als die Aufrufe, für die es steht, und jedes `every` als sein `every-when`, jeder Knoten an der Stelle, an der er geschrieben steht. Dazu gehört, was der Prüfer an ihr aufschreibt, und der Typ jedes Ausdrucks. Ein `|>` steht darin als der Aufruf seiner letzten Stufe, am Ort dieser Stufe; was am `|>` selbst liegt, wie das Bit eines Zweigs, der ein `|>` ist, findet `place`. Ein Paar ist ein Körper der alten Fassung A und der Körper der neuen Fassung B, den der Swap für ihn findet: zuerst der Körper jeder Island ([[SWAP-03]]), dann der Körper jeder Instanz eines Operators und jedes Elements ([[SWAP-04]] bis [[SWAP-07]]).
+Eine Seite eines Swaps ist eine Fassung des Programms, so wie die Umschreibungen sie lassen ([[REWRITE-02]]): jedes `|>` als die Aufrufe, für die es steht, und jedes `every` als sein `every-when`, jeder Knoten an der Stelle, an der er geschrieben steht. Nur ein `bypass` steht darin nicht als sein `let` und `if`, sondern wie im Programm (`as_written` in [[57-bypass]]), denn seine Bindung und sein Zweig gehören zu keiner Stelle ([[BYPASS-05]]). Dazu gehört, was der Prüfer an ihr aufschreibt, und der Typ jedes Ausdrucks. Ein `|>` steht darin als der Aufruf seiner letzten Stufe, am Ort dieser Stufe; was am `|>` selbst liegt, wie das Bit eines Zweigs, der ein `|>` ist, findet `place`. Ein Paar ist ein Körper der alten Fassung A und der Körper der neuen Fassung B, den der Swap für ihn findet: zuerst der Körper jeder Island ([[SWAP-03]]), dann der Körper jeder Instanz eines Operators und jedes Elements ([[SWAP-04]] bis [[SWAP-07]]).
 
-`walk` geht durch einen Körper und gibt jedem Knoten einen `Spot`: die Zweige zu ihm, die Bindung, in deren Wert er steht, was um ihn steht, und seine Rolle, `'branch'` für einen Zweig, `'value'` für den ganzen Wert einer Bindung. Der Körper eines `for-each` ist ein eigener Körper. `stelle` setzt daraus die Stelle eines Namens zusammen: die Zweige, die äußerste Bindung, in deren Ausdruck die Form steht, die ihn bindet, und den Namen ([[SWAP-08]], [[SWAP-09]]). Ein `Body` hält die Knoten eines Körpers und zu jeder Stelle die Orte der Zellen, die so heißen; mehr als einer sind es, wo die Stelle sie nicht unterscheidet.
+`walk` geht durch einen Körper und gibt jedem Knoten einen `Spot`: die Zweige zu ihm, die Bindung, in deren Wert er steht, was um ihn steht, und seine Rolle, `'branch'` für einen Zweig, `'value'` für den ganzen Wert einer Bindung. Der Körper eines `for-each` ist ein eigener Körper. `stelle` setzt daraus die Stelle eines Namens zusammen: die Zweige, die äußerste Bindung, in deren Ausdruck die Form steht, die ihn bindet, und den Namen ([[SWAP-08]], [[SWAP-09]]). Ein `Body` hält die Knoten eines Körpers und zu jeder Stelle die Orte der Zellen, die so heißen; mehr als einer sind es, wo die Stelle sie nicht unterscheidet. Das Bit des Zweigs, den ein `bypass` schreibt, folgt dem Aufruf, um den es steht (`outermost`, [[BYPASS-06]]), und ist ohne Gegenstück kein Verlust (`in_hull`, [[BYPASS-10]]).
 
 ```python
 @dataclass
@@ -44,7 +45,7 @@ class SwapSide:
 def side_of(trees):
     facts = gather(trees)
     whole = {node.path: w for node, w in facts.notes.get('pipes', []) + [(w, w) for w in facts.notes.get('every-whens', [])]}
-    plain, nodes = [rewritten(t, whole) for t in trees], {}
+    plain, nodes = [as_written(rewritten(t, whole)) for t in trees], {}
     for t in plain:
         for n in inside(t):
             nodes.setdefault(n.path, n)                  # the beat of an every lies at the place of its n (44-every-when)
@@ -246,6 +247,8 @@ def partner(s, name, p):
             return twin(let_kind(name, s.node, p.a), s, p)
         there = twin(BRANCH, s, p)                       # a pattern binds its names at its branch
         return there if there and there.node.path in p.new.names.get(stelle(there.labels, there.bound, name), ()) else None
+    if of_branch(name) and hull_of(s):                   # it follows the call in the bypass (BYPASS-06)
+        return outermost(s, p)
     if of_branch(name):                                  # the bit of a branch (ENTER-13)
         return twin(BRANCH, s, p)
     if s.role != 'value':
@@ -256,6 +259,32 @@ def partner(s, name, p):
         there = value and p.new.at[value.path]
         there = there if there and form_kind(there, p.b) == form_kind(s, p.a) else None
     return there if there and (name != ':time' or name in xfade_parts(there.node)[1]) else None    # without :time it holds none
+
+
+def hull_of(s):
+    """The spot of the bypass in which this call stands; None where it stands in none."""
+    hull = s.around[-1] if s.around else None
+    return hull if hull and head_of(hull.node) == HULL and hull.node.items[2] is s.node else None
+
+
+def calls(p):
+    """The call of B that each call of A is, by its place in A: an instance as SWAP-04 finds it, any other in the same way."""
+    many, mates = twins(p)
+    old, new = ([((p.bound(s, body), head_of(s.node)), s) for s in body.spots if is_call(s.node)] for body in (p.old, p.new))
+    pairs = assigned(old, new, by_text(lambda x, _: home(x[1].around, many, mates)))
+    return {**{x[1].node.path: y[1].node for x, y in pairs.items()}, **instances(p)}
+
+
+def outermost(s, p):
+    """The branch in B that takes over the bit of this branch of a bypass: that of the outermost bypass around the same
+    call; None where the swap finds no call or no bypass stands around it."""
+    while head_of(s.node) == HULL:
+        s = p.old.at[s.node.items[2].path]
+    there, branch = calls(p).get(s.node.path), None
+    there = there and p.new.at[there.path]
+    while there and hull_of(there):
+        there, branch = hull_of(there), there
+    return branch
 
 
 def cell_type(cell, side):
@@ -279,6 +308,11 @@ def bound_value(node, name):
     """The whole expression of the binding of this name in a let; None where the form is no let."""
     names, values, body = let_parts(node) if head_of(node) == 'let' else ((), (), ())
     return next((v for n, v in zip(names, values) if n.text == name), None)
+
+
+def in_hull(cell, side):
+    """Is this a bit that a bypass brings, of the branch in which its call stands or of the other (BYPASS-10)?"""
+    return of_branch(cell[1]) and head_of(side.nodes.get(written(cell[0])[:-2])) == HULL
 ```
 
 ![[SWAP-08]]
@@ -377,6 +411,14 @@ def sent_typed(s, trees):
                                         f'der Port in der neuen Fassung einen anderen')
 
 
+def joined(held, value):
+    """What a cell of B takes over; from two bypasses around one call, that it was bypassed if one of them did it, and the
+    entries of both (BYPASS-06)."""
+    if held is None:
+        return value
+    return held and value if isinstance(value, bool) else held + value
+
+
 def swap(s, trees, confirm):
     """The swap to the program after the tick of main that the line names."""
     a, b = side_of(s.islands.trees), side_of(trees)
@@ -396,9 +438,9 @@ def swap(s, trees, confirm):
             new.cells[name][(TOP, ENTRY)] = True
         for cell, value in state.items():
             there = moved(cell, top)
-            lost = lost or not there
+            lost = lost or not there and not in_hull(cell, a)
             if there:
-                new.cells[name][there] = value
+                new.cells[name][there] = joined(new.cells[name].get(there), value)
             if there and cell[1] is None:                # the value a prev or an every-when holds
                 here, now = a.nodes[written(cell[0])], b.nodes[written(there[0])]
                 if head_of(here) == 'every-when' and changed(here, now, a, b) and pure_body(now, b):
