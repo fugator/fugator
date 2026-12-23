@@ -1,13 +1,16 @@
 //! Rasters (`67-rasters`): the sizes that `rel` and `vox` give, and the texels that a `generate`
-//! computes, in an instance of its delegate with a lane for each texel (RASTER-09).
+//! computes, in an instance of its delegate with a lane for each texel (RASTER-09). Where a device
+//! computes them, it gets the delegate as a kernel instead.
 
 use std::rc::Rc;
 
 use super::cells::Key;
+use super::kernel::Built;
 use super::{Task, Walk};
-use crate::Size;
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Raster, TexelPlace};
+use crate::kernel::{Field, Refusal};
+use crate::{Size, Texels};
 
 /// The reason to stop at a size with a side, or a raster with texels, beyond what the engine counts.
 const LARGE: &str = "larger sizes than the engine counts";
@@ -84,6 +87,8 @@ pub(super) struct Generated {
     rasters: Vec<Option<Raster>>,
     /// The raster it computes.
     current: Option<Current>,
+    /// What the kernel for a device needs from outside, as far as it is not computed yet.
+    outside: Vec<Task>,
 }
 
 struct Current {
@@ -117,6 +122,11 @@ impl Walk<'_, '_, '_> {
             }
         };
         generated.rasters.resize(active.len(), None);
+        if self.turn.device.is_some() {
+            let done = self.on_the_device((instance, size), delegate, active, &mut generated)?;
+            self.generated.insert(at, generated);
+            return Ok(done);
+        }
         if let Some(mut current) = generated.current.take() {
             let part = self.applied(at, &vec![true; current.lanes]).data;
             self.leave(at);
@@ -147,6 +157,65 @@ impl Walk<'_, '_, '_> {
         Ok(done)
     }
 
+    /// Computes the rasters on the device, or finds out which expressions outside the delegate must
+    /// be computed before.
+    fn on_the_device(
+        &mut self,
+        size: Key,
+        delegate: usize,
+        active: &[bool],
+        generated: &mut Generated,
+    ) -> Result<bool, &'static str> {
+        generated.outside.clear();
+        let Data::Size(sizes) = &self.computed(size).data else {
+            unreachable!("the checker gives a generate its size")
+        };
+        let Data::Function(functions) = &self.computed((size.0, delegate)).data else {
+            unreachable!("the checker gives a generate its delegate")
+        };
+        let lanes = (0..active.len()).filter(|&lane| active[lane]);
+        let lanes = lanes.filter(|&lane| generated.rasters[lane].is_none());
+        let lanes: Vec<_> = lanes
+            .map(|lane| (lane, sizes[lane], functions[lane]))
+            .collect();
+        for (lane, size, function) in lanes {
+            let (kernel, outside) = match self.kernel(function)? {
+                Built::Needs(tasks) => {
+                    generated.outside = tasks;
+                    return Ok(false);
+                }
+                Built::Kernel(kernel, outside) => (kernel, outside),
+            };
+            self.count(size)?;
+            let device = self.turn.device.as_mut().expect("there is one");
+            let texels = device.texels(&kernel, size.sides(), &outside);
+            let texels = texels.map_err(|refusal| match refusal {
+                Refusal::NotFinite => NON_FINITE,
+                Refusal::TooLarge => LARGE,
+            });
+            let texels = Rc::new(match texels? {
+                Texels::Int(texels) => Data::Int(texels),
+                Texels::Float(texels) => Data::Float(texels),
+                Texels::Bool(texels) => Data::Bool(texels),
+            });
+            generated.rasters[lane] = Some(Raster { size, texels });
+        }
+        Ok(true)
+    }
+
+    /// Counts the texels of a raster that is computed next.
+    fn count(&mut self, size: Extent) -> Result<(), &'static str> {
+        let texels = size.texels();
+        if texels > MOST_TEXELS as u128 {
+            return Err(LARGE);
+        }
+        self.texels += texels as usize;
+        if self.texels > MOST_IN_A_TICK {
+            return Err(LARGE);
+        }
+        Ok(())
+    }
+
     /// Whether the rasters of all lanes have room beside those before them, asked before the first
     /// of them is computed.
     fn enough_memory(&self, size: Key, active: &[bool]) -> Result<(), &'static str> {
@@ -171,18 +240,11 @@ impl Walk<'_, '_, '_> {
         mut current: Current,
         rasters: &mut [Option<Raster>],
     ) -> Result<Option<Current>, &'static str> {
-        let all = current.size.texels();
-        if all > MOST_TEXELS as u128 {
-            return Err(LARGE);
-        }
         let first = current.texels.as_ref().map_or(0, Data::len);
         if first == 0 {
-            self.texels += all as usize;
-            if self.texels > MOST_IN_A_TICK {
-                return Err(LARGE);
-            }
+            self.count(current.size)?;
         }
-        let lanes = AT_ONCE.min(all as usize - first);
+        let lanes = AT_ONCE.min(current.size.texels() as usize - first);
         if lanes == 0 {
             let texels = Rc::new(current.texels.expect("a raster has a texel"));
             let size = current.size;
@@ -214,6 +276,9 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Vec<Task> {
         let generated = self.generated.get(&at);
+        if let Some(generated) = generated.filter(|generated| !generated.outside.is_empty()) {
+            return generated.outside.clone();
+        }
         match generated.and_then(|generated| generated.current.as_ref()) {
             Some(current) => self.needs_of_the_applied(at, &vec![true; current.lanes]),
             None => Task::each(at.0, [size, delegate], active),
@@ -240,7 +305,7 @@ impl Walk<'_, '_, '_> {
 }
 
 /// The place of a texel, counted along the rows and then the layers (RASTER-10).
-fn place(size: Extent, texel: usize) -> TexelPlace {
+pub(super) fn place(size: Extent, texel: usize) -> TexelPlace {
     let mut left = texel as u32;
     let mut of = [0; 3];
     for (of, &side) in of.iter_mut().zip(size.sides()) {
@@ -250,24 +315,17 @@ fn place(size: Extent, texel: usize) -> TexelPlace {
     TexelPlace { size, texel: of }
 }
 
-/// What a field path gives on these places, after their name (RASTER-10, RASTER-11).
-pub(super) fn field_of_a_place(places: &[TexelPlace], field: &str) -> Data {
-    let (field, direction) = field.split_once('.').expect("a direction");
-    let k = match direction {
-        "x" => 0,
-        "y" => 1,
-        "z" => 2,
-        _ => unreachable!("the checker gives a place its directions"),
-    };
+/// What a field of the place gives on these places, in this direction (RASTER-10, RASTER-11).
+pub(super) fn field_of_a_place(places: &[TexelPlace], field: Field, k: usize) -> Data {
     let of_place = places.iter().map(|p| (p.texel[k], p.size.sides()[k]));
     match field {
         // No raster has more texels than an `Int` counts.
-        "px" => Data::Int(of_place.map(|(texel, _)| texel as i32).collect()),
-        "size" => Data::Int(of_place.map(|(_, side)| side as i32).collect()),
+        Field::Px => Data::Int(of_place.map(|(texel, _)| texel as i32).collect()),
+        Field::Size => Data::Int(of_place.map(|(_, side)| side as i32).collect()),
         // The middle of the texel. Both numbers are exact in binary64, and their quotient rounded
         // there lies on the same side of every middle between two binary32 as before: it is so
         // near to none, as both are below 2^27.
-        _ => Data::Float(
+        Field::Uv => Data::Float(
             of_place
                 .map(|(texel, side)| {
                     ((2.0 * f64::from(texel) + 1.0) / (2.0 * f64::from(side))) as f32

@@ -120,8 +120,9 @@ PyPy. The tools write nothing to disk.
   `cargo run --release --locked -p conformance -- ../../verdicts.jsonl` in `engine/`. Minutes,
   almost all of them for the model (`engine/conformance/README.md`). For the part on the GPU, in
   `engine/gpu/`: `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`,
-  `cargo test --release --locked -- --nocapture` and `cargo deny check licenses`; it needs a GPU,
-  one made of software is enough (`engine/gpu/README.md`). Seconds, once wgpu is built.
+  `cargo test --release --locked -- --nocapture`, `cargo deny check licenses` and `compare` over the
+  programs of the model with a `generate`; it needs a GPU, one made of software is enough
+  (`engine/gpu/README.md`). Seconds, once wgpu is built, and a minute for the model.
 - `python engine/mutation/run.py ANSWERS`, with the answers of the model as above: would a test or a
   program notice if the engine were wrong in one place? A run each night on `main` keeps an issue of
   what nothing notices; no pull request waits for it (ADR-0137, `engine/mutation/README.md`).

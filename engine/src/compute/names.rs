@@ -7,6 +7,7 @@ use super::cells::Key;
 use super::raster::field_of_a_place;
 use super::{Task, Walk};
 use crate::column::{Column, Data};
+use crate::kernel::Field;
 use crate::leaf::{self, Kind};
 use crate::read::Item;
 
@@ -41,7 +42,8 @@ impl Walk<'_, '_, '_> {
         };
         let data = match (of, text.split_once('.')) {
             (Data::TexelPlace(places), Some((_, path))) => {
-                of_these(&field_of_a_place(places, path))
+                let (field, direction) = Field::of(path);
+                of_these(&field_of_a_place(places, field, direction))
             }
             _ => of_these(text.split('.').skip(1).fold(of, |of, name| of.field(name))),
         };
