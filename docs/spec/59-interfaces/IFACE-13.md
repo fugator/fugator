@@ -22,6 +22,8 @@ N22 zu P8 ([[ADR-0063]]). ADR-0040 sagt es nur von zwei `defop`; ein Aufruf sieh
 (definterface Mischen [t] (mischen [(a t) (b t)] -> t))
 ```
 
+Ein eigenes Rechenzeichen und eine Methode heißen nie gleich, denn eine Methode heißt nicht wie ein Rechenzeichen ([[IFACE-33]]).
+
 ## Modell
 
 ```python

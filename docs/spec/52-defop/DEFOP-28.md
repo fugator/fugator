@@ -2,7 +2,7 @@
 type: rule
 id: DEFOP-28
 title: "Ein Name, eine Signatur"
-status: decided
+status: dropped
 source: "K1 Regel 4, Satz 2"
 decisions:
   - "[[ADR-0063]]"
@@ -11,6 +11,8 @@ implementation: "kein eigener Code: die Befunde in [[DEFOP-11]] und [[IFACE-11]]
 # DEFOP-28 Ein Name, eine Signatur
 
 > Ein Name hat eine Signatur; Überladung nach Typ geht nur über Interfaces.
+
+Die Regel ist mit [[ADR-0130]] weggefallen: Eigene Typen dürfen `+`, `-`, `*` und `/` selbst festlegen, und den Satz mit dieser Ausnahme sagt [[DEFOP-40]]. Ihre Beispiele stehen jetzt dort; was hier folgt, steht als Zeugnis, und das Modell lädt es nicht mehr.
 
 Z1.20 ([[ADR-0063]]). Zwei `defop` desselben Namens sind `E-NAME-02` ([[DEFOP-11]]), auch mit anderen Typen:
 

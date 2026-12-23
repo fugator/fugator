@@ -293,6 +293,8 @@ def port_expect(want, got, value, line, what, t):
     def check():
         if number_meets_float(want, got, t):
             leave_open(t.facts, 'NR-136', f'{what} in Zeile {line} ist eine Zahl ohne Punkt an einem Port vom Typ Float')
+            t.asked.update(open_vars(seen(got, t)))
+            waiting(t)
         t.expect(want, got, line, what)
     t.at_end.append(check)
 
