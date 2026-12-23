@@ -132,12 +132,7 @@ impl Project {
 /// error names a string that has such a line in it.
 fn one_module(file: File) -> Result<File, String> {
     let text = block::undivided(&file.text);
-    let leaves = |text: &str| -> Option<Vec<String>> {
-        let tree = read::read(text).ok()?;
-        let leaves = (0..tree.size()).filter_map(|node| tree.leaf(node));
-        Some(leaves.map(str::to_string).collect())
-    };
-    if text != file.text && leaves(&text) != leaves(&file.text) {
+    if text != file.text && !read::has_the_same_leaves(&text, &file.text) {
         return Err(format!(
             "{}: a string has a line that divides a block",
             file.name

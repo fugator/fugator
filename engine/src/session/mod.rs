@@ -11,6 +11,7 @@
 //! A line `;; === restart k` or `;; === swap k` of a block takes effect before the next tick of `main`
 //! begins; what other islands begin before that belongs to the run before it.
 
+mod live;
 mod swap;
 
 use std::collections::HashSet;
@@ -29,6 +30,8 @@ use crate::read::Tree;
 use crate::scope::Scoped;
 use crate::source::{Script, Show};
 use crate::{Input, Recording, Tick};
+
+pub(crate) use live::play;
 
 /// The box of the model where an island would begin after a restart at another time than the restart.
 const TIME_VALUES: &str = "time-values";
@@ -178,11 +181,12 @@ impl<'v> Session<'v> {
             });
         }
         running.sort_by_key(|island| island.name);
+        let show = || Show::begin(tree, scoped, checked, script, now);
         Ok(Session {
             version,
             number,
             running,
-            show: Show::begin(tree, scoped, checked, script, now)?,
+            show: Show::is_in(scoped, script).then(show).transpose()?,
             post: Post::new(tree, scoped)?,
             gone: HashSet::new(),
         })

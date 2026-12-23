@@ -35,6 +35,7 @@ mod module;
 mod op;
 mod part;
 pub mod picture;
+pub mod play;
 mod port;
 pub mod project;
 pub mod read;
@@ -52,10 +53,10 @@ pub use library::Head;
 pub use op::Op;
 
 use std::ops::ControlFlow;
-use std::rc::Rc;
 
-use block::Stage;
+use block::Versions;
 use session::Version;
+use source::Script;
 
 /// The code of a text that cannot be read (READ-04, READ-05, READ-10, READ-17, READ-19).
 const UNREADABLE: &str = "E-READ-01";
@@ -317,25 +318,32 @@ pub fn run_each(
     device: Option<&mut (dyn kernel::Device + 'static)>,
     each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
 ) -> Outcome {
-    // The names as the program writes them.
-    let each = &mut |mut tick: Tick| {
-        let effects = tick.effects.iter_mut().map(|of| &mut of.value);
-        let values = tick.value.iter_mut().chain(effects);
-        values.for_each(module::as_written);
-        each(tick)
-    };
+    let each = &mut |tick| each(as_written(tick));
     let size = program.size;
     let result = match block::versions(program.text) {
         Err(reason) => Err(stop(reason, Vec::new())),
-        Ok(None) => of_versions(&[program.text], &[], size, recording, device, each),
-        Ok(Some(versions)) => {
+        Ok(None) => {
+            let text = program.text;
+            of_versions(&[text], size, recording, |versions, script, _| {
+                if script.is_empty() {
+                    return session::run(versions, &[], recording, script, device, each);
+                }
+                with_script(text, Some(&versions[0]), size, script, |version| {
+                    let versions = std::slice::from_ref(version);
+                    session::run(versions, &[], recording, script, device, each)
+                })
+            })
+        }
+        Ok(Some(Versions { texts, stages })) => {
             let mut inputs = recording.inputs().iter();
             match inputs.any(|input| matches!(input, Input::Script(_))) {
                 // A script stands in no such block (ADR-0091).
                 true => Err(stop(source::NO_LINE, Vec::new())),
                 false => {
-                    let texts: Vec<&str> = versions.texts.iter().map(String::as_str).collect();
-                    of_versions(&texts, &versions.stages, size, recording, device, each)
+                    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+                    of_versions(&texts, size, recording, |versions, script, _| {
+                        session::run(versions, &stages, recording, script, device, each)
+                    })
                 }
             }
         }
@@ -343,15 +351,22 @@ pub fn run_each(
     result.unwrap_or_else(|outcome| outcome)
 }
 
+/// A tick with the names as the program writes them.
+fn as_written(mut tick: Tick) -> Tick {
+    let effects = tick.effects.iter_mut().map(|of| &mut of.value);
+    let values = tick.value.iter_mut().chain(effects);
+    values.for_each(module::as_written);
+    tick
+}
+
 /// Reads and checks each version of a program on its own (ADR-0076) and, where none has an error,
-/// computes them as the stages say. What it cannot compute comes back as the error.
+/// computes them in this way, with the script of the recording and the findings. What it cannot
+/// compute comes back as the error.
 fn of_versions(
     texts: &[&str],
-    stages: &[Stage],
     size: Size,
     recording: &Recording,
-    device: Option<&mut (dyn kernel::Device + 'static)>,
-    each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
+    computed: impl FnOnce(&[Version<'_>], &Script<'_>, &[Finding]) -> Result<(), &'static str>,
 ) -> Result<Outcome, Outcome> {
     let nothing = |reason: &'static str| stop(reason, Vec::new());
     let mut findings = Vec::new();
@@ -368,7 +383,7 @@ fn of_versions(
         .iter()
         .map(|(k, tree)| module::read(texts[*k], tree, 0));
     let programs = programs.collect::<Result<Vec<_>, _>>().map_err(nothing)?;
-    let mut script = source::Script::default();
+    let mut script = Script::default();
     let mut versions = Vec::new();
     // Why the program is not computed, and why its findings are not all there beside an error.
     let (mut open, mut boxed) = (None, None);
@@ -377,17 +392,10 @@ fn of_versions(
         let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
         let mut scoped = resolved(&tree, &program.modules, size).map_err(nothing)?;
         scoped.versions = texts.len() > 1;
-        // Values go from one version to the next: names that are equal become one.
-        for of in &mut scoped.types {
-            let mut before = versions
-                .iter()
-                .flat_map(|of: &Version<'_>| &of.scoped.types);
-            if let Some(before) = before.find(|before| before.names == of.names) {
-                of.names = Rc::clone(&before.names);
-            }
-        }
+        // Values go from one version to the next.
+        scoped.name_as(versions.iter().map(|of: &Version<'_>| &of.scoped));
         if texts.len() == 1 {
-            script = source::Script::of(&tree, &scoped, recording).map_err(nothing)?;
+            script = Script::of(&tree, &scoped, recording).map_err(nothing)?;
         }
         let checked = check::check(&tree, &scoped);
         if let Some(reason) = checked.unstated {
@@ -423,14 +431,7 @@ fn of_versions(
     if let Some(reason) = open {
         return Err(stop(reason, findings));
     }
-    let run = match script.is_empty() {
-        true => session::run(&versions, stages, recording, &script, device, each),
-        false => {
-            let forms = versions[0].tree.tops().len();
-            with_script(texts[0], forms, size, &script, recording, device, each)
-        }
-    };
-    match run {
+    match computed(&versions, &script, &findings) {
         Ok(()) => Ok(Outcome::Values {
             findings,
             ticks: Vec::new(),
@@ -453,24 +454,24 @@ fn resolved(
     }
 }
 
-/// Computes a program without an error, of this many forms, with its script: the values of the
-/// script are checked and computed with its definitions, as expressions behind it.
+/// Reads a program without an error once more, with the values of a script behind it, and computes
+/// it in this way: the values are checked with its definitions, as expressions of their own. An empty
+/// text needs no version of it.
 fn with_script(
     text: &str,
-    forms: usize,
+    version: Option<&Version<'_>>,
     size: Size,
-    script: &source::Script<'_>,
-    recording: &Recording,
-    device: Option<&mut (dyn kernel::Device + 'static)>,
-    each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
+    script: &Script<'_>,
+    computed: impl FnOnce(&Version<'_>) -> Result<(), &'static str>,
 ) -> Result<(), &'static str> {
     let behind = script.behind(text);
     let read = read::read(&behind).map_err(|_| source::NO_LINE)?;
     let program = module::read(&behind, &read, script.values())?;
     let tree = program.tree(&read);
     let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
-    let tree = tree.with_values_behind(forms);
-    let scoped = resolved(&tree, &program.modules, size)?;
+    let tree = tree.with_values_behind(version.map_or(0, |version| version.tree.tops().len()));
+    let mut scoped = resolved(&tree, &program.modules, size)?;
+    scoped.name_as(version.map(|version| &version.scoped));
     let checked = check::check(&tree, &scoped);
     // What has a finding, reads, acts or has state is no value of a script.
     let first = tree.values().first().map(|&value| tree.nodes()[value].line);
@@ -481,16 +482,13 @@ fn with_script(
         return Err(reason);
     }
     match scope::values_compute(&tree, &scoped, &checked.typed.floats) {
-        Some(true) => {
-            let version = Version {
-                written: program.tree(&read),
-                modules: &program.modules,
-                tree,
-                scoped,
-                checked,
-            };
-            session::run(&[version], &[], recording, script, device, each)
-        }
+        Some(true) => computed(&Version {
+            written: program.tree(&read),
+            modules: &program.modules,
+            tree,
+            scoped,
+            checked,
+        }),
         Some(false) => Err(source::NO_LINE),
         None => Err(effect::SIGNATURES),
     }

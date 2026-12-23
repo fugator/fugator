@@ -62,6 +62,7 @@ mod time;
 mod unknown;
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use crate::calls;
 use crate::collection::Operation;
@@ -613,6 +614,17 @@ pub(crate) struct Scoped {
 }
 
 impl Scoped {
+    /// Takes over the names of the types that the programs before it define alike, so that a value of
+    /// one is a value of the other.
+    pub(crate) fn name_as<'s>(&mut self, before: impl IntoIterator<Item = &'s Scoped> + Clone) {
+        for of in &mut self.types {
+            let mut before = before.clone().into_iter().flat_map(|of| &of.types);
+            if let Some(before) = before.find(|before| before.names == of.names) {
+                of.names = Rc::clone(&before.names);
+            }
+        }
+    }
+
     /// The expressions of `main`: the forms on the top level that are no definition (TICK-03) and
     /// no declaration (TICK-05).
     pub(crate) fn main(&self, tree: &Tree<'_>) -> Vec<usize> {

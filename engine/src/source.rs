@@ -6,13 +6,14 @@
 //! program. The engine reads it behind the program, as one more expression that belongs to no
 //! island, checks both together and computes it before the run begins.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::check::{Checked, NON_FINITE};
 use crate::column::Column;
 use crate::effect::SIGNATURES;
 use crate::island::Clock;
-use crate::port::{Post, to_input};
+use crate::leaf;
+use crate::port::{Post, TYPE_AT_A_PORT, to_input};
 use crate::read::{self, Tree, is_space};
 use crate::scope::{Scoped, declared_name};
 use crate::{Input, Recording, Value, compute};
@@ -141,6 +142,20 @@ impl<'r> Script<'r> {
         self.lines.is_empty()
     }
 
+    /// Whether each value in it is a single literal, which is the same beside every program.
+    pub(crate) fn is_of_literals(&self) -> bool {
+        let is_literal = |value: &str| {
+            read::read(value).is_ok_and(|tree| match *tree.tops() {
+                [top] => tree.leaf(top).is_some_and(leaf::is_value),
+                _ => false,
+            })
+        };
+        self.lines
+            .iter()
+            .filter_map(|line| line.value)
+            .all(is_literal)
+    }
+
     /// How many of its lines have a value.
     pub(crate) fn values(&self) -> usize {
         self.lines
@@ -228,8 +243,9 @@ fn word_of(text: &str) -> (&str, &str) {
 pub(crate) struct Show {
     begun: u64,
     faders: Vec<Fader>,
-    /// What the script lets it send, in the order of its lines: the tick, the output, the value.
-    sends: Vec<(u64, usize, Value)>,
+    /// What the script lets it send in the ticks to come, in the order of its lines: the tick, the
+    /// output, the value.
+    sends: VecDeque<(u64, usize, Value)>,
 }
 
 /// A Control in a run.
@@ -240,31 +256,32 @@ struct Fader {
     bounds: Option<[Value; 2]>,
     /// The step of a `:slew` (SRC-14).
     step: Option<f32>,
-    /// From which tick on it stands on which value.
-    moves: Vec<(u64, Value)>,
+    /// From which tick on it stands on which value: the last one before the next tick, and those to
+    /// come.
+    moves: VecDeque<(u64, Value)>,
     /// What `show` computed of it last.
     shown: Option<Value>,
 }
 
 impl Show {
-    /// The island as a run begins at this time; none where the program has nothing that it sends
-    /// (ADR-0091).
+    /// Whether there is one in a run: where the program has something that it sends (ADR-0091).
+    pub(crate) fn is_in(scoped: &Scoped, script: &Script<'_>) -> bool {
+        !scoped.outside.sources.controls.is_empty() || !script.is_empty()
+    }
+
+    /// The island as a run begins at this time.
     pub(crate) fn begin(
         tree: &Tree<'_>,
         scoped: &Scoped,
         checked: &Checked,
         script: &Script<'_>,
         now: i128,
-    ) -> Result<Option<Show>, &'static str> {
-        let controls = &scoped.outside.sources.controls;
-        if controls.is_empty() && script.is_empty() {
-            return Ok(None);
-        }
+    ) -> Result<Show, &'static str> {
         let mut post = Post::new(tree, scoped)?;
         let mut computed =
             |node: usize| compute::alone(tree, scoped, &checked.typed, node, &mut post);
         let mut faders = Vec::new();
-        for control in controls {
+        for control in &scoped.outside.sources.controls {
             let start = control.default.map(&mut computed).transpose()?;
             let bounds = match control.bounds {
                 Some([lo, hi]) => Some([computed(lo)?, computed(hi)?]),
@@ -282,38 +299,78 @@ impl Show {
                 start,
                 bounds,
                 step,
-                moves: Vec::new(),
+                moves: VecDeque::new(),
                 shown: None,
             });
         }
-        let mut sends = Vec::new();
+        let mut show = Show {
+            begun: Clock::SHOW.first_from(now),
+            faders,
+            sends: VecDeque::new(),
+        };
         let mut values = tree.values().iter();
         for line in &script.lines {
             let value = match line.value {
                 Some(_) => computed(*values.next().expect("each value stands in the tree"))?,
                 None => Value::Unit,
             };
-            match line.moves {
-                Moves::Fader(control) => faders[control].moves.push((line.k, value)),
-                Moves::Fire(output) => sends.push((line.k, output, value)),
-                Moves::Send(output) => {
-                    // PORT-17.
-                    let element = scoped.outside.outputs[output].element;
-                    let sent = Column::of(&value, &[true], &scoped.types);
-                    if !element.holds(&sent.data, scoped) {
-                        return Err(SIGNATURES);
-                    }
-                    sends.push((line.k, output, value));
+            show.place(line, value, scoped)?;
+        }
+        Ok(show)
+    }
+
+    /// Lets happen what a line of a script says, with its value.
+    fn place(
+        &mut self,
+        line: &Line<'_>,
+        value: Value,
+        scoped: &Scoped,
+    ) -> Result<(), &'static str> {
+        match line.moves {
+            Moves::Fader(control) => self.faders[control].moves.push_back((line.k, value)),
+            Moves::Fire(output) => self.sends.push_back((line.k, output, value)),
+            Moves::Send(output) => {
+                // PORT-17.
+                let element = scoped.outside.outputs[output].element;
+                let sent = Column::of(&value, &[true], &scoped.types);
+                if !element.holds(&sent.data, scoped) {
+                    return Err(SIGNATURES);
                 }
-                Moves::Device => return Err(SIGNATURES),
-                Moves::Elsewhere => return Err(SHOW_ENGINE),
+                self.sends.push_back((line.k, output, value));
+            }
+            Moves::Device => return Err(SIGNATURES),
+            Moves::Elsewhere => return Err(SHOW_ENGINE),
+        }
+        Ok(())
+    }
+
+    /// Takes a script of one line, for the next tick, into a run that goes on, with the value of the
+    /// line. One that would stop the run in that tick is not taken: the reason comes back, and the run
+    /// is as it was.
+    pub(crate) fn take(
+        &mut self,
+        script: &Script<'_>,
+        value: Value,
+        scoped: &Scoped,
+        checked: &Checked,
+    ) -> Result<(), &'static str> {
+        let line = &script.lines[0];
+        if let Moves::Fader(control) = line.moves {
+            let output = self.faders[control].output;
+            let sent = Column::of(&value, &[true], &scoped.types);
+            if !checked.elements[output].0.holds(&sent.data, scoped) {
+                return Err(TYPE_AT_A_PORT);
             }
         }
-        Ok(Some(Show {
-            begun: Clock::SHOW.first_from(now),
-            faders,
-            sends,
-        }))
+        self.place(line, value, scoped)?;
+        if let Moves::Fader(control) = line.moves {
+            let fader = &mut self.faders[control];
+            if let Err(reason) = fader.value(line.k) {
+                fader.moves.pop_back();
+                return Err(reason);
+            }
+        }
+        Ok(())
     }
 
     /// When its next tick begins.
@@ -342,16 +399,24 @@ impl Show {
                 post.send(fader.output, at, at, value)?;
             }
             fader.shown = value;
+            fader.forget(k);
         }
-        let from = self.sends.partition_point(|send| send.0 < k);
-        for (_, output, value) in self.sends[from..].iter().take_while(|send| send.0 == k) {
-            post.send(*output, at, at, value)?;
+        while let Some((of, output, value)) = self.sends.pop_front_if(|send| send.0 <= k) {
+            if of == k {
+                post.send(output, at, at, &value)?;
+            }
         }
         Ok(())
     }
 }
 
 impl Fader {
+    /// Drops the values it has left by tick `k`.
+    fn forget(&mut self, k: u64) {
+        let begun = self.moves.partition_point(|of| of.0 <= k);
+        self.moves.drain(..begun.saturating_sub(1));
+    }
+
     /// What `show` computes of it in tick `k`; none where it sends nothing (SRC-09).
     fn value(&self, k: u64) -> Result<Option<Value>, &'static str> {
         let moved = self.moves.partition_point(|of| of.0 <= k).checked_sub(1);

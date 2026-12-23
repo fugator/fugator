@@ -527,7 +527,7 @@ src/kernel.rs         a kernel, and what a device has to do that computes one
 src/reading.rs        which texels a `texel` or a `sample` reads, and how they are mixed
 src/arithmetic.rs     Int in 32 bits, wrapping, and the way from a Float to one
 src/island.rs         the clocks of the islands
-src/session/          the run of all islands beside each other, its restarts and its swaps
+src/session/          the run of all islands beside each other, its restarts and its swaps, also one that plays
 src/stored.rs         what a program declares as Stored, and what each holds in a run
 src/port.rs           the outputs, their messages and what a tick reads of them
 src/source.rs         Controls, triggers, devices and the script: what `show` sends
@@ -536,6 +536,7 @@ src/effect.rs, src/time.rs, src/identity.rs
 src/shown.rs          a value and an effect as text, as the model shows them
 src/project.rs        a program out of several files, and in which of them a line of it stands
 src/picture.rs        a value as a picture, and that as a PNG
+src/play.rs           a program that runs on while values come in, and its recording
 src/command.rs        what one can ask the engine for: data in, data out
 src/json.rs           data as JSON
 src/main.rs           the command fugator, below
@@ -635,6 +636,46 @@ only the size stands there, as in `640x360[…]`. The same answer comes from `fu
   `(rgb v v v)` (DEVICE-68, #398), and a file holds the colours that a picture output would show, so
   that 0.5 stands in a PNG as 188 of 255 (N92 of the package #419). The files are not compressed, as
   the engine has no crate for that (ADR-0059 sentence 2).
+
+### A program that plays
+
+`fugator play show.fuga lib/ --size 64x36 --record evening.fuga` lets the program run on in time, until
+someone ends it or for as many ticks as `--ticks` says. The files, `--size`, `--pictures` and `--json`
+are those of `run`. What happens outside comes in on standard input, one line each: what a line `;; @` of
+a script says behind its tick (ADR-0091), so `speed 1.5` for a Control, `flash` for a trigger and `world
+cmd 7` for an input without `:from`.
+
+- A tick of `main` begins every sixtieth of a second and one of `show` every 120th (ISLAND-23, PORT-27),
+  and none begins before its time. A line goes to the next tick of `show`; the end of the input ends
+  nothing.
+- A value is an expression over the definitions of the program, as in a script. One that the engine
+  cannot take there, such as `1` for a Control of `Float`, is refused with the reason, and the run goes
+  on as if it had not come. The reasons are those of the engine where it stops.
+- `--record` writes the program into a new file, and behind it each line that was taken with its tick of
+  `show`, as a script and at once. `fugator run evening.fuga` with the same `--size` and as many ticks
+  gives the same run again, to the bit (ZS-10). In this way a film of an evening
+  can be computed the day after with `--pictures`.
+- The lines `;; @` of the file itself are the comments that they are for Fuga: they belong to a
+  rehearsal. A program of several versions, with lines `;; ===`, is only rehearsed.
+- No tick is left out. One that was done only after the next was to begin says how `late` it was, and
+  those after it follow without a pause until they are on time again. What `:on-overrun` and
+  `:max-catchup` do instead no rule says yet (box `overrun` of `60-islands`).
+
+With `--json` each thing that is told is one line of data, in the order it happens:
+
+```
+{"findings": [{"code", "file", "line", "error"}]}
+{"took", "at"}
+{"refused", "reason"}
+{"tick", "value", "effects", "picture", "late"}
+{"stops"}
+```
+
+`findings` stands first and once; where one is an error, nothing follows. `at` is the tick of `show`,
+`tick` the number of the tick of `main`, counted from 1, and `late` stands there in milliseconds, only
+where the tick was late. Without `--json` the ticks are the lines that `run` prints, and what was refused
+or late stands on standard error. The same comes from `fugator::command::perform`, and without a clock
+from `fugator::play`.
 
 ## Where a new part of the language goes
 
