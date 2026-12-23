@@ -93,7 +93,9 @@ Run from the repository root. Python 3.11 or newer, standard library only; `spec
 PyPy. The tools write nothing to disk.
 
 - `python model/spec.py check`: the vault, every example, wording, seals, coverage, drivers,
-  guarantees, and this file with the skills. Minutes, almost all of them for the small programs.
+  guarantees, and this file with the skills. Minutes, almost all of them for the small programs;
+  at GitHub four computers work those out before it, each with `spec.py share K/4`, and
+  `check --share` reads their files. That is the full `check` too.
 - `python model/spec.py check --no-drivers`: the same without the drivers and the cases of the
   guarantees they count. Seconds.
 - `python model/spec.py queue`: what waits for Johannes. `python model/spec.py gaps`: what the

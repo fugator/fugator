@@ -45,6 +45,11 @@ contain yet; what follows it, up to the next box, embed or heading, belongs to i
     python model/spec.py check    [--vault DIR] [--with NOTE ...] [--sources DIR] [--no-drivers] [--no-examples] [-v]
                                   --no-examples runs neither the examples nor the count of the lines they reach; the
                                   self-test uses it where a copy has the model code and examples of one it ran (ADR-0102)
+                                  --share FILE, once for each of the N files `share` wrote, takes what the drivers
+                                  spread over the cores from there; where the notes, the drivers or this file have
+                                  changed since, the drivers work it out again
+    python model/spec.py share K/N [--vault DIR]        the K-th of N shares of what the drivers spread over the cores,
+                                  as JSON on standard output, so that N computers work on it at once (#504)
     python model/spec.py queue    [--vault DIR]         what waits for a decision
     python model/spec.py register [--vault DIR]         every rule, question, guarantee and assumption
     python model/spec.py sources  [--vault DIR] [--sources DIR]
@@ -411,6 +416,8 @@ class Spec:
         self.references = []         # (note, line, function, ident)
         self.loaded = []             # notes whose code and examples take part, in order
         self.cases = {}              # guarantee id -> [cases seen, cases that failed, cases not compared]
+        self.share, self.shared = None, []      # (K, N): spread works on the K-th of N shares only, and what it gave
+        self.worked = {}             # what the processes of spread gave, by its call, where check --share read it from files
 
     # ---- loading ----
     def needed(self, ch, seen=None):
@@ -922,16 +929,25 @@ class Spec:
         with one core, where part runs here. Every process is started the way Windows starts one, on every system, so it
         loads the vault itself (driver_part); the cases of the guarantees it counts are added to those counted here, also
         when it crashes. A crash is raised here with the line the process wrote about it; when more than one share
-        crashes, that of the first."""
-        cores = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1
-        n = min(cores, len(items), 61 if sys.platform == 'win32' else cores)    # Windows takes at most 61 processes
-        if n <= 1:
-            return [json.loads(json.dumps(part(api, items)))]
+        crashes, that of the first. Several computers each work on one share of the items, split over their cores
+        (`share`), and check takes what they gave (#504)."""
+        call = Path(path).name, part.__name__, len(items)
         state = (self.digest, hashlib.sha256(Path(path).read_bytes()).hexdigest())
-        overlays = [note.name for note in self.overlays]
-        with ProcessPoolExecutor(n, mp_context=multiprocessing.get_context('spawn')) as pool:
-            done = list(pool.map(driver_part, [str(self.vault)] * n, [overlays] * n, [path] * n, [part.__name__] * n,
-                                 [items[k::n] for k in range(n)]))
+        if call in self.worked:                          # other processes worked it out before, for check --share
+            done = self.worked[call]
+        else:
+            if self.share:
+                items = items[self.share[0] - 1::self.share[1]]
+            cores = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1
+            n = min(cores, len(items), 61 if sys.platform == 'win32' else cores)    # Windows takes at most 61 processes
+            if n <= 1 and not self.share:
+                return [json.loads(json.dumps(part(api, items)))]
+            overlays = [note.name for note in self.overlays]
+            with ProcessPoolExecutor(max(n, 1), mp_context=multiprocessing.get_context('spawn')) as pool:
+                done = list(pool.map(driver_part, [str(self.vault)] * n, [overlays] * n, [path] * n, [part.__name__] * n,
+                                     [items[k::n] for k in range(n)]))
+            if self.share:
+                self.shared.append((call, done))
         if any(seen != state for _, _, _, seen in done):
             raise RuntimeError('the notes or the driver changed while the drivers ran; run check again')
         for _, cases, _, _ in done:
@@ -1259,11 +1275,20 @@ def cmd_check(args):
     if args['no_examples'] and args['with']:
         print('--no-examples and --with do not go together: --with compares what the examples give')
         return 2
+    if args['share'] and args['with']:
+        print('--share and --with do not go together: a share holds what the drivers give without a proposal')
+        return 2
     if args['no_examples']:                          # the model is loaded, for its errors and the drivers, and nothing runs
         spec, results = Spec(args['vault']), None
         spec.load()
     else:
         spec, results = checked(args['vault'], args['with'])
+    if args['share']:
+        spec.worked, said = shares_of(args['share'], state_of(spec, args['drivers']))
+        if said:
+            print(said)
+        if spec.worked is None:
+            return 2
     replaced = spec.check_vault()
     rows = spec.register()
     ok = True
@@ -1347,6 +1372,47 @@ def cmd_check(args):
         print(f'  {changed} examples flip')
     print('Result: ' + ('ok' if ok else 'NOT ok'))
     return 0 if ok else 1
+
+
+def cmd_share(args):
+    """One share of what the drivers spread over the cores, as JSON on standard output, for check --share (#504)."""
+    given = re.fullmatch(r'([1-9]\d*)/([1-9]\d*)', ' '.join(args['names']))
+    if not given or int(given.group(1)) > int(given.group(2)):
+        print('share needs K/N, the K-th of N shares, such as 1/4', file=sys.stderr)
+        return 2
+    spec = Spec(args['vault']).load()
+    spec.share = int(given.group(1)), int(given.group(2))
+    for path, line, problem in spec.problems:
+        print(f'ERROR {Path(path).name}:{line}: {problem}', file=sys.stderr)
+    if spec.problems:
+        return 1
+    for _ in spec.run_drivers(args['drivers']):          # what a driver says about one share of its cases counts for nothing
+        pass
+    print(json.dumps({'share': spec.share, 'state': state_of(spec, args['drivers']), 'calls': spec.shared}))
+    return 0
+
+
+def state_of(spec, drivers):
+    """What a share rests on, as one sum: the notes, the drivers and this file."""
+    files = sorted(Path(drivers).glob('*.py')) + [Path(__file__)]
+    return hashlib.sha256('\0'.join([spec.digest] + [f'{p.name}\0{sum_of(p)}' for p in files]).encode('utf-8')).hexdigest()
+
+
+def shares_of(files, state):
+    """What the files that share wrote hold together: (what each process of spread gave, by the call of spread and in the
+    order of the shares; '' or what is to say about them). Nothing, {}, where one of them is of another state, and None
+    where they are not all shares of one whole."""
+    shares = sorted((json.loads(Path(f).read_text(encoding='utf-8')) for f in files), key=lambda s: s['share'])
+    there = [s['share'] for s in shares]
+    if there != [[k + 1, there[0][1]] for k in range(there[0][1])]:
+        return None, '--share needs the file of each share once, here are ' + ', '.join(f'{k}/{n}' for k, n in there)
+    if any(s['state'] != state for s in shares):
+        return {}, 'Shares: of other notes, drivers or tools than here, so the drivers work everything out again'
+    worked = {}
+    for s in shares:
+        for call, done in s['calls']:
+            worked.setdefault(tuple(call), []).extend((*one, tuple(seen)) for *one, seen in done)
+    return worked, ''
 
 
 def cmd_queue(args):
@@ -1949,7 +2015,7 @@ def cmd_unchanged(args):
 
 def main(argv):
     cmd = argv[1] if len(argv) > 1 and not argv[1].startswith('-') else 'check'
-    valued = ('--vault', '--drivers', '--sources', '--with', '--ticks', '--base', '--examples-of')    # each takes the word after it
+    valued = ('--vault', '--drivers', '--sources', '--with', '--ticks', '--base', '--examples-of', '--share')    # each takes the word after it
     switches = valued + ('--no-verdicts', '--no-drivers', '--no-examples', '-v')    # only these: a program may begin with -
 
     def option(name, default):
@@ -1960,13 +2026,14 @@ def main(argv):
     args = {'vault': vault, 'drivers': option('--drivers', str(Path(__file__).resolve().parent / 'drivers')),
             'sources': option('--sources', str(Path(vault) / 'brainstorming')),
             'with': [argv[i + 1] for i, a in enumerate(argv) if a == '--with'],
+            'share': [argv[i + 1] for i, a in enumerate(argv) if a == '--share'],
             'names': [a for i, a in enumerate(argv) if i >= 2 and i not in taken and a not in switches],
             'ticks': option('--ticks', '4'), 'base': option('--base', ''), 'examples_of': option('--examples-of', ''),
             'no_verdicts': '--no-verdicts' in argv,
             'no_drivers': '--no-drivers' in argv, 'no_examples': '--no-examples' in argv, 'verbose': '-v' in argv}
     commands = {'check': cmd_check, 'queue': cmd_queue, 'register': cmd_register, 'sources': cmd_sources, 'seal': cmd_seal,
                 'run': cmd_run, 'gaps': cmd_gaps, 'risk': cmd_risk, 'verdicts': cmd_verdicts, 'vendor': cmd_vendor,
-                'unchanged': cmd_unchanged}
+                'unchanged': cmd_unchanged, 'share': cmd_share}
     if cmd not in commands:
         print(__doc__)
         return 2

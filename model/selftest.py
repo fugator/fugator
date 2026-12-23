@@ -2047,6 +2047,40 @@ def another_tool(root):
     path.write_text(path.read_text(encoding='utf-8') + '\n# selftest\n', encoding='utf-8')
 
 
+def shares_of_a_driver(root):
+    """A driver that spreads seven numbers over the cores and shows their squares, and the files of its two shares, in
+    which the square of 3 is 10: whoever shows a 10 has it from there (#504)."""
+    drivers, shares = root / 'drivers-selftest', root / 'shares-selftest'
+    drivers.mkdir()
+    shares.mkdir()
+    (drivers / 'squares.py').write_text('''"""The squares of seven numbers; only the self-test runs this driver."""
+
+
+def squares(api, numbers):
+    return [[n, n * n] for n in numbers]
+
+
+def run(api):
+    yield 'ok', ' '.join(f'{n}:{square}' for n, square in sorted(sum(api.spread(squares, list(range(7))), [])))
+''', encoding='utf-8')
+    for k in (1, 2):
+        out = subprocess.run([sys.executable, '-I', str(REPO / 'model' / 'spec.py'), 'share', f'{k}/2', '--vault', str(root / 'docs'),
+                              '--drivers', str(drivers)], capture_output=True, text=True, encoding='utf-8')
+        (shares / f'{k}.json').write_text(out.stdout.replace('[3, 9]', '[3, 10]'), encoding='utf-8')
+
+
+def shares_of_other_notes(root):
+    """The same, and then a note changes."""
+    shares_of_a_driver(root)
+    wording_changed(root)
+
+
+def wording_changed(root):
+    """A word more in the text of a note of the fixture."""
+    path = planted(root, 'SELFTEST-02')
+    path.write_text(path.read_text(encoding='utf-8') + '\nEin Satz mehr.\n', encoding='utf-8')
+
+
 def model_answers(root):
     """The model of the copy says what no rule of Fuga says: a hint to every program and an error to `falsch`, the number of a
     tick as its value and as many effects as that number; and it prints, which is no message of a server."""
@@ -2210,6 +2244,19 @@ CALLS = [
     ('check --no-examples does not go with --with, which compares what the examples give (ADR-0102)',
      ['check', '--no-drivers', '--no-examples', '--with', 'SELFTEST-01'],
      '--no-examples and --with do not go together: --with compares what the examples give', None),
+    ('check --share takes what the drivers spread over the cores from the files of the shares, in any order (#504)',
+     ['check', '--no-examples', '--drivers', '{work}/drivers-selftest', '--share', '{work}/shares-selftest/2.json',
+      '--share', '{work}/shares-selftest/1.json'], '  ok       squares.py: 0:0 1:1 2:4 3:10 4:16 5:25 6:36', shares_of_a_driver),
+    ('check --share works out again what the drivers spread where a note has changed since the shares (#504)',
+     ['check', '--no-examples', '--drivers', '{work}/drivers-selftest', '--share', '{work}/shares-selftest/1.json',
+      '--share', '{work}/shares-selftest/2.json'], '  ok       squares.py: 0:0 1:1 2:4 3:9 4:16 5:25 6:36', shares_of_other_notes),
+    ('check --share refuses files that are not all shares of the whole (#504)',
+     ['check', '--no-examples', '--drivers', '{work}/drivers-selftest', '--share', '{work}/shares-selftest/2.json'],
+     '--share needs the file of each share once, here are 2/2', shares_of_a_driver),
+    ('check --share does not go with --with, for a share holds what the drivers give without a proposal (#504)',
+     ['check', '--share', '1.json', '--with', 'SELFTEST-01'],
+     '--share and --with do not go together: a share holds what the drivers give without a proposal', None),
+    ('share refuses a share beyond the last (#504)', ['share', '3/2'], 'share needs K/N, the K-th of N shares, such as 1/4', None),
     ('mutation --base makes a change that only an example of another note notices, through code the branch changes (ADR-0103)',
      ['mutation.py', '--only', 'SELFTEST-07', '--base', '{work}/unchanged-base-selftest'],
      'Changes: 1 in 1 notes, noticed: 1, survived: 0', shared_code_changed),
