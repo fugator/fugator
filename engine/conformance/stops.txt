@@ -29,12 +29,10 @@ type at a port #356
 tick-rate beyond binary32 #452
 findings on calls of the library #440
 library #326
-gpu #393
 types of rasters #361
-rasters in a cell #393
-values on the GPU in a list #393
 findings on GPU bodies #449
-lists, ids and effects in a GPU body #394
+pools on the GPU #394
+pools, random numbers and events in a GPU body #394
 draw #327
 camera #327
 fault of the model #471

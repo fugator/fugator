@@ -19,7 +19,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::port::Paths;
-use super::shown::{Shown, arguments};
+use super::shown::{Dimensions, Shown, arguments};
 use super::{MANY_FINDINGS, Role, Scoped, Target, Use, Walk, finding};
 use crate::Size;
 use crate::collection::Operation;
@@ -28,6 +28,7 @@ use crate::identity::Maker;
 use crate::leaf::{self, Kind};
 use crate::module;
 use crate::op::Op;
+use crate::part;
 use crate::read::{Item, Node, Tree};
 use crate::reading::{Edge, Filter, Reading};
 
@@ -45,6 +46,8 @@ const UNCALLED: &str = "NR-06";
 
 /// The box of the model for rasters in another island than `main`, and in the `:default` of a Control.
 const IN_ISLANDS: &str = "island-rasters";
+/// What a `readback` of a volume or of a pool on the GPU gives: the question NR-78 asks it.
+const VOLUMES: &str = "NR-78";
 
 /// How many places the engine looks at to find what the GPU bodies reach: bodies can lie in one
 /// another and be reached from many lines.
@@ -144,9 +147,12 @@ impl<'t, 'a> Walk<'t, 'a> {
         let forms: Vec<usize> = roles
             .filter(|&id| matches!(self.out.roles[id], Role::Rel(_) | Role::Generate { .. }))
             .collect();
+        let readbacks: Vec<usize> = (0..self.out.roles.len())
+            .filter(|&id| matches!(self.out.roles[id], Role::Prev { delay: Some(_), .. }))
+            .collect();
         // What a `sample` reads the text shows also where nothing makes a raster (GPU-40).
         let reads = |role: &Role| matches!(role, Role::Texel { .. });
-        if forms.is_empty() && !self.out.roles.iter().any(reads) {
+        if forms.is_empty() && readbacks.is_empty() && !self.out.roles.iter().any(reads) {
             return;
         }
         match Shown::of(self.tree, &self.out, &self.delegates) {
@@ -163,11 +169,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.gpu_bodies(&lifted);
         self.sizes_that_differ();
         self.recursion_on_the_gpu();
+        self.forms_on_the_gpu();
         self.sizes_on_the_gpu();
         self.counts_on_the_gpu();
         self.loops_over_rasters();
         self.rasters_of_elements();
-        let elsewhere = self.in_other_islands(&forms);
+        self.readbacks(&readbacks);
+        let elsewhere = self.in_other_islands(&[&forms[..], &readbacks].concat());
         let without = match self.out.size {
             Size::Of(..) => false,
             Size::Without => true,
@@ -197,6 +205,52 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.open(IN_ISLANDS);
         }
         inside
+    }
+
+    /// GPU-49, GPU-56: a `readback` has a start value and stands outside every GPU body, and the number
+    /// after its `:delay` stands in the text. What the text shows of what it reads: a texture costs a
+    /// hint (GPU-60), and what comes of it is of a type of the library (GPU-51); of a volume, NR-78
+    /// asks it.
+    fn readbacks(&mut self, readbacks: &[usize]) {
+        if readbacks.len().saturating_mul(self.out.gpu_bodies.len()) > MOST_LOOKED_AT {
+            return self.unstated(MANY_FINDINGS);
+        }
+        let (mut wrong, mut costly) = (Vec::new(), Vec::new());
+        for &id in readbacks {
+            let Role::Prev {
+                target,
+                start,
+                delay,
+            } = self.out.roles[id]
+            else {
+                unreachable!("a readback")
+            };
+            let line = self.line(id);
+            let bodies = self.out.gpu_bodies.iter();
+            let around = bodies.filter(|body| (body.node..self.out.ends[body.node]).contains(&id));
+            let mut lines: BTreeSet<u32> = around.map(|body| body.line.unwrap_or(line)).collect();
+            if start.is_none() {
+                lines.insert(line);
+            }
+            wrong.extend(lines);
+            if delay == Some(0) {
+                wrong.push(line);
+            }
+            let read = match target {
+                Target::Name(used) => self.out.uses[used].node,
+                Target::Expression(k) | Target::Given(k) => k,
+            };
+            match self.out.shown_raster(read) {
+                Some(Dimensions::Two) => {
+                    costly.push(line);
+                    self.open(part::LIBRARY);
+                }
+                Some(Dimensions::Three) => self.open(VOLUMES),
+                _ => {}
+            }
+        }
+        self.found_in_each("E-GPU-13", &wrong);
+        self.found_in_each("W-HINWEIS-11", &costly);
     }
 
     fn has_an_output(&self) -> bool {
@@ -307,7 +361,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 let kind = self.leaf(id).map(leaf::kind);
                 kind == Some(Kind::String)
             }
-            _ => state_arises(role) || role.is_of_the_cpu(),
+            Role::Send { .. } => true,
+            _ => {
+                let endless = self.out.is_an_endless_loop(self.tree, id);
+                endless || state_arises(role) || makes_a_collection(role) || role.is_of_the_cpu()
+            }
         })
     }
 
@@ -435,6 +493,18 @@ impl<'t, 'a> Walk<'t, 'a> {
             let callees = self.calls_in(node).into_iter().map(|body| body.node);
             beside.extend(callees.filter(|&callee| seen.insert(callee)));
         }
+        let roles = self.out.roles.iter().enumerate();
+        let readbacks = roles.filter(|(_, role)| matches!(role, Role::Prev { delay: Some(_), .. }));
+        let readbacks: Vec<usize> = readbacks.map(|(id, _)| id).collect();
+        let has_one = |&node: &usize| {
+            let next = readbacks.partition_point(|&id| id < node);
+            readbacks
+                .get(next)
+                .is_some_and(|&id| id < self.out.ends[node])
+        };
+        if beside.iter().any(has_one) {
+            self.unstated(GPU_BODIES);
+        }
         self.out.beside_gpu_bodies = beside;
         self.out.gpu_bodies = found;
         if !self.out.gpu_bodies.is_empty() && self.a_branch_reads_as_a_form() {
@@ -460,7 +530,8 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Each `fn` that stands in the expression of a name which one of these bodies reads, and is not
     /// the value of the name, such as the delegate of a `generate`. The model takes that `fn` for one
-    /// the body calls, and reports there what it finds in it: strings (GPU-41) and recursion (GPU-37).
+    /// the body calls, and reports there what it finds in it: strings (GPU-41), recursion (GPU-37) and a
+    /// `readback` (GPU-49).
     fn beside(&self, bodies: Vec<usize>) -> Vec<usize> {
         // The innermost binding around each `fn`, as the nodes are numbered in reading order.
         let mut starts: Vec<(usize, usize)> = Vec::new();
@@ -553,6 +624,37 @@ impl<'t, 'a> Walk<'t, 'a> {
             .collect();
         for line in lines {
             self.out.findings.push(finding("E-GPU-06", line));
+        }
+    }
+
+    /// What no GPU body does, by its form alone: it makes no collection (GPU-29), sends nothing for each
+    /// element (GPU-36), and the text gives each of its loops a number of steps or a `:max` (GPU-43).
+    fn forms_on_the_gpu(&mut self) {
+        let at = |of: &dyn Fn(usize, &Role) -> bool| -> Vec<usize> {
+            let roles = self.out.roles.iter().enumerate();
+            roles
+                .filter(|&(id, role)| of(id, role))
+                .map(|(id, _)| id)
+                .collect()
+        };
+        let made = at(&|_, role| makes_a_collection(role));
+        // Also one that is not written as its form is.
+        let sent = at(&|id, role| match role {
+            Role::Send { .. } => true,
+            Role::Act => head_of(self.tree, id) == Some("send"),
+            _ => false,
+        });
+        let endless = at(&|id, _| self.out.is_an_endless_loop(self.tree, id));
+        for (code, nodes) in [
+            ("E-GPU-04", made),
+            ("E-GPU-12", sent),
+            ("E-SCHLEIFE-02", endless),
+        ] {
+            if self.out.is_beside_the_gpu(&nodes) {
+                self.unstated(GPU_BODIES);
+            }
+            let lines: Vec<u32> = self.out.lines_on_the_gpu(self.tree, &nodes).collect();
+            self.found_in_each(code, &lines);
         }
     }
 
@@ -704,16 +806,31 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// The same finding at each of these forms, also where two begin in one line.
     fn found_at_each(&mut self, code: &str, forms: &[usize]) {
+        let lines: Vec<u32> = forms.iter().map(|&id| self.line(id)).collect();
+        self.found_in_each(code, &lines);
+    }
+
+    /// The same finding in each of these lines, as often as it stands among them.
+    fn found_in_each(&mut self, code: &str, each: &[u32]) {
         let mut lines = HashSet::new();
-        for &id in forms {
-            let found = finding(code, self.line(id));
-            if lines.insert(found.line) {
+        for &line in each {
+            let found = finding(code, line);
+            if lines.insert(line) {
                 self.out.findings.push(found);
             } else {
                 self.out.repeated.push(found);
             }
         }
     }
+}
+
+/// Whether this makes a collection, and does not only go over one.
+fn makes_a_collection(role: &Role) -> bool {
+    let of = match role {
+        Role::Operation { of, .. } => of,
+        _ => return matches!(role, Role::List(_) | Role::Empty(_) | Role::Pool { .. }),
+    };
+    matches!(of, Operation::Append | Operation::IterateAll)
 }
 
 /// Whether state arises here itself, and not in what is called here.
@@ -755,14 +872,12 @@ fn value_of(text: &str) -> Option<Result<String, NoFloat>> {
 }
 
 impl Role {
-    /// Whether this is a form of lists, pools, ids or effects, which the engine computes on the CPU
+    /// Whether this is a form of ids, random numbers or events, which the engine computes on the CPU
     /// alone.
     pub(crate) fn is_of_the_cpu(&self) -> bool {
         match self {
-            Role::List(_) | Role::Empty(_) | Role::Operation { .. } | Role::Pool { .. } => true,
-            Role::ForEach { .. } => true,
             Role::Make(maker) => !matches!(maker, Maker::Hash | Maker::HashFloat),
-            Role::Send { .. } | Role::Read(_) | Role::Count(_) | Role::Fired(_) => true,
+            Role::Read(_) | Role::Count(_) | Role::Fired(_) => true,
             _ => false,
         }
     }
@@ -785,10 +900,45 @@ impl Scoped {
         bodies.any(|body| (body.node..self.ends[body.node]).contains(&node))
     }
 
+    /// The lines in which something at these nodes, in reading order, is found that no GPU body does:
+    /// its own in a GPU body, or that of the call there which reaches it (GPU-23, GPU-25).
+    pub(crate) fn lines_on_the_gpu(
+        &self,
+        tree: &Tree<'_>,
+        nodes: &[usize],
+    ) -> impl Iterator<Item = u32> + use<> {
+        let mut lines = BTreeSet::new();
+        for body in &self.gpu_bodies {
+            let inside = self.of_those_in(nodes, body.node);
+            match body.line {
+                Some(line) if !inside.is_empty() => {
+                    lines.insert(line);
+                }
+                Some(_) => {}
+                None => lines.extend(inside.iter().map(|&id| tree.nodes()[id].line)),
+            }
+        }
+        lines.into_iter()
+    }
+
+    /// Whether one of these nodes, in reading order, stands in a `fn` that only the model takes for one
+    /// on the GPU.
+    pub(crate) fn is_beside_the_gpu(&self, nodes: &[usize]) -> bool {
+        let mut beside = self.beside_gpu_bodies.iter();
+        beside.any(|&body| !self.of_those_in(nodes, body).is_empty())
+    }
+
+    /// Those of the nodes, in reading order, that stand in this body.
+    pub(crate) fn of_those_in<'n>(&self, nodes: &'n [usize], body: usize) -> &'n [usize] {
+        let first = nodes.partition_point(|&id| id < body);
+        let after = nodes.partition_point(|&id| id < self.ends[body]);
+        &nodes[first..after]
+    }
+
     /// What a loop on the top level starts with, where the text gives neither its number of steps nor
     /// a `:max` as a number (GPU-46); none where this is no such loop.
     pub(crate) fn start_of_a_loop(&self, tree: &Tree<'_>, id: usize) -> Option<usize> {
-        let Role::Operation { of, args, options } = &self.roles[id] else {
+        let Role::Operation { of, args, .. } = &self.roles[id] else {
             return None;
         };
         let loops = [
@@ -796,19 +946,31 @@ impl Scoped {
             Operation::IterateAll,
             Operation::IterateUntil,
         ];
-        if !loops.contains(of) {
+        if !loops.contains(of) || !self.is_an_endless_loop(tree, id) {
             return None;
+        }
+        args.first().copied().filter(|_| self.is_on_top(id))
+    }
+
+    /// Whether something is done here as often as a value says, or until one holds, and the text gives
+    /// neither that number nor a `:max` as a number.
+    fn is_an_endless_loop(&self, tree: &Tree<'_>, id: usize) -> bool {
+        let Role::Operation { of, args, options } = &self.roles[id] else {
+            return false;
+        };
+        if of.count().is_none() && *of != Operation::IterateUntil {
+            return false;
         }
         let whole = |&node: &usize| match tree.nodes()[node].item {
             Item::Leaf(text) => leaf::kind(text) == Kind::Number && !text.contains('.'),
             Item::Seq { .. } => false,
         };
         let steps = of.count().and_then(|k| args.get(k));
-        let most = options.iter().map(|(_, value)| value);
-        let fixed = steps.into_iter().chain(most).any(whole);
-        args.first()
-            .copied()
-            .filter(|_| !fixed && self.is_on_top(id))
+        let most = options
+            .iter()
+            .filter(|(word, _)| tree.leaf(*word) == Some(":max"));
+        let most = most.map(|(_, value)| value);
+        !steps.into_iter().chain(most).any(whole)
     }
 
     /// For each node, whether it stands in the body of a `for-each`.

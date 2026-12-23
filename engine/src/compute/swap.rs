@@ -16,6 +16,7 @@
 //! - [`NO_CASE`]: the question NR-40 asks which place a branch of a `match` has whose pattern does not
 //!   name one case alone.
 //! - [`SHAPES`]: the type of a cell changes (box `shapes`).
+//! - [`GPU_STATE`]: a cell holds a value on the GPU (box `gpu-state`).
 //! - [`FAULT`]: the model finds a place or a loss where the rules see none, or none where they see
 //!   one. It keeps a bit for the branches of an `if` in the body of a `fn` and of an operator without
 //!   state, where the rules know no state (FN-02, DEFOP-19), and finds no place for the latter; it
@@ -43,6 +44,9 @@ use crate::stored::SHAPES;
 const UNCLEAR: &str = "NR-60";
 const BLANK: &str = "NR-42";
 const NO_CASE: &str = "NR-40";
+
+/// The reason to stop at state on the GPU, wherever it would go.
+const GPU_STATE: &str = "gpu-state";
 
 /// One version of a swap.
 #[derive(Clone, Copy)]
@@ -386,11 +390,29 @@ pub(crate) fn carried(
             return Err(FAULT);
         }
     }
+    if holds_on_the_gpu(sides[OLD], from) {
+        return Err(GPU_STATE);
+    }
+    // The model drops what a `readback` holds, and says nothing of a loss (#387).
+    if from.holds_a_readback() {
+        return Err(FAULT);
+    }
     Ok(Carried {
         cells: swap.to,
         lost: swap.lost,
         doubtful: swap.doubtful,
         unseen: swap.unseen,
+    })
+}
+
+/// Whether a cell holds a value on the GPU.
+fn holds_on_the_gpu(side: Side<'_>, cells: &Cells) -> bool {
+    // The leaf of a name is a node that no other part of the program is.
+    let named = side.scoped.bindings.iter();
+    let named: HashMap<usize, usize> = named.map(|of| (of.name, of.expression)).collect();
+    cells.values.iter().any(|(&(_, place), column)| {
+        let node = named.get(&place).unwrap_or(&place);
+        side.checked.held_on_the_gpu.contains(node) && column.active.contains(&true)
     })
 }
 

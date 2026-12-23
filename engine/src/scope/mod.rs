@@ -95,7 +95,8 @@ pub(crate) use raster::{GPU_BODIES, RASTER_TYPES};
 pub(crate) use record::{Defined, Equality, KEYWORD_AS_VALUE, Parts, RECORD_FINDINGS};
 pub(crate) use shown::{Dimensions, Texel};
 pub(crate) use source::{declared_name, values_compute};
-use state::{CIRCLE_THROUGH_PREV, MANY_FINDINGS};
+use state::CIRCLE_THROUGH_PREV;
+pub(crate) use state::MANY_FINDINGS;
 
 /// The reason to stop where a name begins beyond ASCII and no rule says whether with a capital or a
 /// small letter (`leaf::initial`).
@@ -206,10 +207,13 @@ pub(crate) enum Role {
         otherwise: usize,
     },
     /// A `prev` (PREV-01): what it looks back at, and its start value; without one it is an
-    /// error (`E-ZUSTAND-02`).
+    /// error (`E-ZUSTAND-02`). A `readback` is state like a `prev` over an expression without a name
+    /// (GPU-54), and has a `delay`: how many ticks it looks back (GPU-55, GPU-57), 0 where the text
+    /// gives no such number (GPU-56).
     Prev {
         target: Target,
         start: Option<usize>,
+        delay: Option<usize>,
     },
     /// A `reset-when` with its condition and its body (RESET-01).
     ResetWhen { condition: usize, body: Vec<usize> },
@@ -416,6 +420,7 @@ impl Role {
                 | Role::Select(_)
                 | Role::Texel { .. }
                 | Role::Vector { .. }
+                | Role::Prev { delay: Some(_), .. }
         )
     }
 
@@ -933,6 +938,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Ok(())
             }
             "prev" => self.state_form(node, children, context),
+            "readback" => self.readback_form(node, children, context),
             "for-each" => {
                 self.each_form(node, children, context);
                 Ok(())
@@ -1034,9 +1040,12 @@ impl<'t, 'a> Walk<'t, 'a> {
                 (Role::Branch { .. }, part) if matches!(head, "draw" | "draw-strokes") => {
                     self.unstated(part);
                 }
-                (Role::Other, part @ ("draw" | "gpu")) => self.unstated(part),
-                // What a `sample` there reads, the text shows all the same (GPU-40).
-                (Role::Other, _) if head == "sample" => self.unstated(RASTER_TYPES),
+                (Role::Other, part @ "draw") => self.unstated(part),
+                // What a `sample` there reads, the text shows all the same (GPU-40), and that a
+                // `readback` has a state (GPU-54).
+                (Role::Other, _) if matches!(head, "sample" | "readback") => {
+                    self.unstated(RASTER_TYPES);
+                }
                 _ => {}
             }
         }

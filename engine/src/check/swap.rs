@@ -1,6 +1,6 @@
 //! The types of the values that cells can hold, as a swap compares them (`69-swap`, SWAP-11).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::Checker;
 use super::types::{ShapeKind, Type};
@@ -86,8 +86,8 @@ impl Written {
 
 impl Checker<'_, '_> {
     /// The type of each expression whose value a cell can hold or a name can have, or which gives an
-    /// output its type, by its node; none where it is not known.
-    pub(super) fn held(&mut self) -> HashMap<usize, Written> {
+    /// output its type, by its node; none where it is not known. And those of them that lie on the GPU.
+    pub(super) fn held(&mut self) -> (HashMap<usize, Written>, HashSet<usize>) {
         let bindings = self.scoped.bindings.iter().map(|of| of.expression);
         let roles = self.scoped.roles.iter().enumerate();
         let unnamed = roles.filter(|(_, role)| {
@@ -110,16 +110,28 @@ impl Checker<'_, '_> {
             .chain(faded)
             .chain(sent)
             .collect();
-        let mut out = HashMap::new();
+        let (mut out, mut on_the_gpu) = (HashMap::new(), HashSet::new());
         for node in nodes {
             let mut written = Written::default();
+            if self.holds_a_raster(node) {
+                on_the_gpu.insert(node);
+            }
             if let Some(of) = self.known[node].given.any_type()
                 && self.write(of, 0, &mut written).is_some()
             {
                 out.insert(node, written);
             }
         }
-        out
+        (out, on_the_gpu)
+    }
+
+    /// Whether what this expression gives is a raster or another value on the GPU, or a collection of
+    /// such.
+    fn holds_a_raster(&mut self, node: usize) -> bool {
+        self.known[node].given.any_type().is_some_and(|of| {
+            let innermost = self.types.innermost(of);
+            self.types.as_raster(innermost).is_some()
+        })
     }
 
     fn write(&mut self, of: Type, deep: usize, out: &mut Written) -> Option<()> {
@@ -140,7 +152,7 @@ impl Checker<'_, '_> {
             ShapeKind::List => "List",
             ShapeKind::Pool => "Pool",
             ShapeKind::Retained => "Retained",
-            // The engine carries no raster in a cell.
+            // No swap takes a value on the GPU over ([`Checked::held_on_the_gpu`]).
             ShapeKind::Raster(_) => return None,
         };
         out.add("(");
