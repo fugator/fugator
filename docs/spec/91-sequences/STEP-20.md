@@ -93,7 +93,7 @@ Ist ein Schritt falsch geschrieben oder dem Prüfer unbekannt, kann er der sein,
 ## Modell
 
 ```python
-def never_ends(node, facts, hole, seen=()):
+def never_ends(node, facts, hole=False, seen=()):
     """Does every way through this step come to a (stay k) or a repeat without :times, behind which nothing comes? hole is
     the answer at a step that is like a hole."""
     what = role(node, facts)
