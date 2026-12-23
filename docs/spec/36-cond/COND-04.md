@@ -11,7 +11,7 @@ implementation: "`staircase` schreibt das `cond` beim Lesen in seine Treppe um, 
 
 > `(cond (a x) (b y) … :else z)` steht für `(if a x (if b y … z))`, außer für `(entered?)` (COND-03) und die Typen (COND-06): Der erste Fall, dessen Bedingung wahr ist, gibt den Wert, und wenn keine wahr ist, der letzte.
 
-S4 des Pakets ([[ADR-0135]], Punkt P1); S3 ist [[COND-03]], S6 ist [[COND-06]].
+S4 des Pakets ([[ADR-0135]], Punkt P1). Die zwei Ausnahmen stehen in [[COND-03]] und [[COND-06]].
 
 ```fuga clean value=0.5,1.0,0.5,0.0
 (let [t (+ (prev t 0) 1)]
