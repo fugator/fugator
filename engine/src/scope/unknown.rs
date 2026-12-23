@@ -98,10 +98,22 @@ impl Walk<'_, '_> {
     pub(super) fn prev_of_unbound(
         &mut self,
         node: usize,
+        target: usize,
         name: &str,
         start: Option<usize>,
         inside: Context,
     ) -> Result<(), &'static str> {
+        // The name of a case has no value to look back at without its brackets (ENUM-02).
+        if !self.defined.contains_key(name)
+            && !self.core_names.contains(name)
+            && let Some(&builder) = self.builders.get(name)
+        {
+            let is_path = self.leaf(target) != Some(name);
+            if start.is_some() {
+                self.bare_builder(target, builder?, is_path)?;
+            }
+            return self.prev_of_unknown(node, part::UNKNOWN, start, inside);
+        }
         match self.lacks_the_binding(name) {
             part::UNKNOWN => self.prev_of_unknown(node, part::UNKNOWN, start, inside),
             lacked => Err(lacked),

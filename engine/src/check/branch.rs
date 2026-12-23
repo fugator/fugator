@@ -4,7 +4,6 @@
 use super::collections::Side;
 use super::types::Type;
 use super::{Checker, FINDINGS_ON_PREV_AND_IF, Given, NUMBER_OF_FINDINGS, Node, span, within};
-use crate::scope::COLLECTION_FINDINGS;
 
 impl Checker<'_, '_> {
     /// An `if`: the condition and the two branches, in this order.
@@ -66,15 +65,7 @@ impl Checker<'_, '_> {
             Given::Typed(t @ Type::Var(_)) => {
                 self.unify(t, Type::Bool);
             }
-            Given::Typed(t) => {
-                self.stranger(&[t]);
-                let code = self.element_code(t);
-                self.fault_on(&[t], code, line);
-                // As where the two meet otherwise (`meet`).
-                if code != "E-TYP-09" && c.applied {
-                    self.unstated(COLLECTION_FINDINGS);
-                }
-            }
+            Given::Typed(t) => self.no_element(t, c, line),
             _ => {
                 self.passed_over = true;
                 if c.given.any_type().is_some_and(|t| t != Type::Bool) {
@@ -155,7 +146,13 @@ impl Checker<'_, '_> {
                         self.types.give_up(t);
                     }
                 }
-                Given::Spoiled(x.any_type().or(y.any_type()))
+                // What is known of the two together: a number may have its type from the other.
+                let mut says_more = |t: Type| match t {
+                    Type::Number(group) => self.numbers.kind(group).is_some(),
+                    _ => true,
+                };
+                let first = x.any_type().filter(|&t| says_more(t));
+                Given::Spoiled(first.or(y.any_type()).or(x.any_type()))
             }
         }
     }

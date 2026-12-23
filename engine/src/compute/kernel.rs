@@ -389,7 +389,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.push(Step::Call(Op::Subtract, vec![x, floor]))?
             }
             // LIB-29: `(+ (* (- 1.0 w) a) (* w b))` (FADE-18).
-            (Op::Library(Head::Mix), &[a, b, w]) => {
+            (Op::Library(Head::Mix | Head::Lerp), &[a, b, w]) => {
                 let one = self.push(one)?;
                 let rest = self.push(Step::Call(Op::Subtract, vec![one, w]))?;
                 let a = self.push(Step::Call(Op::Multiply, vec![rest, a]))?;
@@ -686,13 +686,15 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::With { record, values, .. } => {
                 here(&[&[*record], &values_of(values)[..]].concat())
             }
-            Role::Match { value, .. } => match self.bodies[body].branches.get(&node) {
-                None => here(&[*value]),
-                Some(branches) => {
-                    let expressions = branches.iter().map(|branch| branch.expression);
-                    here(&expressions.collect::<Vec<_>>())
+            Role::Match { value, .. } | Role::Fade { value, .. } => {
+                match self.bodies[body].branches.get(&node) {
+                    None => here(&[*value]),
+                    Some(branches) => {
+                        let expressions = branches.iter().map(|branch| branch.expression);
+                        here(&expressions.collect::<Vec<_>>())
+                    }
                 }
-            },
+            }
             Role::Select(args) => here(args),
             Role::Texel { raster, place, .. } => here(&[*raster, *place]),
             Role::Operation { args, options, .. } => {
@@ -791,7 +793,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let condition = self.number(&condition)?;
                 self.either(condition, &then, &otherwise)?
             }
-            Role::Match { value, branches } => {
+            // Without a `:time`, which no GPU body has, an `xfade` gives the value of one branch (FADE-06,
+            // FADE-17).
+            Role::Match { value, branches }
+            | Role::Fade {
+                value, branches, ..
+            } => {
                 let value = self.given((body, *value));
                 let Some(taken) = self.bodies[body].branches.get(&node).cloned() else {
                     let Some(taken) = self.branches(body, &value, branches)? else {

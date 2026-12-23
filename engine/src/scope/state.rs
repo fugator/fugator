@@ -60,7 +60,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 None if !self.defined.contains_key(name) && Moment::of(name).is_some() => {
                     return self.state_of_a_moment(node, target, name, start, inside);
                 }
-                None => return self.prev_of_unbound(node, name, start, inside),
+                None => return self.prev_of_unbound(node, target, name, start, inside),
             },
             None => {
                 if !one_line {

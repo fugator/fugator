@@ -6,6 +6,8 @@ use std::collections::HashSet;
 
 use super::{Context, Role, Scoped, Step, Target, Walk, finding, identity};
 use crate::calls::LARGE;
+use crate::collection::Operation;
+use crate::part;
 use crate::read::{Item, Tree};
 use crate::time::{Moment, Timed};
 
@@ -100,6 +102,22 @@ fn slower(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Option<usize>> {
 /// What only the whole program shows: where the model stops for the time (box `rates`), and the
 /// hint of FN-19 at each call that has none of FN-17 (`hinted`, which takes these up, too).
 pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &mut HashSet<usize>) {
+    // How far an `xfade` goes in a tick rests on the length of that tick, too, and how much of its
+    // weight an element of a `retain` loses (FADE-31, FADE-44).
+    let rests_on_it = |role: &Role| {
+        matches!(
+            role,
+            Role::Moment(_)
+                | Role::Fade { time: Some(_), .. }
+                | Role::Operation {
+                    of: Operation::Retain,
+                    ..
+                }
+        )
+    };
+    if scoped.roles.iter().any(rests_on_it) {
+        scoped.slower = slower(tree, scoped);
+    }
     let read = |role: &Role| matches!(role, Role::Moment(_));
     let reads = scoped.roles.iter().any(read);
     if !reads && !identity::changes(tree) {
@@ -111,19 +129,20 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &mut HashSet<usi
         Role::Call { defop, .. } => scoped.defops[*defop].circle.is_some(),
         Role::Count(_) => true,
         role => role.is_over_a_collection(),
-    }) || scoped
-        .outside
-        .sources
-        .controls
-        .iter()
-        .any(|of| of.has_range);
+    }) || (0..scoped.roles.len())
+        .any(|id| scoped.is_named_as_an_operation(tree, id))
+        || scoped
+            .outside
+            .sources
+            .controls
+            .iter()
+            .any(|of| of.has_range);
     if not_small {
         scoped.open.get_or_insert(RATES);
     }
     if !reads {
         return;
     }
-    scoped.slower = slower(tree, scoped);
     let slower = &scoped.slower;
     // For each node in the body of a `fn` or a `defop`, whether it reads the length of a tick where
     // that `fn` or `defop` stands: outside the bodies of the `every-when` in it.
@@ -188,6 +207,7 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &mut HashSet<usi
         return;
     }
     let mut found = Vec::new();
+    let mut called = HashSet::new();
     for (call, role) in scoped.roles.iter().enumerate() {
         // The calls of the name that a `let` binds to it (FN-26), one finding for each (FN-21).
         let Role::Apply(used) = *role else {
@@ -199,7 +219,15 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &mut HashSet<usi
         let bound = readers.contains(&f) && scoped.roles[binding.form()].is_let();
         if bound && elsewhere && !hinted.contains(&call) {
             found.push(call);
+            called.insert(f);
         }
+    }
+    let is_reader = |f: usize| readers.contains(&f);
+    if called
+        .iter()
+        .any(|&f| identity::gives_another(scoped, f, is_reader))
+    {
+        scoped.unstated.get_or_insert(part::FAULT);
     }
     let line = |&call: &usize| finding("W-HINWEIS-03", tree.nodes()[call].line);
     scoped.repeated.extend(found.iter().map(line));

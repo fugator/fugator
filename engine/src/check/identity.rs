@@ -60,9 +60,15 @@ impl Checker<'_, '_> {
                         self.later.push(Later::Made { of, maker, line });
                     }
                     Given::Typed(of) => self.made_of(of, maker, line),
-                    _ => {
+                    given => {
                         self.passed_over = true;
                         fits = false;
+                        // Whether a value of a type that it does not take is a second finding, no
+                        // rule says.
+                        let of = given.any_type().map(|t| self.types.now(t));
+                        if of.is_some_and(|t| !matches!(t, Type::Var(_)) && !self.mixes(t)) {
+                            self.unstated(NUMBER_OF_FINDINGS);
+                        }
                     }
                 }
             }

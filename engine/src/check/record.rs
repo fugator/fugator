@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use super::later::Later;
-use super::types::{Number, Type};
+use super::types::{Number, ShapeKind, Type};
 use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN, within};
 use crate::leaf::{self, Kind};
 use crate::part::LIBRARY;
@@ -94,8 +94,8 @@ impl<'t> Checker<'t, '_> {
         }
     }
 
-    /// A value where a definition names its type.
-    fn part(&mut self, line: u32, value: usize, declared: &Declared) {
+    /// A value where a definition or a rule names its type.
+    pub(super) fn part(&mut self, line: u32, value: usize, declared: &Declared) {
         let of = self.known[value];
         let same_line = self.in_line(line, [value].into_iter());
         self.follows(of, declared);
@@ -316,7 +316,7 @@ impl<'t> Checker<'t, '_> {
     }
 
     /// The names of the fields that a field path goes through.
-    fn fields_of(&self, id: usize) -> Vec<&'t str> {
+    pub(super) fn fields_of(&self, id: usize) -> Vec<&'t str> {
         let text = self.leaf(id).expect("a field path is a leaf");
         text.split('.').skip(1).collect()
     }
@@ -362,14 +362,25 @@ impl<'t> Checker<'t, '_> {
                     });
                 }
                 Type::Unknown => return Given::Typed(Type::Unknown),
-                // The place of a texel has fields as well (RASTER-10, RASTER-11).
-                other => {
-                    path.push(name);
-                    path.reverse();
-                    return self.field_of_a_raster(other, &path).unwrap_or_else(|| {
-                        self.fault_on(&[other], "E-TYP-11", self.line(id));
-                        Given::Spoiled(None)
-                    });
+                now => {
+                    // The fields of an element of a `retain` (FADE-42, FADE-44).
+                    let element = self.types.as_retained(now);
+                    of = match (element, name) {
+                        (Some(element), "value") => element,
+                        (Some(_), "alive") => Type::Bool,
+                        (Some(_), "weight") => {
+                            Type::Number(self.numbers.group(Some(Number::Float)))
+                        }
+                        // The place of a texel has fields as well (RASTER-10, RASTER-11).
+                        _ => {
+                            path.push(name);
+                            path.reverse();
+                            return self.field_of_a_raster(now, &path).unwrap_or_else(|| {
+                                self.fault_on(&[now], "E-TYP-11", self.line(id));
+                                Given::Spoiled(None)
+                            });
+                        }
+                    };
                 }
             }
         }
@@ -406,11 +417,16 @@ impl<'t> Checker<'t, '_> {
     /// Whether values of this type have `=` or, for `less`, `<`, as far as the type is known.
     pub(super) fn compares(&mut self, t: Type, less: bool) -> bool {
         match self.types.now(t) {
-            Type::Made(_) => !self.types.is_function(t),
+            Type::Made(of) => !matches!(
+                self.types.shapes[of].kind,
+                ShapeKind::Function | ShapeKind::Retained
+            ),
             Type::Vector { .. } => !less,
             Type::Defined(of) => {
                 !less && self.scoped.has_equality(&Declared::Named(of)) == Equality::Has
             }
+            // ID-01.
+            Type::Id => !less,
             _ => true,
         }
     }

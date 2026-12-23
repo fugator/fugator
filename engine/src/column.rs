@@ -711,9 +711,15 @@ impl Data {
                 let payload = payload.iter().map(|of| Data::of(of, lanes, types));
                 Data::case(names, case, payload.collect(), lanes)
             }
-            Value::List(_) | Value::Pool(_) => {
-                unreachable!("the checker stops at a collection in a message")
+            Value::List(values) => {
+                let elements: Vec<Data> = values.iter().map(|of| Data::of(of, 1, types)).collect();
+                let pieces: Vec<Piece<'_>> = elements.iter().map(|of| (of, 0, 1)).collect();
+                Data::List(Lists {
+                    spans: vec![(0, elements.len()); lanes],
+                    of: Rc::new(Data::joined(&pieces)),
+                })
             }
+            Value::Pool(_) => unreachable!("a port or a `Stored` has no pool"),
             Value::Size(_) | Value::Raster { .. } => {
                 unreachable!("the engine stops at a raster in a message")
             }
@@ -806,6 +812,14 @@ impl Data {
     pub(crate) fn cases(&self) -> Option<&[usize]> {
         match self {
             Data::Case(of) => Some(&of.case),
+            _ => None,
+        }
+    }
+
+    /// The names of an enum and its cases, where these are its values.
+    pub(crate) fn names_of_cases(&self) -> Option<&Rc<Names>> {
+        match self {
+            Data::Case(of) => Some(&of.names),
             _ => None,
         }
     }
@@ -912,7 +926,7 @@ impl Data {
     /// takes the other one where its own is missing: it does not compute, and its value has no
     /// meaning. Where all lanes take one of the two, the parts of a value stay the shared ones they
     /// are.
-    fn select(condition: &[bool], a: &Data, b: &Data) -> Data {
+    pub(crate) fn select(condition: &[bool], a: &Data, b: &Data) -> Data {
         fn pick<T: Clone>(condition: &[bool], a: &[T], b: &[T]) -> Vec<T> {
             let lanes = condition.iter().zip(a.iter().zip(b));
             lanes

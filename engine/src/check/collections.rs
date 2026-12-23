@@ -117,6 +117,9 @@ impl Checker<'_, '_> {
         }
         self.beside_a_unit(x, y);
         self.inside(a, b, (x, y), wanted.by_itself && got.by_itself);
+        // Whether an empty list beside the finding needs a type of its own, no rule says.
+        self.types.spoil(a);
+        self.types.spoil(b);
         false
     }
 
@@ -265,6 +268,9 @@ impl Checker<'_, '_> {
         for &other in &others {
             if !self.alike(Some(element), other) || !self.alike(others[0], other) {
                 self.unstated(NUMBER_OF_FINDINGS);
+            } else if let Some(other) = other {
+                // What the list is compared with later is compared with this one, too.
+                self.unify(element, other);
             }
         }
         Self::typed_as(&mut node, so_far);
@@ -444,6 +450,23 @@ impl Checker<'_, '_> {
             });
         }
         let function = self.types.is_function(got);
+        // Whether a form with branches or a context that gives something else is a finding of its own
+        // too, where a function is expected of it (FN-29), no rule says.
+        let mut last = k;
+        while let Role::Body { body, .. } = &self.scoped.roles[last] {
+            last = *body.last().expect("a body has an expression");
+        }
+        let is_form = matches!(
+            self.scoped.roles[last],
+            Role::If { .. }
+                | Role::Match { .. }
+                | Role::Fade { .. }
+                | Role::EveryWhen { .. }
+                | Role::ResetWhen { .. }
+        );
+        if is_form && !function {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
         if !missing.is_empty() && function {
             // Beside another finding, whether that of a function is one that follows from it, no
             // rule says.
@@ -478,6 +501,31 @@ impl Checker<'_, '_> {
         let code = self.misfit_code(wanted, got);
         self.fault_on(&[x, y], code, line);
         self.beside_a_unit(x, y);
+        // Whether a collection beside an element, as what the function takes or gives, has the code
+        // of the two (COLL-03) or that of the functions, no rule says.
+        if function && self.types.is_collection(x) != self.types.is_collection(y) {
+            self.unstated(COLLECTION_FINDINGS);
+        }
+        // Nor where more than one of its types differ, of which one has another code; and what the
+        // function does with a function that it does not expect can have a finding of its own.
+        if let (Some((wanted, wants)), Some((got, gives))) =
+            (self.types.as_function(wanted), self.types.as_function(got))
+            && wanted.len() == got.len()
+        {
+            let (wanted, got) = (wanted.to_vec(), got.to_vec());
+            let pairs = wanted.into_iter().zip(got).chain([(wants, gives)]);
+            for (wanted, got) in pairs {
+                let Some((x, y)) = self.clash(wanted, got) else {
+                    continue;
+                };
+                if self.types.is_collection(x) != self.types.is_collection(y) {
+                    self.unstated(COLLECTION_FINDINGS);
+                }
+                if self.types.is_function(x) || self.types.is_function(y) {
+                    self.unstated(NUMBER_OF_FINDINGS);
+                }
+            }
+        }
         // Whether a function that it gives where none is expected is also a finding of the form that
         // stands there (FN-29), no rule says.
         let gives = self.types.as_function(got).map(|(_, result)| result);
@@ -528,10 +576,13 @@ impl Checker<'_, '_> {
             return node;
         }
         let mut node = self.over(&parts);
-        let word = of.option();
-        let option = |&&(k, _): &&(usize, usize)| self.tree.leaf(k) == word;
-        let option = options.iter().find(option).map(|&(_, value)| value);
-        let unknown = options.len() > usize::from(option.is_some());
+        let given = |word: &&'static str| {
+            let of_the_word = |&&(k, _): &&(usize, usize)| self.tree.leaf(k) == Some(*word);
+            options.iter().find(of_the_word).map(|&(_, value)| value)
+        };
+        let given: Vec<Option<usize>> = of.options().iter().map(given).collect();
+        let option = given.first().copied().flatten();
+        let unknown = options.len() > given.iter().flatten().count();
         if of == Operation::Sum {
             self.sum_or_else(args, options);
         }
@@ -544,7 +595,8 @@ impl Checker<'_, '_> {
             node.given = Given::Spoiled(None);
             return self.one_line(node, line, &parts);
         }
-        let fits = args.len() == of.takes() && !unknown;
+        let missing = of.needs_all() && given.contains(&None);
+        let fits = args.len() == of.takes() && !unknown && !missing;
         if !fits && !extra {
             self.fault("E-AUFRUF-01", line);
         }
@@ -567,7 +619,7 @@ impl Checker<'_, '_> {
             }
         }
         let faults = self.faults.len();
-        let gives = self.operation(id, of, args, option, &mut node);
+        let gives = self.operation(id, of, args, &given, &mut node);
         // What `filter` gives, it goes over; the others here have a type of their own.
         let own = matches!(
             of,
@@ -586,6 +638,11 @@ impl Checker<'_, '_> {
             }
             // Nor what is found on an argument that has no place.
             if parts.iter().any(|&k| self.known[k].flawed) {
+                self.unstated(NUMBER_OF_FINDINGS);
+            }
+            // Nor whether a function where the value to start with stands is what the call gives.
+            let first = args.first().and_then(|&k| self.known[k].given.any_type());
+            if first.is_some_and(|of| self.types.is_function(of)) {
                 self.unstated(NUMBER_OF_FINDINGS);
             }
         }
@@ -723,13 +780,14 @@ impl Checker<'_, '_> {
         id: usize,
         of: Operation,
         args: &[usize],
-        option: Option<usize>,
+        options: &[Option<usize>],
         node: &mut Node,
     ) -> Option<Type> {
         let line = self.line(id);
         let arg = |checker: &Self, k: usize| args.get(k).map(|&k| checker.known[k]);
         let (a, b, c) = (arg(self, 0), arg(self, 1), arg(self, 2));
-        let (option_at, option) = (option, option.map(|k| self.known[k]));
+        let option_at = options.first().copied().flatten();
+        let option = option_at.map(|k| self.known[k]);
         let int = Type::Number(self.numbers.group(Some(Number::Int)));
         match of {
             Operation::Range => {
@@ -773,6 +831,45 @@ impl Checker<'_, '_> {
                 }
                 a.given.any_type()
             }
+            Operation::Retain => {
+                let Some(a) = a else {
+                    // Whether its value has a type without a list, no rule says.
+                    self.unstated(NUMBER_OF_FINDINGS);
+                    return None;
+                };
+                Self::typed_as(node, a);
+                // A pool is no list, and what has no type yet is one (FADE-42).
+                let no_list = match self.now(a.given) {
+                    Given::Typed(t) => match self.types.as_collection(t) {
+                        Some((ShapeKind::Pool, _)) => true,
+                        _ => matches!(t, Type::Var(_)),
+                    },
+                    _ => false,
+                };
+                if no_list {
+                    let element = self.types.var(line);
+                    let list = self.types.collection(ShapeKind::List, element);
+                    if !self.takes(line, list, a) {
+                        self.types.give_up(element);
+                    }
+                }
+                let element = self.element(line, a).given;
+                if let Some(Some(key)) = options.first() {
+                    let of = self.types.var(line);
+                    self.delegate(id, &[element], Given::Typed(of), *key, &[a]);
+                    // FN-27, FADE-48.
+                    let given = Given::Typed(of);
+                    self.no_function(given, a.named, "E-FUNKTION-03", line);
+                    self.later.push(Later::Key { of, line });
+                }
+                if let Some(Some(time)) = options.get(1) {
+                    let float = Type::Number(self.numbers.group(Some(Number::Float)));
+                    self.takes(self.line(*time), float, self.known[*time]);
+                }
+                self.no_function(element, a.named, "E-FUNKTION-03", line);
+                let element = element.any_type()?;
+                Some(self.types.retained(element))
+            }
             Operation::Fold => {
                 let a = self.brought(a?);
                 Self::typed_as(node, a);
@@ -800,29 +897,32 @@ impl Checker<'_, '_> {
                     Operation::IterateAll => self.types.collection(ShapeKind::List, start),
                     _ => start,
                 });
-                let Some(b) = b else {
-                    return alone;
-                };
+                let complete = c.is_some();
                 if of == Operation::IterateUntil {
-                    self.delegate(id, &[a.given, index], a.given, args[1], &[a]);
-                    if c.is_none() {
-                        return alone;
+                    if b.is_some() {
+                        self.delegate(id, &[a.given, index], a.given, args[1], &[a]);
                     }
-                    let state = match a.given {
-                        Given::Typed(of) => Given::Typed(self.type_of_parts(&args[..2], of)),
-                        given => given,
-                    };
-                    let ends = self.ends_with(args[2]);
-                    self.delegate(id, &[state], ends, args[2], &[a]);
+                    if complete {
+                        let state = match a.given {
+                            Given::Typed(of) => Given::Typed(self.type_of_parts(&args[..2], of)),
+                            given => given,
+                        };
+                        let ends = self.ends_with(args[2]);
+                        self.delegate(id, &[state], ends, args[2], &[a]);
+                    }
                 } else {
-                    self.takes_a_count(line, int, args[1], b);
-                    if c.is_none() {
-                        return alone;
+                    if let Some(b) = b {
+                        self.takes_a_count(line, int, args[1], b);
                     }
-                    self.delegate(id, &[a.given, index], a.given, args[2], &[a]);
+                    if complete {
+                        self.delegate(id, &[a.given, index], a.given, args[2], &[a]);
+                    }
                 }
                 if let Some((k, option)) = option_at.zip(option) {
                     self.takes_a_count(line, int, k, option);
+                }
+                if !complete {
+                    return alone;
                 }
                 let start = a.given.any_type();
                 node.anchor = self.kind_of(start);
@@ -865,12 +965,6 @@ impl Checker<'_, '_> {
                     _ => false,
                 };
                 let group = self.numbers.unsettled();
-                // There is a finding on what gave it no type already.
-                if let Some(Type::Var(v)) = element.given.any_type().map(|t| self.types.now(t))
-                    && self.types.vars[v].spoiled
-                {
-                    self.numbers.settle(group);
-                }
                 let number = Type::Number(group);
                 let of = element.given.any_type();
                 let unknown = of.is_some_and(|of| self.met_unknown(of));
@@ -928,7 +1022,7 @@ impl Checker<'_, '_> {
     }
 
     /// Whether something else has to fix the type of this expression, or a part of it.
-    fn is_open(&mut self, of: Node) -> bool {
+    pub(super) fn is_open(&mut self, of: Node) -> bool {
         let of = of.given.any_type();
         of.is_some_and(|t| self.types.is_open(t))
     }

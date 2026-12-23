@@ -277,6 +277,25 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// Whether the texels of a raster are of these numbers and nothing says which they are. Without a
+    /// signature of its form the model has no type of number for them, not even that of a literal
+    /// (NUM-08).
+    pub(super) fn is_open_in_a_texel(&mut self, group: usize) -> bool {
+        if self.numbers.kind(group).is_some() {
+            return false;
+        }
+        let root = self.numbers.root(group);
+        self.types.visited += self.types.shapes.len();
+        (0..self.types.shapes.len()).any(|shape| {
+            let of = &self.types.shapes[shape];
+            let texel = match (of.kind, &of.parts[..]) {
+                (ShapeKind::Raster(_), &[texel]) => self.types.now(texel),
+                _ => return false,
+            };
+            matches!(texel, Type::Number(of) if self.numbers.root(of) == root)
+        })
+    }
+
     pub(super) fn is_raster(&mut self, of: Type) -> bool {
         let of = self.types.now(of);
         self.types.as_raster(of).is_some()

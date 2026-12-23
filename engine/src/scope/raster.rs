@@ -26,6 +26,7 @@ use crate::collection::Operation;
 use crate::effect::head_of;
 use crate::identity::Maker;
 use crate::leaf::{self, Kind};
+use crate::module;
 use crate::op::Op;
 use crate::part;
 use crate::read::{Item, Node, Tree};
@@ -506,6 +507,25 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         self.out.beside_gpu_bodies = beside;
         self.out.gpu_bodies = found;
+        if !self.out.gpu_bodies.is_empty() && self.a_branch_reads_as_a_form() {
+            self.unstated(GPU_BODIES);
+        }
+    }
+
+    /// Whether a word of Fuga stands at the head of a branch, or of a bracket in its pattern. The model
+    /// takes these brackets for calls, and finds in a GPU body what such a call must not do there
+    /// (GPU-29, GPU-36), although nothing calls it.
+    fn a_branch_reads_as_a_form(&self) -> bool {
+        let is_form = |node: usize| {
+            let head = self.tree.head(node);
+            head.is_some_and(|word| word.starts_with(char::is_lowercase) && module::is_given(word))
+        };
+        let roles = self.out.roles.iter().enumerate();
+        let mut branches = roles.filter(|(_, role)| matches!(role, Role::Branch { .. }));
+        branches.any(|(id, _)| {
+            let pattern = self.call_of(id).and_then(|parts| parts.first());
+            is_form(id) || pattern.is_some_and(|&of| (of..self.out.ends[of]).any(is_form))
+        })
     }
 
     /// Each `fn` that stands in the expression of a name which one of these bodies reads, and is not
@@ -696,7 +716,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 },
                 _ => None,
             };
-            let most = options.iter().filter(|_| of.option() == Some(":max"));
+            let most = options.iter().filter(|_| of.options().contains(&":max"));
             let most = most.filter(|&&(word, _)| self.leaf(word) == Some(":max"));
             let mut counts = count.into_iter().chain(ends);
             let counted = counts.any(|k| self.out.shown_on_the_gpu(k).is_some())
@@ -777,7 +797,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             let mut inside = node..self.out.ends[node];
             inside.any(|k| self.tree.head(k).is_some_and(|head| of.contains(&head)))
         };
-        if heads(&["if", "reset-when", "every-when"])
+        if heads(&["if", "when", "reset-when", "every-when", "match"])
             && heads(&["generate", "select", "texel", "sample"])
         {
             self.unstated(GPU_BODIES);

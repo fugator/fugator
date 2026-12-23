@@ -7,6 +7,7 @@
 
 use std::collections::HashSet;
 
+use super::effect::Place;
 use super::names::circles;
 use super::raster::GPU_BODIES;
 use super::state::MOST_IN_STARTS;
@@ -32,6 +33,11 @@ pub(super) struct Named {
 
 impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn name_of_defop(&mut self, node: usize, context: Context) {
+        self.out.effects.names.push(Place {
+            node,
+            in_fn: !self.fns.is_empty(),
+            in_start: !self.starts.is_empty(),
+        });
         if self.starts.len() + self.fns.len() > MOST_IN_STARTS - self.in_fns {
             self.unstated(MANY_FINDINGS);
             return;
@@ -111,7 +117,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                         target: Target::Given(_),
                         ..
                     } => {}
-                    Role::Prev { .. } | Role::EveryWhen { .. } | Role::Pulse(_) => cells = true,
+                    Role::Prev { .. } | Role::EveryWhen { .. } => cells = true,
+                    ref role if role.cells() > 0 => cells = true,
                     Role::Fn { branch, .. } => around.push((node, branch.or(outside))),
                     // DEFOP-19: in an own branch it is state, also behind a `fn` (FN-02).
                     Role::Entered { branch, .. } => {
@@ -278,7 +285,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             let node = defops[defop].node;
             for role in &self.out.roles[node..self.out.ends[node]] {
                 match *role {
-                    Role::Read(_) | Role::Fired(_) | Role::Moment(_) => {}
+                    Role::Read(_) | Role::Fired(_) | Role::Moment(_) | Role::Content { .. } => {}
                     Role::Make(maker) if maker.reads_its_place() => {}
                     Role::Call { defop, .. } | Role::Bare { defop, .. } => {
                         if !std::mem::replace(&mut seen[defop], true) {
@@ -337,7 +344,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                         true
                     }
                     Role::Prev { target, .. } => !matches!(target, Target::Given(_)),
-                    Role::Pulse(_) => true,
                     Role::Fn { branch, .. } => {
                         around.push((node, branch.or(outside)));
                         false
@@ -375,7 +381,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                     }
                     _ => false,
                 };
-                if impure {
+                // An `xfade` can hold two cells.
+                for _ in 0..usize::from(impure) + self.out.roles[node].cells() {
                     let line = self.line(node);
                     found.extend(defop.pure.then_some(("E-REIN-06", line)));
                     found.extend(recursive.then_some(("E-REKURSION-01", line)));

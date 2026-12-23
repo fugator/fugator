@@ -258,6 +258,8 @@ const WHOLE: &[&str] = &[
      (match f ((A x n) (* x (float n))) ((B y) (- y p.uvw.x)) ((C) 9.0))))))",
     "(defenum E (A Float) (B)) (generate (vox 5 1 1) (fn [p] (let [f (if (< p.px.x 2) (A p.uvw.x) (B)) \
      g (if (< p.px.x 3) f (A 0.5))] (if (= g f) 1 (if (= g (A 0.5)) 2 3)))))",
+    "(defenum E (A Float) (B)) (let [t (+ (prev t 0) 1)] (generate (vox 5 1 1) (fn [p] \
+     (+ (xfade (if (< p.px.x t) (A p.uvw.x) (B)) ((B) 0.25) ((A x) (- 0.5 x))) (lerp p.uvw.x 1.0 0.3)))))",
     "(defenum E (A Float) (B)) (generate (vox 5 1 1) (fn [p] (match (if (< p.px.x 2) (A p.uvw.x) (B)) \
      ((A x) x) (_ (/ 1.0 (- p.uvw.x 0.1))))))",
     "(defenum E (A) (B)) (defenum F (O E Float) (N)) (generate (vox 5 1 1) (fn [p] \

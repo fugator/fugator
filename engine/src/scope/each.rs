@@ -218,10 +218,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                     delay: None,
                     ..
                 } => self.out.bindings[self.out.uses[*used].binding].form() + 1,
-                Role::Prev { .. }
-                | Role::EveryWhen { .. }
-                | Role::Pulse(_)
-                | Role::Entered { .. } => usize::MAX,
+                Role::Prev { .. } | Role::EveryWhen { .. } | Role::Entered { .. } => usize::MAX,
+                role if role.cells() > 0 => usize::MAX,
                 Role::Call { defop, .. }
                     if defops[*defop].stateful || defops[*defop].reads_itself =>
                 {
