@@ -336,7 +336,6 @@ def hint_for_time(facts):
     for hints in ways:
         for call, _, found in hints(facts, lambda part: time_where_it_stands(part, facts, pure), bodies_between):
             if call not in there:
-                there.add(call)
                 yield found
 ```
 

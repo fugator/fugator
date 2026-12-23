@@ -533,9 +533,7 @@ def hints_at_passing(facts, reads, between):
 
 @rule('FN-24')
 def hint_at_passing_call(facts):
-    way = lambda part: bit_it_reads(part, facts), contexts_between
-    there = {call for call, *_ in hints_at_names(facts, *way)}      # where a hint stands already (FN-16, FIND-06)
-    return [found for call, _, found in hints_at_passing(facts, *way) if call not in there]
+    return [found for *_, found in hints_at_passing(facts, lambda part: bit_it_reads(part, facts), contexts_between)]
 ```
 
 ## Die Pipe
