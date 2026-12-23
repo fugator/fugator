@@ -18,6 +18,7 @@ use super::{
 };
 use crate::Finding;
 use crate::leaf::{self, Kind};
+use crate::port;
 use crate::read::{Item, Tree};
 use crate::scope::{FN_FINDINGS, Role, Scoped, Target};
 
@@ -37,7 +38,7 @@ impl Checker<'_, '_> {
         // once every expression has its type.
         let target_node = match target {
             Target::Name(used) => self.scoped.uses[used].node,
-            Target::Expression(k) => k,
+            Target::Expression(k) | Target::Given(k) => k,
         };
         let mut node = Node {
             given: Given::Spoiled(None),
@@ -73,8 +74,14 @@ impl Checker<'_, '_> {
             self.numbers.fix_int(group);
             node.anchor = self.numbers.kind(group);
         }
-        self.cells.push(id);
+        // What stands in the head of an island the model does not type.
+        if !self.scoped.is_in_a_head(id) {
+            self.cells.push(id);
+        }
         if let Given::Typed(of) = node.given {
+            if matches!(of, Type::Events(_)) {
+                self.open.get_or_insert(port::CARRIED);
+            }
             let code = "E-FUNKTION-02";
             self.later.push(Later::NoFunction { of, code, line });
         }
@@ -91,7 +98,9 @@ impl Checker<'_, '_> {
             && self.functions.in_fn[id]
             && !matches!(target, Target::Name(used) if self.scoped.uses[used].forward)
         {
-            self.cells.pop();
+            if self.cells.last() == Some(&id) {
+                self.cells.pop();
+            }
             self.written(id);
         }
     }
@@ -123,7 +132,7 @@ impl Checker<'_, '_> {
         let line = nodes[id].line;
         let (mut cell, of) = (self.known[id], self.known[start]);
         let (written, target_node) = match target {
-            Target::Expression(k) => (self.known[k], k),
+            Target::Expression(k) | Target::Given(k) => (self.known[k], k),
             Target::Name(used) => {
                 let used = &scoped.uses[used];
                 let expression = scoped.bindings[used.binding].expression;
@@ -148,6 +157,7 @@ impl Checker<'_, '_> {
         let before = self.faults.len();
         if let Item::Leaf(text) = nodes[target_node].item
             && leaf::kind(text) == Kind::FieldPath
+            && !matches!(target, Target::Given(_))
         {
             match written.given {
                 Given::Typed(Type::Defined(_) | Type::Var(_)) => self.unstated(PREV_OF_A_FIELD),

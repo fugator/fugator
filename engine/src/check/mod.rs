@@ -5,6 +5,7 @@
 //!
 //! - [`literal`]: leaves that are values;
 //! - [`operators`]: calls of the eight operators (`20-expressions`);
+//! - [`library`]: calls of the names of the library over single numbers and `Bool` (`73-library`);
 //! - [`names`]: names, `let` and `do` (`30-names`);
 //! - [`branch`]: `if` (`35-if`);
 //! - [`state`]: `prev` and its cell (`40-state`);
@@ -14,6 +15,11 @@
 //! - [`interface`]: type variables and the interfaces they need (`59-interfaces`);
 //! - [`record`]: what builds a record or an enum, field paths and `with` (`56-records`);
 //! - [`matching`]: `match` (`58-match`);
+//! - [`effect`]: `send`, `(nothing)` and `when` (`62-effects`);
+//! - [`island`] and [`port`]: `defisland`, readers of ports and events (`60-islands`, `61-ports`);
+//! - [`source`]: Controls, triggers and `fired?` (`72-sources`);
+//! - [`time`]: times, `seconds` and `cycle` (`74-time`);
+//! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
 //! - [`types`]: the types themselves, and how two become one;
 //! - [`later`]: what can only be told once every type that is fixed is known.
 //!
@@ -53,31 +59,39 @@
 
 mod branch;
 mod defop;
+mod effect;
 mod function;
+mod identity;
 mod interface;
+mod island;
 mod later;
+mod library;
 mod literal;
 mod matching;
 mod names;
 mod operators;
+mod port;
 mod record;
 mod renew;
+mod source;
 mod state;
+mod time;
 mod types;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::Finding;
+use crate::port::Element;
 use crate::read::{Item, Tree};
-use crate::scope::{
-    CIRCLE, Declared, FN_FINDINGS, MATCH_ENTRY, NAMES, RECORD_FINDINGS, Role, Scoped,
-};
+use crate::scope::{CIRCLE, Declared, FN_FINDINGS, NAMES, RECORD_FINDINGS, Role, Scoped};
+use effect::Sent;
 use function::Functions;
 use later::Later;
 use renew::RENEWED_CODE;
 use types::{MOST_VISITED, Number, Numbers, Type, Types};
 
 pub(crate) use literal::NON_FINITE;
+pub(crate) use port::check;
 pub(crate) use renew::RENEWED;
 pub(crate) use types::LARGE_TYPES;
 
@@ -105,9 +119,14 @@ pub(crate) struct Checked {
     /// Why the program cannot be computed although it has no error.
     pub(crate) open: Option<&'static str>,
     pub(crate) typed: Typed,
+    /// For what each `send` sends its type, and whether the model sees it.
+    sent: HashMap<usize, (Element, bool)>,
+    /// For each output of the program the type of its values, and whether the model sees it.
+    pub(crate) elements: Vec<(Element, bool)>,
 }
 
 /// What a tick needs to know of the types.
+#[derive(PartialEq)]
 pub(crate) struct Typed {
     /// For each node, whether it is a number literal of type `Float` (NUM-08, NUM-09).
     pub(crate) floats: Vec<bool>,
@@ -223,6 +242,9 @@ struct Checker<'t, 'a> {
     /// The line in which every expression of the program stands, if it is one; the definitions of
     /// records, enums and interfaces hold none.
     one_line: Option<u32>,
+    /// For each output of the program the type of its values, where the program is checked with them
+    /// ([`port`]).
+    ports: Option<&'t [(Element, bool)]>,
     /// What the whole program says about its functions before any type is known.
     functions: Functions,
     /// For each node, and for the end, how many nodes before it begin in another line than the
@@ -240,13 +262,18 @@ struct Checker<'t, 'a> {
     cells: Vec<usize>,
     /// For the expression of a binding that is a function, its type before any use.
     own: HashMap<usize, Type>,
+    /// What is sent, as far as it is known.
+    sent: Sent<'a>,
     /// The number literals without a point: each may become a `Float` (NUM-08).
     pointless: Vec<(usize, &'a str, usize)>,
     floats: Vec<bool>,
     fixed: HashMap<usize, Vec<Declared>>,
+    /// The calls with an argument for a type variable of which the checker does not know the type of
+    /// a port.
+    unseen: HashSet<usize>,
     /// The type variables whose definition lacks an interface in its `:where`, each with that
     /// interface.
-    missing: HashSet<(usize, usize)>,
+    missing: HashSet<(usize, Option<usize>)>,
     /// The findings that need no types.
     findings: Vec<Finding>,
     /// The findings of the types, as often as they come.
@@ -258,6 +285,8 @@ struct Checker<'t, 'a> {
     /// The type of the result of each `fn` whose last expression has a finding, and the type that
     /// expression has by itself.
     lost: Vec<(Type, Type)>,
+    /// What it keeps of the calls of the library.
+    library: library::Seen,
     /// Whether a cell gave its type to what a call of the value of a name brings.
     fixed_by_a_cell: bool,
     /// The `with` over a number, which is no record.
@@ -266,6 +295,8 @@ struct Checker<'t, 'a> {
     refused: HashSet<usize>,
     /// Whether an operator was passed over because an argument has no type.
     passed_over: bool,
+    /// The types that met one that is not known: the model does not see to the end what they are.
+    beside: Vec<Type>,
     /// How many of the faults cannot reach a name or a cell: those of calling the value of a
     /// name, and those in an expression with no name and no `prev` in it.
     apart: usize,
@@ -273,12 +304,14 @@ struct Checker<'t, 'a> {
     open: Option<&'static str>,
 }
 
-/// Checks a program of which the engine lacks no part (`scope::resolve`).
-pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
+/// Checks a program of which the engine lacks no part (`scope::resolve`), with the types of the
+/// values of its ports where they are given.
+fn check_with(tree: &Tree<'_>, scoped: &Scoped, ports: Option<&[(Element, bool)]>) -> Checked {
     let mut checker = Checker {
         tree,
         scoped,
         one_line: line_of_all(tree, scoped),
+        ports,
         functions: Functions::of(tree, scoped),
         breaks: before_each(tree.nodes().len(), |id| {
             id > 0 && tree.nodes()[id].line != tree.nodes()[id - 1].line
@@ -290,19 +323,23 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         unsettled: Vec::new(),
         cells: Vec::new(),
         own: HashMap::new(),
+        sent: Sent::default(),
         pointless: Vec::new(),
         floats: vec![false; tree.nodes().len()],
         fixed: HashMap::new(),
+        unseen: HashSet::new(),
         missing: HashSet::new(),
         findings: scoped.findings.clone(),
         faults: Vec::new(),
         torn: Vec::new(),
         clashed: Vec::new(),
         lost: Vec::new(),
+        library: library::Seen::default(),
         fixed_by_a_cell: false,
         with_a_number: BTreeSet::new(),
         refused: HashSet::new(),
         passed_over: false,
+        beside: Vec::new(),
         apart: 0,
         unstated: scoped.unstated,
         open: None,
@@ -323,11 +360,12 @@ impl Checker<'_, '_> {
         for id in defaults.chain(others.filter(|&id| !scoped.is_default(id))) {
             let before = self.faults.len();
             let mut node = self.node(id);
+            self.in_a_head(id, before);
             // A body counts those of its own in `unit_before_last`.
             let apart = match self.scoped.roles[id] {
                 // The type of a parameter may reach the start value of a `prev` given to it.
                 Role::Apply(_) => !self.functions.holds_a_prev(self.scoped, id),
-                Role::Param(_) | Role::Defop(_) => false,
+                Role::Param(_) | Role::Defop(_) | Role::Island(_) => false,
                 Role::Body { .. } | Role::ResetWhen { .. } | Role::EveryWhen { .. } => false,
                 _ => node.names.is_none(),
             };
@@ -375,6 +413,11 @@ impl Checker<'_, '_> {
                 condition,
                 then,
                 otherwise,
+            } if otherwise < condition => self.check_when(*condition, *then),
+            Role::If {
+                condition,
+                then,
+                otherwise,
             } => self.check_if(id, [*condition, *then, *otherwise]),
             Role::Match { value, branches } => self.check_match(id, *value, branches),
             Role::Branch { value, pattern, .. } => self.check_pattern(*value, *pattern),
@@ -403,7 +446,39 @@ impl Checker<'_, '_> {
                 values,
                 paired,
             } => self.check_with(id, *record, values, *paired),
+            Role::Nothing | Role::Act | Role::Send { .. } => self.check_act(id),
+            Role::Island(island) => self.check_island(*island),
+            Role::Read(read) => self.check_read(id, *read),
+            Role::Count(of) => self.check_count(*of),
+            Role::Source(control) => self.check_source(*control),
+            Role::Fired(_) => self.check_fired(),
+            Role::Moment(moment) => self.check_moment(id, *moment),
+            Role::Timed(timed) => self.check_timed(id, *timed),
+            Role::Make(maker) => self.check_made(id, *maker),
         }
+    }
+
+    /// The arguments of a call of a name that the language gives, what they bring into the call, and
+    /// whether all of it stands in one line.
+    fn parts_of(&mut self, id: usize) -> (Vec<Node>, Node, bool) {
+        let nodes = self.tree.nodes();
+        let Item::Seq { children, .. } = &nodes[id].item else {
+            unreachable!("a call is a bracket")
+        };
+        let args: Vec<Node> = children[1..].iter().map(|&k| self.known[k]).collect();
+        if args.iter().any(|arg| arg.tainted) {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
+        let line = nodes[id].line;
+        let mut all = UNSEEN;
+        for &arg in &args {
+            all.take(arg);
+        }
+        all.chained |= all.deep;
+        all.deep = false;
+        let same_line =
+            children[1..].iter().all(|&k| nodes[k].line == line) && within(all.names, line);
+        (args, all, same_line)
     }
 
     /// What can only be told once the walk has seen every expression. The order counts: a
@@ -417,6 +492,7 @@ impl Checker<'_, '_> {
         self.two_starts();
         self.calls_in_starts();
         self.written_at_last();
+        let before = self.faults.len();
         self.solve();
         self.lost_results();
         self.open_types();
@@ -432,12 +508,14 @@ impl Checker<'_, '_> {
         }
         self.ambiguous_names();
         self.without_a_start();
+        self.library_beside();
         self.clashes_with_names();
         self.two_types();
         self.findings_on_calls();
         if self.scoped.wrong_instances && !self.faults.is_empty() {
             self.unstated(RECORD_FINDINGS);
         }
+        self.late_in_a_head(before);
     }
 
     /// Every finding, and why the program may not be computed.
@@ -460,6 +538,9 @@ impl Checker<'_, '_> {
         self.findings
             .sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
         let wrong = self.findings.iter().any(Finding::is_error);
+        if !wrong && let Some(open) = self.scoped.open.or_else(|| self.functions_sent()) {
+            self.open.get_or_insert(open);
+        }
         // Whether `main` may give a function, the question NR-93 asks.
         if !wrong
             && let Some(&last) = self.scoped.main(self.tree).last()
@@ -468,18 +549,8 @@ impl Checker<'_, '_> {
         {
             self.open = Some(MAIN_FUNCTION);
         }
-        // A box of the model at which a program without an error stops: which findings the model
-        // has given by then, no rule says.
-        if !wrong && let Some(boxed) = self.scoped.boxed {
-            self.findings.clear();
-            self.open = Some(boxed);
-        }
-        // Beside an error, the rules on the bit of a branch in a start value or a `fn` may speak
-        // of a branch of a `match`, too; the model reads only those of an `if`.
-        if wrong && self.scoped.boxed == Some(MATCH_ENTRY) {
-            self.unstated(RECORD_FINDINGS);
-        }
         self.pointless_literals(wrong);
+        let sent = self.elements_sent();
         Checked {
             findings: self.findings,
             unstated: self.unstated,
@@ -488,6 +559,8 @@ impl Checker<'_, '_> {
                 floats: self.floats,
                 fixed: self.fixed,
             },
+            sent,
+            elements: Vec::new(),
         }
     }
 

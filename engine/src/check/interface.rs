@@ -13,7 +13,8 @@ use std::collections::HashSet;
 use super::later::Later;
 use super::types::{Number, Type};
 use super::{Checker, NUMBER_OF_FINDINGS, Node};
-use crate::scope::{Declared, RECORD_FINDINGS};
+use crate::effect::Goal;
+use crate::scope::{Declared, RECORD_FINDINGS, Role};
 
 /// What the type variables of a signature stand for at one use of it.
 #[derive(Default)]
@@ -107,7 +108,10 @@ impl Checker<'_, '_> {
             for &interface in needs {
                 self.needed(line, interface, t);
             }
-            fixed.push(self.as_declared(t).unwrap_or(Declared::Untyped));
+            let hidden = !needs.is_empty()
+                && (self.unseen.contains(&id) || self.is_open_beside_a_reader(id, t));
+            let of = self.as_declared(t).filter(|_| !hidden);
+            fixed.push(of.unwrap_or(Declared::Untyped));
         }
         // What follows from a call whose arguments do not fit, no rule says.
         if !fit && self.faults.len() > before {
@@ -127,6 +131,31 @@ impl Checker<'_, '_> {
         self.fixed.insert(id, fixed);
     }
 
+    /// Whether only literals without a point say the type `t` of a use at `id`, while the checker does
+    /// not know the types of ports and a reader of one may stand beside them: then the model does
+    /// not see the type either.
+    fn is_open_beside_a_reader(&mut self, id: usize, t: Type) -> bool {
+        let Type::Number(group) = t else {
+            return false;
+        };
+        if self.ports.is_some() || self.numbers.kind(group).is_some() {
+            return false;
+        }
+        let tops = self.tree.tops();
+        let top = tops[tops.partition_point(|&top| top <= id) - 1];
+        let mut roles = self.scoped.roles[top..self.scoped.ends[top]].iter();
+        roles.any(|role| {
+            matches!(
+                role,
+                Role::Read(_)
+                    | Role::Send {
+                        goal: Goal::Main(_),
+                        ..
+                    }
+            )
+        })
+    }
+
     /// Whether a type has an instance of an interface that a use needs: else `E-TYP-12` at the use,
     /// or for a type variable of the definition around the use `E-TYP-13` at that definition,
     /// once for all its uses.
@@ -139,15 +168,9 @@ impl Checker<'_, '_> {
         }
         match t {
             Type::Var(_) => {}
-            Type::Unit => self.unstated(NUMBER_OF_FINDINGS),
             Type::Rigid(variable) => {
-                let own = &scoped.variables[variable];
-                // What a `:where` lacks that is written wrong, its own finding says (IFACE-06).
-                if own.needs.contains(&interface) || !own.bounded {
-                    return;
-                }
-                if self.missing.insert((variable, interface)) {
-                    self.fault("E-TYP-13", self.line(own.definition));
+                if !scoped.variables[variable].needs.contains(&interface) {
+                    self.lacks(variable, Some(interface));
                 }
             }
             Type::Made(_) => {
@@ -163,8 +186,8 @@ impl Checker<'_, '_> {
                 }
             }
             _ => {
-                let t = self.as_declared(t).expect("a type that is known");
-                if of.instances.contains_key(&t) {
+                let t = self.as_declared(t);
+                if t.is_some_and(|t| of.instances.contains_key(&t)) {
                     return;
                 }
                 if of.hides || of.instances.contains_key(&Declared::Untyped) {
@@ -172,6 +195,16 @@ impl Checker<'_, '_> {
                 }
                 self.fault("E-TYP-12", line);
             }
+        }
+    }
+
+    /// The definition of this type variable does not name an interface that it needs, one of the
+    /// program or `Lerp`: `E-TYP-13` there, once.
+    pub(super) fn lacks(&mut self, variable: usize, interface: Option<usize>) {
+        let own = &self.scoped.variables[variable];
+        // What a `:where` lacks that is written wrong, its own finding says (IFACE-06).
+        if own.bounded && self.missing.insert((variable, interface)) {
+            self.fault("E-TYP-13", self.line(own.definition));
         }
     }
 
@@ -187,9 +220,14 @@ impl Checker<'_, '_> {
             Type::Bool => Declared::Bool,
             Type::String => Declared::String,
             Type::Keyword => Declared::Keyword,
+            Type::Unit => Declared::Unit,
+            Type::ShowTime => Declared::ShowTime,
+            Type::Duration => Declared::Duration,
+            Type::Id => Declared::Id,
             Type::Defined(of) => Declared::Named(of),
             Type::Rigid(variable) => Declared::Variable(variable),
-            Type::Unit | Type::Made(_) | Type::Var(_) => return None,
+            // The engine reads no signature that names events.
+            Type::Events(_) | Type::Made(_) | Type::Var(_) => return None,
         })
     }
 }

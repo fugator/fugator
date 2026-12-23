@@ -2,11 +2,13 @@
 
 use super::Walk;
 use super::cells::Key;
+use super::library;
+use super::time::over_times;
 use crate::arithmetic;
 use crate::column::{Column, Data};
 use crate::op::Op;
 
-impl Walk<'_, '_> {
+impl Walk<'_, '_, '_> {
     pub(super) fn compute_operator(&self, (instance, id): Key, op: Op) -> Column {
         let args = self.arguments(id).iter();
         let args: Vec<&Column> = args.map(|&k| self.computed((instance, k))).collect();
@@ -21,6 +23,12 @@ fn apply(op: Op, args: &[&Column]) -> Column {
     let active: Vec<bool> = (0..lanes)
         .map(|k| args.iter().all(|a| a.active[k]))
         .collect();
+    if let Op::Library(head) = op {
+        return Column::new(library::apply(head, args), active);
+    }
+    if let Some(data) = over_times(op, args) {
+        return Column::new(data, active);
+    }
     let data = match (op, &args[0].data) {
         (Op::Not, Data::Bool(a)) => Data::Bool(a.iter().map(|&x| !x).collect()),
         (Op::Equal, a) => Data::Bool(a.equal(&args[1].data, args[0].active.len())),
@@ -77,6 +85,6 @@ fn apply(op: Op, args: &[&Column]) -> Column {
     Column::new(data, active)
 }
 
-fn zip<T: Copy, R>(a: &[T], b: &[T], operation: impl Fn(T, T) -> R) -> Vec<R> {
+pub(super) fn zip<T: Copy, R>(a: &[T], b: &[T], operation: impl Fn(T, T) -> R) -> Vec<R> {
     a.iter().zip(b).map(|(&a, &b)| operation(a, b)).collect()
 }

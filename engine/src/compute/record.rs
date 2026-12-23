@@ -5,7 +5,7 @@ use super::cells::Key;
 use crate::column::{Column, Data};
 use crate::read::Item;
 
-impl Walk<'_, '_> {
+impl Walk<'_, '_, '_> {
     fn data(&self, instance: usize, node: usize) -> Data {
         self.computed((instance, node)).data.clone()
     }

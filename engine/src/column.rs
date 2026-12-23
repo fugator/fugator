@@ -17,6 +17,8 @@
 use std::rc::Rc;
 
 use crate::Value;
+use crate::identity::Id;
+use crate::scope::{Defined, Parts};
 
 /// The values of a column, one for each lane, all of one type. What is made of others keeps each
 /// of its parts as a column of its own (ADR-0053 sentence 5), so that an operator over a field runs
@@ -29,6 +31,15 @@ pub(crate) enum Data {
     String(Vec<String>),
     Keyword(Vec<String>),
     Function(Vec<Function>),
+    /// The one value of the type `Unit` (EFFECT-03).
+    Unit(Vec<()>),
+    /// Points of show time, in its units (TIME-02).
+    ShowTime(Vec<i128>),
+    /// Spans of show time, in its units (TIME-02).
+    Duration(Vec<i64>),
+    Id(Vec<Id>),
+    /// The events that a tick reads from a port, in their order (PORT-05).
+    Events(Vec<Vec<Value>>),
     /// Values of a record.
     Record(Rc<Record>),
     /// Values of an enum.
@@ -72,6 +83,49 @@ impl Cases {
 }
 
 impl Data {
+    /// One value in each of so many lanes. The walk is as deep as types lie in one another.
+    fn of(value: &Value, lanes: usize, types: &[Defined]) -> Data {
+        match value {
+            Value::Int(x) => Data::Int(vec![*x; lanes]),
+            Value::Float(x) => Data::Float(vec![*x; lanes]),
+            Value::Bool(x) => Data::Bool(vec![*x; lanes]),
+            Value::String(x) => Data::String(vec![x.clone(); lanes]),
+            Value::Keyword(x) => Data::Keyword(vec![x.clone(); lanes]),
+            Value::Unit => Data::Unit(vec![(); lanes]),
+            Value::ShowTime(x) => Data::ShowTime(vec![*x; lanes]),
+            Value::Duration(x) => Data::Duration(vec![*x; lanes]),
+            Value::Id(x) => Data::Id(vec![x.clone(); lanes]),
+            Value::Events(x) => Data::Events(vec![x.clone(); lanes]),
+            Value::Record { name, fields } => {
+                let records = types
+                    .iter()
+                    .filter(|of| matches!(of.parts, Parts::Record(_)));
+                let names = records.map(|of| &of.names).find(|of| of.name == *name);
+                let fields = fields.iter().map(|(_, of)| Data::of(of, lanes, types));
+                Data::record(names.expect("the program defines it"), fields.collect())
+            }
+            Value::Case { name, payload } => {
+                let mut enums = types.iter().filter(|of| matches!(of.parts, Parts::Enum(_)));
+                let case = enums.find_map(|of| {
+                    let case = of.names.parts.iter().position(|part| part == name)?;
+                    Some((&of.names, case))
+                });
+                let (names, case) = case.expect("the program defines it");
+                let payload = payload.iter().map(|of| Data::of(of, lanes, types));
+                Data::case(names, case, payload.collect(), lanes)
+            }
+        }
+    }
+
+    /// Whether these are values of the record or the enum with these names.
+    pub(crate) fn is_of(&self, names: &Rc<Names>) -> bool {
+        match self {
+            Data::Record(of) => Rc::ptr_eq(&of.names, names),
+            Data::Case(of) => Rc::ptr_eq(&of.names, names),
+            _ => false,
+        }
+    }
+
     /// The values of a record, whose fields have these values.
     pub(crate) fn record(names: &Rc<Names>, fields: Vec<Data>) -> Data {
         Data::Record(Rc::new(Record {
@@ -83,10 +137,10 @@ impl Data {
 
     /// The values of an enum, in every lane this case with these values as its payload.
     pub(crate) fn case(names: &Rc<Names>, case: usize, payload: Vec<Data>, lanes: usize) -> Data {
-        Data::cases(names, vec![case; lanes], vec![(case, payload)])
+        Data::of_cases(names, vec![case; lanes], vec![(case, payload)])
     }
 
-    fn cases(names: &Rc<Names>, case: Vec<usize>, payloads: Vec<(usize, Vec<Data>)>) -> Data {
+    fn of_cases(names: &Rc<Names>, case: Vec<usize>, payloads: Vec<(usize, Vec<Data>)>) -> Data {
         Data::Case(Rc::new(Cases {
             names: names.clone(),
             size: payloads.iter().fold(1, |all, (_, payload)| {
@@ -114,6 +168,14 @@ impl Data {
         };
         let number = of.names.parts.iter().position(|part| part == name);
         &of.fields[number.expect("the checker passes only fields of the record")]
+    }
+
+    /// The number of the case in each lane, where these are the values of an enum.
+    pub(crate) fn cases(&self) -> Option<&[usize]> {
+        match self {
+            Data::Case(of) => Some(&of.case),
+            _ => None,
+        }
     }
 
     /// The number of the case in each lane, and the parts of the payload of this case; nothing
@@ -170,6 +232,11 @@ impl Data {
             (Data::Float(a), Data::Float(b)) => each(a, b),
             (Data::Bool(a), Data::Bool(b)) => each(a, b),
             (Data::String(a), Data::String(b)) | (Data::Keyword(a), Data::Keyword(b)) => each(a, b),
+            // ID-03.
+            (Data::Id(a), Data::Id(b)) => each(a, b),
+            // TIME-04.
+            (Data::ShowTime(a), Data::ShowTime(b)) => each(a, b),
+            (Data::Duration(a), Data::Duration(b)) => each(a, b),
             // IFACE-14.
             (Data::Record(a), Data::Record(b)) => all(lanes, &a.fields, &b.fields),
             (Data::Case(a), Data::Case(b)) => {
@@ -184,13 +251,18 @@ impl Data {
                 }
                 equal
             }
-            (Data::Function(_), _) => unreachable!("the checker compares no functions (FN-27)"),
+            (Data::Function(_) | Data::Unit(_) | Data::Events(_), _) => {
+                unreachable!("the checker compares no functions (FN-27), Unit or events")
+            }
             (
                 Data::Int(_)
                 | Data::Float(_)
                 | Data::Bool(_)
                 | Data::String(_)
                 | Data::Keyword(_)
+                | Data::ShowTime(_)
+                | Data::Duration(_)
+                | Data::Id(_)
                 | Data::Record(_)
                 | Data::Case(_),
                 _,
@@ -226,6 +298,11 @@ impl Data {
             (Data::String(a), Data::String(b)) => Data::String(pick(condition, a, b)),
             (Data::Keyword(a), Data::Keyword(b)) => Data::Keyword(pick(condition, a, b)),
             (Data::Function(a), Data::Function(b)) => Data::Function(pick(condition, a, b)),
+            (Data::Unit(a), Data::Unit(_)) => Data::Unit(a.clone()),
+            (Data::ShowTime(a), Data::ShowTime(b)) => Data::ShowTime(pick(condition, a, b)),
+            (Data::Duration(a), Data::Duration(b)) => Data::Duration(pick(condition, a, b)),
+            (Data::Id(a), Data::Id(b)) => Data::Id(pick(condition, a, b)),
+            (Data::Events(a), Data::Events(b)) => Data::Events(pick(condition, a, b)),
             (Data::Record(a), Data::Record(b)) => {
                 Data::record(&a.names, each(condition, &a.fields, &b.fields))
             }
@@ -242,7 +319,7 @@ impl Data {
                     (number, payload)
                 });
                 let payloads = payloads.collect();
-                Data::cases(&a.names, case, payloads)
+                Data::of_cases(&a.names, case, payloads)
             }
             _ => unreachable!("the checker gives both one type"),
         }
@@ -257,6 +334,11 @@ impl Data {
             Data::Bool(v) => Value::Bool(v[lane]),
             Data::String(v) => Value::String(v[lane].clone()),
             Data::Keyword(v) => Value::Keyword(v[lane].clone()),
+            Data::Unit(_) => Value::Unit,
+            Data::ShowTime(v) => Value::ShowTime(v[lane]),
+            Data::Duration(v) => Value::Duration(v[lane]),
+            Data::Id(v) => Value::Id(v[lane].clone()),
+            Data::Events(v) => Value::Events(v[lane].clone()),
             Data::Function(_) => unreachable!("the checker lets no function be a value of main"),
             Data::Record(of) => {
                 let values: Vec<Value> = each(&of.fields);
@@ -295,6 +377,8 @@ pub(crate) struct Function {
     /// instance.
     pub(crate) branch: Option<(usize, usize)>,
     pub(crate) reader: Option<(usize, usize)>,
+    /// The innermost `every-when` in whose body it stands, for `tick-dt` (EVERY-07).
+    pub(crate) slower: Option<(usize, usize)>,
 }
 
 /// A column with its masks.
@@ -319,6 +403,11 @@ impl Column {
             | Data::Bool(_)
             | Data::String(_)
             | Data::Keyword(_)
+            | Data::Unit(_)
+            | Data::ShowTime(_)
+            | Data::Duration(_)
+            | Data::Id(_)
+            | Data::Events(_)
             | Data::Function(_)
             | Data::Record(_)
             | Data::Case(_) => vec![true; active.len()],
@@ -328,6 +417,11 @@ impl Column {
             active,
             finite,
         }
+    }
+
+    /// One value in each of these lanes, where these are the types that the program defines.
+    pub(crate) fn of(value: &Value, active: &[bool], types: &[Defined]) -> Column {
+        Column::new(Data::of(value, active.len(), types), active.to_vec())
     }
 
     /// In each lane the value of `a` where the condition holds there and else that of `b`, in the

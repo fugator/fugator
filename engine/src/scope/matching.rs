@@ -139,7 +139,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     }
                 }
                 // Whether such a leaf is a finding of its own as well, no rule says.
-                Some(Kind::NoNumber | Kind::Beyond) => return Err(RECORD_FINDINGS),
+                Some(Kind::NoNumber | Kind::Unsure) => return Err(RECORD_FINDINGS),
                 None if let Some(&[head, ref parts @ ..]) = self.call_of(node)
                     && let Some(head) = self.leaf(head) =>
                 {

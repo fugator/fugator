@@ -7,19 +7,33 @@ use std::collections::HashSet;
 use super::renew::RESET_CONDITION;
 use super::types::{ShapeKind, Type};
 use super::{CODE_OF_A_FINDING, Checker, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
+use crate::identity::Maker;
+use crate::library::Head;
+use crate::op::Op;
 use crate::part::LIBRARY;
 use crate::scope::{FN_FINDINGS, RECORD_FINDINGS, Role};
+use crate::time::Timed;
 
 /// The reason to stop at `=` or `<` over values of a type variable: the question NR-95 asks what
 /// that is.
 const AT_A_VARIABLE: &str = "NR-95";
 
+/// A call that waits for the types of its arguments.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Waiting {
+    Operator(Op),
+    /// `abs`, which takes numbers and no times.
+    Magnitude,
+    Timed(Timed),
+}
+
 /// What waits until the types are known.
 #[derive(Debug)]
 pub(super) enum Later {
     /// `+ - * /` over an argument whose type nothing had fixed: the arguments and the result are
-    /// numbers, where they are fixed at all.
+    /// numbers or times, where they are fixed at all; and `seconds` or `cycle` over one.
     Arithmetic {
+        call: Waiting,
         args: Vec<Type>,
         result: Type,
         line: u32,
@@ -60,6 +74,22 @@ pub(super) enum Later {
         code: &'static str,
         line: u32,
     },
+    /// An argument of a function of `75-identity`.
+    Made { of: Type, maker: Maker, line: u32 },
+    /// A call of a name of the library over an argument whose type nothing had fixed.
+    Library {
+        head: Head,
+        arg: Type,
+        result: Type,
+        line: u32,
+    },
+    /// The type `mix` asks for `Lerp`, and whether a parameter of a `fn` stands for one of its
+    /// values.
+    Lerp {
+        of: Type,
+        of_a_parameter: bool,
+        line: u32,
+    },
     /// The condition of a `reset-when`.
     Reset { of: Type },
     /// The value of a `do`, at which the model and LET-14 differ where it is a function.
@@ -72,6 +102,7 @@ impl Checker<'_, '_> {
         let before = self.faults.len();
         let waiting = self.settle();
         self.beside_an_open_type(&waiting);
+        self.library_in_vain(&waiting);
         for later in waiting {
             self.known_at_last(later);
         }
@@ -90,9 +121,18 @@ impl Checker<'_, '_> {
             for later in waiting {
                 let before = self.faults.len();
                 let settled = match &later {
-                    Later::Arithmetic { args, result, line } => {
-                        self.arithmetic(args, *result, *line)
-                    }
+                    Later::Arithmetic {
+                        call,
+                        args,
+                        result,
+                        line,
+                    } => self.arithmetic(*call, args, *result, *line),
+                    Later::Library {
+                        head,
+                        arg,
+                        result,
+                        line,
+                    } => self.library_solve(*head, *arg, *result, *line),
                     Later::Field {
                         of,
                         id,
@@ -127,25 +167,35 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// `+ - * /` over arguments of these types, once they are known; whether they are.
-    fn arithmetic(&mut self, args: &[Type], result: Type, line: u32) -> bool {
+    /// `+ - * /`, `abs`, `seconds` or `cycle` over arguments of these types, once they are known;
+    /// whether they are.
+    fn arithmetic(&mut self, call: Waiting, args: &[Type], result: Type, line: u32) -> bool {
         let types: Vec<Type> = args.iter().map(|&t| self.types.now(t)).collect();
         if types.iter().any(|t| matches!(t, Type::Var(_))) {
             return false;
         }
         let before = (self.faults.len(), self.torn.len());
-        let mut group = None;
-        for &t in &types {
-            match (t, group) {
-                (Type::Number(g), None) => group = Some(g),
-                (Type::Number(g), Some(first)) => {
-                    self.join(line, first, g, false);
-                }
-                _ => self.fault("E-TYP-09", line),
+        let given = match call {
+            Waiting::Timed(timed) => self.timed_at_last(timed, line, &types).any_type(),
+            Waiting::Operator(op) if types.iter().any(|t| t.is_time()) => {
+                self.over_times(op, line, &types).any_type()
             }
-        }
-        if let Some(group) = group
-            && !self.unify(result, Type::Number(group))
+            Waiting::Operator(_) | Waiting::Magnitude => {
+                let mut group = None;
+                for &t in &types {
+                    match (t, group) {
+                        (Type::Number(g), None) => group = Some(g),
+                        (Type::Number(g), Some(first)) => {
+                            self.join(line, first, g, false);
+                        }
+                        _ => self.fault("E-TYP-09", line),
+                    }
+                }
+                group.map(Type::Number)
+            }
+        };
+        if let Some(given) = given
+            && !self.unify(result, given)
         {
             // What fixed the result by now is no number: whether the finding stands there or here,
             // and with which code, no rule says.
@@ -168,7 +218,10 @@ impl Checker<'_, '_> {
     /// type.
     fn beside_an_open_type(&mut self, waiting: &[Later]) {
         for later in waiting {
-            let Later::Arithmetic { args, result, line } = later else {
+            let Later::Arithmetic {
+                args, result, line, ..
+            } = later
+            else {
                 continue;
             };
             let mut group = None;
@@ -195,6 +248,21 @@ impl Checker<'_, '_> {
         let before = self.faults.len();
         let of = match later {
             Later::Arithmetic { .. } | Later::Word { .. } => return,
+            Later::Library {
+                head, arg, result, ..
+            } => return self.library_open(head, arg, result),
+            Later::Lerp {
+                of,
+                of_a_parameter,
+                line,
+            } => {
+                if let Type::Rigid(variable) = self.types.now(of) {
+                    self.lacks(variable, None);
+                    return;
+                }
+                self.library_lerp(of, of_a_parameter, line);
+                of
+            }
             Later::Matched { of, id } => {
                 self.matched(id, of);
                 return;
@@ -224,6 +292,11 @@ impl Checker<'_, '_> {
                 }
                 of
             }
+            Later::Made { of, maker, line } => {
+                let of = self.types.now(of);
+                self.made_of(of, maker, line);
+                of
+            }
             Later::Do { of } => {
                 let of = self.types.now(of);
                 if self.types.is_function(of) {
@@ -249,11 +322,14 @@ impl Checker<'_, '_> {
     /// `=` or `<` over two values of this type: two functions do not compare (FN-27).
     fn compared(&mut self, of: Type, less: bool, line: u32) {
         match self.types.now(of) {
-            Type::Number(_) | Type::Var(_) => {}
-            Type::Bool | Type::String | Type::Keyword if !less => {}
+            Type::Number(_) | Type::Var(_) | Type::ShowTime | Type::Duration => {}
+            Type::Bool | Type::String | Type::Keyword | Type::Id if !less => {}
+            // With an `Id` there is nothing to compute (ID-01).
+            Type::Id => self.fault("E-TYP-09", line),
             // What `<` does at another type than a number, only the library says.
             Type::Bool | Type::String | Type::Keyword => self.open = Some(LIBRARY),
-            Type::Unit => self.unstated(NUMBER_OF_FINDINGS),
+            Type::Unit | Type::Events(_) if !less => self.fault("E-TYP-12", line),
+            Type::Unit | Type::Events(_) => self.open = Some(LIBRARY),
             Type::Defined(of) => self.compared_values(of, less, line),
             Type::Rigid(of) => {
                 let needs = self.scoped.variables[of].needs.iter();
@@ -342,6 +418,7 @@ impl Checker<'_, '_> {
         if open.is_empty() {
             return;
         }
+        self.library_unfixed(&open);
         if unread || open.iter().any(|&v| self.types.vars[v].spoiled) {
             self.unstated(NUMBER_OF_FINDINGS);
             return;

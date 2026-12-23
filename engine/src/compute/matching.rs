@@ -4,9 +4,10 @@
 use super::cells::Key;
 use super::{Task, Walk};
 use crate::column::Column;
+use crate::part::HOLES;
 use crate::scope::Role;
 
-impl Walk<'_, '_> {
+impl Walk<'_, '_, '_> {
     /// Once the value is computed, each lane takes its branch, and the names of the pattern there
     /// have their values.
     pub(super) fn begin_match(
@@ -78,8 +79,13 @@ impl Walk<'_, '_> {
     }
 
     /// The value of the branch that each lane takes. The cell of a name in its pattern runs with
-    /// the branch (PREV-03, PREV-04).
-    pub(super) fn compute_match(&mut self, at: Key, active: &[bool]) -> Column {
+    /// the branch (PREV-03, PREV-04). The reason to stop where no branch takes a value: the checker
+    /// computes the numbers of a declaration before the engine stops for that.
+    pub(super) fn compute_match(
+        &mut self,
+        at: Key,
+        active: &[bool],
+    ) -> Result<Column, &'static str> {
         let (instance, _) = at;
         let taken = &self.taken[&at];
         let mut all: Option<Column> = None;
@@ -98,7 +104,7 @@ impl Walk<'_, '_> {
                 }
             }
         }
-        all.expect("the checker passes only a match with a branch for every value")
+        all.ok_or(HOLES)
     }
 
     fn expression_of(&self, branch: usize) -> usize {

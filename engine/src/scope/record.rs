@@ -18,10 +18,11 @@ use std::rc::Rc;
 use super::defop::{Header, Reading};
 use super::interface::WrittenInterface;
 use super::names::circles;
-use super::{CORE_FORMS, Context, Declared, NAMES, Role, Scoped, Walk, finding};
+use super::{CORE_FORMS, Context, Declared, LETTERS, NAMES, Role, Scoped, Walk, finding};
 use crate::check::{LARGE_TYPES, LINE_OF_A_FINDING};
 use crate::column::Names;
-use crate::leaf::{self, Kind};
+use crate::leaf::{self, Initial, Kind};
+use crate::port::TYPE_AT_A_PORT;
 use crate::read::{Bracket, Item};
 
 /// The reason to stop where no rule says what the checker reports on a record, an enum, a `match`
@@ -76,9 +77,13 @@ impl Scoped {
             | Declared::Float
             | Declared::Bool
             | Declared::String
-            | Declared::Keyword => Equality::Has,
+            | Declared::Keyword
+            | Declared::ShowTime
+            | Declared::Duration
+            | Declared::Id => Equality::Has,
             Declared::Named(of) => self.equalities[*of],
-            Declared::Function(_) => Equality::Lacks,
+            // IFACE-12, FN-27.
+            Declared::Unit | Declared::Function(_) => Equality::Lacks,
             // What `=` does at a type variable, NR-95 asks.
             Declared::Untyped | Declared::Variable(_) => Equality::Unknown,
         }
@@ -239,12 +244,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         Some(Written { name, parts: cases })
     }
 
-    /// The leaf of a name, other than `_`.
-    pub(super) fn name(&self, node: usize) -> Option<&'a str> {
-        self.leaf(node)
-            .filter(|text| leaf::kind(text) == Kind::Name)
-    }
-
     pub(super) fn keyword(&self, node: usize) -> Option<&'a str> {
         self.leaf(node)
             .filter(|text| leaf::kind(text) == Kind::Keyword)
@@ -283,7 +282,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         });
         let small = |node: usize| {
             self.name(node)
-                .is_some_and(|text| !text.starts_with(char::is_uppercase))
+                .is_some_and(|text| leaf::initial(text) != Initial::Capital)
         };
         // The name of a field begins small.
         let is_enum = self.leaf(children[0]) == Some("defenum");
@@ -340,7 +339,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 // What a case is whose first leaf is no name, no rule says, nor whether `Op`
                 // and `Seq` are names of a built-in type.
                 self.unstated(RECORD_FINDINGS);
-            } else if !text.starts_with(char::is_uppercase) {
+            } else if leaf::initial(text) == Initial::Unsaid {
+                self.unstated(LETTERS);
+            } else if leaf::initial(text) != Initial::Capital {
                 // REC-13: each such name has its finding, also two in one line.
                 let line = self.line(name);
                 if small.insert(line) {
@@ -615,6 +616,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         // What a field path on the name of a case means, no rule says.
         if is_path {
             return Err(RECORD_FINDINGS);
+        }
+        // The model does not type what stands under `:init` in the head of an island, and finds
+        // nothing there.
+        if self.out.is_in_a_head(node) {
+            return Err(TYPE_AT_A_PORT);
         }
         self.broken(node, "E-AUFRUF-02");
         Ok(())

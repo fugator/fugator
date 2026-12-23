@@ -241,3 +241,25 @@ fn no_depth_aborts_the_engine() {
         }
     }
 }
+
+/// IFACE-11: which instance a method takes never hangs on what a port reads. Where only the type of
+/// the port says it, the engine gives no value rather than one that the model may not give.
+#[test]
+fn a_method_over_a_port_is_the_same_or_none() {
+    let types = "(definterface Z [t] (z [(x t) (y t)] -> t))\n\
+                 (instance Z Int (z [x y] (+ x y)))\n(instance Z Float (z [x y] (- x y)))\n";
+    let island = "(defisland a :tick 60 :out [(n Int :init 2) (f Float :init 2)] (nothing))\n";
+    for (port, value) in [("(port a n)", "(+ 1 1)"), ("(port a f)", "(+ 0.5 1.5)")] {
+        for body in [
+            "(z it 1)",
+            "(z 1 it)",
+            "(z (+ it 1) it)",
+            "(let [m z] (m it 1))",
+        ] {
+            let of = |it: &str| format!("{types}{island}(let [it {it}] {body})");
+            if let Some(read) = values(&of(port)) {
+                assert_eq!(Some(read), values(&of(value)), "{body}");
+            }
+        }
+    }
+}

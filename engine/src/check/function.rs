@@ -164,6 +164,7 @@ impl Checker<'_, '_> {
             other => {
                 let result = self.types.var(line);
                 self.types.spoil(result);
+                self.beside.push(result);
                 if let Some(t) = other.any_type() {
                     self.types.spoil(t);
                     self.lost.push((result, t));

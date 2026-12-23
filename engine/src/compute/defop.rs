@@ -7,7 +7,7 @@ use super::instances::{Callee, Types};
 use super::{Task, Walk};
 use crate::scope::{Declared, RECORD_FINDINGS};
 
-impl Walk<'_, '_> {
+impl Walk<'_, '_, '_> {
     /// The definition of the operator that a call or a bare name at this place takes, and what its
     /// type variables stand for there (TYPE-18): for a method the one of the instance for the type
     /// at the place of the type parameter (IFACE-11).
@@ -60,7 +60,7 @@ impl Walk<'_, '_> {
         (branch, reader): (Option<usize>, Option<usize>),
         active: &[bool],
     ) -> Result<bool, &'static str> {
-        let (instance, _) = at;
+        let (instance, id) = at;
         let missing = |k: usize| !self.scoped.is_default(k) && self.column((instance, k)).is_none();
         if args.iter().any(|&k| missing(k)) {
             return Ok(false);
@@ -73,6 +73,7 @@ impl Walk<'_, '_> {
             around: None,
             branch,
             reader,
+            slower: self.slower(instance, id),
         };
         self.begin_instance(at, callee, args, active)?;
         Ok(true)

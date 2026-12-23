@@ -90,9 +90,17 @@ impl<'t> Checker<'t, '_> {
                     }
                 }
                 // An argument that a finding touches may still say what the variable stands for;
-                // what follows from that, no rule says ([`Checker::stands`]).
-                if let (Declared::Variable(_), Given::Spoiled(Some(of)), Some(wanted)) =
-                    (declared, arg.given, wanted.given.any_type())
+                // what follows from that, no rule says ([`Checker::stands`]). One that only holds a
+                // reader of a port says nothing while the checker does not know the types of ports.
+                let unseen =
+                    self.ports.is_none() && !self.scoped.outside.reads.is_empty() && !arg.flawed;
+                if let (Declared::Variable(_), Given::Spoiled(_), true) =
+                    (declared, arg.given, unseen)
+                {
+                    self.unseen.insert(id);
+                }
+                if let (Declared::Variable(_), Given::Spoiled(Some(of)), Some(wanted), false) =
+                    (declared, arg.given, wanted.given.any_type(), unseen)
                 {
                     self.unify(of, wanted);
                 }
@@ -217,6 +225,10 @@ impl<'t> Checker<'t, '_> {
             Declared::Bool => Type::Bool,
             Declared::String => Type::String,
             Declared::Keyword => Type::Keyword,
+            Declared::Unit => Type::Unit,
+            Declared::ShowTime => Type::ShowTime,
+            Declared::Duration => Type::Duration,
+            Declared::Id => Type::Id,
             Declared::Named(of) => Type::Defined(*of),
             Declared::Variable(of) => fresh.of(*of).map_or(Type::Rigid(*of), |(of, _)| of),
             Declared::Untyped => {
@@ -281,7 +293,7 @@ impl<'t> Checker<'t, '_> {
     /// a `defop` at its result (TYPE-05). Another type is `E-TYP-09` (TYPE-04). Whether it fits.
     pub(super) fn expected(&mut self, line: u32, of: Node, wanted: Node, same_line: bool) -> bool {
         let before = (self.faults.len(), self.torn.len());
-        let fits = match (self.now(of.given), wanted.given) {
+        let fits = match (self.now(of.given), self.now(wanted.given)) {
             (Given::Typed(Type::Number(a)), Given::Typed(Type::Number(b))) => {
                 self.join(line, a, b, of.anchor.is_some() && wanted.anchor.is_some())
             }

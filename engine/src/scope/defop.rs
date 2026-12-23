@@ -9,9 +9,11 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use super::interface::Variable;
-use super::{CORE_FORMS, Context, FN_FINDINGS, Frame, RECORD_FINDINGS, Role, Step, Walk, finding};
+use super::{
+    CORE_FORMS, Context, FN_FINDINGS, Frame, LETTERS, RECORD_FINDINGS, Role, Step, Walk, finding,
+};
 use crate::check::{LARGE_TYPES, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
-use crate::leaf::{self, Kind};
+use crate::leaf::{self, Initial, Kind};
 use crate::part;
 use crate::read::{Bracket, Item};
 
@@ -27,6 +29,10 @@ pub(crate) enum Declared {
     Bool,
     String,
     Keyword,
+    Unit,
+    ShowTime,
+    Duration,
+    Id,
     /// `(Fn [A] B)` (FN-28): the types of the arguments and that of the result.
     Function(Rc<(Vec<Declared>, Declared)>),
     /// A record or an enum: this one of [`super::Scoped::types`].
@@ -49,6 +55,10 @@ impl Declared {
             "Bool" => Declared::Bool,
             "String" => Declared::String,
             "Keyword" => Declared::Keyword,
+            "Unit" => Declared::Unit,
+            "ShowTime" => Declared::ShowTime,
+            "Duration" => Declared::Duration,
+            "Id" => Declared::Id,
             _ => return None,
         })
     }
@@ -87,9 +97,7 @@ pub(super) enum Header {
 fn lacking_type(name: &str) -> &'static str {
     match name {
         "List" | "Range" | "Array" | "Map" | "Set" | "Seq" | "Pool" => part::COLLECTIONS,
-        "Unit" | "Events" => part::of_head("send"),
-        "Time" | "ShowTime" | "Duration" => part::of_head("now"),
-        "Id" => part::of_head("new-id"),
+        "Events" => part::of_head("port"),
         "Camera" => part::of_head("camera"),
         "Curve" | "Mesh" | "Canvas" => part::of_head("draw"),
         "Raster" | "Size" => part::of_head("rel"),
@@ -361,12 +369,23 @@ impl<'t, 'a> Walk<'t, 'a> {
             defop.types.clone(),
             defop.body.clone(),
         );
-        let frame = self.frames.len();
         for (&param, declared) in params.iter().zip(&types) {
             self.out.roles[param] = Role::Param(declared.clone());
             self.out.order.push(param);
         }
-        let names = self.parameters(node, &params, frame);
+        self.sequence(node, &params, &body);
+        // A default is a literal; it is checked at the definition (DEFOP-30).
+        let defaults = self.out.defops[index].defaults.clone();
+        for default in defaults.into_iter().flatten() {
+            self.out.roles[default] = Role::Literal;
+            self.out.order.push(default);
+        }
+    }
+
+    /// Enters the body of a form on the top level, which sees these names.
+    pub(super) fn sequence(&mut self, node: usize, names: &[usize], body: &[usize]) {
+        let frame = self.frames.len();
+        let names = self.parameters(node, names, frame);
         self.frames.push(Frame {
             ready: usize::MAX,
             in_body: false,
@@ -376,12 +395,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.steps.push(Step::Leave(node));
         for &expression in body.iter().rev() {
             self.steps.push(Step::Enter(expression, Context::default()));
-        }
-        // A default is a literal; it is checked at the definition (DEFOP-30).
-        let defaults = self.out.defops[index].defaults.clone();
-        for default in defaults.into_iter().flatten() {
-            self.out.roles[default] = Role::Literal;
-            self.out.order.push(default);
         }
     }
 
@@ -528,8 +541,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.out.findings.push(finding("E-NAME-04", named));
         }
         // DEFOP-12: at the definition, also where the name stands in the next line.
-        let small = name.starts_with(|c: char| c.is_ascii_lowercase());
-        if !small || name.starts_with("def") {
+        let initial = leaf::initial(name);
+        if initial == Initial::Unsaid {
+            self.unstated(LETTERS);
+        }
+        if initial != Initial::Small || name.starts_with("def") {
             // Whether a form that is written wrong has this finding too, no rule says.
             if self.unread.contains_key(&form) {
                 self.unstated(FN_FINDINGS);
@@ -595,11 +611,17 @@ impl<'t, 'a> Walk<'t, 'a> {
         depth: usize,
         reading: &mut Reading<'a>,
     ) -> Result<Declared, &'static str> {
-        let is_small = |name: &str| name.starts_with(char::is_lowercase);
+        let named = match self.tree.nodes()[node].item {
+            Item::Leaf(name) if leaf::kind(name) == Kind::Name => Some(name),
+            _ => None,
+        };
+        let initial = named.map(leaf::initial);
+        if initial == Some(Initial::Unsaid) {
+            return Err(LETTERS);
+        }
         // TYPE-08: in a signature a small name is a variable of a type.
-        if let Item::Leaf(name) = self.tree.nodes()[node].item
-            && leaf::kind(name) == Kind::Name
-            && is_small(name)
+        if let Some(name) = named
+            && initial == Some(Initial::Small)
             && let Some(variables) = &mut reading.variables
         {
             let known = variables.iter().position(|of| *of == name);
@@ -618,8 +640,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 return match (self.types.get(name), Declared::of(name)) {
                     (Some(&of), _) => Ok(Declared::Named(of?)),
                     (None, Some(plain)) => Ok(plain),
-                    _ if leaf::kind(name) != Kind::Name || *name == "Op" => no_type(),
-                    _ if !name.starts_with(char::is_uppercase) => no_type(),
+                    _ if initial != Some(Initial::Capital) || *name == "Op" => no_type(),
                     _ => Err(lacking_type(name)),
                 };
             }
@@ -636,10 +657,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         let head = children.first().and_then(|&k| self.leaf(k)).unwrap_or("");
         if head != "Fn" {
             let known = self.types.contains_key(head) || Declared::of(head).is_some();
-            if known || head == "Op" || !head.starts_with(char::is_uppercase) {
-                return no_type();
-            }
-            return Err(lacking_type(head));
+            return match leaf::initial(head) {
+                Initial::Unsaid => Err(LETTERS),
+                Initial::Capital if !known && head != "Op" => Err(lacking_type(head)),
+                _ => no_type(),
+            };
         }
         let &[_, arguments, result] = children.as_slice() else {
             return no_type();
@@ -807,7 +829,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             if let Some(default) = default {
                 match self.leaf(default).map(leaf::kind) {
                     Some(
-                        Kind::Name | Kind::FieldPath | Kind::Blank | Kind::NoNumber | Kind::Beyond,
+                        Kind::Name | Kind::FieldPath | Kind::Blank | Kind::NoNumber | Kind::Unsure,
                     ) => {
                         return Header::Lacks(DEFAULTS);
                     }

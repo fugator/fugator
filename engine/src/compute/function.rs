@@ -6,7 +6,7 @@ use super::{LANES, Task, Walk};
 use crate::column::{Column, Data, Function};
 use crate::scope::Role;
 
-impl Walk<'_, '_> {
+impl Walk<'_, '_, '_> {
     /// A function value: a `fn` or a bare name, and where it stands (FN-03, FN-04).
     pub(super) fn compute_function(
         &self,
@@ -21,6 +21,7 @@ impl Walk<'_, '_> {
             instance,
             branch,
             reader,
+            slower: self.slower(instance, node),
         };
         Column::new(Data::Function(vec![of; LANES]), active)
     }
@@ -54,6 +55,7 @@ impl Walk<'_, '_> {
             around: Some(of.instance),
             branch: of.branch,
             reader: of.reader,
+            slower: of.slower,
         };
         self.begin_instance(at, callee, args, active)?;
         Ok(true)

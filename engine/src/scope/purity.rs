@@ -1,7 +1,8 @@
 //! Where state arises over the calls (`53-purity`): what a `defop` brings to the places that name
 //! it (DEFOP-17 to DEFOP-19, PURE-09, PURE-16, PURE-25).
 //!
-//! The reason to stop here alone is [`INSTANCES`]. Beside it stand here, over the calls, those that
+//! The reasons to stop here alone are [`INSTANCES`] and [`READING_METHOD`]. Beside them stand here,
+//! over the calls, those that
 //! other files explain: [`RENEWED`] (`check/renew.rs`), [`MANY_FINDINGS`] (`scope/state.rs`) and
 //! [`FN_FINDINGS`] (`scope/function.rs`).
 
@@ -15,6 +16,10 @@ use crate::check::RENEWED;
 /// The reason to stop where the model does not compute an operator with state at several places
 /// (box `instances` of `52-defop`).
 const INSTANCES: &str = "instances";
+
+/// The reason to stop at a method of an instance that reads a port, a Control, a trigger, the time or
+/// its place: PURE-22 wants `E-FREI-01` there, and the model does not give it (#457).
+const READING_METHOD: &str = "method that reads";
 
 /// A place that names a `defop` and may bring its state or what it reads.
 pub(super) struct Named {
@@ -102,6 +107,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 around.retain(|&(f, _)| node < self.out.ends[f]);
                 let outside = around.last().and_then(|&(_, branch)| branch);
                 match self.out.roles[node] {
+                    // Where its cell is, the model does not know.
+                    Role::Prev {
+                        target: Target::Given(_),
+                        ..
+                    } => {}
                     Role::Prev { .. } | Role::EveryWhen { .. } | Role::Pulse(_) => cells = true,
                     Role::Fn { branch, .. } => around.push((node, branch.or(outside))),
                     // DEFOP-19: in an own branch it is state, also behind a `fn` (FN-02).
@@ -245,6 +255,32 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.out.ends[node]
     }
 
+    /// Stops where a method of an instance, or an operator that it names, reads what comes from
+    /// outside of the program or belongs to its place.
+    pub(super) fn reading_methods(&mut self) {
+        let defops = &self.out.defops;
+        let mut seen: Vec<bool> = defops.iter().map(|defop| defop.free).collect();
+        let mut todo: Vec<usize> = (0..defops.len()).filter(|&k| seen[k]).collect();
+        while let Some(defop) = todo.pop() {
+            let node = defops[defop].node;
+            for role in &self.out.roles[node..self.out.ends[node]] {
+                match *role {
+                    Role::Read(_) | Role::Fired(_) | Role::Moment(_) => {}
+                    Role::Make(maker) if maker.reads_its_place() => {}
+                    Role::Call { defop, .. } | Role::Bare { defop, .. } => {
+                        if !std::mem::replace(&mut seen[defop], true) {
+                            todo.push(defop);
+                        }
+                        continue;
+                    }
+                    _ => continue,
+                }
+                self.out.unstated.get_or_insert(READING_METHOD);
+                return;
+            }
+        }
+    }
+
     /// PURE-19, PURE-10: what is not pure in the body of a `defop` that promises to be, at the
     /// cell or at the call that leads to one. PURE-27, PURE-24: the same places in a recursive
     /// operator with state. A body that is both has a finding for each (PURE-56), a call one of
@@ -286,7 +322,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                         }
                         true
                     }
-                    Role::Prev { .. } | Role::Pulse(_) => true,
+                    Role::Prev { target, .. } => !matches!(target, Target::Given(_)),
+                    Role::Pulse(_) => true,
                     Role::Fn { branch, .. } => {
                         around.push((node, branch.or(outside)));
                         false
