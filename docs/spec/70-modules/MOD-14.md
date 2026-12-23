@@ -62,7 +62,17 @@ Ebenso der Name eines Controls, eines Triggers, eines Geräts und eines `Stored`
 (Stored start :type Float :else 0.5)
 ```
 
-Bringt `use` den Namen nicht, sieht ihn das Modul nicht ([[MOD-08]], [[MOD-13]]), auch nicht hinter `:from`:
+Bringt `use` den Namen nicht, sieht ihn das Modul nicht ([[MOD-08]], [[MOD-13]]), auch nicht hinter `:from` oder über `port show`:
+
+```fuga finding=E-NAME-07@3
+(module haupt)
+(use pult :only [eins])
+(+ (port show hell) 1.0)
+;; ---
+(module pult)
+(defop eins [] -> Int 1)
+(Control hell :default 1.0)
+```
 
 ```fuga finding=E-NAME-07@3,E-NAME-07@3,E-NAME-07@6,E-NAME-07@7,E-NAME-07@8
 (module haupt)
@@ -79,6 +89,19 @@ Bringt `use` den Namen nicht, sieht ihn das Modul nicht ([[MOD-08]], [[MOD-13]])
 (Control hell :default 1.0)
 (Trigger los)
 (Stored start :type Float :else 0.5)
+```
+
+Ein Ausgang einer Island heißt, wie die Island ihn nennt; dass `takt` auch ein Control `n` trägt, das `haupt` nicht sieht, ändert daran nichts:
+
+```fuga clean value=0,1,2,2
+(module haupt)
+(use takt :only [zaehl])
+(defisland w :tick 60 :in [(n Int :init 0 :from zaehl)] :out [(y Int :init 0)] (send n -> y))
+(+ (port w y) (port zaehl n))
+;; ---
+(module takt)
+(defisland zaehl :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(Control n :default 1.0)
 ```
 
 Hinter `port` und seinesgleichen steht immer der Name einer Island oder einer Deklaration, auch neben einem `let` desselben Namens:
