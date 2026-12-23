@@ -34,6 +34,25 @@ Ebenso ein `match`:
   (* 10 t))
 ```
 
+Die Zweige eines `xfade` ohne `:time` und eines `when` halten dasselbe Bit:
+
+```fuga clean value=1.0,1.0,0.25,0.5,0.5
+(defenum Look (Hell) (Dunkel))
+(let [t (+ (prev t 0) 1)]
+  (xfade (if (< t 3) (Hell) (Dunkel)) ((Hell) 1.0) ((Dunkel) 0.25)))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  0.5)
+```
+
+```fuga clean value=(),(),(),(),() effects=1->p,2->p,3->p,40->p,50->p
+(let [t (+ (prev t 0) 1)]
+  (when (< t 100) (send t -> p)))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (send (* 10 t) -> p))
+```
+
 Es zählt die Form, zu der der Zweig gehört, nicht, was neben oder um sie steht. Hier zählt `n` daneben weiter, und das `if` darf weg:
 
 ```fuga clean value=3,5,8,80,100
@@ -90,7 +109,17 @@ Dasselbe gilt für `(entered?)`, gleich an welcher Stelle der Form es steht, hie
   (* 10 t))
 ```
 
-Und für beides in einem Operator, den die Form aufruft. `neu` fragt, ob der Zweig gerade eintritt ([[DEFOP-17]]):
+Und für beides in einem Operator, den die Form aufruft. `zaehler` zählt, und `neu` fragt, ob der Zweig gerade eintritt ([[DEFOP-17]]):
+
+```fuga clean value=1,2,3,4,5
+(defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))
+(let [t (+ (prev t 0) 1)]
+  (if (< t 100) (zaehler) 0))
+;; === swap 3
+(defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))
+(let [t (+ (prev t 0) 1)]
+  (* 10 (zaehler)))
+```
 
 ```fuga clean value=100,2,3,4,5
 (defop neu [] -> Bool (entered?))
@@ -112,7 +141,25 @@ Ein Operator, der weder Zustand hat noch fragt, ändert daran nichts, auch wenn 
   (* 10 t))
 ```
 
-Eine Funktion ist kein Operator: Sie fragt dort, wo sie steht, und nicht in der Form, die sie aufruft ([[FN-18]]). `f` steht auf der obersten Ebene, und deren Bit bleibt:
+Ein `prev` auf einen Namen von außen ist kein Zustand der Form: Es liest die Zelle dort, wo der Name definiert ist ([[PURE-01]], [[DEFOP-20]]). Die Zelle von `t` bleibt, und das `if` darf weg, ebenso ein `for-each`:
+
+```fuga clean value=0,1,2,40,50
+(let [t (+ (prev t 0) 1)]
+  (if (< t 100) (prev t 0) 9))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (* 10 t))
+```
+
+```fuga clean value=0,3,6,40,50
+(let [t (+ (prev t 0) 1)]
+  (sum (for-each [y [1 2]] (* y (prev t 0)))))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (* 10 t))
+```
+
+Eine Funktion ist kein Operator: Sie fragt dort, wo sie steht, und nicht in der Form, die sie aufruft ([[FN-04]]), ebenso der Name eines Operators, der nur liest ([[FN-16]]). `f` steht auf der obersten Ebene, und deren Bit bleibt:
 
 ```fuga clean value=1,2,2,40,50
 (let [t (+ (prev t 0) 1)
@@ -123,7 +170,7 @@ Eine Funktion ist kein Operator: Sie fragt dort, wo sie steht, und nicht in der 
   (* 10 t))
 ```
 
-Ein `for-each` merkt sich ebenso, welche Elemente schon da waren ([[EACH-14]]). Ohne Zustand und ohne `(entered?)` darf es weg, auch wo daneben etwas zählt:
+Ein `for-each` merkt sich ebenso, welche Elemente schon da waren ([[EACH-14]]). Ohne Zustand und ohne `(entered?)` darf es weg, auch wo um es herum etwas zählt:
 
 ```fuga clean value=3,3,3,7,7
 (sum (for-each [y [1 2]] y))
@@ -131,13 +178,12 @@ Ein `for-each` merkt sich ebenso, welche Elemente schon da waren ([[EACH-14]]). 
 7
 ```
 
-```fuga clean value=4,5,6,40,50
-(let [n (+ (prev n 0) 1)
-      ys (for-each [y [1 2]] y)]
-  (+ n (sum ys)))
+```fuga clean value=[1|2],[2|4],[3|6],[4|40],[5|50]
+(let [n (+ (prev n 0) 1)]
+  (for-each [y [1 2]] (* n y)))
 ;; === swap 3
 (let [n (+ (prev n 0) 1)]
-  (* 10 n))
+  [n (* 10 n)])
 ```
 
 Mit einem Zähler oder einem `(entered?)` darin braucht der Swap `confirm`:
@@ -219,16 +265,35 @@ Findet der Swap den Zweig in Fassung B, nimmt er das Bit mit, auch wenn in Fassu
   (if (< t 100) (if (entered?) 100 (* 10 t)) 0))
 ```
 
+Der Satz fragt nicht, warum die Form in Fassung B keinen Platz hat. Heißt ihre Bindung dort anders ([[SWAP-04]]), ist sie für den Swap gelöscht und neu geschrieben: Der Swap gilt, und der Zweig tritt ein ([[ENTER-14]]). Ein `(entered?)`, das B hineinschreibt, ist deshalb einmal wahr:
+
+```fuga clean value=1,2,3,1000,5
+(let [t (+ (prev t 0) 1)
+      x (if (< t 100) t 0)]
+  x)
+;; === swap 3
+(let [t (+ (prev t 0) 1)
+      y (if (< t 100) (if (entered?) 1000 t) 0)]
+  y)
+```
+
 ## Modell
 
 ```python
+def holds_state(form, facts):
+    """Has this form state or an (entered?), itself or in an operator it calls? A prev on a name bound outside it reads the
+    cell there and is no state of the form (PURE-01)."""
+    outside = [p.place for p in foreign_prevs(form, facts)]
+    return in_body(form, [place for place in state_places(facts) if place not in outside], facts)
+
+
 def is_loss(cell, side, island):
     """Is it a loss that B has no place for this cell of A? The bit of a branch, an element or an island is one only where
-    the form it belongs to has state or an (entered?), itself or in an operator it calls."""
+    the form it belongs to has state or an (entered?)."""
     facts, (place, name) = side.facts, cell
     if name not in (ENTRY, ENTRIES):
         return True
     at = site(cell) if place and isinstance(place[-1], tuple) else site(cell)[:-1]
     forms = [node_at(facts, at)] if place else body_of(facts.top, island)
-    return any(in_body(form, state_places(facts), facts) for form in forms)
+    return any(holds_state(form, facts) for form in forms)
 ```
