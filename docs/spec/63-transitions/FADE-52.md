@@ -64,3 +64,22 @@ Mit einem Wert auf der GPU mischt es ebenso:
 (let [a (generate (rel 1.0) (fn [p] p.uv.x))]
   (xfade (Hell) ((Hell) (mean a :else 0.0)) ((Dunkel) (max-of a :else 0.0))))
 ```
+
+Gemischt werden die Texel, wie sie im Raster liegen, und erst das Ergebnis liegt wieder in 16 Bit ([[RASTER-50]]); das Grün hier ist 0,41, einmal gerundet:
+
+```fuga clean value=2x1[0.409912109375;0.409912109375] size=2x1
+(let [a (fill (rel 1.0) (rgb 0.1 0.2 0.3))
+      b (fill (rel 1.0) (rgb 0.7 0.9 0.13))
+      c (lerp a b 0.3)]
+  c.g)
+```
+
+```fuga clean value=2x1[0.199951171875;0.199951171875],2x1[0.433349609375;0.433349609375],2x1[0.66650390625;0.66650390625] ticks=3 size=2x1
+(defenum Seite (Links) (Rechts))
+(let [t (+ (prev t 0) 1)
+      s (if (= t 1) (Links) (Rechts))
+      c (xfade s :time 0.05
+          ((Links) (fill (rel 1.0) (rgb 0.1 0.2 0.3)))
+          ((Rechts) (fill (rel 1.0) (rgb 0.7 0.9 0.13))))]
+  c.g)
+```

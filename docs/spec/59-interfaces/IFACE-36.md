@@ -111,3 +111,11 @@ Im GPU-Körper hat ein Wert auf der GPU denselben Typ wie sein Texel ([[GPU-79]]
       f (fn [k] (let [r (heller (texel a k))] r))]
   [(f (ivec2 0 0)) (mean (generate (rel 1.0) (fn [p] (f p.px))) :else 0.0)])
 ```
+
+Der Körper der Methode rechnet je Texel mit dessen Wert, auch in einem `if`:
+
+```fuga clean value=2x1[1.0;2.0] size=2x1
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell Float (hell [x] (if (< x 0.5) 1.0 2.0)))
+(hell (generate (rel 1.0) (fn [p] p.uv.x)))
+```
