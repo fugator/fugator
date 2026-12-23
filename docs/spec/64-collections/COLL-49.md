@@ -6,6 +6,7 @@ status: decided
 diagnostic: E-SAMMLUNG-01
 decisions:
   - "[[ADR-0052]]"
+  - "[[ADR-0111]]"
 implementation: "der Befund: `aggregate_without_else` unten; der Wert: `extreme` in [[COLL-59]] und `eval_mean` in [[COLL-53]]"
 ---
 # COLL-49 Der Wert von `:else` gilt, wenn die Sammlung leer ist
