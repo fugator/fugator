@@ -18,6 +18,7 @@ class G:
             if t == 'P' and have: return R.choice(have)
             if t == 'K': return R.choice([':a', ':b'])
             if t == 'G': v = s.new(); return f'(fn [{v}] {s.e("F", d-1, env + [(v, "F")])})'
+        if t in 'FIBK' and R.random() < .1: return f'(prev {dict(F="h", I="n", B="even", K="key")[t]} {s.e(t, d-1, env)})'
         k = R.random()
         if k < .16:
             v = s.new(); u = R.choice('FFIBPGK'); return f'(let [{v} {s.e(u, d-1, env)}] {s.e(t, d-1, env + [(v, u)])})'
@@ -39,7 +40,8 @@ class G:
             u = R.choice('FFI'); return f'({R.choice("<=")} {s.e(u, d-1, env)} {s.e(u, d-1, env)})'
         return s.e(t, 0, env)
 for _ in range(N):
-    g = G(); t = R.choice('FFFIB'); body = g.e(t, R.choice([3, 4, 5]), [('p', 'P'), ('h', 'F'), ('n', 'I')])
+    g = G(); t = R.choice('FFFIB'); body = g.e(t, R.choice([3, 4, 5]), [('p', 'P'), ('h', 'F'), ('n', 'I'), ('key', 'K'), ('half', 'G')])
     pre = '(defop first [(x Float) (y Float)] -> Float x) ' if '(first' in body else ''
-    outer = '[count (+ (prev count 0) 1) even (= (mod count 2) 0) h (if even 0.25 0.7) n (- 3 count)]'
+    if 'half' not in body: body = f'(let [w (half 1.0)] {body})'
+    outer = '[count (+ (prev count 0) 1) even (= (mod count 2) 0) h (if even 0.25 0.7) n (- 3 count) key (if even :a :b) half (fn [x] (* x 0.5))]'
     sys.stdout.write(f'\x01? 3\n{pre}(let {outer} (generate (vox 3 2 1) (fn [p] {body})))')

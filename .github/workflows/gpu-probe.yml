@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 337bb92abc648e5d621414985b2d3be1a957ff6a
+          ref: d5b50ca77d8844e565166e69d6ae42c097145ba1
           fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
@@ -42,7 +42,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
-          ref: 337bb92abc648e5d621414985b2d3be1a957ff6a
+          ref: d5b50ca77d8844e565166e69d6ae42c097145ba1
           path: branch
       - if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers
@@ -60,7 +60,7 @@ jobs:
           cargo run --release --locked --bin compare -- "$RUNNER_TEMP/programs.jsonl"
       - if: matrix.what == 'random'
         run: |
-          python3 probe/gen3.py 79 16000 > "$RUNNER_TEMP/random.txt" || python probe/gen3.py 79 16000 > "$RUNNER_TEMP/random.txt"
+          python3 probe/gen3.py 80 16000 > "$RUNNER_TEMP/random.txt" || python probe/gen3.py 80 16000 > "$RUNNER_TEMP/random.txt"
           cd probe/flatgpu && cargo run --release < "$RUNNER_TEMP/random.txt"
       - if: matrix.what == 'g'
         run: cd probe/flatgpu && cargo run --release < ../g.txt
