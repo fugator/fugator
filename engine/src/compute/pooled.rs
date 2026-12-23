@@ -197,7 +197,10 @@ impl Walk<'_, '_, '_> {
                 let lanes = each.lanes.as_ref().expect("the elements have their lanes");
                 let lanes = &lanes[elements.clone()];
                 let given = &each.given;
-                let built = self.kernel_of_elements(at, device, given, (lanes, elements))?;
+                let built = self.built(|builder| {
+                    let elements = elements.clone();
+                    self.kernel_of_elements(builder, at, device, given, (lanes, elements))
+                })?;
                 let of = match built {
                     Built::Needs(tasks) => {
                         device.outside = tasks;
@@ -218,14 +221,14 @@ impl Walk<'_, '_, '_> {
 
     /// The kernel of the body for these elements of one lane around it, whose binders have these
     /// values; or what must be computed before.
-    fn kernel_of_elements(
+    fn kernel_of_elements<'w>(
         &self,
+        mut builder: Builder<'w, '_, '_, '_>,
         (instance, id): Key,
-        device: &OnTheDevice,
+        device: &'w OnTheDevice,
         given: &[Data],
-        (lanes, elements): (&[usize], Range<usize>),
+        (lanes, elements): (&'w [usize], Range<usize>),
     ) -> Result<Built, &'static str> {
-        let mut builder = Builder::new(self);
         builder.elements = Some(Elements {
             lanes,
             new: &device.new,
@@ -247,6 +250,7 @@ impl Walk<'_, '_, '_> {
             around: Around::Outside(instance, device.done),
             entered: Entered::Inside,
             slower: slower.map(|(every, of)| Slower::Outside(every, of[device.done])),
+            call: None,
         };
         let body = builder.body(of, given)?;
         // In a `fn` there is none, and the CPU writes nothing down (FN-02).
@@ -305,8 +309,7 @@ impl Walk<'_, '_, '_> {
         let (_, notes) = of.ready.kernel.gives();
         let mut texels = texels.into_iter();
         let mut of_the_value = texels.by_ref().take(of.texels);
-        let strangers = &of.ready.strangers;
-        let value = self.data_of(&of.value, strangers, &mut of_the_value, lanes.len());
+        let value = self.data_of(&of.value, &mut of_the_value, lanes.len());
         of_the_value.for_each(drop);
         // Of each note, for which elements it holds and what it gives.
         let mut notes: Vec<_> = notes
@@ -358,7 +361,7 @@ impl Walk<'_, '_, '_> {
                     let elements = elements.unwrap_or_default();
                     let texels: Vec<Rc<Data>> = (0..*parts).map(|_| next()).collect();
                     let mut texels = texels.iter().map(|of| Rc::new(of.pick(&elements)));
-                    some.map(|_| self.data_of(held, strangers, &mut texels, many))
+                    some.map(|_| self.data_of(held, &mut texels, many))
                 }
                 _ => None,
             };
@@ -610,7 +613,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 
     /// One more mark. It stands before every loop.
-    fn mark(&mut self) -> Result<usize, &'static str> {
+    pub(super) fn mark(&mut self) -> Result<usize, &'static str> {
         let round = std::mem::take(&mut self.round);
         let mark = self.push(Step::Mark);
         self.round = round;

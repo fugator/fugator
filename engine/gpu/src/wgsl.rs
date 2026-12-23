@@ -279,9 +279,10 @@ fn whole(x: f32) -> i32 {
 /// Windows makes 1 of `x / x`, also where `x` is 0; so what is divided by goes through `other`,
 /// after which nothing says that the two are the same.
 ///
-/// Of a raster it says too whether a number that a texel needs left the finite ones, where the
-/// engine stops. WGSL lets a compiler take for granted that none does; the bits that `beyond` reads
-/// come out of `rounded`, so it cannot tell which number they are of.
+/// Of a raster a third buffer says first whether a number that a texel needs left the finite ones,
+/// where the engine stops, and then of each mark that the kernel asks for whether a texel needs it.
+/// WGSL lets a compiler take for granted that no number leaves them; the bits that `beyond` reads come
+/// out of `rounded`, so it cannot tell which number they are of.
 pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
     let mut body = String::new();
     if kernel.raster.is_some() {
@@ -362,11 +363,15 @@ pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
         };
         body += &format!("  result[{n}u * lanes + lane] = {bits};\n");
     }
+    for (n, mark) in kernel.asks().iter().enumerate() {
+        let needed = &needed[mark];
+        body += &format!("  if {needed} {{ atomicStore(&said[{}u], 1u); }}\n", n + 1);
+    }
     let results = results.len();
     format!(
         "@group(0) @binding(0) var<storage, read> given: array<u32>;
 @group(0) @binding(1) var<storage, read_write> result: array<u32>;
-@group(0) @binding(2) var<storage, read_write> not_finite: atomic<u32>;
+@group(0) @binding(2) var<storage, read_write> said: array<atomic<u32>>;
 
 var<private> nothing: u32;
 var<private> zero: u32;

@@ -1138,6 +1138,12 @@ impl<'v, 'c> Swap<'v, 'c> {
     fn calls(&mut self, pair: &Pair, todo: &mut Vec<Pair>) -> Result<(), &'static str> {
         let [from, to] = pair.instances;
         let [here, there] = self.sides.map(|side| side.scoped);
+        for &(_, call) in self.from.lifted.range((from, 0)..=(from, usize::MAX)) {
+            if matches!(here.roles[call], Role::Call { defop, .. } if self.bits[defop]) {
+                self.matches(pair.codes).map_err(|_| FAULT)?;
+                self.doubtful = true;
+            }
+        }
         for (call, callee) in self.from.calls(from) {
             let has_state = self.from.has_state(callee);
             let (stateful, bits) = match here.roles[call] {

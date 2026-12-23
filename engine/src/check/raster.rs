@@ -685,6 +685,8 @@ impl Checker<'_, '_> {
     pub(super) fn texel(&mut self, of: Type) {
         match self.types.now(of) {
             Type::Number(_) | Type::Bool => {}
+            // What a port gives, the check with the types of the ports knows.
+            Type::Unknown if self.leaves_out_ports() => {}
             of => self.no_signature(of),
         }
     }

@@ -8,12 +8,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
 
 use device::StepByStep;
+use fugator::Size;
 use fugator::command::{Answer, Opened, Performance, Rehearsal, Told, in_short, perform, rehearse};
 use fugator::json::Json;
-use fugator::kernel::{Device, Kernel, Outside, Refusal};
+use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
 use fugator::mcp::Server;
 use fugator::project::{File, Project};
-use fugator::{Size, Texels};
 
 const SIZE: Size = Size::Of(5, 3);
 
@@ -93,7 +93,7 @@ impl Device for Counted {
         kernel: &Kernel,
         sides: &[u32],
         outside: Outside<'_>,
-    ) -> Result<Vec<Texels>, Refusal> {
+    ) -> Result<Given, Refusal> {
         COMPUTED.fetch_add(1, Ordering::Relaxed);
         self.0.texels(kernel, sides, outside)
     }

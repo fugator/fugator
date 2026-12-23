@@ -230,7 +230,7 @@ impl Checker<'_, '_> {
             .iter()
             .map(|binding| binding.expression);
         let cells = self.scoped.roles.iter().enumerate();
-        let cells = cells.filter(|(_, role)| matches!(role, Role::Prev { .. }));
+        let cells = cells.filter(|(_, role)| matches!(role, Role::Prev { .. } | Role::Read(_)));
         let all: Vec<usize> = named.chain(cells.map(|(id, _)| id)).collect();
         let mut types = HashMap::new();
         for id in all {

@@ -24,7 +24,6 @@ use super::{Kinds, MANY_FINDINGS, Role, Scoped, Target, Use, Walk, finding};
 use crate::Size;
 use crate::collection::Operation;
 use crate::effect::head_of;
-use crate::identity::Maker;
 use crate::leaf::{self, Kind};
 use crate::module;
 use crate::op::Op;
@@ -360,8 +359,8 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// Which `defop` have a finding where they are lifted, as far as the engine can tell: state
-    /// (GPU-31), recursion (GPU-37) or a `String` (GPU-41) in them or in what they call, what it
-    /// computes on the CPU alone, or a method.
+    /// (GPU-31), recursion (GPU-37) or a `String` (GPU-41) in them or in what they call, or a
+    /// method.
     fn not_lifted(&self) -> Vec<bool> {
         let recursive = |defop: usize| self.out.defops[defop].circle.is_some();
         self.reaching(|id, role| match *role {
@@ -375,7 +374,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             Role::Send { .. } => true,
             _ => {
                 let endless = self.out.is_an_endless_loop(self.tree, id);
-                endless || state_arises(role) || makes_a_collection(role) || role.is_of_the_cpu()
+                endless || state_arises(role) || makes_a_collection(role)
             }
         })
     }
@@ -888,18 +887,6 @@ fn value_of(text: &str) -> Option<Result<String, NoFloat>> {
         _ if digits.len() < text.len() => format!("-{value}"),
         _ => value,
     }))
-}
-
-impl Role {
-    /// Whether this is a form of ids, random numbers or events, which the engine computes on the CPU
-    /// alone.
-    pub(crate) fn is_of_the_cpu(&self) -> bool {
-        match self {
-            Role::Make(maker) => !matches!(maker, Maker::Hash | Maker::HashFloat),
-            Role::Read(_) | Role::Count(_) | Role::Fired(_) => true,
-            _ => false,
-        }
-    }
 }
 
 impl Scoped {

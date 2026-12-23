@@ -7,7 +7,7 @@
 //! in a part of the program is a range of numbers, and the state of each kind is kept in that
 //! order.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
@@ -157,6 +157,9 @@ pub(super) struct Forced {
 pub(crate) struct Cells {
     /// The number of the instance at the end of each way; 0 is the top level and at no end.
     ways: BTreeMap<Way, usize>,
+    /// The calls that computed an operator for the texels of a raster. They have no state (GPU-31),
+    /// but the model keeps bits of them, and so a swap must know of them.
+    pub(super) lifted: BTreeSet<Way>,
     /// For the instance of a `for-each`, the element in each of its lanes; none in a free one.
     pub(super) elements: BTreeMap<usize, Vec<Option<Element>>>,
     /// The cells of names and of `prev`, and the value each `every-when` holds (EVERY-03).

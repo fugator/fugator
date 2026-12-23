@@ -61,12 +61,15 @@ WGSL. A texel is a lane. Values from outside and the texels of other rasters com
 with them how long a list from outside is and which case a value of an enum has. So the shader stays
 the same while they change, and each shader is compiled once: one for a delegate, and with a `prev` in
 it another one for the first tick. Compiling takes longer than a tick, so none should come up in the
-middle of a show.
+middle of a show; the `hash` of a keyword that comes in and does not stand in the program still makes one.
 
 A lane is an element where the body belongs to a `for-each` over a pool, and there a shader gives
 several values for each: the parts of what the body gives, and what its state becomes, with a `Bool`
 for each form that says whether the lane needed it (`../src/compute/pooled.rs`). Elements that come and
 go change only the number of lanes.
+
+Beside the lanes a shader says a few words for all of them together: whether a number that one needs
+left the finite ones, and of each reader of a port in a branch whether one needs that.
 
 A loop becomes a loop of WGSL, with a number of rounds that the program knows before (GPU-46), since
 no one can stop a GPU that computes. No shader holds a list: each round computes the element it comes
