@@ -65,8 +65,8 @@ def compared_on_the_gpu(facts):
     def holds(typ):
         typ = resolved(typ)
         return holds(typ.args[-1]) if getattr(typ, 'name', '') in ('List', 'Map') else with_collection(typ, t)
-    for interface, typ, node, lines in asked_there(facts):
-        if interface == 'Eq' and lines and holds(typ):
+    for interface, node, lines in asked_there(holds, facts):
+        if interface == 'Eq' and lines:
             leave_open(facts, 'NR-123', f'der Vergleich in Zeile {node.line}')
     return []
 ```

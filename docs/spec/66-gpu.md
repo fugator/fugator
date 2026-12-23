@@ -206,22 +206,26 @@ def at_calls(typ, path, facts, way=()):
     return [m for place, there in inner if there != typ for m in (there, *at_calls(there, place, facts, (*way, place)))]
 
 
-def types_there(typ, node, place, facts):
-    """What the type at this node is where the node, or a call of the function it names, stands in a GPU body, each with
-    the lines at which that is reported: the type itself, and in a defop what its calls give for its type variables
-    (GPU-80). A GPU body that comes to the place only through a call of the defop has the types of that call."""
-    return [(typ, reported(place, gpu_bodies(facts)))] + [
-        (there, reported(place, gpu_bodies(facts, node.path[:1]))) for there in at_calls(typ, node.path, facts)]
+def types_there(typ, node, facts):
+    """What the type at this node is where a GPU body comes to it: the type itself, and in a defop what its calls give for
+    its type variables (GPU-80), each with the defop whose calls lead to other types (beside in gpu_bodies)."""
+    return [(typ, None)] + [(there, node.path[:1]) for there in at_calls(typ, node.path, facts)]
 
 
-def asked_there(facts):
-    """Each type of which an interface is asked in a GPU body (note_yes): the interface, the type, the node and the lines.
-    What the bare name of a defop asks, each call of it asks too (FN-05)."""
+def lines_where(holds, typ, node, place, facts):
+    """The lines at which a GPU body has at this place a type of which this holds, one of those the type at the node has
+    there (types_there); the place is the node itself, or a call of the function it names."""
+    return {line for there, beside in types_there(typ, node, facts) if holds(there) for line in reported(place, gpu_bodies(facts, beside))}
+
+
+def asked_there(holds, facts):
+    """The interface, the place and the lines (lines_where) of each type of which an interface is asked (note_yes); what
+    the bare name of a defop asks, each call of it asks too (FN-05)."""
     bare = [use.path for use, defop in bare_operator_names(facts)]
     for interface, whole, node in facts.notes.get('has', []):
         calls = goes_to(node, facts)[0] if node.path in bare else ()
         for place in [node] + [node_at(facts, call) for call, args in calls]:
-            yield from ((interface, typ, place, lines) for typ, lines in types_there(whole, node, place, facts))
+            yield interface, place, lines_where(holds, whole, node, place, facts)
 
 
 def met_on_the_gpu(wanted, facts):
@@ -230,11 +234,14 @@ def met_on_the_gpu(wanted, facts):
     finding stands where the comparison begins (FIND-07)."""
     t = typing(facts)
 
+    def wants(typ):
+        return resolved(typ) == wanted
+
     def standing(node):
-        return {line for typ, lines in types_there(final_type(node, t), node, node, facts) if resolved(typ) == wanted for line in lines}
+        return lines_where(wants, final_type(node, t), node, node, facts)
     found = [standing(node_at(facts, path)) for path in t.types]
-    found += [lines for interface, typ, node, lines in asked_there(facts) if interface != 'Lerp'
-              if carries(typ, wanted, t) or resolved(typ) == wanted and not any(standing(a) for a in getattr(node, 'items', ()))]
+    found += [lines for interface, node, lines in asked_there(lambda typ: carries(typ, wanted, t), facts) if interface != 'Lerp']
+    found += [lines for interface, node, lines in asked_there(wants, facts) if interface != 'Lerp' and not any(standing(a) for a in getattr(node, 'items', ()))]
     return sorted(set().union(*found))
 
 

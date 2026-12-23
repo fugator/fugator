@@ -225,6 +225,13 @@ Eine Kette, die den Aufruf eines Records, eines Falls oder eines anderen großge
 (|> 1 (A))
 ```
 
+In der Deklaration, die eine Kette ausschreibt, darf wieder eine stehen:
+
+```fuga clean value=2.0
+(|> x (Control :default (|> 1.0 (+ 1.0))))
+(control x)
+```
+
 Auch `readback` und `send` sind Glieder: Der Startwert von `readback` hat keinen eigenen Zustand ([[GPU-58]]) und fehlt nicht ([[GPU-49]]), und `p` ist ein Ausgang von `main` ([[PORT-32]]):
 
 ```fuga finding=E-REIN-05@2

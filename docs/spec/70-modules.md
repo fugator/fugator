@@ -446,7 +446,8 @@ Danach schreibt er die Umschreibungen aus, `(prev x start :reset c)` und `hold-w
 ```python
 def written_out(text, trees):
     """The program with the tree in the place of each rewriting of REWRITES and of each chain of |>, every node with its
-    new way from the root; the words the reader noted keep their nodes (chapter 70)."""
+    new way from the root; the words the reader noted keep their nodes (chapter 70). Again while there are chains: in a
+    declaration that a chain writes out, the scanner sees the next one only then."""
     if not any(word in text for word in ('|>', ':reset', 'hold-when')):
         return trees
     facts, moved = gather(trees), {}
@@ -468,7 +469,7 @@ def written_out(text, trees):
     out = type(trees)(settled(over(tree, 'v'), tree.path) for tree in trees)
     out.modules = trees.modules
     out.modules.forced[:] = [(code, moved[place], word, m) for code, place, word, m in out.modules.forced]
-    return out
+    return written_out(text, out) if chains else out
 
 
 PROGRAMS.append(written_out)

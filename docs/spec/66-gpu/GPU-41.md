@@ -594,7 +594,7 @@ def is_made(node, facts):
 
 def named_there(name, node, facts):
     """The lines at which a GPU body has a list or a map at this node."""
-    return {line for typ, lines in types_there(final_type(node, typing(facts)), node, node, facts) if getattr(resolved(typ), 'name', '') == name for line in lines}
+    return lines_where(lambda typ: getattr(resolved(typ), 'name', '') == name, final_type(node, typing(facts)), node, node, facts)
 
 
 def loose_lists(facts):
