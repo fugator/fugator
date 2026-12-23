@@ -14,12 +14,13 @@
 //!
 //! - [`UNREACHED`]: a module behind the first line `;; ---` without a `(module …)`: ADR-0075 does not
 //!   allow such a block.
+//! - [`BRACKETS`]: two brackets where names of modules stand: whether they are the same name, which MOD-23 and
+//!   MOD-41 would have to know, no rule says.
 //! - [`ONLY_AND_AS`]: the question NR-59 asks what a `use` with `:only` and `:as` brings.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use crate::check::NUMBER_OF_FINDINGS;
 use crate::leaf::{self, Initial, Kind};
 use crate::part;
 use crate::read::{Item, Tree};
@@ -28,6 +29,9 @@ use crate::{Finding, Value};
 
 /// The reason to stop at a block with a module that no `use` can reach.
 const UNREACHED: &str = "module without a name";
+
+/// The reason to stop at two brackets where names of modules stand.
+const BRACKETS: &str = "brackets as names of modules";
 
 /// The reason to stop at a `use` with both `:only` and `:as`.
 pub(crate) const ONLY_AND_AS: &str = "NR-59";
@@ -500,13 +504,11 @@ pub(crate) fn read(text: &str, tree: &Tree<'_>, values: usize) -> Result<Written
     let view = View { tree };
     let (forms, behind) = tree.tops().split_at(tree.tops().len() - values);
     let block = view.pieces(text, forms)?;
-    // Whether two brackets are the same name, which MOD-23 and MOD-41 would have to know, no rule
-    // says.
     let used = block.iter().flat_map(|m| &m.uses);
     let used = used.flat_map(|used| used.modules.iter().copied());
     let names = block.iter().filter_map(|m| m.name).chain(used);
     if names.filter(|name| name.starts_with(['(', '['])).count() > 1 {
-        return Err(NUMBER_OF_FINDINGS);
+        return Err(BRACKETS);
     }
     let program = reached(&block);
     let many = program.len() > 1;

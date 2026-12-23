@@ -24,17 +24,13 @@ impl Checker<'_, '_> {
     pub(super) fn enter_prev(&mut self, id: usize) {
         let scoped = self.scoped;
         self.steps.push(Step::Leave(id));
-        let start = match scoped.roles[id] {
-            Role::Prev { target, start, .. } => {
-                self.steps.push(match target {
-                    Target::Name(used) => Step::Named(scoped.uses[used].node, used),
-                    Target::Expression(node) | Target::Given(node) => Step::Enter(node),
-                });
-                start
-            }
-            Role::PrevOfUnknown { start } => start,
-            _ => unreachable!("a prev"),
+        let Role::Prev { target, start, .. } = scoped.roles[id] else {
+            unreachable!("a prev")
         };
+        self.steps.push(match target {
+            Target::Name(used) => Step::Named(scoped.uses[used].node, used),
+            Target::Expression(node) | Target::Unsaid(node) => Step::Enter(node),
+        });
         if let Some(start) = start {
             let (literals, names) = (self.literals.len(), self.names.len());
             self.steps.push(Step::Started(id, literals, names));
@@ -64,7 +60,7 @@ impl Checker<'_, '_> {
     /// The start value of a `prev` has its type: where it names nothing from outside, that is the type of
     /// the cell now, else an earlier round has found it.
     pub(super) fn started(&mut self, id: usize, literals: usize, names: usize) {
-        let (Role::Prev { start, .. } | Role::PrevOfUnknown { start }) = self.scoped.roles[id] else {
+        let Role::Prev { start, .. } = self.scoped.roles[id] else {
             unreachable!("a prev")
         };
         let start = start.expect("it has one");
@@ -107,7 +103,7 @@ impl Checker<'_, '_> {
         };
         let target = match target {
             Target::Name(used) => self.scoped.uses[used].node,
-            Target::Expression(node) | Target::Given(node) => node,
+            Target::Expression(node) | Target::Unsaid(node) => node,
         };
         let cell = self.begun.remove(&id).unwrap_or(ANY);
         let written = self.typ(target);
@@ -145,11 +141,6 @@ impl Checker<'_, '_> {
         if self.types.name(written) != Some(Name::Events) {
             self.expect(cell, written, target, "E-TYP-05");
         }
-    }
-
-    /// A `prev` that looks back at what nobody knows.
-    pub(super) fn leave_prev_of_unknown(&mut self, id: usize) -> Type {
-        self.begun.remove(&id).unwrap_or(ANY)
     }
 
     /// Whether the program reads events: then a `prev` may stand over some, which only shows once the

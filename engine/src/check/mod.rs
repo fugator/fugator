@@ -20,7 +20,8 @@
 //! - [`raster`]: rasters and what the GPU computes (`66-gpu`, `67-rasters`);
 //! - [`swap`]: the types that a swap compares (`69-swap`);
 //! - [`types`]: the types themselves, and how two become one;
-//! - [`waiting`]: the checks that need a type which is not known yet.
+//! - [`waiting`]: the checks that need a type which is not known yet;
+//! - [`result`]: what the engine takes from all this.
 //!
 //! What a name is bound to has one type for all its uses (TYPE-02). While the walk goes over the
 //! program, each use has a type of its own, a copy of what is known of the type of the name so far; at
@@ -45,6 +46,7 @@ mod operators;
 mod outside;
 mod raster;
 mod record;
+mod result;
 mod sources;
 mod state;
 mod swap;
@@ -52,18 +54,18 @@ mod time;
 mod types;
 mod waiting;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::Finding;
 use crate::leaf::{self, Kind};
 use crate::port::Element;
 use crate::read::{Item, Tree};
-use crate::scope::{self, Declared, Kinds, Role, Scoped};
+use crate::scope::{Declared, Fit, Given, Kinds, Role, Scoped};
 use types::{ANY, BOOL, FLOAT, INT, KEYWORD, Left, Name, STRING, Type, Types, UNIT};
 use waiting::{Later, Waiting};
 
-pub(crate) use outside::check;
 pub(crate) use raster::FromOutside;
+pub(crate) use result::check;
 pub(crate) use swap::Written;
 pub(crate) use types::LARGE_TYPES;
 
@@ -84,8 +86,8 @@ pub(crate) struct Checked {
     /// Why the program cannot be computed although it has no error.
     pub(crate) open: Option<&'static str>,
     pub(crate) typed: Typed,
-    /// For each output of the program the type of its values, and whether the model sees it.
-    pub(crate) elements: Vec<(Element, bool)>,
+    /// For each output of the program the type of its values.
+    pub(crate) elements: Vec<Element>,
     /// Where another version of the program follows or comes before, the types of the values that
     /// cells can hold, by the nodes that give them ([`swap`]).
     pub(crate) held: HashMap<usize, Written>,
@@ -161,8 +163,8 @@ struct Checker<'t, 'a> {
     tree: &'t Tree<'a>,
     scoped: &'t Scoped,
     /// What the engine knows beyond the rules, on its second way through a program without an error:
-    /// none on the first way ([`raster`], [`outside`]).
-    known: Option<&'t outside::Known>,
+    /// none on the first way ([`result`]).
+    known: Option<&'t result::Known>,
     types: Types,
     steps: Vec<Step>,
     /// For each expression its type, once the walk has seen it.
@@ -227,7 +229,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn new(
         tree: &'t Tree<'a>,
         scoped: &'t Scoped,
-        known: Option<&'t outside::Known>,
+        known: Option<&'t result::Known>,
         types: Types,
         starts: HashMap<usize, Type>,
     ) -> Checker<'t, 'a> {
@@ -264,7 +266,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             waiting: Waiting::default(),
             at_end: Vec::new(),
             asked: HashSet::new(),
-            found: BTreeSet::new(),
+            found: scoped.of_types.iter().map(|&(code, line)| (line, code)).collect(),
             there: Vec::new(),
             next: starts.clone(),
             starts,
@@ -290,7 +292,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn typed(
         tree: &'t Tree<'a>,
         scoped: &'t Scoped,
-        known: Option<&'t outside::Known>,
+        known: Option<&'t result::Known>,
     ) -> Checker<'t, 'a> {
         Checker::new(tree, scoped, known, Types::new(), HashMap::new()).rounds()
     }
@@ -445,7 +447,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.then(id, body);
             }
             Role::Prev { delay: Some(_), .. } => self.enter_readback(id),
-            Role::Prev { .. } | Role::PrevOfUnknown { .. } => self.enter_prev(id),
+            Role::Prev { .. } => self.enter_prev(id),
             Role::Match { value, branches } => self.enter_branches(id, *value, None, branches),
             Role::Fade {
                 value,
@@ -489,14 +491,12 @@ impl<'t, 'a> Checker<'t, 'a> {
             | Role::Make(_)
             | Role::Texel { .. } => self.args(id).to_vec(),
             Role::Call { args, .. } => {
-                let mut args: Vec<usize> = args
-                    .iter()
-                    .copied()
-                    .filter(|&arg| !self.scoped.is_default(arg))
-                    .collect();
+                let is_written = |&arg: &usize| !self.scoped.is_default(arg);
+                let mut args: Vec<usize> = args.iter().copied().filter(is_written).collect();
                 args.sort_unstable();
                 args
             }
+            Role::Miscalled { args, .. } | Role::Apart(args) | Role::Hole(args) => args.clone(),
             Role::List(items) => items.clone(),
             Role::Operation { args, options, .. } => {
                 let mut parts = args.clone();
@@ -504,8 +504,14 @@ impl<'t, 'a> Checker<'t, 'a> {
                 parts.sort_unstable();
                 parts
             }
-            Role::Pool { capacity, init, .. } => {
-                let mut parts: Vec<usize> = capacity.iter().chain(init).copied().collect();
+            Role::Pool {
+                capacity,
+                init,
+                beside,
+                ..
+            } => {
+                let mut parts: Vec<usize> = vec![*capacity];
+                parts.extend(init.iter().chain(beside));
                 parts.sort_unstable();
                 parts
             }
@@ -570,8 +576,26 @@ impl<'t, 'a> Checker<'t, 'a> {
             }
             Role::Pulse(_) | Role::Entered { .. } | Role::Fired(_) => BOOL,
             Role::Fn { params, body, .. } => self.leave_fn(params, body),
-            Role::Call { defop, args, .. } => self.call(id, *defop, args),
+            Role::Call {
+                defop, args, fit, ..
+            } => match fit {
+                Fit::Fits => self.call(id, *defop, args),
+                Fit::Misses => self.call_that_misses(id, *defop, args),
+                Fit::Hole => self.apart(args),
+            },
+            Role::Bare {
+                is_a_hole: true, ..
+            } => ANY,
             Role::Bare { defop, .. } => self.bare(id, *defop),
+            Role::BareBuilder => {
+                self.report("E-AUFRUF-02", self.line(id)); // REC-16
+                ANY
+            }
+            Role::Miscalled { args, gives, .. } => {
+                self.miscalled(id, args);
+                self.of_a_miscalled(gives)
+            }
+            Role::Apart(parts) | Role::Hole(parts) => self.apart(parts),
             Role::Vector { of, parts } => self.vector(id, *of, parts),
             Role::List(items) => self.list_of(id, items),
             Role::Empty(of) => {
@@ -580,14 +604,21 @@ impl<'t, 'a> Checker<'t, 'a> {
             }
             Role::Operation { of, args, options } => self.operation(id, *of, args, options),
             Role::Pool {
-                of, capacity, init, ..
-            } => self.pool(id, of, *capacity, *init),
+                of,
+                capacity,
+                init,
+                beside,
+                ..
+            } => {
+                self.unplaced.extend(beside);
+                self.pool(id, of.as_ref(), *capacity, *init)
+            }
             Role::ForEach { .. } => self.leave_each(id),
             Role::Record {
                 of,
                 values,
-                complete,
-            } => self.record(id, *of, values, *complete),
+                paired,
+            } => self.record(id, *of, values, *paired),
             Role::Case { of, case, parts } => self.case(id, *of, *case, parts),
             Role::With { record, .. } => self.with(id, *record),
             Role::Nothing | Role::Act => UNIT,
@@ -605,9 +636,6 @@ impl<'t, 'a> Checker<'t, 'a> {
             | Role::Generate { .. }
             | Role::Select(_)
             | Role::Texel { .. } => self.of_a_raster(id),
-            Role::PrevOfUnknown { .. } => self.leave_prev_of_unknown(id),
-            Role::Misused => BOOL,
-            // A hole, or a form that is not written as one (FIND-12).
             _ => ANY,
         }
     }
@@ -617,7 +645,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         let text = self.tree.leaf(id).expect("a literal is a leaf");
         match leaf::kind(text) {
             Kind::Number if text.contains('.') => FLOAT,
-            Kind::Number => match self.known.map(|known| known.floats[id]) {
+            Kind::Number => match self.known.and_then(|known| Some(known.floats.as_ref()?[id])) {
                 Some(true) => FLOAT,
                 Some(false) => INT,
                 None => {
@@ -695,6 +723,29 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn miscalled(&mut self, id: usize, args: &[usize]) {
         self.report("E-AUFRUF-01", self.line(id));
         self.unplaced.extend(args);
+    }
+
+    /// What stands in a form that is like a hole, each for itself (FIND-09, FIND-13).
+    fn apart(&mut self, parts: &[usize]) -> Type {
+        self.unplaced.extend(parts);
+        ANY
+    }
+
+    /// What a call gives whose arguments do not fit.
+    fn of_a_miscalled(&mut self, given: &Given) -> Type {
+        match given {
+            Given::Bool => BOOL,
+            Given::Unit => UNIT,
+            Given::Hole => ANY,
+            Given::Of(operation) => self.of_a_wrong_call(*operation),
+            Given::Pool { of, written, .. } => {
+                let element = self.declared(of);
+                if let Some(node) = *written {
+                    self.soon(Later::FixedSize { of: element, node });
+                }
+                self.types.made(Name::Pool, &[element])
+            }
+        }
     }
 
     /// A type is expected at the place of this expression, which has the type `got`. Is it another one,

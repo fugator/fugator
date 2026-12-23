@@ -31,24 +31,29 @@ impl Checker<'_, '_> {
     /// says, and so do the defaults (TYPE-05, DEFOP-30, IFACE-09).
     pub(super) fn begin(&mut self, defop: usize) {
         let of = &self.scoped.defops[defop];
-        for ((&param, declared), &default) in of.params.iter().zip(&of.types).zip(&of.defaults) {
-            let declared = self.declared(declared);
-            self.bind(param, declared);
-            if let Some(default) = default {
-                let given = self.literal(default);
-                self.of[default] = Some(given);
-                self.expect(declared, given, default, MISFIT);
-            }
+        if !of.is_typed {
+            return;
         }
+        let types: Vec<Type> = of.types.iter().map(|declared| self.declared(declared)).collect();
         self.steps.push(Step::End(defop));
         let body = of.body.iter().rev();
         self.steps.extend(body.map(|&k| Step::Enter(k)));
+        for ((&param, &want), &default) in of.params.iter().zip(&types).zip(&of.defaults).rev() {
+            self.bind(param, want);
+            if let Some(default) = default {
+                self.steps.push(Step::Expect(want, default));
+                self.steps.push(Step::Enter(default));
+            }
+        }
     }
 
     pub(super) fn end(&mut self, defop: usize) {
         let of = &self.scoped.defops[defop];
-        let result = self.declared(&of.result);
         let given = self.body(&of.body);
+        if of.fits_anything {
+            return;
+        }
+        let result = self.declared(&of.result);
         let &last = of.body.last().expect("a body has an expression");
         self.expect(result, given, last, MISFIT);
     }
@@ -105,6 +110,16 @@ impl Checker<'_, '_> {
         self.answer_for(id, defop, &known);
         let result = self.declared(&of.result);
         self.types.substituted(result, &known)
+    }
+
+    /// A call whose arguments do not fit (DEFOP-34): each is looked at for itself (FIND-16), and the result
+    /// is what the signature says, but any where a type variable stands.
+    pub(super) fn call_that_misses(&mut self, id: usize, defop: usize, args: &[usize]) -> Type {
+        self.miscalled(id, args);
+        let of = &self.scoped.defops[defop];
+        let result = self.declared(&of.result);
+        let unknown = of.variables.clone().map(|variable| (variable, ANY));
+        self.types.substituted(result, &unknown.collect())
     }
 
     /// The bare name of a definition is a function of its positional parameters (FN-16); with a named one

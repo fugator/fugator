@@ -34,7 +34,13 @@ impl Checker<'_, '_> {
                 self.wants_where(variable, "Eq");
                 return;
             }
-            Some(Name::Defined(of)) => self.scoped.has_equality(&Declared::Named(of)),
+            Some(Name::Defined(number)) => {
+                let of = Declared::Named(number);
+                match self.scoped.is_maybe_given("Eq", &self.scoped.written(&of)) {
+                    true => Equality::Unknown,
+                    false => self.scoped.has_equality(&of),
+                }
+            }
             Some(Name::List | Name::Pool) => Equality::OfTheLibrary,
             Some(Name::Unit | Name::Events | Name::Retained) => Equality::Lacks,
             _ => Equality::Has,
@@ -76,11 +82,11 @@ impl Checker<'_, '_> {
         if self.types.is_any(of) {
             return;
         }
-        let of = self.types.written(of);
-        let has = match &of {
-            Some(of) => self.scoped.interfaces[interface].instances.contains_key(of),
-            None => false,
-        };
+        let interface = &self.scoped.interfaces[interface];
+        let has = self.types.written(of).is_some_and(|of| {
+            interface.instances.contains_key(&of)
+                || self.scoped.is_maybe_given(&interface.name, &self.scoped.written(&of))
+        });
         if !has {
             self.report("E-TYP-12", self.line(node));
         }
@@ -111,11 +117,6 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The number of the interface `Lerp`.
-    pub(super) fn lerp(&self) -> usize {
-        self.scoped.lerp.expect("the program names it")
-    }
-
     /// `(mix a b w)`, `(lerp a b w)`: two values of one type that has `Lerp`, and a `Float` (LIB-29).
     pub(super) fn mixed(&mut self, id: usize, args: &[(Type, usize)]) -> Type {
         let fresh = self.types.left(self.line(id), Left::Call);
@@ -127,7 +128,7 @@ impl Checker<'_, '_> {
         }
         self.soon(Later::NoFunction { of: known, node: id });
         self.soon(Later::Needs {
-            interface: self.lerp(),
+            interface: self.scoped.lerp,
             of: known,
             node: id,
         });

@@ -78,7 +78,7 @@ impl Walk<'_, '_, '_> {
         let (instance, _) = at;
         let mut needs = match target {
             Target::Name(_) => Vec::new(),
-            Target::Expression(k) | Target::Given(k) => Task::each(instance, [k], active),
+            Target::Expression(k) | Target::Unsaid(k) => Task::each(instance, [k], active),
         };
         if let Some(start) = start {
             let held = self.cells.readbacks.get(&at);
@@ -110,7 +110,7 @@ impl Walk<'_, '_, '_> {
         }
         let read = match target {
             Target::Name(used) => self.cell(&self.cell_of_name(instance, used)),
-            Target::Expression(k) | Target::Given(k) => {
+            Target::Expression(k) | Target::Unsaid(k) => {
                 let written = self.computed((instance, k)).clone();
                 self.written.push((at, written));
                 self.cells.values.get(&at).cloned()

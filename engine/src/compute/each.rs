@@ -19,7 +19,7 @@ use super::collections::Loop;
 use super::instances::{Callee, Context, Lanes, Types};
 use super::{Task, Walk, add, over};
 use crate::column::{Column, Data, Lists, Pools};
-use crate::scope::{ElementState, Role};
+use crate::scope::Role;
 
 /// A `for-each` that has begun and is not computed yet.
 pub(super) struct Each {
@@ -84,7 +84,7 @@ pub(super) fn keys_of(values: &Data) -> Vec<ElementKey> {
 impl<'t> Walk<'t, '_, '_> {
     /// Whether nothing asks for the elements of this `for-each` in a later tick; a swap does.
     fn is_stateless(&self, (instance, id): Key) -> bool {
-        self.scoped.state_of_elements[id] == ElementState::None && !self.cells.keeps
+        !self.scoped.state_of_elements[id] && !self.cells.keeps
             || self.frames[&instance].is_stateless()
     }
 

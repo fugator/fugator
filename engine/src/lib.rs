@@ -340,8 +340,8 @@ fn of_versions(
     let programs = programs.collect::<Result<Vec<_>, _>>().map_err(nothing)?;
     let mut script = source::Script::default();
     let mut versions = Vec::new();
-    // Why the program is not computed, and why its findings are not all there beside an error.
-    let (mut open, mut boxed) = (None, None);
+    // Why the program is not computed.
+    let mut open = None;
     for ((_, read), program) in trees.iter().zip(&programs) {
         let tree = program.tree(read);
         let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
@@ -365,7 +365,6 @@ fn of_versions(
         }
         if !checked.findings.iter().any(Finding::is_error) {
             open = open.or(checked.open);
-            boxed = boxed.or(checked.withheld.then_some(check::NUMBER_OF_FINDINGS));
         }
         findings.extend(checked.findings.iter().cloned());
         versions.push(Version {
@@ -385,10 +384,7 @@ fn of_versions(
     }
     findings.sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
     if findings.iter().any(Finding::is_error) {
-        return match boxed {
-            None => Ok(Outcome::Error { findings }),
-            Some(reason) => Err(nothing(reason)),
-        };
+        return Ok(Outcome::Error { findings });
     }
     if let Some(reason) = open {
         return Err(stop(reason, findings));
@@ -422,7 +418,7 @@ fn resolved(
     if leaves.any(|leaf| leaf::kind(leaf) == leaf::Kind::Unsure) {
         Err(UNICODE)
     } else {
-        scope::resolve(tree, modules, size)
+        Ok(scope::resolve(tree, modules, size))
     }
 }
 
@@ -452,20 +448,17 @@ fn with_script(
     if let Some(reason) = checked.unstated.or(checked.open) {
         return Err(reason);
     }
-    match scope::values_compute(&tree, &scoped, &checked.typed.floats) {
-        Some(true) => {
-            let version = Version {
-                written: program.tree(&read),
-                modules: &program.modules,
-                tree,
-                scoped,
-                checked,
-            };
-            session::run(&[version], &[], recording, script, device)
-        }
-        Some(false) => Err(source::NO_LINE),
-        None => Err(effect::SIGNATURES),
+    if scoped.binds_values {
+        return Err(source::NO_LINE);
     }
+    let version = Version {
+        written: program.tree(&read),
+        modules: &program.modules,
+        tree,
+        scoped,
+        checked,
+    };
+    session::run(&[version], &[], recording, script, device)
 }
 
 fn unreadable(line: u32) -> Finding {

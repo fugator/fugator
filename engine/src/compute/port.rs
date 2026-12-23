@@ -60,13 +60,12 @@ impl Walk<'_, '_, '_> {
                     false => of.over(&vec![0; active.len()]),
                 };
                 let start = Column { active, ..start };
-                let calls = self.calls_to(instance);
-                self.turn.begin(self.scoped, (calls, read), &start)?;
+                self.turn.begins_with(self.scoped, read, &start)?;
                 start
             }
         };
         // The cell of an input runs in every tick (PREV-03).
-        if let Some(name) = self.scoped.cell_of(id).filter(|_| read.input.is_some()) {
+        if let Some(name) = self.scoped.cell_of(id).filter(|_| read.is_input) {
             self.written.push(((instance, name), value.clone()));
         }
         Ok(value)

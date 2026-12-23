@@ -93,7 +93,7 @@ pub(crate) use collections::{Kinds, kinds};
 pub(crate) use defop::{Declared, Defop, Fit};
 pub(crate) use interface::{Interface, Variable};
 pub(crate) use purity::MANY_FINDINGS;
-pub(crate) use raster::{GPU_BODIES, RASTER_TYPES};
+pub(crate) use raster::RASTER_TYPES;
 pub(crate) use record::{Defined, Equality, Parts};
 pub(crate) use shown::{Dimensions, Texel};
 pub(crate) use source::declared_name;

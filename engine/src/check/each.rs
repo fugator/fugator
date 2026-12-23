@@ -9,7 +9,7 @@ use super::waiting::Later;
 use super::{Checker, Step};
 use crate::collection::Operation;
 use crate::leaf;
-use crate::scope::{ElementState, Kinds, Role};
+use crate::scope::{Kinds, Role};
 
 /// The reason to stop where a collection comes out of a call or lies in a value, and may be a `Seq`: the
 /// engine does not follow one there (COLL-69).
@@ -196,12 +196,53 @@ impl Checker<'_, '_> {
             let is_a_list = matches!(known[0], Some(Kinds::LIST | Kinds::SEQ));
             if key.is_none()
                 && fixed.contains(&None)
-                && scoped.state_of_elements[id] != ElementState::None
+                && scoped.state_of_elements[id]
                 && (is_a_list || self.shows_events(first))
             {
                 self.found_there("W-ZUSTAND-02", line);
             }
         }
+    }
+
+    /// Whether the elements of a collection are events, where the text or its type shows it.
+    fn shows_events(&self, collection: usize) -> bool {
+        let (scoped, mut todo, mut seen) = (self.scoped, vec![collection], HashSet::new());
+        while let Some(node) = todo.pop() {
+            match &scoped.roles[node] {
+                Role::Read(read) if scoped.outside.reads[*read].seen => return true,
+                Role::Read(_) => continue,
+                Role::If {
+                    then, otherwise, ..
+                } => todo.extend([*then, *otherwise]),
+                Role::Match { branches, .. } => {
+                    let of = branches.iter().filter_map(|&branch| match scoped.roles[branch] {
+                        Role::Branch { expression, .. } => Some(expression),
+                        _ => None,
+                    });
+                    todo.extend(of);
+                }
+                Role::Body { body, .. } if self.tree.head(node) == Some("let") => {
+                    todo.extend(body.last());
+                }
+                Role::ForEach { pairs, .. } => todo.push(pairs[0].1),
+                role => {
+                    let named = match role {
+                        Role::Name(used) if !self.is_a_path(node) => {
+                            let binding = &scoped.bindings[scoped.uses[*used].binding];
+                            let is_bound = scoped.roles[binding.form()].is_let();
+                            is_bound.then_some(binding.expression)
+                        }
+                        _ => None,
+                    };
+                    match named {
+                        Some(expression) if seen.insert(expression) => todo.push(expression),
+                        _ if self.types.name(self.typ(node)) == Some(Name::Events) => return true,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// A `:key` over a collection that has identities of its own, or none.
@@ -278,7 +319,7 @@ impl Checker<'_, '_> {
                 },
                 Role::ForEach { pairs, wrap, .. } if self.gives_a_collection(id) => {
                     let all: Option<Vec<u64>> = pairs.iter().map(|&(_, k)| of[k]).collect();
-                    all.map(|all| match wrap && !all.contains(&0) {
+                    all.map(|all| match *wrap && !all.contains(&0) {
                         true => all[0],
                         false => all.into_iter().min().expect("it has a collection"),
                     })

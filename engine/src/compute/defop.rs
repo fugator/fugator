@@ -8,7 +8,8 @@ use super::cells::Key;
 use super::instances::{Callee, Types};
 use super::{Task, Walk};
 use crate::column::Data;
-use crate::scope::{Declared, RECORD_FINDINGS};
+use crate::part::FAULT;
+use crate::scope::Declared;
 
 impl<'t> Walk<'t, '_, '_> {
     /// The definition of the operator that a call or a bare name at this place takes, and what its
@@ -42,7 +43,7 @@ impl<'t> Walk<'t, '_, '_> {
         let instances = &self.scoped.interfaces[interface].instances;
         let methods = types.of.first().and_then(|of| instances.get(of));
         let method = methods.and_then(|methods| methods[number]);
-        let method = method.ok_or(RECORD_FINDINGS)?;
+        let method = method.ok_or(FAULT)?;
         Ok((self.scoped.defops[method].node, types))
     }
 

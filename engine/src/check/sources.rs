@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use super::types::{FLOAT, INT, Types};
-use super::{Checked, Checker, NUMBER_OF_FINDINGS};
+use super::{Checked, Checker};
 use crate::Finding;
 use crate::part;
 use crate::port::Post;
@@ -16,6 +16,9 @@ use crate::read::Tree;
 use crate::scope::{Role, Scoped};
 use crate::source::Control;
 use crate::{compute, source};
+
+/// The reason to stop where a Control calls an operator with a finding: what that gives, no rule says.
+const WRONG_OPERATOR: &str = "value of an operator with a finding";
 
 /// What the line of each node has in a declaration that is typed alone: so no other node has its line.
 pub(super) const ALONE: u32 = 1 << 31;
@@ -69,21 +72,13 @@ pub(super) fn add_findings(tree: &Tree<'_>, scoped: &Scoped, checked: &mut Check
         else {
             continue;
         };
-        let roles = &scoped.roles[control.node..scoped.ends[control.node]];
-        let is_a_hole = |role: &Role| {
-            matches!(
-                role,
-                Role::Apart { .. } | Role::Unknown | Role::PrevOfUnknown { .. }
-            )
-        };
-        if roles.iter().any(is_a_hole) || sources.open.contains(&line) {
+        if !control.known {
             continue;
         }
         let checker = Checker::of_a_control(tree, scoped, control.node);
         if checker.found.iter().any(|&(line, _)| line >= ALONE) {
             continue;
         }
-        // Which of the other findings the model has given where it stops at one, no rule says.
         let mut stop = |reason: &'static str| {
             stopped.get_or_insert(reason);
         };
@@ -91,11 +86,10 @@ pub(super) fn add_findings(tree: &Tree<'_>, scoped: &Scoped, checked: &mut Check
             stop(reason);
             continue;
         }
-        // What it calls may be wrong elsewhere.
-        let mut calls = roles.iter();
-        let calls = calls.any(|role| matches!(role, Role::Call { .. } | Role::Bare { .. }));
-        if calls && (!checker.found.is_empty() || scoped.roles.iter().any(is_a_hole)) {
-            stop(NUMBER_OF_FINDINGS);
+        let mut roles = scoped.roles[control.node..scoped.ends[control.node]].iter();
+        let calls = roles.any(|role| matches!(role, Role::Call { .. } | Role::Bare { .. }));
+        if calls && checked.findings.iter().any(Finding::is_error) {
+            stop(WRONG_OPERATOR);
             continue;
         }
         let of = checker.types.now(checker.typ(default));
@@ -133,10 +127,10 @@ pub(super) fn add_findings(tree: &Tree<'_>, scoped: &Scoped, checked: &mut Check
         .findings
         .sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
     if let Some(reason) = stopped {
-        if checked.findings.iter().any(Finding::is_error) {
-            checked.unstated = Some(NUMBER_OF_FINDINGS);
-        } else {
-            checked.open.get_or_insert(reason);
+        // Beside an error it may hide another one.
+        match checked.findings.iter().any(Finding::is_error) {
+            true => checked.unstated = Some(reason),
+            false => _ = checked.open.get_or_insert(reason),
         }
     }
 }

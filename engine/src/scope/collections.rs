@@ -285,12 +285,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             return self.children(node, &rest, context);
         };
-        // Which other words there are, the library says.
-        let is_known = matches!(domain, None | Some(Some(":cpu" | ":gpu")))
-            && matches!(overflow, None | Some(Some(":ring")));
-        if !is_known {
-            self.open(part::LIBRARY);
-        }
         // What stands there and is neither the type nor a word the checker looks at alone.
         let words = [option(":domain"), option(":overflow")].into_iter().flatten();
         let no_type = given.first().copied().filter(|_| written.is_none());
@@ -298,6 +292,12 @@ impl<'t, 'a> Walk<'t, 'a> {
             .into_iter()
             .chain(words.filter(|&k| self.keyword(k).is_none()))
             .collect();
+        // Which other words there are, the library says.
+        let is_known = matches!(domain, None | Some(Some(":cpu" | ":gpu")))
+            && matches!(overflow, None | Some(Some(":ring")));
+        if !is_known {
+            self.open(part::LIBRARY);
+        }
         self.inits.extend(init);
         let mut walked: Vec<usize> = [capacity].into_iter().chain(init).chain(beside.iter().copied()).collect();
         walked.sort_unstable();

@@ -297,7 +297,7 @@ impl Show {
                 Moves::Fire(output) => sends.push((line.k, output, value)),
                 Moves::Send(output) => {
                     // PORT-17.
-                    let element = scoped.outside.outputs[output].element;
+                    let element = checked.elements[output];
                     let sent = Column::of(&value, &[true], &scoped.types);
                     if !element.holds(&sent.data, scoped) {
                         return Err(SIGNATURES);

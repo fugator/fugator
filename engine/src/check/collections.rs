@@ -109,7 +109,6 @@ impl Checker<'_, '_> {
         options: &[(usize, usize)],
     ) -> Type {
         let line = self.line(id);
-        let is_whole = self.scoped.half_read != Some(id);
         let given = |word: &str| {
             let of_the_word = |&&(k, _): &&(usize, usize)| self.tree.leaf(k) == Some(word);
             options.iter().find(of_the_word).map(|&(_, value)| value)
@@ -118,25 +117,23 @@ impl Checker<'_, '_> {
         let named: Vec<Option<usize>> = words.iter().map(|word| given(word)).collect();
         // What the text shows: a value over an empty collection (COLL-49), an end (COLL-42), and no
         // delegate (COLL-46).
-        if is_whole {
-            if of.needs_else() && named[0].is_none() && !args.is_empty() {
-                self.found_there("E-SAMMLUNG-01", line);
-            }
-            if of == Operation::IterateUntil && named[0].is_none() {
-                self.found_there("E-SCHLEIFE-01", line);
-            }
+        if of.needs_else() && named[0].is_none() && !args.is_empty() {
+            self.found_there("E-SAMMLUNG-01", line);
+        }
+        if of == Operation::IterateUntil && named[0].is_none() {
+            self.found_there("E-SCHLEIFE-01", line);
         }
         let more = of.is_aggregate() && args.len() == of.takes() + 1;
         let is_known = named.iter().flatten().count() == options.len();
         let lacks = of.needs_all() && named.contains(&None);
-        let fits = is_whole && is_known && !lacks && (args.len() == of.takes() || more);
+        let fits = is_known && !lacks && (args.len() == of.takes() || more);
         if !fits {
             self.miscalled(id, &[]);
         }
         if !fits || more {
             self.unplaced.extend(args);
             self.unplaced.extend(options.iter().map(|&(_, value)| value));
-            if more && is_whole {
+            if more {
                 match self.scoped.roles[args[1]] {
                     Role::Fn { .. } => self.report("E-SAMMLUNG-07", line),
                     _ => self.soon(Later::Delegate {
@@ -152,7 +149,7 @@ impl Checker<'_, '_> {
     }
 
     /// What an operation gives whatever its arguments are (TYPE-30).
-    fn of_a_wrong_call(&mut self, of: Operation) -> Type {
+    pub(super) fn of_a_wrong_call(&mut self, of: Operation) -> Type {
         match of {
             Operation::Count => INT,
             Operation::Any | Operation::All => BOOL,
@@ -316,24 +313,28 @@ impl Checker<'_, '_> {
     pub(super) fn pool(
         &mut self,
         id: usize,
-        of: &Declared,
-        capacity: Option<usize>,
+        of: Option<&Declared>,
+        capacity: usize,
         init: Option<usize>,
     ) -> Type {
-        let element = self.declared(of);
         let written = self.args(id)[0];
-        self.soon(Later::FixedSize {
-            of: element,
-            node: written,
-        });
-        if capacity.is_none() {
-            self.miscalled(id, &[]);
-            self.unplaced.extend(init);
-        } else {
-            self.option_is(INT, capacity);
-            if let Some(init) = init {
-                self.takes_and_gives(&[INT], element, self.typ(init), init);
+        let element = match of {
+            Some(of) => {
+                let element = self.declared(of);
+                self.soon(Later::FixedSize {
+                    of: element,
+                    node: written,
+                });
+                element
             }
+            None => {
+                self.report("E-TYP-03", self.line(written));
+                ANY
+            }
+        };
+        self.option_is(INT, Some(capacity));
+        if let Some(init) = init {
+            self.takes_and_gives(&[INT], element, self.typ(init), init);
         }
         self.types.made(Name::Pool, &[element])
     }

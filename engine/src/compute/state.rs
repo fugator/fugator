@@ -5,7 +5,7 @@ use super::cells::Key;
 use super::instances::Lanes;
 use super::{Task, Walk};
 use crate::column::{Column, Data};
-use crate::port::CARRIED;
+use crate::effect::SIGNATURES;
 use crate::scope::Target;
 
 impl Walk<'_, '_, '_> {
@@ -36,7 +36,7 @@ impl Walk<'_, '_, '_> {
         let (instance, _) = at;
         let (place, mut needs) = match target {
             Target::Name(used) => (self.cell_of_name(instance, used), Vec::new()),
-            Target::Expression(k) | Target::Given(k) => {
+            Target::Expression(k) | Target::Unsaid(k) => {
                 ((at, None), Task::each(instance, [k], active))
             }
         };
@@ -66,9 +66,14 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
+        // Behind a name can stand the fields of what its cell holds.
+        let mut path = None;
         let place = match target {
-            Target::Name(used) => self.cell_of_name(instance, used),
-            Target::Expression(k) | Target::Given(k) => {
+            Target::Name(used) => {
+                path = self.tree.leaf(self.scoped.uses[used].node);
+                self.cell_of_name(instance, used)
+            }
+            Target::Expression(k) | Target::Unsaid(k) => {
                 let written = self.computed((instance, k)).clone();
                 self.written.push((at, written));
                 (at, None)
@@ -77,8 +82,12 @@ impl Walk<'_, '_, '_> {
         let start = start.expect("the checker passes no prev without a start value");
         let start = self.column((instance, start));
         Ok(match self.cell(&place) {
-            Some(cell) if matches!(cell.data, Data::Events(_)) => return Err(CARRIED),
+            Some(cell) if matches!(cell.data, Data::Events(_)) => return Err(SIGNATURES),
             Some(mut cell) => {
+                if let Some(path) = path {
+                    let fields = path.split('.').skip(1);
+                    cell.data = fields.fold(cell.data, |data, name| data.field(name).clone());
+                }
                 if let Data::Raster(rasters) = &mut cell.data {
                     rasters.iter_mut().for_each(|raster| raster.held = true);
                 }

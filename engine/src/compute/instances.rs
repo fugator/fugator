@@ -251,24 +251,6 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
-    /// The calls of operators that lead to this instance. A `fn` and the elements of a `for-each`
-    /// have no place of their own (FN-03, RAND-02): what they compute stands where the `fn` or the
-    /// `for-each` does.
-    pub(super) fn calls_to(&self, mut instance: usize) -> Vec<usize> {
-        let mut calls = Vec::new();
-        loop {
-            let frame = &self.frames[&instance];
-            instance = match (&frame.around, frame.call) {
-                (Some((around, _)), _) => *around,
-                (None, Some((caller, call))) => {
-                    calls.push(call);
-                    caller
-                }
-                (None, None) => return calls,
-            };
-        }
-    }
-
     /// This node of the code of the instance or of one around it, as a context.
     pub(super) fn own(&self, instance: usize, node: usize) -> Context {
         let (owner, lanes) = self.owner(instance, node);

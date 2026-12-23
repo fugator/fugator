@@ -100,10 +100,7 @@ impl Checker<'_, '_> {
                     (&parts[..], payload)
                 }
                 // What stands in a case that nobody knows is unknown, too.
-                Role::Unknown => {
-                    let parts = self.children(at).get(1..).unwrap_or(&[]);
-                    (parts, vec![ANY; parts.len()])
-                }
+                Role::Hole(parts) => (&parts[..], vec![ANY; parts.len()]),
                 _ => continue,
             };
             todo.extend(parts.iter().copied().zip(payload).rev());
@@ -169,7 +166,7 @@ impl Checker<'_, '_> {
         };
         self.soon(Later::Lerped { of: result });
         self.soon(Later::Needs {
-            interface: self.lerp(),
+            interface: self.scoped.lerp,
             of: result,
             node: id,
         });

@@ -427,19 +427,17 @@ impl<'t> Walk<'t, '_, '_> {
                 args,
                 branch,
                 reader,
+                ..
             } => self.begin_call(at, *defop, args, (*branch, *reader), active)?,
             Role::Operation { of, args, options } if of.has_delegate() => {
                 self.begin_loop(at, *of, args, options, active)?
             }
-            Role::Pool { capacity, init, .. } => {
-                let capacity = capacity.expect("the reading saw one");
-                self.begin_pool(at, capacity, *init, active)?
-            }
+            Role::Pool { capacity, init, .. } => self.begin_pool(at, *capacity, *init, active)?,
             Role::ForEach { .. } => self.begin_each(at, active)?,
             Role::Generate { size, delegate } => {
                 self.begin_generate(at, *size, *delegate, active)?
             }
-            Role::Read(read) | Role::Fired(Some(read)) => self.begin_read(at, *read, active)?,
+            Role::Read(read) | Role::Fired(read) => self.begin_read(at, *read, active)?,
             Role::Content { of, .. } => self.begin_content(at, *of, active)?,
             _ => false,
         };
@@ -494,7 +492,8 @@ impl<'t> Walk<'t, '_, '_> {
                 self.needs_of_operation(at, args.iter().copied().chain(options), active)
             }
             Role::Pool { capacity, init, .. } => {
-                self.needs_of_operation(at, init.iter().chain(capacity).copied(), active)
+                let parts = init.iter().chain([capacity]).copied();
+                self.needs_of_operation(at, parts, active)
             }
             Role::ForEach { .. } => self.needs_of_each(at, active),
             Role::Rel(k) => Task::each(instance, [*k], active),
@@ -518,7 +517,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Send { value, .. } | Role::Save { value, .. } | Role::Count(value) => {
                 Task::each(instance, [*value], active)
             }
-            Role::Read(read) | Role::Fired(Some(read)) => self.needs_of_read(at, *read, active),
+            Role::Read(read) | Role::Fired(read) => self.needs_of_read(at, *read, active),
             Role::Content { of, .. } => self.needs_of_content(at, *of),
             _ => Vec::new(),
         }

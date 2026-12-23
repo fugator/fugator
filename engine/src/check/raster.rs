@@ -65,7 +65,7 @@ impl Checker<'_, '_> {
     pub(super) fn leave_readback(&mut self, target: Target, start: Option<usize>) -> Type {
         let read = match target {
             Target::Name(used) => self.scoped.uses[used].node,
-            Target::Expression(node) | Target::Given(node) => node,
+            Target::Expression(node) | Target::Unsaid(node) => node,
         };
         let read = self.typ(read);
         let Some(start) = start else {
