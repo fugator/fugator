@@ -40,6 +40,16 @@ Events sind eine Sammlung, die der Satz nicht nennt; dort hält das Modell an:
 1.0
 ```
 
+Weil das Modell dort anhält, kommt kein Befund dazu, der nur daraus folgt: Den Typ von `i` ließe erst der Kasten wissen, und auch wo das Bild gebraucht wird, hier als Ziel eines zweiten `draw`, ist das kein `E-TYP-01` ([[TYPE-13]]):
+
+```fuga clean open=signatures size=2x2
+(defop bild [(m (Mesh Vec2)) (e (Events Float))] -> Float
+  (let [b (draw m :instances e :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
+        c (draw m :into b :fragment (fn [f i] (rgb 1.0 0.0 0.0)))]
+    1.0))
+1.0
+```
+
 ## Modell
 
 ```python
@@ -49,7 +59,7 @@ def instance_type(typed, node, t):
     name; there the model stops (box signatures in 20-expressions)."""
     if ':instances' not in typed:
         return UNIT_TYPE
-    out = t.var(node.line)
+    out = t.var(node.line, left=WAITS)
 
     def check():
         whole = seen(typed[':instances'], t)
@@ -58,10 +68,10 @@ def instance_type(typed, node, t):
             t.give_up(out)
             return
         if whole.name in ('List', 'Pool'):
-            unify(out, whole.args[0], t.trail)
+            t.becomes(whole.args[0], out, node)
             return
         if whole != ANY:
-            t.report('E-TYP-07', node.line, f'{show_type(whole)} ist keine Sammlung')
+            t.report('E-TYP-07', t.origin(call_parts(node)[1][':instances']).line, f'{show_type(whole)} ist keine Sammlung')
         t.give_up(out)
     t.known(typed[':instances'], check)
     return out

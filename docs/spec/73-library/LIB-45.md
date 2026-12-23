@@ -45,5 +45,7 @@ def type_or_else(node, t):
 @form('or-else')
 def eval_or_else(node, env, run):
     o, x = [evaluate(a, env, run) for a in node.items[1:]]
+    if not isinstance(o, Case):      # a raster or a value on the GPU, whose type the checker does not know
+        not_modelled('raster-signatures', f'or-else über {show_value(o)} in Zeile {node.line}')
     return o.payload[0] if o.name == 'Some' else x
 ```

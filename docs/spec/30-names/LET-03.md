@@ -89,10 +89,10 @@ LOOKUPS.append(lookup_let)
 
 @rule('LET-03')
 def forward_outside_prev(facts):
-    on_circle = {id(b) for circle in circles(facts) for b in circle}
+    circle = {id(b): k for k, group in enumerate(circles(facts)) for b in group}
     for use in facts.uses:
         if use.how == 'forward' and not use.in_prev:
-            if use.owner is not None and id(use.owner) in on_circle and id(use.binding) in on_circle:
-                continue                                   # the circle is reported instead (CYCLE-02)
+            if use.owner is not None and id(use.owner) in circle and circle[id(use.owner)] == circle.get(id(use.binding)):
+                continue                                   # the circle is reported instead (CYCLE-02, CYCLE-05)
             yield Finding('E-NAME-01', use.line, f"Name '{use.name}' wird vor seiner Definition benutzt; das geht nur in prev und readback")
 ```

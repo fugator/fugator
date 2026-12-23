@@ -1,0 +1,8 @@
+;; Boden: Tracker schickt Personen ueber OSC, Kreise wachsen um jede Person.
+(use core input net)
+(defrecord Person (id Int) (pos Vec2))
+(OscIn tracker :port 9000)
+(defisland boden :tick 60
+  :in [(leute (List Person) :from tracker)] :out [(kreise (List Vec3) :init (list Vec3))]
+  (send (for-each [p leute :key p.id] (let [r (min 0.5 (+ (prev r 0.0) 0.01))] (vec3 p.pos r))) -> kreise))
+(output main (draw (port boden kreise) (fn [k] (circle k.xy k.z))))

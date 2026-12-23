@@ -50,7 +50,7 @@ def seconds_type(arg, node, t):
         return FLOAT
     if numeric(a):
         return DURATION
-    return mismatched('seconds', a, node, t)
+    return mismatched('seconds', a, node.items[1], t)
 
 
 @form('seconds')
@@ -60,6 +60,6 @@ def eval_seconds(node, env, run):
         return in_seconds(x)
     if is_int(x):
         return duration_of_int(x)
-    return duration_of_float(x)
+    return duration_of_float(a_number(x, 'seconds', node))
 
 ```

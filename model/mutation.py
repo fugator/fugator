@@ -5,13 +5,25 @@ A change no example notices means one of three things: the examples of that rule
 are too thin, the code decides something the text does not say, or the change
 makes no difference at all. Each survivor is listed with its line in its note.
 
-    python model/mutation.py [--vault DIR] [--only NOTE] [--jobs N] [--part K/N]
+    python model/mutation.py [--vault DIR] [--only NOTE] [--jobs N] [--part K/N] [--least S] [--base REF]
+
+--base REF makes only the changes the branch can touch against the git ref or folder REF (ADR-0103): every
+change in a note whose Python is not the same as at REF, every change at a line that an example reaches which
+reaches code that is new or changed here or that changed or went since REF, and every change at a line that an
+example reached at REF which changed or went since; where there is such an example, also every change at a
+line loading reaches. A function or class on the top level counts as changed as a whole; where another
+statement on the top level changed, so does each function or class it names, and each line that names what it
+writes into. An example that is new can only notice more, so it touches nothing. All changes are made if a file under model/ changed or if
+the examples both have run in another order. The report says which and why.
 
 --part K/N runs every N-th of the changes, in the order they are made, starting with
 the K-th; the N parts together make each change of the whole run once.
 
 Each changed model runs in its own process with a time limit, because a changed
-loop may never end. Standard library only; nothing is written to disk.
+loop may never end: TIMES times as long as the unchanged model took to load and run
+all examples at the start of the same run, and at least --least seconds, LEAST if it
+is not given (ADR-0101). A change that runs into it counts as noticed, and the report
+says how many did. Standard library only; nothing is written to disk.
 
 First the unchanged model runs once and notes, for each line of a note, the first
 example of each chapter that reaches it (ADR-0081). A change then runs the examples
@@ -31,8 +43,12 @@ import sys
 sys.dont_write_bytecode = True
 
 import ast                                   # noqa: E402
+import difflib                               # noqa: E402
+import hashlib                               # noqa: E402
 import json                                  # noqa: E402
 import subprocess                            # noqa: E402
+import tempfile                              # noqa: E402
+import time                                  # noqa: E402
 from concurrent.futures import ThreadPoolExecutor    # noqa: E402
 from pathlib import Path                     # noqa: E402
 
@@ -43,6 +59,8 @@ COMPARE = {ast.Lt: ast.GtE, ast.GtE: ast.Lt, ast.Gt: ast.LtE, ast.LtE: ast.Gt, a
            ast.In: ast.NotIn, ast.NotIn: ast.In, ast.Is: ast.IsNot, ast.IsNot: ast.Is}
 ARITH = {ast.Add: ast.Sub, ast.Sub: ast.Add, ast.Mult: ast.Add}
 PASS = ('ok', 'no expectation')
+TIMES = 4                                    # a change may run this many times as long as the unchanged model (ADR-0101)
+LEAST = 30                                   # and at least this many seconds
 
 
 def variants(node):
@@ -205,6 +223,223 @@ def from_chapter(vault, start):
     return 0 if failing is None else 1
 
 
+def code_lines(note):
+    """The lines of the python blocks of a note, in order: (line of the note, text)."""
+    return [(b.line + k, text) for b in note.blocks if b.lang == 'python' for k, text in enumerate(b.text.split('\n'))]
+
+
+def key(note, b):
+    """An example as the same in two vaults: its note, its kind, its attributes and its text."""
+    return hashlib.sha256('\0'.join((note.name, b.lang, b.attrs, b.text)).encode('utf-8')).hexdigest()[:16]
+
+
+def reached(vault):
+    """Load the unchanged model and run every example, and print as JSON: the lines of code of the notes, as
+    'note:line'; those that loading reaches, as a number whose bit i stands for the i-th of them; for each example,
+    its key and the lines of code it reaches, as such a number (ADR-0103). Exit code 0."""
+    model = tool.Spec(vault)
+    names = {str(n.path): n for n in model.notes.values()}
+    code = [f'{n.name}:{line}' for n in model.notes.values() for line, _ in code_lines(n)]
+    bit = {where: 1 << i for i, where in enumerate(code)}
+    load, each, now = [0], [], [0]
+    watch = getattr(sys, 'monitoring', None)
+
+    def noted(path, number):
+        note = names.get(path)
+        if note is not None:
+            now[0] |= bit.get(f'{note.name}:{number}', 0)
+
+    def line(where, number):
+        noted(where.co_filename, number)
+        return watch.DISABLE                             # once per place and example: each example starts them again
+
+    def step(frame, event, arg):
+        if event == 'line':
+            noted(frame.f_code.co_filename, frame.f_lineno)
+        return step
+
+    def call(frame, event, arg):
+        return step if frame.f_code.co_filename in names else None
+
+    if watch:
+        watch.use_tool_id(watch.COVERAGE_ID, 'mutation')
+        watch.register_callback(watch.COVERAGE_ID, watch.events.LINE, line)
+        watch.set_events(watch.COVERAGE_ID, watch.events.LINE)
+    else:
+        old = sys.gettrace()
+        sys.settrace(call)
+    keys = []
+    try:
+        model.load()
+        load[0] = now[0]
+        for note, b in model.examples():
+            keys.append(key(note, b))
+            now[0] = 0
+            if watch:
+                watch.restart_events()
+            model.run_example(note, b)
+            each.append(now[0])
+    finally:
+        if watch:
+            watch.set_events(watch.COVERAGE_ID, 0)
+            watch.free_tool_id(watch.COVERAGE_ID)
+        else:
+            sys.settrace(old)
+    print(json.dumps({'code': code, 'load': f'{load[0]:x}', 'keys': keys, 'each': [f'{m:x}' for m in each]}))
+    return 0
+
+
+def statements(note):
+    """The statements on the top level of the note's code: (the statement, its lines as (note, line), decorators included)."""
+    lines = [n for n, _ in code_lines(note)]
+    out = []
+    for node in tool.python_tree(note).body:
+        first = min([node.lineno] + [d.lineno for d in getattr(node, 'decorator_list', [])])
+        out.append((node, {(note.name, n) for n in lines if first <= n <= node.end_lineno}))
+    return out
+
+
+def base_names(target):
+    """The names an assignment to this target writes into: x for x, x.a, x[k] and each of a tuple."""
+    while isinstance(target, (ast.Attribute, ast.Subscript, ast.Starred)):
+        target = target.value
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return set().union(*[base_names(e) for e in target.elts])
+    return {target.id} if isinstance(target, ast.Name) else set()
+
+
+def bound(node):
+    """The names a statement on the top level binds there: a function or class, what it imports, and each name of its
+    targets, also in a tuple."""
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return {node.name}
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        return {(a.asname or a.name).split('.')[0] for a in node.names}
+    targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, (ast.AugAssign, ast.AnnAssign, ast.For)) else []
+    return set().union(*[base_names(target) for target in targets])
+
+
+def written(node):
+    """The names a statement writes into: what it assigns to, and x where it calls a method of x."""
+    out = set()
+    for x in ast.walk(node):
+        if isinstance(x, ast.Assign):
+            out |= set().union(*[base_names(target) for target in x.targets])
+        elif isinstance(x, (ast.AugAssign, ast.AnnAssign)):
+            out |= base_names(x.target)
+        elif isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute):
+            out |= base_names(x.func.value)
+    return out
+
+
+def widened(notes, lines):
+    """These lines of the code of these notes, widened to what may now go otherwise: a function or class on the top
+    level that one of them is in, as a whole, and for a class each line that names it; where another statement on the
+    top level is among them, each function or class it names, as a whole, and each line that names a name on the top
+    level it writes into."""
+    tops = [(note, node, span) for note in notes for node, span in statements(note)]
+    defined = {}                                         # a name may stand in more than one note: all of them
+    for _, node, span in tops:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            defined.setdefault(node.name, set()).update(span)
+    names = set().union(*[bound(node) for _, node, _ in tops])
+    out, writes = set(lines), set()
+    for note, node, span in tops:
+        if not span & lines:
+            continue
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            out |= span
+            if isinstance(node, ast.ClassDef):           # what is made from it need not run a line of it
+                writes.add(node.name)
+            continue
+        for x in ast.walk(node):
+            if isinstance(x, ast.Name) and x.id in defined:
+                out |= defined[x.id]
+        writes |= written(node) & names
+    out |= {(note.name, x.lineno) for note in notes for x in ast.walk(tool.python_tree(note))
+            if isinstance(x, ast.Name) and x.id in writes}
+    return out
+
+
+def touched(vault, base):
+    """Which changes the branch can touch against base (ADR-0103): the names of the notes whose Python changed, the
+    lines ('note:line') at which every change is touched, and why all changes are made (None if not), with a summary."""
+    root = Path(vault).resolve().parent
+    files, name = tool.base_tree(base, root)
+    if any(rel.startswith('model/') for rel in files) and \
+            {rel: content for rel, content in files.items() if rel.startswith('model/')} != \
+            {p.relative_to(root).as_posix(): p.read_bytes().replace(b'\r\n', b'\n')
+             for p in (root / 'model').rglob('*') if p.is_file() and '__pycache__' not in p.parts}:
+        return None, None, 'a file under model/ is not the same as at the base', name
+    with tempfile.TemporaryDirectory(prefix='fugator-mutation-base-') as tmp:
+        for rel, content in files.items():
+            if rel.startswith('docs/'):
+                (Path(tmp) / rel).parent.mkdir(parents=True, exist_ok=True)
+                (Path(tmp) / rel).write_bytes(content)
+        (Path(tmp) / 'docs').mkdir(exist_ok=True)
+        runs = []
+        for where in (vault, str(Path(tmp) / 'docs')):
+            out = subprocess.run([sys.executable, '-I', __file__, '--vault', where, '--reached'], capture_output=True, text=True)
+            if out.returncode != 0:
+                return None, None, f'the unchanged model of {where} does not run: {out.stderr.strip()[-300:]}', name
+            run = json.loads(out.stdout)
+            runs.append((run['code'], int(run['load'], 16), run['keys'], [int(m, 16) for m in run['each']]))
+        old = tool.Spec(Path(tmp) / 'docs')
+        old_notes = dict(old.notes)
+    new = tool.Spec(vault)
+    old_code = {n.name: code_lines(n) for n in old_notes.values()}
+    new_code = {n.name: code_lines(n) for n in new.notes.values()}
+    changed, removed, mapped, notes = set(), set(), {}, set()   # new or changed lines here; changed or gone at the base
+    for note in sorted(set(new_code) | set(old_code)):
+        a, b = old_code.get(note, []), new_code.get(note, [])
+        if [text for _, text in a] != [text for _, text in b] and b:
+            notes.add(note)
+        matcher = difflib.SequenceMatcher(None, [text for _, text in a], [text for _, text in b], autojunk=False)
+        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+            if tag == 'equal':
+                mapped.update({f'{note}:{a[i][0]}': f'{note}:{b[j][0]}' for i, j in zip(range(i1, i2), range(j1, j2))})
+            else:
+                changed |= {(note, b[j][0]) for j in range(j1, j2)}
+                removed |= {(note, a[i][0]) for i in range(i1, i2)}
+    changed = widened(list(new.notes.values()), changed)
+    removed = widened(list(old_notes.values()), removed)
+    (code, load, mine, each), (old_code_lines, _, theirs, old_each) = runs
+
+    def mask(lines, order):                               # these lines as a number whose bit i stands for order[i]
+        return sum(1 << i for i, where in enumerate(order) if where in lines)
+
+    def lines_of(m, order):
+        return {where for i, where in enumerate(order) if m >> i & 1}
+
+    new_mask = mask({f'{n}:{line}' for n, line in changed}, code)
+    old_mask = mask({f'{n}:{line}' for n, line in removed}, old_code_lines)
+    def counted(keys):                                    # each key with the number of the same key before it
+        seen, out = {}, []
+        for k in keys:
+            out.append((k, seen.get(k, 0)))
+            seen[k] = seen.get(k, 0) + 1
+        return out
+
+    mine, theirs = counted(mine), counted(theirs)
+    both = set(mine) & set(theirs)
+    if [k for k in mine if k in both] != [k for k in theirs if k in both]:
+        return None, None, 'the examples both have run in another order than at the base', name
+    at = {k: j for j, k in enumerate(theirs)}
+    hit = [i for i, k in enumerate(mine) if k in both and (each[i] & new_mask or old_each[at[k]] & old_mask)]
+    gone = [j for j, k in enumerate(theirs) if k not in both]     # also the example as it was before it changed
+    here, there = 0, 0
+    for i in hit:
+        here |= each[i]
+    for j in gone + [at[mine[i]] for i in hit]:
+        there |= old_each[j]
+    lines = lines_of(here, code) | {mapped[where] for where in lines_of(there, old_code_lines) if where in mapped}
+    if hit or gone:
+        lines |= lines_of(load, code)                     # what loading does, every example sees
+    why = (f'in {len(notes)} notes whose Python changed, at the lines that {len(hit)} examples reach which reach changed '
+           f'code, and at those that {len(gone)} examples reached which changed or went')
+    return notes, lines, None, (name, why)
+
+
 def run_one(vault, name, wanted, start):
     """Exit code 0: nobody noticed. 1: the loading or an example from the one with the number start on noticed; the
     examples after the first that notices do not run."""
@@ -229,6 +464,8 @@ def main(argv):
         return run_one(vault, argv[i + 1], int(argv[i + 2]), int(argv[i + 3]))
     if '--from' in argv:
         return from_chapter(vault, int(option('--from', '0')))
+    if '--reached' in argv:
+        return reached(vault)
     only = option('--only', None)
     try:
         part, parts = (int(x) for x in option('--part', '1/1').split('/'))
@@ -237,11 +474,32 @@ def main(argv):
     if not 1 <= part <= parts:
         print(f"--part {option('--part', '')}: give K/N with 1 <= K <= N, such as 2/4")
         return 2
+    try:
+        least = float(option('--least', str(LEAST)))
+    except ValueError:
+        least = -1
+    if least <= 0:
+        print(f"--least {option('--least', '')}: give a number of seconds above 0, such as 30")
+        return 2
     model = tool.Spec(vault)
+    began = time.monotonic()
     firsts, failing, chapters = traced(model)
+    took = time.monotonic() - began                  # the unchanged model, loaded and run with all examples once
+    limit = max(least, TIMES * took)
     total = len(chapters)
     notes = [n for n in model.loaded if any(b.lang == 'python' for b in n.blocks) and only in (None, n.name)]
     every = [(n, k, start_of(n, span, firsts, failing, total)) for n in notes for k, span in enumerate(spans(n))]
+    made = f'Changes made: all {len(every)}'
+    if option('--base', None):
+        names, lines, full, why = touched(vault, option('--base', None))
+        if full:
+            made = f'Base: {why}\n{made}; {full}'
+        else:
+            spanned = {(n.name, k): span for n in notes for k, span in enumerate(spans(n))}
+            kept = [(n, k, s) for n, k, s in every if n.name in names or any(
+                f'{n.name}:{line}' in lines for line in range(spanned[(n.name, k)][0], spanned[(n.name, k)][1] + 1))]
+            made = f'Base: {why[0]}\nChanges made: {len(kept)} of {len(every)}, those the branch can touch (ADR-0103): {why[1]}'
+            every = kept
     begins = [i for i, chapter in enumerate(chapters) if i == 0 or chapter != chapters[i - 1]]
 
     def begin(start):                                # the first example of its chapter, or none at all
@@ -254,7 +512,7 @@ def main(argv):
             return True
         cmd = [sys.executable, '-I', __file__, '--vault', vault, '--from', str(start)]
         try:
-            out = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=limit)
         except subprocess.TimeoutExpired:
             return False
         if out.returncode != 0:
@@ -266,7 +524,7 @@ def main(argv):
         note, k, start = job
         cmd = [sys.executable, '-I', __file__, '--vault', vault, '--one', note.name, str(k), str(start)]
         try:
-            out = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=limit)
             where = out.stdout.strip().split('\n')[-1] if out.stdout.strip() else '?\t?'
             return note, where, 'survived' if out.returncode == 0 else 'noticed'
         except subprocess.TimeoutExpired:
@@ -279,11 +537,15 @@ def main(argv):
         jobs = [(n, k, max(b for b in good | {0} if b <= begin(start))) for n, k, start in every[part - 1::parts]]
         results = list(pool.map(work, jobs))
     alive = [(note, where) for note, where, verdict in results if verdict == 'survived']
+    endless = sum(1 for _, where, _ in results if where.endswith('\tdoes not end'))
     if parts > 1:
         print(f'Part {part} of {parts}: {len(jobs)} of the {len(every)} changes, numbers {part}, {part + parts}, {part + 2 * parts} and so on')
+    print(made)
     print(f'Changes: {len(results)} in {len(notes)} notes, noticed: {len(results) - len(alive)}, survived: {len(alive)}')
     print(f'Examples run at most: {sum(total - start for _, _, start in jobs)} of {len(jobs) * total}; each change runs them from its chapter whose examples first reach it, until one notices')
     print(f'Chapters to start at: {len(points) - refused} of {len(points)}; the others go another way or fail without the examples before them')
+    print(f'Time limit: {limit:.0f} s per change, {TIMES} times the {took:.0f} s the unchanged model took, at least {least:g}; '
+          f'{endless} changes ran into it and count as noticed')
     for note, where in alive:
         line, text = where.split('\t')
         print(f'  SURVIVED {note.path.name}:{line} {text}')

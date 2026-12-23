@@ -92,24 +92,23 @@ Steht eine Map in einem `let`, wird sie wie eine Liste nur neu gebaut, wenn sich
 def scan_map(node, scope, owner, facts):
     if len(node.items) % 2:
         facts.malformed.append((node.line, '{…} hat zu einem Schlüssel keinen Wert'))    # DATA-10
-        return
+        return apart(node, node.items, scope, owner, facts)
     facts.note('maps', node)
     for item in node.items:
         scan(item, scope, owner, facts)
 
 
 def type_map(node, t):
-    if not any(n is node for n in t.facts.notes.get('maps', [])):
-        return ANY                                        # E-FORM-03 (DATA-10)
     parts = []
     for items, what in ((node.items[0::2], 'ein Schlüssel der Map'), (node.items[1::2], 'ein Wert der Map')):
-        one = t.var(node.line)
+        one = t.var(node.line, left=None if items else 'empty')
         t.unknown_beside(items, node.line, what)
         for item in items:
-            t.expect(one, type_of(item, t), item.line, what)
+            fits = t.expect(one, type_of(item, t), item, what)
+            if fits and what == 'ein Wert der Map':
+                no_function(one, item, t, 'E-FUNKTION-02', one)    # one as a key: E-TYP-02
         parts.append(one)
     key(parts[0], node, t)
-    no_function(parts[1], replace(node, items=(node,)), t, 'E-FUNKTION-02', 'hat eine Funktion als Wert')    # one as a key: E-TYP-02
     return map_of(*parts)
 
 

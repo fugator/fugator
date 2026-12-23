@@ -49,6 +49,18 @@ L S - -  (range k)  (beim Schlüssel 2)
 - - L S  (range k)  (beim Schlüssel 5)
 ```
 
+Ebenso in einer Kette aus `|>`: Der `for-each`, den die Kette ausschreibt ([[DEFOP-31]]), hat seine Elemente wie jeder andere, und der Bericht zeigt ihn so, wie die Kette ihn ausschreibt:
+
+```pycon
+>>> report('(|> [1 2] (for-each [k :key k] (count (range k))))')
+L S S S  [1 2]
+L S S S  (for-each [k [1 2] :key k] (count (range k)))
+L S S S  (count (range k))  (beim Schlüssel 1)
+L S S S  (count (range k))  (beim Schlüssel 2)
+L S S S  (range k)  (beim Schlüssel 1)
+L S S S  (range k)  (beim Schlüssel 2)
+```
+
 Kommt ein Schlüssel wieder, nachdem sein Element endete, läuft, was darin steht, wie beim ersten Mal:
 
 ```pycon
@@ -99,10 +111,7 @@ Endet ein Element ([[EACH-16]]), endet mit ihm, was in ihm stand, auch in einem 
 ```python
 def ended_with(report, anew):
     """What stood in an element that ended in the tick before ends with it."""
-    for gone in anew:
-        if ended(gone):
-            place = kept(report.versions[report.tick], gone)
-            for key, s in report.seen.items():
-                if any(lies_in(p, place) for p in key[0] + (key[1],)):
-                    s.anchor = None
+    for place, key in report.now.items():
+        if key in report.seen and any(ended(gone) and lies_in(p, gone) for gone in anew for p in place[0] + (place[1],)):
+            report.seen[key].anchor = None
 ```

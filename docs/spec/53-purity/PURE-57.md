@@ -30,12 +30,10 @@ Der Satz aus [[ADR-0098]]. Kommt der Zustand über einen Aufruf, steht der Befun
 (g true)
 ```
 
-Ebenso bei Rekursion ([[PURE-27]]): Ruft `g` sich selbst auf, steht E-REKURSION-01 einmal am Aufruf von `fz` in Zeile 2. Weil der rekursive Aufruf in einem Zweig steht, hält das Modell an `g` auch an (Kasten `instances` in [[52-defop]], [[DEFOP-04]]); das Beispiel steht deshalb als Python-Sitzung:
+Ebenso bei Rekursion ([[PURE-27]]): Ruft `g` sich selbst auf, steht E-REKURSION-01 einmal am Aufruf von `fz` in Zeile 2. Weil der rekursive Aufruf in einem Zweig steht, hält das Modell an `g` auch an (Kasten `instances` in [[52-defop]], [[DEFOP-04]]):
 
-```pycon
->>> facts = gather(read('''(defop fz [(x Int)] -> Bool (< (prev x 0) (if (entered?) 1 0)))
-... (defop g [(c Bool)] -> Bool (if c (fz 1) (g c)))
-... (g true)'''))
->>> [(f.code, f.line) for f in state_in_recursion(facts)]
-[('E-REKURSION-01', 2)]
+```fuga finding=E-REKURSION-01@2 open=instances
+(defop fz [(x Int)] -> Bool (< (prev x 0) (if (entered?) 1 0)))
+(defop g [(c Bool)] -> Bool (if c (fz 1) (g c)))
+(g true)
 ```

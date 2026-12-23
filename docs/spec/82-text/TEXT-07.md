@@ -59,7 +59,7 @@ def has_text(typ, t):
     return typ in (STRING, INT, FLOAT, BOOL, KEYWORD, ANY) or is_enum(typ, t) and not enum_payloads(typ, t)
 
 
-def with_text(head, a, node, t):
+def with_text(head, a, item, t):
     """This argument of head must have a text."""
-    t.known(a, lambda: has_text(seen(a, t), t) or mismatched(head, seen(a, t), node, t))
+    t.known(a, lambda: has_text(seen(a, t), t) or mismatched(head, seen(a, t), item, t))
 ```

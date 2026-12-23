@@ -44,12 +44,19 @@ def literals_in(pattern):
     return [] if is_name(pattern) or is_blank(pattern) else [pattern]
 
 
+def note_twice(names, facts):
+    """Note each name that stands in its pattern before: E-NAME-02 at each (MATCH-10)."""
+    for i, n in enumerate(names):
+        if any(o.text == n.text for o in names[:i]):
+            facts.note('pattern-twice', n)
+
+
 @scanner('match')
 def scan_match(node, scope, owner, facts):
     parts = match_parts(node)
     if parts is None:
         facts.malformed.append((node.line, 'match ist nicht als (match wert (muster ausdruck) …) geschrieben'))
-        return
+        return apart(node, (), scope, owner, facts)
     value, branches = parts
     scan(value, scope, owner, facts)
     facts.note('matches', node)
@@ -59,8 +66,7 @@ def scan_match(node, scope, owner, facts):
         frame = Frame([Binding(n.text, n.line, place, i) for i, n in enumerate(names)], len(names))
         facts.bindings.extend(frame.bindings)
         facts.note('pattern-literals', literals_in(pattern))
-        if len({n.text for n in names}) < len(names):
-            facts.note('pattern-twice', pattern)          # E-NAME-02 (MATCH-10)
+        note_twice(names, facts)
         scan(expression, scope + (frame,), owner, facts)
 ```
 
@@ -114,18 +120,16 @@ Ein Literal im Payload ist ein Literal im Muster ([[MATCH-01]]), auch an der ers
 def type_match(node, t):
     """The value has the type of the cases in its patterns (MATCH-04); the branches get their type together, the one
     the match has (TYPE-04); a branch that is missing is a hole (MATCH-06)."""
-    if match_parts(node) is None:
-        return ANY                                        # E-FORM-03 (MATCH-09)
     value, branches = match_parts(node)
-    got, result = type_of(value, t), t.var(node.line)
+    got, result, fit = type_of(value, t), t.var(node.line), True
     for k, (pattern, expression) in enumerate(branches):
         place = branch_place(node, k)
         names = iter(range(len(pattern_names(pattern))))
         pattern_type(pattern, got, place, names, t)
-        t.expect(result, type_of(expression, t), expression.line, 'die Zweige des match')
+        fit = t.expect(result, type_of(expression, t), expression, 'die Zweige des match') and fit
     t.unknown_beside([e for _, e in branches], node.line, 'die Zweige des match')
     t.known(got, lambda: covered(node, got, t))
-    return no_function(result, node, t)
+    return no_function(result, node, t) if fit else ANY   # where the branches do not fit, only that (TYPE-25)
 
 
 def pattern_type(pattern, got, place, names, t):
@@ -153,7 +157,7 @@ def pattern_type(pattern, got, place, names, t):
             return
         else:
             whole, payload = Con(enum), t.facts.notes['payloads'][case]
-        if not t.expect(got, whole, pattern.line, f'der Fall {case}', 'E-MUSTER-02'):
+        if not t.expect(got, whole, pattern, f'der Fall {case}', 'E-MUSTER-02'):
             payload = [ANY] * len(payload)
         if len(pattern.items) - 1 != len(payload):
             t.report('E-MUSTER-02', pattern.line, f'{case} hat {len(payload)} Teile im Payload')
@@ -289,6 +293,8 @@ Ein Fall, dessen Payload keinen Wert haben kann, braucht keinen Zweig, denn kein
 
 Der erste Zweig, dessen Muster zum Wert passt, gibt den Wert des `match` ([[MATCH-03]]); seine Namen haben dort die Werte, die das Muster aus dem Wert nimmt.
 
+Bevor der Zweig läuft, sagt das `match` jeder Funktion in `BRANCHING` ([[35-if]]), welcher es ist, wie ein `if`. So bekommt jeder Zweig sein Bit für `(entered?)` ([[ENTER-04]], [[ENTER-16]]).
+
 Ein Name im Muster ist dort definiert, im Zweig; ein `prev` auf ihn liest, was er hatte, als der Zweig zuletzt lief ([[PREV-01]], [[PREV-02]]), auch wenn das `prev` selbst damals nicht gerechnet wurde:
 
 ```fuga clean value=1,1,3
@@ -327,6 +333,8 @@ def eval_match(node, env, run):
     fitting = [(k, matched(pattern, v)) for k, (pattern, expression) in enumerate(branches)]
     k, got = next((k, got) for k, got in fitting if got is not None)       # one fits: the checker saw to it (MATCH-06)
     pattern, expression = branches[k]
+    for note in BRANCHING:
+        note(node, node.items[2:][k], run)              # the branch is the pair of pattern and expression (ENTER-16)
     inner = Env(dict(env.values), dict(env.places))
     place = branch_place(node, k)
     for name, w in zip(pattern_names(pattern), got):
@@ -340,19 +348,31 @@ def eval_match(node, env, run):
 
 ![[NR-40]]
 
-## Was das Modell noch nicht enthält
+## Zweige für `(entered?)`
 
-Ein Zweig von `match` ist ein Kontext wie ein Zweig von `if` (kern 4.4 Nr. 1); das Modell schreibt für ihn aber kein Bit. Wo ein `(entered?)` in einem Zweig von `match` steht, oder der Aufruf oder der bloße Name eines Operators, der am Ort seines Aufrufs liest ([[DEFOP-17]], [[FN-16]]), hält es deshalb an (Kasten `match-entry` in [[46-entered]]).
+Ein Zweig von `match` ist ein Kontext wie ein Zweig von `if` (kern 4.4 Nr. 1, [[ENTER-02]]); derselbe Zweig mit anderem Payload ist kein Eintritt ([[ENTER-16]]). Dem Prüfer sagt das `match` deshalb, dass jeder seiner Zweige ein Zweig ist (`BRANCHES` in [[ENTER-09]]): Ein `(entered?)` in einem Zweig eines `match` im Startwert ist `E-REIN-05`, und der Hinweis aus [[FN-18]] gilt an einem Zweig von `match` wie an einem von `if`. Der Wert, auf den das `match` blickt, ist kein Zweig.
 
 ```python
-def match_entry(facts):
-    """(entered?) in a branch of a match, itself or through an operator that reads it at its call: match-entry."""
-    bodies = [b.items[1] for node in facts.notes.get('matches', []) for b in node.items[2:]]
-    reads = facts.notes.get('entered', []) + [use for use, defop in operator_names(facts) if reads_at_call(defop, facts)]
-    for node in reads:
-        if any(lies_in(node.path, b.path) for b in bodies):
-            leave_open(facts, 'match-entry', f'(entered?) in einem Zweig von match, Zeile {node.line}')
+def match_branches(node, k, facts):
+    """Is item k of this call a branch of a match the scanner read? Each item after the value is one (MATCH-09)."""
+    return k >= 2 and any(n is node for n in facts.notes.get('matches', []))
 
 
-AFTER.append(match_entry)
+BRANCHES.append(match_branches)
+```
+
+Der `fn` liest das Bit der obersten Ebene, wo er steht, aufgerufen wird er im Zweig `(A)`; den Hinweis gibt `check` am Aufruf in Zeile 3:
+
+```fuga finding=W-HINWEIS-03@3 value=true,false,false
+(defenum Phase (A) (B))
+(let [f (fn [] (entered?))]
+  (match (A) ((A) (f)) ((B) false)))
+```
+
+Steht der Aufruf im Wert, auf den das `match` blickt, gibt es keinen Hinweis:
+
+```fuga clean value=1,2,2
+(defenum Phase (A) (B))
+(let [f (fn [] (entered?))]
+  (match (if (f) (A) (B)) ((A) 1) ((B) 2)))
 ```

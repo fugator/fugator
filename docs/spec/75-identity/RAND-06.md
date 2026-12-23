@@ -93,6 +93,8 @@ def words(value, env):
         return words_of([v for f, v in value.fields], env)
     if isinstance(value, PairValue):
         return words_of([value.first, value.second], env)
+    if not isinstance(value, (ShowTime, Duration)):     # p in the delegate of generate: a type the checker does not know
+        not_modelled('raster-signatures', f'{show_value(value)} hat keine Wörter')
     width = 4 if isinstance(value, ShowTime) else 2
     return [value.units >> WORD * k & MASK for k in range(width)]
 ```

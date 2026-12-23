@@ -63,7 +63,7 @@ Ohne Sitzung heißt: Was den Lauf erkennt (`run_of`), geht nicht in die Zahl ein
 
 ```python
 for head in ('random', 'random2', 'random3'):
-    typer(head)(lambda node, t, head=head: hash_typed(head, node, t, 0, {'random': FLOAT, 'random2': VEC2, 'random3': VEC3}[head]))
+    typer(head)(lambda node, t, head=head: hash_typed(head, node, t, 0))
 
 
 def drawn(node, env, run, *salt):
@@ -75,17 +75,17 @@ def drawn(node, env, run, *salt):
 
 @form('random')
 def eval_random(node, env, run):
-    return drawn(node, env, run, *library_values('random', node, env, run))
+    return drawn(node, env, run, *mixed_values('random', node, env, run))
 
 
 @form('random2')
 def eval_random2(node, env, run):
-    salt = library_values('random2', node, env, run)
+    salt = mixed_values('random2', node, env, run)
     return Vector(tuple(drawn(node, env, run, *salt, n) for n in range(2)))
 
 
 @form('random3')
 def eval_random3(node, env, run):
-    salt = library_values('random3', node, env, run)
+    salt = mixed_values('random3', node, env, run)
     return Vector(tuple(drawn(node, env, run, *salt, n) for n in range(3)))
 ```

@@ -42,7 +42,7 @@ Mit zwei Namen hat das Programm keinen Befund:
 (+ (f) (g))
 ```
 
-Eine Bindung und ein Parameter mit dem Namen eines `defop` sind keine zweite Definition; sie verdecken ihn ([[DEFOP-09]], [[DEFOP-13]]).
+Eine Bindung und ein Parameter mit dem Namen eines `defop` sind keine zweite Definition; sie verdecken ihn ([[DEFOP-09]], [[DEFOP-13]]). Von einem eigenen Rechenzeichen gibt es je Typen eines ([[SIGN-02]], [[SIGN-03]]).
 
 ## Modell
 
@@ -50,7 +50,7 @@ Eine Bindung und ein Parameter mit dem Namen eines `defop` sind keine zweite Def
 @rule('DEFOP-11')
 def defined_twice(facts):
     """No two defops on the top level define the same name."""
-    defops = [(node, b) for node, b in facts.notes.get('defops', []) if not is_blank(node.items[1])]    # a defop named _ defines no name (DEFOP-37)
+    defops = [(node, b) for node, b in facts.notes.get('defop-names', []) if not is_sign(b.name)]    # nor is one named _ among them (DEFOP-37)
     for i, (node, b) in enumerate(defops):
         if any(o.name == b.name for _, o in defops[:i]):
             yield Finding('E-NAME-02', node.line, f"defop '{b.name}' ist weiter oben schon definiert")

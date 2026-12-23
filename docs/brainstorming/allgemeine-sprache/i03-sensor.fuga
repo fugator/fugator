@@ -1,0 +1,11 @@
+;; Kommt jemand naeher als 1 m, startet der Film; nach 30 s ohne Besucher zurueck auf Anfang.
+(use core input media)
+(Serial   sensor :device "/dev/ttyUSB0" :baud 9600)
+(Video    film   :file "wal.mp4" :loop false)
+(AudioOut boxen  :device :default :channels 2 :rate 48000)
+(let [abstand (port sensor wert)
+      nah     (and (< (age sensor) (seconds 2.0)) (< abstand 1.0))
+      start   (rising nah)
+      leer    (hold-when (not nah) (seconds 30.0))]
+  (output main (if leer (fill (rel 1.0) (rgb 0.0 0.0 0.0)) (texture film :restart start)))
+  (output boxen (if leer (silence) film.audio)))

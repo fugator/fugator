@@ -54,7 +54,7 @@ Ebenso, wenn `d` `frisch` im Körper eines `for-each` aufruft, hier am Aufruf `(
   (f))
 ```
 
-Darum hat ein rekursiver Operator, der `(entered?)` liest, Zustand, sobald sein rekursiver Aufruf in einem Zweig steht, wie Z5 weiter sagt: Hier ist der Aufruf `(g (- n 1))` in Zeile 1 eine Zelle von `g`, und [[PURE-27]] verlangt E-REKURSION-01 an ihm. Weil `g` damit Zustand hat und an zwei Stellen aufgerufen wird, eine davon in einem Zweig, hält das Modell außerdem an (Kasten `instances`, [[DEFOP-04]]); das Beispiel steht deshalb als Python-Sitzung:
+Darum hat ein rekursiver Operator, der `(entered?)` liest, Zustand, sobald sein rekursiver Aufruf in einem Zweig steht, wie Z5 weiter sagt: Hier ist der Aufruf `(g (- n 1))` in Zeile 1 eine Zelle von `g`, und [[PURE-27]] verlangt E-REKURSION-01 an ihm. Weil `g` damit Zustand hat und an zwei Stellen aufgerufen wird, eine davon in einem Zweig, hält das Modell außerdem an (Kasten `instances`, [[DEFOP-04]]). Die Sitzung zeigt die Zelle:
 
 ```pycon
 >>> facts = gather(read('(defop g [(n Int)] -> Int (+ (if (entered?) 1 0) (if (< n 1) 0 (g (- n 1)))))\n(g 2)'))
@@ -119,6 +119,15 @@ Ebenso im `defop`: Ruft ein `fn` im Element-Körper `frisch` außerhalb seiner Z
   (f))
 ```
 
+Der bloße Name von `frisch` liest dort, wo er steht ([[FN-16]]); in einem eigenen Zweig des Startwerts ist das dasselbe Bit, und der Befund steht am Namen in Zeile 3:
+
+```fuga finding=E-REIN-05@3
+(defop frisch [] -> Bool (entered?))
+(let [a (prev a
+          (if true (let [g frisch] (g)) false))]
+  a)
+```
+
 Ein Operator, der nichts liest, gibt kein Bit, auch in einem eigenen Zweig eines Startwerts. Hier ruft der Startwert `doppelt` im ersten Zweig auf und ergibt 2:
 
 ```fuga clean value=2,2,2,2
@@ -146,7 +155,7 @@ def bit_of_call(defop, call, callee, facts):
 def bits_of_calls(defop, facts):
     """Calls in an own branch or element body of the defop of an operator that reads (entered?) at its call: (line, what)."""
     return [(call.line, f"{callee.items[1].text} liest (entered?) in einem {'eigenen Zweig' if branch_between(defop, call, facts) else 'Element-Körper'}")
-            for call, callee in operator_calls(facts) if bit_of_call(defop, call, callee, facts)]
+            for call, callee in calls_and_names(facts) if bit_of_call(defop, call, callee, facts)]
 
 
 @rule('DEFOP-18')

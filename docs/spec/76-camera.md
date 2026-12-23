@@ -117,7 +117,7 @@ def picture(text, width, height, channel='a'):
     found = [f.code for check in RULES.values() for f in check(facts)] + list(facts.undetermined)
     if found:
         return ', '.join(found)
-    value = run_ticks(trees, 1, (width, height))[0][0]
+    [(value, _)] = run_ticks(trees, 1, (width, height))
     if channel is not None and isinstance(value, Raster) and value.texels and isinstance(value.texels[0], Color):
         value = Raster(value.size, tuple(c.channels['rgba'.index(channel)] for c in value.texels))
     return show_value(value)
@@ -152,8 +152,8 @@ def named_call(head, node, t, positional, required, optional):
     parts = call_parts(node)
     if (parts is None or len(parts[0]) != positional or set(parts[1]) - set(required) - set(optional)
             or set(required) - set(parts[1])):
-        t.report('E-AUFRUF-01', node.line, f'{head} mit Argumenten, die nicht zu seinen Parametern passen')
-        t.give_up(*[type_of(a, t) for a in node.items[1:] if not is_keyword(a)])
+        t.miscalled(node, f'{head} mit Argumenten, die nicht zu seinen Parametern passen')
+        each_alone([a for a in node.items[1:] if not is_keyword(a)], t)
         return None
     return parts
 ```
@@ -162,9 +162,19 @@ def named_call(head, node, t, positional, required, optional):
 
 ![[CAM-04]]
 
+Den Typ eines Rasters sieht der Prüfer an `camera` nicht. Kommt dort eines an, hält das Modell beim Rechnen an, wie bei einem Record, den das Programm baut (Kasten `raster-signatures` in [[67-rasters]]):
+
+```fuga clean open=raster-signatures
+(let [c (camera :eye (vec3 0.0 0.0 8.0) :target (vec3 0.0 0.0 0.0) :up (vec3 0.0 1.0 0.0)
+                :fov (generate (vox 2 1 1) (fn [p] 40.0)))]
+  c.fov)
+```
+
 ![[CAM-05]]
 
 ![[CAM-06]]
+
+![[CAM-11]]
 
 ![[CAM-07]]
 

@@ -55,18 +55,15 @@ Ist eine Klammer falsch, meldet der Prüfer nur das ([[TEXT-14]]):
 ```python
 @typer('format')
 def type_format(node, t):
-    parts = pattern_of(node)
-    if parts is None and len(node.items) > 1:
-        return ANY                                       # nothing under it is read (scan_format)
     args = [type_of(a, t) for a in node.items[1:]][1:]
-    places = parts[1::2] if parts else ['']              # (format) lacks the pattern (TEXT-13)
+    places = pattern_of(node)[1::2] if len(node.items) > 1 else ['']    # (format) lacks the pattern (TEXT-13)
     if len(args) != len(places):
-        t.report('E-AUFRUF-01', node.line, f'format mit {len(places)} Stellen und {len(args)} Argumenten')
-        t.give_up(*args)
-    for a, how in zip(args, places):
+        t.miscalled(node, f'format mit {len(places)} Stellen und {len(args)} Argumenten')
+        return STRING
+    for a, item, how in zip(args, node.items[2:], places):
         if how:
-            t.expect(FLOAT if how[0] == '.' else INT, a, node.line, 'ein Argument von format')
+            t.expect(FLOAT if how[0] == '.' else INT, a, item, 'ein Argument von format')
         else:
-            with_text('format', a, node, t)
+            with_text('format', a, item, t)
     return STRING
 ```

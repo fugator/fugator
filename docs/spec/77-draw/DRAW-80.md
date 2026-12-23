@@ -35,6 +35,34 @@ Liegen alle Eckpunkte zwischen den Ankern in `Float` an einem Ende des Wegs, bei
 (fit-curve [(Breit :pos (vec2 0.0 0.0) :width 0.1) (Breit :pos (vec2 4.0 0.0) :width 0.3) (Breit :pos (vec2 4.0 0.0000001) :width 0.1)] :tolerance 0.1)
 ```
 
+Das Feld `pos` hat an den Griffen deren Lagen ([[DRAW-76]]), dieselben wie in [[DRAW-73]] ohne Record:
+
+```pycon
+>>> k = run_ticks(read('''(defrecord Breit (pos Vec2) (width Float))
+... (fit-curve [(Breit :pos (vec2 0.0 0.0) :width 0.1) (Breit :pos (vec2 1.0 1.0) :width 0.3) (Breit :pos (vec2 2.0 0.0) :width 0.1)] :tolerance 0.1)'''), 1, ())[0][0]
+>>> [show_value(dict(v.fields)['pos']) for v in k.vertices]
+['(0.0 0.0)', '(1.3333333730697632 1.3333333730697632)', '(0.6666666269302368 1.3333333730697632)', '(2.0 0.0)']
+```
+
+Ein Eckpunkt dazwischen zählt mit seinem u, auch wo er nicht in der Mitte des Wegs liegt: (1, 1) liegt auf dem Weg von (0, 0) nach (3, 0) bei u ≈ 0.387, und an beiden Griffen ist die Breite dann etwa 0.3809:
+
+```pycon
+>>> k = run_ticks(read('''(defrecord Breit (pos Vec2) (width Float))
+... (fit-curve [(Breit :pos (vec2 0.0 0.0) :width 0.1) (Breit :pos (vec2 1.0 1.0) :width 0.3) (Breit :pos (vec2 3.0 0.0) :width 0.1)] :tolerance 10.0)'''), 1, ())[0][0]
+>>> [show_value(dict(v.fields)['width']) for v in k.vertices]
+['0.10000000149011612', '0.38090628385543823', '0.38090628385543823', '0.10000000149011612']
+```
+
+Jedes Stück für sich, über die Eckpunkte seines Abschnitts: Die Welle aus [[DRAW-78]] mit den Breiten 1, 2, 3, 2 und 1 wird drei Stücke. Nur das mittlere hat einen Eckpunkt dazwischen, (2, 0) mit der Breite 3 bei u = 1/2; dort ist δ = (3 − 2)·0.75/0.5625 = 4/3, bei den beiden anderen 0:
+
+```pycon
+>>> k = run_ticks(read('''(defrecord Breit (pos Vec2) (width Float))
+... (fit-curve [(Breit :pos (vec2 0.0 0.0) :width 1.0) (Breit :pos (vec2 1.0 1.0) :width 2.0) (Breit :pos (vec2 2.0 0.0) :width 3.0)
+...             (Breit :pos (vec2 3.0 -1.0) :width 2.0) (Breit :pos (vec2 4.0 0.0) :width 1.0)] :tolerance 0.05)'''), 1, ())[0][0]
+>>> [show_value(dict(v.fields)['width']) for v in k.vertices]
+['1.0', '1.3333333730697632', '1.6666667461395264', '2.0', '3.3333334922790527', '3.3333334922790527', '2.0', '1.6666666269302368', '1.3333332538604736', '1.0']
+```
+
 ## Modell
 
 ```python
@@ -54,10 +82,11 @@ def handles(section, us, piece):
 def handle_values(section, us, name):
     """The values of a field at the two handles; of a vector or a Color component by component."""
     values = [dict(v.fields)[name] for v in section]
-    if components(values[0]) is None:
+    first, *_ = values
+    if components(first) is None:
         return handle_numbers(values, us)
-    pairs = [handle_numbers([components(v)[c] for v in values], us) for c in range(len(components(values[0])))]
-    return like(values[0], [b for b, _ in pairs]), like(values[0], [c for _, c in pairs])
+    pairs = [handle_numbers(list(cs), us) for cs in zip(*map(components, values))]
+    return like(first, [b for b, _ in pairs]), like(first, [c for _, c in pairs])
 
 
 def handle_numbers(values, us):

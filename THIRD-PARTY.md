@@ -1,6 +1,6 @@
 # Third-party material
 
-What this repository holds that others wrote. Each piece is recorded in `.claude/skills/vendored.json`
+What this repository holds that others wrote. The skills are recorded in `.claude/skills/vendored.json`
 with a sum per file, and `python model/spec.py check` fails when a copy differs from its record.
 
 ## Obsidian skills
@@ -36,3 +36,19 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Data of Unicode
+
+- What: which characters are digits, and which ones Unicode 14.0 does not know or cannot be seen, as
+  the two tables of `engine/src/unicode/table.rs`; no file of Unicode itself lies here
+- Source: the Unicode Character Database, https://www.unicode.org/Public/18.0.0/ucd/, its files
+  `DerivedAge.txt`, `extracted/DerivedGeneralCategory.txt` and `extracted/DerivedNumericType.txt`,
+  taken from the source of Perl 5.45.6, which carries them unchanged; `table.rs` names the sum of each
+- State: version 18.0.0, taken on 2026-12-22, on Johannes' word of that day ("Ja, mit Lizenztext
+  daneben")
+- Licence: Unicode-3.0, on the list of `docs/decisions/ADR-0083.md`; its text is
+  `engine/src/unicode/LICENSE`. A program built from `engine/` holds the data, so whoever passes it
+  on passes on this text with it
+
+To take a newer state, run `engine/src/unicode/generate.py` as it says at its top, and change the
+state here.

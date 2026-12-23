@@ -16,6 +16,13 @@ Satz N1 zu F1, Antwort A ([[ADR-0052]]): „Art der ersten Sammlung“. Über ei
 (for-each [x [5 6 7] i (range 3)] (* x i))
 ```
 
+Welche Art `xs` hat, zeigt hier erst der Aufruf; dann steht fest, dass `f` eine Liste gibt:
+
+```fuga finding=E-TYP-06@2
+(let [f (fn [xs] (for-each [x xs] 1))]
+  (not (f [1])))
+```
+
 Über einen Pool ist es ein Pool mit derselben Belegung (kern 5.2 Nr. 4, [[COLL-17]]). Hier hat der Pool drei belegte Plätze mit 0, 10 und 20, und das Ergebnis trägt an denselben Plätzen `Bool`:
 
 ```fuga clean value=<true|true|false>
@@ -31,6 +38,21 @@ Satz N1 zu F1, Antwort A ([[ADR-0052]]): „Art der ersten Sammlung“. Über ei
 ```
 
 Hat der Körper den Typ `Unit`, hat der `for-each` den Typ `Unit` ([[EFFECT-05]]); darum grenzt der Satz ihn aus.
+
+Das Ergebnis ist eine Sammlung, auch wo der Typ des Körpers erst später feststeht, weil er eine Funktion aufruft oder einen Parameter liest, deren Typ erst ein Aufruf festlegt. Als Bedingung eines `if`, die ein `Bool` ist ([[IF-04]]), ist das `E-TYP-06` ([[COLL-03]]):
+
+```fuga finding=E-TYP-06@2
+(let [g (fn [q] 1)]
+  (if (for-each [q [1 2]] (g q)) 1 2))
+```
+
+Ebenso, wo `range` ein `Int` erwartet. Der Befund steht in der Zeile des `for-each`, denn der passt nicht ([[TYPE-26]]), wie dort, wo der Prüfer den Typ des Körpers gleich kennt:
+
+```fuga finding=E-TYP-06@2
+(let [f (fn [k] (range
+                  (for-each [q [1 2]] k)))]
+  (f 1))
+```
 
 Welche Werte ein Pool trägt, sagt [[COLL-15]]: Werte fester Größe. Liefert der Körper über einem Pool eine Liste, ist das `E-TYP-09`:
 

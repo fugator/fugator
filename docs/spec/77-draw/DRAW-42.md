@@ -21,7 +21,7 @@ Satz N29, aus N22 von [[ADR-0092]] ([[ADR-0094]], Karte K9, „A: Der spätere l
 ('2x2[1.0;1.0|1.0;1.0]', '2x2[0.0;0.0|0.0;0.0]')
 ```
 
-Der Mittelwert ist die Summe der 16 Werte, Reihe für Reihe, mal 1/16 (P9); ein Raster aus `Color` hält ihn in 16 Bit ([[RASTER-50]], [[RASTER-52]]). Ein Grün von 0.1 auf 6 von 16 Punkten ist 0.0375 in `Float` und in 16 Bit 0.037506103515625:
+Ein Raster aus `Int`, `Bool`, einem Enum oder einem Vektor aus `Int` hat nur einen Probepunkt und nichts zu mitteln ([[DRAW-44]], [[DRAW-98]]). Sonst ist der Mittelwert die Summe der 16 Werte, Reihe für Reihe, mal 1/16 (P9); ein Raster aus `Color` hält ihn in 16 Bit ([[RASTER-50]], [[RASTER-52]]). Ein Grün von 0.1 auf 6 von 16 Punkten ist 0.0375 in `Float` und in 16 Bit 0.037506103515625:
 
 ```pycon
 >>> picture('(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 0.0 0.1 0.0)))', 2, 2, 'g')
@@ -32,8 +32,8 @@ Der Mittelwert ist die Summe der 16 Werte, Reihe für Reihe, mal 1/16 (P9); ein 
 
 ```python
 def one_probe(kind):
-    """A field of Int, Bool or an enum has one probe, the middle of the texel (DRAW-44)."""
-    return kind in ('Int', 'Bool') or isinstance(kind, tuple)
+    """A field of Int, Bool, an enum (DRAW-44) or a vector of Int (DRAW-98) has one probe, the middle of the texel."""
+    return kind in ('Int', 'Bool', 'IVec2', 'IVec3') or isinstance(kind, tuple)
 
 
 def paint(canvas, view, parts):
@@ -57,13 +57,15 @@ def paint(canvas, view, parts):
 
 
 def finished(canvas):
-    """What draw gives: a raster of Color, or a record of rasters (DRAW-38, DRAW-48)."""
-    rasters = [(name, Raster(canvas.size, tuple(final_texel(values, kind) for values in canvas.probes[name])))
-               for name, kind in canvas.kinds.items()]
-    if canvas.depths is None and [name for name, _ in rasters] == [None]:
-        return rasters[0][1]
-    depth = [] if canvas.depths is None else [('depth', Raster(canvas.size, tuple(min(d[:MIDDLE]) for d in canvas.depths)))]
-    return Layers(tuple(depth + [('color' if name is None else name, r) for name, r in rasters]))
+    """What draw gives: a raster, or a record of rasters with the fields of the target in their order (DRAW-38,
+    DRAW-48, DRAW-91)."""
+    made = {name: Raster(canvas.size, tuple(final_texel(values, kind) for values in canvas.probes[name]))
+            for name, kind in canvas.kinds.items()}
+    if canvas.order is None:
+        return made[None]
+    if canvas.depths is not None:
+        made['depth'] = Raster(canvas.size, tuple(min(d[:MIDDLE]) for d in canvas.depths))
+    return Layers(tuple((name, made[name] if name in made else canvas.kept[name]) for name in canvas.order))
 
 
 def final_texel(values, kind):
@@ -75,10 +77,11 @@ def final_texel(values, kind):
 
 
 def probe_mean(values):
-    if components(values[0]) is not None:
-        return like(values[0], [probe_mean([components(v)[c] for v in values]) for c in range(len(components(values[0])))])
-    s = values[0]
-    for v in values[1:]:
+    first, *rest = values
+    if components(first) is not None:
+        return like(first, [probe_mean(list(cs)) for cs in zip(*map(components, values))])
+    s = first
+    for v in rest:
         s = f_add(s, v)
     return f_mul(s, 0.0625)
 ```

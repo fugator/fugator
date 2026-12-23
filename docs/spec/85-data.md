@@ -29,8 +29,11 @@ L S S S  (range 3)
 ```
 
 ```python
-LOOPS.extend(('entries', 'keys', 'values', 'put', 'remove', 'from-entries', 'group-by', 'sort-by', 'sort', 'reverse', 'drop', 'set-at',
-              'contains?', 'distinct', 'points', 'length-of'))
+OVER = ('entries', 'keys', 'values', 'put', 'remove', 'from-entries', 'group-by', 'sort-by', 'sort', 'reverse', 'drop', 'set-at',
+        'contains?', 'distinct', 'points', 'length-of')
+LOOPS.extend(OVER)
+OVER_COLLECTION.extend(OVER)
+GIVEN.update({'group-by': ((0,),), 'sort-by': ((0,),)})     # the key of each comes from an element of the list (INCR-28)
 MADE.extend(('entries', 'keys', 'values', 'put', 'remove', 'from-entries', 'group-by', 'sort-by', 'sort', 'reverse', 'drop', 'set-at',
              'distinct', 'split', 'chars'))
 
@@ -40,7 +43,7 @@ A_T, B_T, K_T, V_T = Con('a'), Con('b'), Con('k'), Con('v')    # type variables 
 def data_signature(name, params, result, where=()):
     """The signature of a name of this package with the type variables its parameters name; where: the interfaces they
     need, as :where writes them (IFACE-03). A call is typed like one of list_signature (73-library)."""
-    LIST_CALLS[name] = Signature(name, params, {}, result, {v.name: v for p in params for v in variables_in(p)}, list(where))
+    LIST_CALLS[name] = Signature(name, params, {}, result, {v.name: v for p in params for v in type_variables(p)}, list(where))
     library_calls(name)
     TYPERS[name] = typed_data_call
 
@@ -53,8 +56,8 @@ def typed_data_call(node, t):
     return result
 
 
-def variables_in(typ):
-    return [typ] if is_variable(typ) else [v for a in typ.args for v in variables_in(a)]
+def type_variables(typ):
+    return [typ] if is_variable(typ) else [v for a in typ.args for v in type_variables(a)]
 
 
 HOLDS.update({'Map': lambda v: isinstance(v, MapValue), 'Pair': lambda v: isinstance(v, PairValue), CURVE: lambda v: isinstance(v, Curve)})

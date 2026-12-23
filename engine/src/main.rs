@@ -58,21 +58,38 @@ fn command(args: &[String]) -> Result<Vec<String>, String> {
     } else {
         std::fs::read_to_string(given.as_str()).map_err(|e| format!("{given}: {e}"))?
     };
-    Ok(shown(&run(&Program::new(&text), &Recording::ticks(ticks))))
+    Ok(shown(&run(
+        &Program::new(&text),
+        &Recording::of_block(&text, ticks),
+    )))
 }
 
-/// What the engine says, one line for each finding and one for the values or the stop.
+/// What the engine says, one line for each finding, then one for the value and the effects of each
+/// tick or one for the stop.
 fn shown(outcome: &Outcome) -> Vec<String> {
-    let (findings, last) = match outcome {
-        Outcome::Error { findings } => (findings, None),
-        Outcome::Values { findings, ticks } => {
-            (findings, Some(format!("values   {} ticks", ticks.len())))
-        }
-        Outcome::Stop { reason, findings } => (findings, Some(format!("stops    {reason}"))),
+    let (findings, rest) = match outcome {
+        Outcome::Error { findings } => (findings, Vec::new()),
+        Outcome::Values { findings, ticks } => (
+            findings,
+            ticks
+                .iter()
+                .enumerate()
+                .map(|(k, tick)| {
+                    let value = match &tick.value {
+                        Some(value) => format!("{value:?}"),
+                        None => "no value".to_string(),
+                    };
+                    let effects = tick.effects.iter();
+                    let effects = effects.map(|e| format!("   {:?} -> {}", e.value, e.target));
+                    format!("tick {}   {value}{}", k + 1, effects.collect::<String>())
+                })
+                .collect(),
+        ),
+        Outcome::Stop { reason, findings } => (findings, vec![format!("stops    {reason}")]),
     };
     findings
         .iter()
         .map(|f| format!("finding  {} line {}", f.code, f.line))
-        .chain(last)
+        .chain(rest)
         .collect()
 }

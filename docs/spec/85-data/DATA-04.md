@@ -164,5 +164,5 @@ def pairs_apart(text, trees):
 
 
 PROGRAMS.insert(0, pairs_apart)                          # before chapter 70 gives the names of the modules and the places
-BINDERS.append(lambda name, t: Con('Pair', (t.var(name.line), t.var(name.line))) if name.text[:1] == '[' else None)
+BINDERS.append(lambda name, t, left: Con('Pair', (t.var(name.line, left=left), t.var(name.line, left=left))) if name.text[:1] == '[' else None)
 ```
