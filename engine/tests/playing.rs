@@ -212,6 +212,45 @@ fn a_recording_gives_the_same_run_again() {
     }
 }
 
+/// A program may call an operator of its own like a form of the kern: a value stands beside it as it is
+/// written.
+#[test]
+fn a_value_is_the_same_whatever_the_program_defines() {
+    let text = "(Control k :default 0.5)\n(control k)";
+    let own = text.to_string() + "\n(defop do [(x Float)] -> Float (* x 2.0))";
+    for lines in [
+        [(1, "k 0.25"), (3, "k 1.0")],
+        [(1, "k (+ 0.25 0.0)"), (3, "k 1.0")],
+    ] {
+        let (host, _) = played(&own, 4, &lines);
+        assert!(host.refused.is_empty());
+        assert_eq!(host.ticks, played(text, 4, &lines).0.ticks);
+        let recording = recorded(&own).unwrap() + &host.taken;
+        let again = run(&program(&recording), &Recording::of_block(&recording, 4));
+        assert!(matches!(again, Outcome::Values { ticks, .. } if ticks == host.ticks));
+    }
+}
+
+/// However many lines came in, the recording can be computed again.
+#[test]
+fn a_long_recording_gives_the_same_run_again() {
+    let body = (0..10).fold("x".to_string(), |of, k| format!("(max {of} (* x 0.{k}))"));
+    let text =
+        format!("(Control k :default 0.5)\n(defop f [(x Float)] -> Float {body})\n(control k)");
+    let written: Vec<String> = (0..600)
+        .map(|k| match k % 2 {
+            0 => format!("k 0.{k}"),
+            _ => format!("k (f 0.{k})"),
+        })
+        .collect();
+    let lines: Vec<(u64, &str)> = (0..).zip(written.iter().map(String::as_str)).collect();
+    let (host, _) = played(&text, 300, &lines);
+    assert!(host.refused.is_empty());
+    let recording = recorded(&text).unwrap() + &host.taken;
+    let again = run(&program(&recording), &Recording::of_block(&recording, 300));
+    assert!(matches!(again, Outcome::Values { ticks, .. } if ticks == host.ticks));
+}
+
 /// Every line is judged once, in the order they come, and one that is not taken changes nothing.
 #[test]
 fn a_line_that_is_refused_changes_nothing() {
@@ -333,7 +372,7 @@ fn performed(
 ) -> (Vec<(Told, Duration)>, Result<(), String>) {
     let (send, receive) = channel();
     for line in lines {
-        send.send(line.to_string()).unwrap();
+        send.send(Ok(line.to_string())).unwrap();
     }
     let performance = Performance {
         size: SIZE,
@@ -426,6 +465,28 @@ fn many_lines_are_all_taken() {
     assert_eq!(took, lines);
 }
 
+/// It ends as a rehearsal of so many ticks does, also where something stops after the last of them has
+/// begun.
+#[test]
+fn a_performance_ends_with_its_last_tick() {
+    for stops_at in 1..=8 {
+        let text = format!(
+            "(defisland a :tick 120 :out [(n Float :init 0.0)]\n  (let [c (+ (prev c 0) 1)] \
+             (send (sqrt (- {stops_at}.0 (float c))) -> n)))\n(port a n)"
+        );
+        let (told, _) = performed(&text, 3, &[], |_| Ok(()));
+        let has_stopped = matches!(told.last(), Some((Told::Stops(_), _)));
+        let rehearsed = run(&program(&text), &Recording::ticks(3));
+        assert_eq!(
+            has_stopped,
+            matches!(rehearsed, Outcome::Stop { .. }),
+            "{text}"
+        );
+        // Tick `stops_at` of `show`, counted from 0, is the first that has no number.
+        assert_eq!(has_stopped, stops_at < 6, "{text}");
+    }
+}
+
 /// Where what is told cannot be heard, the performance ends with that problem and tells nothing more.
 #[test]
 fn a_performance_ends_with_a_problem() {
@@ -441,6 +502,26 @@ fn a_performance_ends_with_a_problem() {
         assert_eq!(result, Err("no room".to_string()));
         assert_eq!(told.len(), most);
     }
+    // Nor is a picture kept after it.
+    let (send, lines) = channel();
+    send.send(Ok("nothing".to_string())).unwrap();
+    let performance = Performance {
+        size: SIZE,
+        ticks: Some(3),
+        lines: &lines,
+    };
+    let picture = project("(generate (rel 1.0) (fn [p] p.uv.x))");
+    let mut kept = 0;
+    let mut keep = |_, _| {
+        kept += 1;
+        Ok(String::new())
+    };
+    let mut hear = |of| match of {
+        Told::Refused { .. } => Err("no room".to_string()),
+        _ => Ok(()),
+    };
+    let result = perform(&picture, &performance, in_short, Some(&mut keep), &mut hear);
+    assert_eq!((result, kept), (Err("no room".to_string()), 0));
 }
 
 /// An error, what the engine lacks from the beginning, and what it lacks later.
@@ -484,13 +565,13 @@ fn folder(name: &str) -> PathBuf {
 }
 
 /// The command with these lines on standard input.
-fn fugator(args: &[&str], lines: &str) -> Output {
+fn fugator(args: &[&str], lines: impl AsRef<[u8]>) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_fugator"));
     let command = command.args(args).stdin(Stdio::piped());
     let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().unwrap();
     // One that ends at once may not read them.
-    let _ = child.stdin.take().unwrap().write_all(lines.as_bytes());
+    let _ = child.stdin.take().unwrap().write_all(lines.as_ref());
     child.wait_with_output().unwrap()
 }
 
@@ -546,14 +627,58 @@ fn the_command_tells_a_performance_as_data() {
         assert_eq!(begins(&format!("{{\"tick\": {k}, \"value\": ")), 1, "{out}");
     }
     assert_eq!(out.lines().count(), 8, "{out}");
-    // An error leaves no recording.
-    std::fs::write(show, "(").unwrap();
-    let record = folder.join("recording.fuga");
-    let args = ["play", show, "--json", "--record", record.to_str().unwrap()];
-    let played = fugator(&args, "");
-    assert!(played.status.success(), "{played:?}");
-    assert_eq!(text(&played.stdout).lines().count(), 1, "{played:?}");
-    assert!(!record.exists());
+    // What has an error or stops before its first tick leaves no recording.
+    for (program, told) in [("(", 1), ("(camera)", 2)] {
+        std::fs::write(show, program).unwrap();
+        let record = folder.join("recording.fuga");
+        let args = ["play", show, "--json", "--record", record.to_str().unwrap()];
+        let played = fugator(&args, "");
+        assert!(played.status.success(), "{played:?}");
+        assert_eq!(text(&played.stdout).lines().count(), told, "{played:?}");
+        assert!(!record.exists());
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// What is no text is refused as any other line, and what comes behind it still comes in.
+#[test]
+fn a_line_that_is_no_text_is_refused() {
+    let folder = folder("bytes");
+    let show = folder.join("show.fuga");
+    let show = show.to_str().unwrap();
+    std::fs::write(show, COUNTS).unwrap();
+    let args = ["play", show, "--ticks", "6", "--json"];
+    let played = fugator(&args, b"flash\nfl\xffash\nflash\n");
+    let out = text(&played.stdout);
+    let begins = |with: &str| out.lines().filter(|line| line.starts_with(with)).count();
+    assert_eq!(begins("{\"took\": \"flash\""), 2, "{out}");
+    assert_eq!(begins("{\"refused\": \"fl\u{fffd}ash\""), 1, "{out}");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// A finding names its file where there are several, as `run` prints it.
+#[test]
+fn the_command_prints_the_findings_of_a_performance() {
+    let folder = folder("findings");
+    let write = |name: &str, text: &str| {
+        let path = folder.join(name);
+        std::fs::write(&path, text).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let one = write("one.fuga", "(prev 1 1)");
+    let two = write("two.fuga", "(use b)\n(f (prev 1 1))");
+    let b = write("b.fuga", "(module b)\n(defop f [(x Int)] -> Int x)");
+    for files in [&[&one][..], &[&two, &b]] {
+        let files = || files.iter().map(|file| file.as_str());
+        let run: Vec<&str> = ["run", "--ticks", "2"].into_iter().chain(files()).collect();
+        let play: Vec<&str> = ["play", "--ticks", "2"]
+            .into_iter()
+            .chain(files())
+            .collect();
+        let [run, play] = [run, play].map(|args| fugator(&args, ""));
+        assert!(text(&run.stdout).starts_with("finding"), "{run:?}");
+        assert_eq!(run.stdout, play.stdout);
+    }
     std::fs::remove_dir_all(folder).unwrap();
 }
 

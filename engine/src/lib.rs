@@ -55,6 +55,7 @@ pub use op::Op;
 use std::ops::ControlFlow;
 
 use block::Versions;
+use port::Post;
 use session::Version;
 use source::Script;
 
@@ -325,13 +326,9 @@ pub fn run_each(
         Ok(None) => {
             let text = program.text;
             of_versions(&[text], size, recording, |versions, script, _| {
-                if script.is_empty() {
-                    return session::run(versions, &[], recording, script, device, each);
-                }
-                with_script(text, Some(&versions[0]), size, script, |version| {
-                    let versions = std::slice::from_ref(version);
-                    session::run(versions, &[], recording, script, device, each)
-                })
+                let script =
+                    script.happens(|value| value_beside(&versions[0], text, size, value))?;
+                session::run(versions, &[], recording, script, device, each)
             })
         }
         Ok(Some(Versions { texts, stages })) => {
@@ -341,8 +338,8 @@ pub fn run_each(
                 true => Err(stop(source::NO_LINE, Vec::new())),
                 false => {
                     let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-                    of_versions(&texts, size, recording, |versions, script, _| {
-                        session::run(versions, &stages, recording, script, device, each)
+                    of_versions(&texts, size, recording, |versions, _, _| {
+                        session::run(versions, &stages, recording, Vec::new(), device, each)
                     })
                 }
             }
@@ -454,41 +451,42 @@ fn resolved(
     }
 }
 
-/// Reads a program without an error once more, with the values of a script behind it, and computes
-/// it in this way: the values are checked with its definitions, as expressions of their own. An empty
-/// text needs no version of it.
-fn with_script(
+/// The value of an expression that a script writes. It is checked and computed with the definitions of
+/// the program, which has this text and no error, as one more expression behind it.
+fn value_beside(
+    version: &Version<'_>,
     text: &str,
-    version: Option<&Version<'_>>,
     size: Size,
-    script: &Script<'_>,
-    computed: impl FnOnce(&Version<'_>) -> Result<(), &'static str>,
-) -> Result<(), &'static str> {
-    let behind = script.behind(text);
+    value: &str,
+) -> Result<Value, &'static str> {
+    // A single literal is the same beside every program, and to read a large one again can take
+    // longer than a tick.
+    let (text, forms) = match leaf::is_value(value) {
+        true => ("", 0),
+        false => (text, version.tree.tops().len()),
+    };
+    let behind = format!("{text}\n{value}\n");
     let read = read::read(&behind).map_err(|_| source::NO_LINE)?;
-    let program = module::read(&behind, &read, script.values())?;
+    let program = module::read(&behind, &read, 1)?;
     let tree = program.tree(&read);
     let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
-    let tree = tree.with_values_behind(version.map_or(0, |version| version.tree.tops().len()));
-    let mut scoped = resolved(&tree, &program.modules, size)?;
-    scoped.name_as(version.map(|version| &version.scoped));
+    let tree = tree.with_values_behind(forms);
+    let scoped = resolved(&tree, &program.modules, size)?;
     let checked = check::check(&tree, &scoped);
+    let node = tree.values()[0];
     // What has a finding, reads, acts or has state is no value of a script.
-    let first = tree.values().first().map(|&value| tree.nodes()[value].line);
-    if (checked.findings.iter()).any(|f| first.is_some_and(|first| f.line >= first)) {
+    let first = tree.nodes()[node].line;
+    if checked.findings.iter().any(|of| of.line >= first) {
         return Err(source::NO_LINE);
     }
     if let Some(reason) = checked.unstated.or(checked.open) {
         return Err(reason);
     }
     match scope::values_compute(&tree, &scoped, &checked.typed.floats) {
-        Some(true) => computed(&Version {
-            written: program.tree(&read),
-            modules: &program.modules,
-            tree,
-            scoped,
-            checked,
-        }),
+        Some(true) => {
+            let mut post = Post::new(&tree, &scoped)?;
+            compute::alone(&tree, &scoped, &checked.typed, node, &mut post)
+        }
         Some(false) => Err(source::NO_LINE),
         None => Err(effect::SIGNATURES),
     }

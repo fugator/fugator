@@ -156,8 +156,7 @@ impl Call {
         let record = self.record.as_deref();
         let mut record = record.map(|to| Record::of(project, to)).transpose()?;
         let mut out = io::stdout().lock();
-        // The number of the tick from which on the next late one is told, once in a second.
-        let mut quiet = 0;
+        let mut lateness = Lateness::default();
         let mut hear = |of: Told| {
             if let Some(record) = &mut record {
                 record.hear(&of).map_err(|e| told(record.to, &e))?;
@@ -181,9 +180,8 @@ impl Call {
                     },
                     _,
                 ) => {
-                    if let Some(late) = late.filter(|_| *number >= quiet) {
+                    if let Some(late) = late.filter(|_| lateness.is_told(*number)) {
                         eprintln!("late     tick {number} by {} ms", late.as_millis());
-                        quiet = number + 60;
                     }
                     write!(out, "{}", tick(*number, shown))
                 }
@@ -273,15 +271,19 @@ fn told(path: &Path, problem: &io::Error) -> String {
     format!("{}: {problem}", path.display())
 }
 
-/// The lines on standard input, as they come.
-fn incoming() -> Receiver<String> {
+/// The lines on standard input, as they come; of one that is no text what can be shown of it.
+fn incoming() -> Receiver<Result<String, String>> {
     // Whoever sends more than the run takes in has to wait.
     let (send, lines) = sync_channel(10_000);
     std::thread::spawn(move || {
-        for line in io::stdin().lock().lines() {
-            // What is no text ends what comes in, as the end of the input does.
-            let Ok(line) = line else { break };
-            if !line.trim().is_empty() && send.send(line).is_err() {
+        for line in io::stdin().lock().split(b'\n') {
+            // Nothing more comes in where it cannot be read.
+            let Ok(mut line) = line else { break };
+            line.pop_if(|end| *end == b'\r');
+            let line = String::from_utf8(line);
+            let line = line.map_err(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+            let is_empty = line.as_ref().is_ok_and(|line| line.trim().is_empty());
+            if !is_empty && send.send(line).is_err() {
                 break;
             }
         }
@@ -294,7 +296,7 @@ struct Record<'c> {
     to: &'c Path,
     /// What it begins with.
     program: String,
-    /// The file, once the performance has begun.
+    /// The file, once something has come of the performance.
     file: Option<std::fs::File>,
 }
 
@@ -303,6 +305,9 @@ impl<'c> Record<'c> {
         let name = &project.program().name;
         let program = recorded(project.text())
             .ok_or_else(|| format!("{name}: a string of the program has a line ;; @ in it"))?;
+        if to.exists() {
+            return Err(format!("{}: there is a file already", to.display()));
+        }
         Ok(Record {
             to,
             program,
@@ -310,24 +315,53 @@ impl<'c> Record<'c> {
         })
     }
 
-    /// Writes down what is told, as far as it belongs in a recording: the program as it begins, in a
-    /// file that was not there before, and each line that was taken, at once, so that all of them are
-    /// there however the performance ends.
+    /// Writes down what is told, as far as it belongs in a recording: the program, in a file that was
+    /// not there before, and each line that was taken, at once, so that all of them are there however
+    /// the performance ends. A program that gives no tick leaves no file.
     fn hear(&mut self, of: &Told) -> io::Result<()> {
-        match (of, &mut self.file) {
-            (Told::Findings(findings), _) if findings.iter().all(|of| !of.error) => {
+        if !matches!(of, Told::Took { .. } | Told::Tick { .. }) {
+            return Ok(());
+        }
+        let file = match &mut self.file {
+            Some(file) => file,
+            none => {
                 let mut file = std::fs::File::create_new(self.to)?;
                 file.write_all(self.program.as_bytes())?;
-                self.file = Some(file);
+                none.insert(file)
             }
-            (Told::Took { at, line }, Some(file)) => {
-                let line = script_line(*at, line).unwrap_or_default() + "\n";
-                file.write_all(line.as_bytes())?;
-            }
-            _ => {}
+        };
+        if let Told::Took { at, line } = of {
+            let line = script_line(*at, line).unwrap_or_default() + "\n";
+            file.write_all(line.as_bytes())?;
         }
         Ok(())
     }
+}
+
+/// Which late ticks are told as text: one, and the next a second later at the earliest.
+#[derive(Default)]
+struct Lateness {
+    /// The number of the first tick that may be told again.
+    from: usize,
+}
+
+impl Lateness {
+    fn is_told(&mut self, number: usize) -> bool {
+        let is_told = number >= self.from;
+        if is_told {
+            self.from = number + 60;
+        }
+        is_told
+    }
+}
+
+#[test]
+fn a_late_tick_is_told_once_in_a_second() {
+    let mut lateness = Lateness::default();
+    let told: Vec<usize> = (13..200).filter(|&k| lateness.is_told(k)).collect();
+    assert_eq!(told, [13, 73, 133, 193]);
+    // One on time in between changes nothing.
+    assert!(!lateness.is_told(252) && lateness.is_told(300) && !lateness.is_told(301));
 }
 
 /// The answer as text: one line for each finding, then one for the value and the effects of each

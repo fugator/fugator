@@ -15,13 +15,11 @@ use std::time::Duration;
 
 use crate::island::{Clock, SECOND};
 use crate::kernel::Device;
-use crate::port::Post;
 use crate::source::{NO_LINE, Script, Show};
-use crate::{Finding, Input, Outcome, Program, Recording, Tick, Value};
-use crate::{block, compute, read, session};
+use crate::{Finding, Input, Outcome, Program, Recording, Tick, block, read, session};
 
 /// The reason to stop at a program with lines `;; ===`: when it changes to the next version, a
-/// rehearsal says by its ticks.
+/// rehearsal says by its ticks. It is no reason of the list of the comparison, which only rehearses.
 pub const VERSIONS: &str = "a program of several versions is only rehearsed";
 
 /// What stands around a program that plays: it has the clock, and it knows what happens outside.
@@ -65,22 +63,9 @@ pub fn play(
             let line = Input::Script(script_line(k, line).ok_or(NO_LINE)?);
             let line = Recording { inputs: vec![line] };
             let script = Script::of(&version.tree, &version.scoped, &line)?;
-            let mut value = Value::Unit;
-            if script.values() > 0 {
-                // To read the whole program again takes a while, in a large one longer than a tick.
-                let (text, beside) = match script.is_of_literals() {
-                    true => ("", None),
-                    false => (text, Some(version)),
-                };
-                crate::with_script(text, beside, size, &script, |of| {
-                    let mut post = Post::new(&of.tree, &of.scoped)?;
-                    let node = of.tree.values()[0];
-                    value =
-                        compute::alone(&of.tree, &of.scoped, &of.checked.typed, node, &mut post)?;
-                    Ok(())
-                })?;
-            }
-            show.take(&script, value, &version.scoped, &version.checked)
+            let value = |value: &str| crate::value_beside(version, text, size, value);
+            let mut happens = script.happens(value)?.into_iter();
+            happens.try_for_each(|of| show.take(of, &version.scoped, &version.checked))
         };
         host.begins(findings);
         session::play(version, device, host, &mut takes)

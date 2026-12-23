@@ -12,7 +12,6 @@ use crate::check::{Checked, NON_FINITE};
 use crate::column::Column;
 use crate::effect::SIGNATURES;
 use crate::island::Clock;
-use crate::leaf;
 use crate::port::{Post, TYPE_AT_A_PORT, to_input};
 use crate::read::{self, Tree, is_space};
 use crate::scope::{Scoped, declared_name};
@@ -138,42 +137,30 @@ impl<'r> Script<'r> {
         Ok(Script { lines })
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.lines.is_empty()
-    }
-
-    /// Whether each value in it is a single literal, which is the same beside every program.
-    pub(crate) fn is_of_literals(&self) -> bool {
-        let is_literal = |value: &str| {
-            read::read(value).is_ok_and(|tree| match *tree.tops() {
-                [top] => tree.leaf(top).is_some_and(leaf::is_value),
-                _ => false,
+    /// What the lines let happen, in their order, with the value of what each writes.
+    pub(crate) fn happens(
+        &self,
+        mut value: impl FnMut(&str) -> Result<Value, &'static str>,
+    ) -> Result<Vec<Happens>, &'static str> {
+        let happens = self.lines.iter().map(|line| {
+            Ok(Happens {
+                k: line.k,
+                moves: line.moves,
+                value: line.value.map_or(Ok(Value::Unit), &mut value)?,
             })
-        };
-        self.lines
-            .iter()
-            .filter_map(|line| line.value)
-            .all(is_literal)
+        });
+        happens.collect()
     }
+}
 
-    /// How many of its lines have a value.
-    pub(crate) fn values(&self) -> usize {
-        self.lines
-            .iter()
-            .filter(|line| line.value.is_some())
-            .count()
-    }
-
-    /// The text of the program, and behind it each value as an expression of its own.
-    pub(crate) fn behind(&self, program: &str) -> String {
-        let mut text = program.to_string();
-        for value in self.lines.iter().filter_map(|line| line.value) {
-            text.push_str("\n(do ");
-            text.push_str(value);
-            text.push_str("\n)");
-        }
-        text
-    }
+/// What a line of a script lets happen.
+#[derive(Clone, Debug)]
+pub(crate) struct Happens {
+    /// The tick of `show`.
+    k: u64,
+    moves: Moves,
+    /// A trigger has `Unit`.
+    value: Value,
 }
 
 /// One line `;; @ k word…`: what it says about the program.
@@ -264,17 +251,12 @@ struct Fader {
 }
 
 impl Show {
-    /// Whether there is one in a run: where the program has something that it sends (ADR-0091).
-    pub(crate) fn is_in(scoped: &Scoped, script: &Script<'_>) -> bool {
-        !scoped.outside.sources.controls.is_empty() || !script.is_empty()
-    }
-
-    /// The island as a run begins at this time.
+    /// The island as a run begins at this time, with what a script lets happen.
     pub(crate) fn begin(
         tree: &Tree<'_>,
         scoped: &Scoped,
         checked: &Checked,
-        script: &Script<'_>,
+        script: Vec<Happens>,
         now: i128,
     ) -> Result<Show, &'static str> {
         let mut post = Post::new(tree, scoped)?;
@@ -308,27 +290,17 @@ impl Show {
             faders,
             sends: VecDeque::new(),
         };
-        let mut values = tree.values().iter();
-        for line in &script.lines {
-            let value = match line.value {
-                Some(_) => computed(*values.next().expect("each value stands in the tree"))?,
-                None => Value::Unit,
-            };
-            show.place(line, value, scoped)?;
+        for of in script {
+            show.place(of, scoped)?;
         }
         Ok(show)
     }
 
-    /// Lets happen what a line of a script says, with its value.
-    fn place(
-        &mut self,
-        line: &Line<'_>,
-        value: Value,
-        scoped: &Scoped,
-    ) -> Result<(), &'static str> {
-        match line.moves {
-            Moves::Fader(control) => self.faders[control].moves.push_back((line.k, value)),
-            Moves::Fire(output) => self.sends.push_back((line.k, output, value)),
+    fn place(&mut self, of: Happens, scoped: &Scoped) -> Result<(), &'static str> {
+        let Happens { k, moves, value } = of;
+        match moves {
+            Moves::Fader(control) => self.faders[control].moves.push_back((k, value)),
+            Moves::Fire(output) => self.sends.push_back((k, output, value)),
             Moves::Send(output) => {
                 // PORT-17.
                 let element = scoped.outside.outputs[output].element;
@@ -336,7 +308,7 @@ impl Show {
                 if !element.holds(&sent.data, scoped) {
                     return Err(SIGNATURES);
                 }
-                self.sends.push_back((line.k, output, value));
+                self.sends.push_back((k, output, value));
             }
             Moves::Device => return Err(SIGNATURES),
             Moves::Elsewhere => return Err(SHOW_ENGINE),
@@ -344,31 +316,32 @@ impl Show {
         Ok(())
     }
 
-    /// Takes a script of one line, for the next tick, into a run that goes on, with the value of the
-    /// line. One that would stop the run in that tick is not taken: the reason comes back, and the run
+    /// Lets one thing more happen in the next tick, in a run that goes on. What would stop the run in
+    /// that tick, or as soon as something reads it, does not happen: the reason comes back, and the run
     /// is as it was.
     pub(crate) fn take(
         &mut self,
-        script: &Script<'_>,
-        value: Value,
+        of: Happens,
         scoped: &Scoped,
         checked: &Checked,
     ) -> Result<(), &'static str> {
-        let line = &script.lines[0];
-        if let Moves::Fader(control) = line.moves {
-            let output = self.faders[control].output;
-            let sent = Column::of(&value, &[true], &scoped.types);
-            if !checked.elements[output].0.holds(&sent.data, scoped) {
-                return Err(TYPE_AT_A_PORT);
-            }
+        let Moves::Fader(control) = of.moves else {
+            return self.place(of, scoped);
+        };
+        let output = self.faders[control].output;
+        let mut reads = scoped.outside.reads.iter();
+        let sent = Column::of(&of.value, &[true], &scoped.types);
+        if reads.any(|read| read.output == Some(output))
+            && !checked.elements[output].0.holds(&sent.data, scoped)
+        {
+            return Err(TYPE_AT_A_PORT);
         }
-        self.place(line, value, scoped)?;
-        if let Moves::Fader(control) = line.moves {
-            let fader = &mut self.faders[control];
-            if let Err(reason) = fader.value(line.k) {
-                fader.moves.pop_back();
-                return Err(reason);
-            }
+        let k = of.k;
+        self.place(of, scoped)?;
+        let fader = &mut self.faders[control];
+        if let Err(reason) = fader.value(k) {
+            fader.moves.pop_back();
+            return Err(reason);
         }
         Ok(())
     }

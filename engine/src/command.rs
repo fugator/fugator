@@ -149,8 +149,9 @@ pub struct Performance<'r> {
     pub size: Size,
     /// After how many ticks it ends; without them it goes on until someone ends it.
     pub ticks: Option<usize>,
-    /// The lines that come in. When no one sends any more, the run goes on without them.
-    pub lines: &'r Receiver<String>,
+    /// The lines that come in, and what comes in and is no text, as far as it can be shown. When no
+    /// one sends any more, the run goes on without them.
+    pub lines: &'r Receiver<Result<String, String>>,
 }
 
 /// What there is to tell of a performance, in the order it happens.
@@ -219,6 +220,9 @@ pub fn perform(
 /// The most lines that come in within one tick; those behind them wait for the next.
 const LINES: usize = 1000;
 
+/// How many ticks of `show` begin with each one of `main` (PORT-27, ISLAND-23).
+const OF_SHOW: u64 = 2;
+
 /// Where a program performs.
 struct Stage<'s, 'k, 'h> {
     project: &'s Project,
@@ -260,27 +264,28 @@ impl Host for Stage<'_, '_, '_> {
     }
 
     fn comes_in(&mut self, k: u64) -> Option<Vec<String>> {
-        let ends = self.performance.ticks == Some(self.ticks);
-        if ends || self.failed.is_some() {
+        // The last tick of `main` ends as in a rehearsal: when the next one would begin.
+        let is_over = |ticks| k >= OF_SHOW * ticks as u64;
+        if self.performance.ticks.is_some_and(is_over) || self.failed.is_some() {
             return None;
         }
         let begins = self.begun? + begins_at(k);
+        let left = || begins.saturating_duration_since(Instant::now());
         let mut lines = Vec::new();
-        loop {
-            let left = begins.saturating_duration_since(Instant::now());
-            if lines.len() == LINES {
-                std::thread::sleep(left);
-                break;
-            }
-            match self.performance.lines.recv_timeout(left) {
-                Ok(line) => lines.push(line),
-                Err(RecvTimeoutError::Timeout) => break,
-                Err(RecvTimeoutError::Disconnected) => {
-                    std::thread::sleep(left);
-                    break;
+        for _ in 0..LINES {
+            match self.performance.lines.recv_timeout(left()) {
+                Ok(Ok(line)) => lines.push(line),
+                Ok(Err(line)) => {
+                    let reason = "no text in UTF-8".to_string();
+                    if self.tell(Told::Refused { line, reason }).is_break() {
+                        return None;
+                    }
                 }
+                Err(RecvTimeoutError::Timeout) => return Some(lines),
+                Err(RecvTimeoutError::Disconnected) => break,
             }
         }
+        std::thread::sleep(left());
         Some(lines)
     }
 
@@ -296,8 +301,10 @@ impl Host for Stage<'_, '_, '_> {
     }
 
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
-        // Every second tick of `show` begins with one of `main` (PORT-27, ISLAND-23).
-        let k = 2 * self.ticks as u64;
+        if self.failed.is_some() {
+            return ControlFlow::Break(());
+        }
+        let k = OF_SHOW * self.ticks as u64;
         self.ticks += 1;
         match shown(self.ticks, tick, self.show, &mut self.keep) {
             Ok(shown) => {
@@ -305,7 +312,7 @@ impl Host for Stage<'_, '_, '_> {
                 self.tell(Told::Tick {
                     number: self.ticks,
                     shown,
-                    late: (since > begins_at(2)).then_some(since),
+                    late: (since > begins_at(OF_SHOW)).then_some(since),
                 })
             }
             Err(problem) => {

@@ -646,20 +646,24 @@ a script says behind its tick (ADR-0091), so `speed 1.5` for a Control, `flash` 
 cmd 7` for an input without `:from`.
 
 - A tick of `main` begins every sixtieth of a second and one of `show` every 120th (ISLAND-23, PORT-27),
-  and none begins before its time. A line goes to the next tick of `show`; the end of the input ends
-  nothing.
-- A value is an expression over the definitions of the program, as in a script. One that the engine
-  cannot take there, such as `1` for a Control of `Float`, is refused with the reason, and the run goes
-  on as if it had not come. The reasons are those of the engine where it stops.
+  and none of them begins before its time; the ticks of a faster island are computed together, with the
+  tick of `show` before them. A line goes to the next tick of `show`; the end of the input ends nothing.
+- A value is an expression over the definitions of the program, as in a script. A line that the engine
+  cannot take, such as `1` for a Control of `Float` or one that is no text in UTF-8, is refused with the
+  reason, and the run goes on as if it had not come. The reasons are those of the engine where it stops.
+- A number, `true`, a string or a keyword is judged at once. Any other expression has the engine read the
+  whole program again, which in one of several hundred definitions takes longer than a tick.
 - `--record` writes the program into a new file, and behind it each line that was taken with its tick of
   `show`, as a script and at once. `fugator run evening.fuga` with the same `--size` and as many ticks
-  gives the same run again, to the bit (ZS-10). In this way a film of an evening
-  can be computed the day after with `--pictures`.
+  gives the same run again, to the bit (ZS-10). In this way a film of an evening can be computed the day
+  after with `--pictures`.
 - The lines `;; @` of the file itself are the comments that they are for Fuga: they belong to a
   rehearsal. A program of several versions, with lines `;; ===`, is only rehearsed.
 - No tick is left out. One that was done only after the next was to begin says how `late` it was, and
   those after it follow without a pause until they are on time again. What `:on-overrun` and
   `:max-catchup` do instead no rule says yet (box `overrun` of `60-islands`).
+- What a tick gives is told at once. Where the engine stops at a tick of an island before the next one of
+  `main`, that of `main` has been told already; `run` leaves it out.
 
 With `--json` each thing that is told is one line of data, in the order it happens:
 
