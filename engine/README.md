@@ -564,6 +564,7 @@ src/command.rs        what one can ask the engine for: data in, data out
 src/json.rs           data as JSON
 src/files.rs          what the commands read from files and write into them
 src/mcp.rs, src/mcp/  the commands for a client of MCP
+src/line.rs           the command line, for every program that is the engine
 src/main.rs           the command fugator, below
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in
                       tests/shared/ programs that the tests of gpu/ use too
@@ -663,6 +664,19 @@ only the size stands there, as in `640x360[…]`. The same answer comes from `fu
   that 0.5 stands in a PNG as 188 of 255 (N92 of the package #419). The files are not compressed, as
   the engine has no crate for that (ADR-0059 sentence 2).
 
+### With the GPU
+
+`fugator` computes everything on the CPU. `fugator-gpu`, built in [gpu/](gpu/README.md), takes the same
+commands with the same arguments and answers in the same form, but computes the rasters and the pools on the
+GPU: `fugator-gpu play show.fuga --size 640x360`. It tells on standard error which GPU that is, and
+without one it says so and ends, as nothing moves to the CPU by itself (GPU-09). Over MCP it goes by its
+own name and says that it computes on the GPU, but not on which.
+
+The values are those of `fugator` as far as the GPU rounds a `Float` as the CPU does; one made of software
+does, a graphics card need not ([gpu/README.md](gpu/README.md)). And each of the two stops where the other
+goes on: `fugator-gpu` at a body that has no kernel yet and at a raster that is too large for the GPU,
+`fugator` at more elements than it counts.
+
 ### A program that plays
 
 `fugator play show.fuga lib/ --size 64x36 --record evening.fuga` lets the program run on in time, until
@@ -681,7 +695,8 @@ cmd 7` for an input without `:from`.
   whole program again, which in one of several hundred definitions takes longer than a tick.
 - `--record` writes the program into a new file, and behind it each line that was taken with its tick of
   `show`, as a script and at once. `fugator run evening.fuga` with the same `--size` and as many ticks
-  gives the same run again, to the bit (ZS-10). In this way a film of an evening can be computed the day
+  gives the same run again, to the bit (ZS-10); what `fugator-gpu` has recorded, `fugator-gpu` gives again
+  on the same GPU. In this way a film of an evening can be computed the day
   after with `--pictures`.
 - The lines `;; @` of the file itself are the comments that they are for Fuga: they belong to a
   rehearsal. A program of several versions, with lines `;; ===`, is only rehearsed.
