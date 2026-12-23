@@ -14,7 +14,7 @@ Aus K1, Antwort A ([[ADR-0108]]). Zustand in einer Form ist jede Zelle darin, di
 
 Zwei `if` nebeneinander, und der Swap ändert die Schwelle in einer Bindung davor (FP-01 aus SZ-05). Beide `if` finden ihres, und das Bit ihrer Zweige folgt ihnen: Die 1000, der Eintritt, kommt nicht noch einmal; der zweite Besucher zählt in Tick 7, mit der neuen Schwelle:
 
-```fuga clean value=1000,0,10,0,0,0,20,0,0,0
+```fuga finding=W-HINWEIS-21@4,W-HINWEIS-21@11 value=1000,0,10,0,0,0,20,0,0,0
 (let [t       (+ (prev t 0) 1)
       abstand (- 4 (mod t 5))
       nah     (< abstand 2)
@@ -44,7 +44,7 @@ Das Bit folgt der Form, nicht dem Text des Zweigs. Hier schreibt der Swap beide 
 
 Ändert der Swap das zweite `if` selbst, findet das erste seines über den Text und das zweite über die Reihenfolge (FP-02):
 
-```fuga clean value=1000,0,10,0,0,0,0,30,0,0
+```fuga finding=W-HINWEIS-21@4,W-HINWEIS-21@11 value=1000,0,10,0,0,0,0,30,0,0
 (let [t       (+ (prev t 0) 1)
       abstand (- 4 (mod t 5))
       nah     (< abstand 2)
@@ -236,7 +236,7 @@ Fallen die äußeren Formen weg, bleibt den inneren die Reihenfolge:
 ## Modell
 
 ```python
-HOLDING = ('let', 'if', 'when', 'match', 'xfade', 'prev', 'every-when', 'pulse-every', 'retain')    # the forms whose state a Stelle may fail to tell
+HOLDING = ['let', 'if', 'when', 'match', 'xfade', 'prev', 'every-when', 'pulse-every', 'retain']    # the forms whose state a Stelle may fail to tell; chapter 83 adds its own
 
 
 def home(around, forms, pairs):

@@ -422,6 +422,37 @@ def read_beside(modules, tree, place):
     return renamed(tree, place, *in_names(s, m, modules.program, forced)), forced
 ```
 
+Danach schreibt er die Umschreibungen aus [[40-state]] aus, `(prev x start :reset c)` und `hold-when`: Erst jetzt steht fest, welchen Namen ein Modul meint, und ob eine Bindung das Wort `hold-when` verdeckt. Was der Leser zu einem Wort notiert hat, bleibt bei seinem Knoten.
+
+```python
+def written_out(text, trees):
+    """The program with the tree in the place of each rewriting of REWRITES, every node with its new way from the root;
+    the words the reader noted keep their nodes (chapter 70)."""
+    if not any(word in text for word in (':reset', 'hold-when')):
+        return trees
+    facts, moved = gather(trees), {}
+
+    def over(node, around):
+        if not isinstance(node, Seq):
+            return node
+        head = built_in(node, facts)
+        whole = Seq(node.open, tuple(over(item, around + 'v' if head == 'hold-when' else around) for item in node.items), node.line, node.path)
+        return head in REWRITES and REWRITES[head](whole, around) or whole
+
+    def settled(node, path):
+        moved.setdefault(node.path, path)
+        if not isinstance(node, Seq):
+            return Atom(node.text, node.line, path)
+        return Seq(node.open, tuple(settled(item, path + (i,)) for i, item in enumerate(node.items)), node.line, path)
+    out = type(trees)(settled(over(tree, 'v'), tree.path) for tree in trees)
+    out.modules = trees.modules
+    out.modules.forced[:] = [(code, moved[place], word, m) for code, place, word, m in out.modules.forced]
+    return out
+
+
+PROGRAMS.append(written_out)
+```
+
 Hat der Text keine Trennzeile, ist er ein Modul, und der Leser gibt seine Bäume, wie sie sind. Ebenso, wenn der Text kein Block ist: Dann ist `;; ---` ein Kommentar wie jeder andere ([[READ-02]]):
 
 ```pycon

@@ -145,6 +145,20 @@ Ein String ist ein Wert ([[TYPE-19]]). Im GPU-Körper ist er `E-GPU-04`, ob er d
   (generate (rel 1.0) (fn [p] (if (= s "a") 1.0 2.0))))
 ```
 
+Ebenso das Feld eines Records:
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defrecord Marke (name String) (hoehe Float))
+(let [m (Marke :name "a" :hoehe 0.5)]
+  (generate (rel 1.0) (fn [p] (let [n m.name] m.hoehe))))
+```
+
+```fuga clean value=2x1[0.5;0.5] size=2x1
+(defrecord Marke (name String) (hoehe Float))
+(let [m (Marke :name "a" :hoehe 0.5)]
+  (generate (rel 1.0) (fn [p] m.hoehe)))
+```
+
 Das gilt auch, wo der Name selbst der Texel ist, und wo ein anderer Typ stehen müsste; dort kommt `E-TYP-09` dazu:
 
 ```fuga finding=E-GPU-04@2 size=2x1
@@ -254,7 +268,18 @@ Außerhalb des GPU-Körpers ist er erlaubt:
   (if (= s "a") r r))
 ```
 
-Maps kennt das Modell nicht (Kasten `values` in [[20-expressions]]).
+Ebenso eine Map ([[DATA-08]]); was aus ihr gerechnet wird, bevor der GPU-Körper beginnt, ist dort erlaubt:
+
+```fuga finding=E-GPU-04@2 size=2x1
+(let [m {1 0.5}]
+  (generate (rel 1.0) (fn [p] (or-else (get m 1) 0.0))))
+```
+
+```fuga clean value=2x1[0.5;0.5] size=2x1
+(let [m {1 0.5}
+      x (or-else (get m 1) 0.0)]
+  (generate (rel 1.0) (fn [p] x)))
+```
 
 Eine Liste, die der Text nicht als Liste zeigt, etwa der Payload eines Enums, den ein Muster im GPU-Körper bindet, hat keine feste Länge ([[COLL-68]]). Über `bounded` geht es ([[GPU-42]]):
 
@@ -456,6 +481,10 @@ def list_on_the_gpu(facts):
                 lines |= here
     for line in sorted(lines):
         yield Finding('E-GPU-04', line, 'eine Liste wechselnder Länge im GPU-Körper; (bounded liste n)')
-    for line in met_on_the_gpu(STRING, facts):
-        yield Finding('E-GPU-04', line, 'ein String im GPU-Körper')
+    lines = set(met_on_the_gpu(STRING, facts))
+    for node in [node_at(facts, path) for path in t.types]:
+        if getattr(final_type(node, t), 'name', '') == 'Map' and not is_field_path(node):                   # a field with a map: GPU-28
+            lines |= set(reported(node, bodies))
+    for line in sorted(lines):
+        yield Finding('E-GPU-04', line, 'ein String oder eine Map im GPU-Körper')
 ```
