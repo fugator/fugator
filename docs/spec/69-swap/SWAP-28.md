@@ -461,9 +461,9 @@ def refitted(value, cell, there, p, exact):
     if before != {n} or None in after or len(after) != 1:
         raise Unspecified('shapes', f'welche Kapazität der Pool in Zeile {line} nach dem Swap hat')
     (now,) = after
-    if {x.ring for x in new} != {value.ring}:
-        open_question('NR-206', f'ob das geänderte :overflow für den Pool in Zeile {line} gilt')
+    if len({x.ring for x in new}) > 1:
+        raise Unspecified('shapes', f'welches :overflow für den Pool in Zeile {line} gilt')
     awaited = any(v is AWAITED for v in value.places[:now])
     more = new_place(there, p.b, new, now, texts(old, p.a) if awaited else None) if awaited or now > n else EMPTY
-    return cut(value, now, more), loses(value.places[now:], exact)
+    return cut(value, now, more, new[0].ring), loses(value.places[now:], exact)
 ```
