@@ -396,10 +396,15 @@ def pool_sources(node, calls, side, seen):
     return [(node, calls)] if ways is None else [x for way in ways for x in pool_sources(*way, side, seen)]
 
 
+def calls_around(cell):
+    """The calls of operators around a cell, from outside in."""
+    place = cell[0]
+    return tuple(written(place[:i]) for i, s in enumerate(place) if s == AT and not isinstance(place[i - 1], tuple))
+
+
 def cell_sources(cell, side, is_pool):
     """Where the pool in a cell may come from; of a value that only holds one, the expression of the cell."""
-    place, name = cell
-    calls = tuple(written(place[:i]) for i, s in enumerate(place) if s == AT and not isinstance(place[i - 1], tuple))
+    name, calls = cell[1], calls_around(cell)
     reads = [u.path for u in side.facts.uses if u.binding and (cell_place(u.binding, side.facts), u.binding.name) == (site(cell), name)]
     node = side.nodes[(reads or [site(cell)])[0]]
     return pool_sources(node, calls, side, []) if is_pool else [(node, calls)]
@@ -407,18 +412,19 @@ def cell_sources(cell, side, is_pool):
 
 @dataclass(frozen=True)
 class Written:
-    """What a version writes of a pool: the number of its places as traced gives it, and whether it carries :overflow and
-    :init and lies on the CPU."""
+    """What a version writes of a pool: the number of its places and its :init, if it has one, as traced gives them, and
+    whether it carries :overflow and lies on the CPU."""
     size: str
     ring: bool
-    init: bool
+    init: str
     cpu: bool
 
 
 def written_pool(node, calls, side):
     """What a pool form says; of any other expression, all it may depend on."""
     options = call_parts(node)[1] if built_in(node, side.facts) == 'pool' else {}
-    return Written(traced(options.get(':capacity', node), calls, side), ':overflow' in options, ':init' in options,
+    init = traced(options[':init'], calls, side) if ':init' in options else None
+    return Written(traced(options.get(':capacity', node), calls, side), ':overflow' in options, init,
                    kinds_of(node, side.facts) != {'gpu-pool'})
 
 
@@ -437,20 +443,23 @@ def refitted(value, cell, there, p, exact):
     if not any(isinstance(v, Pool) for v in contents(value)):
         return value, False
     line = p.a.nodes[site(cell)].line
+    awaits = isinstance(value, Pool) and any(v is AWAITED for v in value.places)
     old, new = ([written_pool(*x, side) for x in cell_sources(c, side, isinstance(value, Pool))]
                 for c, side in ((cell, p.a), (there, p.b)))
     if not all(x.cpu for x in new):
         raise Unspecified('gpu-state', f'der Swap legt den Pool in Zeile {line} auf die GPU')
     n = isinstance(value, Pool) and len(value.places)
     before, after = ({places_in(x.size) for x in xs} for xs in (old, new))
-    if [(x.size, x.ring) for x in old] == [(x.size, x.ring) for x in new] and (None in before or n in before):
+    if not awaits and [(x.size, x.ring) for x in old] == [(x.size, x.ring) for x in new] and (None in before or n in before):
         return value, False
     if before != {n} or None in after or len(after) != 1:
         raise Unspecified('shapes', f'welche Kapazität der Pool in Zeile {line} nach dem Swap hat')
     (now,) = after
     if {x.ring for x in new} != {value.ring}:
         open_question('NR-206', f'ob das geänderte :overflow für den Pool in Zeile {line} gilt')
-    if now > n and any(x.init for x in new):
-        open_question('NR-205', f'was in den neuen Plätzen des Pools in Zeile {line} steht')
-    return cut(value, now), loses(value.places[now:], exact)
+    inits = {x.init for x in new}
+    kept = cut(value, now, EMPTY if inits == {None} else AWAITED)
+    if any(v is AWAITED for v in kept.places) and (len(inits) > 1 or not begins_as_made(there, p.b, now)):
+        raise Unspecified('shapes', f'welches :init für die neuen Plätze des Pools in Zeile {line} gilt')
+    return kept, loses(value.places[now:], exact)
 ```

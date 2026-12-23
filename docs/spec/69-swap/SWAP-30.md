@@ -59,5 +59,5 @@ Eine Absage und eine Ablehnung unterscheidet das Modell nicht: In beiden Fällen
 def loses(dropped, exact):
     """Does a swap need its confirmation because a pool gets fewer places: in an exact island where one of those it drops
     is filled, elsewhere where it drops any (SWAP-29)?"""
-    return any(v is not EMPTY for v in dropped) if exact else bool(dropped)
+    return any(not isinstance(v, Empty) for v in dropped) if exact else bool(dropped)
 ```

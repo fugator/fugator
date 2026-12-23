@@ -363,6 +363,8 @@ Ein Pool in einer Zelle hat nach dem Swap so viele Plätze, wie die neue Fassung
 
 ![[SWAP-31]]
 
+![[SWAP-32]]
+
 ![[NR-205]]
 
 ![[NR-206]]
