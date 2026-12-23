@@ -1,7 +1,7 @@
 //! A GPU whose every raster is compared with the CPU, texel by texel and to the bit.
 
 use fugator::Texels;
-use fugator::kernel::{Device, Kernel, Outside, Refusal};
+use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
 
 use crate::gpu::Gpu;
 
@@ -76,32 +76,52 @@ impl Device for Compared {
         kernel: &Kernel,
         sides: &[u32],
         outside: Outside<'_>,
-    ) -> Result<Texels, Refusal> {
+    ) -> Result<Given, Refusal> {
         let gpu = self.gpu.texels(kernel, sides, outside);
         if gpu == Err(Refusal::TooLarge) {
             self.too_large += 1;
             return gpu;
         }
         self.rasters += 1;
-        let given = gpu.as_ref().ok().map(bits);
+        let given: Option<Vec<Vec<u32>>> =
+            (gpu.as_ref().ok()).map(|gpu| gpu.texels.iter().map(bits).collect());
         let all = sides.iter().map(|&side| side as usize).product();
-        let mut cpu: Option<Texels> = None;
+        let mut cpu: Option<Given> = None;
         let (mut finite, mut subnormal, mut other) = (true, 0, 0);
         for first in (0..all).step_by(AT_ONCE) {
             let traced = kernel.trace(sides, outside, first..all.min(first + AT_ONCE));
             finite &= !traced.not_finite.contains(&true);
             let small = traced.subnormal;
             subnormal += small.iter().filter(|&&small| small).count();
-            let texels = traced.texels;
-            if let Some(given) = &given {
-                let pairs = bits(&texels).into_iter().zip(&given[first..]);
-                let judged = pairs.zip(&small).filter(|&(_, &small)| !small);
-                other += judged.filter(|((cpu, gpu), _)| cpu != *gpu).count();
+            // Whether a texel has other bits in one of the values that the kernel gives for it.
+            let mut differs = vec![false; small.len()];
+            for (cpu, gpu) in traced.given.texels.iter().zip(given.iter().flatten()) {
+                let pairs = bits(cpu).into_iter().zip(&gpu[first..]);
+                for (differs, (cpu, &gpu)) in differs.iter_mut().zip(pairs) {
+                    *differs |= cpu != gpu;
+                }
             }
+            let judged = differs.iter().zip(&small);
+            other += judged
+                .filter(|&(&differs, &small)| differs && !small)
+                .count();
             match &mut cpu {
-                None => cpu = Some(texels),
-                Some(cpu) => append(cpu, &texels),
+                None => cpu = Some(traced.given),
+                Some(cpu) => {
+                    let all = cpu.texels.iter_mut().zip(&traced.given.texels);
+                    all.for_each(|(cpu, texels)| append(cpu, texels));
+                    let all = cpu.needed.iter_mut().zip(traced.given.needed);
+                    all.for_each(|(needed, here)| *needed |= here);
+                }
             }
+        }
+        let cpu = cpu.expect("a raster has a texel");
+        let needed = match &gpu {
+            Ok(Given { needed, .. }) | Err(Refusal::NotFinite(needed)) => needed,
+            Err(Refusal::TooLarge) => unreachable!("that is said already"),
+        };
+        if *needed != cpu.needed && subnormal == 0 {
+            self.other += 1;
         }
         match (finite, gpu.is_ok()) {
             (true, true) => {
@@ -114,8 +134,8 @@ impl Device for Compared {
             _ => self.subnormal += subnormal,
         }
         match finite {
-            true => Ok(cpu.expect("a raster has a texel")),
-            false => Err(Refusal::NotFinite),
+            true => Ok(cpu),
+            false => Err(Refusal::NotFinite(cpu.needed)),
         }
     }
 }

@@ -155,6 +155,8 @@ impl Checker<'_, '_> {
             .collect();
         let result = match self.now(of.given) {
             Given::Typed(t) => t,
+            // Without the types of the ports: what a reader gives fits every type.
+            _ if self.faults.is_empty() && self.is_untyped_by_a_reader(last) => Type::Unknown,
             other => {
                 let result = self.types.var(line);
                 self.types.spoil(result);

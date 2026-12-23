@@ -56,8 +56,8 @@ impl Sources {
         }
     }
 }
-/// The reason to stop at a `prev` that looks back at a field of a record. By PREV-04 its cell is
-/// that of the name; the model gives it one of its own (#312).
+/// The reason to stop at a `prev` that looks back at a field of a record or a vector. By PREV-04 its
+/// cell is that of the name; the model gives it one of its own (#312).
 pub(crate) const PREV_OF_A_FIELD: &str = "prev on a field path";
 
 impl Checker<'_, '_> {
@@ -379,7 +379,9 @@ impl Checker<'_, '_> {
         {
             match written.given {
                 Given::Typed(Type::Unknown) => {}
-                Given::Typed(Type::Defined(_) | Type::Var(_)) => self.unstated(PREV_OF_A_FIELD),
+                Given::Typed(Type::Defined(_) | Type::Vector { .. } | Type::Var(_)) => {
+                    self.unstated(PREV_OF_A_FIELD);
+                }
                 Given::Typed(of) if self.types.as_retained(of).is_some() => {
                     self.unstated(PREV_OF_A_FIELD);
                 }

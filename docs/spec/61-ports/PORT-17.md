@@ -222,14 +222,14 @@ Hier legt erst das erste `send` fest, dass `xs` eine Liste von `Punkt` ist; dami
 ```python
 def port_type(entry, t):
     """The type of the port an entry writes, read once per entry (PORT-17); a function type stops the model."""
-    types = t.facts.notes.setdefault('port-types', {})
-    if entry.node.path not in types:
+    types, port = t.facts.notes.setdefault('port-types', {}), (entry.node.path, entry.name.text)    # a device has several
+    if port not in types:
         typ = type_from(entry.type, t)
         if has_function(typ):
             leave_open(t.facts, 'signatures', f'der Port {entry.name.text} in Zeile {entry.node.line} hat einen Funktionstyp')
             typ = ANY
-        types[entry.node.path] = typ
-    return types[entry.node.path]
+        types[port] = typ
+    return types[port]
 
 
 def value_type(entry, t):
@@ -250,16 +250,20 @@ def of_events(typ):
 
 
 def heads_of(t):
-    if 'island-heads' not in t.facts.notes:
-        t.facts.notes['island-heads'] = island_heads(t.facts.top)
-    return t.facts.notes['island-heads']
+    return heads_in(t.facts)
 
 
 def island_output(names, t):
-    """The entry of the output a (port q n) reads, where q is an island of the program; None otherwise."""
+    """The entry of the output a (port q n) reads, where q is an island of the program or a device; None otherwise."""
     q, n = names
     head = heads_of(t).get(q.text)
-    return None if head is None else own_output(head, n.text)
+    return device_output(q.text, n.text, t) if head is None else own_output(head, n.text)
+
+
+def device_output(device, name, t):
+    """The entry of the output of a device; None where the checker does not know the type of its values."""
+    entry = output_of(heads_of(t), device, name) if device in heads_of(t).devices else None
+    return None if entry is None or text_of(carried(entry)) in UNTYPED else entry
 
 
 def own_output(head, name):
@@ -300,11 +304,10 @@ def type_entries(t):
 
 
 def from_device(source, e, t):
-    """Does the input read events of a device and name their type as the device does, or a port it does not have
-    (E-PORT-03)? The type is one of the library the checker does not know (PenEvent, 72-sources)."""
+    """Does the input read events of a device whose type the checker does not know (UNTYPED), and names it as the device
+    does, or a port the device does not have (E-PORT-03)?"""
     sender, port, entry = source
-    device = sender != 'show' and any(sender == q for q, n in heads_of(t).outside)
-    return device and (entry is None or text_of(entry.type) == text_of(e.type))
+    return sender in heads_of(t).devices and text_of(carried(e)) in UNTYPED and (entry is None or text_of(entry.type) == text_of(e.type))
 
 
 def entry_init(port, e, t):

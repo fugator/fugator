@@ -164,7 +164,7 @@ fn a_value_is_of_the_kind_of_its_operator() {
                     Value::Keyword(_) => "Keyword",
                     Value::Size(_) => "Size",
                     Value::Raster { .. } => "Raster",
-                    Value::List(_) | Value::Pool(_) => "a collection",
+                    Value::List(_) | Value::Pool { .. } => "a collection",
                     Value::Record { .. } => "Record",
                     Value::Vector(_) => "a vector",
                     Value::Case { .. } => "Case",

@@ -1,11 +1,16 @@
 //! `random`, `new-id`, `id-of`, `event-id`, `hash` and `hash-float` (`75-identity`): the call sites
 //! (RAND-02), the hint on a function that makes something of its place and is called elsewhere
-//! (FN-20), and the one on a `new-id` without a salt in a function that an operator gets (ID-06).
+//! (FN-20), the one on a `new-id` without a salt in a function that an operator gets (ID-06), and a
+//! `random` that gives every texel the same (RAND-08).
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use super::{CORE_FORMS, FN_FINDINGS, RECORD_FINDINGS, Role, Scoped, Walk, finding};
+use super::names::NAMES;
+use super::{
+    CORE_FORMS, FN_FINDINGS, GPU_BODIES, MANY_FINDINGS, RECORD_FINDINGS, Role, Scoped, Walk,
+    finding,
+};
 use crate::identity::Maker;
 use crate::module::{self, Modules};
 use crate::part::FAULT;
@@ -14,6 +19,13 @@ use crate::read::{Item, Tree};
 /// The question of the model what names a branch of a `match` whose pattern is a name or holds
 /// another case: a call site under it has no text.
 const BRANCH_NAMES: &str = "NR-40";
+
+/// The box of the model where a salt in the delegate of a `generate` reads a name that something else
+/// than a `let` binds there: whether that brings the place of the texel, it does not follow (RAND-08).
+const SALT_READS: &str = "salt-reads";
+
+/// How many uses of names the engine looks at to find what the salts read.
+const MOST_READ: usize = 1 << 22;
 
 /// What stands for the name of such a branch; no name begins with a digit (READ-08).
 const NO_NAME: &str = "0";
@@ -82,6 +94,121 @@ pub(super) fn add(
     scoped.sites = sites(tree, modules, scoped);
     called_elsewhere(tree, scoped, hinted);
     without_a_salt(tree, scoped);
+    without_a_place(tree, scoped);
+}
+
+/// RAND-08: a `random` in the delegate of a `generate` of which no salt reads the first parameter of
+/// the delegate, there or over the names that a `let` binds in it.
+fn without_a_place(tree: &Tree<'_>, scoped: &mut Scoped) {
+    let mut uses: Vec<(usize, usize)> = Vec::new();
+    uses.extend(scoped.uses.iter().map(|used| (used.node, used.binding)));
+    uses.sort_unstable();
+    let mut salts = Salts {
+        scoped,
+        uses,
+        looked_at: 0,
+    };
+    let roles = scoped.roles.iter().enumerate();
+    let random = roles.filter(|(_, role)| matches!(role, Role::Make(Maker::Random)));
+    let random: Vec<usize> = random.map(|(id, _)| id).collect();
+    let mut found = BTreeSet::new();
+    let (mut open, mut unstated) = (false, None);
+    for &delegate in scoped.delegates.keys() {
+        for &id in scoped.of_those_in(&random, delegate) {
+            let Item::Seq { children, .. } = &tree.nodes()[id].item else {
+                unreachable!("it is a call")
+            };
+            let read = salts.read(delegate, &children[1..]);
+            // The model reads the call without the value that a chain gives it (DEFOP-31).
+            if tree.nodes()[id].chain().is_some() && salts.read(delegate, &children[2..]) != read {
+                unstated.get_or_insert(GPU_BODIES);
+            }
+            match read {
+                Salt::Place => {}
+                Salt::Other => {
+                    found.insert(id);
+                }
+                Salt::Unsure => open = true,
+                Salt::Twice => {
+                    unstated.get_or_insert(NAMES);
+                }
+            }
+            if salts.looked_at > MOST_READ {
+                scoped.unstated.get_or_insert(MANY_FINDINGS);
+                return;
+            }
+        }
+    }
+    if open {
+        scoped.open.get_or_insert(SALT_READS);
+    }
+    if let Some(reason) = unstated {
+        scoped.unstated.get_or_insert(reason);
+    }
+    let line = |id: usize| tree.nodes()[id].line;
+    let found = found.into_iter().map(|id| finding("E-ZUFALL-01", line(id)));
+    scoped.repeated.extend(found);
+}
+
+/// What the salts of a `random` in the delegate of a `generate` read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Salt {
+    /// The place of the texel.
+    Place,
+    /// Nothing that says which texel it is.
+    Other,
+    /// A name of which nobody says whether it does ([`SALT_READS`]).
+    Unsure,
+    /// A name that a `let` there binds twice: no rule says which one (LET-02).
+    Twice,
+}
+
+/// What looks for that.
+struct Salts<'s> {
+    scoped: &'s Scoped,
+    /// The uses of names, each with its binding, in the order of their nodes.
+    uses: Vec<(usize, usize)>,
+    /// How many of them it has looked at.
+    looked_at: usize,
+}
+
+impl Salts<'_> {
+    fn read(&mut self, delegate: usize, salts: &[usize]) -> Salt {
+        let scoped = self.scoped;
+        let Role::Fn { params, .. } = &scoped.roles[delegate] else {
+            return Salt::Place;
+        };
+        let inside = delegate..scoped.ends[delegate];
+        let (mut place, mut unsure, mut twice) = (false, false, false);
+        let mut seen = HashSet::new();
+        let mut todo = salts.to_vec();
+        while let Some(node) = todo.pop() {
+            let first = self.uses.partition_point(|&(used, _)| used < node);
+            let read = self.uses[first..].iter();
+            for &(_, binding) in read.take_while(|&&(used, _)| used < scoped.ends[node]) {
+                self.looked_at += 1;
+                let of = &scoped.bindings[binding];
+                if of.form() == delegate {
+                    place |= params.first() == Some(&of.name);
+                } else if inside.contains(&of.form()) && seen.insert(binding) {
+                    match scoped.roles[of.form()].is_let() {
+                        true if of.twice.is_some() => twice = true,
+                        true => todo.push(of.expression),
+                        false => unsure = true,
+                    }
+                }
+            }
+            if self.looked_at > MOST_READ {
+                break;
+            }
+        }
+        match () {
+            _ if place => Salt::Place,
+            _ if twice => Salt::Twice,
+            _ if unsure => Salt::Unsure,
+            _ => Salt::Other,
+        }
+    }
 }
 
 /// The call site of each call of `random`, `new-id` and an operator of the program, as a text

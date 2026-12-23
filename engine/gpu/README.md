@@ -11,10 +11,11 @@ without a crate from outside; a test here reads the lock file of that folder and
 So far it computes the texels of a `generate` (RASTER-09), also where its delegate reads other
 rasters (RASTER-42, RASTER-49), and of an operator, a `defop` and a `select` over rasters
 (RASTER-30, RASTER-31, RASTER-35), with the loops, the lists and the rasters in such a body:
-`fugator::run_on(program, recording, &mut gpu)` runs a program and leaves its rasters to the GPU. All
-else stays on the CPU, and the texels come back to it; a raster that another one is computed from, or
-that a cell held since the tick before, is given to the GPU again. A `texel`, a `sample`, an aggregate
-or a `readback` outside a delegate the CPU computes.
+`fugator::run_on(program, recording, &mut gpu)` runs a program and leaves its rasters to the GPU, and
+with them the body of a `for-each` over a pool on the GPU (GPU-05). All else stays on the CPU, and the
+texels come back to it; a raster that another one is computed from, or that a cell held since the tick
+before, is given to the GPU again, and so is the state of each element of a pool. A `texel`, a `sample`,
+an aggregate or a `readback` outside a delegate the CPU computes, and `:init`, `append` and `filter`.
 
 ```
 Cargo.toml          wgpu with Vulkan, Direct3D 12 and Metal; no other crate from outside
@@ -23,12 +24,34 @@ src/wgsl.rs         a kernel as WGSL
 src/watch.rs        where the shader looks whether a number that a texel needs is finite
 src/gpu.rs          the devices wgpu finds, and one kernel run on one of them and read back
 src/lanes.rs        values of one type, one for each lane
+src/main.rs         the command fugator-gpu
 src/compared.rs     a device that lets the GPU and the CPU compute every raster and compares them
 src/bin/compare.rs  the programs of the comparison with the model, their rasters compared
 tests/operators.rs  the same computations on the GPU and on the CPU, compared bit by bit
 tests/rasters.rs    the same for whole programs with rasters
+tests/pools.rs      the same for bodies over the elements of a pool, with their state and with swaps
+tests/command.rs    the command fugator-gpu
+tests/shared/       the GPUs that the tests ask
 ../deny.toml        the licences a crate may carry (ADR-0083)
 ```
+
+## The command
+
+`fugator-gpu` is `fugator` with a GPU (`../README.md`, "The command"): `run`, `play` and `mcp`, with the
+same arguments, which both read in `../src/line.rs`, and answers in the same form. In this folder
+
+```
+cargo run --release --locked --bin fugator-gpu -- play ../show.fuga --size 640x360
+```
+
+builds and starts it. It takes a graphics card before the graphics of the processor, and a GPU made of
+software only where no other gives a device (`Gpu::best`). On standard error it first says `no use` for
+each GPU that it passes over for that, with the reason, and then `device` with the name of the one it takes.
+The first tick compiles the shaders, so it can be late. Over MCP each program that is computed has a
+process of its own, which opens the GPU anew.
+
+A GPU that is lost while it computes, as after a crash of its driver, ends the program with a message of
+wgpu, and over MCP the call says that the engine broke down (#531).
 
 ## From a delegate to a shader
 
@@ -38,7 +61,15 @@ WGSL. A texel is a lane. Values from outside and the texels of other rasters com
 with them how long a list from outside is and which case a value of an enum has. So the shader stays
 the same while they change, and each shader is compiled once: one for a delegate, and with a `prev` in
 it another one for the first tick. Compiling takes longer than a tick, so none should come up in the
-middle of a show.
+middle of a show; the `hash` of a keyword that comes in and does not stand in the program still makes one.
+
+A lane is an element where the body belongs to a `for-each` over a pool, and there a shader gives
+several values for each: the parts of what the body gives, and what its state becomes, with a `Bool`
+for each form that says whether the lane needed it (`../src/compute/pooled.rs`). Elements that come and
+go change only the number of lanes.
+
+Beside the lanes a shader says a few words for all of them together: whether a number that one needs
+left the finite ones, and of each reader of a port in a branch whether one needs that.
 
 A loop becomes a loop of WGSL, with a number of rounds that the program knows before (GPU-46), since
 no one can stop a GPU that computes. No shader holds a list: each round computes the element it comes
@@ -79,8 +110,8 @@ not measured.
 `tests/operators.rs` gives each computation, over the operators and the names of the library, to the GPU
 as a kernel over some 8 000 lanes, and to the engine as a program for each lane. `tests/rasters.rs`
 runs whole programs with the device `Compared`, which lets the GPU compute each raster and the CPU
-too, step by step. And `compare` does the same with every program with a `generate` that the engine
-is compared with the model on:
+too, step by step, and `tests/pools.rs` those with a `for-each` over a pool. And `compare` does the
+same with every program with a `generate` that the engine is compared with the model on:
 
 ```
 python engine/conformance/model.py ../fugator-model --with generate > ../programs.jsonl
@@ -92,6 +123,17 @@ only the GPU has counts as a difference, but for the parts it still lacks, which
 their issue; and it counts the programs that stop for `types of rasters` on the CPU and for
 `non-finite` with the GPU, as a `sum` over nothing does (#361). What the model gives them is judged in
 [../conformance/](../conformance/README.md), not here.
+
+One more stop is no fault of the GPU, and none of these programs has it: the engine computes what a
+name from outside stands for before any texel shows whether it needs it (`../README.md`). Among random
+programs such a one counts as a difference, so it has to be looked at. In this program, with a size of
+2 by 1, the pool is empty, so no texel reads `s`, and only with a GPU does the engine stop at that `sum`
+for `types of rasters` (#361):
+
+```
+(let [ps (pool Float :capacity 3 :domain :cpu) s (sum ps)]
+  (generate (rel 1.0) (fn [p] (min-of (filter ps (fn [x] (< x s))) :else p.uv.y))))
+```
 
 Both have to give the same bits. Two kinds of lanes are counted and set aside:
 

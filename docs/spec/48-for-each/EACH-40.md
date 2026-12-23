@@ -41,6 +41,12 @@ Mit verschiedenen Namen ist der `for-each` bestimmt:
 (for-each [x [5 6] :index i] i)
 ```
 
+Die beiden Namen in einem Vektor, der ein Paar zerlegt, sind Binder wie jeder andere ([[DATA-06]]):
+
+```fuga finding=E-NAME-02@1
+(for-each [[k v] [(pair 1 2)] :index k] v)
+```
+
 ## Modell
 
 ```python
@@ -48,8 +54,6 @@ Mit verschiedenen Namen ist der `for-each` bestimmt:
 def binders_twice(facts):
     """No name stands twice among the binders of one for-each: the names before its collections and the one after :index."""
     for node in facts.notes.get('for-eachs', []):
-        names = binders(*each_parts(node)[:2])
-        for i, n in enumerate(names):
-            if not is_blank(n) and any(q.text == n.text for q in names[:i]):
-                yield Finding('E-NAME-02', n.line, f"Binder '{n.text}' steht im selben for-each zweimal")
+        for name, line in names_twice(binders(*each_parts(node)[:2])):
+            yield Finding('E-NAME-02', line, f"Binder '{name}' steht im selben for-each zweimal")
 ```

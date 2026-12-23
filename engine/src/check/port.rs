@@ -106,10 +106,10 @@ fn check_twice(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         let literal = matches!(scoped.roles[of], Role::Literal);
         elements[output].1 &= known || literal && elements[output].0 != Element::Int;
     }
-    let stops = first.unstated.is_some()
-        || first.open.is_some()
-        || first.findings.iter().any(Finding::is_error);
-    if outside.reads.is_empty() && !first.hides || stops {
+    let found = first.findings.iter().any(Finding::is_error);
+    let stops = first.unstated.is_some() || first.open.is_some() && !found;
+    // Beside a finding the types of the ports say only which bodies go over a pool.
+    if outside.reads.is_empty() && !first.hides || stops || found && first.untyped.is_empty() {
         first.elements = elements;
         return first;
     }
@@ -120,10 +120,18 @@ fn check_twice(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         }
         second = check_with(tree, scoped, Some(&elements), &HashSet::new());
     }
+    // The model carries a pool only where it sees the type of its elements.
+    let unseen = !first.untyped.is_disjoint(&second.over_pools);
+    if found {
+        first.unstated = unseen.then_some(TYPE_AT_A_PORT);
+        first.elements = elements;
+        return first;
+    }
     first.open = if second.unstated.is_some()
         || second.findings != first.findings
         || second.typed.floats != first.typed.floats
         || !same_instances(scoped, &first, &second)
+        || unseen
         || outside
             .reads
             .iter()

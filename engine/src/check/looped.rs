@@ -30,7 +30,15 @@ impl Checker<'_, '_> {
                 Role::If { condition, .. } => any(&[*condition]),
                 Role::Match { value, .. } => any(&[*value]),
                 Role::Texel { place, .. } => any(&[*place]),
-                Role::ForEach { key, .. } => key.is_some_and(|key| any(&[key])),
+                Role::ForEach {
+                    pairs, key, body, ..
+                } => {
+                    // What a pool holds lies on its side, not each element by itself.
+                    key.is_some_and(|key| any(&[key]))
+                        || body.last().is_some_and(|&last| reached[last])
+                            && self.is_a_pool(pairs[0].1)
+                }
+                Role::Pool { init, .. } => init.is_some_and(|init| any(&[init])),
                 Role::Operation { of, args, options } => match of {
                     Operation::Fold | Operation::Sum | Operation::Count | Operation::Append => {
                         false

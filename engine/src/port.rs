@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use crate::Value;
 use crate::column::{Column, Data};
 use crate::compute::{self, Side};
-use crate::effect::{Goal, SIGNATURES};
+use crate::effect::Goal;
 use crate::island::{Clock, Island};
 use crate::kernel::Device;
 use crate::part::FAULT;
@@ -44,6 +44,21 @@ pub(crate) const MOST_LETTERS: usize = 1 << 20;
 /// The reason to stop where only the types of the ports, or of what stands under `:init` in the head
 /// of an island, show an error: the model does not see them yet (#356).
 pub(crate) const TYPE_AT_A_PORT: &str = "type at a port";
+
+/// Which calls of operators lead to a reader, from the inside out, and whether it stands in the body of
+/// a `for-each`.
+#[derive(Clone, Default)]
+pub(crate) struct Route {
+    pub(crate) calls: Vec<usize>,
+    in_an_element: bool,
+}
+
+impl Route {
+    /// It leads through the code of this node.
+    pub(crate) fn passes(&mut self, code: &Role) {
+        self.in_an_element |= matches!(code, Role::ForEach { .. });
+    }
+}
 
 /// The type of the values of a port, as far as the engine knows it (PORT-17).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -677,28 +692,47 @@ impl Turn<'_> {
         Ok(Some(Column::new(events, active.to_vec())))
     }
 
-    /// A start value has the type of its port (PORT-17), and what it is when a reader reads it
-    /// later than at first, no rule says. The reader is found by the calls of operators that lead
-    /// to it and then by its place in the program (DEFOP-03).
-    pub(crate) fn begin(
-        &mut self,
+    /// The type of the port that this reader reads.
+    pub(crate) fn element_of(&self, read: &Read) -> Element {
+        let output = read.output.expect("the checker saw the output");
+        self.elements[output].0
+    }
+
+    /// A start value has the type of its port (PORT-17).
+    pub(crate) fn starts_with(
+        &self,
         scoped: &Scoped,
-        (calls, read): (Vec<usize>, &Read),
+        read: &Read,
         start: &Column,
     ) -> Result<(), &'static str> {
         let output = read.output.expect("the checker saw the output");
         debug_assert!(output < scoped.outside.outputs.len());
         let (element, seen) = self.elements[output];
-        if !seen || !element.holds(&start.data, scoped) {
-            return Err(SIGNATURES);
+        match seen && element.holds(&start.data, scoped) {
+            true => Ok(()),
+            false => Err(TYPE_AT_A_PORT),
         }
-        let first = self.post.starts.entry((self.owner, calls, read.node));
+    }
+
+    /// What a start value is when a reader reads it later than at first, no rule says. The reader is
+    /// found by the calls of operators that lead to it and then by its place in the program
+    /// (DEFOP-03). Whether each element of a `for-each` has one of its own, no rule says either, and
+    /// the model takes it so (#471).
+    pub(crate) fn begin(
+        &mut self,
+        scoped: &Scoped,
+        (route, read): (Route, &Read),
+        start: &Column,
+    ) -> Result<(), &'static str> {
+        self.starts_with(scoped, read, start)?;
+        let first = self.post.starts.entry((self.owner, route.calls, read.node));
         let lanes = (0..start.active.len()).filter(|&lane| start.active[lane]);
         let mut values = lanes.map(|lane| start.value(lane));
         let one = values.next().expect("a lane reads it");
         let first = first.or_insert(one.clone());
         match one == *first && values.all(|value| value == *first) {
             true => Ok(()),
+            false if route.in_an_element => Err(FAULT),
             false => Err(START_CHANGES),
         }
     }
@@ -713,7 +747,7 @@ impl Turn<'_> {
     ) -> Result<(), &'static str> {
         match goal {
             Goal::Own(output) if !self.elements[output].0.holds(&value.data, scoped) => {
-                Err(SIGNATURES)
+                Err(TYPE_AT_A_PORT)
             }
             _ => Ok(()),
         }

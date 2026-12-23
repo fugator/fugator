@@ -6,7 +6,7 @@ status: proposed
 decisions:
   - "[[ADR-0121]]"
 diagnostic: E-TYP-09
-implementation: "`type_of_source` hier, mit `expect` aus [[54-types]]"
+implementation: "`type_of_source` hier, mit `fits` aus [[54-types]]"
 ---
 # PORT-42 Ein Eingang nennt den Typ seines Ports
 
@@ -44,6 +44,14 @@ Ein Event-Port hat den Typ `(Events T)`, und ein Eingang, der ihn liest, nennt i
 (defisland a :tick 60 :out [(n Int :init 0)]
   (send 1 -> n))
 (defisland b :tick 60 :in [(n (Events Int) :from a)]
+  (nothing))
+```
+
+So auch, wo der Port eine Sammlung hält und der Eingang ein Element nennt oder umgekehrt; `E-TYP-06` und `E-TYP-07` gelten für einen Wert an seiner Stelle, hier stehen zwei Typen da:
+
+```fuga finding=E-TYP-09@2
+(defisland a :tick 60 :out [(xs (List Int) :init [])] (send [1] -> xs))
+(defisland b :tick 60 :in [(xs Int :from a)]
   (nothing))
 ```
 
@@ -151,7 +159,7 @@ Nennt der Kopf der Quelle zwei Ausgänge gleich, ist das der Befund ([[PORT-02]]
 
 Was ein Gerät liefert, ist von einem Typ der Bibliothek, den der Prüfer nicht kennt (`PenEvent`, [[72-sources]]). Nennt der Eingang ihn, wie das Gerät ihn nennt, liest er Events; nennt er einen anderen, ist das der Befund, und an `PenEvent` hält das Modell dazu an (Kasten `library` in [[20-expressions]]):
 
-```fuga finding=E-TYP-09@3
+```fuga finding=E-TYP-06@3
 (Pen stift)
 (defisland a :tick 60 :in [(pen (Events PenEvent) :from stift)] :out [(m Bool :init false)]
   (send (not pen) -> m))
@@ -171,7 +179,11 @@ def type_of_source(source, e, t):
     sender, port, entry = source
 
     def names(typ):
-        return t.expect(typ, port_type(e, t), e.node, f'der Typ des Eingangs {e.name.text}')
+        named = port_type(e, t)
+        fit = fits(typ, named, t.trail)
+        if not fit:
+            t.unfit(typ, 'E-TYP-09', e.node.line, f'der Typ des Eingangs {e.name.text}: erwartet {show_type(typ)}, ist {show_type(named)}')
+        return fit
 
     if sender == 'main':
         sent = lambda: t.facts.notes.get('main-port-types', {}).get(port)
