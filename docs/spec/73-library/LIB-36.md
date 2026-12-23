@@ -64,6 +64,12 @@ Ein Argument, das kein Typ neben einem anderen haben darf, ist falsch, was das a
   1)
 ```
 
+Wo der Prüfer den Typ nicht kennt, hält das Modell bei zwei verschiedenen an, wie in [[LIB-33]]:
+
+```fuga clean open=raster-signatures
+(generate (vox 2 1 1) (fn [p] (dot p.uvw (vec2 1.0 1.0))))
+```
+
 ## Modell
 
 ```python
@@ -87,8 +93,7 @@ def dot_type(args, node, t):
 
 
 def dot(a, b):
-    if components(a) is None or components(b) is None:      # the type of p in a delegate the checker does not know
-        not_modelled('raster-signatures', f'dot mit {show_value(a)} und {show_value(b)}')
+    one_kind('dot', (a, b), ('Vec2', 'Vec3', 'IVec2', 'IVec3'))     # the type of p in a delegate the checker does not know
     products = [BASE['*'](x, y) for x, y in zip(components(a), components(b))]
     total = products[0]
     for p in products[1:]:

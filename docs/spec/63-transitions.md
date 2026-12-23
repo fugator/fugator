@@ -322,7 +322,7 @@ Steht in einem Zweig ein Raster neben einem Wert, dessen Typ der Prüfer dazu ni
 
 Zwei Fallen eines Cues zeigt `check` mit einem Hinweis: wo die Bedingung eines `every-when` im Körper eines `reset-when` Zustand dieses Körpers liest ([[RESET-05]]), und wo die Bedingung eines `reset-when` im Körper eines `every-when` einen Namen von außerhalb dieses Körpers liest ([[EVERY-15]]). Beides gilt auch für die Umschreibungen: für `(every n k)`, dessen Bedingung `(pulse-every n)` zählt ([[EVERY-14]]), und für einen Zweig unter `:inactive :reset`, der für `(reset-when (entered?) k)` steht ([[FADE-25]]). Den Code trägt dieses Kapitel, weil er dafür den Aufrufen eines `defop` und einer Funktion folgt und die Zweige eines `xfade` kennt.
 
-Zum Körper gehören die Operatoren, die er aufruft, und die Funktionen, deren Namen er liest, mit den Namen, die sie binden (`reached` in [[52-defop]]). Was eine Bedingung liest, sucht der Prüfer an ihrem Text und folgt jedem Namen, der im Körper gebunden ist, zu seinem Wert: zum Ausdruck seines `let`, zu dem Wert, den sein Muster trifft, zur Sammlung seines `for-each` und, für einen Parameter, zu dem, was jeder Aufruf im Körper ihm gibt. Einer Funktion folgt er zu ihren Aufrufen über die Namen, an die sie gebunden ist, über die Parameter, denen sie übergeben wird, und über das `let`, die Funktion und den `defop`, deren Ergebnis sie ist; als `:key` eines `retain` ruft `retain` sie mit jedem Element auf ([[FADE-42]]). Zum Körper gehört auch jede Funktion, die er so aufruft, mit dem, was sie erreicht. Geht eine Funktion des Programms anders zu ihrem Aufruf, etwa über das Feld eines Records, als Argument des Aufrufs eines Parameters oder durch einen Operator der Bibliothek, und stehen im Programm ein `every-when` und ein Reset, hält das Modell an (Kasten `fn-flow`). Der Name eines `defop` liest nichts; was er an seinen Parametern liest, steht in den Argumenten seines Aufrufs.
+Zum Körper gehören die Operatoren, die er aufruft, und die Funktionen, deren Namen er liest, mit den Namen, die sie binden (`reached` in [[52-defop]]). Was eine Bedingung liest, sucht der Prüfer an ihrem Text und folgt jedem Namen, der im Körper gebunden ist, zu seinem Wert: zum Ausdruck seines `let`, zu dem Wert, den sein Muster trifft, zur Sammlung seines `for-each` und, für einen Parameter, zu dem, was jeder Aufruf im Körper ihm gibt. Einer Funktion folgt er zu ihren Aufrufen über die Namen, an die sie gebunden ist, über die Parameter, denen sie übergeben wird, und über das `let` oder `do`, die Funktion und den `defop`, deren Ergebnis sie ist; als `:key` eines `retain` ruft `retain` sie mit jedem Element auf ([[FADE-42]]). Zum Körper gehört auch jede Funktion, die er so aufruft, mit dem, was sie erreicht. Geht eine Funktion des Programms anders zu ihrem Aufruf, etwa über das Feld eines Records, als Argument des Aufrufs eines Parameters oder durch einen Operator der Bibliothek, und stehen im Programm ein `every-when` und ein Reset, hält das Modell an (Kasten `fn-flow`). Der Name eines `defop` liest nichts; was er an seinen Parametern liest, steht in den Argumenten seines Aufrufs.
 
 ```python
 def node_at(path, facts):
@@ -342,24 +342,24 @@ def let_binding(path, facts):
 def parameter_given(path, facts):
     """The parameter the expression at this path is given to, as the argument of a call of a defop or of a fn a let
     binds; None if it is no such argument."""
-    calls = {call.path: head for call, head in facts.notes.get('calls', [])}
-    if len(path) < 2 or path[:-1] not in calls or path[-1] == 0:
+    call, head, at = next(((call, head, k) for call, head in facts.notes.get('calls', [])    # a stage of a chain with what the chain puts in (DEFOP-31)
+                           for k, e in enumerate(call.items[1:]) if e.path == path), (None, None, None))
+    if call is None:
         return None
-    call, head = node_at(path[:-1], facts), calls[path[:-1]]
     for node, own in facts.notes.get('defops', []):
         if head.binding is own and param_parts(defop_parts(node)[1]) is not None:
             name = next((p for p, a in passed(call, node) if a.path == path), None)
             return next((b for b in facts.bindings if b.place == node.path and b.name == name and b.index is not None), None)
     for node, owner in facts.notes.get('fns', []):
         if head.binding is not None and let_binding(node.path, facts) is head.binding:
-            return next((b for b in facts.bindings if b.place == node.path and b.index == path[-1] - 1), None)
+            return next((b for b in facts.bindings if b.place == node.path and b.index == at), None)
     return None
 
 
 def calls_of_fn(fn, facts, outer=()):
     """Each call of this fn, with the places of its arguments: where it stands at the head of a call or as the :key of a
-    retain, through the names a let binds to it, the parameters it is given to, and the let, fn and defop whose result it
-    is; None where it goes anywhere else."""
+    retain, through the names a let binds to it, the parameters it is given to, and the let, do, fn and defop whose result
+    it is; None where it goes anywhere else."""
     calls = {call.path: call for call, head in facts.notes.get('calls', [])}
     keyed = [n.path for n in facts.notes.get('retains', [])]
     found, todo, seen = [], [fn.path], [fn.path]
@@ -370,7 +370,7 @@ def calls_of_fn(fn, facts, outer=()):
         up = node_at(q[:-1], facts)
         head = up.items[0].text if is_call(up) else None
         if q[-1] == 0 and q[:-1] in calls:
-            found.append((q[:-1], [e.path for e in up.items[1:]]))
+            found.append((q[:-1], [e.path for e in calls[q[:-1]].items[1:]]))
             continue
         if q[:-1] in keyed:
             found.append((q[:-1], [up.items[1].path]))           # retain calls the fn at :key with each element (FADE-42)
@@ -379,7 +379,7 @@ def calls_of_fn(fn, facts, outer=()):
         last = q[-1] == len(up.items) - 1
         if holder is not None:
             more = [u.path for u in facts.uses if u.binding is holder]
-        elif last and head == 'let':
+        elif last and head in ('let', 'do'):
             more = [q[:-1]]
         elif last and head == 'fn' and up.path not in outer:
             given = calls_of_fn(up, facts, outer + (fn.path,))
@@ -679,6 +679,34 @@ Der Parameter eines `defop`, in dessen Körper das `every-when` steht, ist ein N
 (defop wende [(g (Fn [] Bool))] -> Int (every-when true (reset-when (g) (zaehler))))
 ```
 
+Ebenso in einer Kette: Eine Stufe bekommt zuerst, was die Kette ihr gibt ([[DEFOP-31]]), und danach, was in ihr steht. Hier geht `(fn [] 1)` an `g`, einmal als Argument der Stufe und einmal als Anfang der Kette; `every-when` und Reset stehen daneben, und kein Hinweis hängt an der Funktion:
+
+```fuga clean value=2,3,4,5
+(defop ruf [(x Int) (g (Fn [] Int))] -> Int (+ x (g)))
+(let [t (+ (prev t 0) 1)]
+  (reset-when (= t 2) (|> (every-when true t) (ruf (fn [] 1)))))
+```
+
+```fuga clean value=2,3,4,5
+(let [ruf (fn [x g] (+ x (g)))
+      t (+ (prev t 0) 1)]
+  (reset-when (= t 2) (|> (every-when true t) (ruf (fn [] 1)))))
+```
+
+```fuga clean value=2,3,4,5
+(defop ruf [(g (Fn [] Int))] -> Int (g))
+(let [t (+ (prev t 0) 1)]
+  (reset-when (= t 2) (|> (fn [] 1) (ruf) (+ (every-when true t)))))
+```
+
+`c` bekommt hier `(= t 2)` aus der Kette und `k` die 1 aus der Stufe; die Bedingung liest über `c` den Namen `t` von außerhalb des `every-when`:
+
+```fuga finding=W-HINWEIS-14@2 value=1,1,1,1
+(let [t (+ (prev t 0) 1)
+      g (fn [c k] (reset-when c k))]
+  (every-when true (|> (= t 2) (g 1))))
+```
+
 Einem Namen folgt der Prüfer nur einmal, auch wo ein Operator sich selbst aufruft; der Lauf hält dann an `depth` an:
 
 ```fuga finding=W-HINWEIS-14@3 open=depth
@@ -721,6 +749,14 @@ Ebenso das `let`, dessen Ergebnis eine Funktion ist:
   (every-when (= (mod t 2) 0) (g (= t 3))))
 ```
 
+Ebenso das `do`, das für ein `let` steht ([[LET-14]]):
+
+```fuga finding=W-HINWEIS-14@2 value=1,1,1,1
+(let [t (+ (prev t 0) 1)
+      g (do (fn [c] (reset-when c 1)))]
+  (every-when true (g (= t 2))))
+```
+
 Die Funktion hinter `:key` ruft `retain` auf; auch sie hält das Modell nicht an:
 
 ```fuga clean value=[1|2],[1|2],[1|2]
@@ -748,7 +784,7 @@ Eine Funktion, die der Wert von `main` ist, ruft niemand im Programm auf; ihr fo
 ## Was das Modell noch nicht enthält
 
 > [!missing] fn-flow
-> Wohin eine Funktion als Wert geht, wenn nicht über einen Namen, den ein `let` an sie bindet, einen Parameter, dem sie übergeben wird, das Ergebnis eines `let`, einer Funktion oder eines `defop` oder als `:key` eines `retain`, verfolgt das Modell für die zwei Hinweise eines Cues nicht ([[RESET-05]], [[EVERY-15]]): etwa über das Feld eines Records, als Argument des Aufrufs eines Parameters oder durch einen Operator der Bibliothek. Gibt es eine solche Funktion im Programm und dazu ein `every-when` und einen Reset, hält es an, denn ob ein Hinweis kommt, kann daran hängen, zu welchem Körper die Funktion gehört und was eine Bedingung über sie liest. Hier läse die Bedingung `c` über `h` den Namen `t` von außerhalb des `every-when`:
+> Wohin eine Funktion als Wert geht, wenn nicht über einen Namen, den ein `let` an sie bindet, einen Parameter, dem sie übergeben wird, das Ergebnis eines `let` oder `do`, einer Funktion oder eines `defop` oder als `:key` eines `retain`, verfolgt das Modell für die zwei Hinweise eines Cues nicht ([[RESET-05]], [[EVERY-15]]): etwa über das Feld eines Records, als Argument des Aufrufs eines Parameters oder durch einen Operator der Bibliothek. Gibt es eine solche Funktion im Programm und dazu ein `every-when` und einen Reset, hält es an, denn ob ein Hinweis kommt, kann daran hängen, zu welchem Körper die Funktion gehört und was eine Bedingung über sie liest. Hier läse die Bedingung `c` über `h` den Namen `t` von außerhalb des `every-when`:
 
 ```fuga open=fn-flow
 (defop ap [(k (Fn [(Fn [Bool] Int)] Int))] -> Int (k (fn [c] (reset-when c 1))))

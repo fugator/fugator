@@ -164,6 +164,7 @@ class Typing:
     starts: dict = field(default_factory=dict)              # path of a prev -> the type of its start value, as an earlier round found it (typing)
     next: dict = field(default_factory=dict)                # the same as this round finds it
     cells: list = field(default_factory=list)               # (the prev, type of its start value, of the cell, of what it writes) where the start value names something from outside
+    collections: list = field(default_factory=list)         # the types of which something wants the elements
     main: object = None                                     # the type of the value of main
     besides: list = field(default_factory=list)             # ([node], line, what) where the types of these nodes must fit together
 
@@ -593,9 +594,9 @@ def settle(t):
         if b not in t.met:
             meet(b, t)
             waiting(t)
+    numbers_are_int(t.collections, t)                     # E-TYP-07 (N23), before a literal beside it is an Int for good
+    numbers_are_int([v for node, v in t.literals], t)
     for node, v in t.literals:
-        if isinstance(resolved(v), Var):
-            unify(v, INT, t.trail)
         if resolved(v) == FLOAT:
             literal_finite(node, t.facts)
         if resolved(v) == INT and not INT_MIN <= integer(node.text) <= INT_MAX:
@@ -612,6 +613,14 @@ def settle(t):
     waiting(t)
     for path, typ in t.types.items():
         still_open(path, typ, t)
+
+
+def numbers_are_int(types, t):
+    """Where nothing else fixes what stands for a number, it is an Int (NUM-08), and the checks that waited for it run."""
+    for typ in types:
+        if isinstance(seen(typ, t), Var) and seen(typ, t).number:
+            unify(typ, INT, t.trail)
+    waiting(t)
 
 
 def still_open(path, typ, t):
@@ -889,7 +898,7 @@ def type_let(node, t):
 def type_do(node, t):
     if len(node.items) < 2:
         t.report('E-AUFRUF-01', node.line, 'do ohne Ausdruck')
-    return no_function(body_type(node.items[1:], t, t.codes.get(node.path, 'E-TYP-09')), node, t)
+    return body_type(node.items[1:], t, t.codes.get(node.path, 'E-TYP-09'))
 
 
 @typer('if')
@@ -944,10 +953,9 @@ def type_prev(node, t):
             t.met.add(b)
     waiting(t)
     if not any(u.binding is not None and lies_in(u.path, start.path) and not lies_in(u.binding.place, start.path) for u in t.facts.uses):
+        numbers_are_int([v for n, v in t.literals if lies_in(n.path, start.path)] + open_vars(own), t)     # PREV-08
         for v in open_vars(own):
-            if v.number:
-                unify(v, INT, t.trail)                    # a number literal without a point is an Int here (PREV-08)
-            elif not has_function(own):
+            if not has_function(own):
                 t.report('E-TYP-01', node.line, f'der Startwert {text_of(start)} hat keinen ganzen Typ')
                 unify(v, ANY, t.trail)
     cell = seen(own, t) if closed(own, t) else t.starts.get(node.path) or t.var(node.line)
@@ -1029,6 +1037,7 @@ def element_of(collection, node, t, out):
         if whole != ANY:
             t.report('E-TYP-07', node.line, f'{show_type(whole)} ist keine Sammlung')
         t.give_up(out)
+    t.collections.append(collection)
     t.known(collection, check)
     return out
 

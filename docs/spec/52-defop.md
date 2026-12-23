@@ -401,17 +401,21 @@ def stateful_name_as_value(facts):
             leave_open(facts, 'effect-purity', f'{use.name} in Zeile {use.line} steht als Funktionswert für einen Operator mit Wirkung')
 
 
-@rule('FN-16')
-def hint_at_bound_name(facts):
+def hints_at_names(facts, reads, between):
     """W-HINWEIS-03 where a name, whose expression in a let holds the bare name of a defop that reads at its call, is called
-    in another context than the bare name stands (FN-16, FN-17), as for a fn (hint_elsewhere)."""
+    in another context than the bare name stands (FN-16, FN-17), as for a fn (hints_at_calls)."""
     for use, defop in bare_operator_names(facts):
-        what, owner = reads_at_call(defop, facts), use.owner
+        what, owner = reads(defop), use.owner
         if what is None or owner is None:                # owner: the name of a let whose expression holds the bare name
             continue
         for call, head in facts.notes.get('calls', []):
-            if head.binding is owner and any(not lies_in(use.path, k.path) for k in contexts_between(facts.top[call.path[0]], call, facts)):
+            if head.binding is owner and any(not lies_in(use.path, k.path) for k in between(facts.top[call.path[0]], call, facts)):
                 yield Finding('W-HINWEIS-03', call.line, f'der Name {use.name} aus Zeile {use.line} liest {what} dort, wo er steht, nicht hier')
+
+
+@rule('FN-16')
+def hint_at_bound_name(facts):
+    return hints_at_names(facts, lambda defop: reads_at_call(defop, facts), contexts_between)
 
 
 def passed(call, defop):
@@ -424,44 +428,47 @@ def passed(call, defop):
     return pairs + [(words[w.text], a) for w, a in zip(rest[::2], rest[1::2]) if is_keyword(w) and w.text in words]
 
 
-def called_elsewhere(defop, name, facts, seen=()):
-    """Where the defop calls its parameter of this name in another context than its body, or passes it on to a defop that
-    does: the way, as a text; None if nowhere."""
-    if id(defop) in seen:
+def called_elsewhere(defop, name, facts, between, away=False, seen=()):
+    """The way on which the parameter of this name is called in another context than the body of the defop, through the
+    defops it is passed on to, as a text; None if there is none. away: the way here went through another context."""
+    if (id(defop), name, away) in seen:
         return None
     own = defop.items[1].text
+    there = lambda call: ' in einem anderen Kontext' if between(defop, call, facts) else ''
     for call, head in facts.notes.get('calls', []):
-        if head.name == name and lies_in(call.path, defop.path) and head.binding is not None and head.binding.place == defop.path and contexts_between(defop, call, facts):
-            return f'{own} ruft {name} in Zeile {call.line} in einem anderen Kontext auf'
+        if (head.name == name and lies_in(call.path, defop.path) and head.binding is not None and head.binding.place == defop.path
+                and (away or there(call))):
+            return f'{own} ruft {name} in Zeile {call.line}{there(call)} auf'
     uses = {u.path: u for u in facts.uses}
     for call, callee in operator_calls(facts):
         if lies_in(call.path, defop.path) and defop_parts(callee) is not None and param_parts(defop_parts(callee)[1]) is not None:
             for param, arg in passed(call, callee):
                 use = uses.get(arg.path)
                 if use is not None and use.binding is not None and use.binding.place == defop.path and use.name == name:
-                    if contexts_between(defop, call, facts):
-                        return f'{own} übergibt {name} in Zeile {call.line} in einem anderen Kontext an {callee.items[1].text}'
-                    rest = called_elsewhere(callee, param, facts, seen + (id(defop),))
+                    rest = called_elsewhere(callee, param, facts, between, away or there(call) != '', seen + ((id(defop), name, away),))
                     if rest is not None:
-                        return f'{own} übergibt {name} in Zeile {call.line} an {callee.items[1].text}, {rest}'
+                        return f'{own} übergibt {name} in Zeile {call.line}{there(call)} an {callee.items[1].text}, {rest}'
     return None
 
 
-@rule('FN-24')
-def hint_at_passing_call(facts):
+def hints_at_passing(facts, reads, between):
     """W-HINWEIS-03 at the call of a defop that passes a function which reads where it stands, a fn or the bare name of a
     defop, to a parameter the defop calls in another context (FN-24); the hint names the way."""
-    fns = {id(fn): fn for fn, owner in facts.notes.get('fns', [])}
-    bare = {use.path: defop for use, defop in bare_operator_names(facts)}
+    parts = {fn.path: fn for fn, owner in facts.notes.get('fns', [])} | {use.path: defop for use, defop in bare_operator_names(facts)}
     for call, defop in operator_calls(facts):
         if defop_parts(defop) is None or param_parts(defop_parts(defop)[1]) is None:
             continue
         for param, arg in passed(call, defop):
-            what = (reads_where_it_stands(arg, facts) if id(arg) in fns
-                    else reads_at_call(bare[arg.path], facts) if arg.path in bare else None)
-            way = called_elsewhere(defop, param, facts) if what is not None else None
+            what = reads(parts[arg.path]) if arg.path in parts else None
+            way = called_elsewhere(defop, param, facts, between) if what is not None else None
             if way is not None:
                 yield Finding('W-HINWEIS-03', call.line, f'die Funktion aus Zeile {arg.line} liest {what} dort, wo sie steht; {way}')
+
+
+@rule('FN-24')
+def hint_at_passing_call(facts):
+    return hints_at_passing(facts, lambda part: (reads_at_call if part.items[0].text == 'defop' else reads_where_it_stands)(part, facts),
+                            contexts_between)
 ```
 
 ## Die Pipe

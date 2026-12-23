@@ -51,6 +51,13 @@ In einer Island mit `:tick 4` und `:replicate :exact` ist `tick-dt` eine Viertel
 [(1, 2), (1, 2), (2, 1), (2, 1), (2, 1), (2,)]
 ```
 
+`retain` liest damit `tick-dt`, und es ist ein Eingang des Ticks der Island ([[ISLAND-35]]):
+
+```pycon
+>>> tick_inputs(read('(defisland a :tick 120 :out [(n Int :init 0)] (send (count (retain [1 2] :key (fn [x] x) :for 1.0)) -> n))\n(port a n)'))
+{'a': ('tick-dt',), 'main': ('port a n',)}
+```
+
 Einen Wert auf der GPU sieht der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
 
 ```fuga clean open=raster-signatures
