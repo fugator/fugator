@@ -158,14 +158,16 @@ Ebenso, wo ein Argument falsch ist, was ein anderes auch wird ([[FN-09]]); dann 
   (vec2 true y))
 ```
 
-Kennt der Prüfer den Typ eines Arguments erst, wenn die Gebräuche eines Namens sich treffen ([[TYPE-02]]), und ist er dann einer, den nur die Bibliothek kennt, prüft er dort nicht weiter (`any_of`). Hier hält das Modell erst am Gerät an (Kasten `sources` in [[61-ports]]):
+Kennt der Prüfer den Typ eines Arguments erst, wenn die Gebräuche eines Namens sich treffen ([[TYPE-02]]), und ist er dann einer, den nur die Bibliothek kennt, prüft er dort nicht weiter (`any_of`). Hier hält das Modell erst am Typ `Wolke` des Ausgangs an, den niemand definiert (Kasten `library` in [[20-expressions]]):
 
-```fuga clean open=sources
+```fuga clean open=library
+(OscIn tisch :port 9000 :out [(x Wolke :init 1)])
 (let [f (fn [x] (min (vec2 1.0 2.0) x))]
   (f (port tisch x)))
 ```
 
-```fuga clean open=sources
+```fuga clean open=library
+(OscIn tisch :port 9000 :out [(a Wolke :init 1) (b Wolke :init 1) (c Wolke :init 1)])
 (let [f (fn [x] (dot x x))
       g (fn [x] (length x))
       h (fn [x] (seconds x))]

@@ -4,7 +4,7 @@
 ;; Trifft: Zustandsautomat als Programm (nicht als Deklaration), ein Automat pro Element,
 ;;         Zeit im Zustand, Aktion beim Eintritt, Lebensdauer haengt am Zustand, Zustand im match-Zweig.
 ;; Form:   schon nach Gruppe 1 (prev, fold, merge, filter, for-each :key).
-;; Heutige Fassung von korpus/15-strich-leben.fuga (16.12.2026): ein eigener Modulname; :init am Port strokes (PORT-07); (list (Stroke …)) an append (COLL-27); seit ADR-0088 (since ShowTime); seit ADR-0092 (Curve Vec2) und (curve (list Vec2)); seit ADR-0094 (fit-curve pts :tolerance 0.002) statt der rohen Punkte.
+;; Heutige Fassung von korpus/15-strich-leben.fuga (16.12.2026): ein eigener Modulname; :init am Port strokes (PORT-07); (list (Stroke …)) an append (COLL-27); seit ADR-0088 (since ShowTime); seit ADR-0092 (Curve Vec2) und (curve (list Vec2)); seit ADR-0094 (fit-curve pts :tolerance 0.002) statt der rohen Punkte; seit ADR-0124 kein :from an pen und cmd, denn tablet und ui deklariert nichts.
 (module neu.strich-leben)
 (use core input stage)
 
@@ -48,8 +48,8 @@
   (update-where xs (fn [s] (= s.id id)) f))
 
 (defisland welt :tick 120
-  :in  [(pen (Events PenEvent)  :from tablet)
-        (cmd (Events CanvasCmd) :from ui)]
+  :in  [(pen (Events PenEvent))
+        (cmd (Events CanvasCmd))]
   :out [(strokes (List Stroke) :init (list Stroke))
         (notes   (Events StrokeNote))]
 

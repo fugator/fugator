@@ -470,6 +470,7 @@ def sent_typed(s, trees):
                                         f'der Port in der neuen Fassung einen anderen')
 
 
+SWAPPED = []              # functions(session before, session after) told of a swap that is done (86-devices)
 UNDONE = []               # functions({cell of A: the cell of B that takes it over, or None}, pair, the cells of A, the cells of B so
                           # far), told what the swap found: they take back what is lost with another cell and add what B needs beside it (chapter 91)
 
@@ -506,7 +507,11 @@ def swap(s, trees, confirm):
                 value, less = refitted(value, cell, there, top, name in heads and is_exact(heads[name]))
                 lost = lost or less
             new.cells[name][there] = value
-    return s if lost and not confirm else new
+    if lost and not confirm:
+        return s
+    for told in SWAPPED:
+        told(s, new)
+    return new
 
 
 SWAPS.append(swap)

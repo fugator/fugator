@@ -479,9 +479,9 @@ Nicht bestimmt ist das Programm auch, wenn der unbekannte Kopf in einem Zweig st
 (if (< 1 2) 1 (no-such-op 3))
 ```
 
-Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Programmen des Korpus nennt das zweite `strokes` einen Port, und `p` in `fn` ist ein Parameter. `port` kennt das Modell inzwischen ([[61-ports]]); auch dort sind `world` und `strokes` keine Namen, und weil `world` keine Island des Programms ist, hält es am Kasten `sources` an:
+Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Programmen des Korpus nennt das zweite `strokes` einen Port, und `p` in `fn` ist ein Parameter. `port` kennt das Modell inzwischen ([[61-ports]]); auch dort sind `world` und `strokes` keine Namen, und weil das Programm kein `world` deklariert, meldet der Prüfer `E-PORT-03` ([[PORT-44]]):
 
-```fuga clean open=sources
+```fuga finding=E-PORT-03@1
 (let [strokes (port world strokes)]
   strokes)
 ```

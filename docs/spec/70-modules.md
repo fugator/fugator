@@ -117,7 +117,8 @@ def reached(block):
 
 def carried(module):
     """(name, kind, owner) for each name a module defines or declares on the top level: the kinds defop, type, case,
-    interface, method, island and declaration; a case and a method name their enum or interface as owner (MOD-01, MOD-14)."""
+    interface, method, island and declaration, which the Output of a Venue counts as; a case and a method name their
+    enum or interface as owner (MOD-01, MOD-14)."""
     out = []
     for t in module.forms:
         head = t.items[0].text if is_call(t) else None
@@ -129,7 +130,8 @@ def carried(module):
             out += [(c.text, 'case', name) for c, payload in enum_parts(t)[1]]
         elif head == 'definterface' and interface_parts(t) is not None:
             out += [(m.items[0].text, 'method', name) for m, params, result in interface_parts(t)[2]]
-    return out + [(n, 'declaration', None) for n in declared_names(module.forms)]
+    outputs = {target for target, sink in island_heads(module.forms).sinks.items() if sink.node is not None}
+    return out + [(n, 'declaration', None) for n in declared_names(module.forms) | outputs]
 
 
 UNIQUE = ('island', 'declaration')     # the kinds whose names are unique in the program and stay as they are (MOD-15)
@@ -261,8 +263,8 @@ def elsewhere(name, modules, many, otherwise, seen=()):
 
 def kept(node, taken):
     """The places under a form, counted from the form, where a word names no definition of a module: the field of a
-    record or of a payload, the name of an island, of its entries and of the islands after :from, what a form reads, a
-    port, and a target."""
+    record or of a payload, the name of an island, of its entries and of what stands after :from and :to, what a form
+    reads, a port, and a target."""
     if not is_call(node) or node.items[0].text in taken:
         return set()
     head, items = node.items[0].text, node.items
@@ -271,32 +273,40 @@ def kept(node, taken):
     if head == 'defenum':
         return {(i, j, 0) for i, c in enumerate(items) if is_call(c) for j, p in enumerate(c.items) if payload_part(p) is not p}
     if head == 'defisland':
-        return {(1,)} | {(i, j, 0) for i, j, e in island_entries(node)} | island_sources(node)
+        return {(1,)} | {(i, j, 0) for i, j, e in island_entries(node)} | named_after(node, ':from', ':to')
     return unique_refs(node, taken) | targets(node) | ({(2,)} if head == 'port' else set())
 
 
+def names_itself(tree):
+    """The places on the top level where a declaration names itself, its entries, and a Venue what stands in it."""
+    if not is_declaration(tree):
+        return set()
+    return {(1,)} | {(i, j, 0) for i, j, e in island_entries(tree)} | {(i, 1) for i, x in enumerate(tree.items) if is_declaration(x)}
+
+
 def island_entries(node):
-    """(i, j, entry) for each entry (name Typ :from i …) in a vector of the head of an island."""
+    """(i, j, entry) for each entry (name Typ :from i …) in a vector of the head of an island or of a device."""
     return [(i, j, e) for i, v in enumerate(node.items) if isinstance(v, Seq) and v.open == '['
             for j, e in enumerate(v.items) if isinstance(e, Seq)]
 
 
-def island_sources(node):
-    """The places of the islands after :from in the head of an island, counted from the form."""
+def named_after(node, *words):
+    """The places after one of these keywords in the entries of the head of an island, counted from the form."""
     return {(i, j, k + 1) for i, j, e in island_entries(node) for k, (x, y) in enumerate(zip(e.items, e.items[1:]))
-            if text_of(x) == ':from'}
+            if text_of(x) in words}
 
 
-ASKS = ('port', 'control', 'stored', 'fired?', 'Save')     # whose first word names an island or a declaration
+ASKS = ('port', 'control', 'stored', 'fired?', 'Save', 'output', 'ok?', 'ready?', 'age')     # whose first word names an island or a declaration
 
 
 def unique_refs(node, taken=()):
     """The places under a form, counted from the form, where a word names an island or a declaration and nothing else:
-    what one of ASKS reads or saves, also as (port show c), and after :from in the head of an island (MOD-14, MOD-21).
+    what one of ASKS reads, saves or gives out to, also as (port show c), and after :from and :to in the head of an
+    island (MOD-14, MOD-21).
     taken: the names of definitions the module sees; one of them is no form (DEFOP-08)."""
     if is_call(node) and node.items[0].text in ASKS and node.items[0].text not in taken:
         return {(2,) if is_form(node, 'port') and [text_of(x) for x in node.items[1:2]] == ['show'] else (1,)}
-    return island_sources(node) if is_form(node, 'defisland') else set()
+    return named_after(node, ':from', ':to') if is_form(node, 'defisland') else set()
 
 
 def targets(node):
@@ -330,18 +340,19 @@ def renamed(node, place, rename, keep, taken, skip=frozenset(), refs=frozenset()
 def from_show(node):
     """The places of the inputs of an island that read from show, counted from the form: such an input has the name of
     the Control it reads."""
-    sources = island_sources(node) if is_form(node, 'defisland') else ()
+    sources = named_after(node, ':from') if is_form(node, 'defisland') else ()
     return {(i, j, 0) for i, j, k in sources if text_of(node.items[i].items[j].items[k]) == 'show'}
 
 
-def unique_words(node, place, taken, refs=frozenset()):
-    """(place, word) for each name of an island or a declaration that a form reads or saves (MOD-13, MOD-14); not for a
-    target, which may be an output as well."""
+def unique_words(node, place, taken, refs=frozenset(), own=frozenset()):
+    """(place, word) for each name of an island or a declaration that a form reads, saves or gives something to (MOD-13,
+    MOD-14), a lamp as the name of its device; not where a send names an output of its own island, own (PORT-36)."""
     if isinstance(node, Atom):
-        return [(place, node.text)] if () in refs else []
+        return [(place, node.text.partition('.')[0])] if () in refs else []
     taken = taken | names_bound(node)
-    refs = refs | unique_refs(node, taken) | from_show(node)
-    return [w for i, item in enumerate(node.items) for w in unique_words(item, place + (i,), taken, {p[1:] for p in refs if p[:1] == (i,)})]
+    own = {text_of(e.items[0]) for i, j, e in island_entries(node)} if is_form(node, 'defisland') else own
+    refs = refs | unique_refs(node, taken) | from_show(node) | {p for p in targets(node) if text_of(node.items[p[0]]) not in own}
+    return [w for i, item in enumerate(node.items) for w in unique_words(item, place + (i,), taken, {p[1:] for p in refs if p[:1] == (i,)}, own)]
 
 
 def definition(tree):
@@ -367,11 +378,12 @@ def in_names(s, m, program, forced):
         out (MOD-53); where it has none of the name, but a definition, it is no island and no declaration, else, and at
         a target, MOD-23 reports it."""
         alias, _, name = atom.text.partition('/')
+        name, dot, entry = name.partition('.')
         u = s.prefixed.get(alias) if name in s.chosen.get(alias, {name}) else None
         if not is_prefixed(atom.text) or s.outside or not target and u is not None and name in public(u) and name not in public(u, True):
             return atom
         if u is not None and name in public(u, True):
-            return Atom(name, atom.line)
+            return Atom(name + dot + entry, atom.line)
         forced.append(('E-NAME-07', place, atom.text, m))
         return atom
     return rename, keep, {*s.own, *s.brought}
@@ -402,9 +414,8 @@ def modules_read(text, trees):
                 continue
             k = len(flat)
             m.places.append((k,))
-            own = {(1,)} if is_declaration(tree) else set()       # the name of a declaration stays (MOD-15)
             names = in_names(s, m, program, forced)
-            flat.append(placed(renamed(tree, (k,), *names, own), (k,)))
+            flat.append(placed(renamed(tree, (k,), *names, names_itself(tree)), (k,)))       # the name of a declaration stays (MOD-15)
             forced += [('E-NAME-07', place, w, m) for place, w in unique_words(tree, (k,), names[2])
                        if w in unique and w not in s.unique and not s.outside]
     out = Program(flat)
@@ -579,7 +590,7 @@ def meant_here(place, word, facts):
 def names_unique(place, facts):
     """Does the word at this place name an island or a declaration?"""
     above = [(node_at(facts, place[:-d]), place[-d:]) for d in (1, 3) if len(place) > d]
-    return any(p in unique_refs(node) | from_show(node) for node, p in above)
+    return any(p in unique_refs(node) | from_show(node) | targets(node) for node, p in above)
 
 
 def looked_at(place, facts):
