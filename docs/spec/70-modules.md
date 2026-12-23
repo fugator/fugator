@@ -155,9 +155,9 @@ def public(module):
 def in_program(module, name, kind, many):
     """The name of a definition in a program of more than one module: with the number of its module in braces, as
     well as a type, a case or an interface that has the name of one of the library, which it hides (MOD-30). An
-    island and a declaration keep their names (MOD-15)."""
+    island and a declaration keep their names (MOD-15), and so does what has the name of a core form (LET-10)."""
     hides = kind in ('type', 'case', 'interface') and name in LIBRARY_NAMES and name not in BUILT_IN
-    return name if kind in UNIQUE or not (many or hides) else f'{name}{{{module.index}}}'
+    return name if kind in UNIQUE or name in CORE_FORMS or not (many or hides) else f'{name}{{{module.index}}}'
 
 
 @dataclass
