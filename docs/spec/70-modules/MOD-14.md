@@ -144,6 +144,49 @@ Definiert das Programm einen `defop`, der wie eine dieser Formen heißt, ist sei
 (defop eins [] -> Int 1)
 ```
 
+Auch an der zweiten Stelle eines eigenen `port` steht dann ein Wert:
+
+```fuga clean value=3
+(module haupt)
+(use pult)
+(defop port [(a (Fn [] Int)) (b (Fn [] Int))] -> Int (+ (a) (b)))
+(port eins zwei)
+;; ---
+(module pult)
+(defop eins [] -> Int 1)
+(defop zwei [] -> Int 2)
+```
+
+Ebenso, wo ein `let` oder ein Parameter den Namen der Form bindet ([[LET-08]]):
+
+```fuga clean value=2
+(module haupt)
+(use pult)
+(let [stored (fn [x] (+ (x) 1))] (stored eins))
+;; ---
+(module pult)
+(defop eins [] -> Int 1)
+```
+
+```fuga clean value=2
+(module haupt)
+(use pult)
+(let [f (fn [stored] (stored eins))] (f (fn [x] (+ (x) 1))))
+;; ---
+(module pult)
+(defop eins [] -> Int 1)
+```
+
+```fuga clean value=2
+(module haupt)
+(use pult)
+(defop f [(stored (Fn [(Fn [] Int)] Int))] -> Int (stored eins))
+(f (fn [x] (+ (x) 1)))
+;; ---
+(module pult)
+(defop eins [] -> Int 1)
+```
+
 Wo ein Name eines Werts steht, meint eine Island, die das Modul sieht, nichts; `E-NAME-07` ist das nicht:
 
 ```fuga clean open=library
@@ -162,4 +205,24 @@ Wo ein Name eines Werts steht, meint eine Island, die das Modul sieht, nichts; `
 ;; ---
 (module takt)
 (defisland zaehl :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+```
+
+Mit Vorsatz meint der Name auch nichts Eigenes, das so heißt, und nichts aus der Bibliothek ([[MOD-21]]):
+
+```fuga clean open=library
+(module haupt)
+(use takt :as t)
+(let [zaehl 5] (+ t/zaehl 1))
+;; ---
+(module takt)
+(defisland zaehl :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+```
+
+```fuga clean open=library
+(module haupt)
+(use pult :as p)
+(+ p/pi 1.0)
+;; ---
+(module pult)
+(Control pi :default 1.0)
 ```
