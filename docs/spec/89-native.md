@@ -7,9 +7,12 @@ needs:
   - "[[52-defop]]"
   - "[[53-purity]]"
   - "[[54-types]]"
+  - "[[59-interfaces]]"
   - "[[60-islands]]"
+  - "[[61-ports]]"
   - "[[65-stored]]"
   - "[[66-gpu]]"
+  - "[[67-rasters]]"
   - "[[69-swap]]"
   - "[[70-modules]]"
   - "[[71-incremental]]"
@@ -162,7 +165,7 @@ PROGRAMS.insert(PROGRAMS.index(modules_read), natives_read)         # before cha
 Den fremden Code rechnet das Modell nicht:
 
 > [!missing] native-code
-> Was hinter `:crate` oder `:wasm` liegt, kennt das Modell nicht. Ob Fugator den Code hat und ob er zur Signatur passt, kann der Prüfer des Modells deshalb nicht sagen ([[NATIVE-37]], [[NATIVE-38]]); an jedem `defnative` bleibt offen, ob er dort `E-NATIV-01` meldet. Alles andere an einem Programm mit einem `defnative` prüft er. Rechnen lässt sich ein solches Programm im Modell nicht, und damit auch keine Instanz: nicht, was nach einem Reset, einem Swap oder einem Neustart in ihr steht, und nicht, was ein Abbruch in ihr hinterlässt ([[NATIVE-41]] bis [[NATIVE-46]]). Ob er eine Funktion, die er als Argument bekommt, je Element aufruft, sagt keine Angabe; den Hinweis dazu ([[INCR-31]]) gibt das Modell nicht.
+> Was hinter `:crate` oder `:wasm` liegt, kennt das Modell nicht. Ob Fugator den Code hat und ob er zur Signatur passt, kann der Prüfer des Modells deshalb nicht sagen ([[NATIVE-37]], [[NATIVE-38]]); an jedem `defnative` bleibt offen, ob er dort `E-NATIV-01` meldet. Alles andere an einem Programm mit einem `defnative` prüft er. Rechnen lässt sich ein solches Programm im Modell nicht; was sonst erst ein Lauf zeigt, sieht man an ihm also nicht. Auch keine Instanz lässt sich rechnen: nicht, was nach einem Reset, einem Swap oder einem Neustart in ihr steht, und nicht, was ein Abbruch in ihr hinterlässt ([[NATIVE-41]] bis [[NATIVE-46]]). Ob er eine Funktion, die er als Argument bekommt, je Element aufruft, sagt keine Angabe; den Hinweis dazu ([[INCR-31]]) gibt das Modell nicht.
 
 ```fuga clean open=native-code
 (defnative rauschen [(x Float)] -> Float
@@ -253,6 +256,10 @@ CELLS.append(lambda facts: [(node, 'nativer Zustand') for node in facts.notes.ge
 
 ![[NATIVE-31]]
 
+![[NR-180]]
+
+![[NR-181]]
+
 ![[NATIVE-32]]
 
 ![[NATIVE-35]]
@@ -261,46 +268,120 @@ CELLS.append(lambda facts: [(node, 'nativer Zustand') for node in facts.notes.ge
 
 ### In einer exakten Island
 
-Ob ein Aufruf einen Operator erreicht, der etwas nicht angibt, fragt der Prüfer durch die Aufrufe hindurch, auch durch die bloßen Namen, die für einen Aufruf stehen ([[FN-05]]); der Befund nennt den Weg.
+Ob ein Aufruf einen Operator erreicht, der etwas nicht angibt, fragt der Prüfer durch die Aufrufe hindurch, auch durch die bloßen Namen, die für einen Aufruf stehen ([[FN-05]]), und durch die Methode der Instanz, die der Typ dort nimmt ([[IFACE-11]]); der Befund nennt den Weg. Auch ein Operator der Bibliothek, der ein `Lerp` verlangt, wie `mix`, `lerp`, `smooth` oder `xfade`, rechnet mit der Instanz des Programms, und wo `derive` sie schrieb, mit denen der Felder ([[IFACE-35]]). Ruft ein Operator sich selbst mit anderen Typen auf, folgt der Prüfer diesem Aufruf nicht noch einmal in ihn hinein. Hat der erreichte Operator seinen Zustand auf der GPU, ist der Aufruf in einer exakten Island auch `E-EXAKT-01` ([[GPU-65]]).
 
 ```python
-def way_to_code(defop, wanted, facts, seen=()):
-    """The operators from this one to the first native one whose options are as wanted, as a text; None if it reaches none."""
-    if defop.path in seen:
-        return None
-    name = defop.items[1].text
-    if any(lies_in(node.path, defop.path) and wanted(native_options(node)) for node in facts.notes.get('native-codes', [])):
-        return name
-    for call, callee in calls_and_names(facts):
-        rest = way_to_code(callee, wanted, facts, seen + (defop.path,)) if lies_in(call.path, defop.path) else None
-        if rest is not None:
-            return f'{name}, {rest}'
+def own_instances(interface, typ, t):
+    """The instances of the program that a value of this type computes with: its own, or those of the fields for which derive wrote it (IFACE-35)."""
+    todo, met, found = [typ], [], []
+    while todo:
+        typ = resolved(todo.pop())
+        own = t.facts.notes['instance-of'].get((interface, show_type(typ)))
+        if own is not None:
+            found.append(own)
+        elif typ.name in t.facts.notes['derived'].get(interface, {}) and typ not in met:
+            met.append(typ)
+            todo += parts_of_type(typ, t)
+    return found
+
+
+def leads_from(place, types, facts):
+    """(line, [(form, types)]) for each call and each bare name at this place that computes a body the program writes: that
+    of an operator, or of the method the type there takes (IFACE-11), also where an operator of the library asks for a Lerp.
+    types: what the type variables stand for in that body; those of the body at this place are given (Z4 in ADR-0063)."""
+    t = typing(facts)
+    fixed, lines = facts.notes.get('instantiated', {}), {id(head): call.line for call, head in facts.notes.get('calls', [])}
+    interfaces = {node.path: node.items[1].text for node in facts.notes.get('interfaces', [])}
+    operators = {id(use): defop for use, defop in operator_names(facts)}
+    found = []
+    for use in [use for use in facts.uses if lies_in(use.path, place)]:
+        here = use.path[:-1] if id(use) in lines else use.path
+        at = {name: substituted(typ, types) for name, typ in fixed.get(here, {}).items() if not open_vars(typ)}
+        interface = interfaces.get(use.binding.place) if use.binding is not None else None
+        if id(use) in operators:
+            found.append((lines.get(id(use), use.line), [(operators[id(use)], at)]))
+        elif interface is not None:
+            taking = [own for typ in at.values() for own in own_instances(interface, typ, t)]
+            found.append((lines.get(id(use), use.line), [(m, {}) for own in taking for m in own.items[3:] if m.items[0].text == use.name]))
+    taken = [call.path for call, defop in operator_calls(facts)]
+    for interface, typ, node in facts.notes.get('asked', []):
+        if interface in LIBRARY_METHODS and lies_in(node.path, place) and node.path not in taken and not open_vars(typ):
+            found.append((node.line, [(m, {}) for own in own_instances(interface, substituted(typ, types), t) for m in own.items[3:]]))
+    return found
+
+
+def way_to_code(ways, wanted, facts):
+    """The names from the first of these bodies that reaches a native operator whose options are as wanted to that
+    operator, as a text; None if none does. Each body is looked at once for each meaning of its type variables, and none on its own way."""
+    todo, met = [((), form, types) for form, types in ways], []
+    while todo:
+        way, form, types = todo.pop(0)
+        if form.path in [f.path for f in way] or (form.path, types) in met:
+            continue
+        way, met = (*way, form), [*met, (form.path, types)]
+        if any(lies_in(node.path, form.path) and wanted(native_options(node)) for node in facts.notes.get('native-codes', [])):
+            return ', '.join((f.items[0] if isinstance(f.items[1], Seq) else f.items[1]).text for f in way)        # a method, or a defop
+        todo += [(way, *further) for line, leads in leads_from(form.path, types, facts) for further in leads]
     return None
 
 
 def calls_reaching(wanted, where, facts):
     """(line, way, name of the island) for each call in an island whose head is as where says, through which it reaches such an operator."""
     for island in facts.notes.get('islands', []):
-        for call, callee in calls_and_names(facts) if where(island_head(island)) else ():
-            way = way_to_code(callee, wanted, facts) if lies_in(call.path, island.path) else None
+        for line, ways in leads_from(island.path, {}, facts) if where(island_head(island)) else ():
+            way = way_to_code(ways, wanted, facts)
             if way is not None:
-                yield call.line, way, text_of(island.items[1])
+                yield line, way, text_of(island.items[1])
+
+
+WHERE.append(lambda interface, typ, node, t: t.facts.note('asked', (interface, typ, node)))
+EXACT_ON_GPU.append(lambda facts: calls_reaching(lambda options: {':state', ':domain'} <= options, is_exact, facts))
 ```
 
 ![[NATIVE-33]]
 
 ![[NATIVE-34]]
 
-Ein Operator, der sich selbst aufruft, hat keinen anderen Weg als seine Aufrufe; erreicht er keinen nativen Code, gibt es keinen Befund:
+Ein Operator, der sich selbst aufruft, auch mit anderen Typen, hat keinen anderen Weg als seine Aufrufe; erreicht er keinen nativen Code, gibt es keinen Befund:
 
 ```fuga clean open=native-code
 (defnative rausche [(x Float)] -> Float
   :crate "fugator-test" :symbol "rausche")
 (defop halbiere [(x Float)] -> Float
   (if (< x 1.0) x (halbiere (* 0.5 x))))
+(defop tiefer [(x a) (n Int)] -> Float
+  (if (< n 1) 0.0 (tiefer [x] (- n 1))))
 (defisland welt :tick 120 :replicate :exact
   :out [(wert Float :init 0.0)]
-  (send (halbiere 8.0) -> wert))
+  (send (+ (halbiere 8.0) (tiefer 1.0 3)) -> wert))
+(port welt wert)
+```
+
+Ein Aufruf, dem ein Argument fehlt, hat keinen Typ, der eine Instanz nennt, und ein Record, der sich selbst enthält, hat kein Feld mehr, das eine nennt; dort steht nur der eigene Fehler:
+
+```fuga finding=E-AUFRUF-01@7,E-AUFRUF-01@8 open=native-code
+(defnative rausche [(x Float)] -> Float
+  :crate "fugator-test" :symbol "rausche")
+(definterface Masse [t] (masse [(x t)] -> Float))
+(instance Masse Float (masse [x] (rausche x)))
+(defisland welt :tick 120 :replicate :exact
+  :out [(wert Float :init 0.0)]
+  (let [a (masse)
+        b (mix 1.0 2.0)]
+    (send 1.0 -> wert)))
+(port welt wert)
+```
+
+```fuga finding=E-TYP-15@3 open=native-code
+(defnative rausche [(x Float)] -> Float
+  :crate "fugator-test" :symbol "rausche")
+(defrecord P (a P))
+(derive Lerp P)
+(defop misch [(x P) (y P)] -> P (mix x y 0.5))
+(defisland welt :tick 120 :replicate :exact
+  :out [(wert Float :init 0.0)]
+  (let [f (fn [p] (misch p p))]
+    (send 1.0 -> wert)))
 (port welt wert)
 ```
 

@@ -11,7 +11,7 @@ decisions:
 
 > Eine Instanz entsteht, läuft, friert ein und verschwindet wie eine Zelle an ihrer Stelle.
 
-Satz N41 zu Z6 ([[ADR-0131]]). Sie entsteht, wenn der Aufruf zum ersten Mal läuft, rechnet in jedem Tick ihres Kontexts, auch wenn sich kein Argument ändert ([[INCR-24]]), bleibt liegen, solange ihr Zweig nicht läuft ([[PREV-03]]), und geht mit dem Element, zu dem sie gehört ([[EACH-14]]).
+Satz N41 zu Z6 ([[ADR-0131]]). Sie entsteht, wenn der Aufruf zum ersten Mal läuft, rechnet in jedem Tick ihres Kontexts, auch wenn sich kein Argument ändert ([[INCR-24]]), bleibt liegen, solange ihr Zweig nicht läuft ([[PREV-03]]), und geht mit dem Element, zu dem sie gehört ([[EACH-13]]).
 
 Hier hat jedes Element seine Instanz; im dritten Tick kommt eine dazu, im sechsten geht eine:
 

@@ -26,10 +26,11 @@ Wann Fugator was davon tut:
 | `reset-when` | neu beginnen | [[RESET-02]], [[NATIVE-42]] |
 | Das Element geht | freigeben | [[NATIVE-41]] |
 | Ein Swap findet den Aufruf wieder | weiterlaufen | [[SWAP-04]] bis [[SWAP-06]] |
-| Er findet ihn wieder, aber mit anderem Operator oder anderem Code | neu beginnen | [[NATIVE-44]] |
+| Er findet ihn wieder, aber mit anderem Operator oder anderem Code | neu beginnen; ein neuer Name allein ist kein anderer Operator | [[NATIVE-44]] |
 | Ein Swap findet ihn nicht wieder | freigeben, aber erst nach der Bewährungszeit; in `:develop` ohne Snapshot beiseitelegen | [[SWAP-16]], [[NATIVE-03]] |
 | Neustart mit `:resume true` | wiederherstellen, ohne Snapshot neu | [[STORE-23]], [[NATIVE-46]] |
 | Der Aufruf bricht ab | freigeben und neu anlegen | [[NATIVE-04]] |
+| Der Aufruf kommt nicht zurück | Fugator startet neu und sperrt den Aufruf | `ne-abschluss.md` 6.6 Nr. 8 |
 
 Nichts davon rechnet das Modell; dass eine Instanz da ist, sieht der Prüfer ([[NATIVE-40]]).
 

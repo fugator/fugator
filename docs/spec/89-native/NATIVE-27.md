@@ -11,7 +11,7 @@ decisions:
 
 > Ohne `:snapshot` lässt sich der Zustand eines mit `defnative` erklärten Operators nicht sichern.
 
-Satz N27 zu P7 ([[ADR-0131]]). `:snapshot` sagt, dass Fugator seinen Stand sichern und später wiederherstellen kann ([[NATIVE-43]]). Was ohne die Angabe nicht geht: in einer exakten Island stehen ([[NATIVE-34]]), nach einem Neustart weiterrechnen ([[NATIVE-46]]) und nach einem Abbruch beim letzten Stand beginnen ([[NATIVE-04]]).
+Satz N27 zu P7 ([[ADR-0131]]). `:snapshot` sagt, dass Fugator seinen Stand sichern und später wiederherstellen kann ([[NATIVE-43]]). Was ohne die Angabe nicht geht: in einer exakten Island stehen ([[NATIVE-34]]), nach einem Neustart weiterrechnen ([[NATIVE-46]]) und nach einem Abbruch beim ersten Versuch mit dem letzten Stand beginnen ([[NATIVE-04]]).
 
 ```fuga clean open=native-code
 (defnative fluss [(x Float)] -> Float

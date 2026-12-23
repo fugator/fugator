@@ -27,13 +27,14 @@ Kein Hinweis mit `:snapshot`, mit `:domain :gpu`, ohne Zustand und in einer Isla
 ```fuga clean open=native-code
 (defnative a [(x Float)] -> Float
   :crate "fugator-test" :symbol "A" :state :opaque :snapshot)
-(defnative b [(x Float)] -> Float
+(defnative b [(x Float)] -> (GpuValue Float)
   :crate "fugator-test" :symbol "B" :state :opaque :domain :gpu)
 (defnative c [(x Float)] -> Float
   :crate "fugator-test" :symbol "C")
 (defisland welt :tick 60 :resume true
   :out [(wert Float :init 0.0)]
-  (send (+ (a 1.0) (+ (b 1.0) (c 1.0))) -> wert))
+  (send (+ (a 1.0) (c 1.0)) -> wert)
+  (b 1.0))
 (port welt wert)
 ```
 
@@ -46,7 +47,7 @@ Kein Hinweis mit `:snapshot`, mit `:domain :gpu`, ohne Zustand und in einer Isla
 (port welt wert)
 ```
 
-Durch einen Operator hindurch steht der Hinweis am Aufruf in der Island ([[FIND-08]]), an jedem einer ([[FIND-06]]):
+Durch einen Operator hindurch steht der Hinweis am Aufruf in der Island ([[FIND-08]]), an jedem einer:
 
 ```fuga finding=W-NATIV-01@6,W-NATIV-01@7 open=native-code
 (defnative fluss [(x Float)] -> Float

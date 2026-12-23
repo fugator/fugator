@@ -11,7 +11,7 @@ decisions:
 
 > Ohne `:small` ist ein mit `defnative` erklärter Operator nicht klein.
 
-Satz N30 zu P7 ([[ADR-0131]]), nach [[INCR-15]]: Klein ist nur, was „ohne nativen Code, der sich nicht als klein ausweist“ rechnet. Was nicht klein ist, bleibt stehen, solange sich seine Eingänge nicht ändern ([[INCR-07]]). Der Prüfer fragt danach an den Hinweisen zu den Kosten. Hier gibt `teuer` den Hinweis [[INCR-36]], weil etwas, das nicht klein ist, wegen eines Eingangs in jedem Tick läuft; `billig` gibt keinen:
+Satz N30 zu P7 ([[ADR-0131]]), nach [[INCR-15]]: Klein ist nur, was „ohne nativen Code, der sich nicht als klein ausweist“ rechnet. Was nicht klein ist, bleibt stehen, solange sich seine Eingänge nicht ändern ([[INCR-07]]). Der Prüfer fragt danach an den Hinweisen zu den Kosten. Hier gibt `teuer` den Hinweis aus [[INCR-28]], weil etwas, das nicht klein ist, wegen eines Eingangs in jedem Tick läuft; `billig` gibt keinen:
 
 ```fuga finding=W-KOSTEN-02@3 open=native-code
 (defnative teuer [(x Float)] -> Float

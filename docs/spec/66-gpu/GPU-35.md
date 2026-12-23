@@ -30,16 +30,39 @@ Erklärt ihn ein `defnative` ([[NATIVE-22]]), ist es der Fehler, in der Zeile de
   (for-each [t ps] (schubse t)))
 ```
 
-Ebenso je Texel, auch durch einen Operator hindurch, und wenn der Aufruf über ein Raster gehoben ist ([[RASTER-30]]); dass er auf der GPU rechnet, ändert nichts:
+Ebenso je Texel, auch durch einen Operator hindurch, und wenn der Aufruf über ein Raster gehoben ist ([[RASTER-30]]):
 
 ```fuga finding=E-GPU-07@4,E-GPU-07@5 open=native-code size=2x1
 (defnative schubse [(x Float)] -> Float
-  :crate "fugator-test" :symbol "schubse" :domain :gpu)
+  :crate "fugator-test" :symbol "schubse")
 (defop weiter [(x Float)] -> Float (schubse x))
 (let [a (generate (rel 1.0) (fn [p] (weiter 1.0)))
       b (schubse a)]
   b)
 ```
+
+Dass er auf der GPU rechnet, ändert nichts:
+
+```fuga finding=E-GPU-07@3 open=native-code size=2x1
+(defnative schubse [(x Float)] -> (GpuValue Float)
+  :crate "fugator-test" :symbol "schubse" :domain :gpu)
+(generate (rel 1.0) (fn [p] (schubse 1.0)))
+```
+
+Der Delegate von `filter` ist kein GPU-Körper ([[GPU-05]]), aber er rechnet je Element des Pools; auch dort ist es der Fehler, und über einen Pool mit `:domain :cpu` nicht:
+
+```fuga finding=E-GPU-07@5,E-GPU-07@6 open=native-code
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(let [ps (pool Float :capacity 2)
+      cs (pool Float :capacity 2 :domain :cpu)
+      a (filter ps (fn [x] (hell x)))
+      b (filter ps hell)
+      c (filter cs hell)]
+  1)
+```
+
+Ob dasselbe für den Delegate hinter `:init` gilt, fragt [[NR-180]].
 
 Über die ganze Sammlung und über ein ganzes Raster darf er rechnen, und in einem `for-each` über eine Liste läuft er auf der CPU:
 
@@ -73,9 +96,14 @@ Ebenso je Texel, auch durch einen Operator hindurch, und wenn der Aufruf über e
 NATIVE = []           # functions(facts) -> the places where native code computes; chapter 89 adds its own
 
 
+def filtering(facts):
+    """The delegates of a filter over a pool on the GPU: no GPU bodies (GPU-05), but they compute per element of it."""
+    return [node.items[2] for node in calls_of(facts, lambda head: head == 'filter') if shown(node, facts) == 'pool']
+
+
 @rule('GPU-35')
 def native_per_element(facts):
-    bodies = gpu_bodies(facts)
+    bodies = gpu_bodies(facts) + with_called(bodies_at(filtering(facts), facts), facts)
     for line in sorted({line for places in NATIVE for node in places(facts) for line in reported(node, bodies)}):
         yield Finding('E-GPU-07', line, 'ein nativer Operator je Element auf der GPU; nimm einen über die ganze Sammlung')
 ```
