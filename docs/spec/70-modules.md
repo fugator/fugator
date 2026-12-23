@@ -447,7 +447,7 @@ Danach schreibt er die Umschreibungen aus [[40-state]] aus, `(prev x start :rese
 def written_out(text, trees):
     """The program with the tree in the place of each rewriting of REWRITES, every node with its new way from the root;
     the words the reader noted keep their nodes (chapter 70)."""
-    if not any(word in text for word in (':reset', 'hold-when')):
+    if not any(word in text for word in (':reset', 'hold-when', 'try')):
         return trees
     facts, moved = gather(trees), {}
 
@@ -455,7 +455,8 @@ def written_out(text, trees):
         if not isinstance(node, Seq):
             return node
         head = built_in(node, facts)
-        whole = Seq(node.open, tuple(over(item, around + 'v' if head == 'hold-when' else around) for item in node.items), node.line, node.path)
+        holds = head == 'hold-when' or head == 'try' and ':hold' in map(text_of, node.items)
+        whole = Seq(node.open, tuple(over(item, around + 'v' * holds) for item in node.items), node.line, node.path)
         return head in REWRITES and REWRITES[head](whole, around) or whole
 
     def settled(node, path):

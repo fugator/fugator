@@ -181,30 +181,37 @@ def covered(node, got, t):
     """Does a branch fit every value of the type? Where one is missing, the match has a hole (MATCH-06), and the
     model stops there."""
     whole = seen(got, t)                                  # a value that depends on a hole is not checked further (TYPE-07)
-    if whole != ANY and not exhaustive([[p] for p, e in match_parts(node)[1]], [whole], t):
-        leave_open(t.facts, 'holes', f'dem match in Zeile {node.line} fehlt ein Zweig')
+    if whole != ANY:
+        lacks_cases(node, uncovered([[p] for p, e in match_parts(node)[1]], [whole], t), t.facts)
 
 
-def exhaustive(rows, types, t, empty=()):
-    """Do the rows of patterns cover every value of the types, column by column? A column of names and _ covers every
-    value of its type; without rows, an enum met again on the way down has a value no row covers."""
+def lacks_cases(node, rows, facts):
+    """The cases a match or an xfade has no branch for, as patterns, are noted; where one of them comes, there is a hole."""
+    if rows:
+        facts.notes.setdefault('missing-cases', {})[node.path] = node, [row[0] for row in rows]
+
+
+def uncovered(rows, types, t, empty=()):
+    """The values of these types that no row of patterns covers, column by column, as patterns; none where the rows cover
+    all. A column of names and _ covers every value of its type; without rows, an enum met again on the way down has a
+    value no row covers."""
     if not types:
-        return bool(rows)
-    first = off_gpu(types[0], t)
+        return [] if rows else [[]]
+    first, out = off_gpu(types[0], t), []
     wild = [row for row in rows if not is_call(row[0])]  # a name or _ first: it covers each part of each case too
     cases = cases_of(first, t)
     if cases is None or (rows and len(wild) == len(rows)):
-        return exhaustive([row[1:] for row in wild], types[1:], t, empty)
+        return [['_'] + row for row in uncovered([row[1:] for row in wild], types[1:], t, empty)]
     if not rows and first.name in empty:
-        return False                                      # an enum that holds itself (TYPE-11)
+        return [['_'] * len(types)]                       # an enum that holds itself (TYPE-11)
     for case, payload in cases.items():
         n = len(payload)
         rows_here = [list(row[0].items[1:]) + row[1:] for row in rows if is_call(row[0]) and row[0].items[0].text == case
                      and len(row[0].items) - 1 == n]
         rows_here += [[row[0]] * n + row[1:] for row in wild]
-        if not exhaustive(rows_here, list(payload) + types[1:], t, empty + (first.name,)):
-            return False
-    return True
+        out += [[f"({' '.join([written_name(case)] + row[:n])})"] + row[n:]
+                for row in uncovered(rows_here, list(payload) + types[1:], t, empty + (first.name,))]
+    return [['_'] * len(types)] if out and not rows else out
 ```
 
 Steht ein Fall im Payload eines Falls, fragt der Prüfer Teil für Teil, ob jede Verbindung von Fällen einen Zweig hat; ein Name und `_` decken jeden Fall. Hier hat jede einen, und der Wert ist 1:
@@ -329,10 +336,12 @@ def eval_match(node, env, run):
     value, branches = match_parts(node)
     v = evaluate(value, env, run)
     fitting = [(k, matched(pattern, v)) for k, (pattern, expression) in enumerate(branches)]
-    k, got = next((k, got) for k, got in fitting if got is not None)       # one fits: the checker saw to it (MATCH-06)
-    pattern, expression = branches[k]
+    k, got = next(((k, got) for k, got in fitting if got is not None), (None, None))
     for note in BRANCHING:
-        note(node, node.items[2:][k], run)              # the branch is the pair of pattern and expression (ENTER-16)
+        note(node, None if k is None else node.items[2:][k], run)     # the branch is the pair of pattern and expression (ENTER-16)
+    if k is None:                                         # the branch that is missing is a hole (MATCH-06)
+        raise Missing(NoValue('_', True))
+    pattern, expression = branches[k]
     inner = Env(dict(env.values), dict(env.places))
     place = branch_place(node, k)
     for name, w in zip(pattern_names(pattern), got):
@@ -340,6 +349,9 @@ def eval_match(node, env, run):
         inner.places[name.text] = place                  # a prev on the name reads its cell in this branch (PREV-02)
         run.fresh[(place, name.text)] = w
     return evaluate(expression, inner, run)
+
+
+OWN_NEEDS.append('match')
 ```
 
 ## Die Stelle eines Zweigs

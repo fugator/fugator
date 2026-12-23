@@ -53,6 +53,6 @@ def fading(node, got, cases, branches, t):
     if whole != ANY and not is_enum(whole, t):
         t.report('E-TYP-09', t.origin(xfade_parts(node)[0]).line, f'{show_type(whole)} sind weder Gewichte noch ein Wert eines Enums')
         t.give_up(whole)                                  # TYPE-20
-    elif is_enum(named, t) and not exhaustive([[pair.items[0]] for pair in branches], [named], t):
-        leave_open(t.facts, 'holes', f'dem xfade in Zeile {node.line} fehlt ein Zweig')
+    elif is_enum(named, t):
+        lacks_cases(node, uncovered([[pair.items[0]] for pair in branches], [named], t), t.facts)
 ```

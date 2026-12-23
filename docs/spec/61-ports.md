@@ -1249,9 +1249,9 @@ class Turn:
     def enter(self, env, run):
         for e in entries(self.head, ':in') if self.head else ():
             place = self.head.name.path                   # the cell of an input belongs to its island (PREV-02)
-            env.values[e.name.text] = read_entry(self, e, env, run)
+            env.values[e.name.text] = tried(read_entry, self, e, env, run)
             env.places[e.name.text] = place
-            run.fresh[(place, e.name.text)] = env.values[e.name.text]
+            kept_in((place, e.name.text), env.values[e.name.text], run)
 
 
 ALONE.append(Turn('main', None, DISPLAY, DISPLAY.time(1)))

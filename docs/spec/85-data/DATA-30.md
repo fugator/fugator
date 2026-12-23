@@ -43,6 +43,6 @@ def eval_at_or_fail(node, env, run):
     xs, i = data_values('at!', node, env, run)
     found = elements(xs, node)
     if not 0 <= i < len(found):
-        not_modelled('failure', f'at! in Zeile {node.line} am Platz {i} einer Liste mit {len(found)} Elementen')
+        failed('at!')
     return found[i]
 ```

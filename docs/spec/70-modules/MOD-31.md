@@ -41,7 +41,7 @@ Heißen die Fälle anders, meldet der Prüfer nichts:
 ```
 
 ```python
-BUILT_IN = KNOWN + TYPE_HEADS + ('Option', 'Ok', 'Err', 'Some', 'None')     # the built-in types and cases (kern 2 Nr. 4, LIB-44)
+BUILT_IN = KNOWN + TYPE_HEADS + ('Option', 'Result', 'Error', 'Ok', 'Err', 'Some', 'None')     # the built-in types and cases (kern 2 Nr. 4, LIB-44, FAIL-17, FAIL-27)
 
 
 @rule('MOD-31')

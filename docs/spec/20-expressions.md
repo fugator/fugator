@@ -186,7 +186,11 @@ def scan(node, scope, owner, facts):
         if '.' in node.text:                             # one without a point once its type is known (54-types)
             literal_finite(node, facts)
     elif is_blank(node):
-        leave_open(facts, 'holes', f'_ in Zeile {node.line}')
+        facts.note('holes', node)
+    elif is_call(node) and is_blank(node.items[0]):      # an operator that is not chosen yet: its arguments compute (HOLE-03)
+        facts.note('holes', node.items[0])
+        for item in node.items[1:]:
+            scan(item, scope, owner, facts)
     elif begins_with_digit(node) or begins_with_other_digit(node) or begins_with_other_minus(node):
         leaf_no_number(node, facts)
     elif isinstance(node, Seq) and node.open in BRACKETS:
@@ -715,9 +719,7 @@ AT = 'at'                 # no child has this way: an instance lies at the place
 
 def written(path):
     """The place as it is written: in an instance, what comes after the last AT."""
-    while AT in path:
-        path = path[path.index(AT) + 1:]
-    return path
+    return path[len(path) - path[::-1].index(AT):] if AT in path else path
 ```
 
 ![[TICK-01]]
@@ -736,9 +738,88 @@ def written(path):
 
 ## Auswerten
 
+Hat ein Ausdruck in diesem Tick keinen Wert ([[88-failure]]), rechnet der Tick ihn trotzdem, soweit es geht: Ein Aufruf braucht alle seine Argumente ([[INCR-03]]), also rechnen auch die, die hinter dem fehlenden stehen, und erst dann fehlt der Wert des Aufrufs. Welche ihrer Teile eine Form braucht, die nicht alle braucht, sagt ihr Kapitel (`OWN_NEEDS`).
+
 ```python
+@dataclass(frozen=True)
+class NoValue:
+    """What stands where a name, or main, has no value in this tick: the text of the error, and whether a hole lacks (FAIL-12)."""
+    text: str = field(compare=False)
+    unfinished: bool = field(default=False, compare=False)
+
+    def __str__(self):
+        return '_'
+
+
+class Missing(Exception):
+    """An expression has no value in this tick; node is the expression it was last seen in, on its way out. pure is the place
+    of an instance in which nothing holds state or has an effect (chapter 53)."""
+
+    def __init__(self, error, node=None, pure=None):
+        super().__init__(error.text)
+        self.error, self.node, self.pure = error, node, pure
+
+
+OWN_NEEDS = []            # the heads of the forms that say themselves which of their parts they need; any other call needs all its arguments (INCR-03)
+LACKING = []              # functions(run), told that an expression has no value in this tick (chapter 46)
+
+
+def failed(text):
+    """An expression fails: it has no value, and its error says this."""
+    raise Missing(NoValue(text))
+
+
+def tried(compute, *args):
+    """What this computes, or the NoValue where it has no value."""
+    try:
+        return compute(*args)
+    except Missing as missing:
+        return missing.error
+
+
+def all_of(values):
+    """These values, all computed by now; where one is missing, the first of them says why (FAIL-14)."""
+    for v in values:
+        if isinstance(v, NoValue):
+            raise Missing(v)
+    return values
+
+
+def kept_in(cell, value, run):
+    """The new value of a cell; where it is missing, the cell keeps the old one (FAIL-07)."""
+    if not isinstance(value, NoValue):
+        run.fresh[cell] = value
+
+
+def form_here(head, env):
+    """Is the head of a call that of a form, which no binding hides?"""
+    return head in FORMS and (head in CORE_FORMS or head not in env.places)
+
+
 def evaluate(node, env, run):
-    """The value of one expression in one tick."""
+    """The value of one expression in one tick; where it has none, Missing."""
+    try:
+        return value_at(node, env, run)
+    except Missing as missing:
+        for told in LACKING:
+            told(run)
+        if not (missing.pure and lies_in(node.path, missing.pure)):    # there what stands behind changes nothing
+            for item in behind(missing.node, node, env):
+                if written(item.path) in run.types:       # an expression, no word and no name of a target
+                    tried(evaluate, item, env, run)
+        missing.node = node
+        raise
+
+
+def behind(part, node, env):
+    """What stands behind the part of a call that has no value; nothing where the call says itself what it needs."""
+    if not isinstance(node, Seq) or is_call(node) and node.items[0].text in OWN_NEEDS and form_here(node.items[0].text, env):
+        return ()
+    k = next((k for k, item in enumerate(node.items) if item is part), len(node.items))
+    return node.items[k + 1:]
+
+
+def value_at(node, env, run):
     if is_number(node):
         return as_float(node) if '.' not in node.text and run.types.get(written(node.path)) == 'Float' else number_of(node)
     if is_bool(node):
@@ -749,10 +830,12 @@ def evaluate(node, env, run):
         return Keyword(node.text)
     if leaf_written(node) is not None:
         return leaf_written(node)[1]
+    if is_blank(node) or is_call(node) and is_blank(node.items[0]):    # never a value (HOLE-01, HOLE-03)
+        raise Missing(NoValue('_', True), None if is_blank(node) else node.items[0])
     head = node.items[0].text if is_call(node) else ''
     if is_name(node) or begins_with_name(node):
         value = value_of_name(node, env, False, run)
-    elif head in FORMS and (head in CORE_FORMS or head not in env.places):
+    elif form_here(head, env):
         value = FORMS[head](node, env, run)
     elif head.split('.')[0] in env.places:
         value = value_of_name(node.items[0], env, True, run)([evaluate(a, env, run) for a in node.items[1:]], run, node)
@@ -773,6 +856,8 @@ def value_of_name(node, env, called, run):
         value = NAMES[name](node, run)
     for meaning in MEANINGS:
         value = meaning(value, node, called, run)
+    if isinstance(value, NoValue):
+        raise Missing(value, node)
     for f in path:
         value = field_of(value, f, run)
     return value
@@ -784,11 +869,11 @@ def field_of(value, name, run):
 
 
 def evaluate_body(body, env, run):
-    """A body is a sequence of expressions; its value is that of the last (LET-05). That those before it are Unit, the checker sees to (LET-12)."""
-    value = None
-    for e in body:
-        value = evaluate(e, env, run)
-    return value
+    """A body is a sequence of expressions; its value is that of the last (LET-05), whatever one before it lacks (FAIL-04).
+    That those before it are Unit, the checker sees to (LET-12)."""
+    for e in body[:-1]:
+        tried(evaluate, e, env, run)
+    return evaluate(body[-1], env, run) if body else None
 ```
 
 Der Kopf eines Aufrufs ist ein Name wie jeder andere: Bindet ein `let` oder ein Parameter ihn, wird sein Wert aufgerufen, auch wenn ein Operator oder eine Form des Modells so heißt, die keine Kernform ist ([[LET-10]]). Ebenso der Name, den ein `defop` definiert ([[52-defop]]). Was das Aufrufen heißt, sagt das Kapitel der Form, die den Wert liefert ([[50-fn]], [[52-defop]]); ist der Wert keine Funktion, meldet es der Prüfer vorher mit `E-TYP-09` ([[TYPE-04]]). Der Wert bekommt die Argumente, den Tick und den Aufruf selbst, denn an dessen Ort legt ein Operator seine Instanz.

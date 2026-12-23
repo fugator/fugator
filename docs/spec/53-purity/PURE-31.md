@@ -138,8 +138,8 @@ def in_circle(env):
 
 
 def calls_in_circle(inst, env):
-    """How many calls of defops and methods that lie in a circle the instance lies in, itself included."""
+    """The calls of defops and methods that lie in a circle in which the instance lies, itself included: the place of each."""
     circle = in_circle(env)
-    calls = [inst.path[k + 1:] for k, step in enumerate(inst.path) if step == AT and not isinstance(inst.path[k - 1], tuple)]     # after an element, its body (EACH-02)
-    return sum(1 for call in calls if any(call[:len(place)] == place for place in circle))
+    calls = [k for k, step in enumerate(inst.path) if step == AT and not isinstance(inst.path[k - 1], tuple)]     # after an element, its body (EACH-02)
+    return [inst.path[:k] for k in calls if any(inst.path[k + 1:k + 1 + len(place)] == place for place in circle)]
 ```

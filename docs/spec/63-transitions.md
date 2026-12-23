@@ -159,11 +159,12 @@ Jeder Eintrag der Gewichte gehört zum ersten Zweig, dessen Muster seinen Wert t
 @form('xfade')
 def eval_xfade(node, env, run):
     weights, options, branches = xfade_parts(node)
-    value = evaluate(weights, env, run)
-    entries = timed(node, value, evaluate(options[TIME], env, run), run) if TIME in options else ((value, 1.0),)
-    shares = [[] for _ in branches]
-    for v, w in entries:
-        shares[next(k for k, pair in enumerate(branches) if matched(pair.items[0], v) is not None)].append((v, w))
+    value, *t = all_of([tried(evaluate, e, env, run) for e in [weights] + ([options[TIME]] if TIME in options else [])])
+    entries = timed(node, value, *t, run) if t else ((value, 1.0),)
+    shares, lost = [[] for _ in branches], []
+    for v, w in entries:                                 # one without a branch meets a hole (FADE-12)
+        k = next((k for k, pair in enumerate(branches) if matched(pair.items[0], v) is not None), None)
+        (lost if k is None else shares[k]).append((v, w))
     for pair, share in zip(branches, shares):
         for note in BRANCHING:
             note(Seq('(', node.items[:2] + (pair,), node.line, node.path), pair if share else None, run)
@@ -171,12 +172,16 @@ def eval_xfade(node, env, run):
     for pair, share in zip(branches, shares):
         if share:
             before = len(run.effects)
-            made.append((in_branch(node, pair, share[0][0], env, run), weight_of(share)))
+            made.append((tried(in_branch, node, pair, share[0][0], env, run), weight_of(share)))
             effects += len(run.effects) > before
     if effects and len(made) > 1:
         not_modelled('show-engine', f'eine Wirkung in einem Zweig des xfade in Zeile {node.line}, neben dem ein anderer läuft')
     weights = [w for v, w in made]
-    return mixed([v for v, w in made], lambda typ, values: mean(list(zip(values, weights)), typ, node, env, run), node, env, 'xfade')
+    values = all_of([v for v, w in made] + [NoValue('_', True)] * bool(lost))[:len(made)]
+    return mixed(values, lambda typ, values: mean(list(zip(values, weights)), typ, node, env, run), node, env, 'xfade')
+
+
+OWN_NEEDS.append('xfade')
 
 
 def weight_of(share):

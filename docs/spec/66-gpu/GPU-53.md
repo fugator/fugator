@@ -43,12 +43,13 @@ def delay_of(options):
 @form('readback')
 def eval_readback(node, env, run):
     g, start, options = readback_parts(node)
-    k, scale = delay_of(options), evaluate(options[':scale'], env, run) if ':scale' in options else None
     first = cell_of(node, env)                            # the cell of the name g reads, or of the readback itself
     if first[1] is None:
-        run.fresh[first] = evaluate(g, env, run)
+        kept_in(first, tried(evaluate, g, env, run), run)
     kept = (node.path, READBACK)
-    begin = run.cells[kept] if kept in run.cells else evaluate(start, env, run)
+    begin = tried(evaluate, start, env, run) if kept not in run.cells else run.cells[kept]
+    k, scale = delay_of(options), evaluate(options[':scale'], env, run) if ':scale' in options else None
+    all_of([begin])
     run.fresh[kept] = begin
     cells = [first] + [(node.path, (READBACK, i)) for i in range(2, k + 1)]
     scales = [(node.path, (READBACK, ':scale', i)) for i in range(1, k + 1)]

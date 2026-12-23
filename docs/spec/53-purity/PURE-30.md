@@ -27,14 +27,14 @@ Die Vorgabe ist 1000 ([[PURE-59]]). `(tief 10)` liegt darunter und ergibt 10:
 So tief wie die Grenze rechnet das Modell nicht (Kasten `depth` in [[53-purity]]). Es rechnet zwanzig Aufrufe im Kreis ineinander, gezählt nach [[PURE-31]], und hält beim einundzwanzigsten an, bevor die Instanz rechnet.
 
 ```python
-COMPUTED = 20             # so many calls in a circle inside each other the model computes; the limit is 1000 (PURE-59)
+DEPTH = [1000]            # so many calls in a circle compute inside each other (PURE-59)
 
 
 def below_the_limit(inst, env):
-    """Where the model stops: a call in a circle deeper than it computes."""
-    if inst.path.count(AT) > COMPUTED and calls_in_circle(inst, env) > COMPUTED:
-        name = inst.items[1 if inst.items[0].text == 'defop' else 0].text                 # else a method: (name [p …] body)
-        not_modelled('depth', f'{name} wäre der {calls_in_circle(inst, env)}. Aufruf im Kreis; so tief rechnet das Modell nicht')
+    """One call more than the limit allows fails. What the outermost of these calls computes is pure (PURE-26)."""
+    calls = calls_in_circle(inst, env) if inst.path.count(AT) > DEPTH[0] else []
+    if len(calls) > DEPTH[0]:
+        raise Missing(NoValue('depth'), pure=calls[0])
 
 
 CALLING.append(below_the_limit)

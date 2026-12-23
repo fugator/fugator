@@ -1648,6 +1648,7 @@ KNOWN = ('Int', 'Float', 'Bool', 'String', 'Keyword', 'Unit', 'Id')
 TYPE_HEADS = ('List', 'Fn', 'Events', 'Op', 'Seq')     # the heads of types written with arguments that the model knows (T3)
 WITH_ONE_TYPE = ['List', 'Events', *RASTERS]                    # the heads of types written with one type as argument (chapter 73: Option)
 WITH_TWO_TYPES = []                                    # the heads of types written with two types as arguments (chapter 85: Pair, Map)
+LEFT_OUT = {}             # the name of a type of both -> the type that is meant where only the first is written; with another number of types it is no type (chapter 88: Result)
 LIBRARY_TYPES = {}        # name -> the type of a name the library gives a type (chapter 73)
 NAMED = []                # functions(name, typing) -> True where the program defines a type of this name (chapters 56, 59)
 WAITING_TYPES = []        # functions(name) -> True where a type of this name waits for what another chapter reports or asks (chapter 70)
@@ -1670,13 +1671,13 @@ def type_from(node, t, rigid=None):
         return rigid.setdefault(node.text, Con(node.text))    # a type variable: it stands for one type, whichever (TYPE-08)
     if is_name(node) and any(named(node.text, t) for named in NAMED):
         return Con(node.text)
-    if is_name(node) and node.text[:1].isupper() and node.text not in ('Op', 'Seq'):
+    if is_name(node) and node.text[:1].isupper() and node.text not in ('Op', 'Seq', *LEFT_OUT):
         leave_open(t.facts, 'library', f'Typ {node.text} in Zeile {node.line}')    # NM: whether the library brings it
         return ANY
     if is_call(node) and is_name(node.items[0]):
         head, args = node.items[0].text, node.items[1:]
         if (head, len(args)) in [(h, 1) for h in WITH_ONE_TYPE] + [(h, 2) for h in WITH_TWO_TYPES] and not any(named(head, t) for named in NAMED):
-            typ = Con(head, tuple(type_from(a, t, rigid) for a in args))
+            typ = Con(head, tuple(type_from(a, t, rigid) for a in args) + ((LEFT_OUT[head],) if head in LEFT_OUT and len(args) == 1 else ()))
             for told in WRITTEN:
                 told(typ, node, t)
             return typ
@@ -1687,7 +1688,7 @@ def type_from(node, t, rigid=None):
             return ANY
         if head == 'Fn' and len(args) == 2 and isinstance(args[0], Seq) and args[0].open == '[':
             return fn_type([type_from(a, t, rigid) for a in args[0].items], type_from(args[1], t, rigid))
-        if head[:1].isupper() and head not in ('Op', 'Seq', 'Fn', *KNOWN) and not any(named(head, t) for named in NAMED):
+        if head[:1].isupper() and head not in ('Op', 'Seq', 'Fn', *KNOWN, *LEFT_OUT) and not any(named(head, t) for named in NAMED):
             leave_open(t.facts, 'library', f'Typ {text_of(node)} in Zeile {node.line}')    # a size only there (TYPE-14)
             return ANY
     t.report('E-TYP-03', node.line, f'{text_of(node)} ist kein Typ')

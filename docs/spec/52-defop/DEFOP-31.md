@@ -296,4 +296,7 @@ def chained(node, env):
 @form('|>')
 def eval_pipe(node, env, run):
     return evaluate(chained(node, env), env, run)
+
+
+OWN_NEEDS.append('|>')
 ```

@@ -323,8 +323,9 @@ def partner(s, name, p):
 
 
 def nested(names, key):
-    """The names of the hold-when in the same binding or in this one: each says how many others stand around it (REWRITE-03)."""
-    return {k[2] for k in names if k[1] in key[1:] and HELD in k[2]}
+    """The names of the hold-when and the try with :hold in the same binding or in this one: each says how many others stand around it
+    (REWRITE-03, FAIL-23)."""
+    return {k[2] for k in names if k[1] in key[1:] and any(word in k[2] for word in HELD)}
 
 
 CELL_TYPES = {}           # name of a cell that no program can bind -> function(node, side): the type of what it holds; later chapters add theirs

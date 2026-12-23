@@ -72,6 +72,9 @@ def scan_do(node, scope, owner, facts):
 @form('do')
 def eval_do(node, env, run):
     return evaluate_body(node.items[1:], env, run)
+
+
+OWN_NEEDS.append('do')
 ```
 
 ```fuga finding=E-AUFRUF-01@1
