@@ -134,9 +134,9 @@ fn state_follows_the_key() {
     }
 }
 
-/// EACH-21, EACH-28: which keys the elements have does not matter as long as each has its own, a
-/// number or a string, also where many elements come in one tick. Where the length stays, the
-/// index is the key without one (EACH-26).
+/// EACH-21, EACH-24, EACH-28: which keys the elements have does not matter as long as each has its
+/// own, a number, a string, an id or an enum of them, also where many elements come in one tick.
+/// Where the length stays, the index is the key without one (EACH-26).
 #[test]
 fn any_key_of_its_own_will_do() {
     for body in STATE.iter().chain(CALLS) {
@@ -156,6 +156,21 @@ fn any_key_of_its_own_will_do() {
             same(
                 &program(" :key x"),
                 &program(" :index i :key (- 9 (* 2 i))"),
+            );
+            same(&program(" :key x"), &program(" :key (id-of x)"));
+            let of_enums = |key: &str| {
+                format!(
+                    "(defenum K (A) (B Int)) (defenum M (C K))\n{}",
+                    program(key)
+                )
+            };
+            same(
+                &program(" :key x"),
+                &of_enums(" :key (if (= x 1) (A) (B x))"),
+            );
+            same(
+                &program(" :key x"),
+                &of_enums(" :key (if odd (C (B x)) (C (B x)))"),
             );
         }
         let program =

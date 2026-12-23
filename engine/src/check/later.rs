@@ -8,18 +8,44 @@ use super::renew::RESET_CONDITION;
 use super::types::{LARGE_TYPES, MOST_VISITED, ShapeKind, Type};
 use super::{CODE_OF_A_FINDING, Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
 use crate::Finding;
+use crate::identity::Maker;
+use crate::library::Head;
+use crate::op::Op;
 use crate::part::LIBRARY;
-use crate::scope::{COLLECTION_FINDINGS, FN_FINDINGS, Role};
+use crate::scope::{COLLECTION_FINDINGS, Declared, FN_FINDINGS, Parts, RECORD_FINDINGS, Role};
+use crate::time::Timed;
 
 /// The box of the model for a type of which no rule says whether a pool carries it.
 const TEXELS: &str = "texel-types";
+
+/// The reason to stop at `=` or `<` over values of a type variable: the question NR-95 asks what
+/// that is.
+const AT_A_VARIABLE: &str = "NR-95";
+
+/// What keeps a pool from carrying values of a type.
+enum Pooled {
+    /// They have no fixed size (COLL-15).
+    OfNoFixedSize,
+    /// No rule says whether it carries them.
+    Unknown,
+}
+
+/// A call that waits for the types of its arguments.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Waiting {
+    Operator(Op),
+    /// `abs`, which takes numbers and no times.
+    Magnitude,
+    Timed(Timed),
+}
 
 /// What waits until the types are known.
 #[derive(Debug)]
 pub(super) enum Later {
     /// `+ - * /` over an argument whose type nothing had fixed: the arguments and the result are
-    /// numbers, where they are fixed at all.
+    /// numbers or times, where they are fixed at all; and `seconds` or `cycle` over one.
     Arithmetic {
+        call: Waiting,
         args: Vec<Type>,
         result: Type,
         line: u32,
@@ -42,6 +68,34 @@ pub(super) enum Later {
     Fixed { of: Type, line: u32 },
     /// The value after `:key` (EACH-22).
     Key { of: Type, line: u32 },
+    /// A field path that goes on from a value of this type, by its last `left` fields, to one of
+    /// the type `result`.
+    Field {
+        of: Type,
+        id: usize,
+        left: usize,
+        result: Type,
+    },
+    /// `with` over a value of this type.
+    With {
+        of: Type,
+        id: usize,
+        record: usize,
+        values: Vec<(Option<usize>, usize)>,
+        paired: bool,
+    },
+    /// A single word in a pattern over a value of this type.
+    Word { of: Type, leaf: usize },
+    /// The `match` over a value of this type.
+    Matched { of: Type, id: usize },
+    /// The type variables of an operator stand for these types at its use at `id`, whose arguments
+    /// `fit`.
+    Stands {
+        id: usize,
+        defop: usize,
+        types: Vec<Type>,
+        fit: bool,
+    },
     /// `=` or `<` over two values of this type.
     Compared { of: Type, less: bool, line: u32 },
     /// A form that yields no function (FN-29), or a cell or a list that holds none (FN-27).
@@ -52,6 +106,22 @@ pub(super) enum Later {
     },
     /// The same where the value has a finding already.
     LostFunction { of: Type },
+    /// An argument of a function of `75-identity`.
+    Made { of: Type, maker: Maker, line: u32 },
+    /// A call of a name of the library over an argument whose type nothing had fixed.
+    Library {
+        head: Head,
+        arg: Type,
+        result: Type,
+        line: u32,
+    },
+    /// The type `mix` asks for `Lerp`, and whether a parameter of a `fn` stands for one of its
+    /// values.
+    Lerp {
+        of: Type,
+        of_a_parameter: bool,
+        line: u32,
+    },
     /// The condition of a `reset-when`.
     Reset { of: Type },
     /// The value of a `do`, at which the model and LET-14 differ where it is a function.
@@ -77,13 +147,12 @@ impl Checker<'_, '_> {
     /// What waited for the types.
     pub(super) fn solve(&mut self) {
         let before = self.faults.len();
-        let nodes = self.tree.nodes();
-        let one_line = nodes.iter().all(|n| n.line == nodes[0].line);
-        let waiting = self.waiting(one_line);
-        let waiting = self.fixed_from_outside(waiting, one_line);
+        let waiting = self.settle();
+        let waiting = self.fixed_from_outside(waiting);
         self.beside_an_open_type(&waiting);
+        self.library_in_vain(&waiting);
         for later in waiting {
-            self.known_at_last(later, one_line);
+            self.known_at_last(later);
             if self.types.visited > MOST_VISITED {
                 self.unstated(LARGE_TYPES);
                 break;
@@ -94,46 +163,91 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// `+ - * /` whose arguments have their types by now, and the elements of collections that have
-    /// theirs, until none of it gets further. What still waits then.
-    fn waiting(&mut self, one_line: bool) -> Vec<Later> {
+    /// What gives a type once those before it are known, until none of it gets further. What
+    /// still waits then.
+    fn settle(&mut self) -> Vec<Later> {
         let mut waiting = std::mem::take(&mut self.later);
         loop {
             let count = waiting.len();
             let mut still = Vec::new();
             for later in waiting {
-                if let Later::Element {
-                    collection,
-                    element,
-                    line,
-                } = later
-                    && !matches!(self.types.now(collection), Type::Var(_))
-                {
-                    self.elements(collection, element, line, one_line);
-                    continue;
-                }
-                if let Later::Each {
-                    collection,
-                    element,
-                    result,
-                    line,
-                } = later
-                    && !matches!(self.types.now(collection), Type::Var(_))
-                    && !matches!(self.types.now(element), Type::Var(_))
-                {
-                    self.result_of_each(collection, element, result, line);
-                    continue;
-                }
-                let Later::Arithmetic { args, result, line } = later else {
-                    still.push(later);
-                    continue;
+                let before = self.faults.len();
+                let settled = match &later {
+                    Later::Arithmetic {
+                        call,
+                        args,
+                        result,
+                        line,
+                    } => self.arithmetic(*call, args, *result, *line),
+                    Later::Library {
+                        head,
+                        arg,
+                        result,
+                        line,
+                    } => self.library_solve(*head, *arg, *result, *line),
+                    Later::Field {
+                        of,
+                        id,
+                        left,
+                        result,
+                    } => self.rest_of_a_path(*id, *of, *left, *result),
+                    Later::With {
+                        of,
+                        id,
+                        record,
+                        values,
+                        paired,
+                    } => self.with(*id, *of, *record, values, *paired),
+                    Later::Word { of, leaf } => self.word(*leaf, *of),
+                    &Later::Element {
+                        collection,
+                        element,
+                        line,
+                    } => self.elements(collection, element, line),
+                    &Later::Each {
+                        collection,
+                        element,
+                        result,
+                        line,
+                    } => {
+                        let known = !matches!(self.types.now(element), Type::Var(_));
+                        known && self.result_of_each(collection, element, result, line)
+                    }
+                    _ => false,
                 };
-                let types: Vec<Type> = args.iter().map(|&t| self.types.now(t)).collect();
-                if types.iter().any(|t| matches!(t, Type::Var(_))) {
-                    still.push(Later::Arithmetic { args, result, line });
-                    continue;
+                if !settled {
+                    still.push(later);
+                } else if self.faults.len() > before
+                    && self.one_line.is_none()
+                    && !matches!(later, Later::Word { .. })
+                {
+                    self.unstated(LINE_OF_A_FINDING);
                 }
-                let before = (self.faults.len(), self.torn.len());
+            }
+            let further = still.len() < count;
+            // A path that got further may wait anew.
+            still.append(&mut self.later);
+            waiting = still;
+            if !further {
+                return waiting;
+            }
+        }
+    }
+
+    /// `+ - * /`, `abs`, `seconds` or `cycle` over arguments of these types, once they are known;
+    /// whether they are.
+    fn arithmetic(&mut self, call: Waiting, args: &[Type], result: Type, line: u32) -> bool {
+        let types: Vec<Type> = args.iter().map(|&t| self.types.now(t)).collect();
+        if types.iter().any(|t| matches!(t, Type::Var(_))) {
+            return false;
+        }
+        let before = (self.faults.len(), self.torn.len());
+        let given = match call {
+            Waiting::Timed(timed) => self.timed_at_last(timed, line, &types).any_type(),
+            Waiting::Operator(op) if types.iter().any(|t| t.is_time()) => {
+                self.over_times(op, line, &types).any_type()
+            }
+            Waiting::Operator(_) | Waiting::Magnitude => {
                 let mut group = None;
                 for &t in &types {
                     match (t, group) {
@@ -147,56 +261,53 @@ impl Checker<'_, '_> {
                         _ => self.fault("E-TYP-09", line),
                     }
                 }
-                if let Some(group) = group
-                    && !self.unify(result, Type::Number(group))
-                {
-                    // What fixed the result by now is no number: whether the finding stands there
-                    // or here, and with which code, no rule says.
-                    self.unstated(CODE_OF_A_FINDING);
-                    self.fault("E-TYP-09", line);
-                }
-                if (self.faults.len(), self.torn.len()) != before {
-                    for &t in &types {
-                        self.types.spoil(t);
-                    }
-                    self.types.spoil(result);
-                    if !one_line {
-                        self.unstated(LINE_OF_A_FINDING);
-                    }
-                }
+                group.map(Type::Number)
             }
-            waiting = still;
-            let further = waiting.len() < count;
-            waiting.append(&mut self.later);
-            if !further {
-                return waiting;
+        };
+        if let Some(given) = given
+            && !self.unify(result, given)
+        {
+            // What fixed the result by now is no number: whether the finding stands there or here,
+            // and with which code, no rule says.
+            self.unstated(CODE_OF_A_FINDING);
+            self.fault("E-TYP-09", line);
+        }
+        if (self.faults.len(), self.torn.len()) != before {
+            for &t in &types {
+                self.types.spoil(t);
+            }
+            self.types.spoil(result);
+            if self.one_line.is_none() {
+                self.unstated(LINE_OF_A_FINDING);
             }
         }
+        true
     }
 
-    /// The elements of a collection whose type is known by now.
-    fn elements(&mut self, collection: Type, element: Type, line: u32, one_line: bool) {
+    /// The elements of a collection, once its type is known; whether it is.
+    fn elements(&mut self, collection: Type, element: Type, line: u32) -> bool {
         let collection = self.types.now(collection);
+        if matches!(collection, Type::Var(_)) {
+            return false;
+        }
         let Some((_, of)) = self.types.as_collection(collection) else {
             // COLL-61.
             self.fault("E-TYP-07", line);
             self.types.give_up(element);
-            if !one_line {
-                self.unstated(LINE_OF_A_FINDING);
-            }
-            return;
+            return true;
         };
         // Where the elements are of another type than what is done with them, the model says
         // nothing (#434); the rules do, but in which line and how often they do not say.
         if !self.unify(of, element) {
             self.unstated(COLLECTION_FINDINGS);
         }
+        true
     }
 
     /// Each `for-each` whose body still has an open type gives a list of that type (EACH-03). Where
     /// only what is done with the list fixes it, the model finds none and says `E-TYP-01`, which no
     /// rule does.
-    fn fixed_from_outside(&mut self, waiting: Vec<Later>, one_line: bool) -> Vec<Later> {
+    fn fixed_from_outside(&mut self, waiting: Vec<Later>) -> Vec<Later> {
         let mut open = Vec::new();
         for later in waiting {
             match later {
@@ -205,17 +316,14 @@ impl Checker<'_, '_> {
                     element,
                     result,
                     line,
-                } if !matches!(self.types.now(collection), Type::Var(_)) => {
-                    self.result_of_each(collection, element, result, line);
-                    open.push(element);
-                }
+                } if self.result_of_each(collection, element, result, line) => open.push(element),
                 _ => self.later.push(later),
             }
         }
         if open.is_empty() {
             return std::mem::take(&mut self.later);
         }
-        let waiting = self.waiting(one_line);
+        let waiting = self.settle();
         let fixed = |&of: &Type| !matches!(self.types.now(of), Type::Var(_));
         if open.iter().any(fixed) {
             self.unstated(COLLECTION_FINDINGS);
@@ -223,9 +331,12 @@ impl Checker<'_, '_> {
         waiting
     }
 
-    /// What a `for-each` gives whose collection is known by now.
-    fn result_of_each(&mut self, collection: Type, element: Type, result: Type, line: u32) {
+    /// What a `for-each` gives, once its collection is known; whether it is.
+    fn result_of_each(&mut self, collection: Type, element: Type, result: Type, line: u32) -> bool {
         let collection = self.types.now(collection);
+        if matches!(collection, Type::Var(_)) {
+            return false;
+        }
         let kind = self.types.as_collection(collection);
         let kind = kind.map_or(ShapeKind::List, |(kind, _)| kind);
         if kind == ShapeKind::Pool {
@@ -239,13 +350,17 @@ impl Checker<'_, '_> {
         if !self.unify(result, given) {
             self.unstated(COLLECTION_FINDINGS);
         }
+        true
     }
 
     /// `+ - * /` beside a number fix nothing (LIB-34); the arguments that are numbers are of one
     /// type.
     fn beside_an_open_type(&mut self, waiting: &[Later]) {
         for later in waiting {
-            let Later::Arithmetic { args, result, line } = later else {
+            let Later::Arithmetic {
+                args, result, line, ..
+            } = later
+            else {
                 continue;
             };
             let mut group = None;
@@ -267,28 +382,99 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// What asks only which type a value has in the end.
-    fn known_at_last(&mut self, later: Later, one_line: bool) {
-        let before = self.faults.len();
-        let (of, line) = match later {
-            Later::Arithmetic { .. } | Later::Element { .. } | Later::Each { .. } => return,
-            Later::Fixed { of, line } => {
-                match self.types.now(of) {
-                    Type::Made(_) => self.fault("E-TYP-09", line),
-                    Type::String | Type::Keyword => self.open = Some(TEXELS),
-                    _ => {}
+    /// What keeps a pool from carrying values of this type (COLL-14, COLL-15), whatever lies in it:
+    /// no rule says it of a time, a text or an enum with a payload, and of a record it is so where
+    /// it is of a field.
+    fn in_a_pool(&mut self, of: Type) -> Option<Pooled> {
+        let types = &self.scoped.types;
+        let mut todo = match self.types.now(of) {
+            Type::Made(_) => return Some(Pooled::OfNoFixedSize),
+            Type::Events(_) => return Some(Pooled::OfNoFixedSize),
+            Type::Number(_) | Type::Bool | Type::Unit | Type::Id | Type::Var(_) => return None,
+            Type::Defined(of) => vec![of],
+            _ => return Some(Pooled::Unknown),
+        };
+        let mut seen: HashSet<usize> = todo.iter().copied().collect();
+        let mut unknown = false;
+        while let Some(of) = todo.pop() {
+            unknown |= matches!(&types[of].parts, Parts::Enum(cases) if !cases.concat().is_empty());
+            for part in types[of].held() {
+                match part {
+                    Declared::List(_) | Declared::Function(_) => {
+                        return Some(Pooled::OfNoFixedSize);
+                    }
+                    Declared::Named(of) if seen.insert(*of) => todo.push(*of),
+                    Declared::Named(_)
+                    | Declared::Int
+                    | Declared::Float
+                    | Declared::Bool
+                    | Declared::Unit
+                    | Declared::Id => {}
+                    _ => unknown = true,
                 }
-                (of, line)
+            }
+        }
+        unknown.then_some(Pooled::Unknown)
+    }
+
+    /// What asks only which type a value has in the end.
+    fn known_at_last(&mut self, later: Later) {
+        let before = self.faults.len();
+        let of = match later {
+            Later::Arithmetic { .. }
+            | Later::Word { .. }
+            | Later::Element { .. }
+            | Later::Each { .. } => return,
+            Later::Fixed { of, line } => {
+                match self.in_a_pool(of) {
+                    Some(Pooled::OfNoFixedSize) => self.fault("E-TYP-09", line),
+                    Some(Pooled::Unknown) => self.open = Some(TEXELS),
+                    None => {}
+                }
+                of
             }
             Later::Key { of, line } => {
                 if !self.is_a_key(of) {
                     self.fault("E-TYP-02", line);
                 }
-                (of, line)
+                of
+            }
+            Later::Library {
+                head, arg, result, ..
+            } => return self.library_open(head, arg, result),
+            Later::Lerp {
+                of,
+                of_a_parameter,
+                line,
+            } => {
+                if let Type::Rigid(variable) = self.types.now(of) {
+                    self.lacks(variable, None);
+                    return;
+                }
+                self.library_lerp(of, of_a_parameter, line);
+                of
+            }
+            Later::Matched { of, id } => {
+                self.matched(id, of);
+                return;
+            }
+            Later::Stands {
+                id,
+                defop,
+                types,
+                fit,
+            } => {
+                self.stands(id, defop, &types, fit);
+                return;
+            }
+            // Its type stays open, which has its finding, unless no one uses it (TYPE-13).
+            Later::Field { id, .. } | Later::With { id, .. } => {
+                self.unsettled.push(id);
+                return;
             }
             Later::Compared { of, less, line } => {
                 self.compared(of, less, line);
-                (of, line)
+                of
             }
             Later::NoFunction { of, code, line } => {
                 let of = self.types.now(of);
@@ -299,7 +485,12 @@ impl Checker<'_, '_> {
                 if function {
                     self.fault(code, line);
                 }
-                (of, line)
+                of
+            }
+            Later::Made { of, maker, line } => {
+                let of = self.types.now(of);
+                self.made_of(of, maker, line);
+                of
             }
             Later::LostFunction { of } => {
                 // Whether a function is a finding beside another one, no rule says.
@@ -319,7 +510,7 @@ impl Checker<'_, '_> {
                 } else {
                     self.unstated(COLLECTION_FINDINGS);
                 }
-                (of, line)
+                of
             }
             Later::Delegate { of, line } => {
                 let of = self.types.now(of);
@@ -328,7 +519,7 @@ impl Checker<'_, '_> {
                     _ if self.types.is_function(of) => self.fault("E-SAMMLUNG-07", line),
                     _ => self.fault("E-AUFRUF-01", line),
                 }
-                (of, line)
+                of
             }
             Later::Stages { of } => {
                 // FN-27 says that a function is no element; the model gives no finding here.
@@ -353,7 +544,7 @@ impl Checker<'_, '_> {
         };
         if self.faults.len() != before {
             self.types.spoil(of);
-            if !one_line && self.tree.nodes().iter().any(|n| n.line != line) {
+            if self.one_line.is_none() {
                 self.unstated(LINE_OF_A_FINDING);
             }
         }
@@ -362,11 +553,23 @@ impl Checker<'_, '_> {
     /// `=` or `<` over two values of this type: two functions do not compare (FN-27).
     fn compared(&mut self, of: Type, less: bool, line: u32) {
         match self.types.now(of) {
-            Type::Number(_) | Type::Var(_) => {}
-            Type::Bool | Type::String | Type::Keyword if !less => {}
+            Type::Number(_) | Type::Var(_) | Type::ShowTime | Type::Duration => {}
+            Type::Bool | Type::String | Type::Keyword | Type::Id if !less => {}
+            // With an `Id` there is nothing to compute (ID-01).
+            Type::Id => self.fault("E-TYP-09", line),
             // What `<` does at another type than a number, only the library says.
             Type::Bool | Type::String | Type::Keyword => self.open = Some(LIBRARY),
-            Type::Unit => self.unstated(NUMBER_OF_FINDINGS),
+            Type::Unit | Type::Events(_) if !less => self.fault("E-TYP-12", line),
+            Type::Unit | Type::Events(_) => self.open = Some(LIBRARY),
+            Type::Defined(of) => self.compared_values(of, less, line),
+            Type::Rigid(of) => {
+                let needs = self.scoped.variables[of].needs.iter();
+                let mut needs = needs.map(|&interface| &self.scoped.interfaces[interface]);
+                if needs.any(|interface| interface.hides) {
+                    self.unstated(RECORD_FINDINGS);
+                }
+                self.open = Some(AT_A_VARIABLE);
+            }
             Type::Made(shape) => match self.types.shapes[shape].kind {
                 ShapeKind::Function => self.fault("E-FUNKTION-04", line),
                 // What two collections are to each other, only the library says.
@@ -418,6 +621,11 @@ impl Checker<'_, '_> {
                 exempt[of.expression..scoped.ends[of.expression]].fill(true);
             }
         }
+        // What a field path or a `with` over a value without a type has beside its finding, no
+        // rule says.
+        if self.unsettled.iter().any(|&id| !exempt[id]) {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
         let (mut open, mut seen) = (Open::default(), [HashSet::new(), HashSet::new()]);
         for &id in &scoped.order {
             if !exempt[id]
@@ -444,6 +652,7 @@ impl Checker<'_, '_> {
         if open.is_empty() {
             return;
         }
+        self.library_unfixed(&open.types);
         let spoiled = open.types.iter().any(|&v| self.types.vars[v].spoiled)
             || !open.numbers.is_empty() && !self.faults.is_empty()
             || self.passed_over;
@@ -486,9 +695,10 @@ impl Checker<'_, '_> {
         }
         let line = match open.types[..] {
             [first, ..] => self.types.vars[first].line,
-            [] => nodes[0].line,
+            // The line of a number is told only where all stand in one.
+            [] => self.one_line.unwrap_or(nodes[0].line),
         };
-        if nodes.iter().any(|node| node.line != line) {
+        if self.one_line.is_none() {
             self.unstated(LINE_OF_A_FINDING);
         }
         self.fault("E-TYP-01", line);

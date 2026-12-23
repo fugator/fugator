@@ -4,6 +4,7 @@
 //! The reason to stop here is [`COLLECTION_FINDINGS`]: what the checker reports on a collection
 //! where no rule says so.
 
+use super::defop::Reading;
 use super::{Context, Declared, Role, Scoped, Step, Walk, finding};
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
@@ -233,8 +234,12 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     fn type_written(&self, node: usize) -> Result<Declared, &'static str> {
-        self.declared(node, 0)
-            .ok_or_else(|| self.lacking_type(node))
+        let mut reading = Reading::default();
+        let of = self.declared(node, 0, &mut reading)?;
+        match reading.wrong.is_empty() {
+            true => Ok(of),
+            false => Err(part::LIBRARY),
+        }
     }
 
     /// `(pool T :capacity n :init f :domain d :overflow o)` (COLL-14).
@@ -278,7 +283,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         // No type (TYPE-09).
         if !self.is_a_type(written) {
-            return Err(part::of_head("defrecord"));
+            return Err(part::LIBRARY);
         }
         let of = self.type_written(written)?;
         self.out.roles[node] = Role::Pool {

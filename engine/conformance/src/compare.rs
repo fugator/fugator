@@ -194,12 +194,33 @@ pub fn shown_value(value: &Value) -> String {
                 .collect();
             format!("<{}>", places.join("|"))
         }
+        Value::Record { name, fields } => {
+            let fields = fields.iter();
+            let fields = fields.map(|(field, value)| format!(" :{field} {}", shown_value(value)));
+            format!("({name}{})", fields.collect::<String>())
+        }
+        Value::Case { name, payload } => {
+            let payload = payload
+                .iter()
+                .map(|value| format!(" {}", shown_value(value)));
+            format!("({name}{})", payload.collect::<String>())
+        }
+        Value::Unit => "()".to_string(),
+        Value::ShowTime(units) => format!("(ShowTime {units})"),
+        Value::Duration(units) => format!("(Duration {units})"),
+        // It shows nothing of what it comes from.
+        Value::Id(_) => "Id".to_string(),
+        // Events as the model shows them: its values between bars.
+        Value::Events(values) => {
+            let values: Vec<String> = values.iter().map(shown_value).collect();
+            format!("[{}]", values.join("|"))
+        }
     }
 }
 
 /// What the model shows of an effect, for the effects the engine computes.
 pub fn shown_effect(effect: &Effect) -> String {
-    match *effect {}
+    format!("{}->{}", shown_value(&effect.value), effect.target)
 }
 
 /// Judges the engine's answer against what the model says.
@@ -347,7 +368,12 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
                 })
                 .map_or(rest.len(), |(k, _)| k + 2)
         } else if word(c) {
-            rest.find(|d: char| !word(d)).unwrap_or(rest.len())
+            let end = rest.find(|d: char| !word(d)).unwrap_or(rest.len());
+            // The arrow of an effect (`0.5->p`) is no part of the number before it.
+            match end > 1 && rest[..end].ends_with('-') && rest[end..].starts_with('>') {
+                true => end - 1,
+                false => end,
+            }
         } else {
             c.len_utf8()
         };
@@ -601,6 +627,8 @@ mod tests {
             ("0.30000001192092896", "3.0000001192092896e-1"),
             ("[1 2.5 :a \"x 1.0\"]", "[1 2.50 :a \"x 1.0\"]"),
             ("-inf", "-inf"),
+            ("0.25->p", "2.5e-1->p"),
+            ("-0.017847061157226562->p", "-0.017847061157226563->p"),
             ("true", "true"),
         ] {
             assert!(same_shown(model, engine), "{model} against {engine}");
@@ -613,6 +641,9 @@ mod tests {
             ("[1 2]", "[1 2 3]"),
             (":a", ":b"),
             ("1", "01"),
+            ("0.25->p", "0.5->p"),
+            ("0.25->p", "0.25->q"),
+            ("1->p", "1.0->p"),
         ] {
             assert!(!same_shown(model, engine), "{model} against {engine}");
         }

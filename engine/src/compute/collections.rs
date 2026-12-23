@@ -114,7 +114,7 @@ fn tree<T: Copy>(values: &[T], combine: impl Fn(T, T) -> T) -> Option<T> {
     level.first().copied()
 }
 
-impl Walk<'_, '_> {
+impl Walk<'_, '_, '_> {
     /// The elements of a collection: of a pool what is in its filled places (COLL-17).
     pub(super) fn elements_in(&self, at: Key) -> Lists {
         match &self.computed(at).data {
@@ -564,7 +564,7 @@ impl Walk<'_, '_> {
             }
             _ => {
                 let lists = self.elements_in(first);
-                let float = self.floats[id];
+                let float = self.typed.floats[id];
                 if of != Operation::Count {
                     let on = (0..active.len()).filter(|&lane| active[lane]);
                     self.more_steps(on.map(|lane| lists.length(lane)).sum())?;

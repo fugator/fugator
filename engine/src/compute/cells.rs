@@ -12,6 +12,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use crate::column::Column;
+use crate::identity::Id;
 
 /// The number of an instance and a written place in the program.
 pub(super) type Key = (usize, usize);
@@ -26,6 +27,9 @@ type Way = (usize, usize);
 pub(super) enum ElementKey {
     Int(i32),
     String(Rc<str>),
+    Id(Id),
+    /// The number of a case and the keys in its payload (EACH-24).
+    Case(usize, Vec<ElementKey>),
     /// Over a pool, the place and its generation.
     Place(usize, u32),
 }
@@ -60,6 +64,8 @@ pub(crate) struct Cells {
     pub(super) values: BTreeMap<Key, Column>,
     /// How many activations each `pulse-every` has counted (EVERY-14).
     pub(super) counts: BTreeMap<Key, Vec<u64>>,
+    /// For each `every-when` the show time since its last run (EVERY-07).
+    pub(super) sums: BTreeMap<Key, Vec<i128>>,
     /// The bit of each branch of an `if` (ENTER-04).
     pub(super) branches: BTreeMap<Key, Vec<Branch>>,
     /// For a context and an `every-when` in it, how often the context was entered up to the last
@@ -188,6 +194,9 @@ impl Cells {
             for (_, counts) in self.counts.range_mut(range.clone()) {
                 counts.resize(lanes, 0);
             }
+            for (_, sums) in self.sums.range_mut(range.clone()) {
+                sums.resize(lanes, 0);
+            }
             for (_, bits) in self.branches.range_mut(range) {
                 bits.resize(lanes, Branch::default());
             }
@@ -228,6 +237,10 @@ impl Cells {
         // Where one lane goes on, the others begin with what a place without state has.
         let some_go_on = lanes.contains(&false);
         clear(&mut self.counts, range.clone(), |held| {
+            off(held, lanes);
+            some_go_on
+        });
+        clear(&mut self.sums, range.clone(), |held| {
             off(held, lanes);
             some_go_on
         });

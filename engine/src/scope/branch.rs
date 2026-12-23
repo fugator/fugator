@@ -20,16 +20,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             self.one_line(node, items);
             self.steps.push(Step::Leave(node));
-            for &branch in [otherwise, then].iter() {
-                let inside = Context {
-                    branch: Some(branch),
-                    reader: None,
-                    through: Some(branch),
-                    rests: true,
-                    ..context
-                };
-                self.steps.push(Step::Enter(branch, inside));
-            }
+            self.branch(otherwise, context);
+            self.branch(then, context);
             self.steps.push(Step::Enter(condition, context));
             return;
         }
@@ -47,6 +39,18 @@ impl<'t, 'a> Walk<'t, 'a> {
         if !plain {
             self.unstated(FINDINGS_ON_PREV_AND_IF);
         }
+    }
+
+    /// Enters a branch of an `if` (ENTER-02).
+    pub(super) fn branch(&mut self, branch: usize, context: Context) {
+        let inside = Context {
+            branch: Some(branch),
+            reader: None,
+            through: Some(branch),
+            rests: true,
+            ..context
+        };
+        self.steps.push(Step::Enter(branch, inside));
     }
 
     /// Stops where a finding on this form has no sure line: its parts begin in other lines.

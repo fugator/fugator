@@ -16,33 +16,11 @@ impl Checker<'_, '_> {
     /// A name, or a field path that begins with one (LET-07).
     pub(super) fn check_name(&mut self, id: usize, used: usize) -> Node {
         let line = self.line(id);
-        let mut node = self.name(used, line);
-        if let Item::Leaf(text) = self.tree.nodes()[id].item
-            && leaf::kind(text) == Kind::FieldPath
-        {
-            // No type the engine has holds a field (REC-04). Whether a parameter that nothing has
-            // fixed yet has one, no rule says.
-            node.given = match self.now(node.given) {
-                Given::Typed(Type::Var(_)) => {
-                    self.unstated(FN_FINDINGS);
-                    Given::Spoiled(None)
-                }
-                Given::Typed(_) => {
-                    self.fault("E-TYP-11", line);
-                    Given::Spoiled(None)
-                }
-                Given::Spoiled(shape) => {
-                    if shape.is_some() {
-                        self.unstated(NUMBER_OF_FINDINGS);
-                    }
-                    Given::Spoiled(None)
-                }
-                Given::NoValue => Given::Spoiled(None),
-            };
-            node.anchor = None;
-            node.tainted = false;
+        let node = self.name(used, line);
+        match self.tree.nodes()[id].item {
+            Item::Leaf(text) if leaf::kind(text) == Kind::FieldPath => self.check_path(id, node),
+            _ => node,
         }
-        node
     }
 
     /// What a use of a name is: what its expression is (TYPE-02), except where the reference looks
@@ -131,6 +109,11 @@ impl Checker<'_, '_> {
                     if chain.is_some_and(|begins| begins != line || !self.in_one_line(k)) {
                         self.unstated(LINE_OF_A_FINDING);
                     }
+                    // Whether a `with` over a number is a finding of its own there, no rule says.
+                    let mut withs = self.with_a_number.range(k..scoped.ends[k]);
+                    if withs.next().is_some() {
+                        self.unstated(NUMBER_OF_FINDINGS);
+                    }
                     self.fault("E-TYP-08", line);
                     self.apart += usize::from(self.known[k].names.is_none());
                     if !within(self.known[k].names, line) {
@@ -215,7 +198,6 @@ impl Checker<'_, '_> {
     /// is sure what is found: the only finding, of one name, in a program of one line.
     pub(super) fn two_types(&mut self) {
         let scoped = self.scoped;
-        let tree = self.tree;
         if self.torn.is_empty() {
             return;
         }
@@ -243,10 +225,9 @@ impl Checker<'_, '_> {
         if others || through_fn || !self.faults.is_empty() || self.passed_over || names != 1 {
             self.unstated(NUMBER_OF_FINDINGS);
         }
-        let line = tree.nodes()[0].line;
-        if tree.nodes().iter().any(|node| node.line != line) {
-            self.unstated(LINE_OF_A_FINDING);
+        match self.one_line {
+            Some(line) => self.fault("E-TYP-10", line),
+            None => self.unstated(LINE_OF_A_FINDING),
         }
-        self.fault("E-TYP-10", line);
     }
 }

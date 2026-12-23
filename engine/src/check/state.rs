@@ -18,6 +18,7 @@ use super::{
 use crate::Finding;
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
+use crate::port;
 use crate::read::{Item, Tree};
 use crate::scope::{FN_FINDINGS, Role, Scoped, Target};
 
@@ -30,7 +31,7 @@ pub(super) struct Sources {
     /// From something in it that is no name and no call of the value of one.
     itself: bool,
     /// Through an empty list, or through a collection that an operation takes.
-    collection: bool,
+    pub(super) collection: bool,
     /// As the elements of a collection that an operation computes with as numbers.
     numbers: bool,
     /// Through what an operation calls for each element or step.
@@ -47,10 +48,13 @@ impl Sources {
         }
     }
 }
+/// The reason to stop at a `prev` that looks back at a field of a record. By PREV-04 its cell is
+/// that of the name; the model gives it one of its own (#312).
+const PREV_OF_A_FIELD: &str = "prev on a field path";
 
 impl Checker<'_, '_> {
     /// Where each expression has its type from, as far as the text shows it.
-    fn sources(&mut self) -> &[Sources] {
+    pub(super) fn sources(&mut self) -> &[Sources] {
         let scoped = self.scoped;
         self.sources.get_or_insert_with(|| {
             let mut of = vec![Sources::default(); scoped.roles.len()];
@@ -151,7 +155,7 @@ impl Checker<'_, '_> {
         // once every expression has its type.
         let target_node = match target {
             Target::Name(used) => self.scoped.uses[used].node,
-            Target::Expression(k) => k,
+            Target::Expression(k) | Target::Given(k) => k,
         };
         let mut node = Node {
             given: Given::Spoiled(None),
@@ -188,7 +192,13 @@ impl Checker<'_, '_> {
             self.numbers.fix_int(group);
             node.anchor = self.numbers.kind(group);
         }
-        self.cells.push(id);
+        // What stands in the head of an island the model does not type.
+        if !self.scoped.is_in_a_head(id) {
+            self.cells.push(id);
+        }
+        if matches!(node.given, Given::Typed(Type::Events(_))) {
+            self.open.get_or_insert(port::CARRIED);
+        }
         // A list with no element and no name in it has no whole type, and what is written into the
         // cell does not give it one (PREV-07, COLL-60).
         if let Given::Typed(shape) = of.given
@@ -231,7 +241,9 @@ impl Checker<'_, '_> {
             && self.functions.in_fn[id]
             && !matches!(target, Target::Name(used) if self.scoped.uses[used].forward)
         {
-            self.cells.pop();
+            if self.cells.last() == Some(&id) {
+                self.cells.pop();
+            }
             self.written(id);
         }
     }
@@ -263,7 +275,7 @@ impl Checker<'_, '_> {
         let line = nodes[id].line;
         let (mut cell, of) = (self.known[id], self.known[start]);
         let (written, target_node) = match target {
-            Target::Expression(k) => (self.known[k], k),
+            Target::Expression(k) | Target::Given(k) => (self.known[k], k),
             Target::Name(used) => {
                 let used = &scoped.uses[used];
                 let expression = scoped.bindings[used.binding].expression;
@@ -288,10 +300,11 @@ impl Checker<'_, '_> {
         let before = self.faults.len();
         if let Item::Leaf(text) = nodes[target_node].item
             && leaf::kind(text) == Kind::FieldPath
+            && !matches!(target, Target::Given(_))
         {
-            // No type the engine has holds a field (REC-04).
             match written.given {
-                Given::Typed(Type::Var(_)) => self.unstated(FN_FINDINGS),
+                Given::Typed(Type::Defined(_) | Type::Var(_)) => self.unstated(PREV_OF_A_FIELD),
+                // No other type holds a field (REC-04).
                 Given::Typed(_) => self.fault("E-TYP-11", line),
                 _ => self.unstated(NUMBER_OF_FINDINGS),
             }

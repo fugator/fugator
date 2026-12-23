@@ -3,9 +3,10 @@
 use super::cells::Key;
 use std::collections::HashMap;
 
-use super::instances::{Callee, Context, INSTANCES, Lanes, MOST_INSTANCES};
+use super::instances::{Callee, Context, INSTANCES, Lanes, MOST_INSTANCES, Types};
 use super::{Task, Walk, both};
-use crate::column::{Code, Column, Data, Function, Origin};
+use crate::column::{Column, Data, Function, Origin};
+use crate::scope::Role;
 
 /// How many steps a call makes for each lane, in each of the functions it calls: what it compares
 /// and copies there.
@@ -18,23 +19,24 @@ pub(super) struct Applied {
     pub(super) lanes: Vec<bool>,
 }
 
-impl Walk<'_, '_> {
-    /// A function value: its code, and where it stands (FN-03, FN-04).
+impl Walk<'_, '_, '_> {
+    /// A function value: a `fn` or a bare name, and where it stands (FN-03, FN-04).
     pub(super) fn compute_function(
         &mut self,
-        instance: usize,
-        code: Code,
+        (instance, node): Key,
         branch: Option<usize>,
         reader: Option<usize>,
         active: Vec<bool>,
     ) -> Column {
         self.asked = true;
         let (branch, reader) = self.context(instance, branch, reader);
+        let place = |context: Option<Context>| context.map(|(place, _)| place);
         let origin = Origin {
-            code,
+            node,
             instance,
-            branch: branch.as_ref().map(|(branch, _)| *branch),
-            reader: reader.as_ref().map(|(reader, _)| *reader),
+            branch: place(branch),
+            reader: place(reader),
+            slower: place(self.slower(instance, node)),
         };
         let of = |lane| Function { origin, lane };
         Column::new(Data::Function((0..active.len()).map(of).collect()), active)
@@ -95,7 +97,7 @@ impl Walk<'_, '_> {
             let Some(first) = lanes.iter().position(|&a| a) else {
                 continue;
             };
-            let callee = self.callee(functions, &lanes);
+            let callee = self.callee(functions, &lanes)?;
             let callee = match parts.get_mut(k) {
                 Some(part) => {
                     super::add(&mut part.lanes, &lanes);
@@ -123,11 +125,9 @@ impl Walk<'_, '_> {
 
     /// What the functions that this place calls have to compute for these lanes.
     pub(super) fn needs_of_the_applied(&self, at: Key, active: &[bool]) -> Vec<Task> {
-        let parts = self.applied[&at].iter().map(|part| Task {
-            at: self.result_of(part.callee),
-            active: both(active, &part.lanes),
-        });
-        parts.filter(|task| task.active.contains(&true)).collect()
+        let parts = self.applied[&at].iter();
+        let tasks = parts.flat_map(|part| self.tasks_of(part.callee, &both(active, &part.lanes)));
+        tasks.filter(|task| task.active.contains(&true)).collect()
     }
 
     /// What the functions that this place calls give, once they have computed it for these lanes.
@@ -151,7 +151,7 @@ impl Walk<'_, '_> {
 
     /// What a call of these functions, which have one origin in the lanes of `active`, computes
     /// there: only the lane they stand in is another one for each.
-    fn callee(&self, functions: &[Function], active: &[bool]) -> Callee {
+    fn callee(&self, functions: &[Function], active: &[bool]) -> Result<Callee, &'static str> {
         let first = active.iter().position(|&a| a).expect("a lane calls");
         let of = functions[first].origin;
         // A lane that does not call reads what the first one has there.
@@ -173,13 +173,19 @@ impl Walk<'_, '_> {
             Some((context, lanes))
         };
         let frame = &self.frames[&of.instance];
-        Callee {
-            base: self.base_of(of.code),
+        let (base, types) = match self.scoped.roles[of.node] {
+            Role::Bare { defop, .. } => self.operator_at((of.instance, of.node), defop)?,
+            _ => (of.node, Types::default()),
+        };
+        Ok(Callee {
+            base,
+            types,
             stateless: true,
             around: Some((of.instance, lanes(&|lane| lane))),
             branch: context(of.branch, frame.branch()),
             reader: context(of.reader, frame.reader()),
-        }
+            slower: context(of.slower, frame.slower()),
+        })
     }
 
     pub(super) fn needs_of_apply(&self, at: Key, used: usize, active: &[bool]) -> Vec<Task> {

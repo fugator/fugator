@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 
+use super::interface::Fresh;
 use super::later::Later;
 use super::types::{Number, ShapeKind, Type};
 use super::{
@@ -35,14 +36,12 @@ pub(super) struct Side {
 }
 
 impl Side {
-    /// A type that a rule names.
-    pub(super) fn fixed(of: Type) -> Side {
+    /// The type that a signature names, where its type variables may stand for one that comes from
+    /// an argument.
+    pub(super) fn wanted(of: Type, node: Node) -> Side {
         Side {
-            of,
-            by_itself: true,
-            expected: true,
-            named: false,
-            applied: false,
+            by_itself: !matches!(of, Type::Number(_)) || node.anchor.is_some(),
+            ..Side::of(of, node)
         }
     }
 
@@ -92,7 +91,9 @@ impl Checker<'_, '_> {
         };
         let code = self.misfit_code(wanted.of, got.of);
         self.fault(code, line);
-        if code != "E-TYP-09" && !wanted.expected {
+        // What the call of a value gives has its type only after this in the model, which then does
+        // not say that one of the two is a collection (COLL-03).
+        if code != "E-TYP-09" && (!wanted.expected || got.applied) {
             self.unstated(COLLECTION_FINDINGS);
         }
         // Where a name gives an element its type, the model gives the finding at the name, with
@@ -116,10 +117,11 @@ impl Checker<'_, '_> {
         false
     }
 
-    /// Where two types differ and one is `Unit`: a value has that type only by where it stands
-    /// (LET-12), and whether it is there that it has the wrong type or here, no rule says.
+    /// Where two types differ and one is `Unit`: a value that nothing else gives a type has that one
+    /// by where it stands (LET-12), and whether it is there that it has the wrong type or here, no
+    /// rule says.
     pub(super) fn beside_a_unit(&mut self, a: Type, b: Type) {
-        if [a, b].contains(&Type::Unit) {
+        if !self.units.is_empty() && [a, b].contains(&Type::Unit) {
             self.unstated(CODE_OF_A_FINDING);
         }
     }
@@ -256,7 +258,7 @@ impl Checker<'_, '_> {
 
     /// The empty list of a type that is written (COLL-60).
     pub(super) fn check_empty(&mut self, declared: &Declared) -> Node {
-        let element = self.of_signature(declared);
+        let element = self.of_signature(declared, &Fresh::default());
         let innermost = self.types.innermost(element);
         let anchor = match innermost {
             Type::Number(group) => self.numbers.kind(group),
@@ -285,7 +287,7 @@ impl Checker<'_, '_> {
         let before = (self.faults.len(), self.torn.len());
         let parts: Vec<usize> = init.into_iter().chain(capacity).collect();
         let node = self.over(&parts);
-        let element = self.of_signature(of);
+        let element = self.of_signature(of, &Fresh::default());
         self.later.push(Later::Fixed { of: element, line });
         let int = Type::Number(self.numbers.group(Some(Number::Int)));
         if let Some(capacity) = capacity {

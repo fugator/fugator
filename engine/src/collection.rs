@@ -22,6 +22,15 @@ pub(crate) enum Operation {
 }
 
 impl Operation {
+    /// Which of its arguments are the delegates that get the value so far.
+    pub(crate) fn delegates(self) -> &'static [usize] {
+        match self {
+            Operation::Fold | Operation::Iterate | Operation::IterateAll => &[2],
+            Operation::IterateUntil => &[1, 2],
+            _ => &[],
+        }
+    }
+
     /// The operation this name calls, where nothing in the program hides it.
     pub(crate) fn of(head: &str) -> Option<Operation> {
         Some(match head {

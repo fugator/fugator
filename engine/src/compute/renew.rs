@@ -10,14 +10,12 @@
 use super::cells::Key;
 use super::{Task, Walk, add, both, over, put};
 use crate::column::{Column, Data};
-
-/// The reason to stop where the model gives something that a rule excludes.
-const FAULT: &str = "fault of the model";
+use crate::part::FAULT;
 
 /// The context of `(entered?)` on the top level, among the contexts: it lies in no body.
 const OUTERMOST: Key = (usize::MAX, usize::MAX);
 
-impl Walk<'_, '_> {
+impl Walk<'_, '_, '_> {
     /// Once the condition is computed, the state in the body is taken away where it holds.
     pub(super) fn begin_reset_when(
         &mut self,
@@ -43,7 +41,7 @@ impl Walk<'_, '_> {
     ) -> Vec<Task> {
         match self.has((instance, condition), active) {
             false => Task::each(instance, [condition], active),
-            true => Task::each(instance, body.last().copied(), active),
+            true => Task::each(instance, body.iter().copied(), active),
         }
     }
 
@@ -92,6 +90,7 @@ impl Walk<'_, '_> {
                 .collect();
             put(self.since.entry(at).or_default(), &since, active);
         }
+        self.add_up(at, active, &runs);
         add(self.runs.entry(at).or_default(), &runs);
         true
     }
@@ -108,7 +107,7 @@ impl Walk<'_, '_> {
             false => Task::each(instance, [condition], active),
             true => {
                 let runs = both(&self.runs[&at], active);
-                Task::each(instance, body.last().copied(), &runs)
+                Task::each(instance, body.iter().copied(), &runs)
             }
         }
     }

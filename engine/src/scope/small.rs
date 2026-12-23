@@ -91,11 +91,7 @@ impl Walk<'_, '_> {
             };
             todo.push((after, end));
             match role {
-                Role::List(_)
-                | Role::Empty(_)
-                | Role::Operation { .. }
-                | Role::Pool { .. }
-                | Role::ForEach { .. } => return Ok(true),
+                role if role.is_over_a_collection() => return Ok(true),
                 Role::Call { .. } | Role::Apply(_) => {
                     // The model takes the name of an operation for the operation, also where a
                     // `let` or a `defop` binds it.

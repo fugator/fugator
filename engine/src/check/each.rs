@@ -6,13 +6,17 @@
 //! the type of a list is a `Seq`, the question NR-89 asks. How long a collection is that the text
 //! does not write out, the question NR-54 asks.
 
+use std::collections::HashSet;
+
 use super::collections::MAY_BE_A_SEQ;
 use super::later::Later;
 use super::types::{Number, ShapeKind, Type};
 use super::{Checker, Given, NUMBER_OF_FINDINGS, Node, UNSEEN};
 use crate::collection::Operation;
 use crate::leaf;
-use crate::scope::{COLLECTION_FINDINGS, ElementState, Kinds, Role};
+use crate::scope::{
+    COLLECTION_FINDINGS, Declared, ElementState, Kinds, Parts, RECORD_FINDINGS, Role,
+};
 
 /// The reason to stop where a length is not known before the program runs.
 const LENGTH: &str = "NR-54";
@@ -106,6 +110,8 @@ impl Checker<'_, '_> {
         }
         let of = self.known[*last];
         Self::typed_as(&mut node, of);
+        // Whether it is a list hangs on its first collection.
+        node.applied |= self.known[collections[0]].applied;
         let first = self.now(self.known[collections[0]].given);
         let body = self.now(of.given);
         node.given = match first {
@@ -145,7 +151,13 @@ impl Checker<'_, '_> {
                     self.unstated(NUMBER_OF_FINDINGS);
                 }
                 match (body, sound) {
-                    (Given::Typed(Type::Unit), _) => Given::Typed(Type::Unit),
+                    (Given::Typed(Type::Unit), true) => Given::Typed(Type::Unit),
+                    (body, _) if body.any_type() == Some(Type::Unit) => {
+                        if !sound && matches!(given, Given::Typed(_)) {
+                            self.unstated(COLLECTION_FINDINGS);
+                        }
+                        Given::Spoiled(Some(Type::Unit))
+                    }
                     (Given::Typed(t), true) => Given::Typed(self.types.collection(kind, t)),
                     (t, _) => {
                         let t = t.any_type().unwrap_or_else(|| self.given_up(line));
@@ -158,15 +170,14 @@ impl Checker<'_, '_> {
         node
     }
 
-    /// Whether the body of a `for-each` is of the type `Unit`. The engine has no value of that type
-    /// yet, so its collection is an empty list of which nothing else says what it holds.
-    pub(super) fn an_each_of_units(&mut self) -> bool {
-        let scoped = self.scoped;
-        let mut roles = scoped.roles.iter().enumerate();
-        roles.any(|(id, role)| {
-            matches!(role, Role::ForEach { .. })
-                && matches!(self.now(self.known[id].given), Given::Typed(Type::Unit))
-        })
+    /// The `for-each` whose body is of the type `Unit`: they are, too (EFFECT-05).
+    pub(super) fn each_of_units(&mut self) -> HashSet<usize> {
+        let roles = self.scoped.roles.iter().enumerate();
+        roles
+            .filter(|(_, role)| matches!(role, Role::ForEach { .. }))
+            .map(|(id, _)| id)
+            .filter(|&id| self.now(self.known[id].given).any_type() == Some(Type::Unit))
+            .collect()
     }
 
     /// A type that no one looks for, as the expression that would have it has a finding.
@@ -195,9 +206,31 @@ impl Checker<'_, '_> {
     pub(super) fn is_a_key(&mut self, of: Type) -> bool {
         match self.types.now(of) {
             Type::Number(group) => self.numbers.kind(group) != Some(Number::Float),
-            Type::String | Type::Var(_) => true,
+            Type::String | Type::Id | Type::Var(_) => true,
+            Type::Defined(of) => self.is_an_enum_of_keys(of),
             _ => false,
         }
+    }
+
+    /// EACH-24: an enum is a key where every part of every payload is one.
+    fn is_an_enum_of_keys(&mut self, of: usize) -> bool {
+        let (mut todo, mut seen) = (vec![of], HashSet::from([of]));
+        while let Some(of) = todo.pop() {
+            let Parts::Enum(cases) = &self.scoped.types[of].parts else {
+                return false;
+            };
+            for part in cases.iter().flatten() {
+                match part {
+                    Declared::Int | Declared::String | Declared::Id => {}
+                    Declared::Named(of) if seen.insert(*of) => todo.push(*of),
+                    Declared::Named(_) => {}
+                    // The definition has the finding (TYPE-09).
+                    Declared::Untyped => self.unstated(RECORD_FINDINGS),
+                    _ => return false,
+                }
+            }
+        }
+        true
     }
 
     /// What is found by the kinds and the lengths of the collections.
@@ -311,7 +344,12 @@ impl Checker<'_, '_> {
         if let Some(kind) = self.kinds()[collection].only() {
             return Kind::Shown(kind);
         }
-        let seqs = self.has_a_seq();
+        // In a field a `Seq` is stored as a list (COLL-08).
+        let path = self
+            .tree
+            .leaf(collection)
+            .is_some_and(|text| text.contains('.'));
+        let seqs = self.has_a_seq() && !path;
         match self.now(self.known[collection].given) {
             Given::Typed(t) => match self.types.as_collection(t) {
                 Some((ShapeKind::Pool, _)) => Kind::Typed(Kinds::POOL),

@@ -215,7 +215,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 | Role::Pulse(_)
                 | Role::Entered { .. } => usize::MAX,
                 Role::Call { defop, .. }
-                    if defops[*defop].stateful || defops[*defop].reads_in_a_call =>
+                    if defops[*defop].stateful || defops[*defop].reads_itself =>
                 {
                     usize::MAX
                 }
