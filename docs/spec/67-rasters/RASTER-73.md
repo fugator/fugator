@@ -127,7 +127,7 @@ def values_shown(node, facts, visited=()):
     if node.path in visited:
         return []
     visited += (node.path,)
-    if is_keyword(node) or no_size(node):
+    if no_size(node):
         return [node]
     if is_name(node):
         e = bound_expression(node, facts)

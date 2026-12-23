@@ -88,19 +88,15 @@ def pool_read_back(facts):
     t = typing(facts)
     for node in facts.notes.get('readbacks', []):
         g, start, _ = readback_parts(node)
-        pool = pool_type(g, facts, t)
+        pool = pool_type(g, t)
         if pool is not None and start is not None and (
                 shown(g, facts) != 'pool' or not unify(t.types[start.path], Con('List', pool.args), [])):
             leave_open(facts, 'raster-signatures', f'readback in Zeile {node.line} liest einen Pool zurück')
     yield from ()
 
 
-def pool_type(g, facts, t):
-    """The type of what a readback reads, where it is a pool; None elsewhere. It looks at a later name as at an earlier one."""
-    e = bound_expression(g, facts) if is_name(g) else None
-    for place in [g] + [e] * (e is not None):
-        typ = seen(t.types.get(place.path, ANY), t)
-        if isinstance(typ, Con) and typ.name == 'Pool':
-            return typ
-    return None
+def pool_type(g, t):
+    """The type of what a readback reads, where it is a pool; None elsewhere."""
+    typ = seen(t.types.get(g.path, ANY), t)
+    return typ if isinstance(typ, Con) and typ.name == 'Pool' else None
 ```
