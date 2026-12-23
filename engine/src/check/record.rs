@@ -217,7 +217,7 @@ impl<'t> Checker<'t, '_> {
     ) -> bool {
         let line = self.line(id);
         let before = self.faults.len();
-        match self.types.now(of) {
+        match self.seen(of) {
             Type::Var(_) => return false,
             Type::Unknown => {
                 for &(_, value) in values {

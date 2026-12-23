@@ -316,12 +316,20 @@ impl Checker<'_, '_> {
     /// whether they are.
     fn arithmetic(&mut self, call: Waiting, args: &[Type], result: Type, line: u32) -> bool {
         let types: Vec<Type> = args.iter().map(|&t| self.seen(t)).collect();
-        if types.contains(&Type::Unknown) {
+        let operator = matches!(call, Waiting::Operator(_));
+        let unknown = types.contains(&Type::Unknown)
+            || operator && args.iter().any(|&of| self.brought_to_unknown(of, result));
+        let cycle = matches!(call, Waiting::Timed(Timed::Cycle));
+        if unknown && !cycle {
             self.turned_out_unknown(&types, result, line);
             return true;
         }
         if types.iter().any(|t| matches!(t, Type::Var(_))) {
             return false;
+        }
+        if unknown && self.cycle_is_unknown() {
+            self.turned_out_unknown(&types, result, line);
+            return true;
         }
         let before = (self.faults.len(), self.torn.len());
         let given = match call {
@@ -372,7 +380,7 @@ impl Checker<'_, '_> {
 
     /// The elements of a collection, once its type is known; whether it is.
     fn elements(&mut self, collection: Type, element: Type, line: u32) -> bool {
-        let collection = self.types.now(collection);
+        let collection = self.seen(collection);
         if matches!(collection, Type::Var(_)) {
             return false;
         }
@@ -423,7 +431,7 @@ impl Checker<'_, '_> {
 
     /// What a `for-each` gives, once its collection is known; whether it is.
     fn result_of_each(&mut self, collection: Type, element: Type, result: Type, line: u32) -> bool {
-        let collection = self.types.now(collection);
+        let collection = self.seen(collection);
         if matches!(collection, Type::Var(_)) {
             return false;
         }
@@ -516,10 +524,14 @@ impl Checker<'_, '_> {
     fn known_at_last(&mut self, later: Later) {
         let before = self.faults.len();
         let of = match later {
-            Later::Arithmetic { .. }
-            | Later::Word { .. }
-            | Later::Element { .. }
-            | Later::Each { .. } => return,
+            Later::Arithmetic { args, .. } => {
+                // Only a `cycle` waits beside an unknown argument for the type of the other one.
+                if args.iter().any(|&of| self.seen(of) == Type::Unknown) {
+                    self.unstated(BESIDE_UNKNOWN);
+                }
+                return;
+            }
+            Later::Word { .. } | Later::Element { .. } | Later::Each { .. } => return,
             Later::Fixed { of, line } => {
                 match self.in_a_pool(of) {
                     Some(Pooled::OfNoFixedSize) => self.fault("E-TYP-09", line),
@@ -600,7 +612,7 @@ impl Checker<'_, '_> {
                 return;
             }
             Later::Else { of, shown, line } => {
-                let of = self.types.now(of);
+                let of = self.seen(of);
                 // Beside another finding on what it goes over, the model does not give this one; and
                 // over what is unknown it gives one where the text shows a collection.
                 if of == Type::Unknown {
@@ -616,7 +628,7 @@ impl Checker<'_, '_> {
                 of
             }
             Later::Delegate { of, line } => {
-                let of = self.types.now(of);
+                let of = self.seen(of);
                 match of {
                     Type::Var(_) => self.unstated(COLLECTION_FINDINGS),
                     // Whether it is a function or one argument too many, nobody knows.
@@ -647,7 +659,8 @@ impl Checker<'_, '_> {
             Later::Sampled { of, shown, line } => return self.sampled(of, shown, line),
             Later::Beside { a, b, cell } => return self.beside_a_raster(a, b, cell),
             Later::Reset { of } => {
-                if !matches!(self.seen(of), Type::Bool | Type::Unknown) {
+                // Where it turned out unknown, a use beside it that takes no `Bool` may be a finding.
+                if self.seen(of) != Type::Bool {
                     self.unstated(RESET_CONDITION);
                 }
                 return;

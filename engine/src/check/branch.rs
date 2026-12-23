@@ -92,6 +92,9 @@ impl Checker<'_, '_> {
     pub(super) fn one_type(&mut self, line: u32, a: Node, b: Node) -> Given {
         match (self.now(a.given), self.now(b.given)) {
             (Given::Typed(x), Given::Typed(y)) if x == Type::Unknown || y == Type::Unknown => {
+                if let (Given::Typed(x), Given::Typed(y)) = (a.given, b.given) {
+                    self.brought_beside_unknown(x, y);
+                }
                 Given::Typed(self.branch_beside_unknown(x, y))
             }
             (Given::Typed(x), Given::Typed(y)) => {

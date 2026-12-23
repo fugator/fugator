@@ -764,7 +764,7 @@ impl Checker<'_, '_> {
                 a.given.any_type()
             }
             Operation::Fold => {
-                let a = a?;
+                let a = self.brought(a?);
                 Self::typed_as(node, a);
                 let start = a.given.any_type();
                 let Some(b) = b else {
@@ -782,7 +782,7 @@ impl Checker<'_, '_> {
                 start
             }
             Operation::Iterate | Operation::IterateAll | Operation::IterateUntil => {
-                let a = a?;
+                let a = self.brought(a?);
                 Self::typed_as(node, a);
                 node.applied |= a.named || self.is_open(a);
                 let index = Given::Typed(int);

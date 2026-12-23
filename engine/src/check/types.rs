@@ -69,6 +69,8 @@ pub(super) struct Variable {
     pub(super) met: bool,
     /// It is that of an argument beside one of the unknown type.
     pub(super) beside: bool,
+    /// What it stands for came to a parameter through a name (`check/unknown.rs`).
+    pub(super) brought: bool,
     /// That nothing fixes it is no finding: it has one already, or it is in what is not checked.
     given_up: bool,
 }
@@ -121,6 +123,7 @@ impl Types {
             spoiled: false,
             met: false,
             beside: false,
+            brought: false,
             given_up: false,
         });
         Type::Var(self.vars.len() - 1)
@@ -242,6 +245,7 @@ impl Types {
             // Shortens the way for the next time.
             if let Type::Var(w) = next
                 && let Some(after) = self.vars[w].bound
+                && !self.vars[w].brought
             {
                 self.vars[v].bound = Some(after);
             }
@@ -435,6 +439,7 @@ impl Checker<'_, '_> {
                 self.unstated(LARGE_TYPES);
                 return None;
             }
+            self.brought_beside_unknown(a, b);
             let (a, b) = (self.seen(a), self.seen(b));
             match (a, b) {
                 _ if a == b => {}
