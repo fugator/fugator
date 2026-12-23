@@ -365,7 +365,7 @@ impl Checker<'_, '_> {
     }
 
     /// The length of each collection that is fixed before the program runs (COLL-66 to COLL-68).
-    fn lengths(&self) -> Vec<Option<u64>> {
+    pub(super) fn lengths(&self) -> Vec<Option<u64>> {
         let scoped = self.scoped;
         let mut of = vec![None; scoped.roles.len()];
         for &id in &scoped.order {

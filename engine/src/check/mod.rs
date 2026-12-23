@@ -17,7 +17,8 @@
 //! - [`outside`]: ports, effects, Controls and `Stored` (`60-islands`, `61-ports`, `62-effects`,
 //!   `65-stored`, `72-sources`); [`sources`]: the numbers in a Control;
 //! - [`time`]: times, ids and random numbers (`74-time`, `75-identity`);
-//! - [`raster`]: rasters and what the GPU computes (`66-gpu`, `67-rasters`);
+//! - [`raster`]: rasters and what comes back from the GPU (`66-gpu`, `67-rasters`); [`gpu`]: what is
+//!   found by the types where the GPU computes;
 //! - [`swap`]: the types that a swap compares (`69-swap`);
 //! - [`types`]: the types themselves, and how two become one;
 //! - [`waiting`]: the checks that need a type which is not known yet;
@@ -40,6 +41,7 @@ mod collections;
 mod each;
 mod following;
 mod function;
+mod gpu;
 mod interface;
 mod matching;
 mod names;

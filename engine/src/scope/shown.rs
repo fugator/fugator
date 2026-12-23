@@ -556,8 +556,19 @@ impl Scoped {
         self.roles[binding.form].is_let().then_some(binding.expression)
     }
 
+    /// The expression that a use of a name stands for, also through further names: the name itself where no `let`
+    /// binds it.
+    pub(super) fn behind_a_use(&self, used: usize) -> usize {
+        let used = &self.uses[used];
+        let binding = &self.bindings[used.binding];
+        match self.roles[binding.form].is_let() {
+            true => self.behind_names(binding.expression),
+            false => used.node,
+        }
+    }
+
     /// The expression that the name here stands for, also through further names; anything else is itself.
-    pub(super) fn behind_names(&self, node: usize) -> usize {
+    pub(crate) fn behind_names(&self, node: usize) -> usize {
         let mut seen = HashSet::new();
         let next = |&node: &usize| self.let_by(node).filter(|_| seen.insert(node));
         std::iter::successors(Some(node), next).last().expect("itself")

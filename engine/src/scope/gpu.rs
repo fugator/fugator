@@ -127,9 +127,8 @@ impl Walk<'_, '_> {
             match self.out.roles[id] {
                 Role::Call { defop, .. } | Role::Bare { defop, .. } => reaches(defop, line),
                 Role::Name(used) | Role::Apply(used) => {
-                    let used = self.out.uses[used].node;
-                    let line = Some(self.line(used));
-                    let of = self.out.behind_names(used);
+                    let line = Some(self.line(self.out.uses[used].node));
+                    let of = self.out.behind_a_use(used);
                     match self.out.roles[of] {
                         Role::Fn { .. } => functions.push(GpuBody { node: of, line }),
                         Role::Bare { defop, .. } => reaches(defop, line),
@@ -452,7 +451,7 @@ impl Walk<'_, '_> {
 }
 
 /// Whether this makes a collection, and does not only go over one.
-fn makes_a_collection(role: &Role) -> bool {
+pub(crate) fn makes_a_collection(role: &Role) -> bool {
     match role {
         Role::Operation { of, .. }
         | Role::Miscalled {
@@ -467,7 +466,7 @@ fn makes_a_collection(role: &Role) -> bool {
 impl Scoped {
     /// Whether the text shows that the collection here is a pool on the GPU. That of a `for-each` counts as if
     /// its body gave a value.
-    pub(super) fn is_a_gpu_pool(&self, node: usize) -> bool {
+    pub(crate) fn is_a_gpu_pool(&self, node: usize) -> bool {
         let kinds = self.kinds.get(node);
         kinds.and_then(|kinds| kinds.if_any()) == Some(Kinds::GPU_POOL)
     }

@@ -5,6 +5,7 @@
 //! What a method gets or gives nobody follows, nor a function that a call of itself makes anew each time:
 //! where a `Seq` could arrive on such a way, the model is not determined (box `fn-flow` of `50-fn`).
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -13,10 +14,10 @@ use super::Checker;
 use crate::collection::Operation;
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
-use crate::scope::{Kinds, Role, Scoped};
+use crate::scope::{Given, Kinds, Role, Scoped};
 
 /// The box of the model at what it does not follow.
-const FLOW: &str = "fn-flow";
+pub(super) const FLOW: &str = "fn-flow";
 
 /// The reason to stop where following the values takes more than the engine spends on it.
 const FOLLOWED: &str = "a Seq that a function passes on";
@@ -45,6 +46,8 @@ impl Is {
     const SEQ: Is = Is(2);
     /// Nobody follows it.
     const LOST: Is = Is(4);
+    /// It comes out of what the engine has no form for: there it stops anyway.
+    const UNHEARD: Is = Is(8);
 
     fn holds(self, of: Is) -> bool {
         self.0 & of.0 != 0
@@ -164,7 +167,7 @@ impl Shape {
     fn element(&self) -> Shape {
         match &self.inside {
             Some(inside) => (**inside).clone(),
-            None => Shape::of(Is(self.is.0 & Is::NONE.0)),
+            None => Shape::of(Is(self.is.0 & (Is::NONE.0 | Is::UNHEARD.0))),
         }
     }
 
@@ -191,7 +194,7 @@ enum Place<'a> {
     Word(&'a str),
 }
 
-struct Following<'c, 'a> {
+pub(super) struct Following<'c, 'a> {
     tree: &'c Tree<'a>,
     scoped: &'c Scoped,
     /// Which `for-each` give no collection.
@@ -385,7 +388,7 @@ impl<'c, 'a> Following<'c, 'a> {
             (Role::Operation { of, .. }, _) => self.operation(*of, given, (node, way)),
             (
                 Role::Miscalled {
-                    gives: crate::scope::Given::Of(of),
+                    gives: Given::Of(of),
                     ..
                 },
                 _,
@@ -395,6 +398,7 @@ impl<'c, 'a> Following<'c, 'a> {
                 self.has_a_fault |= given.iter().any(Shape::may_carry);
                 Shape::list(Shape::one_of(given))
             }
+            (Role::Other | Role::Apart(_), _) => Shape::of(Is::UNHEARD),
             // Another delegate gets elements of the collections beside it.
             _ => self.elements_given(given, (node, way)),
         }
@@ -665,39 +669,154 @@ impl<'c, 'a> Following<'c, 'a> {
         Shape::one_of(&results)
     }
 
+    /// Whether something can arrive at this expression that nobody follows.
+    fn is_lost(&self, node: usize, of: &Shape) -> bool {
+        let is_in = |of: &usize| *of <= node && node < self.scoped.ends[*of];
+        of.is.holds(Is::LOST)
+            || self.is_gone && of.is == Is::UNSEEN
+            || self.endless.iter().any(is_in)
+    }
+
+    /// The ways on which a `Seq` arrives at this expression; none at all where the checker cannot say whether
+    /// one does.
+    fn arriving(&self, node: usize) -> Option<Vec<(Way, &Shape)>> {
+        let ways = self.at.get(&node).into_iter().flatten();
+        let ways: Vec<(Way, &Shape)> = ways.map(|(&way, of)| (way, of)).collect();
+        let is_a_seq = |(_, of): &(Way, &Shape)| of.is.holds(Is::SEQ);
+        let arriving: Vec<(Way, &Shape)> = ways.iter().copied().filter(is_a_seq).collect();
+        let is_unknown = arriving.is_empty() && ways.iter().any(|(_, of)| self.is_lost(node, of));
+        (!is_unknown).then_some(arriving)
+    }
+
     /// The calls that pass a `Seq` on to this expression, on whatever way; none of them where it arises there.
     /// None at all where the checker cannot say whether one arrives.
-    fn passed(&self, node: usize) -> Option<BTreeSet<Option<usize>>> {
-        let ways = self.at.get(&node).into_iter().flat_map(BTreeMap::values);
-        let is_endless = |of: &usize| *of <= node && node < self.scoped.ends[*of];
-        let is_endless = self.endless.iter().any(is_endless);
-        let is_lost = |of: &Shape| {
-            of.is.holds(Is::LOST) || self.is_gone && of.is == Is::UNSEEN || is_endless
+    pub(super) fn passed(&self, node: usize) -> Option<BTreeSet<Option<usize>>> {
+        let passed = self.arriving(node)?.into_iter().flat_map(|(_, of)| &of.passed);
+        Some(passed.map(|way| way.map(|way| self.ways[way].1)).collect())
+    }
+
+    /// The first call that `is_there` holds for on each way on which a `Seq` arrives at this expression; none at
+    /// all where the checker cannot say whether one does.
+    pub(super) fn entries(
+        &self,
+        node: usize,
+        is_there: impl Fn(usize) -> bool,
+    ) -> Option<BTreeSet<usize>> {
+        let arriving = self.arriving(node)?.into_iter();
+        let first = |(way, _)| self.calls(way).into_iter().find(|&call| is_there(call));
+        Some(arriving.filter_map(first).collect())
+    }
+
+    /// The calls of a way, from the outermost.
+    fn calls(&self, way: Way) -> Vec<usize> {
+        let of = std::iter::successors((way > 0).then_some(way), |&way| {
+            Some(self.ways[way].0).filter(|&before| before > 0)
+        });
+        let mut calls: Vec<usize> = of.map(|way| self.ways[way].1).collect();
+        calls.reverse();
+        calls
+    }
+
+    /// Where a list that need not be a `Seq` arrives at this expression in a GPU body (COLL-69): at itself where it
+    /// stands in the body, else at the first call in a GPU body on each way to it. None where that hangs on what
+    /// nobody follows.
+    pub(super) fn unbounded(
+        &self,
+        node: usize,
+        is_there: impl Fn(usize) -> bool,
+    ) -> Option<BTreeSet<usize>> {
+        let mut ways: BTreeMap<Vec<usize>, Shape> = BTreeMap::new();
+        for (&way, of) in self.at.get(&node).into_iter().flatten() {
+            ways.insert(self.calls(way), of.clone());
+        }
+        ways.entry(Vec::new()).or_default();
+        let mut longer: HashMap<&[usize], Vec<&[usize]>> = HashMap::new();
+        for way in ways.keys().filter(|way| !way.is_empty()) {
+            longer.entry(&way[1..]).or_default().push(way);
+        }
+        let of = Ways {
+            node,
+            ways: &ways,
+            longer,
         };
-        let arriving: Vec<&Shape> = ways.clone().filter(|of| of.is.holds(Is::SEQ)).collect();
-        if arriving.is_empty() && ways.clone().any(is_lost) {
+        if is_there(node) {
+            let is_a_seq = self.is_a_seq(&of, &[])?;
+            return Some((!is_a_seq).then_some(node).into_iter().collect());
+        }
+        let mut found = BTreeSet::new();
+        for way in ways.keys() {
+            if let Some(&entry) = way.iter().find(|&&call| is_there(call))
+                && !self.is_a_seq(&of, way)?
+            {
+                found.insert(entry);
+            }
+        }
+        Some(found)
+    }
+
+    /// Whether what arrives on this way is a `Seq` each time: what the way does not tell, each longer one tells.
+    fn is_a_seq(&self, of: &Ways<'_>, way: &[usize]) -> Option<bool> {
+        let here = &of.ways[way];
+        let longer = of.longer.get(way).map_or(&[][..], |of| of);
+        if longer.is_empty() && !here.is.holds(Is::NONE) && self.is_lost(of.node, here) {
             return None;
         }
-        let passed = arriving.into_iter().flat_map(|of| &of.passed);
-        Some(passed.map(|way| way.map(|way| self.ways[way].1)).collect())
+        if here.is == Is::SEQ || here.is.holds(Is::UNHEARD) {
+            return Some(true);
+        }
+        for way in longer {
+            if !self.is_a_seq(of, way)? {
+                return Some(false);
+            }
+        }
+        Some(!longer.is_empty())
     }
 }
 
-impl Checker<'_, '_> {
+/// The ways to an expression, by their calls.
+struct Ways<'w> {
+    node: usize,
+    ways: &'w BTreeMap<Vec<usize>, Shape>,
+    /// For each those with one more call before them.
+    longer: HashMap<&'w [usize], Vec<&'w [usize]>>,
+}
+
+/// Whether something in the program makes a `Seq` (COLL-10, COLL-12).
+pub(super) fn makes_a_seq(scoped: &Scoped) -> bool {
+    let is_one = |role: &Role| match role {
+        Role::Operation { of, .. } | Role::Miscalled { gives: Given::Of(of), .. } => {
+            matches!(of, Operation::Range | Operation::Bounded)
+        }
+        _ => false,
+    };
+    scoped.roles.iter().any(is_one)
+}
+
+impl<'t, 'a> Checker<'t, 'a> {
+    /// What arrives where, once every type is known: the checker follows it once, where something asks it.
+    pub(super) fn followed<'f>(
+        &mut self,
+        following: &'f OnceCell<Following<'t, 'a>>,
+    ) -> Option<&'f Following<'t, 'a>> {
+        let of = following.get_or_init(|| {
+            let mut following = Following::new(self.tree, self.scoped, self.each_of_units());
+            following.through();
+            following
+        });
+        if of.is_large || of.has_a_fault {
+            self.unstated.get_or_insert(match of.has_a_fault {
+                true => FAULT,
+                false => FOLLOWED,
+            });
+            return None;
+        }
+        Some(of)
+    }
+
     /// E-SAMMLUNG-08 at an `append` to a `Seq` (COLL-65), E-SAMMLUNG-06 at a `:key` over one (COLL-13).
-    pub(super) fn over_a_seq(&mut self) {
+    pub(super) fn over_a_seq(&mut self, following: &OnceCell<Following<'t, 'a>>) {
         let (tree, scoped) = (self.tree, self.scoped);
-        let is_one = |role: &Role| {
-            matches!(
-                role,
-                Role::Operation { of: Operation::Range | Operation::Bounded, .. }
-                    | Role::Miscalled {
-                        gives: crate::scope::Given::Of(Operation::Range | Operation::Bounded),
-                        ..
-                    }
-            )
-        };
-        if !scoped.roles.iter().any(is_one) {
+        if !makes_a_seq(scoped) {
             return;
         }
         // The collection, the line where it stands, and the finding there.
@@ -711,7 +830,7 @@ impl Checker<'_, '_> {
                     let args = args.first();
                     places.extend(args.map(|&k| (k, self.line(k), "E-SAMMLUNG-08")));
                 }
-                Role::Miscalled { gives: crate::scope::Given::Of(Operation::Append), .. } => {
+                Role::Miscalled { gives: Given::Of(Operation::Append), .. } => {
                     let args = tree.options_apart(&tree.children(id)[1..]);
                     let first = args.and_then(|(args, _)| args.first().copied());
                     places.extend(first.map(|k| (k, self.line(k), "E-SAMMLUNG-08")));
@@ -723,15 +842,9 @@ impl Checker<'_, '_> {
         if places.is_empty() {
             return;
         }
-        let mut following = Following::new(tree, scoped, self.each_of_units());
-        following.through();
-        if following.is_large || following.has_a_fault {
-            self.unstated.get_or_insert(match following.has_a_fault {
-                true => FAULT,
-                false => FOLLOWED,
-            });
+        let Some(following) = self.followed(following) else {
             return;
-        }
+        };
         for (collection, line, code) in places {
             let Some(passed) = following.passed(collection) else {
                 self.leave_open(FLOW);

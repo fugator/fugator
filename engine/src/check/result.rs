@@ -8,6 +8,7 @@
 //! findings; then with the types that these values have ([`Known`]). Where the second one finds more,
 //! the engine stops. It does so, too, where a program computes with rasters ([`super::raster`]).
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use super::types::{FLOAT, Types, UNIT};
@@ -151,7 +152,13 @@ impl Checker<'_, '_> {
         let of = |node: usize| Some(self.types.now(self.typ(node)) != UNIT);
         self.kinds = scope::kinds(self.tree, self.scoped, of);
         self.each_by_kind();
-        self.over_a_seq();
+        let following = OnceCell::new();
+        self.over_a_seq(&following);
+        self.in_gpu_bodies(&following);
+        self.pools_on_the_gpu();
+        self.pools_read_back();
+        self.resizes();
+        self.readings_past_a_lerp();
         self.aggregates_with_delegates();
     }
 

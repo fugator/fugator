@@ -91,6 +91,7 @@ use definitions::{Definitions, Meaning};
 use effect::Effects;
 use purity::Site;
 use gpu::GpuBody;
+pub(crate) use gpu::makes_a_collection;
 use shown::Shown;
 
 pub(crate) use collections::{Kinds, kinds};
