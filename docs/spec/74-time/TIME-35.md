@@ -36,13 +36,4 @@ Aus welchen Wörtern [[RAND-06]] sie mischt, sagt [[TIME-48]].
 ```python
 EQUAL.update(CALENDAR)
 ORDERED.update(CALENDAR)
-
-
-def moments_compared(original):
-    def apply(a, b):
-        return a < b if isinstance(a, tuple(CALENDAR.values())) and type(a) is type(b) else original(a, b)
-    return apply
-
-
-OPERATORS['<'] = lifted('<', 2, moments_compared(OPERATORS['<'][1]))
 ```
