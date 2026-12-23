@@ -101,6 +101,30 @@ Ebenso wenig, wenn es andere Formen sind, die der Swap umstellt; das `take` dane
    (- (let [n (+ (prev n 0) 10)] n) (let [n (+ (prev n 0) 1)] n)))
 ```
 
+Kommt die Zahl aus einem Operator, hängt sie von den Literalen in seinem Körper ab. Mehr nicht: Die beiden `let` daneben ordnet die Reihenfolge.
+
+```fuga clean value=-7,-16,-25,-16,-7
+(defop zwei [] -> Int (+ 1 1))
+(+ (count (take [1 2 3] (zwei)))
+   (- (let [n (+ (prev n 0) 1)] n) (let [n (+ (prev n 0) 10)] n)))
+;; === swap 3
+(defop zwei [] -> Int (+ 1 1))
+(+ (count (take [1 2 3] (zwei)))
+   (- (let [n (+ (prev n 0) 10)] n) (let [n (+ (prev n 0) 1)] n)))
+```
+
+Stehen sie dagegen in seinem Körper, ändern die 1 und die 10, wie viele Elemente `take` gibt:
+
+```fuga clean open=structure ticks=4
+(defop zahl [] -> Int
+  (- (let [n (+ (prev n 0) 10)] n) (let [n (+ (prev n 0) 1)] n)))
+(count (take [1 2 3] (zahl)))
+;; === swap 3
+(defop zahl [] -> Int
+  (- (let [n (+ (prev n 0) 1)] n) (let [n (+ (prev n 0) 10)] n)))
+(count (take [1 2 3] (zahl)))
+```
+
 Ruft ein `:key` einen Operator auf, bestimmt sein Körper den Schlüssel mit:
 
 ```fuga clean value=[1|2],[2|4],[3|6],[13|26],[23|46]
