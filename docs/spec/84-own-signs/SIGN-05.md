@@ -458,7 +458,7 @@ def own_call(head, args, node, t):
         if not found:
             t.give_up(no_sign(head, args, node, t), out)
         elif len(found) == 1 and not asked():             # else a type is a hole, or two definitions have the same types (SIGN-03)
-            t.facts.notes.setdefault('own-calls', {})[(node.path, written_items(node))] = found[0].name
+            t.facts.notes.setdefault('own-calls', {})[(node.path, len(up_to(node).items))] = found[0].name
             t.becomes(own_result(found[0], node, t), out, node)
         else:
             t.give_up(out)
@@ -478,12 +478,6 @@ def numbers_first(t):
     if first:
         waiting(t)
         numbers_first(t)
-
-
-def written_items(node):
-    """How many items the call has as it is written up to this step: (+ (+ a b) c) is the last step of (+ a b c) (LIB-04)."""
-    left = node.items[1]
-    return written_items(left) + 1 if is_call(left) and left.path == node.path else len(node.items)
 
 
 def no_sign(head, args, node, t):

@@ -174,7 +174,7 @@ def torn(node, facts):
     """The parts of an if, a when or a repeat that is not written as it must be: which of them is which, the repair says,
     but a step among them stands right (STEP-03)."""
     broken = node.path in facts.notes.get('apart', {}) or miscounted_when(node, facts)
-    return node.items[1:] if broken and node.items[0].text in ('if', 'when', 'repeat') else ()
+    return node.items[1:] if broken and head_of(node) in ('if', 'when', 'repeat') else ()
 
 
 def miscounted_when(node, facts):
