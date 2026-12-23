@@ -269,7 +269,7 @@ def aggregated_type(collection, node, t):
             t.becomes(seen(collection, t).args[0], out, node)
         else:
             element_of(collection, node, t, out)
-    t.soon(check, lambda: collection_kind_of(collection, t) is not None)
+    t.soon(check, lambda: shape(collection) is not None)
     return out
 
 
@@ -282,7 +282,7 @@ def aggregate_type(result, collection, node, t):
         whole = seen(collection, t)
         on_gpu = shape(whole) in ('Texture', 'Volume') or getattr(whole, 'name', '') == 'Pool' and pool_on_gpu(argument(node, 0), t)
         t.becomes(Con('GpuValue', (result,)) if on_gpu else result, out, node)
-    t.soon(check, lambda: collection_kind_of(collection, t) is not None)
+    t.soon(check, lambda: shape(collection) is not None)
     return out
 
 

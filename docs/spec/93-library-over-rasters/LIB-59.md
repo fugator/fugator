@@ -174,16 +174,17 @@ Der Gebrauch von `r` sagt, dass es ein Raster aus `Float` ist oder ein `Float`; 
   (f (f a)))
 ```
 
-Ist schon ein Raster dabei, steht fest, dass eines herauskommt, und der Mittelwert über `Bool` ist ein Befund ([[RASTER-84]]); wo auch der Parameter selbst dasteht, bleibt es offen:
-
-```fuga finding=E-TYP-09@2 size=2x1
-(let [a (fill (rel 1.0) 1.0)
-      f (fn [r] (mean (= r a) :else 2))]
-  1)
-```
+Auch wo der Parameter selbst daneben steht:
 
 ```fuga clean value=1 size=2x1
 (let [f (fn [r c] (texel (if c r (sin r)) (ivec2 0 0)))]
+  1)
+```
+
+Eine Sammlung kommt nie heraus, ob ein Raster oder ein Wert:
+
+```fuga finding=E-TYP-07@1 size=2x1
+(let [f (fn [r] (for-each [x (sin r)] x))]
   1)
 ```
 
