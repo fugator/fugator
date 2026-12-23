@@ -24,7 +24,9 @@ Fenced blocks in chapters and in the notes a chapter embeds:
                 file compiled under its own name and with its own line numbers
     ```pycon    a Python session, run as a doctest
     ```fuga     a Fuga program; the info string says what is expected:
-                clean (no finding), finding=CODE[@LINE][,CODE…], value=V[,V] (one per tick),
+                clean (no finding), finding=CODE[@LINE][,CODE…], value=V[,V] (one per tick,
+                _ for a tick without a value, ADR-0126), unfinished=LINE[,LINE…] (each hole and
+                each missing case of the program; without it the program must have none, ADR-0126),
                 open=ID (the model must answer "not determined" with this question; beside an error
                 under finding= the checker must stop there too, for such a program does not run, ADR-0110),
                 ticks=N (how long to run when value does not say it),

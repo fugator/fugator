@@ -5,7 +5,7 @@ title: "Umschreibungen zählen wie das, worauf sie umschreiben"
 status: decided
 decisions:
   - "[[ADR-0042]]"
-implementation: "kein eigener Code: Der Leser schreibt `(prev x s :reset c)` und `hold-when` aus ([[PREV-15]], [[REWRITE-03]]), und jede Regel sieht den Baum, für den sie stehen; `try` kennt das Modell nicht (Kasten `library` in [[20-expressions]])"
+implementation: "kein eigener Code: Der Leser schreibt `(prev x s :reset c)` und `hold-when` aus ([[PREV-15]], [[REWRITE-03]]), und jede Regel sieht den Baum, für den sie stehen; ebenso `try`, mit oder ohne `:hold` ([[FAIL-22]], [[FAIL-23]])"
 ---
 # PURE-02 Umschreibungen zählen wie das, worauf sie umschreiben
 

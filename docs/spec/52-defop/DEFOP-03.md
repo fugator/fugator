@@ -102,7 +102,7 @@ Ebenso, wenn das `(entered?)` im Körper des `defop` in einem Startwert steht un
 
 ## Modell
 
-Die Instanz ist der `defop`, an den Ort seines Aufrufs gelegt ([[20-expressions]], `AT`). Jede Zelle in ihrem Körper liegt deshalb in ihr, die eines Parameters an ihrem Ort.
+Die Instanz ist der `defop`, an den Ort seines Aufrufs gelegt ([[20-expressions]], `AT`). Jede Zelle in ihrem Körper liegt deshalb in ihr, die eines Parameters an ihrem Ort. Nur ein Aufruf im Körper einer Instanz desselben `defop` rechnet am Ort dieser Instanz weiter: Er ist Rekursion und hält nichts ([[PURE-29]]), und tausend ineinander lägen sonst an einem Ort aus tausend Teilen.
 
 ```python
 def instance(definition, call):

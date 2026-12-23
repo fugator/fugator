@@ -48,7 +48,8 @@ TOOLS = [{'name': name, 'description': says, 'annotations': {'readOnlyHint': Tru
           'inputSchema': {'type': 'object', 'properties': takes, 'required': [next(iter(takes))], 'additionalProperties': False}}
          for name, says, takes in (
     ('check', 'What the checker says to a Fuga program: "findings" with code, line and text, where "error" tells an error from a '
-     'hint, and "not_determined", the questions it stops at. The tool rule explains a code or a question.', {'program': PROGRAM}),
+     'hint, "unfinished", its holes and missing cases, "can_fail", the operators in which something can fail, and '
+     '"not_determined", the questions it stops at. The tool rule explains a code or a question.', {'program': PROGRAM}),
     ('run', 'Checks a Fuga program and, if it has no error, computes it: beside what check gives, "ticks" with the value and the '
      'effects of each tick, as Fuga writes them.',
      {'program': PROGRAM, 'ticks': {'type': 'integer', 'minimum': 1, 'maximum': TICKS, 'default': 4}}),

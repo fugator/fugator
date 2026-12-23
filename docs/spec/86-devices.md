@@ -244,7 +244,7 @@ AFTER.append(device_stops)
 ```
 
 > [!missing] device-entries
-> Ein `OscIn` und ein `Serial` ohne `:out` und ein `DmxOut` ohne `:in`. `kern.md` 1.4 nennt das eine Baustelle, keinen Fehler: Was sie liest, wartet ([[ADR-0124]], W5). Was eine Baustelle im Lauf tut, bringt das Paket „Löcher und Fehler“; bis dahin hält das Modell an.
+> Ein `OscIn` und ein `Serial` ohne `:out` und ein `DmxOut` ohne `:in`. `kern.md` 1.4 nennt das eine Baustelle, keinen Fehler: Was sie liest, wartet ([[ADR-0124]], W5). [[ADR-0125]] sagt nur, was ein Loch in einem Ausdruck tut ([[88-failure]]); welchen Typ ein Eintrag hat, den die Deklaration noch nicht nennt, sagt kein Satz, und das Modell hält an.
 
 ```fuga clean open=device-entries
 (OscIn sensor :port 9000)

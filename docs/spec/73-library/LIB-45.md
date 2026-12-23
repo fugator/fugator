@@ -10,7 +10,7 @@ decisions:
 
 > `(or-else o x)` ist der Wert in `o`, wenn `o` ein `Some` ist, und sonst `x`.
 
-Satz N45 zu P14 ([[ADR-0088]]). `x` wird als Argument immer gerechnet (kern 1.1); `or-else` über `Result` gehört zum Paket Fehler.
+Satz N45 zu P14 ([[ADR-0088]]). `x` wird als Argument immer gerechnet (kern 1.1); `or-else` über einem `Result` sagt [[FAIL-31]].
 
 ```fuga clean value=3
 (or-else (Some 3) 0)

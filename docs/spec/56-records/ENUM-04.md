@@ -6,7 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0063]]"
   - "[[ADR-0080]]"
-implementation: "`Some` und `None` bringt [[LIB-44]]; an `Ok` und `Err` halten `type_from` in [[54-types]] und `pattern_type` in [[58-match]] an `library` an"
+implementation: "`Some` und `None` bringt [[LIB-44]], `Ok` und `Err` [[88-failure]]"
 ---
 # ENUM-04 Ok, Err, Some, None
 

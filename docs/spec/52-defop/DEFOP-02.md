@@ -123,7 +123,7 @@ Was gilt, wo der Name eines `defop` noch eine andere Bedeutung hat, sagen [[LET-
 
 ## Modell
 
-Jeder `defop` auf oberster Ebene gibt seinem Namen einen Wert, bevor der Tick rechnet ([[TICK-01]]): einen Operator. Er kennt die Operatoren auf oberster Ebene, nicht den Ort seines Aufrufs. Wo er rechnet, sagt [[DEFOP-03]]. Gerechnet wird der Körper nach den Angaben ([[52-defop]]); bevor eine Instanz rechnet, fragt der Operator die späteren Kapitel, ob das Modell anhalten muss (`CALLING` in [[52-defop]]): [[53-purity]] zählt dort die Tiefe der Rekursion.
+Jeder `defop` auf oberster Ebene gibt seinem Namen einen Wert, bevor der Tick rechnet ([[TICK-01]]): einen Operator. Er kennt die Operatoren auf oberster Ebene, nicht den Ort seines Aufrufs. Wo er rechnet, sagt [[DEFOP-03]]. Gerechnet wird der Körper nach den Angaben ([[52-defop]]); bevor eine Instanz rechnet, fragt der Operator die späteren Kapitel, in welchem Lauf sie das tut (`CALLING` in [[52-defop]]): [[53-purity]] zählt dort die Tiefe der Rekursion. Ein Parameter `_` braucht keinen Wert (`unread`, [[DEFOP-36]]).
 
 ```python
 @dataclass
