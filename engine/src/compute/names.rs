@@ -6,7 +6,7 @@
 use super::{Task, Walk};
 use crate::column::Column;
 
-impl Walk<'_, '_> {
+impl Walk<'_, '_, '_> {
     /// The expression that a use of a name reads.
     pub(super) fn expression(&self, used: usize) -> usize {
         self.scoped.bindings[self.scoped.uses[used].binding].expression
@@ -27,7 +27,7 @@ impl Walk<'_, '_> {
         active: &[bool],
     ) -> Vec<Task> {
         let eager = bound.iter().filter(|&&k| self.scoped.eager[k]);
-        let nodes = eager.chain(body.last()).copied();
+        let nodes = eager.chain(body).copied();
         Task::each(instance, nodes, active)
     }
 

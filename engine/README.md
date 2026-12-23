@@ -17,14 +17,18 @@ the names of the library that compute with single numbers and `Bool` (`73-librar
 min max clamp abs sqrt floor ceil round fract floor-int ceil-int round-int int float mix`), `let`,
 `do` and the names they bind (`30-names`), `if` (`35-if`), `prev`, `reset-when`, `every-when`,
 `every`, `pulse-every` and `(entered?)` (`40-state`, `42-reset-when`, `44-every-when`,
-`46-entered`), and `defop` with its calls as far as said below (`52-defop`, `53-purity`). It checks
+`46-entered`), `defop` with its calls as far as said below (`52-defop`, `53-purity`), islands and
+their ports (`60-islands`, `61-ports`), effects (`62-effects`), Controls, triggers and the script
+of a block (`72-sources`), time (`74-time`), and ids, `hash` and `random` (`75-identity`). It checks
 them, gives the findings, and computes `main` for each tick
 (`20-expressions`, "Der Tick"); where `main` has no expression, a tick has no value (TICK-04). It
-computes a binding only where the value of `main` or a cell needs it (INCR-01), once in the tick.
+computes a binding only where the value of `main`, a cell or an effect needs it (INCR-01), once in
+the tick.
 It computes in columns with masks (ADR-0053 sentence 5); a program without `for-each` is a column
-of length 1. The warnings at run time (NUM-04, NUM-16, LIB-10, LIB-27) it does not give yet, and
-the model does not show them either.
+of length 1. The warnings at run time (NUM-04, NUM-16, TIME-08, TIME-14, LIB-10, LIB-27) it does
+not give yet, and the model does not show them either.
 
+What the library says by `<` and `=`, `> >= <= min max clamp`, takes times as well (TIME-06).
 Of the library it lacks what vectors, colours, `Option` and lists bring (LIB-30 on), also in the
 names above where such a value stands in them (LIB-33). `sin`, `exp`, `pow` and their like wait for
 the decision on their bits (NR-77), and `lerp` comes with `63-transitions` (#325); `mix`, which is
@@ -56,6 +60,19 @@ without state up to four calls of recursive operators in one another, which the 
 PURE-26 needs. A type of another part stops the program under that part. In a program with both
 `reset-when` and `every-when`, their hints follow the calls (RESET-05, EVERY-15).
 
+Each island has a clock (ISLAND-10, ISLAND-20 to ISLAND-23) and state of its own (ISLAND-19). A run
+takes the ticks of all islands in the order of their begin (ISLAND-01) and ends with the last tick
+of `main`. A message lies at its output until every island is past the tick that could read it; a
+tick finds by the clock what is delivered to it (ISLAND-03, ISLAND-08, ISLAND-32, ISLAND-33) and
+reads it as PORT-03 to PORT-09 say. The effects of a tick are the messages `main` sends to its
+outputs (EFFECT-01, PORT-32), in the order EFFECT-14 and EFFECT-15 name. `show` is an island at
+120 Hz (PORT-27) that sends what the faders and triggers do (SRC-09 to SRC-19). What happens there
+comes in with the recording (ADR-0053 sentence 5), also what a block says in its lines `;; @`
+(ADR-0091): `Recording::of_block` takes them up, and without it they are comments. A time is a
+whole number of units (TIME-01, TIME-02), and what `seconds` and `cycle` give is rounded once from
+the exact fraction (TIME-10, TIME-12). A call site (RAND-02) is found before the run, the way of
+calls to it in the tick.
+
 The engine keeps its own stack over the calls, so no program makes it recurse with them. It stops
 for `depth` at recursion that goes further (PURE-30), for `more instances than the engine counts`
 where a tick would hold more than 4096 instances or 4 194 304 places in their columns, for
@@ -71,8 +88,9 @@ Every other program it stops at. In this order:
    Where that error touches two lines and no rule says which one counts, such as a bracket of
    one line closed by another kind in a later one, the engine stops for `line of a reading
    error` instead: only the model's code chooses there (`AGENTS.md` rule 26; the question is #330).
-3. A block of modules (`;; ---`) stops for `modules`, a block with a script (`;; @`) for `sources`,
-   and a name or field path with a `/` in it, other than the operator `/`, for `modules` again.
+3. A block of modules (`;; ---`) stops for `modules`, a recording with a line that ADR-0091 does not
+   allow in a script for `no line of a script`, where the model cannot run the block either, and a
+   name or field path with a `/` in it, other than the operator `/`, for `modules` again.
 4. A leaf that begins, maybe after a minus sign, with a character that Unicode 14.0 does not know or
    that cannot be seen stops it for `unicode`: the model does not know there whether it is a digit
    (box `unicode` of `10-reading`), as it asks the tables of its Python, and Python 3.11 has those
@@ -137,6 +155,14 @@ Every other program it stops at. In this order:
    - `findings on names`: how many findings a name bound more than twice gives, which binding a
      use of a name bound twice means, and whether anything is checked in a form not written as
      one (#357);
+   - `type at a port`: what a port reads has the type of the port (PORT-17), but the model of
+     `spec-commit` does not know it when it checks, so it finds an error only where a tick
+     computes it, or not at all. The engine stops where the types of the ports would show an error
+     or make another number of a literal, and where a Control without a `:default` gets a value
+     of another type than its first reader has under `:init`. #356 and #388 bring the types and
+     the answers of Johannes on them;
+   - `function as a message`: a `send` whose value is a function, for which no rule gives a
+     finding (#434);
    - `more findings than the engine counts`: more than 10 000 findings of states in start values
      (PURE-09).
 7. Without an error it is computed. It stops where the program is not determined: for `non-finite`
@@ -148,7 +174,18 @@ Every other program it stops at. In this order:
    written in the text, and for `NR-93` where the value of `main` is a function. And it stops
    for `literal beyond Float` at a literal of type `Float` without a point that rounds to infinity: NUM-10 makes the program
    undetermined, but the model gives values there, as its check looks only at literals with a point
-   (#363).
+   (#363). It stops for `tick-rate beyond binary32` where the reciprocal of ISLAND-30 is no number a
+   `Float` can hold (NUM-02), as at `:tick 165`, because the model gives it in 64 bits (#452).
+
+Islands, ports, sources, time and ids add the boxes of their chapters, each a place where the model
+is not determined: `signatures`, `outputs`, `emit-hint`, `builtin-targets` and `effect-purity` at
+effects; `cluster`, `offline`, `time-values`, `rates` and `island-rasters` at the head of an island
+and at its time; `sources` and `show-engine` at devices and at what the show sends; `event-ids` and
+`call-sites` at ids; and the questions NR-68, NR-69, NR-73, NR-74, NR-75, NR-76 and NR-86. Where
+the program has an error as well, the engine gives the findings it is sure of beside the reason. Its
+own limits are `faster clocks than the engine counts`, `later events than the engine counts`,
+`longer times than the engine counts`, `more events than an Int counts` and `more messages than the
+engine keeps`, at more than 1 048 576 on their way.
 
 Every reason at which the model gives values or reports an error among the programs compared
 stands in `conformance/stops.txt` with the issue that brings its part or asks its question; a line
@@ -157,16 +194,28 @@ there although the model is not determined at what they name, because it reports
 in the program: `maps` and `call without a name` (#346), as in `1 (1 2)`, `holes` and
 `field path without a name` (#346), beside a `_` or such a field path, `swap` (#325), `rewrites`,
 as in `(let [a (+ true 1)] (prev 1 2 3))`, where no sentence says that the error comes before the
-box, and `NR-88`, as in `(+ (pulse-every 0) 1)` (both #362). Most of these programs are broken ones
-(`conformance/README.md`). Five reasons stand nowhere, although outside the compared programs the
-engine meets them where the model gives a verdict: `literal beyond Float` (#363), where the model
-gives values, `more findings than the engine counts`, `capital and small letters` (#454),
-`findings on calls of the library` (#440), and `unicode`, only where a newer Python than 3.11 runs
-the model and knows the character, which needs no issue as long as `.github/workflows/engine.yml`
-judges with 3.11. `NR-93`, `depth`, `fn-flow` and `instances` have no line, as the model is not
-determined at them among the programs compared, and neither have the limits of the engine. The stops
-at `non-finite` in a binding nobody needs that holds a `reset-when` with `(entered?)` in its body,
-or a `prev` in a branch that never runs, are what #377 asks (INCR-01, INCR-27).
+box, and `NR-88`, as in `(+ (pulse-every 0) 1)` (both #362). `type at a port` (#356, #388) stands
+there for a port whose type is no type, as in `(x nt :from a)`. Most of these programs are broken
+ones (`conformance/README.md`).
+
+Some reasons stand nowhere, although outside the compared programs the engine meets them where the
+model gives a verdict:
+
+- `literal beyond Float` (#363), where the model gives values, and `more findings than the engine
+  counts`;
+- `capital and small letters` (#454) and `findings on calls of the library` (#440);
+- `unicode`, only where a newer Python than 3.11 runs the model and knows the character, which needs
+  no issue as long as `.github/workflows/engine.yml` judges with 3.11;
+- `function as a message` (#434);
+- `no line of a script`, where the model gives a verdict only if it never comes to the script;
+- `signatures` (#356), at a script that sends a number without a point to a `Float`, and at an
+  output of `main` that also gets a message read from an output of `main` or from a Control, as in
+  `(send (count (port main q :read :all)) -> q) (send (port main q :init 2) -> q)`.
+
+`NR-93`, `depth`, `fn-flow` and `instances` have no line, as the model is not determined at them
+among the programs compared, and neither have the limits of the engine. The stops at `non-finite`
+in a binding nobody needs that holds a `reset-when` with `(entered?)` in its body, or a `prev` in a
+branch that never runs, are what #377 asks (INCR-01, INCR-27).
 
 ```
 Cargo.toml            the workspace: the engine and its comparison; no crate from outside this
@@ -195,6 +244,11 @@ src/column.rs         columns of values with their masks
 src/compute/          one tick: a column for each expression, the instances of the calls and their
                       cells
 src/arithmetic.rs     Int in 32 bits, wrapping, and the way from a Float to one
+src/island.rs         the clocks of the islands and the run of all of them beside each other
+src/port.rs           the outputs, their messages and what a tick reads of them
+src/source.rs         Controls, triggers, devices and the script: what `show` sends
+src/effect.rs, src/time.rs, src/identity.rs
+                      what the three folders share of effects, of times and of ids and `random`
 src/main.rs           fugator run PROGRAM [--ticks N]
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30)
 conformance/          the comparison with the model, on whole and on broken programs, and the list of
@@ -217,14 +271,21 @@ same name in all three:
 | `renew.rs` | `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)` | x | x | x |
 | `function.rs` | `fn` and the calls of its value | x | x | x |
 | `defop.rs` | definitions, signatures and calls | x | x | x |
+| `effect.rs` | `send`, `emit`, `output`, `(nothing)`, `when` | x | x | x |
+| `island.rs` | `defisland` and the words of its head | x | x | |
+| `port.rs` | `port`, `:in`, `:out`, events and their `count` | x | x | x |
+| `source.rs` | `Control`, `Trigger`, `Pen`, `control`, `fired?` | x | x | |
+| `time.rs` | `now`, `tick-dt`, `tick-rate`, `seconds`, `cycle`, sums of times | x | x | x |
+| `identity.rs` | `random`, `new-id`, `id-of`, `hash`, `hash-float` | x | x | x |
 
 Beside them, `scope/purity.rs` finds where state arises over the calls and `scope/eager.rs` which
 bindings are computed though nobody reads them; `check/types.rs` holds the types and
 `check/later.rs` what can only be told once they are known; `compute/instances.rs` holds the
 instances of the calls and `compute/cells.rs` the state between two ticks.
 
-Every tick comes through a recording of what came in (`Recording`), even while nothing but the
-clock comes in, so that a run can be computed again from it (ADR-0053 sentence 5).
+Every tick comes through a recording of what came in (`Recording`), beside the clock what a script
+says happens at the Controls, triggers and open inputs, so that a run can be computed again from it
+(ADR-0053 sentence 5).
 
 ## Where a new part of the language goes
 

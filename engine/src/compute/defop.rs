@@ -6,7 +6,7 @@ use super::instances::Callee;
 use super::{Task, Walk};
 use crate::column::Code;
 
-impl Walk<'_, '_> {
+impl Walk<'_, '_, '_> {
     /// A call begins once the arguments that are written are computed.
     pub(super) fn begin_call(
         &mut self,
@@ -16,7 +16,7 @@ impl Walk<'_, '_> {
         (branch, reader): (Option<usize>, Option<usize>),
         active: &[bool],
     ) -> Result<bool, &'static str> {
-        let (instance, _) = at;
+        let (instance, id) = at;
         let missing = |k: usize| !self.scoped.is_default(k) && self.column((instance, k)).is_none();
         if args.iter().any(|&k| missing(k)) {
             return Ok(false);
@@ -27,6 +27,7 @@ impl Walk<'_, '_> {
             around: None,
             branch,
             reader,
+            slower: self.slower(instance, id),
         };
         self.begin_instance(at, callee, args, active)?;
         Ok(true)

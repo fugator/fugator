@@ -1,7 +1,7 @@
 //! Calls of the eight operators (`20-expressions`): what each takes and gives (NUM-05 to NUM-07,
 //! NUM-13, NUM-14, LIB-04, LIB-08, TYPE-04, DEFOP-34).
 
-use super::later::Later;
+use super::later::{Later, Waiting};
 use super::types::{Number, Type};
 use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN, span, within};
 use crate::op::Op;
@@ -76,7 +76,13 @@ impl Checker<'_, '_> {
         };
         let before = (self.faults.len(), self.torn.len());
         let anchors: Vec<Option<Number>> = args.iter().map(|arg| arg.anchor).collect();
+        let units = known.iter().filter(|&&t| t == Type::Unit).count();
         let given = self.typed_or_later(op, line, known, &anchors);
+        // Where a name stands beside a value without `=`, the model finds that, too: what follows
+        // from the first finding, no rule says.
+        if op == Op::Equal && units == 1 && args.iter().any(|arg| arg.names.is_some()) {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
         if (self.faults.len(), self.torn.len()) != before && !same_line {
             self.unstated(LINE_OF_A_FINDING);
         }
@@ -91,6 +97,10 @@ impl Checker<'_, '_> {
             Op::Library(head) => return self.library_result(head, args),
             Op::Modulo => Type::Number(self.numbers.group(Some(Number::Int))),
             Op::Less | Op::Equal | Op::Not => Type::Bool,
+            _ if self.has_times(args) => {
+                let of: Vec<_> = args.iter().map(|arg| arg.any_type()).collect();
+                return self.fold_times(op, &of).ok().and_then(|(of, _)| of);
+            }
             Op::Add | Op::Subtract | Op::Multiply | Op::Divide => {
                 let mut number = None;
                 for arg in args {
@@ -115,6 +125,11 @@ impl Checker<'_, '_> {
         if let Op::Library(head) = op {
             return self.library_fits(head, args);
         }
+        let arithmetic = matches!(op, Op::Add | Op::Subtract | Op::Multiply | Op::Divide);
+        if arithmetic && self.has_times(args) {
+            let of: Vec<_> = args.iter().map(|arg| arg.any_type()).collect();
+            return self.fold_times(op, &of).is_ok();
+        }
         let mut first = None;
         let mut fixed = (op == Op::Modulo).then_some(Number::Int);
         args.iter().filter_map(|arg| arg.any_type()).all(|arg| {
@@ -125,7 +140,8 @@ impl Checker<'_, '_> {
             if op == Op::Not {
                 return arg == Type::Bool;
             }
-            if op != Op::Equal && !matches!(arg, Type::Number(_)) {
+            let compared = op == Op::Equal || op == Op::Less && arg.is_time();
+            if !compared && !matches!(arg, Type::Number(_)) {
                 return false;
             }
             match (*first.get_or_insert(arg), arg) {
@@ -136,6 +152,13 @@ impl Checker<'_, '_> {
                 (a, b) => self.can_be_one(a, b),
             }
         })
+    }
+
+    /// Whether one of the arguments is a time.
+    pub(super) fn has_times(&mut self, args: &[Given]) -> bool {
+        args.iter()
+            .filter_map(|arg| arg.any_type())
+            .any(|of| self.types.now(of).is_time())
     }
 
     /// Makes two groups of numbers one. Where they are of two types, that is `E-TYP-09` if each
@@ -155,7 +178,8 @@ impl Checker<'_, '_> {
 
     /// A call with the right number of arguments, each with a type, some of which nothing may
     /// have fixed yet. `not` takes a `Bool`, `mod` two `Int`, `=` and `<` two values of one type;
-    /// `+ - * /` wait, as more than the numbers have them.
+    /// `+ - * /` wait, as more than the numbers have them; a wrong pair before the first argument
+    /// that waits is one whatever that becomes (FN-09).
     pub(super) fn typed_or_later(
         &mut self,
         op: Op,
@@ -197,15 +221,27 @@ impl Checker<'_, '_> {
                 return Given::Typed(Type::Bool);
             }
             Op::Add | Op::Subtract | Op::Multiply | Op::Divide if open => {
-                if args
+                let other = |t: &Type| !matches!(t, Type::Var(_) | Type::Number(_)) && !t.is_time();
+                let known = args.iter().position(|t| matches!(t, Type::Var(_)));
+                let known: Vec<_> = args[..known.unwrap_or(0)]
                     .iter()
-                    .any(|t| !matches!(t, Type::Var(_) | Type::Number(_)))
+                    .copied()
+                    .map(Some)
+                    .collect();
+                let times = known.iter().flatten().any(|t| t.is_time());
+                if args.iter().any(other)
+                    || times && known.len() > 1 && self.fold_times(op, &known).is_err()
                 {
                     self.fault("E-TYP-09", line);
                     return Given::Spoiled(None);
                 }
                 let result = self.types.var(line);
-                self.later.push(Later::Arithmetic { args, result, line });
+                self.later.push(Later::Arithmetic {
+                    call: Waiting::Operator(op),
+                    args,
+                    result,
+                    line,
+                });
                 return Given::Typed(result);
             }
             _ => {}
@@ -217,6 +253,11 @@ impl Checker<'_, '_> {
     fn typed(&mut self, op: Op, line: u32, args: &[Type], anchors: &[Option<Number>]) -> Given {
         match op {
             Op::Library(_) => unreachable!("library_call takes it"),
+            Op::Add | Op::Subtract | Op::Multiply | Op::Divide
+                if args.iter().any(|t| t.is_time()) =>
+            {
+                self.over_times(op, line, args)
+            }
             // Two numbers of one type (NUM-05, NUM-06, NUM-07), more of them from the left
             // (LIB-04), one for the negation (LIB-08).
             Op::Add | Op::Subtract | Op::Multiply | Op::Divide => {
@@ -270,9 +311,16 @@ impl Checker<'_, '_> {
                         self.join(line, a, b, anchors.iter().all(Option::is_some));
                     }
                     (a, b) if a == b => {
-                        // What `<` does at another type than a number, only the library says.
-                        if op == Op::Less {
+                        // Two times are ordered (TIME-06). What `<` does at another type than a
+                        // number, only the library says.
+                        // With an `Id` there is nothing to compute (ID-01).
+                        if op == Op::Less && a == Type::Id {
+                            self.fault("E-TYP-09", line);
+                        } else if op == Op::Less && !a.is_time() {
                             self.open = Some(LIBRARY);
+                        } else if matches!(a, Type::Unit | Type::Events(_)) {
+                            // `Unit` has no `=` (IFACE-01), and no rule gives events one.
+                            self.fault("E-TYP-12", line);
                         }
                     }
                     _ => self.fault("E-TYP-09", line),
