@@ -85,9 +85,10 @@ Steht der Operator selbst als Funktion da ([[FN-16]]), verfolgt das Modell seine
 
 ```python
 def arguments_of(b, side):
-    """What each call gives a parameter of a defop; None for any other binding, and where the operator stands as a function."""
+    """What each call gives a parameter of a defop; None for any other binding, such as the name of the defop (which has no
+    index), and where the operator stands as a function."""
     form, facts = side.nodes[b.place], side.facts
-    if head_of(form) != 'defop' or any(d.path == b.place for u, d in bare_operator_names(facts)):
+    if head_of(form) != 'defop' or b.index is None or any(d.path == b.place for u, d in bare_operator_names(facts)):
         return None
     first, named = param_parts(defop_parts(form)[1])
     calls = [side.nodes[c.path].items[1:] for c, d in operator_calls(facts) if d.path == b.place]

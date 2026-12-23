@@ -53,6 +53,16 @@ Das Modell verfolgt, woher ein Wert an einer solchen Stelle kommt, durch die Nam
      (sum (for-each [x (take xs 2) :key x] (let [n (+ (prev n 0) 160)] n)))))
 ```
 
+Ebenso, wenn ein `:key` einen Operator aufruft, denn sein Körper bestimmt den Schlüssel mit:
+
+```fuga clean value=[1|2],[2|4],[3|6],[13|26],[23|46]
+(defop doppelt [(x Int)] -> Int (* 2 x))
+(for-each [x [1 2] :key (doppelt x)] (let [n (+ (prev n 0) x)] n))
+;; === swap 3
+(defop doppelt [(x Int)] -> Int (* 2 x))
+(for-each [x [1 2] :key (doppelt x)] (let [n (+ (prev n 0) (* 10 x))] n))
+```
+
 Eine Bedingung um eine Zelle ist kein solcher Weg: „Ein Bool-Literal als Bedingung eines `if` ist keine Strukturstelle (beide Zweige sind übersetzt)“ (`nd-abschluss.md`, 03.12.2026, aus NF Schritt 3, Punkt 5). Die beiden `if` sehen ohne ihre Literale gleich aus, und es gilt die Reihenfolge:
 
 ```fuga clean value=1,2,3,-1,-2
