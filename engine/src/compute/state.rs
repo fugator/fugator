@@ -6,7 +6,7 @@ use super::instances::Lanes;
 use super::{Task, Walk};
 use crate::column::{Column, Data};
 use crate::effect::SIGNATURES;
-use crate::scope::Target;
+use crate::scope::{Role, Target};
 
 impl Walk<'_, '_, '_> {
     /// The place of the cell that a `prev` on this name reads, at the leaf of the name, and the
@@ -64,7 +64,7 @@ impl Walk<'_, '_, '_> {
         target: Target,
         start: Option<usize>,
         active: &[bool],
-    ) -> Result<Column, &'static str> {
+    ) -> Column {
         let (instance, _) = at;
         // Behind a name can stand the fields of what its cell holds.
         let mut path = None;
@@ -81,8 +81,7 @@ impl Walk<'_, '_, '_> {
         };
         let start = start.expect("the checker passes no prev without a start value");
         let start = self.column((instance, start));
-        Ok(match self.cell(&place) {
-            Some(cell) if matches!(cell.data, Data::Events(_)) => return Err(SIGNATURES),
+        match self.cell(&place) {
             Some(mut cell) => {
                 if let Some(path) = path {
                     let fields = path.split('.').skip(1);
@@ -94,6 +93,22 @@ impl Walk<'_, '_, '_> {
                 Column::select(&cell.active, Some(&cell), start, active)
             }
             None => start.expect("computed before").clone(),
-        })
+        }
+    }
+
+    /// At the start of a tick no cell that a `prev` reads, whether it runs or not, may hold events of an
+    /// earlier one (PREV-13), which the types do not show everywhere.
+    pub(super) fn no_events_from_before(&self) -> Result<(), &'static str> {
+        let holds = |(&(_, node), cell): (&Key, &Column)| {
+            let is_read = || match self.scoped.roles[node] {
+                Role::Prev { .. } => true,
+                _ => self.scoped.is_read_back(node),
+            };
+            matches!(cell.data, Data::Events(_)) && cell.active.contains(&true) && is_read()
+        };
+        match self.cells.values.iter().any(holds) {
+            true => Err(SIGNATURES),
+            false => Ok(()),
+        }
     }
 }

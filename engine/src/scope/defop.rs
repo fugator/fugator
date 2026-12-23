@@ -195,6 +195,9 @@ pub(crate) struct Defop {
     pub(crate) reads: bool,
     /// The circle of calls and bare names it lies on, if it is recursive (PURE-25).
     pub(crate) circle: Option<usize>,
+    /// Its calls count for the depth (PURE-31): it lies on such a circle, or on one through a method,
+    /// which leads to that of each instance.
+    pub(crate) is_counted: bool,
     /// A call of it stands in a branch, which may rest.
     pub(super) rests: bool,
 }
@@ -226,6 +229,7 @@ impl Defop {
             has_cells: false,
             reads: false,
             circle: None,
+            is_counted: false,
             rests: false,
         }
     }

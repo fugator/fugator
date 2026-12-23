@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::effect::Place;
 use super::names::circles;
-use super::{Context, Role, Scoped, Target, Walk, name_before};
+use super::{Context, Defop, Role, Scoped, Target, Walk, name_before};
 
 /// The reason to stop where there would be more findings than the engine counts: each place has its own
 /// (PURE-09), so their number can grow with the square of the depth.
@@ -264,9 +264,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// The `defop` in whose body or defaults a node lies, if it lies in one.
     pub(super) fn lies_in(&self, node: usize) -> Option<usize> {
-        let after = self.out.defops.partition_point(|d| d.node < node);
-        let defop = after.checked_sub(1)?;
-        (node < self.out.ends[self.out.defops[defop].node]).then_some(defop)
+        self.out.defop_around(node)
     }
 
     /// Which `defop` lies on a circle of calls (PURE-25), which has state (DEFOP-19) and which reads
@@ -293,7 +291,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
             }
         }
-        let every: Vec<Vec<usize>> = named
+        let mut every: Vec<Vec<usize>> = named
             .iter()
             .map(|of| of.iter().map(|to| to.defop).collect())
             .collect();
@@ -313,10 +311,24 @@ impl<'t, 'a> Walk<'t, 'a> {
             (defop.circle, defop.stateful) = (circle, stateful[of]);
             (defop.reads, defop.has_cells) = (reads[of], cells[of]);
         }
+        for (of, next) in every.iter_mut().enumerate() {
+            next.extend(self.defined_methods(of));
+        }
+        for (of, circle) in circles(&every).into_iter().enumerate() {
+            self.out.defops[of].is_counted = circle.is_some();
+        }
         let mut defops = self.out.defops.iter().zip(calls);
         if defops.any(|(of, calls)| of.stateful && calls > 1 && of.rests) {
             self.open(INSTANCES);
         }
+    }
+
+    /// The method of each instance that a method of an interface may stand for.
+    fn defined_methods(&self, method: usize) -> impl Iterator<Item = usize> {
+        let name = |defop: &Defop| self.tree.head(defop.node);
+        let defops = &self.out.defops;
+        let of = defops[method].method.and(name(&defops[method]));
+        (0..defops.len()).filter(move |&k| of.is_some() && defops[k].free && name(&defops[k]) == of)
     }
 
     /// Whether a branch or the body of a `for-each` lies between a `defop` and a place in it.

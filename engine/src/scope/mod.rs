@@ -84,8 +84,9 @@ use crate::port::Outside;
 use crate::read::{Bracket, Item, Tree};
 use crate::reading::Reading;
 use crate::time::{Moment, Timed};
+use crate::check::NON_FINITE;
 use crate::{Finding, Size};
-use definitions::Definitions;
+use definitions::{Definitions, Meaning};
 use effect::Effects;
 use purity::Site;
 use raster::GpuBody;
@@ -652,6 +653,29 @@ impl Scoped {
         self.open.get_or_insert(reason);
     }
 
+    /// The `defop` in whose body or defaults a node lies, if it lies in one.
+    pub(crate) fn defop_around(&self, node: usize) -> Option<usize> {
+        let after = self.defops.partition_point(|d| d.node < node);
+        let defop = after.checked_sub(1)?;
+        (node < self.ends[self.defops[defop].node]).then_some(defop)
+    }
+
+    /// Whether a `prev` looks back at the name at this leaf.
+    pub(crate) fn is_read_back(&self, name: usize) -> bool {
+        self.roles.iter().any(|role| match role {
+            Role::Prev { target: Target::Name(used), .. } => {
+                self.bindings[self.uses[*used].binding].name == name
+            }
+            _ => false,
+        })
+    }
+
+    /// Whether a node lies in a `defop` or a method whose calls count for the depth.
+    pub(crate) fn is_in_a_circle(&self, node: usize) -> bool {
+        let of = self.defop_around(node);
+        of.is_some_and(|defop| self.defops[defop].is_counted)
+    }
+
     /// The nodes with such a role, in reading order.
     pub(crate) fn all(&self, wanted: impl Fn(&Role) -> bool) -> Vec<usize> {
         let nodes = 0..self.roles.len();
@@ -917,6 +941,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             // A definition hides what is built in and what the library names (DEFOP-08, MOD-30).
             if let Some(&meaning) = self.definitions.meanings.get(head) {
+                // What the declaration of a record or a case means, no rule says (REC-15).
+                let is_top = tree.tops().binary_search(&node).is_ok();
+                if matches!(meaning, Meaning::Builder(_)) && is_top && unknown::declares(tree, node) {
+                    self.open(part::LIBRARY);
+                }
                 return self.meant(node, meaning, children, context);
             }
             if module::is_prefixed(head) {
@@ -1011,7 +1040,12 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.found("E-BLATT-01", self.line(node));
                 return self.apart(node, &[], context);
             }
-            _ => {
+            kind => {
+                // One without a point is a `Float` only by its type (NUM-10).
+                let is_a_float = kind == Kind::Number && text.contains('.');
+                if is_a_float && !text.parse::<f32>().is_ok_and(f32::is_finite) {
+                    self.open(NON_FINITE);
+                }
                 self.out.roles[node] = Role::Literal;
                 return self.out.order.push(node);
             }

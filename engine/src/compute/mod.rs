@@ -258,6 +258,7 @@ pub(crate) fn tick(
         texels: 0,
         aggregates: RefCell::default(),
     };
+    walk.no_events_from_before()?;
     walk.walk(roots)?;
     let is_an_island = matches!(walk.turn.owner, Owner::Island(_));
     let last = roots.last().filter(|_| !is_an_island);
@@ -568,7 +569,7 @@ impl<'t> Walk<'t, '_, '_> {
                 delay,
             } => {
                 let column = match *delay {
-                    None => self.compute_prev(at, *target, *start, &active)?,
+                    None => self.compute_prev(at, *target, *start, &active),
                     Some(delay) => self.compute_readback(at, *target, *start, delay, &active)?,
                 };
                 // Also what its cell has gathered in the ticks before.
