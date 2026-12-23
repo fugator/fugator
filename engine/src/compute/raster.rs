@@ -360,7 +360,11 @@ impl<'t> Walk<'t, '_, '_> {
                 });
                 let given = given.collect();
                 let (base, types) = self.operator_at(at, defop)?;
-                // Without state it reads no context either (GPU-31, RASTER-14).
+                // Each texel is of the lane that the raster has (RASTER-26).
+                let slower = self.slower(at.0, at.1);
+                let slower =
+                    slower.map(|(every, of)| (every, vec![of[current.lane]; lanes].into()));
+                // Without state it reads no other context (GPU-31, RASTER-14).
                 let callee = Callee {
                     base,
                     types,
@@ -368,7 +372,7 @@ impl<'t> Walk<'t, '_, '_> {
                     around: None,
                     branch: None,
                     reader: None,
-                    slower: None,
+                    slower,
                 };
                 (callee, given)
             }

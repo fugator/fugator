@@ -234,3 +234,4 @@
 ["(let [w (prev true false)] [(generate (vox 2 1 1) (fn [p] p.uvw.x)) (reset-when w (generate (vox 2 1 1) (fn [p] 2.5)))])", "a raster in a list beside one that the text does not show (#361)"]
 ["(let [a (generate (vox 2 1 1) (fn [p] 2.5))] [(do a)])", "such a raster alone in its list (#361)"]
 ["(range (all (generate (vox 2 1 1) (fn [p] true))))", "an all over a raster as a number of elements: on the GPU, and a Bool to the model (GPU-27, #361)"]
+["(defop f [(x Float)] -> Float (+ x (seconds tick-dt)))\n(let [n (+ (prev n 0) 1)] (every-when (= (mod n 2) 0) (f (generate (vox 2 1 1) (fn [p] p.uvw.x)))))", "the engine gave a lifted defop the span of the tick instead of that since the last run (EVERY-07)"]
