@@ -14,8 +14,11 @@
 //! - [`collections`]: lists, pools and the operations over them (`64-collections`);
 //! - [`each`]: `for-each` (`48-for-each`);
 //! - [`defop`]: definitions and their calls (`52-defop`);
-//! - [`raster`]: `rel`, `vox`, `size-of`, `generate` and `select`, what is lifted over rasters, and
-//!   what the GPU does not compute (`67-rasters`, `66-gpu`);
+//! - [`raster`]: `rel`, `vox`, `size-of`, `generate` and `select`, and what is lifted over rasters
+//!   (`67-rasters`);
+//! - [`on_the_gpu`]: what is found in a GPU body, and [`looped`] what a loop there makes of the
+//!   texels it reads (`66-gpu`);
+//! - [`readback`]: `readback` (`66-gpu`);
 //! - [`interface`]: type variables and the interfaces they need (`59-interfaces`);
 //! - [`record`]: what builds a record or an enum, field paths and `with` (`56-records`);
 //! - [`matching`]: `match` (`58-match`);
@@ -24,6 +27,7 @@
 //! - [`source`]: Controls, triggers and `fired?` (`72-sources`);
 //! - [`time`]: times, `seconds` and `cycle` (`74-time`);
 //! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
+//! - [`swap`]: the types that a swap compares (`69-swap`);
 //! - [`unknown`]: the type of what nobody knows (TYPE-06, TYPE-07, TYPE-13);
 //! - [`types`]: the types themselves, and how two become one;
 //! - [`later`]: what can only be told once every type that is fixed is known.
@@ -77,15 +81,21 @@ mod island;
 mod later;
 mod library;
 mod literal;
+mod looped;
 mod matching;
 mod names;
+mod on_the_gpu;
 mod operators;
 mod port;
 mod raster;
+mod readback;
+mod reading;
 mod record;
 mod renew;
 mod source;
 mod state;
+mod stored;
+mod swap;
 mod time;
 mod types;
 mod unknown;
@@ -93,6 +103,8 @@ mod unknown;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::Finding;
+use crate::collection::Operation;
+use crate::library::Vector;
 use crate::port::Element;
 use crate::read::{Item, Tree};
 use crate::scope::{
@@ -111,6 +123,8 @@ use unknown::Reading;
 pub(crate) use literal::NON_FINITE;
 pub(crate) use port::check;
 pub(crate) use renew::RENEWED;
+pub(crate) use state::PREV_OF_A_FIELD;
+pub(crate) use swap::Written;
 pub(crate) use types::LARGE_TYPES;
 
 /// The reason to stop where no rule says how many findings there are.
@@ -136,6 +150,8 @@ pub(crate) struct Checked {
     pub(crate) unstated: Option<&'static str>,
     /// Why the program cannot be computed although it has no error.
     pub(crate) open: Option<&'static str>,
+    /// It has findings that the model may not have given before the box at which it stops.
+    pub(crate) withheld: bool,
     pub(crate) typed: Typed,
     /// Whether it left out the type of a call that the model may not see: what stands around it
     /// has then not got its type from there.
@@ -144,6 +160,13 @@ pub(crate) struct Checked {
     sent: HashMap<usize, (Element, bool)>,
     /// For each output of the program the type of its values, and whether the model sees it.
     pub(crate) elements: Vec<(Element, bool)>,
+    /// Where another version of the program follows or comes before, the types of the values that
+    /// cells can hold, by the nodes that give them ([`swap`]).
+    pub(crate) held: HashMap<usize, Written>,
+    /// The nodes of those values that lie on the GPU, or hold others that do.
+    pub(crate) held_on_the_gpu: HashSet<usize>,
+    /// The same as far as the model sees them, where that can be less ([`port`]).
+    pub(crate) seen: Option<HashMap<usize, Written>>,
 }
 
 /// What a tick needs to know of the types.
@@ -157,6 +180,26 @@ pub(crate) struct Typed {
     pub(crate) fixed: HashMap<usize, Vec<Declared>>,
     /// The `for-each` that give `Unit`, as their bodies do (EFFECT-05).
     pub(crate) units: HashSet<usize>,
+    /// The last expression of `main` and those that are sent, where the value is one on the GPU
+    /// (RASTER-33).
+    pub(crate) on_the_gpu: HashSet<usize>,
+    /// Every `readback` that reads a value of no dimension on the GPU with the type of its start value
+    /// (GPU-51).
+    pub(crate) readbacks: HashSet<usize>,
+    /// The `sum` that nothing is computed for where the collection is empty
+    /// (`Checker::sums_on_the_gpu`).
+    pub(crate) sums_on_the_gpu: HashSet<usize>,
+    /// Where the program has a GPU body, the type of each expression that a name reads, and of each
+    /// `prev`, if a signature can name it and it holds other values.
+    pub(crate) outside: HashMap<usize, FromOutside>,
+}
+
+/// A type whose values a kernel can get from outside.
+#[derive(PartialEq)]
+pub(crate) enum FromOutside {
+    Of(Declared),
+    /// A list of vectors, which a definition cannot name yet.
+    Vectors(Vector),
 }
 
 /// What the checker knows of an expression.
@@ -280,6 +323,9 @@ struct Checker<'t, 'a> {
     numbers: Numbers,
     /// What can only be told once every type that is fixed is known.
     later: Vec<Later>,
+    /// The loops in GPU bodies whose value is a number or a `Bool` for the checker, though a step gives
+    /// a value on the GPU ([`looped`]).
+    texel_loops: Vec<usize>,
     /// The field paths and `with` over a value whose type nothing fixes.
     unsettled: Vec<usize>,
     /// The `prev` with a start value, in the order they are checked.
@@ -294,8 +340,15 @@ struct Checker<'t, 'a> {
     /// The parameters of the `fn` that a `generate` computes with, each with the dimensions of
     /// the place it gets.
     places: HashMap<usize, Dimensions>,
+    /// For each parameter of a `fn` that is written as the argument of an operation, which argument of
+    /// that gives it its value, and whether it is an element of that.
+    given_to: HashMap<usize, (usize, bool)>,
+    /// Whether one of them is a raster or a value on the GPU.
+    in_a_loop: bool,
     /// The leaves whose type the model gives up (`Checker::given_up_in_rasters`).
     given_up: Vec<bool>,
+    /// Whether an `[]` stands in the program.
+    of_nothing: bool,
     fixed: HashMap<usize, Vec<Declared>>,
     /// What the model does not see while the types of the ports are not known.
     hidden: Hidden,
@@ -304,6 +357,8 @@ struct Checker<'t, 'a> {
     missing: HashSet<(usize, Option<usize>)>,
     /// The findings that need no types.
     findings: Vec<Finding>,
+    /// Those that two sentences on GPU bodies have, the second one.
+    repeated: Vec<Finding>,
     /// The findings of the types, as often as they come.
     faults: Vec<Finding>,
     /// The groups of numbers in which two uses need two types (TYPE-03).
@@ -325,14 +380,21 @@ struct Checker<'t, 'a> {
     library: library::Seen,
     /// Whether a cell gave its type to what a call of the value of a name brings.
     fixed_by_a_cell: bool,
+    /// Each `prev` that looks back at a value whose type was open there.
+    looks_at_open: HashSet<usize>,
     /// The `with` over a number, which is no record.
     with_a_number: BTreeSet<usize>,
     /// The groups of numbers without a type yet that did not fit a pattern.
     refused: HashSet<usize>,
+    /// The type that the patterns of each `xfade` have together.
+    cases_of_fades: HashMap<usize, Type>,
     /// Whether an operator was passed over because an argument has no type.
     passed_over: bool,
-    /// Whether a call of a `defop` gets a raster (RASTER-31).
-    lifts_a_defop: bool,
+    /// Whether a value on the GPU has a type that the signature says: a call of a `defop` over a raster
+    /// (RASTER-31), a `count`, an `any` or an `all` over one (RASTER-33).
+    gives_a_type: bool,
+    /// Whether a vector whose type the model does not know, such as `p.px`, met one that it knows.
+    lends_a_vector: bool,
     /// Whether there was a list that says nothing of the type of its elements.
     empty: bool,
     /// The types that met one that is not known: the model does not see to the end what they are.
@@ -351,13 +413,20 @@ struct Checker<'t, 'a> {
 }
 
 /// Checks a program of which the engine lacks no part (`scope::resolve`), with the types of the
-/// values of its ports where they are given.
-fn check_with(tree: &Tree<'_>, scoped: &Scoped, ports: Option<&[(Element, bool)]>) -> Checked {
-    let (least, apart) = check_in(tree, scoped, ports, Reading::Least);
+/// values of its ports where they are given, and without those of the `Stored` that the nodes
+/// `unread` read or save.
+fn check_with(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    ports: Option<&[(Element, bool)]>,
+    unread: &HashSet<usize>,
+) -> Checked {
+    let (least, apart) = check_in(tree, scoped, ports, unread, Reading::Least);
     if !apart {
         return least;
     }
-    unknown::agreed(least, check_in(tree, scoped, ports, Reading::Most).0)
+    let most = check_in(tree, scoped, ports, unread, Reading::Most).0;
+    unknown::agreed(least, most)
 }
 
 /// Checks a program in one reading of what meets the unknown type, and says whether the other one
@@ -366,6 +435,7 @@ fn check_in(
     tree: &Tree<'_>,
     scoped: &Scoped,
     ports: Option<&[(Element, bool)]>,
+    unread: &HashSet<usize>,
     reading: Reading,
 ) -> (Checked, bool) {
     let mut checker = Checker {
@@ -381,6 +451,7 @@ fn check_in(
         types: Types::default(),
         numbers: Numbers::default(),
         later: Vec::new(),
+        texel_loops: Vec::new(),
         unsettled: Vec::new(),
         cells: Vec::new(),
         own: HashMap::new(),
@@ -388,14 +459,18 @@ fn check_in(
         pointless: Vec::new(),
         floats: vec![false; tree.nodes().len()],
         places: places(scoped),
+        given_to: given_to(scoped),
+        in_a_loop: false,
         given_up: vec![false; tree.nodes().len()],
+        of_nothing: false,
         fixed: HashMap::new(),
         hidden: match ports {
             Some(_) => Hidden::default(),
-            None => Hidden::new(scoped),
+            None => Hidden::new(scoped, unread.clone()),
         },
         missing: HashSet::new(),
         findings: scoped.findings.clone(),
+        repeated: Vec::new(),
         faults: Vec::new(),
         torn: Vec::new(),
         clashed: Vec::new(),
@@ -406,10 +481,13 @@ fn check_in(
         open_elements: Vec::new(),
         library: library::Seen::default(),
         fixed_by_a_cell: false,
+        looks_at_open: HashSet::new(),
         with_a_number: BTreeSet::new(),
         refused: HashSet::new(),
+        cases_of_fades: HashMap::new(),
         passed_over: false,
-        lifts_a_defop: false,
+        gives_a_type: false,
+        lends_a_vector: false,
         empty: false,
         beside: Vec::new(),
         apart: 0,
@@ -497,8 +575,30 @@ impl Checker<'_, '_> {
                 otherwise,
             } => self.check_if(id, [*condition, *then, *otherwise]),
             Role::Match { value, branches } => self.check_match(id, *value, branches),
-            Role::Branch { value, pattern, .. } => self.check_pattern(*value, *pattern),
-            Role::Prev { target, start } => self.check_prev(id, *target, *start),
+            Role::Fade {
+                value,
+                time,
+                branches,
+                ..
+            } => self.check_fade(id, *value, *time, branches),
+            Role::Branch {
+                value,
+                pattern,
+                fade,
+                ..
+            } => {
+                let whole = match fade {
+                    None => self.known[*value],
+                    Some(fade) => self.cases_of(*fade),
+                };
+                self.check_pattern(whole, *pattern)
+            }
+            Role::Prev {
+                target,
+                start,
+                delay: None,
+            } => self.check_prev(id, *target, *start),
+            Role::Prev { target, start, .. } => self.check_readback(*target, *start),
             Role::ResetWhen { condition, body } => self.check_renewing(id, false, *condition, body),
             Role::EveryWhen {
                 condition, body, ..
@@ -522,11 +622,13 @@ impl Checker<'_, '_> {
             Role::Pool {
                 of, capacity, init, ..
             } => self.check_pool(id, of, *capacity, *init),
-            Role::Rel(k) => self.check_size(&[*k], Number::Float, 2),
-            Role::Vox(sides) => self.check_size(sides, Number::Int, 3),
+            Role::Rel(k) => self.check_size(&[*k], Number::Float, Dimensions::Two),
+            Role::Vox(sides) => self.check_size(sides, Number::Int, Dimensions::Three),
             Role::SizeOf(raster) => self.check_size_of(*raster),
             Role::Generate { size, delegate } => self.check_generate(id, *size, *delegate),
             Role::Select(parts) => self.check_select(id, *parts),
+            Role::Texel { raster, place, how } => self.check_texel(id, *raster, *place, *how),
+            Role::Vector { of, parts } => self.check_vector(id, *of, parts),
             Role::Record {
                 of,
                 values,
@@ -542,6 +644,9 @@ impl Checker<'_, '_> {
             Role::Island(island) => self.check_island(*island),
             Role::Read(read) => self.check_read(id, *read),
             Role::Count(of) => self.check_count(*of),
+            Role::Stored(stored) => self.check_stored(id, *stored),
+            Role::Content { of, .. } => self.check_content(id, *of),
+            Role::Save { of, value, .. } => self.check_save(id, *of, *value),
             Role::Source(control) => self.check_source(*control),
             Role::Fired(_) => self.check_fired(),
             Role::Moment(moment) => self.check_moment(id, *moment),
@@ -590,6 +695,7 @@ impl Checker<'_, '_> {
         self.solve();
         self.named_unknown();
         self.lost_results();
+        self.read_back();
         self.open_types();
         self.each_by_kind();
         self.elements_fixed_later();
@@ -610,11 +716,11 @@ impl Checker<'_, '_> {
         self.two_types();
         self.findings_on_calls();
         self.given_up_in_rasters();
-        self.strings_on_the_gpu();
-        self.beside_a_lifted_defop();
+        self.values_on_the_gpu();
+        self.beside_a_type();
         self.rasters_of_elements();
-        self.no_numbers_on_the_gpu();
-        if self.numbers.strangers {
+        self.loops_over_a_type();
+        if self.numbers.strangers || self.lends_a_vector && !self.faults.is_empty() {
             self.unstated(RASTER_TYPES);
         }
         if self.scoped.wrong_instances && !self.faults.is_empty() {
@@ -638,6 +744,7 @@ impl Checker<'_, '_> {
             self.unstated(of_a_second(self.tree, self.scoped, second));
         }
         self.findings.extend(self.scoped.repeated.iter().cloned());
+        self.findings.append(&mut self.repeated);
         self.two_starts();
         self.hints();
         self.findings
@@ -654,8 +761,12 @@ impl Checker<'_, '_> {
         {
             self.open = Some(MAIN_FUNCTION);
         }
+        let on_the_gpu = self.given_from_the_gpu();
+        let readbacks = self.readbacks_of_values();
         self.pointless_literals(wrong);
         self.aggregates();
+        let sums_on_the_gpu = self.sums_on_the_gpu();
+        let outside = self.types_outside();
         // What else is found on a call whose options are not whole, and whether it says of a name
         // what its type is, no rule says.
         if let Some(call) = self.scoped.half_read
@@ -665,18 +776,30 @@ impl Checker<'_, '_> {
         }
         let sent = self.elements_sent();
         let units = self.each_of_units();
+        let (held, held_on_the_gpu) = match self.scoped.versions {
+            true => self.held(),
+            false => Default::default(),
+        };
         Checked {
             findings: self.findings,
             unstated: self.unstated,
             open: self.open,
+            withheld: false,
             typed: Typed {
                 floats: self.floats,
                 fixed: self.fixed,
                 units,
+                on_the_gpu,
+                readbacks,
+                sums_on_the_gpu,
+                outside,
             },
             hides: self.hidden.hides,
             sent,
             elements: Vec::new(),
+            held,
+            held_on_the_gpu,
+            seen: None,
         }
     }
 
@@ -745,6 +868,36 @@ fn places(scoped: &Scoped) -> HashMap<usize, Dimensions> {
         }
     }
     places
+}
+
+/// For each parameter of a `fn` that is written as the argument of an operation, the argument that
+/// gives it its value, and whether it is an element of that: the value so far of a loop, and the
+/// element of a `fold` and of a `filter` (COLL-28, COLL-39).
+fn given_to(scoped: &Scoped) -> HashMap<usize, (usize, bool)> {
+    let mut given_to = HashMap::new();
+    for role in &scoped.roles {
+        let Role::Operation { of, args, .. } = role else {
+            continue;
+        };
+        // The arguments stand before the function, so they are there with it.
+        let mut give = |delegate: usize, param: usize, from: usize, element: bool| {
+            if let Some(&delegate) = args.get(delegate)
+                && let Role::Fn { params, .. } = &scoped.roles[delegate]
+                && let Some(&param) = params.get(param)
+            {
+                given_to.insert(param, (args[from], element));
+            }
+        };
+        for &delegate in of.delegates() {
+            give(delegate, 0, 0, false);
+        }
+        match of {
+            Operation::Fold => give(2, 1, 1, true),
+            Operation::Filter => give(1, 0, 0, true),
+            _ => {}
+        }
+    }
+    given_to
 }
 
 /// The line in which every expression of the program stands, if it is one.

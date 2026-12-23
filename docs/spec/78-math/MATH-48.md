@@ -45,7 +45,6 @@ def gradient_at(x, colors):
 
 @form('gradient-map')
 def eval_gradient_map(node, env, run):
-    x, *colors = library_values('gradient-map', node, env, run)
-    one_kind('gradient-map', colors, ('Color',))
+    x, *colors = library_values(node, env, run)
     return gradient_at(x, colors)
 ```

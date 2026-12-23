@@ -15,8 +15,9 @@ use std::collections::HashMap;
 
 use crate::Finding;
 use crate::check::RENEWED;
+use crate::collection::Operation;
 use crate::read::{Item, Tree};
-use crate::scope::{FN_FINDINGS, NAMES, RECORD_FINDINGS, Role, Scoped, Target};
+use crate::scope::{FN_FINDINGS, Interface, NAMES, RECORD_FINDINGS, Role, Scoped, Target};
 
 /// How many nodes the two hints visit for one program before the engine stops.
 const MOST_VISITED: usize = 1 << 26;
@@ -128,6 +129,17 @@ impl<'s> Program<'s> {
                 self.chained = true;
                 return Ok(None);
             }
+            // `retain` calls it with each element (FADE-42).
+            if let Role::Operation {
+                of: Operation::Retain,
+                options,
+                ..
+            } = &self.scoped.roles[up]
+                && options.iter().any(|&(_, value)| value == at)
+            {
+                found.push(up);
+                continue;
+            }
             // A value given to `_` is bound to nothing and goes nowhere (LET-09, DEFOP-36).
             let unused = match &self.scoped.roles[up] {
                 // One argument too many has no parameter; that is a finding of its own (DEFOP-34).
@@ -191,7 +203,11 @@ impl<'s> Program<'s> {
                 self.visited += 1;
                 match self.scoped.roles[node] {
                     Role::Call { defop, .. } => todo.push(self.scoped.defops[defop].node),
-                    Role::Apply(_) => todo.extend(self.applied.get(&node).into_iter().flatten()),
+                    Role::Apply(_)
+                    | Role::Operation {
+                        of: Operation::Retain,
+                        ..
+                    } => todo.extend(self.applied.get(&node).into_iter().flatten()),
                     _ => {}
                 }
                 if let Some(used) = self.used[node] {
@@ -264,7 +280,7 @@ impl<'s> Program<'s> {
         let calls = calls.into_iter().flatten().filter(|&&c| inside.holds(c));
         let args: Vec<usize> = calls
             .filter_map(|&c| match &self.scoped.roles[c] {
-                Role::Call { args, .. } => args.get(k).copied(),
+                Role::Call { args, .. } | Role::Operation { args, .. } => args.get(k).copied(),
                 _ => self.children[c].get(k + 1).copied(),
             })
             .collect();
@@ -287,6 +303,11 @@ impl<'s> Program<'s> {
                     then, otherwise, ..
                 } = self.scoped.roles[up]
                     && (at == then || at == otherwise)
+                {
+                    return true;
+                }
+                if matches!(self.scoped.roles[up], Role::Branch { expression, fade: Some(_), .. }
+                    if at == expression)
                 {
                     return true;
                 }
@@ -323,12 +344,14 @@ impl<'s> Program<'s> {
                 let (cell, bit) = match self.scoped.roles[node] {
                     Role::Prev {
                         target: Target::Name(used),
+                        delay: None,
                         ..
                     } => {
                         let binding = self.scoped.uses[used].binding;
                         (inside.holds(self.scoped.bindings[binding].form()), false)
                     }
-                    Role::Prev { .. } | Role::EveryWhen { .. } | Role::Pulse(_) => (true, false),
+                    Role::Prev { .. } | Role::EveryWhen { .. } => (true, false),
+                    ref role if role.cells() > 0 => (true, false),
                     Role::Entered { .. } => (false, true),
                     Role::Call { defop, .. } => {
                         let of = &self.scoped.defops[defop];
@@ -356,7 +379,27 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     };
     let resets = of(|role| matches!(role, Role::ResetWhen { .. }));
     let everies = of(|role| matches!(role, Role::EveryWhen { .. }));
-    if resets.is_empty() || everies.is_empty() {
+    // What each cue lets begin anew: the body of a `reset-when`, and each branch of an `xfade` that
+    // says `:inactive :reset` (FADE-25).
+    let mut renewed: Vec<Vec<usize>> = Vec::new();
+    for role in &scoped.roles {
+        match role {
+            Role::ResetWhen { body, .. } => renewed.push(body.clone()),
+            Role::Fade {
+                resets: true,
+                branches,
+                ..
+            } => {
+                let of_branch = |&branch: &usize| match scoped.roles[branch] {
+                    Role::Branch { expression, .. } => vec![expression],
+                    _ => unreachable!("a branch"),
+                };
+                renewed.extend(branches.iter().map(of_branch));
+            }
+            _ => {}
+        }
+    }
+    if renewed.is_empty() || everies.is_empty() {
         return;
     }
     // Which of two bindings of one name is read, no rule says (LET-02 names only the error).
@@ -371,9 +414,9 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     let bare = scoped.roles.iter().any(|role| {
         matches!(role, Role::Bare { defop, .. }
         if scoped.defops[*defop].stateful || scoped.defops[*defop].reads
-            || resets.iter().any(|&r| {
+            || renewed.iter().any(|body| {
                 let node = scoped.defops[*defop].node;
-                r > node && r < scoped.ends[node]
+                body[0] > node && body[0] < scoped.ends[node]
             }))
     });
     if bare {
@@ -382,7 +425,7 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     }
     // Which instance a call of a method takes, and so what it brings into a body, its type says,
     // which is not known here.
-    if !scoped.interfaces.is_empty() {
+    if scoped.interfaces.iter().any(Interface::has_methods) {
         scoped.unstated.get_or_insert(RECORD_FINDINGS);
         return;
     }
@@ -486,15 +529,12 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
                 }
             }
         }
-        // RESET-05: a beat in the body of a `reset-when`.
+        // RESET-05: a beat in what a cue lets begin anew.
         let mut hinted = vec![false; nodes.len()];
-        for &reset in &resets {
+        for body in &renewed {
             if lost || program.visited > MOST_VISITED {
                 break;
             }
-            let Role::ResetWhen { body, .. } = &scoped.roles[reset] else {
-                continue;
-            };
             let inside = program.belonging(body);
             for &every in &everies {
                 let Role::EveryWhen { condition, .. } = scoped.roles[every] else {

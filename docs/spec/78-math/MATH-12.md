@@ -34,6 +34,6 @@ fixed_name('exp', (FLOAT,), FLOAT)
 
 @form('exp')
 def eval_exp(node, env, run):
-    (x,) = library_values('exp', node, env, run)
+    (x,) = library_values(node, env, run)
     return exactly_rounded('exp', lambda one: e_to(fixed(x, one), one))
 ```

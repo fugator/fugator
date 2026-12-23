@@ -26,6 +26,15 @@ N15 ([[ADR-0052]], Karte zu P3). Zwei Pools haben ihre Plätze unabhängig vonei
   (for-each [p ps] (* p 2)))
 ```
 
+Kann ein Pool dort auf der CPU oder auf der GPU liegen, hält das Modell an (Kasten `pool-domains` in [[64-collections]]):
+
+```fuga clean open=pool-domains
+(let [q (pool Int :capacity 2)]
+  (for-each [x (do (append (pool Int :capacity 2 :domain :cpu) [1 2]))
+             y (do (append (pool Int :capacity 2 :domain :cpu) [1 2]))]
+    (+ x y)))
+```
+
 ## Modell
 
 ```python
@@ -33,6 +42,7 @@ N15 ([[ADR-0052]], Karte zu P3). Zwei Pools haben ihre Plätze unabhängig vonei
 def two_pools(facts):
     for node in facts.notes.get('for-eachs', []):
         kinds = kinds_in(node, facts)
-        if len(kinds) > 1 and known(node, kinds, facts).count('pool') > 1:
-            yield Finding('E-SAMMLUNG-04', node.line, 'ein for-each über zwei Pools mit :domain :cpu')
+        with place(facts):
+            if len(kinds) > 1 and known(node, kinds, facts).count('pool') > 1:
+                yield Finding('E-SAMMLUNG-04', node.line, 'ein for-each über zwei Pools mit :domain :cpu')
 ```

@@ -21,10 +21,18 @@
 //! - [`collections`]: lists and the operations over them (`64-collections`);
 //! - [`each`]: `for-each` (`48-for-each`);
 //! - [`raster`]: sizes and rasters (`67-rasters`);
+//! - [`reading`]: what `texel`, `sample` and the aggregates read of a raster, and the vectors that
+//!   are places in one (`67-rasters`);
+//! - [`readback`]: `readback` (`66-gpu`);
 //! - [`lifted`]: operators and `select` over rasters (`67-rasters`);
 //! - [`kernel`]: the delegate of a `generate`, for a device that computes in the place of the CPU;
+//! - [`held`]: what a node gives while a kernel is built, [`outside`] what comes into one from
+//!   outside, and [`same`] what is the same for all its texels;
+//! - [`loops`]: the loops and lists of a kernel;
+//! - [`trace`]: a kernel computed on the CPU, to compare a device with;
 //! - [`instances`]: the instances that calls make;
-//! - [`cells`]: the state between two ticks.
+//! - [`cells`]: the state between two ticks;
+//! - [`swap`]: which of it another version of the program takes over (`69-swap`).
 //!
 //! A node goes through up to three steps, each a method in the file of its part: once its
 //! condition or its arguments are computed it begins (`begin_…`); it names what must be computed
@@ -44,43 +52,57 @@ mod collections;
 mod defop;
 mod each;
 mod effect;
+mod fade;
 mod function;
+mod held;
 mod identity;
 mod instances;
 mod kernel;
 mod library;
 mod lifted;
 mod literal;
+mod loops;
 mod matching;
 mod names;
 mod operators;
+mod outside;
 mod port;
 mod raster;
+mod readback;
+mod reading;
 mod record;
 mod renew;
+mod retain;
+mod same;
 mod state;
+mod stored;
+mod swap;
 mod time;
+mod trace;
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use crate::check::{NON_FINITE, Typed};
 use crate::column::{Column, Data};
 use crate::effect::Goal;
 use crate::op::Op;
-use crate::port::{Post, Turn};
+use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
 use crate::scope::{Role, Scoped};
 use crate::{Effect, Value};
 use cells::Key;
 use collections::{EXPRESSION, Loop, empty_lists};
 use effect::Act;
+use fade::Share;
 use function::Applied;
 use instances::{Frame, Lanes, TOP};
-use lifted::Texel;
 use raster::Generated;
+use reading::{Aggregates, on_the_gpu};
 
 pub(crate) use cells::Cells;
-pub use kernel::Traced;
+pub(crate) use swap::{Carried, Side, carried, ended, same_type};
+pub use trace::Traced;
 
 /// Of how many plain values a value may be made before the engine stops: records that hold a value
 /// twice, in one another, can be exponentially large.
@@ -134,6 +156,8 @@ struct Walk<'t, 'a, 'r> {
     parts: usize,
     /// What the cells hold once the tick has ended.
     written: Vec<(Key, Column)>,
+    /// What each `readback` holds then.
+    read_back: Vec<readback::Written>,
     /// How many instances without state it has made.
     stateless: usize,
     /// The lanes in which a node has done what it does once its condition or arguments are
@@ -143,6 +167,8 @@ struct Walk<'t, 'a, 'r> {
     runs: BTreeMap<Key, Vec<bool>>,
     /// For a `match`, each branch that lanes take, and these lanes.
     taken: BTreeMap<Key, Vec<(usize, Vec<bool>)>>,
+    /// For an `xfade`, each branch that runs, in the order of the text.
+    shares: BTreeMap<Key, Vec<Share>>,
     /// For a branch, the lanes that enter it in this tick (ENTER-01).
     entering: BTreeMap<Key, Vec<bool>>,
     /// For an `every-when` that runs, the lanes whose context was entered since its last run
@@ -170,16 +196,21 @@ struct Walk<'t, 'a, 'r> {
     /// How many steps it has made, and how many elements of lists.
     steps: u64,
     elements: usize,
+    /// How many steps the texels that a device computes make at most.
+    on_the_device: u64,
     /// How many texels its rasters have together, with those that are gone by now.
     texels: usize,
+    /// What the aggregates gave over the rasters of this tick, by where their texels lie, with the
+    /// texels: a delegate asks it for each of its texels.
+    aggregates: RefCell<Aggregates>,
 }
 
 /// What a tick gives: its value, none where there is no expression (TICK-04), and its effects in
 /// their order, each with where it goes.
 pub(crate) type Given = (Option<Value>, Vec<(Goal, Effect)>);
 
-/// The value of `main` or an island in one tick, that of the last of these expressions, and its
-/// effects; or the reason to stop. The program has
+/// The value of `main` in one tick, that of the last of these expressions, and the effects; or the
+/// reason to stop. An island has effects only: no one reads its value, which may be a function. The program has
 /// no finding that is an error, so the last expression gives the value (TICK-06, LET-12).
 ///
 /// Only what this value and the cells need is computed (INCR-01, INCR-27): a binding when its
@@ -204,10 +235,12 @@ pub(crate) fn tick(
         places: 0,
         parts: 0,
         written: Vec::new(),
+        read_back: Vec::new(),
         stateless: 0,
         begun: BTreeMap::new(),
         runs: BTreeMap::new(),
         taken: BTreeMap::new(),
+        shares: BTreeMap::new(),
         entering: BTreeMap::new(),
         since: BTreeMap::new(),
         lengths: BTreeMap::new(),
@@ -221,10 +254,13 @@ pub(crate) fn tick(
         asked: false,
         steps: 0,
         elements: 0,
+        on_the_device: 0,
         texels: 0,
+        aggregates: RefCell::default(),
     };
     walk.walk(roots)?;
-    let last = roots.last();
+    let is_an_island = matches!(walk.turn.owner, Owner::Island(_));
+    let last = roots.last().filter(|_| !is_an_island);
     if let Some(&last) = last {
         // Lists that share their elements are written out apart. The texels of a raster are counted
         // as such.
@@ -235,7 +271,13 @@ pub(crate) fn tick(
         };
         walk.more_elements(size)?;
     }
-    let value = last.map(|&last| walk.computed((TOP, last)).value(0));
+    let value = last.map(|&last| {
+        let value = walk.computed((TOP, last)).value(0);
+        match typed.on_the_gpu.contains(&last) {
+            true => on_the_gpu(value),
+            false => value,
+        }
+    });
     let effects = effect::in_order(std::mem::take(&mut walk.acts));
     walk.end();
     Ok((value, effects))
@@ -333,7 +375,9 @@ impl<'t> Walk<'t, '_, '_> {
             | Role::Moment(_)
             | Role::Make(_)
             | Role::Send { .. }
+            | Role::Save { .. }
             | Role::Read(_)
+            | Role::Content { .. }
             | Role::Call { .. } => self.frames[&instance].outward() * 2 * (EXPRESSION / 8 + lanes),
             _ => 0,
         }
@@ -341,7 +385,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// What a node does once its condition or its arguments are computed, before anything else in
     /// it: an `if` sets the bits of its branches, a `match` gives the names of its patterns their
-    /// values, a `reset-when` takes state away, an `every-when` decides whether its body runs, a call
+    /// values, an `xfade` does both, a `reset-when` takes state away, an `every-when` decides whether its body runs, a call
     /// makes its instance. In each lane once in the tick.
     fn begin(&mut self, at: Key, active: &[bool]) -> Result<(), &'static str> {
         match self.loops.get(&at) {
@@ -365,12 +409,18 @@ impl<'t> Walk<'t, '_, '_> {
                 otherwise,
             } => self.begin_if(at, *condition, [*then, *otherwise], active),
             Role::Match { value, branches } => self.begin_match(at, *value, branches, active),
+            Role::Fade {
+                value,
+                time,
+                resets,
+                branches,
+            } => self.begin_fade(at, (*value, *time), *resets, branches, active)?,
             Role::ResetWhen { condition, body } => {
                 self.begin_reset_when(at, *condition, body, active)
             }
             Role::EveryWhen {
                 condition, branch, ..
-            } => self.begin_every_when(at, *condition, *branch, active),
+            } => self.begin_every_when(at, *condition, *branch, active)?,
             Role::Apply(used) => self.begin_apply(at, *used, active)?,
             Role::Call {
                 defop,
@@ -390,6 +440,7 @@ impl<'t> Walk<'t, '_, '_> {
                 self.begin_generate(at, *size, *delegate, active)?
             }
             Role::Read(read) | Role::Fired(Some(read)) => self.begin_read(at, *read, active)?,
+            Role::Content { of, .. } => self.begin_content(at, *of, active)?,
             _ => false,
         };
         if begun {
@@ -406,7 +457,7 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// What the node needs before it can be computed under these lanes, as far as that can be said
-    /// by now: the branches of an `if` or a `match` and the body of a `reset-when` or `every-when`
+    /// by now: the branches of an `if`, a `match` or an `xfade` and the body of a `reset-when` or `every-when`
     /// once its condition is computed, and the body of a call once its arguments are.
     fn needs(&self, at: Key, active: &[bool]) -> Vec<Task> {
         let (instance, id) = at;
@@ -422,7 +473,13 @@ impl<'t> Walk<'t, '_, '_> {
                 otherwise,
             } => self.needs_of_if(at, *condition, [*then, *otherwise], active),
             Role::Match { value, .. } => self.needs_of_match(at, *value, active),
-            Role::Prev { target, start } => self.needs_of_prev(at, *target, *start, active),
+            Role::Fade { value, time, .. } => self.needs_of_fade(at, (*value, *time), active),
+            Role::Prev {
+                target,
+                start,
+                delay: None,
+            } => self.needs_of_prev(at, *target, *start, active),
+            Role::Prev { target, start, .. } => self.needs_of_readback(at, *target, *start, active),
             Role::ResetWhen { condition, body } => {
                 self.needs_of_reset_when(at, *condition, body, active)
             }
@@ -448,6 +505,8 @@ impl<'t> Walk<'t, '_, '_> {
                 needs.unwrap_or_else(|| Task::each(instance, [*size, *delegate], active))
             }
             Role::Select(args) => Task::each(instance, *args, active),
+            Role::Texel { raster, place, .. } => Task::each(instance, [*raster, *place], active),
+            Role::Vector { parts, .. } => Task::each(instance, parts.iter().copied(), active),
             Role::Record { values, .. } => {
                 Task::each(instance, values.iter().map(|&(_, value)| value), active)
             }
@@ -456,8 +515,11 @@ impl<'t> Walk<'t, '_, '_> {
                 let values = values.iter().map(|&(_, value)| value);
                 Task::each(instance, [*record].into_iter().chain(values), active)
             }
-            Role::Send { value, .. } | Role::Count(value) => Task::each(instance, [*value], active),
+            Role::Send { value, .. } | Role::Save { value, .. } | Role::Count(value) => {
+                Task::each(instance, [*value], active)
+            }
             Role::Read(read) | Role::Fired(Some(read)) => self.needs_of_read(at, *read, active),
+            Role::Content { of, .. } => self.needs_of_content(at, *of),
             _ => Vec::new(),
         }
     }
@@ -500,8 +562,16 @@ impl<'t> Walk<'t, '_, '_> {
                 self.more_elements(column.data.entries(false))?;
                 column
             }
-            Role::Prev { target, start } => {
-                let column = self.compute_prev(at, *target, *start, &active)?;
+            Role::Fade { .. } => self.compute_fade(at, active)?,
+            Role::Prev {
+                target,
+                start,
+                delay,
+            } => {
+                let column = match *delay {
+                    None => self.compute_prev(at, *target, *start, &active)?,
+                    Some(delay) => self.compute_readback(at, *target, *start, delay, &active)?,
+                };
                 // Also what its cell has gathered in the ticks before.
                 self.more_elements(column.data.entries(true))?;
                 column
@@ -543,18 +613,25 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Nothing => self.compute_nothing(active),
             Role::Send { value, goal } => self.compute_send(at, *value, *goal, active)?,
             Role::Read(read) => self.compute_read(at, *read, active)?,
+            Role::Content { of, .. } => self.compute_content(at, *of, active),
+            Role::Save { of, value, .. } => self.compute_save(at, *of, *value, active)?,
             Role::Count(of) => self.compute_count((instance, *of), active)?,
             Role::Fired(_) => self.compute_fired(at, active),
             Role::Moment(moment) => self.compute_moment(at, *moment, active)?,
             Role::Timed(timed) => self.compute_timed(at, *timed, active)?,
             Role::Make(maker) => self.compute_made(at, *maker, active)?,
-            Role::Select(args) => self.compute_lifted(instance, Texel::Select, args, active)?,
+            Role::Select(args) => self.compute_select(instance, args, active)?,
+            Role::Texel { raster, place, how } => {
+                self.compute_texel(instance, [*raster, *place], *how, active)?
+            }
+            Role::Vector { of, parts } => self.compute_vector(instance, *of, parts, active),
             _ => unreachable!("the checker passes no other expression"),
         })
     }
 
     /// The tick has ended: the cells take over what it wrote (TICK-02).
-    fn end(self) {
+    fn end(mut self) {
+        self.keep_readbacks();
         for (place, column) in self.written {
             let mut cell = self.cells.values.remove(&place);
             Column::keep(&mut cell, column);

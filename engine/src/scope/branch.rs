@@ -8,6 +8,19 @@ use super::{Context, Role, Step, Walk};
 use crate::check::FINDINGS_ON_PREV_AND_IF;
 use crate::leaf::{self, Kind};
 
+impl Context {
+    /// The context that this branch is, in this one.
+    pub(super) fn in_a_branch(self, branch: usize) -> Context {
+        Context {
+            branch: Some(branch),
+            reader: None,
+            through: Some(branch),
+            rests: true,
+            ..self
+        }
+    }
+}
+
 impl<'t, 'a> Walk<'t, 'a> {
     /// An `if` has its condition and two branches (IF-01); every one is read (IF-03).
     pub(super) fn condition_form(&mut self, node: usize, children: &[usize], context: Context) {
@@ -43,13 +56,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Enters a branch of an `if` (ENTER-02).
     pub(super) fn branch(&mut self, branch: usize, context: Context) {
-        let inside = Context {
-            branch: Some(branch),
-            reader: None,
-            through: Some(branch),
-            rests: true,
-            ..context
-        };
+        let inside = context.in_a_branch(branch);
         self.steps.push(Step::Enter(branch, inside));
     }
 

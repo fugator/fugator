@@ -28,15 +28,4 @@ Satz N63 zu P20 ([[ADR-0088]]); was auf `<` und `=` gebaut ist, vergleicht ebens
 
 ```python
 ORDERED.update({'ShowTime', 'Duration'})
-
-
-def times_compared(test, original):
-    def apply(a, b):
-        if isinstance(a, (ShowTime, Duration)) and type(a) is type(b):
-            return test(a.units, b.units)
-        return original(a, b)
-    return apply
-
-
-OPERATORS['<'] = lifted('<', 2, times_compared(lambda a, b: a < b, OPERATORS['<'][1]))
 ```

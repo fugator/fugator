@@ -67,7 +67,5 @@ def type_camera(node, t):
 @form('camera')
 def eval_camera(node, env, run):
     given = {word[1:]: evaluate(value, env, run) for word, value in call_parts(node)[1].items()}
-    for check in BUILDING:
-        check('Camera', given.values(), node)
     return Record('Camera', tuple((name, given[name] if name in given else UNNAMED[name]) for name in CAMERA_FIELDS))
 ```

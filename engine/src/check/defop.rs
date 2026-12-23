@@ -72,7 +72,8 @@ impl<'t> Checker<'t, '_> {
             // Another operator is not lifted and does not take the raster; with which finding, no rule
             // says (RASTER-31). And where the text does not show the raster, the model does not find
             // what the GPU does not compute (GPU-31, GPU-37, GPU-41).
-            let shown = args.iter().any(|&k| self.scoped.shown_raster(k).is_some());
+            let shown = |&k: &usize| self.scoped.shown_on_the_gpu(k).is_some();
+            let shown = args.iter().any(shown);
             if !of.takes_texels() || !shown && self.scoped.not_lifted[defop] {
                 self.unstated(RASTER_TYPES);
             }
@@ -285,7 +286,12 @@ impl<'t> Checker<'t, '_> {
         let innermost = declared.innermost();
         let kind = match innermost {
             Declared::Variable(of) if let Some((_, from)) = fresh.of(*of) => {
-                let from = from.unwrap_or(UNSEEN);
+                // Only a function fixes it: as the call of the value of a name.
+                let from = from.unwrap_or(Node {
+                    named: true,
+                    applied: true,
+                    ..UNSEEN
+                });
                 let of = self.of_signature(declared, fresh);
                 return Node {
                     given: Given::Typed(self.types.now(of)),

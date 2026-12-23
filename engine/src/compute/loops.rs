@@ -1,0 +1,1152 @@
+//! Loops and lists in a GPU body as steps of its kernel ([`super::kernel`]).
+//!
+//! No kernel holds a list. What goes over one computes each element in the round that comes to it: a
+//! list is only the way there, from the place in a `range` or in a list from outside through each
+//! `for-each`, `filter` and `bounded` ([`Move`]). So a list that two loops go over is computed twice, and
+//! no texel needs memory for the elements it has.
+//!
+//! A `fold`, an `iterate`, an `iterate-until` and an aggregate are loops of the kernel. What they keep
+//! from round to round are the states of the loop, one for each number or `Bool` in the value. The CPU
+//! computes a list before it goes over it; here an element that it computes counts as needed in its
+//! round, whether or not anyone reads it, so that both stop at the same numbers (IF-02). A list that
+//! is handed on where maybe no one goes over it has a loop of its own for that.
+
+use std::rc::Rc;
+
+use super::held::{Held, What};
+use super::kernel::{At, Builder, Callee, NO_KERNEL, Round, STEPS};
+use super::outside::Shape;
+use crate::collection::Operation;
+use crate::column::Data;
+use crate::kernel::{Field, Scalar, Step};
+use crate::library::Head;
+use crate::op::Op;
+
+/// In how many loops a step lies at most. The language of the shaders has room for some hundred blocks
+/// in one another. Where each loop makes a round, [`super::kernel::MOST_MADE`] ends it before.
+const DEEPEST: usize = 32;
+
+/// What is known of the value of a step.
+#[derive(Clone, Copy)]
+pub(super) struct Fact {
+    /// The 0 or the `false` of its type.
+    zero: Scalar,
+    /// An `Int` than which it is not larger in this tick, where the text or a value from outside says
+    /// one.
+    most: Option<i32>,
+    /// One that the text alone says, and so holds in every tick.
+    ever: Option<i32>,
+}
+
+/// A list, or a `Seq`, in a GPU body.
+pub(super) struct List {
+    /// How the element of a round comes about: each move takes elements from a stack and puts one
+    /// there, and the last one leaves the element.
+    moves: Vec<Move>,
+    /// The steps of the lengths of what its elements are read from: a loop over it has so many
+    /// rounds that it comes to the end of the longest.
+    lengths: Vec<usize>,
+    /// Whether a `filter` takes elements out of it.
+    has_gaps: bool,
+}
+
+#[derive(Clone)]
+pub(super) enum Move {
+    /// The element at the place of the round.
+    Source(Source),
+    /// From here on a round comes to the place that is left when its own is divided by this step, so
+    /// that a list of this length begins again at its end (EACH-10).
+    Around(usize),
+    /// Up to here.
+    Straight,
+    /// The last element, only where this step holds.
+    Where(usize),
+    /// Of the last two the first one, where this step holds, else the second.
+    Choose(usize),
+    /// What this `for-each` gives for as many elements as it has collections.
+    Each(At, usize),
+    /// A `filter` with this function.
+    Filter(Callee),
+    /// A `bounded` with this step.
+    Bounded(usize),
+}
+
+#[derive(Clone)]
+pub(super) struct Source {
+    of: Of,
+    length: usize,
+}
+
+#[derive(Clone)]
+enum Of {
+    /// Its place: a `range`.
+    Place,
+    /// What stands there in a list from outside.
+    Outside(Rc<Shape>),
+}
+
+/// An element in a round.
+#[derive(Clone)]
+struct Element {
+    held: Held,
+    /// The step that says whether there is one, none where there always is.
+    is_there: Option<usize>,
+    /// The step of its place among those that are there, once something asks for it.
+    place: Option<usize>,
+}
+
+/// A loop that is being written.
+pub(super) struct Making {
+    /// Its number among the rounds, and that of the one around it.
+    round: usize,
+    around: usize,
+    /// The step that begins it.
+    begin: usize,
+    /// For each state the step of its value in a round, and that of the value it gets for the next
+    /// one, where it is another. The first state is the number of the round.
+    states: Vec<(usize, Option<usize>)>,
+    /// What each round computes, whether or not anyone reads it.
+    also: Vec<usize>,
+    /// How many rounds it makes at most: in every tick, where the text says so, else in this one.
+    most: u64,
+    /// How many steps texels made before it ([`Builder::made`]).
+    made: u64,
+    /// Whether it goes over one list only, and ends where that does.
+    ends_with_it: bool,
+    does: Does,
+    moves: std::vec::IntoIter<Move>,
+    /// The places in the lists that are read in a circle, around the next move.
+    at: Vec<usize>,
+    elements: Vec<Element>,
+    /// The nodes it waits for: a key and the body of a `for-each`, or that of a function.
+    pub(super) waits: Vec<At>,
+    /// What it waits for is there: what it does with it.
+    then: Then,
+}
+
+/// Where a loop goes on once the nodes are there that it waits for.
+#[derive(Clone, Copy)]
+enum Then {
+    /// It has not begun.
+    Begin,
+    /// They are what a `for-each` gives for the last element.
+    Each,
+    /// It is whether a `filter` keeps the last element.
+    Filter,
+    /// It is whether an `iterate-until` is done; it makes at most so many rounds.
+    Until(usize),
+    /// It is the value of the next round.
+    Step,
+}
+
+/// What a loop does in a round.
+pub(super) enum Does {
+    /// This function gives the next value: `fold`, `iterate` and `iterate-until`.
+    Step(Box<Stepping>),
+    /// An aggregate, of a `Float` or not.
+    Aggregate {
+        of: Operation,
+        float: bool,
+        over_nothing: OverNothing,
+    },
+    /// The elements are computed, no more.
+    Nothing,
+}
+
+/// The function that gives the next value of a loop, and that value.
+pub(super) struct Stepping {
+    step: Callee,
+    /// Whether it takes an element, or the number of the round.
+    of_an_element: bool,
+    first: Held,
+    /// The value in a round. Its parts are the states after the first one.
+    value: Held,
+}
+
+/// What an aggregate gives over nothing.
+#[derive(Clone)]
+pub(super) enum OverNothing {
+    /// 0, or as `any` and `all` do (COLL-50).
+    Zero,
+    /// The value after `:else` (COLL-49).
+    Else(Held),
+    /// Nothing: the engine stops there, on the CPU for a reason of its own
+    /// (`Checker::sums_on_the_gpu`). In a kernel a number that is not finite does that.
+    Stop,
+}
+
+impl From<Held> for Element {
+    /// One that is always there.
+    fn from(held: Held) -> Element {
+        Element {
+            held,
+            is_there: None,
+            place: None,
+        }
+    }
+}
+
+impl<'t> Builder<'_, 't, '_, '_> {
+    /// `(range n)` with its `:max`.
+    pub(super) fn range(&mut self, n: usize, most: Option<usize>) -> Result<Held, &'static str> {
+        let length = self.at_most(n, most)?;
+        Ok(source(Of::Place, length))
+    }
+
+    /// The smaller of a number and of the one after `:max`, if there is one.
+    pub(super) fn at_most(&mut self, n: usize, most: Option<usize>) -> Result<usize, &'static str> {
+        match most {
+            None => Ok(n),
+            Some(most) => self.push(Step::Call(Op::Library(Head::Min), vec![n, most])),
+        }
+    }
+
+    /// `(bounded xs n)`.
+    pub(super) fn bounded(&mut self, list: &Held, most: usize) -> Result<Held, &'static str> {
+        let list = match list_of(list)? {
+            Some(list) => list,
+            None => return Ok(What::Unknown.into()),
+        };
+        self.more_parts(list.moves.len())?;
+        // What nothing computes for each element ends there.
+        if let [Move::Source(of)] = &list.moves[..] {
+            let length = self.at_most(of.length, Some(most))?;
+            return Ok(source(of.of.clone(), length));
+        }
+        let mut moves = list.moves.clone();
+        moves.push(Move::Bounded(most));
+        let list = List {
+            moves,
+            lengths: list.lengths.clone(),
+            has_gaps: list.has_gaps,
+        };
+        Ok(What::List(Rc::new(list)).into())
+    }
+
+    /// `(filter xs f)`.
+    pub(super) fn filtered(&mut self, list: &Held, keep: &Held) -> Result<Held, &'static str> {
+        let (Some(list), Some(keep)) = (list_of(list)?, function_of(keep)?) else {
+            return Ok(What::Unknown.into());
+        };
+        self.more_parts(list.moves.len())?;
+        let mut moves = list.moves.clone();
+        moves.push(Move::Filter(keep));
+        let list = List {
+            moves,
+            lengths: list.lengths.clone(),
+            has_gaps: true,
+        };
+        Ok(What::List(Rc::new(list)).into())
+    }
+
+    /// The `for-each` at this node over these collections: up to the end of the shortest, or of the
+    /// first, the others read in a circle (EACH-10).
+    pub(super) fn each_of(
+        &mut self,
+        at: At,
+        lists: &[Held],
+        in_a_circle: bool,
+    ) -> Result<Held, &'static str> {
+        let (mut moves, mut lengths) = (Vec::new(), Vec::new());
+        let mut has_gaps = false;
+        for (k, list) in lists.iter().enumerate() {
+            let Some(list) = list_of(list)? else {
+                return Ok(What::Unknown.into());
+            };
+            self.more_parts(list.moves.len())?;
+            has_gaps |= list.has_gaps;
+            lengths.extend(&list.lengths);
+            if k > 0 && in_a_circle {
+                // Where it begins again no one knows before all rounds are made.
+                if list.has_gaps {
+                    return Err(NO_KERNEL);
+                }
+                moves.push(Move::Around(self.length_of(&list)?));
+                moves.extend(list.moves.iter().cloned());
+                moves.push(Move::Straight);
+            } else {
+                moves.extend(list.moves.iter().cloned());
+            }
+        }
+        // The round at which an element comes says its place no more.
+        if has_gaps && lists.len() > 1 {
+            return Err(NO_KERNEL);
+        }
+        moves.push(Move::Each(at, lists.len()));
+        let list = List {
+            moves,
+            lengths,
+            has_gaps,
+        };
+        Ok(What::List(Rc::new(list)).into())
+    }
+
+    /// The first list where the condition holds, else the second. A round goes over both, and only the
+    /// elements of the one that is taken are there.
+    pub(super) fn either_list(
+        &mut self,
+        condition: usize,
+        a: &List,
+        b: &List,
+    ) -> Result<What, &'static str> {
+        self.more_parts(a.moves.len() + b.moves.len())?;
+        let otherwise = self.push(Step::Call(Op::Not, vec![condition]))?;
+        let mut moves = Vec::new();
+        for (list, taken) in [(a, condition), (b, otherwise)] {
+            for of in &list.moves {
+                moves.push(of.clone());
+                if let Move::Source(_) = of {
+                    moves.push(Move::Where(taken));
+                }
+            }
+        }
+        moves.push(Move::Choose(condition));
+        Ok(What::List(Rc::new(List {
+            moves,
+            lengths: [&a.lengths[..], &b.lengths].concat(),
+            has_gaps: a.has_gaps || b.has_gaps,
+        })))
+    }
+
+    /// The step of the length of a list without gaps.
+    fn length_of(&mut self, list: &List) -> Result<usize, &'static str> {
+        self.more_parts(list.moves.len())?;
+        let mut lengths = Vec::new();
+        // None for one that is read in a circle and ends nothing.
+        for of in &list.moves {
+            match of {
+                Move::Source(of) => lengths.push(Some(of.length)),
+                Move::Straight => *lengths.last_mut().expect("it has a length") = None,
+                Move::Around(_) | Move::Where(_) => {}
+                Move::Choose(condition) => {
+                    let [b, a] = [lengths.pop(), lengths.pop()].map(|of| of.flatten());
+                    let [a, b] =
+                        [a, b].map(|of| of.expect("no list to choose from is in a circle"));
+                    lengths.push(Some(self.push(Step::If(*condition, a, b))?));
+                }
+                Move::Bounded(most) => {
+                    let length = lengths.pop().flatten().expect("it has a length");
+                    lengths.push(Some(self.at_most(length, Some(*most))?));
+                }
+                Move::Each(_, count) => {
+                    let of = lengths.split_off(lengths.len() - count);
+                    let mut of = of.into_iter().flatten();
+                    let mut length = of.next().expect("the first one ends it");
+                    for other in of {
+                        length = self.at_most(length, Some(other))?;
+                    }
+                    lengths.push(Some(length));
+                }
+                Move::Filter(_) => unreachable!("the list has no gaps"),
+            }
+        }
+        Ok(lengths.pop().flatten().expect("a list has a length"))
+    }
+
+    /// How many elements a list has, where nothing is computed for them.
+    pub(super) fn count_of(&mut self, list: &Held) -> Result<Option<Held>, &'static str> {
+        let What::List(list) = &list.what else {
+            return Ok(None);
+        };
+        let computes = |of: &Move| matches!(of, Move::Each(..) | Move::Filter(_));
+        if list.moves.iter().any(computes) {
+            return Ok(None);
+        }
+        let length = self.length_of(list)?;
+        let nothing = self.push(Step::Literal(Scalar::Int(0)))?;
+        self.value(Step::Call(Op::Library(Head::Max), vec![length, nothing]))
+            .map(Some)
+    }
+
+    /// Whether computing the elements of this list can leave the finite numbers, so that it counts
+    /// though no one may go over it.
+    pub(super) fn computes_elements(&self, held: &Held) -> bool {
+        let computes = |of: &Move| matches!(of, Move::Each(..) | Move::Filter(_));
+        matches!(&held.what, What::List(list) if list.moves.iter().any(computes))
+    }
+
+    /// Begins a loop that only computes the elements of a list, or goes on with it.
+    pub(super) fn all_elements(
+        &mut self,
+        at: At,
+        list: &Held,
+    ) -> Result<Option<Held>, &'static str> {
+        match list_of(list)? {
+            Some(list) => self.go_over(at, &list, Does::Nothing),
+            None => Ok(Some(What::Unknown.into())),
+        }
+    }
+
+    /// Begins an aggregate over a list.
+    pub(super) fn aggregate_of(
+        &mut self,
+        at: At,
+        of: Operation,
+        list: &Held,
+        float: bool,
+        over_nothing: OverNothing,
+    ) -> Result<Option<Held>, &'static str> {
+        let does = Does::Aggregate {
+            of,
+            float,
+            over_nothing,
+        };
+        match list_of(list)? {
+            Some(list) => self.go_over(at, &list, does),
+            None => Ok(Some(What::Unknown.into())),
+        }
+    }
+
+    /// Begins a `fold`.
+    pub(super) fn fold(
+        &mut self,
+        at: At,
+        [first, list, step]: [&Held; 3],
+    ) -> Result<Option<Held>, &'static str> {
+        let (Some(list), Some(step)) = (list_of(list)?, function_of(step)?) else {
+            return Ok(Some(What::Unknown.into()));
+        };
+        let first = self.first.get(&at).unwrap_or(first);
+        let does = Does::Step(Box::new(Stepping {
+            step,
+            of_an_element: true,
+            first: first.clone(),
+            value: first.clone(),
+        }));
+        self.go_over(at, &list, does)
+    }
+
+    /// Begins an `iterate` with at most so many rounds, or, where a function says whether it is done,
+    /// an `iterate-until`.
+    pub(super) fn iterate(
+        &mut self,
+        at: At,
+        [first, step]: [&Held; 2],
+        done: Option<&Held>,
+        most: usize,
+    ) -> Result<Option<Held>, &'static str> {
+        let done = match done.map(function_of).transpose()? {
+            None => None,
+            Some(Some(done)) => Some(done),
+            Some(None) => return Ok(Some(What::Unknown.into())),
+        };
+        let Some(step) = function_of(step)? else {
+            return Ok(Some(What::Unknown.into()));
+        };
+        let first = self.first.get(&at).unwrap_or(first);
+        let does = Does::Step(Box::new(Stepping {
+            step,
+            of_an_element: false,
+            first: first.clone(),
+            value: first.clone(),
+        }));
+        let Some(mut making) = self.begin(&[most], does)? else {
+            return Ok(Some(What::Unknown.into()));
+        };
+        let index = making.states[0].0;
+        let goes_on = self.push(Step::Call(Op::Less, vec![index, most]))?;
+        match done {
+            None => {
+                self.push(Step::While(making.begin, goes_on))?;
+                self.go(at, making)
+            }
+            // Whether it is done is asked before each step (COLL-40).
+            Some(done) => {
+                let Does::Step(stepping) = &making.does else {
+                    unreachable!("it makes steps")
+                };
+                let body = self.body(done, vec![stepping.value.clone()])?;
+                making.waits = vec![self.result_of(body)];
+                making.then = Then::Until(goes_on);
+                self.making.insert(at, making);
+                Ok(None)
+            }
+        }
+    }
+
+    pub(super) fn go_over(
+        &mut self,
+        at: At,
+        list: &List,
+        does: Does,
+    ) -> Result<Option<Held>, &'static str> {
+        self.more_parts(list.moves.len())?;
+        let Some(mut making) = self.begin(&list.lengths, does)? else {
+            return Ok(Some(What::Unknown.into()));
+        };
+        let index = making.states[0].0;
+        let mut goes_on = None;
+        for &length in &list.lengths {
+            let here = self.push(Step::Call(Op::Less, vec![index, length]))?;
+            goes_on = Some(match goes_on {
+                None => here,
+                Some(before) => self.push(Step::Call(Op::Library(Head::Or), vec![before, here]))?,
+            });
+        }
+        let goes_on = goes_on.expect("it goes over something");
+        self.push(Step::While(making.begin, goes_on))?;
+        making.ends_with_it = list.lengths.len() == 1;
+        making.moves = list.moves.clone().into_iter();
+        self.go(at, making)
+    }
+
+    /// Begins the round of a loop that makes no more rounds than the largest of these steps says; none
+    /// where its first value is not computed yet.
+    fn begin(&mut self, most: &[usize], does: Does) -> Result<Option<Making>, &'static str> {
+        let mut rounds: u64 = 0;
+        let mut ever = Some(0);
+        for &most in most {
+            let fact = self.facts.get(most);
+            // No one can stop a GPU, so the end must be known before.
+            let now = fact.and_then(|fact| fact.most).ok_or(NO_KERNEL)?;
+            rounds = rounds.max(u64::try_from(now).unwrap_or(0));
+            let always = fact.and_then(|fact| fact.ever);
+            let always = always.map(|most| u64::try_from(most).unwrap_or(0));
+            ever = ever.zip(always).map(|(a, b)| a.max(b));
+        }
+        let (around, made) = (self.round, self.made);
+        let depth = self.rounds[around].depth + 1;
+        if depth > DEEPEST {
+            return Err(STEPS);
+        }
+        // It asks once more than it makes rounds.
+        let times = self.rounds[around].times.saturating_mul(rounds + 1);
+        self.rounds.push(Round {
+            order: Vec::new(),
+            times,
+            depth,
+        });
+        // It stands in the order once its round does.
+        let begin = self.push(Step::Loop(Vec::new()))?;
+        self.rounds[around].order.pop();
+        let mut making = Making {
+            round: self.rounds.len() - 1,
+            around,
+            begin,
+            states: Vec::new(),
+            also: Vec::new(),
+            // What depends on it stays the same when a value from outside changes.
+            most: ever.unwrap_or(rounds),
+            made,
+            ends_with_it: false,
+            does: Does::Nothing,
+            moves: Vec::new().into_iter(),
+            at: Vec::new(),
+            elements: Vec::new(),
+            waits: Vec::new(),
+            then: Then::Begin,
+        };
+        self.round = making.round;
+        self.state_of(&mut making, Scalar::Int(0))?;
+        making.does = match does {
+            Does::Step(mut stepping) => {
+                let Some(leaves) = self.leaves(&stepping.first)? else {
+                    return Ok(None);
+                };
+                let mut states = Vec::new();
+                for leaf in leaves {
+                    states.push(self.state(&mut making, leaf)?);
+                }
+                stepping.value = self.of_leaves(&stepping.first, &mut states.into_iter())?;
+                Does::Step(stepping)
+            }
+            does => does,
+        };
+        Ok(Some(making))
+    }
+
+    /// One more state with this first value, a step before the loop: the step of its value in a round.
+    fn state(&mut self, making: &mut Making, first: usize) -> Result<usize, &'static str> {
+        let Step::Loop(all) = &mut self.steps[making.begin] else {
+            unreachable!("a loop begins there")
+        };
+        all.push(first);
+        let state = self.push(Step::State(making.begin, making.states.len()))?;
+        making.states.push((state, None));
+        Ok(state)
+    }
+
+    /// One more state that begins with this value.
+    fn state_of(&mut self, making: &mut Making, first: Scalar) -> Result<usize, &'static str> {
+        self.round = making.around;
+        let first = self.push(Step::Literal(first));
+        self.round = making.round;
+        self.state(making, first?)
+    }
+
+    /// Goes on with a loop, and gives its value once it is written. None while it waits for a body.
+    pub(super) fn go(&mut self, at: At, mut making: Making) -> Result<Option<Held>, &'static str> {
+        self.round = making.round;
+        let waits = std::mem::take(&mut making.waits);
+        let given: Vec<Held> = waits.into_iter().map(|at| self.given(at)).collect();
+        match making.then {
+            Then::Begin => {}
+            Then::Each => {
+                let element = making.elements.last_mut().expect("it has an element");
+                let is_there = element.is_there;
+                element.held = given.last().expect("the body gives something").clone();
+                for held in given {
+                    self.also(&mut making, held.step, is_there)?;
+                }
+            }
+            Then::Filter => {
+                let element = making.elements.last_mut().expect("it has an element");
+                let (keep, before) = (self.number(&given[0])?, element.is_there);
+                element.is_there = Some(self.both(before, keep)?);
+                element.place = None;
+                self.also(&mut making, Some(keep), before)?;
+            }
+            Then::Until(most) => {
+                let done = self.number(&given[0])?;
+                let goes_on = self.push(Step::Call(Op::Not, vec![done]))?;
+                let never = self.push(Step::Literal(Scalar::Bool(false)))?;
+                let goes_on = self.push(Step::If(most, goes_on, never))?;
+                self.push(Step::While(making.begin, goes_on))?;
+            }
+            Then::Step => return self.next_value(at, making, &given[0]),
+        }
+        while let Some(next) = making.moves.next() {
+            match next {
+                Move::Source(of) => {
+                    let element = self.source_at(&making, &of)?;
+                    making.elements.push(element);
+                }
+                Move::Around(length) => {
+                    let at = making.at.last().copied().unwrap_or(making.states[0].0);
+                    let rest = self.push(Step::Call(Op::Modulo, vec![at, length]))?;
+                    making.at.push(rest);
+                }
+                Move::Straight => {
+                    making.at.pop();
+                }
+                Move::Where(holds) => {
+                    let mut element = making.elements.pop().expect("it has an element");
+                    element.is_there = Some(self.both(element.is_there, holds)?);
+                    making.elements.push(element);
+                }
+                Move::Choose(condition) => {
+                    let elements = making.elements.split_off(making.elements.len() - 2);
+                    let [a, b] = &elements[..] else {
+                        unreachable!("it chooses between two")
+                    };
+                    let is_there = match (a.is_there, b.is_there) {
+                        (Some(x), Some(y)) => Some(self.push(Step::If(condition, x, y))?),
+                        (None, None) => None,
+                        _ => unreachable!("a loop asks both lists for their ends, or none"),
+                    };
+                    let place = match (a.place, b.place) {
+                        (Some(x), Some(y)) if x == y => Some(x),
+                        _ => None,
+                    };
+                    making.elements.push(Element {
+                        held: self.either(condition, &a.held, &b.held)?,
+                        is_there,
+                        place,
+                    });
+                }
+                Move::Bounded(most) => {
+                    let mut element = making.elements.pop().expect("it has an element");
+                    let place = self.place_of(&mut making, &mut element)?;
+                    let inside = self.push(Step::Call(Op::Less, vec![place, most]))?;
+                    element.is_there = Some(self.both(element.is_there, inside)?);
+                    making.elements.push(element);
+                }
+                Move::Filter(keep) => {
+                    let element = making.elements.last().expect("it has an element");
+                    let body = self.body(keep, vec![element.held.clone()])?;
+                    making.waits = vec![self.result_of(body)];
+                    making.then = Then::Filter;
+                    self.making.insert(at, making);
+                    return Ok(None);
+                }
+                Move::Each(of, count) => {
+                    let elements = making.elements.split_off(making.elements.len() - count);
+                    let mut is_there = None;
+                    for element in &elements {
+                        if let Some(here) = element.is_there {
+                            is_there = Some(self.both(is_there, here)?);
+                        }
+                    }
+                    let mut element = Element {
+                        held: What::Unknown.into(),
+                        is_there,
+                        place: elements[0].place,
+                    };
+                    let mut given: Vec<Held> = elements.into_iter().map(|of| of.held).collect();
+                    let (index, key) = self.index_and_key(of);
+                    if index {
+                        let place = self.place_of(&mut making, &mut element)?;
+                        given.push(Held::of_step(place));
+                    }
+                    let body = self.body_of_each(of, given)?;
+                    making.waits = key.map(|key| (body, key)).into_iter().collect();
+                    making.waits.push(self.result_of(body));
+                    making.then = Then::Each;
+                    making.elements.push(element);
+                    self.making.insert(at, making);
+                    return Ok(None);
+                }
+            }
+        }
+        let element = making.elements.pop();
+        if let Does::Step(stepping) = &making.does {
+            let other = match (stepping.of_an_element, &element) {
+                (true, Some(element)) => element.held.clone(),
+                _ => Held::of_step(making.states[0].0),
+            };
+            let (step, value) = (stepping.step.clone(), stepping.value.clone());
+            let body = self.body(step, vec![value, other])?;
+            making.waits = vec![self.result_of(body)];
+            making.then = Then::Step;
+            making.elements.extend(element);
+            self.making.insert(at, making);
+            return Ok(None);
+        }
+        if let (Does::Aggregate { .. }, Some(element)) = (&making.does, element) {
+            return self.aggregated(making, &element).map(Some);
+        }
+        // Without a number that can leave the finite ones nothing hangs on it.
+        let order = &self.rounds[making.round].order;
+        if !order.iter().any(|&step| self.can_leave(step)) {
+            (self.round, self.made) = (making.around, making.made);
+            return Ok(Some(What::Other.into()));
+        }
+        self.close(&making)?;
+        let step = Some(self.after(&making, 0)?);
+        let what = What::Other;
+        Ok(Some(Held { what, step }))
+    }
+
+    /// The element of a source in this round.
+    fn source_at(&mut self, making: &Making, of: &Source) -> Result<Element, &'static str> {
+        let at = making.at.last().copied().unwrap_or(making.states[0].0);
+        let is_there = match making.ends_with_it {
+            true => None,
+            false => Some(self.push(Step::Call(Op::Less, vec![at, of.length]))?),
+        };
+        let held = match &of.of {
+            Of::Place => Held::of_step(at),
+            Of::Outside(shape) => self.element_at(shape, at)?,
+        };
+        Ok(Element {
+            held,
+            is_there,
+            place: Some(at),
+        })
+    }
+
+    /// The step of the place of an element among those that are there.
+    fn place_of(
+        &mut self,
+        making: &mut Making,
+        element: &mut Element,
+    ) -> Result<usize, &'static str> {
+        if let Some(place) = element.place {
+            return Ok(place);
+        }
+        let place = self.state_of(making, Scalar::Int(0))?;
+        let state = making.states.len() - 1;
+        let one = self.push(Step::Literal(Scalar::Int(1)))?;
+        let next = self.push(Step::Call(Op::Add, vec![place, one]))?;
+        self.set(making, state, next, element.is_there)?;
+        element.place = Some(place);
+        Ok(place)
+    }
+
+    /// Whether both hold.
+    pub(super) fn both(&mut self, a: Option<usize>, b: usize) -> Result<usize, &'static str> {
+        match a {
+            None => Ok(b),
+            Some(a) => self.push(Step::Call(Op::Library(Head::And), vec![a, b])),
+        }
+    }
+
+    /// Says what a state is in the next round: this, where the condition holds.
+    fn set(
+        &mut self,
+        making: &mut Making,
+        state: usize,
+        next: usize,
+        condition: Option<usize>,
+    ) -> Result<(), &'static str> {
+        let next = match condition {
+            None => next,
+            Some(condition) => {
+                let as_ever = making.states[state].0;
+                self.push(Step::If(condition, next, as_ever))?
+            }
+        };
+        making.states[state].1 = Some(next);
+        Ok(())
+    }
+
+    /// Ends the round of a loop. Its steps stand behind all that the loop needs from around it.
+    fn close(&mut self, making: &Making) -> Result<(), &'static str> {
+        let index = making.states[0].0;
+        let one = self.push(Step::Literal(Scalar::Int(1)))?;
+        let next = self.push(Step::Call(Op::Add, vec![index, one]))?;
+        let next = self.with(Held::of_step(next), making.also.iter().copied())?;
+        let mut all = vec![self.number(&next)?];
+        let states = making.states[1..].iter();
+        all.extend(states.map(|&(as_ever, next)| next.unwrap_or(as_ever)));
+        self.push(Step::Next(making.begin, all))?;
+        let order = std::mem::take(&mut self.rounds[making.round].order);
+        self.round = making.around;
+        let around = &mut self.rounds[making.around].order;
+        around.push(making.begin);
+        around.extend(order);
+        Ok(())
+    }
+
+    /// The value of a state once the loop has ended.
+    fn after(&mut self, making: &Making, state: usize) -> Result<usize, &'static str> {
+        self.push(Step::After(making.begin, state))
+    }
+
+    /// What is known of the value of this step, which comes after all others.
+    pub(super) fn fact_of(&self, step: &Step) -> Fact {
+        let some = |of: Scalar| Fact {
+            zero: zero(of),
+            most: None,
+            ever: None,
+        };
+        let known = |of: Scalar| Fact {
+            most: match of {
+                Scalar::Int(n) => Some(n),
+                _ => None,
+            },
+            ..some(of)
+        };
+        let [int, float, bool] =
+            [Scalar::Int(0), Scalar::Float(0.0), Scalar::Bool(false)].map(some);
+        // A kernel that still waits for a value from outside may have no step yet; it is given up.
+        let fact = |of: usize| self.facts.get(of).copied().unwrap_or(int);
+        let of_texels = |raster: usize| match &*self.raster_of(raster).texels {
+            Data::Float(_) => float,
+            Data::Bool(_) => bool,
+            _ => int,
+        };
+        match step {
+            Step::Literal(of) => Fact {
+                ever: known(*of).most,
+                ..known(*of)
+            },
+            Step::Outside(k) => known(self.outside_of(*k)),
+            Step::Texel(raster) => of_texels(*raster),
+            Step::Read(read) => of_texels(read.raster),
+            Step::Side(..) | Step::Place(Field::Uv, _) | Step::HashFloat(_) => float,
+            Step::Place(..) | Step::Hash(..) => int,
+            Step::With(of, _) => fact(*of),
+            Step::If(_, a, b) => {
+                let [a, b] = [a, b].map(|&of| fact(of));
+                let larger = |a: Option<i32>, b| a.zip(b).map(|(a, b): (i32, i32)| a.max(b));
+                Fact {
+                    most: larger(a.most, b.most),
+                    ever: larger(a.ever, b.ever),
+                    ..a
+                }
+            }
+            Step::Call(op, of) => {
+                let first = fact(of[0]);
+                match op {
+                    Op::Less | Op::Equal | Op::Not => bool,
+                    Op::Library(head) => match head {
+                        Head::And | Head::Or | Head::Greater | Head::AtMost | Head::AtLeast => bool,
+                        Head::Int | Head::FloorInt | Head::CeilInt | Head::RoundInt => int,
+                        Head::Float => float,
+                        // It is as small as the smallest of them.
+                        Head::Min => Fact {
+                            most: of.iter().filter_map(|&of| fact(of).most).min(),
+                            ever: of.iter().filter_map(|&of| fact(of).ever).min(),
+                            ..first
+                        },
+                        _ => some(first.zero),
+                    },
+                    _ => some(first.zero),
+                }
+            }
+            Step::State(begin, k) | Step::After(begin, k) => match &self.steps[*begin] {
+                Step::Loop(first) => some(fact(first[*k]).zero),
+                _ => unreachable!("a loop begins there"),
+            },
+            // They give no value.
+            Step::Loop(_) | Step::While(..) | Step::Next(..) => bool,
+        }
+    }
+
+    fn is_a_float(&self, step: usize) -> bool {
+        matches!(self.facts[step].zero, Scalar::Float(_))
+    }
+
+    /// Whether the value of this step can be no finite number.
+    fn can_leave(&self, step: usize) -> bool {
+        matches!(self.steps[step], Step::Call(..)) && self.is_a_float(step)
+    }
+
+    /// A value of this shape that has no meaning.
+    pub(super) fn nothing_like(&mut self, held: &Held) -> Result<Held, &'static str> {
+        let Some(leaves) = self.leaves(held)? else {
+            return Ok(What::Unknown.into());
+        };
+        let zeros = leaves.into_iter().map(|leaf| self.facts[leaf].zero);
+        let zeros: Vec<Scalar> = zeros.collect();
+        let zeros = zeros.into_iter().map(|zero| self.push(Step::Literal(zero)));
+        let zeros: Vec<usize> = zeros.collect::<Result<_, _>>()?;
+        self.of_leaves(held, &mut zeros.into_iter())
+    }
+
+    /// A round computes this step too, where the condition holds.
+    fn also(
+        &mut self,
+        making: &mut Making,
+        step: Option<usize>,
+        condition: Option<usize>,
+    ) -> Result<(), &'static str> {
+        let Some(step) = step else {
+            return Ok(());
+        };
+        making.also.push(match condition {
+            None => step,
+            Some(condition) => {
+                let holds = self.push(Step::Literal(Scalar::Bool(true)))?;
+                let with = self.push(Step::With(holds, vec![step]))?;
+                self.push(Step::If(condition, with, holds))?
+            }
+        });
+        Ok(())
+    }
+
+    /// The end of a loop that makes steps: this is the value of the next round.
+    fn next_value(
+        &mut self,
+        at: At,
+        mut making: Making,
+        next: &Held,
+    ) -> Result<Option<Held>, &'static str> {
+        let is_there = making.elements.pop().and_then(|element| element.is_there);
+        let Does::Step(stepping) = &making.does else {
+            unreachable!("it makes steps")
+        };
+        let (first, value) = (stepping.first.clone(), stepping.value.clone());
+        // An enum can come to a case that the first value does not have. Then the loop is written
+        // again, with a state for its payload.
+        let mut nothing = |builder: &mut Self, part: &Held| builder.nothing_like(part);
+        self.round = making.around;
+        if let Some(first) = self.as_wide_as(&first, next, &mut nothing)? {
+            self.first.insert(at, first);
+            return Ok(None);
+        }
+        self.round = making.round;
+        let mut as_ever = |_: &mut Self, part: &Held| Ok(part.clone());
+        let wide = self.as_wide_as(next, &value, &mut as_ever)?;
+        self.also(&mut making, next.step, is_there)?;
+        let Some(leaves) = self.leaves(wide.as_ref().unwrap_or(next))? else {
+            self.close(&making)?;
+            return Ok(Some(What::Unknown.into()));
+        };
+        // Behind the states of its value a loop may have some that count elements.
+        let parts = leaves.len();
+        for (state, leaf) in leaves.into_iter().enumerate() {
+            self.set(&mut making, state + 1, leaf, is_there)?;
+        }
+        self.close(&making)?;
+        let after = (1..=parts).map(|state| self.after(&making, state));
+        let after: Vec<usize> = after.collect::<Result<_, _>>()?;
+        self.of_leaves(&first, &mut after.into_iter()).map(Some)
+    }
+
+    /// The end of an aggregate over this element in each round (COLL-46, COLL-52), and its value.
+    fn aggregated(&mut self, mut making: Making, element: &Element) -> Result<Held, &'static str> {
+        let Does::Aggregate {
+            of,
+            float,
+            ref over_nothing,
+        } = making.does
+        else {
+            unreachable!("it is an aggregate")
+        };
+        let over_nothing = over_nothing.clone();
+        let is_there = element.is_there;
+        let zero = match float {
+            true => Scalar::Float(0.0),
+            false => Scalar::Int(0),
+        };
+        if of == Operation::Count {
+            let count = self.count(&mut making, is_there)?;
+            self.close(&making)?;
+            return self.after(&making, count).map(Held::of_step);
+        }
+        let x = self.number(&element.held)?;
+        if matches!(of, Operation::Any | Operation::All) {
+            let head = match of {
+                Operation::Any => Head::Or,
+                _ => Head::And,
+            };
+            let so_far = self.state_of(&mut making, Scalar::Bool(of == Operation::All))?;
+            let state = making.states.len() - 1;
+            let next = self.push(Step::Call(Op::Library(head), vec![so_far, x]))?;
+            self.set(&mut making, state, next, is_there)?;
+            self.close(&making)?;
+            return self.after(&making, state).map(Held::of_step);
+        }
+        if matches!(of, Operation::MinOf | Operation::MaxOf) {
+            // The first of those that are equal.
+            let any = self.state_of(&mut making, Scalar::Bool(false))?;
+            let so_far = self.state_of(&mut making, zero)?;
+            let state = making.states.len() - 1;
+            let less = match of {
+                Operation::MinOf => vec![x, so_far],
+                _ => vec![so_far, x],
+            };
+            let less = self.push(Step::Call(Op::Less, less))?;
+            let better = self.push(Step::If(less, x, so_far))?;
+            let next = self.push(Step::If(any, better, x))?;
+            self.set(&mut making, state, next, is_there)?;
+            let holds = self.push(Step::Literal(Scalar::Bool(true)))?;
+            self.set(&mut making, state - 1, holds, is_there)?;
+            self.close(&making)?;
+            let any = self.after(&making, state - 1)?;
+            let value = self.after(&making, state)?;
+            return self.unless_over_nothing(any, value, zero, over_nothing);
+        }
+        let count = self.count(&mut making, is_there)?;
+        let sum = match float {
+            false => {
+                let so_far = self.state_of(&mut making, zero)?;
+                let state = making.states.len() - 1;
+                let next = self.push(Step::Call(Op::Add, vec![so_far, x]))?;
+                self.set(&mut making, state, next, is_there)?;
+                self.close(&making)?;
+                self.after(&making, state)?
+            }
+            true => self.tree(&mut making, x, is_there)?,
+        };
+        let count = self.after(&making, count)?;
+        let none = self.push(Step::Literal(Scalar::Int(0)))?;
+        let any = self.push(Step::Call(Op::Less, vec![none, count]))?;
+        let value = match of {
+            Operation::Mean => {
+                let count = match float {
+                    true => self.push(Step::Call(Op::Library(Head::Float), vec![count]))?,
+                    false => count,
+                };
+                self.push(Step::Call(Op::Divide, vec![sum, count]))?
+            }
+            _ => sum,
+        };
+        self.unless_over_nothing(any, value, zero, over_nothing)
+    }
+
+    /// The value of an aggregate that had an element where the first step holds.
+    fn unless_over_nothing(
+        &mut self,
+        any: usize,
+        value: usize,
+        zero: Scalar,
+        over_nothing: OverNothing,
+    ) -> Result<Held, &'static str> {
+        let otherwise = match over_nothing {
+            OverNothing::Zero => self.value(Step::Literal(zero))?,
+            OverNothing::Else(otherwise) => otherwise,
+            OverNothing::Stop => self.not_finite()?,
+        };
+        self.either(any, &Held::of_step(value), &otherwise)
+    }
+
+    /// The sum of the `Float` elements: neighbours in pairs, level by level, a last one left over goes
+    /// up a level unchanged (COLL-52). Each level keeps the sum that still waits for its neighbour.
+    /// So the elements before a round have the levels of the 1 bits in their number, as a counter has.
+    fn tree(
+        &mut self,
+        making: &mut Making,
+        x: usize,
+        is_there: Option<usize>,
+    ) -> Result<usize, &'static str> {
+        let levels = (u64::BITS - making.most.leading_zeros()).max(1);
+        let holds = self.push(Step::Literal(Scalar::Bool(true)))?;
+        let mut goes_up = is_there.unwrap_or(holds);
+        let mut carried = x;
+        let mut kept = Vec::new();
+        for _ in 0..levels {
+            let waits = self.state_of(making, Scalar::Bool(false))?;
+            let sum = self.state_of(making, Scalar::Float(0.0))?;
+            let state = making.states.len() - 1;
+            kept.push(state);
+            // One that comes to a level waits there, or goes up with the one that does.
+            self.set(making, state, carried, Some(goes_up))?;
+            let changed = self.push(Step::Call(Op::Not, vec![waits]))?;
+            self.set(making, state - 1, changed, Some(goes_up))?;
+            goes_up = self.push(Step::Call(Op::Library(Head::And), vec![goes_up, waits]))?;
+            let both = self.push(Step::Call(Op::Add, vec![sum, carried]))?;
+            carried = self.push(Step::If(goes_up, both, carried))?;
+        }
+        self.close(making)?;
+        // In the end the lowest goes up until it meets another.
+        let mut any = self.after(making, kept[0] - 1)?;
+        let mut sum = self.after(making, kept[0])?;
+        for &state in &kept[1..] {
+            let [waits, left] = [state - 1, state].map(|state| self.after(making, state));
+            let (waits, left) = (waits?, left?);
+            let both = self.push(Step::Call(Op::Add, vec![left, sum]))?;
+            let with_it = self.push(Step::If(any, both, left))?;
+            sum = self.push(Step::If(waits, with_it, sum))?;
+            any = self.push(Step::Call(Op::Library(Head::Or), vec![any, waits]))?;
+        }
+        Ok(sum)
+    }
+
+    /// A state that counts the elements: its number.
+    fn count(
+        &mut self,
+        making: &mut Making,
+        is_there: Option<usize>,
+    ) -> Result<usize, &'static str> {
+        let so_far = self.state_of(making, Scalar::Int(0))?;
+        let state = making.states.len() - 1;
+        let one = self.push(Step::Literal(Scalar::Int(1)))?;
+        let next = self.push(Step::Call(Op::Add, vec![so_far, one]))?;
+        self.set(making, state, next, is_there)?;
+        Ok(state)
+    }
+}
+
+/// The list whose elements lie in these rasters, with a step of its length.
+pub(super) fn list_from_outside(of: Shape, length: usize) -> Held {
+    source(Of::Outside(Rc::new(of)), length)
+}
+
+fn source(of: Of, length: usize) -> Held {
+    let source = Source { of, length };
+    let list = List {
+        moves: vec![Move::Source(source)],
+        lengths: vec![length],
+        has_gaps: false,
+    };
+    What::List(Rc::new(list)).into()
+}
+
+/// The list that this is; none where that is not computed yet.
+fn list_of(held: &Held) -> Result<Option<Rc<List>>, &'static str> {
+    match &held.what {
+        What::List(list) => Ok(Some(Rc::clone(list))),
+        What::Unknown => Ok(None),
+        _ => Err(NO_KERNEL),
+    }
+}
+
+/// The function that this is; none where that is not computed yet.
+pub(super) fn function_of(held: &Held) -> Result<Option<Callee>, &'static str> {
+    match &held.what {
+        What::Function(of) => Ok(Some(of.clone())),
+        What::Unknown => Ok(None),
+        _ => Err(NO_KERNEL),
+    }
+}
+
+fn zero(of: Scalar) -> Scalar {
+    match of {
+        Scalar::Int(_) => Scalar::Int(0),
+        Scalar::Float(_) => Scalar::Float(0.0),
+        Scalar::Bool(_) => Scalar::Bool(false),
+    }
+}

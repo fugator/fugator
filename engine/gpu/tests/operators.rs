@@ -1,6 +1,7 @@
-//! The eight operators on the GPU against the same on the CPU (ADR-0119 sentence 2): each
-//! computation goes to the GPU as a kernel over many lanes, and to the engine as a program for each
-//! lane. What it gives is not stated here (AGENTS.md rule 30), only that both give the same bits.
+//! The eight operators and the names of the library on the GPU against the same on the CPU
+//! (ADR-0119 sentence 2): each computation goes to the GPU as a kernel over many lanes, and to the
+//! engine as a program for each lane. What it gives is not stated here (AGENTS.md rule 30), only
+//! that both give the same bits.
 //!
 //! Set aside, and counted, are the lanes that no rule judges:
 //!
@@ -10,7 +11,8 @@
 //!   zero, and what that means at a comparison is open (NR-100; ADR-0119, "Folgen").
 //!
 //! Every GPU of this computer has to agree to the bit where no step rounds a `Float` (AN-03): over
-//! `Int` and `Bool`, and at `<`, `=` and a change of the sign on the inputs themselves. Where a step
+//! `Int` and `Bool`, and at `<`, `=`, a change of the sign and most names of the library on the inputs
+//! themselves. Where a step
 //! rounds, also before a comparison, only a GPU made of software has to agree; of any other, the
 //! test says how many lanes differ.
 
@@ -65,15 +67,17 @@ impl Tree {
         }
     }
 
-    /// Whether a step of it rounds, over inputs of the type `Float`.
-    fn rounds(&self) -> bool {
-        match self {
-            Input(_) => false,
-            Call(head, arguments) => {
-                matches!((*head, arguments.len()), ("+" | "*" | "/", _) | ("-", 2..))
-                    || arguments.iter().any(Tree::rounds)
-            }
-        }
+    /// Whether a step of it rounds, over inputs of this type.
+    fn rounds(&self, kind: Kind) -> bool {
+        let Call(head, arguments) = self else {
+            return false;
+        };
+        let rounds = match (*head, arguments.len()) {
+            ("+" | "*" | "/", _) | ("-", 2..) => kind == Kind::Float,
+            ("sqrt" | "float", _) => true,
+            _ => false,
+        };
+        rounds || arguments.iter().any(|of| of.rounds(kind))
     }
 
     /// Every value computed on the way as a program of its own, the result first: that of each call
@@ -84,14 +88,17 @@ impl Tree {
         };
         let mut texts = vec![self.text(inputs)];
         let written: Vec<String> = arguments.iter().map(|a| a.text(inputs)).collect();
-        texts.extend((2..written.len()).map(|n| format!("({head} {})", written[..n].join(" "))));
+        if matches!(*head, "+" | "-" | "*" | "/") {
+            let from_left = |n: usize| format!("({head} {})", written[..n].join(" "));
+            texts.extend((2..written.len()).map(from_left));
+        }
         texts.extend(arguments.iter().flat_map(|a| a.texts(inputs)));
         texts
     }
 }
 
 fn operator(head: &str) -> Op {
-    Op::of(head).expect("one of the eight")
+    Op::of(head).expect("an operator or a name of the library")
 }
 
 /// What the engine gives on the CPU; none where a number is not finite.
@@ -224,8 +231,8 @@ fn lanes(kind: Kind, values: &[[Value; 3]], input: usize) -> Lanes {
     }
 }
 
-/// Every operator with every number of arguments it treats differently, and some of them in one
-/// kernel, where a GPU could draw steps together.
+/// Every operator, and every name of the library that is one step, with every number of arguments
+/// it treats differently, and some of them in one kernel, where a GPU could draw steps together.
 fn computations(kind: Kind) -> Vec<Tree> {
     let [a, b, c] = [|| Input(0), || Input(1), || Input(2)];
     let mut all = vec![Call("=", vec![a(), b()])];
@@ -235,6 +242,10 @@ fn computations(kind: Kind) -> Vec<Tree> {
             "=",
             vec![Call("not", vec![a()]), Call("=", vec![b(), c()])],
         ));
+        for head in ["and", "or"] {
+            all.push(Call(head, vec![a(), b()]));
+            all.push(Call(head, vec![a(), b(), c()]));
+        }
         return all;
     }
     for head in ["+", "-", "*", "/"] {
@@ -242,7 +253,11 @@ fn computations(kind: Kind) -> Vec<Tree> {
         all.push(Call(head, vec![a(), b(), c()]));
     }
     all.push(Call("-", vec![a()]));
-    all.push(Call("<", vec![a(), b()]));
+    all.push(Call("abs", vec![a()]));
+    for head in ["<", ">", "<=", ">=", "min", "max"] {
+        all.push(Call(head, vec![a(), b()]));
+    }
+    all.push(Call("clamp", vec![a(), b(), c()]));
     all.push(Call("+", vec![Call("*", vec![a(), b()]), c()]));
     all.push(Call("-", vec![c(), Call("*", vec![a(), b()])]));
     all.push(Call("*", vec![Call("/", vec![a(), b()]), b()]));
@@ -267,7 +282,22 @@ fn computations(kind: Kind) -> Vec<Tree> {
         "+",
         vec![Call("/", vec![a(), b()]), Call("/", vec![c(), b()])],
     ));
+    if kind == Kind::Float {
+        for head in ["floor", "ceil", "round"] {
+            all.push(Call(head, vec![a()]));
+            all.push(Call("-", vec![a(), Call(head, vec![a()])]));
+        }
+        for head in ["int", "floor-int", "ceil-int", "round-int"] {
+            all.push(Call(head, vec![a()]));
+        }
+        all.push(Call("sqrt", vec![Call("abs", vec![a()])]));
+        let magnitude = || Call("abs", vec![a()]);
+        all.push(Call("/", vec![b(), Call("sqrt", vec![magnitude()])]));
+        all.push(Call("min", vec![Call("*", vec![a(), b()]), c()]));
+    }
     if kind == Kind::Int {
+        all.push(Call("float", vec![a()]));
+        all.push(Call("int", vec![Call("float", vec![a()])]));
         all.push(Call("mod", vec![a(), b()]));
         all.push(Call("/", vec![a(), Call("mod", vec![b(), c()])]));
     }
@@ -301,7 +331,7 @@ fn compare(kind: Kind) {
         tree.step(&mut kernel, &steps);
         let shown = tree.text(&["a", "b", "c"].map(String::from));
         let used = tree.inputs();
-        let exact = kind != Kind::Float || !tree.rounds();
+        let exact = !tree.rounds(kind);
 
         let (mut not_finite, mut subnormal, mut judged) = (0, 0, Vec::new());
         for (lane, (values, literals)) in given.iter().zip(&literals).enumerate() {
@@ -360,7 +390,7 @@ fn int_is_the_same_on_the_gpu() {
     compare(Kind::Int);
 }
 
-/// GPU-16, NUM-11, NUM-17, NUM-18.
+/// GPU-16, NUM-11, NUM-17, NUM-18, LIB-14 to LIB-26.
 #[test]
 fn float_is_the_same_on_the_gpu() {
     compare(Kind::Float);
@@ -382,7 +412,29 @@ fn a_kernel_takes_what_the_checker_takes() {
         (Kind::Float, "0.5"),
         (Kind::Bool, "true"),
     ];
-    for head in ["+", "-", "*", "/", "mod", "<", "=", "not"] {
+    let operators = ["+", "-", "*", "/", "mod", "<", "=", "not"];
+    // `fract` and `mix` are several steps, which the part for the CPU writes down.
+    let names = [
+        "and",
+        "or",
+        ">",
+        "<=",
+        ">=",
+        "min",
+        "max",
+        "clamp",
+        "abs",
+        "sqrt",
+        "floor",
+        "ceil",
+        "round",
+        "floor-int",
+        "ceil-int",
+        "round-int",
+        "int",
+        "float",
+    ];
+    for head in operators.into_iter().chain(names) {
         for count in 0..=3 {
             for choice in 0..samples.len().pow(count) {
                 let chosen: Vec<_> = (0..count)

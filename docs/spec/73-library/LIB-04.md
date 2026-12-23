@@ -71,7 +71,7 @@ def type_logic(node, t):
 @form('or')
 def eval_logic(node, env, run):
     head = node.items[0].text
-    return from_left(head)(*[truth(v, head) for v in library_values(head, node, env, run)])
+    return from_left(head)(*[v for v in library_values(node, env, run)])
 
 
 LOGIC = {}

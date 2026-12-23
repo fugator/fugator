@@ -22,7 +22,7 @@ impl Checker<'_, '_> {
                 Parts::Record(_) => false,
             },
             Type::Id | Type::Unit | Type::Events(_) | Type::Made(_) => false,
-            Type::Size(_) | Type::Place(_) => false,
+            Type::Size(_) | Type::Place(_) | Type::Vector { .. } => false,
             Type::Rigid(_) | Type::Var(_) | Type::Unknown => false,
         }
     }
@@ -60,9 +60,15 @@ impl Checker<'_, '_> {
                         self.later.push(Later::Made { of, maker, line });
                     }
                     Given::Typed(of) => self.made_of(of, maker, line),
-                    _ => {
+                    given => {
                         self.passed_over = true;
                         fits = false;
+                        // Whether a value of a type that it does not take is a second finding, no
+                        // rule says.
+                        let of = given.any_type().map(|t| self.types.now(t));
+                        if of.is_some_and(|t| !matches!(t, Type::Var(_)) && !self.mixes(t)) {
+                            self.unstated(NUMBER_OF_FINDINGS);
+                        }
                     }
                 }
             }
@@ -84,12 +90,15 @@ impl Checker<'_, '_> {
     }
 
     /// An argument of this type: of another than `hash` mixes, `hash` and `random` make nothing
-    /// (RAND-05), and only the library knows an `Id`.
+    /// (RAND-05), and only the library knows an `Id`. What nobody knows fits (TYPE-06), also where a
+    /// parameter brings it.
     pub(super) fn made_of(&mut self, of: Type, maker: Maker, line: u32) {
-        if self.mixes(of) || matches!(of, Type::Var(_)) {
+        if self.mixes(of) || matches!(of, Type::Var(_) | Type::Unknown) {
             return;
         }
         self.stranger(&[of]);
+        // `hash` mixes a vector as well, but the engine does not know yet how.
+        self.vector_for_the_library(&[of]);
         match maker {
             Maker::NewId | Maker::IdOf | Maker::EventId => {
                 self.open.get_or_insert(LIBRARY);
