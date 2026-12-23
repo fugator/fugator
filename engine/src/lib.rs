@@ -21,22 +21,27 @@ mod calls;
 mod check;
 mod collection;
 mod column;
+pub mod command;
 mod compute;
 mod effect;
 mod hints;
 mod identity;
 mod island;
+pub mod json;
 pub mod kernel;
 pub mod leaf;
 mod library;
 mod module;
 mod op;
 mod part;
+pub mod picture;
 mod port;
+pub mod project;
 pub mod read;
 pub mod reading;
 mod scope;
 mod session;
+pub mod shown;
 mod source;
 mod stored;
 mod time;
@@ -46,6 +51,7 @@ pub use identity::Id;
 pub use library::Head;
 pub use op::Op;
 
+use std::ops::ControlFlow;
 use std::rc::Rc;
 
 use block::Stage;
@@ -290,10 +296,38 @@ fn run_with(
     recording: &Recording,
     device: Option<&mut (dyn kernel::Device + 'static)>,
 ) -> Outcome {
+    let mut computed = Vec::new();
+    let mut outcome = run_each(program, recording, device, &mut |tick| {
+        computed.push(tick);
+        ControlFlow::Continue(())
+    });
+    if let Outcome::Values { ticks, .. } = &mut outcome {
+        *ticks = computed;
+    }
+    outcome
+}
+
+/// The same, where `each` gets every tick as soon as it is computed and nothing keeps it, so that a
+/// long run takes no more memory than a short one; the list of ticks in the outcome stays empty. The
+/// run ends early where `each` breaks it off. Where the engine cannot go on in a later tick, `each`
+/// has got those before it.
+pub fn run_each(
+    program: &Program<'_>,
+    recording: &Recording,
+    device: Option<&mut (dyn kernel::Device + 'static)>,
+    each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
+) -> Outcome {
+    // The names as the program writes them.
+    let each = &mut |mut tick: Tick| {
+        let effects = tick.effects.iter_mut().map(|of| &mut of.value);
+        let values = tick.value.iter_mut().chain(effects);
+        values.for_each(module::as_written);
+        each(tick)
+    };
     let size = program.size;
     let result = match block::versions(program.text) {
         Err(reason) => Err(stop(reason, Vec::new())),
-        Ok(None) => of_versions(&[program.text], &[], size, recording, device),
+        Ok(None) => of_versions(&[program.text], &[], size, recording, device, each),
         Ok(Some(versions)) => {
             let mut inputs = recording.inputs().iter();
             match inputs.any(|input| matches!(input, Input::Script(_))) {
@@ -301,7 +335,7 @@ fn run_with(
                 true => Err(stop(source::NO_LINE, Vec::new())),
                 false => {
                     let texts: Vec<&str> = versions.texts.iter().map(String::as_str).collect();
-                    of_versions(&texts, &versions.stages, size, recording, device)
+                    of_versions(&texts, &versions.stages, size, recording, device, each)
                 }
             }
         }
@@ -317,6 +351,7 @@ fn of_versions(
     size: Size,
     recording: &Recording,
     device: Option<&mut (dyn kernel::Device + 'static)>,
+    each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
 ) -> Result<Outcome, Outcome> {
     let nothing = |reason: &'static str| stop(reason, Vec::new());
     let mut findings = Vec::new();
@@ -388,21 +423,18 @@ fn of_versions(
     if let Some(reason) = open {
         return Err(stop(reason, findings));
     }
-    let ticks = match script.is_empty() {
-        true => session::run(&versions, stages, recording, &script, device),
+    let run = match script.is_empty() {
+        true => session::run(&versions, stages, recording, &script, device, each),
         false => {
             let forms = versions[0].tree.tops().len();
-            with_script(texts[0], forms, size, &script, recording, device)
+            with_script(texts[0], forms, size, &script, recording, device, each)
         }
     };
-    match ticks {
-        Ok(mut ticks) => {
-            for Tick { value, effects } in &mut ticks {
-                let effects = effects.iter_mut().map(|of| &mut of.value);
-                value.iter_mut().chain(effects).for_each(module::as_written);
-            }
-            Ok(Outcome::Values { findings, ticks })
-        }
+    match run {
+        Ok(()) => Ok(Outcome::Values {
+            findings,
+            ticks: Vec::new(),
+        }),
         Err(reason) => Err(stop(reason, findings)),
     }
 }
@@ -430,7 +462,8 @@ fn with_script(
     script: &source::Script<'_>,
     recording: &Recording,
     device: Option<&mut (dyn kernel::Device + 'static)>,
-) -> Result<Vec<Tick>, &'static str> {
+    each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
+) -> Result<(), &'static str> {
     let behind = script.behind(text);
     let read = read::read(&behind).map_err(|_| source::NO_LINE)?;
     let program = module::read(&behind, &read, script.values())?;
@@ -456,7 +489,7 @@ fn with_script(
                 scoped,
                 checked,
             };
-            session::run(&[version], &[], recording, script, device)
+            session::run(&[version], &[], recording, script, device, each)
         }
         Some(false) => Err(source::NO_LINE),
         None => Err(effect::SIGNATURES),
