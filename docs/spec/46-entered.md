@@ -28,7 +28,7 @@ Das Bit eines Kontexts ist eine Zelle (E16 Regel 6: "`entered?` ist eine Zelle")
 ```python
 ENTRY = '(entered?)'    # the name of the cell that holds the bit of a context; no name in Fuga looks like it
 TOP = ()                # the place of the top level, around every other place
-OPEN = []               # functions(place, run) -> True for a branch in which `(entered?)` still reads the context around it (57-bypass)
+THROUGH = []            # functions(place, run) -> True for a branch in which `(entered?)` also reads the context around it (57-bypass)
 
 
 @scanner('entered?')

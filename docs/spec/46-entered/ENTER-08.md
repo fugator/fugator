@@ -76,7 +76,7 @@ Ein Startwert im Körper rechnet nicht bei jedem Lauf ([[PREV-01]]). Was `(enter
 
 ## Modell
 
-Jeder Zweig schreibt jeden seiner Eintritte in eine Zelle neben seinem Bit, einen Eintrag für jeden. Bevor der Körper eines `every-when` läuft ([[44-every-when]]), merkt er sich in einer Zelle am Ort seines Kontexts, was in dieser Liste steht. `(entered?)` im Körper sieht einen Eintritt, wenn die Liste jetzt eine andere ist als beim vorigen Lauf ([[ENTER-01]]); fehlt die Zelle, ist es der erste Lauf. Beide Zellen liegen am Ort des Kontexts: Ein Reset um den Kontext löscht sie mit seinem Bit ([[ENTER-06]]), einer im Kontext nicht ([[ENTER-07]]). Die oberste Ebene schreibt keine Liste, denn sie tritt nur im ersten Tick ein. Ein Element von `for-each` schreibt keine: Es tritt nur ein, wenn es neu ist, und dann haben auch die Zellen an seinem Ort neu begonnen ([[EACH-16]]), auch die, in der sich ein Körper die Liste gemerkt hat.
+Jeder Zweig schreibt jeden seiner Eintritte in eine Zelle neben seinem Bit, einen Eintrag für jeden. Bevor der Körper eines `every-when` läuft ([[44-every-when]]), merkt er sich in einer Zelle am Ort seines Kontexts, was in dieser Liste steht. `(entered?)` im Körper sieht einen Eintritt, wenn die Liste jetzt eine andere ist als beim vorigen Lauf ([[ENTER-01]]); fehlt die Zelle, ist es der erste Lauf. Nur am Zweig eines `bypass` heißt das, dass der Körper dort noch keinen Eintritt sah, und der Körper merkt sich die Listen beider Kontexte, seines Zweigs und dessen darum ([[BYPASS-09]]). Beide Zellen liegen am Ort des Kontexts: Ein Reset um den Kontext löscht sie mit seinem Bit ([[ENTER-06]]), einer im Kontext nicht ([[ENTER-07]]). Die oberste Ebene schreibt keine Liste, denn sie tritt nur im ersten Tick ein. Ein Element von `for-each` schreibt keine: Es tritt nur ein, wenn es neu ist, und dann haben auch die Zellen an seinem Ort neu begonnen ([[EACH-16]]), auch die, in der sich ein Körper die Liste gemerkt hat.
 
 Der innerste Körper um ein `(entered?)` ist der, der gerade läuft und dessen Zelle am Ort des Kontexts der Tick schon geschrieben hat. Die Bedingung eines `every-when` rechnet, bevor er die Zelle schreibt, und liest den Kontext wie jeder Ausdruck außerhalb des Körpers.
 
@@ -85,7 +85,7 @@ ENTRIES = '(entries)'     # the name of the cell in which a branch lists its ent
 
 
 def list_entry(node, branch, run):
-    if branch is not None and run.cells.get((branch.path, ENTRY)) is not True:
+    if branch is not None and enters(branch.path, run):
         run.fresh[(branch.path, ENTRIES)] = run.cells.get((branch.path, ENTRIES), ()) + (branch.path,)
 
 
@@ -97,8 +97,8 @@ def entries(context, run):
 
 
 def note_run(node, run):
-    context = context_of(node, run)
-    run.fresh[(context, (ENTRY, node.path))] = entries(context, run)
+    for context in contexts_of(node, run):
+        run.fresh[(context, (ENTRY, node.path))] = entries(context, run)
 
 
 RUNNING.append(note_run)
@@ -113,5 +113,5 @@ def slower(node, context, run):
 
 def held(context, body, run):
     """Has the context had an entry since the previous run of this body?"""
-    return run.cells.get((context, (ENTRY, body))) != entries(context, run)
+    return run.cells.get((context, (ENTRY, body)), () if read_through(context, run) else None) != entries(context, run)
 ```

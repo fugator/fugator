@@ -55,16 +55,19 @@ Wer den Körper des Operators für einen Kontext hielte, der nur beim ersten Auf
 
 ## Modell
 
-Die Zweige um ein `(entered?)`, das ausgewertet wird, laufen in diesem Tick, und jeder hat sein Bit geschrieben, bevor er lief ([[ENTER-04]]). Der nächste ist der mit dem längsten Ort. Der Körper eines `defop` liegt an jeder Aufrufstelle unter dem Ort des Aufrufs ([[DEFOP-03]]); die Zweige um den Aufruf liegen deshalb auch um sein `(entered?)`. Einen Zweig aus `OPEN` übergeht es; das ist nur der eines `bypass`, bevor er ein Bit hat ([[BYPASS-06]]).
+Die Zweige um ein `(entered?)`, das ausgewertet wird, laufen in diesem Tick, und jeder hat sein Bit geschrieben, bevor er lief ([[ENTER-04]]). Der nächste ist der mit dem längsten Ort. Der Körper eines `defop` liegt an jeder Aufrufstelle unter dem Ort des Aufrufs ([[DEFOP-03]]); die Zweige um den Aufruf liegen deshalb auch um sein `(entered?)`. Nur durch den Zweig eines `bypass` liest es hindurch, auch den Kontext darum (`THROUGH`, [[BYPASS-09]]).
 
 ```python
-def branches_around(node, run):
-    """The branches around the node, from the nearest out, and the top level."""
+def contexts_of(node, run):
+    """The nearest branch around the node, the top level if there is none; before it each branch it is read through."""
     around = {place for place, name in run.fresh if name == ENTRY and lies_in(node.path, place)}
-    return sorted(around | {TOP}, key=len, reverse=True)
+    out = []
+    for place in sorted(around | {TOP}, key=len, reverse=True):
+        out.append(place)
+        if not read_through(place, run):
+            return out
 
 
-def context_of(node, run):
-    """The nearest branch around the node; the top level if there is none."""
-    return next(place for place in branches_around(node, run) if not any(is_open(place, run) for is_open in OPEN))
+def read_through(place, run):
+    return any(through(place, run) for through in THROUGH)
 ```

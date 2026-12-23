@@ -5,6 +5,7 @@ title: "`(entered?)` über einen Swap"
 status: decided
 decisions:
   - "[[ADR-0132]]"
+implementation: "`(entered?)` liest durch den Zweig hindurch ([[BYPASS-09]]); `in_hull` in [[69-swap]]"
 ---
 # BYPASS-06 `(entered?)` über einen Swap
 
@@ -79,7 +80,12 @@ Entfernt ein Swap das `bypass`, liest `(entered?)` wieder den Kontext darum. Das
 (= true (entered?))
 ```
 
-Dasselbe gilt für ein `(entered?)` im Körper eines `every-when`, der den Eintritt bis zu seinem nächsten Lauf behält ([[ENTER-08]]). Der Körper läuft hier in Tick 1, mit dem Eintritt, und dann in Tick 4. Dort sieht er keinen, ob der Swap nach Tick 2 das `bypass` um ihn legt oder es entfernt:
+Dasselbe gilt für ein `(entered?)` im Körper eines `every-when`, der den Eintritt bis zu seinem nächsten Lauf behält ([[ENTER-08]]). Der Körper läuft hier in Tick 1, mit dem Eintritt, und dann in Tick 4 ohne einen, auch wenn der Swap nach Tick 2 das `bypass` um ihn legt:
+
+```fuga clean value=100,100,100,4,4
+(let [t (+ (prev t 0) 1)]
+  (bypass false (+ 0 (every-when (= t 4) (if (entered?) 100 t)))))
+```
 
 ```fuga clean value=100,100,100,4,4
 (let [t (+ (prev t 0) 1)]
@@ -89,57 +95,16 @@ Dasselbe gilt für ein `(entered?)` im Körper eines `every-when`, der den Eintr
   (if (< 0 t) (bypass false (+ 0 (every-when (= t 4) (if (entered?) 100 t)))) 0))
 ```
 
-```fuga clean value=100,100,100,4,4
+Hier fehlt der Zweig des `if` in Tick 2 und tritt in Tick 3 wieder ein. Den Eintritt sieht der Körper in Tick 4, noch im `bypass`. Der Swap danach entfernt es, und in Tick 6 sieht der Körper ihn nicht noch einmal:
+
+```fuga clean value=100,0,100,100,100,6
 (let [t (+ (prev t 0) 1)]
-  (if (< 0 t) (bypass false (+ 0 (every-when (= t 4) (if (entered?) 100 t)))) 0))
-;; === swap 2
+  (if (= t 2) 0 (bypass false (+ 0 (every-when (= (mod t 2) 0) (if (entered?) 100 t))))))
+;; === swap 4
 (let [t (+ (prev t 0) 1)]
-  (if (< 0 t) (+ 0 (every-when (= t 4) (if (entered?) 100 t))) 0))
+  (if (= t 2) 0 (+ 0 (every-when (= (mod t 2) 0) (if (entered?) 100 t)))))
 ```
 
 ## Modell
 
-Der Zweig, in dem der Aufruf eines `bypass` steht, hat kein Bit, solange das `if` darum noch nie lief: im ersten Tick seines Kontexts oder nach einem Swap, der das `bypass` darum gelegt hat. In diesem Tick liest `(entered?)` durch ihn hindurch, was es ohne das `bypass` läse. Im ersten Tick des Kontexts ist das wahr, wie [[BYPASS-01]] es verlangt; nach dem Swap ist es, was der Kontext darum sagt. Hat ein `reset-when` das Bit in diesem Tick gelöscht, tritt der Zweig ein wie jeder andere ([[ENTER-06]]). Welche Zweige das sind, gibt der Prüfer dem Lauf mit den Typen mit.
-
-Was sich der Körper eines `every-when` von den Eintritten merkt ([[ENTER-08]]), übernimmt der Zweig in demselben Tick. Umgekehrt merkt sich ein Körper, der in einem `bypass` läuft, die Eintritte auch am Kontext darum; dort liest er sie, wenn ein Swap das `bypass` entfernt.
-
-```python
-def of_bypass(place, run):
-    """Is this the branch in which the call of a bypass stands?"""
-    return (HULL, written(place)) in run.types
-
-
-def not_yet_run(place, run):
-    """Has the if of this bypass never run in its context, nor begun anew in this tick?"""
-    return of_bypass(place, run) and (place, ENTRY) not in run.cells and not any(lies_in(place, part) for part in run.anew)
-
-
-def take_over(node, branch, run):
-    """What the bodies in the branch know of the entries of the context around it, the branch knows from now on."""
-    own, around = node.items[-1].path, context_of(node, run)
-    if not_yet_run(own, run):
-        run.fresh[(own, ENTRIES)] = entries(around, run)
-        run.fresh.update({(own, name): seen for (place, name), seen in run.cells.items()
-                          if place == around and isinstance(name, tuple) and lies_in(name[1], own)})
-
-
-def note_run_around(node, run):
-    """The body of an every-when that runs in a bypass notes the entries in the branch and in the context around it."""
-    around = branches_around(node, run)
-    for inner, outer in zip(around, around[1:]):
-        if not of_bypass(inner, run):
-            return
-        for context in (inner, outer):
-            run.fresh[(context, (ENTRY, node.path))] = entries(context, run)
-
-
-def bypass_branches(trees):
-    """For the run: the branch in which the call of each bypass stands, by its place."""
-    return {(HULL, node.path + (2, 3)): node for tree in trees for node in nodes_of(tree) if is_hull(node)}
-
-
-OPEN.append(not_yet_run)
-BRANCHING.append(take_over)
-RUNNING.append(note_run_around)
-TYPED.append(bypass_branches)
-```
+Der Zweig eines `bypass`, das ein Swap um einen Ausdruck legt, hat noch kein Bit, und ohne eines liest `(entered?)` durch ihn hindurch den Kontext darum ([[BYPASS-09]]). Entfernt ein Swap das `bypass`, findet das Bit keinen Platz; `in_hull` in [[69-swap]] nimmt es von den Verlusten aus.

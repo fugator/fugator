@@ -51,15 +51,22 @@ Fest ist der Wert für jeden Leser. Im Körper eines `every-when` gilt ein Eintr
 
 ## Modell
 
-Das Bit eines Kontexts hält, ob er bei der vorigen Aktivierung des umgebenden Kontexts aktiv war ([[ENTER-04]]). `(entered?)` liest es aus den Zellen, also aus den Ticks davor ([[TICK-02]]); fehlt es, ist es die erste Aktivierung überhaupt. Im Körper eines `every-when` liest es statt dessen, ob der Kontext seit dem vorigen Lauf des Körpers eintrat ([[ENTER-08]]). Bindet ein `let` oder ein Parameter den Namen `entered?`, wird statt dessen sein Wert aufgerufen ([[20-expressions]]).
+Das Bit eines Kontexts hält, ob er bei der vorigen Aktivierung des umgebenden Kontexts aktiv war ([[ENTER-04]]). `(entered?)` liest es aus den Zellen, also aus den Ticks davor ([[TICK-02]]); fehlt es, ist es die erste Aktivierung überhaupt. Um ein `(entered?)` in einem `bypass` liegen mehrere Kontexte, und es ist wahr, wenn einer von ihnen eintritt ([[BYPASS-09]]). Im Körper eines `every-when` liest es statt dessen, ob der Kontext seit dem vorigen Lauf des Körpers eintrat ([[ENTER-08]]). Bindet ein `let` oder ein Parameter den Namen `entered?`, wird statt dessen sein Wert aufgerufen ([[20-expressions]]).
 
 ```python
 @form('entered?')
 def eval_entered(node, env, run):
     top_level_runs(run)
-    context = context_of(node, run)
+    return any(entered(node, context, run) for context in contexts_of(node, run))
+
+
+def entered(node, context, run):
     body = slower(node, context, run)
-    if body is not None:
-        return held(context, body, run)
-    return run.cells.get((context, ENTRY)) is not True
+    return enters(context, run) if body is None else held(context, body, run)
+
+
+def enters(context, run):
+    """Was the context not active at the previous activation of the one around it? One without a bit never was; the
+    branch of a bypass is then read through and says nothing (BYPASS-09)."""
+    return run.cells.get((context, ENTRY), read_through(context, run)) is not True
 ```

@@ -27,13 +27,15 @@ needs:
 
 ## Die Stelle bleibt
 
-Ein `bypass` kommt und geht, während das Programm läuft. Damit dabei kein Zustand und kein Zufall wechselt, der im überbrückten Aufruf steht, sind die Bindung und der Zweig, die es schreibt, an drei Orten nicht zu sehen.
+Ein `bypass` kommt und geht, während das Programm läuft. Damit dabei kein Zustand und kein Zufall wechselt, der im überbrückten Aufruf steht, sind die Bindung und der Zweig, die es schreibt, für die Stelle, den Swap und `(entered?)` nicht zu sehen.
 
 ![[BYPASS-05]]
 
 ![[BYPASS-08]]
 
 ![[BYPASS-06]]
+
+![[BYPASS-09]]
 
 ## Der Name
 

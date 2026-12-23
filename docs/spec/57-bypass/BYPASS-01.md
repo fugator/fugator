@@ -56,6 +56,20 @@ Eine Zahl ohne Punkt nimmt den Typ an, den der Aufruf an dieser Stelle braucht (
 (bypass true (* 3 2.0))
 ```
 
+Sie nimmt auch den des Ergebnisses an. Bei `random` ist die 7 deshalb im `bypass` ein `Float`, und das ist ein anderer Samen ([[RAND-01]]):
+
+```fuga clean value=0.493388295173645
+(random 7)
+```
+
+```fuga clean value=0.45724040269851685
+(bypass false (random 7))
+```
+
+```fuga clean value=0.45724040269851685
+(random 7.0)
+```
+
 Der Prüfer liest beide Zweige und meldet auch, was im überbrückten falsch ist ([[IF-03]]):
 
 ```fuga finding=E-TYP-09@1
@@ -85,28 +99,7 @@ Eine Wirkung überbrückt man nicht, man schaltet sie mit `when` ab ([[EFFECT-18
 (bypass true (send 1 -> p))
 ```
 
-Der Zweig ist ein Kontext wie jeder andere ([[ENTER-02]]). Schaltet das Programm den Aufruf wieder ein, tritt er ein; `frisch` beginnt dann neu, und weil `ton` da schon 0.0 ist, bleibt es still:
-
-```fuga clean value=8.0,4.0,0.0,0.0,0.0
-(defop frisch [(x Float)] -> Float
-  (reset-when (entered?)
-    (let [s (max x (* 0.5 (prev s 0.0)))] s)))
-(let [t (+ (prev t 0) 1)
-      ton (if (= t 1) 8.0 0.0)]
-  (bypass (= t 3) (frisch ton)))
-```
-
-Er tritt auch ein, wenn ein `reset-when` um das `bypass` auslöst ([[ENTER-06]]); ohne das `bypass` läse `(entered?)` hier die oberste Ebene, die kein Reset trifft ([[ENTER-07]]):
-
-```fuga clean value=true,false,true,false
-(let [t (+ (prev t 0) 1)]
-  (reset-when (= t 3) (bypass false (= true (entered?)))))
-```
-
-```fuga clean value=true,false,false,false
-(let [t (+ (prev t 0) 1)]
-  (reset-when (= t 3) (= true (entered?))))
-```
+Nur `(entered?)` liest in einem `bypass` anders als in diesem `if`; das sagt [[BYPASS-09]].
 
 Hat ein Operator Zustand und wird an mehreren Stellen aufgerufen, eine davon in einem `bypass`, hält das Modell an wie bei jedem Zweig (Kasten `instances` in [[52-defop]]):
 
