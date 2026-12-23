@@ -49,9 +49,9 @@ def type_controls(t):
         if default is not None:
             typ = type_of(default, t)
             for b in bounds_of(bounds):
-                t.expect(typ, type_of(b, t), b.line, 'eine Grenze von :range')
+                t.expect(typ, type_of(b, t), b, 'eine Grenze von :range')
         if slew is not None:
-            t.expect(FLOAT, type_of(slew, t), slew.line, ':slew')
+            t.expect(FLOAT, type_of(slew, t), slew, ':slew')
 
 
 DEFINE.append(type_controls)

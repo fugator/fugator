@@ -10,7 +10,7 @@ decisions:
 
 > `pi` ist die `Float`, die π am nächsten liegt.
 
-Satz N6 zu P2 ([[ADR-0107]]). `pi` hat die Bits 0x40490FDB und ist etwas größer als π. Es ist eine Konstante, keine Funktion, und hängt nicht an [[NR-77]].
+Satz N6 zu P2 ([[ADR-0107]]). `pi` hat die Bits 0x40490FDB und ist etwas größer als π. Es ist eine Konstante, keine Funktion.
 
 ```fuga clean value=3.1415927410125732
 pi

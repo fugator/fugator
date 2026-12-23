@@ -31,4 +31,19 @@ Wo nichts einen `Float` erwartet, ist es ein `Int`:
 1
 ```
 
+Auch durch ein `for-each`, das ein Literal nur weitergibt, kommt an, dass ein `Float` erwartet wird:
+
+```fuga clean value=3.5
+(let [xs (for-each [x [1 2]] x)]
+  (+ (sum xs) 0.5))
+```
+
+Ebenso im Startwert eines `prev`, wenn das `0.5` in ihm selbst steht:
+
+```fuga clean value=1.5
+(let [x (prev x (let [f (fn [xs] (sum xs))]
+                  (+ (f [1]) 0.5)))]
+  x)
+```
+
 Dass ein erwarteter Typ in eine Rechnung hineinwirkt, wie in `(rgb (+ 1 2) 0 0)`, sagt [[TYPE-01]]; wo sonst ein Typ erwartet wird, etwa am Parameter einer Funktion, [[TYPE-05]]. In den Startwert eines `prev` wirkt keine Erwartung ([[PREV-07]]); an dem, was in die Zelle kommt, wird ihr Typ erwartet ([[PREV-12]]).

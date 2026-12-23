@@ -47,6 +47,16 @@ Ein Argument ohne Events kann `merge` geben, wie es will, oder ein Fehler sein; 
   (merge (for-each [x es] 0.5) (for-each [x es] true)))
 ```
 
+Von welchem Typ die Events sind, die ein Leser von `main` liest, weiß der Prüfer nicht ([[PORT-17]]); hier zeigt es der Lauf:
+
+```fuga clean open=signatures ticks=3
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (send (count (merge (port main p :read :all) (port takt e))) -> n))
+(send 0.5 -> p)
+(port a n)
+```
+
 ```fuga clean open=signatures
 (merge)
 ```

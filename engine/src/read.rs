@@ -64,6 +64,8 @@ pub struct Node<'a> {
     written: &'a str,
     /// The line in which the chain begins that writes it, where one does (DEFOP-31).
     chain: Option<u32>,
+    /// It is what a chain writes, as a whole.
+    whole: bool,
     /// What it is.
     pub item: Item<'a>,
 }
@@ -85,6 +87,8 @@ impl<'a> Node<'a> {
 pub struct Tree<'a> {
     nodes: Vec<Node<'a>>,
     tops: Vec<usize>,
+    /// The expressions behind the program that a script gives (`source.rs`).
+    values: Vec<usize>,
     depth: usize,
     /// Somewhere `|>` or the head of a rewrite stands other than at the head of a bracket, so a
     /// program may bind it, in a program with `|>`.
@@ -100,6 +104,18 @@ impl<'a> Tree<'a> {
     /// The nodes on the top level, in their order.
     pub fn tops(&self) -> &[usize] {
         &self.tops
+    }
+
+    /// Takes what stands on the top level behind the first `count` forms as the values of a script,
+    /// which are no part of the program.
+    pub(crate) fn with_values_behind(mut self, count: usize) -> Self {
+        self.values = self.tops.split_off(count);
+        self
+    }
+
+    /// The values of a script.
+    pub(crate) fn values(&self) -> &[usize] {
+        &self.values
     }
 
     /// The place of a node: the way from the root, the numbers of the children through which one
@@ -151,6 +167,7 @@ impl<'a> Tree<'a> {
                 Item::Seq { .. } => "",
             },
             chain: None,
+            whole: false,
             item,
         });
         id
@@ -178,11 +195,24 @@ impl<'a> Tree<'a> {
         self.bindable
     }
 
-    fn leaf(&self, node: usize) -> Option<&'a str> {
+    /// The text of a leaf.
+    pub(crate) fn leaf(&self, node: usize) -> Option<&'a str> {
         match self.nodes[node].item {
             Item::Leaf(text) => Some(text),
             Item::Seq { .. } => None,
         }
+    }
+
+    /// The leaf at the head of a call.
+    pub(crate) fn head(&self, node: usize) -> Option<&'a str> {
+        let children = self.entries(node, Bracket::Round)?;
+        self.leaf(*children.first()?)
+    }
+
+    /// Whether a chain stands in the text where the node is: its last stage, with the value written
+    /// into it.
+    pub(crate) fn is_a_chain(&self, node: usize) -> bool {
+        self.nodes[node].whole
     }
 
     fn entries(&self, node: usize, of: Bracket) -> Option<&[usize]> {
@@ -274,6 +304,7 @@ impl<'a> Tree<'a> {
                 open.pop();
                 continue;
             };
+            let mut of_a_chain = false;
             if let Source::Old(id) = source
                 && let Some((value, chain)) = self.chain(id, forms)
             {
@@ -283,6 +314,7 @@ impl<'a> Tree<'a> {
                     written = Source::Stage(stages.len() - 1);
                 }
                 source = written;
+                of_a_chain = true;
             }
             let (node, parts) = match source {
                 Source::Old(id) => {
@@ -322,6 +354,7 @@ impl<'a> Tree<'a> {
                 }
             };
             let id = out.add(&open, old.line, old.from, item);
+            out.nodes[id].whole = of_a_chain;
             // A bracket that a chain writes has no text of its own.
             match source {
                 Source::Old(_) => out.nodes[id].written = old.written,

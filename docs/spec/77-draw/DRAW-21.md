@@ -68,7 +68,7 @@ def type_draw(node, t):
     (g,), options = parts
     typed = {word: type_of(value, t) for word, value in options.items()}
     vertex, value = t.var(node.line), t.var(node.line)
-    t.expect(Con(MESH, (vertex,)), type_of(g, t), node.line, 'das Mesh von draw')
+    t.expect(Con(MESH, (vertex,)), type_of(g, t), g, 'das Mesh von draw')
     instance = instance_type(typed, node, t)
     type_options(typed, instance, node, t)
     type_slots(typed, vertex, instance, value, node, t)
@@ -80,7 +80,7 @@ def type_options(typed, instance, node, t):
     for word, want in ((':blend', KEYWORD), (':depth', BOOL), (':camera', CAMERA),
                        (':order', fn_type([instance], t.var(node.line, number=True)))):
         if word in typed:
-            t.expect(want, typed[word], node.line, f'{word} von {node.items[0].text}')
+            expect_option(want, typed, word, node, t)
 
 
 @form('draw')
@@ -88,7 +88,7 @@ def eval_draw(node, env, run):
     g = evaluate(call_parts(node)[0][0], env, run)
     options = draw_options(node, env, run)
     canvas = target_of(options, node, run)
-    view = view_for(options.get(':camera'), node)
+    view = view_for(options.get(':camera'))
     if view is not None:
         for i in instances_in_order(instances_of(options, node), options, run, node):
             for triangle in triangles([placed_vertex(v, i, options, run, node) for v in g.vertices]):

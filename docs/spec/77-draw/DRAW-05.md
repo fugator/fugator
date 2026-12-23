@@ -67,19 +67,19 @@ Kommt beim Rechnen etwas an, das keine Farbe ist, hält das Modell an:
 ## Modell
 
 ```python
+ALWAYS['over'] = COLOR
+
+
 @typer('over')
 def type_over(node, t):
     args = [type_of(a, t) for a in node.items[1:]]
     if len(args) != 2:
-        t.report('E-AUFRUF-01', node.line, f'over mit {len(args)} Argumenten')
-        t.give_up(*args)
-        return ANY
+        t.miscalled(node, f'over mit {len(args)} Argumenten')
+        return always('over', args, t)
     if any(is_raster(seen(a, t)) for a in args):
         leave_open(t.facts, 'texel-types', f'over über einem Raster in Zeile {node.line}: ein Raster aus Color')
         return ANY
-    for a in args:
-        t.expect(COLOR, a, node.line, 'over')
-    return COLOR
+    return each_of(COLOR, args, node, t)
 
 
 WANTED['over'] = (COLOR, COLOR)

@@ -39,7 +39,7 @@ In zwei Modulen gilt [[MOD-03]]; mit anderen Namen ergibt der `match` 1:
 @rule('MOD-17')
 def case_twice(facts):
     names = type_names_of(facts)
-    for k, (name, kind, enum) in enumerate(names):
-        if kind == 'case' and any(n.text == name.text and kd == 'case' and e != enum for n, kd, e in names[:k]):
-            yield Finding('E-NAME-02', name.line, f'der Fall {name.text} steht schon in einem anderen Enum')
+    for k, (name, kind, enum, line) in enumerate(names):
+        if kind == 'case' and any(n.text == name.text and kd == 'case' and e != enum for n, kd, e, _ in names[:k]):
+            yield Finding('E-NAME-02', line, f'der Fall {name.text} steht schon in einem anderen Enum')
 ```
