@@ -5,7 +5,7 @@ title: "Wann ein Event eines Geräts ankommt"
 status: decided
 decisions:
   - "[[ADR-0090]]"
-implementation: "keiner: Werte vom Typ `PenEvent` hält das Modell erst, wenn es die Typen von [[SRC-04]] kennt, und die Art eines solchen Ports kennt es nicht ([[PORT-17]]); an einer Zeile des Drehbuchs für ein Gerät hält der Lauf an (`begin_script` in [[72-sources]])"
+implementation: "keiner: Werte vom Typ `PenEvent` hält das Modell erst, wenn es die Typen von [[SRC-04]] kennt, und ein Port hält nur Werte der Typen, die es kennt ([[PORT-17]]); an einer Zeile des Drehbuchs für ein Gerät hält der Lauf an (`begin_script` in [[72-sources]])"
 ---
 # SRC-06 Wann ein Event eines Geräts ankommt
 
@@ -32,7 +32,7 @@ Zustellen kann das Modell ein Event eines Geräts erst, wenn es dessen Typ kennt
 ;; @ 2 stift pen (Committed (PenStroke :id 1 :width 0.008))
 ```
 
-Ein eigenes `PenEvent` ist ein anderer Typ als das des Moduls `input` ([[MOD-04]], Z4); die Art des Ports `pen` kennt das Modell nicht, und es hält an ([[PORT-17]]):
+Ein eigenes `PenEvent` ist ein anderer Typ als das des Moduls `input` ([[MOD-04]], Z4); der Port `pen` trägt das `PenEvent` der Bibliothek, das das Modell noch nicht kennt, und es hält an ([[PORT-17]]):
 
 ```fuga clean open=signatures
 (defenum PenEvent (Committed (n Int)))

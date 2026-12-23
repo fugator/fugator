@@ -44,7 +44,7 @@ def scan_let(node, scope, owner, facts):
     parts = let_parts(node)
     if parts is None:
         facts.malformed.append((node.line, 'let ist nicht als (let [name ausdruck …] körper) geschrieben'))
-        return
+        return apart(node, (), scope, owner, facts)
     names, exprs, body = parts
     frame = Frame([Binding(n.text, n.line, node.path, i) for i, n in enumerate(names) if not is_blank(n)])
     facts.bindings.extend(frame.bindings)
@@ -66,6 +66,8 @@ def bound_by_let(binding, facts):
 
 ![[LET-02]]
 
+![[LET-19]]
+
 ![[LET-06]]
 
 ![[LET-03]]
@@ -75,6 +77,10 @@ def bound_by_let(binding, facts):
 ![[LET-04]]
 
 ![[LET-08]]
+
+![[LET-17]]
+
+![[LET-18]]
 
 ![[NR-31]]
 
@@ -96,7 +102,13 @@ ELSEWHERE = []    # functions(group, facts) -> True where a later rule judges th
 
 ![[CYCLE-01]]
 
+![[CYCLE-03]]
+
+![[CYCLE-04]]
+
 ![[CYCLE-02]]
+
+![[CYCLE-05]]
 
 ## Wert
 

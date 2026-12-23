@@ -54,8 +54,8 @@ Eine Zahl hinter `:max` genügt ([[GPU-44]]), ebenso bei `iterate`:
 
 ```python
 def literal(node):
-    """An Int written in the text."""
-    return node is not None and is_number(node) and '.' not in node.text
+    """A number written in the text; that it is an Int, the checker of the types sees to (GPU-69)."""
+    return node is not None and is_number(node)
 
 
 def fixed_bound(node):

@@ -117,20 +117,27 @@ Liest ihn keines, darf der Eingang wegfallen:
 (port b m)
 ```
 
+Ein Name, den ein Ablauf hält ([[STEP-22]]), ist dagegen Zustand, auch wenn kein `prev` ihn liest; solche Namen nennt `KEPT`.
+
 ## Modell
 
 ```python
+KEPT = []                 # functions(facts) -> {(the place of the form that binds it, name)} for each name that keeps its value without a prev (chapter 91)
+
+
 def names_cell(cell, bindings, side):
     """Is it the cell of a name that one of these bindings binds?"""
     return (site(cell), cell[1]) in {(cell_place(b, side.facts), b.name) for b in bindings}
 
 
-def read_by_prev(cell, side):
-    """Is it the cell of a name that a prev reads (cell_of in PREV-02), or a readback, which looks back like one (GPU-49)?"""
-    return names_cell(cell, [u.binding for u in side.facts.uses if u.in_prev and u.binding], side)
+def keeps_value(cell, side):
+    """Is it the cell of a name that a prev reads (cell_of in PREV-02), or a readback, which looks back like one (GPU-49),
+    or one that keeps its value without (KEPT)?"""
+    return (names_cell(cell, [u.binding for u in side.facts.uses if u.in_prev and u.binding], side)
+            or any((site(cell), cell[1]) in kept(side.facts) for kept in KEPT))
 
 
 def computed_anew(cell, side):
-    """Is it no cell that a swap takes over, but a name that a form binds and no prev reads, computed anew in each tick?"""
-    return names_cell(cell, side.facts.bindings, side) and not read_by_prev(cell, side)
+    """Is it no cell that a swap takes over, but a name that a form binds and nothing keeps, computed anew in each tick?"""
+    return names_cell(cell, side.facts.bindings, side) and not keeps_value(cell, side)
 ```

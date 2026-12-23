@@ -19,9 +19,9 @@ Aus Z3 ([[ADR-0074]], Satz N21); den Einschub über exakte Islands gibt es nur u
 ;; === restart 3
 ```
 
-Die Island aus Z4 ohne `:resume`: `heute` beginnt neu, mit dem, was `besucher` hält, und `(entered?)` ist im ersten Tick nach dem Neustart wieder wahr ([[ENTER-03]]). `main` liest die Ports einen Tick später ([[PORT-03]]) und nach dem Neustart zuerst wieder die `:init`:
+Die Island aus Z4 ohne `:resume`: `heute` beginnt neu, mit dem, was `besucher` hält, und `(entered?)` ist im ersten Tick nach dem Neustart wieder wahr ([[ENTER-03]]). `main` liest die Ports einen Tick später ([[PORT-03]]) und nach dem Neustart zuerst wieder die `:init`. Eine Liste trägt Werte eines Typs, und `[1 true]` ist `E-TYP-09` ([[TYPE-04]]); darum zeigt `main` `frisch` als 1 oder 0:
 
-```fuga clean value=[0|false],[1|true],[2|false],[0|false],[3|true],[4|false]
+```fuga clean value=[0|0],[1|1],[2|0],[0|0],[3|1],[4|0]
 (Stored besucher :type Int :else 0)
 (defisland logik :tick 60
   :out [(zahl Int :init 0) (frisch Bool :init false)]
@@ -30,7 +30,7 @@ Die Island aus Z4 ohne `:resume`: `heute` beginnt neu, mit dem, was `besucher` h
     (when (< t 3) (Save besucher heute))
     (send (entered?) -> frisch)
     (send heute -> zahl)))
-[(port logik zahl) (port logik frisch)]
+[(port logik zahl) (if (port logik frisch) 1 0)]
 ;; === restart 3
 ```
 

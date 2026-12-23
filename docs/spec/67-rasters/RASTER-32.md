@@ -20,12 +20,12 @@ Der Satz aus E9 Regel 7, wörtlich ([[ADR-0058]], Z1.28). Hat ein Interface eine
 (hell 1.0)
 ```
 
-Vor [[ADR-0063]] stand hier dieses Beispiel und hielt an `library`. Typen an den Parametern der Methode einer Instanz sind `E-TYP-16` ([[IFACE-09]]); den großgeschriebenen Namen `T` definiert nichts, und dort hält das Modell dazu an ([[TYPE-09]]). Ein Beispiel der Sprache kann nicht beides zugleich erwarten, darum hier der Prüfer selbst:
+Vor [[ADR-0063]] stand hier dieses Beispiel und hielt an `library`. Typen an den Parametern der Methode einer Instanz sind `E-TYP-16` ([[IFACE-09]]); den großgeschriebenen Namen `T` definiert nichts, und dort hält das Modell dazu an ([[TYPE-09]]):
 
-```pycon
->>> facts = gather(read('(definterface Hell [T] (hell [(x T)] -> Float))\n(instance Hell Float (hell [(x Float)] -> Float x))\n(hell 1.0)'))
->>> sorted(typing(facts).found), facts.undetermined
-([('E-TYP-16', 2)], ['library: Typ T in Zeile 1'])
+```fuga finding=E-TYP-16@2 open=library
+(definterface Hell [T] (hell [(x T)] -> Float))
+(instance Hell Float (hell [(x Float)] -> Float x))
+(hell 1.0)
 ```
 
 Den Typ `(Texture Float)` kennt das Modell nicht; es hält an `library`:

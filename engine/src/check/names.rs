@@ -10,39 +10,17 @@ use super::{
 };
 use crate::leaf::{self, Kind};
 use crate::read::Item;
-use crate::scope::{FN_FINDINGS, NAMES, Role};
+use crate::scope::{FN_FINDINGS, NAMES, RASTER_TYPES, Role};
 
 impl Checker<'_, '_> {
     /// A name, or a field path that begins with one (LET-07).
     pub(super) fn check_name(&mut self, id: usize, used: usize) -> Node {
         let line = self.line(id);
-        let mut node = self.name(used, line);
-        if let Item::Leaf(text) = self.tree.nodes()[id].item
-            && leaf::kind(text) == Kind::FieldPath
-        {
-            // No type the engine has holds a field (REC-04). Whether a parameter that nothing has
-            // fixed yet has one, no rule says.
-            node.given = match self.now(node.given) {
-                Given::Typed(Type::Var(_)) => {
-                    self.unstated(FN_FINDINGS);
-                    Given::Spoiled(None)
-                }
-                Given::Typed(_) => {
-                    self.fault("E-TYP-11", line);
-                    Given::Spoiled(None)
-                }
-                Given::Spoiled(shape) => {
-                    if shape.is_some() {
-                        self.unstated(NUMBER_OF_FINDINGS);
-                    }
-                    Given::Spoiled(None)
-                }
-                Given::NoValue => Given::Spoiled(None),
-            };
-            node.anchor = None;
-            node.tainted = false;
+        let node = self.name(used, line);
+        match self.tree.nodes()[id].item {
+            Item::Leaf(text) if leaf::kind(text) == Kind::FieldPath => self.check_path(id, node),
+            _ => node,
         }
-        node
     }
 
     /// What a use of a name is: what its expression is (TYPE-02), except where the reference looks
@@ -92,7 +70,7 @@ impl Checker<'_, '_> {
         // `E-FUNKTION-01` there.
         if matches!(&nodes[id].item, Item::Seq { children, .. }
             if matches!(nodes[children[0]].item, Item::Leaf("do")))
-            && let Given::Typed(of) = node.given
+            && let Some(of) = node.given.any_type()
         {
             self.later.push(Later::Do { of });
         }
@@ -107,14 +85,18 @@ impl Checker<'_, '_> {
         for &k in before {
             let line = tree.nodes()[k].line;
             match self.now(self.known[k].given) {
+                Given::Typed(of) if self.of_rasters(of) => self.unstated(RASTER_TYPES),
                 Given::Typed(of @ Type::Var(_)) if !self.known[k].tainted => {
                     self.unify(of, Type::Unit);
+                    self.units.push(k);
                 }
-                Given::Typed(Type::Unit) => {}
-                Given::Typed(_) if !self.known[k].tainted => {
-                    // Where an `if` or a `prev` takes its type from a name, the model gives the
-                    // finding at the name's uses, with another code, and no rule does.
-                    if self.known[k].chosen {
+                Given::Typed(Type::Unit | Type::Unknown) => {}
+                Given::Typed(of) if !self.known[k].tainted => {
+                    self.types.give_up(of);
+                    // Where an `if` or a `prev` takes its type from a name, or a name from another
+                    // one, the model gives the finding at the name's uses, with another code, and
+                    // no rule does.
+                    if self.known[k].chosen || self.known[k].deep {
                         self.unstated(code_of_a(self.known[k]));
                     }
                     // Over the call of a name, the model may carry `Unit` into the `fn` and give the
@@ -128,6 +110,11 @@ impl Checker<'_, '_> {
                     if chain.is_some_and(|begins| begins != line || !self.in_one_line(k)) {
                         self.unstated(LINE_OF_A_FINDING);
                     }
+                    // Whether a `with` over a number is a finding of its own there, no rule says.
+                    let mut withs = self.with_a_number.range(k..scoped.ends[k]);
+                    if withs.next().is_some() {
+                        self.unstated(NUMBER_OF_FINDINGS);
+                    }
                     self.fault("E-TYP-08", line);
                     self.apart += usize::from(self.known[k].names.is_none());
                     if !within(self.known[k].names, line) {
@@ -137,6 +124,14 @@ impl Checker<'_, '_> {
                 _ => self.unstated(NUMBER_OF_FINDINGS),
             }
         }
+    }
+
+    /// Whether an expression in this `fn` is `Unit` only because it is not the last of a body.
+    /// What the `fn` is given then differs from that, or the expression from `Unit` (LET-12): no
+    /// rule says which of the two is found.
+    pub(super) fn holds_a_unit(&self, id: usize) -> bool {
+        let inside = id..self.scoped.ends[id];
+        self.units.iter().any(|k| inside.contains(k))
     }
 
     /// A name bound twice has one kind of value, whichever binding a use means; no rule says
@@ -153,10 +148,27 @@ impl Checker<'_, '_> {
                 let alike = a.anchor == b.anchor
                     && match (self.now(a.given), self.now(b.given)) {
                         (Given::Typed(Type::Number(_)), Given::Typed(Type::Number(_))) => true,
+                        // One that is unknown only in the end may give a finding before that, and
+                        // whether a `fn` beside an unknown part is used hangs on the name (TYPE-13).
+                        (Given::Typed(Type::Unknown), Given::Typed(Type::Unknown)) => {
+                            [binding.expression, scoped.bindings[other].expression]
+                                .into_iter()
+                                .all(|id| {
+                                    matches!(self.known[id].given, Given::Typed(Type::Unknown))
+                                        && !scoped.roles[id..scoped.ends[id]]
+                                            .iter()
+                                            .any(|role| matches!(role, Role::Fn { .. }))
+                                })
+                        }
                         (Given::Typed(a), Given::Typed(b)) if a == b => true,
-                        // Of two functions a call fixes the one it means.
+                        // Of two functions a call fixes the one it means, and an unknown type hides
+                        // the finding that the other one gives.
                         (Given::Typed(a), Given::Typed(b)) => {
-                            let mut sure = |t| !self.types.is_open(t) && !self.types.is_function(t);
+                            let mut sure = |t| {
+                                t != Type::Unknown
+                                    && !self.types.is_open(t)
+                                    && !self.types.is_function(t)
+                            };
                             sure(a) && sure(b) && self.can_be_one(a, b)
                         }
                         _ => false,
@@ -179,14 +191,14 @@ impl Checker<'_, '_> {
     /// whether those uses need two types too.
     pub(super) fn clashes_with_names(&mut self) {
         let scoped = self.scoped;
-        let numbers = &mut self.numbers;
+        let (numbers, types) = (&mut self.numbers, &mut self.types);
         // The types of the names whose expressions fix none by themselves.
         let of_uses: HashSet<usize> = scoped
             .uses
             .iter()
             .filter_map(|used| {
                 let of = &self.known[scoped.bindings[used.binding].expression];
-                match (of.anchor, of.given.any_type()) {
+                match (of.anchor, of.given.any_type().map(|t| types.innermost(t))) {
                     (None, Some(Type::Number(group))) => Some(numbers.root(group)),
                     _ => None,
                 }
@@ -204,7 +216,6 @@ impl Checker<'_, '_> {
     /// is sure what is found: the only finding, of one name, in a program of one line.
     pub(super) fn two_types(&mut self) {
         let scoped = self.scoped;
-        let tree = self.tree;
         if self.torn.is_empty() {
             return;
         }
@@ -218,7 +229,8 @@ impl Checker<'_, '_> {
             .bindings
             .iter()
             .filter(|binding| {
-                matches!(self.known[binding.expression].given.any_type(), Some(Type::Number(g))
+                let of = self.known[binding.expression].given.any_type();
+                matches!(of.map(|t| self.types.innermost(t)), Some(Type::Number(g))
                     if [a, b].contains(&self.numbers.root(g)))
             })
             .count();
@@ -231,10 +243,9 @@ impl Checker<'_, '_> {
         if others || through_fn || !self.faults.is_empty() || self.passed_over || names != 1 {
             self.unstated(NUMBER_OF_FINDINGS);
         }
-        let line = tree.nodes()[0].line;
-        if tree.nodes().iter().any(|node| node.line != line) {
-            self.unstated(LINE_OF_A_FINDING);
+        match self.one_line {
+            Some(line) => self.fault("E-TYP-10", line),
+            None => self.unstated(LINE_OF_A_FINDING),
         }
-        self.fault("E-TYP-10", line);
     }
 }

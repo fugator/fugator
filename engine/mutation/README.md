@@ -6,7 +6,7 @@ Would anything notice if the engine were wrong in one place? `run.py` builds sin
 [cargo-mutants](https://mutants.rs), in the version `run.py` names: a `+` becomes a `-`, a condition is turned
 around, a function gives a fixed value back. It is a tool like Cargo itself, not a crate of the engine.
 
-`.github/workflows/engine-mutation-nightly.yml` runs it every night on `main`, in four parts, and keeps one issue of
+`.github/workflows/engine-mutation-nightly.yml` runs it every night on `main`, in twelve parts, and keeps one issue of
 what is left, "engine mutation: n faults nobody notices on main at ...". No pull request waits for it.
 
 ## What counts as noticed
@@ -35,7 +35,7 @@ python engine/mutation/run.py ../verdicts.jsonl --only 'src/read.rs'
 ```
 
 `--only` takes a regular expression over the names of the faults, such as a file, a file with a line or the name of a
-function. Without it the run takes every fault: minutes for a small engine, more than an hour for a large one;
+function. Without it the run takes every fault: minutes for a small engine, a whole day on 4 cores for 6000 faults;
 `--part 1/4` takes a quarter of them. The list of a night names what is new since the run before by the file and by what
 the fault does, not by its line; where a file has several alike, the place it names as new can be that of an older one.
 
