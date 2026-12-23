@@ -224,7 +224,8 @@ without one it computes:
 
 - for `GPU body without a kernel` (#517) at a raster that arises in a GPU body, as in
   `(texel (generate …) p.px)` or `(sum (+ r 1.0))` in a delegate, where the CPU computes one for each
-  texel; at a list, a raster, a time or a function as the value so far of a loop; at a list from
+  texel; at a list, a raster or a function as the value so far of a loop, and at a time there that the
+  loop replaces; at a list from
   outside whose elements hold more than numbers, `Bool` and keywords, such as rasters, lists, times or
   records with a text; at a time that a texel or a round computes; at a list with gaps, which a
   `filter` leaves, beside another one; at an `xfade` with a `:time` in the body of a `for-each` over a
