@@ -92,7 +92,9 @@ pub(crate) fn kinds(
             }
             // Where a `Seq` goes into a cell, it becomes a list (COLL-08).
             Role::Prev {
-                start: Some(start), ..
+                start: Some(start),
+                delay: None,
+                ..
             } => of[*start].seq_as(Kinds::LIST),
             Role::If {
                 then, otherwise, ..
@@ -172,6 +174,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             walked.push(value);
         }
         self.out.roles[node] = Role::Operation { of, args, options };
+        let one_line = self.all_in_line(node, children);
+        for _ in 0..self.out.roles[node].cells() {
+            self.state_in_a_start(node, self.starts.len(), one_line);
+            self.state_in_a_fn(node, self.fns.len(), one_line);
+        }
         self.children(node, &walked, context);
         Ok(())
     }
@@ -183,7 +190,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// The arguments up to the first keyword, and the options from there on up to one that has no
     /// value or stands twice (DEFOP-34): whether there is none.
-    fn options_apart(&self, given: &[usize]) -> Parts {
+    pub(super) fn options_apart(&self, given: &[usize]) -> Parts {
         let first = given.iter().position(|&k| self.is_a_keyword(k));
         let (args, rest) = given.split_at(first.unwrap_or(given.len()));
         let mut options: Vec<(usize, usize)> = Vec::new();
@@ -269,7 +276,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let (capacity, init) = (option(":capacity"), option(":init"));
         // A pool lies on the GPU unless it says otherwise (GPU-03).
         if option(":domain").and_then(|k| self.leaf(k)) != Some(":cpu") {
-            return Err(part::of_head("readback"));
+            return Err(part::POOLS_ON_THE_GPU);
         }
         let ring = match option(":overflow") {
             None => false,

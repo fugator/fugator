@@ -48,7 +48,7 @@ pub(super) fn apply(head: Head, args: &[&Column]) -> Data {
             Data::Int(a) => Data::Float(a.iter().map(|&n| n as f32).collect()),
             _ => unreachable!("the checker gives float an Int"),
         },
-        Head::Mix => mixed(args),
+        Head::Mix | Head::Lerp => mixed(args),
     }
 }
 

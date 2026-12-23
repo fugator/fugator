@@ -20,7 +20,7 @@ use crate::collection::Operation;
 use crate::leaf::{self, Kind};
 use crate::port;
 use crate::read::{Item, Tree};
-use crate::scope::{FN_FINDINGS, RASTER_TYPES, Role, Scoped, Target};
+use crate::scope::{FN_FINDINGS, NAMES, RASTER_TYPES, Role, Scoped, Target};
 
 /// The reason to stop where no rule says which type a start value gives its cell.
 const TYPE_OF_A_START: &str = "type of a start value";
@@ -36,6 +36,12 @@ pub(super) struct Sources {
     numbers: bool,
     /// Through what an operation calls for each element or step.
     calls: bool,
+    /// From the elements of a `retain` over a list that has the type of its elements only from a
+    /// name.
+    retained: bool,
+    /// From the field `value` of such an element: at the start value of a `prev` the model has not
+    /// followed the name yet and finds no type.
+    unfixed: bool,
 }
 
 impl Sources {
@@ -45,12 +51,14 @@ impl Sources {
             collection: self.collection || other.collection,
             numbers: self.numbers || other.numbers,
             calls: self.calls || other.calls,
+            retained: self.retained || other.retained,
+            unfixed: self.unfixed || other.unfixed,
         }
     }
 }
 /// The reason to stop at a `prev` that looks back at a field of a record. By PREV-04 its cell is
 /// that of the name; the model gives it one of its own (#312).
-const PREV_OF_A_FIELD: &str = "prev on a field path";
+pub(crate) const PREV_OF_A_FIELD: &str = "prev on a field path";
 
 impl Checker<'_, '_> {
     /// Where each expression has its type from, as far as the text shows it.
@@ -100,6 +108,8 @@ impl Checker<'_, '_> {
                             _ => Sources {
                                 collection: true,
                                 calls: true,
+                                retained: first.retained
+                                    || *head == Operation::Retain && !first.itself,
                                 ..first
                             },
                         }
@@ -112,11 +122,16 @@ impl Checker<'_, '_> {
                         },
                         Item::Leaf(_) => itself,
                     },
-                    Role::Name(used) => Sources {
-                        itself: false,
-                        numbers: false,
-                        ..of[scoped.bindings[scoped.uses[*used].binding].expression]
-                    },
+                    Role::Name(used) => {
+                        let of = of[scoped.bindings[scoped.uses[*used].binding].expression];
+                        let mut fields = self.tree.leaf(id).unwrap_or_default().split('.').skip(1);
+                        Sources {
+                            itself: false,
+                            numbers: false,
+                            unfixed: of.unfixed || of.retained && fields.any(|f| f == "value"),
+                            ..of
+                        }
+                    }
                     Role::Prev {
                         start: Some(start), ..
                     } => of[*start].or(collection),
@@ -149,30 +164,22 @@ impl Checker<'_, '_> {
 
     /// A `prev`: what its start value is (PREV-07).
     pub(super) fn check_prev(&mut self, id: usize, target: Target, start: Option<usize>) -> Node {
-        let nodes = self.tree.nodes();
-        let line = nodes[id].line;
-        // What it looks back at may be checked later; it is compared with the type of the cell
-        // once every expression has its type.
-        let target_node = match target {
-            Target::Name(used) => self.scoped.uses[used].node,
+        let line = self.tree.nodes()[id].line;
+        let Some(start) = start else {
+            return self.node_of_a_target(target);
+        };
+        let looked_at = match target {
+            Target::Name(used) => self.scoped.bindings[self.scoped.uses[used].binding].expression,
             Target::Expression(k) | Target::Given(k) => k,
         };
-        let mut node = Node {
-            given: Given::Spoiled(None),
-            names: Some((nodes[target_node].line, nodes[target_node].line)),
-            ..UNSEEN
-        };
-        if let Target::Expression(k) = target {
-            node.names = span(node.names, self.known[k].names);
-            node.flawed = self.known[k].flawed;
+        if self.is_open(self.known[looked_at]) {
+            self.looks_at_open.insert(id);
         }
-        let Some(start) = start else {
-            return node;
-        };
         // What stands in the head of an island the model does not type.
         if !self.scoped.is_in_a_head(id) {
             self.cells.push(id);
         }
+        let node = self.node_of_a_target(target);
         let node = self.started(node, start, line);
         self.no_function(node.given, node.named, "E-FUNKTION-02", line);
         node
@@ -181,27 +188,14 @@ impl Checker<'_, '_> {
     /// What a `prev` is by its start value, beside what is known of what it looks back at (PREV-07).
     pub(super) fn started(&mut self, node: Node, start: usize, line: u32) -> Node {
         let of = self.known[start];
-        let mut node = Node {
-            given: match of.given {
-                Given::NoValue => Given::Spoiled(None),
-                given => given,
-            },
-            names: span(node.names, of.names),
-            bare: false,
-            applied: of.applied || of.bare && of.outer < start,
-            chosen: of.named,
-            flawed: node.flawed || of.flawed,
-            ..of
-        };
-        // A number that neither it nor a name from outside makes a `Float` is an `Int` (PREV-08,
-        // NUM-08).
-        if let Some(shape) = of.given.any_type()
-            && let Type::Number(group) = self.types.innermost(shape)
-            && of.anchor.is_none()
-            && of.outer >= start
-        {
-            self.numbers.fix_int(group);
-            node.anchor = self.numbers.kind(group);
+        let node = self.node_of_a_start(node, start);
+        // A field of a value whose record only a later use or the call of a value shows: the model
+        // looks for it before.
+        let later = matches!(self.scoped.roles[start], Role::Name(_))
+            && !self.fields_of(start).is_empty()
+            && (of.applied || self.is_open(of));
+        if later || self.sources()[start].unfixed {
+            self.unstated(TYPE_OF_A_START);
         }
         // The model finds no type for a start value of the type of a field of a place.
         if let Given::Typed(Type::Number(group)) = node.given
@@ -227,6 +221,7 @@ impl Checker<'_, '_> {
             && !of.bare
         {
             let innermost = self.types.innermost(shape);
+            let open = matches!(innermost, Type::Var(_));
             let sources = self.sources()[start];
             // An `Int`, as a literal without a point is one (PREV-08).
             let int = match innermost {
@@ -238,9 +233,10 @@ impl Checker<'_, '_> {
                 if sources.collection && !sources.itself && !int || operator && sources.calls {
                     self.unstated(TYPE_OF_A_START);
                 }
-            } else if matches!(innermost, Type::Var(_))
-                && self.types.as_collection(self.types.at(shape)).is_some()
-            {
+            } else if open && self.types.as_collection(self.types.at(shape)).is_none() {
+                // A call that says nothing of its type: what stands around the cell fixes it.
+                self.unstated(TYPE_OF_A_START);
+            } else if open {
                 // The calls of a function in it can still fix it.
                 if sources.calls {
                     self.unstated(TYPE_OF_A_START);
@@ -252,12 +248,62 @@ impl Checker<'_, '_> {
         node
     }
 
+    /// What is known of a `prev` by what it looks back at alone. That may be checked later; it is
+    /// compared with the type of the cell once every expression has its type.
+    pub(super) fn node_of_a_target(&self, target: Target) -> Node {
+        let nodes = self.tree.nodes();
+        let target_node = match target {
+            Target::Name(used) => self.scoped.uses[used].node,
+            Target::Expression(k) | Target::Given(k) => k,
+        };
+        let mut node = Node {
+            given: Given::Spoiled(None),
+            names: Some((nodes[target_node].line, nodes[target_node].line)),
+            ..UNSEEN
+        };
+        if let Target::Expression(k) = target {
+            node.names = span(node.names, self.known[k].names);
+            node.flawed = self.known[k].flawed;
+        }
+        node
+    }
+
+    /// What is known of a `prev` with this start value, which gives it its type (PREV-07), beside what
+    /// is known of what it looks back at.
+    pub(super) fn node_of_a_start(&mut self, around: Node, start: usize) -> Node {
+        let of = self.known[start];
+        let mut node = Node {
+            given: match of.given {
+                Given::NoValue => Given::Spoiled(None),
+                given => given,
+            },
+            names: span(around.names, of.names),
+            bare: false,
+            applied: of.applied || of.bare && of.outer < start,
+            chosen: of.named,
+            flawed: around.flawed || of.flawed,
+            ..of
+        };
+        // A number that neither it nor a name from outside makes a `Float` is an `Int` (PREV-08,
+        // NUM-08).
+        if let Some(shape) = of.given.any_type()
+            && let Type::Number(group) = self.types.innermost(shape)
+            && of.anchor.is_none()
+            && of.outer >= start
+        {
+            self.numbers.fix_int(group);
+            node.anchor = self.numbers.kind(group);
+        }
+        node
+    }
+
     /// In a `fn` what a `prev` writes is expected where it stands, before the uses of the `fn` fix
     /// more.
     pub(super) fn written_in_a_fn(&mut self, id: usize) {
         if let Role::Prev {
             target,
             start: Some(_),
+            delay: None,
         } = self.scoped.roles[id]
             && self.functions.in_fn[id]
             && !matches!(target, Target::Name(used) if self.scoped.uses[used].forward)
@@ -289,6 +335,7 @@ impl Checker<'_, '_> {
         let Role::Prev {
             target,
             start: Some(start),
+            delay: None,
         } = scoped.roles[id]
         else {
             unreachable!("a prev with a start value")
@@ -302,6 +349,13 @@ impl Checker<'_, '_> {
                 (scoped.bindings[used.binding].expression, used.node)
             }
         };
+        // In a `fn` the model looks at what is written also where it is ambiguous which of two
+        // bindings that is (LET-04).
+        if matches!(target, Target::Name(used) if scoped.uses[used].ambiguous)
+            && self.functions.in_fn[id]
+        {
+            self.unstated(NAMES);
+        }
         self.beside(start, expression, true);
         let mut written = self.known[expression];
         cell.given = self.now(cell.given);
@@ -326,6 +380,9 @@ impl Checker<'_, '_> {
             match written.given {
                 Given::Typed(Type::Unknown) => {}
                 Given::Typed(Type::Defined(_) | Type::Var(_)) => self.unstated(PREV_OF_A_FIELD),
+                Given::Typed(of) if self.types.as_retained(of).is_some() => {
+                    self.unstated(PREV_OF_A_FIELD);
+                }
                 // No other type holds a field (REC-04), other than the place of a texel.
                 Given::Typed(of) => {
                     self.stranger(&[of]);
@@ -386,13 +443,28 @@ impl Checker<'_, '_> {
             if !same_line {
                 self.unstated(FINDINGS_ON_PREV_AND_IF);
             }
-            if self.sources()[target_node].calls {
+            // Nor does a rule say it where a later use has fixed the type of what is written.
+            if self.sources()[target_node].calls || self.looks_at_open.contains(&id) {
                 self.unstated(code_of_a(written));
             }
             // PREV-12 gives the code at the expression that is written. Where that is no bare name
             // and its type comes from one, the model gives the finding at the name's uses, with
             // another code, and no rule does.
             if matches!(target, Target::Expression(_)) && (written.named || written.applied) {
+                self.unstated(code_of_a(written));
+            }
+            // As much holds for a name bound in the start value of another cell to one from outside.
+            let bound_at = match target {
+                Target::Name(used) => scoped.bindings[scoped.uses[used].binding].expression,
+                Target::Expression(_) | Target::Given(_) => id,
+            };
+            let mut starts = scoped.roles.iter().filter_map(|role| match role {
+                Role::Prev { start, .. } => *start,
+                _ => None,
+            });
+            if written.named
+                && starts.any(|of| (of..scoped.ends[of]).contains(&bound_at) && of <= id)
+            {
                 self.unstated(code_of_a(written));
             }
         }
@@ -423,6 +495,8 @@ impl Checker<'_, '_> {
             if float && !of.pointed && !(of.bare && of.anchor == Some(Number::Float))
                 || number && (of.chained || of.applied && !of.bare)
                 || of.named && self.faults.len() > self.apart
+                // Beside a value with a finding, its type may be the wrong one, too.
+                || number && of.anchor.is_none() && !of.bare && self.passed_over
             {
                 self.unstated(TYPE_OF_A_START);
             }
@@ -477,7 +551,9 @@ impl Checker<'_, '_> {
                 let through = matches!(scoped.roles[start], Role::Name(_) | Role::Call { .. });
                 let innermost = open.map(|t| self.types.innermost(t));
                 let number = matches!(innermost, Some(Type::Number(_)));
-                if number && !through && first[start] < start {
+                // A parameter that a loop gives a raster has no type in the model yet.
+                let raster = innermost.is_some_and(|t| self.is_raster(t));
+                if (number && !through || raster) && first[start] < start {
                     self.unstated(TYPE_OF_A_START);
                 }
                 if matches!(innermost, Some(Type::Var(v)) if !self.types.is_given_up(v)) {
@@ -515,7 +591,11 @@ impl Checker<'_, '_> {
             && roles.any(|role| {
                 matches!(
                     role,
-                    Role::Prev { start: None, .. } | Role::PrevOfUnknown { start: None }
+                    Role::Prev {
+                        start: None,
+                        delay: None,
+                        ..
+                    } | Role::PrevOfUnknown { start: None }
                 )
             })
         {
@@ -577,6 +657,7 @@ fn prevs_of_names(scoped: &Scoped) -> Vec<Vec<(usize, usize)>> {
         if let Role::Prev {
             target: Target::Name(used),
             start: Some(start),
+            delay: None,
         } = *role
         {
             of[scoped.uses[used].binding].push((id, start));

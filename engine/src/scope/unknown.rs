@@ -14,6 +14,12 @@ use crate::leaf::{self, Kind};
 use crate::part;
 use crate::read::{Bracket, Item, Tree};
 
+/// The names of the forms of rasters and of the vectors, which are places in one.
+const OF_RASTERS: [&str; 12] = [
+    "generate", "select", "rel", "vox", "size-of", "texel", "sample", "vec2", "vec3", "ivec2",
+    "ivec3", "readback",
+];
+
 impl Walk<'_, '_> {
     /// Passes over a node, whatever stands in it.
     pub(super) fn pass_over(
@@ -92,17 +98,44 @@ impl Walk<'_, '_> {
     pub(super) fn prev_of_unbound(
         &mut self,
         node: usize,
+        target: usize,
         name: &str,
         start: Option<usize>,
         inside: Context,
     ) -> Result<(), &'static str> {
-        // What a `prev` on the name of a `defop` looks back at, no rule says.
-        if self.defined.contains_key(name) || self.core_names.contains(name) {
-            return Err(FN_FINDINGS);
+        // The name of a case has no value to look back at without its brackets (ENUM-02).
+        if !self.defined.contains_key(name)
+            && !self.core_names.contains(name)
+            && let Some(&builder) = self.builders.get(name)
+        {
+            let is_path = self.leaf(target) != Some(name);
+            if start.is_some() {
+                self.bare_builder(target, builder?, is_path)?;
+            }
+            return self.prev_of_unknown(node, part::UNKNOWN, start, inside);
         }
-        match part::of_head(name) {
+        match self.lacks_the_binding(name) {
             part::UNKNOWN => self.prev_of_unknown(node, part::UNKNOWN, start, inside),
             lacked => Err(lacked),
+        }
+    }
+
+    /// Why the engine stops at a `readback` that looks back at a name nothing binds: what is known of
+    /// a value on the GPU that nobody knows, no rule says.
+    pub(super) fn readback_of_unbound(&self, name: &str) -> &'static str {
+        match self.lacks_the_binding(name) {
+            part::UNKNOWN => GPU_BODIES,
+            lacked => lacked,
+        }
+    }
+
+    /// The part a program needs that looks back at a name nothing binds.
+    fn lacks_the_binding(&self, name: &str) -> &'static str {
+        if self.defined.contains_key(name) || self.core_names.contains(name) {
+            // What a `prev` on the name of a `defop` looks back at, no rule says.
+            FN_FINDINGS
+        } else {
+            part::of_head(name)
         }
     }
 
@@ -168,7 +201,7 @@ impl Walk<'_, '_> {
         unknown.any(|(at, _)| {
             (at..self.out.ends[at]).any(|id| {
                 self.tree.head(id).is_some_and(|head| {
-                    matches!(head, "generate" | "select" | "rel" | "vox" | "size-of")
+                    OF_RASTERS.contains(&head)
                         || ![part::UNKNOWN, part::LIBRARY].contains(&part::of_head(head))
                 })
             })

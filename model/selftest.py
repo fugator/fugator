@@ -1275,7 +1275,7 @@ def code_renamed(root):
 def size_turned(root):
     # (rel k) reads the reference size the other way round: only examples that name size= judge differently, and risk
     # sees it only if it judges each example at its size (ADR-0062, 3)
-    sub(one(root, 'rule', r'^def eval_rel\('), r'for n in run\.size\)', 'for n in reversed(run.size))')
+    sub(one(root, 'rule', r'^def eval_rel\('), r'scaled_size\(run\.size,', 'scaled_size(run.size[::-1],')
 
 
 def effect_target_changed(root):
@@ -1933,6 +1933,35 @@ KEPT = 1
     sub(planted(root, '99-selftest'), r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-06]]')
 
 
+def value_that_may_be_large(root):
+    """A note whose model holds zeros that no example counts: one if BASE is 1, 2 GB if a change makes it 2. Nothing writes
+    into them, so they take room in the address space and hardly any memory (ADR-0139)."""
+    (root / 'docs' / 'spec' / '99-selftest' / 'SELFTEST-09.md').write_text(f'''---
+type: rule
+id: SELFTEST-09
+title: "Ein Wert, den eine Änderung sehr groß macht"
+status: interpretation
+source: "model/selftest.py"
+---
+# SELFTEST-09 Ein Wert, den eine Änderung sehr groß macht
+
+> Diese Auslegung kennt nur der Selbsttest.
+
+{FENCE}pycon
+>>> len(ZEROS) > 0
+True
+{FENCE}
+
+## Modell
+
+{FENCE}python
+BASE = 1
+ZEROS = bytes(BASE**31)
+{FENCE}
+''', encoding='utf-8')
+    sub(planted(root, '99-selftest'), r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-09]]')
+
+
 def shared_code(root):
     """SELFTEST-07 has a function and no example; the one example of SELFTEST-08 reaches it through a function of its own
     (ADR-0103)."""
@@ -2211,6 +2240,9 @@ CALLS = [
     ('mutation gives a change as long as a multiple of the time the unchanged model takes, so one no example notices '
      'survives also where the examples run longer than the least limit', ['mutation.py', '--only', 'SELFTEST-06', '--least', '1'],
      'Changes: 1 in 1 notes, noticed: 0, survived: 1', kept_value),
+    *([('mutation counts a change as noticed that wants more memory than a change may take, though no example tells it (ADR-0139)',
+        ['mutation.py', '--only', 'SELFTEST-09'], 'Changes: 2 in 1 notes, noticed: 1, survived: 1', value_that_may_be_large)]
+      if sys.platform.startswith('linux') else []),                       # elsewhere mutation.py has no such limit
     ('unchanged calls a change of wording and status the same', ['unchanged', '--base', '{work}/unchanged-base-selftest'],
      'Inputs of the drivers, mutation and the verdicts of risk: the same', wording_only),
     ('unchanged calls a change of an example a change of model code and examples',

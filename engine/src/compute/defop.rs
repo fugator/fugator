@@ -19,11 +19,21 @@ impl<'t> Walk<'t, '_, '_> {
         (instance, node): Key,
         defop: usize,
     ) -> Result<(usize, Types), &'static str> {
+        self.operator_of(node, defop, |of| self.stands_for(instance, of))
+    }
+
+    /// The same where this says what the types stand for that the call fixed.
+    pub(super) fn operator_of(
+        &self,
+        node: usize,
+        defop: usize,
+        stands_for: impl Fn(&Declared) -> Declared,
+    ) -> Result<(usize, Types), &'static str> {
         let of = &self.scoped.defops[defop];
         let fixed = self.typed.fixed.get(&node).into_iter().flatten();
         let types = Types {
             first: of.variables.start,
-            of: fixed.map(|of| self.stands_for(instance, of)).collect(),
+            of: fixed.map(stands_for).collect(),
         };
         let Some((interface, number)) = of.method else {
             return Ok((of.node, types));
@@ -38,7 +48,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// The type that this one is in this instance: a type variable stands for what the call of the
     /// operator around it fixed.
-    fn stands_for(&self, mut instance: usize, of: &Declared) -> Declared {
+    pub(super) fn stands_for(&self, mut instance: usize, of: &Declared) -> Declared {
         let variable = match of {
             Declared::Variable(variable) => variable,
             Declared::List(of) => return Declared::List(Rc::new(self.stands_for(instance, of))),

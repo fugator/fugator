@@ -186,7 +186,8 @@ impl Checker<'_, '_> {
     /// The leaf of a parameter of a `fn`.
     pub(super) fn check_arg(&mut self, id: usize) -> Node {
         let line = self.line(id);
-        let of = self.place(id).unwrap_or_else(|| self.types.var(line));
+        let of = self.place(id).or_else(|| self.raster_for(id));
+        let of = of.unwrap_or_else(|| self.types.var(line));
         Node {
             given: Given::Typed(of),
             names: Some((line, line)),
@@ -238,7 +239,11 @@ impl Checker<'_, '_> {
                 .is_some_and(|&use_at| use_at < scoped.ends[k])
         });
         let faults = self.faults.len();
-        node.given = self.apply(line, head.given, &args, own, same_line);
+        let by_a_name: Vec<bool> = given
+            .iter()
+            .map(|&k| self.known[k].named || self.known[k].applied)
+            .collect();
+        node.given = self.apply(line, head.given, &args, &by_a_name, own, same_line);
         // Where only its uses fix the type of a name in an argument, this call may be one of two
         // uses that need two types (TYPE-03).
         let by_uses = given.iter().any(|&k| {
@@ -324,12 +329,14 @@ impl Checker<'_, '_> {
 
     /// A call of the value of a name (20-expressions, FN-05): the value is a function of as many
     /// parameters as there are arguments, and they have its types. `own` is the type of the
-    /// name's expression before any use, where that is a function.
+    /// name's expression before any use, where that is a function; `by_a_name` which arguments have
+    /// their type from a name.
     fn apply(
         &mut self,
         line: u32,
         head: Given,
         args: &[Given],
+        by_a_name: &[bool],
         own: Option<Type>,
         same_line: bool,
     ) -> Given {
@@ -379,7 +386,17 @@ impl Checker<'_, '_> {
                 }
                 self.fault("E-AUFRUF-01", line);
                 Given::Spoiled(None)
-            } else if params.iter().zip(&types).all(|(&p, &a)| self.unify(p, a)) {
+            } else if params
+                .iter()
+                .zip(&types)
+                .zip(by_a_name)
+                .all(|((&p, &a), &named)| {
+                    if named {
+                        self.brings(p);
+                    }
+                    self.unify(p, a)
+                })
+            {
                 Given::Typed(self.given_by_a_fn(result, line))
             } else {
                 self.misfit(line, &types, own);
