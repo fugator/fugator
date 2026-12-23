@@ -50,8 +50,7 @@
         laeuft  (and (not notfall) (not (control probe)))
         alt     (prev plan (Some (Sprung :bei (seconds 20.0) :nach (seconds 0.0))))
         k       (position laeuft alt)
-        t       (teil-bei k)
-        hinein  (became? t Schleife)
+        t       (teil-bei k)   hinein (became? t Schleife)
         offen   (if (is alt None) false (or (any cmd (fn [c] (is c Go))) (prev offen false)))
         plan    (match alt
                   ((Some s) (if (and offen (< (+ k (seconds 1.0)) s.bei)) (None) alt))
