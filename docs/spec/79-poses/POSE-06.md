@@ -37,7 +37,7 @@ Der Ort ist ein `Vec3`, die Größe ein `Float`; ein Literal ohne Punkt wird ein
 
 An einem Raster als Größe hält das Modell an, wie an einem in einem Feld eines Records (Kasten `raster-signatures` in [[67-rasters]]):
 
-```fuga clean open=raster-signatures size=2x2
+```fuga finding=E-TYP-09@1 size=2x2
 (let [e (pose :scale (generate (rel 1.0) (fn [p] 1.0)))] e.scale)
 ```
 

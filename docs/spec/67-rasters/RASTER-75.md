@@ -52,7 +52,7 @@ Mit `:filter :nearest` filtert `sample` nicht, mit `derive` schreibt das Program
 
 Ebenso bei einer Instanz eines anderen Interface:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga clean size=2x1
 (defrecord Ton (h Float) (s Float))
 (definterface Hell [t] (hell [(a t)] -> Float))
 (instance Hell Ton (hell [a] a.h))

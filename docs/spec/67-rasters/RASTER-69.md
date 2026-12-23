@@ -50,7 +50,7 @@ Ebenso `sample` mit `:filter :nearest` ([[RASTER-61]]):
 
 Ein Raster aus Fällen, das `generate` rechnet, kennt das Modell nicht; es hält schon an `generate` (Kasten `raster-signatures` in [[67-rasters]]), anders als im Dokument des Pakets, das dort `gpu[(Rot)]` nennt:
 
-```fuga clean open=raster-signatures
+```fuga clean value=gpu[(Rot)]
 (defenum Ampel (Rot) (Gelb) (Gruen))
 (texel (generate (vox 2 1 1) (fn [p] (Gelb))) (ivec3 -1 0 0) :edge :zero)
 ```

@@ -81,7 +81,7 @@ Die Beispiele zeigen es an einer Bedingung, die ein Raster ist ([[GPU-30]]): dur
 
 Zeigen die Zweige eines `if` Verschiedenes, sieht der Prüfer kein Raster; beim Rechnen ist die Bedingung dann ein Raster, und das Modell hält an:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (if (if true (generate (rel 1.0) (fn [p] true)) (generate (vox 2 1 1) (fn [p] true))) 1.0 2.0)
 ```
 
@@ -415,7 +415,7 @@ Was `readback` liest, prüft der Prüfer wie jeden Ausdruck. Was im Typ des Star
 (readback (+ 1 true) 0.0)
 ```
 
-```fuga clean open=raster-signatures size=2x1 ticks=2
+```fuga finding=E-TYP-09@1 size=2x1 ticks=2
 (readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) [] :latest)
 ```
 

@@ -250,7 +250,7 @@ def type_xfade(node, t):
 
 Steht in einem Zweig ein Raster neben einem Wert, dessen Typ der Prüfer dazu nicht sieht, hält das Modell an, wie bei den Zweigen eines `if` (Kasten `raster-signatures` in [[67-rasters]]):
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@2
 (defenum Look (Hell) (Dunkel))
 (xfade (Hell) ((Hell) 0.5) ((Dunkel) (generate (vox 2 1 1) (fn [p] 1.0))))
 ```

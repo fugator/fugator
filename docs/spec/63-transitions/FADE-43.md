@@ -53,15 +53,15 @@ In einer Island mit `:tick 4` und `:replicate :exact` ist `tick-dt` eine Viertel
 
 Einen Wert auf der GPU sieht der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-07@1
 (retain (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) :key (fn [x] x) :for 1.0)
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (retain [1 2] :key (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) :for 1.0)
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (retain [1 2] :key (fn [x] x) :for (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
 ```
 

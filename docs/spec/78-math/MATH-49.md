@@ -51,7 +51,7 @@ Mit k gleich 0 bleibt das Bild, wie es war:
 
 Ein Raster aus Zahlen ist keine `(Texture Color)`; das Modell hält dort an:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (paper-grain (generate (rel 1.0) (fn [p] p.uv.x)) 0.5)
 ```
 

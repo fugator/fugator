@@ -32,7 +32,7 @@ Mindestens 1 gilt auch für ein k unter null; ein `Int` als k nehmen die Typen n
 (rel -2.0)
 ```
 
-```fuga clean open=raster-signatures size=4x2
+```fuga clean value=4x2 size=4x2
 (rel 1)
 ```
 

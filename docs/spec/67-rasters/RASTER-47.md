@@ -28,7 +28,7 @@ Der Satz aus E9 Regel 14, wörtlich ([[ADR-0058]], Z1.38). `[0.0 1.0]` bei 2 × 
 
 Wo der Text nicht zeigt, dass die Texel `Int` oder `Bool` sind ([[GPU-40]]), hält das Modell beim Rechnen an; was dann gilt, sagen die Typen:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-GPU-14@1 size=2x1
 (let [f (fn [r] (sample r (vec2 0.5 0.5)))]
   (f (generate (rel 1.0) (fn [p] 1))))
 ```

@@ -40,7 +40,7 @@ Mit `:replace` hat `nr` den Wert in jedem Texel, dessen Mitte das Dreieck deckt;
 
 Zeigt der Text nicht, mit welcher Art `draw` mischt, weiß der Prüfer nicht, ob es ein Fehler ist, und hält an:
 
-```fuga clean open=raster-signatures size=2x2
+```fuga clean open=NR-151 size=2x2
 (defrecord Treffer (da Bool))
 (let [art (prev art :replace)]
   (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend art :fragment (fn [f i] (Treffer :da true))))

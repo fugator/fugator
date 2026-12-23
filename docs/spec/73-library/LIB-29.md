@@ -27,13 +27,13 @@ Satz N29 zu P10 ([[ADR-0088]]), für jeden Typ mit einer Instanz von `Lerp` ([[F
 
 Über einem Raster kennt `mix` nur die Bibliothek:
 
-```fuga clean open=library size=2x1
+```fuga clean value=2x1[0.5;0.5] size=2x1
 (mix (generate (rel 1.0) (fn [p] 0.0)) (generate (rel 1.0) (fn [p] 1.0)) 0.5)
 ```
 
 Der Prüfer hält schon an, wo er das Raster sieht, auch wo niemand den Wert braucht:
 
-```fuga clean open=library size=2x1
+```fuga clean value=1 size=2x1
 (let [m (mix (generate (rel 1.0) (fn [p] 0.0)) (generate (rel 1.0) (fn [p] 1.0)) 0.5)]
   1)
 ```

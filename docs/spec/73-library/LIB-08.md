@@ -37,7 +37,7 @@ Was die Tabelle der Bibliothek nicht nennt, negiert `-` nicht (W2):
 
 Über einem Raster negiert `-` jeden Texel; einen Texel, der keine Zahl und kein Typ der Tabelle ist, kennt das Modell dort nicht (Kasten `raster-signatures` in [[67-rasters]]):
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (- (generate (rel 1.0) (fn [p] true)))
 ```
 

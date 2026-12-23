@@ -47,17 +47,17 @@ Ebenso, wo das Feld in einem Record steht, der selbst Feld des Elements ist:
 
 Ein Pool auf der GPU, dessen Element selbst ein `Id` ist, trägt keinen Texel-Typ ([[COLL-15]]); welchen Code das hat, sagt kein Text, und das Modell hält an (Kasten `texel-types` in [[64-collections]]):
 
-```fuga clean open=texel-types
+```fuga finding=E-TYP-09@1
 (count (pool Id :capacity 4))
 ```
 
 Ebenso `Unit`, das im Pool auf der CPU stehen darf wie in jedem Typ ([[EFFECT-04]]): Nach [[RASTER-31]] ist es kein Texel-Typ, denn es ist weder eine Zahl noch ein Enum; welchen Code das im Pool auf der GPU hat, sagt kein Text:
 
-```fuga clean open=texel-types
+```fuga finding=E-TYP-09@1
 (count (pool Unit :capacity 2))
 ```
 
-```fuga clean open=texel-types
+```fuga finding=E-TYP-09@2
 (defrecord Teilchen (u Unit) (x Float))
 (count (pool Teilchen :capacity 2))
 ```

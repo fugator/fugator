@@ -71,17 +71,17 @@ Ein Ziel in drei Dimensionen ist `E-ZEICHNEN-09` ([[DRAW-94]]); hier ist das Ras
 
 Eine Größe, die keine ist, und ein Ziel, das kein Raster ist, passen nicht zu dem, was der Satz nennt; der Prüfer kennt die Typen der Raster nicht, und das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]):
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :size 2.0 :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :into 2.0 :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
 ```
 
 Ebenso, wo `:depth true` ein Ziel ohne Feld `depth` trifft, das der Text nicht zeigt ([[DRAW-51]]):
 
-```fuga clean open=raster-signatures size=2x2
+```fuga finding=E-ZEICHNEN-07@2 size=2x2
 (let [z (let [y (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 1.0 1.0)))] y)]
   (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :depth true :into z :fragment (fn [f i] (rgb 1.0 1.0 1.0))))
 ```

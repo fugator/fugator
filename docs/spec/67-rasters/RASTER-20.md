@@ -22,7 +22,7 @@ Satz N21 zu P7 ([[ADR-0058]]). `(vox 0 4 4)` ist 1 × 4 × 4; so hat jedes Raste
 
 Die Seiten sind `Int`; ein `Float` nehmen die Typen nicht an:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (vox 2.0 1 1)
 ```
 

@@ -19,11 +19,11 @@ Der Satz aus E9 Regel 6, wörtlich ([[ADR-0058]], Z1.25). Der Delegate bekommt f
 
 Dass der Delegate rein ist, sagt [[RASTER-14]]. Ein Texel ist eine Zahl oder ein `Bool`, ein Wert auf der GPU gilt dabei als sein einer Texel ([[GPU-12]]). Ein Vektor als Texel ist ein Typ der Bibliothek, und das Modell hält an; ein Raster als Texel nimmt `generate` nicht, was dann gilt, sagen die Typen:
 
-```fuga clean open=library size=2x1
+```fuga clean size=2x1
 (generate (rel 1.0) (fn [p] p.uv))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@2 size=2x1
 (let [a (generate (rel 1.0) (fn [p] 1.0))]
   (generate (rel 1.0) (fn [p] a)))
 ```

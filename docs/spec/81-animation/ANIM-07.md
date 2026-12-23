@@ -49,11 +49,11 @@ Was `(Some k)` hält, liest ein `match`:
 
 Im Delegate von `generate` kennt der Prüfer den Typ von `p` nicht, und einen Wert auf der GPU sieht er nicht; ist eines davon keine Animation oder keine `Duration`, hält das Modell beim Rechnen an, wie bei den Posen ([[79-poses]]):
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (match (anim-at p (seconds 1)) ((Some k) 1.0) (_ 0.0))))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@3
 (defrecord Wert (t Duration) (v Float))
 (let [q (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0)]
   (match (anim-at (anim [(Wert :t (seconds 0) :v 1.0)]) q) ((Some k) k.v) (_ 0.0)))

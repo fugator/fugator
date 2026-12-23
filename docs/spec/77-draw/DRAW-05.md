@@ -49,18 +49,18 @@ Bei der falschen Zahl bleibt es bei diesem einen Fehler, auch wo nichts den Typ 
 
 Ein Raster aus Farben kennt das Modell nicht, denn ein Texel ist dort eine Zahl oder ein `Bool` ([[RASTER-09]]); über einem Raster hält es an (Kasten `texel-types` in [[64-collections]]):
 
-```fuga clean open=texel-types size=2x1
+```fuga finding=E-TYP-09@2 size=2x1
 (let [a (generate (rel 1.0) (fn [p] p.uv.x))]
   (over a (rgb 0.0 0.0 1.0)))
 ```
 
 Kommt beim Rechnen etwas an, das keine Farbe ist, hält das Modell an:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (over p (rgb 0.0 0.0 1.0))))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (over (rgb 0.0 0.0 1.0) (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
 ```
 

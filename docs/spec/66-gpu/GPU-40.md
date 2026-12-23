@@ -46,7 +46,7 @@ Ein Raster von `Bool` zeigt sich an seinem Literal:
 
 Einem Namen folgt er dabei nur einmal; auch in einem Kreis, den [[CYCLE-01]] meldet, findet er den Typ an der anderen Seite:
 
-```fuga finding=E-GPU-14@1,E-KAUSAL-01@1 size=2x1
+```fuga finding=E-KAUSAL-01@1 size=2x1
 (let [a (prev a b) b (+ a (generate (rel 1.0) (fn [p] 1)))] (sample a (vec2 0.5 0.5)))
 ```
 
@@ -68,14 +68,14 @@ An einem `if` und einem Texel-Operator reicht ihm ein Zweig oder ein Argument, d
 
 Steht als Delegate ein Name, sieht er den Typ nicht; beim Rechnen hält das Modell dann an ([[RASTER-49]]):
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-GPU-14@2 size=2x1
 (let [g (fn [p] 1)]
   (sample (generate (rel 1.0) g) (vec2 0.5 0.5)))
 ```
 
 Ist der Delegate nicht als `fn` geschrieben, ist das `E-FORM-03` ([[FORM-01]]), und an ihm zeigt der Text keine Art:
 
-```fuga finding=E-FORM-03@1
+```fuga finding=E-FORM-03@1,E-TYP-09@1
 (sample (generate (vox 2 2 1) (fn rel [p] true)) (vec2 0.5 0.5))
 ```
 

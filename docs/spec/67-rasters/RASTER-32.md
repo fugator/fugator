@@ -30,7 +30,7 @@ Vor [[ADR-0063]] stand hier dieses Beispiel und hielt an `library`. Typen an den
 
 Den Typ `(Texture Float)` kennt das Modell nicht; es hält an `library`:
 
-```fuga clean open=library size=2x1
+```fuga clean value=2.0 size=2x1
 (definterface Hell [t] (hell [(x t)] -> Float))
 (instance Hell Float (hell [x] x))
 (instance Hell (Texture Float) (hell [x] 2.0))
@@ -39,7 +39,7 @@ Den Typ `(Texture Float)` kennt das Modell nicht; es hält an `library`:
 
 Welche Instanz ein Raster nimmt, sagen die Typen der Raster, die der Prüfer nicht kennt; mit nur einer Instanz für `Float` hält das Modell an (Kasten `raster-signatures` in [[67-rasters]]):
 
-```fuga clean open=raster-signatures size=2x1
+```fuga clean value=2x1[1.0;1.0] size=2x1
 (definterface Hell [t] (hell [(x t)] -> Float))
 (instance Hell Float (hell [x] x))
 (hell (generate (rel 1.0) (fn [p] 1.0)))

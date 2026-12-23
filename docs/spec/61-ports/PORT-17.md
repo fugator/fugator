@@ -357,7 +357,7 @@ READS_EVENTS.append(reads_events)
 
 Im Lauf hält ein Port Werte jedes Typs, den das Modell kennt: `Int`, `Float`, `Bool`, `String` und `Unit`, Records und Enums des Programms ([[56-records]]), Listen und Events davon; was ein späteres Kapitel von einem Typ der Bibliothek kennt, trägt es in `HOLDS` ein. Ein Wert, den der Prüfer der Typen nicht sah, weil er aus einem Leser kommt, der jeden Typ hat, oder weil das Drehbuch ihn schickt ([[SRC-08]]), kann einen anderen Typ haben als der Port, und einen Port, dessen Typ es nicht kennt, kann das Modell nicht prüfen; dort hält es an. Hier ist der Wert aus `(control c)` ein `Float` in einem Feld vom Typ `Int`, und kein `:default` nennt dem Prüfer seinen Typ ([[NR-137]]):
 
-```fuga clean open=signatures ticks=2
+```fuga clean open=NR-137 ticks=2
 (Control c)
 (defrecord Punkt (x Int))
 (defisland a :tick 60 :out [(ps (List Punkt) :init [])]

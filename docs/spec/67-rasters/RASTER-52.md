@@ -13,7 +13,7 @@ implementation: "`half` in [[76-camera]] rundet auf binary16, zur nächsten Zahl
 
 Satz N11 zu P2 ([[ADR-0058]]). 0.1 ist in 16 Bit 0.0999755859375; eine Zahl ab 65520 wird in 16 Bit unendlich. Formate mit 16 Bit hat nur ein Raster aus `Color` und `:format`. Ein Raster aus `Color` von `generate` und `:format` kennt das Modell nicht (Kasten `raster-signatures` in [[67-rasters]]):
 
-```fuga clean open=raster-signatures size=2x1
+```fuga clean size=2x1
 (generate (rel 1.0) (fn [p] (rgb 0.1 0.1 0.1)))
 ```
 

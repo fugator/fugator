@@ -31,17 +31,17 @@ Zusammen in einem Texel-Operator ist das `E-GROESSE-01` ([[RASTER-26]]):
 
 Eine Größe, die weder `(rel …)` noch `(vox …)` ist, nimmt `generate` nicht; was dann gilt, sagen die Typen:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate 3 (fn [p] 1.0))
 ```
 
 Ebenso ein Delegate, der nicht genau einen Parameter hat, der die Lage bekommt:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 1 1 4) (fn [a p] p.uv.x))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 1 1 4) (fn [] 1.0))
 ```
 

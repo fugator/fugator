@@ -16,7 +16,7 @@ Das Kapitel bringt die Regeln des Pakets „Rechnen und Farbe“, des ersten Tei
 
 Ein Name dieses Kapitels ist ein Name wie die aus [[73-library]]: Bindet ein `let` oder ein Parameter ihn, ist der Aufruf der Aufruf ihres Werts ([[LET-08]]); nimmt er eine andere Zahl von Argumenten, als seine Regel sagt, ist es `E-AUFRUF-01` ([[DEFOP-34]]), und die Zahl prüft der Prüfer vor den Typen. Über einem Raster hält das Modell an diesen Namen an, wie an denen aus [[73-library]] (`library_types`): Dass sie dort Texel für Texel rechnen, sagen [[RASTER-30]] und [[RASTER-31]] (Z6 in [[ADR-0107]]), aber das Modell liftet nur Operatoren aus [[20-expressions]] und eigene ([[67-rasters]]). `paper-grain` nimmt selbst ein Raster ([[MATH-49]]).
 
-```fuga clean open=library size=2x1
+```fuga clean value=2x1[0.15625;0.84375] size=2x1
 (smoothstep 0.0 1.0 (generate (rel 1.0) (fn [p] p.uv.x)))
 ```
 
@@ -24,63 +24,63 @@ Die Funktionen `sin` bis `pow`, `unit-circle` und `rotate` sagen, welche Funktio
 
 Den Typ eines Werts auf der GPU und den von `p` im Delegate von `generate` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]) auch an diesen Namen nicht. Kommt dort beim Rechnen etwas an, das nicht den Typ hat, den der Name nimmt, hält das Modell an:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (noise2 p)))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (noise2 p.px)))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (noise3 p)))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (fbm p)))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (fbm (vec2 0.3 0.7) :octaves (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (angle-of p)))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (log p)))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (pow p 2.0)))
 ```
 
-```fuga clean open=raster-signatures
+```fuga clean open=NR-77
 (pow 2.0 (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (luma p)))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (shift-hue p 0.5)))
 ```
 
-```fuga clean open=raster-signatures
+```fuga clean
 (shift-hue (rgb 1.0 0.0 0.0) (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (limit-length (vec2 0.3 0.4) p)))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (let [v (limit-length p.px 2.0)] v.x)))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (gradient-map 0.5 (rgb 0.0 0.0 0.0) (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
 ```
 

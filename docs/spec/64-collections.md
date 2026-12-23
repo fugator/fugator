@@ -119,11 +119,11 @@ def elements(collection, node):
 
 Einen Wert auf der GPU und `p` im Delegate von `generate` sieht der Prüfer an der Stelle eines Delegates nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (fold 0 [1 2] (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (iterate 0 3 p)))
 ```
 
@@ -879,23 +879,23 @@ Direkt im Körper liest er das Bit des Elements, und auch das ist Zustand im Kö
 > [!missing] texel-types
 > Ein Pool trägt im GPU-Pool Texel-Typen und Records daraus, im CPU-Pool auch `Id` ([[COLL-15]]). Texel-Typen sind nach [[RASTER-31]] von fester Größe aus Zahlen und Enums ohne Payload. Das Modell kennt im Element eines Pools nur Zahlen, `Bool`, `Id`, `Unit`, das wie jeder Typ in einem anderen stehen darf ([[EFFECT-04]]), Enums ohne Payload und Records daraus; an jedem anderen Typ dort, etwa einem `String`, einem Enum mit Payload oder einem Record mit einem `String`, hält es an. Im Pool auf der GPU ist ein Texel eine Zahl oder ein `Bool` ([[RASTER-09]]); dort hält es auch an `Id` als Element, dessen Feld [[GPU-33]] nennt, und an `Unit`, als Element und in einem Feld. Was fehlt, ist der Code: Ob ein solcher Typ dort ein Fehler ist und welcher, sagt kein Text.
 
-```fuga clean open=texel-types
+```fuga finding=E-TYP-09@1
 (count (pool String :capacity 2 :domain :cpu))
 ```
 
-```fuga clean open=texel-types
+```fuga finding=E-TYP-09@2
 (defrecord Name (text String))
 (count (pool Name :capacity 2 :domain :cpu))
 ```
 
-```fuga clean open=texel-types
+```fuga clean value=0
 (defenum Wert (Zahl Float) (Leer))
 (count (pool Wert :capacity 2 :domain :cpu))
 ```
 
 Auch auf der GPU: Ein Enum mit Payload hält das Modell an, auch wenn ein Teil des Payloads `Id` ist; [[GPU-33]] nennt nur das Feld eines Records:
 
-```fuga clean open=texel-types
+```fuga finding=E-TYP-09@2
 (defenum Marke (Mit Id) (Ohne))
 (let [q (pool Marke :capacity 2)] 1)
 ```

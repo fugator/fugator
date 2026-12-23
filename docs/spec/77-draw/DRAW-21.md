@@ -45,7 +45,7 @@ Mit `:depth false` ist es dasselbe Raster. Mit `:depth true` ist es ein Record a
 (if (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :depth false :fragment (fn [f i] (rgb 1.0 1.0 1.0))) 1 2)
 ```
 
-```fuga clean open=raster-signatures size=2x2
+```fuga finding=E-TYP-09@1 size=2x2
 (if (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :depth true :fragment (fn [f i] (rgb 1.0 1.0 1.0))) 1 2)
 ```
 

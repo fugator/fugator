@@ -15,7 +15,7 @@ Bestätigt als Z3, zweiter Satz ([[ADR-0041]]); den ersten trägt [[EFFECT-09]].
 
 Kommt ein Tick dieses Programms zu spät, geht 1 trotzdem an `p`; verworfen wird nur das Bild, das er ausgibt. Das Modell hält am Ziel des `send` an, an `fill` und an `output`:
 
-```fuga clean open=outputs
+```fuga clean open=outputs size=2x1
 (send 1 -> p)
 (output main (fill (rel 1.0) (rgb 1.0 0.0 0.0)))
 ```

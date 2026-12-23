@@ -26,7 +26,7 @@ Satz N23 zu P8, Karte 10 ([[ADR-0058]]). Im Dokument kommt `a` aus `(rel (contro
 
 Trifft ein Raster aus einer Zelle auf eines derselben Dimension und anderer Größe, scheitert der Ausdruck ebenso; ohne Swap ändert sich seine Größe in der Zelle nur mit der Bezugsgröße ([[RASTER-76]]). Schreibt der Text in eine Zelle ein Raster anderer Dimension als ihr Startwert, sieht der Prüfer zwei Raster, deren Typen er nicht kennt, und das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]):
 
-```fuga clean open=raster-signatures ticks=2 size=2x1
+```fuga finding=E-TYP-05@2 ticks=2 size=2x1
 (let [v (generate (vox 2 1 1) (fn [p] 1.0))
       r (prev v (generate (rel 1.0) (fn [p] 2.0)))]
   (+ r (generate (rel 1.0) (fn [p] 1.0))))

@@ -28,7 +28,7 @@ Eine Zahl unter null zählt wie null ([[COLL-11]]). `n` ist eine ganze Zahl; was
 
 Den Typ von `p` im Delegate von `generate` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (range p :max 4)))
 ```
 

@@ -20,7 +20,7 @@ Satz S26 aus F10 ([[ADR-0104]], ohne Karte; beantwortet [[NR-83]]). [[RASTER-08]
   (sample r (vec2 0.5 0.5)))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga clean size=2x1
 (defrecord Ton (h Float) (s Float))
 (let [r (generate (rel 1.0) (fn [p] (Ton :h (if (< p.uv.x 0.5) 0.9 0.1) :s 1.0)))]
   (sample r (vec2 0.5 0.5)))

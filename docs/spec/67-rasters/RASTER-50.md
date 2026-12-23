@@ -26,16 +26,16 @@ Der Satz aus E9 Regel 15, wörtlich ([[ADR-0058]], Z1.40). Ein Texel vom Typ `Fl
 (generate (rel 1.0) (fn [p] 0.1) :format :r16f)
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga clean size=2x1
 (generate (rel 1.0) (fn [p] (rgb 0.1 0.1 0.1)))
 ```
 
 Dort baut `generate` das Raster aus `Color`. Ein Raster aus `Color`, wie `draw` es gibt ([[DRAW-37]]), hält das Modell, zeigt es und gibt es weiter; einen Texel daraus zu lesen kennt es nicht, wie die Angabe `implementation` dieser Regel sagt, und dort hält es an: bei `texel` ([[RASTER-42]]) und einem Aggregat ([[RASTER-33]]) wie bei einem Texel-Operator ([[DRAW-37]]):
 
-```fuga clean open=raster-signatures size=1x1
+```fuga clean size=1x1
 (texel (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 0.1 0.0))) (ivec2 0 0))
 ```
 
-```fuga clean open=raster-signatures size=1x1
+```fuga finding=E-TYP-09@1 size=1x1
 (sum (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 0.1 0.0))))
 ```

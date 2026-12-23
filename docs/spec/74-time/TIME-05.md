@@ -57,7 +57,7 @@ Neben einer Zeit kann ein Typ stehen, den nichts festlegt; er wartet, bis er bek
 
 Den Typ von `p` im Delegate von `generate` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (+ now p)))
 ```
 

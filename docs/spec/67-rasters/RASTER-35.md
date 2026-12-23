@@ -32,7 +32,7 @@ Beide Seiten werden gerechnet, auch wo keiner ihrer Texel genommen wird: Hier ha
 
 Ohne ein Raster wählt `select` nichts aus; was es dann tut, sagen die Typen:
 
-```fuga clean open=raster-signatures
+```fuga clean value=1.0
 (select true 1.0 2.0)
 ```
 

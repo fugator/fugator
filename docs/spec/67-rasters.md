@@ -122,7 +122,7 @@ def raster_made(size, texel, node, t):
     return by_raster({name: Con(name, (texel,)) for name in SIZES}, t.types[size.path], A_SIZE, node, t, size)
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-AUFRUF-01@1
 (rel 1.0 2.0)
 ```
 
@@ -216,7 +216,7 @@ def eval_size_of(node, env, run):
     return Size(r.size)
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (size-of 3)
 ```
 
@@ -375,7 +375,7 @@ Der Delegate von `generate` ist ein GPU-Körper, ebenso der Körper eines Operat
 
 Eine Bedingung in einem solchen Körper steht nicht auf der obersten Ebene und darf an einem Raster lesen ([[GPU-30]]); wie `if` über einem Wert der GPU rechnet, sagen die Typen:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga clean value=2x1[2.0;2.0] size=2x1
 (let [a (generate (rel 1.0) (fn [p] 1.0))
       g (fn [p] (if (< (sample a p.uv) 0.5) 1.0 2.0))]
   (generate (rel 1.0) g))
@@ -440,12 +440,12 @@ EDGES = {}                # edge rule -> function(index, number of texels) givin
 
 Was `texel` und `sample` lesen, ist ein Wert auf der GPU; im Delegate von `generate` ist er der Texel ([[RASTER-09]]). `texel` liest an einer Lage aus `Int`, so vielen Richtungen, wie das Raster hat, sonst sagen die Typen, was gilt:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@2 size=2x1
 (let [a (generate (rel 1.0) (fn [p] 1.0))]
   (generate (rel 1.0) (fn [p] (texel a p.uv))))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@2
 (let [w (generate (vox 2 1 1) (fn [p] 1.0))]
   (texel w (vec3 0.0 0.0 0.0)))
 ```
@@ -561,7 +561,7 @@ Ebenso über Aufrufe, und an `readback`, auch wo der Text nicht zeigt, dass sein
   (send (doppelt) -> h))
 ```
 
-```fuga open=island-rasters
+```fuga finding=E-TYP-09@2 open=island-rasters
 (defisland a :tick 60 :out [(h Float :init 0.0)]
   (send (readback 1.0 0.0) -> h))
 ```
@@ -687,24 +687,24 @@ Was dieses Kapitel den kleinen Programmen des Treibers beisteuert (`{}` steht f�
 
 Wo der Text ein Raster neben einem anderen Wert zeigt, hält das Modell an, ebenso neben einem Raster anderer Dimension oder mit Texeln anderer Art, und wo er die Art der Texel nicht zeigt, wie am Feld des Parameters eines `fn`, den ein `let` bindet:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (if true 2.0 (generate (rel 1.0) (fn [p] 1.0)))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 [(generate (rel 1.0) (fn [p] 1.0)) 1.0]
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@2 size=2x1
 (defenum Stufe (Hoch) (Tief))
 (match (Hoch) ((Hoch) (generate (rel 1.0) (fn [p] 1.0))) ((Tief) 2.0))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-05@1 size=2x1
 (let [s (+ (prev s 0.0) (generate (rel 1.0) (fn [p] 1.0)))] s)
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-05@3 size=2x1
 (if false
   (let [r (generate (rel 1.0) (fn [p] 1.0))
         s (prev r 0.0)]
@@ -712,29 +712,29 @@ Wo der Text ein Raster neben einem anderen Wert zeigt, hält das Modell an, eben
   2)
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (if true (generate (rel 1.0) (fn [p] 1.0)) (generate (vox 2 1 1) (fn [p] 1.0)))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga clean value=2x1[1.0;1.0] size=2x1
 (if true (generate (rel 1.0) (fn [p] 1)) (generate (rel 1.0) (fn [p] 1.0)))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga clean value=2x1[0.25;0.75] size=2x1
 (let [g (fn [p] p.uv.x)]
   (if true (generate (rel 1.0) g) (generate (rel 1.0) (fn [p] 0.5))))
 ```
 
 Ebenso, wo der Delegate das Ergebnis eines Aufrufs ist: Welche Texel er gibt, zeigt der Text nicht:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga clean value=2x1[1.0;1.0] size=2x1
 (let [mache (fn [] (fn [p] 1.0))]
   (if true (generate (rel 1.0) (mache)) (generate (rel 1.0) (fn [p] 1.0))))
 ```
 
 Fehlt `generate` ein Argument, zeigt der Text an ihm kein Raster, und was es dort neben dem Vergleich ist, sagen die Typen:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-AUFRUF-01@1
 (let [i (generate)]
   (generate (vox 2 2 1) (fn [p] (if (= i i) 1.0 0.0))))
 ```
@@ -751,7 +751,7 @@ Ein Name, den nichts bindet, hält das Modell an `library` an, auch als Delegate
 
 Ebenso, wo der Text kein Raster zeigt, der Wert am Ende aber den Typ eines Rasters hat, wie hier das Ergebnis eines `fn`:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@3 size=2x1
 (let [f (fn [k] (generate (rel 1.0) (fn [p] k)))
       r (f 1.0)]
   (if true r 1.0))
@@ -803,78 +803,78 @@ Das gilt auch für Raster mit drei Dimensionen und für ein `if`, das selbst zwe
 
 Beim Rechnen hält es an, wo ein Wert ankommt, den ein Typ verböte:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga clean value=2x1[1.5;1.5] size=2x1
 (+ (generate (rel 1.0) (fn [p] 1)) 0.5)
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (< (generate (rel 1.0) (fn [p] 1.0)) "a")
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga clean value=2x1[1.0;1.0] size=2x1
 (defop gleich [(x Float)] -> Float x)
 (gleich (generate (rel 1.0) (fn [p] 1)))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga clean value=2x1[1.0;2.0] size=2x1
 (select (generate (rel 1.0) (fn [p] (< p.uv.x 0.5))) 1 2.0)
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga clean value=2x1[2.0;2.0] size=2x1
 (/ (generate (rel 1.0) (fn [p] 1)) 0.5)
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (mod (generate (rel 1.0) (fn [p] 1.5)) 2)
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (not (generate (rel 1.0) (fn [p] 1.0)))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-11@2 size=2x1
 (let [r (generate (rel 1.0) (fn [p] 1.0))]
   r.x)
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-MUSTER-02@3 open=holes size=2x1
 (defenum Stufe (Hoch) (Tief))
 (let [r (generate (rel 1.0) (fn [p] 1.0))]
   (generate (rel 1.0) (fn [p] (match (texel r p.px) ((Hoch) 1.0) ((Tief) 2.0)))))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (append (pool Int :capacity 2) [(generate (rel 1.0) (fn [p] 1.0))])
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (append [1.0] [(generate (rel 1.0) (fn [p] 1.0))])
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga clean value=[2x1[1.0;1.0]|2x1[1.0;1.0]] size=2x1
 (append [(generate (rel 1.0) (fn [p] 1))] [(generate (rel 1.0) (fn [p] 1.0))])
 ```
 
 Ein Raster aus `Vec2` neben einem aus `Vec3`, wie `draw` sie in einem Record geben kann ([[DRAW-38]]). Das Modell hält hier schon, weil es die Texel eines Rasters aus Vektoren nicht liest (`known_texels` oben); an den Texeln allein sähe es die beiden nicht auseinander:
 
-```fuga clean open=raster-signatures size=1x1
+```fuga finding=E-TYP-09@3 size=1x1
 (defrecord Lage (a Vec2) (b Vec3))
 (let [d (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend :replace :fragment (fn [f i] (Lage :a (vec2 1.0 0.0) :b (vec3 1.0 0.0 0.0))))]
   (append [d.a] [d.b]))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@2 size=2x1
 (let [f (fn [x] [x 1.0])]
   (count (f (generate (rel 1.0) (fn [p] 1.0)))))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@2 size=2x1
 (defrecord Bild (r Float))
 (let [b (Bild :r (generate (rel 1.0) (fn [p] 1.0)))]
   b.r)
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@2 size=2x1
 (defrecord Bild (r Float))
 (let [b (with (Bild :r 1.0) :r (generate (rel 1.0) (fn [p] 1.0)))]
   b.r)
@@ -882,13 +882,13 @@ Ein Raster aus `Vec2` neben einem aus `Vec3`, wie `draw` sie in einem Record geb
 
 Auch ein Raster in einer Liste oder in einem Fall, die im Feld stehen, hat den Typ nicht, den das Feld verlangt:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@2 size=2x1
 (defrecord Bild (rs (List Float)))
 (let [b (Bild :rs [(generate (rel 1.0) (fn [p] 1.0))])]
   (count b.rs))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@2 size=2x1
 (defrecord Bild (o (Option Float)))
 (let [b (Bild :o (Some (generate (rel 1.0) (fn [p] 1.0))))]
   (match b.o ((Some r) 1) ((None) 0)))
@@ -902,15 +902,15 @@ Auch ein Raster in einer Liste oder in einem Fall, die im Feld stehen, hat den T
 
 Ebenso hält es an diesen Stellen an:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (pool Int :capacity (generate (rel 1.0) (fn [p] 1)) :domain :cpu)
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (p 1)))
 ```
 
-```fuga clean open=raster-signatures size=2x1 ticks=2
+```fuga finding=E-TYP-09@1 size=2x1 ticks=2
 (readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) true)
 ```
 

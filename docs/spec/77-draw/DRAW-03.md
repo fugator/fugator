@@ -51,7 +51,7 @@ Was der Eckpunkt ist, legt die Liste fest; legt nichts ihn fest, ist es `E-TYP-0
 
 Einen Wert auf der GPU sieht der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]); wo er keine Liste ist, hält das Modell beim Rechnen an:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-07@1
 (curve (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
 ```
 

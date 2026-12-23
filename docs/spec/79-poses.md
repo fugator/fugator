@@ -105,27 +105,27 @@ Eine Drehung ist eine `Quat` der Länge 1. Eine andere rechnen `place`, `compose
 
 Im Delegate von `generate` kennt der Prüfer den Typ von `p` und seiner Felder nicht (Kasten `raster-signatures` in [[67-rasters]]). Kommt dort beim Rechnen an einem Namen dieses Kapitels etwas anderes an, als er nimmt, auch als Feld einer Pose oder einer Kamera, hält das Modell an, wie bei den Namen der Vektoren ([[73-library]]):
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (let [q (place (pose) p.uv.x)] q.x)))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (let [q (place (pose) p.px)] q.x)))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (let [c (cross p.uv (vec3 1.0 0.0 0.0))] c.x)))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (let [e (invert p)] e.scale)))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (let [e (compose (pose) (pose :scale p.uv))] e.scale)))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (match (project p.uv (pose) :camera p) ((Some h) h.scale) (_ 0.0))))
 ```
 

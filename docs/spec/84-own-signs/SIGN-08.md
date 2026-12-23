@@ -13,7 +13,7 @@ implementation: "Ein Raster aus Records kennt das Modell nicht (Kasten `raster-s
 
 Satz N11 zu W4 ([[ADR-0130]]). Der Operator über Texeln bedeutet `generate` über ihre gemeinsame Größe, mit dem Operator auf den Texeln an derselben Stelle ([[RASTER-30]]); für ein eigenes Rechenzeichen gilt das und nicht, was [[RASTER-08]] über jede Rechnung sagt. Mit dem Wert i an jedem Texel, mal sich selbst, verlangt der Satz −1 an jedem Texel; Feld für Feld wäre es i. Das Modell kennt kein Raster aus Records und hält an (Kasten `raster-signatures` in [[67-rasters]]):
 
-```fuga clean open=raster-signatures size=2x1
+```fuga clean value=2x1[-1.0;-1.0] size=2x1
 (defrecord Complex (re Float) (im Float))
 (defop * [(a Complex) (b Complex)] -> Complex
   (Complex :re (- (* a.re b.re) (* a.im b.im))

@@ -47,7 +47,7 @@ Der neue Wert hat den Typ des Felds ([[TYPE-05]]):
 
 Einen Wert auf der GPU sieht der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (with (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) :x 2.0)
 ```
 

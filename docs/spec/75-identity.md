@@ -102,26 +102,26 @@ Ein Raster an `hash`, `random`, `id-of` oder `new-id` sieht der Prüfer und häl
 ```python
 ```
 
-```fuga clean open=raster-signatures
+```fuga clean value=2x1x1[56370892;56370892]
 (let [q (generate (vox 2 1 1) (fn [p] 0.75))]
   (generate (vox 2 1 1) (fn [p] (hash (texel q (ivec3 p.px.x 0 0))))))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga clean value=gpu[0.24448341131210327] size=2x1
 (random (sample (generate (rel 1.0) (fn [p] p.uv.x)) (vec2 0.5 0.5)))
 ```
 
-```fuga clean open=raster-signatures
+```fuga clean open=library
 (id-of (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
 ```
 
-```fuga clean open=raster-signatures
+```fuga clean open=library
 (new-id (sample (generate (vox 2 1 1) (fn [p] 0.5)) (vec3 0.5 0.5 0.5)))
 ```
 
 Den Typ von `p` im Delegate von `generate` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]); `p` hat keine Wörter, und das Modell hält beim Rechnen an:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (hash-float p)))
 ```
 

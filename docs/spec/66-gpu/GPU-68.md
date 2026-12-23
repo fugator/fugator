@@ -35,7 +35,7 @@ Ein Wert mit null Dimensionen je Element kostet keine Textur, auch wenn eine Tex
 
 Über einen Pool auf der GPU ist der Körper selbst ein GPU-Körper ([[GPU-05]]); dort gibt es die Warnung nicht. Was das Ergebnis eines solchen `for-each` ist, sagen die Typen:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-GPU-04@2 size=2x1
 (for-each [x (append (pool Float :capacity 2) [1.0 2.0])]
   (* x (sum (generate (rel 1.0) (fn [p] 1.0)))))
 ```

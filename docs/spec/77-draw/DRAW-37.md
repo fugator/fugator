@@ -20,6 +20,6 @@ Satz N26a, aus N19 von [[ADR-0092]] ([[ADR-0094]], P5). Seine Kanäle hält es i
 
 Was seine Texel liest, etwa ein Texel-Operator, hält an: Das Modell kennt Rechnungen über Raster aus `Color` nicht (Kasten `raster-signatures` in [[67-rasters]]).
 
-```fuga clean open=raster-signatures size=2x2
+```fuga clean size=2x2
 (* (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 0.1 0.0))) 0.5)
 ```

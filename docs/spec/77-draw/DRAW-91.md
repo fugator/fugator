@@ -60,14 +60,14 @@ Ebenso ein Record, der nur `color` hat, in das Ziel eines `draw` mit `:depth tru
 
 Aus einer Zelle sieht der Prüfer das Ziel nicht ([[DRAW-92]], [[DRAW-93]]); wo der Wert dann nicht passt, hält das Modell an (Kasten `raster-signatures` in [[67-rasters]]):
 
-```fuga clean open=raster-signatures size=2x2
+```fuga finding=E-ZEICHNEN-08@2 size=2x2
 (let [z (prev z (generate (rel 1.0) (fn [p] 0.5)))]
   (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :into z :fragment (fn [f i] (rgb 1.0 1.0 1.0))))
 ```
 
 Auch wo erst der Lauf sagt, ob ein `draw` im Ziel `:depth true` hat, sieht er es nicht:
 
-```fuga clean open=raster-signatures size=2x2
+```fuga clean open=NR-150 size=2x2
 (let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
       an true
       z (draw m :depth an :fragment (fn [f i] (rgb 1.0 1.0 1.0)))]

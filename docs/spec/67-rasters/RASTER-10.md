@@ -36,11 +36,11 @@ In einem Volumen kommt `z` dazu:
 
 `p.px` und `p.size` als Ganzes sind Vektoren, `IVec2` oder `IVec3`; mit Vektoren rechnet das Modell nicht ([[RASTER-12]]). Ein Feld, das `p` nicht hat, und eine Richtung, die ein Vektor nicht hat, sagen die Typen:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-11@1 size=2x1
 (generate (rel 1.0) (fn [p] p.tiefe))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-11@1 size=2x1
 (generate (rel 1.0) (fn [p] p.px.z))
 ```
 

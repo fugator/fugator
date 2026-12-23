@@ -13,7 +13,7 @@ implementation: "Ein Raster aus Records kennt das Modell nicht (Kasten `raster-s
 
 Folgerung Z6 ([[ADR-0058]]), aus E9 Regel 2, 3 und 15. Im Dokument ergibt bei 2 × 1 `t.hell` das Raster `[0.5 0.5]`, und `t` links außerhalb mit `:edge :zero` gelesen einen `Punkt` mit `pos` (0, 0) und `hell` 0.0. `Vec2` kennt das Modell ([[LIB-30]]), ein Raster aus Records nicht; es hält an `generate` (Kasten `raster-signatures` in [[67-rasters]]):
 
-```fuga clean open=raster-signatures size=2x1
+```fuga clean value=2x1[0.5;0.5] size=2x1
 (defrecord Punkt (pos Vec2) (hell Float))
 (let [t (generate (rel 1.0) (fn [p] (Punkt :pos p.uv :hell 0.5)))]
   t.hell)
@@ -21,7 +21,7 @@ Folgerung Z6 ([[ADR-0058]]), aus E9 Regel 2, 3 und 15. Im Dokument ergibt bei 2 
 
 Ebenso mit Feldern aus Zahlen:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga clean value=2x1[0.5;0.5] size=2x1
 (defrecord Punkt (x Float) (hell Float))
 (let [t (generate (rel 1.0) (fn [p] (Punkt :x p.uv.x :hell 0.5)))]
   t.hell)

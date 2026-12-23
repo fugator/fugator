@@ -43,7 +43,7 @@ Satz N56, die Antwort A auf Karte 4 ([[ADR-0088]]). Ein Fall eines anderen Typs 
 
 Einen Wert auf der GPU sieht der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-MUSTER-02@1
 (is (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) None)
 ```
 

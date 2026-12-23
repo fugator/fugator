@@ -50,19 +50,19 @@ In einem Volumen sind es die acht nächsten; in der Mitte des Würfels mit `x + 
 
 Eine Lage, die nicht so viele Richtungen hat wie das Raster, und eine Lage aus `Int` nehmen die Typen nicht an:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@2 size=2x1
 (let [r (generate (rel 1.0) (fn [p] 1.0))]
   (sample r (vec3 0.5 0.5 0.5)))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@2 size=2x1
 (let [r (generate (rel 1.0) (fn [p] 1.0))]
   (generate (rel 1.0) (fn [p] (sample r p.px))))
 ```
 
 Über einem Raster von `Int` mischt `sample` nicht, auch wenn es nur einen Texel hat:
 
-```fuga clean open=raster-signatures size=1x1
+```fuga finding=E-GPU-14@2 size=1x1
 (let [g (fn [p] 1)]
   (sample (generate (rel 1.0) g) (vec2 0.5 0.5)))
 ```

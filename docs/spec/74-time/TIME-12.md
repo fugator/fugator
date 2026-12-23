@@ -68,11 +68,11 @@ Ein Argument, das kein Typ neben einem anderen haben darf, ist falsch, was das a
 
 Den Typ von `p` im Delegate von `generate` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (cycle p (seconds 2.0))))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (cycle (seconds 2.0) p)))
 ```
 
