@@ -6,21 +6,21 @@ Paket Zustände und Timeline, [Issue #546](https://github.com/fugator/fugator/is
 
 1. Eine Show hat Zustände: Aus, Standby, Show, Pause, Notfall. Heute stecken die Wege zwischen ihnen in geschachtelten `match`, verteilt auf drei Operatoren. Ich empfehle eine Form, `(states …)`, in der jede Zeile ein Pfeil ist. Dann zeigt der Graph das Diagramm, und wer einen Pfeil zieht, schreibt eine Zeile.
 2. Ein Stück hat eine Timeline: Spuren aus Werten, Filmen und Tönen über der Zeit. Ich empfehle eine Deklaration `(Timeline …)`, deren Spuren das Programm an einer Stelle liest, die es selbst bestimmt, so wie es einem Film seine Zeit gibt.
-3. Die Automaten von SZ-07 und die Timeline von SZ-11 habe ich in der neuen Schreibweise gerechnet. Der Automat braucht 93 statt 174 Wörter, das ganze Programm von SZ-11 294 statt 536.
-4. Acht Karten: drei zu den Zuständen, fünf zur Timeline. Gebaut wird erst auf dein Wort.
+3. Den Automaten von SZ-07 und die Timeline von SZ-11 habe ich in der neuen Schreibweise gerechnet. Der Automat braucht 95 statt 174 Wörter, das ganze Programm 356 statt 425. SZ-11 braucht 294 statt 540; dafür springt der Ton in der kurzen Fassung nur auf ein Bild genau und nicht auf das Sample.
+4. Neun Karten: drei zu den Zuständen, sechs zur Timeline. Gebaut wird erst auf dein Wort.
 
 ## Worum es geht
 
 **Auftrag.** Johannes hat am 23.12.2026 um 22:17:22 UTC geschrieben: „Graphs und Fragen für Timeline und State Machine vorbereiten“. Dieses Dokument sind die Fragen. Den Graph zeichnet ein anderes Issue ([#544](https://github.com/fugator/fugator/issues/544)).
 
-**Woher die Lücke kommt.** `03-foyer` schreibt eine `StateMachine`, `15-strich-leben` und `16-abend` wünschen sich eine im Kommentar, und vier Programme schreiben eine `Timeline` (`10-video`, `29-springen`, SZ-05, SZ-11), ohne dass jemand gesagt hat, was sie bedeuten. `kern.md` 10.3 gibt beides an die offenen Gruppen NI und NK. Der Entwurf `blueprint-v4.md` sah für beides Editoren vor, den für die Timeline nach der ersten Version.
+**Woher die Lücke kommt.** `03-foyer` schreibt eine `StateMachine`, `15-strich-leben` und `16-abend` wünschen sich eine im Kommentar, und vier Programme schreiben eine `Timeline` (`10-video`, `29-springen`, SZ-05, SZ-11), ohne dass jemand gesagt hat, was sie bedeuten. `korpus/befunde.md` gibt die Timeline an die offene Gruppe NI (N29.1 bis N29.6) und die `StateMachine` an NK (S6, H9). Der Entwurf `blueprint-v4.md` sah für beides Editoren vor, den für die Timeline nach der ersten Version.
 
 **Was entschieden ist** und hier nicht zur Wahl steht:
 
 - Ein Zustand ist ein Wert eines Enums, und wer ihn liest, schreibt `match` oder, mit Blende, `xfade` ([[MATCH-11]]).
 - Ein Ablauf „tu das, warte, tu das“ ist `(sequence …)` ([[STEP-01]]). Dazu sagt ADR-0134 unter Z10: „Ein Zustandsautomat bleibt ein `match` auf einem Enum. Ein Rat, keine Regel.“ Karte 1 fragt, ob dieser Rat bleibt.
 - `kern.md` 7 Nr. 4: „`tick-dt` ist die Show-Zeit seit dem vorigen ausgeführten Tick der Island und hängt nie an der Zeit einer Timeline.“ Eine Simulation läuft also gleich schnell weiter, wenn jemand die Timeline zieht.
-- In einem Zweig, der nicht läuft, steht der Zustand still ([[PREV-03]]).
+- In einem Zweig, der nicht läuft, steht der Zustand still ([[PREV-03]]). Für das, was hinter `:when` steht, schlage ich eine Ausnahme vor (R8).
 - Ein Film und ein Ton bekommen ihre Zeit vom Programm: `(texture film t)` und `(audio ton t)` (Pull Request 423, auf dem Weg nach `main`). Johannes hat das am 22.12. gewählt: „Das Programm, mit einer Zeit“.
 
 **Wie gerechnet ist.** `states`, `playhead` und `track` kennt das Modell nicht. „Gerechnet“ heißt hier: Ein Wegwerfprogramm schreibt sie nach den Sätzen unten in `let`, `match`, `prev` und `fold` um, und das Modell rechnet diese Umschreibung. Genommen habe ich das Modell von Pull Request 537 (0b6fcdfe), weil es `time-true` schon hat. „Hand“ heißt: aus den Sätzen hergeleitet. Als Probe lief der Automat von SZ-07 neben dem Programm von heute, 100 Ticks mit neun Befehlen: Unter Antwort B von Karte 2 geben beide in jedem Tick dasselbe.
@@ -40,7 +40,7 @@ Die Inspizienz schaltet mit Go, Anhalten, Weiter, Stop, Alarm und Entwarnung. Da
         ((Standby)       (to (Show (Intro)) :on (Go)) (to (Aus) :on (Stop)))
         ((Show (Intro))  (to (Show (Malen)) :on (Go)) (to (Show (Malen)) :after 20.0))
         ((Show (Malen))  (to (Show (Finale)) :on (Go)))
-        ((Show (Finale)) (to (Standby) :on (Go)) (to (Standby) :when fertig))
+        ((Show (Finale)) (to (Standby) :on (Go)) (to (Standby) :when (ended? musik (state-time))))
         ((Show _)        (to (Pause) :on (Anhalten)) (to (Standby) :on (Stop)))
         ((Pause)         (back-to (Show _) :on (Weiter)) (to (Standby) :on (Stop)))
         ((Notfall)       (to (Standby) :on (Entwarnung))))
@@ -48,7 +48,11 @@ Die Inspizienz schaltet mit Go, Anhalten, Weiter, Stop, Alarm und Entwarnung. Da
   …)
 ```
 
-Jede Zeile sagt: In welchem Zustand, wohin, und wodurch. `_` heißt „von überall“, `(Show _)` „aus jedem Akt“. Was in einem Zustand zu sehen ist, steht wie heute in einem `match` daneben. Im Graph ist das ein Kasten je Zustand und ein Pfeil je Zeile:
+Jede Zeile sagt: In welchem Zustand, wohin, und wodurch. `_` heißt „von überall“, `(Show _)` „aus jedem Akt“. `(state-time)` ist die Zeit, die der geltende Zustand schon dauert; sie sagt hier, ob die Musik des Finales zu Ende ist (`ended?`, Pull Request 423). Was in einem Zustand zu sehen ist, steht wie heute in einem `match` daneben.
+
+In SZ-07 läuft der Automat in der Island `ablauf`, und `main` malt. Heute reist die Zeit des Akts im Payload mit, `(Show (l Lauf))`. In der neuen Fassung bekommt `ablauf` dafür einen Port, `(send (state-time betrieb) -> zeit)`, und einen zweiten für „die Show beginnt von vorn“ (Karte 2). Beide sind in den 356 Wörtern mitgezählt.
+
+Im Graph ist das ein Kasten je Zustand und ein Pfeil je Zeile:
 
 ```mermaid
 stateDiagram-v2
@@ -104,7 +108,10 @@ Den Ablauf aus SZ-11 gerechnet, zwei Ticks je Sekunde:
 | 5:49,5 | Go im letzten Augenblick | 4:29,5 | | 0.34 | 0.0 |
 | 5:50 | | 4:30, weiter ohne Sprung | läuft weiter | 0.33 | 0.0 |
 
-Das passt zur Tabelle in SZ-11, auf einen Tick genau, bis auf die letzten zwei Zeilen: Dort zählt ein Go erst, wenn es eine Sekunde vor dem Ende kommt, weil heute drei Islands den Sprung absprechen. Hier liest alles einen Kopf, und die Sekunde entfällt. Wer sie will, schreibt sie dazu: `:leave (and go (< k …))`.
+Das passt auf einen Tick genau zur Tabelle in SZ-11, bis auf drei Zeilen:
+
+- **4:50.** SZ-11 verlangt „der Ton auf das Sample genau und ohne Lücke“. Hier folgt der Ton der Stelle, die im Takt des Bildes springt; er kann bis zu ein Bild lang falsch liegen und blendet kurz. Wer es auf das Sample braucht, bleibt bei den drei Islands, die SZ-11 heute hat.
+- **5:49,5 und 5:50.** In SZ-11 zählt ein Go erst, wenn es eine Sekunde vor dem Ende kommt, weil sich drei Islands auf den Sprung einigen müssen. Hier liest alles einen Kopf, und die Sekunde entfällt. Wer sie will, schreibt `:leave (and go (< (prev k (seconds 0.0)) (seconds 269.0)))`.
 
 Zustände und Timeline greifen ineinander: `laeuft` kommt aus einem kleinen `states` mit Notfall und Entwarnung.
 
@@ -114,20 +121,23 @@ Eine Karte bekommt, was man beim Schreiben oder auf der Bühne spürt, gezeigt a
 
 | Karte | Frage | Programm | was die Antworten daraus machen | entschiedener Text, den sie berührt |
 | --- | --- | --- | --- | --- |
-| 1 | Eine eigene Form für Zustände? | SZ-07, der Abend | A: 12 Zeilen, ein Pfeil je Zeile. B: 26 Zeilen in drei Operatoren. C: eine Deklaration außerhalb des Programms | Z10 in ADR-0134, „Ein Rat, keine Regel.“ |
-| 2 | Zwei Befehle im selben Bild? | SZ-07, 20:15 Uhr | A: Die Show beginnt von vorn. B: Das Intro beginnt mit der alten Glut. C: Die Bühne bleibt im Standby stehen | keiner |
+| 1 | Eine eigene Form für Zustände? | SZ-07, der Abend | A: 12 Zeilen, ein Pfeil je Zeile. B: 26 Zeilen in drei Operatoren. C: eine Deklaration neben dem Programm | Z10 in ADR-0134, „Ein Rat, keine Regel.“; `kern.md` 1.4; B2 in `befunde.md` (R2, R9) |
+| 2 | Zwei Befehle in derselben Nachricht? | SZ-07, 20:15 Uhr | A: Die Show beginnt von vorn. B: Das Intro beginnt mit der alten Glut. C: Die Bühne bleibt im Standby stehen | `kern.md` 5.1, [[PREV-13]], [[STEP-46]]: Events leben einen Tick (R7) |
 | 3 | Weiter nach der Pause? | SZ-07, Pause im Intro | A: eine Zeile, das Intro dauert zusammen 20 s. B: ein zweiter Automat. C: Das Intro dauert noch einmal 20 s | keiner; Befund H3 |
-| 4 | Wer bewegt die Stelle auf der Timeline? | SZ-11 und die Probe aus SZ-05 | A: `playhead` im Programm. B: Die Timeline läuft selbst und nimmt Befehle an | keiner; Befund 11.2 |
-| 5 | Wie läuft ein Teil im Kreis, bis Go kommt? | SZ-11, 4:00 bis 4:30 | A: `(Loop 4:00 4:30)`. B: etwa 30 Zeilen im Programm | keiner; Befund 11.4 |
-| 6 | Wie schreibt man vier Minuten dreißig? | SZ-11 | A: `4:30`. B: `270.0`. C: `00:04:30:00` | [[READ-20]]; in Pull Request 423 ist `18:30` eine Uhrzeit |
-| 7 | Was heißt `:ease :out` an einem Key? | `10-video`, der Titel | Bei 11 s ist der Titel zu 75 % oder zu 50 % da, bei 16 s zu 50 %, 25 % oder 75 % | keiner |
-| 8 | Zündet eine Marke, über die man springt? | `29-springen`, Sprung von 0:30 auf 2:10 | A: nein. B: Der Sturm bei 2:00 zündet in der Probe. C: steht an jeder Marke | keiner; Befund N29.4 |
+| 4 | Wer bewegt die Stelle auf der Timeline? | SZ-11 und die Probe aus SZ-05 | A: `playhead` im Programm. B: Die Timeline läuft selbst und nimmt Befehle an | B2 in `befunde.md` (R9) |
+| 5 | Wie läuft ein Teil im Kreis, bis Go kommt? | SZ-11, 4:00 bis 4:30 | A: `(Loop 4:00 4:30)` auf der Timeline. B: ein Operator von acht Zeilen und ein Aufruf je Kreis | keiner; Befund 11.4 |
+| 6 | Wie lange läuft ein Clip, an dem kein Ende steht? | `10-video`, bei 0:45 | A: Der zweite Film blendet über den ersten. B: Er blendet aus dem Schwarz auf. C: Bei 3:00 kommt der erste wieder | keiner |
+| 7 | Wie schreibt man vier Minuten dreißig? | SZ-11 | A: `4:30`, aber nur in der Timeline. B: `270.0`. C: `00:04:30:00` | [[READ-20]]; `TIME-27` in Pull Request 423 (R6) |
+| 8 | Was heißt `:ease :out` an einem Key? | `10-video`, der Titel | Bei 11 s ist der Titel zu 75 % oder zu 50 % da, bei 16 s zu 50 %, 25 % oder 75 % | keiner |
+| 9 | Zündet eine Marke, über die man springt? | `29-springen`, Sprung von 0:30 auf 2:10 | A: nein. B: Der Sturm bei 2:00 zündet in der Probe. C: steht an jeder Marke | keiner; Befund N29.4 |
 
-Ohne Karte bleiben die Wurzeln und Konflikte R1 bis R7, die kleinen Fragen P1 bis P19 und die Folgerungen Z1 bis Z9. Der Merge des Pull Requests beantwortet sie, und die Entscheidung nennt jede einzeln (ADR-0047 Satz 4). An zweien zweifle ich, ob man sie nicht doch spürt: P5 (Zustand hinter `:when`) und P15 (ohne Zeitangabe hört ein Clip auf, wo der nächste beginnt). Kein Szenario und kein Programm des Korpus trennt dort die Antworten. Willst du eine Karte, sag es.
+Ohne Karte bleiben die Wurzeln und Konflikte R1 bis R9, die kleinen Fragen P1 bis P18 und die Folgerungen Z1 bis Z9. Der Merge des Pull Requests beantwortet sie, und die Entscheidung nennt jede einzeln (ADR-0047 Satz 4).
+
+An einer zweifle ich, ob man sie nicht doch spürt: P5, was hinter `:when` steht, wenn ein Zustand wiederkommt. Das Foyer aus `03-foyer` läuft gerechnet unter beiden Antworten gleich, und ein anderes Programm mit so einer Bedingung gibt es nicht. Ein kleiner Umbau am Foyer trennt sie aber deutlich; er steht bei P5. Willst du eine Karte, sag es.
 
 ## Wurzeln und Konflikte
 
-**R1. `states` wird eine Kernform, die neunzehnte.** `sequence` war die achtzehnte (ADR-0134). Rechnen lässt sich ein Automat auch als Umschreibung; so habe ich gerechnet. Aber mit der Umschreibung ist die Island von SZ-07 fünfmal so lang (601 statt 120 Wörter), und der Graph soll die Pfeile sehen und nicht ihre Umschreibung. Ein Programm darf den Namen dann nicht binden (`E-NAME-04`). `to` und `back-to` bedeuten nur in einem `states` etwas, so wie `wait` nur in einem Ablauf.
+**R1. `states` wird eine Kernform, die neunzehnte.** [[LET-10]] zählt siebzehn auf, `sequence` war die achtzehnte (ADR-0134, [[STEP-01]]). Rechnen lässt sich ein Automat auch als Umschreibung; so habe ich gerechnet. Aber mit der Umschreibung ist die Island von SZ-07 fünfmal so lang (601 statt 120 Wörter), und der Graph soll die Pfeile sehen und nicht ihre Umschreibung. Ein Programm darf den Namen dann nicht binden (`E-NAME-04`). `to` und `back-to` bedeuten nur in einem `states` etwas, so wie `wait` nur in einem Ablauf.
 
 **R2. Der Rat Z10 (Karte 1).** Unter A gilt er nicht mehr, und ADR-0145 sagt das. Verletzt wird keine Regel: Z10 war ausdrücklich keine. Ein `match` auf dem eigenen `prev` bleibt erlaubt.
 
@@ -137,15 +147,21 @@ Ohne Karte bleiben die Wurzeln und Konflikte R1 bis R7, die kleinen Fragen P1 bi
 
 **R5. Ein neuer Zustand im laufenden Programm.** Zieht man im Graph einen neuen Kasten auf, bekommt das Enum einen Fall mehr. Dort hält das Modell heute an (Kasten `shapes` in [[69-swap]]). E17 Regel 7 in `korpus/befunde.md` sagt „neuer Fall folgenlos“, ist aber als vorläufig angenommen. Das Paket braucht diesen Satz und entscheidet ihn nicht; bis er entschieden ist, beginnt ein solcher Automat nach dem Swap erst mit einer Antwort auf E17.
 
-**R6. Die Marken aus N29.4 (Karte 8).** Der Befund verlangt zwei Arten, `:state` und `:trigger`. Unter A gibt es sie auch, aber als zwei Dinge: Was nach einem Sprung gelten muss, ist eine Spur, und was einmal geschieht, ist eine Marke.
+**R6. `4:30` neben `18:30` (Karte 7).** In Pull Request 423 sagt `TIME-27`: „Ein Blatt `hh:mm` oder `hh:mm:ss` ist eine `TimeOfDay`, wenn es diese Uhrzeit gibt.“ Eine Ausnahme für Deklarationen kennt der Satz nicht, und [[READ-20]] nimmt Uhrzeiten seitdem aus. Unter A wird T2 diese Ausnahme: In einer `Timeline` heißt `18:30` achtzehn Minuten dreißig. READ-20 zeigt außerdem `(Timeline stueck (Track title-opacity (Key 00:00:10:00 0.0)))` als Programm ohne Befund; unter A und B wird das `E-TIMELINE-01`, und das Beispiel bekommt eine andere Zeit.
 
-**R7. `4:30` hat zwei Bedeutungen (Karte 6).** Pull Request 423 macht `18:30` zu einer Uhrzeit, „ein Wert wie eine Zahl“. In einer `Timeline` hieße `18:30` achtzehn Minuten dreißig. [[READ-20]] lässt es zu, dass eine Deklaration ein solches Blatt selbst liest.
+**R7. Events, die einen Tick warten (Karte 2).** `kern.md` 5.1 sagt, Events leben einen Tick. Darum sind ein `prev` über Events ([[PREV-13]]) und ein Name, der sie in einem Ablauf hält ([[STEP-46]]), `E-ZUSTAND-01`. S11 ist eine Ausnahme: Ein `states` hebt die Events auf, die hinter dem stehen, das den Zustand gewechselt hat. Sehen kann das Programm sie nicht; sie sind Teil des Automaten.
+
+**R8. Was hinter `:when` steht, friert nicht ein (P5).** [[PREV-03]] sagt von Zustand in einem Kontext, der nicht läuft: „sonst friert er ein“. S15 lässt ihn stattdessen neu beginnen, wenn das Muster wieder passt. Bei den Abläufen hast du dieselbe Ausnahme gewählt, „Ja, jeder Schritt beginnt neu (A)“ (ADR-0134 Karte 6, [[STEP-18]]).
+
+**R9. Zustand im Programm statt im Host (Karten 1 und 4).** B2 in `befunde.md` (angenommen, von `nd-abschluss.md` übernommen) zählt den „Zustand einer State Machine“ und den „Transport einer Timeline (Start, Pause, Rate)“ zum Zustand der Show-Engine, und der ist immer exakt. `kern.md` 1.4 nennt Deklarationen wie `StateMachine` Sache des Hosts, und [[FN-25]] zeigt `(run Modus …)`. Unter A sind beide gewöhnliche Zellen einer Island: Ein Swap findet sie über ihre Bindung und fragt, wenn er sie verlöre, und wer sie über einen Neustart retten will, schreibt `:resume true` an die Island, wie SZ-07. ADR-0145 nimmt die zwei Stellen aus B2 heraus. Dafür kann ein Automat je Element laufen und alles lesen, was in seiner Island steht.
+
+Die Marken aus N29.4 sind kein Konflikt mehr: Der Befund verlangt zwei Arten, `:state` und `:trigger`. Unter Karte 9 A gibt es sie als zwei Dinge. Was nach einem Sprung gelten muss, ist eine Spur, und was einmal geschieht, ist eine Marke.
 
 ## Karte 1. Bekommen Zustände eine eigene Form?
 
 Der Abend aus SZ-07. Der Automat steht heute in `next-akt`, `on-cmd` und `on-time`.
 
-**A, empfohlen: `states`, jede Zeile ein Pfeil.** Siehe oben, 12 Zeilen, 93 Wörter.
+**A, empfohlen: `states`, jede Zeile ein Pfeil.** Siehe oben, 12 Zeilen, 95 Wörter.
 
 **B: es bleibt beim `match`.** So steht es heute im Korpus, 26 Zeilen, 174 Wörter; ein Ausschnitt:
 
@@ -174,10 +190,11 @@ Der Abend aus SZ-07. Der Automat steht heute in `next-akt`, `on-cmd` und `on-tim
 | --- | --- | --- | --- |
 | der Abend | 12 Zeilen, eine Form | 26 Zeilen, drei Operatoren | etwa 20 Zeilen, dazu ein `run` und ein Record für die Eingänge |
 | im Graph | das Diagramm; ein Pfeil gezogen ist eine Zeile mehr | ein Werkzeug kann das Diagramm raten, aber nicht wissen, wohin ein neuer Pfeil gehört | das Diagramm, neben dem Programm |
-| je Strich ein Automat (`15-strich-leben`) | ja, im `for-each` | ja, von Hand | nein (Befund S6) |
+| je Element ein Automat | ja, im `for-each` | ja, von Hand | ja, mit `(run …)` im `for-each` (die Idee aus Befund S6) |
+| zwei Befehle in einem Tick | der Reihe nach (Karte 2) | der Reihe nach, mit `fold` | geht schlecht: Eingang ist ein Record, der je Tick einen Wert hat (Befund H9) |
 | Zeit im Zustand | `:after 20.0` | ein Zähler im Record, von Hand (Befund H3) | `:after 60` |
 
-**Sätze unter A:** S1 bis S10, S12 bis S15, S17 bis S19. Unter B kommt nichts dazu, und die Karten 2 und 3 entfallen. Unter C: „`(StateMachine n …)` ist eine Deklaration; `(run n x)` ist ihr Zustand.“
+**Sätze unter A:** S1 bis S10, S12 bis S15, S17 bis S20. Unter B kommt nichts dazu, und die Karten 2 und 3 entfallen. Unter C: „`(StateMachine n …)` ist eine Deklaration; `(run n x)` ist ihr Zustand.“
 
 **Das Foyer** (`03-foyer`) unter A, gerechnet mit kürzeren Zeiten; der Automat wechselt in den Ticks, die man erwartet:
 
@@ -192,21 +209,23 @@ Der Abend aus SZ-07. Der Automat steht heute in `next-akt`, `on-cmd` und `on-tim
 
 Die Blenden, die dort an jedem Übergang stehen, macht ein `xfade` über den Zustand. Verschiedene Blendzeiten hängen dann am Ziel und nicht am Pfeil.
 
-**Warum A.** Der Text sagt genau das, was das Diagramm zeigt, und das Diagramm ist genau der Text. Die Abfrage „was geschieht bei Stop?“ ist eine Suche nach `(Stop)`. **Gegenposition.** Es ist eine Form mehr, und es gibt danach zwei Wege, dasselbe zu schreiben. Für zwei oder drei Zustände ist ein `match` kaum länger. Mit Z10 haben wir am 22.12. noch dazu geraten. Dagegen steht der Graph, den du jetzt willst: Aus einem `match` lässt sich ein Diagramm lesen, aber nicht zeichnen.
+**Warum A.** Der Text sagt genau das, was das Diagramm zeigt, und das Diagramm ist genau der Text. Die Abfrage „was geschieht bei Stop?“ ist eine Suche nach `(Stop)`. **Gegenposition.** Es ist eine Form mehr, und es gibt danach zwei Wege, dasselbe zu schreiben. Für zwei oder drei Zustände ist ein `match` kaum länger. Mit Z10 haben wir am 22.12. noch dazu geraten. Dagegen steht der Graph, den du jetzt willst: Aus einem `match` lässt sich ein Diagramm lesen, aber nicht zeichnen. Und malt eine andere Island als die, in der der Automat steht, kostet A einen Port für die Zeit im Zustand, die heute im Payload mitreist.
 
-## Karte 2. Was geschieht bei zwei Befehlen im selben Bild?
+## Karte 2. Was geschieht bei zwei Befehlen in derselben Nachricht?
 
-SZ-07, 20:15 Uhr: Nach dem Notfall kommen Entwarnung und Go in einer Nachricht. Das Szenario erwartet: „Standby und gleich Show: Intro von vorn“. Das Programm fängt das Bild der Show von vorn an, wenn es aus Standby kommt.
+SZ-07, 20:15 Uhr: Nach dem Notfall kommen Entwarnung und Go in einer Nachricht. Das Szenario erwartet: „Standby und gleich Show: Intro von vorn“. Ob die Show von vorn beginnt, erkennt das Programm daran, dass sie aus Standby kommt.
 
-| | A, empfohlen: beide, der zweite ein Bild später | B: beide sofort | C: nur der erste |
+| gerechnet | A, empfohlen: beide, der zweite einen Tick später | B: beide sofort | C: nur der erste |
 | --- | --- | --- | --- |
 | Tick 57 | Standby | Intro | Standby |
 | Tick 58 | Intro | Intro | Standby |
-| was man sieht (gerechnet) | Die Show beginnt von vorn | Niemand hat Standby gesehen: Das Intro läuft, aber seine Glut beginnt nicht neu, sie hat noch den Zustand von vor dem Alarm | Die Bühne bleibt schwarz, bis jemand noch einmal Go drückt |
+| was man sieht | Die Show beginnt von vorn | Niemand hat Standby gesehen: Das Intro läuft, aber seine Glut beginnt nicht neu, sie hat noch den Zustand von vor dem Alarm | Die Bühne bleibt schwarz, bis jemand noch einmal Go drückt |
 
 **Sätze unter A:** S11. Unter B: „In einem Tick wechselt der Zustand mit jedem Event, auf das eine Zeile passt.“ Unter C: „Events, die hinter dem stehen, das den Zustand gewechselt hat, sind verbraucht.“
 
-**Warum A.** Jeder Zustand gilt mindestens ein Bild lang, also bekommt ihn jeder mit, der auf ihn wartet. Heute verhält sich SZ-07 wie B, und das steht als offener Fehler im Bericht zum Szenario. **Gegenposition.** Ein Befehl kann unter A ein Bild zu spät wirken. Stehen zehn passende Befehle in einem Bild, wirkt der letzte nach 0,15 s. Und wer mit `(fired? knopf)` hinter `:when` arbeitet statt mit Events, für den wartet nichts.
+**Warum A.** Jeder Zustand gilt mindestens einen Tick seiner Island. Wer dort auf einen Zustand wartet, verpasst also keinen. Heute verhält sich SZ-07 wie B; das kleine Modell auf der Seite des Szenarios zeigt es an 104 statt 101 Bildern in Tick 17.
+
+**Gegenposition.** Eine zweite Island kann einen Zustand, der nur einen Tick gilt, auch unter A verpassen. Gerechnet: Läuft `ablauf` mit 120 Ticks und `main` mit 60, sieht `main` den Standby nicht. Sicher ist es, den Neubeginn in `ablauf` zu erkennen und als Event zu schicken: `(when (and (is betrieb Show) (is (prev betrieb (Aus)) Standby)) (send true -> neu))`. Damit beginnt die Show gerechnet bei 60 und bei 120 Ticks von vorn, und unter B ginge selbst das nicht. Außerdem kann ein Befehl unter A später wirken: Stehen zehn passende in einer Nachricht, wirkt der letzte nach 0,15 s, und ein Alarm hinter einem Go einen Tick nach ihm.
 
 ## Karte 3. Nach der Pause weiter, wo es stand: wie schreibt man das?
 
@@ -229,7 +248,7 @@ Der Abend aus SZ-07 steht im Intro. Nach 9 Sekunden kommt Anhalten, eine halbe M
                   (states (Intro) :events op
                     ((Intro)  (to (Malen) :after 20.0) (to (Malen) :on (Go)))
                     ((Malen)  (to (Finale) :on (Go)))
-                    ((Finale) (to (Durch) :on (Go)) (to (Durch) :when fertig)))
+                    ((Finale) (to (Durch) :on (Go)) (to (Durch) :when (ended? musik (state-time)))))
                   :init (Intro)))] …)
 ```
 
@@ -240,11 +259,12 @@ Der Abend aus SZ-07 steht im Intro. Nach 9 Sekunden kommt Anhalten, eine halbe M
 | Das Intro dauert insgesamt | 20 s | 20 s | 29 s |
 | gerechnet, 15 Ticks Intro, Pause nach 7 | Malen in Tick 42 | Malen in Tick 42 | Malen in Tick 49 |
 | im Graph | ein Diagramm, ein Pfeil „zurück“ | zwei Diagramme | ein Diagramm |
-| was man dazuschreibt | nichts | `reset-when`, `hold-when`, einen Zustand „Durch“, über den der äußere Automat vom Ende erfährt | nichts |
+| was man dazuschreibt | nichts | `reset-when`, `hold-when`, einen Zustand „Durch“, über den der äußere Automat vom Ende erfährt | den Akt im Payload der Pause |
+| die Musik im Finale | geht nach der Pause weiter, wo sie stand | ebenso | beginnt von vorn |
 
 **Sätze unter A:** S16. Unter B und C kommt keiner dazu.
 
-**Warum A.** Pause ist auf der Bühne der häufigste Umweg, und sie soll eine Zeile kosten. Zustandsdiagramme kennen das seit Langem als [History](https://statecharts.dev/glossary/history-state.html). **Gegenposition.** `back-to` ist ein zweites Wort für einen Pfeil, und B zeigt, dass es ohne geht. Beim Schreiben von B habe ich mich zweimal vertan.
+**Warum A.** Pause ist auf der Bühne der häufigste Umweg, und sie soll eine Zeile kosten. Zustandsdiagramme kennen das seit Langem als [History](https://stately.ai/docs/history-states). **Gegenposition.** `back-to` ist ein zweites Wort für einen Pfeil, und B zeigt, dass es ohne geht. Beim Schreiben von B habe ich mich zweimal vertan.
 
 ## Karte 4. Wer bewegt die Stelle auf der Timeline?
 
@@ -272,11 +292,11 @@ SZ-11 im Konzert, und die Probe aus SZ-05: Der Techniker springt von 2:10 auf 0:
 | Probe mit dem Fader | `(let [k (if probe (control fader) lauf)] …)` | in jedem Bild ein `Seek` |
 | Sprung auf 0:30 | `:to (Some (seconds 30.0))` | `(send (Seek 30.0) -> stueck)` |
 | Timecode vom Ton | `(track stueck.wind tc)` mit der Zeit `tc` vom Gerät | die Timeline bekommt `:clock tc` |
-| eine Vorschau zehn Sekunden voraus | `(texture stueck.video (+ k (seconds 10.0)))` | geht nicht, es gibt nur eine Stelle |
+| eine Vorschau zehn Sekunden voraus | `(texture stueck.video (+ k (seconds 10.0)))` | nur, wenn man neben der laufenden Stelle auch eine eigene angeben darf |
 
 **Sätze unter A:** T5, T15, T16. Unter B: „Eine `Timeline` hat eine Stelle, die mit der Show läuft; `Play`, `Hold` und `Seek` bewegen sie.“
 
-**Warum A.** Beim Film hast du so gewählt: „Das Programm, mit einer Zeit“. Eine Timeline ist dann dasselbe mit mehreren Spuren, und Bild, Ton und Licht können nicht auseinanderlaufen, weil sie dieselbe Zahl lesen. **Gegenposition.** B kennt man von QLab und aus jedem Schnittprogramm, und in A muss man einmal verstehen, dass eine Timeline eine Stelle braucht. Der Editor braucht unter A ein `playhead`, das er bewegen kann; findet er im Programm keines, kann er die Spuren nur zeigen.
+**Warum A.** Beim Film hast du so gewählt: „Das Programm, mit einer Zeit“. Eine Timeline ist dann dasselbe mit mehreren Spuren, und Bild, Ton und Licht können nicht auseinanderlaufen, weil sie dieselbe Zahl lesen. **Gegenposition.** B kennt man von QLab und aus jedem Schnittprogramm, und in A muss man einmal verstehen, dass eine Timeline eine Stelle braucht. Wer `k` an einer Stelle vergisst, bekommt unter A einen Fehler (P15), denn eine Spur, die einfach mit der Show liefe, ginge am Notfall vorbei. Der Editor braucht unter A ein `playhead`, das er bewegen kann; findet er im Programm keines, kann er die Spuren nur zeigen.
 
 ## Karte 5. Wie läuft ein Teil im Kreis, bis Go kommt?
 
@@ -284,20 +304,57 @@ SZ-11: Von 4:00 bis 4:30 läuft das Stück im Kreis. Go wirkt am Ende des Durchg
 
 **A, empfohlen: der Kreis steht auf der Timeline.** `(Loop 4:00 4:30)`, und am Kopf `:leave go`.
 
-**B: das Programm springt selbst zurück**, mit `:to` aus Karte 4. So ähnlich ist es heute: In SZ-11 machen `position`, `teil-bei` und die Island `ablauf` zusammen 30 Zeilen, der größere Teil davon für die zwei Kreise.
+**B: das Programm springt selbst zurück**, mit `:to` aus Karte 4. Ein Operator genügt, und jeder Kreis ist ein Aufruf:
+
+```fuga
+(defop kreis [(k Duration) (a Float) (b Float) (go Bool)] -> (Option Duration)
+  (let [drin (and (>= k (seconds a)) (< k (seconds b)))
+        raus (and drin (or go (prev raus false)))
+        w    (+ k tick-dt)]
+    (if (and drin (and (not raus) (>= w (seconds b))))
+        (Some (- w (seconds (- b a))))
+        (None))))
+
+(let [vorher  (prev k (seconds 0.0))
+      vorlauf (kreis vorher 0.0 20.0 go)
+      sturm   (kreis vorher 240.0 270.0 go)
+      k       (playhead stueck :run laeuft :to (match vorlauf ((Some x) vorlauf) (_ sturm)))] …)
+```
+
+Gerechnet steht der Kopf damit im ganzen Ablauf von SZ-11 in jedem der 960 Ticks da, wo er unter A steht. Der Operator könnte auch in der Bibliothek liegen.
 
 | | A | B |
 | --- | --- | --- |
-| im Text | eine Zeile je Kreis | Abschnitt erkennen, Go merken, am Ende vergleichen, um den Rest versetzt springen |
-| Go bei 4:13 | Das Stück läuft bis 4:30 und dann weiter | ebenso, wenn man es richtig schreibt |
-| Go bei 2:00, außerhalb | bewirkt nichts (gerechnet) | wie man es schreibt |
-| im Editor | eine Klammer über der Spur, die man zieht | nichts zu sehen |
+| im Text | eine Zeile je Kreis, auf der Timeline | ein Aufruf je Kreis, im Programm, und eine Zeile, die sie verbindet |
+| Go bei 4:13 | Das Stück läuft bis 4:30 und dann weiter | ebenso |
+| Go bei 2:00, außerhalb | bewirkt nichts | ebenso |
+| im Editor | eine Klammer über der Spur, die man zieht | nichts zu sehen, die Zeiten stehen im Programm |
+| was die Sprache dazubekommt | `Loop`, `:leave` und vier Sätze | nichts |
 
 **Sätze unter A:** T17, T18, T19. Unter B entfallen `Loop` und `:leave`.
 
-**Warum A.** Ein Kreis bis Go ist im Theater Alltag; QLab nennt das Verlassen am Ende eines Durchgangs „Devamp“ (`research-showcontrol.md` A9). Und weil der Kreis im Text steht, kann der Host den Sprung später im Voraus planen. **Gegenposition.** Wer sofort hinaus will statt am Ende, nimmt auch unter A `:to`. Der Ton springt im ersten Bau im Takt des Bildes, also bis zu ein Bild zu spät und mit kurzer Blende; auf das Sample genau, wie SZ-11 es verlangt, ist er damit noch nicht. Das gilt für A und für B.
+**Warum A.** Wo das Stück kreist, gehört zum Stück und steht dann bei seinen Spuren. Man sieht es im Editor und kann daran ziehen. Ein Kreis bis Go ist im Theater Alltag; QLab nennt das Verlassen am Ende eines Durchgangs „Devamp“ (`research-showcontrol.md` A9). Und weil der Kreis im Text steht, kann der Host den Sprung später im Voraus planen, auch für den Ton. **Gegenposition.** B kann heute schon alles, was A kann, und verlangt nichts Neues. A lohnt sich vor allem für den Editor, und der kommt nach der ersten Version. Der Ton springt im ersten Bau unter A und B nur im Takt des Bildes.
 
-## Karte 6. Wie schreibt man vier Minuten dreißig?
+## Karte 6. Wie lange läuft ein Clip, an dem kein Ende steht?
+
+Das Stück aus `10-video`. Der erste Film hat kein Ende, der zweite blendet zwei Sekunden lang ein und hört bei 3:00 auf:
+
+```fuga
+(Track bild (Clip intro 0:00) (Clip loop 0:45 :until 3:00 :fade-in 2.0))
+```
+
+| gerechnet | A, empfohlen: bis der nächste ganz da ist | B: bis der nächste beginnt | C: bis zu seinem eigenen Ende, unter dem nächsten weiter |
+| --- | --- | --- | --- |
+| 0:44 | `intro` | `intro` | `intro` |
+| 0:46, mitten in der Blende | `loop` halb über `intro` | `loop` halb über Schwarz | `loop` halb über `intro` |
+| 0:47 bis 3:00 | `loop` | `loop` | `loop`, darunter unsichtbar `intro` |
+| nach 3:00 | Schwarz | Schwarz | das letzte Bild von `intro` kommt wieder |
+
+**Sätze unter A:** T10. Unter B: „… ohne `:until` bis zum nächsten `Clip` seiner Spur …“ Unter C: „… ohne `:until` ohne Ende.“
+
+**Warum A.** Wer `:fade-in` an den zweiten Clip schreibt, will fast immer überblenden, und dafür genügt das eine Wort. **Gegenposition.** Bei Tönen reißt der erste unter A ab, sobald der zweite ganz da ist; wer beide blenden will, schreibt ihm `:fade-out` dazu. Und wer aus dem Schwarz aufblenden will, muss dem ersten ein `:until` geben.
+
+## Karte 7. Wie schreibt man vier Minuten dreißig?
 
 An jedem Key, Clip und Loop steht eine Zeit.
 
@@ -305,13 +362,14 @@ An jedem Key, Clip und Loop steht eine Zeit.
 | --- | --- | --- | --- |
 | der Kreis aus SZ-11 | `(Loop 4:00 4:30)` | `(Loop 240.0 270.0)` | `(Loop 00:04:00:00 00:04:30:00)` |
 | zwölfeinhalb Sekunden | `0:12.5` | `12.5` | `00:00:12:12` bei 25 Bildern |
+| im Programm daneben, etwa ein Sprung dorthin | `:to (Some (seconds 270.0))`; `4:30` ist dort ein Fehler und `12:30` eine Uhrzeit | `:to (Some (seconds 270.0))` | ebenso `(seconds 270.0)` |
 | woran man denken muss | In einer `Timeline` heißt `18:30` achtzehn Minuten dreißig, überall sonst halb sieben | umrechnen | wie viele Bilder je Sekunde gemeint sind |
 
 **Sätze unter A:** T2; sie nimmt auch Zahlen in Sekunden an, wie B. Unter B: „Eine Zeit in einer `Timeline` ist eine Zahl in Sekunden.“ Unter C: „… ein Timecode `hh:mm:ss:ff` mit den Bildern aus `:fps`.“
 
-**Warum A.** So steht es auf dem Ablaufzettel. **Gegenposition.** Dasselbe Blatt heißt an zwei Orten Verschiedenes. Ich halte das für erträglich, weil an einem Key niemand eine Uhrzeit erwartet, und eine Uhrzeit wie `8:30` mit einer Ziffer gibt es außerhalb nicht. Eine Schreibweise wie `4m30` wäre überall eindeutig, beträfe aber alle Dauern und gehört nicht in dieses Paket. Der Korpus schreibt C, weil Timecode von einem Tonband kommt; ein Gerät dafür bleibt möglich und liefert dann eine Zeit.
+**Warum A.** So steht es auf dem Ablaufzettel. **Gegenposition.** Dasselbe Blatt heißt an zwei Orten Verschiedenes, und im Programm neben der Timeline muss man doch in Sekunden umrechnen. Unter B rechnet man überall um, aber es gibt nur eine Schreibweise. Ich halte A für erträglich, weil an einem Key niemand eine Uhrzeit erwartet. Eine Schreibweise wie `4m30` wäre überall eindeutig, beträfe aber alle Dauern und gehört nicht in dieses Paket. Der Korpus schreibt C, weil Timecode von einem Tonband kommt; ein Gerät dafür bleibt möglich und liefert dann eine Zeit.
 
-## Karte 7. Was heißt `:ease :out` an einem Key?
+## Karte 8. Was heißt `:ease :out` an einem Key?
 
 Der Titel aus `10-video`: Er blendet von 10 s bis 12 s ein und bis 20 s wieder aus.
 
@@ -330,7 +388,7 @@ Der Titel aus `10-video`: Er blendet von 10 s bis 12 s ein und bis 20 s wieder a
 
 **Warum A.** Man liest eine Zeile als „bei 0:12 ist der Titel ganz da, und er kommt sanft an“. **Gegenposition.** In CSS gilt B: „a keyframe's easing function is applied … from the keyframe on which it is specified until the next keyframe“ ([MDN](https://developer.mozilla.org/en/CSS/animation-timing-function)). Wer von dort kommt, liest es falsch herum. After Effects kennt beide Seiten einzeln; das ginge unter A später mit einer zweiten Angabe.
 
-## Karte 8. Zündet eine Marke, über die man springt?
+## Karte 9. Zündet eine Marke, über die man springt?
 
 `29-springen`: Bei 2:00 steht die Marke „Sturm“. In der Probe springt jemand von 0:30 auf 2:10.
 
@@ -344,43 +402,43 @@ Der Titel aus `10-video`: Er blendet von 10 s bis 12 s ein und bis 20 s wieder a
 | --- | --- | --- | --- |
 | Sprung von 0:30 auf 2:10 (A gerechnet) | kein Blitz | Blitz im Augenblick des Sprungs, mit allen anderen Marken dazwischen | je nach `:on-jump` |
 | Sprung zurück auf 1:55 und weiter | Blitz bei 2:00 | Blitz bei 2:00 | Blitz bei 2:00 |
+| Fader langsam über 2:00 gezogen, dreimal so schnell wie das Stück (A gerechnet) | Blitz | Blitz | Blitz |
 | Sturmlicht, das ab 2:00 gelten soll | eine Spur, `(Track lage (Key 0:00 (Ruhe)) (Key 2:00 (Sturm)))`; sie stimmt nach jedem Sprung | die Marke schaltet es, und nach dem Sprung zurück bleibt es an | eine Marke mit `:on-jump true` oder eine Spur |
 
 **Sätze unter A:** T20, T21. Unter B entfällt T21 für Sprünge nach vorn. Unter C: „Mit `:on-jump true` zündet eine Marke auch, wenn `k` über sie springt.“
 
-**Warum A.** Blitz, Pyro und Knall sollen in der Probe nicht losgehen, weil jemand am Regler zieht. Was gelten soll, steht in einer Spur und stimmt dann immer, auch rückwärts. **Gegenposition.** Man muss den Unterschied zwischen Marke und Spur kennen. Unity lässt es wie C an jeder Marke wählen („[emit the signal if playback starts after the SignalEmitter time](https://docs.unity3d.com/Packages/com.unity.timeline@1.8/api/UnityEngine.Timeline.SignalEmitter.html)“).
+**Warum A.** Wer in der Probe auf eine Stelle springt, will nicht alles auslösen, was dazwischen liegt. Was gelten soll, steht in einer Spur und stimmt dann immer, auch rückwärts. **Gegenposition.** Vor einem Regler, den man langsam zieht, schützt A nicht: Für das Programm sieht das aus wie Abspielen. Wo Blitz oder Pyro daran hängen, gehört die Probe in die Bedingung, `(when (and (not probe) (passed? stueck.sturm k)) …)`. Außerdem muss man den Unterschied zwischen Marke und Spur kennen. Unity lässt es wie C an jeder Marke wählen („[emit the signal if playback starts after the SignalEmitter time](https://docs.unity3d.com/Packages/com.unity.timeline@1.8/api/UnityEngine.Timeline.SignalEmitter.html)“).
 
 ## Kleine Fragen ohne Karte
 
 **Zustände**
 
-- **P1 Von oben nach unten (S10).** Passen zwei Zeilen, gilt die erste im Text. Darum steht `(_ (to (Notfall) :on (Alarm)))` ganz oben: Alarm geht vor. Events zählen vor Zeit und Bedingungen. Zählte die Zeit zuerst und käme Go im selben Bild, in dem die 20 Sekunden um sind, spränge der Abend über Malen hinweg ins Finale.
-- **P2 Höchstens ein Wechsel je Bild (S9).** Sonst könnte ein Automat mit `:when` in einem Bild im Kreis laufen.
-- **P3 Der erste Tick gehört dem Startwert (S4).** Go öffnet die Show; der innere Automat in Karte 3 B beginnt im selben Bild und darf dieses Go nicht noch einmal nehmen.
+- **P1 Von oben nach unten (S10).** Passen zwei Zeilen, gilt die erste im Text. Im Foyer auf Karte 1 steht `(_ (to (Zu) :when (not offen)))` ganz oben: Kommt in dem Tick, in dem geschlossen wird, noch ein Besucher, bleibt es zu. Events zählen untereinander in ihrer Folge, gleich wo ihre Zeilen stehen, und vor Zeit und Bedingungen. Zählte die Zeit zuerst und käme Go in dem Tick, in dem die 20 Sekunden um sind, ginge der Abend über Malen hinweg ins Finale.
+- **P2 Höchstens ein Wechsel je Tick (S9).** Sonst könnte ein Automat mit `:when` in einem Tick im Kreis laufen.
+- **P3 Der erste Tick gehört dem Startwert (S4).** Go öffnet die Show; der innere Automat in Karte 3 B beginnt im selben Tick und darf dieses Go nicht noch einmal nehmen.
 - **P4 Zeiten wie im Ablauf (S8, S13).** `:after` rundet und zählt den Rest mit wie `wait` ([[STEP-09]], [[STEP-10]]). Zwei Zustände mit je 0.125 s wechseln gerechnet in den Ticks 7, 15, 22, 30, 37.
-- **P5 Zustand hinter `:when` beginnt mit dem Zustand neu (S15).** `(to (Ruhig) :when (> (time-true (= leute 0)) (seconds 10.0)))`: Kommt der Automat nach einer Stunde wieder zu `(Aktiv)`, zählen die zehn Sekunden von vorn. In der Umschreibung ohne diesen Satz fror die Zeit ein, und beim zweiten Mal wechselte er gerechnet schon nach einem Bild.
-- **P6 Ein Pfeil auf sich selbst (S14).** `((Aktiv) (to (Aktiv) :on (Tipp)) (to (Ruhig) :after 60.0))` heißt: Jeder Tipp lässt die Minute von vorn beginnen. Eine Bedingung wie `(_ (to (Zu) :when (not offen)))` täte das in jedem Bild; darum trifft sie in `(Zu)` nicht zu.
-- **P7 Die Zeit im Zustand lesen (S17).** Das Bild braucht dieselbe Zeit wie der Automat, etwa für die Glut im Intro. `(state-time betrieb)` gibt sie; mit `back-to` läuft sie nach der Pause weiter. `(since-enter)` in einem Zweig des `match` begänne dort bei null.
-- **P8 Ein Kasten ohne Pfeil (S18).** Führt zu einem Zustand kein Weg, ist das im Text leicht zu übersehen. `check` gibt einen Hinweis und keinen Fehler, denn halb fertige Programme sind erlaubt.
-- **P9 Etwas einmal tun beim Wechsel.** Dafür gibt es schon `(when (became? betrieb (Notfall)) (send …))`; mit Karte 2 A sieht `became?` jeden Zustand. Eine Angabe an der Zeile, die etwas sendet, schlage ich nicht vor: Dann stünde an zwei Stellen, was geschieht.
+- **P5 Was hinter `:when` steht, beginnt mit dem Zustand neu (S15, R8).** Das Foyer auf Karte 1 merkt davon nichts: In `(Aktiv)` kommt es nur, wenn jemand da ist, und dann zählen die zehn Sekunden ohnehin von vorn. Anders, wenn auch das Locken an den Besuchern hinge: `((Ruhig) (to (Locken) :when (> (time-true (= leute 0)) (seconds 60.0))))`. Beginnt die Zählung neu, ist es nach jedem Locken wieder eine Minute ruhig. Fröre sie ein wie in einem Zweig, lockte das Foyer nach einem einzigen Tick Ruhe schon wieder. Beides ist gerechnet, mit einer halben Sekunde statt der Minute: Locken ab den Ticks 31, 82, 133 gegen 32, 53, 74, 95. Nach einem `back-to` zählt die Bedingung weiter, wie die Zeit des Zustands.
+- **P6 Ein Pfeil auf sich selbst (S14).** `((Aktiv) (to (Aktiv) :on (Tipp)) (to (Ruhig) :after 60.0))` heißt: Jeder Tipp lässt die Minute von vorn beginnen. Eine Bedingung wie `(_ (to (Zu) :when (not offen)))` täte das in jedem Tick; darum trifft sie in `(Zu)` nicht zu.
+- **P7 Die Zeit im Zustand lesen (S17).** Das Bild braucht dieselbe Zeit wie der Automat, etwa für die Glut im Intro und die Musik im Finale. In einer Zeile des Automaten heißt sie `(state-time)`, außerhalb `(state-time betrieb)`; mit `back-to` läuft sie nach der Pause weiter. Eine andere Island bekommt sie über einen Port, denn dort gibt es nur den Wert und nicht den Automaten. `(since-enter)` in einem Zweig des `match` begänne nach der Pause bei null.
+- **P8 Ein Kasten ohne Pfeil (S18).** Führt zu einem Zustand kein Weg, ist das im Text leicht zu übersehen. `check` gibt einen Hinweis und keinen Fehler, denn halb fertige Programme sind erlaubt. Steht ein Ziel erst beim Rechnen fest, wie in `(to x :on (Zeige x))`, zählt es als Weg zu jedem Zustand.
+- **P9 Etwas einmal tun beim Wechsel.** Dafür gibt es schon `(when (became? betrieb (Notfall)) (send …))`; mit Karte 2 A sieht `became?` in der Island des Automaten jeden Zustand. Eine Angabe an der Zeile, die etwas sendet, schlage ich nicht vor: Dann stünde an zwei Stellen, was geschieht.
 - **P10 Die Namen.** `states`, weil es Zustände aufzählt und nicht nach Informatik klingt; `to` liest sich als Pfeil. Großgeschriebene Köpfe wie `StateMachine` sind Deklarationen (`kern.md` 1.4), und das hier ist ein Ausdruck.
 
 **Timeline**
 
-- **P11 Zwischen zwei Keys gerade, bei anderen Werten in Stufen (T7).** Zahlen, Vektoren und Farben gehen gerade, wie bei einer Animation ([[ANIM-10]], [[ANIM-11]]). Ein Enum springt am Key: `(Track teil (Key 0:00 (Vorlauf)) (Key 0:20 (Haupt)))` ersetzt `teil-bei` aus SZ-11.
+- **P11 Zwischen zwei Keys gerade, bei anderen Werten in Stufen (T7).** Zahlen, Vektoren und Farben gehen gerade, wie bei einer Animation ([[ANIM-10]], [[ANIM-11]]). Ein Enum springt am Key: `(Track teil (Key 0:00 (Vorlauf)) (Key 0:20 (Haupt)))` ersetzt `teil-bei` aus SZ-11. Auch ein `Int` springt: Wer `0` und `1` statt `0.0` und `1.0` schreibt, bekommt eine Stufe statt einer Blende.
 - **P12 Vor dem ersten und nach dem letzten Key gilt dessen Wert (T6).** Wie bei [[ANIM-12]].
 - **P13 Eine Timeline hat keine Länge.** `:length` aus dem Korpus entfällt: Nach dem letzten Key bleibt alles stehen, und der Kopf läuft weiter. Wer am Ende schwarz will, schreibt es als Spur oder mit `xfade` wie in SZ-11.
 - **P14 Wer später im Text steht, liegt oben (T12).** So wie `(over a b)` b über a legt.
-- **P15 Ein Clip ohne `:until` läuft bis zum nächsten seiner Spur (T10),** der letzte für immer; ein kürzerer Film steht dann auf seinem letzten Bild (FILE-04, Pull Request 423). Zum Überblenden gibt man dem ersten ein `:until`, wie in SZ-11.
-- **P16 Ohne Stelle gilt die Zeit seit dem Start (T5).** `(texture stueck.video)` läuft mit der Show, wie `(texture film)`.
-- **P17 Was als Sprung zählt (T21).** Mehr als vier Ticks auf einmal, oder rückwärts. Zieht jemand den Fader langsam über eine Marke, zündet sie also. Wer das in der Probe nicht will, schreibt `(and (not probe) (passed? stueck.sturm k))`.
-- **P18 Eine Marke am Anfang eines Kreises zündet bei jedem Durchgang (T21),** gerechnet. Eine Marke weniger als ein Bild vor dem Ende eines Kreises kann er überspringen; sie gehört dann an den Anfang.
-- **P19 Die Namen.** `Timeline`, `Track`, `Key`, `Clip` und `Marker` stehen so im Korpus. `Loop` ist ein Teil der Deklaration und keine Form; `kern.md` K3 hat `loop` als Form gestrichen, und dabei bleibt es. `playhead`, weil `play` nach „jetzt abspielen“ klingt und `time-of` nicht sagt, dass sich etwas bewegt. Spuren liest man mit Punkt, `stueck.wind`, so wie Pull Request 403 `saal.licht` schreibt.
+- **P15 Die Stelle muss dastehen (T5).** `(texture stueck.video)` ohne `k` ist ein Fehler. Beim Film darf die Zeit fehlen (FILE-02, Pull Request 423); dann läuft er mit der Show. Eine Timeline ohne Stelle liefe ebenso an Notfall, Kreisen und Sprüngen vorbei, und das fiele erst auf der Bühne auf. Im einfachsten Fall schreibt man `(texture stueck.video (playhead stueck))`.
+- **P16 Was als Sprung zählt (T21).** Mehr als vier Ticks auf einmal, oder rückwärts. Weniger wäre zu knapp: Ein Timecode mit 25 Bildern rückt bei 60 Ticks je Sekunde um 2,4 Ticks auf einmal vor.
+- **P17 Eine Marke am Anfang eines Kreises zündet bei jedem Durchgang (T21),** gerechnet. Eine Marke weniger als einen Tick vor dem Ende eines Kreises kann er überspringen; sie gehört dann an den Anfang.
+- **P18 Die Namen.** `Timeline`, `Track`, `Key`, `Clip` und `Marker` stehen so im Korpus. `Loop` ist ein Teil der Deklaration und keine Form; `kern.md` K3 hat `loop` als Form gestrichen, und dabei bleibt es. `playhead`, weil `play` nach „jetzt abspielen“ klingt und `time-of` nicht sagt, dass sich etwas bewegt. Spuren liest man mit Punkt, `stueck.wind`, so wie Pull Request 403 `saal.licht` schreibt.
 
 ## Folgerungen ohne eigenen Satz
 
-- **Z1 Ein Automat in einem Zweig macht Pause.** Gerechnet: Nach drei von sechs Ticks läuft der Zweig fünf Ticks nicht; danach fehlen noch drei.
-- **Z2 Je Element ein Automat.** Im `for-each` hat jedes Element seinen eigenen (gerechnet). `15-strich-leben` kommt damit ohne Umweg aus.
+- **Z1 Ein Automat in einem Zweig macht Pause.** Gerechnet: Nach drei von sechs Ticks läuft der Zweig fünf Ticks nicht; danach fehlen noch drei. Auch Events, die nach S11 warten, warten so lange mit.
+- **Z2 Je Element ein Automat.** Im `for-each` hat jedes Element seinen eigenen (gerechnet). `15-strich-leben` wird dadurch nicht einfacher: Dort bestimmt die Phase, wann ein Strich aus der Liste fällt, und die Liste liegt außerhalb des Körpers. Seine Phasen bleiben besser in der Liste.
 - **Z3 Von vorn beginnt er mit `reset-when`,** wie jeder Zustand ([[RESET-02]]).
 - **Z4 In einem `every-when`** darf ein `states` keine Events lesen; das ist `E-TAKT-01` wie überall dort.
 - **Z5 Neustart.** Mit `:resume true` steht der Automat im selben Zustand mit derselben Zeit und der Kopf an derselben Stelle ([[STORE-23]]).
@@ -410,42 +468,54 @@ Der Titel aus `10-video`: Er blendet von 10 s bis 12 s ein und bis 20 s wieder a
 | S12 | `(Weiter)` in SZ-07, während die Show läuft | nichts | Hand |
 | S13 | wie S8 mit 0.125 | 7, 15, 22, 30, 37 | gerechnet |
 | S14 | `((B) (to (B) :on (Tipp)) (to (A) :after 0.1))`, B ab Tick 4, Tipp in Tick 8 | 14: A, nicht 10 | gerechnet |
-| S15 | das Foyer auf Karte 1, `(Aktiv)` zum zweiten Mal | die zehn Sekunden zählen von vorn | Hand |
+| S15 | der Umbau des Foyers bei P5 | Locken ab den Ticks 31, 82, 133; eingefroren 32, 53, 74, 95 | gerechnet |
+| S20 | `(states (A) :events e ((A) (to (B) :on (Go) :when (prev c false))))` | `E-REIN-01` | Hand |
 | S16 | Karte 3 A | Malen in Tick 42 | gerechnet |
 | S16 | `(states (C) :events e ((C) (back-to (B) :on (Tipp)) (to (A) :after 0.1)))`, Tipp in Tick 4 | bleibt C; 6: A | gerechnet |
+| S16 | `(states (A) :events e (_ (back-to (A) :on (Tipp))) ((A) (to (B) :after 0.2)))`, Tipp in Tick 7 | 12: B, die Zeit läuft weiter | gerechnet |
 | S17 | `(state-time betrieb)` auf Karte 3 A, im letzten Tick vor und im ersten nach der Pause | 6 Ticks und 7 Ticks | gerechnet |
-| S17 | `(state-time (+ 1 2))` | `E-AUTOMAT-01` | Hand |
+| S17 | `((Show) (to (Pause) :on (Anhalten)) (to (Standby) :when (>= (seconds (state-time)) 0.3)))`, Show ab Tick 4, Pause in den Ticks 8 bis 16 | 31: Standby | gerechnet |
+| S17 | `(state-time (+ 1 2))`, `(state-time (port ablauf betrieb))` | `E-AUTOMAT-01` | Hand |
 | S18 | `(defenum Z (A) (B) (C))` und `(states (A) ((A) (to (B) :when c)))` | `W-HINWEIS-29` an `(C)` | Hand |
+| S18 | der Automat aus der Zeile zu S7 | kein Hinweis | Hand |
 | S19 | `states` im Delegate von `generate` | `E-AUTOMAT-02` | Hand |
 | T1 | zwei Spuren `wind` in einer Timeline | `E-NAME-02` | Hand |
 | T2 | `(Key 1:02:00 0.0)`, `(Key 0:12.5 0.0)`, `(Key 12.5 0.0)` | bei 3720 s, 12,5 s und 12,5 s | Hand |
-| T2 | `(Key 1:75 0.0)` | `E-TIMELINE-01` | Hand |
+| T2 | `(Key 1:75 0.0)`, `(Key 00:00:10:00 0.0)` | `E-TIMELINE-01` | Hand |
 | T3 | `(Track w (Key 2:00 1.0) (Key 0:20 0.0))` | `E-TIMELINE-01` | Hand |
 | T4 | `(Track w (Key 0:00 1.0) (Key 0:10 (A)))` | `E-TYP-09` | Hand |
-| T5, T6 | `titel` von Karte 7 bei 5 s und bei 22 s | 0.0 und 0.0 | gerechnet |
+| T5 | `(texture stueck.video)` | `E-FORM-03` | Hand |
+| T6 | `titel` von Karte 8 bei 5 s und bei 22 s | 0.0 und 0.0 | gerechnet |
 | T7 | `(Track w (Key 0:02 0.0) (Key 0:04 1.0) …)` bei 2,5 s, 3 s, 3,5 s | 0.25, 0.5, 0.75 | gerechnet |
-| T8 | Karte 7 A | 0.4375 bei 10,5 s, 0.75 bei 11 s, 0.9375 bei 11,5 s | gerechnet |
+| T8 | Karte 8 A | 0.4375 bei 10,5 s, 0.75 bei 11 s, 0.9375 bei 11,5 s | gerechnet |
 | T9 | `(Key 0:04 1.0) (Key 0:04 5.0)` bei 3,5 s und 4 s | 0.75 und 5.0 | gerechnet |
 | T10, T11 | `(Track v (Clip a 0:01) (Clip b 0:04 :until 0:06) (Clip c 0:08))` | a von 1 s bis vor 4 s, b bis vor 6 s, dann nichts, c ab 8 s; bei 3 s steht a bei seiner Sekunde 2 | gerechnet |
+| T10 | Karte 6 A | `intro` gilt bis vor 0:47 | gerechnet |
 | T12, T14 | SZ-11 bei 0:29 | `intro` ganz, darüber `wellen` zu 0.5 | gerechnet |
 | T13 | `(audio stueck.ton k)` bei 0:10 in SZ-11 | still | Hand |
+| T14 | `(Track v (Clip a 0:01 :fade-out 1.0))` | `E-TIMELINE-01` | Hand |
 | T15 | `:run` in den Ticks 6 bis 8 falsch | der Kopf steht drei Ticks | gerechnet |
 | T16 | `:to (Some (seconds 20.0))` in dem Tick nach 16,0 s | 20,0 s, danach weiter | gerechnet |
+| T16 | `(Loop 0:02 0:04)`, bei 2,5 s `:to (Some (seconds 4.0))` | 4,0 s, danach weiter, kein Rücksprung | gerechnet |
+| T16 | `:to (Some (seconds 30.0))` im ersten Tick | 30,0 s | gerechnet |
 | T17 | SZ-11 bei Show-Zeit 0:20 und 4:50 | 0:00 und 4:00 | gerechnet |
-| T18 | Go bei 0:33 | bei 0:40 geht es über 0:20 weiter | gerechnet |
+| T18 | SZ-11, Go bei 0:33 | bei 0:40 geht es über 0:20 weiter | gerechnet |
+| T18 | `(Loop 0:02 0:04)`, Go in dem Tick, in dem der Kopf auf 2,0 s kommt; oder in dem, in dem er 4,0 s erreicht | er geht über 4,0 s weiter | gerechnet |
+| T18 | dasselbe mit Go einen Tick vor 2,0 s; oder Go im Kreis und danach `:to` auf 3,0 s | er springt auf 2,0 s zurück | gerechnet |
 | T19 | `(Loop 0:00 0:20) (Loop 0:10 0:30)` | `E-TIMELINE-01` | Hand |
 | T20 | `(Marker blitz 0:12)`, der Kopf spielt darüber | einmal wahr, im Tick bei 12,0 s | gerechnet |
 | T21 | Sprung von 0:59 auf 3:03 über eine Marke bei 2:00 | falsch | gerechnet |
 | T21 | Marke am Anfang eines Kreises | wahr bei jedem Durchgang | gerechnet |
-| T22 | `(track stueck.wnd k)` | `E-TIMELINE-02` | Hand |
+| T21 | ein Fader mit 0,05 s je Tick über eine Marke | wahr | gerechnet |
+| T22 | `(track stueck.wnd k)`, `(texture stueck.wind k)` | `E-TIMELINE-02` | Hand |
 
 ## Zusagen
 
-- [[ZS-10]] und [[ZS-29]] halten: Ein `states` hält seinen Zustand, dessen Zeit, die wartenden Events und je `back-to` einen Zustand mit seiner Zeit; ein `playhead` hält eine Stelle und ob Go in diesem Durchgang kam. Beide rechnen nur mit `tick-dt` und dem, was der Tick liest. Eine Spur hält nichts.
+- [[ZS-10]] und [[ZS-29]] halten: Ein `states` hält seinen Zustand, dessen Zeit, die wartenden Events und je `back-to` einen Zustand mit seiner Zeit; ein `playhead` hält eine Stelle und ob Go in diesem Durchgang kam, ein `passed?` die vorige Stelle. Beide rechnen nur mit `tick-dt` und dem, was der Tick liest. Eine Spur hält nichts.
 - [[ZS-20]] bis [[ZS-24]]: Unter `(every-when true p)`, `(reset-when false p)`, `(let [w p] w)`, `(if true p p)` und als `v` in `(let [v p] (prev v s))` läuft beides in denselben Ticks mit demselben `tick-dt`. Ein `states` mit `:events` steht nicht in einem `every-when`; diese Programme nimmt ZS-20 aus.
 - [[ZS-26]] bis [[ZS-28]] halten: Der Zustand ist eine Zelle, die der Swap wie jede andere über ihre Bindung findet ([[SWAP-18]]).
 - [[ZS-30]] hält: Beide sind Zustand und laufen mit ihrem Kontext.
-- [[ZS-19]] und [[ZS-25]]: Ein Event liest nach wie vor genau ein Tick; was wartet, wartet in der Zelle des Automaten und nicht im Port.
+- [[ZS-19]] und [[ZS-25]]: Ein Event liest nach wie vor genau ein Tick; was wartet, wartet in der Zelle des Automaten und nicht im Port (R7).
 
 Eine neue Zusage schlage ich nicht vor. Der Bau vergleicht stattdessen kleine Automaten mit ihrer Umschreibung, wie bei den Abläufen.
 
@@ -475,49 +545,50 @@ Unter der jeweiligen Empfehlung. In Klammern die Karte oder der Punkt. Sätze, d
 - **S4** (P3) „Ein `states` ist Zustand seines Kontexts; in dem Tick, in dem dieser Zustand beginnt, gilt `start`, keine Zeile trifft zu, und die Events dieses Ticks sind verbraucht.“
 - **S5** (Karte 1) „Eine Zeile trifft zu, wenn das Muster ihrer Gruppe auf den Zustand passt und alles zutrifft, was hinter ihrem Ziel steht.“
 - **S6** (Karte 1) „Hinter dem Ziel steht mindestens eines von `:on m`, `:after t` und `:when c`, jedes höchstens einmal und `:on` nicht neben `:after`; sonst ist es `E-FORM-03`.“
-- **S7** (Karte 1) „`:on m` trifft zu, wenn ein Event aus `e` auf das Muster `m` passt; was `m` und das Muster der Gruppe binden, gilt im Ziel und hinter `:when` und `:after` dieser Zeile.“
+- **S7** (Karte 1) „`:on m` trifft zu, wenn ein Event aus `e` auf das Muster `m` passt; was `m` bindet, gilt im Ziel und hinter `:when` dieser Zeile, was das Muster der Gruppe bindet, in allen ihren Zeilen.“
 - **S8** (P4) „`:after t` trifft ab dem ersten Tick zu, in dem ein `(wait t)` geendet hätte, das mit dem Zustand begann.“
 - **S9** (P2) „Trifft eine Zeile zu, gilt in demselben Tick ihr Ziel; in einem Tick wechselt der Zustand höchstens einmal.“
 - **S10** (P1) „Zuerst zählen die Events in ihrer Folge, dann die Zeilen ohne `:on`; von mehreren Zeilen, die zutreffen, gilt die erste im Text.“
 - **S11** (Karte 2) „Events, die hinter dem stehen, das den Zustand gewechselt hat, warten auf den nächsten Tick und stehen dort vor den neuen.“
 - **S12** (Karte 2) „Ein Event, auf das keine Zeile passt, ist verbraucht.“
 - **S13** (P4) „Mit einem Wechsel beginnt die Zeit des neuen Zustands; war es eine Zeile mit `:after`, an dem Zeitpunkt, an dem ihre Zeit ablief, höchstens ein `tick-dt` vor dem Tick.“
-- **S14** (P6) „Eine Zeile mit `:on` oder `:after`, deren Ziel der Zustand ist, der schon gilt, lässt nur seine Zeit von vorn beginnen; eine, hinter der nur `:when` steht, trifft dann nicht zu.“
-- **S15** (P5) „Was hinter `:when` und `:after` steht, rechnet in jedem Tick, in dem das Muster der Gruppe passt; Zustand darin beginnt neu, wenn es wieder passt.“
-- **S16** (Karte 3) „`(back-to m …)` führt zu dem letzten Zustand, auf den `m` passte, und dessen Zeit geht dort weiter, wo sie stand; gab es keinen, trifft die Zeile nicht zu.“
-- **S17** (P7) „`(state-time x)` ist die Zeit seit dem Beginn des Zustands von `x`, eine `Duration`; `x` ist ein Name, den ein `let` an ein `states` bindet, sonst ist es `E-AUTOMAT-01`.“
-- **S18** (P8) „Führt zu einem Fall des Enums weder `start` noch eine Zeile, gibt `check` den Hinweis `W-HINWEIS-29`.“
+- **S14** (P6) „Eine Zeile `(to ziel …)` mit `:on` oder `:after`, deren Ziel der Zustand ist, der schon gilt, lässt nur seine Zeit von vorn beginnen und zählt als Wechsel; eine, hinter der nur `:when` steht, trifft dann nicht zu.“
+- **S15** (P5, R8) „Was hinter `:when` und `:after` einer Zeile ohne `:on` steht, rechnet in jedem Tick, in dem das Muster der Gruppe passt; Zustand darin beginnt neu, wenn es wieder passt, und geht nach einem `back-to` weiter, wo er stand.“
+- **S16** (Karte 3) „`(back-to m …)` führt zu dem letzten Zustand, auf den `m` passte, und dessen Zeit geht dort weiter, wo sie stand; gab es keinen oder gilt er schon, trifft die Zeile nicht zu.“
+- **S17** (P7) „`(state-time)` hinter `:when` einer Zeile ist die Zeit des Zustands, der gilt, und `(state-time x)` die des Zustands von `x`, einem Namen, den ein `let` an ein `states` bindet; beide sind eine `Duration`, und an jeder anderen Stelle ist es `E-AUTOMAT-01`.“
+- **S18** (P8) „Führt zu einem Fall des Enums weder `start` noch eine Zeile, gibt `check` den Hinweis `W-HINWEIS-29`; ein Ziel, das erst beim Rechnen feststeht, führt zu jedem Fall.“
 - **S19** (R1) „Ein `states` in einem GPU-Körper ist `E-AUTOMAT-02`.“
+- **S20** (P5) „Zustand hinter `:when` neben `:on` ist `E-REIN-01`, wie in einem `fn`.“
 
 **Timeline**
 
 - **T1** (Karte 4) „`(Timeline name teil …)` ist eine Deklaration; ein Teil ist ein `Track`, ein `Loop` oder ein `Marker`, und `Track` und `Marker` haben in ihr verschiedene Namen.“
-- **T2** (Karte 6) „In einer `Timeline` ist `m:ss` oder `h:mm:ss`, auch mit Bruchteilen der Sekunde, eine Zeit ab ihrem Anfang, und eine Zahl ist eine in Sekunden.“
+- **T2** (Karte 7) „In einer `Timeline` ist `m:ss` oder `h:mm:ss`, auch mit Bruchteilen der Sekunde, eine Zeit ab ihrem Anfang, und eine Zahl ist eine in Sekunden; jedes andere Blatt an der Stelle einer Zeit ist `E-TIMELINE-01`.“
 - **T3** (P11) „Ein `Track` besteht aus mindestens einem `(Key zeit wert)` oder aus mindestens einem `(Clip quelle zeit)`, und ihre Zeiten nehmen im Text nicht ab; sonst ist es `E-TIMELINE-01`.“
 - **T4** (P11) „Alle Werte der `Key` eines `Track` haben einen Typ und sind umgebungsfrei.“
-- **T5** (Karte 4, P16) „`(track t.s k)` ist der Wert der Spur `s` an der Stelle `k`, einer `Duration`; ohne `k` gilt die Zeit, die `now` seit dem Beginn der Show zählt.“
+- **T5** (Karte 4, P15) „`(track t.s k)` ist der Wert der Spur `s` an der Stelle `k`, einer `Duration`; fehlt `k` hier, an `(texture t.s k)` oder an `(audio t.s k)`, ist es `E-FORM-03`.“
 - **T6** (P12) „Vor dem ersten `Key` gilt sein Wert, nach dem letzten der des letzten.“
 - **T7** (P11) „Zwischen zwei `Key` geht ein Wert aus `Float`, Vektoren und `Color` in einer geraden Linie vom ersten zum zweiten; jeder andere bleibt bis zum zweiten der des ersten.“
-- **T8** (Karte 7) „Mit `:ease :in`, `:out` oder `:in-out` an einem `Key` geht der Wert statt in einer geraden Linie mit der Kurve `ease-in`, `ease-out` oder `ease-in-out` auf ihn zu.“
+- **T8** (Karte 8) „Mit `:ease :in`, `:out` oder `:in-out` an einem `Key` geht der Wert statt in einer geraden Linie mit der Kurve `ease-in`, `ease-out` oder `ease-in-out` auf ihn zu.“
 - **T9** (P11) „Haben zwei `Key` dieselbe Zeit, gilt dort der spätere im Text.“
-- **T10** (P15) „Ein `Clip` gilt ab seiner Zeit bis vor `:until`, ohne `:until` bis zum nächsten `Clip` seiner Spur, der letzte ohne Ende.“
+- **T10** (Karte 6) „Ein `Clip` gilt ab seiner Zeit bis vor `:until`; ohne `:until` gilt er, bis der nächste `Clip` seiner Spur begonnen hat und dessen `:fade-in` vorbei ist, der letzte ohne Ende.“
 - **T11** (Karte 4) „Die Zeit seiner Quelle ist `k` minus die Zeit des `Clip`, plus `:from`, wo es steht.“
 - **T12** (P14) „`(texture t.s k)` legt die Bilder der `Clip`, die an `k` gelten, übereinander, den späteren im Text nach oben; gilt keiner, ist es durchsichtig.“
 - **T13** (P14) „`(audio t.s k)` ist die Summe ihrer Töne; gilt keiner, ist es still.“
-- **T14** (P14) „`:fade-in n` und `:fade-out n` blenden einen `Clip` in seinen ersten oder letzten n Sekunden ein oder aus, ein Bild in seiner Deckkraft, einen Ton in seiner Lautstärke.“
+- **T14** (P14) „`:fade-in n` und `:fade-out n` blenden einen `Clip` in seinen ersten oder letzten n Sekunden ein oder aus, ein Bild in seiner Deckkraft, einen Ton in seiner Lautstärke; `:fade-out` an einem `Clip` ohne Ende ist `E-TIMELINE-01`.“
 - **T15** (Karte 4) „`(playhead t :run c)` ist eine Stelle auf der Timeline `t`: im ersten Tick 0, danach die des vorigen Ticks und, wenn `c` wahr ist, `tick-dt` dazu; ohne `:run` läuft sie immer.“
-- **T16** (Karte 4) „Ist der Wert hinter `:to` ein `(Some x)`, ist die Stelle in diesem Tick `x`.“
-- **T17** (Karte 5) „Erreicht der Kopf das Ende eines `Loop`, in dem er stand, steht er um so viel hinter dessen Anfang, wie er über das Ende hinaus wäre.“
-- **T18** (Karte 5) „War der Wert hinter `:leave` in einem Tick dieses Durchgangs wahr, geht der Kopf am Ende des `Loop` weiter.“
+- **T16** (Karte 4) „Ist der Wert hinter `:to` ein `(Some x)`, ist die Stelle in diesem Tick `x`, gleich was die anderen Sätze über den Kopf sagen.“
+- **T17** (Karte 5) „Käme der Kopf aus einem `Loop` über dessen Ende, steht er stattdessen um so viel hinter dessen Anfang, wie er über das Ende hinaus wäre.“
+- **T18** (Karte 5) „War der Wert hinter `:leave` in einem Tick wahr, seit der Kopf in den `Loop` kam, an dessen Anfang zurücksprang oder durch `:to` dort steht, der Tick des Eintritts und der des Endes eingeschlossen, geht er am Ende weiter.“
 - **T19** (Karte 5) „Jeder `Loop` endet nach seinem Anfang, und zwei `Loop` einer Timeline überlappen nicht; sonst ist es `E-TIMELINE-01`.“
-- **T20** (Karte 8) „`(passed? t.m k)` ist in einem Tick wahr, in dem die Marke `m` hinter der Stelle des vorigen Ticks und nicht hinter `k` liegt.“
-- **T21** (Karte 8, P17) „Ist `k` kleiner als im vorigen Tick oder um mehr als vier `tick-dt` größer, und im ersten Tick, zählt statt der Stelle des vorigen Ticks die, die ein `tick-dt` vor `k` liegt.“
-- **T22** (Karte 4) „Nennt `track`, `playhead` oder `passed?` keinen Teil einer `Timeline`, den es lesen kann, meldet der Prüfer `E-TIMELINE-02`.“
+- **T20** (Karte 9) „`(passed? t.m k)` ist in einem Tick wahr, in dem die Marke `m` hinter der Stelle des vorigen Ticks und nicht hinter `k` liegt.“
+- **T21** (Karte 9, P16) „Ist `k` kleiner als im vorigen Tick oder um mehr als vier `tick-dt` größer, und im ersten Tick, zählt statt der Stelle des vorigen Ticks die, die ein `tick-dt` vor `k` liegt.“
+- **T22** (Karte 4) „Nennt `track`, `texture`, `audio`, `playhead` oder `passed?` keinen Teil einer `Timeline`, den es lesen kann, meldet der Prüfer `E-TIMELINE-02`.“
 
 ## Was der Bau ändert
 
-Auf Johannes' Wort. Ein Kapitel `94-states` mit den Regeln `STATES-01` ff. aus S1 bis S19, ein Kapitel `95-timeline` mit `LINE-01` ff. aus T1 bis T22, beide Formen im Prüfer und im Modell, die Umschreibung von `states` als zweite Rechnung in einem Treiber, und ADR-0145. Vorher auf `main` sein müssen Pull Request 537 (darin `time-true`, `became?`, `ease-out`, Filme und Töne an einer Zeit). Im Korpus ändern sich `03-foyer`, `10-video`, `29-springen`, SZ-05, SZ-07 und SZ-11; [[FN-25]] zeigt an einer `StateMachine`, wo ein `fn` liest, und bekommt ein anderes Beispiel, wenn du Karte 1 A wählst. In der Engine kommt beides nach der Sprache, der Editor nach der ersten Version.
+Auf Johannes' Wort. Ein Kapitel `94-states` mit den Regeln `STATES-01` ff. aus S1 bis S20, ein Kapitel `95-timeline` mit `LINE-01` ff. aus T1 bis T22, beide Formen im Prüfer und im Modell, die Umschreibung von `states` als zweite Rechnung in einem Treiber, und ADR-0145. Vorher auf `main` sein müssen Pull Request 537 (darin `time-true`, `became?`, `ease-out`, Filme und Töne an einer Zeit). Im Korpus ändern sich `03-foyer`, `10-video`, `29-springen`, SZ-05 und SZ-07. SZ-11 behält seine drei Islands, solange der Ton auf das Sample genau springen soll, und bekommt nur die neue Schreibweise der Timeline. [[READ-20]] bekommt ein anderes Beispiel, [[FN-25]] auch, wenn du Karte 1 A wählst; beide sind entschieden, der Pull Request wird darum Klasse C. In der Engine kommt beides nach der Sprache, der Editor nach der ersten Version.
 
 ## Karten
 
-Die acht Karten kommen eine nach der anderen, in der Reihenfolge von oben. Unter Karte 1 B entfallen 2 und 3. Die Antworten stehen dann als Nachtrag unten und im Text des Pull Requests.
+Die neun Karten kommen eine nach der anderen, in der Reihenfolge von oben. Unter Karte 1 B entfallen 2 und 3. Die Antworten stehen dann als Nachtrag unten und im Text des Pull Requests.
