@@ -365,6 +365,22 @@ def bound_value(node, name):
 
 ![[SWAP-11]]
 
+## Pools mit anderer Kapazität
+
+Ein Pool in einer Zelle hat nach dem Swap so viele Plätze, wie die neue Fassung ihm gibt. `refitted` rechnet das aus ([[SWAP-28]]) und sagt, ob der Swap deshalb eine Bestätigung braucht: sonst immer, wenn er kleiner wird ([[SWAP-29]]), in einer exakten Island nur, wenn ein belegter Platz wegfällt ([[SWAP-30]]). Der Wert eines `every-when`, dessen Körper nach dem Swap einmal läuft, wird neu gerechnet ([[EVERY-16]]); an ihm verliert der Swap nichts.
+
+![[SWAP-28]]
+
+![[SWAP-29]]
+
+![[SWAP-30]]
+
+![[SWAP-31]]
+
+![[NR-205]]
+
+![[NR-206]]
+
 ## Verlust und Ablehnung
 
 ![[SWAP-12]]
@@ -389,7 +405,7 @@ def body_of(trees, name):
 def on_gpu(cells, side):
     """A swap does not take over a value on the GPU yet (box gpu-state)."""
     for cell, value in cells.items():
-        if isinstance(value, Raster):
+        if any(isinstance(v, Raster) or isinstance(v, Pool) and v.gpu for v in contents(value)):
             raise Unspecified('gpu-state', f'die Zelle in Zeile {side.nodes[site(cell)].line} hält einen Wert auf der GPU')
 
 
@@ -446,7 +462,7 @@ UNDONE = []               # functions({cell of A: the cell of B that takes it ov
 
 def swap(s, trees, confirm):
     """The swap to the program after the tick of main that the line names."""
-    a, b = side_of(s.islands.trees), side_of(trees)
+    a, b, heads = side_of(s.islands.trees), side_of(trees), s.islands.heads
     sent_typed(s, trees)
     new = begin(trees, s.islands.kept, DISPLAY.begins(s.done['main']))
     new.islands.letters, new.islands.arrivals, new.islands.starts, new.islands.saves = (
@@ -465,14 +481,17 @@ def swap(s, trees, confirm):
         for undo in UNDONE:
             undo(cells_of_b, top, state, new.cells[name])
         for cell, there in cells_of_b.items():
-            lost = lost or not there
-            if there:
-                new.cells[name][there] = state[cell]
-            if there and cell[1] is None:                # the value a prev or an every-when holds
-                here, now = a.nodes[written(cell[0])], b.nodes[written(there[0])]
-                waits = cell[0] in s.islands.forced.get(name, ())            # its body has not run since an earlier swap
-                if head_of(here) == 'every-when' and (waits or changed(here, now, a, b)) and pure_body(now, b):
-                    new.islands.forced.setdefault(name, set()).add(there[0])
+            if not there:
+                lost = True
+                continue
+            here, now, value = a.nodes.get(site(cell)), b.nodes.get(site(there)), state[cell]    # no nodes at the bit of the top level
+            waits = cell[0] in s.islands.forced.get(name, ())                # its body has not run since an earlier swap
+            if cell[1] is None and head_of(here) == 'every-when' and (waits or changed(here, now, a, b)) and pure_body(now, b):
+                new.islands.forced.setdefault(name, set()).add(there[0])        # its value is computed anew
+            else:
+                value, less = refitted(value, cell, there, top, name in heads and is_exact(heads[name]))
+                lost = lost or less
+            new.cells[name][there] = value
     return s if lost and not confirm else new
 
 
@@ -606,7 +625,7 @@ Ein Name, den kein `prev` und kein `readback` liest, ist keine Zelle ([[SWAP-12]
 > Welche Literale Struktur sind, wo der Weg zu einer Kapazität, einer Obergrenze, einer Größe, einer Schrittzahl oder einem `:key` weiter führt, als das Modell ihn verfolgt ([[SWAP-24]]), und ob es `:octaves` von `fbm` und die Zahl von `take`, `take-last` und `drop-last` sind ([[SWAP-25]]). Das Modell hält an, wo die Zuordnung eines Swaps davon abhängt.
 
 > [!missing] shapes
-> Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt ([[SWAP-11]]). Das Modell hält an, wo eine Zelle oder der Port einer Nachricht, die schon gesendet ist, in der neuen Fassung einen anderen Typ hat oder wo die neue Fassung die Definition eines Records oder Enums ändert, den ihr Typ nennt.
+> Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt ([[SWAP-11]]). Das Modell hält an, wo eine Zelle oder der Port einer Nachricht, die schon gesendet ist, in der neuen Fassung einen anderen Typ hat oder wo die neue Fassung die Definition eines Records oder Enums ändert, den ihr Typ nennt. Ebenso, wo ein Swap die Kapazität eines Pools ändern kann und nicht zu sehen ist, wie: wo der Pool aus mehreren `pool` mit verschiedenen Kapazitäten kommen kann, wo der Weg zu ihr weiter führt, als das Modell ihn verfolgt, und wo er in einer Liste oder einem Enum steht oder ein `retain` ihn hält ([[SWAP-28]]).
 
 > [!missing] probation
 > Die Bewährungszeit, das Zurücknehmen eines Swaps, der Rückfall, Nachzügler und die Ablage, aus der ein Zweig zurückkommt (kern 7 Nr. 19, N19, E16 Regel 6). Im Modell gilt ein Swap, sobald er nicht abgelehnt ist, und nichts wird nachgespielt ([[STORE-27]]).
