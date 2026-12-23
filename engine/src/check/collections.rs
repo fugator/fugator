@@ -3,9 +3,12 @@
 
 use super::types::{ANY, BOOL, FLOAT, INT, KEYWORD, Left, Name, Type, UNIT};
 use super::waiting::Later;
+use std::collections::HashSet;
+
 use super::raster::SIGNATURES;
 use super::{Checker, MISFIT};
 use crate::collection::{Operation, PoolKind};
+use crate::part::FAULT;
 use crate::scope::{Declared, Parts, Role};
 
 /// The reason to stop where a pool holds values of a type of which the model does not know whether a texel
@@ -175,7 +178,13 @@ impl Checker<'_, '_> {
     /// The aggregates with a `fn` behind what they go over: `E-SAMMLUNG-07` where that is a collection
     /// (COLL-46), which the text or its type shows.
     pub(super) fn aggregates_with_delegates(&mut self) {
-        for (of, line) in std::mem::take(&mut self.with_delegates) {
+        let of = std::mem::take(&mut self.with_delegates);
+        let lines: HashSet<u32> = of.iter().map(|&(_, line)| line).collect();
+        if lines.len() < of.len() {
+            // One for a line (TYPE-21), but the model gives one for each.
+            self.unstated.get_or_insert(FAULT);
+        }
+        for (of, line) in of {
             let typ = self.typ(of);
             let kind = self.types.name(typ).filter(|_| !self.types.is_any(typ));
             let is_one = matches!(kind, Some(Name::List | Name::Pool | Name::Raster(_)));

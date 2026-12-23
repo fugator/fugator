@@ -492,7 +492,14 @@ impl Types {
     /// Takes back every step since then.
     pub(super) fn undo(&mut self, mark: usize) {
         while self.trail.len() > mark {
-            match self.trail.pop().expect("it is longer") {
+            let step = self.trail.pop().expect("it is longer");
+            // What waits for a type hears of no step that is taken back.
+            if let Step::To(v, _) | Step::Number(v) = step
+                && self.fixed.last() == Some(&v)
+            {
+                self.fixed.pop();
+            }
+            match step {
                 Step::To(v, before) => self.vars[v as usize].to = before,
                 Step::By(v, before) => self.vars[v as usize].by = before,
                 Step::Number(v) => self.vars[v as usize].number = false,
