@@ -4,7 +4,7 @@ id: SWAP-27
 title: "Struktur-Literal und Wert-Literal"
 status: proposed
 source: "nd-abschluss.md N23"
-implementation: "`masked` ([[SWAP-05]]) lässt nur die Literale weg, deren Ort nicht unter `fixed` steht ([[SWAP-24]])"
+implementation: "`texts_of` ([[SWAP-05]]) lässt nur die Literale weg, deren Ort nicht unter `fixed` steht ([[SWAP-24]])"
 ---
 # SWAP-27 Struktur-Literal und Wert-Literal
 
