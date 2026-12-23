@@ -9,7 +9,7 @@ implementation: "`staircase` schreibt das `cond` beim Lesen in seine Treppe um, 
 ---
 # COND-04 Welcher Fall gilt
 
-> `(cond (a x) (b y) … :else z)` steht für `(if a x (if b y … z))`, außer für `(entered?)` (S3) und die Typen (S6): Der erste Fall, dessen Bedingung wahr ist, gibt den Wert, und wenn keine wahr ist, der letzte.
+> `(cond (a x) (b y) … :else z)` steht für `(if a x (if b y … z))`, außer für `(entered?)` (COND-03) und die Typen (COND-06): Der erste Fall, dessen Bedingung wahr ist, gibt den Wert, und wenn keine wahr ist, der letzte.
 
 S4 des Pakets ([[ADR-0135]], Punkt P1); S3 ist [[COND-03]], S6 ist [[COND-06]].
 
