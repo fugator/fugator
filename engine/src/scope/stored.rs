@@ -129,7 +129,7 @@ impl Walk<'_, '_> {
         }
         let events = match tree.call_of(inner) {
             Some(&[head, of]) if tree.leaf(head) == Some("Events") => {
-                Some(of).filter(|_| !self.types.contains_key("Events"))
+                (!self.types.contains_key("Events")).then_some(of)
             }
             _ => None,
         };

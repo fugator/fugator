@@ -284,9 +284,10 @@ impl<'a> Tree<'a> {
     /// The same, with this for each leaf.
     pub(crate) fn text_as(&self, node: usize, told: impl Fn(&'a str) -> &'a str) -> String {
         let (mut out, mut open) = (String::new(), Vec::new());
-        for id in node..self.end(node) {
+        let within = self.nodes.iter().enumerate();
+        for (id, inner) in within.take(self.end(node)).skip(node) {
             while let Some(&(around, bracket)) = open.last()
-                && self.nodes[id].parent != Some(around)
+                && inner.parent != Some(around)
             {
                 out.push(bracket);
                 open.pop();
@@ -294,7 +295,7 @@ impl<'a> Tree<'a> {
             if !out.is_empty() && !out.ends_with(['(', '[', '{']) {
                 out.push(' ');
             }
-            match &self.nodes[id].item {
+            match &inner.item {
                 Item::Leaf(text) => out.push_str(told(text)),
                 Item::Seq { bracket, .. } => {
                     let (opening, closing) = bracket.signs();

@@ -125,7 +125,7 @@ fn what_is_missing_stays_behind_what_is_there() {
     let flags = |time: &str| {
         // One number: the elements that are there as ones, those that are missing as twos.
         let digits = "(fold 0 rs (fn [n r] (+ (* n 10) (if r.alive 1 2))))";
-        let there = format!("(= (count (filter rs (fn [r] r.alive))) (count xs))");
+        let there = "(= (count (filter rs (fn [r] r.alive))) (count xs))";
         let text = format!(
             "(let [xs {list} rs (retain xs :key (fn [x] x) :for {time})] (if {there} {digits} -1))"
         );

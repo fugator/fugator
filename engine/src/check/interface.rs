@@ -166,7 +166,7 @@ impl Checker<'_, '_> {
             Type::Rigid(variable) => {
                 self.lacks(
                     variable,
-                    Some(interface).filter(|_| scoped.lerp != Some(interface)),
+                    (scoped.lerp != Some(interface)).then_some(interface),
                 );
             }
             Type::Made(_) if self.types.has_function(t) || self.as_declared(t).is_none() => {
