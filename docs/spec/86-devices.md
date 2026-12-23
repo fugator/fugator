@@ -276,6 +276,8 @@ Was der Host aus einer Nachricht macht, zeigt `delivered`: Aus der Adresse und d
 
 ![[DEVICE-13]]
 
+![[DEVICE-104]]
+
 ![[DEVICE-41]]
 
 ![[DEVICE-04]]
@@ -313,27 +315,7 @@ Was der Host aus einer Nachricht macht, zeigt `delivered`: Aus der Adresse und d
 
 ### MIDI, Taster, Tasten und Finger
 
-Zwei Records und ein Enum gibt die Bibliothek; das Modell liest sie wie Definitionen eines Programms. Definiert ein Programm einen Typ oder einen Fall gleichen Namens, meint der Name den eigenen ([[MOD-05]]), und an einem Gerät zählt der aus der Bibliothek.
-
-```python
-def of_the_library(module, text):
-    """Records and enums of a module of the library, written as a program writes them (LIBRARY_DEFINITIONS in 56-records)."""
-    names = []
-    for tree in read(text):
-        LIBRARY_DEFINITIONS.append(tree)
-        names.append(tree.items[1].text)
-        if tree.items[0].text == 'defrecord':
-            builds = {tree.items[1].text: build_record}
-        else:
-            builds = {c.items[0].text: build_case for c in tree.items[2:]}
-        for name, build in builds.items():
-            library_calls(name)
-            TYPERS[name] = lambda node, t, build=build: build(node.items[0].text, node, t)
-            BARE[name] = lambda node, t: bare_name(node.text, t.use_at[node.path], t, f'{node.text} steht ohne Klammern')
-            names.append(name)
-    LIBRARY_MODULES[module].update(names)
-    LIBRARY_NAMES.extend(names)
-```
+Zwei Records und ein Enum gibt die Bibliothek; das Modell liest sie wie Definitionen eines Programms (`of_the_library` in [[73-library]]). Definiert ein Programm einen Typ oder einen Fall gleichen Namens, meint der Name den eigenen ([[MOD-05]]), und an einem Gerät zählt der aus der Bibliothek.
 
 ![[DEVICE-38]]
 

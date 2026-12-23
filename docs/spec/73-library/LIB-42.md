@@ -28,5 +28,5 @@ def color_field(whole, name, node, t):
 
 
 FIELD_TYPES.append(color_field)
-FIELDS.append(lambda value, name: value.channels['rgba'.index(name)] if isinstance(value, Color) and name in ('r', 'g', 'b', 'a') else None)
+FIELDS.append(lambda value, name, run: value.channels['rgba'.index(name)] if isinstance(value, Color) and name in ('r', 'g', 'b', 'a') else None)
 ```

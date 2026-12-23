@@ -40,7 +40,7 @@ def type_str(node, t):
 
 @form('str')
 def eval_str(node, env, run):
-    return ''.join(shown(v, node) for v in library_values('str', node, env, run))
+    return ''.join(shown(v, run) for v in library_values('str', node, env, run))
 
 
 library_calls('str')

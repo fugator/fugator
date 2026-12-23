@@ -59,12 +59,12 @@ def cell_of(node, env):
     return node.path, None
 
 
-def read_from_cell(node, cell, value):
+def read_from_cell(node, cell, value, run):
     """What a prev reads from the value a cell held: from the cell of a name, behind a field path the fields after
     the name (LET-07); its own cell holds what the whole expression gave."""
     if cell[1] is not None:
         for f in node.items[1].text.split('.')[1:]:
-            value = field_of(value, f, node)
+            value = field_of(value, f, node, run)
     return value
 
 
@@ -76,5 +76,5 @@ def eval_prev(node, env, run):
         run.fresh[cell] = evaluate(target, env, run)
     if cell not in run.cells:
         return evaluate(start, env, run)
-    return read_from_cell(node, cell, run.cells[cell])
+    return read_from_cell(node, cell, run.cells[cell], run)
 ```

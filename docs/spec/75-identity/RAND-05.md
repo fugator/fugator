@@ -6,12 +6,13 @@ status: decided
 decisions:
   - "[[ADR-0092]]"
   - "[[ADR-0112]]"
+  - "[[ADR-0133]]"
 ---
 # RAND-05 `hash` und `hash-float`
 
-> `(hash x…)` gibt ein `Int` nur aus den Argumenten, `(hash-float x…)` daraus eine `Float` von 0 bis unter 1; Argumente sind Zahlen, `Bool`, `String`, `Keyword`, Vektoren, `Color`, Enums ohne Payload, `ShowTime`, `Duration`, jeder Typ mit `(derive Hash …)` und Paare aus diesen Typen.
+> `(hash x…)` gibt ein `Int` nur aus den Argumenten, `(hash-float x…)` daraus eine `Float` von 0 bis unter 1; Argumente sind Zahlen, `Bool`, `String`, `Keyword`, Vektoren, `Color`, Enums ohne Payload, `ShowTime`, `Duration`, `WallTime`, `Date`, `TimeOfDay`, jeder Typ mit `(derive Hash …)` und Paare aus diesen Typen.
 
-Satz N48 ([[ADR-0092]]), aus `kern.md` 4.6 Nr. 2 und P16; sein Ende seit `Duration` hat W3 ergänzt ([[ADR-0112]]), und davor stand dort „`ShowTime` und `Duration`“. Wie `hash` rechnet, sagt [[RAND-06]]; `hash-float` nimmt die oberen 24 Bit davon mal 2⁻²⁴ (P12). Nur aus den Argumenten heißt: in jedem Tick und an jeder Stelle dasselbe.
+Satz N48 ([[ADR-0092]]), aus `kern.md` 4.6 Nr. 2 und P16; sein Ende seit `Duration` hat W3 ergänzt ([[ADR-0112]]), `WallTime`, `Date` und `TimeOfDay` das Paket Dateien, Filme und Uhrzeit ([[ADR-0133]]). Wie `hash` rechnet, sagt [[RAND-06]]; `hash-float` nimmt die oberen 24 Bit davon mal 2⁻²⁴ (P12). Nur aus den Argumenten heißt: in jedem Tick und an jeder Stelle dasselbe.
 
 ```fuga clean value=2120684060,2120684060
 (hash 7)
@@ -110,7 +111,7 @@ Ohne `derive` ist ein Record oder ein Enum mit Payload kein Argument, und eine S
 ```python
 def hashed(typ, t):
     """Is this a type hash computes from without a derive (IFACE-25)?"""
-    return (typ in (INT, FLOAT, BOOL, STRING, KEYWORD, SHOW_TIME, DURATION)
+    return (typ in (INT, FLOAT, BOOL, STRING, KEYWORD, SHOW_TIME, DURATION, WALL_TIME, DATE, TIME_OF_DAY)
             or isinstance(typ, Con) and typ.name in COMPONENTWISE
             or is_enum(typ, t) and not enum_payloads(typ, t))
 

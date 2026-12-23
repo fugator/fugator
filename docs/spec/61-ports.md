@@ -1037,6 +1037,7 @@ class Islands:
     saves: list = field(default_factory=list)       # a Letter for each Save, its port the name of the Stored (65-stored)
     kept: dict = field(default_factory=dict)        # name of a Stored -> what it held when the run began (65-stored)
     forced: dict = field(default_factory=dict)      # island -> written places of the every-when that run in its first tick after a swap (69-swap)
+    walls: list = field(default_factory=list)       # (time, WallTime, time zone) for each line of the script that sets the wall clock (74-time)
     present: dict = field(default_factory=dict)     # device -> is it there when the run begins (72-sources)
     since: dict = field(default_factory=dict)       # device -> the time since which it stands in the program (65-stored, 86-devices)
     given: dict = field(default_factory=dict)       # target of a Sink -> [(time, value)] for what the ticks gave it (86-devices)
@@ -1089,6 +1090,7 @@ Die Islands laufen in der Zeit der Show: Zu jeder Zeit, zu der ein Tick einer Is
 TOLD = []                 # functions(islands, name, k, effects) told what a tick of an island did (65-stored)
 SHOW_SENDS = []           # the function(islands, k) that gives what show sends in tick k: (port, value) each (72-sources)
 BEGUN = []                # functions(islands, text) told when the islands of a program begin, with its text where a run has it (72-sources)
+SCRIPT_WORDS = {}         # a word of a line of the script that names no declaration -> (function(text) giving the value of the line, None where it writes none; function(islands, line) told of it when a run begins) (74-time)
 
 
 def turn_of(islands, name, k, body):

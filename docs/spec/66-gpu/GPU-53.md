@@ -56,7 +56,7 @@ def eval_readback(node, env, run):
             run.fresh[older] = run.cells[newer]
     if cells[-1] not in run.cells:
         return begin
-    value = back(read_from_cell(node, first, run.cells[cells[-1]]), node)
+    value = back(read_from_cell(node, first, run.cells[cells[-1]], run), node)
     one_kind(f'readback in Zeile {node.line}', (value, begin), ())     # the start value gives the type (66-gpu)
     return value
 ```

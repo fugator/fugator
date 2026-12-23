@@ -124,9 +124,20 @@ def scan(node, scope, owner, facts):
         leave_open(facts, 'values', f'Klammer {node.open} in Zeile {node.line}')
 
 
+LEAVES = {}               # name of a type of the library -> function(text): the value a leaf writes that begins with a digit and is no number, such as 18:30, or None (74-time)
+
+
+def leaf_written(node):
+    """(the name of its type, its value) of such a leaf; None for any other node."""
+    values = [(name, read(node.text)) for name, read in LEAVES.items()] if isinstance(node, Atom) else []
+    return next((found for found in values if found[1] is not None), None)
+
+
 def leaf_no_number(node, facts):
-    """A leaf that begins with a digit and is no number (READ-20, READ-21, READ-23): in a declaration, what it reads there only
-    the library knows; anywhere else it is E-BLATT-01."""
+    """A leaf that begins with a digit and is no number (READ-20, READ-21, READ-23): a time of day or a day is a value; in a
+    declaration, what it reads there only the library knows; anywhere else it is E-BLATT-01."""
+    if leaf_written(node) is not None:
+        return
     if is_declaration(facts.top[node.path[0]]):
         leave_open(facts, 'library', f'Blatt {node.text} in der Deklaration in Zeile {node.line}')
     else:
@@ -136,7 +147,7 @@ def leaf_no_number(node, facts):
 @rule('READ-20')
 def leaves_no_numbers(facts):
     for node in facts.notes.get('leaves-no-numbers', []):
-        yield Finding('E-BLATT-01', node.line, f'{node.text} ist keine Zahl und steht nicht, wo eine Deklaration es liest')
+        yield Finding('E-BLATT-01', node.line, f'{node.text} ist weder eine Zahl noch eine Uhrzeit noch ein Tag und steht nicht, wo eine Deklaration es liest')
 
 
 def begins_with_name(node):
@@ -171,7 +182,7 @@ Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operato
 
 Am Kopf eines Aufrufs meint der Name einer der siebzehn Kernformen aus kern 1.1 immer die Form, denn kein Programm darf ihn binden ([[LET-10]]). Kennt das Modell die Form nicht, liest der Prüfer nichts darunter (Kasten `library`). Jeder andere Kopf ist ein Name wie jeder andere, auch der Kopf einer Umschreibung wie `every` und ein eingebauter Name wie `entered?`, die das Modell als Form liest: Verdeckt ihn eine Bindung in Sicht, ist der Aufruf der Aufruf ihres Werts ([[LET-08]], [[LET-11]]).
 
-Ein Blatt, das mit einer Ziffer beginnt und keine Zahl ist, wie `08:00`, meldet der Prüfer mit `E-BLATT-01` ([[READ-20]], [[READ-21]], [[READ-23]]). Steht es in einer Deklaration, liest sie es vielleicht; was sie dort liest, weiß erst die Bibliothek, und das Modell hält an (Kasten `library`).
+Ein Blatt, das mit einer Ziffer beginnt und weder eine Zahl noch eine Uhrzeit noch ein Tag ist, wie `2/60`, meldet der Prüfer mit `E-BLATT-01` ([[READ-20]], [[READ-21]], [[READ-23]]). Steht es in einer Deklaration, liest sie es vielleicht; was sie dort liest, weiß erst die Bibliothek, und das Modell hält an (Kasten `library`).
 
 ![[FORM-01]]
 
@@ -638,7 +649,7 @@ DEFINED = []              # functions(trees, env) that give the names the defini
 MEANINGS = []             # functions(value, node, called, run) -> what the value of a name means at the place where it stands; called: the name is the head of a call (chapters 52, 59)
 TYPED = []                # functions(trees) -> {written place: name of its type} (chapter 54)
 NAMES = {}                # name -> function(node, run): the value of a name the language gives and no let binds (60-islands: tick-rate)
-FIELDS = []               # functions(value, name) giving the field of that name of a value; None where they do not know it (chapters 56, 67)
+FIELDS = []               # functions(value, name, run) giving the field of that name of a value; None where they do not know it (chapters 56, 67)
 BUILDING = []             # functions(name, values, call) asked before a record or a case is built from these values (chapter 67)
 
 
@@ -686,6 +697,8 @@ def evaluate(node, env, run):
         return string_of(node.text)
     if is_keyword(node):
         return Keyword(node.text)
+    if leaf_written(node) is not None:
+        return leaf_written(node)[1]
     if is_name(node) or begins_with_name(node):
         return value_of_name(node, env, False, run)
     if is_call(node):
@@ -713,13 +726,13 @@ def value_of_name(node, env, called, run):
     for meaning in MEANINGS:
         value = meaning(value, node, called, run)
     for f in path:
-        value = field_of(value, f, node)
+        value = field_of(value, f, node, run)
     return value
 
 
-def field_of(value, name, node):
+def field_of(value, name, node, run):
     """The field of a value: what the chapter of its form says."""
-    found = [f for f in (read(value, name) for read in FIELDS) if f is not None]
+    found = [f for f in (read(value, name, run) for read in FIELDS) if f is not None]
     if not found:          # the checker sees to the fields of every type it knows, but not of a raster (box raster-signatures in 67-rasters)
         not_modelled('raster-signatures', f'{show_value(value)} hat kein Feld {name}, Zeile {node.line}')
     return found[0]

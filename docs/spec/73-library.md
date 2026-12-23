@@ -699,6 +699,30 @@ def eval_merge(node, env, run):
     return events_at(events_of(None), [v for at, v in merged], [at for at, v in merged])
 ```
 
+## Records und Enums der Bibliothek
+
+Records und Enums, die die Bibliothek gibt, schreibt ein Kapitel wie ein Programm; das Modell liest sie wie Definitionen eines Programms, ihre Namen aber gehören dem Modul der Bibliothek ([[74-time]], [[86-devices]]).
+
+```python
+def of_the_library(module, text):
+    """Records and enums of a module of the library, written as a program writes them (LIBRARY_DEFINITIONS in 56-records)."""
+    names = []
+    for tree in read(text):
+        LIBRARY_DEFINITIONS.append(tree)
+        names.append(tree.items[1].text)
+        if tree.items[0].text == 'defrecord':
+            builds = {tree.items[1].text: build_record}
+        else:
+            builds = {c.items[0].text: build_case for c in tree.items[2:]}
+        for name, build in builds.items():
+            library_calls(name)
+            TYPERS[name] = lambda node, t, build=build: build(node.items[0].text, node, t)
+            BARE[name] = lambda node, t: bare_name(node.text, t.use_at[node.path], t, f'{node.text} steht ohne Klammern')
+            names.append(name)
+    LIBRARY_MODULES[module].update(names)
+    LIBRARY_NAMES.extend(names)
+```
+
 ## Typen mit Werten von außen
 
 ![[LIB-58]]

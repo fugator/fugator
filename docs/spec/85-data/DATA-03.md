@@ -45,6 +45,6 @@ PAIR_FIELDS = ('first', 'second')
 
 
 FIELD_TYPES.append(lambda whole, name, node, t: whole.args[PAIR_FIELDS.index(name)] if whole.name == 'Pair' and name in PAIR_FIELDS else None)
-FIELDS.append(lambda value, name: getattr(value, name) if isinstance(value, PairValue) else None)
+FIELDS.append(lambda value, name, run: getattr(value, name) if isinstance(value, PairValue) else None)
 PARTS.append(lambda typ, t: list(typ.args) if typ.name == 'Pair' else None)
 ```

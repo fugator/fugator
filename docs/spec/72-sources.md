@@ -387,7 +387,7 @@ SCRIPT = ';; @'
 class ScriptLine:
     k: int                # the tick of show
     line: int             # the line of the block
-    kind: str             # 'device', 'island', 'control' or 'trigger'
+    kind: str             # 'device', 'island', 'control', 'trigger' or a word of SCRIPT_WORDS
     word: str             # the device, the island, the control or the trigger
     port: object          # the output of the device, (island, input), the control or the trigger
     written: object       # the value as a tree; None at a trigger, at an event without a value and at :gone and :back
@@ -422,6 +422,11 @@ def script_line(n, line, words, before):
     if len(parts) < 2 or not parts[0].isdecimal() or not parts[0].isascii() or int(parts[0]) < before:
         raise wrong
     k, (word, _, rest) = int(parts[0]), parts[1].strip().partition(' ')
+    if word in SCRIPT_WORDS and word not in words:
+        value = SCRIPT_WORDS[word][0](rest.strip())
+        if value is None:
+            raise wrong
+        return ScriptLine(k, n, word, word, None, None, value)
     if word not in words:
         raise ValueError(f'Zeile {n}: {word} ist kein Gerät, keine Island, kein Control und kein Trigger des Programms')
     kind, tree = words[word]
@@ -464,6 +469,10 @@ ValueError: Zeile 2: nirgends ist kein Gerät, keine Island, kein Control und ke
 Traceback (most recent call last):
     ...
 ValueError: Zeile 3: ;; @ 1 c 1.0 ist keine Zeile ;; @ k des Drehbuchs
+>>> written_script('1\n;; @ 0 wall-clock 19:47', read('1'))
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 2: ;; @ 0 wall-clock 19:47 ist keine Zeile ;; @ k des Drehbuchs
 >>> written_script('(Control c :default 0.0)\n;; @ 1 c 0.5 0.6', read('(Control c :default 0.0)'))
 Traceback (most recent call last):
     ...
@@ -513,7 +522,9 @@ def begin_script(islands, text):
     for line in script:
         if line.written is not None:
             line.value = script_value(islands, line, own)
-        if line.kind == 'control':
+        if line.kind in SCRIPT_WORDS:
+            SCRIPT_WORDS[line.kind][1](islands, line)
+        elif line.kind == 'control':
             faders.setdefault(line.word, {})[line.k] = line.value
         elif line.kind == 'device':
             deliver(islands, line)
@@ -572,7 +583,10 @@ def script_value(islands, line, own):
     the checker leaves open in it, beyond what it leaves open in the program with a number in its place (own), stops there."""
     written = behind(islands.trees, line.written)
     (facts, findings), value = checked(tuple(islands.trees) + (written,)), written.items[1]
-    if found_in(value, environment_places(facts), facts):
+    places = environment_places(facts)
+    for p in [n.path for n in facts.notes.get('zone-reads', [])]:        # the script says the time zone itself (74-time)
+        places.remove(p)
+    if found_in(value, places, facts):
         raise ValueError(f'Zeile {line.line}: {text_of(value)} liest, hat Zustand oder wirkt und ist kein Wert des Drehbuchs')
     for f in findings:
         if f.line == line.line:                           # the line of a script is a comment of the program
@@ -604,6 +618,15 @@ Der Prüfer liest einen Wert wie einen Ausdruck des Programms in der Zeile des D
 ```pycon
 >>> island_values('(defop doppelt [(x Float)] -> Float (* 2.0 x))\n(Control c :default 0.0)\n(control c)\n;; @ 1 c (let [h 0.125] (doppelt h))', 'main', 2)
 [0.0, 0.25]
+```
+
+Auch die Zone des Rechners liest ein Wert, wo das Drehbuch sie davor nennt ([[74-time]]), denn dann steht sie darin:
+
+```fuga clean value=0.0,3600.0
+(Control dauer :default 0.0)
+(control dauer)
+;; @ 0 wall-clock 2026-12-22T19:47:21+01:00
+;; @ 0 dauer (seconds (- (wall-time 2026-12-24 18:00) (wall-time 2026-12-24 17:00)))
 ```
 
 Eine Liste mit einem Element ist eine Liste wie in einem Ausdruck des Programms ([[COLL-05]]), kein Typ:

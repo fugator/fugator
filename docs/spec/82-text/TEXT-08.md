@@ -43,7 +43,7 @@ In einem Programm aus mehreren Modulen ist es der Name, wie sein Modul ihn schre
 ## Modell
 
 ```python
-def shown(value, node):
+def shown(value, run):
     """The text of a value (TEXT-07)."""
     if isinstance(value, Case):
         return written_name(value.name)
@@ -53,5 +53,7 @@ def shown(value, node):
         return value.text
     if isinstance(value, float):
         return text_of_float(value)
+    if isinstance(value, (WallTime, Date, TimeOfDay)):
+        return time_text(value, run)
     return str(value)
 ```
