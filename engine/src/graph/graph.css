@@ -12,6 +12,8 @@
 .fuga-graph .head{fill:var(--head)}
 .fuga-graph .branch>.box,.fuga-graph .function>.box{stroke-dasharray:4 3}
 .fuga-graph .card>.box{fill:none;stroke-opacity:.5}
+.fuga-graph .divider>.box{fill:none;stroke:none}
+.fuga-graph .divider>text{fill:var(--ink)}
 .fuga-graph .source>.box{stroke:var(--source)}
 .fuga-graph .effect>.box{stroke:var(--effect)}
 .fuga-graph .keeps>.box{stroke:var(--keeps)}

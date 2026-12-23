@@ -1,6 +1,7 @@
 //! `fugator run`: what the engine says to one program, computed for some ticks, and its pictures.
 //! `fugator play`: the same program running on in time, while values come in.
 //! `fugator mcp`: both for whoever speaks MCP, such as a language model.
+//! `fugator graph`: the graph of a program, drawn from its text.
 
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -12,6 +13,7 @@ use fugator::command::{
     Answer, Keep, Performance, Placed, Rehearsal, Shown, Told, in_short, perform, rehearse,
 };
 use fugator::files::{Record, Root, gathered, told};
+use fugator::graph::draw;
 use fugator::mcp::{Apart, Server};
 use fugator::picture::Picture;
 use fugator::project::{File, Project};
@@ -22,13 +24,17 @@ usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictur
        fugator play PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictures FOLDER] [--json]
                     [--record FILE]
        fugator mcp [FOLDER]
+       fugator graph PROGRAM [GRAPH]
 
   run                computes a program as fast as it goes; what happens outside, its lines ;; @ say
   play               lets it run on in time; what happens outside comes in on standard input, one
                      line each: a Control with its value, as in speed 1.5, or a trigger
   mcp                does both for a client that speaks MCP on standard input and output; the
                      client can name the files of the folder
-  PROGRAM            a file, or - for standard input, which only run can read
+  graph              draws the nodes and wires of a program beside its text, without computing it
+  PROGRAM            a file, or - for standard input, which only run and graph can read
+  GRAPH              the file for the graph: a page as .html, a picture as .svg or data as .json;
+                     without it the page goes to standard output
   FILE, FOLDER       where the modules lie that the program uses; of a folder its files *.fuga
   --ticks N          how many ticks to compute; without it run computes four, and play goes on
   --size WxH         how large the picture of the program is, as in 640x360
@@ -43,6 +49,8 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.as_slice() {
         [mcp, folder @ ..] if mcp == "mcp" => serve(folder),
+        [graph, program] if graph == "graph" => draw(program, None),
+        [graph, program, to] if graph == "graph" => draw(program, Some(to)),
         _ => Call::of(&args).and_then(|call| call.answered()),
     };
     match result {

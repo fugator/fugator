@@ -9,8 +9,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use super::{Carries, End, Entry, Graph, Input, Kind, Node, Wire};
+use crate::block::divides;
 use crate::meaning::{Meaning, Meanings, Slot, before_the_point};
 use crate::read::{self, Failure, Item, Tree};
+use crate::scope::TOP_LEVEL_FORMS;
 
 /// How deep expressions may stand in one another to be drawn; what stands deeper is shown as text.
 const DEEPEST: usize = 80;
@@ -50,14 +52,78 @@ const BUILDERS: [&str; 12] = [
     "list", "rgb", "rgba", "vec2", "vec3", "vec4", "ivec2", "ivec3", "rel", "vox", "nothing", "-",
 ];
 
-/// The graph of a text, or why it cannot be read.
+/// The graph of a text, or why it cannot be read. A block of several modules or versions has the
+/// graph of each, one after the other, with the lines between them.
 pub fn of_text(text: &str) -> Result<Graph, Failure> {
-    let tree = read::read(text)?;
+    let mut graph = Graph::default();
+    let (mut from, mut at, mut number) = (0, 0, 0);
+    for line in text.split_inclusive('\n') {
+        number += 1;
+        if divides(line) {
+            part(text, from..at, &mut graph)?;
+            from = at + line.len();
+            graph.nodes.push(Node {
+                lines: vec![line.trim().to_string()],
+                line: number,
+                gives: false,
+                ..node(Kind::Divider, "", at..at + line.trim_end().len())
+            });
+        }
+        at += line.len();
+    }
+    part(text, from..at, &mut graph)?;
+    Ok(graph)
+}
+
+/// Puts the graph of a part of the text behind what is there.
+fn part(text: &str, part: Range<usize>, all: &mut Graph) -> Result<(), Failure> {
+    // Nothing but the ends of its lines is left of what stands before, so that all keeps its place.
+    let before = text[..part.start].bytes();
+    let before = before.map(|b| if b == b'\n' { '\n' } else { ' ' });
+    let text = before.collect::<String>() + &text[part];
+    let tree = read::read(&text)?;
     let meanings = Meanings::of(&tree);
-    let mut builder = Builder::new(text, &tree, &meanings);
+    let mut builder = Builder::new(&text, &tree, &meanings);
     builder.sheet();
     builder.look_back();
-    Ok(builder.graph)
+    let Graph { nodes, wires } = builder.graph;
+    let count = all.nodes.len();
+    all.nodes.extend(nodes.into_iter().map(|mut node| {
+        node.parent = node.parent.map(|parent| parent + count);
+        node.inner.iter_mut().for_each(|inner| *inner += count);
+        node
+    }));
+    let moved = |end: End| match end {
+        End::Input(node, k) => End::Input(node + count, k),
+        End::Output(node) => End::Output(node + count),
+    };
+    all.wires.extend(wires.into_iter().map(|wire| Wire {
+        from: moved(wire.from),
+        to: moved(wire.to),
+        ..wire
+    }));
+    Ok(())
+}
+
+/// A node with nothing in it.
+fn node(kind: Kind, title: &str, range: Range<usize>) -> Node {
+    Node {
+        kind,
+        parent: None,
+        inner: Vec::new(),
+        region: false,
+        title: title.to_string(),
+        names: Vec::new(),
+        inputs: Vec::new(),
+        lines: Vec::new(),
+        gives: true,
+        state: false,
+        reads: Vec::new(),
+        effect: None,
+        line: 0,
+        range,
+        place: Vec::new(),
+    }
 }
 
 /// What an expression gives to what it goes to.
@@ -326,21 +392,10 @@ impl<'t, 'a> Builder<'t, 'a> {
     /// Puts a node into the graph that stands for a node of the tree.
     fn add(&mut self, of: usize, kind: Kind, title: &str, parent: Option<usize>) -> usize {
         self.put(Node {
-            kind,
             parent,
-            inner: Vec::new(),
-            region: false,
-            title: title.to_string(),
-            names: Vec::new(),
-            inputs: Vec::new(),
-            lines: Vec::new(),
-            gives: true,
-            state: false,
-            reads: Vec::new(),
-            effect: None,
             line: self.tree.nodes()[of].line,
-            range: self.span(of),
             place: self.tree.place(of),
+            ..node(kind, title, self.span(of))
         })
     }
 
@@ -454,11 +509,19 @@ impl<'t, 'a> Builder<'t, 'a> {
     /// Draws the wires at last that look back at a name, and those to a name that comes only later.
     fn look_back(&mut self) {
         for waiting in std::mem::take(&mut self.waiting) {
+            let name = self.tree.leaf(waiting.binder).unwrap_or_default();
             let Some(&(end, carries)) = self.bound.get(&waiting.binder) else {
+                // Nothing gives the name a value, as in `(let [a] a)`: it stands as its text.
+                if let End::Input(node, k) = waiting.to {
+                    let input = &mut self.graph.nodes[node].inputs[k];
+                    input.of = Entry::Value;
+                    if self.graph.nodes[node].kind != Kind::Before {
+                        input.written.insert_str(0, name);
+                    }
+                }
                 continue;
             };
             let carries = waiting.carries.unwrap_or(carries);
-            let name = self.tree.leaf(waiting.binder).unwrap_or_default();
             if let Some(end) = self.into(end, carries, name, waiting.region) {
                 self.wire(end, waiting.to, carries);
             }
@@ -763,6 +826,8 @@ impl<'t, 'a> Builder<'t, 'a> {
         let is_part =
             |k: usize| children.get(k).map(|&k| self.meanings.slot(k)) == Some(Slot::Part);
         match self.meanings.form(node) {
+            // A definition that stands where an expression does is nothing that is computed.
+            Some(form) if TOP_LEVEL_FORMS.contains(&form) => self.as_text(node, region),
             Some("let") if is_part(1) => self.bindings(children, region),
             Some("do") if children.len() > 1 => {
                 let (&last, effects) = children[1..].split_last().expect("an expression");

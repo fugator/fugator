@@ -14,6 +14,7 @@
 //! wire lies in one region, and a region can be laid out by itself (`layout`).
 
 mod build;
+mod command;
 mod data;
 mod face;
 mod layout;
@@ -23,6 +24,7 @@ mod svg;
 use std::ops::Range;
 
 pub use build::of_text;
+pub use command::draw;
 pub use data::json;
 pub use layout::{Layout, Point, Rect};
 pub use page::page;
@@ -40,6 +42,8 @@ pub struct Graph {
 /// What a node is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
+    /// A line that divides a block, into modules (`;; ---`) or versions (`;; ===`).
+    Divider,
     /// The expressions of a text on its top level: the island `main` (TICK-03).
     Main,
     /// A `defop`, or a method in an `instance`.
@@ -99,7 +103,8 @@ pub struct Node {
     pub line: u32,
     /// The bytes of the text it stands for.
     pub range: Range<usize>,
-    /// Its place in the tree of the text (`read::Tree::place`); none for `main`, which has none.
+    /// Its place in the tree of its part of the text (`read::Tree::place`); empty where it has none,
+    /// as `main`.
     pub place: Vec<usize>,
 }
 

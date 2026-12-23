@@ -172,7 +172,7 @@ pub(super) fn of(node: &Node) -> Face {
     for text in &node.lines {
         let kept = match node.kind {
             // The lines of a text keep their distance from the edge.
-            Kind::Card | Kind::Text => cut(text.trim_end(), LONGEST_LINE),
+            Kind::Divider | Kind::Card | Kind::Text => cut(text.trim_end(), LONGEST_LINE),
             _ => short(text, LONGEST_LINE),
         };
         line(&mut face, Role::Line, kept);

@@ -62,14 +62,14 @@ fn draw(out: &mut String, graph: &Graph, layout: &Layout, top: usize) {
             round(at.width),
             round(at.height),
         );
-        for (wire, path) in graph.wires.iter().zip(&layout.paths) {
+        for (k, (wire, path)) in graph.wires.iter().zip(&layout.paths).enumerate() {
             if graph.region_of(wire) == Some(node) && !path.points.is_empty() {
                 let class = match wire.carries {
                     Carries::Value => "w",
                     Carries::Before => "w before",
                     Carries::Function => "w function",
                 };
-                let _ = write!(out, "<path class=\"{class}\" d=\"{}\"/>", way(path));
+                let _ = write!(out, "<path class=\"{class}\" id=\"w{k}\" d=\"{}\"/>", way(path));
             }
         }
         todo.push((node, true));
@@ -176,6 +176,7 @@ fn words(out: &mut String, layout: &Layout, of: &Node, node: usize) {
 /// What a kind is called in the picture and in the data.
 pub(super) fn word(kind: Kind) -> &'static str {
     match kind {
+        Kind::Divider => "divider",
         Kind::Main => "main",
         Kind::Definition => "definition",
         Kind::Island => "island",

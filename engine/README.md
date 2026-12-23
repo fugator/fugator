@@ -716,6 +716,25 @@ output, and call the same things by the same names.
 - An answer comes when the tick that is being computed is done, and one after the other. When the input
   closes, the server answers what it was asked before, and ends with all its processes.
 
+### The graph of a program
+
+`fugator graph show.fuga show.html` draws the nodes and wires of a program from its text, without
+checking or computing it, and writes a page that shows both beside one another: a click on a node
+lights its place in the text and the wires at it, and a click in the text the node that stands there.
+The ending of the file says what it gets: `.html` the page, `.svg` the picture alone, `.json` the nodes,
+wires and places as data. Without it the page goes to standard output.
+
+- It shows what is written and changes nothing: the text is the truth, no place of a node is kept, and
+  the same text gives the same graph. A program with errors, holes and unknown names has one too, as
+  long as it can be read.
+- A call is a node, what it computes leaves it at the bottom, and values that stand in the text stand in
+  the node. A name in a `let` is written under its node. A form with a body, such as `for-each`, `fn` or
+  `match`, is a frame around the nodes in it, and what it takes from outside comes in at its upper edge.
+  A `prev` gets the value of the tick before by a dashed wire that leads back up.
+- Of a block with several modules or versions it draws each by itself, one under the other.
+- Two reasons can make an expression stand as its text in one node: it lies more than 80 deep in others,
+  or its form is a declaration, which is no program.
+
 ## Where a new part of the language goes
 
 A part gets a file of its own in each of the three folders, or a place in one of the files above,

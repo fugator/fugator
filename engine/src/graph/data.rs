@@ -1,8 +1,114 @@
-//! The graph as data.
-use super::{Graph, Layout};
+//! The graph as data, for a tool that draws it itself or a program that asks what a text has.
+
+use super::layout::Point;
+use super::svg::word;
+use super::{Carries, End, Entry, Graph, Layout, Node};
 use crate::json::Json;
 
-/// The graph with its places as data.
-pub fn json(_graph: &Graph, _layout: &Layout) -> Json {
-    Json::Null
+/// The graph with its places: the nodes in the order of the text, each named by its number in the
+/// list, and the wires between them. Places are counted from the upper left corner, in the unit of
+/// the picture.
+pub fn json(graph: &Graph, layout: &Layout) -> Json {
+    let nodes = graph.nodes.iter().enumerate();
+    let wires = graph.wires.iter().zip(&layout.paths);
+    Json::object([
+        ("width", length(layout.width)),
+        ("height", length(layout.height)),
+        ("nodes", Json::list(nodes, |(k, of)| node(k, of, layout))),
+        (
+            "wires",
+            Json::list(wires, |(wire, path)| {
+                let carries = match wire.carries {
+                    Carries::Value => "value",
+                    Carries::Before => "before",
+                    Carries::Function => "function",
+                };
+                Json::object([
+                    ("from", end(wire.from)),
+                    ("to", end(wire.to)),
+                    ("carries", text(carries)),
+                    ("path", Json::list(&path.points, point)),
+                ])
+            }),
+        ),
+    ])
+}
+
+fn node(number: usize, of: &Node, layout: &Layout) -> Json {
+    let at = layout.boxes[number];
+    let inputs = of.inputs.iter().zip(&layout.pins[number]);
+    let mut entries = vec![
+        ("node", count(number)),
+        ("kind", text(word(of.kind))),
+        ("title", text(&of.title)),
+        ("names", Json::list(&of.names, |name| text(name))),
+        ("in", of.parent.map_or(Json::Null, count)),
+        ("region", Json::Bool(of.region)),
+        (
+            "inputs",
+            Json::list(inputs, |(input, pin)| {
+                let how = match input.of {
+                    Entry::Value => "value",
+                    Entry::Wire => "wire",
+                    Entry::Hole => "hole",
+                    Entry::Named => "named",
+                    Entry::Through => "through",
+                };
+                Json::object([
+                    ("name", input.name.as_deref().map_or(Json::Null, text)),
+                    ("of", text(how)),
+                    ("written", text(&input.written)),
+                    ("from", count(input.range.start)),
+                    ("to", count(input.range.end)),
+                    ("at", pin.as_ref().map_or(Json::Null, point)),
+                ])
+            }),
+        ),
+        ("lines", Json::list(&of.lines, |line| text(line))),
+        ("gives", Json::Bool(of.gives)),
+        ("state", Json::Bool(of.state)),
+        ("reads", Json::list(&of.reads, |name| text(name))),
+    ];
+    if let Some(number) = of.effect {
+        entries.push(("effect", Json::Int(number.into())));
+    }
+    entries.extend([
+        ("line", Json::Int(of.line.into())),
+        ("from", count(of.range.start)),
+        ("to", count(of.range.end)),
+        ("x", length(at.x)),
+        ("y", length(at.y)),
+        ("width", length(at.width)),
+        ("height", length(at.height)),
+        (
+            "out",
+            layout.outputs[number].as_ref().map_or(Json::Null, point),
+        ),
+    ]);
+    Json::object(entries)
+}
+
+/// An end of a wire: the node, and the number of its input or `null` for its output.
+fn end(of: End) -> Json {
+    let (node, input) = match of {
+        End::Input(node, k) => (node, count(k)),
+        End::Output(node) => (node, Json::Null),
+    };
+    Json::object([("node", count(node)), ("input", input)])
+}
+
+fn point(of: &Point) -> Json {
+    Json::List(vec![length(of.x), length(of.y)])
+}
+
+fn text(of: &str) -> Json {
+    Json::Text(of.to_string())
+}
+
+fn count(of: usize) -> Json {
+    Json::Int(of as i64)
+}
+
+fn length(of: f64) -> Json {
+    Json::Number(format!("{of:.1}"))
 }

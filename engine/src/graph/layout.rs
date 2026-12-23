@@ -105,6 +105,8 @@ struct Item {
     height: f64,
     /// Whether something comes in from the rows above.
     fed: bool,
+    /// Whether it stands beside others of its kind in the order of the text, as branches do.
+    in_order: bool,
 }
 
 /// A wire between two items, with the places of its ends from their left edges.
@@ -253,11 +255,13 @@ impl Layout {
         let widest = tops.clone().map(|k| boxes[k].width).fold(0.0, f64::max);
         let room = widest.max(SHEET_WIDE);
         let (mut x, mut y, mut high): (f64, f64, f64) = (0.0, 0.0, 0.0);
-        let mut of_cards = false;
+        let mut last = Kind::Card;
         for k in tops {
             let Box { width, height, .. } = boxes[k];
-            let is_a_card = graph.nodes[k].kind == Kind::Card;
-            let changes = std::mem::replace(&mut of_cards, is_a_card) != is_a_card;
+            let kind = graph.nodes[k].kind;
+            let is_a_card = kind == Kind::Card;
+            let before = std::mem::replace(&mut last, kind);
+            let changes = [kind, before].contains(&Kind::Divider) || is_a_card != (before == Kind::Card);
             if x > 0.0 && (changes || x + width > room) {
                 let below = if is_a_card && !changes { CARDS } else { SHEET };
                 (x, y, high) = (0.0, y + high + below, 0.0);
@@ -278,11 +282,11 @@ impl Layout {
 
 impl Inside {
     fn of(graph: &Graph, region: usize, wires: &[usize], boxes: &[Box], face: &Face) -> Inside {
-        let node = &graph.nodes[region];
-        let mut rows = Rows::new(graph, region, boxes, face);
+        let ends = wires.iter().any(|&w| graph.wires[w].to == End::Output(region));
+        let mut rows = Rows::new(graph, region, ends, boxes, face);
         rows.wire(graph, region, wires, (boxes, face));
         rows.lead_back(graph);
-        rows.put_in_rows(node.gives);
+        rows.put_in_rows(ends);
         rows.bend();
         rows.order();
         rows.place();
@@ -308,19 +312,21 @@ struct Rows {
 }
 
 impl Rows {
-    fn new(graph: &Graph, region: usize, boxes: &[Box], face: &Face) -> Rows {
+    /// The items of a region, whose output is one of them where a wire inside ends at it.
+    fn new(graph: &Graph, region: usize, ends: bool, boxes: &[Box], face: &Face) -> Rows {
         let node = &graph.nodes[region];
         let mut items = Vec::new();
-        let mut put = |of, width, height| {
+        let mut put = |of, width, height, in_order| {
             items.push(Item {
                 of,
                 width,
                 height,
                 fed: false,
+                in_order,
             });
         };
         if face.pinned > 0.0 {
-            put(Of::Face, (face.pinned - WITHIN).max(1.0), 0.0);
+            put(Of::Face, (face.pinned - WITHIN).max(1.0), 0.0, false);
         }
         for named in [true, false] {
             for (k, input) in node.inputs.iter().enumerate() {
@@ -334,26 +340,29 @@ impl Rows {
                     let lines = [name, &input.written].map(face::small);
                     let wide = lines[0].max(lines[1]);
                     let lines = 1.0 + f64::from(u8::from(!input.written.is_empty()));
-                    put(Of::Pin(k), wide.max(2.0 * PIN), CAPTIONS * lines);
+                    put(Of::Pin(k), wide.max(2.0 * PIN), CAPTIONS * lines, false);
                 }
             }
         }
         let first = items.len();
         let through = |k: &usize| node.inputs[*k].of == Entry::Through;
         let free = (0..node.inputs.len()).filter(through).count();
-        let mut put = |of, width, height| {
+        let mut put = |of, width, height, in_order| {
             items.push(Item {
                 of,
                 width,
                 height,
                 fed: false,
+                in_order,
             });
         };
         for &child in &node.inner {
-            put(Of::Child(child), boxes[child].width, boxes[child].height);
+            let in_order = matches!(graph.nodes[child].kind, Kind::Branch | Kind::Function);
+            let of = &boxes[child];
+            put(Of::Child(child), of.width, of.height, in_order);
         }
-        if node.gives {
-            put(Of::Output, 2.0 * PIN, 0.0);
+        if ends {
+            put(Of::Output, 2.0 * PIN, 0.0, false);
         }
         Rows {
             items,
@@ -471,7 +480,7 @@ impl Rows {
 
     /// Gives each item its row: as low as what it feeds allows, and what feeds nothing right below
     /// what feeds it.
-    fn put_in_rows(&mut self, gives: bool) {
+    fn put_in_rows(&mut self, ends: bool) {
         let count = self.items.len();
         let forward = || self.edges.iter().filter(|e| !e.back);
         let mut waits = vec![0_usize; count];
@@ -486,7 +495,7 @@ impl Rows {
         }
         // How far above the last row each lies.
         let is_output = |k: usize| self.items[k].of == Of::Output;
-        let lowest = usize::from(gives && count > self.first + 1);
+        let lowest = usize::from(ends && count > self.first + 1);
         let mut up: Vec<usize> = (0..count)
             .map(|k| if is_output(k) { 0 } else { lowest })
             .collect();
@@ -543,6 +552,7 @@ impl Rows {
                     width: 0.0,
                     height: 0.0,
                     fed: true,
+                    in_order: false,
                 });
                 self.row.push(row);
                 self.rows[row].push(bend);
@@ -657,6 +667,15 @@ impl Rows {
                 old.iter().copied().filter_map(next).collect()
             }
         };
+        let held = |&k: &usize| self.items[k].in_order;
+        let mut held_ones: Vec<usize> = self.rows[row].iter().copied().filter(held).collect();
+        held_ones.sort_unstable();
+        let mut held_ones = held_ones.into_iter();
+        for k in &mut self.rows[row] {
+            if self.items[*k].in_order {
+                *k = held_ones.next().unwrap_or(*k);
+            }
+        }
     }
 
     /// How many pairs of wires cross.
@@ -970,6 +989,7 @@ impl Rows {
             ));
         }
         let (mut at_left, mut at_right) = (0.0, right);
+        let spans = &|k: usize| (self.x[k], self.x[k] + self.items[k].width);
         for (edge, down, up) in back {
             let from = begins(edge);
             let to = self.x[edge.to] + edge.to_x;
@@ -980,10 +1000,16 @@ impl Rows {
             };
             *beside += if at_the_left(edge) { -LANE } else { LANE };
             let beside = *beside;
-            let (low, high) = (
-                bottom[self.row[edge.from]] + down,
-                top[self.row[edge.to]] - up,
-            );
+            // It goes around what lies in the row between its end and that side.
+            let on_the_way = |item: usize, x: f64| {
+                let (left, right) = (beside.min(x), beside.max(x));
+                let row = self.rows[self.row[item]].iter().copied();
+                row.filter(move |&k| spans(k).0 < right && spans(k).1 > left)
+            };
+            let low = on_the_way(edge.from, from).map(lower);
+            let low = low.fold(lower(edge.from), f64::max) + down;
+            let high = on_the_way(edge.to, to).map(upper);
+            let high = high.fold(upper(edge.to), f64::min) - up;
             let points = [
                 (from, lower(edge.from)),
                 (from, low),
