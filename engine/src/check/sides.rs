@@ -122,10 +122,6 @@ impl Checker<'_, '_> {
                 .all(|role| matches!(role, Role::Prev { delay: Some(_), .. }))
                 .into_iter()
                 .collect(),
-            sums_on_the_gpu: self
-                .known
-                .map(|known| known.unsure_sums.clone())
-                .unwrap_or_default(),
             outside: self.types_outside(),
             ..Typed::default()
         }

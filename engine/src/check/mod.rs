@@ -128,8 +128,9 @@ pub(crate) struct Typed {
     /// Every `readback` that reads a value of no dimension on the GPU with the type of its start value
     /// (GPU-51).
     pub(crate) readbacks: HashSet<usize>,
-    /// The `sum` that nothing is computed for where the collection is empty.
-    pub(crate) sums_on_the_gpu: HashSet<usize>,
+    /// The `sum` of which the first view does not know what it adds: nothing is computed for one where the
+    /// collection is empty.
+    pub(crate) unsure_sums: HashSet<usize>,
     /// Where the program has a GPU body, the type of each expression that a name reads, and of each
     /// `prev`, if a signature can name it and it holds other values.
     pub(crate) outside: HashMap<usize, FromOutside>,

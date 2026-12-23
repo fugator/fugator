@@ -176,7 +176,7 @@ pub(super) enum OverNothing {
     /// The value after `:else` (COLL-49).
     Else(Held),
     /// Nothing: the engine stops there, on the CPU for a reason of its own
-    /// (`Checker::sums_on_the_gpu`). In a kernel a number that is not finite does that.
+    /// (`Checker::unsure_sums`). In a kernel a number that is not finite does that.
     Stop,
 }
 

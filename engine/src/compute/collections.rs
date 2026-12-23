@@ -647,7 +647,7 @@ impl Walk<'_, '_, '_> {
                 let lists = self.elements_in(first);
                 let float = self.typed.floats[id];
                 let nothing = |lane: usize| active[lane] && lists.length(lane) == 0;
-                if self.typed.sums_on_the_gpu.contains(&id) && (0..active.len()).any(nothing) {
+                if self.typed.unsure_sums.contains(&id) && (0..active.len()).any(nothing) {
                     return Err(RASTER_SIGNATURES);
                 }
                 if of != Operation::Count {

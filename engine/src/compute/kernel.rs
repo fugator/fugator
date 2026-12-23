@@ -1142,7 +1142,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 }
                 let over_nothing = match option {
                     Some(otherwise) => OverNothing::Else(otherwise),
-                    None if self.walk.typed.sums_on_the_gpu.contains(&node) => OverNothing::Stop,
+                    None if self.walk.typed.unsure_sums.contains(&node) => OverNothing::Stop,
                     None => OverNothing::Zero,
                 };
                 self.aggregate_of(at, of, raster, float, over_nothing)

@@ -38,9 +38,7 @@ pub(super) struct Known {
     pub(super) outputs: Vec<Option<Declared>>,
     /// Rasters have their types ([`super::texels`]).
     pub(super) rasters: bool,
-    /// The `sum` of which the first view does not know what it adds, and the `for-each` of which it does not
-    /// know what they give.
-    pub(super) unsure_sums: HashSet<usize>,
+    /// The `for-each` of which the first view does not know what they give.
     pub(super) unsure_loops: HashSet<usize>,
 }
 
@@ -99,7 +97,6 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         floats: Some(first_counts.floats),
         outputs: vec![None; outputs.len()],
         rasters: computes_on_the_gpu,
-        unsure_sums,
         unsure_loops,
     };
     for _ in 0..ROUNDS {
@@ -116,7 +113,10 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             false => raster::SIGNATURES,
         });
     }
-    let there = checker.on_the_gpu();
+    let there = Typed {
+        unsure_sums,
+        ..checker.on_the_gpu()
+    };
     let second = checker.checked(&outputs, there);
     Checked {
         findings: first.findings,
