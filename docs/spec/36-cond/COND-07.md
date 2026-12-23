@@ -77,6 +77,71 @@ Ebenso, wenn der Swap in ihrem letzten Tick geschieht:
         :else          30))
 ```
 
+Auch was ein `every-when` in einer Bedingung von den Eintritten weiß ([[ENTER-08]]), geht mit. Hat sein Körper den Eintritt schon gesehen, sieht er ihn nach dem Umschreiben nicht noch einmal:
+
+```fuga clean value=1,1,1,2,2
+(let [t (+ (prev t 0) 1)]
+  (if (= t 9) 0
+    (if (every-when (= t 4) (entered?)) 1 2)))
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  (cond ((= t 9)                         0)
+        ((every-when (= t 4) (entered?)) 1)
+        :else                            2))
+```
+
+Wartet er noch darauf, sieht er ihn beim nächsten Lauf wie in der Treppe. Hier trat der Zweig in Tick 3 wieder ein, und der Körper läuft in Tick 4:
+
+```fuga clean value=1,0,1,1,1,2
+(let [t (+ (prev t 0) 1)]
+  (if (= t 2) 0
+    (if (every-when (or (= t 4) (= t 6)) (entered?)) 1 2)))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (cond ((= t 2)                                      0)
+        ((every-when (or (= t 4) (= t 6)) (entered?)) 1)
+        :else                                         2))
+```
+
+Der Zweig, in dem das `cond` steht, tritt dabei auch nicht ein:
+
+```fuga clean value=9,1,1,2,2
+(let [t (+ (prev t 0) 1)]
+  (if (< t 2) 9
+    (if (= t 9) 0
+      (if (every-when (= t 4) (entered?)) 1 2))))
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  (if (< t 2) 9
+    (cond ((= t 9)                         0)
+          ((every-when (= t 4) (entered?)) 1)
+          :else                            2)))
+```
+
+Wird umgekehrt aus einem `cond` eine Treppe, laufen die Zähler und die Fälle ebenso weiter. Eine Bedingung nach der ersten liegt danach aber in einem Zweig, den es im `cond` nicht gab, und ein neuer Kontext tritt ein ([[ENTER-14]]):
+
+```fuga clean value=2,3,4,5
+(let [t (+ (prev t 0) 1)]
+  (cond ((= t 9) 0)
+        :else    (let [n (if (entered?) 2 (+ (prev n 0) 1))] n)))
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  (if (= t 9)
+    0
+    (let [n (if (entered?) 2 (+ (prev n 0) 1))] n)))
+```
+
+```fuga clean value=1,2,1,2
+(let [t (+ (prev t 0) 1)]
+  (cond ((= t 9)    0)
+        ((entered?) 1)
+        :else       2))
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  (if (= t 9) 0
+    (if (entered?) 1 2)))
+```
+
 Kommt oben ein Fall dazu, rücken die Stellen darunter. Ein Zähler, dessen Name im Körper nur einmal vorkommt, läuft trotzdem weiter ([[SWAP-10]]):
 
 ```fuga clean value=1,2,3,4

@@ -70,6 +70,20 @@ Ist beides falsch, sind es zwei Befunde, denn jede Stelle zählt ([[FIND-05]]). 
   0.5)
 ```
 
+Ebenso, wenn der einzige Fall kein Paar ist oder hinter dem letzten steht: Vor dem letzten steht dann kein Fall:
+
+```fuga finding=E-FORM-03@1,E-FORM-03@2
+(cond
+  (true)
+  :else 2)
+```
+
+```fuga finding=E-FORM-03@1,E-FORM-03@3
+(cond
+  :else 2
+  (true 1))
+```
+
 Ein Teil mit einem Wort ist das Wort mit dem Ausdruck dahinter. `:sonst 0.0` ist kein Paar und nicht der letzte Fall, `:else` ohne Wert auch nicht, und ein zweites `:else 1.0` steht nach dem letzten:
 
 ```fuga finding=E-FORM-03@1,E-FORM-03@3
@@ -128,6 +142,22 @@ Vergisst jemand die Bedingung, steht dort vielleicht eine ganze Form; der Prüfe
 (cond (true 1)
       (let [a 2 b (not a)] a)
       :else 0)
+```
+
+In einem Ablauf steht ein Schritt auch in einem falsch geschriebenen `cond` richtig, wie in einem `if` ([[STEP-03]]):
+
+```fuga finding=E-FORM-03@2
+(sequence
+  (cond (true (stay 1 :for 0.1)))
+  (stay 2))
+```
+
+Tiefer in einer Bedingung steht er auch dort falsch:
+
+```fuga finding=E-ABLAUF-01@3,E-FORM-03@2
+(sequence
+  (cond
+    ((not (wait 1.0)) (nothing))))
 ```
 
 Ein richtig geschriebenes `cond` in einem falschen bleibt eines:

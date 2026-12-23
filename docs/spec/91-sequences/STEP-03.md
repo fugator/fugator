@@ -84,7 +84,7 @@ Was in einem Schritt am falschen Ort steht, prüft `check` trotzdem, und eine Fo
 (repeat None)
 ```
 
-Fehlt dem `if`, dem `when` oder dem `repeat`, in dem er steht, ein Teil, meldet der Prüfer nur das; der Schritt steht dort richtig ([[FIND-09]]):
+Fehlt dem `if`, dem `when` oder dem `repeat`, in dem er steht, ein Teil, meldet der Prüfer nur das; der Schritt steht dort richtig ([[FIND-09]]), ebenso in einem `cond` ([[COND-05]]):
 
 ```fuga finding=E-FORM-02@2
 (let [n (+ (prev n -1) 1)]

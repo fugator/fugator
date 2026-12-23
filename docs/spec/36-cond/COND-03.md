@@ -9,7 +9,7 @@ implementation: "`eval_cond` und `goes_on` in [[36-cond]]; der Prüfer fragt `go
 ---
 # COND-03 Jeder Fall ist ein Kontext
 
-> Jeder Fall eines `cond`, auch der letzte, ist ein Kontext für `(entered?)`; sein umgebender Kontext ist der, in dem das `cond` steht, und den liest auch ein `(entered?)` in einer Bedingung.
+> Jeder Fall eines `cond`, auch der letzte, ist ein Kontext für `(entered?)`; sein umgebender Kontext ist der, in dem das `cond` steht, und den liest auch ein `(entered?)` in einer Bedingung, außer wo ein Ablauf sie rechnet (STEP-37).
 
 S3 des Pakets ([[ADR-0135]], Punkt „Wurzel“). Was ein Kontext ist und wann er eintritt, sagen [[ENTER-01]] und [[ENTER-02]]. Die Fälle liegen nebeneinander wie die Zweige eines `match` ([[ENTER-16]]): Kommt einer dran, der gerade nicht dran war, tritt er ein, gleich ob vorher ein Fall über ihm oder einer unter ihm galt. Szene 2 zählt ihre Bilder und beginnt bei `(entered?)` mit 1. Die Show springt 2, 2, 1, 2, 3, 2:
 
@@ -82,6 +82,34 @@ Ebenso im Fall eines anderen `cond`; hier gilt in Tick 2, in dem er eintritt, de
         :else    (cond ((= t 2)    10)
                        ((entered?) 20)
                        :else       30)))
+```
+
+Geht ein Ablauf durch das `cond`, ist jede Bedingung, zu der er kommt, für `(entered?)` ein eigener Kontext wie die eines `if` ([[STEP-37]]), und er tritt jedes Mal ein. Steht das `cond` in einem Schritt, liest die Bedingung den Kontext dieses Schritts; er tritt ein, wenn der Schritt beginnt:
+
+```fuga clean value=1,1,1
+(sequence
+  (repeat
+    (cond (false      (stay 0 :for 0.0))
+          ((entered?) (stay 1 :for 0.0))
+          :else       (stay 2 :for 0.0))))
+```
+
+```fuga clean value=1,2,2,1,2,2
+(sequence (repeat (stay (cond (false 0) ((entered?) 1) :else 2) :for 0.05)))
+```
+
+Auch die Rate von `(entered?)` ([[INCR-38]]) hängt in einer Bedingung nicht an den Bedingungen davor, in einem Fall schon:
+
+```fuga clean value=0,0
+(cond ((< (seconds now) 1.0)        0)
+      ((< 0 (count [(entered?)])) 1)
+      :else                       2)
+```
+
+```fuga finding=W-KOSTEN-02@2,W-KOSTEN-02@2 value=0,0
+(cond ((< (seconds now) 1.0) 0)
+      (true                  (count [(entered?)]))
+      :else                  2)
 ```
 
 Deshalb darf ein `(entered?)` in einer Bedingung im Startwert eines `prev` stehen; in einem Fall ist es dort ein eigener Zweig und ein Fehler ([[ENTER-09]]):
