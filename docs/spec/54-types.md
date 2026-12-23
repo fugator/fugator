@@ -23,7 +23,7 @@ from dataclasses import replace
 class Var:
     """A type that is not known yet."""
     line: int
-    number: object            # only Int or Float may stand for it: a number literal without a point, an operand of + - * / <; LENT where only the type of the name says so
+    number: bool              # only Int or Float may stand for it: a number literal without a point, an operand of + - * / <
     use: object = None        # for a use of a name before the name has its type, the Binding; its meaning comes when the uses meet (TYPE-02)
     to: object = None         # the type it stands for, once known
     of: object = None         # at a use of a name, the type in the type of the name that this one is a copy of (copied)
@@ -41,7 +41,6 @@ class Con:
 
 INT, FLOAT, BOOL, STRING, KEYWORD, UNIT_TYPE, ID = (Con(n) for n in ('Int', 'Float', 'Bool', 'String', 'Keyword', 'Unit', 'Id'))
 ANY = Con('?')                # a hole, or what only the library knows: it fits every type and fixes none
-LENT = 'lent'                 # a number so far only because the type of its name is one
 WAITS = 'waits'               # what comes of a type that is not known yet, such as its element: where nothing fixes that one, it alone is E-TYP-01
 LEFT_OPEN = ('empty', 'call', 'parameter')    # at which of them E-TYP-01 stands, the first kind first (TYPE-29)
 
@@ -78,7 +77,7 @@ def copied(typ, copies):
     """The type of a name for one of its uses: what is open in it is open here for itself until the uses meet (TYPE-02)."""
     typ = resolved(typ)
     if isinstance(typ, Var):
-        return copies.setdefault(typ, Var(typ.line, typ.number and LENT, of=typ))
+        return copies.setdefault(typ, Var(typ.line, typ.number, of=typ))
     return Con(typ.name, tuple(copied(a, copies) for a in typ.args), typ.raster)
 
 
@@ -106,7 +105,7 @@ def joined(a, b, trail, holes):
         a, b = b, a                                       # the variable first
     if isinstance(a, Var):
         if isinstance(b, Var) and a.number:
-            bind(b, 'number', True if True in (a.number, b.number) else LENT, trail)    # what a stands for may only be a number too (NUM-08)
+            bind(b, 'number', True, trail)                # what a stands for may only be a number too (NUM-08)
         if occurs(a, b) or a.number and not isinstance(b, Var) and b not in (INT, FLOAT, ANY):
             return False
         bind(a, 'to', b, trail)

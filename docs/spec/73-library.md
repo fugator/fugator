@@ -313,9 +313,9 @@ def own_result(sig, node, t):
 def pair_type(head, a, b, node, t):
     """The type of (head a b) for + - * / (W2): with numbers alone as chapter 20 says (NUM-05 to NUM-08); where a
     type of the library stands, as the library's table says, and what is not in it is E-TYP-09; a type nothing has fixed
-    waits until it is known, for it may be a number or a type of the library. Beside a type in no row of the table it
-    is wrong whatever it becomes (FN-09), and the checker says so as with numbers alone. A type of the program stands in
-    the rows the program itself writes (84-own-signs)."""
+    waits until it is known, for it may be a number or a type of the library; beside a type in no row of the table it
+    is wrong whatever it becomes (waiting_type). A type of the program stands in the rows the program itself writes
+    (84-own-signs)."""
     A, B = seen(a, t), seen(b, t)
     if ANY in (A, B):
         return ANY
@@ -323,12 +323,11 @@ def pair_type(head, a, b, node, t):
     if own is not None:
         return own
     if plain(A) or plain(B):
-        if in_a_row(head, 0, A, 2, t) and in_a_row(head, 1, B, 2, t):
-            return waiting_type(node, t, (a, b), lambda: pair_type(head, a, b, node, t), lambda k, typ: in_a_row(head, k, typ, 2, t),
-                                [own_result(sig, node, t) for sig in own_signatures(head, 2, t)])
-    elif from_library(A) or from_library(B):
+        return waiting_type(node, t, (a, b), lambda: pair_type(head, a, b, node, t), lambda k, typ: in_a_row(head, k, typ, 2, t),
+                            [own_result(sig, node, t) for sig in own_signatures(head, 2, t)])
+    if from_library(A) or from_library(B):
         return in_table(head, a, b, node, t)
-    if not all([t.expect(t.var(node.line, number=True), x, argument(node, k), head) for k, x in enumerate((a, b)) if not plain(seen(x, t))]):
+    if not all([t.expect(t.var(node.line, number=True), x, argument(node, k), head) for k, x in enumerate((a, b))]):
         t.give_up(a, b)
         return ANY
     t.expect(a, b, argument(node, 1), head)               # two numbers of one type (NUM-05)
