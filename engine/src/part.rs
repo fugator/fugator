@@ -4,7 +4,7 @@
 //! The engine meets parts in the order of reading (`scope.rs`): the first node of the tree whose
 //! part it lacks names the reason. The parts it has are the leaves that are values, the calls of
 //! the eight operators, `let`, `do`, the names they bind, `if`, `prev`, `reset-when`,
-//! `every-when`, `every`, `pulse-every` and `(entered?)`.
+//! `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls, and `|>`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
@@ -18,7 +18,6 @@ pub(crate) const HOLES: &str = "holes";
 /// `prev` with more than its expression and start value: a rewrite (box `rewrites` of
 /// `40-state`).
 pub(crate) const REWRITES: &str = "rewrites";
-const DEFINITIONS: &str = "fn and defop";
 pub(crate) const COLLECTIONS: &str = "collections";
 const STORED: &str = "stored";
 /// A block with lines `;; ===`: versions of a program and their runs (ADR-0076).
@@ -38,7 +37,6 @@ pub(crate) const UNKNOWN: &str = "unknown name";
 /// The part a name brings that no `let` binds, at the head of a call or as a value.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
-        "fn" | "defop" | "|>" => DEFINITIONS,
         "for-each" => "for-each",
         "defrecord" | "defenum" | "with" => "records",
         "match" => "match",
@@ -57,7 +55,8 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         "module" | "use" => MODULES,
         "Pen" | "Trigger" | "fired?" => SOURCES,
         // A core form, or a name of the library, without a call: no value the rules give.
-        "reset-when" | "every-when" | "every" | "pulse-every" | "entered?" => LIBRARY,
+        "reset-when" | "every-when" | "every" | "pulse-every" | "entered?" | "fn" | "defop"
+        | "|>" => LIBRARY,
         "or" | "and" | ">" | ">=" | "<=" | "min" | "max" | "clamp" | "abs" | "fract" | "round"
         | "ceil" | "floor" | "sqrt" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "rgb" | "rgba" | "vec2" | "vec3" | "ivec2" | "ivec3" | "dot" | "length"
