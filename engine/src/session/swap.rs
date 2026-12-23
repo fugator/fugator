@@ -11,7 +11,6 @@ use crate::compute::{Carried, Side, carried, ended};
 use crate::part::FAULT;
 use crate::port::Owner;
 use crate::scope::Role;
-use crate::source::Script;
 
 impl<'v> Version<'v> {
     pub(super) fn side(&'v self) -> Side<'v> {
@@ -66,7 +65,7 @@ impl<'v> Session<'v> {
     pub(super) fn swapped(self, to: &'v Version<'v>, confirm: bool) -> Result<Self, &'static str> {
         let sides = [self.version.side(), to.side()];
         self.post.fits(sides)?;
-        let mut session = Session::begin(to, self.number, self.now(), &Script::default(), true)?;
+        let mut session = Session::begin(to, self.number, self.now(), Vec::new(), true)?;
         let (mut lost, mut doubtful, mut unseen) = (false, false, false);
         session.gone.clone_from(&self.gone);
         for before in &self.running {
