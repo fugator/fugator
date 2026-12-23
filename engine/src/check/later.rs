@@ -86,7 +86,7 @@ pub(super) enum Later {
     },
     /// A single word in a pattern over a value of this type.
     Word { of: Type, leaf: usize },
-    /// The `match` over a value of this type.
+    /// The `match` or the `xfade` over a value of this type.
     Matched { of: Type, id: usize },
     /// The type variables of an operator stand for these types at its use at `id`, whose arguments
     /// `fit`.
@@ -115,7 +115,7 @@ pub(super) enum Later {
         result: Type,
         line: u32,
     },
-    /// The type `mix` asks for `Lerp`, and whether a parameter of a `fn` stands for one of its
+    /// The type `mix` or an `xfade` asks for `Lerp`, and whether a parameter of a `fn` stands for one of its
     /// values.
     Lerp {
         of: Type,

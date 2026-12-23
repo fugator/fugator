@@ -94,8 +94,8 @@ impl<'t> Checker<'t, '_> {
         }
     }
 
-    /// A value where a definition names its type.
-    fn part(&mut self, line: u32, value: usize, declared: &Declared) {
+    /// A value where a definition or a rule names its type.
+    pub(super) fn part(&mut self, line: u32, value: usize, declared: &Declared) {
         let of = self.known[value];
         let same_line = self.in_line(line, [value].into_iter());
         self.follows(of, declared);

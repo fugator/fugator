@@ -42,6 +42,7 @@ mod collections;
 mod defop;
 mod each;
 mod effect;
+mod fade;
 mod function;
 mod identity;
 mod instances;
@@ -71,6 +72,7 @@ use crate::{Effect, Value};
 use cells::Key;
 use collections::{EXPRESSION, Loop, empty_lists};
 use effect::Act;
+use fade::Share;
 use function::Applied;
 use instances::{Frame, Lanes, TOP};
 
@@ -137,6 +139,8 @@ struct Walk<'t, 'a, 'r> {
     runs: BTreeMap<Key, Vec<bool>>,
     /// For a `match`, each branch that lanes take, and these lanes.
     taken: BTreeMap<Key, Vec<(usize, Vec<bool>)>>,
+    /// For an `xfade`, each branch that runs, in the order of the text.
+    shares: BTreeMap<Key, Vec<Share>>,
     /// For a branch, the lanes that enter it in this tick (ENTER-01).
     entering: BTreeMap<Key, Vec<bool>>,
     /// For an `every-when` that runs, the lanes whose context was entered since its last run
@@ -197,6 +201,7 @@ pub(crate) fn tick(
         begun: BTreeMap::new(),
         runs: BTreeMap::new(),
         taken: BTreeMap::new(),
+        shares: BTreeMap::new(),
         entering: BTreeMap::new(),
         since: BTreeMap::new(),
         lengths: BTreeMap::new(),
@@ -325,7 +330,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// What a node does once its condition or its arguments are computed, before anything else in
     /// it: an `if` sets the bits of its branches, a `match` gives the names of its patterns their
-    /// values, a `reset-when` takes state away, an `every-when` decides whether its body runs, a call
+    /// values, an `xfade` does both, a `reset-when` takes state away, an `every-when` decides whether its body runs, a call
     /// makes its instance. In each lane once in the tick.
     fn begin(&mut self, at: Key, active: &[bool]) -> Result<(), &'static str> {
         match self.loops.get(&at) {
@@ -349,6 +354,12 @@ impl<'t> Walk<'t, '_, '_> {
                 otherwise,
             } => self.begin_if(at, *condition, [*then, *otherwise], active),
             Role::Match { value, branches } => self.begin_match(at, *value, branches, active),
+            Role::Fade {
+                value,
+                time,
+                resets,
+                branches,
+            } => self.begin_fade(at, (*value, *time), *resets, branches, active)?,
             Role::ResetWhen { condition, body } => {
                 self.begin_reset_when(at, *condition, body, active)
             }
@@ -388,7 +399,7 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// What the node needs before it can be computed under these lanes, as far as that can be said
-    /// by now: the branches of an `if` or a `match` and the body of a `reset-when` or `every-when`
+    /// by now: the branches of an `if`, a `match` or an `xfade` and the body of a `reset-when` or `every-when`
     /// once its condition is computed, and the body of a call once its arguments are.
     fn needs(&self, at: Key, active: &[bool]) -> Vec<Task> {
         let (instance, id) = at;
@@ -404,6 +415,7 @@ impl<'t> Walk<'t, '_, '_> {
                 otherwise,
             } => self.needs_of_if(at, *condition, [*then, *otherwise], active),
             Role::Match { value, .. } => self.needs_of_match(at, *value, active),
+            Role::Fade { value, time, .. } => self.needs_of_fade(at, (*value, *time), active),
             Role::Prev { target, start } => self.needs_of_prev(at, *target, *start, active),
             Role::ResetWhen { condition, body } => {
                 self.needs_of_reset_when(at, *condition, body, active)
@@ -477,6 +489,7 @@ impl<'t> Walk<'t, '_, '_> {
                 self.more_elements(column.data.entries(false))?;
                 column
             }
+            Role::Fade { .. } => self.compute_fade(at, active)?,
             Role::Prev { target, start } => {
                 let column = self.compute_prev(at, *target, *start, &active)?;
                 // Also what its cell has gathered in the ticks before.

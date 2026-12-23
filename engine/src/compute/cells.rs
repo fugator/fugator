@@ -55,6 +55,22 @@ pub(super) struct Branch {
     pub(super) known: bool,
 }
 
+/// What the operator behind the `:time` of an `xfade` keeps of one case: its last value and its
+/// weight (FADE-33, FADE-35). The lanes of the value that are active are those that have the case.
+#[derive(Clone, Debug)]
+pub(super) struct Fading {
+    pub(super) case: usize,
+    pub(super) value: Column,
+    pub(super) weight: Vec<f32>,
+}
+
+impl Fading {
+    /// Whether any lane has the case.
+    pub(super) fn is_any(&self) -> bool {
+        self.value.active.contains(&true)
+    }
+}
+
 /// An `every-when` whose body runs once more although its condition may not hold: a swap has
 /// changed it (EVERY-16).
 #[derive(Clone, Debug)]
@@ -79,8 +95,10 @@ pub(crate) struct Cells {
     pub(super) counts: BTreeMap<Key, Vec<u64>>,
     /// For each `every-when` the show time since its last run (EVERY-07).
     pub(super) sums: BTreeMap<Key, Vec<i128>>,
-    /// The bit of each branch of an `if` (ENTER-04).
+    /// The bit of each branch of an `if` or an `xfade` (ENTER-04).
     pub(super) branches: BTreeMap<Key, Vec<Branch>>,
+    /// For each `xfade` with a `:time` the cases that have a weight, in the order of the enum.
+    pub(super) fades: BTreeMap<Key, Vec<Fading>>,
     /// For a context and an `every-when` in it, how often the context was entered up to the last
     /// run of the body (ENTER-08); at the place of the context, so a reset around it takes it
     /// away (ENTER-06) and one inside it does not (ENTER-07).
@@ -241,8 +259,12 @@ impl Cells {
             for (_, sums) in self.sums.range_mut(range.clone()) {
                 sums.resize(lanes, 0);
             }
-            for (_, bits) in self.branches.range_mut(range) {
+            for (_, bits) in self.branches.range_mut(range.clone()) {
                 bits.resize(lanes, Branch::default());
+            }
+            for fading in self.fades.range_mut(range).flat_map(|(_, of)| of) {
+                fading.value.grow(lanes);
+                fading.weight.resize(lanes, 0.0);
             }
             let contexts = ((instance, 0), (0, 0))..((instance + 1, 0), (0, 0));
             for (_, seen) in self.seen.range_mut(contexts) {
@@ -272,11 +294,16 @@ impl Cells {
                 }
             }
         }
-        clear(&mut self.values, range.clone(), |column| {
+        let rest = |column: &mut Column| {
             for (active, &gone) in column.active.iter_mut().zip(lanes) {
                 *active &= !gone;
             }
             column.active.contains(&true)
+        };
+        clear(&mut self.values, range.clone(), rest);
+        clear(&mut self.fades, range.clone(), |cases| {
+            cases.retain_mut(|of| rest(&mut of.value));
+            !cases.is_empty()
         });
         // Where one lane goes on, the others begin with what a place without state has.
         let some_go_on = lanes.contains(&false);

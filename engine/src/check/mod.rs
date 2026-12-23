@@ -324,6 +324,8 @@ struct Checker<'t, 'a> {
     with_a_number: BTreeSet<usize>,
     /// The groups of numbers without a type yet that did not fit a pattern.
     refused: HashSet<usize>,
+    /// The type that the patterns of each `xfade` have together.
+    cases_of_fades: HashMap<usize, Type>,
     /// Whether an operator was passed over because an argument has no type.
     passed_over: bool,
     /// Whether there was a list that says nothing of the type of its elements.
@@ -385,6 +387,7 @@ fn check_with(
         fixed_by_a_cell: false,
         with_a_number: BTreeSet::new(),
         refused: HashSet::new(),
+        cases_of_fades: HashMap::new(),
         passed_over: false,
         empty: false,
         beside: Vec::new(),
@@ -469,7 +472,24 @@ impl Checker<'_, '_> {
                 otherwise,
             } => self.check_if(id, [*condition, *then, *otherwise]),
             Role::Match { value, branches } => self.check_match(id, *value, branches),
-            Role::Branch { value, pattern, .. } => self.check_pattern(*value, *pattern),
+            Role::Fade {
+                value,
+                time,
+                branches,
+                ..
+            } => self.check_fade(id, *value, *time, branches),
+            Role::Branch {
+                value,
+                pattern,
+                fade,
+                ..
+            } => {
+                let whole = match fade {
+                    None => self.known[*value],
+                    Some(fade) => self.cases_of(*fade),
+                };
+                self.check_pattern(whole, *pattern)
+            }
             Role::Prev { target, start } => self.check_prev(id, *target, *start),
             Role::ResetWhen { condition, body } => self.check_renewing(id, false, *condition, body),
             Role::EveryWhen {

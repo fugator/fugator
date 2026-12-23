@@ -7,6 +7,7 @@
 //! call and each `for-each` around the `send`, from outside, and which of its elements sends.
 
 use std::cmp::Reverse;
+use std::ops::Range;
 
 use super::Walk;
 use super::cells::Key;
@@ -68,6 +69,23 @@ impl Walk<'_, '_, '_> {
             place.reverse();
         }
         places
+    }
+
+    /// Whether an effect of this tick comes from these nodes, which stand in the node `at`, in this
+    /// lane.
+    pub(super) fn acts_in(&self, at: Key, nodes: Range<usize>, lanes: &[bool]) -> bool {
+        if self.acts.is_empty() {
+            return false;
+        }
+        let places = self.places(at, lanes.len()).into_iter().zip(lanes);
+        let mut places = places.filter(|&(_, &on)| on).map(|(place, _)| place);
+        places.any(|place| {
+            let around = &place[..place.len() - 1];
+            self.acts.iter().any(|act| {
+                let inside = act.place.strip_prefix(around).and_then(<[_]>::first);
+                inside.is_some_and(|(_, Reverse(node), _)| nodes.contains(node))
+            })
+        })
     }
 
     pub(super) fn compute_nothing(&self, active: Vec<bool>) -> Column {

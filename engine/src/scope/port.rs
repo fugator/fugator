@@ -590,9 +590,9 @@ pub(super) fn is_free(
     of: usize,
 ) -> Result<bool, &'static str> {
     let has_state = |node: usize| match scoped.roles[node] {
-        Role::Prev { .. } | Role::EveryWhen { .. } | Role::Pulse(_) => true,
+        Role::Prev { .. } | Role::EveryWhen { .. } => true,
         Role::Call { defop, .. } => scoped.defops[defop].stateful,
-        _ => false,
+        ref role => role.cells() > 0,
     };
     let mut free = !(of..scoped.ends[of]).any(has_state);
     let inside = paths.reached(&[of]);

@@ -27,7 +27,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use super::cells::{Cells, Forced, Key};
+use super::cells::{Cells, Fading, Forced, Key};
 use super::instances::TOP;
 use super::renew::OUTERMOST;
 use crate::check::{Checked, Written};
@@ -211,13 +211,16 @@ fn reaching(scoped: &Scoped, by_name: bool, wanted: impl Fn(&Role) -> bool) -> V
 fn has_a_cell(role: &Role) -> bool {
     matches!(
         role,
-        Role::Prev { .. } | Role::EveryWhen { .. } | Role::Pulse(_) | Role::Entered { .. }
-    )
+        Role::Prev { .. } | Role::EveryWhen { .. } | Role::Entered { .. }
+    ) || role.cells() > 0
 }
 
 /// Whether the model keeps a bit there.
 fn has_a_bit(role: &Role) -> bool {
-    matches!(role, Role::If { .. } | Role::ForEach { .. })
+    matches!(
+        role,
+        Role::If { .. } | Role::Fade { .. } | Role::ForEach { .. }
+    )
 }
 
 /// The code of a node, however it is laid out, and which of its brackets a `|>` writes.
@@ -700,7 +703,7 @@ impl<'v> Swap<'v, '_> {
                 self.changed(pair, [node, found], &column.active)?;
             }
         }
-        for (&(_, node), counts) in cells.counts.range(range) {
+        for (&(_, node), counts) in cells.counts.range(range.clone()) {
             if counts.iter().all(|&count| count == 0) {
                 continue;
             }
@@ -710,6 +713,29 @@ impl<'v> Swap<'v, '_> {
                 }
                 None => self.lost = true,
             }
+        }
+        for (&(_, node), entries) in cells.fades.range(range) {
+            if !entries.iter().any(Fading::is_any) {
+                continue;
+            }
+            let Some(found) = self.found_form(pair, node)? else {
+                self.lost = true;
+                continue;
+            };
+            let value = |side: usize, node: usize| match self.sides[side].scoped.roles[node] {
+                Role::Fade { value, time, .. } => (value, time.is_some()),
+                _ => unreachable!("an xfade"),
+            };
+            let ((old, _), (new, goes_on)) = (value(OLD, node), value(NEW, found));
+            // An `xfade` without a `:time` holds nothing, and the model does not see that the cases
+            // that this one holds are those of another enum.
+            if !goes_on {
+                continue;
+            }
+            if !same_type(self.sides, [old, new], pair.varied)? {
+                return Err(FAULT);
+            }
+            self.to.fades.insert((to, found), entries.clone());
         }
         Ok(())
     }
@@ -794,6 +820,9 @@ impl<'v> Swap<'v, '_> {
                 && self.sides[OLD].tree.leaf(node).is_some();
             if is_head || !bits.iter().any(|bit| bit.known) {
                 continue;
+            }
+            if self.is_of_an_xfade(node) {
+                return Err(UNCLEAR);
             }
             let Some(found) = self.found_branch(pair, node)? else {
                 self.lost = true;
@@ -1030,6 +1059,9 @@ impl<'v> Swap<'v, '_> {
                 if matches!(role, Role::Call { defop, .. } if self.bits[*defop]) {
                     self.doubtful = true;
                 }
+                if self.is_of_an_xfade(node) {
+                    return Err(FAULT);
+                }
                 let found = if place.part == Part::Branch && !self.is_of_a_match(node) {
                     self.found_branch_of(codes, node)
                 } else if let Role::ForEach { .. } = role {
@@ -1066,7 +1098,14 @@ impl<'v> Swap<'v, '_> {
     }
 
     fn is_of_a_match(&self, node: usize) -> bool {
-        matches!(self.sides[OLD].scoped.roles[node], Role::Branch { .. })
+        let role = &self.sides[OLD].scoped.roles[node];
+        matches!(role, Role::Branch { fade: None, .. })
+    }
+
+    /// Whether it is a branch of an `xfade`: which place its bit has, no rule says (NR-60).
+    fn is_of_an_xfade(&self, node: usize) -> bool {
+        let role = &self.sides[OLD].scoped.roles[node];
+        matches!(role, Role::Branch { fade: Some(_), .. })
     }
 
     /// What each `every-when` has seen of the entries of its context goes with both (ENTER-13).
@@ -1098,6 +1137,7 @@ impl Cells {
             let mut values = self.values.range(range.clone());
             if values.any(|(at, of)| of.active.contains(&true) && !names.contains(&at.1))
                 || (self.counts.range(range.clone())).any(|(_, of)| of.iter().any(|&n| n > 0))
+                || (self.fades.range(range.clone())).any(|(_, of)| of.iter().any(Fading::is_any))
                 || (self.branches.range(range)).any(|(_, of)| of.iter().any(|bit| bit.known))
             {
                 return true;

@@ -91,15 +91,23 @@ impl Checker<'_, '_> {
         let bindings = self.scoped.bindings.iter().map(|of| of.expression);
         let roles = self.scoped.roles.iter().enumerate();
         let unnamed = roles.filter(|(_, role)| {
-            matches!(
-                role,
-                Role::Prev { .. } | Role::EveryWhen { .. } | Role::Pulse(_)
-            )
+            matches!(role, Role::Prev { .. } | Role::EveryWhen { .. }) || role.cells() > 0
+        });
+        // The enum whose cases an `xfade` keeps.
+        let roles = self.scoped.roles.iter();
+        let faded = roles.filter_map(|role| match role {
+            Role::Fade {
+                value,
+                time: Some(_),
+                ..
+            } => Some(*value),
+            _ => None,
         });
         let outputs = self.scoped.outside.outputs.iter();
         let sent = outputs.filter_map(|output| output.first);
         let nodes: Vec<usize> = bindings
             .chain(unnamed.map(|(node, _)| node))
+            .chain(faded)
             .chain(sent)
             .collect();
         let mut out = HashMap::new();

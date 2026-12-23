@@ -161,7 +161,7 @@ impl Checker<'_, '_> {
         Type::Number(self.numbers.group(Some(kind)))
     }
 
-    fn is_float(&mut self, of: Type) -> bool {
+    pub(super) fn is_float(&mut self, of: Type) -> bool {
         matches!(self.types.now(of), Type::Number(g) if self.numbers.kind(g) == Some(Number::Float))
     }
 
@@ -422,14 +422,7 @@ impl Checker<'_, '_> {
             }
         }
         if self.of_one_type(line, &args[..2], (&anchors[..2], &nodes[..2])) {
-            // What stands around the call may still make them a `Float`.
-            self.library.mixes_literals |= matches!(self.types.now(args[0]),
-                Type::Number(group) if self.numbers.kind(group).is_none());
-            self.later.push(Later::Lerp {
-                of: args[0],
-                of_a_parameter,
-                line,
-            });
+            self.needs_lerp(args[0], of_a_parameter, line);
             return Given::Typed(args[0]);
         }
         // Whether a type that is missing `Lerp` is a second finding here, no rule says.
@@ -437,6 +430,19 @@ impl Checker<'_, '_> {
             self.unstated(NUMBER_OF_FINDINGS);
         }
         Given::Spoiled(Some(args[0]))
+    }
+
+    /// The call or the `xfade` in this line needs `Lerp` for values of this type, one of them perhaps
+    /// that of a parameter of a `fn`.
+    pub(super) fn needs_lerp(&mut self, of: Type, of_a_parameter: bool, line: u32) {
+        // What stands around it may still make them a `Float`.
+        self.library.mixes_literals |= matches!(self.types.now(of),
+            Type::Number(group) if self.numbers.kind(group).is_none());
+        self.later.push(Later::Lerp {
+            of,
+            of_a_parameter,
+            line,
+        });
     }
 
     /// A call that waited for the type of its argument, once that is known; whether it is.

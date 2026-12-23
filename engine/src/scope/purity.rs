@@ -117,7 +117,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                         target: Target::Given(_),
                         ..
                     } => {}
-                    Role::Prev { .. } | Role::EveryWhen { .. } | Role::Pulse(_) => cells = true,
+                    Role::Prev { .. } | Role::EveryWhen { .. } => cells = true,
+                    ref role if role.cells() > 0 => cells = true,
                     Role::Fn { branch, .. } => around.push((node, branch.or(outside))),
                     // DEFOP-19: in an own branch it is state, also behind a `fn` (FN-02).
                     Role::Entered { branch, .. } => {
@@ -335,7 +336,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                         true
                     }
                     Role::Prev { target, .. } => !matches!(target, Target::Given(_)),
-                    Role::Pulse(_) => true,
                     Role::Fn { branch, .. } => {
                         around.push((node, branch.or(outside)));
                         false
@@ -373,7 +373,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                     }
                     _ => false,
                 };
-                if impure {
+                // An `xfade` can hold two cells.
+                for _ in 0..usize::from(impure) + self.out.roles[node].cells() {
                     let line = self.line(node);
                     found.extend(defop.pure.then_some(("E-REIN-06", line)));
                     found.extend(recursive.then_some(("E-REKURSION-01", line)));

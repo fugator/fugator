@@ -100,6 +100,14 @@ fn slower(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Option<usize>> {
 /// What only the whole program shows: where the model stops for the time (box `rates`), and the
 /// hint of FN-19 at each call that has none of FN-17 (`hinted`, which takes these up, too).
 pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &mut HashSet<usize>) {
+    // How far an `xfade` goes in a tick rests on the length of that tick, too (FADE-31).
+    if scoped
+        .roles
+        .iter()
+        .any(|role| matches!(role, Role::Moment(_) | Role::Fade { time: Some(_), .. }))
+    {
+        scoped.slower = slower(tree, scoped);
+    }
     let read = |role: &Role| matches!(role, Role::Moment(_));
     let reads = scoped.roles.iter().any(read);
     if !reads && !identity::changes(tree) {
@@ -123,7 +131,6 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &mut HashSet<usi
     if !reads {
         return;
     }
-    scoped.slower = slower(tree, scoped);
     let slower = &scoped.slower;
     // For each node in the body of a `fn` or a `defop`, whether it reads the length of a tick where
     // that `fn` or `defop` stands: outside the bodies of the `every-when` in it.

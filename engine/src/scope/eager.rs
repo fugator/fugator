@@ -60,9 +60,10 @@ pub(super) fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
                 ..
             }
             | Role::EveryWhen { .. }
-            | Role::Pulse(_)
             | Role::Send { .. }
             | Role::Save { .. } => usize::MAX,
+            ref role if role.cells() > 0 => usize::MAX,
+            Role::Fade { ref branches, .. } if branches.iter().any(|&k| watched[k]) => usize::MAX,
             Role::Prev {
                 target: Target::Name(used),
                 ..
@@ -147,6 +148,11 @@ fn through_calls(scoped: &Scoped, eager: &mut [bool]) {
             Role::If {
                 then, otherwise, ..
             } => ends[*then] = scoped.ends[*otherwise],
+            Role::Fade { branches, .. } => {
+                for &branch in branches {
+                    ends[branch] = scoped.ends[branch];
+                }
+            }
             Role::ForEach { body, .. }
             | Role::EveryWhen { body, .. }
             | Role::ResetWhen { body, .. } => {

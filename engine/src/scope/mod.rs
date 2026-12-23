@@ -13,7 +13,7 @@
 //! - [`collections`]: lists, pools and the operations over collections (`64-collections`);
 //! - [`interface`]: interfaces, their instances and `derive` (`59-interfaces`);
 //! - [`record`]: records and enums, what builds a value of one, and `with` (`56-records`);
-//! - [`matching`]: `match` and its patterns (`58-match`);
+//! - [`matching`]: `match`, its patterns (`58-match`) and `xfade` (`63-transitions`);
 //! - [`modules`]: `module`, `use` and the names a module does not see (`70-modules`);
 //! - [`purity`]: where state arises over the calls (`53-purity`);
 //! - [`effect`]: `send`, `emit`, `output`, `(nothing)` and `when` (`62-effects`);
@@ -270,12 +270,21 @@ pub(crate) enum Role {
     },
     /// A `match` (MATCH-09): the value, and the brackets of its branches.
     Match { value: usize, branches: Vec<usize> },
-    /// The bracket of a branch of a `match`, the form that binds the names of its pattern: the
-    /// value that is matched, the pattern and the expression.
+    /// An `xfade` (FADE-22): the value of the enum that gives the weights, the expression after
+    /// `:time`, whether it says `:inactive :reset`, and the brackets of its branches.
+    Fade {
+        value: usize,
+        time: Option<usize>,
+        resets: bool,
+        branches: Vec<usize>,
+    },
+    /// The bracket of a branch of a `match` or of an `xfade`, the form that binds the names of its
+    /// pattern: the value that is matched, the pattern, the expression, and that `xfade`.
     Branch {
         value: usize,
         pattern: usize,
         expression: usize,
+        fade: Option<usize>,
     },
     /// A name in a pattern, the expression of its binding (MATCH-02).
     Caught,
@@ -343,6 +352,16 @@ impl Role {
         matches!(self, Role::Record { .. } | Role::Case { .. })
     }
 
+    /// How many cells of its own a form of the library has, which no `prev` of the text shows
+    /// (EVERY-14, FADE-30).
+    pub(crate) fn cells(&self) -> usize {
+        match self {
+            Role::Pulse(_) => 1,
+            Role::Fade { time, resets, .. } => usize::from(time.is_some()) + usize::from(*resets),
+            _ => 0,
+        }
+    }
+
     /// Whether it is a list, or goes over a collection: none of these is small (INCR-17).
     fn is_over_a_collection(&self) -> bool {
         matches!(
@@ -376,7 +395,7 @@ pub(crate) struct Binding {
     /// The leaf of the name.
     pub(crate) name: usize,
     /// Its `let`, the `fn` or `defop` whose parameter it is, the `for-each` whose binder, or the branch
-    /// of a `match` whose pattern it stands in.
+    /// of a `match` or an `xfade` whose pattern it stands in.
     form: usize,
     /// A `prev` looks back at it: it has a cell.
     pub(crate) looked: bool,
@@ -511,7 +530,7 @@ impl Scoped {
         // The nodes are in reading order: where the outermost branch around a node ends.
         let mut end = 0;
         self.roles.iter().enumerate().any(|(node, role)| {
-            if matches!(role, Role::Branch { .. }) {
+            if matches!(role, Role::Branch { fade: None, .. }) {
                 end = end.max(self.ends[node]);
             }
             node < end && wanted(role)
@@ -554,7 +573,7 @@ struct Context {
     owner: Option<usize>,
     enclosing: Option<usize>,
     under_prev: bool,
-    /// The innermost branch of an `if` around.
+    /// The innermost branch of an `if` or an `xfade` around.
     branch: Option<usize>,
     /// The innermost `every-when` inside that branch in whose body the walk is.
     reader: Option<usize>,
@@ -571,8 +590,9 @@ enum Step {
     Leave(usize),
     /// A method of an instance.
     Method(usize),
-    /// A branch of a `match`: its bracket, the value and the context of the `match`.
-    Branch(usize, usize, Context),
+    /// A branch of a `match` or an `xfade`: its bracket, the value, the context of the form, and
+    /// that `xfade`.
+    Branch(usize, usize, Context, Option<usize>),
     /// The expressions of this many pairs of a `let` are behind.
     Ready(usize, usize),
     Body(usize),
@@ -676,8 +696,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Step::Enter(node, context) => self.enter(node, context)?,
                 Step::Leave(node) => self.out.order.push(node),
                 Step::Method(node) => self.operator(node),
-                Step::Branch(node, value, context) => {
-                    self.branch_of_a_match(node, value, context)?
+                Step::Branch(node, value, context, fade) => {
+                    self.branch_of_a_match(node, value, context, fade)?
                 }
                 Step::Ready(frame, pairs) => self.frames[frame].ready = pairs,
                 Step::Body(frame) => self.frames[frame].in_body = true,
@@ -801,6 +821,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             "match" => {
                 self.match_form(node, children, context);
+                Ok(())
+            }
+            "xfade" => {
+                self.fade_form(node, children, context);
                 Ok(())
             }
             "prev" => self.state_form(node, children, context),
@@ -1056,7 +1080,8 @@ pub(crate) fn resolve(tree: &Tree<'_>, modules: &Modules) -> Result<Scoped, &'st
             Role::Call { .. } | Role::Fn { .. } | Role::Bare { .. } | Role::Apply(_)
         )
     });
-    if called {
+    let resets = |role: &Role| matches!(role, Role::Fade { resets: true, .. });
+    if called || walk.out.roles.iter().any(resets) {
         calls::add(tree, &mut walk.out);
     } else {
         hints::add(tree, &mut walk.out);

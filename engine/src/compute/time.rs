@@ -23,7 +23,7 @@ impl Walk<'_, '_, '_> {
     }
 
     /// `tick-dt` at a node in each lane.
-    fn length(&self, instance: usize, node: usize) -> Vec<i128> {
+    pub(super) fn length(&self, instance: usize, node: usize) -> Vec<i128> {
         match self.slower(instance, node) {
             Some((every, lanes)) => over(&self.lengths[&every], &lanes),
             None => vec![self.turn.tick_dt(); self.frames[&instance].lanes()],

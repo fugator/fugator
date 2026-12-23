@@ -290,6 +290,11 @@ impl<'s> Program<'s> {
                 {
                     return true;
                 }
+                if matches!(self.scoped.roles[up], Role::Branch { expression, fade: Some(_), .. }
+                    if at == expression)
+                {
+                    return true;
+                }
                 if let Role::ForEach { body, .. } = &self.scoped.roles[up]
                     && body.contains(&at)
                 {
@@ -328,7 +333,8 @@ impl<'s> Program<'s> {
                         let binding = self.scoped.uses[used].binding;
                         (inside.holds(self.scoped.bindings[binding].form()), false)
                     }
-                    Role::Prev { .. } | Role::EveryWhen { .. } | Role::Pulse(_) => (true, false),
+                    Role::Prev { .. } | Role::EveryWhen { .. } => (true, false),
+                    ref role if role.cells() > 0 => (true, false),
                     Role::Entered { .. } => (false, true),
                     Role::Call { defop, .. } => {
                         let of = &self.scoped.defops[defop];
@@ -356,7 +362,27 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     };
     let resets = of(|role| matches!(role, Role::ResetWhen { .. }));
     let everies = of(|role| matches!(role, Role::EveryWhen { .. }));
-    if resets.is_empty() || everies.is_empty() {
+    // What each cue lets begin anew: the body of a `reset-when`, and each branch of an `xfade` that
+    // says `:inactive :reset` (FADE-25).
+    let mut renewed: Vec<Vec<usize>> = Vec::new();
+    for role in &scoped.roles {
+        match role {
+            Role::ResetWhen { body, .. } => renewed.push(body.clone()),
+            Role::Fade {
+                resets: true,
+                branches,
+                ..
+            } => {
+                let of_branch = |&branch: &usize| match scoped.roles[branch] {
+                    Role::Branch { expression, .. } => vec![expression],
+                    _ => unreachable!("a branch"),
+                };
+                renewed.extend(branches.iter().map(of_branch));
+            }
+            _ => {}
+        }
+    }
+    if renewed.is_empty() || everies.is_empty() {
         return;
     }
     // Which of two bindings of one name is read, no rule says (LET-02 names only the error).
@@ -371,9 +397,9 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     let bare = scoped.roles.iter().any(|role| {
         matches!(role, Role::Bare { defop, .. }
         if scoped.defops[*defop].stateful || scoped.defops[*defop].reads
-            || resets.iter().any(|&r| {
+            || renewed.iter().any(|body| {
                 let node = scoped.defops[*defop].node;
-                r > node && r < scoped.ends[node]
+                body[0] > node && body[0] < scoped.ends[node]
             }))
     });
     if bare {
@@ -486,15 +512,12 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
                 }
             }
         }
-        // RESET-05: a beat in the body of a `reset-when`.
+        // RESET-05: a beat in what a cue lets begin anew.
         let mut hinted = vec![false; nodes.len()];
-        for &reset in &resets {
+        for body in &renewed {
             if lost || program.visited > MOST_VISITED {
                 break;
             }
-            let Role::ResetWhen { body, .. } = &scoped.roles[reset] else {
-                continue;
-            };
             let inside = program.belonging(body);
             for &every in &everies {
                 let Role::EveryWhen { condition, .. } = scoped.roles[every] else {

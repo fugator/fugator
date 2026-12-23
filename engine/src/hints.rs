@@ -152,7 +152,8 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
                 target: Target::Name(used),
                 ..
             } => name_depth(scoped.uses[used].binding),
-            Role::Prev { .. } | Role::EveryWhen { .. } | Role::Pulse(_) => depth(id),
+            Role::Prev { .. } | Role::EveryWhen { .. } => depth(id),
+            ref role if role.cells() > 0 => depth(id),
             // The bit of the branch that is its context.
             Role::Entered {
                 branch: Some(branch),
@@ -228,7 +229,7 @@ struct Flow<'s> {
     scoped: &'s Scoped,
     parent: Vec<Option<usize>>,
     /// For each node the innermost body around it that is a context for `(entered?)`: a branch
-    /// of an `if`, an expression of the body of a `for-each`, `every-when` or `reset-when`
+    /// of an `if` or an `xfade`, an expression of the body of a `for-each`, `every-when` or `reset-when`
     /// (FN-18).
     context: Vec<Option<usize>>,
     /// For each binding the leaves of its uses.
@@ -378,6 +379,7 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) -> HashSet<usi
                     then, otherwise, ..
                 } => vec![*then, *otherwise],
                 Role::ForEach { body, .. } => body.clone(),
+                Role::Fade { branches, .. } => branches.clone(),
                 _ => Vec::new(),
             };
             let here = || {
@@ -397,6 +399,7 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) -> HashSet<usi
         any |= matches!(
             scoped.roles[id],
             Role::If { .. }
+                | Role::Fade { .. }
                 | Role::ForEach { .. }
                 | Role::ResetWhen { .. }
                 | Role::EveryWhen { .. }
@@ -447,6 +450,11 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) -> HashSet<usi
             } => {
                 flow.context[*then] = Some(*then);
                 flow.context[*otherwise] = Some(*otherwise);
+            }
+            Role::Fade { branches, .. } => {
+                for &branch in branches {
+                    flow.context[branch] = Some(branch);
+                }
             }
             Role::ResetWhen { body, .. }
             | Role::EveryWhen { body, .. }

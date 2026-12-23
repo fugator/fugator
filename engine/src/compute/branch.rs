@@ -24,29 +24,35 @@ impl Walk<'_, '_, '_> {
             return true;
         }
         for (branch, taking) in branches.into_iter().zip(taken) {
-            let bits = self
-                .cells
-                .branches
-                .entry((instance, branch))
-                .or_insert_with(|| vec![Branch::default(); active.len()]);
-            let entering: Vec<bool> = bits
-                .iter_mut()
-                .enumerate()
-                .map(|(lane, bit)| {
-                    let entering = taking[lane] && !bit.was;
-                    if active[lane] {
-                        (bit.was, bit.known) = (taking[lane], true);
-                    }
-                    bit.entries += u64::from(entering);
-                    entering
-                })
-                .collect();
-            add(
-                self.entering.entry((instance, branch)).or_default(),
-                &entering,
-            );
+            self.enter_a_branch((instance, branch), &taking, active);
         }
         true
+    }
+
+    /// Of these lanes that are active, those that are `taking` a branch run it: its bit is set, and
+    /// the lanes that enter it are given.
+    pub(super) fn enter_a_branch(
+        &mut self,
+        branch: Key,
+        taking: &[bool],
+        active: &[bool],
+    ) -> Vec<bool> {
+        let bits = self.cells.branches.entry(branch);
+        let bits = bits.or_insert_with(|| vec![Branch::default(); active.len()]);
+        let entering: Vec<bool> = bits
+            .iter_mut()
+            .enumerate()
+            .map(|(lane, bit)| {
+                let entering = taking[lane] && !bit.was;
+                if active[lane] {
+                    (bit.was, bit.known) = (taking[lane], true);
+                }
+                bit.entries += u64::from(entering);
+                entering
+            })
+            .collect();
+        add(self.entering.entry(branch).or_default(), &entering);
+        entering
     }
 
     pub(super) fn needs_of_if(

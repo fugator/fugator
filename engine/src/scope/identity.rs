@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use super::{CORE_FORMS, FN_FINDINGS, RECORD_FINDINGS, Role, Scoped, Walk, finding};
 use crate::identity::Maker;
 use crate::module::{self, Modules};
+use crate::part::FAULT;
 use crate::read::{Item, Tree};
 
 /// The question of the model what names a branch of a `match` whose pattern is a name or holds
@@ -16,6 +17,10 @@ const BRANCH_NAMES: &str = "NR-40";
 
 /// What stands for the name of such a branch; no name begins with a digit (READ-08).
 const NO_NAME: &str = "0";
+
+/// What stands for the name of a branch of an `xfade`: a call site names the branches around it
+/// (RAND-02), but no rule says how it names this one, and the model leaves it out.
+const FADED: &str = "1";
 
 impl Walk<'_, '_> {
     /// Whether a call with this head at `node` is one of those functions, whose arguments the walk
@@ -134,8 +139,17 @@ fn sites(
             at[otherwise] = Some(way(Some(here), "else".into()));
         }
         if let Role::Branch {
+            expression,
+            fade: Some(_),
+            ..
+        } = scoped.roles[id]
+        {
+            at[expression] = Some(way(Some(here), FADED.into()));
+        }
+        if let Role::Branch {
             pattern,
             expression,
+            fade: None,
             ..
         } = scoped.roles[id]
         {
@@ -172,6 +186,9 @@ fn sites(
             let (last, name) = &ways[way];
             if name == NO_NAME {
                 return Err(BRANCH_NAMES);
+            }
+            if name == FADED {
+                return Err(FAULT);
             }
             names.push(name.as_ref());
             next = *last;

@@ -132,7 +132,7 @@ impl Checker<'_, '_> {
                 blurred(*then) || blurred(*otherwise),
                 loose(*then) && loose(*otherwise),
             ),
-            Role::Match { branches, .. } => {
+            Role::Match { branches, .. } | Role::Fade { branches, .. } => {
                 let mut given = branches.iter().map(|&k| self.expression_of(k));
                 let all = given.clone().all(loose);
                 (given.any(blurred), all)
@@ -313,6 +313,18 @@ impl Checker<'_, '_> {
                     let all = given().filter(|&k| blurred[k]).count();
                     given().for_each(|k| meets[k] = out || beside(all, k));
                     meets[*value] = false;
+                }
+                Role::Fade {
+                    value,
+                    time,
+                    branches,
+                    ..
+                } => {
+                    let given = || branches.iter().map(|&k| self.expression_of(k));
+                    let all = given().filter(|&k| blurred[k]).count();
+                    given().for_each(|k| meets[k] = out || beside(all, k));
+                    meets[*value] = false;
+                    time.iter().for_each(|&k| meets[k] = false);
                 }
                 Role::Prev {
                     target: Target::Expression(back),

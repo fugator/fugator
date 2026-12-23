@@ -845,7 +845,7 @@ impl Data {
     /// takes the other one where its own is missing: it does not compute, and its value has no
     /// meaning. Where all lanes take one of the two, the parts of a value stay the shared ones they
     /// are.
-    fn select(condition: &[bool], a: &Data, b: &Data) -> Data {
+    pub(crate) fn select(condition: &[bool], a: &Data, b: &Data) -> Data {
         fn pick<T: Clone>(condition: &[bool], a: &[T], b: &[T]) -> Vec<T> {
             let lanes = condition.iter().zip(a.iter().zip(b));
             lanes
