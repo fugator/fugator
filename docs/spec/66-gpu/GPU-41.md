@@ -157,6 +157,35 @@ Das gilt auch, wo der Name selbst der Texel ist, und wo ein anderer Typ stehen m
   (generate (rel 1.0) (fn [p] (if s 1.0 2.0))))
 ```
 
+Vergleicht der Körper zwei Werte, die einen String tragen, vergleicht er auch den String, ob er in einem `Some`, im Payload eines eigenen Enums oder in einem Feld steht, und bei `not=` ebenso ([[MATH-26]]):
+
+```fuga finding=E-GPU-04@2 size=2x1
+(let [s (Some "a")]
+  (generate (rel 1.0) (fn [p] (if (= s s) 1.0 2.0))))
+```
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defenum Marke (Name String) (Keine))
+(let [s (Name "a")]
+  (generate (rel 1.0) (fn [p] (if (not= (Keine) s) 1.0 2.0))))
+```
+
+```fuga finding=E-GPU-04@5 size=2x1
+(defrecord Lampe (name String) (hell Float))
+(derive Eq Lampe)
+(defop gleich [(a Lampe) (b Lampe)] -> Bool (= a b))
+(let [l (Lampe :name "a" :hell 0.5)]
+  (generate (rel 1.0) (fn [p] (if (gleich l l) 1.0 2.0))))
+```
+
+Benutzen darf er einen solchen Wert, solange er den String weder liest noch vergleicht, wie bei einem `Id` ([[ID-08]]):
+
+```fuga clean value=2x1[0.5;0.5] size=2x1
+(defrecord Lampe (name String) (hell Float))
+(let [l (Lampe :name "a" :hell 0.5) s (Some "a")]
+  (generate (rel 1.0) (fn [p] (if (is s None) 1.0 l.hell))))
+```
+
 Was ein Name von außerhalb bei sich rechnet, rechnet dort und nicht im GPU-Körper; der Vergleich zweier Strings hier läuft auf der CPU, und `n` ist 1:
 
 ```fuga clean value=2x1[1;1] size=2x1
@@ -399,11 +428,10 @@ def list_on_the_gpu(facts):
                 lines |= here
     for line in sorted(lines):
         yield Finding('E-GPU-04', line, 'eine Liste wechselnder Länge im GPU-Körper; (bounded liste n)')
-    strings = set()
-    for path in t.types:
-        for body, line in bodies:
-            if lies_in(path, body) and final_type(node_at(facts, path), t) == STRING:
-                strings.add(node_at(facts, path).line if line is None else line)
+    strings, read = set(), compared(facts)
+    for node in [node_at(facts, path) for path in t.types]:
+        if final_type(node, t) == STRING or node.path in read and carries(final_type(node, t), STRING, t):
+            strings |= set(reported(node, bodies))
     for line in sorted(strings):
         yield Finding('E-GPU-04', line, 'ein String im GPU-Körper')
 ```

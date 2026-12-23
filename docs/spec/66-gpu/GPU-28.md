@@ -29,7 +29,7 @@ Ein GPU-Slot von `draw-strokes` ist `:fragment` ([[DRAW-59]]); liest er die Kurv
   (draw-strokes [s] :fragment (fn [f i] (let [k i.curve] f.color))))
 ```
 
-Ein Feld wechselnder Größe ist ein Feld, dessen Typ eine Liste, ein Pool, Events oder eine Kurve ist ([[DRAW-01]]), auch in einem Record in einem Feld ([[COLL-15]]). Liest der Delegate von `generate` ein solches Feld, meldet das Modell den Fehler, wo er es liest:
+Ein Feld wechselnder Größe ist ein Feld, dessen Typ eine Liste, ein Pool, Events oder eine Kurve ist ([[DRAW-01]]), auch in einem Record in einem Feld, hinter `Some` oder im Payload eines Enums ([[COLL-15]]). Liest der Delegate von `generate` ein solches Feld, meldet das Modell den Fehler, wo er es liest:
 
 ```fuga finding=E-GPU-03@3 size=2x1
 (defrecord S (xs (List Float)))
@@ -67,6 +67,21 @@ Ebenso eines, in dessen Record eine Liste steckt, auch wenn der Delegate sie nic
 (defrecord M (l L))
 (let [m (M :l (L :xs [1.0]))]
   (generate (rel 1.0) (fn [p] (match m.l (x 1.0)))))
+```
+
+Und eines, dessen Liste in einem `Option` steckt, auch in zweien, oder im Payload eines eigenen Enums:
+
+```fuga finding=E-GPU-03@3 size=2x1
+(defrecord S (xs (Option (Option (List Float)))))
+(let [s (S :xs (Some (Some [1.0 2.0])))]
+  (generate (rel 1.0) (fn [p] (if (is s.xs None) 1.0 2.0))))
+```
+
+```fuga finding=E-GPU-03@4 size=2x1
+(defenum Werte (Viele (List Float)) (Keine))
+(defrecord S (w Werte))
+(let [s (S :w (Viele [1.0 2.0]))]
+  (generate (rel 1.0) (fn [p] (if (is s.w Keine) 1.0 2.0))))
 ```
 
 Welche Felder der Parameter eines `fn` hat, den niemand aufruft, weiß der Prüfer nicht und meldet nichts:

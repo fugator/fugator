@@ -1520,16 +1520,16 @@ PARTS = []                # functions(type, typing) -> the types of its fields o
 
 def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Curve', 'Mesh', 'Anim')):
     """A part of the type without a fixed size: a collection, a function, a curve, a mesh or an animation (DRAW-01,
-    DRAW-16, ANIM-01), also in a field or a payload; None if there is none. A type that holds itself has its finding
+    DRAW-16, ANIM-01), also in a field, in a payload or behind Some; None if there is none. A type that holds itself has its finding
     already (TYPE-11)."""
     typ = resolved(typ)
-    if not isinstance(typ, Con) or typ.name in met:
+    if not isinstance(typ, Con) or typ in met:
         return None
     if typ.name in kinds:
         return typ
-    for parts in PARTS:
+    for parts in PARTS + KEY_PARTS:
         for part in parts(typ, t) or ():
-            found = unfixed(part, t, (*met, typ.name), kinds)
+            found = unfixed(part, t, (*met, typ), kinds)
             if found is not None:
                 return found
     return None

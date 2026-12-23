@@ -187,6 +187,20 @@ def reported(node, bodies):
     return sorted({node.line if line is None else line for place, line in bodies if lies_in(node.path, place)})
 
 
+def compared(facts):
+    """The places of what = and not= compare."""
+    return {a.path for node in calls_of(facts, lambda head: head in ('=', 'not=')) for a in node.items}
+
+
+def carries(typ, wanted, t, met=()):
+    """Is the type the wanted one, or does it carry one in a field, in a payload or behind Some?"""
+    typ = resolved(typ)
+    if not isinstance(typ, Con) or typ in met:
+        return False
+    parts = [part for of in PARTS for part in of(typ, t) or ()] + list(typ.args)
+    return typ == wanted or any(carries(part, wanted, t, (*met, typ)) for part in parts)
+
+
 def on_top(node, facts):
     """Does what stands at this node compute on the top level, outside every GPU body (GPU-07)? In the body of a
     function each place it runs from says it (GPU-80)."""
