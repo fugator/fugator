@@ -1,0 +1,116 @@
+---
+type: rule
+id: BYPASS-01
+title: "Wofür `bypass` steht"
+status: decided
+decisions:
+  - "[[ADR-0132]]"
+---
+# BYPASS-01 Wofür `bypass` steht
+
+> `(bypass c e)` steht für `(let [x a] (if c x e′))`: `a` ist der erste Eingang von `e`, `e′` ist `e` mit `x` an dessen Stelle, und der Name `x` kommt sonst nirgends vor.
+
+Satz S1 ([[ADR-0132]]); er gibt der Geste aus kern 7 Nr. 20 („der erste Eingang anstelle eines Ausdrucks gleichen Typs“) ihre Form und den Namen aus `nf-abschluss.md`, Abschnitt 5, Punkt 13. Was der erste Eingang ist, sagt [[BYPASS-02]]. Mit `c` wahr ist der Wert der erste Eingang, mit `c` falsch der des Aufrufs:
+
+```fuga clean value=3.0
+(bypass true (* 3.0 2.0))
+```
+
+```fuga clean value=6.0
+(bypass false (* 3.0 2.0))
+```
+
+Der erste Eingang steht nur einmal da und rechnet einmal im Tick, ob überbrückt ist oder nicht; der Rest des Aufrufs rechnet nur mit `c` falsch. Was darin Zustand hat, friert ein, wie in jedem Zweig, der nicht läuft ([[IF-04]]). In Tick 3 kommt hier der `ton` durch, der dann 0.0 ist, und `hall` steht:
+
+```fuga clean value=8.0,4.0,0.0,2.0,1.0
+(defop hall [(x Float)] -> Float
+  (let [s (max x (* 0.5 (prev s 0.0)))] s))
+(let [t (+ (prev t 0) 1)
+      ton (if (= t 1) 8.0 0.0)]
+  (bypass (= t 3) (hall ton)))
+```
+
+Einfrieren heißt also: was im überbrückten Aufruf steht. Ein Zähler darum herum rechnet weiter, mit dem ersten Eingang als Wert. Ist `(prev n 0)` der erste Eingang, bleibt er in Tick 3 stehen; ist es die 1, springt er:
+
+```fuga clean value=1,2,2,3
+(let [t (+ (prev t 0) 1)
+      n (bypass (= t 3) (+ (prev n 0) 1))]
+  n)
+```
+
+```fuga clean value=1,2,1,2
+(let [t (+ (prev t 0) 1)
+      n (bypass (= t 3) (+ 1 (prev n 0)))]
+  n)
+```
+
+Weil es für ein `if` steht, haben der erste Eingang und das Ergebnis denselben Typ ([[IF-01]]). Hier geht `Int` hinein, und `Bool` kommt heraus:
+
+```fuga finding=E-TYP-09@1
+(bypass true (< 1 2))
+```
+
+Eine Zahl ohne Punkt nimmt den Typ an, den der Aufruf an dieser Stelle braucht ([[NUM-08]]), auch wenn sie überbrückt herauskommt:
+
+```fuga clean value=3.0
+(bypass true (* 3 2.0))
+```
+
+Der Prüfer liest beide Zweige und meldet auch, was im überbrückten falsch ist ([[IF-03]]):
+
+```fuga finding=E-TYP-09@1
+(bypass true (+ 1 true))
+```
+
+Eine Wirkung überbrückt man nicht, man schaltet sie mit `when` ab ([[EFFECT-18]]): Der erste Eingang von `send` ist der Wert, und das Ergebnis ist `Unit`.
+
+```fuga finding=E-TYP-09@1
+(bypass true (send 1 -> p))
+```
+
+Der Zweig ist ein Kontext wie jeder andere ([[ENTER-02]]). Schaltet das Programm den Aufruf wieder ein, tritt er ein; `frisch` beginnt dann neu, und weil `ton` da schon 0.0 ist, bleibt es still:
+
+```fuga clean value=8.0,4.0,0.0,0.0,0.0
+(defop frisch [(x Float)] -> Float
+  (reset-when (entered?)
+    (let [s (max x (* 0.5 (prev s 0.0)))] s)))
+(let [t (+ (prev t 0) 1)
+      ton (if (= t 1) 8.0 0.0)]
+  (bypass (= t 3) (frisch ton)))
+```
+
+Er tritt auch ein, wenn ein `reset-when` um das `bypass` auslöst ([[ENTER-06]]); ohne das `bypass` läse `(entered?)` hier die oberste Ebene, die kein Reset trifft ([[ENTER-07]]):
+
+```fuga clean value=true,false,true,false
+(let [t (+ (prev t 0) 1)]
+  (reset-when (= t 3) (bypass false (= true (entered?)))))
+```
+
+```fuga clean value=true,false,false,false
+(let [t (+ (prev t 0) 1)]
+  (reset-when (= t 3) (= true (entered?))))
+```
+
+Hat ein Operator Zustand und wird an mehreren Stellen aufgerufen, eine davon in einem `bypass`, hält das Modell an wie bei jedem Zweig (Kasten `instances` in [[52-defop]]):
+
+```fuga clean open=instances
+(defop hall [(x Float)] -> Float
+  (let [s (max x (* 0.5 (prev s 0.0)))] s))
+(+ (hall 1.0) (bypass true (hall 2.0)))
+```
+
+Wo ein eigener Zweig mit `(entered?)` verboten ist, wie im Startwert eines `prev` ([[ENTER-09]]), ist es auch ein `bypass` um einen Aufruf, der `(entered?)` liest:
+
+```fuga finding=E-REIN-05@1
+(let [a (prev a (bypass false (= true (entered?))))] a)
+```
+
+## Modell
+
+Am Ende des Lesens steht an der Stelle jedes `bypass` das `let` mit seinem `if` (`written_out` in [[57-bypass]]). Ein `bypass`, das danach noch dasteht, hat keinen ersten Eingang; der Prüfer hat es gemeldet und gibt ihm keinen Typ:
+
+```python
+@typer('bypass')
+def type_bypass(node, t):
+    return ANY                                           # E-FORM-03 (BYPASS-03)
+```

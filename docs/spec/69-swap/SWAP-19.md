@@ -240,7 +240,7 @@ Ebenso, wo ein `xfade` sein `:time` verliert: Der Swap findet das `xfade`, aber 
 
 ```python
 BRANCH = '(branch)'                   # the kind of a branch; no form has this head
-PARTING = ('if', 'match', 'xfade')    # the forms with branches
+PARTING = ('if', 'match', 'xfade', HULL)    # the forms with branches
 
 
 def form_kind(s, side):

@@ -18,7 +18,7 @@ needs:
 Eine Ausnahme macht [[PREV-13]] in [[61-ports]]: Ein `prev` über Events ist `E-ZUSTAND-01`, denn Events leben einen Tick.
 
 > [!missing] rewrites
-> `(prev x start :reset c)` und die anderen Umschreibungen aus kern 1.2 außer `when` ([[EFFECT-18]]), `derive` ([[IFACE-07]]) und `|>` ([[DEFOP-31]]) löst das Modell noch nicht auf.
+> `(prev x start :reset c)` und die anderen Umschreibungen aus kern 1.2 außer `when` ([[EFFECT-18]]), `derive` ([[IFACE-07]]) und `|>` ([[DEFOP-31]]) löst das Modell noch nicht auf. `bypass` ist mit [[ADR-0132]] dazugekommen und steht nicht in kern 1.2; es löst das Modell auf ([[57-bypass]]).
 
 ```fuga open=rewrites
 (let [a 1]

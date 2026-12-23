@@ -10,7 +10,7 @@ decisions:
 
 > Die Aufrufstelle ist der Weg zum Aufruf: Modul, Island oder Definition, von außen nach innen die Namen der `let`-Bindungen und die Zweige, und die Nummer des Aufrufs unter denen derselben Art unter dem innersten Namen oder Zweig; in einem Operator steht die Aufrufstelle des Operators davor.
 
-Satz N46 ([[ADR-0092]]), die Antwort auf F7. Als Text, wie [[RAND-04]] ihn braucht (P13): das Modul, ohne Modul leer, dann je mit `/` davor die Island oder Definition, die Namen der Bindungen und die Zweige (`then` und `else` eines `if`, beim `match` `case:` und der Name des Falls), dann `#` und die Nummer, ab 0 in der Folge des Texts. `random`, `random2` und `random3` sind eine Art, `new-id` ist eine, und der Aufruf eines Operators ist eine Art je Operator. Ein `when` ist der Dann-Zweig des `if`, für das er steht ([[EFFECT-18]]); `_` bindet nichts ([[LET-09]]) und gibt keinen Namen.
+Satz N46 ([[ADR-0092]]), die Antwort auf F7. Als Text, wie [[RAND-04]] ihn braucht (P13): das Modul, ohne Modul leer, dann je mit `/` davor die Island oder Definition, die Namen der Bindungen und die Zweige (`then` und `else` eines `if`, beim `match` `case:` und der Name des Falls), dann `#` und die Nummer, ab 0 in der Folge des Texts. `random`, `random2` und `random3` sind eine Art, `new-id` ist eine, und der Aufruf eines Operators ist eine Art je Operator. Ein `when` ist der Dann-Zweig des `if`, für das er steht ([[EFFECT-18]]); `_` bindet nichts ([[LET-09]]) und gibt keinen Namen. Was ein `bypass` schreibt, zählt nicht zum Weg ([[BYPASS-05]]).
 
 Zwei Namen sind zwei Aufrufstellen, und unter demselben Namen zählt die Nummer, auch über zwei Ausdrücke von `main` hinweg:
 
@@ -118,6 +118,15 @@ Ein `when` ist der Dann-Zweig; seine Bedingung liegt davor ([[EFFECT-18]]):
 [(1, '/a#0'), (1, '/a/then#0')]
 ```
 
+Ein `bypass` kommt im Weg nicht vor ([[BYPASS-05]]), und gezählt wird, wie es dasteht: erst die Bedingung, dann der Aufruf mit seinem ersten Eingang. Darunter dasselbe mit dem `let` und dem `if`, für die es steht:
+
+```pycon
+>>> site_texts('(let [a (bypass (< (random 1) 0.5) (+ (random 2) (random 3)))] a)')
+[(1, '/main/a#0'), (1, '/main/a#1'), (1, '/main/a#2')]
+>>> site_texts('(let [a (let [x (random 2)] (if (< (random 1) 0.5) x (+ x (random 3))))] a)')
+[(1, '/main/a/x#0'), (1, '/main/a#0'), (1, '/main/a/else#0')]
+```
+
 In einer anderen Definition als einem `defop` oder einer Island kennt das Modell die Aufrufstelle nicht: N46 nennt „Island oder Definition“, aber nicht, wie eine andere Definition im Weg steht. In der Methode einer `instance` fragt kein Lauf danach, denn dort ist `random` der Fehler `E-FREI-01` ([[PURE-22]], [[RAND-07]]).
 
 > [!missing] call-sites
@@ -137,10 +146,11 @@ import functools
 
 
 def labels_of(path, facts):
-    """The names of the let bindings and the branches on the way to this written place, from outside in."""
-    node, out = facts.top[path[0]], ()
+    """The names of the let bindings and the branches on the way to this written place, from outside in; not those a
+    bypass writes (BYPASS-05)."""
+    node, out, around = facts.top[path[0]], (), None
     for i, k in enumerate(path[1:], 1):
-        head = built_in(node, facts)
+        head = None if is_hull(node) or is_hull(around) else built_in(node, facts)
         if head == 'let' and k == 1 and let_parts(node) is not None and path[i + 1] % 2:     # a place in the bindings lies deeper
             name = node.items[1].items[path[i + 1] - 1]
             out += () if is_blank(name) else (written_name(name.text),)
@@ -148,7 +158,7 @@ def labels_of(path, facts):
             out += ('then' if k == 2 else 'else',)
         elif head == 'match' and k >= 2 and match_parts(node) is not None:
             out += ('case:' + case_of(node.items[k].items[0]),)
-        node = node.items[k]
+        node, around = node.items[k], node
     return out
 
 
@@ -161,7 +171,8 @@ def frame_of(top, facts):
 
 
 def text_order(facts):
-    """The written places in the order of the text, each |> read as the nested calls it stands for (DEFOP-31, ZS-26)."""
+    """The written places in the order of the text, each |> read as the nested calls it stands for (DEFOP-31, ZS-26),
+    each bypass as it is written (BYPASS-05)."""
     pipes = {node.path: whole for node, whole in facts.notes.get('pipes', [])}
     order = []
     def walk(node):
@@ -170,7 +181,7 @@ def text_order(facts):
         for item in node.items if isinstance(node, Seq) else ():
             walk(item)
     for top in facts.top:
-        walk(top)
+        walk(as_written(top))
     return {path: k for k, path in enumerate(order)}
 
 

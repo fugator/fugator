@@ -12,7 +12,7 @@ implementation: "`piped` in [[DEFOP-31]]; den Befund gibt [[FORM-01]]"
 
 > Andere Formen stehen nicht in der Kette.
 
-Z1.27 ([[ADR-0063]]), der dritte Satz von K2. „Andere“ heißt: andere als ein Aufruf und `for-each` ([[DEFOP-31]]). Ein `if` in der Kette ist anders geschrieben, als K2 es zeigt (`E-FORM-03`, [[FORM-01]]):
+Z1.27 ([[ADR-0063]]), der dritte Satz von K2. „Andere“ heißt: andere als ein Aufruf und `for-each` ([[DEFOP-31]]); `bypass` ist mit [[ADR-0132]] als dritte dazugekommen ([[BYPASS-04]]). Ein `if` in der Kette ist anders geschrieben, als K2 es zeigt (`E-FORM-03`, [[FORM-01]]):
 
 ```fuga finding=E-FORM-03@1
 (|> true (if 1 2))

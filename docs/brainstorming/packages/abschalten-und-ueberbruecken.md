@@ -232,3 +232,17 @@ Die beiden Karten gingen am 22.12.2026 kurz nach 19:40 UTC an Johannes, zum Stan
 **Karte 2 (K2).** Frage: „Was soll der zweite Klick auf einen überbrückten Knoten tun?“ Johannes hat um 19:54:33 UTC „A: Aus true wird false“ gewählt, die Empfehlung. Die Antwort sagte weiter: „Aus bypass true wird bypass false, die Klammer bleibt stehen. Wirkt sofort, ohne Übersetzen. Wegräumen ist eine eigene Handlung.“ Damit gilt G2 als Vorgabe für die Werkzeuge. Dass dasselbe für `(when false …)` gilt, dass beim Loch der zweite Klick das `if` wegnimmt und was bei einem Control oder einem anderen Ausdruck als Bedingung geschieht, stand nicht auf der Karte; das entscheidet er mit dem Merge.
 
 Beide Karten sind beantwortet.
+
+## Nachtrag vom 23.12.2026, 02:55 UTC: Was der Bau dazu braucht
+
+Johannes hat am 22.12.2026 um 19:56:18 UTC auf „Soll ich "Abschalten und Überbrücken" (PR 416) ins Modell bauen?“ mit „Ja, bauen“ geantwortet. Pull Request 350 (Swap und Übergänge) ist seit dem 23.12. auf `main`; darauf baut dieser Zweig auf. Beim Bauen kamen ein Satz und drei Lesarten dazu. Keine Karte und kein Satz von oben ändert sich.
+
+**Ein neuer Satz, S8.** Für die Zuordnung eines Swaps zählt ein `bypass` nicht zum Text eines Aufrufs oder einer Form.
+
+Der Swap ordnet, was sonst nur eine Nummer unterscheidet, erst über den unveränderten Text zu, dann über die Reihenfolge ([[SWAP-05]], [[SWAP-19]]). Ohne S8 sähe ein Aufruf mit einem überbrückten Argument geändert aus, und sein gleich geschriebener Nachbar bekäme seinen Zustand. S5 sagt das nicht, denn es spricht nur von der Stelle. Beispiel: `(- (hall (* ton 1.0)) (hall (* ton 2.0)))` gibt -8, -4, -2, -1. Kommt nach Tick 2 ein `(bypass false …)` um das erste `(* ton 1.0)`, bleibt es mit S8 dabei; ohne S8 tauschten die beiden Hallen ihren Zustand, und es käme 2, 1 heraus.
+
+**Lesart zu S2 und S3.** `(port i p)`, `(control c)` und `(stored s)` haben keinen ersten Eingang: Was dort vorne steht, ist ein Name und kein Ausdruck. Ein `bypass` darum ist `E-FORM-03`.
+
+**Lesart zu S2.** Eine Kette im `bypass` hat den ersten Eingang des Aufrufs, für den sie steht. Das sagte das Dokument schon unter „Was daraus folgt“.
+
+**Lesart zu R3.** ADR-0132 nimmt kern 7 Nr. 20 in die Liste `outside` und nicht in `covers`: Dass Abschalten und Überbrücken Gesten sind, die Programmtext schreiben, betrifft nur die Werkzeuge (G1 bis G3), und dafür ist `outside` da ([[ADR-0106]]).
