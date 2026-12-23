@@ -415,13 +415,15 @@ def island_target(node, target, head, facts):
         return                                            # the own output, also where a declaration has its name (PORT-36)
     elif declared:
         leave_open(facts, 'sources', f'send an {target} in Zeile {node.line}')
-    elif not from_outside(node, facts):                   # else the module may bring it (MOD-52)
+    elif not from_outside(node, target, facts):           # else the module may bring it (MOD-52)
         facts.note('unknown-targets', node)
 
 
-def from_outside(node, facts):
-    """Does the module of the node name in a use a module that is not in the program (70-modules)?"""
-    return facts.modules is not None and any(node.path[:1] in m.places for m in facts.modules.outside)
+def from_outside(node, name, facts):
+    """Is it no finding of its own that the program does not declare the name this form has in it: a use of its module
+    names a module that is not in the program (MOD-52), or the finding is E-NAME-07 already (70-modules)."""
+    return facts.modules is not None and (any(node.path[:1] in m.places for m in facts.modules.outside)
+                                          or any(place[:-1] == node.path and word == name for code, place, word, m in facts.modules.forced))
 ```
 
 Im Körper der Island, auch im Körper eines `for-each` dort, darf das `send` stehen; das Modell rechnet es, in der Folge der Elemente ([[EFFECT-16]]):

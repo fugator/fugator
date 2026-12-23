@@ -70,16 +70,16 @@ def no_such_output(facts):
     heads = island_heads(facts.top)
     for node in facts.notes.get('port-reads', []):
         (q, n), pairs = read_parts(node, 2)
-        if (q.text in heads or q.text in ('main', 'show')) and output_of(heads, q.text, n.text) is None and not from_show_outside(q.text, node, facts):
+        if (q.text in heads or q.text in ('main', 'show')) and output_of(heads, q.text, n.text) is None and not from_show_outside(q.text, node, n.text, facts):
             yield Finding('E-PORT-03', node.line, f'die Island {q.text} hat keinen Ausgang {n.text}')
     for node in facts.notes.get('control-reads', []):
         (c,), pairs = read_parts(node, 1)
-        if output_of(heads, 'show', c.text) is None and not from_show_outside('show', node, facts):
+        if output_of(heads, 'show', c.text) is None and not from_show_outside('show', node, c.text, facts):
             yield Finding('E-PORT-03', node.line, f'show hat kein Control {c.text}')
 
 
-def from_show_outside(island, node, facts):
+def from_show_outside(island, node, name, facts):
     """A name after show that a module outside the program and the library may bring: no finding (MOD-52); the use
-    of that module is E-MODUL-01 already (MOD-46)."""
-    return island == 'show' and from_outside(node, facts)
+    of that module is E-MODUL-01 already (MOD-46). Nor has a name with a prefix that is E-NAME-07 a second one."""
+    return island == 'show' and from_outside(node, name, facts)
 ```

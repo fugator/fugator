@@ -42,6 +42,6 @@ Ebenso, wo als erstes Argument von `Save` ein Ausdruck steht, auch einer, der de
 def stored_named(facts):
     names = facts.notes.get('stored-names', [])
     for node in facts.notes.get('stored-reads', []) + facts.notes.get('saves', []):
-        if text_of(node.items[1]) not in names:
+        if text_of(node.items[1]) not in names and not from_outside(node, text_of(node.items[1]), facts):     # else the module may bring it (MOD-52)
             yield Finding('E-SPEICHER-02', node.line, f'{text_of(node)} nennt kein Stored')
 ```

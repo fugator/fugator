@@ -40,6 +40,7 @@ class Module:
     name: object          # the name its (module …) gives it; None for a root module without one (MOD-32)
     forms: list           # its forms on the top level, as the reader gave them
     index: int            # its place in the block; 0 is the root module
+    line: int             # the line ;; --- before it; 0 at the root module
     places: list = field(default_factory=list)     # the places of its forms in the program, (k,) each
     dropped: list = field(default_factory=list)    # its expressions on the top level, where it is not the root (MOD-25)
 
@@ -64,7 +65,7 @@ def is_form(tree, head):
 def pieces(text, trees):
     """The modules of a block (ADR-0075 sentence 1): a line ;; --- divides them, the first is the root."""
     cuts = [n for n, line in enumerate(text.split('\n'), 1) if line.strip() == SEPARATOR] if isinstance(text, Block) else []
-    out = [Module(None, [], k) for k in range(len(cuts) + 1)]
+    out = [Module(None, [], k, n) for k, n in enumerate([0] + cuts)]
     for tree in trees:
         out[sum(c < tree.line for c in cuts)].forms.append(tree)
     for m in out:
@@ -333,6 +334,30 @@ def definition(tree):
     return is_call(tree) and tree.items[0].text in DEFINITIONS or is_declaration(tree)
 
 
+def in_names(s, m, program, forced):
+    """rename and keep for the words of a module with this sight: they write a word on the name in the program it means
+    and put into forced, as Modules has it, where it means a name the module does not see."""
+    def rename(atom, place):
+        first, dot, rest = atom.text.partition('.')
+        if not is_name(Atom(first, atom.line)):
+            return atom
+        new, code = meaning(first, s, m, program, len(program) > 1)
+        if code is not None:
+            forced.append((code, place, first, m))
+        return Atom(new + dot + rest, atom.line)
+
+    def keep(atom, place):
+        """An island or a declaration with a prefix: that of the module :as names (MOD-21), else MOD-23 reports it."""
+        alias, _, name = atom.text.partition('/')
+        if not is_prefixed(atom.text) or s.outside:
+            return atom
+        if s.prefixed.get(alias) is not None and public(s.prefixed[alias]).get(name) in UNIQUE:
+            return Atom(name, atom.line)
+        forced.append(('E-NAME-07', place, atom.text, m))
+        return atom
+    return rename, keep
+
+
 def modules_read(text, trees):
     """The trees of the program a text writes: the root module and what use reaches from it, with the names of the
     program; and what the reader found about the modules."""
@@ -344,25 +369,6 @@ def modules_read(text, trees):
         s = sight(m, program, many)
         if s.outside:
             outside.append(m)
-
-        def rename(atom, place, m=m, s=s):
-            first, dot, rest = atom.text.partition('.')
-            if not is_name(Atom(first, atom.line)):
-                return atom
-            new, code = meaning(first, s, m, program, many)
-            if code is not None:
-                forced.append((code, place, first, m))
-            return Atom(new + dot + rest, atom.line)
-
-        def keep(atom, place, m=m, s=s):
-            """An island or a declaration with a prefix: that of the module :as names (MOD-21), else MOD-23 reports it."""
-            alias, _, name = atom.text.partition('/')
-            if not is_prefixed(atom.text) or s.outside:
-                return atom
-            if s.prefixed.get(alias) is not None and public(s.prefixed[alias]).get(name) in UNIQUE:
-                return Atom(name, atom.line)
-            forced.append(('E-NAME-07', place, atom.text, m))
-            return atom
         for tree in m.forms:
             if m.index and not definition(tree):
                 m.dropped.append(tree)
@@ -370,7 +376,7 @@ def modules_read(text, trees):
             k = len(flat)
             m.places.append((k,))
             own = {(1,)} if is_declaration(tree) else set()       # the name of a declaration stays (MOD-15)
-            flat.append(placed(renamed(tree, (k,), rename, keep, own), (k,)))
+            flat.append(placed(renamed(tree, (k,), *in_names(s, m, program, forced), own), (k,)))
             forced += [('E-NAME-07', place, w, m) for place, w in unique_words(tree, (k,))
                        if w in unique and w not in s.unique and not s.outside]
     out = Program(flat)
@@ -379,6 +385,13 @@ def modules_read(text, trees):
 
 
 PROGRAMS.append(modules_read)
+
+
+def read_beside(modules, tree, place):
+    """A tree that stands beside the program, as the module reads it in whose text its line lies, and what is forced."""
+    m, forced = [m for m in modules.block if m.line < tree.line][-1], []
+    s = sight(m, modules.program, len(modules.program) > 1)
+    return renamed(tree, place, *in_names(s, m, modules.program, forced)), forced
 ```
 
 Hat der Text keine Trennzeile, ist er ein Modul, und der Leser gibt seine Bäume, wie sie sind. Ebenso, wenn der Text kein Block ist: Dann ist `;; ---` ein Kommentar wie jeder andere ([[READ-02]]):
