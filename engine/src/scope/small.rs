@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use super::collections::is_of_collections;
+use super::defop::Defop;
 use super::{GpuBody, Role, Scoped};
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
@@ -216,6 +217,10 @@ impl<'x, 'a> Small<'x, 'a> {
             Role::Call { .. } | Role::Apply(_) => self.function_named(id).ok_or(INSTANCES)?,
             // Which function it is that is wrong, nobody says.
             Role::Hole { .. } if self.tree.leaf(id).is_none() => return Err(INSTANCES),
+            // What these compute, no rule says yet.
+            _ if matches!(self.tree.head(id), Some("output" | "event-id")) => {
+                return Err(part::LIBRARY);
+            }
             // Whether what nobody knows is small, nobody knows either, also where the checker does not look.
             Role::Apart(_) | Role::Other
                 if self
@@ -230,17 +235,32 @@ impl<'x, 'a> Small<'x, 'a> {
         Ok(match &self.out.roles[function] {
             Role::Fn { body, .. } => Size::OfTheBody(function, body),
             Role::Defop(defop) if self.out.defops[*defop].circle.is_none() => {
-                Size::OfTheBody(function, &self.out.defops[*defop].body)
+                Size::OfTheBody(function, self.body_of(&self.out.defops[*defop])?)
             }
             _ => Size::NotSmall,
         })
+    }
+
+    /// The body of a `defop`. The model takes what `:where` asks for as an expression of it (#471).
+    fn body_of(&self, defop: &'x Defop) -> Result<&'x [usize], &'static str> {
+        let children = self.tree.children(defop.node).iter();
+        let first = defop.body.first().copied().unwrap_or_default();
+        let mut before = children.take_while(|&&node| node < first);
+        let bounds = before
+            .any(|&node| self.tree.leaf(node) == Some(":where"))
+            .then(|| before.next())
+            .flatten();
+        match bounds.is_some_and(|&bounds| !self.tree.children(bounds).is_empty()) {
+            true => Err(part::FAULT),
+            false => Ok(&defop.body),
+        }
     }
 
     /// Whether a node is a list, or goes over a collection or the texels of a raster (INCR-17).
     pub(super) fn is_a_loop(&self, id: usize) -> bool {
         let role = &self.out.roles[id];
         role.is_over_a_collection()
-            || matches!(role, Role::Generate { .. } | Role::Count(_))
+            || matches!(role, Role::Generate { .. })
             || matches!(role, Role::Miscalled { .. })
                 && self.tree.head(id).is_some_and(is_of_collections)
     }
@@ -253,7 +273,8 @@ impl<'x, 'a> Small<'x, 'a> {
                 return Ok(true);
             }
             let known = self.functions.borrow().get(&defop.node).copied();
-            return known.unwrap_or_else(|| self.look(&defop.body, vec![defop.node]));
+            let body = self.body_of(defop)?;
+            return known.unwrap_or_else(|| self.look(body, vec![defop.node]));
         }
         let body = self.fixed_on_the_gpu(id)?;
         body.map_or(Ok(true), |body| self.is_not_small(&body))
@@ -299,6 +320,8 @@ impl<'x, 'a> Small<'x, 'a> {
                 args,
                 ..
             } if args.len() > 2 && is_a_number(args[1]) && is_in_a_body() => args[2],
+            // One in square brackets is not small wherever it stands (INCR-17).
+            Role::List(_) if self.tree.call_of(id).is_none() => return Ok(None),
             _ if is_in_a_body() => return Err(GPU_WORK),
             _ => return Ok(None),
         };

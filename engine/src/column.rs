@@ -23,8 +23,11 @@ use crate::collection::PoolKind;
 use crate::identity::Id;
 use crate::kernel::Slice;
 use crate::library::Vector;
-use crate::scope::{Defined, Parts};
+use crate::scope::{Declared, Defined, Parts};
 use crate::{Texels, Value};
+
+/// What [`Data::any_within`] asks of values, of their lanes and of their type, as far as that is known.
+type Holds<'f> = dyn Fn(&Data, &[usize], Option<&Declared>) -> bool + 'f;
 
 /// The values of a column, one for each lane, all of one type. What is made of others keeps each
 /// of its parts as a column of its own (ADR-0053 sentence 5), so that an operator over a field runs
@@ -250,6 +253,18 @@ pub(crate) fn one_after_the_other(lengths: impl IntoIterator<Item = usize>) -> V
     lengths.into_iter().map(span).collect()
 }
 
+/// The entries of a row that lie in these parts of it, each once and in their order.
+fn covered(spans: impl Iterator<Item = Span>) -> Vec<usize> {
+    let mut spans: Vec<Span> = spans.collect();
+    spans.sort_unstable();
+    let (mut out, mut end) = (Vec::new(), 0);
+    for (begin, length) in spans {
+        out.extend(begin.max(end)..begin + length);
+        end = end.max(begin + length);
+    }
+    out
+}
+
 /// Lays the rows in which these lanes lie one after the other: where each lane lies then, and the
 /// parts of the rows to put there. Rows are copied whole, each once, where that is less than a copy
 /// for each lane; a single one needs no copy.
@@ -333,6 +348,59 @@ impl Data {
                 payloads.fold(0, usize::saturating_add)
             }
             _ => 0,
+        }
+    }
+
+    /// Whether this holds of the values in these lanes or of some that lie in them. It gets them with their
+    /// lanes and their type, as far as this type of all says it.
+    pub(crate) fn any_within(
+        &self,
+        lanes: &[usize],
+        of: Option<&Declared>,
+        types: &[Defined],
+        holds: &Holds<'_>,
+    ) -> bool {
+        if lanes.is_empty() {
+            return false;
+        }
+        if holds(self, lanes, of) {
+            return true;
+        }
+        let in_lists = |lists: &Lists| {
+            let of = match of {
+                Some(Declared::List(of)) => Some(&**of),
+                _ => None,
+            };
+            let spans = lanes.iter().map(|&lane| lists.spans[lane]);
+            lists.of.any_within(&covered(spans), of, types, holds)
+        };
+        let parts = match of {
+            Some(&Declared::Named(number)) => Some(&types[number].parts),
+            _ => None,
+        };
+        let in_parts = |parts: &[Data], lanes: &[usize], of: Option<&Vec<Declared>>| {
+            let mut parts = parts.iter().enumerate();
+            parts.any(|(k, part)| part.any_within(lanes, of.and_then(|of| of.get(k)), types, holds))
+        };
+        match self {
+            Data::List(v) => in_lists(v),
+            Data::Pool(v) => in_lists(&v.values),
+            Data::Record(v) => {
+                let of = match parts {
+                    Some(Parts::Record(of)) => Some(of),
+                    _ => None,
+                };
+                in_parts(&v.fields, lanes, of)
+            }
+            Data::Case(v) => v.payloads.iter().any(|(case, payload)| {
+                let of = match parts {
+                    Some(Parts::Enum(cases)) => cases.get(*case),
+                    _ => None,
+                };
+                let with = lanes.iter().copied().filter(|&lane| v.case[lane] == *case);
+                in_parts(payload, &with.collect::<Vec<_>>(), of)
+            }),
+            _ => false,
         }
     }
 

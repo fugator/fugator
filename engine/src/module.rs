@@ -83,7 +83,7 @@ const GIVEN: &str = "module use defop defrecord defenum definterface instance de
      nothing output port control fired? Control Trigger Pen list range count append filter fold \
      iterate iterate-until iterate-all any all sum mean min-of max-of bounded pool event-id \
      id-of new-id hash hash-float random random2 random3 lerp retain Stored stored Save Keep \
-     Moved readback generate pixels size-of rel vox select texel sample camera curve over mesh \
+     Moved readback generate fill pixels size-of rel vox select texel sample camera curve over mesh \
      draw draw-strokes fit-curve rgba Result";
 
 /// The interfaces that decided text gives the library.

@@ -51,10 +51,7 @@ impl<'v> Version<'v> {
         let made = |role: &Role| matches!(role, Role::Make(of) if of.reads_its_place());
         scoped.roles.iter().any(made)
             || others.any(|(_, role)| {
-                matches!(
-                    role,
-                    Role::Read(_) | Role::Count(_) | Role::Content { .. } | Role::Fired(_)
-                )
+                matches!(role, Role::Read(_) | Role::Content { .. } | Role::Fired(_))
             })
             || !(scoped.outside.islands.iter()).all(|island| island.inputs.is_empty())
     }
@@ -96,7 +93,7 @@ impl<'v> Session<'v> {
                 head: heads[k],
                 body: &bodies[k],
             });
-            let of_island = carried(sides, roots, &before.cells)?;
+            let of_island = carried(sides, roots, &before.cells, before.exact)?;
             let Carried { cells, .. } = of_island;
             (island.cells, island.first) = (cells, before.first);
             lost |= of_island.lost;

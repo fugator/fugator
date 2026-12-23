@@ -173,6 +173,27 @@ fn options_of_a_definition_change_no_value() {
     }
 }
 
+/// REC-04, REC-14: where a record and an enum have one name, a value of either has the fields of the record,
+/// so a path to one is no further error.
+#[test]
+fn a_name_with_two_meanings_brings_no_further_finding() {
+    let found = |text: &str| match answer(text) {
+        Outcome::Error { findings } => findings,
+        other => panic!("{text}: {other:?}"),
+    };
+    let (record, of_an_enum) = ("(defrecord P (a Int))", "(defenum P (A))");
+    for [first, second] in [[record, of_an_enum], [of_an_enum, record]] {
+        for (value, last) in [
+            ("(P :a 1)", "p.a"),
+            ("(A)", "p.a"),
+            ("(A)", "(with p :a 2)"),
+        ] {
+            let with = |last: &str| found(&format!("{first}\n{second}\n(let [p {value}]\n{last})"));
+            assert_eq!(with(last), with("1"), "{first} {value} {last}");
+        }
+    }
+}
+
 /// TYPE-02, NUM-02: definitions of types above a program move its findings by their lines and
 /// change nothing else about them.
 #[test]

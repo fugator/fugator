@@ -289,12 +289,6 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// core form (LET-10), one with a prefix (MOD-24) or a built-in one (MOD-31). A finding stands at the
     /// definition (FIND-07).
     pub(super) fn names_of_definitions(&mut self) {
-        self.out.holes = self
-            .definitions
-            .holes
-            .iter()
-            .map(|name| name.to_string())
-            .collect();
         let mut operators: Vec<(&'a str, u32)> = Vec::new();
         let mut methods: Vec<(&'a str, u32)> = Vec::new();
         let (mut types, mut interfaces) = (Vec::new(), Vec::new());

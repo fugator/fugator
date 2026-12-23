@@ -279,7 +279,7 @@ impl Tree<'_> {
     /// does.
     pub(crate) fn is_a_defop(&self, children: &[usize]) -> bool {
         let is_parameter = |&entry: &usize| {
-            let named = self.call_of(entry).filter(|of| of.len() > 1);
+            let named = self.part_of(entry).filter(|of| of.len() > 1);
             self.keyword(entry).is_some() || named.is_some_and(|of| self.is_name_or_blank(of[0]))
         };
         children.len() > BODY
@@ -301,7 +301,7 @@ impl Tree<'_> {
                 Some(_) => *entries.next()?,
                 None => entry,
             };
-            let (name, of, default) = match *self.call_of(written)? {
+            let (name, of, default) = match *self.part_of(written)? {
                 [name, of] => (name, of, None),
                 [name, of, word, default]
                     if keyword.is_some() && self.leaf(word) == Some(":default") =>
@@ -567,7 +567,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some(name) = self.name(node) {
             return self.named_type(node, name, reading);
         }
-        let written = self.call_of(node).and_then(|children| {
+        let written = self.part_of(node).and_then(|children| {
             let (&head, args) = children.split_first()?;
             Some((self.name(head)?, args))
         });
@@ -804,7 +804,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         let first = if children.len() > 2 { 2 } else { 1 };
         let mut parts = children[1..first].to_vec();
         for &step in &children[first..] {
-            match self.call_of(step).map(|call| (self.leaf(call[0]), call)) {
+            let call = self.tree.call_of(step);
+            match call.map(|call| (self.leaf(call[0]), call)) {
                 Some((Some("let" | "fn" | "for-each" | "match" | "xfade"), _)) => {}
                 Some((Some(_), call)) => parts.extend(&call[1..]),
                 _ => parts.push(step),

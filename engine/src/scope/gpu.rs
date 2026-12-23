@@ -165,7 +165,8 @@ impl Scoped {
         tree.head(node).filter(|_| !is_none)
     }
 
-    /// Whether a word of Fuga stands at the head of a branch, or of a bracket in its pattern, or of a parameter.
+    /// Whether a word of Fuga stands at the head of a branch, or of a bracket in its pattern, or of a parameter,
+    /// or in a type of a `defop`.
     /// The model takes these brackets for calls, and finds in a GPU body what such a call must not do there
     /// (GPU-29, GPU-36), although nothing calls it.
     pub(crate) fn has_a_bracket_like_a_form(&self, tree: &Tree<'_>) -> bool {
@@ -173,12 +174,16 @@ impl Scoped {
             let head = tree.head(node);
             head.is_some_and(|word| word.starts_with(char::is_lowercase) && module::is_given(word))
         };
+        let holds_one = |node: usize| (node..self.ends[node]).any(is_form);
         let mut roles = self.roles.iter().enumerate();
         roles.any(|(id, role)| match role {
-            Role::Branch { pattern, .. } => {
-                is_form(id) || (*pattern..self.ends[*pattern]).any(is_form)
-            }
-            Role::Param => tree.parent(id).is_some_and(is_form),
+            Role::Branch { pattern, .. } => is_form(id) || holds_one(*pattern),
+            // The type stands behind the name.
+            Role::Param => tree.parent(id).is_some_and(|written| {
+                let of = tree.call_of(written).and_then(|parts| parts.get(1));
+                is_form(written) || of.is_some_and(|&of| holds_one(of))
+            }),
+            Role::Defop(_) => tree.children(id).get(4).is_some_and(|&of| holds_one(of)),
             _ => false,
         })
     }

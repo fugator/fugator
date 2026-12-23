@@ -198,6 +198,24 @@ fn a_filter_empties_places_and_moves_nothing() {
     }
 }
 
+/// TYPE-29: an empty list whose type nothing says has its finding also where it stands for the type of a
+/// pool, beside what else is wrong there.
+#[test]
+fn an_empty_list_has_its_finding_as_the_type_of_a_pool() {
+    let found = |text: &str| match answer(text) {
+        Outcome::Error { findings } => findings,
+        other => panic!("{text}: {other:?}"),
+    };
+    let of_a_list = found("(count [])");
+    for pool in [
+        "(pool [] :capacity 2 :domain :cpu)",
+        "(pool [] :capacity 2)",
+    ] {
+        let of_a_pool = found(&format!("(count {pool})"));
+        assert!(of_a_list.iter().all(|of| of_a_pool.contains(of)), "{pool}");
+    }
+}
+
 /// ADR-0053 sentence 5: many lanes that share lists, of which some take one and some another, give
 /// what those lanes give apart from one another.
 #[test]

@@ -7,7 +7,6 @@ use super::kernel::{At, Builder, NO_KERNEL};
 use super::outside::Type;
 use super::{Task, Walk};
 use crate::Value;
-use crate::collection::Operation;
 use crate::column::{Column, Data};
 use crate::port::Read;
 
@@ -96,19 +95,6 @@ impl Walk<'_, '_, '_> {
         let fired = events.iter().map(|events| !events.is_empty()).collect();
         Column::new(Data::Bool(fired), active)
     }
-
-    pub(super) fn compute_count(&self, of: Key, active: Vec<bool>) -> Result<Column, &'static str> {
-        let counts = match &self.computed(of).data {
-            Data::Events(events) => count(events)?,
-            _ => {
-                let lists = self.elements_in(of);
-                let count = |lane| i32::try_from(lists.length(lane)).ok();
-                let counts: Option<Vec<i32>> = (0..active.len()).map(count).collect();
-                Data::Int(counts.ok_or(MANY_EVENTS)?)
-            }
-        };
-        Ok(Column::new(counts, active))
-    }
 }
 
 /// The reason to stop at the first of these readers that a texel needs, by what the kernel says of the ones
@@ -123,7 +109,7 @@ pub(super) fn without_a_value(readers: &[Reader], needed: &[bool]) -> Option<&'s
 }
 
 /// How many events each lane has.
-fn count(events: &[Vec<Value>]) -> Result<Data, &'static str> {
+pub(super) fn count(events: &[Vec<Value>]) -> Result<Data, &'static str> {
     let count = |events: &Vec<Value>| i32::try_from(events.len()).ok();
     let counts = events.iter().map(count).collect::<Option<Vec<i32>>>();
     Ok(Data::Int(counts.ok_or(MANY_EVENTS)?))
@@ -229,21 +215,16 @@ impl Builder<'_, '_, '_, '_> {
         })
     }
 
-    /// `count` over events or over a list.
-    pub(super) fn counted(&mut self, at: At, of: usize) -> Result<Held, &'static str> {
-        let held = self.given((at.0, of));
-        if !shows_events(&held) {
-            let count = self.operation(at, Operation::Count, &[held], None)?;
-            return Ok(count.expect("it has a value"));
-        }
-        self.computed_before(&[held], &mut |_, args| match args[0] {
+    /// `count` over events (COLL-18).
+    pub(super) fn counted(&mut self, events: Held) -> Result<Held, &'static str> {
+        self.computed_before(&[events], &mut |_, args| match args[0] {
             Data::Events(events) => count(events),
             _ => unreachable!("both are events"),
         })
     }
 }
 
-fn shows_events(held: &Held) -> bool {
+pub(super) fn shows_events(held: &Held) -> bool {
     match &held.what {
         What::Same(data) => matches!(**data, Data::Events(_)),
         What::Either(_, two) => two.iter().any(shows_events),

@@ -11,6 +11,7 @@ use super::cells::Key;
 use super::{Task, Walk, add, both, over, put};
 use crate::column::{Column, Data};
 use crate::part::FAULT;
+use crate::scope::Role;
 
 /// The context of `(entered?)` on the top level, among the contexts: it lies in no body.
 pub(super) const OUTERMOST: Key = (usize::MAX, usize::MAX);
@@ -64,7 +65,7 @@ impl Walk<'_, '_, '_> {
             .map(|lane| active[lane] && (holds[lane] || !held[lane]))
             .collect();
         let mut runs = due.clone();
-        add(&mut runs, &self.cells.runs_after_a_swap(at, active)?);
+        self.cells.run_after_a_swap(at, &mut runs, active);
         if runs.contains(&true) {
             let (branch, _) = self.context(instance, branch, None);
             let context = branch.map(|(branch, lanes)| (branch, Some(lanes)));
@@ -137,9 +138,20 @@ impl Walk<'_, '_, '_> {
         Column::new(Data::Bool(beats), active)
     }
 
+    /// Whether this `(entered?)` on the top level is the first that is asked, and not in the first tick. That
+    /// is one in the `:key` of a `for-each` that has had no element before, and to the model it is true.
+    pub(super) fn is_late(&self, id: usize) -> bool {
+        let mut around = std::iter::successors(Some(id), |&node| self.tree.parent(node));
+        let has_it_in_the_key = |node: usize| match self.scoped.roles[node] {
+            Role::ForEach { key: Some(key), .. } => (key..self.scoped.ends[key]).contains(&id),
+            _ => false,
+        };
+        self.cells.ran && !self.cells.asked && around.any(has_it_in_the_key)
+    }
+
     pub(super) fn compute_entered(
         &mut self,
-        instance: usize,
+        (instance, id): Key,
         branch: Option<usize>,
         reader: Option<usize>,
         active: Vec<bool>,
@@ -147,9 +159,7 @@ impl Walk<'_, '_, '_> {
         let entered = match self.context(instance, branch, reader) {
             (_, Some((reader, lanes))) => over(&self.since[&reader], &lanes),
             (Some((branch, lanes)), None) => over(&self.entering[&branch], &lanes),
-            // Only the key of a `for-each` that has had no element yet is asked so late, and to
-            // the model the first tick is then the one in which it is asked first.
-            (None, None) if self.cells.ran && !self.cells.asked => return Err(FAULT),
+            (None, None) if self.is_late(id) => return Err(FAULT),
             // True in the first tick (ENTER-03).
             (None, None) => vec![!self.cells.ran; active.len()],
         };

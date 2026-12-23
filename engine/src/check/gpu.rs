@@ -424,7 +424,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             match role {
                 Role::Pool { .. }
                 | Role::Miscalled {
-                    gives: Given::Pool { .. },
+                    gives: Given::Pool { is_read: true, .. },
                     ..
                 } if self.kinds[id].only() == Some(Kinds::GPU_POOL) => {
                     let of = self.typ(id);

@@ -278,8 +278,6 @@ pub(crate) enum Role {
     /// A reader of a port (PORT-13): this one of [`Outside::reads`]; for an input the leaf of its
     /// name, the expression of its binding.
     Read(usize),
-    /// `(count e)` over the events that `e` gives.
-    Count(usize),
     /// A declaration on the top level that the engine reads: for a Control this one of
     /// [`Sources::controls`](crate::source::Sources).
     Source(Option<usize>),
@@ -431,11 +429,13 @@ pub(crate) enum Given {
     Unit,
     /// What this operation gives whatever its arguments are (TYPE-30).
     Of(Operation),
-    /// A pool of this type, which is written there.
+    /// A pool of this type, which is written there. Where its options cannot be told apart, one may say that
+    /// it lies on the CPU.
     Pool {
         of: Declared,
         written: Option<usize>,
         on_the_gpu: bool,
+        is_read: bool,
     },
     /// Nobody knows.
     Hole,
@@ -596,8 +596,9 @@ pub(crate) struct Scoped {
     pub(crate) bare_names: Vec<(usize, usize)>,
     /// The names of definitions of the program as values, and the calls of them.
     pub(crate) defined: Vec<usize>,
-    /// The names that are like holes (FIND-12).
-    holes: HashSet<String>,
+    /// The leaves with a name that is like a hole (FIND-12), where the name means something. That of an
+    /// output, of a port or of a case in a pattern is none.
+    holes: HashSet<usize>,
     /// The effects of the program and where they stand.
     effects: Effects,
     /// The islands of the program and its ports.
@@ -721,10 +722,9 @@ impl Scoped {
     /// Whether something in the node, or it itself, is like a hole (FIND-03, FIND-12): then nothing can be
     /// missing in it.
     pub(crate) fn is_incomplete(&self, tree: &Tree<'_>, node: usize) -> bool {
-        let is_a_hole = |name: &str| self.holes.contains(name.split('.').next().unwrap_or(""));
-        (node..self.ends[node]).any(|k| match tree.leaf(k) {
-            Some(name) => is_a_hole(name),
-            None => matches!(self.roles[k], Role::Apart(_)),
+        (node..self.ends[node]).any(|k| match self.roles[k] {
+            Role::Apart(_) => tree.leaf(k).is_none(),
+            _ => self.holes.contains(&k),
         })
     }
 
@@ -963,6 +963,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
                 return self.meant(node, meaning, children, context);
             }
+            // Such a head is no name, also where an island elsewhere is called that.
+            self.meant.remove(&children[0]);
             if module::is_prefixed(head) {
                 return self.apart(node, &[], context);
             }
@@ -1016,9 +1018,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             "Stored" => self.stored_elsewhere(node, children),
             _ if source::is_source(head) => self.hole(node, part::LIBRARY),
             _ if self.is_timed(node, head) || self.is_made(node, head) => {
-                self.children(node, &children[1..], context);
-            }
-            "count" if self.counts_events(node, children) => {
                 self.children(node, &children[1..], context);
             }
             _ if collections::is_of_collections(head) => {

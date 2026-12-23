@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use super::cells::Key;
 use super::each::Each;
-use super::{Task, Walk};
+use super::{Task, Walk, port};
 use crate::arithmetic;
 use crate::check::NON_FINITE;
 use crate::collection::{Operation, PoolKind};
@@ -24,11 +24,11 @@ use crate::library::Vector;
 /// that and some for each expression in it: so the most steps take some seconds, whatever they are.
 const MOST_STEPS: u64 = 1 << 32;
 pub(super) const EXPRESSION: usize = 256;
-const MOST_ELEMENTS: usize = 1 << 24;
+pub(super) const MOST_ELEMENTS: usize = 1 << 24;
 
 /// The reasons to stop at more.
 pub(super) const STEPS: &str = "more steps than the engine counts";
-const ELEMENTS: &str = "more elements than the engine counts";
+pub(super) const ELEMENTS: &str = "more elements than the engine counts";
 
 /// An operation that calls a function, or a `for-each`, begun and not computed yet.
 pub(super) enum Loop {
@@ -103,7 +103,7 @@ fn pools_of(lengths: Vec<usize>, places: Vec<Place>, values: Lists, kinds: Vec<P
 }
 
 /// A number below zero counts like zero (COLL-63).
-fn count(n: i32) -> usize {
+pub(super) fn count(n: i32) -> usize {
     usize::try_from(n).unwrap_or(0)
 }
 
@@ -544,6 +544,11 @@ impl Walk<'_, '_, '_> {
         {
             let rasters = rasters.clone();
             return self.aggregate_of_rasters(id, of, &rasters, active);
+        }
+        if of == Operation::Count
+            && let Data::Events(events) = &self.computed(first).data
+        {
+            return Ok(Column::new(port::count(events)?, active));
         }
         Ok(match of {
             Operation::Range => {

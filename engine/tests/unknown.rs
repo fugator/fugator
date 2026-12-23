@@ -196,6 +196,23 @@ fn a_chain_is_no_declaration() {
     }
 }
 
+/// DEFOP-31: a chain stands for a call, and where a parameter, a field, a branch or a method should stand,
+/// a call is as wrong as any other thing.
+#[test]
+fn a_chain_is_no_part_of_a_form() {
+    for around in [
+        "(defop f [(a Int) ?] -> Int a)",
+        "(defrecord P (a Int) ?)",
+        "(match 1 ? (_ 1))",
+        "(xfade 1 ? (_ 1.0))",
+        "(definterface Q [t] ?)",
+    ] {
+        let other = around.replace('?', "7");
+        same(&around.replace('?', "(|> 1 (+ 2))"), &other);
+        same(&around.replace('?', "(|> [a] (q 1))"), &other);
+    }
+}
+
 /// FIND-12: a `defop` that is written wrong tells nothing of what it takes, and its calls are holes.
 #[test]
 fn a_call_of_a_wrong_defop_says_nothing_more() {

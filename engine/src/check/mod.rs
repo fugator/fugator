@@ -104,9 +104,12 @@ pub(crate) struct Checked {
     /// Where another version of the program follows or comes before, the types of the values that
     /// cells can hold, by the nodes that give them ([`swap`]).
     pub(crate) held: HashMap<usize, Written>,
-    /// The nodes of those values that lie on the GPU, or hold others that do.
-    pub(crate) held_on_the_gpu: HashSet<usize>,
-    /// The same as far as the rules say it, where the engine knows more.
+    /// The nodes of those of them that lie on the GPU, or may hold others that do, each with its type where
+    /// one can be written. A pool says itself where it lies.
+    pub(crate) held_on_the_gpu: HashMap<usize, Option<Declared>>,
+    /// There, too, what the type variables of an operator stand for in each call of it.
+    pub(crate) variables: HashMap<usize, Written>,
+    /// The types of the values as far as the rules say them, where the engine knows more.
     pub(crate) seen: Option<HashMap<usize, Written>>,
 }
 
@@ -118,7 +121,8 @@ pub(crate) struct Typed {
     pub(crate) floats: Vec<bool>,
     /// Of each `sum` and each `mean` over vectors their type (COLL-71).
     pub(crate) vectors: HashMap<usize, Vector>,
-    /// The sums over elements of a type that nobody knows: which zero one of nothing is, no rule says.
+    /// The sums over elements of a type that the first view of the checker does not know, such as the values
+    /// of a Control: which zero one of nothing is, no rule says.
     pub(crate) sums_of_anything: HashSet<usize>,
     /// For each call and each bare name of an operator whose signature has type variables, what
     /// they stand for there: in a body, maybe a variable of the operator around it.
@@ -195,6 +199,8 @@ struct Checker<'t, 'a> {
     steps: Vec<Step>,
     /// For each expression its type, once the walk has seen it.
     of: Vec<Option<Type>>,
+    /// The expressions in the order in which the walk has left them: those in one before it.
+    seen: Vec<usize>,
     /// For the expression of a binding, or the leaf that stands for it, the binding.
     bound: HashMap<usize, usize>,
     /// The bindings whose form binds their name more than once (LET-18, TYPE-23).
@@ -202,8 +208,8 @@ struct Checker<'t, 'a> {
     /// For each binding the type its expression or its place gives it, and the order in which they got it.
     own: Vec<Option<Type>>,
     names: Vec<usize>,
-    /// The bindings whose uses have met, in a start value.
-    met: Vec<bool>,
+    /// The bindings whose uses have met, in a start value: whether all of them did.
+    met: Vec<Option<bool>>,
     /// For each binding what its uses need, each with the leaf of the name; none where no use counts.
     wanted: Vec<Option<Vec<(Type, usize)>>>,
     /// The number literals without a point (NUM-08).
@@ -303,13 +309,14 @@ impl<'t, 'a> Checker<'t, 'a> {
             types,
             steps: Vec::new(),
             of: vec![None; nodes],
+            seen: Vec::new(),
             bound: (0..bindings)
                 .map(|k| (scoped.bindings[k].expression, k))
                 .collect(),
             twice: (0..bindings).map(|k| counts[&place(k)] > 1).collect(),
             own: vec![None; bindings],
             names: Vec::new(),
-            met: vec![false; bindings],
+            met: vec![None; bindings],
             wanted: vec![None; bindings],
             literals: Vec::new(),
             counted: Vec::new(),
@@ -470,6 +477,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 Step::Leave(id) => {
                     let of = self.leave(id);
                     self.of[id] = Some(of);
+                    self.seen.push(id);
                 }
                 Step::Bind(expression) => {
                     let of = self.typ(expression);
@@ -478,6 +486,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 Step::Named(node, used) => {
                     let of = self.name(node, used);
                     self.of[node] = Some(of);
+                    self.seen.push(node);
                 }
                 Step::Expect(want, node) => {
                     self.expect(want, self.typ(node), node, MISFIT);
@@ -627,7 +636,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 parts
             }
             Role::Send { value, .. } | Role::Save { value, .. } => vec![*value],
-            Role::Count(of) | Role::Rel(of) | Role::SizeOf(of) => vec![*of],
+            Role::Rel(of) | Role::SizeOf(of) => vec![*of],
             Role::Read(read) => self.scoped.outside.reads[*read].init.into_iter().collect(),
             Role::Sides(sides) => sides.clone(),
             Role::Select(sides) => sides.to_vec(),
@@ -723,19 +732,15 @@ impl<'t, 'a> Checker<'t, 'a> {
                 of,
                 capacity,
                 init,
-                beside,
                 kind,
-            } => {
-                self.unplaced.extend(beside);
-                self.pool(id, of.as_ref(), *capacity, *init, kind.on_the_gpu)
-            }
+                ..
+            } => self.pool(id, of.as_ref(), *capacity, *init, kind.on_the_gpu),
             Role::ForEach { .. } => self.leave_each(id),
             Role::Record { of, values, paired } => self.record(id, *of, values, *paired),
             Role::Case { of, case, parts } => self.case(id, *of, *case, parts),
             Role::With { record, .. } => self.with(id, *record),
             Role::Nothing | Role::Act => UNIT,
             Role::Send { value, goal } => self.send(*value, *goal),
-            Role::Count(_) => INT,
             Role::Read(read) => self.read(*read),
             Role::Content { of, .. } => self.of_a_stored(*of),
             Role::Save { of, value, .. } => self.save(*of, *value),
@@ -867,6 +872,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 of,
                 written,
                 on_the_gpu,
+                ..
             } => {
                 let element = self.declared(of);
                 if let Some(node) = *written {
@@ -1236,11 +1242,13 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.found.extend(wrong[0].intersection(&other));
     }
 
-    /// The uses of the names meet, first those of each whose own type is known: it says what they are.
+    /// The uses of the names meet, first those of each whose own type is known: it says what they are. The
+    /// model looks once more at those that have met in a start value; what it finds then at a use that has
+    /// its finding, no rule says.
     fn meet_all(&mut self) {
         self.unmet = Unmet::default();
         for k in 0..self.names.len() {
-            if !self.met[self.names[k]] {
+            if self.met[self.names[k]] != Some(true) {
                 self.unmet.open.insert(k);
                 self.unmet.changed.push(k);
             }
@@ -1261,8 +1269,12 @@ impl<'t, 'a> Checker<'t, 'a> {
             let Some(next) = next.or_else(|| self.unmet.open.pop_first()) else {
                 return;
             };
+            let found = self.found.len();
             self.meet(self.names[next]);
             self.run_waiting();
+            if self.met[self.names[next]].is_some() && self.found.len() > found {
+                self.unstated.get_or_insert(FAULT);
+            }
         }
     }
 
@@ -1270,14 +1282,15 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// type alone but not together with an earlier one is `E-TYP-10` (TYPE-03, TYPE-22, FN-10); one that
     /// does not fit because the type of the name has become another is a finding of the place that fixed
     /// it. A use at a hole fixes nothing (TYPE-06). Where a value on the GPU and one of the CPU meet, the GPU
-    /// bodies say whether that is one (GPU-79).
-    fn meet(&mut self, binding: usize) {
+    /// bodies say whether that is one (GPU-79). Whether each joins the others is what it gives.
+    fn meet(&mut self, binding: usize) -> bool {
         let own = self.own[binding].expect("it has a type of its own");
         let mut uses = self.wanted[binding].clone().unwrap_or_default();
         uses.sort_by_key(|&(_, node)| node);
         let is_one_of_many = uses.len() > 1;
         let start = self.types.mark();
         let (mut held, mut dropped) = (Vec::new(), Vec::new());
+        let mut all_join = true;
         for (want, node) in uses {
             let may_be_either = is_one_of_many
                 && self.scoped.is_in_a_written_body(node)
@@ -1294,6 +1307,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                     continue;
                 }
             }
+            all_join &= joins;
             let by = self.types.fixed_by(want);
             self.types.undo(start);
             let met = self.types.met();
@@ -1321,6 +1335,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         for (a, b) in held {
             self.types.unify(a, b);
         }
+        all_join
     }
 
     /// Every finding, one for each code and line where the rules say so (TYPE-21, FIND-06), in the order

@@ -70,9 +70,11 @@ impl Checker<'_, '_> {
     pub(super) fn operator(&mut self, id: usize, op: Op) -> Type {
         let nodes = self.args(id);
         let whole = self.given(nodes);
-        if let Op::Library(Head::Mix | Head::Lerp) = op
-            && op.takes(whole.len())
-        {
+        if let Op::Library(Head::Mix | Head::Lerp) = op {
+            if !op.takes(whole.len()) {
+                self.miscalled(id, nodes);
+                return ANY;
+            }
             let values = vec![whole[0].0, whole[1].0];
             return self.call_of_a_method(id, self.scoped.lerp, whole, values);
         }

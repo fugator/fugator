@@ -41,8 +41,8 @@ impl Checker<'_, '_> {
     fn meet_since(&mut self, names: usize) {
         for k in names..self.names.len() {
             let binding = self.names[k];
-            if !std::mem::replace(&mut self.met[binding], true) {
-                self.meet(binding);
+            if self.met[binding].is_none() {
+                self.met[binding] = Some(self.meet(binding));
             }
         }
         self.run_waiting();

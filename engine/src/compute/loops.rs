@@ -175,6 +175,9 @@ pub(super) enum OverNothing {
     Zero,
     /// The value after `:else` (COLL-49).
     Else(Held),
+    /// Nothing: the engine stops there, on the CPU for a reason of its own
+    /// ([`crate::check::Typed::sums_of_anything`]). In a kernel a number that is not finite does that.
+    Stop,
 }
 
 impl From<Held> for Element {
@@ -1106,6 +1109,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let otherwise = match over_nothing {
             OverNothing::Zero => self.value(Step::Literal(zero))?,
             OverNothing::Else(otherwise) => otherwise,
+            OverNothing::Stop => {
+                let stop = self.not_finite()?;
+                match (zero, stop.step) {
+                    // Both branches have one type, and this one still comes from what is not finite.
+                    (Scalar::Int(_), Some(stop)) => {
+                        self.value(Step::Call(Op::Library(Head::Int), vec![stop]))?
+                    }
+                    _ => stop,
+                }
+            }
         };
         self.either(any, &Held::of_step(value), &otherwise)
     }

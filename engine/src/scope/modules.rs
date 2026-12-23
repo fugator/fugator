@@ -77,7 +77,7 @@ impl Walk<'_, '_> {
             };
             // The checker sees the head of a form that it does not know.
             let form = self.tree.parent(node).filter(|&form| {
-                let call = self.call_of(form);
+                let call = self.tree.call_of(form);
                 call.is_some_and(|call| call[0] == node)
             });
             // LET-08: a binding is meant, not the name of a module.

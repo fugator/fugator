@@ -132,7 +132,7 @@ impl<'a> Tree<'a> {
         let parameters = self.square(*vector)?;
         let mut methods = Vec::new();
         for &form in forms {
-            let &[method, vector, arrow, result] = self.call_of(form)? else {
+            let &[method, vector, arrow, result] = self.part_of(form)? else {
                 return None;
             };
             self.name(method)?;
@@ -141,7 +141,7 @@ impl<'a> Tree<'a> {
             }
             let mut params = Vec::new();
             for &param in self.square(vector)? {
-                let &[param, of] = self.call_of(param)? else {
+                let &[param, of] = self.part_of(param)? else {
                     return None;
                 };
                 self.name(param)?;
@@ -169,7 +169,7 @@ impl<'a> Tree<'a> {
     pub(crate) fn bounds(&self, node: usize) -> Option<Vec<(&'a str, &'a str)>> {
         let entries = self.square(node)?.iter();
         let pair = |&entry: &usize| {
-            let &[interface, variable] = self.call_of(entry)? else {
+            let &[interface, variable] = self.part_of(entry)? else {
                 return None;
             };
             let variable = self.name(variable).filter(|name| begins_small(name))?;
@@ -332,7 +332,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let mut methods = Vec::new();
         for &node in forms {
-            let [name, vector, body @ ..] = self.call_of(node)? else {
+            let [name, vector, body @ ..] = self.part_of(node)? else {
                 return None;
             };
             self.name(*name)?;
@@ -351,7 +351,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Whether a method stands here, a call of a name with a small letter first (IFACE-10), and so no type.
     fn is_a_method(&self, node: usize) -> bool {
-        let head = self.call_of(node).and_then(|call| self.name(call[0]));
+        let head = self.part_of(node).and_then(|call| self.name(call[0]));
         head.is_some_and(begins_small)
     }
 

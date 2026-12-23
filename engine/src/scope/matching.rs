@@ -30,7 +30,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Whether these are branches, each a pattern and an expression, and at least one.
     fn are_branches(&self, branches: &[usize]) -> bool {
-        let is_a_pair = |&k: &usize| self.call_of(k).is_some_and(|pair| pair.len() == 2);
+        let is_a_pair = |&k: &usize| self.part_of(k).is_some_and(|pair| pair.len() == 2);
         !branches.is_empty() && branches.iter().all(is_a_pair)
     }
 
@@ -83,7 +83,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         context: Context,
         fade: Option<usize>,
     ) {
-        let &[pattern, expression] = self.call_of(node).expect("a pair") else {
+        let &[pattern, expression] = self.part_of(node).expect("a pair") else {
             unreachable!("a pair")
         };
         let frame = self.frames.len();
@@ -125,7 +125,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             if self.leaf(node).map(leaf::kind) == Some(Kind::Blank) {
                 continue;
             }
-            let written = self.call_of(node).and_then(|call| {
+            let written = self.part_of(node).and_then(|call| {
                 let (&head, parts) = call.split_first()?;
                 Some((self.leaf(head)?, parts))
             });

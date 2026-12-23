@@ -522,7 +522,7 @@ impl<'t> Walk<'t, '_, '_> {
                 let values = values.iter().map(|&(_, value)| value);
                 Task::each(instance, [*record].into_iter().chain(values), active)
             }
-            Role::Send { value, .. } | Role::Save { value, .. } | Role::Count(value) => {
+            Role::Send { value, .. } | Role::Save { value, .. } => {
                 Task::each(instance, [*value], active)
             }
             Role::Read(read) | Role::Fired(read) => self.needs_of_read(at, *read, active),
@@ -591,7 +591,7 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::Pulse(n) => self.compute_pulse(at, *n, active),
             Role::Entered { branch, reader } => {
-                self.compute_entered(instance, *branch, *reader, active)?
+                self.compute_entered(at, *branch, *reader, active)?
             }
             Role::Fn { branch, reader, .. } | Role::Bare { branch, reader, .. } => {
                 self.compute_function(at, *branch, *reader, active)
@@ -623,7 +623,6 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Read(read) => self.compute_read(at, *read, active)?,
             Role::Content { of, .. } => self.compute_content(at, *of, active),
             Role::Save { of, value, .. } => self.compute_save(at, *of, *value, active)?,
-            Role::Count(of) => self.compute_count((instance, *of), active)?,
             Role::Fired(_) => self.compute_fired(at, active),
             Role::Moment(moment) => self.compute_moment(at, *moment, active)?,
             Role::Timed(timed) => self.compute_timed(at, *timed, active),

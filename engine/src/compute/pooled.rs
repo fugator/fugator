@@ -25,7 +25,7 @@ use super::held::{Held, What};
 use super::instances::Types;
 use super::kernel::{Around, At, Builder, Callee, Entered, NO_KERNEL, Ready, Slower};
 use super::outside::Type;
-use super::{Task, Walk, add, both, raster};
+use super::{Task, Walk, both, raster};
 use crate::column::{Column, Data, Extent};
 use crate::kernel::{Note, Scalar, Step};
 use crate::library::Head;
@@ -393,7 +393,7 @@ impl Walk<'_, '_, '_> {
                 }
                 Wrote::Every((context, branch), slower) => {
                     let mut runs = holds.clone();
-                    add(&mut runs, &self.cells.runs_after_a_swap(here, &ran)?);
+                    self.cells.run_after_a_swap(here, &mut runs, &ran);
                     let context = self.instance_of_a_body(at, context, &of.calls, &mut instances);
                     let context = Some(((context, branch), None));
                     self.cells.run(here, context, &runs);
@@ -746,9 +746,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let or = Op::Library(Head::Or);
         let due = self.push(Step::Call(or, vec![holds, empty]))?;
         let mut runs = due;
-        let (_, node) = at;
-        let cells = &self.walk.cells;
-        if let Some(waiting) = cells.waiting(node) {
+        let (body, node) = at;
+        let state = self.bodies[body].state.ok_or(NO_KERNEL)?;
+        let forced = &self.walk.cells.forced;
+        if let Some(waiting) = state.instance.and_then(|of| forced.get(&(of, node))) {
             let waits = self.flag(|lane| waiting.get(lane) == Some(&true))?;
             runs = self.push(Step::Call(or, vec![due, waits]))?;
         }

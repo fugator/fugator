@@ -202,15 +202,6 @@ impl<'a> Walk<'_, 'a> {
         declared
     }
 
-    /// Whether a `count` may count events: then it is one that does.
-    pub(super) fn counts_events(&mut self, node: usize, children: &[usize]) -> bool {
-        let counts = children.len() == 2 && !self.out.outside.outputs.is_empty();
-        if counts {
-            self.out.roles[node] = Role::Count(children[1]);
-        }
-        counts
-    }
-
     /// The entries under `:in` or `:out` (PORT-01); none where one of them is not written as one.
     pub(super) fn entries(&self, side: Option<usize>, inputs: bool) -> Option<Vec<Entry>> {
         let Some(side) = side else {

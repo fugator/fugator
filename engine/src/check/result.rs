@@ -115,6 +115,10 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     Checked {
         findings: first.findings,
         seen: Some(first.held),
+        typed: Typed {
+            sums_of_anything: first.typed.sums_of_anything,
+            ..second.typed
+        },
         ..second
     }
 }
@@ -302,6 +306,10 @@ impl Checker<'_, '_> {
             true => self.held_types(),
             false => Default::default(),
         };
+        let variables = match self.scoped.versions {
+            true => self.variables_written(),
+            false => HashMap::new(),
+        };
         let element = |of: &Option<Declared>| of.as_ref().map_or(Element::Other, Element::of);
         Checked {
             findings: self.findings(),
@@ -320,6 +328,7 @@ impl Checker<'_, '_> {
             elements: outputs.iter().map(element).collect(),
             held,
             held_on_the_gpu,
+            variables,
             seen: None,
         }
     }

@@ -10,6 +10,7 @@ use super::{Checker, Step};
 use crate::collection::Operation;
 use crate::effect::SIGNATURES;
 use crate::leaf;
+use crate::part::FAULT;
 use crate::scope::{self, Declared, Given, Kinds, Role, Small, rates};
 
 /// The reason to stop where a pool may lie on the CPU or on the GPU (box `pool-domains` of
@@ -343,11 +344,26 @@ impl Checker<'_, '_> {
             }
             if is_own(&unclear) || !unclear.is_empty() && (state.other || state.cell.is_some()) {
                 self.leave_open(SIGNATURES);
+                if self.has_events_in_a_wrong_match() {
+                    self.unstated.get_or_insert(FAULT);
+                }
             }
         }
         for line in lines.into_iter().flatten() {
             self.found_there("E-ZUSTAND-01", line);
         }
+    }
+
+    /// Whether a `match` that is not written as one may give events: it is like a hole (FIND-12), but the model
+    /// reads its branches all the same.
+    fn has_events_in_a_wrong_match(&self) -> bool {
+        let mut roles = self.scoped.roles.iter().enumerate();
+        roles.any(|(id, role)| {
+            let mut inside = id..self.scoped.ends[id];
+            matches!(role, Role::Apart(_))
+                && self.tree.head(id) == Some("match")
+                && inside.any(|node| self.tree.head(node) == Some("port"))
+        })
     }
 
     /// The kind of a collection that the text does not show, as far as its type says it. A `Seq` has the
@@ -415,15 +431,17 @@ impl Checker<'_, '_> {
         let mut sides = self.scoped.roles.iter().filter_map(|role| match role {
             Role::Pool { kind, .. } => Some(Self::lies_there(*kind)),
             Role::Miscalled {
-                gives: Given::Pool {
-                    on_the_gpu: true, ..
-                },
+                gives:
+                    Given::Pool {
+                        on_the_gpu,
+                        is_read: true,
+                        ..
+                    },
                 ..
-            } => Some(Kinds::GPU_POOL),
-            Role::Miscalled {
-                gives: Given::Pool { .. },
-                ..
-            } => Some(Kinds::POOL),
+            } => Some(match on_the_gpu {
+                true => Kinds::GPU_POOL,
+                false => Kinds::POOL,
+            }),
             _ => None,
         });
         let first = sides.next()?;
@@ -447,7 +465,7 @@ impl Checker<'_, '_> {
 
     fn makes_a_pool(&self) -> bool {
         let is_one = |role: &Role| {
-            let is_a_wrong_one = |of: &Given| matches!(of, Given::Pool { .. });
+            let is_a_wrong_one = |of: &Given| matches!(of, Given::Pool { is_read: true, .. });
             matches!(role, Role::Pool { .. })
                 || matches!(role, Role::Miscalled { gives, .. } if is_a_wrong_one(gives))
         };

@@ -111,6 +111,12 @@ pub(crate) fn kinds(
             _ => Kinds::UNKNOWN,
         };
     }
+    // A name that a `prev` or a `readback` looks back at: its expression may come later.
+    for used in scoped.uses.iter().filter(|used| used.in_prev) {
+        if tree.leaf(used.node).is_some_and(|text| !text.contains('.')) {
+            of[used.node] = of[scoped.bindings[used.binding].expression];
+        }
+    }
     of
 }
 
@@ -273,6 +279,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 of: of.unwrap_or(Declared::Untyped),
                 written,
                 on_the_gpu,
+                is_read: parts.is_some(),
             };
             let rest = given.iter().copied();
             let rest = rest.filter(|&k| Some(k) != unread && self.keyword(k).is_none());

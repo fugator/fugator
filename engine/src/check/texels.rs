@@ -178,10 +178,8 @@ impl Checker<'_, '_> {
         }
         self.run_waiting();
         let mut open = Vec::new();
-        for of in 0..self.of.len() {
-            if let Some(of) = self.of[of] {
-                open.extend(self.types.open_rasters(of));
-            }
+        for &node in &self.seen {
+            open.extend(self.types.open_rasters(self.typ(node)));
         }
         for v in open {
             if let Some(texel) = self.types.open_texel(Type::Var(v))

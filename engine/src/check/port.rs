@@ -145,6 +145,8 @@ fn check_twice(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     first.seen = Some(std::mem::replace(&mut first.held, second.held));
     // Of a type that no interface needs, it does not matter whether the model sees it.
     first.typed = second.typed;
+    first.variables = second.variables;
+    first.held_on_the_gpu = second.held_on_the_gpu;
     first
 }
 

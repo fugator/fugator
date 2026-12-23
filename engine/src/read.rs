@@ -246,6 +246,18 @@ impl<'a> Tree<'a> {
         self.leaf(*children.first()?)
     }
 
+    /// The bracket that opens at a node; none at a leaf.
+    pub(crate) fn bracket(&self, node: usize) -> Option<&'static str> {
+        match self.nodes[node].item {
+            Item::Leaf(_) => None,
+            Item::Seq { bracket, .. } => Some(match bracket {
+                Bracket::Round => "(",
+                Bracket::Square => "[",
+                Bracket::Curly => "{",
+            }),
+        }
+    }
+
     /// The bracket a node stands in; none on the top level.
     pub(crate) fn parent(&self, node: usize) -> Option<usize> {
         self.nodes[node].parent
@@ -436,6 +448,12 @@ impl<'a> Tree<'a> {
         }
         out.bindable = self.bindable;
         out.with_values_behind(self.tops.len())
+    }
+
+    /// What stands in a round bracket that is a part of a form, as a parameter or a branch. A chain is none:
+    /// it is a call, which stands for a value (DEFOP-31).
+    pub(crate) fn part_of(&self, node: usize) -> Option<&[usize]> {
+        self.call_of(node).filter(|_| !self.is_a_chain(node))
     }
 
     /// Whether a chain stands in the text where the node is: its last stage, with the value written

@@ -29,7 +29,7 @@ use super::literal::literal;
 use super::loops::{Fact, Making, OverNothing};
 use super::outside::{Image, Shape, Type};
 use super::pooled::{Elements, State};
-use super::port::Reader;
+use super::port::{Reader, shows_events};
 use super::{Task, Walk, collections, operators, time};
 use crate::check::NON_FINITE;
 use crate::collection::Operation;
@@ -828,7 +828,6 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::SizeOf(of) | Role::Rel(of) => here(&[*of]),
             Role::Sides(sides) => here(sides),
             Role::Timed(_) | Role::Make(_) => here(self.walk.arguments(node)),
-            Role::Count(of) => here(&[*of]),
             // Also in a tick that does not read its start value: the kernel should be the same.
             Role::Read(read) => here(self.walk.scoped.outside.reads[*read].init.as_slice()),
             Role::EveryWhen {
@@ -1037,7 +1036,6 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
             Role::Read(read) => self.read_a_port(at, *read)?,
             Role::Fired(read) => self.fired(at, *read)?,
-            Role::Count(of) => self.counted(at, *of)?,
             Role::SizeOf(raster) => {
                 let raster = self.given((body, *raster));
                 let size = match &raster.what {
@@ -1131,7 +1129,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                         [_, Some((reader, lane))] => walk.since[&reader][lane],
                         [Some((branch, lane)), None] => walk.entering[&branch][lane],
                         // As on the CPU.
-                        [None, None] if walk.cells.ran && !walk.cells.asked => return Err(FAULT),
+                        [None, None] if walk.is_late(node) => return Err(FAULT),
                         // True in the first tick (ENTER-03).
                         [None, None] => !walk.cells.ran,
                     };
@@ -1178,6 +1176,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let most = number(&option)?.ok_or(NO_KERNEL)?;
                 self.iterate(at, [first, step], Some(done), most)
             }
+            (Operation::Count, [events]) if shows_events(events) => {
+                self.counted(events.clone()).map(Some)
+            }
             (of, [raster, ..]) if of.is_aggregate() => {
                 let float = self.walk.typed.floats[node];
                 if !matches!(raster.what, What::List(_)) {
@@ -1190,6 +1191,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 }
                 let over_nothing = match option {
                     Some(otherwise) => OverNothing::Else(otherwise),
+                    None if self.walk.typed.sums_of_anything.contains(&node) => OverNothing::Stop,
                     None => OverNothing::Zero,
                 };
                 self.aggregate_of(at, of, raster, float, over_nothing)

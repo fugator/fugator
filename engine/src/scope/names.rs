@@ -72,6 +72,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         context: Context,
         in_prev: bool,
     ) -> Option<usize> {
+        if self.definitions.holes.contains(name) {
+            self.out.holes.insert(node);
+        }
         let Some(meant) = self.binding_of(name, in_prev) else {
             self.is_unbound(node);
             return None;
