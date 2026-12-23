@@ -20,7 +20,7 @@ Der Satz aus E10, wörtlich ([[ADR-0058]], Z1.50). Ein Wert mit null Dimensionen
   (readback a 0.0))
 ```
 
-Was von einem Volumen oder einem Pool auf der GPU zurückkommt, nennt kein Text ([[NR-78]]). Ein Wert der CPU ist kein Wert auf der GPU; was dann gilt, sagen die Typen (Kasten `raster-signatures` in [[67-rasters]]). Das Modell hält dort, beim Prüfen, wo der Text es zeigt, sonst beim Rechnen:
+Ein Pool auf der GPU kommt als Liste zurück ([[GPU-71]]), und ein Volumen ist `E-GPU-18` ([[GPU-73]]). Ein Wert der CPU ist kein Wert auf der GPU; was dann gilt, sagen die Typen (Kasten `raster-signatures` in [[67-rasters]]). Das Modell hält dort, beim Prüfen, wo der Text es zeigt, sonst beim Rechnen:
 
 ```fuga clean open=raster-signatures
 (readback 1.0 0.0)
@@ -34,49 +34,52 @@ Was von einem Volumen oder einem Pool auf der GPU zurückkommt, nennt kein Text 
 
 Ebenso ein Volumen, das erst beim Rechnen kommt:
 
-```fuga open=NR-78 size=2x1
+```fuga open=raster-signatures size=2x1
 (let [v (generate (vox 2 1 1) (fn [p] 1.0))
       f (fn [] v)]
   (readback (f) 0.0))
 ```
 
-Zeigt der Text das Volumen oder den Pool, hält das Modell schon beim Prüfen an:
+Zeigt der Text das Volumen, meldet es schon der Prüfer, auch wo der Lauf das `readback` nie erreicht; einen Pool liest es zurück:
 
-```fuga clean open=NR-78
+```fuga finding=E-GPU-18@1
 (readback (generate (vox 2 1 1) (fn [p] 1.0)) 0.0)
 ```
 
-```fuga clean open=NR-78
-(readback (pool Float :capacity 2) 0.0)
+```fuga finding=E-GPU-18@1
+(if false (readback (generate (vox 2 1 1) (fn [p] 1.0)) 0.0) 0.0)
 ```
 
-Auch wo der Lauf das `readback` nie erreicht:
-
-```fuga clean open=NR-78
-(if false (readback (generate (vox 2 1 1) (fn [p] 1.0)) 0.0) 0.0)
+```fuga finding=W-HINWEIS-11@1 value=[],[]
+(readback (pool Float :capacity 2) (list Float))
 ```
 
 ## Modell
 
 ```python
-def back(value, node):
-    """What a readback gives for what g gave: the texel of a value with no dimension (GPU-51)."""
+SMALLER = []              # functions(texture, k, node) -> the smaller texture that :scale k reads back (chapter 67)
+
+
+def back(value, node, k=None):
+    """What a readback gives for what g gave, with k behind :scale: the texel of a value with no dimension (GPU-51), of
+    a pool its living elements (GPU-71). A texture gives an Image, which the model does not know; the stop shows its texels."""
+    if k is not None and not (isinstance(value, Raster) and len(value.size) == 2):
+        not_modelled('raster-signatures', f'readback in Zeile {node.line} mit :scale liest keine Textur')
     if isinstance(value, Raster) and not value.size:
         return value.texels[0]
     if isinstance(value, Raster) and len(value.size) == 2:
-        not_modelled('library', f'readback in Zeile {node.line} gibt ein Image')
-    if isinstance(value, Raster) or isinstance(value, Pool) and value.gpu:
-        open_question('NR-78', f'readback in Zeile {node.line} liest ein Volumen oder einen Pool zurück')
-    not_modelled('raster-signatures', f'readback in Zeile {node.line} bekommt einen Wert der CPU, {show_value(value)}')
+        for smaller in SMALLER if k is not None else ():
+            value = smaller(value, k, node)
+        not_modelled('library', f'readback in Zeile {node.line} gibt ein Image aus {show_value(value)}')
+    if isinstance(value, Pool) and value.gpu:
+        return Items(elements(value, node))
+    not_modelled('raster-signatures', f'readback in Zeile {node.line} liest {show_value(value)}, ein Volumen oder einen Wert der CPU')
 
 
 @rule('GPU-51')
 def read_back_what_the_text_shows(facts):
     for node in facts.notes.get('readbacks', []):
-        kind = shown(node.items[1], facts)
-        if kind == 2:
+        if shown(node.items[1], facts) == 2:
             leave_open(facts, 'library', f'readback in Zeile {node.line} gibt ein Image')
-        elif kind in (3, 'pool'):
-            leave_open(facts, 'NR-78', f'readback in Zeile {node.line} liest ein Volumen oder einen Pool zurück')
     return []
 ```

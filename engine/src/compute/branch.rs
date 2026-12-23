@@ -3,10 +3,10 @@
 //! `(entered?)` (`46-entered`).
 
 use super::cells::{Branch, Key};
-use super::{Task, Walk};
+use super::{Task, Walk, add};
 use crate::column::{Column, Data};
 
-impl Walk<'_, '_> {
+impl Walk<'_, '_, '_> {
     /// Once the condition is computed, the bits of the branches are set, and which lanes enter
     /// one (ENTER-01, ENTER-04).
     pub(super) fn begin_if(
@@ -19,13 +19,17 @@ impl Walk<'_, '_> {
         let Some(taken) = self.taken((instance, condition), active) else {
             return false;
         };
+        // No `(entered?)` reads a branch there.
+        if self.frames[&instance].is_stateless() {
+            return true;
+        }
         for (branch, taking) in branches.into_iter().zip(taken) {
             let bits = self
                 .cells
                 .branches
                 .entry((instance, branch))
                 .or_insert_with(|| vec![Branch::default(); active.len()]);
-            let entering = bits
+            let entering: Vec<bool> = bits
                 .iter_mut()
                 .enumerate()
                 .map(|(lane, bit)| {
@@ -37,7 +41,10 @@ impl Walk<'_, '_> {
                     entering
                 })
                 .collect();
-            self.entering.insert((instance, branch), entering);
+            add(
+                self.entering.entry((instance, branch)).or_default(),
+                &entering,
+            );
         }
         true
     }

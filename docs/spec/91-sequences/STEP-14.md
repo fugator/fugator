@@ -1,0 +1,92 @@
+---
+type: rule
+id: STEP-14
+title: "Die Antwort"
+status: decided
+decisions:
+  - "[[ADR-0134]]"
+---
+# STEP-14 Die Antwort
+
+> Als Ausdruck hat ein Warteschritt den Typ `Unit`, mit `:timeout` den Typ `Bool`, wahr, wenn er mit `c` endete; ist `c` vom Typ `(Option T)`, ist er vom Typ T mit dem Wert x, mit `:timeout` vom Typ `(Option T)`.
+
+S14 des Pakets ([[ADR-0134]], Karte 5). Ohne Frist gibt eine `Option` ihren Inhalt:
+
+```fuga clean effects=-,-,-,7->p,-
+(let [n (+ (prev n -1) 1)]
+  (sequence
+    (let [x (wait-for (if (= n 3) (Some 7) (None)))]
+      (send x -> p))))
+```
+
+Mit Frist bleibt sie eine `Option`:
+
+```fuga clean effects=-,-,7->p,-
+(let [n (+ (prev n -1) 1)]
+  (sequence
+    (match (wait-for (if (= n 2) (Some 7) (None)) :timeout 0.05)
+      ((Some x) (send x -> p))
+      ((None) (send 0 -> p)))))
+```
+
+```fuga clean effects=-,-,-,0->p,-
+(let [n (+ (prev n -1) 1)]
+  (sequence
+    (match (wait-for (if (= n 9) (Some 7) (None)) :timeout 0.05)
+      ((Some x) (send x -> p))
+      ((None) (send 0 -> p)))))
+```
+
+Wer eine Frist setzt und die Antwort nicht nimmt, lässt einen `Bool` übrig ([[STEP-40]]); das ist gewollt, denn sonst ginge es nach der Frist still weiter:
+
+```fuga finding=E-TYP-08@2
+(let [n (+ (prev n -1) 1)]
+  (sequence (wait-for (= n 6) :timeout 0.1) (send 1 -> p)))
+```
+
+Ohne Frist gibt es nichts zu fragen:
+
+```fuga finding=E-TYP-09@2
+(let [n (+ (prev n -1) 1)]
+  (sequence (if (wait-for (= n 6)) (send 1 -> p) (send 0 -> p))))
+```
+
+Wo `c` ein Loch ist oder der Prüfer es nicht kennt, kann `x` von jedem Typ sein ([[FIND-03]]):
+
+```fuga clean open=holes
+(sequence (let [x (wait-for _)] (send (+ x 1) -> p)))
+```
+
+## Modell
+
+```python
+def answer_type(until, waited, options, t):
+    """The type of the answer of a waiting step with a c, once the type of c is known."""
+    out = t.var(until.line)
+
+    def check():
+        whole = seen(waited, t)
+        some = isinstance(whole, Con) and whole.name == OPTION
+        if not some:
+            t.expect(BOOL, waited, until, 'worauf ein Schritt wartet')
+        if ':for' in options:                            # STEP-39
+            unify(out, UNIT_TYPE, t.trail)
+        elif ':timeout' in options:
+            unify(out, waited, t.trail)
+        else:
+            unify(out, whole.args[0] if some else ANY if whole == ANY else UNIT_TYPE, t.trail)
+    t.known(waited, check)
+    return out
+
+
+def answer(v, options):
+    """The answer of a waiting step that ends in this tick, where c is v; without a c, v is False."""
+    if ':timeout' in options:
+        return v
+    return v.payload[0] if isinstance(v, Case) and ':for' not in options else UNIT
+
+
+def came(v, node):
+    """Does c with this value end the waiting: is it true, or a (Some x)?"""
+    return v.name == 'Some' if isinstance(v, Case) else truth(v, f'{node.items[0].text} in Zeile {node.line}')
+```

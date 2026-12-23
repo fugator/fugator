@@ -13,7 +13,7 @@ use super::{
     before_each, span, within,
 };
 use crate::read::{Item, Tree};
-use crate::scope::{FN_FINDINGS, Role, Scoped};
+use crate::scope::{COLLECTION_FINDINGS, FN_FINDINGS, Role, Scoped};
 
 /// What the whole program says about its functions before any type is known.
 pub(super) struct Functions {
@@ -69,16 +69,10 @@ impl Functions {
         for uses in &mut uses_of {
             uses.sort_unstable();
         }
-        let mut several = vec![0usize; nodes.len()];
-        for used in &scoped.uses {
-            let expression = scoped.bindings[used.binding].expression;
-            if uses_of[used.binding].len() > 1 && matches!(scoped.roles[expression], Role::Arg) {
-                several[used.node] += 1;
-            }
-        }
+        let several = several_uses_of_a_parameter(scoped, &uses_of);
         let mut shared = vec![0];
-        for (node, uses) in several.into_iter().enumerate() {
-            shared.push(shared[node] + uses);
+        for (node, several) in several.into_iter().enumerate() {
+            shared.push(shared[node] + usize::from(several));
         }
         Functions {
             expressions,
@@ -164,6 +158,7 @@ impl Checker<'_, '_> {
             other => {
                 let result = self.types.var(line);
                 self.types.spoil(result);
+                self.beside.push(result);
                 if let Some(t) = other.any_type() {
                     self.types.spoil(t);
                     self.lost.push((result, t));
@@ -179,8 +174,9 @@ impl Checker<'_, '_> {
     /// goes, no rule says.
     pub(super) fn lost_results(&mut self) {
         for (result, own) in std::mem::take(&mut self.lost) {
-            if !matches!(self.types.now(result), Type::Var(_))
-                && !self.alike(Some(result), Some(own))
+            let (result, own) = (self.seen(result), self.seen(own));
+            if !matches!(result, Type::Var(_) | Type::Unknown)
+                && (own == Type::Unknown || !self.alike(Some(result), Some(own)))
             {
                 self.unstated(NUMBER_OF_FINDINGS);
             }
@@ -190,8 +186,9 @@ impl Checker<'_, '_> {
     /// The leaf of a parameter of a `fn`.
     pub(super) fn check_arg(&mut self, id: usize) -> Node {
         let line = self.line(id);
+        let of = self.place(id).unwrap_or_else(|| self.types.var(line));
         Node {
-            given: Given::Typed(self.types.var(line)),
+            given: Given::Typed(of),
             names: Some((line, line)),
             outer: id,
             bare: true,
@@ -229,6 +226,7 @@ impl Checker<'_, '_> {
             .iter()
             .map(|&k| self.now(self.known[k].given))
             .collect();
+        self.raster_among(&args);
         let binding = scoped.uses[used].binding;
         let expression = scoped.bindings[binding].expression;
         let own = self.own.get(&expression).copied();
@@ -245,9 +243,8 @@ impl Checker<'_, '_> {
         // uses that need two types (TYPE-03).
         let by_uses = given.iter().any(|&k| {
             let of = &self.known[k];
-            of.names.is_some()
-                && of.anchor.is_none()
-                && matches!(of.given.any_type(), Some(Type::Number(_)))
+            let shape = of.given.any_type().map(|t| self.types.innermost(t));
+            of.names.is_some() && of.anchor.is_none() && matches!(shape, Some(Type::Number(_)))
         });
         if (own_argument || by_uses) && self.faults.len() > faults {
             self.unstated(NUMBER_OF_FINDINGS);
@@ -358,6 +355,14 @@ impl Checker<'_, '_> {
                     self.passed_over = true;
                     let open = self.types.var(line);
                     self.types.spoil(open);
+                    // Whether the parameter has the type that a finding touches, no rule says: it
+                    // must make no difference.
+                    if let Some(t) = arg.any_type().map(|t| self.types.now(t)) {
+                        if matches!(t, Type::Defined(_) | Type::Rigid(_) | Type::Made(_)) {
+                            self.unstated(NUMBER_OF_FINDINGS);
+                        }
+                        self.lost.push((open, t));
+                    }
                     open
                 }
             });
@@ -375,7 +380,7 @@ impl Checker<'_, '_> {
                 self.fault("E-AUFRUF-01", line);
                 Given::Spoiled(None)
             } else if params.iter().zip(&types).all(|(&p, &a)| self.unify(p, a)) {
-                Given::Typed(result)
+                Given::Typed(self.given_by_a_fn(result, line))
             } else {
                 self.misfit(line, &types, own);
                 Given::Spoiled(None)
@@ -389,9 +394,20 @@ impl Checker<'_, '_> {
                 self.unstated(NUMBER_OF_FINDINGS);
                 Given::Spoiled(None)
             }
+        } else if of == Type::Unknown {
+            // What it takes and gives, nobody knows (TYPE-06, TYPE-07).
+            for &t in &types {
+                self.meet_unknown(t);
+            }
+            Given::Typed(Type::Unknown)
         } else {
-            // A value that is no function (TYPE-04).
-            self.fault("E-TYP-09", line);
+            // A value that is no function (TYPE-04). Whether a collection there is one where an
+            // element is expected (COLL-03), no rule says.
+            self.stranger(&[of]);
+            if self.types.is_collection(of) {
+                self.unstated(COLLECTION_FINDINGS);
+            }
+            self.fault_on(&[of], "E-TYP-09", line);
             Given::Spoiled(None)
         };
         if (self.faults.len(), self.torn.len()) != before {
@@ -416,6 +432,19 @@ impl Checker<'_, '_> {
             self.unstated(NUMBER_OF_FINDINGS);
             return;
         };
+        // Two parameters of one type that is not fixed: whether the type that one of the arguments
+        // brings to both is asked for too, such as for `=` or for an instance, no rule says.
+        let plain = |t: &Type| {
+            let t = self.types.now(*t);
+            matches!(
+                t,
+                Type::Number(_) | Type::Bool | Type::String | Type::Keyword
+            )
+        };
+        let asks = !self.scoped.interfaces.is_empty() || !args.iter().all(plain);
+        if asks && self.has_parameters_of_one_type(own) {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
         let mut made = HashMap::new();
         let own = self.types.copy(&mut self.numbers, own, &mut made);
         let args: Vec<Type> = args
@@ -424,12 +453,67 @@ impl Checker<'_, '_> {
             .collect();
         let result = self.types.var(line);
         let wanted = self.types.function(&args, result);
-        if self.unify(own, wanted) {
-            self.fault("E-TYP-10", line);
-        } else {
-            self.fault("E-TYP-09", line);
+        match self.clash(own, wanted) {
+            None => self.fault("E-TYP-10", line),
+            Some((a, b)) => {
+                self.fault("E-TYP-09", line);
+                // Over a name the model gives the code of a collection for an element, or of an
+                // element for a collection (COLL-03, COLL-61), over anything else it does not.
+                if self.types.is_collection(a) != self.types.is_collection(b) {
+                    self.unstated(COLLECTION_FINDINGS);
+                }
+            }
         }
     }
+
+    /// Whether something that nothing has fixed lies in the types of two parameters of a function.
+    fn has_parameters_of_one_type(&mut self, function: Type) -> bool {
+        let params = self.types.as_function(function);
+        let params = params.map_or(Vec::new(), |(params, _)| params.to_vec());
+        let mut met = HashSet::new();
+        params.into_iter().any(|param| {
+            let mut open = Vec::new();
+            self.types.open(param, &mut HashSet::new(), &mut open);
+            open.into_iter().any(|of| !met.insert(of))
+        })
+    }
+}
+
+/// Which nodes are a use of a parameter of a `fn`, itself or through other names, a `let` or an
+/// `if`, where one of the names on that way is used more than once.
+fn several_uses_of_a_parameter(scoped: &Scoped, uses_of: &[Vec<usize>]) -> Vec<bool> {
+    /// Whether the value of a node is that of a parameter, and over how many uses.
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    enum Way {
+        None,
+        Once,
+        Several,
+    }
+    let of_a_use = |ways: &[Way], binding: usize| {
+        let way = ways[scoped.bindings[binding].expression];
+        match way {
+            Way::Once if uses_of[binding].len() > 1 => Way::Several,
+            way => way,
+        }
+    };
+    let mut ways = vec![Way::None; scoped.roles.len()];
+    // An expression comes after what stands in it and after the bindings it can read.
+    for &id in &scoped.order {
+        ways[id] = match &scoped.roles[id] {
+            Role::Arg => Way::Once,
+            Role::Name(used) => of_a_use(&ways, scoped.uses[*used].binding),
+            Role::Body { body, .. } => body.last().map_or(Way::None, |&last| ways[last]),
+            Role::If {
+                then, otherwise, ..
+            } => ways[*then].max(ways[*otherwise]),
+            _ => Way::None,
+        };
+    }
+    let mut several = vec![false; scoped.roles.len()];
+    for used in &scoped.uses {
+        several[used.node] = of_a_use(&ways, used.binding) == Way::Several;
+    }
+    several
 }
 
 /// Whether two calls of the value of one name are among these nodes.
@@ -463,6 +547,7 @@ fn uncalled_with_a_call(scoped: &Scoped, known: &[Node]) -> bool {
             Role::Fn { .. }
                 | Role::Body { .. }
                 | Role::If { .. }
+                | Role::Caught
                 | Role::Apply(_)
                 | Role::Bare { .. }
         )

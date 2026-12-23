@@ -5,33 +5,32 @@ title: "`sin`, `cos` und `tan`"
 status: decided
 decisions:
   - "[[ADR-0107]]"
-implementation: "Der Prüfer prüft die Typen; im Lauf hält das Modell am Wert an [[NR-77]] an (`bits_open` in [[78-math]]), wie [[CAM-06]] an `tan`."
 ---
 # MATH-09 `sin`, `cos` und `tan`
 
 > `(sin x)`, `(cos x)` und `(tan x)` sind Sinus, Kosinus und Tangens der `Float` `x` im Bogenmaß, als `Float`.
 
-Satz N8 zu Karte 1 und W1 ([[ADR-0107]]), mit der Antwort A der Karte 1: „A: Bogenmaß, Kreis in Umdrehungen“. Welches Bit herauskommt, fragt [[NR-77]]; dort hält das Modell an. Unter dessen Antwort 1 wäre `(sin 0.42)` 0.40776044, der Winkel von 24°, um den SZ-12 die Schildkröte dreht.
+Satz N8 zu Karte 1 und W1 ([[ADR-0107]]), mit der Antwort A der Karte 1: „A: Bogenmaß, Kreis in Umdrehungen“. Welches Bit herauskommt, sagt [[NUM-20]]. 0.42 ist ungefähr der Winkel von 24°, um den SZ-12 die Schildkröte dreht:
 
-```fuga clean open=NR-77
+```fuga clean value=0.4077604413032532
 (sin 0.42)
 ```
 
-```fuga clean open=NR-77
-(let [w 0.42] (vec2 (sin w) (- 0.0 (cos w))))
+```fuga clean value=[0.4077604413032532|-0.9130889177322388]
+(let [w 0.42 v (vec2 (sin w) (- 0.0 (cos w)))] [v.x v.y])
 ```
 
-```fuga clean open=NR-77
+```fuga clean value=0.07870171219110489
 (tan (* pi (/ 1200.0 48000.0)))
 ```
 
 Ein Zahlliteral ohne Punkt ist dort eine `Float` ([[NUM-08]]), auch wenn ein `let` es an einen Namen bindet ([[TYPE-02]]); ein `Int`, der es durch seinen Ausdruck ist, ist `E-TYP-09` ([[NUM-05]]):
 
-```fuga clean open=NR-77
+```fuga clean value=0.8414709568023682
 (sin 1)
 ```
 
-```fuga clean open=NR-77
+```fuga clean value=0.5403022766113281
 (let [n 1] (cos n))
 ```
 
@@ -71,10 +70,18 @@ for head in ('sin', 'cos', 'tan'):
     fixed_name(head, (FLOAT,), FLOAT)
 
 
+def angle_function(head, x):
+    def value(one):
+        c, s = circle(fixed(abs(x), one), one)
+        return {'cos': c, 'sin': s, 'tan': s * one // c}[head]
+    exact = exactly_rounded(head, value)
+    return exact if head == 'cos' else sign_of(x) * exact
+
+
 @form('sin')
 @form('cos')
 @form('tan')
 def eval_angle_function(node, env, run):
     head = node.items[0].text
-    bits_open(head, node, *library_values(head, node, env, run))
+    return angle_function(head, *library_values(head, node, env, run))
 ```

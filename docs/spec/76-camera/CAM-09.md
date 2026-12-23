@@ -24,9 +24,7 @@ Satz N8 im Wortlaut des Nachtrags vom 19.12.2026, 13:41 UTC ([[ADR-0094]], P10).
 >>> picture(mit.format(**dict(gut, up='0.0 0.0 0.0')), 2, 2)
 '2x2[0.0;0.0|0.0;0.0]'
 >>> picture(mit.format(**dict(gut, up='0.0 0.001 1.0')), 2, 2)
-Traceback (most recent call last):
-  ...
-Unspecified: NR-77: tan für die Kamera in Zeile 2: k = 2 tan(fov/2)
+'2x2[0.375;0.0|1.0;0.375]'
 ```
 
 ## Modell

@@ -35,7 +35,7 @@ Außerhalb von 0 bis 1 gibt es die erste oder die letzte Farbe; bei x = 1 ist i 
 ## Modell
 
 ```python
-def along(x, colors):
+def gradient_at(x, colors):
     n = len(colors)
     s = f_times(f_clamp(x, 0.0, 1.0), float(n - 1))
     i = min(int(SCALAR['floor'](s)), n - 2)
@@ -47,5 +47,5 @@ def along(x, colors):
 def eval_gradient_map(node, env, run):
     x, *colors = library_values('gradient-map', node, env, run)
     one_kind('gradient-map', colors, ('Color',))
-    return along(x, colors)
+    return gradient_at(x, colors)
 ```
