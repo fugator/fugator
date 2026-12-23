@@ -405,13 +405,15 @@ Ein Pool in einer Zelle hat nach dem Swap so viele Plätze, wie die neue Fassung
 
 ![[SWAP-12]]
 
+![[SWAP-34]]
+
 ![[SWAP-13]]
 
 ![[SWAP-14]]
 
 ## Der Swap
 
-`swap` beginnt die neue Fassung zur Zeit des nächsten Ticks von `main`, mit den Nachrichten und den `Stored` des Laufs, und legt in jede Island jede Zelle mit Zustand, die es zuordnet. Die oberste Ebene jeder Island, die es behält und die schon gerechnet hat, ist ein zugeordneter Kontext ([[ENTER-13]]); eine Island, die ein Neustart frisch beginnt, tritt in ihrem ersten Tick ein ([[STORE-21]]). Für jedes `every-when`, dessen Körper sich ändert und der rein ist, schreibt es auf, dass der Körper einmal läuft, in jeder Instanz und jedem Element; ebenso für eines, dessen Körper seit einem früheren Swap darauf wartet ([[EVERY-16]]). Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports; ändert der Swap diesen Typ oder die Definition eines Records oder Enums, den er nennt, sagt E17, was gilt, und das Modell hält an (Kasten `shapes`). Mit einem Verlust ohne Bestätigung gibt es den alten Lauf zurück.
+`swap` beginnt die neue Fassung zur Zeit des nächsten Ticks von `main`, mit den Nachrichten und den `Stored` des Laufs, und legt in jede Island jede Zelle mit Zustand, die es zuordnet. Die oberste Ebene jeder Island, die es behält und die schon gerechnet hat, ist ein zugeordneter Kontext ([[ENTER-13]]); eine Island, die ein Neustart frisch beginnt, tritt in ihrem ersten Tick ein ([[STORE-21]]). Für jedes `every-when`, dessen Körper sich ändert und der rein ist, schreibt es auf, dass der Körper einmal läuft, in jeder Instanz und jedem Element; ebenso für eines, dessen Körper seit einem früheren Swap darauf wartet ([[EVERY-16]]). Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports; ändert der Swap diesen Typ oder die Definition eines Records oder Enums, den er nennt, sagt E17, was gilt, und das Modell hält an (Kasten `shapes`). Was dabei keinen Platz findet, ist ein Verlust ([[SWAP-12]]), außer dem Bit eines Zweigs, eines Elements oder einer Island, in deren Form weder Zustand noch ein `(entered?)` steht ([[SWAP-34]]). Mit einem Verlust ohne Bestätigung gibt es den alten Lauf zurück.
 
 ```python
 def body_of(trees, name):
@@ -492,7 +494,7 @@ def swap(s, trees, confirm):
     for name, cells in s.cells.items():
         state = {c: v for c, v in cells.items() if not computed_anew(c, a)}
         if name not in new.cells:                        # an island by its name (SWAP-03)
-            lost = lost or bool(state)
+            lost = lost or any(is_loss(c, a, name) for c in state)
             continue
         on_gpu(state, a)
         top = Pair(a, b, body_of(a.trees, name), body_of(b.trees, name))
@@ -503,7 +505,7 @@ def swap(s, trees, confirm):
             undo(cells_of_b, top, state, new.cells[name])
         for cell, there in cells_of_b.items():
             if not there:
-                lost = True
+                lost = lost or is_loss(cell, a, name)
                 continue
             here, now, value = a.nodes.get(site(cell)), b.nodes.get(site(there)), state[cell]    # no nodes at the bit of the top level
             waits = cell[0] in s.islands.forced.get(name, ())                # its body has not run since an earlier swap
