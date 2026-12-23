@@ -336,23 +336,6 @@ def makes(path, facts):
     return [path] if chain is None else [e.path for e in chain.items[1:] if e.path <= path]
 
 
-def parameter_given(path, facts):
-    """The parameter the expression at this path is given to, as the argument of a call of a defop or of a fn a let
-    binds; None if it is no such argument."""
-    call, head, at = next(((call, head, k) for call, head in facts.notes.get('calls', [])    # a stage of a chain with what the chain puts in (DEFOP-31)
-                           for k, e in enumerate(call.items[1:]) if e.path == path), (None, None, None))
-    if call is None:
-        return None
-    for node, own in facts.notes.get('defops', []):
-        if head.binding is own and param_parts(defop_parts(node)[1]) is not None:
-            name = next((p for p, a in passed(call, node) if a.path == path), None)
-            return next((b for b in facts.bindings if b.place == node.path and b.name == name and b.index is not None), None)
-    for node, owner in facts.notes.get('fns', []):
-        if head.binding is not None and let_binding(node.path, facts) is head.binding:
-            return next((b for b in facts.bindings if b.place == node.path and b.index == at), None)
-    return None
-
-
 def goes_to(fn, facts, outer=()):
     """Where this fn goes: each call of it, with the places of its arguments, where it stands at the head of a call or as
     the :key of a retain, through the names a let binds to it, the parameters it is given to, and the let, do, fn and
@@ -373,7 +356,7 @@ def goes_to(fn, facts, outer=()):
         if up.path in keyed:
             found.append((up.path, [up.items[1].path]))           # retain calls the fn at :key with each element (FADE-42)
             continue
-        holder = let_binding(q, facts) or parameter_given(q, facts)
+        holder = let_binding(q, facts) or parameter_given(q, facts)[1]
         last = q == up.items[-1].path
         if holder is not None:
             more = [u.path for u in facts.uses if u.binding is holder]

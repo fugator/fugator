@@ -443,6 +443,37 @@ def passed(call, defop):
     return pairs + [(words[w.text], a) for w, a in zip(rest[::2], rest[1::2]) if is_keyword(w) and w.text in words]
 
 
+def parameter_given(path, facts):
+    """The call that gets the expression at this path as an argument, and the parameter it goes to, where the call is one
+    of a defop or of a fn a let binds; else None for the parameter."""
+    call, head, at = next(((call, head, k) for call, head in facts.notes.get('calls', [])    # a stage of a chain with what the chain puts in (DEFOP-31)
+                           for k, e in enumerate(call.items[1:]) if e.path == path), (None, None, None))
+    if call is None:
+        return None, None
+    for node, own in facts.notes.get('defops', []):
+        if head.binding is own and param_parts(defop_parts(node)[1]) is not None:
+            name = next((p for p, a in passed(call, node) if a.path == path), None)
+            return call, next((b for b in facts.bindings if b.place == node.path and b.name == name and b.index is not None), None)
+    for node, owner in facts.notes.get('fns', []):
+        if head.binding is not None and let_binding(node.path, facts) is head.binding:
+            return call, next((b for b in facts.bindings if b.place == node.path and b.index == at), None)
+    return call, None
+
+
+def gives_back(path, facts, seen):
+    """The call that gives back the argument at this path: the value of its parameter arrives at the end of the body of
+    the defop or the fn. seen: the parameters whose way is asked for already; an operator may call itself."""
+    call, param = parameter_given(path, facts)
+    if param is None or id(param) in seen:
+        return None
+    seen, end = seen + (id(param),), read_at(param.place, facts).items[-1].path
+    names = names_of([param], facts, seen)
+    return call if any(end in way_of(u.path, facts, seen) for u in facts.uses if any(u.binding is b for b in names)) else None
+
+
+GIVES_BACK.append(gives_back)
+
+
 def called_elsewhere(defop, name, facts, between, away=False, seen=()):
     """The way on which the parameter of this name is called in another context than the body of the defop, through the
     names a let binds to it and the defops it is passed on to, as a text; None if there is none. An operator of the
@@ -453,9 +484,9 @@ def called_elsewhere(defop, name, facts, between, away=False, seen=()):
     own, names = defop.items[1].text, names_of([b for b in facts.bindings if b.place == defop.path and b.name == name and b.index is not None], facts)
     calls = {id(head): call for call, head in facts.notes.get('calls', [])}
     given = {arg.path: (call, callee, param) for call, callee in operator_calls(facts) for param, arg in passed(call, callee)}
-    for use in facts.uses:
-        place = value_place(use.path, facts)
-        if not any(use.binding is b for b in names) or let_binding(place, facts) is not None or place == defop.items[-1].path:
+    ways = [(use, place) for use in facts.uses if any(use.binding is b for b in names) for place in way_of(use.path, facts)]
+    for use, place in ways:
+        if let_binding(place, facts) is not None or place == defop.items[-1].path:
             continue
         call, callee, param = given.get(place, (calls.get(id(use), use), None, None))
         there = ' in einem anderen Kontext' if between(defop, call, facts) else ''
