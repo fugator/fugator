@@ -761,6 +761,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         children: &[usize],
         context: Context,
     ) {
+        self.out.defined.push(node);
         match (meaning, children) {
             (Meaning::Operator(of), []) => self.bare_name(node, of, context, false),
             (Meaning::Operator(of), _) => self.call(node, of, children, context, false),
@@ -771,10 +772,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.out.order.push(node);
             }
             (Meaning::Builder(builder), _) => self.build(node, builder, &children[1..], context),
-            (Meaning::Hole(None), _) => {
+            (Meaning::Hole(None) | Meaning::Unread, _) => {
                 let args = children.get(1..).unwrap_or(&[]).to_vec();
                 self.children(node, &args, context);
-                self.out.roles[node] = Role::Hole(args);
+                let is_a_defop = matches!(meaning, Meaning::Unread);
+                self.out.roles[node] = Role::Hole { args, is_a_defop };
             }
         }
     }

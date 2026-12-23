@@ -132,35 +132,21 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// The hints on a `for-each` that need no types: `:wrap` over one collection (EACH-11), and a
-    /// `:key` where the body has no state and nothing stands in it (COLL-56).
+    /// What the text shows of each `for-each`: whether its elements have state, and the hint at a `:wrap` over one
+    /// collection (EACH-11).
     pub(super) fn hints_of_for_each(&mut self) {
         let mut roles = self.out.roles.iter();
         if !roles.any(|role| matches!(role, Role::ForEach { .. })) {
             return;
         }
         self.out.state_of_elements = self.state_of_elements();
-        let standing = self.standing();
         for node in 0..self.out.roles.len() {
-            let Role::ForEach {
-                ref pairs,
-                key,
-                wrap,
-                ..
-            } = self.out.roles[node]
-            else {
-                continue;
-            };
-            let line = self.line(node);
-            if wrap && pairs.len() == 1 {
-                self.found("W-HINWEIS-06", line);
-            }
-            let has_state = self.out.state_of_elements[node];
-            // What a part that is like a hole holds, the checker does not know (FIND-03).
-            let tree = self.tree;
-            if key.is_some() && !has_state && !standing[node] && !self.out.is_incomplete(tree, node)
+            if let Role::ForEach {
+                pairs, wrap: true, ..
+            } = &self.out.roles[node]
+                && pairs.len() == 1
             {
-                self.found("W-HINWEIS-01", line);
+                self.found("W-HINWEIS-06", self.line(node));
             }
         }
     }

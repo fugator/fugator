@@ -444,6 +444,18 @@ impl<'a> Tree<'a> {
         self.nodes[node].whole
     }
 
+    /// The value that a chain writes into this stage of it. In the text it stands before the stage.
+    pub(crate) fn value_of_a_stage(&self, node: usize) -> Option<usize> {
+        self.nodes[node].chain?;
+        let parts = self.entries(node, Bracket::Round)?;
+        let parts = match self.leaf(parts[0]) {
+            Some("for-each") => self.entries(parts[1], Bracket::Square)?,
+            _ => parts,
+        };
+        let is_before = |&part: &usize| self.nodes[part].from < self.nodes[node].from;
+        parts.iter().copied().find(is_before)
+    }
+
     fn entries(&self, node: usize, of: Bracket) -> Option<&[usize]> {
         match &self.nodes[node].item {
             Item::Seq { bracket, children } if *bracket == of => Some(children),

@@ -58,6 +58,7 @@ mod names;
 mod port;
 mod purity;
 mod raster;
+pub(crate) mod rates;
 mod record;
 mod renew;
 mod shown;
@@ -102,6 +103,7 @@ pub(crate) use purity::MANY_FINDINGS;
 pub(crate) use raster::SIGNATURES as RASTER_SIGNATURES;
 pub(crate) use record::{Defined, Equality, KEYWORD_AS_VALUE, Parts};
 pub(crate) use shown::{Dimensions, Texel};
+pub(crate) use small::Small;
 pub(crate) use source::declared_name;
 
 /// The reason to stop where a name begins beyond ASCII and no rule says whether with a capital or a
@@ -262,7 +264,12 @@ pub(crate) enum Role {
     /// checker looks at these parts of it (FIND-09, FIND-10).
     Apart(Vec<usize>),
     /// A name that is like a hole, or a call of one, or `_`: the checker looks at these arguments.
-    Hole(Vec<usize>),
+    Hole {
+        args: Vec<usize>,
+        /// Whether it is the name of a `defop` that is not written as it must be: nothing says what type it
+        /// has, but each use of it is one of some type.
+        is_a_defop: bool,
+    },
     /// `(nothing)`, also the one that `when` stands for (EFFECT-03, EFFECT-18).
     Nothing,
     /// A `send` with its value (PORT-13).
@@ -585,6 +592,8 @@ pub(crate) struct Scoped {
     pub(crate) functions: Vec<(usize, usize)>,
     /// The same for each bare name of a `defop`.
     pub(crate) bare_names: Vec<(usize, usize)>,
+    /// The names of definitions of the program as values, and the calls of them.
+    pub(crate) defined: Vec<usize>,
     /// The names that are like holes (FIND-12).
     holes: HashSet<String>,
     /// The effects of the program and where they stand.
@@ -1016,7 +1025,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             "count" if self.counts_events(node, children) => {
                 self.children(node, &children[1..], context);
             }
-            _ if Self::is_of_collections(head) => self.operation(node, head, children, context),
+            _ if collections::is_of_collections(head) => {
+                self.operation(node, head, children, context)
+            }
             _ => match Op::of(head) {
                 Some(op) => {
                     self.out.roles[node] = Role::Operator(op);
@@ -1127,6 +1138,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 under_unknown: Vec::new(),
                 functions: Vec::new(),
                 bare_names: Vec::new(),
+                defined: Vec::new(),
                 holes: HashSet::new(),
                 effects: Effects::default(),
                 outside: Outside::default(),

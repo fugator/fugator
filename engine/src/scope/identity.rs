@@ -164,7 +164,7 @@ fn without_a_salt(tree: &Tree<'_>, scoped: &mut Scoped) {
         | Role::Record { .. }
         | Role::Case { .. }
         | Role::Apart(_)
-        | Role::Hole(_)
+        | Role::Hole { .. }
         | Role::Other => false,
         _ => {
             let head = tree.head(node);

@@ -155,11 +155,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.children(node, items, context);
     }
 
-    /// Whether the head of a call is that of a list, a pool or an operation over collections.
-    pub(super) fn is_of_collections(head: &str) -> bool {
-        matches!(head, "list" | "pool") || Operation::of(head).is_some()
-    }
-
     /// A call of `list`, `pool` or an operation over collections.
     pub(super) fn operation(
         &mut self,
@@ -329,4 +324,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         self.children(node, &walked, context);
     }
+}
+
+/// Whether the head of a call is that of a list, a pool or an operation over collections.
+pub(super) fn is_of_collections(head: &str) -> bool {
+    matches!(head, "list" | "pool") || Operation::of(head).is_some()
 }

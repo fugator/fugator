@@ -179,6 +179,7 @@ impl Checker<'_, '_> {
         self.resizes();
         self.readings_past_a_lerp();
         self.aggregates_over_a_collection();
+        self.what_stands();
     }
 
     fn what_counts(&self) -> Counts {

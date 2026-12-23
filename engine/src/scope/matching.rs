@@ -146,7 +146,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                         "Some" | "None" => self.unstated(part::LIBRARY),
                         _ => self.open(part::LIBRARY),
                     }
-                    Role::Hole(parts.to_vec())
+                    Role::Hole {
+                        args: parts.to_vec(),
+                        is_a_defop: false,
+                    }
                 }
             };
             todo.extend(parts.iter().rev());

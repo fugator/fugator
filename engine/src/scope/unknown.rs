@@ -8,7 +8,7 @@
 //! At a part that Fuga has and the engine lacks, the engine stops (`part.rs`): what the checker says around
 //! it depends on what the part means.
 
-use super::{Context, Role, Step, Walk};
+use super::{Context, Role, Step, Walk, rates};
 use crate::effect::SIGNATURES;
 use crate::part;
 use crate::read::Tree;
@@ -66,7 +66,10 @@ impl Walk<'_, '_> {
     /// A leaf, or a declaration, of which nobody knows what it gives.
     pub(super) fn hole(&mut self, node: usize, reason: &'static str) {
         self.open(reason);
-        self.out.roles[node] = Role::Hole(Vec::new());
+        self.out.roles[node] = Role::Hole {
+            args: Vec::new(),
+            is_a_defop: false,
+        };
         self.out.order.push(node);
     }
 
@@ -95,8 +98,17 @@ impl Walk<'_, '_> {
         match head {
             _ if super::source::is_source(head) => self.source_form(node, children, context),
             "Stored" => self.stored_form(node, children, context),
-            // What it saves there, no rule says (TICK-05).
-            "Save" if children.len() == 3 => self.hole(node, part::LIBRARY),
+            // What it saves there, no rule says (TICK-05), and so neither in which ticks that is another value.
+            "Save" if children.len() == 3 => {
+                let inside = children[2]..self.out.ends[children[2]];
+                if inside
+                    .clone()
+                    .any(|k| rates::has_its_own_rate(self.tree.head(k)))
+                {
+                    self.unstated(part::LIBRARY);
+                }
+                self.hole(node, part::LIBRARY);
+            }
             "Save" => self.nobody_knows(node, SIGNATURES),
             _ => self.unknown_name(node, head),
         }

@@ -73,7 +73,7 @@ impl Checker<'_, '_> {
         within
             .by_ref()
             .take_while(|&&(node, _)| self.lies_in(node, start))
-            .any(|&(_, binding)| !self.lies_in(self.scoped.bindings[binding].form(), start))
+            .any(|&(_, form)| form.is_none_or(|form| !self.lies_in(form, start)))
     }
 
     /// The start value of a `prev` has its type: where it names nothing from outside, that is the type of

@@ -100,7 +100,7 @@ impl Checker<'_, '_> {
                     (&parts[..], payload)
                 }
                 // What stands in a case that nobody knows is unknown, too.
-                Role::Hole(parts) => (&parts[..], vec![ANY; parts.len()]),
+                Role::Hole { args: parts, .. } => (&parts[..], vec![ANY; parts.len()]),
                 _ => continue,
             };
             todo.extend(parts.iter().copied().zip(payload).rev());

@@ -199,8 +199,9 @@ struct Checker<'t, 'a> {
     /// The parts of them that are an `Int` since the end of a start value, where nothing else has fixed them:
     /// from here up to there.
     counted: Vec<(usize, usize)>,
-    /// The leaves of the names, each with the binding it means, in the order of the text.
-    uses: Vec<(usize, usize)>,
+    /// Where names stand, in the order of the text, each with the form that binds it; none for the name of a
+    /// definition.
+    uses: Vec<(usize, Option<usize>)>,
     waiting: Waiting<'a>,
     /// The checks that run once the uses of all names have met.
     at_end: Vec<Later<'a>>,
@@ -229,6 +230,8 @@ struct Checker<'t, 'a> {
     over_a_collection: Vec<(&'static str, usize, u32)>,
     /// The bindings with a use that is like a hole (TYPE-23).
     unseen: Vec<usize>,
+    /// The types of the uses of a `defop` that is not written as it must be.
+    unread: Vec<Type>,
     /// The type of each output of `main`: that of the first send to it (PORT-34).
     sent: HashMap<usize, Type>,
     /// The type of each `Stored`, once its declaration is read; what stands in a definition before that
@@ -269,8 +272,13 @@ impl<'t, 'a> Checker<'t, 'a> {
         for k in 0..bindings {
             *counts.entry(place(k)).or_insert(0) += 1;
         }
-        let uses = scoped.uses.iter().map(|used| (used.node, used.binding));
-        let mut uses: Vec<(usize, usize)> = uses.collect();
+        let form = |binding: usize| scoped.bindings[binding].form();
+        let bound = scoped
+            .uses
+            .iter()
+            .map(|used| (used.node, Some(form(used.binding))));
+        let defined = scoped.defined.iter().map(|&node| (node, None));
+        let mut uses: Vec<(usize, Option<usize>)> = bound.chain(defined).collect();
         uses.sort_unstable();
         Checker {
             tree,
@@ -309,6 +317,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             unplaced: Vec::new(),
             over_a_collection: Vec::new(),
             unseen: Vec::new(),
+            unread: Vec::new(),
             sent: HashMap::new(),
             stored: Vec::new(),
             is_blind: false,
@@ -540,7 +549,9 @@ impl<'t, 'a> Checker<'t, 'a> {
                 args.sort_unstable();
                 args
             }
-            Role::Miscalled { args, .. } | Role::Apart(args) | Role::Hole(args) => args.clone(),
+            Role::Miscalled { args, .. } | Role::Apart(args) | Role::Hole { args, .. } => {
+                args.clone()
+            }
             Role::List(items) => items.clone(),
             Role::Operation { args, options, .. } => {
                 let mut parts = args.clone();
@@ -663,7 +674,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.miscalled(id, args);
                 self.of_a_miscalled(gives)
             }
-            Role::Apart(parts) | Role::Hole(parts) => self.apart(parts),
+            Role::Hole {
+                is_a_defop: true, ..
+            } => self.unread(id),
+            Role::Apart(parts) | Role::Hole { args: parts, .. } => self.apart(parts),
             Role::Vector { of, parts } => self.vector(id, *of, parts),
             Role::List(items) => self.list_of(id, items),
             Role::Empty(of) => {
@@ -1032,6 +1046,9 @@ impl<'t, 'a> Checker<'t, 'a> {
             }
             next += 1;
         }
+        let unread = std::mem::take(&mut self.unread);
+        self.give_up(&unread);
+        self.run_waiting();
         for check in std::mem::take(&mut self.at_end) {
             self.run(check);
             self.run_waiting();

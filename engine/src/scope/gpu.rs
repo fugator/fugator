@@ -164,7 +164,7 @@ impl Walk<'_, '_> {
             self.out.roles[node],
             Role::Other
                 | Role::Apart(_)
-                | Role::Hole(_)
+                | Role::Hole { .. }
                 | Role::Apply(_)
                 | Role::Call { .. }
                 | Role::Record { .. }

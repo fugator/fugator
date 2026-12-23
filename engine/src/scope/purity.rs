@@ -491,13 +491,15 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// Whether what stands under `:init` in the head of an island, or a part of a Control, is bound to its
-    /// surroundings (PORT-22, PORT-37 to PORT-39): it has state, itself or by a call, or something in it or in
-    /// an operator that it names reads or acts. For each `defop` `reading` says whether that is so in it.
+    /// surroundings (PORT-22, PORT-37 to PORT-39): it has state, itself or by a call, for which the bare name of
+    /// an operator stands too (FN-16), or something in it or in an operator that it names reads or acts. For each
+    /// `defop` `reading` says whether that is so in it.
     pub(super) fn is_bound_outside(&self, node: usize, reading: &[bool]) -> bool {
         (node..self.out.ends[node]).any(|k| {
             self.needs_its_place(k)
-                || self.named_at(k).is_some_and(|defop| reading[defop])
-                || matches!(self.out.roles[k], Role::Call { defop, .. } if self.out.defops[defop].stateful)
+                || self
+                    .named_at(k)
+                    .is_some_and(|defop| reading[defop] || self.out.defops[defop].stateful)
         })
     }
 
@@ -560,7 +562,7 @@ impl Scoped {
 }
 
 /// Spreads a fact from each `defop` to those that name it.
-fn spread(named: &[Vec<usize>], fact: &mut [bool]) {
+pub(super) fn spread(named: &[Vec<usize>], fact: &mut [bool]) {
     let mut by = vec![Vec::new(); named.len()];
     for (of, named) in named.iter().enumerate() {
         for &to in named {

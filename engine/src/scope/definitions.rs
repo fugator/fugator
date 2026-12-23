@@ -25,6 +25,8 @@ pub(super) enum Meaning {
     /// The checker cannot say what it means. The state and the effects of this `defop` count all the same,
     /// the first of the name, where it is written as one.
     Hole(Option<usize>),
+    /// A `defop` that is not written as it must be: each use of the name has some type, which nothing says.
+    Unread,
 }
 
 /// What a form defines.
@@ -225,7 +227,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     Meaning::Hole(Some(k))
                 }
                 Role::Defop(k) => Meaning::Operator(k),
-                _ => Meaning::Hole(None),
+                _ => Meaning::Unread,
             };
             meanings.entry(name).or_insert(meaning);
         }
@@ -411,7 +413,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn is_no_value(&self, name: &str) -> bool {
         match self.definitions.meanings.get(name) {
             None => true,
-            Some(Meaning::Operator(_)) => false,
+            Some(Meaning::Operator(_) | Meaning::Unread) => false,
             Some(Meaning::Builder(builder)) => builder.case.is_none(),
             Some(Meaning::Hole(_)) => {
                 let mut all = self.definitions.all.iter();
