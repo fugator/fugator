@@ -167,7 +167,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.found_at_each("E-LIFT-02", &each);
     }
 
-    /// Each `defop` in which something of this kind stands, or in one that it calls.
+    /// Each `defop` in which something of this kind stands, or in one that it calls or names.
     fn reaching(&self, what: impl Fn(usize, &Role) -> bool) -> Vec<bool> {
         let mut callers = vec![Vec::new(); self.out.defops.len()];
         let mut reaching = vec![false; self.out.defops.len()];
@@ -175,7 +175,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         for (at, defop) in self.out.defops.iter().enumerate() {
             let inside = &self.out.roles[defop.node..self.out.ends[defop.node]];
             for (id, role) in (defop.node..).zip(inside) {
-                if let Role::Call { defop, .. } = *role {
+                if let Role::Call { defop, .. } | Role::Bare { defop, .. } = *role {
                     callers[defop].push(at);
                 }
                 if what(id, role) {

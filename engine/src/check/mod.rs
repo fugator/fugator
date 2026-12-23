@@ -407,6 +407,7 @@ impl Checker<'_, '_> {
         self.findings_on_calls();
         self.given_up();
         self.strings_on_the_gpu();
+        self.beside_a_lifted_defop();
         if self.numbers.strangers {
             self.unstated(RASTER_TYPES);
         }

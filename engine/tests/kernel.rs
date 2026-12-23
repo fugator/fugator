@@ -1,6 +1,6 @@
-//! The delegate of a `generate` and what is lifted over rasters as a kernel, a flat list of steps for a device (`src/kernel.rs`):
-//! computed step by step it gives what the engine gives without a device. What that is, is not
-//! stated here (AGENTS.md rule 30).
+//! The delegate of a `generate`, and what is lifted over rasters, as a kernel, a flat list of steps for
+//! a device (`src/kernel.rs`): computed step by step it gives what the engine gives without a device.
+//! What that is, is not stated here (AGENTS.md rule 30).
 
 #[path = "shared/rasters.rs"]
 mod rasters;
@@ -64,9 +64,21 @@ fn a_kernel_gives_what_the_delegate_gives() {
     assert!(stops > 0, "some of the programs leave the finite numbers");
 }
 
-/// GPU-11, GPU-13: a value from outside is no part of a kernel, and neither is a raster, so later ticks
-/// have no new one. Only a `prev` in a delegate gives its start value in the first tick (PREV-06), and an
-/// `if` over a raster may take its other branch in the second.
+/// GPU-13: a value from outside is no part of the kernel, so every tick has the same one; only in
+/// the first a `prev` in the delegate gives its start value (PREV-06).
+#[test]
+fn a_kernel_stays_the_same_in_every_tick() {
+    let recording = Recording::ticks(4);
+    for text in rasters::programs() {
+        let mut device = StepByStep::default();
+        run_on(&Program::new(&text), &recording, &mut device);
+        let later: Vec<&Kernel> = device.kernels.iter().skip(1).collect();
+        assert!(later.windows(2).all(|two| two[0] == two[1]), "{text}");
+    }
+}
+
+/// The same where a program has several kernels: a raster that one takes is no part of it either, and
+/// once each branch of an `if` was taken, a tick has no new one.
 #[test]
 fn later_ticks_have_no_new_kernel() {
     let kernels = |text: &str, ticks: usize| {
@@ -148,6 +160,9 @@ fn what_has_no_kernel_stops() {
         "(defop f [(x Float)] -> Float (if (entered?) x 1.0))
          (f (generate (size-of (let [k 1] (generate (vox 2 1 1) (fn [p] 1)))) (fn [p] 1.0)))",
         "(defop f [(x Float)] -> Float (if (= \"a\" \"b\") x 1.0))
+         (f (generate (size-of (let [k 1] (generate (vox 2 1 1) (fn [p] 1)))) (fn [p] 1.0)))",
+        "(defop g [(x Float)] -> Float (if (= \"a\" \"b\") x 1.0))
+         (defop f [(x Float)] -> Float (let [h g] (h x)))
          (f (generate (size-of (let [k 1] (generate (vox 2 1 1) (fn [p] 1)))) (fn [p] 1.0)))",
         "(defop f [(x Float)] -> Float (if (< x 0.0) x (f (- x 1.0))))
          (f (generate (size-of (let [k 1] (generate (vox 2 1 1) (fn [p] 1)))) (fn [p] 1.0)))",

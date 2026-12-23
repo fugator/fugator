@@ -50,3 +50,5 @@
 ["(let [a rel] (+ 1 true))", "the bare name of a form of rasters beside a finding (#390)"]
 ["(defop f [(x Float)] -> Float x)\n(if (f (generate (vox 1 1 1) (fn [p] 1.0))) 1 2)", "the result of a defop that gets a raster, as a condition: the model gives a second finding (#361)"]
 ["(defop f [(x Float)] -> Float x)\n(defop g [(x Bool)] -> Float 1.0)\n(g (f (generate (vox 1 1 1) (fn [p] 1.0))))", "the same as an argument of another type (#361)"]
+["(defop f [(x Float)] -> Float (if (entered?) x 1.0))\n(f (generate (size-of (let [k 1] (generate (vox 1 1 1) (fn [p] 1)))) (fn [p] 0.5)))", "state in a defop that gets a raster which the text does not show (GPU-31, #361)"]
+["(defop f [(x Float)] -> Float (prev x x))\n(let [h 0.5 a (f (generate (vox 1 1 1) (fn [p] 1.0)))] (prev a (- a h)))", "the result of a defop that gets a raster in a cell, beside another finding: the model gives two more (#361)"]

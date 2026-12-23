@@ -81,7 +81,10 @@ impl Checker<'_, '_> {
         dimensions: Dimensions,
     ) -> Node {
         for &side in sides {
-            if let Given::Typed(of) = self.known[side].given {
+            // A raster that the text shows has its finding (RASTER-28).
+            if let Given::Typed(of) = self.known[side].given
+                && self.scoped.shown_raster(side).is_none()
+            {
                 self.later.push(Later::Side { of, kind });
             }
         }
@@ -372,9 +375,7 @@ impl Checker<'_, '_> {
         self.types.raster(lifted.dimensions, texel)
     }
 
-    /// What must be of types that fit where something is computed for each texel. Where they do not,
-    /// the model reports nothing, unless one of them is the result of a `defop`, whose type it takes
-    /// from the signature although it is a raster.
+    /// What must be of types that fit where something is computed for each texel.
     pub(super) fn texels(&mut self, of: &[Type], wanted: Wanted) {
         let mut number = match wanted {
             Wanted::Number(kind) => Some(kind),
@@ -396,10 +397,18 @@ impl Checker<'_, '_> {
             if fits && *first.get_or_insert(is_bool) == is_bool {
                 continue;
             }
-            if self.lifts_a_defop {
-                self.unstated(RASTER_TYPES);
-            }
             self.no_signature(of);
+        }
+    }
+
+    /// Where the types of rasters do not fit, the model reports nothing and stops, so other findings
+    /// stand. Not so where a `defop` gets a raster: the model takes the type of its result from the
+    /// signature although it is a raster, and may find that this one does not fit.
+    pub(super) fn beside_a_lifted_defop(&mut self) {
+        if let Some(reason @ (RASTER_TYPES | IN_A_CELL)) = self.open
+            && self.lifts_a_defop
+        {
+            self.unstated(reason);
         }
     }
 
