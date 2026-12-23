@@ -247,7 +247,8 @@ without one it computes:
   it takes each raster that one kernel gets, but not all of them in one buffer (`gpu/README.md`);
 - for any reason to stop, such as `non-finite` or `depth`, in what a name from outside stands for that
   only a branch reads which no texel and no element takes, or the body of a loop over nothing: nobody
-  knows that before the kernel has run.
+  knows that before the kernel has run. So also where the call site of a `random` in such a branch has no
+  name that is known, for `NR-40`, `call-sites` or `fault of the model`.
 
 The engine keeps its own stack over the calls, so no program makes it recurse with them. It stops
 for `depth` at recursion that goes further (PURE-30), at the fifth call in a circle as the model
