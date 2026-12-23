@@ -272,7 +272,7 @@ pub(crate) fn as_written(value: &mut Value) {
                 todo.extend(payload);
             }
             Value::List(values) | Value::Events(values) => todo.extend(values),
-            Value::Pool(places) => todo.extend(places.iter_mut().flatten()),
+            Value::Pool { places, .. } => todo.extend(places.iter_mut().flatten()),
             Value::Int(_)
             | Value::Float(_)
             | Value::Bool(_)

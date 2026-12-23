@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use super::Checker;
-use super::types::Type;
+use super::types::{ShapeKind, Type};
 use crate::collection::Operation;
 use crate::op::Op;
 use crate::part::LIBRARY;
@@ -30,7 +30,18 @@ impl Checker<'_, '_> {
                 Role::If { condition, .. } => any(&[*condition]),
                 Role::Match { value, .. } => any(&[*value]),
                 Role::Texel { place, .. } => any(&[*place]),
-                Role::ForEach { key, .. } => key.is_some_and(|key| any(&[key])),
+                Role::ForEach {
+                    pairs, key, body, ..
+                } => {
+                    // What a pool holds lies on its side, not each element by itself.
+                    let over = self.known[pairs[0].1].given.any_type();
+                    let over = over.map(|of| self.types.now(of));
+                    let over = over.and_then(|of| self.types.as_collection(of));
+                    let pool = matches!(over, Some((ShapeKind::Pool, _)));
+                    key.is_some_and(|key| any(&[key]))
+                        || pool && body.last().is_some_and(|&last| reached[last])
+                }
+                Role::Pool { init, .. } => init.is_some_and(|init| any(&[init])),
                 Role::Operation { of, args, options } => match of {
                     Operation::Fold | Operation::Sum | Operation::Count | Operation::Append => {
                         false

@@ -91,7 +91,7 @@ impl Checker<'_, '_> {
         }
         let mut bodies = scoped.gpu_bodies.iter();
         if bodies.any(|body| !scoped.of_those_in(&asked, body.node).is_empty()) {
-            self.open.get_or_insert(RASTER_TYPES);
+            self.stops_later(RASTER_TYPES);
         }
     }
 

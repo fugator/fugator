@@ -21,7 +21,7 @@ use crate::scope::{
 use crate::time::Timed;
 
 /// The box of the model for a type of which no rule says whether a pool carries it.
-const TEXELS: &str = "texel-types";
+pub(super) const TEXELS: &str = "texel-types";
 
 /// The reason to stop at `=` or `<` over values of a type variable: the question NR-95 asks what
 /// that is.
@@ -33,6 +33,8 @@ enum Pooled {
     OfNoFixedSize,
     /// No rule says whether it carries them.
     Unknown,
+    /// They lie on the GPU by themselves; as elements the model wraps them once more, against GPU-05.
+    OnTheGpu,
 }
 
 /// A call that waits for the types of its arguments.
@@ -509,6 +511,7 @@ impl Checker<'_, '_> {
         let mut todo = match of {
             // The model does not look into an element of a `retain`.
             Type::Made(_) if self.types.as_retained(of).is_some() => return Some(Pooled::Unknown),
+            Type::Made(_) if self.is_raster(of) => return Some(Pooled::OnTheGpu),
             Type::Made(_) => return Some(Pooled::OfNoFixedSize),
             Type::Events(_) => return Some(Pooled::OfNoFixedSize),
             Type::Number(_) | Type::Bool | Type::Unit | Type::Id => return None,
@@ -555,6 +558,7 @@ impl Checker<'_, '_> {
                 match self.in_a_pool(of) {
                     Some(Pooled::OfNoFixedSize) => self.fault("E-TYP-09", line),
                     Some(Pooled::Unknown) => self.open = Some(TEXELS),
+                    Some(Pooled::OnTheGpu) => self.unstated(RASTER_TYPES),
                     None => {}
                 }
                 of
@@ -721,7 +725,7 @@ impl Checker<'_, '_> {
                 if needs.any(|interface| interface.hides) {
                     self.unstated(RECORD_FINDINGS);
                 }
-                self.open = Some(AT_A_VARIABLE);
+                self.stops_later(AT_A_VARIABLE);
             }
             Type::Made(shape) => match self.types.shapes[shape].kind {
                 ShapeKind::Function => self.fault("E-FUNKTION-04", line),

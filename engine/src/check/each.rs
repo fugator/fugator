@@ -14,7 +14,7 @@ use super::{Checker, Given, NUMBER_OF_FINDINGS, Node, UNSEEN};
 use crate::collection::Operation;
 use crate::leaf;
 use crate::scope::{
-    COLLECTION_FINDINGS, Declared, ElementState, Kinds, Parts, RECORD_FINDINGS, Role,
+    COLLECTION_FINDINGS, Declared, ElementState, GPU_BODIES, Kinds, Parts, RECORD_FINDINGS, Role,
 };
 
 /// The reason to stop where a length is not known before the program runs.
@@ -262,11 +262,16 @@ impl Checker<'_, '_> {
             let line = self.line(id);
             let kinds: Vec<Kind> = pairs.iter().map(|&(_, k)| self.kind_of_a(k)).collect();
             let pool = |kind: &Kind| kind.is(Kinds::POOL);
+            let gpu_pool = |kind: &Kind| kind.is(Kinds::GPU_POOL);
+            if self.gpu_pool_unseen(pairs[0].1) {
+                self.unstated(GPU_BODIES);
+            }
             if key.is_some() {
                 match kinds[0] {
                     Kind::Open => {
                         open[0] = true;
-                        self.open = Some(self.may_be_a_seq(pairs[0].1));
+                        let reason = self.may_be_a_seq(pairs[0].1);
+                        self.stops_later(reason);
                     }
                     Kind::Lost => self.beside_a_finding(pairs[0].1),
                     kind if kind.is(Kinds::SEQ) => {
@@ -277,6 +282,11 @@ impl Checker<'_, '_> {
                         found[0] = true;
                         self.found("E-SAMMLUNG-03", line);
                     }
+                    // GPU-26.
+                    kind if kind.is(Kinds::GPU_POOL) => {
+                        found[0] = true;
+                        self.found("E-GPU-01", line);
+                    }
                     _ => {}
                 }
             }
@@ -285,7 +295,8 @@ impl Checker<'_, '_> {
                     match kind {
                         Kind::Open => {
                             open[1] = true;
-                            self.open = Some(self.may_be_a_seq(k));
+                            let reason = self.may_be_a_seq(k);
+                            self.stops_later(reason);
                         }
                         Kind::Lost => self.beside_a_finding(k),
                         _ => {}
@@ -296,7 +307,15 @@ impl Checker<'_, '_> {
                     found[1] = true;
                     self.found("E-SAMMLUNG-04", line);
                 }
+                let on_the_gpu = kinds.iter().filter(|&kind| gpu_pool(kind)).count();
+                // GPU-38.
+                if on_the_gpu > 0 && on_the_gpu + pools > 1 {
+                    found[1] = true;
+                    self.found("E-GPU-10", line);
+                }
+                let pools = pools + on_the_gpu;
                 if pools > 0 && pools < kinds.len() {
+                    let pool = |kind: &Kind| pool(kind) || gpu_pool(kind);
                     let shown = |kind: &Kind| matches!(kind, Kind::Shown(_)) && !pool(kind);
                     // COLL-21 speaks of a list, whether the text shows it or the type.
                     if !kinds.iter().any(shown) {
@@ -306,12 +325,12 @@ impl Checker<'_, '_> {
                     self.found("E-SAMMLUNG-05", line);
                 }
             }
-            let shown_pool = |kind: &Kind| *kind == Kind::Shown(Kinds::POOL);
+            let shown_pool = |kind: &Kind| matches!(kind, Kind::Shown(of) if [Kinds::POOL, Kinds::GPU_POOL].contains(of));
             let known: Vec<Option<u64>> = pairs.iter().map(|&(_, k)| lengths[k]).collect();
             if kinds.len() > 1 && !wrap && !kinds.iter().any(shown_pool) {
                 if known.contains(&None) {
                     open[2] = true;
-                    self.open = Some(LENGTH);
+                    self.stops_later(LENGTH);
                 } else if known.iter().any(|&length| length != known[0]) {
                     found[2] = true;
                     self.found("W-HINWEIS-05", line);
@@ -324,7 +343,7 @@ impl Checker<'_, '_> {
                     ElementState::Named => self.unstated(COLLECTION_FINDINGS),
                     ElementState::Some => {
                         open[3] = true;
-                        self.open = Some(LENGTH);
+                        self.stops_later(LENGTH);
                     }
                 }
             }
@@ -356,12 +375,49 @@ impl Checker<'_, '_> {
         let seqs = self.has_a_seq() && !path;
         match self.now(self.known[collection].given) {
             Given::Typed(t) => match self.types.as_collection(t) {
-                Some((ShapeKind::Pool, _)) => Kind::Typed(Kinds::POOL),
+                Some((ShapeKind::Pool, _)) => match self.lies_on_the_gpu(collection) {
+                    Some(true) => Kind::Typed(Kinds::GPU_POOL),
+                    Some(false) => Kind::Typed(Kinds::POOL),
+                    None => Kind::Lost,
+                },
                 Some((ShapeKind::List, _)) if seqs => Kind::Open,
                 Some((ShapeKind::List, _)) => Kind::Typed(Kinds::LIST),
                 _ => Kind::Lost,
             },
             _ => Kind::Lost,
+        }
+    }
+
+    /// Whether the pool here lies on the GPU: as the text shows it, or else where all pools of the
+    /// program lie on one side; the type does not say it (box `pool-domains`).
+    pub(super) fn lies_on_the_gpu(&self, pool: usize) -> Option<bool> {
+        match self.scoped.kinds.get(pool).map(|of| of.if_any()) {
+            Some(Some(of)) => Some(of == Kinds::GPU_POOL),
+            // No pool lies there.
+            None => Some(false),
+            Some(None) => {
+                let mut roles = self.scoped.roles.iter();
+                let on_the_cpu =
+                    |role: &Role| matches!(role, Role::Pool { kind, .. } if !kind.on_the_gpu);
+                (!roles.any(on_the_cpu)).then_some(true)
+            }
+        }
+    }
+
+    /// Whether a `for-each` goes over a pool that lies on the GPU, or may, and the text does not show
+    /// it: its body is one of the GPU then (GPU-05), and the model does not look at it as one. The same
+    /// where only the text shows one and the types say otherwise.
+    fn gpu_pool_unseen(&mut self, first: usize) -> bool {
+        let shown =
+            self.scoped.kinds.get(first).and_then(|of| of.if_any()) == Some(Kinds::GPU_POOL);
+        let given = self.known[first].given.any_type();
+        let is_one = given.is_some_and(|of| {
+            let of = self.types.now(of);
+            matches!(self.types.as_collection(of), Some((ShapeKind::Pool, _)))
+        });
+        match shown {
+            true => self.kinds()[first].only() != Some(Kinds::GPU_POOL),
+            false => is_one && self.lies_on_the_gpu(first) != Some(false),
         }
     }
 

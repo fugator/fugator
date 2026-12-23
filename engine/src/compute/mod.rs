@@ -599,7 +599,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Operation { of, args, options } => {
                 self.compute_operation(at, *of, args, options, active)?
             }
-            Role::Pool { ring, .. } => self.compute_pool(at, *ring, active),
+            Role::Pool { kind, .. } => self.compute_pool(at, *kind, active),
             Role::ForEach { .. } => self.compute_each(at, active),
             Role::Rel(k) => self.compute_size(instance, &[*k], active)?,
             Role::Vox(sides) => self.compute_size(instance, sides, active)?,

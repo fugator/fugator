@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
+use crate::collection::PoolKind;
 use crate::identity::Id;
 use crate::kernel::Slice;
 use crate::library::Vector;
@@ -120,8 +121,7 @@ pub(crate) struct Pools {
     pub(crate) values: Lists,
     pub(crate) spans: Vec<(usize, usize)>,
     pub(crate) places: Rc<Vec<Place>>,
-    /// Whether a new value replaces the oldest where the pool is full (COLL-26).
-    pub(crate) rings: Vec<bool>,
+    pub(crate) kinds: Vec<PoolKind>,
 }
 
 /// A place of a pool.
@@ -157,9 +157,9 @@ impl Pools {
                 Rc::new(parts.flatten().copied().collect())
             }
         };
-        let rings = pieces
+        let kinds = pieces
             .iter()
-            .map(|&(pools, begin, length)| &pools.rings[begin..begin + length]);
+            .map(|&(pools, begin, length)| &pools.kinds[begin..begin + length]);
         let values = pieces
             .iter()
             .map(|&(pools, begin, length)| (&pools.values, begin, length));
@@ -167,7 +167,7 @@ impl Pools {
             values: Lists::joined(&values.collect::<Vec<_>>()),
             spans,
             places,
-            rings: rings.flatten().copied().collect(),
+            kinds: kinds.flatten().copied().collect(),
         }
     }
 
@@ -373,7 +373,7 @@ impl Data {
                 values: v.values.pick(lanes),
                 spans: pick(&v.spans, lanes),
                 places: Rc::clone(&v.places),
-                rings: pick(&v.rings, lanes),
+                kinds: pick(&v.kinds, lanes),
             }),
             Data::Size(v) => Data::Size(pick(v, lanes)),
             Data::TexelPlace(v) => Data::TexelPlace(pick(v, lanes)),
@@ -411,7 +411,7 @@ impl Data {
             Data::Pool(v) => {
                 grow(&mut v.values.spans, lanes);
                 grow(&mut v.spans, lanes);
-                grow(&mut v.rings, lanes);
+                grow(&mut v.kinds, lanes);
             }
             Data::Size(v) => grow(v, lanes),
             Data::TexelPlace(v) => grow(v, lanes),
@@ -662,11 +662,11 @@ impl Data {
                 let mut values = begin..;
                 let mut value = || values.next().map(|k| of.value(k));
                 let places = v.places(lane).iter();
-                Value::Pool(
-                    places
-                        .map(|p| if p.filled { value() } else { None })
-                        .collect(),
-                )
+                let places = places.map(|p| if p.filled { value() } else { None });
+                Value::Pool {
+                    places: places.collect(),
+                    on_the_gpu: v.kinds[lane].on_the_gpu,
+                }
             }
         }
     }
@@ -719,7 +719,7 @@ impl Data {
                     of: Rc::new(Data::joined(&pieces)),
                 })
             }
-            Value::Pool(_) => unreachable!("a port or a `Stored` has no pool"),
+            Value::Pool { .. } => unreachable!("a port or a `Stored` has no pool"),
             Value::Size(_) | Value::Raster { .. } => {
                 unreachable!("the engine stops at a raster in a message")
             }

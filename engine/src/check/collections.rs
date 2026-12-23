@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::interface::Fresh;
-use super::later::Later;
+use super::later::{Later, TEXELS};
 use super::types::{Number, ShapeKind, Type};
 use super::unknown::BESIDE_UNKNOWN;
 use super::{
@@ -18,7 +18,8 @@ use super::{
 use crate::Finding;
 use crate::collection::Operation;
 use crate::scope::{
-    self, COLLECTION_FINDINGS, Declared, Dimensions, FN_FINDINGS, Kinds, RASTER_TYPES, Role,
+    self, COLLECTION_FINDINGS, Declared, Dimensions, FN_FINDINGS, GPU_BODIES, Kinds, Parts,
+    RASTER_TYPES, Role,
 };
 
 /// The reason to stop where a collection can be a `Seq`, and where that counts.
@@ -619,7 +620,12 @@ impl Checker<'_, '_> {
             }
         }
         let faults = self.faults.len();
-        let gives = self.operation(id, of, args, &given, &mut node);
+        let mut gives = self.operation(id, of, args, &given, &mut node);
+        // Over a pool on the GPU its value lies there, too (GPU-61, RASTER-33).
+        if of.is_aggregate() && self.is_a_pool_of_the_gpu(args.first().copied()) {
+            gives = gives.map(|of| self.types.raster(Dimensions::Zero, of));
+            self.gives_a_type |= !self.scoped.main(self.tree).contains(&id);
+        }
         // What `filter` gives, it goes over; the others here have a type of their own.
         let own = matches!(
             of,
@@ -661,6 +667,15 @@ impl Checker<'_, '_> {
             return self.with_a_finding(node, line, &parts);
         }
         node
+    }
+
+    /// Whether this is a pool that lies on the GPU.
+    fn is_a_pool_of_the_gpu(&mut self, over: Option<usize>) -> bool {
+        let of = over.and_then(|over| self.known[over].given.any_type());
+        let of = of.map(|of| self.types.now(of));
+        let of = of.and_then(|of| self.types.as_collection(of));
+        matches!(of, Some((ShapeKind::Pool, _)))
+            && over.is_some_and(|over| self.lies_on_the_gpu(over) == Some(true))
     }
 
     /// Stops at a `sum` with an `:else` that it does not take and whose value is no number: whether
@@ -1042,6 +1057,13 @@ impl Checker<'_, '_> {
         // Whether an `append` stands there whose target is a `Seq`, and one where it may be.
         let (mut found, mut open) = (false, false);
         for (id, role) in scoped.roles.iter().enumerate() {
+            match role {
+                Role::Pool { kind, .. } if kind.on_the_gpu => self.elements_on_the_gpu(id, true),
+                Role::ForEach { pairs, .. } if self.is_a_pool_of_the_gpu(Some(pairs[0].1)) => {
+                    self.elements_on_the_gpu(id, false);
+                }
+                _ => {}
+            }
             let Role::Operation { of, args, .. } = role else {
                 continue;
             };
@@ -1056,8 +1078,32 @@ impl Checker<'_, '_> {
                     self.unstated(COLLECTION_FINDINGS);
                 } else if kinds.holds(Kinds::SEQ) || kinds.is_open() && self.has_a_seq() {
                     open = true;
-                    self.open = Some(self.may_be_a_seq(args[0]));
+                    let reason = self.may_be_a_seq(args[0]);
+                    self.stops_later(reason);
                 }
+            }
+            // GPU-34: the kind that the text shows.
+            if *of == Operation::Fold
+                && let &[_, over, _] = &args[..]
+                && self.kinds()[over].only() == Some(Kinds::GPU_POOL)
+            {
+                let line = self.line(id);
+                self.found("E-GPU-09", line);
+            }
+            // What an aggregate gives over a pool that its type showed too late, or that may lie on
+            // either side, no rule says.
+            if of.is_aggregate()
+                && let Some(&over) = args.first()
+                && let Some(of) = self.known[over].given.any_type()
+                && let of = self.types.now(of)
+                && let Some((ShapeKind::Pool, _)) = self.types.as_collection(of)
+                && self.lies_on_the_gpu(over) != Some(false)
+                && !self.known[id]
+                    .given
+                    .any_type()
+                    .is_some_and(|of| self.is_raster(of))
+            {
+                self.unstated(RASTER_TYPES);
             }
             // Where the text does not show that an aggregate goes over a collection or a raster, the
             // model gives no finding on the function after it.
@@ -1074,6 +1120,50 @@ impl Checker<'_, '_> {
         // the question NR-89 asks. Beside an open one the model does not always find the first.
         if found && open {
             self.unstated(COLLECTION_FINDINGS);
+        }
+    }
+
+    /// The elements of a pool on the GPU: a field with an `Id` in one that is made here is `E-GPU-08`
+    /// (GPU-33), also in a record in a field. An `Id` itself and a `Unit` are no texels, and which code
+    /// that has, no rule says (box `texel-types`); nor what holds where a `for-each` gives them.
+    fn elements_on_the_gpu(&mut self, id: usize, made: bool) {
+        let given = self.known[id].given.any_type();
+        let of = given.map(|of| self.types.now(of));
+        let Some((ShapeKind::Pool, element)) = of.and_then(|of| self.types.as_collection(of))
+        else {
+            return;
+        };
+        let element = self.types.now(element);
+        let (mut ids, mut units) = (element == Type::Id, element == Type::Unit);
+        let is_one = ids;
+        let mut todo: Vec<usize> = match element {
+            Type::Defined(of) => vec![of],
+            _ => Vec::new(),
+        };
+        let mut seen: HashSet<usize> = todo.iter().copied().collect();
+        while let Some(of) = todo.pop() {
+            let Parts::Record(fields) = &self.scoped.types[of].parts else {
+                continue;
+            };
+            for field in fields {
+                match field {
+                    Declared::Id => ids = true,
+                    Declared::Unit => units = true,
+                    Declared::Named(of) if seen.insert(*of) => todo.push(*of),
+                    _ => {}
+                }
+            }
+        }
+        match made {
+            true if ids && !is_one => {
+                let line = self.line(id);
+                self.found("E-GPU-08", line);
+            }
+            false if ids || units => self.unstated(GPU_BODIES),
+            _ => {}
+        }
+        if units || is_one {
+            self.open.get_or_insert(TEXELS);
         }
     }
 
@@ -1124,8 +1214,12 @@ impl Checker<'_, '_> {
             unsure.extend(scoped.of_those_in(&sums, body.node));
         }
         for id in sums {
-            let of = self.known[id].given.any_type();
-            if of.is_some_and(|of| self.of_rasters(of)) {
+            // The type of what a pool holds it knows, wherever the pool lies.
+            let Role::Operation { args, .. } = &scoped.roles[id] else {
+                continue;
+            };
+            let over = args.first().and_then(|&k| self.known[k].given.any_type());
+            if over.is_some_and(|of| self.is_raster(of) || self.of_rasters(of)) {
                 unsure.insert(id);
             }
         }

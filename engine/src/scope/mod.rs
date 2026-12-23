@@ -64,7 +64,7 @@ mod unknown;
 use std::collections::{HashMap, HashSet};
 
 use crate::calls;
-use crate::collection::Operation;
+use crate::collection::{Operation, PoolKind};
 use crate::effect::Goal;
 use crate::hints;
 use crate::identity::Maker;
@@ -361,13 +361,13 @@ pub(crate) enum Role {
         args: Vec<usize>,
         options: Vec<(usize, usize)>,
     },
-    /// A pool on the CPU (COLL-14): the type of its values, how many places it has, the function
-    /// that fills them, and whether a new value replaces an old one when it is full.
+    /// A pool (COLL-14): the type of its values, how many places it has and the function that fills
+    /// them.
     Pool {
         of: Declared,
         capacity: Option<usize>,
         init: Option<usize>,
-        ring: bool,
+        kind: PoolKind,
     },
     /// What nobody knows: nothing under it is read (ADR-0010).
     Unknown,
@@ -608,6 +608,9 @@ pub(crate) struct Scoped {
     pub(crate) versions: bool,
     /// What the text shows of its rasters.
     shown: Shown,
+    /// For each node the kinds a collection there can have, before the types are known; empty where no
+    /// pool lies on the GPU.
+    pub(crate) kinds: Vec<Kinds>,
     /// For each `defop`, whether it has a finding where it is lifted; empty without a raster.
     pub(crate) not_lifted: Vec<bool>,
 }
@@ -1180,6 +1183,7 @@ pub(crate) fn resolve(
             equalities: Vec::new(),
             versions: false,
             shown: Shown::default(),
+            kinds: Vec::new(),
             not_lifted: Vec::new(),
         },
         frames: Vec::new(),

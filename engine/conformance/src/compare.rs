@@ -212,13 +212,14 @@ pub fn shown_value(value: &Value) -> String {
             let items: Vec<String> = items.iter().map(shown_value).collect();
             format!("[{}]", items.join("|"))
         }
-        Value::Pool(places) => {
+        Value::Pool { places, on_the_gpu } => {
             let empty = || "_".to_string();
             let places = places.iter();
             let places: Vec<String> = places
                 .map(|place| place.as_ref().map_or_else(empty, shown_value))
                 .collect();
-            format!("<{}>", places.join("|"))
+            let of = if *on_the_gpu { "gpu" } else { "" };
+            format!("{of}<{}>", places.join("|"))
         }
         Value::Record { name, fields } => {
             let fields = fields.iter();
