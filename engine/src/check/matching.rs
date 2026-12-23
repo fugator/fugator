@@ -195,6 +195,7 @@ impl Checker<'_, '_> {
                 _ => self.one_type(self.line(k), all, of),
             };
             all.anchor = all.anchor.or(of.anchor);
+            self.beside(expressions[0], k, false);
         }
         if (self.faults.len(), self.torn.len()) != before && !same_line {
             self.unstated(LINE_OF_A_FINDING);
@@ -234,6 +235,7 @@ impl Checker<'_, '_> {
         let Role::Match { branches, .. } = &self.scoped.roles[id] else {
             unreachable!("a match")
         };
+        self.stranger(&[of]);
         let of = match self.types.now(of) {
             Type::Defined(of) => self.enum_of(&Declared::Named(of)),
             _ => None,

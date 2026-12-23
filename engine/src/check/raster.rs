@@ -1,0 +1,617 @@
+//! Rasters (`67-rasters`, `66-gpu`): the types of `rel`, `vox`, `size-of` and `generate`, of the place
+//! `p` a delegate gets, and the findings that need them: a raster as a condition (GPU-30, RASTER-41)
+//! and a `String` in a GPU body (GPU-41).
+//!
+//! No rule gives the forms of rasters a signature, and the model lets their values stand beside
+//! every type (box `raster-signatures` of `67-rasters`, which the package #361 asks). The engine
+//! gives them the types that the values have which the rules name: a size of two or three
+//! dimensions (RASTER-04), a raster with one type of texel, a place with its fields (RASTER-10,
+//! RASTER-11). Where such a type does not fit it reports nothing and stops for
+//! [`RASTER_TYPES`], and for [`LIFTED`] where an operator meets a raster (RASTER-29).
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use super::later::Later;
+use super::types::{Number, ShapeKind, Type};
+use super::{Checker, Given, Node};
+use crate::Finding;
+use crate::collection::Operation;
+use crate::identity::Maker;
+use crate::op::Op;
+use crate::part::{LIBRARY, RASTERS};
+use crate::read::Item;
+use crate::scope::{Declared, Dimensions, GPU_BODIES, RASTER_TYPES, Role, Target};
+
+/// The reason to stop where an operator computes for each texel of a raster (RASTER-29).
+const LIFTED: &str = "lifting";
+
+/// The reason to stop at a cell that holds a raster (RASTER-57 to RASTER-60).
+const IN_A_CELL: &str = "rasters in a cell";
+
+/// The reason to stop where a GPU body meets what the engine computes on the CPU alone.
+const NO_NUMBERS: &str = "lists, ids and effects in a GPU body";
+
+/// Where the type of an expression comes from.
+#[derive(Default)]
+struct Origin {
+    /// Each a node of that type.
+    leaves: Vec<(usize, Source)>,
+    /// An operator, an `if` or a `prev` makes the types of several of them one, or asks for a number.
+    joined: bool,
+}
+
+/// What a node is that gives an expression its type.
+#[derive(Clone, Copy)]
+enum Source {
+    Literal,
+    /// A name that a `let` binds to this expression, or a parameter.
+    Name(usize),
+    /// A call of a `fn`.
+    Call,
+}
+
+impl Checker<'_, '_> {
+    /// `(rel k)` and `(vox x y z)`: a size of two or of three dimensions (RASTER-04), from a
+    /// `Float` (RASTER-18) or from three `Int` (RASTER-20).
+    pub(super) fn check_size(
+        &mut self,
+        sides: &[usize],
+        kind: Number,
+        dimensions: Dimensions,
+    ) -> Node {
+        for &side in sides {
+            if let Given::Typed(of) = self.known[side].given {
+                self.later.push(Later::Side { of, kind });
+            }
+        }
+        Node {
+            given: Given::Typed(Type::Size(dimensions)),
+            ..self.over(sides)
+        }
+    }
+
+    /// `(size-of r)`: the size of a raster.
+    pub(super) fn check_size_of(&mut self, raster: usize) -> Node {
+        let dimensions = match self.now(self.known[raster].given) {
+            Given::Typed(of) => match self.types.as_raster(of) {
+                Some((dimensions, _)) => dimensions,
+                None => {
+                    self.no_signature(of);
+                    0
+                }
+            },
+            _ => 0,
+        };
+        Node {
+            given: Given::Typed(Type::Size(dimensions)),
+            ..self.over(&[raster])
+        }
+    }
+
+    /// `(generate size delegate)`: a raster of what the delegate gives for each place (RASTER-09).
+    pub(super) fn check_generate(&mut self, id: usize, size: usize, delegate: usize) -> Node {
+        let line = self.line(id);
+        let of_size = match self.now(self.known[size].given) {
+            Given::Typed(Type::Size(dimensions)) => dimensions,
+            Given::Typed(of) => {
+                self.no_signature(of);
+                0
+            }
+            _ => 0,
+        };
+        if of_size == 0 {
+            self.open.get_or_insert(RASTER_TYPES);
+        }
+        let mut texel = None;
+        if let Given::Typed(of) = self.now(self.known[delegate].given) {
+            let function = self.types.as_function(of);
+            match function.map(|(params, result)| (params.to_vec(), result)) {
+                Some((params, result)) => {
+                    if params.len() != 1 {
+                        self.open.get_or_insert(RASTER_TYPES);
+                    }
+                    if let Some(&place) = params.first() {
+                        self.unify(place, Type::Place(of_size));
+                    }
+                    self.later.push(Later::Texel { of: result });
+                    texel = Some(result);
+                }
+                None => self.unstated(RASTER_TYPES),
+            }
+        }
+        let texel = texel.unwrap_or_else(|| {
+            let open = self.types.var(line);
+            self.types.spoil(open);
+            open
+        });
+        let raster = self.types.raster(of_size, texel);
+        Node {
+            given: Given::Typed(raster),
+            ..self.over(&[size, delegate])
+        }
+    }
+
+    /// An argument of a form of rasters that is of another type than its values have there. Where
+    /// nothing has fixed a part of it, no rule says whether that is a finding (TYPE-13). A type that
+    /// a finding has touched says nothing more.
+    fn no_signature(&mut self, of: Type) {
+        if let Type::Var(v) = self.types.now(of)
+            && self.types.vars[v].spoiled
+        {
+            return;
+        }
+        let mut open = Vec::new();
+        self.types.open(of, &mut HashSet::new(), &mut open);
+        if open.is_empty() {
+            self.open.get_or_insert(RASTER_TYPES);
+        } else {
+            self.unstated(RASTER_TYPES);
+        }
+    }
+
+    /// The type of a parameter of the `fn` that a `generate` computes with: the place of a texel
+    /// (RASTER-09), none for another `fn`.
+    pub(super) fn place(&self, param: usize) -> Option<Type> {
+        self.places.get(&param).map(|&d| Type::Place(d))
+    }
+
+    /// What these fields give on a value of this type, where it is one of rasters: `p.px` and
+    /// `p.size` have an `Int` for each direction (RASTER-10), `p.uv` in a texture and `p.uvw` in a
+    /// volume a `Float` (RASTER-11). None for every other type.
+    pub(super) fn field_of_a_raster(&mut self, of: Type, path: &[&str]) -> Option<Given> {
+        let dimensions = match of {
+            Type::Place(dimensions) => dimensions,
+            _ if self.of_rasters(of) => {
+                self.open.get_or_insert(RASTER_TYPES);
+                return Some(Given::Spoiled(None));
+            }
+            _ => return None,
+        };
+        let kind = match (path.first().copied(), dimensions) {
+            (Some("px" | "size"), _) => Some(Number::Int),
+            (Some("uv"), 0 | 2) | (Some("uvw"), 0 | 3) => Some(Number::Float),
+            _ => None,
+        };
+        let direction = path.get(1).copied();
+        let known = matches!(
+            (direction, dimensions),
+            (Some("x" | "y"), _) | (Some("z"), 0 | 3)
+        );
+        if let Some(kind) = kind
+            && known
+            && path.len() == 2
+        {
+            return Some(Given::Typed(Type::Number(self.numbers.lent(kind))));
+        }
+        // The vector as a whole is one of the library (LIB-30).
+        let vector = kind.is_some() && direction.is_none();
+        self.unstated(if vector { LIBRARY } else { RASTER_TYPES });
+        Some(Given::Spoiled(None))
+    }
+
+    /// Whether the type is one that the model does not know: a size, a raster, a place, the number in
+    /// a field of a place, or a collection of these.
+    pub(super) fn of_rasters(&mut self, of: Type) -> bool {
+        match self.types.innermost(of) {
+            Type::Size(_) | Type::Place(_) => true,
+            Type::Number(group) => self.numbers.is_lent(group),
+            Type::Made(shape) => matches!(self.types.shapes[shape].kind, ShapeKind::Raster(_)),
+            _ => false,
+        }
+    }
+
+    /// Stops where one of these types does not fit and is one of rasters: what the checker
+    /// reports there, no rule says.
+    pub(super) fn stranger(&mut self, types: &[Type]) {
+        for &of in types {
+            if self.of_rasters(of) {
+                self.unstated(RASTER_TYPES);
+            }
+        }
+    }
+
+    /// Stops where an operation over a collection gets a value of this type and it is one of rasters:
+    /// the aggregates go over the texels of a raster (RASTER-54), which the engine does not yet.
+    pub(super) fn over_a_raster(&mut self, of: Type) {
+        if self.of_rasters(of) {
+            self.unstated(RASTERS);
+        }
+    }
+
+    pub(super) fn is_raster(&mut self, of: Type) -> bool {
+        let of = self.types.now(of);
+        self.types.as_raster(of).is_some()
+    }
+
+    /// Stops where one of these arguments of an operator is a raster: it computes for each texel then
+    /// (RASTER-29, RASTER-31). What a name of the library gives over one, only the library knows.
+    pub(super) fn lifted(&mut self, args: &[usize], library: bool) {
+        for &arg in args {
+            let raster = match self.known[arg].given {
+                Given::Typed(of) => self.is_raster(of),
+                // It has no type, such as a name on a circle, but the text may show that it is one.
+                _ => self.scoped.shown_raster(self.tree, arg).is_some(),
+            };
+            if raster {
+                self.unstated(if library { LIBRARY } else { LIFTED });
+            }
+        }
+    }
+
+    /// Stops where one of these arguments of a call of a `fn` is a raster (RASTER-31).
+    pub(super) fn raster_among(&mut self, args: &[Given]) {
+        for arg in args {
+            if let Given::Typed(of) = *arg
+                && self.is_raster(of)
+            {
+                self.unstated(RASTER_TYPES);
+            }
+        }
+    }
+
+    /// A raster as the condition of a form (GPU-30, RASTER-41). Whether it is one.
+    pub(super) fn lifted_condition(
+        &mut self,
+        condition: usize,
+        line: u32,
+        same_line: bool,
+    ) -> bool {
+        let shown = self.scoped.shown_raster(self.tree, condition).is_some();
+        match self.now(self.known[condition].given) {
+            Given::Typed(of) if self.is_raster(of) => {
+                // The model sees a raster only where the text shows it.
+                if !same_line || !shown {
+                    self.unstated(RASTER_TYPES);
+                }
+            }
+            // It has no type, such as a name on a circle, but the text shows that it is a raster.
+            Given::Spoiled(_) if shown => self.passed_over = true,
+            _ => return false,
+        }
+        self.findings.push(Finding {
+            code: "E-LIFT-01".to_string(),
+            line,
+        });
+        true
+    }
+
+    /// Two expressions whose types must fit together: where one is a raster, the model computes on
+    /// only where the text shows two of the same dimensions with texels alike.
+    pub(super) fn beside(&mut self, a: usize, b: usize, cell: bool) {
+        if !self.places.is_empty() {
+            self.later.push(Later::Beside { a, b, cell });
+        }
+    }
+
+    /// The same once the types are known. Two rasters alike may stand in the branches of an `if`;
+    /// what a cell with one does, the engine does not compute yet.
+    pub(super) fn beside_a_raster(&mut self, a: usize, b: usize, cell: bool) {
+        let types = [a, b].map(|k| self.known[k].given.any_type());
+        if !types.into_iter().flatten().any(|t| self.is_raster(t)) {
+            return;
+        }
+        let [a, b] = [a, b].map(|k| {
+            let dimensions = self.scoped.shown_raster(self.tree, k)?;
+            Some((dimensions, self.scoped.shown_texel(self.tree, k)?))
+        });
+        if a.is_none() || a != b {
+            self.open.get_or_insert(RASTER_TYPES);
+        } else if cell {
+            self.open.get_or_insert(IN_A_CELL);
+        }
+    }
+
+    /// A side of a size, once its type is known.
+    pub(super) fn side(&mut self, of: Type, wanted: Number) {
+        match self.types.now(of) {
+            Type::Number(group) if self.numbers.kind(group).unwrap_or(Number::Int) == wanted => {}
+            of => self.no_signature(of),
+        }
+    }
+
+    /// A texel is a number or a `Bool`.
+    pub(super) fn texel(&mut self, of: Type) {
+        match self.types.now(of) {
+            Type::Number(_) | Type::Bool => {}
+            of => self.no_signature(of),
+        }
+    }
+
+    /// Stops where the type of an argument of a form of rasters says more to the engine than to the
+    /// model. The model gives up what is open in the type of such an argument, as nothing else fixes
+    /// it there (box `raster-signatures`): a literal without a point is an `Int` then, whatever stands
+    /// beside it, and a name gets nothing from this use, nor this use from the name. By TYPE-02 and
+    /// NUM-08 they do; until #361 says so, the engine gives no answer that hangs on it.
+    pub(super) fn given_up_in_rasters(&mut self) {
+        let scoped = self.scoped;
+        for role in &scoped.roles {
+            match role {
+                Role::Rel(k) | Role::SizeOf(k) => self.given_up_at(*k),
+                Role::Vox(sides) => sides.iter().for_each(|&k| self.given_up_at(k)),
+                Role::Generate { size, delegate } => {
+                    self.given_up_at(*size);
+                    self.given_up_at(*delegate);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The same at one argument.
+    fn given_up_at(&mut self, arg: usize) {
+        // What a `filter` in it has a finding for, the model does not report.
+        let mut inside = self.scoped.roles[arg..self.scoped.ends[arg]].iter();
+        let filter = |role: &Role| {
+            matches!(
+                role,
+                Role::Operation {
+                    of: Operation::Filter,
+                    ..
+                }
+            )
+        };
+        if !self.faults.is_empty() && inside.any(filter) {
+            self.unstated(RASTER_TYPES);
+        }
+        // Nothing has fixed what the argument is, such as `(sum [])`, and the model has no finding.
+        if let Given::Typed(Type::Number(group)) = self.now(self.known[arg].given)
+            && !self.numbers.settled(group)
+        {
+            self.unstated(RASTER_TYPES);
+        }
+        let origin = self.origin(arg);
+        // Or it may get its type from something beside it, whose type the model gives up.
+        if origin.joined && !origin.leaves.is_empty() && self.numbers.any_unsettled() {
+            self.unstated(RASTER_TYPES);
+        }
+        // Whether the model may lack a finding that hangs on the type of a name.
+        let mut hangs = false;
+        let mut lost = None;
+        for &(node, source) in &origin.leaves {
+            let given = self.now(self.known[node].given).any_type();
+            let float = match given {
+                Some(Type::Number(group)) if self.numbers.kind(group) == Some(Number::Float) => {
+                    Some(self.numbers.root(group))
+                }
+                _ => None,
+            };
+            let own = match source {
+                Source::Literal => {
+                    self.given_up[node] = matches!(given, Some(Type::Number(_)));
+                    // That it is a `Float` rests on what stands beside it.
+                    if float.is_some() {
+                        self.open.get_or_insert(RASTER_TYPES);
+                    }
+                    continue;
+                }
+                Source::Name(expression) => self.by_itself(expression),
+                Source::Call => false,
+            };
+            self.given_up[node] = given == Some(Type::String);
+            hangs |= !own || origin.joined;
+            if !own {
+                lost = lost.or(float);
+            }
+        }
+        // A literal that is a `Float` only as the name is one, or the name as the literal is.
+        if let Some(group) = lost
+            && (self.numbers.any_unsettled()
+                || self
+                    .pointless
+                    .iter()
+                    .any(|&(_, _, of)| self.numbers.root(of) == group))
+        {
+            self.open.get_or_insert(RASTER_TYPES);
+        }
+        if hangs && !self.faults.is_empty() {
+            self.unstated(RASTER_TYPES);
+        }
+    }
+
+    /// Whether the expression of a name has its type whatever the uses of the name say.
+    fn by_itself(&mut self, expression: usize) -> bool {
+        let of = self.known[expression];
+        match (&self.scoped.roles[expression], self.now(of.given)) {
+            (Role::Param(_), _) => true,
+            (Role::Arg, _) => self.places.contains_key(&expression),
+            (_, Given::Typed(Type::Number(_))) => of.anchor.is_some(),
+            (_, Given::Typed(Type::Var(_))) => false,
+            (_, Given::Typed(_)) => !of.named && !of.applied,
+            _ => false,
+        }
+    }
+
+    /// Where the type of an argument comes from, unless a literal with a point says it.
+    fn origin(&self, arg: usize) -> Origin {
+        let scoped = self.scoped;
+        let mut origin = Origin::default();
+        let mut todo = vec![arg];
+        let mut seen = HashSet::new();
+        while let Some(node) = todo.pop() {
+            if self.known[node].pointed || !seen.insert(node) {
+                continue;
+            }
+            match &scoped.roles[node] {
+                Role::Body { body, .. }
+                | Role::Fn { body, .. }
+                | Role::ResetWhen { body, .. }
+                | Role::EveryWhen { body, .. } => todo.extend(body.last()),
+                Role::If {
+                    then, otherwise, ..
+                } => {
+                    origin.joined = true;
+                    todo.extend([then, otherwise]);
+                }
+                Role::Match { branches, .. } => {
+                    origin.joined = true;
+                    todo.extend(branches.iter().filter_map(|&k| match scoped.roles[k] {
+                        Role::Branch { expression, .. } => Some(expression),
+                        _ => None,
+                    }));
+                }
+                Role::List(items) => {
+                    origin.joined = true;
+                    todo.extend(items);
+                }
+                Role::Operation { args, options, .. } => {
+                    origin.joined = true;
+                    todo.extend(args.iter().chain(options.iter().map(|(_, value)| value)));
+                }
+                Role::ForEach { body, .. } => {
+                    origin.joined = true;
+                    todo.extend(body.last());
+                }
+                // What is written into the cell has its type too (PREV-12).
+                Role::Prev {
+                    target,
+                    start: Some(start),
+                } => {
+                    origin.joined = true;
+                    todo.push(*start);
+                    match *target {
+                        Target::Expression(k) | Target::Given(k) => todo.push(k),
+                        Target::Name(used) => {
+                            let of = scoped.bindings[scoped.uses[used].binding].expression;
+                            origin.leaves.push((of, Source::Name(of)));
+                        }
+                    }
+                }
+                Role::Operator(op) if !op.gives_a_bool() && *op != Op::Modulo => {
+                    origin.joined = true;
+                    if let Item::Seq { children, .. } = &self.tree.nodes()[node].item {
+                        todo.extend(&children[1..]);
+                    }
+                }
+                Role::Name(used) => {
+                    let of = scoped.bindings[scoped.uses[*used].binding].expression;
+                    match scoped.roles[of] {
+                        Role::Fn { .. } => todo.push(of),
+                        _ => origin.leaves.push((node, Source::Name(of))),
+                    }
+                }
+                Role::Literal => origin.leaves.push((node, Source::Literal)),
+                Role::Apply(_) => origin.leaves.push((node, Source::Call)),
+                // What it takes and what it gives may be of one type (TYPE-18).
+                Role::Call { defop, args, .. } if !scoped.defops[*defop].variables.is_empty() => {
+                    origin.joined = true;
+                    todo.extend(args);
+                }
+                _ => {}
+            }
+        }
+        origin
+    }
+
+    /// Stops where a GPU body has a list, a pool, an id, a random number or an effect in it, or reads a
+    /// name with a value that holds a collection. What of that computes there and what is found
+    /// (GPU-12, GPU-18, GPU-28, GPU-29, GPU-36, GPU-41), the engine does not know yet.
+    pub(super) fn no_numbers_on_the_gpu(&mut self) {
+        let bodies = self.scoped.gpu_bodies.iter().map(|body| body.node);
+        let bodies = bodies.chain(self.scoped.beside_gpu_bodies.iter().copied());
+        let bodies: HashSet<usize> = bodies.collect();
+        let mut seen = HashMap::new();
+        for body in bodies {
+            for id in body..self.scoped.ends[body] {
+                let form = match &self.scoped.roles[id] {
+                    Role::List(_) | Role::Empty(_) | Role::Operation { .. } | Role::Pool { .. } => {
+                        true
+                    }
+                    Role::ForEach { .. } => true,
+                    Role::Make(maker) => !matches!(maker, Maker::Hash | Maker::HashFloat),
+                    Role::Send { .. } | Role::Read(_) | Role::Count(_) | Role::Fired(_) => true,
+                    _ => false,
+                };
+                let given = self.known[id].given.any_type();
+                if form || given.is_some_and(|of| self.is_no_number(of, &mut seen)) {
+                    return self.unstated(NO_NUMBERS);
+                }
+            }
+        }
+    }
+
+    /// Whether a value of this type is an id, an effect or events, or a list or a pool lies in it, also
+    /// in a field or a payload. `seen` says it of the records and the enums that were asked about.
+    fn is_no_number(&mut self, of: Type, seen: &mut HashMap<usize, bool>) -> bool {
+        match self.types.now(of) {
+            Type::Id | Type::Unit | Type::Events(_) => true,
+            of @ Type::Made(_) => self.types.is_collection(of),
+            Type::Defined(of) => {
+                let mut todo = vec![of];
+                let mut inside = HashSet::new();
+                while let Some(of) = todo.pop() {
+                    if !inside.insert(of) {
+                        continue;
+                    }
+                    if let Some(&holds) = seen.get(&of) {
+                        if holds {
+                            return true;
+                        }
+                        continue;
+                    }
+                    for part in self.scoped.types[of].held() {
+                        match part {
+                            Declared::List(_) => {
+                                seen.insert(of, true);
+                                return true;
+                            }
+                            Declared::Named(of) => todo.push(*of),
+                            _ => {}
+                        }
+                    }
+                }
+                seen.insert(of, false);
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// GPU-41: a `String` in a GPU body, once for each line that has it: the line of the
+    /// expression, or that of the call in the GPU body through which it is reached.
+    pub(super) fn strings_on_the_gpu(&mut self) {
+        let bodies = &self.scoped.gpu_bodies;
+        if bodies.is_empty() {
+            return;
+        }
+        let mut strings = Vec::new();
+        for &id in &self.scoped.order {
+            let role = &self.scoped.roles[id];
+            let given = self.now(self.known[id].given);
+            if matches!(role, Role::Arg | Role::Param(_)) || given != Given::Typed(Type::String) {
+                continue;
+            }
+            strings.push(id);
+        }
+        strings.sort_unstable();
+        let mut lines = BTreeSet::new();
+        for body in bodies {
+            let first = strings.partition_point(|&id| id < body.node);
+            let inside = strings[first..].iter();
+            let mut inside = inside.take_while(|&&id| id < self.scoped.ends[body.node]);
+            match body.line {
+                Some(line) if inside.next().is_some() => {
+                    lines.insert(line);
+                }
+                Some(_) => {}
+                None => lines.extend(inside.map(|&id| self.line(id))),
+            }
+        }
+        // Where only the type of a name says that it is a `String`, the model does not see it where it
+        // gave that type up, nor always beside a finding of a type.
+        let named = |&id: &usize| !matches!(self.scoped.roles[id], Role::Literal);
+        if !lines.is_empty() {
+            if strings.iter().any(|&id| self.given_up[id]) {
+                self.unstated(RASTER_TYPES);
+            }
+            if !self.faults.is_empty() && strings.iter().any(named) {
+                self.unstated(GPU_BODIES);
+            }
+        }
+        for line in lines {
+            self.findings.push(Finding {
+                code: "E-GPU-04".to_string(),
+                line,
+            });
+        }
+    }
+}

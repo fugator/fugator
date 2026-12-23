@@ -10,7 +10,8 @@
 //! An instance computes in lanes. The top level has one, and a call has those of the instance it
 //! stands in, of which it computes the ones that reach it: one instance for all of them, under
 //! their mask. What computes a body for many places at once makes an instance with a lane for each
-//! place, as a `filter` and a `for-each` do for their elements ([`super::each`]). The code of a `fn` reads names, and the
+//! place, as a `filter` and a `for-each` do for their elements ([`super::each`]) and a `generate`
+//! for its texels ([`super::raster`]). The code of a `fn` reads names, and the
 //! context of `(entered?)`, in the instance it stands in, which can have other lanes; so an
 //! instance knows for each of its lanes which one is meant there, always in the next instance
 //! outward.
@@ -380,6 +381,7 @@ impl<'t> Walk<'t, '_, '_> {
             clear(&mut self.taken, instance);
             clear(&mut self.read, instance);
             clear(&mut self.loops, instance);
+            clear(&mut self.generated, instance);
         }
     }
 

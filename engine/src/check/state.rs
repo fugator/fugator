@@ -20,7 +20,7 @@ use crate::collection::Operation;
 use crate::leaf::{self, Kind};
 use crate::port;
 use crate::read::{Item, Tree};
-use crate::scope::{FN_FINDINGS, Role, Scoped, Target};
+use crate::scope::{FN_FINDINGS, RASTER_TYPES, Role, Scoped, Target};
 
 /// The reason to stop where no rule says which type a start value gives its cell.
 const TYPE_OF_A_START: &str = "type of a start value";
@@ -196,6 +196,12 @@ impl Checker<'_, '_> {
         if !self.scoped.is_in_a_head(id) {
             self.cells.push(id);
         }
+        // The model finds no type for a start value of the type of a field of a place.
+        if let Given::Typed(Type::Number(group)) = node.given
+            && self.numbers.is_lent(group)
+        {
+            self.unstated(RASTER_TYPES);
+        }
         if matches!(node.given, Given::Typed(Type::Events(_))) {
             self.open.get_or_insert(port::CARRIED);
         }
@@ -274,15 +280,15 @@ impl Checker<'_, '_> {
         };
         let line = nodes[id].line;
         let (mut cell, of) = (self.known[id], self.known[start]);
-        let (written, target_node) = match target {
-            Target::Expression(k) | Target::Given(k) => (self.known[k], k),
+        let (expression, target_node) = match target {
+            Target::Expression(k) | Target::Given(k) => (k, k),
             Target::Name(used) => {
                 let used = &scoped.uses[used];
-                let expression = scoped.bindings[used.binding].expression;
-                (self.known[expression], used.node)
+                (scoped.bindings[used.binding].expression, used.node)
             }
         };
-        let mut written = written;
+        self.beside(start, expression, true);
+        let mut written = self.known[expression];
         cell.given = self.now(cell.given);
         written.given = self.now(written.given);
         // An operator over a parameter that nothing has fixed yet: what is written would give the
@@ -304,8 +310,11 @@ impl Checker<'_, '_> {
         {
             match written.given {
                 Given::Typed(Type::Defined(_) | Type::Var(_)) => self.unstated(PREV_OF_A_FIELD),
-                // No other type holds a field (REC-04).
-                Given::Typed(_) => self.fault("E-TYP-11", line),
+                // No other type holds a field (REC-04), other than the place of a texel.
+                Given::Typed(t) => {
+                    self.stranger(&[t]);
+                    self.fault("E-TYP-11", line);
+                }
                 _ => self.unstated(NUMBER_OF_FINDINGS),
             }
         } else {

@@ -241,6 +241,7 @@ impl<'t> Checker<'t, '_> {
                 self.beside_a_wrong_field(fields, &numbered);
             }
             other => {
+                self.stranger(&[other]);
                 self.fault("E-TYP-09", line);
                 if matches!(other, Type::Number(_)) {
                     self.with_a_number.insert(id);
@@ -270,7 +271,8 @@ impl<'t> Checker<'t, '_> {
         };
         let number = match node.given {
             Given::Typed(of) => match self.types.innermost(of) {
-                Type::Number(group) => self.numbers.kind(group),
+                // Of a field of a place the model does not know the type.
+                Type::Number(group) if !self.numbers.is_lent(group) => self.numbers.kind(group),
                 _ => None,
             },
             _ => None,
@@ -340,9 +342,14 @@ impl<'t> Checker<'t, '_> {
                         other => return other,
                     }
                 }
-                _ => {
-                    self.fault("E-TYP-11", self.line(id));
-                    return Given::Spoiled(None);
+                // The place of a texel has fields as well (RASTER-10, RASTER-11).
+                other => {
+                    path.push(name);
+                    path.reverse();
+                    return self.field_of_a_raster(other, &path).unwrap_or_else(|| {
+                        self.fault("E-TYP-11", self.line(id));
+                        Given::Spoiled(None)
+                    });
                 }
             }
         }

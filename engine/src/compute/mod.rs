@@ -20,6 +20,7 @@
 //! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
 //! - [`collections`]: lists and the operations over them (`64-collections`);
 //! - [`each`]: `for-each` (`48-for-each`);
+//! - [`raster`]: sizes and rasters (`67-rasters`);
 //! - [`instances`]: the instances that calls make;
 //! - [`cells`]: the state between two ticks.
 //!
@@ -50,6 +51,7 @@ mod matching;
 mod names;
 mod operators;
 mod port;
+mod raster;
 mod record;
 mod renew;
 mod state;
@@ -70,6 +72,7 @@ use collections::{EXPRESSION, Loop, empty_lists};
 use effect::Act;
 use function::Applied;
 use instances::{Frame, Lanes, TOP};
+use raster::Generated;
 
 pub(crate) use cells::Cells;
 
@@ -149,6 +152,8 @@ struct Walk<'t, 'a, 'r> {
     outlived: BTreeMap<Key, Vec<usize>>,
     /// The operations that call a function for each element or for each step, and how far they are.
     loops: BTreeMap<Key, Loop>,
+    /// For a `generate`, the rasters it gives, as far as they are computed.
+    generated: BTreeMap<Key, Generated>,
     /// For a reader what it reads; none where that is its start value.
     read: BTreeMap<Key, Option<Column>>,
     acts: Vec<Act>,
@@ -157,6 +162,8 @@ struct Walk<'t, 'a, 'r> {
     /// How many steps it has made, and how many elements of lists.
     steps: u64,
     elements: usize,
+    /// How many texels its rasters have together, with those that are gone by now.
+    texels: usize,
 }
 
 /// What a tick gives: its value, none where there is no expression (TICK-04), and its effects in
@@ -200,17 +207,24 @@ pub(crate) fn tick(
         applied: BTreeMap::new(),
         outlived: BTreeMap::new(),
         loops: BTreeMap::new(),
+        generated: BTreeMap::new(),
         read: BTreeMap::new(),
         acts: Vec::new(),
         asked: false,
         steps: 0,
         elements: 0,
+        texels: 0,
     };
     walk.walk(roots)?;
     let last = roots.last();
     if let Some(&last) = last {
-        // Lists that share their elements are written out apart.
-        let size = walk.computed((TOP, last)).size(0);
+        // Lists that share their elements are written out apart. The texels of a raster are counted
+        // as such.
+        let value = walk.computed((TOP, last));
+        let size = match value.data {
+            Data::Raster(_) => 1,
+            _ => value.size(0),
+        };
         walk.more_elements(size)?;
     }
     let value = last.map(|&last| walk.computed((TOP, last)).value(0));
@@ -364,6 +378,9 @@ impl<'t> Walk<'t, '_, '_> {
                 self.begin_pool(at, capacity, *init, active)?
             }
             Role::ForEach { .. } => self.begin_each(at, active)?,
+            Role::Generate { size, delegate } => {
+                self.begin_generate(at, *size, *delegate, active)?
+            }
             Role::Read(read) | Role::Fired(Some(read)) => self.begin_read(at, *read, active)?,
             _ => false,
         };
@@ -415,6 +432,12 @@ impl<'t> Walk<'t, '_, '_> {
                 self.needs_of_operation(at, init.iter().chain(capacity).copied(), active)
             }
             Role::ForEach { .. } => self.needs_of_each(at, active),
+            Role::Rel(k) => Task::each(instance, [*k], active),
+            Role::Vox(sides) => Task::each(instance, *sides, active),
+            Role::SizeOf(raster) => Task::each(instance, [*raster], active),
+            Role::Generate { size, delegate } => {
+                self.needs_of_generate(at, *size, *delegate, active)
+            }
             Role::Record { values, .. } => {
                 Task::each(instance, values.iter().map(|&(_, value)| value), active)
             }
@@ -495,6 +518,10 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::Pool { ring, .. } => self.compute_pool(at, *ring, active),
             Role::ForEach { .. } => self.compute_each(at, active),
+            Role::Rel(k) => self.compute_size(instance, &[*k], active)?,
+            Role::Vox(sides) => self.compute_size(instance, sides, active)?,
+            Role::SizeOf(raster) => self.compute_size_of((instance, *raster), active),
+            Role::Generate { .. } => self.compute_generate(at, active),
             Role::Record { of, values, .. } => self.compute_record(instance, *of, values, active),
             Role::Case { of, case, parts } => {
                 self.compute_case(instance, (*of, *case), parts, active)

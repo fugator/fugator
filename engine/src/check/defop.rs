@@ -67,6 +67,7 @@ impl<'t> Checker<'t, '_> {
         if given.iter().any(|arg| arg.tainted) {
             self.unstated(NUMBER_OF_FINDINGS);
         }
+        self.lifted(args, false);
         let names = given.iter().fold(None, |all, arg| span(all, arg.names));
         let same_line =
             args.iter().all(|&k| defaulted(k) || self.line(k) == line) && within(names, line);
