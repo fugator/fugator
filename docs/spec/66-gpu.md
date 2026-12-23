@@ -197,14 +197,20 @@ def carries(typ, wanted, t, met=()):
     return any(resolved(part) == wanted or carries(part, wanted, t, (*met, typ)) for part in parts)
 
 
+def compared_values(whole, node, t):
+    """Notes each place that compares two values, with their type; whether they have = the others in EQUALITY say."""
+    t.facts.note('compared', (node, whole))
+
+
+EQUALITY.insert(0, compared_values)
+
+
 def met_on_the_gpu(wanted, facts):
-    """The lines at which a GPU body has a value of the wanted type: as the value of an expression, or where = or not=
-    compares two values that carry one. The finding of a comparison stands where it begins (FIND-07); with more or fewer
-    than two values it compares nothing (FIND-16)."""
+    """The lines at which a GPU body has a value of the wanted type: as the value of an expression, or where it compares
+    two values that carry one. That finding stands where the comparison begins (FIND-07)."""
     t = typing(facts)
     nodes = [node for node in (node_at(facts, path) for path in t.types) if final_type(node, t) == wanted]
-    nodes += [call for call in calls_of(facts, lambda head: head in ('=', 'not='))
-              if len(call.items) == 3 and all(carries(final_type(a, t), wanted, t) for a in call.items[1:])]
+    nodes += [node for node, whole in facts.notes.get('compared', []) if carries(whole, wanted, t)]
     return sorted({line for node in nodes for line in reported(node, gpu_bodies(facts))})
 
 

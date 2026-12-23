@@ -171,7 +171,7 @@ Das gilt auch, wo der Name selbst der Texel ist, und wo ein anderer Typ stehen m
   (generate (rel 1.0) (fn [p] (if s 1.0 2.0))))
 ```
 
-Vergleicht der Körper zwei Werte, die einen String tragen, vergleicht er auch den String, ob er in einem `Some`, im Payload eines eigenen Enums oder in einem Feld steht, und bei `not=` ebenso ([[MATH-26]]). Falsch ist dann der Vergleich, und der Befund steht, wo er beginnt ([[FIND-07]]):
+Vergleicht der Körper zwei Werte, die einen String tragen, vergleicht er auch den String ([[IFACE-02]], [[IFACE-14]]), ob er in einem `Some`, im Payload eines eigenen Enums oder in einem Feld steht, und bei `not=` ebenso ([[MATH-26]]). Falsch ist dann der Vergleich, und der Befund steht, wo er beginnt ([[FIND-07]]):
 
 ```fuga finding=E-GPU-04@3 size=2x1
 (let [s (Some "a")]
@@ -195,6 +195,19 @@ Vergleicht der Körper zwei Werte, die einen String tragen, vergleicht er auch d
 (defop gleich [(a Lampe) (b Lampe)] -> Bool (= a b))
 (let [l (Lampe :name "a" :hell 0.5)]
   (generate (rel 1.0) (fn [p] (if (gleich l l) 1.0 2.0))))
+```
+
+`contains?` vergleicht ebenso, und ein Operator, der mit `:where` ein `Eq` verlangt, an seinem Aufruf ([[TEXT-05]], [[IFACE-15]]):
+
+```fuga finding=E-GPU-04@2 size=2x1
+(let [xs [(Some "a") (Some "b")] s (Some "a")]
+  (generate (rel 1.0) (fn [p] (if (contains? xs s) 1.0 2.0))))
+```
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defop gleich [(a t) (b t)] -> Bool :where [(Eq t)] (= a b))
+(let [s (Some "a")]
+  (generate (rel 1.0) (fn [p] (if (gleich s s) 1.0 2.0))))
 ```
 
 Mit einem Wert zu viel oder zwei verschiedenen Typen vergleicht er nichts ([[FIND-16]]), und eine Funktion trägt nicht, was sie nimmt oder gibt; dort bleibt der andere Fehler allein:
