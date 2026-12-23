@@ -684,3 +684,42 @@ Alle anderen Ergebnisse sind von Hand gerechnet. Eine Prüfung mit frischem Blic
 | 8 Wie groß ist ein Film, wenn nichts dazu dasteht? | „So groß wie der Ausgang“ (A, empfohlen) | 20:02:17 |
 
 Als du gewählt hast, stand noch kein Nachtrag im Dokument. Die Sätze zu den acht Karten gelten so, wie sie oben unter A stehen. Gebaut wird erst, wenn du es auf einer eigenen Karte sagst.
+
+## Nachtrag 2, 23.12.2026, 14:10 UTC: der Bau
+
+Um 12:55:56 UTC am 23.12.2026 hast du auf „Soll ich ‚Dateien, Filme und Uhrzeit‘ bauen, mit deinen acht Antworten?“ geantwortet: „Ja, bauen“. Gebaut ist in Pull Request 423, auf „Geräte und Ausgänge“ (Pull Request 403) und „Text und Daten“ (Pull Request 374).
+
+**Drei Sätze mehr.** Beim Bauen fehlte an drei Stellen ein Satz. Keiner hat eine Karte; dein Merge entscheidet sie.
+
+- **N122 (P3)** „Ein `WallTime` und eine `TimeOfDay` geben `hash` ihre Mikrosekunden als zwei Wörter, das untere zuerst, ein `Date` die Zahl seiner Tage seit dem 1.1.1970 als eines.“ N107 gibt den drei Typen `Hash`, und [[RAND-06]] sagt für jeden Typ, aus welchen Wörtern er mischt; für diese drei stand es nirgends.
+- **N123 (P17)** „Ein Bild schreibt der Host als PNG; ein `WriteImage`, dessen Name nicht auf `.png` endet, ist `(Err …)`, und nichts ist geschrieben.“ Sonst läge unter `foto.jpg` ein PNG, oder jeder Host schriebe etwas anderes.
+- **N124 (P16, P17)** „Was der Host in eine Datei schreibt, ist UTF-8.“ So liest er sie zuerst (N62).
+
+**Neuer Wortlaut in sieben Regeln.** Die drei neuen Typen und `Audio` stehen in Listen, die entschiedene Sätze aufzählen. Der Satz unter F3 ist der erste; die anderen sechs nannte das Dokument nur in Worten:
+
+- [[READ-20]]: „Ein Blatt, das mit einer Ziffer oder mit einem Minus und einer Ziffer beginnt und weder eine Zahl noch eine Uhrzeit noch ein Tag ist, steht nur, wo eine Deklaration es liest, und ist sonst `E-BLATT-01`.“
+- [[TEXT-02]]: „Die Operatoren für Text und Daten sind umgebungsfrei, außer wo sie den Text eines `WallTime` geben.“ Der Text eines Zeitpunkts hängt an der Zeitzone des Rechners (N116, W6).
+- [[TEXT-07]]: „Einen Text haben `String`, `Int`, `Float`, `Bool`, `Keyword`, `WallTime`, `Date`, `TimeOfDay` und Enums, deren Fälle keinen Payload tragen; ein anderes Argument von `str` und `format` ist `E-TYP-09`.“
+- [[DEVICE-08]]: „Der Typ eines Eintrags von `OscIn` ist `Float`, `Int`, `Bool`, `String`, `WallTime`, `Date`, `TimeOfDay`, ein Vektor, `Color`, ein Record mit solchen Feldern, eine Liste davon oder `(Events t)`, wobei `t` einer dieser Typen, `Unit` oder ein Enum mit solchen Feldern ist; ein anderer ist `E-GERAET-02`.“
+- [[DEVICE-09]]: „Der Typ eines Eintrags von `Serial` ist `Float`, `Int`, `Bool`, `String`, `WallTime`, `Date`, `TimeOfDay` oder `(Events t)` mit einem davon; ein anderer ist `E-GERAET-02`.“
+- [[DEVICE-76]]: „Ein Gerät der Art `AudioOut` nimmt aus einer Island im Sample-Takt `Float` und `Stereo`, aus einer mit `:tick (block n :of f)` `(Block Float n)` und `(Block Stereo n)` und aus jeder anderen `Audio`; anderes ist `E-TYP-09`.“
+- [[RAND-05]]: „`(hash x…)` gibt ein `Int` nur aus den Argumenten, `(hash-float x…)` daraus eine `Float` von 0 bis unter 1; Argumente sind Zahlen, `Bool`, `String`, `Keyword`, Vektoren, `Color`, Enums ohne Payload, `ShowTime`, `Duration`, `WallTime`, `Date`, `TimeOfDay`, jeder Typ mit `(derive Hash …)` und Paare aus diesen Typen.“
+
+**Was im Dokument nicht stimmte.**
+
+- W7 sagt, ein `send` nach `files` ohne Deklaration sei `E-PORT-04`. Das gilt im Körper eines `defop`. In einem Ausdruck von `main` ist ein Ziel, das niemand deklariert, ein Ausgang von `main` ([[PORT-32]]): Das Programm ist gültig, und nichts wird geschrieben. Empfohlen bleibt die Deklaration `(Folder …)`.
+- N63 zeigt eine Änderung bei 3 s, die sich nicht lesen lässt und um 3,5 s gilt. Nach N64 nähme der Host dann bei 2 s einen Zwischenstand. Das Beispiel der Regel ändert die Datei nach 1,5 s, und sie gilt ab 2 s.
+- Unter „Kurz“ steht, den kleinen Installationen fehle danach nur noch die Schrift im Bild. `i02` hält noch an `mix` über zwei Bildern, `i03` an `fill`, das kein Paket bisher bringt, und an `time-true` (Pull Request 380). `g09` und `i08` rechnen.
+
+**Was der Bau festgelegt hat,** wo das Dokument nichts Genaues sagt:
+
+- **Film und Bild.** Mit `:size :original` hat ein Film oder Bild, dessen Datei fehlt, die Bezugsgröße. Vor dem ersten Event von `:on` ist das Bild durchsichtig, auch wo `:else` steht; `:else` gilt, wenn die Datei fehlt. `:else` wird immer gerechnet, wie jedes Argument. N16 gilt auch, solange eine Datei noch lädt, und mit `:loop true`. Lässt sich der neue Inhalt eines Bilds nicht lesen, bleibt das alte (E18 Regel 9).
+- **Ton.** `=` an zwei `Audio` ist `E-TYP-12`.
+- **Quellen allgemein.** Zwei Quellen dürfen dieselbe Datei lesen; `E-GERAET-04` meint Geräte ([[DEVICE-59]]) und N87. Eine Quelle, die nach einem Swap eine andere Datei oder einen anderen `:type` nennt, ist eine neue (Z7). `(count x)` an einem Namen, den im Programm nichts bindet, hält das Modell am Kasten `library` an, wie bisher. Das `:else` eines `File` ist umgebungsfrei, sonst `E-FREI-01` ([[PURE-58]]). `ready?` und `age` gibt es an jeder Quelle, die etwas liefert.
+- **Daten lesen.** In der Tabelle „Vom Text zum Wert“ steht eine Zeile mehr, `Result`. Leerzeichen am Rand einer Zelle zählen nur an einem `String`. Ein Objekt, das ein Feld oder einen Schlüssel zweimal nennt, lässt sich nicht lesen, ebenso ein Name eines Falls, der zwei Fälle meinen kann. Ein Anführungszeichen mitten in einer Zelle ist ein Zeichen. Zeilen enden mit `\n`, `\r\n` oder `\r`. JSON ist, was RFC 8259 sagt. Die fünf Bytes, die Windows-1252 nicht kennt, sind das Zeichen mit ihrer Nummer, wie in einem Browser. Eine Zahl, die kein `WallTime` fasst, ist keiner. Eine Endung zählt, wie sie dasteht: `.JSON` ist `E-DATEI-01`. In einem Pfad trennt auch `\`, und `C:` am Anfang ist absolut. Eine `Map` geht durch jeden Port.
+- **Uhrzeit.** Wer den Text eines `WallTime` oder `t.date` und `t.time` rechnet, liest die Zeitzone; das zählt als Lesen von außen ([[PURE-49]]). `(+ d t)` mit der `Duration` vorn geht wie `(+ t d)`. Fällt eine Summe zwischen zwei Mikrosekunden, gewinnt bei Gleichstand die gerade, wie überall ([[NUM-10]]). Ein Leerzeichen am Rand gehört zu keiner Form: `(parse-date " 24.12.2026")` ist `(None)`, anders als bei `parse-int`; in einer Zelle zählt es nicht. Als Text hat ein Jahr mindestens vier Ziffern, und einen Bruchteil der Sekunde lässt der Text weg. An einem Eintrag von `OscIn` oder `Serial` und in einer Datei kommt ein `WallTime` in denselben Formen an.
+- **Schreiben.** `WriteText` und `WriteImage` sind zwei Typen der Bibliothek, wie `OscMessage`; ein `=` haben sie nicht. Ein `:type` an einem `CsvLog`, das kein Record ist, und ein Feld vom Typ `Result` sind `E-DATEI-01`. Eine Zeile endet mit `\n`; fehlt es am Ende der vorhandenen Datei, setzt der Host es davor. Die Spalte `time` zeigt die Wanduhr zu Beginn des Ticks, der sendet; in einer Island, die Samples rechnet, also zu Beginn ihres Blocks. Zwei `CsvLog` nennen dieselbe Datei auch dann, wenn sich ihre Pfade nur in `./` oder `//` unterscheiden. Zwei `Folder` dürfen in denselben Ordner schreiben. In der Bilddatei steht die Farbe neben ihrer Deckkraft, nicht damit multipliziert, wie PNG es verlangt.
+- **Module.** `wall-clock` liegt wie die anderen Namen für Uhrzeit und Datum in `time`; `WriteText` und `WriteImage` liegen in `files`, `Audio` und `silence` in `media`.
+- **Das Drehbuch** (T1): Von einem Bild, Film, Ton und Ordner nennt eine Zeile die Maße, `(Image :size 2 1)`, `(Video :fps 25 :duration 4.0 :size 2 1)`, `(Sound :duration 1.5)`, `(Images :size 2 1 :names "a.jpg" "b.jpg")`. Eine Zeile mehr gibt es: `;; @ 4 termine :unreadable` sagt, dass sich der neue Inhalt nicht lesen lässt. In einem Ordner ist das Bild in der k-ten Datei ein Grau vom Wert k, ein einzelnes Bild ein Grau vom Wert 1.
+
+**Wo die Sätze liegen.** Satz Nn ist die Regel `FILE-n` in `87-files`, N93 bis N112 sind [[TIME-21]] bis [[TIME-40]], N113 ist [[DEVICE-96]], N114 bis N120 sind [[TIME-41]] bis [[TIME-47]], N121 ist [[FILE-93]], N122 [[TIME-48]], N123 [[FILE-94]] und N124 [[FILE-95]].
