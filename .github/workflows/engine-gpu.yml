@@ -2,8 +2,12 @@
 #
 # On a pull request that changes that part, the engine it is compared with, or this file: on Linux and on Windows,
 # each with the GPU made of software that Mesa and Windows bring, engine/gpu/ must build without a warning, and the
-# GPU must give the same bits as the engine on the CPU. That shows whether values are right. It shows neither how
-# fast they come nor how a real graphics card rounds.
+# GPU must give the same bits as the engine on the CPU: in the tests, and for every raster in the programs that
+# engine.yml compares with the model. That shows whether values are right. It shows neither how fast they come nor
+# how a real graphics card rounds.
+#
+# Which programs those are says the model of the commit engine/spec-commit names (engine/conformance/model.py); only
+# those with a `generate` are asked for, which takes minutes. What the model gives them is judged in engine.yml.
 #
 # Beside that, every crate some system builds for it must carry a licence of engine/deny.toml (ADR-0083).
 #
@@ -16,6 +20,9 @@ on:
     paths:
       - 'engine/gpu/**'
       - 'engine/src/**'
+      - 'engine/tests/shared/**'
+      - 'engine/conformance/**'
+      - 'engine/spec-commit'
       - 'engine/Cargo.*'
       - 'engine/deny.toml'
       - 'engine/rust-toolchain.toml'
@@ -34,8 +41,43 @@ defaults:
     working-directory: engine/gpu
 
 jobs:
-  gpu:
+  programs:
     if: ${{ !github.event.pull_request.draft }}
+    name: the programs with rasters
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - &checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - &merge-main
+        name: Merge the current main
+        working-directory: .
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          echo "Pull request head $(git rev-parse --short HEAD), $BASE now $(git rev-parse --short "origin/$BASE")"
+          git -c user.name=engine -c user.email=engine@localhost merge --no-edit "origin/$BASE" ||
+            { echo "::error::This branch conflicts with $BASE. Merge $BASE into it."; exit 1; }
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Ask the model
+        working-directory: .
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/model" "$(tr -d '[:space:]' < engine/spec-commit)"
+          python engine/conformance/model.py "$RUNNER_TEMP/model" --with generate > programs.jsonl
+          echo "$(wc -l < programs.jsonl) programs with a generate" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: programs
+          path: programs.jsonl
+          retention-days: 3
+
+  gpu:
+    needs: programs
     name: engine on the GPU (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -44,18 +86,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
-      - name: Merge the current main
-        working-directory: .
-        env:
-          BASE: ${{ github.base_ref }}
-        run: |
-          echo "Pull request head $(git rev-parse --short HEAD), $BASE now $(git rev-parse --short "origin/$BASE")"
-          git -c user.name=engine -c user.email=engine@localhost merge --no-edit "origin/$BASE" ||
-            { echo "::error::This branch conflicts with $BASE. Merge $BASE into it."; exit 1; }
+      - *checkout
+      - *merge-main
       - name: A GPU made of software
         if: runner.os == 'Linux'
         run: |
@@ -87,5 +119,16 @@ jobs:
           status=0
           cargo test --release --locked -- --nocapture > "$RUNNER_TEMP/gpu.txt" 2>&1 || status=$?
           cat "$RUNNER_TEMP/gpu.txt"
-          { echo "### The GPU against the CPU on $OS"; echo '```'; grep -E ' lanes compared|^test |^error' "$RUNNER_TEMP/gpu.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### The GPU against the CPU on $OS"; echo '```'; grep -E ' lanes compared| texels compared|^test |^error' "$RUNNER_TEMP/gpu.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - uses: actions/download-artifact@v8
+        with:
+          name: programs
+          path: ${{ runner.temp }}
+      - name: Every raster of the compared programs
+        run: |
+          status=0
+          cargo run --release --locked --bin compare -- "$RUNNER_TEMP/programs.jsonl" > "$RUNNER_TEMP/rasters.txt" || status=$?
+          cat "$RUNNER_TEMP/rasters.txt"
+          { echo "### Every raster of the compared programs"; echo '```'; cat "$RUNNER_TEMP/rasters.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"

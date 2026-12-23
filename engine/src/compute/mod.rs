@@ -21,6 +21,7 @@
 //! - [`collections`]: lists and the operations over them (`64-collections`);
 //! - [`each`]: `for-each` (`48-for-each`);
 //! - [`raster`]: sizes and rasters (`67-rasters`);
+//! - [`kernel`]: the delegate of a `generate`, for a device that computes in the place of the CPU;
 //! - [`instances`]: the instances that calls make;
 //! - [`cells`]: the state between two ticks.
 //!
@@ -45,6 +46,7 @@ mod effect;
 mod function;
 mod identity;
 mod instances;
+mod kernel;
 mod library;
 mod literal;
 mod matching;
@@ -75,6 +77,7 @@ use instances::{Frame, Lanes, TOP};
 use raster::Generated;
 
 pub(crate) use cells::Cells;
+pub use kernel::Traced;
 
 /// Of how many plain values a value may be made before the engine stops: records that hold a value
 /// twice, in one another, can be exponentially large.
@@ -93,6 +96,7 @@ const MOST_IN_A_TICK: usize = 1 << 22;
 const LARGE_VALUES: &str = "larger values than the engine counts";
 
 /// What one tick computes a column for, and under which lanes.
+#[derive(Clone)]
 struct Task {
     at: Key,
     active: Vec<bool>,

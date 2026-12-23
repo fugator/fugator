@@ -26,7 +26,7 @@ impl Walk<'_, '_, '_> {
 
 /// An operator over its arguments, lane by lane; a lane that does not compute keeps a value of no
 /// meaning.
-fn apply(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
+pub(super) fn apply(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
     if let Op::Library(head) = op {
         return Column::new(library::apply(head, args), active);
     }

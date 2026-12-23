@@ -1,21 +1,31 @@
-//! A device that wgpu finds, and one kernel run on it.
+//! A device that wgpu finds, and kernels run on it.
 
+use std::collections::HashMap;
 use std::pin::pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake};
 use std::thread::{self, Thread};
 
+use fugator::Texels;
+use fugator::kernel::{self, Device, Refusal, Scalar};
 use wgpu::util::DeviceExt;
 
-use crate::kernel::Kernel;
+use crate::kernel::{Kernel, bits};
 use crate::lanes::Lanes;
-use crate::wgsl::{self, WORKGROUP};
+use crate::wgsl::{self, LARGEST_SIDE, WORKGROUP};
+
+/// How many shaders are kept, so that a kernel that comes again in the next tick is not compiled
+/// again. At more, all are forgotten: whoever changes a program leaves many behind.
+const MOST_PIPELINES: usize = 256;
 
 /// A GPU that is ready to compute.
 pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     info: wgpu::AdapterInfo,
+    /// How the buffers of every kernel lie, and the shaders so far, each by its text.
+    layout: wgpu::BindGroupLayout,
+    pipelines: HashMap<String, wgpu::ComputePipeline>,
 }
 
 /// Why the GPU did not compute.
@@ -44,10 +54,26 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|reason| Error::NoDevice(reason.to_string()))?;
+        let buffer = |binding, read_only| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("kernel"),
+            entries: &[buffer(0, true), buffer(1, false), buffer(2, false)],
+        });
         Ok(Gpu {
             device,
             queue,
             info: adapter.get_info(),
+            layout,
+            pipelines: HashMap::new(),
         })
     }
 
@@ -72,7 +98,7 @@ impl Gpu {
     ///
     /// Where the inputs are not those of the kernel and where wgpu refuses the shader, which are
     /// faults of the engine; and where the device is lost while it computes.
-    pub fn compute(&self, kernel: &Kernel, inputs: &[Lanes]) -> Result<Lanes, Error> {
+    pub fn compute(&mut self, kernel: &Kernel, inputs: &[Lanes]) -> Result<Lanes, Error> {
         let kind = kernel.result().expect("a kernel has a step");
         let lanes = inputs.first().map_or(0, Lanes::len);
         assert!(
@@ -89,85 +115,90 @@ impl Gpu {
         if lanes == 0 {
             return Ok(Lanes::from_bits(kind, std::iter::empty()));
         }
-        let limits = self.device.limits();
-        let bytes = 4 * lanes as u64;
-        let groups = lanes.div_ceil(WORKGROUP) as u64;
-        let largest = limits
-            .max_storage_buffer_binding_size
-            .min(limits.max_buffer_size);
-        if bytes * inputs.len() as u64 > largest
-            || groups > limits.max_compute_workgroups_per_dimension.into()
-        {
+        // Before anything is written down that no buffer takes.
+        if self.is_too_large(4 * lanes as u64 * inputs.len() as u64) {
             return Err(Error::TooLarge);
         }
-        let given: Vec<u8> = inputs
-            .iter()
-            .flat_map(Lanes::bits)
-            .flat_map(u32::to_le_bytes)
-            .collect();
-        let read_back = self.run(&wgsl::shader(kernel), &given, bytes, groups as u32);
-        Ok(Lanes::from_bits(kind, read_back.into_iter()))
+        let given = inputs.iter().flat_map(Lanes::bits);
+        let given: Vec<u32> = [0, 0].into_iter().chain(given).collect();
+        let (words, _) = self.run(wgsl::shader(kernel, 0), &given, lanes)?;
+        Ok(Lanes::from_bits(kind, words.into_iter()))
     }
 
-    /// Runs a shader over these bytes and gives the words it leaves in its result.
-    fn run(&self, shader: &str, given: &[u8], bytes: u64, groups: u32) -> Vec<u32> {
+    fn is_too_large(&self, bytes: u64) -> bool {
+        let limits = self.device.limits();
+        bytes > limits.max_storage_buffer_binding_size || bytes > limits.max_buffer_size
+    }
+
+    /// Runs a shader for each lane over these words, of which the first two are 0, and gives the
+    /// word of each lane and whether a number that one needs left the finite ones.
+    fn run(
+        &mut self,
+        shader: String,
+        given: &[u32],
+        lanes: usize,
+    ) -> Result<(Vec<u32>, bool), Error> {
+        let row = self.device.limits().max_compute_workgroups_per_dimension;
+        let groups = lanes.div_ceil(WORKGROUP) as u64;
+        let (across, down) = match groups <= row.into() {
+            true => (groups as u32, 1),
+            false => (row, groups.div_ceil(row.into())),
+        };
+        let bytes = 4 * lanes as u64;
+        // The result is read back with the word that says whether a number left the finite ones.
+        let too_large = [4 * given.len() as u64, bytes].map(|bytes| self.is_too_large(bytes));
+        let read_back = bytes + 4 > self.device.limits().max_buffer_size;
+        if too_large.contains(&true) || read_back || down > row.into() {
+            return Err(Error::TooLarge);
+        }
         let device = &self.device;
-        let inputs = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("inputs"),
-            contents: given,
+        let given: Vec<u8> = given.iter().copied().flat_map(u32::to_le_bytes).collect();
+        let given = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("given"),
+            contents: &given,
             usage: wgpu::BufferUsages::STORAGE,
         });
-        let buffer = |label, usage| {
+        let buffer = |label, size, usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
-                size: bytes,
+                size,
                 usage,
                 mapped_at_creation: false,
             })
         };
-        let result = buffer(
-            "result",
-            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-        );
+        let computed = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC;
+        let result = buffer("result", bytes, computed);
+        // New buffers hold zeros.
+        let not_finite = buffer("not finite", 4, computed);
         let back = buffer(
             "read back",
+            bytes + 4,
             wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         );
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("kernel"),
-            source: wgpu::ShaderSource::Wgsl(shader.into()),
-        });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("kernel"),
-            layout: None,
-            module: &module,
-            entry_point: Some("compute"),
-            compilation_options: Default::default(),
-            cache: None,
+        let entries = [&given, &result, &not_finite];
+        let entries = [0, 1, 2].map(|k| wgpu::BindGroupEntry {
+            binding: k as u32,
+            resource: entries[k].as_entire_binding(),
         });
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("kernel"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: inputs.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: result.as_entire_binding(),
-                },
-            ],
+            layout: &self.layout,
+            entries: &entries,
         });
+        if self.pipelines.len() >= MOST_PIPELINES && !self.pipelines.contains_key(&shader) {
+            self.pipelines.clear();
+        }
+        let compiled = |shader: &String| compiled(device, &self.layout, shader);
+        let pipeline = self.pipelines.entry(shader).or_insert_with_key(compiled);
         let mut encoder = device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&pipeline);
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &group, &[]);
-            // One row only: `rounded` in wgsl.rs rests on it.
-            pass.dispatch_workgroups(groups, 1, 1);
+            pass.dispatch_workgroups(across, down as u32, 1);
         }
         encoder.copy_buffer_to_buffer(&result, 0, &back, 0, bytes);
+        encoder.copy_buffer_to_buffer(&not_finite, 0, &back, bytes, 4);
         self.queue.submit([encoder.finish()]);
         back.map_async(wgpu::MapMode::Read, .., |mapped| {
             mapped.expect("the result can be read back");
@@ -176,12 +207,72 @@ impl Gpu {
             .poll(wgpu::PollType::wait_indefinitely())
             .expect("the device answers");
         let words = back.get_mapped_range(..).expect("the result is mapped");
-        words
-            .as_chunks()
-            .0
-            .iter()
-            .map(|&word| u32::from_le_bytes(word))
-            .collect()
+        let words = words.as_chunks().0.iter();
+        let mut words: Vec<u32> = words.map(|&word| u32::from_le_bytes(word)).collect();
+        let not_finite = words.pop() != Some(0);
+        Ok((words, not_finite))
+    }
+}
+
+/// The pipeline of a shader.
+fn compiled(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    shader: &str,
+) -> wgpu::ComputePipeline {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("kernel"),
+        source: wgpu::ShaderSource::Wgsl(shader.into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("kernel"),
+        bind_group_layouts: &[Some(layout)],
+        immediate_size: 0,
+    });
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("kernel"),
+        layout: Some(&layout),
+        module: &module,
+        entry_point: Some("compute"),
+        compilation_options: Default::default(),
+        cache: None,
+    })
+}
+
+impl Device for Gpu {
+    /// Every texel is a lane of the kernel.
+    fn texels(
+        &mut self,
+        kernel: &kernel::Kernel,
+        sides: &[u32],
+        outside: &[Scalar],
+    ) -> Result<Texels, Refusal> {
+        if sides.iter().any(|&side| side > LARGEST_SIDE) {
+            return Err(Refusal::TooLarge);
+        }
+        let lanes: u128 = sides.iter().map(|&side| u128::from(side)).product();
+        // A word for each lane, where a buffer counts its bytes with 32 bits.
+        let lanes = usize::try_from(lanes).map_err(|_| Refusal::TooLarge)?;
+        if self.is_too_large((lanes as u64).saturating_mul(4)) {
+            return Err(Refusal::TooLarge);
+        }
+        let of = Kernel::of_a_raster(kernel, outside);
+        let mut given = vec![0, 0, 1, 1, 1];
+        given[2..][..sides.len()].copy_from_slice(sides);
+        given.extend(outside.iter().map(|&value| bits(value)));
+        let shader = wgsl::shader(&of, outside.len());
+        let (words, not_finite) = self
+            .run(shader, &given, lanes)
+            .map_err(|_| Refusal::TooLarge)?;
+        if not_finite {
+            return Err(Refusal::NotFinite);
+        }
+        let kind = of.result().expect("a kernel has a step");
+        Ok(match Lanes::from_bits(kind, words.into_iter()) {
+            Lanes::Int(texels) => Texels::Int(texels),
+            Lanes::Float(texels) => Texels::Float(texels),
+            Lanes::Bool(texels) => Texels::Bool(texels),
+        })
     }
 }
 

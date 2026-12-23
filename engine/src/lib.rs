@@ -25,6 +25,7 @@ mod effect;
 mod hints;
 mod identity;
 mod island;
+pub mod kernel;
 pub mod leaf;
 mod library;
 mod op;
@@ -37,6 +38,7 @@ mod time;
 mod unicode;
 
 pub use identity::Id;
+pub use op::Op;
 
 /// The code of a text that cannot be read (READ-04, READ-05, READ-10, READ-17, READ-19).
 const UNREADABLE: &str = "E-READ-01";
@@ -256,6 +258,24 @@ pub enum Outcome {
 
 /// Reads, checks and computes a program for each tick of the recording.
 pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
+    run_with(program, recording, None)
+}
+
+/// The same, where the device computes the texels of every `generate`. What it cannot compute stops
+/// the program with a reason; nothing goes back to the CPU by itself (GPU-09).
+pub fn run_on(
+    program: &Program<'_>,
+    recording: &Recording,
+    device: &mut (dyn kernel::Device + 'static),
+) -> Outcome {
+    run_with(program, recording, Some(device))
+}
+
+fn run_with(
+    program: &Program<'_>,
+    recording: &Recording,
+    device: Option<&mut (dyn kernel::Device + 'static)>,
+) -> Outcome {
     let text = program.text;
     if block::has_versions(text) {
         // Each version of the block is a program of its own (ADR-0076); what is checked between
@@ -276,7 +296,7 @@ pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
             match scoped.and_then(script) {
                 Err(reason) => stop(reason, Vec::new()),
                 Ok((script, scoped)) => {
-                    checked_and_computed(text, &tree, &scoped, &script, recording)
+                    checked_and_computed(text, &tree, &scoped, &script, recording, device)
                 }
             }
         }
@@ -315,6 +335,7 @@ fn checked_and_computed(
     scoped: &scope::Scoped,
     script: &source::Script<'_>,
     recording: &Recording,
+    device: Option<&mut (dyn kernel::Device + 'static)>,
 ) -> Outcome {
     let checked = check::check(tree, scoped);
     if let Some(reason) = checked.unstated {
@@ -328,9 +349,15 @@ fn checked_and_computed(
         return stop(reason, findings);
     }
     let ticks = if script.is_empty() {
-        island::run(tree, scoped, &checked, recording, script)
+        island::run(tree, scoped, &checked, recording, script, device)
     } else {
-        with_script((text, scoped.size), tree.tops().len(), script, recording)
+        with_script(
+            (text, scoped.size),
+            tree.tops().len(),
+            script,
+            recording,
+            device,
+        )
     };
     match ticks {
         Ok(ticks) => Outcome::Values { findings, ticks },
@@ -345,6 +372,7 @@ fn with_script(
     forms: usize,
     script: &source::Script<'_>,
     recording: &Recording,
+    device: Option<&mut (dyn kernel::Device + 'static)>,
 ) -> Result<Vec<Tick>, &'static str> {
     let behind = script.behind(text);
     let tree = read::read(&behind).map_err(|_| source::NO_LINE)?;
@@ -361,7 +389,7 @@ fn with_script(
         return Err(reason);
     }
     match scope::values_compute(&tree, &scoped, &checked.typed.floats) {
-        Some(true) => island::run(&tree, &scoped, &checked, recording, script),
+        Some(true) => island::run(&tree, &scoped, &checked, recording, script, device),
         Some(false) => Err(source::NO_LINE),
         None => Err(effect::SIGNATURES),
     }

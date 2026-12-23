@@ -7,7 +7,7 @@ values or reports an error, the engine says the same, to the bit, or stops for a
 list names with the number of an issue; where the model is not determined, the engine gives no
 value, no effect and no finding the model does not give. Beside it, [gpu/](gpu/README.md) computes
 on the GPU what this part already computes on the CPU
-([ADR-0119](../docs/decisions/ADR-0119.md)); no program reaches it yet.
+([ADR-0119](../docs/decisions/ADR-0119.md)): so far the texels of a `generate`.
 
 Nothing in this folder says anything about Fuga or Fugator; that stands in the vault `docs/`
 ([ADR-0055](../docs/decisions/ADR-0055.md)). The rules for the code here are `AGENTS.md` rules 26
@@ -121,6 +121,26 @@ condition of a form (GPU-30, RASTER-41), a raster as a side of a size (RASTER-28
 the texels, each from its place `p` (RASTER-09 to RASTER-11), 1024 at a time, so that a large raster
 takes no more memory than its texels. In a delegate it computes numbers, `Bool`, records and enums. A
 `generate` in the body of a `for-each` gives its hint (GPU-68).
+
+With `fugator::run_on` a device computes the texels in the place of the CPU, and all else stays on
+the CPU, the size included. For that the delegate becomes a kernel (`src/kernel.rs`): a flat list of
+steps, the same for every texel, with the calls written out and both branches of each `if` written
+down. What stands outside the delegate is computed before and given to the kernel (GPU-11, GPU-13),
+so that the kernel stays the same from tick to tick while the program does; only in the first tick a
+`prev` in the delegate gives its start value and makes another one (PREV-06). Nothing falls back to
+the CPU in silence (GPU-09). With a device the engine stops where without one it computes:
+
+- for `GPU body without a kernel` (#470) at a delegate with a form of rasters or a name of the
+  library in it, with a `match` or a value of a record or an enum that it makes itself, and with a
+  value that is neither a number nor a `Bool` where a texel decides about it or it is computed with,
+  such as a keyword at `=` or the place as what an `if` gives. The field of a record outside it is
+  one value more from outside;
+- for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or
+  bodies of calls, so also where a `defop` calls itself, which a delegate reaches only through a name
+  outside it (#449);
+- for `larger sizes than the engine counts` also at a raster that the device does not take;
+- for any reason to stop, such as `non-finite` or `depth`, in what a name from outside stands for that
+  only a branch reads which no texel takes: nobody knows that before the kernel has run.
 
 The engine keeps its own stack over the calls, so no program makes it recurse with them. It stops
 for `depth` at recursion that goes further (PURE-30), at the fifth call in a circle as the model
@@ -355,7 +375,8 @@ Cargo.toml            the workspace: the engine and its comparison; no crate fro
 Cargo.lock
 rust-toolchain.toml   the Rust the engine is built and checked with
 spec-commit           the commit of main whose model judges the engine (ADR-0054 sentence 8)
-src/lib.rs            fugator::run(program, recording): what the engine says to a program
+src/lib.rs            fugator::run(program, recording): what the engine says to a program, and
+                      run_on with a device beside them
 src/read.rs           the reader: from the text a tree of leaves and brackets, each with its
                       line and place, and the counters of its size and depth (ADR-0053 sentence 5)
 src/leaf.rs           what a leaf is, by its text
@@ -375,7 +396,8 @@ src/library.rs        the names of the library over single numbers and Bool, and
 src/check/            the checker of types, and all findings together
 src/column.rs         columns of values with their masks
 src/compute/          one tick: a column for each expression, the instances of the calls and their
-                      cells
+                      cells; and in kernel.rs the delegate of a `generate` as a kernel
+src/kernel.rs         a kernel, and what a device has to do that computes one
 src/arithmetic.rs     Int in 32 bits, wrapping, and the way from a Float to one
 src/island.rs         the clocks of the islands and the run of all of them beside each other
 src/port.rs           the outputs, their messages and what a tick reads of them
@@ -383,7 +405,8 @@ src/source.rs         Controls, triggers, devices and the script: what `show` se
 src/effect.rs, src/time.rs, src/identity.rs
                       what the three folders share of effects, of times and of ids and `random`
 src/main.rs           fugator run PROGRAM [--ticks N]
-tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30)
+tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in
+                      tests/shared/ programs that the tests of gpu/ use too
 conformance/          the comparison with the model, on whole and on broken programs, and the list of
                       reasons to stop
 gpu/                  the part that computes on the GPU, a workspace of its own and the only one with
