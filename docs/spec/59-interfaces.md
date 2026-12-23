@@ -439,13 +439,13 @@ HAS = {'Eq': EQUALITY, 'Ord': [], 'Hash': [], 'Lerp': []}    # the interfaces of
 def has(interface, whole, node, t):
     """Does the type have this interface of the library? True or False, or None where only the library knows."""
     if interface == 'Eq':
-        return has_equality(whole, node, t)
+        return note_yes('Eq', has_equality(whole, node, t), whole, node, t)
     if whole == ANY:
         return True
     for answer in HAS[interface]:
         got = answer(whole, node, t)
         if got is not None:
-            return None if got == ONLY_LIBRARY else got
+            return None if got == ONLY_LIBRARY else note_yes(interface, got, whole, node, t)
     return False
 
 
