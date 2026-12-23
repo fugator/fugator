@@ -165,12 +165,20 @@ Kann der Wert der Zelle aus mehreren `pool` kommen, die nicht dieselbe Kapazitä
 
 ```fuga clean open=shapes ticks=4
 (let [t (+ (prev t 0) 1)
-      ps (if (= t 2) (pool Int :capacity 3 :domain :cpu) (append (prev ps (pool Int :capacity 2 :domain :cpu)) [t]))]
+      ps (if (= t 9) (pool Int :capacity 3 :domain :cpu) (append (prev ps (pool Int :capacity 2 :domain :cpu)) [t]))]
   ps)
 ;; === swap 3
 (let [t (+ (prev t 0) 1)
-      ps (if (= t 2) (pool Int :capacity 5 :domain :cpu) (append (prev ps (pool Int :capacity 2 :domain :cpu)) [t]))]
+      ps (if (= t 9) (pool Int :capacity 5 :domain :cpu) (append (prev ps (pool Int :capacity 2 :domain :cpu)) [t]))]
   ps)
+```
+
+```fuga clean open=shapes ticks=4
+(let [ps (append (pool Int :capacity 2 :domain :cpu) [7])]
+  (every-when (= 1 2) (prev ps (pool Int :capacity 3 :domain :cpu))))
+;; === swap 3
+(let [ps (append (pool Int :capacity 4 :domain :cpu) [7])]
+  (every-when (= 1 2) (prev ps (pool Int :capacity 3 :domain :cpu))))
 ```
 
 ```fuga clean open=shapes ticks=4
@@ -245,6 +253,19 @@ Ebenso, wo der Pool in einer Liste oder einem Enum steht oder ein `retain` ihn h
   (for-each [r (retain (if (< t 3) [(pool Int :capacity 2 :domain :cpu)] []) :key (fn [x] 1) :for 1.0)] r.value))
 ```
 
+Und wo der Wert noch aus einer früheren Fassung stammt: Hier wartet der Körper nach dem ersten Swap darauf zu laufen, und nach dem zweiten ist er nicht mehr rein ([[EVERY-16]]):
+
+```fuga clean open=shapes ticks=4
+(let [t (+ (prev t 0) 1)]
+  (if (= t 3) 0 (count (every-when (= t 1) (append (pool Int :capacity 3 :domain :cpu) [t])))))
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  (if (= t 3) 0 (count (every-when (= t 1) (append (pool Int :capacity 2 :domain :cpu) [t])))))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (if (= t 3) 0 (count (every-when (= t 1) (append (pool Int :capacity 2 :domain :cpu) [(prev t 0)])))))
+```
+
 Ändert der Swap dort nichts, läuft der Pool weiter:
 
 ```fuga clean value=1,2,2,20,20
@@ -257,6 +278,16 @@ Ebenso, wo der Pool in einer Liste oder einem Enum steht oder ein `retain` ihn h
 (let [m (Mass :kap 2)
       ps (append (prev ps (pool Int :capacity m.kap :domain :cpu)) [1])]
   (* 10 (count ps)))
+```
+
+```fuga clean value=<1|_>,<1|2>,<_|_|_>,<4|_|_>,<4|50|_>
+(let [t (+ (prev t 0) 1)
+      ps (if (= t 3) (pool Int :capacity 3 :domain :cpu) (append (prev ps (pool Int :capacity 2 :domain :cpu)) [t]))]
+  ps)
+;; === swap 4
+(let [t (+ (prev t 0) 1)
+      ps (if (= t 3) (pool Int :capacity 3 :domain :cpu) (append (prev ps (pool Int :capacity 2 :domain :cpu)) [(* 10 t)]))]
+  ps)
 ```
 
 ```fuga clean value=0,0,0,7,7
@@ -299,17 +330,17 @@ Was ein Swap mit einem Pool auf der GPU macht, hängt davon ab, ob sein Zustand 
 
 ## Modell
 
-`sources` findet die `pool`, aus denen der Pool einer Zelle kommen kann, jeden mit den Aufrufen darum, denn dieselbe `:capacity` kann in jeder Instanz eine andere Zahl sein. `traced` schreibt einen Ausdruck so um, dass jeder Name durch das ersetzt ist, was ihm seinen Wert gibt. Ist das Ergebnis in beiden Fassungen gleich, hat der Swap an der Kapazität nichts geändert; sonst rechnet `refitted` beide Zahlen aus.
+`pool_sources` findet die `pool`, aus denen der Pool einer Zelle kommen kann, jeden mit den Aufrufen darum, denn dieselbe `:capacity` kann in jeder Instanz eine andere Zahl sein. `traced` schreibt einen Ausdruck so um, dass jeder Name durch das ersetzt ist, was ihm seinen Wert gibt. Ist das Ergebnis in beiden Fassungen gleich, hat der Swap an der Kapazität nichts geändert; sonst rechnet `refitted` beide Zahlen aus.
 
 ```python
 UNTRACED = '?'                        # begins what traced writes where the model does not follow a value further
 
 
-def held(value):
+def contents(value):
     """A value and everything in it: what stands in a list, what a case carries, what a retain keeps."""
     yield value
     for part in value if isinstance(value, tuple) else getattr(value, '__dict__', {}).values():
-        yield from held(part)
+        yield from contents(part)
 
 
 def given_in(b, calls, side):
@@ -349,7 +380,7 @@ def passed_on(node, side):
     return {'prev': node.items[1:], 'if': node.items[2:], 'let': node.items[-1:], 'every-when': node.items[-1:]}.get(head)
 
 
-def sources(node, calls, side, seen):
+def pool_sources(node, calls, side, seen):
     """Each pool form that the pool an expression in an instance gives may come from, or an expression the model does not
     follow to one, with the calls around it, in the order of the text."""
     if (node.path, calls) in seen:
@@ -362,16 +393,16 @@ def sources(node, calls, side, seen):
         operator = next((d for c, d in operator_calls(side.facts) if c.path == node.path), None)
         given = [operator.items[-1]] if operator else passed_on(node, side)
         ways = given and [(n, calls + (node.path,) * bool(operator)) for n in given]
-    return [(node, calls)] if ways is None else [x for way in ways for x in sources(*way, side, seen)]
+    return [(node, calls)] if ways is None else [x for way in ways for x in pool_sources(*way, side, seen)]
 
 
-def sources_of(cell, side, is_pool):
+def cell_sources(cell, side, is_pool):
     """Where the pool in a cell may come from; of a value that only holds one, the expression of the cell."""
     place, name = cell
     calls = tuple(written(place[:i]) for i, s in enumerate(place) if s == AT and not isinstance(place[i - 1], tuple))
     reads = [u.path for u in side.facts.uses if u.binding and (cell_place(u.binding, side.facts), u.binding.name) == (site(cell), name)]
     node = side.nodes[(reads or [site(cell)])[0]]
-    return sources(node, calls, side, []) if is_pool else [(node, calls)]
+    return pool_sources(node, calls, side, []) if is_pool else [(node, calls)]
 
 
 @dataclass(frozen=True)
@@ -386,7 +417,7 @@ class Written:
 
 def written_pool(node, calls, side):
     """What a pool form says; of any other expression, all it may depend on."""
-    options = call_parts(node)[1] if is_call(node) and built_in(node, side.facts) == 'pool' else {}
+    options = call_parts(node)[1] if built_in(node, side.facts) == 'pool' else {}
     return Written(traced(options.get(':capacity', node), calls, side), ':overflow' in options, ':init' in options,
                    kinds_of(node, side.facts) != {'gpu-pool'})
 
@@ -394,16 +425,19 @@ def written_pool(node, calls, side):
 def places_in(text):
     """The number of places of a pool, from what traced gives for its :capacity (COLL-14, COLL-63); None where that no
     longer computes."""
-    return None if UNTRACED in text else bound(run_ticks(read(text), 1)[0][0])
+    if UNTRACED in text:
+        return None
+    ((number, effects),) = run_ticks(read(text), 1)
+    return bound(number)
 
 
 def refitted(value, cell, there, p, exact):
     """What a cell of B takes over of the value of a cell of A, and whether the swap may lose something of it: a pool gets
     the number of places that B writes for it."""
-    if not any(isinstance(v, Pool) for v in held(value)):
+    if not any(isinstance(v, Pool) for v in contents(value)):
         return value, False
     line = p.a.nodes[site(cell)].line
-    old, new = ([written_pool(*x, side) for x in sources_of(c, side, isinstance(value, Pool))]
+    old, new = ([written_pool(*x, side) for x in cell_sources(c, side, isinstance(value, Pool))]
                 for c, side in ((cell, p.a), (there, p.b)))
     if not all(x.cpu for x in new):
         raise Unspecified('gpu-state', f'der Swap legt den Pool in Zeile {line} auf die GPU')

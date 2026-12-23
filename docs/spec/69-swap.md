@@ -391,7 +391,7 @@ def body_of(trees, name):
 def on_gpu(cells, side):
     """A swap does not take over a value on the GPU yet (box gpu-state)."""
     for cell, value in cells.items():
-        if any(isinstance(v, Raster) or isinstance(v, Pool) and v.gpu for v in held(value)):
+        if any(isinstance(v, Raster) or isinstance(v, Pool) and v.gpu for v in contents(value)):
             raise Unspecified('gpu-state', f'die Zelle in Zeile {side.nodes[site(cell)].line} hält einen Wert auf der GPU')
 
 
