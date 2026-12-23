@@ -55,9 +55,9 @@ Passen zwei Fälle nicht, sind es zwei:
 Passt ein Fall nicht, sagt der Prüfer nicht auch noch, dass das `cond` nicht an seine Stelle passt ([[TYPE-25]]):
 
 ```fuga finding=E-TYP-09@2
-(not (cond (true  1)
+(not (cond (true  1.5)
            (false "a")
-           :else  0))
+           :else  0.5))
 ```
 
 Sonst ist sein Typ der seiner Fälle:

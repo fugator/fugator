@@ -500,7 +500,7 @@ def side_by_side(cells, b):
     """The if of a later case of a cond is no context (COND-03), but the one it comes from was. Where its bit says that it
     did not run, no case in it ran, whatever their bits still say. An every-when in its condition reads the context around
     the cond now: if its body had seen each entry of the if (ENTER-08), it has seen each there, too."""
-    later = {c[0]: b.nodes[site(c)] for c in cells if c[1] == ENTRY and goes_on(b.nodes.get(site(c)))}
+    later = {c[0]: b.nodes[site(c)] for c in cells if goes_on(b.nodes.get(site(c)))}
     contexts = [place for place, name in cells if name == ENTRY and place not in later]
     for place, step in later.items():
         listed, around = cells.pop((place, ENTRIES), ()), max((c for c in contexts if lies_in(place, c)), key=len, default=TOP)

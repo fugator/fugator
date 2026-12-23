@@ -37,6 +37,9 @@ needs:
 Der Prüfer liest, was hinter `cond` steht, Teil für Teil: ein Wort wie `:else` mit dem Ausdruck dahinter, alles andere für sich.
 
 ```python
+KERN_FORMS = [*CORE_FORMS, 'frame', 'try', 'when', 'hold-when', 'every', 'xfade', 'derive', '|>', 'cond']    # the forms of the language: kern 1.1 and 1.2 (LET-11), cond (COND-08), and the steps of a sequence (chapter 91)
+
+
 def cond_parts(node):
     """What stands behind the head, part by part, each as its items: a word with what stands behind it, anything else alone."""
     items, parts = node.items[1:], []
@@ -64,7 +67,7 @@ def expressions_in_cond(node):
     out = []
     for part in cond_parts(node):
         for item in part:
-            if isinstance(item, Atom) or not is_case(part) and is_call(item) and (item.items[0].text in CORE_FORMS or item.items[0].text in SCANNERS):
+            if isinstance(item, Atom) or not is_case(part) and is_call(item) and item.items[0].text in KERN_FORMS:
                 out.append(item)
             else:
                 out += item.items[1:] if not is_case(part) and is_call(item) and is_name(item.items[0]) else item.items
@@ -154,8 +157,9 @@ def eval_cond(node, env, run):
     for note in WAITED:
         note(run)
     branch = next((step.items[2] for step in stairs_of(node) if evaluate(step.items[1], env, run)), values_of(node)[-1])
+    head, condition, *_ = node.items
     for note in BRANCHING:
-        note(Seq(node.open, node.items[:2] + values_of(node), node.line, node.path), branch, run)
+        note(Seq(node.open, (head, condition, *values_of(node)), node.line, node.path), branch, run)
     return evaluate(branch, env, run)
 
 

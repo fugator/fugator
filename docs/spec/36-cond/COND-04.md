@@ -47,7 +47,8 @@ Eine Bedingung ist ein `Bool` ([[IF-04]]), und der Prüfer liest jeden Fall, auc
 ```fuga finding=E-TYP-09@3
 (let [t (+ (prev t 0) 1)]
   (cond ((= t 1) 1.0)
-        (t       0.5)
+        (t
+          0.5)
         :else    0.0))
 ```
 
@@ -103,6 +104,23 @@ Ebenso der Hinweis zu Zustand aus Nachrichten von außen ([[ISLAND-37]]). In der
               ((< 3 (let [s (+ (prev s 0) (count pen))] s)) 1)
               :else                                         0) -> summe))
 (port welt summe)
+```
+
+Was eine Bedingung sendet, geht nur hinaus, wenn das `cond` bis zu ihr kommt, und so hängt auch die Rate des Ports an den Bedingungen davor ([[INCR-36]]):
+
+```fuga clean value=0,2,2 effects=-,2->p,3->p
+(let [t (+ (prev t 0) 1)]
+  (cond ((= t 1)                  0)
+        ((do (send t -> p) false) 1)
+        :else                     2))
+```
+
+```fuga finding=W-KOSTEN-02@5,W-KOSTEN-02@5
+(defisland a :tick 60 :out [(p Int :init 0)]
+  (cond ((< (seconds now) 1.0)    (nothing))
+        ((do (send 1 -> p) false) (nothing))
+        :else                     (nothing)))
+(count [(port a p)])
 ```
 
 In den Fällen dürfen Schritte eines Ablaufs stehen ([[STEP-05]]), und eine Bedingung darf warten:

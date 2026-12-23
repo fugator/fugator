@@ -136,12 +136,26 @@ Ob ein Name am Anfang eines solchen Teils eine Bedingung ist oder ein Operator, 
 (cond (= 1 2) (true 1) :else 2)
 ```
 
-Vergisst jemand die Bedingung, steht dort vielleicht eine ganze Form; der Prüfer liest sie als solche:
+Was hinter dem Namen steht, prüft er:
+
+```fuga finding=E-FORM-03@2,E-TYP-09@2
+(cond (true 1)
+      (max (+ true 1) 2 3)
+      :else 0)
+```
+
+Vergisst jemand die Bedingung, steht dort vielleicht eine ganze Form der Sprache; der Prüfer liest sie als solche:
 
 ```fuga finding=E-FORM-03@2,E-TYP-09@2
 (cond (true 1)
       (let [a 2 b (not a)] a)
       :else 0)
+```
+
+```fuga finding=E-FORM-03@2,E-TYP-09@2
+(cond (true (nothing))
+      (when 2 (nothing))
+      :else (nothing))
 ```
 
 In einem Ablauf steht ein Schritt auch in einem falsch geschriebenen `cond` richtig, wie in einem `if` ([[STEP-03]]):

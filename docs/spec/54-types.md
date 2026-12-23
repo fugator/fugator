@@ -1302,11 +1302,10 @@ def type_if(node, t):
 
 
 def type_cond(node, t):
-    """COND-06: the cases of a cond get their type together, like the branches of a match; the ifs it stands for all have it."""
+    """COND-06: the cases of a cond get their type together, like the branches of a match."""
     result, fit = t.var(node.line), True
     for step in stairs_of(node):
         condition_type(type_of(step.items[1], t), step.items[1], 'die Bedingung eines Falls', t)
-        t.types[step.path] = result
     for value in values_of(node):
         fit = t.expect(result, type_of(value, t), value, 'die Fälle des cond') and fit
     return no_function(result, node, t) if fit else ANY   # where the cases do not fit, only that (TYPE-25)

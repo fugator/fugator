@@ -223,7 +223,6 @@ Wie jeder Kopf einer Umschreibung verdeckt eine Bindung `|>` ([[LET-11]]); dann 
 
 ```python
 BINDING = ('let', 'fn', 'for-each', 'match', 'xfade')     # the forms that bind names in an expression (FIND-10)
-KERN_FORMS = [*CORE_FORMS, 'frame', 'try', 'when', 'hold-when', 'every', 'xfade', 'derive', '|>', 'cond']    # kern 1.1 and 1.2 (LET-11), cond (COND-08), and the steps of a sequence (chapter 91)
 
 
 def piped(node, is_form):
