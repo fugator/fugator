@@ -127,6 +127,10 @@ const BODIES: &[&str] = &[
     "(let [q (rgba p.uvw.x h 2.0 p.uvw.y)] (- (+ q.r q.g q.b) q.a))",
     "(let [q (lerp (rgb p.uvw.x h 0.1) (rgba 1.0 p.uvw.y 0.5 h) p.uvw.x)] (+ q.r (* q.g q.a)))",
     "(let [q (if (< p.uvw.x 0.5) (rgb 1.0 h 0.2) (* (rgb h 0.5 1.0) 0.5))] (+ q.g q.a))",
+    // What stands before a vector and gives no part of it is computed with it.
+    "(length (reset-when (< (/ 1.0 (- p.uvw.x p.uvw.x)) 1.0) p.uvw))",
+    "(let [q (* (reset-when (< (/ 1.0 (- p.uvw.x p.uvw.x)) 1.0) p.uvw) 2.0)] q.x)",
+    "(let [f (fn [x] (fn [v] v)) g (f (/ 1.0 (- p.uvw.x 0.5))) q (- (g p.uvw))] q.y)",
     "(= (rgb p.uvw.x 1.0 h) (rgba p.uvw.x 1.0 h (if (< p.uvw.y 0.5) 1.0 0.5)))",
     "(let [f (fn [c i] (+ c (* 0.25 (rgb p.uvw.x (float i) h)))) q (fold (rgb h 0.0 0.0) (range 3) f)] \
      (- q.r (* q.g q.a)))",
