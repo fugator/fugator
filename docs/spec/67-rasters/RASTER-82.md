@@ -10,7 +10,77 @@ decisions:
 
 > `generate` gibt ein Raster aus dem Typ, den sein Delegate gibt, mit der Dimension seiner Größe.
 
-TODO
+Satz N16 zu Punkt P2 ([[ADR-0111]], ohne Karte). Aus `(rel k)` und `(pixels x y)` kommt eine `Texture`, aus `(vox x y z)` ein `Volume`:
+
+```fuga clean value=2x1[1.25;1.75] size=2x1
+(defop heller [(b (Texture Float))] -> (Texture Float) (+ b 1.0))
+(let [f (fn [groesse] (generate groesse (fn [p] p.uv.x)))]
+  (heller (f (pixels 2 1))))
+```
+
+```fuga clean value=2x1x1[0.25;0.75]
+(defop f [] -> (Volume Float) (generate (vox 2 1 1) (fn [p] p.uvw.x)))
+(f)
+```
+
+Was der Delegate gibt, bestimmt die Texel, auch wo er hinter einem Namen steht oder das Ergebnis eines Aufrufs ist:
+
+```fuga clean value=2x1[0.25;0.75] size=2x1
+(let [g (fn [p] p.uv.x)]
+  (if true (generate (rel 1.0) g) (generate (rel 1.0) (fn [p] 0.5))))
+```
+
+```fuga clean value=2x1[1.0;1.0] size=2x1
+(let [mache (fn [] (fn [p] 1.0))]
+  (if true (generate (rel 1.0) (mache)) (generate (rel 1.0) (fn [p] 1.0))))
+```
+
+```fuga clean value=2x1[1.0;1.0] size=2x1
+(defop weiss [(p t)] -> Float 1.0)
+(generate (rel 1.0) weiss)
+```
+
+Was keine Größe ist und ein Delegate mit einer anderen Zahl von Parametern passen nicht:
+
+```fuga finding=E-TYP-09@1
+(generate 3 (fn [p] 1.0))
+```
+
+```fuga finding=E-TYP-09@1
+(generate (vox 1 1 4) (fn [a p] 1.0))
+```
+
+```fuga finding=E-TYP-09@1 size=2x1
+(generate (rel 1.0) 1.0)
+```
+
+`p` ist keine Funktion und kein Vektor, sondern hat die Felder aus [[RASTER-10]] und [[RASTER-11]]:
+
+```fuga finding=E-TYP-09@1 size=2x1
+(generate (rel 1.0) (fn [p] (p 1)))
+```
+
+```fuga finding=E-TYP-09@1 size=2x1
+(generate (rel 1.0) (fn [p] (length p)))
+```
+
+Ein Raster, das der Delegate selbst anlegt und gibt, ist `E-GPU-04` ([[GPU-74]]) und nicht noch dazu `E-TYP-09`; ein fertiges ist kein Texel ([[RASTER-09]]):
+
+```fuga finding=E-GPU-04@1 size=2x1
+(generate (rel 1.0) (fn [p] (fill (vox 2 1 1) 1.0)))
+```
+
+```fuga finding=E-TYP-09@2 size=2x1
+(let [a (generate (rel 1.0) (fn [p] 1.0))]
+  (generate (rel 1.0) (fn [p] a)))
+```
+
+Ein Wert auf der GPU gilt im Delegate als sein Texel ([[GPU-70]]):
+
+```fuga clean value=2x1[0.5;0.5] size=2x1
+(let [m (mean (generate (rel 1.0) (fn [p] p.uv.x)) :else 0.0)]
+  (generate (rel 1.0) (fn [p] m)))
+```
 
 ## Modell
 

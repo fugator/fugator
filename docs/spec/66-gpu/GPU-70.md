@@ -10,7 +10,49 @@ decisions:
 
 > In einem GPU-Körper sind `T` und `(GpuValue T)` derselbe Typ, auf oberster Ebene sind es zwei.
 
-TODO
+Satz N1, die Antwort „A: Einfach Stoffe“ auf Karte K1 ([[ADR-0111]]). Im GPU-Körper liegt alles auf der GPU ([[GPU-01]]), darum muss der Typ den Ort dort nicht nennen. So rechnet SZ-09 die Nachbarn eines Texels, hier im Kleinen mit einem `Float`:
+
+```fuga clean value=2x1[0.75;0.25] size=2x1
+(defop rechts [(c (Texture Float)) (px IVec2)] -> Float
+  (texel c (ivec2 (+ px.x 1) px.y) :edge :wrap))
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (generate (rel 1.0) (fn [p] (rechts a p.px))))
+```
+
+Ein Operator, der den Ort nennt, passt dort ebenso:
+
+```fuga clean value=2x1[0.75;0.25] size=2x1
+(defop rechts [(c (Texture Float)) (px IVec2)] -> (GpuValue Float)
+  (texel c (ivec2 (+ px.x 1) px.y) :edge :wrap))
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (generate (rel 1.0) (fn [p] (rechts a p.px))))
+```
+
+Dasselbe gilt für jeden anderen Wert auf der GPU, etwa ein Aggregat, und wo zwei Werte denselben Typ haben müssen:
+
+```fuga clean value=2x1[0.75;0.0] size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))
+      m (mean a :else 0.0)]
+  (generate (rel 1.0) (fn [p] (let [q (texel a p.px)] (if (< q m) (+ q m) 0.0)))))
+```
+
+Auf oberster Ebene sind es zwei Typen, und ein Wert auf der GPU steht nicht neben einem der CPU:
+
+```fuga finding=E-TYP-09@2 size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  [(mean a :else 0.0) 1.0])
+```
+
+```fuga finding=E-TYP-09@2 size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (if true (mean a :else 0.0) 1.0))
+```
+
+```fuga finding=E-TYP-05@2 size=2x1 ticks=2
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))
+      s (+ (prev s 0.0) (mean a :else 0.0))]
+  s)
+```
 
 ## Modell
 

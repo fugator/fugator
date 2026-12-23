@@ -134,7 +134,8 @@ def bodies_written(facts):
 def gpu_bodies(facts):
     """The GPU bodies and what a call in one reaches: (the place of a body, the line of the call in a GPU body through
     which it is reached, None in a GPU body itself). A call that lifts a defop computes its body per texel (GPU-05)."""
-    found = [((bound_expression(node, facts) if is_name(node) else None) or node).path for hook in GPU_BODIES for node in hook(facts)]
+    found = [(node if is_name(fn) else fn).path for hook in GPU_BODIES for node in hook(facts)
+             for fn in [is_name(node) and bound_expression(node, facts) or node]]
     found = [(place, None) for place in found] + [(defop.path, call.line) for call, defop in operator_calls(facts) if lifts(call, facts)]
     todo = list(found)
     while todo:
@@ -152,11 +153,28 @@ def lifts(call, facts):
     return shape(final_type(call, typing(facts))) and any(node.path == call.path for node, items in typing(facts).lifts)
 
 
+def functions(facts):
+    """The defops, and the fns whose name a let binds, each with that name."""
+    return [(node, owner) for node, owner in facts.notes.get('defops', []) + facts.notes.get('fns', []) if owner is not None]
+
+
+def used(owner, facts):
+    """Where a function is called, or handed on by its bare name (FN-16). A let that only gives it another name does neither:
+    there it is where the other name is used."""
+    names = {let_parts(node_at(facts, b.place))[1][b.index].path: b for b in facts.bindings if bound_by_let(b, facts)}
+    places = []
+    for use in facts.uses:
+        if use.binding is owner and use.path in names:
+            places += used(names[use.path], facts)
+        elif use.binding is owner:
+            call = node_at(facts, use.path[:-1])
+            places.append(call if is_call(call) and call.items[0].path == use.path else node_at(facts, use.path))
+    return places
+
+
 def called_from(place, facts):
-    """The bodies a call at this place reaches, each with the line of the call: of a defop, and of a fn whose name a let binds."""
-    named = [(node, owner) for node, owner in facts.notes.get('fns', []) if owner is not None]
-    return ([(defop.path, call.line) for call, defop in operator_calls(facts) if lies_in(call.path, place)]
-            + [(node.path, u.line) for node, owner in named for u in facts.uses if u.binding is owner and lies_in(u.path, place)])
+    """The bodies of functions a call or a name at this place reaches, each with the line of that call or name."""
+    return [(function.path, node.line) for function, owner in functions(facts) for node in used(owner, facts) if lies_in(node.path, place)]
 
 
 def calls_of(facts, wanted):
@@ -194,7 +212,7 @@ def on_top(node, facts):
 
 def named_from(place, facts):
     """Where the body in which this place lies is called or named, a call that lifts it aside; None on the top level."""
-    named = [(node.path, b) for node, b in facts.notes.get('fns', []) + facts.notes.get('defops', []) if b is not None]
+    named = [(node.path, owner) for node, owner in functions(facts)]
     named += [(m.path, b) for node in facts.notes.get('instance-forms', []) for m in node.items[3:]
               for i in facts.notes.get('interfaces', []) if i.items[1].text == node.items[1].text
               for b in facts.bindings if b.place == i.path and b.name == m.items[0].text]
@@ -202,8 +220,7 @@ def named_from(place, facts):
     if not inside:
         return None
     path, owner = max(inside, key=lambda entry: len(entry[0]))
-    return [use.path for use in facts.uses if use.binding is owner
-            and not (use.path[-1] == 0 and lifts(node_at(facts, use.path[:-1]), facts))]
+    return [node.path for node in used(owner, facts) if not lifts(node, facts)]
 
 
 def pool_bodies(facts):
