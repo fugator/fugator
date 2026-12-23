@@ -304,10 +304,8 @@ def targets(node):
 def names_bound(node):
     """The names a let, a fn or a defop binds, as they stand in its vector: in it they hide a form of that name (LET-08)."""
     k = {'let': 1, 'fn': 1, 'defop': 2}.get(node.items[0].text) if is_call(node) else None
-    vector = node.items[k] if k is not None and len(node.items) > k else None
-    if not isinstance(vector, Seq):
-        return set()
-    return {(x.items[0] if is_call(x) else x).text for x in vector.items[::2 if k == 1 and is_form(node, 'let') else 1] if is_call(x) or isinstance(x, Atom)}
+    vectors = [] if k is None else [v for v in node.items[k:k + 1] if isinstance(v, Seq)]
+    return {text_of(x.items[0] if is_call(x) else x) for v in vectors for x in v.items[::2 if is_form(node, 'let') else 1]}
 
 
 def renamed(node, place, rename, keep, taken, skip=frozenset(), refs=frozenset()):
